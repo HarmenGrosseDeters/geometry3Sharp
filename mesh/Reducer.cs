@@ -210,6 +210,14 @@ namespace g3
         /// </summary>
         public bool PreventFoldOver = true;
         /// <summary>
+        /// A collapse is refused if it creates a triangle with an area below this fraction of the squared diagonal of the
+        /// bounds of the mesh (at the start of the reduction) that is smaller than the triangle it replaces (#3108). Default
+        /// 1e-12, the degenerate area of <c>MeshRobustRepair.NotCleanReason</c>: a clean input stays free of degenerate
+        /// triangles (a small triangle in a large mesh can fall below it although its shape is good, so
+        /// MinCollapseTriangleQuality does not catch it). 0 turns it off (upstream 1.0.324 behaviour).
+        /// </summary>
+        public double MinCollapseTriangleAreaRelative = 1e-12;
+        /// <summary>
         /// (PreventFoldOver) a new triangle with two boundary edges, eg one on three consecutive vertices of a straight
         /// border after an interior vertex was collapsed onto the border, must have a dot of more than this with its
         /// reference normal (default 0.7, about 45 degrees), not just a positive one: such a triangle can stand at right
