@@ -53,6 +53,8 @@ namespace gs
         public double FinalEnergy;
         /// <summary> Minimum Verdict Scaled Jacobian across output hexahedra (0 for tetrahedral meshes or empty). </summary>
         public double MinScaledJacobian;
+        internal int[] VertexColors;
+        internal int MaxColorClassSize;
     }
 
     /// <summary>
@@ -936,6 +938,13 @@ namespace gs
             for (int i = 0; i < nv; i++) initVerts[i] = _inputVertices[i];
 
             var result = new VolumetricUntangleResult();
+            int maxColorClassSize = 0;
+            for (int c = 0; c < numColors; c++) {
+                if (colorLists[c].Count > maxColorClassSize)
+                    maxColorClassSize = colorLists[c].Count;
+            }
+            result.VertexColors = colorOf;
+            result.MaxColorClassSize = maxColorClassSize;
             result.InitialInvalidElements = CountInvalidWorld(initVerts);
 
             double minDetStart;

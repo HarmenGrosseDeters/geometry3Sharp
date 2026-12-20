@@ -1125,6 +1125,27 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void HexQuality_FilterAgreesWithBigIntegerOracle_RandomNearDegenerate()
         {
+            // Checkerboard offset w = (+1,-1,+1,-1,+1,-1,+1,-1) is orthogonal to x0/x1/x2, so large B*w
+            // cancels exactly while differences round. Exact sign is +1; dropping delta (H2/F2) flips filter to -1.
+            var checkerboard = new[] {
+                new Vector3d(155905834567.38666,  7382.022181032033,  42113128.038710125),
+                new Vector3d(-155905834567.44482, -7382.101977231832, -42113127.49284559),
+                new Vector3d(155905834566.64438,  7382.2925665374505, 42113128.81379493),
+                new Vector3d(-155905834566.47308, -7382.545029423965, -42113127.675826944),
+                new Vector3d(155905834567.04706,  7381.2821448611,    42113127.91433894),
+                new Vector3d(-155905834567.8201,  -7381.778598273829, -42113129.2610698),
+                new Vector3d(155905834567.62723,  7382.4506582532385, 42113129.21756098),
+                new Vector3d(-155905834566.41306, -7382.022431716156, -42113125.020696685)
+            };
+            Assert.Equal(1, ExactPrincipalAxesOracle(checkerboard));
+            int cbSign;
+            Assert.False(HexMeshQuality.TryPrincipalAxesFilter(
+                checkerboard[0], checkerboard[1], checkerboard[2], checkerboard[3],
+                checkerboard[4], checkerboard[5], checkerboard[6], checkerboard[7], out cbSign));
+            Assert.Equal(1, HexMeshQuality.PrincipalAxesSign(
+                checkerboard[0], checkerboard[1], checkerboard[2], checkerboard[3],
+                checkerboard[4], checkerboard[5], checkerboard[6], checkerboard[7]));
+
             var rng = new Random(20261220);
             var z9 = new[] {
                 new Vector3d(1, -1, 2), new Vector3d(-1, 0, 0), new Vector3d(0, 1, 2), new Vector3d(-1, 2, -2),
@@ -1135,7 +1156,7 @@ namespace geometry3Sharp.Tests
             int fallbackCount = 0;
             var pts = new Vector3d[8];
             for (int iter = 0; iter < 20_000; iter++) {
-                int mode = iter % 3;
+                int mode = iter % 4;
                 if (mode == 0) {
                     // Perturbed z9 across mixed binary exponents (often hits filter fallback).
                     int baseExp = rng.Next(-20, 21);
@@ -1155,7 +1176,7 @@ namespace geometry3Sharp.Tests
                             ExactPoint3.ScaleB(rng.NextDouble() * 2.0 - 1.0, exp + rng.Next(-2, 3)),
                             ExactPoint3.ScaleB(rng.NextDouble() * 2.0 - 1.0, exp - rng.Next(0, 50)));
                     }
-                } else {
+                } else if (mode == 2) {
                     // General random mixed-exponent hexes (mostly decided by filter).
                     int exp = rng.Next(-30, 31);
                     for (int i = 0; i < 8; i++) {
@@ -1163,6 +1184,19 @@ namespace geometry3Sharp.Tests
                             ExactPoint3.ScaleB(rng.NextDouble() * 2.0 - 1.0, exp + rng.Next(-5, 6)),
                             ExactPoint3.ScaleB(rng.NextDouble() * 2.0 - 1.0, exp + rng.Next(-5, 6)),
                             ExactPoint3.ScaleB(rng.NextDouble() * 2.0 - 1.0, exp + rng.Next(-5, 6)));
+                    }
+                } else {
+                    // Random checkerboard-cancellation family: p_i = rand(-h, h)^3 + w_i * B.
+                    double bx = ExactPoint3.ScaleB(1.0 + rng.NextDouble(), rng.Next(0, 46));
+                    double by = ExactPoint3.ScaleB(1.0 + rng.NextDouble(), rng.Next(0, 46));
+                    double bz = ExactPoint3.ScaleB(1.0 + rng.NextDouble(), rng.Next(0, 46));
+                    double h = ExactPoint3.ScaleB(1.0, rng.Next(-10, 11));
+                    for (int i = 0; i < 8; i++) {
+                        double w = (i & 1) == 0 ? 1.0 : -1.0;
+                        pts[i] = new Vector3d(
+                            (rng.NextDouble() * 2.0 - 1.0) * h + w * bx,
+                            (rng.NextDouble() * 2.0 - 1.0) * h + w * by,
+                            (rng.NextDouble() * 2.0 - 1.0) * h + w * bz);
                     }
                 }
 
@@ -1191,17 +1225,17 @@ namespace geometry3Sharp.Tests
             List<Vector3d> verts;
             List<int[]> hexes;
             List<int> interior;
-            MakeHexGrid(6, out verts, out hexes, out interior);
+            MakeHexGrid(10, out verts, out hexes, out interior);
             var rng = new Random(42);
             foreach (int vid in interior) {
                 Vector3d p = verts[vid];
                 verts[vid] = new Vector3d(
-                    p.x + (rng.NextDouble() * 2.0 - 1.0) * (1.2 / 6.0),
-                    p.y + (rng.NextDouble() * 2.0 - 1.0) * (1.2 / 6.0),
-                    p.z + (rng.NextDouble() * 2.0 - 1.0) * (1.2 / 6.0));
+                    p.x + (rng.NextDouble() * 2.0 - 1.0) * (1.2 / 10.0),
+                    p.y + (rng.NextDouble() * 2.0 - 1.0) * (1.2 / 10.0),
+                    p.z + (rng.NextDouble() * 2.0 - 1.0) * (1.2 / 10.0));
             }
 
-            // Fisher-Yates permutation breaking ascending-z vertex ordering (covers H11 coloring).
+            // Fisher-Yates permutation breaking ascending-z vertex ordering (kills H11 coloring).
             int nv = verts.Count;
             var oldToNew = new int[nv];
             for (int i = 0; i < nv; i++) oldToNew[i] = i;
@@ -1226,11 +1260,26 @@ namespace geometry3Sharp.Tests
             VolumetricUntangleResult par = new VolumetricMeshUntangler(permVerts, permHexes) { EnableParallel = true }.Compute();
             Assert.True(ser.Ok, ser.Error);
             Assert.True(par.Ok, par.Error);
-            Assert.True(ser.InitialInvalidElements > 10);
+            Assert.True(ser.InitialInvalidElements > 50);
             Assert.Equal(0, ser.FinalInvalidElements);
             Assert.Equal(0, par.FinalInvalidElements);
             Assert.Null(HexMeshQuality.NotValidReason(ser.Vertices, permHexes));
             Assert.Null(HexMeshQuality.NotValidReason(par.Vertices, permHexes));
+
+            // Prove parallel path (count >= 32) ran and greedy coloring is proper over all 8 hex vertices.
+            Assert.True(par.MaxColorClassSize >= 32, "expected MaxColorClassSize >= 32, got " + par.MaxColorClassSize);
+            Assert.NotNull(par.VertexColors);
+            foreach (int[] h in permHexes) {
+                for (int a = 0; a < 8; a++) {
+                    int ca = par.VertexColors[h[a]];
+                    if (ca < 0) continue;
+                    for (int b = a + 1; b < 8; b++) {
+                        int cb = par.VertexColors[h[b]];
+                        if (cb >= 0) Assert.NotEqual(ca, cb);
+                    }
+                }
+            }
+
             for (int i = 0; i < nv; i++)
                 Assert.Equal(ser.Vertices[i], par.Vertices[i]);
         }
