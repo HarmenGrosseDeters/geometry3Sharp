@@ -192,6 +192,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [QUAD_REMESHING.md](QUAD_REMESHING.md) | Quad remeshing (`CrossField`, `PositionField`, `QuadRemesher`, `DPolyMesh`) |
 | [QUAD_EXTRACTION_GUARANTEE.md](QUAD_EXTRACTION_GUARANTEE.md) | Quad extraction with a closure guarantee (#2338 R2): the embedded-graph invariant, a fallback extraction against a QEx-style integer-grid map extraction, upper bounds and recommendation (design, no code) |
 | [GEODESICS.md](GEODESICS.md) | Geodesic distances with accuracy bounds (`PolyhedralGeodesicDistance`, exact oracle) |
+| [GRADE_LIMITED_GEODESICS.md](GRADE_LIMITED_GEODESICS.md) | Grade-limited geodesics on terrain meshes (#2971): anisotropic OUM vs grade-constrained visibility/switchback graphs vs grid A* + cached `MeshGeodesicPath` (study, docs only) |
 | [AFFINE_LOGMAP_GATE.md](AFFINE_LOGMAP_GATE.md) | Affine heat log map accuracy gate evaluation (closed) |
 | [FOLDOVER_FREE_MAPS.md](FOLDOVER_FREE_MAPS.md) | Fixed-boundary foldover-free UV untangling (`FoldoverFreeParameterization`) |
 | [ARAP_DEFORMATION.md](ARAP_DEFORMATION.md) | As-rigid-as-possible mesh deformation (`ArapMeshDeformer`) |

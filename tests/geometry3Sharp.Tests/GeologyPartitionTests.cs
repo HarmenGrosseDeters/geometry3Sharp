@@ -39,19 +39,26 @@ namespace geometry3Sharp.Tests
             var r2 = GeologyPartition.Compute(new[] { ob, seam }, new[] { "Overburden", "Seam" });
 
             Assert.True(r1.Ok, $"partition failed: {r1.Status} clean={r1.RoundingClean} err={r1.Error}");
-            Assert.Equal(1000.0, r1.ExactVolumes[0].Mid, 6);
-            Assert.Equal(200.0, r1.ExactVolumes[1].Mid, 6);
-            Assert.Equal(r1.ExactVolumes[0].Mid, r2.ExactVolumes[0].Mid, 12);
+            // LowestIndexWins uses 1-based material IDs (0 = void)
+            Assert.Equal(1000.0, r1.ExactVolumes[1].Mid, 6);
+            Assert.Equal(200.0, r1.ExactVolumes[2].Mid, 6);
             Assert.Equal(r1.ExactVolumes[1].Mid, r2.ExactVolumes[1].Mid, 12);
+            Assert.Equal(r1.ExactVolumes[2].Mid, r2.ExactVolumes[2].Mid, 12);
 
             foreach (var kv in r1.MaterialMeshes) {
                 Assert.True(kv.Value.IsClosed(), $"material {kv.Key} mesh not closed");
                 Assert.True(kv.Value.TriangleCount > 0);
+                double vol = 0.0;
+                foreach (int tid in kv.Value.TriangleIndices()) {
+                    var tr = kv.Value.GetTriangle(tid);
+                    vol += kv.Value.GetVertex(tr.a).Cross(kv.Value.GetVertex(tr.b)).Dot(kv.Value.GetVertex(tr.c)) / 6.0;
+                }
+                Assert.Equal(r1.ExactVolumes[kv.Key].Mid, vol, 5);
             }
         }
 
         [Fact]
-        public void ComputeFromModel_PartitionsStackedLayers_AndRefusesOpenInput()
+        public void ComputeFromModel_PartitionsStackedLayers_AndRefusesOpenAndBudget()
         {
             var g0 = new GeoGrid(0, 0, 10, 3, 3); Array.Fill(g0.Z, 20.0f);
             var g1 = new GeoGrid(0, 0, 10, 3, 3); Array.Fill(g1.Z, 10.0f);
@@ -62,10 +69,15 @@ namespace geometry3Sharp.Tests
 
             var res = GeologyPartition.ComputeFromModel(model);
             Assert.True(res.Ok, $"model partition failed: {res.Status} clean={res.RoundingClean} err={res.Error}");
-            Assert.Equal(4000.0, res.ExactVolumes[0].Mid, 6);
             Assert.Equal(4000.0, res.ExactVolumes[1].Mid, 6);
+            Assert.Equal(4000.0, res.ExactVolumes[2].Mid, 6);
 
-            // Open input must be reported honestly as OpenInput (never silent Ok)
+            // BudgetExceeded via maxPieces
+            var budgetRes = GeologyPartition.ComputeFromModel(model, maxPieces: 1);
+            Assert.False(budgetRes.Ok);
+            Assert.Equal(PartitionStatus.BudgetExceeded, budgetRes.Status);
+
+            // Open input must be reported honestly as OpenInput (never silent Success)
             var open = MakeBox(0, 0, 0, 10, 10, 10);
             open.RemoveTriangle(0);
             var openRes = GeologyPartition.Compute(new[] { open });
@@ -74,6 +86,7 @@ namespace geometry3Sharp.Tests
 
             Assert.Throws<ArgumentException>(() => GeologyPartition.Compute(Array.Empty<DMesh3>()));
             Assert.Throws<ArgumentNullException>(() => GeologyPartition.ComputeFromModel(null));
+            Assert.Throws<ArgumentOutOfRangeException>(() => GeologyPartition.ComputeFromModel(model, layerIndices: new[] { 99 }));
         }
     }
 }

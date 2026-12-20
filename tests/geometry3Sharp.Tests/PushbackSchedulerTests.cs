@@ -103,6 +103,12 @@ namespace geometry3Sharp.Tests
                 }
             }
 
+            // Truncated flag and single-block-over-budget progression
+            var truncRes = PushbackScheduler.Schedule(model, slope, rfs, 100.0, maxConeLevels: 3, maxPhases: 1);
+            Assert.True(truncRes.Truncated);
+            Assert.Single(truncRes.Phases);
+            Assert.Equal(1, truncRes.Phases[0].PhaseBlocks);
+
             // Validation guards
             Assert.Throws<ArgumentNullException>(() => PushbackScheduler.Schedule(null, slope, rfs, 10_000.0));
             Assert.Throws<ArgumentNullException>(() => PushbackScheduler.Schedule(model, null, rfs, 10_000.0));
@@ -121,17 +127,13 @@ namespace geometry3Sharp.Tests
         {
             string dir = Environment.GetEnvironmentVariable("G3_EPOCH_DIR") ?? "";
             Assert.True(Directory.Exists(dir), "G3_EPOCH_DIR not set");
-            int e0Km = 322, n0Km = 5637, km = 10;
-            var e0 = DgmTileStore.DownloadHambach1mAsync(km, e0Km, n0Km).GetAwaiter().GetResult();
+            int km = 10, cxKm = 327, cyKm = 5642, e0Km = cxKm - km / 2, n0Km = cyKm - km / 2;
+            var e0 = DgmTileStore.DownloadHambach1mAsync(km, centreEastingKm: cxKm, centreNorthingKm: cyKm).GetAwaiter().GetResult();
             var tr = new LigniteEpochDig.TileRasters(dir, "bdom2025", e0Km, n0Km, km, km);
             Assert.True(tr.Loaded > 0, "no E2 tiles in " + dir);
 
-            double e0W = e0Km * 1000.0, n0W = n0Km * 1000.0;
-            Func<double, double, double> e0Fn = (x, y) => e0.SampleHeight(x, y);
-            Func<double, double, double> e2Fn = (x, y) => {
-                double z = tr.Sample(e0W + x, n0W + y);
-                return double.IsFinite(z) ? z : double.NaN;
-            };
+            Func<double, double, double> e0Fn = (x, y) => e0.CellHeight((int)Math.Floor(x), (int)Math.Floor(y));
+            Func<double, double, double> e2Fn = (x, y) => tr[(int)Math.Floor(x), (int)Math.Floor(y)];
 
             var econ = PitEconomics.FromBreakEvenStripRatio(2.5, wasteCostPerM3: 1.0);
             var model = BlockModel3D.FromStore(e0, cellM: 200.0, benchHeightM: 30.0, econ, baseEpochName: "E0");

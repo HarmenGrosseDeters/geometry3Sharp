@@ -361,7 +361,7 @@ Implemented from the public specification using only .NET BCL (`System.Text.Json
 
 ---
 
-## Earthworks suite (`PushbackScheduler`, `MassHaulBalance`, `CorridorAlignment`, `demos/LigniteDesktop/`) and #2971 study
+## Earthworks suite (`PushbackScheduler`, `MassHaulBalance`, `CorridorAlignment`, `GeologyPartition`, `demos/LigniteDesktop/`) and #2971 study
 
 Implemented from published papers and standard civil/network-flow theory (no external code read or ported).
 

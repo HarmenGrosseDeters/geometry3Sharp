@@ -15,12 +15,21 @@ namespace geometry3Sharp.Tests
             var pts = new[] { new Vector2d(0, 0), new Vector2d(200, 0) };
             var cor = CorridorAlignment.Build(pts, (x, y) => 100.0, crownWidthM: 10.0, maxGradeDeg: 6.0,
                 kind: CorridorKind.HaulRoad, cutSlopeHperV: 3.0, fillSlopeHperV: 3.0, stationStepM: 10.0,
-                startZ: 95.0, endZ: 95.0, name: "FlatTrench");
+                startZ: 95.0, endZ: 95.0, name: "FlatTrench", followGround: false);
 
             Assert.Equal(200.0, cor.TotalLengthM, 9);
             Assert.Equal(25_000.0, cor.TotalCutM3, 6);
             Assert.Equal(0.0, cor.TotalFillM3, 9);
             Assert.Equal(0.0, cor.AchievedMaxGradeDeg, 9);
+
+            // Ground-following mode rises back to 100 m at <= 6 deg, cutting far less earth while honoring both endpoints
+            var corFollow = CorridorAlignment.Build(pts, (x, y) => 100.0, crownWidthM: 10.0, maxGradeDeg: 6.0,
+                kind: CorridorKind.HaulRoad, cutSlopeHperV: 3.0, fillSlopeHperV: 3.0, stationStepM: 10.0,
+                startZ: 95.0, endZ: 95.0, name: "FollowGround", followGround: true);
+            Assert.Equal(95.0, corFollow.Stations[0].ProfileZ, 9);
+            Assert.Equal(95.0, corFollow.Stations[corFollow.Stations.Count - 1].ProfileZ, 9);
+            Assert.True(corFollow.AchievedMaxGradeDeg <= 6.0 + 1e-6);
+            Assert.True(corFollow.TotalCutM3 < cor.TotalCutM3 * 0.5);
 
             // Check transverse template elevations: crown = 95, half-way up batter (lat = 5 + 7.5 = 12.5) = 97.5, daylight (lat >= 20) = 100
             Assert.Equal(95.0, cor.TargetZ(100.0, 0.0), 9);
@@ -30,7 +39,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(100.0, cor.TargetZ(100.0, 35.0), 9);
 
             var ds = cor.ToDesignSurface("E0");
-            Assert.Equal(DesignSurfaceKind.CutAndFill, ds.Kind);
+            Assert.Equal(DesignSurfaceKind.Mixed, ds.Kind);
             Assert.Equal("E0", ds.Provenance.BaseEpochName);
             Assert.False(ds.Provenance.UsesFutureEpoch);
         }
@@ -85,6 +94,18 @@ namespace geometry3Sharp.Tests
             Assert.Throws<ArgumentOutOfRangeException>(() => CorridorAlignment.Build(corner, ground, 10.0, 90.0));
             Assert.Throws<ArgumentOutOfRangeException>(() => CorridorAlignment.Build(new[] { new Vector2d(0, 0), new Vector2d(1e7, 0) }, ground, 10.0, 6.0, stationStepM: 1.0));
             Assert.Throws<InvalidOperationException>(() => CorridorAlignment.Build(new[] { new Vector2d(0, 0), new Vector2d(100, 0) }, ground, 10.0, 6.0, startZ: 0.0, endZ: 50.0));
+        }
+
+        [Fact]
+        public void FixedEndpoints_NearMaxGrade_PreservesBothStartZAndEndZ()
+        {
+            double maxDeg = Math.Atan(0.1) * 180.0 / Math.PI;
+            var pts = new[] { new Vector2d(0, 0), new Vector2d(20, 0) };
+            var cor = CorridorAlignment.Build(pts, (x, y) => 0.0, crownWidthM: 6.0, maxGradeDeg: maxDeg,
+                stationStepM: 10.0, startZ: 0.0, endZ: 1.9);
+            Assert.Equal(0.0, cor.Stations[0].ProfileZ, 9);
+            Assert.Equal(1.9, cor.Stations[cor.Stations.Count - 1].ProfileZ, 9);
+            Assert.True(cor.AchievedMaxGradeDeg <= maxDeg + 1e-9);
         }
     }
 }

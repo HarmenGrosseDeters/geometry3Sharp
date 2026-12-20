@@ -19,7 +19,7 @@ namespace LigniteDesktop
         public IReadOnlyList<string> MaterialNames { get; init; }
         public IReadOnlyDictionary<int, MaterialVolumeInterval> ExactVolumes { get; init; }
         public IReadOnlyDictionary<int, DMesh3> MaterialMeshes { get; init; }
-        public bool Ok => Status == PartitionStatus.Ok && RoundingClean;
+        public bool Ok => Status == PartitionStatus.Success && RoundingClean;
     }
 
     /// <summary>
@@ -59,9 +59,9 @@ namespace LigniteDesktop
             part.Compute();
 
             var extracted = new Dictionary<int, DMesh3>();
-            if (part.Status == PartitionStatus.Ok) {
+            if (part.Status == PartitionStatus.Success) {
                 foreach (var kv in part.ExactMaterialVolumes) {
-                    if (kv.Key < 0) continue;
+                    if (kv.Key <= 0) continue; // 0 = void under LowestIndexWins
                     var m = part.ExtractMaterial(kv.Key);
                     if (m != null && m.TriangleCount > 0)
                         extracted[kv.Key] = m;
@@ -86,7 +86,8 @@ namespace LigniteDesktop
             IReadOnlyList<int> layerIndices = null,
             PartitionMaterialRule rule = PartitionMaterialRule.LowestIndexWins,
             bool strictRounding = true,
-            bool absorbThinCells = true)
+            bool absorbThinCells = true,
+            long maxPieces = 0)
         {
             if (model == null) throw new ArgumentNullException(nameof(model));
             if (model.Layers == null || model.Layers.Count == 0)
@@ -96,17 +97,19 @@ namespace LigniteDesktop
             var names = new List<string>();
             if (layerIndices == null) {
                 for (int k = 0; k < model.Layers.Count; ++k) {
+                    var layer = model.Layers[k] ?? throw new ArgumentException($"Layer {k} is null.", nameof(model));
                     solids.Add(model.BuildLayerSolid(k));
-                    names.Add(model.Layers[k].Name ?? $"Layer{k}");
+                    names.Add(layer.Name ?? $"Layer{k}");
                 }
             } else {
                 foreach (int k in layerIndices) {
                     if (k < 0 || k >= model.Layers.Count) throw new ArgumentOutOfRangeException(nameof(layerIndices));
+                    var layer = model.Layers[k] ?? throw new ArgumentException($"Layer {k} is null.", nameof(model));
                     solids.Add(model.BuildLayerSolid(k));
-                    names.Add(model.Layers[k].Name ?? $"Layer{k}");
+                    names.Add(layer.Name ?? $"Layer{k}");
                 }
             }
-            return Compute(solids, names, rule, strictRounding, absorbThinCells);
+            return Compute(solids, names, rule, strictRounding, absorbThinCells, maxPieces);
         }
     }
 }

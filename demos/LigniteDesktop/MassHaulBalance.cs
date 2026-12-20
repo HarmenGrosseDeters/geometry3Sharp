@@ -213,7 +213,8 @@ namespace LigniteDesktop
             }
 
             long targetFlow = Math.Min(sumCutCap, sumFillCap);
-            var (pushed, augs) = flowNet.SolveMaxFlowMinCost(src, snk, targetFlow, maxAugmentations, maxCost * 1e-12 + 1e-12);
+            double costTol = maxCost > 0.0 ? maxCost * 1e-12 : 0.0;
+            var (pushed, augs) = flowNet.SolveMaxFlowMinCost(src, snk, targetFlow, maxAugmentations, costTol);
             if (pushed != targetFlow)
                 throw new InvalidOperationException($"MassHaul flow incomplete: pushed {pushed} of {targetFlow}.");
 
@@ -262,6 +263,9 @@ namespace LigniteDesktop
         {
             if (grid == null) throw new ArgumentNullException(nameof(grid));
             if (groupCells < 1) throw new ArgumentOutOfRangeException(nameof(groupCells));
+            int expectedCells = checked(grid.Nx * grid.Ny);
+            if (grid.DeltaZ == null || grid.DeltaZ.Length != expectedCells)
+                throw new ArgumentException("CutFillGrid.DeltaZ length mismatch.", nameof(grid));
 
             double area = grid.CellM * grid.CellM;
             var zones = new List<EarthworkZone>();
@@ -324,12 +328,12 @@ namespace LigniteDesktop
             {
                 int n = _g.Length;
                 var dist = new double[n];
-                var pot = new double[n];
                 var prevV = new int[n];
                 var prevE = new int[n];
                 var inQ = new bool[n];
                 long pushed = 0;
                 int augs = 0;
+                long perAugRelaxCap = Math.Max(64L, 4L * n * n);
 
                 while (pushed < targetFlow) {
                     if (augs >= maxAugmentations)
@@ -344,8 +348,7 @@ namespace LigniteDesktop
                     dist[s] = 0.0;
                     q.Enqueue(s);
                     inQ[s] = true;
-                    int relaxCap = n * maxAugmentations;
-                    int relaxCount = 0;
+                    long relaxCount = 0;
                     while (q.Count > 0) {
                         int u = q.Dequeue();
                         inQ[u] = false;
@@ -359,7 +362,7 @@ namespace LigniteDesktop
                                 prevV[e.To] = u;
                                 prevE[e.To] = i;
                                 if (!inQ[e.To]) { q.Enqueue(e.To); inQ[e.To] = true; }
-                                if (++relaxCount > relaxCap)
+                                if (++relaxCount > perAugRelaxCap)
                                     throw new InvalidOperationException("MassHaul SPFA relaxation limit exceeded (negative-cost drift or cycle).");
                             }
                         }
@@ -381,7 +384,6 @@ namespace LigniteDesktop
                     pushed += add;
                     augs++;
                 }
-                _ = pot;
                 return (pushed, augs);
             }
         }

@@ -80,6 +80,8 @@ namespace LigniteDesktop
         public double PeriodCutBudgetM3 { get; init; }
         public int MonotonicityClampedBlocks { get; init; }
         public bool AllPhasesFeasible { get; init; }
+        /// <summary> True when scheduling stopped early because <c>maxPhases</c> was reached before all outer-shell blocks were mined. </summary>
+        public bool Truncated { get; init; }
         public double TotalScheduledCutM3 { get; init; }
     }
 
@@ -171,8 +173,7 @@ namespace LigniteDesktop
                 nestedMasks[s] = mask;
             }
 
-            // Precompute active block volumes and upward precedence dependency counts within the outer shell.
-            var outer = nestedMasks[shells.Count - 1];
+            // Precompute active block volumes and economic values across the model.
             var mined = new bool[total];
             var blkCut = new double[total];
             var blkCoal = new double[total];
@@ -189,10 +190,12 @@ namespace LigniteDesktop
                         int idx = ix + nx * (iy + ny * iz);
                         double ex = model.ExistingZ[col];
                         if (!double.IsFinite(ex) || ex <= bz0) continue;
+                        if (model.ForbiddenColumn != null && model.ForbiddenColumn[col]) continue;
                         active[idx] = true;
                         double top = Math.Min(ex, bz1);
                         blkCut[idx] = (top - bz0) * area;
-                        double c = model.CoalM3[idx], w = model.WasteM3[idx];
+                        double c = model.CoalM3 != null ? model.CoalM3[idx] : 0.0;
+                        double w = model.WasteM3 != null ? model.WasteM3[idx] : 0.0;
                         blkCoal[idx] = double.IsFinite(c) ? c : 0.0;
                         blkWaste[idx] = double.IsFinite(w) ? w : 0.0;
                         double v = model.ValueAt(idx, shells[shells.Count - 1].RevenueFactor);
@@ -273,17 +276,15 @@ namespace LigniteDesktop
 
                     // Pick highest-priority ready blocks that fit inside periodCutBudgetM3.
                     // Defer blocks that exceed the remaining budget so a single large bench block doesn't stall smaller blocks.
+                    double budgetTol = periodCutBudgetM3 * 1e-9;
                     var skipped = new List<int>();
                     while (readySet.Count > 0) {
                         int u = readySet.Min;
                         readySet.Remove(u);
                         double cutU = blkCut[u];
-                        if (phaseCut + cutU > periodCutBudgetM3 + 1e-9 && phaseBlocks > 0) {
+                        if (phaseCut + cutU > periodCutBudgetM3 + budgetTol && phaseBlocks > 0) {
                             skipped.Add(u);
                             continue;
-                        }
-                        if (phaseCut + cutU > periodCutBudgetM3 + 1e-9 && phaseBlocks == 0) {
-                            // Single block exceeds the period budget: take it anyway so the scheduler never deadlocks.
                         }
                         mined[u] = true;
                         inShell[u] = false;
@@ -304,7 +305,7 @@ namespace LigniteDesktop
                                 if (--inDeg[w] == 0) readySet.Add(w);
                             }
                         }
-                        if (phaseCut >= periodCutBudgetM3 - 1e-9) break;
+                        if (phaseCut >= periodCutBudgetM3 - budgetTol) break;
                     }
                     for (int i = 0; i < skipped.Count; ++i) readySet.Add(skipped[i]);
 
@@ -358,6 +359,12 @@ namespace LigniteDesktop
                 }
             }
 
+            var finalMask = nestedMasks[shells.Count - 1];
+            bool truncated = false;
+            for (int i = 0; i < total; ++i) {
+                if (finalMask[i] && active[i] && !mined[i]) { truncated = true; break; }
+            }
+
             return new PushbackScheduleResult {
                 Shells = shells,
                 Phases = phases,
@@ -365,6 +372,7 @@ namespace LigniteDesktop
                 PeriodCutBudgetM3 = periodCutBudgetM3,
                 MonotonicityClampedBlocks = clamped,
                 AllPhasesFeasible = allFeasible,
+                Truncated = truncated,
                 TotalScheduledCutM3 = cumCut
             };
         }

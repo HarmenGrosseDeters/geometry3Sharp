@@ -127,7 +127,8 @@ namespace geometry3Sharp.Tests
                     new EarthworkZone { Name = "F", X = p1.x, Y = p1.y, Z = p1.z, FillM3 = 1000 * vScale, StationM = 100 * s.Scale }
                 };
                 var sr = MassHaulBalance.Solve(scaled);
-                Assert.InRange(sr.MeanHaulDistance / (baseRes.MeanHaulDistance * s.Scale), 1.0 - 1e-9, 1.0 + 1e-9);
+                double relTol = s.IsExact ? 1e-12 : Math.Max(1e-9, 10.0 * s.Resolution(100.0) / 100.0);
+                Assert.InRange(sr.MeanHaulDistance / (baseRes.MeanHaulDistance * s.Scale), 1.0 - relTol, 1.0 + relTol);
             }
 
             // Validation guards
@@ -135,10 +136,20 @@ namespace geometry3Sharp.Tests
             Assert.Throws<ArgumentOutOfRangeException>(() => MassHaulBalance.Solve(baseZones, bulkingFactor: 0.0));
             Assert.Throws<ArgumentOutOfRangeException>(() => MassHaulBalance.Solve(baseZones, maxAugmentations: 0));
             Assert.Throws<ArgumentException>(() => MassHaulBalance.Solve(new[] { new EarthworkZone { CutBankM3 = -1.0 } }));
+            Assert.Throws<ArgumentException>(() => MassHaulBalance.Solve(baseZones, costFn: (a, b) => -1.0));
             Assert.Throws<OverflowException>(() => MassHaulBalance.Solve(new[] {
-                new EarthworkZone { Name = "C", CutBankM3 = 1e308 },
+                new EarthworkZone { Name = "C1", CutBankM3 = 1e308 },
+                new EarthworkZone { Name = "C2", CutBankM3 = 1e308 },
                 new EarthworkZone { Name = "F", FillM3 = 1e308 }
             }));
+
+            // Penalty cost for surplus spoil / borrow
+            var penZones = new[] {
+                new EarthworkZone { Name = "C", X = 0, CutBankM3 = 100 },
+                new EarthworkZone { Name = "F", X = 10, FillM3 = 40 }
+            };
+            var penRes = MassHaulBalance.Solve(penZones, spoilPenaltyCost: 5.0, borrowPenaltyCost: 20.0);
+            Assert.Equal(40.0 * 10.0 + 60.0 * 5.0, penRes.TotalHaulWork, 9);
         }
     }
 }
