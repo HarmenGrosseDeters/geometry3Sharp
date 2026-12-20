@@ -12,7 +12,9 @@ namespace gs
     /// Used to find out what kind of patch folds on real input (issue #2535); read through QuadRemesher.TMeshFoldCensusJson.
     /// Record: [patch sides (half arcs), quads in the patch, normal spread of the patch's source triangles in degrees,
     /// patch compactness 16 area / perimeter^2 (1 = square), quad touches a patch boundary (0/1), patch boundary holds a feature arc (0/1),
-    /// largest interior angle of the folded quad in degrees, shortest and longest quad edge in units of the target edge].
+    /// largest interior angle of the folded quad in degrees, shortest and longest quad edge in units of the target edge,
+    /// reflex corners of the patch (turn to the right of more than 5 degrees at an arc junction, in the tangent plane of the patch; -1 unknown),
+    /// largest interior corner angle of the patch in degrees].
     /// </summary>
     internal static class TMeshFoldCensus
     {
@@ -39,6 +41,7 @@ namespace gs
             int records = 0;
             var spreadCache = new double[P];
             var spreadDone = new bool[P];
+            var reflexCount = new int[P]; var maxInterior = new double[P]; var reflexDone = new bool[P];
             for (int f = 0; f < mesh.FaceCount; ++f) {
                 int[] fv = mesh.GetFace(f);
                 if (fv.Length != 4) continue;
@@ -53,6 +56,7 @@ namespace gs
                 if (records >= MaxRecords || g < 0 || g >= P) continue;
                 var patch = layout.Patches[g];
                 if (!spreadDone[g]) { spreadCache[g] = NormalSpreadDegrees(work, patch.SourceTriangles); spreadDone[g] = true; }
+                if (!reflexDone[g]) { PatchCorners(layout, patch, work, out reflexCount[g], out maxInterior[g]); reflexDone[g] = true; }
                 double perim = 0; bool feat = false;
                 foreach (int ha in patch.HalfArcs) { var a = layout.Arcs[ha >> 1]; perim += a.Length; if (a.IsFeature) feat = true; }
                 double compact = perim > 0 && patch.Area > 0 ? 16.0 * patch.Area / (perim * perim) : double.NaN;
@@ -69,13 +73,56 @@ namespace gs
                 if (records++ > 0) sb.Append(',');
                 sb.Append('[').Append(patch.HalfArcs.Count).Append(',').Append(quadsOf[g]).Append(',')
                   .Append(F(spreadCache[g])).Append(',').Append(F(compact)).Append(',').Append(nearB ? 1 : 0).Append(',').Append(feat ? 1 : 0).Append(',')
-                  .Append(F(maxAng)).Append(',').Append(F(minE)).Append(',').Append(F(maxE)).Append(']');
+                  .Append(F(maxAng)).Append(',').Append(F(minE)).Append(',').Append(F(maxE)).Append(',').Append(reflexCount[g]).Append(',').Append(F(maxInterior[g])).Append(']');
             }
             return "{\"pass\":" + pass + ",\"quads\":" + nQuads + ",\"folds\":" + folds + ",\"nonconvex\":" + nonConvex + ",\"patches\":" + P +
                    ",\"fold_patches\":" + foldPatches.Count + ",\"records\":[" + sb + "]}";
         }
 
         static string F(double d) => double.IsNaN(d) || double.IsInfinity(d) ? "null" : d.ToString("0.###", CultureInfo.InvariantCulture);
+
+        static Vector3d EndDir(TMeshArc a, bool atStart, bool reversed)
+        {
+            var pl = a.Polyline;
+            if (pl == null || pl.Length < 2) return Vector3d.Zero;
+            // direction of the half arc at its start or end, skipping repeated points
+            bool fromFront = atStart != reversed; // the stored polyline runs V0 -> V1
+            if (fromFront) {
+                for (int i = 1; i < pl.Length; ++i) { Vector3d d = pl[i] - pl[0]; if (d.LengthSquared > 0) return reversed ? -d : d; }
+            } else {
+                int n = pl.Length;
+                for (int i = n - 2; i >= 0; --i) { Vector3d d = pl[n - 1] - pl[i]; if (d.LengthSquared > 0) return reversed ? -d : d; }
+            }
+            return Vector3d.Zero;
+        }
+
+        /// <summary> reflex corner count (-1 when the arcs carry no polyline) and largest interior corner angle of a patch boundary </summary>
+        static void PatchCorners(TMeshLayout layout, TMeshPatch patch, DMesh3 work, out int reflex, out double maxInterior)
+        {
+            reflex = -1; maxInterior = double.NaN;
+            int n = patch.HalfArcs.Count;
+            if (n < 2 || patch.SourceTriangles == null || patch.SourceTriangles.Length == 0) return;
+            Vector3d nrm = Vector3d.Zero;
+            foreach (int t in patch.SourceTriangles) nrm += work.GetTriNormal(t) * work.GetTriArea(t);
+            if (nrm.LengthSquared < 1e-24) return;
+            nrm = nrm.Normalized;
+            var turns = new double[n];
+            double sum = 0;
+            for (int i = 0; i < n; ++i) {
+                int h0 = patch.HalfArcs[i], h1 = patch.HalfArcs[(i + 1) % n];
+                Vector3d a = EndDir(layout.Arcs[h0 >> 1], false, (h0 & 1) == 1), b = EndDir(layout.Arcs[h1 >> 1], true, (h1 & 1) == 1);
+                if (a.LengthSquared == 0 || b.LengthSquared == 0) return;
+                turns[i] = Math.Atan2(nrm.Dot(a.Cross(b)), a.Dot(b)) * 180.0 / Math.PI;
+                sum += turns[i];
+            }
+            double sgn = sum < 0 ? -1.0 : 1.0; // the boundary may run clockwise about the normal: orient so that the net turn is a left turn
+            reflex = 0; maxInterior = 0;
+            for (int i = 0; i < n; ++i) {
+                double turn = sgn * turns[i];
+                if (turn < -5.0) reflex++;
+                maxInterior = Math.Max(maxInterior, 180.0 - turn);
+            }
+        }
 
         static double NormalSpreadDegrees(DMesh3 work, int[] tris)
         {

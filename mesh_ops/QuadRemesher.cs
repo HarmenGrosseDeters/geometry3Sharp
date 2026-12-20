@@ -323,6 +323,8 @@ namespace gs
         internal readonly List<string> TMeshFoldCensusJson = new List<string>();
         /// <summary>diagnostics (#2535): called with the rejected candidate of a pass that failed on folded quads (tests and probes only)</summary>
         internal Action<DPolyMesh> TMeshFailedCandidate;
+        /// <summary>diagnostics (#2535): TMeshQuadrangulator.FoldTestMode used by this instance's T-mesh run (0 float test, 1 exact diagonal sign and straight corner = degenerate)</summary>
+        internal int TMeshFoldTestMode = 0;
         internal bool TMeshAreaAwareTargets = true; // size sliver patches by their area (BiMdfQuantizer step 1b)
         internal bool TMeshEnableFieldTracing = true;
         internal int TMeshSmoothingIterations = 6;
@@ -620,6 +622,14 @@ namespace gs
         }
 
         QuadRemeshStatus RunTMeshBiMdf(DMesh3 caller)
+        {
+            int savedMode = TMeshQuadrangulator.FoldTestMode;
+            TMeshQuadrangulator.FoldTestMode = TMeshFoldTestMode;
+            try { return RunTMeshBiMdfCore(caller); }
+            finally { TMeshQuadrangulator.FoldTestMode = savedMode; }
+        }
+
+        QuadRemeshStatus RunTMeshBiMdfCore(DMesh3 caller)
         {
             TMeshUsed = false;
             TMeshFailureReason = null;

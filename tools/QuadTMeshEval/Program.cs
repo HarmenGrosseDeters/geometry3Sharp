@@ -99,6 +99,23 @@ class Program
             row["t_quant_ms"] = Sanitize(Math.Round(qr.TMeshQuantizeSeconds * 1000.0, 2));
             row["t_quad_ms"] = Sanitize(Math.Round(qr.TMeshQuadSeconds * 1000.0, 2));
             row["tmesh_flipped"] = qr.TMeshFlippedQuads;
+            // intervention (#2535): rerun a row that failed on folds with the exact diagonal sign and "straight corner = degenerate"
+            if (st != QuadRemeshStatus.Success && (qr.TMeshFailureReason ?? "").StartsWith("flipped_quads") && sw.Elapsed.TotalSeconds < 60) {
+                try {
+                    var ft = typeof(QuadRemesher).GetField("TMeshFoldTestMode", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+                    if (ft != null) {
+                        var q2 = new QuadRemesher(mesh) { TargetEdgeLength = edge, TMeshBiMdf = TMeshBiMdfMode.Only };
+                        ft.SetValue(q2, 1);
+                        var sw2 = System.Diagnostics.Stopwatch.StartNew();
+                        QuadRemeshStatus st2 = q2.Compute();
+                        row["q2_status"] = st2.ToString();
+                        row["q2_reason"] = q2.TMeshFailureReason ?? "";
+                        row["q2_flipped"] = q2.TMeshFlippedQuads;
+                        row["q2_degen"] = q2.TMeshDegenerateQuads;
+                        row["q2_ms"] = (long)Math.Round(sw2.Elapsed.TotalMilliseconds);
+                    }
+                } catch (Exception e2) { row["q2_error"] = e2.GetType().Name; }
+            }
             // numbers-only fold census of rejected passes (library diagnostics; absent on libraries without it, read by reflection)
             try {
                 var cf = typeof(QuadRemesher).GetField("TMeshFoldCensusJson", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);

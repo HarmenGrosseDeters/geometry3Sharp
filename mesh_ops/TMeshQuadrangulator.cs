@@ -1419,6 +1419,36 @@ namespace gs
         /// (a bowtie or a folded corner); nonConvex: a corner is reflex or straight against the quad normal.
         /// Deltas are divided by the largest corner distance from p0, so the verdict does not depend on the frame scale.
         /// </summary>
+        /// <summary>diagnostic switch (#2535), per thread: 0 = scale-free float test (default); 1 = a quad with a corner within 1 degree of straight is degenerate (not flipped) and the diagonal sign is exact (rational arithmetic) where the float value is near zero</summary>
+        [ThreadStatic] internal static int FoldTestMode;
+
+        static ExactRat ToRat(double d)
+        {
+            if (d == 0.0) return new ExactRat(0L, 1L);
+            long bits = BitConverter.DoubleToInt64Bits(d);
+            bool neg = bits < 0; int exp = (int)((bits >> 52) & 0x7FF); long man = bits & 0xFFFFFFFFFFFFFL;
+            if (exp == 0) exp++; else man |= 1L << 52;
+            exp -= 1075;
+            System.Numerics.BigInteger num = man, den = System.Numerics.BigInteger.One;
+            if (exp > 0) num <<= exp; else den <<= -exp;
+            if (neg) num = -num;
+            return new ExactRat(num, den);
+        }
+
+        static ExactRat[] RatSub(Vector3d a, Vector3d b) => new[] { ToRat(a.x) - ToRat(b.x), ToRat(a.y) - ToRat(b.y), ToRat(a.z) - ToRat(b.z) };
+        static ExactRat[] RatCross(ExactRat[] a, ExactRat[] b) => new[] { a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0] };
+        static ExactRat RatDot(ExactRat[] a, ExactRat[] b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+
+        /// <summary> exact: does a diagonal triangle of the quad face against the summed normal (n0.qn &lt; 0 or n1.qn &lt; 0) </summary>
+        static bool ExactDiagFlip(Vector3d p0, Vector3d p1, Vector3d p2, Vector3d p3)
+        {
+            var d1 = RatSub(p1, p0); var d2 = RatSub(p2, p0); var d3 = RatSub(p3, p0);
+            var n0 = RatCross(d1, d2); var n1 = RatCross(d2, d3);
+            var q = new[] { n0[0] + n1[0], n0[1] + n1[1], n0[2] + n1[2] };
+            var zero = new ExactRat(0L, 1L);
+            return RatDot(n0, q).CompareTo(zero) < 0 || RatDot(n1, q).CompareTo(zero) < 0;
+        }
+
         internal static bool QuadFoldState(Vector3d p0, Vector3d p1, Vector3d p2, Vector3d p3, out Vector3d unitNormal, out bool diagFlip, out bool nonConvex)
         {
             unitNormal = Vector3d.Zero; diagFlip = false; nonConvex = false;
@@ -1433,7 +1463,18 @@ namespace gs
             double ql = qn.Length;
             if (!(ql > 1e-12)) return false;
             unitNormal = qn / ql;
-            if (n0.Dot(unitNormal) < 0.0 || n1.Dot(unitNormal) < 0.0) diagFlip = true;
+            if (FoldTestMode == 1) {
+                // a corner within 1 degree of straight: a degenerate quad, not a fold
+                Vector3d[] pp = { p0, p1, p2, p3 };
+                for (int k = 0; k < 4; ++k) {
+                    Vector3d a = pp[(k + 1) & 3] - pp[k], b = pp[(k + 3) & 3] - pp[k];
+                    double la = a.Length, lb = b.Length;
+                    if (la > 0 && lb > 0 && a.Dot(b) / (la * lb) < -0.99984769515639127) { diagFlip = false; return false; }
+                }
+                double t0 = n0.Dot(unitNormal), t1 = n1.Dot(unitNormal);
+                bool nearZero = Math.Min(Math.Abs(t0), Math.Abs(t1)) < 1e-6 * Math.Max(n0.Length, n1.Length);
+                diagFlip = nearZero ? ExactDiagFlip(p0, p1, p2, p3) : (t0 < 0.0 || t1 < 0.0);
+            } else if (n0.Dot(unitNormal) < 0.0 || n1.Dot(unitNormal) < 0.0) diagFlip = true;
             Vector3d c0 = u1.Cross(u3);
             Vector3d c1 = (u2 - u1).Cross(-u1);
             Vector3d c2 = (u3 - u2).Cross(u1 - u2);
