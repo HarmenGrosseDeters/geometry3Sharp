@@ -174,49 +174,58 @@ def check_r3_rounding():
     rng = random.Random(42)
     u_mach = 2.0 ** -53
     def gamma(n): return (n * u_mach) / (1.0 - n * u_mach)
-    fails, max_ratio = 0, 0.0
-    for _ in range(50000):
-        q = [rng.gauss(0, 1) for _ in range(4)]
-        qn = math.sqrt(sum(c * c for c in q))
-        q = [c / qn for c in q]
-        qd = [Decimal.from_float(c) for c in q]
-        qnd = sum(c * c for c in qd).sqrt()
-        qw, qx, qy, qz = [c / qnd for c in qd]
-        R_ex = [
-            [Decimal(1) - 2 * (qy * qy + qz * qz), 2 * (qx * qy - qz * qw), 2 * (qx * qz + qy * qw)],
-            [2 * (qx * qy + qz * qw), Decimal(1) - 2 * (qx * qx + qz * qz), 2 * (qy * qz - qx * qw)],
-            [2 * (qx * qz - qy * qw), 2 * (qy * qz + qx * qw), Decimal(1) - 2 * (qx * qx + qy * qy)],
-        ]
-        fw, fx, fy, fz = q
-        R_fl = [
-            [1.0 - 2.0 * (fy * fy + fz * fz), 2.0 * (fx * fy - fz * fw), 2.0 * (fx * fz + fy * fw)],
-            [2.0 * (fx * fy + fz * fw), 1.0 - 2.0 * (fx * fx + fz * fz), 2.0 * (fy * fz - fx * fw)],
-            [2.0 * (fx * fz - fy * fw), 2.0 * (fy * fz + fx * fw), 1.0 - 2.0 * (fx * fx + fy * fy)],
-        ]
-        dn = abs(sum(c * c for c in q) - 1.0)
-        dR_bound = 4.0 * dn + 16.0 * u_mach
-        v = [rng.uniform(-1e4, 1e4) for _ in range(3)]
-        p = [rng.uniform(-1e5, 1e5) for _ in range(3)]
-        res_fl = [(R_fl[i][0] * v[0] + R_fl[i][1] * v[1] + R_fl[i][2] * v[2]) + p[i] for i in range(3)]
-        vd, pd = [Decimal.from_float(c) for c in v], [Decimal.from_float(c) for c in p]
-        res_ex = [R_ex[i][0] * vd[0] + R_ex[i][1] * vd[1] + R_ex[i][2] * vd[2] + pd[i] for i in range(3)]
-        err = max(float(abs(Decimal.from_float(res_fl[i]) - res_ex[i])) for i in range(3))
-        v1 = sum(abs(c) for c in v)
-        bnd = max(
-            (gamma(3) + u_mach * (1.0 + gamma(3))) * sum(abs(R_fl[i][j]) * abs(v[j]) for j in range(3))
-            + u_mach * abs(p[i]) + (1.0 + gamma(3)) * (1.0 + u_mach) * dR_bound * v1
-            for i in range(3)
-        )
-        if err > bnd:
-            fails += 1
-        if bnd > 0:
-            max_ratio = max(max_ratio, err / bnd)
-    print(f"  50,000 random unit quaternions: fails={fails}, max(err/bound)={max_ratio:.4f}")
+
+    def run_batch(label, non_unit):
+        fails, max_ratio = 0, 0.0
+        for _ in range(25000):
+            scale = rng.uniform(0.1, 10.0) if non_unit else 1.0
+            raw = [rng.gauss(0, 1) * scale for _ in range(4)]
+            qn = math.sqrt(sum(c * c for c in raw))
+            q = [c / qn for c in raw]
+            # Exact Decimal normalized quaternion from the SAME input raw (when non_unit) or q (when unit)
+            src = raw if non_unit else q
+            qd = [Decimal.from_float(c) for c in src]
+            qnd = sum(c * c for c in qd).sqrt()
+            qw, qx, qy, qz = [c / qnd for c in qd]
+            R_ex = [
+                [Decimal(1) - 2 * (qy * qy + qz * qz), 2 * (qx * qy - qz * qw), 2 * (qx * qz + qy * qw)],
+                [2 * (qx * qy + qz * qw), Decimal(1) - 2 * (qx * qx + qz * qz), 2 * (qy * qz - qx * qw)],
+                [2 * (qx * qz - qy * qw), 2 * (qy * qz + qx * qw), Decimal(1) - 2 * (qx * qx + qy * qy)],
+            ]
+            fw, fx, fy, fz = q
+            R_fl = [
+                [1.0 - 2.0 * (fy * fy + fz * fz), 2.0 * (fx * fy - fz * fw), 2.0 * (fx * fz + fy * fw)],
+                [2.0 * (fx * fy + fz * fw), 1.0 - 2.0 * (fx * fx + fz * fz), 2.0 * (fy * fz - fx * fw)],
+                [2.0 * (fx * fz - fy * fw), 2.0 * (fy * fz + fx * fw), 1.0 - 2.0 * (fx * fx + fy * fy)],
+            ]
+            dn = abs(sum(c * c for c in q) - 1.0)
+            # Include normalization componentwise error (~4u) when raw was non-unit
+            dR_bound = 4.0 * dn + (32.0 if non_unit else 16.0) * u_mach
+            v = [rng.uniform(-1e4, 1e4) for _ in range(3)]
+            p = [rng.uniform(-1e5, 1e5) for _ in range(3)]
+            res_fl = [(R_fl[i][0] * v[0] + R_fl[i][1] * v[1] + R_fl[i][2] * v[2]) + p[i] for i in range(3)]
+            vd, pd = [Decimal.from_float(c) for c in v], [Decimal.from_float(c) for c in p]
+            res_ex = [R_ex[i][0] * vd[0] + R_ex[i][1] * vd[1] + R_ex[i][2] * vd[2] + pd[i] for i in range(3)]
+            err = max(float(abs(Decimal.from_float(res_fl[i]) - res_ex[i])) for i in range(3))
+            v1 = sum(abs(c) for c in v)
+            bnd = max(
+                (gamma(3) + u_mach * (1.0 + gamma(3))) * sum(abs(R_fl[i][j]) * abs(v[j]) for j in range(3))
+                + u_mach * abs(p[i]) + (1.0 + gamma(3)) * (1.0 + u_mach) * dR_bound * v1
+                for i in range(3)
+            )
+            if err > bnd:
+                fails += 1
+            if bnd > 0:
+                max_ratio = max(max_ratio, err / bnd)
+        print(f"  {label}: 25,000 trials, fails={fails}, max(err/bound)={max_ratio:.4f}")
+
+    run_batch("stored unit quaternions", non_unit=False)
+    run_batch("non-unit quaternions [0.1,10]", non_unit=True)
 
 
 def check_r7_bagger_full_wheel():
     print("\n=== R7: Bagger 288 full wheel (cants 0.08/0.09, +-1.7 m width) ===")
-    r_boom_max, r_xy_max, best_pt = 0.0, 0.0, None
+    r_boom_sampled, r_xy_max, best_pt = 0.0, 0.0, None
     for i in range(3600):
         th = 2.0 * math.pi * i / 3600.0
         for ly in (-1.7, 1.7):
@@ -224,14 +233,18 @@ def check_r7_bagger_full_wheel():
             p = rot_x(p, 0.09)
             rel = (p[0] + 81.0, p[1], p[2] - 18.2)
             rb = math.sqrt(dot(rel, rel))
-            if rb > r_boom_max:
-                r_boom_max = rb
+            if rb > r_boom_sampled:
+                r_boom_sampled = rb
                 best_pt = (10.8 * math.cos(th), ly, 10.8 * math.sin(th))
             r_xy_max = max(r_xy_max, math.hypot(rel[0] + 4.0, rel[1]))
+    # Exact triangle-inequality upper bound (zero sampling): ||relHub|| + ||wheelLocalMax||
+    r_hub_boom = math.hypot(81.0, 18.2)
+    r_wheel_local = math.hypot(10.8, 1.7)
+    r_boom_upper = r_hub_boom + r_wheel_local
     ws, wp = math.radians(50.0), math.radians(10.0)
-    r_xy_cons = 4.0 + r_boom_max
-    a_bound = ws * ws * r_xy_cons + 2.0 * abs(ws * wp) * r_boom_max + wp * wp * r_boom_max
-    print(f"  r_boom_max={r_boom_max:.4f} m, r_xy_max(level)={r_xy_max:.4f} m, pivot+r_boom={r_xy_cons:.4f} m, ||a||_bound={a_bound:.4f} m/unit^2")
+    r_xy_upper = 4.0 + r_boom_upper
+    a_bound = ws * ws * r_xy_upper + 2.0 * abs(ws * wp) * r_boom_upper + wp * wp * r_boom_upper
+    print(f"  r_boom_sampled={r_boom_sampled:.4f} m, r_boom_upper(triangle)={r_boom_upper:.4f} m, r_xy_max(level)={r_xy_max:.4f} m, pivot+r_boom_upper={r_xy_upper:.4f} m, ||a||_bound={a_bound:.4f} m/unit^2")
     for n in [2, 4, 8, 16, 32, 64]:
         dt = 1.0 / n
         max_lin = 0.0
@@ -247,6 +260,65 @@ def check_r7_bagger_full_wheel():
                 max_lin = max(max_lin, math.sqrt(dot(sub(pm, lin), sub(pm, lin))))
         bnd = (dt * dt / 8.0) * a_bound
         print(f"  N={n:2d}: max_lin_dev={max_lin:.6f} m, taylor_bound={bnd:.6f} m, tightness={bnd/max_lin:.3f}x")
+
+
+def check_fix_a_and_b():
+    print("\n=== Fix A: axis-free bound (L*dt^2)/(16*sin(dt/2)) <= (pi/16)*dt*L ===")
+    worst_jordan = 0.0
+    worst_tight = 0.0
+    for deg in [0.001, 0.1, 5, 15, 45, 90, 135, 179]:
+        dt = math.radians(deg)
+        r = 1.0
+        L = 2.0 * r * math.sin(dt / 2.0)
+        exact_bound = r * dt * dt / 8.0
+        jordan_bound = (math.pi / 16.0) * dt * L
+        tight_bound = (L * dt / 8.0) * min(math.pi / 2.0, 1.0 / (1.0 - dt * dt / 24.0))
+        worst_jordan = max(worst_jordan, exact_bound / jordan_bound)
+        worst_tight = max(worst_tight, exact_bound / tight_bound)
+        assert exact_bound <= jordan_bound + 1e-15
+        assert exact_bound <= tight_bound + 1e-15
+    print(f"  checked (0, 179 deg]: max(exact/jordan)={worst_jordan:.4f}, max(exact/tight)={worst_tight:.4f}")
+
+    print("\n=== Fix B: exact Hausdorff excess d(p, T(t_alpha)(q_bar)) <= eps_k + 0.5*dtheta*diam(f) ===")
+    rng = random.Random(7)
+    fails, max_ratio = 0, 0.0
+    for _ in range(50000):
+        # Random triangle in 3D, random screw step up to 179 deg + pitch
+        f = [tuple(rng.uniform(-3.0, 3.0) for _ in range(3)) for _ in range(3)]
+        dt = rng.uniform(1e-4, math.radians(179.0))
+        pitch = rng.uniform(-5.0, 5.0)
+        def screw(v, u):
+            r = rot_z(v, u * dt)
+            return (r[0], r[1], r[2] + u * pitch)
+        f0 = [screw(v, 0.0) for v in f]
+        f1 = [screw(v, 1.0) for v in f]
+        # Random point in conv(f0 U f1)
+        def rand_bary():
+            a, b = rng.random(), rng.random()
+            if a + b > 1.0:
+                a, b = 1.0 - a, 1.0 - b
+            return (a, b, 1.0 - a - b)
+        l0, l1 = rand_bary(), rand_bary()
+        alpha = rng.random()
+        p = tuple(
+            (1.0 - alpha) * sum(l0[j] * f0[j][c] for j in range(3))
+            + alpha * sum(l1[j] * f1[j][c] for j in range(3))
+            for c in range(3)
+        )
+        # Blended face point q_bar at t_alpha = alpha
+        q_bar = tuple((1.0 - alpha) * sum(l0[j] * f[j][c] for j in range(3)) + alpha * sum(l1[j] * f[j][c] for j in range(3)) for c in range(3))
+        true_pt = screw(q_bar, alpha)
+        dist = math.sqrt(dot(sub(p, true_pt), sub(p, true_pt)))
+        centroid = tuple(sum(f[j][c] for j in range(3)) / 3.0 for c in range(3))
+        r_cent = math.hypot(centroid[0], centroid[1])
+        eps_k = r_cent * dt * dt / 8.0
+        diam_f = max(math.sqrt(dot(sub(f[i], f[j]), sub(f[i], f[j]))) for i in range(3) for j in range(i + 1, 3))
+        bnd = eps_k + 0.5 * dt * diam_f
+        if dist > bnd + 1e-12:
+            fails += 1
+        if bnd > 0:
+            max_ratio = max(max_ratio, dist / bnd)
+    print(f"  50,000 random screw triangles: fails={fails}, max(dist/bound)={max_ratio:.4f}")
 
 
 def check_twist_and_sector():
@@ -279,4 +351,5 @@ if __name__ == "__main__":
     check_r2_screw_and_cancel()
     check_r3_rounding()
     check_r7_bagger_full_wheel()
+    check_fix_a_and_b()
     check_twist_and_sector()
