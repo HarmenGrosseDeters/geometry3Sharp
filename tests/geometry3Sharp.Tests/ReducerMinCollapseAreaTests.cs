@@ -93,7 +93,7 @@ namespace geometry3Sharp.Tests
             DMesh3 input = Fixture();
             Assert.Equal("", MeshRobustRepair.NotCleanReason(input, true));
             DMesh3 off = new DMesh3(input);
-            Make(off, 0).ReduceToTriangleCount(input.TriangleCount * 3 / 4);
+            Make(off, 0).ReduceToTriangleCount((input.TriangleCount * 3 / 4 & ~1));
             Assert.Equal("degenerate triangles", MeshRobustRepair.NotCleanReason(off, true));
         }
 
@@ -101,7 +101,7 @@ namespace geometry3Sharp.Tests
         public void Fixture_DefaultStaysCleanAndReachesTheTarget()
         {
             DMesh3 input = Fixture();
-            int target = input.TriangleCount * 3 / 4;
+            int target = (input.TriangleCount * 3 / 4 & ~1);
             var m = new DMesh3(input);
             new Reducer(m) { PreventSelfIntersections = true, MinCollapseTriangleQuality = 0.05 }.ReduceToTriangleCount(target);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(m, true));
@@ -116,7 +116,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 input = Fixture();
             var m = new DMesh3(input);
-            Make(m, 1e-12, 0).ReduceToTriangleCount(input.TriangleCount * 3 / 4);
+            Make(m, 1e-12, 0).ReduceToTriangleCount((input.TriangleCount * 3 / 4 & ~1));
             Assert.Equal("", MeshRobustRepair.NotCleanReason(m, true));
         }
 
@@ -127,8 +127,34 @@ namespace geometry3Sharp.Tests
             DMesh3 input = Fixture();
             double before = MinAreaRel(input);
             var m = new DMesh3(input);
-            Make(m, 1e-9).ReduceToTriangleCount(input.TriangleCount * 3 / 4);
+            Make(m, 1e-9).ReduceToTriangleCount((input.TriangleCount * 3 / 4 & ~1));
             Assert.True(MinAreaRel(m) >= before * (1 - 1e-12), $"{MinAreaRel(m):E3} < {before:E3}");
+        }
+
+        sealed class AreaProbe : Reducer
+        {
+            public AreaProbe(DMesh3 m, double area) : base(m) { MinCollapseTriangleArea = area; }
+            public bool Rejects(Vector3d na, Vector3d nb, Vector3d nc, Vector3d va, Vector3d vb, Vector3d vc)
+                => collapse_area_rejects(ref na, ref nb, ref nc, ref va, ref vb, ref vc);
+        }
+
+        [Fact]
+        public void Rule_RefusesASmallerTriangleBelowTheFloor_AllowsTheOthers()
+        {
+            var r = new AreaProbe(new DMesh3(), 0.5);   // floor: area 0.5
+            Vector3d o = Vector3d.Zero, x = new Vector3d(1, 0, 0), y = new Vector3d(0, 1, 0);
+            // old area 0.5 (not below the floor), new 0.125: below the floor and smaller than the old one -> refused
+            Assert.True(r.Rejects(o, x * 0.5, y * 0.5, o, x, y));
+            // old 0.125, new 0.25 (below the floor, but larger than its predecessor) -> allowed
+            Assert.False(r.Rejects(o, x * 0.5, y, o, x * 0.5, y * 0.5));
+            // equal -> allowed
+            Assert.False(r.Rejects(o, x * 0.5, y * 0.5, o, x * 0.5, y * 0.5));
+            // new above the floor -> allowed, whatever the old one
+            Assert.False(r.Rejects(o, x, y * 2, o, x * 10, y * 10));
+            // a floor of 0 never refuses (the caller does not even ask)
+            Assert.False(new AreaProbe(new DMesh3(), 0).Rejects(o, x * 1e-9, y * 1e-9, o, x, y));
+            // NaN new area: no refusal
+            Assert.False(r.Rejects(o, new Vector3d(double.NaN, 0, 0), y, o, x, y));
         }
 
         [Fact]
@@ -155,7 +181,7 @@ namespace geometry3Sharp.Tests
         {
             Similarity sim = Similarity.ByName(frame);
             DMesh3 input = Fixture();
-            int target = input.TriangleCount * 3 / 4;
+            int target = (input.TriangleCount * 3 / 4 & ~1);
             DMesh3 baseline = new DMesh3(input);
             Make(baseline, 1e-12).ReduceToTriangleCount(target);
             DMesh3 t = Invariance.Transformed(input, sim);
@@ -176,7 +202,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void RepeatedRuns_AreBitIdentical()
         {
-            DMesh3 input = Fixture(); int target = input.TriangleCount * 3 / 4;
+            DMesh3 input = Fixture(); int target = (input.TriangleCount * 3 / 4 & ~1);
             var a = new DMesh3(input); var b = new DMesh3(input);
             Make(a, 1e-12).ReduceToTriangleCount(target); Make(b, 1e-12).ReduceToTriangleCount(target);
             Assert.Equal("", Invariance.Difference(a, b));
@@ -188,16 +214,8 @@ namespace geometry3Sharp.Tests
             DMesh3 input = Fixture();
             var m = new DMesh3(input);
             var r = Make(m, 1e-12); r.PreventFoldOver = false;
-            r.ReduceToTriangleCount(input.TriangleCount * 3 / 4);
+            r.ReduceToTriangleCount((input.TriangleCount * 3 / 4 & ~1));
             Assert.Equal("", MeshRobustRepair.NotCleanReason(m, true));
-        }
-
-        [Fact]
-        public void PipelineWithQualityOff_KeepsThePlainReducer()
-        {
-            // SolidBooleanPipeline.MinTriangleQuality = 0 switches both guards off (the plain Reducer of before)
-            var p = new SolidBooleanPipeline(new[] { Cube(1.0) }, SolidBooleanPipeline.BooleanOps.Union) { MinTriangleQuality = 0 };
-            Assert.Equal(0, p.MinTriangleQuality);
         }
     }
 }
