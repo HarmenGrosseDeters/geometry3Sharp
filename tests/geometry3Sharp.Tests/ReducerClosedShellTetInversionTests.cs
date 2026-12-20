@@ -296,21 +296,77 @@ namespace geometry3Sharp.Tests
             Assert.True(SignedVolume(mGuard) > 0);
         }
 
-        [Fact]
-        public void Bipyramid_ZeroVolumeBefore_IsNotBlocked()
+        [Theory]
+        [InlineData(true, false)]
+        [InlineData(false, true)]
+        [InlineData(true, true)]
+        [InlineData(false, false)]
+        public void Bipyramid_ZeroVolumeBefore_CollapsingToNonZeroTet_IsNotBlocked(bool preventFold, bool preventSI)
         {
-            // Both apices lie in z = 0 => vol6 == 0, no orientation to invert.
+            // Both apices strictly above z = 0 with exact vol6 == 0:
+            //   c=(0,0,0), d=(1,0,0), e=(0,1,0) => 6*vol6 = p4.z*(1 - p3.y) + p4.y*p3.z
+            //   p3=(0.25, 2.0, 1.0), p4=(0.25, 0.5, 0.5) => 0.5*(1 - 2.0) + 0.5*1.0 = 0.0 (exact binary floats).
+            // Collapsing v3 onto v4 yields a non-zero positive tet (6*vol4 = p4.z = +0.5 > 0), so signBefore == 0
+            // must skip the guard; removing the signBefore == 0 check (mutant M4) rejects all 4 configs (stays 6).
             DMesh3 m = Bipyramid(
-                p3: new Vector3d(0.8, -0.5, 0.0),
-                p4: new Vector3d(0.3, 0.3, 0.0),
+                p3: new Vector3d(0.25, 2.0, 1.0),
+                p4: new Vector3d(0.25, 0.5, 0.5),
                 pC: new Vector3d(0, 0, 0),
                 pD: new Vector3d(1, 0, 0),
                 pE: new Vector3d(0, 1, 0));
+            Assert.True(m.IsClosed());
             Assert.Equal(0.0, SignedVolume(m));
-            var r = new Reducer(m) { PreventFoldOver = true, MinCollapseTriangleQuality = 0 };
-            r.SetExternalConstraints(FixAllExcept(m, 1));
+            var r = new Reducer(m) { PreventFoldOver = preventFold, PreventSelfIntersections = preventSI, MinCollapseTriangleQuality = 0 };
+            r.SetExternalConstraints(FixAllExcept(m, 0));
             r.ReduceToTriangleCount(4);
             Assert.Equal(4, m.TriangleCount);
+            Assert.True(m.IsClosed());
+            Assert.True(SignedVolume(m) > 0);
+        }
+
+        [Fact]
+        public void NonClosingShell_With3_4_Edge_IsAllowed()
+        {
+            // Closed 8-triangle mesh built by splitting the bipyramid's closing face (d, c, e) with an interior vertex f:
+            // v3 (deg 3) is still adjacent to v4 (deg 4) with identical t0, t1, t3, t4a, t4b templates and the same
+            // coordinates (so Bipyramid6Corners vs Tet4Corners reports signBefore=+1, signAfter=-1), but the face across
+            // edge (c, d) is (d, c, f) with f != e, so this is NOT a 6-triangle bipyramid.
+            // Removing the closing-face check (mutant M11) falsely refuses the collapse (stays 8 triangles).
+            var m = new DMesh3();
+            m.AppendVertex(new Vector3d(0.8, -0.5, -0.05)); // 0 = v3 (deg 3)
+            m.AppendVertex(new Vector3d(0.3, 0.3, 1.0));    // 1 = v4 (deg 4)
+            m.AppendVertex(new Vector3d(0, 0, 0));          // 2 = c
+            m.AppendVertex(new Vector3d(1, 0, 0));          // 3 = d
+            m.AppendVertex(new Vector3d(0, 1, 0));          // 4 = e
+            m.AppendVertex(new Vector3d(0.3, 0.3, -0.5));   // 5 = f
+            m.AppendTriangle(0, 1, 2);
+            m.AppendTriangle(1, 0, 3);
+            m.AppendTriangle(0, 2, 3);
+            m.AppendTriangle(2, 1, 4);
+            m.AppendTriangle(1, 3, 4);
+            m.AppendTriangle(3, 2, 5);
+            m.AppendTriangle(2, 4, 5);
+            m.AppendTriangle(4, 3, 5);
+            Assert.True(m.CheckValidity(false, FailMode.ReturnOnly));
+            Assert.True(m.IsClosed());
+            Assert.Equal(8, m.TriangleCount);
+            Assert.Equal(3, m.GetVtxEdgeCount(0));
+            Assert.Equal(4, m.GetVtxEdgeCount(1));
+            Assert.True(SignedVolume(m) > 0);
+
+            int targetEdge = m.FindEdge(0, 1);
+            Assert.NotEqual(DMesh3.InvalidID, targetEdge);
+            var r = new DirectCollapseReducer(m) { PreventFoldOver = true, PreventSelfIntersections = false, MinCollapseTriangleQuality = 0 };
+            string res = r.TryCollapse(targetEdge, m.GetVertex(0));
+            Assert.Equal("Ok_Collapsed", res);
+            Assert.Equal(6, m.TriangleCount);
+            Assert.True(m.IsClosed());
+        }
+
+        sealed class DirectCollapseReducer : Reducer
+        {
+            public DirectCollapseReducer(DMesh3 m) : base(m) { }
+            public string TryCollapse(int edgeId, Vector3d newPos) => CollapseEdge(edgeId, newPos, out _).ToString();
         }
 
         [Fact]
@@ -327,7 +383,7 @@ namespace geometry3Sharp.Tests
 
             var r = new Reducer(m) { PreventFoldOver = true, PreventSelfIntersections = false, MinCollapseTriangleQuality = 0 };
             r.SetExternalConstraints(cons);
-            r.ReduceToTriangleCount(10);
+            r.ReduceToTriangleCount(8);
             var mcc = new MeshConnectedComponents(m);
             mcc.FindConnectedT();
             Assert.Equal(2, mcc.Count);
