@@ -94,7 +94,7 @@ DT_ANCHORS = [
      '29cf6bd012efcd513c594d6a3970643f869fc9ba09871b5b3814a207c7f843ad'),
 ]
 
-# Selection-relevant gate classes (matching MeshAlphaWrap.cs:1195-1255)
+# Selection-relevant gate classes (matching MeshAlphaWrap partials)
 KIND_NOOP = 0             # Drop / Requeue / GateRejected: R = {C, N}, W = empty
 KIND_INSERT = 1           # GateInsert (succeeded):        R = W = {C, N} U Cav U Outer(Cav)
 KIND_CARVE = 2            # GateCarve:                     R = {C, N}, W = {C}
@@ -249,13 +249,13 @@ def current_reservation_obligations():
 
 
 def deferral_and_progress_obligations():
-    """Model a 4-gate round selection with real consumed/kept/deferred accounting (MeshAlphaWrap.cs:989-1031)."""
+    """Model a 4-gate round selection with real consumed/kept/deferred accounting (MeshAlphaWrap partials)."""
     rows = []
     n_cells, n_gates = 6, 4
     _, kind, c_cell, n_cell, in_cav, in_outer, _, prem = _build_round_model('prog', n_cells, n_gates, enforce_pop_dedup=True)
     _, _, not_clashed = _select_expressions(kind, c_cell, n_cell, in_cav, in_outer, n_cells)
 
-    # Match MeshAlphaWrap.cs:999-1030:
+    # Match MeshAlphaWrap partials:
     # - GateDrop / GateRejected / rejected GateInsert -> consumed (neither in roundKept nor roundDeferred)
     # - GateRequeue / GateInsert (succeeded) / GateCarve -> added to roundKept
     # - clashing gate -> added to roundDeferred
@@ -403,7 +403,7 @@ def conflict_tightness_obligations():
 
 def _pop_and_select(raw_gates, mark_outer_on_insert=True, check_outer_on_insert=True,
                     mark_n_on_carve=False, check_n_on_carve=True):
-    """Mirror MeshAlphaWrap.cs:957-1031: pop-time roundInner[c] dedup followed by Step 3 selection."""
+    """Mirror MeshAlphaWrap partials: pop-time roundInner[c] dedup followed by Step 3 selection."""
     seen_inner = set()
     round_gates, deferred = [], []
     for g in raw_gates:
@@ -472,7 +472,7 @@ def _apply_and_compute_pushes(cn, labels, kept_gates):
         elif g['kind'] == KIND_CARVE:
             lbl_post[g['c']] = False  # Outside
 
-    # Step 5: compute_pushes from post-round state (MeshAlphaWrap.cs:1220-1233)
+    # Step 5: compute_pushes from post-round state (MeshAlphaWrap partials)
     pushes = []
     for gi, g in enumerate(kept_gates):
         if g['kind'] == KIND_INSERT:

@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 
 import alpha_wrap_carving
-from check_pilot_obligations import ROOT, run_test, source_contract
+from check_pilot_obligations import ROOT, run_test, source_contract, read_source
 
 
 class AlphaWrapCarvingTests(TestCase):
@@ -70,7 +70,7 @@ class AlphaWrapCarvingTests(TestCase):
         ):
             with self.subTest(source=source, mutation=before), TemporaryDirectory() as directory:
                 root = Path(directory)
-                original = (ROOT / source).read_text(encoding='utf-8-sig')
+                original = read_source(source)
                 altered = original.replace(before, after, 1)
                 self.assertNotEqual(original, altered)
                 copy = root / source

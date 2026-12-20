@@ -326,7 +326,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(10000L + 7L * (r.InitialIntersections + r.InitialDegenerate + r.InitialFalseContacts), r.MaxEvaluations);
         }
 
-        // ---------------------------------------------------------------- mesh_ops/MeshAlphaWrap.cs (pulled_pinch_point)
+        // ---------------------------------------------------------------- mesh_ops/MeshAlphaWrap.Carving.cs (pulled_pinch_point)
 
         // the private pinch point of PullPinchPoints, called on a computed wrap (its triangulation, oracle and offset stay after Compute):
         // the point of the offset projection of a circumcenter cc pulled back until it lies depth inside the circumsphere of cell c

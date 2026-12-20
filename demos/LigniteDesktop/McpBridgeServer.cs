@@ -96,6 +96,7 @@ namespace LigniteDesktop
                     return;
                 }
                 if (ctx.Request.ContentLength64 > MaxBodyBytes) {
+                    await DrainAsync(ctx.Request.InputStream);
                     await WriteJsonAsync(ctx.Response, 413, "{\"error\":\"body too large\"}");
                     return;
                 }
@@ -104,6 +105,7 @@ namespace LigniteDesktop
                 int got = 0, n;
                 while (got < buf.Length && (n = await sr.ReadAsync(buf, got, buf.Length - got)) > 0) got += n;   // chunked bodies have no length up front
                 if (got > MaxBodyBytes) {
+                    await DrainAsync(ctx.Request.InputStream);
                     await WriteJsonAsync(ctx.Response, 413, "{\"error\":\"body too large\"}");
                     return;
                 }
@@ -118,6 +120,17 @@ namespace LigniteDesktop
             } catch (Exception ex) {
                 try { await WriteJsonAsync(ctx.Response, 500, JsonSerializer.Serialize(new { error = ex.Message })); } catch { }
             }
+        }
+
+        /// <summary> reads and drops what a refused body still sends (bounded), so the client has finished writing when the 413 arrives; answering and closing with unread data resets the connection ("Broken pipe" at the client instead of the 413, seen under load) </summary>
+        static async Task DrainAsync(Stream input)
+        {
+            try {
+                var junk = new byte[81920];
+                long left = 8L * MaxBodyBytes;
+                int n;
+                while (left > 0 && (n = await input.ReadAsync(junk, 0, junk.Length).ConfigureAwait(false)) > 0) left -= n;
+            } catch (Exception) { /* the client went away: nothing to drain */ }
         }
 
         static async Task WriteJsonAsync(HttpListenerResponse resp, int status, string json)
@@ -239,6 +252,14 @@ namespace LigniteDesktop
                     Schema(new JsonObject { ["last"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["default"] = 50 } })),
                 Tool("set_language", "Switch the LigniteDesktop UI language live between English ('en') and German ('de').",
                     Schema(new JsonObject { ["language"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray { "en", "de" } } }, "language")),
+                Tool("set_visual_options", "Toggle terrain AO/self-shadows and 3D UV-atlas cut faces, optionally maximize the window, set time scale, or reset the rolling frame-time window.",
+                    Schema(new JsonObject {
+                        ["terrainShadowsAndAo"] = new JsonObject { ["type"] = "boolean" },
+                        ["showExactCutAtlas"] = new JsonObject { ["type"] = "boolean" },
+                        ["maximize"] = new JsonObject { ["type"] = "boolean" },
+                        ["timeScale"] = new JsonObject { ["type"] = "number", ["minimum"] = 1, ["maximum"] = 3000 },
+                        ["resetFrameStats"] = new JsonObject { ["type"] = "boolean" }
+                    })),
                 Tool("start_auto_mode", "Plan and start multi-excavator & multi-spreader operation (optionally inside excZone/dumpZone polygons).",
                     Schema(new JsonObject {
                         ["excavators"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 4, ["default"] = 3 },

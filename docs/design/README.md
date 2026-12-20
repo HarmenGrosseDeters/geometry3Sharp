@@ -23,6 +23,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [EXACT_FALLBACK_MONOMIALS.md](EXACT_FALLBACK_MONOMIALS.md) | **Test-coupled:** Stack-allocated monomial kernels for exact double predicates at any exponent |
 | [MITERED_SHELL_CELLS.md](MITERED_SHELL_CELLS.md) | Mitered offset: disjoint shell cells instead of overlapping prisms; counting prototype (3.6x to 6.1x fewer pieces on convex inputs), exact shared walls, where the partition applies (#2040) |
 | [MITERED_OFFSET_STRATEGY.md](MITERED_OFFSET_STRATEGY.md) | Holistic strategy & architectural review of `MeshMiteredOffset`: full issue & nightly failure inventory, per-stage fixed-corpus measurements, literature check, ranked root causes, alternatives, and ordered work packages (no library code) |
+| [MITERED_OFFSET_ALGORITHM.md](MITERED_OFFSET_ALGORITHM.md) | High-level algorithm document of `MeshMiteredOffset`: phases P0-P6 with contracts, invariants, failure modes linked to issues, pseudocode naming the real functions, decisions and dropped ideas (no library code) |
 | [MITERED_VERTEX_POOL_DECISION.md](MITERED_VERTEX_POOL_DECISION.md) | Decision note for the owner: shared vertex pool of `MeshMiteredOffset` (why the nightly seeds `1017179` and `1017371` fail, four options with prior art, effect on output and API, recommendation) |
 | [EXACT_LIMB_SIGNS.md](EXACT_LIMB_SIGNS.md) | Exact sign stages on stack limbs |
 | [EXACT_VOLUME_SIGN.md](EXACT_VOLUME_SIGN.md) | Exact sign of signed mesh volume for zero-volume sheet removal |
@@ -64,6 +65,8 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [BOOLEAN_PROPERTY_TESTS.md](BOOLEAN_PROPERTY_TESTS.md) | Metamorphic and property-based tests (CsCheck) for booleans |
 | [PIPELINE_GRID_STEP.md](PIPELINE_GRID_STEP.md) | The opt-in Grid step of `SolidBooleanPipeline`: the snapping cell derived from the data (2^12 ulp of the largest coordinate), its limits and prior art |
 | [SHEET_EXTENSION.md](SHEET_EXTENSION.md) | Continuing a cutting sheet that ends just short of the workpiece's surface, per rim edge up to the first exit, verified exactly; diagnosis and helper built (`gs.MeshSheetExtension`), pipeline option (not built) |
+| [SWEPT_VOLUME.md](SWEPT_VOLUME.md) | Exact polyhedral swept volumes (`g3.ExactMeshSweptVolume`): PR 1 translational 2-cycle with exact shared-wall cancellation and void preservation (proved); PR 2 rigid rotation explicitly gated/unproven pending Opus cross-check, declared side, and halving test |
+| [CONVEX_HULL_3D.md](CONVEX_HULL_3D.md) | Exact 3D convex hull (`g3.ConvexHull3`, `ComputeExactGrid`) via shared generic Quickhull, BFS coplanar facet merge, exact volume, `PointLocation`, `Support`, and `IsClosedMeshConvex` (PR 1 of #3077) |
 
 ---
 
@@ -71,9 +74,11 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 
 | Document | Topic |
 |---|---|
+| [ALPHA_WRAP_LOST_PART_RETRY.md](ALPHA_WRAP_LOST_PART_RETRY.md) | Opt-in retry of the alpha wrap at alpha x2, x4 after a lost-part refusal (#3019) |
 | [ALPHA_WRAP_PAPER_NOTES.md](ALPHA_WRAP_PAPER_NOTES.md) | Paper notes on Portaneri et al. (2022) alpha wrapping |
 | [ALPHA_WRAP_MANIFOLD_QUALITY.md](ALPHA_WRAP_MANIFOLD_QUALITY.md) | Quality-aware manifold step for `MeshAlphaWrap` |
 | [ALPHA_WRAP_QUALITY.md](ALPHA_WRAP_QUALITY.md) | Alpha wrap quality pass (stage 7b) |
+| [REPAIR_ALGORITHM.md](REPAIR_ALGORITHM.md) | Algorithm of the robust repair pipeline R0-R9 incl. the alpha wrap: contracts, invariants, failure modes, open problems |
 | [ALPHA_WRAP_ROUNDS.md](ALPHA_WRAP_ROUNDS.md) | Round-based parallel carving determinism and guarantees |
 | [ALPHA_WRAP_BUDGET_CORRECTION.md](ALPHA_WRAP_BUDGET_CORRECTION.md) | Raw-size budget of the alpha wrap: correcting the estimate with the real count (draft, #2430) |
 | [ALPHA_WRAP_FEATURE_VALIDITY.md](ALPHA_WRAP_FEATURE_VALIDITY.md) | Validity theorem and proof for the sharp-feature pass (`AlphaWrapFeaturePass`): checked moves, splits and flips keep the wrap closed, manifold, intersection-free and enclosing |
@@ -86,6 +91,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [VOLUME_EMPTY_REST_CERTIFICATE.md](VOLUME_EMPTY_REST_CERTIFICATE.md) | Certified empty-rest solid-angle cover (`VolumeEmptyRestCertificate`) and $O(\log C)$ component-box sampling for volume IoU checks (`#2142` lever 2a) |
 | [BOUNDED_SIMPLIFICATION.md](BOUNDED_SIMPLIFICATION.md) | Simplification with certified two-sided Hausdorff bounds |
 | [ENVELOPE.md](ENVELOPE.md) | Polyhedral envelope containment (`MeshEnvelope`) |
+| [REDUCER_REMESHER_ALGORITHM.md](REDUCER_REMESHER_ALGORITHM.md) | Reducer and Remesher algorithms by phase: contracts, invariants, pseudocode, SI guard, failure modes, decisions, measured shares |
 | [REDUCER_REMESHER_20.md](REDUCER_REMESHER_20.md) | Reducer / Remesher 2.0 baseline and target proposal |
 | [REDUCER_SPECULATIVE_CERTIFICATION.md](REDUCER_SPECULATIVE_CERTIFICATION.md) | Speculative parallel `MaxDeviation` certification study (closed) |
 | [PARTITIONED_REDUCTION_HANDOVER.md](PARTITIONED_REDUCTION_HANDOVER.md) | Historical handover for `PartitionedReducer` |
@@ -164,6 +170,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [FWN_OPEN_PROPAGATION_BOUND.md](FWN_OPEN_PROPAGATION_BOUND.md) | Certified order-3 / order-4 `FastWindingNumber` error bound (`B_signed3_split2`) and open-mesh sign propagation in `WindingNumberOctree` (`#2427`, PR #2712) |
 | [MESH_OFFSET.md](MESH_OFFSET.md) | Certified mesh offsetting (`MeshOffset`) |
 | [MESH_OFFSET_NARROW_BAND.md](MESH_OFFSET_NARROW_BAND.md) | Sparse band by hierarchical Lipschitz pruning for `MeshOffset` (#2624) |
+| [MESH_OFFSET_ALGORITHM.md](MESH_OFFSET_ALGORITHM.md) | High-level algorithm of `MeshOffset` and its dual contouring: phases, contracts, invariants, failure modes, decisions, open problems |
 | [MESH_OFFSET_SERIAL_STAGES.md](MESH_OFFSET_SERIAL_STAGES.md) | Serial stages of the `MeshOffset` contour phase: measurement plan and bit-identical parallelization levers (#2724, #2623) |
 | [MESH_OFFSET_ACUTE_EDGES.md](MESH_OFFSET_ACUTE_EDGES.md) | Design note: the tip loss of `MeshOffset` closings at acute convex edges (#2191), four options, refinement inside the sparse band, recommendation |
 | [MESH_OFFSET_CREASE_BAND.md](MESH_OFFSET_CREASE_BAND.md) | Design note: band-uncertified `MeshOffset` results at creases (#2623, #2191): mechanism, four options (refine flagged cells, guarded vertex projection, finer cell, keep), pre-registered measurement plan |
@@ -184,6 +191,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [TET_CDT_DESIGN.md](TET_CDT_DESIGN.md) | P4(c) design study (2026-12-13): input-conforming exact CDT after Diazzi et al. 2023, kernel gap, optional exact-resolve repair, quality after the CDT, cost, staged spike with stop rules (#2736) |
 | [POLYHEDRAL_CUT_CELL_MESHING.md](POLYHEDRAL_CUT_CELL_MESHING.md) | Exact symbolic polyhedral & cut-cell volumetric meshing from `ExactMeshPartition` (`PolyhedralMesh3`, `PolyhedralCutCellMesher`) |
 | [QUAD_REMESHING.md](QUAD_REMESHING.md) | Quad remeshing (`CrossField`, `PositionField`, `QuadRemesher`, `DPolyMesh`) |
+| [QUAD_REMESHER_ALGORITHM.md](QUAD_REMESHER_ALGORITHM.md) | High-level algorithm of `QuadRemesher` (Q0–Q6: `CrossField`, `IntegrableFrames`, `PositionField`, extraction/repairs, `QuadFlowRepair`, `QuadHoleFill`, retry ladder, Thingi10K `#2535` limits) |
 | [QUAD_EXTRACTION_GUARANTEE.md](QUAD_EXTRACTION_GUARANTEE.md) | Quad extraction with a closure guarantee (#2338 R2): the embedded-graph invariant, a fallback extraction against a QEx-style integer-grid map extraction, upper bounds and recommendation (design, no code) |
 | [GEODESICS.md](GEODESICS.md) | Geodesic distances with accuracy bounds (`PolyhedralGeodesicDistance`, exact oracle) |
 | [AFFINE_LOGMAP_GATE.md](AFFINE_LOGMAP_GATE.md) | Affine heat log map accuracy gate evaluation (closed) |

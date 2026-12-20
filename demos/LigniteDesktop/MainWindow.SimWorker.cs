@@ -110,9 +110,6 @@ namespace LigniteDesktop
             public float EffectiveTimeScale;
             public string WorkerError;
             public long WorkerErrorCount;
-            /// <summary> the exact-cut counter and chunk count of the store when the worker built this snapshot (the render thread's atlas sync compares these instead of reading the live store) </summary>
-            public long ExactCuts = -1;
-            public int ExactChunkCount = -1;
             public EgoHudSnapshot EgoHud;
         }
 
@@ -136,8 +133,14 @@ namespace LigniteDesktop
         }
 
         SimulationWorker<SimRenderSnapshot, SimOverlaySnapshot> _simWorker;
+        CutAtlasWorker _cutAtlasWorker;
         long _appliedSimVersion = -1;
         long _appliedOverlayVersion = -1;
+        long _appliedCutAtlasEpoch = -1;
+        long _appliedCutAtlasVersion = -1;
+        readonly Dictionary<(int Cx, int Cy), ulong> _submittedAtlasHashes = new Dictionary<(int, int), ulong>();
+        long _submittedAtlasEpoch = 1;
+        bool _cutAtlasEnabled = true;
         double _uiTelemetryTimer;
         volatile bool _conveyorEnabled = true;
         HeroExcavatorPose _heroPose = new HeroExcavatorPose(0f, 0f, 0f);
@@ -151,91 +154,6 @@ namespace LigniteDesktop
         volatile bool _egoIgnoreBreakdowns;
         volatile bool _egoReallyFunMode;
         volatile float _egoFunSpeedScale = 60f;
-
-        // Off-thread cut-atlas sync state (serialized latest-hash-wins pump so older Task.Run builds never overwrite newer cuts)
-        readonly Dictionary<(int, int), ulong> _workerAtlasHashes = new Dictionary<(int, int), ulong>();
-        readonly object _atlasPumpLock = new object();
-        readonly Dictionary<(int, int), (int Cx, int Cy, ulong Hash, g3.DMesh3 Surface)> _atlasPendingWork = new Dictionary<(int, int), (int, int, ulong, g3.DMesh3)>();
-        readonly Dictionary<(int, int), ulong> _atlasLatestHash = new Dictionary<(int, int), ulong>();
-        bool _atlasPumpRunning;
-        long _workerLastAtlasExactCuts = -1;
-        long _workerLastAtlasGridCuts = -1;
-        int _workerLastAtlasChunkCount = -1;
-
-        void DispatchChangedCutAtlasChunksOnWorker(DgmTileStore store)
-        {
-            var ew = store?.ExactWorld;
-            if (ew == null) return;
-            long cuts = store.ExactCuts;
-            long gridCuts = store.GridCuts;
-            int chunks = ew.ChunkCount;
-            if (cuts == _workerLastAtlasExactCuts && gridCuts == _workerLastAtlasGridCuts && chunks == _workerLastAtlasChunkCount) return;
-            _workerLastAtlasExactCuts = cuts;
-            _workerLastAtlasGridCuts = gridCuts;
-            _workerLastAtlasChunkCount = chunks;
-
-            var snapshot = ew.SnapshotChunks();
-            var liveKeys = new HashSet<(int, int)>(snapshot.Count);
-            var toBuild = new List<(int Cx, int Cy, ulong Hash, g3.DMesh3 Surface)>();
-            foreach (var c in snapshot) {
-                var key = (c.Cx, c.Cy);
-                liveKeys.Add(key);
-                if (_workerAtlasHashes.TryGetValue(key, out ulong prev) && prev == c.Hash) continue;
-                _workerAtlasHashes[key] = c.Hash;
-                var surf = ExactCutAtlasBuilder.ExtractExposedCutSurface(c.Mesh, c.X0, c.X1, c.Y0, c.Y1, store.ZMin, store);
-                toBuild.Add((c.Cx, c.Cy, c.Hash, surf));
-            }
-            if (_workerAtlasHashes.Count > liveKeys.Count) {
-                var stale = new List<(int, int)>();
-                foreach (var k in _workerAtlasHashes.Keys) if (!liveKeys.Contains(k)) stale.Add(k);
-                foreach (var k in stale) _workerAtlasHashes.Remove(k);
-            }
-            Viewport?.PublishCutAtlasLiveKeys(liveKeys);
-
-            lock (_atlasPumpLock) {
-                // Drop any queued work for invalidated chunks
-                if (_atlasPendingWork.Count > 0) {
-                    var drop = new List<(int, int)>();
-                    foreach (var k in _atlasPendingWork.Keys) if (!liveKeys.Contains(k)) drop.Add(k);
-                    foreach (var k in drop) { _atlasPendingWork.Remove(k); _atlasLatestHash.Remove(k); }
-                }
-                foreach (var b in toBuild) {
-                    var key = (b.Cx, b.Cy);
-                    _atlasLatestHash[key] = b.Hash;
-                    _atlasPendingWork[key] = b;
-                }
-                if (_atlasPumpRunning || _atlasPendingWork.Count == 0) return;
-                _atlasPumpRunning = true;
-            }
-
-            // Single serialized background pump: never lets an older slow UVAtlasGenerator overwrite a newer cut mesh.
-            var vp = Viewport;
-            System.Threading.Tasks.Task.Run(() => {
-                while (true) {
-                    (int Cx, int Cy, ulong Hash, g3.DMesh3 Surface) item;
-                    lock (_atlasPumpLock) {
-                        if (_atlasPendingWork.Count == 0) { _atlasPumpRunning = false; return; }
-                        var e = _atlasPendingWork.GetEnumerator();
-                        e.MoveNext();
-                        var k = e.Current.Key;
-                        item = e.Current.Value;
-                        _atlasPendingWork.Remove(k);
-                    }
-                    bool hasSurf = item.Surface != null && item.Surface.TriangleCount > 0;
-                    var atlas = hasSurf ? ExactCutAtlasBuilder.BuildAtlas(item.Surface) : default;
-
-                    bool stillLatest;
-                    lock (_atlasPumpLock) {
-                        stillLatest = _atlasLatestHash.TryGetValue((item.Cx, item.Cy), out ulong cur) && cur == item.Hash;
-                    }
-                    if (!stillLatest) continue;
-                    if (hasSurf && atlas.Ok && atlas.Indices.Length > 0)
-                        vp?.EnqueueBuiltCutAtlasChunk(item.Cx, item.Cy, item.Hash, atlas.Positions, atlas.Normals, atlas.UVs, atlas.Indices, atlas.ChartCount);
-                    else
-                        vp?.EnqueueBuiltCutAtlasChunk(item.Cx, item.Cy, item.Hash, null, null, null, null, 0);
-                }
-            });
-        }
 
         // Rolling worker tick + Ego Mode step trace (read via MCP get_perf_trace and Copy Trace button)
         readonly object _traceLock = new object();
@@ -343,6 +261,8 @@ namespace LigniteDesktop
 
         void InitSimulationWorker()
         {
+            _cutAtlasWorker = new CutAtlasWorker();
+            _submittedAtlasEpoch = _cutAtlasWorker.Epoch;
             _auto.EgoEngine = _egoEngine;
             _simWorker = new SimulationWorker<SimRenderSnapshot, SimOverlaySnapshot>(
                 isActive: IsBackgroundSimActive,
@@ -351,6 +271,61 @@ namespace LigniteDesktop
                 buildSnapshot: BuildSimSnapshotOnWorker,
                 buildOverlay: BuildSimOverlayOnWorker,
                 onWorkerError: OnSimulationWorkerError);
+        }
+
+        /// <summary>
+        /// Resets background UV-atlas chunk state for a freshly loaded terrain (must be called inside <see cref="AcquireSimExclusive"/>).
+        /// </summary>
+        void ResetCutAtlasForNewTerrain()
+        {
+            _submittedAtlasHashes.Clear();
+            _appliedCutAtlasEpoch = -1;
+            _appliedCutAtlasVersion = -1;
+            if (_cutAtlasWorker != null)
+                _submittedAtlasEpoch = _cutAtlasWorker.Reset();
+        }
+
+        /// <summary>
+        /// Extracts private exposed cut surfaces ONLY for chunks whose hash changed since the last submission and
+        /// enqueues them to <see cref="CutAtlasWorker"/> without blocking. Called on the simulation worker thread
+        /// (or inside <see cref="AcquireSimExclusive"/>) while the caller already owns <paramref name="store"/>.
+        /// </summary>
+        void SubmitChangedCutChunksToAtlas(DgmTileStore store)
+        {
+            if (_cutAtlasWorker == null || !Volatile.Read(ref _cutAtlasEnabled) || store?.ExactWorld == null)
+                return;
+
+            long epoch = _cutAtlasWorker.Epoch;
+            if (_submittedAtlasEpoch != epoch) {
+                _submittedAtlasHashes.Clear();
+                _submittedAtlasEpoch = epoch;
+            }
+
+            var ew = store.ExactWorld;
+            var snapshot = ew.SnapshotChunks();
+            var liveKeys = new HashSet<(int, int)>(snapshot.Count);
+            List<(int Cx, int Cy, ulong Hash, g3.DMesh3 Surface)> changed = null;
+
+            foreach (var c in snapshot) {
+                var key = (c.Cx, c.Cy);
+                liveKeys.Add(key);
+                if (_submittedAtlasHashes.TryGetValue(key, out ulong prevHash) && prevHash == c.Hash)
+                    continue;
+                _submittedAtlasHashes[key] = c.Hash;
+                var surface = ExactCutAtlasBuilder.ExtractExposedCutSurface(c.Mesh, c.X0, c.X1, c.Y0, c.Y1, store.ZMin, store);
+                (changed ??= new List<(int, int, ulong, g3.DMesh3)>()).Add((c.Cx, c.Cy, c.Hash, surface));
+            }
+
+            List<(int Cx, int Cy)> removed = null;
+            if (_submittedAtlasHashes.Count > liveKeys.Count) {
+                foreach (var k in _submittedAtlasHashes.Keys)
+                    if (!liveKeys.Contains(k)) (removed ??= new List<(int, int)>()).Add(k);
+                if (removed != null)
+                    foreach (var k in removed) _submittedAtlasHashes.Remove(k);
+            }
+
+            if (changed != null || removed != null)
+                _cutAtlasWorker.SubmitChunkDelta(epoch, changed, removed);
         }
 
         void OnSimulationWorkerError(Exception ex)
@@ -487,7 +462,7 @@ namespace LigniteDesktop
 
             BuildMachinePosesData(store, _conveyorEnabled,
                 out bool showHero, out var autoExcs, out var spreaders, out var hoppers, out var bridges);
-            DispatchChangedCutAtlasChunksOnWorker(store);
+            SubmitChangedCutChunksToAtlas(store);
 
             string autoStatus = _auto.IsActive
                 ? string.Join(" · ", _auto.Excavators.Select(e => {
@@ -537,8 +512,6 @@ namespace LigniteDesktop
             return new SimRenderSnapshot {
                 Version = version,
                 HasTerrain = true,
-                ExactCuts = store.ExactCuts,
-                ExactChunkCount = store.ExactWorld?.ChunkCount ?? 0,
                 OriginEasting = store.OriginEasting,
                 OriginNorthing = store.OriginNorthing,
                 IsAutoActive = _auto.IsActive,
@@ -732,8 +705,8 @@ namespace LigniteDesktop
                 : "";
 
             string atlasLine = Viewport.AtlasChunkCount > 0
-                ? (de ? $"\nUV-Atlas: {Viewport.AtlasChunkCount} Chunks, {Viewport.AtlasChartCount} Charts ({Viewport.AtlasTriangleCount:N0} Dreiecke)"
-                      : $"\nUV Atlas: {Viewport.AtlasChunkCount} chunks, {Viewport.AtlasChartCount} charts ({Viewport.AtlasTriangleCount:N0} tris)")
+                ? (de ? $"\nUV-Atlas: {Viewport.AtlasChunkCount} Chunks, {Viewport.AtlasChartCount} Charts ({Viewport.AtlasTriangleCount:N0} Dreiecke, {Viewport.AtlasBatchCount} Batches)"
+                      : $"\nUV Atlas: {Viewport.AtlasChunkCount} chunks, {Viewport.AtlasChartCount} charts ({Viewport.AtlasTriangleCount:N0} tris, {Viewport.AtlasBatchCount} batches)")
                 : "";
 
             static void SetTextIfChanged(System.Windows.Controls.TextBlock tb, string val)
@@ -741,10 +714,12 @@ namespace LigniteDesktop
                 if (tb != null && tb.Text != val) tb.Text = val;
             }
 
+            var ft = Viewport.GetFrameTimeSnapshot();
+            string ftText = ft.SampleCount > 0 ? $" · {ft.P50Ms:F1}/{ft.P95Ms:F1} ms (p50/p95)" : "";
             SetTextIfChanged(MaterialText, snap?.MaterialText ?? "");
             SetTextIfChanged(TelemetryText, de
-                ? $"FPS: {_lastFps} (Sim-Thread: {stepMs:F0} ms{scaleNote})\nCursor: {cur}\nBagger: {pos}\n{tilt}\nSimulationszeit: {sim}\nAbgetragen: {(snap?.ExcavatedM3 ?? 0):N0} m³\nAbbau: {snap?.DigSummary ?? "-"}{atlasLine}{errLine}"
-                : $"FPS: {_lastFps} (Sim thread: {stepMs:F0} ms{scaleNote})\nCursor: {cur}\nExcavator: {pos}\n{tilt}\nSim time: {sim}\nExcavated: {(snap?.ExcavatedM3 ?? 0):N0} m³\nDigging: {snap?.DigSummary ?? "-"}{atlasLine}{errLine}");
+                ? $"FPS: {_lastFps}{ftText} (Sim-Thread: {stepMs:F0} ms{scaleNote})\nCursor: {cur}\nBagger: {pos}\n{tilt}\nSimulationszeit: {sim}\nAbgetragen: {(snap?.ExcavatedM3 ?? 0):N0} m³\nAbbau: {snap?.DigSummary ?? "-"}{atlasLine}{errLine}"
+                : $"FPS: {_lastFps}{ftText} (Sim thread: {stepMs:F0} ms{scaleNote})\nCursor: {cur}\nExcavator: {pos}\n{tilt}\nSim time: {sim}\nExcavated: {(snap?.ExcavatedM3 ?? 0):N0} m³\nDigging: {snap?.DigSummary ?? "-"}{atlasLine}{errLine}");
             SetTextIfChanged(KpiExcavated, $"{(snap?.ExcavatedM3 ?? 0):N0} m³");
             SetTextIfChanged(KpiCoal, $"{(snap?.CoalDeliveredBankM3 ?? 0):N0} m³");
             SetTextIfChanged(KpiSpoil, $"{(snap?.SpoilLooseM3 ?? 0):N0} m³");
