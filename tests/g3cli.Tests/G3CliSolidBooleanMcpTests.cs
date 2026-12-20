@@ -99,7 +99,7 @@ namespace g3cli.Tests
 
             var expectedReadOnly = new HashSet<string> {
                 "measure", "query2d", "fidelity", "quality", "deviation", "thickness", "fit", "geodesic",
-                "solid_boolean_diagnose", "sheet_extend_diagnose"
+                "solid_boolean_diagnose", "sheet_extend_diagnose", "terrain_basins"
             };
             foreach (JsonNode tool in tools) {
                 string name = S(tool["name"]);
