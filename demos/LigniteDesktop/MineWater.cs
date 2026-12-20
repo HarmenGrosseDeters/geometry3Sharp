@@ -503,6 +503,8 @@ namespace LigniteDesktop
         public double MaxDihedralDeg { get; set; }
         public SubsurfaceMesh WaterTableSurface { get; set; } = new SubsurfaceMesh();
         public SubsurfaceMesh DrawdownMapSurface { get; set; } = new SubsurfaceMesh();
+        /// <summary>Optional exact 3D head sampler (x, y, z) -> headZ for multi-storey stratified Darcy fields.</summary>
+        public Func<double, double, double, double> CustomHeadSampler3D { get; set; }
         public List<string> Diagnostics { get; } = new List<string>();
     }
 
@@ -555,6 +557,8 @@ namespace LigniteDesktop
         public double MaxDihedralDeg { get; set; }
         public SubsurfaceMesh WaterTableSurface { get; set; } = new SubsurfaceMesh();
         public SubsurfaceMesh DrawdownMapSurface { get; set; } = new SubsurfaceMesh();
+        /// <summary>Optional exact 3D head sampler (x, y, z) -> headZ for multi-storey stratified Darcy fields.</summary>
+        public Func<double, double, double, double> CustomHeadSampler3D { get; set; }
         public List<string> Diagnostics { get; } = new List<string>();
     }
 
@@ -2843,7 +2847,9 @@ namespace LigniteDesktop
 
             // Locate steepest saturated slope inside the primary connected pit basin (fallback to global grid if needed)
             double w = store.WidthMetres, h = store.HeightMetres;
-            double natHeadZ = store.ZRef - water.WaterTableDepthM;
+            double natHeadZ = darcyOrNull != null && double.IsFinite(darcyOrNull.FarFieldHeadZ)
+                ? darcyOrNull.FarFieldHeadZ
+                : (store.ZRef - water.WaterTableDepthM);
             var pitMask = AutoMineCoordinator.BuildPrimaryPitMask(store);
             double bestScore = 0.0, bestX = pitMask.PitFloor.X, bestY = pitMask.PitFloor.Y, slideAz = 0.0;
             int stepN = 40;
@@ -2924,7 +2930,9 @@ namespace LigniteDesktop
                 LocalSlopeDeg = Math.Atan(Math.Sqrt(sgx * sgx + sgy * sgy)) * 180.0 / Math.PI,
                 DarcyCoupled = darcyOrNull != null
             };
-            double natHeadZ = store.ZRef - water.WaterTableDepthM;
+            double natHeadZ = darcyOrNull != null && double.IsFinite(darcyOrNull.FarFieldHeadZ)
+                ? darcyOrNull.FarFieldHeadZ
+                : (store.ZRef - water.WaterTableDepthM);
             double zMidSlope = store.SampleHeight(bestX, bestY);
             double halfSpan = Math.Clamp(Math.Min(w, h) * 0.025, 75.0, 140.0);
             double rx = halfSpan, ry = halfSpan, rz = Math.Clamp(halfSpan * 0.45, 32.0, 65.0);
@@ -2955,7 +2963,12 @@ namespace LigniteDesktop
             double PumpedU(double x, double y, double z)
             {
                 double zt = ZTop(x, y);
-                double hDarcy = Math.Min(zt - 2.0, SampleDarcyHeadXY(darcyOrNull, x, y, natHeadZ - water.WaterTableDepthM * 0.4));
+                double fallback = natHeadZ - water.WaterTableDepthM * 0.4;
+                double hSample = darcyOrNull?.CustomHeadSampler3D != null
+                    ? darcyOrNull.CustomHeadSampler3D(x, y, z)
+                    : SampleDarcyHeadXY(darcyOrNull, x, y, fallback);
+                if (!double.IsFinite(hSample)) hSample = fallback;
+                double hDarcy = Math.Min(zt - 2.0, hSample);
                 return 9.81 * Math.Max(0.0, hDarcy - z);
             }
             double UnpumpedU(double x, double y, double z)

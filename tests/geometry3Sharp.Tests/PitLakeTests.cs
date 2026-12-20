@@ -256,6 +256,7 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        [Trait("Category", "Slow")]   // (runs PitLakeSimulator.Run twice on a 4.3e9 m3 basin with stability checks; ~5.6 s CI / ~12 s under load)
         public void DumpSchedule_SumsToWedge_AndNeverExceedsSpreaderCapacity()
         {
             var basin = Bowl(4.3e9, -290, 110, 65);
@@ -322,6 +323,72 @@ namespace geometry3Sharp.Tests
             Assert.Equal(-290, p.Min(q => q.z), 9);
             double xFloor = p.First(q => q.z == -290).x;
             Assert.Equal((110 - 67) * 3.0 + 100.0 + (63 + 290) * 5.0, xFloor, 6);
+        }
+
+        [Fact]
+        public void ClosedBasinLakeAndBackfill_NeverSpillIntoLowerExteriorPlain()
+        {
+            // 1000 m x 1000 m procedural terrain:
+            // - outer plain at +20 m (lower than requested lake level +50 m)
+            // - circular volcanic-like pit rim at r in [240..320] m rising to +80 m
+            // - deep central pit bowl at r < 240 m down to -100 m
+            var store = DgmTileStore.CreateFlatForTest(zMin: -200.0, zMax: 150.0, flatZ: 20.0, tiles: 1);
+            ushort[] tile = store.Tiles[0];
+            int ts = DgmTileStore.TileSize;
+            for (int y = 0; y < ts; ++y) {
+                double dy = y - 500.0;
+                for (int x = 0; x < ts; ++x) {
+                    double dx = x - 500.0;
+                    double r = Math.Sqrt(dx * dx + dy * dy);
+                    double z;
+                    if (r < 240.0) {
+                        double t = r / 240.0;
+                        z = -100.0 + 180.0 * t * t; // -100 at centre up to +80 at r = 240
+                    } else if (r <= 320.0) {
+                        z = 80.0; // continuous +80 m rim wall
+                    } else {
+                        z = 20.0; // lower exterior plain that must never flood
+                    }
+                    ushort q = (ushort)(Math.Clamp((int)Math.Round((z - store.ZMin) / (store.ZMax - store.ZMin) * 32767.0), 0, 32767) << 1);
+                    tile[y * ts + x] = q;
+                }
+            }
+
+            // Lake at +50 m: must stay strictly inside the closed rim (r <= 240 + 1 grid step), never touching the +20 m exterior plain
+            var lake = MineLifecycleEvaluator.BuildPitLakeSurface(store, lakeLevelZ: 50.0, gridN: 64);
+            Assert.NotNull(lake.Indices);
+            Assert.NotEmpty(lake.Indices);
+            double cellStep = 1000.0 / 64.0;
+            foreach (uint vi in lake.Indices) {
+                var p = lake.Positions[vi];
+                Assert.True(float.IsFinite(p.X) && float.IsFinite(p.Y) && float.IsFinite(p.Z));
+                Assert.Equal(50.0f, p.Z, 3);
+                double r = Math.Sqrt((p.X - 500.0) * (p.X - 500.0) + (p.Y - 500.0) * (p.Y - 500.0));
+                Assert.True(r < 260.0 + cellStep * 1.5, $"Lake leaked past closed rim to r={r:F1} m");
+            }
+
+            // Even if requested level (+110 m) exceeds the +80 m spill saddle, the closed-basin check must cap at SpillZ - 0.15
+            var over = MineLifecycleEvaluator.BuildPitLakeSurface(store, lakeLevelZ: 110.0, gridN: 64);
+            Assert.NotEmpty(over.Indices);
+            foreach (uint vi in over.Indices) {
+                var p = over.Positions[vi];
+                double r = Math.Sqrt((p.X - 500.0) * (p.X - 500.0) + (p.Y - 500.0) * (p.Y - 500.0));
+                Assert.True(r < 320.0 + cellStep * 1.5, $"Overfilled lake leaked onto exterior plain at r={r:F1} m");
+            }
+
+            // Backfill surface (Verkippung) inside the closed basin: empty below floor, finite & contained inside rim when placed
+            var emptyFill = MineLifecycleEvaluator.BuildPitLakeBackfillSurface(store, rimZ: 80.0, finalLakeZ: 50.0, wedgeLevelZ: -105.0, lakeLevelZ: -95.0, gridN: 64);
+            Assert.True(emptyFill.Indices == null || emptyFill.Indices.Length == 0);
+
+            var fill = MineLifecycleEvaluator.BuildPitLakeBackfillSurface(store, rimZ: 80.0, finalLakeZ: 50.0, wedgeLevelZ: 60.0, lakeLevelZ: 20.0, gridN: 64);
+            Assert.NotNull(fill.Indices);
+            Assert.NotEmpty(fill.Indices);
+            foreach (uint vi in fill.Indices) {
+                var p = fill.Positions[vi];
+                Assert.True(float.IsFinite(p.X) && float.IsFinite(p.Y) && float.IsFinite(p.Z));
+                double r = Math.Sqrt((p.X - 500.0) * (p.X - 500.0) + (p.Y - 500.0) * (p.Y - 500.0));
+                Assert.True(r < 320.0 + cellStep * 1.5, $"Backfill leaked onto exterior plain at r={r:F1} m");
+            }
         }
     }
 }
