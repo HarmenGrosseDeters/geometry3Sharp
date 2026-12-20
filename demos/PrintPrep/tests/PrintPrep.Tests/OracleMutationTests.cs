@@ -174,5 +174,83 @@ public sealed class OracleMutationTests
         var e = Poly(true, (5, 5), (10, 5), (10, 10), (5, 10));
         var f = Poly(true, (5, 5), (8, 5), (8, 2), (5, 2));
         Assert.True(PerimeterTopologyOracle.RingsHaveForbiddenIntersection(e, f, allowPinchVertex: true));
+
+        // F1: Nested CW holes kissing at shared corner (2, 2) must be rejected (double-subtracted area).
+        var outer10 = Poly(true, (0, 0), (10, 0), (10, 10), (0, 10));
+        var hOuter = Poly(false, (2, 2), (2, 8), (8, 8), (8, 2));
+        var h2Inside = Poly(false, (2, 2), (3, 5), (5, 5), (5, 3));
+        var gpNestedHoles = new GeneralPolygon2d(outer10);
+        gpNestedHoles.AddHole(hOuter);
+        gpNestedHoles.AddHole(h2Inside, bCheckContainment: false);
+        Assert.False(PerimeterTopologyOracle.ValidateNestedLevels([[gpNestedHoles]]).Ok);
+
+        // F1: Nested CCW outers on level 0 kissing at (0, 0) must be rejected.
+        var o1 = new GeneralPolygon2d(Poly(true, (0, 0), (10, 0), (10, 10), (0, 10)));
+        var o2Inside = new GeneralPolygon2d(Poly(true, (0, 0), (6, 1), (6, 6), (1, 6)));
+        Assert.False(PerimeterTopologyOracle.ValidateNestedLevels([[o1, o2Inside]]).Ok);
+
+        // F1: Disjoint nested CW hole strictly inside another CW hole must also be rejected.
+        var h2DisjointInside = Poly(false, (3, 3), (3, 6), (6, 6), (6, 3));
+        var gpDisjointNestedHoles = new GeneralPolygon2d(outer10);
+        gpDisjointNestedHoles.AddHole(hOuter);
+        gpDisjointNestedHoles.AddHole(h2DisjointInside, bCheckContainment: false);
+        Assert.False(PerimeterTopologyOracle.ValidateNestedLevels([[gpDisjointNestedHoles]]).Ok);
+
+        // Valid island strictly inside a donut hole on the same level (both disjoint and kissing hole corner).
+        var gpDonut = new GeneralPolygon2d(outer10);
+        gpDonut.AddHole(hOuter);
+        var islandDisjoint = new GeneralPolygon2d(Poly(true, (4, 4), (6, 4), (6, 6), (4, 6)));
+        Assert.True(PerimeterTopologyOracle.ValidateNestedLevels([[gpDonut, islandDisjoint]]).Ok);
+        var islandKiss = new GeneralPolygon2d(Poly(true, (2, 2), (5, 3), (5, 5), (3, 5)));
+        Assert.True(PerimeterTopologyOracle.ValidateNestedLevels([[gpDonut, islandKiss]]).Ok);
+
+        // F2: Two CW holes kissing at TWO vertices (5, 3) and (5, 7) trap a disconnected interior island.
+        var c1 = Poly(false, (2, 5), (5, 7), (4, 5), (5, 3));
+        var c2 = Poly(false, (8, 5), (5, 3), (6, 5), (5, 7));
+        var gpTwoPinchHoles = new GeneralPolygon2d(outer10);
+        gpTwoPinchHoles.AddHole(c1);
+        gpTwoPinchHoles.AddHole(c2, bCheckContainment: false);
+        Assert.False(PerimeterTopologyOracle.ValidateNestedLevels([[gpTwoPinchHoles]]).Ok);
+
+        // F2: Hole touching its outer at TWO vertices (5, 0) and (5, 10) bisects the polygon interior.
+        var oHex = Poly(true, (0, 0), (5, 0), (10, 0), (10, 10), (5, 10), (0, 10));
+        var hSplit = Poly(false, (8, 5), (5, 0), (2, 5), (5, 10));
+        var gpSplit = new GeneralPolygon2d(oHex);
+        gpSplit.AddHole(hSplit, bCheckContainment: false);
+        Assert.False(PerimeterTopologyOracle.ValidateNestedLevels([[gpSplit]]).Ok);
+
+        // F2: Valid 3-hole star meeting at a single shared vertex (5, 5) has no cycle and stays valid.
+        var star1 = Poly(false, (5, 5), (2, 6), (2, 4));
+        var star2 = Poly(false, (5, 5), (8, 4), (8, 6));
+        var star3 = Poly(false, (5, 5), (4, 2), (6, 2));
+        var gpStar = new GeneralPolygon2d(outer10);
+        gpStar.AddHole(star1, bCheckContainment: false);
+        gpStar.AddHole(star2, bCheckContainment: false);
+        gpStar.AddHole(star3, bCheckContainment: false);
+        Assert.True(PerimeterTopologyOracle.ValidateNestedLevels([[gpStar]]).Ok);
+
+        // F2: Three holes forming a cycle of single-vertex touches trap a pocket -> rejected.
+        var cyc1 = Poly(false, (2, 3), (5, 3), (4, 6));
+        var cyc2 = Poly(false, (5, 3), (8, 3), (6, 6));
+        var cyc3 = Poly(false, (4, 6), (6, 6), (5, 8));
+        var gpCycle = new GeneralPolygon2d(outer10);
+        gpCycle.AddHole(cyc1, bCheckContainment: false);
+        gpCycle.AddHole(cyc2, bCheckContainment: false);
+        gpCycle.AddHole(cyc3, bCheckContainment: false);
+        Assert.False(PerimeterTopologyOracle.ValidateNestedLevels([[gpCycle]]).Ok);
+
+        // F3: Valid single-pinch outer-hole touch at hole[0] must be accepted regardless of bottom vs top mirror.
+        var hBot = Poly(false, (5, 0), (3, 4), (7, 4));
+        var hTop = Poly(false, (5, 10), (7, 6), (3, 6));
+        var gpBot = new GeneralPolygon2d(oHex);
+        gpBot.AddHole(hBot, bCheckContainment: false);
+        var gpTop = new GeneralPolygon2d(oHex);
+        gpTop.AddHole(hTop, bCheckContainment: false);
+        Assert.True(PerimeterTopologyOracle.ValidateNestedLevels([[gpBot]]).Ok);
+        Assert.True(PerimeterTopologyOracle.ValidateNestedLevels([[gpTop]]).Ok);
+
+        // Degenerate public-API guard: ring with < 3 vertices is rejected.
+        var degen = new Polygon2d([new Vector2d(0, 0), new Vector2d(1, 0)]);
+        Assert.True(PerimeterTopologyOracle.RingsHaveForbiddenIntersection(degen, outer10, allowPinchVertex: true));
     }
 }
