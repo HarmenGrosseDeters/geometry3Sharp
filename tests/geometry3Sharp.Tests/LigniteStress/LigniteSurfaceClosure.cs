@@ -113,11 +113,13 @@ namespace geometry3Sharp.Tests
             var store = LigniteCutFuzzTests.World().Store;
             var w = store.EnsureExactWorld();
             var m = w.ChunkMesh(20, 20);
+            bool removed = false;
             foreach (int tid in m.TriangleIndices()) {
                 var tri = m.GetTriangle(tid);
                 var a = m.GetVertex(tri.a); var b = m.GetVertex(tri.b); var c = m.GetVertex(tri.c);
-                if (a.x != b.x && a.y != b.y) { m.RemoveTriangle(tid); break; }
+                if (a.x != b.x && a.y != b.y) { m.RemoveTriangle(tid); removed = true; break; }
             }
+            Assert.True(removed, "canary failed to find a non-seam triangle to remove");
             string r = LigniteSurfaceClosure.Check(store, (20, 20, 21, 21));
             Assert.NotNull(r);
             Assert.Contains("directed edges without a reverse", r);
@@ -145,7 +147,7 @@ namespace geometry3Sharp.Tests
             var cs = w.FA.Apply(c);
             var verdict = LigniteCutOracle.Run(w.Store, cs);
             Assert.NotNull(verdict.Record);
-            if (verdict.Record.Refused || verdict.Record.FellBack) { _out.WriteLine("cut refused or fell back: not a plain exact cut, skipped"); return; }
+            Assert.False(verdict.Record.Refused || verdict.Record.FellBack, $"{cls} {seed} #{index} was unexpectedly refused or fell back");
             string r = LigniteSurfaceClosure.Check(w.Store, LigniteCutOracle.RegionOf(w.Store, cs));
             _out.WriteLine($"{cls} {seed} #{index}: {r ?? "closed"}");
             Assert.Null(r);
