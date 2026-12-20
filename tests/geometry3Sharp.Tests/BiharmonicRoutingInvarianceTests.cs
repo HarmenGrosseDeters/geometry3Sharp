@@ -82,5 +82,46 @@ namespace geometry3Sharp.Tests
                 }
             }
         }
+
+        // A jittered grid (no symmetry, all-distinct coordinates) with a clean fast-path solve: the numbering must not change a bit of the
+        // result. Guards the vertex relabel and the triangle order, which the sliver torus above does not (its origin choice alone fixes the route).
+        [Fact]
+        public void JitteredGrid_FastPathBitsAreIdenticalUnderNumbering()
+        {
+            const int nx = 24, ny = 18;
+            var rng = new Random(5);
+            var mesh = new DMesh3();
+            for (int i = 0; i <= nx; ++i)
+                for (int j = 0; j <= ny; ++j)
+                    mesh.AppendVertex(new Vector3d(i + 0.3 * rng.NextDouble(), 1.7 * j + 0.3 * rng.NextDouble(), 0.2 * rng.NextDouble()));
+            int V(int i, int j) => i * (ny + 1) + j;
+            for (int i = 0; i < nx; ++i)
+                for (int j = 0; j < ny; ++j) {
+                    mesh.AppendTriangle(V(i, j), V(i + 1, j), V(i + 1, j + 1));
+                    mesh.AppendTriangle(V(i, j), V(i + 1, j + 1), V(i, j + 1));
+                }
+            var handles = new Dictionary<int, Vector3d>();
+            for (int j = 0; j <= ny; ++j) {
+                handles[V(0, j)] = mesh.GetVertex(V(0, j));
+                handles[V(nx, j)] = mesh.GetVertex(V(nx, j)) + new Vector3d(0.5, -0.25, 3.0);
+            }
+            var d0 = new BiharmonicMeshDeformer(mesh);
+            var r0 = d0.Compute(handles);
+            Assert.Equal(BiharmonicMeshDeformer.Status.Success, r0.Status);
+            for (int p = 0; p < 6; ++p) {
+                DMesh3 mP = BiharmonicSolvePathTests.PermuteMesh(mesh, handles, new Random(40 + p), p == 0, out var hP, out int[] map);
+                var dP = new BiharmonicMeshDeformer(mP);
+                var rP = dP.Compute(hP);
+                Assert.Equal(d0.LastSolvePath, dP.LastSolvePath);
+                Assert.Equal(r0.Status, rP.Status);
+                Assert.Equal(BitConverter.DoubleToInt64Bits(r0.Residual), BitConverter.DoubleToInt64Bits(rP.Residual));
+                foreach (int v in mesh.VertexIndices()) {
+                    Vector3d a = r0.Mesh.GetVertex(v), b = rP.Mesh.GetVertex(map[v]);
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(a.x), BitConverter.DoubleToInt64Bits(b.x));
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(a.y), BitConverter.DoubleToInt64Bits(b.y));
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(a.z), BitConverter.DoubleToInt64Bits(b.z));
+                }
+            }
+        }
     }
 }
