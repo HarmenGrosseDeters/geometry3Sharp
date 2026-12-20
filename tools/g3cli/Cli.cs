@@ -76,6 +76,23 @@ namespace g3cli
                 return null;
             }
 
+            if (name == "sculpt") {
+                if (rest.Count == 0 || rest[0] == "--help" || rest[0] == "-h") {
+                    return Commands.Ok("help", new JsonObject() {
+                        ["name"] = "sculpt",
+                        ["description"] = "Deterministic 3D sculpting session commands: new, apply, undo, show, export.",
+                        ["usage"] = "g3cli sculpt <new|apply|undo|show|export> [args]",
+                        ["subcommands"] = new JsonArray("new", "apply", "undo", "show", "export"),
+                    });
+                }
+                string sub = rest[0];
+                string mapped = "sculpt_" + sub;
+                if (Commands.Find(mapped) == null)
+                    return Commands.Error("sculpt " + sub, ResultCodes.UnknownCommand, $"unknown sculpt subcommand '{sub}' (expected new, apply, undo, show, or export)");
+                name = mapped;
+                rest = rest.Skip(1).ToList();
+            }
+
             Command cmd = Commands.Find(name);
             if (cmd == null)
                 return Commands.Error(name, ResultCodes.UnknownCommand, $"unknown command '{name}', see 'g3cli help'");
