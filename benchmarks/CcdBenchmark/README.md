@@ -262,9 +262,10 @@ Sphere sweeps (`ms = 0`, `CollectAll = false`):
 | 588 | 1525 | 54.3 | 233.8 | 16.8 | 67.4 | 0.13374788667026238 | 0.13374788667027507 .. 0.1337478866702751 | 5 / 5 |
 | 2700 | 6397 | 207.1 | 1119.2 | 65.7 | 323.6 | 0.12771222250730935 | 0.1277122225073238 .. 0.12771222250732384 | 1 / 1 |
 
-Adversarial close-root query (iterative Sturm stack, median of 3 rounds):
+Adversarial close-root and real-data worst-case queries:
 
-| case | sep_bits | status | median_ms | exact_lo .. exact_hi |
+| case | source | status / result | time | notes |
 |---|---|---|---|---|
-| `deep_close_roots` | 1747.5 | `Collision` | 3.316 | `0 .. 5E-324` |
+| `deep_close_roots` | synthetic (`~2^-1747.5` sep) | `Collision` (`0 .. 5E-324`) | 3.316 ms (median of 3) | iterative Sturm stack |
+| `n-body-simulation/18ee` | ToI sample (41,036 EE vs `mma_bool`, review) | 0 FP / 0 FN (cons: 1 FP on `q7669`) | 177 ms (max query) | ~1 FP in 41k at ~4-9x cost |
 

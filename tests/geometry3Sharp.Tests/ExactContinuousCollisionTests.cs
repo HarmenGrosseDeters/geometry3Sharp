@@ -503,7 +503,8 @@ namespace geometry3Sharp.Tests
             Assert.True(hits > 20 && misses > 20, $"expected balanced oracle sample: hits={hits}, misses={misses}, fpRemoved={fpRemoved}");
         }
 
-        // Independent raw-BigInteger scan on [0, timeLo) verifying that any coplanarity sign change lies strictly outside Omega.
+        // Independent 64-subinterval raw-BigInteger sign-change and interior grid-point scan over [0, timeLo].
+        // Note: tangential (even-multiplicity) roots are not visible to a sign-change scan and are covered by exact Sturm isolation and SolveExactStage(prev).
         static void AssertNoEarlierIndependentContact(bool vf, Vector3d[] s, Vector3d[] e, double timeLo)
         {
             int eMin = int.MaxValue;
@@ -545,16 +546,36 @@ namespace geometry3Sharp.Tests
                 return (r[0] * nx + r[1] * ny + r[2] * nz).Sign;
             }
 
+            void AssertOutsideOmega(BigInteger num, BigInteger den)
+            {
+                double td = (double)((num << 53) / den) * 1.1102230246251565e-16;
+                Vector3d[] x = new Vector3d[4];
+                for (int i = 0; i < 4; ++i) x[i] = s[i] + td * (e[i] - s[i]);
+                Vector3d rv = vf ? x[0] - x[1] : x[2] - x[0];
+                Vector3d u1 = vf ? x[2] - x[1] : x[1] - x[0];
+                Vector3d u2 = vf ? x[3] - x[1] : x[2] - x[3];
+                Vector3d nv = u1.Cross(u2);
+                double n2 = nv.LengthSquared;
+                if (n2 > 1e-18) {
+                    double u = rv.Cross(u2).Dot(nv) / n2;
+                    double v = u1.Cross(rv).Dot(nv) / n2;
+                    bool inside = u >= -1e-9 && v >= -1e-9 && (vf ? u + v <= 1.0 + 1e-9 : (u <= 1.0 + 1e-9 && v <= 1.0 + 1e-9));
+                    Assert.False(inside, $"earlier root found at t~{td:R} inside Omega (u={u}, v={v}) before TimeLo={timeLo:R}");
+                }
+            }
+
             ExactPoint3.Decompose(timeLo, out BigInteger tLm, out int tLe);
             BigInteger baseDen = tLe < 0 ? (BigInteger.One << (-tLe)) : BigInteger.One;
             BigInteger tLNum = tLe < 0 ? tLm : (tLm << tLe);
             const int N = 64;
             BigInteger den = baseDen * N;
             int prevSign = EvalDetSign(BigInteger.Zero, den);
-            for (int k = 1; k < N; ++k) {
+            for (int k = 1; k <= N; ++k) {
                 BigInteger curNum = tLNum * k;
                 int curSign = EvalDetSign(curNum, den);
-                if (prevSign != 0 && curSign != 0 && prevSign != curSign) {
+                if (k < N && curSign == 0) {
+                    AssertOutsideOmega(curNum, den);
+                } else if (prevSign != 0 && curSign != 0 && prevSign != curSign) {
                     BigInteger loN = tLNum * (k - 1), hiN = curNum, bDen = den;
                     int loS = prevSign;
                     for (int it = 0; it < 64; ++it) {
@@ -566,20 +587,7 @@ namespace geometry3Sharp.Tests
                         else hiN = midN;
                     }
                     BigInteger finalMidN = (loN + hiN) >> 1;
-                    double td = (double)((finalMidN << 53) / bDen) * 1.1102230246251565e-16;
-                    Vector3d[] x = new Vector3d[4];
-                    for (int i = 0; i < 4; ++i) x[i] = s[i] + td * (e[i] - s[i]);
-                    Vector3d rv = vf ? x[0] - x[1] : x[2] - x[0];
-                    Vector3d u1 = vf ? x[2] - x[1] : x[1] - x[0];
-                    Vector3d u2 = vf ? x[3] - x[1] : x[2] - x[3];
-                    Vector3d nv = u1.Cross(u2);
-                    double n2 = nv.LengthSquared;
-                    if (n2 > 1e-18) {
-                        double u = rv.Cross(u2).Dot(nv) / n2;
-                        double v = u1.Cross(rv).Dot(nv) / n2;
-                        bool inside = u >= -1e-9 && v >= -1e-9 && (vf ? u + v <= 1.0 + 1e-9 : (u <= 1.0 + 1e-9 && v <= 1.0 + 1e-9));
-                        Assert.False(inside, $"earlier root found at t~{td:R} inside Omega (u={u}, v={v}) before TimeLo={timeLo:R}");
-                    }
+                    AssertOutsideOmega(finalMidN, bDen);
                 }
                 prevSign = curSign;
             }
@@ -718,52 +726,56 @@ namespace geometry3Sharp.Tests
             Vector3d[] endMoving = Moved(moving, p => p + V(0, 0, -2.0 + 0.3 * p.x + 0.1 * p.y));
             Vector3d[] endWall = Moved(wall, p => p);
 
-            ExactCcdTime expectedMin = ExactCcdTime.NoContact;
-            foreach (bool parallel in new[] { false, true }) {
-                var all = new MeshSweepCollision(moving, endMoving, wall, endWall) {
-                    ExactCertification = true,
-                    CollectAll = true,
-                    Parallel = parallel
-                };
-                Assert.Equal(MeshSweepStatus.Collision, all.Compute());
-                Assert.True(all.ExactEarliestTimeOfImpact.HasValue);
-                var colliding = all.Contacts.Where(c => c.Result.Status == CcdStatus.Collision).ToList();
-                Assert.True(colliding.Count >= 2, $"expected multiple colliding contacts, got {colliding.Count}");
-
-                ExactCcdTime minTime = ExactCcdTime.NoContact;
-                ExactCcdTime maxTime = ExactCcdTime.Zero;
-                foreach (SweepContact c in colliding) {
-                    Assert.True(c.ExactTime.HasValue);
-                    if (c.ExactTime.CompareTo(minTime) < 0) minTime = c.ExactTime;
-                    if (c.ExactTime.CompareTo(maxTime) > 0) maxTime = c.ExactTime;
-                }
-                Assert.True(minTime.CompareTo(maxTime) < 0, "expected distinct contact times across box vertices");
-                Assert.Equal(0, all.ExactEarliestTimeOfImpact.CompareTo(minTime));
-                Assert.Equal(minTime.TimeLo, all.EarliestTimeOfImpact);
-                Assert.Equal(minTime.TimeHi, all.EarliestNearContactTime);
-                if (!expectedMin.HasValue) expectedMin = minTime;
-                else Assert.Equal(0, expectedMin.CompareTo(minTime));
-
-                // CollectAll = false must report the same exact minimum and keep only earliest contact(s).
-                var earliest = new MeshSweepCollision(moving, endMoving, wall, endWall) {
-                    ExactCertification = true,
-                    CollectAll = false,
-                    Parallel = parallel
-                };
-                Assert.Equal(MeshSweepStatus.Collision, earliest.Compute());
-                Assert.Equal(0, earliest.ExactEarliestTimeOfImpact.CompareTo(minTime));
-                Assert.NotEmpty(earliest.Contacts);
-                foreach (SweepContact c in earliest.Contacts) {
-                    Assert.Equal(CcdStatus.Collision, c.Result.Status);
-                    Assert.Equal(0, c.ExactTime.CompareTo(minTime));
-                }
-            }
-
             // Confirm the exact rational minimum matches the analytic earliest corner impact:
             // Corner (-0.5, -0.5, -0.5) hits top plane z = -1.5 with dz = -2 - 0.15 - 0.05 = -2.2 => t = 1 / 2.2 = 5 / 11
             // (rounded in IEEE 754 double to 2251799813685248 / 4953959590107545).
-            Assert.Equal(0, expectedMin.CompareTo(ExactCcdTime.FromRational(
-                BigInteger.Parse("2251799813685248"), BigInteger.Parse("4953959590107545"))));
+            ExactCcdTime analyticMin = ExactCcdTime.FromRational(
+                BigInteger.Parse("2251799813685248"), BigInteger.Parse("4953959590107545"));
+
+            // Also run with BlockSize = 1 to split contacts across multiple jobs and kill mutant RB
+            // (cross-job reduction in MeshSweepCollision.Compute()).
+            foreach (int blockSize in new[] { 128, 1 }) {
+                foreach (bool parallel in new[] { false, true }) {
+                    var all = new MeshSweepCollision(moving, endMoving, wall, endWall) {
+                        ExactCertification = true,
+                        CollectAll = true,
+                        Parallel = parallel,
+                        BlockSize = blockSize
+                    };
+                    Assert.Equal(MeshSweepStatus.Collision, all.Compute());
+                    Assert.True(all.ExactEarliestTimeOfImpact.HasValue);
+                    var colliding = all.Contacts.Where(c => c.Result.Status == CcdStatus.Collision).ToList();
+                    Assert.True(colliding.Count >= 2, $"expected multiple colliding contacts, got {colliding.Count}");
+
+                    ExactCcdTime minTime = ExactCcdTime.NoContact;
+                    ExactCcdTime maxTime = ExactCcdTime.Zero;
+                    foreach (SweepContact c in colliding) {
+                        Assert.True(c.ExactTime.HasValue);
+                        if (c.ExactTime.CompareTo(minTime) < 0) minTime = c.ExactTime;
+                        if (c.ExactTime.CompareTo(maxTime) > 0) maxTime = c.ExactTime;
+                    }
+                    Assert.True(minTime.CompareTo(maxTime) < 0, "expected distinct contact times across box vertices");
+                    Assert.Equal(0, all.ExactEarliestTimeOfImpact.CompareTo(minTime));
+                    Assert.Equal(0, all.ExactEarliestTimeOfImpact.CompareTo(analyticMin));
+                    Assert.Equal(minTime.TimeLo, all.EarliestTimeOfImpact);
+                    Assert.Equal(minTime.TimeHi, all.EarliestNearContactTime);
+
+                    // CollectAll = false must report the same exact minimum and keep only earliest contact(s).
+                    var earliest = new MeshSweepCollision(moving, endMoving, wall, endWall) {
+                        ExactCertification = true,
+                        CollectAll = false,
+                        Parallel = parallel,
+                        BlockSize = blockSize
+                    };
+                    Assert.Equal(MeshSweepStatus.Collision, earliest.Compute());
+                    Assert.Equal(0, earliest.ExactEarliestTimeOfImpact.CompareTo(analyticMin));
+                    Assert.NotEmpty(earliest.Contacts);
+                    foreach (SweepContact c in earliest.Contacts) {
+                        Assert.Equal(CcdStatus.Collision, c.Result.Status);
+                        Assert.Equal(0, c.ExactTime.CompareTo(analyticMin));
+                    }
+                }
+            }
         }
 
         // ---- MeshSweepCollision.ExactCertification tests ----
