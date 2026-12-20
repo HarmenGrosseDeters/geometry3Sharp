@@ -3,7 +3,7 @@ One line per item: id, owner, raised, status. The daily retro reads this first a
 
 | id | item | owner | raised | status |
 |---|---|---|---|---|
-| R1218-1 | #2764: canonical order gives numbering independence only; ask Harmen whether it is worth the 4/320 refusals (post "bit identical over N orders; frame flips 59 vs 49; 4/320 refusals") | ops (post), Harmen (decide) | 2026-12-18 | open, no trace |
+| R1218-1 | #2764: canonical order gives numbering independence only; ask Harmen whether it is worth the 4/320 refusals (post "bit identical over N orders; frame flips 59 vs 49; 4/320 refusals") | ops (post), Harmen (decide) | 2026-12-18 | closed 2026-12-20: Harmen keeps canonical order; 4/320 refusals get an issue |
 | R1218-2 | #2988 allocation guard "least of 5" is weaker than the PR text; add a test or reword | test/CI hygiene thread | 2026-12-18 | open |
 | R1218-3 | #3012 Track 3 stop: report the n = 10 interval; try one noisy scan set or word the stop "no gain on smooth photogrammetry scans" | medial-axis (track 3) thread | 2026-12-18 | open |
 | R1218-4 | `20s-rule` label on the trackers that folded 13 not_planned issues, table row per folded defect, spot-check 3 | ops | 2026-12-18 | open |
