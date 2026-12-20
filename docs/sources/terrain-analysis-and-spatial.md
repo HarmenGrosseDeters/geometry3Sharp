@@ -349,6 +349,19 @@ Implemented from public specifications without reading external TIFF/GeoTIFF lib
 
 ---
 
+## Clean-room GeoTIFF height-grid writer (`GeoTiffWriter`)
+
+Implemented from public specifications without reading or copying external TIFF/GeoTIFF library code.
+
+| Part | Source |
+|---|---|
+| Classic TIFF v42 container (`II`/`MM`), sorted IFD directory, strip and tile layouts, Adobe Deflate (`Compression = 8`), IEEE float sample format (`SampleFormat = 3`, 32/64-bit) | Aldus / Adobe, *TIFF Revision 6.0*, 1992; Adobe *TIFF Technical Note 2* / *Supplement 1* (Deflate compression code 8) |
+| Georeferencing tags (`ModelPixelScaleTag` 33550, `ModelTiepointTag` 33922, `GeoKeyDirectoryTag` 34735, `GTRasterTypeGeoKey` = 2 `RasterPixelIsPoint`) | Open Geospatial Consortium, *OGC GeoTIFF Standard v1.1* (`OGC 19-008r4`), 2019 |
+| Zlib container, Adler-32 trailer, and DEFLATE bitstream (`Compression = 8`) | P. Deutsch & J-L. Gailly, *ZLIB Compressed Data Format Specification v3.3* (RFC 1950, 1996); P. Deutsch, *DEFLATE Compressed Data Format Specification v1.3* (RFC 1951, 1996), encoded via .NET BCL `System.IO.Compression.DeflateStream` |
+| No-data value (`GDAL_NODATA`, tag 42113, ASCII decimal representation) | GDAL project, *GDAL GeoTIFF driver documentation* (<https://gdal.org/en/stable/drivers/raster/gtiff.html>) |
+
+---
+
 ## In-house binary glTF 2.0 loader (`MachineModelLoader`, `demos/LigniteDesktop/MachineModelLoader.cs`)
 
 Implemented from the public specification using only .NET BCL (`System.Text.Json`, `SHA256`), with no third-party glTF library read or referenced.

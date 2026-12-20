@@ -218,6 +218,45 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void Float32_NoDataCollisionAfterRounding_ReturnsNoDataCollision()
+        {
+            // 16777217.0 rounds to 16777216.0f in IEEE float32, colliding with the finite cell value 16777216.0.
+            var grid = new HeightGrid(new[] { 16777216.0, 1.0 }, 2, 1, 0, 0, 1);
+
+            GeoTiffWriteResult f32 = GeoTiffWriter.ToBytes(grid, new GeoTiffWriteOptions {
+                SampleType = GeoTiffSampleType.Float32,
+                NoDataValue = 16777217.0
+            }, out byte[] f32Bytes);
+            Assert.Equal(GeoTiffWriteStatus.NoDataCollision, f32.Status);
+            Assert.Null(f32Bytes);
+
+            GeoTiffWriteResult f64 = GeoTiffWriter.ToBytes(grid, new GeoTiffWriteOptions {
+                SampleType = GeoTiffSampleType.Float64,
+                NoDataValue = 16777217.0
+            }, out byte[] f64Bytes);
+            Assert.True(f64.Ok, f64.Message);
+            Assert.NotNull(f64Bytes);
+        }
+
+        [Fact]
+        public void BufferLimitChecks_RejectOversizedLayouts()
+        {
+            // Tiled: tile buffer > MaxChunkBytes
+            Assert.Equal(GeoTiffWriteStatus.TooLarge, GeoTiffWriter.CheckTiledLimits(4, 4, 16384, 8, true, out _, out _, out _, out _).Status);
+            // Tiled: chunk count > int.MaxValue (16x16 tiles over 1,000,000 x 1,000,000 = 3.9e9 chunks)
+            Assert.Equal(GeoTiffWriteStatus.TooLarge, GeoTiffWriter.CheckTiledLimits(1000000, 1000000, 16, 4, true, out _, out _, out _, out _).Status);
+            // Tiled: uncompressed payload > Classic TIFF 4 GiB limit (10000 x 10000 x 8 -> ok under Deflate, TooLarge uncompressed)
+            Assert.Equal(GeoTiffWriteStatus.TooLarge, GeoTiffWriter.CheckTiledLimits(25600, 25600, 256, 8, false, out _, out _, out _, out _).Status);
+            Assert.True(GeoTiffWriter.CheckTiledLimits(25600, 25600, 256, 8, true, out _, out _, out _, out _).Ok);
+
+            // Stripped: strip buffer > MaxChunkBytes (300,000,000 x 8 = 2.4 GB per single row)
+            Assert.Equal(GeoTiffWriteStatus.TooLarge, GeoTiffWriter.CheckStrippedLimits(300000000, 2, 1, 8, true, out _, out _, out _).Status);
+            // Stripped: uncompressed payload > Classic TIFF 4 GiB limit (30000 x 30000 x 8 = 7.2 GB)
+            Assert.Equal(GeoTiffWriteStatus.TooLarge, GeoTiffWriter.CheckStrippedLimits(30000, 30000, 1, 8, false, out _, out _, out _).Status);
+            Assert.True(GeoTiffWriter.CheckStrippedLimits(30000, 30000, 1, 8, true, out _, out _, out _).Ok);
+        }
+
+        [Fact]
         public void InteropEdgeCases_RoundTripExact()
         {
             // 1. Float32 with float.MinValue nodata (common DEM/QGIS sentinel; matches GDAL_NODATA formatting).
