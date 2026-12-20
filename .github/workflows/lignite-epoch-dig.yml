@@ -57,7 +57,7 @@ jobs:
           # a filter that matches nothing must not pass: the three procedural tests have to run
           n=$(grep -oE 'Total( tests)?: *[0-9]+' canary.txt | grep -oE '[0-9]+$' | tail -1)
           test "${n:-0}" -ge 3 || { echo "canary filter matched ${n:-0} tests, expected at least 3"; exit 1; }
-      - name: Fetch the 2025 rasters (not committed, not uploaded)
+      - name: Fetch the 2025 and 2022 rasters (not committed, not uploaded)
         run: |
           # pinned to the versions the downloader was tested with (a failed install is loud, never a silent drift)
           # a venv: python3 -I (isolated) ignores the user site, where a plain pip install of the runner's python puts the packages
@@ -65,7 +65,7 @@ jobs:
           "$RUNNER_TEMP/venv/bin/python" -m pip install --quiet numpy==2.5.3 laspy==2.7.0 lazrs==0.9.0 tifffile==2026.12.12 imagecodecs==2026.11.11
           { echo "python $("$RUNNER_TEMP/venv/bin/python" --version)"; "$RUNNER_TEMP/venv/bin/python" -m pip list 2>/dev/null | grep -i -E '^(numpy|laspy|lazrs|tifffile|imagecodecs) '; } | tee -a "$GITHUB_STEP_SUMMARY"
           mkdir -p "$RUNNER_TEMP/epochs"
-          "$RUNNER_TEMP/venv/bin/python" -I demos/LigniteDesktop/tools/epoch_rasters.py --out "$RUNNER_TEMP/epochs" --east0 321 --north0 5639 --km 6 --products bdom2025
+          "$RUNNER_TEMP/venv/bin/python" -I demos/LigniteDesktop/tools/epoch_rasters.py --out "$RUNNER_TEMP/epochs" --east0 321 --north0 5639 --km 6 --products bdom2025,dom2022
       - name: Epoch dig on the real terrain
         shell: bash
         env:
@@ -77,7 +77,7 @@ jobs:
             --filter "FullyQualifiedName~geometry3Sharp.Tests.LigniteEpochDigTests.Real_Hambach_EpochDig" --logger "console;verbosity=detailed" 2>&1 | tee epoch-dig.txt
           n=$(grep -oE 'Total( tests)?: *[0-9]+' epoch-dig.txt | grep -oE '[0-9]+$' | tail -1)
           test "${n:-0}" -ge 1 || { echo "the epoch dig filter matched ${n:-0} tests, expected 1"; exit 1; }
-          { echo '```'; grep -E "E2 tiles|H1.0|window|epoch dig|per year|Passed|Failed" epoch-dig.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          { echo '```'; grep -E "E2 tiles|DOM2022|stable ground|H1.0|window|epoch dig|per year|Passed|Failed" epoch-dig.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

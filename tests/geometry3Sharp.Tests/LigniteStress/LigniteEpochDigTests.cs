@@ -106,12 +106,27 @@ namespace geometry3Sharp.Tests
                         if (pit.ContainsOrNearRim((i + ox + 0.5f) * 100f, (j + oy + 0.5f) * 100f)) { near[i, j] = true; break; }
                 }
                 var st = new List<double>(); int cells = 0;
+                // registered on #3000 (2026-12-20): with DOM1 2022 present, two more statistics on the same cells (object-free mask, and surface to surface)
+                var d22 = new LigniteEpochDig.TileRasters(dir, "dom2022", e0, n0, km, km);
+                var stFree = new List<double>(); var stSurf = new List<double>(); int removed = 0;
                 const double MaxSlopeTan = 0.0874886635;   // tan(5 degrees)
                 for (int y = 50; y < km * 1000 - 50; y += 3) for (int x = 50; x < km * 1000 - 50; x += 3) {
                     if (near[x / 100, y / 100]) continue;
                     double gx = (store.CellHeight(x + 1, y) - store.CellHeight(x - 1, y)) * 0.5, gy = (store.CellHeight(x, y + 1) - store.CellHeight(x, y - 1)) * 0.5;
                     if (Math.Sqrt(gx * gx + gy * gy) > MaxSlopeTan) continue;
                     ++cells; double t = tr[x, y]; if (!double.IsNaN(t)) st.Add(t - store.CellHeight(x, y));
+                    double o = d22[x, y];
+                    if (!double.IsNaN(o)) {
+                        if (o - store.CellHeight(x, y) <= 0.5) { if (!double.IsNaN(t)) stFree.Add(t - store.CellHeight(x, y)); } else ++removed;
+                        if (!double.IsNaN(t)) stSurf.Add(t - o);
+                    }
+                }
+                _out.WriteLine($"DOM2022 tiles loaded: {d22.Loaded} of {km * km}");
+                foreach (var (label, list) in new[] { ("stable ground, object-free in 2022 (DOM2022 - DGM1 <= 0.5 m; mask removed " + removed + " cells)", stFree), ("stable ground, E2 - DOM2022 (surface to surface)", stSurf) }) {
+                    if (list.Count == 0) { _out.WriteLine(label + ": no samples"); continue; }
+                    list.Sort();
+                    int wi = list.Count(d => Math.Abs(d) <= SurveyNoiseBand95M); double md = list[list.Count / 2];
+                    _out.WriteLine($"{label}, {list.Count} samples: within +-{SurveyNoiseBand95M} m {100.0 * wi / list.Count:F1} %, median {md:F2} m, p5 {list[list.Count / 20]:F2}, p95 {list[list.Count * 19 / 20]:F2} m -> {(Math.Abs(md) > 0.15 ? "SYSTEMATIC OFFSET" : wi >= 0.95 * list.Count ? "explained by objects on the ground" : "partial")}");
                 }
                 st.Sort();
                 if (st.Count > 0) {
