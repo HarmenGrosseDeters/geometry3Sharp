@@ -47,9 +47,9 @@ namespace geometry3Sharp.Tests
             for (int j = 0; j < side - 1; ++j)
                 for (int i = 0; i < side - 1; ++i) {
                     int v00 = g[j * side + i];
-                    int v10 = v00 + 1;
-                    int v01 = v00 + side;
-                    int v11 = v01 + 1;
+                    int v10 = g[j * side + i + 1];
+                    int v01 = g[(j + 1) * side + i];
+                    int v11 = g[(j + 1) * side + i + 1];
                     m.AppendTriangle(v00, v10, v11);
                     m.AppendTriangle(v00, v11, v01);
                 }
@@ -70,11 +70,28 @@ namespace geometry3Sharp.Tests
             return p;
         }
 
-        static void AssertFiniteAndClean(DMesh3 start, DMesh3 end)
+        static void AssertMeshesBitEqual(DMesh3 a, DMesh3 b)
+        {
+            Assert.Equal(a.VertexCount, b.VertexCount);
+            Assert.Equal(a.TriangleCount, b.TriangleCount);
+            foreach (int vid in a.VertexIndices()) {
+                Vector3d pa = a.GetVertex(vid), pb = b.GetVertex(vid);
+                Assert.Equal(BitConverter.DoubleToInt64Bits(pa.x), BitConverter.DoubleToInt64Bits(pb.x));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(pa.y), BitConverter.DoubleToInt64Bits(pb.y));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(pa.z), BitConverter.DoubleToInt64Bits(pb.z));
+            }
+        }
+
+        static void AssertFiniteAndClean(DMesh3 start, DMesh3 end, IReadOnlyDictionary<int, Vector3d> expectedHandles = null)
         {
             Assert.NotNull(end);
+            Assert.Equal(start.VertexCount, end.VertexCount);
+            Assert.Equal(start.TriangleCount, end.TriangleCount);
             foreach (int v in end.VertexIndices())
                 Assert.True(end.GetVertex(v).IsFinite);
+            if (expectedHandles != null)
+                foreach (var kv in expectedHandles)
+                    Assert.Equal(kv.Value, end.GetVertex(kv.Key));
             Assert.False(gs.MeshRepairMetrics.HasSelfIntersections(end));
             var sweep = new MeshSweepCollision(start, PositionsOf(end)) { CollectAll = false };
             Assert.Equal(MeshSweepStatus.NoCollision, sweep.Compute());
@@ -142,8 +159,11 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1.0, rCleanS.HandleFraction);
             Assert.Equal(ArapMeshDeformer.SelfIntersectionStatus.Clean, rCleanC.SelfIntersections);
             Assert.True(double.IsPositiveInfinity(rCleanC.FirstContactTime));
-            AssertFiniteAndClean(mesh, rCleanC.Mesh);
-            AssertFiniteAndClean(mesh, rCleanS.Mesh);
+            AssertFiniteAndClean(mesh, rCleanC.Mesh, cleanTarget);
+            AssertFiniteAndClean(mesh, rCleanS.Mesh, cleanTarget);
+            AssertMeshesBitEqual(rCleanC.Mesh, rCleanS.Mesh);
+            Assert.Equal(rCleanC.Iterations, rCleanS.Iterations);
+            Assert.Equal(BitConverter.DoubleToInt64Bits(rCleanC.Energy), BitConverter.DoubleToInt64Bits(rCleanS.Energy));
 
             // Blocked path with steps = 3 steps from z = 1/3 to z = -1/3 (discretely clean, tunnels across z = 0 -> PathIntersects!).
             var rBlock = arap.SolvePath(prep, blockTarget, steps: 3);
@@ -170,6 +190,12 @@ namespace geometry3Sharp.Tests
             Assert.True(rBlockBt.HandleFraction > rBlock.HandleFraction && rBlockBt.HandleFraction < 0.5);
             Assert.True(rBlockBt.FirstContactTime >= rBlockBt.HandleFraction && rBlockBt.FirstContactTime <= 0.5 + 1e-12);
             AssertFiniteAndClean(mesh, rBlockBt.Mesh);
+
+            // Reuse: clean -> blocked -> clean on the same instance with BacktrackToClean off again.
+            arap.Options.BacktrackToClean = false;
+            var rCleanAgain = arap.ComputePath(cleanTarget, steps: 4);
+            Assert.Equal(ArapMeshDeformer.Status.Success, rCleanAgain.Status);
+            AssertMeshesBitEqual(rCleanC.Mesh, rCleanAgain.Mesh);
         }
 
         [Fact]
@@ -184,6 +210,7 @@ namespace geometry3Sharp.Tests
 
             Assert.Equal(ArapMeshDeformer.Status.InvalidInput, arap.ComputePath(target, steps: 0).Status);
             Assert.Equal(ArapMeshDeformer.Status.InvalidInput, arap.ComputePath(target, steps: -3).Status);
+            Assert.Equal(ArapMeshDeformer.Status.InvalidInput, arap.ComputePath(null, steps: 2).Status);
             Assert.Equal(ArapMeshDeformer.Status.InvalidInput, arap.SolvePath(prep, target, steps: 0).Status);
             Assert.Equal(ArapMeshDeformer.Status.InvalidInput, arap.SolvePath(null, target, steps: 2).Status);
 
@@ -191,8 +218,22 @@ namespace geometry3Sharp.Tests
             badTarget[wall[0]] = V(double.NaN, 0, 0);
             Assert.Equal(ArapMeshDeformer.Status.InvalidInput, arap.ComputePath(badTarget, steps: 2).Status);
 
+            var shortTarget = new Dictionary<int, Vector3d>(target);
+            shortTarget.Remove(wall[0]);
+            Assert.Equal(ArapMeshDeformer.Status.InvalidInput, arap.SolvePath(prep, shortTarget, steps: 2).Status);
+
             var badInit = new Dictionary<int, Vector3d> { { 9999, V(0, 0, 0) } };
             Assert.Equal(ArapMeshDeformer.Status.InvalidInput, arap.SolvePath(prep, target, steps: 2, initialPositions: badInit).Status);
+
+            // OptionsAreValid checks
+            arap.Options.MaxIterations = 0;
+            Assert.Equal(ArapMeshDeformer.Status.InvalidInput, arap.ComputePath(target, steps: 2).Status);
+            arap.Options.MaxIterations = 200;
+            arap.Options.BacktrackToClean = true;
+            arap.Options.BacktrackSteps = 0;
+            Assert.Equal(ArapMeshDeformer.Status.InvalidInput, arap.SolvePath(prep, target, steps: 2).Status);
+            arap.Options.BacktrackToClean = false;
+            arap.Options.BacktrackSteps = 6;
 
             // Stale preparation after mesh edit
             var editMesh = new DMesh3(mesh);
@@ -217,6 +258,103 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void OutOfCcdRange_FailsExplicitly_NeverSilentSuccess()
+        {
+            // F1: coordinates beyond CcdSolver.InputRange (2^1000) cause MeshSweepCollision.InvalidInput.
+            // ArapMeshDeformer must return NumericalRange with Mesh == null (never PathIntersects or Success+Clean).
+            List<int> wall, plate;
+            int center;
+            DMesh3 mesh = MakeTunnelingScene(out wall, out plate, out center);
+            double huge = Math.Pow(2.0, 1005);
+            foreach (int v in mesh.VertexIndices()) mesh.SetVertex(v, huge * mesh.GetVertex(v));
+            Dictionary<int, Vector3d> target = TargetHandles(mesh, wall, plate, V(0, 0, -2.0 * huge));
+
+            var arap = new ArapMeshDeformer(mesh);
+            arap.Options.VerifyContinuousPath = true;
+            var r1 = arap.Compute(target);
+            Assert.Equal(ArapMeshDeformer.Status.NumericalRange, r1.Status);
+            Assert.Null(r1.Mesh);
+
+            arap.Options.BacktrackToClean = true;
+            var r2 = arap.Compute(target);
+            Assert.Equal(ArapMeshDeformer.Status.NumericalRange, r2.Status);
+            Assert.Null(r2.Mesh);
+
+            var r3 = arap.ComputePath(target, steps: 2);
+            Assert.Equal(ArapMeshDeformer.Status.NumericalRange, r3.Status);
+            Assert.Null(r3.Mesh);
+        }
+
+        [Fact]
+        public void EdgeCases_Steps1_NonCompact_AllHandles_InitialPos_AndExactEndHandle()
+        {
+            // steps == 1 blocked (lastOk == null) with and without BacktrackToClean
+            List<int> wall, plate;
+            int center;
+            DMesh3 mesh = MakeTunnelingScene(out wall, out plate, out center);
+            Dictionary<int, Vector3d> blockTarget = TargetHandles(mesh, wall, plate, V(0, 0, -2.0));
+            var arap = new ArapMeshDeformer(mesh);
+            var rStep1 = arap.ComputePath(blockTarget, steps: 1);
+            Assert.Equal(ArapMeshDeformer.Status.StoppedAtContact, rStep1.Status);
+            Assert.Equal(0.0, rStep1.HandleFraction);
+            Assert.Equal(ArapMeshDeformer.SelfIntersectionStatus.PathIntersects, rStep1.SelfIntersections);
+            Assert.True(rStep1.FirstContactTime >= 0.0 && rStep1.FirstContactTime <= 0.5 + 1e-12);
+            AssertFiniteAndClean(mesh, rStep1.Mesh);
+
+            arap.Options.BacktrackToClean = true;
+            arap.Options.BacktrackSteps = 6;
+            var rStep1Bt = arap.ComputePath(blockTarget, steps: 1);
+            Assert.Equal(ArapMeshDeformer.Status.StoppedAtContact, rStep1Bt.Status);
+            Assert.True(rStep1Bt.HandleFraction > 0.0 && rStep1Bt.HandleFraction < 0.5);
+            Assert.True(rStep1Bt.FirstContactTime >= rStep1Bt.HandleFraction);
+            AssertFiniteAndClean(mesh, rStep1Bt.Mesh);
+
+            // initialPositions != null on a clean multi-step path
+            arap.Options.BacktrackToClean = false;
+            Dictionary<int, Vector3d> cleanTarget = TargetHandles(mesh, wall, plate, V(0, 0, -0.5));
+            var initPos = new Dictionary<int, Vector3d>();
+            foreach (int vid in mesh.VertexIndices()) initPos[vid] = mesh.GetVertex(vid);
+            var rInit = arap.ComputePath(cleanTarget, steps: 2, initialPositions: initPos);
+            Assert.Equal(ArapMeshDeformer.Status.Success, rInit.Status);
+            AssertFiniteAndClean(mesh, rInit.Mesh, cleanTarget);
+
+            // Non-compact vertex IDs (remove a dummy vertex so IDs have a gap)
+            var nc = new DMesh3(mesh);
+            int dummy = nc.AppendVertex(V(99, 99, 99));
+            nc.RemoveVertex(dummy, false);
+            int extra = nc.AppendVertex(V(100, 100, 100));
+            nc.RemoveVertex(extra, false);
+            var ncArap = new ArapMeshDeformer(nc);
+            var rNc = ncArap.ComputePath(cleanTarget, steps: 3);
+            Assert.Equal(ArapMeshDeformer.Status.Success, rNc.Status);
+            AssertFiniteAndClean(nc, rNc.Mesh, cleanTarget);
+
+            // AllHandles == true (tunneling detected cleanly)
+            var allHandles = new Dictionary<int, Vector3d>();
+            foreach (int vid in mesh.VertexIndices())
+                allHandles[vid] = plate.Contains(vid) || vid == center ? mesh.GetVertex(vid) + V(0, 0, -2.0) : mesh.GetVertex(vid);
+            var allArap = new ArapMeshDeformer(mesh);
+            var rAll = allArap.ComputePath(allHandles, steps: 1);
+            Assert.Equal(ArapMeshDeformer.Status.StoppedAtContact, rAll.Status);
+            Assert.Equal(ArapMeshDeformer.SelfIntersectionStatus.PathIntersects, rAll.SelfIntersections);
+
+            // F4: ScaleHandles exactness at t == 1.0 (r = 1.0, h = 1e-17 => r + 1.0 * (h - r) == 0.0 != 1e-17).
+            var tri = new DMesh3();
+            int t0 = tri.AppendVertex(V(1.0, 0.0, 0.0));
+            int t1 = tri.AppendVertex(V(1.0, 1.0, 0.0));
+            int t2 = tri.AppendVertex(V(0.0, 1.0, 0.0));
+            tri.AppendTriangle(t0, t1, t2);
+            var triHandles = new Dictionary<int, Vector3d> {
+                { t0, V(1e-17, 0.0, 0.0) },
+                { t1, V(1.0, 1.0, 0.0) },
+                { t2, V(0.0, 1.0, 0.0) }
+            };
+            var rExactEnd = new ArapMeshDeformer(tri).ComputePath(triHandles, steps: 1);
+            Assert.Equal(ArapMeshDeformer.Status.Success, rExactEnd.Status);
+            Assert.Equal(BitConverter.DoubleToInt64Bits(1e-17), BitConverter.DoubleToInt64Bits(rExactEnd.Mesh.GetVertex(t0).x));
+        }
+
+        [Fact]
         public void DefaultBitIdentity_ParallelDeterminism_Reuse_AndSimilarityAll()
         {
             List<int> wall, plate;
@@ -224,30 +362,44 @@ namespace geometry3Sharp.Tests
             DMesh3 mesh = MakeTunnelingScene(out wall, out plate, out center);
             Dictionary<int, Vector3d> target = TargetHandles(mesh, wall, plate, V(0, 0, -2.0));
 
-            // Default VerifyContinuousPath == false stays bit-identical to plain Compute.
+            // Default VerifyContinuousPath == false stays bit-identical across runs.
             var dOff = new ArapMeshDeformer(mesh);
             var rOff = dOff.Compute(target);
+            var dOff2 = new ArapMeshDeformer(mesh);
+            dOff2.Options.VerifyContinuousPath = false;
+            var rOff2 = dOff2.Compute(target);
             Assert.Equal(ArapMeshDeformer.SelfIntersectionStatus.NotChecked, rOff.SelfIntersections);
             Assert.True(double.IsPositiveInfinity(rOff.FirstContactTime));
+            AssertMeshesBitEqual(rOff.Mesh, rOff2.Mesh);
+            Assert.Equal(rOff.Iterations, rOff2.Iterations);
+            Assert.Equal(BitConverter.DoubleToInt64Bits(rOff.Residual), BitConverter.DoubleToInt64Bits(rOff2.Residual));
+            Assert.Equal(BitConverter.DoubleToInt64Bits(rOff.Energy), BitConverter.DoubleToInt64Bits(rOff2.Energy));
 
-            // ContinuousPathParallel true vs false determinism (plus reuse).
+            // ContinuousPathParallel true vs false determinism (plus reuse) on Compute and ComputePath.
             var dPar = new ArapMeshDeformer(mesh);
             dPar.Options.VerifyContinuousPath = true;
             dPar.Options.ContinuousPathParallel = true;
             var rPar = dPar.Compute(target);
             var rPar2 = dPar.Compute(target);
+            var rPathPar = dPar.ComputePath(target, steps: 3);
 
             var dSer = new ArapMeshDeformer(mesh);
             dSer.Options.VerifyContinuousPath = true;
             dSer.Options.ContinuousPathParallel = false;
             var rSer = dSer.Compute(target);
+            var rPathSer = dSer.ComputePath(target, steps: 3);
 
             Assert.Equal(rPar.SelfIntersections, rSer.SelfIntersections);
             Assert.Equal(rPar2.SelfIntersections, rPar.SelfIntersections);
             Assert.Equal(BitConverter.DoubleToInt64Bits(rPar.FirstContactTime), BitConverter.DoubleToInt64Bits(rSer.FirstContactTime));
             Assert.Equal(BitConverter.DoubleToInt64Bits(rPar.FirstContactTime), BitConverter.DoubleToInt64Bits(rPar2.FirstContactTime));
+            AssertMeshesBitEqual(rPar.Mesh, rSer.Mesh);
+            Assert.Equal(rPathPar.Status, rPathSer.Status);
+            Assert.Equal(rPathPar.HandleFraction, rPathSer.HandleFraction);
+            Assert.Equal(BitConverter.DoubleToInt64Bits(rPathPar.FirstContactTime), BitConverter.DoubleToInt64Bits(rPathSer.FirstContactTime));
+            AssertMeshesBitEqual(rPathPar.Mesh, rPathSer.Mesh);
 
-            // Similarity.All() invariance on tunneling detection.
+            // Similarity.All() invariance on Compute and ComputePath tunneling detection.
             foreach (Similarity sim in Similarity.All()) {
                 var sm = new DMesh3(mesh);
                 foreach (int v in sm.VertexIndices()) sm.SetVertex(v, sim.Apply(sm.GetVertex(v)));
@@ -258,8 +410,13 @@ namespace geometry3Sharp.Tests
                 var sr = sa.Compute(sh);
                 Assert.Equal(ArapMeshDeformer.SelfIntersectionStatus.PathIntersects, sr.SelfIntersections);
                 Assert.True(sr.FirstContactTime > 0.0 && sr.FirstContactTime <= 0.5 + 1e-6);
-                if (sim.IsExact)
+                var spr = sa.ComputePath(sh, steps: 3);
+                Assert.Equal(ArapMeshDeformer.Status.StoppedAtContact, spr.Status);
+                Assert.Equal(ArapMeshDeformer.SelfIntersectionStatus.PathIntersects, spr.SelfIntersections);
+                if (sim.IsExact) {
                     Assert.Equal(BitConverter.DoubleToInt64Bits(rPar.FirstContactTime), BitConverter.DoubleToInt64Bits(sr.FirstContactTime));
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(rPathPar.FirstContactTime), BitConverter.DoubleToInt64Bits(spr.FirstContactTime));
+                }
             }
         }
     }

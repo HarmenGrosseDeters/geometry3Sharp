@@ -98,7 +98,7 @@ namespace g3
         /// MaxIterations is not convergence.
         /// Success means that the motion tolerance was met, not that a (local) minimum of the energy was reached:
         /// a large twist can stop on a plateau where the iteration would still lower the energy (docs/design/ARAP_DEFORMATION.md).
-        /// All failure statuses carry no output mesh. <see cref="Status.StoppedAtContact"/> carries the last verified clean mesh (or null when the input already self-intersects).
+        /// All other failure statuses carry no output mesh. <see cref="Status.StoppedAtContact"/> carries the last verified clean mesh (or null when the input already self-intersects).
         /// </summary>
         public class ResultInfo
         {
@@ -120,7 +120,12 @@ namespace g3
             public int QuasiNewtonFallbacks;
             /// <summary>Number of (s, y) pairs rejected by the curvature test; 0 when it is off.</summary>
             public int QuasiNewtonSkippedPairs;
-            /// <summary>Conservative lower bound of the first contact time in [0, 1] when a continuous path check detected contact (<see cref="SelfIntersectionStatus.PathIntersects"/> or <see cref="Status.StoppedAtContact"/>); +infinity otherwise.</summary>
+            /// <summary>
+            /// Conservative lower bound of the first contact time when a continuous path check detected contact or hit <see cref="MeshSweepStatus.IterationLimit"/>
+            /// (<see cref="SelfIntersectionStatus.PathIntersects"/> or <see cref="Status.StoppedAtContact"/>); +infinity otherwise.
+            /// In single-step <see cref="Compute"/>/<see cref="Solve"/> this is in [0, 1] along the step; in <see cref="ComputePath"/>/<see cref="SolvePath"/> it is mapped
+            /// to the global handle-fraction axis in [<see cref="HandleFraction"/>, 1].
+            /// </summary>
             public double FirstContactTime = double.PositiveInfinity;
         }
 
@@ -484,7 +489,30 @@ namespace g3
             return result;
         }
 
-        bool CheckContinuousPath(DMesh3 startMesh, DMesh3 endMesh, out double contactTime)
+        static bool AnyExceedsCcdRange(DMesh3 a, DMesh3 b)
+        {
+            double lim = CcdSolver.InputRange;
+            foreach (int vid in a.VertexIndices()) {
+                Vector3d p = a.GetVertex(vid);
+                Vector3d q = b.GetVertex(vid);
+                if (Math.Abs(p.x) > lim || Math.Abs(p.y) > lim || Math.Abs(p.z) > lim
+                    || Math.Abs(q.x) > lim || Math.Abs(q.y) > lim || Math.Abs(q.z) > lim)
+                    return true;
+            }
+            return false;
+        }
+
+        static ResultInfo SweepFailureResult(DMesh3 startMesh, DMesh3 endMesh, double handleFraction)
+        {
+            return new ResultInfo {
+                Status = AnyExceedsCcdRange(startMesh, endMesh) ? Status.NumericalRange : Status.InvalidInput,
+                Mesh = null,
+                HandleFraction = handleFraction,
+                FirstContactTime = double.PositiveInfinity
+            };
+        }
+
+        MeshSweepStatus CheckContinuousPath(DMesh3 startMesh, DMesh3 endMesh, out double contactTime)
         {
             var endPositions = new Vector3d[startMesh.MaxVertexID];
             foreach (int vid in startMesh.VertexIndices())
@@ -494,20 +522,29 @@ namespace g3
                 CollectAll = false
             };
             MeshSweepStatus st = sweep.Compute();
-            if (st == MeshSweepStatus.NoCollision) {
-                contactTime = double.PositiveInfinity;
-                return true;
-            }
-            contactTime = sweep.EarliestTimeOfImpact;
-            return false;
+            contactTime = (st == MeshSweepStatus.NoCollision) ? double.PositiveInfinity : sweep.EarliestTimeOfImpact;
+            return st;
+        }
+
+        static double ScaleCoord(double r, double h, double t)
+        {
+            double d = h - r;
+            if (MathUtil.IsFinite(d)) return r + t * d;
+            return (1.0 - t) * r + t * h;
         }
 
         Dictionary<int, Vector3d> ScaleHandles(IReadOnlyDictionary<int, Vector3d> handles, double t)
         {
             var scaled = new Dictionary<int, Vector3d>(handles.Count);
             foreach (var h in handles) {
-                Vector3d r = Mesh.GetVertex(h.Key);
-                scaled[h.Key] = r + t * (h.Value - r);
+                if (t == 1.0) {
+                    scaled[h.Key] = h.Value;
+                } else if (t == 0.0) {
+                    scaled[h.Key] = Mesh.GetVertex(h.Key);
+                } else {
+                    Vector3d r = Mesh.GetVertex(h.Key);
+                    scaled[h.Key] = new Vector3d(ScaleCoord(r.x, h.Value.x, t), ScaleCoord(r.y, h.Value.y, t), ScaleCoord(r.z, h.Value.z, t));
+                }
             }
             return scaled;
         }
@@ -528,7 +565,9 @@ namespace g3
             if (discreteOk) {
                 if (!Options.VerifyContinuousPath) { result.SelfIntersections = SelfIntersectionStatus.Clean; return result; }
                 double toi;
-                if (CheckContinuousPath(Mesh, result.Mesh, out toi)) { result.SelfIntersections = SelfIntersectionStatus.Clean; return result; }
+                MeshSweepStatus st = CheckContinuousPath(Mesh, result.Mesh, out toi);
+                if (st == MeshSweepStatus.NoCollision) { result.SelfIntersections = SelfIntersectionStatus.Clean; return result; }
+                if (st == MeshSweepStatus.InvalidInput || st == MeshSweepStatus.NotComputed) return SweepFailureResult(Mesh, result.Mesh, 0.0);
                 if (gs.MeshRepairMetrics.HasSelfIntersections(Mesh)) { result.SelfIntersections = SelfIntersectionStatus.InputIntersects; result.FirstContactTime = toi; return result; }
                 if (!Options.BacktrackToClean) { result.SelfIntersections = SelfIntersectionStatus.PathIntersects; result.FirstContactTime = toi; return result; }
                 return Backtrack(prep, handles, result);
@@ -546,9 +585,14 @@ namespace g3
                 double t = 0.5 * (lo + hi);
                 var scaled = ScaleHandles(handles, t);
                 ResultInfo trial = SolveUnchecked(prep, scaled, null, Options.BacktrackTrialIterations);
-                double trialToi;
-                bool clean = trial.Mesh != null && !gs.MeshRepairMetrics.HasSelfIntersections(trial.Mesh)
-                             && (!Options.VerifyContinuousPath || CheckContinuousPath(Mesh, trial.Mesh, out trialToi));
+                bool clean = trial.Mesh != null && !gs.MeshRepairMetrics.HasSelfIntersections(trial.Mesh);
+                if (clean && Options.VerifyContinuousPath) {
+                    double trialToi;
+                    MeshSweepStatus st = CheckContinuousPath(Mesh, trial.Mesh, out trialToi);
+                    if (st == MeshSweepStatus.InvalidInput || st == MeshSweepStatus.NotComputed)
+                        return SweepFailureResult(Mesh, trial.Mesh, best != null ? best.HandleFraction : 0.0);
+                    clean = st == MeshSweepStatus.NoCollision;
+                }
                 if (clean) { best = trial; best.HandleFraction = t; lo = t; }
                 else hi = t;
             }
@@ -584,16 +628,22 @@ namespace g3
             DMesh3 currentMesh = Mesh;
             double currentFrac = 0.0;
             ResultInfo lastOk = null;
-            for (int s = 1; s <= steps; ++s) {
-                double nextFrac = (s == steps) ? 1.0 : (double)s / steps;
+            for (int s = 0; s < steps; ++s) {
+                double nextFrac = (s == steps - 1) ? 1.0 : (double)(s + 1) / steps;
                 var scaled = ScaleHandles(targetHandles, nextFrac);
-                IReadOnlyDictionary<int, Vector3d> warmStart = (s == 1) ? initialPositions : PositionsDictionary(currentMesh);
+                IReadOnlyDictionary<int, Vector3d> warmStart = (s == 0) ? initialPositions : PositionsDictionary(currentMesh);
                 ResultInfo stepRes = SolveUnchecked(prep, scaled, warmStart);
-                if (stepRes.Mesh == null) return stepRes;
+                if (stepRes.Mesh == null) {
+                    stepRes.HandleFraction = currentFrac;
+                    return stepRes;
+                }
 
                 bool discreteOk = !gs.MeshRepairMetrics.HasSelfIntersections(stepRes.Mesh);
                 double stepToi;
-                bool contOk = CheckContinuousPath(currentMesh, stepRes.Mesh, out stepToi);
+                MeshSweepStatus sweepSt = CheckContinuousPath(currentMesh, stepRes.Mesh, out stepToi);
+                if (sweepSt == MeshSweepStatus.InvalidInput || sweepSt == MeshSweepStatus.NotComputed)
+                    return SweepFailureResult(currentMesh, stepRes.Mesh, currentFrac);
+                bool contOk = sweepSt == MeshSweepStatus.NoCollision;
                 if (discreteOk && contOk) {
                     currentMesh = stepRes.Mesh;
                     currentFrac = nextFrac;
@@ -606,41 +656,54 @@ namespace g3
 
                 SelfIntersectionStatus blockReason = discreteOk ? SelfIntersectionStatus.PathIntersects : SelfIntersectionStatus.Intersects;
                 double span = nextFrac - currentFrac;
-                double mappedToi = double.IsInfinity(stepToi) ? nextFrac : (currentFrac + span * stepToi);
-                if (mappedToi < currentFrac) mappedToi = currentFrac;
-                if (mappedToi > nextFrac) mappedToi = nextFrac;
+                double hiFrac = nextFrac;
+                double failToi = double.IsInfinity(stepToi) ? nextFrac : (currentFrac + span * stepToi);
+                if (failToi < currentFrac) failToi = currentFrac;
+                if (failToi > nextFrac) failToi = nextFrac;
 
                 if (Options.BacktrackToClean) {
                     ResultInfo best = null;
                     double bestFrac = currentFrac;
                     double lo = 0.0, hi = 1.0;
-                    IReadOnlyDictionary<int, Vector3d> stepStart = (s == 1 && currentFrac == 0.0) ? initialPositions : PositionsDictionary(currentMesh);
+                    IReadOnlyDictionary<int, Vector3d> stepStart = (s == 0) ? initialPositions : PositionsDictionary(currentMesh);
                     for (int b = 0; b < Options.BacktrackSteps; ++b) {
                         double t = 0.5 * (lo + hi);
                         double frac = currentFrac + t * span;
                         var bScaled = ScaleHandles(targetHandles, frac);
                         ResultInfo trial = SolveUnchecked(prep, bScaled, stepStart, Options.BacktrackTrialIterations);
+                        if (trial.Mesh == null) {
+                            trial.HandleFraction = best != null ? bestFrac : currentFrac;
+                            return trial;
+                        }
+                        bool tDisc = !gs.MeshRepairMetrics.HasSelfIntersections(trial.Mesh);
                         double trialToi = double.PositiveInfinity;
-                        bool tDisc = trial.Mesh != null && !gs.MeshRepairMetrics.HasSelfIntersections(trial.Mesh);
-                        bool tCont = trial.Mesh != null && tDisc && CheckContinuousPath(currentMesh, trial.Mesh, out trialToi);
+                        bool tCont = false;
+                        if (tDisc) {
+                            MeshSweepStatus tst = CheckContinuousPath(currentMesh, trial.Mesh, out trialToi);
+                            if (tst == MeshSweepStatus.InvalidInput || tst == MeshSweepStatus.NotComputed)
+                                return SweepFailureResult(currentMesh, trial.Mesh, best != null ? bestFrac : currentFrac);
+                            tCont = tst == MeshSweepStatus.NoCollision;
+                        }
                         if (tDisc && tCont) {
                             best = trial;
                             bestFrac = frac;
                             lo = t;
                         } else {
                             hi = t;
-                            if (trial.Mesh != null && !tCont && !double.IsInfinity(trialToi)) {
+                            hiFrac = frac;
+                            if (tDisc && !double.IsInfinity(trialToi)) {
                                 double tm = currentFrac + t * span * trialToi;
                                 if (tm < currentFrac) tm = currentFrac;
                                 if (tm > frac) tm = frac;
-                                mappedToi = tm;
+                                failToi = tm;
                             } else {
-                                mappedToi = frac;
+                                failToi = frac;
                             }
                             blockReason = tDisc ? SelfIntersectionStatus.PathIntersects : SelfIntersectionStatus.Intersects;
                         }
                     }
                     if (best != null) {
+                        double finalToi = Math.Max(bestFrac, Math.Min(hiFrac, failToi));
                         return new ResultInfo {
                             Status = Status.StoppedAtContact,
                             Mesh = best.Mesh,
@@ -649,11 +712,12 @@ namespace g3
                             Energy = best.Energy,
                             SelfIntersections = blockReason,
                             HandleFraction = bestFrac,
-                            FirstContactTime = mappedToi
+                            FirstContactTime = finalToi
                         };
                     }
                 }
 
+                double stoppedToi = Math.Max(currentFrac, Math.Min(hiFrac, failToi));
                 return new ResultInfo {
                     Status = Status.StoppedAtContact,
                     Mesh = lastOk != null ? lastOk.Mesh : new DMesh3(Mesh),
@@ -662,7 +726,7 @@ namespace g3
                     Energy = lastOk != null ? lastOk.Energy : 0.0,
                     SelfIntersections = blockReason,
                     HandleFraction = currentFrac,
-                    FirstContactTime = mappedToi
+                    FirstContactTime = stoppedToi
                 };
             }
 
