@@ -77,6 +77,9 @@ When `ExactCertification == true` (requires `Options.MinSeparation == 0`, else `
 - Because `NearContactTime = exact.TimeHi >= t*`, the existing chunked `bound = Math.Min(bound, res[k].NearContactTime)` update remains sound and schedule-independent (parallel == serial).
 - The final serial reduction takes the exact minimum using `ExactCcdTime.CompareTo`, sets `EarliestTimeOfImpact = min.TimeLo`, `EarliestNearContactTime = min.TimeHi`, and keeps exact simultaneous ties when `CollectAll == false`.
 
+- **MeshSweepCollision notes:** `ExactCcdTime` is stored inline on `SweepContact` (no extra heap indirection on exact sweeps; enlarges `SweepContact` even when `ExactCertification` is false, accepted as negligible for typical contact lists).
+- **Termination & stack safety:** Sturm root isolation uses an explicit `Stack<IsolateFrame>` (`IntPoly.IsolateIterative`) so deeply separated roots within `CcdSolver.InputRange` never overflow the call stack. For primitive square-free integer polynomials of degree <= 3, the Mahler bound guarantees finite root separation and exact termination of isolation, `SignAtRoot`, and `CompareTo` (worst-case coefficient height grows linearly with bit separation).
+
 ## 3. Guarantees
 
 - **G1 (exactness, zero false negatives and zero false positives):** For `MinSeparation == 0` and finite linear trajectories, `Collision` iff there exists `(t, u, v)` in `[0, timeLimit] x Omega` with exact real `F(t, u, v) = 0`.
@@ -91,10 +94,10 @@ Tests live in `tests/geometry3Sharp.Tests/ExactContinuousCollisionTests.cs`:
 - Grazing misses (`1e-15`, 1-ulp at UTM offset) where conservative `ContinuousCollision` returns false `Collision` while `ExactContinuousCollision` returns `NoCollision`.
 - Double-crossing root-parity counterexample (even root parity yet exact hit at earliest root `t1`).
 - Tangential multiplicity-2 grazing root.
-- Irreducible cubic irrational roots (1-ulp bracket, `ToDoubleNearest()`, distinguishing roots `< 1e-20` apart, exact tie between distinct geometry pairs sharing the same cubic root).
-- Subnormal contact times (`~2^-1070`, `< 2^-1075`) and extreme coordinates (`> 2^1000`, mixed `2^-300` / `2^300`).
-- Case 2 (`P(t) === 0`): coplanar sliding, rotating coplanar edges, always-collinear 1D segments, collapsing triangle.
-- `TimeLimit` strict boundaries, Stage 1 vs Stage 2 randomized differential oracle, `Similarity.All()` invariance, and `MeshSweepCollision.ExactCertification` (rejection of `MinSeparation > 0`, grazing-miss sweep, exact simultaneous ties, reuse, determinism).
+- Irreducible cubic irrational roots (1-ulp bracket, `ToDoubleNearest()`, distinguishing roots `< 1e-20` apart, exact tie between distinct geometry pairs sharing the same cubic root), reducible cubic midpoint rational hit, and deeply separated close roots (`~2^-1747.5`, iterative stack).
+- Subnormal contact times (`~2^-1070`, `2^-1075` midpoint tie, `(2^-1075, 2^-1074)`, `(2^-1074, 2^-1073)`, `< 2^-1075`, straddling `2^-1022`) and extreme coordinates (`> 2^1000`, mixed `2^-300` / `2^300`, within-axis `2^-1074` to `2^1020`).
+- Case 1 zero-normal contact, Case 2 (`P(t) === 0`): coplanar sliding, translating coplanar edges, genuinely rotating coplanar edges (`n(t*) == 0`), always-collinear 1D segments, collapsing triangle.
+- `TimeLimit` strict boundaries (including `-0.0`), Stage 1 vs Stage 2 randomized differential oracle with independent raw-coordinate witness verification, `Similarity.All()` invariance, `FromDouble` boundaries/errors, and `MeshSweepCollision.ExactCertification` (rejection of `MinSeparation > 0`, grazing-miss sweep, exact simultaneous ties, `CollectAll`, `TimeLimit < 1`, self-sweep, `IterationLimit` miss, reuse, determinism).
 
 ### Hand-applied mutants (verified 2026-12-20)
 
@@ -106,6 +109,6 @@ Tests live in `tests/geometry3Sharp.Tests/ExactContinuousCollisionTests.cs`:
 | M4 | Drop degenerate `n(t*) == 0` branch | Killed | `Case2_CoplanarAndCollinear_Exact` |
 | M5 | Drop GCD exact-zero check in `SignAtRoot` | Killed | Timeout (120 s; infinite refinement loop without GCD zero test) |
 | M6 | Flip Sturm remainder sign (`+` instead of `-`) | Killed | `Cubic_ThreeRealRootsInOpenUnitInterval_SturmIsolation`, `Subnormal_SiblingRootsBelowHalfEpsilon` |
-| M7 | Use `TimeLo` instead of `TimeHi` for `NearContactTime` / `AbandonAfter` | Survived (equivalent) | Equivalent mutant for consecutive 1-ulp IEEE-754 double brackets: no IEEE-754 double lies strictly between `TimeLo` and `TimeHi` |
+| M7 | Use `TimeLo` instead of `TimeHi` for `NearContactTime` / `AbandonAfter` | Killed | Equivalent for contact selection/status (no IEEE-754 double lies strictly between `TimeLo` and `TimeHi`); killed on public `Result.NearContactTime == TimeHi` assertion in `MeshSweep_ExactCertification_ExactTiesReuseDeterminismAndInvariance` |
 | M8 | Drop `MinSeparation != 0` guard in `MeshSweepCollision.Compute()` | Killed | `MeshSweep_ExactCertification_RejectsMinSeparation` |
 | M9 | Change `t.CompareTo(limitTime) > 0` to `>= 0` | Killed | `TimeLimit_AndInvalidInput` (added exact `t = 0.5` at `timeLimit = 0.5` after initial survivor) |

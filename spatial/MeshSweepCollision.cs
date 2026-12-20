@@ -137,6 +137,8 @@ namespace g3
         /// CollectAll false: the pairs with Collision or IterationLimit whose TimeOfImpact is at most
         /// EarliestNearContactTime (each may be the first contact); true: every candidate pair. Sorted by
         /// (TimeOfImpact, Kind, FirstOfMeshA descending, First, Second).
+        /// When <see cref="ExactCertification"/> is true, CollectAll false keeps only exact earliest Collision
+        /// contacts (no IterationLimit), sorted by (ExactTime, Kind, FirstOfMeshA descending, First, Second).
         /// </summary>
         public List<SweepContact> Contacts = new List<SweepContact>();
         /// <summary> the number of pairs the broad phase passed to the narrow phase </summary>
@@ -254,7 +256,7 @@ namespace g3
                 // the batch's pairs and results, grown once and reused (no new large arrays per batch)
                 var flat = new PairRef[0];
                 var results = new CcdResult[0];
-                var exactTimes = new ExactCcdTime[0];
+                var exactTimes = Array.Empty<ExactCcdTime>();
                 Action<int, int> flush = (a, b) => {
                     // (2) the pairs of jobs [a, b), in parallel over the pairs
                     int total = 0;

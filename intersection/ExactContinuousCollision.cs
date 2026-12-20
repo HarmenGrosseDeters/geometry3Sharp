@@ -568,6 +568,7 @@ namespace g3
         {
             if (double.IsNaN(timeLimit) || timeLimit < 0.0 || timeLimit > 1.0)
                 return Invalid();
+            if (timeLimit == 0.0) timeLimit = 0.0;
             if (!AllFinite(s0) || !AllFinite(s1) || !AllFinite(s2) || !AllFinite(s3)
                 || !AllFinite(e0) || !AllFinite(e1) || !AllFinite(e2) || !AllFinite(e3))
                 return Invalid();
@@ -597,6 +598,7 @@ namespace g3
         {
             if (double.IsNaN(timeLimit) || timeLimit < 0.0 || timeLimit > 1.0)
                 return Invalid();
+            if (timeLimit == 0.0) timeLimit = 0.0;
             if (!AllFinite(s0) || !AllFinite(s1) || !AllFinite(s2) || !AllFinite(s3)
                 || !AllFinite(e0) || !AllFinite(e1) || !AllFinite(e2) || !AllFinite(e3))
                 return Invalid();
@@ -693,7 +695,6 @@ namespace g3
             IntPoly[] w1xr = Cross(w1, r);
             for (int k = 0; k < 3; ++k) {
                 if (!n[k].IsZero) {
-                    AddCandidateRoots(candidates, rxw2[k]);
                     AddCandidateRoots(candidates, w1xr[k]);
                     if (vf) {
                         AddCandidateRoots(candidates, IntPoly.Sub(IntPoly.Sub(n[k], rxw2[k]), w1xr[k]));
@@ -1320,7 +1321,7 @@ namespace g3
 
             BigInteger hitNum;
             int hitShift;
-            bool hitMid = IsolateRecursive(s, seq, BigInteger.Zero, BigInteger.One, 0, v0, v1, result, out hitNum, out hitShift);
+            bool hitMid = IsolateIterative(s, seq, BigInteger.Zero, BigInteger.One, 0, v0, v1, result, out hitNum, out hitShift);
             if (hitMid) {
                 // Divide out the exact rational root discovered at a midpoint and restart cleanly on the lower-degree quotient.
                 ExactCcdTime rat = ExactCcdTime.FromRational(hitNum, BigInteger.One << hitShift);
@@ -1333,33 +1334,56 @@ namespace g3
             return result;
         }
 
+        readonly struct IsolateFrame
+        {
+            public readonly BigInteger A;
+            public readonly BigInteger B;
+            public readonly int Shift;
+            public readonly int Va;
+            public readonly int Vb;
+
+            public IsolateFrame(BigInteger a, BigInteger b, int shift, int va, int vb)
+            {
+                A = a;
+                B = b;
+                Shift = shift;
+                Va = va;
+                Vb = vb;
+            }
+        }
+
+        // Iterative Sturm isolation with explicit stack (avoids StackOverflowException on deeply separated roots).
         // Returns true if a midpoint hit an exact root of s (out hitNum, hitShift).
-        static bool IsolateRecursive(IntPoly s, IntPoly[] seq,
-                                     BigInteger a, BigInteger b, int shift, int va, int vb,
+        static bool IsolateIterative(IntPoly s, IntPoly[] seq,
+                                     BigInteger a0, BigInteger b0, int shift0, int va0, int vb0,
                                      List<ExactCcdTime> output,
                                      out BigInteger hitNum, out int hitShift)
         {
             hitNum = BigInteger.Zero;
             hitShift = 0;
-            int count = va - vb;
-            if (count <= 0)
-                return false;
-            if (count == 1) {
-                output.Add(ExactCcdTime.FromAlgebraic(s, a, b, shift));
-                return false;
+            var stack = new Stack<IsolateFrame>();
+            stack.Push(new IsolateFrame(a0, b0, shift0, va0, vb0));
+            while (stack.Count > 0) {
+                IsolateFrame f = stack.Pop();
+                int count = f.Va - f.Vb;
+                if (count <= 0)
+                    continue;
+                if (count == 1) {
+                    output.Add(ExactCcdTime.FromAlgebraic(s, f.A, f.B, f.Shift));
+                    continue;
+                }
+                BigInteger mid = f.A + f.B;
+                int newShift = f.Shift + 1;
+                if (EvalDyadicSign(s, mid, newShift) == 0) {
+                    hitNum = mid;
+                    hitShift = newShift;
+                    return true;
+                }
+                int vm = SturmVariations(seq, mid, newShift);
+                // Push right first so left is popped first (strictly ascending root order).
+                stack.Push(new IsolateFrame(mid, f.B << 1, newShift, vm, f.Vb));
+                stack.Push(new IsolateFrame(f.A << 1, mid, newShift, f.Va, vm));
             }
-            BigInteger mid = a + b;
-            int newShift = shift + 1;
-            if (EvalDyadicSign(s, mid, newShift) == 0) {
-                hitNum = mid;
-                hitShift = newShift;
-                return true;
-            }
-            int vm = SturmVariations(seq, mid, newShift);
-            if (IsolateRecursive(s, seq, a << 1, mid, newShift, va, vm, output, out hitNum, out hitShift))
-                return true;
-            if (IsolateRecursive(s, seq, mid, b << 1, newShift, vm, vb, output, out hitNum, out hitShift))
-                return true;
             return false;
         }
     }

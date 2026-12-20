@@ -106,13 +106,26 @@ static class Program
                     var o = new CcdOptions();
                     for (int i = 0; i < 100; ++i) { run(solver, qs[i], vf, o); runExact(qs[i], vf); }
                     int cHits = 0, eHits = 0;
-                    var swC = Stopwatch.StartNew();
-                    foreach (var q in qs) { if (run(solver, q, vf, o).Status != CcdStatus.NoCollision) ++cHits; }
-                    swC.Stop();
-                    var swE = Stopwatch.StartNew();
-                    foreach (var q in qs) { if (runExact(q, vf).Status == ExactCcdStatus.Collision) ++eHits; }
-                    swE.Stop();
-                    Console.WriteLine(FormattableString.Invariant($"{(vf ? "VF" : "EE")},{offset},{(easy ? "random" : "near")},{swC.Elapsed.TotalMilliseconds * 1000 / n:F2},{swE.Elapsed.TotalMilliseconds * 1000 / n:F2},{cHits},{eHits},{cHits - eHits}"));
+                    const int rounds = 3;
+                    var cMs = new double[rounds];
+                    var eMs = new double[rounds];
+                    for (int r = 0; r < rounds; ++r) {
+                        var swC = Stopwatch.StartNew();
+                        int ch = 0;
+                        foreach (var q in qs) { if (run(solver, q, vf, o).Status != CcdStatus.NoCollision) ++ch; }
+                        swC.Stop();
+                        cMs[r] = swC.Elapsed.TotalMilliseconds;
+                        cHits = ch;
+                        var swE = Stopwatch.StartNew();
+                        int eh = 0;
+                        foreach (var q in qs) { if (runExact(q, vf).Status == ExactCcdStatus.Collision) ++eh; }
+                        swE.Stop();
+                        eMs[r] = swE.Elapsed.TotalMilliseconds;
+                        eHits = eh;
+                    }
+                    Array.Sort(cMs);
+                    Array.Sort(eMs);
+                    Console.WriteLine(FormattableString.Invariant($"{(vf ? "VF" : "EE")},{offset},{(easy ? "random" : "near")},{cMs[rounds / 2] * 1000 / n:F2},{eMs[rounds / 2] * 1000 / n:F2},{cHits},{eHits},{cHits - eHits}"));
                 }
 
         Console.WriteLine();

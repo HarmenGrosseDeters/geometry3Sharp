@@ -296,7 +296,7 @@ namespace geometry3Sharp.Tests
             AssertRationalHit(ExactContinuousCollision.SolveExactStage(
                 true, V(0.25, 0.25, 0), TriA, TriB, TriC, V(2, 0.25, 0), TriA, TriB, TriC, 1.0), 0, 1);
 
-            // Coplanar rotating edge sweeping into a fixed edge in z = 0:
+            // Coplanar translating edge sweeping into a fixed edge in z = 0 (parallel edges, n(t) === 0):
             // Fixed edge c=(0,0,0), d=(1,0,0). Moving edge a=(0.5, -1, 0)->(0.5, 1, 0), b=(1.5, -1, 0)->(1.5, 1, 0): hits at t=1/2.
             AssertRationalHit(ExactContinuousCollision.SolveExactStage(
                 false, V(0.5, -1, 0), V(1.5, -1, 0), V(0, 0, 0), V(1, 0, 0),
@@ -487,12 +487,83 @@ namespace geometry3Sharp.Tests
                     Assert.NotEqual(CcdStatus.NoCollision, cons.Status);
                     Assert.True(cons.TimeOfImpact <= full.TimeHi, $"cons toi {cons.TimeOfImpact:R} > exact hi {full.TimeHi:R}");
                     Assert.True(full.TimeLo <= full.TimeHi && full.TimeHi <= ExactInterval.Up(full.TimeLo));
+                    AssertIndependentContactWitness(vf, s, e, full.Time);
                 } else {
                     misses++;
                     if (cons.Status != CcdStatus.NoCollision) fpRemoved++;
                 }
             }
             Assert.True(hits > 20 && misses > 20, $"expected balanced oracle sample: hits={hits}, misses={misses}, fpRemoved={fpRemoved}");
+        }
+
+        // Independent witness check directly from raw doubles using BigInteger (does not call ExactContinuousCollision.ContainsAtTime or IntPoly).
+        static void AssertIndependentContactWitness(bool vf, Vector3d[] s, Vector3d[] e, ExactCcdTime t)
+        {
+            // Scale all 24 coordinates to a single common power-of-2 integer denominator.
+            int eMin = int.MaxValue;
+            var sm = new BigInteger[4, 3];
+            var se = new int[4, 3];
+            var em = new BigInteger[4, 3];
+            var ee = new int[4, 3];
+            for (int i = 0; i < 4; ++i)
+                for (int c = 0; c < 3; ++c) {
+                    ExactPoint3.Decompose(s[i][c], out sm[i, c], out se[i, c]);
+                    if (!sm[i, c].IsZero && se[i, c] < eMin) eMin = se[i, c];
+                    ExactPoint3.Decompose(e[i][c], out em[i, c], out ee[i, c]);
+                    if (!em[i, c].IsZero && ee[i, c] < eMin) eMin = ee[i, c];
+                }
+            var S = new BigInteger[4, 3];
+            var D = new BigInteger[4, 3];
+            for (int i = 0; i < 4; ++i)
+                for (int c = 0; c < 3; ++c) {
+                    S[i, c] = sm[i, c].IsZero ? BigInteger.Zero : (sm[i, c] << (se[i, c] - eMin));
+                    BigInteger ev = em[i, c].IsZero ? BigInteger.Zero : (em[i, c] << (ee[i, c] - eMin));
+                    D[i, c] = ev - S[i, c];
+                }
+
+            int EvalDetSign(BigInteger num, BigInteger den)
+            {
+                var X = new BigInteger[4, 3];
+                for (int i = 0; i < 4; ++i)
+                    for (int c = 0; c < 3; ++c)
+                        X[i, c] = S[i, c] * den + D[i, c] * num;
+                BigInteger[] r = new BigInteger[3], w1 = new BigInteger[3], w2 = new BigInteger[3];
+                if (vf) {
+                    for (int c = 0; c < 3; ++c) { r[c] = X[0, c] - X[1, c]; w1[c] = X[2, c] - X[1, c]; w2[c] = X[3, c] - X[1, c]; }
+                } else {
+                    for (int c = 0; c < 3; ++c) { r[c] = X[2, c] - X[0, c]; w1[c] = X[1, c] - X[0, c]; w2[c] = X[2, c] - X[3, c]; }
+                }
+                BigInteger nx = w1[1] * w2[2] - w1[2] * w2[1];
+                BigInteger ny = w1[2] * w2[0] - w1[0] * w2[2];
+                BigInteger nz = w1[0] * w2[1] - w1[1] * w2[0];
+                return (r[0] * nx + r[1] * ny + r[2] * nz).Sign;
+            }
+
+            if (t.IsExactRational) {
+                Assert.Equal(0, EvalDetSign(t.RationalNum, t.RationalDen));
+            } else {
+                BigInteger den = BigInteger.One << t.Shift;
+                int sLo = EvalDetSign(t.LoNum, den);
+                int sHi = EvalDetSign(t.HiNum, den);
+                Assert.True(sLo * sHi <= 0, $"independent det did not bracket a root: sLo={sLo}, sHi={sHi}");
+            }
+
+            // Verify barycentric coordinates at nearest double directly in double precision (loose 1e-9 tolerance for non-degenerate random oracle hits).
+            double td = t.ToDoubleNearest();
+            Vector3d[] x = new Vector3d[4];
+            for (int i = 0; i < 4; ++i) x[i] = s[i] + td * (e[i] - s[i]);
+            Vector3d rv = vf ? x[0] - x[1] : x[2] - x[0];
+            Vector3d u1 = vf ? x[2] - x[1] : x[1] - x[0];
+            Vector3d u2 = vf ? x[3] - x[1] : x[2] - x[3];
+            Vector3d nv = u1.Cross(u2);
+            double n2 = nv.LengthSquared;
+            if (n2 > 1e-18) {
+                double u = rv.Cross(u2).Dot(nv) / n2;
+                double v = u1.Cross(rv).Dot(nv) / n2;
+                Assert.True(u >= -1e-9 && v >= -1e-9, $"witness out of range: u={u}, v={v}");
+                if (vf) Assert.True(u + v <= 1.0 + 1e-9, $"VF witness u+v={u + v}");
+                else Assert.True(u <= 1.0 + 1e-9 && v <= 1.0 + 1e-9, $"EE witness u={u}, v={v}");
+            }
         }
 
         [Fact]
@@ -601,6 +672,8 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(sSer.Contacts[i].First, sPar.Contacts[i].First);
                 Assert.Equal(sSer.Contacts[i].Second, sPar.Contacts[i].Second);
                 Assert.Equal(0, sPar.Contacts[i].ExactTime.CompareTo(ExactCcdTime.FromRational(1, 3)));
+                Assert.Equal(sPar.Contacts[i].ExactTime.TimeHi, sPar.Contacts[i].Result.NearContactTime);
+                Assert.Equal(0.0, sPar.Contacts[i].Result.ErrorBound);
             }
 
             // CollectAll = false keeps all simultaneous contacts at t = 1/3; toggling ExactCertification on reuse works cleanly.
@@ -625,6 +698,184 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(0, sw.ExactEarliestTimeOfImpact.CompareTo(sPar.ExactEarliestTimeOfImpact));
                 Assert.Equal(BitConverter.DoubleToInt64Bits(sPar.EarliestTimeOfImpact), BitConverter.DoubleToInt64Bits(sw.EarliestTimeOfImpact));
             }
+        }
+
+        [Fact]
+        public void DeeplySeparatedCloseRoots_IterativeSturm_NoStackOverflow()
+        {
+            // F1: valid finite IEEE-754 inputs within CcdSolver.InputRange (2^1000) whose root separation is ~2^-1747.5.
+            // Previously forced ~1,748 recursive frames in IsolateRecursive; iterative stack completes cleanly.
+            double p2m999 = ExactPoint3.ScaleB(1.0, -999);
+            double p2m1000 = ExactPoint3.ScaleB(1.0, -1000);
+            double p2p999 = ExactPoint3.ScaleB(1.0, 999);
+            double p2p500 = ExactPoint3.ScaleB(1.0, 500);
+            var task = Task.Run(() => ExactContinuousCollision.VertexTriangle(
+                V(0, 0.25, p2m1000), V(0, 0, 0), V(1, 0, -p2m999), V(0, 1, 0),
+                V(p2p999, 0.25, p2p500), V(0, 0, 0), V(1, 0, p2p999), V(0, 1, 0)));
+            Assert.True(task.Wait(TimeSpan.FromSeconds(5)), "Deep close-root query timed out");
+            ExactCcdResult res = task.Result;
+            Assert.NotEqual(ExactCcdStatus.InvalidInput, res.Status);
+            if (res.Status == ExactCcdStatus.Collision)
+                Assert.True(res.TimeLo <= res.TimeHi && res.TimeHi <= ExactInterval.Up(res.TimeLo));
+        }
+
+        [Fact]
+        public void ExactCcdTime_FromDouble_BoundariesAndErrors()
+        {
+            Assert.Equal(0, ExactCcdTime.FromDouble(0.0).CompareTo(ExactCcdTime.Zero));
+            Assert.Equal(0, ExactCcdTime.FromDouble(-0.0).CompareTo(ExactCcdTime.Zero));
+            Assert.Equal(0, ExactCcdTime.FromDouble(1.0).CompareTo(ExactCcdTime.One));
+            ExactCcdTime eps = ExactCcdTime.FromDouble(double.Epsilon);
+            Assert.True(eps.IsExactRational);
+            Assert.Equal(double.Epsilon, eps.ToDoubleNearest());
+            Assert.Equal(double.Epsilon, eps.TimeLo);
+            Assert.Equal(double.Epsilon, eps.TimeHi);
+            Assert.True(ExactCcdTime.Zero < eps && eps < ExactCcdTime.One && ExactCcdTime.One < ExactCcdTime.NoContact);
+            Assert.Equal(0, ExactCcdTime.NoContact.CompareTo(ExactCcdTime.NoContact));
+            Assert.True(ExactCcdTime.NoContact.Equals(ExactCcdTime.NoContact));
+            Assert.Equal(ExactCcdTime.NoContact.GetHashCode(), default(ExactCcdTime).GetHashCode());
+
+            Assert.Throws<ArgumentOutOfRangeException>(() => ExactCcdTime.FromDouble(double.NaN));
+            Assert.Throws<ArgumentOutOfRangeException>(() => ExactCcdTime.FromDouble(double.PositiveInfinity));
+            Assert.Throws<ArgumentOutOfRangeException>(() => ExactCcdTime.FromDouble(double.NegativeInfinity));
+            Assert.Throws<ArgumentOutOfRangeException>(() => ExactCcdTime.FromDouble(-1e-300));
+            Assert.Throws<ArgumentOutOfRangeException>(() => ExactCcdTime.FromDouble(1.0 + 1e-15));
+
+            // Negative zero timeLimit returns +0.0 TimeOfImpact on NoCollision (F7).
+            ExactCcdResult negZero = ExactContinuousCollision.VertexTriangle(
+                V(0.25, 0.25, 1), TriA, TriB, TriC, V(0.25, 0.25, -1), TriA, TriB, TriC, -0.0);
+            Assert.Equal(ExactCcdStatus.NoCollision, negZero.Status);
+            Assert.Equal(0, BitConverter.DoubleToInt64Bits(negZero.TimeOfImpact));
+        }
+
+        [Fact]
+        public void ReducibleCubic_MidpointRationalHit_AndSubnormalRounding()
+        {
+            // (2t - 1) * (t^2 + t - 1) = 2t^3 + t^2 - 3t + 1 has exact dyadic root t = 1/2 (hit at midpoint of (0,1)!)
+            // and irrational root (sqrt(5)-1)/2 (~0.6180339887498949).
+            var red = new IntPoly(new BigInteger[] { 1, -3, 1, 2 });
+            List<ExactCcdTime> roots = IntPoly.IsolateRootsInOpenUnitInterval(red);
+            Assert.Equal(2, roots.Count);
+            Assert.True(roots[0].IsExactRational);
+            Assert.Equal(0, roots[0].CompareTo(ExactCcdTime.FromDouble(0.5)));
+            Assert.Equal(roots[0].GetHashCode(), ExactCcdTime.FromDouble(0.5).GetHashCode());
+            Assert.False(roots[1].IsExactRational);
+            Assert.True(roots[0] < roots[1]);
+
+            // Exact root at 2^-1075 (exact midpoint between 0 and double.Epsilon): ties-to-even rounds to 0.0.
+            var midSub = new IntPoly(new BigInteger[] { -BigInteger.One, BigInteger.One << 1075 });
+            List<ExactCcdTime> midRoots = IntPoly.IsolateRootsInOpenUnitInterval(midSub);
+            Assert.Single(midRoots);
+            Assert.True(midRoots[0].IsExactRational);
+            Assert.Equal(0.0, midRoots[0].ToDoubleNearest());
+            Assert.Equal(0.0, midRoots[0].TimeLo);
+            Assert.Equal(double.Epsilon, midRoots[0].TimeHi);
+
+            // Irrational root in (2^-1075, 2^-1074): u = 2^1075 * t, u^2 = 2 => t = sqrt(2) * 2^-1075 in (2^-1075, 2^-1074).
+            BigInteger s1075 = BigInteger.One << 1075;
+            var aboveMid = new IntPoly(new BigInteger[] { -2, BigInteger.Zero, s1075 * s1075 });
+            List<ExactCcdTime> aboveRoots = IntPoly.IsolateRootsInOpenUnitInterval(aboveMid);
+            Assert.Single(aboveRoots);
+            Assert.False(aboveRoots[0].IsExactRational);
+            Assert.Equal(0.0, aboveRoots[0].TimeLo);
+            Assert.Equal(double.Epsilon, aboveRoots[0].TimeHi);
+            Assert.Equal(double.Epsilon, aboveRoots[0].ToDoubleNearest());
+
+            // Subnormal root in (2^-1074, 2^-1073): u = 2^1074 * t, u^2 = 2 => t = sqrt(2) * 2^-1074 (~1.414 * double.Epsilon).
+            BigInteger s1074 = BigInteger.One << 1074;
+            var subNormal = new IntPoly(new BigInteger[] { -2, BigInteger.Zero, s1074 * s1074 });
+            List<ExactCcdTime> subRoots = IntPoly.IsolateRootsInOpenUnitInterval(subNormal);
+            Assert.Single(subRoots);
+            Assert.Equal(double.Epsilon, subRoots[0].TimeLo);
+            Assert.Equal(ExactInterval.Up(double.Epsilon), subRoots[0].TimeHi);
+            Assert.Equal(double.Epsilon, subRoots[0].ToDoubleNearest());
+
+            // Root straddling MinNormal = 2^-1022: u = 2^1023 * t, u^2 = 5 => sqrt(5)/2 * 2^-1022 (~1.118 * 2^-1022).
+            BigInteger s1023 = BigInteger.One << 1023;
+            var minNorm = new IntPoly(new BigInteger[] { -5, BigInteger.Zero, s1023 * s1023 });
+            List<ExactCcdTime> mnRoots = IntPoly.IsolateRootsInOpenUnitInterval(minNorm);
+            Assert.Single(mnRoots);
+            double mn = ExactPoint3.ScaleB(1.0, -1022);
+            Assert.True(mnRoots[0].TimeLo >= mn && mnRoots[0].TimeHi <= ExactInterval.Up(mnRoots[0].TimeLo));
+        }
+
+        [Fact]
+        public void Degenerate_Case1ZeroNormal_RotatingCoplanar_AndExtremeAxisSpan()
+        {
+            // Case 1 (copl != 0) where n(t*) == 0 at exact contact time t = 1/2:
+            // Triangle collapses to origin at t = 1/2 (a=(0,0,0), b=(1-2t,0,0), c=(0,1-2t,0)) while p=(0,0,1-2t).
+            // Check copl(t) = (1-2t)^3 != 0, n(1/2) == 0, and p(1/2) == (0,0,0) -> Hit at t = 1/2!
+            AssertRationalHit(ExactContinuousCollision.SolveExactStage(
+                true, V(0, 0, 1), V(0, 0, 0), V(1, 0, 0), V(0, 1, 0),
+                V(0, 0, -1), V(0, 0, 0), V(-1, 0, 0), V(0, -1, 0), 1.0), 1, 2);
+
+            // Case 2 genuinely rotating coplanar edges in z = 0 (non-constant n(t) vanishing at t = 1/2):
+            // Fixed edge c=(0,0,0), d=(1,0,0). Moving edge pivots from (0, -1, 0)-(1, -3, 0) to (0, 1, 0)-(1, 3, 0):
+            // strictly disjoint (y < 0) for t < 1/2, n_z(t) = 4t - 2 vanishes at t = 1/2 where segments coincide on [0, 1].
+            AssertRationalHit(ExactContinuousCollision.SolveExactStage(
+                false, V(0, -1, 0), V(1, -3, 0), V(0, 0, 0), V(1, 0, 0),
+                V(0, 1, 0), V(1, 3, 0), V(0, 0, 0), V(1, 0, 0), 1.0), 1, 2);
+
+            // Extreme within-axis exponent span: 2^-1074 and 2^1020 on the same x-axis!
+            double tiny = double.Epsilon;
+            double huge = ExactPoint3.ScaleB(1.0, 1020);
+            ExactCcdResult span = ExactContinuousCollision.VertexTriangle(
+                V(tiny, 0.25, 1), V(0, 0, 0), V(huge, 0, 0), V(0, 1, 0),
+                V(tiny, 0.25, -1), V(0, 0, 0), V(huge, 0, 0), V(0, 1, 0));
+            AssertRationalHit(span, 1, 2);
+        }
+
+        [Fact]
+        public void MeshSweep_ExactCertification_CollectAll_TimeLimit_SelfSweep_AndIterLimitMiss()
+        {
+            // CollectAll = true and Options.TimeLimit < 1
+            DMesh3 a = MakeBox(V(-0.5, 0, 0), 1), b = MakeBox(V(0.75, 0.25, 0.125), 1);
+            Vector3d[] endA = Moved(a, x => x + V(0.75, 0, 0));
+            Vector3d[] endB = Moved(b, x => x);
+
+            var allSweep = new MeshSweepCollision(a, endA, b, endB) { ExactCertification = true, CollectAll = true };
+            Assert.Equal(MeshSweepStatus.Collision, allSweep.Compute());
+            Assert.True(allSweep.Contacts.Count > 0);
+            Assert.Equal(0, allSweep.ExactEarliestTimeOfImpact.CompareTo(ExactCcdTime.FromRational(1, 3)));
+
+            var limSweep = new MeshSweepCollision(a, endA, b, endB) {
+                ExactCertification = true,
+                Options = new CcdOptions { TimeLimit = 0.25 }
+            };
+            Assert.Equal(MeshSweepStatus.NoCollision, limSweep.Compute());
+            Assert.Equal(0.25, limSweep.EarliestTimeOfImpact);
+            Assert.False(limSweep.ExactEarliestTimeOfImpact.HasValue);
+
+            // Stage-1 IterationLimit certified as NoCollision on a grazing miss
+            var gA = new DMesh3();
+            int va0 = gA.AppendVertex(V(0.5, 0.5 - 1e-15, 1.0));
+            int va1 = gA.AppendVertex(V(0.6, 0.5 - 1e-15, 1.0));
+            int va2 = gA.AppendVertex(V(0.5, 0.4 - 1e-15, 1.0));
+            gA.AppendTriangle(va0, va1, va2);
+            var gB = new DMesh3();
+            int vb0 = gB.AppendVertex(V(0, 0, 0));
+            int vb1 = gB.AppendVertex(V(1, 1, 0));
+            int vb2 = gB.AppendVertex(V(0, 1, 0));
+            gB.AppendTriangle(vb0, vb1, vb2);
+            var iterMiss = new MeshSweepCollision(gA, Moved(gA, x => x + V(0, 0, -2)), gB, Moved(gB, x => x)) {
+                ExactCertification = true,
+                Options = new CcdOptions { MaxIterations = 1 }
+            };
+            Assert.Equal(MeshSweepStatus.NoCollision, iterMiss.Compute());
+            Assert.Empty(iterMiss.Contacts);
+
+            // Self-sweep of two disconnected triangles passing through each other at t = 1/2
+            var selfMesh = new DMesh3();
+            int s0 = selfMesh.AppendVertex(V(0, 0, 0)), s1 = selfMesh.AppendVertex(V(1, 0, 0)), s2 = selfMesh.AppendVertex(V(0, 1, 0));
+            int s3 = selfMesh.AppendVertex(V(0.25, 0.25, 1)), s4 = selfMesh.AppendVertex(V(0.75, 0.25, 1)), s5 = selfMesh.AppendVertex(V(0.25, 0.75, 1));
+            selfMesh.AppendTriangle(s0, s1, s2);
+            selfMesh.AppendTriangle(s3, s4, s5);
+            Vector3d[] selfEnd = new Vector3d[selfMesh.MaxVertexID];
+            for (int v = 0; v < 3; ++v) selfEnd[v] = selfMesh.GetVertex(v);
+            for (int v = 3; v < 6; ++v) selfEnd[v] = selfMesh.GetVertex(v) + V(0, 0, -2);
+            var selfSweep = new MeshSweepCollision(selfMesh, selfEnd) { ExactCertification = true };
+            Assert.Equal(MeshSweepStatus.Collision, selfSweep.Compute());
+            Assert.Equal(0, selfSweep.ExactEarliestTimeOfImpact.CompareTo(ExactCcdTime.FromRational(1, 2)));
         }
     }
 }
