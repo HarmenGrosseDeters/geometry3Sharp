@@ -89,4 +89,27 @@ bool found = tree.TryGetHeight(new Vector2d(10, 10), out double height, toleranc
 - **Namespace & classes:** `g3.ContinuousCollision`, `g3.ExactContinuousCollision`, `g3.MeshSweepCollision`
 - **Purpose:** Conservative (`ContinuousCollision`, supports `MinSeparation >= 0`) and exact-predicate (`ExactContinuousCollision`, zero false positives at `MinSeparation == 0`, exact algebraic `ExactCcdTime`) continuous collision queries for linearly moving triangles, edges, and meshes (`MeshSweepCollision.ExactCertification`).
 - **Example:** [BatchQueriesAndCcdExample.cs](../examples/BatchQueriesAndCcdExample.cs)
+- **Benchmark note:** On the synthetic and sphere-sweep benchmarks (`benchmarks/CcdBenchmark`), `ExactCertification` removed `0` false positives at roughly `4-14x` the cost of conservative `ContinuousCollision`.
 - **Further reading:** [CCD.md](../design/CCD.md), [EXACT_CCD.md](../design/EXACT_CCD.md)
+
+---
+
+## Exact 3D Convex Hull (`ConvexHull3`)
+
+- **Namespace & class:** `g3.ConvexHull3` (`ConvexHull3.HullStatus`)
+- **Purpose:** Deterministic exact 3D Quickhull with optional coplanar facet merging (`MergeCoplanarFaces = true` by default), exact reduced rational volume (`ComputeExactVolume`), exact point-in-hull classification (`PointLocation`: `-1`/`0`/`+1`), directional support queries (`SupportIndex` / `Support`), and exact closed-mesh convexity testing (`IsClosedMeshConvex`).
+- **Example:** [ConvexHull3Example.cs](../examples/ConvexHull3Example.cs)
+- **Further reading:** [CONVEX_HULL_3D.md](../design/CONVEX_HULL_3D.md)
+
+```csharp
+using g3;
+
+var hull = new ConvexHull3(points);
+if (hull.Compute())
+{
+    hull.ComputeExactVolume(out var num, out var den);
+    int loc = hull.PointLocation(query);
+    Vector3d far = hull.Support(new Vector3d(1, 1, 1));
+    bool isConvex = ConvexHull3.IsClosedMeshConvex(hull.Result);
+}
+```
