@@ -191,6 +191,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [TET_CDT_DESIGN.md](TET_CDT_DESIGN.md) | P4(c) design study (2026-12-13): input-conforming exact CDT after Diazzi et al. 2023, kernel gap, optional exact-resolve repair, quality after the CDT, cost, staged spike with stop rules (#2736) |
 | [POLYHEDRAL_CUT_CELL_MESHING.md](POLYHEDRAL_CUT_CELL_MESHING.md) | Exact symbolic polyhedral & cut-cell volumetric meshing from `ExactMeshPartition` (`PolyhedralMesh3`, `PolyhedralCutCellMesher`) |
 | [QUAD_REMESHING.md](QUAD_REMESHING.md) | Quad remeshing (`CrossField`, `PositionField`, `QuadRemesher`, `DPolyMesh`) |
+| [QUAD_REMESHER_ALGORITHM.md](QUAD_REMESHER_ALGORITHM.md) | High-level algorithm of `QuadRemesher` (Q0–Q6: `CrossField`, `IntegrableFrames`, `PositionField`, extraction/repairs, `QuadFlowRepair`, `QuadHoleFill`, retry ladder, Thingi10K `#2535` limits) |
 | [QUAD_EXTRACTION_GUARANTEE.md](QUAD_EXTRACTION_GUARANTEE.md) | Quad extraction with a closure guarantee (#2338 R2): the embedded-graph invariant, a fallback extraction against a QEx-style integer-grid map extraction, upper bounds and recommendation (design, no code) |
 | [GEODESICS.md](GEODESICS.md) | Geodesic distances with accuracy bounds (`PolyhedralGeodesicDistance`, exact oracle) |
 | [AFFINE_LOGMAP_GATE.md](AFFINE_LOGMAP_GATE.md) | Affine heat log map accuracy gate evaluation (closed) |
