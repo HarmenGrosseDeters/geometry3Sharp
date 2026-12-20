@@ -584,6 +584,46 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void LBracket_ExactCutAttempts_PinnedAndScaleInvariant()
+        {
+            // Class 16: the attempt total is pinned exactly (a mutant that adds, drops or double counts an attempt changes it)
+            // and is the same for 2^k scaled copies of the input.
+            foreach (double k in new[] { 1.0, 2.0, 0.5, 1024.0 }) {
+                DMesh3 m = BuildLBracket();
+                MeshTransforms.Scale(m, k, k, k);
+                var d = new MeshConvexDecomposition(m) { ConcavityThreshold = 0.01, MctsIterations = 30, MaxThreads = 1 };
+                Assert.True(d.Compute());
+                Assert.Equal(1L, d.Counts["cuts_committed"]);
+                Assert.Equal(1L, d.Counts["exact_cut_attempts"]);
+            }
+        }
+
+        [Theory]
+        [InlineData(63, true)]  // 63 non-splitting planes (1 attempt each) then the valid one: attempt 64 is allowed
+        [InlineData(64, false)] // 64 non-splitting planes use the whole per-split cap before the valid plane is tried
+        public void ExactCut_PerSplitAttemptCap_IsEnforced(int validIndex, bool expectSuccess)
+        {
+            DMesh3 box = MakeBox(0, 0, 0, 2, 2, 2);
+            var ranked = new List<MeshConvexDecomposition.CuttingPlane>();
+            for (int i = 0; i < validIndex; ++i)
+                ranked.Add(new MeshConvexDecomposition.CuttingPlane(new Vector3d(1, 0, 0), 5.0 + i, 0.1)); // misses the box
+            ranked.Add(new MeshConvexDecomposition.CuttingPlane(new Vector3d(1, 0, 0), 1.0, 0.1));       // splits the box
+            long attempts = 0;
+            bool ok = MeshConvexDecomposition.TryCommitExactCut(box, ranked, 0.0,
+                out var neg, out var pos, out int used, out string err, ref attempts);
+            Assert.Equal(expectSuccess, ok);
+            if (expectSuccess) {
+                Assert.Equal(validIndex, used);
+                Assert.Null(err);
+                Assert.Equal(64L, attempts);
+            } else {
+                Assert.Equal(-1, used);
+                Assert.Contains("per-split exact-cut attempt cap (64)", err);
+                Assert.Equal(64L, attempts);
+            }
+        }
+
+        [Fact]
         public void Determinism_Reuse_Cancellation_AndBudgetBoundaries()
         {
             DMesh3 l = BuildLBracket();
@@ -1425,54 +1465,27 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void TryCommitExactCut_PerSplitAttemptCap_StopsAtSixtyFourAndReportsIt()
+        public void TryCommitExactCut_AttemptTotal_AccumulatesAcrossSplits_AndCutHalvesAreClean()
         {
-            // Review of #3091: the per-split cap of 64 exact-cut attempts is never reached by a real decomposition in
-            // this suite, so it is driven directly. A plane that misses the piece costs exactly one attempt (nonSplit).
+            // Complements ExactCut_PerSplitAttemptCap_IsEnforced: the per-split cap counts only this split's attempts,
+            // while the run total passed by ref keeps accumulating (it is not reset per split).
             DMesh3 cube = MakeBox(0.0, 0.0, 0.0, 1.0, 1.0, 1.0);
-            var valid = new MeshConvexDecomposition.CuttingPlane(Vector3d.AxisX, 0.5, 0.1);
+            var ranked = new List<MeshConvexDecomposition.CuttingPlane>();
+            for (int k = 0; k < 63; ++k)
+                ranked.Add(new MeshConvexDecomposition.CuttingPlane(Vector3d.AxisX, 5.0 + k, 0.1)); // misses the cube
+            ranked.Add(new MeshConvexDecomposition.CuttingPlane(Vector3d.AxisX, 0.5, 0.1));         // splits it
 
-            List<MeshConvexDecomposition.CuttingPlane> Ranked(int missesBeforeValid)
-            {
-                var list = new List<MeshConvexDecomposition.CuttingPlane>();
-                for (int k = 0; k < missesBeforeValid; ++k)
-                    list.Add(new MeshConvexDecomposition.CuttingPlane(Vector3d.AxisX, 5.0 + k, 0.1));
-                list.Add(valid);
-                return list;
-            }
-
-            // Valid plane at index 63: 63 misses + 1 split = 64 attempts, still within the cap.
-            long attempts = 0;
-            bool ok = MeshConvexDecomposition.TryCommitExactCut(cube, Ranked(63), 0.002,
-                out List<DMesh3> neg, out List<DMesh3> pos, out int used, out string err, ref attempts);
-            Assert.True(ok, err);
+            long attempts = 7;
+            Assert.True(MeshConvexDecomposition.TryCommitExactCut(cube, ranked, 0.002,
+                out List<DMesh3> neg, out List<DMesh3> pos, out int used, out string err, ref attempts), err);
             Assert.Equal(63, used);
-            Assert.Equal(64L, attempts);
+            Assert.Equal(7L + 64L, attempts);
             Assert.Single(neg);
             Assert.Single(pos);
             Assert.True(string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(neg[0], checkSelfIntersections: true)));
             Assert.True(string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(pos[0], checkSelfIntersections: true)));
             Assert.Equal(0.5, MeshConvexDecomposition.SignedVolume(neg[0]), 12);
             Assert.Equal(0.5, MeshConvexDecomposition.SignedVolume(pos[0]), 12);
-
-            // Valid plane at index 64: the 64 misses exhaust the cap before it is tried. Compute() maps this false
-            // return to ConvexDecompositionStatus.CutFailed ("exact cut failed on all candidate planes: ...").
-            attempts = 0;
-            ok = MeshConvexDecomposition.TryCommitExactCut(cube, Ranked(64), 0.002,
-                out neg, out pos, out used, out err, ref attempts);
-            Assert.False(ok);
-            Assert.Equal(-1, used);
-            Assert.Null(neg);
-            Assert.Null(pos);
-            Assert.Equal(64L, attempts);
-            Assert.Equal("exceeded per-split exact-cut attempt cap (64)", err);
-
-            // The running total is accumulated, not reset, across splits.
-            attempts = 7;
-            Assert.True(MeshConvexDecomposition.TryCommitExactCut(cube, Ranked(2), 0.002,
-                out _, out _, out used, out err, ref attempts), err);
-            Assert.Equal(2, used);
-            Assert.Equal(10L, attempts);
         }
 
         [Fact]
