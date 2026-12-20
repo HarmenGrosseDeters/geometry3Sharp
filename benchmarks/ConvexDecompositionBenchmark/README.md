@@ -16,7 +16,11 @@ dotnet run --project benchmarks/ConvexDecompositionBenchmark -c Release -- --ab
 
 # Pre-registered Thingi10K + CoACD black-box comparison (local datasets only)
 dotnet run --project benchmarks/ConvexDecompositionBenchmark -c Release -- \
-  --thingi <thingi_dir> --coacd <coacd_bin> --out results.csv --seed 3084 --threads 1
+  --thingi <thingi_dir> --manifest <manifest.csv> \
+  --coacd-py <coacd_venv>/bin/python \
+  --coacd-script benchmarks/ConvexDecompositionBenchmark/run_coacd.py \
+  --coacd-real-metric \
+  --out results.csv --seed 3084 --threads 1 --concavity 0.05 --timeout-sec 60 --resume --max-models 4
 ```
 
 ## Milestone-0 Cut-Cost Probe Results (`net10.0` Release, Linux)
@@ -182,4 +186,41 @@ Notes on metrics:
 - **H1 (watertightness & invariants):** **Partial / fail on strict 0-overlap kill rule** — `100%` watertight clean cut parts (`70/70` `A+B`, `83/83` all `Success`, `88/88` incl. `BudgetExceeded`), `100%` strictly convex clean hulls (`83/83`), `maxRelVolErr = 1.87e-7`, `100%` certified `<= 0.05` (`83/83`), `0` `shared_ext_hb_rel > 0.05`; **failed** strict `0`-overlap on `5/70` `A+B` `Success` models (`ov = 1..3`) and `1` honest `CutFailed` (`389251`).
 - **H2 (hull count at matched concavity):** **Inconclusive (unmatched effective threshold)** — nominal matched `A+B` median ratio is `0.900` (`n=67`), but CoACD ran at ~`2x` tighter effective `shared_ext_hb_rel` (`0.0174` vs `0.0354`). Re-run CoACD at matched effective concavity before making any H2 claim.
 - **H3 (runtime bar):** **Fail (`<= 10 s` bar) / Pass (vs CoACD)** — `A+B` all-model median is `15.1 s` (`43/100` `> 20 s`, `24/100` cancelled at `60 s`), which exceeds the `10 s` bar and barely crosses the `15 s` kill rule (`15.13 s`); however, `g3` beats CoACD's `21.5 s` all-model median (`54/100` `> 20 s`) and is `1.6x` faster on matched `A+B` (`0.621x`). The `search` phase accounts for **`~85%`** of total `g3` runtime (`4,972 ms` of `5,874 ms` summed medians in `A+B`), making Tier-1 probe / MCTS optimization the clear top lever.
+
+## Follow-up Levers & Matched-Concavity Verdict (`dc6b2b6` vs `f89a4fe` & CoACD `1.0.14` `real_metric=True`)
+
+Raw CSV (`thingi_results_v2_realmetric.csv`) and updated metadata are published on orphan branch `runs/convex-decomposition` (commit `f86a50c`, alongside baseline `thingi_results.csv` and `manifest.csv`; zero mesh files).
+
+Changes in `dc6b2b6` (vs `f89a4fe`, reviewed independently in blind review):
+- **Lever 1 (speedup):** 26-direction Akl-Toussaint inner-polytope vertex culling confirmed by `ExactPredicates.Orient3d`, `TriAreas` caching, `maxCutoff` early exit, spatial-coherence facet hint, adaptive MCTS sizing (`> 1,500` / `> 2,000` tris), depth-1 early exit, leaner `RolloutScore`, `MergePairCache` with convex-hull monotonicity invariant, fast `BuildMesh=false` combined hull check, and collinear-safe `ExceedsHullPlaneLowerBound`.
+- **Lever 2a (clean caller-frame repair):** fixed double-scaling of `MeshRoundingRepair.MaxDisplacement` (`1e-5`) and `DegenerateArea` (`1e-12`) in both `Cut.cs` and caller-frame repair; added 2-stage repair (`UlpFactor=0` first, then `UlpFactor=256` with `<= 1e-4` volume guard) and unconditional failure propagation when `ranCallerRepair && !partClean` (even if `EmitParts == false`).
+- **Lever 2b (strict `PreventHullOverlap`):** added deterministic `ResolveHullOverlaps` before `MergePass` and extended final caller-frame pairwise overlap verification to all `PreventHullOverlap == true` runs (returning `BudgetExceeded` or `CutFailed` instead of silently succeeding with overlaps).
+- **Lever 3 (matched-concavity harness):** added optional `real_metric` (`0`/`1`) arg to `run_coacd.py` and `--coacd-real-metric` to `ConvexDecompositionBenchmark`, passing `0.05 * ReferenceScale` to CoACD `1.0.14` with `real_metric=True`.
+
+### Before (`f89a4fe`) vs After (`dc6b2b6`) on Thingi10K (`n=130`)
+
+| Stratum | `n` | `g3` Status Before → After (`S/B/CF/C`) | `g3` `ov=0` (`S`) Before → After | `g3` Med ms (all) Before → After | `>20 s` Before → After | Matched `n` | Med Time Ratio (`After/Before`) | Med Hull Ratio (`After/Before`) |
+|---|---:|---|---|---|---|---:|---:|---:|
+| `A_<=2k` | 50 | `44/3/1/2` → `45/5/0/0` | `41/44` → `45/45` | 3,143.8 → 2,720.8 | 7 → 7 | 43 | 0.739 | 1.000 |
+| `B_2k-10k` | 50 | `26/2/0/22` → `35/4/1/10` | `24/26` → `35/35` | 50,343.1 → 24,836.2 | 36 → 28 | 23 | 0.580 | 1.000 |
+| **`A+B`** | **100** | **`70/5/1/24` → `80/9/1/10`** | **`65/70` → `80/80`** | **15,127.5 → 9,943.4** | **43 → 35** | **66** | **0.720** | **1.000** |
+| `C_10k-30k` | 20 | `3/0/0/17` → `7/2/0/11` | `3/3` → `7/7` | 60,048.2 → 60,005.9 | 18 → 18 | 3 | 1.100 | 1.000 |
+| `ConvexControls` | 10 | `10/0/0/0` → `10/0/0/0` | `10/10` → `10/10` | 3.8 → 7.2 | 0 → 0 | 10 | 0.937 | 1.000 |
+
+### Matched-Concavity Comparison (`dc6b2b6` vs CoACD `1.0.14`, `real_metric=True`)
+
+| Stratum | `n` | `g3` Status (`S/B/CF/C`) | `g3` CleanP / ConvH / `ov=0` (`S`) | `g3` Med ms (all) | CoACD Status (`S/TO`) | CoACD All-WT / All-Conv / `ov>0` (`S`) | CoACD Med ms (all) | Matched `n` | Med `ext_hb_rel` (`g3` / CoACD) | Med Hull Ratio (`g3/CoACD`) | Med Time Ratio (`g3/CoACD`) |
+|---|---:|---|---|---:|---|---|---:|---:|---|---:|---:|
+| `A_<=2k` | 50 | `45/5/0/0` | `45/45`, `45/45`, `45/45` | 2,720.8 | `50/0` | `50/50`, `40/50`, `24/50` | 4,065.6 | 45 | 0.0370 / 0.0324 | 1.077 | 0.440 |
+| `B_2k-10k` | 50 | `35/4/1/10` | `35/35`, `35/35`, `35/35` | 24,836.2 | `46/4` | `46/46`, `11/46`, `28/46` | 22,609.5 | 34 | 0.0412 / 0.0348 | 1.240 | 0.852 |
+| **`A+B`** | **100** | **`80/9/1/10`** | **`80/80`, `80/80`, `80/80`** | **9,943.4** | **`96/4`** | **`96/96`, `51/96`, `52/96`** | **12,166.6** | **79** | **0.0378 / 0.0334** | **1.167** | **0.745** |
+| `C_10k-30k` | 20 | `7/2/0/11` | `7/7`, `7/7`, `7/7` | 60,005.9 | `14/6` | `14/14`, `2/14`, `8/14` | 35,570.0 | 5 | 0.0292 / 0.0313 | 1.696 | 0.708 |
+| `ConvexControls` | 10 | `10/0/0/0` | `10/10`, `10/10`, `10/10` | 7.2 | `10/0` | `10/10`, `10/10`, `0/10` | 70.3 | 10 | 0.0000 / 0.0000 | 1.000 | 0.148 |
+
+### Updated Pre-Registered Verdict (`#3084`)
+
+- **H1 (watertightness & invariants):** **PASS** — `97/97` `g3` `Success` outputs across all 130 models have clean watertight parts (`97/97`), strictly convex clean hulls (`97/97`), certified concavity `<= 0.05` (`97/97`), **zero pairwise interior hull overlaps (`97/97`, `0%` violating)**, and `maxRelVolErr = 6.926e-8` (`A+B`). `389251` improved `CutFailed (h=32, 11.8 s)` → `Success (h=22, 8.0 s, ov=0)`. One model (`53835`) changed `Success (h=9, ov=0)` → `CutFailed (h=43, ov=14)` because the final overlap check refused to return `Success` with unresolved interior overlap.
+- **H2 (hull count at matched concavity):** **Moderate / trade-off** — with CoACD `real_metric=True` at `0.05 * ReferenceScale` (`shared_ext_hb_rel` median `0.0378` vs `0.0334` on `A+B`), `g3` produces `1.167x` median hulls (`1,192` vs `807` total across `n=79` matched `A+B` pairs; `A`: `1.077x`, `B`: `1.240x`) while enforcing `0` interior overlaps, `100%` convex hulls, and `cert <= 0.05` (CoACD had `52/96` overlapping models, `51/96` all-convex models with `108/1154` non-convex hulls, and `96/96` models with vertices outside hulls, median `358`).
+- **H3 (runtime bar):** **PASS (`<= 10 s` bar & vs CoACD)** — `A+B` all-model median dropped from `15.1 s` to **`9.94 s`** (`>20 s`: `43` → `35`, `Cancelled`: `24` → `10`, `16` `Cancelled → Success` vs `1` `Success → Cancelled`), beating CoACD's `12.2 s` all-model median and running **`0.745x`** faster on matched `A+B` (`5,088.6` vs `9,575.3 ms`). `g3` `A+B` `Success` phase medians: `search=3,624 ms`, `cut=518 ms`, `certify=330 ms`, `merge=550 ms`.
+
 
