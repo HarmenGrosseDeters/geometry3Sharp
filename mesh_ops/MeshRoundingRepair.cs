@@ -1005,8 +1005,14 @@ namespace g3
         }
 
         /// <summary> repair (see class comment); returns IsClean </summary>
+        // PROBE (A1, not for merge): milliseconds per step of Apply, summed over this instance's Apply calls
+        internal readonly Dictionary<string, double> StepMs = new Dictionary<string, double>();
+        readonly System.Diagnostics.Stopwatch stepSw = new System.Diagnostics.Stopwatch();
+        void step_lap(string name) { double v; StepMs.TryGetValue(name, out v); StepMs[name] = v + stepSw.Elapsed.TotalMilliseconds; stepSw.Restart(); }
+
         public bool Apply()
         {
+            stepSw.Restart();
             // (about the centre of the box of the triangles at the start: the sum over the triangles cancels far from the origin
             // otherwise, and the difference of the two volumes is what the caller reads; with coordinates that are not finite the
             // volumes are not either. The volume after is that of the mesh as Apply leaves it, also where a check throws)
@@ -1140,6 +1146,7 @@ namespace g3
                 inputBoundary[ev.a] = Mesh.GetVertex(ev.a);
                 inputBoundary[ev.b] = Mesh.GetVertex(ev.b);
             }
+            step_lap("setup_init");
             changed.Clear();
             // (diagnostics, #1047: off unless asked for; read only)
             diag = CollectDiagnostics || DiagnosticsOnThisThread ? new RepairDiagnostics() : null;
@@ -1211,7 +1218,9 @@ namespace g3
                 InitialIntersections = InitialDegenerate = RemainingIntersections = RemainingDegenerate = 0;
                 return true;
             }
+            step_lap("pre_scales");
             component_scales();
+            step_lap("component_scales");
             // a vertex of a triangle that is not finite (NaN or infinite): nothing to repair or to certify; the exact
             // filters would throw an ArgumentException (or an AggregateException of it), so report ScaleNotFinite, as
             // for an extent that overflows (component_scales has set it and the size) (QA 2.0 T1 finding R27)
@@ -1233,6 +1242,7 @@ namespace g3
                 OutsideRange = true;
                 return false;
             }
+            step_lap("finite_range_scans");
             if (SharedPositionsTouch) {
                 // (sized for the vertices: no rehash while it fills; the capacity does not change the order of its entries)
                 atPosition = new Dictionary<Vector3d, List<int>>(Mesh.VertexCount);
@@ -1240,6 +1250,7 @@ namespace g3
                 foreach (int vid in Mesh.VertexIndices())
                     position_add(vid, Mesh.GetVertex(vid));
             }
+            step_lap("positions");
             SkippedExactQueries = 0;
             ClearlyKeptSkipped = ClearlyKeptTested = 0;
             List<int> localNonExactTids = null;
@@ -1298,8 +1309,10 @@ namespace g3
                     }
                 }
             }
+            step_lap("exact_flags");
             if (localNonExactTids == null)
                 rebuild_tree();
+            step_lap("tree");
             lastPairs = null;
             check = CheckOnThisThread;
             useAxes = NoSeparatingAxesOnThisThread == false;
@@ -1320,15 +1333,19 @@ namespace g3
             }
 
             List<Index2i> pairs = localNonExactTids != null ? intersecting_pairs_local(localNonExactTids) : intersecting_pairs();
+            step_lap("first_pairs");
             List<int> bad = degenerate_triangles();
+            step_lap("degenerate_scan");
             InitialIntersections = pairs.Count;
             InitialDegenerate = bad.Count;
             evaluations = 0;
             reset_effort();
             if (PointIdF != null && atPosition != null)
                 InitialFalseContacts = false_contacts().Count;
+            step_lap("false_contacts0");
             if (tree == null && (pairs.Count > 0 || bad.Count > 0 || InitialFalseContacts > 0 || anyCoarse))
                 rebuild_tree();
+            step_lap("tree_late");
             // (the contacts the rounding made are defects of their own: they count into the budget)
             maxEvaluations = 10000 + (long)MaxEvaluationsPerDefect * (pairs.Count + bad.Count + InitialFalseContacts);
             long initialDefects = pairs.Count + bad.Count + InitialFalseContacts;
@@ -1386,6 +1403,7 @@ namespace g3
                     followRuleLocks = false;
                 }
             }
+            step_lap("repairs");
             if (check)
                 check_all_bounds();
             if (RemoveTinyComponents && FixedHard == false && (bad.Count > 0 || touched.Count > 0) && remove_tiny_components(bad, pairs) > 0) {
@@ -1393,6 +1411,7 @@ namespace g3
                 if (pairs.Count > 0)
                     pairs = intersecting_pairs();
             }
+            step_lap("remove_tiny");
             // the last resort: what is still degenerate, by a joint move of two corners
             if (JointSearch && NoJointSearchOnThisThread == false && MaxPasses > 0 && bad.Count > 0 && stopped == false) {
                 // (no check_all_bounds here: the ghosts of the components removed above are not taken off their lists; every edit of the stage is
@@ -1408,6 +1427,7 @@ namespace g3
             RemainingDegenerate = bad.Count;
             List<List<int>> contactsLeft = PointIdF != null && atPosition != null ? false_contacts() : null;
             RemainingFalseContacts = contactsLeft != null ? contactsLeft.Count : 0;
+            step_lap("final_contacts");
             int at = FirstDefectTriangle(bad, pairs);
             if (at >= 0) {
                 RemainingDefectAt = Mesh.GetTriCentroid(at);

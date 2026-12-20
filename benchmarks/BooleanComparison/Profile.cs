@@ -199,7 +199,7 @@ static class Profile
                     var best = new Dictionary<string, object> {
                         ["case"] = c, ["op"] = run.Key, ["ok"] = ok, ["status"] = boolean.Status.ToString(),
                         ["cores"] = Environment.ProcessorCount,
-                        ["phases_ms"] = boolean.PhaseMilliseconds,
+                        ["phases_ms"] = WithSteps(boolean),
                         ["phases_alloc_mb"] = boolean.PhaseAllocatedBytes.ToDictionary(kv => kv.Key, kv => Math.Round(kv.Value / 1048576.0, 1)),
                         ["alloc_mb"] = Math.Round((NetCompat.AllocatedBytes() - alloc0) / 1048576.0, 1),
                         ["gc"] = new Dictionary<string, object> { ["gen0"] = GC.CollectionCount(0) - gc0, ["gen1"] = GC.CollectionCount(1) - gc1,
@@ -373,6 +373,16 @@ static class Profile
     }
 
     // vertex coordinates (bits) and triangles, in the order of the mesh
+    // PROBE (2751 parallel package, not for merge): the phase table plus the milliseconds of each repair step of the (final) rounding repair as `rounding.<step>_us`
+    static Dictionary<string, double> WithSteps(ExactMeshBoolean b)
+    {
+        var d = b.PhaseMilliseconds.ToDictionary(kv => kv.Key, kv => (double)kv.Value);
+        if (b.Rounding != null)
+            foreach (var kv in b.Rounding.StepMs)
+                d["rounding." + kv.Key + "_us"] = Math.Round(kv.Value * 1000.0);
+        return d;
+    }
+
     internal static string Hash(DMesh3 mesh)
     {
         var sb = new StringBuilder();
