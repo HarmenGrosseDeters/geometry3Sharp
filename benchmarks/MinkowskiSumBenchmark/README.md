@@ -159,3 +159,47 @@ Command: `dotnet run -c Release --project benchmarks/MinkowskiSumBenchmark/Minko
 | `1036398.stl` | 4326 | 3879 | 0 | `BudgetExceeded` | 34 (0/0/0) | 0 | - | `0.00E+00` | 0/0 | `3879 > MaxPatchHulls 3000` |
 | `1505022.stl` | 5296 | 4368 | 0 | `BudgetExceeded` | 68 (0/0/0) | 0 | - | `0.00E+00` | 0/0 | `4368 > MaxPatchHulls 3000` |
 
+### Held-Out 30-Model Stress Check (`2,000 <= tris <= 4,000`, Exact Defaults `MaxArrangementPieces = 900000`, `MaxPatchHulls = 3000`, `UnionMode = Auto`)
+
+Measured on the same 2-vCPU Intel Xeon @ 2.30 GHz Ubuntu 24.04 cloud VM (`Release`, `net10.0`). Models are the first 30 entries (`2,000 <= tris <= 4,000`) from `clean_models.csv` shuffled with `SplitMix64(20261220)`, excluding all 50 calibration-directory IDs and all 30 IDs from the first held-out set above (`60` held-out models total across both runs).
+
+**Work-budget note:** `MaxArrangementPieces = 900,000` is a deterministic **work budget, not a 20 s wall-clock time bound**. Across all 60 held-out models, `union µs/piece` ranged `10.16–25.37` (and `112230.stl` hit `~38.8 µs/piece` in one earlier run: `18.88 s` vs `8.65 s` in calibration), so a high-cost mesh near `900,000` pieces can exceed `20 s`, and cumulative piece-budget refusals occur mid-tree/pre-root after `~10.8–14.7 s`. Pass `CancellationToken` for strict wall-clock limits.
+
+- **Procedural canaries:** `5/5` `Success`, `5/5` `clean`, exact volumes `True` (`cube+cube`: `182 ms`, `lshape+cube`: `388 ms`, `icosphere320+cube`: `184 ms`, `sphere300+ico12`: `2,521 ms`, `sphere300+cube`: `1,330 ms`), `0/299` mem mismatches.
+- **Outcomes:** **`23/30` `Success`** (`23/23` `clean`, **`0/1,376` mem mismatches**, max `SupErr = 5.68E-14`), **`0` `> 20 s` `Success` runs**, `7/30` clean `BudgetExceeded` refusals (`0` timeouts, `0` errors).
+- **Time vs pieces (23 `Success` rows):** median total `11,186 ms`, max total `14,924 ms` (`178200.stl`, `733,882` pieces), max pieces `890,106` (`196208.stl`, `12,784 ms`). `r(patches, union_ms) = 0.217` vs **`r(pieces, union_ms) = 0.874`** (`r(pieces, total_ms) = 0.871`). Union `µs/piece`: min `10.16`, median `13.67`, max `18.06`.
+- **Refusals (`7/30`, all `BudgetExceeded`, all `arrPieces <= 900,000`):** `5` by `MaxArrangementPieces = 900,000` (`73736.stl`, `250400.stl`, `109014.stl`, `106146.stl`, `90277.stl`: `10.8–14.0 s`); `2` by `MaxPatchHulls = 3,000` (`697210.stl`: `3,358` patches, `60 ms`; `250395.stl`: `3,372` patches, `34 ms`).
+
+| Model | Tris | Patches | ArrPieces | Status | ms (part/hull/union) | OutTris | Clean | SupErr | Mem | Note |
+|---|---:|---:|---:|---|---:|---:|---|---:|---|---|
+| `462520.stl` | 2080 | 1076 | 545526 | `Success` | 10980 (32/888/9852) | 7376 | clean | `5.68E-14` | 0/60 | |
+| `84032.stl` | 2090 | 1093 | 512174 | `Success` | 8234 (10/939/7107) | 6948 | clean | `1.42E-14` | 0/60 | |
+| `59440.stl` | 2120 | 1350 | 560442 | `Success` | 10328 (13/1315/8823) | 7348 | clean | `7.11E-15` | 0/60 | |
+| `65612.stl` | 2130 | 2117 | 483306 | `Success` | 7015 (11/1934/4908) | 3176 | clean | `1.42E-14` | 0/59 | |
+| `59752.stl` | 2206 | 2148 | 842934 | `Success` | 12675 (55/1941/10246) | 6380 | clean | `7.11E-15` | 0/60 | |
+| `58007.stl` | 2272 | 2141 | 637314 | `Success` | 9698 (15/1995/7471) | 5078 | clean | `3.55E-15` | 0/60 | |
+| `591244.stl` | 2304 | 904 | 463096 | `Success` | 7587 (11/793/6631) | 8596 | clean | `1.42E-14` | 0/60 | |
+| `73736.stl` | 2388 | 2161 | 883808 | `BudgetExceeded` | 13951 (52/2335/0) | 0 | - | `0.00E+00` | 0/0 | root union `>= 16193 > 16192` |
+| `472030.stl` | 2444 | 1954 | 828598 | `Success` | 11747 (12/1695/9968) | 6220 | clean | `5.68E-14` | 0/60 | |
+| `97170.stl` | 2456 | 1412 | 763376 | `Success` | 11375 (11/1092/10148) | 6730 | clean | `2.84E-14` | 0/59 | |
+| `387872.stl` | 2486 | 1518 | 765894 | `Success` | 11205 (12/1227/9699) | 6842 | clean | `7.11E-15` | 0/60 | |
+| `126813.stl` | 2608 | 1237 | 864016 | `Success` | 13470 (21/1096/12206) | 8860 | clean | `1.42E-14` | 0/60 | |
+| `276935.stl` | 2608 | 1472 | 668904 | `Success` | 11186 (14/1371/9671) | 5362 | clean | `1.42E-14` | 0/60 | |
+| `97507.stl` | 2630 | 1906 | 643548 | `Success` | 10666 (28/1671/8835) | 6422 | clean | `3.55E-15` | 0/60 | |
+| `486860.stl` | 2634 | 2401 | 688182 | `Success` | 10701 (20/2393/8203) | 3552 | clean | `5.55E-17` | 0/60 | |
+| `777037.stl` | 2704 | 1635 | 870958 | `Success` | 12189 (13/1389/10694) | 4842 | clean | `2.84E-14` | 0/60 | |
+| `178200.stl` | 2710 | 1999 | 733882 | `Success` | 14924 (33/1988/10970) | 17082 | clean | `1.42E-14` | 0/59 | |
+| `196208.stl` | 2740 | 2254 | 890106 | `Success` | 12784 (47/2065/10538) | 4936 | clean | `1.42E-14` | 0/60 | |
+| `38638.stl` | 2878 | 2503 | 667832 | `Success` | 11640 (15/2083/9268) | 6738 | clean | `3.55E-15` | 0/60 | |
+| `250400.stl` | 2960 | 2876 | 897856 | `BudgetExceeded` | 12186 (32/2788/0) | 0 | - | `0.00E+00` | 0/0 | tree internal union `>= 2145 > 2144` |
+| `100645.stl` | 3016 | 1730 | 719470 | `Success` | 11908 (24/1769/9834) | 8384 | clean | `7.11E-15` | 0/60 | |
+| `1489590.stl` | 3044 | 1215 | 519586 | `Success` | 8281 (16/1061/7055) | 8454 | clean | `2.84E-14` | 0/59 | |
+| `76908.stl` | 3072 | 1716 | 524264 | `Success` | 9753 (34/1511/7978) | 6978 | clean | `7.11E-15` | 0/60 | |
+| `238638.stl` | 3246 | 822 | 372042 | `Success` | 5965 (24/753/5087) | 5254 | clean | `7.11E-15` | 0/60 | |
+| `697210.stl` | 3374 | 3358 | 0 | `BudgetExceeded` | 60 (0/0/0) | 0 | - | `0.00E+00` | 0/0 | `3358 > MaxPatchHulls 3000` |
+| `109014.stl` | 3458 | 2494 | 899506 | `BudgetExceeded` | 11893 (18/2202/0) | 0 | - | `0.00E+00` | 0/0 | tree internal union `532 > 494` |
+| `250395.stl` | 3492 | 3372 | 0 | `BudgetExceeded` | 34 (0/0/0) | 0 | - | `0.00E+00` | 0/0 | `3372 > MaxPatchHulls 3000` |
+| `106146.stl` | 3678 | 1511 | 877796 | `BudgetExceeded` | 13486 (35/1398/0) | 0 | - | `0.00E+00` | 0/0 | root union `>= 22205 > 22204` |
+| `409635.stl` | 3830 | 1772 | 866242 | `Success` | 13247 (22/1593/11479) | 8420 | clean | `7.11E-15` | 0/60 | |
+| `90277.stl` | 3916 | 1842 | 895792 | `BudgetExceeded` | 10753 (40/1513/0) | 0 | - | `0.00E+00` | 0/0 | tree leaf batch union `4604 > 4208` |
+

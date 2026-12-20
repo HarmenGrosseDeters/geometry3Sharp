@@ -1428,6 +1428,30 @@ namespace geometry3Sharp.Tests
             Assert.False(opTreeOver.Compute());
             Assert.Equal(ExactMeshMinkowskiSum.MinkowskiStatus.BudgetExceeded, opTreeOver.Status);
 
+            // Kills CB rootPieceCap <= 0 -> < 0: rootPieceCap == 0 must refuse instead of passing MaxPieces = 0 (unlimited).
+            long treeSum = opTreeOver.Counts["arrangement_pieces"];
+            Assert.True(treeSum > 0 && treeSum < totalPieces);
+            var opRootZero = new ExactMeshMinkowskiSum(lshape, toolQuarter) {
+                UnionMode = ExactMeshMinkowskiSum.UnionModes.HierarchicalTree,
+                TreeGroupSize = 2,
+                MaxArrangementPieces = treeSum
+            };
+            Assert.False(opRootZero.Compute());
+            Assert.Equal(ExactMeshMinkowskiSum.MinkowskiStatus.BudgetExceeded, opRootZero.Status);
+            Assert.Equal(treeSum, opRootZero.Counts["arrangement_pieces"]);
+
+            // Kills CB ignore-prior (tree only): a tree-stage refusal must never report cumulative work above MaxArrangementPieces.
+            var opTreeBelow = new ExactMeshMinkowskiSum(lshape, toolQuarter) {
+                UnionMode = ExactMeshMinkowskiSum.UnionModes.HierarchicalTree,
+                TreeGroupSize = 2,
+                MaxArrangementPieces = treeSum - 1
+            };
+            Assert.False(opTreeBelow.Compute());
+            Assert.Equal(ExactMeshMinkowskiSum.MinkowskiStatus.BudgetExceeded, opTreeBelow.Status);
+            long treeBelowPieces = opTreeBelow.Counts["arrangement_pieces"];
+            Assert.True(treeBelowPieces <= treeSum - 1,
+                $"tree refusal exceeded budget: {treeBelowPieces} > {treeSum - 1}");
+
             // Non-manifold edge in G: two unit cubes sharing edge x = y = 1 must return InvalidInput (not OpenInput).
             DMesh3 edgeTouch = MakeBox(new Vector3d(0, 0, 0), new Vector3d(1, 1, 1));
             MeshEditor.Append(edgeTouch, MakeBox(new Vector3d(1, 1, 0), new Vector3d(2, 2, 1)));
