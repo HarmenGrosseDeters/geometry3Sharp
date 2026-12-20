@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
@@ -53,6 +54,20 @@ namespace geometry3Sharp.Tests
             if (origin != null) req.Headers.TryAddWithoutValidation("Origin", origin);
             using var resp = await _http.SendAsync(req);
             return resp.StatusCode;
+        }
+
+        [Fact] public void SetVisualOptions_IsListed_WithItsFourOptionalFlags() => SyncAsync.Run(SetVisualOptions_IsListed_WithItsFourOptionalFlagsAsync);
+        async Task SetVisualOptions_IsListed_WithItsFourOptionalFlagsAsync()
+        {
+            // the repeatable frame-time measurement of the demo needs AO, atlas, window size and time scale set from the bridge (get_perf_trace reads the result)
+            string json = await _server.HandleJsonRpcAsync("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}");
+            using var doc = System.Text.Json.JsonDocument.Parse(json);
+            var tool = doc.RootElement.GetProperty("result").GetProperty("tools").EnumerateArray().Cast<System.Text.Json.JsonElement>().FirstOrDefault(t => t.GetProperty("name").GetString() == "set_visual_options");
+            Assert.True(tool.ValueKind == System.Text.Json.JsonValueKind.Object, "tool missing: set_visual_options");
+            var props = tool.GetProperty("inputSchema").GetProperty("properties");
+            foreach (string k in new[] { "terrainShadowsAndAo", "showExactCutAtlas", "maximize", "timeScale" }) Assert.True(props.TryGetProperty(k, out _), k);
+            Assert.Equal(1.0, props.GetProperty("timeScale").GetProperty("minimum").GetDouble());
+            Assert.Equal(3000.0, props.GetProperty("timeScale").GetProperty("maximum").GetDouble());
         }
 
         [Fact] public void ValidHost_Is200() => Assert.Equal(HttpStatusCode.OK, SyncAsync.Run(() => Post()));

@@ -36,6 +36,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [TRI3TRI3_DOUBLE_WORD.md](TRI3TRI3_DOUBLE_WORD.md) | Certified double-word arithmetic: correctly rounded end points of a triangle crossing (derived error bounds, certificate, fallback) |
 | [TRITRI_PREFILTER.md](TRITRI_PREFILTER.md) | Devillers-Guigue sign-based triangle-triangle prefilter |
 | [BOOLEAN_BENCHMARK_STRATIFICATION.md](BOOLEAN_BENCHMARK_STRATIFICATION.md) | Stratified boolean benchmark (owner 2026-12-08): eight difficulty axes, cheap pre-run features, strata, selection, report rules (coverage header, tiers, shared-subset timing), pools, prior art; phase 1 report and the phase 2 plan (gap families) |
+| [BOOLEAN_UNTOUCHED_PASS_THROUGH.md](BOOLEAN_UNTOUCHED_PASS_THROUGH.md) | Pass-through of untouched triangles in the exact boolean (issue #2751, lever 1b): evidence, stages R/A, bit-identical protocol, kill rules, questions for the cross-check |
 | [BOOLEAN_ALGORITHM.md](BOOLEAN_ALGORITHM.md) | Exact boolean as phases P0 to P7: contract, invariants, pseudocode, known failure modes, decisions and dropped ideas, symptom-to-phase table |
 | [EXACT_BOOLEAN_30_PRESTUDY.md](EXACT_BOOLEAN_30_PRESTUDY.md) | Exact Boolean 3.0 pre-study (measurements, upper bounds, targets) |
 | [EXACT_BOOLEAN_40_DESIGN.md](EXACT_BOOLEAN_40_DESIGN.md) | Exact Boolean 4.0 design analysis (lazy `ExactMesh` chains) |
@@ -67,6 +68,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [SHEET_EXTENSION.md](SHEET_EXTENSION.md) | Continuing a cutting sheet that ends just short of the workpiece's surface, per rim edge up to the first exit, verified exactly; diagnosis and helper built (`gs.MeshSheetExtension`), pipeline option (not built) |
 | [SWEPT_VOLUME.md](SWEPT_VOLUME.md) | Exact polyhedral swept volumes (`g3.ExactMeshSweptVolume`): PR 1 translational 2-cycle with exact shared-wall cancellation and void preservation (proved); PR 2 rigid rotation explicitly gated/unproven pending Opus cross-check, declared side, and halving test |
 | [CONVEX_HULL_3D.md](CONVEX_HULL_3D.md) | Exact 3D convex hull (`g3.ConvexHull3`, `ComputeExactGrid`) via shared generic Quickhull, BFS coplanar facet merge, exact volume, `PointLocation`, `Support`, and `IsClosedMeshConvex` (PR 1 of #3077) |
+| [MINKOWSKI_REDUCED_CONVOLUTION_SPIKE.md](MINKOWSKI_REDUCED_CONVOLUTION_SPIKE.md) | Docs/bench spike record for 3D reduced-convolution Minkowski (#3077, Round 3; `RationalMesh` hook archived on `g3/exact-arrangement-rational-hook-archive`): **`stopped, cause understood`** (`1601406.stl` `34.56 s` at `3a3eee81` from `patchGrp` `a ^ b` hash collisions; `12/14` clean Suite 1, `23/26` overall, `3/26` `not closed` from `(2,2)` pinch seams/`z_min` side-swap; `5.82×` non-interleaved ref vs Path 2b) |
 
 ---
 
@@ -74,6 +76,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 
 | Document | Topic |
 |---|---|
+| [ALPHA_WRAP_LOST_PART_RETRY.md](ALPHA_WRAP_LOST_PART_RETRY.md) | Opt-in retry of the alpha wrap at alpha x2, x4 after a lost-part refusal (#3019) |
 | [ALPHA_WRAP_PAPER_NOTES.md](ALPHA_WRAP_PAPER_NOTES.md) | Paper notes on Portaneri et al. (2022) alpha wrapping |
 | [ALPHA_WRAP_MANIFOLD_QUALITY.md](ALPHA_WRAP_MANIFOLD_QUALITY.md) | Quality-aware manifold step for `MeshAlphaWrap` |
 | [ALPHA_WRAP_QUALITY.md](ALPHA_WRAP_QUALITY.md) | Alpha wrap quality pass (stage 7b) |
@@ -190,7 +193,9 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [TET_CDT_DESIGN.md](TET_CDT_DESIGN.md) | P4(c) design study (2026-12-13): input-conforming exact CDT after Diazzi et al. 2023, kernel gap, optional exact-resolve repair, quality after the CDT, cost, staged spike with stop rules (#2736) |
 | [POLYHEDRAL_CUT_CELL_MESHING.md](POLYHEDRAL_CUT_CELL_MESHING.md) | Exact symbolic polyhedral & cut-cell volumetric meshing from `ExactMeshPartition` (`PolyhedralMesh3`, `PolyhedralCutCellMesher`) |
 | [QUAD_REMESHING.md](QUAD_REMESHING.md) | Quad remeshing (`CrossField`, `PositionField`, `QuadRemesher`, `DPolyMesh`) |
+| [QUAD_REMESHER_ALGORITHM.md](QUAD_REMESHER_ALGORITHM.md) | High-level algorithm of `QuadRemesher` (Q0–Q6: `CrossField`, `IntegrableFrames`, `PositionField`, extraction/repairs, `QuadFlowRepair`, `QuadHoleFill`, retry ladder, Thingi10K `#2535` limits) |
 | [QUAD_EXTRACTION_GUARANTEE.md](QUAD_EXTRACTION_GUARANTEE.md) | Quad extraction with a closure guarantee (#2338 R2): the embedded-graph invariant, a fallback extraction against a QEx-style integer-grid map extraction, upper bounds and recommendation (design, no code) |
+| [TMESH_BIMDF_QUAD.md](TMESH_BIMDF_QUAD.md) | Clean-room T-mesh / Bi-MDF pure-quad path (#2535, reflection Rank 1, papers only): staged architecture, `BiMdfQuantizer`, `TMeshTracer`, `TMeshQuadrangulator`, opt-in default-off API, kill rules, and 850-model Thingi10K census plan |
 | [GEODESICS.md](GEODESICS.md) | Geodesic distances with accuracy bounds (`PolyhedralGeodesicDistance`, exact oracle) |
 | [AFFINE_LOGMAP_GATE.md](AFFINE_LOGMAP_GATE.md) | Affine heat log map accuracy gate evaluation (closed) |
 | [FOLDOVER_FREE_MAPS.md](FOLDOVER_FREE_MAPS.md) | Fixed-boundary foldover-free UV untangling (`FoldoverFreeParameterization`) |

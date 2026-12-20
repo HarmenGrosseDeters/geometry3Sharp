@@ -1,0 +1,14 @@
+bin/
+obj/
+data/meshes/
+data/geometry_data.csv
+data/input_summary.csv
+data/raw_files.tsv
+runs/
+*.stl
+*.obj
+*.ply
+*.off
+*.3mf
+*.glb
+*.gltf
