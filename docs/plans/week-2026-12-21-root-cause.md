@@ -33,7 +33,7 @@ Evidence marks: **read** = the issue body or code was read for this revision; **
 - Stop rule: stop if a fix changes outputs that were clean. Owner: stream B thread. Value: high, 2^k invariance is a stated guarantee.
 
 ### K3. 20 s rule tail: #3104, #2430, #2226, #2431, #2429, #2427, #2359, #3113, #2787, #3085, #3130, #1806
-- Two parts, as the counter-review found. **K3a, ladders** (#3104, #2430, #2226, #3113, part of #2427): every retry or fallback rung re-runs alpha-independent stages from scratch and no operation has a deadline. Read: #3104 (stages run up to three times). Fix: carry stage output across rungs plus one operation-level budget with early exit (#2359).
+- Two parts, as the counter-review found. **K3a, ladders** (#3104, #2430, #2226, #3113, part of #2427): every retry or fallback rung re-runs alpha-independent stages from scratch and no operation has a deadline. Read: #3104 (stages run up to three times). Fix: carry stage output across rungs plus one operation-level budget (an early exit for #2359 only after its re-measure, section 5).
 - **K3b, separate kernels** (#2429, #2431, #2787, #3085, #3130, #1806, #2359): no shared fix; the shared first step is a per-phase profile on the real case plus a generic-direction canary, as in stream B.
 - Exit: the next repair-fidelity and offset runs list every model above 20 s with a diagnosis or a documented size exception. Owner: third thread after K0 and K1 start; K3a first.
 
@@ -46,7 +46,7 @@ Evidence marks: **read** = the issue body or code was read for this revision; **
 - #3132 (read: raw orientation passed to the winding contour) and #3089 (non-finite vertices). Fix: validate or orient at the entry; two small PRs with tests that fail on old code. Owner: stream B thread. Cheap, goes first inside that thread.
 
 ### K7. The instrument may be wrong before the library: #2749, #2659, #2919, #2900, #2818
-- Cause: oracle or runner definitions, not library behaviour. Read: #2749 (the blow-up is the documented remesh counted as fill area). The others are inferred. Shared step 0: before a fix, a self-test of the instrument on a case with a known answer. Owner decisions in section 5 (#2749, #2659). Value: stops wasted fix work.
+- Cause: oracle or runner definitions, not library behaviour. Read: #2749 (the blow-up is the documented remesh counted as fill area). The others are inferred. Shared step 0: before a fix, a self-test of the instrument on a case with a known answer. Decided in section 5 (#2749 cause run, #2659 loosened check). Value: stops wasted fix work.
 
 ### K5, K8, DEF, LANE, CLOSE (ownership groups)
 - **K5 quad**: #2535. The T-mesh thread continues; see section 5.
@@ -68,17 +68,20 @@ At most 3 cloud development threads: boolean, stream B, K3/K4. The quad T-mesh t
 
 ## 4. Dropped and parked
 
-- Dropped: #3126 (close with result). Closures after one rerun: #2659, #2965 if K2 covers it, #2291 after listing the remaining rows.
-- Parked with a reason: biharmonic SparseQR speed (#2787) until K2 routing is fixed; #2409, #1630 B2 step 2 until the A-gate; MiteredOffset Rank 4 items 3 to 5; tet #2736 until the speed gate; ARAP until the drag design is decided.
+- Dropped: #3126 (close with result). Closures: #2244 (documented limit), #2659 after PR 3168, #2965 if K2 covers it, #2291 after listing the remaining rows.
+- Parked with a reason: biharmonic SparseQR speed (#2787) until K2 routing is fixed; #2409, #1630 B2 step 2 until the A-gate; MiteredOffset Rank 4 items 3 to 5; tet #2736 until the speed gate; ARAP until a real consumer exists.
 - Not dropped: every LANE item stays with its lane.
 
-## 5. Owner decisions needed
+## 5. Owner decisions
 
-1. **Quad T-mesh thread** (#2535, PRs #3160, #3161). Options: (a) pause until the B4 diagnostic bundle is done, (b) continue as the fourth thread, (c) continue instead of K3/K4 this week. Prior art: QuadWild, QuadriFlow. Recommendation (a), because the plan forbids solver work before the diagnostic and capacity is three threads; the short-term argument for (b) is that the thread is warm.
-2. **#2749 oracle**: change the oracle to subtract the documented remesh, or change the filler default. Recommendation: oracle (the filler default is not a defect, per the comment read).
-3. **#2659 runner check** loosening (`lo < e (1 - 1e-9) - 1e-9 diag`): accept or keep strict. Recommendation: keep strict until the K7 self-test shows the instrument error.
-4. **#2244 and #2359**: close #2244 with a documented limit; #2359 early exit joins K3a as a design item. Recommendation: yes to both.
-5. **ARAP drag design** (#2655, #2708): decide after K2; recommendation: park.
+**Decided by the owner 2026-12-20 18:25 (Berlin: yes to the recommendations, recorded on the issues):**
+- #2749: the filler default does not change; the cause is found first with one run on the 5 volume-losing holes.
+- #2659: the loosened runner check goes ahead (PR 3168 in review).
+- #2244: closed with a documented limit.
+- #2359: the early exit is not merged; its diagnosis is re-measured on current master (K3b item, no design work before that).
+- ARAP drag (#2655, #2708): waits for a real consumer; the #3103 drag paths are re-measured. A re-measure that changes a decision is raised as new evidence.
+
+**Open for the owner:** the quad T-mesh thread (#2535, PRs #3160, #3161) would be a fourth cloud thread. Options: (a) pause until the B4 diagnostic bundle is done, (b) continue as a fourth thread, (c) continue instead of K3/K4 this week. Prior art: QuadWild, QuadriFlow. Recommendation (a), because the plan forbids solver work before the diagnostic and capacity is three threads; the short-term argument for (b) is that the thread is warm.
 
 ## 6. Weak points of this plan
 
