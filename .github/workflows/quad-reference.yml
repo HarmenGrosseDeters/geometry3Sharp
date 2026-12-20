@@ -70,14 +70,53 @@ jobs:
           fi
           [[ "$TOOLS" =~ ^(ours|tmesh|instant|quadriflow)(,(ours|tmesh|instant|quadriflow))*$ ]] || { echo "tools: ours, tmesh, instant, quadriflow"; exit 1; }
           [[ "$RANGE" =~ ^[0-9]*:[0-9]*$ ]] || { echo "mesh_range must be first:last"; exit 1; }
-          [[ "$EDGE" =~ ^0\.[0-9]+$ ]] || { echo "edge must be a decimal below 1"; exit 1; }
+          [[ "$EDGE" =~ ^0\.0*[1-9][0-9]*$ ]] || { echo "edge must be a positive decimal below 1"; exit 1; }
           [[ "$TIMEOUT_S" =~ ^[0-9]+$ ]] && [ "$TIMEOUT_S" -ge 10 ] && [ "$TIMEOUT_S" -le 1200 ] || { echo "timeout_s must be 10 to 1200"; exit 1; }
           echo "shards=$(python3 -c "import json,sys; print(json.dumps(list(range(int(sys.argv[1])))))" "$SHARDS")" >> "$GITHUB_OUTPUT"
           echo "tools=$TOOLS" >> "$GITHUB_OUTPUT"
           if [[ ",$TOOLS," == *",tmesh,"* ]]; then echo "use_tmesh=true" >> "$GITHUB_OUTPUT"; else echo "use_tmesh=false" >> "$GITHUB_OUTPUT"; fi
 
-  measure:
+  canary:
     needs: plan
+    if: ${{ needs.plan.outputs.use_tmesh == 'true' }}
+    runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: _wf
+          persist-credentials: false
+      - name: Move workflow checkout outside workspace glob scope
+        run: rm -rf "$RUNNER_TEMP/_wf" && mv _wf "$RUNNER_TEMP/_wf"
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Build T-mesh evaluator (against frozen inputs.ref)
+        run: |
+          dotnet build "$RUNNER_TEMP/_wf/benchmarks/QuadTMeshEval/quad_tmesh_eval.csproj" -c Release -p:G3Proj="$GITHUB_WORKSPACE/geometry3Sharp_netstandard.csproj"
+          echo "TMESH_EVAL_DLL=$RUNNER_TEMP/_wf/benchmarks/QuadTMeshEval/bin/Release/net10.0/quad_tmesh_eval.dll" >> "$GITHUB_ENV"
+      - name: Run T-mesh canaries (genus-2 and 79241)
+        env:
+          EDGE: ${{ inputs.edge }}
+        run: |
+          echo "79241" > "$RUNNER_TEMP/canary_ids.txt"
+          (cd benchmarks/MeshRepairBenchmark && python3 fetch_data.py --ids "$RUNNER_TEMP/canary_ids.txt")
+          mkdir -p "$GITHUB_WORKSPACE/out"
+          dotnet "$TMESH_EVAL_DLL" canary "$GITHUB_WORKSPACE/benchmarks/MeshRepairBenchmark/data/ids/meshes/79241.stl" "$EDGE" 2>&1 | tee "$GITHUB_WORKSPACE/out/canary.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: canary
+          path: out/canary.txt
+
+  measure:
+    needs: [plan, canary]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.canary.result == 'success' || needs.canary.result == 'skipped') }}
     runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
     timeout-minutes: 345
     strategy:
@@ -154,15 +193,6 @@ jobs:
           python3 alpha_defaults.py select cases/quad_thingi_list850.txt "$SHARD" "$SHARDS" "$RANGE" > "$RUNNER_TEMP/ids.txt"
           wc -l < "$RUNNER_TEMP/ids.txt"
           python3 fetch_data.py --ids "$RUNNER_TEMP/ids.txt"
-      - name: Run T-mesh canaries (genus-2 and 79241) on shard 0
-        if: ${{ needs.plan.outputs.use_tmesh == 'true' && matrix.shard == 0 }}
-        env:
-          EDGE: ${{ inputs.edge }}
-        run: |
-          echo "79241" > "$RUNNER_TEMP/canary_ids.txt"
-          (cd benchmarks/MeshRepairBenchmark && python3 fetch_data.py --ids "$RUNNER_TEMP/canary_ids.txt")
-          mkdir -p "$GITHUB_WORKSPACE/out"
-          dotnet "$TMESH_EVAL_DLL" canary "$GITHUB_WORKSPACE/benchmarks/MeshRepairBenchmark/data/ids/meshes/79241.stl" "$EDGE" | tee "$GITHUB_WORKSPACE/out/canary.txt"
       - name: Run the tools
         env:
           TOOLS: ${{ needs.plan.outputs.tools }}
@@ -185,8 +215,8 @@ jobs:
             lib_sha.txt
 
   publish:
-    needs: [plan, measure]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && github.repository == 'harmengrossedeters/geometry3Sharp' }}
+    needs: [plan, canary, measure]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.canary.result == 'success' || needs.canary.result == 'skipped') && github.repository == 'harmengrossedeters/geometry3Sharp' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -206,6 +236,11 @@ jobs:
         with:
           path: art
           pattern: shard-*
+      - uses: actions/download-artifact@v4
+        if: ${{ needs.plan.outputs.use_tmesh == 'true' }}
+        with:
+          name: canary
+          path: art/canary
       - name: Merge and report
         env:
           USE_TMESH: ${{ needs.plan.outputs.use_tmesh }}
@@ -217,9 +252,9 @@ jobs:
           ls -d art/shard-*/out > /dev/null   # no shard artifact: fail
           python3 $B/quad_reference.py merge merged art/shard-*/out
           cp art/shard-0/lib_sha.txt merged/lib_sha.txt 2>/dev/null || true
-          cp art/shard-0/out/canary.txt merged/canary.txt 2>/dev/null || true
+          cp art/canary/canary.txt merged/canary.txt 2>/dev/null || true
           python3 -I $B/quad_reference.py report merged > merged/summary.md || echo "report failed (see log)" > merged/summary.md
-          if [ -f merged/canary.txt ]; then { echo ""; echo "## Canaries"; echo '```'; cat merged/canary.txt; echo '```'; } >> merged/summary.md; fi
+          if [ -f merged/canary.txt ]; then { echo ""; echo "## Canaries"; echo '````'; tr '`' "'" < merged/canary.txt; echo '````'; } >> merged/summary.md; fi
           cat merged/summary.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:

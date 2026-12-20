@@ -254,6 +254,8 @@ def cmd_canary(args):
 def run_tmesh_eval(dll, mode, mesh, edge, timeout):
     env = dict(os.environ, DOTNET_GCHeapHardLimit=format(MEM_LIMIT, "x"))
     check_scale = os.environ.get("TMESH_CHECK_SCALE", "1")
+    tool = "tmesh" if mode == "tmesh" else "ours"
+    mid = os.path.splitext(os.path.basename(mesh))[0]
     t0 = time.monotonic()
     try:
         cp = subprocess.run(
@@ -261,11 +263,20 @@ def run_tmesh_eval(dll, mode, mesh, edge, timeout):
             env=env, capture_output=True, text=True, timeout=timeout
         )
         lines = [x for x in cp.stdout.splitlines() if x.strip().startswith("{")]
-        if lines:
-            return json.loads(lines[-1])
-        return {"file": os.path.basename(mesh), "tool": "tmesh" if mode == "tmesh" else "ours", "q_status": "NoOutput", "oracle_ok": False, "q_error": (cp.stderr or cp.stdout)[:180], "t_total_ms": int((time.monotonic() - t0) * 1000)}
+        if cp.returncode == 0 and lines:
+            try:
+                row = json.loads(lines[-1])
+                if isinstance(row, dict):
+                    row.setdefault("id", mid)
+                    return row
+            except (ValueError, TypeError) as exc:
+                return {"id": mid, "file": os.path.basename(mesh), "tool": tool, "q_status": "BadOutput", "oracle_ok": False, "q_error": ("JSONDecodeError: " + str(exc))[:180], "t_total_ms": int((time.monotonic() - t0) * 1000)}
+        err = (cp.stderr or cp.stdout or f"returncode={cp.returncode}")[:180]
+        if cp.returncode != 0:
+            err = f"rc={cp.returncode}: " + err[:170]
+        return {"id": mid, "file": os.path.basename(mesh), "tool": tool, "q_status": "NoOutput" if cp.returncode == 0 else "EvalError", "oracle_ok": False, "q_error": err, "t_total_ms": int((time.monotonic() - t0) * 1000)}
     except subprocess.TimeoutExpired:
-        return {"file": os.path.basename(mesh), "tool": "tmesh" if mode == "tmesh" else "ours", "q_status": "Timeout", "oracle_ok": False, "t_total_ms": timeout * 1000}
+        return {"id": mid, "file": os.path.basename(mesh), "tool": tool, "q_status": "Timeout", "oracle_ok": False, "t_total_ms": timeout * 1000}
 
 
 def cmd_run(args):
@@ -346,9 +357,10 @@ def load(out):
     rows = {}
     raw = os.path.join(out, "raw")
     for f in sorted(x for x in os.listdir(raw) if x.endswith('.jsonl')):
-        for line in open(os.path.join(raw, f)):
-            r = json.loads(line)
-            rows.setdefault(f[:-6], []).append(r)
+        with open(os.path.join(raw, f)) as fh:
+            for line in fh:
+                r = json.loads(line)
+                rows.setdefault(f[:-6], []).append(r)
     return rows
 
 
@@ -361,8 +373,12 @@ def genus_class(e):
     return "?" if g is None else "0" if g <= 0 else "1" if g == 1 else "2-3" if g <= 3 else "4+"
 
 
-def med(v):
-    v = [x for x in v if isinstance(x, (int, float)) and x == x]
+def _is_num(x):
+    return isinstance(x, (int, float)) and not isinstance(x, bool) and x == x
+
+
+def med(v, min_val=None):
+    v = [x for x in v if _is_num(x) and (min_val is None or x >= min_val)]
     return "-" if not v else "%.3g" % statistics.median(v)
 
 
@@ -374,22 +390,29 @@ def table(rows, key):
     for g in sorted(groups):
         rs = groups[g]
         ok = [r for r in rs if r.get("q_status") == "Success"]
-        qs = [r["quads"] / r["faces"] for r in ok if r.get("faces")]
-        ft = [r["faces"] / r["target_faces"] for r in ok if r.get("faces") and r.get("target_faces")]
-        ir = [r["irregular"] / r["verts"] for r in ok if r.get("verts")]
+        qs = [r["quads"] / r["faces"] for r in ok if _is_num(r.get("quads")) and _is_num(r.get("faces")) and r["faces"] > 0]
+        ft = [r["faces"] / r["target_faces"] for r in ok if _is_num(r.get("faces")) and _is_num(r.get("target_faces")) and r["target_faces"] > 0]
+        ir = [r["irregular"] / r["verts"] for r in ok if _is_num(r.get("irregular")) and _is_num(r.get("verts")) and r["verts"] > 0]
         out.append("| %s | %d | %d (%.1f %%) | %s | %s | %s | %s | %s | %s |" % (
-            g, len(rs), len(ok), 100.0 * len(ok) / len(rs), med(ft), med(qs), med(ir), med([r.get("corner_p95") for r in ok]),
-            med([r.get("aspect_p95") for r in ok]), med([r.get("t_total_ms", 0) / 1000.0 for r in rs])))
+            g, len(rs), len(ok), 100.0 * len(ok) / len(rs), med(ft), med(qs), med(ir),
+            med([r.get("corner_p95") for r in ok], min_val=0),
+            med([r.get("aspect_p95") for r in ok], min_val=0),
+            med([r.get("t_total_ms", 0) / 1000.0 for r in rs])))
     return "\n".join(out)
 
 
 def cmd_report(args):
     data = load(args[0])
     list_path = args[1] if len(args) > 1 else os.path.join(HERE, "cases", "quad_thingi_list850.txt")
-    ordered_ids = [l.strip() for l in open(list_path) if l.strip()] if os.path.exists(list_path) else []
+    if os.path.exists(list_path):
+        with open(list_path) as fh:
+            ordered_ids = [l.strip() for l in fh if l.strip()]
+    else:
+        ordered_ids = []
     tuning_ids = set(ordered_ids[:50])
     preview_rest_ids = set(ordered_ids[50:120])
     heldout_ids = set(ordered_ids[120:])
+    heldout_label = "held-out(120:%d)" % len(ordered_ids) if len(ordered_ids) > 120 else "held-out(120:)"
     print("# QuadRemesher against " + ", ".join(t for t in data if t != "ours") + "\n")
     print("Success = closed, manifold, the input's Euler characteristic (the same judge for every tool).\n")
     for tool, rows in data.items():
@@ -400,7 +423,7 @@ def cmd_report(args):
             r["_split"] = (
                 "tuning(0:50)" if mid in tuning_ids
                 else "preview(50:120)" if mid in preview_rest_ids
-                else "held-out(120:850)" if mid in heldout_ids
+                else heldout_label if mid in heldout_ids
                 else "other"
             )
         print("## %s\n\n%s\n\n%s\n\n%s\n" % (tool, table(rows, lambda r: "all"), table(rows, lambda r: r["_size"]), table(rows, lambda r: "genus " + r["_genus"])))
@@ -410,7 +433,8 @@ def cmd_report(args):
                 ("all", rows),
                 ("tuning(0:50)", [r for r in rows if r["_split"] == "tuning(0:50)"]),
                 ("preview(50:120)", [r for r in rows if r["_split"] == "preview(50:120)"]),
-                ("held-out(120:850)", [r for r in rows if r["_split"] == "held-out(120:850)"]),
+                (heldout_label, [r for r in rows if r["_split"] == heldout_label]),
+                ("other", [r for r in rows if r["_split"] == "other"]),
             ]:
                 if not sub:
                     continue
@@ -418,29 +442,35 @@ def cmd_report(args):
                 ok = [r for r in sub if r.get("oracle_ok")]
                 qok = [
                     r for r in ok
-                    if r.get("faces") and r.get("target_faces")
+                    if _is_num(r.get("faces")) and _is_num(r.get("target_faces")) and r["target_faces"] > 0
                     and (r["faces"] / r["target_faces"]) <= 1.5
-                    and isinstance(r.get("hausdorff_max_s"), (int, float))
+                    and _is_num(r.get("hausdorff_max_s"))
                     and 0 <= r["hausdorff_max_s"] <= 0.5
                 ]
                 succ = [r for r in sub if r.get("q_status") == "Success"]
                 uv_all = [r for r in sub if (r.get("uv_folded_pre_round") or 0) > 0]
-                uv_fail = [r for r in sub if r.get("q_status") != "Success" and (r.get("uv_folded_pre_round") or 0) > 0]
-                sc = [r for r in succ if "scale_2k_exact" in r]
+                uv_fail = [r for r in sub if not r.get("oracle_ok") and (r.get("uv_folded_pre_round") or 0) > 0]
+                sc = [r for r in ok if "scale_2k_exact" in r]
                 sc_ok = sum(1 for r in sc if r["scale_2k_exact"])
-                hd = [r.get("hausdorff_max_s") for r in succ if isinstance(r.get("hausdorff_max_s"), (int, float)) and r.get("hausdorff_max_s", -1) >= 0]
-                ft = [r["faces"] / r["target_faces"] for r in succ if r.get("faces") and r.get("target_faces")]
-                ir = [r["irregular"] / r["verts"] for r in succ if r.get("verts")]
+                hd = [r.get("hausdorff_max_s") for r in ok]
+                ft = [r["faces"] / r["target_faces"] for r in ok if _is_num(r.get("faces")) and _is_num(r.get("target_faces")) and r["target_faces"] > 0]
+                ir = [r["irregular"] / r["verts"] for r in ok if _is_num(r.get("irregular")) and _is_num(r.get("verts")) and r["verts"] > 0]
                 ex_uv = [r.get("id") or os.path.splitext(r.get("file", ""))[0] for r in uv_fail[:10]]
                 print("- **%s** (N=%d): Status==Success `%d/%d (%.1f %%)`, validity `oracle_ok` `%d/%d (%.1f %%)`, quality (`f/t<=1.5 & H<=0.5s`) `%d/%d (%.1f %%)`, `2^k` bit-identical `%d/%d`, Hausdorff max/s median `%s`, faces/target median `%s`, irregular/v median `%s`, UV fold-over pre-round `%d/%d` (failures: `%d/%d`, ex `%s`)" % (
                     label, n, len(succ), n, 100.0 * len(succ) / n, len(ok), n, 100.0 * len(ok) / n, len(qok), n, 100.0 * len(qok) / n, sc_ok, len(sc),
-                    med(hd), med(ft), med(ir), len(uv_all), n, len(uv_fail), max(0, n - len(succ)), ex_uv))
+                    med(hd, min_val=0), med(ft), med(ir), len(uv_all), n, len(uv_fail), max(0, n - len(ok)), ex_uv))
             reasons = {}
             for r in rows:
                 if r.get("oracle_ok"):
                     continue
-                k = r["tmesh_reason"].split(":")[0] if r.get("tmesh_reason") else r.get("q_status", "Unknown")
-                if k == "Success" and not r.get("oracle_ok"):
+                st = r.get("q_status", "Unknown")
+                if st in ("Timeout", "NoOutput", "BadOutput", "EvalError", "Exception"):
+                    k = st
+                elif r.get("tmesh_reason"):
+                    k = r["tmesh_reason"].split(":")[0]
+                else:
+                    k = st
+                if k == "Success":
                     k = "Success_Failed_Strict_Oracle"
                 reasons.setdefault(k, []).append(r.get("id") or os.path.splitext(r.get("file", ""))[0])
             if reasons:
