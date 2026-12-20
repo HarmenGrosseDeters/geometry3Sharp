@@ -387,7 +387,8 @@ def cmd_report(args):
     data = load(args[0])
     list_path = args[1] if len(args) > 1 else os.path.join(HERE, "cases", "quad_thingi_list850.txt")
     ordered_ids = [l.strip() for l in open(list_path) if l.strip()] if os.path.exists(list_path) else []
-    preview_ids = set(ordered_ids[:120])
+    tuning_ids = set(ordered_ids[:50])
+    preview_rest_ids = set(ordered_ids[50:120])
     heldout_ids = set(ordered_ids[120:])
     print("# QuadRemesher against " + ", ".join(t for t in data if t != "ours") + "\n")
     print("Success = closed, manifold, the input's Euler characteristic (the same judge for every tool).\n")
@@ -396,15 +397,32 @@ def cmd_report(args):
             r["_size"] = size_class(r.get("in_tris", r.get("before_tris", 0)) or 0)
             r["_genus"] = genus_class(r.get("in_euler"))
             mid = r.get("id") or os.path.splitext(r.get("file", ""))[0]
-            r["_split"] = "preview(0:120)" if mid in preview_ids else "held-out(120:850)" if mid in heldout_ids else "other"
+            r["_split"] = (
+                "tuning(0:50)" if mid in tuning_ids
+                else "preview(50:120)" if mid in preview_rest_ids
+                else "held-out(120:850)" if mid in heldout_ids
+                else "other"
+            )
         print("## %s\n\n%s\n\n%s\n\n%s\n" % (tool, table(rows, lambda r: "all"), table(rows, lambda r: r["_size"]), table(rows, lambda r: "genus " + r["_genus"])))
         if any("oracle_ok" in r for r in rows):
-            print("### %s — strict oracle & held-out split\n" % tool)
-            for label, sub in [("all", rows), ("preview(0:120)", [r for r in rows if r["_split"] == "preview(0:120)"]), ("held-out(120:850)", [r for r in rows if r["_split"] == "held-out(120:850)"])]:
+            print("### %s — validity, quality (faces/target <= 1.5 & Hausdorff <= 0.5 s), and split\n" % tool)
+            for label, sub in [
+                ("all", rows),
+                ("tuning(0:50)", [r for r in rows if r["_split"] == "tuning(0:50)"]),
+                ("preview(50:120)", [r for r in rows if r["_split"] == "preview(50:120)"]),
+                ("held-out(120:850)", [r for r in rows if r["_split"] == "held-out(120:850)"]),
+            ]:
                 if not sub:
                     continue
                 n = len(sub)
                 ok = [r for r in sub if r.get("oracle_ok")]
+                qok = [
+                    r for r in ok
+                    if r.get("faces") and r.get("target_faces")
+                    and (r["faces"] / r["target_faces"]) <= 1.5
+                    and isinstance(r.get("hausdorff_max_s"), (int, float))
+                    and 0 <= r["hausdorff_max_s"] <= 0.5
+                ]
                 succ = [r for r in sub if r.get("q_status") == "Success"]
                 uv_all = [r for r in sub if (r.get("uv_folded_pre_round") or 0) > 0]
                 uv_fail = [r for r in sub if r.get("q_status") != "Success" and (r.get("uv_folded_pre_round") or 0) > 0]
@@ -414,8 +432,8 @@ def cmd_report(args):
                 ft = [r["faces"] / r["target_faces"] for r in succ if r.get("faces") and r.get("target_faces")]
                 ir = [r["irregular"] / r["verts"] for r in succ if r.get("verts")]
                 ex_uv = [r.get("id") or os.path.splitext(r.get("file", ""))[0] for r in uv_fail[:10]]
-                print("- **%s** (N=%d): Status==Success `%d/%d (%.1f %%)`, strict `oracle_ok` `%d/%d (%.1f %%)`, `2^k` bit-identical `%d/%d`, Hausdorff max/s median `%s`, faces/target median `%s`, irregular/v median `%s`, UV fold-over pre-round `%d/%d` (failures: `%d/%d`, ex `%s`)" % (
-                    label, n, len(succ), n, 100.0 * len(succ) / n, len(ok), n, 100.0 * len(ok) / n, sc_ok, len(sc),
+                print("- **%s** (N=%d): Status==Success `%d/%d (%.1f %%)`, validity `oracle_ok` `%d/%d (%.1f %%)`, quality (`f/t<=1.5 & H<=0.5s`) `%d/%d (%.1f %%)`, `2^k` bit-identical `%d/%d`, Hausdorff max/s median `%s`, faces/target median `%s`, irregular/v median `%s`, UV fold-over pre-round `%d/%d` (failures: `%d/%d`, ex `%s`)" % (
+                    label, n, len(succ), n, 100.0 * len(succ) / n, len(ok), n, 100.0 * len(ok) / n, len(qok), n, 100.0 * len(qok) / n, sc_ok, len(sc),
                     med(hd), med(ft), med(ir), len(uv_all), n, len(uv_fail), max(0, n - len(succ)), ex_uv))
             reasons = {}
             for r in rows:
