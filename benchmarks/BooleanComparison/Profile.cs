@@ -229,7 +229,7 @@ static class Profile
                         best = everyRunS[sd].OrderBy(kv => kv.Key).ElementAt(everyRunS[sd].Count / 2).Value;
                     if (median && ab == null && probeA != null && opOf.ContainsKey(run.Key))
                     {
-                        var u = UntouchedProbe.Measure(probeA, probeB, opOf[run.Key], safe, repeat, 100);
+                        var u = UntouchedProbe.Measure(probeA, probeB, opOf[run.Key], safe, repeat, 0);
                         // (the known-gain case and its negative control, once per process, on the first pair's union: procedural spheres)
                         if (run.Key == "union" && Path.GetFileName(c.TrimEnd('/', '\\')).StartsWith("p0000_")) {
                             u["canary_spheres"] = UntouchedProbe.Measure(UntouchedProbe.Sphere(166, 0), UntouchedProbe.Sphere(166, 1.999), opOf[run.Key], safe, repeat);
@@ -489,6 +489,28 @@ static class UntouchedProbe
                 }
                 scanMs.Add(sw.Elapsed.TotalMilliseconds);
                 GC.KeepAlive(dst); if (acc < 0 || bad < 0) throw new InvalidOperationException();
+            }
+            // step 0 additions (seams and ids of a pass-through): the seam edges (untouched triangle next to a non-untouched one) and a sort of the untouched corner points by (x, y, z)
+            {
+                var inSet = new HashSet<long>();
+                foreach (var kv in untouchedList) inSet.Add(((long)kv.Key << 40) | (uint)kv.Value);
+                var seamSamples = new List<double>(); var sortSamples = new List<double>(); long seamEdges = 0; int cornerCount = 0;
+                for (int r = 0; r < Math.Max(1, repeat); ++r) {
+                    var sw2 = Stopwatch.StartNew(); long seam = 0;
+                    foreach (var kv in untouchedList) {
+                        Index3i nb = meshes[kv.Key].GetTriNeighbourTris(kv.Value);
+                        for (int c = 0; c < 3; ++c) { int n = nb[c]; if (n < 0 || !inSet.Contains(((long)kv.Key << 40) | (uint)n)) seam++; }
+                    }
+                    seamSamples.Add(sw2.Elapsed.TotalMilliseconds); seamEdges = seam;
+                    sw2.Restart();
+                    var pts = new List<Vector3d>(untouchedList.Count * 3);
+                    foreach (var kv in untouchedList) { Index3i t = meshes[kv.Key].GetTriangle(kv.Value); for (int c = 0; c < 3; ++c) pts.Add(meshes[kv.Key].GetVertex(t[c])); }
+                    pts.Sort((p1, p2) => { int cx = p1.x.CompareTo(p2.x); if (cx != 0) return cx; int cy = p1.y.CompareTo(p2.y); return cy != 0 ? cy : p1.z.CompareTo(p2.z); });
+                    sortSamples.Add(sw2.Elapsed.TotalMilliseconds); cornerCount = pts.Count;
+                }
+                seamSamples.Sort(); sortSamples.Sort();
+                row["pass_seam_ms"] = Math.Round(seamSamples[seamSamples.Count / 2], 3); row["pass_idsort_ms"] = Math.Round(sortSamples[sortSamples.Count / 2], 3);
+                row["seam_edges"] = seamEdges; row["untouched_corners"] = cornerCount;
             }
             copyMs.Sort(); scanMs.Sort();
             row["pass_copy_ms"] = Math.Round(copyMs[copyMs.Count / 2], 3); row["pass_scan_ms"] = Math.Round(scanMs[scanMs.Count / 2], 3);
