@@ -13,6 +13,8 @@ namespace OpenScadComparison
 {
     public static class Program
     {
+        public const long MaxCsgFileBytes = 16L * 1024 * 1024;
+
         public static int Main(string[] args)
         {
             if (args.Length == 0 || args[0] == "--help" || args[0] == "-h") {
@@ -82,6 +84,11 @@ namespace OpenScadComparison
 
                 if (!File.Exists(csgPath)) {
                     Console.Error.WriteLine("CSG file not found.");
+                    return 2;
+                }
+                long csgBytes = new FileInfo(csgPath).Length;
+                if (csgBytes > MaxCsgFileBytes) {
+                    Console.Error.WriteLine($"CSG file exceeds maximum size ({csgBytes} > {MaxCsgFileBytes} bytes).");
                     return 2;
                 }
                 if (compareRef != null && !File.Exists(compareRef)) {

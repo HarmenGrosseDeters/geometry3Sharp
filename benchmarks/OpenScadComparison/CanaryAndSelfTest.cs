@@ -360,6 +360,61 @@ difference() {{
                 Check("polyhedron_concave_l_prism", r.Status == EvalStatus.Ok && r.Clean && Math.Abs(r.Volume - 3.0) < 1e-9, $"status={r.Status} clean={r.Clean} reason={r.NotCleanReason} vol={r.Volume} msg={r.Message}");
             }
 
+            // 31. Parser node depth cap (MaxDepth succeeds, MaxDepth + 1 throws FormatException)
+            {
+                static string NestGroups(int depth)
+                {
+                    var sb = new System.Text.StringBuilder(depth * 10 + 16);
+                    for (int i = 0; i < depth; ++i) sb.Append("group(){");
+                    sb.Append("cube();");
+                    for (int i = 0; i < depth; ++i) sb.Append('}');
+                    return sb.ToString();
+                }
+                bool atCapOk = CsgParser.ParseAll(NestGroups(CsgParser.MaxDepth)).Count == 1;
+                bool overCapThrows = false;
+                try { CsgParser.ParseAll(NestGroups(CsgParser.MaxDepth + 1)); }
+                catch (FormatException) { overCapThrows = true; }
+                Check("parser_node_depth_cap", atCapOk && overCapThrows, $"atCapOk={atCapOk} overCapThrows={overCapThrows}");
+            }
+
+            // 32. Parser array value depth cap and token count cap
+            {
+                static string NestArray(int depth)
+                {
+                    var sb = new System.Text.StringBuilder(depth * 2 + 16);
+                    sb.Append("x(a=");
+                    for (int i = 0; i < depth; ++i) sb.Append('[');
+                    sb.Append('1');
+                    for (int i = 0; i < depth; ++i) sb.Append(']');
+                    sb.Append(");");
+                    return sb.ToString();
+                }
+                bool arrAtCapOk = CsgParser.ParseAll(NestArray(CsgParser.MaxDepth - 1)).Count == 1;
+                bool arrOverCapThrows = false;
+                try { CsgParser.ParseAll(NestArray(CsgParser.MaxDepth)); }
+                catch (FormatException) { arrOverCapThrows = true; }
+
+                bool tokenOverCapThrows = false;
+                try { CsgParser.ParseAll(new string(';', CsgParser.MaxTokens + 1)); }
+                catch (FormatException) { tokenOverCapThrows = true; }
+                Check("parser_array_depth_and_token_cap",
+                    arrAtCapOk && arrOverCapThrows && tokenOverCapThrows,
+                    $"arrAtCapOk={arrAtCapOk} arrOverCapThrows={arrOverCapThrows} tokenOverCapThrows={tokenOverCapThrows}");
+            }
+
+            // 33. CLI --eval file-size cap (Program.MaxCsgFileBytes)
+            {
+                string tmpFile = Path.Combine(Path.GetTempPath(), "g3_csg_oversize_" + Guid.NewGuid().ToString("N") + ".csg");
+                try {
+                    using (var fs = new FileStream(tmpFile, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                        fs.SetLength(Program.MaxCsgFileBytes + 1);
+                    int rc = Program.Main(new[] { "--eval", tmpFile });
+                    Check("eval_file_size_cap", rc == 2, $"rc={rc}");
+                } finally {
+                    if (File.Exists(tmpFile)) File.Delete(tmpFile);
+                }
+            }
+
             Console.WriteLine($"SELFTEST OVERALL: {(failures.Count == 0 ? "PASS" : $"FAIL ({failures.Count})")}");
             return failures.Count == 0 ? 0 : 1;
         }
