@@ -611,7 +611,8 @@ namespace gs
                 WorkingPiece wp = finalLeaves[i];
                 DMesh3 partOut = FromWorkingFrame(wp.Part, center, frameExp);
                 bool ranCallerRepair = false;
-                if (!string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(partOut, checkSelfIntersections: true))) {
+                bool partClean = string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(partOut, checkSelfIntersections: true));
+                if (!partClean) {
                     // Stage 1: exact-style touch/degenerate repair with zero ULP rounding drift.
                     // MeshRoundingRepair.MaxDisplacement and DegenerateArea are dimensionless relative factors.
                     DMesh3 stage1 = new DMesh3(partOut);
@@ -623,8 +624,10 @@ namespace gs
                         DegenerateArea = 1e-12
                     };
                     repair1.Apply();
-                    if (string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(stage1, checkSelfIntersections: true))) {
+                    bool s1Clean = string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(stage1, checkSelfIntersections: true));
+                    if (s1Clean) {
                         partOut = stage1;
+                        partClean = true;
                     } else {
                         // Stage 2: fallback ULP rounding on a fresh copy, accepting only if clean and volume-preserving.
                         double volBefore = SignedVolume(partOut);
@@ -638,15 +641,17 @@ namespace gs
                         repair2.Apply();
                         bool s2Clean = string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(stage2, checkSelfIntersections: true));
                         double volAfter = s2Clean ? SignedVolume(stage2) : 0.0;
-                        if (s2Clean && volBefore > 0.0 && Math.Abs(volAfter - volBefore) / volBefore <= 1e-4)
+                        if (s2Clean && volBefore > 0.0 && Math.Abs(volAfter - volBefore) / volBefore <= 1e-4) {
                             partOut = stage2;
-                        else
+                            partClean = true;
+                        } else {
                             partOut = stage1;
+                            partClean = false;
+                        }
                     }
                     ranCallerRepair = true;
                 }
 
-                bool partClean = string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(partOut, checkSelfIntersections: true));
                 bool partRepairFailed = ranCallerRepair && !partClean;
                 if (partRepairFailed || (EmitParts && !partClean))
                     allPartsClean = false;
@@ -1167,6 +1172,8 @@ namespace gs
                             out double hbLow, out double hbHigh, out double rv, out double conc, out bool within, IsCancelled);
                         if (!ok) {
                             if (IsCancelled()) { cancelled = true; return false; }
+                            wp.HbHigh = double.PositiveInfinity;
+                            wp.Certified = false;
                             anyOverTau = true;
                             continue;
                         }

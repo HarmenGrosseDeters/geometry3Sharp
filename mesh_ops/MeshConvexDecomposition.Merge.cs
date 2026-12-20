@@ -405,8 +405,9 @@ namespace gs
         {
             int nF = fNormals.Length;
             int lastF = 0;
-            foreach (int vid in part.VertexIndices()) {
-                Vector3d v = part.GetVertex(vid);
+            var usedVerts = UsedVertexIdsSorted(part);
+            for (int vi = 0; vi < usedVerts.Count; ++vi) {
+                Vector3d v = part.GetVertex(usedVerts[vi]);
                 if (otherExpandedBounds.Contains(v))
                     continue;
                 double minDist = fOffsets[lastF] - fNormals[lastF].Dot(v);
@@ -525,22 +526,45 @@ namespace gs
                         // Provable lower bound on H_b before calling ExactMeshBoolean.Union.
                         if (chFast.HullFacets.Length >= 4) {
                             int nF = chFast.HullFacets.Length;
-                            var fNormals = new Vector3d[nF];
-                            var fOffsets = new double[nF];
+                            var fNormalsList = new List<Vector3d>(nF);
+                            var fOffsetsList = new List<double>(nF);
+                            bool allFacetsValid = true;
                             for (int fi = 0; fi < nF; ++fi) {
                                 int[] f = chFast.HullFacets[fi];
                                 Vector3d a = chFast.HullVertices[f[0]];
-                                Vector3d b = chFast.HullVertices[f[1]];
-                                Vector3d c = chFast.HullVertices[f[2]];
-                                Vector3d n = NormalizeSafe((b - a).Cross(c - a), Vector3d.AxisZ);
-                                fNormals[fi] = n;
-                                fOffsets[fi] = n.Dot(a);
+                                Vector3d bestN = Vector3d.Zero;
+                                double bestCond = 0.0;
+                                for (int k = 1; k + 1 < f.Length; ++k) {
+                                    Vector3d e1 = chFast.HullVertices[f[k]] - a;
+                                    Vector3d e2 = chFast.HullVertices[f[k + 1]] - a;
+                                    Vector3d cr = e1.Cross(e2);
+                                    double crLen = cr.Length;
+                                    double scaleBound = e1.Length * e2.Length;
+                                    if (IsFinite(crLen) && scaleBound > 0.0) {
+                                        double cond = crLen / scaleBound;
+                                        if (cond > bestCond) {
+                                            bestCond = cond;
+                                            bestN = cr / crLen;
+                                        }
+                                    }
+                                }
+                                if (bestCond > 1e-6 && IsFinite(bestN)) {
+                                    fNormalsList.Add(bestN);
+                                    fOffsetsList.Add(bestN.Dot(a));
+                                } else {
+                                    allFacetsValid = false;
+                                    break;
+                                }
                             }
-                            AxisAlignedBox3d bj = leaves[j].Bounds;
-                            bj.Expand(pad);
-                            if (ExceedsHullPlaneLowerBound(leaves[i].Part, bj, fNormals, fOffsets, lbTol) ||
-                                ExceedsHullPlaneLowerBound(leaves[j].Part, bi, fNormals, fOffsets, lbTol))
-                                continue;
+                            if (allFacetsValid && fNormalsList.Count >= 4) {
+                                Vector3d[] fNormals = fNormalsList.ToArray();
+                                double[] fOffsets = fOffsetsList.ToArray();
+                                AxisAlignedBox3d bj = leaves[j].Bounds;
+                                bj.Expand(pad);
+                                if (ExceedsHullPlaneLowerBound(leaves[i].Part, bj, fNormals, fOffsets, lbTol) ||
+                                    ExceedsHullPlaneLowerBound(leaves[j].Part, bi, fNormals, fOffsets, lbTol))
+                                    continue;
+                            }
                         }
 
                         // Enforce no overlap against any third live hull before running expensive union/Hausdorff.

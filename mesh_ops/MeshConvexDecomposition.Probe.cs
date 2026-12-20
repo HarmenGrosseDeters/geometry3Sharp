@@ -664,8 +664,9 @@ namespace gs
         };
 
         /// <summary>
-        /// Exact 26-direction Akl-Toussaint inner-polytope cull: removes only vertices guaranteed strictly
-        /// inside the convex hull of the extreme points (conservative margin <c>1e-9 * diag</c>).
+        /// Exact 26-direction Akl-Toussaint inner-polytope cull: removes only vertices provably strictly
+        /// inside the convex hull of the extreme points (confirmed by <see cref="ExactPredicates.Orient3d"/>
+        /// against every facet of the inner polytope). Returns <c>null</c> on small, degenerate, or non-finite inputs.
         /// </summary>
         internal static List<Vector3d> PruneInteriorVerticesForHull(IReadOnlyList<Vector3d> verts, double diag)
         {
@@ -679,8 +680,13 @@ namespace gs
                 extremeIdx[d] = 0;
                 extremeVal[d] = double.NegativeInfinity;
             }
+            double maxCoord = 0.0;
             for (int i = 0; i < n; ++i) {
                 Vector3d p = verts[i];
+                if (!IsFinite(p))
+                    return null;
+                double mc = Math.Max(Math.Abs(p.x), Math.Max(Math.Abs(p.y), Math.Abs(p.z)));
+                if (mc > maxCoord) maxCoord = mc;
                 for (int d = 0; d < 26; ++d) {
                     Vector3d dir = AklDirections26[d];
                     double v = p.x * dir.x + p.y * dir.y + p.z * dir.z;
@@ -708,19 +714,29 @@ namespace gs
                 return null;
 
             int nF = inner.HullFacets.Length;
+            var fA = new Vector3d[nF];
+            var fB = new Vector3d[nF];
+            var fC = new Vector3d[nF];
             var fN = new Vector3d[nF];
-            var fOrigin = new Vector3d[nF];
-            double eps = 1e-9 * diag;
+            var fWellCond = new bool[nF];
+            double eps = 1e-7 * diag + 1e-10 * maxCoord;
             for (int fi = 0; fi < nF; ++fi) {
                 int[] f = inner.HullFacets[fi];
                 Vector3d a = inner.HullVertices[f[0]];
                 Vector3d b = inner.HullVertices[f[1]];
                 Vector3d c = inner.HullVertices[f[2]];
-                Vector3d nr = NormalizeSafe((b - a).Cross(c - a), Vector3d.Zero);
-                if (nr == Vector3d.Zero)
-                    return null;
-                fN[fi] = nr;
-                fOrigin[fi] = a;
+                fA[fi] = a;
+                fB[fi] = b;
+                fC[fi] = c;
+                Vector3d e1 = b - a;
+                Vector3d e2 = c - a;
+                Vector3d cr = e1.Cross(e2);
+                double crLen = cr.Length;
+                double scaleBound = e1.Length * e2.Length;
+                if (IsFinite(crLen) && scaleBound > 0.0 && crLen > 1e-6 * scaleBound) {
+                    fN[fi] = cr / crLen;
+                    fWellCond[fi] = true;
+                }
             }
 
             var kept = new List<Vector3d>(seedPts.Count + n / 4);
@@ -732,9 +748,19 @@ namespace gs
                 Vector3d p = verts[i];
                 bool outside = false;
                 for (int fi = 0; fi < nF; ++fi) {
-                    if (fN[fi].Dot(p - fOrigin[fi]) >= -eps) {
+                    if (fWellCond[fi] && fN[fi].Dot(p - fA[fi]) >= -eps) {
                         outside = true;
                         break;
+                    }
+                }
+                if (!outside) {
+                    // Exact confirmation: keep p if it lies on or outside ANY facet of the inner polytope.
+                    // ConvexHull3 facets satisfy Orient3d(a, b, c, v) <= 0 for all inner vertices.
+                    for (int fi = 0; fi < nF; ++fi) {
+                        if (ExactPredicates.Orient3d(fA[fi], fB[fi], fC[fi], p) >= 0) {
+                            outside = true;
+                            break;
+                        }
                     }
                 }
                 if (outside)
@@ -747,6 +773,9 @@ namespace gs
         /// Compute CoACD collision-aware concavity max(H_b, k * R_v) on a Tier-1 probe piece
         /// using exact half-space distance from ∂C to ∂CH(C) (CONVEX_DECOMPOSITION.md §3.1)
         /// and deterministic area-stratified R2 sampling.
+        /// When <paramref name="maxCutoff"/> triggers an early exit, the returned <see cref="ProbeConcavityResult.Concavity"/>
+        /// is a lower bound strictly greater than <paramref name="maxCutoff"/> and <see cref="ProbeConcavityResult.BoundaryHausdorff"/>
+        /// is a partial lower bound (possibly <c>0.0</c>), not the full distance.
         /// </summary>
         internal static ProbeConcavityResult ComputeProbeConcavity(
             ProbePiece piece,

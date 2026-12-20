@@ -748,6 +748,39 @@ namespace geometry3Sharp.Tests
                 double volRelDiff = Math.Abs(unpruned.Volume - fromPruned.Volume) / unpruned.Volume;
                 Assert.True(volRelDiff <= 1e-12, $"Scale {scale:G2} volume mismatch: relDiff={volRelDiff:E3}");
             }
+
+            // Far-from-origin (UTM-like) translation + exact thin bump (1e-10 * diag) must preserve exact hull vertex set.
+            var offset = new Vector3d(1e7, -2e7, 5e6);
+            var utmVerts = new List<Vector3d>(baseVerts.Count + 1);
+            var utmBounds = AxisAlignedBox3d.Empty;
+            for (int i = 0; i < baseVerts.Count; ++i) {
+                Vector3d p = baseVerts[i] + offset;
+                utmVerts.Add(p);
+                utmBounds.Contain(p);
+            }
+            var utmPruned = MeshConvexDecomposition.PruneInteriorVerticesForHull(utmVerts, utmBounds.DiagonalLength);
+            Assert.NotNull(utmPruned);
+            var utmFull = new ConvexHull3(utmVerts) { BuildMesh = false }.LetCompute();
+            var utmFromPruned = new ConvexHull3(utmPruned) { BuildMesh = false }.LetCompute();
+            Assert.Equal(utmFull.HullVertices.Length, utmFromPruned.HullVertices.Length);
+
+            // Thin bump of 1e-10 above a flat cube face (not extreme in any of the 26 Akl directions if placed slightly off-center?
+            // Verify exact Orient3d never discards a true outer vertex).
+            var boxVerts = new List<Vector3d> {
+                new Vector3d(-1,-1,-1), new Vector3d(1,-1,-1), new Vector3d(-1,1,-1), new Vector3d(1,1,-1),
+                new Vector3d(-1,-1, 1), new Vector3d(1,-1, 1), new Vector3d(-1,1, 1), new Vector3d(1,1, 1)
+            };
+            for (int i = 0; i < 64; ++i)
+                boxVerts.Add(new Vector3d(0.1 * ((i % 4) - 1.5), 0.1 * (((i / 4) % 4) - 1.5), 0.1 * ((i / 16) - 1.5)));
+            Vector3d bump = new Vector3d(0.123, -0.234, 1.0 + 1e-10);
+            boxVerts.Add(bump);
+            var boxPruned = MeshConvexDecomposition.PruneInteriorVerticesForHull(boxVerts, Math.Sqrt(12.0));
+            Assert.NotNull(boxPruned);
+            Assert.Contains(bump, boxPruned);
+
+            // Non-finite vertex must return null (never silently drop NaN).
+            var nanVerts = new List<Vector3d>(boxVerts) { new Vector3d(double.NaN, 0.0, 0.0) };
+            Assert.Null(MeshConvexDecomposition.PruneInteriorVerticesForHull(nanVerts, Math.Sqrt(12.0)));
         }
 
         [Fact]
@@ -767,9 +800,10 @@ namespace geometry3Sharp.Tests
             MeshEditor.Append(scene, post);
             Assert.True(string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(scene, checkSelfIntersections: true)));
 
-            // With PreventHullOverlap=true and adequate budget: Success with 0 pairwise interior hull overlaps.
+            // Use ConcavityThreshold=0.5 so the C-bracket passes the main split loop unsplit and
+            // ResolveHullOverlaps is GUARANTEED to run and split it (non-vacuous ovSplits >= 1).
             var decomp = new MeshConvexDecomposition(scene) {
-                ConcavityThreshold = 0.05,
+                ConcavityThreshold = 0.5,
                 PreventHullOverlap = true,
                 MaxHulls = 16,
                 MctsIterations = 16
@@ -780,7 +814,8 @@ namespace geometry3Sharp.Tests
             Assert.True(decomp.AllPartsClean);
             Assert.True(decomp.AllHullsConvexAndClean);
             Assert.True(decomp.Hulls.Count >= 3);
-            Assert.True(decomp.Counts.TryGetValue("overlap_splits", out long ovSplits) && ovSplits >= 0);
+            Assert.True(decomp.Counts.TryGetValue("overlap_splits", out long ovSplits) && ovSplits >= 1,
+                $"Expected ResolveHullOverlaps to split enclosing C-bracket, got overlap_splits={ovSplits}");
 
             double contactTol = 1e-8 * decomp.ReferenceScale;
             var hullObjs = new ConvexHull3[decomp.Hulls.Count];
@@ -802,6 +837,75 @@ namespace geometry3Sharp.Tests
             };
             Assert.False(capped.Compute());
             Assert.Equal(ConvexDecompositionStatus.BudgetExceeded, capped.Status);
+        }
+
+        [Fact]
+        public void ProbeMaxCutoff_AndExactPlaneCut_DimensionlessDefaults_AcrossScales()
+        {
+            // maxCutoff contract: early exit returns Concavity > maxCutoff without changing true concavity.
+            DMesh3 l = BuildLBracket();
+            var probe = MeshConvexDecomposition.ProbePiece.FromDMesh(l);
+            var full = MeshConvexDecomposition.ComputeProbeConcavity(probe, 0.3, 512, computeHb: true, computeDir2: true);
+            Assert.True(full.Concavity > 0.05);
+            var cut = MeshConvexDecomposition.ComputeProbeConcavity(probe, 0.3, 512, computeHb: true, computeDir2: true, maxCutoff: 0.001);
+            Assert.True(cut.Concavity > 0.001);
+            Assert.True(cut.Concavity <= full.Concavity + 1e-12);
+
+            // Dimensionless Cut.cs defaults (1e-5, 1e-12) produce clean, volume-conserving cuts across 1e-3, 1, 1e3 scales.
+            foreach (double scale in new[] { 1e-3, 1.0, 1e3 }) {
+                DMesh3 box = MakeBox(0.0, 0.0, 0.0, scale, scale, scale);
+                bool ok = MeshConvexDecomposition.ExactPlaneCut(
+                    box, new Vector3d(1.0, 0.7, 0.3).Normalized, 0.6 * scale,
+                    out DMesh3 neg, out DMesh3 pos, out bool nonSplit, out string err);
+                Assert.True(ok, $"scale={scale}: {err}");
+                Assert.False(nonSplit);
+                Assert.True(string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(neg, checkSelfIntersections: true)));
+                Assert.True(string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(pos, checkSelfIntersections: true)));
+                double vIn = MeshConvexDecomposition.SignedVolume(box);
+                double vSum = MeshConvexDecomposition.SignedVolume(neg) + MeshConvexDecomposition.SignedVolume(pos);
+                Assert.True(Math.Abs(vSum - vIn) / vIn < 1e-9, $"scale={scale} vol mismatch");
+            }
+        }
+
+        [Fact]
+        public void MergePass_CacheAndLowerBound_ProduceCleanNonOverlappingResult()
+        {
+            // Three adjacent boxes forming an L-shape: the two arms can merge cleanly (Concavity == 0 when aligned),
+            // while the perpendicular corner arm has high concavity relative to a straight arm.
+            DMesh3 b1 = MakeBox(0.0, 0.0, 0.0, 1.0, 1.0, 1.0);
+            DMesh3 b2 = MakeBox(1.0, 0.0, 0.0, 2.0, 1.0, 1.0);
+            DMesh3 b3 = MakeBox(0.0, 1.0, 0.0, 1.0, 2.0, 1.0);
+
+            MeshConvexDecomposition.WorkingPiece MakeLeaf(DMesh3 m)
+            {
+                var ch = new ConvexHull3(m) { BuildMesh = true, MergeCoplanarFaces = true }.LetCompute();
+                var bb = AxisAlignedBox3d.Empty;
+                for (int vi = 0; vi < ch.HullVertices.Length; ++vi) bb.Contain(ch.HullVertices[vi]);
+                return new MeshConvexDecomposition.WorkingPiece {
+                    Part = m,
+                    HullObj = ch,
+                    HullMesh = ch.Result,
+                    PartVolume = MeshConvexDecomposition.SignedVolume(m),
+                    HullVolume = ch.Volume,
+                    Concavity = 0.0,
+                    HbLow = 0.0,
+                    HbHigh = 0.0,
+                    Rv = 0.0,
+                    Certified = true,
+                    Depth = 1,
+                    Bounds = bb
+                };
+            }
+
+            var leaves = new List<MeshConvexDecomposition.WorkingPiece> { MakeLeaf(b1), MakeLeaf(b2), MakeLeaf(b3) };
+            var d = new MeshConvexDecomposition(b1) { CertifyConcavity = true, PreventHullOverlap = true };
+            int merges = d.MergePass(leaves, 0.05, 4.0, out bool cancelled);
+            Assert.False(cancelled);
+            Assert.Equal(1, merges);
+            var alive = new List<MeshConvexDecomposition.WorkingPiece>();
+            foreach (var lp in leaves) if (lp.Alive) alive.Add(lp);
+            Assert.Equal(2, alive.Count);
+            Assert.False(MeshConvexDecomposition.HullsOverlapInterior(alive[0].HullObj, alive[1].HullObj, 1e-9));
         }
     }
 

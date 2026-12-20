@@ -811,6 +811,10 @@ namespace ConvexDecompositionBenchmark
                 Console.Error.WriteLine("--coacd-py and --coacd-script must be specified together");
                 return 2;
             }
+            if (coacdRealMetric && !useCoacdPy) {
+                Console.Error.WriteLine("--coacd-real-metric requires --coacd-py and --coacd-script");
+                return 2;
+            }
 
             List<ManifestEntry> entries;
             if (!string.IsNullOrEmpty(manifestPath)) {
@@ -982,6 +986,10 @@ namespace ConvexDecompositionBenchmark
                                 psi.ArgumentList.Add(tmpInObj);
                                 psi.ArgumentList.Add(tmpOut);
                                 double coacdThresh = coacdRealMetric ? (concavity * refScale) : concavity;
+                                if (double.IsNaN(coacdThresh) || double.IsInfinity(coacdThresh)) {
+                                    coacdStatus = "InvalidThreshold";
+                                    return;
+                                }
                                 psi.ArgumentList.Add(coacdThresh.ToString("R", CultureInfo.InvariantCulture));
                                 psi.ArgumentList.Add(seed.ToString(CultureInfo.InvariantCulture));
                                 psi.ArgumentList.Add(Math.Max(1, threads == 0 ? Environment.ProcessorCount : threads).ToString(CultureInfo.InvariantCulture));

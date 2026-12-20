@@ -627,7 +627,7 @@ namespace gs
             if (worst <= tauWork) {
                 worst = 0.0;
                 for (int i = 0; i < pieces.Count; ++i) {
-                    double fullC = ComputeProbeConcavity(pieces[i], VolumeWeight, sampleN, computeHb: true, computeDir2: true, maxCutoff: tauWork).Concavity;
+                    double fullC = ComputeProbeConcavity(pieces[i], VolumeWeight, sampleN, computeHb: true, computeDir2: true).Concavity;
                     if (fullC > worst) worst = fullC;
                 }
             }

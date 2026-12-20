@@ -57,7 +57,12 @@ def main():
     threshold = float(sys.argv[3])
     seed = int(sys.argv[4])
     threads = int(sys.argv[5])
-    real_metric = bool(int(sys.argv[6])) if len(sys.argv) == 7 else False
+    real_metric = False
+    if len(sys.argv) == 7:
+        if sys.argv[6] not in ("0", "1"):
+            print("Invalid real_metric argument (expected '0' or '1')", file=sys.stderr)
+            sys.exit(2)
+        real_metric = sys.argv[6] == "1"
 
     if threads > 0:
         os.environ["OMP_NUM_THREADS"] = str(threads)
