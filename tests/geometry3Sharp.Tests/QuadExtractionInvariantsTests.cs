@@ -348,7 +348,7 @@ namespace geometry3Sharp.Tests
                 case "plate": {
                     DMesh3 m = QuadBooleanScenarioShapes.Shape("plate");
                     if (seed > 0) m = QuadBooleanScenarioShapes.RandomTieFlips(m, seed);
-                    new Reducer(m).ReduceToTriangleCount(m.TriangleCount / 3);
+                    new Reducer(m) { MinCollapseTriangleAreaRelative = 0 }.ReduceToTriangleCount(m.TriangleCount / 3);
                     return new QuadRemesher(new DMesh3(m, true)) { TargetEdgeLength = QuadBooleanScenarioShapes.TargetOf("plate") };
                 }
                 case "wedge":
