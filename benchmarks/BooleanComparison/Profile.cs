@@ -237,6 +237,17 @@ static class Profile
                         best["side"] = sd == 0 ? "A" : "B";
                     }
                     Console.WriteLine(JsonSerializer.Serialize(best));
+                    // PROBE (R1, not for merge): the first-search path and the rounding time of this side, as a quality line benchmark_ab.py prints
+                    if (ab != null && best.ContainsKey("phases_ms")) {
+                        var ph = (Dictionary<string, long>)null;
+                        object phObj = best["phases_ms"];
+                        string roundingMs = "?";
+                        if (phObj is Dictionary<string, double> pd && pd.TryGetValue("rounding", out double rv)) roundingMs = rv.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                        else if (phObj is Dictionary<string, long> pl && pl.TryGetValue("rounding", out long lv)) roundingMs = lv.ToString();
+                        Console.WriteLine("quality r1 case=" + Path.GetFileName(c.TrimEnd('/')) + " op=" + best["op"] + " side=" + best["side"]
+                            + " local=" + (best.TryGetValue("rounding_local_first_search", out object lf) ? lf : "?") + " rounding_ms=" + roundingMs
+                            + " tris=" + best["triangles"]);
+                    }
                 }
             }
         }
