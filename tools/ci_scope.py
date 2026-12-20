@@ -107,6 +107,8 @@ SHARED = (
     "demos/LigniteDesktop/SimPerfCensus.cs",   # compiled into the tests (LigniteThreadingArchitectureTests)
     "demos/LigniteDesktop/SliceOptimizer.cs",   # compiled into the tests (MinePlanTests, ConveyorSpreaderTests, MineWaterTests)
     "demos/LigniteDesktop/PitDesign.cs",   # compiled into the tests (PitDesignTests)
+    "demos/LigniteDesktop/DesignSurface.cs",   # compiled into the tests (DesignSurfaceTests)
+    "demos/LigniteDesktop/CutToDesignPlanner.cs",   # compiled into the tests (DesignSurfaceTests)
     "demos/LigniteDesktop/PitOffsetDesign.cs",   # compiled into the tests (PitOffsetDesignTests)
     "demos/LigniteDesktop/ExtractionSequence.cs",   # compiled into the tests (PitDesignTests)
     "demos/LigniteDesktop/SimulationWorker.cs",   # compiled into the tests (ConveyorSpreaderTests)
