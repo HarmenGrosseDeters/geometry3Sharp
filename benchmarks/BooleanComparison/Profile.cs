@@ -253,7 +253,7 @@ static class Profile
                         // the same at one thread (gParallel serial), plain and certified, median of 3 each: the self-join at P = 1,
                         // and the library's self-join box pairs (counted in TriangleBoxTree.SelfPairs)
                         var pairsSer = new List<long>(); var pairsCertSer = new List<long>(); long selfBox = 0;
-                        var phasesSer = new Dictionary<string, List<long>>();
+                        var phasesSer = new Dictionary<string, List<long>>(); var phasesPar = new Dictionary<string, List<long>>();
                         bool prevSerial = gParallel.SerialOnThisThread;
                         gParallel.SerialOnThisThread = true;
                         try {
@@ -267,11 +267,22 @@ static class Profile
                                     if (cert == 0) selfBox = TriangleBoxTree.ProbeSelfBoxPairs - box0;
                                     long pc; bs.PhaseMilliseconds.TryGetValue("intersections.pairs", out pc);
                                     (cert == 0 ? pairsSer : pairsCertSer).Add(pc);
-                                    if (cert == 0)
+                                    if (cert == 0) {
                                         foreach (var kv in bs.PhaseMilliseconds) {
                                             if (!phasesSer.ContainsKey(kv.Key)) phasesSer[kv.Key] = new List<long>();
                                             phasesSer[kv.Key].Add(kv.Value);
                                         }
+                                        // the same at all threads right after it (same warmth): the 4-thread side of the comparison
+                                        gParallel.SerialOnThisThread = prevSerial;
+                                        var bp = run.Value();
+                                        bp.ComputeExactVertices = exact; bp.SafeRounding = safe; bp.CountFootprint = footprintCounts;
+                                        bp.Compute();
+                                        gParallel.SerialOnThisThread = true;
+                                        foreach (var kv in bp.PhaseMilliseconds) {
+                                            if (!phasesPar.ContainsKey(kv.Key)) phasesPar[kv.Key] = new List<long>();
+                                            phasesPar[kv.Key].Add(kv.Value);
+                                        }
+                                    }
                                 }
                             // step 0 of the rounding per-test lever (#2751): one more serial run records every pair test of the
                             // rounding; the replay times its three parts (fetch, canonical ids, filter / exact test)
@@ -322,6 +333,7 @@ static class Profile
                         fl["pairs_certified_serial_ms"] = pairsCertSer[1];
                         fl["lib_self_box_pairs"] = selfBox;
                         fl["phases_serial_ms"] = phasesSer.ToDictionary(kv => kv.Key, kv => kv.Value.OrderBy(x => x).ElementAt(kv.Value.Count / 2));
+                        fl["phases_par_interleaved_ms"] = phasesPar.ToDictionary(kv => kv.Key, kv => kv.Value.OrderBy(x => x).ElementAt(kv.Value.Count / 2));
                         // the pipeline's own timers at 4 threads (input check, boolean, reduction, final check; median of 3)
                         var pipe = new Dictionary<string, List<long>>();
                         for (int k = 0; k < 3; ++k) {
