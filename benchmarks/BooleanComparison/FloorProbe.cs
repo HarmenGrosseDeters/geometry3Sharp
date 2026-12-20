@@ -276,6 +276,20 @@ static class FloorProbe
             }
         });
         f["n_cand"] = cand.Count;
+        // F_self: the minimal exact self-check of each input (#2751, 2026-12-20): its own LBVH (built above, not counted again),
+        // each leaf bucket queried against it, every box-overlapping pair i < j given the plane-side test
+        long selfPairs = 0, selfShared = 0, selfStraddle = 0, selfStraddleDisjoint = 0, selfIsect = 0;
+        int[] pidA = position_ids(pa), pidB = position_ids(pb);   // corners by position (an input may repeat positions)
+        f["self_ms"] = median_ms(() => {
+            selfPairs = selfShared = selfStraddle = selfStraddleDisjoint = selfIsect = 0;
+            self_check(treeA, pa, ta, pidA, hitBuf, stack, q2, ref selfPairs, ref selfShared, ref selfStraddle, ref selfStraddleDisjoint, ref selfIsect);
+            self_check(treeB, pb, tb, pidB, hitBuf, stack, q2, ref selfPairs, ref selfShared, ref selfStraddle, ref selfStraddleDisjoint, ref selfIsect);
+        });
+        f["self_pairs"] = selfPairs;
+        f["self_shared_vertex_pairs"] = selfShared;
+        f["self_straddle"] = selfStraddle;
+        f["self_straddle_vertex_disjoint"] = selfStraddleDisjoint;
+        f["self_intersecting"] = selfIsect;
         f["bvh_build_ms"] = median_ms(() => { build(pa, ta, idsA); build(pb, tb, idsB); });   // part of bvh_ms, shown for the split
 
         // F_tt: the plane-side test on every candidate pair
@@ -360,6 +374,19 @@ static class FloorProbe
         return f;
     }
 
+    // two triangles of one mesh share a corner position (an unwelded input repeats positions under other indices)
+    static bool shares_position(double[] p, int[] t, int a, int b)
+    {
+        for (int i = 0; i < 3; ++i) {
+            int u = 3 * t[3 * a + i];
+            for (int j = 0; j < 3; ++j) {
+                int v = 3 * t[3 * b + j];
+                if (u == v || (p[u] == p[v] && p[u + 1] == p[v + 1] && p[u + 2] == p[v + 2])) return true;
+            }
+        }
+        return false;
+    }
+
     static bool shares_vertex(int[] t1, int a, int[] t2, int b)
     {
         for (int i = 0; i < 3; ++i)
@@ -409,6 +436,69 @@ static class FloorProbe
         return roots;
     }
 
+    // the corners of b that are not corners of a lie strictly on one side of a's plane: b meets that plane only in the shared corners,
+    // so the pair meets nowhere beyond them (the plane-side test of a pair with shared corners)
+    static bool apart_beyond_shared(double[] p, int[] t, int a, int b, Index3i ia, Index3i ib)
+    {
+        int s = 0;
+        for (int j = 0; j < 3; ++j) {
+            int id = ib[j];
+            if (id == ia.a || id == ia.b || id == ia.c) continue;
+            int o = side(p, t, a, p, t[3 * b + j]);
+            if (o == 0 || (s != 0 && o != s)) return false;
+            s = o;
+        }
+        return s != 0;
+    }
+
+    static Triangle3d tri(double[] p, int[] t, int a)
+    {
+        int u = 3 * t[3 * a], v = 3 * t[3 * a + 1], w = 3 * t[3 * a + 2];
+        return new Triangle3d(new Vector3d(p[u], p[u + 1], p[u + 2]), new Vector3d(p[v], p[v + 1], p[v + 2]), new Vector3d(p[w], p[w + 1], p[w + 2]));
+    }
+
+    static int[] position_ids(double[] p)
+    {
+        var d = new Dictionary<Vector3d, int>();
+        var id = new int[p.Length / 3];
+        for (int v = 0; v < id.Length; ++v) id[v] = id_of(d, p, v);
+        return id;
+    }
+
+    // the plane-side test on every box pair, and the full exact test (ExactTriangleIntersection, beyond the shared corners) on the
+    // pairs that pass it
+    static void self_check(Lbvh tree, double[] p, int[] t, int[] pid, List<int> hitBuf, int[] stack, float[] q, ref long pairs, ref long shared,
+                           ref long straddling, ref long straddlingDisjoint, ref long intersecting)
+    {
+        if (tree.Levels.Count < 2) return;
+        float[] buckets = tree.Levels[1];
+        var qb = new float[6];
+        for (int i = 0; 6 * i < buckets.Length; ++i) {
+            Array.Copy(buckets, 6 * i, qb, 0, 6);
+            query(tree, qb, hitBuf, stack);
+            for (int k = i * Leaf; k < Math.Min(tree.Count, (i + 1) * Leaf); ++k) {
+                int a = tree.Order[k];
+                slice(tree.BoxByPos, a, q);
+                for (int h = 0; h < hitBuf.Count; ++h) {
+                    int b = hitBuf[h];
+                    if (b <= a || !overlap(tree.BoxByPos, b, q)) continue;
+                    ++pairs;
+                    var ia = new Index3i(pid[t[3 * a]], pid[t[3 * a + 1]], pid[t[3 * a + 2]]);
+                    var ib = new Index3i(pid[t[3 * b]], pid[t[3 * b + 1]], pid[t[3 * b + 2]]);
+                    bool sh = ia.a == ib.a || ia.a == ib.b || ia.a == ib.c || ia.b == ib.a || ia.b == ib.b || ia.b == ib.c
+                           || ia.c == ib.a || ia.c == ib.b || ia.c == ib.c;
+                    if (sh) ++shared;
+                    if (sh ? apart_beyond_shared(p, t, a, b, ia, ib) || apart_beyond_shared(p, t, b, a, ib, ia) : !straddle(p, t, a, p, t, b)) continue;
+                    ++straddling;
+                    if (!sh) ++straddlingDisjoint;
+                    var A = tri(p, t, a); var B = tri(p, t, b);
+                    if (sh ? ExactTriangleIntersection.IntersectsBeyondShared(ia, ref A, ib, ref B) : ExactTriangleIntersection.Intersects(ref A, ref B))
+                        ++intersecting;
+                }
+            }
+        }
+    }
+
     static Dictionary<string, object> canary()
     {
         DMesh3 s1 = new Sphere3Generator_NormalizedCube() { EdgeVertices = 20 }.Generate().MakeDMesh();
@@ -418,9 +508,17 @@ static class FloorProbe
         new MeshEditor(both).AppendMesh(s2);
         canaryDone = true;
         var f = Measure(s1, s2, both, 0);
+        // self-check canaries: a clean convex sphere has no vertex-disjoint straddling pair; two overlapping spheres in one mesh have some
+        DMesh3 s3 = new Sphere3Generator_NormalizedCube() { EdgeVertices = 20 }.Generate().MakeDMesh();
+        MeshTransforms.Translate(s3, new Vector3d(0.5, 0.1, 0.05));
+        var overlapping = new DMesh3(s1);
+        new MeshEditor(overlapping).AppendMesh(s3);
+        var g = Measure(overlapping, s1, overlapping, 0);
+        long clean = (long)f["self_intersecting"], crossing = (long)g["self_intersecting"];
         return new Dictionary<string, object> {
             ["n_cand"] = f["n_cand"], ["n_touched"] = f["n_touched"], ["n_new_vertices"] = f["n_new_vertices"],
-            ["ok"] = (int)f["n_cand"] == 0 && (int)f["n_touched"] == 0 && (int)f["n_new_vertices"] == 0,
+            ["self_clean_straddle"] = clean, ["self_overlap_straddle"] = crossing,
+            ["ok"] = (int)f["n_cand"] == 0 && (int)f["n_touched"] == 0 && (int)f["n_new_vertices"] == 0 && clean == 0 && crossing > 0,
         };
     }
 }
