@@ -253,7 +253,7 @@ static class Profile
                         // the same at one thread (gParallel serial), plain and certified, median of 3 each: the self-join at P = 1,
                         // and the library's self-join box pairs (counted in TriangleBoxTree.SelfPairs)
                         var pairsSer = new List<long>(); var pairsCertSer = new List<long>(); long selfBox = 0;
-                        var phasesSer = new Dictionary<string, List<long>>(); var phasesPar = new Dictionary<string, List<long>>();
+                        var phasesSer = new Dictionary<string, List<long>>(); var phasesPar = new Dictionary<string, List<long>>(); var parMs = new List<long>(); bool parHashEq = true; long parSkipped = 0;
                         bool prevSerial = gParallel.SerialOnThisThread;
                         gParallel.SerialOnThisThread = true;
                         try {
@@ -276,8 +276,12 @@ static class Profile
                                         gParallel.SerialOnThisThread = prevSerial;
                                         var bp = run.Value();
                                         bp.ComputeExactVertices = exact; bp.SafeRounding = safe; bp.CountFootprint = footprintCounts;
-                                        bp.Compute();
+                                        var swp = Stopwatch.StartNew();
+                                        bool okp = bp.Compute();
+                                        parMs.Add(swp.ElapsedMilliseconds);
                                         gParallel.SerialOnThisThread = true;
+                                        parHashEq &= okp && Hash(bp.Result) == Hash(floorRun.Result);
+                                        long sk; bp.Counts.TryGetValue("self_join_skipped", out sk); parSkipped += sk;
                                         foreach (var kv in bp.PhaseMilliseconds) {
                                             if (!phasesPar.ContainsKey(kv.Key)) phasesPar[kv.Key] = new List<long>();
                                             phasesPar[kv.Key].Add(kv.Value);
@@ -333,6 +337,7 @@ static class Profile
                         fl["pairs_certified_serial_ms"] = pairsCertSer[1];
                         fl["lib_self_box_pairs"] = selfBox;
                         fl["phases_serial_ms"] = phasesSer.ToDictionary(kv => kv.Key, kv => kv.Value.OrderBy(x => x).ElementAt(kv.Value.Count / 2));
+                        fl["par_interleaved_total_ms"] = parMs; fl["par_interleaved_hash_equal"] = parHashEq; fl["par_interleaved_self_join_skipped"] = parSkipped;
                         fl["phases_par_interleaved_ms"] = phasesPar.ToDictionary(kv => kv.Key, kv => kv.Value.OrderBy(x => x).ElementAt(kv.Value.Count / 2));
                         // the pipeline's own timers at 4 threads (input check, boolean, reduction, final check; median of 3)
                         var pipe = new Dictionary<string, List<long>>();

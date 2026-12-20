@@ -304,6 +304,16 @@ static class Program
             warm.Compute();
             r["warm_ms"] = swWarm.ElapsedMilliseconds;
             r["warm_phases"] = warm.PhaseMilliseconds;
+            // PROBE (#2751, tool only): steady state, the same boolean 5 more times; the median of the last 3 (runs 5-7 in the process)
+            var steady = new List<long>();
+            for (int k = 0; k < SteadyRuns; ++k) {
+                var ws = Configure(new ExactMeshBoolean(a, b, ops[op]) { AllowOpenMeshes = allowOpen });
+                var swS = Stopwatch.StartNew();
+                ws.Compute();
+                steady.Add(swS.ElapsedMilliseconds);
+            }
+            r["warm_runs_ms"] = steady;
+            r["warm_steady_ms"] = steady.Skip(steady.Count - 3).OrderBy(x => x).ElementAt(1);
         }
         if (!ok) r["error"] = boolean.Error;
         if (boolean.Rounding != null) {
@@ -340,6 +350,8 @@ static class Program
     // the settings for faceted CAD inputs, InputGrid = 2^(floor(log2(largest box dimension of the inputs)) - 20), a grid
     // relative to the size of the model (the exact snap of the inputs). The result is the pipeline's Result (closed,
     // reduced); "ok" is Status Success, an empty result included.
+    static readonly int SteadyRuns = int.TryParse(Environment.GetEnvironmentVariable("BOOLCMP_STEADY_RUNS"), out int sr) && sr >= 3 ? sr : 10;   // PROBE (#2751)
+
     static int RunPipeline(string fa, string fb, string op, string fout, string variant)
     {
         DMesh3 a = StandardMeshReader.ReadMesh(fa), b = StandardMeshReader.ReadMesh(fb);

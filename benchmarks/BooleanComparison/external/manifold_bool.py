@@ -89,7 +89,16 @@ if A.status() != mf.Error.NoError or B.status() != mf.Error.NoError:
 R = A + B if op == 'union' else (A ^ B if op == 'intersection' else A - B)
 m = R.to_mesh64()
 ms = (time.perf_counter() - t0) * 1000
+# PROBE (#2751, tool only): steady state, the same construction + boolean 6 more times in this process; median of the last 3
+runs = []
+for _ in range(6):
+    t2 = time.perf_counter()
+    A2 = mf.Manifold(mf.Mesh64(va, ta)); B2 = mf.Manifold(mf.Mesh64(vb, tb))
+    R2 = A2 + B2 if op == 'union' else (A2 ^ B2 if op == 'intersection' else A2 - B2)
+    R2.to_mesh64()
+    runs.append((time.perf_counter() - t2) * 1000)
+steady_ms = sorted(runs[3:])[1]
 v = np.asarray(m.vert_properties)[:, :3]
 t = np.asarray(m.tri_verts)
 write_off(fout, v, t)
-print(json.dumps({"ok": True, "ms": round(ms)}))
+print(json.dumps({"ok": True, "ms": round(ms), "warm_ms": round(runs[0], 2), "warm_steady_ms": round(steady_ms, 2), "warm_runs_ms": [round(x, 2) for x in runs]}))
