@@ -5886,9 +5886,13 @@ namespace g3
         [MethodImpl(JitHints.Optimize)]
         public void SelfPairs(Index2i t, List<Index2i> result)
         {
+            int before = result.Count;
             var collector = new ListCollector { Result = result };
             SelfPairs(t, ref collector);
+            ProbeSelfBoxPairs += result.Count - before;   // floor probe only (#2751), never merged; read only from serial runs
         }
+
+        internal static long ProbeSelfBoxPairs;
 
         /// <summary>
         /// SelfPairs, handing each pair (i, j) to visit instead of collecting it (no list of all overlapping pairs of a

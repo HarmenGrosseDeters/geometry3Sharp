@@ -250,6 +250,30 @@ static class Profile
                         }
                         pairsCert.Sort();
                         fl["pairs_certified_ms"] = pairsCert[1];
+                        // the same at one thread (gParallel serial), plain and certified, median of 3 each: the self-join at P = 1,
+                        // and the library's self-join box pairs (counted in TriangleBoxTree.SelfPairs)
+                        var pairsSer = new List<long>(); var pairsCertSer = new List<long>(); long selfBox = 0;
+                        bool prevSerial = gParallel.SerialOnThisThread;
+                        gParallel.SerialOnThisThread = true;
+                        try {
+                            for (int k = 0; k < 3; ++k)
+                                for (int cert = 0; cert < 2; ++cert) {
+                                    var bs = run.Value();
+                                    bs.ComputeExactVertices = exact; bs.SafeRounding = safe; bs.CountFootprint = footprintCounts;
+                                    if (cert == 1) bs.CertifiedInputs = new[] { true, true };
+                                    long box0 = TriangleBoxTree.ProbeSelfBoxPairs;
+                                    bs.Compute();
+                                    if (cert == 0) selfBox = TriangleBoxTree.ProbeSelfBoxPairs - box0;
+                                    long pc; bs.PhaseMilliseconds.TryGetValue("intersections.pairs", out pc);
+                                    (cert == 0 ? pairsSer : pairsCertSer).Add(pc);
+                                }
+                        } finally {
+                            gParallel.SerialOnThisThread = prevSerial;
+                        }
+                        pairsSer.Sort(); pairsCertSer.Sort();
+                        fl["pairs_serial_ms"] = pairsSer[1];
+                        fl["pairs_certified_serial_ms"] = pairsCertSer[1];
+                        fl["lib_self_box_pairs"] = selfBox;
                         fl["certified_hash_equal"] = hashCert.Count == 1 && hashCert.Contains(Hash(floorRun.Result));
                         best["floor"] = fl;
                     }
