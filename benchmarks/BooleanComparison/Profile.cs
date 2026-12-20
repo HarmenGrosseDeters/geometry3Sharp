@@ -417,6 +417,8 @@ static class Profile
 static class UntouchedProbe
 {
     static readonly int[] Copies = { 1, 3 };
+    // A1c: the copies were measured by run 50599610570; this probe commit measures the rounding's steps on the base configuration only
+    internal static bool StepsOnly = true;
 
     // the same sphere turned by an angle (degrees) about the z axis and a little about x: its surface crosses the other's almost everywhere
     internal static DMesh3 RotatedSphere(int edgeVertices, double degrees)
@@ -490,12 +492,13 @@ static class UntouchedProbe
             }
             copyMs.Sort(); scanMs.Sort();
             row["pass_copy_ms"] = Math.Round(copyMs[copyMs.Count / 2], 3); row["pass_scan_ms"] = Math.Round(scanMs[scanMs.Count / 2], 3);
+            { var tsw = Stopwatch.StartNew(); bool tt = MeshRoundingRepair.IsThinOrTiny(a, 1e-5, 1e-12) | MeshRoundingRepair.IsThinOrTiny(b, 1e-5, 1e-12); row["thin_or_tiny_inputs_ms"] = Math.Round(tsw.Elapsed.TotalMilliseconds, 3); row["thin_or_tiny"] = tt; }
             arr = null; pieceCount = null; untouchedList = null;
             // configurations, run round-robin inside every repeat (interleaved): 0 = base, then the padded ones
             AxisAlignedBox3d box = a.GetBounds(); box.Contain(b.GetBounds());
             double step = 2.5 * Math.Max(box.Width, Math.Max(box.Height, box.Depth)) + 1.0;
             var cfgA = new List<DMesh3> { a }; var names = new List<string> { "base" };
-            foreach (int m in Copies) {
+            foreach (int m in StepsOnly ? new int[0] : Copies) {
                 DMesh3 padded = new DMesh3(a);
                 for (int k = 1; k <= m; ++k) {
                     DMesh3 copy = new DMesh3(a);
@@ -504,8 +507,8 @@ static class UntouchedProbe
                 }
                 cfgA.Add(padded); names.Add("m" + m);
             }
-            var runs = new List<(long ms, Dictionary<string, long> phases, long pieces, string hash, int tris)>[cfgA.Count];
-            for (int c = 0; c < cfgA.Count; ++c) runs[c] = new List<(long, Dictionary<string, long>, long, string, int)>();
+            var runs = new List<(long ms, Dictionary<string, long> phases, long pieces, string hash, int tris, Dictionary<string, double> steps)>[cfgA.Count];
+            for (int c = 0; c < cfgA.Count; ++c) runs[c] = new List<(long, Dictionary<string, long>, long, string, int, Dictionary<string, double>)>();
             for (int r = 0; r < Math.Max(1, repeat); ++r)
                 for (int c = 0; c < cfgA.Count; ++c) {
                     GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
@@ -514,13 +517,13 @@ static class UntouchedProbe
                     bool ok = boolean.Compute();
                     long ms = sw.ElapsedMilliseconds;
                     if (ok == false) throw new InvalidOperationException("boolean failed: " + boolean.Status);
-                    runs[c].Add((ms, boolean.PhaseMilliseconds, boolean.Counts.ContainsKey("pieces") ? boolean.Counts["pieces"] : -1, Profile.Hash(boolean.Result), boolean.Result.TriangleCount));
+                    runs[c].Add((ms, boolean.PhaseMilliseconds, boolean.Counts.ContainsKey("pieces") ? boolean.Counts["pieces"] : -1, Profile.Hash(boolean.Result), boolean.Result.TriangleCount, boolean.Rounding != null ? new Dictionary<string, double>(boolean.Rounding.StepMs) : null));
                 }
             for (int c = 0; c < cfgA.Count; ++c) {
                 var med = runs[c].OrderBy(kv => kv.ms).ElementAt(runs[c].Count / 2);
                 var res = new Dictionary<string, object> { ["ms"] = med.ms, ["all_ms"] = runs[c].Select(kv => kv.ms).ToList(), ["input_triangles"] = cfgA[c].TriangleCount + b.TriangleCount,
                     ["result_triangles"] = med.tris, ["phases_ms"] = med.phases, ["pieces"] = med.pieces,
-                    ["hashes_equal"] = runs[c].Select(kv => kv.hash).Distinct().Count() == 1 };
+                    ["hashes_equal"] = runs[c].Select(kv => kv.hash).Distinct().Count() == 1, ["rounding_steps_ms"] = med.steps };
                 row[names[c]] = res;
                 row[names[c] + "_hash"] = med.hash;
             }
