@@ -226,6 +226,23 @@ static class Program
             row["outer_recall_001"] = fm.OuterRecall != null ? fm.OuterRecall[0] : double.NaN;
         } else row["fm_timeout"] = true;
 
+        // (#3132) the same volume measures with the input as it is (not oriented by the driver), for inputs whose reading the library decides itself: edges
+        // that disagree in orientation or open edges. raw_* rows are what a caller of MeshFidelityMetrics gets; the library ref decides how it reads such a reference
+        int rawOpen = CountBoundaryEdges(mesh0);
+        row["raw_open_edges_in"] = rawOpen;
+        if (inconsistent > 0 || rawOpen > 0) {
+            Mark("raw_reference");
+            var fmRaw = new MeshFidelityMetrics(mesh0, result) {
+                SurfaceSamples = 1000, VolumeSamples = 100000, Curvature = false, OuterSurface = true, CancelF = Deadline(budget)
+            };
+            bool rawOk = fmRaw.Compute();
+            row["raw_fm_ok"] = rawOk;
+            if (rawOk) {
+                row["raw_vol_iou"] = fmRaw.VolumeIoU; row["raw_vol_missing"] = fmRaw.VolumeMissing; row["raw_vol_extra"] = fmRaw.VolumeExtra;
+                row["raw_outer_vol_iou"] = fmRaw.OuterVolumeIoU;
+            }
+        }
+
         Mark("hausdorff");
         // certified one-sided Hausdorff distance result -> input
         var hd = new MeshHausdorffDistance(result, mesh) { Symmetric = false, RelativeTolerance = 1e-6, MaxSubdivisions = 2000000, CancelF = Deadline(budget) };
