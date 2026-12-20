@@ -1312,8 +1312,11 @@ namespace g3
                     }
                 }
             }
+            PrQueries = PrHits = PrTests = 0; PrPath = localNonExactTids != null ? "local" : "full"; PrNonExact = localNonExactTids != null ? localNonExactTids.Count : -1;
+            var prSw = System.Diagnostics.Stopwatch.StartNew();
             if (localNonExactTids == null)
                 rebuild_tree();
+            PrTreeMs = prSw.Elapsed.TotalMilliseconds;
             lastPairs = null;
             check = CheckOnThisThread;
             useAxes = NoSeparatingAxesOnThisThread == false;
@@ -1333,7 +1336,9 @@ namespace g3
                 return false;
             }
 
+            prSw.Restart();
             List<Index2i> pairs = localNonExactTids != null ? intersecting_pairs_local(localNonExactTids) : intersecting_pairs();
+            PrFirstMs = prSw.Elapsed.TotalMilliseconds;
             List<int> bad = degenerate_triangles();
             InitialIntersections = pairs.Count;
             InitialDegenerate = bad.Count;
@@ -1978,6 +1983,8 @@ namespace g3
             return pairs;
         }
 
+        // PROBE (R1 cause, not for merge)
+        internal long PrQueries, PrHits, PrTests; internal string PrPath = ""; internal double PrTreeMs, PrFirstMs; internal int PrNonExact = -1;
         const int LocalScanMaxTriangles = 4096;
         // the local first search tests the separating axes of the non-exact triangles (R1; off for the capped path, as before R1)
         bool localAxes;
@@ -2075,7 +2082,9 @@ namespace g3
                             if (ExactTriangleIntersection.IsDegenerate(ref B))
                                 continue;
                             bool bExact = exact_triangle(tid);
+                            System.Threading.Interlocked.Increment(ref PrQueries);
                             movedTree.Query(bb, (i) => {
+                                System.Threading.Interlocked.Increment(ref PrHits);
                                 if (movedDegen[i])
                                     return;
                                 int ta = nonExactTids[i];
@@ -2088,6 +2097,7 @@ namespace g3
                                     apartHere++;
                                     return;
                                 }
+                                System.Threading.Interlocked.Increment(ref PrTests);
                                 bool hit = ta < tid
                                     ? intersects(movedIdx[i], ref movedTris[i], ib, ref B)
                                     : intersects(ib, ref B, movedIdx[i], ref movedTris[i]);
@@ -2156,7 +2166,7 @@ namespace g3
             if (skipExact && DisableHubJoinOnThisThread == false && tris.Length >= hubDegree) {
                 int[] hubVertices = find_hub_vertices(tris, hubDegree);
                 if (hubVertices != null)
-                    return intersecting_pairs_all_hubs(tris, hubVertices, skip);
+                { PrPath += "+hubs"; return intersecting_pairs_all_hubs(tris, hubVertices, skip); }
             }
             // (#2359 Stage 1) selective outlier partition + BVH node-slab culling for meshes with long rotated strips.
             // Only active for normal runs with axes enabled (skipExact == false stays the ground-truth reference for
@@ -2175,7 +2185,7 @@ namespace g3
                 };
                 OutlierBoxPartition part = OutlierBoxPartition.TryBuild(tris.Length, triBoxes, getTri);
                 if (part != null)
-                    return intersecting_pairs_all_partitioned(tris, triBoxes, part, getTri, skip);
+                { PrPath += "+partition"; return intersecting_pairs_all_partitioned(tris, triBoxes, part, getTri, skip); }
             }
             // The separating axes of every triangle of the tree, once (TriangleSeparatingAxes: a pair that is apart
             // along one of them has no common point, so its pair test would say "not intersecting"): on results with
@@ -2212,7 +2222,9 @@ namespace g3
                     return;
                 List<Index2i> local = null;
                 int apartHere = 0;
+                System.Threading.Interlocked.Increment(ref PrQueries);
                 tree.Query(box(ia), (i) => {
+                    System.Threading.Interlocked.Increment(ref PrHits);
                     int tb = tris[i];
                     // (a pair of two triangles that are not skipped once, from the smaller id; one with a skipped
                     // triangle from the other)
@@ -2229,6 +2241,7 @@ namespace g3
                     }
                     if (ExactTriangleIntersection.IsDegenerate(ref B)) return;
                     // (the smaller id first, as without the skip)
+                    System.Threading.Interlocked.Increment(ref PrTests);
                     bool hit = ta < tb ? intersects(ia, ref A, ib, ref B) : intersects(ib, ref B, ia, ref A);
                     if (hit) {
                         if (local == null) local = new List<Index2i>();

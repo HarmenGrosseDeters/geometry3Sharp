@@ -137,6 +137,8 @@ static class Profile
                 var bestMsS = new long[sides];
                 var hashesS = new HashSet<string>[sides];
                 var everyRunS = new List<KeyValuePair<long, Dictionary<string, object>>>[sides];
+                var prRuns = new List<MeshRoundingRepair>[sides]; var prMs = new List<double>[sides];
+                for (int sd = 0; sd < sides; ++sd) { prRuns[sd] = new List<MeshRoundingRepair>(); prMs[sd] = new List<double>(); }
                 for (int sd = 0; sd < sides; ++sd) {
                     timesS[sd] = new List<long>(); bestMsS[sd] = long.MaxValue; hashesS[sd] = new HashSet<string>();
                     everyRunS[sd] = new List<KeyValuePair<long, Dictionary<string, object>>>();
@@ -175,6 +177,7 @@ static class Profile
                     try {
                         ok = boolean.Compute();
                         error = boolean.Error;
+                        if (boolean.Rounding != null) { prRuns[sd].Add(boolean.Rounding); prMs[sd].Add(boolean.Rounding.PrTreeMs + boolean.Rounding.PrFirstMs); }
                     } catch (Exception e) {
                         ok = false;
                         error = e.GetType().Name + ": " + e.Message;
@@ -238,6 +241,8 @@ static class Profile
                     }
                     Console.WriteLine(JsonSerializer.Serialize(best));
                     // PROBE (R1, not for merge): the first-search path and the rounding time of this side, as a quality line benchmark_ab.py prints
+                    MeshRoundingRepair prLast = prRuns[sd].Count > 0 ? prRuns[sd][prRuns[sd].Count - 1] : null;
+                    double prMed = prMs[sd].Count > 0 ? prMs[sd].OrderBy(x => x).ElementAt(prMs[sd].Count / 2) : -1;
                     if (ab != null && best.ContainsKey("phases_ms")) {
                         var ph = (Dictionary<string, long>)null;
                         object phObj = best["phases_ms"];
@@ -246,7 +251,11 @@ static class Profile
                         else if (phObj is Dictionary<string, long> pl && pl.TryGetValue("rounding", out long lv)) roundingMs = lv.ToString();
                         Console.WriteLine("quality r1 case=" + Path.GetFileName(c.TrimEnd('/')) + " op=" + best["op"] + " side=" + best["side"]
                             + " local=" + (best.TryGetValue("rounding_local_first_search", out object lf) ? lf : "?") + " rounding_ms=" + roundingMs
-                            + " tris=" + best["triangles"]);
+                            + " tris=" + best["triangles"] + " path=" + (prLast?.PrPath ?? "?") + " nonexact=" + (prLast?.PrNonExact ?? -2)
+                            + " tree_ms=" + (prLast?.PrTreeMs ?? -1).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)
+                            + " first_ms=" + (prLast?.PrFirstMs ?? -1).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)
+                            + " queries=" + (prLast?.PrQueries ?? -1) + " hits=" + (prLast?.PrHits ?? -1) + " tests=" + (prLast?.PrTests ?? -1)
+                            + " apart=" + (prLast?.AxisApartPairs ?? -1) + " search_med_ms=" + prMed.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture));
                     }
                 }
             }
