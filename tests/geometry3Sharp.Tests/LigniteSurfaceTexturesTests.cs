@@ -87,7 +87,9 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public async Task LoadAsync_PlacesTilesBySouthWestCorner_CachesThem_AndLeavesFailuresTransparent()
+        public void LoadAsync_PlacesTilesBySouthWestCorner_CachesThem_AndLeavesFailuresTransparent() => SyncAsync.Run(LoadAsync_PlacesTilesBySouthWestCorner_CachesThem_AndLeavesFailuresTransparentAsync);   // (#2752: no test method returns a Task)
+
+        async Task LoadAsync_PlacesTilesBySouthWestCorner_CachesThem_AndLeavesFailuresTransparentAsync()
         {
             var log = new List<string>();
             // block origin 324000 / 5642000, 2 x 2 tiles: three tiles exist, the one at (325, 5643) is not in the index
@@ -110,7 +112,9 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public async Task LoadAsync_OfflineWithCache_NeedsNoIndex_AndSerialEqualsParallel()
+        public void LoadAsync_OfflineWithCache_NeedsNoIndex_AndSerialEqualsParallel() => SyncAsync.Run(LoadAsync_OfflineWithCache_NeedsNoIndex_AndSerialEqualsParallelAsync);   // (#2752: no test method returns a Task)
+
+        async Task LoadAsync_OfflineWithCache_NeedsNoIndex_AndSerialEqualsParallelAsync()
         {
             var log = new List<string>();
             var all = new[] { (324, 5642, ""), (325, 5642, ""), (324, 5643, ""), (325, 5643, "") };
@@ -153,7 +157,9 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public async Task MaterialLoad_FallsBackToLaterKeywords_RecordsSources_AndReusesTheCache()
+        public void MaterialLoad_FallsBackToLaterKeywords_RecordsSources_AndReusesTheCache() => SyncAsync.Run(MaterialLoad_FallsBackToLaterKeywords_RecordsSources_AndReusesTheCacheAsync);   // (#2752: no test method returns a Task)
+
+        async Task MaterialLoad_FallsBackToLaterKeywords_RecordsSources_AndReusesTheCacheAsync()
         {
             byte[] zip = Zip(("M_1K-JPG_Color.jpg", new byte[] { 5, 6, 7 }));
             var calls = new List<string>();
@@ -176,7 +182,9 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public async Task MaterialLoad_Offline_LeavesSlotsEmpty_AndNeverThrows()
+        public void MaterialLoad_Offline_LeavesSlotsEmpty_AndNeverThrows() => SyncAsync.Run(MaterialLoad_Offline_LeavesSlotsEmpty_AndNeverThrowsAsync);   // (#2752: no test method returns a Task)
+
+        async Task MaterialLoad_Offline_LeavesSlotsEmpty_AndNeverThrowsAsync()
         {
             Func<string, Task<byte[]>> dl = url => Task.FromResult<byte[]>(null);
             SurfaceMaterialSet set = await SurfaceMaterialStore.LoadAsync(_dir, dl);
@@ -216,7 +224,9 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public async Task LoadAsync_InALargeBlock_UsesTheCentredWindow_WithTheRightTileNames()
+        public void LoadAsync_InALargeBlock_UsesTheCentredWindow_WithTheRightTileNames() => SyncAsync.Run(LoadAsync_InALargeBlock_UsesTheCentredWindow_WithTheRightTileNamesAsync);   // (#2752: no test method returns a Task)
+
+        async Task LoadAsync_InALargeBlock_UsesTheCentredWindow_WithTheRightTileNamesAsync()
         {
             // 14 x 14 km block: the window is 12 x 12 starting at tile (1, 1), so slot 0 is the tile at (e0 + 1, n0 + 1) and slot 13 at (e0 + 2, n0 + 2)
             var log = new List<string>();
@@ -230,7 +240,9 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public async Task LoadAsync_RefusesACorruptCacheTile_AndRemembersFailuresForADay()
+        public void LoadAsync_RefusesACorruptCacheTile_AndRemembersFailuresForADay() => SyncAsync.Run(LoadAsync_RefusesACorruptCacheTile_AndRemembersFailuresForADayAsync);   // (#2752: no test method returns a Task)
+
+        async Task LoadAsync_RefusesACorruptCacheTile_AndRemembersFailuresForADayAsync()
         {
             var log = new List<string>();
             var dl = FakeDownload(log, (324, 5642, ""), (325, 5642, "BAD"));
@@ -255,7 +267,9 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public async Task LoadAsync_RefusesACacheTileOfTheWrongSize()
+        public void LoadAsync_RefusesACacheTileOfTheWrongSize() => SyncAsync.Run(LoadAsync_RefusesACacheTileOfTheWrongSizeAsync);   // (#2752: no test method returns a Task)
+
+        async Task LoadAsync_RefusesACacheTileOfTheWrongSizeAsync()
         {
             Directory.CreateDirectory(_dir);
             string path = OrthophotoStore.CachePath(_dir, 324, 5642);

@@ -383,7 +383,9 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public async Task DownloadBytesSafeAsync_RefusesCrossHostRedirectAndOversizedBody()
+        public void DownloadBytesSafeAsync_RefusesCrossHostRedirectAndOversizedBody() => SyncAsync.Run(DownloadBytesSafeAsync_RefusesCrossHostRedirectAndOversizedBodyAsync);   // (#2752: no test method returns a Task)
+
+        async Task DownloadBytesSafeAsync_RefusesCrossHostRedirectAndOversizedBodyAsync()
         {
             // 302 redirect to disallowed host must throw InvalidDataException (F2)
             using var redirHandler = new StubHttpHandler(_ => {
