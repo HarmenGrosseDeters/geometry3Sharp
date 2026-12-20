@@ -49,6 +49,7 @@ jobs:
       shards: ${{ steps.m.outputs.shards }}
       tools: ${{ steps.m.outputs.tools }}
       use_tmesh: ${{ steps.m.outputs.use_tmesh }}
+      sha: ${{ steps.pin.outputs.sha }}
     steps:
       - id: m
         env:
@@ -58,7 +59,9 @@ jobs:
           RANGE: ${{ inputs.mesh_range }}
           EDGE: ${{ inputs.edge }}
           TIMEOUT_S: ${{ inputs.timeout_s }}
+          REF: ${{ inputs.ref }}
         run: |
+          [[ "$REF" =~ ^[A-Za-z0-9_][A-Za-z0-9._/-]*$ ]] && [[ "$REF" != *..* ]] || { echo "ref has invalid characters"; exit 1; }
           [[ "$SHARDS" =~ ^[0-9]+$ ]] && [ "$SHARDS" -ge 1 ] && [ "$SHARDS" -le 32 ] || { echo "shards must be 1 to 32"; exit 1; }
           if [ -n "$METHOD" ]; then
             case "$METHOD" in
@@ -75,6 +78,17 @@ jobs:
           echo "shards=$(python3 -c "import json,sys; print(json.dumps(list(range(int(sys.argv[1])))))" "$SHARDS")" >> "$GITHUB_OUTPUT"
           echo "tools=$TOOLS" >> "$GITHUB_OUTPUT"
           if [[ ",$TOOLS," == *",tmesh,"* ]]; then echo "use_tmesh=true" >> "$GITHUB_OUTPUT"; else echo "use_tmesh=false" >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - id: pin
+        name: Pin inputs.ref to one commit (all later jobs check out this SHA)
+        run: |
+          sha=$(git rev-parse HEAD)
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "bad sha"; exit 1; }
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "pinned $sha"
 
   canary:
     needs: plan
@@ -84,7 +98,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.ref }}
+          ref: ${{ needs.plan.outputs.sha }}
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
@@ -96,6 +110,8 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
+      - name: Log the checked-out library SHA
+        run: echo "library sha $(git rev-parse HEAD)"
       - name: Build T-mesh evaluator (against frozen inputs.ref)
         run: |
           dotnet build "$RUNNER_TEMP/_wf/tools/QuadTMeshEval/quad_tmesh_eval.csproj" -c Release -p:G3Proj="$GITHUB_WORKSPACE/geometry3Sharp_netstandard.csproj"
@@ -103,7 +119,9 @@ jobs:
       - name: Run T-mesh canaries (genus-2 and 79241)
         env:
           EDGE: ${{ inputs.edge }}
+        shell: bash   # bash -e -o pipefail: a failing canary must not be hidden by tee
         run: |
+          set -eo pipefail
           echo "79241" > "$RUNNER_TEMP/canary_ids.txt"
           (cd benchmarks/MeshRepairBenchmark && python3 fetch_data.py --ids "$RUNNER_TEMP/canary_ids.txt")
           mkdir -p "$GITHUB_WORKSPACE/out"
@@ -127,7 +145,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.ref }}
+          ref: ${{ needs.plan.outputs.sha }}
           persist-credentials: false
       - uses: actions/checkout@v4
         if: ${{ needs.plan.outputs.use_tmesh == 'true' }}
@@ -224,7 +242,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.ref }}
+          ref: ${{ needs.plan.outputs.sha }}
           persist-credentials: false   # the push step gets the token itself
       - uses: actions/checkout@v4
         if: ${{ needs.plan.outputs.use_tmesh == 'true' }}
