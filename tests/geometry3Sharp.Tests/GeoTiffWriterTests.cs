@@ -194,6 +194,29 @@ namespace geometry3Sharp.Tests
             Assert.Equal(GeoTiffWriteStatus.IoError, GeoTiffWriter.Write(null, good).Status);
         }
 
+        [Theory]
+        [InlineData(16384, GeoTiffSampleType.Float64, GeoTiffCompression.None)]
+        [InlineData(16384, GeoTiffSampleType.Float64, GeoTiffCompression.Deflate)]
+        [InlineData(32768, GeoTiffSampleType.Float32, GeoTiffCompression.None)]
+        [InlineData(32768, GeoTiffSampleType.Float32, GeoTiffCompression.Deflate)]
+        [InlineData(65536, GeoTiffSampleType.Float32, GeoTiffCompression.None)]
+        [InlineData(65536, GeoTiffSampleType.Float32, GeoTiffCompression.Deflate)]
+        [InlineData(65536, GeoTiffSampleType.Float64, GeoTiffCompression.None)]
+        [InlineData(65536, GeoTiffSampleType.Float64, GeoTiffCompression.Deflate)]
+        public void HugeTileSize_ReturnsTooLargeWithoutThrowing(int tileSize, GeoTiffSampleType sampleType, GeoTiffCompression compression)
+        {
+            var grid = MakeSampleGrid(4, 4, 0, 0, 1, false);
+            GeoTiffWriteResult res = GeoTiffWriter.ToBytes(grid, new GeoTiffWriteOptions {
+                Tiled = true,
+                TileSize = tileSize,
+                SampleType = sampleType,
+                Compression = compression
+            }, out byte[] bytes);
+            Assert.Equal(GeoTiffWriteStatus.TooLarge, res.Status);
+            Assert.Null(bytes);
+            Assert.False(string.IsNullOrEmpty(res.Message));
+        }
+
         [Fact]
         public void InteropEdgeCases_RoundTripExact()
         {

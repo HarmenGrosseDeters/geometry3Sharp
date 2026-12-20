@@ -185,6 +185,9 @@ namespace g3
             if (!IsFinite(xTie) || !IsFinite(yTop))
                 return GeoTiffWriteResult.Fail(GeoTiffWriteStatus.InvalidGrid, "top-left tiepoint coordinates overflow double");
 
+            const long MaxChunkBytes = int.MaxValue - 1024L;
+            const long MaxClassicPayload = uint.MaxValue - 4096L;
+
             // Check chunk count and upper-bound payload size before allocating chunk buffers.
             List<byte[]> chunks;
             int rowsPerStrip = 0;
@@ -194,11 +197,13 @@ namespace g3
                 long tx = ((long)nx + tileSize - 1) / tileSize;
                 long ty = ((long)ny + tileSize - 1) / tileSize;
                 long rawChunkBytes = (long)tileSize * tileSize * sampleBytes;
+                if (rawChunkBytes <= 0 || rawChunkBytes > MaxChunkBytes)
+                    return GeoTiffWriteResult.Fail(GeoTiffWriteStatus.TooLarge, "tile buffer exceeds managed array limit");
                 long chunkCount = tx * ty;
-                if (chunkCount > int.MaxValue || (!deflate && chunkCount * rawChunkBytes > uint.MaxValue - 4096L))
+                if (chunkCount > int.MaxValue || (!deflate && chunkCount > MaxClassicPayload / rawChunkBytes))
                     return GeoTiffWriteResult.Fail(GeoTiffWriteStatus.TooLarge, "tiled GeoTIFF exceeds Classic TIFF 4 GiB limit");
                 chunks = new List<byte[]>((int)chunkCount);
-                byte[] rawTile = new byte[rawChunkBytes];
+                byte[] rawTile = new byte[(int)rawChunkBytes];
                 for (int tRow = 0; tRow < ty; ++tRow) {
                     int yStart = tRow * tileSize;
                     for (int tCol = 0; tCol < tx; ++tCol) {
@@ -208,19 +213,22 @@ namespace g3
                     }
                 }
             } else {
+                long rowBytes = (long)nx * sampleBytes;
                 rowsPerStrip = options.RowsPerStrip > 0
                     ? Math.Min(options.RowsPerStrip, ny)
-                    : Math.Max(1, Math.Min(ny, 65536 / Math.Max(1, nx * sampleBytes)));
+                    : (int)Math.Max(1L, Math.Min(ny, 65536L / Math.Max(1L, rowBytes)));
                 long stripCount = ((long)ny + rowsPerStrip - 1) / rowsPerStrip;
                 if (stripCount > int.MaxValue)
                     return GeoTiffWriteResult.Fail(GeoTiffWriteStatus.TooLarge, "strip count exceeds limit");
-                long approxRaw = (long)nx * ny * sampleBytes;
-                if (!deflate && approxRaw > uint.MaxValue - 4096L)
+                long maxStripBytes = (long)rowsPerStrip * rowBytes;
+                if (maxStripBytes <= 0 || maxStripBytes > MaxChunkBytes)
+                    return GeoTiffWriteResult.Fail(GeoTiffWriteStatus.TooLarge, "strip buffer exceeds managed array limit");
+                if (!deflate && rowBytes > MaxClassicPayload / ny)
                     return GeoTiffWriteResult.Fail(GeoTiffWriteStatus.TooLarge, "stripped GeoTIFF exceeds Classic TIFF 4 GiB limit");
                 chunks = new List<byte[]>((int)stripCount);
                 for (int yStart = 0; yStart < ny; yStart += rowsPerStrip) {
                     int rows = Math.Min(rowsPerStrip, ny - yStart);
-                    byte[] rawStrip = new byte[(long)rows * nx * sampleBytes];
+                    byte[] rawStrip = new byte[(int)((long)rows * rowBytes)];
                     FillStrip(grid, yStart, rows, isFloat64, le, noData, noDataF, rawStrip);
                     chunks.Add(deflate ? CompressZlib(rawStrip) : rawStrip);
                 }
