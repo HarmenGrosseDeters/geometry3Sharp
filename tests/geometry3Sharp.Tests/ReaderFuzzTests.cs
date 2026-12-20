@@ -764,6 +764,34 @@ namespace geometry3Sharp.Tests
             Assert.True(failures.Count == 0, string.Join("\n", failures.Take(20)));
         }
 
+        [Theory]
+        [InlineData(false, false, true, true)]
+        [InlineData(true, false, true, false)]
+        [InlineData(false, true, false, true)]
+        [InlineData(true, true, false, false)]
+        public void MutatedWriterGeoTiffFiles_ReadSafely(bool deflate, bool tiled, bool float64, bool littleEndian)
+        {
+            HeightGrid grid = GeoTiffWriterTests.MakeSampleGrid(18, 14, 10.0, 20.0, 0.5, true);
+            var opts = new GeoTiffWriteOptions {
+                SampleType = float64 ? GeoTiffSampleType.Float64 : GeoTiffSampleType.Float32,
+                Compression = deflate ? GeoTiffCompression.Deflate : GeoTiffCompression.None,
+                Tiled = tiled,
+                TileSize = 16,
+                LittleEndian = littleEndian
+            };
+            Assert.True(GeoTiffWriter.ToBytes(grid, opts, out byte[] valid).Ok);
+            Assert.Equal("", CheckGeoTiffFile(valid));
+            var failures = new List<string>();
+            for (int seed = 0; seed < CasesPerFormat; ++seed) {
+                var rand = new Random(seed * 7919 + (deflate ? 13 : 0) + (tiled ? 37 : 0) + (float64 ? 71 : 0) + (littleEndian ? 97 : 0));
+                byte[] data = Mutate(valid, false, rand, out string what);
+                string failure = CheckGeoTiffFile(data);
+                if (failure != "") failures.Add($"geotiff-writer seed {seed} ({what}): {failure}");
+                if (failure.StartsWith("no result")) break;
+            }
+            Assert.True(failures.Count == 0, string.Join("\n", failures.Take(20)));
+        }
+
 #if LIGNITE_NET10
         // ---- in-house binary glTF 2.0 loader (LigniteDesktop.MachineModelLoader.ParseGlb) ----
 

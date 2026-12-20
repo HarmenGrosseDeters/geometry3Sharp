@@ -351,6 +351,19 @@ Implemented from public specifications without reading external TIFF/GeoTIFF lib
 
 ---
 
+## Clean-room GeoTIFF height-grid writer (`GeoTiffWriter`)
+
+Implemented from public specifications without reading or copying external TIFF/GeoTIFF library code.
+
+| Part | Source |
+|---|---|
+| Classic TIFF v42 container (`II`/`MM`), sorted IFD directory, strip and tile layouts, Adobe Deflate (`Compression = 8`), IEEE float sample format (`SampleFormat = 3`, 32/64-bit) | Aldus / Adobe, *TIFF Revision 6.0*, 1992; Adobe *TIFF Technical Note 2* / *Supplement 1* (Deflate compression code 8) |
+| Georeferencing tags (`ModelPixelScaleTag` 33550, `ModelTiepointTag` 33922, `GeoKeyDirectoryTag` 34735, `GTRasterTypeGeoKey` = 2 `RasterPixelIsPoint`) | Open Geospatial Consortium, *OGC GeoTIFF Standard v1.1* (`OGC 19-008r4`), 2019 |
+| Zlib container, Adler-32 trailer, and DEFLATE bitstream (`Compression = 8`) | P. Deutsch & J-L. Gailly, *ZLIB Compressed Data Format Specification v3.3* (RFC 1950, 1996); P. Deutsch, *DEFLATE Compressed Data Format Specification v1.3* (RFC 1951, 1996), encoded via .NET BCL `System.IO.Compression.DeflateStream` |
+| No-data value (`GDAL_NODATA`, tag 42113, ASCII decimal representation) | GDAL project, *GDAL GeoTIFF driver documentation* (<https://gdal.org/en/stable/drivers/raster/gtiff.html>) |
+
+---
+
 ## In-house binary glTF 2.0 loader (`MachineModelLoader`, `demos/LigniteDesktop/MachineModelLoader.cs`)
 
 Implemented from the public specification using only .NET BCL (`System.Text.Json`, `SHA256`), with no third-party glTF library read or referenced.
@@ -375,3 +388,25 @@ Demo only (`demos/LigniteDesktop/`); nothing is committed, external datasets are
 | NRW 3D laser-scan tiles (`3dm_l_las` LAZ) for Scan to surface | Geobasis NRW, OpenGeodata.NRW (<https://www.opengeodata.nrw.de/produkte/geobasis/hm/3dm_l_las/>), *Datenlizenz Deutschland Zero 2.0* (`dl-de/zero-2-0`) |
 | Public NRW groundwater monitoring stations and 2020–2029 water levels (OpenHygrisC) | LANUV / LANUK NRW, OpenGeodata.NRW (<https://www.opengeodata.nrw.de/produkte/umwelt_klima/wasser/grundwasser/hygrisc/>), *Datenlizenz Deutschland Zero 2.0* (`dl-de/zero-2-0`) |
 | Hambach quarry outer boundary polygon (relation 2606647) | OpenStreetMap contributors via Overpass API, ODbL 1.0 (<https://www.openstreetmap.org/copyright>); cached at run time |
+
+---
+
+## Earthworks suite (`PushbackScheduler`, `MassHaulBalance`, `CorridorAlignment`, `GeologyPartition`, `demos/LigniteDesktop/`) and #2971 study
+
+Implemented from published papers and standard civil/network-flow theory (no external code read or ported).
+
+| Part | Source |
+|---|---|
+| Nested revenue-factor pushbacks and top-down volume-capped phase slicing | H. Lerchs, I. F. Grossmann (1965), *Optimum design of open-pit mines*, CIM Bulletin 58(633), 47–54; J. Whittle, *Beyond optimization in open pit design*, 1988 |
+| Bruckner cumulative mass-haul curve and successive shortest augmenting path min-cost cut→fill flow | Textbook civil earthworks mass-haul diagram (W. Bruckner, 1882); R. K. Ahuja, T. L. Magnanti, J. B. Orlin, *Network Flows*, Prentice Hall, 1993 |
+| Anisotropic fast marching / ordered upwind method references for `#2971` study (`docs/design/GRADE_LIMITED_GEODESICS.md`) | R. Kimmel, J. A. Sethian, *Computing geodesic paths on manifolds*, PNAS 95(15), 8431–8435, 1998; J. A. Sethian, A. Vladimirsky, *Ordered upwind methods for static Hamilton–Jacobi equations*, SIAM J. Numer. Anal. 41(1), 325–363, 2003 |
+
+---
+
+## Layered prism-to-tetrahedron mesher (`LayeredTetMesher`, `demos/LigniteDesktop/LayeredTetMesher.cs`)
+
+Implemented from the published algorithm (no third-party code read or referenced).
+
+| Part | Source |
+|---|---|
+| Canonical vertex-index diagonal rule subdividing triangular prisms into 3 conforming tetrahedra (`(min_bot, max_top)` per vertical quad face), preserving exact shared interfaces and pinch-outs | J. Dompierre, P. Labbé, M.-G. Vallet, R. Camarero, *How to Subdivide Pyramids, Prisms, and Hexahedra into Tetrahedra*, Proc. 8th International Meshing Roundtable, 1999, pp. 195–204 |
