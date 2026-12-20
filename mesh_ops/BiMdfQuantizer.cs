@@ -39,6 +39,7 @@ namespace gs
     /// </summary>
     internal sealed class BiMdfQuantizer
     {
+        const double MaxTargetCount = 4.0e6; // x 1024 (CostScale) x 16e6 (max weight) stays far below long.MaxValue
         const int CostScale = 1024;      // exact fixed-point integer cost resolution per unit arc deviation
         const int RelaxHalfRange = 8;    // bounded step range per arc in doubled-network relaxation
 
@@ -90,8 +91,11 @@ namespace gs
                     return Fail(BiMdfStatus.Infeasible, "arc " + e + " effective MinCount " + minC[e] + " exceeds MaxCount " + maxC[e]);
                 double t = a.Length / targetEdgeLength;
                 if (double.IsNaN(t) || double.IsInfinity(t) || t < 0) t = minC[e];
+                // integer-safety bound: a target above this cannot be a usable quad count and would overflow the int/long cost arithmetic
+                if (t > MaxTargetCount) return Fail(BiMdfStatus.Infeasible, "arc " + e + " wants " + t.ToString("G6", System.Globalization.CultureInfo.InvariantCulture) + " segments, above the integer-safe limit " + MaxTargetCount);
                 target[e] = Math.Max(minC[e], t);
                 double w = a.Weight > 0 && !double.IsInfinity(a.Weight) && !double.IsNaN(a.Weight) ? a.Weight : 1.0;
+                if (w > 1.0e6) w = 1.0e6;
                 weightQ[e] = Math.Max(1L, (long)Math.Round(w * 16.0));
                 int rounded = (int)Math.Round(target[e], MidpointRounding.AwayFromZero);
                 if (rounded < minC[e]) rounded = minC[e];

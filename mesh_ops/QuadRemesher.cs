@@ -479,8 +479,11 @@ namespace gs
             bool closed = caller.IsClosed();
             if (TMeshBiMdf != TMeshBiMdfMode.Off && TMeshBiMdf != TMeshBiMdfMode.FallbackOnFailure && TMeshBiMdf != TMeshBiMdfMode.Only)
                 return Fail(QuadRemeshStatus.InvalidInput, "unknown TMeshBiMdf mode");
-            if (TMeshBiMdf == TMeshBiMdfMode.Only)
-                return RunTMeshBiMdf(caller);
+            if (TMeshBiMdf == TMeshBiMdfMode.Only) {
+                var onlyStatus = RunTMeshBiMdf(caller);
+                if (onlyStatus != QuadRemeshStatus.Success) Result = null; // never expose a rejected T-mesh candidate
+                return onlyStatus;
+            }
             ComputeStages();
             // (#2063: an open input whose faces do not cover it, the same cause, is run once more the same way)
             bool suppliedFieldOrFrames = Field != null || Frames != null;
@@ -603,7 +606,10 @@ namespace gs
                         + " of its area, below MinOpenCoverage " + MinOpenCoverage.ToString(System.Globalization.CultureInfo.InvariantCulture) + " (" + Result.FaceCount + " faces); Result is those faces");
             }
             if (TMeshBiMdf == TMeshBiMdfMode.FallbackOnFailure && Status != QuadRemeshStatus.Success && closed) {
+                // a failed T-mesh pass must leave the first run's outcome untouched (status, error, Result)
+                QuadRemeshStatus firstStatus = Status; string firstError = Error; DPolyMesh firstResult = Result;
                 if (RunTMeshBiMdf(caller) == QuadRemeshStatus.Success) return Status;
+                Status = firstStatus; Error = firstError; Result = firstResult;
             }
             return Status;
         }
@@ -756,9 +762,18 @@ namespace gs
                 // Check Hausdorff distance bound when enabled (both d1 output->input and d2 input->output)
                 if (TMeshMaxHausdorffFactor > 0 && rm.TriangleCount > 0) {
                     double hLimit = TMeshMaxHausdorffFactor * TargetEdgeLength;
-                    var d1 = new MeshDeviation(rm, caller) { Sign = MeshDeviation.Signs.Unsigned }; d1.Compute();
-                    var d2 = new MeshDeviation(caller, rm) { Sign = MeshDeviation.Signs.Unsigned }; d2.Compute();
-                    double hMax = Math.Max(d1.VertexStatistics.MaxAbsolute, d2.VertexStatistics.MaxAbsolute);
+                    // certified upper bound of the two-sided Hausdorff distance (vertex samples alone are only a lower bound)
+                    double hTol = 0.01 * TargetEdgeLength;
+                    var d1 = new MeshDeviation(rm, caller) { Sign = MeshDeviation.Signs.Unsigned, ComputeCertifiedBound = true, CertifiedTolerance = hTol };
+                    var d2 = new MeshDeviation(caller, rm) { Sign = MeshDeviation.Signs.Unsigned, ComputeCertifiedBound = true, CertifiedTolerance = hTol };
+                    bool dOk = d1.Compute() && d2.Compute() && d1.VertexStatistics != null && d2.VertexStatistics != null
+                        && !double.IsNaN(d1.HausdorffUpperBound) && !double.IsInfinity(d1.HausdorffUpperBound)
+                        && !double.IsNaN(d2.HausdorffUpperBound) && !double.IsInfinity(d2.HausdorffUpperBound);
+                    if (!dOk) {
+                        TMeshFailureReason = "hausdorff_uncertified";
+                        return Fail(QuadRemeshStatus.NoFaces, "T-mesh output: the Hausdorff distance could not be certified");
+                    }
+                    double hMax = Math.Max(d1.HausdorffUpperBound, d2.HausdorffUpperBound);
                     if (hMax > hLimit) {
                         if (round + 1 < maxAdaptiveRounds) {
                             var hBad = new HashSet<int>();

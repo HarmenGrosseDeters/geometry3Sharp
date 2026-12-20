@@ -260,5 +260,125 @@ namespace geometry3Sharp.Tests
             Assert.False(qd.TMeshUsed);
             Assert.Null(qd.TMeshLayoutPath);
         }
+
+        // ---- strict quad checks (review of #3160: independent fold / convexity test, integer-safe quantizer, no stale Result)
+
+        static Vector3d V3(double x, double y, double z) => new Vector3d(x, y, z);
+
+        [Fact]
+        public void QuadFoldState_ClassifiesConvexArrowheadFoldedAndDegenerate()
+        {
+            Assert.True(TMeshQuadrangulator.QuadFoldState(V3(0, 0, 0), V3(1, 0, 0), V3(1, 1, 0), V3(0, 1, 0), out Vector3d n, out bool diag, out bool nonConvex));
+            Assert.False(diag); Assert.False(nonConvex); Assert.Equal(1.0, n.z, 12);
+
+            // arrowhead: reflex corner at p2, both diagonal triangles still agree
+            Assert.True(TMeshQuadrangulator.QuadFoldState(V3(0, 0, 0), V3(2, -2, 0), V3(1, 0, 0), V3(2, 2, 0), out _, out diag, out nonConvex));
+            Assert.False(diag); Assert.True(nonConvex);
+
+            // folded: p2 lies outside the wedge p1..p3 seen from p0, the diagonal triangles face opposite ways
+            Assert.True(TMeshQuadrangulator.QuadFoldState(V3(0, 0, 0), V3(1, 0, 0), V3(-1, 0.5, 0), V3(0, 1, 0), out _, out diag, out nonConvex));
+            Assert.True(diag);
+
+            // collinear and repeated corners are degenerate, not classified
+            Assert.False(TMeshQuadrangulator.QuadFoldState(V3(0, 0, 0), V3(1, 0, 0), V3(2, 0, 0), V3(3, 0, 0), out _, out _, out _));
+            Assert.False(TMeshQuadrangulator.QuadFoldState(V3(0, 0, 0), V3(0, 0, 0), V3(0, 0, 0), V3(0, 0, 0), out _, out _, out _));
+            Assert.False(TMeshQuadrangulator.QuadFoldState(V3(0, 0, 0), V3(1, 0, 0), V3(1, 1, double.NaN), V3(0, 1, 0), out _, out _, out _));
+        }
+
+        [Fact]
+        public void QuadFoldState_VerdictIsFrameScaleFree()
+        {
+            var q = new[] { V3(0, 0, 0), V3(1, 0, 0), V3(-1, 0.5, 0), V3(0, 1, 0) };
+            foreach (double k in new[] { 1e-9, 1.0, 1e9 }) {
+                Assert.True(TMeshQuadrangulator.QuadFoldState(q[0] * k, q[1] * k, q[2] * k, q[3] * k, out _, out bool diag, out _));
+                Assert.True(diag);
+            }
+        }
+
+        /// <summary> Independent check of a result: every quad is non-degenerate, unfolded (both diagonal triangles agree) and faces the input. </summary>
+        static void AssertNoFoldedQuads(DMesh3 input, DPolyMesh r)
+        {
+            var tree = new DMeshAABBTree3(input, true);
+            for (int f = 0; f < r.FaceCount; ++f) {
+                int[] fv = r.GetFace(f);
+                Assert.Equal(4, fv.Length);
+                Vector3d p0 = r.GetVertex(fv[0]), p1 = r.GetVertex(fv[1]), p2 = r.GetVertex(fv[2]), p3 = r.GetVertex(fv[3]);
+                Vector3d a = (p1 - p0).Cross(p2 - p0), b = (p2 - p0).Cross(p3 - p0);
+                Vector3d qn = a + b;
+                Assert.True(qn.Length > 0, "quad " + f + " is degenerate");
+                Assert.True(a.Dot(qn) >= 0 && b.Dot(qn) >= 0, "quad " + f + " is folded");
+                Vector3d c = 0.25 * (p0 + p1 + p2 + p3);
+                int tid = tree.FindNearestTriangle(c, out _);
+                Assert.True(qn.Dot(input.GetTriNormal(tid)) > 0, "quad " + f + " faces away from the input");
+            }
+        }
+
+        [Fact]
+        public void Genus2Canary_HasNoFoldedQuads()
+        {
+            // v12 passed its own counter with 17 folded quads on this body (planar caps with two holes)
+            DMesh3 g2 = MakeGenus2Block();
+            var qr = new QuadRemesher(g2) { TargetEdgeLength = 0.08 * g2.GetBounds().DiagonalLength, TMeshBiMdf = TMeshBiMdfMode.Only };
+            Assert.Equal(QuadRemeshStatus.Success, qr.Compute());
+            AssertNoFoldedQuads(g2, qr.Result);
+            Assert.Equal(0, qr.TMeshFlippedQuads);
+        }
+
+        public static IEnumerable<object[]> FrameNames() => Similarity.Names();
+
+        [Theory]
+        [MemberData(nameof(FrameNames))]
+        public void Genus2Canary_ValidUnderEverySimilarity_Pow2FramesBitIdentical(string name)
+        {
+            Similarity sim = Similarity.ByName(name);
+            DMesh3 g2 = MakeGenus2Block();
+            double edge = 0.08 * g2.GetBounds().DiagonalLength;
+            var q0 = new QuadRemesher(g2) { TargetEdgeLength = edge, TMeshBiMdf = TMeshBiMdfMode.Only };
+            Assert.Equal(QuadRemeshStatus.Success, q0.Compute());
+
+            DMesh3 tm = Invariance.Transformed(g2, sim);
+            var q1 = new QuadRemesher(tm) { TargetEdgeLength = edge * sim.Scale, TMeshBiMdf = TMeshBiMdfMode.Only };
+            Assert.Equal(QuadRemeshStatus.Success, q1.Compute());
+            AssertNoFoldedQuads(tm, q1.Result);
+            var pm = PolyMeshMetrics.Compute(q1.Result);
+            Assert.Equal(1.0, pm.QuadFraction);
+            Assert.Equal(-2, pm.EulerCharacteristic);
+            if (sim.Name == Similarity.Pow2Small.Name || sim.Name == Similarity.Pow2Large.Name) {
+                Assert.Equal(q0.Result.FaceCount, q1.Result.FaceCount);
+                for (int f = 0; f < q0.Result.FaceCount; ++f) Assert.Equal(q0.Result.GetFace(f), q1.Result.GetFace(f));
+                for (int v = 0; v < q0.Result.VertexCount; ++v) Assert.Equal(q0.Result.GetVertex(v) * sim.Scale, q1.Result.GetVertex(v));
+            }
+        }
+
+        [Fact]
+        public void BiMdfQuantizer_HugeArcTarget_FailsCleanlyInsteadOfOverflowing()
+        {
+            var layout = new TMeshLayout { IsClosed = true };
+            layout.AddVertex(new Vector3d(0, 0, 0));
+            layout.AddVertex(new Vector3d(1, 0, 0));
+            layout.AddArc(0, 1, 1e15, 1, 1.0);
+            layout.AddArc(0, 1, 0.4, 1, 1.0);
+            layout.AddPatch(new[] { 0, 3 });
+            layout.AddPatch(new[] { 2, 1 });
+            var q = new BiMdfQuantizer();
+            Assert.Equal(BiMdfStatus.Infeasible, q.Solve(layout, 1.0));
+            // an enormous weight is clamped, not wrapped
+            var l2 = new TMeshLayout { IsClosed = true };
+            l2.AddVertex(new Vector3d(0, 0, 0)); l2.AddVertex(new Vector3d(1, 0, 0));
+            l2.AddArc(0, 1, 5.0, 1, 1e300); l2.AddArc(0, 1, 4.0, 1, 1.0);
+            l2.AddPatch(new[] { 0, 3 }); l2.AddPatch(new[] { 2, 1 });
+            Assert.Equal(BiMdfStatus.Success, new BiMdfQuantizer().Solve(l2, 1.0));
+        }
+
+        [Fact]
+        public void OnlyMode_FailureLeavesNoCandidateResult()
+        {
+            DMesh3 open = MakeCube();
+            open.RemoveTriangle(0);
+            var qr = new QuadRemesher(open) { TargetEdgeLength = 0.3, TMeshBiMdf = TMeshBiMdfMode.Only };
+            Assert.NotEqual(QuadRemeshStatus.Success, qr.Compute());
+            Assert.Null(qr.Result);
+            Assert.False(qr.TMeshUsed);
+        }
     }
 }

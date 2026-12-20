@@ -11,6 +11,7 @@ namespace gs
         public string Error;
         public int FlippedQuads;
         public int DegenerateQuads;
+        public int NonConvexQuads;
         public int BalancedGridPatches;
         public int GeneralPatternPatches;
         public int MaxRecursionDepth;
@@ -260,13 +261,13 @@ namespace gs
 
             // 3b. Evaluate flipped & degenerate quads across output against each patch's own surface normals (thin-wall safe)
             DMeshAABBTree3 aabb = new DMeshAABBTree3(workMesh, true);
-            EvaluateQuadQuality(outMesh, layout, workMesh, aabb, targetEdgeLength, out res.FlippedQuads, out res.DegenerateQuads, res.BadPatchIds);
+            EvaluateQuadQuality(outMesh, layout, workMesh, aabb, targetEdgeLength, out res.FlippedQuads, out res.DegenerateQuads, res.BadPatchIds, out res.NonConvexQuads);
 
             // 4. Global crease-respecting 3D anti-flip / anti-degenerate relaxation across non-feature seams
             if (res.FlippedQuads + res.DegenerateQuads > 0) {
                 if (UntangleGlobalSeam3D(outMesh, layout, workMesh, aabb, creaseVerts, targetEdgeLength, 40)) {
                     res.BadPatchIds.Clear();
-                    EvaluateQuadQuality(outMesh, layout, workMesh, aabb, targetEdgeLength, out res.FlippedQuads, out res.DegenerateQuads, res.BadPatchIds);
+                    EvaluateQuadQuality(outMesh, layout, workMesh, aabb, targetEdgeLength, out res.FlippedQuads, out res.DegenerateQuads, res.BadPatchIds, out res.NonConvexQuads);
                 }
             }
 
@@ -276,7 +277,7 @@ namespace gs
             if (!ReferenceEquals(pillowed, outMesh)) {
                 outMesh = pillowed;
                 res.BadPatchIds.Clear();
-                EvaluateQuadQuality(outMesh, layout, workMesh, aabb, targetEdgeLength, out res.FlippedQuads, out res.DegenerateQuads, res.BadPatchIds);
+                EvaluateQuadQuality(outMesh, layout, workMesh, aabb, targetEdgeLength, out res.FlippedQuads, out res.DegenerateQuads, res.BadPatchIds, out res.NonConvexQuads);
             }
 
             res.Mesh = outMesh;
@@ -978,10 +979,8 @@ namespace gs
                 var fv = quads[qi];
                 Vector3d p0 = outMesh.GetVertex(fv[0]), p1 = outMesh.GetVertex(fv[1]), p2 = outMesh.GetVertex(fv[2]), p3 = outMesh.GetVertex(fv[3]);
                 if (!p0.IsFinite || !p1.IsFinite || !p2.IsFinite || !p3.IsFinite) { bad++; continue; }
-                Vector3d qn = (p1 - p0).Cross(p2 - p0) + (p2 - p0).Cross(p3 - p0);
-                double ql = qn.Length;
-                if (ql <= areaEps) { bad++; continue; }
-                qn /= ql;
+                if (!QuadFoldState(p0, p1, p2, p3, out Vector3d qn, out bool diagFlip, out _)) { bad++; continue; }
+                if (diagFlip) { bad++; continue; }
                 Vector3d sn = hasAvg ? avgN : Vector3d.Zero;
                 if (sourceTris != null && sourceTris.Length > 0 && sourceTris.Length <= 64) {
                     Vector3d ctr = 0.25 * (p0 + p1 + p2 + p3);
@@ -1414,8 +1413,38 @@ namespace gs
             }
         }
 
-        static void EvaluateQuadQuality(DPolyMesh outMesh, TMeshLayout layout, DMesh3 input, DMeshAABBTree3 aabb, double targetEdgeLength, out int flipped, out int degenerate, HashSet<int> badPatches)
+        /// <summary>
+        /// Scale-free fold test of one quad (corners in cyclic order). Returns false for a degenerate quad (zero or
+        /// non-finite area, or a collapsed corner set). diagFlip: a diagonal triangle faces against the quad normal
+        /// (a bowtie or a folded corner); nonConvex: a corner is reflex or straight against the quad normal.
+        /// Deltas are divided by the largest corner distance from p0, so the verdict does not depend on the frame scale.
+        /// </summary>
+        internal static bool QuadFoldState(Vector3d p0, Vector3d p1, Vector3d p2, Vector3d p3, out Vector3d unitNormal, out bool diagFlip, out bool nonConvex)
         {
+            unitNormal = Vector3d.Zero; diagFlip = false; nonConvex = false;
+            if (!p0.IsFinite || !p1.IsFinite || !p2.IsFinite || !p3.IsFinite) return false;
+            Vector3d d10 = p1 - p0, d20 = p2 - p0, d30 = p3 - p0;
+            double s = Math.Max(Math.Max(d10.Length, d20.Length), d30.Length);
+            if (!(s > 0.0) || double.IsNaN(s) || double.IsInfinity(s)) return false;
+            double inv = 1.0 / s;
+            Vector3d u1 = d10 * inv, u2 = d20 * inv, u3 = d30 * inv;
+            Vector3d n0 = u1.Cross(u2), n1 = u2.Cross(u3);
+            Vector3d qn = n0 + n1;
+            double ql = qn.Length;
+            if (!(ql > 1e-12)) return false;
+            unitNormal = qn / ql;
+            if (n0.Dot(unitNormal) < 0.0 || n1.Dot(unitNormal) < 0.0) diagFlip = true;
+            Vector3d c0 = u1.Cross(u3);
+            Vector3d c1 = (u2 - u1).Cross(-u1);
+            Vector3d c2 = (u3 - u2).Cross(u1 - u2);
+            Vector3d c3 = (-u3).Cross(u2 - u3);
+            if (c0.Dot(unitNormal) <= 0.0 || c1.Dot(unitNormal) <= 0.0 || c2.Dot(unitNormal) <= 0.0 || c3.Dot(unitNormal) <= 0.0) nonConvex = true;
+            return true;
+        }
+
+        static void EvaluateQuadQuality(DPolyMesh outMesh, TMeshLayout layout, DMesh3 input, DMeshAABBTree3 aabb, double targetEdgeLength, out int flipped, out int degenerate, HashSet<int> badPatches, out int nonConvexQuads)
+        {
+            nonConvexQuads = 0;
             flipped = 0;
             degenerate = 0;
             double areaEps = 1e-12 * targetEdgeLength * targetEdgeLength;
@@ -1435,10 +1464,9 @@ namespace gs
                 Vector3d p3 = outMesh.GetVertex(fv[3]);
                 if (!p0.IsFinite || !p1.IsFinite || !p2.IsFinite || !p3.IsFinite) { degenerate++; badPatches?.Add(pid); continue; }
 
-                Vector3d qn = (p1 - p0).Cross(p2 - p0) + (p2 - p0).Cross(p3 - p0);
-                double ql = qn.Length;
-                if (ql <= areaEps) { degenerate++; badPatches?.Add(pid); continue; }
-                qn /= ql;
+                if (!QuadFoldState(p0, p1, p2, p3, out Vector3d qn, out bool diagFlip, out bool nonConv)) { degenerate++; badPatches?.Add(pid); continue; }
+                if (nonConv) nonConvexQuads++;
+                if (diagFlip) { flipped++; badPatches?.Add(pid); continue; }
 
                 Vector3d ctr = 0.25 * (p0 + p1 + p2 + p3);
                 int tid = aabb.FindNearestTriangle(ctr, out _);
