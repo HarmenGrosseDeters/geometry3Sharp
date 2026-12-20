@@ -1216,6 +1216,22 @@ namespace geometry3Sharp.Tests
                 if (!ok)
                     Assert.Equal(ExactMeshMinkowskiSum.MinkowskiStatus.Cancelled, opCancel.Status);
             }
+
+            // M8 killer: Exact53 guard in ExactOrient3d dihedral pre-check.
+            // Bbox is [0,1]^3 (center (0.5,0.5,0.5), grid 2^-54): corners have |local| = 2^53 (BitLength 54 -> Exact53=false, Double=(0,0,0)),
+            // while q0..q2 near 0.375 have |local| <= 2^51 (Exact53=true) and plane x+y+z = 1.125+e54 (center is strictly outside).
+            double e54 = ExactPoint3.ScaleB(1.0, -54);
+            DMesh3 wideConvex = ConvexHull3.Compute(new[] {
+                new Vector3d(0, 0, 0), new Vector3d(1, 0, 0),
+                new Vector3d(0, 1, 0), new Vector3d(0, 0, 1),
+                new Vector3d(0.375 + e54, 0.375, 0.375),
+                new Vector3d(0.375, 0.375 + e54, 0.375),
+                new Vector3d(0.375, 0.375, 0.375 + e54)
+            });
+            var opWide = new ExactMeshMinkowskiSum(wideConvex, wideConvex);
+            Assert.True(opWide.Compute(), opWide.Error);
+            Assert.Equal(ExactMeshMinkowskiSum.ExecutionPaths.ConvexConvex, opWide.ExecutionPath);
+            Assert.True(opWide.Counts["bigint_orient3d_calls"] > 0);
         }
     }
 }

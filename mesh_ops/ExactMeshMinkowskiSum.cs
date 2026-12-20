@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Numerics;
 using System.Threading;
+using ExactInt3 = g3.ConvexHull3.ExactInt3;
 
 namespace g3
 {
@@ -14,7 +15,7 @@ namespace g3
     /// Two exact execution paths are supported (additive API; no existing defaults are changed):
     /// <list type="bullet">
     /// <item><description><see cref="ExecutionPaths.ConvexConvex"/>: both operands are convex. Sums extreme
-    /// vertices on a common exact <c>2^eMin</c> integer grid, runs exact 3D Quickhull with exact coplanar facet
+    /// vertices on a common exact <c>2^eMin</c> integer grid, runs <see cref="ConvexHull3.ComputeExactGrid"/> with exact coplanar facet
     /// merging and canonical fan triangulation, and computes exact pre-rounding volume directly from the exact
     /// integer hull.</description></item>
     /// <item><description><see cref="ExecutionPaths.BoundaryPatchSweep"/>: one operand is convex (<c>C</c>) and
@@ -155,7 +156,7 @@ namespace g3
         internal ExactRational RoundedVolumeRational { get; private set; } = ExactRational.Zero;
         internal DMesh3 PreRoundingTopology { get; private set; }
         internal int CommonScaleExp { get; private set; }
-        internal Int3 TotalCenterShift { get; private set; }
+        internal ExactInt3 TotalCenterShift { get; private set; }
         internal long ExactOrient3dCalls;
         internal long BigIntOrient3dCalls;
 
@@ -199,7 +200,7 @@ namespace g3
             Counts = new Dictionary<string, long>();
             PhaseMilliseconds = new Dictionary<string, long>();
             CommonScaleExp = 0;
-            TotalCenterShift = Int3.Zero;
+            TotalCenterShift = ExactInt3.Zero;
             ExactOrient3dCalls = 0;
             BigIntOrient3dCalls = 0;
         }
@@ -251,7 +252,7 @@ namespace g3
                 return fail(MinkowskiStatus.Cancelled, "cancelled after input validation");
 
             bool convexA, convexB;
-            ConvexHullResult hullA, hullB;
+            ConvexHull3.ExactGridHull hullA, hullB;
             try {
                 convexA = IsExactlyConvex(opA, out hullA);
                 if (Cancellation.IsCancellationRequested)
@@ -294,10 +295,10 @@ namespace g3
             return ok;
         }
 
-        bool ComputeConvexConvex(ConvexHullResult hullA, ConvexHullResult hullB, CommonGrid grid, Stopwatch sw)
+        bool ComputeConvexConvex(ConvexHull3.ExactGridHull hullA, ConvexHull3.ExactGridHull hullB, CommonGrid grid, Stopwatch sw)
         {
-            Int3[] vertsA = hullA.LocalVertices;
-            Int3[] vertsB = hullB.LocalVertices;
+            ExactInt3[] vertsA = hullA.LocalVertices;
+            ExactInt3[] vertsB = hullB.LocalVertices;
             Counts["convex_hull_vertices_a"] = vertsA.Length;
             Counts["convex_hull_vertices_b"] = vertsB.Length;
 
@@ -306,17 +307,17 @@ namespace g3
                 return fail(MinkowskiStatus.BudgetExceeded,
                     "convex vertex sum count " + pairCount + " exceeds MaxConvexPointPairs " + MaxConvexPointPairs);
 
-            var sums = new Int3[(int)pairCount];
+            var sums = new ExactInt3[(int)pairCount];
             int idx = 0;
             for (int i = 0; i < vertsA.Length; ++i) {
-                Int3 a = vertsA[i];
+                ExactInt3 a = vertsA[i];
                 for (int j = 0; j < vertsB.Length; ++j)
                     sums[idx++] = a + vertsB[j];
             }
 
-            ConvexHullResult sumHull;
+            ConvexHull3.ExactGridHull sumHull;
             try {
-                sumHull = BuildExactConvexHull(sums, Cancellation);
+                sumHull = ComputeGridHull(sums);
             } catch (OperationCanceledException) {
                 return fail(MinkowskiStatus.Cancelled, "cancelled during convex sum hull");
             }
@@ -326,7 +327,7 @@ namespace g3
             PhaseMilliseconds["hull"] = sw.ElapsedMilliseconds;
             sw.Restart();
 
-            Int3 totalShift = grid.CenterA + grid.CenterB;
+            ExactInt3 totalShift = grid.CenterA + grid.CenterB;
             int scaleExp = grid.ScaleExp;
             bool exactInputs = true;
             double maxInputErr = 0.0;
@@ -334,7 +335,7 @@ namespace g3
             var mesh = new DMesh3();
             var exactVerts = new ExactPoint3[sumHull.LocalVertices.Length];
             for (int i = 0; i < sumHull.LocalVertices.Length; ++i) {
-                Int3 w = sumHull.LocalVertices[i] + totalShift;
+                ExactInt3 w = sumHull.LocalVertices[i] + totalShift;
                 exactVerts[i] = ToExactWorldPoint(w, scaleExp);
                 double dx = ExactPoint3.ToDouble(w.X, BigInteger.One, scaleExp);
                 double dy = ExactPoint3.ToDouble(w.Y, BigInteger.One, scaleExp);
@@ -432,7 +433,7 @@ namespace g3
 
         // Exact check that (x, y, z) equals (w * 2^scaleExp) bit-for-bit, otherwise update max coordinate error.
         internal static void UpdateInputRoundingError(
-            Int3 w, double dx, double dy, double dz, int scaleExp,
+            ExactInt3 w, double dx, double dy, double dz, int scaleExp,
             ref bool exactInputs, ref double maxErr)
         {
             CheckCoordRounding(w.X, dx, scaleExp, ref exactInputs, ref maxErr);
@@ -483,7 +484,7 @@ namespace g3
             return true;
         }
 
-        internal static ExactPoint3 ToExactWorldPoint(Int3 w, int scaleExp)
+        internal static ExactPoint3 ToExactWorldPoint(ExactInt3 w, int scaleExp)
         {
             if (scaleExp >= 0)
                 return ExactPoint3.FromInteger(w.X << scaleExp, w.Y << scaleExp, w.Z << scaleExp);
@@ -499,80 +500,261 @@ namespace g3
             return ExactRational.Create(r.Num, r.Den << (-shift));
         }
 
-        /// <summary>Exact integer 3D vector on the shared power-of-two grid.</summary>
-        internal readonly struct Int3 : IEquatable<Int3>, IComparable<Int3>
+
+        ConvexHull3.ExactGridHull ComputeGridHull(IReadOnlyList<ExactInt3> pts)
         {
-            public readonly BigInteger X, Y, Z;
-            public static readonly Int3 Zero = new Int3(BigInteger.Zero, BigInteger.Zero, BigInteger.Zero);
+            ConvexHull3.ExactGridHull h = ConvexHull3.ComputeExactGrid(
+                pts, mergeCoplanarFaces: true, cancellation: Cancellation);
+            ExactOrient3dCalls += h.Orient3dCalls;
+            BigIntOrient3dCalls += h.BigIntCalls;
+            if (h.Status == ConvexHull3.HullStatus.Cancelled)
+                throw new OperationCanceledException(Cancellation);
+            if (h.Status != ConvexHull3.HullStatus.Success || h.Volume6.Sign <= 0)
+                return null;
+            return h;
+        }
 
-            public Int3(BigInteger x, BigInteger y, BigInteger z)
-            {
-                X = x; Y = y; Z = z;
+        internal sealed class OperandData
+        {
+            public MinkowskiStatus ErrorStatus = MinkowskiStatus.Success;
+            public string ErrorMessage;
+            public ExactInt3[] LocalVertices;
+            public Index3i[] Triangles;
+            public BigInteger Volume6;
+        }
+
+
+        internal struct CachedPoint
+        {
+            public ExactInt3 Int;
+            public Vector3d Double;
+            public bool Exact53;
+        }
+
+        static CachedPoint MakeCachedPoint(ExactInt3 p)
+        {
+            bool exact = ExactPoint3.BitLength(p.X) <= 53
+                      && ExactPoint3.BitLength(p.Y) <= 53
+                      && ExactPoint3.BitLength(p.Z) <= 53;
+            Vector3d d = exact
+                ? new Vector3d(
+                    ExactPoint3.ToDoubleNearest(p.X),
+                    ExactPoint3.ToDoubleNearest(p.Y),
+                    ExactPoint3.ToDoubleNearest(p.Z))
+                : Vector3d.Zero;
+            return new CachedPoint { Int = p, Double = d, Exact53 = exact };
+        }
+
+        // Exact orientation sign: +1 if d is strictly outside CCW triangle (a, b, c), -1 strictly inside, 0 coplanar.
+        int ExactOrient3d(in CachedPoint a, in CachedPoint b, in CachedPoint c, in CachedPoint d)
+        {
+            if (a.Exact53 && b.Exact53 && c.Exact53 && d.Exact53) {
+                ExactOrient3dCalls++;
+                return ExactPredicates.Orient3d(a.Double, b.Double, c.Double, d.Double);
+            }
+            BigIntOrient3dCalls++;
+            return ExactPoint3.Det3(
+                b.Int.X - a.Int.X, b.Int.Y - a.Int.Y, b.Int.Z - a.Int.Z,
+                c.Int.X - a.Int.X, c.Int.Y - a.Int.Y, c.Int.Z - a.Int.Z,
+                d.Int.X - a.Int.X, d.Int.Y - a.Int.Y, d.Int.Z - a.Int.Z).Sign;
+        }
+
+
+        static OperandData PrepareOperand(GridMesh gm, string name)
+        {
+            if (gm.Triangles.Length == 0) {
+                return new OperandData {
+                    ErrorStatus = MinkowskiStatus.InvalidInput,
+                    ErrorMessage = name + " has only degenerate triangles"
+                };
             }
 
-            public BigInteger this[int axis]
-            {
-                get {
-                    if (axis == 0) return X;
-                    if (axis == 1) return Y;
-                    return Z;
+            // Count directed half-edges on exact-position welded vertices.
+            var edgeCounts = new Dictionary<long, Index2i>(EdgeKeyComparer.Instance);
+            for (int i = 0; i < gm.Triangles.Length; ++i) {
+                Index3i f = gm.Triangles[i];
+                AddHalfEdge(edgeCounts, f.a, f.b);
+                AddHalfEdge(edgeCounts, f.b, f.c);
+                AddHalfEdge(edgeCounts, f.c, f.a);
+            }
+            foreach (var kv in edgeCounts) {
+                Index2i c = kv.Value;
+                if (((c.a + c.b) & 1) != 0) {
+                    return new OperandData {
+                        ErrorStatus = MinkowskiStatus.OpenInput,
+                        ErrorMessage = name + " is not closed (has boundary edge)"
+                    };
+                }
+                if (c.a != c.b) {
+                    return new OperandData {
+                        ErrorStatus = MinkowskiStatus.InconsistentOrientation,
+                        ErrorMessage = name + " has inconsistent triangle orientation"
+                    };
                 }
             }
 
-            public static Int3 operator +(Int3 a, Int3 b) => new Int3(a.X + b.X, a.Y + b.Y, a.Z + b.Z);
-            public static Int3 operator -(Int3 a, Int3 b) => new Int3(a.X - b.X, a.Y - b.Y, a.Z - b.Z);
-
-            public static Int3 Cross(Int3 a, Int3 b)
-            {
-                return new Int3(
-                    a.Y * b.Z - a.Z * b.Y,
-                    a.Z * b.X - a.X * b.Z,
-                    a.X * b.Y - a.Y * b.X);
+            BigInteger v6 = ComputeVolume6(gm.UniqueLocalVertices, gm.Triangles);
+            if (v6.IsZero) {
+                return new OperandData {
+                    ErrorStatus = MinkowskiStatus.InvalidInput,
+                    ErrorMessage = name + " has zero exact volume"
+                };
+            }
+            if (v6.Sign < 0) {
+                return new OperandData {
+                    ErrorStatus = MinkowskiStatus.InconsistentOrientation,
+                    ErrorMessage = name + " is inverted (negative exact volume)"
+                };
             }
 
-            public static BigInteger Dot(Int3 a, Int3 b)
-            {
-                return a.X * b.X + a.Y * b.Y + a.Z * b.Z;
-            }
+            return new OperandData {
+                LocalVertices = gm.UniqueLocalVertices,
+                Triangles = gm.Triangles,
+                Volume6 = v6
+            };
+        }
 
-            public BigInteger LengthSquared => X * X + Y * Y + Z * Z;
+        static void AddHalfEdge(Dictionary<long, Index2i> counts, int u, int v)
+        {
+            if (u == v) return;
+            long key = ExactMeshArrangement.EdgeKey(u, v);
+            counts.TryGetValue(key, out Index2i c);
+            if (u < v) c.a++;
+            else c.b++;
+            counts[key] = c;
+        }
 
-            public bool IsZero => X.IsZero && Y.IsZero && Z.IsZero;
+        internal static Index3i RotateTriMin(Index3i f)
+        {
+            if (f.a <= f.b && f.a <= f.c) return f;
+            if (f.b <= f.a && f.b <= f.c) return new Index3i(f.b, f.c, f.a);
+            return new Index3i(f.c, f.a, f.b);
+        }
 
-            public bool Equals(Int3 other) => X == other.X && Y == other.Y && Z == other.Z;
-            public override bool Equals(object obj) => obj is Int3 && Equals((Int3)obj);
+        // Exact convexity check on a validated closed positive-volume operand:
+        // (1) fast exact reflex-dihedral rejection (after cancelling exact opposite duplicates),
+        // (2) exact 3D hull over used vertices,
+        // (3) exact volume equality vol6(M) == vol6(H) and every non-degenerate face plane in H.PlaneKeys.
+        bool IsExactlyConvex(OperandData op, out ConvexHull3.ExactGridHull hull)
+        {
+            hull = null;
+            if (op.Volume6.Sign <= 0)
+                return false;
 
-            public override int GetHashCode()
-            {
-                unchecked {
-                    int h = X.GetHashCode();
-                    h = h * 31 + Y.GetHashCode();
-                    return h * 31 + Z.GetHashCode();
+            // Cancel exact opposite duplicate triangles (same 3 vertices, reversed winding).
+            var triBalance = new Dictionary<Index3i, int>(op.Triangles.Length);
+            for (int i = 0; i < op.Triangles.Length; ++i) {
+                Index3i f = op.Triangles[i];
+                Index3i r = RotateTriMin(f);
+                Index3i rev = RotateTriMin(new Index3i(f.a, f.c, f.b));
+                if (triBalance.TryGetValue(rev, out int revCount) && revCount > 0) {
+                    if (revCount == 1) triBalance.Remove(rev);
+                    else triBalance[rev] = revCount - 1;
+                } else {
+                    triBalance.TryGetValue(r, out int curCount);
+                    triBalance[r] = curCount + 1;
                 }
             }
 
-            public int CompareTo(Int3 other)
-            {
-                int c = X.CompareTo(other.X);
-                if (c != 0) return c;
-                c = Y.CompareTo(other.Y);
-                if (c != 0) return c;
-                return Z.CompareTo(other.Z);
+            if (triBalance.Count < 4)
+                return false;
+
+            var activeTris = new List<Index3i>(triBalance.Count);
+            foreach (var kv in triBalance) {
+                // Any duplicate identical-orientation face implies winding >= 2 or overlap -> not a simple convex boundary.
+                if (kv.Value != 1)
+                    return false;
+                activeTris.Add(kv.Key);
             }
+
+            // Build undirected edge -> pair of opposite half-edges (u -> v with third vertex opp).
+            var cachedVerts = new CachedPoint[op.LocalVertices.Length];
+            for (int i = 0; i < op.LocalVertices.Length; ++i)
+                cachedVerts[i] = MakeCachedPoint(op.LocalVertices[i]);
+
+            var edgeAdj = new Dictionary<long, (int fwdOpp, int revOpp, int count)>(EdgeKeyComparer.Instance);
+            for (int i = 0; i < activeTris.Count; ++i) {
+                Index3i f = activeTris[i];
+                if (!RecordDihedralEdge(edgeAdj, f.a, f.b, f.c) ||
+                    !RecordDihedralEdge(edgeAdj, f.b, f.c, f.a) ||
+                    !RecordDihedralEdge(edgeAdj, f.c, f.a, f.b))
+                    return false;
+            }
+
+            foreach (var kv in edgeAdj) {
+                var e = kv.Value;
+                if (e.count != 2 || e.fwdOpp < 0 || e.revOpp < 0)
+                    return false;
+                int u = (int)(kv.Key >> 32);
+                int v = (int)(kv.Key & 0xFFFFFFFFL);
+                // Triangle (u, v, fwdOpp) is outward CCW; strictly reflex iff revOpp lies strictly outside its plane.
+                if (ExactOrient3d(cachedVerts[u], cachedVerts[v], cachedVerts[e.fwdOpp], cachedVerts[e.revOpp]) > 0)
+                    return false;
+            }
+
+            // Collect exact vertices referenced by remaining triangles.
+            var used = new bool[op.LocalVertices.Length];
+            var usedPts = new List<ExactInt3>(op.LocalVertices.Length);
+            for (int i = 0; i < activeTris.Count; ++i) {
+                Index3i f = activeTris[i];
+                if (!used[f.a]) { used[f.a] = true; usedPts.Add(op.LocalVertices[f.a]); }
+                if (!used[f.b]) { used[f.b] = true; usedPts.Add(op.LocalVertices[f.b]); }
+                if (!used[f.c]) { used[f.c] = true; usedPts.Add(op.LocalVertices[f.c]); }
+            }
+
+            ConvexHull3.ExactGridHull candidate = ComputeGridHull(usedPts);
+            if (candidate == null || candidate.Volume6 != op.Volume6)
+                return false;
+
+            // Every non-degenerate face plane must lie on the convex hull boundary (rules out interior shells/slits).
+            for (int i = 0; i < activeTris.Count; ++i) {
+                Index3i f = activeTris[i];
+                ExactInt3 a = op.LocalVertices[f.a];
+                ExactInt3 b = op.LocalVertices[f.b];
+                ExactInt3 c = op.LocalVertices[f.c];
+                ExactInt3 n = ExactInt3.Cross(b - a, c - a);
+                if (n.IsZero)
+                    continue;
+                ExactPlaneKey key = ExactPlaneKey.Create(n.X, n.Y, n.Z, ExactInt3.Dot(n, a));
+                if (!candidate.PlaneKeys.Contains(key))
+                    return false;
+            }
+
+            hull = candidate;
+            return true;
+        }
+
+        static bool RecordDihedralEdge(Dictionary<long, (int fwdOpp, int revOpp, int count)> adj, int u, int v, int opp)
+        {
+            long key = ExactMeshArrangement.EdgeKey(u, v);
+            if (!adj.TryGetValue(key, out var e))
+                e = (-1, -1, 0);
+            if (e.count >= 2)
+                return false;
+            if (u < v) {
+                if (e.fwdOpp >= 0) return false;
+                e.fwdOpp = opp;
+            } else {
+                if (e.revOpp >= 0) return false;
+                e.revOpp = opp;
+            }
+            e.count++;
+            adj[key] = e;
+            return true;
         }
 
         internal sealed class GridMesh
         {
             public readonly DMesh3 Source;
-            public readonly Dictionary<int, Int3> VertexLocalByVid;
-            public readonly Int3[] UniqueLocalVertices;
+            public readonly Dictionary<int, ExactInt3> VertexLocalByVid;
+            public readonly ExactInt3[] UniqueLocalVertices;
             public readonly int[] VertexToUnique; // indexed by vid up to MaxVertexID
             public readonly Index3i[] Triangles;  // welded unique vertex indices
 
             public GridMesh(
                 DMesh3 source,
-                Dictionary<int, Int3> vertexLocalByVid,
-                Int3[] uniqueLocalVertices,
+                Dictionary<int, ExactInt3> vertexLocalByVid,
+                ExactInt3[] uniqueLocalVertices,
                 int[] vertexToUnique,
                 Index3i[] triangles)
             {
@@ -587,8 +769,8 @@ namespace g3
         internal sealed class CommonGrid
         {
             public int ScaleExp;
-            public Int3 CenterA;
-            public Int3 CenterB;
+            public ExactInt3 CenterA;
+            public ExactInt3 CenterB;
             public GridMesh MeshA;
             public GridMesh MeshB;
         }
@@ -602,8 +784,8 @@ namespace g3
             if (eMin == int.MaxValue)
                 eMin = 0;
 
-            GridMesh ga = BuildGridMesh(a, eMin, out Int3 centerA);
-            GridMesh gb = BuildGridMesh(b, eMin, out Int3 centerB);
+            GridMesh ga = BuildGridMesh(a, eMin, out ExactInt3 centerA);
+            GridMesh gb = BuildGridMesh(b, eMin, out ExactInt3 centerB);
             return new CommonGrid {
                 ScaleExp = eMin,
                 CenterA = centerA,
@@ -641,10 +823,10 @@ namespace g3
                 eMin = e;
         }
 
-        static GridMesh BuildGridMesh(DMesh3 mesh, int scaleExp, out Int3 center)
+        static GridMesh BuildGridMesh(DMesh3 mesh, int scaleExp, out ExactInt3 center)
         {
             var used = new bool[mesh.MaxVertexID];
-            var worldByVid = new Int3[mesh.MaxVertexID];
+            var worldByVid = new ExactInt3[mesh.MaxVertexID];
             bool first = true;
             BigInteger minX = BigInteger.Zero, minY = BigInteger.Zero, minZ = BigInteger.Zero;
             BigInteger maxX = BigInteger.Zero, maxY = BigInteger.Zero, maxZ = BigInteger.Zero;
@@ -656,7 +838,7 @@ namespace g3
                     if (used[vid]) continue;
                     used[vid] = true;
                     Vector3d v = mesh.GetVertex(vid);
-                    Int3 wi = new Int3(ToGridInt(v.x, scaleExp), ToGridInt(v.y, scaleExp), ToGridInt(v.z, scaleExp));
+                    ExactInt3 wi = new ExactInt3(ToGridInt(v.x, scaleExp), ToGridInt(v.y, scaleExp), ToGridInt(v.z, scaleExp));
                     worldByVid[vid] = wi;
                     if (first) {
                         minX = maxX = wi.X;
@@ -675,19 +857,19 @@ namespace g3
             }
 
             // Arithmetic right shift preserves exact 2^k scaling when (min + max) shifts by 2^k.
-            center = new Int3((minX + maxX) >> 1, (minY + maxY) >> 1, (minZ + maxZ) >> 1);
+            center = new ExactInt3((minX + maxX) >> 1, (minY + maxY) >> 1, (minZ + maxZ) >> 1);
 
-            var uniqueList = new List<Int3>();
-            var uniqueMap = new Dictionary<Int3, int>();
+            var uniqueList = new List<ExactInt3>();
+            var uniqueMap = new Dictionary<ExactInt3, int>();
             var vertToUnique = new int[mesh.MaxVertexID];
             for (int i = 0; i < vertToUnique.Length; ++i)
                 vertToUnique[i] = -1;
-            var localByVid = new Dictionary<int, Int3>();
+            var localByVid = new Dictionary<int, ExactInt3>();
 
             // Collect and sort unique local points canonically so IDs do not depend on input vertex numbering.
             for (int vid = 0; vid < used.Length; ++vid) {
                 if (!used[vid]) continue;
-                Int3 loc = worldByVid[vid] - center;
+                ExactInt3 loc = worldByVid[vid] - center;
                 localByVid[vid] = loc;
                 if (!uniqueMap.ContainsKey(loc)) {
                     uniqueMap[loc] = 0;
@@ -789,17 +971,17 @@ namespace g3
             return ExactRational.Create(v6.Num, v6.Den * 6);
         }
 
-        internal static BigInteger ComputeVolume6(Int3[] localVerts, Index3i[] tris)
+        internal static BigInteger ComputeVolume6(ExactInt3[] localVerts, Index3i[] tris)
         {
             if (tris.Length == 0)
                 return BigInteger.Zero;
-            Int3 o = localVerts[tris[0].a];
+            ExactInt3 o = localVerts[tris[0].a];
             BigInteger sum = BigInteger.Zero;
             for (int i = 0; i < tris.Length; ++i) {
                 Index3i f = tris[i];
-                Int3 a = localVerts[f.a] - o;
-                Int3 b = localVerts[f.b] - o;
-                Int3 c = localVerts[f.c] - o;
+                ExactInt3 a = localVerts[f.a] - o;
+                ExactInt3 b = localVerts[f.b] - o;
+                ExactInt3 c = localVerts[f.c] - o;
                 sum += ExactPoint3.Det3(a.X, a.Y, a.Z, b.X, b.Y, b.Z, c.X, c.Y, c.Z);
             }
             return sum;

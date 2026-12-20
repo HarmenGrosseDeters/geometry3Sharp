@@ -17,7 +17,7 @@ Before designing the module, the repository was searched for existing Minkowski 
 | 3D Minkowski probe | [MESH_OFFSET.md](MESH_OFFSET.md) §4 Option C & §5.1 (throwaway probe, uncommitted): per-triangle hulls `t ⊕ P` united via one N-ary `ExactMeshBoolean`. Measured `sphere` (300 tris): `4.5 s`, `lshape` (620 tris): `11.5 s`, `sphere` (1,200 tris): `64.7 s` (`~50 ms/tri` at `d ≈ h`). | Confirms `ExactMeshBoolean` handles overlapping closed hulls cleanly; motivates coplanar patch grouping and hierarchical union testing. |
 | 3D convex hull in demo | `demos/LigniteDesktop/ExcavatorWheelKinematics.cs` (`BuildExactConvexHull3D`, `internal`): beneath-beyond with `ExactPredicates.Orient3d`. | Left untouched (per scope decision). Not reusable as-is: lives in a demo, uses absolute `1e-12` dedup/area tolerances that break `2^k` scale bit-identity, works on `double` only (losing exactness on `a + b`), and does not merge coplanar faces. |
 | 3D convex decomposition | None (`MeshTetrahedralization` wraps via `MeshAlphaWrap`, an approximate outer surface). | Out of scope in this PR (no BSP decomposition; Path 1 + Path 2b only). |
-| Audited exact building blocks | `ExactPoint3` (`Decompose`, `BitLength`, `ScaleB`, `ToDouble`, `Det3`), `ExactPredicates.Orient3d`, `ExactRational` (`internal` in `mesh_ops/PolyhedralMesh3.cs`), `ExactPlaneKey` (`internal`), `ExactMeshBoolean` (union + `ComputeExactVertices` + `RecordCertificate` + `SafeRounding`/`StrictRounding`). | Yes — reused directly without modifying any existing file. `.editorconfig` automatically enforces `RS0030` and `G3E0001`–`G3E0003` on `mesh_ops/ExactMesh*.cs` and `G3E0005` on `mesh_ops/`. |
+| Audited exact building blocks | `ConvexHull3` (`ComputeExactGrid`, `ExactInt3` in `comp_geom/ConvexHull3.ExactGrid.cs`), `ExactPoint3` (`Decompose`, `BitLength`, `ScaleB`, `ToDouble`, `Det3`), `ExactPredicates.Orient3d`, `ExactRational` (`internal` in `mesh_ops/PolyhedralMesh3.cs`), `ExactPlaneKey` (`internal`), `ExactMeshBoolean` (union + `ComputeExactVertices` + `RecordCertificate` + `SafeRounding`/`StrictRounding`). | Yes — reused directly without modifying any existing file. `.editorconfig` automatically enforces `RS0030` and `G3E0001`–`G3E0003` on `mesh_ops/ExactMesh*.cs` and `comp_geom/ConvexHull3*.cs`, and `G3E0005` on `mesh_ops/`. |
 
 ---
 
@@ -25,7 +25,7 @@ Before designing the module, the repository was searched for existing Minkowski 
 
 - **Matheron (1975)** (*Random Sets and Integral Geometry*, Wiley) and **Rossignac & Requicha (1986)** (*Offsetting operations in solid modelling*, CAGD 3(2)): boundary-inclusion identity for closed solids.
 - **Guibas & Seidel (1987)** (*Computing convolutions by reciprocal search*, DCG 2(1)): convolution characterization of Minkowski sums.
-- **Barber, Dobkin & Huhdanpaa (1996)** (*The Quickhull Algorithm for Convex Hulls*, ACM TOMS 22(4)): conflict-list Quickhull used with exact predicates for Path 1 and patch hulls.
+- **Barber, Dobkin & Huhdanpaa (1996)** (*The Quickhull Algorithm for Convex Hulls*, ACM TOMS 22(4)): conflict-list Quickhull used with exact predicates for Path 1 and patch hulls (via `ConvexHull3.ComputeExactGrid`).
 - **Fogel & Halperin (2007)** (*Exact and efficient construction of Minkowski sums of convex polyhedra with applications*, CAD 39(11), approach only; CGAL not read): exact dual/spherical-arrangement convex sums — faster asymptotically than `|V_A|·|V_B|` hull input, deferred until large convex-pair profiling warrants it.
 - **Hachenberger (2009)** (*Exact Minkowski sums of polyhedra and exact and efficient decomposition of polyhedra into convex pieces*, Algorithmica 55, approach only; CGAL not read): exact convex decomposition + pairwise convex sums + exact union (deferred: BSP decomposition is intentionally excluded from this PR).
 - **Barki, Denis & Dupont (2009, 2011)** (*Contributing vertices-based Minkowski sum computation of convex polyhedra*, CAD 41(7); *Contributing Vertices-Based Minkowski Sum of a Non-Convex–Convex Pair of Polyhedra*, ACM TOG 30(1)): generates a facet superset via contributing vertices and trims via 2D arrangements.
@@ -52,7 +52,7 @@ $$G \oplus C = (G + b_0) \cup \bigcup_{p \in \mathcal{P}(\partial G)} (p \oplus 
 ### 3.1 Exact Common Power-of-Two Integer Grid
 - Validate finiteness on **all** vertices of `MeshA` and `MeshB` (`!double.IsNaN && !double.IsInfinity`; reject `InvalidInput` otherwise). Reject null or zero-triangle meshes (`InvalidInput`).
 - Compute bounding boxes and minimum binary exponent `eMin` **only from vertices referenced by triangles** (unused far finite vertices never distort bounds or grid exponent).
-- Decompose every referenced coordinate via `ExactPoint3.Decompose(v, out m, out e)` onto the shared integer grid $2^{e_{\min}}$, storing exact `BigInteger` coordinates `Int3`.
+- Decompose every referenced coordinate via `ExactPoint3.Decompose(v, out m, out e)` onto the shared integer grid $2^{e_{\min}}$, storing exact `BigInteger` coordinates using `ConvexHull3.ExactInt3`.
 - Center each mesh separately by integer shift `cA = (minA + maxA) >> 1`, `cB = (minB + maxB) >> 1`, so local coordinates stay small even at UTM offsets (`632117.25, 5712043.5, 113.75`). World coordinates of `a_local + b_local` equal `(a_local + b_local + cA + cB) * 2^eMin` **exactly**.
 - **Scale bit-identity under `(A, B) -> (2^k A, 2^k B)`:** `eMin` shifts by `+k`; all integer coordinates, centers, `Orient3d` decisions, patch partitions, Morton keys, and exact rational volume numerators/denominators are **identical** (`V` scales by `2^(3k)`), and every rounded output coordinate scales bit-for-bit by `2^k`.
 - **Bounded operand bit length:** every finite IEEE-754 `double` decomposes into `m * 2^e` with `|m| < 2^53` and `e` in `[-1074, 971]`, so any non-overflowing input grid integer is bounded to `<= 2098` bits (`<= 2099` local, `<= 2100` summed, `<= ~6305` bits in `Det3` intermediates; Class 14 `O(1)` operand-size bound). Sums whose rounded `double` coordinate overflows finite range fail cleanly with `InvalidInput`.
@@ -62,21 +62,19 @@ $$G \oplus C = (G + b_0) \cup \bigcup_{p \in \mathcal{P}(\partial G)} (p \oplus 
 - Note: a consistently inverted closed mesh (`vol6 < 0`) is rejected as `InconsistentOrientation` rather than silently producing an empty sum.
 - **Exact convexity test (`IsExactlyConvex`)** on a closed, positively oriented mesh `M`:
   1. Fast exact reject: build welded undirected edge table (using `EdgeKeyComparer.Instance`). Reject if any edge does not have valence 2 (counting opposite directed half-edges) or if any adjacent pair `(a, b, c)`, `(b, a, d)` is strictly reflex (`Orient3d(a, b, c, d) > 0`).
-  2. Build exact hull `H = BuildExactConvexHull(usedLocalVerts)`.
+  2. Build exact hull `H = ComputeGridHull(usedLocalVerts)` via `ConvexHull3.ComputeExactGrid`.
   3. Confirm `vol6(M) == vol6(H) > 0` **and** every non-degenerate triangle of `M` has an outward `ExactPlaneKey` present in `H.PlaneKeys`. (Prevents double-wrapped shells, star polyhedra, cavities, and disconnected components from passing as convex.)
 - **Zero-tolerance convexity:** no epsilon is used. Triangulated quad faces bent by ~1 ulp (such as `Sphere3Generator_NormalizedCube` via `CubeMapping` or irrationally rotated quad-faced boxes) are honestly classified non-convex; Path 2b still handles them when paired with a strictly convex tool (such as a simplicial octahedron or tetrahedron).
 
-### 3.3 Exact 3D Quickhull (`ExactMeshMinkowskiSum.ConvexHull.cs`)
-- **Exact `Orient3d(a, b, c, d)`:** cache `(double, bool isExact53)` per local `Int3` point (where `isExact53` holds iff `ExactPoint3.BitLength(|coord|) <= 53` for all 3 components). If all 4 points are exact-53, dispatch to `ExactPredicates.Orient3d` (exact, zero overflow/underflow); otherwise compute `ExactPoint3.Det3(...)` in `BigInteger`.
-- **Canonical ordering:** deduplicate and sort input `Int3` points lexicographically before hull construction so the hull is independent of input vertex/triangle IDs and ordering.
-- **Initial tetrahedron:** deterministic extremal vertices (min X, max distance from `i0`, max `|e01 x (p - i0)|^2`, max `|Det3|`, all ties broken lexicographically), oriented so `Orient3d(i0, i1, i2, i3) < 0` (outward CCW faces).
-- **Quickhull loop:** maintain active faces with twin pointers and `Outside` conflict lists. Pick the lowest-id active face with a non-empty conflict list, pick the farthest strictly-outside apex (by exact `|Det3|`, tie-break lowest point index), BFS across twins for all faces with `Orient3d(f, apex) > 0`, verify the horizon forms a single simple closed directed loop of length `>= 3`, replace visible faces with cone faces `(u, v, apex)`, re-link twins, and reassign conflict points with `Orient3d > 0`.
-- **Exact coplanar facet merge & canonical triangulation:** group final triangles by outward `ExactPlaneKey` (primitive integer normal `(NX, NY, NZ) / gcd` + offset `D` + canonical `DomAxis`/`DomSign`). Extract each plane's single CCW boundary loop, remove exact collinear vertices (`(cur - prev) x (next - cur) == 0`), rotate loop to start at the lexicographically smallest `Int3`, and fan-triangulate `(v_0, v_i, v_{i+1})`. Compact vertices in lexicographic `Int3` order.
+### 3.3 Exact 3D Quickhull (Reused: `ConvexHull3.ComputeExactGrid`)
+- Delegates all exact 3D convex hull construction to the shared library type `g3.ConvexHull3.ComputeExactGrid` (`comp_geom/ConvexHull3.ExactGrid.cs`, see [CONVEX_HULL_3D.md](CONVEX_HULL_3D.md)) using `ConvexHull3.ExactInt3`, keeping one audited Quickhull implementation across `ExactMeshMinkowskiSum` and future convex decomposition.
+- `ComputeGridHull` forwards `Cancellation`, accumulates `Orient3dCalls` / `BigIntCalls`, propagates `HullStatus.Cancelled` as `OperationCanceledException`, and returns `null` for non-`Success` or non-positive-volume hulls.
+- The `ExactOrient3d` helper retained in `ExactMeshMinkowskiSum.cs` serves only the `O(E)` reflex-dihedral pre-check in `IsExactlyConvex` (exact 53-bit `ExactPredicates.Orient3d` fast path with `BigInteger` `ExactPoint3.Det3` fallback).
 
 ### 3.4 Path 1 — `ConvexConvex`
 - Extract the extreme/hull vertices of `A` and `B` (`|V_A|`, `|V_B|`). Check `|V_A| * |V_B| <= MaxConvexPointPairs` (else `BudgetExceeded`).
 - Form all exact integer sums `a_local + b_local` (with exact shift `cA + cB`).
-- Run `BuildExactConvexHull` to get canonical merged exact vertices, triangles, and `vol6`.
+- Run `ComputeGridHull` (`ConvexHull3.ComputeExactGrid`) to get canonical merged exact vertices, triangles, and `vol6`.
 - **Pre-rounding exact volume:** `ExactVolumeRational = ScaleRationalByPow2(vol6 / 6, 3 * eMin)`.
 - Round vertices to `double` via `ExactPoint3.ToDouble(v + totalShift, 1, eMin)` and record `ResultExactVertices` in world coordinates (exact `ExactPoint3` on grid `2^eMin`). Check whether every rounded `double` equals its exact integer coordinate (`ExactInputsToUnion` / `MaxInputSumRoundingError`).
 - Compute `RoundedVolumeRational` from the rounded `Result` mesh's triangles. If rounding introduced any degenerate or self-intersecting triangle and `SafeRounding` is enabled, run `MeshRoundingRepair` (reporting `MaxRoundingDrift` and `RoundingClean`; failing with `RoundingNotClean` if `StrictRounding && !RoundingClean`).
@@ -86,11 +84,11 @@ $$G \oplus C = (G + b_0) \cup \bigcup_{p \in \mathcal{P}(\partial G)} (p \oplus 
 - If `A` is convex and `B` is not, swap roles internally (`G = B`, `C = A`, commutativity $A \oplus B = B \oplus A$).
 - **Coplanar convex patch partition (`PartitionCoplanarConvexPatches`):**
   - Group non-degenerate triangles of `G` by exact outward `ExactPlaneKey`.
-  - Sort triangles within each plane group canonically by welded vertex `Int3` coordinates.
+  - Sort triangles within each plane group canonically by welded vertex `ExactInt3` coordinates.
   - Greedily grow convex polygon patches: merge an adjacent unvisited coplanar triangle sharing strictly one contiguous directed edge `(u, v)` with the patch boundary when both newly formed splice corners remain convex (`ExactOrient2d >= 0` using `BigInteger` 2D cross product oriented by `DomSign`). Remove exact collinear loop vertices after each patch finishes.
   - Enforce `patches.Count <= MaxPatchHulls` (else `BudgetExceeded`).
 - **Anchor & patch hulls:**
-  - Select canonical anchor $b_0 \in V_C$ minimizing exact squared distance to `(minC + maxC) >> 1` (lexicographic `Int3` tie-break).
+  - Select canonical anchor $b_0 \in V_C$ minimizing exact squared distance to `(minC + maxC) >> 1` (lexicographic `ExactInt3` tie-break).
   - Check `sum(|patch_k| * |V_C|) <= MaxConvexPointPairs` (else `BudgetExceeded`).
   - Build base solid `G0 = G + b_0` and each closed convex patch hull `H_k = ExactConvexHull(patch_k + V_C)`. Convert to `double`s via `ExactPoint3.ToDouble`, tracking `ExactInputsToUnion` and `MaxInputSumRoundingError`.
 - **Exact union (`UnionModes`):**

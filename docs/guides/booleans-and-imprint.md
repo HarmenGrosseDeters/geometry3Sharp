@@ -860,6 +860,16 @@ Both `ExactMeshBoolean` and `SolidBooleanPipeline` keep triangle groups and face
 
 ---
 
+## Exact 3D Minkowski Sum (`ExactMeshMinkowskiSum`)
+
+- **Namespace & class:** `g3.ExactMeshMinkowskiSum` (`ExactMeshMinkowskiSum.MinkowskiStatus`, `ExactMeshMinkowskiSum.ExecutionPaths`, `ExactMeshMinkowskiSum.UnionModes`)
+- **Purpose:** Computes exact 3D Minkowski sums $A \oplus B$ for closed, outward-oriented polyhedra on a shared power-of-two exact integer grid, using `ConvexHull3.ComputeExactGrid` for convex operands and coplanar convex patch sweeping plus `ExactMeshBoolean` for general-closed ⊕ convex pairs (swapped automatically by commutativity).
+- **Volumes & guarantees:** Exposes pre-rounding exact rational volume (`ExactVolume`, `ExactVolumeNumerator`/`ExactVolumeDenominator`) separately from post-rounding mesh volume (`RoundedVolume`, `RoundedVolumeNumerator`/`RoundedVolumeDenominator`), plus `HasSingleExactVolume`, `MaxRoundingDrift`, and `SafeRounding`/`StrictRounding`. Refuses neither-convex inputs with `NonConvexOperands` and exceeded budgets with `BudgetExceeded`.
+- **Example:** [MinkowskiSumExample.cs](../examples/MinkowskiSumExample.cs)
+- **Further reading:** [EXACT_MINKOWSKI_SUM.md](../design/EXACT_MINKOWSKI_SUM.md)
+
+---
+
 ## Exact Surface Imprinting (`ExactMeshImprint`)
 
 - **Namespace & class:** `g3.ExactMeshImprint`

@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Numerics;
+using ExactInt3 = g3.ConvexHull3.ExactInt3;
 
 namespace g3
 {
@@ -11,22 +12,22 @@ namespace g3
         sealed class CoplanarPatch
         {
             public List<int> LoopUniqueIds; // CCW loop of unique local vertex ids in G
-            public Int3[] LoopPoints;
+            public ExactInt3[] LoopPoints;
         }
 
         sealed class PatchHullEntry
         {
             public DMesh3 Mesh;
-            public Int3 Center2; // sum of bbox min and max (twice the center, exact integer)
+            public ExactInt3 Center2; // sum of bbox min and max (twice the center, exact integer)
             public int CanonicalIndex;
         }
 
         bool ComputeBoundaryPatchSweep(
             OperandData genOp,
             GridMesh genGrid,
-            Int3 centerG,
-            ConvexHullResult convexHull,
-            Int3 centerC,
+            ExactInt3 centerG,
+            ConvexHull3.ExactGridHull convexHull,
+            ExactInt3 centerC,
             int scaleExp,
             Stopwatch sw)
         {
@@ -54,10 +55,10 @@ namespace g3
             sw.Restart();
 
             // Canonical anchor b0 in convexHull minimizing exact squared distance to centerC (= 0 in local coords).
-            Int3 anchorB0 = convexHull.LocalVertices[0];
+            ExactInt3 anchorB0 = convexHull.LocalVertices[0];
             BigInteger bestDist2 = anchorB0.LengthSquared;
             for (int i = 1; i < convexHull.LocalVertices.Length; ++i) {
-                Int3 cand = convexHull.LocalVertices[i];
+                ExactInt3 cand = convexHull.LocalVertices[i];
                 BigInteger d2 = cand.LengthSquared;
                 if (d2 < bestDist2 || (d2 == bestDist2 && cand.CompareTo(anchorB0) < 0)) {
                     bestDist2 = d2;
@@ -65,7 +66,7 @@ namespace g3
                 }
             }
 
-            Int3 totalShift = centerG + centerC;
+            ExactInt3 totalShift = centerG + centerC;
             bool exactInputs = true;
             double maxInputErr = 0.0;
 
@@ -81,25 +82,25 @@ namespace g3
                 if (Cancellation.IsCancellationRequested)
                     return fail(MinkowskiStatus.Cancelled, "cancelled during patch hull construction");
 
-                Int3[] loopPts = patches[k].LoopPoints;
-                var sums = new Int3[loopPts.Length * toolVertCount];
+                ExactInt3[] loopPts = patches[k].LoopPoints;
+                var sums = new ExactInt3[loopPts.Length * toolVertCount];
                 int idx = 0;
                 for (int i = 0; i < loopPts.Length; ++i) {
-                    Int3 a = loopPts[i];
+                    ExactInt3 a = loopPts[i];
                     for (int j = 0; j < toolVertCount; ++j)
                         sums[idx++] = a + convexHull.LocalVertices[j];
                 }
 
-                ConvexHullResult h;
+                ConvexHull3.ExactGridHull h;
                 try {
-                    h = BuildExactConvexHull(sums, Cancellation);
+                    h = ComputeGridHull(sums);
                 } catch (OperationCanceledException) {
                     return fail(MinkowskiStatus.Cancelled, "cancelled during patch hull construction");
                 }
                 if (h == null || h.Volume6.Sign <= 0)
                     return fail(MinkowskiStatus.InvalidInput, "patch hull " + k + " is degenerate (zero volume)");
 
-                DMesh3 hm = BuildHullMesh(h, totalShift, scaleExp, out Int3 center2, ref exactInputs, ref maxInputErr);
+                DMesh3 hm = BuildHullMesh(h, totalShift, scaleExp, out ExactInt3 center2, ref exactInputs, ref maxInputErr);
                 if (hm == null)
                     return fail(MinkowskiStatus.InvalidInput, "Minkowski sum vertex overflows finite double range");
                 totalHullTris += hm.TriangleCount;
@@ -336,12 +337,12 @@ namespace g3
         static int[] SortByExactMorton(List<PatchHullEntry> entries)
         {
             int n = entries.Count;
-            Int3 minC = entries[0].Center2;
-            Int3 maxC = entries[0].Center2;
+            ExactInt3 minC = entries[0].Center2;
+            ExactInt3 maxC = entries[0].Center2;
             BigInteger minX = minC.X, minY = minC.Y, minZ = minC.Z;
             BigInteger maxX = maxC.X, maxY = maxC.Y, maxZ = maxC.Z;
             for (int i = 1; i < n; ++i) {
-                Int3 c = entries[i].Center2;
+                ExactInt3 c = entries[i].Center2;
                 if (c.X < minX) minX = c.X;
                 if (c.X > maxX) maxX = c.X;
                 if (c.Y < minY) minY = c.Y;
@@ -359,7 +360,7 @@ namespace g3
             if (!span.IsZero) {
                 BigInteger scale = new BigInteger(1023);
                 for (int i = 0; i < n; ++i) {
-                    Int3 c = entries[i].Center2;
+                    ExactInt3 c = entries[i].Center2;
                     uint qx = (uint)(((c.X - minX) * scale) / span);
                     uint qy = (uint)(((c.Y - minY) * scale) / span);
                     uint qz = (uint)(((c.Z - minZ) * scale) / span);
@@ -388,12 +389,12 @@ namespace g3
         }
 
         static DMesh3 BuildShiftedMesh(
-            GridMesh gm, Int3 shift, int scaleExp, ref bool exactInputs, ref double maxErr)
+            GridMesh gm, ExactInt3 shift, int scaleExp, ref bool exactInputs, ref double maxErr)
         {
             var mesh = new DMesh3();
             int nv = gm.UniqueLocalVertices.Length;
             for (int u = 0; u < nv; ++u) {
-                Int3 w = gm.UniqueLocalVertices[u] + shift;
+                ExactInt3 w = gm.UniqueLocalVertices[u] + shift;
                 double dx = ExactPoint3.ToDouble(w.X, BigInteger.One, scaleExp);
                 double dy = ExactPoint3.ToDouble(w.Y, BigInteger.One, scaleExp);
                 double dz = ExactPoint3.ToDouble(w.Z, BigInteger.One, scaleExp);
@@ -410,22 +411,22 @@ namespace g3
         }
 
         static DMesh3 BuildHullMesh(
-            ConvexHullResult h, Int3 totalShift, int scaleExp, out Int3 center2, ref bool exactInputs, ref double maxErr)
+            ConvexHull3.ExactGridHull h, ExactInt3 totalShift, int scaleExp, out ExactInt3 center2, ref bool exactInputs, ref double maxErr)
         {
-            center2 = Int3.Zero;
+            center2 = ExactInt3.Zero;
             var mesh = new DMesh3();
-            Int3[] lv = h.LocalVertices;
+            ExactInt3[] lv = h.LocalVertices;
             BigInteger minX = lv[0].X, minY = lv[0].Y, minZ = lv[0].Z;
             BigInteger maxX = minX, maxY = minY, maxZ = minZ;
             for (int i = 0; i < lv.Length; ++i) {
-                Int3 p = lv[i];
+                ExactInt3 p = lv[i];
                 if (p.X < minX) minX = p.X;
                 if (p.X > maxX) maxX = p.X;
                 if (p.Y < minY) minY = p.Y;
                 if (p.Y > maxY) maxY = p.Y;
                 if (p.Z < minZ) minZ = p.Z;
                 if (p.Z > maxZ) maxZ = p.Z;
-                Int3 w = p + totalShift;
+                ExactInt3 w = p + totalShift;
                 double dx = ExactPoint3.ToDouble(w.X, BigInteger.One, scaleExp);
                 double dy = ExactPoint3.ToDouble(w.Y, BigInteger.One, scaleExp);
                 double dz = ExactPoint3.ToDouble(w.Z, BigInteger.One, scaleExp);
@@ -438,7 +439,7 @@ namespace g3
                 Index3i f = h.Triangles[i];
                 mesh.AppendTriangle(f.a, f.b, f.c);
             }
-            center2 = new Int3(minX + maxX, minY + maxY, minZ + maxZ);
+            center2 = new ExactInt3(minX + maxX, minY + maxY, minZ + maxZ);
             return mesh;
         }
 
@@ -476,17 +477,17 @@ namespace g3
         // across single shared directed boundary edges whenever exact 2D convexity is preserved.
         List<CoplanarPatch> PartitionCoplanarConvexPatches(OperandData op)
         {
-            Int3[] verts = op.LocalVertices;
+            ExactInt3[] verts = op.LocalVertices;
             var planeGroups = new Dictionary<ExactPlaneKey, List<Index3i>>();
 
             for (int i = 0; i < op.Triangles.Length; ++i) {
                 Index3i f = RotateTriMin(op.Triangles[i]);
-                Int3 a = verts[f.a];
-                Int3 b = verts[f.b];
-                Int3 c = verts[f.c];
-                Int3 n = Int3.Cross(b - a, c - a);
+                ExactInt3 a = verts[f.a];
+                ExactInt3 b = verts[f.b];
+                ExactInt3 c = verts[f.c];
+                ExactInt3 n = ExactInt3.Cross(b - a, c - a);
                 if (n.IsZero) continue;
-                ExactPlaneKey key = ExactPlaneKey.Create(n.X, n.Y, n.Z, Int3.Dot(n, a));
+                ExactPlaneKey key = ExactPlaneKey.Create(n.X, n.Y, n.Z, ExactInt3.Dot(n, a));
                 if (!planeGroups.TryGetValue(key, out List<Index3i> list)) {
                     list = new List<Index3i>();
                     planeGroups[key] = list;
@@ -556,9 +557,9 @@ namespace g3
                                 if (loopVerts.Contains(w))
                                     continue;
 
-                                Int3 pu = verts[u], pv = verts[v], pw = verts[w];
-                                Int3 pPrev = verts[loop[(e + m - 1) % m]];
-                                Int3 pNext = verts[loop[(e + 2) % m]];
+                                ExactInt3 pu = verts[u], pv = verts[v], pw = verts[w];
+                                ExactInt3 pPrev = verts[loop[(e + m - 1) % m]];
+                                ExactInt3 pNext = verts[loop[(e + 2) % m]];
 
                                 // Check convexity at both splice corners (prev -> u -> w) and (w -> v -> next) and tip (u -> w -> v).
                                 if (ExactOrient2dProj(pPrev, pu, pw, uAxis, vAxis, orientSign) >= 0 &&
@@ -582,10 +583,10 @@ namespace g3
                         var kept = new List<int>(loop.Count);
                         int m = loop.Count;
                         for (int i = 0; i < m; ++i) {
-                            Int3 prev = verts[loop[(i + m - 1) % m]];
-                            Int3 curr = verts[loop[i]];
-                            Int3 next = verts[loop[(i + 1) % m]];
-                            if (Int3.Cross(curr - prev, next - curr).IsZero) {
+                            ExactInt3 prev = verts[loop[(i + m - 1) % m]];
+                            ExactInt3 curr = verts[loop[i]];
+                            ExactInt3 next = verts[loop[(i + 1) % m]];
+                            if (ExactInt3.Cross(curr - prev, next - curr).IsZero) {
                                 dropped = true;
                                 continue;
                             }
@@ -597,7 +598,7 @@ namespace g3
                             dropped = false;
                     } while (dropped);
 
-                    var pts = new Int3[loop.Count];
+                    var pts = new ExactInt3[loop.Count];
                     for (int i = 0; i < loop.Count; ++i)
                         pts[i] = verts[loop[i]];
                     result.Add(new CoplanarPatch {
@@ -608,6 +609,12 @@ namespace g3
             }
 
             return result;
+        }
+
+        // Directed edge key packed in two uint32 slots without swapping u and v.
+        static long DirectedEdgeKey(int u, int v)
+        {
+            return ((long)u << 32) | (uint)v;
         }
 
         static void AddDirectedTriRef(Dictionary<long, List<int>> map, int u, int v, int triIdx)
@@ -622,7 +629,7 @@ namespace g3
 
         // Exact 2D orientation sign of (a, b, c) projected onto (uAxis, vAxis), multiplied by orientSign.
         // Cyclic axis choices (1,2), (2,0), (0,1) ensure positive cross corresponds directly to positive DomAxis normal.
-        static int ExactOrient2dProj(Int3 a, Int3 b, Int3 c, int uAxis, int vAxis, int orientSign)
+        static int ExactOrient2dProj(ExactInt3 a, ExactInt3 b, ExactInt3 c, int uAxis, int vAxis, int orientSign)
         {
             BigInteger det = (b[uAxis] - a[uAxis]) * (c[vAxis] - a[vAxis])
                            - (b[vAxis] - a[vAxis]) * (c[uAxis] - a[uAxis]);
