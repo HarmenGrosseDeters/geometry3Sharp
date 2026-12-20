@@ -157,17 +157,31 @@ namespace geometry3Sharp.Tests
             Assert.Equal(h, terrain.SampleHeight(260.0, 500.0));
         }
 
+        // Nightly: about 2 minutes (a run of 3000 s on three excavators and three spreaders with the exact dig); the run is the check, a steady-state claim that a short run cannot show (#3006)
+        [Fact]
+        [Trait("Category", "Nightly")]
+        public void Evaluate_ThreeExcavatorsWithASpreaderEach_OutDigOne_PastTheStartUp()
+        {
+            // the crawlers of machines two and three travel to their stands for about 2000 s, and with one spreader all machines share one dump capacity that one machine fills: so a spreader per machine and 3000 s
+            var terrain = PitTerrain();
+            var p1 = SmallPlan(1); p1.Simulation.StepS = 10f; p1.Simulation.Steps = 300;
+            var p3 = SmallPlan(3); p3.Spreaders = 3; p3.Simulation.StepS = 10f; p3.Simulation.Steps = 300;
+            var one = PlanEvaluator.Evaluate(terrain, p1);
+            var three = PlanEvaluator.Evaluate(terrain, p3);
+            Assert.True(three.ExcavatedBankM3 > one.ExcavatedBankM3 * 1.3, $"one {one.ExcavatedBankM3:F0} three {three.ExcavatedBankM3:F0} bank m3");
+        }
+
         // Slow: 6 s alone (an Evaluate with three excavators costs 5 s at 400 steps, #1928)
         [Fact]
         [Trait("Category", "Slow")]
         public void Evaluate_DifferentPlansGiveDifferentMetrics()
         {
             var terrain = PitTerrain();
-            var p1 = SmallPlan(1); p1.Simulation.Steps = 400; var p3 = SmallPlan(3); p3.Simulation.Steps = 400;   // (3000 steps before #1928; at 400 steps three excavators out-dig one by 3 m3 of 1936 (the first strips are equal), the fingerprints differ from step 300)
+            var p1 = SmallPlan(1); p1.Simulation.Steps = 400; var p3 = SmallPlan(3); p3.Simulation.Steps = 400;   // 800 s: in this run only the first machine digs (the crawlers of the other two travel to their stands for about 2000 s, and one spreader and one belt buffer are shared), so three excavators do not out-dig one yet; a run past the start-up with a spreader per machine takes 2 minutes. The plans must differ in their metrics; that three dig more is not a property of a short run
             var one = PlanEvaluator.Evaluate(terrain, p1);
             var three = PlanEvaluator.Evaluate(terrain, p3);
             Assert.NotEqual(one.TerrainFingerprint, three.TerrainFingerprint);
-            Assert.True(three.ExcavatedBankM3 > one.ExcavatedBankM3);
+            Assert.NotEqual(one.ExcavatedBankM3, three.ExcavatedBankM3);
             Assert.InRange(three.ExcavatorUtilization, 0.0, 1.0001);
         }
 
