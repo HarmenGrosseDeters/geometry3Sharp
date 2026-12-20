@@ -89,7 +89,7 @@ bool found = tree.TryGetHeight(new Vector2d(10, 10), out double height, toleranc
 - **Namespace & classes:** `g3.ContinuousCollision`, `g3.ExactContinuousCollision`, `g3.MeshSweepCollision`
 - **Purpose:** Conservative (`ContinuousCollision`, supports `MinSeparation >= 0`) and exact-predicate (`ExactContinuousCollision`, zero false positives at `MinSeparation == 0`, exact algebraic `ExactCcdTime`) continuous collision queries for linearly moving triangles, edges, and meshes (`MeshSweepCollision.ExactCertification`).
 - **Example:** [BatchQueriesAndCcdExample.cs](../examples/BatchQueriesAndCcdExample.cs)
-- **Benchmark note:** On the synthetic and sphere-sweep benchmarks (`benchmarks/CcdBenchmark`), `ExactCertification` removed `0` false positives at roughly `4-9x` the cost of conservative `ContinuousCollision`. On the real-data ToI sample `n-body-simulation/18ee` (41,036 EE queries vs `mma_bool`), conservative CCD had `1` false positive (`q7669`) while exact CCD had `0` FP / `0` FN (slowest query `177 ms`) — worth it only where a single false positive matters.
+- **Benchmark note:** On synthetic and sphere-sweep benchmarks (`benchmarks/CcdBenchmark`), `ExactCertification` removed `0` false positives at roughly `4-9x` the cost of conservative `ContinuousCollision`. On the real-data ToI sample `n-body-simulation/18ee` (41,036 EE queries vs `mma_bool`, independent review, 2026-12-20), conservative CCD had `1` false positive (`q7669`) and exact CCD had `0` FP / `0` FN (`177 ms` max; cost ratio not measured on `18ee`) — worth it only where a single false positive matters.
 - **Further reading:** [CCD.md](../design/CCD.md), [EXACT_CCD.md](../design/EXACT_CCD.md)
 
 ---

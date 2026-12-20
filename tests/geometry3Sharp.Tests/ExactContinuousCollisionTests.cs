@@ -29,6 +29,8 @@ namespace geometry3Sharp.Tests
             Assert.Equal(r.TimeLo, r.TimeOfImpact);
             Assert.True(r.TimeLo <= r.TimeHi);
             Assert.True(r.TimeHi <= ExactInterval.Up(r.TimeLo));
+            Assert.True(ExactCcdTime.FromDouble(r.TimeLo).CompareTo(r.Time) <= 0);
+            Assert.True(ExactCcdTime.FromDouble(r.TimeHi).CompareTo(r.Time) >= 0);
         }
 
         static void AssertExactContainsRoot(ExactCcdTime t, IntPoly poly, double expectedApprox, double tol = 1e-14)
@@ -1060,6 +1062,57 @@ namespace geometry3Sharp.Tests
             var selfSweep = new MeshSweepCollision(selfMesh, selfEnd) { ExactCertification = true };
             Assert.Equal(MeshSweepStatus.Collision, selfSweep.Compute());
             Assert.Equal(0, selfSweep.ExactEarliestTimeOfImpact.CompareTo(ExactCcdTime.FromRational(1, 2)));
+        }
+
+        [Fact]
+        public void CollinearEdgeEdge_PartialOverlap_KillsN2()
+        {
+            Vector3d a = V(0, 0, 0), b = V(1, 0, 0);
+            ExactCcdResult r = ExactContinuousCollision.EdgeEdge(a, b, V(3, 0, 0), V(2, 0, 0), a, b, V(1.5, 0, 0), V(0.5, 0, 0));
+            AssertRationalHit(r, 2, 3);
+        }
+
+        [Fact]
+        public void AboveInputRange_ContactOnlyAtOne_TimeLimitHalf_KillsN13()
+        {
+            double big = ExactPoint3.ScaleB(1.0, 1010);
+            Vector3d a = V(0, 0, 0), b = V(big, 0, 0), c = V(0, big, 0);
+            Vector3d p0 = V(0.25 * big, 0.25 * big, big), p1 = V(0.25 * big, 0.25 * big, 0);
+            Assert.Equal(ExactCcdStatus.Collision, ExactContinuousCollision.VertexTriangle(p0, a, b, c, p1, a, b, c).Status);
+            Assert.Equal(ExactCcdStatus.NoCollision, ExactContinuousCollision.VertexTriangle(p0, a, b, c, p1, a, b, c, 0.5).Status);
+        }
+
+        [Fact]
+        public void RationalBracket_RoundsUp_KillsN15()
+        {
+            Vector3d a = V(0, 0, 0), b = V(1, 0, 0), c = V(0, 1, 0);
+            ExactCcdResult r = ExactContinuousCollision.VertexTriangle(V(0.25, 0.25, 1), a, b, c, V(0.25, 0.25, -4), a, b, c);
+            AssertRationalHit(r, 1, 5);
+            Assert.True(ExactCcdTime.FromDouble(r.TimeLo).CompareTo(r.Time) < 0);
+            Assert.True(ExactCcdTime.FromDouble(r.TimeHi).CompareTo(r.Time) > 0);
+            Assert.Equal(ExactCcdStatus.NoCollision,
+                ExactContinuousCollision.VertexTriangle(V(0.25, 0.25, 1), a, b, c, V(0.25, 0.25, -4), a, b, c, r.TimeLo).Status);
+        }
+
+        [Fact]
+        public void CollapsedTriangle_CollinearPointBeyond_KillsN21()
+        {
+            Vector3d a = V(0, 0, 0), b = V(1, 0, 0), c = V(0.5, 0, 0);
+            Vector3d p = V(1 + ExactPoint3.ScaleB(1.0, -40), 0, 0);
+            Assert.Equal(ExactCcdStatus.NoCollision, ExactContinuousCollision.SolveExactStage(true, p, a, b, c, p, a, b, c, 1.0).Status);
+            Assert.Equal(ExactCcdStatus.NoCollision, ExactContinuousCollision.VertexTriangle(p, a, b, c, p, a, b, c).Status);
+        }
+
+        [Fact]
+        public void RationalInsideAlgebraicBracket_KillsN26()
+        {
+            List<ExactCcdTime> roots = IntPoly.IsolateRootsInOpenUnitInterval(new IntPoly(new BigInteger[] { -1, 0, 2 }));
+            ExactCcdTime root = Assert.Single(roots);
+            Assert.False(root.IsExactRational);
+            ExactCcdTime qLo = ExactCcdTime.FromRational(BigInteger.Parse("7071067811865475"), BigInteger.Pow(10, 16));
+            ExactCcdTime qHi = ExactCcdTime.FromRational(BigInteger.Parse("70710678118654753"), BigInteger.Pow(10, 17));
+            Assert.True(qLo.CompareTo(root) < 0 && root.CompareTo(qLo) > 0);
+            Assert.True(qHi.CompareTo(root) > 0 && root.CompareTo(qHi) < 0);
         }
     }
 }
