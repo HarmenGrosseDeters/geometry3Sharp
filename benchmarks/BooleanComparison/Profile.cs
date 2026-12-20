@@ -211,6 +211,7 @@ static class Profile
                     if (boolean.Rounding != null) {
                         best["rounding_clean"] = boolean.RoundingClean;
                         best["rounding_limit"] = boolean.Rounding.EvaluationLimitReached;
+                        Console.WriteLine("quality keepread case=" + Path.GetFileName(c.TrimEnd('/')) + " op=" + run.Key + " read=" + (boolean.Rounding.KeepThinInputs == null ? 1 : 0) + " kept=" + boolean.Rounding.KeptWhenEmptied);   // probe only (issue 2751): was the lazy flag evaluated
                     }
                     if (stats.Count > 0)
                         best["predicates"] = stats;
