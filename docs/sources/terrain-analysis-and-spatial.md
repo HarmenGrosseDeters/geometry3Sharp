@@ -375,3 +375,15 @@ Demo only (`demos/LigniteDesktop/`); nothing is committed, external datasets are
 | NRW 3D laser-scan tiles (`3dm_l_las` LAZ) for Scan to surface | Geobasis NRW, OpenGeodata.NRW (<https://www.opengeodata.nrw.de/produkte/geobasis/hm/3dm_l_las/>), *Datenlizenz Deutschland Zero 2.0* (`dl-de/zero-2-0`) |
 | Public NRW groundwater monitoring stations and 2020–2029 water levels (OpenHygrisC) | LANUV / LANUK NRW, OpenGeodata.NRW (<https://www.opengeodata.nrw.de/produkte/umwelt_klima/wasser/grundwasser/hygrisc/>), *Datenlizenz Deutschland Zero 2.0* (`dl-de/zero-2-0`) |
 | Hambach quarry outer boundary polygon (relation 2606647) | OpenStreetMap contributors via Overpass API, ODbL 1.0 (<https://www.openstreetmap.org/copyright>); cached at run time |
+
+---
+
+## Earthworks suite (`PushbackScheduler`, `MassHaulBalance`, `CorridorAlignment`, `GeologyPartition`, `demos/LigniteDesktop/`) and #2971 study
+
+Implemented from published papers and standard civil/network-flow theory (no external code read or ported).
+
+| Part | Source |
+|---|---|
+| Nested revenue-factor pushbacks and top-down volume-capped phase slicing | H. Lerchs, I. F. Grossmann (1965), *Optimum design of open-pit mines*, CIM Bulletin 58(633), 47–54; J. Whittle, *Beyond optimization in open pit design*, 1988 |
+| Bruckner cumulative mass-haul curve and successive shortest augmenting path min-cost cut→fill flow | Textbook civil earthworks mass-haul diagram (W. Bruckner, 1882); R. K. Ahuja, T. L. Magnanti, J. B. Orlin, *Network Flows*, Prentice Hall, 1993 |
+| Anisotropic fast marching / ordered upwind method references for `#2971` study (`docs/design/GRADE_LIMITED_GEODESICS.md`) | R. Kimmel, J. A. Sethian, *Computing geodesic paths on manifolds*, PNAS 95(15), 8431–8435, 1998; J. A. Sethian, A. Vladimirsky, *Ordered upwind methods for static Hamilton–Jacobi equations*, SIAM J. Numer. Anal. 41(1), 325–363, 2003 |
