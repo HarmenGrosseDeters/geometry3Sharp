@@ -83,6 +83,8 @@ namespace g3cli
             c.Params.Add(new Param("trace_from", ParamType.String, "distance mode: also the shortest path from this vertex id, or point 'x,y,z', down to the nearest source (the polyline in 'trace')"));
             c.Params.Add(new Param("angle_tolerance", ParamType.Number, "path mode: a vertex is straight if its angle is at least pi - this on both sides, in radians, (0, 0.5] (library default 1e-6)"));
             c.Params.Add(new Param("max_iterations", ParamType.Integer, "path mode: at most this many shortening steps (0: 100 * initial path edges + 1000, the library default)"));
+            c.Params.Add(new Param("method", ParamType.String, "distance mode solver: heat (default) or polyhedral (PolyhedralGeodesicDistance)") { Default = "heat", Enum = new[] { "heat", "polyhedral" } });
+            c.Params.Add(new Param("max_windows", ParamType.Integer, "distance mode with polyhedral: window budget (default 0 = library default)") { Default = 0 });
             c.Params.Add(new Param("max_results", ParamType.Integer, "path mode and trace: at most this many points / vertices in the lists (the counts are always given)") { Default = 1000 });
             c.Run = args => {
                 bool distanceMode = args.Has("sources");
@@ -146,49 +148,69 @@ namespace g3cli
                 CheckVertexIds(mesh, (sources ?? waypoints).Concat(targets ?? new List<int>()), distanceMode ? "sources / targets" : "path");
                 var o = new JsonObject() { ["input"] = args.String("input"), ["mode"] = distanceMode ? "distance" : "path" };
                 if (distanceMode) {
-                    var geo = new MeshGeodesicDistance(mesh);
-                    if (args.Has("intrinsic_delaunay")) geo.IntrinsicDelaunay = args.Bool("intrinsic_delaunay");
-                    if (args.Has("time_factor")) geo.TimeFactor = args.Number("time_factor");
-                    if (args.Has("intrinsic_refine")) geo.IntrinsicRefine = args.Bool("intrinsic_refine");
-                    if (args.Has("refine_min_angle")) geo.RefineMinAngle = args.Number("refine_min_angle");
-                    if (args.Has("refine_max_insertions")) geo.RefineMaxInsertions = args.Integer("refine_max_insertions");
-                    if (args.Has("split_obtuse_boundary_edges")) geo.SplitObtuseBoundaryEdges = args.Bool("split_obtuse_boundary_edges");
-                    if (traceVertex >= 0 && !traceIsPoint && !mesh.IsVertex(traceVertex))
-                        throw new CommandException(ResultCodes.InvalidArguments, $"'trace_from': {traceVertex} is not a vertex of the mesh");
-                    if (geo.Compute(sources) == false)
-                        throw new CommandException(ResultCodes.OperationFailed, "geodesic distance failed (no valid source, or the solver failed)");
-                    double[] d = geo.Distance;
-                    var values = mesh.VertexIndices().Select(v => d[v]).ToList();
-                    int unreached = values.Count(double.IsNaN);
-                    o["sources"] = new JsonArray(sources.Distinct().Select(s => (JsonNode)s).ToArray());
-                    o["distance_statistics"] = DistanceStats(values.Where(v => !double.IsNaN(v)).ToList());
-                    o["vertices_without_distance"] = unreached;
-                    if (unreached > 0)
-                        warnings.Add($"{unreached} vertices have no distance (components without a source, isolated vertices): null");
-                    o["intrinsic_flips"] = geo.IntrinsicFlips;
-                    if (geo.Refinement != null) {
-                        var rf = geo.Refinement;
-                        o["refinement"] = new JsonObject() {
-                            ["status"] = ToSnake(rf.Status.ToString()), ["inserted_vertices"] = rf.InsertedVertices, ["circumcenter_insertions"] = rf.CircumcenterInsertions,
-                            ["boundary_splits"] = rf.BoundarySplits, ["flips"] = rf.Flips, ["min_angle"] = Val(rf.MinAngle), ["min_angle_bound"] = Val(rf.MinAngleBound),
-                            ["skipped_triangles"] = rf.SkippedTriangles, ["remaining_bad_triangles"] = rf.RemainingBadTriangles, ["negative_weights"] = rf.NegativeWeights,
-                        };
-                        if (refine && rf.Status != IntrinsicRefinementStatus.Success)
-                            warnings.Add("the refinement status is " + ToSnake(rf.Status.ToString()) + " (see 'refinement')");
+                    string method = args.String("method");
+                    int maxWindows = args.Integer("max_windows");
+                    if (maxWindows < 0)
+                        throw new CommandException(ResultCodes.InvalidArguments, "'max_windows' must be >= 0");
+                    if (method == "polyhedral") {
+                        o["method"] = method;
+                        o["sources"] = new JsonArray(sources.Distinct().Select(s => (JsonNode)s).ToArray());
+                        var pg = new PolyhedralGeodesicDistance(mesh) { MaxWindows = maxWindows };
+                        PolyhedralGeodesicStatus st = pg.Compute(sources);
+                        o["geodesic_status"] = ToSnake(st.ToString());
+                        if (st != PolyhedralGeodesicStatus.Ok && st != PolyhedralGeodesicStatus.PartiallyReached)
+                            throw new CommandException(ResultCodes.OperationFailed, $"polyhedral geodesic failed: {st}", new JsonObject() { ["geodesic_status"] = ToSnake(st.ToString()) });
+                        var pvals = mesh.VertexIndices().Select(v => pg.Distance[v]).ToList();
+                        int unreachedPoly = pvals.Count(v => !double.IsFinite(v));
+                        o["distance_statistics"] = DistanceStats(pvals.Where(double.IsFinite).ToList());
+                        o["vertices_without_distance"] = unreachedPoly;
+                        if (targets != null)
+                            o["targets"] = new JsonArray(targets.Select(t => (JsonNode)new JsonObject() { ["vertex"] = t, ["distance"] = Val(pg.Distance[t]) }).ToArray());
+                    } else {
+                        var geo = new MeshGeodesicDistance(mesh);
+                        if (args.Has("intrinsic_delaunay")) geo.IntrinsicDelaunay = args.Bool("intrinsic_delaunay");
+                        if (args.Has("time_factor")) geo.TimeFactor = args.Number("time_factor");
+                        if (args.Has("intrinsic_refine")) geo.IntrinsicRefine = args.Bool("intrinsic_refine");
+                        if (args.Has("refine_min_angle")) geo.RefineMinAngle = args.Number("refine_min_angle");
+                        if (args.Has("refine_max_insertions")) geo.RefineMaxInsertions = args.Integer("refine_max_insertions");
+                        if (args.Has("split_obtuse_boundary_edges")) geo.SplitObtuseBoundaryEdges = args.Bool("split_obtuse_boundary_edges");
+                        if (traceVertex >= 0 && !traceIsPoint && !mesh.IsVertex(traceVertex))
+                            throw new CommandException(ResultCodes.InvalidArguments, $"'trace_from': {traceVertex} is not a vertex of the mesh");
+                        if (geo.Compute(sources) == false)
+                            throw new CommandException(ResultCodes.OperationFailed, "geodesic distance failed (no valid source, or the solver failed)");
+                        double[] d = geo.Distance;
+                        var values = mesh.VertexIndices().Select(v => d[v]).ToList();
+                        int unreached = values.Count(double.IsNaN);
+                        o["sources"] = new JsonArray(sources.Distinct().Select(s => (JsonNode)s).ToArray());
+                        o["distance_statistics"] = DistanceStats(values.Where(v => !double.IsNaN(v)).ToList());
+                        o["vertices_without_distance"] = unreached;
+                        if (unreached > 0)
+                            warnings.Add($"{unreached} vertices have no distance (components without a source, isolated vertices): null");
+                        o["intrinsic_flips"] = geo.IntrinsicFlips;
+                        if (geo.Refinement != null) {
+                            var rf = geo.Refinement;
+                            o["refinement"] = new JsonObject() {
+                                ["status"] = ToSnake(rf.Status.ToString()), ["inserted_vertices"] = rf.InsertedVertices, ["circumcenter_insertions"] = rf.CircumcenterInsertions,
+                                ["boundary_splits"] = rf.BoundarySplits, ["flips"] = rf.Flips, ["min_angle"] = Val(rf.MinAngle), ["min_angle_bound"] = Val(rf.MinAngleBound),
+                                ["skipped_triangles"] = rf.SkippedTriangles, ["remaining_bad_triangles"] = rf.RemainingBadTriangles, ["negative_weights"] = rf.NegativeWeights,
+                            };
+                            if (refine && rf.Status != IntrinsicRefinementStatus.Success)
+                                warnings.Add("the refinement status is " + ToSnake(rf.Status.ToString()) + " (see 'refinement')");
+                        }
+                        if (args.Has("trace_from")) {
+                            List<Vector3d> trace = traceIsPoint ? geo.TracePath(tracePoint) : geo.TracePath(traceVertex);
+                            o["trace_point_count"] = trace.Count;
+                            o["trace_length"] = Val(trace.Zip(trace.Skip(1), (a, b) => a.Distance(b)).Sum());
+                            o["trace"] = new JsonArray(trace.Take(maxResults).Select(p => (JsonNode)MeshReport.Vec(p)).ToArray());
+                            o["trace_truncated"] = trace.Count > maxResults;
+                            if (trace.Count == 0)
+                                warnings.Add("trace_from: the library found no triangle near the start, the trace is empty");
+                            else if (trace.Count == 1)
+                                warnings.Add("trace_from: the trace is a single point (the start lies in a component without a source, or at a source)");
+                        }
+                        if (targets != null)
+                            o["targets"] = new JsonArray(targets.Select(t => (JsonNode)new JsonObject() { ["vertex"] = t, ["distance"] = Val(d[t]) }).ToArray());
                     }
-                    if (args.Has("trace_from")) {
-                        List<Vector3d> trace = traceIsPoint ? geo.TracePath(tracePoint) : geo.TracePath(traceVertex);
-                        o["trace_point_count"] = trace.Count;
-                        o["trace_length"] = Val(trace.Zip(trace.Skip(1), (a, b) => a.Distance(b)).Sum());
-                        o["trace"] = new JsonArray(trace.Take(maxResults).Select(p => (JsonNode)MeshReport.Vec(p)).ToArray());
-                        o["trace_truncated"] = trace.Count > maxResults;
-                        if (trace.Count == 0)
-                            warnings.Add("trace_from: the library found no triangle near the start, the trace is empty");
-                        else if (trace.Count == 1)
-                            warnings.Add("trace_from: the trace is a single point (the start lies in a component without a source, or at a source)");
-                    }
-                    if (targets != null)
-                        o["targets"] = new JsonArray(targets.Select(t => (JsonNode)new JsonObject() { ["vertex"] = t, ["distance"] = Val(d[t]) }).ToArray());
                 } else {
                     var gp = new MeshGeodesicPath(mesh);
                     if (args.Has("angle_tolerance")) gp.AngleTolerance = args.Number("angle_tolerance");

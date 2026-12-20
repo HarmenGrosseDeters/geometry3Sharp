@@ -1845,6 +1845,33 @@ namespace LigniteDesktop
                     return new McpToolResult { Text = JsonSerializer.Serialize(new { stepM, count = samples.Count, samples }) };
                 }
 
+                case "set_visual_options": {
+                    if (args["terrainShadowsAndAo"] != null) {
+                        bool v = args["terrainShadowsAndAo"].GetValue<bool>();
+                        Viewport.EnableTerrainShadowsAndAo = v;
+                        if (TerrainAoShadowCheck != null) TerrainAoShadowCheck.IsChecked = v;
+                    }
+                    if (args["showExactCutAtlas"] != null) {
+                        bool v = args["showExactCutAtlas"].GetValue<bool>();
+                        Viewport.ShowExactCutAtlas = v;
+                        if (CutAtlasCheck != null) CutAtlasCheck.IsChecked = v;
+                    }
+                    if (args["maximize"]?.GetValue<bool>() == true)
+                        WindowState = WindowState.Maximized;
+                    if (args["timeScale"] != null) {
+                        float ts = Math.Clamp(args["timeScale"].GetValue<float>(), 1f, 3000f);
+                        Viewport.TimeScale = ts;
+                        if (TimeSlider != null) TimeSlider.Value = Math.Clamp(ts, TimeSlider.Minimum, TimeSlider.Maximum);
+                    }
+                    return new McpToolResult {
+                        Text = JsonSerializer.Serialize(new {
+                            terrainShadowsAndAo = Viewport.EnableTerrainShadowsAndAo,
+                            showExactCutAtlas = Viewport.ShowExactCutAtlas,
+                            timeScale = Viewport.TimeScale
+                        })
+                    };
+                }
+
                 case "set_view_mode": {
                     int mode = Math.Clamp(args["mode"]?.GetValue<int>() ?? 0, 0, 4);
                     Viewport.ViewMode = mode;

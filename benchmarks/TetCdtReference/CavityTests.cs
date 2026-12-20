@@ -241,6 +241,14 @@ namespace TetCdtReference
             var vm = Cavity.InteriorVolume6(rm);
             Check(mp.Skip(8).All(q => q.W > 1) && vm.Item1 == 6 && vm.Item2 == 1, "reduced sums: interior volume of the cube with 6 weighted midpoints is exactly 6/1 in lowest terms (got " + vm.Item1 + "/" + vm.Item2 + ")");
             Check(Cavity.AddFracForTest((1, 6), (1, 6)) is var af && af.Item1 == 1 && af.Item2 == 3, "AddFrac reduces 1/6 + 1/6 to 1/3");
+            // Triangulate2D cover sum must also be reduced: facet with odd side length 9 and weighted edge points (W = 2, 4), pierced by (2,2,+/-1) so Triangulate2D runs
+            var fp = new List<Pt> { Pt.Int(0, 0, 0), Pt.Int(9, 0, 0), Pt.Int(0, 9, 0), Pt.Int(2, 2, 1), Pt.Int(2, 2, -1) };
+            fp.Add(Pt.Midpoint(fp[0], fp[1])); fp.Add(Pt.Midpoint(fp[0], fp[2])); fp.Add(Pt.Midpoint(fp[1], fp[2])); fp.Add(Pt.Lerp(fp[0], fp[1], 1, 4));
+            Cavity.LastTri2DTotForTest = (0, 0);
+            var fcr = Cavity.Run(fp, new List<(int, int, int)> { (0, 1, 2) }, new List<(int, int)> { (0, 1), (1, 2), (2, 0) });
+            var ftot = Cavity.LastTri2DTotForTest;
+            Check(fp.Skip(5).All(q => q.W > 1) && fcr.Recovered == 1 && fcr.Failed.Count == 0 && ftot.Item1 == 81 && ftot.Item2 == 1,
+                "reduced sums: Triangulate2D area cover sum with weighted facet points is 81/1 in lowest terms (got " + ftot.Item1 + "/" + ftot.Item2 + ")");
         }
 
         static void Mutants()
