@@ -40,6 +40,7 @@ namespace geometry3Sharp.Tests
         {
             switch (extension) {
                 case "obj": return new OBJFormatReader();
+                case "obj-groups-mtl": return new OBJFormatReader();
                 case "off": return new OFFFormatReader();
                 case "stl": return new STLFormatReader();
                 case "ply": return new PLYFormatReader();
@@ -93,10 +94,44 @@ namespace geometry3Sharp.Tests
             return ms.ToArray();
         }
 
+        static byte[] WriteObjGroupsMtl()
+        {
+            DMesh3 mesh = MeshFormatTestUtil.AttributeSphere(new Vector3d(1, 2, 3));
+            var triToMat = new IndexMap(false, mesh.MaxTriangleID);
+            var wm = new WriteMesh(mesh) {
+                Materials = new List<GenericMaterial> {
+                    new OBJMaterial { name = "matA", Kd = new Vector3f(1, 0, 0) },
+                    new OBJMaterial { name = "matB", Kd = new Vector3f(0, 1, 0) }
+                },
+                TriToMaterialMap = triToMat
+            };
+            int k = 0;
+            foreach (int ti in mesh.TriangleIndices()) {
+                mesh.SetTriangleGroup(ti, (k % 3) + 1);
+                triToMat[ti] = k % 2;
+                k++;
+            }
+            var writer = new OBJWriter {
+                OpenStreamF = _ => new MemoryStream(),
+                CloseStreamF = s => s.Dispose()
+            };
+            WriteOptions opts = WriteOptions.Defaults;
+            opts.bWriteGroups = true;
+            opts.bWriteMaterials = true;
+            opts.MaterialFilePath = "fuzz.mtl";
+            var ms = new MemoryStream();
+            using (var sw = new StreamWriter(ms, new UTF8Encoding(false), 4096, true)) {
+                Assert.Equal(IOCode.Ok, writer.Write(sw, new List<WriteMesh> { wm }, opts).code);
+            }
+            return ms.ToArray();
+        }
+
         static byte[] Write(string extension, bool binary)
         {
             if (extension == "font")
                 return WriteFont();
+            if (extension == "obj-groups-mtl")
+                return WriteObjGroupsMtl();
             if (IsPoly(extension))
                 return WritePoly(extension, binary);
             DMesh3 mesh = MeshFormatTestUtil.AttributeSphere(new Vector3d(1, 2, 3));
@@ -133,6 +168,7 @@ namespace geometry3Sharp.Tests
             yield return new object[] { "glb", true };
             yield return new object[] { "gltf", false };
             yield return new object[] { "obj", false };
+            yield return new object[] { "obj-groups-mtl", false };
             yield return new object[] { "off", false };
             yield return new object[] { "ply", false };
             yield return new object[] { "ply", true };

@@ -393,3 +393,31 @@ g3cli remesh_quality input.stl improved.stl --relative-deviation 0.005 --crease-
 - **JSON fields:** `input`, `output`, `quality_status`, `min_angle_before`, `min_angle_after`, `within_band`, `max_deviation`, `mesh`, `warnings`.
 - **Errors:** returns `operation_failed` with `quality_status` when the status is neither `improved` nor `unchanged`.
 
+---
+
+## `deform`
+
+Handle-based mesh deformation using ARAP (`ArapMeshDeformer`, default) or biharmonic (`BiharmonicMeshDeformer`).
+
+```bash
+g3cli deform mesh.obj out.obj --method arap --handles '[{"vertex":0,"position":[1,0,0]},{"vertex":1,"position":[0,1,0]}]'
+```
+
+- **Flags:** `input`, `output`, `--handles` (required JSON array of `{"vertex": id, "position": [x, y, z]}`), `--method` (`arap` default or `biharmonic`), `--max-iterations` (default `200`, ARAP only; in `1..10000`), `--self-intersections`, `--binary`.
+- **JSON fields:** `input`, `output`, `method`, `handle_count`, `deform_status`, `converged`, `iterations`, `residual`, `mesh`, `warnings`.
+- **Errors:** returns `invalid_arguments` on malformed handle JSON or missing vertices, or `operation_failed` with `deform_status` on solver failure.
+
+---
+
+## `smooth`
+
+Iterative surface smoothing (`g3.MeshIterativeSmooth`) with uniform, cotangent, or mean-value weights.
+
+```bash
+g3cli smooth mesh.obj smooth.obj --iterations 10 --alpha 0.25 --type cotan --keep-boundary
+```
+
+- **Flags:** `input`, `output`, `--iterations` (default `10`, in `1..500`), `--alpha` (default `0.25`, in `(0, 1]`), `--type` (`uniform` default, `cotan`, `mean_value`), `--keep-boundary` (default `true`), `--self-intersections`, `--binary`.
+- **JSON fields:** `input`, `output`, `type`, `iterations`, `alpha`, `smoothed_vertices`, `mesh`, `warnings`.
+- **Errors:** returns `operation_failed` if no free interior vertices remain or smoothing fails.
+

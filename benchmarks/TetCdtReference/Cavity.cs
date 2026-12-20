@@ -423,11 +423,13 @@ namespace TetCdtReference
                 tris = keep;
             }
             var result = tris.Where(t => t.Item1 < s0 && t.Item2 < s0 && t.Item3 < s0).ToList();
-            // the triangles must cover the facet exactly
+            // the triangles must cover the facet exactly (reduced sum so weighted Steiner points on a facet do not blow up the denominator)
             var tot = (BigInteger.Zero, BigInteger.One);
-            foreach (var (x, y, z) in result) { var d = Facets.AreaOf(work[x], work[y], work[z], a, b, c); tot = (tot.Item1 * d.Item2 + d.Item1 * tot.Item2, tot.Item2 * d.Item2); }
+            foreach (var (x, y, z) in result) { var d = Facets.AreaOf(work[x], work[y], work[z], a, b, c); tot = AddFrac(tot, d); }
+            LastTri2DTotForTest = tot;
             if (Cmp(tot, Facets.AreaOf(a, b, c, a, b, c)) != 0) return null;
             return result;
         }
+        internal static (BigInteger, BigInteger) LastTri2DTotForTest;
     }
 }

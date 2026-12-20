@@ -8,9 +8,9 @@
 
 Detailed flags, input schemas, additive JSON fields, and worked examples are organized by domain:
 
-- **[Mesh Commands](docs/mesh-commands.md)** — `repair`, `boolean`, `solid_boolean`, `solid_boolean_diagnose`, `sheet_extend`, `sheet_extend_diagnose`, `resolve`, `remesh`, `remesh_quality`, `simplify`, `offset`, `mitered_offset`, `wrap`, `passage_wrap`, `sweep`, `plane_cut`, `partition`, `tolerance_boolean`, `quad`, `tetmesh`, `uv`, `convert`
+- **[Mesh Commands](docs/mesh-commands.md)** — `repair`, `boolean`, `solid_boolean`, `solid_boolean_diagnose`, `sheet_extend`, `sheet_extend_diagnose`, `resolve`, `remesh`, `remesh_quality`, `smooth`, `deform`, `simplify`, `offset`, `mitered_offset`, `wrap`, `passage_wrap`, `sweep`, `plane_cut`, `partition`, `tolerance_boolean`, `quad`, `tetmesh`, `uv`, `convert`
 - **[Analysis & Query Commands](docs/analysis-commands.md)** — `measure`, `fidelity`, `quality`, `curvature`, `deviation`, `thickness`, `fit`, `hull3d`, `icp`, `geodesic`, `query3d`
-- **[2D, Terrain & Lattice Commands](docs/2d-and-terrain.md)** — `mesh2d`, `query2d`, `polygon2d`, `polygon_solids`, `hull2d`, `point_cloud`, `dgm`, `dgm_tin`, `terrain_basins`, `slope`, `cell_volumes`, `tpms`
+- **[2D, Terrain & Lattice Commands](docs/2d-and-terrain.md)** — `mesh2d`, `query2d`, `polygon2d`, `polygon_solids`, `hull2d`, `svg_export`, `point_cloud`, `dgm`, `dgm_tin`, `terrain_basins`, `slope`, `cell_volumes`, `tpms`
 - **[MCP Server Reference](docs/mcp-reference.md)** — `g3cli mcp` stdio setup, Claude Code & JSON config, tool schemas, raw JSON-RPC examples
 
 | Command | Summary | Library classes | Reference |
@@ -59,6 +59,9 @@ Detailed flags, input schemas, additive JSON fields, and worked examples are org
 | `slope` | Certified cut/fill slope design from GeoJSON toes to a terrain TIN | `TerrainSlopeDesign`, `SlopeToe`, `SlopeSpec` | [2D & Terrain](docs/2d-and-terrain.md#slope-design-input-slope) |
 | `cell_volumes` | Cut/fill volumes per regular XY lattice cell (and elevation band, `--bands`) between two terrains | `TerrainCellVolumes` | [2D & Terrain](docs/2d-and-terrain.md#cell_volumes--tpms) |
 | `tpms` | Certified TPMS lattices (gyroid, Schwarz, Neovius, I-WP, Lidinoid) | `TpmsLattice` | [2D & Terrain](docs/2d-and-terrain.md#cell_volumes--tpms) |
+| `deform` | Handle-based deformation (`arap` or `biharmonic`) | `ArapMeshDeformer`, `BiharmonicMeshDeformer` | [Mesh](docs/mesh-commands.md#deform) |
+| `smooth` | Iterative surface smoothing (`uniform`, `cotan`, `mean_value`) | `MeshIterativeSmooth` | [Mesh](docs/mesh-commands.md#smooth) |
+| `svg_export` | Export 2D GeoJSON polygons/polylines to SVG | `SVGWriter` | [2D & Terrain](docs/2d-and-terrain.md#svg_export) |
 
 ---
 

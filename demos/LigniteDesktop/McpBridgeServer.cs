@@ -250,6 +250,13 @@ namespace LigniteDesktop
                     Schema(new JsonObject { ["mode"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray { "exact", "grid" } } }, "mode")),
                 Tool("get_dig_log", "The last cuts with mode, fall-back reason, time, triangles and removed volumes (exact Boolean, analytic sweep, grid), plus the running totals.",
                     Schema(new JsonObject { ["last"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["default"] = 50 } })),
+                Tool("set_visual_options", "Toggle terrain AO/self-shadows and 3D UV-atlas cut faces, optionally maximize the window or set the time scale (for repeatable frame-time measurements with get_perf_trace).",
+                    Schema(new JsonObject {
+                        ["terrainShadowsAndAo"] = new JsonObject { ["type"] = "boolean" },
+                        ["showExactCutAtlas"] = new JsonObject { ["type"] = "boolean" },
+                        ["maximize"] = new JsonObject { ["type"] = "boolean" },
+                        ["timeScale"] = new JsonObject { ["type"] = "number", ["minimum"] = 1, ["maximum"] = 3000 }
+                    })),
                 Tool("set_language", "Switch the LigniteDesktop UI language live between English ('en') and German ('de').",
                     Schema(new JsonObject { ["language"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray { "en", "de" } } }, "language")),
                 Tool("set_visual_options", "Toggle terrain AO/self-shadows and 3D UV-atlas cut faces, optionally maximize the window, set time scale, or reset the rolling frame-time window.",

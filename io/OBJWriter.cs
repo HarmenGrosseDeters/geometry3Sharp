@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Globalization;
@@ -18,7 +18,6 @@ namespace g3
 	/// Coordinates use default double formatting (options.RealPrecisionDigits is ignored).
 	/// Only the TextWriter overload is implemented.
 	/// 
-	/// [TODO] if mesh has groups, usemtl lines will not be written (see TODO below)
 	/// [TODO] options to preserve vertex and triangle indices
 	/// 
 	/// </summary>
@@ -146,10 +145,9 @@ namespace g3
                         && vMeshes[mi].TriToMaterialMap != null 
                         && vMeshes[mi].Materials != null ;
 
-				// various ways we can write triangles to minimize state changes...
-				// [TODO] support writing materials when mesh has groups!!
+                // various ways we can write triangles to minimize state changes...
                 if (options.bWriteGroups && mesh.HasTriangleGroups)
-                    write_triangles_bygroup(writer, mesh, mapV, uvSet, mapUV, mapN);
+                    write_triangles_bygroup(writer, vMeshes[mi], mapV, uvSet, mapUV, mapN, bWriteMaterials);
                 else
 					write_triangles_flat(writer, vMeshes[mi], mapV, uvSet, mapUV, mapN, bWriteMaterials);
 
@@ -165,12 +163,13 @@ namespace g3
 
 		// write triangles of mesh with re-ordering to minimize group changes
 		// (note: this may mean lots of material changes, depending on mesh...)
-		void write_triangles_bygroup(TextWriter writer, IMesh mesh, int[] mapV, DenseUVMesh uvSet, IIndexMap mapUV, int[] mapN)
+		void write_triangles_bygroup(TextWriter writer, WriteMesh write_mesh, int[] mapV, DenseUVMesh uvSet, IIndexMap mapUV, int[] mapN, bool bMaterials)
         {
             // This makes N passes over mesh indices, but doesn't use much extra memory.
             // would there be a faster way? could construct integer-pointer-list during initial
             // scan, this would need O(N) memory but then write is effectively O(N) instead of O(N*k)
 
+            IMesh mesh = write_mesh.Mesh;
             bool bUVs = (mapUV != null);
             bool bNormals = (mapN != null);
 
@@ -189,9 +188,15 @@ namespace g3
                 }
                 writer.WriteLine("g " + group_name);
 
+                // Reset active material per group so each group explicitly declares its material.
+                int cur_material = -1;
+
                 foreach (int ti in mesh.TriangleIndices() ) {
                     if (mesh.GetTriangleGroup(ti) != g)
                         continue;
+
+                    if (bMaterials)
+                        set_current_material(writer, ti, write_mesh, ref cur_material);
 
                     Index3i tri = mesh.GetTriangle(ti);
                     Index3i t = new Index3i(mapV[tri.a], mapV[tri.b], mapV[tri.c]);
