@@ -195,6 +195,7 @@
     <Compile Include="..\..\demos\LigniteDesktop\SliceOptimizer.cs" Link="LigniteDesktop\SliceOptimizer.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\PitDesign.cs" Link="LigniteDesktop\PitDesign.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\PitOffsetDesign.cs" Link="LigniteDesktop\PitOffsetDesign.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\SurfaceChangeRadar.cs" Link="LigniteDesktop\SurfaceChangeRadar.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\ExtractionSequence.cs" Link="LigniteDesktop\ExtractionSequence.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\McpBridgeServer.cs" Link="LigniteDesktop\McpBridgeServer.cs" />
   </ItemGroup>
@@ -208,6 +209,7 @@
     <Compile Remove="PitDesignTests.cs" />
     <Compile Remove="PitOffsetDesignTests.cs" />
     <Compile Remove="PitOffsetRealDataTests.cs" />
+    <Compile Remove="SurfaceChangeRadarTests.cs" />
     <Compile Remove="MineWaterTests.cs" />
     <Compile Remove="PitLakeTests.cs" />
     <Compile Remove="LigniteLandformArapTests.cs" />
