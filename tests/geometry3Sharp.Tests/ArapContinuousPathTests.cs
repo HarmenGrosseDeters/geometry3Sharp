@@ -611,5 +611,56 @@ namespace geometry3Sharp.Tests
                 $"expected FirstContactTime in [{res.HandleFraction}, 1], got {res.FirstContactTime:R}");
             AssertFiniteAndClean(m, res.Mesh);
         }
+
+        [Fact]
+        public void SteppedBacktrack_TunnelingTrial_IsRejectedAndMapsFirstContactTime()
+        {
+            // Kills M16 (trial sweep ignored in stepped backtrack) and M6 (drops t in tm = currentFrac + t * span * trialToi).
+            // Shift -3.5 moves plate from z=+1 to z=-2.5; first bisection trial t=0.5 lands discretely clean at z=-0.75 across z=0.
+            List<int> wall, plate;
+            int center;
+            DMesh3 mesh = MakeTunnelingScene(out wall, out plate, out center);
+            Dictionary<int, Vector3d> target = TargetHandles(mesh, wall, plate, V(0, 0, -3.5));
+
+            var arap = new ArapMeshDeformer(mesh);
+            arap.Options.BacktrackToClean = true;
+            arap.Options.BacktrackSteps = 8;
+            var r = arap.ComputePath(target, steps: 1);
+            Assert.Equal(ArapMeshDeformer.Status.StoppedAtContact, r.Status);
+            Assert.True(r.HandleFraction > 0.0 && r.HandleFraction < 1.0 / 3.5,
+                $"expected HandleFraction in (0, 1/3.5), got {r.HandleFraction}");
+            Assert.True(r.Mesh.GetVertex(center).z > 0.0);
+            Assert.True(r.FirstContactTime >= r.HandleFraction && r.FirstContactTime <= 1.0 / 3.5 + 1e-12,
+                $"expected FirstContactTime in [{r.HandleFraction}, 1/3.5], got {r.FirstContactTime:R}");
+            AssertFiniteAndClean(mesh, r.Mesh);
+        }
+
+        [Fact]
+        public void Backtrack_SweepIterationLimitOnTrial_IsRejectedSingleStepAndStepped()
+        {
+            // Kills M11 (single-step Backtrack accepts IterationLimit) and M16b (stepped backtrack accepts IterationLimit).
+            // Shift -2*(1-1e-15): at trial t=0.5 the plate moves from z=+1 to z=+1e-15 (discretely clean),
+            // and MeshSweepCollision with MaxIterations=1 returns IterationLimit.
+            List<int> wall, plate;
+            int center;
+            DMesh3 mesh = MakeTunnelingScene(out wall, out plate, out center);
+            Dictionary<int, Vector3d> nearMissAtHalf = TargetHandles(mesh, wall, plate, V(0, 0, -2.0 * (1.0 - 1e-15)));
+
+            var arap = new ArapMeshDeformer(mesh);
+            arap.Options.VerifyContinuousPath = true;
+            arap.Options.BacktrackToClean = true;
+            arap.Options.BacktrackSteps = 1;
+            arap.ContinuousPathCcdOptions = new CcdOptions { MaxIterations = 1 };
+
+            var rSingle = arap.Compute(nearMissAtHalf);
+            Assert.Equal(0.0, rSingle.HandleFraction);
+            Assert.Equal(ArapMeshDeformer.SelfIntersectionStatus.Clean, rSingle.SelfIntersections);
+            Assert.True(double.IsPositiveInfinity(rSingle.FirstContactTime));
+
+            var rStepped = arap.ComputePath(nearMissAtHalf, steps: 1);
+            Assert.Equal(ArapMeshDeformer.Status.StoppedAtContact, rStepped.Status);
+            Assert.Equal(0.0, rStepped.HandleFraction);
+            AssertFiniteAndClean(mesh, rStepped.Mesh);
+        }
     }
 }
