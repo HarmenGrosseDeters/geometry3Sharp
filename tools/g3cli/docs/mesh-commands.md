@@ -379,3 +379,17 @@ g3cli tolerance_boolean a.stl b.stl --op difference --tolerance 0.05 --certain-o
 - **JSON fields:** `op`, `tolerance`, `tolerance_status`, `certain_volume`, `uncertain_volume`, `possible_volume`, `volume_interval` (each `{min, max}`), optional `certain_output`, `possible_output`, `warnings`.
 - **Errors:** returns `operation_failed` with `tolerance_status` on library failure.
 
+---
+
+## `remesh_quality`
+
+Runs the worst-first triangle quality post-pass (`gs.RemeshQualityPass`) certified within a deviation band of the input or optional `--reference` mesh.
+
+```bash
+g3cli remesh_quality input.stl improved.stl --relative-deviation 0.005 --crease-angle 30
+```
+
+- **Flags:** `input`, `output`, `--reference` (optional reference mesh; defaults to input), `--relative-deviation` (default `0.005`, fraction of reference diagonal, in `(0, 1]`), `--crease-angle` (default `30.0`, in `[0, 180]`), `--self-intersections`, `--binary`.
+- **JSON fields:** `input`, `output`, `quality_status`, `min_angle_before`, `min_angle_after`, `within_band`, `max_deviation`, `mesh`, `warnings`.
+- **Errors:** returns `operation_failed` with `quality_status` when the status is neither `improved` nor `unchanged`.
+

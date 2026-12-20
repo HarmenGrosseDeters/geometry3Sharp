@@ -8,9 +8,9 @@
 
 Detailed flags, input schemas, additive JSON fields, and worked examples are organized by domain:
 
-- **[Mesh Commands](docs/mesh-commands.md)** — `repair`, `boolean`, `solid_boolean`, `solid_boolean_diagnose`, `sheet_extend`, `sheet_extend_diagnose`, `resolve`, `remesh`, `simplify`, `offset`, `mitered_offset`, `wrap`, `passage_wrap`, `sweep`, `plane_cut`, `partition`, `tolerance_boolean`, `quad`, `tetmesh`, `uv`, `convert`
-- **[Analysis & Query Commands](docs/analysis-commands.md)** — `measure`, `fidelity`, `quality`, `curvature`, `deviation`, `thickness`, `fit`, `hull3d`, `geodesic`, `query3d`
-- **[2D, Terrain & Lattice Commands](docs/2d-and-terrain.md)** — `mesh2d`, `query2d`, `polygon2d`, `polygon_solids`, `hull2d`, `dgm`, `dgm_tin`, `terrain_basins`, `slope`, `cell_volumes`, `tpms`
+- **[Mesh Commands](docs/mesh-commands.md)** — `repair`, `boolean`, `solid_boolean`, `solid_boolean_diagnose`, `sheet_extend`, `sheet_extend_diagnose`, `resolve`, `remesh`, `remesh_quality`, `simplify`, `offset`, `mitered_offset`, `wrap`, `passage_wrap`, `sweep`, `plane_cut`, `partition`, `tolerance_boolean`, `quad`, `tetmesh`, `uv`, `convert`
+- **[Analysis & Query Commands](docs/analysis-commands.md)** — `measure`, `fidelity`, `quality`, `curvature`, `deviation`, `thickness`, `fit`, `hull3d`, `icp`, `geodesic`, `query3d`
+- **[2D, Terrain & Lattice Commands](docs/2d-and-terrain.md)** — `mesh2d`, `query2d`, `polygon2d`, `polygon_solids`, `hull2d`, `point_cloud`, `dgm`, `dgm_tin`, `terrain_basins`, `slope`, `cell_volumes`, `tpms`
 - **[MCP Server Reference](docs/mcp-reference.md)** — `g3cli mcp` stdio setup, Claude Code & JSON config, tool schemas, raw JSON-RPC examples
 
 | Command | Summary | Library classes | Reference |
@@ -43,7 +43,10 @@ Detailed flags, input schemas, additive JSON fields, and worked examples are org
 | `deviation` | Signed/unsigned vertex deviation statistics + optional `--certified` Hausdorff | `MeshDeviation`, `DeviationStatistics` | [Analysis](docs/analysis-commands.md#deviation-thickness--fit) |
 | `thickness` | Wall thickness (`ray`, `shape_diameter`, `inscribed_sphere`) & thin triangles | `MeshWallThickness` | [Analysis](docs/analysis-commands.md#deviation-thickness--fit) |
 | `fit` | RANSAC + LM fit of plane, sphere, cylinder, cone, or `--primitive all` | `PrimitiveFit3` | [Analysis](docs/analysis-commands.md#deviation-thickness--fit) |
-| `geodesic` | Heat geodesic distances (`--intrinsic-refine`, `--trace-from`) & FlipOut paths | `MeshGeodesicDistance`, `MeshGeodesicPath` | [Analysis](docs/analysis-commands.md#geodesic--query3d) |
+| `geodesic` | Geodesic distances (`--method heat\|polyhedral`, `--intrinsic-refine`, `--trace-from`) & FlipOut paths | `MeshGeodesicDistance`, `PolyhedralGeodesicDistance`, `MeshGeodesicPath` | [Analysis](docs/analysis-commands.md#geodesic--query3d) |
+| `icp` | Rigid ICP alignment of source mesh/point cloud onto target mesh | `MeshICP` | [Analysis](docs/analysis-commands.md#icp) |
+| `point_cloud` | Outward normal estimation and surface reconstruction from a point cloud | `PointCloudNormals`, `PointCloudSurface` | [2D & Terrain](docs/2d-and-terrain.md#point_cloud) |
+| `remesh_quality` | Certified worst-first triangle quality post-pass within deviation band | `RemeshQualityPass` | [Mesh](docs/mesh-commands.md#remesh_quality) |
 | `query3d` | Batch ray hits, nearest points, inside tests, pinhole `--camera` depth images | `MeshBatchQueries`, `DMeshAABBTree3` | [Analysis](docs/analysis-commands.md#geodesic--query3d) |
 | `mesh2d` | 2D constrained Delaunay or quality mesh from JSON or Triangle `.poly`/`.node` | `QualityMesh2`, `ConstrainedDelaunayMesh2` | [2D & Terrain](docs/2d-and-terrain.md#mesh2d) |
 | `query2d` | 2D terrain heights, rectangle hits, and k-nearest triangles | `TriangleQuadtree2d` | [2D & Terrain](docs/2d-and-terrain.md#query2d) |

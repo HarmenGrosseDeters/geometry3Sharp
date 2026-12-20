@@ -205,3 +205,17 @@ g3cli terrain_basins terrain.ply --up-axis z --level 10.5 --closed-only --max-ba
 - **Flags:** `input`, `--up-axis` (`z` default, `y`, `x`), `--level` (optional finite water level evaluating `volume_below` and `area_below`), `--closed-only` (default `false`), `--max-basins` (default `128`, `0` = all).
 - **JSON fields:** `input`, `up_axis`, `node_count`, `leaf_count`, `closed_basin_count`, `roots[]`, `emitted_count`, `truncated`, `basins[]` (`id`, `parent`, `is_leaf`, `is_outside`, `is_open`, `min_height`, `level`, `spill_level`, `depth`, `capacity`, plus `query_level`, `volume_below`, `area_below` when `--level` is supplied).
 - **Errors:** returns `empty_mesh` on empty input, `cancelled` on cancellation, or `operation_failed` with `basins_status` on library failure.
+
+---
+
+## `point_cloud`
+
+Estimates normals (`gs.PointCloudNormals`) and reconstructs a closed manifold surface mesh (`gs.PointCloudSurface`) from a point cloud or mesh vertices.
+
+```bash
+g3cli point_cloud scan.ply surface.stl --orient-normals
+```
+
+- **Flags:** `input` (vertex-only point cloud or mesh), `output`, `--orient-normals` (default `true`), `--self-intersections`, `--binary`.
+- **JSON fields:** `input`, `output`, `input_points`, `surface_status`, `mesh`, `warnings`.
+- **Errors:** returns `empty_mesh` when input has no vertices, or `operation_failed` with `surface_status` when reconstruction fails.
