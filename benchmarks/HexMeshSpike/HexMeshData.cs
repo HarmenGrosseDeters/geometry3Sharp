@@ -570,6 +570,21 @@ namespace HexMeshSpike
                         return $"hex {hid} corner {c} has non-positive Orient3d={s}";
                 }
 
+                // Exact Orient3d on Verdict's 9th principal-axes subtet + positive ScaledJacobian
+                {
+                    Vector3d p0 = mesh.Vertices[h[0]], p1 = mesh.Vertices[h[1]], p2 = mesh.Vertices[h[2]], p3 = mesh.Vertices[h[3]];
+                    Vector3d p4 = mesh.Vertices[h[4]], p5 = mesh.Vertices[h[5]], p6 = mesh.Vertices[h[6]], p7 = mesh.Vertices[h[7]];
+                    Vector3d x0 = (p1 - p0) + (p2 - p3) + (p5 - p4) + (p6 - p7);
+                    Vector3d x1 = (p3 - p0) + (p2 - p1) + (p7 - p4) + (p6 - p5);
+                    Vector3d x2 = (p4 - p0) + (p5 - p1) + (p6 - p2) + (p7 - p3);
+                    int s9 = ExactPredicates.Orient3d(Vector3d.Zero, x0, x1, x2);
+                    if (s9 <= 0)
+                        return $"hex {hid} principal axes subtet has non-positive Orient3d={s9}";
+                    double sj = HexQualityMetrics.ScaledJacobian(mesh.Vertices, h);
+                    if (!double.IsFinite(sj) || sj <= 0.0)
+                        return $"hex {hid} has non-positive Verdict ScaledJacobian={sj}";
+                }
+
                 // Quad pairing & opposite orientation check
                 for (int f = 0; f < 6; f++)
                 {
@@ -791,7 +806,19 @@ namespace HexMeshSpike
             m6.Hexes.Add(new[] { 6, 8, 9, 10, 11, 12, 13, 14 });
             if (NotValidReason(m6) == null) return (false, "vertex-pinched hex mesh was NOT rejected");
 
-            return (true, "all 7 oracle self-tests passed");
+            // Mutant 7: all 8 corner tets strictly positive (min det = +2), but 9th principal-axes subtet negative (det = -32)
+            var m7 = new SpikeHexMesh();
+            m7.Vertices.AddRange(new[]
+            {
+                new Vector3d(1, -1, 2), new Vector3d(-1, 0, 0), new Vector3d(0, 1, 2), new Vector3d(-1, 2, -2),
+                new Vector3d(2, -1, -1), new Vector3d(0, 0, 0), new Vector3d(-1, 1, 3), new Vector3d(-1, 1, 1),
+            });
+            m7.Hexes.Add(new[] { 0, 1, 2, 3, 4, 5, 6, 7 });
+            string r7 = NotValidReason(m7);
+            if (r7 == null || !r7.Contains("principal axes"))
+                return (false, $"Mutant 7 (9th subtet negative) was NOT rejected by principal axes check: {r7 ?? "accepted"}");
+
+            return (true, "all 8 oracle self-tests passed");
         }
     }
 }

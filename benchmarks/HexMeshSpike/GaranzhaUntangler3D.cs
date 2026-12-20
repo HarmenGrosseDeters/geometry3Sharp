@@ -1,11 +1,14 @@
-// 3D regularized barrier untangler and quality/surface/crease fitter.
+// 3D regularized barrier untangler and quality/surface/crease/corner fitter (Round 2).
 // Implemented from:
 //   Garanzha, Kaporin, Kudryavtseva, Protais, Ray, Sokolov (2021),
 //   "Foldover-free maps in 50 lines of code", ACM Transactions on Graphics 40(4).
-// Uses exact ExactPredicates.Orient3d guards on all 8 corner tets per hex.
+// Uses deterministic multi-color parallel 3x3 Gauss-Newton sweeps, sharp corner/crease snapping,
+// and exact ExactPredicates.Orient3d guards on all 8 corner tets + Verdict's 9th principal-axes subtet.
 
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
 using g3;
 using gs;
 
@@ -13,13 +16,12 @@ namespace HexMeshSpike
 {
     public sealed class FitterSettings
     {
-        public int MaxUntangleStages = 12;
-        public int UntangleSweepsPerStage = 6;
-        public int FitOuterIterations = 10;
-        public int SmoothSweepsPerIter = 4;
+        public int MaxUntangleStages = 10;
+        public int UntangleSweepsPerStage = 5;
+        public int FitOuterIterations = 7;
+        public int SmoothSweepsPerIter = 2;
         public double ShapeWeight = 0.85;
-        public double CreaseAngleDeg = 35.0;
-        public double SurfacePullWeight = 0.5;
+        public double CreaseAngleDeg = 30.0;
         public Func<bool> TimedOut;
     }
 
@@ -30,6 +32,7 @@ namespace HexMeshSpike
         public int FitIterationsUsed;
         public double MaxSurfaceDistance;
         public int CreaseVerticesSnapped;
+        public int CornerVerticesSnapped;
     }
 
     public static class GaranzhaUntangler3D
@@ -41,31 +44,46 @@ namespace HexMeshSpike
             public int Role; // 0=a, 1=b, 2=c, 3=o
         }
 
-        sealed class CreaseIndex
+        sealed class FeatureIndex
         {
             public readonly List<(Vector3d a, Vector3d b)> Segments = new List<(Vector3d a, Vector3d b)>();
-            public readonly DMeshAABBTree3 Tree;
-            public readonly List<int> CreaseEdgeIds = new List<int>();
-            public readonly DMesh3 SourceMesh;
-
-            // Simple spatial grid hash for fast nearest crease segment lookup
+            public readonly List<Vector3d> Corners = new List<Vector3d>();
             readonly double _cellSize;
             readonly Dictionary<(int, int, int), List<int>> _grid = new Dictionary<(int, int, int), List<int>>();
 
-            public CreaseIndex(DMesh3 mesh, DMeshAABBTree3 tree, double creaseAngleDeg, double diag)
+            public FeatureIndex(DMesh3 mesh, double creaseAngleDeg, double diag)
             {
-                SourceMesh = mesh;
-                Tree = tree;
                 var topo = new MeshTopology(mesh) { CreaseAngle = creaseAngleDeg };
                 topo.Compute();
+
+                var vtxNbrs = new Dictionary<int, List<int>>();
                 foreach (int eid in topo.CreaseEdges)
                 {
                     var ev = mesh.GetEdgeV(eid);
                     Segments.Add((mesh.GetVertex(ev.a), mesh.GetVertex(ev.b)));
-                    CreaseEdgeIds.Add(eid);
+                    if (!vtxNbrs.TryGetValue(ev.a, out var la)) vtxNbrs[ev.a] = la = new List<int>(2);
+                    la.Add(ev.b);
+                    if (!vtxNbrs.TryGetValue(ev.b, out var lb)) vtxNbrs[ev.b] = lb = new List<int>(2);
+                    lb.Add(ev.a);
                 }
 
-                _cellSize = Math.Max(diag * 0.04, 1e-12);
+                // Feature corners: >= 3 incident crease edges, or 2 crease edges bending sharper than 145 deg
+                double cosCorner = Math.Cos(145.0 * Math.PI / 180.0);
+                foreach (var kv in vtxNbrs.OrderBy(x => x.Key))
+                {
+                    if (kv.Value.Count != 2)
+                    {
+                        Corners.Add(mesh.GetVertex(kv.Key));
+                        continue;
+                    }
+                    Vector3d p = mesh.GetVertex(kv.Key);
+                    Vector3d d0 = (mesh.GetVertex(kv.Value[0]) - p).Normalized;
+                    Vector3d d1 = (mesh.GetVertex(kv.Value[1]) - p).Normalized;
+                    if (d0.Dot(d1) > cosCorner)
+                        Corners.Add(p);
+                }
+
+                _cellSize = Math.Max(diag * 0.035, 1e-12);
                 for (int si = 0; si < Segments.Count; si++)
                 {
                     var (a, b) = Segments[si];
@@ -77,11 +95,7 @@ namespace HexMeshSpike
                     for (int z = z0; z <= z1; z++)
                     {
                         var key = (x, y, z);
-                        if (!_grid.TryGetValue(key, out var list))
-                        {
-                            list = new List<int>();
-                            _grid[key] = list;
-                        }
+                        if (!_grid.TryGetValue(key, out var list)) _grid[key] = list = new List<int>();
                         list.Add(si);
                     }
                 }
@@ -97,26 +111,22 @@ namespace HexMeshSpike
                 int r = (int)Math.Ceiling(maxDist / _cellSize);
                 if (r > 3) r = 3;
                 int cx = Cell(p.x), cy = Cell(p.y), cz = Cell(p.z);
-                var seen = new HashSet<int>();
                 double bestSq = maxDist * maxDist;
                 bool found = false;
+                var seen = new HashSet<int>();
                 for (int x = cx - r; x <= cx + r; x++)
                 for (int y = cy - r; y <= cy + r; y++)
                 for (int z = cz - r; z <= cz + r; z++)
                 {
                     if (!_grid.TryGetValue((x, y, z), out var list)) continue;
-                    foreach (int si in list)
+                    for (int li = 0; li < list.Count; li++)
                     {
+                        int si = list[li];
                         if (!seen.Add(si)) continue;
                         var (a, b) = Segments[si];
                         Vector3d q = ClosestPointOnSegment(p, a, b);
                         double dsq = (q - p).LengthSquared;
-                        if (dsq < bestSq)
-                        {
-                            bestSq = dsq;
-                            nearest = q;
-                            found = true;
-                        }
+                        if (dsq < bestSq) { bestSq = dsq; nearest = q; found = true; }
                     }
                 }
                 if (found) dist = Math.Sqrt(bestSq);
@@ -149,32 +159,21 @@ namespace HexMeshSpike
             int nh = hexMesh.NumHexes;
             if (nh == 0) return result;
 
-            // Build incidence from vertices to hex corner tets
-            var vtxTets = new List<TetRef>[nv];
-            for (int i = 0; i < nv; i++) vtxTets[i] = new List<TetRef>(8);
-            var isBoundaryVtx = new bool[nv];
-            var vtxBoundaryNeighbors = new List<int>[nv];
-            var vtxAllNeighbors = new HashSet<int>[nv];
-            for (int i = 0; i < nv; i++) vtxAllNeighbors[i] = new HashSet<int>();
+            var verts = hexMesh.Vertices;
+            var hexes = hexMesh.Hexes;
 
-            var faceCounts = new Dictionary<QuadKey, int>();
+            // Flat CSR incidence arrays for fast zero-indirection sweeps
+            var vtxTetCounts = new int[nv];
+            var vtxHexCounts = new int[nv];
+            var faceCounts = new Dictionary<QuadKey, int>(nh * 3);
+
             for (int hid = 0; hid < nh; hid++)
             {
-                var h = hexMesh.Hexes[hid];
-                for (int c = 0; c < 8; c++)
+                var h = hexes[hid];
+                for (int i = 0; i < 8; i++)
                 {
-                    var ct = SpikeHexMesh.CornerTets[c];
-                    vtxTets[h[ct[0]]].Add(new TetRef { HexId = hid, CornerId = c, Role = 0 });
-                    vtxTets[h[ct[1]]].Add(new TetRef { HexId = hid, CornerId = c, Role = 1 });
-                    vtxTets[h[ct[2]]].Add(new TetRef { HexId = hid, CornerId = c, Role = 2 });
-                    vtxTets[h[ct[3]]].Add(new TetRef { HexId = hid, CornerId = c, Role = 3 });
-                }
-                for (int e = 0; e < 12; e++)
-                {
-                    var le = SpikeHexMesh.LocalEdges[e];
-                    int a = h[le[0]], b = h[le[1]];
-                    vtxAllNeighbors[a].Add(b);
-                    vtxAllNeighbors[b].Add(a);
+                    vtxHexCounts[h[i]]++;
+                    vtxTetCounts[h[i]] += 4; // each vertex belongs to 4 corner tets per incident hex
                 }
                 for (int f = 0; f < 6; f++)
                 {
@@ -184,11 +183,34 @@ namespace HexMeshSpike
                 }
             }
 
-            var bEdgeSet = new HashSet<EdgeKey>();
+            var vtxTetStart = new int[nv + 1];
+            var vtxHexStart = new int[nv + 1];
+            for (int i = 0; i < nv; i++)
+            {
+                vtxTetStart[i + 1] = vtxTetStart[i] + vtxTetCounts[i];
+                vtxHexStart[i + 1] = vtxHexStart[i] + vtxHexCounts[i];
+            }
+            var flatTets = new TetRef[vtxTetStart[nv]];
+            var flatHexes = new int[vtxHexStart[nv]];
+            var tetCursor = (int[])vtxTetStart.Clone();
+            var hexCursor = (int[])vtxHexStart.Clone();
+
+            var isBoundaryVtx = new bool[nv];
             var vtxBQuads = new List<int[]>[nv];
+
             for (int hid = 0; hid < nh; hid++)
             {
-                var h = hexMesh.Hexes[hid];
+                var h = hexes[hid];
+                for (int i = 0; i < 8; i++)
+                    flatHexes[hexCursor[h[i]]++] = hid;
+                for (int c = 0; c < 8; c++)
+                {
+                    var ct = SpikeHexMesh.CornerTets[c];
+                    flatTets[tetCursor[h[ct[0]]]++] = new TetRef { HexId = hid, CornerId = c, Role = 0 };
+                    flatTets[tetCursor[h[ct[1]]]++] = new TetRef { HexId = hid, CornerId = c, Role = 1 };
+                    flatTets[tetCursor[h[ct[2]]]++] = new TetRef { HexId = hid, CornerId = c, Role = 2 };
+                    flatTets[tetCursor[h[ct[3]]]++] = new TetRef { HexId = hid, CornerId = c, Role = 3 };
+                }
                 for (int f = 0; f < 6; f++)
                 {
                     var lf = SpikeHexMesh.LocalFaces[f];
@@ -197,53 +219,83 @@ namespace HexMeshSpike
                     var q = new[] { h[lf[0]], h[lf[1]], h[lf[2]], h[lf[3]] };
                     for (int k = 0; k < 4; k++)
                     {
-                        int u = q[k], v = q[(k + 1) & 3];
+                        int u = q[k];
                         isBoundaryVtx[u] = true;
-                        bEdgeSet.Add(new EdgeKey(u, v));
-                        vtxBQuads[u] ??= new List<int[]>(4);
-                        vtxBQuads[u].Add(q);
+                        (vtxBQuads[u] ??= new List<int[]>(4)).Add(q);
                     }
                 }
             }
-            foreach (var ek in bEdgeSet)
-            {
-                vtxBoundaryNeighbors[ek.A] ??= new List<int>(4);
-                vtxBoundaryNeighbors[ek.B] ??= new List<int>(4);
-                vtxBoundaryNeighbors[ek.A].Add(ek.B);
-                vtxBoundaryNeighbors[ek.B].Add(ek.A);
-            }
 
+            // Compute local edge length per vertex & deterministic vertex coloring (vertices sharing a hex get different colors)
+            var localEdge = new double[nv];
+            Array.Fill(localEdge, double.MaxValue);
+            for (int hid = 0; hid < nh; hid++)
+            {
+                var h = hexes[hid];
+                for (int e = 0; e < 12; e++)
+                {
+                    var le = SpikeHexMesh.LocalEdges[e];
+                    int a = h[le[0]], b = h[le[1]];
+                    double len = (verts[b] - verts[a]).Length;
+                    if (len > 0)
+                    {
+                        if (len < localEdge[a]) localEdge[a] = len;
+                        if (len < localEdge[b]) localEdge[b] = len;
+                    }
+                }
+            }
+            for (int i = 0; i < nv; i++)
+                if (localEdge[i] == double.MaxValue) localEdge[i] = targetDiag * 0.05;
+
+            var colorOf = new int[nv];
+            Array.Fill(colorOf, -1);
+            var usedColors = new HashSet<int>(32);
+            int maxColor = 0;
+            for (int vid = 0; vid < nv; vid++)
+            {
+                if (vtxHexCounts[vid] == 0) continue;
+                usedColors.Clear();
+                for (int hi = vtxHexStart[vid]; hi < vtxHexStart[vid + 1]; hi++)
+                {
+                    var h = hexes[flatHexes[hi]];
+                    for (int k = 0; k < 8; k++)
+                    {
+                        int c = colorOf[h[k]];
+                        if (c >= 0) usedColors.Add(c);
+                    }
+                }
+                int chosen = 0;
+                while (usedColors.Contains(chosen)) chosen++;
+                colorOf[vid] = chosen;
+                if (chosen > maxColor) maxColor = chosen;
+            }
+            int numColors = maxColor + 1;
+            var intColors = Enumerable.Range(0, numColors).Select(_ => new List<int>()).ToArray();
+            var bndColors = Enumerable.Range(0, numColors).Select(_ => new List<int>()).ToArray();
             var boundaryVids = new List<int>();
             var interiorVids = new List<int>();
-            for (int i = 0; i < nv; i++)
+            for (int vid = 0; vid < nv; vid++)
             {
-                if (vtxTets[i].Count == 0) continue;
-                if (isBoundaryVtx[i]) boundaryVids.Add(i);
-                else interiorVids.Add(i);
+                int c = colorOf[vid];
+                if (c < 0) continue;
+                if (isBoundaryVtx[vid]) { bndColors[c].Add(vid); boundaryVids.Add(vid); }
+                else { intColors[c].Add(vid); interiorVids.Add(vid); }
             }
 
-            // Compute local edge length per vertex for clamping and crease search
-            var localEdge = new double[nv];
-            for (int i = 0; i < nv; i++)
-            {
-                double minLen = double.MaxValue;
-                foreach (int nb in vtxAllNeighbors[i])
-                {
-                    double len = (hexMesh.Vertices[nb] - hexMesh.Vertices[i]).Length;
-                    if (len > 0 && len < minLen) minLen = len;
-                }
-                localEdge[i] = minLen < double.MaxValue ? minLen : targetDiag * 0.05;
-            }
+            // Use parallel execution inside each independent color (bit-identical to serial!)
+            bool useParallel = nv >= 256;
 
-            // Helper: nearest point on target surface
-            Vector3d ProjectToSurface(in Vector3d p)
+            Vector3d ProjectToSurface(in Vector3d p, out Vector3d triNormal)
             {
-                int tid = targetTree.FindNearestTriangle(p, out double distSq);
+                triNormal = Vector3d.AxisZ;
+                int tid = targetTree.FindNearestTriangle(p, out _);
                 if (tid == DMesh3.InvalidID) return p;
                 Vector3d v0 = default, v1 = default, v2 = default;
                 targetTree.Mesh.GetTriVertices(tid, ref v0, ref v1, ref v2);
-                var tri = new Triangle3d(v0, v1, v2);
-                var q = new DistPoint3Triangle3(p, tri).Compute();
+                Vector3d n = (v1 - v0).Cross(v2 - v0);
+                double nl = n.Length;
+                if (nl > 0) triNormal = n / nl;
+                var q = new DistPoint3Triangle3(p, new Triangle3d(v0, v1, v2)).Compute();
                 return q.TriangleClosest;
             }
 
@@ -253,57 +305,54 @@ namespace HexMeshSpike
                 return tid == DMesh3.InvalidID ? 0.0 : Math.Sqrt(Math.Max(0.0, distSq));
             }
 
-            bool AllIncidentTetsPositive(int vid, in Vector3d pos)
+            // Exact validity check on all incident hexes: 8 corner tets + 9th principal-axes subtet + Verdict SJ > 0
+            bool AllIncidentHexesValid(int vid, in Vector3d pos, out double minSJ)
             {
-                Vector3d saved = hexMesh.Vertices[vid];
-                hexMesh.Vertices[vid] = pos;
-                bool ok = true;
-                var list = vtxTets[vid];
-                for (int i = 0; i < list.Count; i++)
+                minSJ = double.MaxValue;
+                int hs = vtxHexStart[vid], he = vtxHexStart[vid + 1];
+                for (int hi = hs; hi < he; hi++)
                 {
-                    var tr = list[i];
-                    var h = hexMesh.Hexes[tr.HexId];
-                    var ct = SpikeHexMesh.CornerTets[tr.CornerId];
-                    Vector3d pa = hexMesh.Vertices[h[ct[0]]];
-                    Vector3d pb = hexMesh.Vertices[h[ct[1]]];
-                    Vector3d pc = hexMesh.Vertices[h[ct[2]]];
-                    Vector3d pd = hexMesh.Vertices[h[ct[3]]];
-                    if (ExactPredicates.Orient3d(pd, pa, pb, pc) <= 0)
-                    {
-                        ok = false;
-                        break;
-                    }
+                    var h = hexes[flatHexes[hi]];
+                    Vector3d p0 = h[0] == vid ? pos : verts[h[0]];
+                    Vector3d p1 = h[1] == vid ? pos : verts[h[1]];
+                    Vector3d p2 = h[2] == vid ? pos : verts[h[2]];
+                    Vector3d p3 = h[3] == vid ? pos : verts[h[3]];
+                    Vector3d p4 = h[4] == vid ? pos : verts[h[4]];
+                    Vector3d p5 = h[5] == vid ? pos : verts[h[5]];
+                    Vector3d p6 = h[6] == vid ? pos : verts[h[6]];
+                    Vector3d p7 = h[7] == vid ? pos : verts[h[7]];
+
+                    // 8 exact corner Orient3d checks
+                    if (ExactPredicates.Orient3d(p0, p1, p3, p4) <= 0 ||
+                        ExactPredicates.Orient3d(p1, p2, p0, p5) <= 0 ||
+                        ExactPredicates.Orient3d(p2, p3, p1, p6) <= 0 ||
+                        ExactPredicates.Orient3d(p3, p0, p2, p7) <= 0 ||
+                        ExactPredicates.Orient3d(p4, p7, p5, p0) <= 0 ||
+                        ExactPredicates.Orient3d(p5, p4, p6, p1) <= 0 ||
+                        ExactPredicates.Orient3d(p6, p5, p7, p2) <= 0 ||
+                        ExactPredicates.Orient3d(p7, p6, p4, p3) <= 0)
+                    { minSJ = -1.0; return false; }
+
+                    // 9th principal-axes exact Orient3d check
+                    Vector3d x0 = (p1 - p0) + (p2 - p3) + (p5 - p4) + (p6 - p7);
+                    Vector3d x1 = (p3 - p0) + (p2 - p1) + (p7 - p4) + (p6 - p5);
+                    Vector3d x2 = (p4 - p0) + (p5 - p1) + (p6 - p2) + (p7 - p3);
+                    if (ExactPredicates.Orient3d(Vector3d.Zero, x0, x1, x2) <= 0)
+                    { minSJ = -1.0; return false; }
+
+                    double sj = ScaledJacobianPts(p0, p1, p2, p3, p4, p5, p6, p7);
+                    if (!double.IsFinite(sj) || sj <= 1e-4)
+                    { minSJ = sj; return false; }
+                    if (sj < minSJ) minSJ = sj;
                 }
-                hexMesh.Vertices[vid] = saved;
-                return ok;
+                return true;
             }
 
-            double MinScaledTetDet(int vid, in Vector3d pos)
-            {
-                Vector3d saved = hexMesh.Vertices[vid];
-                hexMesh.Vertices[vid] = pos;
-                double minDet = double.MaxValue;
-                var list = vtxTets[vid];
-                for (int i = 0; i < list.Count; i++)
-                {
-                    var tr = list[i];
-                    var h = hexMesh.Hexes[tr.HexId];
-                    var ct = SpikeHexMesh.CornerTets[tr.CornerId];
-                    double s = hexRestEdgeLen[tr.HexId];
-                    Vector3d e0 = (hexMesh.Vertices[h[ct[0]]] - hexMesh.Vertices[h[ct[3]]]) / s;
-                    Vector3d e1 = (hexMesh.Vertices[h[ct[1]]] - hexMesh.Vertices[h[ct[3]]]) / s;
-                    Vector3d e2 = (hexMesh.Vertices[h[ct[2]]] - hexMesh.Vertices[h[ct[3]]]) / s;
-                    double d = e0.Dot(e1.Cross(e2));
-                    if (d < minDet) minDet = d;
-                }
-                hexMesh.Vertices[vid] = saved;
-                return minDet;
-            }
-
-            // Detect sharp boundary vertices on the hex skin (dihedral > creaseAngle) to attract to input creases
-            var creaseIndex = new CreaseIndex(targetSurface, targetTree, settings.CreaseAngleDeg, targetDiag);
+            // Detect sharp boundary ridge & corner vertices on the hex skin
+            var featIdx = new FeatureIndex(targetSurface, settings.CreaseAngleDeg, targetDiag);
             var isHexCreaseVtx = new bool[nv];
-            if (creaseIndex.Segments.Count > 0)
+            var isHexCornerVtx = new bool[nv];
+            if (featIdx.Segments.Count > 0)
             {
                 double cosThresh = Math.Cos(settings.CreaseAngleDeg * Math.PI / 180.0);
                 foreach (int vid in boundaryVids)
@@ -315,8 +364,7 @@ namespace HexMeshSpike
                     for (int i = 0; i < qs.Count; i++)
                     {
                         var q = qs[i];
-                        Vector3d n = (hexMesh.Vertices[q[1]] - hexMesh.Vertices[q[0]])
-                            .Cross(hexMesh.Vertices[q[2]] - hexMesh.Vertices[q[0]]);
+                        Vector3d n = (verts[q[1]] - verts[q[0]]).Cross(verts[q[2]] - verts[q[0]]);
                         double nl = n.Length;
                         norms[i] = nl > 0 ? n / nl : Vector3d.AxisZ;
                     }
@@ -324,154 +372,234 @@ namespace HexMeshSpike
                         for (int j = i + 1; j < norms.Length; j++)
                             if (norms[i].Dot(norms[j]) < cosThresh) { sharp = true; break; }
                     isHexCreaseVtx[vid] = sharp;
+
+                    if (qs.Count == 3)
+                    {
+                        isHexCornerVtx[vid] = true;
+                    }
+                    else if (norms.Length >= 3)
+                    {
+                        bool isCorner = false;
+                        for (int i = 0; i < norms.Length && !isCorner; i++)
+                            for (int j = i + 1; j < norms.Length && !isCorner; j++)
+                            {
+                                if (norms[i].Dot(norms[j]) >= cosThresh) continue;
+                                for (int k = j + 1; k < norms.Length; k++)
+                                {
+                                    if (norms[i].Dot(norms[k]) < cosThresh && norms[j].Dot(norms[k]) < cosThresh)
+                                    { isCorner = true; break; }
+                                }
+                            }
+                        isHexCornerVtx[vid] = isCorner;
+                    }
                 }
             }
 
-            // Precompute current target position per boundary vertex (updated each outer iteration)
-            var bTarget = new Dictionary<int, Vector3d>(boundaryVids.Count);
+            // 1-to-1 greedy snapping of input feature corners to closest hex corner vertices
+            var cornerPinTarget = new Dictionary<int, Vector3d>();
+            void RebuildCornerPins()
+            {
+                cornerPinTarget.Clear();
+                if (featIdx.Corners.Count > 0 && featIdx.Corners.Count <= 2000 && boundaryVids.Count > 0)
+                {
+                    var usedV = new HashSet<int>();
+                    foreach (var cp in featIdx.Corners)
+                    {
+                        int bestV = -1;
+                        double bestD2 = double.MaxValue;
+                        for (int bi = 0; bi < boundaryVids.Count; bi++)
+                        {
+                            int vid = boundaryVids[bi];
+                            if (!isHexCornerVtx[vid] || usedV.Contains(vid)) continue;
+                            double maxR = localEdge[vid] * 0.90;
+                            double d2 = (verts[vid] - cp).LengthSquared;
+                            if (d2 <= maxR * maxR && d2 < bestD2)
+                            { bestD2 = d2; bestV = vid; }
+                        }
+                        if (bestV >= 0)
+                        {
+                            usedV.Add(bestV);
+                            cornerPinTarget[bestV] = cp;
+                        }
+                    }
+                }
+                result.CornerVerticesSnapped = cornerPinTarget.Count;
+            }
+            RebuildCornerPins();
+
+            var bTarget = new Vector3d[nv];
+            var bSmoothTarget = new Vector3d[nv];
+            var hasTarget = new bool[nv];
+            foreach (int vid in boundaryVids) hasTarget[vid] = true;
+
             void RefreshTargets(bool includeCreases)
             {
-                int snapped = 0;
-                foreach (int vid in boundaryVids)
+                var snappedCount = new int[boundaryVids.Count];
+                void ComputeOne(int bi)
                 {
-                    Vector3d p = hexMesh.Vertices[vid];
-                    Vector3d sp = ProjectToSurface(p);
-                    if (includeCreases && isHexCreaseVtx[vid] &&
-                        creaseIndex.FindNearestCreasePoint(sp, localEdge[vid] * 0.75, out Vector3d cp, out _))
+                    int vid = boundaryVids[bi];
+                    Vector3d p = verts[vid];
+                    Vector3d sp = ProjectToSurface(p, out _);
+                    bSmoothTarget[vid] = sp;
+                    if (includeCreases && cornerPinTarget.TryGetValue(vid, out Vector3d pinned))
                     {
-                        // Only snap if close to the surface projection (avoid pulling far across thin features)
-                        if ((cp - sp).Length <= localEdge[vid] * 0.65)
+                        bTarget[vid] = pinned;
+                        snappedCount[bi] = 1;
+                        return;
+                    }
+                    if (includeCreases && featIdx.Segments.Count > 0 && isHexCreaseVtx[vid])
+                    {
+                        double le = localEdge[vid];
+                        if (featIdx.FindNearestCreasePoint(sp, le * 0.65, out Vector3d cp, out _))
                         {
                             bTarget[vid] = cp;
-                            snapped++;
-                            continue;
+                            snappedCount[bi] = 1;
+                            return;
                         }
                     }
                     bTarget[vid] = sp;
                 }
-                result.CreaseVerticesSnapped = snapped;
+                if (useParallel) Parallel.For(0, boundaryVids.Count, ComputeOne);
+                else for (int bi = 0; bi < boundaryVids.Count; bi++) ComputeOne(bi);
+                int sum = 0;
+                for (int i = 0; i < snappedCount.Length; i++) sum += snappedCount[i];
+                result.CreaseVerticesSnapped = sum;
             }
 
-            // Smooth + surface-pull vertex update using Garanzha (2021) regularized barrier energy
-            void SweepVertices(List<int> vids, double eps, bool strictExactGuard, double surfWeight, bool projectAfter)
+            // Full 3x3 symmetric Gauss-Newton vertex update (deterministic per color!)
+            void UpdateVertex(int vid, double eps, bool strictExactGuard, double surfWeight)
             {
+                int ts = vtxTetStart[vid], te = vtxTetStart[vid + 1];
+                if (ts == te) return;
+
                 double theta = settings.ShapeWeight;
-                foreach (int vid in vids)
+                Vector3d p = verts[vid];
+                double curE = 0.0;
+                double gx = 0, gy = 0, gz = 0;
+                double h00 = 0, h01 = 0, h02 = 0, h11 = 0, h12 = 0, h22 = 0;
+
+                for (int i = ts; i < te; i++)
                 {
-                    var tets = vtxTets[vid];
-                    if (tets.Count == 0) continue;
+                    EvalTetEnergyGradHess(hexMesh, flatTets[i], hexRestEdgeLen[flatTets[i].HexId], eps, theta,
+                        out double eTet, out Vector3d g, out double th00, out double th01, out double th02, out double th11, out double th12, out double th22);
+                    curE += eTet;
+                    gx += g.x; gy += g.y; gz += g.z;
+                    h00 += th00; h01 += th01; h02 += th02;
+                    h11 += th11; h12 += th12; h22 += th22;
+                }
 
-                    Vector3d p = hexMesh.Vertices[vid];
-                    double curE = 0.0;
-                    Vector3d grad = Vector3d.Zero;
-                    double hessDiag = 0.0;
+                bool pull = surfWeight > 0.0 && hasTarget[vid];
+                Vector3d tgt = pull ? bTarget[vid] : default;
+                double invS2 = 0.0;
+                if (pull)
+                {
+                    double le = localEdge[vid];
+                    invS2 = 1.0 / (le * le + 1e-30);
+                    double dx = p.x - tgt.x, dy = p.y - tgt.y, dz = p.z - tgt.z;
+                    curE += 0.5 * surfWeight * (dx * dx + dy * dy + dz * dz) * invS2;
+                    double w = surfWeight * invS2;
+                    gx += w * dx; gy += w * dy; gz += w * dz;
+                    h00 += w; h11 += w; h22 += w;
+                }
 
-                    for (int i = 0; i < tets.Count; i++)
+                double gNorm = Math.Sqrt(gx * gx + gy * gy + gz * gz);
+                if (!double.IsFinite(gNorm) || gNorm <= 1e-14) return;
+
+                // Solve (H + lambda*I) * step = -grad analytically
+                double trace = h00 + h11 + h22;
+                double damp = Math.Max(1e-9, 1e-4 * Math.Abs(trace));
+                Vector3d step;
+                if (!SolveSym3x3(h00 + damp, h01, h02, h11 + damp, h12, h22 + damp, -gx, -gy, -gz, out step) ||
+                    (step.x * gx + step.y * gy + step.z * gz) >= 0.0)
+                {
+                    double invH = 1.0 / Math.Max(1e-12, trace / 3.0 + damp);
+                    step = new Vector3d(-gx * invH, -gy * invH, -gz * invH);
+                }
+
+                double maxMove = 0.45 * localEdge[vid];
+                double sLen = step.Length;
+                if (!double.IsFinite(sLen) || sLen <= 1e-15) return;
+                if (sLen > maxMove) step *= (maxMove / sLen);
+
+                double alpha = 1.0;
+                for (int ls = 0; ls < 8; ls++)
+                {
+                    Vector3d cand = p + alpha * step;
+                    if (!double.IsFinite(cand.x) || !double.IsFinite(cand.y) || !double.IsFinite(cand.z))
+                    { alpha *= 0.5; continue; }
+                    if (strictExactGuard && !AllIncidentHexesValid(vid, cand, out _))
+                    { alpha *= 0.5; continue; }
+
+                    double newE = 0.0;
+                    bool ok = true;
+                    for (int i = ts; i < te; i++)
                     {
-                        EvalTetEnergyAndGrad(hexMesh, tets[i], hexRestEdgeLen[tets[i].HexId], eps, theta,
-                            out double eTet, out Vector3d gTet, out double hTet);
-                        curE += eTet;
-                        grad += gTet;
-                        hessDiag += hTet;
+                        double eTet = EvalTetEnergyOnlyPos(hexMesh, flatTets[i], vid, cand, hexRestEdgeLen[flatTets[i].HexId], eps, theta);
+                        if (!double.IsFinite(eTet)) { ok = false; break; }
+                        newE += eTet;
                     }
-
-                    if (surfWeight > 0.0 && bTarget.TryGetValue(vid, out Vector3d tgt))
+                    if (ok && pull)
                     {
-                        double invS2 = 1.0 / (localEdge[vid] * localEdge[vid] + 1e-30);
-                        Vector3d diff = p - tgt;
-                        curE += 0.5 * surfWeight * diff.LengthSquared * invS2;
-                        grad += surfWeight * diff * invS2;
-                        hessDiag += surfWeight * invS2;
+                        Vector3d d = cand - tgt;
+                        newE += 0.5 * surfWeight * d.LengthSquared * invS2;
                     }
-
-                    double gLen = grad.Length;
-                    if (!double.IsFinite(gLen) || gLen <= 1e-14 || !double.IsFinite(hessDiag) || hessDiag <= 1e-14)
-                        continue;
-
-                    Vector3d step = -grad / hessDiag;
-                    double maxMove = 0.45 * localEdge[vid];
-                    double sLen = step.Length;
-                    if (sLen > maxMove) step *= (maxMove / sLen);
-
-                    double alpha = 1.0;
-                    bool accepted = false;
-                    for (int ls = 0; ls < 8; ls++)
+                    if (ok && newE <= curE + 1e-12)
                     {
-                        Vector3d cand = p + alpha * step;
-                        if (projectAfter && isBoundaryVtx[vid])
-                            cand = bTarget.TryGetValue(vid, out Vector3d t) ? (0.5 * cand + 0.5 * t) : cand;
-
-                        if (!double.IsFinite(cand.x) || !double.IsFinite(cand.y) || !double.IsFinite(cand.z))
-                        {
-                            alpha *= 0.5;
-                            continue;
-                        }
-                        if (strictExactGuard && !AllIncidentTetsPositive(vid, cand))
-                        {
-                            alpha *= 0.5;
-                            continue;
-                        }
-
-                        // Evaluate candidate energy
-                        hexMesh.Vertices[vid] = cand;
-                        double newE = 0.0;
-                        bool ok = true;
-                        for (int i = 0; i < tets.Count; i++)
-                        {
-                            double eTet = EvalTetEnergyOnly(hexMesh, tets[i], hexRestEdgeLen[tets[i].HexId], eps, theta);
-                            if (!double.IsFinite(eTet)) { ok = false; break; }
-                            newE += eTet;
-                        }
-                        if (ok && surfWeight > 0.0 && bTarget.TryGetValue(vid, out Vector3d t2))
-                        {
-                            double invS2 = 1.0 / (localEdge[vid] * localEdge[vid] + 1e-30);
-                            newE += 0.5 * surfWeight * (cand - t2).LengthSquared * invS2;
-                        }
-
-                        if (ok && newE <= curE + 1e-12)
-                        {
-                            accepted = true;
-                            break;
-                        }
-                        hexMesh.Vertices[vid] = p;
-                        alpha *= 0.5;
+                        verts[vid] = cand;
+                        return;
                     }
-                    if (!accepted) hexMesh.Vertices[vid] = p;
+                    alpha *= 0.5;
                 }
             }
 
-            int CountInvalidCorners(out double minSigma)
+            void SweepColorLists(List<int>[] colorLists, double eps, bool strictExactGuard, double surfWeight)
+            {
+                for (int c = 0; c < numColors; c++)
+                {
+                    var list = colorLists[c];
+                    if (list.Count == 0) continue;
+                    if (useParallel && list.Count >= 32)
+                        Parallel.For(0, list.Count, idx => UpdateVertex(list[idx], eps, strictExactGuard, surfWeight));
+                    else
+                        for (int idx = 0; idx < list.Count; idx++) UpdateVertex(list[idx], eps, strictExactGuard, surfWeight);
+                }
+            }
+
+            int CountInvalidHexes(out double minSigma)
             {
                 int bad = 0;
                 minSigma = double.MaxValue;
                 for (int hid = 0; hid < nh; hid++)
                 {
-                    var h = hexMesh.Hexes[hid];
+                    var h = hexes[hid];
                     double s = hexRestEdgeLen[hid];
+                    bool hexBad = false;
                     for (int c = 0; c < 8; c++)
                     {
                         var ct = SpikeHexMesh.CornerTets[c];
-                        Vector3d pa = hexMesh.Vertices[h[ct[0]]];
-                        Vector3d pb = hexMesh.Vertices[h[ct[1]]];
-                        Vector3d pc = hexMesh.Vertices[h[ct[2]]];
-                        Vector3d pd = hexMesh.Vertices[h[ct[3]]];
-                        int o = ExactPredicates.Orient3d(pd, pa, pb, pc);
-                        if (o <= 0) bad++;
+                        Vector3d pa = verts[h[ct[0]]], pb = verts[h[ct[1]]], pc = verts[h[ct[2]]], pd = verts[h[ct[3]]];
+                        if (ExactPredicates.Orient3d(pd, pa, pb, pc) <= 0) hexBad = true;
                         Vector3d e0 = (pa - pd) / s, e1 = (pb - pd) / s, e2 = (pc - pd) / s;
                         double d = e0.Dot(e1.Cross(e2));
                         if (d < minSigma) minSigma = d;
                     }
+                    Vector3d p0 = verts[h[0]], p1 = verts[h[1]], p2 = verts[h[2]], p3 = verts[h[3]];
+                    Vector3d p4 = verts[h[4]], p5 = verts[h[5]], p6 = verts[h[6]], p7 = verts[h[7]];
+                    Vector3d x0 = (p1 - p0) + (p2 - p3) + (p5 - p4) + (p6 - p7);
+                    Vector3d x1 = (p3 - p0) + (p2 - p1) + (p7 - p4) + (p6 - p5);
+                    Vector3d x2 = (p4 - p0) + (p5 - p1) + (p6 - p2) + (p7 - p3);
+                    if (ExactPredicates.Orient3d(Vector3d.Zero, x0, x1, x2) <= 0) hexBad = true;
+                    double sj = ScaledJacobianPts(p0, p1, p2, p3, p4, p5, p6, p7);
+                    if (!double.IsFinite(sj) || sj <= 0.0) hexBad = true;
+                    if (hexBad) bad++;
                 }
                 return bad;
             }
 
-            // Phase 1: Softly pull boundary vertices toward the target surface in progressive steps,
-            // interleaved with interior + boundary Garanzha barrier smoothing.
-            // Using progressive steps prevents deep inversions when dual hexes lie across curved faces.
-            int badStart = CountInvalidCorners(out double minSigStart);
+            // Phase 1: Untangle if raw mesh has any invalid hex
+            int badStart = CountInvalidHexes(out double minSigStart);
             if (badStart > 0)
             {
-                // Untangle raw mesh first (rare, e.g. from pinched/warped transition geometry)
                 double eps = Math.Max(1e-3, Math.Sqrt(Math.Max(0.0, -minSigStart)) * 0.5);
                 for (int stage = 0; stage < settings.MaxUntangleStages; stage++)
                 {
@@ -479,51 +607,81 @@ namespace HexMeshSpike
                     result.UntangleStagesUsed++;
                     for (int sw = 0; sw < settings.UntangleSweepsPerStage; sw++)
                     {
-                        SweepVertices(interiorVids, eps, strictExactGuard: false, surfWeight: 0.0, projectAfter: false);
-                        SweepVertices(boundaryVids, eps, strictExactGuard: false, surfWeight: 0.0, projectAfter: false);
+                        SweepColorLists(intColors, eps, false, 0.0);
+                        SweepColorLists(bndColors, eps, false, 0.0);
                     }
-                    int badNow = CountInvalidCorners(out double minSigNow);
-                    if (badNow == 0) break;
+                    if (CountInvalidHexes(out double minSigNow) == 0) break;
                     eps = Math.Max(1e-6, Math.Min(eps * 0.5, Math.Sqrt(Math.Max(0.0, -minSigNow)) * 0.25 + 1e-6));
                 }
             }
 
-            // Phase 2: Iterative boundary projection + crease snapping + exact-guarded Garanzha smoothing
-            bool isAllValid = CountInvalidCorners(out _) == 0;
+            // Phase 2: Iterative interior-first relaxation + progressive guarded surface/crease/corner snapping
+            bool isAllValid = CountInvalidHexes(out _) == 0;
             for (int iter = 0; iter < settings.FitOuterIterations; iter++)
             {
                 if (settings.TimedOut != null && settings.TimedOut()) break;
                 result.FitIterationsUsed++;
+
+                // Relax interior first so boundary vertices have room to snap cleanly onto features
+                double epsSmooth = isAllValid ? 0.0 : 1e-3;
+                for (int sw = 0; sw < settings.SmoothSweepsPerIter; sw++)
+                    SweepColorLists(intColors, epsSmooth, isAllValid, 0.0);
+
                 bool snapCreases = iter >= 1;
+                if (iter == 1) RebuildCornerPins();
                 RefreshTargets(snapCreases);
 
-                // Direct guarded projection pass (attempts full snap, falls back to 0.75, 0.5, 0.25, 0.1)
-                double blendTarget = (iter < 2) ? 0.65 : 1.0;
-                foreach (int vid in boundaryVids)
+                double blendGoal = iter == 0 ? 0.65 : (iter == 1 ? 0.85 : 1.0);
+                double smoothFloor = iter == 0 ? 0.10 : (iter == 1 ? 0.13 : 0.16);
+                double creaseFloor = 0.20;
+
+                // Parallel-safe per-color projection onto targets with strict 9-subtet & separate smooth/crease SJ floors
+                for (int c = 0; c < numColors; c++)
                 {
-                    Vector3d p = hexMesh.Vertices[vid];
-                    Vector3d tgt = bTarget[vid];
-                    Vector3d goal = p + blendTarget * (tgt - p);
-                    double[] alphas = { 1.0, 0.7, 0.45, 0.25, 0.1 };
-                    foreach (double a in alphas)
+                    var list = bndColors[c];
+                    if (list.Count == 0) continue;
+                    void ProjOne(int idx)
                     {
-                        Vector3d cand = p + a * (goal - p);
-                        if (!isAllValid || AllIncidentTetsPositive(vid, cand))
+                        int vid = list[idx];
+                        Vector3d p = verts[vid];
+                        Vector3d goal = p + blendGoal * (bTarget[vid] - p);
+                        bool isFeatureSnap = (bTarget[vid] - bSmoothTarget[vid]).LengthSquared > 1e-24;
+                        double primaryFloor = isFeatureSnap ? creaseFloor : smoothFloor;
+                        double[] alphas = { 1.0, 0.8, 0.6, 0.4, 0.25, 0.12 };
+                        foreach (double a in alphas)
                         {
-                            // Avoid dropping quality catastrophically during early passes
-                            if (isAllValid && iter < settings.FitOuterIterations - 2)
+                            Vector3d cand = p + a * (goal - p);
+                            if (!isAllValid) { verts[vid] = cand; return; }
+                            if (AllIncidentHexesValid(vid, cand, out double candSJ) && candSJ >= primaryFloor)
+                            { verts[vid] = cand; return; }
+                        }
+                        if (!isAllValid) return;
+
+                        Vector3d smoothGoal = p + blendGoal * (bSmoothTarget[vid] - p);
+                        if (isFeatureSnap)
+                        {
+                            foreach (double a in alphas)
                             {
-                                double minD = MinScaledTetDet(vid, cand);
-                                if (minD <= 0.01) continue;
+                                Vector3d cand = p + a * (smoothGoal - p);
+                                if (AllIncidentHexesValid(vid, cand, out double candSJ) && candSJ >= smoothFloor)
+                                { verts[vid] = cand; return; }
                             }
-                            hexMesh.Vertices[vid] = cand;
-                            break;
+                        }
+                        else if (AllIncidentHexesValid(vid, p, out double curSJ) && curSJ < smoothFloor)
+                        {
+                            foreach (double a in new[] { 0.5, 0.25, 0.1 })
+                            {
+                                Vector3d cand = p + a * (smoothGoal - p);
+                                if (AllIncidentHexesValid(vid, cand, out double candSJ) && candSJ >= curSJ)
+                                { verts[vid] = cand; return; }
+                            }
                         }
                     }
+                    if (useParallel && list.Count >= 32) Parallel.For(0, list.Count, ProjOne);
+                    else for (int idx = 0; idx < list.Count; idx++) ProjOne(idx);
                 }
 
-                // If any step introduced inversions (only possible if isAllValid was false), run barrier untangle
-                int badNow = CountInvalidCorners(out double minSigNow);
+                int badNow = CountInvalidHexes(out double minSigNow);
                 if (badNow > 0)
                 {
                     isAllValid = false;
@@ -533,58 +691,29 @@ namespace HexMeshSpike
                         result.UntangleStagesUsed++;
                         for (int sw = 0; sw < 4; sw++)
                         {
-                            SweepVertices(interiorVids, eps, false, 0.0, false);
-                            SweepVertices(boundaryVids, eps, false, 2.0, false);
+                            SweepColorLists(intColors, eps, false, 0.0);
+                            SweepColorLists(bndColors, eps, false, 2.0);
                         }
-                        badNow = CountInvalidCorners(out minSigNow);
+                        badNow = CountInvalidHexes(out minSigNow);
                         eps *= 0.35;
                     }
                     isAllValid = (badNow == 0);
                 }
 
-                // Relax interior vertices freely (strictly exact-guarded once valid)
-                double epsSmooth = isAllValid ? 0.0 : 1e-3;
-                for (int sw = 0; sw < settings.SmoothSweepsPerIter; sw++)
-                {
-                    SweepVertices(interiorVids, epsSmooth, isAllValid, 0.0, false);
-                }
-
-                // Tangential boundary smoothing with moderate surface attraction so quads spread evenly
+                // Tangential boundary smoothing so quads distribute smoothly along curves and creases
                 if (iter < settings.FitOuterIterations - 1)
                 {
-                    double swWeight = 2.0;
-                    SweepVertices(boundaryVids, epsSmooth, isAllValid, swWeight, false);
-                    // Re-project moved boundary vertices onto surface while protecting positive/decent corner dets
-                    RefreshTargets(snapCreases);
-                    double minDetFloor = (iter < settings.FitOuterIterations - 3) ? 0.05 : 0.02;
-                    foreach (int vid in boundaryVids)
-                    {
-                        Vector3d p = hexMesh.Vertices[vid];
-                        Vector3d tgt = bTarget[vid];
-                        double[] alphas = { 1.0, 0.75, 0.5, 0.25, 0.1 };
-                        foreach (double a in alphas)
-                        {
-                            Vector3d cand = p + a * (tgt - p);
-                            if (!isAllValid)
-                            {
-                                hexMesh.Vertices[vid] = cand;
-                                break;
-                            }
-                            if (!AllIncidentTetsPositive(vid, cand)) continue;
-                            double curMin = MinScaledTetDet(vid, p);
-                            double candMin = MinScaledTetDet(vid, cand);
-                            if (candMin >= minDetFloor || candMin >= curMin * 0.85)
-                            {
-                                hexMesh.Vertices[vid] = cand;
-                                break;
-                            }
-                        }
-                    }
+                    SweepColorLists(bndColors, isAllValid ? 0.0 : 1e-3, isAllValid, 2.5);
+                }
+                else
+                {
+                    for (int sw = 0; sw < 2; sw++)
+                        SweepColorLists(intColors, 0.0, true, 0.0);
                 }
             }
 
-            // Phase 3: Final strict quality optimization on interior vertices + final untangle rescue if needed
-            if (CountInvalidCorners(out double msFinal) > 0)
+            // Phase 3: Final untangle rescue if any invalid hex remains
+            if (CountInvalidHexes(out double msFinal) > 0)
             {
                 double eps = Math.Max(1e-3, Math.Sqrt(Math.Max(0.0, -msFinal)) * 0.5);
                 for (int st = 0; st < settings.MaxUntangleStages; st++)
@@ -593,92 +722,176 @@ namespace HexMeshSpike
                     result.UntangleStagesUsed++;
                     for (int sw = 0; sw < settings.UntangleSweepsPerStage; sw++)
                     {
-                        SweepVertices(interiorVids, eps, false, 0.0, false);
-                        SweepVertices(boundaryVids, eps, false, 1.5, false);
+                        SweepColorLists(intColors, eps, false, 0.0);
+                        SweepColorLists(bndColors, eps, false, 1.5);
                     }
-                    int b = CountInvalidCorners(out double ms);
-                    if (b == 0) break;
+                    if (CountInvalidHexes(out _) == 0) break;
                     eps = Math.Max(1e-7, eps * 0.4);
                 }
             }
 
-            // Final exact-guarded quality polish: lift worst corners by alternating interior & tangential boundary sweeps
-            bool validEnd = CountInvalidCorners(out _) == 0;
+            // Phase 4: Targeted worst-hex quality polish (lift hexes with SJ < 0.25, keeping boundary on smooth surface)
+            bool validEnd = CountInvalidHexes(out _) == 0;
             if (validEnd)
             {
+                if (settings.TimedOut == null || !settings.TimedOut())
+                    SweepColorLists(intColors, 0.0, true, 0.0);
+
                 for (int pass = 0; pass < 3; pass++)
                 {
                     if (settings.TimedOut != null && settings.TimedOut()) break;
-                    SweepVertices(interiorVids, 0.0, true, 0.0, false);
-                    RefreshTargets(true);
-                    SweepVertices(boundaryVids, 0.0, true, 4.0, false);
-                    foreach (int vid in boundaryVids)
+
+                    // Collect vertices belonging to any low-quality hex (SJ < 0.25)
+                    var lowV = new HashSet<int>();
+                    for (int hid = 0; hid < nh; hid++)
                     {
-                        Vector3d p = hexMesh.Vertices[vid];
-                        Vector3d tgt = bTarget[vid];
-                        double curMin = MinScaledTetDet(vid, p);
-                        double[] alphas = { 1.0, 0.5, 0.25 };
-                        foreach (double a in alphas)
+                        var h = hexes[hid];
+                        double sj = ScaledJacobianPts(verts[h[0]], verts[h[1]], verts[h[2]], verts[h[3]],
+                                                      verts[h[4]], verts[h[5]], verts[h[6]], verts[h[7]]);
+                        if (sj < 0.25)
+                            for (int k = 0; k < 8; k++) lowV.Add(h[k]);
+                    }
+                    if (lowV.Count == 0) break;
+
+                    // Serial canonical-order polish on the tiny worst-hex subset (preserves exact determinism)
+                    var lowInt = new List<int>();
+                    var lowBnd = new List<int>();
+                    foreach (int v in lowV.OrderBy(x => x))
+                    {
+                        if (isBoundaryVtx[v]) lowBnd.Add(v);
+                        else lowInt.Add(v);
+                    }
+                    for (int isw = 0; isw < 3; isw++)
+                        foreach (int v in lowInt) UpdateVertex(v, 0.0, true, 0.0);
+
+                    foreach (int v in lowBnd)
+                    {
+                        Vector3d pSaved = verts[v];
+                        bTarget[v] = ProjectToSurface(pSaved, out _);
+                        double dBefore = DistanceToSurface(pSaved);
+                        AllIncidentHexesValid(v, pSaved, out double sjBefore);
+                        UpdateVertex(v, 0.0, true, 3.0);
+                        AllIncidentHexesValid(v, verts[v], out double sjAfter);
+                        double dAfter = DistanceToSurface(verts[v]);
+                        if (sjAfter <= sjBefore || dAfter > Math.Max(dBefore * 1.15, 0.15 * localEdge[v]))
+                            verts[v] = pSaved;
+                    }
+                    foreach (int v in lowBnd)
+                    {
+                        Vector3d p = verts[v];
+                        Vector3d tgt = bTarget[v];
+                        if (!AllIncidentHexesValid(v, p, out double curSJ)) continue;
+                        double floor = Math.Max(curSJ, 0.18);
+                        foreach (double a in new[] { 1.0, 0.6, 0.3 })
                         {
                             Vector3d cand = p + a * (tgt - p);
-                            if (AllIncidentTetsPositive(vid, cand) && MinScaledTetDet(vid, cand) >= Math.Min(curMin, 0.12))
-                            {
-                                hexMesh.Vertices[vid] = cand;
-                                break;
-                            }
+                            if (AllIncidentHexesValid(v, cand, out double candSJ) && candSJ >= floor)
+                            { verts[v] = cand; break; }
                         }
                     }
                 }
-                for (int sw = 0; sw < 4; sw++)
+                for (int sw = 0; sw < 2; sw++)
                 {
                     if (settings.TimedOut != null && settings.TimedOut()) break;
-                    SweepVertices(interiorVids, 0.0, true, 0.0, false);
+                    SweepColorLists(intColors, 0.0, true, 0.0);
                 }
             }
 
             double maxSurfDist = 0.0;
-            foreach (int vid in boundaryVids)
+            for (int i = 0; i < boundaryVids.Count; i++)
             {
-                double d = DistanceToSurface(hexMesh.Vertices[vid]);
+                double d = DistanceToSurface(verts[boundaryVids[i]]);
                 if (d > maxSurfDist) maxSurfDist = d;
             }
             result.MaxSurfaceDistance = maxSurfDist;
-            result.ValidAfterFit = CountInvalidCorners(out _) == 0;
+            result.ValidAfterFit = CountInvalidHexes(out _) == 0;
             return result;
         }
 
-        static double EvalTetEnergyOnly(SpikeHexMesh mesh, in TetRef tr, double restLen, double eps, double theta)
+        static double ScaledJacobianPts(in Vector3d p0, in Vector3d p1, in Vector3d p2, in Vector3d p3,
+                                        in Vector3d p4, in Vector3d p5, in Vector3d p6, in Vector3d p7)
+        {
+            static Vector3d N(in Vector3d v) { double l = v.Length; return l > 0.0 ? v / l : v; }
+            static double D(in Vector3d a, in Vector3d b, in Vector3d c) => a.Dot(b.Cross(c));
+
+            Vector3d l0 = N(p1 - p0), l1 = N(p2 - p1), l2 = N(p3 - p2), l3 = N(p3 - p0);
+            Vector3d l4 = N(p4 - p0), l5 = N(p5 - p1), l6 = N(p6 - p2), l7 = N(p7 - p3);
+            Vector3d l8 = N(p5 - p4), l9 = N(p6 - p5), l10 = N(p7 - p6), l11 = N(p7 - p4);
+            Vector3d x0 = N((p1 - p0) + (p2 - p3) + (p5 - p4) + (p6 - p7));
+            Vector3d x1 = N((p3 - p0) + (p2 - p1) + (p7 - p4) + (p6 - p5));
+            Vector3d x2 = N((p4 - p0) + (p5 - p1) + (p6 - p2) + (p7 - p3));
+
+            double msj = D(l0, l3, l4);
+            msj = Math.Min(msj, D(l1, -l0, l5));
+            msj = Math.Min(msj, D(l2, -l1, l6));
+            msj = Math.Min(msj, D(-l3, -l2, l7));
+            msj = Math.Min(msj, D(l11, l8, -l4));
+            msj = Math.Min(msj, D(-l8, l9, -l5));
+            msj = Math.Min(msj, D(-l9, l10, -l6));
+            msj = Math.Min(msj, D(-l10, -l11, -l7));
+            msj = Math.Min(msj, D(x0, x1, x2));
+            return msj > 1.0001 ? -1.0 : msj;
+        }
+
+        static bool SolveSym3x3(double a00, double a01, double a02, double a11, double a12, double a22,
+                                double b0, double b1, double b2, out Vector3d x)
+        {
+            double c00 = a11 * a22 - a12 * a12;
+            double c01 = a02 * a12 - a01 * a22;
+            double c02 = a01 * a12 - a02 * a11;
+            double det = a00 * c00 + a01 * c01 + a02 * c02;
+            if (!double.IsFinite(det) || Math.Abs(det) <= 1e-24)
+            {
+                x = Vector3d.Zero;
+                return false;
+            }
+            double invDet = 1.0 / det;
+            double c11 = a00 * a22 - a02 * a02;
+            double c12 = a01 * a02 - a00 * a12;
+            double c22 = a00 * a11 - a01 * a01;
+            x = new Vector3d(
+                (c00 * b0 + c01 * b1 + c02 * b2) * invDet,
+                (c01 * b0 + c11 * b1 + c12 * b2) * invDet,
+                (c02 * b0 + c12 * b1 + c22 * b2) * invDet);
+            return double.IsFinite(x.x) && double.IsFinite(x.y) && double.IsFinite(x.z);
+        }
+
+        static double EvalTetEnergyOnlyPos(SpikeHexMesh mesh, in TetRef tr, int vid, in Vector3d cand, double restLen, double eps, double theta)
         {
             var h = mesh.Hexes[tr.HexId];
             var ct = SpikeHexMesh.CornerTets[tr.CornerId];
+            var vs = mesh.Vertices;
             double invS = 1.0 / restLen;
-            Vector3d po = mesh.Vertices[h[ct[3]]];
-            Vector3d e0 = (mesh.Vertices[h[ct[0]]] - po) * invS;
-            Vector3d e1 = (mesh.Vertices[h[ct[1]]] - po) * invS;
-            Vector3d e2 = (mesh.Vertices[h[ct[2]]] - po) * invS;
+            int i0 = h[ct[0]], i1 = h[ct[1]], i2 = h[ct[2]], i3 = h[ct[3]];
+            Vector3d po = i3 == vid ? cand : vs[i3];
+            Vector3d e0 = ((i0 == vid ? cand : vs[i0]) - po) * invS;
+            Vector3d e1 = ((i1 == vid ? cand : vs[i1]) - po) * invS;
+            Vector3d e2 = ((i2 == vid ? cand : vs[i2]) - po) * invS;
 
             double det = e0.Dot(e1.Cross(e2));
             if (eps <= 0.0 && det <= 0.0) return double.PositiveInfinity;
-            double chi = (eps <= 0.0) ? det : 0.5 * (det + Math.Sqrt(det * det + 4.0 * eps * eps));
+            double chi = eps <= 0.0 ? det : 0.5 * (det + Math.Sqrt(det * det + 4.0 * eps * eps));
             if (chi <= 1e-30) return double.PositiveInfinity;
 
             double frob2 = e0.LengthSquared + e1.LengthSquared + e2.LengthSquared;
-            double chi23 = Math.Pow(chi, 2.0 / 3.0);
-            double fShape = frob2 / (3.0 * chi23);
-            double fVol = (1.0 + det * det) / (2.0 * chi);
-            return theta * fShape + (1.0 - theta) * fVol;
+            double cb = Math.Cbrt(chi);
+            double chi23 = cb * cb;
+            return theta * (frob2 / (3.0 * chi23)) + (1.0 - theta) * ((1.0 + det * det) / (2.0 * chi));
         }
 
-        static void EvalTetEnergyAndGrad(SpikeHexMesh mesh, in TetRef tr, double restLen, double eps, double theta,
-                                         out double energy, out Vector3d grad, out double hessDiag)
+        static void EvalTetEnergyGradHess(SpikeHexMesh mesh, in TetRef tr, double restLen, double eps, double theta,
+                                          out double energy, out Vector3d grad,
+                                          out double h00, out double h01, out double h02,
+                                          out double h11, out double h12, out double h22)
         {
             var h = mesh.Hexes[tr.HexId];
             var ct = SpikeHexMesh.CornerTets[tr.CornerId];
+            var vs = mesh.Vertices;
             double invS = 1.0 / restLen;
-            Vector3d po = mesh.Vertices[h[ct[3]]];
-            Vector3d e0 = (mesh.Vertices[h[ct[0]]] - po) * invS;
-            Vector3d e1 = (mesh.Vertices[h[ct[1]]] - po) * invS;
-            Vector3d e2 = (mesh.Vertices[h[ct[2]]] - po) * invS;
+            Vector3d po = vs[h[ct[3]]];
+            Vector3d e0 = (vs[h[ct[0]]] - po) * invS;
+            Vector3d e1 = (vs[h[ct[1]]] - po) * invS;
+            Vector3d e2 = (vs[h[ct[2]]] - po) * invS;
 
             Vector3d c0 = e1.Cross(e2);
             Vector3d c1 = e2.Cross(e0);
@@ -689,57 +902,61 @@ namespace HexMeshSpike
             {
                 energy = double.PositiveInfinity;
                 grad = Vector3d.Zero;
-                hessDiag = 1.0;
+                h00 = h11 = h22 = 1.0;
+                h01 = h02 = h12 = 0.0;
                 return;
             }
 
-            double r = (eps <= 0.0) ? det : Math.Sqrt(det * det + 4.0 * eps * eps);
-            double chi = (eps <= 0.0) ? det : 0.5 * (det + r);
+            double r = eps <= 0.0 ? det : Math.Sqrt(det * det + 4.0 * eps * eps);
+            double chi = eps <= 0.0 ? det : 0.5 * (det + r);
             if (chi <= 1e-30)
             {
                 energy = double.PositiveInfinity;
                 grad = Vector3d.Zero;
-                hessDiag = 1.0;
+                h00 = h11 = h22 = 1.0;
+                h01 = h02 = h12 = 0.0;
                 return;
             }
-            double dchi_dd = (eps <= 0.0) ? 1.0 : (chi / r);
+            double dchi_dd = eps <= 0.0 ? 1.0 : (chi / r);
 
             double frob2 = e0.LengthSquared + e1.LengthSquared + e2.LengthSquared;
-            double chi23 = Math.Pow(chi, 2.0 / 3.0);
-            double fShape = frob2 / (3.0 * chi23);
-            double fVol = (1.0 + det * det) / (2.0 * chi);
-            energy = theta * fShape + (1.0 - theta) * fVol;
+            double cb = Math.Cbrt(chi);
+            double chi23 = cb * cb;
+            double invChi = 1.0 / chi;
+            energy = theta * (frob2 / (3.0 * chi23)) + (1.0 - theta) * ((1.0 + det * det) * 0.5 * invChi);
 
             double dE_dF = theta / (3.0 * chi23);
             double dE_dd =
-                theta * (-(2.0 / 9.0) * frob2 / (chi23 * chi) * dchi_dd)
-                + (1.0 - theta) * (det / chi - (1.0 + det * det) / (2.0 * chi * chi) * dchi_dd);
+                theta * (-(2.0 / 9.0) * frob2 * invChi / chi23 * dchi_dd)
+                + (1.0 - theta) * (det * invChi - (1.0 + det * det) * 0.5 * invChi * invChi * dchi_dd);
 
             Vector3d g0 = (2.0 * dE_dF * e0 + dE_dd * c0) * invS;
             Vector3d g1 = (2.0 * dE_dF * e1 + dE_dd * c1) * invS;
             Vector3d g2 = (2.0 * dE_dF * e2 + dE_dd * c2) * invS;
 
-            grad = tr.Role switch
+            Vector3d cj;
+            double scaleFactor;
+            switch (tr.Role)
             {
-                0 => g0,
-                1 => g1,
-                2 => g2,
-                _ => -(g0 + g1 + g2),
-            };
+                case 0: grad = g0; cj = c0; scaleFactor = 1.0; break;
+                case 1: grad = g1; cj = c1; scaleFactor = 1.0; break;
+                case 2: grad = g2; cj = c2; scaleFactor = 1.0; break;
+                default: grad = -(g0 + g1 + g2); cj = -(c0 + c1 + c2); scaleFactor = 3.0; break;
+            }
 
-            // Positive-definite diagonal Hessian approximation (Laplacian + Gauss-Newton barrier curvature)
-            double scaleFactor = (tr.Role == 3) ? 3.0 : 1.0;
-            double cNorm2 = tr.Role switch
-            {
-                0 => c0.LengthSquared,
-                1 => c1.LengthSquared,
-                2 => c2.LengthSquared,
-                _ => (c0 + c1 + c2).LengthSquared,
-            };
+            double invS2 = invS * invS;
+            double iso = 2.0 * dE_dF * scaleFactor * invS2;
             double d2E_dd2 =
-                theta * ((10.0 / 27.0) * frob2 / (chi23 * chi * chi) * dchi_dd * dchi_dd)
-                + (1.0 - theta) * (1.0 / chi + (1.0 + det * det) / (chi * chi * chi) * dchi_dd * dchi_dd);
-            hessDiag = Math.Max(0.0, 2.0 * dE_dF * scaleFactor * invS * invS + Math.Max(0.0, d2E_dd2) * cNorm2 * invS * invS);
+                theta * ((10.0 / 27.0) * frob2 * invChi * invChi / chi23 * dchi_dd * dchi_dd)
+                + (1.0 - theta) * (invChi + (1.0 + det * det) * invChi * invChi * invChi * dchi_dd * dchi_dd);
+            double gn = Math.Max(0.0, d2E_dd2) * invS2;
+
+            h00 = iso + gn * cj.x * cj.x;
+            h01 = gn * cj.x * cj.y;
+            h02 = gn * cj.x * cj.z;
+            h11 = iso + gn * cj.y * cj.y;
+            h12 = gn * cj.y * cj.z;
+            h22 = iso + gn * cj.z * cj.z;
         }
     }
 }

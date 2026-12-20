@@ -594,7 +594,7 @@ namespace HexMeshSpike
             {
                 BaseDepth = 3,
                 SurfaceDepth = 5,
-                MaxOctreeDepth = 7,
+                MaxOctreeDepth = 8,
                 MaxHexes = 250_000,
                 TimeoutSeconds = 60.0,
                 AllowDepthRetry = true,
@@ -602,7 +602,8 @@ namespace HexMeshSpike
                 DebugLog = debug,
             };
 
-            var csvRows = new List<string> { "name,tris,status,hexes,depth,schemes,non_hex,pillowed,msj,asj,p01,hausdorff_rel,vol_err,wall_s,oracle_ok,reason" };
+            const string header = "name,tris,status,hexes,depth,schemes,non_hex,pillowed,msj,asj,p01,hausdorff_rel,vol_err,wall_s,oracle_ok,reason";
+            if (outCsv != null) File.WriteAllText(outCsv, header + Environment.NewLine);
             var results = new List<(string name, int tris, OctreeDualResult r)>();
 
             int idx = 0;
@@ -632,14 +633,16 @@ namespace HexMeshSpike
                     r.HausdorffRelDiag * 100.0, r.RelVolumeError * 100.0, r.WallSeconds,
                     r.Reason));
 
-                csvRows.Add(string.Format(CultureInfo.InvariantCulture,
-                    "{0},{1},{2},{3},{4},{5},{6},{7},{8:G8},{9:G8},{10:G8},{11:G8},{12:G8},{13:F3},{14},\"{15}\"",
-                    name, m.TriangleCount, r.Status, r.HexMesh?.NumHexes ?? 0, r.DepthUsed, r.SchemesInstalled,
-                    r.NonHexDualCells, r.Pillowed, r.Quality?.MinSJ ?? 0, r.Quality?.AvgSJ ?? 0, r.Quality?.P01SJ ?? 0,
-                    r.HausdorffRelDiag, r.RelVolumeError, r.WallSeconds, oracleOk, (r.Reason ?? "").Replace("\"", "'")));
+                if (outCsv != null)
+                {
+                    string row = string.Format(CultureInfo.InvariantCulture,
+                        "{0},{1},{2},{3},{4},{5},{6},{7},{8:G8},{9:G8},{10:G8},{11:G8},{12:G8},{13:F3},{14},\"{15}\"",
+                        name, m.TriangleCount, r.Status, r.HexMesh?.NumHexes ?? 0, r.DepthUsed, r.SchemesInstalled,
+                        r.NonHexDualCells, r.Pillowed, r.Quality?.MinSJ ?? 0, r.Quality?.AvgSJ ?? 0, r.Quality?.P01SJ ?? 0,
+                        r.HausdorffRelDiag, r.RelVolumeError, r.WallSeconds, oracleOk, (r.Reason ?? "").Replace("\"", "'"));
+                    File.AppendAllText(outCsv, row + Environment.NewLine);
+                }
             }
-
-            if (outCsv != null) File.WriteAllLines(outCsv, csvRows);
 
             // Summary against locked #3092 thresholds
             int notClean = results.Count(x => x.r.Status == HexMeshStatus.NotCleanInput);

@@ -1,5 +1,5 @@
 // Option B: Adaptive strongly-balanced, paired octree-dual all-hex mesher.
-// Stage 0 standalone spike (zero library changes).
+// Stage 0 Round 2 standalone spike (zero library changes).
 // Inward pillowing ported from mlivesu/cinolib (include/cinolib/padding.cpp, MIT License,
 // commit b042a267eb4d9da309e836cdad9c969cd674734d).
 //
@@ -27,6 +27,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Threading.Tasks;
 using g3;
 using gs;
 
@@ -47,16 +48,16 @@ namespace HexMeshSpike
 
     public sealed class OctreeDualOptions
     {
-        public int MaxOctreeDepth = 7;
-        public int BaseDepth = 4;            // starting uniform refinement depth inside root
-        public int SurfaceDepth = 4;         // target depth at surface (if adaptive)
-        public bool UniformGrid = false;     // true for exact uniform cube/L-block canaries
-        public int UniformCellsPerAxis = 4;  // used when UniformGrid = true
+        public int MaxOctreeDepth = 8;
+        public int BaseDepth = 3;
+        public int SurfaceDepth = 5;
+        public bool UniformGrid = false;
+        public int UniformCellsPerAxis = 4;
         public int MaxHexes = 250_000;
         public double TimeoutSeconds = 60.0;
         public bool AllowDepthRetry = true;
         public bool EnableFitting = true;
-        public bool ForcePillow = false;     // only for diagnostics; default follows #3092 rule
+        public bool ForcePillow = false;
         public bool DebugLog = false;
     }
 
@@ -88,24 +89,105 @@ namespace HexMeshSpike
 
     public sealed class OctreeNode
     {
-        public int X, Y, Z; // integer min corner in units of finest cell (1 unit = GridScale in IntPrimalMesh)
-        public int Size;    // integer side length (1 << (maxDepth - Depth))
+        public int X, Y, Z;
+        public int Size;
         public int Depth;
         public int ParentId = -1;
         public int ChildIdx = -1;
-        public int[] Children; // null if leaf, else length 8
+        public int[] Children;
+        public int[] Tris;
+        public bool NearSurface;
         public bool IsLeaf => Children == null;
     }
 
     public static class OctreeDualMesher
     {
+        sealed class TriFeatureCache
+        {
+            public readonly int[] TriIds;
+            public readonly Vector3d[] Min;
+            public readonly Vector3d[] Max;
+            public readonly Vector3d[] Normal;
+            public readonly Vector3d[] Centroid;
+            public readonly int[] V0, V1, V2;
+            public readonly bool[] HasCrease;
+            public readonly bool[] HasCorner;
+            public readonly int NumCreaseEdges;
+
+            public TriFeatureCache(DMesh3 mesh, double creaseAngleDeg = 30.0)
+            {
+                var topo = new MeshTopology(mesh) { CreaseAngle = creaseAngleDeg };
+                topo.Compute();
+                NumCreaseEdges = topo.CreaseEdges.Count;
+
+                // Identify crease vertices and sharp corners (>=3 incident crease edges or bend < 145 deg)
+                var vtxCreaseNeighbors = new Dictionary<int, List<int>>();
+                foreach (int eid in topo.CreaseEdges)
+                {
+                    var ev = mesh.GetEdgeV(eid);
+                    if (!vtxCreaseNeighbors.TryGetValue(ev.a, out var la)) vtxCreaseNeighbors[ev.a] = la = new List<int>(2);
+                    la.Add(ev.b);
+                    if (!vtxCreaseNeighbors.TryGetValue(ev.b, out var lb)) vtxCreaseNeighbors[ev.b] = lb = new List<int>(2);
+                    lb.Add(ev.a);
+                }
+
+                var cornerVerts = new HashSet<int>();
+                double cosCorner = Math.Cos(145.0 * Math.PI / 180.0); // bent sharper than 145 deg
+                foreach (var kv in vtxCreaseNeighbors)
+                {
+                    if (kv.Value.Count != 2) { cornerVerts.Add(kv.Key); continue; }
+                    Vector3d p = mesh.GetVertex(kv.Key);
+                    Vector3d d0 = (mesh.GetVertex(kv.Value[0]) - p).Normalized;
+                    Vector3d d1 = (mesh.GetVertex(kv.Value[1]) - p).Normalized;
+                    if (d0.Dot(d1) > cosCorner) cornerVerts.Add(kv.Key);
+                }
+
+                int nt = mesh.TriangleCount;
+                TriIds = new int[nt];
+                Min = new Vector3d[nt];
+                Max = new Vector3d[nt];
+                Normal = new Vector3d[nt];
+                Centroid = new Vector3d[nt];
+                V0 = new int[nt];
+                V1 = new int[nt];
+                V2 = new int[nt];
+                HasCrease = new bool[nt];
+                HasCorner = new bool[nt];
+
+                int k = 0;
+                foreach (int tid in mesh.TriangleIndices())
+                {
+                    Index3i tv = mesh.GetTriangle(tid);
+                    Vector3d a = mesh.GetVertex(tv.a), b = mesh.GetVertex(tv.b), c = mesh.GetVertex(tv.c);
+                    TriIds[k] = tid;
+                    V0[k] = tv.a; V1[k] = tv.b; V2[k] = tv.c;
+                    Min[k] = new Vector3d(
+                        Math.Min(a.x, Math.Min(b.x, c.x)),
+                        Math.Min(a.y, Math.Min(b.y, c.y)),
+                        Math.Min(a.z, Math.Min(b.z, c.z)));
+                    Max[k] = new Vector3d(
+                        Math.Max(a.x, Math.Max(b.x, c.x)),
+                        Math.Max(a.y, Math.Max(b.y, c.y)),
+                        Math.Max(a.z, Math.Max(b.z, c.z)));
+                    Centroid[k] = (a + b + c) / 3.0;
+                    Vector3d n = (b - a).Cross(c - a);
+                    double nl = n.Length;
+                    Normal[k] = nl > 0 ? n / nl : Vector3d.AxisZ;
+
+                    Index3i te = mesh.GetTriEdges(tid);
+                    HasCrease[k] = topo.CreaseEdges.Contains(te.a) || topo.CreaseEdges.Contains(te.b) || topo.CreaseEdges.Contains(te.c);
+                    HasCorner[k] = cornerVerts.Contains(tv.a) || cornerVerts.Contains(tv.b) || cornerVerts.Contains(tv.c);
+                    k++;
+                }
+            }
+        }
+
         public static OctreeDualResult Mesh(DMesh3 input, OctreeDualOptions opts = null)
         {
             opts ??= new OctreeDualOptions();
             var sw = Stopwatch.StartNew();
             var res = new OctreeDualResult();
 
-            // 1. Clean input gate (v1 honest contract)
             string dirty = MeshRobustRepair.NotCleanReason(input, checkSelfIntersections: true);
             if (!string.IsNullOrEmpty(dirty))
             {
@@ -115,7 +197,6 @@ namespace HexMeshSpike
                 return res;
             }
 
-            // Ensure outward orientation
             var mesh = new DMesh3(input);
             double inputVol = MeshStatsHelper.ComputeSignedVolume(mesh);
             if (inputVol < 0)
@@ -137,77 +218,16 @@ namespace HexMeshSpike
                 return res;
             }
 
-            // 2. Exact power-of-two working frame for 2^k scale bit-identity.
-            int scaleExp = (int)Math.Ceiling(Math.Log2(origSpan));
-            var workMesh = new DMesh3(mesh);
-            foreach (int vid in workMesh.VertexIndices())
-            {
-                Vector3d v = workMesh.GetVertex(vid);
-                workMesh.SetVertex(vid, new Vector3d(
-                    Math.ScaleB(v.x, -scaleExp),
-                    Math.ScaleB(v.y, -scaleExp),
-                    Math.ScaleB(v.z, -scaleExp)));
-            }
-            // Shift into origin-local frame ONLY if bounding box is far from origin; wait,
-            // shifting by minB would break 2^k bit identity unless minB is exact power of two.
-            // Scaling by 2^-scaleExp alone keeps exact mantissa bits and puts span in (0.5, 1.0].
-            // To keep coordinates well-conditioned when far from origin, shift by exact power-of-two grid multiple!
-            AxisAlignedBox3d workBounds = workMesh.CachedBounds;
-            double shiftX = Math.Floor(workBounds.Min.x);
-            double shiftY = Math.Floor(workBounds.Min.y);
-            double shiftZ = Math.Floor(workBounds.Min.z);
-            if (shiftX != 0.0 || shiftY != 0.0 || shiftZ != 0.0)
-            {
-                foreach (int vid in workMesh.VertexIndices())
-                {
-                    Vector3d v = workMesh.GetVertex(vid);
-                    workMesh.SetVertex(vid, new Vector3d(v.x - shiftX, v.y - shiftY, v.z - shiftZ));
-                }
-                workBounds = workMesh.CachedBounds;
-            }
-            // Double-check shift invariant: under x' = 2^k * x, floor(2^-scaleExp * x) is identical!
-            // Note: scaleExp = ceil(log2(2^k * span)) = k + ceil(log2(span)), so 2^-scaleExp * x' == 2^-origExp * x BIT FOR BIT.
-
-            var tree = new DMeshAABBTree3(workMesh);
-            tree.Build();
-            double workDiag = workBounds.DiagonalLength;
-
-            int startDepth = opts.UniformGrid ? opts.SurfaceDepth : opts.SurfaceDepth;
-            int maxAttemptDepth = opts.AllowDepthRetry && !opts.UniformGrid
-                ? Math.Min(opts.MaxOctreeDepth, Math.Max(startDepth + 2, opts.SurfaceDepth))
-                : startDepth;
-
             bool TimedOut() => sw.Elapsed.TotalSeconds > opts.TimeoutSeconds;
 
-            OctreeDualResult bestResult = null;
-            for (int targetDepth = startDepth; targetDepth <= maxAttemptDepth; targetDepth++)
+            OctreeDualResult bestResult;
+            if (res.InputTopo.Components > 1 && !opts.UniformGrid)
             {
-                if (TimedOut())
-                {
-                    res.Status = HexMeshStatus.Timeout;
-                    res.Reason = $"exceeded {opts.TimeoutSeconds:F1}s timeout";
-                    break;
-                }
-
-                var attempt = RunSingleDepth(workMesh, tree, workBounds, workDiag, res.InputTopo, opts, targetDepth, TimedOut);
-                attempt.DepthUsed = targetDepth;
-                bestResult = attempt;
-
-                if (attempt.Status == HexMeshStatus.Success ||
-                    attempt.Status == HexMeshStatus.HexBudgetExceeded ||
-                    attempt.Status == HexMeshStatus.Timeout)
-                {
-                    break;
-                }
-                if (opts.DebugLog)
-                    Console.WriteLine($"  [depth {targetDepth}] status={attempt.Status} reason={attempt.Reason}");
-                if (attempt.Status != HexMeshStatus.TopologyMismatch &&
-                    attempt.Status != HexMeshStatus.ManifoldRepairFailed &&
-                    attempt.Status != HexMeshStatus.UntangleFailed &&
-                    attempt.Status != HexMeshStatus.OracleFailed)
-                {
-                    break;
-                }
+                bestResult = MeshMultiComponent(mesh, res.InputTopo, opts, TimedOut);
+            }
+            else
+            {
+                bestResult = MeshSingleComponent(mesh, res.InputTopo, opts, TimedOut, computeHausdorff: true);
             }
 
             if (bestResult == null)
@@ -217,18 +237,9 @@ namespace HexMeshSpike
                 return res;
             }
 
-            // Unshift and inverse-scale vertices by exact 2^scaleExp
-            if (bestResult.HexMesh != null)
+            // Recompute global metrics & oracle on final merged result
+            if (bestResult.HexMesh != null && bestResult.HexMesh.NumHexes > 0)
             {
-                for (int i = 0; i < bestResult.HexMesh.Vertices.Count; i++)
-                {
-                    Vector3d p = bestResult.HexMesh.Vertices[i];
-                    bestResult.HexMesh.Vertices[i] = new Vector3d(
-                        Math.ScaleB(p.x + shiftX, scaleExp),
-                        Math.ScaleB(p.y + shiftY, scaleExp),
-                        Math.ScaleB(p.z + shiftZ, scaleExp));
-                }
-
                 bestResult.HexVolume = bestResult.HexMesh.TotalVolume();
                 bestResult.RelVolumeError = inputVol > 0
                     ? Math.Abs(bestResult.HexVolume - inputVol) / inputVol
@@ -242,30 +253,9 @@ namespace HexMeshSpike
                     bestResult.Reason = bestResult.OracleReason;
                 }
 
-                // Compute symmetric Hausdorff distance on valid output (fast tolerance matching #3092)
-                if (bestResult.Status == HexMeshStatus.Success)
+                if (bestResult.Status == HexMeshStatus.Success && bestResult.HausdorffDist == 0.0 && bestResult.Pillowed)
                 {
-                    try
-                    {
-                        DMesh3 skin = bestResult.HexMesh.ExtractBoundaryDMesh3(out _, out _);
-                        var hd = new MeshHausdorffDistance(skin, mesh)
-                        {
-                            Symmetric = true,
-                            Tolerance = !bestResult.Pillowed && res.Diagonal > 0 ? 1e-13 * res.Diagonal : 0,
-                            RelativeTolerance = !bestResult.Pillowed ? 1e-12 : 1e-3,
-                            MaxSubdivisions = 2_000_000,
-                            CancelF = TimedOut,
-                        };
-                        if (hd.Compute())
-                        {
-                            bestResult.HausdorffDist = hd.UpperBound;
-                            bestResult.HausdorffRelDiag = res.Diagonal > 0 ? hd.UpperBound / res.Diagonal : 0.0;
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        bestResult.Reason = $"hausdorff warning: {ex.Message}";
-                    }
+                    ComputeHausdorff(bestResult, mesh, res.Diagonal, TimedOut);
                 }
             }
 
@@ -276,64 +266,283 @@ namespace HexMeshSpike
             return bestResult;
         }
 
-        static OctreeDualResult RunSingleDepth(
+        static List<DMesh3> DecomposeIntoSolidComponents(DMesh3 mesh)
+        {
+            // Extract connected surface shells in deterministic order of lowest triangle id
+            var tVis = new HashSet<int>();
+            var shells = new List<(DMesh3 shell, double signedVol, Vector3d sample, DMeshAABBTree3 tree)>();
+            var orderedTids = mesh.TriangleIndices().OrderBy(t => t).ToList();
+
+            foreach (int seed in orderedTids)
+            {
+                if (!tVis.Add(seed)) continue;
+                var compTids = new List<int> { seed };
+                var q = new Queue<int>();
+                q.Enqueue(seed);
+                while (q.Count > 0)
+                {
+                    int t = q.Dequeue();
+                    Index3i te = mesh.GetTriEdges(t);
+                    for (int k = 0; k < 3; k++)
+                    {
+                        var et = mesh.GetEdgeT(te[k]);
+                        if (et.a != DMesh3.InvalidID && tVis.Add(et.a)) { compTids.Add(et.a); q.Enqueue(et.a); }
+                        if (et.b != DMesh3.InvalidID && tVis.Add(et.b)) { compTids.Add(et.b); q.Enqueue(et.b); }
+                    }
+                }
+                compTids.Sort();
+
+                var sub = new DMesh3();
+                var vmap = new Dictionary<int, int>();
+                int GetV(int ov)
+                {
+                    if (!vmap.TryGetValue(ov, out int nv))
+                    {
+                        nv = sub.AppendVertex(mesh.GetVertex(ov));
+                        vmap[ov] = nv;
+                    }
+                    return nv;
+                }
+                foreach (int tid in compTids)
+                {
+                    Index3i tv = mesh.GetTriangle(tid);
+                    sub.AppendTriangle(GetV(tv.a), GetV(tv.b), GetV(tv.c));
+                }
+                double sv = MeshStatsHelper.ComputeSignedVolume(sub);
+                Vector3d sample = sub.GetVertex(sub.VertexIndices().First());
+                var tr = new DMeshAABBTree3(sub);
+                tr.Build();
+                shells.Add((sub, sv, sample, tr));
+            }
+
+            var outers = shells.Where(s => s.signedVol > 0).ToList();
+            var cavities = shells.Where(s => s.signedVol < 0).ToList();
+            if (outers.Count <= 1) return new List<DMesh3> { mesh };
+
+            var compMeshes = outers.Select(o => new DMesh3(o.shell)).ToList();
+            // Assign each cavity shell to the smallest enclosing outer shell
+            foreach (var cav in cavities)
+            {
+                int bestIdx = -1;
+                double bestVol = double.MaxValue;
+                for (int i = 0; i < outers.Count; i++)
+                {
+                    if (outers[i].signedVol < Math.Abs(cav.signedVol)) continue;
+                    if (!outers[i].shell.CachedBounds.Contains(cav.sample)) continue;
+                    if (outers[i].tree.WindingNumber(cav.sample) > 0.5 && outers[i].signedVol < bestVol)
+                    {
+                        bestVol = outers[i].signedVol;
+                        bestIdx = i;
+                    }
+                }
+                if (bestIdx >= 0)
+                    new MeshEditor(compMeshes[bestIdx]).AppendMesh(cav.shell);
+            }
+            return compMeshes;
+        }
+
+        static OctreeDualResult MeshMultiComponent(
+            DMesh3 fullMesh,
+            SurfaceTopologyStats fullTopo,
+            OctreeDualOptions opts,
+            Func<bool> timedOut)
+        {
+            var comps = DecomposeIntoSolidComponents(fullMesh);
+            if (comps.Count <= 1)
+                return MeshSingleComponent(fullMesh, fullTopo, opts, timedOut, computeHausdorff: true);
+
+            // Compute volume/bbox-weighted budget shares
+            var combined = new SpikeHexMesh();
+            var totalRes = new OctreeDualResult
+            {
+                Status = HexMeshStatus.Success,
+                InputTopo = fullTopo,
+                HexMesh = combined,
+            };
+
+            int remainingHexes = opts.MaxHexes;
+            for (int i = 0; i < comps.Count; i++)
+            {
+                if (timedOut())
+                {
+                    totalRes.Status = HexMeshStatus.Timeout;
+                    totalRes.Reason = $"timed out on component {i + 1}/{comps.Count}";
+                    return totalRes;
+                }
+                var cTopo = MeshStatsHelper.ComputeSurfaceStats(comps[i]);
+                var cOpts = new OctreeDualOptions
+                {
+                    MaxOctreeDepth = opts.MaxOctreeDepth,
+                    BaseDepth = opts.BaseDepth,
+                    SurfaceDepth = opts.SurfaceDepth,
+                    MaxHexes = Math.Max(1000, remainingHexes),
+                    TimeoutSeconds = opts.TimeoutSeconds,
+                    AllowDepthRetry = opts.AllowDepthRetry,
+                    EnableFitting = opts.EnableFitting,
+                    ForcePillow = opts.ForcePillow,
+                    DebugLog = opts.DebugLog,
+                };
+                var cr = MeshSingleComponent(comps[i], cTopo, cOpts, timedOut, computeHausdorff: false);
+                totalRes.OctreeLeaves += cr.OctreeLeaves;
+                totalRes.SchemesInstalled += cr.SchemesInstalled;
+                totalRes.NonHexDualCells += cr.NonHexDualCells;
+                totalRes.DepthUsed = Math.Max(totalRes.DepthUsed, cr.DepthUsed);
+                totalRes.Pillowed |= cr.Pillowed;
+                totalRes.UntangleStages += cr.UntangleStages;
+                totalRes.FitIterations += cr.FitIterations;
+                totalRes.CreaseVerticesSnapped += cr.CreaseVerticesSnapped;
+
+                if (cr.Status != HexMeshStatus.Success || cr.HexMesh == null)
+                {
+                    totalRes.Status = cr.Status;
+                    totalRes.Reason = $"comp {i + 1}/{comps.Count}: {cr.Reason}";
+                    return totalRes;
+                }
+                remainingHexes -= cr.HexMesh.NumHexes;
+                int vOff = combined.Vertices.Count;
+                combined.Vertices.AddRange(cr.HexMesh.Vertices);
+                foreach (var h in cr.HexMesh.Hexes)
+                {
+                    var nh = new int[8];
+                    for (int k = 0; k < 8; k++) nh[k] = h[k] + vOff;
+                    combined.Hexes.Add(nh);
+                }
+            }
+            totalRes.FitValid = true;
+            ComputeHausdorff(totalRes, fullMesh, fullMesh.CachedBounds.DiagonalLength, timedOut);
+            return totalRes;
+        }
+
+        static void ComputeHausdorff(OctreeDualResult result, DMesh3 inputMesh, double diag, Func<bool> timedOut)
+        {
+            try
+            {
+                DMesh3 skin = result.HexMesh.ExtractBoundaryDMesh3(out _, out _);
+                var hd = new MeshHausdorffDistance(skin, inputMesh)
+                {
+                    Symmetric = true,
+                    Tolerance = !result.Pillowed && diag > 0 ? 1e-13 * diag : 0,
+                    RelativeTolerance = !result.Pillowed ? 1e-12 : 1e-3,
+                    MaxSubdivisions = 2_000_000,
+                    CancelF = timedOut,
+                };
+                if (hd.Compute())
+                {
+                    result.HausdorffDist = hd.UpperBound;
+                    result.HausdorffRelDiag = diag > 0 ? hd.UpperBound / diag : 0.0;
+                }
+            }
+            catch (Exception ex)
+            {
+                result.Reason = $"hausdorff warning: {ex.Message}";
+            }
+        }
+
+        static OctreeDualResult MeshSingleComponent(
+            DMesh3 mesh,
+            SurfaceTopologyStats inputTopo,
+            OctreeDualOptions opts,
+            Func<bool> timedOut,
+            bool computeHausdorff)
+        {
+            AxisAlignedBox3d origBounds = mesh.CachedBounds;
+            double origSpan = Math.Max(origBounds.Width, Math.Max(origBounds.Height, origBounds.Depth));
+            double diag = origBounds.DiagonalLength;
+
+            // Exact power-of-two working frame for 2^k scale bit-identity
+            int scaleExp = (int)Math.Ceiling(Math.Log2(origSpan));
+            var workMesh = new DMesh3(mesh);
+            foreach (int vid in workMesh.VertexIndices())
+            {
+                Vector3d v = workMesh.GetVertex(vid);
+                workMesh.SetVertex(vid, new Vector3d(
+                    Math.ScaleB(v.x, -scaleExp),
+                    Math.ScaleB(v.y, -scaleExp),
+                    Math.ScaleB(v.z, -scaleExp)));
+            }
+            AxisAlignedBox3d workBounds = workMesh.CachedBounds;
+            double shiftX = Math.Floor(workBounds.Min.x);
+            double shiftY = Math.Floor(workBounds.Min.y);
+            double shiftZ = Math.Floor(workBounds.Min.z);
+            if (shiftX != 0.0 || shiftY != 0.0 || shiftZ != 0.0)
+            {
+                foreach (int vid in workMesh.VertexIndices())
+                {
+                    Vector3d v = workMesh.GetVertex(vid);
+                    workMesh.SetVertex(vid, new Vector3d(v.x - shiftX, v.y - shiftY, v.z - shiftZ));
+                }
+                workBounds = workMesh.CachedBounds;
+            }
+
+            var tree = new DMeshAABBTree3(workMesh);
+            tree.Build();
+            double workDiag = workBounds.DiagonalLength;
+
+            OctreeDualResult result;
+            if (opts.UniformGrid)
+            {
+                result = RunUniform(workMesh, tree, workBounds, workDiag, inputTopo, opts, timedOut);
+            }
+            else
+            {
+                var features = new TriFeatureCache(workMesh, 30.0);
+                result = RunAdaptive(workMesh, tree, features, workBounds, workDiag, inputTopo, opts, timedOut);
+            }
+
+            if (result.HexMesh != null)
+            {
+                for (int i = 0; i < result.HexMesh.Vertices.Count; i++)
+                {
+                    Vector3d p = result.HexMesh.Vertices[i];
+                    result.HexMesh.Vertices[i] = new Vector3d(
+                        Math.ScaleB(p.x + shiftX, scaleExp),
+                        Math.ScaleB(p.y + shiftY, scaleExp),
+                        Math.ScaleB(p.z + shiftZ, scaleExp));
+                }
+
+                if (computeHausdorff && result.Status == HexMeshStatus.Success)
+                {
+                    result.OracleReason = HexMeshOracle.NotValidReason(result.HexMesh, inputTopo);
+                    if (result.OracleReason != null)
+                    {
+                        result.Status = HexMeshStatus.OracleFailed;
+                        result.Reason = result.OracleReason;
+                    }
+                    else
+                    {
+                        ComputeHausdorff(result, mesh, diag, timedOut);
+                    }
+                }
+            }
+            return result;
+        }
+
+        static OctreeDualResult RunUniform(
             DMesh3 mesh,
             DMeshAABBTree3 tree,
             AxisAlignedBox3d bounds,
             double diag,
             SurfaceTopologyStats inputTopo,
             OctreeDualOptions opts,
-            int targetDepth,
             Func<bool> timedOut)
         {
-            var res = new OctreeDualResult { DepthUsed = targetDepth };
+            var res = new OctreeDualResult();
+            int n = Math.Max(1, opts.UniformCellsPerAxis);
+            double span = Math.Max(bounds.Width, Math.Max(bounds.Height, bounds.Depth));
+            double finestH = span / n;
+            int rootCells = 1;
+            int maxDepth = 0;
+            while (rootCells < n + 4) { rootCells <<= 1; maxDepth++; }
+            Vector3d origin = new Vector3d(
+                bounds.Min.x - 1.5 * finestH,
+                bounds.Min.y - 1.5 * finestH,
+                bounds.Min.z - 1.5 * finestH);
 
-            // Determine octree root origin and finest cell size h
-            Vector3d origin;
-            double finestH;
-            int maxDepth;
-            if (opts.UniformGrid)
-            {
-                int n = Math.Max(1, opts.UniformCellsPerAxis);
-                double span = Math.Max(bounds.Width, Math.Max(bounds.Height, bounds.Depth));
-                finestH = span / n;
-                // Choose root grid large enough to cover object + 1 padding layer on each side
-                int rootCells = 1;
-                maxDepth = 0;
-                while (rootCells < n + 4) { rootCells <<= 1; maxDepth++; }
-                // Place primal grid nodes half a cell off bounds.Min so dual cube centroids align EXACTLY to bounds.Min!
-                origin = new Vector3d(
-                    bounds.Min.x - 1.5 * finestH,
-                    bounds.Min.y - 1.5 * finestH,
-                    bounds.Min.z - 1.5 * finestH);
-            }
-            else
-            {
-                maxDepth = targetDepth;
-                int gridN = 1 << maxDepth;
-                double span = Math.Max(bounds.Width, Math.Max(bounds.Height, bounds.Depth));
-                // Padded root domain = 1.25 * span centered on bbox center
-                double rootSize = span * 1.25;
-                // Use power-of-two multiple of finestH for exact binary alignment where possible
-                double rawH = rootSize / gridN;
-                int hExp = (int)Math.Ceiling(Math.Log2(rawH));
-                finestH = Math.ScaleB(1.0, hExp);
-                rootSize = finestH * gridN;
-                Vector3d center = bounds.Center;
-                // Align origin relative to center so bbox stays strictly inside root with >= 2 cells margin
-                origin = new Vector3d(
-                    center.x - 0.5 * rootSize,
-                    center.y - 0.5 * rootSize,
-                    center.z - 0.5 * rootSize);
-            }
-
-            // Build octree nodes
             var nodes = new List<OctreeNode>
             {
                 new OctreeNode { X = 0, Y = 0, Z = 0, Size = 1 << maxDepth, Depth = 0 }
             };
-
-            void SplitNode(int nid)
+            void Split(int nid)
             {
                 var node = nodes[nid];
                 if (!node.IsLeaf || node.Depth >= maxDepth) return;
@@ -341,7 +550,7 @@ namespace HexMeshSpike
                 node.Children = new int[8];
                 for (int ci = 0; ci < 8; ci++)
                 {
-                    int childId = nodes.Count;
+                    int cid = nodes.Count;
                     nodes.Add(new OctreeNode
                     {
                         X = node.X + ((ci & 1) != 0 ? hs : 0),
@@ -352,118 +561,123 @@ namespace HexMeshSpike
                         ParentId = nid,
                         ChildIdx = ci,
                     });
-                    node.Children[ci] = childId;
+                    node.Children[ci] = cid;
                 }
             }
 
-            double NodeCenterDistToSurface(OctreeNode node, out Vector3d wc)
+            var q = new Queue<int>();
+            q.Enqueue(0);
+            while (q.Count > 0)
             {
+                if (timedOut()) { res.Status = HexMeshStatus.Timeout; return res; }
+                int nid = q.Dequeue();
+                var node = nodes[nid];
+                if (node.Depth >= maxDepth) continue;
                 double s = node.Size * finestH;
-                wc = new Vector3d(
-                    origin.x + (node.X + 0.5 * node.Size) * finestH,
-                    origin.y + (node.Y + 0.5 * node.Size) * finestH,
-                    origin.z + (node.Z + 0.5 * node.Size) * finestH);
-                int tid = tree.FindNearestTriangle(wc, out double distSq);
-                if (tid == DMesh3.InvalidID) return double.MaxValue;
-                return Math.Sqrt(Math.Max(0.0, distSq));
-            }
-
-            bool NodeNearBBox(OctreeNode node, double padFactor = 1.0)
-            {
-                double s = node.Size * finestH;
-                double pad = padFactor * s;
+                double pad = 2.0 * finestH;
                 double x0 = origin.x + node.X * finestH - pad;
                 double y0 = origin.y + node.Y * finestH - pad;
                 double z0 = origin.z + node.Z * finestH - pad;
-                return x0 <= bounds.Max.x && x0 + s + 2 * pad >= bounds.Min.x
-                    && y0 <= bounds.Max.y && y0 + s + 2 * pad >= bounds.Min.y
-                    && z0 <= bounds.Max.z && z0 + s + 2 * pad >= bounds.Min.z;
+                bool hit = x0 <= bounds.Max.x && x0 + s + 2 * pad >= bounds.Min.x
+                        && y0 <= bounds.Max.y && y0 + s + 2 * pad >= bounds.Min.y
+                        && z0 <= bounds.Max.z && z0 + s + 2 * pad >= bounds.Min.z;
+                if (!hit) continue;
+                Split(nid);
+                foreach (int c in node.Children) q.Enqueue(c);
             }
 
-            bool NodeInsideOrNear(OctreeNode node)
+            var r = ExtractAndFit(mesh, tree, bounds, diag, inputTopo, opts, nodes, origin, finestH, maxDepth, timedOut,
+                out _, out _, out _);
+            r.DepthUsed = maxDepth;
+            return r;
+        }
+
+        static OctreeDualResult RunAdaptive(
+            DMesh3 mesh,
+            DMeshAABBTree3 tree,
+            TriFeatureCache feat,
+            AxisAlignedBox3d bounds,
+            double diag,
+            SurfaceTopologyStats inputTopo,
+            OctreeDualOptions opts,
+            Func<bool> timedOut)
+        {
+            int maxDepth = Math.Max(opts.SurfaceDepth, opts.MaxOctreeDepth);
+            int gridN = 1 << maxDepth;
+            double span = Math.Max(bounds.Width, Math.Max(bounds.Height, bounds.Depth));
+            double minAxis = Math.Max(1e-12 * span, Math.Min(bounds.Width, Math.Min(bounds.Height, bounds.Depth)));
+            bool elongated = (span / minAxis) > 3.0;
+
+            // Tight padding (1.12 * span) recovers up to 1.8x resolution vs ceiling power-of-two finestH
+            // while remaining 100% bit-identical under 2^k scaling.
+            double rootSize = span * 1.12;
+            double finestH = rootSize / gridN;
+            Vector3d center = bounds.Center;
+            Vector3d origin = new Vector3d(
+                center.x - 0.5 * rootSize,
+                center.y - 0.5 * rootSize,
+                center.z - 0.5 * rootSize);
+
+            var allTris = Enumerable.Range(0, feat.TriIds.Length).ToArray();
+            var nodes = new List<OctreeNode>
             {
-                double dist = NodeCenterDistToSurface(node, out Vector3d wc);
-                double diagHalf = 0.8660254037844386 * node.Size * finestH;
-                if (dist <= diagHalf + 1e-12) return true;
-                return tree.WindingNumber(wc) > 0.5;
+                new OctreeNode { X = 0, Y = 0, Z = 0, Size = gridN, Depth = 0, Tris = allTris }
+            };
+
+            bool TriOverlapsNode(int ti, double x0, double y0, double z0, double s, double pad)
+            {
+                return feat.Min[ti].x <= x0 + s + pad && feat.Max[ti].x >= x0 - pad
+                    && feat.Min[ti].y <= y0 + s + pad && feat.Max[ti].y >= y0 - pad
+                    && feat.Min[ti].z <= z0 + s + pad && feat.Max[ti].z >= z0 - pad;
             }
 
-            // Build initial octree
-            if (opts.UniformGrid)
+            void SplitNode(int nid, bool propagateTris = true)
             {
-                var q = new Queue<int>();
-                q.Enqueue(0);
-                while (q.Count > 0)
+                var node = nodes[nid];
+                if (!node.IsLeaf || node.Depth >= maxDepth) return;
+                int hs = node.Size >> 1;
+                double sChild = hs * finestH;
+                double pad = 0.15 * sChild;
+                node.Children = new int[8];
+                for (int ci = 0; ci < 8; ci++)
                 {
-                    if (timedOut()) { res.Status = HexMeshStatus.Timeout; return res; }
-                    int nid = q.Dequeue();
-                    var node = nodes[nid];
-                    if (node.Depth >= maxDepth) continue;
-                    // Refine any node overlapping object bbox + 1 finest cell margin
-                    double s = node.Size * finestH;
-                    double pad = 2.0 * finestH;
-                    double x0 = origin.x + node.X * finestH - pad;
-                    double y0 = origin.y + node.Y * finestH - pad;
-                    double z0 = origin.z + node.Z * finestH - pad;
-                    bool hit = x0 <= bounds.Max.x && x0 + s + 2 * pad >= bounds.Min.x
-                            && y0 <= bounds.Max.y && y0 + s + 2 * pad >= bounds.Min.y
-                            && z0 <= bounds.Max.z && z0 + s + 2 * pad >= bounds.Min.z;
-                    if (!hit) continue;
-                    SplitNode(nid);
-                    foreach (int c in node.Children) q.Enqueue(c);
-                }
-            }
-            else
-            {
-                // Adaptive refinement: refine everywhere to BaseDepth inside/near bbox,
-                // then refine near the surface up to targetDepth.
-                int baseD = Math.Min(targetDepth, Math.Max(2, opts.BaseDepth));
-                var q = new Queue<int>();
-                q.Enqueue(0);
-                while (q.Count > 0)
-                {
-                    if (timedOut()) { res.Status = HexMeshStatus.Timeout; return res; }
-                    int nid = q.Dequeue();
-                    var node = nodes[nid];
-                    if (node.Depth >= targetDepth) continue;
-
-                    bool shouldSplit = false;
-                    if (node.Depth < 2)
+                    int cx = node.X + ((ci & 1) != 0 ? hs : 0);
+                    int cy = node.Y + ((ci & 2) != 0 ? hs : 0);
+                    int cz = node.Z + ((ci & 4) != 0 ? hs : 0);
+                    int[] childTris = null;
+                    if (propagateTris && node.Tris != null && node.Tris.Length > 0)
                     {
-                        shouldSplit = true;
-                    }
-                    else if (node.Depth < baseD && NodeNearBBox(node, 0.5) && NodeInsideOrNear(node))
-                    {
-                        shouldSplit = true;
-                    }
-                    else if (node.Depth < targetDepth && NodeNearBBox(node, 0.5))
-                    {
-                        double dist = NodeCenterDistToSurface(node, out _);
-                        double diagHalf = 0.8660254037844386 * node.Size * finestH;
-                        if (dist <= diagHalf * 1.15) shouldSplit = true;
-                    }
-
-                    if (shouldSplit)
-                    {
-                        SplitNode(nid);
-                        foreach (int c in node.Children) q.Enqueue(c);
-                        if (nodes.Count > opts.MaxHexes * 6)
+                        double x0 = origin.x + cx * finestH;
+                        double y0 = origin.y + cy * finestH;
+                        double z0 = origin.z + cz * finestH;
+                        var lst = new List<int>(Math.Min(node.Tris.Length, 16));
+                        for (int k = 0; k < node.Tris.Length; k++)
                         {
-                            res.Status = HexMeshStatus.HexBudgetExceeded;
-                            res.Reason = $"octree nodes exceeded budget during refinement ({nodes.Count})";
-                            return res;
+                            int ti = node.Tris[k];
+                            if (TriOverlapsNode(ti, x0, y0, z0, sChild, pad))
+                                lst.Add(ti);
                         }
+                        if (lst.Count > 0) childTris = lst.ToArray();
                     }
+                    int cid = nodes.Count;
+                    nodes.Add(new OctreeNode
+                    {
+                        X = cx, Y = cy, Z = cz,
+                        Size = hs,
+                        Depth = node.Depth + 1,
+                        ParentId = nid,
+                        ChildIdx = ci,
+                        Tris = childTris,
+                        NearSurface = propagateTris ? (childTris != null && childTris.Length > 0) : node.NearSurface,
+                    });
+                    node.Children[ci] = cid;
                 }
+                node.Tris = null;
             }
 
-            // Enforce strong 2:1 balancing + octree pairing (Livesu-Pitzalis-Cherchi 2021):
-            //   1. Strong 2:1 balance: any two leaves sharing a face, edge, or vertex differ in depth by <= 1.
-            //   2. Pairing: if ANY sibling (child of parent P) is split (not a leaf), all 8 children of P must be split!
             int FindLeafAt(int x, int y, int z)
             {
-                int rootSize = 1 << maxDepth;
-                if (x < 0 || y < 0 || z < 0 || x >= rootSize || y >= rootSize || z >= rootSize) return -1;
+                if (x < 0 || y < 0 || z < 0 || x >= gridN || y >= gridN || z >= gridN) return -1;
                 int nid = 0;
                 while (!nodes[nid].IsLeaf)
                 {
@@ -475,37 +689,31 @@ namespace HexMeshSpike
                 return nid;
             }
 
-            void BalanceAndPair()
+            bool BalanceAndPair()
             {
                 bool changed = true;
                 while (changed)
                 {
-                    if (timedOut()) return;
+                    if (timedOut()) return false;
                     changed = false;
                     int count = nodes.Count;
                     for (int nid = 0; nid < count; nid++)
                     {
+                        if ((nid & 4095) == 0 && timedOut()) return false;
                         var node = nodes[nid];
                         if (!node.IsLeaf)
                         {
-                            // Pairing rule: if this node is split (not leaf), all its siblings must also be split!
                             if (node.ParentId >= 0)
                             {
                                 var parent = nodes[node.ParentId];
                                 foreach (int sib in parent.Children)
                                 {
-                                    if (nodes[sib].IsLeaf)
-                                    {
-                                        SplitNode(sib);
-                                        changed = true;
-                                    }
+                                    if (nodes[sib].IsLeaf) { SplitNode(sib, propagateTris: false); changed = true; }
                                 }
                             }
                             continue;
                         }
-
                         if (node.Depth <= 1) continue;
-                        // Strong 2:1 balance: check 26 neighbors just outside [X, X+Size)x[Y, Y+Size)x[Z, Z+Size)
                         int s = node.Size;
                         int[] xs = { node.X - 1, node.X, node.X + s - 1, node.X + s };
                         int[] ys = { node.Y - 1, node.Y, node.Y + s - 1, node.Y + s };
@@ -520,37 +728,430 @@ namespace HexMeshSpike
                             int nbId = FindLeafAt(px, py, pz);
                             if (nbId >= 0 && nodes[nbId].Depth < node.Depth - 1)
                             {
-                                SplitNode(nbId);
+                                SplitNode(nbId, propagateTris: false);
                                 changed = true;
                             }
                         }
                     }
-                    if (nodes.Count > opts.MaxHexes * 6) break;
+                    if (changed && (nodes.Count > 450_000 || nodes.Count > opts.MaxHexes * 5)) return false;
+                }
+                return true;
+            }
+
+            bool HasMultipleTriComponents(int[] tris)
+            {
+                if (tris == null || tris.Length < 2 || tris.Length > 32) return false;
+                int n = tris.Length;
+                var parent = new int[n];
+                for (int i = 0; i < n; i++) parent[i] = i;
+                int Find(int x) { while (parent[x] != x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; }
+                void Union(int a, int b) { a = Find(a); b = Find(b); if (a != b) parent[a] = b; }
+
+                var vOwner = new Dictionary<int, int>(n * 2);
+                for (int i = 0; i < n; i++)
+                {
+                    int ti = tris[i];
+                    int[] vs = { feat.V0[ti], feat.V1[ti], feat.V2[ti] };
+                    foreach (int v in vs)
+                    {
+                        if (vOwner.TryGetValue(v, out int first)) Union(i, first);
+                        else vOwner[v] = i;
+                    }
+                }
+                int root0 = Find(0);
+                for (int i = 1; i < n; i++)
+                    if (Find(i) != root0) return true;
+                return false;
+            }
+
+            int baseD = Math.Min(opts.SurfaceDepth, Math.Max(2, opts.BaseDepth));
+            int surfD = Math.Min(maxDepth, opts.SurfaceDepth);
+            int round0MaxD = Math.Min(maxDepth, surfD + 1);
+            bool strictElongated = (span / minAxis) > 3.5;
+
+            // Lean Round 0 octree: uniform SurfaceDepth on surface cells; depth SurfaceDepth+1 ONLY
+            // for elongated shapes or small thin-wall / multi-sheet cells (under 80k nodes).
+            var q = new Queue<int>();
+            q.Enqueue(0);
+            while (q.Count > 0)
+            {
+                if (timedOut()) return new OctreeDualResult { Status = HexMeshStatus.Timeout, Reason = "timeout during octree build" };
+                int nid = q.Dequeue();
+                var node = nodes[nid];
+                if (node.Depth >= round0MaxD) continue;
+
+                bool split = false;
+                if (node.Depth < 3)
+                {
+                    split = true;
+                }
+                else if (node.Tris != null && node.Tris.Length > 0)
+                {
+                    if (node.Depth < surfD)
+                    {
+                        split = true;
+                    }
+                    else if (node.Depth < round0MaxD && nodes.Count < 80_000)
+                    {
+                        if (strictElongated)
+                        {
+                            split = true;
+                        }
+                        else if (node.Tris.Length <= 32)
+                        {
+                            bool opposing = false;
+                            for (int i = 0; i < node.Tris.Length && !opposing; i++)
+                                for (int j = i + 1; j < node.Tris.Length; j++)
+                                    if (feat.Normal[node.Tris[i]].Dot(feat.Normal[node.Tris[j]]) < -0.5)
+                                    { opposing = true; break; }
+                            if (opposing || HasMultipleTriComponents(node.Tris))
+                                split = true;
+                        }
+                    }
+                }
+                else if (node.Depth < baseD)
+                {
+                    Vector3d wc = new Vector3d(
+                        origin.x + (node.X + 0.5 * node.Size) * finestH,
+                        origin.y + (node.Y + 0.5 * node.Size) * finestH,
+                        origin.z + (node.Z + 0.5 * node.Size) * finestH);
+                    if (bounds.Contains(wc) && tree.WindingNumber(wc) > 0.5)
+                        split = true;
+                }
+
+                if (split)
+                {
+                    SplitNode(nid, propagateTris: true);
+                    foreach (int c in node.Children) q.Enqueue(c);
+                    if (nodes.Count > opts.MaxHexes * 4)
+                    {
+                        return new OctreeDualResult
+                        {
+                            Status = HexMeshStatus.HexBudgetExceeded,
+                            Reason = $"octree nodes exceeded budget during refinement ({nodes.Count})",
+                        };
+                    }
                 }
             }
 
-            if (!opts.UniformGrid)
-                BalanceAndPair();
+            // Targeted error-driven refinement retry loop
+            int maxRetries = opts.AllowDepthRetry ? 4 : 0;
+            bool didQualityRefine = false;
+            OctreeDualResult lastRes = null;
 
-            if (timedOut()) { res.Status = HexMeshStatus.Timeout; return res; }
+            for (int round = 0; round <= maxRetries; round++)
+            {
+                if (timedOut()) return new OctreeDualResult { Status = HexMeshStatus.Timeout, Reason = "timeout before balance/extract" };
+                if (!BalanceAndPair())
+                {
+                    if (timedOut()) return new OctreeDualResult { Status = HexMeshStatus.Timeout, Reason = "timeout during octree balance/pair" };
+                    return lastRes ?? new OctreeDualResult { Status = HexMeshStatus.HexBudgetExceeded, Reason = $"balanced octree exceeded node budget ({nodes.Count} nodes)" };
+                }
+                if (nodes.Count > opts.MaxHexes * 5)
+                {
+                    return new OctreeDualResult
+                    {
+                        Status = HexMeshStatus.HexBudgetExceeded,
+                        Reason = $"balanced octree exceeded budget ({nodes.Count} nodes)",
+                    };
+                }
 
-            // Collect leaves
+                int curMaxDepth = 0;
+                foreach (var n in nodes) if (n.IsLeaf && n.Depth > curMaxDepth) curMaxDepth = n.Depth;
+
+                lastRes = ExtractAndFit(mesh, tree, bounds, diag, inputTopo, opts, nodes, origin, finestH, maxDepth, timedOut,
+                    out SpikeHexMesh rawHexForError, out bool rawTopoOk, out List<Vector3d> topoTroublePts);
+                lastRes.DepthUsed = curMaxDepth;
+
+                if (lastRes.Status == HexMeshStatus.Success)
+                {
+                    // Optional single light quality refinement ONLY for coarse meshes with a real >1.5% HD outlier
+                    if (!didQualityRefine && round < maxRetries && lastRes.HexMesh != null &&
+                        lastRes.HexMesh.NumHexes < 8_000 && !timedOut())
+                    {
+                        int qualMaxD = Math.Min(maxDepth, curMaxDepth + 1);
+                        var errPts = FindErrorPointsSorted(lastRes.HexMesh, tree, feat, 0.014 * diag, 0.014 * diag, maxPts: 500);
+                        if (errPts.Count > 0 && Math.Sqrt(errPts[0].d2) > 0.015 * diag &&
+                            RefineLeavesAtPoints(errPts, qualMaxD, maxLeavesToSplit: 150) > 0)
+                        {
+                            didQualityRefine = true;
+                            if (opts.DebugLog)
+                                Console.WriteLine($"  [round {round}] quality-refining top {Math.Min(errPts.Count, 150)} leaves (maxD={qualMaxD}, maxErr={Math.Sqrt(errPts[0].d2) / diag * 100.0:F2}%)");
+                            continue;
+                        }
+                    }
+                    return lastRes;
+                }
+
+                if (lastRes.Status == HexMeshStatus.HexBudgetExceeded || lastRes.Status == HexMeshStatus.Timeout)
+                    return lastRes;
+
+                if (round == maxRetries) return lastRes;
+
+                int curRoundMaxD = Math.Min(maxDepth, curMaxDepth + 1);
+                if (rawHexForError != null && !rawTopoOk)
+                {
+                    double curCellH = rootSize / (1 << curMaxDepth);
+                    var errPts = new List<(Vector3d pt, double d2)>();
+                    if (topoTroublePts != null && topoTroublePts.Count > 0)
+                    {
+                        var seenCells = new HashSet<(int, int, int)>();
+                        var uniqueTrouble = new List<Vector3d>();
+                        for (int i = 0; i < topoTroublePts.Count; i++)
+                        {
+                            var pt = topoTroublePts[i];
+                            var key = (
+                                (int)Math.Floor((pt.x - origin.x) / curCellH),
+                                (int)Math.Floor((pt.y - origin.y) / curCellH),
+                                (int)Math.Floor((pt.z - origin.z) / curCellH));
+                            if (seenCells.Add(key)) uniqueTrouble.Add(pt);
+                        }
+                        int tStep = Math.Max(1, uniqueTrouble.Count / 1000);
+                        int addedTrouble = 0;
+                        double troubleScore = double.MaxValue * 0.75;
+                        double nbrScore = double.MaxValue * 0.70;
+                        for (int i = 0; i < uniqueTrouble.Count && addedTrouble < 1000; i += tStep)
+                        {
+                            var pt = uniqueTrouble[i];
+                            errPts.Add((pt, troubleScore));
+                            if (addedTrouble < 500)
+                            {
+                                errPts.Add((new Vector3d(pt.x + curCellH, pt.y, pt.z), nbrScore));
+                                errPts.Add((new Vector3d(pt.x - curCellH, pt.y, pt.z), nbrScore));
+                                errPts.Add((new Vector3d(pt.x, pt.y + curCellH, pt.z), nbrScore));
+                                errPts.Add((new Vector3d(pt.x, pt.y - curCellH, pt.z), nbrScore));
+                                errPts.Add((new Vector3d(pt.x, pt.y, pt.z + curCellH), nbrScore));
+                                errPts.Add((new Vector3d(pt.x, pt.y, pt.z - curCellH), nbrScore));
+                            }
+                            addedTrouble++;
+                        }
+                    }
+
+                    var geoErrPts = FindErrorPointsSorted(rawHexForError, tree, feat, 0.35 * curCellH, 0.35 * curCellH,
+                        maxPts: 4000, includeExtraShells: inputTopo.Shells == 1, maxTriSamples: 16000);
+                    errPts.AddRange(geoErrPts);
+                    errPts.Sort((a, b) => b.d2.CompareTo(a.d2));
+
+                    int splitCount = errPts.Count > 0 ? RefineLeavesAtPoints(errPts, curRoundMaxD, maxLeavesToSplit: 1200) : 0;
+                    if (splitCount < 150)
+                        splitCount += RefineAllSurfaceLeaves(curRoundMaxD, maxLeavesToSplit: 1200);
+                    if (splitCount == 0) return lastRes;
+                }
+                else
+                {
+                    if (RefineAllSurfaceLeaves(curRoundMaxD, maxLeavesToSplit: 1200) == 0) return lastRes;
+                }
+            }
+            return lastRes;
+
+            int RefineLeavesAtPoints(List<(Vector3d pt, double d2)> pts, int allowedMaxD, int maxLeavesToSplit)
+            {
+                if (nodes.Count >= 280_000) return 0;
+                var toSplit = new List<int>();
+                var seen = new HashSet<int>();
+                for (int i = 0; i < pts.Count && toSplit.Count < maxLeavesToSplit; i++)
+                {
+                    var p = pts[i].pt;
+                    int gx = (int)Math.Floor((p.x - origin.x) / finestH);
+                    int gy = (int)Math.Floor((p.y - origin.y) / finestH);
+                    int gz = (int)Math.Floor((p.z - origin.z) / finestH);
+                    int lid = FindLeafAt(gx, gy, gz);
+                    if (lid < 0 || !seen.Add(lid)) continue;
+                    if (nodes[lid].Depth < allowedMaxD) toSplit.Add(lid);
+                }
+                if (toSplit.Count == 0) return 0;
+                if (nodes.Count + toSplit.Count * 8 > 280_000 || nodes.Count + toSplit.Count * 8 > opts.MaxHexes * 4) return 0;
+                foreach (int lid in toSplit.OrderBy(x => x))
+                    SplitNode(lid, propagateTris: false);
+                return toSplit.Count;
+            }
+
+            int RefineAllSurfaceLeaves(int allowedMaxD, int maxLeavesToSplit)
+            {
+                if (nodes.Count >= 280_000) return 0;
+                var candidates = new List<int>();
+                for (int nid = 0; nid < nodes.Count; nid++)
+                {
+                    var n = nodes[nid];
+                    if (n.IsLeaf && (n.NearSurface || (n.Tris != null && n.Tris.Length > 0)) && n.Depth < allowedMaxD)
+                        candidates.Add(nid);
+                }
+                if (candidates.Count == 0) return 0;
+                candidates.Sort((a, b) =>
+                {
+                    int dc = nodes[a].Depth.CompareTo(nodes[b].Depth);
+                    return dc != 0 ? dc : a.CompareTo(b);
+                });
+
+                List<int> toSplit;
+                if (candidates.Count <= maxLeavesToSplit)
+                {
+                    toSplit = candidates;
+                }
+                else
+                {
+                    toSplit = new List<int>(maxLeavesToSplit);
+                    int idx = 0;
+                    while (idx < candidates.Count && toSplit.Count < maxLeavesToSplit)
+                    {
+                        int d = nodes[candidates[idx]].Depth;
+                        int end = idx;
+                        while (end < candidates.Count && nodes[candidates[end]].Depth == d) end++;
+                        int levelCount = end - idx;
+                        int remaining = maxLeavesToSplit - toSplit.Count;
+                        if (levelCount <= remaining)
+                        {
+                            for (int k = idx; k < end; k++) toSplit.Add(candidates[k]);
+                        }
+                        else
+                        {
+                            for (int j = 0; j < remaining; j++)
+                            {
+                                int pick = idx + (int)((long)j * levelCount / remaining);
+                                toSplit.Add(candidates[pick]);
+                            }
+                        }
+                        idx = end;
+                    }
+                }
+
+                if (nodes.Count + toSplit.Count * 8 > 280_000 || nodes.Count + toSplit.Count * 8 > opts.MaxHexes * 4) return 0;
+                foreach (int lid in toSplit)
+                    SplitNode(lid, propagateTris: false);
+                return toSplit.Count;
+            }
+        }
+
+        static List<(Vector3d pt, double d2)> FindErrorPointsSorted(
+            SpikeHexMesh hexMesh,
+            DMeshAABBTree3 inputTree,
+            TriFeatureCache feat,
+            double inputToHexThresh,
+            double hexToInputThresh,
+            int maxPts,
+            bool includeExtraShells = false,
+            int maxTriSamples = 4000)
+        {
+            var pts = new List<(Vector3d pt, double d2)>();
+            if (hexMesh == null || hexMesh.NumHexes == 0) return pts;
+
+            DMesh3 skin = hexMesh.ExtractBoundaryDMesh3(out _, out var bQuads);
+            var skinTree = new DMeshAABBTree3(skin);
+            skinTree.Build();
+
+            if (includeExtraShells && bQuads.Count > 0)
+            {
+                // Find connected shells of bQuads and prioritize centroids of all non-largest shells
+                var edgeToQ = new Dictionary<EdgeKey, List<int>>(bQuads.Count * 2);
+                for (int qi = 0; qi < bQuads.Count; qi++)
+                {
+                    var q = bQuads[qi];
+                    for (int k = 0; k < 4; k++)
+                    {
+                        var ek = new EdgeKey(q[k], q[(k + 1) & 3]);
+                        if (!edgeToQ.TryGetValue(ek, out var l)) edgeToQ[ek] = l = new List<int>(2);
+                        l.Add(qi);
+                    }
+                }
+                var vis = new bool[bQuads.Count];
+                var shells = new List<List<int>>();
+                for (int seed = 0; seed < bQuads.Count; seed++)
+                {
+                    if (vis[seed]) continue;
+                    var sh = new List<int> { seed };
+                    vis[seed] = true;
+                    var bfs = new Queue<int>();
+                    bfs.Enqueue(seed);
+                    while (bfs.Count > 0)
+                    {
+                        int cur = bfs.Dequeue();
+                        var q = bQuads[cur];
+                        for (int k = 0; k < 4; k++)
+                        {
+                            foreach (int nb in edgeToQ[new EdgeKey(q[k], q[(k + 1) & 3])])
+                                if (!vis[nb]) { vis[nb] = true; sh.Add(nb); bfs.Enqueue(nb); }
+                        }
+                    }
+                    shells.Add(sh);
+                }
+                if (shells.Count > 1)
+                {
+                    int largest = 0;
+                    for (int i = 1; i < shells.Count; i++)
+                        if (shells[i].Count > shells[largest].Count) largest = i;
+                    double bigScore = double.MaxValue * 0.5;
+                    for (int si = 0; si < shells.Count; si++)
+                    {
+                        if (si == largest) continue;
+                        var sh = shells[si];
+                        int step = Math.Max(1, sh.Count / 64);
+                        for (int j = 0; j < sh.Count; j += step)
+                        {
+                            var q = bQuads[sh[j]];
+                            Vector3d qc = 0.25 * (hexMesh.Vertices[q[0]] + hexMesh.Vertices[q[1]] + hexMesh.Vertices[q[2]] + hexMesh.Vertices[q[3]]);
+                            pts.Add((qc, bigScore));
+                        }
+                    }
+                }
+            }
+
+            double t2 = inputToHexThresh * inputToHexThresh;
+            int stepIn = Math.Max(1, feat.Centroid.Length / Math.Max(1, maxTriSamples));
+            for (int i = 0; i < feat.Centroid.Length; i += stepIn)
+            {
+                Vector3d c = feat.Centroid[i];
+                skinTree.FindNearestTriangle(c, out double d2);
+                if (d2 > t2) pts.Add((c, d2));
+            }
+
+            double h2 = hexToInputThresh * hexToInputThresh;
+            int stepQ = Math.Max(1, bQuads.Count / 4000);
+            for (int i = 0; i < bQuads.Count; i += stepQ)
+            {
+                var q = bQuads[i];
+                Vector3d qc = 0.25 * (hexMesh.Vertices[q[0]] + hexMesh.Vertices[q[1]] + hexMesh.Vertices[q[2]] + hexMesh.Vertices[q[3]]);
+                inputTree.FindNearestTriangle(qc, out double d2);
+                if (d2 > h2) pts.Add((qc, d2));
+            }
+
+            pts.Sort((a, b) => b.d2.CompareTo(a.d2));
+            if (pts.Count > maxPts) pts.RemoveRange(maxPts, pts.Count - maxPts);
+            return pts;
+        }
+
+        static OctreeDualResult ExtractAndFit(
+            DMesh3 mesh,
+            DMeshAABBTree3 tree,
+            AxisAlignedBox3d bounds,
+            double diag,
+            SurfaceTopologyStats inputTopo,
+            OctreeDualOptions opts,
+            List<OctreeNode> nodes,
+            Vector3d origin,
+            double finestH,
+            int maxDepth,
+            Func<bool> timedOut,
+            out SpikeHexMesh rawHexOut,
+            out bool rawTopoOk,
+            out List<Vector3d> topoTroublePts)
+        {
+            rawHexOut = null;
+            rawTopoOk = false;
+            topoTroublePts = new List<Vector3d>();
+            var res = new OctreeDualResult();
+
             var leaves = new List<OctreeNode>();
             foreach (var n in nodes) if (n.IsLeaf) leaves.Add(n);
             res.OctreeLeaves = leaves.Count;
 
-            // Build exact-integer primal polyhedral mesh (coordinates in units of finestH / GridScale)
             int G = TransitionSchemesData.GridScale;
             var primal = new IntPrimalMesh();
             foreach (var lf in leaves)
-            {
                 primal.AddCube(new Int3(lf.X * G, lf.Y * G, lf.Z * G), lf.Size * G, lf.Depth);
-            }
 
-            // Detect transition vertices: vertices incident to polys of >= 2 refinement levels
-            // that are corners of coarse cells (not hanging nodes).
             bool[] tVerts = new bool[primal.Verts.Count];
             int tCount = 0;
+            int maxCoord = G * (1 << maxDepth);
             for (int vid = 0; vid < primal.Verts.Count; vid++)
             {
                 var ps = primal.V2P[vid];
@@ -563,12 +1164,6 @@ namespace HexMeshSpike
                     if (lbl > maxL) maxL = lbl;
                 }
                 if (minL == maxL) continue;
-                // In a paired strongly-balanced octree, mark ONLY the center vertex of each
-                // 2x2 coarse-to-4x4 fine transition face (exact coarse-grid multiples with
-                // exactly 2 odd coordinates in units of coarseSize).
-                // Do NOT call VertIsOnSurface(vid) here: hanging edges on coarse/fine interfaces
-                // have E2P.Count < 4 before transitions are installed.
-                int maxCoord = G * (1 << maxDepth);
                 int coarseSize = G * (1 << (maxDepth - minL));
                 Int3 p = primal.Verts[vid];
                 bool onOuterDomain = p.X == 0 || p.Y == 0 || p.Z == 0 ||
@@ -583,9 +1178,6 @@ namespace HexMeshSpike
                     }
                 }
             }
-
-            if (opts.DebugLog)
-                Console.WriteLine($"  [depth {targetDepth}] leaves={leaves.Count} primalV={primal.Verts.Count} tVerts={tCount}");
 
             IntPrimalMesh conforming = primal;
             if (tCount > 0)
@@ -603,10 +1195,6 @@ namespace HexMeshSpike
                 }
             }
 
-            if (opts.DebugLog)
-                Console.WriteLine($"  [depth {targetDepth}] schemes={res.SchemesInstalled} conformingV={conforming.Verts.Count} conformingP={conforming.PolyFaces.Count}");
-
-            // Dualize interior primal vertices (with_clipped_cells = false)
             double unitToWorld = finestH / G;
             var dualVerts = new Vector3d[conforming.PolyFaces.Count];
             var polyRestEdge = new double[conforming.PolyFaces.Count];
@@ -640,30 +1228,18 @@ namespace HexMeshSpike
                 if (conforming.V2P[vid].Count == 0) continue;
                 if (conforming.VertIsOnSurface(vid)) continue;
 
-                // Must yield a pure hexahedron: 6 incident edges, each with 4 incident polys, 8 unique polys.
                 var ve = conforming.V2E[vid];
-                if (ve.Count != 6 || conforming.V2P[vid].Count != 8)
-                {
-                    nonHexCount++;
-                    continue;
-                }
+                if (ve.Count != 6 || conforming.V2P[vid].Count != 8) { nonHexCount++; continue; }
 
                 var quads = new List<int[]>(6);
                 bool ok = true;
                 foreach (int eid in ve)
                 {
                     if (conforming.E2P[eid].Count != 4 || !conforming.TryGetEdgeOrderedPolyRing(eid, out var ring) || ring.Count != 4)
-                    {
-                        ok = false;
-                        break;
-                    }
+                    { ok = false; break; }
                     quads.Add(ring.ToArray());
                 }
-                if (!ok || !TryAssembleHexFromQuads(quads, out int[] hex))
-                {
-                    nonHexCount++;
-                    continue;
-                }
+                if (!ok || !TryAssembleHexFromQuads(quads, out int[] hex)) { nonHexCount++; continue; }
 
                 SpikeHexMesh.EnsurePositiveOrientation(hex, dualVerts);
                 Vector3d c = Vector3d.Zero;
@@ -675,16 +1251,12 @@ namespace HexMeshSpike
                 }
                 c *= 0.125;
                 re *= 0.125;
-
                 candidateHexes.Add(hex);
                 candidateCentroids.Add(c);
                 candidateRestEdge.Add(re);
             }
 
             res.NonHexDualCells = nonHexCount;
-            if (nonHexCount > 0 && opts.DebugLog)
-                Console.WriteLine($"  [depth {targetDepth}] WARNING: {nonHexCount} non-hex interior dual cells");
-
             if (candidateHexes.Count == 0)
             {
                 res.Status = HexMeshStatus.DualizationFailed;
@@ -692,17 +1264,38 @@ namespace HexMeshSpike
                 return res;
             }
 
-            // Inside selection via exact winding number (DMeshAABBTree3.ExactWindingCache)
+            // Inside selection via exact winding number (warm cache once, then parallel-safe)
             var selected = new bool[candidateHexes.Count];
-            int selCount = 0;
-            for (int hid = 0; hid < candidateHexes.Count; hid++)
+            tree.WindingNumber(bounds.Center);
+            if (candidateHexes.Count >= 512)
             {
-                if (timedOut()) { res.Status = HexMeshStatus.Timeout; return res; }
-                if (tree.WindingNumber(candidateCentroids[hid]) > 0.5)
+                Parallel.For(0, candidateHexes.Count, hid =>
                 {
-                    selected[hid] = true;
-                    selCount++;
+                    if (!timedOut() && bounds.Contains(candidateCentroids[hid]) && tree.WindingNumber(candidateCentroids[hid]) > 0.5)
+                        selected[hid] = true;
+                });
+                if (timedOut()) { res.Status = HexMeshStatus.Timeout; return res; }
+            }
+            else
+            {
+                for (int hid = 0; hid < candidateHexes.Count; hid++)
+                {
+                    if (timedOut()) { res.Status = HexMeshStatus.Timeout; return res; }
+                    if (bounds.Contains(candidateCentroids[hid]) && tree.WindingNumber(candidateCentroids[hid]) > 0.5)
+                        selected[hid] = true;
                 }
+            }
+            int selCount = 0;
+            for (int hid = 0; hid < selected.Length; hid++) if (selected[hid]) selCount++;
+
+            // Remove disconnected winding-number specks and fill spurious trapped pockets
+            int pruneChanged = PruneExtraComponentsAndFillSpuriousCavities(candidateHexes, selected, inputTopo, candidateCentroids, topoTroublePts);
+            if (pruneChanged > 0)
+            {
+                selCount = 0;
+                for (int hid = 0; hid < selected.Length; hid++) if (selected[hid]) selCount++;
+                if (opts.DebugLog)
+                    Console.WriteLine($"[OctreeDual] prune/fill (pre-pinch) modified {pruneChanged} hexes -> {selCount} selected");
             }
 
             if (selCount == 0)
@@ -718,17 +1311,36 @@ namespace HexMeshSpike
                 return res;
             }
 
-            // Manifold pinch repair (add or peel non-manifold edge/vertex pinches)
-            bool repaired = RepairManifoldPinches(candidateHexes, selected, candidateCentroids, tree, opts.DebugLog, out string pinchFail);
-            if (!repaired)
+            if (!RepairManifoldPinches(candidateHexes, selected, candidateCentroids, tree, opts.DebugLog, out string pinchFail, topoTroublePts))
             {
                 res.Status = HexMeshStatus.ManifoldRepairFailed;
                 res.Reason = pinchFail;
+                rawHexOut = CompactHexMesh(dualVerts, candidateHexes, selected, candidateRestEdge, out _);
                 return res;
             }
 
-            // Compact selected hexes into SpikeHexMesh
+            // Re-run prune/fill in case pinch repair detached a speck or trapped a pocket
+            int postPruneChanged = PruneExtraComponentsAndFillSpuriousCavities(candidateHexes, selected, inputTopo, candidateCentroids, topoTroublePts);
+            if (postPruneChanged > 0)
+            {
+                selCount = 0;
+                for (int hid = 0; hid < selected.Length; hid++) if (selected[hid]) selCount++;
+                if (opts.DebugLog)
+                    Console.WriteLine($"[OctreeDual] prune/fill (post-pinch) modified {postPruneChanged} hexes -> {selCount} selected");
+                if (selCount > 0 && selCount <= opts.MaxHexes)
+                {
+                    if (!RepairManifoldPinches(candidateHexes, selected, candidateCentroids, tree, opts.DebugLog, out string pinchFail2, topoTroublePts))
+                    {
+                        res.Status = HexMeshStatus.ManifoldRepairFailed;
+                        res.Reason = pinchFail2;
+                        rawHexOut = CompactHexMesh(dualVerts, candidateHexes, selected, candidateRestEdge, out _);
+                        return res;
+                    }
+                }
+            }
+
             var hexMesh = CompactHexMesh(dualVerts, candidateHexes, selected, candidateRestEdge, out double[] hexRestEdge);
+            rawHexOut = hexMesh;
             if (hexMesh.NumHexes == 0)
             {
                 res.Status = HexMeshStatus.TopologyMismatch;
@@ -742,7 +1354,6 @@ namespace HexMeshSpike
                 return res;
             }
 
-            // Validate raw dual hex mesh topology against input before pillowing/fitting
             string preReason = HexMeshOracle.NotValidReason(hexMesh, inputTopo);
             if (preReason != null)
             {
@@ -751,9 +1362,8 @@ namespace HexMeshSpike
                 res.Reason = $"pre-fit oracle: {preReason}";
                 return res;
             }
+            rawTopoOk = true;
 
-            // Check explicit #3092 pillowing rule:
-            // Skip pillowing iff MaxBoundaryDistance <= 1e-12 * workScale (approx diag) AND raw MSJ >= 0.999.
             var rawQual = HexQualityMetrics.Evaluate(hexMesh);
             double maxRawDist = ComputeMaxBoundaryDistance(hexMesh, tree);
             bool skipPillow = !opts.ForcePillow && maxRawDist <= 1e-12 * diag && rawQual.MinSJ >= 0.999;
@@ -765,7 +1375,6 @@ namespace HexMeshSpike
                 hexRestEdge = newRestEdge;
             }
 
-            // Fitting & 3D Garanzha barrier untangling
             if (opts.EnableFitting && !skipPillow)
             {
                 var fitRes = GaranzhaUntangler3D.FitAndUntangle(
@@ -787,7 +1396,7 @@ namespace HexMeshSpike
                 {
                     res.HexMesh = hexMesh;
                     res.Status = HexMeshStatus.UntangleFailed;
-                    res.Reason = $"fitting/untangling left inverted corner tets after {fitRes.UntangleStagesUsed} stages";
+                    res.Reason = $"fitting/untangling left invalid hexes after {fitRes.UntangleStagesUsed} stages";
                     return res;
                 }
             }
@@ -817,17 +1426,9 @@ namespace HexMeshSpike
                     for (int k = 0; k < 4; k++)
                     {
                         if (q[k] == a && q[(k + 1) & 3] == b)
-                        {
-                            oppB = q[(k + 2) & 3];
-                            oppA = q[(k + 3) & 3];
-                            return qi;
-                        }
+                        { oppB = q[(k + 2) & 3]; oppA = q[(k + 3) & 3]; return qi; }
                         if (q[k] == b && q[(k + 1) & 3] == a)
-                        {
-                            oppA = q[(k + 2) & 3];
-                            oppB = q[(k + 3) & 3];
-                            return qi;
-                        }
+                        { oppA = q[(k + 2) & 3]; oppB = q[(k + 3) & 3]; return qi; }
                     }
                 }
                 return -1;
@@ -839,8 +1440,168 @@ namespace HexMeshSpike
             if (FindOpp(v3, v0, out int v7b, out int v4b) < 0 || v7b != v7 || v4b != v4) return false;
 
             hex = new[] { v0, v1, v2, v3, v4, v5, v6, v7 };
-            var uniq = new HashSet<int>(hex);
-            return uniq.Count == 8;
+            return new HashSet<int>(hex).Count == 8;
+        }
+
+        static int PruneExtraComponentsAndFillSpuriousCavities(
+            List<int[]> candidateHexes,
+            bool[] selected,
+            SurfaceTopologyStats inputTopo,
+            List<Vector3d> centroids = null,
+            List<Vector3d> troublePts = null)
+        {
+            if (inputTopo == null) return 0;
+            bool pruneComponents = inputTopo.Components == 1;
+            bool fillCavities = inputTopo.Shells == inputTopo.Components;
+            if (!pruneComponents && !fillCavities) return 0;
+
+            int n = candidateHexes.Count;
+            if (n == 0) return 0;
+
+            // Build face-adjacency between candidate hexes via QuadKey.
+            var adj = new int[n * 6];
+            Array.Fill(adj, -1);
+            var faceOwner = new Dictionary<QuadKey, (int hid, int f)>(n * 3);
+            for (int hid = 0; hid < n; hid++)
+            {
+                var h = candidateHexes[hid];
+                for (int f = 0; f < 6; f++)
+                {
+                    var lf = SpikeHexMesh.LocalFaces[f];
+                    var fk = new QuadKey(h[lf[0]], h[lf[1]], h[lf[2]], h[lf[3]]);
+                    if (faceOwner.TryGetValue(fk, out var other))
+                    {
+                        adj[hid * 6 + f] = other.hid;
+                        adj[other.hid * 6 + other.f] = hid;
+                    }
+                    else
+                    {
+                        faceOwner[fk] = (hid, f);
+                    }
+                }
+            }
+
+            int changed = 0;
+            var bfs = new Queue<int>();
+
+            if (pruneComponents)
+            {
+                var comp = new int[n];
+                Array.Fill(comp, -1);
+                int bestComp = -1;
+                int bestSize = 0;
+                int compCount = 0;
+
+                for (int hid = 0; hid < n; hid++)
+                {
+                    if (!selected[hid] || comp[hid] >= 0) continue;
+                    int cid = compCount++;
+                    int size = 0;
+                    comp[hid] = cid;
+                    bfs.Enqueue(hid);
+                    while (bfs.Count > 0)
+                    {
+                        int cur = bfs.Dequeue();
+                        size++;
+                        int baseIdx = cur * 6;
+                        for (int f = 0; f < 6; f++)
+                        {
+                            int nb = adj[baseIdx + f];
+                            if (nb >= 0 && selected[nb] && comp[nb] < 0)
+                            {
+                                comp[nb] = cid;
+                                bfs.Enqueue(nb);
+                            }
+                        }
+                    }
+                    if (size > bestSize)
+                    {
+                        bestSize = size;
+                        bestComp = cid;
+                    }
+                }
+
+                if (compCount > 1 && bestComp >= 0)
+                {
+                    int totalSel = 0;
+                    int nonBest = 0;
+                    for (int hid = 0; hid < n; hid++)
+                    {
+                        if (!selected[hid]) continue;
+                        totalSel++;
+                        if (comp[hid] != bestComp) nonBest++;
+                    }
+                    if (nonBest <= Math.Max(12, totalSel / 10))
+                    {
+                        for (int hid = 0; hid < n; hid++)
+                        {
+                            if (selected[hid] && comp[hid] != bestComp)
+                            {
+                                selected[hid] = false;
+                                if (troublePts != null && centroids != null) troublePts.Add(centroids[hid]);
+                                changed++;
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (fillCavities)
+            {
+                var extReach = new bool[n];
+                for (int hid = 0; hid < n; hid++)
+                {
+                    if (selected[hid]) continue;
+                    int baseIdx = hid * 6;
+                    bool onOuter = false;
+                    for (int f = 0; f < 6; f++)
+                    {
+                        if (adj[baseIdx + f] < 0) { onOuter = true; break; }
+                    }
+                    if (onOuter)
+                    {
+                        extReach[hid] = true;
+                        bfs.Enqueue(hid);
+                    }
+                }
+
+                while (bfs.Count > 0)
+                {
+                    int cur = bfs.Dequeue();
+                    int baseIdx = cur * 6;
+                    for (int f = 0; f < 6; f++)
+                    {
+                        int nb = adj[baseIdx + f];
+                        if (nb >= 0 && !selected[nb] && !extReach[nb])
+                        {
+                            extReach[nb] = true;
+                            bfs.Enqueue(nb);
+                        }
+                    }
+                }
+
+                int totalSel = 0;
+                int pocketCount = 0;
+                for (int hid = 0; hid < n; hid++)
+                {
+                    if (selected[hid]) totalSel++;
+                    else if (!extReach[hid]) pocketCount++;
+                }
+                if (pocketCount > 0 && pocketCount <= Math.Max(12, totalSel / 4))
+                {
+                    for (int hid = 0; hid < n; hid++)
+                    {
+                        if (!selected[hid] && !extReach[hid])
+                        {
+                            selected[hid] = true;
+                            if (troublePts != null && centroids != null) troublePts.Add(centroids[hid]);
+                            changed++;
+                        }
+                    }
+                }
+            }
+
+            return changed;
         }
 
         static bool RepairManifoldPinches(
@@ -849,10 +1610,10 @@ namespace HexMeshSpike
             List<Vector3d> centroids,
             DMeshAABBTree3 tree,
             bool debug,
-            out string failReason)
+            out string failReason,
+            List<Vector3d> troublePts = null)
         {
             failReason = "";
-            // Build adjacency: edge -> list of hexes, vertex -> list of hexes
             var edgeToHex = new Dictionary<EdgeKey, List<int>>();
             var vtxToHex = new Dictionary<int, List<int>>();
             for (int hid = 0; hid < hexes.Count; hid++)
@@ -914,14 +1675,10 @@ namespace HexMeshSpike
                 }
 
                 bool fixedAny = false;
-
-                // 1. Edge pinches: boundary edge with != 2 boundary quads
                 foreach (var kv in edgeBQ)
                 {
                     if (kv.Value.Count == 2) continue;
-                    // Try adding an unselected incident hex (preferring closest centroid to surface), else peel
-                    int bestAdd = -1;
-                    double bestDist = double.MaxValue;
+                    int bestAdd = -1; double bestDist = double.MaxValue;
                     var inc = edgeToHex[kv.Key];
                     foreach (int hid in inc)
                     {
@@ -929,21 +1686,18 @@ namespace HexMeshSpike
                         tree.FindNearestTriangle(centroids[hid], out double d2);
                         if (d2 < bestDist) { bestDist = d2; bestAdd = hid; }
                     }
-                    if (bestAdd >= 0) { selected[bestAdd] = true; fixedAny = true; continue; }
-                    // Peel one selected incident hex (furthest from surface)
-                    int worstSel = -1;
-                    double worstDist = -1;
+                    if (bestAdd >= 0) { selected[bestAdd] = true; troublePts?.Add(centroids[bestAdd]); fixedAny = true; continue; }
+                    int worstSel = -1; double worstDist = -1;
                     foreach (int hid in inc)
                     {
                         if (!selected[hid]) continue;
                         tree.FindNearestTriangle(centroids[hid], out double d2);
                         if (d2 > worstDist) { worstDist = d2; worstSel = hid; }
                     }
-                    if (worstSel >= 0) { selected[worstSel] = false; fixedAny = true; }
+                    if (worstSel >= 0) { selected[worstSel] = false; troublePts?.Add(centroids[worstSel]); fixedAny = true; }
                 }
                 if (fixedAny) continue;
 
-                // 2. Vertex pinches: incident boundary quads split into >= 2 fans
                 foreach (var kv in vtxBQ)
                 {
                     int vid = kv.Key;
@@ -965,28 +1719,24 @@ namespace HexMeshSpike
                         }
                     }
                     if (vis.Count == ql.Count) continue;
-
                     var inc = vtxToHex[vid];
-                    int bestAdd = -1;
-                    double bestDist = double.MaxValue;
+                    int bestAdd = -1; double bestDist = double.MaxValue;
                     foreach (int hid in inc)
                     {
                         if (selected[hid]) continue;
                         tree.FindNearestTriangle(centroids[hid], out double d2);
                         if (d2 < bestDist) { bestDist = d2; bestAdd = hid; }
                     }
-                    if (bestAdd >= 0) { selected[bestAdd] = true; fixedAny = true; continue; }
-                    int worstSel = -1;
-                    double worstDist = -1;
+                    if (bestAdd >= 0) { selected[bestAdd] = true; troublePts?.Add(centroids[bestAdd]); fixedAny = true; continue; }
+                    int worstSel = -1; double worstDist = -1;
                     foreach (int hid in inc)
                     {
                         if (!selected[hid]) continue;
                         tree.FindNearestTriangle(centroids[hid], out double d2);
                         if (d2 > worstDist) { worstDist = d2; worstSel = hid; }
                     }
-                    if (worstSel >= 0) { selected[worstSel] = false; fixedAny = true; }
+                    if (worstSel >= 0) { selected[worstSel] = false; troublePts?.Add(centroids[worstSel]); fixedAny = true; }
                 }
-
                 if (!fixedAny) return true;
             }
 
@@ -1063,8 +1813,6 @@ namespace HexMeshSpike
 
         /// <summary>
         /// Insert 1 global inward pillow layer (ported from MIT cinolib/padding.cpp).
-        /// Duplicates boundary vertices; moves original boundary vertices inward along averaged
-        /// outward normal, clamping per-vertex displacement to keep all corner tets strictly positive.
         /// </summary>
         static void ApplyInwardPillowLayer(SpikeHexMesh mesh, double[] oldRestEdge, out double[] newRestEdge)
         {
@@ -1108,6 +1856,7 @@ namespace HexMeshSpike
             }
 
             var isBV = new bool[nvOrig];
+            var vtxQuadNormals = new List<Vector3d>[nvOrig];
             foreach (var kv in faceMap)
             {
                 if (kv.Value.count != 1) continue;
@@ -1121,10 +1870,10 @@ namespace HexMeshSpike
                 {
                     isBV[q[k]] = true;
                     vtxNormal[q[k]] += n;
+                    (vtxQuadNormals[q[k]] ??= new List<Vector3d>(4)).Add(n);
                 }
             }
 
-            // Duplicate boundary vertices at outer positions; move inner copy inward
             var vmap = new Dictionary<int, int>();
             var innerPos = new Vector3d[nvOrig];
             for (int vid = 0; vid < nvOrig; vid++)
@@ -1138,11 +1887,10 @@ namespace HexMeshSpike
                 Vector3d n = vtxNormal[vid];
                 double nl = n.Length;
                 if (nl > 0) n /= nl;
-                double step = 0.15 * vtxMinEdge[vid];
+                double step = 0.22 * vtxMinEdge[vid];
                 innerPos[vid] = outer - step * n;
             }
 
-            // Build vertex -> orig hexes map for exact inward step clamping
             var vtxHexes = new List<int>[nvOrig];
             for (int hid = 0; hid < nhOrig; hid++)
             {
@@ -1156,11 +1904,20 @@ namespace HexMeshSpike
                 if (!isBV[vid]) continue;
                 Vector3d outer = mesh.Vertices[vid];
                 Vector3d delta = innerPos[vid] - outer;
+                var qns = vtxQuadNormals[vid];
                 double[] scales = { 1.0, 0.5, 0.25, 0.1, 0.04, 0.015 };
                 Vector3d chosen = outer + 0.005 * delta;
                 foreach (double sc in scales)
                 {
                     Vector3d cand = outer + sc * delta;
+                    bool inwardOk = true;
+                    Vector3d inward = outer - cand;
+                    for (int qi = 0; qi < qns.Count; qi++)
+                    {
+                        if (inward.Dot(qns[qi]) <= 0.0) { inwardOk = false; break; }
+                    }
+                    if (!inwardOk) continue;
+
                     mesh.Vertices[vid] = cand;
                     bool ok = true;
                     foreach (int hid in vtxHexes[vid])
@@ -1171,34 +1928,33 @@ namespace HexMeshSpike
                             var ct = SpikeHexMesh.CornerTets[c];
                             Vector3d pa = mesh.Vertices[h[ct[0]]], pb = mesh.Vertices[h[ct[1]]];
                             Vector3d pc = mesh.Vertices[h[ct[2]]], pd = mesh.Vertices[h[ct[3]]];
-                            if (ExactPredicates.Orient3d(pd, pa, pb, pc) <= 0)
-                            {
-                                ok = false;
-                                break;
-                            }
+                            if (ExactPredicates.Orient3d(pd, pa, pb, pc) <= 0) { ok = false; break; }
                         }
                         if (!ok) break;
+                        Vector3d p0 = mesh.Vertices[h[0]], p1 = mesh.Vertices[h[1]], p2 = mesh.Vertices[h[2]], p3 = mesh.Vertices[h[3]];
+                        Vector3d p4 = mesh.Vertices[h[4]], p5 = mesh.Vertices[h[5]], p6 = mesh.Vertices[h[6]], p7 = mesh.Vertices[h[7]];
+                        Vector3d x0 = (p1 - p0) + (p2 - p3) + (p5 - p4) + (p6 - p7);
+                        Vector3d x1 = (p3 - p0) + (p2 - p1) + (p7 - p4) + (p6 - p5);
+                        Vector3d x2 = (p4 - p0) + (p5 - p1) + (p6 - p2) + (p7 - p3);
+                        if (ExactPredicates.Orient3d(Vector3d.Zero, x0, x1, x2) <= 0) { ok = false; break; }
                     }
                     if (ok) { chosen = cand; break; }
                 }
                 mesh.Vertices[vid] = chosen;
             }
 
-            // Append 1 pillow hex per outward boundary quad:
-            // inner quad (q[0], q[1], q[2], q[3]) CCW viewed from outside -> put at TOP/BOTTOM so orientation is positive!
-            // If inner quad is bottom (0,1,2,3) and outer copy is top (4,5,6,7):
-            //   LocalFaces[0] (bottom) = (0,3,2,1) -> opposite of outward q means (0,1,2,3) matches inward!
-            //   LocalFaces[1] (top)    = (4,5,6,7) -> outward CCW (vmap[q[0]], vmap[q[1]], vmap[q[2]], vmap[q[3]])!
             var reList = new List<double>(oldRestEdge.Length + bQuads.Count);
             reList.AddRange(oldRestEdge);
             foreach (var (q, parentHid) in bQuads)
             {
+                // Do NOT call EnsurePositiveOrientation here: this ordering guarantees bottom face (0,3,2,1)
+                // exactly opposes parent hex's outward boundary quad q = (0,1,2,3). If temporarily inverted,
+                // Phase 1 of GaranzhaUntangler3D untangles it while preserving exact quad orientation.
                 var ph = new[]
                 {
                     q[0], q[1], q[2], q[3],
                     vmap[q[0]], vmap[q[1]], vmap[q[2]], vmap[q[3]]
                 };
-                SpikeHexMesh.EnsurePositiveOrientation(ph, mesh.Vertices);
                 mesh.Hexes.Add(ph);
                 reList.Add(oldRestEdge[parentHid] * 0.5);
             }
