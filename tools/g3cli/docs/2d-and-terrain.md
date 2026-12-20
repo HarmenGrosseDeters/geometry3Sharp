@@ -113,10 +113,10 @@ Supports `--query double` (default) and `int64` (2^20 rounded grid; no exact mod
 
 ## Height Grids (`dgm`, `dgm_tin`)
 
-Reads regular square-lattice XYZ ASCII or ESRI ASCII Grid (`.asc`) files (`--format`, `--no-data`). Invalid grids fail with `read_error` and `grid_status` (`bad_line`, `not_on_grid`, `non_square_cells`, …).
+Reads regular square-lattice XYZ ASCII (`.xyz`, `.txt`, `.csv`), ESRI ASCII Grid (`.asc`), or single-band float32/float64 GeoTIFF (`.tif`, `.tiff`) files (`--format auto|xyz|esri|geotiff`, `--no-data`). Output grids are written as XYZ ASCII or ESRI ASCII (`--output-format auto|xyz|esri`). Invalid grids fail with `read_error` and `grid_status` (`bad_line`, `not_on_grid`, `non_square_cells`, `unsupported_format`, …).
 
 ```bash
-g3cli dgm dgm.asc dgm_copy.xyz --mesh dgm_grid.ply
+g3cli dgm dgm.tif dgm_copy.asc --mesh dgm_grid.ply
 g3cli dgm_tin dgm.asc dgm_tin.ply --epsilon 0.05 --breaklines benches.geojson
 ```
 
@@ -191,3 +191,45 @@ The check runs on the double coordinates, after `--origin` is applied (a binary 
 Supports `--wall-thickness`, `--cell-size`, `--origin`, `--grade`, `--second-type` + `--blend 'axis,offset,width'`, `--enclosure` (dyadic grid), and `--verify-self-intersections false` (warns with `self_intersection_verified: false`).
 
 A result that is Ok but not the lattice asked for carries the library's message in `warnings` (prefix `tpms: `): an `--enclosure` result with a realized volume fraction above 1 (the margin is larger than the voids: the solid box), and a sheet whose realized fraction is below half of the requested one (a wall thinner than about two cubes). `tpms_status` stays `ok`.
+
+---
+
+## `terrain_basins`
+
+Computes the depression (basin) merge tree, spill levels, depths, and lake capacities of a terrain mesh via `gs.TerrainBasins` (read-only).
+
+```bash
+g3cli terrain_basins terrain.ply --up-axis z --level 10.5 --closed-only --max-basins 64
+```
+
+- **Flags:** `input`, `--up-axis` (`z` default, `y`, `x`), `--level` (optional finite water level evaluating `volume_below` and `area_below`), `--closed-only` (default `false`), `--max-basins` (default `128`, `0` = all).
+- **JSON fields:** `input`, `up_axis`, `node_count`, `leaf_count`, `closed_basin_count`, `roots[]`, `emitted_count`, `truncated`, `basins[]` (`id`, `parent`, `is_leaf`, `is_outside`, `is_open`, `min_height`, `level`, `spill_level`, `depth`, `capacity`, plus `query_level`, `volume_below`, `area_below` when `--level` is supplied).
+- **Errors:** returns `empty_mesh` on empty input, `cancelled` on cancellation, or `operation_failed` with `basins_status` on library failure.
+
+---
+
+## `point_cloud`
+
+Estimates normals (`gs.PointCloudNormals`) and reconstructs a closed manifold surface mesh (`gs.PointCloudSurface`) from a point cloud or mesh vertices.
+
+```bash
+g3cli point_cloud scan.ply surface.stl --orient-normals
+```
+
+- **Flags:** `input` (vertex-only point cloud or mesh), `output`, `--orient-normals` (default `true`), `--self-intersections`, `--binary`.
+- **JSON fields:** `input`, `output`, `input_points`, `surface_status`, `mesh`, `warnings`.
+- **Errors:** returns `empty_mesh` when input has no vertices, or `operation_failed` with `surface_status` when reconstruction fails.
+
+---
+
+## `svg_export`
+
+Exports 2D GeoJSON geometry (`FeatureCollection`, `Feature`, `Polygon`, `MultiPolygon`, `LineString`, `MultiLineString`) to an SVG file via `g3.SVGWriter`.
+
+```bash
+g3cli svg_export shapes.geojson shapes.svg --stroke-width 1.5 --stroke-color steelblue --fill-color "#e0f0ff"
+```
+
+- **Flags:** `input` (GeoJSON file path), `output` (`.svg` path), `--stroke-width` (default `1.0`, finite `>= 0`), `--stroke-color` (default `black`), `--fill-color` (default `none`). Color values are validated against a conservative allowlist (CSS color names, `#rgb`/`#rgba`/`#rrggbb`/`#rrggbbaa`, or `rgb()`/`rgba()`) to prevent SVG attribute injection.
+- **JSON fields:** `input`, `output`, `polygons`, `segments`, `warnings`.
+- **Errors:** returns `unknown_format` if output lacks `.svg`, `invalid_arguments` on invalid color or stroke width, `read_error` on invalid GeoJSON, or `empty_mesh` if no supported geometry is found.

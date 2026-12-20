@@ -1,0 +1,365 @@
+using g3;
+using g3.Clipper2;
+using PrintPrep.Core;
+using PrintPrep.Core.Canaries;
+using PrintPrep.Core.Oracles;
+using PrintPrep.Core.Pipeline;
+using PrintPrep.Core.Reporting;
+using PrintPrep.Core.Slicing;
+
+string command = args.Length > 0 ? args[0].ToLowerInvariant() : "canary";
+string? manifestPath = GetArg(args, "--manifest") ?? PreregistrationConfig.FindDefaultPath();
+if (manifestPath == null)
+{
+    Console.Error.WriteLine("Could not locate preregistration.json.");
+    return 1;
+}
+
+PreregistrationConfig cfg = PreregistrationConfig.Load(manifestPath);
+
+return command switch
+{
+    "canary" => RunCanaries(cfg),
+    "smoke" => RunProceduralSmoke(cfg, GetArg(args, "--out")),
+    "run-stage1" => RunStage1(cfg, args),
+    "run-stage2" => RunStage2(cfg, args),
+    _ => UnknownCommand(command)
+};
+
+static int UnknownCommand(string command)
+{
+    Console.Error.WriteLine($"Unknown command '{command}'. Supported: canary, smoke, run-stage1, run-stage2");
+    return 2;
+}
+
+static string? GetArg(string[] args, string name)
+{
+    for (int i = 0; i < args.Length - 1; i++)
+    {
+        if (string.Equals(args[i], name, StringComparison.OrdinalIgnoreCase))
+            return args[i + 1];
+    }
+    return null;
+}
+
+static bool HasFlag(string[] args, string name) =>
+    args.Any(a => string.Equals(a, name, StringComparison.OrdinalIgnoreCase));
+
+static int RunCanaries(PreregistrationConfig cfg)
+{
+    Console.WriteLine("PrintPrep Stage 0 Canary Check");
+    Console.WriteLine($"Run ID: {cfg.RunId} | Manifest SHA-256: {cfg.Sha256Hex}");
+    Console.WriteLine();
+
+    bool allOk = true;
+    allOk &= RunCubeCanary(cfg);
+    allOk &= RunHollowSphereCanary(cfg);
+
+    Console.WriteLine(allOk ? "OVERALL: PASS" : "OVERALL: FAIL");
+    return allOk ? 0 : 1;
+}
+
+static int RunProceduralSmoke(PreregistrationConfig cfg, string? outPath)
+{
+    Console.WriteLine("PrintPrep Stage 1 Procedural Smoke");
+    Console.WriteLine($"Run ID: {cfg.RunId} | Manifest SHA-256: {cfg.Sha256Hex}");
+
+    var cases = new List<(string id, string stratum, Func<DMesh3> build)>
+    {
+        ("proc_clean_cube", "clean", () => CanaryGenerators.CreateCube(100.0)),
+        ("proc_flipped_cube", "broken:flipped", () =>
+        {
+            DMesh3 m = CanaryGenerators.CreateCube(100.0);
+            Index3i t = m.GetTriangle(2);
+            m.SetTriangle(2, new Index3i(t.a, t.c, t.b));
+            return m;
+        }),
+        ("proc_thin_plate", "slender", () =>
+        {
+            DMesh3 m = CanaryGenerators.CreateCube(100.0);
+            foreach (int vid in m.VertexIndices())
+            {
+                Vector3d v = m.GetVertex(vid);
+                m.SetVertex(vid, new Vector3d(v.x, v.y, v.z * 0.02));
+            }
+            return m;
+        }),
+        ("proc_sphere", "clean:curved", () => CanaryGenerators.CreateIcosphere(50.0, 2, Vector3d.Zero))
+    };
+
+    if (!string.IsNullOrEmpty(outPath) && File.Exists(outPath))
+        File.Delete(outPath);
+
+    foreach (var (id, stratum, build) in cases)
+    {
+        Stage1Record rec = Stage1Runner.RunMesh(id, stratum, build(), cfg, runScaleSweep: true);
+        if (!string.IsNullOrEmpty(outPath))
+            JsonlStore.AppendRecord(outPath, rec);
+
+        Console.WriteLine($"[{id}] overall={rec.Overall} | repair={rec.RepairStatus} ({rec.RepairPath}) | hollow={rec.HollowStatus} ({rec.HollowOffsetStatus}) | slice={rec.SliceStatus} (ng={rec.SliceNonGrazingCount}, g={rec.SliceGrazingCount}) | C6={rec.C6ScaleInvariance} | {rec.TotalSeconds:F2}s");
+    }
+
+    return 0;
+}
+
+static int RunStage1(PreregistrationConfig cfg, string[] args)
+{
+    string? sampleCsv = GetArg(args, "--sample");
+    string? meshesDir = GetArg(args, "--meshes");
+    string? outPath = GetArg(args, "--out");
+    if (string.IsNullOrEmpty(sampleCsv) || string.IsNullOrEmpty(meshesDir) || string.IsNullOrEmpty(outPath))
+    {
+        Console.Error.WriteLine("Usage: run-stage1 --sample <sample.csv> --meshes <dir> --out <results.jsonl> [--resume] [--limit N] [--scale-count N]");
+        return 2;
+    }
+
+    bool resume = HasFlag(args, "--resume");
+    int limit = int.TryParse(GetArg(args, "--limit"), out int lim) ? lim : int.MaxValue;
+    int scaleCount = int.TryParse(GetArg(args, "--scale-count"), out int sc) ? sc : cfg.Samples.Stage1ScaleSweepCount;
+
+    var rows = new List<(string id, string path, string stratum)>();
+    bool header = true;
+    foreach (string line in File.ReadLines(sampleCsv))
+    {
+        if (string.IsNullOrWhiteSpace(line))
+            continue;
+        if (header)
+        {
+            header = false;
+            continue;
+        }
+        string[] parts = line.Split(',');
+        if (parts.Length < 3)
+            continue;
+        rows.Add((parts[0].Trim(), parts[1].Trim(), parts[2].Trim()));
+    }
+
+    HashSet<string> completed = resume ? JsonlStore.LoadCompletedIds(outPath) : [];
+    Console.WriteLine($"PrintPrep Stage 1 | Run ID: {cfg.RunId} | Manifest SHA-256: {cfg.Sha256Hex}");
+    Console.WriteLine($"Sample rows: {rows.Count} | Already done: {completed.Count} | Limit: {limit} | Scale sweep first: {scaleCount}");
+
+    int processed = 0;
+    for (int i = 0; i < rows.Count && processed < limit; i++)
+    {
+        var (id, relPath, stratum) = rows[i];
+        if (completed.Contains(id))
+            continue;
+
+        string fileName = Path.GetFileName(relPath);
+        string meshPath = Path.Combine(meshesDir, fileName);
+        if (!File.Exists(meshPath))
+            meshPath = Path.Combine(meshesDir, relPath);
+
+        bool doScale = i < scaleCount;
+        Stage1Record rec = Stage1Runner.RunFile(id, stratum, meshPath, cfg, doScale);
+        JsonlStore.AppendRecord(outPath, rec);
+        processed++;
+
+        string sig = string.IsNullOrEmpty(rec.FailureSignature) ? "" : $" | sig={rec.FailureSignature}";
+        Console.WriteLine($"[{i + 1}/{rows.Count}] {id} ({stratum}) -> {rec.Overall} | r={rec.RepairStatus} h={rec.HollowStatus} s={rec.SliceStatus} c6={rec.C6ScaleInvariance} | {rec.TotalSeconds:F2}s{sig}");
+    }
+
+    Console.WriteLine($"Done. Processed {processed} new models into {outPath}.");
+    return 0;
+}
+
+static int RunStage2(PreregistrationConfig cfg, string[] args)
+{
+    string? sampleCsv = GetArg(args, "--sample");
+    string? meshesDir = GetArg(args, "--meshes");
+    string? outPath = GetArg(args, "--out");
+    if (string.IsNullOrEmpty(sampleCsv) || string.IsNullOrEmpty(meshesDir) || string.IsNullOrEmpty(outPath))
+    {
+        Console.Error.WriteLine("Usage: run-stage2 --sample <sample.csv> --meshes <dir> --out <results.jsonl> [--resume] [--limit N] [--max-layers N]");
+        return 2;
+    }
+
+    bool resume = HasFlag(args, "--resume");
+    int limit = int.TryParse(GetArg(args, "--limit"), out int lim) ? lim : int.MaxValue;
+    int maxLayers = int.TryParse(GetArg(args, "--max-layers"), out int ml) ? ml : 24;
+
+    var rows = new List<(string id, string path, string stratum)>();
+    bool header = true;
+    foreach (string line in File.ReadLines(sampleCsv))
+    {
+        if (string.IsNullOrWhiteSpace(line))
+            continue;
+        if (header)
+        {
+            header = false;
+            continue;
+        }
+        string[] parts = line.Split(',');
+        if (parts.Length < 3)
+            continue;
+        rows.Add((parts[0].Trim(), parts[1].Trim(), parts[2].Trim()));
+    }
+
+    HashSet<string> completed = resume ? JsonlStore.LoadCompletedIds(outPath) : [];
+    Console.WriteLine($"PrintPrep Stage 2 | Run ID: {cfg.RunId} | Manifest SHA-256: {cfg.Sha256Hex}");
+    Console.WriteLine($"Sample rows: {rows.Count} | Already done: {completed.Count} | Limit: {limit} | Toolpath max layers: {maxLayers}");
+
+    int processed = 0;
+    for (int i = 0; i < rows.Count && processed < limit; i++)
+    {
+        var (id, relPath, stratum) = rows[i];
+        if (completed.Contains(id))
+            continue;
+
+        string fileName = Path.GetFileName(relPath);
+        string meshPath = Path.Combine(meshesDir, fileName);
+        if (!File.Exists(meshPath))
+            meshPath = Path.Combine(meshesDir, relPath);
+
+        Stage2Record rec = Stage2Runner.RunFile(id, stratum, meshPath, cfg, maxLayers);
+        Stage2JsonlStore.AppendRecord(outPath, rec);
+        processed++;
+
+        string sig = string.IsNullOrEmpty(rec.FailureSignature) ? "" : $" | sig={rec.FailureSignature}";
+        Console.WriteLine($"[{i + 1}/{rows.Count}] {id} ({stratum}) -> {rec.Overall} | d={rec.DrainStatus} t={rec.TextStatus} rd={rec.ReduceStatus} tp={rec.ToolpathStatus} w={rec.WallCheckStatus} | {rec.TotalSeconds:F2}s{sig}");
+    }
+
+    Console.WriteLine($"Done. Processed {processed} new models into {outPath}.");
+    return 0;
+}
+
+static bool RunCubeCanary(PreregistrationConfig cfg)
+{
+    const double L = 100.0;
+    const double t = 4.0;
+    DMesh3 cube = CanaryGenerators.CreateCube(L);
+    HollowResult hollow = HollowPipeline.ComputeInwardHollow(cube, t, cfg.Parameters);
+
+    bool ok = hollow.Status == gs.MeshOffset.Status.Success && hollow.InnerShell != null && hollow.HollowSolid != null;
+    if (!ok)
+    {
+        Console.WriteLine($"[Cube] FAIL: MeshOffset status={hollow.Status}");
+        return false;
+    }
+
+    CleanlinessCheckResult clean = MeshCleanlinessOracle.Check(hollow.HollowSolid!);
+    BigRational vOuter = ExactVolumeOracle.ComputeSignedVolume(cube);
+    BigRational vInner = ExactVolumeOracle.ComputeSignedVolume(hollow.InnerShell!);
+    BigRational vHollow = ExactVolumeOracle.ComputeSignedVolume(hollow.HollowSolid!);
+    double volRelErr = ExactVolumeOracle.RelativeError(vHollow, vOuter - vInner);
+
+    double minWall = MeshCleanlinessOracle.ComputeMinDistanceToOuter(hollow.InnerShell!, cube);
+    bool wallCertifiedOk = minWall >= t - hollow.BandDeviation;
+
+    SliceResult capSlice = PlaneSlicePipeline.SliceAtZ(hollow.HollowSolid!, 1.0);
+    SliceResult midSlice = PlaneSlicePipeline.SliceAtZ(hollow.HollowSolid!, 50.0);
+    ExactSliceAreaResult capOracle = ExactSliceAreaOracle.ComputeHorizontalSliceArea(hollow.HollowSolid!, 1.0);
+    ExactSliceAreaResult midOracle = ExactSliceAreaOracle.ComputeHorizontalSliceArea(hollow.HollowSolid!, 50.0);
+
+    double capArea = Math.Abs(ExactSliceAreaOracle.ComputePolygonListSignedArea(capSlice.Rings));
+    double midArea = Math.Abs(ExactSliceAreaOracle.ComputePolygonListSignedArea(midSlice.Rings));
+    double capErr = Math.Abs(capArea - capOracle.ExactArea.ToDouble()) / capOracle.ExactArea.ToDouble();
+    double midErr = Math.Abs(midArea - midOracle.ExactArea.ToDouble()) / midOracle.ExactArea.ToDouble();
+
+    bool scaleOk = true;
+    foreach (int k in cfg.Parameters.ScaleExponents)
+    {
+        DMesh3 scaled = ScaleInvarianceOracle.ScaleByPowerOfTwo(hollow.HollowSolid!, k);
+        SliceResult scaledMid = PlaneSlicePipeline.SliceAtZ(scaled, Math.ScaleB(50.0, k));
+        BitIdentityResult cmp = ScaleInvarianceOracle.CompareUnscaledRings(midSlice.Rings, scaledMid.Rings, k);
+        if (!cmp.Identical)
+        {
+            Console.WriteLine($"[Cube] C6 scale mismatch: {cmp.Reason}");
+            scaleOk = false;
+        }
+    }
+
+    double overhang = MeshCleanlinessOracle.ComputeOverhangArea(cube, cfg.Parameters.OverhangMaxDeg);
+
+    bool pass = clean.Clean
+        && volRelErr <= cfg.Tolerances.HollowVolumeRelTol
+        && wallCertifiedOk
+        && capErr <= cfg.Tolerances.SliceAreaRelTol
+        && midErr <= cfg.Tolerances.SliceAreaRelTol
+        && scaleOk;
+
+    Console.WriteLine($"[Cube] {(pass ? "PASS" : "FAIL")} | C1={clean.Clean} ({clean.Reason}) | C2 minWall={minWall:F6} (band={hollow.BandDeviation:F6}) | C3 volRelErr={volRelErr:E2} | C4 capErr={capErr:E2} midErr={midErr:E2} | C6={scaleOk} | overhang={overhang:F1} | t={hollow.ElapsedSeconds:F3}s");
+    return pass;
+}
+
+static bool RunHollowSphereCanary(PreregistrationConfig cfg)
+{
+    const double R = 50.0;
+    const double rIn = 46.0;
+    const double t = R - rIn;
+    DMesh3 outer = CanaryGenerators.CreateIcosphere(R, 3, Vector3d.Zero);
+    DMesh3 inner = CanaryGenerators.CreateIcosphere(rIn, 3, Vector3d.Zero);
+    DMesh3 hollow = CanaryGenerators.CombineHollowShell(outer, inner);
+
+    CleanlinessCheckResult clean = MeshCleanlinessOracle.Check(hollow);
+    BigRational vOuter = ExactVolumeOracle.ComputeSignedVolume(outer);
+    BigRational vInner = ExactVolumeOracle.ComputeSignedVolume(inner);
+    BigRational vHollow = ExactVolumeOracle.ComputeSignedVolume(hollow);
+    double volRelErr = ExactVolumeOracle.RelativeError(vHollow, vOuter - vInner);
+    double minWall = MeshCleanlinessOracle.ComputeMinDistanceToOuter(inner, outer);
+
+    double zPlane = 20.12345;
+    SliceResult slice = PlaneSlicePipeline.SliceAtZ(hollow, zPlane);
+    ExactSliceAreaResult oracle = ExactSliceAreaOracle.ComputeHorizontalSliceArea(hollow, zPlane);
+    double sliceArea = Math.Abs(ExactSliceAreaOracle.ComputePolygonListSignedArea(slice.Rings));
+    double areaErr = Math.Abs(sliceArea - oracle.ExactArea.ToDouble()) / oracle.ExactArea.ToDouble();
+
+    bool scaleOk = true;
+    foreach (int k in cfg.Parameters.ScaleExponents)
+    {
+        DMesh3 scaled = ScaleInvarianceOracle.ScaleByPowerOfTwo(hollow, k);
+        SliceResult scaledSlice = PlaneSlicePipeline.SliceAtZ(scaled, Math.ScaleB(zPlane, k));
+        BitIdentityResult cmp = ScaleInvarianceOracle.CompareUnscaledRings(slice.Rings, scaledSlice.Rings, k);
+        if (!cmp.Identical)
+        {
+            Console.WriteLine($"[Sphere] C6 scale mismatch: {cmp.Reason}");
+            scaleOk = false;
+        }
+    }
+
+    GeneralPolygon2d? gp = BuildGeneralPolygon(slice.Rings);
+    bool perimOk = false;
+    if (gp != null)
+    {
+        var opts = new Clipper2Options { PrecisionBits = 24 };
+        Clipper2Result p1 = Clipper2Polygons.Offset([gp], -0.4, opts);
+        Clipper2Result p2 = Clipper2Polygons.Offset([gp], -0.8, opts);
+        PerimeterCheckResult nest = PerimeterTopologyOracle.ValidateNestedLevels([ [gp], p1.Polygons, p2.Polygons ]);
+        perimOk = p1.Ok && p2.Ok && nest.Ok;
+        if (!perimOk)
+            Console.WriteLine($"[Sphere] C5 perimeter check failed: {nest.Reason}");
+    }
+
+    bool pass = clean.Clean
+        && volRelErr <= cfg.Tolerances.HollowVolumeRelTol
+        && minWall >= t * (1.0 - cfg.Tolerances.WallThicknessGridMarginRatio)
+        && areaErr <= cfg.Tolerances.SliceAreaRelTol
+        && scaleOk
+        && perimOk;
+
+    Console.WriteLine($"[Sphere] {(pass ? "PASS" : "FAIL")} | C1={clean.Clean} ({clean.Reason}) | C2 minWall={minWall:F6} | C3 volRelErr={volRelErr:E2} | C4 areaErr={areaErr:E2} (grazing={oracle.IsGrazing}) | C5={perimOk} | C6={scaleOk}");
+    return pass;
+}
+
+static GeneralPolygon2d? BuildGeneralPolygon(List<Polygon2d> rings)
+{
+    var sorted = rings
+        .Select(r => new Polygon2d(r))
+        .OrderByDescending(r => Math.Abs(r.SignedArea))
+        .ToList();
+    if (sorted.Count == 0)
+        return null;
+
+    Polygon2d outer = sorted[0];
+    if (outer.SignedArea < 0)
+        outer.Reverse();
+    var gp = new GeneralPolygon2d(outer);
+    for (int i = 1; i < sorted.Count; i++)
+    {
+        Polygon2d hole = sorted[i];
+        if (hole.SignedArea > 0)
+            hole.Reverse();
+        gp.AddHole(hole);
+    }
+    return gp;
+}
