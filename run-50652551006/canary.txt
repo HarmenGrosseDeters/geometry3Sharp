@@ -1,0 +1,3 @@
+CANARY genus-2 (tmesh): status=Success F=499 Q=1 man=True b=0 chi=-2 flips=0 degen=0 ok=True
+CANARY 79241 (baseline): in=(C=1, chi=-2) status=NoFaces err=the input is closed but the extracted faces have the wrong topology (Euler characteristic 2 instead of -2, 578 faces); Result is those faces ok=True
+CANARY 79241 (tmesh): status=Success F=2935 Q=1 man=True b=0 chi=-2 flips=0 degen=0 ok=True
