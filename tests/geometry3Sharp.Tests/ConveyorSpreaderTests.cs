@@ -55,8 +55,9 @@ namespace geometry3Sharp.Tests
 
             // For Tiefschuettung/Schwenkbetrieb, excavate a lower pit at the discharge tip so the spreader fills into the void
             Vector2 tip = spreader.DischargeTip;
-            if (mode != DumpMode.Hochschuettung)
-                store.CarveSector(tip.X, tip.Y, 0.0, Math.PI, Math.PI, 0.0, 90.0, 10.0, 40.0, 2.0, out _);
+            if (mode != DumpMode.Hochschuettung) {
+                store.UndercutGuard = false; store.CarveSector(tip.X, tip.Y, 0.0, Math.PI, Math.PI, 0.0, 90.0, 10.0, 40.0, 2.0, out _); store.UndercutGuard = true;   // terrain set-up under the belts of the scene, not a mining cut (#3060)
+            }
             float beforeZ = store.SampleHeight(tip.X, tip.Y);
 
             spreader.ReceiveOverburden(1, 5000.0);
@@ -354,6 +355,140 @@ namespace geometry3Sharp.Tests
             Assert.True(later.dugAtEnd > first.dugAtEnd + 1.0, $"the machine stood still: {first.dugAtEnd:F1} after 1500 steps, {later.dugAtEnd:F1} after 3000");
         }
 
+        static (DgmTileStore store, List<Vector2> belt) UndercutScene()
+        {
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            var belt = new List<Vector2> { new Vector2(400f, 500f), new Vector2(600f, 500f) };
+            store.ProtectLine(belt, "Testband");
+            return (store, belt);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void ACutThatWouldDigUnderABelt_IsRefused_NothingIsApplied(bool viaCarve)
+        {
+            // #3060: digging under a belt is not allowed (a pit under a belt leaves it hanging; the repair would raise a ridge across the pit)
+            var (store, _) = UndercutScene();
+            double removed; List<int> touched;
+            if (viaCarve) touched = store.Carve(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 60.0, 60.0, 30.0, 0.8, out removed);
+            else touched = store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 60.0, 60.0, 30.0, 0.8, out removed);
+            Assert.Equal(0.0, removed);
+            Assert.Empty(touched);
+            Assert.Equal(1, store.UndercutRefusals);
+            Assert.Equal(1, store.UndercutRefusalsByBelt["Testband"]);
+            Assert.Equal(80.0, store.SampleHeight(500.0, 500.0), 1);   // the ground under the belt is untouched
+        }
+
+        [Fact]
+        public void ACutThatWouldDigUnderABelt_IsRefusedOnTheExactPathToo_NoMeshIsCut()
+        {
+            var (store, _) = UndercutScene();
+            store.DigMode = DigMode.ExactBoolean;
+            var touched = store.Carve(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 60.0, 60.0, 30.0, 0.8, out double removed);
+            Assert.Equal(0.0, removed);
+            Assert.Empty(touched);
+            Assert.Equal(1, store.UndercutRefusals);
+            Assert.Equal(1L, store.RefusedCuts);
+            Assert.Contains("undercut", store.LastRefusalReason);
+            Assert.Equal(0, store.ExactCuts);
+            Assert.Equal(80.0, store.SampleHeight(500.0, 500.0), 1);
+        }
+
+        [Fact]
+        public void ACutBesideABelt_IsNotRefused_AndAMovedBeltNoLongerBlocksTheOldPlace()
+        {
+            var (store, belt) = UndercutScene();
+            store.CarveSector(500.0, 560.0, 0.0, Math.PI, Math.PI, 0.0, 20.0, 60.0, 30.0, 0.8, out double beside);   // 60 m beside the belt, batter 20 m: the footprint stops short of it
+            Assert.True(beside > 100.0, $"removed {beside}");
+            Assert.Equal(0, store.UndercutRefusals);
+            // the belt is moved away (a new line, the old one is not protected any more): the same cut over the old place is allowed
+            store.UnprotectLine(belt);
+            store.ProtectLine(new List<Vector2> { new Vector2(400f, 800f), new Vector2(600f, 800f) }, "Testband");
+            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 60.0, 60.0, 30.0, 0.8, out double over);
+            Assert.True(over > 1000.0, $"removed {over}");
+            Assert.Equal(0, store.UndercutRefusals);
+        }
+
+        [Fact]
+        public void TheUndercutGuard_LooksOnlyInsideTheSector_TheRingAndTheBatterReach()
+        {
+            // review of #3066: the guard must judge the footprint of the cut, not the whole circle around the stand
+            // 1. a narrow sector: the belt (along x through the stand) lies behind the sector pointing along +y: allowed; the sector pointing along +x runs over it: refused
+            var (store, _) = UndercutScene();
+            store.CarveSector(500.0, 500.0, Math.PI / 2.0, 0.3, 0.3, 0.0, 60.0, 60.0, 30.0, 0.8, out double behind);
+            Assert.Equal(0, store.UndercutRefusals);
+            Assert.True(behind > 100.0, $"removed {behind}");
+            (store, _) = UndercutScene();
+            store.CarveSector(500.0, 500.0, 0.0, 0.3, 0.3, 0.0, 60.0, 60.0, 30.0, 0.8, out double front);
+            Assert.Equal(0.0, front);
+            Assert.Equal(1, store.UndercutRefusals);
+            // 2. a ring: the belt lies inside the inner radius (r <= 100 < 110): allowed
+            (store, _) = UndercutScene();
+            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 110.0, 150.0, 60.0, 30.0, 0.8, out double ring);
+            Assert.Equal(0, store.UndercutRefusals);
+            Assert.True(ring > 100.0, $"removed {ring}");
+            // 3. a belt only in the batter zone (outside the floor radius, inside the batter's reach): refused; one further out where the batter has climbed to the ground: allowed
+            var near = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            near.ProtectLine(new List<Vector2> { new Vector2(560f, 500f), new Vector2(580f, 500f) }, "Nahband");
+            near.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 50.0, 60.0, 30.0, 0.8, out double r1);
+            Assert.Equal(0.0, r1);
+            Assert.Equal(1, near.UndercutRefusalsByBelt["Nahband"]);
+            var far = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            far.ProtectLine(new List<Vector2> { new Vector2(577f, 500f), new Vector2(586f, 500f) }, "Fernband");   // 77 to 86 m from the stand: the batter (0.8 from 50 m) is at or above the ground there (ground reached at 75 m), so nothing is undercut
+            far.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 50.0, 60.0, 30.0, 0.8, out double r2);
+            Assert.Equal(0, far.UndercutRefusals);
+            Assert.True(r2 > 100.0, $"removed {r2}");
+        }
+
+        [Fact]
+        public void ABeltThatTheNetworkNoLongerHas_IsUnprotected_ByTheNextRegistration()
+        {
+            // review of #3066 (mutant I): a belt that was moved got a new line; the cut over its old place is not refused any more
+            var store = DgmTileStore.CreateFlatForTest(flatZ: 80.0);
+            var net = new ConveyorNetwork();
+            var oldPts = new List<Vector2> { new Vector2(400f, 500f), new Vector2(600f, 500f) };
+            var nA = new ConveyorNode("A", ConveyorNodeKind.FaceDriveStation, oldPts[0], 80.0);
+            var nB = new ConveyorNode("B", ConveyorNodeKind.Bandverteiler, oldPts[1], 80.0);
+            var seg = new ConveyorSegment("Wanderband", nA, nB, oldPts, isShiftable: false);
+            net.Segments.Add(seg);
+            net.RegisterProtectedBelts(store);
+            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 60.0, 60.0, 30.0, 0.8, out double blocked);
+            Assert.Equal(0.0, blocked);
+            Assert.Equal(1, store.UndercutRefusals);
+            net.Segments.Remove(seg);
+            var newPts = new List<Vector2> { new Vector2(400f, 800f), new Vector2(600f, 800f) };
+            net.Segments.Add(new ConveyorSegment("Wanderband", new ConveyorNode("A", ConveyorNodeKind.FaceDriveStation, newPts[0], 80.0), new ConveyorNode("B", ConveyorNodeKind.Bandverteiler, newPts[1], 80.0), newPts, isShiftable: false));
+            net.RegisterProtectedBelts(store);
+            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 60.0, 60.0, 30.0, 0.8, out double freed);
+            Assert.True(freed > 1000.0, $"removed {freed}");
+            Assert.Equal(1, store.UndercutRefusals);
+        }
+
+        [Fact]
+        public void ACutWhoseWindowIsBelowTheTolerance_CannotUndercutABelt_NoMatterHowDeepTheFloor()
+        {
+            // review of #3066 (mutant H): a cut lowers the ground by at most its window, so a window of 0.3 m under a belt is no undercut even with a floor 100 m down
+            var (store, _) = UndercutScene();
+            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 60.0, -20.0, 0.3, 0.8, out _);
+            Assert.Equal(0, store.UndercutRefusals);
+            var (store2, _) = UndercutScene();
+            store2.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 60.0, -20.0, 30.0, 0.8, out double removed);
+            Assert.Equal(0.0, removed);
+            Assert.Equal(1, store2.UndercutRefusals);   // canary: the same cut with a 30 m window is refused
+        }
+
+        [Fact]
+        public void ACutThatLowersTheGroundUnderABeltByLessThanTheToleranceIsAllowed_OneAboveIsNot()
+        {
+            var (store, _) = UndercutScene();
+            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 60.0, 80.0 - DgmTileStore.UndercutToleranceM * 0.5, 30.0, 0.8, out _);   // 0.25 m
+            Assert.Equal(0, store.UndercutRefusals);
+            store.CarveSector(500.0, 500.0, 0.0, Math.PI, Math.PI, 0.0, 60.0, 80.0 - DgmTileStore.UndercutToleranceM * 4.0, 30.0, 0.8, out double removed);   // 2 m
+            Assert.Equal(1, store.UndercutRefusals);
+            Assert.Equal(0.0, removed);
+        }
+
         [Fact]
         public void AutoExcavator_ABudgetSavedUpForABigStrip_IsNeverCutBack_BelowWhatWasDug()
         {
@@ -628,12 +763,11 @@ namespace geometry3Sharp.Tests
             // spreader slews back and forth over the void and does not move; with the old rule it advances 7.5 m after every half slew
             var store = DgmTileStore.CreateFlatForTest(flatZ: 40.0);
             var net = new ConveyorNetwork();
-            store.UseNetworkPlan = false;   // this test is about the slewing rule: with the belt plan on, the I2 repair of the belts that cross the 400 m void fills the ground at the rail and the crawler (correctly) stops at the wall
             var spreader = new SpreaderAgent { AdvanceOnlyWhenArcFull = blocks };
             net.BuildTopology(store, new Vector2(700f, 750f), new List<Vector2> { new Vector2(200f, 300f), new Vector2(800f, 300f) });
             spreader.ResetToConveyor(store, net.DumpBenchSegment);
             Vector2 tip0 = spreader.DischargeTip;
-            store.CarveSector(tip0.X, tip0.Y, 0.0, Math.PI, Math.PI, 0.0, 400.0, 10.0, 40.0, 2.0, out _);
+            store.CarveSector(tip0.X, tip0.Y, 0.0, Math.PI, Math.PI, 0.0, 60.0, 10.0, 40.0, 2.0, out _);   // the void around the stand (batter included) does not reach a belt: a cut that would undercut a belt is refused (#3060); the feeder belt passes 94 m from the stand
             double d0 = spreader.BswDistanceM;
             for (int i = 0; i < 1800; ++i) {
                 if (i % 60 == 0) spreader.ReceiveOverburden(1, 30.0);   // 900 bank m3 in the hour
@@ -691,7 +825,7 @@ namespace geometry3Sharp.Tests
             net.BuildTopology(store, new Vector2(700f, 750f), new List<Vector2> { new Vector2(200f, 300f), new Vector2(800f, 300f) });
             spreader.ResetToConveyor(store, net.DumpBenchSegment);
             Vector2 tip0 = spreader.DischargeTip;   // a void at the discharge point: the capacity limit, not a full envelope, is what is measured
-            store.CarveSector(tip0.X, tip0.Y, 0.0, Math.PI, Math.PI, 0.0, 400.0, 10.0, 40.0, 2.0, out _);
+            store.UndercutGuard = false; store.CarveSector(tip0.X, tip0.Y, 0.0, Math.PI, Math.PI, 0.0, 400.0, 10.0, 40.0, 2.0, out _); store.UndercutGuard = true;   // terrain set-up under the belts of the scene, not a mining cut (#3060)
             spreader.ReceiveOverburden(1, 3.0 * spreader.CapacityBankM3PerHour);
             for (int i = 0; i < 1800; ++i) spreader.Step(2.0, store, net.DumpBenchSegment, out _); // one hour
             Assert.True(spreader.DumpedBankM3 <= spreader.CapacityBankM3PerHour * 1.0001, $"{spreader.DumpedBankM3}");
@@ -1840,7 +1974,7 @@ namespace geometry3Sharp.Tests
             spreader.ResetToConveyor(store, net.DumpBenchSegment);
             if (pit) {
                 Vector2 tip = spreader.DischargeTip;
-                store.CarveSector(tip.X, tip.Y, 0.0, Math.PI, Math.PI, 0.0, 90.0, 10.0, 40.0, 2.0, out _);
+                store.UndercutGuard = false; store.CarveSector(tip.X, tip.Y, 0.0, Math.PI, Math.PI, 0.0, 90.0, 10.0, 40.0, 2.0, out _); store.UndercutGuard = true;   // terrain set-up under the belts of the scene, not a mining cut (#3060)
             }
             return (store, net, spreader);
         }
@@ -3866,6 +4000,7 @@ namespace geometry3Sharp.Tests
             var store = DgmTileStore.CreateFlatForTest(-300, 150, 50, tiles: 1, digMode: DigMode.ExactBoolean);
             var belt = new List<Vector2> { new Vector2(420f, 500f), new Vector2(500f, 500f), new Vector2(580f, 500f) };
             if (beltRegistered) store.ProtectLine(belt);
+            store.UndercutGuard = false;   // this test checks the repair of a belt that a cut reaches (the second line of defence); the guard (#3060) refuses such a cut in the first place
             store.Carve(500, 500, 0.0, 1.0, 1.0, 0.0, 30.0, 30.0, 40.0, 1.0, out double removed);
             Assert.True(removed > 1000.0 && store.ExactCuts == 1, "the exact cut must have been made and removed ground");
             double limit = TerrainPlanner.BeltMaxGradeDeg + TerrainPlanner.GradeToleranceDeg, g = TerrainPlanner.MaxGradeDeg(store, belt);
@@ -3917,6 +4052,7 @@ namespace geometry3Sharp.Tests
             var belt = new List<Vector2> { new Vector2(400f, 500f), new Vector2(500f, 500f), new Vector2(600f, 500f) };
             store.ProtectLine(belt);
             var copy = store.Clone();
+            copy.UndercutGuard = false;   // the copy must repair a belt that a cut reaches (the second line of defence); the guard (#3060) would refuse this cut
             copy.CarveSector(500.0, 500.0, 0.0, 1.0, 1.0, 0.0, 30.0, 70.0, 30.0, 1.0, out _);
             Assert.True(copy.ProtectedLineRepairs > 0 && TerrainPlanner.MaxGradeDeg(copy, belt) <= TerrainPlanner.BeltMaxGradeDeg + TerrainPlanner.GradeToleranceDeg, "the copy must grade the belt like the store does");
             Assert.Equal(0, store.ProtectedLineRepairs);
