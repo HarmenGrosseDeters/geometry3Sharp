@@ -344,6 +344,8 @@ namespace gs
             else
                 EdgeChamfer = 0.5 * (EdgeDistanceMeshToReference + EdgeDistanceReferenceToMesh);
 
+            // (a reference whose triangles disagree in orientation is read as MeshRobustRepair reads its input, welded and consistent per component, nested
+            // shells oriented by OrientedCopy, #3132; a consistent reference as it is)
             // volume IoUs, of the whole reference's solid and of its outer faces' (own random sequence, so the other
             // outputs do not depend on VolumeSamples)
             if (VolumeSamples > 0) {

@@ -91,5 +91,44 @@ namespace geometry3Sharp.Tests
             double iou = MeshRepairMetrics.VolumeIoU(input, result, out _, out _, 20000, 1);
             Assert.True(iou > 0.99, $"frame {frame}: {iou:F4}");
         }
+
+        [Theory]
+        [MemberData(nameof(Frames))]
+        public void FlippedCube_ExactScales_GiveTheSameIoUBitForBit(string frame)
+        {
+            Similarity sim = Similarity.ByName(frame);
+            if (!sim.IsExact)
+                return;
+            double iou0 = MeshRepairMetrics.VolumeIoU(FlippedCube(2), Cube(), out double m0, out double e0, 20000, 1);
+            double iou = MeshRepairMetrics.VolumeIoU(Invariance.Transformed(FlippedCube(2), sim), Invariance.Transformed(Cube(), sim), out double m1, out double e1, 20000, 1);
+            Assert.Equal(iou0, iou);
+            Assert.Equal(m0, m1);
+            Assert.Equal(e0, e1);
+        }
+
+        [Fact]
+        public void InputIsNotChanged_AndASecondCallGivesTheSameValue()
+        {
+            DMesh3 input = FlippedCube(2);
+            DMesh3 copy = new DMesh3(input);
+            double a = MeshRepairMetrics.VolumeIoU(input, Cube(), out _, out _, 20000, 1);
+            Assert.Equal("", Invariance.Difference(copy, input));
+            double b = MeshRepairMetrics.VolumeIoU(input, Cube(), out _, out _, 20000, 1);
+            Assert.Equal(a, b);
+            var fid = new MeshFidelityMetrics(input, Cube()) { Curvature = false };
+            Assert.True(fid.Compute());
+            Assert.Equal("", Invariance.Difference(copy, input));
+            Assert.True(fid.Compute());
+            Assert.True(fid.VolumeIoU > 0.99);
+        }
+
+        [Fact]
+        public void OpenFlippedCube_IsReadAsItsSolid()
+        {
+            DMesh3 input = FlippedCube(2);
+            input.RemoveTriangle(11);
+            double iou = MeshRepairMetrics.VolumeIoU(input, Cube(), out _, out _, 20000, 1);
+            Assert.True(iou > 0.5, $"{iou:F4}");
+        }
     }
 }
