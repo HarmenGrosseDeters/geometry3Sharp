@@ -84,7 +84,7 @@ namespace g3cli
             c.Params.Add(new Param("angle_tolerance", ParamType.Number, "path mode: a vertex is straight if its angle is at least pi - this on both sides, in radians, (0, 0.5] (library default 1e-6)"));
             c.Params.Add(new Param("max_iterations", ParamType.Integer, "path mode: at most this many shortening steps (0: 100 * initial path edges + 1000, the library default)"));
             c.Params.Add(new Param("method", ParamType.String, "distance mode solver: heat (default) or polyhedral (PolyhedralGeodesicDistance)") { Default = "heat", Enum = new[] { "heat", "polyhedral" } });
-            c.Params.Add(new Param("max_windows", ParamType.Integer, "distance mode with polyhedral: window budget (default 0 = library default)") { Default = 0 });
+            c.Params.Add(new Param("max_windows", ParamType.Integer, "distance mode with polyhedral: window budget (0 or omitted = library default)"));
             c.Params.Add(new Param("max_results", ParamType.Integer, "path mode and trace: at most this many points / vertices in the lists (the counts are always given)") { Default = 1000 });
             c.Run = args => {
                 bool distanceMode = args.Has("sources");
@@ -101,6 +101,20 @@ namespace g3cli
                     throw new CommandException(ResultCodes.InvalidArguments, "'targets', 'intrinsic_delaunay', 'time_factor', 'intrinsic_refine', 'refine_min_angle', 'refine_max_insertions', 'split_obtuse_boundary_edges' and 'trace_from' are options of the distance mode");
                 if (distanceMode && (args.Has("angle_tolerance") || args.Has("max_iterations")))
                     throw new CommandException(ResultCodes.InvalidArguments, "'angle_tolerance' and 'max_iterations' are options of the path mode");
+                string method = args.String("method");
+                int maxWindows = args.Has("max_windows") ? args.Integer("max_windows") : 0;
+                if (maxWindows < 0)
+                    throw new CommandException(ResultCodes.InvalidArguments, "'max_windows' must be >= 0");
+                if (args.Has("max_windows") && !(distanceMode && method == "polyhedral"))
+                    throw new CommandException(ResultCodes.InvalidArguments, "'max_windows' is only supported in distance mode with --method polyhedral");
+                if (distanceMode && method == "polyhedral") {
+                    string[] heatOnly = { "intrinsic_delaunay", "time_factor", "intrinsic_refine", "refine_min_angle",
+                        "refine_max_insertions", "split_obtuse_boundary_edges", "trace_from" };
+                    var bad = heatOnly.Where(args.Has).ToList();
+                    if (bad.Count > 0)
+                        throw new CommandException(ResultCodes.InvalidArguments,
+                            string.Join(", ", bad.Select(n => "'" + n + "'")) + " " + (bad.Count == 1 ? "is" : "are") + " only supported with --method heat");
+                }
                 bool refine = args.Has("intrinsic_refine") && args.Bool("intrinsic_refine");
                 if ((args.Has("refine_min_angle") || args.Has("refine_max_insertions")) && !refine)
                     throw new CommandException(ResultCodes.InvalidArguments, "'refine_min_angle' and 'refine_max_insertions' need intrinsic_refine");
@@ -148,10 +162,6 @@ namespace g3cli
                 CheckVertexIds(mesh, (sources ?? waypoints).Concat(targets ?? new List<int>()), distanceMode ? "sources / targets" : "path");
                 var o = new JsonObject() { ["input"] = args.String("input"), ["mode"] = distanceMode ? "distance" : "path" };
                 if (distanceMode) {
-                    string method = args.String("method");
-                    int maxWindows = args.Integer("max_windows");
-                    if (maxWindows < 0)
-                        throw new CommandException(ResultCodes.InvalidArguments, "'max_windows' must be >= 0");
                     if (method == "polyhedral") {
                         o["method"] = method;
                         o["sources"] = new JsonArray(sources.Distinct().Select(s => (JsonNode)s).ToArray());
@@ -164,6 +174,10 @@ namespace g3cli
                         int unreachedPoly = pvals.Count(v => !double.IsFinite(v));
                         o["distance_statistics"] = DistanceStats(pvals.Where(double.IsFinite).ToList());
                         o["vertices_without_distance"] = unreachedPoly;
+                        if (st == PolyhedralGeodesicStatus.PartiallyReached)
+                            warnings.Add($"polyhedral geodesic status is {ToSnake(st.ToString())}: some vertices could not be reached within the window limit or lie in disconnected components");
+                        if (unreachedPoly > 0)
+                            warnings.Add($"{unreachedPoly} vertices have no distance (components without a source, isolated vertices, or window limit): null");
                         if (targets != null)
                             o["targets"] = new JsonArray(targets.Select(t => (JsonNode)new JsonObject() { ["vertex"] = t, ["distance"] = Val(pg.Distance[t]) }).ToArray());
                     } else {

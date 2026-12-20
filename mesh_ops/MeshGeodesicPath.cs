@@ -79,7 +79,11 @@ namespace gs
         /// boundary corners) or runs straight through a vertex, end (a closed path does not repeat its first one)
         /// </summary>
         public List<int> PathVertices { get; private set; }
-        /// <summary> the triangulation of the last computation, with the path's edges (flipped; the mesh is unchanged) </summary>
+        /// <summary>
+        /// The triangulation of the last computation, with the path's edges (flipped; the mesh is unchanged).
+        /// Subsequent calls on this instance undo those flips and reuse this triangulation in place unless the mesh
+        /// or triangulation was modified externally.
+        /// </summary>
         public IntrinsicTriangulation Triangulation { get; private set; }
 
         public MeshGeodesicPath(DMesh3 mesh)
@@ -241,6 +245,10 @@ namespace gs
         // start; waypoints). Joint k is the tail of segment k, between segment k-1 and k (k >= 1 for open paths).
 
         IntrinsicTriangulation T;
+        IntrinsicTriangulation reusableT;
+        int reusableUndoMark = -1;
+        long reusableExpectedEpoch;
+        int reusableMeshShapeTimestamp;
         List<int> segs;
         List<bool> fixedTail;
         bool closed;
@@ -266,6 +274,23 @@ namespace gs
             Length = InitialLength = 0;
             Iterations = Flips = 0;
             segs = null; fixedTail = null; closed = false; noOutput = false;
+            if (reusableT != null
+                && Mesh != null
+                && ReferenceEquals(reusableT.Mesh, Mesh)
+                && Mesh.ShapeTimestamp == reusableMeshShapeTimestamp
+                && reusableT.MutationEpoch == reusableExpectedEpoch
+                && reusableT.CanUndoFlipsTo(reusableUndoMark)) {
+                reusableT.UndoFlips(reusableUndoMark);
+                reusableExpectedEpoch = reusableT.MutationEpoch;
+                T = reusableT;
+                Triangulation = T;
+                return true;
+            }
+            if (reusableT != null) {
+                reusableT.InvalidateFlipUndoLog();
+                reusableT = null;
+            }
+            reusableUndoMark = -1;
             try {
                 T = new IntrinsicTriangulation(Mesh);
             } catch (ArgumentException) {
@@ -274,6 +299,11 @@ namespace gs
                 Status = GeodesicPathStatus.InvalidInput;
                 return false;
             }
+            T.BeginFlipUndoLog();
+            reusableT = T;
+            reusableUndoMark = T.FlipUndoMark;
+            reusableExpectedEpoch = T.MutationEpoch;
+            reusableMeshShapeTimestamp = Mesh.ShapeTimestamp;
             Triangulation = T;
             return true;
         }
@@ -426,6 +456,7 @@ namespace gs
         {
             int ta = T.Twin(h);
             if (T.FlipEdge(h) == false) return false;
+            if (ReferenceEquals(T, reusableT)) reusableExpectedEpoch = T.MutationEpoch;
             Flips++;
             for (int j = 0; j < segs.Count; ++j) {
                 int s = segs[j];

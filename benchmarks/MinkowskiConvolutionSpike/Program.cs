@@ -88,6 +88,10 @@ namespace MinkowskiConvolutionSpike
         static int Main(string[] args)
         {
             CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
+            if (!TryInitRationalHook(out string hookError)) {
+                Console.Error.WriteLine(hookError);
+                return 1;
+            }
             Options opt = ParseArgs(args);
 
             Console.WriteLine($"# MinkowskiConvolutionSpike (tool={opt.Tool}, scale={opt.Scale}, maxTris={opt.MaxTris}, timeoutSec={opt.TimeoutSec})");
@@ -950,26 +954,61 @@ namespace MinkowskiConvolutionSpike
             }
         }
 
-        static readonly Type ArrType = typeof(ExactPoint3).Assembly.GetType("g3.ExactMeshArrangement", throwOnError: true);
-        static readonly Type RationalMeshType = ArrType.GetNestedType("RationalMesh", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
-        static readonly Type RationalMeshListType = typeof(List<>).MakeGenericType(RationalMeshType);
-        static readonly System.Reflection.ConstructorInfo RationalMeshCtor = RationalMeshType.GetConstructor(new[] { typeof(ExactPoint3[]), typeof(Index3i[]), typeof(int) });
-        static readonly System.Reflection.ConstructorInfo ArrRationalCtor = ArrType.GetConstructor(
-            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance,
-            null,
-            new[] { typeof(List<DMesh3>), RationalMeshListType },
-            null);
-        static readonly System.Reflection.FieldInfo ArrSelfIntField = ArrType.GetField("SelfIntersections", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
-        static readonly System.Reflection.FieldInfo ArrRegionClipField = ArrType.GetField("RegionClipping", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-        static readonly System.Reflection.FieldInfo ArrOutputField = ArrType.GetField("Output", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
-        static readonly System.Reflection.FieldInfo ArrTrianglesField = ArrType.GetField("Triangles", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
-        static readonly System.Reflection.MethodInfo ArrComputeMethod = ArrType.GetMethod("Compute", Type.EmptyTypes);
-        static readonly System.Reflection.FieldInfo ArrStoppedField = ArrType.GetField("Stopped", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-        static readonly System.Reflection.MethodInfo ArrExactMethod = ArrType.GetMethod("Exact", new[] { typeof(int) });
-        static readonly System.Reflection.MethodInfo ArrToInputVecMethod = ArrType.GetMethod("ToInputVector", new[] { typeof(ExactPoint3) });
+        static Type ArrType;
+        static Type RationalMeshType;
+        static Type RationalMeshListType;
+        static System.Reflection.ConstructorInfo RationalMeshCtor;
+        static System.Reflection.ConstructorInfo ArrRationalCtor;
+        static System.Reflection.FieldInfo ArrSelfIntField;
+        static System.Reflection.FieldInfo ArrRegionClipField;
+        static System.Reflection.FieldInfo ArrOutputField;
+        static System.Reflection.FieldInfo ArrTrianglesField;
+        static System.Reflection.MethodInfo ArrComputeMethod;
+        static System.Reflection.FieldInfo ArrStoppedField;
+        static System.Reflection.MethodInfo ArrExactMethod;
+        static System.Reflection.MethodInfo ArrToInputVecMethod;
+
+        static bool TryInitRationalHook(out string error)
+        {
+            const string missingMsg =
+                "ExactMeshArrangement.RationalMesh hook not found in geometry3Sharp; check out archive branch g3/exact-arrangement-rational-hook-archive (commit fb813447132f0bb7bb69f505cbfb2b4217e16cb3) to run Round 3.";
+            if (ArrRationalCtor != null && RationalMeshCtor != null) {
+                error = null;
+                return true;
+            }
+            ArrType = typeof(ExactPoint3).Assembly.GetType("g3.ExactMeshArrangement", throwOnError: false);
+            RationalMeshType = ArrType?.GetNestedType("RationalMesh", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
+            if (ArrType == null || RationalMeshType == null) {
+                error = missingMsg;
+                return false;
+            }
+            RationalMeshListType = typeof(List<>).MakeGenericType(RationalMeshType);
+            RationalMeshCtor = RationalMeshType.GetConstructor(new[] { typeof(ExactPoint3[]), typeof(Index3i[]), typeof(int) });
+            ArrRationalCtor = ArrType.GetConstructor(
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance,
+                null,
+                new[] { typeof(List<DMesh3>), RationalMeshListType },
+                null);
+            ArrSelfIntField = ArrType.GetField("SelfIntersections", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
+            ArrRegionClipField = ArrType.GetField("RegionClipping", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+            ArrOutputField = ArrType.GetField("Output", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
+            ArrTrianglesField = ArrType.GetField("Triangles", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
+            ArrComputeMethod = ArrType.GetMethod("Compute", Type.EmptyTypes);
+            ArrStoppedField = ArrType.GetField("Stopped", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+            ArrExactMethod = ArrType.GetMethod("Exact", new[] { typeof(int) });
+            ArrToInputVecMethod = ArrType.GetMethod("ToInputVector", new[] { typeof(ExactPoint3) });
+            if (RationalMeshCtor == null || ArrRationalCtor == null || ArrComputeMethod == null || ArrOutputField == null || ArrTrianglesField == null || ArrExactMethod == null || ArrToInputVecMethod == null) {
+                error = missingMsg;
+                return false;
+            }
+            error = null;
+            return true;
+        }
 
         static void RunSelfArrangement(ExactPoint3[] supVerts, Index3i[] supTris, int scaleExp, out int outputCount, out List<Index3i> dedupTris, out List<Vector3d> verts, out List<ExactPoint3> exactPts)
         {
+            if (!TryInitRationalHook(out string hookError))
+                throw new InvalidOperationException(hookError);
             object rm = RationalMeshCtor.Invoke(new object[] { supVerts, supTris, scaleExp });
             var rmList = (System.Collections.IList)Activator.CreateInstance(RationalMeshListType);
             rmList.Add(rm);

@@ -18,6 +18,22 @@ With `--compare`, `distance` equals the certified upper bound within `--toleranc
 
 ---
 
+## `qa`
+
+Runs end-to-end geometry QA on a mesh, optionally repairs it (`--repair-mode robust|auto|none`), compares the result against the input, and emits `qa_report.json` (on stdout / MCP `structuredContent`, and optionally to `--report`).
+
+```bash
+g3cli qa part.stl --report qa_report.json
+g3cli qa broken.stl --output fixed.g3mesh --report qa_report.json --repair-mode robust
+g3cli qa scan.obj --repair-mode none --max-failures 50
+```
+
+- **Mandatory report fields:** `pre_check`, `post_check`, `repair_actions`, `signed_deviation` (`MeshDeviation` + optional certified `MeshHausdorffDistance`), `volume_delta` (closed signed volume delta + `MeshRepairMetrics.VolumeIoU` missing/extra), and `failures` (exact counts and capped ID lists of failing components and faces: boundary, bowtie, degenerate, inconsistent orientation, inverted components, exact self-intersection pairs, and high-deviation faces).
+- **Verdict semantics:** `pass`, `fail`, or `refused` (when `MeshRobustRepair.Apply()` or `MeshAutoRepair.Apply()` returns `false`, or yields an empty mesh). A `fail` or `refused` verdict still returns `code: "ok"` (exit `0`, MCP `isError: false`) so callers receive the diagnostic report; read/format/argument/write/cancellation errors return their standard error codes.
+- **Default pass line:** `max_deviation_ratio = 0.02` (fraction of input diagonal), `max_volume_delta_ratio = 0.05` (relative closed volume delta, or `1 - volume_iou` when the input or output is not a reliably oriented, self-intersection-free closed solid; values `> 1.0` always pass `winding_iou_only`), `min_volume_iou = 0.99`, `deviation_sign = winding_number`, `certified_deviation = true`, `self_intersections = true`.
+
+---
+
 ## `fidelity`, `quality` & `curvature`
 
 ### `fidelity` (`MeshFidelityMetrics`)
@@ -96,7 +112,7 @@ g3cli geodesic part.ply --through 12,800,3401 --closed
 g3cli geodesic scan.ply --sources 0 --intrinsic-refine --refine-min-angle 25 --trace-from 4711
 ```
 
-A path between disconnected components fails with `operation_failed` and `path_status: "no_path"`. In polyhedral mode, non-`ok` / non-`partially_reached` statuses fail with `operation_failed` and `geodesic_status`.
+A path between disconnected components fails with `operation_failed` and `path_status: "no_path"`. In polyhedral mode, heat-only flags (`--intrinsic-delaunay`, `--time-factor`, `--intrinsic-refine`, `--refine-min-angle`, `--refine-max-insertions`, `--split-obtuse-boundary-edges`, `--trace-from`) are refused with `invalid_arguments`, `--max-windows` is only accepted in distance mode with `--method polyhedral`, `partially_reached` and unreached vertices emit `warnings`, and other non-`ok` statuses fail with `operation_failed` and `geodesic_status`.
 
 ### `query3d` (`MeshBatchQueries`, `DMeshAABBTree3`)
 
@@ -144,5 +160,5 @@ g3cli icp source.ply target.stl aligned.ply --max-iterations 25 --max-distance 2
 ```
 
 - **Flags:** `source` (mesh or vertex-only point cloud), `target` (mesh), `output` (optional aligned source mesh path), `--max-iterations` (default `25`, in `1..1000`), `--max-distance` (optional finite positive outlier cutoff), `--binary`.
-- **JSON fields:** `source`, `target`, `translation`, `rotation_quaternion` (`[x, y, z, w]`), `error`, `max_iterations`, optional `output`, `warnings`.
+- **JSON fields:** `source`, `target`, `converged`, `translation`, `rotation_quaternion` (`[x, y, z, w]`), `error`, `max_iterations`, optional `output`, `warnings` (includes a warning when `converged` is `false`).
 - **Errors:** returns `empty_mesh` when source has no vertices.
