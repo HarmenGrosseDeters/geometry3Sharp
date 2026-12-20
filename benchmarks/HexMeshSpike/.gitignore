@@ -1,0 +1,10 @@
+data/
+*.vtk
+*.mesh
+*.obj
+*.stl
+*.ply
+*.csv
+*.json
+bin/
+obj/

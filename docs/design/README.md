@@ -187,6 +187,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [TET_MESHING.md](TET_MESHING.md) | Tetrahedral meshing (`MeshTetrahedralization`, `TetMeshWriter`, stages P1–P5) |
 | [TET_CDT_DESIGN.md](TET_CDT_DESIGN.md) | P4(c) design study (2026-12-13): input-conforming exact CDT after Diazzi et al. 2023, kernel gap, optional exact-resolve repair, quality after the CDT, cost, staged spike with stop rules (#2736) |
 | [POLYHEDRAL_CUT_CELL_MESHING.md](POLYHEDRAL_CUT_CELL_MESHING.md) | Exact symbolic polyhedral & cut-cell volumetric meshing from `ExactMeshPartition` (`PolyhedralMesh3`, `PolyhedralCutCellMesher`) |
+| [HEX_MESHING.md](HEX_MESHING.md) | Hexahedral meshing Stage 0 design, Option B octree-dual decision, MIT `cinolib` port, and pre-registered HexMe + Thingi10K verdict (`#3092`, spike only) |
 | [QUAD_REMESHING.md](QUAD_REMESHING.md) | Quad remeshing (`CrossField`, `PositionField`, `QuadRemesher`, `DPolyMesh`) |
 | [QUAD_EXTRACTION_GUARANTEE.md](QUAD_EXTRACTION_GUARANTEE.md) | Quad extraction with a closure guarantee (#2338 R2): the embedded-graph invariant, a fallback extraction against a QEx-style integer-grid map extraction, upper bounds and recommendation (design, no code) |
 | [GEODESICS.md](GEODESICS.md) | Geodesic distances with accuracy bounds (`PolyhedralGeodesicDistance`, exact oracle) |

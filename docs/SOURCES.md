@@ -9,7 +9,7 @@ To avoid merge conflicts across parallel PRs, sources are organized by domain un
 | Domain | File |
 |---|---|
 | Exact arithmetic, booleans, rounding & `CoreMath` | [sources/exact-arithmetic-and-booleans.md](sources/exact-arithmetic-and-booleans.md) |
-| Meshing (2D, tet, quad), alpha wrap, contouring, offset, TPMS, remeshing & deformation | [sources/meshing-and-repair.md](sources/meshing-and-repair.md) |
+| Meshing (2D, tet, quad, hex), alpha wrap, contouring, offset, TPMS, remeshing & deformation | [sources/meshing-and-repair.md](sources/meshing-and-repair.md) |
 | Geodesics, intrinsic triangulations, UV parameterization, atlases & `SparseCholesky` | [sources/geodesics-and-parameterization.md](sources/geodesics-and-parameterization.md) |
 | Terrain, DGM/TIN, point clouds, 2D quadtrees, Clipper2, analysis, metrics, batch queries & CCD | [sources/terrain-analysis-and-spatial.md](sources/terrain-analysis-and-spatial.md) |
 | Tools, analyzers, benchmarks, coverage, Z3/FPTaylor pilots, fuzzing & metamorphic testing | [sources/tools-and-verification.md](sources/tools-and-verification.md) |
