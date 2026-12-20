@@ -297,6 +297,8 @@ namespace g3cli
         public bool IsMcp { get; set; }
         /// <summary> the clock of the timeouts (timeout_ms, the MCP server's limit); a seam for tests </summary>
         internal TimeProvider Clock { get; set; } = TimeProvider.System;
+        /// <summary> optional working directory override for MCP path containment; a seam for tests (null uses Environment.CurrentDirectory) </summary>
+        internal string WorkingDirectory { get; set; }
 
         public bool Has(string name) { return values.ContainsKey(name); }
         public string String(string name) { return Has(name) ? (string)values[name] : null; }

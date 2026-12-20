@@ -119,5 +119,20 @@ namespace g3cli.Tests
             Assert.NotEqual(0, e);
             Assert.Equal(ResultCodes.InvalidArguments, S(r["code"]));
         }
+
+        [Fact]
+        public void Renderer_ProducesBitIdenticalPngAcrossExtremePow2Scales()
+        {
+            DMesh3 MakeBox(double scale) => new TrivialBox3Generator {
+                Box = new Box3d(Vector3d.Zero, new Vector3d(10 * scale, 7 * scale, 5 * scale))
+            }.Generate().MakeDMesh();
+
+            byte[] pngRef = SculptRenderer.RenderQuadViewPng(MakeBox(1.0), 256, CancellationToken.None);
+            byte[] pngTiny = SculptRenderer.RenderQuadViewPng(MakeBox(Math.Pow(2.0, -160)), 256, CancellationToken.None);
+            byte[] pngHuge = SculptRenderer.RenderQuadViewPng(MakeBox(Math.Pow(2.0, 125)), 256, CancellationToken.None);
+
+            Assert.Equal(pngRef, pngTiny);
+            Assert.Equal(pngRef, pngHuge);
+        }
     }
 }

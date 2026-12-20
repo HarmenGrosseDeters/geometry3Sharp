@@ -76,7 +76,7 @@ namespace g3cli.Sculptor
                         throw SculptValidation.Invalid($"missing required object '{path}.params'");
                     SculptValidation.RequireObject(pEl, $"{path}.params");
                     SculptValidation.RejectUnknownKeys(pEl, $"{path}.params", BooleanParamKeys);
-                    int maxPieces = SculptValidation.GetIntInRangeOrDefault(pEl, "max_pieces", $"{path}.params", 0, 0, int.MaxValue);
+                    int maxPieces = SculptValidation.GetIntInRangeOrDefault(pEl, "max_pieces", $"{path}.params", 0, 0, SculptLimits.HardMaxPieces);
                     // Rebuild primitive element without max_pieces for SculptPrimitiveSpec.Parse.
                     var primObj = new JsonObject();
                     foreach (JsonProperty prop in pEl.EnumerateObject()) {
@@ -103,7 +103,7 @@ namespace g3cli.Sculptor
                     if (!(miterLimit >= 1.0 && miterLimit <= 1e4))
                         throw SculptValidation.Invalid($"'{path}.params.miter_limit' must be in [1, 1e4]");
                     bool requireCert = SculptValidation.GetBoolOrDefault(pEl, "require_certified", $"{path}.params", true);
-                    int maxPieces = SculptValidation.GetIntInRangeOrDefault(pEl, "max_pieces", $"{path}.params", 0, 0, int.MaxValue);
+                    int maxPieces = SculptValidation.GetIntInRangeOrDefault(pEl, "max_pieces", $"{path}.params", 0, 0, SculptLimits.HardMaxPieces);
                     canonParams = new JsonObject {
                         ["distance"] = dist,
                         ["direction"] = dir,
@@ -126,8 +126,10 @@ namespace g3cli.Sculptor
                     if (!(minDihedral >= 5.0 && minDihedral <= 175.0))
                         throw SculptValidation.Invalid($"'{path}.params.min_dihedral_deg' must be in [5, 175]");
                     string mode = SculptValidation.GetEnumOrDefault(pEl, "mode", $"{path}.params", "convex", FilletModes);
+                    if (style == "chamfer" && mode != "convex")
+                        throw SculptValidation.Invalid($"'{path}.params.mode' must be 'convex' when style is 'chamfer' (use style 'round' for '{mode}')");
                     bool requireCert = SculptValidation.GetBoolOrDefault(pEl, "require_certified", $"{path}.params", true);
-                    int maxPieces = SculptValidation.GetIntInRangeOrDefault(pEl, "max_pieces", $"{path}.params", 0, 0, int.MaxValue);
+                    int maxPieces = SculptValidation.GetIntInRangeOrDefault(pEl, "max_pieces", $"{path}.params", 0, 0, SculptLimits.HardMaxPieces);
                     canonParams = new JsonObject {
                         ["radius"] = radius,
                         ["style"] = style,
@@ -147,7 +149,7 @@ namespace g3cli.Sculptor
                     string axis = SculptValidation.RequireEnum(pEl, "axis", $"{path}.params", Axes);
                     SculptValidation.TryGetFiniteDouble(pEl, "offset", $"{path}.params", out double offset);
                     string mode = SculptValidation.GetEnumOrDefault(pEl, "mode", $"{path}.params", "union", MirrorModes);
-                    int maxPieces = SculptValidation.GetIntInRangeOrDefault(pEl, "max_pieces", $"{path}.params", 0, 0, int.MaxValue);
+                    int maxPieces = SculptValidation.GetIntInRangeOrDefault(pEl, "max_pieces", $"{path}.params", 0, 0, SculptLimits.HardMaxPieces);
                     canonParams = new JsonObject {
                         ["axis"] = axis,
                         ["offset"] = offset,
@@ -337,7 +339,7 @@ namespace g3cli.Sculptor
             return m;
         }
 
-        public static SculptStepOutcome Execute(DMesh3 current, SculptMetrics prevMetrics, SculptOp op, int opIndex, int maxTriangles, CancellationToken ct)
+        public static SculptStepOutcome Execute(DMesh3 current, SculptMetrics prevMetrics, SculptOp op, int opIndex, int maxTriangles, CancellationToken ct, int defaultMaxPieces = 0)
         {
             ct.ThrowIfCancellationRequested();
             DMesh3 next;
@@ -349,7 +351,7 @@ namespace g3cli.Sculptor
                 case "add":
                 case "subtract":
                 case "intersect": {
-                    int maxPieces = op.Params.TryGetPropertyValue("max_pieces", out JsonNode mp) ? mp.GetValue<int>() : 0;
+                    int maxPieces = op.Params.TryGetPropertyValue("max_pieces", out JsonNode mp) ? mp.GetValue<int>() : defaultMaxPieces;
                     var primObj = new JsonObject();
                     foreach (var kv in op.Params) {
                         if (kv.Key == "max_pieces")
@@ -373,7 +375,7 @@ namespace g3cli.Sculptor
                     string axis = op.Params["axis"].GetValue<string>();
                     double offset = op.Params["offset"].GetValue<double>();
                     string mode = op.Params["mode"].GetValue<string>();
-                    int maxPieces = op.Params.TryGetPropertyValue("max_pieces", out JsonNode mp) ? mp.GetValue<int>() : 0;
+                    int maxPieces = op.Params.TryGetPropertyValue("max_pieces", out JsonNode mp) ? mp.GetValue<int>() : defaultMaxPieces;
 
                     DMesh3 reflected = ReflectMesh(current, axis, offset);
                     if (mode == "flip") {
@@ -393,7 +395,7 @@ namespace g3cli.Sculptor
                     string style = op.Params["style"].GetValue<string>();
                     double miterLimit = op.Params["miter_limit"].GetValue<double>();
                     bool requireCert = op.Params["require_certified"].GetValue<bool>();
-                    int maxPieces = op.Params.TryGetPropertyValue("max_pieces", out JsonNode mp) ? mp.GetValue<int>() : 0;
+                    int maxPieces = op.Params.TryGetPropertyValue("max_pieces", out JsonNode mp) ? mp.GetValue<int>() : defaultMaxPieces;
 
                     if (style == "mitered") {
                         next = RunMiteredOffset(current, dist, dir, miterLimit, maxPieces, op.Id, ct);
@@ -413,14 +415,16 @@ namespace g3cli.Sculptor
                     double minDihedral = op.Params["min_dihedral_deg"].GetValue<double>();
                     string mode = op.Params["mode"].GetValue<string>();
                     bool requireCert = op.Params["require_certified"].GetValue<bool>();
-                    int maxPieces = op.Params.TryGetPropertyValue("max_pieces", out JsonNode mp) ? mp.GetValue<int>() : 0;
+                    int maxPieces = op.Params.TryGetPropertyValue("max_pieces", out JsonNode mp) ? mp.GetValue<int>() : defaultMaxPieces;
 
                     if (style == "chamfer") {
+                        if (mode != "convex")
+                            throw SculptValidation.Invalid($"op '{op.Id}' (fillet chamfer) does not support mode '{mode}' (use style 'round')");
                         next = RunExactChamfer(current, radius, minDihedral, maxPieces, op.Id, ct);
                         exactness = SculptExactness.Exact;
                         method = SculptExactness.MethodExactArrangement;
                     } else {
-                        next = RunRoundedFillet(current, radius, mode, requireCert, op.Id, ct, out bandCertified);
+                        next = RunRoundedFillet(current, radius, mode, requireCert, maxTriangles, op.Id, ct, out bandCertified);
                         exactness = SculptExactness.BandCertified;
                         method = SculptExactness.MethodBandCertified;
                     }
@@ -558,25 +562,36 @@ namespace g3cli.Sculptor
             return op.Result;
         }
 
-        static DMesh3 RunRoundedFillet(DMesh3 current, double radius, string mode, bool requireCertified, string opId, CancellationToken ct, out bool bandCertified)
+        static DMesh3 RunRoundedFillet(DMesh3 current, double radius, string mode, bool requireCertified, int maxTriangles, string opId, CancellationToken ct, out bool bandCertified)
         {
             bandCertified = true;
             DMesh3 work = current;
             if (mode == "convex" || mode == "both") {
                 // Morphological opening: inward -r then outward +r rounds convex (exterior) edges.
                 work = RunRoundedOffset(work, -radius, requireCertified, $"{opId}:open_in", ct, out bool c1);
+                CheckIntermediateTriangles(work, maxTriangles, $"{opId}:open_in");
                 bandCertified &= c1;
                 work = RunRoundedOffset(work, radius, requireCertified, $"{opId}:open_out", ct, out bool c2);
+                CheckIntermediateTriangles(work, maxTriangles, $"{opId}:open_out");
                 bandCertified &= c2;
             }
             if (mode == "concave" || mode == "both") {
                 // Morphological closing: outward +r then inward -r rounds concave (interior) edges.
                 work = RunRoundedOffset(work, radius, requireCertified, $"{opId}:close_out", ct, out bool c3);
+                CheckIntermediateTriangles(work, maxTriangles, $"{opId}:close_out");
                 bandCertified &= c3;
                 work = RunRoundedOffset(work, -radius, requireCertified, $"{opId}:close_in", ct, out bool c4);
+                CheckIntermediateTriangles(work, maxTriangles, $"{opId}:close_in");
                 bandCertified &= c4;
             }
             return work;
+        }
+
+        static void CheckIntermediateTriangles(DMesh3 mesh, int maxTriangles, string stage)
+        {
+            if (mesh != null && mesh.TriangleCount > maxTriangles)
+                throw new CommandException(ResultCodes.PolicyRefused,
+                    $"intermediate stage '{stage}' produced {mesh.TriangleCount} triangles, exceeding max_triangles ({maxTriangles}); state unchanged");
         }
 
         static DMesh3 RunExactChamfer(DMesh3 current, double radius, double minDihedralDeg, int maxPieces, string opId, CancellationToken ct)
@@ -588,11 +603,39 @@ namespace g3cli.Sculptor
                     $"op '{opId}' (fillet chamfer) radius {radius} is too large for solid diagonal {diag:G6}; state unchanged");
 
             double cosThreshold = Math.Cos(minDihedralDeg * MathUtil.Deg2Rad);
+
+            // Identify vertices incident to any sharp concave edge so convex edge-prism cutters never pad
+            // past a concave corner and gouge into interior perpendicular walls or flat faces.
+            var concaveVerts = new HashSet<int>();
+            int edgeCheck = 0;
+            foreach (int eid in current.EdgeIndices()) {
+                if ((++edgeCheck & 255) == 0)
+                    ct.ThrowIfCancellationRequested();
+                Index2i et = current.GetEdgeT(eid);
+                if (et.b == DMesh3.InvalidID)
+                    continue;
+                Index2i ev = current.GetEdgeV(eid);
+                Vector3d n0 = current.GetTriNormal(et.a);
+                Vector3d n1 = current.GetTriNormal(et.b);
+                double dot = MathUtil.Clamp(n0.Dot(n1), -1.0, 1.0);
+                if (dot > cosThreshold)
+                    continue;
+                Index3i tb = current.GetTriangle(et.b);
+                int oppB = (tb.a != ev.a && tb.a != ev.b) ? tb.a : (tb.b != ev.a && tb.b != ev.b) ? tb.b : tb.c;
+                if ((current.GetVertex(oppB) - current.GetVertex(ev.a)).Dot(n0) > 0) {
+                    concaveVerts.Add(ev.a);
+                    concaveVerts.Add(ev.b);
+                }
+            }
+
             var cutters = new List<DMesh3>();
+            edgeCheck = 0;
 
             // Build local closed triangular bevel-cut prisms hugging each sharp convex manifold edge
             // so chamfers never slice across internal bores or opposite faces.
             foreach (int eid in current.EdgeIndices()) {
+                if ((++edgeCheck & 255) == 0)
+                    ct.ThrowIfCancellationRequested();
                 Index2i et = current.GetEdgeT(eid);
                 if (et.b == DMesh3.InvalidID)
                     continue;
@@ -648,10 +691,11 @@ namespace g3cli.Sculptor
                 Vector3d apexOff = (eps * 4.0) * outBis;
                 Vector3d q0Off = c0 + eps * bevelDir;
                 Vector3d q1Off = c1 - eps * bevelDir;
-                // Pad along the edge so intersecting bevel prisms meet cleanly at corners without crossing bores.
-                double pad = Math.Min(radius, 0.5 * eLen);
-                Vector3d s = p0 - pad * tAxis;
-                Vector3d e = p1 + pad * tAxis;
+                // Pad only at non-concave endpoints so intersecting convex bevel prisms meet cleanly without gouging concave corners.
+                double padStart = concaveVerts.Contains(ev.a) ? 0.0 : Math.Min(radius, 0.5 * eLen);
+                double padEnd = concaveVerts.Contains(ev.b) ? 0.0 : Math.Min(radius, 0.5 * eLen);
+                Vector3d s = p0 - padStart * tAxis;
+                Vector3d e = p1 + padEnd * tAxis;
 
                 var prism = new DMesh3(false, false, false, false);
                 int va = prism.AppendVertex(s + apexOff);

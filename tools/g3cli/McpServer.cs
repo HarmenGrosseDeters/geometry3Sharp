@@ -24,6 +24,8 @@ namespace g3cli
         readonly int defaultTimeoutMs;
         /// <summary> the clock of the server's limit and of the per-call timeout_ms; a seam for tests </summary>
         internal TimeProvider Clock { get; init; } = TimeProvider.System;
+        /// <summary> optional working directory override passed to tools via Args.WorkingDirectory; a seam for tests </summary>
+        internal string WorkingDirectory { get; init; }
 
         public McpServer(TextReader input, TextWriter output, int defaultTimeoutMs = 0)
         {
@@ -119,6 +121,7 @@ namespace g3cli
                     "Prefer solid_boolean_diagnose / sheet_extend_diagnose (readOnlyHint: true) before mutating or retrying refused solid_boolean runs; " +
                     "solid_boolean defaults to policy='strict_agent' over MCP (failing closed with code='policy_refused' and structured remediations[] on empty_after_rounding, solid_not_clean, thin_components_kept, or inputs_with_winding_outside_zero_one). " +
                     "Use qa to inspect, optionally repair, and emit qa_report.json with mandatory signed_deviation, volume_delta, repair_actions, and failing components/faces. " +
+                    "Use sculpt_new, sculpt_apply, sculpt_undo, sculpt_show (inline_image: true returns a 4-view PNG content block), and sculpt_export for deterministic sculpting sessions (relative paths strictly inside the working directory; symlinks escaping it are rejected). " +
                     "Every tool returns a JSON result with status and code; isError is set when code is not 'ok'.",
             };
         }
@@ -151,6 +154,7 @@ namespace g3cli
             try {
                 Args args = cmd.ParseJson(arguments);
                 args.IsMcp = true;
+                args.WorkingDirectory = WorkingDirectory;
                 // The operator's --timeout-ms caps every call: a per-call timeout_ms (validated >= 0 by Commands.Run) is linked
                 // to it, so the shorter one wins, and timeout_ms = 0 adds no extra limit (it cannot switch the server limit off).
                 args.Clock = Clock;

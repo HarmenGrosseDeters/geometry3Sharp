@@ -182,16 +182,20 @@ namespace g3cli.Tests
             Assert.Equal(0, I(r["band_certified_ops"]));
             Assert.Equal(24.0 * 24.0 * 24.0, D(r["volume"]), 6);
 
-            // Rounded offset opt-in => band_certified label surfaced on op and session
-            (exit, r) = Run("sculpt", "apply", session,
-                "--op", "{\"type\":\"offset\",\"params\":{\"distance\":1.0,\"direction\":\"outward\",\"style\":\"rounded\"}}");
+            // Rounded offset opt-in => band_certified label surfaced on op and session (use smaller box/larger d for fast <5s test)
+            string roundSession = m.Path_("sculpt_offset_round.json");
+            (exit, r) = Run("sculpt", "new", roundSession,
+                "--stock", "{\"primitive\":\"box\",\"params\":{\"size\":[10,10,10]}}");
+            AssertOk(exit, r);
+            (exit, r) = Run("sculpt", "apply", roundSession,
+                "--op", "{\"type\":\"offset\",\"params\":{\"distance\":2.0,\"direction\":\"outward\",\"style\":\"rounded\"}}");
             AssertOk(exit, r);
             Assert.Equal("band_certified", S(r["exactness"]));
             Assert.Equal("band_certified", S(r["exactness_method"]));
             Assert.False(B(r["all_exact"]));
             Assert.Equal(1, I(r["band_certified_ops"]));
             Assert.True(B(r["clean"]));
-            Assert.True(D(r["volume"]) > 24.0 * 24.0 * 24.0);
+            Assert.True(D(r["volume"]) > 10.0 * 10.0 * 10.0);
         }
 
         [Fact]
@@ -293,7 +297,7 @@ namespace g3cli.Tests
         {
             double[] volumes = new double[3];
             int[] tris = new int[3];
-            int[] ks = { -3, 0, 3 };
+            int[] ks = { -10, 0, 10 };
             for (int i = 0; i < ks.Length; ++i) {
                 double s = Math.Pow(2.0, ks[i]);
                 string sess = m.Path_($"sculpt_scale_{i}.json");
@@ -301,7 +305,7 @@ namespace g3cli.Tests
                     "--stock", $"{{\"primitive\":\"box\",\"params\":{{\"size\":[{F(20 * s)},{F(20 * s)},{F(20 * s)}]}}}}");
                 AssertOk(e, r);
                 (e, r) = Run("sculpt", "apply", sess,
-                    "--op", $"{{\"type\":\"subtract\",\"params\":{{\"primitive\":\"cylinder\",\"params\":{{\"radius\":{F(2.5 * s)},\"height\":{F(30 * s)},\"segments\":24,\"centered\":true}}}}}}");
+                    "--op", $"{{\"type\":\"subtract\",\"params\":{{\"primitive\":\"cylinder\",\"params\":{{\"radius\":{F(2.5 * s)},\"height\":{F(30 * s)},\"segments\":16,\"centered\":true}}}}}}");
                 AssertOk(e, r);
                 (e, r) = Run("sculpt", "apply", sess,
                     "--op", $"{{\"type\":\"offset\",\"params\":{{\"distance\":{F(1.0 * s)},\"direction\":\"outward\",\"style\":\"mitered\"}}}}");
@@ -343,6 +347,78 @@ namespace g3cli.Tests
             Assert.NotEqual(0, exit);
             Assert.Equal(ResultCodes.InvalidArguments, S(r["code"]));
             Assert.Contains("mirror", S(r["message"]));
+        }
+
+        [Fact]
+        public void Chamfer_DoesNotGougeConcaveLBracketCorner_AndRejectsNonConvexMode()
+        {
+            string session = m.Path_("sculpt_lbracket_chamfer.json");
+            string objPath = m.Path_("sculpt_lbracket_chamfer.obj");
+            var (e, r) = Run("sculpt", "new", session,
+                "--stock", "{\"primitive\":\"extrude_polygon\",\"params\":{\"points\":[[0,0],[20,0],[20,10],[10,10],[10,20],[0,20]],\"height\":10}}");
+            AssertOk(e, r);
+            string beforeHash = SculptSession.Sha256File(session);
+
+            // mode: concave / both must fail cleanly with chamfer style
+            foreach (string badMode in new[] { "concave", "both" }) {
+                (e, r) = Run("sculpt", "apply", session,
+                    "--op", $"{{\"type\":\"fillet\",\"params\":{{\"radius\":2,\"style\":\"chamfer\",\"mode\":\"{badMode}\"}}}}");
+                Assert.NotEqual(0, e);
+                Assert.Equal(ResultCodes.InvalidArguments, S(r["code"]));
+                Assert.Equal(beforeHash, SculptSession.Sha256File(session));
+            }
+
+            (e, r) = Run("sculpt", "apply", session,
+                "--op", "{\"type\":\"fillet\",\"params\":{\"radius\":2,\"style\":\"chamfer\"}}");
+            AssertOk(e, r);
+            Assert.True(B(r["clean"]));
+            Assert.Equal(0, I(r["metrics"]["genus"]));
+
+            (e, r) = Run("sculpt", "export", session, objPath);
+            AssertOk(e, r);
+
+            // Points on the flat top face just inside the concave inner corner (10,10,10) must stay strictly inside.
+            DMesh3 mesh = StandardMeshReader.ReadMesh(objPath);
+            var tree = new DMeshAABBTree3(mesh, true);
+            Assert.True(tree.IsInside(new Vector3d(9.0, 9.5, 9.9)), "chamfer gouged interior near (9.0, 9.5, 9.9)");
+            Assert.True(tree.IsInside(new Vector3d(9.5, 9.0, 9.9)), "chamfer gouged interior near (9.5, 9.0, 9.9)");
+            Assert.True(tree.IsInside(new Vector3d(5.0, 5.0, 9.9)), "interior sanity point outside");
+            Assert.False(tree.IsInside(new Vector3d(0.2, 0.2, 9.8)), "outer corner was not chamfered");
+        }
+
+        [Fact]
+        public void ExtrudePolygon_HandlesUtmCoordinates_AndStripsCollinearVertices()
+        {
+            double ox = 632000.0, oy = 5712000.0;
+            string utm = m.Path_("sculpt_utm_tri.json");
+            var (e, r) = Run("sculpt", "new", utm,
+                "--stock", $"{{\"primitive\":\"extrude_polygon\",\"params\":{{\"points\":[[{F(ox)},{F(oy)}],[{F(ox + 0.01)},{F(oy + 0.003)}],[{F(ox + 0.002)},{F(oy + 0.01)}]],\"height\":0.05}}}}");
+            AssertOk(e, r);
+            double expected = 0.5 * (0.01 * 0.01 - 0.003 * 0.002) * 0.05;
+            Assert.True(Math.Abs(D(r["volume"]) - expected) / expected < 1e-6, $"expected {expected}, got {r["volume"]}");
+
+            string col = m.Path_("sculpt_collinear.json");
+            (e, r) = Run("sculpt", "new", col,
+                "--stock", "{\"primitive\":\"extrude_polygon\",\"params\":{\"points\":[[0,0],[5,0],[10,0],[10,10],[5,10],[0,10]],\"height\":5}}");
+            AssertOk(e, r);
+            Assert.True(B(r["clean"]));
+            Assert.Equal(12, I(r["triangles"])); // simplified 4-gon => 12 tris, zero T-junctions
+            Assert.Equal(500.0, D(r["volume"]), 9);
+        }
+
+        [Theory]
+        [InlineData(1e-20)]
+        [InlineData(1e200)]
+        public void AxisAngleRotation_NormalizesExtremeFiniteAxes(double scale)
+        {
+            string sess = m.Path_($"sculpt_axis_{Guid.NewGuid():N}.json");
+            var (e, r) = Run("sculpt", "new", sess,
+                "--stock", $"{{\"primitive\":\"box\",\"params\":{{\"size\":[20,4,2]}},\"transform\":{{\"rotate_axis_angle_deg\":{{\"axis\":[{F(scale)},0,0],\"angle_deg\":90}}}}}}");
+            AssertOk(e, r);
+            JsonArray sz = r["metrics"]["bounds"]["size"].AsArray();
+            Assert.Equal(20.0, sz[0].GetValue<double>(), 6);
+            Assert.Equal(2.0, sz[1].GetValue<double>(), 6);
+            Assert.Equal(4.0, sz[2].GetValue<double>(), 6);
         }
     }
 }

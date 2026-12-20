@@ -71,8 +71,13 @@ namespace g3cli.Sculptor
                 double diag = bounds.DiagonalLength;
                 double radius = diag > 0 && double.IsFinite(diag) ? 0.5 * diag * 1.15 : 1.0;
 
+                // Scale by a power of two into O(1) range so 2^k-scaled inputs produce bit-identical
+                // normals, depth buffer comparisons, and crease/silhouette edges without float overflow/underflow.
+                int scaleExp = (radius > 0 && double.IsFinite(radius)) ? -Math.ILogB(radius) : 0;
+                double scaledDiag = Math.ScaleB(diag, scaleExp);
+                double scaledRadius = Math.ScaleB(radius, scaleExp);
+
                 // Precompute per-triangle vertices and unit normals once across all 4 views.
-                int maxTid = mesh.MaxTriangleID;
                 var triIds = new List<int>(mesh.TriangleCount);
                 foreach (int tid in mesh.TriangleIndices())
                     triIds.Add(tid);
@@ -83,9 +88,9 @@ namespace g3cli.Sculptor
                 var triN = new Vector3d[triIds.Count];
                 for (int i = 0; i < triIds.Count; ++i) {
                     Index3i tv = mesh.GetTriangle(triIds[i]);
-                    Vector3d a = mesh.GetVertex(tv.a) - center;
-                    Vector3d b = mesh.GetVertex(tv.b) - center;
-                    Vector3d c = mesh.GetVertex(tv.c) - center;
+                    Vector3d a = ScaleVecPow2(mesh.GetVertex(tv.a) - center, scaleExp);
+                    Vector3d b = ScaleVecPow2(mesh.GetVertex(tv.b) - center, scaleExp);
+                    Vector3d c = ScaleVecPow2(mesh.GetVertex(tv.c) - center, scaleExp);
                     Vector3d n = (b - a).Cross(c - a);
                     double len = n.Length;
                     triA[i] = a;
@@ -96,7 +101,7 @@ namespace g3cli.Sculptor
 
                 foreach (ViewSpec view in Views) {
                     ct.ThrowIfCancellationRequested();
-                    RenderTile(rgb, imgW, tile, view, radius, diag, triA, triB, triC, triN, ct);
+                    RenderTile(rgb, imgW, tile, view, scaledRadius, scaledDiag, triA, triB, triC, triN, ct);
                 }
             } else {
                 foreach (ViewSpec view in Views)
@@ -114,6 +119,11 @@ namespace g3cli.Sculptor
             }
 
             return EncodePngRgb(rgb, imgW, imgH);
+        }
+
+        static Vector3d ScaleVecPow2(Vector3d v, int exp)
+        {
+            return exp == 0 ? v : new Vector3d(Math.ScaleB(v.x, exp), Math.ScaleB(v.y, exp), Math.ScaleB(v.z, exp));
         }
 
         static void RenderTile(

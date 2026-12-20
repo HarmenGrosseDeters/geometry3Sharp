@@ -24,7 +24,7 @@ namespace g3cli
             c.Params.Add(new Param("overwrite", ParamType.Boolean, "overwrite an existing session file") { Default = false });
             c.Params.Add(new Param("timeout_ms", ParamType.Integer, "optional timeout in milliseconds (0 = no extra limit)") { Default = 0 });
             c.Run = args => {
-                string path = SculptValidation.ValidatePath(args.String("session"), "session", requireWithinWorkingDir: args.IsMcp);
+                string path = SculptValidation.ValidatePath(args.String("session"), "session", requireWithinWorkingDir: args.IsMcp, workingDirOverride: args.WorkingDirectory);
                 if (File.Exists(path) && !args.Bool("overwrite"))
                     throw new CommandException(ResultCodes.InvalidArguments, $"session file already exists: '{args.String("session")}' (pass overwrite=true to replace)");
 
@@ -37,7 +37,7 @@ namespace g3cli
                     stock = SculptPrimitiveSpec.Parse(root, "stock", maxTris);
 
                 SculptSession session = SculptSession.Create(stock, name, maxOps, maxTris);
-                SculptReplayResult replay = session.Replay(args.Cancellation);
+                SculptReplayResult replay = session.Replay(args.Cancellation, defaultMaxPieces: args.IsMcp ? SculptLimits.DefaultMcpMaxPieces : 0);
                 session.SaveAtomic(path);
 
                 JsonObject o = BuildSessionSummary(session, replay, args.String("session"));
@@ -63,7 +63,7 @@ namespace g3cli
             c.Params.Add(new Param("label", ParamType.String, "optional short label overriding op.label (<= 128 chars)"));
             c.Params.Add(new Param("timeout_ms", ParamType.Integer, "optional timeout in milliseconds (0 = no extra limit)") { Default = 0 });
             c.Run = args => {
-                string path = SculptValidation.ValidatePath(args.String("session"), "session", requireWithinWorkingDir: args.IsMcp);
+                string path = SculptValidation.ValidatePath(args.String("session"), "session", requireWithinWorkingDir: args.IsMcp, workingDirOverride: args.WorkingDirectory);
                 SculptSession session = SculptSession.Load(path);
 
                 if (session.Ops.Count >= session.MaxOps)
@@ -76,8 +76,9 @@ namespace g3cli
                     newOp = SculptOp.ParseForApply(root, session.NextOpId(), labelOverride, session.MaxTriangles);
 
                 // Replay existing state first, then execute candidate op before committing to disk.
-                SculptReplayResult current = session.Replay(args.Cancellation);
-                SculptStepOutcome step = SculptOps.Execute(current.Mesh, current.Metrics, newOp, session.Ops.Count, session.MaxTriangles, args.Cancellation);
+                SculptReplayResult current = session.Replay(args.Cancellation, defaultMaxPieces: args.IsMcp ? SculptLimits.DefaultMcpMaxPieces : 0);
+                int defaultMaxPieces = args.IsMcp ? SculptLimits.DefaultMcpMaxPieces : 0;
+                SculptStepOutcome step = SculptOps.Execute(current.Mesh, current.Metrics, newOp, session.Ops.Count, session.MaxTriangles, args.Cancellation, defaultMaxPieces);
 
                 session.Ops.Add(newOp);
                 session.SaveAtomic(path);
@@ -117,7 +118,7 @@ namespace g3cli
             c.Params.Add(new Param("count", ParamType.Integer, "number of trailing ops to remove (>= 1)") { Default = 1 });
             c.Params.Add(new Param("timeout_ms", ParamType.Integer, "optional timeout in milliseconds (0 = no extra limit)") { Default = 0 });
             c.Run = args => {
-                string path = SculptValidation.ValidatePath(args.String("session"), "session", requireWithinWorkingDir: args.IsMcp);
+                string path = SculptValidation.ValidatePath(args.String("session"), "session", requireWithinWorkingDir: args.IsMcp, workingDirOverride: args.WorkingDirectory);
                 int count = args.Integer("count");
                 if (count < 1)
                     throw SculptValidation.Invalid("'count' must be >= 1");
@@ -132,7 +133,7 @@ namespace g3cli
                     removed.Add(session.Ops[i].Id);
 
                 session.Ops.RemoveRange(session.Ops.Count - count, count);
-                SculptReplayResult replay = session.Replay(args.Cancellation);
+                SculptReplayResult replay = session.Replay(args.Cancellation, defaultMaxPieces: args.IsMcp ? SculptLimits.DefaultMcpMaxPieces : 0);
                 session.SaveAtomic(path);
 
                 JsonObject o = BuildSessionSummary(session, replay, args.String("session"));
@@ -162,7 +163,7 @@ namespace g3cli
             c.Params.Add(new Param("inline_image", ParamType.Boolean, "over MCP, return the 4-view PNG as an inline image content block") { Default = false });
             c.Params.Add(new Param("timeout_ms", ParamType.Integer, "optional timeout in milliseconds (0 = no extra limit)") { Default = 0 });
             c.Run = args => {
-                string path = SculptValidation.ValidatePath(args.String("session"), "session", requireWithinWorkingDir: args.IsMcp);
+                string path = SculptValidation.ValidatePath(args.String("session"), "session", requireWithinWorkingDir: args.IsMcp, workingDirOverride: args.WorkingDirectory);
                 int size = args.Integer("size");
                 if (size < SculptLimits.MinRenderSize || size > SculptLimits.MaxRenderSize)
                     throw SculptValidation.Invalid($"'size' must be in [{SculptLimits.MinRenderSize}, {SculptLimits.MaxRenderSize}], got {size}");
@@ -172,7 +173,7 @@ namespace g3cli
 
                 string imageOut = null;
                 if (args.Has("image")) {
-                    imageOut = SculptValidation.ValidatePath(args.String("image"), "image", requireWithinWorkingDir: args.IsMcp);
+                    imageOut = SculptValidation.ValidatePath(args.String("image"), "image", requireWithinWorkingDir: args.IsMcp, workingDirOverride: args.WorkingDirectory);
                     string ext = Path.GetExtension(imageOut);
                     if (!string.Equals(ext, ".png", StringComparison.OrdinalIgnoreCase))
                         throw new CommandException(ResultCodes.UnknownFormat, $"cannot write image '{args.String("image")}': only .png is supported");
@@ -182,7 +183,7 @@ namespace g3cli
                 }
 
                 SculptSession session = SculptSession.Load(path);
-                SculptReplayResult replay = session.Replay(args.Cancellation);
+                SculptReplayResult replay = session.Replay(args.Cancellation, defaultMaxPieces: args.IsMcp ? SculptLimits.DefaultMcpMaxPieces : 0);
 
                 var opsArr = new JsonArray();
                 foreach (SculptStepOutcome step in replay.Steps)
@@ -302,12 +303,12 @@ namespace g3cli
             c.Params.Add(new Param("binary", ParamType.Boolean, "write binary format where supported (default true)") { Default = true });
             c.Params.Add(new Param("timeout_ms", ParamType.Integer, "optional timeout in milliseconds (0 = no extra limit)") { Default = 0 });
             c.Run = args => {
-                string sessionPath = SculptValidation.ValidatePath(args.String("session"), "session", requireWithinWorkingDir: args.IsMcp);
-                string outputPath = SculptValidation.ValidatePath(args.String("output"), "output", requireWithinWorkingDir: args.IsMcp);
+                string sessionPath = SculptValidation.ValidatePath(args.String("session"), "session", requireWithinWorkingDir: args.IsMcp, workingDirOverride: args.WorkingDirectory);
+                string outputPath = SculptValidation.ValidatePath(args.String("output"), "output", requireWithinWorkingDir: args.IsMcp, workingDirOverride: args.WorkingDirectory);
                 MeshFiles.CheckWritable(outputPath);
 
                 SculptSession session = SculptSession.Load(sessionPath);
-                SculptReplayResult replay = session.Replay(args.Cancellation);
+                SculptReplayResult replay = session.Replay(args.Cancellation, defaultMaxPieces: args.IsMcp ? SculptLimits.DefaultMcpMaxPieces : 0);
                 if (!replay.Metrics.Clean)
                     throw new CommandException(ResultCodes.OperationFailed,
                         $"refusing to export non-clean mesh ({replay.Metrics.NotCleanReason})");

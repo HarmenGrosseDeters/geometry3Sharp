@@ -10,23 +10,23 @@ namespace g3cli.Tests
     public class SculptMcpTests : IDisposable
     {
         readonly string workDir;
-        readonly string prevCwd;
+        readonly string outsideDir;
         readonly string relPrefix;
 
         public SculptMcpTests()
         {
-            prevCwd = Environment.CurrentDirectory;
             workDir = Path.Combine(Path.GetTempPath(), "g3_sculpt_mcp_" + Guid.NewGuid().ToString("N"));
+            outsideDir = Path.Combine(Path.GetTempPath(), "g3_sculpt_outside_" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(workDir);
+            Directory.CreateDirectory(outsideDir);
             relPrefix = "s";
             Directory.CreateDirectory(Path.Combine(workDir, relPrefix));
-            Environment.CurrentDirectory = workDir;
         }
 
         public void Dispose()
         {
-            Environment.CurrentDirectory = prevCwd;
             try { Directory.Delete(workDir, recursive: true); } catch { }
+            try { Directory.Delete(outsideDir, recursive: true); } catch { }
         }
 
         static JsonNode CallTool(McpServer server, int id, string toolName, JsonObject args)
@@ -43,9 +43,12 @@ namespace g3cli.Tests
             return server.Handle(req.ToJsonString());
         }
 
-        static McpServer NewServer(int defaultTimeoutMs = 0)
+        McpServer NewServer(int defaultTimeoutMs = 0, TimeProvider clock = null)
         {
-            return new McpServer(TextReader.Null, TextWriter.Null, defaultTimeoutMs);
+            return new McpServer(TextReader.Null, TextWriter.Null, defaultTimeoutMs) {
+                WorkingDirectory = workDir,
+                Clock = clock ?? TimeProvider.System
+            };
         }
 
         [Fact]
@@ -54,6 +57,10 @@ namespace g3cli.Tests
             McpServer server = NewServer();
             string sess = relPrefix + "/part.json";
             string outMesh = relPrefix + "/part.g3mesh";
+
+            JsonNode init = server.Handle("{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\"}}");
+            Assert.Contains("sculpt_new", (string)init["result"]["instructions"]);
+            Assert.Contains("inline_image", (string)init["result"]["instructions"]);
 
             JsonNode r = CallTool(server, 1, "sculpt_new", new JsonObject {
                 ["session"] = sess,
@@ -124,10 +131,62 @@ namespace g3cli.Tests
         }
 
         [Fact]
+        public void McpPathContainment_RejectsEscapingSymlinks_ForSessionImageAndExport()
+        {
+            McpServer server = NewServer();
+            string linkDir = Path.Combine(workDir, "escape_link");
+            Directory.CreateSymbolicLink(linkDir, outsideDir);
+
+            // Directory symlink escape on session creation
+            JsonNode r = CallTool(server, 1, "sculpt_new", new JsonObject {
+                ["session"] = "escape_link/pwned.json",
+                ["stock"] = "{\"primitive\":\"box\",\"params\":{\"size\":[10,10,10]}}"
+            });
+            Assert.True(r["result"]["isError"].GetValue<bool>());
+            Assert.Equal(ResultCodes.InvalidArguments, (string)r["result"]["structuredContent"]["code"]);
+            Assert.False(File.Exists(Path.Combine(outsideDir, "pwned.json")));
+
+            // Dangling file symlink pointing outside workDir
+            string dangling = Path.Combine(workDir, "dangling.json");
+            File.CreateSymbolicLink(dangling, Path.Combine(outsideDir, "never_written.json"));
+            r = CallTool(server, 2, "sculpt_new", new JsonObject {
+                ["session"] = "dangling.json",
+                ["stock"] = "{\"primitive\":\"box\",\"params\":{\"size\":[10,10,10]}}"
+            });
+            Assert.True(r["result"]["isError"].GetValue<bool>());
+            Assert.Equal(ResultCodes.InvalidArguments, (string)r["result"]["structuredContent"]["code"]);
+            Assert.False(File.Exists(Path.Combine(outsideDir, "never_written.json")));
+
+            // Valid session, then symlink escapes on image & export
+            string sess = relPrefix + "/ok.json";
+            r = CallTool(server, 3, "sculpt_new", new JsonObject {
+                ["session"] = sess,
+                ["stock"] = "{\"primitive\":\"box\",\"params\":{\"size\":[10,10,10]}}"
+            });
+            Assert.False(r["result"]["isError"].GetValue<bool>());
+
+            r = CallTool(server, 4, "sculpt_show", new JsonObject {
+                ["session"] = sess,
+                ["image"] = "escape_link/evil.png"
+            });
+            Assert.True(r["result"]["isError"].GetValue<bool>());
+            Assert.Equal(ResultCodes.InvalidArguments, (string)r["result"]["structuredContent"]["code"]);
+            Assert.False(File.Exists(Path.Combine(outsideDir, "evil.png")));
+
+            r = CallTool(server, 5, "sculpt_export", new JsonObject {
+                ["session"] = sess,
+                ["output"] = "escape_link/evil.stl"
+            });
+            Assert.True(r["result"]["isError"].GetValue<bool>());
+            Assert.Equal(ResultCodes.InvalidArguments, (string)r["result"]["structuredContent"]["code"]);
+            Assert.False(File.Exists(Path.Combine(outsideDir, "evil.stl")));
+        }
+
+        [Fact]
         public void McpPathContainment_RejectsEscapingImageAndExportPaths()
         {
             McpServer server = NewServer();
-            string sess = relPrefix + "/ok.json";
+            string sess = relPrefix + "/ok2.json";
             JsonNode r = CallTool(server, 1, "sculpt_new", new JsonObject {
                 ["session"] = sess,
                 ["stock"] = "{\"primitive\":\"box\",\"params\":{\"size\":[10,10,10]}}"
@@ -176,7 +235,7 @@ namespace g3cli.Tests
         }
 
         [Fact]
-        public void McpValidation_RejectsWrongTopLevelTypes_UnknownKeys_AndMissingRequired()
+        public void McpValidation_RejectsWrongTopLevelTypes_UnknownKeys_MissingRequired_AndOversizedSession()
         {
             McpServer server = NewServer();
 
@@ -205,7 +264,7 @@ namespace g3cli.Tests
             Assert.True(r["result"]["isError"].GetValue<bool>());
             Assert.Equal(ResultCodes.InvalidArguments, (string)r["result"]["structuredContent"]["code"]);
 
-            // Oversized session file rejected cleanly
+            // Oversized session file rejected via bounded stream read
             string bigPath = relPrefix + "/big.json";
             File.WriteAllText(Path.Combine(workDir, bigPath), new string(' ', (int)SculptLimits.MaxSessionBytes + 16));
             r = CallTool(server, 4, "sculpt_show", new JsonObject { ["session"] = bigPath });
@@ -214,15 +273,16 @@ namespace g3cli.Tests
         }
 
         [Fact]
-        public void McpCaps_AndCancellation_LeaveSessionUnchanged()
+        public void McpCaps_MaxPiecesBoundary_DeterministicCancellation_AndReuse()
         {
-            McpServer server = NewServer();
+            var clock = new ElapsedClock(TimeSpan.FromMilliseconds(10));
+            McpServer server = NewServer(clock: clock);
             string sess = relPrefix + "/cap.json";
 
             JsonNode r = CallTool(server, 1, "sculpt_new", new JsonObject {
                 ["session"] = sess,
                 ["stock"] = "{\"primitive\":\"box\",\"params\":{\"size\":[20,20,20]}}",
-                ["max_ops"] = 1,
+                ["max_ops"] = 2,
                 ["max_triangles"] = 400
             });
             Assert.False(r["result"]["isError"].GetValue<bool>());
@@ -238,15 +298,51 @@ namespace g3cli.Tests
             Assert.True(r["result"]["isError"].GetValue<bool>());
             Assert.Equal(ResultCodes.InvalidArguments, (string)r["result"]["structuredContent"]["code"]);
 
-            // Timeout on rounded offset / show cancels cleanly with no mutation
+            // Hard cap on max_pieces: HardMaxPieces + 1 rejected, HardMaxPieces accepted
             r = CallTool(server, 3, "sculpt_apply", new JsonObject {
                 ["session"] = sess,
-                ["op"] = "{\"type\":\"offset\",\"params\":{\"distance\":1.0,\"direction\":\"outward\",\"style\":\"rounded\"}}",
-                ["timeout_ms"] = 1
+                ["op"] = $"{{\"type\":\"add\",\"params\":{{\"primitive\":\"box\",\"params\":{{\"size\":[4,4,4]}},\"max_pieces\":{SculptLimits.HardMaxPieces + 1}}}}}"
+            });
+            Assert.True(r["result"]["isError"].GetValue<bool>());
+            Assert.Equal(ResultCodes.InvalidArguments, (string)r["result"]["structuredContent"]["code"]);
+            Assert.Equal(hashBefore, SculptSession.Sha256File(fullPath));
+
+            r = CallTool(server, 4, "sculpt_apply", new JsonObject {
+                ["session"] = sess,
+                ["op"] = $"{{\"type\":\"add\",\"params\":{{\"primitive\":\"box\",\"params\":{{\"size\":[4,4,4],\"center\":[12,0,0]}},\"max_pieces\":{SculptLimits.HardMaxPieces}}}}}"
+            });
+            Assert.False(r["result"]["isError"].GetValue<bool>());
+            string hashAfterAdd = SculptSession.Sha256File(fullPath);
+
+            // Deterministic cancellation via ElapsedClock (fires at timeout_ms <= 10ms) leaves session unchanged
+            r = CallTool(server, 5, "sculpt_apply", new JsonObject {
+                ["session"] = sess,
+                ["op"] = "{\"type\":\"subtract\",\"params\":{\"primitive\":\"box\",\"params\":{\"size\":[4,4,4]}}}",
+                ["timeout_ms"] = 5
             });
             Assert.True(r["result"]["isError"].GetValue<bool>());
             Assert.Equal(ResultCodes.Cancelled, (string)r["result"]["structuredContent"]["code"]);
-            Assert.Equal(hashBefore, SculptSession.Sha256File(fullPath));
+            Assert.Equal(hashAfterAdd, SculptSession.Sha256File(fullPath));
+
+            r = CallTool(server, 6, "sculpt_show", new JsonObject {
+                ["session"] = sess,
+                ["inline_image"] = true,
+                ["size"] = 256,
+                ["timeout_ms"] = 5
+            });
+            Assert.True(r["result"]["isError"].GetValue<bool>());
+            Assert.Equal(ResultCodes.Cancelled, (string)r["result"]["structuredContent"]["code"]);
+
+            // Post-cancellation reuse on the same server instance succeeds cleanly (timeout_ms > ElapsedClock)
+            r = CallTool(server, 7, "sculpt_show", new JsonObject {
+                ["session"] = sess,
+                ["inline_image"] = true,
+                ["size"] = 256,
+                ["timeout_ms"] = 5000
+            });
+            Assert.False(r["result"]["isError"].GetValue<bool>());
+            Assert.Equal(1, r["result"]["structuredContent"]["op_count"].GetValue<int>());
+            Assert.Equal(2, r["result"]["content"].AsArray().Count);
         }
     }
 }

@@ -267,9 +267,8 @@ namespace g3cli.Sculptor
                 SculptValidation.RequireObject(aaEl, $"{path}.rotate_axis_angle_deg");
                 SculptValidation.RejectUnknownKeys(aaEl, $"{path}.rotate_axis_angle_deg", AxisAngleKeys);
                 Vector3d axis = SculptValidation.RequireVec3(aaEl, "axis", $"{path}.rotate_axis_angle_deg");
-                double len = axis.Length;
-                if (!(len > 0 && double.IsFinite(len)))
-                    throw SculptValidation.Invalid($"'{path}.rotate_axis_angle_deg.axis' must be non-zero");
+                if (NormalizeAxisSafe(axis).LengthSquared == 0)
+                    throw SculptValidation.Invalid($"'{path}.rotate_axis_angle_deg.axis' must be finite and non-zero");
                 double angleDeg = SculptValidation.RequireFiniteDouble(aaEl, "angle_deg", $"{path}.rotate_axis_angle_deg");
                 o["rotate_axis_angle_deg"] = new JsonObject {
                     ["axis"] = VecArray(axis),
@@ -459,21 +458,21 @@ namespace g3cli.Sculptor
         {
             var pts = new List<Vector2d>(raw.Count);
             foreach (Vector2d p in raw) {
-                if (pts.Count == 0 || (p - pts[pts.Count - 1]).Length > 0)
+                if (pts.Count == 0 || p.x != pts[pts.Count - 1].x || p.y != pts[pts.Count - 1].y)
                     pts.Add(p);
             }
-            if (pts.Count > 1 && (pts[pts.Count - 1] - pts[0]).Length == 0)
+            if (pts.Count > 1 && pts[pts.Count - 1].x == pts[0].x && pts[pts.Count - 1].y == pts[0].y)
                 pts.RemoveAt(pts.Count - 1);
             if (pts.Count < 3)
                 throw SculptValidation.Invalid($"'{path}' must have at least 3 distinct vertices");
 
             double area2 = SignedArea2(pts);
-            if (!double.IsFinite(area2) || Math.Abs(area2) == 0)
+            if (!double.IsFinite(area2) || area2 == 0.0)
                 throw SculptValidation.Invalid($"'{path}' has zero area");
             if (area2 < 0)
                 pts.Reverse();
 
-            // Check non-adjacent segments do not intersect and adjacent edges are not back-tracking.
+            // Check non-adjacent segments do not intersect.
             int n = pts.Count;
             for (int i = 0; i < n; ++i) {
                 Vector2d a = pts[i];
@@ -492,25 +491,77 @@ namespace g3cli.Sculptor
                 Vector2d curr = pts[i];
                 Vector2d next = pts[(i + 1) % n];
                 if (ExactPredicates.Orient2d(prev, curr, next) == 0) {
-                    Vector2d u = curr - prev;
-                    Vector2d v = next - curr;
+                    Vector2d u = NormalizeVec2Safe(curr - prev);
+                    Vector2d v = NormalizeVec2Safe(next - curr);
                     if (u.Dot(v) <= 0)
                         throw SculptValidation.Invalid($"'{path}' doubles back at vertex {i}");
                 }
             }
+
+            // Strip strictly forward-collinear boundary vertices once so cap triangulation and side walls
+            // share the exact same vertex ring with zero T-junctions.
+            bool removed;
+            do {
+                removed = false;
+                for (int i = 0; i < pts.Count && pts.Count > 3; ++i) {
+                    int m = pts.Count;
+                    Vector2d prev = pts[(i + m - 1) % m];
+                    Vector2d curr = pts[i];
+                    Vector2d next = pts[(i + 1) % m];
+                    if (ExactPredicates.Orient2d(prev, curr, next) == 0) {
+                        Vector2d u = NormalizeVec2Safe(curr - prev);
+                        Vector2d v = NormalizeVec2Safe(next - curr);
+                        if (u.Dot(v) > 0) {
+                            pts.RemoveAt(i);
+                            removed = true;
+                            break;
+                        }
+                    }
+                }
+            } while (removed);
+
             return pts;
         }
 
         static double SignedArea2(List<Vector2d> pts)
         {
+            // Shift by pts[0] to prevent catastrophic cancellation at UTM / large world offsets.
+            Vector2d o = pts[0];
             double sum = 0;
             int n = pts.Count;
             for (int i = 0; i < n; ++i) {
                 Vector2d a = pts[i];
                 Vector2d b = pts[(i + 1) % n];
-                sum += a.x * b.y - b.x * a.y;
+                double ax = a.x - o.x, ay = a.y - o.y;
+                double bx = b.x - o.x, by = b.y - o.y;
+                sum += ax * by - bx * ay;
             }
             return sum;
+        }
+
+        static Vector2d NormalizeVec2Safe(Vector2d v)
+        {
+            double maxAbs = Math.Max(Math.Abs(v.x), Math.Abs(v.y));
+            if (!(maxAbs > 0) || !double.IsFinite(maxAbs))
+                return Vector2d.Zero;
+            int exp = -Math.ILogB(maxAbs);
+            double sx = Math.ScaleB(v.x, exp);
+            double sy = Math.ScaleB(v.y, exp);
+            double len = Math.Sqrt(sx * sx + sy * sy);
+            return new Vector2d(sx / len, sy / len);
+        }
+
+        static Vector3d NormalizeAxisSafe(Vector3d v)
+        {
+            double maxAbs = Math.Max(Math.Abs(v.x), Math.Max(Math.Abs(v.y), Math.Abs(v.z)));
+            if (!(maxAbs > 0) || !double.IsFinite(maxAbs))
+                return Vector3d.Zero;
+            int exp = -Math.ILogB(maxAbs);
+            double sx = Math.ScaleB(v.x, exp);
+            double sy = Math.ScaleB(v.y, exp);
+            double sz = Math.ScaleB(v.z, exp);
+            double len = Math.Sqrt(sx * sx + sy * sy + sz * sz);
+            return new Vector3d(sx / len, sy / len, sz / len);
         }
 
         static bool OnSegment(Vector2d a, Vector2d p, Vector2d b)
@@ -567,25 +618,14 @@ namespace g3cli.Sculptor
                         break;
                     }
                 }
-                if (!clipped) {
-                    // Remove collinear vertex if present.
-                    bool removedCollinear = false;
-                    for (int i = 0; i < idx.Count; ++i) {
-                        int ia = idx[(i + idx.Count - 1) % idx.Count];
-                        int ib = idx[i];
-                        int ic = idx[(i + 1) % idx.Count];
-                        if (ExactPredicates.Orient2d(pts[ia], pts[ib], pts[ic]) == 0) {
-                            idx.RemoveAt(i);
-                            removedCollinear = true;
-                            break;
-                        }
-                    }
-                    if (!removedCollinear)
-                        throw new CommandException(ResultCodes.OperationFailed, "failed to triangulate 'extrude_polygon' cap");
-                }
+                if (!clipped)
+                    throw new CommandException(ResultCodes.OperationFailed, "failed to triangulate 'extrude_polygon' cap");
             }
-            if (idx.Count == 3)
+            if (idx.Count == 3) {
+                if (ExactPredicates.Orient2d(pts[idx[0]], pts[idx[1]], pts[idx[2]]) <= 0)
+                    throw new CommandException(ResultCodes.OperationFailed, "final triangle in 'extrude_polygon' cap is degenerate");
                 tris.Add(new Index3i(idx[0], idx[1], idx[2]));
+            }
             return tris;
         }
 
@@ -609,7 +649,9 @@ namespace g3cli.Sculptor
                 rot = rz * ry * rx;
             } else if (tx.TryGetPropertyValue("rotate_axis_angle_deg", out JsonNode aaNode)) {
                 JsonObject aa = aaNode.AsObject();
-                Vector3d axis = ReadVec3(aa["axis"]).Normalized;
+                Vector3d axis = NormalizeAxisSafe(ReadVec3(aa["axis"]));
+                if (axis.LengthSquared == 0)
+                    throw SculptValidation.Invalid("'transform.rotate_axis_angle_deg.axis' must be finite and non-zero");
                 double deg = aa["angle_deg"].GetValue<double>();
                 rot = Quaterniond.AxisAngleD(axis, deg);
             }

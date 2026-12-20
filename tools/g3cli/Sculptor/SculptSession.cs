@@ -101,14 +101,19 @@ namespace g3cli.Sculptor
 
             byte[] bytes;
             try {
-                var fi = new FileInfo(path);
-                if (fi.Length > maxBytes)
-                    throw new CommandException(ResultCodes.PolicyRefused,
-                        $"session file exceeds maximum size of {maxBytes} bytes ({fi.Length} bytes)");
-                bytes = File.ReadAllBytes(path);
-                if (bytes.Length > maxBytes)
-                    throw new CommandException(ResultCodes.PolicyRefused,
-                        $"session file exceeds maximum size of {maxBytes} bytes");
+                using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+                using var ms = new MemoryStream();
+                byte[] buffer = new byte[16384];
+                long total = 0;
+                int read;
+                while ((read = fs.Read(buffer, 0, buffer.Length)) > 0) {
+                    total += read;
+                    if (total > maxBytes)
+                        throw new CommandException(ResultCodes.PolicyRefused,
+                            $"session file exceeds maximum size of {maxBytes} bytes");
+                    ms.Write(buffer, 0, read);
+                }
+                bytes = ms.ToArray();
             } catch (CommandException) {
                 throw;
             } catch (Exception e) {
@@ -185,7 +190,7 @@ namespace g3cli.Sculptor
             }
         }
 
-        public SculptReplayResult Replay(CancellationToken ct, int? overrideMaxTriangles = null)
+        public SculptReplayResult Replay(CancellationToken ct, int? overrideMaxTriangles = null, int defaultMaxPieces = 0)
         {
             int maxTris = overrideMaxTriangles.HasValue ? Math.Min(MaxTriangles, overrideMaxTriangles.Value) : MaxTriangles;
             DMesh3 current = StartStock.Build(maxTris);
@@ -206,7 +211,7 @@ namespace g3cli.Sculptor
 
             for (int i = 0; i < Ops.Count; ++i) {
                 ct.ThrowIfCancellationRequested();
-                SculptStepOutcome step = SculptOps.Execute(current, metrics, Ops[i], i, maxTris, ct);
+                SculptStepOutcome step = SculptOps.Execute(current, metrics, Ops[i], i, maxTris, ct, defaultMaxPieces);
                 current = step.Mesh;
                 metrics = step.Metrics;
                 result.Steps.Add(step);

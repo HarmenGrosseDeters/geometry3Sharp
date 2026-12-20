@@ -24,6 +24,9 @@ namespace g3cli.Sculptor
         public const int DefaultMaxTriangles = 200_000;
         public const int HardMaxTriangles = 1_000_000;
 
+        public const int DefaultMcpMaxPieces = 2_000_000;
+        public const int HardMaxPieces = 10_000_000;
+
         public const int MaxPrimitiveSegments = 128;
         public const int MaxSphereSegments = 64;
         public const int MaxPolygonVertices = 256;
@@ -265,12 +268,13 @@ namespace g3cli.Sculptor
             return label;
         }
 
-        public static string ValidatePath(string path, string paramName, bool requireWithinWorkingDir)
+        public static string ValidatePath(string path, string paramName, bool requireWithinWorkingDir, string workingDirOverride = null)
         {
             if (string.IsNullOrWhiteSpace(path))
                 throw Invalid($"'{paramName}' must be a non-empty path");
             if (path.IndexOf('\0') >= 0)
                 throw Invalid($"'{paramName}' contains a null character");
+            string baseDir = string.IsNullOrEmpty(workingDirOverride) ? Environment.CurrentDirectory : workingDirOverride;
             if (requireWithinWorkingDir) {
                 if (Path.IsPathRooted(path) || path.StartsWith("/", StringComparison.Ordinal) || path.StartsWith("\\", StringComparison.Ordinal)
                     || (path.Length >= 2 && char.IsLetter(path[0]) && path[1] == ':'))
@@ -283,22 +287,75 @@ namespace g3cli.Sculptor
             }
             string full;
             try {
-                full = Path.GetFullPath(path);
+                full = Path.GetFullPath(Path.IsPathRooted(path) ? path : Path.Combine(baseDir, path));
             } catch (Exception e) {
                 throw Invalid($"'{paramName}' is not a valid path: {e.Message}");
             }
             if (requireWithinWorkingDir) {
-                string root = Path.GetFullPath(Environment.CurrentDirectory);
-                if (!root.EndsWith(Path.DirectorySeparatorChar))
-                    root += Path.DirectorySeparatorChar;
-                string fullCompare = full;
-                StringComparison cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-                if (!string.Equals(fullCompare, root.TrimEnd(Path.DirectorySeparatorChar), cmp)
-                    && !fullCompare.StartsWith(root, cmp))
+                string realRoot = ResolveRealPath(Path.GetFullPath(baseDir), paramName);
+                string realTarget = ResolveRealPath(full, paramName);
+                if (!IsPathWithin(realTarget, realRoot))
                     throw Invalid($"'{paramName}' must stay within the server working directory");
             }
             return full;
         }
+
+        static bool IsPathWithin(string candidate, string root)
+        {
+            StringComparison cmp = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            string normRoot = root.TrimEnd(Path.DirectorySeparatorChar);
+            string normRootSep = normRoot + Path.DirectorySeparatorChar;
+            return string.Equals(candidate, normRoot, cmp) || candidate.StartsWith(normRootSep, cmp);
+        }
+
+        /// <summary>
+        /// Resolves symbolic links along the longest existing prefix (including dangling final links),
+        /// bounded against symlink loops, and re-appends any non-existent trailing segments.
+        /// </summary>
+        static string ResolveRealPath(string absolutePath, string paramName)
+        {
+            string current = Path.GetFullPath(absolutePath);
+            for (int depth = 0; depth < 32; ++depth) {
+                var tail = new Stack<string>();
+                string probe = current;
+                while (true) {
+                    bool isFileOrLink = File.Exists(probe);
+                    bool isDirOrLink = Directory.Exists(probe);
+                    string linkTarget = null;
+                    try {
+                        var fi = new FileInfo(probe);
+                        if (fi.LinkTarget != null) {
+                            FileSystemInfo resolved = fi.ResolveLinkTarget(returnFinalTarget: true);
+                            linkTarget = resolved != null ? resolved.FullName : Path.GetFullPath(Path.Combine(Path.GetDirectoryName(probe) ?? DirectoryRootPrefix(), fi.LinkTarget));
+                        } else {
+                            var di = new DirectoryInfo(probe);
+                            if (di.LinkTarget != null) {
+                                FileSystemInfo resolved = di.ResolveLinkTarget(returnFinalTarget: true);
+                                linkTarget = resolved != null ? resolved.FullName : Path.GetFullPath(Path.Combine(Path.GetDirectoryName(probe) ?? DirectoryRootPrefix(), di.LinkTarget));
+                            }
+                        }
+                    } catch (IOException) {
+                        throw Invalid($"'{paramName}' could not resolve symbolic link");
+                    }
+
+                    if (linkTarget != null) {
+                        current = tail.Count == 0 ? Path.GetFullPath(linkTarget) : Path.GetFullPath(Path.Combine(new[] { linkTarget }.Concat(tail).ToArray()));
+                        break;
+                    }
+                    if (isFileOrLink || isDirOrLink)
+                        return current;
+
+                    string parent = Path.GetDirectoryName(probe);
+                    if (string.IsNullOrEmpty(parent) || string.Equals(parent, probe, StringComparison.Ordinal))
+                        return current;
+                    tail.Push(Path.GetFileName(probe));
+                    probe = parent;
+                }
+            }
+            throw Invalid($"'{paramName}' exceeds maximum symbolic link resolution depth");
+        }
+
+        static string DirectoryRootPrefix() => Path.DirectorySeparatorChar.ToString();
 
         public static CommandException Invalid(string message)
         {

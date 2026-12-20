@@ -60,14 +60,14 @@ Every op reports `exactness` (`"exact"` or `"band_certified"`), `exactness_metho
   - `style: "mitered"` (default): `MeshMiteredOffset` with `SafeRounding = true` (`exact` / `exact_arrangement`)
   - `style: "rounded"` (opt-in): `MeshOffset` (`band_certified`; refused when `require_certified: true` and not certified)
 - `fillet`: `radius > 0`:
-  - `style: "chamfer"` (default): local triangular bevel-cut prisms subtracted via `ExactMeshBoolean` (`exact` / `exact_arrangement`, capped at `256` sharp convex edges above `min_dihedral_deg`, default `30`)
-  - `style: "round"` (opt-in): morphological opening/closing (`mode: "convex" | "concave" | "both"`) via `MeshOffset` (`band_certified`; refused when `require_certified: true` and not certified)
+  - `style: "chamfer"` (default, `mode: "convex"` only): local triangular bevel-cut prisms subtracted via `ExactMeshBoolean` (`exact` / `exact_arrangement`, capped at `256` sharp convex edges above `min_dihedral_deg`, default `30`; endpoints incident to sharp concave edges are not padded so interior faces stay untouched; `mode: "concave"` / `"both"` are rejected)
+  - `style: "round"` (opt-in): morphological opening/closing (`mode: "convex" | "concave" | "both"`) via `MeshOffset` (`band_certified`; refused when `require_certified: true` and not certified; `max_triangles` enforced after each intermediate pass)
 
 ---
 
 ## 4-View Feedback (`sculpt_show`)
 
-- Renders a deterministic 2×2 RGB PNG (`FRONT`, `SIDE`, `TOP`, `ISO`, default `1024×1024`, bounds `128..2048`) framed uniformly from `MeshRepairMetrics.TriangleBounds` with two-light flat shading, silhouette/crease darkening, orientation triads, and bitmap labels.
+- Renders a deterministic 2×2 RGB PNG (`FRONT`, `SIDE`, `TOP`, `ISO`, default `1024×1024`, bounds `128..2048`) framed uniformly from `MeshRepairMetrics.TriangleBounds` with power-of-two coordinate normalization (scale-invariant across `2^k`), two-light flat shading, silhouette/crease darkening, orientation triads, and bitmap labels.
 - Pass `image` to write a `.png` file, or `inline_image: true` over MCP to receive the PNG as an MCP `image` content block alongside JSON metrics.
 - Computes bounded ray-based `min_wall_thickness` (`MeshWallThickness.Methods.Ray` on triangle centroids) when `closed == true` and `triangles <= wall_max_triangles` (default `20000`, hard cap `100000`). Otherwise reports `min_wall_thickness: null` with `wall_thickness_skipped_reason`.
 
@@ -76,7 +76,7 @@ Every op reports `exactness` (`"exact"` or `"band_certified"`), `exactness_metho
 ## MCP Validation & Caps
 
 Over MCP (`args.IsMcp == true`):
-- **Path containment:** `session`, `image`, and `output` must be relative paths inside the server working directory; absolute paths, `..` segments, and escaping paths are rejected with `invalid_arguments`.
+- **Path containment:** `session`, `image`, and `output` must be relative paths inside the server working directory; absolute paths, `..` segments, and symbolic links (including dangling links) resolving outside the server working directory are rejected with `invalid_arguments`.
 - **Strict JSON validation:** wrong JSON types, missing required keys, unknown properties, `NaN`/`±Infinity`, non-positive dimensions, negative scales, and out-of-range counts fail atomically before mutating state.
-- **Hard caps:** `max_ops <= 256`, `max_triangles <= 1000000`, session file size `<= 4 MiB`, inline JSON payload `<= 256 KiB`, primitive `segments <= 128` (`sphere <= 64`), polygon vertices `<= 256`, chamfer edges `<= 256`, render size `<= 2048`.
+- **Hard caps:** `max_ops <= 256`, `max_triangles <= 1000000`, `max_pieces <= 10000000` (MCP default `2000000` when omitted/`0`), session file size `<= 4 MiB` (bounded stream read), inline JSON payload `<= 256 KiB`, primitive `segments <= 128` (`sphere <= 64`), polygon vertices `<= 256`, chamfer edges `<= 256`, render size `<= 2048`.
 - **Cancellation:** `timeout_ms` (and server `--timeout-ms`) propagates through `ExactMeshBoolean`, `MeshMiteredOffset`, `MeshOffset`, `MeshWallThickness`, and `SculptRenderer`.
