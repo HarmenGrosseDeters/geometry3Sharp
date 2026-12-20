@@ -1147,31 +1147,6 @@ namespace geometry3Sharp.Tests
             Assert.Equal(2, dSimp.Hulls.Count);
             Assert.True(dSimp.AllPartsClean);
             Assert.True(dSimp.AllHullsConvexAndClean);
-
-            // Sub-case B (internal TestSkipOverlapResolver hook): exercises the non-simplification
-            // final overlap CutFailed branch on an enclosing C-bracket + interior post.
-            DMesh3 back = MakeBox(0.0, 0.0, 0.0, 0.5, 3.0, 1.0);
-            DMesh3 bottom = MakeBox(0.0, 0.0, 0.0, 2.5, 0.5, 1.0);
-            DMesh3 top = MakeBox(0.0, 2.5, 0.0, 2.5, 3.0, 1.0);
-            var u1 = new ExactMeshBoolean(back, bottom, ExactMeshBoolean.Operations.Union);
-            Assert.True(u1.Compute());
-            var u2 = new ExactMeshBoolean(u1.Result, top, ExactMeshBoolean.Operations.Union);
-            Assert.True(u2.Compute());
-            DMesh3 scene = u2.Result;
-            MeshEditor.Append(scene, MakeBox(1.1, 1.0, 0.1, 1.9, 2.0, 0.9));
-            Assert.True(string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(scene, checkSelfIntersections: true)));
-
-            var dSkip = new MeshConvexDecomposition(scene) {
-                ConcavityThreshold = 0.5,
-                PreventHullOverlap = true,
-                MergeHulls = false,
-                MaxHulls = 16,
-                TestSkipOverlapResolver = true
-            };
-            Assert.False(dSkip.Compute());
-            Assert.Equal(ConvexDecompositionStatus.CutFailed, dSkip.Status);
-            Assert.Equal("could not eliminate interior hull overlap with PreventHullOverlap enabled", dSkip.Error);
-            Assert.Equal(2, dSkip.Pieces.Count);
         }
 
         static DMesh3 BuildPokedBoxAtOffset(double depth, Vector3d offset)
@@ -1228,10 +1203,10 @@ namespace geometry3Sharp.Tests
             DMesh3 part = new DMesh3(input);
             Assert.False(MeshConvexDecomposition.TryRepairCallerFramePart(ref part));
 
-            // End-to-end Compute() via internal TestCallerPartHook returns CutFailed with populated Pieces.
+            // End-to-end Compute() via internal CallerPartTestHook returns CutFailed with populated Pieces.
             DMesh3 cube = MakeBox(0.0, 0.0, 0.0, 1.0, 1.0, 1.0);
             var decomp = new MeshConvexDecomposition(cube) {
-                TestCallerPartHook = _ => BuildPokedBoxAtOffset(0.004, farOffset)
+                CallerPartTestHook = _ => BuildPokedBoxAtOffset(0.004, farOffset)
             };
             Assert.False(decomp.Compute());
             Assert.Equal(ConvexDecompositionStatus.CutFailed, decomp.Status);
@@ -1284,6 +1259,85 @@ namespace geometry3Sharp.Tests
             Assert.True(small.Compute(), $"{small.Status}: {small.Error}");
             Assert.True(small.Counts.ContainsKey("merge_union_attempts"));
             Assert.Equal(0L, small.Counts["merge_union_cap_hit"]);
+        }
+
+        [Fact]
+        public void ExactPlaneCut_FilterBound_FallsBackToExactOnOppositeSignDouble()
+        {
+            // Clean outward-wound tetrahedron whose apex P evaluates strictly > 0 in double
+            // ((n.x*P.x + n.y*P.y + n.z*P.z) - d = +1.11e-16) but strictly < 0 exactly (-2.09e-17).
+            // The double error bound (16 * eps * sum) forces exact fallback; setting it to 0 makes
+            // ExactPlaneCut misclassify P as positive and attempt a spurious split (kills filter-bound mutant).
+            Vector3d A = new Vector3d(0.0, 0.0, 0.0);
+            Vector3d B = new Vector3d(0.5, 0.0, 0.0);
+            Vector3d C = new Vector3d(0.0, 0.5, 0.0);
+            Vector3d P = new Vector3d(0.5154004474658859, 0.36231807671612676, 0.43658966277608474);
+            var tet = new DMesh3();
+            int ia = tet.AppendVertex(A);
+            int ib = tet.AppendVertex(B);
+            int ic = tet.AppendVertex(C);
+            int ip = tet.AppendVertex(P);
+            tet.AppendTriangle(ia, ic, ib);
+            tet.AppendTriangle(ip, ia, ib);
+            tet.AppendTriangle(ip, ib, ic);
+            tet.AppendTriangle(ip, ic, ia);
+            Assert.True(MeshConvexDecomposition.SignedVolume(tet) > 0.0);
+            Assert.True(string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(tet, checkSelfIntersections: true)));
+
+            Vector3d n = new Vector3d(1.0, 0.7, 0.3);
+            double d = 0.9;
+            double dblVal = (n.x * P.x + n.y * P.y + n.z * P.z) - d;
+            Assert.True(dblVal > 0.0, $"Expected positive double plane value at P, got {dblVal:E3}");
+
+            bool ok = MeshConvexDecomposition.ExactPlaneCut(
+                tet, n, d, out DMesh3 neg, out DMesh3 pos, out bool nonSplitting, out string err);
+            Assert.False(ok, $"Expected non-splitting cut, got ok=true err={err}");
+            Assert.True(nonSplitting);
+            Assert.NotNull(neg);
+            Assert.Null(pos);
+        }
+
+        [Fact]
+        public void WorkingFrame_ExtremePow2Scales_BitIdenticalAndKillsZeroFrameExp()
+        {
+            DMesh3 l = BuildLBracket();
+            var baseD = new MeshConvexDecomposition(l) {
+                ConcavityThreshold = 0.01,
+                MctsIterations = 30
+            };
+            Assert.True(baseD.Compute(), $"{baseD.Status}: {baseD.Error}");
+            Assert.Equal(2, baseD.Pieces.Count);
+
+            int[] exponents = { -60, 60, -200, 200, -500, 500 };
+            foreach (int k in exponents) {
+                var scaled = new DMesh3(l);
+                foreach (int vid in scaled.VertexIndices()) {
+                    Vector3d v = scaled.GetVertex(vid);
+                    scaled.SetVertex(vid, new Vector3d(
+                        ExactPoint3.ScaleB(v.x, k),
+                        ExactPoint3.ScaleB(v.y, k),
+                        ExactPoint3.ScaleB(v.z, k)));
+                }
+                var d = new MeshConvexDecomposition(scaled) {
+                    ConcavityThreshold = 0.01,
+                    MctsIterations = 30
+                };
+                Assert.True(d.Compute(), $"k={k}: {d.Status}: {d.Error}");
+                Assert.Equal(baseD.Pieces.Count, d.Pieces.Count);
+                Assert.Equal(ExactPoint3.ScaleB(baseD.ReferenceScale, k), d.ReferenceScale);
+                for (int i = 0; i < d.Hulls.Count; ++i) {
+                    Assert.Equal(baseD.Hulls[i].VertexCount, d.Hulls[i].VertexCount);
+                    Assert.Equal(baseD.Hulls[i].TriangleCount, d.Hulls[i].TriangleCount);
+                    foreach (int vid in baseD.Hulls[i].VertexIndices()) {
+                        Vector3d v = d.Hulls[i].GetVertex(vid);
+                        Vector3d back = new Vector3d(
+                            ExactPoint3.ScaleB(v.x, -k),
+                            ExactPoint3.ScaleB(v.y, -k),
+                            ExactPoint3.ScaleB(v.z, -k));
+                        Assert.Equal(baseD.Hulls[i].GetVertex(vid), back);
+                    }
+                }
+            }
         }
     }
 

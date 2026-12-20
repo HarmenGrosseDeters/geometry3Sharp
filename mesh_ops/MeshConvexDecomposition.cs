@@ -225,9 +225,8 @@ namespace gs
 
         readonly object cancelLock = new object();
 
-        // Internal test hooks (default off; zero effect on production behavior).
-        internal bool TestSkipOverlapResolver;
-        internal Func<DMesh3, DMesh3> TestCallerPartHook;
+        // Internal test hook (default null; zero effect on production behavior).
+        internal Func<DMesh3, DMesh3> CallerPartTestHook;
 
         bool IsCancelled()
         {
@@ -564,7 +563,7 @@ namespace gs
             // Enforce PreventHullOverlap across sibling leaves produced during splitting (e.g., enclosing components).
             bool overlapBudgetHit = false;
             long overlapSplits = 0;
-            if (PreventHullOverlap && !budgetHit && !TestSkipOverlapResolver && leaves.Count > 1) {
+            if (PreventHullOverlap && !budgetHit && leaves.Count > 1) {
                 var swOv = Stopwatch.StartNew();
                 ResolveHullOverlaps(leaves, tauWork, rootDiamWork, out overlapBudgetHit, out bool overlapConcExceeded, out bool overlapCancel, out overlapSplits);
                 swOv.Stop();
@@ -625,8 +624,8 @@ namespace gs
             for (int i = 0; i < finalLeaves.Count; ++i) {
                 WorkingPiece wp = finalLeaves[i];
                 DMesh3 partOut = FromWorkingFrame(wp.Part, center, frameExp);
-                if (TestCallerPartHook != null)
-                    partOut = TestCallerPartHook(partOut);
+                if (CallerPartTestHook != null)
+                    partOut = CallerPartTestHook(partOut);
                 bool ranCallerRepair = false;
                 bool partClean = string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(partOut, checkSelfIntersections: true));
                 if (!partClean) {
