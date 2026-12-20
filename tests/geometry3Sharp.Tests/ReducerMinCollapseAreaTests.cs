@@ -238,10 +238,12 @@ namespace geometry3Sharp.Tests
             DMesh3 input = Fixture();
             var a = new DMesh3(input);
             new Reducer(a) { PreventSelfIntersections = true, MinCollapseTriangleQuality = 0.05 }.ReduceToMaxQuadricError(1e-3);
-            Assert.True(MinAreaRel(a) >= 1e-12 || a.TriangleCount == input.TriangleCount);
+            Assert.True(a.TriangleCount < input.TriangleCount);
+            Assert.True(MinAreaRel(a) >= 1e-12);
             var b = new DMesh3(input);
             new Reducer(b) { PreventSelfIntersections = true, MinCollapseTriangleQuality = 0.05 }.ReduceToEdgeLength(0.05);
-            Assert.True(MinAreaRel(b) >= 1e-12 || b.TriangleCount == input.TriangleCount);
+            Assert.True(b.TriangleCount < input.TriangleCount);
+            Assert.True(MinAreaRel(b) >= 1e-12);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(a, true));
             Assert.Equal("", MeshRobustRepair.NotCleanReason(b, true));
         }
@@ -267,7 +269,8 @@ namespace geometry3Sharp.Tests
             DMesh3 s1 = new PartitionedReducer() { MaxThreads = 1, MinTriangles = 0, Configure = cfg }.Reduce(new DMesh3(input), 1e-4);
             DMesh3 s2 = new PartitionedReducer() { MaxThreads = 2, MinTriangles = 0, Configure = cfg }.Reduce(new DMesh3(input), 1e-4);
             Assert.Equal("", Invariance.Difference(s1, s2));
-            Assert.True(s1.TriangleCount > 0);
+            Assert.True(s1.TriangleCount > 0 && s1.TriangleCount < input.TriangleCount);
+            Assert.True(MinAreaRel(s1) >= 1e-12, $"{MinAreaRel(s1):E3}");
         }
     }
 }
