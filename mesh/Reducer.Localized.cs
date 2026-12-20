@@ -141,9 +141,6 @@ namespace g3
             configure?.Invoke(pass1);
             if (cancelF != null && pass1.Progress == null) pass1.Progress = new ProgressCancel(cancelF);
             pass1.RecordCollapseLog = true;
-            // (the replay and the full pass run with PreventSelfIntersections: the area floor of the automatic default is theirs too, #3108)
-            if (double.IsNaN(pass1.MinCollapseTriangleAreaRelative))
-                pass1.MinCollapseTriangleAreaRelative = 1e-12;
             if (pass1.KeepClearOf != null) {
                 pass1.PreventSelfIntersections = true;
                 pass1.LocalizedSelfIntersectionVertices = new bool[0];

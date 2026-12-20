@@ -93,7 +93,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 m = QuadBooleanScenarioShapes.Shape("plate");
             if (seed > 0) m = QuadBooleanScenarioShapes.RandomTieFlips(m, seed);
-            new Reducer(m).ReduceToTriangleCount(m.TriangleCount / 3);
+            new Reducer(m) { MinCollapseTriangleAreaRelative = 0 }.ReduceToTriangleCount(m.TriangleCount / 3);
             m = new DMesh3(m, true);
             Assert.True(m.IsClosed());
             Assert.Equal("degenerate triangles", MeshRobustRepair.NotCleanReason(m));

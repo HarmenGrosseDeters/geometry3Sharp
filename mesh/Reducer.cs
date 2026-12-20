@@ -214,13 +214,14 @@ namespace g3
         /// bounds of the mesh (at the start of the reduction) that is smaller than the triangle it replaces (#3108). 1e-12 is the
         /// degenerate area of <c>MeshRobustRepair.NotCleanReason</c>: a clean input stays free of degenerate triangles (a small
         /// triangle in a large mesh can fall below it although its shape is good, so MinCollapseTriangleQuality does not catch it).
-        /// Default NaN: 1e-12 with PreventSelfIntersections, off without it (upstream 1.0.324 behaviour; the plain path has no
-        /// self-intersection guard and its clean results depend on the collapse order). 0 turns it off. The bound is taken from the
+        /// Default 1e-12 (owner decision 2026-12-20, on also without PreventSelfIntersections: the plain path has no self-intersection
+        /// guard, its clean results depend on the collapse order, and the floor lowers its not-clean share in every order tested).
+        /// 0 turns it off (upstream 1.0.324 behaviour). The bound is taken from the
         /// bounds of the mesh the Reducer starts on, so PartitionedReducer applies it with the bounds of each slab (a slab's floor is
         /// not above the floor of the whole mesh; that result is deterministic for a given slab count, not equal to the serial one).
         /// It is not combined with CollapseQualityAgainstWorst: a collapse that exception allows is still refused if it breaks the floor.
         /// </summary>
-        public double MinCollapseTriangleAreaRelative = double.NaN;
+        public double MinCollapseTriangleAreaRelative = 1e-12;
         /// <summary>
         /// (PreventFoldOver) a new triangle with two boundary edges, eg one on three consecutive vertices of a straight
         /// border after an interior vertex was collapsed onto the border, must have a dot of more than this with its

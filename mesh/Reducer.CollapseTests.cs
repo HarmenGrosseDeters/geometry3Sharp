@@ -17,8 +17,7 @@ namespace g3
         void ensure_min_collapse_area()
         {
             MinCollapseTriangleArea = 0;
-            // (NaN, the default: 1e-12 with PreventSelfIntersections, off without it)
-            double rel = double.IsNaN(MinCollapseTriangleAreaRelative) ? (PreventSelfIntersections ? 1e-12 : 0) : MinCollapseTriangleAreaRelative;
+            double rel = MinCollapseTriangleAreaRelative;
             if (!(rel > 0))
                 return;
             AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
