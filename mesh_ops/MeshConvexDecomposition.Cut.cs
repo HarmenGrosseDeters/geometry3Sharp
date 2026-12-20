@@ -125,6 +125,10 @@ namespace gs
                         double tz = normal.z * p.z;
                         double val = (tx + ty + tz) - offset;
                         double sum = Math.Abs(tx) + Math.Abs(ty) + Math.Abs(tz) + ad;
+                        // IEEE-754 filter bound for val = ((n.x*p.x + n.y*p.y) + n.z*p.z) - offset (u = 2^-53):
+                        // inputs lie in (1e-140, 1e140) so products avoid underflow/overflow; each term incurs at most
+                        // 4 roundings (1 mul + 3 add/sub), giving |fl(val) - exact| <= gamma_4 * sum < 4.01 * u * sum << 16 * u * sum.
+                        // Guarding sum > 1e-200 prevents bound underflow.
                         double bound = 16.0 * ExactPredicates.Epsilon * sum;
                         if (sum > 1e-200 && val > bound) {
                             s = 1;

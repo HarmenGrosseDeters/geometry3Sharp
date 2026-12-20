@@ -59,7 +59,7 @@ namespace gs
         /// <summary>Closed, outward-oriented, strictly convex bounding hull mesh (in caller coordinates).</summary>
         public DMesh3 Hull { get; internal set; }
 
-        /// <summary>Matching closed, clean, watertight solid cut part (in caller coordinates), or <c>null</c> when <see cref="MeshConvexDecomposition.EmitParts"/> is <c>false</c>.</summary>
+        /// <summary>Matching closed, clean, watertight solid cut part (in caller coordinates), or <c>null</c> when <see cref="MeshConvexDecomposition.EmitParts"/> is <c>false</c>. Each cut half is rounded/repaired independently, so output parts are individually clean watertight solids but need not share conformal boundary triangulations across cut seams.</summary>
         public DMesh3 Part { get; internal set; }
 
         /// <summary>Collision-aware concavity <c>max(H_b, k * R_v)</c> in caller world units.</summary>
@@ -347,15 +347,14 @@ namespace gs
             if (initialSolids.Count == 0)
                 return Fail(ConvexDecompositionStatus.NotCleanInput, "no positive-volume solid components found");
 
-            // Determine global PCA frame on the root solid once? Wait: compute per-piece deterministic PCA frame
-            // (for root piece it matches global PCA; for children it adapts to local part orientation).
+            // Compute per-piece deterministic PCA frame (matches global PCA at root and adapts to local orientation on children).
             var leaves = new List<WorkingPiece>();
             var queue = new List<(DMesh3 Mesh, int Depth, double EstConc, string CanonKey)>();
             for (int i = 0; i < initialSolids.Count; ++i)
                 queue.Add((initialSolids[i], 0, double.PositiveInfinity, CanonicalMeshKey(initialSolids[i])));
 
             long searchMs = 0, cutMs = 0, certifyMs = 0;
-            long cutsCommitted = 0, cutFallbacks = 0, convexEarlyExits = 0, certifiedChecks = 0;
+            long cutsCommitted = 0, cutFallbacks = 0, exactCutAttempts = 0, convexEarlyExits = 0, certifiedChecks = 0;
             bool budgetHit = false;
 
             try {
@@ -510,7 +509,7 @@ namespace gs
                     bool cutOk = TryCommitExactCut(
                         pieceMesh, ranked, VolumeWeight,
                         out List<DMesh3> negComps, out List<DMesh3> posComps,
-                        out int fallbackIdx, out string cutErr);
+                        out int fallbackIdx, out string cutErr, ref exactCutAttempts);
                     swCut.Stop();
                     cutMs += swCut.ElapsedMilliseconds;
                     if (!cutOk)
@@ -565,7 +564,7 @@ namespace gs
             long overlapSplits = 0;
             if (PreventHullOverlap && !budgetHit && leaves.Count > 1) {
                 var swOv = Stopwatch.StartNew();
-                ResolveHullOverlaps(leaves, tauWork, rootDiamWork, out overlapBudgetHit, out bool overlapConcExceeded, out bool overlapCancel, out overlapSplits);
+                ResolveHullOverlaps(leaves, tauWork, rootDiamWork, out overlapBudgetHit, out bool overlapConcExceeded, out bool overlapCancel, out overlapSplits, ref exactCutAttempts);
                 swOv.Stop();
                 PhaseMilliseconds["resolve_overlaps"] = swOv.ElapsedMilliseconds;
                 budgetHit |= overlapConcExceeded;
@@ -756,6 +755,7 @@ namespace gs
             AllHullsConvexAndClean = allHullsValid;
 
             Counts["cuts_committed"] = cutsCommitted;
+            Counts["exact_cut_attempts"] = exactCutAttempts;
             Counts["cut_fallbacks"] = cutFallbacks;
             Counts["overlap_splits"] = overlapSplits;
             Counts["merges"] = mergeCount;
@@ -784,7 +784,8 @@ namespace gs
                 return false;
             }
 
-            if (budgetHit || overlapBudgetHit || outPieces.Count > MaxHulls || vertexCapMissed || simplifyConcavityExceeded) {
+            if (budgetHit || overlapBudgetHit || outPieces.Count > MaxHulls || vertexCapMissed || simplifyConcavityExceeded
+                || !IsFinite(maxConcWork) || maxConcWork > tauWork) {
                 Status = ConvexDecompositionStatus.BudgetExceeded;
                 if (vertexCapMissed)
                     Error = $"could not satisfy MaxVerticesPerHull ({MaxVerticesPerHull}); largest hull has {maxHullVertsObserved} vertices";
@@ -848,7 +849,8 @@ namespace gs
             out bool overlapBudgetHit,
             out bool childConcavityExceeded,
             out bool cancelled,
-            out long splitsPerformed)
+            out long splitsPerformed,
+            ref long exactCutAttempts)
         {
             overlapBudgetHit = false;
             childConcavityExceeded = false;
@@ -932,7 +934,7 @@ namespace gs
                     splitDone = TryCommitOverlapSplit(
                         leaves, targetIdx, other.HullObj, candidates, liveCount,
                         tauWork, rootDiamWork, contactTol,
-                        out bool hitBudget, out bool concExceeded, out bool splitCancel);
+                        out bool hitBudget, out bool concExceeded, out bool splitCancel, ref exactCutAttempts);
                     if (splitCancel) { cancelled = true; return; }
                     if (hitBudget) { overlapBudgetHit = true; return; }
                     if (splitDone) childConcavityExceeded |= concExceeded;
@@ -954,7 +956,7 @@ namespace gs
                         splitDone = TryCommitOverlapSplit(
                             leaves, targetIdx, other.HullObj, ranked, liveCount,
                             tauWork, rootDiamWork, contactTol,
-                            out bool hitBudget, out bool concExceeded, out bool splitCancel);
+                            out bool hitBudget, out bool concExceeded, out bool splitCancel, ref exactCutAttempts);
                         if (splitCancel) { cancelled = true; return; }
                         if (hitBudget) { overlapBudgetHit = true; return; }
                         if (splitDone) childConcavityExceeded |= concExceeded;
@@ -971,7 +973,7 @@ namespace gs
                             splitDone = TryCommitOverlapSplit(
                                 leaves, otherIdx, target.HullObj, altCands, liveCount,
                                 tauWork, rootDiamWork, contactTol,
-                                out bool hitBudget, out bool concExceeded, out bool splitCancel);
+                                out bool hitBudget, out bool concExceeded, out bool splitCancel, ref exactCutAttempts);
                             if (splitCancel) { cancelled = true; return; }
                             if (hitBudget) { overlapBudgetHit = true; return; }
                             if (splitDone) childConcavityExceeded |= concExceeded;
@@ -1082,7 +1084,8 @@ namespace gs
             double contactTol,
             out bool hitBudget,
             out bool concavityExceeded,
-            out bool cancelled)
+            out bool cancelled,
+            ref long exactCutAttempts)
         {
             hitBudget = false;
             concavityExceeded = false;
@@ -1104,7 +1107,7 @@ namespace gs
                 singlePlane.Clear();
                 singlePlane.Add(candidates[ci]);
                 if (!TryCommitExactCut(target.Part, singlePlane, VolumeWeight,
-                    out List<DMesh3> negComps, out List<DMesh3> posComps, out _, out _)) {
+                    out List<DMesh3> negComps, out List<DMesh3> posComps, out _, out _, ref exactCutAttempts)) {
                     continue;
                 }
 
@@ -1272,8 +1275,11 @@ namespace gs
             out List<DMesh3> negComps,
             out List<DMesh3> posComps,
             out int usedIndex,
-            out string lastError)
+            out string lastError,
+            ref long exactCutAttempts)
         {
+            const int maxAttemptsPerSplit = 64;
+            int localAttempts = 0;
             negComps = null;
             posComps = null;
             usedIndex = -1;
@@ -1284,13 +1290,17 @@ namespace gs
             double[] mags = { 1e-6, 1e-5, 1e-4 };
 
             for (int i = 0; i < ranked.Count; ++i) {
+                if (localAttempts >= maxAttemptsPerSplit) {
+                    lastError = $"exceeded per-split exact-cut attempt cap ({maxAttemptsPerSplit})";
+                    return false;
+                }
                 CuttingPlane cp = ranked[i];
 
                 // On rotated concave-edge face planes with grazing float rounding, step toward the void side first
                 // so the coplanar face is cleared cleanly instead of slicing a thin wafer off the adjacent wall.
                 if (cp.IsConcaveEdge && cp.VoidSide != 0 && HasGrazingVertex(piece, cp.Normal, cp.Offset, diag)) {
                     double voidOff = cp.Offset + cp.VoidSide * 1e-6 * diag;
-                    if (TryNudgedCut(piece, cp.Normal, voidOff, minSolidVol, out var ncV, out var pcV, out string errV)) {
+                    if (TryNudgedCut(piece, cp.Normal, voidOff, minSolidVol, out var ncV, out var pcV, out string errV, ref localAttempts, ref exactCutAttempts)) {
                         negComps = ncV;
                         posComps = pcV;
                         usedIndex = i;
@@ -1298,9 +1308,15 @@ namespace gs
                         return true;
                     }
                     lastError = errV;
+                    if (localAttempts >= maxAttemptsPerSplit) {
+                        lastError = $"exceeded per-split exact-cut attempt cap ({maxAttemptsPerSplit})";
+                        return false;
+                    }
                 }
 
                 // First try the exact un-nudged plane (zero change on exact/axis-aligned cuts).
+                localAttempts++;
+                exactCutAttempts++;
                 if (ExactPlaneCut(piece, cp.Normal, cp.Offset, out DMesh3 neg0, out DMesh3 pos0, out bool nonSplit, out string err0)) {
                     var nc0 = SplitCavityAwareSolids(neg0);
                     var pc0 = SplitCavityAwareSolids(pos0);
@@ -1309,8 +1325,9 @@ namespace gs
                             double sc0 = ScoreCutComponents(nc0, pc0, volumeWeight);
                             if (sc0 > 1e-4 * diag) {
                                 double delta = 1e-6 * diag;
-                                bool okP = TryNudgedCut(piece, cp.Normal, cp.Offset + delta, minSolidVol, out var ncP, out var pcP, out _);
-                                bool okM = TryNudgedCut(piece, cp.Normal, cp.Offset - delta, minSolidVol, out var ncM, out var pcM, out _);
+                                List<DMesh3> ncP = null, pcP = null, ncM = null, pcM = null;
+                                bool okP = localAttempts < maxAttemptsPerSplit && TryNudgedCut(piece, cp.Normal, cp.Offset + delta, minSolidVol, out ncP, out pcP, out _, ref localAttempts, ref exactCutAttempts);
+                                bool okM = localAttempts < maxAttemptsPerSplit && TryNudgedCut(piece, cp.Normal, cp.Offset - delta, minSolidVol, out ncM, out pcM, out _, ref localAttempts, ref exactCutAttempts);
                                 double bestSc = double.PositiveInfinity;
                                 List<DMesh3> bestNc = null, bestPc = null;
                                 if (okP) {
@@ -1344,9 +1361,15 @@ namespace gs
 
                 // Compare symmetric (+mag, -mag) nudges so grazing rotated coplanar cuts step to the convex side.
                 for (int mi = 0; mi < mags.Length; ++mi) {
+                    if (localAttempts >= maxAttemptsPerSplit) {
+                        lastError = $"exceeded per-split exact-cut attempt cap ({maxAttemptsPerSplit})";
+                        return false;
+                    }
                     double delta = mags[mi] * diag;
-                    bool okP = TryNudgedCut(piece, cp.Normal, cp.Offset + delta, minSolidVol, out var ncP, out var pcP, out string errP);
-                    bool okM = TryNudgedCut(piece, cp.Normal, cp.Offset - delta, minSolidVol, out var ncM, out var pcM, out string errM);
+                    bool okP = TryNudgedCut(piece, cp.Normal, cp.Offset + delta, minSolidVol, out var ncP, out var pcP, out string errP, ref localAttempts, ref exactCutAttempts);
+                    List<DMesh3> ncM = null, pcM = null;
+                    string errM = null;
+                    bool okM = localAttempts < maxAttemptsPerSplit && TryNudgedCut(piece, cp.Normal, cp.Offset - delta, minSolidVol, out ncM, out pcM, out errM, ref localAttempts, ref exactCutAttempts);
                     if (okP && okM) {
                         double scP = ScoreCutComponents(ncP, pcP, volumeWeight);
                         double scM = ScoreCutComponents(ncM, pcM, volumeWeight);
@@ -1380,10 +1403,13 @@ namespace gs
 
         static bool TryNudgedCut(
             DMesh3 piece, Vector3d normal, double offset, double minSolidVol,
-            out List<DMesh3> nc, out List<DMesh3> pc, out string error)
+            out List<DMesh3> nc, out List<DMesh3> pc, out string error,
+            ref int localAttempts, ref long exactCutAttempts)
         {
             nc = null;
             pc = null;
+            localAttempts++;
+            exactCutAttempts++;
             if (!ExactPlaneCut(piece, normal, offset, out DMesh3 neg, out DMesh3 pos, out _, out error))
                 return false;
             var negList = SplitCavityAwareSolids(neg);

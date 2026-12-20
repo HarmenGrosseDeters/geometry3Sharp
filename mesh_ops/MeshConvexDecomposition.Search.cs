@@ -218,9 +218,8 @@ namespace gs
         }
 
         // CoACD Algorithm 2: MCTS with deterministic SplitMix64 expansion order, scale-invariant UCB,
-        // early-solve bonus, and parallel indexed root evaluation? Wait: to keep MCTS strictly bit-identical
-        // between MaxThreads == 1 and MaxThreads == 0, root candidate screening is parallelized into indexed
-        // arrays and then deterministic sequential MCTS runs over the screened candidates.
+        // and early-solve bonus. Root candidate screening runs in parallel into indexed arrays,
+        // followed by deterministic sequential MCTS so MaxThreads == 1 and MaxThreads == 0 stay bit-identical.
         List<CuttingPlane> SearchMctsRanked(
             ProbePiece rootProbe,
             double rootConc,

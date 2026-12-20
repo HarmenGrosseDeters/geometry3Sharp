@@ -580,18 +580,25 @@ namespace geometry3Sharp.Tests
             // Serial == Parallel bit-identical across L-bracket and hollow open box (torus in dedicated test).
             var lSerial = AssertSerialMatchesParallelBitIdentical(l, 0.01, 30, 20, "LBracket");
             Assert.Equal(1L, lSerial.Counts["cuts_committed"]);
+            Assert.True(lSerial.Counts["exact_cut_attempts"] >= 1L);
             AssertSerialMatchesParallelBitIdentical(BuildHollowOpenBox(), 0.05, 20, 12, "HollowOpenBox");
 
-            // Reuse: compute A then B on one instance == fresh instance on B
+            // Reuse: compute A then B on one instance == fresh instance on B (bit-for-bit)
             DMesh3 box = MakeBox(0, 0, 0, 1, 1, 1);
+            var freshBox = new MeshConvexDecomposition(box) { ConcavityThreshold = 0.01, MctsIterations = 30 };
+            Assert.True(freshBox.Compute());
             var reused = new MeshConvexDecomposition(l) { ConcavityThreshold = 0.01, MctsIterations = 30 };
             Assert.True(reused.Compute());
             reused.Mesh = box;
             Assert.True(reused.Compute());
             Assert.Single(reused.Pieces);
             Assert.Equal(0.0, reused.MaxConcavity);
+            Assert.Equal(freshBox.ReferenceScale, reused.ReferenceScale);
+            Assert.Equal(freshBox.MaxConcavity, reused.MaxConcavity);
+            AssertMeshesBitIdentical(freshBox.Hulls[0], reused.Hulls[0], "reuse-box-hull");
+            AssertMeshesBitIdentical(freshBox.Parts[0], reused.Parts[0], "reuse-box-part");
 
-            // Mid-run cancellation + post-cancel reuse
+            // Mid-run cancellation + post-cancel reuse (bit-for-bit vs fresh serial LBracket run)
             int calls = 0;
             reused.Mesh = l;
             reused.CancelF = () => ++calls >= 3;
@@ -599,7 +606,13 @@ namespace geometry3Sharp.Tests
             Assert.Equal(ConvexDecompositionStatus.Cancelled, reused.Status);
             reused.CancelF = null;
             Assert.True(reused.Compute());
-            Assert.Equal(2, reused.Pieces.Count);
+            Assert.Equal(lSerial.Pieces.Count, reused.Pieces.Count);
+            Assert.Equal(lSerial.ReferenceScale, reused.ReferenceScale);
+            Assert.Equal(lSerial.MaxConcavity, reused.MaxConcavity);
+            for (int i = 0; i < lSerial.Pieces.Count; ++i) {
+                AssertMeshesBitIdentical(lSerial.Hulls[i], reused.Hulls[i], $"reuse-l-hull[{i}]");
+                AssertMeshesBitIdentical(lSerial.Parts[i], reused.Parts[i], $"reuse-l-part[{i}]");
+            }
 
             // Default budgets pinned
             var def = new MeshConvexDecomposition(box);
@@ -1295,6 +1308,65 @@ namespace geometry3Sharp.Tests
             Assert.True(nonSplitting);
             Assert.NotNull(neg);
             Assert.Null(pos);
+
+            // Sub-case B (mirror positive-exact undecided apex; kills Fallback -> 0):
+            // T = 2^46 gives ulp(T) = 2^-6 = 0.015625, so all coordinates below are exact IEEE-754 doubles.
+            // At P2, n2·P2 = +0.125 sits strictly inside the filter bound (16 * eps * 2^47 = 0.25),
+            // while A2, B2, C2 are strictly negative (-1.0, -1.0, -1.5). Treating undecided P2 as 0
+            // misclassifies this crossing tetrahedron as non-splitting.
+            double T = ExactPoint3.ScaleB(1.0, 46);
+            Vector3d A2 = new Vector3d(T - 0.5, -T - 0.5, 0.0);
+            Vector3d B2 = new Vector3d(T - 0.5, -T - 0.5, 1.0);
+            Vector3d C2 = new Vector3d(T - 1.0, -T - 0.5, 0.5);
+            Vector3d P2 = new Vector3d(T + 0.0625, -T + 0.0625, 0.5);
+            var tet2 = new DMesh3();
+            int ia2 = tet2.AppendVertex(A2);
+            int ib2 = tet2.AppendVertex(B2);
+            int ic2 = tet2.AppendVertex(C2);
+            int ip2 = tet2.AppendVertex(P2);
+            tet2.AppendTriangle(ia2, ib2, ic2);
+            tet2.AppendTriangle(ip2, ia2, ic2);
+            tet2.AppendTriangle(ip2, ic2, ib2);
+            tet2.AppendTriangle(ip2, ib2, ia2);
+            double v2 = MeshConvexDecomposition.SignedVolume(tet2);
+            Assert.True(v2 > 0.0, $"Expected positive signed volume for mirror tet, got {v2:E3}");
+            string clean2 = MeshRobustRepair.NotCleanReason(tet2, checkSelfIntersections: true);
+            Assert.True(string.IsNullOrEmpty(clean2), $"Mirror tet not clean: {clean2}");
+
+            Vector3d n2 = new Vector3d(1.0, 1.0, 0.0);
+            double d2 = 0.0;
+            double dblVal2 = (n2.x * P2.x + n2.y * P2.y + n2.z * P2.z) - d2;
+            double bound2 = 16.0 * ExactPredicates.Epsilon * (Math.Abs(n2.x * P2.x) + Math.Abs(n2.y * P2.y) + Math.Abs(n2.z * P2.z) + Math.Abs(d2));
+            Assert.True(dblVal2 > 0.0 && dblVal2 < bound2, $"Expected 0 < dblVal2 < bound2, got {dblVal2:E3} vs {bound2:E3}");
+
+            bool ok2 = MeshConvexDecomposition.ExactPlaneCut(
+                tet2, n2, d2, out DMesh3 neg2, out DMesh3 pos2, out bool nonSplit2, out string err2);
+            Assert.True(ok2, $"Expected real split on mirror tet, got nonSplit={nonSplit2} err={err2}");
+            Assert.False(nonSplit2);
+            Assert.NotNull(neg2);
+            Assert.NotNull(pos2);
+            Assert.True(string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(neg2, checkSelfIntersections: true)));
+            Assert.True(string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(pos2, checkSelfIntersections: true)));
+            static double LocalSignedVolume(DMesh3 mesh, Vector3d origin)
+            {
+                double v6 = 0.0;
+                foreach (int tid in mesh.TriangleIndices()) {
+                    Index3i t = mesh.GetTriangle(tid);
+                    Vector3d a = mesh.GetVertex(t.a) - origin;
+                    Vector3d b = mesh.GetVertex(t.b) - origin;
+                    Vector3d c = mesh.GetVertex(t.c) - origin;
+                    v6 += a.Dot(b.Cross(c));
+                }
+                return v6 / 6.0;
+            }
+            Vector3d origin2 = new Vector3d(T, -T, 0.0);
+            double v2Local = LocalSignedVolume(tet2, origin2);
+            double vNeg2 = LocalSignedVolume(neg2, origin2);
+            double vPos2 = LocalSignedVolume(pos2, origin2);
+            Assert.True(vNeg2 > 0.0 && vPos2 > 0.0, $"Expected positive half volumes, got neg={vNeg2:E3} pos={vPos2:E3}");
+            // At T = 2^46, ulp(T) = 0.015625 (~1.1% of diag), so rounding cut vertices to double yields ~2.3e-3 drift.
+            double relDrift2 = Math.Abs((vNeg2 + vPos2) - v2Local) / v2Local;
+            Assert.True(relDrift2 < 1e-2, $"Mirror tet volume drift: {relDrift2:E3}");
         }
 
         [Fact]

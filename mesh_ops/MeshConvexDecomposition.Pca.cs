@@ -438,7 +438,7 @@ namespace gs
                     break;
                 }
             }
-            // Wait: spec says "exceeds the second non-orthogonal cluster by >= 5%"
+            // Spec §4: dominant cluster area must exceed the second non-orthogonal cluster by >= 5% of total projected area.
             if (clusters[0].Area - secondNonOrth < 0.05 * projTotal)
                 return false;
             uA = n0;
