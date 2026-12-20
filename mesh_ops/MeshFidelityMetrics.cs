@@ -347,7 +347,7 @@ namespace gs
             // volume IoUs, of the whole reference's solid and of its outer faces' (own random sequence, so the other
             // outputs do not depend on VolumeSamples)
             if (VolumeSamples > 0) {
-                volume_ious(reference, mesh, meshSurface, size, degenerateArea);
+                volume_ious(MeshRepairMetrics.OrientedForVolume(reference) ?? reference, mesh, meshSurface, size, degenerateArea);
                 if (CancelF())
                     return fail();
             }
