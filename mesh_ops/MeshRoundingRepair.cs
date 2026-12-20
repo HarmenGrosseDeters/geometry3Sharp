@@ -625,8 +625,9 @@ namespace g3
         /// </summary>
         public int ScaleDisparity;
         /// <summary>
-        /// set by ExactMeshBoolean where an exact input is itself thin or tiny by the tests of the component removal
-        /// (IsThinOrTiny): if the removal would leave nothing of a non-empty mesh, nothing is removed (#985, owner 2026-11-17)
+        /// set where an exact input is itself thin or tiny by the tests of the component removal (IsThinOrTiny): if the removal would
+        /// leave nothing of a non-empty mesh, nothing is removed (#985, owner 2026-11-17). Set directly by a caller, or decided from
+        /// KeepThinInputs on first need (ExactMeshBoolean passes its inputs): until then it is false, also where the inputs are thin
         /// </summary>
         internal bool KeepWhenEmptied;
         /// <summary>

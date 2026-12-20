@@ -155,5 +155,25 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(1, b.Rounding.KeptWhenEmptied);
             }
         }
+
+        /// <summary> Similarity.All(): the lazy path keeps the same shells at every exact 2^k frame, bit for bit after mapping back </summary>
+        [Fact]
+        public void Boolean_ThinNestedDifference_InvariantUnderSimilarities()
+        {
+            var (ta, tb) = ExactBooleanMetamorphicTests.TetFamilies["nested"];
+            DMesh3 a = Flattened(ta, -46), b = Flattened(tb, -46);
+            var b0 = new ExactMeshBoolean(a, b, ExactMeshBoolean.Operations.Difference) { SafeRounding = true };
+            Assert.True(b0.Compute(), b0.Error);
+            int exact = 0;
+            foreach (Similarity sim in Similarity.All()) {
+                if (!sim.IsExact) continue;
+                var r = new ExactMeshBoolean(Invariance.Transformed(a, sim), Invariance.Transformed(b, sim), ExactMeshBoolean.Operations.Difference) { SafeRounding = true };
+                Assert.True(r.Compute(), sim + " " + r.Error);
+                Assert.Equal("", Invariance.Difference(b0.Result, Invariance.MappedBack(r.Result, sim)));
+                Assert.Equal(b0.Rounding.KeptWhenEmptied, r.Rounding.KeptWhenEmptied);
+                ++exact;
+            }
+            Assert.True(exact >= 3);
+        }
     }
 }
