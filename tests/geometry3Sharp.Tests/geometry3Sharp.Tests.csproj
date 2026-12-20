@@ -196,6 +196,7 @@
     <Compile Include="..\..\demos\LigniteDesktop\PitDesign.cs" Link="LigniteDesktop\PitDesign.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\DesignSurface.cs" Link="LigniteDesktop\DesignSurface.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\CutToDesignPlanner.cs" Link="LigniteDesktop\CutToDesignPlanner.cs" />
+    <Compile Include="..\..\demos\LigniteDesktop\UltimatePitShell.cs" Link="LigniteDesktop\UltimatePitShell.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\PitOffsetDesign.cs" Link="LigniteDesktop\PitOffsetDesign.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\ExtractionSequence.cs" Link="LigniteDesktop\ExtractionSequence.cs" />
     <Compile Include="..\..\demos\LigniteDesktop\McpBridgeServer.cs" Link="LigniteDesktop\McpBridgeServer.cs" />
@@ -209,6 +210,7 @@
     <Compile Remove="MinePlanTests.cs" />
     <Compile Remove="PitDesignTests.cs" />
     <Compile Remove="DesignSurfaceTests.cs" />
+    <Compile Remove="UltimatePitShellTests.cs" />
     <Compile Remove="PitOffsetDesignTests.cs" />
     <Compile Remove="PitOffsetRealDataTests.cs" />
     <Compile Remove="MineWaterTests.cs" />
