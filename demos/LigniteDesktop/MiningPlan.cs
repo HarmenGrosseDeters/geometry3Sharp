@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Numerics;
@@ -40,6 +40,14 @@ namespace LigniteDesktop
         /// can leave a roof and none is pulled back; an unreachable terrace is skipped whole at plan time. Off: the reactive per-strip pullback.
         /// </summary>
         public bool PlannedBlocks = true;
+        /// <summary>
+        /// Optional cut-to-design target surface elevation (m). When set, each strip's cutter floor is clipped up to
+        /// <c>max(sliceFloor, max targetZ in footprint)</c> and strips already at or below the target (+ tolerance) are skipped as air.
+        /// Null by default: existing heuristic/bench modes are unchanged.
+        /// </summary>
+        public Func<double, double, double> TargetSurfaceZ;
+        /// <summary> Vertical tolerance (m) for treating a cut-to-design strip as already at/below target (air). </summary>
+        public double TargetFloorToleranceM = 0.05;
         public float DeepWindow = 8f;         // cut depth below the standing level (m)
         public float BatterDeg = 38f;         // Arbeitsboeschung (Rhenish overburden 35-42 deg; coal up to 48-55 deg)
         public int Terraces = 0;              // 0 = automatic from the wheel diameter
