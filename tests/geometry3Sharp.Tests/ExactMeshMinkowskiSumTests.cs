@@ -1217,6 +1217,19 @@ namespace geometry3Sharp.Tests
                     Assert.Equal(ExactMeshMinkowskiSum.MinkowskiStatus.Cancelled, opCancel.Status);
             }
 
+            // M_drop_hull_cancel killer: ComputeGridHull must propagate HullStatus.Cancelled as OperationCanceledException,
+            // never return null (which would misclassify a cancelled hull as InvalidInput or non-convex).
+            var tetGrid = new[] {
+                new ConvexHull3.ExactInt3(0, 0, 0),
+                new ConvexHull3.ExactInt3(1, 0, 0),
+                new ConvexHull3.ExactInt3(0, 1, 0),
+                new ConvexHull3.ExactInt3(0, 0, 1)
+            };
+            var opPreCanceled = new ExactMeshMinkowskiSum(cube, cube) {
+                Cancellation = new CancellationToken(canceled: true)
+            };
+            Assert.Throws<OperationCanceledException>(() => opPreCanceled.ComputeGridHull(tetGrid));
+
             // M8 killer: Exact53 guard in ExactOrient3d dihedral pre-check.
             // Bbox is [0,1]^3 (center (0.5,0.5,0.5), grid 2^-54): corners have |local| = 2^53 (BitLength 54 -> Exact53=false, Double=(0,0,0)),
             // while q0..q2 near 0.375 have |local| <= 2^51 (Exact53=true) and plane x+y+z = 1.125+e54 (center is strictly outside).

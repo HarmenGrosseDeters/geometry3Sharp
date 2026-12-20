@@ -501,7 +501,7 @@ namespace g3
         }
 
 
-        ConvexHull3.ExactGridHull ComputeGridHull(IReadOnlyList<ExactInt3> pts)
+        internal ConvexHull3.ExactGridHull ComputeGridHull(IReadOnlyList<ExactInt3> pts)
         {
             ConvexHull3.ExactGridHull h = ConvexHull3.ComputeExactGrid(
                 pts, mergeCoplanarFaces: true, cancellation: Cancellation);
