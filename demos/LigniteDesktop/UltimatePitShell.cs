@@ -370,7 +370,10 @@ namespace LigniteDesktop
         }
     }
 
-    /// <summary> Certified result of a Lerchs–Grossmann / Picard maximum-weight closure solve. </summary>
+    /// <summary>
+    /// Result of a Lerchs–Grossmann / Picard maximum-weight closure solve on a regular 3D block model
+    /// with discretised slope cones (truncated to <c>maxConeLevels</c> vertical steps) and integer-rounded block weights.
+    /// </summary>
     public sealed class UltimatePitShellResult
     {
         public int Nx { get; init; }
@@ -410,7 +413,12 @@ namespace LigniteDesktop
         public double MaxQuantizationErrorBound { get; init; }
         public bool ClosureFeasible { get; init; }
         public bool DualityExact { get; init; }
-        public bool IsCertified => ClosureFeasible && DualityExact;
+        /// <summary>
+        /// True when the closure satisfies every precedence arc in <see cref="Offsets"/> and Dinic's own max-flow equals
+        /// the min-cut on the integer-rounded network. Optimality relative to unrounded <c>double</c> weights is bounded
+        /// by at most <c>2 * MaxQuantizationErrorBound</c>, and slopes are enforced by the discretised <see cref="Offsets"/> cone.
+        /// </summary>
+        public bool SolverSelfCheckPassed => ClosureFeasible && DualityExact;
 
         public bool IsMined(int ix, int iy, int iz)
         {
@@ -454,20 +462,23 @@ namespace LigniteDesktop
         {
             var ci = CultureInfo.InvariantCulture;
             return string.Format(ci,
-                "UltimatePitShell rf={0:F2} [{1}] blocks={2} (active={3}, pruned={4}, forb={5}, arcs={6}) certified={7} value={8:F0} cut={9:F0} m3 coal={10:F0} m3 ({11:F0} t) waste={12:F0} m3 SR={13:F2}",
+                "UltimatePitShell rf={0:F2} [{1}] blocks={2} (active={3}, pruned={4}, forb={5}, arcs={6}) selfCheck={7} value={8:F0} cut={9:F0} m3 coal={10:F0} m3 ({11:F0} t) waste={12:F0} m3 SR={13:F2}",
                 RevenueFactor, SlopeDescription, SelectedBlocks, ActiveBlocks, PrunedBlocks, ForbiddenBlocks, ArcCount,
-                IsCertified, TotalValue, CutVolumeM3, CoalVolumeM3, CoalTonnes, WasteVolumeM3, StrippingRatio);
+                SolverSelfCheckPassed, TotalValue, CutVolumeM3, CoalVolumeM3, CoalTonnes, WasteVolumeM3, StrippingRatio);
         }
     }
 
     /// <summary>
-    /// Exact ultimate pit limit solver using Lerchs &amp; Grossmann (1965) precedence closure reduced via
+    /// Ultimate pit limit solver using Lerchs &amp; Grossmann (1965) precedence closure reduced via
     /// Picard (1976) to minimum s-t cut, solved with iterative Dinic (1970) max-flow on scaled 64-bit integer capacities.
-    /// Every returned solution is self-certified for slope closure feasibility and strong duality.
+    /// Every returned solution runs an internal self-check (<see cref="UltimatePitShellResult.SolverSelfCheckPassed"/>)
+    /// verifying closure feasibility on the discretised cone and strong duality of Dinic's own flow on the integer-rounded weights.
     /// </summary>
     public static class UltimatePitShellSolver
     {
         const long CapacityBudget = 1L << 56;
+        public const int MaxActiveNodes = 500_000;
+        public const long MaxArcs = 20_000_000L;
         const long InfCapacity = 1L << 60;
 
         public const int MaxConeRadiusCells = 20;
@@ -475,6 +486,9 @@ namespace LigniteDesktop
         /// <summary>
         /// Builds a minimal non-dominated set of precedence offsets (<c>dx, dy, dk &gt;= 1</c>) enforcing
         /// <see cref="PitSlopeRule"/> up to <paramref name="maxConeLevels"/> vertical steps.
+        /// Because the stencil is discretised on the regular grid and truncated at <paramref name="maxConeLevels"/>,
+        /// walls taller than <paramref name="maxConeLevels"/> benches enforce the transitive hull of those offsets
+        /// (check or increase <paramref name="maxConeLevels"/> when tighter azimuth accuracy is needed on deep pits).
         /// Always includes vertical offset <c>(0, 0, 1)</c> so overhangs are impossible.
         /// Throws <see cref="ArgumentOutOfRangeException"/> if the required horizontal stencil radius exceeds <see cref="MaxConeRadiusCells"/>.
         /// </summary>
@@ -708,6 +722,8 @@ namespace LigniteDesktop
                 throw new OverflowException("block economic values overflow finite floating-point range");
 
             int nNodes = cellOf.Count;
+            if (nNodes > MaxActiveNodes)
+                throw new ArgumentOutOfRangeException(nameof(model), $"active network node count {nNodes} exceeds MaxActiveNodes ({MaxActiveNodes})");
             int prunedCount = activeCount - keptActive;
             var selected = new bool[total];
 
@@ -764,6 +780,8 @@ namespace LigniteDesktop
                     int qidx = qx + nx * (qy + ny * qz);
                     int v = nodeOf[qidx];
                     if (v < 0) continue;
+                    if (arcCount >= MaxArcs)
+                        throw new InvalidOperationException($"precedence arc count exceeds MaxArcs ({MaxArcs}); coarsen grid or reduce maxConeLevels");
                     flow.AddEdge(u, v, InfCapacity);
                     arcCount++;
                 }
@@ -782,12 +800,13 @@ namespace LigniteDesktop
                 selectedScaled += scaledW[u];
             }
 
-            // 6. Self-certify closure feasibility (including pass-through air cells) and strong duality.
+            // 6. Internal self-check: closure feasibility (including pass-through air cells) and Dinic own-flow duality
+            //    on the integer-rounded network.
             bool feasible = CheckSlopeClosure(nx, ny, nz, selectedWithAir, offsets);
             bool duality = minCut <= totalPosScaled && minCut < InfCapacity && selectedScaled == totalPosScaled - minCut;
             if (!feasible || !duality) {
                 throw new InvalidOperationException(
-                    $"UltimatePitShell certification failed: feasible={feasible}, duality={duality}, " +
+                    $"UltimatePitShell self-check failed: feasible={feasible}, duality={duality}, " +
                     $"selectedScaled={selectedScaled}, totalPos={totalPosScaled}, minCut={minCut}");
             }
 

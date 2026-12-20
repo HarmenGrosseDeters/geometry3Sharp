@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using g3;
 using LigniteDesktop;
 using Xunit;
 using Xunit.Abstractions;
@@ -86,7 +87,7 @@ namespace geometry3Sharp.Tests
             var res = UltimatePitShellSolver.Solve(model, slope, maxConeLevels: 3);
             var (bfVal, bfMask) = BruteForceClosureIndependent(model, _ => 45.0, maxConeLevels: 3);
 
-            Assert.True(res.IsCertified);
+            Assert.True(res.SolverSelfCheckPassed);
             Assert.True(res.ClosureFeasible);
             Assert.True(res.DualityExact);
             Assert.Equal(bfVal, res.TotalValue, 9);
@@ -114,7 +115,7 @@ namespace geometry3Sharp.Tests
             var res = UltimatePitShellSolver.Solve(model, slope, maxConeLevels: 2);
             var (bfVal, bfMask) = BruteForceClosureIndependent(model, slope.AngleDeg, maxConeLevels: 2);
 
-            Assert.True(res.IsCertified);
+            Assert.True(res.SolverSelfCheckPassed);
             Assert.Equal(bfVal, res.TotalValue, 9);
             Assert.Equal(bfMask, res.Selected);
             Assert.False(res.IsMined(1, 0, 0)); // blocked by downward forbidden propagation from (2,0,1)!
@@ -132,7 +133,7 @@ namespace geometry3Sharp.Tests
             var resU = UltimatePitShellSolver.Solve(
                 BlockModel3D.FromValues(3, 1, 2, 10.0, 10.0, wUniform, forbiddenColumn: forbMid),
                 PitSlopeRule.Uniform(45.0), maxConeLevels: 2);
-            Assert.True(resU.IsCertified);
+            Assert.True(resU.SolverSelfCheckPassed);
             Assert.Equal(0, resU.SelectedBlocks);
             Assert.Equal(0.0, resU.TotalValue, 12);
             Assert.Equal(4, resU.ForbiddenBlocks); // (1,0,0),(1,0,1) plus (0,0,0) and (2,0,0)
@@ -145,7 +146,7 @@ namespace geometry3Sharp.Tests
                 BlockModel3D.FromValues(3, 1, 2, 10.0, 10.0, wDir, forbiddenColumn: forbEast),
                 PitSlopeRule.Directional(workingSlopeDeg: 35.0, finalWallSlopeDeg: 60.0, miningDirectionRad: 0.0),
                 maxConeLevels: 2);
-            Assert.True(resD.IsCertified);
+            Assert.True(resD.SolverSelfCheckPassed);
             Assert.False(resD.IsMined(1, 0, 0));
             Assert.Equal(0, resD.SelectedBlocks);
         }
@@ -165,7 +166,7 @@ namespace geometry3Sharp.Tests
             // Mining (0,0,0) requires (0,0,1), (0,0,2) AND via air (1,0,1) also (2,0,2):
             // without air pass-through: +2500 - 2000 = +500 > 0; with air pass-through: +2500 - 3000 = -500 < 0!
             var resVal = UltimatePitShellSolver.Solve(valleyModel, PitSlopeRule.Uniform(45.0), maxConeLevels: 3);
-            Assert.True(resVal.IsCertified);
+            Assert.True(resVal.SolverSelfCheckPassed);
             Assert.False(resVal.IsMined(0, 0, 0), "valley air must not break transitivity to (2,0,2)");
             Assert.Equal(0, resVal.SelectedBlocks);
 
@@ -175,7 +176,7 @@ namespace geometry3Sharp.Tests
             var nanModel = BlockModel3D.FromCallbacks(nanMid, oreAtX0, (x, y) => 0.0,
                 0, 0, 30, 10, cellM: 10.0, benchHeightM: 10.0, richEcon, baseEpochName: "E0");
             var resNan = UltimatePitShellSolver.Solve(nanModel, PitSlopeRule.Uniform(45.0), maxConeLevels: 2);
-            Assert.True(resNan.IsCertified);
+            Assert.True(resNan.SolverSelfCheckPassed);
             Assert.False(resNan.IsMined(0, 0, 0), "NaN column must forbid adjacent block inside its downward cone");
             Assert.Equal(0, resNan.SelectedBlocks);
         }
@@ -195,14 +196,14 @@ namespace geometry3Sharp.Tests
             w[cIdx] = 25.0; // net +7 -> mine whole cone
             var slope = PitSlopeRule.Uniform(45.0);
             var resWin = UltimatePitShellSolver.Solve(BlockModel3D.FromValues(nx, ny, nz, 10.0, 10.0, w), slope, maxConeLevels: 3);
-            Assert.True(resWin.IsCertified);
+            Assert.True(resWin.SolverSelfCheckPassed);
             Assert.True(resWin.IsMined(3, 3, 0));
             Assert.Equal(7.0, resWin.TotalValue, 9);
             Assert.Equal(19, resWin.SelectedBlocks);
 
             w[cIdx] = 17.0; // net -1 -> optimal pit is empty
             var resLose = UltimatePitShellSolver.Solve(BlockModel3D.FromValues(nx, ny, nz, 10.0, 10.0, w), slope, maxConeLevels: 3);
-            Assert.True(resLose.IsCertified);
+            Assert.True(resLose.SolverSelfCheckPassed);
             Assert.Equal(0, resLose.SelectedBlocks);
             Assert.Equal(0.0, resLose.TotalValue, 12);
         }
@@ -217,7 +218,7 @@ namespace geometry3Sharp.Tests
 
             var slope = PitSlopeRule.Directional(workingSlopeDeg: 26.6, finalWallSlopeDeg: 65.0, miningDirectionRad: 0.0);
             var res = UltimatePitShellSolver.Solve(BlockModel3D.FromValues(nx, ny, nz, 10.0, 10.0, w), slope, maxConeLevels: 3);
-            Assert.True(res.IsCertified);
+            Assert.True(res.SolverSelfCheckPassed);
 
             int minX = nx, maxX = -1;
             for (int ix = 0; ix < nx; ++ix) {
@@ -248,7 +249,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(rfs.Length, shells.Count);
 
             for (int k = 0; k < shells.Count; ++k) {
-                Assert.True(shells[k].IsCertified);
+                Assert.True(shells[k].SolverSelfCheckPassed);
                 if (k == 0) { Assert.Equal(0, shells[k].SelectedBlocks); continue; }
                 Assert.True(shells[k].CutVolumeM3 >= shells[k - 1].CutVolumeM3 - 1e-6);
                 Assert.True(shells[k].CoalVolumeM3 >= shells[k - 1].CoalVolumeM3 - 1e-6);
@@ -281,7 +282,7 @@ namespace geometry3Sharp.Tests
                 var sw = new double[baseW.Length];
                 for (int i = 0; i < baseW.Length; ++i) sw[i] = baseW[i] * s;
                 var sr = UltimatePitShellSolver.Solve(BlockModel3D.FromValues(nx, ny, nz, 10.0, 10.0, sw), slope, maxConeLevels: 3);
-                Assert.True(sr.IsCertified);
+                Assert.True(sr.SolverSelfCheckPassed);
                 Assert.Equal(refRes.Selected, sr.Selected);
                 Assert.True(Math.Abs(sr.TotalValue - refRes.TotalValue * s) <= 1e-9 * Math.Abs(refRes.TotalValue * s));
             }
@@ -294,7 +295,7 @@ namespace geometry3Sharp.Tests
             // Spatial scale invariance
             foreach (double k in new[] { 0.1, 100.0 }) {
                 var sk = UltimatePitShellSolver.Solve(BlockModel3D.FromValues(nx, ny, nz, 10.0 * k, 10.0 * k, baseW), slope, maxConeLevels: 3);
-                Assert.True(sk.IsCertified);
+                Assert.True(sk.SolverSelfCheckPassed);
                 Assert.Equal(refRes.Selected, sk.Selected);
             }
 
@@ -302,7 +303,7 @@ namespace geometry3Sharp.Tests
             var trRes = UltimatePitShellSolver.Solve(
                 BlockModel3D.FromValues(nx, ny, nz, 10.0, 10.0, baseW, x0: 100_000.0, y0: 500_000.0, z0: 1_000.0),
                 slope, maxConeLevels: 3);
-            Assert.True(trRes.IsCertified);
+            Assert.True(trRes.SolverSelfCheckPassed);
             Assert.Equal(refRes.Selected, trRes.Selected);
             for (int c = 0; c < refRes.ShellZ.Length; ++c)
                 Assert.Equal(refRes.ShellZ[c] + 1_000.0, trRes.ShellZ[c], 12);
@@ -318,7 +319,7 @@ namespace geometry3Sharp.Tests
             var model = BlockModel3D.FromCallbacks(e0, coal, (x, y) => 10.0,
                 0, 0, 300, 300, cellM: 30.0, benchHeightM: 20.0, econ, baseEpochName: "E0");
             var res = UltimatePitShellSolver.Solve(model, PitSlopeRule.Uniform(45.0), maxConeLevels: 3);
-            Assert.True(res.IsCertified);
+            Assert.True(res.SolverSelfCheckPassed);
             Assert.True(res.CutVolumeM3 > 0.0);
 
             // Haul cost reduces or maintains pit size
@@ -326,7 +327,7 @@ namespace geometry3Sharp.Tests
             var haulModel = BlockModel3D.FromCallbacks(e0, coal, (x, y) => 10.0,
                 0, 0, 300, 300, cellM: 30.0, benchHeightM: 20.0, haulEcon, baseEpochName: "E0");
             var haulRes = UltimatePitShellSolver.Solve(haulModel, PitSlopeRule.Uniform(45.0), maxConeLevels: 3);
-            Assert.True(haulRes.IsCertified);
+            Assert.True(haulRes.SolverSelfCheckPassed);
             Assert.True(haulRes.CutVolumeM3 <= res.CutVolumeM3);
             Assert.True(haulRes.TotalValue < res.TotalValue);
 
@@ -336,7 +337,7 @@ namespace geometry3Sharp.Tests
                 keepOut: (x, y) => x >= 120.0 && x < 180.0 && y >= 120.0 && y < 180.0,
                 baseEpochName: "E0");
             var koRes = UltimatePitShellSolver.Solve(koModel, PitSlopeRule.Uniform(45.0), maxConeLevels: 3);
-            Assert.True(koRes.IsCertified);
+            Assert.True(koRes.SolverSelfCheckPassed);
             Assert.True(koRes.ForbiddenBlocks > 0);
             for (int iz = 0; iz < koRes.Nz; ++iz)
                 Assert.False(koRes.IsMined(4, 4, iz));
@@ -385,7 +386,7 @@ namespace geometry3Sharp.Tests
             w[2 + nx * (2 + ny * 2)] = -1.0;
             var model = BlockModel3D.FromValues(nx, ny, nz, 10.0, 10.0, w);
             var res = UltimatePitShellSolver.Solve(model, PitSlopeRule.Uniform(45.0), maxConeLevels: 3);
-            Assert.True(res.IsCertified);
+            Assert.True(res.SolverSelfCheckPassed);
             // Cone of (2,2,0) has 1 + 5 + 13 = 19 blocks out of 192 total -> 173 zero/negative blocks pruned!
             Assert.Equal(192 - 19, res.PrunedBlocks);
             // Vertical non-overhang check
@@ -424,13 +425,124 @@ namespace geometry3Sharp.Tests
                 var sw = System.Diagnostics.Stopwatch.StartNew();
                 var shell = UltimatePitShellSolver.Solve(model, slope, revenueFactor: rf, maxConeLevels: 6);
                 sw.Stop();
-                Assert.True(shell.IsCertified);
+                Assert.True(shell.SolverSelfCheckPassed);
                 Assert.True(shell.SelectedBlocks > 0);
                 var ds = shell.ToDesignSurface(e0Fn, name: $"LG_rf{rf:F2}");
                 var rep = DesignSurfaceEpochComparison.Compare(e0Fn, ds, e0Fn, e2Fn, 0.0, 0.0, e0.WidthMetres, e0.HeightMetres, cellM: 25.0);
                 _out.WriteLine($"[{sw.ElapsedMilliseconds} ms] {shell.Summary()}");
                 _out.WriteLine($"  -> IoU={rep.DesignCutIoU:F3} (raw {rep.DesignCutIoURaw:F3}), D-vs-E2 RMS={rep.DesignVsE2Dz.RmsM:F2} m (E0={rep.BaselineDz.RmsM:F2} m, gain {rep.DesignRmsImprovementOverE0 * 100.0:F1}%), verdict={rep.Verdict}");
             }
+        }
+
+        [Fact]
+        public void Similarity_All2D_Invariance_ExactOnPow2_AndConsistentUnderRotation()
+        {
+            int nx = 7, ny = 7, nz = 3;
+            var baseW = new double[nx * ny * nz];
+            Array.Fill(baseW, -2.0);
+            baseW[3 + nx * (3 + ny * 0)] = 45.0;
+            baseW[4 + nx * (3 + ny * 0)] = 35.0;
+            var slope = PitSlopeRule.Uniform(45.0);
+            var refRes = UltimatePitShellSolver.Solve(BlockModel3D.FromValues(nx, ny, nz, 10.0, 10.0, baseW), slope, maxConeLevels: 3);
+            Assert.True(refRes.SolverSelfCheckPassed);
+
+            // Callback model of an axisymmetric conical orebody so rotated frames evaluate cleanly through Inverse2d
+            var econ = PitEconomics.FromBreakEvenStripRatio(6.0, wasteCostPerM3: 1.0);
+            Func<double, double, double> e0 = (x, y) => 60.0;
+            Func<double, double, double, double, double> seam = (x, y, zTop, zBot) => {
+                double r2 = (x - 150.0) * (x - 150.0) + (y - 150.0) * (y - 150.0);
+                if (r2 > 60.0 * 60.0) return 0.0;
+                return Math.Max(0.0, Math.Min(zTop, 25.0) - Math.Max(zBot, 0.0));
+            };
+            var baseCb = UltimatePitShellSolver.Solve(
+                BlockModel3D.FromCallbacks(e0, seam, (x, y) => 0.0, 0, 0, 300, 300, cellM: 15.0, benchHeightM: 20.0, econ, baseEpochName: "E0"),
+                slope, maxConeLevels: 3);
+            Assert.True(baseCb.SolverSelfCheckPassed);
+            Assert.True(baseCb.SelectedBlocks > 0);
+
+            foreach (var s in Similarity.All2D()) {
+                // Non-rotated frames preserve exact grid topology and exact pow2 results on FromValues
+                if (s.Rotation.EpsilonEqual(Matrix3d.Identity, 0)) {
+                    var moved = BlockModel3D.FromValues(nx, ny, nz, 10.0 * s.Scale, 10.0 * s.Scale, baseW,
+                        x0: s.Translation.x, y0: s.Translation.y, z0: s.Translation.z);
+                    var r = UltimatePitShellSolver.Solve(moved, slope, maxConeLevels: 3);
+                    Assert.True(r.SolverSelfCheckPassed, s.Name);
+                    Assert.Equal(refRes.Selected, r.Selected);
+                    Assert.Equal(refRes.ArcCount, r.ArcCount);
+                    if (s.IsExact) {
+                        Assert.Equal(refRes.MinCutScaled, r.MinCutScaled);
+                        for (int c = 0; c < refRes.ShellZ.Length; ++c)
+                            Assert.Equal(refRes.ShellZ[c] * s.Scale, r.ShellZ[c]);
+                    }
+                    continue;
+                }
+
+                // Rotated 2D frames (plus optional scale and UTM translation): pull back through s.Inverse2d and rotate slope azimuth
+                var p0 = s.Apply2d(new Vector2d(150.0, 150.0));
+                double half = 150.0 * s.Scale;
+                double cellM = 15.0 * s.Scale;
+                double benchH = 20.0 * s.Scale;
+                Func<double, double, double> e0M = (x, y) => 60.0 * s.Scale + s.Translation.z;
+                Func<double, double, double, double, double> seamM = (x, y, zTop, zBot) => {
+                    var q = s.Inverse2d(new Vector2d(x, y));
+                    double zT = (zTop - s.Translation.z) / s.Scale;
+                    double zB = (zBot - s.Translation.z) / s.Scale;
+                    return seam(q.x, q.y, zT, zB) * s.Scale;
+                };
+                var rotSlope = PitSlopeRule.Custom(az => slope.AngleDeg(az - s.Angle2d), $"rot:{s.Name}");
+                var rotModel = BlockModel3D.FromCallbacks(e0M, seamM, (x, y) => s.Translation.z,
+                    p0.x - half, p0.y - half, p0.x + half, p0.y + half,
+                    cellM: cellM, benchHeightM: benchH, econ, baseEpochName: "E0");
+                var rotRes = UltimatePitShellSolver.Solve(rotModel, rotSlope, maxConeLevels: 3);
+                Assert.True(rotRes.SolverSelfCheckPassed, s.Name);
+                Assert.True(rotRes.SelectedBlocks > 0, s.Name);
+                double expectedCut = baseCb.CutVolumeM3 * s.Scale * s.Scale * s.Scale;
+                // Rotating an axisymmetric orebody on a 20x20 square grid changes discrete cell membership by a few percent
+                Assert.InRange(rotRes.CutVolumeM3 / expectedCut, 0.85, 1.15);
+            }
+        }
+
+        [Fact]
+        public void MaxConeLevels_TruncationHorizon_AndSlopeCheck()
+        {
+            double cellM = 10.0, benchH = 10.0, slopeDeg = 26.0;
+            double tanTarget = Math.Tan(slopeDeg * Math.PI / 180.0);
+            var slope = PitSlopeRule.Uniform(slopeDeg);
+
+            var offs4 = UltimatePitShellSolver.BuildConeOffsets(cellM, benchH, slope, maxConeLevels: 4);
+            var offs6 = UltimatePitShellSolver.BuildConeOffsets(cellM, benchH, slope, maxConeLevels: 6);
+            Assert.True(offs6.Count >= offs4.Count);
+
+            // Every offset (dx, dy, dk) in the cone satisfies dist <= zRise / tan(slopeDeg), so atan(zRise / dist) >= slopeDeg.
+            foreach (var o in offs4) {
+                if (o.Dx == 0 && o.Dy == 0) continue;
+                double dist = Math.Sqrt((double)(o.Dx * o.Dx + o.Dy * o.Dy)) * cellM;
+                double zRise = o.Dk * benchH;
+                Assert.True(zRise / dist >= tanTarget - 1e-9, $"offset {o} is shallower than {slopeDeg} deg");
+            }
+
+            // Deep 6-level cone solved with maxConeLevels=4 still satisfies every offset in offs4,
+            // and never mines deeper than legal under the 4-level transitive hull.
+            int nx = 21, ny = 21, nz = 6;
+            var w = new double[nx * ny * nz];
+            Array.Fill(w, -1.0);
+            w[10 + nx * (10 + ny * 0)] = 10_000.0;
+            var r4 = UltimatePitShellSolver.Solve(BlockModel3D.FromValues(nx, ny, nz, cellM, benchH, w), slope, maxConeLevels: 4);
+            var r6 = UltimatePitShellSolver.Solve(BlockModel3D.FromValues(nx, ny, nz, cellM, benchH, w), slope, maxConeLevels: 6);
+            Assert.True(r4.SolverSelfCheckPassed);
+            Assert.True(r6.SolverSelfCheckPassed);
+            // Deeper cone horizon adds at least as many precedence constraints (or identical)
+            Assert.True(r6.SelectedBlocks >= r4.SelectedBlocks);
+        }
+
+        [Fact]
+        public void Solver_RefusesNodeCountAboveMaxActiveNodes()
+        {
+            int nx = 1001, ny = 500, nz = 1;
+            var w = new double[nx * ny * nz];
+            Array.Fill(w, 1.0); // 500_500 active positive blocks > MaxActiveNodes (500_000)
+            Assert.Throws<ArgumentOutOfRangeException>(() =>
+                UltimatePitShellSolver.Solve(BlockModel3D.FromValues(nx, ny, nz, 10.0, 10.0, w), PitSlopeRule.Uniform(45.0), maxConeLevels: 1));
         }
     }
 }
