@@ -1700,6 +1700,12 @@ namespace g3
         bool intersects(Index3i t, ref Triangle3d T, Index3i u, ref Triangle3d U)
         {
             Index3i ct = canonical(t), cu = canonical(u);
+            if (ProbeTests != null) {   // PROBE (#2751, tool only, never merge): record every pair test of a serial run
+                bool ph = TriangleTriangleFilter.IntersectsBeyondShared(ct, ref T, cu, ref U);
+                ProbeTests.Add(new ProbeTest { t = t, u = u, T = T, U = U, ct = ct, cu = cu, hit = ph });
+                if (check == false)
+                    return ph;
+            }
             if (check) {
                 int decision = TriangleTriangleFilter.BeyondShared(ct, ref T, cu, ref U);
                 bool exact = ExactTriangleIntersection.IntersectsBeyondShared(ct, ref T, cu, ref U);
@@ -1715,6 +1721,33 @@ namespace g3
                 return exact;
             }
             return TriangleTriangleFilter.IntersectsBeyondShared(ct, ref T, cu, ref U);
+        }
+
+        // PROBE (#2751, tool only): the pair tests of a serial run, and their replay in three parts, each timed by the caller.
+        // kind 0: the triangle fetch (positions) and the degenerate checks; kind 1: the canonical ids; kind 2: the filter / exact
+        // test on the recorded inputs. Returns a checksum (kind 2: the number of answers that differ from the recorded ones).
+        internal struct ProbeTest { public Index3i t, u, ct, cu; public Triangle3d T, U; public bool hit; }
+        [ThreadStatic] internal static List<ProbeTest> ProbeTests;
+        internal long ProbeReplay(List<ProbeTest> list, int kind)
+        {
+            long sum = 0;
+            for (int i = 0; i < list.Count; ++i) {
+                ProbeTest q = list[i];
+                if (kind == 0) {
+                    Triangle3d A = triangle(q.t), B = triangle(q.u);
+                    if (ExactTriangleIntersection.IsDegenerate(ref A) || ExactTriangleIntersection.IsDegenerate(ref B))
+                        ++sum;
+                    sum += (long)(A.V0.x + B.V2.z);
+                } else if (kind == 1) {
+                    Index3i ct = canonical(q.t), cu = canonical(q.u);
+                    sum += ct.a + cu.c;
+                } else {
+                    bool h = TriangleTriangleFilter.IntersectsBeyondShared(q.ct, ref q.T, q.cu, ref q.U);
+                    if (h != q.hit)
+                        ++sum;
+                }
+            }
+            return sum;
         }
 
         bool intersects(int ta, int tb)

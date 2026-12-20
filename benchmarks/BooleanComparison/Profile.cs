@@ -253,6 +253,7 @@ static class Profile
                         // the same at one thread (gParallel serial), plain and certified, median of 3 each: the self-join at P = 1,
                         // and the library's self-join box pairs (counted in TriangleBoxTree.SelfPairs)
                         var pairsSer = new List<long>(); var pairsCertSer = new List<long>(); long selfBox = 0;
+                        var phasesSer = new Dictionary<string, List<long>>();
                         bool prevSerial = gParallel.SerialOnThisThread;
                         gParallel.SerialOnThisThread = true;
                         try {
@@ -266,7 +267,53 @@ static class Profile
                                     if (cert == 0) selfBox = TriangleBoxTree.ProbeSelfBoxPairs - box0;
                                     long pc; bs.PhaseMilliseconds.TryGetValue("intersections.pairs", out pc);
                                     (cert == 0 ? pairsSer : pairsCertSer).Add(pc);
+                                    if (cert == 0)
+                                        foreach (var kv in bs.PhaseMilliseconds) {
+                                            if (!phasesSer.ContainsKey(kv.Key)) phasesSer[kv.Key] = new List<long>();
+                                            phasesSer[kv.Key].Add(kv.Value);
+                                        }
                                 }
+                            // step 0 of the rounding per-test lever (#2751): one more serial run records every pair test of the
+                            // rounding; the replay times its three parts (fetch, canonical ids, filter / exact test)
+                            var br = run.Value();
+                            br.ComputeExactVertices = exact; br.SafeRounding = safe; br.CountFootprint = footprintCounts;
+                            var tests = new List<MeshRoundingRepair.ProbeTest>();
+                            MeshRoundingRepair.ProbeTests = tests;
+                            bool okr;
+                            try { okr = br.Compute(); } finally { MeshRoundingRepair.ProbeTests = null; }
+                            if (!rtCanaryDone) {
+                                // canary (first case of the process): on overlapping procedural spheres, with the library's own
+                                // test counter on (CheckOnThisThread), the recorded pair tests must equal its count, and the
+                                // replay must give the recorded answers
+                                rtCanaryDone = true;
+                                DMesh3 c1 = new Sphere3Generator_NormalizedCube() { EdgeVertices = 24 }.Generate().MakeDMesh();
+                                DMesh3 c2 = new DMesh3(c1);
+                                MeshTransforms.Translate(c2, new Vector3d(0.37, 0.21, 0.13));
+                                var cb = new ExactMeshBoolean(c1, c2, ExactMeshBoolean.Operations.Union);
+                                var ct = new List<MeshRoundingRepair.ProbeTest>();
+                                MeshRoundingRepair.ProbeTests = ct; MeshRoundingRepair.CheckOnThisThread = true;
+                                try { cb.Compute(); } finally { MeshRoundingRepair.ProbeTests = null; MeshRoundingRepair.CheckOnThisThread = false; }
+                                long libCount = cb.Rounding != null ? cb.Rounding.PairTestsChecked : -1;
+                                long mism = cb.Rounding != null ? cb.Rounding.ProbeReplay(ct, 2) : -1;
+                                fl["rt_canary"] = new Dictionary<string, object> { ["recorded"] = ct.Count, ["library"] = libCount, ["mismatch"] = mism,
+                                    ["ok"] = ct.Count > 0 && ct.Count == libCount && mism == 0 };
+                            }
+                            fl["rt_hash_equal"] = okr && Hash(br.Result) == Hash(floorRun.Result);
+                            fl["rt_tests"] = tests.Count;
+                            if (br.Rounding != null && tests.Count > 0) {
+                                for (int kind = 0; kind < 3; ++kind) {
+                                    br.Rounding.ProbeReplay(tests, kind);   // warm
+                                    var t3 = new List<double>(); long chk = 0;
+                                    for (int k = 0; k < 5; ++k) {
+                                        var sw3 = Stopwatch.StartNew();
+                                        chk = br.Rounding.ProbeReplay(tests, kind);
+                                        t3.Add(sw3.Elapsed.TotalMilliseconds);
+                                    }
+                                    t3.Sort();
+                                    fl[new[] { "rt_fetch_ms", "rt_canon_ms", "rt_pred_ms" }[kind]] = Math.Round(t3[2], 3);
+                                    if (kind == 2) fl["rt_replay_mismatch"] = chk;
+                                }
+                            }
                         } finally {
                             gParallel.SerialOnThisThread = prevSerial;
                         }
@@ -274,6 +321,20 @@ static class Profile
                         fl["pairs_serial_ms"] = pairsSer[1];
                         fl["pairs_certified_serial_ms"] = pairsCertSer[1];
                         fl["lib_self_box_pairs"] = selfBox;
+                        fl["phases_serial_ms"] = phasesSer.ToDictionary(kv => kv.Key, kv => kv.Value.OrderBy(x => x).ElementAt(kv.Value.Count / 2));
+                        // the pipeline's own timers at 4 threads (input check, boolean, reduction, final check; median of 3)
+                        var pipe = new Dictionary<string, List<long>>();
+                        for (int k = 0; k < 3; ++k) {
+                            var sp = new SolidBooleanPipeline(new List<DMesh3> { floorA, floorB }, floorRun.Operation);
+                            sp.Compute();
+                            var rep = sp.Report;
+                            var vals = new Dictionary<string, long> { ["input_check"] = rep.InputCheckMilliseconds, ["repair"] = rep.RepairMilliseconds,
+                                ["boolean"] = rep.BooleanMilliseconds, ["verification"] = rep.VerificationMilliseconds, ["reduction"] = rep.ReductionMilliseconds,
+                                ["final_check"] = rep.FinalCheckMilliseconds, ["pair_pass"] = rep.PairPassMilliseconds, ["total"] = rep.TotalMilliseconds };
+                            foreach (var kv in vals) { if (!pipe.ContainsKey(kv.Key)) pipe[kv.Key] = new List<long>(); pipe[kv.Key].Add(kv.Value); }
+                            if (k == 0) fl["pipeline_status"] = sp.Status.ToString();
+                        }
+                        fl["pipeline_ms"] = pipe.ToDictionary(kv => kv.Key, kv => kv.Value.OrderBy(x => x).ElementAt(1));
                         fl["certified_hash_equal"] = hashCert.Count == 1 && hashCert.Contains(Hash(floorRun.Result));
                         best["floor"] = fl;
                     }
@@ -293,6 +354,8 @@ static class Profile
 
     // the `diag ...` line of the rounding's diagnostics (RepairDiagnostics.Summary) next to the JSON line of the case, with the
     // remaining counts it must add up to; perDefect: one `diag_defect ...` line per defect left
+    static bool rtCanaryDone;   // PROBE (#2751)
+
     static void PrintRepairDiag(string c, string op, string side, MeshRoundingRepair rounding, bool perDefect)
     {
         string head = "diag case=" + c + " op=" + op + (side != null ? " side=" + side : "");
