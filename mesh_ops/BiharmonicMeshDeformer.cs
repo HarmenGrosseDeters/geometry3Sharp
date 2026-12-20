@@ -1274,11 +1274,6 @@ namespace g3
             return true;
         }
 
-        static IEnumerable<int> NeighbourIndices(DMesh3 mesh, List<int> ids, Dictionary<int, int> lookup, int g)
-        {
-            foreach (int id in mesh.VtxVerticesItr(ids[g])) yield return lookup[id];
-        }
-
         sealed class KeyComparer : IComparer<int>
         {
             readonly int[] keys;
@@ -2032,8 +2027,14 @@ namespace g3
                 coordRank = BuildCanonicalRank(original, fixedV, everyone);
                 var idsNow = ids;
                 var lookupNow = lookup;
-                int[] order = BuildTopologicalCanonicalOrder(allVerts, fixedV, n,
-                    g => NeighbourIndices(Mesh, idsNow, lookupNow, g), coordRank);
+                var nbr = new int[n][];
+                var tmpN = new List<int>(16);
+                for (int g = 0; g < n; ++g) {
+                    tmpN.Clear();
+                    foreach (int id in Mesh.VtxVerticesItr(idsNow[g])) tmpN.Add(lookupNow[id]);
+                    nbr[g] = tmpN.ToArray();
+                }
+                int[] order = BuildTopologicalCanonicalOrder(allVerts, fixedV, n, g => nbr[g], coordRank);
                 var ids2 = new List<int>(n); var original2 = new Vector3d[n]; var fixed2 = new bool[n];
                 lookup.Clear();
                 for (int k = 0; k < n; ++k) {
