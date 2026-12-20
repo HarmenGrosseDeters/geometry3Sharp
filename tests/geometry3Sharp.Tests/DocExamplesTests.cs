@@ -1082,6 +1082,17 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void VolumetricUntanglerExample_UntanglesTangledTetGrid()
+        {
+            VolumetricUntangleResult res = VolumetricUntanglerExample.Run();
+            Assert.True(res.Ok, res.Error);
+            Assert.True(res.InitialInvalidElements > 0);
+            Assert.Equal(0, res.FinalInvalidElements);
+            Assert.NotNull(res.TetMesh);
+            Assert.Null(TetMeshQuality.NotValidReason(res.TetMesh));
+        }
+
+        [Fact]
         public void TetMeshSizeControlExample_BuildsValidSizedTetMeshes()
         {
             MeshTetrahedralization curvatureWithBoundary, targeted;
