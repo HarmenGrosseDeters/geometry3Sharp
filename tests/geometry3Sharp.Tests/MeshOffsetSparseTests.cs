@@ -529,17 +529,35 @@ namespace geometry3Sharp.Tests
             Assert.False(sparse.RetriedAtSuggestedCell);
         }
 
-        // master's order is kept bit for bit: the halving beyond MaxRefinementNodes is not run on the sparse grid where the dense retry at the suggested cell runs
+        // Fix A (#3147): a 0.5*h halving beyond MaxRefinementNodes runs on the sparse grid (within halvingLimit) before the 0.25*h dense retry.
         [Fact]
-        public void DenseRetryWhereItFits_IsRunBeforeAnySparseHalving()
+        public void SparseHalving_RunsBeforeDenseRetry_AndMatches2kScaled()
         {
             MeshOffset r = Run(Box(), -0.235, 0.25, false, true, o => o.MaxRefinementNodes = 20000);
-            Assert.True(r.RetriedAtSuggestedCell);
-            Assert.False(r.UsedSparseGrid);
+            Assert.False(r.RetriedAtSuggestedCell);
+            Assert.True(r.UsedSparseGrid);
             Assert.Equal(MeshOffset.Status.Success, r.ResultStatus);
-            var byHand = new MeshOffset(Box(), -0.235) { CellSize = r.UsedCellSize, MaxCellRefinements = 0, RetryAtSuggestedCell = false };
-            byHand.Compute();
+            Assert.True(r.Result.IsClosed());
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Result, true));
+            MeshOffset byHand = Run(Box(), -0.235, 0.25, true, false, o => { o.CellSize = r.UsedCellSize; o.MaxCellRefinements = 0; });
             AssertSame(byHand, r);
+
+            // Power-of-two scale invariance: same sparse halving path, cell ratio, topology, and exact scaled vertices.
+            foreach (int k in new[] { -10, -3, 3, 10 }) {
+                double s = Math.Pow(2.0, k);
+                DMesh3 scaledBox = Box();
+                foreach (int vid in scaledBox.VertexIndices())
+                    scaledBox.SetVertex(vid, scaledBox.GetVertex(vid) * s);
+                MeshOffset rs = Run(scaledBox, -0.235 * s, 0.25, false, true, o => o.MaxRefinementNodes = 20000);
+                Assert.False(rs.RetriedAtSuggestedCell);
+                Assert.True(rs.UsedSparseGrid);
+                Assert.Equal(MeshOffset.Status.Success, rs.ResultStatus);
+                Assert.Equal(r.UsedCellSize * s, rs.UsedCellSize);
+                Assert.Equal(r.Result.VertexCount, rs.Result.VertexCount);
+                Assert.Equal(r.Result.TriangleCount, rs.Result.TriangleCount);
+                foreach (int vid in r.Result.VertexIndices())
+                    Assert.Equal(r.Result.GetVertex(vid) * s, rs.Result.GetVertex(vid));
+            }
         }
 
         [Fact]
