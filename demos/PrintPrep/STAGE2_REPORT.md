@@ -45,3 +45,27 @@
 - **`C5` nesting and `C8` checks:** `0` perimeter crossings or nesting failures across all `39 / 39` hollowed models (exact oracle checked on the first 6 non-empty layers per model). Note that `wall_min_inscribed` reports very small values near acute Boolean intersections (`244777`: `5.19E-07`).
 
 No GitHub issues have been filed yet — per project rules, a finding counts only after minimal procedural reproduction fails on current `master`.
+
+## Band Certification Update (`Uncertified` Accounting + Opt-In Refinement)
+
+After the baseline run above (and the partial `191 / 500` snapshot where `65 / 152` inward offsets ran without a certified band, related to `#2623`), PrintPrep was updated with zero library changes:
+
+- Added explicit `CheckStatus.Uncertified` so any inward offset with `BandCertified == false` is counted as `Uncertified` across `Stage1Runner`, `Stage2Runner`, and all summary scripts — never as `Pass`.
+- Enabled `MeshOffset`'s existing opt-in `RefineUncertified = true` and `FallbackToFinerCell = true` flags in `HollowPipeline`, `Stage1Runner`, and `Stage2Runner`, recording `hollow_uncertified_triangles`, `hollow_refine_rounds`, and `hollow_finer_cell_used`.
+
+### Before / After on `data/sample_50.csv`
+
+| Metric | Before (defaults) | After (`RefineUncertified` + `FallbackToFinerCell`) |
+|---|---:|---:|
+| Uncertified inward offsets | `13 / 39` | `0 / 39` (`11` refined, `2` finer-cell fallback: `80442`, `244777`) |
+| Overall (`Pass` / `Uncertified` / `Fail` / `Refused:TooThin`) | `38 / 0* / 1 / 11` | `38 / 0 / 1 / 11` |
+| Drain holes / Embossed text / `ExactQuantities` | `39 / 39` each | `39 / 39` each |
+| `Reducer` (`PreventSI`, `MinQual = 0.05`) | `38 / 39` (`244777`) | `38 / 39` (`244777`, filed as `#3108`) |
+| Total 50-model wall time | `469.1 s` (p50 `7.440 s`) | `627.4 s` (p50 `8.357 s`) |
+| `C7 > 20 s` flags | `1` (`112535`: `22.78 s`) | `3` (`112852`: `22.92 s`, `112535`: `24.41 s`, `244777`: `44.18 s`) |
+
+`*` Before this change, `Stage2Runner` reported uncertified inward offsets as `Pass` in `hollow_status` and `overall` (tracked separately in `STAGE1_REPORT.md` as `13` uncertified cases).
+
+Command: `PrintPrep.Cli run-stage2 --sample demos/PrintPrep/data/sample_50.csv --meshes demos/PrintPrep/data/meshes --out demos/PrintPrep/runs/stage2_50_certified.jsonl --resume --max-layers 24`
+Summary command: `python3 demos/PrintPrep/tools/summarize_stage2.py --jsonl demos/PrintPrep/runs/stage2_50_certified.jsonl --sample demos/PrintPrep/data/sample_50.csv`
+

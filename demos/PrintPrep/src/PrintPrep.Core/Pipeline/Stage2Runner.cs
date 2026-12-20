@@ -95,6 +95,8 @@ public static class Stage2Runner
             RelativeCellSize = config.Parameters.OffsetRelativeCellSize,
             MaxGridNodes = config.Parameters.OffsetMaxGridNodes,
             MaxStoredNodes = config.Parameters.OffsetMaxStoredNodes,
+            RefineUncertified = true,
+            FallbackToFinerCell = true,
             UseParallel = true,
             CancelF = TimedOut
         };
@@ -103,6 +105,9 @@ public static class Stage2Runner
         CheckPerf(rec, "hollow", hollowSw.Elapsed.TotalSeconds, perfSec);
         rec.HollowOffsetStatus = offset.ResultStatus.ToString();
         rec.HollowBandCertified = offset.BandCertified;
+        rec.HollowUncertifiedTriangles = offset.UncertifiedTriangles;
+        rec.HollowRefineRounds = offset.RefineRounds;
+        rec.HollowFinerCellUsed = offset.FinerCellUsed;
 
         if (offset.ResultStatus == MeshOffset.Status.Empty)
         {
@@ -126,7 +131,12 @@ public static class Stage2Runner
         }
 
         DMesh3 current = Canaries.CanaryGenerators.CombineHollowShell(repair.Mesh, offset.Result);
-        rec.HollowStatus = CheckStatus.Pass;
+        rec.HollowStatus = offset.BandCertified ? CheckStatus.Pass : CheckStatus.Uncertified;
+        if (!offset.BandCertified)
+        {
+            rec.EarliestFailureStage ??= "hollow";
+            rec.FailureSignature ??= "hollow:c2_band_uncertified";
+        }
 
         // Stage 2a: Drain holes (Exact Boolean Difference)
         BooleanStageResult drain = ModifyPipeline.ApplyDrainHoles(current, wallT, TimedOut);
@@ -278,6 +288,9 @@ public static class Stage2Runner
             return Finish(rec, CheckStatus.Fail, "toolpath", $"toolpath:c5:{FirstWord(firstFail ?? "frame")}", totalSw);
         if (rec.WallCheckStatus != CheckStatus.Pass)
             return Finish(rec, CheckStatus.Fail, "wall_check", "wall_check:failed", totalSw);
+
+        if (rec.HollowStatus == CheckStatus.Uncertified)
+            return Finish(rec, CheckStatus.Uncertified, "hollow", "hollow:c2_band_uncertified", totalSw);
 
         return Finish(rec, CheckStatus.Pass, null, null, totalSw);
     }

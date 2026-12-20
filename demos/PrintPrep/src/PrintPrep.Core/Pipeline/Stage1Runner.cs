@@ -201,8 +201,10 @@ public static class Stage1Runner
         rec.HollowVolRelErr = volRelErr;
         rec.C3HollowVolume = volRelErr <= config.Tolerances.HollowVolumeRelTol ? CheckStatus.Pass : CheckStatus.Fail;
 
+        bool boundHolds = minWall >= wallT - hollow.BandDeviation;
         bool hollowOk = hollowClean.Clean && c2Cert && c2Grid && rec.C3HollowVolume == CheckStatus.Pass;
-        rec.HollowStatus = hollowOk ? CheckStatus.Pass : CheckStatus.Fail;
+        bool onlyUncertified = hollowClean.Clean && !hollow.BandCertified && boundHolds && rec.C3HollowVolume == CheckStatus.Pass;
+        rec.HollowStatus = hollowOk ? CheckStatus.Pass : (onlyUncertified ? CheckStatus.Uncertified : CheckStatus.Fail);
 
         // Stage 1d: Slice (MeshPlaneCut, copy_per_layer)
         List<double> heights = PlaneSlicePipeline.GenerateLayerHeights(
@@ -336,7 +338,8 @@ public static class Stage1Runner
                 : !c2Cert ? "hollow:c2_band_uncertified"
                 : !c2Grid ? "hollow:c2_wall_grid_margin"
                 : "hollow:c3_volume_mismatch";
-            return Finish(rec, CheckStatus.Fail, "hollow", sig, totalSw);
+            string overall = rec.HollowStatus == CheckStatus.Uncertified ? CheckStatus.Uncertified : CheckStatus.Fail;
+            return Finish(rec, overall, "hollow", sig, totalSw);
         }
         if (rec.SliceStatus != CheckStatus.Pass)
         {
@@ -366,6 +369,8 @@ public static class Stage1Runner
             RelativeCellSize = parameters.OffsetRelativeCellSize,
             MaxGridNodes = parameters.OffsetMaxGridNodes,
             MaxStoredNodes = parameters.OffsetMaxStoredNodes,
+            RefineUncertified = true,
+            FallbackToFinerCell = true,
             UseParallel = true,
             CancelF = cancelF
         };

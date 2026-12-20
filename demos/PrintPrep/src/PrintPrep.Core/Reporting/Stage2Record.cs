@@ -45,6 +45,15 @@ public sealed class Stage2Record
     [JsonPropertyName("hollow_band_certified")]
     public bool HollowBandCertified { get; set; }
 
+    [JsonPropertyName("hollow_uncertified_triangles")]
+    public int HollowUncertifiedTriangles { get; set; }
+
+    [JsonPropertyName("hollow_refine_rounds")]
+    public int HollowRefineRounds { get; set; }
+
+    [JsonPropertyName("hollow_finer_cell_used")]
+    public bool HollowFinerCellUsed { get; set; }
+
     // Stage 2a: Drain holes (ExactMeshBoolean / SolidBooleanPipeline Difference)
     [JsonPropertyName("drain_status")]
     public string DrainStatus { get; set; } = CheckStatus.Skip;

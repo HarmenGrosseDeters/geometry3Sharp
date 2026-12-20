@@ -62,6 +62,9 @@ public sealed class Stage2PipelineTests
         DMesh3 cube = CanaryGenerators.CreateCube(100.0);
         Stage2Record rec = Stage2Runner.RunMesh("canary_cube_s2", "clean", cube, FastStage2Config(), maxToolpathLayers: 10);
 
+        Assert.Equal(CheckStatus.Pass, rec.HollowStatus);
+        Assert.True(rec.HollowBandCertified);
+        Assert.Equal(0, rec.HollowUncertifiedTriangles);
         Assert.True(rec.DrainStatus == CheckStatus.Pass, $"drain: {rec.DrainNotClean}");
         Assert.True(rec.DrainVolBracketOk);
         Assert.True(rec.TextStatus == CheckStatus.Pass, $"text: {rec.TextNotClean}");

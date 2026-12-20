@@ -64,7 +64,7 @@ def main() -> int:
     print(f"- Manifest SHA-256: `{sha}`")
     print()
 
-    cols = ["Pass", "Fail", "Refused:TooThin", "Refused:NotResolved", "Refused:GridTooLarge", "Timeout", "Exception", "Skip"]
+    cols = ["Pass", "Uncertified", "Fail", "Refused:TooThin", "Refused:NotResolved", "Refused:GridTooLarge", "Timeout", "Exception", "Skip"]
     print("## Stage Counts")
     print()
     print("| Metric | " + " | ".join(cols) + " |")
@@ -113,9 +113,11 @@ def main() -> int:
     text_br = [r["text_vol_bracket_ok"] for r in records if r.get("text_vol_bracket_ok") is not None]
     hollow_ok = [r for r in records if r.get("hollow_offset_status") == "Success"]
     uncert = [r for r in hollow_ok if not r.get("hollow_band_certified")]
+    refined = sum(1 for r in hollow_ok if (r.get("hollow_refine_rounds") or 0) > 0)
+    finer = sum(1 for r in hollow_ok if r.get("hollow_finer_cell_used"))
     print(f"- Drain holes `[ExactVolumeMin, ExactVolumeMax]` vs `ExactVolumeOracle`: `{sum(drain_br)} / {len(drain_br)}` pass")
     print(f"- Embossed text `[ExactVolumeMin, ExactVolumeMax]` vs `ExactVolumeOracle`: `{sum(text_br)} / {len(text_br)}` pass")
-    print(f"- `MeshOffset` inward `BandCertified = false`: `{len(uncert)} / {len(hollow_ok)}`")
+    print(f"- `MeshOffset` inward `BandCertified = false` (counted as `Uncertified`, not `Pass`): `{len(uncert)} / {len(hollow_ok)}` (refined: `{refined}`, finer-cell fallback: `{finer}`)")
 
     print()
     print("## Timing Distribution (seconds)")
@@ -137,7 +139,7 @@ def main() -> int:
     print("## Outcome by Input Stratum")
     print()
     strata = sorted({r.get("stratum", "") for r in records})
-    scols = ["Pass", "Fail", "Refused:TooThin", "Refused:NotResolved", "Refused:GridTooLarge", "Timeout", "Exception"]
+    scols = ["Pass", "Uncertified", "Fail", "Refused:TooThin", "Refused:NotResolved", "Refused:GridTooLarge", "Timeout", "Exception"]
     print("| Stratum | Total | " + " | ".join(scols) + " |")
     print("|---|---:|" + "|".join("---:" for _ in scols) + "|")
     for st in strata:

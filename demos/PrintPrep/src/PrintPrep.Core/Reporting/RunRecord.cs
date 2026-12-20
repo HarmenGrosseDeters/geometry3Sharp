@@ -6,6 +6,7 @@ namespace PrintPrep.Core.Reporting;
 public static class CheckStatus
 {
     public const string Pass = "Pass";
+    public const string Uncertified = "Uncertified";
     public const string Fail = "Fail";
     public const string Skip = "Skip";
     public const string RefusedTooThin = "Refused:TooThin";

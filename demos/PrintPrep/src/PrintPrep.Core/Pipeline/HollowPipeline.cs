@@ -27,6 +27,8 @@ public static class HollowPipeline
             RelativeCellSize = parameters.OffsetRelativeCellSize,
             MaxGridNodes = parameters.OffsetMaxGridNodes,
             MaxStoredNodes = parameters.OffsetMaxStoredNodes,
+            RefineUncertified = true,
+            FallbackToFinerCell = true,
             UseParallel = true
         };
         offset.Compute();
