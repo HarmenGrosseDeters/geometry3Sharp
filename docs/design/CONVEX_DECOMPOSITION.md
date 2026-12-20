@@ -1,6 +1,6 @@
 # Approximate Convex Decomposition (`gs.MeshConvexDecomposition`)
 
-**Status:** Implemented (PR draft, issue [#3084](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3084), depends on PR `#3081` `g3.ConvexHull3` / `#3077`).
+**Status:** Implemented (issue [#3084](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3084), reuses `g3.ConvexHull3` from PR `#3087` / `#3077`).
 **Namespace / Files:** `gs.MeshConvexDecomposition` (`mesh_ops/MeshConvexDecomposition*.cs`).
 
 ---
@@ -16,7 +16,7 @@ Decomposes a clean, closed, manifold 3D solid into a small set of strictly conve
 | Candidate cutting planes | **3A** | Canonical area-weighted PCA (3-regime spectral symmetry + analytic skewness sign) plus top concave-edge supporting and bisector planes. |
 | Input preprocessing | **4B** | `Off`. Accepts clean closed manifold solids only (`MeshRobustRepair.NotCleanReason == ""`). Refuses non-clean inputs with `NotCleanInput`; no silent auto-repair. |
 | Hull cap & overlap | **5A** | Outward-conservative half-space simplification for `MaxVerticesPerHull` (`P_i ⊆ H_i`) and `PreventHullOverlap = true` by default during greedy merge. |
-| Shared exact hull | `#3081` | Reuses `g3.ConvexHull3` from `comp_geom/ConvexHull3.cs` without duplicating Quickhull code. |
+| Shared exact hull | `#3087` | Reuses `g3.ConvexHull3` from `comp_geom/ConvexHull3.cs` without duplicating Quickhull code. |
 
 ---
 

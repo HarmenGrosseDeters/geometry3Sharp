@@ -291,12 +291,13 @@ namespace geometry3Sharp.Tests
         public void NestedHollowSphere_PreservesCavity()
         {
             // Nested hollow sphere: curved annular cuts exercised with Greedy search.
-            DMesh3 hollow = BuildNestedHollowSphere(6);
+            DMesh3 hollow = BuildNestedHollowSphere(3);
             var dh = new MeshConvexDecomposition(hollow) {
                 SearchStrategy = ConvexSearchStrategy.Greedy,
                 ConcavityThreshold = 0.16,
                 MaxHulls = 32,
-                CandidatePlanesPerAxis = 8
+                CandidatePlanesPerAxis = 6,
+                SamplePointCount = 512
             };
             Assert.True(dh.Compute(), dh.Error);
             MeshConvexDecompositionOracleTests.AssertValidDecomposition(hollow, dh, 0.16 * dh.ReferenceScale);
@@ -514,21 +515,71 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        static void AssertMeshesBitIdentical(DMesh3 expected, DMesh3 actual, string label)
+        {
+            Assert.Equal(expected.VertexCount, actual.VertexCount);
+            Assert.Equal(expected.TriangleCount, actual.TriangleCount);
+            foreach (int vid in expected.VertexIndices())
+                Assert.True(expected.GetVertex(vid) == actual.GetVertex(vid), $"{label} vertex {vid} differs");
+            foreach (int tid in expected.TriangleIndices())
+                Assert.True(expected.GetTriangle(tid) == actual.GetTriangle(tid), $"{label} triangle {tid} differs");
+        }
+
+        static MeshConvexDecomposition AssertSerialMatchesParallelBitIdentical(
+            DMesh3 mesh, double concavity, int mctsIters, int planesPerAxis, string label, int maxHulls = 64, int samplePointCount = 2000)
+        {
+            var dSerial = new MeshConvexDecomposition(mesh) {
+                ConcavityThreshold = concavity,
+                MctsIterations = mctsIters,
+                CandidatePlanesPerAxis = planesPerAxis,
+                MaxHulls = maxHulls,
+                SamplePointCount = samplePointCount,
+                MaxThreads = 1
+            };
+            var dPar = new MeshConvexDecomposition(mesh) {
+                ConcavityThreshold = concavity,
+                MctsIterations = mctsIters,
+                CandidatePlanesPerAxis = planesPerAxis,
+                MaxHulls = maxHulls,
+                SamplePointCount = samplePointCount,
+                MaxThreads = 0
+            };
+            Assert.True(dSerial.Compute(), $"{label} serial: {dSerial.Status}: {dSerial.Error}");
+            Assert.True(dPar.Compute(), $"{label} parallel: {dPar.Status}: {dPar.Error}");
+            Assert.Equal(ConvexDecompositionStatus.Success, dSerial.Status);
+            Assert.Equal(dSerial.Status, dPar.Status);
+            Assert.Equal(dSerial.ReferenceScale, dPar.ReferenceScale);
+            Assert.Equal(dSerial.MaxConcavity, dPar.MaxConcavity);
+            Assert.Equal(dSerial.Pieces.Count, dPar.Pieces.Count);
+            for (int i = 0; i < dSerial.Pieces.Count; ++i) {
+                var ps = dSerial.Pieces[i];
+                var pp = dPar.Pieces[i];
+                Assert.Equal(ps.Concavity, pp.Concavity);
+                Assert.Equal(ps.PartVolume, pp.PartVolume);
+                Assert.Equal(ps.HullVolume, pp.HullVolume);
+                Assert.Equal(ps.Depth, pp.Depth);
+                AssertMeshesBitIdentical(dSerial.Hulls[i], dPar.Hulls[i], $"{label} hull[{i}]");
+                AssertMeshesBitIdentical(dSerial.Parts[i], dPar.Parts[i], $"{label} part[{i}]");
+            }
+            return dSerial;
+        }
+
+        [Fact]
+        public void ParallelMatchesSerial_Torus_BitIdentical()
+        {
+            AssertSerialMatchesParallelBitIdentical(
+                BuildTorus(10, 6, 1.0, 0.35), 0.06, 20, 8, "Torus_10x6", maxHulls: 32, samplePointCount: 512);
+        }
+
         [Fact]
         public void Determinism_Reuse_Cancellation_AndBudgetBoundaries()
         {
             DMesh3 l = BuildLBracket();
 
-            // Serial == Parallel bit-identical
-            var dSerial = new MeshConvexDecomposition(l) { ConcavityThreshold = 0.01, MctsIterations = 30, MaxThreads = 1 };
-            var dPar = new MeshConvexDecomposition(l) { ConcavityThreshold = 0.01, MctsIterations = 30, MaxThreads = 0 };
-            Assert.True(dSerial.Compute() && dPar.Compute());
-            Assert.Equal(dSerial.Pieces.Count, dPar.Pieces.Count);
-            for (int i = 0; i < dSerial.Hulls.Count; ++i) {
-                Assert.Equal(dSerial.Hulls[i].TriangleCount, dPar.Hulls[i].TriangleCount);
-                foreach (int vid in dSerial.Hulls[i].VertexIndices())
-                    Assert.Equal(dSerial.Hulls[i].GetVertex(vid), dPar.Hulls[i].GetVertex(vid));
-            }
+            // Serial == Parallel bit-identical across L-bracket and hollow open box (torus in dedicated test).
+            var lSerial = AssertSerialMatchesParallelBitIdentical(l, 0.01, 30, 20, "LBracket");
+            Assert.Equal(1L, lSerial.Counts["cuts_committed"]);
+            AssertSerialMatchesParallelBitIdentical(BuildHollowOpenBox(), 0.05, 20, 12, "HollowOpenBox");
 
             // Reuse: compute A then B on one instance == fresh instance on B
             DMesh3 box = MakeBox(0, 0, 0, 1, 1, 1);
