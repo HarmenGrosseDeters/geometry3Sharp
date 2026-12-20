@@ -265,6 +265,18 @@ code of QuadriFlow, QuadWild, libSatsuma, CoMISo or of any flow or matching solv
 | The statement of quad quantization as a minimum-deviation flow in a bi-directed graph (prior art; its solvers are not implemented) | M. Heistermann, J. Warnett, D. Bommes, *Min-Deviation-Flow in Bi-directed Graphs for T-Mesh Quantization*, ACM TOG 42(4), 2023, [doi:10.1145/3592437](https://doi.org/10.1145/3592437) (abstract only) |
 | The flow solver and the step costs | the library's `MinCostFlow` and `QuadFlowRepair.StepCost`, by reflection (sources: the pure-quads section above) |
 
+## Clean-room T-mesh / Bi-MDF quad path (`#2535`, [design/TMESH_BIMDF_QUAD.md](../design/TMESH_BIMDF_QUAD.md))
+
+Planned stages 1 to 4 (papers only; no GPL source code of `quadwild`, `quadwild-bimdf`, `libQEx`, `libSatsuma`, `CoMISo`, `CGAL`, or `Triangle` may be read, opened, or ported).
+
+| Part | Source |
+|---|---|
+| Feature-preserving remesh, 4-sheeted stratified path-tracing graph with signed two-step virtual edges, recursive patch splitting, and closed-form patch quadrangulation (sections 4 to 6) | N. Pietroni, S. Nuvoli, T. Alderighi, P. Cignoni, M. Tarini, *Reliable Feature-Line Driven Quad-Remeshing*, ACM TOG 40(4), SIGGRAPH 2021, [doi:10.1145/3450626.3459941](https://doi.org/10.1145/3450626.3459941) |
+| T-mesh quantization as min-deviation flow in bi-directed graphs: asymmetric double-cover approximation, MST T-join parity fix, exact `M = 2` matching refinement, and half-arc separation paths (sections 3 to 4, Appendices A to C) | M. Heistermann, J. Warnett, D. Bommes, *Min-Deviation-Flow in Bi-directed Graphs for T-Mesh Quantization*, ACM TOG 42(4), SIGGRAPH 2023, [doi:10.1145/3592437](https://doi.org/10.1145/3592437) |
+| Integer-grid map orientation / anti-flip principles and singularity separation conditions (sections 3 to 4) | D. Bommes, M. Campen, H.-C. Ebke, P. Alliez, L. Kobbelt, *Integer-Grid Maps for Reliable Quad Meshing*, ACM TOG 32(4) 98, SIGGRAPH 2013, [doi:10.1145/2461912.2462014](https://doi.org/10.1145/2461912.2462014) |
+| Robust integer-grid isoline tracing and local fold-over extraction concepts (sections 3 to 5) | H.-C. Ebke, D. Bommes, M. Campen, L. Kobbelt, *QEx: Robust Quad Mesh Extraction*, ACM TOG 32(6), SIGGRAPH Asia 2013, [doi:10.1145/2508363.2508372](https://doi.org/10.1145/2508363.2508372) |
+| Quantized global parametrization and positive-arc validity concepts (sections 6 to 9) | M. Campen, D. Bommes, L. Kobbelt, *Quantized Global Parametrization*, ACM TOG 34(6), SIGGRAPH Asia 2015, [doi:10.1145/2816795.2818140](https://doi.org/10.1145/2816795.2818140) |
+
 ## Seamless-parametrization seed for quad remeshing (research spike, `benchmarks/QuadSeamlessSeedSpike`; not library code)
 
 Research note [research/QUAD_SEAMLESS_SEED_2026-11.md](../research/QUAD_SEAMLESS_SEED_2026-11.md). Papers only: the code released with the two

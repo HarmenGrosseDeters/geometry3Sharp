@@ -232,3 +232,40 @@ At `MaxTighteningIterations = 4096` (11 532 triangles, `ms = 0.01`), serial time
 (2.33x) and the `earliest_near - earliest_toi` gap closes from `1.03e-4` to `0`. Because `t`-clipping narrows box time
 intervals continuously rather than strictly at binary midpoints, `TimeOfImpact`, `NearContactTime`, and `Iterations` are not
 bit-identical to master, while G1/G2/G3 guarantees, `NoCollision` verdicts, and `2^k` scale invariance hold identically.
+
+## Exact-predicate algebraic CCD (`ExactContinuousCollision`, 2026-12-20, `docs/design/EXACT_CCD.md`)
+
+Command:
+
+```
+DOTNET_TieredPGO=0 dotnet run --project benchmarks/CcdBenchmark -c Release -- exact
+```
+
+Synthetic queries (`n = 2 000` per row, `MinSeparation = 0`, median of 3 interleaved rounds; `ExactContinuousCollision` allocates a
+fresh Stage-1 `CcdSolver` per static call):
+
+| kind | offset | class | cons_us | exact_us | cons_hits | exact_hits | fp_removed |
+|---|---|---|---|---|---|---|---|
+| VF | 0 | near | 48.26 | 441.88 | 1044 | 1044 | 0 |
+| EE | 0 | near | 34.21 | 226.66 | 804 | 804 | 0 |
+| VF | 632117.25 | near | 40.91 | 358.41 | 1040 | 1040 | 0 |
+| EE | 632117.25 | near | 31.77 | 228.91 | 834 | 834 | 0 |
+| VF | 0 | random | 0.64 | 4.18 | 6 | 6 | 0 |
+| EE | 0 | random | 2.13 | 13.74 | 28 | 28 | 0 |
+| VF | 632117.25 | random | 0.57 | 3.04 | 4 | 4 | 0 |
+| EE | 632117.25 | random | 1.34 | 8.33 | 18 | 18 | 0 |
+
+Sphere sweeps (`ms = 0`, `CollectAll = false`):
+
+| triangles_each | candidate_pairs | cons_serial_ms | exact_serial_ms | cons_parallel_ms | exact_parallel_ms | cons_toi | exact_lo .. exact_hi | contacts (cons / exact) |
+|---|---|---|---|---|---|---|---|---|
+| 588 | 1525 | 54.3 | 233.8 | 16.8 | 67.4 | 0.13374788667026238 | 0.13374788667027507 .. 0.1337478866702751 | 5 / 5 |
+| 2700 | 6397 | 207.1 | 1119.2 | 65.7 | 323.6 | 0.12771222250730935 | 0.1277122225073238 .. 0.12771222250732384 | 1 / 1 |
+
+Adversarial close-root and real-data worst-case queries:
+
+| case | source | status / result | time | notes |
+|---|---|---|---|---|
+| `deep_close_roots` | synthetic (`~2^-1747.5` sep) | `Collision` (`0 .. 5E-324`) | 3.316 ms (median of 3) | iterative Sturm stack |
+| `n-body-simulation/18ee` | ToI sample (41,036 EE vs `mma_bool`, review) | 0 FP / 0 FN (cons: 1 FP on `q7669`) | 177 ms (max query) | ~1 FP in 41k at ~4-9x cost |
+

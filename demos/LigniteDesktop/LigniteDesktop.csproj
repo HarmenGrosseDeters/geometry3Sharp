@@ -12,6 +12,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="CoreJ2K" Version="2.4.2.112" />
     <PackageReference Include="Vortice.D3DCompiler" Version="3.8.3" />
     <PackageReference Include="Vortice.Direct3D11" Version="3.8.3" />
   </ItemGroup>
@@ -25,6 +26,7 @@
     <Using Include="System.IO" />
     <Using Include="System.Net.Http" />
     <Compile Include="..\G3Demos\Demos\*.cs" Link="Demos\%(Filename)%(Extension)" />
+    <None Include="tools\lidar_ground_points.py" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

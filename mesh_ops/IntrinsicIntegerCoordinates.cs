@@ -18,7 +18,7 @@ namespace gs
     public partial class IntrinsicTriangulation
     {
         int[] hN, hR;           // null: the layer is off
-        bool changed;           // a flip or an insertion has been made (also one that was undone later)
+        bool changed;           // a flip or an insertion has been made (restored when all flips are undone via UndoFlips)
         int[] inFanStart;       // per input vertex: its range in inFan
         int[] inFan;            // the input halfedges leaving the vertex, counter-clockwise from vHe (the last
                                 // boundary edge of a boundary vertex has none: no intrinsic halfedge leaves along it)
@@ -39,6 +39,7 @@ namespace gs
         {
             if (hN != null) return true;
             if (changed) return false;
+            InvalidateFlipUndoLog();
             hN = new int[hV.Length];
             hR = new int[hV.Length];
             inFanStart = new int[N0 + 1];
@@ -60,7 +61,7 @@ namespace gs
             return true;
         }
 
-        void drop_integer_coordinates() { hN = null; hR = null; }
+        void drop_integer_coordinates() { hN = null; hR = null; InvalidateFlipUndoLog(); }
 
         // largest number of crossings the extraction from the integers accepts (2^27; Inconsistent above)
         internal const int MaxCrossings = 1 << 27;

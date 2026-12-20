@@ -1881,6 +1881,23 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void MinkowskiSumExample_ComputesExactPath1AndPath2bSums()
+        {
+            var r = MinkowskiSumExample.Run();
+            Assert.Equal(ExactMeshMinkowskiSum.MinkowskiStatus.Success, r.ConvexStatus);
+            Assert.Equal(ExactMeshMinkowskiSum.ExecutionPaths.ConvexConvex, r.ConvexPath);
+            Assert.Equal(new System.Numerics.BigInteger(8), r.ConvexExactVolumeNum);
+            Assert.Equal(System.Numerics.BigInteger.One, r.ConvexExactVolumeDen);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(r.ConvexMesh, checkSelfIntersections: true));
+
+            Assert.Equal(ExactMeshMinkowskiSum.MinkowskiStatus.Success, r.PatchSweepStatus);
+            Assert.Equal(ExactMeshMinkowskiSum.ExecutionPaths.BoundaryPatchSweep, r.PatchSweepPath);
+            Assert.Equal(new System.Numerics.BigInteger(325), r.PatchSweepExactVolumeNum);
+            Assert.Equal(new System.Numerics.BigInteger(64), r.PatchSweepExactVolumeDen);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(r.PatchSweepMesh, checkSelfIntersections: true));
+        }
+
+        [Fact]
         public void Tutorial05VoxelsWindingAndSolidifyExample_SolidifiesCrackedSoupNestedAndInsideOut()
         {
             var r = Tutorial05VoxelsWindingAndSolidifyExample.CompareVoxelizationVsSolidify();

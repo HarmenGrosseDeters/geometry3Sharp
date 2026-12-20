@@ -300,6 +300,7 @@ namespace LigniteDesktop
             public int Triangles;
             public double Seconds, VolumeM3, VolumeVsReference, RawP99M;
             public string Note = "";
+            public DMesh3 Mesh;
         }
 
         public sealed class Report
@@ -359,6 +360,7 @@ namespace LigniteDesktop
                         var r = ScanVolume.WrapVolume(pts, w, rep.DatumZ, cancel: cancel);
                         row.Status = r.Ok ? "ok" : r.Status + (string.IsNullOrEmpty(r.NotClean) ? "" : ": " + r.NotClean);
                         row.Triangles = r.Mesh?.TriangleCount ?? 0; row.VolumeM3 = r.Volume; rep.GapAreaM2 = r.GapAreaM2;
+                        row.Mesh = r.Mesh;
                         row.Note = "solid with datum base and walls; the offset makes it slightly high";
                     } else {
                         HeightGrid g = ScanVolume.CellGrid(cz, w);
@@ -367,6 +369,7 @@ namespace LigniteDesktop
                         else if (path == "dual") { mesh = ScanVolume.DualContour(pts, w, 0.15, out double gap, true, cancel); rep.GapAreaM2 = gap; }
                         else { row.Status = "unknown path"; rep.Rows.Add(row); continue; }
                         row.Status = mesh == null ? "failed" : "ok";
+                        row.Mesh = mesh;
                         if (mesh != null) {
                             row.Triangles = mesh.TriangleCount;
                             row.VolumeM3 = ScanVolume.HeightFieldVolume(mesh, rep.DatumZ, out double foot, out int flipped);
