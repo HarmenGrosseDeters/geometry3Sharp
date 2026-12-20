@@ -417,6 +417,105 @@ namespace g3cli.Tests
         }
 
         [Fact]
+        public void VolumeDelta_UnreliableClosedOutput_UsesWindingIoUOnly()
+        {
+            var cube = new TrivialBox3Generator() {
+                Box = new Box3d(Vector3d.Zero, new Vector3d(1, 1, 1))
+            }.Generate().MakeDMesh();
+
+            JsonObject unreliable = Commands.ComputeQaVolumeDelta(
+                cube, cube, shortCircuitSolidIoU: false,
+                inputVolume: 8.0, outputVolume: 8.0,
+                inputClosed: true, outputClosed: true,
+                inputOrientReliable: true, outputOrientReliable: false,
+                volIoUSamples: 1000, maxVolDeltaRatio: 0.01,
+                out bool available, out bool withinThreshold);
+
+            Assert.True(available);
+            Assert.True(withinThreshold);
+            Assert.Equal("winding_iou_only", S(unreliable["basis"]));
+            Assert.True(B(unreliable["input_orientation_reliable"]));
+            Assert.False(B(unreliable["output_orientation_reliable"]));
+
+            JsonObject reliable = Commands.ComputeQaVolumeDelta(
+                cube, cube, shortCircuitSolidIoU: false,
+                inputVolume: 8.0, outputVolume: 8.0,
+                inputClosed: true, outputClosed: true,
+                inputOrientReliable: true, outputOrientReliable: true,
+                volIoUSamples: 1000, maxVolDeltaRatio: 0.01,
+                out available, out withinThreshold);
+
+            Assert.True(available);
+            Assert.True(withinThreshold);
+            Assert.Equal("closed_signed_volume", S(reliable["basis"]));
+        }
+
+        [Theory]
+        [InlineData(double.PositiveInfinity)]
+        [InlineData(double.NegativeInfinity)]
+        [InlineData(double.NaN)]
+        public void ResolveQaDeviationBounds_NonFiniteCertifiedUpper_DoesNotFallBack(double upper)
+        {
+            Commands.ResolveQaDeviationBounds(
+                certified: true, hausdorffUpper: upper, vertexMaxAbs: 0.0,
+                inputDiag: Math.Sqrt(3.0), maxDevRatio: 0.02,
+                out double maxDev, out double maxRatio, out bool available, out bool withinThreshold);
+
+            Assert.False(available);
+            Assert.False(withinThreshold);
+            Assert.False(double.IsFinite(maxDev));
+            Assert.False(double.IsFinite(maxRatio));
+
+            // Uncertified mode still uses vertexMaxAbs directly.
+            Commands.ResolveQaDeviationBounds(
+                certified: false, hausdorffUpper: upper, vertexMaxAbs: 0.0,
+                inputDiag: Math.Sqrt(3.0), maxDevRatio: 0.02,
+                out maxDev, out maxRatio, out available, out withinThreshold);
+
+            Assert.True(available);
+            Assert.True(withinThreshold);
+            Assert.Equal(0.0, maxDev);
+            Assert.Equal(0.0, maxRatio);
+        }
+
+        [Fact]
+        public void CreateQaAutoRepair_WiresCancellationToProgressCancel()
+        {
+            var cube = new TrivialBox3Generator() {
+                Box = new Box3d(Vector3d.Zero, new Vector3d(1, 1, 1))
+            }.Generate().MakeDMesh();
+            using var cts = new CancellationTokenSource();
+
+            MeshAutoRepair autoRepair = Commands.CreateQaAutoRepair(cube, cts.Token);
+            Assert.NotNull(autoRepair.Progress);
+            Assert.False(autoRepair.Progress.Cancelled());
+
+            cts.Cancel();
+            Assert.True(autoRepair.Progress.Cancelled());
+        }
+
+        [Fact]
+        public void MidComputationTimeout_WritesNoOutputOrReport()
+        {
+            var sphere = new Sphere3Generator_NormalizedCube() {
+                Radius = 1.0,
+                EdgeVertices = 24
+            }.Generate().MakeDMesh();
+            sphere.RemoveTriangle(0);
+            string path = WriteMesh(m, "qa_timeout_sphere.g3mesh", sphere);
+            string outMesh = m.Path_("qa_timeout_out.g3mesh");
+            string reportFile = m.Path_("qa_timeout_report.json");
+
+            var (exit, r) = Run("qa", path, "--repair-mode", "robust", "--timeout-ms", "15",
+                "--output", outMesh, "--report", reportFile);
+
+            Assert.NotEqual(0, exit);
+            Assert.Equal(ResultCodes.Cancelled, S(r["code"]));
+            Assert.False(File.Exists(outMesh));
+            Assert.False(File.Exists(reportFile));
+        }
+
+        [Fact]
         public void McpTool_ReturnsStructuredQaReport_AndAnnotations()
         {
             var server = new McpServer(TextReader.Null, TextWriter.Null);

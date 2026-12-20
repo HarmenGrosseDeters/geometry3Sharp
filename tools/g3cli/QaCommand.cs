@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json.Nodes;
+using System.Threading;
 using g3;
 using gs;
 
@@ -126,9 +127,7 @@ namespace g3cli
                 repairActions["result_reason"] = null;
                 repairActions["result_code"] = null;
             } else if (repairMode == "auto") {
-                var autoRepair = new MeshAutoRepair(new DMesh3(input)) {
-                    Progress = new ProgressCancel(() => args.Cancellation.IsCancellationRequested),
-                };
+                var autoRepair = CreateQaAutoRepair(new DMesh3(input), args.Cancellation);
                 repairSucceeded = autoRepair.Apply();
                 if (args.Cancellation.IsCancellationRequested)
                     throw new OperationCanceledException();
@@ -524,14 +523,9 @@ namespace g3cli
             }
 
             vertexDeviation = dev.VertexDeviation;
-            // When certified bounds are requested, never silently fall back to vertex-only MaxAbsolute on non-finite bounds.
-            double maxDev = certified ? dev.HausdorffUpperBound : dev.Statistics.MaxAbsolute;
-            double maxRatio = inputDiag > 0 && double.IsFinite(inputDiag) && double.IsFinite(maxDev)
-                ? maxDev / inputDiag
-                : (maxDev == 0 ? 0.0 : double.NaN);
-
-            available = double.IsFinite(maxDev) && double.IsFinite(maxRatio);
-            withinThreshold = available && maxRatio <= maxDevRatio;
+            ResolveQaDeviationBounds(
+                certified, dev.HausdorffUpperBound, dev.Statistics.MaxAbsolute, inputDiag, maxDevRatio,
+                out double maxDev, out double maxRatio, out available, out withinThreshold);
 
             // Lazily compute certified per-triangle upper bounds only when certified Hausdorff exceeds the threshold.
             if (certified && double.IsFinite(maxDev) && double.IsFinite(devThresholdAbs) && maxDev > devThresholdAbs) {
@@ -564,7 +558,28 @@ namespace g3cli
             };
         }
 
-        static JsonObject ComputeQaVolumeDelta(
+        internal static MeshAutoRepair CreateQaAutoRepair(DMesh3 working, CancellationToken cancel)
+        {
+            return new MeshAutoRepair(working) {
+                Progress = new ProgressCancel(() => cancel.IsCancellationRequested),
+            };
+        }
+
+        internal static void ResolveQaDeviationBounds(
+            bool certified, double hausdorffUpper, double vertexMaxAbs, double inputDiag, double maxDevRatio,
+            out double maxDev, out double maxRatio, out bool available, out bool withinThreshold)
+        {
+            // When certified bounds are requested, never silently fall back to vertex-only MaxAbsolute on non-finite bounds.
+            maxDev = certified ? hausdorffUpper : vertexMaxAbs;
+            maxRatio = inputDiag > 0 && double.IsFinite(inputDiag) && double.IsFinite(maxDev)
+                ? maxDev / inputDiag
+                : (maxDev == 0 ? 0.0 : double.NaN);
+
+            available = double.IsFinite(maxDev) && double.IsFinite(maxRatio);
+            withinThreshold = available && maxRatio <= maxDevRatio;
+        }
+
+        internal static JsonObject ComputeQaVolumeDelta(
             DMesh3 input, DMesh3 result, bool shortCircuitSolidIoU,
             double inputVolume, double outputVolume, bool inputClosed, bool outputClosed,
             bool inputOrientReliable, bool outputOrientReliable, int volIoUSamples, double maxVolDeltaRatio,
