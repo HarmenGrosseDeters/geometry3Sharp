@@ -97,6 +97,7 @@ static class Profile
                 warmedBoolean = true;
             }
             List<KeyValuePair<string, Func<ExactMeshBoolean>>> runs = new List<KeyValuePair<string, Func<ExactMeshBoolean>>>();
+            DMesh3 floorA = null, floorB = null;   // floor probe (#2751): the two inputs of a pair case
             if (c.StartsWith("grid:") || c.StartsWith("spheres:")) {
                 string kind = c.Substring(0, c.IndexOf(':'));
                 int n = int.Parse(c.Substring(c.IndexOf(':') + 1));
@@ -123,6 +124,7 @@ static class Profile
                     Console.WriteLine(JsonSerializer.Serialize(new Dictionary<string, object> { ["case"] = c, ["error"] = "load failed" }));
                     continue;
                 }
+                floorA = a; floorB = b;
                 foreach (string op in ops) {
                     var o = opOf[op];
                     runs.Add(new KeyValuePair<string, Func<ExactMeshBoolean>>(op, () => new ExactMeshBoolean(a, b, o) { AllowOpenMeshes = true }));
@@ -139,6 +141,7 @@ static class Profile
                     timesS[sd] = new List<long>(); bestMsS[sd] = long.MaxValue; hashesS[sd] = new HashSet<string>();
                     everyRunS[sd] = new List<KeyValuePair<long, Dictionary<string, object>>>();
                 }
+                ExactMeshBoolean floorRun = null;
                 for (int r = 0; r < repeat; ++r)
                 for (int sk = 0; sk < sides; ++sk) {
                     int sd = (r % 2 == 0) ? sk : sides - 1 - sk;   // alternating order: AB, BA, AB, ...
@@ -183,6 +186,8 @@ static class Profile
                     times.Add(ms);
                     if (repairDiag > 0 && r == 0)
                         PrintRepairDiag(c, run.Key, ab == null ? null : (sd == 0 ? "A" : "B"), boolean.Rounding, repairDiag > 1);
+                    if (ok && sd == 0)
+                        floorRun = boolean;
                     string hash = ok ? Hash(boolean.Result) : "-";
                     if (ok && exact)
                         hash += "/" + HashExact(boolean.ResultExactVertices);
@@ -228,6 +233,11 @@ static class Profile
                     best["ms"] = timesS[sd];
                     best["hash"] = string.Join(" ", hashesS[sd]);
                     best["deterministic"] = hashesS[sd].Count == 1;
+                    if (sd == 0 && floorRun != null && floorA != null) {
+                        long isect;
+                        floorRun.Counts.TryGetValue("intersecting_pairs", out isect);
+                        best["floor"] = FloorProbe.Measure(floorA, floorB, floorRun.Result, isect);
+                    }
                     if (ab != null) {
                         best["ab"] = ab;
                         best["side"] = sd == 0 ? "A" : "B";
