@@ -275,16 +275,49 @@ namespace gs
         /// <summary> the most intersecting triangle pairs (raw ids, contacts included) for which the final check counts the crossing triangles; above it SelfIntersectingTriangles is -1 </summary>
         internal const int FinalCheckPairCap = 20000;
 
+        /// <summary> for tests: FinalCheck also runs the self-intersection search where the rounding certificate skips it, and throws on a difference </summary>
+        [ThreadStatic] internal static bool CheckRoundingCertificateOnThisThread;
+        /// <summary> for tests and benchmarks: how often FinalCheck used the rounding certificate on this thread </summary>
+        [ThreadStatic] internal static long RoundingCertificateUsesOnThisThread;
+        /// <summary> for the benchmark's A/B: the rounding certificate is not used on this thread </summary>
+        [ThreadStatic] internal static bool NoRoundingCertificateOnThisThread;
+
+        /// <summary>
+        /// whether mesh is the rounded result of op as its rounding certified it: op succeeded, mesh is op.Result (the mesh its rounding
+        /// repaired, MeshRoundingRepair.Mesh) and the rounding is clean (MeshRoundingRepair.IsClean). A success whose rounding is not clean
+        /// (AcceptThinRemovedThickness accepted removed components) certifies nothing. Whether mesh was edited after the boolean is the caller's
+        /// to decide
+        /// </summary>
+        internal static bool RoundingCertifies(ExactMeshBoolean op, DMesh3 mesh)
+        {
+            return op != null && mesh != null && op.Status == ExactMeshBoolean.BooleanStatus.Success && op.Rounding != null && op.Rounding.IsClean
+                && ReferenceEquals(op.Result, mesh) && ReferenceEquals(op.Rounding.Mesh, mesh);
+        }
+
         /// <summary>
         /// the final check of a result into the report: ContactsResult, NotCleanReason, and for "self-intersections" the exact
         /// SelfIntersectingTriangles (CrossingTriangles over all vertices) and OnlyContacts; the three others are reset.
         /// countCrossings false: the two are left at 0 / false without the (more expensive) count of the crossing pairs, which
-        /// is the full enumeration of the intersecting pairs (no cap, no cancellation check: its cost grows with their number)
+        /// is the full enumeration of the intersecting pairs (no cap, no cancellation check: its cost grows with their number).
+        /// roundingCertified: the mesh is the boolean's rounded result, certified clean by its rounding (MeshRoundingRepair.IsClean: no two
+        /// triangles intersect beyond what they share, vertices at one position counting as one; no degenerate triangle) and not edited
+        /// since. Without contacts (no two vertices at one position) canonical and raw vertex ids are the same, so the rounding's
+        /// criterion is the one of MeshRepairMetrics.HasSelfIntersections, and the self-intersection search is skipped: the result is
+        /// the same (CheckRoundingCertificateOnThisThread runs both and throws on a difference). With contacts it runs as before
         /// </summary>
-        internal static void FinalCheck(DMesh3 mesh, SolidBooleanReport report, bool countCrossings = true, int pairCap = FinalCheckPairCap)
+        internal static void FinalCheck(DMesh3 mesh, SolidBooleanReport report, bool countCrossings = true, int pairCap = FinalCheckPairCap, bool roundingCertified = false)
         {
             report.ContactsResult = countContacts(mesh, null);
-            report.NotCleanReason = MeshRobustRepair.NotCleanReason(mesh);
+            if (roundingCertified && report.ContactsResult == 0 && !NoRoundingCertificateOnThisThread) {
+                report.NotCleanReason = MeshRobustRepair.NotCleanReason(mesh, false);
+                RoundingCertificateUsesOnThisThread++;
+                if (CheckRoundingCertificateOnThisThread) {
+                    string full = MeshRobustRepair.NotCleanReason(mesh);
+                    if (full != report.NotCleanReason)
+                        throw new InvalidOperationException("SolidBooleanPipeline: the rounding certificate differs from the final check (" + full + ")");
+                }
+            } else
+                report.NotCleanReason = MeshRobustRepair.NotCleanReason(mesh);
             report.SelfIntersectingTriangles = 0;
             report.OnlyContacts = false;
             if (countCrossings && report.NotCleanReason == "self-intersections") {
