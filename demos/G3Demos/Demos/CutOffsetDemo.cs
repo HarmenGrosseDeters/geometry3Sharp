@@ -78,7 +78,7 @@ namespace G3Demos.Demos
             g.Add("halves add up to the input volume", $"{MeshCheck.F(cl.Volume)} + {MeshCheck.F(cu.Volume)} vs {MeshCheck.F(v0)} (rel. {rel:E2})", rel < 1e-9 ? RowState.Good : RowState.Bad);
             g.Add("lower half vs exact Intersection with a half-space", $"{MeshCheck.F(cl.Volume)} vs {MeshCheck.F(exactLow)} (rel. {relLow:E2})", relLow < 1e-9 ? RowState.Good : RowState.Bad);
             g.Add("halves clean (MeshRobustRepair.NotCleanReasons)", cleanHalves ? "yes" : "no: \"" + (cl.Clean ? cu.NotCleanReasons : cl.NotCleanReasons) + "\"", cleanHalves ? RowState.Good : RowState.Warn);
-            g.Add("time", $"{sw.ElapsedMilliseconds} ms");
+            g.Add("time (cut, cap and cap checks)", $"{sw.ElapsedMilliseconds} ms");
             result.Groups.Add(g);
             DMesh3 shifted = new DMesh3(upper);
             double gap = 0.15 * (bb.Max.z - bb.Min.z);

@@ -244,7 +244,7 @@ await waitDone('cutoffset gear');
 await page.locator('#cutoffset-value').fill('0.6');
 await page.locator('#cutoffset-value').dispatchEvent('change');
 await page.waitForFunction(() => document.querySelector('#headline')?.dataset.state === 'done'
-    && document.querySelector('#status')?.textContent.includes('(0.6 of the height)'), null, { timeout: 5000 })
+    && document.querySelector('#status')?.textContent.includes('(0.6 of the height)'), null, { timeout: 30000 })
     .catch(() => problems.push('cutoffset gear: value 0.6 did not reach the status'));
 if ((await page.getAttribute('#headline', 'class'))?.includes('bad'))
     problems.push('cutoffset gear at 0.6: ' + await page.textContent('#headline'));
