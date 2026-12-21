@@ -60,6 +60,12 @@ namespace geometry3Sharp.Tests
             return new TrivialBox3Generator() { Box = new Box3d(new AxisAlignedBox3d(new Vector3d(x0, y0, z0), new Vector3d(x1, y1, z1))) }.Generate().MakeDMesh();
         }
 
+        static DMesh3 FineBox(double x0, double y0, double z0, double x1, double y1, double z1, int n)
+        {
+            var g = new GridBox3Generator() { Box = new Box3d(new AxisAlignedBox3d(new Vector3d(x0, y0, z0), new Vector3d(x1, y1, z1))), EdgeVertices = n, NoSharedVertices = false };
+            return g.Generate().MakeDMesh();
+        }
+
         /// <summary> a plate and boxes whose tops lie in the plane of its top and overlap each other: coplanar triangles in the grid pattern of the box faces </summary>
         static List<DMesh3> PlateAndBoxes()
         {
@@ -98,9 +104,9 @@ namespace geometry3Sharp.Tests
 
         enum Mode { Scan, Forced, Default }
 
-        static ExactMeshBoolean Run(IEnumerable<DMesh3> meshes, ExactMeshBoolean.Operations op, Mode mode, bool serial = true)
+        static ExactMeshBoolean Run(IEnumerable<DMesh3> meshes, ExactMeshBoolean.Operations op, Mode mode, bool serial = true, bool regions = false)
         {
-            var b = new ExactMeshBoolean(meshes, op) { RecordStacks = true, RecordCertificate = true, RegionClipping = false };
+            var b = new ExactMeshBoolean(meshes, op) { RecordStacks = true, RecordCertificate = true, RegionClipping = regions };
             if (mode == Mode.Scan) b.CoplanarWalk = false;
             if (mode == Mode.Forced) { b.CoplanarWalkMinCoplanar = 0; b.CoplanarWalkMinPieces = 0; }
             gParallel.SerialOnThisThread = serial;
@@ -111,9 +117,40 @@ namespace geometry3Sharp.Tests
 
         static void AssertWalkEqualsScan(IList<DMesh3> meshes, ExactMeshBoolean.Operations op, string what)
         {
-            string scan = Snapshot(Run(meshes, op, Mode.Scan));
-            Assert.True(scan == Snapshot(Run(meshes, op, Mode.Forced)), what + ": the forced walk differs from the scan");
-            Assert.True(scan == Snapshot(Run(meshes, op, Mode.Default)), what + ": the walk at its threshold differs from the scan");
+            // without region clipping every source walks; with it (the default) only the sources without ghost segments may (#3085)
+            foreach (bool regions in new[] { false, true }) {
+                string scan = Snapshot(Run(meshes, op, Mode.Scan, regions: regions));
+                Assert.True(scan == Snapshot(Run(meshes, op, Mode.Forced, regions: regions)), what + ", regions " + regions + ": the forced walk differs from the scan");
+                Assert.True(scan == Snapshot(Run(meshes, op, Mode.Default, regions: regions)), what + ", regions " + regions + ": the walk at its threshold differs from the scan");
+            }
+        }
+
+        [Theory]
+        [InlineData(ExactMeshBoolean.Operations.Union)]
+        [InlineData(ExactMeshBoolean.Operations.Difference)]
+        public void TheWalk_GivesTheScansStacks_OnSubdividedCoplanarBoxes(ExactMeshBoolean.Operations op)
+        {
+            // flat faces of many triangles are embedded regions: their flat edges are ghost segments in the triangles they overlap
+            foreach (double dx in new[] { 0.25, 0.5 }) {
+                var fine = new[] { FineBox(0, 0, 0, 2, 2, 1, 7), FineBox(dx, 0.5, 0.5, dx + 1, 1.5, 1, 5) };
+                AssertWalkEqualsScan(fine, op, "fine boxes " + op + " " + dx);
+                AssertWalkEqualsScan(new[] { fine[1], fine[0] }, op, "fine boxes swapped " + op + " " + dx);
+            }
+        }
+
+        [Fact]
+        public void WithRegionClipping_OverlappingFansStillWalk()
+        {
+            // one mesh, overlapping in its own plane: the regions are not embedded, so nothing is clipped and the walk must run (#3085)
+            DMesh3 a = Cylinder(16);
+            var both = new DMesh3(a);
+            MeshEditor.Append(both, Shifted(a, 0));
+            var meshes = new[] { both };
+            long scan = Run(meshes, ExactMeshBoolean.Operations.Union, Mode.Scan, regions: true).Counts["coplanar_tests"];
+            long walk = Run(meshes, ExactMeshBoolean.Operations.Union, Mode.Default, regions: true).Counts["coplanar_tests"];
+            Assert.True(walk * 5 < scan, scan + " scan tests, " + walk + " walk tests");
+            Assert.True(Snapshot(Run(meshes, ExactMeshBoolean.Operations.Union, Mode.Scan, regions: true))
+                == Snapshot(Run(meshes, ExactMeshBoolean.Operations.Union, Mode.Default, regions: true)));
         }
 
         public static IEnumerable<object[]> Cases()
