@@ -90,7 +90,13 @@ static class Program
             return 0;
         }
         try {
+            Dictionary<string, long> stageTimes = null;
             var repair = new MeshRobustRepair(new DMesh3(mesh)) { SafeRounding = rounding };
+            {   // (#2359: wall time between the stages of MeshAutoRepair, summed over its runs; benchmark fields only)
+                var stageMs = new Dictionary<string, long>(); var stageSw = new System.Diagnostics.Stopwatch();
+                repair.ConfigureRepair = r => { stageSw.Restart(); r.OnStage = (name, m) => { stageMs[name] = (stageMs.TryGetValue(name, out long o) ? o : 0) + stageSw.ElapsedMilliseconds; stageSw.Restart(); }; };
+                stageTimes = stageMs;
+            }
             var sw = Stopwatch.StartNew();
             bool ok = repair.Apply();
             row["apply_ms"] = sw.ElapsedMilliseconds;
@@ -109,6 +115,7 @@ static class Program
             row["thin_removed"] = repair.ThinComponentsRemoved;
             row["used_input"] = repair.UsedInput;
             foreach (var kv in repair.PhaseMilliseconds) row["ms_" + kv.Key.Replace('.', '_')] = kv.Value;
+            if (stageTimes != null) foreach (var kv in stageTimes) row["rs_" + kv.Key] = kv.Value;
             // the alpha wrap fallback's size record (#2430: is the wrap's output far larger than the input?): triangles before the simplification, the used alpha and
             // offset relative to the diagonal, and whether the result is the simplified wrap
             if (repair.AlphaWrap != null) {
