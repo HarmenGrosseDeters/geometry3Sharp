@@ -129,13 +129,13 @@ static class Program
                 MiteredOffsetHooks.SetCanonicalInputOrder(bas, canonical); var bs = MiteredOffsetHooks.TrackArrangement(bas); bas.Compute();
                 row["base_ms"] = sw.ElapsedMilliseconds; row["base_status"] = bas.Status.ToString(); row["base_pieces"] = bs().pieces; row["base_crossings"] = bs().crossings; row["base_res_tris"] = bas.Result?.TriangleCount ?? 0; baseKey = vertexKey(bas.Result);
                 if (bas.Result != null) row["base_volume"] = MeshMeasurements.VolumeArea(bas.Result, bas.Result.TriangleIndices(), bas.Result.GetVertex).x;
-                sw.Restart();
+                sw.Restart(); stats = MiteredOffsetHooks.TrackArrangement(op);
             }
             bool ok = op.Compute();
             if (op.Result != null) row["volume"] = MeshMeasurements.VolumeArea(op.Result, op.Result.TriangleIndices(), op.Result.GetVertex).x;
             row["ms"] = sw.ElapsedMilliseconds;
             if (baseKey != null) row["base_same_vertices"] = baseKey == vertexKey(op.Result);
-            row["pieces"] = stats().pieces; row["crossings"] = stats().crossings;
+            row["cover"] = MiteredOffsetHooks.LastStats(); row["pieces"] = stats().pieces; row["crossings"] = stats().crossings;
             row["status"] = op.Status.ToString();
             if (op.Status == MeshMiteredOffset.OffsetStatus.Empty) { Emit(row, "empty"); return 0; }
             if (!ok || op.Status != MeshMiteredOffset.OffsetStatus.Success || op.Result == null) {

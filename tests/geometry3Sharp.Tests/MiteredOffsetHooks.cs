@@ -19,11 +19,21 @@ namespace geometry3Sharp.Tests
         /// <summary> sets <c>LeaveOutCoveredLines</c> (probe of #2363) </summary>
         public static void SetLeaveOutCoveredLines(MeshMiteredOffset op) { op.LeaveOutCoveredLines = true; }
 
+        /// <summary> cover counters and phase times (ms) of the last tracked boolean </summary>
+        public static Func<string> LastStats = () => "";
+
         /// <summary> the predicted pieces and segment crossings of the last boolean the offset created (also after an exception) </summary>
         public static Func<(long pieces, long crossings)> TrackArrangement(MeshMiteredOffset op)
         {
             ExactMeshBoolean last = null;
             op.BooleanCreatedHook = b => last = b;
+            LastStats = () => {
+                var a = last?.Arrangement;
+                if (a == null) return "";
+                var l = new System.Collections.Generic.List<string> { "cover_lines=" + a.CoverLines, "dropped=" + a.CoverLinesDropped, "cut=" + a.CoverLinesCut, "filtered=" + a.CoverFilterDropped, "culled=" + a.CoverCulled, "covers=" + a.CoverComponents, "notpos=" + a.CoversNotPositive, "near=" + a.CoversNearNegative, "mbn=" + a.CoversMayBeNegative, "ipairs=" + a.IntersectingPairs };
+                foreach (var k in last.PhaseMilliseconds) { long ms = k.Key.EndsWith("_us") ? k.Value / 1000 : k.Value; if (ms >= 200) l.Add(k.Key.Replace("_us", "") + "=" + ms); }
+                return string.Join(" ", l);
+            };
             return () => last?.Arrangement == null ? (0, 0) : (last.Arrangement.PredictedPieces, last.Arrangement.SegmentCrossings);
         }
 
