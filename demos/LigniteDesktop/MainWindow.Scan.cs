@@ -359,7 +359,9 @@ namespace LigniteDesktop
                 double? reqCy = args["centreY"]?.GetValue<double>();
                 if ((reqCx.HasValue && !double.IsFinite(reqCx.Value)) || (reqCy.HasValue && !double.IsFinite(reqCy.Value)))
                     return new McpToolResult { Text = "centreX and centreY must be finite numbers.", IsError = true };
-                string[] paths = args["paths"]?.AsArray().Select(n => n.GetValue<string>()).ToArray() ?? new[] { "wrap", "dual", "greedy", "gridtin" };
+                if (!McpArgValidation.TryGetOptionalStringArray(args, "paths", out string[] parsedPaths, out string pathsErr))
+                    return new McpToolResult { Text = pathsErr, IsError = true };
+                string[] paths = parsedPaths ?? new[] { "wrap", "dual", "greedy", "gridtin" };
                 bool nrwLidar = args["nrwLidar"]?.GetValue<bool>() ?? false;
                 if (nrwLidar) {
                     var (lrep, tileName) = await RunNrwLidarScanAsync(reqCx, reqCy, size, cell, args["seed"]?.GetValue<int>() ?? 1, paths);
@@ -373,10 +375,15 @@ namespace LigniteDesktop
                 double[] win = null;
                 if (file != null) {
                     if (!File.Exists(file)) return new McpToolResult { Text = "File not found.", IsError = true };
-                    if (args["windowEasting"] == null || args["windowNorthing"] == null) return new McpToolResult { Text = "A file needs windowEasting and windowNorthing (the south-west corner in UTM 32N metres; sizeM and cellM as the window).", IsError = true };
-                    win = new[] { args["windowEasting"].GetValue<double>(), args["windowNorthing"].GetValue<double>(), size, cell };
+                    if (!McpArgValidation.TryGetFiniteDouble(args, "windowEasting", out double winE, out string weErr))
+                        return new McpToolResult { Text = "A file needs windowEasting and windowNorthing (UTM 32N metres): " + weErr, IsError = true };
+                    if (!McpArgValidation.TryGetFiniteDouble(args, "windowNorthing", out double winN, out string wnErr))
+                        return new McpToolResult { Text = "A file needs windowEasting and windowNorthing (UTM 32N metres): " + wnErr, IsError = true };
+                    win = new[] { winE, winN, size, cell };
                 }
-                var rep = await RunScanAsync(args["centreX"]?.GetValue<double>(), args["centreY"]?.GetValue<double>(), size, cell, args["noiseM"]?.GetValue<double>() ?? 0.05, args["seed"]?.GetValue<int>() ?? 1, file, win, paths);
+                if (!McpArgValidation.TryGetOptionalFiniteDouble(args, "noiseM", 0.05, out double noiseM, out string noiseErr))
+                    return new McpToolResult { Text = noiseErr, IsError = true };
+                var rep = await RunScanAsync(reqCx, reqCy, size, cell, noiseM, args["seed"]?.GetValue<int>() ?? 1, file, win, paths);
                 if (rep == null) return new McpToolResult { Text = "Terrain not loaded yet.", IsError = true };
                 _lastScanReport = rep;
                 if (ShowScanCheck != null) ShowScanCheck.IsChecked = true;

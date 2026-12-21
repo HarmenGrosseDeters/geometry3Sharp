@@ -39,7 +39,7 @@ def summary(paths, mitered=()):
             seen.add(r["case"]); rs.append(r)
     print(f"## MeshOffset (SDF + dual contouring) on Thingi10K ({len(rs)} cases, {len({r['id'] for r in rs})} models)\n")
     print("A case is a model, a mode and a distance (a fraction of the bounding box diagonal). `ok` = Success, closed, finite, clean "
-          "(no degenerate triangle), SelfIntersectionFree and BandCertified; `defect` = Success with one of these not met; `refused-input` = InvalidInput / NotClosed / "
+          "(no degenerate triangle; `NotCleanReason` skips its self-intersection pass above 1M tris, logged as `not_clean_check=skipped_size`), SelfIntersectionFree and BandCertified; `defect` = Success with one of these not met; `refused-input` = InvalidInput / NotClosed / "
           "InsideOut (the documented refusals); `refused` = another status (Failed, GridTooLarge, NotResolved, ...); `broken` = exception, load failure, timeout. "
           "Rates are over the cases that are not `empty`.\n")
     print("| mode | fraction | cases | ok | empty | defect | refused-input | refused | broken | ok % | defect % | refused-input % | refused % | broken % | median ms | p95 ms | median tris | median band dev / d |")
