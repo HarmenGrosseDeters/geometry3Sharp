@@ -621,6 +621,7 @@ namespace g3
             }
             for (int si = 0; si < segs.Count; ++si) {
                 var sg = segs[si];
+                if (sg.r - sg.l < 1e-6 * L) continue;     // lab, unsound: upper bound of what a tie rule for narrow windows can gain (#3249)
                 var c = win; c.B0 = sg.l; c.B1 = sg.r;
                 int id = NewWindow(c);
                 SetNext(id, head[side]); head[side] = id;
