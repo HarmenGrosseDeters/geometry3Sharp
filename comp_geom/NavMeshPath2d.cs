@@ -14,7 +14,7 @@ namespace g3
         EndOutside,
         /// <summary> Start and end are in the domain but no corridor of triangles joins them (constraints or holes in between). </summary>
         NoPath,
-        /// <summary> <see cref="NavMeshPath2d.StringPull"/>: the triangles are not a chain of neighbours across unconstrained edges, or do not hold the end points. </summary>
+        /// <summary> <see cref="NavMeshPath2d.StringPull"/>: the triangles are not a chain of neighbours across unconstrained edges, turn back to the triangle before, or do not hold the end points. </summary>
         InvalidCorridor
     }
 
@@ -23,7 +23,7 @@ namespace g3
     {
         public NavPathStatus Status { get; }
         public bool Ok => Status == NavPathStatus.Success;
-        /// <summary> The shortest path inside <see cref="Corridor"/>: the start, the corners (vertices of the mesh) and the end; no collinear interior point. </summary>
+        /// <summary> The shortest path inside <see cref="Corridor"/>: the start, the corners (vertices of the mesh) and the end; no corner lies on the straight segment between its neighbours. </summary>
         public IReadOnlyList<Vector2d> Path { get; }
         /// <summary> The triangles of the corridor, from the start's triangle to the end's. </summary>
         public IReadOnlyList<int> Corridor { get; }
@@ -44,7 +44,8 @@ namespace g3
     /// corridor of triangles by A* over the triangle neighbours (cost: distance between triangle centroids, ties by triangle id), then the
     /// funnel algorithm (string pulling; the funnel is due to Lee and Preparata) over the portals of the corridor with exact orientation tests.
     /// The path is the shortest path inside the found corridor, not necessarily the globally shortest one: the corridor comes from a
-    /// centroid-based search. Corners are vertices of the mesh. Agents with a radius: shrink the walkable area first (for example with
+    /// centroid-based search. Corners are vertices of the mesh. A query point on an edge or vertex (also on a wall, or where two areas
+    /// touch in one vertex) can start into any triangle that holds it. Agents with a radius: shrink the walkable area first (for example with
     /// <c>Clipper2Polygons.Offset</c> by minus the radius) and mesh that. One instance can answer many queries; it is not thread safe.
     /// </summary>
     public sealed class NavMeshPath2d
@@ -52,15 +53,18 @@ namespace g3
         readonly ConstrainedMesh2 mesh;
         readonly HashSet<long> constrained = new HashSet<long>(EdgeKeyComparer.Instance);
         readonly Vector2d[] centroid;
+        readonly List<int>[] star;      // triangles at each vertex
 
         public NavMeshPath2d(ConstrainedMesh2 mesh)
         {
             this.mesh = mesh ?? throw new ArgumentNullException(nameof(mesh));
             foreach (Mesh2Subsegment s in mesh.Subsegments) constrained.Add(Key(s.A, s.B));
             centroid = new Vector2d[mesh.Triangles.Count];
+            star = new List<int>[mesh.Vertices.Count];
             for (int t = 0; t < centroid.Length; ++t)
             {
                 Index3i tr = mesh.Triangles[t];
+                for (int k = 0; k < 3; ++k) (star[tr[k]] ?? (star[tr[k]] = new List<int>())).Add(t);
                 centroid[t] = (mesh.Vertices[tr.a] + mesh.Vertices[tr.b] + mesh.Vertices[tr.c]) / 3.0;
             }
         }
@@ -72,7 +76,7 @@ namespace g3
         {
             if (!mesh.TryLocate(from, out int ts)) return new NavPathResult(NavPathStatus.StartOutside, null, null);
             if (!mesh.TryLocate(to, out int te)) return new NavPathResult(NavPathStatus.EndOutside, null, null);
-            var corridor = Corridor(ts, te, to);
+            var corridor = Corridor(Holding(ts, from), Holding(te, to), from, to);
             if (corridor == null) return new NavPathResult(NavPathStatus.NoPath, null, null);
             return Pull(corridor, from, to);
         }
@@ -85,7 +89,7 @@ namespace g3
             foreach (int t in list) if (t < 0 || t >= mesh.Triangles.Count) return new NavPathResult(NavPathStatus.InvalidCorridor, null, null);
             if (!Inside(list[0], from) || !Inside(list[list.Count - 1], to)) return new NavPathResult(NavPathStatus.InvalidCorridor, null, null);
             for (int i = 0; i + 1 < list.Count; ++i)
-                if (!SharedEdge(list[i], list[i + 1], out _, out _)) return new NavPathResult(NavPathStatus.InvalidCorridor, null, null);
+                if (!SharedEdge(list[i], list[i + 1], out _, out _) || (i > 0 && list[i - 1] == list[i + 1])) return new NavPathResult(NavPathStatus.InvalidCorridor, null, null);
             return Pull(list, from, to);
         }
 
@@ -95,6 +99,20 @@ namespace g3
             for (int k = 0; k < 3; ++k)
                 if (ExactPredicates.Orient2d(mesh.Vertices[tr[k]], mesh.Vertices[tr[(k + 1) % 3]], p) < 0) return false;
             return true;
+        }
+
+        /// <summary> All triangles that hold p, given one of them: the star of a vertex at p, both sides of an edge through p, or t alone. </summary>
+        IReadOnlyList<int> Holding(int t, Vector2d p)
+        {
+            Index3i tr = mesh.Triangles[t];
+            for (int k = 0; k < 3; ++k)
+                if (mesh.Vertices[tr[k]] == p) return star[tr[k]];
+            for (int k = 0; k < 3; ++k)
+            {
+                int n = mesh.Neighbours[t][k];
+                if (n >= 0 && ExactPredicates.Orient2d(mesh.Vertices[tr[(k + 1) % 3]], mesh.Vertices[tr[(k + 2) % 3]], p) == 0) return new[] { t, n };
+            }
+            return new[] { t };
         }
 
         /// <summary> The edge across which t leads to n (false if they are not neighbours or the edge is a constraint); left and right as seen leaving t. </summary>
@@ -114,27 +132,33 @@ namespace g3
             return false;
         }
 
-        List<int> Corridor(int ts, int te, Vector2d to)
+        List<int> Corridor(IReadOnlyList<int> starts, IReadOnlyList<int> goals, Vector2d from, Vector2d to)
         {
-            if (ts == te) return new List<int> { ts };
+            var goal = new HashSet<int>(goals);
+            int common = int.MaxValue;
+            foreach (int s in starts) if (goal.Contains(s)) common = Math.Min(common, s);
+            if (common < int.MaxValue) return new List<int> { common };
             int nt = mesh.Triangles.Count;
             var g = new double[nt];
             var parent = new int[nt];
             var closed = new bool[nt];
             for (int i = 0; i < nt; ++i) { g[i] = double.PositiveInfinity; parent[i] = -1; }
             var open = new SortedSet<(double f, int id)>();
-            g[ts] = 0;
-            open.Add(((centroid[ts] - to).Length, ts));
+            foreach (int s in starts)
+            {
+                g[s] = (centroid[s] - from).Length;
+                open.Add((g[s] + (centroid[s] - to).Length, s));
+            }
             while (open.Count > 0)
             {
                 var top = open.Min; open.Remove(top);
                 int t = top.id;
                 if (closed[t]) continue;
                 closed[t] = true;
-                if (t == te)
+                if (goal.Contains(t))
                 {
                     var path = new List<int>();
-                    for (int c = te; c >= 0; c = parent[c]) path.Add(c);
+                    for (int c = t; c >= 0; c = parent[c]) path.Add(c);
                     path.Reverse();
                     return path;
                 }
@@ -224,6 +248,8 @@ namespace g3
             return new NavPathResult(NavPathStatus.Success, clean, corridor);
         }
 
-        static bool Between(Vector2d a, Vector2d b, Vector2d c) => (b - a).Dot(c - b) > 0;
+        // for collinear a, b, c with b != a: c lies beyond b (compared per coordinate: a dot product underflows at small scales)
+        static bool Between(Vector2d a, Vector2d b, Vector2d c) =>
+            a.x != b.x ? (b.x > a.x ? c.x > b.x : c.x < b.x) : (b.y > a.y ? c.y > b.y : c.y < b.y);
     }
 }

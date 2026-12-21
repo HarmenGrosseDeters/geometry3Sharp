@@ -176,6 +176,7 @@ namespace geometry3Sharp.Tests
             CheckPath(mesh, res, new Vector2d(7, 1), new Vector2d(1, 7), true);
             Assert.Equal(2, res.Path.Count);
             Assert.Equal(6 * Math.Sqrt(2), res.Length, 12);
+            Assert.Equal(2, nav.Find(new Vector2d(1, 7), new Vector2d(7, 1)).Path.Count);   // the same with the end point on the diagonal
             // (6,2) to (2,6) also grazes the corner (4,4) without starting on an edge: the corner is a collinear point and is not in the path
             var graze = nav.Find(new Vector2d(6, 2), new Vector2d(2, 6));
             CheckPath(mesh, graze, new Vector2d(6, 2), new Vector2d(2, 6), true);
@@ -221,6 +222,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(NavPathStatus.StartOutside, nav.Find(new Vector2d(14, 14), new Vector2d(2, 2)).Status);   // inside a hole
             Assert.Equal(NavPathStatus.EndOutside, nav.Find(new Vector2d(2, 2), new Vector2d(50, 2)).Status);
             Assert.Equal(NavPathStatus.InvalidCorridor, nav.StringPull(new[] { 0, mesh.Triangles.Count - 1 }, new Vector2d(0, 0), new Vector2d(1, 1)).Status);
+            Assert.Equal(NavPathStatus.InvalidCorridor, nav.StringPull(new[] { 0 }, mesh.Vertices[mesh.Triangles[0].a], new Vector2d(50, 50)).Status);
             Assert.Equal(NavPathStatus.InvalidCorridor, nav.StringPull(new int[0], new Vector2d(0, 0), new Vector2d(1, 1)).Status);
 
             // a wall from side to side: no way across
@@ -264,6 +266,63 @@ namespace geometry3Sharp.Tests
             var res = new NavMeshPath2d(mesh).StringPull(corridor, from, to);
             CheckPath(mesh, res, from, to, true);
             Assert.True(res.Length > 3 * (to - from).Length, "the path goes round the hole");
+        }
+
+        [Fact]
+        public void StringPull_RefusesACorridorThatTurnsBack()
+        {
+            var mesh = Mesh(Rect(0, 0, 8, 8));
+            var res = new NavMeshPath2d(mesh).StringPull(new[] { 0, 1, 0 },
+                (mesh.Vertices[mesh.Triangles[0].a] + mesh.Vertices[mesh.Triangles[0].b] + mesh.Vertices[mesh.Triangles[0].c]) / 3.0,
+                (mesh.Vertices[mesh.Triangles[0].a] + mesh.Vertices[mesh.Triangles[0].b] + mesh.Vertices[mesh.Triangles[0].c]) / 3.0);
+            Assert.Equal(NavPathStatus.InvalidCorridor, res.Status);
+        }
+
+        [Fact]
+        public void PointOnAWall_StartsToEitherSide()
+        {
+            var input = new ConstrainedMesh2Input();
+            input.Points.AddRange(new[] { new Vector2d(0, 0), new Vector2d(10, 0), new Vector2d(10, 10), new Vector2d(0, 10), new Vector2d(5, 1), new Vector2d(5, 9) });
+            input.Rings.Add(new Mesh2Ring(new[] { 0, 1, 2, 3 }));
+            input.Segments.Add(new Mesh2Segment(4, 5));
+            var nav = new NavMeshPath2d(new ConstrainedDelaunayMesh2().Compute(input).Mesh);
+            var wall = new Vector2d(5, 5);
+            foreach (var other in new[] { new Vector2d(4, 5), new Vector2d(6, 5) })
+            {
+                Assert.Equal(1.0, nav.Find(wall, other).Length, 12);
+                Assert.Equal(1.0, nav.Find(other, wall).Length, 12);
+            }
+            var along = nav.Find(new Vector2d(5, 2), new Vector2d(5, 7));
+            Assert.Equal(2, along.Path.Count);
+        }
+
+        [Fact]
+        public void PinchVertex_ReachesBothAreas()
+        {
+            var input = new ConstrainedMesh2Input();
+            input.Points.AddRange(new[] { new Vector2d(0, 0), new Vector2d(4, 0), new Vector2d(4, 4), new Vector2d(0, 4),
+                new Vector2d(8, 4), new Vector2d(8, 8), new Vector2d(4, 8) });
+            input.Rings.Add(new Mesh2Ring(new[] { 0, 1, 2, 3 }));
+            input.Rings.Add(new Mesh2Ring(new[] { 2, 4, 5, 6 }));
+            var tri = new ConstrainedDelaunayMesh2().Compute(input);
+            Assert.Equal(Triangulation2Status.Success, tri.Status);
+            var nav = new NavMeshPath2d(tri.Mesh);
+            var pinch = new Vector2d(4, 4);
+            foreach (var p in new[] { new Vector2d(1, 2), new Vector2d(7, 6) })
+            {
+                Assert.True(nav.Find(pinch, p).Ok);
+                Assert.True(nav.Find(p, pinch).Ok);
+            }
+        }
+
+        [Fact]
+        public void TinyScale_NoCollinearCorner()
+        {
+            double s = Math.Pow(2, -600);
+            var hall = new[] { (0.0, 0.0), (2, 0), (3, 1), (4, 0), (9, 0), (9, 2), (7, 2), (6, 1), (5, 2), (0, 2) };
+            var mesh = Mesh(new Polygon2d(hall.Select(p => new Vector2d(p.Item1 * s, p.Item2 * s))));
+            var res = new NavMeshPath2d(mesh).Find(new Vector2d(0.5 * s, s), new Vector2d(8.5 * s, s));
+            Assert.Equal(2, res.Path.Count);
         }
 
         [Fact]

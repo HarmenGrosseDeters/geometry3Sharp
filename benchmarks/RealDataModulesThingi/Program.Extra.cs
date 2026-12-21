@@ -445,7 +445,7 @@ static partial class Program
     // NavMeshPath2d (funnel, issue 3210 feature 3) on the resolved polygons: per polygon (the three largest) a constrained Delaunay mesh, 12 seeded pairs of triangle centroids.
     // Per pair: Success; the path starts and ends at the query points, its corners are mesh vertices, no collinear interior vertex, it touches every portal of the corridor in
     // order, is not longer than the polyline through the portal midpoints and not shorter than the straight line; for corridors of at most 120 triangles its length equals
-    // the shortest path inside the corridor (visibility graph over the corridor vertices, exact orientation tests); a second query on the same instance gives the same path.
+    // the shortest path inside the corridor (through the corridor's portals in order, exact orientation tests); a second query on the same instance gives the same path.
     // Canary: an L shaped room, path from (7,2) to (2,7) bends at (4,4), length 2 sqrt(13).
     static void NavChecks(List<Polygon2d> A, List<Polygon2d> B, double diag)
     {
