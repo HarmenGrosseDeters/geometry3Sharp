@@ -12,6 +12,12 @@ name: Tet CDT step 1 on Thingi10K
 on:
   workflow_dispatch:
     inputs:
+      question:
+        description: 'Required: the question, the decision it changes and the stop rule (or the issue number with the preregistration). docs/qa/benchmark-rules.md'
+        default: ''
+      queue_override:
+        description: 'Reason to dispatch while other measurement runs are queued or running (limit: 1 other run of this workflow; above a pilot also 5 of all measurement runs)'
+        default: ''
       ref:
         description: 'Ref of the reference code and the scripts'
         default: 'master'
@@ -50,7 +56,32 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  guard:
+    if: github.repository == 'harmengrossedeters/geometry3Sharp'
+    runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read          # the queue check
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: tools/dispatch_guard.py
+          path: guard
+          persist-credentials: false
+      - name: Dispatch guard (question, queue; docs/qa/benchmark-rules.md)
+        env:
+          G_WORKFLOW: tet-cdt-step1
+          G_PILOT_RULE: 'off'
+          G_QUESTION: ${{ inputs.question }}
+          G_QUEUE_OVERRIDE: ${{ inputs.queue_override }}
+          GH_TOKEN: ${{ github.token }}
+          G_SHARDS: ${{ inputs.shards }}
+        run: python3 -I guard/tools/dispatch_guard.py
+
   selftest:
+    needs: guard
     runs-on: ubuntu-latest
     timeout-minutes: 30
     outputs:
@@ -148,8 +179,8 @@ jobs:
           if-no-files-found: error
 
   summary:
-    needs: [selftest, shard]
-    if: ${{ always() }}
+    needs: [selftest, shard, guard]
+    if: ${{ needs.guard.result == 'success' && (always()) }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

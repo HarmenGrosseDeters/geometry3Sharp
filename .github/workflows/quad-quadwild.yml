@@ -17,15 +17,27 @@ name: Quad reference comparison (QuadWild, GPL black box)
 on:
   workflow_dispatch:
     inputs:
+      question:
+        description: 'Required: the question, the decision it changes and the stop rule (or the issue number with the preregistration). docs/qa/benchmark-rules.md'
+        default: ''
+      full_reason:
+        description: 'Required above 8 models or for the whole list: why a pilot of 5 models cannot settle the question. docs/qa/benchmark-rules.md'
+        default: ''
+      queue_override:
+        description: 'Reason to dispatch while other measurement runs are queued or running (limit: 1 other run of this workflow; above a pilot also 5 of all measurement runs)'
+        default: ''
       ref:
         description: 'Ref of the library, benchmark and scripts'
         default: 'master'
       shards:
         description: 'Number of shards (1 to 32)'
-        default: '12'
+        default: '2'
+      ids:
+        description: 'Space-separated model ids (at most 100) of the list: exactly these meshes, round robin over the shards; overrides mesh_range. Use it for a sample so that no shard downloads meshes it does not run'
+        default: ''
       mesh_range:
         description: 'Range first:last of the 850-mesh list (0-based, last exclusive); 0:20 is the smoke run'
-        default: '0:20'
+        default: '0:5'
       tools:
         description: 'Comma separated: quadwild, ours (ours is also in quad-reference.yml)'
         default: 'quadwild'
@@ -50,18 +62,41 @@ jobs:
     timeout-minutes: 5
     outputs:
       shards: ${{ steps.m.outputs.shards }}
+    permissions:
+      contents: read
+      actions: read          # the queue check of the dispatch guard
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: tools/dispatch_guard.py
+          path: guard
+          persist-credentials: false
+      - name: Dispatch guard (question, pilot first, shards, queue; docs/qa/benchmark-rules.md)
+        env:
+          G_WORKFLOW: quad-quadwild
+          G_SHARDS: ${{ inputs.shards }}
+          G_QUESTION: ${{ inputs.question }}
+          G_FULL_REASON: ${{ inputs.full_reason }}
+          G_QUEUE_OVERRIDE: ${{ inputs.queue_override }}
+          GH_TOKEN: ${{ github.token }}
+          G_RANGE: ${{ inputs.mesh_range }}
+          G_IDS: ${{ inputs.ids }}
+          G_TOOLS: ${{ inputs.tools }}
+        run: python3 -I guard/tools/dispatch_guard.py
       - id: m
         env:
           SHARDS: ${{ inputs.shards }}
           TOOLS: ${{ inputs.tools }}
           RANGE: ${{ inputs.mesh_range }}
+          IDS: ${{ inputs.ids }}
           EDGE: ${{ inputs.edge }}
           TIMEOUT_S: ${{ inputs.timeout_s }}
         run: |
           [[ "$SHARDS" =~ ^[0-9]+$ ]] && [ "$SHARDS" -ge 1 ] && [ "$SHARDS" -le 32 ] || { echo "shards must be 1 to 32"; exit 1; }
           [[ "$TOOLS" =~ ^(ours|quadwild)(,(ours|quadwild))*$ ]] || { echo "tools: quadwild, ours"; exit 1; }
           [[ "$RANGE" =~ ^[0-9]*:[0-9]*$ ]] || { echo "mesh_range must be first:last"; exit 1; }
+          [[ "$IDS" =~ ^([0-9]+( [0-9]+){0,99})?$ ]] || { echo "ids must be at most 100 numbers separated by single spaces"; exit 1; }
           [[ "$EDGE" =~ ^0\.[0-9]+$ ]] || { echo "edge must be a decimal below 1"; exit 1; }
           [[ "$TIMEOUT_S" =~ ^[0-9]+$ ]] && [ "$TIMEOUT_S" -ge 10 ] && [ "$TIMEOUT_S" -le 1200 ] || { echo "timeout_s must be 10 to 1200"; exit 1; }
           echo "shards=$(python3 -c "import json,sys; print(json.dumps(list(range(int(sys.argv[1])))))" "$SHARDS")" >> "$GITHUB_OUTPUT"
@@ -124,9 +159,12 @@ jobs:
           SHARD: ${{ matrix.shard }}
           SHARDS: ${{ inputs.shards }}
           RANGE: ${{ inputs.mesh_range }}
+          IDS: ${{ inputs.ids }}
         run: |
           cd benchmarks/MeshRepairBenchmark
-          python3 alpha_defaults.py select cases/quad_thingi_list850.txt "$SHARD" "$SHARDS" "$RANGE" > "$RUNNER_TEMP/ids.txt"
+          LIST=cases/quad_thingi_list850.txt
+          if [ -n "${IDS// /}" ]; then printf '%s\n' $IDS > "$RUNNER_TEMP/list.txt"; LIST="$RUNNER_TEMP/list.txt"; RANGE=; fi
+          python3 alpha_defaults.py select "$LIST" "$SHARD" "$SHARDS" "$RANGE" > "$RUNNER_TEMP/ids.txt"
           wc -l < "$RUNNER_TEMP/ids.txt"
           python3 fetch_data.py --ids "$RUNNER_TEMP/ids.txt"
       - name: Run the tools

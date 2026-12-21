@@ -13,6 +13,12 @@ name: Untangle solidify contours (Thingi10K wrap cases)
 on:
   workflow_dispatch:
     inputs:
+      question:
+        description: 'Required: the question, the decision it changes and the stop rule (or the issue number with the preregistration). docs/qa/benchmark-rules.md'
+        default: ''
+      queue_override:
+        description: 'Reason to dispatch while other measurement runs are queued or running (limit: 1 other run of this workflow; above a pilot also 5 of all measurement runs)'
+        default: ''
       ref:
         description: 'Ref of the library and the benchmark (must contain benchmarks/SelfIntersectionUntangle/Contours.cs)'
         default: 'master'
@@ -31,7 +37,31 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  guard:
+    if: github.repository == 'harmengrossedeters/geometry3Sharp'
+    runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read          # the queue check
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: tools/dispatch_guard.py
+          path: guard
+          persist-credentials: false
+      - name: Dispatch guard (question, queue; docs/qa/benchmark-rules.md)
+        env:
+          G_WORKFLOW: untangle-contours
+          G_PILOT_RULE: 'off'
+          G_QUESTION: ${{ inputs.question }}
+          G_QUEUE_OVERRIDE: ${{ inputs.queue_override }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I guard/tools/dispatch_guard.py
+
   measure:
+    needs: guard
     if: github.repository == 'harmengrossedeters/geometry3Sharp'
     runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
     timeout-minutes: 300
@@ -103,8 +133,8 @@ jobs:
           if-no-files-found: ignore
 
   summary:
-    needs: measure
-    if: ${{ !cancelled() && github.repository == 'harmengrossedeters/geometry3Sharp' }}
+    needs: [measure, guard]
+    if: ${{ needs.guard.result == 'success' && (!cancelled() && github.repository == 'harmengrossedeters/geometry3Sharp') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
