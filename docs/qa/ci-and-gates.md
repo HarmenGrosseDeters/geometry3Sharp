@@ -301,6 +301,15 @@ evaluated master run (its `gate-result`, kept 90 days, found among the last 60 m
 was 24 hours, which assumed the daily run). [mutation-and-coverage.md](mutation-and-coverage.md) 2.6. A coordinator task that
 dispatches `coverage.yml` daily (2.12) must move to Mondays as well; the schedule guard keeps one run per day, not per week.
 
+## Nightly failures become issues (owner 2026-12-21)
+
+Four red nights in a row went unnoticed, so the plain daily run of `nightly.yml` on master files its failures (`tools/nightly_issues.py`):
+
+- A failing seed is run again first (`G3_NIGHTLY_REPLAY`, `NightlyReplay` in the test project). A seed that passes then is logged and not filed. A failure that could not be replayed (no seed, a cut-off replay, over the limit) is filed and marked "not replayed", and so is a run that did not finish its tests.
+- One issue per class (test, operation and message without numbers), label `nightly-failure`, at most 5 seeds each. At most 5 new issues a night; the other classes go into one summary issue. A class closed as "not planned" is not filed again.
+- Each night up to 10 new seeds and up to 20 seeds of the open issues run again, whole issues, another one first each day. An issue whose seeds all pass is closed with the commit. A seed counts as passing only if its case ran. The base seed and the current generator rebuild the case, so a change of the generator can also make a seed pass.
+- The job `report` has `issues: write` and nothing else. Seeds are read only from the workflow's own issues and comments.
+
 ## 2.17 The .NET 11 leg (owner 2026-12-07, #2261)
 
 .NET 11 (a standard-term release) changed two runtime specifications the library met: `BigInteger` to `double` is correctly
