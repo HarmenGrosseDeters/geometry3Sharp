@@ -17,6 +17,10 @@ on:
         description: 'Empty = replay the committed cut list. Otherwise the arguments of `record` (for example "--hours 6 --seed 2"): a fresh cut list is recorded on the runner first (an independent list of the same kind) and then replayed with the survey'
         required: false
         default: ''
+      dig_debug:
+        description: 'true = set G3_DIG_DEBUG=1 for the record (prints, per failing chunk, the counters of the repair input and, per seam mismatch, the mismatching plane; numbers only)'
+        required: false
+        default: 'false'
       survey_hours:
         description: 'Also survey every n simulated hours (0 = only at the end of the run)'
         required: false
@@ -31,6 +35,7 @@ env:
   REF: ${{ inputs.ref }}
   SURVEY_HOURS: ${{ inputs.survey_hours }}
   RECORD_ARGS: ${{ inputs.record_args }}
+  DIG_DEBUG: ${{ inputs.dig_debug }}
 
 concurrency:
   group: terrain-survey-replay
@@ -73,11 +78,15 @@ jobs:
             # shellcheck disable=SC2086
             # exit 3 (a cut fell back to the grid) and 4 (an overhang column) are results of the record, not failures of the run: they are logged and the replay still runs
             set +e
+            [ "$DIG_DEBUG" = true ] && export G3_DIG_DEBUG=1
             dotnet "${bin}TerrainDigBenchmark.dll" record $RECORD_ARGS --out out/rec 2>&1 | tee out/record.log | tail -5
             rec_rc=${PIPESTATUS[0]}
             set -e
             echo "record exit code $rec_rc" | tee -a out/record.log
             if [ "$rec_rc" != 0 ] && [ "$rec_rc" != 3 ] && [ "$rec_rc" != 4 ]; then echo "record failed"; exit 1; fi
+            if [ "$DIG_DEBUG" = true ]; then
+              { echo "diagnostic lines of the record (crossing left / seam mismatch):"; grep -E "^(crossing left|seam|SEAM|mismatch)|seam mismatch" out/record.log | cut -c1-600; } | tee out/digdebug.txt | tee -a "$GITHUB_STEP_SUMMARY"
+            fi
             if [ -f out/rec/trace-cuts.csv ]; then
               { echo "cuts that fell back to the grid (t_h,seq,px,py,refused,fellback,exact_m3,fin_cells,fin_samples,reason):"; awk -F, 'NR>1 && $6==1' out/rec/trace-cuts.csv | cut -c1-400; } | tee out/fallbacks.txt | tee -a "$GITHUB_STEP_SUMMARY"
             fi
@@ -109,4 +118,5 @@ jobs:
             out/replay.log
             out/record.log
             out/fallbacks.txt
+            out/digdebug.txt
           if-no-files-found: ignore

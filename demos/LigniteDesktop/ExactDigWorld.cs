@@ -1679,7 +1679,16 @@ namespace LigniteDesktop
             }
             if (repair.RemainingIntersections > 0 && Environment.GetEnvironmentVariable("G3_DIG_DEBUG") != null) {
                 Vector3d at = repair.RemainingDefectAt;
-                Console.WriteLine($"crossing left at {at.x:R} {at.y:R} {at.z:R} drift {repair.MaxDrift:G3}");
+                // (numbers about the repair's input, no geometry: exactly-zero-area triangles in doubles and how many have all three corners on the seam, the
+                // hypothesis of #2904; the seam vertex count; the counters of the last stage)
+                int zero = 0, zeroSeam = 0, seamVerts = 0; double minArea = double.MaxValue;
+                foreach (int v in before.VertexIndices()) if (onSeam(before.GetVertex(v))) ++seamVerts;
+                foreach (int t in before.TriangleIndices()) {
+                    double a = before.GetTriArea(t);
+                    if (a == 0) { ++zero; Index3i f = before.GetTriangle(t); if (onSeam(before.GetVertex(f.a)) && onSeam(before.GetVertex(f.b)) && onSeam(before.GetVertex(f.c))) ++zeroSeam; }
+                    else if (a < minArea) minArea = a;
+                }
+                Console.WriteLine($"crossing left at {at.x:R} {at.y:R} {at.z:R} drift {repair.MaxDrift:G3}; input {before.TriangleCount} triangles, {zero} with exactly zero area ({zeroSeam} of them with all 3 corners on the seam), {seamVerts} seam vertices, smallest nonzero area {minArea:G3}; initial {repair.InitialIntersections}, remaining {repair.RemainingIntersections}, stage-1 kept {keep}, degenerate options {degenerate}");
             }
             // (stage 2 has no fold test of its own, stage 1 accepts at most foldBefore + the tolerance: the same limit for the result of either stage; #2904, 21 of 137
             // fold-adding chunk repairs of a 120 h run were stage 2 and up to 2.4e-3 m2)
