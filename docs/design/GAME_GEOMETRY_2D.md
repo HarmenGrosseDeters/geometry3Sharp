@@ -17,6 +17,12 @@ Why these are library work and not game code: each has an exact oracle that the 
 
 ---
 
+## Scope change of 2026-12-21 (owner)
+
+Item 1 (attribute-carrying booleans) is dropped, and with it every USINGZ option: no change to the vendored Clipper2 and no second copy. 2D games rarely need it: ground and wall textures are usually laid over the world by position; for a flat picture that is cut or shattered the texture position of a new point is an affine formula of the point, so an ordinary boolean is enough; only bent or stretched pictures differ, and there the position is looked up in the old triangle mesh. A short example (`docs/examples/Clipper2/TexturedCutExample.cs`) replaces the feature. This rests on how such games are usually built, not on a survey. Sections 0, 2.1 and 7.1 below are kept as the record of what was examined (pilot of 7.1: identical results, allocations 12 to 19 % higher with Z).
+
+---
+
 ## 0. Decision for the owner: how attributes cross the vendored Clipper2
 
 Item 1 needs to know, for every output vertex, where it came from. Clipper2 has a hook for this (`ZCallback`, compiled only with `USINGZ`), switched off in our vendored copy. Measured on 2026-12-21 (cloud container, net10.0):
