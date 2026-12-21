@@ -15,6 +15,8 @@ One page. Each rule comes from a mistake we made; where a workflow can check it,
 | 9 | Reuse a baseline when the inputs match (same commit, models, parameters) instead of re-running it. | Baseline re-runs on every arm. | By hand: name the baseline run id in `question`; rule 4 checks the match. |
 | 10 | After each run, report the time spent without a result (timeouts, out of memory, killed shards) as a share of the runner time. Above 20 %, fix the setup before the next run. | 41.5 % on run 50709943039. | By hand until the summary prints it. The 20 % is a chosen limit, not a measured optimum: the one measured run was at 41.5 %, setup alone is 5 to 15 % of a pilot job (1.5 to 3.5 min of 20). |
 
+A pilot may stop a variant only on a clear failure, never on a narrow difference: cautious early stopping saves time without losing good candidates, aggressive stopping discards them ([arXiv 2405.03389](https://arxiv.org/abs/2405.03389)).
+
 The queue check lets a dispatch through when the GitHub API call fails; the job summary then says "queue not checked".
 
 Dispatch order: pilot (5 models, canary) with `question`; read the result; only then `full_reason` and the full set, once, with the shard count from the estimate. Runs go from master (`ref` set explicitly). A dispatch from a branch uses that branch's workflow file, so a branch that has not merged master runs without the guard.
