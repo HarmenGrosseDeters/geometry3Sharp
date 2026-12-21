@@ -292,6 +292,7 @@ static class Program
         if (ok)
             WriteOFF(boolean.Result, fout);
         var r = new Dictionary<string, object> { ["ms"] = ms, ["ok"] = ok, ["phases"] = boolean.PhaseMilliseconds, ["counts"] = boolean.Counts, ["gc"] = gc };
+        r["cpu"] = CpuModel();   // PROBE (#2751, tool only): the runner's CPU, to tell hardware from code in cross-job ratios
 #if NET5_0_OR_GREATER
         r["jit_ms"] = jitMs;
         r["jit_methods"] = jitMethods;
@@ -340,6 +341,16 @@ static class Program
     // the settings for faceted CAD inputs, InputGrid = 2^(floor(log2(largest box dimension of the inputs)) - 20), a grid
     // relative to the size of the model (the exact snap of the inputs). The result is the pipeline's Result (closed,
     // reduced); "ok" is Status Success, an empty result included.
+    static string CpuModel()   // PROBE (#2751)
+    {
+        try {
+            foreach (string line in System.IO.File.ReadLines("/proc/cpuinfo"))
+                if (line.StartsWith("model name"))
+                    return line.Substring(line.IndexOf(':') + 1).Trim();
+        } catch (Exception) { }
+        return "unknown";
+    }
+
     static int RunPipeline(string fa, string fb, string op, string fout, string variant)
     {
         DMesh3 a = StandardMeshReader.ReadMesh(fa), b = StandardMeshReader.ReadMesh(fb);
