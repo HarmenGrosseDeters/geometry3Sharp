@@ -392,6 +392,8 @@ namespace gs
             // builder drop the corner and the result has a notch. Only a refused input runs again with those edges collapsed,
             // so every result of the runs before is unchanged; if this run refuses too, the refusal before it stands.
             string firstError = Error;
+            int firstPolyhedra = PolyhedraCount, firstContacts = Contacts;
+            bool firstClean = RoundingClean;
             needleRun = true;
             NeedleRuns = 1;
             bool collapsedOk = compute_with_fallbacks(compute_once);
@@ -402,6 +404,9 @@ namespace gs
                 Result = null;
                 Status = OffsetStatus.Failed;
                 Error = firstError;
+                PolyhedraCount = firstPolyhedra;
+                Contacts = firstContacts;
+                RoundingClean = firstClean;
             }
             return false;
         }

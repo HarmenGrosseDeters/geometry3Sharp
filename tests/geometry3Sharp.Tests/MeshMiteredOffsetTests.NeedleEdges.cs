@@ -241,6 +241,41 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, Run(Blade(1e-6), 0.05).NeedleRuns);
         }
 
+        static MeshMiteredOffset RefusedSplitBox(double split, MeshMiteredOffset.OffsetModes mode, double d)
+        {
+            DMesh3 m = new TrivialBox3Generator { Box = new Box3d(Vector3d.Zero, Vector3d.One) }.Generate().MakeDMesh();
+            Assert.Equal(MeshResult.Ok, m.SplitEdge(m.EdgeIndices().First(), out _, split));
+            var op = new MeshMiteredOffset {
+                Mesh = m, Mode = mode, Distance = d, ForceRefusedRunsForTests = 1, ForceNonRoundingRefusalFromRunForTests = 0
+            };
+            op.Compute();
+            return op;
+        }
+
+        // an empty inset of the collapse run does not replace a refusal, and nothing of that run stays in the outputs
+        [Fact]
+        public void CollapseRunThatIsEmpty_StaysTheFirstRefusal()
+        {
+            // (box half extents 1: the inset by 1.5 is empty)
+            var op = RefusedSplitBox(1e-9, MeshMiteredOffset.OffsetModes.Inward, 1.5);
+            Assert.Equal(1, op.NeedleRuns);
+            Assert.Equal(MeshMiteredOffset.OffsetStatus.Failed, op.Status);
+            Assert.Null(op.Result);
+            var single = RefusedSplitBox(0.5, MeshMiteredOffset.OffsetModes.Inward, 1.5);
+            Assert.Equal(0, single.NeedleRuns);
+            Assert.Equal(single.RoundingClean, op.RoundingClean);
+            Assert.Equal(single.Contacts, op.Contacts);
+            Assert.Equal(single.PolyhedraCount, op.PolyhedraCount);     // (the split box's, not the collapsed box's)
+        }
+
+        // at a small distance the limit is 1e-3 d (2e-8 here), not 1e-7 of the diagonal (3.5e-7)
+        [Fact]
+        public void CollapseLimit_FollowsASmallDistance()
+        {
+            Assert.Equal(1, RefusedSplitBox(5e-9, MeshMiteredOffset.OffsetModes.Outward, 2e-5).NeedleRuns);
+            Assert.Equal(0, RefusedSplitBox(5e-8, MeshMiteredOffset.OffsetModes.Outward, 2e-5).NeedleRuns);
+        }
+
         [Fact]
         public void CollapseShortEdges_MovesOnlyToAnUnmovedNeighbour()
         {
