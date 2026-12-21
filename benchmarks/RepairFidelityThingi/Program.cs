@@ -109,6 +109,7 @@ static class Program
             row["thin_removed"] = repair.ThinComponentsRemoved;
             row["used_input"] = repair.UsedInput;
             foreach (var kv in repair.PhaseMilliseconds) row["ms_" + kv.Key.Replace('.', '_')] = kv.Value;
+            row["ort_build_ms"] = MeshRepairOrientation.ProbeBuildMs; row["ort_stat_ms"] = MeshRepairOrientation.ProbeStatMs; row["ort_entries"] = MeshRepairOrientation.ProbeEntries; row["ort_splits"] = MeshRepairOrientation.ProbeSplits; row["ort_tris_tree"] = MeshRepairOrientation.ProbeTrisTree; row["ort_tris_all"] = MeshRepairOrientation.ProbeTrisAll; row["ort_calls"] = MeshRepairOrientation.ProbeCalls;   // (probe #2359)
             // the alpha wrap fallback's size record (#2430: is the wrap's output far larger than the input?): triangles before the simplification, the used alpha and
             // offset relative to the diagonal, and whether the result is the simplified wrap
             if (repair.AlphaWrap != null) {

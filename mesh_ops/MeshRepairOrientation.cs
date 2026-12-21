@@ -54,6 +54,7 @@ namespace gs
 		/// least 200 triangles and one per thousand of the component have a box of at least 100 times their area (decided per component); true: always; false: never (the plain tree).
 		/// </summary>
 		public bool? SplitLongTriangles = null;
+		public static long ProbeBuildMs, ProbeStatMs, ProbeEntries, ProbeSplits, ProbeTrisTree, ProbeTrisAll, ProbeCalls;      // (probe #2359, never merged)
 
 		internal int rayTreeComponents;     // (components of ComputeStatistics that used the ray tree of long triangles; for tests)
 
@@ -366,6 +367,11 @@ namespace gs
 
 		void compute_statistics(Component c)
 		{
+			var swc = System.Diagnostics.Stopwatch.StartNew(); Interlocked.Add(ref ProbeTrisAll, c.triangles.Count); try { compute_statistics_inner(c); } finally { Interlocked.Add(ref ProbeStatMs, swc.ElapsedMilliseconds); Interlocked.Increment(ref ProbeCalls); }
+		}
+
+		void compute_statistics_inner(Component c)
+		{
 			int NC = c.triangles.Count;
 			c.inFacing = c.outFacing = 0;
             double dist = 2 * finiteBounds.DiagonalLength;
@@ -381,7 +387,9 @@ namespace gs
                 // (the position in the order is the tie rule: the index in the component's own mesh, or the triangle id)
                 treeOrder = c.triangles.ToArray();
                 if (!own) Array.Sort(treeOrder);
+                var swb = System.Diagnostics.Stopwatch.StartNew();
                 rayTree = new OrientationRayTree(Mesh, treeOrder);
+                Interlocked.Add(ref ProbeBuildMs, swb.ElapsedMilliseconds); Interlocked.Add(ref ProbeEntries, rayTree.EntryCount); Interlocked.Add(ref ProbeSplits, rayTree.SplitTriangles); Interlocked.Add(ref ProbeTrisTree, treeOrder.Length);
                 Interlocked.Increment(ref rayTreeComponents);
             }
             if (own && rayTree == null) {
