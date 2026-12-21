@@ -791,7 +791,7 @@ namespace g3
 
                 MaxRoundingBound = maxBound;
 
-                if (touchSnap != null && (!clean || ForceNotCleanAfterTouchingAbsorptionForTest)) {
+                if (touchSnap != null && (!clean || (floorViolated && !touchSnap.FloorViolated) || ForceNotCleanAfterTouchingAbsorptionForTest)) {
                     // the absorption of a touching cavity did not give a clean result: return the clean one from before it
                     sheetKeys = touchSnap.SheetKeys;
                     finalPos = touchSnap.Pos;
@@ -1894,9 +1894,10 @@ namespace g3
                     return cancelled();
             }
 
-            // #3219: clean by the component floors but not by the floor of the extracted meshes (several components): run Stage 2 once
-            // more with that floor. Only such results change. The retry replaces the first result only if it passes every audit,
-            // the orientation audit included; else the first result stays and RoundingClean says that it is not clean.
+            // #3219: no defect by the component floors but a triangle below the floor of an extracted mesh (several components): run
+            // Stage 2 once more with that floor. Only such results change (one that the orientation audit below rejects too, which was
+            // not clean anyway). The retry replaces the first result only if it passes every audit, the orientation audit included, and
+            // meets the per-sheet floor; else the first result stays and RoundingClean says that it is not clean.
             if (sheetFloor != null && degenTris.Count == 0 && crossingPairs.Count == 0 && sharedThreeHits.Count == 0
                 && below_area_floor(workPos, trisArr, sheetsArr, vComp, compDiag, sheetFloor)) {
                 floorViolated = true;
@@ -1917,7 +1918,12 @@ namespace g3
                     add_phase_ms("policy_r2", phaseLapMs["policy_r2"]);
                     if (Cancellation.IsCancellationRequested)
                         return cancelled();
-                    if (retryDegen.Count == 0 && retryCrossing.Count == 0 && retryShared.Count == 0) {
+                    // (judged by the component floors and the per-sheet floor, not by the component floors that Policy R2 worked with:
+                    // those are stricter for a sheet that is in no large mesh)
+                    audit_global(stage1Pos, retryTris, retrySheets, sheetKeys, vComp, compDiag,
+                        out retryDegen, out retryCrossing, out retryShared);
+                    if (retryDegen.Count == 0 && retryCrossing.Count == 0 && retryShared.Count == 0
+                        && !below_area_floor(stage1Pos, retryTris, retrySheets, vComp, compDiag, sheetFloor)) {
                         ExactComplexFans retryFans = ExactComplexFans.OfSheets(arr, usedPts, sheetGlobalTris, sheetKeys);
                         retryFans.Merged = retryMerged;
                         audit_rounded_orientations(stage1Pos, retryTris, retrySheets, sheetKeys, retryFans,

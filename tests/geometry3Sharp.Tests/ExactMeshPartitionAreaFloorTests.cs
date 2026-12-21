@@ -216,6 +216,74 @@ namespace geometry3Sharp.Tests
             Assert.False(part.RoundingClean);
         }
 
+        // an interface triangle between its materials' floor and the union's is no defect and must not block the repair of another
+        // sheet's sliver
+        [Fact]
+        public void LegitimateInterfaceTriangle_DoesNotBlockTheRepair()
+        {
+            DMesh3 a = Chamfered(2e-4, Vector3d.Zero);
+            MeshEditor.Append(a, Chamfered(0.1, new Vector3d(-45, 0, 0)));
+            DMesh3 b = Chamfered(5e-6, new Vector3d(0.5, 0.5, 0.5));
+            MeshEditor.Append(b, Chamfered(0.1, new Vector3d(45, 0, 0)));
+            var part = new ExactMeshPartition(new[] { a, b }) {
+                Rule = PartitionMaterialRule.LowestIndexWins, EnableCoupledEscalation = false, AreaUnionMaterials = new[] { 1, 2 }
+            };
+            Assert.True(part.Compute(), part.Error);
+            Assert.True(part.RoundingClean, part.Error);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(part.ExtractMaterial(1)));
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(part.ExtractMaterial(2)));
+        }
+
+        // the absorption of a touching cavity is given up: the violation of the result from before it is reported
+        [Fact]
+        public void TouchingAbsorptionFallback_KeepsTheViolation()
+        {
+            var inputs = new List<DMesh3>(ExactMeshPartitionCavityGateTests.GrazingTetScene(1001382));
+            Vector3d c = inputs[0].GetBounds().Center;
+            DMesh3 extra = Chamfered(8e-5, c + new Vector3d(6, 0, 0));
+            MeshEditor.Append(extra, Chamfered(0.1, c + new Vector3d(96, 0, 0)));
+            inputs.Add(extra);
+            var part = new ExactMeshPartition(inputs.ToArray()) {
+                Rule = PartitionMaterialRule.HighestIndexWins, AbsorbThinCells = true, StrictRounding = true,
+                ForceNotCleanAfterTouchingAbsorptionForTest = true, AreaUnionMaterials = new[] { inputs.Count }
+            };
+            Assert.True(part.Compute(), part.Error);
+            Assert.Equal(1, part.Counts["partition_touching_absorption_fallbacks"]);
+            Assert.False(part.RoundingClean);
+        }
+
+        // the violation alone, present before the absorption too, does not give the absorption up
+        [Fact]
+        public void TouchingAbsorption_IsKeptWhenTheViolationWasThereBefore()
+        {
+            var inputs = new List<DMesh3>(ExactMeshPartitionCavityGateTests.GrazingTetScene(1001382));
+            Vector3d c = inputs[0].GetBounds().Center;
+            DMesh3 extra = Chamfered(8e-5, c + new Vector3d(6, 0, 0));
+            MeshEditor.Append(extra, Chamfered(0.1, c + new Vector3d(96, 0, 0)));
+            inputs.Add(extra);
+            var part = new ExactMeshPartition(inputs.ToArray()) {
+                Rule = PartitionMaterialRule.HighestIndexWins, AbsorbThinCells = true, StrictRounding = true,
+                AreaUnionMaterials = new[] { inputs.Count }
+            };
+            Assert.True(part.Compute(), part.Error);
+            Assert.False(part.Counts.ContainsKey("partition_touching_absorption_fallbacks"));
+            Assert.NotEmpty(part.AbsorbedCells);
+            Assert.False(part.RoundingClean);
+        }
+
+        [Fact]
+        public void SecondRun_ForgetsTheViolation()
+        {
+            DMesh3 input = Chamfered(8e-5, Vector3d.Zero);
+            MeshEditor.Append(input, Chamfered(0.1, new Vector3d(90, 0, 0)));
+            var part = new ExactMeshPartition(new[] { input }) { Rule = PartitionMaterialRule.HighestIndexWins, AreaUnionMaterials = new[] { 1 } };
+            Assert.True(part.Compute(), part.Error);
+            Assert.False(part.RoundingClean);
+            part.AreaUnionMaterials = null;
+            Assert.True(part.Compute(), part.Error);
+            Assert.True(part.RoundingClean);
+        }
+
         // the retry replaces the triangles, so their provenance must go with them; and a second run of one instance starts anew
         [Fact]
         public void Retry_KeepsProvenanceAndReuse()
