@@ -157,7 +157,7 @@ namespace g3 {
 
         // MinTriangleAreaRelative: edge [a,b] with opposite vertices c and d: a triangle of the flip is below the area floor and smaller than the
         // smaller of the two triangles it replaces (a NaN area never refuses)
-        bool flip_area_rejects(ref Vector3d vA, ref Vector3d vB, int c, int d)
+        internal bool flip_area_rejects(ref Vector3d vA, ref Vector3d vB, int c, int d)
         {
             Vector3d vC = mesh.GetVertex(c), vD = mesh.GetVertex(d);
             double n0 = 0.5 * (vD - vC).Cross(vB - vC).Length, n1 = 0.5 * (vC - vD).Cross(vA - vD).Length;
