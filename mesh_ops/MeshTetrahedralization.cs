@@ -347,7 +347,7 @@ namespace gs
         public TetTargetReport Targets;
         /// <summary>
         /// how far Result is from the input (#2964): volume drift and vertex distances, see TetMeshFidelity. Success does not bound it.
-        /// null if Compute() gave no Result or was cancelled.
+        /// null if Compute() gave no Result.
         /// </summary>
         public TetMeshFidelity Fidelity { get; private set; }
         /// <summary> tet_splits (inserted points), refused_floor, refused_surface (undone: the cavity reached the surface), unrefined_bad_tets </summary>
@@ -532,7 +532,7 @@ namespace gs
         {
             Fidelity = null;
             bool ok = ComputeCanonical();
-            if (Result != null && Mesh != null && Status != TetStatus.Cancelled)
+            if (Result != null && Mesh != null)
                 Fidelity = TetMeshFidelity.Measure(Result, Mesh);
             return ok;
         }

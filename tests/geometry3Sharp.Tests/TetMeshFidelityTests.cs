@@ -111,6 +111,23 @@ namespace geometry3Sharp.Tests
             Assert.Null(op.Fidelity);
         }
 
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void Compute_FidelityScalesWithTheInput(string frame)
+        {
+            Similarity s = Similarity.ByName(frame);
+            if (!s.IsExact)
+                return;     // (another frame gives another tet mesh, so other numbers)
+            DMesh3 box = Box(new Vector3d(4, 2, 1));
+            var a = new MeshTetrahedralization(box) { RelativeAlpha = 10 };
+            var b = new MeshTetrahedralization(Invariance.Transformed(box, s)) { RelativeAlpha = 10 };
+            Assert.True(a.Compute(), a.Error);
+            Assert.True(b.Compute(), b.Error);
+            Assert.Equal(a.Fidelity.VolumeDrift, b.Fidelity.VolumeDrift);
+            Assert.Equal(a.Fidelity.MaxBoundaryVertexToInput, b.Fidelity.MaxBoundaryVertexToInput / s.Scale);
+            Assert.Equal(a.Fidelity.MaxInputVertexToBoundary, b.Fidelity.MaxInputVertexToBoundary / s.Scale);
+        }
+
         // an inside-out input has the same solid, and a vertex in no triangle is no part of it
         [Fact]
         public void InsideOutInputAndUnusedVertex_ChangeNothing()
