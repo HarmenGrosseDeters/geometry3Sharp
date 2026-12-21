@@ -264,6 +264,9 @@ namespace LigniteDesktop
                 if (GwCalibrationText != null) GwCalibrationText.Text = "";
                 _qualityModel = null; UpdateQualityUi(null); UpdateLifecycleUi(null);
                 _lastCertSlope = null; UpdateCertifiedTerrainUi(null);
+                _lastEarthworksSlice = null;
+                Viewport.SetDesignSurface(null); Viewport.SetPushbackPhases(null); Viewport.SetRadarOverlay(null);
+                Viewport.ShowDesignSurface = false; Viewport.ShowPushbackPhases = false; Viewport.ShowRadarOverlay = false;
                 _conveyorEnabled = ConveyorEnabledCheck?.IsChecked == true;
                 ReadOptions();
                 RebuildDumpConveyor();
@@ -1927,6 +1930,12 @@ namespace LigniteDesktop
             }
             if (name == "design_certified_slope") {
                 return await await Dispatcher.InvokeAsync(() => ExecuteDesignCertifiedSlopeMcpToolAsync(args));
+            }
+            if (name == "evaluate_earthworks_slice") {
+                return await await Dispatcher.InvokeAsync(() => ExecuteEvaluateEarthworksSliceMcpToolAsync(args));
+            }
+            if (name == "set_earthworks_overlay") {
+                return await Dispatcher.InvokeAsync(() => ExecuteSetEarthworksOverlayTool(args));
             }
             if (name == "list_plans" || name == "save_plan" || name == "load_plan")
                 return await Dispatcher.InvokeAsync(() => ExecutePlanToolAsync(name, args).GetAwaiter().GetResult());
