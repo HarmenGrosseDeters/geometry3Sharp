@@ -13,11 +13,12 @@ namespace QuadJudging
     /// <summary> Runs QuadRemesher (default options or with its retries) or reads the output of another quad tool, and prints one JSON row with the verdict of QuadJudge. </summary>
     static class Program
     {
-        const string Usage = "usage: quad_judge <default|retries> <input_mesh> <edge_rel>\n       quad_judge external <input_mesh> <edge_rel> <quad_output.obj>";
+        const string Usage = "usage: quad_judge <default|retries> <input_mesh> <edge_rel>\n       quad_judge external <input_mesh> <edge_rel> <quad_output.obj>\n       quad_judge canary";
 
         static int Main(string[] args)
         {
             string mode = args.Length > 0 ? args[0] : "";
+            if (mode == "canary") return Canary();
             bool external = mode == "external";
             if ((!external && mode != "default" && mode != "retries") || args.Length != (external ? 4 : 3)
                 || !double.TryParse(args[2], NumberStyles.Float, CultureInfo.InvariantCulture, out double rel) || !(rel > 0 && rel < 1)) {
@@ -33,6 +34,21 @@ namespace QuadJudging
             }
             Console.WriteLine(JsonSerializer.Serialize(row));
             return 0;
+        }
+
+        /// <summary> a sphere judged against itself is clean, and every fold put into it is found; exit code 1 otherwise, so that a broken judge stops a run before it starts </summary>
+        static int Canary()
+        {
+            DMesh3 sphere = new Sphere3Generator_NormalizedCube { Radius = 1, EdgeVertices = 16 }.Generate().MakeDMesh();
+            var faces = new DPolyMesh();
+            foreach (int v in sphere.VertexIndices()) faces.AppendVertex(sphere.GetVertex(v));
+            foreach (int t in sphere.TriangleIndices()) { Index3i tv = sphere.GetTriangle(t); faces.AppendFace(new[] { tv.a, tv.b, tv.c }, 0); }
+            var j = new QuadJudge();
+            j.Compute(sphere, faces, 0.1);
+            QuadJudge.InjectedFolds(sphere, faces, 0.1, 20, 1, out int injected, out int found);
+            bool ok = j.Clean && injected >= 10 && found == injected;
+            Console.WriteLine("judge canary: clean " + j.Clean + ", folds found " + found + " of " + injected + ", " + (ok ? "ok" : "FAILED"));
+            return ok ? 0 : 1;
         }
 
         static void Run(string mode, string[] args, double rel, Dictionary<string, object> row)
@@ -63,6 +79,20 @@ namespace QuadJudging
             }
             if (!success) return;   // a refusal is not judged
 
+            // the row without a verdict first: if the judge fails or runs out of time, the result still counts as closed and as not judged
+            row["judge_status"] = "NotFinished";
+            Console.WriteLine(JsonSerializer.Serialize(row));
+            try {
+                Judge(mesh, result, edge, row);
+                row["judge_status"] = "Success";
+            } catch (Exception ex) {
+                row["judge_status"] = ex.GetType().Name;
+                row["clean"] = false;
+            }
+        }
+
+        static void Judge(DMesh3 mesh, DPolyMesh result, double edge, Dictionary<string, object> row)
+        {
             var swJudge = Stopwatch.StartNew();
             var j = new QuadJudge();
             j.Compute(mesh, result, edge);
@@ -75,9 +105,12 @@ namespace QuadJudging
             row["manifold"] = pm.IsManifold; row["boundary_v"] = pm.BoundaryVertices;
             if (pm.CornerDeviations.Length > 0) row["corner_p95"] = PolyMeshMetrics.Percentile(pm.CornerDeviations, 0.95);
             if (pm.Aspects.Length > 0) row["aspect_p95"] = PolyMeshMetrics.Percentile(pm.Aspects, 0.95);
-            row["tri_closed"] = j.TriClosed; row["topo_ok"] = j.TopologyOk;
+            row["tri_closed"] = j.TriClosed; row["topo_ok"] = j.TopologyOk; row["orient_ok"] = j.OrientationOk;
             row["folded"] = j.FoldedFaces; row["fold_crossed"] = j.CrossedFaces; row["fold_against"] = j.AgainstInput; row["fold_layers"] = j.LayeredTriangles;
             row["layers_no_turn"] = j.LayeredWithoutTurn; row["against_nearest"] = j.AgainstNearest; row["concave"] = j.ConcaveQuads; row["degenerate"] = j.DegenerateFaces; row["self_int"] = j.SelfIntersections;
+            var wide = new QuadJudge { OutputWindow = 1.0, InputWindow = 1.5 };   // sensitivity: the sheet test with a wider window
+            wide.Compute(mesh, result, edge, distance: false);
+            row["fold_layers_wide"] = wide.LayeredTriangles;
             row["h"] = Number(j.Hausdorff); row["h_out_in"] = Number(j.HausdorffOutToIn); row["h_in_out"] = Number(j.HausdorffInToOut);
             if (j.Clean) {
                 QuadJudge.InjectedFolds(mesh, result, edge, 20, 1, out int injected, out int found);

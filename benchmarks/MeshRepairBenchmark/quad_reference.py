@@ -21,6 +21,9 @@ import glob, json, math, os, resource, shutil, statistics, subprocess, sys, temp
 MEM_LIMIT = 6 << 30   # bytes per tool process: a huge input must fail one row, not take the runner down (shard 0 of run 48773770566 died on a 939k triangle model)
 
 
+JUDGE_TIMEOUT = 600   # seconds
+
+
 def limit_memory():
     resource.setrlimit(resource.RLIMIT_AS, (MEM_LIMIT, MEM_LIMIT))
 
@@ -289,18 +292,23 @@ def cmd_canary(args):
 
 
 def run_judge(mode, mesh, edge, timeout, output=None):
-    """The JSON row of tools/QuadJudge (mode default, retries or external)."""
+    """The JSON row of tools/QuadJudge (mode default, retries or external). timeout is for the remeshing alone, as for the external tools; the judge gets JUDGE_TIMEOUT on top.
+    The tool prints the row once before it judges, so a result whose judging fails still counts as closed (judge_status tells)."""
     t0 = time.monotonic()
     cmd = ["dotnet", os.environ["QUAD_JUDGE_DLL"], mode, mesh, str(edge)] + ([output] if output else [])
     try:
-        cp = subprocess.run(cmd, env=dict(os.environ, DOTNET_GCHeapHardLimit=format(MEM_LIMIT, "x")), capture_output=True, text=True, timeout=timeout)
-        lines = [x for x in cp.stdout.splitlines() if x.startswith("{")]
-        if cp.returncode == 0 and lines:
-            return json.loads(lines[-1])
-        err = "rc=%s: %s" % (cp.returncode, (cp.stderr or cp.stdout)[-160:])
-        status = "JudgeError"
-    except subprocess.TimeoutExpired:
-        err, status = "", "Timeout"
+        cp = subprocess.run(cmd, env=dict(os.environ, DOTNET_GCHeapHardLimit=format(MEM_LIMIT, "x")), capture_output=True, text=True, timeout=(0 if output else timeout) + JUDGE_TIMEOUT)
+        stdout, err, status = cp.stdout, "rc=%s: %s" % (cp.returncode, (cp.stderr or cp.stdout)[-160:]), "JudgeError"
+    except subprocess.TimeoutExpired as exc:
+        stdout, err, status = exc.stdout or "", "", "Timeout"
+        stdout = stdout.decode(errors="replace") if isinstance(stdout, bytes) else stdout
+    try:
+        lines = [x for x in stdout.splitlines() if x.startswith("{") and x.endswith("}")]
+        if lines:
+            row = json.loads(lines[-1])
+            if row.get("t_total_ms", 0) > timeout * 1000:
+                row.update(q_status="Timeout", clean=False)
+            return row
     except ValueError as exc:
         err, status = str(exc)[:160], "JudgeError"
     return {"q_status": status, "q_error": err, "clean": False, "t_total_ms": int((time.monotonic() - t0) * 1000)}
@@ -325,6 +333,8 @@ def cmd_run(args):
             continue
         rows = {}
         judge = bool(os.environ.get("QUAD_JUDGE_DLL"))
+        if judge and ours_env():
+            raise RuntimeError("cases/quad_ours_env.txt is not read with QUAD_JUDGE_DLL: the judge runs the default options or all retries")
         if "ours" in tools:
             rows["ours"] = run_judge("default", mesh, edge, timeout) if judge else bench(mesh, dict(ours_env(), BENCH_REPAIR="quad", BENCH_QUAD_EDGE=str(edge)), timeout)
         if "retries" in tools:
@@ -363,7 +373,7 @@ def cmd_run(args):
                 row.update({k: v for k, v in ev.items() if k not in ("file", "mode", "status", "load_ms")})
                 if judge and row.get("q_status") == "Success":
                     jr = run_judge("external", mesh, edge, timeout, dst)
-                    row.update({k: v for k, v in jr.items() if k not in ("id", "tool", "q_status", "t_total_ms", "target_faces")}, judge_status=jr.get("q_status"))
+                    row.update({k: v for k, v in jr.items() if k not in ("id", "tool", "q_status", "t_total_ms", "target_faces")}, judge_status=jr.get("judge_status", jr.get("q_status")))
                 rows[tool] = row
         for tool, row in rows.items():
             row["tool"] = tool
@@ -395,7 +405,7 @@ def load(out):
 
 
 def size_class(t):
-    return "<2k" if t < 2000 else "2-10k" if t < 10000 else "10-40k" if t < 40000 else "40-100k" if t < 100000 else ">100k"
+    return "?" if not t else "<2k" if t < 2000 else "2-10k" if t < 10000 else "10-40k" if t < 40000 else "40-100k" if t < 100000 else ">100k"
 
 
 def genus_class(e):
@@ -437,6 +447,7 @@ def not_clean_reasons(r):
         return ["not judged"]
     out = [name for key, name in (("fold_crossed", "crossed face"), ("fold_against", "against the input"), ("fold_layers", "layered")) if r.get(key)]
     out += ["degenerate face"] if r.get("degenerate") else []
+    out += ["inside out"] if not r.get("orient_ok", True) else []
     out += ["topology"] if not (r["topo_ok"] and r.get("tri_closed") and r.get("manifold")) else []
     out += ["distance"] if not (_is_num(r.get("h")) and r["h"] <= 1) else []
     return out
@@ -458,9 +469,9 @@ def clean_table(data):
 def cmd_report(args):
     data = load(args[0])
     print("# QuadRemesher against " + ", ".join(t for t in data if t != "ours") + "\n")
-    print("Success = closed, manifold, the input's Euler characteristic (the same judge for every tool).\n")
+    print("Success = closed, manifold, the input's Euler characteristic (external tools: quadeval; ours: QuadRemesher's own status, which checks the same).\n")
     if any("clean" in r for rows in data.values() for r in rows):
-        print("Clean = closed manifold of the input's topology, no folded or degenerate face, certified two-sided distance at most one target edge (tools/QuadJudge). "
+        print("Clean = closed manifold of the input's topology, no folded or degenerate face, not inside out, certified two-sided distance at most one target edge (tools/QuadJudge). "
               "At density = within a factor 2 of area / edge^2 faces.\n\n" + clean_table(data) + "\n")
         for tool, rows in data.items():
             count = {}

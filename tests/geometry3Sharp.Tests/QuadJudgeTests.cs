@@ -50,6 +50,13 @@ namespace geometry3Sharp.Tests
             return j;
         }
 
+        /// <summary> the flagged faces with their corners, for the message of a failing test </summary>
+        static string Tell(DPolyMesh m, QuadJudge j)
+        {
+            string List(string name, HashSet<int> ids) => ids.Count == 0 ? "" : name + " " + string.Join("; ", ids.Take(4).Select(f => string.Join(" ", m.GetFace(f).Select(v => { Vector3d p = m.GetVertex(v); return "(" + p.x.ToString("F3") + "," + p.y.ToString("F3") + "," + p.z.ToString("F3") + ")"; })))) + " | ";
+            return List("crossed", j.CrossedFaceIds) + List("against", j.AgainstInputIds) + List("layered", j.LayeredIds) + "h " + j.Hausdorff;
+        }
+
         static DMesh3 Plate(double thickness) => Box(Line(5, 10), Line(5, 10), Line(1, thickness)).ToDMesh3(out _);
 
         const double Thin = 0.2;
@@ -75,10 +82,9 @@ namespace geometry3Sharp.Tests
             Assert.True(j.Clean);
         }
 
-        [Fact]
-        public void ThinPlate_WithoutRimFaces_IsClean()
+        /// <summary> the thin plate as two sheets that share their outline (no rim faces); reverse: every face turned over </summary>
+        static DPolyMesh Rimless(bool reverse)
         {
-            // both sides share their outline: a dihedral of about 180 degrees along the rim that is no fold
             var m = new DPolyMesh(); int n = 10;
             var top = new int[n + 1, n + 1]; var bottom = new int[n + 1, n + 1];
             for (int i = 0; i <= n; ++i) for (int k = 0; k <= n; ++k) {
@@ -86,13 +92,96 @@ namespace geometry3Sharp.Tests
                 top[i, k] = m.AppendVertex(i, k, rim ? Thin / 2 : Thin);
                 bottom[i, k] = rim ? top[i, k] : m.AppendVertex(i, k, 0);
             }
+            void Q(params int[] q) { if (reverse) Array.Reverse(q); m.AppendFace(q, 0); }
             for (int i = 0; i < n; ++i) for (int k = 0; k < n; ++k) {
-                m.AppendFace(new[] { top[i, k], top[i + 1, k], top[i + 1, k + 1], top[i, k + 1] }, 0);
-                // the corner quads of the bottom keep three vertices with the top, so they are not the same face
-                m.AppendFace(new[] { bottom[i, k], bottom[i, k + 1], bottom[i + 1, k + 1], bottom[i + 1, k] }, 0);
+                Q(top[i, k], top[i + 1, k], top[i + 1, k + 1], top[i, k + 1]);
+                Q(bottom[i, k], bottom[i, k + 1], bottom[i + 1, k + 1], bottom[i + 1, k]);
             }
-            QuadJudge j = Judge(Plate(Thin), m);
+            return m;
+        }
+
+        [Fact]
+        public void ThinPlate_WithoutRimFaces_IsClean_ButNotInsideOut()
+        {
+            // a dihedral of about 180 degrees along the rim that is no fold
+            QuadJudge j = Judge(Plate(Thin), Rimless(false));
             Assert.Equal(0, j.FoldedFaces);
+            Assert.True(j.OrientationOk && j.Clean);
+            QuadJudge r = Judge(Plate(Thin), Rimless(true));   // each side faces as the other side of the input does, so no face test sees it
+            Assert.False(r.OrientationOk);
+            Assert.False(r.Clean);
+        }
+
+        [Fact]
+        public void ThinPlate_TopPushedThroughTheBottom_ShowsAsSelfIntersections()
+        {
+            DPolyMesh r = Box(Line(10, 10), Line(10, 10), Line(1, Thin), p => p.z > 0 && p.x > 0 && p.x < 10 && p.y > 0 && p.y < 10 ? new Vector3d(p.x, p.y, -0.3) : p);
+            QuadJudge j = Judge(Plate(Thin), r);
+            Assert.True(j.SelfIntersections > 0);   // no fold; the report gives this count next to Clean
+        }
+
+        [Theory]
+        [InlineData(4.27)]
+        [InlineData(4.69)]
+        [InlineData(4.31)]
+        public void ThinPlate_OneGridLineOfTheBottomMoved_IsClean(double x)
+        {
+            Assert.True(Judge(Plate(Thin), Box(Line(10, 10), Line(10, 10), Line(1, Thin), p => p.z == 0 && p.x == 4 && p.y > 0 && p.y < 10 ? new Vector3d(x, p.y, 0) : p)).Clean);
+        }
+
+        [Fact]
+        public void ALineThroughSharedEdges_MeetsOneSheet()
+        {
+            // the sample point of the top triangles is (0.31830988, 0.26794919, 0.41374093) of the corners: grid lines of the bottom put exactly there
+            foreach (double w in new[] { 0.31830988, 0.26794919, 0.41374093, 1 - 0.31830988, 1 - 0.26794919, 1 - 0.41374093 })
+                Assert.Equal(0, Judge(Plate(Thin), Box(Line(10, 10), Line(10, 10), Line(1, Thin), p => p.z == 0 && p.x == 4 && p.y > 0 && p.y < 10 ? new Vector3d(4 + w, p.y, 0) : p)).LayeredTriangles);
+        }
+
+        /// <summary> steep pleats of the review of PR 3241: sheets more than half an edge apart, and sheets oblique to the input </summary>
+        [Theory]
+        [InlineData(3, .2, 4.29, .22, 3.91, .69, 5.60, .93, 7.95, .38, 8, .2)]
+        [InlineData(3, .2, 3.59, 1.03, 7, .56, 6.75, .43, 7.95, .26, 8, .2)]
+        public void ThinPlate_SteepPleat_IsFound(double x0, double z0, double x1, double z1, double x2, double z2, double x3, double z3, double x4, double z4, double x5, double z5)
+        {
+            double[] xz = { x0, z0, x1, z1, x2, z2, x3, z3, x4, z4, x5, z5 };
+            DPolyMesh r = Box(Line(10, 10), Line(10, 10), Line(1, Thin), p => p.z > 0 && p.y > 0 && p.y < 10 && p.x >= 3 && p.x <= 8 ? new Vector3d(xz[2 * (int)p.x - 6], p.y, xz[2 * (int)p.x - 5]) : p);
+            QuadJudge j = Judge(Plate(Thin), r);
+            Assert.True(j.LayeredTriangles > 0, "crossed " + j.CrossedFaces);
+        }
+
+        [Fact]
+        public void MixedFaces_OnASphere_AreClean()
+        {
+            // triangles, quads and pentagons, on an input 8 times finer and 2 times coarser
+            foreach (int n in new[] { 64, 4 }) {
+                DMesh3 input = new Sphere3Generator_NormalizedCube { Radius = 1, EdgeVertices = n }.Generate().MakeDMesh();
+                DMesh3 coarse = new Sphere3Generator_NormalizedCube { Radius = 1, EdgeVertices = 8 }.Generate().MakeDMesh();
+                var m = new DPolyMesh();
+                foreach (int v in coarse.VertexIndices()) m.AppendVertex(coarse.GetVertex(v));
+                var done = new HashSet<int>();
+                foreach (int t in coarse.TriangleIndices()) {
+                    if (!done.Add(t)) continue;
+                    var ring = coarse.GetTriangle(t).array.ToList();
+                    int want = 3 + t % 3;
+                    for (bool grown = true; grown && ring.Count < want; ) {
+                        grown = false;
+                        for (int k = 0; k < ring.Count && !grown; ++k) {
+                            int e = coarse.FindEdge(ring[k], ring[(k + 1) % ring.Count]);
+                            Index2i et = coarse.GetEdgeT(e);
+                            int o = done.Contains(et.a) ? et.b : et.a;
+                            if (done.Contains(o)) continue;
+                            Index3i ot = coarse.GetTriangle(o);
+                            int apex = ot.array.First(v => v != ring[k] && v != ring[(k + 1) % ring.Count]);
+                            if (ring.Contains(apex)) continue;
+                            ring.Insert(k + 1, apex); done.Add(o); grown = true;
+                        }
+                    }
+                    m.AppendFace(ring.ToArray(), 0);
+                }
+                QuadJudge j = Judge(input, m, 0.25);
+                Assert.True(j.Metrics.Triangles > 0 && j.Metrics.Quads > 0 && j.Metrics.Pentagons > 0);
+                Assert.True(j.Clean, n + ": " + Tell(m, j) + " h " + j.Hausdorff);
+            }
         }
 
         [Fact]
@@ -171,7 +260,7 @@ namespace geometry3Sharp.Tests
             DMesh3 input = Box(new[] { 0, 5, 5 + 1e-3, 10 }, Line(5, 10), Line(1, 2), p => p.z > 1 && p.x > 5 ? new Vector3d(p.x, p.y, 1.6) : p).ToDMesh3(out _);
             DPolyMesh r = Box(Line(10, 10), Line(10, 10), Line(2, 2), p => p.z < 1.5 || p.x < 5 ? p : p.x == 5 ? new Vector3d(p.y % 10 == 0 ? 5 : 5.4, p.y, 2) : new Vector3d(p.x == 6 && p.y % 10 != 0 ? 4.6 : p.x, p.y, 1.6));   // (the side faces stay flat and simple)
             QuadJudge j = Judge(input, r);
-            Assert.Equal(0, j.FoldedFaces);
+            Assert.True(j.FoldedFaces == 0, Tell(r, j));
         }
 
         [Fact]
