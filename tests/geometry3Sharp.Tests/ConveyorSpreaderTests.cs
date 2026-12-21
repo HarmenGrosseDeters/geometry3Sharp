@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
@@ -4837,6 +4837,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(2.0, TerrainPlanner.BeltTypicalGradeDeg, 12);
             Assert.Equal(5.5, TerrainPlanner.BeltPreferredRampGradeDeg, 12);
             Assert.Equal(16.0, TerrainPlanner.BeltMaxGradeDeg, 12);
+            Assert.Equal(1.35, TerrainPlanner.BeltGentleDetourMaxRatio, 12);
             Assert.Equal(Math.Tan(2.0 * Math.PI / 180.0), NetworkPlan.TypicalSlope, 12);
             Assert.True(NetworkPlan.TypicalSlope < NetworkPlan.PlannedSlope);
             Assert.True(NetworkPlan.PlannedSlope < NetworkPlan.HardSlope);
@@ -4853,6 +4854,9 @@ namespace geometry3Sharp.Tests
             });
             var route = TerrainPlanner.PlanConveyorRoute(gentle, new Vector2(600f, 1000f), new Vector2(1400f, 1000f), 16f);
             Assert.True(route.Count >= 2);
+            double routeLen = 0.0;
+            for (int i = 0; i + 1 < route.Count; ++i) routeLen += Vector2.Distance(route[i], route[i + 1]);
+            Assert.True(routeLen <= 800.0 * TerrainPlanner.BeltGentleDetourMaxRatio, $"Expected detour <= 1.35x direct, got {routeLen:F1} m");
             double maxDeg = TerrainPlanner.MaxGradeDeg(gentle, route);
             Assert.True(maxDeg <= 2.5, $"Expected gentle ~2 deg route around ridge, got {maxDeg:F2} deg");
 

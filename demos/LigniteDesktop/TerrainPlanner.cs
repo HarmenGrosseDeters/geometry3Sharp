@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
@@ -359,17 +359,32 @@ namespace LigniteDesktop
             float fallback = Math.Max(maxSlopeDeg, 22f);
             if (fallback > candidates[candidates.Count - 1] + 0.1f) candidates.Add(fallback);
 
+            double directDist = Vector2.Distance(from, to);
+            List<Vector2> bestFallback = null;
             foreach (float deg in candidates) {
                 double tanMax = Math.Tan(deg * Math.PI / 180.0);
                 var path = SearchCoarse(s, from, to, tanMax, 40f);
                 if (path != null) {
                     path.Insert(0, from);
                     path.Add(to);
-                    return SimplifyToStraightFlights(s, path, tanMax, 45f);
+                    var route = SimplifyToStraightFlights(s, path, tanMax, 45f);
+                    if (deg >= maxSlopeDeg - 0.1f || PolylineLength(route) <= directDist * BeltGentleDetourMaxRatio)
+                        return route;
+                    if (bestFallback == null) bestFallback = route;
                 }
             }
-            return new List<Vector2> { from, to };
+            return bestFallback ?? new List<Vector2> { from, to };
         }
+
+        static double PolylineLength(IReadOnlyList<Vector2> pts)
+        {
+            double len = 0.0;
+            for (int i = 0; i + 1 < pts.Count; ++i) len += Vector2.Distance(pts[i], pts[i + 1]);
+            return len;
+        }
+
+        /// <summary> Maximum detour ratio (route length / direct distance) allowed when preferring gentler belt tiers below <c>maxSlopeDeg</c>. </summary>
+        public const double BeltGentleDetourMaxRatio = 1.35;
 
         /// <summary> Typical grade (degrees) of real unchanged conveyor corridors (#3146 Phase 2 median: 1.91 deg overall, 2.04 deg ramp legs). </summary>
         public const double BeltTypicalGradeDeg = 2.0;
