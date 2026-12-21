@@ -737,3 +737,8 @@ Report: https://claude.ai/artifact/Qz83HEfJEuusQFgUvh5Lih (coordinator message w
 4. Drop the goal of matching meshoptimizer's speed in the Reducer; clean results and the 20 s rule stay.
 5. Report the volume error of tet meshes before any more tet research.
 Also: #2978 ranks first in the boolean package; more parallel threads until 2026-12-24.
+
+## 2026-12-21 (Berlin 23:22): merge queue
+- Merged: #3222, #3223, #3225, #3226, #3231, #3233.
+- PRs that touch MeshMiteredOffset.cs merge one at a time; the next one merges master and gets a fresh full-ci first (coordinator).
+- 2D stack #3211/#3214/#3216/#3221/#3228 merges as one train after its three review fixes.
