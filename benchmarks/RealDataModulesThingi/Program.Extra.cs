@@ -379,6 +379,7 @@ static partial class Program
         ConvexPartitionChecks(A, B, diag);
         NavChecks(A, B, diag);
         VisibilityChecks(A, B, diag);
+        FractureChecks(A, B, diag);
     }
 
     // ConvexPartition2d (Hertel-Mehlhorn, issue 3210 feature 5) on the resolved polygons of both sections (Clipper2 union, even-odd: outers with holes, as a game
@@ -494,6 +495,54 @@ static partial class Program
         }
         row["nav_pairs"] = pairs; row["nav_brute_checked"] = bruteChecked; row["nav_max_ms"] = maxMs; row["nav_worst_detour"] = worstDetour;
         if (maxMs > 20000) Defect("nav_over_20s", maxMs / 1000.0);
+    }
+
+    // PolygonFracture2d.Voronoi (issue 3210 feature 2) on the three largest resolved section polygons: 40 seeded sites in the bounds. Per polygon:
+    // Success; the shard areas add up to the polygon area (perimeter times grid spacing); the mean of a shard's vertices (where inside it) is
+    // nearest to the shard's site; a second run gives the same vertices. Canary: four sites in a square give four shards of area 16.
+    static void FractureChecks(List<Polygon2d> A, List<Polygon2d> B, double diag)
+    {
+        var square = new GeneralPolygon2d(new Polygon2d(new[] { new Vector2d(0, 0), new Vector2d(8, 0), new Vector2d(8, 8), new Vector2d(0, 8) }));
+        var canary = PolygonFracture2d.Voronoi(square, new[] { new Vector2d(2, 2), new Vector2d(6, 2), new Vector2d(6, 6), new Vector2d(2, 6) });
+        if (!canary.Ok || canary.Shards.Count != 4 || canary.Shards.Any(s => s.Polygon.Area != 16.0)) Defect("fracture_canary", 1);
+        var opt = new Clipper2Options { FillRule = FillRule.EvenOdd };
+        var u = Clipper2Polygons.BooleanPaths(ClipType.Union, A.Concat(B).ToList(), new List<Polygon2d>(), opt);
+        if (!u.Ok) return;
+        var rng = new Rng(SeedOf("fracture", "slice2d"));
+        int polys = 0, shards = 0, merged = 0; long maxMs = 0; double worstArea = 0;
+        foreach (GeneralPolygon2d g in u.Polygons.OrderByDescending(p => p.Area).Take(3)) {
+            if (g.Outer == null || g.Outer.VertexCount < 3 || g.Area <= 1e-9 * diag * diag) continue;
+            ++polys;
+            AxisAlignedBox2d box = g.Outer.Bounds;
+            var sites = new Vector2d[40];
+            for (int i = 0; i < sites.Length; ++i)
+                sites[i] = new Vector2d(box.Min.x + box.Width * (rng.Below(1000000) / 1e6), box.Min.y + box.Height * (rng.Below(1000000) / 1e6));
+            var sw = Stopwatch.StartNew();
+            var res = PolygonFracture2d.Voronoi(g, sites);
+            maxMs = Math.Max(maxMs, sw.ElapsedMilliseconds);
+            if (!res.Ok) { Defect("fracture_status_" + res.Status, 1); row["fracture_detail"] = Head(res.Error); continue; }
+            shards += res.Shards.Count; merged += res.MergedSites.Count;
+            double perimeter = res.Shards.Sum(s => s.Polygon.Outer.ArcLength + s.Polygon.Holes.Sum(h => h.ArcLength));
+            double err = Math.Abs(res.Shards.Sum(s => s.Polygon.Area) - g.Area);
+            worstArea = Math.Max(worstArea, err / (diag * diag));
+            if (err > perimeter * res.Frame.Resolution + 1e-12 * diag * diag) Defect("fracture_area_mismatch", err / (diag * diag));
+            foreach (var s in res.Shards) {
+                // a point inside the shard: the mean of its outer vertices, where that lies inside (skipped otherwise)
+                Polygon2d o = s.Polygon.Outer;
+                Vector2d mean = Vector2d.Zero;
+                foreach (Vector2d v in o.Vertices) mean += v;
+                mean /= o.VertexCount;
+                if (!o.Contains(mean) || s.Polygon.Holes.Any(h => h.Contains(mean))) continue;
+                double own = sites[s.Site].Distance(mean), best = sites.Min(q => q.Distance(mean));
+                if (own > best + 1e-6 * diag) Defect("fracture_wrong_site", (own - best) / diag);
+            }
+            var again = PolygonFracture2d.Voronoi(g, sites);
+            if (!again.Ok || !again.Shards.SelectMany(s => s.Polygon.Outer.Vertices).SequenceEqual(res.Shards.SelectMany(s => s.Polygon.Outer.Vertices)))
+                Defect("fracture_not_deterministic", 1);
+        }
+        row["fracture_polygons"] = polys; row["fracture_shards"] = shards; row["fracture_merged_sites"] = merged;
+        row["fracture_max_ms"] = maxMs; row["fracture_worst_area_err"] = worstArea;
+        if (maxMs > 20000) Defect("fracture_over_20s", maxMs / 1000.0);
     }
 
     static Vector2d TriCentroid(ConstrainedMesh2 m, int t) { Index3i tr = m.Triangles[t]; return (m.Vertices[tr.a] + m.Vertices[tr.b] + m.Vertices[tr.c]) / 3.0; }

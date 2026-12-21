@@ -12,6 +12,12 @@ S. Hertel and K. Mehlhorn, *Fast Triangulation of the Plane with Respect to Simp
 
 ---
 
+## 2D Voronoi fracture (`PolygonFracture2d`)
+
+The Voronoi diagram as the dual of the Delaunay triangulation (textbook material, eg M. de Berg et al., *Computational Geometry: Algorithms and Applications*, chapters 7 and 9, cited from memory). Closing the outer cells with four far auxiliary points and computing each vertex once in exact integer arithmetic on the grid are our own formulation; no code read. The idea of fracturing by Voronoi cells is common game practice. Patent check: the construction is decades old; no database search was done for the fracture use.
+
+---
+
 ## 2D visibility (`Visibility2d`)
 
 F. Bungiu, M. Hemmer, J. Hershberger, K. Huang and A. Kröller, *Efficient Computation of Visibility Polygons*, arXiv:1403.3905, 2014, read in full (2026-12-21): section 3.3, triangular expansion on a constrained Delaunay triangulation; worst case `O(n h)` for `h` holes. Implemented from the paper; the authors' CGAL package (GPL) was not read. Patent check: a web search for patents on the method found none (2026-12-21, not a formal database search); the method is from 2014, so this check is weaker than for the other 2D features.
