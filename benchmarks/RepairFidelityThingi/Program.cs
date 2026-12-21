@@ -90,6 +90,10 @@ static class Program
             return 0;
         }
         try {
+            var trace = new List<Dictionary<string, object>>();
+            var probeTree = new DMeshAABBTree3(new DMesh3(mesh), true);
+            var total = Stopwatch.StartNew();
+            MeshRobustRepair.ProbeTrace = (stage, tm) => trace.Add(Snapshot(stage, tm, probeTree, diag, total.ElapsedMilliseconds));
             var repair = new MeshRobustRepair(new DMesh3(mesh)) { SafeRounding = rounding };
             var sw = Stopwatch.StartNew();
             bool ok = repair.Apply();
@@ -119,6 +123,10 @@ static class Program
                 row["wrap_coarsening"] = repair.AlphaWrapCoarsening;
             }
             DMesh3 result = repair.Mesh;
+            MeshRobustRepair.ProbeTrace = null;
+            if (result != null) trace.Add(Snapshot("final", result, probeTree, diag, total.ElapsedMilliseconds));
+            foreach (var t in trace) Console.Error.WriteLine("trace " + id + " " + JsonSerializer.Serialize(t));
+            row["trace"] = trace;
             row["tris_out"] = result?.TriangleCount ?? 0;
             string notClean = result == null || result.TriangleCount == 0 ? "empty" : MeshRobustRepair.NotCleanReason(result, true);
             if (!string.IsNullOrEmpty(notClean)) row["not_clean"] = Head(notClean);
@@ -135,11 +143,16 @@ static class Program
     // the measures of a result against the input (all below the repair itself: they also judge the result of another tool)
     // (stderr markers: a case that times out has no row, and the last marker names the stage it hung in; see #2818)
     static readonly Stopwatch measureClock = Stopwatch.StartNew();
-    static void Mark(string stage) { Console.Error.WriteLine("measure_stage " + stage + " t_ms=" + measureClock.ElapsedMilliseconds); }
+    static Dictionary<string, object> markRow;
+    static void Mark(string stage) {
+        Console.Error.WriteLine("measure_stage " + stage + " t_ms=" + measureClock.ElapsedMilliseconds);
+        if (markRow != null) markRow["t_at_" + stage] = measureClock.ElapsedMilliseconds;
+    }
 
     static void Measure(Dictionary<string, object> row, DMesh3 mesh0, DMesh3 result, double diag, double budget)
     {
         measureClock.Restart();
+        markRow = row;
         Mark("start");
         // the reference: an input whose triangles disagree in orientation along some edges has no winding number solid (patches of opposite orientation make the
         // winding number non-integer and the signed volume a sum of both signs); the repair reads it as the one consistent orientation of the surface (up to the
@@ -234,7 +247,49 @@ static class Program
         row["hd_ms"] = sw3.ElapsedMilliseconds;
         row["hd_ok"] = hdOk;
         row["hd_converged"] = hd.Converged;
+        Mark("end");
         if (hdOk) { row["hd_res_in"] = hd.UpperBound / diag; row["hd_res_in_lo"] = hd.LowerBound / diag; } else row["hd_timeout"] = true;
+    }
+
+    // PROBE: per stage, the closed components of near-zero volume (|V| < 1e-9 diag^3 of that component's mesh, the census rule of #3202) and the
+    // distance to the input of up to 100000 triangles (corners, edge midpoints, centroid) over the input's diagonal (#3195)
+    static Dictionary<string, object> Snapshot(string stage, DMesh3 m, DMeshAABBTree3 input, double diag, long t)
+    {
+        var o = new Dictionary<string, object> { ["stage"] = stage, ["t_ms"] = t };
+        if (m == null) return o;
+        o["tris"] = m.TriangleCount;
+        var cc = new MeshConnectedComponents(m); cc.FindConnectedT();
+        double d = MeshRepairMetrics.TriangleBounds(m).DiagonalLength;
+        int nz = 0, neg = 0, open = 0; var nzTris = new List<int>();
+        foreach (var comp in cc.Components) {
+            bool isOpen = false;
+            foreach (int tid in comp.Indices) {
+                Index3i te = m.GetTriEdges(tid);
+                if (m.IsBoundaryEdge(te.a) || m.IsBoundaryEdge(te.b) || m.IsBoundaryEdge(te.c)) { isOpen = true; break; }
+            }
+            if (isOpen) { ++open; continue; }
+            double v = MeshMeasurements.VolumeArea(m, comp.Indices, m.GetVertex).x;
+            if (v < 0) ++neg;
+            if (Math.Abs(v) < 1e-9 * d * d * d) { ++nz; if (nzTris.Count < 16) nzTris.Add(comp.Indices.Length); }
+        }
+        o["comps"] = cc.Count; o["open_comps"] = open; o["near_zero"] = nz; o["negative"] = neg; o["near_zero_tris"] = nzTris;
+        double area = 0, far = 0, max = 0, cut = 1e-3 * diag;
+        int stride = Math.Max(1, m.TriangleCount / 100000), i = 0, farTris = 0;
+        foreach (int tid in m.TriangleIndices()) {
+            if (i++ % stride != 0) continue;
+            Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero; m.GetTriVertices(tid, ref a, ref b, ref c);
+            double worst = 0;
+            foreach (var p in new[] { a, b, c, (a + b) / 2, (b + c) / 2, (c + a) / 2, (a + b + c) / 3 }) {
+                input.FindNearestTriangle(p, out double d2);
+                worst = Math.Max(worst, Math.Sqrt(d2));
+            }
+            double ar = Vector3d.Cross(b - a, c - a).Length / 2;
+            area += ar;
+            if (worst > cut) { far += ar; ++farTris; }
+            max = Math.Max(max, worst);
+        }
+        o["max_dist"] = max / diag; o["far_tris"] = farTris; o["far_area_share"] = area > 0 ? far / area : 0;
+        return o;
     }
 
     // RepairFidelityThingi <input> compare <result> [budget_s] [label]: the same measures for a result file of another tool (an external repair, black box)

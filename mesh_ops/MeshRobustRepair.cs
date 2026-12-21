@@ -594,6 +594,9 @@ namespace gs
         }
 
         /// <summary> the mesh is modified by the repair stage (see class comment) </summary>
+        /// <summary> PROBE ONLY, never merged (#3202, #3195): called with every intermediate mesh </summary>
+        public static Action<string, DMesh3> ProbeTrace;
+
         public MeshRobustRepair(DMesh3 mesh)
         {
             Mesh = mesh;
@@ -1013,6 +1016,7 @@ namespace gs
         bool apply_reported_inner()
         {
             end_phase("pre_input");
+            ProbeTrace?.Invoke("apply_entry", Mesh);
             // (#2011) the qualifying curved open sheets capped first; the lost-area report compares with the input as given
             DMesh3 lostAreaInput = MeasureLostArea ? new DMesh3(Mesh) : null;
             // (not with RepairF or ConfigureRepair: the caller's repair stage, or its settings, own the hole filling)
@@ -1020,6 +1024,7 @@ namespace gs
             CurvedSheetsCapped = RepairF == null && ConfigureRepair == null ? CapCurvedSheets(Mesh, out refusedCaps) : 0;
             CurvedSheetCapsRefused = refusedCaps;
             end_phase("pre_cap_sheets");
+            ProbeTrace?.Invoke("capped_sheets=" + CurvedSheetsCapped, Mesh);
             string skipped;
             List<MeshRobustRepairLostParts.Part> parts = null;
             if (NoLostPartCheck)
@@ -1886,6 +1891,8 @@ namespace gs
             if (MinVolumeIoU > 0)
                 wrapGuardInput = reference;
             end_phase("pre_core");
+            ProbeTrace?.Invoke("core_input", Mesh);
+            ProbeTrace?.Invoke("reference", reference);
             DMesh3 result;
             if (RepairF != null) {
                 result = RepairF(Mesh);
@@ -1917,6 +1924,7 @@ namespace gs
                 result = repair.Mesh;
             }
             end_phase("repair");
+            ProbeTrace?.Invoke("repair_stage", result);
             if (CancelF())
                 return false;
             // (#2609) the repair stage orients every closed component outward, which turns a cavity of the input (an inward shell inside an outward one) into an
@@ -3453,6 +3461,7 @@ namespace gs
             m = DropThinComponents(m, out int thin, out double thinArea, ZeroVolumeUlpsLog, ZeroVolumeProvenance ? () => provenance_positions(input) : (Func<HashSet<Vector3d>>)null);
             bool closed = ExactMeshBoolean.IsWindingClosed(m);
             add_phase("exact.closed", timer.ElapsedMilliseconds); timer.Restart();
+            ProbeTrace?.Invoke("resolve_in from_input=" + (from == input) + " orient_by_input=" + orientByInput + " dropped_thin=" + thin, m);
             if (closed == false) {
                 ExactResolveReason = "not closed (winding number)";
                 // (a scale cannot change that: the retry relative to the largest component is not tried for it)
@@ -3489,6 +3498,7 @@ namespace gs
                 ExactResolveRounding = resolve.Rounding;
                 SeparatedRounding = null;
                 add_phase("exact.resolve", timer.ElapsedMilliseconds); timer.Restart();
+                if (res != null) ProbeTrace?.Invoke("resolve_raw round=" + round, res);
                 ExactResolveRoundsUsed++;
                 ExactResolvePrecomputedSelfPairsUsed += resolve.ArrangementUsedPrecomputedSelfPairs;
                 // (a rounding that kept components only because their removal would have emptied a thin input's result,
@@ -3525,6 +3535,7 @@ namespace gs
                 }
                 // where solids touch (at a vertex or along an edge) Resolve gives manifold sheets with duplicated
                 // vertices, which touch: separate them minimally
+                ProbeTrace?.Invoke("resolve_cleaned edited=" + editedAfterRounding, res);
                 var separated = new List<int>();
                 SeparateTouchingVertices(res, SeparateFraction, separated);
                 // (the separation can make new slivers and intersections: repaired again; without moves the safe
@@ -3570,6 +3581,7 @@ namespace gs
                     }
                     ExactRoundingEdits.Add(new Index2i(first.Collapses + first.Flips + first.Moves + first.Zips + first.VertexRemovals + first.RemovedTriangles, edits));
                 }
+                ProbeTrace?.Invoke("resolve_separated moved=" + separated.Count, res);
                 reason = not_clean_reason(res, false);
                 // (clean but for the degenerate area of NotCleanReason: the rest of the checks as for a clean one)
                 bool onlyScale = relativeScale && reason == "degenerate triangles" && not_clean_reason_at_scale(res, applyCache?.Inverted) == "";
