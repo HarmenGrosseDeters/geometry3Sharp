@@ -271,6 +271,19 @@ namespace geometry3Sharp.Tests
             Assert.False(part.RoundingClean);
         }
 
+        // a violation that only the absorption brings gives the absorption up, and the result from before it is clean again
+        [Fact]
+        public void TouchingAbsorption_IsGivenUpForANewViolation()
+        {
+            var part = new ExactMeshPartition(ExactMeshPartitionCavityGateTests.GrazingTetScene(1001382)) {
+                Rule = PartitionMaterialRule.HighestIndexWins, AbsorbThinCells = true, StrictRounding = true,
+                ForceViolationAfterTouchingAbsorptionForTest = true
+            };
+            Assert.True(part.Compute(), part.Error);
+            Assert.Equal(1, part.Counts["partition_touching_absorption_fallbacks"]);
+            Assert.True(part.RoundingClean);
+        }
+
         [Fact]
         public void SecondRun_ForgetsTheViolation()
         {

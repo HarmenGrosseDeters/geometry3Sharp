@@ -228,6 +228,7 @@ namespace g3
         internal bool ArrangementSingleShard { get; set; } = false;
         /// <summary>Test hook (#2203): the rounding pass after an absorption of a touching cavity is taken as not clean, to test the fallback.</summary>
         internal bool ForceNotCleanAfterTouchingAbsorptionForTest { get; set; } = false;
+        internal bool ForceViolationAfterTouchingAbsorptionForTest { get; set; } = false;
 
         // #2203: the clean result before an absorption of a touching cavity, returned if the pass after it is not clean (decision (b):
         // a touching cavity never costs a clean result)
@@ -791,6 +792,8 @@ namespace g3
 
                 MaxRoundingBound = maxBound;
 
+                if (touchSnap != null && ForceViolationAfterTouchingAbsorptionForTest)
+                    floorViolated = true;
                 if (touchSnap != null && (!clean || (floorViolated && !touchSnap.FloorViolated) || ForceNotCleanAfterTouchingAbsorptionForTest)) {
                     // the absorption of a touching cavity did not give a clean result: return the clean one from before it
                     sheetKeys = touchSnap.SheetKeys;
