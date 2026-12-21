@@ -723,6 +723,9 @@ Measured 2026-12-20 on master 6d9f0f22019d06d24a5f13939dfb16974a7448c0 (issue #2
 - *The ratio depends on the runner's CPU.* The same 100 normal pairs, same job, ours warm / Manifold first call: 2.6-3.2x on Intel
   Xeon runners (6975P-C, 8573C), 3.0-4.1x on AMD EPYC (9V74, 7763; thingi-pairs 50702494794, 50702504786). The 3.6x below came from
   one job and is not a fixed property; compare ratios only within one job and with the CPU logged.
+- *Target definition (owner 2026-12-21).* The 2x Manifold target is the median over pairs across Intel and AMD runners, with
+  the CPU model and the canary logged per row. Current value on that basis (the two CPU-logged jobs above, 100 normal pairs each,
+  ours warm / Manifold first call): **3.36x union, 2.93x difference**.
 - *Steady state.* One boolean keeps getting faster for about 10 runs in one process, on both sides (ours 1.5x, Manifold 1.4x from
   the second to the steady run), so the ratio at steady state is only 5-9 % lower (thingi-pairs 50696888711, 50699292054).
 - *Warm basis and the runner ceiling.* The timed rows of `boolean-trace` are runs 1-3 of a fresh process, 1.58x (normal) and
