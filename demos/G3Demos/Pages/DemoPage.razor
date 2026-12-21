@@ -89,6 +89,23 @@
                 <label>Tool half size: @swp.ToolSize.ToString("F2", CultureInfo.InvariantCulture)
                     <input id="sweep-value" type="range" min="0.04" max="0.2" step="0.02" @bind="swp.ToolSize" @bind:event="onchange" @bind:after="Changed" /></label>
             }
+            @if (tab == "decomp") {
+                <h2>Convex decomposition</h2>
+                <p class="muted">Cuts a closed solid into watertight parts whose convex hulls fit within a concavity threshold: the input of a physics engine or a collision test. Every part must be clean, every hull strictly convex, and the parts must add up to the input volume. The input must be a clean closed solid; there is no auto-repair.</p>
+                <label>Shape
+                    <select @bind="dcp.Shape" @bind:after="Changed">
+                        <option value="lbracket">L-bracket with bore</option>
+                        <option value="flange">flange</option>
+                        <option value="tblock">T-shaped block</option>
+                        <option value="ublock">U-shaped block</option>
+                        @if (HasUploadedMesh(uploadedA)) { <option value="uploaded">uploaded: @uploadedA.FileName</option> }
+                    </select></label>
+                <label>Concavity threshold: @dcp.Concavity.ToString("F2", CultureInfo.InvariantCulture)
+                    <input id="decomp-value" type="range" min="0.04" max="0.2" step="0.02" @bind="dcp.Concavity" @bind:event="onchange" @bind:after="Changed" /></label>
+                <label>Max pieces: @dcp.MaxHulls
+                    <input type="range" min="4" max="32" step="4" @bind="dcp.MaxHulls" @bind:event="onchange" @bind:after="Changed" /></label>
+                <label class="check"><input type="checkbox" @bind="dcp.ShowHulls" @bind:after="Changed" /> Show the convex hulls instead of the parts</label>
+            }
             @if (tab == "terrain-offset") {
                 <h2>Terrain offset</h2>
                 <p class="muted">A surface at a constant distance <b>above</b> a terrain (clearance, keep-out, minimum cover for flight or cable paths) or <b>below</b> it (excavation depth, trench), with the exact normal and few triangles. It covers the terrain's XY footprint only. An uploaded mesh is used as a height field (z over XY).</p>
@@ -802,6 +819,7 @@
         ("terrain-offset", "Terrain offset"),
         ("certified-remesh", "Certified remesh"),
         ("sweep", "Minkowski & sweep"),
+        ("decomp", "Convex decomposition"),
         ("dig-game", "Tunnel digger"),
         ("mine-game", "Lignite mine")
     };
@@ -824,6 +842,7 @@
     TerrainOffsetParams top = new TerrainOffsetParams();
     CertifiedRemeshParams crp = new CertifiedRemeshParams();
     SweepParams swp = new SweepParams();
+    DecompParams dcp = new DecompParams();
 
     UploadedMesh uploadedA, uploadedB;
     bool recenterUpload = true;
@@ -937,6 +956,7 @@
             case "terrain-offset": top.Scene = "uploaded"; break;
             case "certified-remesh": crp.Shape = "uploaded"; break;
             case "sweep": swp.Scene = "uploaded"; break;
+            case "decomp": dcp.Shape = "uploaded"; break;
         }
     }
 
@@ -1051,6 +1071,7 @@
                     "terrain-offset" => TerrainOffsetDemo.Compute(top, uploadedA),
                     "certified-remesh" => CertifiedRemeshDemo.Compute(crp, uploadedA),
                     "sweep" => SweepDemo.Compute(swp, uploadedA),
+                    "decomp" => DecompDemo.Compute(dcp, uploadedA),
                     _ => BooleanDemo.Compute(bp, uploadedA, uploadedB)
                 };
                 results[tab] = result;
