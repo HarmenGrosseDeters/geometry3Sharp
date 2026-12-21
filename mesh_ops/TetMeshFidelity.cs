@@ -7,14 +7,18 @@ namespace gs
     /// <summary>
     /// How far a tet mesh is from the surface it was made from (#2964). TetStatus.Success of MeshTetrahedralization says that
     /// the tets are valid, not that they follow the input: they fill the alpha wrap, which lies outside the input by about one offset
-    /// and bridges what is narrower than alpha. On a thin slab (6000 x 6000 x 70) the default alpha gives 15 % more volume.
-    /// Measure says how much it is for one result; a larger RelativeAlpha (or MaxSurfaceDeviation) makes it smaller.
+    /// and bridges what is narrower than alpha. On a thin slab (6000 x 6000 x 70) the defaults give about 41 % more volume.
+    /// Measure says how much it is for one result. Where the drift is the offset shell, as on that slab, a larger RelativeOffset makes it
+    /// smaller (2400 instead of 600: about 10 %); RelativeAlpha and MaxSurfaceDeviation act on bridged concavities, not on the offset.
     /// </summary>
     public sealed class TetMeshFidelity
     {
         /// <summary>
-        /// (volume of the tets - volume enclosed by the input) / volume enclosed by the input. NaN if the input is not closed, not
-        /// consistently oriented or encloses no volume. A cavity filled by FillEnclosedCavities counts as drift.
+        /// (volume of the tets - volume enclosed by the input) / volume enclosed by the input. The latter is the signed volume (the sum
+        /// over all triangles), which is the solid's volume only for shells that do not overlap or nest, apart from cavities oriented
+        /// inward: overlapping, nested equally oriented or oppositely oriented separate shells give a wrong reference. NaN if the input is
+        /// not closed (by shared vertices), not consistently oriented or has a signed volume of 0. A cavity filled by
+        /// FillEnclosedCavities counts as drift. Like the distances, meant for coordinates whose squares and cubes are normal numbers.
         /// </summary>
         public double VolumeDrift { get; private set; }
         /// <summary> the largest distance of a boundary vertex of the tet mesh to the input surface </summary>
@@ -34,7 +38,7 @@ namespace gs
                 VolumeDrift = double.NaN, MaxBoundaryVertexToInput = double.NaN, MaxInputVertexToBoundary = double.NaN
             };
             DMesh3 boundary = result.ToSurfaceMesh();
-            if (input.TriangleCount == 0 || boundary.TriangleCount == 0)
+            if (input.TriangleCount == 0 || boundary.TriangleCount == 0 || result.Tets.Count == 0)
                 return fidelity;
             fidelity.MaxBoundaryVertexToInput = max_vertex_distance(boundary, input);
             fidelity.MaxInputVertexToBoundary = max_vertex_distance(input, boundary);

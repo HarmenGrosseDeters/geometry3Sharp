@@ -80,16 +80,30 @@ namespace geometry3Sharp.Tests
             Assert.True(double.IsNaN(f.VolumeDrift) && double.IsNaN(f.MaxBoundaryVertexToInput) && double.IsNaN(f.MaxInputVertexToBoundary));
         }
 
-        // #2964: Success, and 15 % more volume than the input
-        [Fact]
-        public void ThinSlabAtTheDefaults_ReportsItsDrift()
+        // #2964: Success, and 41 % more volume than the input, which the offset makes smaller
+        [Theory]
+        [InlineData(600, 0.41, 14.14)]
+        [InlineData(2400, 0.10, 5.30)]
+        public void ThinSlab_ReportsItsDrift(double relativeOffset, double drift, double distance)
         {
             DMesh3 slab = Box(new Vector3d(3000, 3000, 35));
-            var op = new MeshTetrahedralization(slab);
+            var op = new MeshTetrahedralization(slab) { RelativeOffset = relativeOffset };
             Assert.True(op.Compute(), op.Error);
             TetMeshFidelity f = TetMeshFidelity.Measure(op.Result, slab);
-            Assert.InRange(f.VolumeDrift, 0.05, 0.5);
-            Assert.InRange(f.MaxBoundaryVertexToInput, 2.0, 30.0);
+            Assert.InRange(f.VolumeDrift, drift - 0.02, drift + 0.02);
+            Assert.InRange(f.MaxBoundaryVertexToInput, 0.9 * distance, 1.1 * distance);
+        }
+
+        // an inside-out input has the same solid, and a vertex in no triangle is no part of it
+        [Fact]
+        public void InsideOutInputAndUnusedVertex_ChangeNothing()
+        {
+            DMesh3 box = Box(new Vector3d(4, 2, 1));
+            box.ReverseOrientation();
+            box.AppendVertex(new Vector3d(100, 100, 100));
+            TetMeshFidelity f = TetMeshFidelity.Measure(BoxTets(4, 2, 0.5), box);
+            Assert.Equal(-0.5, f.VolumeDrift);
+            Assert.Equal(0.5, f.MaxInputVertexToBoundary);
         }
     }
 }
