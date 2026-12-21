@@ -502,4 +502,87 @@ namespace LigniteDesktop
             _pausedEvent.Dispose();
         }
     }
+
+    /// <summary> Summary percentiles of recent render frame intervals and CPU render-callback durations (milliseconds). </summary>
+    public readonly struct FrameTimeSnapshot
+    {
+        public readonly int SampleCount;
+        public readonly double P50Ms;
+        public readonly double P95Ms;
+        public readonly double MaxMs;
+        public readonly double CpuP50Ms;
+        public readonly double CpuP95Ms;
+        public FrameTimeSnapshot(int sampleCount, double p50Ms, double p95Ms, double maxMs, double cpuP50Ms, double cpuP95Ms)
+        {
+            SampleCount = sampleCount; P50Ms = p50Ms; P95Ms = p95Ms; MaxMs = maxMs; CpuP50Ms = cpuP50Ms; CpuP95Ms = cpuP95Ms;
+        }
+    }
+
+    /// <summary>
+    /// Rolling ring-buffer tracker for render frame-to-frame intervals and CPU render-callback durations.
+    /// Zero allocations on <see cref="Record"/>; computes nearest-rank p50/p95/max on demand.
+    /// </summary>
+    public sealed class FrameTimeTracker
+    {
+        readonly object _sync = new object();
+        readonly double[] _frameMs;
+        readonly double[] _cpuMs;
+        readonly double[] _scratch;
+        int _head, _count;
+
+        public FrameTimeTracker(int capacity = 240)
+        {
+            if (capacity < 1) throw new ArgumentOutOfRangeException(nameof(capacity));
+            _frameMs = new double[capacity];
+            _cpuMs = new double[capacity];
+            _scratch = new double[capacity];
+        }
+
+        public void Record(double frameMs, double cpuMs)
+        {
+            if (!double.IsFinite(frameMs) || frameMs < 0.0) return;
+            if (!double.IsFinite(cpuMs) || cpuMs < 0.0) cpuMs = 0.0;
+            lock (_sync) {
+                _frameMs[_head] = frameMs;
+                _cpuMs[_head] = cpuMs;
+                _head = (_head + 1) % _frameMs.Length;
+                if (_count < _frameMs.Length) _count++;
+            }
+        }
+
+        public void Reset()
+        {
+            lock (_sync) {
+                _head = 0;
+                _count = 0;
+            }
+        }
+
+        static double Percentile(double[] sorted, int n, double p)
+        {
+            if (n <= 0) return 0.0;
+            int idx = (int)Math.Ceiling(p * n) - 1;
+            return sorted[Math.Clamp(idx, 0, n - 1)];
+        }
+
+        public FrameTimeSnapshot Snapshot()
+        {
+            lock (_sync) {
+                int n = _count;
+                if (n == 0) return default;
+
+                Array.Copy(_frameMs, 0, _scratch, 0, n);
+                Array.Sort(_scratch, 0, n);
+                double p50 = Percentile(_scratch, n, 0.50);
+                double p95 = Percentile(_scratch, n, 0.95);
+                double max = _scratch[n - 1];
+
+                Array.Copy(_cpuMs, 0, _scratch, 0, n);
+                Array.Sort(_scratch, 0, n);
+                double cpuP50 = Percentile(_scratch, n, 0.50);
+                double cpuP95 = Percentile(_scratch, n, 0.95);
+                return new FrameTimeSnapshot(n, p50, p95, max, cpuP50, cpuP95);
+            }
+        }
+    }
 }

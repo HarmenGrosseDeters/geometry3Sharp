@@ -4,7 +4,7 @@ import tempfile
 import unittest
 
 import alpha_wrap_fix_star as pilot
-from check_pilot_obligations import ROOT, run_test, source_contract
+from check_pilot_obligations import ROOT, run_test, source_contract, read_source
 
 
 class AlphaWrapFixStarZ3Tests(unittest.TestCase):
@@ -50,7 +50,7 @@ class AlphaWrapFixStarZ3Tests(unittest.TestCase):
                 with tempfile.TemporaryDirectory() as tmp:
                     dst = Path(tmp) / pilot.WRAP_SOURCE
                     dst.parent.mkdir(parents=True, exist_ok=True)
-                    text = (ROOT / pilot.WRAP_SOURCE).read_text(encoding='utf-8-sig')
+                    text = read_source(pilot.WRAP_SOURCE)
                     self.assertIn(old, text)
                     dst.write_text(text.replace(old, new, 1), encoding='utf-8')
                     with self.assertRaises(ValueError):

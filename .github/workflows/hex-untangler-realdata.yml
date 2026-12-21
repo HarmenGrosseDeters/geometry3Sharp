@@ -1,0 +1,333 @@
+name: Hex untangler real-data sample (Thingi10K)
+
+# Runner workflow for the pre-registered "hex untangler on real data to acceptance" package (#3092).
+# Manual only (workflow_dispatch; no push, pull_request, or schedule triggers).
+# Thingi10K models (benchmarks/VolumetricUntanglerBenchmark/runner/thingi_100_ids.txt) are fetched from
+# Hugging Face at run time on GitHub-hosted runners and deleted immediately after each mesh finishes:
+# no mesh bytes are committed or uploaded, only CSV result rows, machine metadata, and summaries.
+# Dual checkout (scripts/ from default branch, work/ from inputs.ref) mirrors benchmark-ab.yml.
+# Runs `selftest` (unit tests + 6 procedural canaries via --runner-canaries) before any shard starts.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Library and benchmark ref (full commit SHA, branch, or tag; must contain --single-mesh)'
+        default: 'master'
+      tracks:
+        description: 'Comma-separated tracks to run (subset of 1a,1b,2)'
+        default: '1a,1b,2'
+      shards:
+        description: 'Number of shard jobs (1 to 6)'
+        default: '4'
+      only_shard:
+        description: 'Pilot mode: run only this shard (0 to shards-1); empty runs all shards'
+        default: ''
+      ids:
+        description: 'Optional space-separated numeric Thingi10K IDs (empty uses thingi_100_ids.txt)'
+        default: ''
+      timeout_s:
+        description: 'Hard per-mesh process timeout in seconds (20 to 300; untangler CancelF cap is 30 s, 20 s rule audited at 20.0 s)'
+        default: '60'
+      invariance_limit:
+        description: 'Track 2 real meshes (>=500 hexes) on shard 0 checked for 2^k and serial==parallel bit-identity (0 to 20)'
+        default: '10'
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  REF: ${{ inputs.ref || 'master' }}
+  TRACKS: ${{ inputs.tracks || '1a,1b,2' }}
+  SHARDS: ${{ inputs.shards || '4' }}
+  ONLY_SHARD: ${{ inputs.only_shard || '' }}
+  IDS: ${{ inputs.ids || '' }}
+  TIMEOUT_S: ${{ inputs.timeout_s || '60' }}
+  INVARIANCE_LIMIT: ${{ inputs.invariance_limit || '10' }}
+
+concurrency:
+  group: hex-untangler-realdata-${{ inputs.ref || 'master' }}-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  selftest:
+    if: github.repository == 'harmengrossedeters/geometry3Sharp'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      matrix: ${{ steps.validate.outputs.matrix }}
+      shards_n: ${{ steps.validate.outputs.shards_n }}
+    steps:
+      - name: Validate workflow inputs
+        id: validate
+        run: |
+          python3 -I - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os, re
+
+          def num(name, lo, hi):
+              v = os.environ[name]
+              if not re.fullmatch(r"[0-9]+", v) or not lo <= int(v) <= hi:
+                  raise SystemExit(f"input {name}={v!r} outside {lo}..{hi}")
+              return int(v)
+
+          n = num("SHARDS", 1, 6)
+          num("TIMEOUT_S", 20, 300)
+          num("INVARIANCE_LIMIT", 0, 20)
+
+          tracks = [t.strip() for t in os.environ["TRACKS"].split(",") if t.strip()]
+          if not tracks or any(t not in {"1a", "1b", "2"} for t in tracks):
+              raise SystemExit(f"input tracks={os.environ['TRACKS']!r} must be comma-separated subset of 1a,1b,2")
+
+          ids = os.environ.get("IDS", "")
+          if not re.fullmatch(r"[0-9 ]*", ids):
+              raise SystemExit("input ids must contain numeric IDs separated by spaces")
+
+          only = os.environ.get("ONLY_SHARD", "")
+          if only != "":
+              if not re.fullmatch(r"[0-9]+", only) or int(only) >= n:
+                  raise SystemExit(f"input only_shard={only!r} outside 0..{n - 1}")
+              matrix = [int(only)]
+          else:
+              matrix = list(range(n))
+
+          print("matrix=" + json.dumps(matrix))
+          print(f"shards_n={n}")
+          PY
+      - uses: actions/checkout@v4
+        with:
+          path: scripts
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.REF }}
+          path: work
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Log commit and runner metadata
+        run: |
+          mkdir -p out
+          {
+            echo "ref=$REF"
+            echo "commit=$(git -C work rev-parse HEAD)"
+            echo "scripts_commit=$(git -C scripts rev-parse HEAD)"
+            echo "cpus=$(nproc)"
+            echo "dotnet=$(dotnet --version)"
+          } | tee out/lib_sha.txt >> "$GITHUB_STEP_SUMMARY"
+      - name: Verify ref provides --single-mesh runner mode
+        run: |
+          if ! grep -q -- '--single-mesh' work/benchmarks/VolumetricUntanglerBenchmark/Program.cs; then
+            echo "::error::ref '$REF' lacks --single-mesh in benchmarks/VolumetricUntanglerBenchmark/Program.cs"
+            exit 1
+          fi
+          if ! grep -q -- '--runner-canaries' work/benchmarks/VolumetricUntanglerBenchmark/Program.cs; then
+            echo "::error::ref '$REF' lacks --runner-canaries in benchmarks/VolumetricUntanglerBenchmark/Program.cs"
+            exit 1
+          fi
+      - name: Run summarizer unit tests
+        run: python3 -I scripts/benchmarks/VolumetricUntanglerBenchmark/runner/test_summarize_untangler.py -v
+      - name: Build benchmark
+        run: dotnet build work/benchmarks/VolumetricUntanglerBenchmark/VolumetricUntanglerBenchmark.csproj -c Release
+      - name: Run procedural canaries (gate)
+        shell: bash
+        run: |
+          set -euo pipefail
+          BIN=work/benchmarks/VolumetricUntanglerBenchmark/bin/Release/net10.0/VolumetricUntanglerBenchmark.dll
+          dotnet "$BIN" --runner-canaries --out out/canaries.csv
+          cat out/canaries.csv >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: selftest
+          path: |
+            out/canaries.csv
+            out/lib_sha.txt
+          if-no-files-found: ignore
+
+  shard:
+    needs: selftest
+    if: github.repository == 'harmengrossedeters/geometry3Sharp'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        shard: ${{ fromJSON(needs.selftest.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: scripts
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.REF }}
+          path: work
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Build benchmark
+        run: |
+          mkdir -p out
+          dotnet build work/benchmarks/VolumetricUntanglerBenchmark/VolumetricUntanglerBenchmark.csproj -c Release
+          {
+            echo "shard=${{ matrix.shard }}"
+            echo "commit=$(git -C work rev-parse HEAD)"
+            echo "cpus=$(nproc)"
+            lscpu | grep -E "Model name|^CPU\(s\)" || true
+          } > "out/machine-${{ matrix.shard }}.txt"
+          git -C work rev-parse HEAD > out/lib_sha.txt
+      - name: Select shard IDs and run one mesh at a time (delete each mesh after use)
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARDS_N: ${{ needs.selftest.outputs.shards_n }}
+        run: |
+          set -euo pipefail
+          HEADER="track,dataset,name,hexes,free_vtx,bquads,status,fail_class,init_invalid,final_invalid,stages,sweeps,untangle_s,prep_s,min_sj,oracle_ok,boundary_exact,pow2_exact,par_exact,inv_on_bnd,inv_interior,inv_with_2d_fold,folded_bquads,edge_folded_bquads,cad_flip_bquads,reflex_bquads,collapsed_bquads,note"
+          LIST=scripts/benchmarks/VolumetricUntanglerBenchmark/runner/thingi_100_ids.txt
+          if [ -n "${IDS// /}" ]; then
+            printf '%s\n' $IDS > "$RUNNER_TEMP/list.txt"
+            LIST="$RUNNER_TEMP/list.txt"
+          fi
+          awk -v s="$SHARD" -v n="$SHARDS_N" 'NF && (i++ % n) == s' "$LIST" > "$RUNNER_TEMP/ids.txt"
+          wc -l < "$RUNNER_TEMP/ids.txt"
+          [ -s "$RUNNER_TEMP/ids.txt" ] || exit 0
+
+          (cd scripts/benchmarks/MeshRepairBenchmark && python3 fetch_data.py --ids "$RUNNER_TEMP/ids.txt")
+
+          BIN=work/benchmarks/VolumetricUntanglerBenchmark/bin/Release/net10.0/VolumetricUntanglerBenchmark.dll
+          INV_LIM="$INVARIANCE_LIMIT"
+          if [ "$SHARD" != "0" ]; then INV_LIM=0; fi
+          touch out/failed.txt
+
+          ensure_fallback_row() {
+            local tr="$1" track_name="$2" id="$3" rc="$4" elapsed="$5"
+            local csv="out/${tr}-s${SHARD}.csv"
+            local st="Exception" fc="E_Other" note="process exit ${rc}"
+            if [ "$rc" = "124" ]; then
+              st="Cancelled"
+              fc="T_Timeout"
+              note="hard process timeout (${TIMEOUT_S}s)"
+            fi
+            [ -s "$csv" ] || echo "$HEADER" > "$csv"
+            if ! grep -q ",${id}," "$csv"; then
+              echo "${track_name},thingi,${id},0,0,0,${st},${fc},0,0,0,0,${elapsed}.0000,0.0000,,False,False,,,0,0,0,0,0,0,0,0,${note}" >> "$csv"
+            fi
+          }
+
+          IFS=',' read -r -a TRACK_ARR <<< "$TRACKS"
+          while read -r id; do
+            f=$(ls scripts/benchmarks/MeshRepairBenchmark/data/ids/meshes/"$id".* 2>/dev/null | head -1 || true)
+            if [ -z "$f" ]; then
+              echo "$id: missing fetched file"
+              printf '%s\tmissing\n' "$id" >> out/failed.txt
+              for tr in "${TRACK_ARR[@]}"; do
+                tr=$(echo "$tr" | xargs)
+                case "$tr" in
+                  1a) ensure_fallback_row "1a" "1A-raw-pillow" "$id" "missing" "0" ;;
+                  1b) ensure_fallback_row "1b" "1B-projected" "$id" "missing" "0" ;;
+                  2)  ensure_fallback_row "2"  "2-perturbed"  "$id" "missing" "0" ;;
+                esac
+              done
+              continue
+            fi
+            start=$(date +%s)
+            rc=0
+            timeout -k 10 "$TIMEOUT_S" dotnet "$BIN" \
+              --single-mesh "$f" --id "$id" --tracks "$TRACKS" \
+              --inv-limit "$INV_LIM" --inv-state "$RUNNER_TEMP/inv_count.txt" \
+              --out-1a "out/1a-s$SHARD.csv" --out-1b "out/1b-s$SHARD.csv" --out-2 "out/2-s$SHARD.csv" \
+              > "$RUNNER_TEMP/$id.log" 2>&1 < /dev/null || rc=$?
+            rm -f "$f"
+            elapsed=$(( $(date +%s) - start ))
+            echo "$id: exit=$rc elapsed=${elapsed}s"
+            if [ "$rc" != "0" ]; then
+              printf '%s\t%s\n' "$id" "$rc" >> out/failed.txt
+              tail -5 "$RUNNER_TEMP/$id.log" || true
+              for tr in "${TRACK_ARR[@]}"; do
+                tr=$(echo "$tr" | xargs)
+                case "$tr" in
+                  1a) ensure_fallback_row "1a" "1A-raw-pillow" "$id" "$rc" "$elapsed" ;;
+                  1b) ensure_fallback_row "1b" "1B-projected" "$id" "$rc" "$elapsed" ;;
+                  2)  ensure_fallback_row "2"  "2-perturbed"  "$id" "$rc" "$elapsed" ;;
+                esac
+              done
+            fi
+          done < "$RUNNER_TEMP/ids.txt"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shard-${{ matrix.shard }}
+          path: |
+            out/*.csv
+            out/failed.txt
+            out/machine-*.txt
+            out/lib_sha.txt
+          if-no-files-found: ignore
+
+  summary:
+    needs: [selftest, shard]
+    if: ${{ !cancelled() && needs.selftest.result == 'success' && github.repository == 'harmengrossedeters/geometry3Sharp' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: scripts
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          path: art
+      - name: Merge shard CSVs and summarize (including 20 s rule audit)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p merged
+          LIST=scripts/benchmarks/VolumetricUntanglerBenchmark/runner/thingi_100_ids.txt
+          if [ -n "${IDS// /}" ]; then
+            printf '%s\n' $IDS > "$RUNNER_TEMP/ids_base.txt"
+            LIST="$RUNNER_TEMP/ids_base.txt"
+          fi
+          if [ -n "$ONLY_SHARD" ]; then
+            awk -v s="$ONLY_SHARD" -v n="$SHARDS" 'NF && (i++ % n) == s' "$LIST" > "$RUNNER_TEMP/expected_ids.txt"
+            LIST="$RUNNER_TEMP/expected_ids.txt"
+          fi
+
+          merge_csv() {
+            local pattern="$1" out="$2"
+            local first=1
+            for f in $(find art -name "$pattern" | sort); do
+              if [ "$first" = 1 ]; then
+                cat "$f" > "$out"
+                first=0
+              else
+                tail -n +2 "$f" >> "$out"
+              fi
+            done
+          }
+
+          merge_csv "1a-s*.csv" merged/1a.csv
+          merge_csv "1b-s*.csv" merged/1b.csv
+          merge_csv "2-s*.csv" merged/2.csv
+
+          ARGS=(--expected-ids "$LIST" --max-single-s 20.0 --out-md merged/summary.md)
+          [ -f art/selftest/canaries.csv ] && ARGS+=(--canaries art/selftest/canaries.csv)
+          [ -s merged/1a.csv ] && ARGS+=(--track-1a merged/1a.csv)
+          [ -s merged/1b.csv ] && ARGS+=(--track-1b merged/1b.csv)
+          [ -s merged/2.csv ] && ARGS+=(--track-2 merged/2.csv)
+
+          rc=0
+          python3 -I scripts/benchmarks/VolumetricUntanglerBenchmark/runner/summarize_untangler.py "${ARGS[@]}" >> "$GITHUB_STEP_SUMMARY" || rc=$?
+          echo "=== SUMMARY.md ==="
+          cat merged/summary.md
+          echo "=== END SUMMARY.md ==="
+          exit "$rc"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: summary
+          path: merged/
+          if-no-files-found: ignore

@@ -25,6 +25,10 @@ The [Then and Now series](tutorials/README.md) revisits those topics using compi
 - [Tutorial 2 — Mesh Simplification (`Reducer`, `PartitionedReducer`, `MeshEnvelope`)](tutorials/02-mesh-simplification.md) ([Tutorial02MeshSimplificationExample.cs](../examples/Tutorial02MeshSimplificationExample.cs))
 - [Tutorial 3 — Remeshing, Quality, Adaptive Sizing, and Repair](tutorials/03-remeshing-and-repair.md) ([Tutorial03RemeshingAndRepairExample.cs](../examples/Tutorial03RemeshingAndRepairExample.cs))
 - [Tutorial 4 — Booleans, Contouring, and Offsets (`ExactMesh`, `SolidBooleanPipeline`, `DualContouring`, `MeshOffset`, `MeshMiteredOffset`)](tutorials/04-booleans-and-offsets.md) ([Tutorial04BooleansAndOffsetsExample.cs](../examples/Tutorial04BooleansAndOffsetsExample.cs))
+- [Tutorial 5 — Voxels, Winding Numbers, and Solidify (`MeshWindingNumberSolidify`, `NestingAmbiguous`, `CheckInsideOut`)](tutorials/05-voxels-winding-and-solidify.md) ([Tutorial05VoxelsWindingAndSolidifyExample.cs](../examples/Tutorial05VoxelsWindingAndSolidifyExample.cs))
+- [Tutorial 6 — Implicit Modeling, Thin Shells, and Lattices (`TwoLevelMarchingTetrahedra`, `TpmsLattice`, `ContourLoftStack`)](tutorials/06-implicit-modeling-and-lattices.md) ([Tutorial06ImplicitAndLatticesExample.cs](../examples/Tutorial06ImplicitAndLatticesExample.cs))
+- [Tutorial 7 — `DMesh3` Internals, Provenance, Intrinsic Triangulations, and Geodesics](tutorials/07-dmesh3-provenance-and-geodesics.md) ([Tutorial07DMesh3ProvenanceAndGeodesicsExample.cs](../examples/Tutorial07DMesh3ProvenanceAndGeodesicsExample.cs))
+- [Tutorial 8 — Point Clouds, Ground Filtering, and Surface Reconstruction (`PointCloudNormals`, `PointCloudSurface`, `ClothSimulationFilter`, `MeshAlphaWrap`)](tutorials/08-point-clouds-and-reconstruction.md) ([Tutorial08PointCloudsAndReconstructionExample.cs](../examples/Tutorial08PointCloudsAndReconstructionExample.cs))
 
 ## Related Upstream & Community Branches
 

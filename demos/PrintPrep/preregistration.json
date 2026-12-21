@@ -1,0 +1,37 @@
+{
+  "run_id": "printprep-v1",
+  "schema_version": 1,
+  "locked_before_thingi10k": true,
+  "prng_seed": 20261220,
+  "parameters": {
+    "wall_thickness_ratio": 0.02,
+    "layer_height_ratio": 0.005,
+    "max_layers": 200,
+    "extrusion_width_ratio": 0.004,
+    "perimeter_count": 3,
+    "infill_spacing_ratio": 0.02,
+    "overhang_max_deg": 45.0,
+    "offset_relative_cell_size": 0.25,
+    "offset_max_grid_nodes": 64000000,
+    "offset_max_stored_nodes": 10000000,
+    "slice_mode": "copy_per_layer",
+    "scale_exponents": [-10, -3, 0, 3, 10],
+    "single_op_perf_flag_seconds": 20.0,
+    "per_model_timeout_seconds": 120.0
+  },
+  "tolerances": {
+    "hollow_volume_rel_tol": 1e-9,
+    "slice_area_rel_tol": 1e-9,
+    "wall_thickness_grid_margin_ratio": 0.02,
+    "scale_bit_identical": true,
+    "allow_perimeter_crossings": false,
+    "allow_self_intersections": false
+  },
+  "samples": {
+    "stage1_count": 50,
+    "stage2_count": 50,
+    "stage3_count": 500,
+    "stage1_scale_sweep_count": 10,
+    "stage3_scale_sweep_count": 25
+  }
+}

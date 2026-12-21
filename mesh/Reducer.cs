@@ -151,7 +151,7 @@ namespace g3
         /// If set, a collapse is only done if its new triangles intersect no other triangle (exact test,
         /// ExactTriangleIntersection.IntersectsBeyondShared, against a grid of the current triangles), so
         /// the reduction cannot push the surface through nearby parts of itself (thin walls, narrow gaps).
-        /// Folds are prevented by the usual flip check. Costs about 2-3x the reduction time.
+        /// Folds are prevented by the usual flip check. Also rejects a 6-to-4 closed-shell collapse that would invert or flatten the shell (#3069). Costs about 2-3x the reduction time.
         /// </summary>
         public bool PreventSelfIntersections = false;
 
@@ -204,10 +204,24 @@ namespace g3
         /// degrees, can fold the surface over (meshoptimizer issue 346). Where the absorbed normals nearly cancel (a
         /// sharp crease, the rim of a thin plate: the reference shorter than ReferenceNormalMinLength of their summed
         /// lengths) the reference says nothing, and only the usual flip check applies.
+        /// Also rejects a 6-to-4 closed-shell collapse that would invert or flatten the shell (#3069).
         /// The references are taken from the mesh at the start of each reduction, like the quadrics. False gives the
         /// reductions of upstream geometry3Sharp.
         /// </summary>
         public bool PreventFoldOver = true;
+        /// <summary>
+        /// A collapse is refused if it creates a triangle with an area below this fraction of the squared diagonal of the
+        /// bounds of the mesh (at the start of the reduction) that is smaller than the triangle it replaces (#3108). 1e-12 is the
+        /// degenerate area of <c>MeshRobustRepair.NotCleanReason</c>: a clean input stays free of degenerate triangles (a small
+        /// triangle in a large mesh can fall below it although its shape is good, so MinCollapseTriangleQuality does not catch it).
+        /// Default 1e-12 (owner decision 2026-12-20, on also without PreventSelfIntersections: the plain path has no self-intersection
+        /// guard, its clean results depend on the collapse order, and the floor lowers its not-clean share in every order tested).
+        /// 0 turns it off (upstream 1.0.324 behaviour). The bound is taken from the
+        /// bounds of the mesh the Reducer starts on, so PartitionedReducer applies it with the bounds of each slab (a slab's floor is
+        /// not above the floor of the whole mesh; that result is deterministic for a given slab count, not equal to the serial one).
+        /// It is not combined with CollapseQualityAgainstWorst: a collapse that exception allows is still refused if it breaks the floor.
+        /// </summary>
+        public double MinCollapseTriangleAreaRelative = 1e-12;
         /// <summary>
         /// (PreventFoldOver) a new triangle with two boundary edges, eg one on three consecutive vertices of a straight
         /// border after an interior vertex was collapsed onto the border, must have a dot of more than this with its

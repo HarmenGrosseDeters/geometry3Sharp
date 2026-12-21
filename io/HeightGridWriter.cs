@@ -45,5 +45,17 @@ namespace g3
                 w.Write("\n");
             }
         }
+
+        /// <summary>Writes a GeoTIFF height raster file via <see cref="GeoTiffWriter"/>.</summary>
+        public static GeoTiffWriteResult WriteGeoTiffFile(string path, HeightGrid grid, GeoTiffWriteOptions options = null)
+        {
+            return GeoTiffWriter.WriteFile(path, grid, options);
+        }
+
+        /// <summary>Writes a GeoTIFF height raster stream via <see cref="GeoTiffWriter"/>.</summary>
+        public static GeoTiffWriteResult WriteGeoTiff(Stream stream, HeightGrid grid, GeoTiffWriteOptions options = null)
+        {
+            return GeoTiffWriter.Write(stream, grid, options);
+        }
     }
 }

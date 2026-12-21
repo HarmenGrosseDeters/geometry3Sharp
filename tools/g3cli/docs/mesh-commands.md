@@ -200,6 +200,23 @@ g3cli passage_wrap part.stl wrapped.stl --pins @pins.json --offset-ratio 30 --ma
 
 ---
 
+## `sweep`
+
+Exact polyhedral translational swept volume (`ExactMeshSweptVolume`, `M ⊕ polyline`) of a closed, outward-oriented tool mesh along a single translation or piecewise-linear polyline. Rigid rotations are not implemented in this version.
+
+```bash
+g3cli sweep tool.stl swept.stl --dx 3 --dy 0 --dz 0
+g3cli sweep tool.stl swept.stl --path '[[0,0,0],[3,0,0],[3,0.5,0],[0,0.5,0]]'
+g3cli sweep tool.stl cut.stl --path @path.json --subtract stock.stl
+```
+
+- **Path (required, pick one mode):** Either a single translation (`--dx`, `--dy`, `--dz`, finite in `[-1e100, 1e100]`) or `--path` (inline JSON `[[x,y,z], ...]` or `@file.json`, up to 4 MB and 50,000 waypoints; `@file.json` must differ from `output`).
+- **Subtraction (`--subtract <mesh>`):** Builds the unrounded world-space 2-cycle (`BuildExactSweepCycle()`) and subtracts it from the workpiece in one `ExactMeshBoolean(Difference)` with one final rounding. Cannot be combined with `--track-segments`, and `<mesh>` must differ from `output`.
+- **Options:** `--safe-rounding` (default `true`), `--simplify-flat-regions` (default `true`), `--track-segments` (default `false`), `--batch-segments` (default `16`, `0` = single arrangement), `--max-pieces` (default `0`), `--repair-retry-orders` (`0..3`), `--self-intersections`, `--binary`, `--timeout-ms` (cooperative cancellation, exit `5` with no output).
+- **Outputs & failures:** Reports `mode` (`"sweep"` or `"subtract"`), `waypoints`, `segments`, `cancelled_triangle_pairs` (`null` in `subtract` mode), `used_batched_tree`, `contacts`, `rounding_clean`, `sweep_status`, optional `boolean` (in `subtract` mode), `input_mesh`, and `mesh`. Failures return `operation_failed` with `sweep_status` and write nothing.
+
+---
+
 ## `quad`
 
 Quad-dominant or opt-in pure-quad remeshing (`QuadRemesher`, `IntegrableFrames`, `PolyMeshIO`).
@@ -304,4 +321,119 @@ g3cli sheet_extend sheet.obj workpiece.obj extended_sheet.obj --max-extension 0.
 - **Timeout:** `timeout_ms` is checked between steps only (after each file read, before and after the extension, before the write); it does not stop a running extension, because `MeshSheetExtension` takes no cancellation token.
 - **Key outputs:** `extension_status`, `diagnosed`, `extended`, `max_depth_relative`, `u_relative_to_workpiece`, `witness_point`, `runs[]`, `report`, and `frame_limit_note`.
 - **Known frame-dependence limit (`#1704`):** `MeshSheetExtension` measures `max_extension` against the sheet's bounding-box diagonal and subdivides outer strip edges in the input coordinate frame, so boundary cases near the depth limit or an exit-wall obstacle (`depth_above_limit`, `outer_edge_inside`, `inverted_quad`) can depend on orientation; no accepted cut is wrong. Refusals for those statuses include this note in `message` and `frame_limit_note`.
+
+---
+
+## `convex_decomp`
+
+Wraps `MeshConvexDecomposition` (`mesh_ops/MeshConvexDecomposition.cs`) to decompose a clean, closed, self-intersection-free solid into strictly convex collision hulls and matching watertight solid cut parts.
+
+```bash
+g3cli convex_decomp part.obj --output-dir out_hulls --concavity 0.02
+g3cli convex_decomp part.obj --output-dir out_hulls --strategy greedy --plane-mode world_axes --max-vertices 32
+```
+
+- **Clean solids only:** Non-clean inputs fail with `operation_failed` (`decomp_status: "NotCleanInput"`) without auto-repair; run `g3cli repair` explicitly first.
+- **Budget refusal:** When `--max-hulls` or `--max-depth` prevents reaching the target concavity, the command fails with `operation_failed` (`decomp_status: "BudgetExceeded"`) and writes no files, while still returning the summary fields in the error JSON.
+- **Key outputs:** `decomp_status`, `hull_count`, `reference_scale`, `max_concavity`, `all_parts_clean`, `all_hulls_convex_and_clean`, `input_volume`, `total_part_volume`, `total_hull_volume`, and `pieces[]` (`index`, `hull_vertices`, `hull_triangles`, `hull_volume`, `part_volume`, `concavity`, `relative_concavity`, `certified`, `depth`, plus `hull_file`/`part_file` when `--output-dir` is given).
+- **Options:** `--concavity` (`0.05`), `--abs-concavity` (`0`), `--max-hulls` (`64`), `--max-depth` (`16`), `--max-vertices` (`0` or `>= 4`), `--strategy` (`mcts` | `greedy`), `--plane-mode` (`auto` | `pca_axes` | `world_axes`), `--certify`, `--merge`, `--prevent-overlap`, `--emit-parts`, `--format` (`obj`), `--binary`, `--max-threads` (`0`), `--timeout-ms` (`0`).
+
+---
+
+## `mitered_offset`
+
+Feature-preserving exact mitered offset or open-sheet thickening via `gs.MeshMiteredOffset`.
+
+```bash
+g3cli mitered_offset part.stl part_offset.stl --distance 1.0 --mode outward --miter-limit 4.0
+g3cli mitered_offset sheet.obj thick.stl --distance 0.5 --mode double_sided
+```
+
+- **Flags:** `input`, `output`, `--distance` (required, finite `> 0`; half-thickness in `double_sided`), `--mode` (`outward` default, `inward`, `double_sided`), `--miter-limit` (default `4.0`, in `[1, 1e4]`), `--safe-rounding` (default `true`), `--outward-octree-drop` (default `false`), `--max-pieces` (default `0`, unlimited), `--self-intersections`, `--binary`.
+- **JSON fields:** `input`, `output`, `mode`, `distance`, `miter_limit`, `offset_status`, `polyhedra_count`, `contacts`, `rounding_clean`, `input_mesh`, `mesh`, `warnings`.
+- **Errors:** returns `empty_mesh` (with `offset_status` and `polyhedra_count`) when an inward offset consumes the entire solid; `cancelled` on cancellation; `operation_failed` for other non-success statuses.
+
+---
+
+## `plane_cut`
+
+Cuts a mesh by a plane (`origin`, `normal`), removing the positive half-space and optionally capping planar cut loops (`g3.MeshPlaneCut`).
+
+```bash
+g3cli plane_cut box.stl half.stl --origin 0,0,0 --normal 1,0,0 --fill-holes
+```
+
+- **Flags:** `input`, `output`, `--origin 'x,y,z'` (required), `--normal 'x,y,z'` (required, non-zero), `--fill-holes` (default `true`), `--collapse-degenerate` (default `true`), `--self-intersections`, `--binary`.
+- **JSON fields:** `input`, `output`, `origin`, `normal`, `cut_loops`, `cut_loops_failed`, `holes_filled`, `mesh`, `warnings`. If `FillHoles` does not close all loops, `holes_filled` is `false` and a warning is emitted.
+- **Errors:** returns `empty_mesh` if the cut removes all triangles, or `operation_failed` if `Cut()` fails.
+
+---
+
+## `partition`
+
+Exact multi-material conformal partition of two or more closed solids in a single exact arrangement (`g3.ExactMeshPartition`).
+
+```bash
+g3cli partition "a.stl,b.stl" --output-dir out_mats --output-ext obj --rule lowest_index_wins
+```
+
+- **Flags:** `inputs` (required, comma-separated paths, at least 2), `--output-dir` (optional; created if absent, writes `mat_<id>.<ext>`), `--output-ext` (default `obj`: `obj`, `stl`, `ply`, `off`, `3mf`, `gltf`, `glb`, `g3mesh`), `--rule` (`lowest_index_wins` default or `exact_occupancy_mask`), `--strict-rounding` (default `true`), `--binary`.
+- **JSON fields:** `input_count`, `rule`, `partition_status`, `rounding_clean`, `material_count`, `materials[]` (`material_id`, `triangles`, `vertices`, optional `output`), `warnings`.
+- **Errors:** returns `operation_failed` with `partition_status` on library failure.
+
+---
+
+## `tolerance_boolean`
+
+Certified 3-valued tolerance-band boolean (`g3.ToleranceBandBoolean`) on two nominal closed solids expanded by `±tolerance`.
+
+```bash
+g3cli tolerance_boolean a.stl b.stl --op difference --tolerance 0.05 --certain-output cert.stl --possible-output poss.stl
+```
+
+- **Flags:** `input_a`, `input_b`, `--op` (`difference` default, `union`, `intersection`), `--tolerance` (required, finite `> 0`), `--certain-output`, `--possible-output`, `--strict-rounding` (default `true`), `--binary`.
+- **JSON fields:** `op`, `tolerance`, `tolerance_status`, `certain_volume`, `uncertain_volume`, `possible_volume`, `volume_interval` (each `{min, max}`), optional `certain_output`, `possible_output`, `warnings`.
+- **Errors:** returns `operation_failed` with `tolerance_status` on library failure.
+
+---
+
+## `remesh_quality`
+
+Runs the worst-first triangle quality post-pass (`gs.RemeshQualityPass`) certified within a deviation band of the input or optional `--reference` mesh.
+
+```bash
+g3cli remesh_quality input.stl improved.stl --relative-deviation 0.005 --crease-angle 30
+```
+
+- **Flags:** `input`, `output`, `--reference` (optional reference mesh; defaults to input), `--relative-deviation` (default `0.005`, fraction of reference diagonal, in `(0, 1]`), `--crease-angle` (default `30.0`, in `[0, 180]`), `--self-intersections`, `--binary`.
+- **JSON fields:** `input`, `output`, `quality_status`, `min_angle_before`, `min_angle_after`, `within_band`, `max_deviation`, `mesh`, `warnings` (includes warnings when `quality_status` is `unchanged` or `within_band` is `false`).
+- **Errors:** returns `operation_failed` with `quality_status` when the status is neither `improved` nor `unchanged`.
+
+---
+
+## `deform`
+
+Handle-based mesh deformation using ARAP (`ArapMeshDeformer`, default) or biharmonic (`BiharmonicMeshDeformer`).
+
+```bash
+g3cli deform mesh.obj out.obj --method arap --handles '[{"vertex":0,"position":[1,0,0]},{"vertex":1,"position":[0,1,0]}]'
+```
+
+- **Flags:** `input`, `output`, `--handles` (required JSON array of `{"vertex": id, "position": [x, y, z]}`), `--method` (`arap` default or `biharmonic`), `--max-iterations` (default `200`, ARAP only; in `1..10000`), `--self-intersections`, `--binary`.
+- **JSON fields:** `input`, `output`, `method`, `handle_count`, `deform_status`, `converged`, `iterations`, `residual`, `mesh`, `warnings`.
+- **Errors:** returns `invalid_arguments` on malformed handle JSON or missing vertices, or `operation_failed` with `deform_status` on solver failure.
+
+---
+
+## `smooth`
+
+Iterative surface smoothing (`g3.MeshIterativeSmooth`) with uniform, cotangent, or mean-value weights.
+
+```bash
+g3cli smooth mesh.obj smooth.obj --iterations 10 --alpha 0.25 --type cotan --keep-boundary
+```
+
+- **Flags:** `input`, `output`, `--iterations` (default `10`, in `1..500`), `--alpha` (default `0.25`, in `(0, 1]`), `--type` (`uniform` default, `cotan`, `mean_value`), `--keep-boundary` (default `true`), `--self-intersections`, `--binary`.
+- **JSON fields:** `input`, `output`, `type`, `iterations`, `alpha`, `smoothed_vertices`, `mesh`, `warnings`.
+- **Errors:** returns `operation_failed` if no free interior vertices remain or smoothing fails.
 

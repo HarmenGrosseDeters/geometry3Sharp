@@ -81,7 +81,9 @@ namespace geometry3Sharp.Tests
         static (AutoExcavatorUnit unit, ConveyorNetwork net) CreateStationUnit(DgmTileStore store, DigMode mode, float batterDeg = 42f, float highWindow = 30f)
         {
             store.DigMode = mode;
-            var spec = ExcavatorSpec.Bagger288;
+            var b288 = ExcavatorSpec.Bagger288;
+            // the wheel's capacity is set so that the dig budget of a 1 s step (about 25 bank m3) is below the strip-width reference (one strip of the minimum width) and the first-strip reserve covers it: an auto unit then cuts one minimum strip at once (I5 sizes strips to the budget)
+            var spec = new ExcavatorSpec { Name = b288.Name, Length = b288.Length, Width = b288.Width, Height = b288.Height, Wheel = b288.Wheel, Reach = b288.Reach, CapacityLooseM3PerHour = 25.0 * 3600.0 * SpreaderAgent.SwellFactor };
             var opts = new MiningOptions {
                 Method = MiningMethod.FullBlockParallel,
                 Kind = CutKind.High,
@@ -128,7 +130,7 @@ namespace geometry3Sharp.Tests
             var (autoUnit, netAuto) = CreateStationUnit(storeAuto, digMode);
             var (manualUnit, netManual) = CreateStationUnit(storeManual, digMode);
 
-            // Auto unit cuts 1 exact strip of width MinStripAngleRadF (0.025 rad) at simDt = 1.0 s (budget ~2.22 m3 < 120 m3 -> stripRad = 0.025)
+            // Auto unit cuts 1 exact strip of width MinStripAngleRadF (0.025 rad) at simDt = 1.0 s (budget ~25 m3 < 120 m3 -> stripRad = 0.025, the reserve covers the strip)
             var touchedAuto = new HashSet<int>();
             autoUnit.Step(1.0f, 0.05f, storeAuto, netAuto, touchedAuto);
             Assert.True(autoUnit.ExcavatedBankM3 > 10.0, $"Expected non-trivial auto strip cut, got {autoUnit.ExcavatedBankM3}");

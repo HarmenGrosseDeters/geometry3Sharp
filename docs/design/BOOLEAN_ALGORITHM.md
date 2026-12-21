@@ -8,6 +8,8 @@ rules that matter, and what is known to go wrong. It does not replace the code. 
 `PhaseMilliseconds` where one exists. Claims that come from a design note and that were not re-checked are marked
 (unverified). Issue numbers refer to the repository's issue tracker; "run" means a measurement quoted in that issue.
 
+Speed attempts: every lever tried, measured or stopped is in [BOOLEAN_SPEED_LEDGER.md](../research/BOOLEAN_SPEED_LEDGER.md); read it before proposing a speed lever.
+
 Maintenance: every line that starts with **Names** lists code names in backticks. `python3 tools/check_docs.py` fails when a plain name is not a word in the library sources, or when `Type.Member` has no declared `Type` whose files contain `Member`. A renamed function therefore breaks the docs check; update this text then. Line numbers are deliberately absent.
 
 Conventions. A point is a rational triple. Input coordinates are doubles, hence exact dyadic rationals. `n_T = (b-a) x (c-a)`
