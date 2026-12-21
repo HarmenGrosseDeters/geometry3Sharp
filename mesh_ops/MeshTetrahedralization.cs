@@ -38,6 +38,9 @@ namespace gs
     /// filled; such an input is refused with TetStatus.CavityInput (Error names the components) unless FillEnclosedCavities is true. Meshing the
     /// cavity as a hole is a roadmap item (docs/roadmap/alpha-wrap-and-repair.md).
     ///
+    /// Success says that the tets are valid, not how close they are to the input: TetMeshFidelity.Measure gives the volume drift and the
+    /// distances for a result (#2964).
+    ///
     /// Deterministic (bit-identical across MaxThreads); relative parameters only, so scaling the input by 2^k gives the scaled result bit for bit.
     /// </summary>
     public class MeshTetrahedralization
