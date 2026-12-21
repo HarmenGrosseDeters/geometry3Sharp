@@ -362,7 +362,7 @@ namespace geometry3Sharp.Tests
                 foreach ((DPolyMesh m, bool keep) in new[] { (outer, outward), (inner, !outward) }) {
                     int n = r.VertexCount;
                     for (int v = 0; v < m.VertexCount; ++v) r.AppendVertex(m.GetVertex(v));
-                    for (int f = 0; f < m.FaceCount; ++f) { int[] fv = m.GetFace(f).Select(v => v + n).ToArray(); r.AppendFace(keep ? fv : fv.Reverse().ToArray(), 0); }
+                    for (int f = 0; f < m.FaceCount; ++f) { int[] fv = m.GetFace(f).Select(v => v + n).ToArray(); r.AppendFace(keep ? fv : Enumerable.Reverse(fv).ToArray(), 0); }
                 }
                 return r;
             }
