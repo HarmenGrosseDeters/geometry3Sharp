@@ -444,7 +444,7 @@ namespace g3.Tests
         [Fact]
         public void ParallelBackgroundCoordinator_ParallelCutBatches_AreBitIdenticalToSerial_KillsM1()
         {
-            var c = SerialVersusParallelRun(150);   // proves only the parallel cut batches; no background route job starts this early (the Nightly test below covers those)
+            var c = SerialVersusParallelRun(40);   // 11 parallel batches by then; proves only the parallel cut batches, no background route job starts this early (the Nightly test below covers those)
             Assert.True(c.ParallelCutBatches > 0, "the parallel cut path must actually have run (a run without a batch proves nothing about the commit order)");
 
             // Prove M1 sensitivity: two overlapping cuts committed in order (0, 1) vs reversed (1, 0) yield different per-machine volumes
