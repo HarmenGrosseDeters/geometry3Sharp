@@ -407,6 +407,29 @@ namespace VolumetricUntanglerBenchmark
                 if (want1s) WriteRow(w1s, "1S-stage0", "thingi", id, 0, 0, 0, "SkippedSource", "SKIP", 0, 0, 0, 0, 0, 0, 0, -1, -1, -1, false, "", "", 0, 0, 0, 0, 0, cleanErr);
                 return 0;
             }
+            // #3092 remesh-preprocessing screen: quality-remesh the input before everything else (HD below is then against the remeshed input;
+            // remesh.csv records how far that is from the original)
+            if (want1c && !string.IsNullOrEmpty(out1c)) {
+                DMesh3 orig = surf;
+                var rsw = Stopwatch.StartNew();
+                var lens = orig.EdgeIndices().Select(e => { var ev = orig.GetEdgeV(e); return (orig.GetVertex(ev.a) - orig.GetVertex(ev.b)).Length; }).OrderBy(x => x).ToList();
+                double od = orig.CachedBounds.DiagonalLength;
+                double target = Math.Max(lens[lens.Count / 2], 0.005 * od);
+                var work = new DMesh3(orig);
+                var rm = new Remesher(work) { MinTriangleQuality = 0.2, PreventSelfIntersections = true };
+                rm.SetTargetEdgeLength(target);
+                MeshConstraintUtil.PreserveBoundaryAndFeatures(rm, 30.0);
+                rm.SetProjectionTarget(MeshProjectionTarget.Auto(orig));
+                for (int pass = 0; pass < 10; pass++) rm.BasicRemeshPass();
+                string why = MeshRobustRepair.NotCleanReason(work, true);
+                double dev = -1;
+                var dhd = new MeshHausdorffDistance(work, orig) { Symmetric = true, RelativeTolerance = 1e-3, MaxSubdivisions = 2_000_000 };
+                if (dhd.Compute()) dev = 100.0 * dhd.UpperBound / od;
+                if (string.IsNullOrEmpty(why)) surf = work;
+                string rline = $"{id},{orig.TriangleCount},{work.TriangleCount},{dev.ToString("F4", CultureInfo.InvariantCulture)},{(string.IsNullOrEmpty(why) ? "used" : "REJECTED " + why.Replace(',', ';'))},{rsw.Elapsed.TotalSeconds.ToString("F1", CultureInfo.InvariantCulture)}";
+                File.AppendAllText(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(out1c)) ?? ".", "remesh.csv"), rline + "\n");
+                Console.WriteLine($"[remesh] {rline}");
+            }
             double diag = surf.CachedBounds.DiagonalLength;
             if (want1c && !string.IsNullOrEmpty(out1c)) {
                 HexFeatureProbe.OutPath = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(out1c)) ?? ".", "probe.csv");
