@@ -1275,6 +1275,7 @@ namespace g3
             public int Twin0, Twin1, Twin2;
             public int TwinEdge0, TwinEdge1, TwinEdge2;
             public bool Alive = true;
+            public int VisibleStamp;    // apex step (1-based) that found this face visible; 0 = none
             public List<int> Outside = new List<int>();
 
             public int Vert(int e) => e == 0 ? A : (e == 1 ? B : C);
@@ -1346,11 +1347,12 @@ namespace g3
             }
 
             var bfsQueue = new Queue<int>();
-            var visibleSet = new HashSet<int>();
             var visibleList = new List<int>();
             var horizonEdges = new List<(int u, int v, int twinFace, int twinEdge)>();
             var orphanPts = new List<int>();
-            var orphanSeen = new HashSet<int>();
+            // Per-step marks are stamps, not sets: clearing a set costs its capacity on every step.
+            var orphanStamp = new int[n];
+            int step = 0;
 
             while (activeWithOutside.Count > 0) {
                 ct.ThrowIfCancellationRequested();
@@ -1367,10 +1369,10 @@ namespace g3
 
                 // Flood-fill all faces strictly visible from apex.
                 bfsQueue.Clear();
-                visibleSet.Clear();
+                ++step;
                 visibleList.Clear();
                 bfsQueue.Enqueue(seedId);
-                visibleSet.Add(seedId);
+                seed.VisibleStamp = step;
                 while (bfsQueue.Count > 0) {
                     ct.ThrowIfCancellationRequested();
                     int fid = bfsQueue.Dequeue();
@@ -1378,11 +1380,10 @@ namespace g3
                     visibleList.Add(fid);
                     for (int e = 0; e < 3; ++e) {
                         int nid = f.Twin(e);
-                        if (visibleSet.Contains(nid)) continue;
                         HullFace nf = faces[nid];
-                        if (!nf.Alive) continue;
+                        if (nf.VisibleStamp == step || !nf.Alive) continue;
                         if (kernel.Orient3d(nf.A, nf.B, nf.C, apex) > 0) {
-                            visibleSet.Add(nid);
+                            nf.VisibleStamp = step;
                             bfsQueue.Enqueue(nid);
                         }
                     }
@@ -1394,7 +1395,7 @@ namespace g3
                     HullFace f = faces[visibleList[k]];
                     for (int e = 0; e < 3; ++e) {
                         int nid = f.Twin(e);
-                        if (!visibleSet.Contains(nid)) {
+                        if (faces[nid].VisibleStamp != step) {
                             int u = f.Vert(e);
                             int v = f.Vert((e + 1) % 3);
                             horizonEdges.Add((u, v, nid, f.TwinEdge(e)));
@@ -1431,14 +1432,15 @@ namespace g3
                     throw new InvalidOperationException("ConvexHull3: horizon did not close into one cycle");
 
                 orphanPts.Clear();
-                orphanSeen.Clear();
                 for (int k = 0; k < visibleList.Count; ++k) {
                     HullFace f = faces[visibleList[k]];
                     f.Alive = false;
                     for (int j = 0; j < f.Outside.Count; ++j) {
                         int pi = f.Outside[j];
-                        if (pi != apex && orphanSeen.Add(pi))
+                        if (pi != apex && orphanStamp[pi] != step) {
+                            orphanStamp[pi] = step;
                             orphanPts.Add(pi);
+                        }
                     }
                     f.Outside.Clear();
                 }
@@ -1497,6 +1499,7 @@ namespace g3
                 var patchQueue = new Queue<int>();
                 var patchFaces = new List<int>();
                 var directedEdges = new HashSet<long>(EdgeKeyComparer.Instance);
+                int edgeCapacity = 0;
                 int[] refCandidates = new int[4] { i0, i1, i2, i3 };
 
                 for (int i = 0; i < faces.Count; ++i) {
@@ -1529,6 +1532,12 @@ namespace g3
                     }
 
                     // Cancel interior directed edges within this coplanar facet.
+                    // A new set where the last large patch would make Clear cost more than this patch.
+                    if (edgeCapacity > 64 && edgeCapacity > 12 * patchFaces.Count) {
+                        directedEdges = new HashSet<long>(EdgeKeyComparer.Instance);
+                        edgeCapacity = 0;
+                    }
+                    edgeCapacity = Math.Max(edgeCapacity, 3 * patchFaces.Count);
                     directedEdges.Clear();
                     for (int k = 0; k < patchFaces.Count; ++k) {
                         HullFace pf = faces[patchFaces[k]];
