@@ -19,6 +19,7 @@ namespace VolumetricUntanglerBenchmark
         public double CreaseAngleDeg = 30.0;
         public bool EnableParallel = true;
         public bool TracePhases = false;
+        public bool UseReusableUntangler = true;
         public Func<bool> CancelF;
     }
 
@@ -758,35 +759,65 @@ namespace VolumetricUntanglerBenchmark
                 }
             }
 
-            VolumetricUntangleResult RunUntangler(bool[] pinned, Vector3d[] targets, double targetW,
-                                                  int maxStages, int sweepsPerStage, int polishSweeps, bool applyVerts)
+            var allFreePins = new bool[nv]; // all false
+            var bndPins = (bool[])isBnd.Clone();
+            var intPins = new bool[nv];
+            for (int i = 0; i < nv; i++) intPins[i] = !isBnd[i];
+            bool allValid = false;
+
+            ReusableHexUntanglerSession reuseSession = options.UseReusableUntangler
+                ? new ReusableHexUntanglerSession(nv, hexes, isBnd)
+                : null;
+
+            Vector3d[] RunUntangler(bool[] pinned, Vector3d[] targets, double targetW,
+                                    int maxStages, int sweepsPerStage, int polishSweeps, bool applyVerts)
             {
-                var u = new VolumetricMeshUntangler(verts, hexes) {
-                    PinnedVertices = pinned,
-                    TargetPositions = targets,
-                    TargetWeight = targetW,
-                    ShapeWeight = 0.85,
-                    MaxStages = maxStages,
-                    SweepsPerStage = Math.Max(1, sweepsPerStage),
-                    PolishSweeps = polishSweeps,
-                    EnableParallel = options.EnableParallel,
-                    CancelF = options.CancelF
-                };
-                var r = u.Compute();
-                result.UntanglerCalls++;
-                result.UntanglerStagesUsed += r.StagesUsed;
-                result.UntanglerSweepsUsed += r.SweepsUsed;
-                if (r.Status == VolumetricUntangleStatus.Cancelled) {
-                    result.Cancelled = true;
-                    return r;
+                Vector3d[] outVerts;
+                int stagesUsed, sweepsUsed;
+                bool wasCancelled;
+                if (reuseSession != null) {
+                    UntanglerPinKind kind =
+                        ReferenceEquals(pinned, allFreePins) ? UntanglerPinKind.AllFree :
+                        ReferenceEquals(pinned, bndPins) ? UntanglerPinKind.BndPinned :
+                        ReferenceEquals(pinned, intPins) ? UntanglerPinKind.IntPinned :
+                        UntanglerPinKind.Custom;
+                    outVerts = reuseSession.Run(
+                        verts, pinned, kind, targets, targetW, 0.85,
+                        maxStages, Math.Max(1, sweepsPerStage), polishSweeps,
+                        options.EnableParallel, options.CancelF, allValid && maxStages == 0,
+                        out stagesUsed, out sweepsUsed, out wasCancelled);
+                } else {
+                    var u = new VolumetricMeshUntangler(verts, hexes) {
+                        PinnedVertices = pinned,
+                        TargetPositions = targets,
+                        TargetWeight = targetW,
+                        ShapeWeight = 0.85,
+                        MaxStages = maxStages,
+                        SweepsPerStage = Math.Max(1, sweepsPerStage),
+                        PolishSweeps = polishSweeps,
+                        EnableParallel = options.EnableParallel,
+                        CancelF = options.CancelF
+                    };
+                    var r = u.Compute();
+                    outVerts = r.Vertices;
+                    stagesUsed = r.StagesUsed;
+                    sweepsUsed = r.SweepsUsed;
+                    wasCancelled = r.Status == VolumetricUntangleStatus.Cancelled;
                 }
-                if (applyVerts && r.Vertices != null) {
+                result.UntanglerCalls++;
+                result.UntanglerStagesUsed += stagesUsed;
+                result.UntanglerSweepsUsed += sweepsUsed;
+                if (wasCancelled) {
+                    result.Cancelled = true;
+                    return outVerts;
+                }
+                if (applyVerts && outVerts != null) {
                     for (int i = 0; i < nv; i++) {
-                        if (double.IsFinite(r.Vertices[i].x) && double.IsFinite(r.Vertices[i].y) && double.IsFinite(r.Vertices[i].z))
-                            verts[i] = r.Vertices[i];
+                        if (double.IsFinite(outVerts[i].x) && double.IsFinite(outVerts[i].y) && double.IsFinite(outVerts[i].z))
+                            verts[i] = outVerts[i];
                     }
                 }
-                return r;
+                return outVerts;
             }
 
             void RunColorLoop(Action<int> body, List<int> list)
@@ -831,11 +862,6 @@ namespace VolumetricUntanglerBenchmark
                 TraceState("raw");
             }
 
-            var allFreePins = new bool[nv]; // all false
-            var bndPins = (bool[])isBnd.Clone();
-            var intPins = new bool[nv];
-            for (int i = 0; i < nv; i++) intPins[i] = !isBnd[i];
-
             var phaseSw = new Stopwatch();
 
             // Phase 0: Unfold raw pillow with free boundary softly anchored to raw positions.
@@ -848,7 +874,7 @@ namespace VolumetricUntanglerBenchmark
 
             var invalidMask = new bool[nh];
             var foldedMask = new bool[nq];
-            bool allValid = CountInvalidHexes(verts, hexes, invalidMask) == 0;
+            allValid = CountInvalidHexes(verts, hexes, invalidMask) == 0;
             double[] alphas = { 1.0, 0.8, 0.6, 0.4, 0.25, 0.12 };
             double[] slideAlphas = { 1.0, 0.6, 0.3 };
 
@@ -1009,9 +1035,8 @@ namespace VolumetricUntanglerBenchmark
                 // (e) Coupled fold-guarded Gauss-Newton tangential boundary sliding (matches GaranzhaUntangler3D).
                 phaseSw.Restart();
                 if (iter < options.OuterIterations - 1 && allValid && !result.Cancelled) {
-                    var trialRes = RunUntangler(intPins, bTarget, 2.5, 0, 1, 1, false);
+                    Vector3d[] trialVerts = RunUntangler(intPins, bTarget, 2.5, 0, 1, 1, false);
                     if (result.Cancelled) break;
-                    Vector3d[] trialVerts = trialRes.Vertices;
                     if (trialVerts != null) {
                         RebuildQuadCache();
                         for (int c = 0; c < numColors; c++) {
@@ -1099,9 +1124,8 @@ namespace VolumetricUntanglerBenchmark
                     }
                     if (lowBnd.Count == 0) continue;
 
-                    var trialRes = RunUntangler(lowBndPin, bSmoothTarget, 3.5, 0, 1, 1, false);
+                    Vector3d[] trialVerts = RunUntangler(lowBndPin, bSmoothTarget, 3.5, 0, 1, 1, false);
                     if (result.Cancelled) break;
-                    Vector3d[] trialVerts = trialRes.Vertices;
                     RebuildQuadCache();
 
                     for (int bi = 0; bi < lowBnd.Count; bi++) {
@@ -1234,8 +1258,8 @@ namespace VolumetricUntanglerBenchmark
                     if (hd.Compute()) {
                         result.HausdorffDist = Math.ScaleB(hd.UpperBound, scaleExp);
                         result.HausdorffPctDiag = diag > 0 ? (100.0 * hd.UpperBound / diag) : 0.0;
-                        result.WorstHdPoint = hd.WorstPoint;
-                        result.WorstHdClosest = hd.WorstPointClosest;
+                        result.WorstHdPoint = origin + ScaleVec(hd.WorstPoint, scaleExp);
+                        result.WorstHdClosest = origin + ScaleVec(hd.WorstPointClosest, scaleExp);
                         result.WorstHdOnB = hd.WorstPointOnB;
                         if (options.TracePhases) {
                             Console.WriteLine($"  [trace] hausdorff        HD={result.HausdorffPctDiag:F4}% onB={hd.WorstPointOnB} wp=({hd.WorstPoint.x:F5},{hd.WorstPoint.y:F5},{hd.WorstPoint.z:F5}) cp=({hd.WorstPointClosest.x:F5},{hd.WorstPointClosest.y:F5},{hd.WorstPointClosest.z:F5}) subs={hd.Subdivisions} conv={hd.Converged}");

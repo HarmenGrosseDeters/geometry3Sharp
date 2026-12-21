@@ -9,5 +9,10 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\geometry3Sharp_netstandard.csproj" />
+    <Compile Include="..\..\math\CoreMath\CoreMathBase.cs" Link="CoreMath\CoreMathBase.cs" />
+    <Compile Include="..\..\math\CoreMath\CoreMathFma.cs" Link="CoreMath\CoreMathFma.cs" />
+    <Compile Include="..\..\math\CoreMath\CoreMathCos.cs" Link="CoreMath\CoreMathCos.cs" />
+    <Compile Include="..\..\math\CoreMath\CoreMathExp.cs" Link="CoreMath\CoreMathExp.cs" />
+    <Compile Include="..\..\math\CoreMath\CoreMathLog.cs" Link="CoreMath\CoreMathLog.cs" />
   </ItemGroup>
 </Project>

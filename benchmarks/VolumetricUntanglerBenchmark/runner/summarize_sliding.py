@@ -25,7 +25,7 @@ STAGE0_R3B_REF = {
 def load_csv(path):
     if not path or not os.path.exists(path):
         return []
-    with open(path, newline="", encoding="utf-8") as fh:
+    with open(path, newline="", encoding="utf-8-sig") as fh:
         return list(csv.DictReader(fh))
 
 

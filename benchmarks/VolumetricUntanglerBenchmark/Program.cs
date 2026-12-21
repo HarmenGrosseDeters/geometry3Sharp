@@ -840,8 +840,9 @@ namespace VolumetricUntanglerBenchmark
             if (args.Contains("--sliding-canaries")) {
                 bool trace = args.Contains("--sliding-trace");
                 bool profile = args.Contains("--sliding-profile");
+                bool verifyReuse = args.Contains("--verify-reuse");
                 string filter = GetArg(args, "--canary-filter");
-                return RunnerSliding.RunSlidingCanaries(outCsv ?? "sliding_canaries.csv", trace, profile, filter);
+                return RunnerSliding.RunSlidingCanaries(outCsv ?? "sliding_canaries.csv", trace, profile, filter, verifyReuse);
             }
             if (args.Contains("--scaling")) return RunScaling();
             string singleMesh = GetArg(args, "--single-mesh");
@@ -858,13 +859,15 @@ namespace VolumetricUntanglerBenchmark
                 int surfaceDepth = GetIntArg(args, "--surface-depth", 5);
                 bool slidingTrace = args.Contains("--sliding-trace");
                 bool slidingProfile = args.Contains("--sliding-profile");
+                bool verifyReuse = args.Contains("--verify-reuse");
+                bool adaptive = !args.Contains("--no-adaptive");
                 int rc = 0;
                 var trSet = new HashSet<string>(tracks.Split(',', StringSplitOptions.RemoveEmptyEntries), StringComparer.OrdinalIgnoreCase);
                 var baseTracks = string.Join(",", trSet.Where(t => t == "1a" || t == "1b" || t == "2" || t.Equals("1a", StringComparison.OrdinalIgnoreCase) || t.Equals("1b", StringComparison.OrdinalIgnoreCase)));
                 if (baseTracks.Length > 0)
                     rc |= RunnerSingleMesh.RunSingleMesh(singleMesh, id, baseTracks, invLimit, invState, out1a, out1b, out2);
                 if (trSet.Contains("1c") || trSet.Contains("1s"))
-                    rc |= RunnerSliding.RunSingleMeshSliding(singleMesh, id, tracks, out1c, out1s, surfaceDepth, slidingTrace, slidingProfile);
+                    rc |= RunnerSliding.RunSingleMeshSliding(singleMesh, id, tracks, out1c, out1s, surfaceDepth, slidingTrace, slidingProfile, verifyReuse, adaptive);
                 return rc;
             }
             string dir;
@@ -872,7 +875,7 @@ namespace VolumetricUntanglerBenchmark
             if ((dir = GetArg(args, "--thingi-tet")) != null) return RunThingiTet(dir, outCsv, skip, limit);
             if ((dir = GetArg(args, "--hex-dir")) != null) return RunHexDir(dir, outCsv, skip, limit);
 
-            Console.Error.WriteLine("Usage: --canaries | --runner-canaries [--out <csv>] | --sliding-canaries [--out <csv>] [--canary-filter <name>] [--sliding-trace] [--sliding-profile] | --single-mesh <file> --id <id> [--tracks 1a,1b,2,1c,1s] [--surface-depth N] [--sliding-trace] [--sliding-profile] [--inv-limit N] [--inv-state <file>] [--out-1a <csv>] [--out-1b <csv>] [--out-2 <csv>] [--out-1c <csv>] [--out-1s <csv>] | --scaling | --hexme-tet <cacheDir> | --thingi-tet <cacheDir> | --hex-dir <dir> [--out <csv>] [--skip N] [--limit M]");
+            Console.Error.WriteLine("Usage: --canaries | --runner-canaries [--out <csv>] | --sliding-canaries [--out <csv>] [--canary-filter <name>] [--sliding-trace] [--sliding-profile] [--verify-reuse] | --single-mesh <file> --id <id> [--tracks 1a,1b,2,1c,1s] [--surface-depth N] [--no-adaptive] [--sliding-trace] [--sliding-profile] [--verify-reuse] [--inv-limit N] [--inv-state <file>] [--out-1a <csv>] [--out-1b <csv>] [--out-2 <csv>] [--out-1c <csv>] [--out-1s <csv>] | --scaling | --hexme-tet <cacheDir> | --thingi-tet <cacheDir> | --hex-dir <dir> [--out <csv>] [--skip N] [--limit M]");
             return 2;
         }
     }

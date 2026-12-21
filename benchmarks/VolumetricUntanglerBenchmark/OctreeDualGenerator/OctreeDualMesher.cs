@@ -59,6 +59,12 @@ namespace HexMeshSpike
         public bool EnableFitting = true;
         public bool ForcePillow = false;
         public bool DebugLog = false;
+        public bool AdaptiveErrorRefine = false;
+        public double AdaptiveErrorThreshold = 0.005;
+        public int AdaptiveMaxRounds = 3;
+        public int AdaptiveMaxHexes = 60_000;
+        public int AdaptiveMaxDepth = 8;
+        public Func<SpikeHexMesh, DMesh3, double, Func<double>, (bool valid, int folds, double minSJ, double hdPct, bool timedOut, Vector3d worstPt, Vector3d worstClosest)> AdaptiveFitter = null;
     }
 
     public sealed class OctreeDualResult
@@ -254,7 +260,8 @@ namespace HexMeshSpike
                     bestResult.Reason = bestResult.OracleReason;
                 }
 
-                if (bestResult.Status == HexMeshStatus.Success && bestResult.HausdorffDist == 0.0 && bestResult.Pillowed)
+                if (bestResult.Status == HexMeshStatus.Success && bestResult.HausdorffDist == 0.0 && bestResult.Pillowed
+                    && !(opts.AdaptiveErrorRefine && opts.AdaptiveFitter != null))
                 {
                     ComputeHausdorff(bestResult, mesh, res.Diagonal, TimedOut);
                 }
@@ -382,6 +389,12 @@ namespace HexMeshSpike
                     EnableFitting = opts.EnableFitting,
                     ForcePillow = opts.ForcePillow,
                     DebugLog = opts.DebugLog,
+                    AdaptiveErrorRefine = opts.AdaptiveErrorRefine,
+                    AdaptiveErrorThreshold = opts.AdaptiveErrorThreshold,
+                    AdaptiveMaxRounds = opts.AdaptiveMaxRounds,
+                    AdaptiveMaxHexes = opts.AdaptiveMaxHexes,
+                    AdaptiveMaxDepth = opts.AdaptiveMaxDepth,
+                    AdaptiveFitter = opts.AdaptiveFitter,
                 };
                 var cr = MeshSingleComponent(comps[i], cTopo, cOpts, timedOut, computeHausdorff: false);
                 totalRes.OctreeLeaves += cr.OctreeLeaves;
@@ -511,7 +524,7 @@ namespace HexMeshSpike
                         result.Status = HexMeshStatus.OracleFailed;
                         result.Reason = result.OracleReason;
                     }
-                    else
+                    else if (!(opts.AdaptiveErrorRefine && opts.AdaptiveFitter != null))
                     {
                         ComputeHausdorff(result, mesh, diag, timedOut);
                     }
@@ -871,22 +884,45 @@ namespace HexMeshSpike
             }
 
             // Targeted error-driven refinement retry loop (never regressing a valid Success result)
-            int maxRetries = opts.AllowDepthRetry ? 4 : 0;
+            int maxTopoRetries = opts.AllowDepthRetry ? 4 : 0;
+            bool useAdaptiveFitter = opts.AdaptiveErrorRefine && opts.AdaptiveFitter != null && !opts.EnableFitting;
+            int maxLoopRounds = maxTopoRetries + (useAdaptiveFitter ? opts.AdaptiveMaxRounds : 0);
+            int topoRetriesDone = 0;
             int qualRefinesDone = 0;
+            int adaptiveRoundsDone = 0;
+            double prevHdPct = double.PositiveInfinity;
             OctreeDualResult bestSuccessRes = null;
+            OctreeDualResult bestAdaptiveRes = null;
+            (bool valid, int folds, double minSJ, double hdPct) bestAdaptiveScore = (false, int.MaxValue, double.NegativeInfinity, double.PositiveInfinity);
             OctreeDualResult lastRes = null;
 
-            for (int round = 0; round <= maxRetries; round++)
+            bool IsBetterAdaptive((bool valid, int folds, double minSJ, double hdPct) cand, (bool valid, int folds, double minSJ, double hdPct) cur)
             {
-                if (timedOut()) return bestSuccessRes ?? new OctreeDualResult { Status = HexMeshStatus.Timeout, Reason = "timeout before balance/extract" };
+                bool candOk = cand.valid && cand.folds == 0 && cand.minSJ >= 0.10;
+                bool curOk = cur.valid && cur.folds == 0 && cur.minSJ >= 0.10;
+                if (candOk != curOk) return candOk;
+                if (cand.valid != cur.valid) return cand.valid;
+                bool candHdOk = cand.hdPct >= 0.0;
+                bool curHdOk = cur.hdPct >= 0.0;
+                if (candHdOk != curHdOk) return candHdOk;
+                if (candHdOk && Math.Abs(cand.hdPct - cur.hdPct) > 1e-6) return cand.hdPct < cur.hdPct;
+                if (cand.folds != cur.folds) return cand.folds < cur.folds;
+                return cand.minSJ > cur.minSJ;
+            }
+
+            for (int round = 0; round <= maxLoopRounds; round++)
+            {
+                if (timedOut()) return bestAdaptiveRes ?? bestSuccessRes ?? new OctreeDualResult { Status = HexMeshStatus.Timeout, Reason = "timeout before balance/extract" };
                 if (!BalanceAndPair())
                 {
+                    if (bestAdaptiveRes != null) return bestAdaptiveRes;
                     if (bestSuccessRes != null) return bestSuccessRes;
                     if (timedOut()) return new OctreeDualResult { Status = HexMeshStatus.Timeout, Reason = "timeout during octree balance/pair" };
                     return lastRes ?? new OctreeDualResult { Status = HexMeshStatus.HexBudgetExceeded, Reason = $"balanced octree exceeded node budget ({nodes.Count} nodes)" };
                 }
                 if (nodes.Count > opts.MaxHexes * 5)
                 {
+                    if (bestAdaptiveRes != null) return bestAdaptiveRes;
                     if (bestSuccessRes != null) return bestSuccessRes;
                     return new OctreeDualResult
                     {
@@ -905,12 +941,91 @@ namespace HexMeshSpike
 
                 if (lastRes.Status == HexMeshStatus.Success)
                 {
+                    if (useAdaptiveFitter)
+                    {
+                        var fit = opts.AdaptiveFitter(lastRes.HexMesh, mesh, diag, remainingSeconds);
+                        var candScore = (fit.valid, fit.folds, fit.minSJ, fit.hdPct);
+                        lastRes.HausdorffRelDiag = fit.hdPct >= 0.0 ? fit.hdPct / 100.0 : 0.0;
+                        lastRes.HausdorffDist = fit.hdPct >= 0.0 ? lastRes.HausdorffRelDiag * diag : 0.0;
+                        if (bestAdaptiveRes == null || (!fit.timedOut && IsBetterAdaptive(candScore, bestAdaptiveScore)))
+                        {
+                            if (!(fit.timedOut && bestAdaptiveRes != null))
+                            {
+                                bestAdaptiveRes = lastRes;
+                                bestAdaptiveScore = candScore;
+                            }
+                        }
+                        double targetHdPct = opts.AdaptiveErrorThreshold * 100.0;
+                        bool meetsTarget = fit.valid && fit.folds == 0 && fit.minSJ >= 0.10 && fit.hdPct >= 0.0 && fit.hdPct <= targetHdPct;
+                        bool plateau = adaptiveRoundsDone >= 1
+                            && bestAdaptiveScore.valid && bestAdaptiveScore.folds == 0 && bestAdaptiveScore.minSJ >= 0.10
+                            && fit.hdPct >= prevHdPct * 0.95;
+                        bool canRefineMore = !fit.timedOut && !meetsTarget && !plateau
+                            && adaptiveRoundsDone < opts.AdaptiveMaxRounds
+                            && lastRes.HexMesh != null
+                            && lastRes.HexMesh.NumHexes < opts.AdaptiveMaxHexes
+                            && !timedOut()
+                            && (remainingSeconds == null || remainingSeconds() > 8.0);
+                        if (canRefineMore)
+                        {
+                            prevHdPct = fit.hdPct;
+                            double errThresh = 0.9 * opts.AdaptiveErrorThreshold * diag;
+                            double errThresh2 = errThresh * errThresh;
+                            int maxSplits = Math.Min(1500, Math.Max(1, (opts.AdaptiveMaxHexes - lastRes.HexMesh.NumHexes) / 8));
+                            int adaptMaxD = Math.Min(Math.Min(maxDepth, opts.AdaptiveMaxDepth), curMaxDepth + 1);
+                            var errPts = FindErrorPointsSorted(lastRes.HexMesh, tree, feat, errThresh, errThresh,
+                                maxPts: 2500, maxTriSamples: 16000, inputMeshForVerts: mesh);
+                            if (fit.hdPct > targetHdPct
+                                && double.IsFinite(fit.worstPt.x) && double.IsFinite(fit.worstPt.y) && double.IsFinite(fit.worstPt.z)
+                                && double.IsFinite(fit.worstClosest.x) && double.IsFinite(fit.worstClosest.y) && double.IsFinite(fit.worstClosest.z)
+                                && (fit.worstPt - fit.worstClosest).LengthSquared > errThresh2)
+                            {
+                                errPts.Insert(0, (fit.worstClosest, double.MaxValue * 0.45));
+                                errPts.Insert(0, (fit.worstPt, double.MaxValue * 0.50));
+                            }
+                            errPts.RemoveAll(p => !(p.d2 > errThresh2));
+
+                            // Dual-cell neighborhood expansion: subdivide all 6 face neighbors around top error leaves.
+                            int expandCount = Math.Min(errPts.Count, 300);
+                            for (int ei = 0; ei < expandCount; ei++)
+                            {
+                                Vector3d p = errPts[ei].pt;
+                                int gx = (int)Math.Floor((p.x - origin.x) / finestH);
+                                int gy = (int)Math.Floor((p.y - origin.y) / finestH);
+                                int gz = (int)Math.Floor((p.z - origin.z) / finestH);
+                                int lid = FindLeafAt(gx, gy, gz);
+                                if (lid < 0) continue;
+                                double h = nodes[lid].Size * finestH;
+                                double nbScore = errPts[ei].d2 * 0.9;
+                                errPts.Add((new Vector3d(p.x + h, p.y, p.z), nbScore));
+                                errPts.Add((new Vector3d(p.x - h, p.y, p.z), nbScore));
+                                errPts.Add((new Vector3d(p.x, p.y + h, p.z), nbScore));
+                                errPts.Add((new Vector3d(p.x, p.y - h, p.z), nbScore));
+                                errPts.Add((new Vector3d(p.x, p.y, p.z + h), nbScore));
+                                errPts.Add((new Vector3d(p.x, p.y, p.z - h), nbScore));
+                            }
+                            errPts.Sort((a, b) => b.d2.CompareTo(a.d2));
+
+                            int splitCount = errPts.Count > 0 ? RefineLeavesAtPoints(errPts, adaptMaxD, maxSplits) : 0;
+                            if (splitCount > 0)
+                            {
+                                adaptiveRoundsDone++;
+                                if (opts.DebugLog)
+                                    Console.WriteLine($"  [adaptive round {adaptiveRoundsDone}] split {splitCount} leaves (maxD={adaptMaxD}, hd={fit.hdPct:F3}%, hexes={lastRes.HexMesh.NumHexes}, errPts={errPts.Count})");
+                                continue;
+                            }
+                        }
+                        if (opts.DebugLog)
+                            Console.WriteLine($"  [adaptive stop] r={adaptiveRoundsDone} hd={fit.hdPct:F3}% meets={meetsTarget} plateau={plateau} hexes={lastRes.HexMesh?.NumHexes ?? 0} nodes={nodes.Count} rem={(remainingSeconds != null ? remainingSeconds().ToString("F1") : "inf")}s");
+                        return bestAdaptiveRes;
+                    }
+
                     var qCheck = HexQualityMetrics.Evaluate(lastRes.HexMesh);
                     bool keepThis = bestSuccessRes == null || (qCheck.MinSJ >= 0.12);
                     if (keepThis)
                     {
                         bestSuccessRes = lastRes;
-                        if (qualRefinesDone < 1 && round < maxRetries && lastRes.HexMesh != null &&
+                        if (qualRefinesDone < 1 && topoRetriesDone < maxTopoRetries && lastRes.HexMesh != null &&
                             lastRes.HexMesh.NumHexes < 20_000 && !timedOut() &&
                             (remainingSeconds == null || remainingSeconds() > 20.0))
                         {
@@ -921,6 +1036,7 @@ namespace HexMeshSpike
                                 RefineLeavesAtPoints(errPts, qualMaxD, maxLeavesToSplit: 400) > 0)
                             {
                                 qualRefinesDone++;
+                                topoRetriesDone++;
                                 if (opts.DebugLog)
                                     Console.WriteLine($"  [round {round}] quality-refining top {Math.Min(errPts.Count, 400)} leaves (maxD={qualMaxD}, maxErr={maxErr / diag * 100.0:F2}%, hexes={lastRes.HexMesh.NumHexes})");
                                 continue;
@@ -930,12 +1046,14 @@ namespace HexMeshSpike
                     return bestSuccessRes;
                 }
 
+                if (bestAdaptiveRes != null) return bestAdaptiveRes;
                 if (bestSuccessRes != null) return bestSuccessRes;
 
                 if (lastRes.Status == HexMeshStatus.HexBudgetExceeded || lastRes.Status == HexMeshStatus.Timeout)
                     return lastRes;
 
-                if (round == maxRetries) return lastRes;
+                if (topoRetriesDone >= maxTopoRetries) return lastRes;
+                topoRetriesDone++;
 
                 int curRoundMaxD = Math.Min(maxDepth, curMaxDepth + 1);
                 if (rawHexForError != null && !rawTopoOk)
@@ -991,7 +1109,7 @@ namespace HexMeshSpike
                     if (RefineAllSurfaceLeaves(curRoundMaxD, maxLeavesToSplit: 1200) == 0) return lastRes;
                 }
             }
-            return bestSuccessRes ?? lastRes;
+            return bestAdaptiveRes ?? bestSuccessRes ?? lastRes;
 
             int RefineLeavesAtPoints(List<(Vector3d pt, double d2)> pts, int allowedMaxD, int maxLeavesToSplit)
             {
@@ -1079,7 +1197,8 @@ namespace HexMeshSpike
             double hexToInputThresh,
             int maxPts,
             bool includeExtraShells = false,
-            int maxTriSamples = 4000)
+            int maxTriSamples = 4000,
+            DMesh3 inputMeshForVerts = null)
         {
             var pts = new List<(Vector3d pt, double d2)>();
             if (hexMesh == null || hexMesh.NumHexes == 0) return pts;
@@ -1153,6 +1272,35 @@ namespace HexMeshSpike
                 if (d2 > t2) pts.Add((c, d2));
             }
 
+            if (inputMeshForVerts != null)
+            {
+                int stepV = Math.Max(1, inputMeshForVerts.VertexCount / Math.Max(1, maxTriSamples));
+                int vi = 0;
+                foreach (int vid in inputMeshForVerts.VertexIndices())
+                {
+                    if ((vi++ % stepV) != 0) continue;
+                    Vector3d vp = inputMeshForVerts.GetVertex(vid);
+                    skinTree.FindNearestTriangle(vp, out double vd2);
+                    if (vd2 > t2) pts.Add((vp, vd2));
+                }
+
+                int creaseChecks = 0;
+                for (int i = 0; i < feat.TriIds.Length && creaseChecks < maxTriSamples; i++)
+                {
+                    if (!feat.HasCrease[i] && !feat.HasCorner[i]) continue;
+                    Vector3d a = inputMeshForVerts.GetVertex(feat.V0[i]);
+                    Vector3d b = inputMeshForVerts.GetVertex(feat.V1[i]);
+                    Vector3d c = inputMeshForVerts.GetVertex(feat.V2[i]);
+                    Vector3d m0 = 0.5 * (a + b);
+                    Vector3d m1 = 0.5 * (b + c);
+                    Vector3d m2 = 0.5 * (c + a);
+                    skinTree.FindNearestTriangle(m0, out double d0); if (d0 > t2) pts.Add((m0, d0));
+                    skinTree.FindNearestTriangle(m1, out double d1); if (d1 > t2) pts.Add((m1, d1));
+                    skinTree.FindNearestTriangle(m2, out double d2m); if (d2m > t2) pts.Add((m2, d2m));
+                    creaseChecks += 3;
+                }
+            }
+
             double h2 = hexToInputThresh * hexToInputThresh;
             int stepQ = Math.Max(1, bQuads.Count / 4000);
             for (int i = 0; i < bQuads.Count; i += stepQ)
@@ -1171,6 +1319,25 @@ namespace HexMeshSpike
                 inputTree.FindNearestTriangle(em1, out double ed1); if (ed1 > h2) pts.Add((em1, ed1));
                 inputTree.FindNearestTriangle(em2, out double ed2); if (ed2 > h2) pts.Add((em2, ed2));
                 inputTree.FindNearestTriangle(em3, out double ed3); if (ed3 > h2) pts.Add((em3, ed3));
+            }
+
+            if (inputMeshForVerts != null && bQuads.Count > 0)
+            {
+                var seenHexV = new HashSet<int>();
+                int checkedHexV = 0;
+                for (int i = 0; i < bQuads.Count && checkedHexV < 8000; i++)
+                {
+                    var q = bQuads[i];
+                    for (int k = 0; k < 4 && checkedHexV < 8000; k++)
+                    {
+                        int hv = q[k];
+                        if (!seenHexV.Add(hv)) continue;
+                        checkedHexV++;
+                        Vector3d vp = hexMesh.Vertices[hv];
+                        inputTree.FindNearestTriangle(vp, out double vd2);
+                        if (vd2 > h2) pts.Add((vp, vd2));
+                    }
+                }
             }
 
             pts.Sort((a, b) => b.d2.CompareTo(a.d2));
