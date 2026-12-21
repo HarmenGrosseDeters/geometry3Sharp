@@ -286,6 +286,12 @@ static class Profile
                                             if (!phasesPar.ContainsKey(kv.Key)) phasesPar[kv.Key] = new List<long>();
                                             phasesPar[kv.Key].Add(kv.Value);
                                         }
+                                        if (bp.Rounding != null)   // the rounding's step laps of this warm 4-thread run, in us
+                                            foreach (var kv in bp.Rounding.StepMs) {
+                                                string key = "rounding." + kv.Key + "_us";
+                                                if (!phasesPar.ContainsKey(key)) phasesPar[key] = new List<long>();
+                                                phasesPar[key].Add((long)Math.Round(kv.Value * 1000.0));
+                                            }
                                     }
                                 }
                             // step 0 of the rounding per-test lever (#2751): one more serial run records every pair test of the
@@ -350,6 +356,17 @@ static class Profile
                                 ["final_check"] = rep.FinalCheckMilliseconds, ["pair_pass"] = rep.PairPassMilliseconds, ["total"] = rep.TotalMilliseconds };
                             foreach (var kv in vals) { if (!pipe.ContainsKey(kv.Key)) pipe[kv.Key] = new List<long>(); pipe[kv.Key].Add(kv.Value); }
                             if (k == 0) fl["pipeline_status"] = sp.Status.ToString();
+                            if (k == 2 && sp.Result != null && sp.Result.TriangleCount > 0) {
+                                // the final check in parts on the pipeline's result (median of 3 each): all of it, NotCleanReason
+                                // without the self-intersection search, and the search alone
+                                Func<Action, double> med = (act) => { var t = new List<double>(); for (int q = 0; q < 3; ++q) { var w = Stopwatch.StartNew(); act(); t.Add(w.Elapsed.TotalMilliseconds); } t.Sort(); return Math.Round(t[1], 2); };
+                                DMesh3 res = sp.Result;
+                                fl["fc_all_ms"] = med(() => SolidBooleanPipeline.FinalCheck(res, new SolidBooleanReport()));
+                                fl["fc_no_si_ms"] = med(() => MeshRobustRepair.NotCleanReason(res, false));
+                                fl["fc_si_ms"] = med(() => MeshRepairMetrics.HasSelfIntersections(res));
+                                fl["fc_reason"] = MeshRobustRepair.NotCleanReason(res);
+                                fl["fc_result_is_boolean_result"] = sp.Report.ResultTriangles == floorRun.Result.TriangleCount;
+                            }
                         }
                         fl["pipeline_ms"] = pipe.ToDictionary(kv => kv.Key, kv => kv.Value.OrderBy(x => x).ElementAt(1));
                         fl["certified_hash_equal"] = hashCert.Count == 1 && hashCert.Contains(Hash(floorRun.Result));
