@@ -224,8 +224,21 @@ class DriftReferenceTests(unittest.TestCase):
             # the component records (#1488): a write among them
             ('MeshRoundingRepair.cs', '                r.Volume = v6 / 6; r.Area = a2 / 2; r.Diagonal = box.DiagonalLength;',
              '                r.Volume = v6 / 6; r.Area = a2 / 2; r.Diagonal = box.DiagonalLength; Mesh.SetVertex(0, o);'),
-            ('MeshRoundingRepair.cs', 'return MeshMeasurements.VolumeArea(Mesh, Mesh.TriangleIndices(), (v) => Mesh.GetVertex(v) - c).x;',
-             'Mesh.SetVertex(0, c); return MeshMeasurements.VolumeArea(Mesh, Mesh.TriangleIndices(), (v) => Mesh.GetVertex(v) - c).x;'),
+            ('MeshRoundingRepair.cs', '                sum += n.x * (tmp0 + v2.x);', '                sum += n.x * (tmp0 + v2.x); Mesh.SetTriangle(t, tri);'),
+            ('MeshRoundingRepair.cs', 'VolumeBefore = signed_volume(centre);\n            ComponentsBefore = null;',
+             'VolumeBefore = 0;\n            ComponentsBefore = null;'),
+            # the merge of a zero-length edge (#3250): no charge for the removed pair, a pair with one edge taken as kept, any short edge
+            ('MeshRoundingRepair.cs', 'improves(0, uncovered, true)', 'improves(0, 0, true)'),
+            ('MeshRoundingRepair.cs', 'added_has_edge(b, x), added_has_edge(b, y)));', 'true, true));'),
+            ('MeshRoundingRepair.cs', '{ return p == pb && pa == p; }', '{ return p == pb; }'),
+            # a new edit, or another bound of a known one
+            ('MeshRoundingRepair.cs', 'improves(0, 2 * w, true)', 'improves(0, w, true)'),
+            ('MeshRoundingRepair.cs', 'double surface = Math.Min(crossing, general);', 'double surface = 0.5 * Math.Min(crossing, general);'),
+            # an accept before the drift check, the partner lists that write a record, a restore that a path misses, a test hook that keeps its proposal
+            ('MeshRoundingRepair.cs', 'lastEvalCached = false;\n            rejectedBy = RejectNoGain;', 'lastEvalCached = false;\n            rejectedBy = RejectNoGain; if (removesContact) return true;'),
+            ('MeshRoundingRepair.cs', 'partners.Remove(r);\n            }', 'partners.Remove(r); refCarry[r] = 0;\n            }'),
+            ('MeshRoundingRepair.cs', 'movedV = movedV2 = -1;\n            rebuild_dirty_tree();', 'movedV = movedV2 = -1; if (check) return;\n            rebuild_dirty_tree();'),
+            ('MeshRoundingRepair.cs', '            } finally {\n                movedV = sv; movedPos = sp;\n            }', '            } finally {\n                movedPos = sp; movedV = sv;\n            }'),
             ('MeshRoundingRepair.cs', '                VolumeAfter = signed_volume(centre);', '                apply(); VolumeAfter = signed_volume(centre);'),
         ]
         for name, old, new in changes:
