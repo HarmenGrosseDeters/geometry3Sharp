@@ -9,7 +9,7 @@ namespace G3Demos.Demos
     {
         public string Scene = "sphere";   // sphere | torus | box | sphere-big
         public string Method = "auto";    // minimal | liepa | biharmonic | smoothed | auto
-        public double Size = 0.3;         // hole radius as a fraction of the model size
+        public double Size = 0.15;        // hole radius as a fraction of the model size
     }
 
     /// <summary>
