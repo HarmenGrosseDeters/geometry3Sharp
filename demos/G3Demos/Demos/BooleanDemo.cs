@@ -285,6 +285,15 @@ namespace G3Demos.Demos
                 if (rep.Route.Count > 0)
                     op.Add("route", string.Join(" > ", rep.Route.Select(s => s.Name)));
                 op.Add("stage ms (check/bool/reduce/final)", $"{rep.InputCheckMilliseconds}/{rep.BooleanMilliseconds}/{rep.ReductionMilliseconds}/{rep.FinalCheckMilliseconds}");
+                // the pre-flight diagnosis of every input and the typed remediations the pipeline suggests (empty on a clean success)
+                foreach (SolidBooleanInputDiagnosis d in rep.InputDiagnostics)
+                    op.Add($"diagnosis of input {d.Index}", $"{d.TriangleCount} triangles, " + (d.Closed ? "closed" : $"open ({d.BoundaryEdgeCount} boundary edges in {d.BoundaryLoopCount} loops)")
+                        + (d.HasInconsistentOrientation ? $", inconsistent orientation ({d.InconsistentOrientationFlipCount} flips)" : "") + (d.IsInsideOut ? ", inside out" : "")
+                        + $", signed volume {MeshCheck.F(d.SignedVolume)}", d.Closed && !d.IsInsideOut && !d.HasInconsistentOrientation ? RowState.Good : RowState.Warn);
+                foreach (SolidBooleanRemediation rm in rep.Remediations)
+                    op.Add($"remediation {rm.ActionId}" + (rm.TargetInput >= 0 ? $" (input {rm.TargetInput})" : ""),
+                        $"{rm.Risk}{(rm.RequiresIntentConfirmation ? ", needs your confirmation" : "")}: {rm.Assumption}"
+                        + (rm.ParameterDelta.Count > 0 ? " [" + string.Join(", ", rm.ParameterDelta.Select(kv => kv.Key + " = " + kv.Value)) + "]" : ""), RowState.Warn);
             }
             if (main.Boolean != null) {
                 ExactMeshBoolean eb = main.Boolean;

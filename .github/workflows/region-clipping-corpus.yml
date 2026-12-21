@@ -10,6 +10,12 @@ name: Region clipping corpus
 on:
   workflow_dispatch:
     inputs:
+      question:
+        description: 'Required: the question, the decision it changes and the stop rule (or the issue number with the preregistration). docs/qa/benchmark-rules.md'
+        default: ''
+      queue_override:
+        description: 'Reason to dispatch while other measurement runs are queued or running (limit: 1 other run of this workflow; above a pilot also 5 of all measurement runs)'
+        default: ''
       library_ref:
         description: 'Ref of the library and benchmark tool (must contain RegionClipping and the region-compare command of BooleanComparison)'
         default: 'master'
@@ -50,7 +56,31 @@ env:
   DOTNET_CLI_TELEMETRY_OPTOUT: true
 
 jobs:
+  guard:
+    if: github.repository == 'harmengrossedeters/geometry3Sharp'
+    runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read          # the queue check
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: tools/dispatch_guard.py
+          path: guard
+          persist-credentials: false
+      - name: Dispatch guard (question, queue; docs/qa/benchmark-rules.md)
+        env:
+          G_WORKFLOW: region-clipping-corpus
+          G_PILOT_RULE: 'off'
+          G_QUESTION: ${{ inputs.question }}
+          G_QUEUE_OVERRIDE: ${{ inputs.queue_override }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I guard/tools/dispatch_guard.py
+
   procedural:
+    needs: guard
     if: github.repository == 'harmengrossedeters/geometry3Sharp' && inputs.procedural
     runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
     timeout-minutes: 120
@@ -94,6 +124,7 @@ jobs:
             lib_sha.txt
 
   kinds:
+    needs: guard
     # the matrix of the thingi job from the thingi_kinds input (a job-level `if` cannot read `matrix`)
     if: github.repository == 'harmengrossedeters/geometry3Sharp'
     runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
