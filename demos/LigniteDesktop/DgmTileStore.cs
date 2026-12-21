@@ -101,6 +101,25 @@ namespace LigniteDesktop
         /// <summary> Raises (+) or lowers (-) the whole geological reference horizon against the terrain, in m; 0 for real data. Lets tests and scenarios put a chosen depth range of the layer table at the surface. </summary>
         public double GeologyHorizonShiftM { get; set; }
 
+        /// <summary>
+        /// Canvas coordinates (m) of the world point at which the auto planner's sampling lattices start (pit mask cells, bench/dump candidate scan, step 80 / 120 m): the
+        /// planner then sees the same stands whatever the canvas offset. NaN = the canvas corner (the lattices start at 0 and at the scan margin, as before).
+        /// Only the phase modulo the lattice step matters.
+        /// </summary>
+        public double PlanningOriginX { get; set; } = double.NaN;
+        /// <summary> see <see cref="PlanningOriginX"/> </summary>
+        public double PlanningOriginY { get; set; } = double.NaN;
+        /// <summary>
+        /// Canvas rectangle (m) that holds the data the planner may use (candidate scan, rim pivot); NaN (default) = the whole canvas. A canvas that holds the same
+        /// world as a smaller one plus padding sets the rectangle of the smaller canvas, so the padding does not add candidates at the edge of the data.
+        /// </summary>
+        public double PlanningExtentMinX { get; set; } = double.NaN;
+        /// <summary> see <see cref="PlanningExtentMinX"/> </summary>
+        public double PlanningExtentMaxX { get; set; } = double.NaN;
+        /// <summary> see <see cref="PlanningExtentMinX"/> </summary>
+        public double PlanningExtentMinY { get; set; } = double.NaN;
+        /// <summary> see <see cref="PlanningExtentMinX"/> </summary>
+        public double PlanningExtentMaxY { get; set; } = double.NaN;
         /// <summary> World point (m, canvas coordinates) about which the tilted, faulted reference horizon is laid out; NaN (default) = the canvas centre. Setting it makes the geology depend on world coordinates only, so a scenario moved on the canvas keeps its geology. </summary>
         public double GeologyAnchorX { get; set; } = double.NaN;
         /// <summary> see <see cref="GeologyAnchorX"/> </summary>
@@ -310,7 +329,7 @@ namespace LigniteDesktop
                 _tileExternalWriteGen = _tileExternalWriteGen != null ? (long[])_tileExternalWriteGen.Clone() : null,
                 _tileWriteGen = _tileWriteGen != null ? (long[])_tileWriteGen.Clone() : null,
                 _totalTileWriteGen = _totalTileWriteGen,
-                _zRef = ZRef, DigMode = DigMode, Geology = Geology, GeologyHorizonShiftM = GeologyHorizonShiftM, GeologyAnchorX = GeologyAnchorX, GeologyAnchorY = GeologyAnchorY
+                _zRef = ZRef, DigMode = DigMode, Geology = Geology, GeologyHorizonShiftM = GeologyHorizonShiftM, GeologyAnchorX = GeologyAnchorX, GeologyAnchorY = GeologyAnchorY, PlanningOriginX = PlanningOriginX, PlanningOriginY = PlanningOriginY, PlanningExtentMinX = PlanningExtentMinX, PlanningExtentMaxX = PlanningExtentMaxX, PlanningExtentMinY = PlanningExtentMinY, PlanningExtentMaxY = PlanningExtentMaxY
             };
             c.DigLog = new List<DigCutRecord>(DigLog);
             c._digSeq = _digSeq; c.ExactCuts = ExactCuts; c.GridCuts = GridCuts; c.FallbackCuts = FallbackCuts; c.LastFallbackReason = LastFallbackReason;
@@ -422,6 +441,12 @@ namespace LigniteDesktop
         double? _zRef;
         /// <summary> reference level of the former surface (90 % percentile of the heights): the material layers are counted in metres below it </summary>
         public double ZRef => _zRef ??= ComputeZRef(0.90);
+        /// <summary> Fixes the reference level instead of taking it from the heights of the canvas: the 90 % percentile depends on how much flat ground a canvas holds around the data, so a scenario laid out on another canvas must carry its reference level with it. </summary>
+        public void SetZRef(double z)
+        {
+            if (!double.IsFinite(z)) throw new ArgumentOutOfRangeException(nameof(z), "Reference elevation must be finite.");
+            _zRef = z;
+        }
         /// <summary> true once <see cref="ZRef"/> was computed (it is taken from the heights at its first use, so its time of first use is part of the run) </summary>
         internal bool ZRefComputed => _zRef.HasValue;
 
