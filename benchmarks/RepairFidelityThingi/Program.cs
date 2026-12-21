@@ -91,7 +91,6 @@ static class Program
         }
         try {
             var repair = new MeshRobustRepair(new DMesh3(mesh)) { SafeRounding = rounding, WrapLostPartRetry = true };
-            typeof(MeshRobustRepair).GetField("RetryRerunStagesForTests", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public).SetValue(repair, true);   // (PROBE ONLY)
             var sw = Stopwatch.StartNew();
             bool ok = repair.Apply();
             row["apply_ms"] = sw.ElapsedMilliseconds;
