@@ -57,6 +57,8 @@ namespace gs
 
         /// <summary>If this is true, we don't modify any triangles outside hole (often results in lower-quality fill)</summary>
         public bool ConstrainToHoleInterior = false;
+        public bool ProbeProjectBefore, ProbeKeepTarget;   // (probe #2749, never merged)
+        MeshProjectionTarget probeTarget;
 
 
         /*
@@ -381,6 +383,7 @@ namespace gs
             if (RemeshBeforeSmooth) {
                 double pw1 = VolProbe.On ? VolProbe.Vol(Mesh) : 0; if (VolProbe.On) VolProbe.Stage = "before";
                 RegionRemesher remesh = new RegionRemesher(Mesh, tris) { MinTriangleQuality = 0 };
+                if (ProbeProjectBefore) { probeTarget = MeshProjectionTarget.Auto(Mesh, tris, 5); remesh.SetProjectionTarget(probeTarget); }
                 remesh.SetTargetEdgeLength(targetEdgeLength);
                 remesh.EnableSmoothing = (SmoothAlpha > 0);
                 remesh.SmoothSpeedT = SmoothAlpha;
@@ -634,7 +637,7 @@ namespace gs
                 tris.LocalOptimize(true, true);
                 if (VolProbe.On) VolProbe.Add("WHOLE_localopt", VolProbe.Vol(Mesh) - pa);
                 if (activeSnapshot != null) activeSnapshot.Ensure(tris, SnapshotRings);
-                MeshProjectionTarget target = MeshProjectionTarget.Auto(Mesh, tris, 5);
+                MeshProjectionTarget target = (ProbeKeepTarget && probeTarget != null) ? probeTarget : MeshProjectionTarget.Auto(Mesh, tris, 5);
 
                 RegionRemesher remesh2 = new RegionRemesher(Mesh, tris) { MinTriangleQuality = 0 };
                 remesh2.SetTargetEdgeLength(targetEdgeLength);
