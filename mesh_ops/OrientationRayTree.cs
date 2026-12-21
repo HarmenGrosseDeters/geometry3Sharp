@@ -22,6 +22,7 @@ namespace gs
     internal sealed class OrientationRayTree
     {
         const int LeafSize = 4;
+        const int MaxMidpointDepth = 48;     // (deeper nodes are split at the median: the stack of the query holds 128, and the depth of a median split is log2 of the entries)
         const double SplitRatio = 16;       // box area over triangle area above which a triangle is split
         const int MaxPieces = 24;
 
@@ -82,8 +83,9 @@ namespace gs
         void build()
         {
             int n = order.Length;
-            var tri = new List<int>(n + n / 8);
-            var box = new List<double>((n + n / 8) * 6);
+            int[] tri = new int[n + n / 8 + 16];
+            double[] box = new double[6 * tri.Length];
+            int cnt = 0;
             Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
             double[] pmin = new double[3], pmax = new double[3];
             for (int pos = 0; pos < n; ++pos) {
@@ -105,7 +107,8 @@ namespace gs
                         { double want = Math.Ceiling(longest / (4 * altitude)); pieces = want < MaxPieces ? (int)want : MaxPieces; }       // (clamped in double: the cast of a huge value differs between runtimes)
                 }
                 if (pieces < 2) {
-                    tri.Add(pos); box.Add(mnx - pad); box.Add(mny - pad); box.Add(mnz - pad); box.Add(mxx + pad); box.Add(mxy + pad); box.Add(mxz + pad);
+                    if (cnt == tri.Length) { Array.Resize(ref tri, 2 * cnt); Array.Resize(ref box, 12 * cnt); }
+                    tri[cnt] = pos; box[6 * cnt] = mnx - pad; box[6 * cnt + 1] = mny - pad; box[6 * cnt + 2] = mnz - pad; box[6 * cnt + 3] = mxx + pad; box[6 * cnt + 4] = mxy + pad; box[6 * cnt + 5] = mxz + pad; ++cnt;
                 } else {
                     ++SplitTriangles;
                     int ax = (ex >= ey && ex >= ez) ? 0 : (ey >= ez ? 1 : 2);
@@ -126,11 +129,12 @@ namespace gs
                             }
                         }
                         if (found == 0) { pmin[0] = mnx; pmin[1] = mny; pmin[2] = mnz; pmax[0] = mxx; pmax[1] = mxy; pmax[2] = mxz; }
-                        tri.Add(pos); box.Add(pmin[0] - pad); box.Add(pmin[1] - pad); box.Add(pmin[2] - pad); box.Add(pmax[0] + pad); box.Add(pmax[1] + pad); box.Add(pmax[2] + pad);
+                        if (cnt == tri.Length) { Array.Resize(ref tri, 2 * cnt); Array.Resize(ref box, 12 * cnt); }
+                        tri[cnt] = pos; box[6 * cnt] = pmin[0] - pad; box[6 * cnt + 1] = pmin[1] - pad; box[6 * cnt + 2] = pmin[2] - pad; box[6 * cnt + 3] = pmax[0] + pad; box[6 * cnt + 4] = pmax[1] + pad; box[6 * cnt + 5] = pmax[2] + pad; ++cnt;
                     }
                 }
             }
-            int m = tri.Count;
+            int m = cnt;
             EntryCount = m;
             if (m == 0) { nodeCount = 0; return; }
             // the tree: every node is split at the median of the centres of its entry boxes on the longest axis of those centres (as the plain tree does), so
@@ -141,22 +145,19 @@ namespace gs
             }
             var perm = new int[m];
             for (int i = 0; i < m; ++i) perm[i] = i;
-            int nodes = count_nodes(m);
+            int nodes = Math.Max(16, m / 2);       // (grown on demand: the midpoint split makes smaller leaves than the median split)
             nodeBox = new double[6 * nodes];
             nodeA = new int[nodes]; nodeB = new int[nodes];
             nodeCount = 0;
-            double[] boxArr = box.ToArray();
-            build_node(0, m, perm, cen, boxArr);
+            double[] boxArr = box;
+            build_node(0, m, perm, cen, boxArr, 0);
             entryTri = new int[m];
             for (int i = 0; i < m; ++i) entryTri[i] = tri[perm[i]];
             if (keepBoxes) {
-                entryPosKept = tri.ToArray(); entryBoxKept = boxArr; entriesOfPos = new Dictionary<int, List<int>>();
+                entryPosKept = new int[m]; Array.Copy(tri, entryPosKept, m); entryBoxKept = boxArr; entriesOfPos = new Dictionary<int, List<int>>();
                 for (int i = 0; i < m; ++i) { if (!entriesOfPos.TryGetValue(entryPosKept[i], out List<int> l)) entriesOfPos[entryPosKept[i]] = l = new List<int>(); l.Add(i); }
             }
         }
-
-        // (the nodes of the balanced split: leaves hold up to LeafSize entries, as few as 2)
-        static int count_nodes(int n) { return n <= LeafSize ? 1 : 1 + count_nodes(n / 2) + count_nodes(n - n / 2); }
 
         // the entries perm[start..end) of the node, ordered so that the first half is left of the median of the longest axis of their centres
         static void select(int[] perm, double[] cen, int axis, int start, int end, int k)
@@ -174,9 +175,10 @@ namespace gs
             }
         }
 
-        int build_node(int start, int end, int[] perm, double[] cen, double[] boxArr)
+        int build_node(int start, int end, int[] perm, double[] cen, double[] boxArr, int depth)
         {
             int node = nodeCount++;
+            if (node == nodeA.Length) { int g = 2 * nodeA.Length; Array.Resize(ref nodeA, g); Array.Resize(ref nodeB, g); Array.Resize(ref nodeBox, 6 * g); }
             if (end - start <= LeafSize) {
                 double mnx = double.MaxValue, mny = double.MaxValue, mnz = double.MaxValue, mxx = -double.MaxValue, mxy = -double.MaxValue, mxz = -double.MaxValue;
                 for (int i = start; i < end; ++i) {
@@ -198,9 +200,24 @@ namespace gs
                 }
             int axis = 0; double best = cmax[0] - cmin[0];
             for (int ax = 1; ax < 3; ++ax) if (cmax[ax] - cmin[ax] > best) { best = cmax[ax] - cmin[ax]; axis = ax; }
-            int mid = start + (end - start) / 2;
-            select(perm, cen, axis, start, end, mid);
-            int l = build_node(start, mid, perm, cen, boxArr), r = build_node(mid, end, perm, cen, boxArr);
+            int mid;
+            double span = cmax[axis] - cmin[axis];
+            if (depth < MaxMidpointDepth && span > 0) {
+                // the midpoint of the centres on the longest axis (one pass, as the plain tree's default); a side that stays empty (or tiny: a far outlier) falls back to the median
+                double cut = 0.5 * (cmin[axis] + cmax[axis]);
+                int i = start, j = end - 1;
+                while (i <= j) {
+                    while (i <= j && cen[3 * perm[i] + axis] < cut) ++i;
+                    while (i <= j && cen[3 * perm[j] + axis] >= cut) --j;
+                    if (i < j) { int t = perm[i]; perm[i] = perm[j]; perm[j] = t; ++i; --j; }
+                }
+                mid = i;
+                if (mid - start < (end - start) / 8 || end - mid < (end - start) / 8) { mid = start + (end - start) / 2; select(perm, cen, axis, start, end, mid); }
+            } else {
+                mid = start + (end - start) / 2;
+                select(perm, cen, axis, start, end, mid);
+            }
+            int l = build_node(start, mid, perm, cen, boxArr, depth + 1), r = build_node(mid, end, perm, cen, boxArr, depth + 1);
             nodeA[node] = l; nodeB[node] = r;
             // (the entry boxes are padded: a node is the union of its entries)
             nodeBox[6 * node] = Math.Min(nodeBox[6 * l], nodeBox[6 * r]); nodeBox[6 * node + 1] = Math.Min(nodeBox[6 * l + 1], nodeBox[6 * r + 1]); nodeBox[6 * node + 2] = Math.Min(nodeBox[6 * l + 2], nodeBox[6 * r + 2]);

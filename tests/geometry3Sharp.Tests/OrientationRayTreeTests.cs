@@ -220,6 +220,32 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void FindNearestHit_TrianglesSpacedByPowersOfTwo_DeepSplits_AreTheBruteForceHit()
+        {
+            // centres over 100 binary orders of magnitude: the midpoint split would peel one entry per level (depth in the hundreds); the tree falls back to the median split
+            var m = new DMesh3(true, false, false, false);
+            for (int k = 0; k < 400; ++k) {
+                double x = Math.Pow(2, k / 4.0 - 20);
+                m.AppendTriangle(m.AppendVertex(new Vector3d(x, 0, 0)), m.AppendVertex(new Vector3d(x * 1.01, 0, 0)), m.AppendVertex(new Vector3d(x, 0.01 * x, 0.02 * x)));
+            }
+            int[] order = Tris(m);
+            var tree = new OrientationRayTree(m, order);
+            var rnd = new Random(5);
+            int hits = 0;
+            for (int k = 0; k < 4000; ++k) {
+                int t = order[rnd.Next(order.Length)];
+                Index3i tri = m.GetTriangle(t);
+                Vector3d target = (m.GetVertex(tri.a) + m.GetVertex(tri.b) + m.GetVertex(tri.c)) / 3;
+                Vector3d dir = new Vector3d(rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5).Normalized;
+                var ray = new Ray3d(target - 1e32 * dir, dir);
+                int e = Brute(m, order, ray);
+                Assert.Equal(e, tree.FindNearestHit(ray));
+                if (e >= 0) hits++;
+            }
+            Assert.True(hits > 100);
+        }
+
+        [Fact]
         public void FindNearestHit_EmptyAndNonFiniteTriangles()
         {
             DMesh3 mesh = Tube(1, true, false);
