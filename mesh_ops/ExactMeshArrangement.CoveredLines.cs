@@ -44,7 +44,8 @@ namespace g3
         {
             public readonly List<int> Hits = new List<int>();
             public readonly List<CoverInterval> Found = new List<CoverInterval>(), Used = new List<CoverInterval>();
-            public PreparedLimbs Lo, Hi;        // the exact ends of the line at hand, loaded when a plane first needs them
+            public PreparedLimbs Lo, Hi;        // the exact ends of the line at hand, computed when a plane first needs them
+            public ExactPoint3 LoPoint, HiPoint;
             public readonly double[] Points = new double[20];       // covered_line_filter: four points with their error and order key
             public sbyte[] S0 = new sbyte[32], S1 = new sbyte[32];
         }
@@ -53,7 +54,7 @@ namespace g3
         // the line's end); TA, TB their approximate parameters and EA, EB the errors
         struct CoverInterval
         {
-            public int Component, A, B, PA, PB;
+            public int Component, A, B;
             public double TA, TB, EA, EB;
         }
 
@@ -111,18 +112,28 @@ namespace g3
             CoversNotPositive = CoversNearNegative = 0;
             if (CoversMayBeNegative)
                 exclude_negative(lists, open);
+            // one triangle for each plane of a component
+            var planes = new List<int>[lists.Count];
+            gParallel.ForRange(lists.Count, (i) => {
+                if (open[i])
+                    return;
+                var distinct = new List<int>();
+                foreach (int ti in lists[i]) {
+                    bool known = false;
+                    for (int k = 0; k < distinct.Count && known == false; ++k)
+                        known = same_side(distinct[k], ti);
+                    if (known == false)
+                        distinct.Add(ti);
+                }
+                planes[i] = distinct;
+            });
             for (int i = 0; i < lists.Count; ++i) {
                 if (open[i])
                     continue;
-                List<int> l = lists[i];
                 coverStart.Add(coverTris.Count);
+                coverTris.AddRange(planes[i]);
                 AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
-                foreach (int ti in l) {
-                    bool known = false;
-                    for (int k = coverStart[coverStart.Count - 1]; k < coverTris.Count && known == false; ++k)
-                        known = same_side(coverTris[k], ti);
-                    if (known == false)
-                        coverTris.Add(ti);
+                foreach (int ti in lists[i]) {
                     for (int k = 0; k < 3; ++k)
                         box.Contain(approx[triCorners[ti][k]]);
                 }
@@ -262,15 +273,25 @@ namespace g3
 
         // cover_side after the filter, for an end of the line at hand (loaded: its exact point, kept for the next plane) and the cover plane k
         [MethodImpl(JitHints.Optimize)]
-        int end_side(int id, int k, ref PreparedLimbs loaded)
+        int end_side(int id, int k, ref PreparedLimbs loaded, ref ExactPoint3 point)
         {
             if (OnPlaneByConstruction(id, CanonicalPlane(4 * coverTris[k])))
                 return 0;
-            if (loaded == null) {
-                ExactPoint3 x = Exact(id);
-                loaded = new PreparedLimbs(x.X, x.Y, x.Z, x.W);
-            }
+            load_end(id, ref loaded, ref point);
             return PreparedLimbs.PlaneSide(coverLimbs[k], loaded);
+        }
+
+        // the exact point of an end of the line at hand, not stored for others (publish_exact would serialize the threads on its lock, for points of which most
+        // are left out)
+        void load_end(int id, ref PreparedLimbs loaded, ref ExactPoint3 x)
+        {
+            if (loaded != null)
+                return;
+            if (keys[id].Kind == PointKind.Input || System.Threading.Volatile.Read(ref exactRef.Ref(id)) != 0)
+                x = Exact(id);
+            else
+                x = compute_exact(keys[id], false);
+            loaded = new PreparedLimbs(x.X, x.Y, x.Z, x.W);
         }
 
         // the point where the boundary of t (sides s0, s1, s2 to the plane, not all 0) meets the plane, as approximations; false: fewer than two
@@ -401,43 +422,38 @@ namespace g3
             }
             choose_covers(s.Found, s.Used);
             List<CoverInterval> used = s.Used;
-            for (int i = 0; i < used.Count; ++i) {
-                CoverInterval v = used[i];
-                v.PA = v.A < 0 ? -1 : cover_end(v.A, lo, hi, k1, k2, v.TA);
-                v.PB = v.B < 0 ? -1 : cover_end(v.B, lo, hi, k1, k2, v.TB);
-                used[i] = v;
-            }
-            // by their exact begins (few: insertion)
+            // by their begins (few: insertion)
             for (int i = 1; i < used.Count; ++i) {
                 CoverInterval v = used[i];
                 int j = i - 1;
-                while (j >= 0 && (used[j].A >= 0) && (v.A < 0 || ComparePoints(used[j].PA, v.PA) > 0)) { used[j + 1] = used[j]; j--; }
+                while (j >= 0 && used[j].A >= 0 && (v.A < 0 || order_crossings(s, lo, hi, used[j].A, used[j].TA, used[j].EA, v.A, v.TA, v.EA) > 0)) { used[j + 1] = used[j]; j--; }
                 used[j + 1] = v;
             }
+            // (the points are made for the parts that stay only)
             int before = parts.Count;
             CoverInterval end = used[0];
             if (end.A >= 0)
-                parts.Add(new Segment(lo, same_point(lo, end.PA) ? lo : end.PA, line));
+                parts.Add(new Segment(lo, cover_end(end.A, lo, hi, k1, k2, end.TA), line));
             for (int i = 1; i < used.Count && end.B >= 0; ++i) {
                 CoverInterval v = used[i];
-                int cmp = v.A < 0 ? -1 : ComparePoints(v.PA, end.PB);
-                if (cmp >= 0) {
-                    if (cmp > 0)
-                        parts.Add(new Segment(end.PB, v.PA, line));
-                    else if (one_wall(end, v) == false) {
-                        parts.Add(new Segment(end.PB, end.PB, line));
+                int cmp = v.A < 0 ? -1 : order_crossings(s, lo, hi, v.A, v.TA, v.EA, end.B, end.TB, end.EB);
+                if (cmp > 0) {
+                    parts.Add(new Segment(cover_end(end.B, lo, hi, k1, k2, end.TB), cover_end(v.A, lo, hi, k1, k2, v.TA), line));
+                    end = v;
+                } else if (cmp == 0) {
+                    int point = cover_end(end.B, lo, hi, k1, k2, end.TB);
+                    if (one_wall(point, end, v) == false) {
+                        parts.Add(new Segment(point, point, line));
                         System.Threading.Interlocked.Increment(ref CoverPointsKept);
                     }
                     end = v;
-                } else if (v.B < 0 || ComparePoints(v.PB, end.PB) > 0)
+                } else if (v.B < 0 || order_crossings(s, lo, hi, v.B, v.TB, v.EB, end.B, end.TB, end.EB) > 0)
                     end = v;
             }
             if (end.B >= 0)
-                parts.Add(new Segment(same_point(hi, end.PB) ? hi : end.PB, hi, line));
+                parts.Add(new Segment(cover_end(end.B, lo, hi, k1, k2, end.TB), hi, line));
             System.Threading.Interlocked.Increment(ref (parts.Count == before ? ref CoverLinesDropped : ref CoverLinesCut));
         }
-
-        bool same_point(int a, int b) { return a == b || ComparePoints(a, b) == 0; }
 
         // the end of an interval: the segment's own end where the plane passes through it, else the point of the three planes
         int cover_end(int k, int lo, int hi, int k1, int k2, double t)
@@ -450,7 +466,7 @@ namespace g3
         // two covers that touch at the point where one ends and the other begins, in one plane, the point strictly inside all their other planes: both sides of
         // that plane near the point are covered, so no sheet that crosses it there bounds the result
         [MethodImpl(JitHints.Optimize)]
-        bool one_wall(CoverInterval e, CoverInterval b)
+        bool one_wall(int point, CoverInterval e, CoverInterval b)
         {
             Plane p = Triangles[coverTris[e.B]].P;
             if (same_plane(p, Triangles[coverTris[b.A]].P) == false)
@@ -458,7 +474,7 @@ namespace g3
             for (int m = 0; m < 2; ++m) {
                 int c = m == 0 ? e.Component : b.Component;
                 for (int k = coverStart[c]; k < coverStart[c + 1]; ++k)
-                    if (cover_side(e.PB, coverTris[k]) >= 0 && same_plane(p, Triangles[coverTris[k]].P) == false)
+                    if (cover_side(point, coverTris[k]) >= 0 && same_plane(p, Triangles[coverTris[k]].P) == false)
                         return false;
             }
             return true;
@@ -482,12 +498,23 @@ namespace g3
         // them on it). Exact, without the points: with the values p0, p1 and q0, q1 of the planes at the ends, the parts of the way are |p0| / (|p0| + |p1|)
         // and |q0| / (|q0| + |q1|), and the weights of lo and hi are factors of both products
         [MethodImpl(JitHints.Optimize)]
-        int compare_crossings(int lo, int hi, int p, int q)
+        int compare_crossings(CoverScratch s, int lo, int hi, int p, int q)
         {
             Plane a = Triangles[coverTris[p]].P, b = Triangles[coverTris[q]].P;
-            ExactPoint3 x = Exact(lo), y = Exact(hi);
+            load_end(lo, ref s.Lo, ref s.LoPoint);
+            load_end(hi, ref s.Hi, ref s.HiPoint);
+            ExactPoint3 x = s.LoPoint, y = s.HiPoint;
             BigInteger p0 = plane_value(a, x), p1 = plane_value(a, y), q0 = plane_value(b, x), q1 = plane_value(b, y);
             return (BigInteger.Abs(p0) * BigInteger.Abs(q1)).CompareTo(BigInteger.Abs(q0) * BigInteger.Abs(p1));
+        }
+
+        // compare_crossings after the approximations t of the parts of the way and their errors e
+        int order_crossings(CoverScratch s, int lo, int hi, int p, double tp, double ep, int q, double tq, double eq)
+        {
+            if (p == q) return 0;
+            if (tp + ep < tq - eq) return -1;
+            if (tp - ep > tq + eq) return 1;
+            return compare_crossings(s, lo, hi, p, q);
         }
 
         static BigInteger plane_value(Plane p, ExactPoint3 x) { return p.A * x.X + p.B * x.Y + p.C * x.Z - p.D * x.W; }
@@ -496,7 +523,7 @@ namespace g3
         [MethodImpl(JitHints.Optimize)]
         bool cover_interval(CoverScratch s, int c, int lo, int hi, out CoverInterval v)
         {
-            v = new CoverInterval() { Component = c, A = -1, B = -1, PA = -1, PB = -1, TA = double.NegativeInfinity, TB = double.PositiveInfinity };
+            v = new CoverInterval() { Component = c, A = -1, B = -1, TA = double.NegativeInfinity, TB = double.PositiveInfinity };
             Vector3d a = approx[lo], b = approx[hi];
             double ea = approxErr[lo], eb = approxErr[hi];
             // first in doubles: a plane with both ends certainly in front, or an exit certainly before an entry
@@ -512,7 +539,8 @@ namespace g3
                     s0 = v0 > e0 ? 1 : v0 < -e0 ? -1 : Unknown;
                     s1 = v1 > e1 ? 1 : v1 < -e1 ? -1 : Unknown;
                 }
-                if (s0 == 1 && s1 == 1)
+                // (one end in front and the other within the error of the plane: at most a sliver at that end could be covered, not worth an exact sign)
+                if (s0 + s1 >= 2 && s0 + s1 != 2 * Unknown)
                     return false;
                 side0[i] = (sbyte)s0; side1[i] = (sbyte)s1;
                 if (s0 * s1 == -1) {
@@ -526,10 +554,10 @@ namespace g3
             }
             for (int i = 0; i < n; ++i) {
                 int s0 = side0[i], s1 = side1[i];
-                if (s0 == Unknown) s0 = end_side(lo, first + i, ref s.Lo);
+                if (s0 == Unknown) s0 = end_side(lo, first + i, ref s.Lo, ref s.LoPoint);
                 if (s0 >= 0 && s1 == 1)
                     return false;
-                if (s1 == Unknown) s1 = end_side(hi, first + i, ref s.Hi);
+                if (s1 == Unknown) s1 = end_side(hi, first + i, ref s.Hi, ref s.HiPoint);
                 if (s0 < 0 && s1 < 0)
                     continue;
                 if (s0 >= 0 && s1 >= 0)
@@ -543,16 +571,16 @@ namespace g3
                 }
                 if (s0 < 0) {
                     // the line leaves here: the earliest exit counts
-                    if (v.B < 0 || t + dt < v.TB - v.EB || (t - dt <= v.TB + v.EB && compare_crossings(lo, hi, first + i, v.B) < 0)) {
+                    if (v.B < 0 || t + dt < v.TB - v.EB || (t - dt <= v.TB + v.EB && compare_crossings(s, lo, hi, first + i, v.B) < 0)) {
                         v.B = first + i; v.TB = t; v.EB = dt;
                     }
                 } else if (v.A < 0 || t - dt > v.TA + v.EA || (t + dt >= v.TA - v.EA
-                    && compare_crossings(lo, hi, first + i, v.A) > 0)) {
+                    && compare_crossings(s, lo, hi, first + i, v.A) > 0)) {
                     v.A = first + i; v.TA = t; v.EA = dt;
                 }
             }
             if (v.A >= 0 && v.B >= 0 && !(v.TA + v.EA < v.TB - v.EB))
-                return v.TA - v.EA <= v.TB + v.EB && compare_crossings(lo, hi, v.A, v.B) < 0;
+                return v.TA - v.EA <= v.TB + v.EB && compare_crossings(s, lo, hi, v.A, v.B) < 0;
             return true;
         }
 
