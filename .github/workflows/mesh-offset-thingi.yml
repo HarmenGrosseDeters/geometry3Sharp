@@ -161,7 +161,6 @@ jobs:
           REFINE: ${{ inputs.refine }}
           FALLBACK: ${{ inputs.fallback }}
           COARSER: ${{ inputs.coarser }}
-          LFS: ${{ inputs.lfs }}
         run: |
           set -o pipefail
           EXTRA=""
@@ -169,9 +168,11 @@ jobs:
           [ "$FALLBACK" = "true" ] && EXTRA="$EXTRA --fallback"
           [ "$COARSER" = "true" ] && EXTRA="$EXTRA --coarser"
           dotnet benchmarks/MeshOffsetThingi/bin/Release/net10.0/MeshOffsetThingi.dll --canary $EXTRA | tee canary.jsonl
-          if [ "$LFS" = "true" ]; then
-            dotnet benchmarks/MeshOffsetThingi/bin/Release/net10.0/MeshOffsetThingi.dll --lfs-canary | tee lfs_canary.jsonl
-          fi
+      - name: Run LFS canaries
+        if: ${{ inputs.lfs }}
+        run: |
+          set -o pipefail
+          dotnet benchmarks/MeshOffsetThingi/bin/Release/net10.0/MeshOffsetThingi.dll --lfs-canary | tee lfs_canary.jsonl
       - name: Plan and fetch the shard's models (huggingface, outside the repository, never committed)
         env:
           SHARD: ${{ matrix.shard }}
