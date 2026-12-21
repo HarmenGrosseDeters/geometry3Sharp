@@ -348,6 +348,7 @@ namespace gs
                 return -1;
             }
 
+            if (VolProbe.On) { VolProbe.D.Clear(); VolProbe.S0 = VolProbe.Vol(Mesh); VolProbe.Stage = "pre"; }
             MeshFaceSelection tris = new MeshFaceSelection(Mesh);
             tris.Select(filler.NewTriangles);
             if (activeSnapshot != null) { activeSnapshot.AddOurs(filler.NewTriangles); activeSnapshot.Ensure(filler.NewTriangles, SnapshotRings); }
@@ -369,13 +370,16 @@ namespace gs
             // if we aren't trying to stay inside hole, expand out a bit,
             // which allows us to clean up ugly edges
             if (ConstrainToHoleInterior == false) {
+                double pw = VolProbe.On ? VolProbe.Vol(Mesh) : 0;
                 tris.ExpandToOneRingNeighbours(2);
                 tris.LocalOptimize(true, true);
+                if (VolProbe.On) { VolProbe.Stage = "pre"; VolProbe.Add("WHOLE_localopt", VolProbe.Vol(Mesh) - pw); }
                 if (activeSnapshot != null) activeSnapshot.Ensure(tris, SnapshotRings);
             }
 
             // remesh the initial coarse fill region
             if (RemeshBeforeSmooth) {
+                double pw1 = VolProbe.On ? VolProbe.Vol(Mesh) : 0; if (VolProbe.On) VolProbe.Stage = "before";
                 RegionRemesher remesh = new RegionRemesher(Mesh, tris) { MinTriangleQuality = 0 };
                 remesh.SetTargetEdgeLength(targetEdgeLength);
                 remesh.EnableSmoothing = (SmoothAlpha > 0);
@@ -385,6 +389,7 @@ namespace gs
                 for (int k = 0; k < InitialRemeshPasses; ++k)
                     remesh.BasicRemeshPass();
                 remesh.BackPropropagate();
+                if (VolProbe.On) VolProbe.Add("WHOLE_remesh", VolProbe.Vol(Mesh) - pw1);
 
                 tris = new MeshFaceSelection(Mesh);
                 tris.Select(remesh.CurrentBaseTriangles);
@@ -587,10 +592,13 @@ namespace gs
         void smooth_and_remesh_preserve(MeshFaceSelection tris, bool bFinal, double targetEdgeLength)
         {
             if (EnableLaplacianSmooth) {
+                double pl = VolProbe.On ? VolProbe.Vol(Mesh) : 0; if (VolProbe.On) VolProbe.Stage = "laplacian";
                 LaplacianMeshSmoother.RegionSmooth(Mesh, tris, 2, 2, true);
+                if (VolProbe.On) VolProbe.Add("WHOLE_laplacian", VolProbe.Vol(Mesh) - pl);
             }
 
             if (RemeshAfterSmooth) {
+                double pa = VolProbe.On ? VolProbe.Vol(Mesh) : 0; if (VolProbe.On) VolProbe.Stage = "after";
                 MeshProjectionTarget target = (bFinal) ? MeshProjectionTarget.Auto(Mesh, tris, 5) : null;
 
                 RegionRemesher remesh2 = new RegionRemesher(Mesh, tris) { MinTriangleQuality = 0 };
@@ -602,6 +610,7 @@ namespace gs
                 for (int k = 0; k < 10; ++k)
                     remesh2.BasicRemeshPass();
                 remesh2.BackPropropagate();
+                if (VolProbe.On) VolProbe.Add("WHOLE_remesh", VolProbe.Vol(Mesh) - pa);
 
                 FillTriangles = remesh2.CurrentBaseTriangles;
             } else {
@@ -614,12 +623,16 @@ namespace gs
         void smooth_and_remesh(MeshFaceSelection tris, double targetEdgeLength)
         {
             if (EnableLaplacianSmooth) {
+                double pl = VolProbe.On ? VolProbe.Vol(Mesh) : 0; if (VolProbe.On) VolProbe.Stage = "laplacian";
                 LaplacianMeshSmoother.RegionSmooth(Mesh, tris, 2, 2, false);
+                if (VolProbe.On) VolProbe.Add("WHOLE_laplacian", VolProbe.Vol(Mesh) - pl);
             }
 
             if (RemeshAfterSmooth) {
+                double pa = VolProbe.On ? VolProbe.Vol(Mesh) : 0; if (VolProbe.On) VolProbe.Stage = "after";
                 tris.ExpandToOneRingNeighbours(2);
                 tris.LocalOptimize(true, true);
+                if (VolProbe.On) VolProbe.Add("WHOLE_localopt", VolProbe.Vol(Mesh) - pa);
                 if (activeSnapshot != null) activeSnapshot.Ensure(tris, SnapshotRings);
                 MeshProjectionTarget target = MeshProjectionTarget.Auto(Mesh, tris, 5);
 
@@ -632,6 +645,7 @@ namespace gs
                 for (int k = 0; k < 10; ++k)
                     remesh2.BasicRemeshPass();
                 remesh2.BackPropropagate();
+                if (VolProbe.On) VolProbe.Add("WHOLE_remesh", VolProbe.Vol(Mesh) - pa);
 
                 FillTriangles = remesh2.CurrentBaseTriangles;
                 if (activeSnapshot != null) activeSnapshot.AddOurs(FillTriangles);

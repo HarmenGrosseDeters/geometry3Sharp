@@ -201,7 +201,10 @@ namespace g3 {
             ModifiedEdgesLastPass = 0;
             do {
                 if (mesh.IsEdge(cur_eid)) {
+                    double pv0 = VolProbe.On ? VolProbe.Vol(mesh) : 0;
                     ProcessResult result = ProcessEdge(cur_eid);
+                    if (VolProbe.On && (result == ProcessResult.Ok_Collapsed || result == ProcessResult.Ok_Flipped || result == ProcessResult.Ok_Split))
+                        VolProbe.Add(result == ProcessResult.Ok_Collapsed ? "collapse" : result == ProcessResult.Ok_Flipped ? "flip" : "split", VolProbe.Vol(mesh) - pv0);
                     if (result == ProcessResult.Ok_Collapsed || result == ProcessResult.Ok_Flipped || result == ProcessResult.Ok_Split)
                         ModifiedEdgesLastPass++;
                 }
@@ -214,6 +217,7 @@ namespace g3 {
             if (Cancelled())
                 return;
 
+            double pvs = VolProbe.On ? VolProbe.Vol(mesh) : 0;
             begin_smooth();
             if (EnableSmoothing && SmoothSpeedT > 0) {
                 if (EnableSmoothInPlace && !(MaxDeviation > 0))     // (MaxDeviation: buffered, so the moves are checked)
@@ -223,16 +227,19 @@ namespace g3 {
                 DoDebugChecks();
             }
             end_smooth();
+            if (VolProbe.On) VolProbe.Add("smooth", VolProbe.Vol(mesh) - pvs);
 
             if (Cancelled())
                 return;
 
+            double pvp = VolProbe.On ? VolProbe.Vol(mesh) : 0;
             begin_project();
             if (target != null && ProjectionMode == TargetProjectionMode.AfterRefinement) {
                 FullProjectionPass();
                 DoDebugChecks();
             }
             end_project();
+            if (VolProbe.On) VolProbe.Add("project", VolProbe.Vol(mesh) - pvp);
 
             if (Cancelled())
                 return;

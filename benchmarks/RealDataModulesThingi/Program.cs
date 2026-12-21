@@ -482,8 +482,12 @@ static partial class Program
                             minimalReason = f.FailureReason;
                             break;
                         }
-                        case "smoothed": { var f = new SmoothedHoleFill(m, lp) { TargetEdgeLength = meanLoopEdge }; ok = f.Apply(); fillTris = f.FillTriangles; break; }
-                        case "smoothedc": { var f = new SmoothedHoleFill(m, lp) { TargetEdgeLength = meanLoopEdge, ConstrainToHoleInterior = true }; ok = f.Apply(); fillTris = f.FillTriangles; break; }   // (probe #2749: constrained to the hole interior)
+                        case "smoothed": { var f = new SmoothedHoleFill(m, lp) { TargetEdgeLength = meanLoopEdge }; VolProbe.On = true; VolProbe.D.Clear(); ok = f.Apply(); VolProbe.On = false; fillTris = f.FillTriangles;
+                            if (ok) { double d3 = holeDiam * holeDiam * holeDiam, v0 = VolProbe.Vol(mesh), vf = VolProbe.Vol(m); var led = new Dictionary<string, double>(); foreach (var kv in VolProbe.D) led[kv.Key] = kv.Value / d3; row[k + "_led"] = led; row[k + "_led_s0"] = (VolProbe.S0 - v0) / d3; row[k + "_led_final"] = (vf - v0) / d3; }   // (probe #2749: ledger of the signed volume per stage and operation, normalised by the cube of the hole diameter; s0: the centroid fan against the original)
+                            break; }
+                        case "smoothedc": { var f = new SmoothedHoleFill(m, lp) { TargetEdgeLength = meanLoopEdge, ConstrainToHoleInterior = true }; VolProbe.On = true; VolProbe.D.Clear(); ok = f.Apply(); VolProbe.On = false; fillTris = f.FillTriangles;
+                            if (ok) { double d3 = holeDiam * holeDiam * holeDiam, v0 = VolProbe.Vol(mesh), vf = VolProbe.Vol(m); var led = new Dictionary<string, double>(); foreach (var kv in VolProbe.D) led[kv.Key] = kv.Value / d3; row[k + "_led"] = led; row[k + "_led_s0"] = (VolProbe.S0 - v0) / d3; row[k + "_led_final"] = (vf - v0) / d3; }   // (probe #2749: ledger of the signed volume per stage and operation, normalised by the cube of the hole diameter; s0: the centroid fan against the original)
+                            break; }   // (probe #2749: constrained to the hole interior)
                         case string sx when sx.StartsWith("sx_"): {   // (probe #2749 stage ladder: L0 initial fill only, L1 + remesh before, L2 + laplacian, NL full without laplacian, A0 full with SmoothAlpha 0; u unconstrained, c constrained)
                             string[] pt = sx.Split('_');
                             var f = new SmoothedHoleFill(m, lp) { TargetEdgeLength = meanLoopEdge, ConstrainToHoleInterior = pt[1] == "c" };
