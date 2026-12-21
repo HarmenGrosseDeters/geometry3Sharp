@@ -14,10 +14,10 @@ MODULE_MAP = {
     "repair": "MeshRobustRepair (pkg:repair)",
     "hollow": "MeshOffset (pkg:offset)",
     "drain": "SolidBooleanPipeline Diff (pkg:boolean)",
-    "text": "SolidBooleanPipeline Union + PolygonFont2d (pkg:boolean)",
     "reduce": "Reducer (pkg:remesher)",
     "toolpath": "MeshPlaneCut + Clipper2 (pkg:demo)",
     "wall_check": "MeshWallThickness (pkg:demo)",
+    "usability": "Placement of holes (pkg:demo)",
 }
 
 
@@ -29,6 +29,68 @@ def percentile(values, p):
     f = math.floor(k)
     c = math.ceil(k)
     return xs[int(k)] if f == c else xs[f] * (c - k) + xs[c] * (k - f)
+
+
+def wilson(k, n, z=1.96):
+    """95 % interval of a share k / n."""
+    if n == 0:
+        return 0.0, 1.0
+    p = k / n
+    mid, half = p + z * z / (2 * n), z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n))
+    return (mid - half) / (1 + z * z / n), (mid + half) / (1 + z * z / n)
+
+
+# the reasons of PrintableCheck that come after the thickness was measured and before it decides
+SHAPE_REASONS = ("shape_not_measured", "shape_lost", "detail_lost", "large_cap", "shape_added")
+MAX_THIN_AREA = 0.05   # PrintableCheck.MaxThinArea
+
+
+def printable_at(r, key):
+    """The verdict with the thin share of another scale reading: shape and cleanliness do not change."""
+    if r.get("printable"):
+        ok = True
+    else:
+        ok = r.get("not_printable_reason") == "too_thin"
+    return ok and r.get(key) is not None and r[key] <= MAX_THIN_AREA
+
+
+def printable_section(records, missing):
+    """Markdown of the two registered numbers (#3248). A model without a row counts as not printable: its shard died or the fetch failed."""
+    rate = lambda k, n: "{} / {} = {:.1f} % (95 %: {:.1f} to {:.1f} %)".format(k, n, 100.0 * k / max(n, 1), *(100 * x for x in wilson(k, n)))
+    left = [r for r in records if r.get("left_out")]
+    counted = [r for r in records if not r.get("left_out")]
+    n = len(counted) + len(missing)
+    a = [r for r in counted if r.get("printable")]
+    b = Counter(r.get("overall", "") for r in counted)
+    out = ["## Printable", "",
+           f"- **A, printable as a solid part: {rate(len(a), n)}**",
+           f"- B, whole chain `Pass` (hollow, drain holes, toolpaths): {rate(b['Pass'], n)}; `Pass:ReducedWall` beside it: {b['Pass:ReducedWall']}",
+           f"- Left out: {len(left)} (" + (", ".join(f"{k} {v}" for k, v in sorted(Counter(r["left_out"] for r in left).items())) or "none") + f"); A over all files: {rate(len(a), n + len(left))}",
+           f"- Without a row (counted as not printable): {len(missing)}" + (f" ({', '.join(missing[:8])})" if missing else ""),
+           f"- Files read as 100 mm because of an unlikely size: {sum(1 for r in counted if r.get('rescaled'))} of {len(counted)}",
+           f"- A with the wall limit read at another size, every part 100 mm: {rate(sum(printable_at(r, 'thin_area_solid_100mm') for r in counted), n)}; 200 mm: {rate(sum(printable_at(r, 'thin_area_solid_200mm') for r in counted), n)}",
+           f"- Printable with several parts: {sum(1 for r in a if (r.get('parts') or 0) > 1)}, with a part off the bed (supports): {sum(1 for r in a if (r.get('parts_off_bed') or 0) > 0)}, with closed voids: {sum(1 for r in a if (r.get('voids_in_solid') or 0) > 0)}",
+           ""]
+    why = Counter(r.get("not_printable_reason") or "unknown" for r in counted if not r.get("printable"))
+    if missing:
+        why["no_row"] = len(missing)
+    if why:
+        out += ["| Why not printable | Models | Share of all counted | of them open inputs | also too thin | Sample IDs |", "|---|---:|---:|---:|---:|---|"]
+        for reason, k in why.most_common():
+            sub = [r for r in counted if not r.get("printable") and (r.get("not_printable_reason") or "unknown") == reason]
+            thin = sum(1 for r in sub if (r.get("thin_area_solid") or 0) > MAX_THIN_AREA) if reason in SHAPE_REASONS else 0
+            ids = [r["model_id"] for r in sub][:8] or missing[:8]
+            out.append(f"| `{reason}` | {k} | {100.0 * k / max(n, 1):.1f} % | {sum(1 for r in sub if r.get('input_open'))} | {thin} | {', '.join(ids)} |")
+        out.append("")
+    issues = Counter(i for r in counted for i in r.get("usability_issues") or [])
+    reached = sum(1 for r in counted if r.get("drain_status", "Skip") != "Skip")
+    out.append(f"- Whole chain `Unusable`: {b['Unusable']} of {reached} that reached the drain step" + (" (" + ", ".join(f"{k} {v}" for k, v in issues.most_common()) + ")" if issues else ""))
+    mem = [r["peak_memory_mb"] for r in records if r.get("peak_memory_mb")]
+    if mem:
+        out.append(f"- Peak memory per model: p50 {percentile(mem, 0.5):.0f} MB, p95 {percentile(mem, 0.95):.0f} MB, max {max(mem):.0f} MB")
+    ms, ts = (sum(r.get(k) or 0.0 for r in records) for k in ("measure_seconds", "total_seconds"))
+    out.append(f"- Time: chain {ts:.0f} s, measurement of the verdict {ms:.0f} s")
+    return "\n".join(out)
 
 
 def main() -> int:
@@ -64,7 +126,11 @@ def main() -> int:
     print(f"- Manifest SHA-256: `{sha}`")
     print()
 
-    cols = ["Pass", "Pass:ReducedWall", "Uncertified", "Fail", "Refused:TooThin", "Refused:NotResolved", "Refused:GridTooLarge", "Timeout", "Exception", "Skip"]
+    if any("left_out" in r for r in records):   # rows since printprep-v2
+        print(printable_section(records, missing))
+        print()
+
+    cols = ["Pass", "Pass:ReducedWall", "Unusable", "Uncertified", "Fail", "Refused:TooThin", "Refused:NotResolved", "Refused:GridTooLarge", "Timeout", "Exception", "Skip"]
     print("## Stage Counts")
     print()
     print("| Metric | " + " | ".join(cols) + " |")
@@ -74,7 +140,6 @@ def main() -> int:
         ("Repair (`MeshRobustRepair`)", "repair_status"),
         ("Hollow (`MeshOffset` inward)", "hollow_status"),
         ("Drain holes (`SolidBooleanPipeline` Diff)", "drain_status"),
-        ("Embossed text (`PolygonFont2d` + Union)", "text_status"),
         ("`Reducer` (`PreventSI`, `MinQual=0.05`)", "reduce_status"),
         ("Toolpaths (`MeshPlaneCut` + `Clipper2` + `C5`)", "toolpath_status"),
         ("Thin walls (`InscribedSphere`)", "wall_check_status"),
@@ -91,7 +156,7 @@ def main() -> int:
     for r in records:
         st = r.get("earliest_failure_stage")
         ov = r.get("overall")
-        if st and ov in ("Fail", "Timeout", "Exception"):
+        if st and ov in ("Fail", "Timeout", "Exception", "Unusable"):
             mod_fails[st].append((r["model_id"], r.get("failure_signature", "")))
         for pf in r.get("perf_flags", []):
             stage = pf.split(":", 1)[0]
@@ -110,13 +175,11 @@ def main() -> int:
     print("## `ExactQuantities` Bracket & `MeshOffset` Certification")
     print()
     drain_br = [r["drain_vol_bracket_ok"] for r in records if r.get("drain_vol_bracket_ok") is not None]
-    text_br = [r["text_vol_bracket_ok"] for r in records if r.get("text_vol_bracket_ok") is not None]
     hollow_ok = [r for r in records if r.get("hollow_offset_status") == "Success"]
     uncert = [r for r in hollow_ok if not r.get("hollow_band_certified")]
     refined = sum(1 for r in hollow_ok if (r.get("hollow_refine_rounds") or 0) > 0)
     finer = sum(1 for r in hollow_ok if r.get("hollow_finer_cell_used"))
     print(f"- Drain holes `[ExactVolumeMin, ExactVolumeMax]` vs `ExactVolumeOracle`: `{sum(drain_br)} / {len(drain_br)}` pass")
-    print(f"- Embossed text `[ExactVolumeMin, ExactVolumeMax]` vs `ExactVolumeOracle`: `{sum(text_br)} / {len(text_br)}` pass")
     print(f"- `MeshOffset` inward `BandCertified = false` (counted as `Uncertified`, not `Pass`): `{len(uncert)} / {len(hollow_ok)}` (refined: `{refined}`, finer-cell fallback: `{finer}`)")
 
     print()
@@ -126,8 +189,9 @@ def main() -> int:
     print("|---|---:|---:|---:|---:|")
     for label, key in [
         ("Total", "total_seconds"),
+        ("Repair", "repair_seconds"),
+        ("Verdict (not in the total)", "measure_seconds"),
         ("Drain holes", "drain_seconds"),
-        ("Embossed text", "text_seconds"),
         ("`Reducer`", "reduce_seconds"),
         ("Toolpaths", "toolpath_seconds"),
         ("Wall check", "wall_check_seconds"),
@@ -139,7 +203,7 @@ def main() -> int:
     print("## Outcome by Input Stratum")
     print()
     strata = sorted({r.get("stratum", "") for r in records})
-    scols = ["Pass", "Pass:ReducedWall", "Uncertified", "Fail", "Refused:TooThin", "Refused:NotResolved", "Refused:GridTooLarge", "Timeout", "Exception"]
+    scols = ["Pass", "Pass:ReducedWall", "Unusable", "Uncertified", "Fail", "Refused:TooThin", "Refused:NotResolved", "Refused:GridTooLarge", "Timeout", "Exception"]
     print("| Stratum | Total | " + " | ".join(scols) + " |")
     print("|---|---:|" + "|".join("---:" for _ in scols) + "|")
     for st in strata:

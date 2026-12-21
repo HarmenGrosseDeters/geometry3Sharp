@@ -1,0 +1,237 @@
+using g3;
+using gs;
+using PrintPrep.Core;
+using PrintPrep.Core.Canaries;
+using PrintPrep.Core.Checks;
+using PrintPrep.Core.Oracles;
+using PrintPrep.Core.Pipeline;
+using PrintPrep.Core.Reporting;
+using Xunit;
+
+namespace PrintPrep.Tests;
+
+/// <summary>#3248: holes on material, the status Unusable, and the definition of "printable".</summary>
+public sealed class UsabilityTests
+{
+    private static readonly PipelineParameters Coarse = new()
+    {
+        WallThicknessRatio = 0.03, LayerHeightRatio = 0.08, MaxLayers = 12, ExtrusionWidthRatio = 0.005, PerimeterCount = 3,
+        InfillSpacingRatio = 0.04, OverhangMaxDeg = 45.0, OffsetRelativeCellSize = 0.5, PerModelTimeoutSeconds = 60.0, SingleOpPerfFlagSeconds = 20.0
+    };
+    private static readonly PreregistrationConfig Config = new() { RunId = "usability-unit", LockedBeforeThingi10K = true, Parameters = Coarse };
+
+    private static DMesh3 Box(double x0, double y0, double z0, double x1, double y1, double z1) => CanaryGenerators.CreateBox(x0, y0, z0, x1, y1, z1);
+
+    private static DMesh3 Bool(DMesh3 a, DMesh3 b, ExactMeshBoolean.Operations op)
+    {
+        var p = new SolidBooleanPipeline(a, b, op) { PreventSelfIntersections = true };
+        Assert.True(p.Compute(), p.Error);
+        return p.Result;
+    }
+
+    private static DMesh3 Append(DMesh3 a, DMesh3 b)
+    {
+        var m = new DMesh3(a);
+        MeshEditor.Append(m, b);
+        return m;
+    }
+
+    private static DMesh3 Part(string name) => name switch
+    {
+        "block" => Box(0, 0, 0, 60, 40, 30),
+        "tube" => Bool(Box(0, 0, 0, 60, 60, 40), Box(18, 18, -1, 42, 42, 41), ExactMeshBoolean.Operations.Difference),
+        "bracket" => Bool(Box(0, 0, 0, 80, 40, 12), Box(0, 0, 10, 12, 40, 70), ExactMeshBoolean.Operations.Union),
+        "table" => CanaryGenerators.CreateTable(),
+        _ => throw new ArgumentException(name)
+    };
+
+    private static Stage2Record Run(DMesh3 m, FixturePlacementMode mode = FixturePlacementMode.OnMaterial) =>
+        Stage2Runner.RunMesh("unit", "unit", m, Config, 8, mode);
+
+    [Theory]
+    [InlineData("block")]
+    [InlineData("tube")]
+    [InlineData("bracket")]
+    [InlineData("table")]
+    public void OnMaterial_OpensTheCavity(string part)
+    {
+        Stage2Record rec = Run(Part(part));
+        Assert.True(rec.Overall == CheckStatus.Pass, $"{rec.Overall} {rec.FailureSignature} {string.Join(",", rec.UsabilityIssues)}");
+        Assert.Equal(1, rec.Cavities);
+        Assert.True(rec.DrainHoles >= 1);
+        Assert.Equal((0, 0, 0), (rec.SealedCavities, rec.LoosePiecesHollow, rec.LoosePiecesDrain));
+        Assert.True(rec.Printable, rec.NotPrintableReason);
+    }
+
+    // the known-bad case: the first version's placement, which reported these two as Pass
+    [Theory]
+    [InlineData("tube", "sealed_cavity")]
+    [InlineData("table", "sealed_cavity")]
+    public void BoundingBoxCentre_IsReportedUnusable(string part, string issue)
+    {
+        Stage2Record rec = Run(Part(part), FixturePlacementMode.BoundingBoxCentre);
+        Assert.Equal(CheckStatus.Unusable, rec.Overall);
+        Assert.Contains(issue, rec.UsabilityIssues);
+        Assert.True(rec.Printable, rec.NotPrintableReason);   // the solid itself is fine
+    }
+
+    [Fact]
+    public void TwoParts_GetAHoleEach()
+    {
+        DMesh3 two = Append(Box(0, 0, 0, 40, 40, 40), Box(60, 0, 0, 90, 30, 30));
+        Stage2Record rec = Run(two);
+        Assert.Equal(2, rec.Cavities);
+        Assert.Equal(0, rec.SealedCavities);
+        Assert.Equal(CheckStatus.Pass, rec.Overall);
+        Assert.Equal((2, 0), (rec.Parts, rec.PartsOffBed));
+    }
+
+    [Fact]
+    public void ACavityThatNoShortHoleReaches_IsReported()
+    {
+        const double wall = 6.0;
+        DMesh3 block = Box(0, 0, 0, 80, 80, 80);
+        // 50 of material below the floor: the limit is 4 walls
+        DrainPlan deep = FixturePlacement.PlanDrainHoles(block, Box(10, 10, 50, 70, 70, 74), wall);
+        Assert.Equal((1, 1, 0), (deep.Cavities, deep.CavitiesWithoutHole, deep.Holes.Count));
+        // a hole from the upper cavity would end in the lower one
+        DrainPlan stacked = FixturePlacement.PlanDrainHoles(block, Append(Box(6, 6, 6, 74, 74, 14), Box(10, 10, 20, 70, 70, 74)), wall);
+        Assert.Equal((2, 1), (stacked.Cavities, stacked.CavitiesWithoutHole));
+        Assert.All(stacked.Holes, h => Assert.True(h.ZTop < 14));
+    }
+
+    [Theory]
+    [InlineData(-10)]
+    [InlineData(10)]
+    public void Placement_IsTheSameInAPowerOfTwoFrame(int k)
+    {
+        DMesh3 outer = Part("bracket"), scaled = ScaleInvarianceOracle.ScaleByPowerOfTwo(outer, k);
+        const double wall = 2.0;
+        DMesh3 inner = Box(2, 2, 2, 78, 38, 10), innerScaled = ScaleInvarianceOracle.ScaleByPowerOfTwo(inner, k);
+        DrainPlan a = FixturePlacement.PlanDrainHoles(outer, inner, wall), b = FixturePlacement.PlanDrainHoles(scaled, innerScaled, Math.ScaleB(wall, k));
+        Assert.Equal(2, a.Holes.Count);
+        Assert.Equal(a.Holes, b.Holes.Select(h => new DrainHole(
+            new Vector2d(Math.ScaleB(h.CenterXY.x, -k), Math.ScaleB(h.CenterXY.y, -k)), Math.ScaleB(h.ZBottom, -k), Math.ScaleB(h.ZTop, -k), Math.ScaleB(h.Radius, -k))));
+    }
+
+    // --- printable
+
+    private static PrintableCheck.Result Judge(DMesh3 input, DMesh3 repaired) => PrintableCheck.Judge(input, repaired);
+
+    [Fact]
+    public void Printable_CubeAndSharpWedge()
+    {
+        Assert.True(Judge(Box(0, 0, 0, 40, 40, 40), Box(0, 0, 0, 40, 40, 40)).Printable);
+        // a knife edge of 20 degrees has thin material at its tip only: the 5 % allowance covers it
+        var w = new DMesh3();
+        foreach (var (x, y, z) in new (double, double, double)[] { (0, 0, 0), (40, 0, 0), (0, 0, 14.56), (0, 40, 0), (40, 40, 0), (0, 40, 14.56) }) w.AppendVertex(new Vector3d(x, y, z));
+        foreach (var (a, b, c) in new[] { (0, 1, 2), (3, 5, 4), (0, 3, 4), (0, 4, 1), (1, 4, 5), (1, 5, 2), (2, 5, 3), (2, 3, 0) }) w.AppendTriangle(a, b, c);
+        PrintableCheck.Result r = Judge(w, w);
+        Assert.True(r.Printable, r.Reason);
+        Assert.InRange(r.ThinArea, 0.001, PrintableCheck.MaxThinArea);
+    }
+
+    [Theory]
+    [InlineData(0.2, "too_thin")]
+    [InlineData(0.6, "")]
+    public void Printable_PlateDependsOnTheNozzleWidth(double thickness, string reason)
+    {
+        DMesh3 plate = Box(0, 0, 0, 80, 60, thickness);
+        PrintableCheck.Result r = Judge(plate, plate);
+        Assert.Equal(reason, r.Reason);
+        Assert.False(r.Rescaled);
+    }
+
+    [Theory]
+    [InlineData(0.05)]   // metres: 50 mm
+    [InlineData(5000.0)]
+    public void Printable_AnUnlikelySizeIsReadAs100mm(double side)
+    {
+        PrintableCheck.Result r = Judge(Box(0, 0, 0, side, side, side), Box(0, 0, 0, side, side, side));
+        Assert.True(r.Printable, r.Reason);
+        Assert.True(r.Rescaled);
+        Assert.Equal(PrintableCheck.FallbackSizeMm, r.SizeMm);
+    }
+
+    [Fact]
+    public void Printable_ALostOrAddedPartIsAShapeChange()
+    {
+        DMesh3 body = Box(0, 0, 0, 40, 40, 40), post = Box(18, 18, 45, 22, 22, 60), both = Append(body, post);
+        Assert.Equal("shape_lost", Judge(both, body).Reason);
+        DMesh3 big = Append(body, Box(50, 0, 0, 80, 30, 30));
+        Assert.Equal("shape_added", Judge(body, big).Reason);
+        Assert.True(Judge(both, both).Printable);
+        Assert.Equal((2, 1), (Judge(both, both).Parts, Judge(both, both).PartsOffBed));
+    }
+
+    [Fact]
+    public void Printable_ASmallLostPinCounts()
+    {
+        // 0.25 % of the area: the first registration (99 % within 1 % of the diagonal) would not have seen it
+        DMesh3 body = Box(0, 0, 0, 60, 60, 60);
+        DMesh3 withPin = Bool(body, Box(29, 29, 59, 31, 31, 67), ExactMeshBoolean.Operations.Union);
+        PrintableCheck.Result r = Judge(withPin, body);
+        Assert.Equal("shape_lost", r.Reason);
+        Assert.True(r.InputKept > 0.99);
+    }
+
+    [Fact]
+    public void Printable_DetailBelowOnePercentCounts()
+    {
+        // every wall moved by 0.55 mm (corners 0.95 mm): within 1 % of the diagonal (104 mm), but more than the nozzle width
+        PrintableCheck.Result r = Judge(Box(0, 0, 0, 60, 60, 60), Box(0.55, 0.55, 0.55, 59.45, 59.45, 59.45));
+        Assert.Equal("detail_lost", r.Reason);
+        Assert.Equal(1.0, r.InputKept);
+    }
+
+    [Fact]
+    public void Printable_AnOpenInputClosedByALargeCapIsNotCounted()
+    {
+        // a cup without its floor and its lid: the repair result closes both
+        DMesh3 closed = Box(0, 0, 0, 40, 40, 40), open = new DMesh3(closed);
+        foreach (int t in open.TriangleIndices().Where(t => Math.Abs(open.GetTriNormal(t).z) > 0.9).ToArray()) open.RemoveTriangle(t);
+        Assert.Equal("large_cap", Judge(open, closed).Reason);
+    }
+
+    [Fact]
+    public void Printable_FlatAndEmptyFilesAreLeftOut()
+    {
+        Assert.Equal("empty", PrintableCheck.LeftOut(new DMesh3()));
+        DMesh3 sheet = Box(0, 0, 0, 10, 10, 1);
+        foreach (int v in sheet.VertexIndices()) { Vector3d p = sheet.GetVertex(v); sheet.SetVertex(v, new Vector3d(p.x, p.y, 0)); }
+        Assert.Equal("flat", PrintableCheck.LeftOut(sheet));
+        Assert.Equal("", PrintableCheck.LeftOut(Box(0, 0, 0, 10, 10, 0.01)));
+    }
+
+    [Theory]
+    [InlineData("empty.obj", "v 0 0 0\nv 1 0 0\n", "empty")]
+    [InlineData("broken.obj", "v 0 0 0\nv 1 0\nf 1 2 3\n", "")]   // refused by the reader: counts as not printable
+    [InlineData("missing.obj", null, "")]
+    public void Load_OnlyAFileWithoutTrianglesIsLeftOut(string name, string? text, string leftOut)
+    {
+        Stage2Record rec = InTempFile(name, text, f => Stage2Runner.RunFile("m", "s", f, Config));
+        Assert.Equal(leftOut, rec.LeftOut);
+        Assert.False(rec.Printable);
+        Assert.Equal("load", rec.EarliestFailureStage);
+    }
+
+    private static T InTempFile<T>(string name, string? text, Func<string, T> use)
+    {
+        string dir = Directory.CreateTempSubdirectory("printprep").FullName;
+        try
+        {
+            string file = Path.Combine(dir, name);
+            if (text != null) File.WriteAllText(file, text);
+            return use(file);
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [Fact]
+    public void ThinWalls_AWallAtItsOwnToleranceIsNotThin()
+    {
+        Stage2Record rec = Run(CanaryGenerators.CreateIcosphere(30.0, 3, Vector3d.Zero));
+        Assert.True(rec.WallToleranceOverWall > 0);
+        Assert.True(rec.WallThinAreaFraction < 0.1, $"{rec.WallThinAreaFraction}");
+    }
+}

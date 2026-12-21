@@ -153,6 +153,19 @@ def build_stratified_sample(geom, summ, files, seed: int, count50: int, count500
     return selected[:count50], selected[:count500]
 
 
+def build_random_sample(files, seed: int, count: int):
+    """The first `count` models of one fixed random order of every file (no filter); a longer list starts with the shorter one."""
+    order = sorted(files, key=int)
+    random.Random(seed).shuffle(order)
+    return [(k, files[k], "random") for k in order[:count]]
+
+
+def select(rows, first: int, count: int, shard: int, shards: int):
+    """Rows first..first+count-1 (count 0: to the end), every `shards`-th of them."""
+    rows = rows[first:first + count] if count > 0 else rows[first:]
+    return rows[shard::shards]
+
+
 def write_csv(path: str, rows) -> None:
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8", newline="") as wf:
@@ -166,6 +179,8 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--seed", type=int, default=20261220)
     parser.add_argument("--count", type=int, default=50, help="Download first N models from sample (50 or 500).")
+    parser.add_argument("--first", type=int, default=0, help="Skip that many models of the sample.")
+    parser.add_argument("--random-sample", type=int, default=0, help="Write data/random_<N>.csv (seed 20261222, every file) and stop.")
     parser.add_argument("--metadata-only", action="store_true", help="Write sample CSVs without downloading meshes.")
     parser.add_argument("--sample-csv", help="Existing sample CSV (skips Hugging Face metadata fetch).")
     parser.add_argument("--shard", type=int, default=0, help="Zero-based shard index.")
@@ -178,12 +193,17 @@ def main() -> int:
     data_dir = os.path.join(root, "data")
     meshes_dir = args.out_dir or os.path.join(data_dir, "meshes")
 
+    if args.random_sample:
+        _, _, files = load_metadata(data_dir)
+        out = os.path.join(data_dir, f"random_{args.random_sample}.csv")
+        write_csv(out, build_random_sample(files, 20261222, args.random_sample))
+        print(f"Wrote {out} of {len(files)} files.")
+        return 0
+
     if args.sample_csv:
         with open(args.sample_csv, encoding="utf-8") as sf:
             rows = [(r["file_id"], r["path"], r["stratum"]) for r in csv.DictReader(sf)]
-        if args.count > 0:
-            rows = rows[: args.count]
-        target = [row for idx, row in enumerate(rows) if idx % args.shards == args.shard]
+        target = select(rows, args.first, args.count, args.shard, args.shards)
         if args.write_shard_csv:
             write_csv(args.write_shard_csv, target)
     else:
@@ -194,7 +214,7 @@ def main() -> int:
         print(f"Wrote sample_50.csv ({len(s50)} rows) and sample_500.csv ({len(s500)} rows).")
         if args.metadata_only:
             return 0
-        target = [row for idx, row in enumerate(s500[: args.count]) if idx % args.shards == args.shard]
+        target = select(s500, args.first, args.count, args.shard, args.shards)
 
     os.makedirs(meshes_dir, exist_ok=True)
 

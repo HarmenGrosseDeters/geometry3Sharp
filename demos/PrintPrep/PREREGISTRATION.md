@@ -4,9 +4,20 @@ Status: **LOCKED for Stage 0 / Stage 1** (written before downloading or inspecti
 
 Any change to a tolerance, check formula, sampling rule, or parameter below creates a new `run_id` and a new version of `preregistration.json`. Historical run tables are never overwritten.
 
+## Version `printprep-v2` (2026-12-21)
+
+Registered on [#3248](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3248) before any run; the parameters below are unchanged. New against `printprep-v1`:
+
+- Holes are placed on material (`FixturePlacement`), no longer at the centre of the bounding box.
+- New status `Unusable`: a sealed cavity, no place for a hole, or a loose piece that a step added. `printprep-v1` reported these as `Pass`.
+- The thin-wall count (`C2`, `MeshWallThickness`) starts below the wall minus the offset's own band deviation.
+- `printable`, the verdict on the repaired solid (README, "What 'printable' means"), with the sample `data/random_1000.csv` (seed 20261222, all files).
+- The embossed text is gone from the chain (owner, 2026-12-22: not relevant), so the statuses below that name it are history.
+- Files the reader refuses are told apart from files without a triangle.
+
 ## Purpose
 
-PrintPrep is a 3D-print preparation **test harness** (not a product) under `demos/PrintPrep`. It stresses `geometry3Sharp` across a chained workflow on Thingi10K models without modifying library code. A defect counts only when its minimal procedural repro fails on current `master`.
+PrintPrep prepares models for 3D printing under `demos/PrintPrep`. It stresses `geometry3Sharp` across a chained workflow on Thingi10K models without modifying library code. A defect counts only when its minimal procedural repro fails on current `master`.
 
 ## Normalization and Parameters
 

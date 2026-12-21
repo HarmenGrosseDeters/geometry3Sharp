@@ -12,7 +12,8 @@ public sealed record ThinWallReport(
     int ThinTriangleCount,
     int ValidTriangleCount,
     int InvalidOrNaNCount,
-    double ElapsedSeconds);
+    double ElapsedSeconds,
+    double ThinAreaFraction = 0.0);
 
 public sealed record OverhangReport(
     double OverhangArea,
@@ -60,6 +61,7 @@ public static class PrintabilityChecks
         int thinCount = 0;
         int nanCount = 0;
         double minVal = double.PositiveInfinity;
+        double area = 0.0, thinArea = 0.0;
 
         foreach (int tid in mesh.TriangleIndices())
         {
@@ -70,10 +72,15 @@ public static class PrintabilityChecks
                 continue;
             }
             valid.Add(val);
+            double a = mesh.GetTriArea(tid);
+            area += a;
             if (val < minVal)
                 minVal = val;
             if (val < minWallThreshold)
+            {
                 thinCount++;
+                thinArea += a;
+            }
         }
 
         if (valid.Count == 0)
@@ -81,6 +88,6 @@ public static class PrintabilityChecks
 
         valid.Sort();
         double median = valid[valid.Count / 2];
-        return new ThinWallReport(true, minVal, median, thinCount, valid.Count, nanCount, sw.Elapsed.TotalSeconds);
+        return new ThinWallReport(true, minVal, median, thinCount, valid.Count, nanCount, sw.Elapsed.TotalSeconds, area > 0 ? thinArea / area : 0.0);
     }
 }

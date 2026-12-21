@@ -2,7 +2,6 @@ using System.Diagnostics;
 using g3;
 using gs;
 using PrintPrep.Core.Oracles;
-using PrintPrep.Core.Text;
 
 namespace PrintPrep.Core.Pipeline;
 
@@ -32,8 +31,6 @@ public sealed record SimplifyStageResult(
 
 public static class ModifyPipeline
 {
-    private static readonly Lazy<PolygonFont2d> DefaultFont = new(ProceduralFontBuilder.CreateDefaultFont);
-
     /// <summary>
     /// Builds a closed outward-oriented vertical cylinder/frustum aligned along +Z.
     /// </summary>
@@ -104,41 +101,17 @@ public static class ModifyPipeline
         return combined;
     }
 
-    public static BooleanStageResult ApplyDrainHoles(DMesh3 hollowSolid, double wallThickness, Func<bool>? cancelF = null)
+    /// <summary>The cutters of the planned holes in one mesh (they do not overlap).</summary>
+    public static DMesh3 BuildDrainHoles(IEnumerable<DrainHole> holes)
     {
-        DMesh3 cutters = BuildDrainHolePair(hollowSolid, wallThickness);
-        return RunBoolean(hollowSolid, cutters, ExactMeshBoolean.Operations.Difference, cancelF);
+        var combined = new DMesh3();
+        foreach (DrainHole h in holes)
+            MeshEditor.Append(combined, BuildDrainHoleCylinder(h.CenterXY, h.ZBottom, h.ZTop, h.Radius, h.Radius * 0.9, 16));
+        return combined;
     }
 
-    public static BooleanStageResult ApplyEmbossedText(
-        DMesh3 solid,
-        string label,
-        double wallThickness,
-        Func<bool>? cancelF = null)
-    {
-        AxisAlignedBox3d b = solid.CachedBounds;
-        Vector3d c = b.Center;
-        double charHeight = Math.Max(2.0 * wallThickness, Math.Min(b.Height, b.Width) * 0.14);
-        double zBot = b.Max.z - 0.5 * wallThickness;
-        double zTop = b.Max.z + 0.5 * wallThickness;
-
-        DMesh3 textMesh = ProceduralFontBuilder.BuildTextSolid(
-            DefaultFont.Value,
-            label,
-            charHeight,
-            new Vector2d(c.x, c.y),
-            zBot,
-            zTop);
-
-        if (textMesh.TriangleCount == 0)
-        {
-            return new BooleanStageResult(
-                false, null, SolidBooleanPipeline.PipelineStatus.InvalidInput,
-                SolidBooleanResultKind.None, false, "empty text mesh", 0, 0, 0, false, 0, null);
-        }
-
-        return RunBoolean(solid, textMesh, ExactMeshBoolean.Operations.Union, cancelF);
-    }
+    public static BooleanStageResult ApplyDrainHoles(DMesh3 hollowSolid, DMesh3 cutters, Func<bool>? cancelF = null) =>
+        RunBoolean(hollowSolid, cutters, ExactMeshBoolean.Operations.Difference, cancelF);
 
     public static BooleanStageResult RunBoolean(
         DMesh3 meshA,
