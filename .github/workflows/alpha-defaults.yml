@@ -13,15 +13,24 @@ name: Alpha-wrap defaults (800 meshes)
 on:
   workflow_dispatch:
     inputs:
+      question:
+        description: 'Required: the question, the decision it changes and the stop rule (or the issue number with the preregistration). docs/qa/benchmark-rules.md'
+        default: ''
+      full_reason:
+        description: 'Required above 8 models or for the whole list: why a pilot of 5 models cannot settle the question. docs/qa/benchmark-rules.md'
+        default: ''
+      queue_override:
+        description: 'Reason to dispatch while other measurement runs are queued or running (limit: 1 other run of this workflow; above a pilot also 5 of all measurement runs)'
+        default: ''
       ref:
         description: 'Ref of the library, benchmark and scripts (must contain BENCH_WRAP_BUDGET in the wrappipe mode)'
         default: 'master'
       shards:
         description: 'Number of shards (1 to 64); 16 shards of 50 meshes take about 40 min each'
-        default: '16'
+        default: '2'
       mesh_range:
         description: 'Range first:last of the 800-mesh list (0-based, last exclusive, either may be empty)'
-        default: '0:800'
+        default: '0:5'
       ids:
         description: 'Space-separated mesh ids of the list (overrides mesh_range; empty: the range)'
         default: ''
@@ -49,7 +58,28 @@ jobs:
     timeout-minutes: 5
     outputs:
       shards: ${{ steps.m.outputs.shards }}
+    permissions:
+      contents: read
+      actions: read          # the queue check of the dispatch guard
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: tools/dispatch_guard.py
+          path: guard
+          persist-credentials: false
+      - name: Dispatch guard (question, pilot first, shards, queue; docs/qa/benchmark-rules.md)
+        env:
+          G_WORKFLOW: alpha-defaults
+          G_SHARDS: ${{ inputs.shards }}
+          G_QUESTION: ${{ inputs.question }}
+          G_FULL_REASON: ${{ inputs.full_reason }}
+          G_QUEUE_OVERRIDE: ${{ inputs.queue_override }}
+          GH_TOKEN: ${{ github.token }}
+          G_RANGE: ${{ inputs.mesh_range }}
+          G_CONFIGS: ${{ inputs.configs }}
+          G_IDS: ${{ inputs.ids }}
+        run: python3 -I guard/tools/dispatch_guard.py
       - id: m
         env:
           SHARDS: ${{ inputs.shards }}

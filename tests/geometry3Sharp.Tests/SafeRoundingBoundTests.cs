@@ -393,7 +393,14 @@ namespace geometry3Sharp.Tests
             // conversion of an exact vertex rounds to nearest now, and the repair takes that one; of the 114 cases only this one is not)
             var (name, mesh) = UtmCases().First(c => c.name == "Cluster k30 count 4 seed 0");
             var strict = new ExactMeshBoolean(new DMesh3(mesh), new DMesh3(), Ops.Union) { StrictRounding = true };
-            Assert.False(strict.Compute(), name);
+            // (the conflict stage repairs this one too since #2978, the last of the 114: switched off here, for a failure to report;
+            // MeshRoundingRepairTestsConflict has it with the stage)
+            MeshRoundingRepair.NoConflictSearchOnThisThread = true;
+            try {
+                Assert.False(strict.Compute(), name);
+            } finally {
+                MeshRoundingRepair.NoConflictSearchOnThisThread = false;
+            }
             Assert.Equal(ExactMeshBoolean.BooleanStatus.RoundingNotClean, strict.Status);
             Assert.Null(strict.Result);
             Assert.Contains("rounding not clean", strict.Error);

@@ -97,6 +97,9 @@ namespace g3
     /// (a preference; never one that FixedHard keeps), then the free pairs with two levels j that differ (by at most 3), each round with
     /// a budget of its own; a corner that FixedVertexF marks can be moved by it, within the bound like every other. The work of its searches
     /// that make no move is capped for the stage (JointExtensionWastedProposals, JointExtensionWastedProbes: about 32 triangles it cannot repair).
+    /// The same for a crossing, or a contact the rounding made, that is still left (ConflictSearch, ConflictMoves; docs/design/SAFE_ROUNDING.md
+    /// section 9.2): on a thin sheet every single move that removes it makes a crossing with the next triangle, so the vertex moves together
+    /// with a corner of that crossing, as one edit of the same rule.
     ///
     /// Usage: construct with the mesh (modified in place), optionally set FixedVertexF to the vertices whose
     /// position should be kept where possible (eg input vertices), call Apply(). Apply() returns IsClean:
@@ -366,6 +369,10 @@ namespace g3
         /// FixedWhereCoarse false; a preference, FixedHard false; never a hard-fixed one), after the free corners found no pair (the extension of the joint stage, see class comment). Reset by every Apply
         /// </summary>
         public int JointMovesWithFixedCorner;
+        /// <summary> of the JointMoves: those of the conflict stage (ConflictSearch), the last resort for a crossing that no other edit removes </summary>
+        public int ConflictMoves;
+        // for tests: the evaluations of the conflict stage in the last Apply (single moves looked at, and joint moves proposed to improves)
+        internal long ConflictSearchProposals;
         // for tests: the moves the position search proposed in the last Apply
         internal long PositionSearchProposals;
         // for tests: the joint moves proposed (to improves) in the last Apply
@@ -828,6 +835,8 @@ namespace g3
         [ThreadStatic] internal static bool CheckOnThisThread;
         // for tests: no joint search on this thread (JointSearch of the instances made by the boolean, which a test cannot set)
         [ThreadStatic] internal static bool NoJointSearchOnThisThread;
+        // for tests: Apply without the conflict stage (ConflictSearch) on this thread
+        [ThreadStatic] internal static bool NoConflictSearchOnThisThread;
         // for tests: the rounds of the joint stage that are left out on this thread, bit r for round r (search_pairs; 6: the extension, 2: the pairs with
         // a fixed corner, 4: the free pairs with two levels)
         [ThreadStatic] internal static int SkipJointRoundsOnThisThread;
@@ -1119,6 +1128,8 @@ namespace g3
             JointMoves = 0;
             JointMovesWithFixedCorner = 0;
             JointSearchProposals = 0;
+            ConflictMoves = 0;
+            ConflictSearchProposals = 0;
             JointProbes = 0;
             PositionSearchProposals = 0;
             MaxDrift = 0;
@@ -1399,6 +1410,11 @@ namespace g3
                 // checked in commit_drift)
                 joint_stage(ref pairs, ref bad);
             }
+            // the same for the crossings that are left: a corner of one with a corner of the crossing that its move would make instead
+            // (and for the contacts the rounding made that no single move separates)
+            if (ConflictSearch && NoConflictSearchOnThisThread == false && MaxPasses > 0 && stopped == false
+                && (pairs.Count > 0 || (InitialFalseContacts > 0 && false_contacts().Count > 0)))
+                conflict_stage(ref pairs, ref bad);
             // (a measurement never asked for: dropped with its copy; with CheckOnThisThread taken now and compared)
             if (check)
                 measure_now();
@@ -6289,6 +6305,31 @@ namespace g3
             return groups;
         }
 
+        // the vertices of the contact g that may be moved off it, in the order they are tried
+        List<int> contact_vertices(List<int> g)
+        {
+            // the exact point with the most vertices here stays (where the solid touches itself, its vertices
+            // must keep sharing the position; ties: the point of the smallest vertex); of the others only a
+            // point with a single vertex here is moved, so no contact of one exact point is broken up (a point
+            // with several vertices here stays, and the position is counted as left)
+            var count = new Dictionary<int, int>();
+            foreach (int v in g) {
+                int c;
+                count.TryGetValue(PointIdF(v), out c);
+                count[PointIdF(v)] = c + 1;
+            }
+            int keep = PointIdF(g[0]);
+            foreach (int v in g)
+                if (count[PointIdF(v)] > count[keep]) keep = PointIdF(v);
+            var movable = new List<int>();
+            foreach (int v in g)
+                if (PointIdF(v) != keep && count[PointIdF(v)] == 1) movable.Add(v);
+            var order = new List<int>();
+            foreach (int v in movable) if (FixedVertexF == null || FixedVertexF(v) == false) order.Add(v);
+            foreach (int v in movable) if (FixedVertexF != null && FixedVertexF(v)) order.Add(v);
+            return order;
+        }
+
         // separate the contacts the rounding made: move one vertex of a contact off its position, towards the centroid
         // of its neighbours or along its normal (both ways), from a few units in the last place up to maxLength; a move
         // is applied if it adds neither an intersection nor a degenerate triangle (improves, as every edit), so the
@@ -6305,25 +6346,7 @@ namespace g3
             for (bool again = true; again && EvaluationLimitReached == false; ) {
                 again = false;
                 foreach (List<int> g in false_contacts()) {
-                    // the exact point with the most vertices here stays (where the solid touches itself, its vertices
-                    // must keep sharing the position; ties: the point of the smallest vertex); of the others only a
-                    // point with a single vertex here is moved, so no contact of one exact point is broken up (a point
-                    // with several vertices here stays, and the position is counted as left)
-                    var count = new Dictionary<int, int>();
-                    foreach (int v in g) {
-                        int c;
-                        count.TryGetValue(PointIdF(v), out c);
-                        count[PointIdF(v)] = c + 1;
-                    }
-                    int keep = PointIdF(g[0]);
-                    foreach (int v in g)
-                        if (count[PointIdF(v)] > count[keep]) keep = PointIdF(v);
-                    var movable = new List<int>();
-                    foreach (int v in g)
-                        if (PointIdF(v) != keep && count[PointIdF(v)] == 1) movable.Add(v);
-                    var order = new List<int>();
-                    foreach (int v in movable) if (FixedVertexF == null || FixedVertexF(v) == false) order.Add(v);
-                    foreach (int v in movable) if (FixedVertexF != null && FixedVertexF(v)) order.Add(v);
+                    List<int> order = contact_vertices(g);
                     if (diag != null) diag_begin_contact(Mesh.GetVertex(g[0]));
                     foreach (int v in order) {
                         if (failed.Contains(v) || Mesh.IsVertex(v) == false || Mesh.IsBoundaryVertex(v) || Mesh.GetVtxEdgeCount(v) == 0)
@@ -6558,7 +6581,7 @@ namespace g3
         // defect more, fewer in all, the orientation rule with the displacement of each triangle's own corners), and its drift is the largest bound of those triangles and of the
         // ghosts at u and w at the new positions. Neither is a boundary vertex or a bowtie, both are in one component (callers: search_pairs)
         [MethodImpl(JitHints.Optimize)]
-        internal bool try_move_pair(int u, Vector3d pu, int w, Vector3d pw)
+        internal bool try_move_pair(int u, Vector3d pu, int w, Vector3d pw, bool removesContact = false)
         {
             // (the bound of an edit is that of the component of its first removed triangle, see improves: both vertices must be in it. The
             // callers pass two corners of one triangle; a pair of two components is refused)
@@ -6585,7 +6608,7 @@ namespace g3
                 addedFrom.Add(removed.Count - 1);
             }
             movedV = u; movedPos = pu; movedV2 = w; movedPos2 = pw;
-            bool ok = improves(Math.Max(pu.Distance(Mesh.GetVertex(u)), pw.Distance(Mesh.GetVertex(w))));
+            bool ok = improves(Math.Max(pu.Distance(Mesh.GetVertex(u)), pw.Distance(Mesh.GetVertex(w))), removesContact: removesContact);
             movedV = movedV2 = -1;
             if (ok == false)
                 return false;
@@ -7149,6 +7172,237 @@ namespace g3
                     pairFailed[2 * round + tier].Add(pairKey);
                 }
             return false;
+        }
+
+        // ---- the conflict stage (docs/design/SAFE_ROUNDING.md section 9.2) ----
+
+        /// <summary>
+        /// the last resort for a crossing that is left after everything else (#2978: thin sheets of nearly coplanar inputs): a corner u of
+        /// the crossing moves together with a corner w of a crossing that the move of u alone would make instead; true by default. A result
+        /// that has no crossing left without it is the same with it, bit for bit
+        /// </summary>
+        public bool ConflictSearch = true;
+
+        // the evaluations of the stage: per crossing it starts with, and for all searches that make no move (as JointExtensionWastedProposals)
+        internal int ConflictEvaluationsPerDefect = 16384;
+        internal const long ConflictWastedProposals = 32 * 4096;
+
+        // the evaluation counts at which the search of the current crossing and the whole stage end
+        long conflictEvaluationsEnd;
+
+        bool conflict_stage_over()
+        {
+            return stopped || evaluations >= conflictEvaluationsEnd || pairTests >= jointPairTestsEnd;
+        }
+
+        // rounds over the crossings that are left, in the order of intersecting_pairs, until a round makes no move (every move lowers the number
+        // of defects: improves). A crossing whose search failed is searched again in a later round only after a move
+        void conflict_stage(ref List<Index2i> pairs, ref List<int> bad)
+        {
+            long wasted = 0;
+            jointPairTestsEnd = pairBudget - (pairBudget >> 4);
+            for (int i = 0; i < pairFailed.Length; ++i)
+                pairFailed[i].Clear();
+            var insideOut = new Dictionary<int, bool>();
+            bool any = true;
+            while (any && stopped == false) {
+                any = false;
+                // (a corner of several crossings, eg of all pairs of one triangle, is searched once per round)
+                var failed = new HashSet<int>();
+                foreach (Index2i p in pairs) {
+                    if (wasted >= ConflictWastedProposals || stopped || pairTests >= jointPairTestsEnd)
+                        break;
+                    if (intersects(p.a, p.b) == false || in_inside_out_component(p.a, insideOut) || in_inside_out_component(p.b, insideOut))
+                        continue;
+                    long before = ConflictSearchProposals;
+                    conflictEvaluationsEnd = Math.Min(maxEvaluations, evaluations + ConflictEvaluationsPerDefect);
+                    Index3i a = Mesh.GetTriangle(p.a), b = Mesh.GetTriangle(p.b);
+                    var corners = new List<int>(6);
+                    for (int k = 0; k < 6; ++k) {
+                        int v = k < 3 ? a[k] : b[k - 3];
+                        if (corners.Contains(v) == false)
+                            corners.Add(v);
+                    }
+                    corners.Sort(conflict_order);
+                    if (search_conflicts(corners, failed, false)) {
+                        any = true;
+                        failed.Clear();
+                    } else
+                        wasted += ConflictSearchProposals - before;
+                }
+                if (InitialFalseContacts > 0) {
+                    failed.Clear();
+                    foreach (List<int> g in false_contacts()) {
+                        if (wasted >= ConflictWastedProposals || stopped || pairTests >= jointPairTestsEnd)
+                            break;
+                        // (a move may have separated it since)
+                        List<int> vertices = contact_vertices(g);
+                        if (vertices.TrueForAll(v => key(Mesh.GetVertex(v)) == key(Mesh.GetVertex(g[0]))) == false)
+                            continue;
+                        long before = ConflictSearchProposals;
+                        conflictEvaluationsEnd = Math.Min(maxEvaluations, evaluations + ConflictEvaluationsPerDefect);
+                        if (search_conflicts(vertices, failed, true)) {
+                            any = true;
+                            failed.Clear();
+                        } else
+                            wasted += ConflictSearchProposals - before;
+                    }
+                }
+                if (any) {
+                    pairs = intersecting_pairs();
+                    bad = degenerate_triangles();
+                }
+            }
+        }
+
+        // can v be moved by the stage: no boundary vertex, no bowtie, not hard-fixed
+        bool conflict_movable(int v)
+        {
+            return Mesh.IsBoundaryVertex(v) == false && Mesh.IsBowtieVertex(v) == false && hard_fixed(v) == false;
+        }
+
+        // free corners first, then the ones of is_fixed (a preference), each in the order of their positions, not of their ids
+        int conflict_order(int a, int b)
+        {
+            bool fa = is_fixed(a), fb = is_fixed(b);
+            if (fa != fb)
+                return fa ? 1 : -1;
+            Vector3d pa = Mesh.GetVertex(a), pb = Mesh.GetVertex(b);
+            int c = pa.x.CompareTo(pb.x);
+            if (c == 0) c = pa.y.CompareTo(pb.y);
+            if (c == 0) c = pa.z.CompareTo(pb.z);
+            return c != 0 ? c : a.CompareTo(b);
+        }
+
+        // the crossings a kept single move at a contact may make (at a crossing: no more than it removes)
+        const int ConflictContactCrossings = 4;
+
+        // the corners of a crossing, or (contact) the vertices of a contact the rounding made: on a thin sheet a move of a corner u removes the defect,
+        // but makes a crossing with the next triangle of the sheet, so improves refuses every single move. For each corner u: the moves of the position
+        // search (26 directions, the room over 2^j) that remove a crossing at u and leave no more of them (at a contact: that make at most
+        // ConflictContactCrossings); the corners w of the crossings they make, the most frequent first; then each of those moves of u with the 26 moves
+        // of w at the same level j, the smallest first: the first pair that improves accepts is made (try_move_pair)
+        [MethodImpl(JitHints.Optimize)]
+        bool search_conflicts(List<int> corners, HashSet<int> failed, bool contact)
+        {
+            var before = new HashSet<long>(EdgeKeyComparer.Instance);
+            var after = new HashSet<long>(EdgeKeyComparer.Instance);
+            var kept = new List<KeyValuePair<int, Vector3d>>();
+            var count = new Dictionary<int, int>();
+            var tris = new HashSet<int>();
+            var verts = new HashSet<int>();
+            foreach (int u in corners) {
+                if (failed.Contains(u) || conflict_movable(u) == false)
+                    continue;
+                double ru = room_at(u);
+                if (!(ru > 0)) {
+                    failed.Add(u);
+                    continue;
+                }
+                Vector3d cu = Mesh.GetVertex(u);
+                star_crossings(u, cu, int.MaxValue, before);
+                kept.Clear();
+                count.Clear();
+                for (int j = SearchSizes - 1; j >= 0; --j)
+                    foreach (Vector3d d in SearchDirections) {
+                        Vector3d p = cu + ru / (1 << j) * d;
+                        if (conflict_stage_over())
+                            return false;
+                        evaluations++;
+                        ConflictSearchProposals++;
+                        if (star_crossings(u, p, before.Count + (contact ? ConflictContactCrossings : 0), after) == false || (contact == false && before.IsSubsetOf(after)))
+                            continue;
+                        kept.Add(new KeyValuePair<int, Vector3d>(j, p));
+                        tris.Clear();
+                        verts.Clear();
+                        foreach (long k in after)
+                            if (before.Contains(k) == false) {
+                                tris.Add((int)(k >> 32));
+                                tris.Add((int)(k & 0xFFFFFFFFL));
+                            }
+                        foreach (int t in tris) {
+                            Index3i tv = Mesh.GetTriangle(t);
+                            verts.Add(tv.a); verts.Add(tv.b); verts.Add(tv.c);
+                        }
+                        foreach (int v in verts) {
+                            int n;
+                            count.TryGetValue(v, out n);
+                            count[v] = n + 1;
+                        }
+                    }
+                var partnersOfU = new List<int>();
+                foreach (int v in count.Keys)
+                    if (v != u && conflict_movable(v))
+                        partnersOfU.Add(v);
+                partnersOfU.Sort((x, y) => count[x] != count[y] ? count[y].CompareTo(count[x]) : conflict_order(x, y));
+                foreach (int w in partnersOfU) {
+                    double rw = room_at(w);
+                    if (!(rw > 0))
+                        continue;
+                    Vector3d cw = Mesh.GetVertex(w);
+                    double rejected = SmallestRejectedDrift;
+                    foreach (KeyValuePair<int, Vector3d> m in kept)
+                        foreach (Vector3d d in SearchDirections) {
+                            if (conflict_stage_over())
+                                return false;
+                            ConflictSearchProposals++;
+                            if (try_move_pair(u, m.Value, w, cw + rw / (1 << m.Key) * d, contact)) {
+                                ConflictMoves++;
+                                return true;
+                            }
+                            // (as in search_corners: only the rounding of the positions can put a candidate beyond the bound)
+                            SmallestRejectedDrift = rejected;
+                        }
+                }
+                failed.Add(u);
+            }
+            return false;
+        }
+
+        // the crossings of the triangles at u, with u at p (keys LockedKey of the two triangle ids); false, with the set incomplete, if there are more
+        // than most, or if a triangle at u is degenerate there that is not degenerate now
+        [MethodImpl(JitHints.Optimize)]
+        internal bool star_crossings(int u, Vector3d p, int most, HashSet<long> result)
+        {
+            result.Clear();
+            sync_near();
+            var star = new List<int>();
+            foreach (int t in Mesh.VtxTrianglesItr(u))
+                star.Add(t);
+            var inStar = new HashSet<int>(star);
+            var badNow = new bool[star.Count];
+            for (int i = 0; i < star.Count; ++i)
+                badNow[i] = is_bad(Mesh.GetTriangle(star[i]));
+            movedV = u; movedPos = p;
+            bool ok = true;
+            for (int i = 0; i < star.Count && ok; ++i)
+                ok = badNow[i] || is_bad(Mesh.GetTriangle(star[i])) == false;
+            for (int i = 0; i < star.Count && ok; ++i) {
+                Index3i t = Mesh.GetTriangle(star[i]);
+                Triangle3d T = triangle(t);
+                if (ExactTriangleIntersection.IsDegenerate(ref T))
+                    continue;
+                near(box(t), scratch);
+                // (the triangles at u are listed by their boxes in the mesh, not at p: each pair of them is added here, once)
+                scratch.RemoveAll(inStar.Contains);
+                scratch.AddRange(star.GetRange(i + 1, star.Count - i - 1));
+                foreach (int x in scratch) {
+                    Index3i c = Mesh.GetTriangle(x);
+                    Triangle3d C = triangle(c);
+                    if (ExactTriangleIntersection.IsDegenerate(ref C))
+                        continue;
+                    ExactPairTests++;
+                    if (intersects(t, ref T, c, ref C) == false)
+                        continue;
+                    result.Add(LockedKey(x, star[i]));
+                    if (result.Count > most) {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            movedV = -1;
+            return ok;
         }
 
         // move one corner of triangle t (the fixed ones last; no boundary vertex, which moves only along the boundary,
