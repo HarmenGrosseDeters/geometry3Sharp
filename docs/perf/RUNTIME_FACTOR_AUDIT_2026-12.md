@@ -2,7 +2,7 @@
 
 2026-12-21, master `89780520`. Question (owner): 20 s finds slow places, but work then stops at 5 s without anyone knowing whether 5 s is near the optimum. This page takes the cases that were closed or accepted under the 20 s rule and gives each an expected time and a factor, by the rule in [benchmark-rules.md](../qa/benchmark-rules.md#how-fast-should-it-be-time-against-expected-time).
 
-**Result.** Of 19 cases, 5 are near the expected time (rows 4, 13, 15, 16, 17), 6 have a gap of roughly 3 to 10 (rows 3, 5, 8, 10, 11, 14), 6 are around or above 10 (rows 1, 2, 6, 7, 9, 12), and 2 cannot be judged yet (rows 18, 19). Two cases were closed as "below 20 s" with a gap nobody had named: the mitered offset of a wave sheet (#2464) and the fan-capped cylinders (#2230). One of the size exceptions in force, 90151, was granted without an expected time, and its slowest step looks 7 to 28 times too slow.
+**Result.** Of 19 cases, 5 are near the expected time (rows 4, 13, 15, 16, 17), 5 have a gap of roughly 3 to 10 (rows 5, 8, 10, 11, 14), 4 are around or above 10 (rows 1, 6, 7, 12), and 5 cannot be judged yet (rows 2, 3, 9, 18, 19). Two cases were closed as "below 20 s" with a gap nobody had named: the mitered offset of a wave sheet (#2464) and the fan-capped cylinders (#2230). One of the size exceptions in force, 90151, was granted without an expected time.
 
 ## The cases, by importance
 
@@ -11,14 +11,14 @@
 | # | Case and size | Time now (before) | Expected, and from what | Factor | State |
 |---|---|---|---|---|---|
 | 1 | `MeshOffset` at 0.5 % distance, 207 models, median output about 1.5M triangles (size from the larger run of #3201); 4-core runner | 35.6 s | 2.3 s OpenVDB at our cell; 12.4 s at half the cell, which it needs to come near our accuracy | 15; 3 at half cell | open, #3201 |
-| 2 | Repair, solidify step: 113906 (48k triangles, about 1M raw); 2-core runner | 93 s (143) | 4 to 10 s: contouring at OpenVDB's rate (1.5 us per triangle on 4 cores) or twice to three times that for winding numbers, plus reduction at 0.8 us | 9 to 23 | open, #2429 |
-| 3 | The same step: 47567 (1.9k triangles, 1.1M raw) and 98925 (702 triangles, 0.42M raw); 2-core runner | 24.8 s and 11.7 s (13.2) | 4 to 10 s and 1.6 to 4 s, as above | 2.5 to 6 and 3 to 7 | open, #2429; 98925 is below 20 s and must not drop out |
+| 2 | Repair, solidify step: 113906 (48k triangles, about 1M raw); 2-core runner | 93 s (143) | at least 4 to 10 s with winding queries at the cost of a clean mesh; here each query sums 2,100 to 3,000 triangles (#2818), and the number of queries is not recorded | unknown, at most 9 to 23 | open, #2429 |
+| 3 | The same step: 47567 (1.9k triangles, 1.1M raw) and 98925 (702 triangles, 0.42M raw); 2-core runner | 24.8 s and 11.7 s (13.2) | at least 4 to 10 s and 1.6 to 4 s, with the same gap in the estimate | unknown, at most 6 and 7 | open, #2429; 98925 is below 20 s and must not drop out |
 | 4 | Convex decomposition, 100 real models; 4 cores, 1 thread | median 9.9 s (15.1) | CoACD 12.2 s | 0.75 on matched models | hard for both, not proven near the optimum |
 | 5 | The same on a smooth torus, 5k and 20k triangles; local, 4 threads | 7.8 s and 12.2 s with PR 3232 (19.2 and 15.9) | CoACD 1.7 to 2.2 s and 3.7 s | 3.5 to 4.6 and 3.2 | open, #3130; the search is about two thirds of the rest |
 | 6 | `MeshMiteredOffset`, wave sheet 24 x 24, double-sided: 1,152 triangles to 15,020; local | 9.1 s (30 on 2 cores) | 0.3 to 1 s: Manifold unites the 1,152 face prisms in 0.3 s; wedges and corners come on top | 9 to 30 | closed as below 20 s (#2464) |
 | 7 | Swept volume of 99468 and 99467 along an axis; runner | 21 and 23 s | 0.5 and 0.6 s: the same solids in a general direction | about 40 | open, #3085, PR 3234 |
 | 8 | Exact boolean, 24 normal and 12 large pairs; 4-core runner | 127 ms and 1.0 s | 16 to 19 % of the time: measured floor per phase; Manifold needs about a third of our time | 5 to 6 | documented, parked by the owner |
-| 9 | Repair of 90151 (424k triangles, open): the volume check; 2-core runner | 19 to 20 s of 42.6 s | 0.7 to 2.9 s: 97k samples x 2 solids x 7 to 30 us / 2 cores | 7 to 28 | size exception granted without an expected time |
+| 9 | Repair of 90151 (424k triangles, open): the volume check; 2-core runner | 19 to 20 s of 42.6 s | about 200 us per query (97k samples x 2 solids on 2 cores), in line with the 4,400 to 5,500 triangles summed per query in its thin-wall stack (#2818) | unknown: near the cost of this method, but whether a query needs that many triangles is open | size exception granted without an expected time |
 | 10 | Boolean of 55928 with itself, 15.1M pieces; 4 cores | 312 s (412) | 67 s that identical-output changes cannot remove | 4.7 | size exception; no reference run found |
 | 11 | Tets, L-shape at alpha 1/400: 153k vertices, 697k tets; 2 cores | 30.7 s (147) | 4 to 8 s: three Delaunay builds at 8 us per point take 3.7 s, plus the queries | 4 to 8 | closed (#2120) although above 20 s |
 | 12 | Quad crease ladder (opt-in), median; runner | 43 s | default path 3.5 s, QuadriFlow 1.2 s | 12 to 36 | folded into #2535; other quality, so only an indication |
@@ -47,10 +47,11 @@ Exact geodesics, one source, local, 1 thread (distances agree to 7e-15):
 
 ## Limits
 
-- **Expected times are estimates.** Rows 2, 3, 6, 9, 11 and 14 mix rates from different machines or simpler shapes. They are ranges for that reason, and only the order of magnitude counts. Row 9 uses winding-number costs measured on clean spheres; 90151 has thin overlapping walls, which can cost more. A profile of that step would settle it.
+- **Expected times are estimates.** Rows 6, 11 and 14 mix rates from different machines or simpler shapes. They are ranges for that reason, and only the order of magnitude counts.
+- **Rows 2, 3 and 9 were corrected on 2026-12-21.** The first version used winding-number costs of clean spheres (7 to 30 us) and gave factors of 2.5 to 28. #2818 had already measured thousands of exactly summed triangles per query on 90151 and 113906. That measurement is for points next to faces, so it carries over to grid nodes and volume samples only in order of magnitude. Counting the queries and the triangles per query in both steps would settle these rows.
 - **Row 5 and the geodesics table are procedural.** They calibrate the estimate. The real-data verdict for the decomposition is row 4.
 - **CoACD's concavity measure differs from ours.** Row 5 was run with both of its settings (1.7 to 3.8 s) and gave 6 to 11 pieces against our 6.
 - **Rows 1, 8, 10, 12, 16 and 17 quote earlier runs** from their issues and design notes; they were not repeated.
 - **Local times are one run** for rows 5 and 6 and for the 200k rough terrain; the primitives are medians.
 
-Sources: rows 1 to 3 #2623, #3201, #2429; 4 `benchmarks/ConvexDecompositionBenchmark`; 7 #3085; 8 [BOOLEAN_ALGORITHM.md](../design/BOOLEAN_ALGORITHM.md) section 12; 9 and 10 [qa/README.md](../qa/README.md), #2431, #2409; 11 `benchmarks/TetMeshBenchmark`; 12 [QUAD_REFERENCE_THINGI10K.md](QUAD_REFERENCE_THINGI10K.md), #2809; 13 #1990, #1319; 14 #2230; 15 PR 3227; 16 [alpha-wrap-and-repair.md](../roadmap/alpha-wrap-and-repair.md), #2430; 17 PR 3184; 18 `benchmarks/TerrainSafetySlope`; 19 #866. Measured for this page: 5, 6, the geodesics table and the primitives, with CoACD 1.0.14, pygeodesic 0.1.11, manifold3d 4.0.0 and scipy's Qhull.
+Sources: rows 1 to 3 #2623, #3201, #2429; 4 `benchmarks/ConvexDecompositionBenchmark`; 7 #3085; 8 [BOOLEAN_ALGORITHM.md](../design/BOOLEAN_ALGORITHM.md) section 12; 9 and 10 [qa/README.md](../qa/README.md), #2431, #2818, #2409; 11 `benchmarks/TetMeshBenchmark`; 12 [QUAD_REFERENCE_THINGI10K.md](QUAD_REFERENCE_THINGI10K.md), #2809; 13 #1990, #1319; 14 #2230; 15 PR 3227; 16 [alpha-wrap-and-repair.md](../roadmap/alpha-wrap-and-repair.md), #2430; 17 PR 3184; 18 `benchmarks/TerrainSafetySlope`; 19 #866. Measured for this page: 5, 6, the geodesics table and the primitives, with CoACD 1.0.14, pygeodesic 0.1.11, manifold3d 4.0.0 and scipy's Qhull.

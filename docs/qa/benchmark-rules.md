@@ -28,6 +28,7 @@ Dispatch order: pilot (5 models, canary) with `question`; read the result; only 
 **1. Write the expected time down before optimizing.** It needs a rough range, not a proof (about 30 minutes of work).
 
 - Count the unavoidable work from the **input and output size**, times the measured cost of our own primitives (table below). Do not count our own intermediate pieces, windows or cells: they may be the waste. An icosphere offset went from 924,008 pieces and 21 s to 8,860 pieces and 0.27 s (#2299); its cost per piece had looked normal.
+- Use the primitive's cost on this kind of input. Costs from clean shapes can be far too low: the winding number in a stack of thin walls sums thousands of triangles per query.
 - Check the growth over three sizes against the theory. Steeper growth is a defect at any time.
 - If theory gives no usable range, and only then, run a reference tool on the same input and the same machine (table below).
 
@@ -60,6 +61,7 @@ Local container, 4 cores at 2.3 GHz, .NET 10, master `89780520`, spheres of 42k,
 | Nearest triangle, point near the surface | 1.9 / 2.9 / 6.8 us per query (42k / 200k / 805k) |
 | Ray, nearest hit | 1.5 / 2.0 / 3.7 us per query |
 | Fast winding number, point in the box / near the surface | 5 to 7 / 12 to 41 us per query |
+| The same in a stack of thin walls (Thingi10K 90151, 4,400 to 5,500 triangles summed exactly, #2818) | about 40 to 100 us per query on all 4 cores of a runner |
 | `ExactMeshBoolean` union of two overlapping spheres | 5.8 / 2.1 / 1.8 us per input triangle |
 | `Delaunay3` insertion (20k / 150k points) | 18 / 8 us per point |
 | `ConvexHull3` (2k / 9k / 37k points, all on the hull) | 25 / 16 / 14 us per point (Qhull: 4 to 5) |
