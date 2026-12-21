@@ -53,7 +53,8 @@ namespace g3.Clipper2
         /// The shards of <paramref name="polygon"/> for the Voronoi cells of <paramref name="sites"/> (inside or outside the
         /// polygon). Options: <see cref="Clipper2Options.PrecisionBits"/>, <see cref="Clipper2Options.Frame"/>,
         /// <see cref="Clipper2Options.FillRule"/> and <see cref="Clipper2Options.PreserveCollinear"/> as for the booleans. The grid
-        /// covers polygon and sites, so far sites make it coarser; without a Frame a polygon below 16 grid units gets a status.
+        /// covers polygon and sites, so far sites make it coarser; without a Frame a polygon below 16 grid units gets a status. A polygon
+        /// thinner than a grid unit can give no shard.
         /// </summary>
         public static Fracture2dResult Voronoi(GeneralPolygon2d polygon, IReadOnlyList<Vector2d> sites, Clipper2Options options = null)
         {

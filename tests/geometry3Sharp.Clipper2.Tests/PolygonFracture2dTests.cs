@@ -100,6 +100,10 @@ namespace geometry3Sharp.Tests
             Assert.True(far.Ok, far.Error);
             Assert.Equal(64.0, far.Shards.Sum(s => s.Polygon.Area), 9);
             Assert.Equal(2, far.Shards.Count);
+            // sites that differ in x only, far from the frame's origin: x must keep all its bits
+            var side = PolygonFracture2d.Voronoi(g, new[] { new Vector2d(2, 4), new Vector2d(6, 4) }, new Clipper2Options { Frame = new ClipperFrame(new Vector2d(-1e9, 0), 16) });
+            Assert.Empty(side.MergedSites);
+            Assert.Equal(2, side.Shards.Count);
             // a caller's coarse grid is taken as it is, eg pixel integers
             var pixels = PolygonFracture2d.Voronoi(g, new[] { new Vector2d(2, 2), new Vector2d(6, 6) }, new Clipper2Options { Frame = new ClipperFrame(Vector2d.Zero, 1) });
             Assert.True(pixels.Ok, pixels.Error);

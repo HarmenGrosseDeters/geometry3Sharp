@@ -81,7 +81,7 @@ if (!free.Ok)
 
 - **Example:** [PolygonFracture2dExample.cs](../examples/Clipper2/PolygonFracture2dExample.cs)
 - **What it does:** `PolygonFracture2d.Voronoi(polygon, sites)` (package `geometry3Sharp.Clipper2`) cuts a `GeneralPolygon2d` along the Voronoi cells of the sites, eg for destructible 2D objects. Each shard names its site. A cell that misses the polygon gives no shard; a cell can give several.
-- **Guarantees & limits:** Sites and Voronoi vertices lie on the integer grid of the computation and each vertex is computed once, so neighbouring shards share their cell vertices. Sites on the same grid point are merged and listed in `MergedSites`. Areas add up to the polygon area within the grid rounding. Bad input gets a status. The grid covers polygon and sites, so a very far site makes it coarser. The time grows with the number of sites times the polygon size.
+- **Guarantees & limits:** Sites and Voronoi vertices lie on the integer grid of the computation and each vertex is computed once, so neighbouring shards share their cell vertices. Sites on the same grid point are merged and listed in `MergedSites`. Areas add up to the polygon area within the grid rounding. Bad input gets a status. The grid covers polygon and sites, so a very far site makes it coarser and a polygon thinner than a grid unit can give no shard. The time grows with the number of sites times the polygon size.
 
 ---
 
