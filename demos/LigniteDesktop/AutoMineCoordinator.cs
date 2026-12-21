@@ -1952,24 +1952,32 @@ namespace LigniteDesktop
             float bestScore = float.MinValue;
             Vector2 best = fallback;
             bool foundFlatRim = false;
+            double ex0 = double.IsNaN(store.PlanningExtentMinX) ? 0.0 : store.PlanningExtentMinX, ex1 = double.IsNaN(store.PlanningExtentMaxX) ? _w : store.PlanningExtentMaxX;
+            double ey0 = double.IsNaN(store.PlanningExtentMinY) ? 0.0 : store.PlanningExtentMinY, ey1 = double.IsNaN(store.PlanningExtentMaxY) ? _h : store.PlanningExtentMaxY;
             Vector2 prefDir = lateralPivotDir.HasValue && lateralPivotDir.Value.LengthSquared() > 1e-4f
                 ? Vector2.Normalize(lateralPivotDir.Value)
                 : Vector2.Normalize(new Vector2(-1f, -1f));
+
+            double exW = Math.Max(0.0, ex1 - ex0), exH = Math.Max(0.0, ey1 - ey0);
+            float margin = (float)Math.Min(120.0, Math.Min(exW, exH) * 0.08);
+            double minClampX = ex0 + margin, maxClampX = Math.Max(minClampX, ex1 - margin);
+            double minClampY = ey0 + margin, maxClampY = Math.Max(minClampY, ey1 - margin);
 
             for (int iy = 0; iy < _ny; ++iy) {
                 for (int ix = 0; ix < _nx; ++ix) {
                     int distCells = _distFromPit[ix, iy];
                     if (distCells < 1 || distCells > maxRimCells) continue;
-                    float margin = MathF.Min(120f, MathF.Min(_w, _h) * 0.08f);
-                    float x = Math.Clamp(_x0 + (ix + 0.5f) * _cellSize, margin, _w - margin);
-                    float y = Math.Clamp(_y0 + (iy + 0.5f) * _cellSize, margin, _h - margin);
+                    float cx = _x0 + (ix + 0.5f) * _cellSize, cy = _y0 + (iy + 0.5f) * _cellSize;
+                    if (cx < ex0 || cx > ex1 || cy < ey0 || cy > ey1) continue;   // padding around the data is not terrain
+                    float x = (float)Math.Clamp(cx, minClampX, maxClampX);
+                    float y = (float)Math.Clamp(cy, minClampY, maxClampY);
                     float z = store.SampleHeight(x, y);
                     if (z < store.ZRef - 38f) continue;
 
-                    float zx1 = store.SampleHeight(Math.Min(_w - 1f, x + probeSpan), y);
-                    float zx0 = store.SampleHeight(Math.Max(0f, x - probeSpan), y);
-                    float zy1 = store.SampleHeight(x, Math.Min(_h - 1f, y + probeSpan));
-                    float zy0 = store.SampleHeight(x, Math.Max(0f, y - probeSpan));
+                    float zx1 = store.SampleHeight(Math.Min((float)ex1 - 1f, x + probeSpan), y);
+                    float zx0 = store.SampleHeight(Math.Max((float)ex0, x - probeSpan), y);
+                    float zy1 = store.SampleHeight(x, Math.Min((float)ey1 - 1f, y + probeSpan));
+                    float zy0 = store.SampleHeight(x, Math.Max((float)ey0, y - probeSpan));
                     float gx = (zx1 - zx0) / (2f * probeSpan);
                     float gy = (zy1 - zy0) / (2f * probeSpan);
                     float slopeDeg = MathF.Atan(MathF.Sqrt(gx * gx + gy * gy)) * 180f / MathF.PI;
@@ -1988,9 +1996,10 @@ namespace LigniteDesktop
             for (int iy = 0; iy < _ny; ++iy) {
                 for (int ix = 0; ix < _nx; ++ix) {
                     if (_distFromPit[ix, iy] != 1) continue;
-                    float margin = MathF.Min(120f, MathF.Min(_w, _h) * 0.08f);
-                    float x = Math.Clamp(_x0 + (ix + 0.5f) * _cellSize, margin, _w - margin);
-                    float y = Math.Clamp(_y0 + (iy + 0.5f) * _cellSize, margin, _h - margin);
+                    float cx = _x0 + (ix + 0.5f) * _cellSize, cy = _y0 + (iy + 0.5f) * _cellSize;
+                    if (cx < ex0 || cx > ex1 || cy < ey0 || cy > ey1) continue;   // padding around the data is not terrain
+                    float x = (float)Math.Clamp(cx, minClampX, maxClampX);
+                    float y = (float)Math.Clamp(cy, minClampY, maxClampY);
                     float score = Vector2.Dot(new Vector2(x - PitFloor.X, y - PitFloor.Y), prefDir);
                     if (score > bestScore) { bestScore = score; best = new Vector2(x, y); }
                 }
@@ -2161,6 +2170,51 @@ namespace LigniteDesktop
             _spreaderFlowApplied.Clear();
         }
 
+        /// <summary> first lattice coordinate (>= margin, below margin + step) of a scan lattice that starts at the planning origin <paramref name="origin"/> (NaN: at the margin) </summary>
+        internal static float LatticeStart(double origin, float margin, float step)
+        {
+            if (double.IsNaN(origin)) return margin;
+            if (!double.IsFinite(origin) || !(step > 0f)) throw new ArgumentOutOfRangeException(nameof(step), "Origin must be finite (or NaN) and step must be positive.");
+            double s = origin + margin + step * Math.Ceiling(-origin / step);
+            float f = (float)s;
+            if (f < margin || f >= margin + step) f = margin;
+            return f;
+        }
+
+        /// <summary> first and last coordinate of one axis of the candidate scan: the lattice from <see cref="LatticeStart"/> inside the data extent (the canvas, or the window the store sets) minus the margin </summary>
+        internal static void ScanRange(double origin, double winMin, double winMax, float margin, float step, double size, out float first, out float last)
+        {
+            double lo = (double.IsNaN(winMin) ? 0.0 : winMin) + margin, hi = (double.IsNaN(winMax) ? size : winMax) - margin;
+            double s = LatticeStart(origin, margin, step);
+            if (s < lo) s += step * Math.Ceiling((lo - s) / step);
+            first = (float)s; last = (float)hi;
+        }
+
+        /// <summary> lattice (m) the bench seed is snapped to in canvas-free mode, see <see cref="SnapToWorldLattice"/> </summary>
+        public const float SeedSnapM = 0.25f;
+
+        /// <summary>
+        /// Canvas-free mode (a planning origin is set): rounds a point to a lattice of <paramref name="step"/> metres in world coordinates (canvas minus origin). The contour trace
+        /// that follows amplifies a 1 mm change of its seed up to 1800x on a flat bench, and float32 canvas coordinates of two frames differ by about 1 mm; snapping gives both the same seed
+        /// (except when the jitter crosses a lattice boundary). No origin (NaN): the axis is returned unchanged.
+        /// </summary>
+        internal static Vector2 SnapToWorldLattice(Vector2 p, double originX, double originY, float step)
+        {
+            double x = double.IsNaN(originX) ? p.X : Math.Round((p.X - originX) / step) * step + originX;
+            double y = double.IsNaN(originY) ? p.Y : Math.Round((p.Y - originY) / step) * step + originY;
+            return new Vector2((float)x, (float)y);
+        }
+
+        /// <summary> offset in [0, cell) of the first cell edge of a mask grid that has a cell edge at the planning origin (NaN: 0) </summary>
+        internal static float CellPhase(double origin, float cell)
+        {
+            if (double.IsNaN(origin)) return 0f;
+            if (!double.IsFinite(origin) || !(cell > 0f)) throw new ArgumentOutOfRangeException(nameof(cell), "Origin must be finite (or NaN) and cell must be positive.");
+            float p = (float)(((origin % cell) + cell) % cell);
+            if (p < 0f || p >= cell) p = 0f;
+            return p;
+        }
+
         /// <summary>
         /// Isolates the single deepest open-pit basin via 8-connected flood-fill from the deepest terrain point
         /// so auto-planned benches, dumps, distributor hubs, and critical slopes stay inside one connected mine.
@@ -2174,21 +2228,22 @@ namespace LigniteDesktop
             float w = (float)store.WidthMetres, h = (float)store.HeightMetres;
             float minDim = MathF.Min(w, h);
             float cellSize = Math.Clamp(stepM, MathF.Max(10f, minDim / 260f), MathF.Max(10f, minDim / 25f));
-            int nx = Math.Max(4, (int)MathF.Floor(w / cellSize));
-            int ny = Math.Max(4, (int)MathF.Floor(h / cellSize));
+            float px = CellPhase(store.PlanningOriginX, cellSize), py = CellPhase(store.PlanningOriginY, cellSize);
+            int nx = Math.Max(4, (int)MathF.Floor((w - px) / cellSize));
+            int ny = Math.Max(4, (int)MathF.Floor((h - py) / cellSize));
             var elev = new float[nx, ny];
             float minZ = float.MaxValue;
             int minIx = nx / 2, minIy = ny / 2;
             for (int iy = 0; iy < ny; ++iy) {
-                float y = Math.Clamp((iy + 0.5f) * cellSize, 0f, h - 1f);
+                float y = Math.Clamp(py + (iy + 0.5f) * cellSize, 0f, h - 1f);
                 for (int ix = 0; ix < nx; ++ix) {
-                    float x = Math.Clamp((ix + 0.5f) * cellSize, 0f, w - 1f);
+                    float x = Math.Clamp(px + (ix + 0.5f) * cellSize, 0f, w - 1f);
                     float z = store.SampleHeight(x, y);
                     elev[ix, iy] = z;
                     if (z < minZ) { minZ = z; minIx = ix; minIy = iy; }
                 }
             }
-            var pitFloor = new Vector2((minIx + 0.5f) * cellSize, (minIy + 0.5f) * cellSize);
+            var pitFloor = new Vector2(px + (minIx + 0.5f) * cellSize, py + (minIy + 0.5f) * cellSize);
             double pitRelief = Math.Max(0.0, store.ZRef - minZ);
             double adaptiveDrop = Math.Clamp(pitRelief * 0.22, depthThresholdM, 85.0);
             double cutoff = store.ZRef - adaptiveDrop;
@@ -2203,7 +2258,7 @@ namespace LigniteDesktop
                 for (int iy = 0; iy < ny; ++iy)
                     for (int ix = 0; ix < nx; ++ix)
                         inPitOrRim[ix, iy] = true;
-                return new PrimaryPitMask(0f, 0f, cellSize, w, h, nx, ny, false, pitFloor, minZ, minDim * 0.25f,
+                return new PrimaryPitMask(px, py, cellSize, w, h, nx, ny, false, pitFloor, minZ, minDim * 0.25f,
                     inPit, inPitOrRim, dist);
             }
 
@@ -2258,7 +2313,7 @@ namespace LigniteDesktop
                     inPitOrRim[ix, iy] = inPit[ix, iy] || (dist[ix, iy] > 0 && dist[ix, iy] <= rimHaloCells);
 
             float pitRadiusM = MathF.Max(cellSize * 2f, MathF.Sqrt(pitCount * cellSize * cellSize / MathF.PI));
-            return new PrimaryPitMask(0f, 0f, cellSize, w, h, nx, ny, true, pitFloor, minZ, pitRadiusM,
+            return new PrimaryPitMask(px, py, cellSize, w, h, nx, ny, true, pitFloor, minZ, pitRadiusM,
                 inPit, inPitOrRim, dist);
         }
 
@@ -2301,8 +2356,10 @@ namespace LigniteDesktop
             float margin = 350f;
             var dumpCandidates = new List<(Vector2 pos, float z, float slopeDeg)>();
 
-            for (float y = margin; y <= store.HeightMetres - margin; y += step) {
-                for (float x = margin; x <= store.WidthMetres - margin; x += step) {
+            ScanRange(store.PlanningOriginX, store.PlanningExtentMinX, store.PlanningExtentMaxX, margin, step, store.WidthMetres, out float x0, out float x1);
+            ScanRange(store.PlanningOriginY, store.PlanningExtentMinY, store.PlanningExtentMaxY, margin, step, store.HeightMetres, out float y0, out float y1);
+            for (float y = y0; y <= y1; y += step) {
+                for (float x = x0; x <= x1; x += step) {
                     if (!pitMask.ContainsOrNearRim(x, y)) continue;
                     float z = store.SampleHeight(x, y);
                     float slopeDeg = MathF.Atan(store.Gradient(x, y, 12.0)) * 180f / MathF.PI;
@@ -2382,7 +2439,7 @@ namespace LigniteDesktop
                     DumpToRight = chosenDumps[j].dumpRight
                 };
                 if (CitedSpreaderClass) agent.CapacityBankM3PerHour = CitedRatings.SpreaderLooseM3PerHour / SpreaderAgent.SwellFactor;
-                agent.AdvanceOnlyWhenArcFull = SpreaderSlewingBlocks;
+                agent.AdvanceOnlyWhenArcFull = SpreaderSlewingBlocks; if (BoundShiftEarthwork) agent.MaxShiftEarthworkM3 = SpreaderAgent.ShiftEarthworkBoundM3; agent.GradeToChord = ShiftGradeToChord;
                 agent.ResetToConveyor(store, seg);
                 using (SimPerfCensus.Measure("UpdateBswAndSpreader"))
                     net.UpdateBswAndSpreader(store, agent.BswPos, agent.Pos, sid);
@@ -2658,8 +2715,10 @@ namespace LigniteDesktop
             Vector2 pitFloor = pitMask.PitFloor;
             float minZ = pitMask.MinZ;
 
-            for (float y = margin; y <= store.HeightMetres - margin; y += step) {
-                for (float x = margin; x <= store.WidthMetres - margin; x += step) {
+            ScanRange(store.PlanningOriginX, store.PlanningExtentMinX, store.PlanningExtentMaxX, margin, step, store.WidthMetres, out float x0, out float x1);
+            ScanRange(store.PlanningOriginY, store.PlanningExtentMinY, store.PlanningExtentMaxY, margin, step, store.HeightMetres, out float y0, out float y1);
+            for (float y = y0; y <= y1; y += step) {
+                for (float x = x0; x <= x1; x += step) {
                     if (!pitMask.ContainsOrNearRim(x, y)) continue;
                     float z = store.SampleHeight(x, y);
                     float zx1 = store.SampleHeight(x + 25f, y), zx0 = store.SampleHeight(x - 25f, y);
@@ -2755,7 +2814,7 @@ namespace LigniteDesktop
                             80.0 * Math.PI / 180.0, MiningPlan.ClearanceRadius(o), MiningPlan.OuterRadius(o), Math.Tan(baseOpts.BatterDeg * Math.PI / 180.0), gridWorld: _benchGridWorld,
                             standOffM: MiningPlan.StandOff(o));   // the stations stand StandOff in front of the line traced through the seed: judge that stand, not the line
                         BenchRaiseSteps.Add(steps);
-                        seed = raised;
+                        seed = SnapToWorldLattice(raised, store.PlanningOriginX, store.PlanningOriginY, SeedSnapM);
                     }
                     var line = TraceContourLine(store, seed, 450f, 80f);
                     Vector2 dir = line[line.Count - 1] - line[0];
@@ -2866,7 +2925,7 @@ namespace LigniteDesktop
                     DumpToRight = chosenDumps[j].dumpRight
                 };
                 if (CitedSpreaderClass) agent.CapacityBankM3PerHour = CitedRatings.SpreaderLooseM3PerHour / SpreaderAgent.SwellFactor;
-                agent.AdvanceOnlyWhenArcFull = SpreaderSlewingBlocks;
+                agent.AdvanceOnlyWhenArcFull = SpreaderSlewingBlocks; if (BoundShiftEarthwork) agent.MaxShiftEarthworkM3 = SpreaderAgent.ShiftEarthworkBoundM3; agent.GradeToChord = ShiftGradeToChord;
                 agent.ResetToConveyor(store, seg);
                 using (SimPerfCensus.Measure("UpdateBswAndSpreader"))
                     net.UpdateBswAndSpreader(store, agent.BswPos, agent.Pos, sid);
@@ -3032,6 +3091,7 @@ namespace LigniteDesktop
             using (SimPerfCensus.Measure("ConveyorStep"))
                 net.Step(simDt, sid => _spreaderById.TryGetValue(sid, out var sp) ? sp : null);
 
+            _simSeconds += simDt;
             foreach (var (sid, _, agent, bench) in Spreaders) {
                 if (!_spreaderFlowApplied.Contains(agent)) {
                     _spreaderFlowApplied.Add(agent);
@@ -3045,6 +3105,12 @@ namespace LigniteDesktop
                 foreach (int t in dt) touched.Add(t);
                 if (MeasuredStripCapacity && double.IsNaN(agent.MeasuredStripLooseM3)) agent.MeasuredStripLooseM3 = DumpRoomM3(store, bench.Points, agent.DumpToRight, agent.Mode == DumpMode.Hochschuettung);
                 bool planned = agent.PlannedShiftDue(ShiftCapacityLooseM3(MeasuredStripCapacity, agent.MeasuredStripLooseM3, StripCapacityLooseM3(bench.LengthM)));
+                // canary hook: every ForceShiftEveryHours a spreader tries to move its bench (the move is priced and bounded as any other), so
+                // later moves run onto rougher ground; the clock restarts at each move
+                if (!double.IsNaN(ForceShiftEveryHours)) {
+                    if (!_lastForcedMoveS.TryGetValue(sid, out double t0) || GetSpreaderShiftCount(sid) != _forcedMoveCount.GetValueOrDefault(sid)) { _lastForcedMoveS[sid] = _simSeconds; _forcedMoveCount[sid] = GetSpreaderShiftCount(sid); t0 = _simSeconds; }
+                    if (_simSeconds - t0 >= ForceShiftEveryHours * 3600.0) planned = true;
+                }
                 bool stuck = agent.IsStuckForShift || planned;
                 if (stuck) agent.ResetStuckStreak();   // retry the move once an hour at most
                 if (agent.ConsumePassWrapped() || stuck) {
@@ -3137,6 +3203,15 @@ namespace LigniteDesktop
         public FaceAdvanceModel DumpStrip { get; set; } = new FaceAdvanceModel();
         /// <summary> The planned dump-bench move is due at a share of the strip room MEASURED along the bench (DumpRoomM3), not of the 25 m x 60 m model strip, which a deep dump into a pit exceeds several times (concept doc 9.13i). Off: the model strip (before 9.13i). </summary>
         public bool MeasuredStripCapacity { get; set; } = true;
+        /// <summary> R3 (concept doc 9.14): a dump bench move is refused when its dozer earthwork is above one shift of the crew (<see cref="SpreaderAgent.ShiftEarthworkBoundM3"/>); off = the old 400,000 m3 cap. </summary>
+        public bool BoundShiftEarthwork { get; set; } = true;
+        /// <summary> Doc 9.14: a moved track is graded to its roughness contract, on a copy first (SpreaderAgent.GradeToChord). False: the old grading (before 9.14). </summary>
+        public bool ShiftGradeToChord { get; set; } = true;
+        /// <summary> Test/canary hook: a spreader tries to move its bench once this many simulated hours passed since its last move (NaN = never). </summary>
+        public double ForceShiftEveryHours { get; set; } = double.NaN;
+        readonly Dictionary<string, double> _lastForcedMoveS = new Dictionary<string, double>();
+        readonly Dictionary<string, int> _forcedMoveCount = new Dictionary<string, int>();
+        double _simSeconds;
         /// <summary> The strip capacity the planned move is judged against: the measured room when on and measured (positive), else the model strip. </summary>
         internal static double ShiftCapacityLooseM3(bool measuredOn, double measuredLooseM3, double modelLooseM3)
             => measuredOn && !double.IsNaN(measuredLooseM3) && measuredLooseM3 > 0.0 ? measuredLooseM3 : modelLooseM3;
