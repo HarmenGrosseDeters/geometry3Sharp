@@ -719,20 +719,28 @@ namespace gs
                 if (colorOf[vid] >= 0) colorLists[colorOf[vid]].Add(vid);
             }
 
-            // Helper: element validity in working coordinates
+            Vector3d ToWorld(int i, in Vector3d xi)
+            {
+                return (!used[i] || pinned[i]) ? _inputVertices[i] : origin + ScaleVec(xi, scaleExp);
+            }
+
+            // Helper: exact element validity in restored world coordinates (prevents working-vs-world exit drift)
             bool AllIncidentElemsValid(int vid, in Vector3d cand)
             {
+                Vector3d candW = ToWorld(vid, cand);
+                if (!IsFinite(candW)) return false;
+
                 if (_isHex) {
                     for (int ei = vtxElemStart[vid]; ei < vtxElemStart[vid + 1]; ei++) {
                         int[] h = _inputHexes[flatElems[ei]];
-                        Vector3d p0 = h[0] == vid ? cand : x[h[0]];
-                        Vector3d p1 = h[1] == vid ? cand : x[h[1]];
-                        Vector3d p2 = h[2] == vid ? cand : x[h[2]];
-                        Vector3d p3 = h[3] == vid ? cand : x[h[3]];
-                        Vector3d p4 = h[4] == vid ? cand : x[h[4]];
-                        Vector3d p5 = h[5] == vid ? cand : x[h[5]];
-                        Vector3d p6 = h[6] == vid ? cand : x[h[6]];
-                        Vector3d p7 = h[7] == vid ? cand : x[h[7]];
+                        Vector3d p0 = h[0] == vid ? candW : ToWorld(h[0], x[h[0]]);
+                        Vector3d p1 = h[1] == vid ? candW : ToWorld(h[1], x[h[1]]);
+                        Vector3d p2 = h[2] == vid ? candW : ToWorld(h[2], x[h[2]]);
+                        Vector3d p3 = h[3] == vid ? candW : ToWorld(h[3], x[h[3]]);
+                        Vector3d p4 = h[4] == vid ? candW : ToWorld(h[4], x[h[4]]);
+                        Vector3d p5 = h[5] == vid ? candW : ToWorld(h[5], x[h[5]]);
+                        Vector3d p6 = h[6] == vid ? candW : ToWorld(h[6], x[h[6]]);
+                        Vector3d p7 = h[7] == vid ? candW : ToWorld(h[7], x[h[7]]);
                         double sj;
                         if (!HexMeshQuality.IsHexValid(p0, p1, p2, p3, p4, p5, p6, p7, out sj))
                             return false;
@@ -741,19 +749,22 @@ namespace gs
                 } else {
                     for (int ei = vtxElemStart[vid]; ei < vtxElemStart[vid + 1]; ei++) {
                         Index4i t = _inputTets[flatElems[ei]];
-                        Vector3d p0 = t.a == vid ? cand : x[t.a];
-                        Vector3d p1 = t.b == vid ? cand : x[t.b];
-                        Vector3d p2 = t.c == vid ? cand : x[t.c];
-                        Vector3d p3 = t.d == vid ? cand : x[t.d];
-                        if (ExactPredicates.Orient3d(p0, p1, p2, p3) <= 0)
+                        Vector3d p0 = t.a == vid ? candW : ToWorld(t.a, x[t.a]);
+                        Vector3d p1 = t.b == vid ? candW : ToWorld(t.b, x[t.b]);
+                        Vector3d p2 = t.c == vid ? candW : ToWorld(t.c, x[t.c]);
+                        Vector3d p3 = t.d == vid ? candW : ToWorld(t.d, x[t.d]);
+                        if (!IsFinite(p0) || !IsFinite(p1) || !IsFinite(p2) || !IsFinite(p3) ||
+                            ExactPredicates.Orient3d(p0, p1, p2, p3) <= 0)
                             return false;
                     }
                     return true;
                 }
             }
 
-            int CountInvalidWorking(out double minDet)
+            // Checks element validity in restored world coordinates (via ToWorld) while reporting minDet in working space.
+            int CountInvalidWorking(out double minDet, bool[] invalidElemMask = null)
             {
+                if (invalidElemMask != null) Array.Clear(invalidElemMask, 0, invalidElemMask.Length);
                 minDet = double.MaxValue;
                 int bad = 0;
                 for (int ti = 0; ti < numTets; ti++) {
@@ -772,15 +783,26 @@ namespace gs
                     for (int hid = 0; hid < elemCount; hid++) {
                         int[] h = _inputHexes[hid];
                         double sj;
-                        if (!HexMeshQuality.IsHexValid(x[h[0]], x[h[1]], x[h[2]], x[h[3]],
-                                                       x[h[4]], x[h[5]], x[h[6]], x[h[7]], out sj))
+                        if (!HexMeshQuality.IsHexValid(
+                            ToWorld(h[0], x[h[0]]), ToWorld(h[1], x[h[1]]), ToWorld(h[2], x[h[2]]), ToWorld(h[3], x[h[3]]),
+                            ToWorld(h[4], x[h[4]]), ToWorld(h[5], x[h[5]]), ToWorld(h[6], x[h[6]]), ToWorld(h[7], x[h[7]]),
+                            out sj)) {
                             bad++;
+                            if (invalidElemMask != null) invalidElemMask[hid] = true;
+                        }
                     }
                 } else {
                     for (int tid = 0; tid < elemCount; tid++) {
                         Index4i t = _inputTets[tid];
-                        if (ExactPredicates.Orient3d(x[t.a], x[t.b], x[t.c], x[t.d]) <= 0)
+                        Vector3d p0 = ToWorld(t.a, x[t.a]);
+                        Vector3d p1 = ToWorld(t.b, x[t.b]);
+                        Vector3d p2 = ToWorld(t.c, x[t.c]);
+                        Vector3d p3 = ToWorld(t.d, x[t.d]);
+                        if (!IsFinite(p0) || !IsFinite(p1) || !IsFinite(p2) || !IsFinite(p3) ||
+                            ExactPredicates.Orient3d(p0, p1, p2, p3) <= 0) {
                             bad++;
+                            if (invalidElemMask != null) invalidElemMask[tid] = true;
+                        }
                     }
                 }
                 return bad;
@@ -918,10 +940,66 @@ namespace gs
                 }
             }
 
-            void SweepAllColors(double eps, bool strictExactGuard)
+            var activeVtxBuf = new bool[nv];
+            var nextVtxBuf = new bool[nv];
+            bool[] BuildActiveVertexMask(bool[] invalidElemMask, int rings)
+            {
+                Array.Clear(activeVtxBuf, 0, nv);
+                for (int eid = 0; eid < elemCount; eid++) {
+                    if (!invalidElemMask[eid]) continue;
+                    if (_isHex) {
+                        int[] h = _inputHexes[eid];
+                        for (int k = 0; k < 8; k++) activeVtxBuf[h[k]] = true;
+                    } else {
+                        Index4i t = _inputTets[eid];
+                        activeVtxBuf[t.a] = true;
+                        activeVtxBuf[t.b] = true;
+                        activeVtxBuf[t.c] = true;
+                        activeVtxBuf[t.d] = true;
+                    }
+                }
+                if (rings <= 0) return activeVtxBuf;
+
+                for (int r = 0; r < rings; r++) {
+                    Array.Copy(activeVtxBuf, nextVtxBuf, nv);
+                    for (int eid = 0; eid < elemCount; eid++) {
+                        if (_isHex) {
+                            int[] h = _inputHexes[eid];
+                            bool hit = false;
+                            for (int k = 0; k < 8; k++) {
+                                if (activeVtxBuf[h[k]]) { hit = true; break; }
+                            }
+                            if (hit) {
+                                for (int k = 0; k < 8; k++) nextVtxBuf[h[k]] = true;
+                            }
+                        } else {
+                            Index4i t = _inputTets[eid];
+                            if (activeVtxBuf[t.a] || activeVtxBuf[t.b] || activeVtxBuf[t.c] || activeVtxBuf[t.d]) {
+                                nextVtxBuf[t.a] = true;
+                                nextVtxBuf[t.b] = true;
+                                nextVtxBuf[t.c] = true;
+                                nextVtxBuf[t.d] = true;
+                            }
+                        }
+                    }
+                    Array.Copy(nextVtxBuf, activeVtxBuf, nv);
+                }
+                return activeVtxBuf;
+            }
+
+            var activeColorBuf = new List<int>();
+            void SweepAllColors(double eps, bool strictExactGuard, bool[] activeMask = null)
             {
                 for (int c = 0; c < numColors; c++) {
                     List<int> list = colorLists[c];
+                    if (activeMask != null) {
+                        activeColorBuf.Clear();
+                        for (int i = 0; i < list.Count; i++) {
+                            int vid = list[i];
+                            if (activeMask[vid]) activeColorBuf.Add(vid);
+                        }
+                        list = activeColorBuf;
+                    }
                     int count = list.Count;
                     if (count == 0) continue;
                     if (EnableParallel && count >= 32) {
@@ -947,8 +1025,9 @@ namespace gs
             result.MaxColorClassSize = maxColorClassSize;
             result.InitialInvalidElements = CountInvalidWorld(initVerts);
 
+            var invalidElem = new bool[elemCount];
             double minDetStart;
-            int badWork = CountInvalidWorking(out minDetStart);
+            int badWork = CountInvalidWorking(out minDetStart, invalidElem);
             double epsStart = InitialEpsilon > 0.0
                 ? InitialEpsilon
                 : Math.Max(1e-3, Math.Sqrt(Math.Max(0.0, -minDetStart)) * 0.5);
@@ -960,18 +1039,59 @@ namespace gs
             // Phase 1: Regularized continuation while any element is invalid
             if (badWork > 0 && numColors > 0) {
                 double eps = epsStart;
+                var xStageStart = new Vector3d[nv];
+                double stagDispThresh = 1e-4 * charLen;
+                int bestBadWork = badWork;
+                double bestMinDet = minDetStart;
+                int stagnantStages = 0;
+
                 for (int stage = 0; stage < MaxStages; stage++) {
                     if (CancelF != null && CancelF()) { cancelled = true; break; }
+                    for (int i = 0; i < nv; i++) {
+                        if (colorOf[i] >= 0) xStageStart[i] = x[i];
+                    }
+
+                    bool[] activeMask = (stage >= 2 && (stage & 3) != 0 && (long)badWork * 4L < elemCount)
+                        ? BuildActiveVertexMask(invalidElem, 2)
+                        : null;
+                    bool usedActiveMask = activeMask != null;
+
                     result.StagesUsed++;
                     for (int sw = 0; sw < SweepsPerStage; sw++) {
                         if (CancelF != null && CancelF()) { cancelled = true; break; }
-                        SweepAllColors(eps, false);
+                        SweepAllColors(eps, false, activeMask);
                         result.SweepsUsed++;
                     }
                     if (cancelled) break;
                     double minDetNow;
-                    badWork = CountInvalidWorking(out minDetNow);
+                    badWork = CountInvalidWorking(out minDetNow, invalidElem);
                     if (badWork == 0) break;
+
+                    // Reuses activeVtxBuf; do not dereference activeMask past this line.
+                    bool[] badVerts = BuildActiveVertexMask(invalidElem, 0);
+                    double maxBadDisp = 0.0;
+                    for (int i = 0; i < nv; i++) {
+                        if (colorOf[i] < 0 || !badVerts[i]) continue;
+                        Vector3d d = x[i] - xStageStart[i];
+                        double mx = Math.Max(Math.Abs(d.x), Math.Max(Math.Abs(d.y), Math.Abs(d.z)));
+                        if (mx > maxBadDisp) maxBadDisp = mx;
+                    }
+
+                    bool improvedBad = badWork < bestBadWork;
+                    if (improvedBad) bestBadWork = badWork;
+                    // Only count minDet progress while deeply inverted (< -1e-2); near 0^- a pinned coplanar boundary
+                    // shrinks minDet ~ -eps every stage without ever becoming valid. Update the anchor only when a
+                    // >=10% improvement (or sign crossing) occurs so steady smaller gains accumulate instead of
+                    // moving the goalpost.
+                    bool improvedDet = bestMinDet < -1e-2 && minDetNow > bestMinDet * 0.90;
+                    if (improvedDet || (bestMinDet < 0.0 && minDetNow >= 0.0)) bestMinDet = minDetNow;
+
+                    if (!improvedBad && !improvedDet && (bestMinDet < 0.0 || maxBadDisp <= stagDispThresh)) {
+                        stagnantStages++;
+                        if (stagnantStages >= 3 && !usedActiveMask) break;
+                    } else {
+                        stagnantStages = 0;
+                    }
                     eps = Math.Max(MinimumEpsilon, Math.Min(eps * 0.5, Math.Sqrt(Math.Max(0.0, -minDetNow)) * 0.25 + MinimumEpsilon));
                 }
             }
@@ -980,7 +1100,7 @@ namespace gs
             if (!cancelled && badWork == 0 && numColors > 0) {
                 for (int sw = 0; sw < PolishSweeps; sw++) {
                     if (CancelF != null && CancelF()) { cancelled = true; break; }
-                    SweepAllColors(0.0, true);
+                    SweepAllColors(0.0, true, null);
                     result.SweepsUsed++;
                 }
             }

@@ -1283,5 +1283,279 @@ namespace geometry3Sharp.Tests
             for (int i = 0; i < nv; i++)
                 Assert.Equal(ser.Vertices[i], par.Vertices[i]);
         }
+
+        static readonly int[][] ProperCubeRotations = {
+            new[] { 0, 1, 2, 3, 4, 5, 6, 7 }, new[] { 1, 2, 3, 0, 5, 6, 7, 4 },
+            new[] { 2, 3, 0, 1, 6, 7, 4, 5 }, new[] { 3, 0, 1, 2, 7, 4, 5, 6 },
+            new[] { 4, 7, 6, 5, 0, 3, 2, 1 }, new[] { 7, 6, 5, 4, 3, 2, 1, 0 },
+            new[] { 6, 5, 4, 7, 2, 1, 0, 3 }, new[] { 5, 4, 7, 6, 1, 0, 3, 2 },
+            new[] { 0, 4, 5, 1, 3, 7, 6, 2 }, new[] { 4, 5, 1, 0, 7, 6, 2, 3 },
+            new[] { 5, 1, 0, 4, 6, 2, 3, 7 }, new[] { 1, 0, 4, 5, 2, 3, 7, 6 },
+            new[] { 3, 2, 6, 7, 0, 1, 5, 4 }, new[] { 2, 6, 7, 3, 1, 5, 4, 0 },
+            new[] { 6, 7, 3, 2, 5, 4, 0, 1 }, new[] { 7, 3, 2, 6, 4, 0, 1, 5 },
+            new[] { 1, 5, 6, 2, 0, 4, 7, 3 }, new[] { 5, 6, 2, 1, 4, 7, 3, 0 },
+            new[] { 6, 2, 1, 5, 7, 3, 0, 4 }, new[] { 2, 1, 5, 6, 3, 0, 4, 7 },
+            new[] { 0, 3, 7, 4, 1, 2, 6, 5 }, new[] { 3, 7, 4, 0, 2, 6, 5, 1 },
+            new[] { 7, 4, 0, 3, 6, 5, 1, 2 }, new[] { 4, 0, 3, 7, 5, 1, 2, 6 }
+        };
+
+        static double Gauss2x2x2HexVolume(Vector3d[] p)
+        {
+            double g = 0.5 / Math.Sqrt(3.0);
+            double[] pts = { 0.5 - g, 0.5 + g };
+            double vol = 0.0;
+            for (int iu = 0; iu < 2; iu++) {
+                double u = pts[iu];
+                for (int iv = 0; iv < 2; iv++) {
+                    double v = pts[iv];
+                    for (int iw = 0; iw < 2; iw++) {
+                        double w = pts[iw];
+                        Vector3d du = (1 - v) * (1 - w) * (p[1] - p[0]) + v * (1 - w) * (p[2] - p[3])
+                                    + (1 - v) * w * (p[5] - p[4]) + v * w * (p[6] - p[7]);
+                        Vector3d dv = (1 - u) * (1 - w) * (p[3] - p[0]) + u * (1 - w) * (p[2] - p[1])
+                                    + (1 - u) * w * (p[7] - p[4]) + u * w * (p[6] - p[5]);
+                        Vector3d dw = (1 - u) * (1 - v) * (p[4] - p[0]) + u * (1 - v) * (p[5] - p[1])
+                                    + u * v * (p[6] - p[2]) + (1 - u) * v * (p[7] - p[3]);
+                        vol += du.Dot(dv.Cross(dw)) / 8.0;
+                    }
+                }
+            }
+            return vol;
+        }
+
+        [Fact]
+        public void HexQuality_HexVolume_ExactTrilinearAnd24RotationInvariant()
+        {
+            // Unit cube must have exact volume 1.0 (kills M_V2 sign flip on 5-tet center tet).
+            Vector3d[] unit = {
+                new Vector3d(0, 0, 0), new Vector3d(1, 0, 0), new Vector3d(1, 1, 0), new Vector3d(0, 1, 0),
+                new Vector3d(0, 0, 1), new Vector3d(1, 0, 1), new Vector3d(1, 1, 1), new Vector3d(0, 1, 1)
+            };
+            Assert.True(Math.Abs(HexMeshQuality.HexVolume(unit[0], unit[1], unit[2], unit[3], unit[4], unit[5], unit[6], unit[7]) - 1.0) < 1e-14);
+
+            // Strongly warped pillow hex where single-diagonal 5-tet decomposition A is negative (-0.005157)
+            // while all 8 corners, 9th subtet, ScaledJacobian, and exact trilinear volume (+0.135161) are positive (kills M_V1).
+            Vector3d[] w1 = {
+                new Vector3d(0, 0, 0),
+                new Vector3d(1, 0, 0.4291121141827135),
+                new Vector3d(1, 1, 0),
+                new Vector3d(0, 1, 0.4291121141827135),
+                new Vector3d(0.03888528756827497, -0.03586115638974009, 0.14330533072333784),
+                new Vector3d(1, 0, 0.5569639675064237),
+                new Vector3d(0.961114712431725, 1.0358611563897402, 0.14330533072333784),
+                new Vector3d(0, 1, 0.5569639675064237)
+            };
+            double w1Vol = HexMeshQuality.HexVolume(w1[0], w1[1], w1[2], w1[3], w1[4], w1[5], w1[6], w1[7]);
+            double w1Gauss = Gauss2x2x2HexVolume(w1);
+            Assert.True(w1Vol > 0.1, "expected positive exact trilinear volume, got " + w1Vol);
+            Assert.True(Math.Abs(w1Vol - w1Gauss) < 1e-13);
+            double w1Sj;
+            Assert.True(HexMeshQuality.IsHexValid(w1[0], w1[1], w1[2], w1[3], w1[4], w1[5], w1[6], w1[7], out w1Sj));
+            Assert.True(w1Sj > 0.0);
+            Assert.Null(HexMeshQuality.NotValidReason(w1, new[] { new[] { 0, 1, 2, 3, 4, 5, 6, 7 } }));
+
+            // Invariant under all 24 proper cube rotations (kills single-diagonal asymmetry M_V1).
+            foreach (int[] perm in ProperCubeRotations) {
+                double rv = HexMeshQuality.HexVolume(
+                    w1[perm[0]], w1[perm[1]], w1[perm[2]], w1[perm[3]],
+                    w1[perm[4]], w1[perm[5]], w1[perm[6]], w1[perm[7]]);
+                Assert.True(Math.Abs(rv - w1Vol) < 1e-13, "rotation mismatch: " + rv + " vs " + w1Vol);
+            }
+
+            // Matches 2x2x2 Gauss-Legendre quadrature on 20 deterministic random warped hexes.
+            var rng = new Random(2026);
+            for (int trial = 0; trial < 20; trial++) {
+                var p = new Vector3d[8];
+                for (int i = 0; i < 8; i++) {
+                    p[i] = new Vector3d(
+                        unit[i].x + (rng.NextDouble() * 2.0 - 1.0) * 0.25,
+                        unit[i].y + (rng.NextDouble() * 2.0 - 1.0) * 0.25,
+                        unit[i].z + (rng.NextDouble() * 2.0 - 1.0) * 0.25);
+                }
+                double hv = HexMeshQuality.HexVolume(p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7]);
+                double gv = Gauss2x2x2HexVolume(p);
+                Assert.True(Math.Abs(hv - gv) < 1e-13, $"trial {trial}: {hv} vs {gv}");
+            }
+        }
+
+        [Fact]
+        public void HexUntangler_WorldFrameRestoration_NeverExitsWithWorldInvalid()
+        {
+            List<Vector3d> verts;
+            List<int[]> hexes;
+            List<int> interior;
+            MakeHexGrid(4, out verts, out hexes, out interior);
+            var rng = new Random(7);
+            foreach (int vid in interior) {
+                Vector3d p = verts[vid];
+                verts[vid] = new Vector3d(
+                    p.x + (rng.NextDouble() * 2.0 - 1.0) * (1.2 / 4.0),
+                    p.y + (rng.NextDouble() * 2.0 - 1.0) * (1.2 / 4.0),
+                    p.z + (rng.NextDouble() * 2.0 - 1.0) * (1.2 / 4.0));
+            }
+            Vector3d shift = new Vector3d(1e6, -2e6, 3e6);
+            for (int i = 0; i < verts.Count; i++) verts[i] = verts[i] + shift;
+
+            VolumetricUntangleResult res = new VolumetricMeshUntangler(verts, hexes) { EnableParallel = true }.Compute();
+            Assert.True(res.Ok, res.Error);
+            Assert.Equal(0, res.FinalInvalidElements);
+            Assert.True(res.MinScaledJacobian > 0.5);
+            Assert.Null(HexMeshQuality.NotValidReason(res.Vertices, hexes));
+
+            VolumetricUntangleResult ser = new VolumetricMeshUntangler(verts, hexes) { EnableParallel = false }.Compute();
+            Assert.True(ser.Ok, ser.Error);
+            for (int i = 0; i < verts.Count; i++)
+                Assert.Equal(ser.Vertices[i], res.Vertices[i]);
+
+            var scaledUp = new Vector3d[verts.Count];
+            for (int i = 0; i < verts.Count; i++)
+                scaledUp[i] = new Vector3d(verts[i].x * 1024.0, verts[i].y * 1024.0, verts[i].z * 1024.0);
+            VolumetricUntangleResult rUp = new VolumetricMeshUntangler(scaledUp, hexes) { EnableParallel = true }.Compute();
+            Assert.True(rUp.Ok, rUp.Error);
+            for (int i = 0; i < verts.Count; i++) {
+                Assert.Equal(res.Vertices[i].x, rUp.Vertices[i].x * (1.0 / 1024.0));
+                Assert.Equal(res.Vertices[i].y, rUp.Vertices[i].y * (1.0 / 1024.0));
+                Assert.Equal(res.Vertices[i].z, rUp.Vertices[i].z * (1.0 / 1024.0));
+            }
+
+            // Far-from-origin dyadic 2x2x2 grid at x = 2^44 (ulp = 1/256):
+            // Pulling the center vertex toward the x = 2^44 boundary face during Phase 2 polish stays strictly
+            // inside the face in working space (x_work > -0.5) while rounding onto the coplanar face in world space.
+            // Kills M_W2 (AllIncidentElemsValid checking working coordinates instead of ToWorld).
+            double x0 = (double)(1L << 44);
+            double ulp = 1.0 / 256.0; // ulp(2^44) == 2^-8
+            List<Vector3d> f2v;
+            List<int[]> f2h;
+            List<int> f2i;
+            MakeHexGrid(2, out f2v, out f2h, out f2i);
+            for (int i = 0; i < f2v.Count; i++) f2v[i] = new Vector3d(x0 + f2v[i].x, f2v[i].y, f2v[i].z);
+            var f2Targets = new Vector3d[f2v.Count];
+            for (int i = 0; i < f2v.Count; i++) f2Targets[i] = f2v[i];
+            int center2 = f2i[0];
+            f2v[center2] = new Vector3d(x0 + ulp, 0.5, 0.5); // 1 ULP inside boundary face x = x0
+            f2Targets[center2] = new Vector3d(x0, 0.5, 0.5);
+            VolumetricUntangleResult polishRes = new VolumetricMeshUntangler(f2v, f2h) {
+                TargetPositions = f2Targets,
+                TargetWeight = 1e10,
+                PolishSweeps = 16,
+                EnableParallel = false
+            }.Compute();
+            Assert.True(polishRes.Ok, polishRes.Error);
+            Assert.Equal(0, polishRes.FinalInvalidElements);
+            Assert.Null(HexMeshQuality.NotValidReason(polishRes.Vertices, f2h));
+
+            // Far-from-origin dyadic 2x2x2 grid at x = 2^44 starting coplanar on x = x0 + 1 with strong target pull
+            // toward x = x0 and PolishSweeps = 0: working space sees badWork == 0 before world restoration does.
+            // Kills M_W1 (CountInvalidWorking checking working coordinates instead of ToWorld).
+            var f1Start = new Vector3d[f2v.Count];
+            for (int i = 0; i < f2v.Count; i++) f1Start[i] = f2v[i];
+            f1Start[center2] = new Vector3d(x0 + 1.0, 0.5, 0.5); // coplanar on x = x0 + 1 -> enters Phase 1
+            VolumetricUntangleResult f1Edge = new VolumetricMeshUntangler(f1Start, f2h) {
+                TargetPositions = f2Targets,
+                TargetWeight = 1e10,
+                MaxStages = 4,
+                SweepsPerStage = 6,
+                PolishSweeps = 0,
+                EnableParallel = false
+            }.Compute();
+            Assert.True(f1Edge.Ok || f1Edge.StagesUsed >= 3, "unexpected early exit: status=" + f1Edge.Status + " stages=" + f1Edge.StagesUsed);
+            if (f1Edge.Ok) {
+                Assert.Equal(0, f1Edge.FinalInvalidElements);
+                Assert.Null(HexMeshQuality.NotValidReason(f1Edge.Vertices, f2h));
+            }
+        }
+
+        [Fact]
+        public void HexUntangler_PinnedImpossibleLargeGrid_StagnationExitsEarlyAndDeterministic()
+        {
+            List<Vector3d> verts;
+            List<int[]> hexes;
+            List<int> interior;
+            MakeHexGrid(10, out verts, out hexes, out interior);
+            // Fold the pinned x=0 boundary quad from (0.0, 0.5, 0.5) past neighbor (0.0, 0.4, 0.5) to (0.0, 0.25, 0.5),
+            // creating antiparallel coplanar pinned normals (minPinDot = -1.0, sep = 0): provably 3D-infeasible while pinned.
+            int stride = 11;
+            int bndCenter = (5 * stride + 5) * stride + 0; // x=0 face center
+            verts[bndCenter] = new Vector3d(0.0, 0.25, 0.5);
+            Vector3d pinnedTarget = verts[bndCenter];
+
+            var untangler = new VolumetricMeshUntangler(verts, hexes) {
+                MaxStages = 16,
+                SweepsPerStage = 6,
+                EnableParallel = true
+            };
+            VolumetricUntangleResult r1 = untangler.Compute();
+            Assert.Equal(VolumetricUntangleStatus.InvertedElements, r1.Status);
+            Assert.True(r1.StagesUsed < 16, "expected stagnation early exit (< 16 stages), got " + r1.StagesUsed);
+            Assert.Equal(pinnedTarget, r1.Vertices[bndCenter]);
+
+            // Reuse determinism
+            VolumetricUntangleResult r2 = untangler.Compute();
+            Assert.Equal(r1.Status, r2.Status);
+            Assert.Equal(r1.StagesUsed, r2.StagesUsed);
+            for (int i = 0; i < verts.Count; i++)
+                Assert.Equal(r1.Vertices[i], r2.Vertices[i]);
+
+            // Serial equals parallel bit-identically
+            VolumetricUntangleResult ser = new VolumetricMeshUntangler(verts, hexes) {
+                MaxStages = 16,
+                SweepsPerStage = 6,
+                EnableParallel = false
+            }.Compute();
+            Assert.Equal(r1.StagesUsed, ser.StagesUsed);
+            for (int i = 0; i < verts.Count; i++)
+                Assert.Equal(ser.Vertices[i], r1.Vertices[i]);
+
+            // Exact 2^k scale bit-identity
+            var scaled = new Vector3d[verts.Count];
+            for (int i = 0; i < verts.Count; i++)
+                scaled[i] = new Vector3d(verts[i].x * (1.0 / 1024.0), verts[i].y * (1.0 / 1024.0), verts[i].z * (1.0 / 1024.0));
+            VolumetricUntangleResult rSc = new VolumetricMeshUntangler(scaled, hexes) {
+                MaxStages = 16,
+                SweepsPerStage = 6,
+                EnableParallel = true
+            }.Compute();
+            Assert.Equal(r1.StagesUsed, rSc.StagesUsed);
+            for (int i = 0; i < verts.Count; i++) {
+                Assert.Equal(r1.Vertices[i].x, rSc.Vertices[i].x * 1024.0);
+                Assert.Equal(r1.Vertices[i].y, rSc.Vertices[i].y * 1024.0);
+                Assert.Equal(r1.Vertices[i].z, rSc.Vertices[i].z * 1024.0);
+            }
+        }
+
+        [Fact]
+        public void HexUntangler_LocalizedTangle_ActiveRegionConverges()
+        {
+            List<Vector3d> verts;
+            List<int[]> hexes;
+            List<int> interior;
+            MakeHexGrid(12, out verts, out hexes, out interior);
+            // Point-reflect the 3x3x3 interior core around (0.5, 0.5, 0.5): keeps localEdge small
+            // and InitialInvalidElements = 64 (64 * 4 < 1728) while requiring >= 3 stages so
+            // BuildActiveVertexMask runs.
+            int stride = 13;
+            int Idx(int ix, int iy, int iz) => (iz * stride + iy) * stride + ix;
+            for (int iz = 5; iz <= 7; iz++) {
+                for (int iy = 5; iy <= 7; iy++) {
+                    for (int ix = 5; ix <= 7; ix++) {
+                        int id = Idx(ix, iy, iz);
+                        Vector3d p = verts[id];
+                        verts[id] = new Vector3d(1.0 - p.x, 1.0 - p.y, 1.0 - p.z);
+                    }
+                }
+            }
+
+            VolumetricUntangleResult par = new VolumetricMeshUntangler(verts, hexes) { MaxStages = 24, SweepsPerStage = 1, EnableParallel = true }.Compute();
+            VolumetricUntangleResult ser = new VolumetricMeshUntangler(verts, hexes) { MaxStages = 24, SweepsPerStage = 1, EnableParallel = false }.Compute();
+            Assert.True(par.Ok, par.Error);
+            Assert.True(ser.Ok, ser.Error);
+            Assert.True(par.InitialInvalidElements > 0 && par.InitialInvalidElements * 4 < hexes.Count);
+            Assert.True(par.StagesUsed >= 3, "expected >= 3 stages so active-region mask runs, got " + par.StagesUsed);
+            Assert.Equal(0, par.FinalInvalidElements);
+            Assert.True(par.MinScaledJacobian > 0.2, "minSJ=" + par.MinScaledJacobian);
+            Assert.Null(HexMeshQuality.NotValidReason(par.Vertices, hexes));
+            for (int i = 0; i < verts.Count; i++)
+                Assert.Equal(ser.Vertices[i], par.Vertices[i]);
+        }
     }
 }

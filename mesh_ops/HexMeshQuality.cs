@@ -16,7 +16,7 @@ namespace gs
         public int Hexes;
         /// <summary> Number of hexahedra failing exact validity (<see cref="HexMeshQuality.IsHexValid"/>). </summary>
         public int Invalid;
-        /// <summary> Sum of signed hex volumes computed via the 5-tetrahedron decomposition. </summary>
+        /// <summary> Sum of signed hex volumes computed via the exact symmetric trilinear formula (average of the two complementary 5-tetrahedron decompositions). </summary>
         public double TotalVolume;
         /// <summary> Minimum Scaled Jacobian across all hexahedra (-1 if invalid or empty). </summary>
         public double MinScaledJacobian;
@@ -391,7 +391,8 @@ namespace gs
         /// <summary>
         /// Exact validity check for a single hexahedron: all 8 vertices finite, all 8 corner tetrahedra and the 9th
         /// principal-axes triple strictly positive (exact orientations, with power-of-two scaled filter and BigInteger fallback),
-        /// and Verdict <see cref="ScaledJacobian"/> strictly positive.
+        /// Verdict <see cref="ScaledJacobian"/> strictly positive, and positive scaled trilinear hex volume
+        /// (power-of-two scaled IEEE 754 double check matching <see cref="NotValidReason"/>).
         /// </summary>
         public static bool IsHexValid(
             in Vector3d p0, in Vector3d p1, in Vector3d p2, in Vector3d p3,
@@ -417,8 +418,19 @@ namespace gs
                 return false;
 
             double sj = ScaledJacobian(p0, p1, p2, p3, p4, p5, p6, p7);
+            if (!IsFinite(sj) || sj <= 0.0) {
+                scaledJacobian = sj;
+                return false;
+            }
+
+            double scaledVol;
+            if (!HasPositiveScaledVolume(p0, p1, p2, p3, p4, p5, p6, p7, out scaledVol)) {
+                scaledJacobian = -1.0;
+                return false;
+            }
+
             scaledJacobian = sj;
-            return IsFinite(sj) && sj > 0.0;
+            return true;
         }
 
         static double SignedTetVolume(in Vector3d a, in Vector3d b, in Vector3d c, in Vector3d d)
@@ -426,16 +438,26 @@ namespace gs
             return (b - a).Cross(c - a).Dot(d - a) / 6.0;
         }
 
-        /// <summary> Signed volume of a hexahedron computed via a 5-tetrahedron decomposition. </summary>
+        /// <summary>
+        /// Exact signed volume of a trilinear hexahedron computed as the average of the two complementary
+        /// 5-tetrahedron decompositions (equal to the 24-tet face-centroid volume and invariant under all 24 cube rotations).
+        /// Direct calls are subject to IEEE 754 double range (intermediate tet products overflow around edge length ~1e103).
+        /// </summary>
         public static double HexVolume(
             in Vector3d p0, in Vector3d p1, in Vector3d p2, in Vector3d p3,
             in Vector3d p4, in Vector3d p5, in Vector3d p6, in Vector3d p7)
         {
-            return SignedTetVolume(p0, p1, p3, p4)
-                 + SignedTetVolume(p1, p2, p3, p6)
-                 + SignedTetVolume(p1, p4, p5, p6)
-                 + SignedTetVolume(p3, p4, p6, p7)
-                 + SignedTetVolume(p1, p3, p4, p6);
+            double volA = SignedTetVolume(p0, p1, p3, p4)
+                        + SignedTetVolume(p1, p2, p3, p6)
+                        + SignedTetVolume(p1, p4, p5, p6)
+                        + SignedTetVolume(p3, p4, p6, p7)
+                        + SignedTetVolume(p1, p3, p4, p6);
+            double volB = SignedTetVolume(p0, p1, p2, p5)
+                        + SignedTetVolume(p0, p2, p3, p7)
+                        + SignedTetVolume(p0, p5, p7, p4)
+                        + SignedTetVolume(p2, p5, p6, p7)
+                        + SignedTetVolume(p0, p5, p2, p7);
+            return 0.5 * volA + 0.5 * volB;
         }
 
         struct DirectedQuadKey : IEquatable<DirectedQuadKey>
