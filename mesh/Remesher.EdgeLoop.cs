@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Collections;
 using System.Diagnostics;
@@ -236,8 +236,10 @@ namespace g3 {
                 if (bTryFlip && MinTriangleQuality > 0 && flip_creates_feature_fold(a, b, c, d, t0, t1, maxEdgeLen))
                     bTryFlip = false;
 
-                if (bTryFlip && MinCollapseTriangleArea > 0 && flip_area_rejects(ref vA, ref vB, c, d))
+                if (bTryFlip && ProbeFlipArea > 0 && flip_area_rejects(ref vA, ref vB, c, d)) {
                     bTryFlip = false;
+                    ++ProbeFlipRejects;
+                }
 
                 if (bTryFlip && PreventSelfIntersections && flip_creates_intersection(a, b, c, d, t0, t1)) {
                     SelfIntersectionsRejected++;

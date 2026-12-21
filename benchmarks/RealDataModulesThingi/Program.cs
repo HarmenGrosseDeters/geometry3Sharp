@@ -50,7 +50,7 @@ static partial class Program
                 case "biharmonic": Deform(mesh, diag, seed, false); break;
                 case "holefill": HoleFill(mesh, diag, seed); break;
                 case "tpms": Tpms(mesh, diag, seed); break;
-                case "remesh": Remesh(mesh, diag, seed); break;
+                case "remesh": RemeshTrace(mesh, diag, seed); break;   // PROBE BRANCH ONLY
                 case "remesh_ext": RemeshExt(mesh, diag, seed); break;
                 case "reduce_ext": ReduceExt(mesh, diag, seed); break;
                 case "contour": Contour(mesh, diag, seed); break;

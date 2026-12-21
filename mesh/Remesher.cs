@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Collections;
 using System.Diagnostics;
@@ -71,6 +71,9 @@ namespace g3 {
         /// small well-shaped triangle in a cluster of nearly coincident vertices; the area does (#2229).
         /// </summary>
         public double MinTriangleAreaRelative = 1e-12;
+        public bool ProbeFlip = true, ProbeCollapse = true;
+        public double ProbeFlipArea;
+        public int ProbeFlipRejects;
 
 		/// <summary> edges shorter than this are collapsed. Usually set with SetTargetEdgeLength() </summary>
 		public double MinEdgeLength = 0.001f;

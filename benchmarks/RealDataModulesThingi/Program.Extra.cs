@@ -244,6 +244,50 @@ static partial class Program
     const long BudgetedRerunWork = GuardedRemesh.DefaultMaxRerunWork;
 
     // mode 3: GuardedRemesh.Run with the work budget BudgetedRerunWork (no size limit). Mode 0: PreventSelfIntersections off (the library default); 1: on (option B); 2: GuardedRemesh.Run (option C: the guard only for a result with a crossing)
+    // PROBE ONLY (#2229 trace): the noguard recipe of RemeshOnce at the first target, with the flip floor and the collapse floor switched
+    // separately, on the model and on permutations of its triangle and vertex order (same geometry). Per pass the self-intersection pairs
+    static void RemeshTrace(DMesh3 mesh, double diag, ulong seed)
+    {
+        if (MeshRobustRepair.NotCleanReason(mesh, true) != "") { refused = "input not clean"; skipped = true; return; }
+        double target = Math.Max(MeanEdge(mesh), diag / 120);
+        var inputs = new List<DMesh3> { mesh };
+        for (int k = 1; k <= 8; ++k) inputs.Add(Permuted(mesh, k));
+        for (int k = 0; k < inputs.Count; ++k) {
+            foreach (var (arm, flip, col) in new[] { ("off", false, false), ("full", true, true), ("flip", true, false), ("collapse", false, true) }) {
+                if (k > 0 && (arm == "flip" || arm == "collapse")) continue;
+                DMesh3 input = inputs[k], m = new DMesh3(input);
+                var r = new Remesher(m) { ProbeFlip = flip, ProbeCollapse = col, SmoothSpeedT = 0.5 };
+                r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
+                MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);
+                r.SetTargetEdgeLength(target);
+                var perPass = new List<int>();
+                var rejects = new List<int>();
+                for (int pass = 0; pass < 10; ++pass) {
+                    r.BasicRemeshPass();
+                    if (k == 0) { perPass.Add(MeshRepairMetrics.SelfIntersectionPairs(m).Count); rejects.Add(r.ProbeFlipRejects); }
+                }
+                string key = arm + (k == 0 ? "" : "_p" + k);
+                row[key + "_not_clean"] = Head(MeshRobustRepair.NotCleanReason(Compact(m), true));
+                row[key + "_si_end"] = MeshRepairMetrics.SelfIntersectionPairs(m).Count;
+                row[key + "_tris"] = m.TriangleCount;
+                row[key + "_flip_rejects"] = r.ProbeFlipRejects;
+                if (k == 0) { row[key + "_si_per_pass"] = string.Join(",", perPass); row[key + "_rejects_per_pass"] = string.Join(",", rejects); }
+            }
+        }
+    }
+
+    static DMesh3 Permuted(DMesh3 m, int seed)
+    {
+        var rng = new Random(seed);
+        var vs = m.VertexIndices().OrderBy(_ => rng.Next()).ToArray();
+        var ts = m.TriangleIndices().OrderBy(_ => rng.Next()).ToArray();
+        var o = new DMesh3();
+        var map = new int[m.MaxVertexID];
+        foreach (int v in vs) map[v] = o.AppendVertex(m.GetVertex(v));
+        foreach (int t in ts) { Index3i tr = m.GetTriangle(t); o.AppendTriangle(map[tr.a], map[tr.b], map[tr.c]); }
+        return o;
+    }
+
     static DMesh3 RemeshOnce(DMesh3 input, double target, int mode, out bool timedOut, out GuardedRemeshStatus status, out long guardWork)
     {
         timedOut = false;

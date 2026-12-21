@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Collections;
 using System.Diagnostics;
@@ -63,7 +63,9 @@ namespace g3 {
         Stopwatch AllOpsW, SmoothW, ProjectW, FlipW, SplitW, CollapseW;
 
         protected virtual void begin_pass() {
-            MinCollapseTriangleArea = min_area_from_bounds(MinTriangleAreaRelative);
+            // PROBE ONLY: the flip and the collapse floor switched separately
+            ProbeFlipArea = ProbeFlip ? min_area_from_bounds(MinTriangleAreaRelative) : 0;
+            MinCollapseTriangleArea = ProbeCollapse ? min_area_from_bounds(MinTriangleAreaRelative) : 0;
             if ( ENABLE_PROFILING ) {
                 COUNT_SPLITS = COUNT_COLLAPSES = COUNT_FLIPS = 0;
                 AllOpsW = new Stopwatch();

@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Collections;
 using System.Diagnostics;
@@ -162,7 +162,7 @@ namespace g3 {
             Vector3d vC = mesh.GetVertex(c), vD = mesh.GetVertex(d);
             double n0 = 0.5 * (vD - vC).Cross(vB - vC).Length, n1 = 0.5 * (vC - vD).Cross(vA - vD).Length;
             double nMin = Math.Min(n0, n1);
-            if (!(nMin < MinCollapseTriangleArea))
+            if (!(nMin < ProbeFlipArea))
                 return false;
             double oMin = Math.Min(0.5 * (vB - vA).Cross(vC - vA).Length, 0.5 * (vA - vB).Cross(vD - vB).Length);
             return nMin < oMin;
