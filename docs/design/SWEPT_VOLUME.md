@@ -137,7 +137,7 @@ For longer trajectories (`SegmentCount > BatchSegments`, default `BatchSegments 
 
 ## 6. Open / Gated Design — 6-DOF Rigid Rotation (PR 2, UNPROVEN)
 
-> **Status: Design fixes F1–F5 applied; pre-registration opened (#3128).** Do **not** write rotation code until PR #3093 is signed off and merged; see [SWEPT_VOLUME_ROTATION.md](SWEPT_VOLUME_ROTATION.md) §8.
+> **Status: Design fixes R1–R8, F1–F5, and Opus `368860dd` pts 1–8 applied (incl. per-operation §6.4 budgets); pre-registration `#3128` synced.** Do **not** write rotation code until PR #3093 is signed off and merged; see [SWEPT_VOLUME_ROTATION.md](SWEPT_VOLUME_ROTATION.md) §8.
 
 The full PR 2 design note, Theorem A (`ChordApprox` exact 3-tet identity and grazing-strip containment, with no bound on missing material), Theorem B (`OuterBound` conservative inflated `ConvexHull3` enclosure with directed outward rounding, time-matched screw bound, and Bagger 288 full-wheel `FromCurve` Taylor bound), cost estimate, measurements, pre-registration plan, and cross-check status live in [SWEPT_VOLUME_ROTATION.md](SWEPT_VOLUME_ROTATION.md).
 

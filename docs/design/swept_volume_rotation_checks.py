@@ -441,8 +441,9 @@ def check_item2_trig_free_angle():
     sub_got = scaled_l2_up((5e-324, 5e-324, 0.0))
     assert sub_got >= 5e-324 * math.sqrt(2.0), f"subnormal scaled_l2_up failed: {sub_got}"
     # Opus point 3: relative quaternion fl(conj(q_k) * q_{k+1}) product error bound delta_prod
-    # Each component is a 4-term dot product <= gamma_4 * (1 + max(dn_k, dn_{k+1})) (~4.5u);
-    # L2 error across 4 components <= sqrt(4) * gamma_4 * (1 + dn_max) <= 16u.
+    # Matches SWEPT_VOLUME_ROTATION.md §4.4:
+    #   ||u - v||_2 <= 2*gamma_4, normalizing amplifies by <= 2 => delta_prod = roundUp(4*gamma_4 + 4*Double.Epsilon)
+    #   plus 32u when q_k, q_{k+1} were normalized from non-unit Frame3d inputs (16u each).
     def qmul_fl(a, b):
         return (
             a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3],
@@ -459,29 +460,40 @@ def check_item2_trig_free_angle():
             a[0] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[0],
         )
 
-    prod_checked, prod_fails = 0, 0
+    gamma4 = (4.0 * u_mach) / (1.0 - 4.0 * u_mach)
+    d_prod = math.nextafter(4.0 * gamma4 + 4.0 * 5e-324, math.inf)
+    d_prod_nu = math.nextafter(d_prod + 32.0 * u_mach, math.inf)
+    prod_checked, prod_fails, prod_neg_w = 0, 0, 0
     for trial in range(10000):
+        non_unit_pair = (trial % 4 == 3)
         raw0 = [rng.gauss(0.0, 1.0) for _ in range(4)]
         rn0 = scaled_l2_up(raw0)
         q0 = [c / rn0 for c in raw0]
         if trial % 2 == 0:
-            # Tiny perturbation step (tests u / dtheta regime!)
-            eps_step = 10.0 ** rng.uniform(-12.0, -2.0)
+            # Tiny perturbation step down to 1e-16 (tests u / dtheta regime!)
+            eps_step = 10.0 ** rng.uniform(-16.0, -2.0)
             raw1 = [q0[i] + rng.gauss(0.0, eps_step) for i in range(4)]
         else:
             raw1 = [rng.gauss(0.0, 1.0) for _ in range(4)]
         rn1 = scaled_l2_up(raw1)
         q1 = [c / rn1 for c in raw1]
-        dn_max = max(norm_sq_delta(q0), norm_sq_delta(q1))
-        gamma4 = (4.0 * u_mach) / (1.0 - 4.0 * u_mach)
-        d_prod = math.nextafter(2.0 * gamma4 * (1.0 + dn_max), math.inf)
-        q0c = (q0[0], -q0[1], -q0[2], -q0[3])
-        qr_fl = qmul_fl(q0c, q1)
+        if non_unit_pair:
+            # Exercise non-unit input normalization delta_q = d_prod + 32u
+            q0_in, q1_in = q0, q1
+            q0_ex, q1_ex = raw0, raw1
+            dq_use = d_prod_nu
+        else:
+            q0_in, q1_in = q0, q1
+            q0_ex, q1_ex = q0, q1
+            dq_use = d_prod
+        q0c = (q0_in[0], -q0_in[1], -q0_in[2], -q0_in[3])
+        qr_fl = qmul_fl(q0c, q1_in)
         if qr_fl[0] < 0.0:
+            prod_neg_w += 1
             qr_fl = tuple(-c for c in qr_fl)
-        # Exact relative angle between the stored unit quaternions q0 and q1
-        d0 = [Decimal.from_float(c) for c in q0]
-        d1 = [Decimal.from_float(c) for c in q1]
+        # Exact relative angle between q0_ex and q1_ex
+        d0 = [Decimal.from_float(c) for c in q0_ex]
+        d1 = [Decimal.from_float(c) for c in q1_ex]
         n0 = sum(c * c for c in d0).sqrt()
         n1 = sum(c * c for c in d1).sqrt()
         d0 = [c / n0 for c in d0]
@@ -491,16 +503,16 @@ def check_item2_trig_free_angle():
         wd = abs(qr_ex[0])
         sd = sum(c * c for c in qr_ex[1:]).sqrt()
         exact_dt = 2.0 * math.atan2(float(sd), float(wd))
-        # Also include 2 * sqrt(2) * d_prod? d_prod already bounds L2(fl - ex) / ||ex||
-        got = dtheta_up_or_none(qr_fl, d_prod)
+        got = dtheta_up_or_none(qr_fl, dq_use)
         if got is None:
             continue
         prod_checked += 1
         if exact_dt > got:
             prod_fails += 1
+    assert prod_neg_w > 0, "expected negative raw w_rel cases to be exercised"
     assert prod_fails == 0, f"Opus pt 3 failed: {prod_fails}/{prod_checked}"
     print(f"  rounded checks (F1-F4): F2/F3/refusals OK, non-unit [2^-100,2^100] checked={nu_checked}, fails={nu_fails}")
-    print(f"  opus pt 3 & 8: subnormal OK, conj(q_k)*q_{{k+1}} (incl. tiny steps) checked={prod_checked}, fails={prod_fails}")
+    print(f"  opus pt 3 & 8: subnormal OK, conj(q_k)*q_{{k+1}} (unit/non-unit, neg_w={prod_neg_w}, tiny 1e-16) checked={prod_checked}, fails={prod_fails}")
 
 
 def check_item1_fromcurve_oscillation():
