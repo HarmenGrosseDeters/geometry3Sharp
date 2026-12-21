@@ -50,7 +50,7 @@ class TestQuadReference(unittest.TestCase):
         self.assertEqual(qr.med([-1, None, True], min_val=0), "-")
 
     def test_report_counts_clean_folded_and_far(self):
-        good = {"q_status": "Success", "clean": True, "at_density": True, "topo_ok": True, "tri_closed": True, "manifold": True, "h": 0.5, "folded": 0, "faces": 100, "target_faces": 100, "inj": 20, "inj_found": 19}
+        good = {"q_status": "Success", "clean": True, "at_density": True, "topo_ok": True, "tri_closed": True, "manifold": True, "h": 0.5, "folded": 0, "faces": 100, "target_faces": 100, "inj": 20, "inj_found": 19, "self_int": 1}
         rows = [good, dict(good, at_density=False, h=0.7), dict(good, clean=False, folded=2, fold_layers=3, inj=None, inj_found=None),
                 dict(good, clean=False, h=1.5, folded=1, fold_crossed=1, inj=None, inj_found=None), dict(good, clean=False, h=1.01, inj=None, inj_found=None),
                 dict(good, clean=False, h=None, topo_ok=False, inj=None, inj_found=None), {"q_status": "Success", "clean": False, "judge_status": "Timeout"}, {"q_status": "NoFaces", "clean": False}]
@@ -62,7 +62,7 @@ class TestQuadReference(unittest.TestCase):
             with contextlib.redirect_stdout(buf):
                 qr.cmd_report([tmp])
         out = buf.getvalue()
-        self.assertIn("| ours | 8 | 7 (87.5 %) | 5 (62.5 %) | 2 (25.0 %) | 1 (12.5 %) | 2 | 2 | 3 | 0.6 |", out)
+        self.assertIn("| ours | 8 | 7 (87.5 %) | 5 (62.5 %) | 2 (25.0 %) | 1 (12.5 %) | 0 (0.0 %) | 2 | 2 | 3 | 0.6 |", out)
         for part in ("distance 3", "crossed face 1", "layered 1", "topology 1", "not judged 1", "38 of 40 found"):
             self.assertIn(part, out)
 

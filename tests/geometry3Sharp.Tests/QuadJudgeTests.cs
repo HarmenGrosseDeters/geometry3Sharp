@@ -95,6 +95,20 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, j.FoldedFaces);
         }
 
+        [Fact]
+        public void TwoVeryThinSheets_CloseTogether_AreClean()
+        {
+            // plates 0.02 edges thick with a gap of 0.03: a line meets two sheets of the input within 0.1 edges, and so does the result
+            DPolyMesh both = Box(Line(10, 10), Line(10, 10), Line(1, 0.02));
+            DPolyMesh second = Box(Line(10, 10), Line(10, 10), Line(1, 0.02), p => p + 0.05 * Vector3d.AxisZ);
+            int n = both.VertexCount;
+            for (int v = 0; v < second.VertexCount; ++v) both.AppendVertex(second.GetVertex(v));
+            for (int f = 0; f < second.FaceCount; ++f) both.AppendFace(second.GetFace(f).Select(v => v + n).ToArray(), 0);
+            QuadJudge j = Judge(both.ToDMesh3(out _), both);
+            Assert.Equal(0, j.FoldedFaces);
+            Assert.True(j.Clean);
+        }
+
         [Theory]
         [InlineData(Thin)]
         [InlineData(4.0)]

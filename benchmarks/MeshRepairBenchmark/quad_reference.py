@@ -443,15 +443,15 @@ def not_clean_reasons(r):
 
 
 def clean_table(data):
-    out = ["| tool | models | closed | closed, at density | clean | clean, at density | folded | too far | folded or too far | median distance of the clean (edges) |", "|---|---|---|---|---|---|---|---|---|---|"]
+    out = ["| tool | models | closed | closed, at density | clean | clean, at density | clean, at density, no self-intersection | folded | too far | folded or too far | median distance of the clean (edges) |", "|---|---|---|---|---|---|---|---|---|---|---|"]
     for tool, rows in data.items():
         ok = [r for r in rows if r.get("q_status") == "Success"]
         clean = [r for r in ok if r.get("clean")]
         fold, far = [r for r in ok if r.get("folded")], [r for r in ok if _is_num(r.get("h")) and r["h"] > 1]
         either = {id(r) for r in fold + far}
         pct = lambda x: "%d (%.1f %%)" % (len(x), 100.0 * len(x) / len(rows))
-        out.append("| %s | %d | %s | %s | %s | %s | %d | %d | %d | %s |" % (tool, len(rows), pct(ok), pct([r for r in ok if r.get("at_density")]), pct(clean),
-                   pct([r for r in clean if r.get("at_density")]), len(fold), len(far), len(either), med([r.get("h") for r in clean])))
+        out.append("| %s | %d | %s | %s | %s | %s | %s | %d | %d | %d | %s |" % (tool, len(rows), pct(ok), pct([r for r in ok if r.get("at_density")]), pct(clean),
+                   pct([r for r in clean if r.get("at_density")]), pct([r for r in clean if r.get("at_density") and r.get("self_int") == 0]), len(fold), len(far), len(either), med([r.get("h") for r in clean])))
     return "\n".join(out)
 
 

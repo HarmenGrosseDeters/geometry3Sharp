@@ -179,14 +179,16 @@ namespace QuadJudging
                 if (same.Count <= 1 && opposite.Count <= 1) continue;   // the input always counts as at least one sheet each way
 
                 var inSame = new List<double>(); var inOpposite = new List<double>();
+                int maxSame = 1, maxOpposite = 1;   // on one line: sheets closer than the gap of Clusters count one by one
                 Vector3d u = Vector3d.Zero, w = Vector3d.Zero;
                 Vector3d.GenerateComplementBasis(ref u, ref w, n);
                 for (int k = 0; k < 17; ++k) {
                     double r = k == 0 ? 0 : k <= 8 ? 0.25 * edge : 0.5 * edge, ang = k * Math.PI / 4 + (k > 8 ? 0.39 : 0.0);
                     Sheets(input, inTree, p + r * (Math.Cos(ang) * u + Math.Sin(ang) * w), n, InputWindow * edge, hits, out List<double> s, out List<double> o);
                     inSame.AddRange(s); inOpposite.AddRange(o);
+                    maxSame = Math.Max(maxSame, s.Count); maxOpposite = Math.Max(maxOpposite, o.Count);
                 }
-                if (same.Count > Math.Max(1, Clusters(inSame, 0.1 * edge)) || opposite.Count > Math.Max(1, Clusters(inOpposite, 0.1 * edge))) {
+                if (same.Count > Math.Max(maxSame, Clusters(inSame, 0.1 * edge)) || opposite.Count > Math.Max(maxOpposite, Clusters(inOpposite, 0.1 * edge))) {
                     LayeredTriangles++;
                     LayeredIds.Add(triToFace[t]);
                 }
