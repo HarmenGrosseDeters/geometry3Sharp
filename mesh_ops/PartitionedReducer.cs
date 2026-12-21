@@ -137,7 +137,8 @@ namespace gs
             DMesh3 work = new DMesh3(mesh, true, MeshComponents.None);
             RemoveIsolatedVertices(work);
             if (work.TriangleCount >= MinTriangles) {
-                var pr = new PartitionedReduction() { Slabs = Slabs, MaxThreads = MaxThreads, Configure = configure, GapEdgeLengths = GapEdgeLengths };
+                var pr = new PartitionedReduction() { Slabs = Slabs, MaxThreads = MaxThreads, Configure = configure, GapEdgeLengths = GapEdgeLengths,
+                    MinComponentVolumeRelative = probe.MinComponentVolumeRelative };
                 if (CancelF != null) pr.CancelF = CancelF;
                 DMesh3 result;
                 try {
