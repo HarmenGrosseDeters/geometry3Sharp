@@ -1031,6 +1031,24 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void ChunkedLoops_ParallelEqualsSerial()
+        {
+            // the first outer-face round and the volume sampling run in chunks (#2818): the same result in parallel and in series, on two chunks and more
+            DMesh3 reference = Sphere(1.0, 40);
+            MeshEditor.Append(reference, Sphere(0.5, 40));
+            Func<bool, MeshFidelityMetrics> run = (parallel) => {
+                var f = new MeshFidelityMetrics(reference, Sphere(1.0, 20)) { SurfaceSamples = 100, EdgeSamples = 100, VolumeSamples = 20000, Curvature = false, Parallel = parallel };
+                Assert.True(f.Compute());
+                return f;
+            };
+            MeshFidelityMetrics p = run(true), q = run(false);
+            Assert.Equal(q.OuterFaceRemovedIds, p.OuterFaceRemovedIds);
+            Assert.Equal(q.VolumeIoU, p.VolumeIoU);
+            Assert.Equal(q.OuterVolumeIoU, p.OuterVolumeIoU);
+            Assert.Equal(q.OuterFaceRedoFaces, p.OuterFaceRedoFaces);
+        }
+
+        [Fact]
         public void VolumeSampling_CancelIsAskedBetweenItsChunks()
         {
             // #2818: the volume samples are winding numbers too (100k on each solid), not cancellable before: more samples now mean more polls
