@@ -103,6 +103,7 @@ namespace VolumetricUntanglerBenchmark
             public bool WorstThin;
             public int Over05, Over05C2, Over05Thin;
             public int Samples;
+            public double InToSkin, SkinToIn, WorstInDcrH, WorstSkinDcrH;
         }
 
         static EvalResult Evaluate(InputCtx c, DMesh3 skin, double s, int sampleCap)
@@ -114,6 +115,8 @@ namespace VolumetricUntanglerBenchmark
 
             void Consume(double d, double h, double dcr, Func<bool> thinF, bool isIn, int idx)
             {
+                if (isIn) { if (d > res.InToSkin) { res.InToSkin = d; res.WorstInDcrH = (dcr >= double.MaxValue / 2 || h <= 0) ? 99 : dcr / h; } }
+                else if (d > res.SkinToIn) { res.SkinToIn = d; res.WorstSkinDcrH = (dcr >= double.MaxValue / 2 || h <= 0) ? 99 : dcr / h; }
                 if (d > res.All) { res.All = d; res.WorstDcrH = (dcr >= double.MaxValue / 2 || h <= 0) ? 99 : dcr / h; }
                 bool near1 = dcr <= 1 * h, near2 = dcr <= 2 * h, near3 = dcr <= 3 * h;
                 if (!near1 && d > res.NoC1) res.NoC1 = d;
@@ -210,6 +213,100 @@ namespace VolumetricUntanglerBenchmark
             return $"{st.Invalid},{st.MinScaledJacobian.ToString("F4", CultureInfo.InvariantCulture)},{moved}";
         }
 
+        // cause census for the variants that get worse: one-sided maxima, exact HD, damaged triangles, snapped vertices, and a
+        // guarded snap (crease corners first; a move is refused if an incident triangle flips or loses 80 % of its area)
+        static void Diagnose(string id, InputCtx c, DMesh3 skin, double s, int cap, EvalResult rp, EvalResult r1, EvalResult r2)
+        {
+            var proj = ProjectAndSnap(c, skin, 0);
+            var m1 = ProjectAndSnap(c, skin, 1);
+            var m2 = ProjectAndSnap(c, skin, 2);
+            var g1 = GuardedSnap(c, proj, 1, out int g1Moved, out int g1Refused);
+            var g2 = GuardedSnap(c, proj, 2, out int g2Moved, out int g2Refused);
+            var rg1 = Evaluate(c, g1, s, cap);
+            var rg2 = Evaluate(c, g2, s, cap);
+            var path = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(OutPath)) ?? ".", "diag.csv");
+            bool hdr = !File.Exists(path);
+            using var w = new StreamWriter(path, true);
+            if (hdr) w.WriteLine("id,variant,samp_hd,exact_hd,in_to_skin,skin_to_in,worst_in_dcrease_h,worst_skin_dcrease_h,damaged_tris,snapped,refused");
+            void Row(string name, DMesh3 m, EvalResult r, int moved, int refused)
+            {
+                int snapped = moved >= 0 ? moved : Moved(proj, m);
+                string F(double x) => (100.0 * x / c.Diag).ToString("F4", CultureInfo.InvariantCulture);
+                w.WriteLine(string.Join(",", new[] { id, name, F(r.All), ExactHd(m, c.Surf, c.Diag).ToString("F4", CultureInfo.InvariantCulture),
+                    F(r.InToSkin), F(r.SkinToIn), r.WorstInDcrH.ToString("F2", CultureInfo.InvariantCulture), r.WorstSkinDcrH.ToString("F2", CultureInfo.InvariantCulture),
+                    Damaged(proj, m).ToString(), snapped.ToString(), refused.ToString() }));
+            }
+            Row("proj", proj, rp, 0, 0);
+            Row("snap1", m1, r1, -1, 0);
+            Row("snap2", m2, r2, -1, 0);
+            Row("guard1", g1, rg1, g1Moved, g1Refused);
+            Row("guard2", g2, rg2, g2Moved, g2Refused);
+        }
+
+        static int Moved(DMesh3 a, DMesh3 b)
+        {
+            int n = 0;
+            foreach (int v in a.VertexIndices()) if ((a.GetVertex(v) - b.GetVertex(v)).LengthSquared > 0) n++;
+            return n;
+        }
+
+        static Vector3d Cross(DMesh3 m, int tid)
+        {
+            var t = TriOf(m, tid);
+            return (t.V1 - t.V0).Cross(t.V2 - t.V0);
+        }
+
+        static bool Bad(Vector3d before, Vector3d after) => after.Length < 0.2 * before.Length || before.Dot(after) <= 0;
+
+        static int Damaged(DMesh3 before, DMesh3 after)
+        {
+            int n = 0;
+            foreach (int t in before.TriangleIndices()) if (Bad(Cross(before, t), Cross(after, t))) n++;
+            return n;
+        }
+
+        static DMesh3 GuardedSnap(InputCtx c, DMesh3 proj, double r, out int moved, out int refused)
+        {
+            var m = new DMesh3(proj);
+            var done = new HashSet<int>();
+            int nm = 0, nr = 0;
+            var hv = new double[m.MaxVertexID];
+            foreach (int v in proj.VertexIndices()) {
+                double sum = 0; int n = 0;
+                foreach (int nb in proj.VtxVerticesItr(v)) { sum += (proj.GetVertex(nb) - proj.GetVertex(v)).Length; n++; }
+                hv[v] = n > 0 ? sum / n : 0;
+            }
+            bool Try(int v, Vector3d q)
+            {
+                Vector3d old = m.GetVertex(v);
+                m.SetVertex(v, q);
+                foreach (int t in m.VtxTrianglesItr(v))
+                    if (Bad(Cross(proj, t), Cross(m, t))) { m.SetVertex(v, old); nr++; return false; }
+                nm++; done.Add(v);
+                return true;
+            }
+            // corners: the nearest skin vertex of each crease corner takes it
+            foreach (var corner in c.Feat.Corners) {
+                int best = -1; double bd = double.MaxValue;
+                foreach (int v in proj.VertexIndices()) {
+                    if (done.Contains(v)) continue;
+                    double d = (proj.GetVertex(v) - corner).Length;
+                    if (d < bd) { bd = d; best = v; }
+                }
+                if (best >= 0 && bd <= r * hv[best]) Try(best, corner);
+            }
+            var cand = new List<(double d, int v, Vector3d q)>();
+            foreach (int v in proj.VertexIndices()) {
+                if (done.Contains(v)) continue;
+                Vector3d p = proj.GetVertex(v);
+                if (hv[v] > 0 && c.Feat.FindNearestCreasePoint(p, r * hv[v], out Vector3d cp, out double d)) cand.Add((d, v, cp));
+            }
+            cand.Sort((x, y) => x.d != y.d ? x.d.CompareTo(y.d) : x.v.CompareTo(y.v));
+            foreach (var (_, v, q) in cand) Try(v, q);
+            moved = nm; refused = nr;
+            return m;
+        }
+
         static DMesh3 ProjectAndSnap(InputCtx c, DMesh3 skin, double r)
         {
             var m = new DMesh3(skin);
@@ -275,6 +372,7 @@ namespace VolumetricUntanglerBenchmark
                 var rp = Evaluate(c, ProjectAndSnap(c, skin, 0), s, cap);
                 var r1 = Evaluate(c, ProjectAndSnap(c, skin, 1), s, cap);
                 var r2 = Evaluate(c, ProjectAndSnap(c, skin, 2), s, cap);
+                Diagnose(id, c, skin, s, cap, rp, r1, r2);
 
                 string F(double x) => (100.0 * x / diag).ToString("F4", CultureInfo.InvariantCulture);
                 string line = string.Join(",", new[] {
