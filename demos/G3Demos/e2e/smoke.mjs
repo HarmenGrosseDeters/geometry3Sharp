@@ -219,7 +219,15 @@ for (const tab of ['tolerance-band', 'terrain-offset', 'certified-remesh', 'swee
     // clearing the upload goes back to a built-in shape and runs it
     await page.click('.upload-head .link-btn');
     await waitDone('decomp (cleared upload)');
-    if (await page.locator('.error').count() > 0) problems.push('decomp: error after clearing the upload: ' + await page.textContent('.error'));
+    const cleared = await page.textContent('#headline');
+    if (!cleared.includes('convex pieces')) problems.push('decomp: no result after clearing the upload: ' + cleared);
+    // the merge checkbox reaches the library: the L-bracket stays in more pieces without the pass
+    await page.locator('#decomp-merge').uncheck();
+    await page.waitForFunction(h => document.querySelector('#headline')?.dataset.state === 'done'
+            && document.querySelector('#headline').textContent !== h, cleared, { timeout: 10000 })
+        .catch(() => problems.push('decomp: unticking the merge pass changes nothing'));
+    await page.locator('#decomp-merge').check();
+    await waitDone('decomp (merge on)');
 }
 
 // Verify client-side mesh upload with a tiny synthetic OBJ tetrahedron on the Analysis tab
