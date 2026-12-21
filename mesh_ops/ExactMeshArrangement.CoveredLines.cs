@@ -131,7 +131,8 @@ namespace g3
                 if (open[i])
                     continue;
                 coverStart.Add(coverTris.Count);
-                coverTris.AddRange(planes[i]);
+                foreach (int ti in planes[i])
+                    coverTris.Add(ti);
                 AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
                 foreach (int ti in lists[i]) {
                     for (int k = 0; k < 3; ++k)
