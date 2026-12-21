@@ -137,6 +137,7 @@ jobs:
       - name: Build the judge (folds, distance, face count)
         run: |
           dotnet build tools/QuadJudge/quad_judge.csproj -c Release
+          dotnet tools/QuadJudge/bin/Release/net10.0/quad_judge.dll canary   # a broken judge stops the run here
           echo "QUAD_JUDGE_DLL=$GITHUB_WORKSPACE/tools/QuadJudge/bin/Release/net10.0/quad_judge.dll" >> "$GITHUB_ENV"
       - name: cmake below 4 (the bundled glfw of the pinned Instant Meshes commit sets cmake policies that cmake 4 removed)
         if: ${{ contains(needs.plan.outputs.tools, 'instant') || contains(needs.plan.outputs.tools, 'quadriflow') }}

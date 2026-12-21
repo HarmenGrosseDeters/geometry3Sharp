@@ -19,13 +19,25 @@ class TestQuadReference(unittest.TestCase):
         with mock.patch.dict(os.environ, {"QUAD_JUDGE_DLL": "fake.dll"}), mock.patch.object(qr.subprocess, "run", return_value=mock.Mock(**proc)):
             return qr.run_judge("default", "/tmp/123.stl", 0.04, 10)
 
-    def test_run_judge_nonzero_exit_or_bad_json_is_not_clean(self):
-        row = self.judge(returncode=1, stdout='{"clean": true, "q_status": "Success"}\n', stderr="boom")
-        self.assertEqual((row["q_status"], row["clean"]), ("JudgeError", False))
-        self.assertIn("rc=1", row["q_error"])
-        row = self.judge(returncode=0, stdout="{not valid json\n", stderr="")
-        self.assertEqual((row["q_status"], row["clean"]), ("JudgeError", False))
+    def test_run_judge_without_a_row_is_an_error(self):
+        for out in ("", "{not valid json}\n", "Usage\n"):
+            row = self.judge(returncode=1, stdout=out, stderr="boom")
+            self.assertEqual((row["q_status"], row["clean"]), ("JudgeError", False))
         self.assertTrue(self.judge(returncode=0, stdout='log\n{"clean": true}\n', stderr="")["clean"])
+
+    def test_run_judge_a_killed_judge_keeps_the_closed_result(self):
+        first = b'{"q_status": "Success", "t_total_ms": 5, "judge_status": "NotFinished", "clean": false}\n{"q_sta'
+        with mock.patch.dict(os.environ, {"QUAD_JUDGE_DLL": "fake.dll"}), mock.patch.object(qr.subprocess, "run", side_effect=qr.subprocess.TimeoutExpired("x", 1, output=first)) as run:
+            row = qr.run_judge("default", "/tmp/123.stl", 0.04, 10)
+            self.assertEqual(run.call_args.kwargs["timeout"], 10 + qr.JUDGE_TIMEOUT)
+        self.assertEqual((row["q_status"], row["judge_status"], row["clean"]), ("Success", "NotFinished", False))
+        self.assertEqual(qr.not_clean_reasons(row), ["not judged"])
+        with mock.patch.dict(os.environ, {"QUAD_JUDGE_DLL": "fake.dll"}), mock.patch.object(qr.subprocess, "run", side_effect=qr.subprocess.TimeoutExpired("x", 1)):
+            self.assertEqual(qr.run_judge("default", "/tmp/123.stl", 0.04, 10)["q_status"], "Timeout")
+
+    def test_run_judge_a_remeshing_over_the_timeout_is_a_timeout(self):
+        row = self.judge(returncode=0, stdout='{"clean": true, "q_status": "Success", "t_total_ms": 10001}\n', stderr="")
+        self.assertEqual((row["q_status"], row["clean"]), ("Timeout", False))
 
     def test_retries_run_only_where_the_default_is_refused(self):
         def fake(mode, mesh, edge, timeout, output=None):
