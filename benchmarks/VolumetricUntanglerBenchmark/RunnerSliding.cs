@@ -408,6 +408,10 @@ namespace VolumetricUntanglerBenchmark
                 return 0;
             }
             double diag = surf.CachedBounds.DiagonalLength;
+            if (want1c && !string.IsNullOrEmpty(out1c)) {
+                HexFeatureProbe.OutPath = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(out1c)) ?? ".", "probe.csv");
+                HexFeatureProbe.RunCanaries();
+            }
 
             (bool valid, int folds, double minSJ, double hdPct, bool timedOut, Vector3d worstPt, Vector3d worstClosest) RunAdaptiveFit(
                 SpikeHexMesh hm, DMesh3 workSurf, double workDiag, Func<double> remSec,
@@ -489,6 +493,7 @@ namespace VolumetricUntanglerBenchmark
                                 slideS, prepOnlyS, sr.MinScaledJacobian, sr.AvgScaledJacobian, sr.HausdorffPctDiag, sr.OracleOk,
                                 "", "", sr.FoldedBoundaryQuads, sr.EdgeFoldedQuads, sr.CadFlipQuads, sr.ReflexQuads, sr.CollapsedQuads, note);
                             Console.WriteLine($"[1C-sliding] {id} d={surfaceDepth}->D{oRes.DepthUsed} r={rounds} h={oRes.HexMesh.NumHexes} st={st} fc={fc} minSJ={sr.MinScaledJacobian:F5} avgSJ={sr.AvgScaledJacobian:F5} folds={sr.FoldedBoundaryQuads} HD={sr.HausdorffPctDiag:F3}% prep={prepOnlyS:F2}s slide={slideS:F2}s total={psw.Elapsed.TotalSeconds:F2}s");
+                            if (sr.OracleOk && !sr.Cancelled) HexFeatureProbe.Run(id, surf, oRes.HexMesh.Vertices, oRes.HexMesh.Hexes, diag, sr.HausdorffPctDiag);
                         }
                     } else {
                         var psw = Stopwatch.StartNew();
@@ -533,6 +538,7 @@ namespace VolumetricUntanglerBenchmark
                                 sr.ElapsedSeconds, psw.Elapsed.TotalSeconds, sr.MinScaledJacobian, sr.AvgScaledJacobian, sr.HausdorffPctDiag, sr.OracleOk,
                                 "", "", sr.FoldedBoundaryQuads, sr.EdgeFoldedQuads, sr.CadFlipQuads, sr.ReflexQuads, sr.CollapsedQuads, sr.OracleReason ?? "");
                             Console.WriteLine($"[1C-sliding] {id} d={surfaceDepth} h={oRes.HexMesh.NumHexes} st={st} fc={fc} minSJ={sr.MinScaledJacobian:F5} avgSJ={sr.AvgScaledJacobian:F5} folds={sr.FoldedBoundaryQuads} HD={sr.HausdorffPctDiag:F3}% prep={psw.Elapsed.TotalSeconds:F2}s t={sr.ElapsedSeconds:F2}s");
+                            if (sr.OracleOk && !sr.Cancelled) HexFeatureProbe.Run(id, surf, oRes.HexMesh.Vertices, oRes.HexMesh.Hexes, diag, sr.HausdorffPctDiag);
                         }
                     }
                 } else {
@@ -681,6 +687,7 @@ namespace VolumetricUntanglerBenchmark
                             totalSlideS, totalPrepS, hstats.MinScaledJacobian, hstats.AverageScaledJacobian, hdPct, oracleOk,
                             "", "", ft, fe, fcQ, fr, fco, note);
                         Console.WriteLine($"[1C-sliding] {id} d={surfaceDepth}->D{maxDepthUsed} comps={solidComps.Count} r={totalRounds} h={mergedHexes.Count} st={st} fc={fc} minSJ={hstats.MinScaledJacobian:F5} avgSJ={hstats.AverageScaledJacobian:F5} folds={ft}(e={fe},c={fcQ},r={fr},co={fco}) HD={hdPct:F3}% prep={totalPrepS:F2}s slide={totalSlideS:F2}s total={totalSw.Elapsed.TotalSeconds:F2}s");
+                        if (!cancelled && oracleOk) HexFeatureProbe.Run(id, surf, mergedVerts, mergedHexes, diag, hdPct);
                     }
                 }
             }

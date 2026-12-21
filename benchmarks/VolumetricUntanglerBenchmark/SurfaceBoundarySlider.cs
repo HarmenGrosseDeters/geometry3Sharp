@@ -89,7 +89,7 @@ namespace VolumetricUntanglerBenchmark
             public override int GetHashCode() { unchecked { return (A * 73856093) ^ B; } }
         }
 
-        sealed class FeatureIndex
+        internal sealed class FeatureIndex
         {
             public readonly List<(Vector3d a, Vector3d b)> Segments = new List<(Vector3d a, Vector3d b)>();
             public readonly List<Vector3d> Corners = new List<Vector3d>();
