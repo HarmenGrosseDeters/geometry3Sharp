@@ -188,6 +188,37 @@ namespace geometry3Sharp.Tests
             Assert.True(n > 100);
         }
 
+        [Theory]
+        [InlineData(0.0)]
+        [InlineData(1e6)]
+        [InlineData(1e12)]
+        public void EntryBoxes_ContainEveryPointOfTheirTriangle_AlsoWhenRoundedDifferently(double offset)
+        {
+            // the padding is a correctness property: the points of a triangle that a ray can hit, computed in other ways than the ones that made the boxes (edge points at the
+            // slab planes by a weighted sum, vertices, interior points), lie in the boxes of its entries
+            DMesh3 mesh = Tube(1, true, false, offset);
+            int[] order = Tris(mesh);
+            var tree = new OrientationRayTree(mesh, order, true);
+            Assert.True(tree.SplitTriangles > 100);
+            var rnd = new Random(3);
+            int outside = 0, n = 0;
+            for (int pos = 0; pos < order.Length; ++pos) {
+                Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+                mesh.GetTriVertices(order[pos], ref a, ref b, ref c);
+                for (int k = 0; k <= 48; ++k) {
+                    double s = k / 48.0;
+                    foreach (Vector3d p in new[] { a * (1 - s) + b * s, b * (1 - s) + c * s, c * (1 - s) + a * s, a * (1 - s) + c * s, a * (1 - s) + (0.5 * (b + c)) * s }) {
+                        n++;
+                        if (!tree.EntryBoxesContain(pos, p)) outside++;
+                    }
+                }
+                double u = rnd.NextDouble(), v = rnd.NextDouble() * (1 - u);
+                if (!tree.EntryBoxesContain(pos, a + u * (b - a) + v * (c - a))) outside++;
+            }
+            Assert.True(n > 100000);
+            Assert.Equal(0, outside);
+        }
+
         [Fact]
         public void FindNearestHit_EmptyAndNonFiniteTriangles()
         {

@@ -58,11 +58,25 @@ namespace gs
         }
 
         /// <param name="triangleOrder">the triangles of the tree; the answer of a query is a position in this list (its lowest position wins a tie)</param>
-        internal OrientationRayTree(DMesh3 mesh, int[] triangleOrder)
+        internal OrientationRayTree(DMesh3 mesh, int[] triangleOrder, bool keepEntryBoxes = false)
         {
             this.mesh = mesh;
             order = triangleOrder;
+            keepBoxes = keepEntryBoxes;
             build();
+        }
+
+        readonly bool keepBoxes;
+        int[] entryPosKept; double[] entryBoxKept; Dictionary<int, List<int>> entriesOfPos;      // (tests only: the padded box of every entry and the position of its triangle)
+
+        /// <summary> tests: is the point inside one of the (padded) boxes of the entries of the triangle at this position? Needs keepEntryBoxes. </summary>
+        internal bool EntryBoxesContain(int pos, Vector3d p)
+        {
+            if (!entriesOfPos.TryGetValue(pos, out List<int> list)) return false;
+            foreach (int i in list) {
+                if (p.x >= entryBoxKept[6 * i] && p.y >= entryBoxKept[6 * i + 1] && p.z >= entryBoxKept[6 * i + 2] && p.x <= entryBoxKept[6 * i + 3] && p.y <= entryBoxKept[6 * i + 4] && p.z <= entryBoxKept[6 * i + 5]) return true;
+            }
+            return false;
         }
 
         void build()
@@ -135,6 +149,10 @@ namespace gs
             build_node(0, m, perm, cen, boxArr);
             entryTri = new int[m];
             for (int i = 0; i < m; ++i) entryTri[i] = tri[perm[i]];
+            if (keepBoxes) {
+                entryPosKept = tri.ToArray(); entryBoxKept = boxArr; entriesOfPos = new Dictionary<int, List<int>>();
+                for (int i = 0; i < m; ++i) { if (!entriesOfPos.TryGetValue(entryPosKept[i], out List<int> l)) entriesOfPos[entryPosKept[i]] = l = new List<int>(); l.Add(i); }
+            }
         }
 
         // (the nodes of the balanced split: leaves hold up to LeafSize entries, as few as 2)
