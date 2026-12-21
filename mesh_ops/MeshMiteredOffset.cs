@@ -368,10 +368,6 @@ namespace gs
             // is not a trigger: its boolean passed the same 1e-12, and the cleanup reverts a result its check rejects; none was found.)
             // The d bound changes no result: from SmallOffsetLimit on, rounding_degenerate_area is the default 1e-12, so a second run
             // would repeat the first and its refusal. It is kept because it saves that run.
-            smallOffsetFallback = false;
-            SmallOffsetFallbackRuns = 0;
-            acceptThinRun = false;
-            AcceptThinRuns = 0;
             int attempts = 0;
             Func<bool> attempt = () => {
                 bool ok = compute_once();
@@ -386,6 +382,37 @@ namespace gs
                 attempts++;
                 return ok;
             };
+            needleRun = false;
+            NeedleRuns = 0;
+            hasShortEdges = false;
+            bool refusedOk = compute_with_fallbacks(attempt);
+            if (refusedOk || Status != OffsetStatus.Failed || !SafeRounding || !hasShortEdges)
+                return refusedOk;
+            // #2363: sub-resolution edges fold needle slivers back onto their neighbours; their normals then make the corner
+            // builder drop the corner and the result has a notch. Only a refused input runs again with those edges collapsed,
+            // so every result of the runs before is unchanged; if this run refuses too, the refusal before it stands.
+            string firstError = Error;
+            needleRun = true;
+            NeedleRuns = 1;
+            bool collapsedOk = compute_with_fallbacks(compute_once);
+            needleRun = false;
+            if (collapsedOk && Status == OffsetStatus.Success)
+                return true;
+            if (Status != OffsetStatus.Cancelled) {
+                Result = null;
+                Status = OffsetStatus.Failed;
+                Error = firstError;
+            }
+            return false;
+        }
+
+        // the default run and, after its refusals, the small-offset and the thin-sliver run
+        bool compute_with_fallbacks(Func<bool> attempt)
+        {
+            smallOffsetFallback = false;
+            SmallOffsetFallbackRuns = 0;
+            acceptThinRun = false;
+            AcceptThinRuns = 0;
             if (attempt())
                 return true;
             if (Status == OffsetStatus.Cancelled || !SafeRounding || !refusedForDegenerate)
@@ -415,6 +442,50 @@ namespace gs
                 return false;
             }
             return accepted;
+        }
+
+        // true in the run of Compute on the input with its sub-resolution edges collapsed (#2363)
+        bool needleRun;
+        // set by compute_once: the input has an edge that the needle run would collapse
+        bool hasShortEdges;
+        /// <summary> (tests) 1 when Compute ran again with sub-resolution edges collapsed (#2363), else 0 </summary>
+        internal int NeedleRuns;
+        /// <summary> the longest edge that the needle run collapses, as a fraction of the input's diagonal and of d </summary>
+        internal const double NeedleEdgeDiagFraction = 1e-7;
+        internal const double NeedleEdgeDistanceFraction = 1e-3;
+
+        /// <summary>
+        /// The triangles with every edge of length at most tol collapsed: each vertex moves to the first vertex (in index
+        /// order) of its short edges that is itself not moved, and triangles with a repeated vertex are dropped, so a closed
+        /// input stays closed. Null when no edge is that short.
+        /// </summary>
+        internal static List<Index3i> collapse_short_edges(Vector3d[] verts, List<Index3i> tris, double tol)
+        {
+            double tolSq = tol * tol;
+            var shortNbrs = new SortedDictionary<int, List<int>>();
+            void add(int a, int b)
+            {
+                if (a == b || !((verts[a] - verts[b]).LengthSquared <= tolSq)) return;
+                if (a > b) { int s = a; a = b; b = s; }
+                if (!shortNbrs.TryGetValue(b, out var l)) shortNbrs[b] = l = new List<int>(2);
+                l.Add(a);
+            }
+            foreach (Index3i f in tris) { add(f.a, f.b); add(f.b, f.c); add(f.c, f.a); }
+            if (shortNbrs.Count == 0) return null;
+            var target = new Dictionary<int, int>();
+            foreach (var kv in shortNbrs) {
+                int best = int.MaxValue;
+                foreach (int a in kv.Value)
+                    if (a < best && !target.ContainsKey(a)) best = a;
+                if (best != int.MaxValue) target[kv.Key] = best;
+            }
+            int map(int v) => target.TryGetValue(v, out int w) ? w : v;
+            var result = new List<Index3i>(tris.Count);
+            foreach (Index3i f in tris) {
+                var g = new Index3i(map(f.a), map(f.b), map(f.c));
+                if (g.a != g.b && g.b != g.c && g.c != g.a) result.Add(g);
+            }
+            return result;
         }
 
         // true in the last run of Compute (#2642): the offset's booleans accept removed slivers up to AcceptThinFraction of d
@@ -603,6 +674,13 @@ namespace gs
 
             if (CanonicalInputOrderEnabled && ArrangementProvenanceHook == null)
                 canonicalize_input_order(ref workVerts, ref tris);
+            var workBox = new AxisAlignedBox3d(workVerts[0]);
+            foreach (Vector3d p in workVerts) workBox.Contain(p);
+            var collapsed = collapse_short_edges(workVerts, tris,
+                Math.Min(NeedleEdgeDiagFraction * workBox.DiagonalLength, NeedleEdgeDistanceFraction * dWork));
+            hasShortEdges = collapsed != null;
+            if (needleRun && collapsed != null)
+                tris = collapsed;
             if (!compute_in_work_frame(workVerts, tris, dWork, resolvedSelfOverlap: false,
                 out DMesh3 res, out bool booleanRoundingClean, out DMesh3 refWorkMesh, out List<(Vector3d a, Vector3d b)> refBoundaryEdges))
                 return false;
