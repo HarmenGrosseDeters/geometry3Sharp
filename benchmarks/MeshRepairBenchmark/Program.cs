@@ -25,6 +25,15 @@ class Program
     internal static readonly Vector3d GeoOffset = new Vector3d(500000, 5000000, 0);
     internal static readonly Vector3d RotGeoOffset = new Vector3d(500000, 5712043.5, 0);
 
+    static string CpuName()
+    {
+        try {
+            foreach (string l in System.IO.File.ReadLines("/proc/cpuinfo"))
+                if (l.StartsWith("model name", StringComparison.Ordinal)) return l.Substring(l.IndexOf(':') + 1).Trim();
+        } catch (Exception) { }
+        return "";
+    }
+
     internal static readonly string[] Transforms = { "none", "meters", "geo", "rot", "rotgeo" };
 
     internal static void ApplyTransform(DMesh3 mesh, string xform)
@@ -125,6 +134,9 @@ class Program
             // bounding-box centre, "rotgeo" = "rot", then the translation of "geo" with the UTM offset (500000, 5712043.5, 0). The reference of the
             // fidelity measures is a copy of the transformed mesh (below), so it is compared in the same frame
             string xform = args.Length > 2 ? args[2] : "none";
+            // BENCH_XFORM: the transform when the command line gives none (the run scripts pass "none"; #2430 frame canary)
+            if (xform == "none" && !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("BENCH_XFORM"))) xform = Environment.GetEnvironmentVariable("BENCH_XFORM");
+            r["cpu"] = CpuName();
             r["xform"] = xform;
             ApplyTransform(mesh, xform);
             AxisAlignedBox3d xb = mesh.GetBounds();
@@ -854,10 +866,31 @@ class Program
         Func<bool> never = () => false;
         var phases = new System.Collections.Generic.Dictionary<string, long>();
         var sw = Stopwatch.StartNew();
+        // BENCH_WRAP_ALPHA_REF=sqrtarea (#2430 probe): alpha from a rotation invariant size, c * sqrt(area of the input) / BENCH_WRAP_ALPHA with c = 0.65
+        // (the typical diagonal / sqrt(area)), instead of the bounding box diagonal (which depends on the frame); the offset keeps its ratio to alpha
+        if (Environment.GetEnvironmentVariable("BENCH_WRAP_ALPHA_REF") == "sqrtarea") {
+            double area = 0;
+            foreach (int tid in input.TriangleIndices()) area += input.GetTriArea(tid);
+            double diag = input.GetBounds().DiagonalLength, size = 0.65 * Math.Sqrt(area);
+            if (size > 0 && diag > 0) { relAlpha *= diag / size; relOffset *= diag / size; }
+            r["wrap_alpha_ref_size"] = size;
+        }
+        // BENCH_WRAP_ALPHA_REF=obb (#2430 probe): alpha from the diagonal of the oriented bounding box of the input's vertices (ContOrientedBox3, principal axes)
+        // instead of the axis-aligned box: the same size in an axis aligned frame, and it does not depend on the frame otherwise
+        if (Environment.GetEnvironmentVariable("BENCH_WRAP_ALPHA_REF") == "obb") {
+            var pts = new System.Collections.Generic.List<Vector3d>();
+            foreach (int vid in input.VertexIndices()) pts.Add(input.GetVertex(vid));
+            var obb = new ContOrientedBox3(pts);
+            double aabbDiag = input.GetBounds().DiagonalLength, obbDiag = 2.0 * obb.Box.Extent.Length;
+            r["wrap_aabb_diag"] = aabbDiag; r["wrap_obb_diag"] = obbDiag; r["wrap_obb_valid"] = obb.ResultValid;
+            if (obb.ResultValid && obbDiag > 0 && aabbDiag > 0) { relAlpha *= aabbDiag / obbDiag; relOffset *= aabbDiag / obbDiag; }
+        }
         var wrap = new MeshAlphaWrap(input) { RelativeAlpha = relAlpha, RelativeOffset = relOffset };
         // BENCH_WRAP_BUDGET: MeshAlphaWrap.MaxEstimatedTriangles in the pipeline as well (it was read only by the robust mode)
         string wrapBudget = Environment.GetEnvironmentVariable("BENCH_WRAP_BUDGET");
         if (wrapBudget != null) wrap.MaxEstimatedTriangles = int.Parse(wrapBudget, inv);
+        // BENCH_WRAP_TWOPASS=1: MeshAlphaWrap.TwoPassBudget (the budget of D2, #2430: bit identical where the real raw size fits)
+        if (Environment.GetEnvironmentVariable("BENCH_WRAP_TWOPASS") == "1") wrap.TwoPassBudget = true;
         // BENCH_WRAP_COARSEN_CAP: MeshAlphaWrap.MaxAlphaCoarsening, the limit of the coarsening the budget applies (unset: no limit)
         string coarsenCap = Environment.GetEnvironmentVariable("BENCH_WRAP_COARSEN_CAP");
         if (coarsenCap != null) wrap.MaxAlphaCoarsening = double.Parse(coarsenCap, inv);
