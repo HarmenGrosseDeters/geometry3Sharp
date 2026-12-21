@@ -98,16 +98,17 @@ static class Program
             if (k0 == 1.0) cells.Add(1.0);
             else for (int n = -3; n <= 3; ++n) cells.Add(BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(k0) + n));
             for (int ci = 0; ci < cells.Count; ++ci)
-            for (int guard = 0; guard < 2; ++guard) {
-                string k = "s" + ci + (guard == 1 ? "on_" : "off_");
+            for (int guard = ci == 0 ? 0 : 1; guard < 3; ++guard) {
+                string k = "s" + ci + (guard == 2 ? "strict_" : guard == 1 ? "on_" : "off_");
                 double kk = cells[ci];
-                MeshAlphaWrap.Guard = guard; MeshAlphaWrap.GuardHits = 0;
+                MeshAlphaWrap.Guard = guard; MeshAlphaWrap.GuardHits = 0; MeshAlphaWrap.EntryTrace = k0 != 1.0 ? new List<string>() : null;
                 var rp = new MeshRobustRepair(new DMesh3(mesh)) { SafeRounding = rounding, WrapRelativeAlpha = 300 / kk, WrapRelativeOffset = 3000 / kk };
                 var swc = Stopwatch.StartNew();
                 bool okc = rp.Apply();
                 row[k + "ms"] = swc.ElapsedMilliseconds;
                 row[k + "ok"] = okc;
                 row[k + "hits"] = MeshAlphaWrap.GuardHits;
+                if (MeshAlphaWrap.EntryTrace != null) row[k + "entries"] = string.Join(" | ", MeshAlphaWrap.EntryTrace);
                 row[k + "path"] = rp.ResultPath.ToString();
                 row[k + "iou"] = rp.RepairVolumeIoU;
                 DMesh3 rm = rp.Mesh;

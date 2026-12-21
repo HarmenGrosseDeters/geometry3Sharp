@@ -567,6 +567,7 @@ namespace gs
                 dt.ApplyInsert(g.Plan);
                 foreach (int nc in g.Plan.NewIds) label[nc] = Inside;
             } else if (g.Kind == GateCarve) {
+                if (EntryTrace != null) trace_entry(g);
                 label[g.C] = Outside;
             }
         }
@@ -588,6 +589,27 @@ namespace gs
         }
 
         /// <summary> probe </summary>
+        public static List<string> EntryTrace;
+        // per carved cell: winding number of the input at the centroid, and the clearances (in alpha) of its entry edge
+        readonly Dictionary<int, (int parent, double w, double d, double from, double min, double to, double phi)> entryRec = new Dictionary<int, (int, double, double, double, double, double, double)>();
+        DMeshAABBTree3 entryTree;
+        void trace_entry(RoundGate g)
+        {
+            lock (entryRec) {
+                if (EntryTrace.Count >= 6 || Mesh == null) return;
+                if (entryTree == null) { entryTree = new DMeshAABBTree3(Mesh, true); entryTree.FastWindingNumber(Vector3d.Zero); entryRec.Clear(); }
+                var cv = dt.GetCell(g.C); Vector3d m = Vector3d.Zero; for (int q = 0; q < 4; ++q) m += dt.GetVertex(cv[q]); m /= 4;
+                double phi = facet_empty_ball(g.C, g.I, out Vector3d from, out Vector3d to), a = alpha_at(g.C, g.I);
+                double mind = double.MaxValue; for (int k = 0; k <= 64; ++k) mind = Math.Min(mind, oracle.Distance(from + (k / 64.0) * (to - from)));
+                var r = (g.N, Math.Abs(entryTree.WindingNumber(to)), oracle.Distance(m) / a, oracle.Distance(from) / a, mind / a, oracle.Distance(to) / a, phi / a);
+                bool parentIn = entryRec.TryGetValue(g.N, out var pr) && pr.w > 0.5;
+                entryRec[g.C] = r;
+                // the ball's center enters the solid (from outside of it) and is not just below the surface
+                if (r.Item2 > 0.5 && !parentIn && r.Item6 > 0.2)
+                    EntryTrace.Add($"w={r.Item2:F2} from={r.Item4:F2} min={r.Item5:F2} to={r.Item6:F2} phi={r.Item7:F2} steiner={steiner}");
+            }
+        }
+        /// <summary> probe </summary>
         public static int Guard = 0;
         /// <summary> probe </summary>
         public static long GuardHits;
@@ -597,7 +619,7 @@ namespace gs
             
             double r = alpha_at(c, i) - offset;
             if (!(r > 2 * offset)) return false;
-            if (!(oracle.Distance(to) >= r)) return false;
+            if (Guard != 2 && !(oracle.Distance(to) >= r)) return false;
             double t = oracle.FirstEntry(from, to, r);
             if (t < 0) return false;
             Interlocked.Increment(ref GuardHits);
