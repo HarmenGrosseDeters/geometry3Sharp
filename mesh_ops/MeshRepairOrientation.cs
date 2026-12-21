@@ -51,9 +51,19 @@ namespace gs
 		/// The rays of ComputeStatistics go through a tree that holds long oblique triangles as several boxes (#2359): the same hits, the same
 		/// result, bit for bit, but the rays of a mesh with many long oblique triangles (a CAD model with long thin strips, rotated off the
 		/// axes) pay for their big boxes in the plain tree (20 to 43 s for 1.4M rays on 718k triangles). null (default): used where at
-		/// least 200 triangles and one per thousand have a box of at least 100 times their area; true: always; false: never (the plain tree).
+		/// least 200 triangles and one per thousand of the component have a box of at least 100 times their area (decided per component); true: always; false: never (the plain tree).
 		/// </summary>
 		public bool? SplitLongTriangles = null;
+
+		internal int rayTreeComponents;     // (components of ComputeStatistics that used the ray tree of long triangles; for tests)
+
+		/// <summary> the sums (inFacing, outFacing) of each component of the last ComputeStatistics, for tests </summary>
+		internal double[][] ComponentEvidenceForTests()
+		{
+			var r = new double[Components.Count][];
+			for (int i = 0; i < r.Length; ++i) r[i] = new[] { Components[i].inFacing, Components[i].outFacing };
+			return r;
+		}
 
 		/// <summary> spatial is an optional prebuilt AABB tree of mesh3 (built on demand otherwise) </summary>
 		public MeshRepairOrientation(DMesh3 mesh3, DMeshAABBTree3 spatial = null)
@@ -372,6 +382,7 @@ namespace gs
                 treeOrder = c.triangles.ToArray();
                 if (!own) Array.Sort(treeOrder);
                 rayTree = new OrientationRayTree(Mesh, treeOrder);
+                Interlocked.Increment(ref rayTreeComponents);
             }
             if (own && rayTree == null) {
                 // (the vertices shared as in the mesh: one id map for all components, entries reset after each, so no array of the size of the mesh per component)

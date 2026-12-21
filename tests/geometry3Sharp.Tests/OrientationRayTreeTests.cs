@@ -250,6 +250,44 @@ namespace geometry3Sharp.Tests
 
         public static IEnumerable<object[]> Names() => Similarity.All().SelectMany(s => new[] { new object[] { s.Name, "single" }, new object[] { s.Name, "nested" } });
 
+        static DMesh3 FatAndSmall(int fat, int small)
+        {
+            var m = new DMesh3(true, false, false, false);
+            for (int i = 0; i < fat; ++i) {
+                double o = 3 * i;       // long oblique sliver: its box is far larger than its area
+                m.AppendTriangle(m.AppendVertex(new Vector3d(o, 0, 0)), m.AppendVertex(new Vector3d(o + 100, 100, 100)), m.AppendVertex(new Vector3d(o, 0.01, 0)));
+            }
+            for (int i = 0; i < small; ++i) {
+                double o = 3 * (i % 1000), z = 3 * (i / 1000) + 1000;
+                m.AppendTriangle(m.AppendVertex(new Vector3d(o, 5000, z)), m.AppendVertex(new Vector3d(o + 1, 5000, z)), m.AppendVertex(new Vector3d(o, 5001, z)));
+            }
+            return m;
+        }
+
+        [Theory]
+        [InlineData(200, 10000, true)]
+        [InlineData(199, 10000, false)]       // fewer than 200
+        [InlineData(251, 250000, true)]       // just over one per thousand of all the triangles
+        [InlineData(250, 250000, false)]      // just under one per thousand
+        [InlineData(0, 10000, false)]
+        public void Worthwhile_NeedsTwoHundredAndOnePerThousand(int fat, int small, bool expected)
+        {
+            DMesh3 m = FatAndSmall(fat, small);
+            Assert.Equal(expected, OrientationRayTree.Worthwhile(m, Tris(m)));
+        }
+
+        [Fact]
+        public void Solver_AutomaticRule_UsesTheSplitTreeOnlyWhereWorthwhile()
+        {
+            DMesh3 rotated = Tube(1, true, false), straight = Tube(1, false, false);
+            foreach (var (mesh, split, expected) in new[] { (rotated, (bool?)null, true), (rotated, false, false), (rotated, true, true), (straight, null, false), (straight, true, true) }) {
+                var o = new MeshRepairOrientation(new DMesh3(mesh)) { SplitLongTriangles = split };
+                o.OrientComponents();
+                o.ComputeStatistics();
+                Assert.Equal(expected, o.rayTreeComponents > 0);
+            }
+        }
+
         [Fact]
         public void Solver_ReuseOnOneInstance_GivesTheResultOfAFreshOne()
         {
