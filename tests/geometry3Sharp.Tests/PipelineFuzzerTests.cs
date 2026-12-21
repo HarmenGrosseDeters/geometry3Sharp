@@ -151,12 +151,12 @@ namespace geometry3Sharp.Tests
                 if (f != null) failures.Add("seed " + seed + ": " + PipelineFuzzer.Report(chain, f, options));
             }
             for (int seed = genFirst; seed < genFirst + genCount && wall.Elapsed.TotalMinutes < 25; ++seed, ++ran)
-                One(seed, PipelineFuzzer.Generate(seed));
+                if (NightlyReplay.Wants(seed)) One(seed, PipelineFuzzer.Generate(seed));
             for (int seed = extFirst; seed < extFirst + extCount && wall.Elapsed.TotalMinutes < 40; ++seed, ++ranExtended)
-                One(seed, PipelineFuzzer.GenerateExtended(seed));
+                if (NightlyReplay.Wants(seed)) One(seed, PipelineFuzzer.GenerateExtended(seed));
             output.WriteLine(ran + " + " + ranExtended + " chains in " + wall.Elapsed);
             Assert.True(failures.Count == 0, seeds + ": " + failures.Count + " failing chains of " + (ran + ranExtended) + ":\n" + string.Join("\n", failures));
-            Assert.True(ran >= 500 && ranExtended >= 200, seeds + ": only " + ran + " + " + ranExtended + " chains in " + wall.Elapsed);
+            Assert.True(NightlyReplay.Active || ran >= 500 && ranExtended >= 200, seeds + ": only " + ran + " + " + ranExtended + " chains in " + wall.Elapsed);
         }
 
         // Nightly long chains (#1786): 10 to 30 steps over AllSteps (including near-degenerate Booleans with volume plausibility checks
@@ -177,6 +177,7 @@ namespace geometry3Sharp.Tests
             var wall = System.Diagnostics.Stopwatch.StartNew();
             int ran = 0;
             for (int seed = longFirst; seed < longFirst + longCount && wall.Elapsed.TotalMinutes < 15; ++seed, ++ran) {
+                if (!NightlyReplay.Wants(seed)) continue;
                 PipelineChain chain = PipelineFuzzer.GenerateLong(seed);
                 var options = new PipelineOptions { InvarianceRate = 0.25 };
                 PipelineFailure f = PipelineFuzzer.Run(chain, options);
@@ -193,7 +194,7 @@ namespace geometry3Sharp.Tests
             }
             output.WriteLine(ran + " long chains (10-30 steps) in " + wall.Elapsed + " (" + knownHits.Count + " known ratchet hits)");
             Assert.True(failures.Count == 0, seeds + ": " + failures.Count + " new failing long chains of " + ran + " (" + knownHits.Count + " known):\n" + string.Join("\n", failures));
-            Assert.True(ran >= 30, seeds + ": only " + ran + " long chains in " + wall.Elapsed);
+            Assert.True(NightlyReplay.Active || ran >= 30, seeds + ": only " + ran + " long chains in " + wall.Elapsed);
         }
 
         // the seeds of the nightly run (NightlySeeds): new ones every date, the same on one date, the override first
