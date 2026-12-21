@@ -90,6 +90,31 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void VoronoiVertexIsExact_AlsoOnAnOffsetFrame()
+        {
+            var g = new GeneralPolygon2d(Rect(0, 0, 8, 8));
+            var sites = new[] { new Vector2d(2, 2), new Vector2d(2, 6), new Vector2d(6, 4) };
+            var res = PolygonFracture2d.Voronoi(g, sites);
+            Assert.Contains(new Vector2d(3.5, 4), res.Shards.SelectMany(s => s.Polygon.Outer.Vertices));
+            var far = PolygonFracture2d.Voronoi(g, new[] { new Vector2d(2, 2), new Vector2d(6, 6) }, new Clipper2Options { Frame = new ClipperFrame(new Vector2d(-1e9, 0), 16) });
+            Assert.True(far.Ok, far.Error);
+            Assert.Equal(64.0, far.Shards.Sum(s => s.Polygon.Area), 9);
+            Assert.Equal(2, far.Shards.Count);
+        }
+
+        [Fact]
+        public void EmptyPolygonFarSiteAndNaNVertex()
+        {
+            var one = new[] { new Vector2d(1, 1) };
+            var empty = PolygonFracture2d.Voronoi(new GeneralPolygon2d(), one);
+            Assert.True(empty.Ok, empty.Error);
+            Assert.Empty(empty.Shards);
+            var g = new GeneralPolygon2d(Rect(0, 0, 8, 8));
+            Assert.Equal(Clipper2Status.InvalidParameter, PolygonFracture2d.Voronoi(g, new[] { new Vector2d(1, 1), new Vector2d(1e13, 0) }).Status);
+            Assert.Equal(Clipper2Status.InvalidInput, PolygonFracture2d.Voronoi(new GeneralPolygon2d(Rect(0, 0, double.NaN, 8)), one).Status);
+        }
+
+        [Fact]
         public void CollinearSites_AreStrips()
         {
             var g = new GeneralPolygon2d(Rect(0, 0, 9, 3));

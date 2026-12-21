@@ -51,8 +51,9 @@ namespace g3.Clipper2
     {
         /// <summary>
         /// The shards of <paramref name="polygon"/> for the Voronoi cells of <paramref name="sites"/> (inside or outside the
-        /// polygon). Options: <see cref="Clipper2Options.PrecisionBits"/>, <see cref="Clipper2Options.Frame"/> and
-        /// <see cref="Clipper2Options.FillRule"/> as for the booleans.
+        /// polygon). Options: <see cref="Clipper2Options.PrecisionBits"/>, <see cref="Clipper2Options.Frame"/>,
+        /// <see cref="Clipper2Options.FillRule"/> and <see cref="Clipper2Options.PreserveCollinear"/> as for the booleans. The grid
+        /// covers polygon and sites, so far sites make it coarser; a polygon below 16 grid units gets a status.
         /// </summary>
         public static Fracture2dResult Voronoi(GeneralPolygon2d polygon, IReadOnlyList<Vector2d> sites, Clipper2Options options = null)
         {
@@ -61,7 +62,13 @@ namespace g3.Clipper2
             options = options ?? new Clipper2Options();
             if (sites.Count == 0) return Fail(Clipper2Status.InvalidParameter, "no sites");
             var bounds = AxisAlignedBox2d.Empty;
-            foreach (Vector2d v in polygon.Outer.Vertices) bounds.Contain(v);
+            if (polygon.Outer != null)
+                foreach (Vector2d v in polygon.Outer.Vertices) {
+                    if (!ClipperFrame.IsFinite(v.x) || !ClipperFrame.IsFinite(v.y)) return Fail(Clipper2Status.InvalidInput, "polygon vertex is not finite");
+                    bounds.Contain(v);
+                }
+            // the extent of the polygon alone (0 for an empty polygon, which has no shards)
+            double polygonExtent = bounds.Min.x <= bounds.Max.x ? Math.Max(bounds.Width, bounds.Height) : 0;
             foreach (Vector2d v in sites) {
                 if (!ClipperFrame.IsFinite(v.x) || !ClipperFrame.IsFinite(v.y)) return Fail(Clipper2Status.InvalidInput, "site is not finite");
                 bounds.Contain(v);
@@ -79,6 +86,9 @@ namespace g3.Clipper2
                 return Fail(Clipper2Status.InvalidInput, "no grid for this input (extent or PrecisionBits out of range)");
             if (!(frame.Scale > 0) || !((Far + 2) * half * frame.Scale <= ClipperFrame.MaxIntegerCoordinate))
                 return Fail(Clipper2Status.InvalidParameter, "Frame: the input with its auxiliary points does not fit into 2^52 grid units");
+
+            if (polygonExtent > 0 && polygonExtent * frame.Scale < 16)
+                return Fail(Clipper2Status.InvalidParameter, "the polygon spans less than 16 grid units: a site is too far from it, or the Frame or PrecisionBits are too coarse");
 
             // sites on the grid, duplicates merged (the first one wins)
             var points = new List<Vector2d>();
@@ -117,8 +127,8 @@ namespace g3.Clipper2
                     if (t[k] < n) fans[t[k]][t[(k + 1) % 3]] = (t[(k + 2) % 3], centre);
             }
 
-            var cellOptions = new Clipper2Options { FillRule = options.FillRule, PrecisionBits = options.PrecisionBits, Frame = frame };
-            var subject = new[] { polygon };
+            var cellOptions = new Clipper2Options { FillRule = options.FillRule, PrecisionBits = options.PrecisionBits, Frame = frame, PreserveCollinear = options.PreserveCollinear };
+            var subject = polygonExtent > 0 ? new[] { polygon } : new GeneralPolygon2d[0];
             var shards = new List<Fracture2dShard>();
             for (int i = 0; i < n; ++i) {
                 int start = int.MaxValue;
@@ -145,7 +155,7 @@ namespace g3.Clipper2
         static Vector2d Grid(ClipperFrame frame, Vector2d p)
         {
             var q = frame.ToPoint(p);
-            return new Vector2d(q.X, q.Y);
+            return new Vector2d((double)q.X, (double)q.Y);   // (without the casts the float constructor is chosen)
         }
 
         /// <summary> The circumcentre of a counter-clockwise triangle with integer corners, computed exactly and rounded to integers. </summary>
@@ -155,7 +165,7 @@ namespace g3.Clipper2
             BigInteger cx = (long)c.x - (long)a.x, cy = (long)c.y - (long)a.y;
             BigInteger d = 2 * (bx * cy - by * cx);       // > 0
             BigInteger b2 = bx * bx + by * by, c2 = cx * cx + cy * cy;
-            return new Vector2d((long)a.x + (long)Round(cy * b2 - by * c2, d), (long)a.y + (long)Round(bx * c2 - cx * b2, d));
+            return new Vector2d((double)((long)a.x + (long)Round(cy * b2 - by * c2, d)), (double)((long)a.y + (long)Round(bx * c2 - cx * b2, d)));
         }
 
         /// <summary> num / den rounded to the nearest integer (halves up), den > 0. </summary>
