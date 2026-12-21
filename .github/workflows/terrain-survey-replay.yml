@@ -13,6 +13,10 @@ on:
       ref:
         description: 'Full 40-character commit SHA of the library and the benchmark'
         required: true
+      record_args:
+        description: 'Empty = replay the committed cut list. Otherwise the arguments of `record` (for example "--hours 6 --seed 2"): a fresh cut list is recorded on the runner first (an independent list of the same kind) and then replayed with the survey'
+        required: false
+        default: ''
       survey_hours:
         description: 'Also survey every n simulated hours (0 = only at the end of the run)'
         required: false
@@ -26,6 +30,7 @@ env:
   DOTNET_CLI_TELEMETRY_OPTOUT: true
   REF: ${{ inputs.ref }}
   SURVEY_HOURS: ${{ inputs.survey_hours }}
+  RECORD_ARGS: ${{ inputs.record_args }}
 
 concurrency:
   group: terrain-survey-replay
@@ -41,6 +46,9 @@ jobs:
         run: |
           python3 -I -c "import os,re,sys; sys.exit(0 if re.fullmatch(r'[0-9a-f]{40}', os.environ['REF']) else 'ref must be a full 40-character SHA')"
           python3 -I -c "import os,re,sys; sys.exit(0 if re.fullmatch(r'[0-9]{1,2}', os.environ['SURVEY_HOURS']) else 'survey_hours must be 0 to 99')"
+      - name: Validate record_args
+        run: |
+          python3 -I -c "import os,re,sys; sys.exit(0 if re.fullmatch(r'(--[a-z-]+( [0-9.]+)?( |\$))*', os.environ['RECORD_ARGS']) else 'record_args: only --options and numbers')"
       - uses: actions/checkout@v4
         with:
           ref: ${{ env.REF }}
@@ -60,8 +68,16 @@ jobs:
           set -o pipefail
           bin=$(ls -d benchmarks/TerrainDigBenchmark/bin/Release/net*/ | head -1)
           mkdir -p out
+          cuts=benchmarks/TerrainDigBenchmark/cuts-hambach-6h.csv
+          if [ -n "$RECORD_ARGS" ]; then
+            # shellcheck disable=SC2086
+            dotnet "${bin}TerrainDigBenchmark.dll" record $RECORD_ARGS --out out/rec 2>&1 | tee out/record.log | tail -5
+            cuts=out/rec/cuts.csv
+            test -s "$cuts" || { echo "record produced no cut list"; exit 1; }
+            echo "cut list recorded with: $RECORD_ARGS ($(wc -l < "$cuts") lines)" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
           set +e
-          dotnet "${bin}TerrainDigBenchmark.dll" replay benchmarks/TerrainDigBenchmark/cuts-hambach-6h.csv --out out/run --survey --survey-hours "$SURVEY_HOURS" 2>&1 | tee out/replay.log
+          dotnet "${bin}TerrainDigBenchmark.dll" replay "$cuts" --out out/run --survey --survey-hours "$SURVEY_HOURS" 2>&1 | tee out/replay.log
           echo "replay exit code ${PIPESTATUS[0]}" | tee -a out/replay.log
           set -e
           grep -q 'canary: .*OK' out/replay.log || { echo "canary failed, the run is invalid"; exit 1; }
@@ -82,4 +98,5 @@ jobs:
           path: |
             out/survey.md
             out/replay.log
+            out/record.log
           if-no-files-found: ignore
