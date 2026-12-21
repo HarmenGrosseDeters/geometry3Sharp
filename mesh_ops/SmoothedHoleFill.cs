@@ -147,7 +147,6 @@ namespace gs
             VolumeGuardRetried = false;
             ConstrainedFallbackUsed = false;
             VolumeChange = 0;
-            guardActive = true;
             Dictionary<int, Vector3f> savedNormals = (guarded && Mesh.HasVertexNormals) ? save_normals_near(useLoop) : null;
             // the unconstrained fill remeshes triangles of the input around the hole, which undo_fill cannot bring back (#1830):
             // keep the triangles and vertices around the hole for a failed Apply: only the region the remeshing reaches, not the mesh
@@ -190,11 +189,8 @@ namespace gs
                     if (snapshot != null) {
                         double change = guard_change();
                         if (!double.IsNaN(change)) VolumeChange = change;
-                        if (!double.IsNaN(change) && change < -VolumeGuard && snapshot.Covers(FillTriangles)) {
-                            int r = guard_refill(useLoop, snapshot);
-                            if (r < 0) return false;
-                            VolumeGuardRetried = r > 0;
-                        }
+                        if (!double.IsNaN(change) && change < -VolumeGuard && snapshot.Covers(FillTriangles))
+                            VolumeGuardRetried = guard_refill(useLoop, snapshot);
                     }
                     return true;
                 }
@@ -224,40 +220,25 @@ namespace gs
             return false;
         }
 
-        // The unconstrained fill lost volume: undo it and try the constrained fill. False (and the unconstrained fill is made again, as it was) if the constrained fill
-        // is declined, so that the guard never turns a fill into a failure. The mesh is restored from the snapshot; the vertex normals around the hole are kept as the failed fill keeps them.
-        // 1: the constrained fill was made, 0: it was declined and the unconstrained fill was made again, -1: that failed (the hole is open)
+        // The unconstrained fill lost volume: undo it and try the constrained fill. If that one is declined, the unconstrained fill is put back from a record of it,
+        // the same triangles and positions under the same ids (a second fill would differ: the restored mesh has other free ids), so the guard never turns a fill
+        // into a failure or into another fill. True if the constrained fill was made
         internal bool DeclineConstrainedForTests;
 
-        int guard_refill(EdgeLoop useLoop, RegionSnapshot snapshot)
+        bool guard_refill(EdgeLoop useLoop, RegionSnapshot snapshot)
         {
-            double change = VolumeChange;
-            int[] keepTris = FillTriangles, keepVerts = FillVertices;
-            Dictionary<int, Vector3f> savedNormals = Mesh.HasVertexNormals ? save_normals_near(useLoop) : null;
+            RegionSnapshot filled = snapshot.OfTheFill(FillTriangles);
             if (!snapshot.Restore(useLoop, FillTriangles)) { RestoreIncomplete = true; }
             SmoothedHoleFill c = constrained_copy(useLoop);
             bool ok = !DeclineConstrainedForTests && c.Apply();
             AttemptCount += c.AttemptCount;
             if (ok) {
                 FillTriangles = c.FillTriangles; FillVertices = c.FillVertices;
-                guardTris = null;
-                return 1;
+                return true;
             }
-            // declined: the hole is open again (restored); fill it as before, without the guard
-            guardActive = false;
-            RegionSnapshot again = new RegionSnapshot(Mesh);
-            activeSnapshot = again;
-            FillTriangles = new int[0]; FillVertices = new int[0];
-            int r = fill_once(useLoop, TargetEdgeLength);
-            guardActive = true;
-            VolumeChange = change;
-            if (r <= 0) {
-                // the same failure as an unconstrained Apply() that fails: the mesh is brought back as it was before this Apply()
-                RestoreIncomplete = !again.Restore(useLoop, FillTriangles) || RestoreIncomplete;
-                FillTriangles = new int[0]; FillVertices = new int[0];
-                return -1;
-            }
-            return 0;
+            // (a declined constrained fill leaves the mesh and its normals as it found them)
+            if (!filled.Restore(useLoop, null)) { RestoreIncomplete = true; }
+            return false;
         }
 
         // the exact tests throw beyond their range of coordinates: the fill is not judged to cut then
@@ -326,6 +307,19 @@ namespace gs
                         for (int j = 0; j < 3; ++j)
                             if (vertices.ContainsKey(t[j]) == false) vertices[t[j]] = mesh.GetVertexAll(t[j]);
                     }
+            }
+
+            /// <summary> a snapshot of the mesh as the fill left it: Restore() of it brings the fill back after Restore() of this one </summary>
+            public RegionSnapshot OfTheFill(int[] fillTriangles)
+            {
+                RegionSnapshot filled = new RegionSnapshot(mesh);
+                List<int> now = new List<int>(fillTriangles);
+                now.AddRange(ours);
+                now.AddRange(triangles.Keys);
+                filled.Ensure(now, 0);
+                // (these are the triangles that have to go again)
+                filled.AddOurs(triangles.Keys);
+                return filled;
             }
 
             /// <summary> true if Restore() would find everything the fill changed recorded (nothing is changed) </summary>
@@ -534,7 +528,6 @@ namespace gs
         HashSet<int> guardTris;
         double guardV0, guardDiameter;
         Vector3d guardOrigin;
-        bool guardActive;       // false while the guard's own re-fill runs
 
         static double det_volume(DMesh3 mesh, int tid, Vector3d o)
         {
@@ -546,7 +539,7 @@ namespace gs
         void guard_begin(EdgeLoop loop, int[] fanTriangles)
         {
             guardTris = null;
-            if (!(VolumeGuard > 0) || !guardActive || ConstrainToHoleInterior || OffsetDistance > 0) return;
+            if (!(VolumeGuard > 0) || ConstrainToHoleInterior || OffsetDistance > 0) return;
             AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
             foreach (int v in loop.Vertices) box.Contain(Mesh.GetVertex(v));
             double d = box.DiagonalLength;

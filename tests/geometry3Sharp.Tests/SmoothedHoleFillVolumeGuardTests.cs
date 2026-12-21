@@ -92,9 +92,11 @@ namespace geometry3Sharp.Tests
             Assert.Equal(Volume(a), Volume(b));
         }
 
-        [Fact]
-        public void Guard_ConstrainedDeclined_KeepsTheUnconstrainedFill()
+        [Theory]
+        [InlineData(false)] [InlineData(true)]
+        public void Guard_ConstrainedDeclined_KeepsTheUnconstrainedFill(bool normals)
         {
+            DMesh3 Lossy() { DMesh3 x = SmoothedHoleFillVolumeGuardTests.Lossy(); if (normals) MeshNormals.QuickCompute(x); else x.DiscardVertexNormals(); return x; }
             DMesh3 off = Lossy();
             Assert.True(Fill(off, f => f.VolumeGuard = 0).Apply());
 
@@ -104,10 +106,14 @@ namespace geometry3Sharp.Tests
             Assert.False(f2.VolumeGuardRetried);
             Assert.True(f2.VolumeChange < -0.03);
             AssertClosedManifold(m);
-            // the fill is made again after the restore: the same kind of fill (ids and the order of the free ids may differ, so not bit for bit)
-            double v0 = Volume(Lossy(false));
-            Assert.True(Math.Abs(Volume(m) - v0) > 0.02, "the kept fill is the lossy one");
-            Assert.True(Math.Abs(Volume(m) - Volume(off)) < 0.25 * Math.Abs(Volume(off) - v0), $"{Volume(m)-v0} {Volume(off)-v0}");
+            // the fill is put back, not made again: the same mesh as without the guard, id for id
+            Assert.Equal(off.TriangleIndices(), m.TriangleIndices());
+            foreach (int t in off.TriangleIndices()) Assert.Equal(off.GetTriangle(t), m.GetTriangle(t));
+            Assert.Equal(off.VertexIndices(), m.VertexIndices());
+            foreach (int v in off.VertexIndices()) {
+                Assert.Equal(off.GetVertex(v), m.GetVertex(v));
+                if (off.HasVertexNormals) Assert.Equal(off.GetVertexNormal(v), m.GetVertexNormal(v));
+            }
             Assert.True(f2.FillTriangles.Length > 0, $"ft={f2.FillTriangles.Length} tri={m.TriangleCount} att={f2.AttemptCount}");
             foreach (int t in f2.FillTriangles) Assert.True(m.IsTriangle(t));
         }
@@ -282,6 +288,24 @@ namespace geometry3Sharp.Tests
             var f = Fill(m, x => x.VolumeGuard = 0);
             Assert.True(f.Apply());
             Assert.False(f.ConstrainedFallbackUsed);
+        }
+
+        [Fact]
+        public void Reuse_TheOutputsAreThoseOfTheLastApply()
+        {
+            DMesh3 torus = TorusWithHole(out EdgeLoop l), lossy = Lossy(), again = TorusWithHole(out EdgeLoop l2), fresh = TorusWithHole(out EdgeLoop l3);
+            var f = new SmoothedHoleFill(torus, l) { TargetEdgeLength = MeanEdge(l) };
+            Assert.True(f.Apply());
+            Assert.True(f.ConstrainedFallbackUsed); Assert.False(f.VolumeGuardRetried); Assert.Equal(0, f.VolumeChange);
+            f.Mesh = lossy; f.FillLoop = new MeshBoundaryLoops(lossy)[0]; f.TargetEdgeLength = 0.2;
+            Assert.True(f.Apply());
+            Assert.False(f.ConstrainedFallbackUsed); Assert.True(f.VolumeGuardRetried); Assert.True(f.VolumeChange < -0.03);
+            f.Mesh = again; f.FillLoop = l2; f.TargetEdgeLength = MeanEdge(l2);
+            Assert.True(f.Apply());
+            Assert.True(f.ConstrainedFallbackUsed); Assert.False(f.VolumeGuardRetried); Assert.Equal(0, f.VolumeChange);
+            Assert.True(new SmoothedHoleFill(fresh, l3) { TargetEdgeLength = MeanEdge(l3) }.Apply());
+            Assert.Equal(fresh.TriangleCount, again.TriangleCount);
+            Assert.Equal(Volume(fresh), Volume(again));
         }
 
         public static IEnumerable<object[]> Frames() => Similarity.All().Select(s => new object[] { s.Name });
