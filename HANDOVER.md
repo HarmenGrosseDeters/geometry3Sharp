@@ -728,3 +728,12 @@ Process: add a HANDOVER entry at every merge batch (retro 2026-12-19); open retr
 - Merged: #3215 520e0fb1, #3217 5d79ac26.
 - Until 2026-12-24 (coordinator): the merge thread sets full-ci itself on any package PR whose review passed on its final head, merges on green, reports only blocked ones.
 - Branch protection stays off (Harmen 2026-12-14, relayed by the coordinator).
+
+## 2026-12-21 (Berlin 22:41): owner agreed to five strategy decisions
+Report: https://claude.ai/artifact/Qz83HEfJEuusQFgUvh5Lih (coordinator message with the list, Harmen: "einverstanden").
+1. Stop hex until someone needs it; merged work stays.
+2. Split MiteredOffset into three packages, one per cause, memory first.
+3. Point to MeshOffset in the message and docs when MiteredOffset refuses (advice only, never an automatic switch: it rounds edges).
+4. Drop the goal of matching meshoptimizer's speed in the Reducer; clean results and the 20 s rule stay.
+5. Report the volume error of tet meshes before any more tet research.
+Also: #2978 ranks first in the boolean package; more parallel threads until 2026-12-24.
