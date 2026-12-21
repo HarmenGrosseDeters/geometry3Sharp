@@ -1,0 +1,27 @@
+# EndToEndBoolean
+
+How often does the whole way from a file to a boolean result work on real models as they are, including the defective ones? The other real-data runs
+start from filtered clean models (`BooleanComparison`, `thingi-pairs`) or stop after the repair (`RepairFidelityThingi`).
+
+- **Models:** pairs drawn at random from all Thingi10K files up to 200k triangles (`end_to_end.py plan`, seed 20261222); no filter on quality. Each pair
+  is scaled to a longest side of 1 and placed in three poses: `random` (rotated), `flush` (lowest points in one plane, exactly coplanar where both have
+  a flat bottom) and `near` (as `flush`, tilted by 1e-7 rad). Union, intersection and difference each.
+- **Paths:** `exact` (`ExactMeshBoolean` on the file), `pipeline` (`SolidBooleanPipeline` defaults), `pipeline_repair` (the pipeline with
+  `AutoRepairThenRobust` and `ByNesting`), `repair` (`MeshRobustRepair` of both, then `ExactMeshBoolean`: the way the guide recommends); as black boxes
+  `manifold` (with its `merge()`), `meshfix_manifold` (MeshFix, then Manifold) and `repair_manifold` (our repair, then Manifold).
+- **Judge:** no code of the library. libigl's fast winding number of the files as given says at 20,000 random points what the two solids are (nonzero
+  rule; a mesh of negative volume is reversed first). Points where the winding number of a file is not near an integer, or is negative, are not judged.
+  A result is the **wrong solid** if more than 1 % of the judged points of A ∪ B are on the wrong side.
+- **Validity** (closed, manifold, no self-intersection) is checked with `MeshRobustRepair.NotCleanReasons`, for all tools alike; tiny triangles alone do
+  not count against anybody.
+- **Verdicts:** `right`, `refused`, `flagged` (a bad result that the path itself calls not clean), `silent` (a bad result reported as good).
+
+```
+dotnet build -c Release benchmarks/EndToEndBoolean
+python3 benchmarks/EndToEndBoolean/end_to_end.py canary      # needs: pip install numpy manifold3d libigl
+```
+
+Real models are fetched and run only on GitHub-hosted runners (`.github/workflows/end-to-end-boolean.yml`).
+
+Limits: a solid thinner than about 1e-3 of the model is rarely hit by the points; what a defective file means is a convention (the nonzero rule); the
+validity check is the library's own.
