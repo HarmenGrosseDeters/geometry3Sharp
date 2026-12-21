@@ -419,7 +419,7 @@ namespace VolumetricUntanglerBenchmark
             IReadOnlyList<Vector3d> inputVerts, List<int[]> hexes, MeshTopologyInfo topo,
             DMeshAABBTree3 targetTree, Vector3d[] vtxTriNormal, double diag, double prepS,
             bool testInvariance, bool requireInitialInvalid = false, double requireMinSJ = 0.0,
-            bool requireZeroStages = false)
+            bool requireZeroStages = false, string extraNote = null, bool relaxProbe = false)
         {
             var sw = Stopwatch.StartNew();
             VolumetricUntangleResult res;
@@ -519,6 +519,12 @@ namespace VolumetricUntanglerBenchmark
                 if (!invOk) note = $"inv_fail(pow2={pow2Exact},par={parExact}); " + note;
             }
 
+            if (!oracleOk && relaxProbe && res.Vertices != null && res.Status == VolumetricUntangleStatus.InvertedElements && hexes.Count <= 60000) {
+                try { note = RelaxProbe(inputVerts, res.Vertices, hexes, topo, note); }
+                catch (Exception ex) { note += "; relax_exc=" + ex.GetType().Name; }
+            }
+            if (!string.IsNullOrEmpty(extraNote)) note = extraNote + "; " + note;
+
             string minSjStr = double.IsFinite(res.MinScaledJacobian)
                 ? res.MinScaledJacobian.ToString("F6", CultureInfo.InvariantCulture)
                 : res.MinScaledJacobian.ToString(CultureInfo.InvariantCulture);
@@ -534,6 +540,100 @@ namespace VolumetricUntanglerBenchmark
                 note);
 
             return (expectOk, silentOrDrift, invOk, res, failClass, note);
+        }
+
+
+        // REVIEW PROBE (not part of the lane): is "boundary-pinned infeasible" actually true?
+        // inv8 = invalid hexes whose 8 vertices are all pinned (the only hexes that are provably infeasible with a fixed boundary).
+        // relax = free the boundary vertices of (invalid hexes + hexes sharing a vertex with them), rerun the same untangler.
+        static string RelaxProbe(IReadOnlyList<Vector3d> inputVerts, IReadOnlyList<Vector3d> outVerts, List<int[]> hexes, MeshTopologyInfo topo, string note)
+        {
+            int nh = hexes.Count;
+            var bad = new bool[nh];
+            int nBad = 0, inv8 = 0, inv7p = 0, invFreeCnt0 = 0;
+            for (int hid = 0; hid < nh; hid++) {
+                int[] h = hexes[hid];
+                bool valid = HexMeshQuality.IsHexValid(outVerts[h[0]], outVerts[h[1]], outVerts[h[2]], outVerts[h[3]], outVerts[h[4]], outVerts[h[5]], outVerts[h[6]], outVerts[h[7]], out _);
+                double vol = HexMeshQuality.HexVolume(outVerts[h[0]], outVerts[h[1]], outVerts[h[2]], outVerts[h[3]], outVerts[h[4]], outVerts[h[5]], outVerts[h[6]], outVerts[h[7]]);
+                if (valid && vol > 0.0) continue;
+                bad[hid] = true; nBad++;
+                int nb = 0;
+                for (int k = 0; k < 8; k++) if (topo.IsBoundaryVtx[h[k]]) nb++;
+                if (nb == 8) inv8++;
+                if (nb >= 7) inv7p++;
+                if (nb == 0) invFreeCnt0++;
+            }
+            var badVtx = new bool[outVerts.Count];
+            for (int hid = 0; hid < nh; hid++) if (bad[hid]) foreach (int v in hexes[hid]) badVtx[v] = true;
+            var freed = new bool[outVerts.Count];
+            for (int hid = 0; hid < nh; hid++) {
+                int[] h = hexes[hid];
+                bool touch = false;
+                for (int k = 0; k < 8; k++) if (badVtx[h[k]]) { touch = true; break; }
+                if (!touch) continue;
+                for (int k = 0; k < 8; k++) if (topo.IsBoundaryVtx[h[k]]) freed[h[k]] = true;
+            }
+            var pinned = new bool[outVerts.Count];
+            int nFreed = 0;
+            for (int i = 0; i < pinned.Length; i++) { pinned[i] = topo.IsBoundaryVtx[i] && !freed[i]; if (freed[i]) nFreed++; }
+            var sw = Stopwatch.StartNew();
+            var r = new VolumetricMeshUntangler(inputVerts, hexes) {
+                MaxStages = 16, SweepsPerStage = 6, PolishSweeps = 4, ShapeWeight = 0.85, EnableParallel = true,
+                PinnedVertices = pinned, TargetPositions = inputVerts, TargetWeight = 1.0,
+                CancelF = () => sw.Elapsed.TotalSeconds >= UntangleTimeoutSeconds
+            }.Compute();
+            bool ok = r.Vertices != null && r.Status == VolumetricUntangleStatus.Success && r.FinalInvalidElements == 0 &&
+                      HexMeshQuality.NotValidReason(r.Vertices, hexes) == null && r.MinScaledJacobian > 0.0;
+            double maxD = 0;
+            var edgeLens = new List<double>(nh);
+            for (int hid = 0; hid < nh; hid += 4) { int[] h = hexes[hid]; edgeLens.Add((inputVerts[h[1]] - inputVerts[h[0]]).Length); }
+            edgeLens.Sort();
+            double globalH = edgeLens.Count > 0 ? edgeLens[edgeLens.Count / 2] : 1.0;
+            var dd = new List<double>();
+            if (r.Vertices != null)
+                for (int i = 0; i < pinned.Length; i++) if (freed[i]) {
+                    double d = (r.Vertices[i] - inputVerts[i]).Length / globalH;
+                    dd.Add(d); if (d > maxD) maxD = d;
+                }
+            dd.Sort();
+            double med = dd.Count > 0 ? dd[dd.Count / 2] : 0;
+            return string.Format(CultureInfo.InvariantCulture,
+                "PROBE bad={0} inv8pin={1} inv7plus={2} invAllFree={3} freed={4} relaxOk={5} relaxStatus={6} relaxFinal={7} relaxMinSJ={8:F4} freedDispMaxH={9:F3} freedDispMedH={10:F3} relaxS={11:F2}; ",
+                nBad, inv8, inv7p, invFreeCnt0, nFreed, ok, r.Status, r.FinalInvalidElements, r.MinScaledJacobian, maxD, med, sw.Elapsed.TotalSeconds) + note;
+        }
+
+        // REVIEW PROBE: naive control for Track 2. 100 Jacobi sweeps of uniform Laplacian smoothing on the free vertices, boundary fixed.
+        static string LaplacianControl(IReadOnlyList<Vector3d> tangled, List<int[]> hexes, MeshTopologyInfo topo)
+        {
+            int nv = tangled.Count;
+            var nbr = new HashSet<int>[nv];
+            foreach (int v in topo.FreeVertices) nbr[v] = new HashSet<int>();
+            foreach (var h in hexes)
+                for (int e = 0; e < 12; e++) {
+                    int a = h[LocalHexEdges[e][0]], b = h[LocalHexEdges[e][1]];
+                    if (nbr[a] != null) nbr[a].Add(b);
+                    if (nbr[b] != null) nbr[b].Add(a);
+                }
+            var cur = new Vector3d[nv];
+            for (int i = 0; i < nv; i++) cur[i] = tangled[i];
+            var nxt = new Vector3d[nv];
+            for (int it = 0; it < 100; it++) {
+                Array.Copy(cur, nxt, nv);
+                foreach (int v in topo.FreeVertices) {
+                    if (nbr[v].Count == 0) continue;
+                    Vector3d s = Vector3d.Zero;
+                    foreach (int u in nbr[v]) s += cur[u];
+                    nxt[v] = s / nbr[v].Count;
+                }
+                var t = cur; cur = nxt; nxt = t;
+            }
+            int bad = 0;
+            foreach (var h in hexes) {
+                bool valid = HexMeshQuality.IsHexValid(cur[h[0]], cur[h[1]], cur[h[2]], cur[h[3]], cur[h[4]], cur[h[5]], cur[h[6]], cur[h[7]], out _);
+                double vol = HexMeshQuality.HexVolume(cur[h[0]], cur[h[1]], cur[h[2]], cur[h[3]], cur[h[4]], cur[h[5]], cur[h[6]], cur[h[7]]);
+                if (!valid || !(vol > 0.0)) bad++;
+            }
+            return string.Format(CultureInfo.InvariantCulture, "LAP100 inv={0} ok={1}", bad, bad == 0);
         }
 
         static void MakeHexGrid(int n, out List<Vector3d> verts, out List<int[]> hexes, out List<int> interior)
@@ -806,7 +906,7 @@ namespace VolumetricUntanglerBenchmark
             string fc1a = "SKIP";
             if (want1a || want2) {
                 (ok1a, _, _, r1a, fc1a, _) = RunAndClassify(want1a ? w1a : null, "1A-raw-pillow", "thingi", id,
-                    rawVerts, hexes, topo, null, null, diag, psw.Elapsed.TotalSeconds, false);
+                    rawVerts, hexes, topo, null, null, diag, psw.Elapsed.TotalSeconds, false, relaxProbe: true);
             }
 
             if (want1b) {
@@ -814,7 +914,7 @@ namespace VolumetricUntanglerBenchmark
                 tree.Build();
                 var projVerts = ProjectBoundary(rawVerts, topo, tree, out var vtxTriN);
                 RunAndClassify(w1b, "1B-projected", "thingi", id,
-                    projVerts, hexes, topo, tree, vtxTriN, diag, psw.Elapsed.TotalSeconds, false);
+                    projVerts, hexes, topo, tree, vtxTriN, diag, psw.Elapsed.TotalSeconds, false, relaxProbe: true);
             }
 
             if (want2) {
@@ -839,8 +939,10 @@ namespace VolumetricUntanglerBenchmark
                     }
                     int invDone = ReadInvCount(invStatePath);
                     bool doInv = (invDone < invLimit && hexes.Count >= InvarianceMinHexes);
+                    string lap = LaplacianControl(tangled, hexes, restTopo);
+                    string rest = ReferenceEquals(restVerts, rawVerts) ? "restIsRawPillow" : "restIsUntanglerOutput";
                     var (_, _, _, r2, _, _) = RunAndClassify(w2, "2-perturbed", "thingi", id,
-                        tangled, hexes, restTopo, null, null, diag, psw.Elapsed.TotalSeconds, doInv);
+                        tangled, hexes, restTopo, null, null, diag, psw.Elapsed.TotalSeconds, doInv, extraNote: lap + "; " + rest);
                     if (doInv && r2 != null && r2.Status == VolumetricUntangleStatus.Success)
                         WriteInvCount(invStatePath, invDone + 1);
                 }
