@@ -156,12 +156,13 @@ namespace LigniteDesktop
             JsonNode id = obj["id"]?.DeepClone();
             if (!McpArgValidation.TryGetString(obj, "method", out string method, out string methodErr))
                 return RpcError(id, -32600, "Invalid Request: " + methodErr);
-            if (obj["params"] != null && obj["params"] is not JsonObject)
-                return RpcError(id, -32602, "Invalid params: 'params' must be a JSON object.");
-            var @params = obj["params"] as JsonObject ?? new JsonObject();
 
             if (method == "notifications/initialized" || id == null && method.StartsWith("notifications/", StringComparison.Ordinal))
                 return null;
+
+            if (obj["params"] != null && obj["params"] is not JsonObject)
+                return RpcError(id, -32602, "Invalid params: 'params' must be a JSON object.");
+            var @params = obj["params"] as JsonObject ?? new JsonObject();
 
             switch (method) {
                 case "initialize":
@@ -853,16 +854,10 @@ namespace LigniteDesktop
                 return true;
             }
             if (jv.TryGetValue<double>(out double d)) {
-                if (!double.IsFinite(d)) {
-                    error = $"Parameter '{key}' must be a finite integer (got {d}).";
-                    return false;
-                }
-                if (d < int.MinValue || d > int.MaxValue || Math.Truncate(d) != d) {
-                    error = $"Parameter '{key}' must be an integer (got {d}).";
-                    return false;
-                }
-                value = (int)d;
-                return true;
+                error = !double.IsFinite(d)
+                    ? $"Parameter '{key}' must be a finite integer (got {d})."
+                    : $"Parameter '{key}' must be an integer without decimal/exponent (got {d}).";
+                return false;
             }
             error = $"Parameter '{key}' must be an integer.";
             return false;
@@ -968,8 +963,14 @@ namespace LigniteDesktop
                         && McpArgValidation.TryGetOptionalBool(args, "post2030Rebound", false, out _, out error);
 
                 case "generate_rim_well_gallery":
-                    return McpArgValidation.TryGetOptionalInt(args, "wellCount", 20, out _, out error)
-                        && McpArgValidation.TryGetOptionalFiniteDouble(args, "totalRateM3PerH", 28000.0, out _, out error);
+                    if (!McpArgValidation.TryGetOptionalInt(args, "wellCount", 20, out _, out error)
+                        || !McpArgValidation.TryGetOptionalFiniteDouble(args, "totalRateM3PerH", 28000.0, out double totalRate, out error))
+                        return false;
+                    if (totalRate < 0.0 || !double.IsFinite(totalRate * 8766.0 / 1e6)) {
+                        error = "Parameter 'totalRateM3PerH' must be non-negative and produce a finite annual volume.";
+                        return false;
+                    }
+                    return true;
 
                 case "evaluate_hydro_economics":
                     return McpArgValidation.TryGetOptionalFiniteDouble(args, "electricityEurPerKWh", 0.14, out _, out error)
@@ -1195,7 +1196,7 @@ namespace LigniteDesktop
                 case "evaluate_mine_lifecycle":
                     return McpArgValidation.TryGetOptionalInt(args, "periods", 10, out _, out error)
                         && McpArgValidation.TryGetOptionalInt(args, "periodDays", 180, out _, out error)
-                        && McpArgValidation.TryGetOptionalInt(args, "lakeRecoveryYears", 1, out _, out error)
+                        && McpArgValidation.TryGetOptionalInt(args, "lakeRecoveryYears", 80, out _, out error)
                         && McpArgValidation.TryGetOptionalFiniteDouble(args, "riverFeedM3PerYear", 0.0, out _, out error)
                         && McpArgValidation.TryGetOptionalFiniteDouble(args, "skeletalStorageCoeff", 1.5e-3, out _, out error);
 

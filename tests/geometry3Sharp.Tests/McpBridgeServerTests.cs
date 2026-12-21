@@ -326,18 +326,99 @@ namespace geometry3Sharp.Tests
             }
 
             // Explicit range & enum checks
+            Assert.True(McpHandlerArgs.TryValidateToolArgs("build_tet_quality_model", new JsonObject { ["boreholes"] = 3 }, out _));
+            Assert.True(McpHandlerArgs.TryValidateToolArgs("build_tet_quality_model", new JsonObject { ["boreholes"] = 100 }, out _));
             Assert.False(McpHandlerArgs.TryValidateToolArgs("build_tet_quality_model", new JsonObject { ["boreholes"] = 2 }, out _));
             Assert.False(McpHandlerArgs.TryValidateToolArgs("build_tet_quality_model", new JsonObject { ["boreholes"] = 101 }, out _));
             Assert.False(McpHandlerArgs.TryValidateToolArgs("import_well_schedule", new JsonObject { ["csv"] = new string('a', 2 * 1024 * 1024 + 1) }, out _));
             Assert.False(McpHandlerArgs.TryValidateToolArgs("set_dig_mode", new JsonObject { ["mode"] = "invalid" }, out _));
             Assert.False(McpHandlerArgs.TryValidateToolArgs("set_language", new JsonObject { ["language"] = "fr" }, out _));
             Assert.False(McpHandlerArgs.TryValidateToolArgs("place_machine", new JsonObject { ["x"] = 1, ["y"] = 2, ["kind"] = "truck" }, out _));
+            Assert.False(McpHandlerArgs.TryValidateToolArgs("generate_rim_well_gallery", new JsonObject { ["totalRateM3PerH"] = double.MaxValue }, out _));
+            Assert.False(McpHandlerArgs.TryValidateToolArgs("generate_rim_well_gallery", new JsonObject { ["totalRateM3PerH"] = -1.0 }, out _));
+            Assert.True(McpHandlerArgs.TryValidateToolArgs("generate_rim_well_gallery", new JsonObject { ["totalRateM3PerH"] = 0.0 }, out _));
+        }
+
+        [Fact]
+        public void TryReadInt_RejectsWholeNumberFloatsAndNegativeOverflow()
+        {
+            // Parsed JSON floats with decimal/exponent pass double equality but throw FormatException in GetValue<int>()
+            var parsedDec = JsonNode.Parse("{\"timeSteps\": 12.0}").AsObject();
+            Assert.False(McpHandlerArgs.TryValidateToolArgs("solve_groundwater_transient", parsedDec, out string err1));
+            Assert.Contains("timeSteps", err1);
+
+            var parsedExp = JsonNode.Parse("{\"wellIndex\": 1e2}").AsObject();
+            Assert.False(McpHandlerArgs.TryValidateToolArgs("set_water_pump", parsedExp, out string err2));
+            Assert.Contains("wellIndex", err2);
+
+            var progFloat = new JsonObject { ["stepIndex"] = JsonValue.Create(2.0) };
+            Assert.False(McpHandlerArgs.TryValidateToolArgs("set_lake_fill_step", progFloat, out string err3));
+            Assert.Contains("stepIndex", err3);
+
+            var negOverflow = new JsonObject { ["last"] = JsonValue.Create((long)int.MinValue - 1L) };
+            Assert.False(McpHandlerArgs.TryValidateToolArgs("get_dig_log", negOverflow, out string err4));
+            Assert.Contains("last", err4);
+        }
+
+        [Fact]
+        public void NotificationsWithInvalidParams_StaySilent_AndMissingNullMethodNameAreRejected()
+        {
+            string notif = SyncAsync.Run(() => _server.HandleJsonRpcAsync("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\",\"params\":[]}"));
+            Assert.Null(notif);
+
+            string missingMethod = SyncAsync.Run(() => _server.HandleJsonRpcAsync("{\"jsonrpc\":\"2.0\",\"id\":1}"));
+            Assert.Contains("\"error\"", missingMethod);
+            Assert.Contains("method", missingMethod);
+
+            string nullMethod = SyncAsync.Run(() => _server.HandleJsonRpcAsync("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":null}"));
+            Assert.Contains("\"error\"", nullMethod);
+
+            string nullName = SyncAsync.Run(() => _server.HandleJsonRpcAsync("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":null}}"));
+            Assert.Contains("\"error\"", nullName);
+            Assert.Contains("name", nullName);
+
+            string nullParams = SyncAsync.Run(() => _server.HandleJsonRpcAsync("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/list\",\"params\":null}"));
+            Assert.Contains("\"result\"", nullParams);
+
+            string nullArgs = SyncAsync.Run(() => _server.HandleJsonRpcAsync("{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"get_simulation_state\",\"arguments\":null}}"));
+            Assert.Contains("\"result\"", nullArgs);
+        }
+
+        [Fact]
+        public void PolygonAndFloatBoundaryCases_AreRejected()
+        {
+            Assert.False(McpHandlerArgs.TryValidateToolArgs("shift_dump_conveyor", new JsonObject { ["offsetM"] = 1e39 }, out string fErr));
+            Assert.Contains("offsetM", fErr);
+
+            var polyOverflow = new JsonObject {
+                ["toePolygon"] = new JsonArray(
+                    new JsonArray(0, 0),
+                    new JsonArray(1e39, 0),
+                    new JsonArray(1, 1))
+            };
+            Assert.False(McpHandlerArgs.TryValidateToolArgs("design_certified_slope", polyOverflow, out _));
+
+            var polyShortPoint = new JsonObject {
+                ["toePolygon"] = new JsonArray(
+                    new JsonArray(0),
+                    new JsonArray(1, 0),
+                    new JsonArray(1, 1))
+            };
+            Assert.False(McpHandlerArgs.TryValidateToolArgs("design_certified_slope", polyShortPoint, out _));
+
+            var polyMissingY = new JsonObject {
+                ["excZone"] = new JsonArray(
+                    new JsonObject { ["x"] = 0, ["y"] = 0 },
+                    new JsonObject { ["x"] = 1 },
+                    new JsonObject { ["x"] = 1, ["y"] = 1 })
+            };
+            Assert.False(McpHandlerArgs.TryValidateToolArgs("start_auto_mode", polyMissingY, out _));
         }
 
         [Fact]
         public void ValidateToolArgs_AcceptsParsedJsonIntegersForDoubleAndFloatParams()
         {
-            var args = System.Text.Json.Nodes.JsonNode.Parse("{\"x\": 100, \"y\": 250, \"situation\": \"BS-T\"}").AsObject();
+            var args = JsonNode.Parse("{\"x\": 100, \"y\": 250, \"situation\": \"BS-T\"}").AsObject();
             Assert.True(McpHandlerArgs.TryValidateToolArgs("evaluate_slope_at_point", args, out string err), err);
             Assert.True(McpArgValidation.TryGetFiniteDouble(args, "x", out double x, out err), err);
             Assert.Equal(100.0, x);
