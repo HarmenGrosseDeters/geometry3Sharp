@@ -1078,8 +1078,16 @@ namespace OpenScadComparison
             for (int ri = 0; ri < rings - 2; ++ri) {
                 for (int si = 0; si < fn; ++si) {
                     int sj = (si + 1) % fn;
-                    m.AppendTriangle(grid[ri][si], grid[ri][sj], grid[ri + 1][sj]);
-                    m.AppendTriangle(grid[ri][si], grid[ri + 1][sj], grid[ri + 1][si]);
+                    int a = grid[ri][si], b = grid[ri][sj], c = grid[ri + 1][sj], d = grid[ri + 1][si];
+                    // Default diagonal (a, c) forms (a, b, c) and (a, c, d). Flip to (b, d) when (a, c) is strictly
+                    // reflex under ExactPredicates.Orient3d so ~1 ULP quad non-planarity stays convex (#3155).
+                    if (ExactPredicates.Orient3d(m.GetVertex(a), m.GetVertex(c), m.GetVertex(d), m.GetVertex(b)) > 0) {
+                        m.AppendTriangle(a, b, d);
+                        m.AppendTriangle(b, c, d);
+                    } else {
+                        m.AppendTriangle(a, b, c);
+                        m.AppendTriangle(a, c, d);
+                    }
                 }
             }
             return m;
