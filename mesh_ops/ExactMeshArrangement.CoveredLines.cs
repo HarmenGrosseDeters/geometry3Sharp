@@ -35,6 +35,7 @@ namespace g3
             public readonly List<int> Hits = new List<int>();
             public readonly List<CoverInterval> Found = new List<CoverInterval>(), Used = new List<CoverInterval>();
             public PreparedLimbs Lo, Hi;        // the exact ends of the line at hand, loaded when a plane first needs them
+            public readonly double[] Points = new double[20];       // covered_line_filter: four points with their error and order key
             public sbyte[] S0 = new sbyte[32], S1 = new sbyte[32];
         }
 
@@ -52,12 +53,11 @@ namespace g3
         {
             var root = new int[CoverMesh.MaxVertexID];
             for (int i = 0; i < root.Length; ++i) root[i] = i;
-            Func<int, int> find = (x) => { while (root[x] != x) x = root[x] = root[root[x]]; return x; };
             foreach (int tid in coverTids) {
                 Index3i t = CoverMesh.GetTriangle(tid);
-                int a = find(t.a), b = find(t.b);
+                int a = find_root(root, t.a), b = find_root(root, t.b);
                 if (a != b) root[Math.Max(a, b)] = Math.Min(a, b);
-                a = find(t.a); b = find(t.c);
+                a = find_root(root, t.a); b = find_root(root, t.c);
                 if (a != b) root[Math.Max(a, b)] = Math.Min(a, b);
             }
             var component = new Dictionary<int, int>();
@@ -65,7 +65,7 @@ namespace g3
             for (int k = 0; k < coverTids.Count; ++k) {
                 if (triDegenerate[coverFirst + k])
                     continue;
-                int r = find(CoverMesh.GetTriangle(coverTids[k]).a), c;
+                int r = find_root(root, CoverMesh.GetTriangle(coverTids[k]).a), c;
                 if (component.TryGetValue(r, out c) == false) {
                     component[r] = c = lists.Count;
                     lists.Add(new List<int>());
@@ -92,6 +92,13 @@ namespace g3
             coverStart.Add(coverTris.Count);
             coverTree = new TriangleBoxTree(boxes);
             coverLimbs = new PreparedLimbs[coverTris.Count];
+        }
+
+        static int find_root(int[] root, int x)
+        {
+            while (root[x] != x)
+                x = root[x] = root[root[x]];
+            return x;
         }
 
         // the planes of s and t are equal and have the same side in front (nearly parallel in doubles, then exact)
@@ -143,7 +150,7 @@ namespace g3
 
         // the point where the boundary of t (sides s0, s1, s2 to the plane, not all 0) meets the plane, as approximations; false: fewer than two
         [MethodImpl(JitHints.Optimize)]
-        bool approx_plane_points(InputTriangle t, int s0, int s1, int s2, double[] pa, Span<double> q, int at)
+        bool approx_plane_points(InputTriangle t, int s0, int s1, int s2, double[] pa, double[] q, int at)
         {
             Index3i c = t.Corners;
             int n = 0;
@@ -176,7 +183,7 @@ namespace g3
         {
             if (DisableFilters)
                 return false;
-            Span<double> q = stackalloc double[20];
+            double[] q = (coverScratch ?? (coverScratch = new CoverScratch())).Points;
             if (approx_plane_points(t, st0, st1, st2, u.PlaneApprox, q, 0) == false || approx_plane_points(u, su0, su1, su2, t.PlaneApprox, q, 10) == false)
                 return false;
             // the ends of the common part are the second and third of the four points along the line: by the approximate order, and every point that
@@ -217,7 +224,7 @@ namespace g3
         }
 
         [MethodImpl(JitHints.Optimize)]
-        bool covered_by(int c, Span<double> q, int n)
+        bool covered_by(int c, double[] q, int n)
         {
             for (int k = coverStart[c]; k < coverStart[c + 1]; ++k) {
                 double[] pa = Triangles[coverTris[k]].PlaneApprox;
@@ -442,9 +449,9 @@ namespace g3
                 for (int i = 0; i < found.Count; ++i)
                     if (found[i].TB > cur && found[i].A >= 0 && found[i].TA - found[i].EA < next)
                         next = found[i].TA - found[i].EA;
-                if (double.IsPositiveInfinity(next))
+                if (next == double.PositiveInfinity)
                     return;
-                double from = begun ? Math.Max(next, cur + curErr) : next, reach = cur, reachErr = curErr;
+                double from = begun ? MathUtil.MaxExact(next, cur + curErr) : next, reach = cur, reachErr = curErr;
                 for (int i = 0; i < found.Count; ++i) {
                     CoverInterval v = found[i];
                     if (v.TB > cur && v.A >= 0 && v.TA - v.EA <= from) {
@@ -457,6 +464,9 @@ namespace g3
                 cur = reach; curErr = reachErr; begun = true;
             }
         }
+
+        // edge k of triangle ui is a flat edge of a clipped region: its clips are no constraints of the triangles they cross
+        internal bool is_ghost_edge(int ui, int k) { return is_ghost_segment(new Segment(-1, -1, 4 * ui + 1 + k)); }
 
         // the clipped edges of coplanar triangles (find_intersections adds them whole, as the ghosts are only known after it)
         [MethodImpl(JitHints.Optimize)]

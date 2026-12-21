@@ -644,6 +644,11 @@ namespace g3
                     continue;
                 ++tests;
                 if (inside_coplanar(src, arr.Triangles[ui], ref c)) {
+                    if (CoverMesh != null && on_left_out_edge(src, ui, ref c)) {
+                        stack = null;
+                        representative = false;
+                        break;
+                    }
                     if (stack == null)
                         stack = new List<int>() { ot.Source };
                     stack.Add(ui);
