@@ -415,6 +415,89 @@ difference() {{
                 }
             }
 
+            // 34. #3155: UV spheres for $fn = 8..64 are exactly convex and match the hull Minkowski path bit-for-bit
+            {
+                static bool MeshesBitEqual(DMesh3 a, DMesh3 b, double invScale = 1.0)
+                {
+                    if (a == null || b == null || a.VertexCount != b.VertexCount || a.TriangleCount != b.TriangleCount ||
+                        a.MaxVertexID != b.MaxVertexID || a.MaxTriangleID != b.MaxTriangleID)
+                        return false;
+                    foreach (int vid in a.VertexIndices()) {
+                        if (!b.IsVertex(vid))
+                            return false;
+                        Vector3d p = a.GetVertex(vid);
+                        Vector3d q = b.GetVertex(vid) * invScale;
+                        if (BitConverter.DoubleToInt64Bits(p.x) != BitConverter.DoubleToInt64Bits(q.x) ||
+                            BitConverter.DoubleToInt64Bits(p.y) != BitConverter.DoubleToInt64Bits(q.y) ||
+                            BitConverter.DoubleToInt64Bits(p.z) != BitConverter.DoubleToInt64Bits(q.z))
+                            return false;
+                    }
+                    foreach (int tid in a.TriangleIndices()) {
+                        if (!b.IsTriangle(tid) || a.GetTriangle(tid) != b.GetTriangle(tid))
+                            return false;
+                    }
+                    return true;
+                }
+
+                bool allConvex = true, allCsgBitEq = true, allExactBitEq = true;
+                string failDetail = "";
+                DMesh3 unitBox = CsgEvaluator.MakeBox(new Vector3d(-0.5, -0.5, -0.5), new Vector3d(0.5, 0.5, 0.5));
+                var exactSampleFns = new HashSet<int> { 8, 12, 15, 16, 20, 24, 32, 48, 64 };
+                for (int fn = 8; fn <= 64; ++fn) {
+                    EvalResult rSphere = new CsgEvaluator().Evaluate(CsgParser.ParseAll($"sphere(r=3, $fn={fn});"));
+                    if (rSphere.Status != EvalStatus.Ok || !rSphere.Clean || !ConvexHull3.IsClosedMeshConvex(rSphere.Mesh, out _)) {
+                        allConvex = false;
+                        if (failDetail == "") failDetail = $"non-convex at fn={fn}";
+                        break;
+                    }
+                    if (!exactSampleFns.Contains(fn))
+                        continue;
+
+                    EvalResult rDirect = new CsgEvaluator().Evaluate(CsgParser.ParseAll($"minkowski() {{ sphere(r=3, $fn={fn}); cube([1, 1, 1], center=true); }}"));
+                    EvalResult rHull = new CsgEvaluator().Evaluate(CsgParser.ParseAll($"minkowski() {{ hull() {{ sphere(r=3, $fn={fn}); }} cube([1, 1, 1], center=true); }}"));
+                    if (rDirect.Status != EvalStatus.Ok || rHull.Status != EvalStatus.Ok || !rDirect.Clean || !rHull.Clean ||
+                        rDirect.MinkowskiOps != 1 || rHull.MinkowskiOps != 1 || !MeshesBitEqual(rDirect.Mesh, rHull.Mesh)) {
+                        allCsgBitEq = false;
+                        if (failDetail == "") failDetail = $"csg minkowski mismatch at fn={fn} ({rDirect.Status}/{rHull.Status})";
+                        break;
+                    }
+
+                    var pts = rSphere.Mesh.VertexIndices().Select(vid => rSphere.Mesh.GetVertex(vid)).ToList();
+                    DMesh3 hullMesh = ConvexHull3.Compute(pts);
+                    var opDirect = new ExactMeshMinkowskiSum(rSphere.Mesh, unitBox);
+                    var opHull = new ExactMeshMinkowskiSum(hullMesh, unitBox);
+                    if (!opDirect.Compute() || !opHull.Compute() ||
+                        opDirect.ExecutionPath != ExactMeshMinkowskiSum.ExecutionPaths.ConvexConvex ||
+                        opHull.ExecutionPath != ExactMeshMinkowskiSum.ExecutionPaths.ConvexConvex ||
+                        !opDirect.RoundingClean || !opHull.RoundingClean ||
+                        opDirect.ExactVolumeNumerator != opHull.ExactVolumeNumerator ||
+                        opDirect.ExactVolumeDenominator != opHull.ExactVolumeDenominator ||
+                        !MeshesBitEqual(opDirect.Result, opHull.Result)) {
+                        allExactBitEq = false;
+                        if (failDetail == "") failDetail = $"exact minkowski mismatch at fn={fn}";
+                        break;
+                    }
+                }
+
+                // 2^k scaling bit-identity at fn=16 (vertices and triangle split invariant under exact power-of-2 radius scaling).
+                bool pow2Ok = true;
+                DMesh3 sBase = new CsgEvaluator().Evaluate(CsgParser.ParseAll("sphere(r=3, $fn=16);")).Mesh;
+                foreach (int k in new[] { -6, 6 }) {
+                    double rScaled = 3.0 * ExactPoint3.ScaleB(1.0, k);
+                    double inv = ExactPoint3.ScaleB(1.0, -k);
+                    EvalResult rs = new CsgEvaluator().Evaluate(CsgParser.ParseAll($"sphere(r={rScaled.ToString("R", CultureInfo.InvariantCulture)}, $fn=16);"));
+                    if (rs.Status != EvalStatus.Ok || !rs.Clean || !ConvexHull3.IsClosedMeshConvex(rs.Mesh, out _) || !MeshesBitEqual(sBase, rs.Mesh, inv)) {
+                        pow2Ok = false;
+                        if (failDetail == "") failDetail = $"pow2 mismatch at k={k}";
+                        break;
+                    }
+                }
+
+                Check("uv_sphere_convex_diagonals_fn8_64",
+                    allConvex && allCsgBitEq && allExactBitEq && pow2Ok,
+                    failDetail == "" ? "fn=8..64 convex, 9 sample fns Csg+Exact bit-identical, pow2 k=-6/6 ok" : failDetail);
+            }
+
             Console.WriteLine($"SELFTEST OVERALL: {(failures.Count == 0 ? "PASS" : $"FAIL ({failures.Count})")}");
             return failures.Count == 0 ? 0 : 1;
         }

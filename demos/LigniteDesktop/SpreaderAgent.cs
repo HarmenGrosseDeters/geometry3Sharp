@@ -411,12 +411,12 @@ namespace LigniteDesktop
                 if (_dryRunPause > 0) { --_dryRunPause; return false; }
                 // graded to the same contract the move is judged by (grade limit AND roughness against the chord), on a copy first: the real ground is
                 // graded only when the graded track is usable and its price within the bound, never graded for a move that is then refused (doc 9.14)
-                double bandB = GradeToChord ? 0.4 * SelfBuiltFlatnessM : double.NaN, bandC = GradeToChord ? 0.4 * 1.5 * SelfBuiltFlatnessM : double.NaN;   // the check measures against the chord of any usable sub-stretch: half the flatness each side keeps that within it
+                double bandB = GradeToChord ? 0.4 * SelfBuiltFlatnessM : double.NaN, bandC = GradeToChord ? 0.4 * 1.5 * SelfBuiltFlatnessM : double.NaN;   // the check measures against the chord of any usable sub-stretch: 0.4 of the flatness each side keeps it within 0.8 of the flatness
                 var dryP = store.Clone();
                 TerrainPlanner.GradeProfileLine(dryP, belt, MaxCrawlerSlopeDeg, 8.0, "dumpshift", bandB, out double pcb, out double pfb);
                 TerrainPlanner.GradeProfileLine(dryP, crawler, MaxCrawlerSlopeDeg, 12.0, "dumpshift", bandC, out double pcc, out double pfc);
                 double priceP = pcb + pfb + pcc + pfc;
-                if (priceP > MaxShiftEarthworkM3) { _dryRunPause = 600; ShiftsRefusedByBound++; LastRefusedShiftEarthworkM3 = priceP; return false; }
+                if (!(priceP <= MaxShiftEarthworkM3)) { _dryRunPause = 600; ShiftsRefusedByBound++; LastRefusedShiftEarthworkM3 = priceP; return false; }
                 if (GradeToChord && !IsSelfBuiltTrackReady(dryP, dumpBench, lateralShiftM)) { _dryRunPause = 600; ShiftsUnusableAfterGrading++; return false; }
                 LastShiftEarthworkM3 = priceP;
                 touchedTiles.AddRange(TerrainPlanner.GradeProfileLine(store, belt, MaxCrawlerSlopeDeg, 8.0, "dumpshift", bandB, out _, out _));
@@ -434,7 +434,7 @@ namespace LigniteDesktop
                     est += dz * (2.0 * 12.0 + dz * TerrainPlanner.EarthworkBatterHperV) * (dumpBench.LengthM / (n - 1));
                 }
             }
-            if (est > MaxShiftEarthworkM3) return false;
+            if (!(est <= MaxShiftEarthworkM3)) { ShiftsRefusedByBound++; LastRefusedShiftEarthworkM3 = est; return false; }   // same counters as the graded path (counted per attempt: this old path has no dry-run pause)
             var zs = Enumerable.Repeat(BenchPlanumZ, n).ToList();
             if (_dryRunPause > 0) { --_dryRunPause; return false; }   // a refused dry run is not repeated every step (about an hour of 6 s steps)
             {
