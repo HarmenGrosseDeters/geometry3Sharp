@@ -67,12 +67,12 @@ namespace G3Demos.Demos
                 case "minimal": { var f = new MinimalHoleFill(mesh, loop); ok = f.Apply(); fill = f.FillTriangles; failure = f.FailureReason; break; }
                 case "liepa": { var f = new LiepaHoleFill(mesh, loop); ok = f.Apply(); fill = f.FillTriangles; failure = f.FailureReason; break; }
                 case "biharmonic": { var f = new BiharmonicHoleFill(mesh, loop) { TargetEdgeLength = edge }; ok = f.Apply(); fill = f.FillTriangles; failure = f.FailureReason; break; }
-                case "smoothed": { var f = new SmoothedHoleFill(mesh, loop) { TargetEdgeLength = edge }; ok = f.Apply(); fill = f.FillTriangles; break; }
-                default: { var f = new AutoHoleFill(mesh, loop) { TargetEdgeLength = edge }; ok = f.Apply(); fill = f.FillTriangles; failure = "used: " + f.UsedFill; break; }
+                case "smoothed": { var f = new SmoothedHoleFill(mesh, loop) { TargetEdgeLength = edge, ConstrainToHoleInterior = true }; ok = f.Apply(); fill = f.FillTriangles; failure = "SmoothedHoleFill reports no reason"; break; }
+                default: { var f = new AutoHoleFill(mesh, loop) { TargetEdgeLength = edge }; ok = f.Apply(); fill = f.FillTriangles; failure = f.UsedFill.Length > 0 ? "used: " + f.UsedFill : "no filler of the chain succeeded"; break; }
             }
             sw.Stop();
             fill = mesh.TriangleIndices().Where(t => !before.Contains(Key(mesh.GetTriangle(t)))).ToArray();
-            g.Check("Apply", ok, "filled", "failed " + failure);
+            g.Check("Apply", ok, "filled", "failed: " + failure);
             g.Add("hole radius (fraction of the model size)", p.Size.ToString("F2", CultureInfo.InvariantCulture));
             g.Add("hole boundary vertices / mean boundary edge", $"{loop.Vertices.Length} / {MeshCheck.F(edge)}");
             g.Add("fill triangles", (fill?.Length ?? 0).ToString());
@@ -95,9 +95,9 @@ namespace G3Demos.Demos
             result.Meshes.Add(RenderMesh.OfFaceColored(mesh, tid => fillSet.Contains(tid) ? (0.96f, 0.62f, 0.04f) : (0.58f, 0.64f, 0.72f), 1, 1, true));
             result.ExportMesh = mesh;
             result.OutputHash = Shapes.Hash(mesh);
-            result.ColorLegend = "Orange: the fill triangles; grey: the original surface";
+            result.ColorLegend = "Orange: the triangles that are new (the fill); grey: the original surface";
             bool sound = ok && fill.Length > 0 && chk.Closed && chk.WindingClosed && chk.Manifold && chk.Finite;
-            result.Headline = !sound ? $"Hole fill ({p.Method}): " + (ok ? "result failed checks" : "failed " + failure)
+            result.Headline = !sound ? $"Hole fill ({p.Method}): " + (ok ? "result failed checks" : "failed: " + failure)
                 : $"Hole filled ({p.Method}): {fill?.Length ?? 0} triangles, {devRel:E1} from the true surface";
             result.HeadlineState = !sound ? RowState.Bad : (chk.Clean && devRel < 0.02) ? RowState.Good : RowState.Warn;
             return result;

@@ -95,7 +95,7 @@ for (const [tab, input, value] of [
     ['sweep', 'sweep-value', '0.12'],
     ['decomp', 'decomp-value', '0.12'],
     ['cutoffset', 'cutoffset-value', '0.4'],
-    ['hex', 'hex-value', '0.3'],
+    ['hex', 'hex-value', '0.5'],
     ['holefill', 'holefill-value', '0.15']
 ]) {
     if (await page.locator(`#tab-${tab}`).count() !== 1) continue;
@@ -110,6 +110,25 @@ for (const [tab, input, value] of [
             problems.push(`${tab}: changed value ${value} produced a bad result`);
     } catch {
         problems.push(`${tab}: changed value ${value} did not reach the status within 5 s`);
+    }
+}
+
+// The hex grids and the hole-fill surfaces (with every filler on the first surface) run: no bad result, 5 s limit.
+for (const [tab, selects] of [['hex', [0]], ['holefill', [0, 1]]]) {
+    if (await page.locator(`#tab-${tab}`).count() !== 1) continue;
+    await page.click(`#tab-${tab}`);
+    await waitDone(tab + ' (scenes prep)');
+    for (const si of selects) {
+        const sel = page.locator('aside.params select').nth(si);
+        for (const v of await sel.locator('option').evaluateAll(o => o.map(x => x.value))) {
+            const t0 = Date.now();
+            await sel.selectOption(v);
+            await page.waitForTimeout(100);
+            await waitDone(`${tab} ${v}`);
+            const cls = (await page.getAttribute('#headline', 'class')) || '';
+            if (cls.includes('bad')) problems.push(`${tab} ${v}: bad result: ${(await page.textContent('#headline'))?.trim()}`);
+            if (Date.now() - t0 > 5000) problems.push(`${tab} ${v}: took ${Date.now() - t0} ms (limit 5000 ms)`);
+        }
     }
 }
 

@@ -112,8 +112,8 @@ namespace G3Demos.Demos
             result.Meshes.Add(RenderMesh.OfFaceColored(ma, tid => Col(qa[tid]), 1, 1, true));
             result.ColorLegend = "Left: the tangled grid; right: after untangling. Colour: scaled Jacobian of the hex (viridis, 1 = perfect cube); red: inverted hex. The cutaway slider hides the upper hexes.";
             bool good = r.Ok && after.Invalid == 0 && reason == null && pinnedKept && vrel < 1e-3;
-            result.Headline = good ? $"Untangled: {before.Invalid} invalid hexes -> 0, min scaled Jacobian {MeshCheck.F(before.MinScaledJacobian)} -> {MeshCheck.F(after.MinScaledJacobian)}" : $"Untangle: {r.Status}, {after.Invalid} invalid hexes left";
-            result.HeadlineState = good ? RowState.Good : RowState.Bad;
+            result.Headline = good && before.Invalid == 0 ? "Nothing to untangle at this tangle (0 invalid hexes before): raise the tangle" : good ? $"Untangled: {before.Invalid} invalid hexes -> 0, min scaled Jacobian {MeshCheck.F(before.MinScaledJacobian)} -> {MeshCheck.F(after.MinScaledJacobian)}" : $"Untangle: {r.Status}, {after.Invalid} invalid hexes left";
+            result.HeadlineState = !good ? RowState.Bad : before.Invalid == 0 ? RowState.Warn : RowState.Good;
             return result;
         }
     }
