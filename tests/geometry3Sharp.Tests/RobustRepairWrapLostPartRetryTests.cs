@@ -376,8 +376,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(2, caps.Count);
             for (int i = 0; i < caps.Count; ++i) {
                 Assert.True(spent[i] > 0);
-                // (not budget / 18: the work already spent is subtracted; the carried retry holds the solidify of the first attempt, whose nodes the cap subtracts too)
-                Assert.Equal((int)((budget - spent[i] - (kids[i].Solidify != null ? kids[i].Solidify.WindingNodes : 0)) / 18), caps[i]);
+                Assert.Equal((int)((budget - spent[i]) / 18), caps[i]);                 // (not budget / 18: the work already spent is subtracted; the carried solidify is counted once)
             }
             Assert.True(spent[1] > spent[0]);                                           // (the refused x2 retry is charged to the x4 retry)
         }
@@ -511,8 +510,11 @@ namespace geometry3Sharp.Tests
             Assert.Equal(rerun.AlphaWrapTriangles, carried.AlphaWrapTriangles);
             Assert.Equal(rerun.AlphaWrapSimplified, carried.AlphaWrapSimplified);
             Assert.Equal(rerun.WrapFilledLoops, carried.WrapFilledLoops);
-            Assert.Equal(rerun.RetryCountedWork, carried.RetryCountedWork);
-            Assert.Equal(rerun.counted_work(), carried.counted_work());
+            // (the counted work is that of the work done: the carried retries do not count the solidify again, so it is less by its nodes per retry that ran)
+            long nodes = carried.Solidify.WindingNodes;
+            Assert.True(nodes > 0);
+            int retriesRun = carried.WrapAlphaEscalation == 2 ? 1 : 2;
+            Assert.Equal((retriesRun - 1) * nodes, rerun.counted_work() - carried.counted_work());
         }
 
         [Fact]
@@ -534,6 +536,25 @@ namespace geometry3Sharp.Tests
             Assert.True(carried.PhaseMilliseconds.ContainsKey("retry4_wrap"));
             Assert.False(carried.PhaseMilliseconds.Keys.Any(k => k.StartsWith("retry4_solidify") || k == "retry4_repair"));
             Assert.True(rerun.PhaseMilliseconds.Keys.Any(k => k.StartsWith("retry4_solidify")));
+        }
+
+        [Fact]
+        public void CarriedRetries_LeaveTheSharedStageMeshesUntouched()
+        {
+            double a0 = DefaultAlpha();
+            var rr = Rr(Scene(), true, a => a < 3 * a0);
+            var seen = new System.Collections.Generic.List<ulong[]>();
+            var field = typeof(MeshRobustRepair).GetField("wrapEntry", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            rr.RetryInstanceTestHook = c => {
+                object e = field.GetValue(rr);
+                var t = e.GetType();
+                seen.Add(new[] { "Input", "SolidifyFrom", "Reference" }.Select(n => Hash((DMesh3)t.GetField(n).GetValue(e))).ToArray());
+            };
+            Assert.True(rr.Apply());
+            Assert.Equal(4, rr.WrapAlphaEscalation);
+            Assert.Equal(2, seen.Count);
+            Assert.Equal(seen[0], seen[1]);       // (the refused x2 retry did not change what the x4 retry starts from)
+            Assert.Null(field.GetValue(rr));      // (released after the run)
         }
     }
 }

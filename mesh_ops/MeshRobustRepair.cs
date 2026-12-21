@@ -208,9 +208,9 @@ namespace gs
         public double WrapRelativeOffset = 3000;
         /// <summary>
         /// opt-in (default false): when the final lost-part check refuses an alpha wrap result (LostFarPart: a part of the input is covered by less than half
-        /// of its solid; holes wider than alpha let the wrap into it, #3019), the stages run again with alpha and offset multiplied by 2 and, if that is refused too,
-        /// by 4 (powers of two: scale invariant); the first retry that passes the check is the result. A wrap that passes at the default alpha is untouched, bit for bit.
-        /// Each retry runs on a copy of the instance: if none passes, or the run is cancelled, this instance is exactly as without the option (the work of the failed retries is added to counted_work). WrapAlphaEscalation reports the factor used. A retried result is coarser than the default (offset and alpha x2 or x4), see ALPHA_WRAP_LOST_PART_RETRY.md
+        /// of its solid; holes wider than alpha let the wrap into it, #3019), the alpha wrap stage runs again with alpha and offset multiplied by 2 and, if that is refused too,
+        /// by 4 (powers of two: scale invariant); the first retry that passes the check is the result. The stages before the wrap (repair, exact resolve, solidify and their checks) do not depend on alpha and are not run again: the retry holds the first attempt's outputs of them (Solidify, FallbackReason, SolidifyReason, ...), #3104. A wrap that passes at the default alpha is untouched, bit for bit.
+        /// Each retry runs on a copy of the instance, which holds the first attempt's outputs of the stages before the wrap: if none passes, or the run is cancelled, this instance is exactly as without the option (the work of the failed retries is added to counted_work). WrapAlphaEscalation reports the factor used. A retried result is coarser than the default (offset and alpha x2 or x4), see ALPHA_WRAP_LOST_PART_RETRY.md
         /// </summary>
         public bool WrapLostPartRetry = false;
         /// <summary> the factor on alpha and offset of the retry that gave the result (WrapLostPartRetry): 1 if the default alpha was used or no retry passed </summary>
@@ -1575,7 +1575,7 @@ namespace gs
             return ok;
         }
 
-        // WrapLostPartRetry: the stages again with alpha and offset x2, then x4, after the final lost-part check refused an alpha wrap. True with
+        // WrapLostPartRetry: the wrap stage again (the stages before it are carried over, #3104) with alpha and offset x2, then x4, after the final lost-part check refused an alpha wrap. True with
         // the first retry whose result passes the check (ResultReason empty, WrapAlphaEscalation the factor), taken over by adopt_retry; otherwise false and
         // this instance is untouched (the retries ran on copies)
         // (tests: ForceLostPartForTests(UsedAlpha of the wrap, 0 for another result) true makes the final check refuse that result, whatever its solid)
@@ -1644,14 +1644,15 @@ namespace gs
             c.ExactRoundingEdits = new List<Index2i>(ExactRoundingEdits);
             c.VolumeCheckStats = new List<MeshRepairMetrics.VolumeCheckStats>(VolumeCheckStats);
             c.PhaseMilliseconds = new Dictionary<string, long>();
-            c.phase_timer = new Stopwatch();
+            c.phase_timer = Stopwatch.StartNew();      // (the wrap stage's first end_phase reads it)
             c.lostPartInput = wrapEntry.LostPartInput;
             c.lostPartCheckedInput = null;
             c.lostPartCheckedMesh = null;
             c.lostPartCheckedStamp = 0;
             c.LostPartCallsRun = 0;
             c.RetryCountedWork = 0;
-            c.retryPriorWork = retryPriorWork + counted_work() - ClusterCountedWork;
+            // (the first attempt's solidify nodes are in counted_work() and in the Solidify the copy holds, which the cap subtracts again: counted once, as the solidify ran once)
+            c.retryPriorWork = retryPriorWork + counted_work() - ClusterCountedWork - (Solidify != null ? Solidify.WindingNodes : 0);
             c.UsedAlphaWrap = false;
             c.WrapFilledLoops = c.WrapFillCandidateLoops = 0;
             c.AlphaWrapTriangles = 0;
@@ -1726,7 +1727,8 @@ namespace gs
                     adopt_retry(c);
                     return true;
                 }
-                RetryCountedWork += c.counted_work() - ClusterCountedWork;      // (a retry that is kept counts as the result)
+                // (a retry that is kept counts as the result; a carried one did not run the solidify again: its nodes are counted once, with the first attempt)
+                RetryCountedWork += c.counted_work() - ClusterCountedWork - (carry && c.Solidify != null ? c.Solidify.WindingNodes : 0);
             }
             return false;
         }
@@ -2108,6 +2110,7 @@ namespace gs
         }
 
         // what the alpha wrap stage reads from the stages before it (input of apply_core, the solid the fallbacks start from, the reference, the per-part guard's parts)
+        // (the meshes are shared by the retries and the first attempt: the wrap stage must treat them as read-only; a test hashes them across the retries)
         sealed class WrapEntry
         {
             public DMesh3 Input, SolidifyFrom, Reference, LostPartInput;
