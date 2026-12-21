@@ -7362,7 +7362,7 @@ namespace g3
         // the crossings of the triangles at u, with u at p (keys LockedKey of the two triangle ids); false, with the set incomplete, if there are more
         // than most, or if a triangle at u is degenerate there that is not degenerate now
         [MethodImpl(JitHints.Optimize)]
-        bool star_crossings(int u, Vector3d p, int most, HashSet<long> result)
+        internal bool star_crossings(int u, Vector3d p, int most, HashSet<long> result)
         {
             result.Clear();
             sync_near();

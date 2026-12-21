@@ -79,6 +79,19 @@ namespace geometry3Sharp.Tests
             Assert.Equal(off.Rounding.JointMoves + 1, r.JointMoves);
             Assert.Equal(off.Rounding.Moves + 1, r.Moves);
             Assert.InRange(r.ConflictSearchProposals, 2, r.ConflictEvaluationsPerDefect);
+            // two vertices moved, no triangle changed; both by their room (as the repair without the stage left it) over the same power of two
+            DMesh3 x = off.Rounding.Mesh, y = r.Mesh;
+            Assert.Equal(x.TriangleCount, y.TriangleCount);
+            foreach (int t in x.TriangleIndices())
+                Assert.Equal(x.GetTriangle(t), y.GetTriangle(t));
+            List<int> moved = x.VertexIndices().Where(v => x.GetVertex(v) != y.GetVertex(v)).ToList();
+            Assert.Equal(2, moved.Count);
+            double[] level = moved.Select(v => Math.Log(x.GetVertex(v).Distance(y.GetVertex(v)) / off.Rounding.room_at(v), 2)).ToArray();
+            // (the steps are a few units in the last place of these UTM coordinates, so the lengths are the sizes only roughly)
+            Assert.InRange(Math.Abs(level[0] - Math.Round(level[0])), 0, 0.4);
+            Assert.InRange(Math.Abs(level[1] - Math.Round(level[1])), 0, 0.4);
+            Assert.Equal(Math.Round(level[0]), Math.Round(level[1]));
+            Assert.InRange(level[0], -7.5, 0.1);
         }
 
         [Fact]
@@ -126,6 +139,23 @@ namespace geometry3Sharp.Tests
             ExactMeshBoolean serial = Crossing(serial: true);
             Assert.Equal("", Invariance.Difference(first, serial.Result));
             Assert.Equal(op.Rounding.ConflictSearchProposals, serial.Rounding.ConflictSearchProposals);
+        }
+
+        [Fact]
+        public void StarCrossings_LeavesNoProposedPosition()
+        {
+            // a position that makes a triangle degenerate is refused, and again when asked twice: the first question leaves nothing behind
+            // (else the triangle would count as degenerate before)
+            DMesh3 m = DegenerateFamilies.Sphere(4);
+            var r = new MeshRoundingRepair(m) { SharedPositionsTouch = true };
+            Assert.True(r.Apply());
+            int u = m.VertexIndices().First(), w = m.VtxVerticesItr(u).First();
+            var found = new HashSet<long>(EdgeKeyComparer.Instance);
+            Assert.True(r.star_crossings(u, m.GetVertex(u), 0, found));
+            Assert.Empty(found);
+            Assert.False(r.star_crossings(u, m.GetVertex(w), int.MaxValue, found));
+            Assert.False(r.star_crossings(u, m.GetVertex(w), int.MaxValue, found));
+            Assert.True(r.star_crossings(u, m.GetVertex(u), 0, found));
         }
 
         // #3194: seed 1040110 of MetamorphicGapOffsetRepairTests.Nightly_R3R5R6_OffsetRepairWrapRemesh_SeedsOfTheDay
