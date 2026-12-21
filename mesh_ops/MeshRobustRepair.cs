@@ -584,6 +584,8 @@ namespace gs
         void end_phase(string name)
         {
             add_phase(name, phase_timer.ElapsedMilliseconds);
+            long pq = System.Threading.Interlocked.Exchange(ref DMeshAABBTree3.ProbeQueries, 0), pt = System.Threading.Interlocked.Exchange(ref DMeshAABBTree3.ProbeExactTris, 0);
+            if (pq > 0) { add_phase("wq." + name, pq); add_phase("wt." + name, pt); }
             phase_timer.Restart();
         }
         void add_phase(string name, long ms)

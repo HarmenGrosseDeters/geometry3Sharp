@@ -1637,8 +1637,12 @@ namespace g3
         /// not used where its fifth power of the distance leaves the normal range (exact sums: right, but slow), and the
         /// cache's own sums can lose the last bits.
         /// </summary>
+        /// <summary> PROBE ONLY, never merged: fast winding queries and exactly summed triangles of the whole process </summary>
+        public static long ProbeQueries, ProbeExactTris;
+
         public virtual double FastWindingNumber(Vector3d p)
         {
+            System.Threading.Interlocked.Increment(ref ProbeQueries);
             if (mesh_timestamp != mesh.ShapeTimestamp)
                 throw new Exception("DMeshAABBTree3.FastWindingNumber: mesh has been modified since tree construction");
 
@@ -1655,9 +1659,8 @@ namespace g3
 
             // (the flat traversal makes the same decisions and sums the same terms in the same order as branch_fast_winding_num:
             // the value is the same bit for bit; FastWindingForceScalar takes the reference path)
-            double sum = (fast_winding_flat != null && FastWindingForceScalar == false && FWNBeta >= 1.7320508075688772)
-                ? flat_fast_winding_num(root_index, ref p)
-                : branch_fast_winding_num(root_index, p);
+            // (probe: always the reference traversal, which counts; same value bit for bit)
+            double sum = branch_fast_winding_num(root_index, p);
             return sum;
         }
 
@@ -1670,6 +1673,7 @@ namespace g3
             int idx = box_to_index[iBox];
             if (idx < triangles_end) {            // triange-list case, array is [N t1 t2 ... tN]
                 int num_tris = index_list[idx];
+                System.Threading.Interlocked.Add(ref ProbeExactTris, num_tris);
                 Vector3d[] verts = fast_winding_leaf_vertices;
                 int i = 1;
 #if NET8_0_OR_GREATER
