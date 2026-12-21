@@ -627,7 +627,7 @@ namespace LigniteDesktop
                         Vector2 dir = ahead - p;
                         float hdg = dir.LengthSquared() > 1e-4f ? MathF.Atan2(dir.Y, dir.X) : agent.BswHeading;
                         float normal = hdg + sideSign * MathF.PI * 0.5f;
-                        Vector2 spPos = p + new Vector2(MathF.Cos(normal), MathF.Sin(normal)) * (float)SpreaderAgent.BridgeLengthM;
+                        Vector2 spPos = p + new Vector2(MathF.Cos(normal), MathF.Sin(normal)) * (float)SpreaderAgent.BridgePerpOffsetM;
                         float lift = agent.Mode == DumpMode.Hochschuettung ? 8f : -4f;
                         float dumpFloor = store.SampleHeight(p.X, p.Y) + lift - 10f;
                         sectors.Add(new OverlaySector(spPos, normal, agent.SlewHalfArcRad, agent.SlewHalfArcRad,

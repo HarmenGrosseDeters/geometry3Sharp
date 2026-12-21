@@ -346,7 +346,7 @@ namespace LigniteDesktop
         /// </summary>
         public static List<Vector2> PlanConveyorRoute(DgmTileStore s, Vector2 from, Vector2 to, float maxSlopeDeg = 16f)
         {
-            if (s == null || s.Tiles == null || Vector2.Distance(from, to) < 40f)
+            if (s == null || s.Tiles == null || Vector2.Distance(from, to) < 40f || !float.IsFinite(maxSlopeDeg) || maxSlopeDeg <= 0f)
                 return new List<Vector2> { from, to };
 
             // Prefer real Hambach typical (~2 deg) and ramp-p75 (~5.5 deg) grades (#3146 Phase 2) before climbing to the 16 deg ceiling.

@@ -33,6 +33,9 @@ namespace LigniteDesktop
         public const double BridgeLengthM = 130.0;
         /// <summary> Pivot-dependent perpendicular offset of the spreader crawler track from the dump bench rail (#3146 Phase 2: 8-75 m range). </summary>
         public const double BridgePerpOffsetM = 45.0;
+        /// <summary> Along-rail projection of the <see cref="BridgeLengthM"/> receiving bridge at <see cref="BridgePerpOffsetM"/> perpendicular offset. </summary>
+        public static readonly double BridgeAlongOffsetM =
+            Math.Sqrt(Math.Max(0.0, BridgeLengthM * BridgeLengthM - BridgePerpOffsetM * BridgePerpOffsetM));
         public const double CrestSetbackM = 28.0;
         /// <summary> Maximum traversable terrain slope for a 5,000 t crawler-mounted spreader (degrees). </summary>
         public const double MaxCrawlerSlopeDeg = 7.0;
@@ -544,7 +547,7 @@ namespace LigniteDesktop
             double by = Math.Clamp(candBsw.Y, 20.0, store.HeightMetres - 20.0);
             double candBswZ = store.SampleHeight(bx, by);
 
-            // the spreader's own crawler path (allows Tiefschuettung edge offset without stalling)
+            // the spreader's own crawler path at perpendicular offset BridgePerpOffsetM (consistent with DumpRoomM3, MaxBridgeInclineTan, and shift tracks)
             float sideSign = DumpToRight ? -1f : 1f;
             float dumpNormal = BswHeading + sideSign * MathF.PI * 0.5f;
             Vector2 candSp = candBsw + new Vector2(MathF.Cos(dumpNormal), MathF.Sin(dumpNormal)) * (float)BridgePerpOffsetM;
@@ -564,7 +567,9 @@ namespace LigniteDesktop
             Vector2 dir = ahead - behind;
             BswHeading = dir.LengthSquared() > 1e-4f ? MathF.Atan2(dir.Y, dir.X) : 0f;
 
-            // Spreader stands offset from the BSW rail by BridgePerpOffsetM on the dump side (physical bridge length is BridgeLengthM = 130 m)
+            // Live crawler simulation keeps the spreader perpendicular at BridgePerpOffsetM = 45 m
+            // (matching DumpRoomM3, MaxBridgeInclineTan, RefreshBenchPlanum, and shift tracks; avoids bench-end overhang).
+            // Physical BridgeLengthM = 130 m governs bridge incline limits and the initial pivot-angled network layouts.
             float sideSign = DumpToRight ? -1f : 1f;
             float dumpNormal = BswHeading + sideSign * MathF.PI * 0.5f;
             Pos = BswPos + new Vector2(MathF.Cos(dumpNormal), MathF.Sin(dumpNormal)) * (float)BridgePerpOffsetM;

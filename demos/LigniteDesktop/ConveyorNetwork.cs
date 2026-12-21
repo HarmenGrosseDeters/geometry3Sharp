@@ -643,8 +643,14 @@ namespace LigniteDesktop
                     : Vector2.UnitX;
                 Vector2 dumpPerp = new Vector2(-dumpDir.Y, dumpDir.X);
                 float perpM = (float)SpreaderAgent.BridgePerpOffsetM;
-                float alongM = MathF.Sqrt(MathF.Max(0f, (float)(SpreaderAgent.BridgeLengthM * SpreaderAgent.BridgeLengthM - SpreaderAgent.BridgePerpOffsetM * SpreaderAgent.BridgePerpOffsetM)));
-                Vector2 spPos = ClampPt(dumpStart + dumpDir * alongM + dumpPerp * perpM);
+                float alongM = (float)SpreaderAgent.BridgeAlongOffsetM;
+                Vector2 candPos = dumpStart + dumpDir * alongM + dumpPerp * perpM;
+                if (store != null && (candPos.X < 40f || candPos.X > (float)store.WidthMetres - 40f || candPos.Y < 40f || candPos.Y > (float)store.HeightMetres - 40f)) {
+                    Vector2 altPos = dumpStart - dumpDir * alongM + dumpPerp * perpM;
+                    if (altPos.X >= 40f && altPos.X <= (float)store.WidthMetres - 40f && altPos.Y >= 40f && altPos.Y <= (float)store.HeightMetres - 40f)
+                        candPos = altPos;
+                }
+                Vector2 spPos = ClampPt(candPos);
                 var bsw = new ConveyorNode($"bsw_{sid}", ConveyorNodeKind.TripperCarBsw, dumpStart, Elev(dumpStart));
                 var spNode = new ConveyorNode(sid, ConveyorNodeKind.Spreader, spPos, Elev(spPos));
                 Nodes.Add(bsw);
@@ -781,6 +787,12 @@ namespace LigniteDesktop
             }
         }
 
+        /// <summary>
+        /// Syncs the BSW and spreader nodes (and their connecting bridge segment) to the live simulated positions.
+        /// Note: <see cref="SpreaderAgent.SyncPoseFromBsw"/> tracks the perpendicular crawler offset
+        /// (<see cref="SpreaderAgent.BridgePerpOffsetM"/> = 45 m), whereas initial network layouts use the angled
+        /// physical bridge length (<see cref="SpreaderAgent.BridgeLengthM"/> = 130 m).
+        /// </summary>
         public void UpdateBswAndSpreader(DgmTileStore store, Vector2 bswPos, Vector2 spreaderPos, string spreaderId = null)
         {
             ConveyorNode bsw = spreaderId != null && BswBySpreaderId.TryGetValue(spreaderId, out var bn) ? bn : TripperBsw;
@@ -1187,17 +1199,19 @@ namespace LigniteDesktop
         public double[] BeltGradesDeg { get; init; } = Array.Empty<double>();
         public double MedianChainLengthM => Quantile(HubToTerminalChainLengthsM, 0.5);
         public double MedianTransferAngleDeg => Quantile(TransferDeflectionAnglesDeg, 0.5);
-        public double MaxTransferAngleDeg => TransferDeflectionAnglesDeg.Length == 0 ? 0.0 : TransferDeflectionAnglesDeg.Max();
+        public double MaxTransferAngleDeg => TransferDeflectionAnglesDeg.Length == 0 ? double.NaN : TransferDeflectionAnglesDeg.Max();
         public int HairpinCount => TransferDeflectionAnglesDeg.Count(a => a > ConveyorLayoutRules.MaxTransferDeflectionDeg);
         public double MedianDumpSpacingM => Quantile(DumpBenchSpacingsM, 0.5);
         public double MedianFaceSpacingM => Quantile(FaceBenchSpacingsM, 0.5);
         public double MedianSpreaderBridgeM => Quantile(SpreaderBridgeLengthsM, 0.5);
         public double MedianGradeDeg => Quantile(BeltGradesDeg, 0.5);
         public double P95GradeDeg => Quantile(BeltGradesDeg, 0.95);
-        public double MaxGradeDeg => BeltGradesDeg.Length == 0 ? 0.0 : BeltGradesDeg.Max();
+        public double MaxGradeDeg => BeltGradesDeg.Length == 0 ? double.NaN : BeltGradesDeg.Max();
 
         public static double Quantile(double[] values, double p)
         {
+            if (double.IsNaN(p) || !double.IsFinite(p))
+                throw new ArgumentOutOfRangeException(nameof(p), "Quantile probability p must be finite.");
             if (values == null || values.Length == 0) return double.NaN;
             var s = (double[])values.Clone();
             Array.Sort(s);
@@ -1229,6 +1243,8 @@ namespace LigniteDesktop
         public const double TransferTargetDeg = 50.0;
         /// <summary> Hard anti-hairpin ceiling (#3146 Phase 2 max observed deflection: 104.7 deg). </summary>
         public const double MaxTransferDeflectionDeg = 105.0;
+        /// <summary> Minimum feasible hub-to-terminal chain length before throwing on an undersized domain. </summary>
+        public const double MinFeasibleChainLengthM = 400.0;
 
         /// <summary>
         /// Builds a deterministic long-haul conveyor network targeting ~6 km hub-to-terminal chains,
@@ -1264,6 +1280,7 @@ namespace LigniteDesktop
             double minSide = Math.Min(w, h);
             double margin = Math.Min(150.0, 0.05 * minSide);
             double elev(Vector2 p) => store.SampleHeight(p.X, p.Y);
+            bool InBounds(Vector2 p) => p.X >= margin - 1e-3 && p.X <= w - margin + 1e-3 && p.Y >= margin - 1e-3 && p.Y <= h - margin + 1e-3;
             Vector2 ClampPt(Vector2 p) => new Vector2(
                 Math.Clamp(p.X, (float)margin, (float)(w - margin)),
                 Math.Clamp(p.Y, (float)margin, (float)(h - margin)));
@@ -1276,16 +1293,14 @@ namespace LigniteDesktop
             static Vector2 LeftPerp(Vector2 u) => new Vector2(-u.Y, u.X);
 
             // Place central distribution hub near the midpoint so both SW->hub face chains and hub->NE dump chains
-            // can reach ~6 km strictly forward inside a 10x10 km domain with zero hairpins.
+            // can reach ~6 km strictly forward inside a 10x10 km domain with zero hairpins and zero leg skew.
             Vector2 bvPos = new Vector2((float)(w * 0.515), (float)(h * 0.50));
             double inHeadingDeg = 35.0;
             double outHeadingDeg = inHeadingDeg - transferAngleDeg; // exact transferAngleDeg turn across hub!
             Vector2 uIn = Dir(inHeadingDeg);
             Vector2 uOut = Dir(outHeadingDeg);
             Vector2 nIn = LeftPerp(uIn);
-            Vector2 nOut = LeftPerp(uOut);
 
-            // Compute feasible chain length inside the domain margins for both face and dump wings.
             double fL1Frac = 1600.0 / 6000.0, fL2Frac = 2000.0 / 6000.0, fL3Frac = 1800.0 / 6000.0, benchFrac = 600.0 / 6000.0;
             Vector2 fU1 = Dir(inHeadingDeg);
             Vector2 fU2 = Dir(inHeadingDeg + transferAngleDeg);
@@ -1295,6 +1310,7 @@ namespace LigniteDesktop
             Vector2 dU1 = uOut;
             Vector2 dU2 = Dir(outHeadingDeg + transferAngleDeg);
             Vector2 dU3 = Dir(outHeadingDeg + 2.0 * transferAngleDeg);
+            Vector2 nDumpBench = LeftPerp(dU3);
             Vector2 dUnitDisp = dU1 * (float)fL3Frac + dU2 * (float)fL2Frac + dU3 * (float)(fL1Frac + benchFrac);
 
             double maxFaceSpan = double.PositiveInfinity;
@@ -1302,16 +1318,40 @@ namespace LigniteDesktop
             double faceHalfSpan = 0.5 * (excavatorCount - 1) * faceSpacingM;
             double dumpHalfSpan = 0.5 * (spreaderCount - 1) * dumpSpacingM;
 
+            // Check both SW (face) and NE (dump, including spreader bridge reach) margins using the actual shift normals.
+            float perpM = (float)SpreaderAgent.BridgePerpOffsetM;
+            float alongM = (float)SpreaderAgent.BridgeAlongOffsetM;
+            float bridgePadX = Math.Abs(dU3.X) * alongM + Math.Abs(nDumpBench.X) * perpM;
+            float bridgePadY = Math.Abs(dU3.Y) * alongM + Math.Abs(nDumpBench.Y) * perpM;
+
             if (fUnitDisp.X > 1e-4f) maxFaceSpan = Math.Min(maxFaceSpan, (bvPos.X - margin - Math.Abs(nIn.X) * faceHalfSpan) / fUnitDisp.X);
             if (fUnitDisp.Y > 1e-4f) maxFaceSpan = Math.Min(maxFaceSpan, (bvPos.Y - margin - Math.Abs(nIn.Y) * faceHalfSpan) / fUnitDisp.Y);
-            if (dUnitDisp.X > 1e-4f) maxDumpSpan = Math.Min(maxDumpSpan, (w - margin - bvPos.X - Math.Abs(nOut.X) * dumpHalfSpan) / dUnitDisp.X);
-            if (dUnitDisp.Y > 1e-4f) maxDumpSpan = Math.Min(maxDumpSpan, (h - margin - bvPos.Y - Math.Abs(nOut.Y) * dumpHalfSpan) / dUnitDisp.Y);
+            if (dUnitDisp.X > 1e-4f) maxDumpSpan = Math.Min(maxDumpSpan, (w - margin - bvPos.X - Math.Abs(nDumpBench.X) * dumpHalfSpan - bridgePadX) / dUnitDisp.X);
+            if (dUnitDisp.Y > 1e-4f) maxDumpSpan = Math.Min(maxDumpSpan, (h - margin - bvPos.Y - Math.Abs(nDumpBench.Y) * dumpHalfSpan - bridgePadY) / dUnitDisp.Y);
 
-            double chainLen = Math.Max(400.0, Math.Min(targetChainLengthM, Math.Min(maxFaceSpan, maxDumpSpan)));
+            double feasibleLen = Math.Min(maxFaceSpan, maxDumpSpan);
+            if (!(feasibleLen >= MinFeasibleChainLengthM))
+                throw new ArgumentException(
+                    $"Domain {w:F0}x{h:F0} m cannot fit {excavatorCount} face ({faceSpacingM:F0} m) and {spreaderCount} dump ({dumpSpacingM:F0} m) chains " +
+                    $"without violating transfer-angle limits (max feasible chain length {feasibleLen:F0} m < {MinFeasibleChainLengthM:F0} m).");
+
+            double chainLen = Math.Min(targetChainLengthM, feasibleLen);
             float l1 = (float)(chainLen * fL1Frac);
             float l2 = (float)(chainLen * fL2Frac);
             float l3 = (float)(chainLen * fL3Frac);
             float lb = (float)(chainLen * benchFrac);
+
+            // Also verify hub gantry bays themselves fit within domain bounds.
+            for (int i = 0; i < excavatorCount; ++i) {
+                float off = (float)((i - 0.5 * (excavatorCount - 1)) * faceSpacingM);
+                if (!InBounds(bvPos + nIn * off))
+                    throw new ArgumentException($"Face hub gantry offset ({off:F0} m) exceeds domain {w:F0}x{h:F0} m.");
+            }
+            for (int j = 0; j < spreaderCount; ++j) {
+                float off = (float)((j - 0.5 * (spreaderCount - 1)) * dumpSpacingM);
+                if (!InBounds(bvPos + nDumpBench * off))
+                    throw new ArgumentException($"Dump hub gantry offset ({off:F0} m) exceeds domain {w:F0}x{h:F0} m.");
+            }
 
             var net = new ConveyorNetwork();
             var bvNode = new ConveyorNode("bv", ConveyorNodeKind.Bandverteiler, bvPos, elev(bvPos));
@@ -1324,17 +1364,16 @@ namespace LigniteDesktop
             net.Segments.Add(coalSeg);
             net.SetHubRoots(bvNode, bunkerNode, coalSeg);
 
-            // Face chains (SW -> hub gantry bay): spaced exactly faceSpacingM perpendicular apart.
-            var hubBays = new List<ConveyorNode>(Math.Max(excavatorCount, spreaderCount));
+            // Face chains (SW -> hub gantry bay): every leg shifted uniformly by nIn * off so every transfer is EXACTLY transferAngleDeg.
             for (int i = 0; i < excavatorCount; ++i) {
                 string id = $"Bagger_{i + 1}";
                 float off = (float)((i - 0.5 * (excavatorCount - 1)) * faceSpacingM);
                 Vector2 shift = nIn * off;
-                Vector2 hubIn = ClampPt(bvPos + shift);
-                Vector2 p2 = ClampPt(hubIn - fU3 * l3);
-                Vector2 p1 = ClampPt(p2 - fU2 * l2);
-                Vector2 b1 = ClampPt(p1 - fU1 * l1);
-                Vector2 b0 = ClampPt(b1 - fU1 * lb);
+                Vector2 hubIn = bvPos + shift;
+                Vector2 p2 = hubIn - fU3 * l3;
+                Vector2 p1 = p2 - fU2 * l2;
+                Vector2 b1 = p1 - fU1 * l1;
+                Vector2 b0 = b1 - fU1 * lb;
 
                 var hopper = new ConveyorNode($"hopper_{id}", ConveyorNodeKind.HopperCar, b0, elev(b0));
                 var drive = new ConveyorNode($"drive_{id}", ConveyorNodeKind.FaceDriveStation, b1, elev(b1));
@@ -1342,12 +1381,13 @@ namespace LigniteDesktop
                 net.Nodes.Add(hopper);
                 net.Nodes.Add(drive);
                 net.Nodes.Add(bayNode);
-                hubBays.Add(bayNode);
 
                 var benchSeg = new ConveyorSegment($"Strossenband ({id})", hopper, drive, new List<Vector2> { b0, b1 }, isShiftable: true);
                 var trunkSeg = new ConveyorSegment($"Sammelband ({id})", drive, bayNode, new List<Vector2> { b1, p1, p2, hubIn }, isShiftable: false);
+                var hubBusIn = new ConveyorSegment($"HubBus in ({id})", bayNode, bvNode, new List<Vector2> { hubIn, bvPos }, isShiftable: false);
                 net.Segments.Add(benchSeg);
                 net.Segments.Add(trunkSeg);
+                net.Segments.Add(hubBusIn);
                 net.FaceBenchByExcavatorId[id] = benchSeg;
                 net.FaceSegmentsById[id] = benchSeg;
                 net.HopperByExcavatorId[id] = hopper;
@@ -1358,40 +1398,33 @@ namespace LigniteDesktop
                 if (i == 0) net.SetPrimaryFace(hopper, benchSeg);
             }
 
-            // Dump chains (hub gantry bay -> NE): spaced exactly dumpSpacingM perpendicular apart,
-            // with 130 m pivot-angled BSW -> Absetzer receiving bridges (45 m perpendicular offset).
-            Vector2 nDumpBench = LeftPerp(dU3);
-            float perpM = (float)SpreaderAgent.BridgePerpOffsetM;
-            float alongM = MathF.Sqrt(MathF.Max(0f, (float)(SpreaderAgent.BridgeLengthM * SpreaderAgent.BridgeLengthM - SpreaderAgent.BridgePerpOffsetM * SpreaderAgent.BridgePerpOffsetM)));
+            // Dump chains (hub gantry bay -> NE): every leg shifted uniformly by nDumpBench * off so every transfer is EXACTLY transferAngleDeg
+            // and adjacent parallel dump benches are spaced EXACTLY dumpSpacingM apart, with zero orphan nodes for any exc/spr counts.
             for (int j = 0; j < spreaderCount; ++j) {
                 string sid = $"Absetzer_{j + 1}";
                 float off = (float)((j - 0.5 * (spreaderCount - 1)) * dumpSpacingM);
                 Vector2 benchShift = nDumpBench * off;
-                // Anchor dump chain at matching hub bay when available so face->hub->dump turns cleanly by transferAngleDeg (no hairpin!).
-                Vector2 hubOut = j < hubBays.Count ? hubBays[j].Position : ClampPt(bvPos + benchShift);
-                ConveyorNode fromNode = j < hubBays.Count ? hubBays[j] : net.Bandverteiler;
-                if (j >= hubBays.Count) {
-                    var bayNode = new ConveyorNode($"hub_out_{sid}", ConveyorNodeKind.Bandverteiler, hubOut, elev(hubOut));
-                    net.Nodes.Add(bayNode);
-                    fromNode = bayNode;
-                }
-                Vector2 q1 = ClampPt(hubOut + dU1 * l3);
-                Vector2 q2 = ClampPt(q1 + dU2 * l2);
-                Vector2 d0 = ClampPt(bvPos + dU1 * l3 + dU2 * l2 + dU3 * l1 + benchShift);
-                Vector2 d1 = ClampPt(d0 + dU3 * lb);
+                Vector2 hubOut = bvPos + benchShift;
+                Vector2 q1 = hubOut + dU1 * l3;
+                Vector2 q2 = q1 + dU2 * l2;
+                Vector2 d0 = q2 + dU3 * l1;
+                Vector2 d1 = d0 + dU3 * lb;
 
-                Vector2 spPerp = LeftPerp(dU3);
-                Vector2 spPos = ClampPt(d0 + dU3 * alongM + spPerp * perpM);
+                Vector2 spPos = d0 + dU3 * alongM + nDumpBench * perpM;
+                var bayNode = new ConveyorNode($"hub_out_{sid}", ConveyorNodeKind.Bandverteiler, hubOut, elev(hubOut));
                 var bsw = new ConveyorNode($"bsw_{sid}", ConveyorNodeKind.TripperCarBsw, d0, elev(d0));
                 var spNode = new ConveyorNode(sid, ConveyorNodeKind.Spreader, spPos, elev(spPos));
+                net.Nodes.Add(bayNode);
                 net.Nodes.Add(bsw);
                 net.Nodes.Add(spNode);
 
-                var linkSeg = new ConveyorSegment($"Verbindungsband -> {sid}", fromNode, bsw, new List<Vector2> { hubOut, q1, q2, d0 }, isShiftable: false);
+                var hubBusOut = new ConveyorSegment($"HubBus out ({sid})", bvNode, bayNode, new List<Vector2> { bvPos, hubOut }, isShiftable: false);
+                var linkSeg = new ConveyorSegment($"Verbindungsband -> {sid}", bayNode, bsw, new List<Vector2> { hubOut, q1, q2, d0 }, isShiftable: false);
                 var dumpSeg = new ConveyorSegment($"Kippstrossenband ({sid})", bsw, bsw, new List<Vector2> { d0, d1 }, isShiftable: true);
                 var bridgeSeg = new ConveyorSegment($"BSW -> {sid}", bsw, spNode, new List<Vector2> { d0, spPos }, isShiftable: false);
                 linkSeg.CapacityBankM3PerHour = net.SpreaderLineCapacityBankM3PerHour;
                 bridgeSeg.CapacityBankM3PerHour = net.SpreaderLineCapacityBankM3PerHour;
+                net.Segments.Add(hubBusOut);
                 net.Segments.Add(linkSeg);
                 net.Segments.Add(dumpSeg);
                 net.Segments.Add(bridgeSeg);
@@ -1407,7 +1440,7 @@ namespace LigniteDesktop
 
             if (gradeBelts) {
                 foreach (var seg in net.Segments) {
-                    if (seg.Points.Count < 2 || seg.Name.StartsWith("BSW ->")) continue;
+                    if (seg.Points.Count < 2 || seg.Name.StartsWith("BSW ->") || seg.Name.StartsWith("HubBus ")) continue;
                     TerrainPlanner.GradeBeltLine(store, seg.Points, TerrainPlanner.BeltMaxGradeDeg, usePlan: false);
                 }
             }
@@ -1444,12 +1477,18 @@ namespace LigniteDesktop
                 }
                 return best;
             }
+            bool IsExternalGroundBelt(ConveyorSegment s)
+                => s.Points.Count >= 2
+                && !s.IsCoalBranch
+                && !s.Name.StartsWith("BSW ->", StringComparison.Ordinal)
+                && !s.Name.StartsWith("Beladegeraet", StringComparison.Ordinal)
+                && !s.Name.StartsWith("HubBus ", StringComparison.Ordinal);
 
             var chainLens = new List<double>();
             var chainXfers = new List<int>();
             foreach (var kv in net.FaceBenchByExcavatorId) {
                 var bench = kv.Value;
-                var trunk = net.Segments.FirstOrDefault(s => s.From == bench.To && !s.IsCoalBranch);
+                var trunk = net.Segments.FirstOrDefault(s => s.From == bench.To && IsExternalGroundBelt(s));
                 if (trunk == null) continue;
                 int xf = 0;
                 for (int i = 1; i < trunk.Points.Count - 1; ++i)
@@ -1459,7 +1498,7 @@ namespace LigniteDesktop
             }
             foreach (var kv in net.DumpBenchBySpreaderId) {
                 var dump = kv.Value;
-                var link = net.Segments.FirstOrDefault(s => s.To == dump.From && s.Name.StartsWith("Verbindungsband"));
+                var link = net.Segments.FirstOrDefault(s => s.To == dump.From && s.Name.StartsWith("Verbindungsband", StringComparison.Ordinal));
                 if (link == null) continue;
                 int xf = 0;
                 for (int i = 1; i < link.Points.Count - 1; ++i)
@@ -1470,17 +1509,28 @@ namespace LigniteDesktop
 
             var angles = new List<double>();
             foreach (var seg in net.Segments) {
+                if (!IsExternalGroundBelt(seg)) continue;
                 for (int i = 1; i < seg.Points.Count - 1; ++i) {
                     double a = DeflDeg(seg.Points[i - 1], seg.Points[i], seg.Points[i + 1]);
                     if (a >= 5.0) angles.Add(a);
                 }
             }
             foreach (var node in net.Nodes) {
-                var inc = net.Segments.Where(s => s.To == node && s.To != s.From && s.Points.Count >= 2 && !s.Name.StartsWith("BSW ->")).ToList();
-                var outg = net.Segments.Where(s => s.From == node && s.To != s.From && s.Points.Count >= 2 && !s.Name.StartsWith("BSW ->") && !s.IsCoalBranch).ToList();
+                var inc = net.Segments.Where(s => s.To == node && s.To != s.From && IsExternalGroundBelt(s)).ToList();
+                var outg = net.Segments.Where(s => s.From == node && s.To != s.From && IsExternalGroundBelt(s)).ToList();
                 foreach (var s1 in inc)
-                    foreach (var s2 in outg)
-                        angles.Add(DeflDeg(s1.Points[s1.Points.Count - 2], s1.Points[s1.Points.Count - 1], s2.Points[1]));
+                    foreach (var s2 in outg) {
+                        double a = DeflDeg(s1.Points[s1.Points.Count - 2], s1.Points[s1.Points.Count - 1], s2.Points[1]);
+                        if (a >= 5.0) angles.Add(a);
+                    }
+            }
+            // Include the hub gantry transition angle between incoming face trunks and outgoing dump trunks.
+            var hubInc = net.Segments.Where(s => s.Name.StartsWith("Sammelband", StringComparison.Ordinal) && s.Points.Count >= 2).ToList();
+            var hubOut = net.Segments.Where(s => s.Name.StartsWith("Verbindungsband", StringComparison.Ordinal) && s.Points.Count >= 2).ToList();
+            if (hubInc.Count > 0 && hubOut.Count > 0) {
+                double aHub = DeflDeg(hubInc[0].Points[hubInc[0].Points.Count - 2], hubInc[0].Points[hubInc[0].Points.Count - 1],
+                    hubInc[0].Points[hubInc[0].Points.Count - 1] + (hubOut[0].Points[1] - hubOut[0].Points[0]));
+                if (aHub >= 5.0) angles.Add(aHub);
             }
 
             List<double> NnSpacings(ICollection<ConveyorSegment> segs)
@@ -1505,7 +1555,7 @@ namespace LigniteDesktop
             var grades = new List<double>();
             if (store != null) {
                 foreach (var seg in net.Segments) {
-                    if (seg.Name.StartsWith("BSW ->") || seg.Name.StartsWith("Beladegeraet")) continue;
+                    if (!IsExternalGroundBelt(seg) && !seg.IsCoalBranch) continue;
                     for (int i = 0; i < seg.Points.Count - 1; ++i) {
                         float sl = Vector2.Distance(seg.Points[i], seg.Points[i + 1]);
                         int steps = Math.Max(1, (int)(sl / 10f));
