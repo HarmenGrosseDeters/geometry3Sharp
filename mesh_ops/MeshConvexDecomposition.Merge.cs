@@ -128,6 +128,10 @@ namespace gs
             if (HasSeparatingFacetTol(a, b, contactTol) || HasSeparatingFacetTol(b, a, contactTol))
                 return false;
 
+            // Overlapping pairs are the expensive case below: every edge pair is projected before the answer is known.
+            if (HaveDeepCommonPoint(a, b, ba, bb, contactTol))
+                return true;
+
             var edgesA = ExtractUniqueEdges(a);
             var edgesB = ExtractUniqueEdges(b);
             for (int i = 0; i < edgesA.Count; ++i) {
@@ -143,6 +147,88 @@ namespace gs
                     if (IsSeparatedOnUnitAxis(a.HullVertices, b.HullVertices, sAxis / sLen, contactTol))
                         return false;
                 }
+            }
+            return true;
+        }
+
+        const int DeepPointIterations = 64;
+
+        /// <summary>
+        /// True when an octahedron of half-width <c>4 * contactTol</c> (it holds a ball of radius
+        /// <c>2.3 * contactTol</c>) lies inside both hulls, checked with exact orientation tests. Then the projections
+        /// of the hulls on every unit axis overlap by more than <paramref name="contactTol"/>, so no axis separates
+        /// them. <c>false</c> says nothing: the search for the point is heuristic.
+        /// </summary>
+        internal static bool HaveDeepCommonPoint(
+            ConvexHull3 a, ConvexHull3 b, AxisAlignedBox3d ba, AxisAlignedBox3d bb, double contactTol)
+        {
+            int nA = a.HullFacets.Length, n = nA + b.HullFacets.Length;
+            var tri = new Vector3d[3 * n];
+            var normals = new Vector3d[n];
+            var offsets = new double[n];
+            if (!TryFacetTriangles(a, tri, normals, offsets, 0) || !TryFacetTriangles(b, tri, normals, offsets, nA))
+                return false;
+
+            // Search in doubles: over-relaxed projection onto the most violated facet plane.
+            var p = new Vector3d(
+                0.5 * (Math.Max(ba.Min.x, bb.Min.x) + Math.Min(ba.Max.x, bb.Max.x)),
+                0.5 * (Math.Max(ba.Min.y, bb.Min.y) + Math.Min(ba.Max.y, bb.Max.y)),
+                0.5 * (Math.Max(ba.Min.z, bb.Min.z) + Math.Min(ba.Max.z, bb.Max.z)));
+            double half = 4.0 * contactTol;
+            bool found = false;
+            for (int iter = 0; iter < DeepPointIterations && !found; ++iter) {
+                double worst = double.NegativeInfinity;
+                int wi = 0;
+                for (int i = 0; i < n; ++i) {
+                    double v = normals[i].Dot(p) - offsets[i];
+                    if (v > worst) { worst = v; wi = i; }
+                }
+                if (worst <= -2.0 * half)
+                    found = true;
+                else
+                    p -= (1.5 * (worst + 3.0 * half)) * normals[wi];
+            }
+            if (!found)
+                return false;
+
+            // Certificate: the six octahedron corners are inside every facet of both hulls.
+            for (int c = 0; c < 6; ++c) {
+                Vector3d q = p;
+                q[c / 2] += (c & 1) == 0 ? half : -half;
+                if (q[c / 2] == p[c / 2])
+                    return false;
+                for (int i = 0; i < n; ++i) {
+                    if (ExactPredicates.Orient3d(tri[3 * i], tri[3 * i + 1], tri[3 * i + 2], q) >= 0)
+                        return false;
+                }
+            }
+            return true;
+        }
+
+        // For each facet polygon its best conditioned fan triangle and the unit plane of it.
+        static bool TryFacetTriangles(ConvexHull3 hull, Vector3d[] tri, Vector3d[] normals, double[] offsets, int first)
+        {
+            Vector3d[] v = hull.HullVertices;
+            for (int fi = 0; fi < hull.HullFacets.Length; ++fi) {
+                int[] f = hull.HullFacets[fi];
+                Vector3d p0 = v[f[0]];
+                double best = 0.0;
+                int bestK = 0;
+                Vector3d bestCross = Vector3d.Zero;
+                for (int k = 1; k + 1 < f.Length; ++k) {
+                    double sinTheta = ScaleNormalizedCross(v[f[k]] - p0, v[f[k + 1]] - p0, out Vector3d cross);
+                    if (sinTheta > best) { best = sinTheta; bestK = k; bestCross = cross; }
+                    if (best > 0.1)
+                        break;
+                }
+                if (bestK == 0)
+                    return false;
+                int i = first + fi;
+                tri[3 * i] = p0;
+                tri[3 * i + 1] = v[f[bestK]];
+                tri[3 * i + 2] = v[f[bestK + 1]];
+                normals[i] = bestCross / bestCross.Length;
+                offsets[i] = normals[i].Dot(p0);
             }
             return true;
         }

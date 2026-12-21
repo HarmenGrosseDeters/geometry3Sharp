@@ -81,8 +81,21 @@ namespace g3
         /// <summary>Exact hull volume rounded once to nearest IEEE-754 double via <see cref="ExactPoint3.ToDouble"/>.</summary>
         public double Volume { get; private set; }
 
-        /// <summary>Surface area summed over <see cref="HullTriangles"/> in double precision.</summary>
-        public double SurfaceArea { get; private set; }
+        /// <summary>
+        /// Surface area summed over <see cref="HullTriangles"/> in double precision. Computed on first access:
+        /// it costs more than the exact volume, and callers that build many hulls mostly never read it.
+        /// </summary>
+        public double SurfaceArea {
+            get {
+                if (!hasSurfaceArea && Status == HullStatus.Success) {
+                    surfaceArea = computeArea(HullVertices, HullTriangles);
+                    hasSurfaceArea = true;   // volatile: published after the value
+                }
+                return surfaceArea;
+            }
+        }
+        double surfaceArea;
+        volatile bool hasSurfaceArea;
 
         /// <summary>Number of exact <c>Orient3d</c> evaluations performed during the most recent <see cref="Compute()"/> call.</summary>
         public long Orient3dCalls { get; private set; }
@@ -184,10 +197,9 @@ namespace g3
                     HullTriangles = raw.Triangles;
                     HullFacets = raw.Facets;
 
-                    computeExactVolumeAndArea(hullVerts, raw.Triangles, out exactVolNum, out exactVolDen, out double area);
+                    computeExactVolume(hullVerts, raw.Triangles, out exactVolNum, out exactVolDen);
                     hasExactVolume = true;
                     Volume = ExactPoint3.ToDouble(exactVolNum, exactVolDen, 0);
-                    SurfaceArea = area;
 
                     if (BuildMesh)
                         Result = buildMeshFromArrays(hullVerts, raw.Triangles);
@@ -632,7 +644,8 @@ namespace g3
             HullTriangles = EmptyTris;
             HullFacets = EmptyFacets;
             Volume = 0.0;
-            SurfaceArea = 0.0;
+            surfaceArea = 0.0;
+            hasSurfaceArea = false;
             Orient3dCalls = 0;
             BigIntFallbackCalls = 0;
             exactVolNum = BigInteger.Zero;
@@ -841,12 +854,11 @@ namespace g3
             return mesh;
         }
 
-        static void computeExactVolumeAndArea(
+        static void computeExactVolume(
             Vector3d[] verts,
             Index3i[] tris,
             out BigInteger num,
-            out BigInteger den,
-            out double area)
+            out BigInteger den)
         {
             ExactInt3[] gridPts = buildShiftedIntegerGrid(verts, out int eMin);
             BigInteger vol6 = computeVolume6(gridPts, tris);
@@ -866,7 +878,10 @@ namespace g3
             }
             num = rawNum;
             den = rawDen;
+        }
 
+        static double computeArea(Vector3d[] verts, Index3i[] tris)
+        {
             // Compute each triangle's area scale-safely (with exact BigInteger cross product on wide/cancelling triangles),
             // normalize each term to (m in [0.5, 1), exp), and sum relative to maxExp for 2^k bit-identity.
             var triMant = new double[tris.Length];
@@ -880,16 +895,14 @@ namespace g3
                 if (tm > 0.0 && te > maxExp)
                     maxExp = te;
             }
-            if (maxExp == int.MinValue) {
-                area = 0.0;
-                return;
-            }
+            if (maxExp == int.MinValue)
+                return 0.0;
             double sum = 0.0;
             for (int i = 0; i < tris.Length; ++i) {
                 if (triMant[i] > 0.0)
                     sum += ExactPoint3.ScaleB(triMant[i], triExp[i] - maxExp);
             }
-            area = ExactPoint3.ScaleB(sum, maxExp);
+            return ExactPoint3.ScaleB(sum, maxExp);
         }
 
         static void computeTriangleAreaTerm(Vector3d va, Vector3d vb, Vector3d vc, out double normMant, out int exp)
