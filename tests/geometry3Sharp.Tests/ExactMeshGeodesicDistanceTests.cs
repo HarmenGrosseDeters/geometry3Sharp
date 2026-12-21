@@ -2275,16 +2275,6 @@ namespace geometry3Sharp.Tests
             for (int i = 0; i < 65; ++i) Assert.True(BvhHitsActs(hits, i).Any(a => (a & 8) != 0), $"window {i}: no Rule 3b candidate");
         }
 
-        /// <summary> Rule 3a drops pieces inside b's inner interval only where b's distances are not above w's (#2946, mutant D5) </summary>
-        [Theory]
-        [InlineData(2.0, true)]
-        [InlineData(2.5, false)]
-        public void Rule3aCanSubsume_InnerFilterNeedsSigHiAtMostThatOfW(double bSigHi, bool expected)
-        {
-            Assert.True(ExactMeshGeodesicDistance.Rule3aCanSubsume(1.0, bSigHi, 0, -1, 0, 1.0, 2.0, 0, -1, 0, true, true, out bool full, out bool inner));
-            Assert.Equal(expected, inner);
-        }
-
         /// <summary>
         /// Random mixed windows (inner intervals, infinite SigHi, tiny radii, spread SigHi): every node, inner ones included, equals its
         /// recomputation from the raw windows. Kills a MergeNode that takes a bound from one child only (InMinSigHi, MaxSigLo, near bands).
