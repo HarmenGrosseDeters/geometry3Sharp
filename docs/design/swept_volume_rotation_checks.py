@@ -364,7 +364,7 @@ def check_item2_trig_free_angle():
         for x in vec:
             s_x = math.ldexp(x, -exp)
             hi = math.nextafter(hi + math.nextafter(s_x * s_x, math.inf), math.inf)
-        return math.ldexp(math.nextafter(math.sqrt(hi), math.inf), exp)
+        return math.nextafter(math.ldexp(math.nextafter(math.sqrt(hi), math.inf), exp), math.inf)
 
     def dtheta_up_or_none(q_hat, delta_q=0.0):
         if not all(math.isfinite(c) for c in q_hat):
@@ -437,7 +437,70 @@ def check_item2_trig_free_angle():
         if exact_dt > got:
             nu_fails += 1
     assert nu_fails == 0, f"F4 failed: {nu_fails}/{nu_checked}"
+    # Opus point 8: subnormal scaled_l2_up must not round down on (5e-324, 5e-324, 0)
+    sub_got = scaled_l2_up((5e-324, 5e-324, 0.0))
+    assert sub_got >= 5e-324 * math.sqrt(2.0), f"subnormal scaled_l2_up failed: {sub_got}"
+    # Opus point 3: relative quaternion fl(conj(q_k) * q_{k+1}) product error bound delta_prod
+    # Each component is a 4-term dot product <= gamma_4 * (1 + max(dn_k, dn_{k+1})) (~4.5u);
+    # L2 error across 4 components <= sqrt(4) * gamma_4 * (1 + dn_max) <= 16u.
+    def qmul_fl(a, b):
+        return (
+            a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3],
+            a[0] * b[1] + a[1] * b[0] + a[2] * b[3] - a[3] * b[2],
+            a[0] * b[2] - a[1] * b[3] + a[2] * b[0] + a[3] * b[1],
+            a[0] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[0],
+        )
+
+    def qmul_dec(a, b):
+        return (
+            a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3],
+            a[0] * b[1] + a[1] * b[0] + a[2] * b[3] - a[3] * b[2],
+            a[0] * b[2] - a[1] * b[3] + a[2] * b[0] + a[3] * b[1],
+            a[0] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[0],
+        )
+
+    prod_checked, prod_fails = 0, 0
+    for trial in range(10000):
+        raw0 = [rng.gauss(0.0, 1.0) for _ in range(4)]
+        rn0 = scaled_l2_up(raw0)
+        q0 = [c / rn0 for c in raw0]
+        if trial % 2 == 0:
+            # Tiny perturbation step (tests u / dtheta regime!)
+            eps_step = 10.0 ** rng.uniform(-12.0, -2.0)
+            raw1 = [q0[i] + rng.gauss(0.0, eps_step) for i in range(4)]
+        else:
+            raw1 = [rng.gauss(0.0, 1.0) for _ in range(4)]
+        rn1 = scaled_l2_up(raw1)
+        q1 = [c / rn1 for c in raw1]
+        dn_max = max(norm_sq_delta(q0), norm_sq_delta(q1))
+        gamma4 = (4.0 * u_mach) / (1.0 - 4.0 * u_mach)
+        d_prod = math.nextafter(2.0 * gamma4 * (1.0 + dn_max), math.inf)
+        q0c = (q0[0], -q0[1], -q0[2], -q0[3])
+        qr_fl = qmul_fl(q0c, q1)
+        if qr_fl[0] < 0.0:
+            qr_fl = tuple(-c for c in qr_fl)
+        # Exact relative angle between the stored unit quaternions q0 and q1
+        d0 = [Decimal.from_float(c) for c in q0]
+        d1 = [Decimal.from_float(c) for c in q1]
+        n0 = sum(c * c for c in d0).sqrt()
+        n1 = sum(c * c for c in d1).sqrt()
+        d0 = [c / n0 for c in d0]
+        d1 = [c / n1 for c in d1]
+        d0c = (d0[0], -d0[1], -d0[2], -d0[3])
+        qr_ex = qmul_dec(d0c, d1)
+        wd = abs(qr_ex[0])
+        sd = sum(c * c for c in qr_ex[1:]).sqrt()
+        exact_dt = 2.0 * math.atan2(float(sd), float(wd))
+        # Also include 2 * sqrt(2) * d_prod? d_prod already bounds L2(fl - ex) / ||ex||
+        got = dtheta_up_or_none(qr_fl, d_prod)
+        if got is None:
+            continue
+        prod_checked += 1
+        if exact_dt > got:
+            prod_fails += 1
+    assert prod_fails == 0, f"Opus pt 3 failed: {prod_fails}/{prod_checked}"
     print(f"  rounded checks (F1-F4): F2/F3/refusals OK, non-unit [2^-100,2^100] checked={nu_checked}, fails={nu_fails}")
+    print(f"  opus pt 3 & 8: subnormal OK, conj(q_k)*q_{{k+1}} (incl. tiny steps) checked={prod_checked}, fails={prod_fails}")
 
 
 def check_item1_fromcurve_oscillation():
