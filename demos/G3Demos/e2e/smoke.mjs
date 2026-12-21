@@ -58,7 +58,7 @@ async function waitDone(label) {
     }
 }
 
-const allTabs = ['boolean', 'repair', 'remesh', 'wrap', 'contour', 'quad', 'geodesic', 'tet', 'analysis', 'uv', 'mesh2d', 'terrain', 'deform', 'tolerance-band', 'terrain-offset', 'certified-remesh', 'sweep', 'decomp'];
+const allTabs = ['boolean', 'repair', 'remesh', 'wrap', 'contour', 'quad', 'geodesic', 'tet', 'analysis', 'uv', 'mesh2d', 'terrain', 'deform', 'tolerance-band', 'terrain-offset', 'certified-remesh', 'sweep', 'decomp', 'cutoffset'];
 
 await page.goto(`http://localhost:${port}/`);
 await waitDone('boolean (initial)');
@@ -76,7 +76,7 @@ for (const tab of allTabs) {
     await page.waitForTimeout(100);
     await waitDone(tab + ' (run)');
     const elapsed = Date.now() - started;
-    if (['tolerance-band', 'terrain-offset', 'certified-remesh', 'sweep', 'decomp'].includes(tab) && elapsed > 5000)
+    if (['tolerance-band', 'terrain-offset', 'certified-remesh', 'sweep', 'decomp', 'cutoffset'].includes(tab) && elapsed > 5000)
         problems.push(`${tab}: operation took ${elapsed} ms (limit 5000 ms)`);
     await page.waitForTimeout(300);
     const headline = await page.textContent('#headline');
@@ -93,7 +93,8 @@ for (const [tab, input, value] of [
     ['terrain-offset', 'terrain-offset-value', '0.25'],
     ['certified-remesh', 'certified-remesh-value', '0.25'],
     ['sweep', 'sweep-value', '0.12'],
-    ['decomp', 'decomp-value', '0.12']
+    ['decomp', 'decomp-value', '0.12'],
+    ['cutoffset', 'cutoffset-value', '0.4']
 ]) {
     if (await page.locator(`#tab-${tab}`).count() !== 1) continue;
     await page.click(`#tab-${tab}`);
@@ -114,7 +115,7 @@ for (const [tab, input, value] of [
 const cubeObj = Buffer.from(
     'v -1 -1 -1\nv 1 -1 -1\nv 1 1 -1\nv -1 1 -1\nv -1 -1 1\nv 1 -1 1\nv 1 1 1\nv -1 1 1\n' +
     'f 1 3 2\nf 1 4 3\nf 5 6 7\nf 5 7 8\nf 1 2 6\nf 1 6 5\nf 2 3 7\nf 2 7 6\nf 3 4 8\nf 3 8 7\nf 4 1 5\nf 4 5 8\n', 'utf8');
-for (const tab of ['tolerance-band', 'terrain-offset', 'certified-remesh', 'sweep', 'decomp']) {
+for (const tab of ['tolerance-band', 'terrain-offset', 'certified-remesh', 'sweep', 'decomp', 'cutoffset']) {
     if (await page.locator(`#tab-${tab}`).count() !== 1) continue;
     await page.click(`#tab-${tab}`);
     await waitDone(tab + ' (scenes prep)');

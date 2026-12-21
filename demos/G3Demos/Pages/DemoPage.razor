@@ -109,6 +109,23 @@
                     <input type="range" min="4" max="32" step="4" @bind="dcp.MaxHulls" @bind:event="onchange" @bind:after="Changed" /></label>
                 <label class="check"><input type="checkbox" @bind="dcp.ShowHulls" @bind:after="Changed" /> Show the convex hulls instead of the parts</label>
             }
+            @if (tab == "cutoffset") {
+                <h2>Plane cut and mitered offset</h2>
+                <p class="muted"><b>Plane cut</b> splits a solid with a plane and caps both halves; they must be closed and their volumes must add up to the input. <b>Mitered offset</b> grows or shrinks a solid, or thickens an open sheet, with sharp creases instead of rounded edges. Results are checked for closed, manifold, clean.</p>
+                <label>Scene
+                    <select @bind="cop.Scene" @bind:after="Changed">
+                        <option value="cut-lbracket">Cut: L-bracket</option>
+                        <option value="cut-flange">Cut: flange</option>
+                        <option value="cut-gear">Cut: spur gear</option>
+                        <option value="off-out-box">Offset outward: box</option>
+                        <option value="off-out-lbracket">Offset outward: L-bracket</option>
+                        <option value="off-in-flange">Offset inward: flange</option>
+                        <option value="off-sheet">Thicken: open box (double sided)</option>
+                        @if (HasUploadedMesh(uploadedA)) { <option value="uploaded">Cut: uploaded @uploadedA.FileName</option> }
+                    </select></label>
+                <label>Plane height / distance: @cop.Value.ToString("F2", CultureInfo.InvariantCulture) (a fraction of the height, or of 0.1)
+                    <input id="cutoffset-value" type="range" min="0.1" max="0.9" step="0.1" @bind="cop.Value" @bind:event="onchange" @bind:after="Changed" /></label>
+            }
             @if (tab == "terrain-offset") {
                 <h2>Terrain offset</h2>
                 <p class="muted">A surface at a constant distance <b>above</b> a terrain (clearance, keep-out, minimum cover for flight or cable paths) or <b>below</b> it (excavation depth, trench), with the exact normal and few triangles. It covers the terrain's XY footprint only. An uploaded mesh is used as a height field (z over XY).</p>
@@ -823,6 +840,7 @@
         ("certified-remesh", "Certified remesh"),
         ("sweep", "Minkowski & sweep"),
         ("decomp", "Convex decomposition"),
+        ("cutoffset", "Cut & mitered offset"),
         ("dig-game", "Tunnel digger"),
         ("mine-game", "Lignite mine")
     };
@@ -846,6 +864,7 @@
     CertifiedRemeshParams crp = new CertifiedRemeshParams();
     SweepParams swp = new SweepParams();
     DecompParams dcp = new DecompParams();
+    CutOffsetParams cop = new CutOffsetParams();
 
     UploadedMesh uploadedA, uploadedB;
     bool recenterUpload = true;
@@ -960,6 +979,7 @@
             case "certified-remesh": crp.Shape = "uploaded"; break;
             case "sweep": swp.Scene = "uploaded"; break;
             case "decomp": dcp.Shape = "uploaded"; break;
+            case "cutoffset": cop.Scene = "uploaded"; break;
         }
     }
 
@@ -1075,6 +1095,7 @@
                     "certified-remesh" => CertifiedRemeshDemo.Compute(crp, uploadedA),
                     "sweep" => SweepDemo.Compute(swp, uploadedA),
                     "decomp" => DecompDemo.Compute(dcp, uploadedA),
+                    "cutoffset" => CutOffsetDemo.Compute(cop, uploadedA),
                     _ => BooleanDemo.Compute(bp, uploadedA, uploadedB)
                 };
                 results[tab] = result;
