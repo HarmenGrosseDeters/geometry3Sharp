@@ -780,8 +780,8 @@ namespace geometry3Sharp.Tests
             Assert.Equal(SweepStatus.InvalidInput, RunStatus(box, new[] { Vector3d.Zero, new Vector3d(double.NaN, 0, 0) }));
             Assert.Equal(SweepStatus.InvalidInput, RunStatus(box, new[] { Vector3d.Zero, new Vector3d(double.PositiveInfinity, 0, 0) }));
 
-            DMesh3 nanBox = MakeUnitBox();
-            nanBox.SetVertex(0, new Vector3d(double.NaN, 0, 0));
+            // (built with AppendVertex: DMesh3.SetVertex asserts on a non-finite position in a Debug build, #3089)
+            DMesh3 nanBox = MakeBox(double.NaN, 0, 0, 1, 1, 1);
             Assert.Equal(SweepStatus.InvalidInput, RunStatus(nanBox, okPath));
 
             DMesh3 hugeBox = MakeBox(0, 0, 0, 1e300, 1, 1);

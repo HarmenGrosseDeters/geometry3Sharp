@@ -37,6 +37,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [TRITRI_PREFILTER.md](TRITRI_PREFILTER.md) | Devillers-Guigue sign-based triangle-triangle prefilter |
 | [BOOLEAN_BENCHMARK_STRATIFICATION.md](BOOLEAN_BENCHMARK_STRATIFICATION.md) | Stratified boolean benchmark (owner 2026-12-08): eight difficulty axes, cheap pre-run features, strata, selection, report rules (coverage header, tiers, shared-subset timing), pools, prior art; phase 1 report and the phase 2 plan (gap families) |
 | [BOOLEAN_UNTOUCHED_PASS_THROUGH.md](BOOLEAN_UNTOUCHED_PASS_THROUGH.md) | Pass-through of untouched triangles in the exact boolean (issue #2751, lever 1b): evidence, stages R/A, bit-identical protocol, kill rules, questions for the cross-check |
+| [BOOLEAN_ROUNDING_SPEED.md](BOOLEAN_ROUNDING_SPEED.md) | Speed of the boolean rounding phase P7 (issue #2751): where the time goes on both-clean pairs, why it serialises, levers R1-R3 with bounds, R1 (uncapped local first search) in detail |
 | [BOOLEAN_ALGORITHM.md](BOOLEAN_ALGORITHM.md) | Exact boolean as phases P0 to P7: contract, invariants, pseudocode, known failure modes, decisions and dropped ideas, symptom-to-phase table |
 | [EXACT_BOOLEAN_30_PRESTUDY.md](EXACT_BOOLEAN_30_PRESTUDY.md) | Exact Boolean 3.0 pre-study (measurements, upper bounds, targets) |
 | [EXACT_BOOLEAN_40_DESIGN.md](EXACT_BOOLEAN_40_DESIGN.md) | Exact Boolean 4.0 design analysis (lazy `ExactMesh` chains) |
@@ -70,6 +71,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [SWEPT_VOLUME.md](SWEPT_VOLUME.md) | Exact polyhedral swept volumes (`g3.ExactMeshSweptVolume`): PR 1 translational 2-cycle with exact shared-wall cancellation and void preservation (proved); PR 2 rigid rotation explicitly gated/unproven pending Opus cross-check, declared side, and halving test |
 | [CONVEX_HULL_3D.md](CONVEX_HULL_3D.md) | Exact 3D convex hull (`g3.ConvexHull3`, `ComputeExactGrid`) via shared generic Quickhull, BFS coplanar facet merge, exact volume, `PointLocation`, `Support`, and `IsClosedMeshConvex` (PR 1 of #3077) |
 | [MINKOWSKI_REDUCED_CONVOLUTION_SPIKE.md](MINKOWSKI_REDUCED_CONVOLUTION_SPIKE.md) | Docs/bench spike record for 3D reduced-convolution Minkowski (#3077, Round 3; `RationalMesh` hook archived on `g3/exact-arrangement-rational-hook-archive`): **`stopped; kill-rule causes diagnosed (not confirmed by a fix); side-swap root cause not isolated`** (`1601406.stl` `34.56 s` at `3a3eee81`, `patchGrp` `a ^ b` hash-collision diagnosis unconfirmed; `12/14` clean Suite 1, `23/26` overall, `3/26` `not closed`; `5.82×` non-interleaved ref vs Path 2b) |
+| [CONVEX_DECOMPOSITION.md](CONVEX_DECOMPOSITION.md) | Approximate convex decomposition (`gs.MeshConvexDecomposition`): two-tier cutting, deterministic PCA + concave-edge planes, certified concavity, clean-solid-only contract, and pre-registered Thingi10K vs CoACD verdict (#3084) |
 
 ---
 
@@ -250,6 +252,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [LIGNITE_SURFACE_TEXTURES.md](LIGNITE_SURFACE_TEXTURES.md) | Lignite demo: NRW aerial photos on untouched ground and CC0 triplanar material grain on strata, dug and dumped ground; sources, cost, limits |
 | [LIGNITE_DRIFT_RADAR.md](LIGNITE_DRIFT_RADAR.md) | Lignite demo surface change radar: 2022 `DGM1` vs 2025 `bDOM50` comparison with non-circular vegetation/building masking, robust quantiles, and compensated cut/fill volumes (#3133) |
 | [LIGNITE_DESIGN_SURFACE.md](LIGNITE_DESIGN_SURFACE.md) | Lignite demo: rule-based `DesignSurface` (symmetric adapter + directional eccentric benches), `CutFillGrid`, `CutToDesignSchedule`, opt-in cut-to-design floor clipping, and non-circular 2025 validation rule (**synthetic geology**, `NON-CERTIFIED`) |
+| [LIGNITE_EVAL.md](LIGNITE_EVAL.md) | Headless `lignite-eval` JSON+Markdown scorecard for the Lignite demo: cut/fill/net volumes, IoU and Hausdorff vs `E2`, radar `p5`/`p95`/`p95|dz|`, mass haul work, exact-dig fallbacks, runtime, and procedural canary (**synthetic geology**, `NON-CERTIFIED`) |
 
 ---
 

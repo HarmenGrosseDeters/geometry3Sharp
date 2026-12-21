@@ -8,7 +8,7 @@
 
 Detailed flags, input schemas, additive JSON fields, and worked examples are organized by domain:
 
-- **[Mesh Commands](docs/mesh-commands.md)** — `repair`, `boolean`, `solid_boolean`, `solid_boolean_diagnose`, `sheet_extend`, `sheet_extend_diagnose`, `resolve`, `remesh`, `remesh_quality`, `smooth`, `deform`, `simplify`, `offset`, `mitered_offset`, `wrap`, `passage_wrap`, `sweep`, `plane_cut`, `partition`, `tolerance_boolean`, `quad`, `tetmesh`, `uv`, `convert`
+- **[Mesh Commands](docs/mesh-commands.md)** — `repair`, `boolean`, `solid_boolean`, `solid_boolean_diagnose`, `sheet_extend`, `sheet_extend_diagnose`, `resolve`, `convex_decomp`, `remesh`, `remesh_quality`, `smooth`, `deform`, `simplify`, `offset`, `mitered_offset`, `wrap`, `passage_wrap`, `sweep`, `plane_cut`, `partition`, `tolerance_boolean`, `quad`, `tetmesh`, `uv`, `convert`
 - **[Analysis & Query Commands](docs/analysis-commands.md)** — `measure`, `qa`, `fidelity`, `quality`, `curvature`, `deviation`, `thickness`, `fit`, `hull3d`, `icp`, `geodesic`, `query3d`
 - **[2D, Terrain & Lattice Commands](docs/2d-and-terrain.md)** — `mesh2d`, `query2d`, `polygon2d`, `polygon_solids`, `hull2d`, `svg_export`, `point_cloud`, `dgm`, `dgm_tin`, `terrain_basins`, `slope`, `cell_volumes`, `tpms`
 - **[MCP Server Reference](docs/mcp-reference.md)** — `g3cli mcp` stdio setup, Claude Code & JSON config, tool schemas, raw JSON-RPC examples
@@ -24,6 +24,7 @@ Detailed flags, input schemas, additive JSON fields, and worked examples are org
 | `solid_boolean` / `solid_boolean_diagnose` | Full `SolidBooleanPipeline` (verification, reduction, sheet extension, batch union, typed `remediations[]`, `strict_agent` policy, `timeout_ms`) and read-only `Diagnose()` | `SolidBooleanPipeline`, `SolidBooleanRemediation` | [Mesh](docs/mesh-commands.md#solid_boolean--solid_boolean_diagnose) |
 | `sheet_extend` / `sheet_extend_diagnose` | Extend or diagnose an open cutting sheet rim up to a closed workpiece surface | `MeshSheetExtension` | [Mesh](docs/mesh-commands.md#sheet_extend--sheet_extend_diagnose) |
 | `resolve` | Resolve self-intersections, nested shells, and duplicate faces in one mesh | `ExactMeshBoolean.Resolve` | [Mesh](docs/mesh-commands.md#boolean--resolve) |
+| `convex_decomp` | Approximate convex decomposition into convex hulls and watertight solid cut parts | `MeshConvexDecomposition` | [Mesh](docs/mesh-commands.md#convex_decomp) |
 | `remesh` | Isotropic remeshing preserving boundaries, creases, sharp vertices (`--safe`) | `Remesher`, `MeshConstraintUtil` | [Mesh](docs/mesh-commands.md#remesh) |
 | `simplify` | QEM simplification by count, ratio, error, or edge length (`--partitioned`) | `Reducer`, `PartitionedReducer` | [Mesh](docs/mesh-commands.md#simplify) |
 | `offset` | Signed distance offset surface (`sdf_mc` or certified `--method mesh_offset`) | `MeshSignedDistanceGrid`, `MarchingCubes`, `MeshOffset` | [Mesh](docs/mesh-commands.md#offset) |

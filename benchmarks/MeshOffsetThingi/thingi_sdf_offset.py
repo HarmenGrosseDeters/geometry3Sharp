@@ -136,7 +136,102 @@ def summary(paths, mitered=()):
     print("|---|---|---|---|---|---|")
     for r in sorted(bad, key=lambda r: (int(r["id"]), r["mode"], float(r["fraction"]))):
         print(f"| {r['id']} | {r['tris']} | {r['mode']} | {r['fraction']} | {cls(r)} | {r.get('ms', '')} |")
+    print_lfs_summary(rs)
     return 0
+
+LFS_METRICS = (
+    ("cell_over_lfs_wall_min", True),
+    ("cell_over_lfs_wall_p05", True),
+    ("cell_over_lfs_wall_p50", True),
+    ("d_over_lfs_wall_p50", True),
+    ("d_over_lfs_vol", True),
+    ("tol_over_lfs_wall_min", True),
+    ("cell_over_lfs_edge_p05", True),
+    ("lfs_acute_tip_over_d", True),
+    ("lfs_min_comp_diag_over_diag", False),
+)
+
+def _quantile(xs, q):
+    if not xs:
+        return None
+    s = sorted(xs)
+    pos = q * (len(s) - 1)
+    i = int(pos)
+    f = pos - i
+    return s[i] * (1.0 - f) + s[i + 1] * f if i + 1 < len(s) else s[i]
+
+def auroc(pos, neg):
+    if not pos or not neg:
+        return None
+    items = sorted([(float(v), 1) for v in pos] + [(float(v), 0) for v in neg], key=lambda t: t[0])
+    rank_sum = 0.0
+    i = 0
+    n = len(items)
+    while i < n:
+        j = i + 1
+        while j < n and items[j][0] == items[i][0]:
+            j += 1
+        avg_rank = 0.5 * (i + 1 + j)
+        for k in range(i, j):
+            if items[k][1] == 1:
+                rank_sum += avg_rank
+        i = j
+    np, nn = len(pos), len(neg)
+    return (rank_sum - np * (np + 1) / 2.0) / (np * nn)
+
+def lfs_verdict(pos, neg, higher_is_worse=True):
+    auc = auroc(pos, neg) if higher_is_worse else auroc(neg, pos)
+    if auc is None:
+        return None, "-"
+    if len(pos) >= 5:
+        p25, p75 = _quantile(pos, 0.25), _quantile(pos, 0.75)
+        n25, n75 = _quantile(neg, 0.25), _quantile(neg, 0.75)
+        non_overlap = (p25 > n75) if higher_is_worse else (p75 < n25)
+        if auc >= 0.75 and non_overlap:
+            return auc, "separates"
+        if auc < 0.70 or (not non_overlap and auc < 0.75):
+            return auc, "killed"
+        return auc, "inconclusive"
+    if higher_is_worse:
+        p90 = _quantile(neg, 0.90)
+        return auc, ("small-n>p90" if all(v > p90 for v in pos) else "small-n<=p90")
+    p10 = _quantile(neg, 0.10)
+    return auc, ("small-n<p10" if all(v < p10 for v in pos) else "small-n>=p10")
+
+def print_lfs_summary(rs):
+    import math
+    def is_num(x):
+        return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(float(x))
+    wall_keys = {"cell_over_lfs_wall_min", "cell_over_lfs_wall_p05", "cell_over_lfs_wall_p50", "d_over_lfs_wall_p50", "tol_over_lfs_wall_min"}
+    if not any(is_num(r.get(k)) and not (k in wall_keys and r.get("lfs_wall_cancelled") is True) for r in rs for k, _ in LFS_METRICS):
+        return
+    def vals(rows, k):
+        return [float(r[k]) for r in rows if is_num(r.get(k)) and not (k in wall_keys and r.get("lfs_wall_cancelled") is True)]
+    ok_all = [r for r in rs if r["verdict"] == "ok"]
+    ok_not_over = [r for r in ok_all if (r.get("ms") or 0) < 20000 and (r.get("res_tris") or 0) < 1_000_000]
+    classes = [
+        ("band-uncertified", [r for r in rs if r["verdict"] == "defect" and "band-uncertified" in (r.get("defects") or "").split(",")], ok_all),
+        ("refused / NotResolved", [r for r in rs if r["verdict"] == "refused" and r.get("status") == "NotResolved"], ok_all),
+        ("refused / GridTooLarge", [r for r in rs if r["verdict"] == "refused" and r.get("status") == "GridTooLarge"], ok_all),
+        ("oversized (>=20s or >=1M)", [r for r in rs if r["verdict"] != "empty" and ((r.get("ms") or 0) >= 20000 or (r.get("res_tris") or 0) >= 1_000_000 or r["verdict"] == "timeout")], ok_not_over),
+    ]
+    print("\n### Local feature size (LFS) separation (#3134 K4 Step 0)\n")
+    print("Pre-registered rule: `AUROC >= 0.75` and non-overlapping IQRs -> `separates` (`n >= 5`); `AUROC < 0.70` or overlapping IQRs with `AUROC < 0.75` -> `killed`; else `inconclusive`. For `n < 5`, checked against baseline `p90` (`p10` when smaller is worse). `lfs_min_comp_diag_over_diag` uses reversed direction (smaller = more disparity).\n")
+    print("| class | metric | dir | n_cls | n_ok | cls median [IQR] | ok median [IQR] | ok p90/p10 | AUROC | verdict |")
+    print("|---|---|---|---:|---:|---|---|---:|---:|---|")
+    for cname, crows, brows in classes:
+        if not crows:
+            continue
+        for key, hi_worse in LFS_METRICS:
+            pv, nv = vals(crows, key), vals(brows, key)
+            if not pv or not nv:
+                continue
+            auc, v = lfs_verdict(pv, nv, hi_worse)
+            pm, p25, p75 = _quantile(pv, 0.5), _quantile(pv, 0.25), _quantile(pv, 0.75)
+            nm, n25, n75 = _quantile(nv, 0.5), _quantile(nv, 0.25), _quantile(nv, 0.75)
+            tail = _quantile(nv, 0.90 if hi_worse else 0.10)
+            dstr = "hi=worse" if hi_worse else "lo=worse"
+            print(f"| {cname} | `{key}` | {dstr} | {len(pv)} | {len(nv)} | {pm:.3f} [{p25:.3f}, {p75:.3f}] | {nm:.3f} [{n25:.3f}, {n75:.3f}] | {tail:.3f} | {auc:.3f} | {v} |")
 
 def main():
     if len(sys.argv) > 1 and sys.argv[1] == "summary":

@@ -68,6 +68,10 @@ on:
         description: 'Run procedural canaries before the shard (fails the shard if any canary fails)'
         type: boolean
         default: true
+      lfs:
+        description: 'Pass --lfs and run --lfs-canary (K4 local feature size estimate)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -157,6 +161,7 @@ jobs:
           REFINE: ${{ inputs.refine }}
           FALLBACK: ${{ inputs.fallback }}
           COARSER: ${{ inputs.coarser }}
+          LFS: ${{ inputs.lfs }}
         run: |
           set -o pipefail
           EXTRA=""
@@ -164,6 +169,9 @@ jobs:
           [ "$FALLBACK" = "true" ] && EXTRA="$EXTRA --fallback"
           [ "$COARSER" = "true" ] && EXTRA="$EXTRA --coarser"
           dotnet benchmarks/MeshOffsetThingi/bin/Release/net10.0/MeshOffsetThingi.dll --canary $EXTRA | tee canary.jsonl
+          if [ "$LFS" = "true" ]; then
+            dotnet benchmarks/MeshOffsetThingi/bin/Release/net10.0/MeshOffsetThingi.dll --lfs-canary | tee lfs_canary.jsonl
+          fi
       - name: Plan and fetch the shard's models (huggingface, outside the repository, never committed)
         env:
           SHARD: ${{ matrix.shard }}
@@ -187,6 +195,7 @@ jobs:
           COARSER: ${{ inputs.coarser }}
           NO_REF: ${{ inputs.no_ref }}
           REPAIR_FIRST: ${{ inputs.repair_first }}
+          LFS: ${{ inputs.lfs }}
         run: |
           EXTRA=""
           [ "$REFINE" = "true" ] && EXTRA="$EXTRA --refine"
@@ -194,6 +203,7 @@ jobs:
           [ "$COARSER" = "true" ] && EXTRA="$EXTRA --coarser"
           [ "$NO_REF" = "true" ] && EXTRA="$EXTRA --no-ref"
           [ "$REPAIR_FIRST" = "true" ] && EXTRA="$EXTRA --repair-first"
+          [ "$LFS" = "true" ] && EXTRA="$EXTRA --lfs"
           python3 -I benchmarks/MeshOffsetThingi/thingi_sdf_offset.py run cases.jsonl "$RUNNER_TEMP/data" "rows-${{ matrix.shard }}.jsonl" --timeout "$TIMEOUT_S" --extra="$EXTRA"
       - uses: actions/upload-artifact@v4
         if: always()
@@ -202,6 +212,7 @@ jobs:
           path: |
             rows-${{ matrix.shard }}.jsonl
             canary.jsonl
+            lfs_canary.jsonl
             lib_sha.txt
 
   report:

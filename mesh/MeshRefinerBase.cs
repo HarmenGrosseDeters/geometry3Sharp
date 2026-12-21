@@ -43,6 +43,12 @@ namespace g3
         public double MinCollapseTriangleQuality = 0;
 
         /// <summary>
+        /// (internal; set by Reducer from MinCollapseTriangleAreaRelative) If > 0, reject edge collapses that would create a
+        /// triangle with an area below this (absolute) value unless it is not smaller than the triangle it replaces (#3108).
+        /// </summary>
+        internal double MinCollapseTriangleArea = 0;
+
+        /// <summary>
         /// (internal; Reducer only) MinCollapseTriangleQuality with an exception for collapses that remove the worst
         /// triangle around the collapsed edge (both one-rings): if one of the two triangles the collapse removes is that
         /// worst triangle, a new triangle below the threshold and worse than its own predecessor (refused without this)
@@ -76,6 +82,17 @@ namespace g3
             if (double.IsNaN(collapseExceptionBound))
                 collapseExceptionBound = exception_bound();
             return !(qNew > collapseExceptionBound);
+        }
+
+        // MinCollapseTriangleArea: does the new triangle (na, nb, nc) of the old triangle (va, vb, vc) refuse the collapse?
+        // (areas compared as twice the area; a NaN or infinite area, beyond about 1e154, does not refuse)
+        protected bool collapse_area_rejects(ref Vector3d na, ref Vector3d nb, ref Vector3d nc, ref Vector3d va, ref Vector3d vb, ref Vector3d vc)
+        {
+            double areaNew = 0.5 * (nb - na).Cross(nc - na).Length;
+            if (!(areaNew < MinCollapseTriangleArea))
+                return false;
+            double areaOld = 0.5 * (vb - va).Cross(vc - va).Length;
+            return areaNew < areaOld;
         }
 
         // the worst quality in the one-rings of the collapsed edge if one of its two triangles has it, else infinity (a NaN
@@ -229,10 +246,11 @@ namespace g3
                     throw new Exception("should never be here!");
                 if (sign <= edge_flip_tol)
                     return true;
-                if (MinCollapseTriangleQuality > 0) {
+                if (MinCollapseTriangleQuality > 0 || MinCollapseTriangleArea > 0) {
                     Vector3d na = (curt.a == vid) ? newv : va, nb = (curt.b == vid) ? newv : vb, nc = (curt.c == vid) ? newv : vc;
-                    double qNew = TriangleQuality(ref na, ref nb, ref nc);
-                    if (collapse_quality_rejects(qNew, ref va, ref vb, ref vc))
+                    if (MinCollapseTriangleQuality > 0 && collapse_quality_rejects(TriangleQuality(ref na, ref nb, ref nc), ref va, ref vb, ref vc))
+                        return true;
+                    if (MinCollapseTriangleArea > 0 && collapse_area_rejects(ref na, ref nb, ref nc, ref va, ref vb, ref vc))
                         return true;
                 }
             }

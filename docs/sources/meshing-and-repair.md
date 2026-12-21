@@ -170,11 +170,11 @@ fTetWild is run as a black box only (`.github/workflows/tet-compare.yml` and, as
 | The fixed surface (insertions whose cavity reaches the surface undone, on exact labels), peeling of boundary slivers (a 2-2 surface flip) with the exact input test | the library's own; the input test uses `ExactTriangleIntersection` (Devillers and Guigue 2002, above) |
 | S1-F crease recovery (`TetFeatureSurface`, TET_MESHING.md 17.14): the featured wrap surface made Delaunay conforming by surface edge flips (an edge flips to the Delaunay one across a flat quad), then Steiner points on missing edges (midpoints) and missing triangles (circumcentre in the plane, longest-edge midpoint otherwise), the encroachment idea of Delaunay refinement, with a budget and a fallback to the rounded wrap instead of a guaranteed protecting-ball recovery; cells labelled by a flood fill that never crosses a surface triangle | J. R. Shewchuk, *Tetrahedral mesh generation by Delaunay refinement*, SoCG 1998; S.-W. Cheng, T. K. Dey, J. R. Shewchuk, *Delaunay Mesh Generation*, CRC 2012; H. Edelsbrunner, N. R. Shah, *Triangulating topological spaces*, SoCG 1994 / IJCGA 1997 (restricted Delaunay); H. Si, K. Gaertner, *Meshing piecewise linear complexes by constrained Delaunay tetrahedralizations*, IMR 2005 (Steiner points for boundary recovery; the idea only) |
 
-| Tet mesh files (`TetMeshWriter`, stage P2; writers only, no readers) | Source |
+| Tet mesh files (`TetMeshWriter`, stage P2; `TetMeshReader` clean-room ASCII readers) | Source |
 |---|---|
 | Medit `.mesh` ASCII (version 2: Vertices, Triangles, Tetrahedra with references, 1-based, End) | the Medit / libMeshb file format documentation (format only; the libMeshb code was not read) |
 | Gmsh MSH 4.1 ASCII (Entities, Nodes and Elements blocks per entity, physical tags) and MSH 2.2 ASCII (Nodes, Elements with tags, element types 2 and 4) | the Gmsh reference manual, chapter "Gmsh file formats" (format only; Gmsh, meshio and TetGen code was not read) |
-| VTK legacy ASCII, `DATASET UNSTRUCTURED_GRID`, cell types 10 (tetrahedron) and 5 (triangle), `CELL_DATA` scalars | Kitware, *VTK File Formats* (the legacy format description) |
+| VTK legacy ASCII, `DATASET UNSTRUCTURED_GRID` (1.0–4.2 and 5.1 `OFFSETS`/`CONNECTIVITY`), cell types 10 (tetrahedron) and 5 (triangle), `CELL_DATA` `SCALARS` (`ref`, `CellEntityIds`, `gmsh:physical`) and `FIELD` arrays | Kitware, *VTK File Formats* (legacy format description only; VTK, ParaView and meshio code was not read) |
 | Marker and region semantics (the nearest input triangle by `MeshBatchQueries.NearestPointBatch`; regions as connected components by shared facets, union-find) | the library's own; union-find: R. E. Tarjan, *Efficiency of a good but not linear set union algorithm*, J. ACM 22(2), 1975 |
 
 
@@ -578,6 +578,18 @@ Literature study and Z3 pre-registration: [research/MEDIAL_AXIS_PRUNING_2026-12.
 | Shrinking-ball MA, solid angle, MEB & simple-homotopy collapse | J. Ma, S. W. Bae, X. Hu, Y. J. Kim, *3D medial axis point approximation using nearest neighbors and the normal field*, The Visual Computer 28, 2012, and T. K. Dey, W. Zhao, *Approximate medial axis as a Voronoi subcomplex*, CAD 36(2), 2004 (`ShrinkingBallMedial`); A. van Oosterom, J. Strackee, *The solid angle of a plane triangle*, IEEE TBME 30(2), 1983 (`MedialGraph`); E. Welzl, *Smallest enclosing disks (balls and ellipsoids)*, LNCS 555, 1991 (active-set MEB formulation, own code); J. H. C. Whitehead, *Simplicial spaces, nuclei and m-groups*, Proc. LMS s2-45(1), 1939 (elementary collapses and `GF(2)` core peeling) |
 | Background / secondary-cited scale-axis & GPU shrinking context (not read in full) | J. Giesen, B. Miklos, M. Pauly, C. Wormser, *The Scale Axis Transform*, SGP 2009, and B. Miklos, J. Giesen, M. Pauly, *Discrete Scale Axis Representations for 3D Geometry*, ACM TOG 2010 (`s = 1.15` Scale Axis in `MedialGraph.cs`, verified via full secondary texts in §3); A. C. Jalba, J. Kustra, A. C. Telea, *Surface and curve skeletonization of large 3D models on the GPU*, IEEE TPAMI 35(6), 2013; R. Peters, *Geographical point cloud modelling with the 3D medial axis transform*, PhD thesis, TU Delft, 2018 (`ShrinkingBallMedial.cs` background context only) |
 | Round 4 real-scan reference smoothing & dataset | G. Taubin, *A signal processing approach to fair surface design*, ACM SIGGRAPH 1995, 351-358 (volume-preserving $\lambda\mid\mu$ smoothing used for `smooth_ref` in `Round4RealScanRunner.cs`, own code); Google Scanned Objects real physical 3D scan dataset (L. Downs et al., ICRA 2022, CC-BY 4.0; also listed in [tools-and-verification.md](tools-and-verification.md), fetched externally via `fetch_gso_scans.py`, no mesh files committed) |
+
+## Approximate convex decomposition (`MeshConvexDecomposition`, issue [#3084](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3084))
+
+Implemented from published papers only; **no external code read or ported**. Reuses `g3.ConvexHull3` (`#3081`), `ExactMeshBoolean`, `MeshRobustRepair`, and `MeshHausdorffDistance` (with dedicated Option 1B `ExactPlaneCut`).
+
+| Part | Source |
+|---|---|
+| Collision-aware concavity `max(H_b, k * R_v)`, MCTS look-ahead cutting-plane search (Algorithm 2), ternary plane refinement, and greedy hull merging | X. Wei, M. Liu, Z. Ling, H. Su, *Approximate Convex Decomposition for 3D Meshes with Collision-Aware Concavity and Tree Search* (CoACD), ACM TOG 41(4), SIGGRAPH 2022, arXiv:2205.02961 |
+| Axis-aligned hierarchical plane decomposition baseline and vertex-capped bounding hull concept | K. Mamou, E. Lengyel, A. Peters, *Volumetric Hierarchical Approximate Convex Decomposition* (V-HACD), Game Engine Gems 3, 2016 |
+| Concave-edge cutting-plane proposals for ACD | D. Thul, S. Ladický, M. Pollefeys, *Approximate Convex Decomposition and Transfer for Animated Meshes*, ACM TOG 37(6), 2018 |
+| Exact 3D Quickhull (reused via `g3.ConvexHull3`) | C. B. Barber, D. P. Dobkin, H. Huhdanpaa, *The Quickhull Algorithm for Convex Hulls*, ACM TOMS 22(4):469-483, 1996 |
+| Certified boundary Hausdorff distance (`MeshHausdorffDistance.CertifiedUpper`) | L. Sacht, A. Jacobson, *Cascading Upper Bounds for Triangle Soup Pompeiu-Hausdorff Distance*, SGP 2024 |
 
 ## Volumetric mesh untangling and hexahedral quality (`VolumetricMeshUntangler`, `HexMeshQuality`)
 

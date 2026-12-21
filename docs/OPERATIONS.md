@@ -62,6 +62,7 @@ A task-oriented index of geometry3Sharp operations: which guide to read, which c
 | Surface smoothing | `MeshIterativeSmooth`, `LaplacianMeshSmoother` | [Remeshing](guides/remeshing-and-deformation.md) | [SmoothingExample](examples/SmoothingExample.cs) |
 | Handle-based mesh deformation | `ArapMeshDeformer`, `BiharmonicMeshDeformer`, `LaplacianMeshDeformer` | [Remeshing](guides/remeshing-and-deformation.md) | [DeformationExample](examples/DeformationExample.cs) |
 | Plane cut & cap | `MeshPlaneCut` | [Remeshing](guides/remeshing-and-deformation.md) | [PlaneCutExample](examples/PlaneCutExample.cs) |
+| Approximate convex decomposition (watertight cut parts + strictly convex hulls) | `gs.MeshConvexDecomposition`, `gs.ConvexDecompositionPiece` | [Remeshing](guides/remeshing-and-deformation.md#approximate-convex-decomposition-meshconvexdecomposition) | [ConvexDecompositionExample](examples/ConvexDecompositionExample.cs) |
 | 2D Delaunay, constrained & quality meshing | `DelaunayMesh2`, `ConstrainedDelaunayMesh2`, `QualityMesh2`, `ConstrainedMesh2` | [2D & Tet Meshing](guides/meshing-2d-and-tet.md) | [Meshing2DExample](examples/Meshing2DExample.cs) |
 | 2D profile to solid (mesh, extrude, Boolean, quality pass) | `QualityMesh2`, `MeshExtrudeMesh`, `ExactMeshBoolean`, `gs.RemeshQualityPass` | [2D & Tet Meshing](guides/meshing-2d-and-tet.md) | [ProfileToSolidExample](examples/ProfileToSolidExample.cs) |
 | 2D polygon booleans, offsets, Minkowski (optional add-on) | `g3.Clipper2.Clipper2Polygons`, `ClipperFrame`, `Clipper2Options` | [2D & Tet Meshing](guides/meshing-2d-and-tet.md) | [Clipper2Example](examples/Clipper2/Clipper2Example.cs) |
@@ -112,7 +113,7 @@ Full documentation for `geometry3Sharp.Clipper2` (`Clipper2Polygons`, `ClipperFr
 
 ### Command line and MCP (g3cli)
 
-All headless CLI commands (`measure`, `repair`, `boolean`, `solid_boolean`, `solid_boolean_diagnose`, `sheet_extend`, `sheet_extend_diagnose`, `resolve`, `remesh`, `simplify`, `uv`, `convert`, `mesh2d`, `slope`, `dgm`, `dgm_tin`, `cell_volumes`, `query2d`, `fidelity`, `quality`, `curvature`, `offset`, `wrap`, `passage_wrap`, `sweep`, `tetmesh`, `quad`, `tpms`, `geodesic`, `query3d`, `deviation`, `thickness`, `fit`, `polygon2d`, `polygon_solids`, `hull2d`) and the MCP server (`g3cli mcp`) are documented in [tools/g3cli/README.md](../tools/g3cli/README.md).
+All headless CLI commands (`measure`, `repair`, `boolean`, `solid_boolean`, `solid_boolean_diagnose`, `sheet_extend`, `sheet_extend_diagnose`, `resolve`, `remesh`, `simplify`, `uv`, `convert`, `mesh2d`, `slope`, `dgm`, `dgm_tin`, `cell_volumes`, `query2d`, `fidelity`, `quality`, `curvature`, `offset`, `wrap`, `passage_wrap`, `sweep`, `convex_decomp`, `tetmesh`, `quad`, `tpms`, `geodesic`, `query3d`, `deviation`, `thickness`, `fit`, `polygon2d`, `polygon_solids`, `hull2d`) and the MCP server (`g3cli mcp`) are documented in [tools/g3cli/README.md](../tools/g3cli/README.md).
 
 ---
 

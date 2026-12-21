@@ -446,6 +446,14 @@ namespace LigniteDesktop
         /// that makes a track traversable, instead of levelling it to a fixed height. Booked under <paramref name="tag"/>; the volumes are returned.
         /// </summary>
         public static List<int> GradeProfileLine(DgmTileStore s, IReadOnlyList<Vector2> line, double maxGradeDeg, double halfWidthM, string tag, out double cutM3, out double fillM3)
+            => GradeProfileLine(s, line, maxGradeDeg, halfWidthM, tag, double.NaN, out cutM3, out fillM3);
+
+        /// <summary>
+        /// As above; with a finite <paramref name="chordBandM"/> the profile also stays within that distance of the straight chord between its ends, so a
+        /// track that must be smooth along its length (a spreader's moved belt line, judged by its roughness against the chord) is graded to that contract
+        /// and not only to the grade limit (concept doc 9.14).
+        /// </summary>
+        public static List<int> GradeProfileLine(DgmTileStore s, IReadOnlyList<Vector2> line, double maxGradeDeg, double halfWidthM, string tag, double chordBandM, out double cutM3, out double fillM3)
         {
             cutM3 = 0.0; fillM3 = 0.0;
             if (s == null || s.Tiles == null || line == null || line.Count < 2) return new List<int>();
@@ -455,7 +463,12 @@ namespace LigniteDesktop
             double tan = Math.Tan(maxGradeDeg * 0.8 * Math.PI / 180.0);
             int n = dense.Count; var z = new double[n];
             for (int i = 0; i < n; ++i) z[i] = s.SampleHeight(dense[i].X, dense[i].Y);
-            for (int pass = 0; pass < 2; ++pass) {
+            bool band = chordBandM >= 0.0 && !double.IsInfinity(chordBandM);   // NaN or infinite: no band
+            double z0 = z[0], zn = z[n - 1], total = 0.0;
+            var along = new double[n];
+            for (int i = 1; i < n; ++i) { total += Vector2.Distance(dense[i], dense[i - 1]); along[i] = total; }
+            for (int pass = 0; pass < (band ? 6 : 2); ++pass) {
+                if (band) for (int i = 0; i < n; ++i) { double c = z0 + (zn - z0) * (total > 0.0 ? along[i] / total : 0.0); z[i] = Math.Clamp(z[i], c - chordBandM, c + chordBandM); }
                 for (int i = 1; i < n; ++i) { double d = Vector2.Distance(dense[i], dense[i - 1]); z[i] = Math.Clamp(z[i], z[i - 1] - tan * d, z[i - 1] + tan * d); }
                 for (int i = n - 2; i >= 0; --i) { double d = Vector2.Distance(dense[i], dense[i + 1]); z[i] = Math.Clamp(z[i], z[i + 1] - tan * d, z[i + 1] + tan * d); }
             }

@@ -3918,6 +3918,21 @@ namespace g3
             return ExactTriangleIntersection.IntersectsBeyondShared(pa, ref A, pb, ref B) == false;
         }
 
+        // two triangles of one mesh that share an edge (two corners by point id). #3165: a coplanar triangle T that shares an edge e with the
+        // owner of a non-coplanar segment must still carry the split points that other-mesh coplanar flat edges put on e; touch_only alone
+        // would skip it and leave a collinear T-junction
+        [MethodImpl(JitHints.Optimize)]
+        internal static bool shares_edge(InputTriangle T, InputTriangle U)
+        {
+            int shared = 0;
+            for (int k = 0; k < 3; ++k) {
+                int c = U.Corners[k];
+                if (c == T.Corners[0] || c == T.Corners[1] || c == T.Corners[2])
+                    shared++;
+            }
+            return shared >= 2;
+        }
+
         // the corners of U not shared with T against T's plane (T and U share at most two corners): 1 all strictly on
         // one side; 0 all in the plane; -1 otherwise (on both sides, or some in the plane and some not)
         [MethodImpl(JitHints.Optimize)]
