@@ -10,11 +10,7 @@
 #nullable enable
 using System;
 
-#if USINGZ
-namespace Clipper2ZLib
-#else
 namespace g3.Clipper2.Vendored
-#endif
 {
   internal static class Minkowski
   {

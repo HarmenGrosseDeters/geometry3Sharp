@@ -402,11 +402,14 @@ static partial class Program
         double tol = 1e-9 * diag * diag;
         var none = new List<Polygon2d>();
         Func<ClipType, List<Polygon2d>, List<Polygon2d>, Clipper2Result> op = (t, s, c) => Clipper2Polygons.BooleanPaths(t, s, c, opt);
+        long alloc0 = GC.GetAllocatedBytesForCurrentThread();
         var sw = Stopwatch.StartNew();
         var rA = op(ClipType.Union, A, none); var rB = op(ClipType.Union, B, none);
         var rU = op(ClipType.Union, A, B); var rI = op(ClipType.Intersection, A, B);
         var rX = op(ClipType.Xor, A, B); var rD = op(ClipType.Difference, A, B);
         row["clipper_ms"] = sw.ElapsedMilliseconds;
+        row["clipper_alloc_bytes"] = GC.GetAllocatedBytesForCurrentThread() - alloc0;
+        row["clipper_area_bits"] = string.Join(",", new[] { rA, rB, rU, rI, rX, rD }.Select(r => BitConverter.DoubleToInt64Bits(r.Area).ToString("X16") + ":" + r.Polygons.Sum(q => q.VertexCount)));
         foreach (var (n, r) in new[] { ("a", rA), ("b", rB), ("union", rU), ("intersection", rI), ("xor", rX), ("difference", rD) })
             if (!r.Ok) { Defect("clipper_status_" + n, 1); row["clipper_" + n + "_status"] = r.Status.ToString(); return; }
         double aA = rA.Area, aB = rB.Area, aU = rU.Area, aI = rI.Area, aX = rX.Area, aD = rD.Area;

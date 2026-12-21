@@ -32,6 +32,9 @@ on:
       timeout_s:
         description: 'Timeout per case in seconds (30 to 900)'
         default: '300'
+      usingz:
+        description: 'Probe only (branch usingz-ab): build the Clipper2 add-on with USINGZ (true) or not (false)'
+        default: 'false'
       budget_s:
         description: 'Seconds per long step inside a case (5 to 300)'
         default: '60'
@@ -99,7 +102,7 @@ jobs:
           dotnet-version: 10.0.x
       - name: Build the benchmark
         run: |
-          dotnet build benchmarks/RealDataModulesThingi/RealDataModulesThingi.csproj -c Release
+          dotnet build benchmarks/RealDataModulesThingi/RealDataModulesThingi.csproj -c Release -p:G3UsingZ=${{ inputs.usingz == 'true' && 'true' || 'false' }}
           { git rev-parse HEAD; nproc; dotnet --version; } > lib_sha.txt
       - name: Plan and fetch the shard's models (huggingface, outside the repository, never committed)
         env:

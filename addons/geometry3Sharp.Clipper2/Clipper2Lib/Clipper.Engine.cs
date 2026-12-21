@@ -15,11 +15,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 
-#if USINGZ
-namespace Clipper2ZLib
-#else
 namespace g3.Clipper2.Vendored
-#endif
 {
 
   // Vertex: a pre-clipping data structure. It is used to separate polygons

@@ -3,11 +3,7 @@ using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 
-#if USINGZ
-namespace Clipper2ZLib
-#else
 namespace g3.Clipper2.Vendored
-#endif
 {
   /*
 

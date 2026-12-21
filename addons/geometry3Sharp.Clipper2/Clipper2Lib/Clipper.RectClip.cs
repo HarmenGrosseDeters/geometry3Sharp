@@ -12,11 +12,7 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 
-#if USINGZ
-namespace Clipper2ZLib
-#else
 namespace g3.Clipper2.Vendored
-#endif
 {
   internal class OutPt2
   {
