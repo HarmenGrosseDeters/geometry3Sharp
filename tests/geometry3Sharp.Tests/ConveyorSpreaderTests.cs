@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
@@ -4837,13 +4837,13 @@ namespace geometry3Sharp.Tests
             Assert.Equal(2.0, TerrainPlanner.BeltTypicalGradeDeg, 12);
             Assert.Equal(5.5, TerrainPlanner.BeltPreferredRampGradeDeg, 12);
             Assert.Equal(16.0, TerrainPlanner.BeltMaxGradeDeg, 12);
-            Assert.Equal(1.35, TerrainPlanner.BeltGentleDetourMaxRatio, 12);
+            Assert.Equal(1.50, TerrainPlanner.BeltGentleDetourMaxRatio, 12);
             Assert.Equal(Math.Tan(2.0 * Math.PI / 180.0), NetworkPlan.TypicalSlope, 12);
             Assert.True(NetworkPlan.TypicalSlope < NetworkPlan.PlannedSlope);
             Assert.True(NetworkPlan.PlannedSlope < NetworkPlan.HardSlope);
             Assert.True(NetworkPlan.HardSlope < Math.Tan(TerrainPlanner.BeltMaxGradeDeg * Math.PI / 180.0));
 
-            // Gentle terrain with a steep ridge between endpoints: route prefers ~2 deg detour around ridge rather than climbing straight over it.
+            // Gentle terrain with a narrow steep ridge between endpoints: route prefers ~2 deg detour around ridge rather than climbing straight over it.
             double ridgeSlope = Math.Tan(10.0 * Math.PI / 180.0);
             var gentle = MineTestTerrain.FromFunction(2, (x, y) => {
                 double dx = Math.Abs(x - 1000.0);
@@ -4856,9 +4856,29 @@ namespace geometry3Sharp.Tests
             Assert.True(route.Count >= 2);
             double routeLen = 0.0;
             for (int i = 0; i + 1 < route.Count; ++i) routeLen += Vector2.Distance(route[i], route[i + 1]);
-            Assert.True(routeLen <= 800.0 * TerrainPlanner.BeltGentleDetourMaxRatio, $"Expected detour <= 1.35x direct, got {routeLen:F1} m");
+            Assert.True(routeLen <= 800.0 * TerrainPlanner.BeltGentleDetourMaxRatio, $"Expected detour <= 1.50x direct, got {routeLen:F1} m");
             double maxDeg = TerrainPlanner.MaxGradeDeg(gentle, route);
             Assert.True(maxDeg <= 2.5, $"Expected gentle ~2 deg route around ridge, got {maxDeg:F2} deg");
+
+            // Wide 4.5 deg ridge (|y - 1000| < 600 m, direct distance = 800 m): detouring around it at 2 deg takes ~1760 m (2.20x direct,
+            // rejected by BeltGentleDetourMaxRatio = 1.50), while at the 16 deg ceiling crossing straight costs less than detouring (~800 m, 1.00x).
+            // Directly kills a mutant that removes the detour-ratio check.
+            double wideSlope = Math.Tan(4.5 * Math.PI / 180.0);
+            var wideRidge = MineTestTerrain.FromFunction(2, (x, y) => {
+                double dx = Math.Abs(x - 1000.0);
+                double dy = Math.Abs(y - 1000.0);
+                if (dy < 600.0 && dx < 220.0)
+                    return 50.0 + (220.0 - dx) * wideSlope;
+                return 50.0;
+            });
+            var wideRoute = TerrainPlanner.PlanConveyorRoute(wideRidge, new Vector2(600f, 1000f), new Vector2(1400f, 1000f), 16f);
+            Assert.True(wideRoute.Count >= 2);
+            double wideLen = 0.0;
+            for (int i = 0; i + 1 < wideRoute.Count; ++i) wideLen += Vector2.Distance(wideRoute[i], wideRoute[i + 1]);
+            Assert.True(wideLen <= 800.0 * TerrainPlanner.BeltGentleDetourMaxRatio,
+                $"Wide-ridge route should not take a > {TerrainPlanner.BeltGentleDetourMaxRatio:F2}x detour, got {wideLen:F1} m ({wideLen / 800.0:F2}x)");
+            Assert.True(TerrainPlanner.MaxGradeDeg(wideRidge, wideRoute) > 3.5,
+                "Wide-ridge route should climb over the 4.5 deg ridge rather than taking a > 1.50x gentle detour.");
 
             // Uniform 10 deg slope: exceeds 2 deg and 5.5 deg tiers, still succeeds via the 16 deg ceiling tier.
             var ramp = MineTestTerrain.FromFunction(2, (x, y) => 50.0 + x * ridgeSlope);

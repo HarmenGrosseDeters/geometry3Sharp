@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
@@ -383,8 +383,12 @@ namespace LigniteDesktop
             return len;
         }
 
-        /// <summary> Maximum detour ratio (route length / direct distance) allowed when preferring gentler belt tiers below <c>maxSlopeDeg</c>. </summary>
-        public const double BeltGentleDetourMaxRatio = 1.35;
+        /// <summary>
+        /// Maximum detour ratio (route length / direct distance) allowed when preferring gentler belt tiers below <c>maxSlopeDeg</c>.
+        /// Backed by #3146 Phase 2 real Hambach belts: full 2023+2025 chains (n = 18): median 1.164, p90 1.337, p95 1.435, max 1.473;
+        /// 2-leg pairs (n = 54): p95 1.496, max 1.568. Set to 1.50 to cover 100 % of measured full chains while rejecting excessive detours (&gt; 1.50x).
+        /// </summary>
+        public const double BeltGentleDetourMaxRatio = 1.50;
 
         /// <summary> Typical grade (degrees) of real unchanged conveyor corridors (#3146 Phase 2 median: 1.91 deg overall, 2.04 deg ramp legs). </summary>
         public const double BeltTypicalGradeDeg = 2.0;
