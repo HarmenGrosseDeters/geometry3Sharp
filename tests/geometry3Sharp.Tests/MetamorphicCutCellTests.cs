@@ -907,7 +907,7 @@ namespace geometry3Sharp.Tests
                 if (r != "") failures.Add(r);
             }
             output.WriteLine($"{total} scenes, {meshed} cuts meshed, {refused} documented refusals ({serialChecked} serial=parallel, {simAllChecked} Similarity.All), {wall.Elapsed.TotalSeconds:F0} s");
-            Assert.True(failures.Count == 0, $"cut-cell nightly base {baseSeed}: {failures.Count} failure(s):\n" + string.Join("\n", failures.Take(10)));
+            Assert.True(failures.Count == 0, $"cut-cell nightly base {baseSeed}: {failures.Count} failure(s):\n" + string.Join("\n", failures.Take(NightlyReplay.Shown)));
             Assert.True(NightlyReplay.Active || meshed + refused >= total, $"only {meshed} cuts and {refused} refusals for {total} scenes");
             Assert.True(NightlyReplay.Active || serialChecked > 0 && simAllChecked > 0, $"expected serial=parallel and Similarity.All coverage (got {serialChecked}, {simAllChecked})");
         }

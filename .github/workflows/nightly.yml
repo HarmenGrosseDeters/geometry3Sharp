@@ -105,6 +105,7 @@ jobs:
         run: echo "commit=$(git rev-parse HEAD) filter=${NIGHTLY_FILTER:-Category=Nightly} wholesim_steps=${WHOLESIM_STEPS:-default}" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Test (net10.0, Category=Nightly)
         id: test
+        timeout-minutes: 90   # a hung run fails the step, so the steps below still report it
         shell: bash
         run: |
           set -o pipefail
@@ -129,8 +130,9 @@ jobs:
         if: always() && env.PLAIN == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          STEP: ${{ steps.test.outcome }}
         run: |
-          python3 -I tools/nightly_issues.py collect test-results/nightly.trx nightly-failures.json
+          python3 -I tools/nightly_issues.py collect test-results/nightly.trx nightly-failures.json "$STEP"
           python3 -I tools/nightly_issues.py known nightly-known.json
       - name: Replay the seeds
         if: always() && env.PLAIN == 'true'

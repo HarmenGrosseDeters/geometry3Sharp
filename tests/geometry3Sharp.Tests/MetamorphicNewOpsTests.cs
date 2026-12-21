@@ -514,7 +514,7 @@ namespace geometry3Sharp.Tests
                 if (r != "") failures.Add(r);
             }
             output.WriteLine($"{total} scenes, {produced} with a result, {wall.Elapsed.TotalSeconds:F0} s");
-            Assert.True(failures.Count == 0, $"ToleranceBandBoolean nightly base {baseSeed}: {failures.Count} failure(s):\n" + string.Join("\n", failures.Take(10)));
+            Assert.True(failures.Count == 0, $"ToleranceBandBoolean nightly base {baseSeed}: {failures.Count} failure(s):\n" + string.Join("\n", failures.Take(NightlyReplay.Shown)));
             Assert.True(NightlyReplay.Active || produced * 2 >= total, $"only {produced} of {total} scenes produced a result");
         }
 
@@ -536,7 +536,7 @@ namespace geometry3Sharp.Tests
                 if (r != "") failures.Add(r);
             }
             output.WriteLine($"{total} scenes, {escalatedCount} escalated, {refusedCount} honest refusals, {contactCount} with a pinch or touching-cavity contact, {wall.Elapsed.TotalSeconds:F0} s");
-            Assert.True(failures.Count == 0, $"coupled escalation nightly base {baseSeed}: {failures.Count} failure(s):\n" + string.Join("\n", failures.Take(10)));
+            Assert.True(failures.Count == 0, $"coupled escalation nightly base {baseSeed}: {failures.Count} failure(s):\n" + string.Join("\n", failures.Take(NightlyReplay.Shown)));
         }
     }
 }

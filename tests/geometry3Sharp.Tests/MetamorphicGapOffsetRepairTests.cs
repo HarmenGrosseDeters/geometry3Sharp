@@ -464,7 +464,7 @@ namespace geometry3Sharp.Tests
             }
 
             output.WriteLine($"Ran {ran} R3/R5/R6 seeds in {wall.Elapsed} (miter={completedMiter}, closing band at most {maxClosingBandCells:F2} cells)");
-            Assert.True(failures.Count == 0, header + ":\n" + string.Join("\n", failures.Take(10)));
+            Assert.True(failures.Count == 0, header + ":\n" + string.Join("\n", failures.Take(NightlyReplay.Shown)));
             Assert.True(NightlyReplay.Active || ran >= 6, header + ": too few seeds ran (" + ran + ")");
             Assert.True(NightlyReplay.Active || completedMiter >= ran / 3, header + ": too many mitered offset skips (" + completedMiter + "/" + ran + ")");
         }

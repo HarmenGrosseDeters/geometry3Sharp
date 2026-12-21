@@ -302,9 +302,9 @@ dispatches `coverage.yml` daily (2.12) must move to Mondays as well; the schedul
 
 Four red nights in a row went unnoticed, so the plain daily run of `nightly.yml` on master files its failures (`tools/nightly_issues.py`):
 
-- A failing seed is run again first (`G3_NIGHTLY_REPLAY`, `NightlyReplay` in the test project); only a seed that fails again is filed. A failure without a seed (a plain assertion, a run without results) is filed as it is.
-- One issue per class (test, operation and message without numbers), label `nightly-failure`. New seeds of an open class are added as a comment.
-- Each night the seeds of the open issues run again (at most 20 seeds in total, newest failures first). An issue whose seeds all pass is closed with the commit. The base seed and the current generator rebuild the case, so a change of the generator can also make a seed pass.
+- A failing seed is run again first (`G3_NIGHTLY_REPLAY`, `NightlyReplay` in the test project). A seed that passes then is logged and not filed. A failure that could not be replayed (no seed, a cut-off replay, over the limit) is filed and marked "not replayed", and so is a run that did not finish its tests.
+- One issue per class (test, operation and message without numbers), label `nightly-failure`, at most 5 seeds each. At most 5 new issues a night; the other classes go into one summary issue. A class closed as "not planned" is not filed again.
+- Each night up to 10 new seeds and up to 20 seeds of the open issues run again, whole issues, another one first each day. An issue whose seeds all pass is closed with the commit. A seed counts as passing only if its case ran. The base seed and the current generator rebuild the case, so a change of the generator can also make a seed pass.
 - The job `report` has `issues: write` and nothing else. Seeds are read only from the workflow's own issues and comments.
 
 ## 2.17 The .NET 11 leg (owner 2026-12-07, #2261)
