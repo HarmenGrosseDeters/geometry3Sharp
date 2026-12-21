@@ -1428,6 +1428,8 @@ gate-2 baseline of 3.3 s had it) is part of the class: a piece of w is dropped i
 + 4 eps extent for u an end of the edge or the third vertex, with U(u) the current best `Distance` estimate of u; by R,
 d(u) <= U(u) + xi_u, so a real path of that length exists up to the errors. No lemma-based rule (ICH, VTP) in v1.
 
+*The end error of a merge (#3218, `MergedEndError`).* b keeps its origin S and takes the union of the intervals; w's ends were computed from an origin dp away. Seen from S, the ray to a point at distance R turns by at most asin(dp / R) <= dp / (R - dp), with R the distance from S to the nearest point of the union (floored at cEps; no bound once R <= 2 dp, `AngleTerm`). The end error is E R^2 / h, so w's E is carried to b's distance from the edge's line by max(1, h_b / h_w), both floored at cEps, and by (1 + turn)^2 >= (R_b / R_w)^2. E_b = max(E_b, carried) + turn. The code before #3218 added dp / h_b instead: for an origin nearly on the edge's line (h = 3e-12 extent) a rounding difference dp of 4e-17 became 1.4e-5 rad, xi then exceeded `xiCap`, and windows of one origin neither merged nor pruned (12 000 on one edge side; `WindowLimit` after 174 s on 5576 triangles, 0.4 s after the fix).
+
 **Implementation notes (2026-11-19, the code PR; where the code differs from the text above, the code is right).**
 1. *The end error is an angle.* The recurrence e' = e x g of rule 2 grew exponentially on lattices (the end error reached 1e-7 extent on a
    25 x 25 plane: g > 1 at every hop, and a doubling cap did not help). The window carries an **angular** error E (radians) of its rays and
