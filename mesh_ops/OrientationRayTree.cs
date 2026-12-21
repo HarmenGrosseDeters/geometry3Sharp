@@ -23,7 +23,7 @@ namespace gs
     {
         const int LeafSize = 4;
         const double SplitRatio = 16;       // box area over triangle area above which a triangle is split
-        const int MaxPieces = 64;
+        const int MaxPieces = 24;
 
         readonly DMesh3 mesh;
         readonly int[] order;               // order[position] = triangle id; ties go to the lowest position
