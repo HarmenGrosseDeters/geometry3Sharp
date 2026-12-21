@@ -23,7 +23,6 @@ namespace geometry3Sharp.Tests
         // before the fix: WindowLimit after 174 s at the default budget (merges with xi above xiCap stop). The budget here is about
         // twice the windows the fixed code needs, so the old code fails in seconds
         [Theory]
-        [InlineData(0, 0, 0)]
         [InlineData(632117.25, 5712043.5, 113.75)]
         [InlineData(1024, 1024, 1024)]
         public void Translated_NearlyFlatMesh_EndsOkWithinTheBudget(double tx, double ty, double tz)
@@ -33,23 +32,23 @@ namespace geometry3Sharp.Tests
             Assert.Equal(PolyhedralGeodesicStatus.Ok, reference.Compute(new[] { src }));
             var moved = new DMesh3(m);
             foreach (int v in moved.VertexIndices()) moved.SetVertex(v, moved.GetVertex(v) + new Vector3d(tx, ty, tz));
-            var g = new PolyhedralGeodesicDistance(moved) { MaxWindows = tx == 0 ? 300_000 : 120_000 };
+            var g = new PolyhedralGeodesicDistance(moved) { MaxWindows = 120_000 };
             Assert.Equal(PolyhedralGeodesicStatus.Ok, g.Compute(new[] { src }));
             foreach (int v in m.VertexIndices()) Assert.True(Math.Abs(g.Distance[v] - reference.Distance[v]) <= 1e-8 * m.CachedBounds.MaxDim, $"vertex {v}");
         }
 
-        // the merged rays come from an origin dp away: seen from the kept origin at any point of the union they turn by no more than the
-        // bound adds, also with the origin nearly on the edge's line (h = 3e-12, dp = 4e-17 is the case of #3218)
+        // the merged rays come from an origin dp away: seen from the kept origin at any point of the edge [0, len] they turn by no more
+        // than the bound adds, also with the origin nearly on the edge's line (h = 3e-12, dp = 4e-17 is the case of #3218)
         [Theory]
-        [InlineData(-3e-12, 3e-12, 0.73, 0.79, 4e-17)]      // beside the interval, nearly on the line
-        [InlineData(0.5, 0.3, 0.2, 0.9, 1e-12)]             // above the interval
-        [InlineData(2.0, 1e-9, 0.1, 0.4, 1e-12)]            // beyond its far end
-        [InlineData(0.25, 2e-12, 0.25, 0.3, 1e-12)]         // the nearest point almost at the origin: no bound below 1
-        public void MergedEndError_CoversTheTurnOfTheMergedRays(double sx, double h, double b0, double b1, double dp)
+        [InlineData(-0.73, 3e-12, 0.06, 4e-17)]     // beyond the near end, nearly on the line
+        [InlineData(0.5, 0.3, 0.9, 1e-12)]          // above the edge
+        [InlineData(2.0, 1e-9, 0.4, 1e-12)]         // beyond the far end
+        [InlineData(0.25, 2e-12, 0.3, 1e-12)]       // above the edge, almost on it: no bound below 1
+        public void MergedEndError_CoversTheTurnOfTheMergedRays(double sx, double h, double len, double dp)
         {
             const double cEps = 4e-15;
-            double e = PolyhedralGeodesicDistance.MergedEndError(0, 0, sx, -h, -h, b0, b1, dp, cEps);
-            double nearest = Math.Sqrt(Math.Pow(Math.Min(Math.Max(sx, b0), b1) - sx, 2) + h * h);
+            double e = PolyhedralGeodesicDistance.MergedEndErrorForTests(0, 0, sx, -h, -h, len, dp, cEps);
+            double nearest = Math.Sqrt(Math.Pow(Math.Min(Math.Max(sx, 0), len) - sx, 2) + h * h);
             if (nearest <= 2 * dp) { Assert.True(e >= 1); return; }
             Assert.True(e >= Math.Asin(dp / nearest), $"{e} below the turn {Math.Asin(dp / nearest)}");
             Assert.True(e <= 1.001 * dp / nearest, $"{e} far above the turn");
@@ -61,18 +60,19 @@ namespace geometry3Sharp.Tests
         public void MergedEndError_CarriesTheOtherWindowsEndError()
         {
             const double cEps = 4e-15, ew = 1e-11;
-            double e = PolyhedralGeodesicDistance.MergedEndError(0, ew, 0, -3e-12, -1e-12, 0.5, 0.6, 0, cEps);
-            Assert.InRange(e, 2.999999 * ew, 3.000001 * ew);
-            Assert.Equal(1e-9, PolyhedralGeodesicDistance.MergedEndError(1e-9, ew, 0, -3e-12, -1e-12, 0.5, 0.6, 0, cEps));
+            double Merged(double eb, double winSy, double sy, double sx = -0.5, double dp = 0) =>
+                PolyhedralGeodesicDistance.MergedEndErrorForTests(eb, ew, sx, sy, winSy, 0.6, dp, cEps);
+            Assert.InRange(Merged(0, -1e-12, -3e-12), 2.999999 * ew, 3.000001 * ew);
+            Assert.Equal(1e-9, Merged(1e-9, -1e-12, -3e-12));
             // farther from the line in w than in b: nothing to carry down
-            Assert.Equal(ew, PolyhedralGeodesicDistance.MergedEndError(0, ew, 0, -1e-12, -3e-12, 0.5, 0.6, 0, cEps));
-            // both nearly on the line: h is floored at cEps, as in EndError
-            Assert.Equal(ew, PolyhedralGeodesicDistance.MergedEndError(0, ew, 0, 0, 0, 0.5, 0.6, 0, cEps));
-            // two windows collapsed onto an edge (the origin on the interval): equal origins add nothing, R is floored at cEps
-            Assert.Equal(ew, PolyhedralGeodesicDistance.MergedEndError(0, ew, 0.5, 0, 0, 0.4, 0.6, 0, cEps));
-            Assert.InRange(PolyhedralGeodesicDistance.MergedEndError(0, 0, 0.5, 0, 0, 0.4, 0.6, cEps / 100, cEps), 0.01, 0.0102);
-            // a turn of 1 (no bound) also carries w's end error by (R_b / R_w)^2 <= 4
-            Assert.InRange(PolyhedralGeodesicDistance.MergedEndError(0, ew, 0.5, 0, 0, 0.4, 0.6, cEps, cEps), 1 + 3.9 * ew, 1 + 4.1 * ew);
+            Assert.Equal(ew, Merged(0, -3e-12, -1e-12));
+            // both on the line: h is floored at cEps, as in EndError
+            Assert.Equal(ew, Merged(0, 0, 0));
+            // the origin on the edge: equal origins add nothing, and R is floored at cEps
+            Assert.Equal(ew, Merged(0, 0, 0, 0.3));
+            Assert.InRange(Merged(0, 0, 0, 0.3, cEps / 100), 0.01, 0.0103);
+            // a turn of 1 (no bound) also carries w's end error by (R_w / R_b)^2 <= 4
+            Assert.InRange(Merged(0, 0, 0, 0.3, cEps), 1 + 3.9 * ew, 1 + 4.1 * ew);
         }
     }
 }
