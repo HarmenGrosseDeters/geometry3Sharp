@@ -469,7 +469,7 @@ static partial class Program
             row[key + "_diam_over_diag"] = holeDiam / diag; row[key + "_loop_vertices"] = loop.VertexCount; row[key + "_removed"] = removed.Count;
             double removedArea = removed.Sum(t => mesh.GetTriArea(t));
             double meanLoopEdge = MeanLoopEdge(punched, loop);
-            foreach (string filler in new[] { "minimal", "smoothed", "smoothedc", "sx_u_L0", "sx_u_L1", "sx_u_L2", "sx_u_NL", "sx_u_A0", "sx_c_L0", "sx_c_L1", "sx_c_L2", "sx_c_NL", "sx_c_A0", "sx_u_NC", "sx_u_NF", "sx_u_NS", "sx_u_NA", "sx_u_PB", "sx_u_PK", "liepa", "biharmonic", "auto" }) {
+            foreach (string filler in new[] { "minimal", "smoothed", "smoothedc", "sx_u_L0", "sx_u_L1", "sx_u_L2", "sx_u_NL", "sx_u_A0", "sx_c_L0", "sx_c_L1", "sx_c_L2", "sx_c_NL", "sx_c_A0", "sx_u_NC", "sx_u_NF", "sx_u_NS", "sx_u_NA", "sx_u_PB", "sx_u_PK", "sx_u_E05", "sx_u_E025", "liepa", "biharmonic", "auto" }) {
                 string k = key + "_" + filler;
                 var m = new DMesh3(punched);
                 var loops = new MeshBoundaryLoops(m);
@@ -497,6 +497,8 @@ static partial class Program
                                 case "L2": f.RemeshAfterSmooth = false; break;
                                 case "NL": f.EnableLaplacianSmooth = false; break;
                                 case "A0": f.SmoothAlpha = 0; break;
+                                case "E05": f.TargetEdgeLength = meanLoopEdge * 0.5; break;
+                                case "E025": f.TargetEdgeLength = meanLoopEdge * 0.25; break;
                                 case "PB": f.ProbeProjectBefore = true; break;
                                 case "PK": f.ProbeProjectBefore = true; f.ProbeKeepTarget = true; break;
                                 case "NC": f.ConfigureRemesherF = (rm, before) => { rm.EnableCollapses = false; }; break;   // (both remesh stages: no edge collapses)
