@@ -1866,8 +1866,21 @@ namespace gs
                     planeSrc.Add(new[] { f.a, f.b, f.c });
                 }
             }
-            var normals = planeNormal.ToArray();
-            var bases = planeBase.ToArray();
+            // the planes are clipped in a geometric order (normal, then base, then first-seen index), not in the order of the input triangles: the sequential clip and weld
+            // below is order sensitive near an apex, so the order of the input must not be the order of the clipping (#2764)
+            var planeOrder = new int[planeNormal.Count];
+            for (int i = 0; i < planeOrder.Length; ++i) planeOrder[i] = i;
+            Array.Sort(planeOrder, (x, y) => {
+                int c = compare_points(planeNormal[x], planeNormal[y]);
+                if (c != 0) return c;
+                c = planeBase[x].CompareTo(planeBase[y]);
+                return c != 0 ? c : x.CompareTo(y);
+            });
+            var normals = new Vector3d[planeOrder.Length];
+            var bases = new double[planeOrder.Length];
+            var srcSorted = new List<int[]>(planeOrder.Length);
+            for (int i = 0; i < planeOrder.Length; ++i) { normals[i] = planeNormal[planeOrder[i]]; bases[i] = planeBase[planeOrder[i]]; srcSorted.Add(planeSrc[planeOrder[i]]); }
+            planeSrc = srcSorted;
             double eps = 1e-9 * dWork;
             // the margin of the emptiness decision: 1e-3 d, or tau if that is larger (a polytope of a nearly convex input is only as exact as its planes)
             double margin = Math.Max(ConvexInsetEmptyMarginFactor * dWork, tau);
