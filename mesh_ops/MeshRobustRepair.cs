@@ -2118,6 +2118,14 @@ namespace gs
         }
         WrapEntry wrapEntry;
 
+        // (tests: how often the per-part guard judged a wrap; a carried retry must run it with the first attempt's parts, as a rerun does)
+        internal int SolidifyGuardRunsForTests;
+        bool solidify_guard_refuses(MeshRobustRepairSolidifyGuard.Input parts)
+        {
+            ++SolidifyGuardRunsForTests;
+            return MeshRobustRepairSolidifyGuard.TooCoarse(parts, AlphaWrap.Result, AlphaWrap.UsedAlpha);
+        }
+
         // the alpha wrap stage of apply_core (fill, wrap, guards, simplify, checks): true or false when it decides the result (Mesh and the reasons set as
         // before), null when the wrap is not taken and the solidify result decides
         bool? wrap_stage(DMesh3 input, DMesh3 solidifyFrom, DMesh3 reference, MeshRobustRepairSolidifyGuard.Input solidifyParts)
@@ -2170,7 +2178,7 @@ namespace gs
                     WrapReason = WrapTooCoarse;
                 // (#1882, #1930) the same per-part guard as for the solidify, with alpha for the cell: a part below about 16 alpha that the wrap
                 // replaces by a blob (also for more than MaxFarParts components, where the guard above does not run)
-                else if (solidifyParts != null && MeshRobustRepairSolidifyGuard.TooCoarse(solidifyParts, AlphaWrap.Result, AlphaWrap.UsedAlpha))
+                else if (solidifyParts != null && solidify_guard_refuses(solidifyParts))
                     WrapReason = WrapPartNotKept;
                 else {
                 AlphaWrapTriangles = AlphaWrap.Result.TriangleCount;

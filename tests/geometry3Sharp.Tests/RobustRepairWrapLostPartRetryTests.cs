@@ -556,5 +556,78 @@ namespace geometry3Sharp.Tests
             Assert.Equal(seen[0], seen[1]);       // (the refused x2 retry did not change what the x4 retry starts from)
             Assert.Null(field.GetValue(rr));      // (released after the run)
         }
+
+        [Fact]
+        public void CarriedRetry_StartsWithFreshWrapOutputs_EvenWhereTheFirstAttemptLeftOthers()
+        {
+            // (every output of the wrap stage that the first attempt may have set is a sentinel when the retry starts, so a reset dropped from carried_instance shows)
+            double a0 = DefaultAlpha();
+            MeshRobustRepair rr = null;
+            bool armed = true;
+            rr = Rr(Scene(), true, a => {
+                if (armed) {
+                    rr.AlphaWrapQualityImproved = true; rr.AlphaWrapSharpFeaturesApplied = true; rr.AlphaWrapSimplified = true; rr.AlphaWrapTarget = 7; rr.AlphaWrapTargetReached = 7;
+                    rr.AlphaWrapTargetLimit = "sentinel"; rr.WrapFilledLoops = 5; rr.WrapFillCandidateLoops = 5; rr.AlphaWrapTriangles = 9; rr.AlphaWrapCoarsening = 3;
+                    rr.WrapReason = "sentinel"; rr.AlphaWrapMinAngleDegrees = 1; rr.AlphaWrapMaxAngleDegrees = 2; rr.AlphaWrapShareAbove170 = 3;
+                    armed = false;
+                }
+                return a < 1.5 * a0;
+            });
+            var rerun = Rr(Scene(), true, a => a < 1.5 * a0);
+            rerun.RetryRerunStagesForTests = true;
+            int hooks = 0;
+            rr.RetryInstanceTestHook = c => {
+                ++hooks;
+                Assert.False(c.AlphaWrapQualityImproved);
+                Assert.False(c.AlphaWrapSharpFeaturesApplied);
+                Assert.False(c.AlphaWrapSimplified);
+                Assert.Equal(0, c.AlphaWrapTarget);
+                Assert.Equal(0, c.AlphaWrapTargetReached);
+                Assert.Equal("", c.AlphaWrapTargetLimit);
+                Assert.Equal(0, c.WrapFilledLoops);
+                Assert.Equal(0, c.WrapFillCandidateLoops);
+                Assert.Equal(0, c.AlphaWrapTriangles);
+                Assert.Equal(1.0, c.AlphaWrapCoarsening);
+                Assert.Equal("", c.WrapReason);
+                Assert.True(double.IsNaN(c.AlphaWrapMinAngleDegrees) && double.IsNaN(c.AlphaWrapMaxAngleDegrees) && double.IsNaN(c.AlphaWrapShareAbove170));
+            };
+            Assert.True(rr.Apply());
+            Assert.True(rerun.Apply());
+            Assert.Equal(1, hooks);
+            Assert.Equal(rerun.AlphaWrapQualityImproved, rr.AlphaWrapQualityImproved);
+            Assert.Equal(rerun.AlphaWrapSimplified, rr.AlphaWrapSimplified);
+            Assert.Equal(rerun.AlphaWrapTriangles, rr.AlphaWrapTriangles);
+            Assert.Equal(rerun.WrapFilledLoops, rr.WrapFilledLoops);
+        }
+
+        [Fact]
+        public void CarriedRetry_RunsThePerPartGuardWithTheFirstAttemptsParts()
+        {
+            // (a carried call that passes no parts skips the guard: one run fewer than a rerun)
+            double a0 = DefaultAlpha();
+            var carried = Rr(Scene(), true, a => a < 3 * a0);
+            var rerun = Rr(Scene(), true, a => a < 3 * a0);
+            rerun.RetryRerunStagesForTests = true;
+            Assert.True(carried.Apply());
+            Assert.True(rerun.Apply());
+            Assert.True(rerun.SolidifyGuardRunsForTests >= 2);      // (the scene arms the guard: the first attempt and the passed retry)
+            Assert.Equal(rerun.SolidifyGuardRunsForTests, carried.SolidifyGuardRunsForTests);
+        }
+
+        [Fact]
+        public void CarriedRetry_CancelledAfterItsWrap_IsNotTakenAndNoFurtherRetryStarts()
+        {
+            // (the x2 wrap would pass the final check; the cancel arrives after the wrap stage decided, and only the pass check reads it)
+            double a0 = DefaultAlpha();
+            bool cancelled = false;
+            int started = 0;
+            var rr = Rr(Scene(), true, a => a < 1.5 * a0);
+            rr.CancelF = () => cancelled;
+            rr.RetryInstanceTestHook = c => { ++started; c.AfterAlphaWrapTestHook = w => cancelled = true; };
+            Assert.False(rr.Apply());
+            Assert.Equal(1, started);
+            Assert.Equal(MeshRobustRepair.LostFarPart, rr.ResultReason);
+            Assert.Equal(1, rr.WrapAlphaEscalation);
+        }
     }
 }
