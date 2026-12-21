@@ -6,8 +6,8 @@ namespace G3Demos.Demos
 {
     public sealed class DecompParams
     {
-        public string Shape = "lbracket";   // lbracket | flange | uploaded (gear, torus and genus-2 take 10 to 40 s in the non-AOT build: too slow for a demo scene)
-        public double Concavity = 0.08;     // ConcavityThreshold (relative to the model size)
+        public string Shape = "lbracket";   // lbracket | flange | torus | tblock | ublock | uploaded (gear and genus-2 exhaust MaxHulls and take about 5 s: not offered)
+        public double Concavity = 0.1;     // ConcavityThreshold (relative to the model size)
         public int MaxHulls = 16;
         public bool ShowHulls = false;      // draw the strictly convex hulls instead of the cut parts
     }
@@ -23,16 +23,16 @@ namespace G3Demos.Demos
         {
             switch (p.Shape) {
                 case "flange": return ComplexShapes.Flange();
-                case "gear": return ComplexShapes.SpurGear();
                 case "torus": return Shapes.Torus(0.4, 0.17, 20, 10);
-                case "genus2": return ComplexShapes.Genus2();
                 case "tblock": return ComplexShapes.ExtrudePolygonZ(new List<Vector2d> {
                     new Vector2d(-0.15, 0.1), new Vector2d(-0.15, -0.45), new Vector2d(0.15, -0.45), new Vector2d(0.15, 0.1),
                     new Vector2d(0.5, 0.1), new Vector2d(0.5, 0.4), new Vector2d(-0.5, 0.4), new Vector2d(-0.5, 0.1) }, -0.15, 0.15);
                 case "ublock": return ComplexShapes.ExtrudePolygonZ(new List<Vector2d> {
                     new Vector2d(-0.5, -0.4), new Vector2d(0.5, -0.4), new Vector2d(0.5, 0.4), new Vector2d(0.25, 0.4), new Vector2d(0.25, -0.15),
                     new Vector2d(-0.25, -0.15), new Vector2d(-0.25, 0.4), new Vector2d(-0.5, 0.4) }, -0.15, 0.15);
-                case "uploaded" when uploaded != null && uploaded.IsValid && !uploaded.IsPointCloud: return uploaded.CloneMesh();
+                case "uploaded":
+                    if (uploaded == null || !uploaded.IsValid || uploaded.IsPointCloud) throw new InvalidOperationException("no valid uploaded mesh (a closed mesh is needed)");
+                    return uploaded.CloneMesh();
                 default: return ComplexShapes.LBracket();
             }
         }
@@ -42,7 +42,7 @@ namespace G3Demos.Demos
             DMesh3 input = Input(p, uploaded);
             var op = new MeshConvexDecomposition(input) {
                 ConcavityThreshold = Math.Max(0.01, Math.Min(0.3, p.Concavity)),
-                MaxHulls = Math.Max(2, Math.Min(64, p.MaxHulls)),
+                MaxHulls = Math.Max(2, Math.Min(16, p.MaxHulls)),
                 MctsIterations = 30,
                 MaxThreads = 1   // the browser runs one thread
             };
@@ -69,10 +69,6 @@ namespace G3Demos.Demos
                 string hex = $"#{(int)(rgb.r * 255):x2}{(int)(rgb.g * 255):x2}{(int)(rgb.b * 255):x2}";
                 DMesh3 m = p.ShowHulls ? piece.Hull : piece.Part;
                 if (m != null && m.TriangleCount > 0) result.Meshes.Add(RenderMesh.Of(m, hex, p.ShowHulls ? 0.5 : 1, edges: true));
-            }
-            if (op.Pieces.Count > 0 && op.Pieces[0].Part != null) {
-                DMesh3 all = DemoExport.UnionAll(op.Pieces.Where(x => x.Part != null).Select(x => x.Part), out string _);
-                result.ExportMesh = all;
             }
             result.ColorLegend = p.ShowHulls ? "One colour per piece: its strictly convex hull" : "One colour per piece: the watertight part cut from the input";
             bool good = ok && op.AllPartsClean && op.AllHullsConvexAndClean && vrel < 1e-6;

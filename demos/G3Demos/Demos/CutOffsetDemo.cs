@@ -31,7 +31,8 @@ namespace G3Demos.Demos
 
         static DemoResult Cut(CutOffsetParams p, UploadedMesh uploaded)
         {
-            DMesh3 input = p.Scene == "uploaded" && uploaded != null && uploaded.IsValid && !uploaded.IsPointCloud ? uploaded.CloneMesh() : Base(p.Scene.Substring(Math.Min(4, p.Scene.Length)));
+            if (p.Scene == "uploaded" && (uploaded == null || !uploaded.IsValid || uploaded.IsPointCloud)) throw new InvalidOperationException("no valid uploaded mesh (a closed mesh is needed)");
+            DMesh3 input = p.Scene == "uploaded" ? uploaded.CloneMesh() : Base(p.Scene.Substring(4));
             AxisAlignedBox3d bb = input.GetBounds();
             double z = bb.Min.z + Math.Max(0.05, Math.Min(0.95, p.Value)) * (bb.Max.z - bb.Min.z);
             var origin = new Vector3d(bb.Center.x, bb.Center.y, z);
@@ -48,10 +49,19 @@ namespace G3Demos.Demos
             g.Check("no open spans or failed loops", !cutLow.FoundOpenSpans && !cutUp.FoundOpenSpans && !cutLow.CutLoopsFailed && !cutUp.CutLoopsFailed, "yes", "NO");
             MeshCheck cl = MeshCheck.Of(lower), cu = MeshCheck.Of(upper);
             double v0 = Shapes.Volume(input);
+            // independent oracle: each half against the exact Intersection of the input with a half-space box (the cap geometry does not enter)
+            double big = 4 * bb.MaxDim;
+            DMesh3 slabLow = Shapes.Box(new Vector3d(bb.Center.x, bb.Center.y, z - big), new Vector3d(big, big, big), 2);
+            var iLow = new ExactMeshBoolean(input, slabLow, ExactMeshBoolean.Operations.Intersection);
+            double exactLow = iLow.Compute() && iLow.Result != null ? Shapes.Volume(iLow.Result) : double.NaN;
+            double relLow = Math.Abs(cl.Volume - exactLow) / Math.Max(Math.Abs(exactLow), 1e-300);
+            bool cleanHalves = cl.Clean && cu.Clean;
             double rel = Math.Abs(cl.Volume + cu.Volume - v0) / Math.Max(Math.Abs(v0), 1e-300);
             bool sound = cl.Closed && cu.Closed && cl.Manifold && cu.Manifold && cl.Finite && cu.Finite;
             g.Check("both halves closed, manifold, finite", sound, "yes", "NO");
             g.Add("halves add up to the input volume", $"{MeshCheck.F(cl.Volume)} + {MeshCheck.F(cu.Volume)} vs {MeshCheck.F(v0)} (rel. {rel:E2})", rel < 1e-9 ? RowState.Good : RowState.Bad);
+            g.Add("lower half vs exact Intersection with a half-space", $"{MeshCheck.F(cl.Volume)} vs {MeshCheck.F(exactLow)} (rel. {relLow:E2})", relLow < 1e-9 ? RowState.Good : RowState.Bad);
+            g.Add("halves clean (MeshRobustRepair.NotCleanReasons)", cleanHalves ? "yes" : "no: \"" + (cl.Clean ? cu.NotCleanReasons : cl.NotCleanReasons) + "\" (FillHoles is a quick fan fill: a section with a bore can self-intersect)", cleanHalves ? RowState.Good : RowState.Warn);
             g.Add("time", $"{sw.ElapsedMilliseconds} ms");
             result.Groups.Add(g);
             DMesh3 shifted = new DMesh3(upper);
@@ -59,12 +69,13 @@ namespace G3Demos.Demos
             Shapes.Transform(shifted, v => new Vector3d(v.x, v.y, v.z + gap));
             result.Meshes.Add(RenderMesh.Of(lower, "#60a5fa", 1, edges: true));
             result.Meshes.Add(RenderMesh.Of(shifted, "#f59e0b", 1, edges: true));
-            result.ExportMesh = lower;
+            var both = new DMesh3(lower); new MeshEditor(both).AppendMesh(shifted);
+            result.ExportMesh = both;
             result.OutputHash = Shapes.Hash(lower, upper);
-            result.ColorLegend = "Blue: the part below the plane; orange: the part above, lifted to show the caps";
-            bool good = okLow && okUp && sound && rel < 1e-9;
-            result.Headline = good ? "Plane cut: both halves closed, volumes add up" : "Plane cut: result failed checks";
-            result.HeadlineState = good ? RowState.Good : RowState.Bad;
+            result.ColorLegend = "Blue: the part below the plane; orange: the part above, lifted to show the caps (the export holds both)";
+            bool good = okLow && okUp && sound && rel < 1e-9 && relLow < 1e-9;
+            result.Headline = !good ? "Plane cut: result failed checks" : cleanHalves ? "Plane cut: both halves closed and clean, volumes match the exact slab" : "Plane cut: closed, volumes match the exact slab, but a cap self-intersects (fan fill)";
+            result.HeadlineState = !good ? RowState.Bad : cleanHalves ? RowState.Good : RowState.Warn;
             return result;
         }
 
@@ -82,7 +93,8 @@ namespace G3Demos.Demos
                 }
                 default:
                     input = Shapes.Box(Vector3d.Zero, new Vector3d(0.4, 0.3, 0.2), 2); mode = MeshMiteredOffset.OffsetModes.Outward;
-                    what = "box, outward: closed-form volume (a box with mitered edges and corners grows to the box with half extents + d only if the creases are cut flat, so the check is the monotone volume)";
+                    analytic = 8 * (0.4 + d) * (0.3 + d) * (0.2 + d);
+                    what = "box, outward: the mitered offset of a box is the box with half extents + d, so the volume has a closed form";
                     break;
             }
             var result = new DemoResult { FitKey = "cutoffset:" + p.Scene, InputHash = Shapes.Hash(input) };
@@ -105,6 +117,11 @@ namespace G3Demos.Demos
             MeshCheck chk = MeshCheck.Of(op.Result);
             result.Groups.Add(chk.ToGroup("Result checks"));
             double v0 = input.IsClosed() ? Shapes.Volume(input) : double.NaN;
+            double area = Shapes.Area(input);
+            double expect = !double.IsNaN(analytic) ? analytic : mode == MeshMiteredOffset.OffsetModes.DoubleSided ? area * 2 * d : double.NaN;
+            double tol = mode == MeshMiteredOffset.OffsetModes.DoubleSided ? 0.05 : 1e-9;   // a sheet: area x thickness, up to the edge and corner terms
+            bool oracle = double.IsNaN(expect) || Math.Abs(chk.Volume - expect) / expect < tol;
+            if (!double.IsNaN(expect)) g.Add(mode == MeshMiteredOffset.OffsetModes.DoubleSided ? "volume vs area x 2d" : "closed-form volume", $"{MeshCheck.F(chk.Volume)} vs {MeshCheck.F(expect)}", oracle ? RowState.Good : RowState.Bad);
             bool order = mode switch {
                 MeshMiteredOffset.OffsetModes.Outward => chk.Volume > v0,
                 MeshMiteredOffset.OffsetModes.Inward => chk.Volume < v0 && chk.Volume > 0,
@@ -117,7 +134,7 @@ namespace G3Demos.Demos
             result.ExportMesh = op.Result;
             result.OutputHash = Shapes.Hash(op.Result);
             result.ColorLegend = "Green: the offset result; grey: the input";
-            bool good = sound && order;
+            bool good = sound && order && oracle;
             result.Headline = good ? $"Mitered offset {mode} {d.ToString("F3", CultureInfo.InvariantCulture)}: closed, clean" : "Mitered offset: result failed checks";
             result.HeadlineState = good ? RowState.Good : RowState.Bad;
             return result;

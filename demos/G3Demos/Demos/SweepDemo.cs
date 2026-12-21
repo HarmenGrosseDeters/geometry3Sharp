@@ -53,6 +53,7 @@ namespace G3Demos.Demos
         static DemoResult Minkowski(SweepParams p, double t, UploadedMesh uploaded)
         {
             DMesh3 a; DMesh3 b; string what; double analytic = double.NaN;
+            if (p.Scene == "uploaded" && (uploaded == null || !uploaded.IsValid || uploaded.IsPointCloud)) throw new InvalidOperationException("no valid uploaded mesh (a closed mesh is needed)");
             switch (p.Scene) {
                 case "uploaded" when uploaded != null && uploaded.IsValid && !uploaded.IsPointCloud: {
                     a = uploaded.CloneMesh();

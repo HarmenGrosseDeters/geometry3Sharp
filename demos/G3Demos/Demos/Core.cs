@@ -438,6 +438,7 @@ namespace G3Demos.Demos
             return h.ToString("x16");
         }
 
+        public static double Area(DMesh3 m) => MeshMeasurements.VolumeArea(m, m.TriangleIndices(), m.GetVertex).y;
         public static double Volume(DMesh3 m) => MeshMeasurements.VolumeArea(m, m.TriangleIndices(), m.GetVertex).x;
     }
 

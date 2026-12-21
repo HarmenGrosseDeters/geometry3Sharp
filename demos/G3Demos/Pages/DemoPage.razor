@@ -96,17 +96,15 @@
                     <select @bind="dcp.Shape" @bind:after="Changed">
                         <option value="lbracket">L-bracket with bore</option>
                         <option value="flange">flange</option>
-                        <option value="gear">spur gear</option>
                         <option value="torus">torus</option>
-                        <option value="genus2">genus-2 surface</option>
                         <option value="tblock">T-shaped block</option>
                         <option value="ublock">U-shaped block</option>
                         @if (HasUploadedMesh(uploadedA)) { <option value="uploaded">uploaded: @uploadedA.FileName</option> }
                     </select></label>
                 <label>Concavity threshold: @dcp.Concavity.ToString("F2", CultureInfo.InvariantCulture)
-                    <input id="decomp-value" type="range" min="0.04" max="0.2" step="0.02" @bind="dcp.Concavity" @bind:event="onchange" @bind:after="Changed" /></label>
+                    <input id="decomp-value" type="range" min="0.08" max="0.2" step="0.02" @bind="dcp.Concavity" @bind:event="onchange" @bind:after="Changed" /></label>
                 <label>Max pieces: @dcp.MaxHulls
-                    <input type="range" min="4" max="32" step="4" @bind="dcp.MaxHulls" @bind:event="onchange" @bind:after="Changed" /></label>
+                    <input type="range" min="4" max="16" step="4" @bind="dcp.MaxHulls" @bind:event="onchange" @bind:after="Changed" /></label>
                 <label class="check"><input type="checkbox" @bind="dcp.ShowHulls" @bind:after="Changed" /> Show the convex hulls instead of the parts</label>
             }
             @if (tab == "cutoffset") {
@@ -250,7 +248,6 @@
                         <option value="torus">torus</option>
                         <option value="flange">bored flange (functional bore checks)</option>
                         <option value="rib">thin-rib housing</option>
-                        <option value="gear">spur gear</option>
                         <option value="assembly">housing + bolt (2 bodies)</option>
                         @if (HasUploadedMesh(uploadedA)) { <option value="uploaded">uploaded: @uploadedA.FileName</option> }
                     </select></label>
@@ -299,7 +296,6 @@
                         <option value="flange">bored flange</option>
                         <option value="corrugated-torus">corrugated torus (varying thickness)</option>
                         <option value="twisted-gear">twisted gear (16 teeth and bore)</option>
-                        <option value="gear">spur gear</option>
                         <option value="l-bracket">L-bracket</option>
                         <option value="genus2">genus-2 double torus</option>
                         @if (HasUploadedMesh(uploadedA)) { <option value="uploaded">uploaded: @uploadedA.FileName</option> }
@@ -470,7 +466,6 @@
                         <option value="sphere">sphere</option>
                         <option value="box">subdivided sharp box</option>
                         <option value="l-bracket">L-bracket (creases + bore)</option>
-                        <option value="gear">spur gear</option>
                         <option value="twisted">twisted bar</option>
                         @if (HasUploadedMesh(uploadedA)) { <option value="uploaded">uploaded: @uploadedA.FileName</option> }
                     </select></label>
@@ -581,7 +576,6 @@
                         <option value="corrugated-torus">corrugated torus (varying thickness)</option>
                         <option value="twisted-gear">twisted gear (16 teeth and bore)</option>
                         <option value="torus">torus</option>
-                        <option value="gear">spur gear</option>
                         <option value="l-bracket">L-bracket</option>
                         <option value="sphere">sphere</option>
                         @if (HasUploadedMesh(uploadedA)) { <option value="uploaded">uploaded: @uploadedA.FileName</option> }
