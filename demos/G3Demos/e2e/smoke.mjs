@@ -193,13 +193,33 @@ for (const tab of ['tolerance-band', 'terrain-offset', 'certified-remesh', 'swee
     await page.click('#tab-sweep');
     await waitDone('sweep (large upload)');
     await page.setInputFiles('#mesh-upload', torus);
-    await page.waitForFunction(() => document.querySelector('#headline')?.textContent.includes('too large'), null, { timeout: 30000 })
-        .catch(() => problems.push('sweep: a too large upload does not say so'));
+    await page.waitForFunction(() => document.querySelector('#headline')?.textContent.includes('too large')
+            && document.querySelector('#headline').classList.contains('warn'), null, { timeout: 30000 })
+        .catch(() => problems.push('sweep: a too large upload is not a warning that says so'));
     await page.click('#tab-decomp');
     await waitDone('decomp (large upload)');
+    const before = await page.textContent('#headline');
+    // a run blocks the page or changes the headline; neither may happen
+    const notRun = async when => {
+        await page.waitForTimeout(1000);
+        const ok = await page.waitForFunction(h => document.querySelector('#headline')?.dataset.state === 'done'
+            && document.querySelector('#headline').textContent === h, before, { timeout: 2000 }).then(() => true, () => false);
+        if (ok) return true;
+        // the page is now blocked by that run, so report and stop here
+        console.error(`FAILED:\n${problems.join('\n')}\ndecomp: a slow upload ran without the Run button (${when})`);
+        process.exit(1);
+    };
     await page.setInputFiles('#mesh-upload', torus);
     await page.locator('.upload-info.warn', { hasText: 'click Run when ready' }).waitFor({ timeout: 10000 })
-        .catch(() => problems.push('decomp: a slow upload is not held back for the Run button'));
+        .catch(() => problems.push('decomp: no warning for a slow upload'));
+    await notRun('upload');
+    await page.locator('#decomp-merge').uncheck();
+    await notRun('control change');
+    await page.locator('#decomp-merge').check();
+    // clearing the upload goes back to a built-in shape and runs it
+    await page.click('.upload-head .link-btn');
+    await waitDone('decomp (cleared upload)');
+    if (await page.locator('.error').count() > 0) problems.push('decomp: error after clearing the upload: ' + await page.textContent('.error'));
 }
 
 // Verify client-side mesh upload with a tiny synthetic OBJ tetrahedron on the Analysis tab
