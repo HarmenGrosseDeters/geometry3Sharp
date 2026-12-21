@@ -7,13 +7,13 @@ Runs as the first step of the `plan` job. It refuses a dispatch that breaks a ru
   2. pilot first: more than PILOT_MODELS models (or "all") need `full_reason`: why the pilot cannot settle the question;
   3. no empty shards: shards <= cases, and a shard gets at least MIN_CASES_PER_SHARD cases unless `full_reason` is given;
   4. the estimated runner time is printed (cases x seconds per case + setup per shard) and goes to the step summary;
-  5. queue: at most MAX_SAME other runs of the same workflow and, above a pilot, MAX_TOTAL of all measurement workflows queued or running,
+  5. queue: at most MAX_SAME other runs of the same workflow and, above a pilot, MAX_TOTAL of all measurement workflows queued or running (counted: runs dispatched before this one),
      unless `queue_override` names a reason.
 
 Everything comes from environment variables (G_*), so the same step serves every workflow. Python 3 standard library only.
 """
-import json
 import os
+import re
 import subprocess
 import sys
 
@@ -61,8 +61,11 @@ def check(env, queue=None):
     q = (env.get("G_QUESTION") or "").strip()
     full = (env.get("G_FULL_REASON") or "").strip()
     models, cases, mult = plan_size(env)
-    shards = int(env.get("G_SHARDS") or 1)
-    if len(q) < MIN_TEXT:
+    raw = (env.get("G_SHARDS") or "1").strip()
+    if not re.fullmatch(r"[0-9]+", raw) or int(raw) < 1:
+        return ["shards must be a positive number, got %r" % raw], notes
+    shards = int(raw)
+    if len(q) < MIN_TEXT and not re.fullmatch(r"#[0-9]+", q):
         errors.append("question: say the question, the decision it changes and the stop rule (or give the issue with the preregistration), at least %d characters" % MIN_TEXT)
     # G_PILOT_RULE=off: a workflow without a model count input (fixed corpus or sample): question and queue only
     pilot = models is not None and models <= PILOT_MODELS
@@ -99,7 +102,7 @@ def check(env, queue=None):
 def fetch_queue(env):
     repo, run_id = env.get("GITHUB_REPOSITORY"), str(env.get("GITHUB_RUN_ID", ""))
     out = []
-    for status in ("queued", "in_progress"):
+    for status in ("queued", "in_progress", "pending", "waiting"):   # pending: waits for its concurrency group
         r = subprocess.run(["gh", "api", "-X", "GET", "repos/%s/actions/runs" % repo, "-f", "status=" + status, "-f", "per_page=100",
                             "--jq", ".workflow_runs[]|[.id,.path]|@tsv"], capture_output=True, text=True)
         if r.returncode != 0:
@@ -107,7 +110,8 @@ def fetch_queue(env):
         for line in r.stdout.splitlines():
             rid, path = line.split("\t")
             name = os.path.basename(path)[:-4] if path.endswith(".yml") else path
-            if rid != run_id and name not in INFRA:
+            # only runs dispatched before this one (run ids grow): of several dispatched together the first ones pass
+            if name not in INFRA and (not run_id or int(rid) < int(run_id)):
                 out.append((name, status))
     return out
 

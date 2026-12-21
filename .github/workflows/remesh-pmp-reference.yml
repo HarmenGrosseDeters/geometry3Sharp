@@ -156,7 +156,7 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
           SHARDS: ${{ inputs.shards }}
-          COUNT: ${{ inputs.count }}
+          COUNT: ${{ inputs.ids != '' && '0' || inputs.count }}   # ids: exactly these models, the count does not cap them
           MAX_TRIS: ${{ inputs.max_tris }}
           IDS: ${{ inputs.ids }}
         run: |
