@@ -198,7 +198,12 @@ def check_r3_rounding():
                 [2.0 * (fx * fy + fz * fw), 1.0 - 2.0 * (fx * fx + fz * fz), 2.0 * (fy * fz - fx * fw)],
                 [2.0 * (fx * fz - fy * fw), 2.0 * (fy * fz + fx * fw), 1.0 - 2.0 * (fx * fx + fy * fy)],
             ]
-            dn = abs(sum(c * c for c in q) - 1.0)
+            lo_n, hi_n = 0.0, 0.0
+            for c in q:
+                cc = c * c
+                lo_n = max(0.0, math.nextafter(lo_n + max(0.0, math.nextafter(cc, -math.inf)), -math.inf))
+                hi_n = math.nextafter(hi_n + math.nextafter(cc, math.inf), math.inf)
+            dn = max(0.0, math.nextafter(1.0 - lo_n, math.inf), math.nextafter(hi_n - 1.0, math.inf))
             # Include normalization componentwise error (~4u) when raw was non-unit
             dR_bound = 4.0 * dn + (32.0 if non_unit else 16.0) * u_mach
             v = [rng.uniform(-1e4, 1e4) for _ in range(3)]
@@ -340,6 +345,99 @@ def check_item2_trig_free_angle():
         if deg in (0.01, 5.0, 45.0, 90.0, 100.92, 179.0, 179.9):
             print(f"  dt={deg:6.2f} deg: exact={dt:.6f}, bound={bnd:.6f}, bound/exact={ratio:.4f}x")
     print(f"  checked (0, 179.9 deg]: 0 fails, worst bound/exact={worst_ratio:.4f}x, at 179 deg={max_at_179:.6f} rad (< pi={math.pi:.6f})")
+
+    # Rounded quaternion checks (F1-F4): interval delta_n, scaled norm, halfPiUp, delta_q=16u, NaN-safe refusal
+    def norm_sq_delta(q):
+        lo_n, hi_n = 0.0, 0.0
+        for c in q:
+            cc = c * c
+            lo_n = max(0.0, math.nextafter(lo_n + max(0.0, math.nextafter(cc, -math.inf)), -math.inf))
+            hi_n = math.nextafter(hi_n + math.nextafter(cc, math.inf), math.inf)
+        return max(0.0, math.nextafter(1.0 - lo_n, math.inf), math.nextafter(hi_n - 1.0, math.inf))
+
+    def scaled_l2_up(vec):
+        m = max(abs(x) for x in vec)
+        if m == 0.0:
+            return 0.0
+        _, exp = math.frexp(m)
+        hi = 0.0
+        for x in vec:
+            s_x = math.ldexp(x, -exp)
+            hi = math.nextafter(hi + math.nextafter(s_x * s_x, math.inf), math.inf)
+        return math.ldexp(math.nextafter(math.sqrt(hi), math.inf), exp)
+
+    def dtheta_up_or_none(q_hat, delta_q=0.0):
+        if not all(math.isfinite(c) for c in q_hat):
+            return None
+        w, qx, qy, qz = q_hat if q_hat[0] >= 0.0 else [-c for c in q_hat]
+        dn = norm_sq_delta((w, qx, qy, qz))
+        if not (dn < 1.0):
+            return None
+        lo1 = math.nextafter(1.0 - dn, -math.inf)
+        hi1 = math.nextafter(1.0 + dn, math.inf)
+        if not (lo1 > 0.0):
+            return None
+        sqrt_lo = math.nextafter(math.sqrt(lo1), -math.inf)
+        sqrt_hi = math.nextafter(math.sqrt(hi1), math.inf)
+        if not (sqrt_lo > 0.0):
+            return None
+        s_norm = math.nextafter(scaled_l2_up((qx, qy, qz)) / sqrt_lo, math.inf)
+        s_plus = math.nextafter(s_norm + delta_q, math.inf)
+        w_norm = math.nextafter(w / sqrt_hi, -math.inf)
+        w_minus = max(0.0, math.nextafter(w_norm - delta_q, -math.inf))
+        if not (w_minus > 0.0):
+            return None
+        half_pi_up = math.nextafter(math.pi, math.inf) / 2.0
+        b1 = math.nextafter(s_plus / w_minus, math.inf)
+        b2 = math.nextafter(half_pi_up * s_plus, math.inf)
+        dt_plus = math.nextafter(2.0 * min(b1, b2), math.inf)
+        if not (dt_plus < math.pi):
+            return None
+        return dt_plus
+
+    # F2 counterexamples: naive abs(fl(normSq)-1) underestimates exact error
+    for label, q_ce in [("(1, 2^-27, 0, 0)", (1.0, 2.0 ** -27, 0.0, 0.0)),
+                        ("(1, 1.2*2^-26, 0, 0)", (1.0, 1.2 * 2.0 ** -26, 0.0, 0.0))]:
+        qd = [Decimal.from_float(c) for c in q_ce]
+        exact_dn = float(abs(sum(c * c for c in qd) - Decimal(1)))
+        got_dn = norm_sq_delta(q_ce)
+        assert got_dn >= exact_dn, f"F2 failed on {label}: {got_dn} < {exact_dn}"
+    # F3 tiny component underflow test
+    q_tiny = (1.0, 1e-165, 0.0, 0.0)
+    dt_tiny = dtheta_up_or_none(q_tiny, 0.0)
+    assert dt_tiny is not None and dt_tiny >= 2e-165, f"F3 failed: {dt_tiny}"
+    # F1 refusal checks: w=0, corrupted norm (delta_n>=1), NaN
+    assert dtheta_up_or_none((0.0, 1.0, 0.0, 0.0)) is None
+    assert dtheta_up_or_none((2.0, 0.0, 0.0, 0.0)) is None
+    assert dtheta_up_or_none((float("nan"), 0.0, 0.0, 0.0)) is None
+    # F4 random non-unit quaternions across wide scale range with delta_q = 16u
+    u_mach = 2.0 ** -53
+    dq_nu = math.nextafter(16.0 * u_mach, math.inf)
+    rng = random.Random(123)
+    nu_checked, nu_fails = 0, 0
+    for _ in range(10000):
+        exp = rng.randint(-100, 100)
+        raw = [math.ldexp(rng.gauss(0.0, 1.0), exp) for _ in range(4)]
+        rn = scaled_l2_up(raw)
+        if rn == 0.0:
+            continue
+        q_hat = [c / rn for c in raw]
+        if q_hat[0] < 0.0:
+            q_hat = [-c for c in q_hat]
+        # Exact angle from raw
+        rd = [Decimal.from_float(c) for c in raw]
+        rnd = sum(c * c for c in rd).sqrt()
+        wd = abs(rd[0]) / rnd
+        sd = (sum(c * c for c in rd[1:]).sqrt()) / rnd
+        exact_dt = 2.0 * math.atan2(float(sd), float(wd))
+        got = dtheta_up_or_none(q_hat, dq_nu)
+        if got is None:
+            continue  # conservative refusal near pi is allowed
+        nu_checked += 1
+        if exact_dt > got:
+            nu_fails += 1
+    assert nu_fails == 0, f"F4 failed: {nu_fails}/{nu_checked}"
+    print(f"  rounded checks (F1-F4): F2/F3/refusals OK, non-unit [2^-100,2^100] checked={nu_checked}, fails={nu_fails}")
 
 
 def check_item1_fromcurve_oscillation():
