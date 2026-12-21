@@ -56,8 +56,8 @@ namespace g3
     /// is constructed. All decisions are exact orientation tests, so the result does not depend on the scale or position of
     /// the input beyond what the triangulation depends on.
     /// Quality: each reflex vertex (interior angle above 180 degrees; vertices of holes included) has at most two essential
-    /// diagonals, so for a polygon with h holes there are at most 2r - h + 1 pieces (for a mesh whose vertices are all on
-    /// the boundary; interior vertices are not covered by the bound), which is at most four times the optimum
+    /// diagonals, so for a polygon with h holes there are at most 2r - h + 1 pieces (for a mesh without interior vertices
+    /// and without interior constraints; those are not covered by the bound), which is at most four times the optimum
     /// for a simple polygon (the paper states the bound for simple polygons; the bound with holes is derived from Euler's formula).
     /// The result is not minimal and depends on the triangulation and on the order in which diagonals are tried (by ascending
     /// end vertex ids). The same input gives the same result; listing its points in another order can give another partition.
