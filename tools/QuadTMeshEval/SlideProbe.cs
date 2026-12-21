@@ -28,6 +28,37 @@ static class SlideProbe
         return d;
     }
 
+    /// <summary> splits the evaluator's input-normal flips: A = all four quad vertices (which lie on the input) see an input normal that agrees with the quad
+    /// (the center-nearest test hit another place: other sheet or curvature), B = all four disagree (a real reversal), C = mixed. Numbers only. </summary>
+    static Dictionary<string, object> NormalFlipKinds(DMesh3 src, DMeshAABBTree3 tree, DPolyMesh res, double edge, string pre)
+    {
+        int tot = 0, a = 0, b = 0, c = 0, farCenter = 0;
+        for (int f = 0; f < res.FaceCount; ++f) {
+            int[] fv = res.GetFace(f);
+            if (fv.Length != 4) continue;
+            Vector3d p0 = res.GetVertex(fv[0]), p1 = res.GetVertex(fv[1]), p2 = res.GetVertex(fv[2]), p3 = res.GetVertex(fv[3]);
+            Vector3d qn = (p1 - p0).Cross(p2 - p0) + (p2 - p0).Cross(p3 - p0);
+            double ql = qn.Length;
+            if (!(ql > 0)) continue;
+            qn /= ql;
+            Vector3d ctr = 0.25 * (p0 + p1 + p2 + p3);
+            int tid = tree.FindNearestTriangle(ctr, out _, 2.0 * edge);
+            if (tid < 0) tid = tree.FindNearestTriangle(ctr, out _);
+            if (tid < 0 || !(qn.Dot(src.GetTriNormal(tid)) < 0.0)) continue;
+            tot++;
+            int agree = 0, dis = 0;
+            foreach (int v in fv) {
+                int tv = tree.FindNearestTriangle(res.GetVertex(v));
+                double d = qn.Dot(src.GetTriNormal(tv));
+                if (d > 0) agree++; else dis++;
+            }
+            if (agree == 4) a++; else if (dis == 4) b++; else c++;
+            tree.FindNearestTriangle(ctr, out double d2c);
+            if (Math.Sqrt(d2c) > 0.25 * edge) farCenter++;
+        }
+        return new Dictionary<string, object> { [pre + "nf_total"] = tot, [pre + "nf_A_all_agree"] = a, [pre + "nf_B_all_disagree"] = b, [pre + "nf_C_mixed"] = c, [pre + "nf_center_far"] = farCenter };
+    }
+
     static void Merge(Dictionary<string, object> row, string prefix, Dictionary<string, object> src)
     {
         foreach (var kv in src) row[prefix + kv.Key] = kv.Value;
@@ -84,8 +115,10 @@ static class SlideProbe
                 var tmp0 = new Dictionary<string, object>();
                 Program.EvaluateOutput(mesh, cand, QuadRemeshStatus.Success, edge, inComps, inEuler, inCompEulers, tmp0);
                 Merge(row, "pre_", tmp0.Where(k => k.Key.StartsWith("eval_") || k.Key == "topo_ok" || k.Key == "tri_closed").ToDictionary(k => k.Key, k => k.Value));
+                Merge(row, "pre_", NormalFlipKinds(mesh, tree, cand, edge, ""));
                 row["pre_normal4"] = Program.CountNormalFlips4(mesh, tree, cand);
                 var r = SurfaceQuadUntangler.Run(cand, mesh, tree, edge, 120);
+                Merge(row, "post_", NormalFlipKinds(mesh, tree, cand, edge, ""));
                 row["post_normal4"] = Program.CountNormalFlips4(mesh, tree, cand);
                 row["fold_metric"] = "diag+degen"; row["folds_before"] = r.FoldsBefore; row["folds_after"] = r.FoldsAfter; row["stop"] = r.Stop; row["sweeps"] = r.Sweeps; row["pinned"] = r.Pinned;
                 row["slide_s"] = Program.Sanitize(Math.Round(r.Seconds, 2));
