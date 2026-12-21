@@ -73,6 +73,93 @@
                     <input id="tolerance-band-value" type="range" min="0.005" max="0.1" step="0.005" @bind="tbp.Tolerance" @bind:event="onchange" @bind:after="Changed" /></label>
                 <label class="check"><input type="checkbox" @bind="tbp.RelativeTolerance" @bind:after="Changed" /> Tolerance as a fraction of the scene size</label>
             }
+            @if (tab == "sweep") {
+                <h2>Minkowski sum and swept volume</h2>
+                <p class="muted"><b>Minkowski sum</b> grows a solid by a convex tool (the keep-out zone around a part for a cutter or robot), exactly: the volume is a rational number before rounding. <b>Swept volume</b> moves a closed tool along a polyline and cuts the swept volume out of a block. Each result shows its closed and manifold checks and an independent volume check (closed form, or difference + intersection = block).</p>
+                <label>Scene
+                    <select @bind="swp.Scene" @bind:after="Changed">
+                        <option value="mink-box">Minkowski: box + cube (closed-form volume)</option>
+                        <option value="mink-octa">Minkowski: box + octahedron</option>
+                        <option value="mink-lshape">Minkowski: L-shape (non-convex) + cube</option>
+                        <option value="sweep-line">Sweep: cube along one segment (closed-form volume)</option>
+                        <option value="sweep-zigzag">Sweep: hexagonal tool along a zigzag</option>
+                        <option value="sweep-ramp">Sweep: cube along a 3D polyline</option>
+                        @if (HasUploadedMesh(uploadedA)) { <option value="uploaded">uploaded: @uploadedA.FileName (grown by a cube, size as a fraction of the model)</option> }
+                    </select></label>
+                <label>Tool half size: @swp.ToolSize.ToString("F2", CultureInfo.InvariantCulture)
+                    <input id="sweep-value" type="range" min="0.04" max="0.2" step="0.02" @bind="swp.ToolSize" @bind:event="onchange" @bind:after="Changed" /></label>
+            }
+            @if (tab == "decomp") {
+                <h2>Convex decomposition</h2>
+                <p class="muted">Cuts a closed solid into watertight parts whose convex hulls fit within a concavity threshold: the input of a physics engine or a collision test. Every part must be clean, every hull strictly convex, and the parts must add up to the input volume. The input must be a clean closed solid; there is no auto-repair.</p>
+                <label>Shape
+                    <select @bind="dcp.Shape" @bind:after="Changed">
+                        <option value="lbracket">L-bracket with bore</option>
+                        <option value="flange">flange</option>
+                        <option value="torus">torus</option>
+                        <option value="tblock">T-shaped block</option>
+                        <option value="ublock">U-shaped block</option>
+                        @if (HasUploadedMesh(uploadedA)) { <option value="uploaded">uploaded: @uploadedA.FileName</option> }
+                    </select></label>
+                <label>Concavity threshold: @dcp.Concavity.ToString("F2", CultureInfo.InvariantCulture)
+                    <input id="decomp-value" type="range" min="0.08" max="0.2" step="0.02" @bind="dcp.Concavity" @bind:event="onchange" @bind:after="Changed" /></label>
+                <label>Max pieces: @dcp.MaxHulls
+                    <input type="range" min="4" max="16" step="4" @bind="dcp.MaxHulls" @bind:event="onchange" @bind:after="Changed" /></label>
+                <label class="check"><input type="checkbox" @bind="dcp.ShowHulls" @bind:after="Changed" /> Show the convex hulls instead of the parts</label>
+            }
+            @if (tab == "cutoffset") {
+                <h2>Plane cut and mitered offset</h2>
+                <p class="muted"><b>Plane cut</b> splits a solid with a plane and caps both halves; they must be closed and their volumes must add up to the input. <b>Mitered offset</b> grows or shrinks a solid, or thickens an open sheet, with sharp creases instead of rounded edges. Results are checked for closed, manifold, clean.</p>
+                <label>Scene
+                    <select @bind="cop.Scene" @bind:after="Changed">
+                        <option value="cut-lbracket">Cut: L-bracket</option>
+                        <option value="cut-flange">Cut: flange</option>
+                        <option value="cut-gear">Cut: spur gear</option>
+                        <option value="off-out-box">Offset outward: box</option>
+                        <option value="off-out-lbracket">Offset outward: L-bracket</option>
+                        <option value="off-in-flange">Offset inward: flange</option>
+                        <option value="off-sheet">Thicken: open box (double sided)</option>
+                        @if (HasUploadedMesh(uploadedA)) { <option value="uploaded">Cut: uploaded @uploadedA.FileName</option> }
+                    </select></label>
+                <label>Plane height / distance: @cop.Value.ToString("F2", CultureInfo.InvariantCulture) (a fraction of the height, or of 0.1)
+                    <input id="cutoffset-value" type="range" min="0.1" max="0.9" step="0.1" @bind="cop.Value" @bind:event="onchange" @bind:after="Changed" /></label>
+            }
+            @if (tab == "hex") {
+                <h2>Hex mesh untangling</h2>
+                <p class="muted">A hexahedral grid whose interior vertices are shaken (fixed pseudo-random seed) until hexes invert, then untangled with the boundary pinned. <b>HexMeshQuality</b> tests every hex exactly (valid or not) and reports the Verdict scaled Jacobian; the result must have 0 invalid hexes and an unchanged boundary. Left: before; right: after; red hexes are inverted.</p>
+                <label>Grid
+                    <select @bind="hxp.Scene" @bind:after="Changed">
+                        <option value="cube3">3 x 3 x 3</option>
+                        <option value="cube4">4 x 4 x 4</option>
+                        <option value="cube5">5 x 5 x 5</option>
+                        <option value="slab">6 x 6 x 2 slab</option>
+                    </select></label>
+                <label>Tangle (fraction of a cell): @hxp.Tangle.ToString("F2", CultureInfo.InvariantCulture)
+                    <input id="hex-value" type="range" min="0.1" max="0.9" step="0.1" @bind="hxp.Tangle" @bind:event="onchange" @bind:after="Changed" /></label>
+                <label>Cutaway height: @hxp.CutHeight.ToString("F1", CultureInfo.InvariantCulture)
+                    <input type="range" min="0.2" max="1.0" step="0.2" @bind="hxp.CutHeight" @bind:event="onchange" @bind:after="Changed" /></label>
+            }
+            @if (tab == "holefill") {
+                <h2>Hole fill comparison</h2>
+                <p class="muted">A patch is cut out of a surface with a known shape (sphere, torus, a box face) and the hole is filled by one of the library's fillers. The fill is measured against the true surface: <b>Minimal</b> and <b>Liepa</b> add no vertices (flat fills), <b>Biharmonic</b> and <b>Smoothed</b> add vertices and fair a curved patch, <b>Auto</b> tries Minimal first and falls back. Orange: the fill. A larger hole shows the difference.</p>
+                <label>Surface
+                    <select @bind="hfp.Scene" @bind:after="Changed">
+                        <option value="sphere">sphere cap</option>
+                        <option value="sphere-big">finer sphere cap</option>
+                        <option value="torus">torus outer side</option>
+                        <option value="box">box top face (planar)</option>
+                    </select></label>
+                <label>Filler
+                    <select @bind="hfp.Method" @bind:after="Changed">
+                        <option value="auto">AutoHoleFill</option>
+                        <option value="minimal">MinimalHoleFill</option>
+                        <option value="liepa">LiepaHoleFill</option>
+                        <option value="biharmonic">BiharmonicHoleFill</option>
+                        <option value="smoothed">SmoothedHoleFill</option>
+                    </select></label>
+                <label>Hole radius (fraction of the model size): @hfp.Size.ToString("F2", CultureInfo.InvariantCulture)
+                    <input id="holefill-value" type="range" min="0.1" max="0.4" step="0.05" @bind="hfp.Size" @bind:event="onchange" @bind:after="Changed" /></label>
+            }
             @if (tab == "terrain-offset") {
                 <h2>Terrain offset</h2>
                 <p class="muted">A surface at a constant distance <b>above</b> a terrain (clearance, keep-out, minimum cover for flight or cable paths) or <b>below</b> it (excavation depth, trench), with the exact normal and few triangles. It covers the terrain's XY footprint only. An uploaded mesh is used as a height field (z over XY).</p>
@@ -785,6 +872,11 @@
         ("tolerance-band", "Tolerance bands"),
         ("terrain-offset", "Terrain offset"),
         ("certified-remesh", "Certified remesh"),
+        ("sweep", "Minkowski & sweep"),
+        ("decomp", "Convex decomposition"),
+        ("cutoffset", "Cut & mitered offset"),
+        ("hex", "Hex untangling"),
+        ("holefill", "Hole fill"),
         ("dig-game", "Tunnel digger"),
         ("mine-game", "Lignite mine")
     };
@@ -806,6 +898,11 @@
     ToleranceBandParams tbp = new ToleranceBandParams();
     TerrainOffsetParams top = new TerrainOffsetParams();
     CertifiedRemeshParams crp = new CertifiedRemeshParams();
+    SweepParams swp = new SweepParams();
+    DecompParams dcp = new DecompParams();
+    CutOffsetParams cop = new CutOffsetParams();
+    HexParams hxp = new HexParams();
+    HoleFillParams hfp = new HoleFillParams();
 
     UploadedMesh uploadedA, uploadedB;
     bool recenterUpload = true;
@@ -918,6 +1015,9 @@
             case "tolerance-band": tbp.Scene = "uploaded"; break;
             case "terrain-offset": top.Scene = "uploaded"; break;
             case "certified-remesh": crp.Shape = "uploaded"; break;
+            case "sweep": swp.Scene = "uploaded"; break;
+            case "decomp": dcp.Shape = "uploaded"; break;
+            case "cutoffset": cop.Scene = "uploaded"; break;
         }
     }
 
@@ -1031,6 +1131,11 @@
                     "tolerance-band" => ToleranceBandDemo.Compute(tbp, uploadedA),
                     "terrain-offset" => TerrainOffsetDemo.Compute(top, uploadedA),
                     "certified-remesh" => CertifiedRemeshDemo.Compute(crp, uploadedA),
+                    "sweep" => SweepDemo.Compute(swp, uploadedA),
+                    "decomp" => DecompDemo.Compute(dcp, uploadedA),
+                    "cutoffset" => CutOffsetDemo.Compute(cop, uploadedA),
+                    "hex" => HexDemo.Compute(hxp),
+                    "holefill" => HoleFillDemo.Compute(hfp),
                     _ => BooleanDemo.Compute(bp, uploadedA, uploadedB)
                 };
                 results[tab] = result;

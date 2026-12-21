@@ -199,6 +199,8 @@ namespace g3
 			if ( mesh.GetEdge(edgeID, ref a, ref b, ref t0, ref t1) == false )
 				return ProcessResult.Failed_NotAnEdge;
 			bool bIsBoundaryEdge = (t1 == DMesh3.InvalidID);
+            if (is_flat_triangle(t0) || is_flat_triangle(t1))
+                return ProcessResult.Ignored_Constrained;
 
 			// look up 'other' verts c (from t0) and d (from t1, if it exists)
 			Index3i T0tv = mesh.GetTriangle(t0);
@@ -273,6 +275,8 @@ namespace g3
                     ta = pairTwin[a]; tb = pairTwin[b];
                     Index2i tt = mesh.GetEdgeT(twinEdge);
                     tT0 = tt.a; tT1 = tt.b;
+                    if (is_flat_triangle(tT0) || is_flat_triangle(tT1))
+                        return ProcessResult.Ignored_Constrained;
                 }
             }
 
@@ -582,7 +586,7 @@ skip_to_end:
         protected virtual void FullProjectionPass()
         {
             Action<int> project = (vID) => {
-                if (vertex_is_constrained(vID))
+                if (vertex_is_constrained(vID) || is_flat_vertex(vID))
                     return;
                 Vector3d curpos = mesh.GetVertex(vID);
                 Vector3d projected = target.Project(curpos, vID);

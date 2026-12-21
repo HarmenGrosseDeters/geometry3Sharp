@@ -791,11 +791,14 @@ namespace G3Demos.Demos
             return true;
         }
 
+        /// <summary> the plan the demo page builds for a preset outline: the page's bench geometry (floor at 8, benches of 1.5, top at 11, batter 0.75, berm 2.25); the cutters must stay inside the 32 by 32 field, so an outline lies within [2.75, 29.25] (the top outline is the floor outline moved out by batter x height = 2.25) </summary>
+        public static BenchPlan ForPage(string outline, int benches) => new BenchPlan { Benches = benches, Outline = Preset(outline), FloorTop = 8, BenchHeight = 1.5, Top = 11, Batter = 0.75, Berm = 2.25 };
+
         /// <summary> outlines for the demo page: "rectangle", "l-shape" (a reflex corner) and "pentagon" (acute, obtuse and reflex corners) </summary>
         public static List<Vector2d> Preset(string name)
         {
             switch (name) {
-                case "l-shape": return new List<Vector2d> { new Vector2d(4, 4), new Vector2d(30, 4), new Vector2d(30, 20), new Vector2d(20, 20), new Vector2d(20, 30), new Vector2d(4, 30) };
+                case "l-shape": return new List<Vector2d> { new Vector2d(3, 3), new Vector2d(29, 3), new Vector2d(29, 19), new Vector2d(19, 19), new Vector2d(19, 29), new Vector2d(3, 29) };
                 case "pentagon": return new List<Vector2d> { new Vector2d(6, 6), new Vector2d(26, 8), new Vector2d(18, 16), new Vector2d(26, 26), new Vector2d(8, 24) };
                 default: return new List<Vector2d> { new Vector2d(4, 4), new Vector2d(28, 4), new Vector2d(28, 28), new Vector2d(4, 28) };
             }

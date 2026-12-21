@@ -238,6 +238,25 @@ namespace geometry3Sharp.Tests
             Outline = new List<Vector2d> { new Vector2d(4, 4), new Vector2d(30, 4), new Vector2d(30, 20), new Vector2d(20, 20), new Vector2d(20, 30), new Vector2d(4, 30) },
         };
 
+        [Theory]
+        [InlineData("rectangle", 1)] [InlineData("rectangle", 2)] [InlineData("rectangle", 3)] [InlineData("rectangle", 4)]
+        [InlineData("l-shape", 1)] [InlineData("l-shape", 2)] [InlineData("l-shape", 3)]
+        [InlineData("pentagon", 1)] [InlineData("pentagon", 2)]
+        public void PagePlans_OfThePresetOutlines_FitTheField_AndAreApplied(string outline, int benches)
+        {
+            // the page default is the L shape with 3 benches: its cutters (floor outline moved out by batter x height = 2.25) must stay inside the 32 by 32 field.
+            // With the old L outline (reaching 30) bench 1 reached 32.25 and every L-shape plan on the page was refused ("bench 1 leaves the 32 by 32 field"),
+            // which kept the Pages browser check red (it plans the L shape).
+            BenchPlan plan = BenchPlan.ForPage(outline, benches);
+            MineWorld w = MineWorld.CreatePlannedPit(plan, out string err);
+            Assert.True(w != null, outline + " x " + benches + ": " + err);
+            Assert.Equal("", err);
+            for (int k = 0; k < benches; ++k) {
+                AxisAlignedBox3d bb = plan.Cutter(k).GetBounds();
+                Assert.True(bb.Min.x >= 0.5 && bb.Min.y >= 0.5 && bb.Max.x <= 31.5 && bb.Max.y <= 31.5, $"bench {k + 1} of {outline}");
+            }
+        }
+
         [Fact]
         public void BenchPlan_OffsetOfARectangle_MovesEveryEdge_AndTheAreaFollowsTheClosedForm()
         {

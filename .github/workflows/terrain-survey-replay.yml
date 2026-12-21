@@ -10,6 +10,12 @@ name: Terrain survey replay (real-data boolean check, issues 2978 and 2958)
 on:
   workflow_dispatch:
     inputs:
+      question:
+        description: 'Required: the question, the decision it changes and the stop rule (or the issue number with the preregistration). docs/qa/benchmark-rules.md'
+        default: ''
+      queue_override:
+        description: 'Reason to dispatch while other measurement runs are queued or running (limit: 1 other run of this workflow; above a pilot also 5 of all measurement runs)'
+        default: ''
       ref:
         description: 'Full 40-character commit SHA of the library and the benchmark'
         required: true
@@ -37,7 +43,31 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  guard:
+    if: github.repository == 'harmengrossedeters/geometry3Sharp'
+    runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read          # the queue check
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: tools/dispatch_guard.py
+          path: guard
+          persist-credentials: false
+      - name: Dispatch guard (question, queue; docs/qa/benchmark-rules.md)
+        env:
+          G_WORKFLOW: terrain-survey-replay
+          G_PILOT_RULE: 'off'
+          G_QUESTION: ${{ inputs.question }}
+          G_QUEUE_OVERRIDE: ${{ inputs.queue_override }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I guard/tools/dispatch_guard.py
+
   survey:
+    needs: guard
     if: github.repository == 'harmengrossedeters/geometry3Sharp'
     runs-on: ubuntu-latest
     timeout-minutes: 120
@@ -71,7 +101,16 @@ jobs:
           cuts=benchmarks/TerrainDigBenchmark/cuts-hambach-6h.csv
           if [ -n "$RECORD_ARGS" ]; then
             # shellcheck disable=SC2086
+            # exit 3 (a cut fell back to the grid) and 4 (an overhang column) are results of the record, not failures of the run: they are logged and the replay still runs
+            set +e
             dotnet "${bin}TerrainDigBenchmark.dll" record $RECORD_ARGS --out out/rec 2>&1 | tee out/record.log | tail -5
+            rec_rc=${PIPESTATUS[0]}
+            set -e
+            echo "record exit code $rec_rc" | tee -a out/record.log
+            if [ "$rec_rc" != 0 ] && [ "$rec_rc" != 3 ] && [ "$rec_rc" != 4 ]; then echo "record failed"; exit 1; fi
+            if [ -f out/rec/trace-cuts.csv ]; then
+              { echo "cuts that fell back to the grid (t_h,seq,px,py,refused,fellback,exact_m3,fin_cells,fin_samples,reason):"; awk -F, 'NR>1 && $6==1' out/rec/trace-cuts.csv | cut -c1-400; } | tee out/fallbacks.txt | tee -a "$GITHUB_STEP_SUMMARY"
+            fi
             cuts=out/rec/cuts.csv
             test -s "$cuts" || { echo "record produced no cut list"; exit 1; }
             echo "cut list recorded with: $RECORD_ARGS ($(wc -l < "$cuts") lines)" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -99,4 +138,5 @@ jobs:
             out/survey.md
             out/replay.log
             out/record.log
+            out/fallbacks.txt
           if-no-files-found: ignore
