@@ -73,6 +73,22 @@
                     <input id="tolerance-band-value" type="range" min="0.005" max="0.1" step="0.005" @bind="tbp.Tolerance" @bind:event="onchange" @bind:after="Changed" /></label>
                 <label class="check"><input type="checkbox" @bind="tbp.RelativeTolerance" @bind:after="Changed" /> Tolerance as a fraction of the scene size</label>
             }
+            @if (tab == "sweep") {
+                <h2>Minkowski sum and swept volume</h2>
+                <p class="muted"><b>Minkowski sum</b> grows a solid by a convex tool (the keep-out zone around a part for a cutter or robot), exactly: the volume is a rational number before rounding. <b>Swept volume</b> moves a closed tool along a polyline and cuts the swept volume out of a block. Each result shows its closed and manifold checks and an independent volume check (closed form, or difference + intersection = block).</p>
+                <label>Scene
+                    <select @bind="swp.Scene" @bind:after="Changed">
+                        <option value="mink-box">Minkowski: box + cube (closed-form volume)</option>
+                        <option value="mink-octa">Minkowski: box + octahedron</option>
+                        <option value="mink-lshape">Minkowski: L-shape (non-convex) + cube</option>
+                        <option value="sweep-line">Sweep: cube along one segment (closed-form volume)</option>
+                        <option value="sweep-zigzag">Sweep: hexagonal tool along a zigzag</option>
+                        <option value="sweep-ramp">Sweep: cube along a 3D polyline</option>
+                        @if (HasUploadedMesh(uploadedA)) { <option value="uploaded">uploaded: @uploadedA.FileName (grown by a cube, size as a fraction of the model)</option> }
+                    </select></label>
+                <label>Tool half size: @swp.ToolSize.ToString("F2", CultureInfo.InvariantCulture)
+                    <input id="sweep-value" type="range" min="0.04" max="0.2" step="0.02" @bind="swp.ToolSize" @bind:event="onchange" @bind:after="Changed" /></label>
+            }
             @if (tab == "terrain-offset") {
                 <h2>Terrain offset</h2>
                 <p class="muted">A surface at a constant distance <b>above</b> a terrain (clearance, keep-out, minimum cover for flight or cable paths) or <b>below</b> it (excavation depth, trench), with the exact normal and few triangles. It covers the terrain's XY footprint only. An uploaded mesh is used as a height field (z over XY).</p>
@@ -785,6 +801,7 @@
         ("tolerance-band", "Tolerance bands"),
         ("terrain-offset", "Terrain offset"),
         ("certified-remesh", "Certified remesh"),
+        ("sweep", "Minkowski & sweep"),
         ("dig-game", "Tunnel digger"),
         ("mine-game", "Lignite mine")
     };
@@ -806,6 +823,7 @@
     ToleranceBandParams tbp = new ToleranceBandParams();
     TerrainOffsetParams top = new TerrainOffsetParams();
     CertifiedRemeshParams crp = new CertifiedRemeshParams();
+    SweepParams swp = new SweepParams();
 
     UploadedMesh uploadedA, uploadedB;
     bool recenterUpload = true;
@@ -918,6 +936,7 @@
             case "tolerance-band": tbp.Scene = "uploaded"; break;
             case "terrain-offset": top.Scene = "uploaded"; break;
             case "certified-remesh": crp.Shape = "uploaded"; break;
+            case "sweep": swp.Scene = "uploaded"; break;
         }
     }
 
@@ -1031,6 +1050,7 @@
                     "tolerance-band" => ToleranceBandDemo.Compute(tbp, uploadedA),
                     "terrain-offset" => TerrainOffsetDemo.Compute(top, uploadedA),
                     "certified-remesh" => CertifiedRemeshDemo.Compute(crp, uploadedA),
+                    "sweep" => SweepDemo.Compute(swp, uploadedA),
                     _ => BooleanDemo.Compute(bp, uploadedA, uploadedB)
                 };
                 results[tab] = result;
