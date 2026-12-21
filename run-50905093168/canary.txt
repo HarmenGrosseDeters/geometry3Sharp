@@ -1,0 +1,9 @@
+CANARY genus-2 (tmesh): status=Success used=True F=443 Q=1 man=True b=0 triClosed=True finite=True chi=-2 topoOk=True diagFlips=0 normFlips=0 nonConvex=13 evalDegen=0 H=0.0100 ok=True
+CANARY 79241 (baseline): in=(C=1, chi=-2) status=NoFaces err=the input is closed but the extracted faces have the wrong topology (Euler characteristic 2 instead of -2, 578 faces); Result is those faces ok=True
+CANARY 79241 (tmesh): status=NoFaces used=False F= Q= man= b= triClosed=False finite=False chi= topoOk=False diagFlips=0 normFlips=0 nonConvex=0 evalDegen=0 H=NaN ok=True
+CANARYVAR genus-2 fix1 {"status":"Success","reason":"","lib_flipped":0,"lib_degen":0,"patches":65,"faces":403,"f_over_t":null,"eval_diag_flipped":0,"eval_normal_flipped":0,"eval_degen":0,"oracle_ok":true,"ms":219}
+CANARYVAR genus-2 fix2 {"status":"Success","reason":"","lib_flipped":0,"lib_degen":0,"patches":26,"faces":413,"f_over_t":null,"eval_diag_flipped":0,"eval_normal_flipped":0,"eval_degen":0,"oracle_ok":true,"ms":171}
+CANARYVAR genus-2 both {"status":"Success","reason":"","lib_flipped":0,"lib_degen":0,"patches":59,"faces":374,"f_over_t":null,"eval_diag_flipped":0,"eval_normal_flipped":0,"eval_degen":0,"oracle_ok":true,"ms":167}
+CANARYVAR 79241 fix1 {"status":"NoFaces","reason":"degenerate_quads: 127","lib_flipped":30,"lib_degen":127,"patches":582,"faces":0,"f_over_t":null,"eval_diag_flipped":0,"eval_normal_flipped":0,"eval_degen":0,"oracle_ok":false,"ms":4370}
+CANARYVAR 79241 fix2 {"status":"NoFaces","reason":"flipped_quads: 13","lib_flipped":13,"lib_degen":0,"patches":507,"faces":0,"f_over_t":null,"eval_diag_flipped":0,"eval_normal_flipped":0,"eval_degen":0,"oracle_ok":false,"ms":4167}
+CANARYVAR 79241 both {"status":"NoFaces","reason":"degenerate_quads: 135","lib_flipped":21,"lib_degen":135,"patches":598,"faces":0,"f_over_t":null,"eval_diag_flipped":0,"eval_normal_flipped":0,"eval_degen":0,"oracle_ok":false,"ms":4236}
