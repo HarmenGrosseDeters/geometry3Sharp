@@ -57,6 +57,12 @@ static partial class Program
             var sw = Stopwatch.StartNew();
             var d = new ArapMeshDeformer(mesh); var r = d.Compute(h);
             row[t + "status"] = r.Status.ToString(); row[t + "ms_arap"] = sw.ElapsedMilliseconds;
+            if ((name == "mod_bend" || name == "demo_bend100" || name == "demo_twist100") && total.Elapsed.TotalSeconds < 500) {   // (#2708 re-measure: the stepped drag of the same motion, 8 steps, warm start, backtrack and the sweep between poses on: how far does it get?)
+                var dd = new ArapMeshDeformer(mesh); dd.Options.BacktrackToClean = true; dd.Options.CheckSelfIntersections = true; dd.Options.VerifyContinuousPath = true;
+                sw.Restart(); var pr = dd.ComputePath(h, 8); row[t + "path8_ms"] = sw.ElapsedMilliseconds;
+                row[t + "path8_status"] = pr.Status.ToString(); row[t + "path8_fraction"] = pr.HandleFraction; row[t + "path8_contact"] = pr.FirstContactTime;
+                row[t + "path8_mesh_clean"] = pr.Mesh != null && !MeshRepairMetrics.HasSelfIntersections(pr.Mesh);
+            }
             if (r.Mesh == null) continue;
             sw.Restart(); bool si = MeshRepairMetrics.HasSelfIntersections(r.Mesh); row[t + "ms_check"] = sw.ElapsedMilliseconds; row[t + "si"] = si;
             if (si) {
