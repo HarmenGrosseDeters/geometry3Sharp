@@ -64,6 +64,7 @@ namespace gs
     /// working normalization, and exact <see cref="ExactPredicates.Orient3d(Vector3d, Vector3d, Vector3d, Vector3d)"/>
     /// certification in restored world coordinates (plus Verdict's 9th principal-axes check for hexahedra).
     /// Input meshes and vertex arrays are never modified. Unused vertices are skipped during validation and copied verbatim into the output.
+    /// When boundary vertices are pinned, folded or antiparallel-normal boundary faces cannot be resolved by interior-only motion and require upstream 2D/surface untangling.
     /// </summary>
     public class VolumetricMeshUntangler
     {

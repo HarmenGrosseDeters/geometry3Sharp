@@ -520,7 +520,7 @@ namespace VolumetricUntanglerBenchmark
             }
 
             string minSjStr = double.IsFinite(res.MinScaledJacobian)
-                ? res.MinScaledJacobian.ToString("F6", CultureInfo.InvariantCulture)
+                ? res.MinScaledJacobian.ToString("G17", CultureInfo.InvariantCulture)
                 : res.MinScaledJacobian.ToString(CultureInfo.InvariantCulture);
 
             WriteRow(w, track, dataset, name, hexes.Count, topo.FreeVertices.Count, topo.BoundaryQuads.Count,
@@ -667,7 +667,7 @@ namespace VolumetricUntanglerBenchmark
             var (ok1, sd1, inv1, r1, fc1, n1) = RunAndClassify(w, "canary", "procedural", "canary-cube-n4-clean",
                 c1v, c1h, c1t, null, null, Math.Sqrt(3.0), 0, true,
                 requireInitialInvalid: false, requireMinSJ: 1.0 - 1e-12, requireZeroStages: true);
-            Console.WriteLine($"canary-cube-n4-clean: ok={ok1} fc={fc1} inv={r1?.InitialInvalidElements}->{r1?.FinalInvalidElements} stg={r1?.StagesUsed} minSJ={r1?.MinScaledJacobian:F6} {n1}");
+            Console.WriteLine($"canary-cube-n4-clean: ok={ok1} fc={fc1} inv={r1?.InitialInvalidElements}->{r1?.FinalInvalidElements} stg={r1?.StagesUsed} minSJ={r1?.MinScaledJacobian:G17} {n1}");
             gatePass &= ok1 && !sd1 && inv1;
 
             // 2. Tangled cube n=4 (must pass)
@@ -684,7 +684,7 @@ namespace VolumetricUntanglerBenchmark
             var (ok2, sd2, inv2, r2, fc2, n2) = RunAndClassify(w, "canary", "procedural", "canary-cube-n4-tangled",
                 c2v, c2h, c2t, null, null, Math.Sqrt(3.0), 0, true,
                 requireInitialInvalid: true, requireMinSJ: 0.5);
-            Console.WriteLine($"canary-cube-n4-tangled: ok={ok2} fc={fc2} inv={r2?.InitialInvalidElements}->{r2?.FinalInvalidElements} stg={r2?.StagesUsed} minSJ={r2?.MinScaledJacobian:F6} {n2}");
+            Console.WriteLine($"canary-cube-n4-tangled: ok={ok2} fc={fc2} inv={r2?.InitialInvalidElements}->{r2?.FinalInvalidElements} stg={r2?.StagesUsed} minSJ={r2?.MinScaledJacobian:G17} {n2}");
             gatePass &= ok2 && !sd2 && inv2;
 
             // 3. Tangled cube n=10 reaching parallel threshold >= 32 (must pass)
@@ -701,7 +701,7 @@ namespace VolumetricUntanglerBenchmark
             var (ok3, sd3, inv3, r3, fc3, n3) = RunAndClassify(w, "canary", "procedural", "canary-cube-n10-tangled",
                 c3v, c3h, c3t, null, null, Math.Sqrt(3.0), 0, true,
                 requireInitialInvalid: true, requireMinSJ: 0.5);
-            Console.WriteLine($"canary-cube-n10-tangled: ok={ok3} fc={fc3} inv={r3?.InitialInvalidElements}->{r3?.FinalInvalidElements} stg={r3?.StagesUsed} minSJ={r3?.MinScaledJacobian:F6} {n3}");
+            Console.WriteLine($"canary-cube-n10-tangled: ok={ok3} fc={fc3} inv={r3?.InitialInvalidElements}->{r3?.FinalInvalidElements} stg={r3?.StagesUsed} minSJ={r3?.MinScaledJacobian:G17} {n3}");
             gatePass &= ok3 && !sd3 && inv3;
 
             // 4-6. Octree-dual -> project -> untangle (sphere must pass; sharp L-block and 45-deg box are diagnostic,
@@ -741,7 +741,7 @@ namespace VolumetricUntanglerBenchmark
 
                 var (ok, sd, invOk, r, fc, note) = RunAndClassify(w, "canary", "procedural", cname,
                     proj, oRes.HexMesh.Hexes, topo, tree, vtxTriN, diag, psw.Elapsed.TotalSeconds, true);
-                Console.WriteLine($"{cname}: ok={ok} mustPass={mustPass} fc={fc} hexes={oRes.HexMesh.NumHexes} inv={r?.InitialInvalidElements}->{r?.FinalInvalidElements} stg={r?.StagesUsed} minSJ={r?.MinScaledJacobian:F6} {note}");
+                Console.WriteLine($"{cname}: ok={ok} mustPass={mustPass} fc={fc} hexes={oRes.HexMesh.NumHexes} inv={r?.InitialInvalidElements}->{r?.FinalInvalidElements} stg={r?.StagesUsed} minSJ={r?.MinScaledJacobian:G17} {note}");
                 if (mustPass) gatePass &= ok;
                 gatePass &= !sd && invOk;
             }

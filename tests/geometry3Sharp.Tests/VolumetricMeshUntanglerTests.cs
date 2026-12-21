@@ -1552,7 +1552,8 @@ namespace geometry3Sharp.Tests
             Assert.True(par.InitialInvalidElements > 0 && par.InitialInvalidElements * 4 < hexes.Count);
             Assert.True(par.StagesUsed >= 3, "expected >= 3 stages so active-region mask runs, got " + par.StagesUsed);
             Assert.Equal(0, par.FinalInvalidElements);
-            Assert.True(par.MinScaledJacobian > 0.2, "minSJ=" + par.MinScaledJacobian);
+            // 2-ring active-region cushion reaches minSJ ~0.465; 0-ring (M_S2) drops to ~0.416.
+            Assert.True(par.MinScaledJacobian > 0.44, "minSJ=" + par.MinScaledJacobian);
             Assert.Null(HexMeshQuality.NotValidReason(par.Vertices, hexes));
             for (int i = 0; i < verts.Count; i++)
                 Assert.Equal(ser.Vertices[i], par.Vertices[i]);
