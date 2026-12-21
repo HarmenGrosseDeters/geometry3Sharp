@@ -13,7 +13,7 @@ namespace geometry3Sharp.Tests
     /// </summary>
     public class TinyScaleFrameTests
     {
-        static readonly double[] Scales = { 1.0, 1024.0, 1.0 / (1 << 28), 1.0 / (1L << 32) };
+        static readonly double[] Scales = { 1.0, 1024.0, 1.0 / (1 << 28), 1.0 / (1L << 32), 1.0 / (1L << 60) };
 
         [Fact]
         public void QuadHoleFill_Chord_PowerOfTwoScales_SameChord()
