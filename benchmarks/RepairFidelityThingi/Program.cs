@@ -50,18 +50,6 @@ static class Program
         var row = new Dictionary<string, object> { ["id"] = id, ["rounding"] = rounding ? "on" : "off" };
         DMesh3 mesh = Load(args[0]);
         if (mesh == null || mesh.TriangleCount == 0) { Emit(row, "load-failed"); return 0; }
-        // PROBE (#2359): the four rotated 718,788-triangle models (the fixed rotation of MeshRepairBenchmark "rot")
-        if (id == "1087143" || id == "1088137" || id == "1088214" || id == "1088280") {
-            double sn = 0.34289780745545134, cs = 0.9393727128473789, nn = Math.Sqrt(14.0);
-            MeshTransforms.Rotate(mesh, mesh.GetBounds().Center, new Quaterniond(sn / nn, sn * 2.0 / nn, sn * 3.0 / nn, cs));
-            row["rotated"] = true;
-        }
-        // PROBE (#2359): the four rotated 718,788-triangle models, the known-gain case of the stop rule (the fixed rotation of MeshRepairBenchmark "rot")
-        if (id == "1087143" || id == "1088137" || id == "1088214" || id == "1088280") {
-            double sn = 0.34289780745545134, cs = 0.9393727128473789, nn = Math.Sqrt(14.0);
-            MeshTransforms.Rotate(mesh, mesh.GetBounds().Center, new Quaterniond(sn / nn, sn * 2.0 / nn, sn * 3.0 / nn, cs));
-            row["rotated"] = true;
-        }
         double diag = MeshRepairMetrics.TriangleBounds(mesh).DiagonalLength;
         row["tris_in"] = mesh.TriangleCount;
         row["diag"] = diag;
