@@ -1,0 +1,301 @@
+// Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using g3;
+using gs;
+
+namespace QuadJudging
+{
+    /// <summary>
+    /// Independent judge of a quad (or quad-dominant) remeshing result against its input (#2535). It uses only the two meshes, so every tool is judged alike.
+    /// A result is <see cref="Clean"/> if it is a closed manifold with the input's components and genus, has no folded face, and its certified two-sided
+    /// Hausdorff distance to the input is at most <see cref="MaxDistance"/> target edges. The face count is judged separately (<see cref="AtDensity"/>).
+    ///
+    /// Three fold tests, each on its own count:
+    /// 1. <see cref="CrossedFaces"/>: the outline of a face, projected along its own Newell normal, crosses itself. For a quad this is the same as "both diagonals
+    ///    give two triangles of opposite orientation", so it does not depend on the first vertex; a planar dart is concave (<see cref="ConcaveQuads"/>), not folded.
+    /// 2. <see cref="AgainstInput"/>: no input triangle within one target edge of the face faces the same way (cosine above 0). The nearest triangle alone is not used:
+    ///    on a wall thinner than the error of the result it can be the other side.
+    /// 3. <see cref="LayeredTriangles"/>: on the line through a triangle along its normal, within half a target edge, the result has more sheets facing one way than
+    ///    the input has within one edge around that line (17 lines, lateral radius up to half an edge). A pleat is three sheets where the input has one; on a thin wall both
+    ///    have one sheet each way, whichever side is nearer.
+    /// </summary>
+    public class QuadJudge
+    {
+        public double MaxDistance = 1.0;
+        public double DensityFactor = 2.0;
+        /// <summary> half length of the line of test 3 in the result and in the input, in target edges </summary>
+        public double OutputWindow = 0.5, InputWindow = 1.0;
+
+        public PolyMeshMetrics Metrics;
+        public bool TriClosed, TopologyOk, Finite, Clean, AtDensity;
+        public int CrossedFaces, AgainstInput, LayeredTriangles, ConcaveQuads, DegenerateFaces;
+        /// <summary> the test of the first judge, for comparison: the nearest input triangle faces the other way (wrong on thin walls) </summary>
+        public int AgainstNearest;
+        /// <summary> the faces of test 3 without an edge that turns by more than 120 degrees within two rings: a pleat has one, so a result where this is every layered face is doubtful (on a thin wall the other side of a pleat is flagged too). Information only </summary>
+        public int LayeredWithoutTurn;
+        /// <summary> pairs of intersecting triangles of the triangulated result (exact predicates); information only </summary>
+        public int SelfIntersections = -1;
+        /// <summary> in target edges; NaN if not computed </summary>
+        public double Hausdorff = double.NaN, HausdorffOutToIn = double.NaN, HausdorffInToOut = double.NaN;
+        public double TargetFaces;
+        /// <summary> the faces each test flags </summary>
+        public HashSet<int> CrossedFaceIds = new HashSet<int>(), AgainstInputIds = new HashSet<int>(), LayeredIds = new HashSet<int>();
+
+        public int FoldedFaces { get { return CrossedFaceIds.Union(AgainstInputIds).Union(LayeredIds).Count(); } }
+
+        public void Compute(DMesh3 input, DPolyMesh result, double edge, bool distance = true)
+        {
+            double area = MeshMeasurements.VolumeArea(input, input.TriangleIndices(), input.GetVertex).y;
+            TargetFaces = area / (edge * edge);
+            if (result == null || result.FaceCount == 0 || !(edge > 0)) return;
+            Metrics = PolyMeshMetrics.Compute(result);
+            Finite = true;
+            for (int v = 0; v < result.VertexCount; ++v) if (!result.GetVertex(v).IsFinite) Finite = false;
+            if (!Finite) return;
+            double ratio = Metrics.Faces / TargetFaces;
+            AtDensity = ratio >= 1 / DensityFactor && ratio <= DensityFactor;
+
+            var skipped = new List<int>();
+            DMesh3 tris = result.ToDMesh3(out int[] triToFace, skipped);
+            TriClosed = skipped.Count == 0 && tris.TriangleCount > 0 && tris.IsClosed();
+            TopologyOk = ComponentEulers(input).SequenceEqual(ComponentEulers(tris));
+
+            CrossedFaceTest(result);
+            var inTree = new DMeshAABBTree3(input, true);
+            AgainstInputTest(input, inTree, result, edge);
+            LayerTest(input, inTree, tris, triToFace, edge);
+            LayeredWithoutTurn = WithoutTurn(tris, triToFace);
+            SelfIntersections = MeshRepairMetrics.SelfIntersections(tris);
+
+            if (distance && TriClosed) {
+                HausdorffOutToIn = Certified(tris, input, edge);
+                HausdorffInToOut = Certified(input, tris, edge);
+                Hausdorff = Math.Max(HausdorffOutToIn, HausdorffInToOut);
+            }
+            Clean = TriClosed && Metrics.IsManifold && Metrics.BoundaryVertices == 0 && TopologyOk && FoldedFaces == 0 && DegenerateFaces == 0 && Hausdorff <= MaxDistance;
+        }
+
+        static double Certified(DMesh3 a, DMesh3 b, double edge)
+        {
+            var d = new MeshDeviation(a, b) { Sign = MeshDeviation.Signs.Unsigned, ComputeCertifiedBound = true, CertifiedTolerance = 1e-2 * edge };
+            return d.Compute() && double.IsFinite(d.HausdorffUpperBound) ? d.HausdorffUpperBound / edge : double.NaN;
+        }
+
+        // ---- test 1 ----
+
+        void CrossedFaceTest(DPolyMesh m)
+        {
+            for (int f = 0; f < m.FaceCount; ++f) {
+                Vector3d[] p = Local(m, f);
+                Vector3d n = p == null ? Vector3d.Zero : Newell(p);
+                double l = n.Length;
+                if (!(l > 1e-12)) { DegenerateFaces++; continue; }
+                n /= l;
+                Vector3d u = Vector3d.Zero, w = Vector3d.Zero;
+                Vector3d.GenerateComplementBasis(ref u, ref w, n);
+                w = n.Cross(u);   // right-handed: a convex face turns left at every corner
+                Vector2d[] q = p.Select(x => new Vector2d(x.Dot(u), x.Dot(w))).ToArray();
+                int k = q.Length;
+                bool crossed = false, concave = false;
+                for (int i = 0; i < k; ++i) {
+                    if (Orient(q[(i + k - 1) % k], q[i], q[(i + 1) % k]) < 0) concave = true;
+                    for (int j = i + 2; j < k; ++j)
+                        if ((j + 1) % k != i && Cross(q[i], q[(i + 1) % k], q[j], q[(j + 1) % k])) crossed = true;
+                }
+                if (crossed) { CrossedFaces++; CrossedFaceIds.Add(f); }
+                else if (concave && k == 4) ConcaveQuads++;
+            }
+        }
+
+        /// <summary> the corners of face f relative to its first, divided by the largest distance; null if degenerate or invalid </summary>
+        static Vector3d[] Local(DPolyMesh m, int f)
+        {
+            int[] fv = m.GetFace(f);
+            if (fv.Length < 3 || fv.Distinct().Count() != fv.Length || fv.Any(v => v < 0 || v >= m.VertexCount)) return null;
+            Vector3d o = m.GetVertex(fv[0]);
+            Vector3d[] p = fv.Select(v => m.GetVertex(v) - o).ToArray();
+            double s = p.Max(x => x.Length);
+            if (!(s > 0)) return null;
+            for (int i = 0; i < p.Length; ++i) p[i] /= s;
+            return p;
+        }
+
+        static Vector3d Newell(Vector3d[] p)
+        {
+            Vector3d n = Vector3d.Zero;
+            for (int i = 1; i + 1 < p.Length; ++i) n += (p[i] - p[0]).Cross(p[i + 1] - p[0]);
+            return n;
+        }
+
+        // the noise of the projection is about 1e-16 on coordinates of size 1; a smaller determinant counts as collinear
+        static double Orient(Vector2d a, Vector2d b, Vector2d c)
+        {
+            double d = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+            return Math.Abs(d) < 1e-13 ? 0 : d;
+        }
+
+        static bool Cross(Vector2d a, Vector2d b, Vector2d c, Vector2d d)
+        {
+            return Orient(a, b, c) * Orient(a, b, d) < 0 && Orient(c, d, a) * Orient(c, d, b) < 0;
+        }
+
+        // ---- test 2 ----
+
+        void AgainstInputTest(DMesh3 input, DMeshAABBTree3 tree, DPolyMesh m, double edge)
+        {
+            for (int f = 0; f < m.FaceCount; ++f) {
+                Vector3d[] p = Local(m, f);
+                Vector3d n = p == null ? Vector3d.Zero : Newell(p);
+                if (!(n.Length > 1e-12)) continue;
+                int[] fv = m.GetFace(f);
+                Vector3d c = Vector3d.Zero;
+                foreach (int v in fv) c += m.GetVertex(v) / fv.Length;
+                tree.TriangleFilterF = null;
+                int near = tree.FindNearestTriangle(c);
+                if (near >= 0 && n.Dot(input.GetTriNormal(near)) < 0) AgainstNearest++;
+                tree.TriangleFilterF = t => n.Dot(input.GetTriNormal(t)) > 0;
+                if (tree.FindNearestTriangle(c, edge) < 0) { AgainstInput++; AgainstInputIds.Add(f); }
+            }
+            tree.TriangleFilterF = null;
+        }
+
+        // ---- test 3 ----
+
+        void LayerTest(DMesh3 input, DMeshAABBTree3 inTree, DMesh3 tris, int[] triToFace, double edge)
+        {
+            var outTree = new DMeshAABBTree3(tris, true);
+            var hits = new List<int>();
+            foreach (int t in tris.TriangleIndices()) {
+                Vector3d a = Vector3d.Zero, b = a, c = a;
+                tris.GetTriVertices(t, ref a, ref b, ref c);
+                Vector3d n = (b - a).Cross(c - a);
+                double l = n.Length;
+                if (!(l > 1e-12 * edge * edge)) continue;
+                n /= l;
+                Vector3d p = 0.31 * a + 0.27 * b + 0.42 * c;   // off every symmetry of a regular grid, so the line meets no edge of another sheet of the grid
+                Sheets(tris, outTree, p, n, OutputWindow * edge, hits, out List<double> same, out List<double> opposite);
+                if (same.Count <= 1 && opposite.Count <= 1) continue;   // the input always counts as at least one sheet each way
+
+                var inSame = new List<double>(); var inOpposite = new List<double>();
+                Vector3d u = Vector3d.Zero, w = Vector3d.Zero;
+                Vector3d.GenerateComplementBasis(ref u, ref w, n);
+                for (int k = 0; k < 17; ++k) {
+                    double r = k == 0 ? 0 : k <= 8 ? 0.25 * edge : 0.5 * edge, ang = k * Math.PI / 4 + (k > 8 ? 0.39 : 0.0);
+                    Sheets(input, inTree, p + r * (Math.Cos(ang) * u + Math.Sin(ang) * w), n, InputWindow * edge, hits, out List<double> s, out List<double> o);
+                    inSame.AddRange(s); inOpposite.AddRange(o);
+                }
+                if (same.Count > Math.Max(1, Clusters(inSame, 0.1 * edge)) || opposite.Count > Math.Max(1, Clusters(inOpposite, 0.1 * edge))) {
+                    LayeredTriangles++;
+                    LayeredIds.Add(triToFace[t]);
+                }
+            }
+        }
+
+        int WithoutTurn(DMesh3 tris, int[] triToFace)
+        {
+            var near = new HashSet<int>();
+            foreach (int e in tris.EdgeIndices()) {
+                Index4i ei = tris.GetEdge(e);
+                if (ei.d < 0 || tris.GetTriNormal(ei.c).Dot(tris.GetTriNormal(ei.d)) >= -0.5) continue;
+                near.Add(ei.a); near.Add(ei.b);
+            }
+            for (int ring = 0; ring < 2; ++ring)
+                foreach (int v in near.ToArray()) foreach (int o in tris.VtxVerticesItr(v)) near.Add(o);
+            var confirmed = new HashSet<int>();
+            foreach (int t in tris.TriangleIndices()) {
+                Index3i tv = tris.GetTriangle(t);
+                if (near.Contains(tv.a) || near.Contains(tv.b) || near.Contains(tv.c)) confirmed.Add(triToFace[t]);
+            }
+            return LayeredIds.Count(f => !confirmed.Contains(f));
+        }
+
+        /// <summary> the heights along n, relative to p, at which the line p + s n, |s| at most h, meets the mesh, by the side it faces </summary>
+        static void Sheets(DMesh3 m, DMeshAABBTree3 tree, Vector3d p, Vector3d n, double h, List<int> hits, out List<double> same, out List<double> opposite)
+        {
+            same = new List<double>(); opposite = new List<double>();
+            hits.Clear();
+            Vector3d o = p - h * n;
+            tree.FindAllHitTriangles(new Ray3d(o, n), hits, 2 * h);
+            foreach (int t in hits) {
+                Vector3d a = m.GetTriVertex(t, 0), tn = (m.GetTriVertex(t, 1) - a).Cross(m.GetTriVertex(t, 2) - a);
+                double d = tn.Dot(n);
+                if (d == 0) continue;
+                (d > 0 ? same : opposite).Add(tn.Dot(a - p) / d);
+            }
+        }
+
+        /// <summary> the number of groups of the values, split at gaps above tol </summary>
+        static int Clusters(List<double> v, double tol)
+        {
+            v.Sort();
+            int n = v.Count > 0 ? 1 : 0;
+            for (int i = 1; i < v.Count; ++i) if (v[i] - v[i - 1] > tol) n++;
+            return n;
+        }
+
+        /// <summary> the Euler characteristics of the edge-connected components, sorted </summary>
+        public static int[] ComponentEulers(DMesh3 m)
+        {
+            var comps = new MeshConnectedComponents(m);
+            comps.FindConnectedT();
+            var r = new List<int>();
+            foreach (var c in comps.Components) {
+                var vs = new HashSet<int>(); var es = new HashSet<int>();
+                foreach (int t in c.Indices) {
+                    Index3i tv = m.GetTriangle(t), te = m.GetTriEdges(t);
+                    for (int k = 0; k < 3; ++k) { vs.Add(tv[k]); es.Add(te[k]); }
+                }
+                r.Add(vs.Count - es.Count + c.Indices.Length);
+            }
+            r.Sort();
+            return r.ToArray();
+        }
+
+        /// <summary>
+        /// Sensitivity control: copies the result, pushes up to count vertices (seeded, no two within two rings) across the opposite side of their one-ring, which folds
+        /// faces there, and returns how many of these places the fold tests flag.
+        /// </summary>
+        public static void InjectedFolds(DMesh3 input, DPolyMesh result, double edge, int count, int seed, out int injected, out int found)
+        {
+            int nv = result.VertexCount;
+            var faces = new List<int>[nv];
+            var copy = new DPolyMesh();
+            for (int v = 0; v < nv; ++v) copy.AppendVertex(result.GetVertex(v));
+            for (int f = 0; f < result.FaceCount; ++f) {
+                int[] fv = result.GetFace(f);
+                copy.AppendFace(fv, 0);
+                foreach (int v in fv) (faces[v] ?? (faces[v] = new List<int>())).Add(f);
+            }
+            var rnd = new Random(seed);
+            var order = Enumerable.Range(0, nv).Where(v => faces[v] != null).OrderBy(v => rnd.Next()).ThenBy(v => v).ToList();
+            var blocked = new HashSet<int>();   // vertices
+            var places = new List<List<int>>();
+            foreach (int v in order) {
+                if (places.Count >= count) break;
+                if (blocked.Contains(v)) continue;
+                // the edge neighbour farthest away: the vertex goes past it by 60 % of that edge
+                int far = -1; double best = 0;
+                foreach (int f in faces[v]) {
+                    int[] fv = result.GetFace(f); int i = Array.IndexOf(fv, v);
+                    foreach (int o in new[] { fv[(i + 1) % fv.Length], fv[(i + fv.Length - 1) % fv.Length] }) {
+                        double d = result.GetVertex(o).Distance(result.GetVertex(v));
+                        if (d > best) { best = d; far = o; }
+                    }
+                }
+                if (far < 0) continue;
+                copy.SetVertex(v, result.GetVertex(v) + 1.6 * (result.GetVertex(far) - result.GetVertex(v)));
+                var near = new HashSet<int> { v };
+                for (int ring = 0; ring < 4; ++ring)
+                    foreach (int x in near.ToArray()) foreach (int f in faces[x]) near.UnionWith(result.GetFace(f));
+                blocked.UnionWith(near);
+                places.Add(faces[v].Concat(faces[far]).Distinct().ToList());
+            }
+            var j = new QuadJudge();
+            j.Compute(input, copy, edge, distance: false);
+            injected = places.Count;
+            found = places.Count(p => p.Any(f => j.CrossedFaceIds.Contains(f) || j.AgainstInputIds.Contains(f) || j.LayeredIds.Contains(f)));
+        }
+    }
+}

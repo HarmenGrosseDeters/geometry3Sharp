@@ -3,7 +3,8 @@ name: Quad reference comparison (Instant Meshes, QuadriFlow)
 # QuadRemesher against reference quad remeshers on the 850 closed Thingi10K models of benchmarks/MeshRepairBenchmark/cases/quad_thingi_list850.txt
 # (issue #2535; plan in the thread of the 2026-12-11 review). Manual only (workflow_dispatch), GitHub-hosted runners only. The reference tools run as
 # black boxes, built on the runner from their public repositories (Instant Meshes BSD-3, QuadriFlow MIT; no source is read, ported or committed, the
-# binaries are not distributed), with the same input, the target of area / edge^2 quads, and the same judge (BENCH_REPAIR=quadeval). QuadWild (GPL) is not
+# binaries are not distributed), with the same input, the target of area / edge^2 quads, and the same judges: closed, manifold and the input's Euler
+# characteristic (BENCH_REPAIR=quadeval), and for closed results folds, two-sided distance and face count (tools/QuadJudge). QuadWild (GPL) is not
 # part of this run. The models are fetched from huggingface at run time; no mesh is committed. Rows go to the data branch runs/quad-reference.
 # Targets are not equal across tools: the pinned Instant Meshes writes about 4.05 times the quads it is asked for, so the driver passes it a quarter of
 # the target; the report's faces / target column shows the density each tool actually reached. Compare quality at that density, not at equal input.
@@ -33,11 +34,8 @@ on:
         description: 'Range first:last of the 850-mesh list (0-based, last exclusive); 0:20 is the smoke run'
         default: '0:5'
       tools:
-        description: 'Comma separated: ours, tmesh, instant, quadriflow'
+        description: 'Comma separated: ours, retries (QuadRemesher with all its retries), instant, quadriflow, quadriflow-sat (with its flip removal)'
         default: 'ours,instant,quadriflow'
-      method:
-        description: 'Optional shorthand overriding tools: baseline, tmesh, or both (ours,tmesh)'
-        default: ''
       edge:
         description: 'Target edge relative to the bounding box diagonal'
         default: '0.04'
@@ -60,7 +58,6 @@ jobs:
     outputs:
       shards: ${{ steps.m.outputs.shards }}
       tools: ${{ steps.m.outputs.tools }}
-      use_tmesh: ${{ steps.m.outputs.use_tmesh }}
       sha: ${{ steps.pin.outputs.sha }}
     permissions:
       contents: read
@@ -88,7 +85,6 @@ jobs:
         env:
           SHARDS: ${{ inputs.shards }}
           TOOLS: ${{ inputs.tools }}
-          METHOD: ${{ inputs.method }}
           RANGE: ${{ inputs.mesh_range }}
           IDS: ${{ inputs.ids }}
           EDGE: ${{ inputs.edge }}
@@ -97,22 +93,13 @@ jobs:
         run: |
           [[ "$REF" =~ ^[A-Za-z0-9_][A-Za-z0-9._/-]*$ ]] && [[ "$REF" != *..* ]] || { echo "ref has invalid characters"; exit 1; }
           [[ "$SHARDS" =~ ^[0-9]+$ ]] && [ "$SHARDS" -ge 1 ] && [ "$SHARDS" -le 32 ] || { echo "shards must be 1 to 32"; exit 1; }
-          if [ -n "$METHOD" ]; then
-            case "$METHOD" in
-              baseline) TOOLS="ours" ;;
-              tmesh) TOOLS="tmesh" ;;
-              both) TOOLS="ours,tmesh" ;;
-              *) echo "method must be baseline, tmesh, or both"; exit 1 ;;
-            esac
-          fi
-          [[ "$TOOLS" =~ ^(ours|tmesh|instant|quadriflow)(,(ours|tmesh|instant|quadriflow))*$ ]] || { echo "tools: ours, tmesh, instant, quadriflow"; exit 1; }
+          [[ "$TOOLS" =~ ^(ours|retries|instant|quadriflow|quadriflow-sat)(,(ours|retries|instant|quadriflow|quadriflow-sat))*$ ]] || { echo "tools: ours, retries, instant, quadriflow, quadriflow-sat"; exit 1; }
           [[ "$RANGE" =~ ^[0-9]*:[0-9]*$ ]] || { echo "mesh_range must be first:last"; exit 1; }
           [[ "$IDS" =~ ^([0-9]+( [0-9]+){0,99})?$ ]] || { echo "ids must be at most 100 numbers separated by single spaces"; exit 1; }
           [[ "$EDGE" =~ ^0\.0*[1-9][0-9]*$ ]] || { echo "edge must be a positive decimal below 1"; exit 1; }
           [[ "$TIMEOUT_S" =~ ^[0-9]+$ ]] && [ "$TIMEOUT_S" -ge 10 ] && [ "$TIMEOUT_S" -le 1200 ] || { echo "timeout_s must be 10 to 1200"; exit 1; }
           echo "shards=$(python3 -c "import json,sys; print(json.dumps(list(range(int(sys.argv[1])))))" "$SHARDS")" >> "$GITHUB_OUTPUT"
           echo "tools=$TOOLS" >> "$GITHUB_OUTPUT"
-          if [[ ",$TOOLS," == *",tmesh,"* ]]; then echo "use_tmesh=true" >> "$GITHUB_OUTPUT"; else echo "use_tmesh=false" >> "$GITHUB_OUTPUT"; fi
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref }}
@@ -125,51 +112,8 @@ jobs:
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "pinned $sha"
 
-  canary:
-    needs: plan
-    if: ${{ needs.plan.outputs.use_tmesh == 'true' }}
-    runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.plan.outputs.sha }}
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.sha }}
-          path: _wf
-          persist-credentials: false
-      - name: Move workflow checkout outside workspace glob scope
-        run: rm -rf "$RUNNER_TEMP/_wf" && mv _wf "$RUNNER_TEMP/_wf"
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: 10.0.x
-      - name: Log the checked-out library SHA
-        run: echo "library sha $(git rev-parse HEAD)"
-      - name: Build T-mesh evaluator (against frozen inputs.ref)
-        run: |
-          dotnet build "$RUNNER_TEMP/_wf/tools/QuadTMeshEval/quad_tmesh_eval.csproj" -c Release -p:G3Proj="$GITHUB_WORKSPACE/geometry3Sharp_netstandard.csproj"
-          echo "TMESH_EVAL_DLL=$RUNNER_TEMP/_wf/tools/QuadTMeshEval/bin/Release/net10.0/quad_tmesh_eval.dll" >> "$GITHUB_ENV"
-      - name: Run T-mesh canaries (genus-2 and 79241)
-        env:
-          EDGE: ${{ inputs.edge }}
-        shell: bash   # bash -e -o pipefail: a failing canary must not be hidden by tee
-        run: |
-          set -eo pipefail
-          echo "79241" > "$RUNNER_TEMP/canary_ids.txt"
-          (cd benchmarks/MeshRepairBenchmark && python3 fetch_data.py --ids "$RUNNER_TEMP/canary_ids.txt")
-          mkdir -p "$GITHUB_WORKSPACE/out"
-          dotnet "$TMESH_EVAL_DLL" canary "$GITHUB_WORKSPACE/benchmarks/MeshRepairBenchmark/data/ids/meshes/79241.stl" "$EDGE" 2>&1 | tee "$GITHUB_WORKSPACE/out/canary.txt"
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: canary
-          path: out/canary.txt
-
   measure:
-    needs: [plan, canary]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.canary.result == 'success' || needs.canary.result == 'skipped') }}
+    needs: plan
     runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
     timeout-minutes: 345
     strategy:
@@ -182,15 +126,6 @@ jobs:
         with:
           ref: ${{ needs.plan.outputs.sha }}
           persist-credentials: false
-      - uses: actions/checkout@v4
-        if: ${{ needs.plan.outputs.use_tmesh == 'true' }}
-        with:
-          ref: ${{ github.sha }}
-          path: _wf
-          persist-credentials: false
-      - name: Move workflow checkout outside workspace glob scope
-        if: ${{ needs.plan.outputs.use_tmesh == 'true' }}
-        run: rm -rf "$RUNNER_TEMP/_wf" && mv _wf "$RUNNER_TEMP/_wf"
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
@@ -199,13 +134,10 @@ jobs:
           dotnet build benchmarks/MeshRepairBenchmark/MeshRepairBenchmark.csproj -c Release
           grep -q 'quadeval' benchmarks/MeshRepairBenchmark/Program.cs || { echo "::error::ref lacks BENCH_REPAIR=quadeval"; exit 1; }
           { git rev-parse HEAD; nproc; dotnet --version; } > lib_sha.txt
-      - name: Build T-mesh evaluator (against frozen inputs.ref)
-        if: ${{ needs.plan.outputs.use_tmesh == 'true' }}
+      - name: Build the judge (folds, distance, face count)
         run: |
-          dotnet build "$RUNNER_TEMP/_wf/tools/QuadTMeshEval/quad_tmesh_eval.csproj" -c Release -p:G3Proj="$GITHUB_WORKSPACE/geometry3Sharp_netstandard.csproj"
-          echo "TMESH_EVAL_DLL=$RUNNER_TEMP/_wf/tools/QuadTMeshEval/bin/Release/net10.0/quad_tmesh_eval.dll" >> "$GITHUB_ENV"
-          echo "TMESH_EVAL_STRICT=1" >> "$GITHUB_ENV"
-          echo "TMESH_CHECK_SCALE=1" >> "$GITHUB_ENV"
+          dotnet build tools/QuadJudge/quad_judge.csproj -c Release
+          echo "QUAD_JUDGE_DLL=$GITHUB_WORKSPACE/tools/QuadJudge/bin/Release/net10.0/quad_judge.dll" >> "$GITHUB_ENV"
       - name: cmake below 4 (the bundled glfw of the pinned Instant Meshes commit sets cmake policies that cmake 4 removed)
         if: ${{ contains(needs.plan.outputs.tools, 'instant') || contains(needs.plan.outputs.tools, 'quadriflow') }}
         run: |
@@ -236,6 +168,14 @@ jobs:
           cmake -S "$RUNNER_TEMP/qf" -B "$RUNNER_TEMP/qf/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5   # cmake 4 rejects the old minimum versions of the pinned projects
           cmake --build "$RUNNER_TEMP/qf/build" -j "$(nproc)"
           echo "QUADRIFLOW=$RUNNER_TEMP/qf/build/quadriflow" >> "$GITHUB_ENV"
+      - name: Build the SAT solver QuadriFlow's README names for -sat (3rd/MapleCOMSPS_LRB, black box)
+        if: ${{ contains(needs.plan.outputs.tools, 'quadriflow-sat') }}
+        run: |
+          sudo apt-get install -y -q zlib1g-dev
+          cmake -S "$RUNNER_TEMP/qf/3rd/MapleCOMSPS_LRB" -B "$RUNNER_TEMP/sat" -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5 "-DCMAKE_CXX_FLAGS=-fpermissive"
+          cmake --build "$RUNNER_TEMP/sat" -j "$(nproc)"
+          mkdir -p "$RUNNER_TEMP/satbin" && cp "$(find "$RUNNER_TEMP/sat" -type f -name minisat -perm -u+x | head -1)" "$RUNNER_TEMP/satbin/minisat"
+          echo "$RUNNER_TEMP/satbin" >> "$GITHUB_PATH"
       - name: Select and fetch the shard's meshes
         env:
           SHARD: ${{ matrix.shard }}
@@ -254,12 +194,8 @@ jobs:
           TOOLS: ${{ needs.plan.outputs.tools }}
           EDGE: ${{ inputs.edge }}
           TIMEOUT_S: ${{ inputs.timeout_s }}
-          USE_TMESH: ${{ needs.plan.outputs.use_tmesh }}
         run: |
           [ -s "$RUNNER_TEMP/ids.txt" ] || { echo "empty shard"; exit 0; }
-          if [ "$USE_TMESH" = "true" ]; then
-            cp "$RUNNER_TEMP/_wf/benchmarks/MeshRepairBenchmark/quad_reference.py" benchmarks/MeshRepairBenchmark/quad_reference.py
-          fi
           python3 benchmarks/MeshRepairBenchmark/quad_reference.py run "$RUNNER_TEMP/ids.txt" "$GITHUB_WORKSPACE/out" \
             --tools "$TOOLS" --edge "$EDGE" --timeout "$TIMEOUT_S" --deadline-min "$((310 - 3 * TIMEOUT_S / 60))"
       - uses: actions/upload-artifact@v4
@@ -271,8 +207,8 @@ jobs:
             lib_sha.txt
 
   publish:
-    needs: [plan, canary, measure]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.canary.result == 'success' || needs.canary.result == 'skipped') && github.repository == 'harmengrossedeters/geometry3Sharp' }}
+    needs: [plan, measure]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && github.repository == 'harmengrossedeters/geometry3Sharp' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -282,35 +218,17 @@ jobs:
         with:
           ref: ${{ needs.plan.outputs.sha }}
           persist-credentials: false   # the push step gets the token itself
-      - uses: actions/checkout@v4
-        if: ${{ needs.plan.outputs.use_tmesh == 'true' }}
-        with:
-          ref: ${{ github.sha }}
-          path: _wf
-          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           path: art
           pattern: shard-*
-      - uses: actions/download-artifact@v4
-        if: ${{ needs.plan.outputs.use_tmesh == 'true' }}
-        with:
-          name: canary
-          path: art/canary
       - name: Merge and report
-        env:
-          USE_TMESH: ${{ needs.plan.outputs.use_tmesh }}
         run: |
           B=benchmarks/MeshRepairBenchmark
-          if [ "$USE_TMESH" = "true" ]; then
-            cp _wf/$B/quad_reference.py $B/quad_reference.py
-          fi
           ls -d art/shard-*/out > /dev/null   # no shard artifact: fail
           python3 $B/quad_reference.py merge merged art/shard-*/out
           cp art/shard-0/lib_sha.txt merged/lib_sha.txt 2>/dev/null || true
-          cp art/canary/canary.txt merged/canary.txt 2>/dev/null || true
           python3 -I $B/quad_reference.py report merged > merged/summary.md || echo "report failed (see log)" > merged/summary.md
-          if [ -f merged/canary.txt ]; then { echo ""; echo "## Canaries"; echo '````'; tr '`' "'" < merged/canary.txt; echo '````'; } >> merged/summary.md; fi
           cat merged/summary.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:

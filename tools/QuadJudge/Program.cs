@@ -1,0 +1,90 @@
+// Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Text.Json;
+using g3;
+using gs;
+
+namespace QuadJudging
+{
+    /// <summary> Runs QuadRemesher (default options or with its retries) or reads the output of another quad tool, and prints one JSON row with the verdict of QuadJudge. </summary>
+    static class Program
+    {
+        const string Usage = "usage: quad_judge <default|retries> <input_mesh> <edge_rel>\n       quad_judge external <input_mesh> <edge_rel> <quad_output.obj>";
+
+        static int Main(string[] args)
+        {
+            string mode = args.Length > 0 ? args[0] : "";
+            bool external = mode == "external";
+            if ((!external && mode != "default" && mode != "retries") || args.Length != (external ? 4 : 3)
+                || !double.TryParse(args[2], NumberStyles.Float, CultureInfo.InvariantCulture, out double rel) || !(rel > 0 && rel < 1)) {
+                Console.Error.WriteLine(Usage);
+                return 2;
+            }
+            var row = new Dictionary<string, object> { ["id"] = Path.GetFileNameWithoutExtension(args[1]), ["tool"] = mode, ["clean"] = false };
+            try {
+                Run(mode, args, rel, row);
+            } catch (Exception ex) {
+                row["q_status"] = "Exception";
+                row["q_error"] = ex.GetType().Name + ": " + ex.Message;
+            }
+            Console.WriteLine(JsonSerializer.Serialize(row));
+            return 0;
+        }
+
+        static void Run(string mode, string[] args, double rel, Dictionary<string, object> row)
+        {
+            DMesh3 mesh = StandardMeshReader.ReadMesh(args[1]);
+            if (mesh == null || mesh.TriangleCount == 0) { row["q_status"] = "ReadFailed"; return; }
+            double edge = rel * mesh.GetBounds().DiagonalLength;
+            row["in_tris"] = mesh.TriangleCount;
+            row["in_euler"] = mesh.VertexCount - mesh.EdgeCount + mesh.TriangleCount;
+
+            DPolyMesh result;
+            bool success;
+            if (mode == "external") {
+                IOReadResult read = PolyMeshIO.ReadFile(args[3], ReadOptions.Defaults, out result);
+                success = read.code == IOCode.Ok && result != null;
+                row["q_status"] = success ? "Success" : "ReadFailed";
+            } else {
+                var qr = new QuadRemesher(mesh) { TargetEdgeLength = edge };
+                if (mode == "retries") qr.RetryFinerScales = qr.RetryAdaptedEdge = qr.RetryAlignCreases = qr.FeaturePreservingRemeshedCopy = true;   // the ladder of run 49402455027
+                var sw = Stopwatch.StartNew();
+                success = qr.Compute() == QuadRemeshStatus.Success;
+                row["t_total_ms"] = sw.ElapsedMilliseconds;
+                row["q_status"] = qr.Status.ToString();
+                row["q_error"] = qr.Error == null ? "" : qr.Error.Substring(0, Math.Min(160, qr.Error.Length));
+                row["q_finer"] = qr.FinerScale; row["q_adapted"] = qr.AdaptedEdgeLength / edge; row["q_rung"] = qr.AlignCreasesRung;
+                result = qr.Result;
+            }
+            if (!success) return;   // a refusal is not judged
+
+            var swJudge = Stopwatch.StartNew();
+            var j = new QuadJudge();
+            j.Compute(mesh, result, edge);
+            row["target_faces"] = Math.Round(j.TargetFaces, 1);
+            row["finite"] = j.Finite;
+            row["clean"] = j.Clean; row["at_density"] = j.AtDensity;
+            if (j.Metrics == null || !j.Finite) return;
+            PolyMeshMetrics pm = j.Metrics;
+            row["faces"] = pm.Faces; row["verts"] = pm.Vertices; row["quads"] = pm.Quads; row["irregular"] = pm.IrregularVertices;
+            row["manifold"] = pm.IsManifold; row["boundary_v"] = pm.BoundaryVertices;
+            if (pm.CornerDeviations.Length > 0) row["corner_p95"] = PolyMeshMetrics.Percentile(pm.CornerDeviations, 0.95);
+            if (pm.Aspects.Length > 0) row["aspect_p95"] = PolyMeshMetrics.Percentile(pm.Aspects, 0.95);
+            row["tri_closed"] = j.TriClosed; row["topo_ok"] = j.TopologyOk;
+            row["folded"] = j.FoldedFaces; row["fold_crossed"] = j.CrossedFaces; row["fold_against"] = j.AgainstInput; row["fold_layers"] = j.LayeredTriangles;
+            row["layers_no_turn"] = j.LayeredWithoutTurn; row["against_nearest"] = j.AgainstNearest; row["concave"] = j.ConcaveQuads; row["degenerate"] = j.DegenerateFaces; row["self_int"] = j.SelfIntersections;
+            row["h"] = Number(j.Hausdorff); row["h_out_in"] = Number(j.HausdorffOutToIn); row["h_in_out"] = Number(j.HausdorffInToOut);
+            if (j.Clean) {
+                QuadJudge.InjectedFolds(mesh, result, edge, 20, 1, out int injected, out int found);
+                row["inj"] = injected; row["inj_found"] = found;
+            }
+            row["t_judge_ms"] = swJudge.ElapsedMilliseconds;
+        }
+
+        static object Number(double x) => double.IsFinite(x) ? Math.Round(x, 4) : (object)null;
+    }
+}
