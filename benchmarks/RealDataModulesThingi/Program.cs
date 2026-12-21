@@ -685,6 +685,16 @@ static partial class Program
             if (t.Status == TpmsStatus.Cancelled) { row[name + "_budget"] = true; continue; }
             // a domain that holds no lattice at all (thinner than a cube: no cube of the grid inside) is a documented refusal (#2658), not a defect
             bool emptyDomain = t.Status == TpmsStatus.ContouringFailed && t.Message == "the lattice is empty in this domain";
+            // PROBE ONLY (#2658): does TwoLevelSheet, the remedy the refusal names, give a clean result on the refused domain?
+            if (t.Status == TpmsStatus.NotResolved && style == TpmsStyle.Sheet) {
+                var sw2 = Stopwatch.StartNew();
+                var two = make(); two.TwoLevelSheet = true; two.Compute();
+                row["two_status"] = two.Status.ToString(); row["two_ms"] = sw2.ElapsedMilliseconds;
+                row["two_realized_over_target"] = two.RealizedVolumeFraction / frac;
+                row["refused_realized_over_target"] = t.RealizedVolumeFraction / frac;
+                if (two.Status == TpmsStatus.Ok) { row["two_tris"] = two.Mesh.TriangleCount; row["two_not_clean"] = Head(MeshRobustRepair.NotCleanReason(two.Mesh, true)); }
+                else row["two_message"] = Head(two.Message);
+            }
             if (t.Status == TpmsStatus.NotResolved || t.Status == TpmsStatus.TooLarge || emptyDomain) { refused = name + ": " + t.Status; row[name + "_message"] = Head(t.Message); continue; }
             if (t.Status != TpmsStatus.Ok) { Defect(name + "_status_" + t.Status, 1); row[name + "_message"] = Head(t.Message); continue; }
             DMesh3 res = t.Mesh;
