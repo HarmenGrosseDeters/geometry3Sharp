@@ -719,7 +719,21 @@ that file were not read; an empty gap column means none was found, not that none
 Measured 2026-12-20 on master 6d9f0f22019d06d24a5f13939dfb16974a7448c0 (issue #2751, pre-registration comments 7892798319 and
 7893104765). Every PR that changes the speed of `ExactMeshBoolean` updates this section with a new run.
 
-**In short.**
+**Corrections of 2026-12-21** (#2751 comment 7898088560; they supersede the numbers below where they differ):
+- *The ratio depends on the runner's CPU.* The same 100 normal pairs, same job, ours warm / Manifold first call: 2.6-3.2x on Intel
+  Xeon runners (6975P-C, 8573C), 3.0-4.1x on AMD EPYC (9V74, 7763; thingi-pairs 50702494794, 50702504786). The 3.6x below came from
+  one job and is not a fixed property; compare ratios only within one job and with the CPU logged.
+- *Steady state.* One boolean keeps getting faster for about 10 runs in one process, on both sides (ours 1.5x, Manifold 1.4x from
+  the second to the steady run), so the ratio at steady state is only 5-9 % lower (thingi-pairs 50696888711, 50699292054).
+- *Warm basis and the runner ceiling.* The timed rows of `boolean-trace` are runs 1-3 of a fresh process, 1.58x (normal) and
+  1.28x (size) the time of later runs, and the 4-vCPU runners give about 2x on a purely parallel kernel, not 4x. On later runs and
+  with the floor terms divided by the measured ceiling, the floor is **19 % of T (normal) and 16 % (size)**, about 0.5-0.8x Manifold
+  depending on the CPU. Gaps as a share of T: self-join 0.22 / 0.21, rounding 0.21 / 0.30, output 0.11 / 0.13, input 0.06 / 0.10,
+  pairs without the self-join 0.07 / 0.07 (boolean-trace 50693411507; hashes equal master).
+- *Rounding.* Its pair tests themselves (fetching triangles, canonical ids, the filter and exact test) are 1-3 % of T; the
+  rounding cost is in the search and scans around them (23-32 % of T).
+
+**In short** (as measured 2026-12-20, see the corrections above).
 - On Thingi10K pairs our boolean takes a median of **3.6x Manifold** in the normal class (1k-100k triangles) and **2.7x** in the size class (100k-1M).
 - The floor below is about **12-13 % of our time**: the unavoidable work of an exact boolean on certified clean inputs, with triangulation and classification counted at their actual time. That is about **0.5x Manifold** (normal) and **0.3x** (size).
 - The gap is not exact arithmetic: the exact tests are within 2 % of T of their floor. It is bookkeeping over all triangles: rounding (32 % of T), the self-join (21-24 %), assembly (11-12 %), input setup (7-10 %) and the rest of the pair search (7-9 %). On unknown inputs the self-join cannot be made much cheaper: the library's self-check is already faster than a plain reference at one thread, and its gap at four threads is runner scaling (below).
