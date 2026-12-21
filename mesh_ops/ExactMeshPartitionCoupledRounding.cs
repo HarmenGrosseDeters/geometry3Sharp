@@ -37,6 +37,7 @@ namespace g3
             public int[] VertComp;
             public double[] CompMaxAbs;
             public double[] CompDiag;
+            public double[] AreaDiag;
         }
 
         // ==================== Exact Dyadic Det3 & Incremental Shell Volume (uses g3.ExactDyadic) ====================
@@ -641,6 +642,7 @@ namespace g3
             int[] vertComp,
             double[] compMaxAbs,
             double[] compDiag,
+            double[] areaDiag,
             out Vector3d[] outPos,
             out Index3i[] outTris,
             out int[] outSheets,
@@ -688,7 +690,7 @@ namespace g3
 
             // Propagate enclosing outer-shell compDiag onto nested cavity shells of the same material for the
             // 1e-12 * diag^2 area floor (matching MeshRobustRepair.NotCleanReason) while keeping CompDiag immutable.
-            double[] effCompDiag = (double[])compDiag.Clone();
+            double[] effCompDiag = (double[])areaDiag.Clone();
             propagate_enclosing_cavity_diags(shells, allTris, origPos, vertComp, compDiag, effCompDiag);
 
             var state = new CoupledComplexState {
