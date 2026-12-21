@@ -87,7 +87,7 @@ if (!free.Ok)
 
 - **Example:** [Visibility2dExample.cs](../examples/Visibility2dExample.cs)
 - **What it does:** `new Visibility2d(mesh).Compute(eye)` returns what the point sees among the walls of a `ConstrainedMesh2` (domain boundary, holes and constraint segments) by triangular expansion: the sight cone moves from triangle to triangle and narrows at their vertices, with exact orientation tests and no angle computation.
-- **Guarantees & limits:** The result is a counter-clockwise polygon, star-shaped around the eye. Where a sight ray hits a wall the point is computed in floating point. Zero-width parts (a wall seen edge on) are omitted. An eye outside the domain or on a wall gets a status. Worst case time grows with the square of the number of triangles (many holes in a row); usually only the visible triangles are visited. No range limit: intersect with a disc afterwards.
+- **Guarantees & limits:** The result is a counter-clockwise polygon, star-shaped around the eye. Where a sight ray hits a wall the point is computed in floating point. Parts of zero width from exactly collinear walls are omitted. Walls that are only nearly collinear (rotated input, for example) can leave slivers and very short edges, and the polygon can cross itself within the rounding of the hit points. An eye outside the domain or on a wall gets a status. Worst case time grows with the square of the number of triangles (many holes in a row); usually only the visible triangles are visited. No range limit: intersect with a disc afterwards.
 
 ---
 

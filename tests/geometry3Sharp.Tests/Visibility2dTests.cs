@@ -169,6 +169,36 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void EyeOnAnInteriorVertex_SeesTheWholeRoom()
+        {
+            var input = new ConstrainedMesh2Input();
+            input.Points.AddRange(new[] { new Vector2d(0, 0), new Vector2d(16, 0), new Vector2d(16, 8), new Vector2d(0, 8), new Vector2d(5, 3) });
+            input.Rings.Add(new Mesh2Ring(new[] { 0, 1, 2, 3 }));
+            var res = new Visibility2d(new ConstrainedDelaunayMesh2().Compute(input).Mesh).Compute(new Vector2d(5, 3));
+            Assert.True(res.Ok);
+            Assert.Equal(128, res.Polygon.Area, 9);
+            Assert.Equal(4, res.Polygon.VertexCount);
+        }
+
+        [Theory]
+        [InlineData(-540)]
+        [InlineData(-600)]
+        [InlineData(200)]
+        public void ExtremeScales_SameShape(int k)
+        {
+            Polygon2d See(double s)
+            {
+                var mesh = Mesh(Rect(0, 0, 10 * s, 10 * s), new[] { Rect(4 * s, 4 * s, 6 * s, 6 * s) });
+                return new Visibility2d(mesh).Compute(new Vector2d(2 * s, 5 * s)).Polygon;
+            }
+            double scale = Math.Pow(2, k);
+            var unit = See(1);
+            var scaled = See(scale);
+            Assert.Equal(unit.VertexCount, scaled.VertexCount);
+            for (int i = 0; i < unit.VertexCount; ++i) Assert.Equal(unit[i] * scale, scaled[i]);
+        }
+
+        [Fact]
         public void Statuses_OutsideAndOnWall()
         {
             var mesh = Room();

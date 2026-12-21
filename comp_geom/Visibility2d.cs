@@ -33,7 +33,8 @@ namespace g3
     /// so holes and free wall segments block sight) by triangular expansion (Bungiu, Hemmer, Hershberger, Huang and Kröller 2014): the
     /// view cone is carried from triangle to triangle and narrowed by their vertices, with exact orientation tests; no angles are computed.
     /// Only the triangles that can be seen are visited. Points where a sight ray hits a wall are computed in floating point; all other
-    /// corners are mesh vertices. Parts of zero width (a wall seen exactly edge on, "antennae") are omitted. One instance can answer many
+    /// corners are mesh vertices. Parts of zero width (a wall seen exactly edge on, "antennae") are omitted. With walls
+    /// that are only nearly collinear the polygon can have slivers and cross itself within the rounding of the hit points. One instance can answer many
     /// queries; it is not thread safe.
     /// </summary>
     public sealed class Visibility2d
@@ -152,11 +153,21 @@ namespace g3
         static Vector2d Hit(Vector2d eye, Vector2d through, Vector2d a, Vector2d b)
         {
             Vector2d d = through - eye, e = b - a, f = a - eye;
-            double den = d.x * e.y - d.y * e.x;
+            // scale by a power of two (exact) so that the products neither underflow nor overflow; u does not depend on the scale
+            double s = InversePowerOfTwo(Math.Max(Math.Max(Math.Max(Math.Abs(d.x), Math.Abs(d.y)), Math.Max(Math.Abs(e.x), Math.Abs(e.y))), Math.Max(Math.Abs(f.x), Math.Abs(f.y))));
+            Vector2d sd = d * s, se = e * s, sf = f * s;
+            double den = sd.x * se.y - sd.y * se.x;
             if (den == 0) return a;
-            double u = -(d.x * f.y - d.y * f.x) / den;
+            double u = -(sd.x * sf.y - sd.y * sf.x) / den;
             if (u < 0) u = 0; else if (u > 1) u = 1;
             return a + u * e;
+        }
+
+        /// <summary> 2^-e for the binary exponent e of x. </summary>
+        static double InversePowerOfTwo(double x)
+        {
+            int exponent = (int)((BitConverter.DoubleToInt64Bits(x) >> 52) & 0x7ff);
+            return BitConverter.Int64BitsToDouble((long)Math.Max(1, 2046 - exponent) << 52);
         }
 
         static Polygon2d Clean(List<Vector2d> pts)
@@ -171,7 +182,9 @@ namespace g3
             for (int i = 0; i < n; ++i)
             {
                 Vector2d prev = clean[(i + n - 1) % n], p = clean[i], next = clean[(i + 1) % n];
-                if (ExactPredicates.Orient2d(prev, p, next) == 0 && (p - prev).Dot(next - p) > 0) continue;
+                // (p between prev and next, compared per coordinate: a dot product underflows at small scales)
+                if (ExactPredicates.Orient2d(prev, p, next) == 0 &&
+                    (prev.x != p.x ? (p.x > prev.x ? next.x > p.x : next.x < p.x) : (p.y > prev.y ? next.y > p.y : next.y < p.y))) continue;
                 result.Add(p);
             }
             var poly = new Polygon2d();
