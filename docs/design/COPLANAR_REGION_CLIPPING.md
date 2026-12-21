@@ -771,13 +771,13 @@ deduplicates after sorting by `(xa, xb, Line)` while preserving `t.Aliases` (`Ex
        including flat-edge touches on `T_other`!) and append `(T, s ∩ T)` to `carriers[s]`.
      - For non-coplanar cuts `s = W ∩ Pi`: clipping into `T in E(m, Pi)` and into `W` itself was already performed by the deduplicated
        non-coplanar proxy walk in Step 6 (so `W.Segments` already contains every crossing `x = (W ∩ Pi) ∩ e_T` from every visited triangle
-       `T` of every mesh); Pass 2A records `(T, s ∩ T)` in `carriers[s]` (for every visited `T` where `!touch_only(T, W)` when `m == M(W)`).
+       `T` of every mesh); Pass 2A records `(T, s ∩ T)` in `carriers[s]` (for every visited `T` where `!touch_only(T, W)` or `T` shares an edge with `W`, when `m == M(W)`; #3165: a same-mesh triangle that shares an edge with `W` must carry the split points that flat edges of other meshes put on that edge, flat edges are not in `B(Pi)` so no owner registration covers them).
    - **Against `S_nonemb(Pi)`:** Query a 2D box tree of `S_nonemb(Pi)` with `s`:
      - For coplanar `s` with `M(U) != M(s)`: apply the same `if (PreDecideCoplanar && meets_only_at_shared(U, T_owner)) continue;` check;
        otherwise clip `s` into `U` (closed-set rule, preserving `s.Line`), append `(U, s ∩ U)` to `carriers[s]`, and record the clipped
        endpoints `(s ∩ U).P, (s ∩ U).Q` in `splitPoints[s]` (so crossings with flat edges of `regionClipped == true` sub-regions in
        `S_nonemb(Pi)` are also distributed to every other layer in Pass 2B).
-     - For non-coplanar cuts `s = W ∩ Pi`: across ALL hit `U in S_nonemb(Pi)` (including `M(U) == M(W)` when `!touch_only(U, W)`, B4),
+     - For non-coplanar cuts `s = W ∩ Pi`: across ALL hit `U in S_nonemb(Pi)` (including `M(U) == M(W)` when `!touch_only(U, W)` or `U` shares an edge with `W`, B4, #3165),
        record `(U, s ∩ U)` in `carriers[s]` and `(s ∩ U).P, (s ∩ U).Q` in `splitPoints[s]` (clipping `intersect(U, W)` already ran in Step 7).
 2. **Pass 2B — Deterministic distribution of `splitPoints[s]` to all carriers (3+ layer conformity, N5, N-S3):**
    - For each `s in B(Pi)` (processed in canonical order of `s.Line`), sort and deduplicate `splitPoints[s]` along `s`'s direction `d`, and
