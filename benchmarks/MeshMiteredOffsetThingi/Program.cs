@@ -44,7 +44,7 @@ static class Program
         double frac = double.Parse(args[2], ci);
         double miter = args.Length > 3 && !args[3].StartsWith("--") ? double.Parse(args[3], ci) : 4.0;
         string variant = Opt(args, "--variant") ?? "master";
-        if (variant != "master" && variant != "B" && variant != "abs" && variant != "Babs" && variant != "red" && variant != "cells" && variant != "cut") { Console.Error.WriteLine("variant must be master, B, abs or Babs"); return 1; }
+        if (variant != "master" && variant != "B" && variant != "abs" && variant != "Babs" && variant != "red" && variant != "cells" && variant != "cut" && variant != "cover") { Console.Error.WriteLine("variant must be master, B, abs or Babs"); return 1; }
         string permOpt = Opt(args, "--perm");
         int perm = int.Parse(permOpt ?? "0", ci);
         int canonIdx = Array.IndexOf(args, "--canonical");
@@ -121,16 +121,20 @@ static class Program
                     row["max_active"] = k.MaxActive; row["depth_stops"] = k.DepthStops; row["red_capped"] = k.Capped; row["cells_ms"] = k.CellMs; row["cells_cut_off"] = k.TimedOut;
                     Emit(row, "counted"); Environment.Exit(0);
                 });
-            if (variant == "red" && mesh.TriangleCount < 1100) {      // the canary model: the same case without the removal
+            if (variant == "cover") MiteredOffsetHooks.SetLeaveOutCoveredLines(op);
+            Func<DMesh3, string> vertexKey = r => { if (r == null) return "none"; var l = new List<string>(); foreach (int v in r.VertexIndices()) { var p = r.GetVertex(v); l.Add(p.x.ToString("R", CultureInfo.InvariantCulture) + " " + p.y.ToString("R", CultureInfo.InvariantCulture) + " " + p.z.ToString("R", CultureInfo.InvariantCulture)); } l.Sort(string.CompareOrdinal); return r.TriangleCount + ":" + string.Join("|", l); };
+            string baseKey = null;
+            if ((variant == "red" || variant == "cover") && mesh.TriangleCount < 1100) {      // the canary model: the same case without the removal
                 var bas = new MeshMiteredOffset { Mesh = new DMesh3(mesh), Mode = mode, Distance = d, MiterLimit = miter, SafeRounding = true, SimplifyFlatRegions = true };
                 MiteredOffsetHooks.SetCanonicalInputOrder(bas, canonical); var bs = MiteredOffsetHooks.TrackArrangement(bas); bas.Compute();
-                row["base_ms"] = sw.ElapsedMilliseconds; row["base_status"] = bas.Status.ToString(); row["base_pieces"] = bs().pieces; row["base_crossings"] = bs().crossings; row["base_res_tris"] = bas.Result?.TriangleCount ?? 0;
+                row["base_ms"] = sw.ElapsedMilliseconds; row["base_status"] = bas.Status.ToString(); row["base_pieces"] = bs().pieces; row["base_crossings"] = bs().crossings; row["base_res_tris"] = bas.Result?.TriangleCount ?? 0; baseKey = vertexKey(bas.Result);
                 if (bas.Result != null) row["base_volume"] = MeshMeasurements.VolumeArea(bas.Result, bas.Result.TriangleIndices(), bas.Result.GetVertex).x;
                 sw.Restart();
             }
             bool ok = op.Compute();
             if (op.Result != null) row["volume"] = MeshMeasurements.VolumeArea(op.Result, op.Result.TriangleIndices(), op.Result.GetVertex).x;
             row["ms"] = sw.ElapsedMilliseconds;
+            if (baseKey != null) row["base_same_vertices"] = baseKey == vertexKey(op.Result);
             row["pieces"] = stats().pieces; row["crossings"] = stats().crossings;
             row["status"] = op.Status.ToString();
             if (op.Status == MeshMiteredOffset.OffsetStatus.Empty) { Emit(row, "empty"); return 0; }

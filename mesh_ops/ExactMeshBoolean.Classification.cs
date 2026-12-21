@@ -209,7 +209,7 @@ namespace g3
             // returns an empty array, while patchWinding[root] is already initialized to noWinding above.)
             if (hasClosedMesh) {
                 if (nm >= CellGraphMinMeshes && firsts.Count >= CellGraphMinPatches && firsts.Count > 0
-                    && arr.CulledCount == 0 && openMeshes.Count == 0 && sheetRole == null) {
+                    && arr.CulledCount == 0 && openMeshes.Count == 0 && sheetRole == null && CoverMesh == null) {     // (the cell graph needs every wall)
                     UsedCellGraph = true;
                     classify_cell_graph(output, stack, representative, edgeKeys, edgeTri, parent, firsts, patchWinding, closedTree, noOpen, nm);
                     PatchWindingEvaluated = CellGraphAnchorRays;

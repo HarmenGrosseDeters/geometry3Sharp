@@ -16,6 +16,9 @@ namespace geometry3Sharp.Tests
         /// <summary> sets <c>PolyhedraBuiltHook</c> (probe of #2363: may remove whole polyhedra before the exact boolean) </summary>
         public static void SetPolyhedraBuiltHook(MeshMiteredOffset op, Action<DMesh3, DMesh3, double> hook) { op.PolyhedraBuiltHook = hook; }
 
+        /// <summary> sets <c>LeaveOutCoveredLines</c> (probe of #2363) </summary>
+        public static void SetLeaveOutCoveredLines(MeshMiteredOffset op) { op.LeaveOutCoveredLines = true; }
+
         /// <summary> the predicted pieces and segment crossings of the last boolean the offset created (also after an exception) </summary>
         public static Func<(long pieces, long crossings)> TrackArrangement(MeshMiteredOffset op)
         {
