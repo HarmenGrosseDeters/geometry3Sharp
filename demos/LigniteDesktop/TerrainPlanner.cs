@@ -463,7 +463,7 @@ namespace LigniteDesktop
             double tan = Math.Tan(maxGradeDeg * 0.8 * Math.PI / 180.0);
             int n = dense.Count; var z = new double[n];
             for (int i = 0; i < n; ++i) z[i] = s.SampleHeight(dense[i].X, dense[i].Y);
-            bool band = !double.IsNaN(chordBandM) && chordBandM >= 0.0;
+            bool band = chordBandM >= 0.0 && !double.IsInfinity(chordBandM);   // NaN or infinite: no band
             double z0 = z[0], zn = z[n - 1], total = 0.0;
             var along = new double[n];
             for (int i = 1; i < n; ++i) { total += Vector2.Distance(dense[i], dense[i - 1]); along[i] = total; }

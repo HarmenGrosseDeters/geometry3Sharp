@@ -2167,6 +2167,7 @@ namespace LigniteDesktop
             Spreaders.Clear();
             _spreaderById.Clear();
             _spreaderShiftCountById.Clear();
+            _lastForcedMoveS.Clear(); _forcedMoveCount.Clear();   // forced-move canary timers restart with the new spreaders
             _spreaderFlowApplied.Clear();
         }
 
@@ -2343,6 +2344,7 @@ namespace LigniteDesktop
             Spreaders.Clear();
             _spreaderById.Clear();
             _spreaderShiftCountById.Clear();
+            _lastForcedMoveS.Clear(); _forcedMoveCount.Clear();   // forced-move canary timers restart with the new spreaders
             ActiveDesignSurface = null;
             DesignSchedule = null;
             CompletedDesignBlocks = 0;
@@ -2572,6 +2574,7 @@ namespace LigniteDesktop
                 Spreaders.Clear();
                 _spreaderById.Clear();
                 _spreaderShiftCountById.Clear();
+                _lastForcedMoveS.Clear(); _forcedMoveCount.Clear();   // forced-move canary timers restart with the new spreaders
                 DumpRoomAtStartM3.Clear();
                 BenchRaiseSteps.Clear();
                 _benchGridWorld = null;
@@ -2693,6 +2696,7 @@ namespace LigniteDesktop
             Spreaders.Clear();
             _spreaderById.Clear();
             _spreaderShiftCountById.Clear();
+            _lastForcedMoveS.Clear(); _forcedMoveCount.Clear();   // forced-move canary timers restart with the new spreaders
             DumpRoomAtStartM3.Clear();
             BenchRaiseSteps.Clear();
             _benchGridWorld = null;
@@ -3107,7 +3111,7 @@ namespace LigniteDesktop
                 bool planned = agent.PlannedShiftDue(ShiftCapacityLooseM3(MeasuredStripCapacity, agent.MeasuredStripLooseM3, StripCapacityLooseM3(bench.LengthM)));
                 // canary hook: every ForceShiftEveryHours a spreader tries to move its bench (the move is priced and bounded as any other), so
                 // later moves run onto rougher ground; the clock restarts at each move
-                if (!double.IsNaN(ForceShiftEveryHours)) {
+                if (ForceShiftEveryHours > 0.0 && !double.IsInfinity(ForceShiftEveryHours)) {   // NaN (default), zero, negative or infinite: off
                     if (!_lastForcedMoveS.TryGetValue(sid, out double t0) || GetSpreaderShiftCount(sid) != _forcedMoveCount.GetValueOrDefault(sid)) { _lastForcedMoveS[sid] = _simSeconds; _forcedMoveCount[sid] = GetSpreaderShiftCount(sid); t0 = _simSeconds; }
                     if (_simSeconds - t0 >= ForceShiftEveryHours * 3600.0) planned = true;
                 }
