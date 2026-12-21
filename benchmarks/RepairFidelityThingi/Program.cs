@@ -90,7 +90,7 @@ static class Program
             return 0;
         }
         try {
-            var repair = new MeshRobustRepair(new DMesh3(mesh)) { SafeRounding = rounding, WrapLostPartRetry = true };
+            var repair = new MeshRobustRepair(new DMesh3(mesh)) { SafeRounding = rounding };
             var sw = Stopwatch.StartNew();
             bool ok = repair.Apply();
             row["apply_ms"] = sw.ElapsedMilliseconds;
