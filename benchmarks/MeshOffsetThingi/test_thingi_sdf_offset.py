@@ -153,22 +153,36 @@ class Summary(unittest.TestCase):
             row(21, "refused", status="GridTooLarge", cell_over_lfs_wall_min=6.0),
             row(22, "timeout", timeout_s=300, cell_over_lfs_wall_min=7.0),
         ]
+        rows += [
+            # Separate cohort (Inward, 0.005): must NOT pool into Outward 0.02 baseline or failure count
+            row(30, "ok", case="30-Inward-0.005", mode="Inward", fraction=0.005, status="Success", cell_over_lfs_wall_min=0.1),
+            row(31, "defect", case="31-Inward-0.005", mode="Inward", fraction=0.005, status="Success", defects="band-uncertified", cell_over_lfs_wall_min=9.0),
+            # Cohort with no ok peer (Inward, 0.05): omitted cleanly
+            row(32, "refused", case="32-Inward-0.05", mode="Inward", fraction=0.05, status="NotResolved", cell_over_lfs_wall_min=8.0),
+        ]
         s = self.run_summary(rows)
-        self.assertIn("### Local feature size (LFS) separation (#3134 K4 Step 0)", s)
-        # ok_all excludes cancelled row 16 -> 9 ok rows (1..9)
-        self.assertIn("| band-uncertified | `cell_over_lfs_wall_min` | hi=worse | 5 | 9 |", s)
+        self.assertIn("### Local feature size (LFS) separation (#3134 K4 Step 0, per mode and fraction)", s)
+        # ok_all excludes cancelled row 16 and Inward 0.005 row 30 -> 9 ok rows (1..9)
+        self.assertIn("| Outward | 0.02 | band-uncertified | `cell_over_lfs_wall_min` | hi=worse | 5 | 9 |", s)
         self.assertIn("| separates |", s)
-        self.assertIn("| band-uncertified | `lfs_min_comp_diag_over_diag` | lo=worse | 5 | 6 |", s)
-        self.assertIn("| refused / NotResolved | `cell_over_lfs_wall_min` | hi=worse | 1 | 9 |", s)
-        self.assertIn("| refused / GridTooLarge | `cell_over_lfs_wall_min` | hi=worse | 1 | 9 |", s)
+        self.assertIn("| Outward | 0.02 | band-uncertified | `lfs_min_comp_diag_over_diag` | lo=worse | 5 | 6 |", s)
+        self.assertIn("| Outward | 0.02 | refused / NotResolved | `cell_over_lfs_wall_min` | hi=worse | 1 | 9 |", s)
+        self.assertIn("| Outward | 0.02 | refused / GridTooLarge | `cell_over_lfs_wall_min` | hi=worse | 1 | 9 |", s)
         # oversized includes rows 8 (ms>=20s), 9 (res_tris>=1M), 22 (timeout); ok_not_over excludes 8, 9, and cancelled 16 -> 7 rows (1..7)
-        self.assertIn("| oversized (>=20s or >=1M) | `cell_over_lfs_wall_min` | hi=worse | 3 | 7 |", s)
+        self.assertIn("| Outward | 0.02 | oversized (>=20s or >=1M) | `cell_over_lfs_wall_min` | hi=worse | 3 | 7 |", s)
+        # Separate Inward 0.005 cohort compared strictly against its own 1 ok row
+        self.assertIn("| Inward | 0.005 | band-uncertified | `cell_over_lfs_wall_min` | hi=worse | 1 | 1 |", s)
+        # Cohort without ok peer is omitted from the LFS section
+        lfs_part = s.split("### Local feature size (LFS) separation", 1)[1]
+        self.assertNotIn("| Inward | 0.05 |", lfs_part)
         self.assertIn("| small-n>p90 |", s)
-        # Non-LFS rows and bool-only rows omit the LFS section
+        # Non-LFS rows, bool-only rows, and cancelled-only wall rows omit the LFS section
         plain = self.run_summary([row(1, "ok", status="Success")])
         self.assertNotIn("Local feature size (LFS)", plain)
         bool_only = self.run_summary([row(1, "ok", status="Success", cell_over_lfs_wall_min=True)])
         self.assertNotIn("Local feature size (LFS)", bool_only)
+        cancelled_only = self.run_summary([row(1, "ok", status="Success", cell_over_lfs_wall_min=1.0, lfs_wall_cancelled=True)])
+        self.assertNotIn("Local feature size (LFS)", cancelled_only)
 
 if __name__ == "__main__":
     unittest.main()
