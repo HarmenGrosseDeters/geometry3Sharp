@@ -192,6 +192,7 @@ def case(A, B, pose, q, t, timeout, fix):
             n = os.path.basename(f)[:-4]; x, o = n.rsplit("_", 1)
             V, F = read_off(f); r = paths[x][o]
             r["wrong"] = round(truth.wrong(o, V, F), 5); r["tris"] = len(F); r["defects"] = chk.get(n, {}).get("defects", "not checked")
+            if "crossing" in chk.get(n, {}): r["crossing"] = chk[n]["crossing"]
         row["paths"] = paths
         return row
     finally:
@@ -199,16 +200,19 @@ def case(A, B, pose, q, t, timeout, fix):
 
 def verdict(r):
     """right: an answer the caller can use; refused: the path says no; flagged: a result that its own flag calls not clean; silent: reported as good, and it
-    is the wrong solid or not a valid solid (open, non-manifold, self-intersecting; tiny triangles alone are not counted)"""
+    is the wrong solid or not a valid solid (open, non-manifold, crossing itself; tiny triangles alone are not counted, and neither is a solid that only touches
+    itself along an edge or at a vertex, see touching)"""
     st = r.get("status")
     if st != "ok": return "refused" if st == "refused" else st or "crash"
     d = r.get("defects", "")
     bad = "wrong solid" if r.get("wrong", 0) > WRONG else ""
     if not bad and d not in ("", "empty"):
-        rest = [x for x in d.replace(";", ",").split(",") if x.strip() and "degenerate" not in x]
+        rest = [x for x in d.replace(";", ",").split(",") if x.strip() and "degenerate" not in x and not (r.get("crossing") == 0 and "self-intersections" in x)]
         if rest: bad = "invalid"
     if not bad: return "right"
     return ("silent: " if r.get("clean", True) else "flagged: ") + bad
+
+def touching(r): return verdict(r) == "right" and r.get("crossing") == 0
 
 def run(d, cases, out, timeout, fix):
     done = {(r["pair"], r["pose"]) for r in load(out)} if os.path.exists(out) else set()
@@ -258,6 +262,12 @@ def canary(fix=None):
                 if "crash" in v[p]: print("canary crash", p, why)
             if v["repair"] != ["right"] * 3: bad.append(f"{n} {pose}: repair {v['repair']}")
             if n == "clean" and any(x != ["right"] * 3 for x in v.values()): bad.append(f"clean {pose}: {v}")
+    # a touch is no crossing: two cubes with a common edge are right on every path of ours and marked as touching; two overlapping shells handed on as they are cross
+    edge = box((1, 1, 0), (2, 2, 1)); write_off(os.path.join(d, "edge.off"), *join(clean, edge))
+    for f in ("edge", "two"):
+        j = json.loads(subprocess.run(["dotnet", TOOL, "check", os.path.join(d, f + ".off")], capture_output=True, text=True).stdout)
+        print("canary check", f, j)
+        if ("self-intersections" not in j["defects"]) or (j["crossing"] == 0) != (f == "edge"): bad.append(f"touch or crossing: {j}")
     # the judge must see a wrong solid: A alone given as the union, and A u B given as the difference; and a known volume
     A, B = (tuple(map(np.array, box((0, 0, 0), (1, 1, 1)))), tuple(map(np.array, box((0.5, 0.5, 0.5), (1.5, 1.5, 1.5)))))
     T = Truth(A, B)
@@ -298,18 +308,18 @@ def summary(files):
             sel = [r for r in rows if (pose == "all" or r["pose"] == pose) and f(r) and "paths" in r]
             if not sel: continue
             print(f"\n## pose {pose}, {g}: {len(sel)} rows")
-            print("| path | operations | right % | (pairs with all right %) | refused | timeout/crash | flagged | silent wrong solid | silent invalid | median s | p95 s |\n|---|---|---|---|---|---|---|---|---|---|---|")
+            print("| path | operations | right % | of these, touching itself | (pairs with all right %) | refused | timeout/crash | flagged | silent wrong solid | silent invalid | median s | p95 s |\n|---|---|---|---|---|---|---|---|---|---|---|---|")
             for p in OURS + ["repair_manifold", "manifold", "meshfix_manifold"]:
-                v = Counter(); ms = []; allright = 0; n = 0
+                v = Counter(); ms = []; allright = 0; n = 0; touch = 0
                 for r in sel:
                     if p not in r["paths"]: continue
-                    x = r["paths"][p]; vs = [verdict(x.get(o, {})) for o in OPS]; v.update(vs); n += 1; allright += vs == ["right"] * 3
+                    x = r["paths"][p]; vs = [verdict(x.get(o, {})) for o in OPS]; v.update(vs); n += 1; touch += sum(touching(x.get(o, {})) for o in OPS); allright += vs == ["right"] * 3
                     if all("ms" in x.get(o, {}) for o in OPS): ms.append((x.get("repair_ms", 0) + sum(x[o]["ms"] for o in OPS)) / 1000)
                 t = sum(v.values()); ms.sort()
                 if t == 0: continue
                 fl = sum(c for k, c in v.items() if k.startswith("flagged"))
                 lo, hi = wilson(allright, n)
-                print(f"| {p} | {t} | {100 * v['right'] / t:.1f} | {100 * allright / n:.1f} ({lo:.0f} to {hi:.0f}) | {v['refused']} | {v['timeout'] + v['crash']} | {fl} | {v['silent: wrong solid']} | {v['silent: invalid']} | {ms[len(ms) // 2] if ms else 0:.2f} | {ms[int(0.95 * len(ms))] if ms else 0:.2f} |")
+                print(f"| {p} | {t} | {100 * v['right'] / t:.1f} | {touch} | {100 * allright / n:.1f} ({lo:.0f} to {hi:.0f}) | {v['refused']} | {v['timeout'] + v['crash']} | {fl} | {v['silent: wrong solid']} | {v['silent: invalid']} | {ms[len(ms) // 2] if ms else 0:.2f} | {ms[int(0.95 * len(ms))] if ms else 0:.2f} |")
     print("\n## every silent result of our paths")
     for r in rows:
         for p in OURS:

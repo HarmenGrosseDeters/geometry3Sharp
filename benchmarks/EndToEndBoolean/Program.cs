@@ -136,7 +136,14 @@ static class Program
         var o = new Dictionary<string, object> { ["file"] = Path.GetFileNameWithoutExtension(f) };
         DMesh3 m = File.ReadLines(f).Skip(1).First().StartsWith("0 0") ? new DMesh3() : StandardMeshReader.ReadMesh(f);
         o["tris"] = m.TriangleCount;
-        o["defects"] = m.TriangleCount == 0 ? "empty" : MeshRobustRepair.NotCleanReasons(m);
+        string d = m.TriangleCount == 0 ? "empty" : MeshRobustRepair.NotCleanReasons(m);
+        o["defects"] = d;
+        // a solid that touches itself along an edge or at a vertex counts as self-intersecting in NotCleanReasons; the triangles that cross beyond what they
+        // share by position (the count of the pipeline's final check, internal) tell a touch from a crossing, for every tool alike
+        if (d.Contains("self-intersections"))
+            o["crossing"] = MeshRepairMetrics.SelfIntersectionsAtMost(m, 2000000) > 2000000 ? -1
+                : ((HashSet<int>)typeof(SolidBooleanPipeline).GetMethod("CrossingTrianglesOfAll", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)
+                    .Invoke(null, new object[] { m })).Count;
         Console.WriteLine(JsonSerializer.Serialize(o));
     }
 
