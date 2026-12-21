@@ -3638,7 +3638,7 @@ namespace LigniteDesktop
             double room = 0;
             float yaw = MathF.Atan2(n.Y, n.X);
             for (float d = MathF.Min(20f, len * 0.1f); d <= len - MathF.Min(20f, len * 0.1f) + 1e-3f; d += 20f) {
-                Vector2 stand = a + dir * d + n * (float)SpreaderAgent.BridgeLengthM;
+                Vector2 stand = a + dir * d + n * (float)SpreaderAgent.BridgePerpOffsetM;
                 for (int k = -5; k <= 5; ++k) {
                     float ang = yaw + k * (10f * MathF.PI / 180f);
                     Vector2 tip = stand + new Vector2(MathF.Cos(ang), MathF.Sin(ang)) * (float)SpreaderAgent.BoomLengthM;
@@ -3677,7 +3677,7 @@ namespace LigniteDesktop
         internal static bool BridgeFittingSide(DgmTileStore store, IReadOnlyList<Vector2> line, bool preferredRight)
             => MaxBridgeInclineTan(store, line, preferredRight) > BridgeTanLimit && MaxBridgeInclineTan(store, line, !preferredRight) <= BridgeTanLimit ? !preferredRight : preferredRight;
 
-        /// <summary> steepest bridge incline (tan) between the rail of a dump bench and the crawler stand <see cref="SpreaderAgent.BridgeLengthM"/> to its dump side, at stands every 20 m along the bench </summary>
+        /// <summary> steepest bridge incline (tan) between the rail of a dump bench and the crawler stand <see cref="SpreaderAgent.BridgePerpOffsetM"/> to its dump side (divided by physical <see cref="SpreaderAgent.BridgeLengthM"/>), at stands every 20 m along the bench </summary>
         internal static double MaxBridgeInclineTan(DgmTileStore store, IReadOnlyList<Vector2> line, bool dumpRight)
         {
             if (store == null || line == null || line.Count < 2) return 0;
@@ -3687,7 +3687,7 @@ namespace LigniteDesktop
             Vector2 dir = (b - a) / len, right = new Vector2(dir.Y, -dir.X), n = dumpRight ? right : -right;
             double worst = 0;
             for (float d = 0f; d <= len + 1e-3f; d += 20f) {
-                Vector2 rail = a + dir * MathF.Min(d, len), stand = rail + n * (float)SpreaderAgent.BridgeLengthM;
+                Vector2 rail = a + dir * MathF.Min(d, len), stand = rail + n * (float)SpreaderAgent.BridgePerpOffsetM;
                 double dz = Math.Abs(store.SampleHeight(rail.X, rail.Y) - store.SampleHeight(stand.X, stand.Y));
                 worst = Math.Max(worst, dz / SpreaderAgent.BridgeLengthM);
             }
@@ -3697,8 +3697,8 @@ namespace LigniteDesktop
         static bool ChooseLevelDumpSide(DgmTileStore store, Vector2 mid, Vector2 rightSide, bool recult)
         {
             float zMid = store.SampleHeight(mid.X, mid.Y);
-            float zCrawlR = store.SampleHeight(mid.X + rightSide.X * (float)SpreaderAgent.BridgeLengthM, mid.Y + rightSide.Y * (float)SpreaderAgent.BridgeLengthM);
-            float zCrawlL = store.SampleHeight(mid.X - rightSide.X * (float)SpreaderAgent.BridgeLengthM, mid.Y - rightSide.Y * (float)SpreaderAgent.BridgeLengthM);
+            float zCrawlR = store.SampleHeight(mid.X + rightSide.X * (float)SpreaderAgent.BridgePerpOffsetM, mid.Y + rightSide.Y * (float)SpreaderAgent.BridgePerpOffsetM);
+            float zCrawlL = store.SampleHeight(mid.X - rightSide.X * (float)SpreaderAgent.BridgePerpOffsetM, mid.Y - rightSide.Y * (float)SpreaderAgent.BridgePerpOffsetM);
             bool crawlROk = MathF.Abs(zCrawlR - zMid) <= 6.0f;
             bool crawlLOk = MathF.Abs(zCrawlL - zMid) <= 6.0f;
             if (crawlROk != crawlLOk) return crawlROk;

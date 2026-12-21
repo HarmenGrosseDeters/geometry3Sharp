@@ -71,7 +71,16 @@ jobs:
           cuts=benchmarks/TerrainDigBenchmark/cuts-hambach-6h.csv
           if [ -n "$RECORD_ARGS" ]; then
             # shellcheck disable=SC2086
+            # exit 3 (a cut fell back to the grid) and 4 (an overhang column) are results of the record, not failures of the run: they are logged and the replay still runs
+            set +e
             dotnet "${bin}TerrainDigBenchmark.dll" record $RECORD_ARGS --out out/rec 2>&1 | tee out/record.log | tail -5
+            rec_rc=${PIPESTATUS[0]}
+            set -e
+            echo "record exit code $rec_rc" | tee -a out/record.log
+            if [ "$rec_rc" != 0 ] && [ "$rec_rc" != 3 ] && [ "$rec_rc" != 4 ]; then echo "record failed"; exit 1; fi
+            if [ -f out/rec/trace-cuts.csv ]; then
+              { echo "cuts that fell back to the grid (t_h,seq,px,py,refused,fellback,exact_m3,fin_cells,fin_samples,reason):"; awk -F, 'NR>1 && $6==1' out/rec/trace-cuts.csv | cut -c1-400; } | tee out/fallbacks.txt | tee -a "$GITHUB_STEP_SUMMARY"
+            fi
             cuts=out/rec/cuts.csv
             test -s "$cuts" || { echo "record produced no cut list"; exit 1; }
             echo "cut list recorded with: $RECORD_ARGS ($(wc -l < "$cuts") lines)" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -99,4 +108,5 @@ jobs:
             out/survey.md
             out/replay.log
             out/record.log
+            out/fallbacks.txt
           if-no-files-found: ignore
