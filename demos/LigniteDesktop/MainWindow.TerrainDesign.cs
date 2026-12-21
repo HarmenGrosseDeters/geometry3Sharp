@@ -148,15 +148,9 @@ namespace LigniteDesktop
             if (_store == null) return new McpToolResult { Text = "Terrain not loaded yet.", IsError = true };
             bool isCut = args["isCut"]?.GetValue<bool>() ?? true;
             bool auto = args["auto"]?.GetValue<bool>() ?? false;
-            var poly = new List<Vector2>();
-            if (args["toePolygon"] is JsonArray arr) {
-                foreach (var item in arr) {
-                    if (item is JsonArray pair && pair.Count >= 2)
-                        poly.Add(new Vector2(pair[0].GetValue<float>(), pair[1].GetValue<float>()));
-                    else if (item is JsonObject obj && obj["x"] != null && obj["y"] != null)
-                        poly.Add(new Vector2(obj["x"].GetValue<float>(), obj["y"].GetValue<float>()));
-                }
-            }
+            if (!McpArgValidation.TryGetOptionalPolygon(args, "toePolygon", out List<Vector2> parsedPoly, out string polyErr))
+                return new McpToolResult { Text = polyErr, IsError = true };
+            var poly = parsedPoly ?? new List<Vector2>();
             if (poly.Count < 3) poly = ((isCut || (auto && _excZone.Count >= 3)) ? _excZone : _dumpZone).ToList();
 
             var req = new CertifiedSlopeRequest {

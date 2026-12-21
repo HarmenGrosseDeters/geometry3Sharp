@@ -6,7 +6,7 @@
 //   --band-tol F  (a test hook) BandTolerance = F * |Distance| instead of half a cell: F small makes a case band-uncertified, for the diag_* fields
 //
 // verdict:
-//   ok            Success, closed, finite, MeshRobustRepair.NotCleanReason empty (no degenerate triangle), SelfIntersectionFree and BandCertified
+//   ok            Success, closed, finite, MeshRobustRepair.NotCleanReason empty (no degenerate triangle; self-intersection pass skipped above 1M tris, logged as not_clean_check=skipped_size), SelfIntersectionFree and BandCertified
 //   empty         Status Empty: an inset that consumed the solid (a correct answer)
 //   defect        Success, but one of the guarantees is not met: "defects" lists them (not-closed, non-finite, not-clean, intersecting, band-uncertified)
 //   refused-input InvalidInput, NotClosed or InsideOut: the documented refusals of the input (winding number outside {0, 1}, open, inside out)
@@ -32,6 +32,7 @@ using gs;
 static class Program
 {
     static readonly CultureInfo ci = CultureInfo.InvariantCulture;
+    const int NotCleanSelfIntMaxTris = 1_000_000;   // #3193: above 1M tris skip NotCleanReason's self-intersection pass and trust MeshOffset.SelfIntersectionFree
     static double bandTolOverD = 0;
     static bool optRefine, optFallback, optCoarser, optRepairFirst, optLfs;      // (--refine, --fallback, --coarser, --repair-first, --lfs)
     static string dumpPath;                  // (--dump <file>: the Success result as a G3M1 file for the shared checker, benchmarks/OffsetBlackbox)
@@ -42,6 +43,8 @@ static class Program
         CultureInfo.CurrentCulture = ci;
         if (args.Length == 2 && args[0] == "--selfint")
             return SelfIntersectionCheck(args[1]);
+        if (args.Length > 0 && args[0] == "--notclean-selftest")
+            return RunNotCleanSelfTest();
         if (args.Length > 0 && args[0] == "--lfs-canary")
             return RunLfsCanaries();
         if (args.Length > 0 && args[0] == "--canary") {
@@ -51,7 +54,7 @@ static class Program
             return RunCanaries();
         }
         if (args.Length < 3) {
-            Console.Error.WriteLine("usage: MeshOffsetThingi <mesh> <Outward|Inward> <fraction> [--no-ref] [--ref-budget S] [--dump f] [--refine] [--fallback] [--coarser] [--repair-first] [--lfs]  |  --canary [--refine] [--fallback] [--coarser]  |  --lfs-canary  |  --selfint <file.g3m1>");
+            Console.Error.WriteLine("usage: MeshOffsetThingi <mesh> <Outward|Inward> <fraction> [--no-ref] [--ref-budget S] [--dump f] [--refine] [--fallback] [--coarser] [--repair-first] [--lfs]  |  --canary [--refine] [--fallback] [--coarser]  |  --lfs-canary  |  --notclean-selftest  |  --selfint <file.g3m1>");
             return 1;
         }
         string id = Path.GetFileNameWithoutExtension(args[0]);
@@ -186,7 +189,8 @@ static class Program
             row[p + "uncertified_tris"] = op.UncertifiedTriangles;
             bool closed = res.IsClosed();
             bool finite = AllFinite(res);
-            string notClean = !closed || !finite ? "" : MeshRobustRepair.NotCleanReason(res, checkSelfIntersections: true);
+            var (notClean, notCleanCheck) = CheckNotClean(res, closed, finite);
+            row[p + "not_clean_check"] = notCleanCheck;
             row[p + "degenerate_tris"] = CountDegenerate(res);
             var defects = new List<string>();
             if (!closed) defects.Add("not-closed");
@@ -433,6 +437,112 @@ static class Program
             if (double.IsNaN(p.x + p.y + p.z) || double.IsInfinity(p.x) || double.IsInfinity(p.y) || double.IsInfinity(p.z)) return false;
         }
         return true;
+    }
+
+    static string NotCleanCheckMode(int triCount, bool closed, bool finite)
+    {
+        if (!closed || !finite) return "skipped_open_or_nonfinite";
+        return triCount <= NotCleanSelfIntMaxTris ? "full" : "skipped_size";
+    }
+
+    static (string reason, string checkMode) CheckNotClean(DMesh3 res, bool closed, bool finite)
+    {
+        string mode = NotCleanCheckMode(res.TriangleCount, closed, finite);
+        if (mode == "skipped_open_or_nonfinite") return ("", mode);
+        string reason = MeshRobustRepair.NotCleanReason(res, checkSelfIntersections: mode == "full");
+        return (reason, mode);
+    }
+
+    static int RunNotCleanSelfTest()
+    {
+        bool allPass = true;
+        void Record(string name, int tris, string mode, string reason, int degen, bool ok, Dictionary<string, object> extra = null)
+        {
+            var row = new Dictionary<string, object> {
+                ["selftest"] = true, ["id"] = name, ["tris"] = tris,
+                ["not_clean_check"] = mode, ["not_clean"] = reason, ["degenerate_tris"] = degen,
+                ["pass"] = ok
+            };
+            if (extra != null) foreach (var kv in extra) row[kv.Key] = kv.Value;
+            if (!ok) allPass = false;
+            Emit(row, ok ? "ok" : "fail");
+        }
+
+        // Exact threshold boundary (kills <= -> < and shifted threshold constants).
+        bool bAtCap = NotCleanCheckMode(1_000_000, true, true) == "full";
+        bool bAboveCap = NotCleanCheckMode(1_000_001, true, true) == "skipped_size";
+        bool bNonFinite = NotCleanCheckMode(12, true, false) == "skipped_open_or_nonfinite";
+        bool bOpen = NotCleanCheckMode(12, false, true) == "skipped_open_or_nonfinite";
+        Record("threshold-boundary", 1_000_000, "full/skipped_size", "", 0, bAtCap && bAboveCap && bNonFinite && bOpen,
+            new Dictionary<string, object> { ["at_cap"] = bAtCap, ["above_cap"] = bAboveCap, ["non_finite"] = bNonFinite, ["open"] = bOpen });
+
+        DMesh3 cube = MakeBox(0, 0, 0, 100, 100, 100);
+        bool cClosed = cube.IsClosed(), cFinite = AllFinite(cube);
+        var (cReason, cMode) = CheckNotClean(cube, cClosed, cFinite);
+        int cDegen = CountDegenerate(cube);
+        Record("cube-below-cap", cube.TriangleCount, cMode, cReason, cDegen,
+            cClosed && cFinite && cMode == "full" && string.IsNullOrEmpty(cReason) && cDegen == 0);
+
+        // Closed self-intersecting two-box mesh below cap (kills disabling checkSelfIntersections when mode == "full").
+        DMesh3 overlap = MakeBox(0, 0, 0, 10, 10, 10);
+        MeshEditor.Append(overlap, MakeBox(5, 5, 5, 15, 15, 15));
+        bool xClosed = overlap.IsClosed(), xFinite = AllFinite(overlap);
+        var (xReason, xMode) = CheckNotClean(overlap, xClosed, xFinite);
+        int xDegen = CountDegenerate(overlap);
+        Record("overlap-below-cap", overlap.TriangleCount, xMode, xReason, xDegen,
+            xClosed && xFinite && xMode == "full" && xReason == "self-intersections" && xDegen == 0);
+
+        DMesh3 openCube = MakeBox(0, 0, 0, 100, 100, 100);
+        openCube.RemoveTriangle(0);
+        bool oClosed = openCube.IsClosed(), oFinite = AllFinite(openCube);
+        var (oReason, oMode) = CheckNotClean(openCube, oClosed, oFinite);
+        int oDegen = CountDegenerate(openCube);
+        Record("open-cube", openCube.TriangleCount, oMode, oReason, oDegen,
+            !oClosed && oFinite && oMode == "skipped_open_or_nonfinite" && string.IsNullOrEmpty(oReason) && oDegen == 0);
+
+        var sw = Stopwatch.StartNew();
+        DMesh3 torus = MakeTorus(100.0, 20.0, 708, 708);   // 708 * 708 * 2 = 1,002,528 tris (> 1,000,000)
+        bool tClosed = torus.IsClosed(), tFinite = AllFinite(torus);
+        var (tReason, tMode) = CheckNotClean(torus, tClosed, tFinite);
+        int tDegen = CountDegenerate(torus);
+        var lfsRow = new Dictionary<string, object>();
+        ComputeLfs(torus, 1.0, 4.0, 0.5, lfsRow);
+        bool lfsOk = !lfsRow.ContainsKey("lfs_error") && lfsRow.TryGetValue("lfs_vol_thickness", out object vt) && vt is double v && double.IsFinite(v);
+        lfsRow["ms"] = sw.ElapsedMilliseconds;
+        lfsRow["lfs_ok"] = lfsOk;
+        Record("torus-above-cap", torus.TriangleCount, tMode, tReason, tDegen,
+            torus.TriangleCount > NotCleanSelfIntMaxTris && tClosed && tFinite && tMode == "skipped_size" && string.IsNullOrEmpty(tReason) && tDegen == 0 && lfsOk,
+            lfsRow);
+
+        return allPass ? 0 : 1;
+    }
+
+    static DMesh3 MakeTorus(double majorR, double minorR, int nu, int nv)
+    {
+        var m = new DMesh3(false, false, false, false);
+        var vids = new int[nu * nv];
+        for (int i = 0; i < nu; i++) {
+            double u = 2.0 * Math.PI * i / nu;
+            double cu = Math.Cos(u), su = Math.Sin(u);
+            for (int j = 0; j < nv; j++) {
+                double v = 2.0 * Math.PI * j / nv;
+                double r = majorR + minorR * Math.Cos(v);
+                vids[i * nv + j] = m.AppendVertex(new Vector3d(r * cu, r * su, minorR * Math.Sin(v)));
+            }
+        }
+        for (int i = 0; i < nu; i++) {
+            int i1 = (i + 1) % nu;
+            for (int j = 0; j < nv; j++) {
+                int j1 = (j + 1) % nv;
+                int a = vids[i * nv + j];
+                int b = vids[i1 * nv + j];
+                int c = vids[i1 * nv + j1];
+                int d = vids[i * nv + j1];
+                m.AppendTriangle(a, b, c);
+                m.AppendTriangle(a, c, d);
+            }
+        }
+        return m;
     }
 
     // MeshMiteredOffset of the same case within a budget; the Hausdorff distance between both results where it succeeded

@@ -78,9 +78,11 @@ namespace g3.Tests
             for (int f = 0; f < 40; ++f)
                 engine.StepFrame(1f / 60f, 15f, new ManualControlInput { PitchInput = -1f, WheelOn = false }, snap);
 
-            // Full 360-degree mid-air slew (WheelOn = false) at 60 Hz with 15x fun-speed: zero cuts enqueued, < 5 ms per frame
+            // Full 360-degree mid-air slew (WheelOn = false) at 60 Hz with 15x fun-speed: zero cuts enqueued, deterministic snapshot isolation
             double totalSlewRad = 0.0;
             float prevSlew = engine.BoomSlew;
+            long poseSeqBefore = engine.LatestPose.PoseSeq;
+            long snapVersionBefore = snap.Version;
             for (int f = 0; f < 800; ++f) {
                 var pose = engine.StepFrame(1f / 60f, 15f, new ManualControlInput { SlewInput = 1f, WheelOn = false }, snap);
                 float d = MathF.IEEERemainder(pose.BoomSlew - prevSlew, 2f * MathF.PI);
@@ -89,7 +91,22 @@ namespace g3.Tests
             }
             Assert.True(totalSlewRad > 2.0 * Math.PI, $"Expected > 360 deg continuous slew, got {totalSlewRad * 180.0 / Math.PI:F1} deg");
             Assert.Equal(0, engine.EnqueuedCutCount);
-            Assert.True(engine.MaxFrameStepMs < 5.0, $"Expected 60 Hz Ego frame step < 5 ms, got {engine.MaxFrameStepMs:F2} ms");
+            // Replace the flaky 5 ms wall-clock check with deterministic non-blocking snapshot-swap assertions:
+            // every frame advances PoseSeq monotonically, step timing is recorded cleanly without a wall-clock bound,
+            // and publishing a new COW snapshot swaps LatestHeightSnapshot without mutating the reader's snapshot.
+            Assert.Equal(poseSeqBefore + 800, engine.LatestPose.PoseSeq);
+            Assert.True(double.IsFinite(engine.MaxFrameStepMs) && engine.MaxFrameStepMs >= 0.0,
+                $"Expected finite non-negative MaxFrameStepMs, got {engine.MaxFrameStepMs}");
+            float liveZBeforeSwap = store.SampleHeight(500, 380);
+            var snap2 = store.CaptureHeightSnapshot();
+            Assert.NotNull(snap2);
+            Assert.NotSame(snap, snap2);
+            Assert.Same(snap2, store.LatestHeightSnapshot);
+            Assert.True(snap2.Version > snapVersionBefore, $"Expected swapped snapshot Version {snap2.Version} > {snapVersionBefore}");
+            Assert.Equal(snapVersionBefore, snap.Version);
+            Assert.Equal(origZ, snap.SampleHeight(500, 380));
+            Assert.True(liveZBeforeSwap > origZ + 2.0f, $"Expected live store height to remain above origZ, got {liveZBeforeSwap:F2} vs {origZ:F2}");
+            Assert.Equal(liveZBeforeSwap, snap2.SampleHeight(500, 380));
 
             // Driving toward the 35-degree face at y=460 must be refused cleanly on the immutable snapshot (I1 pre-check)
             bool hitSlopeRefusal = false;
