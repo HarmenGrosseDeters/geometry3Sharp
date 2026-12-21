@@ -100,6 +100,10 @@ namespace geometry3Sharp.Tests
             Assert.True(far.Ok, far.Error);
             Assert.Equal(64.0, far.Shards.Sum(s => s.Polygon.Area), 9);
             Assert.Equal(2, far.Shards.Count);
+            // a caller's coarse grid is taken as it is, eg pixel integers
+            var pixels = PolygonFracture2d.Voronoi(g, new[] { new Vector2d(2, 2), new Vector2d(6, 6) }, new Clipper2Options { Frame = new ClipperFrame(Vector2d.Zero, 1) });
+            Assert.True(pixels.Ok, pixels.Error);
+            Assert.Equal(64.0, pixels.Shards.Sum(s => s.Polygon.Area), 9);
         }
 
         [Fact]

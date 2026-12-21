@@ -53,7 +53,7 @@ namespace g3.Clipper2
         /// The shards of <paramref name="polygon"/> for the Voronoi cells of <paramref name="sites"/> (inside or outside the
         /// polygon). Options: <see cref="Clipper2Options.PrecisionBits"/>, <see cref="Clipper2Options.Frame"/>,
         /// <see cref="Clipper2Options.FillRule"/> and <see cref="Clipper2Options.PreserveCollinear"/> as for the booleans. The grid
-        /// covers polygon and sites, so far sites make it coarser; a polygon below 16 grid units gets a status.
+        /// covers polygon and sites, so far sites make it coarser; without a Frame a polygon below 16 grid units gets a status.
         /// </summary>
         public static Fracture2dResult Voronoi(GeneralPolygon2d polygon, IReadOnlyList<Vector2d> sites, Clipper2Options options = null)
         {
@@ -87,8 +87,8 @@ namespace g3.Clipper2
             if (!(frame.Scale > 0) || !((Far + 2) * half * frame.Scale <= ClipperFrame.MaxIntegerCoordinate))
                 return Fail(Clipper2Status.InvalidParameter, "Frame: the input with its auxiliary points does not fit into 2^52 grid units");
 
-            if (polygonExtent > 0 && polygonExtent * frame.Scale < 16)
-                return Fail(Clipper2Status.InvalidParameter, "the polygon spans less than 16 grid units: a site is too far from it, or the Frame or PrecisionBits are too coarse");
+            if (!options.Frame.HasValue && polygonExtent > 0 && polygonExtent * frame.Scale < 16)
+                return Fail(Clipper2Status.InvalidParameter, "the polygon spans less than 16 grid units: a site is too far from it, or PrecisionBits is too low");
 
             // sites on the grid, duplicates merged (the first one wins)
             var points = new List<Vector2d>();
