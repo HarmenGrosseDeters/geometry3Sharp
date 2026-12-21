@@ -109,6 +109,12 @@ static class Program
             row["thin_removed"] = repair.ThinComponentsRemoved;
             row["used_input"] = repair.UsedInput;
             foreach (var kv in repair.PhaseMilliseconds) row["ms_" + kv.Key.Replace('.', '_')] = kv.Value;
+            // (#2359 re-profile: the last exact resolve round's rounding record, and the separation rounding's; benchmark fields only)
+            foreach (var pr in new[] { ("rr", repair.ExactResolveRounding), ("sr", repair.SeparatedRounding) }) {
+                if (pr.Item2 == null) continue;
+                row[pr.Item1 + "_limit"] = pr.Item2.EvaluationLimitReached; row[pr.Item1 + "_init_degen"] = pr.Item2.InitialDegenerate; row[pr.Item1 + "_rem_degen"] = pr.Item2.RemainingDegenerate;
+                row[pr.Item1 + "_init_int"] = pr.Item2.InitialIntersections; row[pr.Item1 + "_rem_int"] = pr.Item2.RemainingIntersections;
+            }
             // the alpha wrap fallback's size record (#2430: is the wrap's output far larger than the input?): triangles before the simplification, the used alpha and
             // offset relative to the diagonal, and whether the result is the simplified wrap
             if (repair.AlphaWrap != null) {
