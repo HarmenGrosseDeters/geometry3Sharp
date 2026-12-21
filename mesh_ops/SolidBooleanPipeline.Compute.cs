@@ -186,7 +186,9 @@ namespace gs
             batchExactQtyMs = 0;
             batchTopoMs = 0;
             batchVerificationFailures = null;
+            bool batchedRun = false;
             if (BatchUnion != BatchUnionModes.Off && shouldBatchUnion(used, active, anyOpen, out batchMeanDeg, out batchGroupSize)) {
+                batchedRun = true;
                 if (!runBatchUnion(used, active, batchMeanDeg, batchGroupSize, total, out op, out mesh, out thinOnly))
                     return false;
             } else {
@@ -394,6 +396,7 @@ namespace gs
                 && (TargetTriangleCount > 0 || TargetFraction > 0 || MinEdgeLength > 0 || MaxQuadricError > 0))
                 spare = new DMesh3(mesh);      // (not compacted: the same ids as the mesh of the first reduction, so the second reduction is the one of On)
             clock.Restart();
+            bool editedBeforeReduction = BeforeReduction != null;
             if (BeforeReduction != null)
                 BeforeReduction();
             reduce(mesh, pairAlways);
@@ -430,7 +433,11 @@ namespace gs
             // 4. the final check
             clock.Restart();
             Report.ResultTriangles = result.TriangleCount;
-            FinalCheck(result, Report);
+            // (the boolean's rounding has certified this mesh free of intersections beyond shared positions, and nothing has edited it
+            // since: the final check may skip its self-intersection search where that certificate decides it, see FinalCheck)
+            bool roundingCertified = !batchedRun && !thinOnly && RoundingCertifies(op, mesh) && !editedBeforeReduction && Report.RemovedThinSolids.Count == 0
+                && Report.StopReason == SolidBooleanStopReason.NotReduced;      // (NotReduced: no reduction criterion is set, reduce left the mesh as it was)
+            FinalCheck(result, Report, roundingCertified: roundingCertified);
             Report.FinalCheckMilliseconds = clock.ElapsedMilliseconds;
 
             // 5. Auto: a result that keeps contacts and is not clean is reduced a second time with pairing
