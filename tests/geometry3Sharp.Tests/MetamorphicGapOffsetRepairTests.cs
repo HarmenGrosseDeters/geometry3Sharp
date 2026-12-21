@@ -341,6 +341,7 @@ namespace geometry3Sharp.Tests
 
             for (int i = 0; i < 24 && wall.Elapsed.TotalMinutes < 3.0; ++i, ++ran) {
                 int seed = baseSeed + 100 + i;
+                if (!NightlyReplay.Wants(seed)) continue;
                 var rng = new Random(seed * 3571 + 19);
                 DMesh3 mesh = H.SeededSolid(seed, allowSlivers: false);
                 if (i % 3 == 2) mesh = H.Shifted(mesh, H.FarOffset);
@@ -464,8 +465,8 @@ namespace geometry3Sharp.Tests
 
             output.WriteLine($"Ran {ran} R3/R5/R6 seeds in {wall.Elapsed} (miter={completedMiter}, closing band at most {maxClosingBandCells:F2} cells)");
             Assert.True(failures.Count == 0, header + ":\n" + string.Join("\n", failures.Take(10)));
-            Assert.True(ran >= 6, header + ": too few seeds ran (" + ran + ")");
-            Assert.True(completedMiter >= ran / 3, header + ": too many mitered offset skips (" + completedMiter + "/" + ran + ")");
+            Assert.True(NightlyReplay.Active || ran >= 6, header + ": too few seeds ran (" + ran + ")");
+            Assert.True(NightlyReplay.Active || completedMiter >= ran / 3, header + ": too many mitered offset skips (" + completedMiter + "/" + ran + ")");
         }
     }
 }

@@ -897,6 +897,7 @@ namespace geometry3Sharp.Tests
                 bool doSerial = (i % 7 == 0); // coprime to 4 (far) and 5 (stress)
                 bool doSimAll = (i % 17 == 0) && !far; // coprime to 4 and 5: full Similarity.All() across rotating modes/scenes
                 bool doExactFrame = (i % 3 == 0) && !far && !doSimAll;
+                if (!NightlyReplay.Wants(baseSeed + 400 + i)) continue;
                 string r = CheckScene(baseSeed + 400 + i, farAndScaled: far, withFrame: doExactFrame, out int m, out int f, checkSerialParallel: doSerial, checkAllSimilarities: doSimAll);
                 meshed += m; refused += f;
                 if (m > 0) {
@@ -907,8 +908,8 @@ namespace geometry3Sharp.Tests
             }
             output.WriteLine($"{total} scenes, {meshed} cuts meshed, {refused} documented refusals ({serialChecked} serial=parallel, {simAllChecked} Similarity.All), {wall.Elapsed.TotalSeconds:F0} s");
             Assert.True(failures.Count == 0, $"cut-cell nightly base {baseSeed}: {failures.Count} failure(s):\n" + string.Join("\n", failures.Take(10)));
-            Assert.True(meshed + refused >= total, $"only {meshed} cuts and {refused} refusals for {total} scenes");
-            Assert.True(serialChecked > 0 && simAllChecked > 0, $"expected serial=parallel and Similarity.All coverage (got {serialChecked}, {simAllChecked})");
+            Assert.True(NightlyReplay.Active || meshed + refused >= total, $"only {meshed} cuts and {refused} refusals for {total} scenes");
+            Assert.True(NightlyReplay.Active || serialChecked > 0 && simAllChecked > 0, $"expected serial=parallel and Similarity.All coverage (got {serialChecked}, {simAllChecked})");
         }
     }
 }

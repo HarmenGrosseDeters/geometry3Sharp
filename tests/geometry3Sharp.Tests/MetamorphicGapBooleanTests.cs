@@ -414,6 +414,7 @@ namespace geometry3Sharp.Tests
             int ran = 0, completedAlgebra = 0, completedDiff = 0, completedBatch = 0;
             for (int i = 0; i < 40 && wall.Elapsed.TotalMinutes < 3.0; ++i, ++ran) {
                 int seed = baseSeed + i;
+                if (!NightlyReplay.Wants(seed)) continue;
                 var rng = new Random(seed * 4099 + 7);
                 bool far = (i % 4 == 3);
                 bool isSliver = (i % 5 == 0);
@@ -484,10 +485,10 @@ namespace geometry3Sharp.Tests
             }
             output.WriteLine($"Ran {ran} R1/R2/R4/R7/R8 seeds in {wall.Elapsed} (algebra={completedAlgebra}, diff={completedDiff}, batch={completedBatch})");
             Assert.True(failures.Count == 0, header + ":\n" + string.Join("\n", failures.Take(10)));
-            Assert.True(ran >= 10, header + ": too few seeds ran (" + ran + ")");
-            Assert.True(completedAlgebra >= ran * 3, header + ": too many skipped algebraic checks (" + completedAlgebra + ")");
-            Assert.True(completedDiff >= ran / 2, header + ": too many skipped pipeline-vs-exact checks (" + completedDiff + ")");
-            Assert.True(completedBatch >= 1, header + ": no nightly BatchUnion check completed");
+            Assert.True(NightlyReplay.Active || ran >= 10, header + ": too few seeds ran (" + ran + ")");
+            Assert.True(NightlyReplay.Active || completedAlgebra >= ran * 3, header + ": too many skipped algebraic checks (" + completedAlgebra + ")");
+            Assert.True(NightlyReplay.Active || completedDiff >= ran / 2, header + ": too many skipped pipeline-vs-exact checks (" + completedDiff + ")");
+            Assert.True(NightlyReplay.Active || completedBatch >= 1, header + ": no nightly BatchUnion check completed");
         }
     }
 }
