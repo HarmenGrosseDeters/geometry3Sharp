@@ -80,7 +80,7 @@ namespace QuadJudging
         static double Certified(DMesh3 a, DMesh3 b, double edge)
         {
             var d = new MeshDeviation(a, b) { Sign = MeshDeviation.Signs.Unsigned, ComputeCertifiedBound = true, CertifiedTolerance = 1e-2 * edge };
-            return d.Compute() && double.IsFinite(d.HausdorffUpperBound) ? d.HausdorffUpperBound / edge : double.NaN;
+            return d.Compute() && MathUtil.IsFinite(d.HausdorffUpperBound) ? d.HausdorffUpperBound / edge : double.NaN;
         }
 
         // ---- test 1 ----
