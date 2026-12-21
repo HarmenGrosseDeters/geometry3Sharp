@@ -10,6 +10,12 @@ name: Tet mesher comparison
 on:
   workflow_dispatch:
     inputs:
+      question:
+        description: 'Required: the question, the decision it changes and the stop rule (or the issue number with the preregistration). docs/qa/benchmark-rules.md'
+        default: ''
+      queue_override:
+        description: 'Reason to dispatch while other measurement runs are queued or running (limit: 1 other run of this workflow; above a pilot also 5 of all measurement runs)'
+        default: ''
       ftetwild_ref:
         description: fTetWild git ref to build
         default: master
@@ -37,7 +43,32 @@ permissions:
   contents: read
 
 jobs:
+  guard:
+    if: github.repository == 'harmengrossedeters/geometry3Sharp'
+    runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read          # the queue check
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: tools/dispatch_guard.py
+          path: guard
+          persist-credentials: false
+      - name: Dispatch guard (question, queue; docs/qa/benchmark-rules.md)
+        env:
+          G_WORKFLOW: tet-compare
+          G_PILOT_RULE: 'off'
+          G_QUESTION: ${{ inputs.question }}
+          G_QUEUE_OVERRIDE: ${{ inputs.queue_override }}
+          GH_TOKEN: ${{ github.token }}
+          G_SHARDS: ${{ inputs.shards }}
+        run: python3 -I guard/tools/dispatch_guard.py
+
   build-ftetwild:
+    needs: guard
     runs-on: ubuntu-latest
     timeout-minutes: 90
     outputs:
@@ -127,8 +158,8 @@ jobs:
           if-no-files-found: ignore
 
   publish:
-    needs: [build-ftetwild, shard]
-    if: always() && needs.build-ftetwild.result == 'success'
+    needs: [build-ftetwild, shard, guard]
+    if: ${{ needs.guard.result == 'success' && (always() && needs.build-ftetwild.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
