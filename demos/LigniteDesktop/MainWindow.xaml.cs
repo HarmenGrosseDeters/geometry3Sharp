@@ -1928,6 +1928,12 @@ namespace LigniteDesktop
             if (name == "design_certified_slope") {
                 return await await Dispatcher.InvokeAsync(() => ExecuteDesignCertifiedSlopeMcpToolAsync(args));
             }
+            if (name == "evaluate_earthworks_slice") {
+                return await await Dispatcher.InvokeAsync(() => ExecuteEvaluateEarthworksSliceMcpToolAsync(args));
+            }
+            if (name == "set_earthworks_overlay") {
+                return await Dispatcher.InvokeAsync(() => ExecuteSetEarthworksOverlayTool(args));
+            }
             if (name == "list_plans" || name == "save_plan" || name == "load_plan")
                 return await Dispatcher.InvokeAsync(() => ExecutePlanToolAsync(name, args).GetAwaiter().GetResult());
             return await Dispatcher.InvokeAsync(() => ExecuteMcpToolOnUiThread(name, args));

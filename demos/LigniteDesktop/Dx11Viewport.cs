@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Numerics;
@@ -1073,8 +1073,8 @@ float4 PSMain(PSIn i) : SV_TARGET
         ID3D11ShaderResourceView _shadowSrv;
         ID3D11BlendState _blendAlpha;
         ID3D11DepthStencilState _dssNoWrite, _dssNoDepth;
-        ID3D11Buffer _ssVB, _ssIB, _secVB, _secIB, _wtVB, _wtIB, _ddVB, _ddIB, _slipVB, _slipIB, _lakeVB, _lakeIB, _lakeDumpVB, _lakeDumpIB, _subVB, _subIB, _certVB, _certIB, _scanVB, _scanWireVB, _scanIB;
-        int _ssIdx, _secIdx, _wtIdx, _ddIdx, _slipIdx, _lakeIdx, _lakeDumpIdx, _subIdx, _certIdx, _scanIdx;
+        ID3D11Buffer _ssVB, _ssIB, _secVB, _secIB, _wtVB, _wtIB, _ddVB, _ddIB, _slipVB, _slipIB, _lakeVB, _lakeIB, _lakeDumpVB, _lakeDumpIB, _subVB, _subIB, _certVB, _certIB, _designVB, _designIB, _pushVB, _pushIB, _radarVB, _radarIB, _scanVB, _scanWireVB, _scanIB;
+        int _ssIdx, _secIdx, _wtIdx, _ddIdx, _slipIdx, _lakeIdx, _lakeDumpIdx, _subIdx, _certIdx, _designIdx, _pushIdx, _radarIdx, _scanIdx;
 
         sealed class GpuCutAtlasBatch
         {
@@ -1112,6 +1112,12 @@ float4 PSMain(PSIn i) : SV_TARGET
         public bool ShowPitLakeBackfill;
         /// <summary> 3D consolidation subsidence heatmap drape </summary>
         public bool ShowSubsidenceMap;
+        /// <summary> 3D rule-based DesignSurface target shell (non-certified, synthetic geology) </summary>
+        public bool ShowDesignSurface;
+        /// <summary> 3D PushbackScheduler nested phase drape (non-certified, synthetic geology) </summary>
+        public bool ShowPushbackPhases;
+        /// <summary> 3D SurfaceChangeRadar E0->E2 actual-vs-planned drape (non-certified) </summary>
+        public bool ShowRadarOverlay;
         /// <summary> 3D reconstructed LiDAR / scan-to-surface mesh overlay </summary>
         public bool ShowScanSurface;
         /// <summary> Draw triangle wireframe over the 3D scan surface overlay </summary>
@@ -2086,6 +2092,39 @@ float4 PSMain(PSIn i) : SV_TARGET
             _subIdx = m.Indices.Length;
             _subVB = _device.CreateBuffer(v.AsSpan(), BindFlags.VertexBuffer);
             _subIB = _device.CreateBuffer(m.Indices.AsSpan(), BindFlags.IndexBuffer);
+        }
+
+        public void SetDesignSurface(SubsurfaceMesh m)
+        {
+            _designVB?.Dispose(); _designIB?.Dispose(); _designVB = null; _designIB = null; _designIdx = 0;
+            if (_device == null || m == null || m.Indices.Length == 0) return;
+            var v = new VertexPNColor[m.Positions.Length];
+            for (int i = 0; i < v.Length; ++i) v[i] = new VertexPNColor { Pos = m.Positions[i], Normal = Vector3.UnitZ, Color = m.Colors[i] };
+            _designIdx = m.Indices.Length;
+            _designVB = _device.CreateBuffer(v.AsSpan(), BindFlags.VertexBuffer);
+            _designIB = _device.CreateBuffer(m.Indices.AsSpan(), BindFlags.IndexBuffer);
+        }
+
+        public void SetPushbackPhases(SubsurfaceMesh m)
+        {
+            _pushVB?.Dispose(); _pushIB?.Dispose(); _pushVB = null; _pushIB = null; _pushIdx = 0;
+            if (_device == null || m == null || m.Indices.Length == 0) return;
+            var v = new VertexPNColor[m.Positions.Length];
+            for (int i = 0; i < v.Length; ++i) v[i] = new VertexPNColor { Pos = m.Positions[i], Normal = Vector3.UnitZ, Color = m.Colors[i] };
+            _pushIdx = m.Indices.Length;
+            _pushVB = _device.CreateBuffer(v.AsSpan(), BindFlags.VertexBuffer);
+            _pushIB = _device.CreateBuffer(m.Indices.AsSpan(), BindFlags.IndexBuffer);
+        }
+
+        public void SetRadarOverlay(SubsurfaceMesh m)
+        {
+            _radarVB?.Dispose(); _radarIB?.Dispose(); _radarVB = null; _radarIB = null; _radarIdx = 0;
+            if (_device == null || m == null || m.Indices.Length == 0) return;
+            var v = new VertexPNColor[m.Positions.Length];
+            for (int i = 0; i < v.Length; ++i) v[i] = new VertexPNColor { Pos = m.Positions[i], Normal = Vector3.UnitZ, Color = m.Colors[i] };
+            _radarIdx = m.Indices.Length;
+            _radarVB = _device.CreateBuffer(v.AsSpan(), BindFlags.VertexBuffer);
+            _radarIB = _device.CreateBuffer(m.Indices.AsSpan(), BindFlags.IndexBuffer);
         }
 
         /// <summary> Uploads a reconstructed LiDAR / scan DMesh3 (in UTM coordinates) as a 3D overlay coloured by height difference vs the loaded DGM. </summary>
@@ -3449,6 +3488,9 @@ float4 PSMain(PSIn i) : SV_TARGET
             if (ShowCertifiedSlope) DrawTranslucentSurface(_certVB, _certIB, _certIdx, 0.78f, true);
             if (ShowDrawdownMap) DrawTranslucentSurface(_ddVB, _ddIB, _ddIdx, 0.52f, false);
             if (ShowSubsidenceMap) DrawTranslucentSurface(_subVB, _subIB, _subIdx, 0.48f, false);
+            if (ShowDesignSurface) DrawTranslucentSurface(_designVB, _designIB, _designIdx, 0.45f, true);
+            if (ShowPushbackPhases) DrawTranslucentSurface(_pushVB, _pushIB, _pushIdx, 0.50f, false);
+            if (ShowRadarOverlay) DrawTranslucentSurface(_radarVB, _radarIB, _radarIdx, 0.56f, false);
             if (ShowPitLakeBackfill && _lakeDumpVB != null && _lakeDumpIdx > 0) {
                 _ctx.RSSetState(_rsNoCull);
                 DrawMesh(_lakeDumpVB, _lakeDumpIB, _lakeDumpIdx, Matrix4x4.Identity, vp, lightVP, sunDir, 0f, 1.0f);
@@ -3712,6 +3754,7 @@ float4 PSMain(PSIn i) : SV_TARGET
             _ssVB?.Dispose(); _ssIB?.Dispose(); _secVB?.Dispose(); _secIB?.Dispose(); _wtVB?.Dispose(); _wtIB?.Dispose();
             _ddVB?.Dispose(); _ddIB?.Dispose(); _slipVB?.Dispose(); _slipIB?.Dispose(); _certVB?.Dispose(); _certIB?.Dispose();
             _lakeVB?.Dispose(); _lakeIB?.Dispose(); _lakeDumpVB?.Dispose(); _lakeDumpIB?.Dispose(); _subVB?.Dispose(); _subIB?.Dispose();
+            _designVB?.Dispose(); _designIB?.Dispose(); _pushVB?.Dispose(); _pushIB?.Dispose(); _radarVB?.Dispose(); _radarIB?.Dispose();
             _scanVB?.Dispose(); _scanWireVB?.Dispose(); _scanIB?.Dispose();
             _terrainLayout?.Dispose(); _meshLayout?.Dispose(); _cutAtlasLayout?.Dispose();
             _terrainVS?.Dispose(); _terrainPS?.Dispose(); _meshVS?.Dispose(); _meshPS?.Dispose(); _cutAtlasVS?.Dispose(); _cutAtlasPS?.Dispose();

@@ -509,6 +509,32 @@ namespace LigniteDesktop
                     })),
                 Tool("release_excavator", "Release manual ego control back to Auto Mode without teleporting (routes to nearest reachable station or enters Blocked).", Schema(new JsonObject())),
                 Tool("get_perf_trace", "Return live FPS, per-phase render/Present/tick/CutAtlas/worker millisecond percentiles (p50/p95/max), recent frame spikes, and recent Ego Mode input/step trace entries.", Schema(new JsonObject())),
+                Tool("evaluate_earthworks_slice", "NON-CERTIFIED / synthetic geology vertical slice: compute rule-based DesignSurface (strictly from E0, never E2), PushbackScheduler phases, optional E0->E2 SurfaceChangeRadar & CutVolumeIoU, and upload translucent 3D overlays.",
+                    Schema(new JsonObject {
+                        ["cellM"] = new JsonObject { ["type"] = "number", ["default"] = 50.0, ["minimum"] = 10.0, ["maximum"] = 500.0 },
+                        ["benchHeightM"] = new JsonObject { ["type"] = "number", ["default"] = 25.0, ["minimum"] = 5.0, ["maximum"] = 50.0 },
+                        ["benchCount"] = new JsonObject { ["type"] = "integer", ["default"] = 3, ["minimum"] = 1, ["maximum"] = 10 },
+                        ["batterDeg"] = new JsonObject { ["type"] = "number", ["default"] = 26.0, ["minimum"] = 10.0, ["maximum"] = 70.0 },
+                        ["bermWidthM"] = new JsonObject { ["type"] = "number", ["default"] = 0.0, ["minimum"] = 0.0 },
+                        ["finalWallBermM"] = new JsonObject { ["type"] = "number", ["default"] = 0.0, ["minimum"] = 0.0 },
+                        ["miningDirectionDeg"] = new JsonObject { ["type"] = "number", ["default"] = 0.0 },
+                        ["floorZ"] = new JsonObject { ["type"] = "number" },
+                        ["periodCutBudgetM3"] = new JsonObject { ["type"] = "number", ["default"] = 0.0, ["minimum"] = 0.0 },
+                        ["noiseBandM"] = new JsonObject { ["type"] = "number", ["default"] = 0.7, ["minimum"] = 0.0 },
+                        ["vegThresholdM"] = new JsonObject { ["type"] = "number", ["default"] = 2.0, ["minimum"] = 0.1 },
+                        ["useCopernicusComparison"] = new JsonObject { ["type"] = "boolean", ["default"] = false },
+                        ["showDesignSurface"] = new JsonObject { ["type"] = "boolean", ["default"] = true },
+                        ["showPushbackPhases"] = new JsonObject { ["type"] = "boolean", ["default"] = true },
+                        ["showRadarOverlay"] = new JsonObject { ["type"] = "boolean", ["default"] = true },
+                        ["overlayMode"] = new JsonObject { ["type"] = "string", ["default"] = "PlannedVsActual" }
+                    })),
+                Tool("set_earthworks_overlay", "Toggle NON-CERTIFIED earthworks vertical-slice 3D overlays (DesignSurface, PushbackPhases, SurfaceChangeRadar) and switch radar colour mode (ChangeClass, SignedDelta, PlannedVsActual).",
+                    Schema(new JsonObject {
+                        ["showDesignSurface"] = new JsonObject { ["type"] = "boolean" },
+                        ["showPushbackPhases"] = new JsonObject { ["type"] = "boolean" },
+                        ["showRadarOverlay"] = new JsonObject { ["type"] = "boolean" },
+                        ["overlayMode"] = new JsonObject { ["type"] = "string" }
+                    })),
                 Tool("capture_viewport_png", "Capture the live DirectX 11 3D viewport as a PNG image.", Schema(new JsonObject()))
             };
         }
@@ -1205,6 +1231,47 @@ namespace LigniteDesktop
                         && McpArgValidation.TryGetNullableBool(args, "showPitLake", out _, out error)
                         && McpArgValidation.TryGetNullableBool(args, "showBackfill", out _, out error)
                         && McpArgValidation.TryGetNullableBool(args, "showSubsidence", out _, out error);
+
+                case "evaluate_earthworks_slice":
+                    if (!McpArgValidation.TryGetOptionalFiniteDouble(args, "cellM", 50.0, out _, out error)
+                        || !McpArgValidation.TryGetOptionalFiniteDouble(args, "benchHeightM", 25.0, out _, out error)
+                        || !McpArgValidation.TryGetOptionalInt(args, "benchCount", 3, out _, out error)
+                        || !McpArgValidation.TryGetOptionalFiniteDouble(args, "batterDeg", 26.0, out _, out error)
+                        || !McpArgValidation.TryGetOptionalFiniteDouble(args, "bermWidthM", 0.0, out _, out error)
+                        || !McpArgValidation.TryGetOptionalFiniteDouble(args, "finalWallBermM", 0.0, out _, out error)
+                        || !McpArgValidation.TryGetOptionalFiniteDouble(args, "miningDirectionDeg", 0.0, out _, out error)
+                        || !McpArgValidation.TryGetNullableFiniteDouble(args, "floorZ", out _, out error)
+                        || !McpArgValidation.TryGetOptionalFiniteDouble(args, "periodCutBudgetM3", 0.0, out _, out error)
+                        || !McpArgValidation.TryGetOptionalFiniteDouble(args, "noiseBandM", 0.7, out _, out error)
+                        || !McpArgValidation.TryGetOptionalFiniteDouble(args, "vegThresholdM", 2.0, out _, out error)
+                        || !McpArgValidation.TryGetOptionalBool(args, "useCopernicusComparison", false, out _, out error)
+                        || !McpArgValidation.TryGetOptionalBool(args, "showDesignSurface", true, out _, out error)
+                        || !McpArgValidation.TryGetOptionalBool(args, "showPushbackPhases", true, out _, out error)
+                        || !McpArgValidation.TryGetOptionalBool(args, "showRadarOverlay", true, out _, out error)
+                        || !McpArgValidation.TryGetOptionalString(args, "overlayMode", "PlannedVsActual", out string ewMode, out error))
+                        return false;
+                    if (!string.Equals(ewMode, "ChangeClass", StringComparison.OrdinalIgnoreCase)
+                        && !string.Equals(ewMode, "SignedDelta", StringComparison.OrdinalIgnoreCase)
+                        && !string.Equals(ewMode, "PlannedVsActual", StringComparison.OrdinalIgnoreCase)) {
+                        error = $"Parameter 'overlayMode' must be ChangeClass, SignedDelta, or PlannedVsActual (got '{ewMode}').";
+                        return false;
+                    }
+                    return true;
+
+                case "set_earthworks_overlay":
+                    if (!McpArgValidation.TryGetNullableBool(args, "showDesignSurface", out _, out error)
+                        || !McpArgValidation.TryGetNullableBool(args, "showPushbackPhases", out _, out error)
+                        || !McpArgValidation.TryGetNullableBool(args, "showRadarOverlay", out _, out error)
+                        || !McpArgValidation.TryGetOptionalString(args, "overlayMode", null, out string ovMode, out error))
+                        return false;
+                    if (ovMode != null
+                        && !string.Equals(ovMode, "ChangeClass", StringComparison.OrdinalIgnoreCase)
+                        && !string.Equals(ovMode, "SignedDelta", StringComparison.OrdinalIgnoreCase)
+                        && !string.Equals(ovMode, "PlannedVsActual", StringComparison.OrdinalIgnoreCase)) {
+                        error = $"Parameter 'overlayMode' must be ChangeClass, SignedDelta, or PlannedVsActual (got '{ovMode}').";
+                        return false;
+                    }
+                    return true;
 
                 default:
                     return true;
