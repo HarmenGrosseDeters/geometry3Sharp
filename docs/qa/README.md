@@ -52,8 +52,8 @@ done since and what is open.
   `quick`: the library builds for net10.0 and netstandard2.0, the net10.0 test build and the net10.0 tests of the changed areas
   without `Slow` and `Nightly` (`tools/ci_scope.py --quick`; a broad change runs a smoke set and says so), about 5 minutes, a
   signal. The **full stage** (`linux` with every net10.0 test, `netstandard` with net48: on a PR the build, the changed areas and a platform set, the full net48 suite in two shards on master ([ci-and-gates.md](ci-and-gates.md) 2.16), `windows-net10`, and the reusable workflows `new-tests-on-base` (with `bugfix`), `determinism`; `isolated` and `time-rule` only on master, [ci-and-gates.md](ci-and-gates.md) 2.19) runs only while the PR has the label **`full-ci`**, which the
-  coordinator sets (like `bugfix`): setting it starts the full stage on the current head, every later push runs it again on the new
-  head. The merge gate is the commit status `full-ci` (green only from a full run on the PR's final head; `docs.yml` posts it
+  coordinator sets (like `bugfix`): setting it starts the full stage on the current head, a later push removes it (set it again for a full run of the new
+  head). The merge gate is the commit status `full-ci` (green only from a full run on the PR's final head; `docs.yml` posts it
   for a PR of Markdown that no test reads). Master: no run per merge; a scheduled run every 2 hours tests master's head when
   anything but such Markdown changed since the last tested head
   (`tools/master_batch.py`), `workflow_dispatch` and tags run everything. `FULL_TIER` in `ci.yml` is the switch for the Slow tier:
