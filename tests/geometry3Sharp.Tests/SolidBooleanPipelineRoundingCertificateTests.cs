@@ -93,13 +93,6 @@ namespace geometry3Sharp.Tests
             Assert.Equal(master, Key(r.with));
         }
 
-        [Fact]
-        public void ResultWithContacts_EqualsMaster()
-        {
-            var r = Both(() => new SolidBooleanPipeline(Box(0, 0, 0, 1, 1, 1), Box(1, 1, 0, 2, 2, 1), Ops.Union));
-            Assert.Equal("Success/tecfbTobAQ3WXwrNmogjCqkORiK7QgO0UiFcNQzxK84=/self-intersections/2/0/True/24", Key(r.with));
-        }
-
         [Theory]
         [InlineData(Ops.Union)]
         [InlineData(Ops.Difference)]
@@ -136,6 +129,8 @@ namespace geometry3Sharp.Tests
             Assert.Equal("self-intersections", r.with.Report.NotCleanReason);
             Assert.True(r.with.Report.OnlyContacts);
             Assert.Equal(0, r.uses);
+            // (recorded on master f0ec2ab8)
+            Assert.Equal("Success/tecfbTobAQ3WXwrNmogjCqkORiK7QgO0UiFcNQzxK84=/self-intersections/2/0/True/24", Key(r.with));
         }
 
         // an edit after the boolean (here a test hook that pushes a vertex through the other side of the sphere) is not covered by the certificate

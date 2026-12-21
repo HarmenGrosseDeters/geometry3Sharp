@@ -303,7 +303,9 @@ namespace gs
         /// triangles intersect beyond what they share, vertices at one position counting as one; no degenerate triangle) and not edited
         /// since. Without contacts (no two vertices at one position) canonical and raw vertex ids are the same, so the rounding's
         /// criterion is the one of MeshRepairMetrics.HasSelfIntersections, and the self-intersection search is skipped: the result is
-        /// the same (CheckRoundingCertificateOnThisThread runs both and throws on a difference). With contacts it runs as before
+        /// the same (CheckRoundingCertificateOnThisThread runs both and throws on a difference). With contacts it runs as before.
+        /// Note: a clean final check is what SelfIntersectionCertificate issues on, so the rounding's soundness now carries into the
+        /// certified inputs of later booleans too (a defect of the rounding's search would no longer be caught here)
         /// </summary>
         internal static void FinalCheck(DMesh3 mesh, SolidBooleanReport report, bool countCrossings = true, int pairCap = FinalCheckPairCap, bool roundingCertified = false)
         {
