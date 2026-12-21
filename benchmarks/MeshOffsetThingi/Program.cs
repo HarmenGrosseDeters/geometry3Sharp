@@ -6,7 +6,7 @@
 //   --band-tol F  (a test hook) BandTolerance = F * |Distance| instead of half a cell: F small makes a case band-uncertified, for the diag_* fields
 //
 // verdict:
-//   ok            Success, closed, finite, MeshRobustRepair.NotCleanReason empty (no degenerate triangle), SelfIntersectionFree and BandCertified
+//   ok            Success, closed, finite, MeshRobustRepair.NotCleanReason empty (no degenerate triangle; self-intersection pass skipped above 1M tris, logged as not_clean_check=skipped_size), SelfIntersectionFree and BandCertified
 //   empty         Status Empty: an inset that consumed the solid (a correct answer)
 //   defect        Success, but one of the guarantees is not met: "defects" lists them (not-closed, non-finite, not-clean, intersecting, band-uncertified)
 //   refused-input InvalidInput, NotClosed or InsideOut: the documented refusals of the input (winding number outside {0, 1}, open, inside out)
@@ -439,12 +439,18 @@ static class Program
         return true;
     }
 
+    static string NotCleanCheckMode(int triCount, bool closed, bool finite)
+    {
+        if (!closed || !finite) return "skipped_open_or_nonfinite";
+        return triCount <= NotCleanSelfIntMaxTris ? "full" : "skipped_size";
+    }
+
     static (string reason, string checkMode) CheckNotClean(DMesh3 res, bool closed, bool finite)
     {
-        if (!closed || !finite) return ("", "skipped_open_or_nonfinite");
-        bool checkSelfInt = res.TriangleCount <= NotCleanSelfIntMaxTris;
-        string reason = MeshRobustRepair.NotCleanReason(res, checkSelfIntersections: checkSelfInt);
-        return (reason, checkSelfInt ? "full" : "skipped_size");
+        string mode = NotCleanCheckMode(res.TriangleCount, closed, finite);
+        if (mode == "skipped_open_or_nonfinite") return ("", mode);
+        string reason = MeshRobustRepair.NotCleanReason(res, checkSelfIntersections: mode == "full");
+        return (reason, mode);
     }
 
     static int RunNotCleanSelfTest()
@@ -462,12 +468,29 @@ static class Program
             Emit(row, ok ? "ok" : "fail");
         }
 
+        // Exact threshold boundary (kills <= -> < and shifted threshold constants).
+        bool bAtCap = NotCleanCheckMode(1_000_000, true, true) == "full";
+        bool bAboveCap = NotCleanCheckMode(1_000_001, true, true) == "skipped_size";
+        bool bNonFinite = NotCleanCheckMode(12, true, false) == "skipped_open_or_nonfinite";
+        bool bOpen = NotCleanCheckMode(12, false, true) == "skipped_open_or_nonfinite";
+        Record("threshold-boundary", 1_000_000, "full/skipped_size", "", 0, bAtCap && bAboveCap && bNonFinite && bOpen,
+            new Dictionary<string, object> { ["at_cap"] = bAtCap, ["above_cap"] = bAboveCap, ["non_finite"] = bNonFinite, ["open"] = bOpen });
+
         DMesh3 cube = MakeBox(0, 0, 0, 100, 100, 100);
         bool cClosed = cube.IsClosed(), cFinite = AllFinite(cube);
         var (cReason, cMode) = CheckNotClean(cube, cClosed, cFinite);
         int cDegen = CountDegenerate(cube);
         Record("cube-below-cap", cube.TriangleCount, cMode, cReason, cDegen,
             cClosed && cFinite && cMode == "full" && string.IsNullOrEmpty(cReason) && cDegen == 0);
+
+        // Closed self-intersecting two-box mesh below cap (kills disabling checkSelfIntersections when mode == "full").
+        DMesh3 overlap = MakeBox(0, 0, 0, 10, 10, 10);
+        MeshEditor.Append(overlap, MakeBox(5, 5, 5, 15, 15, 15));
+        bool xClosed = overlap.IsClosed(), xFinite = AllFinite(overlap);
+        var (xReason, xMode) = CheckNotClean(overlap, xClosed, xFinite);
+        int xDegen = CountDegenerate(overlap);
+        Record("overlap-below-cap", overlap.TriangleCount, xMode, xReason, xDegen,
+            xClosed && xFinite && xMode == "full" && xReason == "self-intersections" && xDegen == 0);
 
         DMesh3 openCube = MakeBox(0, 0, 0, 100, 100, 100);
         openCube.RemoveTriangle(0);
@@ -484,7 +507,7 @@ static class Program
         int tDegen = CountDegenerate(torus);
         var lfsRow = new Dictionary<string, object>();
         ComputeLfs(torus, 1.0, 4.0, 0.5, lfsRow);
-        bool lfsOk = !lfsRow.ContainsKey("lfs_error") && lfsRow.ContainsKey("lfs_vol_thickness");
+        bool lfsOk = !lfsRow.ContainsKey("lfs_error") && lfsRow.TryGetValue("lfs_vol_thickness", out object vt) && vt is double v && double.IsFinite(v);
         lfsRow["ms"] = sw.ElapsedMilliseconds;
         lfsRow["lfs_ok"] = lfsOk;
         Record("torus-above-cap", torus.TriangleCount, tMode, tReason, tDegen,

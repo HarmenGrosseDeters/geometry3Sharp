@@ -9,7 +9,7 @@ One process is one case (model, mode, distance) and prints one JSON row. The ver
 
 | verdict | meaning |
 |---|---|
-| `ok` | `Success`, closed, finite, `MeshRobustRepair.NotCleanReason(.., checkSelfIntersections: true)` empty (no degenerate triangle), `SelfIntersectionFree` and `BandCertified` |
+| `ok` | `Success`, closed, finite, `MeshRobustRepair.NotCleanReason` empty (no degenerate triangle; `checkSelfIntersections: false` above 1M tris, logged as `not_clean_check = skipped_size`), `SelfIntersectionFree` and `BandCertified` |
 | `empty` | `Status.Empty`: an inset that consumed the solid; a correct answer, left out of the rates |
 | `defect` | `Success`, but one guarantee is not met (`defects`: not-closed, non-finite, not-clean, intersecting, band-uncertified) |
 | `refused-input` | `InvalidInput`, `NotClosed` or `InsideOut`; a second column repairs the input with `MeshRobustRepair` and offsets again (`rep_*` fields) |
