@@ -69,6 +69,7 @@ public static class Stage2Runner
         bool TimedOut() => totalSw.Elapsed.TotalSeconds > timeoutSec;
 
         // Upstream: Repair
+        ModifyPipeline.Pillows("raw", inputMesh);
         RepairResult repair = RepairPipeline.Repair(inputMesh, TimedOut);
         CheckPerf(rec, "repair", repair.ElapsedSeconds, perfSec);
         if (repair.Cancelled || TimedOut())
