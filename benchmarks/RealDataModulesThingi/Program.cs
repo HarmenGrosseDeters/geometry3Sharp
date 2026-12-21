@@ -300,7 +300,7 @@ static partial class Program
                 // flips are a property of a large deformation, not a defect by themselves: a high share is a defect class of its own, the share is in the row
                 if (flips / (double)mesh.TriangleCount > 0.01) Defect("flipped_triangles_over_1_percent", flips / (double)mesh.TriangleCount);
                 // determinism: second run
-                string bendPath = lastBiharmonicPath;
+                string bendPath = lastBiharmonicPath; row["bh_residual"] = lastBiharmonicResidual;
                 var info2 = Run(mesh, h, arap, null);
                 if (info2.mesh != null && !SamePositions(r, info2.mesh)) Defect("not_deterministic", 1);
                 if (!arap) { BiharmonicNumbering(mesh, h, info.status, bendPath, r, seed); BiharmonicFrames(mesh, h, info.status, bendPath, r, diag, seed); }
@@ -334,7 +334,7 @@ static partial class Program
         }
     }
 
-    static string lastBiharmonicPath = "";
+    static string lastBiharmonicPath = ""; static double lastBiharmonicResidual; static long lastBiharmonicQrWork;
 
     // K2 frame check (retro 2026-12-21): the same bend case in other coordinate frames (exact: rot90 about z, mirror at x = 0, x/y swap; inexact: a seeded rotation, a UTM-like translation).
     // Rows bhf_<name>_path / _status / _same_route / _maxdiff_over_diag (result mapped back, against the base run).
@@ -358,7 +358,7 @@ static partial class Program
             foreach (var kv in h) fh[map[kv.Key]] = fr.fwd(kv.Value);
             var info = Run(fm, fh, false, null);
             string k = "bhf_" + fr.name + "_";
-            row[k + "path"] = lastBiharmonicPath; row[k + "status"] = info.status;
+            row[k + "path"] = lastBiharmonicPath; row[k + "status"] = info.status; row[k + "residual"] = lastBiharmonicResidual; row[k + "qrwork"] = lastBiharmonicQrWork;
             row[k + "same_route"] = lastBiharmonicPath == basePath && info.status == baseStatus;
             if (info.mesh != null && baseResult != null) {
                 double md = 0;
@@ -418,7 +418,7 @@ static partial class Program
             var d = new BiharmonicMeshDeformer(mesh);
             var r = d.Compute(h);
             row["ms_biharmonic"] = sw.ElapsedMilliseconds;
-            lastBiharmonicPath = d.LastSolvePath.ToString();
+            lastBiharmonicPath = d.LastSolvePath.ToString(); lastBiharmonicResidual = r.Residual; lastBiharmonicQrWork = d.LastQrWork;
             return (r.Status.ToString(), r.Mesh, double.NaN, r.Iterations);
         }
     }
