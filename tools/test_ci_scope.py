@@ -445,6 +445,8 @@ class TwoStageWorkflow(unittest.TestCase):
     def test_the_full_output_comes_from_the_label_the_batch_or_always(self):
         step = self.job("scope").split("- id: full")[1]
         self.assertIn("FULL_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}", step)
+        self.assertIn("ACTION: ${{ github.event.action }}", step)
+        self.assertIn("PR: ${{ github.event.pull_request.number }}", step)
         self.assertIn('echo "full=$FULL_LABEL"', step)
         self.assertIn("schedule)\n              python3 tools/master_batch.py", step)
         self.assertIn('*)\n              echo "full=true"', step)

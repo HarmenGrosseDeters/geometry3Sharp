@@ -4,7 +4,7 @@ on:
   # Two stages on a pull request (owner 2026-11-23, runner load; docs/QA.md "Test tiers", docs/qa/ci-and-gates.md "Two-stage PR CI"):
   # every event of a ready PR runs the job `quick` (the builds and the net10.0 tests of the changed areas, a signal); the full
   # matrix (linux, netstandard with net48, windows-net10, determinism, new-tests-on-base with `bugfix`) runs only while the PR has the label `full-ci` (set by the
-  # coordinator, like `bugfix`): the labeled event starts it on the current head, and every later push runs it on the new head.
+  # coordinator, like `bugfix`): the labeled event starts it on the current head; a later push removes the label (job `scope`).
   # The merge gate is the commit status `full-ci` (job full-ci-status): green only from a full run on the PR's head.
   # Master (owner 2026-11-23): no run per merge. A run every 2 hours (schedule) tests master's head if anything the library tests
   # read changed since the last tested head (tools/master_batch.py); a red batch is narrowed down with tools/master_bisect.py.
@@ -304,7 +304,7 @@ jobs:
         run: |
           dotnet build tools/MeshFuzzPilot -c Release
           MESH_FUZZ_DLL="$PWD/tools/MeshFuzzPilot/bin/Release/net10.0/MeshFuzzPilot.dll" DOTNET_HOST_PATH="$(command -v dotnet)" python3 -m unittest discover -s tools/MeshFuzzPilot -p 'test_*.py' -v
-      - name: Test the CI scripts (tools/ci_scope.py, tools/master_batch.py, tools/master_bisect.py, tools/trx_durations.py, tools/changed_line_coverage.py, tools/runtime_watch.py, tools/schedule_guard.py, tools/blame_summary.py, tools/gate_check.py, tools/review_triggers.py, tools/check_docs.py)
+      - name: Test the CI scripts (tools/ci_scope.py, tools/master_batch.py, tools/master_bisect.py, tools/trx_durations.py, tools/changed_line_coverage.py, tools/runtime_watch.py, tools/schedule_guard.py, tools/blame_summary.py, tools/gate_check.py, tools/review_triggers.py, tools/check_docs.py, the dispatch guard)
         if: matrix.shard == 'a'
         run: |
           python3 -m unittest discover -s tools -p 'test_ci_scope.py' -v
@@ -317,6 +317,7 @@ jobs:
           python3 -m unittest discover -s tools -p 'test_gate_check.py' -v
           python3 -m unittest discover -s tools -p 'test_review_triggers.py' -v
           python3 -m unittest discover -s tools -p 'test_check_docs.py' -v
+          python3 -m unittest discover -s tools -p 'test_dispatch_guard.py' -v
           python3 tools/check_docs.py
       - uses: actions/upload-artifact@v4
         if: always() && matrix.shard == 'a'

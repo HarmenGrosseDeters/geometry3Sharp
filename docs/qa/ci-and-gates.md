@@ -181,7 +181,8 @@ changes its paths (the harness, the reach tool, the doc examples, the core math 
 runner capacity rather than for a difference needs a re-run of the failed jobs.
 
 - The coordinator sets `full-ci` (like `bugfix`) when the PR is ready to merge. The `labeled` event starts the full stage on the
-  current head; every later push while the label is on runs it again on the new head, so no removing and re-adding is needed.
+  current head; a later push removes the label, so it is set again for the new head (once it is gone: setting a label that is
+  still on starts nothing; a push to a draft keeps it, and `ready_for_review` then runs the full stage).
 - Setting `bugfix` re-runs it (so `new-tests-on-base` then requires a failing test). Any other label (`mutation`,
   `documentation`, ...) starts a run in a concurrency group of its own whose jobs are all skipped: it cancels nothing and posts no
   status (the gate is the status, not the job checks; its skipped job checks stand next to the real ones of the same head).
