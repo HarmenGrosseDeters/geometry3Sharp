@@ -24,8 +24,8 @@ namespace g3cli.Sculptor
         public const int DefaultMaxTriangles = 200_000;
         public const int HardMaxTriangles = 1_000_000;
 
-        public const int DefaultMcpMaxPieces = 2_000_000;
-        public const int HardMaxPieces = 10_000_000;
+        public const int DefaultMcpMaxPieces = 500_000;
+        public const int HardMaxPieces = 2_000_000;
 
         public const int MaxPrimitiveSegments = 128;
         public const int MaxSphereSegments = 64;

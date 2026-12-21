@@ -218,6 +218,7 @@ namespace g3cli.Sculptor
                 ["area"] = MeshReport.Num(Area),
                 ["closed"] = Closed,
                 ["components"] = Components,
+                ["single_component"] = Components == 1,
                 ["genus"] = Genus.HasValue ? (JsonNode)Genus.Value : null,
                 ["boundary_edges"] = BoundaryEdges,
                 ["bowtie_vertices"] = BowtieVertices,
@@ -265,6 +266,7 @@ namespace g3cli.Sculptor
                 ["volume_delta"] = VolumeDelta.HasValue ? MeshReport.Num(VolumeDelta.Value) : null,
                 ["triangles"] = Metrics.Triangles,
                 ["components"] = Metrics.Components,
+                ["single_component"] = Metrics.Components == 1,
                 ["genus"] = Metrics.Genus.HasValue ? (JsonNode)Metrics.Genus.Value : null,
                 ["self_intersections"] = Metrics.SelfIntersections
             };

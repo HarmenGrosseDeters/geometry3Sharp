@@ -420,5 +420,56 @@ namespace g3cli.Tests
             Assert.Equal(2.0, sz[1].GetValue<double>(), 6);
             Assert.Equal(4.0, sz[2].GetValue<double>(), 6);
         }
+
+        [Fact]
+        public void SingleComponent_WarningAndRefusal_AndStlFloat32Flag()
+        {
+            string session = m.Path_("sculpt_disjoint.json");
+            var (e, r) = Run("sculpt", "new", session,
+                "--stock", "{\"primitive\":\"box\",\"params\":{\"size\":[10,10,10]}}");
+            AssertOk(e, r);
+            Assert.True(B(r["single_component"]));
+            string hashBefore = SculptSession.Sha256File(session);
+
+            // Adding a floating box with require_single_component refuses and leaves session unchanged
+            string floatingOp = "{\"type\":\"add\",\"label\":\"floating\",\"params\":{\"primitive\":\"box\",\"params\":{\"size\":[4,4,4],\"center\":[30,0,0]}}}";
+            (e, r) = Run("sculpt", "apply", session, "--op", floatingOp, "--require-single-component");
+            Assert.NotEqual(0, e);
+            Assert.Equal(ResultCodes.PolicyRefused, S(r["code"]));
+            Assert.Equal(hashBefore, SculptSession.Sha256File(session));
+
+            // Without the flag, op succeeds cleanly but flags single_component = false and emits a warning
+            (e, r) = Run("sculpt", "apply", session, "--op", floatingOp);
+            AssertOk(e, r);
+            Assert.True(B(r["clean"]));
+            Assert.False(B(r["single_component"]));
+            Assert.False(B(r["metrics"]["single_component"]));
+            Assert.Equal(2, I(r["metrics"]["components"]));
+            Assert.Contains("disconnected components", r["warnings"].ToJsonString());
+
+            // Show also emits the floating-parts warning
+            (e, r) = Run("sculpt", "show", session, "--no-wall-thickness");
+            AssertOk(e, r);
+            Assert.False(B(r["single_component"]));
+            Assert.Contains("disconnected components", r["warnings"].ToJsonString());
+
+            // Export refuses when require_single_component is set
+            string outStl = m.Path_("sculpt_disjoint.stl");
+            (e, r) = Run("sculpt", "export", session, outStl, "--require-single-component");
+            Assert.NotEqual(0, e);
+            Assert.Equal(ResultCodes.PolicyRefused, S(r["code"]));
+            Assert.False(File.Exists(outStl));
+
+            // Binary STL flags float32_coordinates = true; OBJ flags false
+            (e, r) = Run("sculpt", "export", session, outStl);
+            AssertOk(e, r);
+            Assert.True(B(r["float32_coordinates"]));
+            Assert.Contains("disconnected components", r["warnings"].ToJsonString());
+
+            string outObj = m.Path_("sculpt_disjoint.obj");
+            (e, r) = Run("sculpt", "export", session, outObj);
+            AssertOk(e, r);
+            Assert.False(B(r["float32_coordinates"]));
+        }
     }
 }

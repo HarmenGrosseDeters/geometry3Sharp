@@ -298,7 +298,9 @@ namespace g3cli.Tests
             Assert.True(r["result"]["isError"].GetValue<bool>());
             Assert.Equal(ResultCodes.InvalidArguments, (string)r["result"]["structuredContent"]["code"]);
 
-            // Hard cap on max_pieces: HardMaxPieces + 1 rejected, HardMaxPieces accepted
+            // Hard cap on max_pieces: tightened to 2_000_000 (default 500_000); HardMaxPieces + 1 rejected, HardMaxPieces accepted
+            Assert.Equal(500_000, SculptLimits.DefaultMcpMaxPieces);
+            Assert.Equal(2_000_000, SculptLimits.HardMaxPieces);
             r = CallTool(server, 3, "sculpt_apply", new JsonObject {
                 ["session"] = sess,
                 ["op"] = $"{{\"type\":\"add\",\"params\":{{\"primitive\":\"box\",\"params\":{{\"size\":[4,4,4]}},\"max_pieces\":{SculptLimits.HardMaxPieces + 1}}}}}"

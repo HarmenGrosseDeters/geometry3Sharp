@@ -61,6 +61,7 @@ namespace g3cli
             c.Params.Add(new Param("session", ParamType.String, "path to the session JSON file") { Required = true, Positional = true });
             c.Params.Add(new Param("op", ParamType.String, "op JSON object: {\"type\":\"add|subtract|intersect|offset|fillet|mirror\",\"params\":{...},\"label\":\"optional\"}") { Required = true });
             c.Params.Add(new Param("label", ParamType.String, "optional short label overriding op.label (<= 128 chars)"));
+            c.Params.Add(new Param("require_single_component", ParamType.Boolean, "refuse the op (leaving the session unchanged) when the result has more than 1 connected component") { Default = false });
             c.Params.Add(new Param("timeout_ms", ParamType.Integer, "optional timeout in milliseconds (0 = no extra limit)") { Default = 0 });
             c.Run = args => {
                 string path = SculptValidation.ValidatePath(args.String("session"), "session", requireWithinWorkingDir: args.IsMcp, workingDirOverride: args.WorkingDirectory);
@@ -80,6 +81,10 @@ namespace g3cli
                 int defaultMaxPieces = args.IsMcp ? SculptLimits.DefaultMcpMaxPieces : 0;
                 SculptStepOutcome step = SculptOps.Execute(current.Mesh, current.Metrics, newOp, session.Ops.Count, session.MaxTriangles, args.Cancellation, defaultMaxPieces);
 
+                if (args.Bool("require_single_component") && step.Metrics.Components != 1)
+                    throw new CommandException(ResultCodes.PolicyRefused,
+                        $"op '{step.OpId}' ({step.Type}) produced {step.Metrics.Components} disconnected components (require_single_component=true); state unchanged");
+
                 session.Ops.Add(newOp);
                 session.SaveAtomic(path);
 
@@ -90,6 +95,10 @@ namespace g3cli
                     current.AllExact = false;
                     current.BandCertifiedCount++;
                 }
+
+                var warnings = new List<string>();
+                if (step.Metrics.Components > 1)
+                    warnings.Add($"result has {step.Metrics.Components} disconnected components (floating parts)");
 
                 JsonObject o = BuildSessionSummary(session, current, args.String("session"));
                 o["op_index"] = step.OpIndex;
@@ -103,6 +112,7 @@ namespace g3cli
                 o["volume_delta"] = step.VolumeDelta.HasValue ? MeshReport.Num(step.VolumeDelta.Value) : null;
                 o["triangles"] = step.Metrics.Triangles;
                 o["metrics"] = step.Metrics.ToJson(step.VolumeDelta);
+                o["warnings"] = Warnings(warnings);
                 return o;
             };
             return c;
@@ -136,6 +146,10 @@ namespace g3cli
                 SculptReplayResult replay = session.Replay(args.Cancellation, defaultMaxPieces: args.IsMcp ? SculptLimits.DefaultMcpMaxPieces : 0);
                 session.SaveAtomic(path);
 
+                var warnings = new List<string>();
+                if (replay.Metrics.Components > 1)
+                    warnings.Add($"result has {replay.Metrics.Components} disconnected components (floating parts)");
+
                 JsonObject o = BuildSessionSummary(session, replay, args.String("session"));
                 o["undone_count"] = count;
                 o["removed_op_ids"] = removed;
@@ -143,6 +157,7 @@ namespace g3cli
                 o["volume"] = replay.Metrics.Volume.HasValue ? MeshReport.Num(replay.Metrics.Volume.Value) : null;
                 o["triangles"] = replay.Metrics.Triangles;
                 o["metrics"] = replay.Metrics.ToJson();
+                o["warnings"] = Warnings(warnings);
                 return o;
             };
             return c;
@@ -192,6 +207,10 @@ namespace g3cli
                 JsonObject metricsJson = replay.Metrics.ToJson();
                 AttachCheapWallThickness(replay.Mesh, replay.Metrics, metricsJson, args.Bool("no_wall_thickness"), wallMaxTris, args.Cancellation);
 
+                var warnings = new List<string>();
+                if (replay.Metrics.Components > 1)
+                    warnings.Add($"result has {replay.Metrics.Components} disconnected components (floating parts)");
+
                 JsonObject o = BuildSessionSummary(session, replay, args.String("session"));
                 o["clean"] = replay.Metrics.Clean;
                 o["volume"] = replay.Metrics.Volume.HasValue ? MeshReport.Num(replay.Metrics.Volume.Value) : null;
@@ -200,6 +219,7 @@ namespace g3cli
                 o["wall_thickness_skipped_reason"] = metricsJson["wall_thickness_skipped_reason"]?.DeepClone();
                 o["metrics"] = metricsJson;
                 o["ops"] = opsArr;
+                o["warnings"] = Warnings(warnings);
 
                 bool inlineImage = args.IsMcp && args.Bool("inline_image");
                 if (imageOut != null || inlineImage) {
@@ -301,6 +321,7 @@ namespace g3cli
             c.Params.Add(new Param("session", ParamType.String, "path to the session JSON file") { Required = true, Positional = true });
             c.Params.Add(new Param("output", ParamType.String, "output mesh path") { Required = true, Positional = true });
             c.Params.Add(new Param("binary", ParamType.Boolean, "write binary format where supported (default true)") { Default = true });
+            c.Params.Add(new Param("require_single_component", ParamType.Boolean, "refuse to export when the mesh has more than 1 connected component") { Default = false });
             c.Params.Add(new Param("timeout_ms", ParamType.Integer, "optional timeout in milliseconds (0 = no extra limit)") { Default = 0 });
             c.Run = args => {
                 string sessionPath = SculptValidation.ValidatePath(args.String("session"), "session", requireWithinWorkingDir: args.IsMcp, workingDirOverride: args.WorkingDirectory);
@@ -312,14 +333,24 @@ namespace g3cli
                 if (!replay.Metrics.Clean)
                     throw new CommandException(ResultCodes.OperationFailed,
                         $"refusing to export non-clean mesh ({replay.Metrics.NotCleanReason})");
+                if (args.Bool("require_single_component") && replay.Metrics.Components != 1)
+                    throw new CommandException(ResultCodes.PolicyRefused,
+                        $"refusing to export {replay.Metrics.Components} disconnected components (require_single_component=true)");
 
                 var warnings = new List<string>();
-                MeshFiles.Write(outputPath, replay.Mesh, binary: args.Bool("binary"), warnings: warnings);
+                if (replay.Metrics.Components > 1)
+                    warnings.Add($"result has {replay.Metrics.Components} disconnected components (floating parts)");
+
+                bool binary = args.Bool("binary");
+                string fmt = Path.GetExtension(outputPath).TrimStart('.').ToLowerInvariant();
+                bool isBinaryStl = fmt == "stl" && binary;
+                MeshFiles.Write(outputPath, replay.Mesh, binary: binary, warnings: warnings);
                 long bytes = new FileInfo(outputPath).Length;
 
                 JsonObject o = BuildSessionSummary(session, replay, args.String("session"));
                 o["output"] = args.String("output");
-                o["format"] = Path.GetExtension(outputPath).TrimStart('.').ToLowerInvariant();
+                o["format"] = fmt;
+                o["float32_coordinates"] = isBinaryStl;
                 o["bytes"] = bytes;
                 o["clean"] = replay.Metrics.Clean;
                 o["volume"] = replay.Metrics.Volume.HasValue ? MeshReport.Num(replay.Metrics.Volume.Value) : null;
@@ -343,6 +374,7 @@ namespace g3cli
                 ["max_triangles"] = session.MaxTriangles,
                 ["all_exact"] = replay.AllExact,
                 ["band_certified_ops"] = replay.BandCertifiedCount,
+                ["single_component"] = replay.Metrics.Components == 1,
                 ["log_sha256"] = session.LogSha256()
             };
         }

@@ -73,10 +73,17 @@ Every op reports `exactness` (`"exact"` or `"band_certified"`), `exactness_metho
 
 ---
 
+## Export Precision & Component Count
+
+- `clean: true` means closed, manifold, consistently oriented, non-degenerate, non-inverted, and free of self-intersections; it allows multiple disjoint solids (e.g. mirrored parts before bridging). Every `sculpt_*` response reports top-level `single_component` (`components == 1`), `sculpt_apply`, `sculpt_undo`, `sculpt_show`, and `sculpt_export` emit a warning when `components > 1`, and `sculpt_apply` / `sculpt_export` accept `require_single_component: true` to refuse disconnected outputs.
+- Binary `.stl` stores **float32** coordinates and may collapse near-degenerate slivers or introduce crossings on read-back (`sculpt_export` sets `float32_coordinates: true` and surfaces `MeshFiles.CheckFloat32Stl` warnings). Prefer `obj`, `ply`, `off`, `g3mesh`, or ASCII STL (`binary: false`) to preserve the exact double-precision mesh.
+
+---
+
 ## MCP Validation & Caps
 
 Over MCP (`args.IsMcp == true`):
 - **Path containment:** `session`, `image`, and `output` must be relative paths inside the server working directory; absolute paths, `..` segments, and symbolic links (including dangling links) resolving outside the server working directory are rejected with `invalid_arguments`.
 - **Strict JSON validation:** wrong JSON types, missing required keys, unknown properties, `NaN`/`±Infinity`, non-positive dimensions, negative scales, and out-of-range counts fail atomically before mutating state.
-- **Hard caps:** `max_ops <= 256`, `max_triangles <= 1000000`, `max_pieces <= 10000000` (MCP default `2000000` when omitted/`0`), session file size `<= 4 MiB` (bounded stream read), inline JSON payload `<= 256 KiB`, primitive `segments <= 128` (`sphere <= 64`), polygon vertices `<= 256`, chamfer edges `<= 256`, render size `<= 2048`.
+- **Hard caps:** `max_ops <= 256`, `max_triangles <= 1000000`, `max_pieces <= 2000000` (MCP default `500000` when omitted/`0`), session file size `<= 4 MiB` (bounded stream read), inline JSON payload `<= 256 KiB`, primitive `segments <= 128` (`sphere <= 64`), polygon vertices `<= 256`, chamfer edges `<= 256`, render size `<= 2048`.
 - **Cancellation:** `timeout_ms` (and server `--timeout-ms`) propagates through `ExactMeshBoolean`, `MeshMiteredOffset`, `MeshOffset`, `MeshWallThickness`, and `SculptRenderer`.
