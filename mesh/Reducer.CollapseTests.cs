@@ -14,6 +14,65 @@ namespace g3
 
         // MinCollapseTriangleAreaRelative -> the absolute area bound, from the bounds of the triangles at the start of the reduction
         // (later bounds are never larger: the bound is the stricter one)
+        // MinComponentVolumeRelative: the triangles of the closed components of near-zero volume (FlatComponentTriangles) as of the
+        // start of the reduction; no collapse removes or moves them. Their orientation is the sign of a volume that is rounding noise, and
+        // a collapse can flip it (#3108, PrintPrep 78533). Private state of this reducer, not part of the caller's constraints
+        HashSet<int> flatTriangles;
+        bool[] flatVertices;
+
+        void freeze_flat_components()
+        {
+            flatTriangles = FlatComponentTriangles(mesh, MinComponentVolumeRelative);
+            flatVertices = null;
+            if (flatTriangles == null)
+                return;
+            flatVertices = new bool[mesh.MaxVertexID];
+            foreach (int t in flatTriangles) {
+                Index3i tr = mesh.GetTriangle(t);
+                flatVertices[tr.a] = flatVertices[tr.b] = flatVertices[tr.c] = true;
+            }
+        }
+
+        bool is_flat_triangle(int t) => flatTriangles != null && t != DMesh3.InvalidID && flatTriangles.Contains(t);
+        bool is_flat_vertex(int v) => flatVertices != null && v < flatVertices.Length && flatVertices[v];
+
+        /// <summary> the triangles of the closed components whose |volume| is below rel times their own box diagonal cubed; null if none or rel is not positive </summary>
+        internal static HashSet<int> FlatComponentTriangles(DMesh3 mesh, double rel)
+        {
+            if (!(rel > 0))
+                return null;
+            HashSet<int> flat = null;
+            var cc = new MeshConnectedComponents(mesh);
+            cc.FindConnectedT();
+            foreach (var comp in cc.Components) {
+                int[] tris = comp.Indices;
+                bool closed = true;
+                var box = AxisAlignedBox3d.Empty;
+                foreach (int t in tris) {
+                    Index3i te = mesh.GetTriEdges(t);
+                    if (mesh.IsBoundaryEdge(te.a) || mesh.IsBoundaryEdge(te.b) || mesh.IsBoundaryEdge(te.c)) { closed = false; break; }
+                    box.Contain(mesh.GetTriBounds(t));
+                }
+                if (!closed || tris.Length == 0)
+                    continue;
+                Vector3d o = box.Center;
+                double vol = 0;
+                foreach (int t in tris) {
+                    Index3i tr = mesh.GetTriangle(t);
+                    Vector3d a = mesh.GetVertex(tr.a) - o, b = mesh.GetVertex(tr.b) - o, c = mesh.GetVertex(tr.c) - o;
+                    vol += a.Dot(b.Cross(c)) / 6.0;
+                }
+                double d = box.DiagonalLength;
+                if (!(Math.Abs(vol) < rel * d * d * d))
+                    continue;
+                if (flat == null)
+                    flat = new HashSet<int>();
+                foreach (int t in tris)
+                    flat.Add(t);
+            }
+            return flat;
+        }
+
         void ensure_min_collapse_area()
         {
             MinCollapseTriangleArea = 0;
@@ -34,6 +93,7 @@ namespace g3
 
         void ensure_reference_normals()
         {
+            freeze_flat_components();
             ensure_min_collapse_area();
             if (PreventFoldOver == false) {
                 refNormals = null; refLengths = null;
