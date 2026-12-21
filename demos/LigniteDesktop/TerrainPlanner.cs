@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
@@ -349,7 +349,17 @@ namespace LigniteDesktop
             if (s == null || s.Tiles == null || Vector2.Distance(from, to) < 40f)
                 return new List<Vector2> { from, to };
 
-            foreach (float deg in new[] { maxSlopeDeg, Math.Max(maxSlopeDeg, 22f) }) {
+            // Prefer real Hambach typical (~2 deg) and ramp-p75 (~5.5 deg) grades (#3146 Phase 2) before climbing to the 16 deg ceiling.
+            var candidates = new List<float>(4);
+            float typical = Math.Min((float)BeltTypicalGradeDeg, maxSlopeDeg);
+            float prefRamp = Math.Min((float)BeltPreferredRampGradeDeg, maxSlopeDeg);
+            if (typical > 0f) candidates.Add(typical);
+            if (prefRamp > typical + 0.1f) candidates.Add(prefRamp);
+            if (candidates.Count == 0 || maxSlopeDeg > candidates[candidates.Count - 1] + 0.1f) candidates.Add(maxSlopeDeg);
+            float fallback = Math.Max(maxSlopeDeg, 22f);
+            if (fallback > candidates[candidates.Count - 1] + 0.1f) candidates.Add(fallback);
+
+            foreach (float deg in candidates) {
                 double tanMax = Math.Tan(deg * Math.PI / 180.0);
                 var path = SearchCoarse(s, from, to, tanMax, 40f);
                 if (path != null) {
@@ -361,7 +371,13 @@ namespace LigniteDesktop
             return new List<Vector2> { from, to };
         }
 
-        /// <summary> Steepest gradient (degrees) a belt may have: typical belts carry 16 to 18 degrees (assumed 16). </summary>
+        /// <summary> Typical grade (degrees) of real unchanged conveyor corridors (#3146 Phase 2 median: 1.91 deg overall, 2.04 deg ramp legs). </summary>
+        public const double BeltTypicalGradeDeg = 2.0;
+
+        /// <summary> Preferred ramp grade (degrees) before climbing toward the ceiling (#3146 Phase 2 unchanged ramp-leg p75: 5.71 deg). </summary>
+        public const double BeltPreferredRampGradeDeg = 5.5;
+
+        /// <summary> Steepest gradient (degrees) a belt may have: typical belts carry 16 to 18 degrees (assumed 16, ceiling unchanged per #3146 Phase 2). </summary>
         public const double BeltMaxGradeDeg = 16.0;
 
         static List<Vector2> Reversed(List<Vector2> l) { var r = new List<Vector2>(l); r.Reverse(); return r; }
@@ -1654,6 +1670,8 @@ namespace LigniteDesktop
         /// <summary> belts closer than this are planned against each other: within the two corridors (12 m) one height, beyond it as far apart as the cut batter of the one allows at the planum of the other </summary>
         public const float ParallelM = 20f;
         public const double ParallelTolM = 0.3;
+        public static double TypicalSlope => Math.Tan(TerrainPlanner.BeltTypicalGradeDeg * Math.PI / 180.0);
+
         public static double PlannedSlope => Math.Tan(TerrainPlanner.BeltMaxGradeDeg * Math.PI / 180.0) / 1.5;
 
         /// <summary> the steepest slope the grading itself can keep (80 % of the belt limit, the clamp of GradeBeltLine): the hard feasibility of a plan </summary>

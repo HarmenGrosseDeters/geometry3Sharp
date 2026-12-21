@@ -389,6 +389,13 @@ namespace LigniteDesktop
         public ConveyorSegment DumpBenchSegment { get; private set; }
         public ConveyorSegment BswBridgeSegment { get; private set; }
 
+        internal void SetHubRoots(ConveyorNode bv, ConveyorNode bunker, ConveyorSegment coal)
+        { Bandverteiler = bv; CoalBunker = bunker; CoalSegment = coal; }
+        internal void SetPrimaryFace(ConveyorNode feed, ConveyorSegment face)
+        { ExcavatorFeed = feed; FaceSegment = face; }
+        internal void SetPrimaryDump(ConveyorNode bsw, ConveyorNode spreader, ConveyorSegment dump, ConveyorSegment bridge)
+        { TripperBsw = bsw; SpreaderNode = spreader; DumpBenchSegment = dump; BswBridgeSegment = bridge; }
+
         /// <summary>
         /// Rated flow of the belts that feed one spreader (connecting belt from the distributor and the tripper-car bridge), bank m3/h. Default: the
         /// excavator class's 10,000 loose m3/h (legacy). <see cref="CitedRatings.SpreaderLineBankM3PerHour"/> is the cited value (concept doc 9.12).
@@ -631,8 +638,15 @@ namespace LigniteDesktop
                 var (sid, line) = spreaders[j];
                 var pts = (line != null && line.Count >= 2 ? line : new[] { firstDump, firstDump + new Vector2(500f, 0f) }).Select(ClampPt).ToList();
                 Vector2 dumpStart = pts[0];
+                Vector2 dumpDir = Vector2.DistanceSquared(pts[pts.Count - 1], dumpStart) > 1f
+                    ? Vector2.Normalize(pts[pts.Count - 1] - dumpStart)
+                    : Vector2.UnitX;
+                Vector2 dumpPerp = new Vector2(-dumpDir.Y, dumpDir.X);
+                float perpM = (float)SpreaderAgent.BridgePerpOffsetM;
+                float alongM = MathF.Sqrt(MathF.Max(0f, (float)(SpreaderAgent.BridgeLengthM * SpreaderAgent.BridgeLengthM - SpreaderAgent.BridgePerpOffsetM * SpreaderAgent.BridgePerpOffsetM)));
+                Vector2 spPos = ClampPt(dumpStart + dumpDir * alongM + dumpPerp * perpM);
                 var bsw = new ConveyorNode($"bsw_{sid}", ConveyorNodeKind.TripperCarBsw, dumpStart, Elev(dumpStart));
-                var spNode = new ConveyorNode(sid, ConveyorNodeKind.Spreader, dumpStart + new Vector2(0f, 35f), Elev(dumpStart));
+                var spNode = new ConveyorNode(sid, ConveyorNodeKind.Spreader, spPos, Elev(spPos));
                 Nodes.Add(bsw);
                 Nodes.Add(spNode);
                 BswBySpreaderId[sid] = bsw;
@@ -1159,5 +1173,364 @@ namespace LigniteDesktop
         public const double B2800LooseM3PerHour = 23900.0;
         /// <summary> a belt that feeds one spreader carries no more than the spreader takes: min(belt, spreader), in bank m3/h </summary>
         public const double SpreaderLineBankM3PerHour = (SpreaderLooseM3PerHour < B2800LooseM3PerHour ? SpreaderLooseM3PerHour : B2800LooseM3PerHour) / 1.25;
+    }
+
+    /// <summary> Aggregate metrics of a planned <see cref="ConveyorNetwork"/> matching issue #3146 Phase 2 definitions. </summary>
+    public sealed class ConveyorLayoutMetrics
+    {
+        public double[] HubToTerminalChainLengthsM { get; init; } = Array.Empty<double>();
+        public int[] HubToTerminalTransferCounts { get; init; } = Array.Empty<int>();
+        public double[] TransferDeflectionAnglesDeg { get; init; } = Array.Empty<double>();
+        public double[] DumpBenchSpacingsM { get; init; } = Array.Empty<double>();
+        public double[] FaceBenchSpacingsM { get; init; } = Array.Empty<double>();
+        public double[] SpreaderBridgeLengthsM { get; init; } = Array.Empty<double>();
+        public double[] BeltGradesDeg { get; init; } = Array.Empty<double>();
+        public double MedianChainLengthM => Quantile(HubToTerminalChainLengthsM, 0.5);
+        public double MedianTransferAngleDeg => Quantile(TransferDeflectionAnglesDeg, 0.5);
+        public double MaxTransferAngleDeg => TransferDeflectionAnglesDeg.Length == 0 ? 0.0 : TransferDeflectionAnglesDeg.Max();
+        public int HairpinCount => TransferDeflectionAnglesDeg.Count(a => a > ConveyorLayoutRules.MaxTransferDeflectionDeg);
+        public double MedianDumpSpacingM => Quantile(DumpBenchSpacingsM, 0.5);
+        public double MedianFaceSpacingM => Quantile(FaceBenchSpacingsM, 0.5);
+        public double MedianSpreaderBridgeM => Quantile(SpreaderBridgeLengthsM, 0.5);
+        public double MedianGradeDeg => Quantile(BeltGradesDeg, 0.5);
+        public double P95GradeDeg => Quantile(BeltGradesDeg, 0.95);
+        public double MaxGradeDeg => BeltGradesDeg.Length == 0 ? 0.0 : BeltGradesDeg.Max();
+
+        public static double Quantile(double[] values, double p)
+        {
+            if (values == null || values.Length == 0) return double.NaN;
+            var s = (double[])values.Clone();
+            Array.Sort(s);
+            double idx = Math.Clamp(p, 0.0, 1.0) * (s.Length - 1);
+            int lo = (int)Math.Floor(idx);
+            int hi = Math.Min(s.Length - 1, lo + 1);
+            double t = idx - lo;
+            return s[lo] * (1.0 - t) + s[hi] * t;
+        }
+    }
+
+    /// <summary>
+    /// Rule-based conveyor layout generator and metrics derived from issue #3146 Phase 2 Hambach measurements.
+    /// Does not modify the excavator-to-belt lateral offset rule (left untouched at 115 m in ConveyorNetwork).
+    /// </summary>
+    public static class ConveyorLayoutRules
+    {
+        /// <summary> Target hub-to-terminal conveyor chain length (#3146 Phase 2 median: 5.84-6.17 km). </summary>
+        public const double TargetChainLengthM = 6000.0;
+        /// <summary> Adjacent parallel dump bench-belt spacing (#3146 Phase 2 median: 322.4 m, IQR 10.9 m). </summary>
+        public const double DumpBenchBeltSpacingM = 320.0;
+        /// <summary> Adjacent parallel face bench-belt spacing (#3146 Phase 2 approx.: 195-200 m). </summary>
+        public const double FaceBenchBeltSpacingM = 200.0;
+        /// <summary> Lower bound of the target discrete transfer deflection angle (#3146 Phase 2). </summary>
+        public const double TransferTargetMinDeg = 45.0;
+        /// <summary> Upper bound of the target discrete transfer deflection angle (#3146 Phase 2). </summary>
+        public const double TransferTargetMaxDeg = 55.0;
+        /// <summary> Default discrete transfer deflection angle (midpoint of 45-55 deg target). </summary>
+        public const double TransferTargetDeg = 50.0;
+        /// <summary> Hard anti-hairpin ceiling (#3146 Phase 2 max observed deflection: 104.7 deg). </summary>
+        public const double MaxTransferDeflectionDeg = 105.0;
+
+        /// <summary>
+        /// Builds a deterministic long-haul conveyor network targeting ~6 km hub-to-terminal chains,
+        /// ~320 m parallel dump bench spacing, ~200 m parallel face bench spacing, discrete 45-55 deg
+        /// transfer houses (zero hairpins), and ~130 m pivot-angled spreader receiving bridges.
+        /// Note: excavator-to-belt lateral offset rule is intentionally left unchanged.
+        /// </summary>
+        public static ConveyorNetwork BuildLongHaulLayout(
+            DgmTileStore store,
+            int excavatorCount = 5,
+            int spreaderCount = 4,
+            double targetChainLengthM = TargetChainLengthM,
+            double dumpSpacingM = DumpBenchBeltSpacingM,
+            double faceSpacingM = FaceBenchBeltSpacingM,
+            double transferAngleDeg = TransferTargetDeg,
+            bool gradeBelts = false)
+        {
+            if (store == null) throw new ArgumentNullException(nameof(store));
+            if (excavatorCount < 1) throw new ArgumentOutOfRangeException(nameof(excavatorCount));
+            if (spreaderCount < 1) throw new ArgumentOutOfRangeException(nameof(spreaderCount));
+            if (!double.IsFinite(targetChainLengthM) || !(targetChainLengthM > 0.0))
+                throw new ArgumentOutOfRangeException(nameof(targetChainLengthM));
+            if (!double.IsFinite(dumpSpacingM) || !(dumpSpacingM > 0.0))
+                throw new ArgumentOutOfRangeException(nameof(dumpSpacingM));
+            if (!double.IsFinite(faceSpacingM) || !(faceSpacingM > 0.0))
+                throw new ArgumentOutOfRangeException(nameof(faceSpacingM));
+            if (!double.IsFinite(transferAngleDeg) || transferAngleDeg < TransferTargetMinDeg || transferAngleDeg > TransferTargetMaxDeg)
+                throw new ArgumentOutOfRangeException(nameof(transferAngleDeg),
+                    $"transferAngleDeg must be in [{TransferTargetMinDeg}, {TransferTargetMaxDeg}].");
+
+            double w = store.WidthMetres;
+            double h = store.HeightMetres;
+            double minSide = Math.Min(w, h);
+            double margin = Math.Min(150.0, 0.05 * minSide);
+            double elev(Vector2 p) => store.SampleHeight(p.X, p.Y);
+            Vector2 ClampPt(Vector2 p) => new Vector2(
+                Math.Clamp(p.X, (float)margin, (float)(w - margin)),
+                Math.Clamp(p.Y, (float)margin, (float)(h - margin)));
+
+            static Vector2 Dir(double deg)
+            {
+                double r = deg * Math.PI / 180.0;
+                return new Vector2((float)Math.Cos(r), (float)Math.Sin(r));
+            }
+            static Vector2 LeftPerp(Vector2 u) => new Vector2(-u.Y, u.X);
+
+            // Place central distribution hub near the midpoint so both SW->hub face chains and hub->NE dump chains
+            // can reach ~6 km strictly forward inside a 10x10 km domain with zero hairpins.
+            Vector2 bvPos = new Vector2((float)(w * 0.515), (float)(h * 0.50));
+            double inHeadingDeg = 35.0;
+            double outHeadingDeg = inHeadingDeg - transferAngleDeg; // exact transferAngleDeg turn across hub!
+            Vector2 uIn = Dir(inHeadingDeg);
+            Vector2 uOut = Dir(outHeadingDeg);
+            Vector2 nIn = LeftPerp(uIn);
+            Vector2 nOut = LeftPerp(uOut);
+
+            // Compute feasible chain length inside the domain margins for both face and dump wings.
+            double fL1Frac = 1600.0 / 6000.0, fL2Frac = 2000.0 / 6000.0, fL3Frac = 1800.0 / 6000.0, benchFrac = 600.0 / 6000.0;
+            Vector2 fU1 = Dir(inHeadingDeg);
+            Vector2 fU2 = Dir(inHeadingDeg + transferAngleDeg);
+            Vector2 fU3 = uIn;
+            Vector2 fUnitDisp = fU1 * (float)(benchFrac + fL1Frac) + fU2 * (float)fL2Frac + fU3 * (float)fL3Frac;
+
+            Vector2 dU1 = uOut;
+            Vector2 dU2 = Dir(outHeadingDeg + transferAngleDeg);
+            Vector2 dU3 = Dir(outHeadingDeg + 2.0 * transferAngleDeg);
+            Vector2 dUnitDisp = dU1 * (float)fL3Frac + dU2 * (float)fL2Frac + dU3 * (float)(fL1Frac + benchFrac);
+
+            double maxFaceSpan = double.PositiveInfinity;
+            double maxDumpSpan = double.PositiveInfinity;
+            double faceHalfSpan = 0.5 * (excavatorCount - 1) * faceSpacingM;
+            double dumpHalfSpan = 0.5 * (spreaderCount - 1) * dumpSpacingM;
+
+            if (fUnitDisp.X > 1e-4f) maxFaceSpan = Math.Min(maxFaceSpan, (bvPos.X - margin - Math.Abs(nIn.X) * faceHalfSpan) / fUnitDisp.X);
+            if (fUnitDisp.Y > 1e-4f) maxFaceSpan = Math.Min(maxFaceSpan, (bvPos.Y - margin - Math.Abs(nIn.Y) * faceHalfSpan) / fUnitDisp.Y);
+            if (dUnitDisp.X > 1e-4f) maxDumpSpan = Math.Min(maxDumpSpan, (w - margin - bvPos.X - Math.Abs(nOut.X) * dumpHalfSpan) / dUnitDisp.X);
+            if (dUnitDisp.Y > 1e-4f) maxDumpSpan = Math.Min(maxDumpSpan, (h - margin - bvPos.Y - Math.Abs(nOut.Y) * dumpHalfSpan) / dUnitDisp.Y);
+
+            double chainLen = Math.Max(400.0, Math.Min(targetChainLengthM, Math.Min(maxFaceSpan, maxDumpSpan)));
+            float l1 = (float)(chainLen * fL1Frac);
+            float l2 = (float)(chainLen * fL2Frac);
+            float l3 = (float)(chainLen * fL3Frac);
+            float lb = (float)(chainLen * benchFrac);
+
+            var net = new ConveyorNetwork();
+            var bvNode = new ConveyorNode("bv", ConveyorNodeKind.Bandverteiler, bvPos, elev(bvPos));
+            Vector2 bunkerPos = ClampPt(bvPos + uOut * MathF.Min(400f, l3 * 0.4f));
+            var bunkerNode = new ConveyorNode("bunker", ConveyorNodeKind.CoalBunker, bunkerPos, elev(bunkerPos));
+            net.Nodes.Add(bvNode);
+            net.Nodes.Add(bunkerNode);
+            var coalSeg = new ConveyorSegment("Kohleband -> Kraftwerk", bvNode, bunkerNode,
+                new List<Vector2> { bvPos, bunkerPos }, isShiftable: false, isCoalBranch: true);
+            net.Segments.Add(coalSeg);
+            net.SetHubRoots(bvNode, bunkerNode, coalSeg);
+
+            // Face chains (SW -> hub gantry bay): spaced exactly faceSpacingM perpendicular apart.
+            var hubBays = new List<ConveyorNode>(Math.Max(excavatorCount, spreaderCount));
+            for (int i = 0; i < excavatorCount; ++i) {
+                string id = $"Bagger_{i + 1}";
+                float off = (float)((i - 0.5 * (excavatorCount - 1)) * faceSpacingM);
+                Vector2 shift = nIn * off;
+                Vector2 hubIn = ClampPt(bvPos + shift);
+                Vector2 p2 = ClampPt(hubIn - fU3 * l3);
+                Vector2 p1 = ClampPt(p2 - fU2 * l2);
+                Vector2 b1 = ClampPt(p1 - fU1 * l1);
+                Vector2 b0 = ClampPt(b1 - fU1 * lb);
+
+                var hopper = new ConveyorNode($"hopper_{id}", ConveyorNodeKind.HopperCar, b0, elev(b0));
+                var drive = new ConveyorNode($"drive_{id}", ConveyorNodeKind.FaceDriveStation, b1, elev(b1));
+                var bayNode = new ConveyorNode($"hub_in_{id}", ConveyorNodeKind.Bandverteiler, hubIn, elev(hubIn));
+                net.Nodes.Add(hopper);
+                net.Nodes.Add(drive);
+                net.Nodes.Add(bayNode);
+                hubBays.Add(bayNode);
+
+                var benchSeg = new ConveyorSegment($"Strossenband ({id})", hopper, drive, new List<Vector2> { b0, b1 }, isShiftable: true);
+                var trunkSeg = new ConveyorSegment($"Sammelband ({id})", drive, bayNode, new List<Vector2> { b1, p1, p2, hubIn }, isShiftable: false);
+                net.Segments.Add(benchSeg);
+                net.Segments.Add(trunkSeg);
+                net.FaceBenchByExcavatorId[id] = benchSeg;
+                net.FaceSegmentsById[id] = benchSeg;
+                net.HopperByExcavatorId[id] = hopper;
+                net.HopperDistanceByExcavatorId[id] = 0.0;
+                net.TransferStations.Add(p1);
+                net.TransferStations.Add(p2);
+                net.TransferStations.Add(hubIn);
+                if (i == 0) net.SetPrimaryFace(hopper, benchSeg);
+            }
+
+            // Dump chains (hub gantry bay -> NE): spaced exactly dumpSpacingM perpendicular apart,
+            // with 130 m pivot-angled BSW -> Absetzer receiving bridges (45 m perpendicular offset).
+            Vector2 nDumpBench = LeftPerp(dU3);
+            float perpM = (float)SpreaderAgent.BridgePerpOffsetM;
+            float alongM = MathF.Sqrt(MathF.Max(0f, (float)(SpreaderAgent.BridgeLengthM * SpreaderAgent.BridgeLengthM - SpreaderAgent.BridgePerpOffsetM * SpreaderAgent.BridgePerpOffsetM)));
+            for (int j = 0; j < spreaderCount; ++j) {
+                string sid = $"Absetzer_{j + 1}";
+                float off = (float)((j - 0.5 * (spreaderCount - 1)) * dumpSpacingM);
+                Vector2 benchShift = nDumpBench * off;
+                // Anchor dump chain at matching hub bay when available so face->hub->dump turns cleanly by transferAngleDeg (no hairpin!).
+                Vector2 hubOut = j < hubBays.Count ? hubBays[j].Position : ClampPt(bvPos + benchShift);
+                ConveyorNode fromNode = j < hubBays.Count ? hubBays[j] : net.Bandverteiler;
+                if (j >= hubBays.Count) {
+                    var bayNode = new ConveyorNode($"hub_out_{sid}", ConveyorNodeKind.Bandverteiler, hubOut, elev(hubOut));
+                    net.Nodes.Add(bayNode);
+                    fromNode = bayNode;
+                }
+                Vector2 q1 = ClampPt(hubOut + dU1 * l3);
+                Vector2 q2 = ClampPt(q1 + dU2 * l2);
+                Vector2 d0 = ClampPt(bvPos + dU1 * l3 + dU2 * l2 + dU3 * l1 + benchShift);
+                Vector2 d1 = ClampPt(d0 + dU3 * lb);
+
+                Vector2 spPerp = LeftPerp(dU3);
+                Vector2 spPos = ClampPt(d0 + dU3 * alongM + spPerp * perpM);
+                var bsw = new ConveyorNode($"bsw_{sid}", ConveyorNodeKind.TripperCarBsw, d0, elev(d0));
+                var spNode = new ConveyorNode(sid, ConveyorNodeKind.Spreader, spPos, elev(spPos));
+                net.Nodes.Add(bsw);
+                net.Nodes.Add(spNode);
+
+                var linkSeg = new ConveyorSegment($"Verbindungsband -> {sid}", fromNode, bsw, new List<Vector2> { hubOut, q1, q2, d0 }, isShiftable: false);
+                var dumpSeg = new ConveyorSegment($"Kippstrossenband ({sid})", bsw, bsw, new List<Vector2> { d0, d1 }, isShiftable: true);
+                var bridgeSeg = new ConveyorSegment($"BSW -> {sid}", bsw, spNode, new List<Vector2> { d0, spPos }, isShiftable: false);
+                linkSeg.CapacityBankM3PerHour = net.SpreaderLineCapacityBankM3PerHour;
+                bridgeSeg.CapacityBankM3PerHour = net.SpreaderLineCapacityBankM3PerHour;
+                net.Segments.Add(linkSeg);
+                net.Segments.Add(dumpSeg);
+                net.Segments.Add(bridgeSeg);
+                net.DumpBenchBySpreaderId[sid] = dumpSeg;
+                net.BridgeBySpreaderId[sid] = bridgeSeg;
+                net.BswBySpreaderId[sid] = bsw;
+                net.SpreaderNodesById[sid] = spNode;
+                net.TransferStations.Add(q1);
+                net.TransferStations.Add(q2);
+                net.TransferStations.Add(d0);
+                if (j == 0) net.SetPrimaryDump(bsw, spNode, dumpSeg, bridgeSeg);
+            }
+
+            if (gradeBelts) {
+                foreach (var seg in net.Segments) {
+                    if (seg.Points.Count < 2 || seg.Name.StartsWith("BSW ->")) continue;
+                    TerrainPlanner.GradeBeltLine(store, seg.Points, TerrainPlanner.BeltMaxGradeDeg, usePlan: false);
+                }
+            }
+
+            return net;
+        }
+
+        /// <summary> Measures #3146 Phase 2 metrics on any <see cref="ConveyorNetwork"/> against <paramref name="store"/>. </summary>
+        public static ConveyorLayoutMetrics MeasureLayoutMetrics(ConveyorNetwork net, DgmTileStore store)
+        {
+            if (net == null) throw new ArgumentNullException(nameof(net));
+            double PolyLen(IReadOnlyList<Vector2> pts)
+            {
+                double s = 0.0;
+                for (int i = 0; i < pts.Count - 1; ++i) s += Vector2.Distance(pts[i], pts[i + 1]);
+                return s;
+            }
+            double DeflDeg(Vector2 a, Vector2 b, Vector2 c)
+            {
+                Vector2 v1 = b - a, v2 = c - b;
+                float l1 = v1.Length(), l2 = v2.Length();
+                if (l1 < 1e-3f || l2 < 1e-3f) return 0.0;
+                double d = Math.Clamp(Vector2.Dot(v1, v2) / (l1 * l2), -1.0, 1.0);
+                return Math.Acos(d) * 180.0 / Math.PI;
+            }
+            double SegMidDist(ConveyorSegment a, ConveyorSegment b)
+            {
+                Vector2 pa = 0.5f * (a.Points[0] + a.Points[a.Points.Count - 1]);
+                double best = double.MaxValue;
+                for (int i = 0; i < b.Points.Count - 1; ++i) {
+                    Vector2 u = b.Points[i], v = b.Points[i + 1], d = v - u;
+                    float t = d.LengthSquared() > 1e-6f ? Math.Clamp(Vector2.Dot(pa - u, d) / d.LengthSquared(), 0f, 1f) : 0f;
+                    best = Math.Min(best, Vector2.Distance(pa, u + t * d));
+                }
+                return best;
+            }
+
+            var chainLens = new List<double>();
+            var chainXfers = new List<int>();
+            foreach (var kv in net.FaceBenchByExcavatorId) {
+                var bench = kv.Value;
+                var trunk = net.Segments.FirstOrDefault(s => s.From == bench.To && !s.IsCoalBranch);
+                if (trunk == null) continue;
+                int xf = 0;
+                for (int i = 1; i < trunk.Points.Count - 1; ++i)
+                    if (DeflDeg(trunk.Points[i - 1], trunk.Points[i], trunk.Points[i + 1]) >= 10.0) xf++;
+                chainLens.Add(PolyLen(bench.Points) + PolyLen(trunk.Points));
+                chainXfers.Add(xf);
+            }
+            foreach (var kv in net.DumpBenchBySpreaderId) {
+                var dump = kv.Value;
+                var link = net.Segments.FirstOrDefault(s => s.To == dump.From && s.Name.StartsWith("Verbindungsband"));
+                if (link == null) continue;
+                int xf = 0;
+                for (int i = 1; i < link.Points.Count - 1; ++i)
+                    if (DeflDeg(link.Points[i - 1], link.Points[i], link.Points[i + 1]) >= 10.0) xf++;
+                chainLens.Add(PolyLen(link.Points) + PolyLen(dump.Points));
+                chainXfers.Add(xf);
+            }
+
+            var angles = new List<double>();
+            foreach (var seg in net.Segments) {
+                for (int i = 1; i < seg.Points.Count - 1; ++i) {
+                    double a = DeflDeg(seg.Points[i - 1], seg.Points[i], seg.Points[i + 1]);
+                    if (a >= 5.0) angles.Add(a);
+                }
+            }
+            foreach (var node in net.Nodes) {
+                var inc = net.Segments.Where(s => s.To == node && s.To != s.From && s.Points.Count >= 2 && !s.Name.StartsWith("BSW ->")).ToList();
+                var outg = net.Segments.Where(s => s.From == node && s.To != s.From && s.Points.Count >= 2 && !s.Name.StartsWith("BSW ->") && !s.IsCoalBranch).ToList();
+                foreach (var s1 in inc)
+                    foreach (var s2 in outg)
+                        angles.Add(DeflDeg(s1.Points[s1.Points.Count - 2], s1.Points[s1.Points.Count - 1], s2.Points[1]));
+            }
+
+            List<double> NnSpacings(ICollection<ConveyorSegment> segs)
+            {
+                var list = segs.Where(s => s.Points.Count >= 2).ToList();
+                var res = new List<double>();
+                for (int i = 0; i < list.Count; ++i) {
+                    if (list.Count < 2) break;
+                    double best = double.MaxValue;
+                    for (int j = 0; j < list.Count; ++j)
+                        if (j != i) best = Math.Min(best, SegMidDist(list[i], list[j]));
+                    res.Add(best);
+                }
+                return res;
+            }
+
+            var bridgeLens = net.BridgeBySpreaderId.Values
+                .Where(s => s.Points.Count >= 2)
+                .Select(s => PolyLen(s.Points))
+                .ToArray();
+
+            var grades = new List<double>();
+            if (store != null) {
+                foreach (var seg in net.Segments) {
+                    if (seg.Name.StartsWith("BSW ->") || seg.Name.StartsWith("Beladegeraet")) continue;
+                    for (int i = 0; i < seg.Points.Count - 1; ++i) {
+                        float sl = Vector2.Distance(seg.Points[i], seg.Points[i + 1]);
+                        int steps = Math.Max(1, (int)(sl / 10f));
+                        for (int k = 0; k < steps; ++k) {
+                            Vector2 p0 = Vector2.Lerp(seg.Points[i], seg.Points[i + 1], k / (float)steps);
+                            Vector2 p1 = Vector2.Lerp(seg.Points[i], seg.Points[i + 1], (k + 1) / (float)steps);
+                            double dxy = Vector2.Distance(p0, p1);
+                            if (dxy >= 5.0) {
+                                double dz = store.SampleHeight(p1.X, p1.Y) - store.SampleHeight(p0.X, p0.Y);
+                                grades.Add(Math.Abs(Math.Atan2(dz, dxy) * 180.0 / Math.PI));
+                            }
+                        }
+                    }
+                }
+            }
+
+            return new ConveyorLayoutMetrics {
+                HubToTerminalChainLengthsM = chainLens.ToArray(),
+                HubToTerminalTransferCounts = chainXfers.ToArray(),
+                TransferDeflectionAnglesDeg = angles.ToArray(),
+                DumpBenchSpacingsM = NnSpacings(net.DumpBenchBySpreaderId.Values).ToArray(),
+                FaceBenchSpacingsM = NnSpacings(net.FaceBenchByExcavatorId.Values).ToArray(),
+                SpreaderBridgeLengthsM = bridgeLens,
+                BeltGradesDeg = grades.ToArray()
+            };
+        }
     }
 }
