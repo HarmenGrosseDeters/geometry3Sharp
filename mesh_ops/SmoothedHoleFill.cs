@@ -341,6 +341,7 @@ namespace gs
 
             // step 1: do stupid hole fill
             int probeOldMax = Mesh.MaxVertexID;     // (probe #2749)
+            if (VolProbe.On) VolProbe.OldSet = new HashSet<int>(Mesh.VertexIndices());
             SimpleHoleFiller filler = new SimpleHoleFiller(Mesh, useLoop);
             if (filler.Fill() == false)
                 return 0;

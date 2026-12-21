@@ -203,8 +203,10 @@ namespace g3 {
                 if (mesh.IsEdge(cur_eid)) {
                     double pv0 = VolProbe.On ? VolProbe.Vol(mesh) : 0;
                     string ecls = "";
-                    if (VolProbe.On) { Index2i ev = mesh.GetEdgeV(cur_eid); ecls = (ev.a < VolProbe.OldMax ? "o" : "n") + (ev.b < VolProbe.OldMax ? "o" : "n"); if (ecls == "no") ecls = "on"; }
+                    Index2i ev = new Index2i(-1, -1);
+                    if (VolProbe.On) { ev = mesh.GetEdgeV(cur_eid); ecls = (VolProbe.IsOld(ev.a) ? "o" : "n") + (VolProbe.IsOld(ev.b) ? "o" : "n"); if (ecls == "no") ecls = "on"; }
                     ProcessResult result = ProcessEdge(cur_eid);
+                    if (VolProbe.On) { if (!mesh.IsVertex(ev.a)) VolProbe.OldSet.Remove(ev.a); if (!mesh.IsVertex(ev.b)) VolProbe.OldSet.Remove(ev.b); }
                     if (VolProbe.On && (result == ProcessResult.Ok_Collapsed || result == ProcessResult.Ok_Flipped || result == ProcessResult.Ok_Split)) {
                         string opn = result == ProcessResult.Ok_Collapsed ? "collapse" : result == ProcessResult.Ok_Flipped ? "flip" : "split";
                         double dv = VolProbe.Vol(mesh) - pv0;

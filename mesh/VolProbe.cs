@@ -42,14 +42,39 @@ namespace g3
             }
             return sn;
         }
+        public static HashSet<int> OldSet = new HashSet<int>();     // ids of vertices of the model that are still the original vertices (a collapse removes its vertex from the set: ids are reused)
+        public static bool IsOld(int v) { return OldSet.Contains(v); }
+        // the volume (sum of det/6) of the triangles around v
+        static double FanVol(DMesh3 m, int v)
+        {
+            double s = 0;
+            foreach (int t in m.VtxTrianglesItr(v)) {
+                Index3i tr = m.GetTriangle(t);
+                Vector3d a = m.GetVertex(tr.a), b = m.GetVertex(tr.b), c = m.GetVertex(tr.c);
+                s += a.Dot(b.Cross(c)) / 6.0;
+            }
+            return s;
+        }
+        // exact attribution: the moves are replayed one vertex at a time from the old positions (in id order); the volume changes of the single moves add up to the change
+        // of the pass exactly, whatever the order. The mesh is back at the new positions afterwards.
         public static void SmoothDone(DMesh3 m, Snap sn)
         {
+            var moved = new List<int>(); var newPos = new Dictionary<int, Vector3d>();
             foreach (int v in m.VertexIndices()) {
                 if (v >= sn.N) continue;
-                Vector3d d = m.GetVertex(v) - sn.P[v];
-                if (d.LengthSquared == 0) continue;
+                Vector3d np = m.GetVertex(v);
+                if ((np - sn.P[v]).LengthSquared == 0) continue;
+                moved.Add(v); newPos[v] = np;
+            }
+            foreach (int v in moved) m.SetVertex(v, sn.P[v]);
+            foreach (int v in moved) {
+                double before = FanVol(m, v);
+                m.SetVertex(v, newPos[v]);
+                double dv = FanVol(m, v) - before;
+                Vector3d d = newPos[v] - sn.P[v];
                 double dn = d.Dot(sn.Nrm[v]), h = sn.H[v];
-                string cls = (v < OldMax ? "old" : "new") + "_" + (h < 0 ? "bump" : "dent");
+                string cls = (IsOld(v) ? "old" : "new") + "_" + (h < 0 ? "bump" : "dent");
+                Add("sm_dv_" + cls, dv);
                 Add("sm_dnA_" + cls, dn * sn.A[v]);
                 Add2("sm_n_" + cls, 1);
                 Add2("cor_N", 1); Add2("cor_d", dn); Add2("cor_H", h); Add2("cor_dd", dn * dn); Add2("cor_HH", h * h); Add2("cor_dH", dn * h);
