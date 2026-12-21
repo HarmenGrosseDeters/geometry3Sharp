@@ -77,6 +77,29 @@ namespace geometry3Sharp.Tests
             Assert.Equal(b.Report.ResultTriangles, a.Report.ResultTriangles);
         }
 
+        static string Key(SolidBooleanPipeline p) => p.Status + "/" + Hash(p.Result) + "/" + p.Report.NotCleanReason + "/" + p.Report.ContactsResult + "/" +
+            p.Report.SelfIntersectingTriangles + "/" + p.Report.OnlyContacts + "/" + p.Report.ResultTriangles;
+
+        // the result and report fields recorded on master f0ec2ab8 (before this change): the certificate's path matches master, not only the
+        // switch-off path of this change (REVIEW_CHECKLIST class 15)
+        [Theory]
+        [InlineData(Ops.Union, "Success/MSxTXkZDikkTNmWfyZ9MtFYzdAL6oNkh2/gEZX7l6Zo=//0/0/False/632")]
+        [InlineData(Ops.Difference, "Success/63w5XTjp9ynCnOfY0RheGwNuGr4AukcHuHPNm0oAHZU=//0/0/False/452")]
+        [InlineData(Ops.Intersection, "Success/69uuvIOZjqXb+XhWd8A0XoslhmksY9AKLpAAEa8hOuI=//0/0/False/268")]
+        public void CertifiedResult_EqualsMaster(Ops op, string master)
+        {
+            var r = Both(() => new SolidBooleanPipeline(Sphere(1, Vector3d.Zero), Sphere(1, new Vector3d(1.2, 0.1, 0.05)), op));
+            Assert.Equal(1, r.uses);
+            Assert.Equal(master, Key(r.with));
+        }
+
+        [Fact]
+        public void ResultWithContacts_EqualsMaster()
+        {
+            var r = Both(() => new SolidBooleanPipeline(Box(0, 0, 0, 1, 1, 1), Box(1, 1, 0, 2, 2, 1), Ops.Union));
+            Assert.Equal("Success/tecfbTobAQ3WXwrNmogjCqkORiK7QgO0UiFcNQzxK84=/self-intersections/2/0/True/24", Key(r.with));
+        }
+
         [Theory]
         [InlineData(Ops.Union)]
         [InlineData(Ops.Difference)]
