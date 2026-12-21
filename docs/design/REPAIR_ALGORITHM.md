@@ -23,7 +23,7 @@ invariant under `2^k` scaling; lengths in this text are in that frame.
 `MeshRobustRepair` promises one thing: if `Apply()` returns true, `Mesh` is clean. It does not promise the input's triangles
 survive. It tries the cheapest rung that can keep the input and goes down only when a rung fails its checks. Each rung is
 judged by the same two questions: is the result clean, and does its solid agree with the input's solid (`volume_check`:
-volume IoU above `MinVolumeIoU`, no separable part lost)?
+volume IoU at least `MinVolumeIoU`)? Lost parts are a separate check (R7), and `volume_check` looks at components only with `CheckLostComponents` (off).
 
 ```
  input mesh (any: soup, open, self-intersecting, nested shells, many far parts)
@@ -32,7 +32,7 @@ volume IoU above `MinVolumeIoU`, no separable part lost)?
    |
  R1 pass-through          clean closed parts (<= 64, boxes apart) are set aside untouched; a wholly clean input returns here
    |
-   |
+   |                      (a result that meets a set-aside box, or an unclean union with them, sends the whole input through again)
  R3 topology repair       MeshAutoRepair + MeshPostRepairCleanup            ---- clean + volume ok? ---> done
    |  no
  R4 exact resolve         ExactMeshBoolean (union) + SafeRounding        ---- clean + volume ok? ---> done
@@ -53,6 +53,8 @@ volume IoU above `MinVolumeIoU`, no separable part lost)?
 
 R7 (the final checks) and R2 (the cluster split, section 8) are cross-cutting; they are explained after the rungs.
 `ResultPath` records the last rung that produced the result: `PassThrough`, `Repair`, `ExactResolve`, `Solidify`, `AlphaWrap`.
+
+**`volume_check`** (`MinVolumeIoU` 0.99, 0 or less turns every volume check off): the input's solid is `WithoutFlatSheets` (open components of numerically zero capped volume are dropped, unless all are) or, with `RawInputReference`, the raw copy. `VolumeIoUAtLeast` draws up to 100,000 samples (seed 1, z = 4) in rounds from 3125 doubling, and stops as soon as the Wilson interval (or the Bonferroni one over the certified sample cells, where both meshes are winding-closed) lies fully above or below the bound; else `both / (both + onlyOne) >= MinVolumeIoU`. A NaN IoU rejects if the input has a solid, else it accepts where the missing share of the closed parts is at most `1 - MinVolumeIoU`.
 
 ### 0.2 What is exact and what is not
 
@@ -84,11 +86,12 @@ R7 (the final checks) and R2 (the cluster split, section 8) are cross-cutting; t
   welded oriented copy (`WeldedOriented`, `givenWelded`), the nesting readings (`NestingReadingsOutwardCached`), the list of
   separable parts (`MeshRobustRepairLostParts.Parts`) and the curved-sheet caps (`CapCurvedSheets`).
 - Phase keys: `pre_input`, `pre_cap_sheets`, `pre_parts`, `pre_reference`, `pre_nesting_refs`.
+- All keys of `PhaseMilliseconds`: `pre_input`, `pre_cap_sheets`, `pre_parts`, `pre_reference`, `pre_nesting_refs`, `pre_pass_through`, `pre_core`, `repair`, `repair_orient`, `check`, `volume`, `exact.orient`, `exact.closed`, `exact.gate`, `exact.resolve`, `exact.check`, `exact.volume`, `exact`, `solidify`, `solidify.check`, `solidify.finish`, `solidify.contour*`, `solidify.selfint`, `solidify.cleanup`, `solidify.reduce`, `wrap.fill`, `wrap`, `wrap.features`, `wrap.simplify`, `wrap.target`, `wrap.quality`, `rest`, `lost_parts`, `result_iou`, `nesting`, `lost_area`, `clusters`, `fallback_check`, `frame`, plus `attempt1_*`, `retry2_*`, `retry4_*`. The wrap's own keys (`MeshAlphaWrap.PhaseMilliseconds`) are not merged in.
 
 **Invariants after the phase**
 
 - The frame is a power-of-two scale (skipped when `RepairF` is set or `NoWorkingFrame`; its time is recorded as `frame` at the end, in the map-back), so every later threshold is relative and `2^k` invariant. Other keys the pipeline writes and this text does not describe: `pre_core`, `exact`, `solidify.cleanup/reduce/finish`, `wrap.features`, `rest`, `lost_parts`, `result_iou`, `nesting`, `lost_area`, `clusters`, `fallback_check`, `attempt1_*`.
-- The reference for all volume checks is the oriented welded copy: boundary cracks welded within a hundredth of the shortest edge,
+- The reference for all volume checks is the oriented welded copy: boundary cracks welded (tolerance in the block below),
   inconsistent orientation per component fixed by the larger patch, the whole mesh reversed if its boundary-capped signed volume
   is negative (`WindingContouring.OrientedCopy`).
 - Nested closed shells follow the nonzero winding rule: an outward shell inside an outward one merges, an inward shell inside an
@@ -107,13 +110,22 @@ read(input):
   nested = NestingReadingsOutwardCached(ref)   # parity reading and nonzero reading (union); the union is stored as the oriented copy
 ```
 
+**Order and gates** (`apply_reported_inner`): reset; drop unused vertices; `ScaleNotFinite` if the diagonal is not below infinity; `OutsideRange` unless every used coordinate is 0 or has magnitude in [2^-200, 2^400] and the largest extent is at least 2^-40 of the largest magnitude; then the frame.
+
+- `CheckInsideOut` (default off) runs before all of it: `WindingContouring.InsideOutAsAWhole` on the given mesh reverses it in place; an exception, or a false result with `Mesh` still the given one, restores it.
+- The frame is skipped (scale 1) when `RepairF` or `NoWorkingFrame` is set, the mesh has no triangle, or `ConfigureRepair` sets an absolute `ToleranceMode` (or throws) on an empty probe. It scales `RoundingAbsoluteTolerance` with the mesh.
+- `CapCurvedSheets` needs a boundary edge, `RepairF == null` and `ConfigureRepair == null`. It skips a component that has no boundary loop, only 3-edge loops, or numerically zero volume once capped. It caps only where the closed components' solid is crossed (one vertex with winding above 0.75 and one below 0.25), no other component's triangle is within 1/100 of the shortest edge of the boundary, and the cap has no degenerate triangle and no self-intersection (loop of 3: one reversed triangle, else a centroid fan).
+- `Parts` runs unless the lost-part checks are off or `MinVolumeIoU <= 0`: 2 to 4096 components, joined by union-find where boxes padded by 1e-3 overlap; at least 2 groups; a part needs 4 triangles and a finite non-zero diagonal. It samples 64 vertices per part (evenly strided); `FirstLost` calls a part lost if no sample is within 0.25 of its diagonal of a result triangle.
+- `WeldedOriented` returns null for an empty mesh, or a closed mesh without orientation conflict. Tolerance: `tol` = 0.01 x the median over vertices of the shortest incident edge; two boundary vertices weld if their distance is at most `tol` and at most 0.01 x the smaller of their shortest edges (grid of cell `tol`, 27 cells). Triangles that collapse or make a non-manifold edge are dropped.
+- The nesting readings run only with two closed components whose boxes contain one another; a count of 0 gives none. The union and the parity reading are both `OrientedCopy` (flip `OrientationFlips` components, then reverse all if inside out as a whole).
+
 **Names**: `apply_reported_inner`, `CapCurvedSheets`, `MeshRobustRepairLostParts.Parts`, `WeldedOriented`, `WindingContouring.OrientedCopy`, `MeshRepairOrientation.OrientComponents`, `MeshPostRepairCleanup.NestingReadingsOutwardCached`, `MeshRepairMetrics.NestingBound`.
 
 **Known failure modes**
 
 - Nested shells whose two readings differ by more than half of the union (a thin gap, an insert that fills its housing): refused as
   `NestingAmbiguous`, by design (#2609, closed). Two synthetic scenes are documented limits (an identical outward and inward box with a small box inside, seed 122; a box touching the wall inside a same-orientation box, seed 1516). Same-orientation inward-in-inward shells merge by the nonzero rule, by decision.
-- `WeldedOriented` only orients components (it returns null when the input is already oriented); the whole-mesh reversal by signed volume is `WindingContouring.OrientedCopy`, taken lazily. Also read here and not shown: `CheckInsideOut` (mutates and restores `Mesh`), `ScaleNotFinite` / `OutsideRange` refusals.
+- `WeldedOriented` welds boundary vertices and orients the components (it returns null when there is nothing to weld and no orientation conflict); the whole-mesh reversal by signed volume is `WindingContouring.OrientedCopy`, taken lazily. Also read here and not shown: `CheckInsideOut` (mutates and restores `Mesh`), `ScaleNotFinite` / `OutsideRange` refusals.
 - A mirror asymmetry: an outward cavity that touches the wall of an inside-out body is reversed with the body. `CheckInsideOut` (opt-in) reverses a whole inside-out input first (PR 2714).
 - Sampling in the orientation vote is frame dependent when decided by a coin flip: use the area share on up to 256 triangle points (lesson of #2628).
 
@@ -146,6 +158,10 @@ split(mesh):
   rest   = everything else
 ```
 
+**Bounds**: `Split` gives up with fewer than 2 or more than 64 components, or none that passes; a part passes if its closed box (touching counts) meets no other box and it is clean. The whole-input return needs `PassThroughCleanParts` (default on), `RepairF == null`, `ConfigureRepair == null` and a clean input, with no component limit.
+
+**Fallback order** (`apply_passing_through`): if the repaired result meets a passed box, the whole input is repaired again with the pass-through off, and there is no further fallback. Otherwise the union of result and passed parts is built; if the repair of `rest` succeeded but the union is not clean, the whole input is repaired again, and if that fails `Mesh` keeps the union with the union's reason.
+
 **Names**: `MeshRobustRepairPassThrough.Split`, `MeetsAny`, `apply_checked`.
 
 **Known failure modes**
@@ -176,6 +192,21 @@ repair(mesh):
   collapse_all_degenerate_edges (short edges); repair_orientation(global)
   MeshPostRepairCleanup.Apply   # needle collapses and flips, folds, inside-out components, volume guard
 ```
+
+**Constants.** `MeshAutoRepair`: relative repair tolerance 1e-8 and minimum edge length 1e-6 of the diagonal (absolute mode or a changed value: 1e-6 and 1e-4), capped at 0.01 x the median edge and at least 16 ulp of the coordinate magnitude; `ErosionIterations` 5; `HoleFillMode` Minimal (`Smoothed` and `Liepa` run only where `ConfigureRepair` sets them); the repair sets `PostRepairCleanup` on. Where far parts make the global threshold engulf real triangles (and the input is closed with at most 64 parts), the relative tolerances are those of the largest part.
+
+**Loop and endgame** (`repeat_all`):
+
+```
+if still open after the fill steps: repeat once; then, while <= 5 erosions and open: delete all triangles on boundary edges and repeat
+    (the pre-erosion mesh is saved once and restored if erosion empties it)
+still open: fill_inconsistent_loops = true, fill_any_holes       # otherwise loops of inconsistent orientation are skipped and counted
+all_done: collapse degenerate edges; disconnect_bowties_final; cut_seams_final (CutOrientationSeams, closed, seams left: copy, cut, orient, fill, revert if not closed); repair_orientation(global); MeshPostRepairCleanup; compact
+```
+
+**`MeshPostRepairCleanup`** defaults: `DegenerateAreaFactor` 1e-12, `MaxAspectRatio` 1000, `FoldAngleDeg` 175, `MaxCollapseDisplacement` 1e-4 of the diagonal, `CreaseAngleDeg` 20, `MaxPasses` 10. A triangle is bad if its area is below 1e-12 D^2 or `maxEdge^2 / (2 area) > 1000`: a needle (shortest < 0.1 longest) is collapsed, else the longest edge is flipped, else the shortest collapsed. Collapses are refused when the cumulative volume change per component exceeds `3 sqrt(areaEps) componentArea / 6`, and when a neighbour normal flips (dot < 0.2).
+
+**Acceptance.** Before R4, `MeshRobustRepair` orients a result that has an inward closed part, then runs `volume_check` and, with a scale disparity, `lost_part`. A result that is unclean while the input has triangles and `ExactResolve` is on leaves the volume check pending until the first two exact tries fail; a differing volume then makes the reference the source of the solidify.
 
 **Names**: `MeshAutoRepair`, `MeshPostRepairCleanup`, `fill_any_holes`, `cut_orientation_seams`, `SmoothedHoleFill`, `MinimalHoleFill`, `LiepaHoleFill`, `SimpleHoleFiller`, `apply_core`, `volume_check`, `MeshRepairMetrics.VolumeIoUAtLeast`.
 
@@ -209,6 +240,17 @@ resolve_exactly(from, input, orientByInput, largestScale):
   accept: ResultPath = ExactResolve
 ```
 
+**The four tries** (`apply_core`):
+
+1. `resolve_exactly(repaired, reference, orientByInput: false)`, only if the R3 result is non-empty and did not fail on volume or parts.
+2. if that left nothing, the failure (R3's or try 1's) is volume or parts and no cancel: again with `orientByInput: true`.
+3. the pending volume check (R3); then, if the solidify source differs from the repaired mesh: `resolve_exactly(source, ..., false)`.
+4. else from the source, the reference (after a far-part rejection) if `global_scale_share > 0` and not the mesh already found not closed: with `largestScale: true`. A result that is clean only up to the global area threshold is kept as `ScaleDisparity` (`Mesh` = it, false) and R5, R6 are skipped.
+
+**Inside one try**: orient (by the input if asked, else an oriented copy) [`exact.orient`]; `DropThinComponents` (closed components of volume within 1 ulp of zero without a vertex of a qualifying part; none dropped if all would be); winding-closed test, else "not closed (winding number)" [`exact.closed`]; if there are more than `ExactResolveMaxPairs` (200,000) pairs, "too many self-intersections" [`exact.gate`]; up to `ExactResolveRounds` (4) rounds of union with empty (the pairs are reused in round 0); if a degenerate triangle is left: `MeshPostRepairCleanup`, then `collapse_slivers(1e-4, 5)`; `SeparateTouchingVertices(1e-4)`; if `SafeRounding`: reuse the pairs if nothing changed, else `MeshRoundingRepair`; only "self-intersections" starts another round. Then `volume_check` [`exact.volume`], the topology check (only a clean closed `from`: same component count, different genus), `lost_part` unless `largestScale`.
+
+**Rounding defaults**: `SafeRounding` on, `RoundingMaxDisplacement` 1e-5 (relative), `RoundingUlpFactor` 256, absolute tolerance 0; `StrictRounding` off (on: ulp factor and tolerance 0). Other limits: 5,000,000 pair tests, defect scale 20,000, growth 4.
+
 **Names**: `resolve_exactly`, `ExactMeshBoolean`, `IsWindingClosed`, `MeshRoundingRepair`, `ExactResolveReason`, `lost_part`, `RoundingMaxDisplacement`.
 
 **Known failure modes**
@@ -235,7 +277,7 @@ resolve_exactly(from, input, orientByInput, largestScale):
 solidify(mesh):
   octree = refine cells where the winding number is not decided (octree, resolution SolidifyResolution)      # contour.octree
   sample the winding number at corners; find crossings on edges; Hermite data (normals) from the input      # crossings, hermite
-  place dual contouring vertices (one per cell patch: several where patches meet, plus face and edge vertices), build the mesh; merge gaps                                   # vertices, gaps, mesh
+  place dual contouring vertices (one per cell patch: several where patches meet, plus face and edge vertices), build the mesh; detect hidden gaps and walls                 # vertices, gaps, mesh
   ContourRefined: local refinement of undecided cells (SolidifyResolution 128, MaxRefineLevels 2, MaxGrowRounds 2, MaxLocalFraction 0.5,
      KeepLocalAfterGrow true), hidden gap/wall checks (SkipFinalGapCheck true in the repair, NestingCheck false)
   dual contouring resolves self-intersections of the contour (DualContouring.Generate)                      # intersections
@@ -246,6 +288,14 @@ solidify(mesh):
   (the retry at half the cell is off in the repair: RetryOnSelfIntersections = false; the repair stops on a self-intersecting contour,
    StopIfSelfIntersecting, and finishes it with Solidify.FinishPostProcess only if the wrap fails or is rejected)
 ```
+
+**Settings of the repair**: grid resolution `SolidifyResolution` 128 (cell = D / 128), adaptive octree, winding isovalue 0.5, `FastWindingBeta` 1.5, `MaxRefineLevels` 2, `MinRefineEdges` 8, `ReduceTolerance` 0.05 cell; the smallest width that can be fixed is `cell / 2^MaxRefineLevels`.
+
+- Grid origin: box minimum minus `padding` cells (2; octree 63) minus `cell * (0.1371, 0.2713, 0.3891)`.
+- Octree: a cell is refined if a triangle overlaps it or its corners cross the isovalue; a corner value farther than 0.3 from the isovalue is copied from a neighbour where no triangle meets the edge (closed oriented input only; the open-mesh propagation needs `FWNBeta >= 2` and so is inactive in the repair).
+- Hidden gap or wall: two consecutive edge hits with nearly parallel normals (`|n0.n1| >= 0.5`), at least 1e-6 cell apart, and a midpoint on the other side of the isovalue; refined locally (`MaxLocalFraction` 0.5, 2 grow rounds, at least 8 fixable edges) if the width is at least the fixable width, else globally.
+- Post-process: cleanup and removal of splinters (closed components below 0.01 cell^3 or 0.01 cell x area), reduction within 0.05 cell.
+- `SolidifyTooCoarse` (only with `MinVolumeIoU > 0`): a part of at least 4 triangles and diagonal below 16 cells is judged; refused if one result component holds 2 or more parts including a judged one, or its volume differs from the part's by more than 25 % plus `area * cell / 3`.
 
 **Names**: `MeshWindingNumberSolidify`, `WindingContouring.ContourRefined`, `MeshRobustRepairSolidifyGuard.TooCoarse`, `SolidifyReason`.
 
@@ -269,6 +319,14 @@ R6 has three layers: preparation in the repair (hole fill, parameters, budget), 
 - Budgets: `MaxEstimatedTriangles` coarsens alpha and offset together by a factor `k` (`AlphaCoarsening`) so the estimated raw size fits; the optional `WrapTwoPassBudget` replaces the estimate by the pilot's real size (6.7).
 - The repair's cluster mode caps the wrap's Steiner points by counted work (`ClusterStops.WorkCap`).
 
+**Repair side** (`wrap_stage`), in the order used:
+
+- Small input: `SmallInputWrapTriangles` 64 and both input and solidify source below it (and no scale disparity): `alpha` = median of the edges longer than 1e-6 D, divided by `SmallInputWrapEdgeDivisor` (4), if above D/300; `offset = alpha / 10` (300 / 3000). Coarser retries multiply both.
+- Hole fill: at most `WrapFillLoopAlphas` x alpha (internal, 64) and 8 median edges per loop (the size bound of the list above); at most 64 loops; the filled area is measured as the sum of the triangles to the loop's vertex centroid.
+- Options passed to `MeshAlphaWrap`: `RelativeAlpha`/`RelativeOffset` (or `Alpha`/`Offset`), cancel, `WrapMaxEstimatedTriangles` (0), `WrapMaxAlphaCoarsening` (0), `WrapTwoPassBudget` (off), `WrapMaxThreads`.
+- Cluster cap on Steiner points: `(MaxClusterCountedWork - counted - earlier retries - solidify WindingNodes) / 18`; exceeding it stops with `WrapWorkCap`.
+- `CenterInput` (on): the shift per axis is the multiple of the power of two at or above D nearest the box centre (ties up); no shift if not finite, the diagonal is not above 0, the subtraction is inexact or subnormal, or the range is left. The result is moved back, which can differ by one ulp at a few vertices. `SnapToInput` (off; the repair does not set it) snaps at 1/2, 1/4, 1/8.
+
 ### 6.2 Contract of the wrap
 
 - In: `Mesh` (or a point list), `Alpha`, `Offset`. Out: `Result`, a closed 2-manifold mesh enclosing the input, no vertex closer than `Offset` to it in the guaranteed case; `Status` (`Success`, `PointLimitReached`, `Failed`, ...), `Counts`, `PhaseMilliseconds`.
@@ -278,7 +336,7 @@ R6 has three layers: preparation in the repair (hole fill, parameters, budget), 
 
 ```
 setup():
-  alpha, offset from the options; AlphaField (local alpha) if given; contact = ContactTolerance * offset
+  alpha, offset from the options; contact = ContactTolerance * offset           # AlphaField (local alpha) is read while carving, 6.4; the repair sets none
   estimate raw size; if above MaxEstimatedTriangles: coarsening k = the alpha whose estimate is the budget (forcedCoarsening for pass 2)
   box = input bounds expanded by margin = 2 (offset + alpha) + 1e-3 max(D, offset)         # asymmetric on the retry
   dt = Delaunay3(box)         # the 8 box corners as six tetrahedra around the diagonal 0-7; exact predicates, SymbolicPerturbation off (PlanInsert, used by the rounds, does not support it)
@@ -311,6 +369,8 @@ The result is the same for every thread count; the serial loop (`carve_serial`) 
 
 **Invariants**: a Steiner point lies on the offset surface (rule 1: the first entry of the dual edge into the offset volume, found analytically by `AlphaWrapOracle.FirstEntry` over vertex spheres, edge cylinders and face slabs with BVH pruning; a 60-step bisection only if the edge starts inside the offset; rule 2 on the segment to the projection); with the opt-in `PullPinchPoints` (default false, not set by the repair) pinch points may lie in `[Offset, 2 Offset]`; every insertion is rejected if it is closer than `1e-9 alpha` to a vertex or outside the box; rejected rule-1 points make the offset not guaranteed (`rejected_rule1 > 0` fails the result check).
 
+**Constants of the carve.** `AlphaField`: at the facet centroid, `a < alpha` gives `min(alpha, max(a, 3 offset))`, else `alpha` (NaN: `alpha`); a facet is pushed if its radius is above that. `ContactTolerance` 1e-6 offset. `MaxSteinerPoints` 2,000,000. The empty-ball radius used in the loop is `facet_empty_ball`.
+
 **Names**: `refine_and_carve`, `carve_rounds`, `carve_serial`, `facet_empty_ball`, `rule_intersection`, `cell_touches_input`, `rule_projection`, `insert_steiner`, `Delaunay3.Insert`, `MaxSteinerPoints`.
 
 ### 6.5 Refinement at non-manifold spots and for quality
@@ -322,6 +382,12 @@ refine_non_manifold():     # after the carve
 refine_quality():          # RefineMinAngleDegrees = 15 by default, ON in the wrap and in the repair (not to be confused with AlphaWrapQualityPass, off: ImproveWrapQuality on the simplified result)
   quality_point(c, i) for facets with a small angle; insert (which = 4); then refine_non_manifold again
 ```
+
+**Defaults and definitions.** `MaxNonManifoldRounds` 10, `RefineMinAngleDegrees` 15, `MaxQualityRounds` 10; `PullPinchPoints` off (`PullMaxOffsets` 2). A facet is *poor* if not `shortest edge >= 2 R sin(min angle)`.
+
+- **Trial** (`LocalPinchTrials` on): save labels, `remove_pockets`, `make_manifold(seeds)`; seeds are the previous trial's vertices plus those of changed cells (all the first time); the cells moved from Outside to Inside are the pinch spots; the labels are restored unless a full trial moved nothing. An empty local trial is confirmed by a full one, unless `SkipFirstConfirm` (on) applies to the first round; then refinement runs once more.
+- **Pinch point**, first that applies: the projected circumcentre inside the cell (depth `min(offset, alpha - offset)`); the offset crossing on a dual edge to an inside neighbour whose facet radius is at least that depth; the pulled point (`PullPinchPoints`); if forced and a box corner is in the cell, a point projected strictly inside.
+- **Quality point**: `sep = min(offset, alpha - offset)`; the first crossing on the dual edge if at least `sep` from the facet vertex, else the projected circumcentre within `r - sep` and inside the circumsphere.
 
 Counters: `local_trials`, `local_trials_found/confirmed/missed`, `pinch_corner_points`, `quality_points`. After this step the label is manifold unless `make_manifold` has to move cells.
 
@@ -336,6 +402,8 @@ result checks: closed, no bowtie vertex; and only if Status == Success: no box c
 
 `remove_pockets` fills Outside cells enclosed by Inside ones (`pocket_cells`); `make_manifold` flips cells in the stars of non-manifold vertices (`manifold_flips`); `ALPHA_WRAP_MANIFOLD_QUALITY.md` records its quality study.
 
+**How they work.** `remove_pockets` floods Outside from the hull cells; unreached Outside cells become Inside. `make_manifold` queues the vertices of result cells (or the seeds), for at most `100 vertices + 1000` steps (else `Failed`); it fixes the star of each edge with more than 2 result facets, then of the vertex unless its link is one cycle; with two or more outside components it keeps the exterior or one (the box corner first, else the largest volume) and flips the rest, else it joins inside components or flips one outside cell (not a box corner, then a joining one, then the smallest volume). The queue repeats with `remove_pockets` until nothing changes.
+
 ### 6.7 The size of the raw wrap and the two-pass budget (#2430)
 
 The raw wrap has no a-priori size: it follows the offset surface at the density of `alpha`, with rims and sheets close to the input needing triangles of `offset` size. `MaxEstimatedTriangles` estimates it from the input's area and sharp edges (`EstimatedTriangles = EstimateDensity * area / alpha^2 + band and rim terms`), which overshoots the real raw size 1.35 to 6.85 times (census run 50044043296), so no calibration works.
@@ -347,6 +415,17 @@ TwoPassBudget (opt-in, WrapTwoPassBudget; design [ALPHA_WRAP_BUDGET_CORRECTION.m
   pass 2 at k2 if k2 / k1 < 0.9, with forcedCoarsening and a point stop at 1.25 g B steiner1 / n1
   accept at N <= g B and Success; else retry at k3 = sqrt(k1) sqrt(k2); if that is rejected too, keep the pilot (recomputed, deterministic)
 ```
+
+**The estimate** (`AlphaWrapEstimate`, at alpha `a`):
+
+```
+effArea = area + OpenArea;  sheetArea = OpenArea + 0.5 ThinArea;  ratio = min(a / offset, 1e6)
+band = sheetArea * max(0, ratio - 8) * 0.6;  rim = 1.2 (openBoundary + thinRim) + 0.15 thickSharp
+estimate = 3 effArea / a^2 + band / a^2 + rim * ratio / a
+coarsening: with rim or band, c = (R + sqrt(R^2 + 4 B (3 effArea + band))) / (2 B), R = rim * ratio; else sqrt(3 effArea / B); at most max(1, MaxAlphaCoarsening); offset scales with alpha
+```
+
+The second pass also sets a point cap `ceil(1.25 * 1.3 B * steiner1 / N1)` in `[1, MaxSteinerPoints]`, and runs only with `TwoPassBudget`, a positive budget, a coarsening above 1 and a successful first pass with `k1 > 1` and `N1 > 0`.
 
 Measured on 11 open AlphaWrap-path models and a canary (budgets 50k-400k; runs 50096355704 for D2, 50108345630 and 50125071153 for the retry): bit-identical to unbudgeted wherever the size fits, no accepted wrap above 1.3 B, far-area share never worse than one pass, time median 1.4x of one pass (max 3.8x); the retry rescued 6 of 7 stopped or rejected cells. Default off; a default is an owner decision, not made.
 
@@ -361,11 +440,14 @@ after AlphaWrap.Compute() in apply_core:
 else:
   features (AlphaWrapSharpFeatures, off by default; AlphaWrapFeaturePass, key wrap.features): snap raw vertices onto offset planes, creases and 3-plane corners  # BEFORE the simplification
   simplify_wrap(raw)   # key wrap.simplify: 8 slabs, collapses within half the offset (tiers 0.5 and 0.8 of the allowed deviation), quality >= 0.3,
-                       # pass 1 unchecked with KeepClearOf, localized replay only if pass 1 leaves pairs, certified
+                       # KeepClearOf, certified; the retries are below
   ReduceToTarget (WrapTargetTriangles / WrapTargetFactor), ImproveWrapQuality (AlphaWrapQualityPass, off)
   Mesh = wrapped; not_clean_reason(wrapped) must be empty (#2733)
   ThinShellWrap     wrapped input has a boundary, wrap volume <= 2 area offset, input solid (|w| > 0.6 on 32^3) above twice that -> ResultReason, wrap kept in Mesh
 ```
+
+- `WrapTooCoarse` applies with at most 64 parts (1 included), or 2 to 64 parts where not all are within 13 times of the largest, and only for a `Success` or `PointLimitReached` wrap; `WrapPartNotKept` uses the per-part solidify guard with `UsedAlpha`.
+- `SimplifyWithin` (`SimplifyAlphaWrap`, on): tolerance half the offset, quality at least 0.3, 8 slabs, `keepClearOf` the wrap input, self-intersections checked. Reduce; an unclean result gives null. Certify within the distance; else retry sampled (half the distance; failing slabs only, padded by `max(4 gap, 4 maxDistance)`, else whole); else retry at 0.8 of the maximum deviation (localized slabs first, then whole); else the raw wrap is kept.
 
 **Names**: `MeshRobustRepair.apply_core`, `AlphaWrapFallback`, `MeshAlphaWrap.Compute`, `compute_once`, `setup`, `budget_second_pass`, `MeshRobustRepairSolidifyGuard`, `WrapTooCoarse`, `WrapPartNotKept`, `ThinShellWrap`.
 
@@ -375,7 +457,7 @@ else:
 - **Translation dependence (#2965, #2751).** Steiner points are doubles, so near-ties of the refinement depend on absolute coordinates; `CenterInput` (default on) removes this for translates by a lattice multiple. The recheck on master (#2965 comment 7798284929, `CenterInput` on) moved the 2.4x bimodal jump instead of removing it (10 random translations of a 250 m block: 6 in mode A about 28k, 4 in mode B about 68k), and the 1 km pit block dropped from 51.5 s to 32.6 s, still above 20 s. The alpha axis has the same flavour as the translation axis, but no canonical frame exists for a parameter (see the ideas after the table in section 10; none is built).
 - **Time (#2226, #2430).** The wrap and its simplification take 9-29 s on 1094-3213 triangle inputs (#2430 issue text, not re-measured here). Alpha-wrap pipelines re-measured 2026-12-17 (#2226 comment 7807933316, run 50058087446): 860049 from 71.9 to 30.9 s, 40118 from 82.4 to 63.2 s, 500097 24.0 s, 222687 and 69261 under 20 s; one run each.
 - **Refusals (#3019).** 170991 (32 closed + 731 open parts as counted in #3019, D about 262) ends refused with "scale disparity: a part of the input is lost" at every budget and at alpha factors 1 to 0.25; the only `lost_part` call of the whole `Apply()` is the final check on the 40100-triangle wrap result and it returns lost.
-- **Refusals (#3019), 85538.** It is refused by the thin-shell guard from every alpha factor below 2.0 and accepted wraps have a far-area share of at least 0.335 (#3019 comment 7818394989), so that refusal is correct (documented limit). An opt-in retry at alpha x2, then x4 (PR 3054, open, `WrapLostPartRetry`; not on master) passes at x4 for 170991 with a certified Hausdorff of 0.0142 of the diagonal, accepted by the owner 2026-12-18 for the opt-in option.
+- **Refusals (#3019), 85538.** It is refused by the thin-shell guard from every alpha factor below 2.0 and accepted wraps have a far-area share of at least 0.335 (#3019 comment 7818394989), so that refusal is correct (documented limit). The opt-in retry at alpha x2, then x4 (`WrapLostPartRetry`, PR 3054, default off) passes at x4 for 170991 with a certified Hausdorff of 0.0142 of the diagonal, accepted by the owner 2026-12-18 for the opt-in option.
 - A wrap with holes wider than `alpha` lets the ball in; short loops are filled first, long rims are wrapped on both sides.
 
 ### 6.10 Decisions and dropped ideas of R6
@@ -394,12 +476,16 @@ else:
 
 | Check | Where | Rule | `ResultReason` |
 |---|---|---|---|
-| `lost_part` (winding solids) | `apply_checked_whole_once`, also inside R3 and R4 candidates | a closed part of the input of at least `MinComponentDiagonal` of the largest component has no covering in the result's solid, judged relative to the largest component | `LostFarPart` (components far apart) |
+| `lost_part` (winding solids) | `apply_checked_whole_once` (only with `MinVolumeIoU > 0` and a scale disparity), also inside R3 and R4 candidates | a part of the input of at least `MinComponentDiagonal` of the largest component has no covering in the result's solid, judged relative to it | `LostFarPart` (components far apart) |
 | `FirstLost(parts)` (separable parts) | `apply_reported_inner` | no result triangle within 0.25 of the part's diagonal of any sampled vertex of the part | `LostFarOpenPart`, `LostFarPart`, `LostSeparatePart` |
 | Nesting | `apply_reported_inner` | only if `MinVolumeIoU > 0` and an outward shell lies inside another (`nestedOutward > 0`): the readings differ by more than half | `NestingAmbiguous` |
 | Lost area (opt-in) | `MeasureLostArea` | reports, never changes the result | none |
 
 Two different lost-part checks exist and they have different semantics (winding solid versus sampled parts); a diagnostic on one says nothing about the other.
+
+**Definitions.** `lost_part` is `LostComponents` with the largest component as scale: components with a box diagonal of at least `MinComponentDiagonal` (1e-3) of it and positive box volume, the largest 1000 by volume, 32 samples inside each (up to 1024 tries, giving up after 256 without one); lost if at least 8 samples were found and fewer than half are inside the result. `FirstLost` gives `LostFarOpenPart` for an open part, else `LostFarPart` if the parts are far apart, else `LostSeparatePart`, in front of any reason already there. The nesting check uses `min(MinVolumeIoU, 0.5)` as bound, and `MinVolumeIoU` itself if above 1.
+
+**Lost area** (`MeasureLostArea`, if the call succeeded or a result path exists): tolerance = max of the stage term (solidify: 2 cells; wrap: `max(2, 1 + distance)` offsets) and the rounding, plus 64 ulp; 2^19 samples, at most 4 subdivisions; a cancel makes the result false.
 
 **Known failure modes**: a part of the input that the grid or ball does not resolve (a blob or a speck replaces it) is caught only by the per-part guards of R5 and R6 or by these checks (#1882, #1930); `MinComponentDiagonal` and the 0.25 coverage are thresholds with no real-data tuning record (unverified).
 
@@ -466,14 +552,14 @@ Source: `HANDOVER.md` on the data branch `runs/coordinator` and the issue commen
 | `CenterInput` contract "identical up to one ulp after the move back" (#2897, #2905) | R6 wrap | owner 2026-12-17 |
 | AlphaWrap equivalent mutant "insert does not mark N" (#2518) | R6 wrap | accepted by the owner 2026-12-10 (0 differences over 2.67M gates on 150 inputs) |
 | MeshFix (GPL) and fTetWild (MPL-2.0) as references | evaluation | black box on runners only; never read the code |
-| Wrap cap for cluster wraps (59323) | R2, R6 | approved 2026-12-10: stop a cluster wrap past the counted work bound |
+| Wrap cap for cluster wraps (59323, PR #2537) | R2, R6 | approved 2026-12-10: stop a cluster wrap past the counted work bound |
 | Redundant nested outward shell counts as clean in `NotCleanReason` (#2628) | R3, R7 | owner OK 2026-12-12 |
 | Rounding-budget early exit of R4 (#2430 comment 7789021753) | R4 | evaluated, not turned into a PR |
 | C4 and C5 levers of #2226 | R6 | dropped: below the 5 % bar |
 | Thin-sliver acceptance under `StrictRounding` (#2654) | R4 | bound 1e-5 d, only after the #2145 fallback also fails |
 | Clean-return contract across all paths (#2733) | R9 | owner decision; every returned true is clean |
 | `RetryOnSelfIntersections` (#2665) | R5 | default on standalone, off in the repair |
-| Opt-in wrap retry at coarser alpha (#3019, PR 3054, open) | R6 | owner 2026-12-18: accept despite Hausdorff 0.0142 above the pre-registered 1e-2; default off |
+| Opt-in wrap retry at coarser alpha (#3019, PR 3054) | R6 | owner 2026-12-18: accept despite Hausdorff 0.0142 above the pre-registered 1e-2; default off |
 
 ## Tests, oracles and symptoms
 
