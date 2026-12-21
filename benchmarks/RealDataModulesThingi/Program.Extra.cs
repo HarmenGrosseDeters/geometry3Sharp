@@ -244,6 +244,62 @@ static partial class Program
     const long BudgetedRerunWork = GuardedRemesh.DefaultMaxRerunWork;
 
     // mode 3: GuardedRemesh.Run with the work budget BudgetedRerunWork (no size limit). Mode 0: PreventSelfIntersections off (the library default); 1: on (option B); 2: GuardedRemesh.Run (option C: the guard only for a result with a crossing)
+    // ---------------------------------------------------------------- remesh_diag (#2229, group 1 step 3: where do the residual degenerate triangles of the guarded remesher come from?)
+    // Probe, not a module of the release set. The 19 Thingi10K models that the safe path leaves with degenerate triangles (run 48986676899). Per arm: the library remesh recipe of
+    // RemeshOnce (10 BasicRemeshPass, PreventSelfIntersections on, creases at 30 degrees, target as in remesh) with one edit type switched off (Enable*), and after every pass the
+    // number of triangles below the NotCleanReason area floor (1e-12 of the input's diagonal squared), at the end split into tiny (longest edge below 0.01 of the target) and sliver.
+    static void RemeshDiag(DMesh3 mesh, double diag, ulong seed)
+    {
+        if (MeshRobustRepair.NotCleanReason(mesh, true) != "") { refused = "input not clean"; skipped = true; return; }
+        double target = Math.Max(MeanEdge(mesh), diag / 120);
+        row["target_over_diag"] = target / diag;
+        double floorArea = 1e-12 * diag * diag;
+        foreach (string arm in new[] { "floor", "nofloor", "floorpsi", "nofloorpsi" }) {
+            var sw = Stopwatch.StartNew();
+            DMesh3 m = new DMesh3(mesh);
+            var r = new Remesher(m);
+            r.SmoothSpeedT = 0.5;
+            r.SetProjectionTarget(MeshProjectionTarget.Auto(mesh));
+            MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);
+            r.SetTargetEdgeLength(target);
+            r.PreventSelfIntersections = arm.EndsWith("psi");
+            r.MinTriangleAreaRelative = arm.StartsWith("nofloor") ? 0 : 1e-12;
+            if (arm == "noflip") r.EnableFlips = false;
+            if (arm == "nocollapse") r.EnableCollapses = false;
+            if (arm == "nosplit") r.EnableSplits = false;
+            if (arm == "nosmooth") r.EnableSmoothing = false;
+            var perPass = new List<int>();
+            bool to = false;
+            for (int k = 0; k < 10; ++k) {
+                r.BasicRemeshPass();
+                int deg = 0;
+                foreach (int t in m.TriangleIndices()) { if (TriArea(m, t) < floorArea) ++deg; }
+                perPass.Add(deg);
+                if (sw.Elapsed.TotalSeconds > budgetS) { to = true; break; }
+            }
+            row[arm + "_deg_per_pass"] = string.Join(",", perPass);
+            row[arm + "_tris"] = m.TriangleCount;
+            row[arm + "_ms"] = sw.ElapsedMilliseconds;
+            if (to) row[arm + "_timeout"] = true;
+            int tiny = 0, sliver = 0;
+            foreach (int t in m.TriangleIndices()) {
+                if (TriArea(m, t) >= floorArea) continue;
+                m.GetTriVertices(t, ref _va, ref _vb, ref _vc);
+                double l = Math.Max((_va - _vb).Length, Math.Max((_vb - _vc).Length, (_vc - _va).Length));
+                if (l < 0.01 * target) ++tiny; else ++sliver;
+            }
+            row[arm + "_deg_tiny"] = tiny; row[arm + "_deg_sliver"] = sliver;
+            row[arm + "_not_clean"] = Head(MeshRobustRepair.NotCleanReason(Compact(m), true));
+        }
+    }
+    static Vector3d _va, _vb, _vc;
+    static double TriArea(DMesh3 m, int t)
+    {
+        Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+        m.GetTriVertices(t, ref a, ref b, ref c);
+        return 0.5 * (b - a).Cross(c - a).Length;
+    }
+
     static DMesh3 RemeshOnce(DMesh3 input, double target, int mode, out bool timedOut, out GuardedRemeshStatus status, out long guardWork)
     {
         timedOut = false;
