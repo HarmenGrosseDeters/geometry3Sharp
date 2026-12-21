@@ -1,0 +1,93 @@
+# Workflow inventory and runner cost, 2026-12-21
+
+Where the runner time of the 60 workflows in `.github/workflows` goes, measured from the last 1000 runs (about 3.5 days, 2026-12-18 to 2026-12-21) and the job times of sampled runs. The rules that follow from it are in [../qa/benchmark-rules.md](../qa/benchmark-rules.md).
+
+## Findings
+
+- A manual real-data dispatch is the largest single cost. One run of `reduce-meshopt-reference` took 3064 job minutes (66 jobs), one of `offset-blackbox-compare` 2932, `mitered-offset-thingi` up to 1156 for about 80 models, `alpha-defaults` 545 to 681, a full `mesh-offset-thingi` about 420. One CI run of the full stage is about 100 to 150 job minutes.
+- The defaults caused it: `count` was 300 or 0 (the whole list) and shards 12 to 64 in `real-data-modules-thingi`, `remesh-pmp-reference`, `repair-fidelity-thingi`, `reduce-meshopt-reference`, `winding-agreement-thingi`, `printprep-thingi` and the mitered and mesh-offset workflows. A dispatch without arguments was a full run.
+- Of 194 completed manual dispatches of the measurement workflows, 52 ended in under 5 minutes and 14 of those failed (a bad input, a stale ref). A pilot catches such a failure in one job instead of 16 to 64.
+- Setup per shard (checkout, .NET, build, model fetch) is 1.5 to 3.5 minutes. Fetching models is under 30 s, so a cache does not pay. A 64-shard run pays about 3 hours of setup.
+- Packing models by triangle count is a poor cost proxy (Spearman 0.41 against measured time); on the mitered run 50709943039, 41.5 % of the case time gave no result (timeouts at 300 s, out of memory). The cost-balanced shards and the early stop for this are in the work of the mitered thread (branch `claude/mitered-bench-runtime`), not repeated here.
+- The queue is the next cost. On 2026-12-21 at 19:50 UTC, 27 runs were queued and 4 running. Runs of the same workflow wait for each other and for the CI of open PRs; the first job of a mitered run started 15 minutes after the dispatch. Matrix runs hold up to 6 to 8 runners each.
+- `ci.yml` is already staged (quick stage, full stage on label). In the sample the PR jobs `linux-c` (30 min), `linux` (16 min) and `linux-b` (12 min) dominate; the scheduled batch adds `net11`, `netstandard-b` and `isolated` (26, 48, 14 min). 86 of 211 PR runs were cancelled by a newer push. No change proposed here; see the proposals below.
+
+## Measures taken (manual measurement workflows, `tools/dispatch_guard.py`)
+
+- Defaults are a pilot: 5 models, 1 to 2 shards.
+- The first step of the `plan` job refuses a dispatch without `question`, with more than 8 models (or the whole list) without `full_reason`, with empty or thin shards, and while more than 1 other run of the workflow or 5 of all measurement workflows are queued or running (`queue_override` names a reason). It prints the estimated runner minutes.
+- Thirteen workflows are wired: mitered-offset-thingi, mesh-offset-thingi, printprep-thingi, real-data-modules-thingi, real-data-scanned-sets, remesh-pmp-reference, repair-fidelity-thingi, winding-agreement-thingi, offset-blackbox-compare, reduce-meshopt-reference, alpha-defaults, quad-reference, quad-quadwild. The estimate uses measured seconds per case only for the first two (31 and 21 s, from the row counts of runs 50709943039 and 50771492232, setup included); the others print the setup cost only.
+
+## Proposals for the owner (CI gates and schedules, not changed)
+
+- `ci.yml` PR run: 86 of 211 PR runs ended cancelled, and the cancelled runs still spent 44 min of `scope` and 146 min of `full-ci-status` in the 8 sampled runs. Expected saving: a `full-ci-status` job that does not run before the matrix it reports on starts (to be checked in the job's `needs`).
+- `docs.yml` ran 324 times in 3.5 days (27 h wall, 17 cancelled). Expected saving: a `paths` filter on the files `check_docs.py` reads, if the run is on every push.
+- `pages.yml` failed in 21 of 25 runs (every push to master). Fix or restrict before it costs more.
+- `nightly.yml` failed in all 4 runs in the window (50 to 63 job minutes each). A red nightly that nobody acts on is wasted time; decide fix or pause.
+
+## All workflows
+
+Default shards are the new defaults. Job minutes are summed over the jobs of a sampled run.
+
+| Workflow | Name | Trigger | Default shards | Runs (3.5 d) | ok/fail/cancelled | Median wall min | Last run | Job minutes per run (sampled) |
+|---|---|---|---|---|---|---|---|---|
+| abc-chained | ABC chained booleans | workflow_dispatch | - | 0 | 0/0/0 | - | - |  |
+| abc-pairs | ABC pairwise booleans | workflow_dispatch | - | 0 | 0/0/0 | - | - |  |
+| alpha-defaults | Alpha-wrap defaults (800 meshes) | workflow_dispatch | 2 | 5 | 4/0/0 | 63 | 2026-12-21 | 545 to 681 (18 jobs) |
+| benchmark-ab | Benchmark A/B | workflow_dispatch | - | 21 | 12/8/1 | 6 | 2026-12-21 | 5 to 19 (1 job) |
+| boolean-features | Boolean benchmark features and strata | workflow_dispatch | - | 0 | 0/0/0 | - | - |  |
+| boolean-scaling | Boolean thread scaling (phase breakdown at 1 and N threads) | workflow_dispatch | - | 2 | 2/0/0 | 29 | 2026-12-20 |  |
+| boolean-trace | Boolean trace (phase breakdown and sampling profile) | workflow_dispatch | - | 28 | 25/2/1 | 13 | 2026-12-21 | 10 to 91 (2 jobs) |
+| certify-thingi | Certify Thingi10K operations | workflow_dispatch | - | 0 | 0/0/0 | - | - |  |
+| ci | CI | push,pull_request,schedule,workflow_dispatch | - | 411 | 220/13/89 | 22 | 2026-12-21 |  |
+| coverage | Coverage | pull_request,schedule,workflow_dispatch | - | 1 | 1/0/0 | 103 | 2026-12-21 | 135 (6 jobs, 1 run) |
+| determinism | determinism | workflow_call,workflow_dispatch | - | 0 | 0/0/0 | - | - |  |
+| docs | Docs | push,pull_request,workflow_dispatch | - | 324 | 250/0/17 | 2 | 2026-12-21 |  |
+| fillet-abc | Fillet detection on ABC (manual) | workflow_dispatch | - | 0 | 0/0/0 | - | - |  |
+| groundwater-oracle | groundwater-oracle-modflow | workflow_dispatch | - | 0 | 0/0/0 | - | - |  |
+| hex-sliding-realdata | Hex boundary sliding real-data sample (Thingi10K) | workflow_dispatch | 4 | 4 | 0/1/1 | 170 | 2026-12-21 | 6 to 82 |
+| hex-untangler-realdata | Hex untangler real-data sample (Thingi10K) | workflow_dispatch | 4 | 5 | 4/1/0 | 14 | 2026-12-21 | 32 to 39 |
+| lignite-epoch-dig | Lignite epoch dig on NRW terrain (2022 to 2025) | workflow_dispatch | - | 2 | 2/0/0 | 11 | 2026-12-20 |  |
+| mesh-offset-thingi | MeshOffset (SDF + dual contouring) on Thingi10K | workflow_dispatch | 2 | 11 | 9/0/0 | 120 | 2026-12-21 | 417 to 419 (18 jobs, full); 8 to 72 (small) |
+| meshing-recheck-tools | Meshing recheck tools | pull_request,workflow_dispatch | - | 0 | 0/0/0 | - | - |  |
+| mitered-offset-thingi | MeshMiteredOffset on Thingi10K | workflow_dispatch | 2 | 13 | 7/0/2 | 42 | 2026-12-21 | 96 to 1156 (8 jobs) |
+| native-aot | native-aot | pull_request,workflow_dispatch | - | 0 | 0/0/0 | - | - |  |
+| net48-compare | net48 against net10.0 (#929) | workflow_dispatch | - | 0 | 0/0/0 | - | - |  |
+| new-tests-on-base | New tests on base | workflow_call | - | 0 | 0/0/0 | - | - |  |
+| nightly | Nightly | schedule,workflow_dispatch | - | 4 | 0/4/0 | 53 | 2026-12-21 | 58 to 69 (3 jobs) |
+| offset-blackbox-compare | MeshOffset against external offset tools on Thingi10K (black | workflow_dispatch | 2 | 1 | 0/1/0 | 565 | 2026-12-19 | 2932 (18 jobs, 1 run) |
+| offset-blackbox-probe | MeshOffset black-box tools, availability probe (step 0) | workflow_dispatch | - | 0 | 0/0/0 | - | - |  |
+| oracle-index-pilot | Oracle indexes | pull_request,workflow_dispatch | - | 0 | 0/0/0 | - | - |  |
+| pages | Pages (browser demos) | push,schedule,workflow_dispatch | - | 25 | 1/21/2 | 18 | 2026-12-21 |  |
+| printprep-thingi | PrintPrep Thingi10K sweep | workflow_dispatch | 1 | 14 | 11/0/1 | 29 | 2026-12-21 | 22 to 60 (18 jobs) |
+| quad-abc | QuadRemesher on ABC CAD models | workflow_dispatch | - | 0 | 0/0/0 | - | - |  |
+| quad-quadwild | Quad reference comparison (QuadWild, GPL black box) | workflow_dispatch | 2 | 0 | 0/0/0 | - | - |  |
+| quad-reference | Quad reference comparison (Instant Meshes, QuadriFlow) | workflow_dispatch | 2 | 11 | 6/0/4 | 43 | 2026-12-21 | 27 to 181 (15 jobs) |
+| real-data-modules-thingi | Real-data module checks on Thingi10K | workflow_dispatch | 2 | 21 | 14/1/2 | 4 | 2026-12-21 | 0 to 41 (24 jobs); 39 (3 jobs) |
+| real-data-scanned-sets | Real-data checks on Objaverse and Google Scanned Objects | schedule,workflow_dispatch | 1 | 1 | 1/0/0 | 14 | 2026-12-20 |  |
+| reduce-meshopt-reference | Reducer reference (meshoptimizer) on Thingi10K | workflow_dispatch | 1 | 11 | 7/2/2 | 27 | 2026-12-21 | 3064 (66 jobs, 1 run) |
+| region-clipping-corpus | Region clipping corpus | workflow_dispatch | - | 0 | 0/0/0 | - | - |  |
+| remesh-abc | Remesher on ABC CAD models | workflow_dispatch | - | 0 | 0/0/0 | - | - |  |
+| remesh-pmp-reference | Remesher reference (pmp-library) on Thingi10K | workflow_dispatch | 1 | 0 | 0/0/0 | - | - |  |
+| remesh-quality | Remesh quality (Thingi10K) | workflow_dispatch | - | 0 | 0/0/0 | - | - |  |
+| remesh2-reference | Remesh 2.0 reference comparison (meshoptimizer, PMP) | workflow_dispatch | - | 0 | 0/0/0 | - | - |  |
+| repair-fidelity-thingi | Repair fidelity on Thingi10K | workflow_dispatch | 1 | 49 | 40/0/5 | 5 | 2026-12-21 | 0 to 20 (13 jobs) |
+| runtime-watch | Runtime watch | schedule,workflow_dispatch | - | 1 | 1/0/0 | 48 | 2026-12-21 |  |
+| strata-families | Stratified benchmark procedural families | workflow_dispatch | - | 0 | 0/0/0 | - | - |  |
+| t6-cgal | T6 comparison (CGAL EPECK or Geogram) | workflow_dispatch | - | 0 | 0/0/0 | - | - |  |
+| targeted-mesh-abc | Targeted ABC mesh benchmark | workflow_dispatch | - | 0 | 0/0/0 | - | - |  |
+| terrain-basins-nrw | TerrainBasins check on NRW DGM1 tiles | workflow_dispatch | - | 0 | 0/0/0 | - | - |  |
+| terrain-dig-split | Terrain dig self-pair split (measurement, issue 2751) | workflow_dispatch | - | 1 | 1/0/0 | 8 | 2026-12-20 |  |
+| terrain-survey-replay | Terrain survey replay (real-data boolean check, issues 2978  | workflow_dispatch | - | 9 | 6/1/1 | 56 | 2026-12-21 | 45 to 64 (1 job) |
+| tet-cdt-census | Tet CDT census on Thingi10K | workflow_dispatch | 6 | 0 | 0/0/0 | - | - |  |
+| tet-cdt-step1 | Tet CDT step 1 on Thingi10K | workflow_dispatch | 6 | 0 | 0/0/0 | - | - |  |
+| tet-compare | Tet mesher comparison | workflow_dispatch | 4 | 0 | 0/0/0 | - | - |  |
+| tet-sample | Tet meshing runner sample | workflow_dispatch | 6 | 0 | 0/0/0 | - | - |  |
+| tet-tetgen-blackbox | TetGen black-box on Thingi10K (P4(c) reference) | workflow_dispatch | 4 | 0 | 0/0/0 | - | - |  |
+| thingi-contact | Thingi10K contact pairs | workflow_dispatch | - | 0 | 0/0/0 | - | - |  |
+| thingi-pairs | Thingi10K pairs (full runs) | workflow_dispatch | - | 7 | 7/0/0 | 9 | 2026-12-21 | 14 to 18 (4 jobs) |
+| tier-rule | tier-rule | workflow_dispatch | - | 0 | 0/0/0 | - | - |  |
+| untangle-contours | Untangle solidify contours (Thingi10K wrap cases) | workflow_dispatch | - | 0 | 0/0/0 | - | - |  |
+| uvatlas-compare | UV atlas comparison (UVAtlasGenerator vs xatlas) | workflow_dispatch | - | 0 | 0/0/0 | - | - |  |
+| winding-agreement-thingi | FastWindingNumber vs exact winding on Thingi10K | workflow_dispatch | 1 | 0 | 0/0/0 | - | - |  |
+| z3-pilot | Z3 pilot | pull_request,workflow_dispatch | - | 18 | 10/1/0 | 1 | 2026-12-21 |  |
