@@ -1688,6 +1688,16 @@ namespace LigniteDesktop
                     if (a == 0) { ++zero; Index3i f = before.GetTriangle(t); if (onSeam(before.GetVertex(f.a)) && onSeam(before.GetVertex(f.b)) && onSeam(before.GetVertex(f.c))) ++zeroSeam; }
                     else if (a < minArea) minArea = a;
                 }
+                // which triangles still intersect (exact test on the repaired mesh, so touches it counts are in the number too): how many pairs have a triangle of
+                // zero area in doubles, or one with all three corners on the seam
+                var left = MeshRepairMetrics.SelfIntersectionPairs(res);
+                int pairsZero = 0, pairsSeam = 0;
+                bool AllSeam(int t) { Index3i f = res.GetTriangle(t); return onSeam(res.GetVertex(f.a)) && onSeam(res.GetVertex(f.b)) && onSeam(res.GetVertex(f.c)); }
+                foreach (Index2i pair in left) {
+                    if (res.GetTriArea(pair.a) == 0 || res.GetTriArea(pair.b) == 0) ++pairsZero;
+                    if (AllSeam(pair.a) || AllSeam(pair.b)) ++pairsSeam;
+                }
+                Console.WriteLine($"crossing left pairs: {left.Count} intersecting, {pairsZero} with a zero-area triangle, {pairsSeam} with an all-seam triangle");
                 Console.WriteLine($"crossing left at {at.x:R} {at.y:R} {at.z:R} drift {repair.MaxDrift:G3}; input {before.TriangleCount} triangles, {zero} with exactly zero area ({zeroSeam} of them with all 3 corners on the seam), {seamVerts} seam vertices, smallest nonzero area {minArea:G3}; initial {repair.InitialIntersections}, remaining {repair.RemainingIntersections}, stage-1 kept {keep}, degenerate options {degenerate}");
             }
             // (stage 2 has no fold test of its own, stage 1 accepts at most foldBefore + the tolerance: the same limit for the result of either stage; #2904, 21 of 137
