@@ -158,7 +158,7 @@ namespace VolumetricUntanglerBenchmark
             return true;
         }
 
-        sealed class MeshTopologyInfo
+        internal sealed class MeshTopologyInfo
         {
             public bool[] IsBoundaryVtx;
             public List<int> FreeVertices;
@@ -167,7 +167,7 @@ namespace VolumetricUntanglerBenchmark
             public List<int>[] VtxBoundaryQuads;
         }
 
-        static MeshTopologyInfo AnalyzeHexTopology(IReadOnlyList<Vector3d> verts, IReadOnlyList<int[]> hexes)
+        internal static MeshTopologyInfo AnalyzeHexTopology(IReadOnlyList<Vector3d> verts, IReadOnlyList<int[]> hexes)
         {
             int nv = verts.Count;
             var faceMap = new Dictionary<QuadKey, (int count, int[] q, int hid)>(hexes.Count * 6);
