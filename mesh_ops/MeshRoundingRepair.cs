@@ -98,6 +98,11 @@ namespace g3
     /// a budget of its own; a corner that FixedVertexF marks can be moved by it, within the bound like every other. The work of its searches
     /// that make no move is capped for the stage (JointExtensionWastedProposals, JointExtensionWastedProbes: about 32 triangles it cannot repair).
     ///
+    /// Where defects are left even then, the drift around them is measured (MeshRoundingRepairMeasuredDrift.cs, measured_stage): the carried bounds
+    /// add up displacements, and a vertex that slid along a flat crease has used up its bound although the surface has not moved. The distance
+    /// between the surface and the one at the start, both ways, replaces them, and the passes and searches run again within the same bound. A result
+    /// without a defect before is the same with it, bit for bit.
+    ///
     /// Usage: construct with the mesh (modified in place), optionally set FixedVertexF to the vertices whose
     /// position should be kept where possible (eg input vertices), call Apply(). Apply() returns IsClean:
     /// RemainingDegenerate is counted again at the end, RemainingIntersections too if there were any (no
@@ -750,8 +755,9 @@ namespace g3
         internal int GhostsMade, GhostsLost;
         // for tests: edits that Apply makes in this order instead of the repair, each checked by the drift bound only
         // (not by the defects), then it returns; ScriptAccepted says which were applied. Kind: Collapse (A into B, B
-        // kept at P), Move (A to P), MovePair (A to P and B to Q), Flip (the edge A-B), RemoveVertex (A, of valence 3)
-        internal enum ScriptKind { Collapse, Move, Flip, RemoveVertex, MovePair }
+        // kept at P), Move (A to P), MovePair (A to P and B to Q), Flip (the edge A-B), RemoveVertex (A, of valence 3), Measure (no
+        // edit: the records around A replaced by measured ones, measure_component)
+        internal enum ScriptKind { Collapse, Move, Flip, RemoveVertex, MovePair, Measure }
         internal struct ScriptEdit
         {
             public ScriptKind Kind;
@@ -1122,6 +1128,9 @@ namespace g3
             JointProbes = 0;
             PositionSearchProposals = 0;
             MaxDrift = 0;
+            MeasuredDriftRounds = 0;
+            MeasuredDriftParts = 0;
+            keepSnapshot = false;
             refAnchor = new Vector3d[3 * Mesh.MaxTriangleID];
             refCarry = new double[Mesh.MaxTriangleID];
             for_triangles(Mesh, (t) => {
@@ -1315,7 +1324,10 @@ namespace g3
             checkedThreads.Clear();
             if (Script != null) {
                 // (the defects are not counted: the result is not claimed clean)
+                keepSnapshot = NoMeasuredDriftOnThisThread == false;
                 run_script();
+                keepSnapshot = false;
+                drop_snapshot();
                 return false;
             }
 
@@ -1337,6 +1349,8 @@ namespace g3
             // edit can follow (a defect, or coarse coordinates: remove_contact_vertices)
             if (RemoveTinyComponents && FixedHard == false && (pairs.Count > 0 || bad.Count > 0 || InitialFalseContacts > 0 || anyCoarse))
                 measure_due();
+            // (the mesh at the start, for the measured drift: taken with the first edit, like the measurement's)
+            keepSnapshot = NoMeasuredDriftOnThisThread == false && (pairs.Count > 0 || bad.Count > 0);
             // (#2478, lever 1 variant 1A): if every component is already a closed sub-resolution shell that remove_tiny_components
             // is guaranteed to remove with Resolvable == false regardless of any edits, go straight to the removal without burning
             // repair_passes / position_search effort on doomed components (skip when MaxPasses == 0: no passes run anyway)
@@ -1399,6 +1413,10 @@ namespace g3
                 // checked in commit_drift)
                 joint_stage(ref pairs, ref bad);
             }
+            // what is left even then, once more with the drift around it measured instead of carried
+            if (NoMeasuredDriftOnThisThread == false && MaxPasses > 0 && SearchWithoutPasses == false)
+                measured_stage(ref pairs, ref bad);
+            keepSnapshot = false;
             // (a measurement never asked for: dropped with its copy; with CheckOnThisThread taken now and compared)
             if (check)
                 measure_now();
@@ -5256,6 +5274,7 @@ namespace g3
                     case ScriptKind.Collapse: ok = try_collapse(e.A, e.B, e.P); break;
                     case ScriptKind.Move: ok = try_move(e.A, e.P); break;
                     case ScriptKind.MovePair: ok = try_move_pair(e.A, e.P, e.B, e.Q); break;
+                    case ScriptKind.Measure: ok = measure_at(e.A); break;
                     case ScriptKind.Flip: ok = try_flip(Mesh.FindEdge(e.A, e.B)); break;
                     default: ok = try_remove_vertex(e.A); break;
                 }
@@ -7501,7 +7520,9 @@ namespace g3
         // positions per vertex id): a copy of the DMesh3 (thousands of blocks) cost as much in collections as the measurement it
         // saves. The measurement (the connected components and four sums per triangle, on one thread) is saved where the
         // removal never asks: a mesh whose edited components are neither tiny nor thin, as the large results of a boolean
-        bool measureDue, snapshotTaken;
+        // (keepSnapshot: the record is taken and kept to the end of the edits for the measured drift, measured_stage, also where no
+        // measurement is due)
+        bool measureDue, snapshotTaken, keepSnapshot;
         // (the record: per triangle id its corners, -1 for no triangle; per vertex id its position and whether it is a vertex)
         int[] snapTriangles;
         double[] snapPositions;
@@ -7606,7 +7627,7 @@ namespace g3
         // blocks of ids, each id its own slots)
         void snapshot_before_edit()
         {
-            if (measureDue == false || snapshotTaken)
+            if ((measureDue == false && keepSnapshot == false) || snapshotTaken)
                 return;
             snapshotTaken = true;
             int nt = Mesh.MaxTriangleID, nv = Mesh.MaxVertexID;
@@ -7677,7 +7698,8 @@ namespace g3
                 measure_components_before(this, Mesh, Mesh.MaxVertexID, out beforeOfVertex, out befores);
             MeasuredBefore = befores.Count;
             measureDue = false;
-            drop_snapshot();
+            if (keepSnapshot == false)
+                drop_snapshot();
             if (checkBefores != null) {
                 bool same = checkBefores.Count == befores.Count && checkBeforeOfVertex.Length == beforeOfVertex.Length;
                 for (int i = 0; same && i < befores.Count; ++i) {
