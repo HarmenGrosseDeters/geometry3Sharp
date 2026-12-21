@@ -1291,7 +1291,7 @@ namespace geometry3Sharp.Tests
 
         /// <summary>A small bumpy jittered grid: its one-ring area-weighted normals have length near 1e-16, below the absolute
         /// cutoff of <c>Vector3d.Normalize()</c> (2.2e-16), and above it at larger scales.</summary>
-        static DMesh3 TinyBumpyGrid(double h)
+        internal static DMesh3 TinyBumpyGrid(double h)
         {
             const int n = 8;
             var rng = new Random(5);
@@ -1326,6 +1326,7 @@ namespace geometry3Sharp.Tests
                 var r = new RemeshQualityPass(m, start) { MaxDeviation = 0.05 * h * scale }.Compute();
                 Assert.Equal(RemeshQualityStatus.Improved, r.Status);
                 Assert.True(r.Relocations > 0);
+                Assert.True(m.CheckValidity(true, FailMode.ReturnOnly));
                 foreach (int v in m.VertexIndices()) m.SetVertex(v, m.GetVertex(v) / scale);
                 if (first == null) first = m;
                 else Assert.Equal("", Invariance.Difference(first, m));
