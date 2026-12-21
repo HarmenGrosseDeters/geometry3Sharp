@@ -14,6 +14,51 @@ namespace g3
 
         // MinCollapseTriangleAreaRelative -> the absolute area bound, from the bounds of the triangles at the start of the reduction
         // (later bounds are never larger: the bound is the stricter one)
+        // MinComponentVolumeRelative: the vertices and edges of the closed components of near-zero volume are pinned (constraints, created if null),
+        // so no collapse touches them. Their orientation is the sign of a volume that is rounding noise, and a collapse can flip it (#3108, PrintPrep 78533)
+        void freeze_flat_components()
+        {
+            double rel = MinComponentVolumeRelative;
+            if (!(rel > 0))
+                return;
+            var cc = new MeshConnectedComponents(mesh);
+            cc.FindConnectedT();
+            foreach (var comp in cc.Components) {
+                int[] tris = comp.Indices;
+                bool closed = true;
+                var box = AxisAlignedBox3d.Empty;
+                foreach (int t in tris) {
+                    Index3i te = mesh.GetTriEdges(t);
+                    if (mesh.IsBoundaryEdge(te.a) || mesh.IsBoundaryEdge(te.b) || mesh.IsBoundaryEdge(te.c)) { closed = false; break; }
+                    box.Contain(mesh.GetTriBounds(t));
+                }
+                if (!closed || tris.Length == 0)
+                    continue;
+                Vector3d o = box.Center;
+                double vol = 0;
+                foreach (int t in tris) {
+                    Index3i tr = mesh.GetTriangle(t);
+                    Vector3d a = mesh.GetVertex(tr.a) - o, b = mesh.GetVertex(tr.b) - o, c = mesh.GetVertex(tr.c) - o;
+                    vol += a.Dot(b.Cross(c)) / 6.0;
+                }
+                double d = box.DiagonalLength;
+                if (!(Math.Abs(vol) < rel * d * d * d))
+                    continue;
+                if (constraints == null)
+                    constraints = new MeshConstraints();
+                foreach (int t in tris) {
+                    Index3i tr = mesh.GetTriangle(t);
+                    constraints.SetOrUpdateVertexConstraint(tr.a, VertexConstraint.Pinned);
+                    constraints.SetOrUpdateVertexConstraint(tr.b, VertexConstraint.Pinned);
+                    constraints.SetOrUpdateVertexConstraint(tr.c, VertexConstraint.Pinned);
+                    Index3i te = mesh.GetTriEdges(t);
+                    constraints.SetOrUpdateEdgeConstraint(te.a, EdgeConstraint.FullyConstrained);
+                    constraints.SetOrUpdateEdgeConstraint(te.b, EdgeConstraint.FullyConstrained);
+                    constraints.SetOrUpdateEdgeConstraint(te.c, EdgeConstraint.FullyConstrained);
+                }
+            }
+        }
+
         void ensure_min_collapse_area()
         {
             MinCollapseTriangleArea = 0;
@@ -34,6 +79,7 @@ namespace g3
 
         void ensure_reference_normals()
         {
+            freeze_flat_components();
             ensure_min_collapse_area();
             if (PreventFoldOver == false) {
                 refNormals = null; refLengths = null;
