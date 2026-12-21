@@ -47,6 +47,14 @@ namespace gs
 		/// </summary>
 		public double DegenerateAreaFactor = 1e-10;
 
+		/// <summary>
+		/// The rays of ComputeStatistics go through a tree that holds long oblique triangles as several boxes (#2359): the same hits, the same
+		/// result, bit for bit, but the rays of a mesh with many long oblique triangles (a CAD model with long thin strips, rotated off the
+		/// axes) pay for their big boxes in the plain tree (20 to 43 s for 1.4M rays on 718k triangles). null (default): used where at
+		/// least 200 triangles and one per thousand have a box of at least 100 times their area; true: always; false: never (the plain tree).
+		/// </summary>
+		public bool? SplitLongTriangles = null;
+
 		/// <summary> spatial is an optional prebuilt AABB tree of mesh3 (built on demand otherwise) </summary>
 		public MeshRepairOrientation(DMesh3 mesh3, DMeshAABBTree3 spatial = null)
 		{
@@ -358,7 +366,14 @@ namespace gs
             // exactly the same distance (a coplanar copy of a triangle in the component) are told apart by the order of the tree, as before
             bool own = Components.Count > 1;
             DMeshAABBTree3 tree = spatial;
-            if (own) {
+            OrientationRayTree rayTree = null; int[] treeOrder = null;
+            if (SplitLongTriangles ?? OrientationRayTree.Worthwhile(Mesh, c.triangles)) {
+                // (the position in the order is the tie rule: the index in the component's own mesh, or the triangle id)
+                treeOrder = c.triangles.ToArray();
+                if (!own) Array.Sort(treeOrder);
+                rayTree = new OrientationRayTree(Mesh, treeOrder);
+            }
+            if (own && rayTree == null) {
                 // (the vertices shared as in the mesh: one id map for all components, entries reset after each, so no array of the size of the mesh per component)
                 if (subVertexMap == null) {
                     subVertexMap = new int[Mesh.MaxVertexID];
@@ -387,7 +402,7 @@ namespace gs
                 else
                     own = false;
             }
-            if (own == false) {
+            if (own == false && rayTree == null) {
                 tree = spatial ?? Spatial;
                 HashSet<int> tris = new HashSet<int>(c.triangles);
                 tree.TriangleFilterF = tris.Contains;
@@ -424,8 +439,15 @@ namespace gs
 
                     // raycast towards triangle from far-away point
                     int self = own ? i : ti;
-                    int hit_pos = tree.FindNearestHitTriangle(new Ray3d(pos_pt, -normal));
-                    int hit_neg = tree.FindNearestHitTriangle(new Ray3d(neg_pt, normal));
+                    int hit_pos, hit_neg;
+                    if (rayTree != null) {
+                        self = ti;
+                        int hp = rayTree.FindNearestHit(new Ray3d(pos_pt, -normal)), hn = rayTree.FindNearestHit(new Ray3d(neg_pt, normal));
+                        hit_pos = hp < 0 ? DMesh3.InvalidID : treeOrder[hp]; hit_neg = hn < 0 ? DMesh3.InvalidID : treeOrder[hn];
+                    } else {
+                        hit_pos = tree.FindNearestHitTriangle(new Ray3d(pos_pt, -normal));
+                        hit_neg = tree.FindNearestHitTriangle(new Ray3d(neg_pt, normal));
+                    }
                     if (hit_pos != self && hit_neg != self)
                         continue;       // no evidence
                     if (hit_pos == self && hit_neg == self)
@@ -441,7 +463,7 @@ namespace gs
                     c.outFacing += evidence[i];
             }
 
-            if (own == false)
+            if (own == false && rayTree == null)
                 tree.TriangleFilterF = null;
         }
 
