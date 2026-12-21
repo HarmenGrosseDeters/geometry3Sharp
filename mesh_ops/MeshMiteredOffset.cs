@@ -2996,22 +2996,124 @@ namespace gs
             list.Add((tri, u, v));
         }
 
-        // renumbers vertices by coordinates (ties by the old id) and sorts the triangles, each rotated to its lowest vertex, by coordinates
-        static void canonicalize_input_order(ref Vector3d[] verts, ref List<Index3i> tris)
+        // renumbers vertices by a frame-invariant colour (1-WL refinement seeded with the degree and the quantized incident
+        // edge lengths), ties inside a colour class by coordinates and then by the old id, and sorts the triangles, each
+        // rotated to its lowest new id. Only vertices in symmetric classes depend on the frame (#2764).
+        internal static void canonicalize_input_order(ref Vector3d[] verts, ref List<Index3i> tris)
         {
             int nv = verts.Length;
+            int[] colour = invariant_vertex_colours(verts, tris);
             var order = new int[nv];
             for (int i = 0; i < nv; ++i) order[i] = i;
             var v0 = verts;
-            Array.Sort(order, (x, y) => { int c = compare_points(v0[x], v0[y]); return c != 0 ? c : x.CompareTo(y); });
+            Array.Sort(order, (x, y) => {
+                int c = colour[x].CompareTo(colour[y]);
+                if (c != 0) return c;
+                c = compare_points(v0[x], v0[y]);
+                return c != 0 ? c : x.CompareTo(y);
+            });
             var newId = new int[nv];
             var nverts = new Vector3d[nv];
             for (int i = 0; i < nv; ++i) { newId[order[i]] = i; nverts[i] = verts[order[i]]; }
             var nt = new List<Index3i>(tris.Count);
-            foreach (Index3i f in tris) nt.Add(rotate_to_lowest_vertex(nverts, new Index3i(newId[f.a], newId[f.b], newId[f.c])));
+            foreach (Index3i f in tris) nt.Add(rotate_to_lowest_id(new Index3i(newId[f.a], newId[f.b], newId[f.c])));
             nt.Sort((f, g) => { int c = f.a.CompareTo(g.a); if (c != 0) return c; c = f.b.CompareTo(g.b); return c != 0 ? c : f.c.CompareTo(g.c); });
             verts = nverts;
             tris = nt;
+        }
+
+        // Dense colour ranks (0..k-1, ordered by signature, not by id or coordinates) of the vertices: the signature of a
+        // vertex is its degree and the sorted quantized lengths of its edges (isometry invariant up to the quantum), refined
+        // by 1-WL rounds until the number of classes stops growing. Edge lengths are quantized relative to the bounding
+        // diagonal (2^-24), so a rotation's rounding moves a length across a quantum boundary only rarely.
+        static int[] invariant_vertex_colours(Vector3d[] verts, List<Index3i> tris)
+        {
+            int nv = verts.Length;
+            var nbrs = new List<(int v, long q)>[nv];
+            for (int i = 0; i < nv; ++i) nbrs[i] = new List<(int, long)>();
+            var box = new Vector3d(0, 0, 0); var lo = nv > 0 ? verts[0] : box; var hi = lo;
+            for (int i = 1; i < nv; ++i) {
+                Vector3d p = verts[i];
+                if (p.x < lo.x) lo.x = p.x; if (p.y < lo.y) lo.y = p.y; if (p.z < lo.z) lo.z = p.z;
+                if (p.x > hi.x) hi.x = p.x; if (p.y > hi.y) hi.y = p.y; if (p.z > hi.z) hi.z = p.z;
+            }
+            double diag = axis_order_free_length(hi - lo);
+            double inv = diag > 0 && MathUtil.IsFinite(diag) ? 16777216.0 / diag : 0;
+            var seen = new HashSet<long>(g3.EdgeKeyComparer.Instance);
+            foreach (Index3i f in tris) {
+                for (int e = 0; e < 3; ++e) {
+                    int u = e == 0 ? f.a : e == 1 ? f.b : f.c, w = e == 0 ? f.b : e == 1 ? f.c : f.a;
+                    if (u == w) continue;
+                    long key = u < w ? ((long)u << 32) | (uint)w : ((long)w << 32) | (uint)u;
+                    if (!seen.Add(key)) continue;
+                    long q = (long)Math.Floor(axis_order_free_length(verts[u] - verts[w]) * inv);
+                    nbrs[u].Add((w, q)); nbrs[w].Add((u, q));
+                }
+            }
+            var sig = new long[nv][];
+            var colour = new int[nv];
+            for (int i = 0; i < nv; ++i) {
+                var qs = new long[nbrs[i].Count + 1];
+                qs[0] = nbrs[i].Count;
+                for (int k = 0; k < nbrs[i].Count; ++k) qs[k + 1] = nbrs[i][k].q;
+                Array.Sort(qs, 1, qs.Length - 1);
+                sig[i] = qs;
+            }
+            int classes = rank_signatures(sig, colour);
+            for (int round = 0; round < 64; ++round) {
+                for (int i = 0; i < nv; ++i) {
+                    var pairs = new (long q, long c)[nbrs[i].Count];
+                    for (int k = 0; k < pairs.Length; ++k) pairs[k] = (nbrs[i][k].q, colour[nbrs[i][k].v]);
+                    Array.Sort(pairs, (x, y) => { int c = x.c.CompareTo(y.c); return c != 0 ? c : x.q.CompareTo(y.q); });
+                    var s = new long[1 + 2 * pairs.Length];
+                    s[0] = colour[i];
+                    for (int k = 0; k < pairs.Length; ++k) { s[1 + 2 * k] = pairs[k].c; s[2 + 2 * k] = pairs[k].q; }
+                    sig[i] = s;
+                }
+                int next = rank_signatures(sig, colour);
+                if (next == classes) break;
+                classes = next;
+            }
+            return colour;
+        }
+
+        // |d| with the squares summed in increasing order, so that axis permutations and sign flips (the exact isometries of the
+        // coordinate grid) give the same bits
+        static double axis_order_free_length(Vector3d d)
+        {
+            double a = d.x * d.x, b = d.y * d.y, c = d.z * d.z, t;
+            if (a > b) { t = a; a = b; b = t; }
+            if (b > c) { t = b; b = c; c = t; }
+            if (a > b) { t = a; a = b; b = t; }
+            return Math.Sqrt((a + b) + c);
+        }
+
+        // colour[i] = dense rank of sig[i] in lexicographic order; returns the number of distinct signatures
+        static int rank_signatures(long[][] sig, int[] colour)
+        {
+            int n = sig.Length;
+            var idx = new int[n];
+            for (int i = 0; i < n; ++i) idx[i] = i;
+            Array.Sort(idx, (x, y) => {
+                long[] a = sig[x], b = sig[y];
+                int m = Math.Min(a.Length, b.Length);
+                for (int k = 0; k < m; ++k) { int c = a[k].CompareTo(b[k]); if (c != 0) return c; }
+                int d = a.Length.CompareTo(b.Length);
+                return d != 0 ? d : x.CompareTo(y);
+            });
+            int r = -1;
+            for (int k = 0; k < n; ++k) {
+                if (k == 0 || compare_signatures(sig[idx[k - 1]], sig[idx[k]]) != 0) ++r;
+                colour[idx[k]] = r;
+            }
+            return r + 1;
+        }
+
+        static int compare_signatures(long[] a, long[] b)
+        {
+            int m = Math.Min(a.Length, b.Length);
+            for (int k = 0; k < m; ++k) { int c = a[k].CompareTo(b[k]); if (c != 0) return c; }
+            return a.Length.CompareTo(b.Length);
         }
 
         static int compare_points(Vector3d p, Vector3d q)
@@ -3022,11 +3124,11 @@ namespace gs
             return c != 0 ? c : p.z.CompareTo(q.z);
         }
 
-        // the triangle with its vertices cyclically rotated (orientation kept) so that the lowest vertex, by coordinates, comes first
-        static Index3i rotate_to_lowest_vertex(Vector3d[] verts, Index3i f)
+        // the triangle with its vertices cyclically rotated (orientation kept) so that the lowest id comes first
+        static Index3i rotate_to_lowest_id(Index3i f)
         {
-            if (compare_points(verts[f.b], verts[f.a]) < 0 && compare_points(verts[f.b], verts[f.c]) <= 0) return new Index3i(f.b, f.c, f.a);
-            if (compare_points(verts[f.c], verts[f.a]) < 0 && compare_points(verts[f.c], verts[f.b]) < 0) return new Index3i(f.c, f.a, f.b);
+            if (f.b < f.a && f.b <= f.c) return new Index3i(f.b, f.c, f.a);
+            if (f.c < f.a && f.c < f.b) return new Index3i(f.c, f.a, f.b);
             return f;
         }
 
