@@ -45,7 +45,8 @@ namespace g3
     /// funnel algorithm (string pulling; the funnel is due to Lee and Preparata) over the portals of the corridor with exact orientation tests.
     /// The path is the shortest path inside the found corridor, not necessarily the globally shortest one: the corridor comes from a
     /// centroid-based search. Corners are vertices of the mesh. A query point on an edge or vertex (also on a wall, or where two areas
-    /// touch in one vertex) can start into any triangle that holds it. Agents with a radius: shrink the walkable area first (for example with
+    /// touch in one vertex) can start into any triangle that holds it. Lengths are computed with squares: for coordinates below about
+    /// 1e-150 they underflow, <see cref="NavPathResult.Length"/> reads 0 and the corridor choice can differ. Agents with a radius: shrink the walkable area first (for example with
     /// <c>Clipper2Polygons.Offset</c> by minus the radius) and mesh that. One instance can answer many queries; it is not thread safe.
     /// </summary>
     public sealed class NavMeshPath2d

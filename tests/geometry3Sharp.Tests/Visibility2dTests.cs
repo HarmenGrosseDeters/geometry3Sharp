@@ -198,6 +198,17 @@ namespace geometry3Sharp.Tests
             for (int i = 0; i < unit.VertexCount; ++i) Assert.Equal(unit[i] * scale, scaled[i]);
         }
 
+        [Theory]
+        [InlineData(0)]
+        [InlineData(-600)]
+        public void CollinearWallVertices_AreDroppedAtTinyScale(int k)
+        {
+            double s = Math.Pow(2, k);
+            var ring = new[] { (0, 0), (3, 0), (8, 0), (8, 5), (8, 8), (2, 8), (0, 8), (0, 3) };
+            var mesh = Mesh(new Polygon2d(ring.Select(p => new Vector2d(p.Item1 * s, p.Item2 * s))), NoHoles);
+            Assert.Equal(4, new Visibility2d(mesh).Compute(new Vector2d(3 * s, 2 * s)).Polygon.VertexCount);
+        }
+
         [Fact]
         public void Statuses_OutsideAndOnWall()
         {
