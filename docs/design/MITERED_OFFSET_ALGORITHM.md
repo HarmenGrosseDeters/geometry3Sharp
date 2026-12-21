@@ -218,6 +218,29 @@ octree drop: buried prisms, wedges and corners were skipped where the octree pro
              OctreeFellBackNoBenefit (fewer than OctreeMinDropsPerFiller = 10 drops per filler box)
 ```
 
+**The wedge cross-section** (`emit_edge_wedge`; `n1`, `n2` the two face normals on the side being offset):
+
+```
+profile = [0, d n1, ..., d n2]
+if |n1 + n2| > 1e-12:
+   u = normalise(n1 + n2);  m = the lexicographically smaller of n1, n2 (#2051: two collinear wedges then get the same points, bit for bit)
+   c = clamp(u . m, 1e-15, 1)
+   if 1 / c <= MiterLimit:  one apex (d / c) u
+   else: s = (1 - MiterLimit c) / sqrt(1 - c^2)
+         two bevel points d (MiterLimit u +- s w), w the unit part of m orthogonal to u, if sin > 1e-12, |w| > 1e-12, s > min(1e-7 MiterLimit, 1e-6)
+         and the six exact Orient3d tests of the fan at both ends agree; else one apex d MiterLimit u
+else:                               # razor fold, n1 = -n2: an orthogonal bevel cap
+   u = normalise(m x edge), turned away from the third vertex of the first face;  points d (n1 + MiterLimit u), d (n2 + MiterLimit u)
+```
+
+The wedge is dropped unless every fan triangle of the section has the same strict orientation at both ends; a negative one swaps `pa` and `pb`. With per-plane face rules the face points lie on the shifted planes (the same function as the prism caps) and a 4-point apex is moved onto both (only if `1 - (n1.n2)^2 > 1e-6`), unless that inverts the section (#2607). Endpoint planes are clipped where `n . edge < -1e-6` and a profile point passes `1.001 d` along `n`; the clip tolerance is `max(1e-11 d, 1e-15 max|coordinate|)`; a clipped wedge with six times its volume below `1e-12 d^3` is not emitted. Tests: `MeshMiteredOffsetTests.RazorFold_DoubleSided_IsTheSlabExtendedByTheClampedMiter`, `MeshMiteredOffsetSharedCapTests`.
+
+**The shared-cap key** (`WedgeClipBook`): a wedge is booked under `(isNegSide, refTriA, refTriB)`. Two caps are the same polygon if they have the same length and apex and their points are equal in the same or in the reverse order (`same_cap`, bit equality). `Propagate` groups the wedge ends with the same cap at a vertex and, until nothing changes, hands a plane that splits one member's cap (points more than `Eps` on both sides) to the others; a shared wedge clips all planes in the order (normal, origin, offset, patch). Tests: `MeshMiteredOffsetSharedCapTests.Book_*`.
+
+**Clipped corners** (`emit_vertex_corner_clipped`, in units of `d`): needs 3 distinct face planes. Box `[-B, B]^3` with `B = 16` doubled until `>= 4 MiterLimit`; clip tolerance `max(1e-11, 1e-13 B)`; a vertex at `0.5 B` or beyond rejects the corner. Edge planes are `dir . p <= min(0.02, 0.25 |e| / d)` (#2213); a back stop `-nAvg . p <= min(0.01, 0.25 |e| / d)` exists where an axis with `nAvg . n_i > 1e-9` for all `i` is found (normal sum, else negated edge sum, else the dual-cone centroid). A protrusion along `nAvg` beyond `MiterLimit (1 + 1e-5)` is clipped by `nAvg . p <= MiterLimit`, else the oblique outer apices (positive against all normals, 3 planes within `1e-4`) each get such a clamp, and their edge planes relax to `p + 0.02`. The corner is emitted if six times its volume is above `1e-12`.
+
+**Convex C1 corner** (`try_emit_c1_convex_corner`): the same clips at `rhs = 0` for the edge planes, no back stop. A vertex is excluded if it touches a coplanar patch of two or more triangles whose vertex heights spread more than `C1PatchPlanarityUlps` = 64 times the ulp of the largest world coordinate in the work frame (`compute_c1_non_planar_patch_verts`). Profile points of the wedges must satisfy the planes within `1e-6`; vertices snap to the pool of wedge points within `min(1e-6, 0.25 x the smallest pool distance)`, which must exceed `1e-12`. Tests: `MeshMiteredOffsetTests_ConvexC1CornersInternals` (the planarity slack: `CornerLift_NearCoplanarNonPlanarPatch_SkipsTopCornersAndMatchesBound`, `Float32RotatedSubdividedBox_SkipsBentPatches_WhileDoubleKeepsC1`).
+
 **Names**: `append_prism`, `emit_edge_wedge`, `WedgeClipBook`, `emit_vertex_corner_clipped`, `build_bisector_caps`, `build_certified_octree`, `wedge_section_not_inverted` (#2607, reverts an inverted apex), `put_clipped_wall_points_behind_prism_walls` and `WedgeWallBehindPrismEnabled` (#2979, the wall nudge below), `OffsetPrimitiveKind` (`CornerOuter` the clipped corner polyhedron, `CornerOverlapSlab` the deliberate overlap slab of the corner).
 
 Owner decisions of 2026-12-09 that bound this phase [doc, strategy note section 8.8.9]: Saddle Contract A (#2497, the smallest valid miter fill that contains all prisms and wedges) and the first C1 step for strictly convex Tier-1 vertices only (#2510).
@@ -316,6 +339,8 @@ if SafeRounding, RepairRetryOrders > 0 and 1..5 degenerate triangles left (no in
     for variant in 1..min(3, RoundingRetryOrders): repair the saved copy of the result mesh from before the first repair with another edit order (`OrderVariant & 1`: largest bad triangle first, `OrderVariant & 2`: other collapse direction first); first clean result wins
 if refused with RoundingNotClean and d < SmallOffsetLimit (1e-4 of the diagonal): compute_runs runs the whole offset once more with rounding_degenerate_area = min(1e-12, 1e-4 (dWork / diagInput)^2)
 ```
+
+**The repair's constants** (`MeshRoundingRepair`, as P4 and P6 use it): `MaxDisplacement` 1e-5 (P4 lowers it, above), `DegenerateArea` 1e-12, `MaxPasses` 4, `MaxEvaluationsPerDefect` 50, `MaxPairTests` 5,000,000, `PairTestsDefectScale` 20,000, `PairTestsMaxGrowth` 4, `PairTestsMaxParts` 8, `PairTestsPartTriangles` 1000, `MaxStripTriangles` 64, `UlpFactor` 256 and `AbsoluteTolerance` 0 (both 0 under strict rounding), `RemoveTinyComponents` on. Tests: `MeshRoundingRepair*Tests`.
 
 **Names**: `MeshRoundingRepair`, `OrderVariant`, `RoundingRetryOrders`, `RepairRetryOrders`, `RoundingMaxDisplacement`, `RoundingPairTestsDefectScale`, `PairTestsMaxParts`, `AcceptedRemovedVolume`, `compute_runs`.
 
@@ -448,6 +473,6 @@ Constants of P2 to P5 that the sections above do not carry, verified in the code
 - P2 bisector caps: `MaxBisectorVertexValence = 32`; a vertex takes a Voronoi-style cap only if every unique normal has `n_i . nAvg > 0.70` (a strict cone of about 45 degrees half-angle).
 - P1 convex fast path: `ConvexInsetCheckBudget = 2^22` checks.
 - P4: `RoundingMaxPairTests = 5,000,000`, grown with the initial defects by at most `RoundingPairTestsMaxGrowth = 4` (see the P4 decisions).
-- Not described in this document, by choice: the end-cap key of shared caps, the razor-fold bevel, the tie-break of the Moebius case and the 64 ulp planarity slack of the corner emitter. A reader who has to rebuild P2 reads `mesh_ops/MeshMiteredOffset*.cs` and the strategy note for these; they are tracked in #3061.
+- The `DoubleSided` orientation (`orient_manifold_components_deterministically`, P1) is a breadth-first walk over edges with exactly two valid triangles, edges in sorted key order, seeds in triangle order (after the canonical input order). A component that cannot be oriented (a Moebius strip) keeps what the first path to each triangle gave it; there is no other tie-break.
 
 A change to a phase's contract, to a constant named here or to an owner decision updates this file in the same PR (`tools/check_docs.py` checks that the names on the **Names** lines exist, not the claims). A new failure class gets a row in section 9 with its phase. Numbers tagged [run] are dated by their source and are not refreshed unless re-measured.
