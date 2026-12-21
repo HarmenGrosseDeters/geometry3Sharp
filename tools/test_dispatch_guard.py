@@ -89,6 +89,8 @@ class GuardTests(unittest.TestCase):
         self.assertTrue(g.check(env(G_QUESTION="x" * 19), [])[0])
         self.assertEqual(g.check(env(G_QUESTION="x" * 20), [])[0], [])
         self.assertEqual(g.check(env(G_QUESTION="#2729"), [])[0], [])
+        for lax in ("#", "#x", "see #2729", "#2729 ?"):
+            self.assertTrue(g.check(env(G_QUESTION=lax), [])[0], lax)
         two_each = env(G_MODELS="4", G_MODES="Outward", G_FRACTIONS="0.02", G_SHARDS="2")
         self.assertEqual(g.check(two_each, [])[0], [])
         full = env(G_MODELS="9", G_SHARDS="2", G_FULL_REASON=R)
@@ -113,14 +115,19 @@ class GuardTests(unittest.TestCase):
 
     def test_fetch_queue(self):
         lines = {"queued": "5\t.github/workflows/a.yml\n10\t.github/workflows/b.yml\n20\t.github/workflows/a.yml\n4\t.github/workflows/ci.yml\n",
-                 "in_progress": "3\t.github/workflows/c.yml\n", "pending": "2\t.github/workflows/d.yml\n", "waiting": ""}
+                 "in_progress": "3\t.github/workflows/c.yml\n", "pending": "2\t.github/workflows/d.yml\n", "waiting": "1\\t.github/workflows/e.yml\\n"}
         def run(cmd, **kw):
             status = [c for c in cmd if c.startswith("status=")][0][7:]
             return mock.Mock(returncode=0, stdout=lines[status])
         with mock.patch.object(g.subprocess, "run", run):
             q = g.fetch_queue({"GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "10"})
         # own run (10), later runs (20) and ci are not counted
-        self.assertEqual(sorted(q), [("a", "queued"), ("c", "in_progress"), ("d", "pending")])
+        self.assertEqual(sorted(q), [("a", "queued"), ("c", "in_progress"), ("d", "pending"), ("e", "waiting")])
+
+    def test_failed_queue_query_is_reported_as_not_checked(self):
+        failed = mock.Mock(returncode=1, stdout="")
+        with mock.patch.object(g.subprocess, "run", return_value=failed):
+            self.assertIsNone(g.fetch_queue({"GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ID": "10"}))
 
 
 class WorkflowWiringTests(unittest.TestCase):
