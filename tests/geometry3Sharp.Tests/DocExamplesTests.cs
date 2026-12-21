@@ -1191,6 +1191,18 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void ConvexPartition2dExample_PiecesAreConvexAndTileTheRoom()
+        {
+            ConvexPartition2dResult res = ConvexPartition2dExample.RoomWithPillar();
+            Assert.True(res.Ok);
+            // L shape 16x16 minus the 8x8 corner = 192, minus the 3x3 pillar = 183
+            Assert.Equal(183.0, res.Pieces.Sum(p => p.Area), 9);
+            foreach (Polygon2d p in res.Pieces)
+                for (int i = 0; i < p.VertexCount; ++i)
+                    Assert.True(ExactPredicates.Orient2d(p[i], p[(i + 1) % p.VertexCount], p[(i + 2) % p.VertexCount]) > 0);
+        }
+
+        [Fact]
         public void Meshing2DExample_TriangulatesAndRefinesDomainWithHoleAndRegions()
         {
             Triangulation2Result plain = Meshing2DExample.DelaunayPoints();
