@@ -59,6 +59,9 @@ namespace VolumetricUntanglerBenchmark
         public double Phase3TightenMs;
         public double HausdorffMs;
         public double FinalOracleFoldsMs;
+        public double SlideRebuildMs;
+        public double SlideProjectionMs;
+        public double SlideUntangleMs;
         public int UntanglerCalls;
         public long ProjectPointCalls;
         public Vector3d WorstHdPoint;
@@ -772,6 +775,7 @@ namespace VolumetricUntanglerBenchmark
             Vector3d[] RunUntangler(bool[] pinned, Vector3d[] targets, double targetW,
                                     int maxStages, int sweepsPerStage, int polishSweeps, bool applyVerts)
             {
+                var utSw = Stopwatch.StartNew();
                 Vector3d[] outVerts;
                 int stagesUsed, sweepsUsed;
                 bool wasCancelled;
@@ -804,6 +808,7 @@ namespace VolumetricUntanglerBenchmark
                     sweepsUsed = r.SweepsUsed;
                     wasCancelled = r.Status == VolumetricUntangleStatus.Cancelled;
                 }
+                result.SlideUntangleMs += utSw.Elapsed.TotalMilliseconds;
                 result.UntanglerCalls++;
                 result.UntanglerStagesUsed += stagesUsed;
                 result.UntanglerSweepsUsed += sweepsUsed;
@@ -1294,6 +1299,11 @@ namespace VolumetricUntanglerBenchmark
             result.ReflexQuads = rTot;
             result.CollapsedQuads = colTot;
             result.FinalOracleFoldsMs = phaseSw.Elapsed.TotalMilliseconds;
+            result.SlideRebuildMs = result.PrepNormTopoMs;
+            double solveBodyMs = result.Phase0UntangleMs + result.Phase1aInteriorMs + result.Phase1bTargetsCacheMs +
+                result.Phase1cProjMs + result.Phase1dRescueMs + result.Phase1eGnSlideMs +
+                result.Phase2PolishMs + result.Phase3TightenMs;
+            result.SlideProjectionMs = Math.Max(0.0, solveBodyMs - result.SlideUntangleMs);
             result.ProjectPointCalls = System.Threading.Interlocked.Read(ref projectPointCalls);
 
             if (options.TracePhases && cTot > 0) {

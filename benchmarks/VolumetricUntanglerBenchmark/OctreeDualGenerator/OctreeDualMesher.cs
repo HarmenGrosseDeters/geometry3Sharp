@@ -92,6 +92,15 @@ namespace HexMeshSpike
         public int CreaseVerticesSnapped;
         public string OracleReason;
         public double Diagonal;
+        public double PrepBvhMs;
+        public double PrepSurfaceSamplingMs;
+        public double PrepOctreeMs;
+    }
+
+    sealed class PrepPhaseTimings
+    {
+        public double BvhMs;
+        public double SamplingMs;
     }
 
     public sealed class OctreeNode
@@ -407,6 +416,8 @@ namespace HexMeshSpike
                 totalRes.UntangleStages += cr.UntangleStages;
                 totalRes.FitIterations += cr.FitIterations;
                 totalRes.CreaseVerticesSnapped += cr.CreaseVerticesSnapped;
+                totalRes.PrepBvhMs += cr.PrepBvhMs;
+                totalRes.PrepSurfaceSamplingMs += cr.PrepSurfaceSamplingMs;
 
                 if (cr.Status != HexMeshStatus.Success || cr.HexMesh == null)
                 {
@@ -491,8 +502,12 @@ namespace HexMeshSpike
                 workBounds = workMesh.CachedBounds;
             }
 
+            var timings = new PrepPhaseTimings();
+            var bvhSw = Stopwatch.StartNew();
             var tree = new DMeshAABBTree3(workMesh);
             tree.Build();
+            bvhSw.Stop();
+            timings.BvhMs += bvhSw.Elapsed.TotalMilliseconds;
             double workDiag = workBounds.DiagonalLength;
 
             OctreeDualResult result;
@@ -502,10 +517,15 @@ namespace HexMeshSpike
             }
             else
             {
+                var featSw = Stopwatch.StartNew();
                 var features = new TriFeatureCache(workMesh, 30.0);
+                featSw.Stop();
+                timings.SamplingMs += featSw.Elapsed.TotalMilliseconds;
                 result = RunAdaptive(workMesh, tree, features, workBounds, workDiag, inputTopo, opts, timedOut, remainingSeconds,
-                    out _);
+                    out _, timings);
             }
+            result.PrepBvhMs = timings.BvhMs;
+            result.PrepSurfaceSamplingMs = timings.SamplingMs;
 
             if (result.HexMesh != null)
             {
@@ -620,7 +640,8 @@ namespace HexMeshSpike
             OctreeDualOptions opts,
             Func<bool> timedOut,
             Func<double> remainingSeconds,
-            out int culledLeavesOut)
+            out int culledLeavesOut,
+            PrepPhaseTimings timings = null)
         {
             culledLeavesOut = 0;
             int maxDepth = Math.Max(opts.SurfaceDepth, opts.MaxOctreeDepth);
@@ -866,8 +887,14 @@ namespace HexMeshSpike
                         origin.x + (node.X + 0.5 * node.Size) * finestH,
                         origin.y + (node.Y + 0.5 * node.Size) * finestH,
                         origin.z + (node.Z + 0.5 * node.Size) * finestH);
-                    if (bounds.Contains(wc) && tree.WindingNumber(wc) > 0.5)
-                        split = true;
+                    if (bounds.Contains(wc))
+                    {
+                        var wnSw = Stopwatch.StartNew();
+                        bool inside = tree.WindingNumber(wc) > 0.5;
+                        wnSw.Stop();
+                        if (timings != null) timings.SamplingMs += wnSw.Elapsed.TotalMilliseconds;
+                        if (inside) split = true;
+                    }
                 }
 
                 if (split)
@@ -938,7 +965,7 @@ namespace HexMeshSpike
 
                 lastRes = ExtractAndFit(mesh, tree, bounds, diag, inputTopo, opts, nodes, origin, finestH, maxDepth, timedOut,
                     out SpikeHexMesh rawHexForError, out bool rawTopoOk, out List<Vector3d> topoTroublePts,
-                    cullExterior: true, findLeafAt: FindLeafAt);
+                    cullExterior: true, findLeafAt: FindLeafAt, timings: timings);
                 lastRes.DepthUsed = curMaxDepth;
 
                 if (lastRes.Status == HexMeshStatus.Success)
@@ -977,7 +1004,7 @@ namespace HexMeshSpike
                             int maxSplits = Math.Min(1500, Math.Max(1, (capLimit - lastRes.HexMesh.NumHexes) / 8));
                             int adaptMaxD = Math.Min(Math.Min(maxDepth, opts.AdaptiveMaxDepth), curMaxDepth + 1);
                             var errPts = FindErrorPointsSorted(lastRes.HexMesh, tree, feat, errThresh, errThresh,
-                                maxPts: 2500, maxTriSamples: 16000, inputMeshForVerts: mesh);
+                                maxPts: 2500, maxTriSamples: 16000, inputMeshForVerts: mesh, timings: timings);
                             if (fit.hdPct > targetHdPct
                                 && double.IsFinite(fit.worstPt.x) && double.IsFinite(fit.worstPt.y) && double.IsFinite(fit.worstPt.z)
                                 && double.IsFinite(fit.worstClosest.x) && double.IsFinite(fit.worstClosest.y) && double.IsFinite(fit.worstClosest.z)
@@ -1033,7 +1060,7 @@ namespace HexMeshSpike
                             (remainingSeconds == null || remainingSeconds() > 20.0))
                         {
                             int qualMaxD = Math.Min(Math.Min(maxDepth, 7), curMaxDepth + 1);
-                            var errPts = FindErrorPointsSorted(lastRes.HexMesh, tree, feat, 0.007 * diag, 0.007 * diag, maxPts: 600, maxTriSamples: 8000);
+                            var errPts = FindErrorPointsSorted(lastRes.HexMesh, tree, feat, 0.007 * diag, 0.007 * diag, maxPts: 600, maxTriSamples: 8000, timings: timings);
                             double maxErr = errPts.Count > 0 ? Math.Sqrt(errPts[0].d2) : 0.0;
                             if (errPts.Count > 0 && maxErr > 0.008 * diag &&
                                 RefineLeavesAtPoints(errPts, qualMaxD, maxLeavesToSplit: 400) > 0)
@@ -1098,7 +1125,7 @@ namespace HexMeshSpike
                     }
 
                     var geoErrPts = FindErrorPointsSorted(rawHexForError, tree, feat, 0.35 * curCellH, 0.35 * curCellH,
-                        maxPts: 4000, includeExtraShells: inputTopo.Shells == 1, maxTriSamples: 16000);
+                        maxPts: 4000, includeExtraShells: inputTopo.Shells == 1, maxTriSamples: 16000, timings: timings);
                     errPts.AddRange(geoErrPts);
                     errPts.Sort((a, b) => b.d2.CompareTo(a.d2));
 
@@ -1201,14 +1228,20 @@ namespace HexMeshSpike
             int maxPts,
             bool includeExtraShells = false,
             int maxTriSamples = 4000,
-            DMesh3 inputMeshForVerts = null)
+            DMesh3 inputMeshForVerts = null,
+            PrepPhaseTimings timings = null)
         {
             var pts = new List<(Vector3d pt, double d2)>();
             if (hexMesh == null || hexMesh.NumHexes == 0) return pts;
 
+            var feTotalSw = Stopwatch.StartNew();
             DMesh3 skin = hexMesh.ExtractBoundaryDMesh3(out _, out var bQuads);
+            var feBvhSw = Stopwatch.StartNew();
             var skinTree = new DMeshAABBTree3(skin);
             skinTree.Build();
+            feBvhSw.Stop();
+            double feBvhMs = feBvhSw.Elapsed.TotalMilliseconds;
+            if (timings != null) timings.BvhMs += feBvhMs;
 
             if (includeExtraShells && bQuads.Count > 0)
             {
@@ -1345,6 +1378,8 @@ namespace HexMeshSpike
 
             pts.Sort((a, b) => b.d2.CompareTo(a.d2));
             if (pts.Count > maxPts) pts.RemoveRange(maxPts, pts.Count - maxPts);
+            feTotalSw.Stop();
+            if (timings != null) timings.SamplingMs += Math.Max(0.0, feTotalSw.Elapsed.TotalMilliseconds - feBvhMs);
             return pts;
         }
 
@@ -1364,7 +1399,8 @@ namespace HexMeshSpike
             out bool rawTopoOk,
             out List<Vector3d> topoTroublePts,
             bool cullExterior = false,
-            Func<int, int, int, int> findLeafAt = null)
+            Func<int, int, int, int> findLeafAt = null,
+            PrepPhaseTimings timings = null)
         {
             rawHexOut = null;
             rawTopoOk = false;
@@ -1391,6 +1427,7 @@ namespace HexMeshSpike
             {
                 int lc = leaves.Count;
                 var coreKeep = new bool[lc];
+                var cullSw = Stopwatch.StartNew();
                 tree.WindingNumber(bounds.Center); // warm ExactWindingCache before parallel reads
                 Parallel.For(0, lc, li =>
                 {
@@ -1407,6 +1444,8 @@ namespace HexMeshSpike
                     if (bounds.Contains(wc) && tree.WindingNumber(wc) > 0.5)
                         coreKeep[li] = true;
                 });
+                cullSw.Stop();
+                if (timings != null) timings.SamplingMs += cullSw.Elapsed.TotalMilliseconds;
 
                 void MarkLeafSiblings(int parentNid, bool[] mask, bool[] parentDone)
                 {
@@ -1633,6 +1672,7 @@ namespace HexMeshSpike
             }
 
             // Inside selection via exact winding number (warm cache once, then parallel-safe)
+            var selSw = Stopwatch.StartNew();
             var selected = new bool[candidateHexes.Count];
             tree.WindingNumber(bounds.Center);
             if (candidateHexes.Count >= 512)
@@ -1653,6 +1693,8 @@ namespace HexMeshSpike
                         selected[hid] = true;
                 }
             }
+            selSw.Stop();
+            if (timings != null) timings.SamplingMs += selSw.Elapsed.TotalMilliseconds;
             int selCount = 0;
             for (int hid = 0; hid < selected.Length; hid++) if (selected[hid]) selCount++;
 
@@ -1733,7 +1775,10 @@ namespace HexMeshSpike
             rawTopoOk = true;
 
             var rawQual = HexQualityMetrics.Evaluate(hexMesh);
+            var mbdSw = Stopwatch.StartNew();
             double maxRawDist = ComputeMaxBoundaryDistance(hexMesh, tree);
+            mbdSw.Stop();
+            if (timings != null) timings.SamplingMs += mbdSw.Elapsed.TotalMilliseconds;
             bool skipPillow = !opts.ForcePillow && maxRawDist <= 1e-12 * diag && rawQual.MinSJ >= 0.999;
 
             if (!skipPillow)

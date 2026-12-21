@@ -112,6 +112,18 @@ class SummarizeSlidingTests(unittest.TestCase):
         self.assertEqual(r3["exit_code"], 1)
         self.assertEqual(r3["max_cap_feasible"], 20)
 
+    def test_phase_timing_table(self):
+        rows = [
+            dict(make_row(name="1", track="1C-cap20k", hexes="12000", hd_pct="0.8", elapsed_s="10.0"),
+                 note="cap=20000 ph[oct=1.000,samp=2.000,bvh=0.500;s_reb=0.400,s_proj=2.100,s_unt=3.500,s_eval=0.500;r0=0.200/1.000/1.500,r1=0.200/1.100/2.000]"),
+            dict(make_row(name="2", track="1C-cap20k", hexes="15000", hd_pct="0.7", elapsed_s="14.0"),
+                 note="cap=20000 ph[oct=2.000,samp=4.000,bvh=1.000;s_reb=0.600,s_proj=3.000,s_unt=5.000,s_eval=0.800;r0=0.300/1.500/2.500,r1=0.300/1.500/2.500]"),
+        ]
+        r = ss.evaluate(rows, expected_prepared=0)
+        self.assertIn("### Phase Times (s) — median / p90", r["markdown"])
+        self.assertIn("rounds=4", r["markdown"])
+        self.assertIn("1.500 / 1.000", r["markdown"])
+
 
 if __name__ == "__main__":
     unittest.main()

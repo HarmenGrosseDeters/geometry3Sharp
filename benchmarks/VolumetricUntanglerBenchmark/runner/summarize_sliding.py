@@ -141,6 +141,50 @@ def summarize_stage0_paired(stage0_rows, eval_ids, denom):
     }
 
 
+PHASE_RE = re.compile(
+    r"ph\[oct=([0-9.]+),samp=([0-9.]+),bvh=([0-9.]+);"
+    r"s_reb=([0-9.]+),s_proj=([0-9.]+),s_unt=([0-9.]+),s_eval=([0-9.]+)"
+    r"(?:;([^\]]*))?\]"
+)
+ROUND_RE = re.compile(r"r\d+=([0-9.]+)/([0-9.]+)/([0-9.]+)")
+
+
+def parse_phases(note):
+    m = PHASE_RE.search(note or "")
+    if not m:
+        return None
+    rounds = []
+    if m.group(8):
+        for rm in ROUND_RE.finditer(m.group(8)):
+            rounds.append((float(rm.group(1)), float(rm.group(2)), float(rm.group(3))))
+    return {
+        "oct": float(m.group(1)),
+        "samp": float(m.group(2)),
+        "bvh": float(m.group(3)),
+        "s_reb": float(m.group(4)),
+        "s_proj": float(m.group(5)),
+        "s_unt": float(m.group(6)),
+        "s_eval": float(m.group(7)),
+        "rounds": rounds,
+    }
+
+
+def med_p90(vals):
+    if not vals:
+        return None, None
+    s = sorted(vals)
+    med = statistics.median(s)
+    p90 = s[min(len(s) - 1, int(0.90 * (len(s) - 1)))]
+    return med, p90
+
+
+def fmt_mp90(vals):
+    m, p = med_p90(vals)
+    if m is None:
+        return "—"
+    return f"{m:.3f} / {p:.3f}"
+
+
 def evaluate_multicap(sliding_rows, stage0_rows=None, expected_prepared=DENOMINATOR_FIXED):
     stage0_rows = stage0_rows or []
     by_cap = defaultdict(list)
@@ -163,6 +207,7 @@ def evaluate_multicap(sliding_rows, stage0_rows=None, expected_prepared=DENOMINA
     denom = max(expected_prepared, len(eval_ids))
 
     cap_results = {}
+    phase_lines = []
     max_cap_feas = 0
     total_cap_violations = 0
     best_feas_ids = set()
@@ -206,6 +251,17 @@ def evaluate_multicap(sliding_rows, stage0_rows=None, expected_prepared=DENOMINA
             "cap_violations": cap_viol,
             "hex_budget_exceeded": hex_exceed,
         }
+        phs = [p for p in (parse_phases(r.get("note")) for r in eval_r) if p is not None]
+        if phs:
+            r_reb = [rt[0] for p in phs for rt in p["rounds"]]
+            r_proj = [rt[1] for p in phs for rt in p["rounds"]]
+            r_unt = [rt[2] for p in phs for rt in p["rounds"]]
+            phase_lines.append(
+                f"| `{cap // 1000}k` (n={len(phs)}, rounds={len(r_reb)}) | "
+                f"{fmt_mp90([p['oct'] for p in phs])} | {fmt_mp90([p['samp'] for p in phs])} | {fmt_mp90([p['bvh'] for p in phs])} | "
+                f"{fmt_mp90([p['s_reb'] for p in phs])} | {fmt_mp90([p['s_proj'] for p in phs])} | {fmt_mp90([p['s_unt'] for p in phs])} | {fmt_mp90([p['s_eval'] for p in phs])} | "
+                f"{fmt_mp90(r_reb)} | {fmt_mp90(r_proj)} | {fmt_mp90(r_unt)} |"
+            )
 
     det = summarize_determinism([r for r in sliding_rows if r.get("status") not in SKIP_STATUSES])
     reasons = []
@@ -239,6 +295,15 @@ def evaluate_multicap(sliding_rows, stage0_rows=None, expected_prepared=DENOMINA
             f"`{c['med_t']:.3f}s` / `{c['over_20']}/{denom}` ({pct(c['over_20'], denom)}) | "
             f"`{c['max_hexes']}` / `{c['cap_violations']}` / `{c['hex_budget_exceeded']}` |"
         )
+    if phase_lines:
+        md.extend([
+            "",
+            "### Phase Times (s) — median / p90",
+            "",
+            "| Cap | Prep Octree | Prep Sampling | Prep BVH | Slide Rebuild | Slide Proj | Slide Untangle | Slide Eval | Round Rebuild | Round Proj | Round Untangle |",
+            "|:---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        ])
+        md.extend(phase_lines)
     if s0 is not None:
         md.append("")
         md.append(
