@@ -29,21 +29,14 @@ import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-CONFIG_ENV = {"A": {}, "B": {"BENCH_WRAP_BUDGET": "200000", "BENCH_WRAP_TWOPASS": "1"}, "C": {"BENCH_WRAP_ALPHA_REF": "diam", "BENCH_WRAP_BUDGET": "200000", "BENCH_WRAP_TWOPASS": "1"},
-              # the budget with a limit on the coarsening (MeshAlphaWrap.MaxAlphaCoarsening, #846 follow-up, owner 2026-11-17)
-              "D": {"BENCH_WRAP_ALPHA_REF": "diam"},
-              "E": {"BENCH_WRAP_ALPHA_REF": "diam", "BENCH_XFORM": "rot"},
-              # the quality-aware manifold step (MeshAlphaWrap.PullPinchPoints, docs/design/ALPHA_WRAP_MANIFOLD_QUALITY.md)
-              "F": {"BENCH_WRAP_ALPHA_REF": "diam", "BENCH_WRAP_ALPHA_C": "1.2"},
-              # the snap back onto the input (MeshAlphaWrap.SnapToInput, #1478: criterion (a) of the accuracy note, clean on at least 99 %)
-              "G": {"BENCH_XFORM": "rot"},
-              # opt-in localized replay in Reducer (WindingContouring + SimplifyWithin, #2429 / #2226)
-              "H": {"BENCH_LOCALIZED_REPLAY": "1"}}
+CONFIG_ENV = {"A": {}, "B": {"BENCH_WRAP_MAXTHREADS": "1", "BENCH_WRAP_THREADS": "1"}, "C": {"BENCH_WRAP_MAXTHREADS": "2", "BENCH_WRAP_THREADS": "2"},
+              "D": {"BENCH_C2F": "1"}, "E": {"BENCH_C2F": "1", "BENCH_C2F_TAU": "0.5"},
+              "F": {}, "G": {}, "H": {}}
 # the BENCH_REPAIR modes the measurement may run (validated by the workflow and by cmd_run / run_one)
 REPAIR_MODES = ("wrappipe", "robust")
 # the configurations that mean something in each mode (robust reads BENCH_WRAP_BUDGET, BENCH_WRAP_COARSEN_CAP and BENCH_LOCALIZED_REPLAY)
 ROBUST_CONFIGS = "ACDEH"
-UNSET = ("BENCH_WRAP_ALPHA_C", "BENCH_WRAP_TWOPASS", "BENCH_WRAP_ALPHA_REF", "BENCH_XFORM", "BENCH_WRAP_FEATURES", "BENCH_WRAP_BUDGET", "BENCH_WRAP_COARSEN_CAP", "BENCH_WRAP_PULL", "BENCH_WRAP_SNAP", "BENCH_LOCALIZED_REPLAY", "BENCH_FIDELITY")
+UNSET = ("BENCH_WRAP_MAXTHREADS", "BENCH_WRAP_THREADS", "BENCH_C2F", "BENCH_C2F_TAU", "BENCH_WRAP_ALPHA_C", "BENCH_WRAP_TWOPASS", "BENCH_WRAP_ALPHA_REF", "BENCH_XFORM", "BENCH_WRAP_FEATURES", "BENCH_WRAP_BUDGET", "BENCH_WRAP_COARSEN_CAP", "BENCH_WRAP_PULL", "BENCH_WRAP_SNAP", "BENCH_LOCALIZED_REPLAY", "BENCH_FIDELITY")
 
 
 def read_ids(path):

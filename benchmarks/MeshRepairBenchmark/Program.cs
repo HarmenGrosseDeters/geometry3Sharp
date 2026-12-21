@@ -932,7 +932,13 @@ class Program
         // BENCH_WRAP_SNAP=1: MeshAlphaWrap.SnapToInput (#1478, the opt-in snap back onto the input, with its certified Hausdorff report)
         bool snap = Environment.GetEnvironmentVariable("BENCH_WRAP_SNAP") == "1";
         if (snap) wrap.SnapToInput = true;
+        // (#2430 K3c probe) BENCH_WRAP_MAXTHREADS: MeshAlphaWrap.MaxThreads; process CPU time and allocated bytes of the wrap and of the simplification
+        string mt = Environment.GetEnvironmentVariable("BENCH_WRAP_MAXTHREADS");
+        if (mt != null) wrap.MaxThreads = int.Parse(mt, inv);
+        var proc = System.Diagnostics.Process.GetCurrentProcess();
+        double cpu0 = proc.TotalProcessorTime.TotalMilliseconds; long alloc0 = GC.GetTotalAllocatedBytes(true);
         wrap.Compute();
+        proc.Refresh(); r["probe_wrap_cpu_ms"] = proc.TotalProcessorTime.TotalMilliseconds - cpu0; r["probe_wrap_alloc"] = GC.GetTotalAllocatedBytes(true) - alloc0;
         long wrapMs = sw.ElapsedMilliseconds;
         r["wrap_ms"] = wrapMs;
         r["wrap_status"] = wrap.Status.ToString();
@@ -978,12 +984,14 @@ class Program
         if (Environment.GetEnvironmentVariable("BENCH_WRAP_SIMPLIFY") != "0" && !snap) {
             var sp = new System.Collections.Generic.Dictionary<string, long>();
             long t0 = sw.ElapsedMilliseconds;
+            proc.Refresh(); double scpu0 = proc.TotalProcessorTime.TotalMilliseconds; long salloc0 = GC.GetTotalAllocatedBytes(true);
             // (with the wrap's input as KeepClearOf, as MeshRobustRepair.simplify_wrap does since the contact fix; BENCH_WRAP_THREADS:
             // the reduction's threads, 0 = the platform default; the result does not depend on it)
             int threads = int.Parse(Environment.GetEnvironmentVariable("BENCH_WRAP_THREADS") ?? "0");
             result = MeshRobustRepair.SimplifyWithin(raw, 0.5 * wrap.UsedOffset, 0.5 * wrap.UsedOffset, true, never, out int subdiv,
                 MeshRobustRepair.WrapSimplifyMinQuality, true, MeshRobustRepair.WrapSimplifySlabs, threads, sp, input) ?? raw;
             phases["simplify"] = sw.ElapsedMilliseconds - t0;
+            proc.Refresh(); r["probe_simp_cpu_ms"] = proc.TotalProcessorTime.TotalMilliseconds - scpu0; r["probe_simp_alloc"] = GC.GetTotalAllocatedBytes(true) - salloc0;
             foreach (var kv in sp) phases["simplify." + kv.Key] = kv.Value;
             r["pipe_simplified"] = result != raw;
         }
@@ -1004,7 +1012,68 @@ class Program
         Quality(raw, r, "raw", false);
         // (the wrap's own result, also with BENCH_WRAP_FEATURES, whose pass replaces raw above: the bounds are those of the wrap)
         RawWrapBounds(wrap, input, wrap.Result, r);
+        if (Environment.GetEnvironmentVariable("BENCH_C2F") == "1") CoarseToFine(input, raw, wrap.UsedOffset, relAlpha, relOffset, r);
         return result;
+    }
+
+    // (#2430 K3c probe) the coarse-to-fine test: wraps at alpha x2 and x4 (same offset) and the area-weighted agreement of the finer with the
+    // coarser one within tau = BENCH_C2F_TAU offsets. o_share = share of the x1 area within tau of the x2 wrap (the oracle: coarse is enough);
+    // the predictor flags a x2 triangle coarse when the x2 wrap agrees with the x4 wrap there (centroid and corners within tau); pred_share = share of
+    // the x1 area whose nearest x2 triangle is flagged; false_area = share of the x1 area flagged coarse but not within tau of the x2 wrap
+    static void CoarseToFine(DMesh3 input, DMesh3 raw1, double offset, double relAlpha, double relOffset, System.Collections.Generic.Dictionary<string, object> r)
+    {
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+        double tau = double.Parse(Environment.GetEnvironmentVariable("BENCH_C2F_TAU") ?? "1", inv) * offset;
+        DMesh3[] w = new DMesh3[3]; w[0] = raw1;
+        for (int k = 1; k <= 2; ++k) {
+            var sw = Stopwatch.StartNew();
+            var m = new MeshAlphaWrap(input) { RelativeAlpha = relAlpha / (1 << k), RelativeOffset = relOffset };
+            m.Compute();
+            w[k] = m.Result; r["c2f_x" + (1 << k) + "_ms"] = sw.ElapsedMilliseconds; r["c2f_x" + (1 << k) + "_tris"] = m.Result?.TriangleCount ?? 0;
+            r["c2f_x" + (1 << k) + "_status"] = m.Status.ToString();
+            if (w[k] == null || w[k].TriangleCount == 0) return;
+        }
+        var t1 = new DMeshAABBTree3(w[1], true); var t2 = new DMeshAABBTree3(w[2], true);
+        // x2 triangles flagged coarse: x2 agrees with x4 at the centroid and the corners
+        var flag = new bool[w[1].MaxTriangleID];
+        int flagged = 0, tri2 = 0; double flagArea = 0, area2 = 0;
+        Vector3d a = new Vector3d(), b = new Vector3d(), c = new Vector3d();
+        foreach (int tid in w[1].TriangleIndices()) {
+            w[1].GetTriVertices(tid, ref a, ref b, ref c);
+            bool ok = true;
+            foreach (Vector3d q in new[] { (a + b + c) / 3, a, b, c }) {
+                int t = t2.FindNearestTriangle(q);
+                if (t < 0 || Math.Sqrt(MeshQueries.TriDistanceSqr(w[2], t, q)) > tau) { ok = false; break; }
+            }
+            double ar = 0.5 * (b - a).Cross(c - a).Length;
+            flag[tid] = ok; tri2++; area2 += ar; if (ok) { flagged++; flagArea += ar; }
+        }
+        r["c2f_x2_flagged_tri_share"] = (double)flagged / Math.Max(1, tri2); r["c2f_x2_flagged_area_share"] = flagArea / Math.Max(1e-300, area2);
+        // samples on the x1 wrap, area weighted
+        var rnd = new Random(12345); int N = 200000;
+        double total = 0; var tids = new System.Collections.Generic.List<int>(); var cum = new System.Collections.Generic.List<double>();
+        foreach (int tid in w[0].TriangleIndices()) {
+            w[0].GetTriVertices(tid, ref a, ref b, ref c);
+            total += 0.5 * (b - a).Cross(c - a).Length; tids.Add(tid); cum.Add(total);
+        }
+        int oracle = 0, pred = 0, falseCoarse = 0, predOnly = 0;
+        for (int s = 0; s < N; ++s) {
+            double u = rnd.NextDouble() * total;
+            int lo = 0, hi = cum.Count - 1;
+            while (lo < hi) { int mid = (lo + hi) >> 1; if (cum[mid] >= u) hi = mid; else lo = mid + 1; }
+            w[0].GetTriVertices(tids[lo], ref a, ref b, ref c);
+            double r1 = rnd.NextDouble(), r2 = rnd.NextDouble(); if (r1 + r2 > 1) { r1 = 1 - r1; r2 = 1 - r2; }
+            Vector3d p = a + r1 * (b - a) + r2 * (c - a);
+            int t = t1.FindNearestTriangle(p);
+            bool isOracle = t >= 0 && Math.Sqrt(MeshQueries.TriDistanceSqr(w[1], t, p)) <= tau;
+            bool isPred = t >= 0 && flag[t];
+            if (isOracle) oracle++;
+            if (isPred) pred++;
+            if (isPred && !isOracle) falseCoarse++;
+            if (isOracle && !isPred) predOnly++;
+        }
+        r["c2f_oracle_share"] = (double)oracle / N; r["c2f_pred_share"] = (double)pred / N; r["c2f_false_area"] = (double)falseCoarse / N; r["c2f_missed_area"] = (double)predOnly / N;
+        r["c2f_tau_offsets"] = tau / offset; r["c2f_tris_x1"] = raw1.TriangleCount;
     }
 
     // the derived bounds of the MeshAlphaWrap class doc on the raw wrap (after the timing): raw_below_bound = triangles with a min

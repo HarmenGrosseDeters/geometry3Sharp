@@ -172,7 +172,7 @@ namespace gs
             public Vector3d P;
             public uint Seed;
             public bool Fallback;
-            public long TicksIntersection, TicksTouch, TicksEval;
+            public long TicksIntersection, TicksTouch, TicksEval, TicksEb, TicksProj, TicksPlan; public bool RanInter, RanTouch, RanProj, RanPlan;
             public readonly Delaunay3.InsertPlan Plan = new Delaunay3.InsertPlan();
             // uncached initial-vertex distances computed in a parallel phase, written back serially
             public readonly List<(int vertex, double distance)> Distances = new List<(int, double)>();
@@ -182,7 +182,7 @@ namespace gs
             {
                 Key = key; C = c; I = i; Stamp = stamp; N = n;
                 Kind = GateDrop; Which = 0; NewKey = 0; P = Vector3d.Zero; Fallback = false;
-                TicksIntersection = TicksTouch = TicksEval = 0;
+                TicksIntersection = TicksTouch = TicksEval = TicksEb = TicksProj = TicksPlan = 0; RanInter = RanTouch = RanProj = RanPlan = false;
                 Distances.Clear(); Pushes.Clear();
             }
         }
@@ -248,6 +248,7 @@ namespace gs
         {
             WrapStatus status = WrapStatus.Success;
             roundMinSeparation = 1e-9 * alpha;
+            long pbPop = 0, pbEval = 0, pbSel = 0, pbAssign = 0, pbPush5a = 0, pbPush5b = 0, pbCpuEb = 0, pbCpuInter = 0, pbCpuTouch = 0, pbCpuProj = 0, pbCpuPlan = 0, pbCpuEval = 0, nEb = 0, nInter = 0, nTouch = 0, nProj = 0, nPlan = 0, nPlanClash = 0;
             long rounds = 0, largeRounds = 0, kept = 0, deferred = 0, sharedOutside = 0, limitMidRound = 0;
             try {
             while (gates.Count > 0 && status == WrapStatus.Success) {
@@ -264,6 +265,7 @@ namespace gs
                 // 1. pop (the stale test of the serial loop, against the state at the start of the round). A gate whose inside
                 // cell already has a gate in this round is deferred unevaluated: after that gate the cell is carved or
                 // replaced in almost every case, and the deferred gate is then dropped as stale when it is popped again
+                long pb0 = Stopwatch.GetTimestamp();
                 roundGates.Clear();
                 int window = Math.Max(1, Math.Min(RoundWindow, gates.Count / Math.Max(1, RoundQueueDivisor)));
                 ulong[] innerBits = roundInnerBits;
@@ -287,6 +289,7 @@ namespace gs
                 }
                 if (dirtyInnerWords.Count > 0)
                     clear_bits(innerBits, dirtyInnerWords);
+                pbPop += Stopwatch.GetTimestamp() - pb0;
                 if (roundGates.Count == 0) {
                     // (only stale gates and none deferred: the first gate of a cell is never deferred at the pop)
                     continue;
@@ -297,6 +300,8 @@ namespace gs
                 long te = Stopwatch.GetTimestamp();
                 round_for(roundGates.Count, evaluateBody);
                 te = Stopwatch.GetTimestamp() - te;
+                pbEval += te;
+                long pb3 = Stopwatch.GetTimestamp();
                 // 3. select in heap order
                 int keptInsertions = 0;
                 bool rejectedInRound = false;
@@ -307,6 +312,12 @@ namespace gs
                 for (int k = 0; k < roundGates.Count; ++k) {
                     RoundGate g = roundGates[k];
                     cpuEval += g.TicksEval; cpuIntersection += g.TicksIntersection; cpuTouch += g.TicksTouch;
+                    pbCpuEval += g.TicksEval; pbCpuEb += g.TicksEb; pbCpuInter += g.TicksIntersection; pbCpuTouch += g.TicksTouch; pbCpuProj += g.TicksProj; pbCpuPlan += g.TicksPlan;
+                    if (g.TicksEb > 0) nEb++;
+                    if (g.RanInter) nInter++;
+                    if (g.RanTouch) nTouch++;
+                    if (g.RanProj) nProj++;
+                    if (g.RanPlan) nPlan++;
                     bool clash = anyMarked && (bit_is_set(markBits, g.C) || (g.N >= 0 && bit_is_set(markBits, g.N)));
                     if (!clash && anyMarked && g.Kind == GateInsert) {
                         List<int> reads = g.Plan.Reads;
@@ -371,6 +382,7 @@ namespace gs
                 }
                 if (dirtyMarkWords.Count > 0) clear_bits(markBits, dirtyMarkWords);
                 if (dirtyOutsideWords.Count > 0) clear_bits(outBits, dirtyOutsideWords);
+                pbSel += Stopwatch.GetTimestamp() - pb3;
                 // (the evaluation's wall time, split by its CPU time, so that the parts add up to the phase as in the serial loop)
                 if (cpuEval > 0) {
                     ticksIntersection += MathUtil.ToLongSaturating((double)te * cpuIntersection / cpuEval);
@@ -401,8 +413,12 @@ namespace gs
                     }
                 }
                 ticksInsert += Stopwatch.GetTimestamp() - t2;
+                pbAssign += Stopwatch.GetTimestamp() - t2;
                 // 5. the new gates (computed in parallel from the state after the round, pushed in heap order), then the deferred
+                long pb5 = Stopwatch.GetTimestamp();
                 round_for(roundKept.Count, pushBody);
+                long pb5b = Stopwatch.GetTimestamp();
+                pbPush5a += pb5b - pb5;
                 foreach (RoundGate g in roundKept) {
                     if (g.Kind == GateRequeue) {
                         gates.Push(g.NewKey, g.C, g.I, g.Stamp);
@@ -413,6 +429,7 @@ namespace gs
                 }
                 foreach (RoundGate g in roundDeferred)
                     gates.Push(g.Key, g.C, g.I, g.Stamp);
+                pbPush5b += Stopwatch.GetTimestamp() - pb5b;
                 kept += roundKept.Count;
                 deferred += roundDeferred.Count;
             }
@@ -423,6 +440,17 @@ namespace gs
             }
             // (diagnostics: rounds, kept and deferred gates, kept carvings sharing their outside cell with an earlier one of
             // their round, point limits reached in the middle of a round after a rejected insertion of that round)
+            {
+                double us = 1e6 / Stopwatch.Frequency;
+                add_count("probe_wall_pop_us", (long)(pbPop * us)); add_count("probe_wall_eval_us", (long)(pbEval * us));
+                add_count("probe_wall_select_us", (long)(pbSel * us)); add_count("probe_wall_assign_apply_us", (long)(pbAssign * us));
+                add_count("probe_wall_push5a_us", (long)(pbPush5a * us)); add_count("probe_wall_push5b_us", (long)(pbPush5b * us));
+                add_count("probe_cpu_eval_us", (long)(pbCpuEval * us)); add_count("probe_cpu_eb_us", (long)(pbCpuEb * us));
+                add_count("probe_cpu_inter_us", (long)(pbCpuInter * us)); add_count("probe_cpu_touch_us", (long)(pbCpuTouch * us));
+                add_count("probe_cpu_proj_us", (long)(pbCpuProj * us)); add_count("probe_cpu_plan_us", (long)(pbCpuPlan * us));
+                add_count("probe_n_eb", nEb); add_count("probe_n_inter", nInter); add_count("probe_n_touch", nTouch);
+                add_count("probe_n_proj", nProj); add_count("probe_n_plan", nPlan);
+            }
             add_count("rounds", rounds);
             // (rounds large enough for the parallel phases, whatever the thread count)
             add_count("round_parallel", largeRounds);
@@ -527,7 +555,9 @@ namespace gs
             int c = g.C, i = g.I;
             Vector3d from, to;
             if (TraverseByEmptyBall) {
+                long tEb = Stopwatch.GetTimestamp();
                 double r = facet_empty_ball(c, i, out from, out to);
+                g.TicksEb = Stopwatch.GetTimestamp() - tEb;
                 if (!(r > alpha_at(c, i))) { g.Kind = GateDrop; return; }
                 if (r != g.Key) { g.Kind = GateRequeue; g.NewKey = r; return; }
             } else {
@@ -536,21 +566,26 @@ namespace gs
             long t0 = Stopwatch.GetTimestamp();
             bool crossing = rule_intersection(from, to, out Vector3d p);
             long t1 = Stopwatch.GetTimestamp();
-            g.TicksIntersection = t1 - t0;
+            g.TicksIntersection = t1 - t0; g.RanInter = true;
             bool touching = !crossing && cell_touches_input(c, g);
-            g.TicksTouch = Stopwatch.GetTimestamp() - t1;
+            g.TicksTouch = Stopwatch.GetTimestamp() - t1; g.RanTouch = !crossing;
             if (crossing) {
                 g.Kind = GateInsert; g.Which = 1;
             } else if (touching) {
                 g.Which = 2;
-                if (!rule_projection(c, i, to, out p, g)) { g.Kind = GateRejected; return; }
+                long tPr = Stopwatch.GetTimestamp();
+                bool projOk = rule_projection(c, i, to, out p, g);
+                g.TicksProj = Stopwatch.GetTimestamp() - tPr; g.RanProj = true;
+                if (!projOk) { g.Kind = GateRejected; return; }
                 g.Kind = GateInsert;
             } else {
                 g.Kind = GateCarve;
                 return;
             }
             g.P = p;
+            long tPl = Stopwatch.GetTimestamp();
             dt.PlanInsert(p, c, roundMinSeparation, g.Plan, walkSeed);
+            g.TicksPlan = Stopwatch.GetTimestamp() - tPl; g.RanPlan = true;
         }
 
         // the writes of a kept gate (disjoint from those of the other kept gates of its round)
