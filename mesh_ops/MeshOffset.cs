@@ -108,8 +108,16 @@ namespace gs
         public double RelativeCellSize = 0.25;
         /// <summary> the band the certificate tries to reach, in mesh units; if not positive, half the cell size </summary>
         public double BandTolerance = 0;
-        /// <summary> how often a result triangle is split (into 4) for the band certificate before its bound is taken as it is; negative is InvalidParameters. When MaxBandSplitDepth &gt;= 6, MeshOffset.Compute() also continues qualifying depth-0 failing leaves (all centre &lt;= tol) up to 3 extra levels (capped at depth 12, budgeted) with the same proven bound; CertifyBand uses extraCertDepth = 0 </summary>
+        /// <summary> how often a result triangle is split (into 4) for the band certificate before its bound is taken as it is; negative is InvalidParameters </summary>
         public int MaxBandSplitDepth = 6;
+        /// <summary>
+        /// Opt-in (default 0 = disabled, #3134 K4 Step 1): extra split levels (up to depth 12) allowed strictly on qualifying
+        /// depth-0 failing leaves (all centre &lt;= tol, at most 64 + tris/50 triangles, single reused collector, global budget
+        /// 524288 evaluations, CancelF). Negative is InvalidParameters. With default 0, output matches master bit for bit and agrees
+        /// with CertifyBand at the same MaxBandSplitDepth. When &gt; 0, BandCertified / BandDeviation / UncertifiedTriangles can
+        /// tighten, RefineUncertified and FallbackToFinerCell may produce a different mesh, and CertifyBand still uses extraCertDepth = 0.
+        /// </summary>
+        public int ExtraCertifyDepth = 0;
         /// <summary>
         /// The dense grid runs while it has at most this many nodes (and 2^28); above that the narrow-band (sparse) grid runs (#2624), bounded by MaxStoredNodes instead. About 17 bytes per node are alive together (distance, field,
         /// side) plus the contouring's cells: about 1.1 GB at the default 64 million. Grids above 2^28 nodes (2 GB of doubles, the
@@ -288,7 +296,7 @@ namespace gs
             bool finer = CellSize > 0 ? CellSize < 0.5 * ad : RelativeCellSize < 0.5;
             if (!finer || !(RelativeCellSize > 0 || CellSize > 0)) return false;
             var o = new MeshOffset(new DMesh3(Mesh), Distance) {
-                CellSize = 0, RelativeCellSize = 0.5, BandTolerance = BandTolerance, MaxBandSplitDepth = MaxBandSplitDepth,
+                CellSize = 0, RelativeCellSize = 0.5, BandTolerance = BandTolerance, MaxBandSplitDepth = MaxBandSplitDepth, ExtraCertifyDepth = ExtraCertifyDepth,
                 MaxGridNodes = MaxGridNodes, MaxStoredNodes = MaxStoredNodes, MaxStoredNodesForRetry = MaxStoredNodesForRetry, MaxCellRefinements = MaxCellRefinements,
                 MaxRefinementNodes = MaxRefinementNodes, RetryAtSuggestedCell = RetryAtSuggestedCell, UseParallel = UseParallel, CancelF = CancelF,
                 RefineUncertified = RefineUncertified };
@@ -312,7 +320,7 @@ namespace gs
             var sw = System.Diagnostics.Stopwatch.StartNew();
             double tol = (BandTolerance > 0) ? BandTolerance : 0.5 * UsedCellSize;
             var o = new MeshOffset(new DMesh3(Mesh), Distance) {
-                CellSize = CellSize > 0 ? 0.5 * CellSize : 0, RelativeCellSize = 0.5 * RelativeCellSize, BandTolerance = tol, MaxBandSplitDepth = MaxBandSplitDepth,
+                CellSize = CellSize > 0 ? 0.5 * CellSize : 0, RelativeCellSize = 0.5 * RelativeCellSize, BandTolerance = tol, MaxBandSplitDepth = MaxBandSplitDepth, ExtraCertifyDepth = ExtraCertifyDepth,
                 MaxGridNodes = MaxGridNodes, MaxStoredNodes = MaxStoredNodes, MaxStoredNodesForRetry = MaxStoredNodesForRetry, MaxCellRefinements = MaxCellRefinements,
                 MaxRefinementNodes = MaxRefinementNodes, RetryAtSuggestedCell = RetryAtSuggestedCell, UseParallel = UseParallel, CancelF = CancelF };
             FinerCellTried = true;
@@ -390,7 +398,7 @@ namespace gs
                 return fail(Status.InvalidParameters);      // (a Distance above 2^900 was InvalidInput through the extent check, #1786)
             // (#1786: a negative depth never reached the end of the band splitting, which CertifyBand refuses; a NaN or -infinity cell
             // size fell back to RelativeCellSize silently)
-            if (MaxBandSplitDepth < 0 || double.IsNaN(CellSize) || double.IsNegativeInfinity(CellSize))
+            if (MaxBandSplitDepth < 0 || ExtraCertifyDepth < 0 || double.IsNaN(CellSize) || double.IsNegativeInfinity(CellSize))
                 return fail(Status.InvalidParameters);
             if (!(BandTolerance >= 0 || BandTolerance < 0) || double.IsInfinity(BandTolerance))
                 return fail(Status.InvalidParameters);
@@ -711,7 +719,7 @@ namespace gs
             int unc;
             var badTriangles = (RefineUncertified && !suppressRefine) ? new List<int>() : null;
             double dev = band_deviation(mesh, tree, result, d, tol, MaxBandSplitDepth, UseParallel, out unc, badTriangles,
-                MaxBandSplitDepth >= 6 ? ExtraCertifyDepth : 0, CancelF);
+                ExtraCertifyDepth, CancelF);
             phase("band");
             if (badTriangles != null && unc > 0 && dev > tol && dcLast != null && NonManifoldTriangles == 0 && !CancelF()) {
                 // up to three rounds: half the cell around the uncertified triangles, then a quarter and an eighth of it around those still uncertified (and the cells of the earlier rounds)
@@ -838,7 +846,7 @@ namespace gs
             if (!MeshRobustRepair.HasDegenerateTriangles(first) && MeshRobustRepair.HasDegenerateTriangles(second)) { RefineRejectReason = "degenerate triangle"; return null; }
             int unc2;
             double dev2 = band_deviation(input, tree, second, d, tol, MaxBandSplitDepth, UseParallel, out unc2, newBad,
-                MaxBandSplitDepth >= 6 ? ExtraCertifyDepth : 0, CancelF);
+                ExtraCertifyDepth, CancelF);
             if (!(dev2 < dev || (dev2 == dev && unc2 < unc))) { RefineRejectReason = "bound not lower"; return null; }
             dev = dev2; unc = unc2;
             RefineRejectReason = ""; priorRegion = region; RefinedCells = region.Count; NonManifoldTriangles = 0; SelfIntersectionFree = dc.SelfIntersectionFree;
@@ -910,7 +918,7 @@ namespace gs
         /// The band certificate of docs/design/MESH_OFFSET.md (section 4, option A item 3) for any surface: an upper bound B,
         /// proven, of |sd(x) - distance| over every point x of the triangles of surface, sd the signed distance to input
         /// (positive outside; input closed, outward, without self-intersections, as for MeshOffset). Triangles whose bound
-        /// exceeds tolerance are split into 4 for the check, up to maxDepth times (extraCertDepth = 0; MeshOffset.Compute adds ExtraCertifyDepth = 3 for qualifying leaves when MaxBandSplitDepth &gt;= 6). Returns false for invalid arguments
+        /// exceeds tolerance are split into 4 for the check, up to maxDepth times (extraCertDepth = 0; MeshOffset.Compute adds ExtraCertifyDepth when opted in &gt; 0). Returns false for invalid arguments
         /// (deviation infinite); otherwise deviation is B and the result says whether B &lt;= tolerance. Not scale-normalized:
         /// the bound uses range-guarded hardware-double certified bounds (MO-1..MO-4, CTB-1/CTB-2) falling back to outward-rounded
         /// intervals outside the normal double range, so it is valid at any scale, while its value depends on the rounding there.
@@ -999,8 +1007,6 @@ namespace gs
             }
         }
 
-        /// <summary> extra split levels allowed strictly on qualifying depth-0 failing leaves (zero mesh change, same proven ExactInterval bound) </summary>
-        const int ExtraCertifyDepth = 3;
         const int MaxExtraLeavesPerTri = 8192;
         const long MaxTotalExtraEvals = 524288;
 

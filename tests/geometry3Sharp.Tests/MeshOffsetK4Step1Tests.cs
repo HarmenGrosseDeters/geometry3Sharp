@@ -246,50 +246,60 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void MeshOffset_ExtraCertDepth_CertifiesEndToEnd_PreservesMesh_AndIsInvariant()
+        public void MeshOffset_ExtraCertDepth_OptIn_PreservesDefaultAndMesh_AndIsInvariant()
         {
-            // Unit box inset by d = -0.4 with cell = 0.2 (12 triangles): at depth 6 the bound is 0.002329 > tol = 0.002,
-            // while MaxBandSplitDepth = 6 (+ ExtraCertifyDepth = 3) certifies at depth 7 (0.001165 <= 0.002) with zero mesh change.
+            // Unit box inset by d = -0.4 with cell = 0.2 (12 triangles): at depth 6 the bound is 0.002329 > tol = 0.002.
+            // Default ExtraCertifyDepth == 0 matches master bit for bit and agrees with CertifyBand(..., maxDepth: 6).
+            // Opt-in ExtraCertifyDepth = 3 certifies at depth 7 (0.001165 <= 0.002) with zero mesh change when
+            // RefineUncertified and FallbackToFinerCell are both false.
             DMesh3 box = UnitBox();
             const double d = -0.4, cell = 0.2, tol = 0.002;
 
-            var o5 = new MeshOffset(box, d) { CellSize = cell, BandTolerance = tol, MaxBandSplitDepth = 5, RefineUncertified = false, FallbackToFinerCell = false, UseParallel = false };
-            Assert.True(o5.Compute());
-            Assert.Equal(MeshOffset.Status.Success, o5.ResultStatus);
-            Assert.False(o5.BandCertified);
-            Assert.True(o5.UncertifiedTriangles > 0);
+            var oNeg = new MeshOffset(box, d) { CellSize = cell, BandTolerance = tol, ExtraCertifyDepth = -1 };
+            Assert.False(oNeg.Compute());
+            Assert.Equal(MeshOffset.Status.InvalidParameters, oNeg.ResultStatus);
 
-            var o6 = new MeshOffset(box, d) { CellSize = cell, BandTolerance = tol, MaxBandSplitDepth = 6, RefineUncertified = false, FallbackToFinerCell = false, UseParallel = false };
-            Assert.True(o6.Compute());
-            Assert.Equal(MeshOffset.Status.Success, o6.ResultStatus);
-            Assert.True(o6.Result.IsClosed());
-            Assert.True(o6.SelfIntersectionFree);
-            Assert.True(o6.BandCertified, $"Expected certified, got dev={o6.BandDeviation:R}, unc={o6.UncertifiedTriangles}");
-            Assert.Equal(0, o6.UncertifiedTriangles);
-            Assert.True(o6.BandDeviation <= tol, $"dev={o6.BandDeviation:R} > tol={tol:R}");
+            var oOff = new MeshOffset(box, d) { CellSize = cell, BandTolerance = tol, MaxBandSplitDepth = 6, RefineUncertified = false, FallbackToFinerCell = false, UseParallel = false };
+            Assert.Equal(0, oOff.ExtraCertifyDepth);
+            Assert.True(oOff.Compute());
+            Assert.Equal(MeshOffset.Status.Success, oOff.ResultStatus);
+            Assert.False(oOff.BandCertified);
+            Assert.True(oOff.UncertifiedTriangles > 0);
+            Assert.False(MeshOffset.CertifyBand(box, oOff.Result, d, tol, out double devPlain, out int uncPlain, maxDepth: 6, parallel: false));
+            Assert.Equal(uncPlain, oOff.UncertifiedTriangles);
+            Assert.Equal(BitConverter.DoubleToInt64Bits(devPlain), BitConverter.DoubleToInt64Bits(oOff.BandDeviation));
 
-            // Zero mesh change vs MaxBandSplitDepth = 5 (which does not enable ExtraCertifyDepth)
-            Assert.Equal("", Invariance.Difference(o5.Result, o6.Result));
+            var oOn = new MeshOffset(box, d) { CellSize = cell, BandTolerance = tol, MaxBandSplitDepth = 6, ExtraCertifyDepth = 3, RefineUncertified = false, FallbackToFinerCell = false, UseParallel = false };
+            Assert.True(oOn.Compute());
+            Assert.Equal(MeshOffset.Status.Success, oOn.ResultStatus);
+            Assert.True(oOn.Result.IsClosed());
+            Assert.True(oOn.SelfIntersectionFree);
+            Assert.True(oOn.BandCertified, $"Expected certified, got dev={oOn.BandDeviation:R}, unc={oOn.UncertifiedTriangles}");
+            Assert.Equal(0, oOn.UncertifiedTriangles);
+            Assert.True(oOn.BandDeviation <= tol, $"dev={oOn.BandDeviation:R} > tol={tol:R}");
 
-            // Plain CertifyBand at maxDepth = 6 (extraCertDepth = 0) fails on the exact same mesh.
-            Assert.False(MeshOffset.CertifyBand(box, o6.Result, d, tol, out double devPlain, out int uncPlain, maxDepth: 6, parallel: false));
-            Assert.True(uncPlain > 0);
-            Assert.True(devPlain > tol);
+            // Zero mesh change vs ExtraCertifyDepth = 0 (with RefineUncertified = false and FallbackToFinerCell = false).
+            Assert.Equal("", Invariance.Difference(oOff.Result, oOn.Result));
 
             // Serial == parallel bit-for-bit
-            var o6Par = new MeshOffset(box, d) { CellSize = cell, BandTolerance = tol, MaxBandSplitDepth = 6, RefineUncertified = false, FallbackToFinerCell = false, UseParallel = true };
-            Assert.True(o6Par.Compute());
-            Assert.True(o6Par.BandCertified);
-            Assert.Equal("", Invariance.Difference(o6.Result, o6Par.Result));
-            Assert.Equal(BitConverter.DoubleToInt64Bits(o6.BandDeviation), BitConverter.DoubleToInt64Bits(o6Par.BandDeviation));
+            var oOnPar = new MeshOffset(box, d) { CellSize = cell, BandTolerance = tol, MaxBandSplitDepth = 6, ExtraCertifyDepth = 3, RefineUncertified = false, FallbackToFinerCell = false, UseParallel = true };
+            Assert.True(oOnPar.Compute());
+            Assert.True(oOnPar.BandCertified);
+            Assert.Equal("", Invariance.Difference(oOn.Result, oOnPar.Result));
+            Assert.Equal(BitConverter.DoubleToInt64Bits(oOn.BandDeviation), BitConverter.DoubleToInt64Bits(oOnPar.BandDeviation));
 
-            // Reuse
-            DMesh3 first = o6.Result;
-            double firstDev = o6.BandDeviation;
-            Assert.True(o6.Compute());
-            Assert.True(o6.BandCertified);
-            Assert.Equal("", Invariance.Difference(first, o6.Result));
-            Assert.Equal(BitConverter.DoubleToInt64Bits(firstDev), BitConverter.DoubleToInt64Bits(o6.BandDeviation));
+            // Reuse (on -> on -> off)
+            DMesh3 first = oOn.Result;
+            double firstDev = oOn.BandDeviation;
+            Assert.True(oOn.Compute());
+            Assert.True(oOn.BandCertified);
+            Assert.Equal("", Invariance.Difference(first, oOn.Result));
+            Assert.Equal(BitConverter.DoubleToInt64Bits(firstDev), BitConverter.DoubleToInt64Bits(oOn.BandDeviation));
+
+            oOn.ExtraCertifyDepth = 0;
+            Assert.True(oOn.Compute());
+            Assert.False(oOn.BandCertified);
+            Assert.Equal(BitConverter.DoubleToInt64Bits(oOff.BandDeviation), BitConverter.DoubleToInt64Bits(oOn.BandDeviation));
 
             // Exact 2^k scale frames (2^-10, 2^10, plus any exact non-identity unit frame) keep bit-identical mesh and scaled bound.
             int checkedFrames = 0;
@@ -307,6 +317,7 @@ namespace geometry3Sharp.Tests
                     CellSize = sim.ApplyLength(cell),
                     BandTolerance = sim.ApplyLength(tol),
                     MaxBandSplitDepth = 6,
+                    ExtraCertifyDepth = 3,
                     RefineUncertified = false,
                     FallbackToFinerCell = false,
                     UseParallel = true
@@ -314,10 +325,105 @@ namespace geometry3Sharp.Tests
                 Assert.True(os.Compute(), sim.Name);
                 Assert.Equal(MeshOffset.Status.Success, os.ResultStatus);
                 Assert.True(os.BandCertified, sim.Name);
-                Assert.Equal("", Invariance.Difference(o6.Result, Invariance.MappedBack(os.Result, sim)));
-                Assert.Equal(BitConverter.DoubleToInt64Bits(o6.BandDeviation), BitConverter.DoubleToInt64Bits(os.BandDeviation / sim.Scale));
+                Assert.Equal("", Invariance.Difference(first, Invariance.MappedBack(os.Result, sim)));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(firstDev), BitConverter.DoubleToInt64Bits(os.BandDeviation / sim.Scale));
             }
             Assert.True(checkedFrames >= 2);
+        }
+
+        [Fact]
+        public void BandDeviation_ExtraCertDepth_CentreEqualToTol_IsCollected()
+        {
+            // Kills G2 (centre <= tol -> centre < tol): pass tol equal to the exact computed centre bound at depth 0.
+            DMesh3 input = UnitBox();
+            DMeshAABBTree3 tree = Tree(input);
+            DMesh3 surf = AboveAt(1.105);
+            const double d = 0.1;
+            Vector3d cen = (1.0 / 3.0) * (new Vector3d(0.2, 0.2, 1.105) + new Vector3d(0.8, 0.2, 1.105) + new Vector3d(0.5, 0.8, 1.105));
+            MeshOffset.signed_distance_bounds(input, tree, cen, out double sLo, out double sHi);
+            ExactInterval D = ExactInterval.Of(d);
+            double tolExact = Math.Max((ExactInterval.Of(sHi) - D).Hi, (D - ExactInterval.Of(sLo)).Hi);
+
+            MeshOffset.BandEvaluationsForTests = 0;
+            MeshOffset.band_deviation(input, tree, surf, d, tolExact, 0, false, out int unc0, null, extraCertDepth: 0);
+            long evals0 = MeshOffset.BandEvaluationsForTests;
+            Assert.Equal(1, unc0);
+
+            MeshOffset.BandEvaluationsForTests = 0;
+            MeshOffset.band_deviation(input, tree, surf, d, tolExact, 0, false, out int unc1, null, extraCertDepth: 1);
+            long evals1 = MeshOffset.BandEvaluationsForTests;
+            Assert.Equal(1, unc1);
+            // When collected, pass 2 replays pass 1 (+1), evaluates 4 children (+4), and runs the tighten step (+1);
+            // when skipped (centre < tol), pass 2 aborts after the single collector eval (+1).
+            Assert.True(evals1 >= evals0 + 5, $"Expected leaf with centre == tol to be collected: evals0={evals0}, evals1={evals1}");
+        }
+
+        [Fact]
+        public void BandDeviation_ExtraCertDepth_KeepsSmallerLeafBound_WhenSubtreeBoundIsWider()
+        {
+            // Kills G4 (best = Math.Min(lf.Dev, e) -> best = e): on a multi-leaf maxDepth = 1 triangle over [10,11]^3,
+            // k1/k2 start slightly above k0.Dev and shrink by ~0.0117 at extra = 1, while k0's child rounding exceeds k0.Dev by 4.58e-16.
+            // So newDev < dev[ti] accepts the pass-2 update, and Math.Min(lf.Dev, e) keeps k0.Dev instead of k0.e.
+            const double off = 10.0;
+            DMesh3 input = DegenerateFamilies.Box(new Vector3d(off, off, off), new Vector3d(off + 1.0, off + 1.0, off + 1.0));
+            DMeshAABBTree3 tree = Tree(input);
+            Vector3d v0 = new Vector3d(off + 0.5, off + 0.5, off + 0.97);
+            Vector3d v1 = new Vector3d(off + 0.48, off + 0.5, off + 1.11);
+            Vector3d v2 = new Vector3d(off + 0.52, off + 0.5, off + 1.11);
+            var surf = new DMesh3();
+            surf.AppendTriangle(surf.AppendVertex(v0), surf.AppendVertex(v1), surf.AppendVertex(v2));
+
+            // Pick d where k0.Dev and k1.Dev are nearly equal (k1.Dev ~ 1e-14 above k0.Dev) and tol = max leaf centre error.
+            const double d = 0.05166666666666501;
+            Vector3d l0 = new Vector3d(1, 0, 0), l1 = new Vector3d(0, 1, 0), l2 = new Vector3d(0, 0, 1);
+            Vector3d m01 = 0.5 * (l0 + l1), m12 = 0.5 * (l1 + l2), m20 = 0.5 * (l2 + l0);
+            double tol = 0;
+            foreach (var k in new[] { (l0, m01, m20), (m01, l1, m12), (m20, m12, l2), (m01, m12, m20) }) {
+                Vector3d p0 = k.Item1.x * v0 + k.Item1.y * v1 + k.Item1.z * v2;
+                Vector3d p1 = k.Item2.x * v0 + k.Item2.y * v1 + k.Item2.z * v2;
+                Vector3d p2 = k.Item3.x * v0 + k.Item3.y * v1 + k.Item3.z * v2;
+                Vector3d cen = (1.0 / 3.0) * (p0 + p1 + p2);
+                MeshOffset.signed_distance_bounds(input, tree, cen, out double sLo, out double sHi);
+                ExactInterval D = ExactInterval.Of(d);
+                double pc = Math.Max((ExactInterval.Of(sHi) - D).Hi, (D - ExactInterval.Of(sLo)).Hi);
+                if (pc > tol) tol = pc;
+            }
+
+            double dev0 = MeshOffset.band_deviation(input, tree, surf, d, tol, 1, false, out int unc0, null, extraCertDepth: 0);
+            double dev1 = MeshOffset.band_deviation(input, tree, surf, d, tol, 1, false, out int unc1, null, extraCertDepth: 1);
+            Assert.Equal(1, unc0);
+            Assert.Equal(1, unc1);
+            Assert.True(dev1 < dev0, $"Expected k1/k2 shrink to lower triangle bound: dev0={dev0:R}, dev1={dev1:R}");
+
+            // At d = 0.05166666666666501, k0.Dev = 0.08166666666666447 (k0.e = 0.08166666666666491, +4.44e-16).
+            // Under G4 (best = e), dev1 jumps by ~4.44e-16, exceeding k0Expected + 1e-16.
+            double dev0Expected = 0.08166666666668447;
+            double k0Expected = 0.08166666666666447;
+            Assert.True(Math.Abs(dev0 - dev0Expected) < 1e-13, $"Unexpected dev0={dev0:R}");
+            Assert.True(dev1 <= k0Expected + 1e-16, $"Extra cert regressed k0 leaf bound (G4): dev1={dev1:R}, expected<={k0Expected:R}, diff={dev1 - k0Expected:E3}");
+        }
+
+        [Fact]
+        public void BandDeviation_ExtraCertDepth_ReachesDepth12_FromMaxDepth9()
+        {
+            // Kills G10 (12 - maxDepth -> 11 - maxDepth): only a small corner region fails at depth 9 (<< 8192 leaves),
+            // staying uncertified at depth 11 (extra = 2) and certifying at depth 12 (extra = 3).
+            DMesh3 input = UnitBox();
+            DMeshAABBTree3 tree = Tree(input);
+            const double d = 0.1, tol = 0.001, gap = 1e-5;
+            var surf = new DMesh3();
+            surf.AppendTriangle(
+                surf.AppendVertex(new Vector3d(0.45, 0.45, 1.1)),
+                surf.AppendVertex(new Vector3d(0.50, 0.45, 1.1)),
+                surf.AppendVertex(new Vector3d(0.475, 0.493, 1.1 + tol - gap)));
+
+            double dev2 = MeshOffset.band_deviation(input, tree, surf, d, tol, 9, false, out int unc2, null, extraCertDepth: 2);
+            Assert.Equal(1, unc2);
+            Assert.True(dev2 > tol, $"Expected depth 11 to stay uncertified: dev2={dev2:R}");
+
+            double dev3 = MeshOffset.band_deviation(input, tree, surf, d, tol, 9, false, out int unc3, null, extraCertDepth: 3);
+            Assert.Equal(0, unc3);
+            Assert.True(dev3 <= tol, $"Expected depth 12 to certify: dev3={dev3:R}");
         }
 
         // ------------------------------------------------------------------ Item B: EarlyRefusalVolThicknessFactor
@@ -514,6 +620,35 @@ namespace geometry3Sharp.Tests
             Assert.Equal(MeshOffset.Status.NotResolved, oSub.ResultStatus);
             Assert.True(oSub.EarlyRefusedVolThickness);
             Assert.True(oSub.VolumetricThickness > 0, $"Subnormal box produced zero VolumetricThickness: {oSub.VolumetricThickness:R}");
+        }
+
+        [Fact]
+        public void EarlyRefusal_MidpointOrigin_MatchesExactNonDyadicBoundary()
+        {
+            // Kills G11 (vc = midpoint -> vc = mb.Min): off-origin box with non-dyadic coordinates (BooleanFuzzShapes.Box preserves
+            // exact vertices, unlike TrivialBox3Generator which rounds via Center/Extent).
+            // Here vtMid = 0.05357142857142859 and vtMin = 0.05357142857142856, so at factor = nextafter(0.04/vtMid, +inf),
+            // 0.04 >= factor * vtMid is false (Empty) while 0.04 >= factor * vtMin is true (NotResolved).
+            Vector3d mn = new Vector3d(0.1, 0.1, 0.1);
+            Vector3d mx = new Vector3d(1.1, 1.1, 0.16);
+            DMesh3 box = BooleanFuzzShapes.Box(mn, mx);
+            Vector3d mid = 0.5 * mn + 0.5 * mx;
+            double v6 = 0, area = 0;
+            foreach (int t in box.TriangleIndices()) {
+                Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+                box.GetTriVertices(t, ref a, ref b, ref c);
+                Vector3d ac = a - mid, bc = b - mid, cc = c - mid;
+                v6 += ac.Dot(bc.Cross(cc));
+                area += 0.5 * (bc - ac).Cross(cc - ac).Length;
+            }
+            double vtMid = (2.0 * Math.Abs(v6) / 6.0) / area;
+            const double d = -0.04;
+            double factorAboveMid = BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(0.04 / vtMid) + 1);
+            var o = new MeshOffset(box, d) { RelativeCellSize = 0.5, EarlyRefusalVolThicknessFactor = factorAboveMid, UseParallel = false };
+            Assert.False(o.Compute());
+            Assert.Equal(MeshOffset.Status.Empty, o.ResultStatus);
+            Assert.False(o.EarlyRefusedVolThickness);
+            Assert.Equal(BitConverter.DoubleToInt64Bits(vtMid), BitConverter.DoubleToInt64Bits(o.VolumetricThickness));
         }
     }
 }
