@@ -96,7 +96,13 @@ static class Program
             return 0;
         }
         try {
+            Dictionary<string, long> stageTimes = null;
             var repair = new MeshRobustRepair(new DMesh3(mesh)) { SafeRounding = rounding };
+            {   // (#2359: wall time between the stages of MeshAutoRepair, summed over its runs; benchmark fields only)
+                var stageMs = new Dictionary<string, long>(); var stageSw = new System.Diagnostics.Stopwatch();
+                repair.ConfigureRepair = r => { stageSw.Restart(); r.OnStage = (name, m) => { stageMs[name] = (stageMs.TryGetValue(name, out long o) ? o : 0) + stageSw.ElapsedMilliseconds; stageSw.Restart(); }; };
+                stageTimes = stageMs;
+            }
             var sw = Stopwatch.StartNew();
             bool ok = repair.Apply();
             row["apply_ms"] = sw.ElapsedMilliseconds;
@@ -115,6 +121,7 @@ static class Program
             row["thin_removed"] = repair.ThinComponentsRemoved;
             row["used_input"] = repair.UsedInput;
             foreach (var kv in repair.PhaseMilliseconds) row["ms_" + kv.Key.Replace('.', '_')] = kv.Value;
+            if (stageTimes != null) foreach (var kv in stageTimes) row["rs_" + kv.Key] = kv.Value;
             // (#2359 re-profile: the last exact resolve round's rounding record, and the separation rounding's; benchmark fields only)
             foreach (var pr in new[] { ("rr", repair.ExactResolveRounding), ("sr", repair.SeparatedRounding) }) {
                 if (pr.Item2 == null) continue;
