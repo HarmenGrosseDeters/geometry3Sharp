@@ -482,10 +482,11 @@ namespace gs
                 // Try the 0.5*h halving (sparse if dense exceeds MaxRefinementNodes/MaxGridNodes) whenever it fits within refinement limits,
                 // before jumping straight to the 0.25*h RetryAtSuggestedCell grid. If the sparse halving overflows halvingLimit,
                 // laterTooLarge() falls through to RetryAtSuggestedCell at the previous cell.
+                bool wouldHaveRetriedDense = RetryAtSuggestedCell && !retriedAtSuggested && GridFits(0.25 * h);
                 if (allowHalving && refinements < MaxCellRefinements && !withinLimits) halvingRefused = true;
                 if (allowHalving && refinements < MaxCellRefinements && withinLimits) {
                     ++refinements;
-                    if (!denseNextFits && !sparseHalvingRan) {
+                    if (!denseNextFits && !sparseHalvingRan && wouldHaveRetriedDense) {
                         sparseHalvingRan = true;
                         sparseBaseH = h;
                     }
@@ -499,7 +500,8 @@ namespace gs
                 double retryH = (sparseHalvingRan && 0.25 * sparseBaseH < h) ? 0.25 * sparseBaseH : 0.25 * h;
                 bool retryDense = GridFits(retryH);
                 if (RetryAtSuggestedCell && !retriedAtSuggested && (retryDense || !(emptyUseSparse && emptyStored * 4 > retryCap))) {
-                    // one grid at the suggested cell (a quarter of the last dense cell, or of h if no sparse halving is still ahead of it): the halvings are over or were limited, this step is bounded by MaxGridNodes (MaxStoredNodes on the sparse grid) alone
+                    // One grid at the suggested cell: 0.25 * sparseBaseH if a sparse halving replaced a fitting dense retry and is still coarser than 0.25 * sparseBaseH;
+                    // otherwise 0.25 * h (including after two sparse halvings, where h == 0.25 * sparseBaseH, so retryH == h0 / 16).
                     retriedAtSuggested = true; RetriedAtSuggestedCell = true; halvingFailed = false;   // (the verdict of the retry grid is not "limited")
                     refinements = MaxCellRefinements;   // no more halvings from here
                     hPrev = h; lastIsRetry = true; laterGrid = true;
@@ -510,7 +512,7 @@ namespace gs
                     return true;
                 }
                 RefinementLimited = halvingFailed || (refinements < MaxCellRefinements && !withinLimits);
-                SuggestedCellSize = retryH * sInv;
+                SuggestedCellSize = 0.25 * h * sInv;
                 fail(Status.NotResolved);
                 return false;
             };

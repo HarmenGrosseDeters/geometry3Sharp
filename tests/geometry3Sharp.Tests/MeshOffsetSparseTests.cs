@@ -568,6 +568,41 @@ namespace geometry3Sharp.Tests
             Assert.Equal(MeshOffset.Status.Empty, o.ResultStatus);
         }
 
+        // Review item 1: sparseBaseH is only recorded when the sparse halving replaces a fitting dense retry, so a grid where
+        // 0.25*h does not fit MaxGridNodes still retries at 0.25*h and proves Empty (same verdict as master).
+        [Fact]
+        public void SphereEmpty_AtSmallMaxGridNodes_IsEmpty()
+        {
+            var o = new MeshOffset(Sphere(), -0.99) { RelativeCellSize = 0.5, MaxGridNodes = 50000, MaxRefinementNodes = 20000 };
+            o.Compute();
+            Assert.Equal(MeshOffset.Status.Empty, o.ResultStatus);
+        }
+
+        // Review item 2 (kills mutant a2): after two sparse halvings where the first replaced a fitting dense retry,
+        // h == h0/4 == 0.25*sparseBaseH, so the retry runs at 0.25*h == h0/16 (not 0.25*(h0/2) == h0/8).
+        [Fact]
+        public void TwoSparseHalvings_RetryUsesSixteenthOfBaseCell()
+        {
+            double d = -0.249, rc = 0.25, h0 = rc * Math.Abs(d);
+            var o = new MeshOffset(Box(), d) { RelativeCellSize = rc, MaxRefinementNodes = 20000, MaxGridNodes = 3000000 };
+            o.Compute();
+            Assert.True(o.RetriedAtSuggestedCell);
+            Assert.Equal(h0 / 16.0, o.UsedCellSize);
+        }
+
+        // Review item 3 (kills mutant e): without RetryAtSuggestedCell, SuggestedCellSize stays master's 0.25 * UsedCellSize (a quarter of the last cell).
+        [Fact]
+        public void NoRetry_AfterSparseHalving_SuggestsQuarterOfLastCell()
+        {
+            double d = -0.245, rc = 0.25, h0 = rc * Math.Abs(d);
+            var o = new MeshOffset(Box(), d) { RelativeCellSize = rc, MaxRefinementNodes = 20000, RetryAtSuggestedCell = false, MaxCellRefinements = 1 };
+            o.Compute();
+            Assert.Equal(MeshOffset.Status.NotResolved, o.ResultStatus);
+            Assert.True(o.UsedSparseGrid);
+            Assert.Equal(h0 / 2.0, o.UsedCellSize);
+            Assert.Equal(h0 / 8.0, o.SuggestedCellSize);
+        }
+
         // a refused halving followed by a refused retry is still RefinementLimited; UsedSparseGrid names the grid of UsedCellSize
         [Fact]
         public void RefusedHalvingThenRefusedRetry_IsRefinementLimited()
