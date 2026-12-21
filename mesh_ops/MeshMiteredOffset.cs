@@ -1488,10 +1488,10 @@ namespace gs
             }
 
             CancelledTrianglePairs = cancelledPairs;
-            if (LeaveOutCoveredLines && nonPositivePolyhedron == false && (Mode != OffsetModes.Outward || usedSingleMeshOutward)) {
+            if (LeaveOutCoveredLines) {
                 bool inputChecked = true;
-                if (Mode == OffsetModes.Inward) {
-                    // (Outward: checked above.) The boolean below no longer sees every cell of the input, so its winding numbers are checked alone
+                if (Mode == OffsetModes.Inward || (Mode == OffsetModes.Outward && usedSingleMeshOutward == false)) {
+                    // (Outward in one mesh: checked above.) The boolean below no longer sees every cell of the input, so its winding numbers are checked alone
                     ExactMeshBoolean pre = new_input_check(workMesh);
                     inputChecked = pre.Compute();
                     if (inputChecked == false && pre.Status == ExactMeshBoolean.BooleanStatus.Cancelled) {
@@ -1506,8 +1506,10 @@ namespace gs
                         return resolve_self_overlapping_work_mesh(workMesh, dWork, roundingMaxDisp, resolvedSelfOverlap,
                             out res, out booleanRoundingClean, out refWorkMesh, out refBoundaryEdges);
                 }
-                if (inputChecked)
+                if (inputChecked) {
                     booleanOp.CoverMesh = combined;
+                    booleanOp.CoversMayBeNegative = nonPositivePolyhedron;
+                }
             }
             PiecesStageHook?.Invoke(workMesh, combined);
             bool booleanOk = booleanOp.Compute();

@@ -2752,6 +2752,8 @@ namespace g3
             cull(boxes, trees);
             for (int ti = coverFirst; ti >= 0 && ti < Triangles.Count; ++ti)
                 Culled[ti] = true;      // (not in CulledCount: no input triangle)
+            if (has_covers)
+                cull_covered();
             clock.Lap("intersections.cull");
             ulong[] crossMask = (TrackCrossMeshTouch && Meshes.Count <= 64) ? new ulong[Triangles.Count] : null;
             crossMeshMask = crossMask;
