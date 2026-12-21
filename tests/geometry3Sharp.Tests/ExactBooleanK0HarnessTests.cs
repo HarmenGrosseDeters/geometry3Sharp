@@ -85,6 +85,20 @@ namespace geometry3Sharp.Tests
             Assert.True(failures.Count == 0, failures.Count + " failures:\n" + string.Join("\n", failures.Take(25)));
         }
 
+        /// <summary>
+        /// seeds a sweep found unclean on the library before #3179 (1505: legacy path only, a third triangle on a flat edge; 4660 and 18757: the same
+        /// defect on the default path and in other operations): they must stay clean
+        /// </summary>
+        [Theory]
+        [InlineData(1505)]
+        [InlineData(4660)]
+        [InlineData(18757)]
+        public void SweepFindings_StayClean(int seed)
+        {
+            var failures = Check(BooleanK0Cases.Make(seed));
+            Assert.True(failures.Count == 0, string.Join("\n", failures));
+        }
+
         /// <summary> a wider sweep on demand (not in CI): G3_K0_SEEDS="first,count" runs those seeds; reports the failures per seed </summary>
         [Fact]
         public void Sweep_FromEnvironment()
