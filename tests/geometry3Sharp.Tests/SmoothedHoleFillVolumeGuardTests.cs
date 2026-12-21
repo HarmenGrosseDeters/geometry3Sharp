@@ -238,12 +238,27 @@ namespace geometry3Sharp.Tests
             Assert.Equal(8, new MeshBoundaryLoops(m0).Loops[0].VertexCount);
 
             DMesh3 m = TorusWithHole(out EdgeLoop l);
+            int[] loopVertices = l.Vertices.ToArray();
             var f = new SmoothedHoleFill(m, l) { TargetEdgeLength = MeanEdge(l) };
             Assert.True(f.Apply());
             Assert.True(f.ConstrainedFallbackUsed);
             AssertClosedManifold(m);
             Assert.NotEmpty(f.FillTriangles);
             foreach (int t in f.FillTriangles) Assert.True(m.IsTriangle(t));
+            // the list is the constrained fill's: it touches every vertex of the old loop and has the triangles of the new fill only
+            var touched = new HashSet<int>();
+            foreach (int t in f.FillTriangles) { Index3i i = m.GetTriangle(t); touched.Add(i.a); touched.Add(i.b); touched.Add(i.c); }
+            foreach (int v in loopVertices) Assert.Contains(v, touched);
+            Assert.True(f.FillTriangles.Length < m.TriangleCount / 4);
+        }
+
+        [Fact]
+        public void Fallback_NotUsedWithOffset()
+        {
+            DMesh3 m = TorusWithHole(out EdgeLoop l);
+            var f = new SmoothedHoleFill(m, l) { TargetEdgeLength = MeanEdge(l), OffsetDistance = 0.01, OffsetDirection = Vector3d.AxisZ };
+            f.Apply();
+            Assert.False(f.ConstrainedFallbackUsed);
         }
 
         [Fact]
