@@ -401,7 +401,7 @@ static partial class Program
             var sw = Stopwatch.StartNew();
             var res = ConvexPartition2d.HertelMehlhorn(g);
             long t = sw.ElapsedMilliseconds; ms += t; maxMs = Math.Max(maxMs, t);
-            if (res.Status == ConvexPartition2dStatus.Empty) { row["convexpart_empty"] = true; continue; }
+            if (res.Status == ConvexPartition2dStatus.Empty) { row["convexpart_empty"] = true; if (g.Area > tol) Defect("convexpart_empty_with_area", g.Area / (diag * diag)); continue; }
             if (res.Status != ConvexPartition2dStatus.Success) { Defect("convexpart_status_" + res.Status, 1); row["convexpart_detail"] = Head(res.Detail); continue; }
             pieces += res.Pieces.Count;
             double area = 0; bool convex = true;

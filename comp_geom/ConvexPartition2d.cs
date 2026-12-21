@@ -56,10 +56,11 @@ namespace g3
     /// is constructed. All decisions are exact orientation tests, so the result does not depend on the scale or position of
     /// the input beyond what the triangulation depends on.
     /// Quality: each reflex vertex (interior angle above 180 degrees; vertices of holes included) has at most two essential
-    /// diagonals, so for a polygon with h holes there are at most 2r - h + 1 pieces, which is at most four times the optimum
+    /// diagonals, so for a polygon with h holes there are at most 2r - h + 1 pieces (for a mesh whose vertices are all on
+    /// the boundary; interior vertices are not covered by the bound), which is at most four times the optimum
     /// for a simple polygon (the paper states the bound for simple polygons; the bound with holes is derived from Euler's formula).
-    /// The result is not minimal and depends on the triangulation and on the order in which diagonals are tried (here: by
-    /// ascending end vertex ids, which is a function of the geometry).
+    /// The result is not minimal and depends on the triangulation and on the order in which diagonals are tried (by ascending
+    /// end vertex ids). The same input gives the same result; listing its points in another order can give another partition.
     /// Not the 3D <see cref="MeshConvexDecomposition"/>.
     /// </summary>
     public static class ConvexPartition2d
@@ -161,7 +162,7 @@ namespace g3
                 // after removal the corner at u is (from[prev h], u, to[next g]) and at v (from[prev g], v, to[next h])
                 int a = from[prev[h]], dd = EndOf(next[g], next, from);
                 int w = from[prev[g]], x = EndOf(next[h], next, from);
-                if (ExactPredicates.Orient2d(P(a), P(u), P(dd)) < 0 || ExactPredicates.Orient2d(P(w), P(v), P(x)) < 0) { ++remaining; continue; }
+                if (!ConvexCorner(P(a), P(u), P(dd)) || !ConvexCorner(P(w), P(v), P(x))) { ++remaining; continue; }
                 int ph = prev[h], nh = next[h], pg = prev[g], ng = next[g];
                 next[ph] = ng; prev[ng] = ph;
                 next[pg] = nh; prev[nh] = pg;
@@ -186,6 +187,17 @@ namespace g3
                 pieceVerts.Add(ids.ToArray());
             }
             return new ConvexPartition2dResult(ConvexPartition2dStatus.Success, "", pieces, pieceVerts, mesh, remaining);
+        }
+
+        /// <summary>
+        /// True if the angle at <paramref name="u"/> on the way a, u, c is at most 180 degrees: a left turn, or straight on.
+        /// A zero turn that goes back the way it came is a 360 degree corner (the diagonal would be left dangling).
+        /// </summary>
+        static bool ConvexCorner(Vector2d a, Vector2d u, Vector2d c)
+        {
+            int o = ExactPredicates.Orient2d(a, u, c);
+            if (o != 0) return o > 0;
+            return a.x != u.x ? (u.x > a.x ? c.x > u.x : c.x < u.x) : (u.y > a.y ? c.y > u.y : c.y < u.y);
         }
 
         static int EndOf(int halfEdge, int[] next, int[] from) => from[next[halfEdge]];
