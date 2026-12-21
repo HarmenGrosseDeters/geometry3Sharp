@@ -18,8 +18,8 @@ class Program
             return 2;
         }
         string mode = args[0];
-        if (mode != "baseline" && mode != "tmesh" && mode != "canary") {
-            Console.Error.WriteLine("error: mode must be baseline, tmesh, or canary");
+        if (mode != "baseline" && mode != "tmesh" && mode != "canary" && mode != "slide" && mode != "slidecanary") {
+            Console.Error.WriteLine("error: mode must be baseline, tmesh, canary, slide, or slidecanary");
             return 2;
         }
         string path = args[1];
@@ -43,8 +43,15 @@ class Program
             }
         }
 
-        if (mode == "canary")
-            return RunCanaries(path, edgeRel);
+        if (mode == "canary") {
+            int rc0 = RunCanaries(path, edgeRel);
+            int rc1 = SlideProbe.RunCanaries(edgeRel); // probe #2535: the known-gain canaries of the post-pass; a failure fails the canary job
+            return rc0 | rc1;
+        }
+        if (mode == "slide")
+            return SlideProbe.RunMesh(path, edgeRel);
+        if (mode == "slidecanary")
+            return SlideProbe.RunCanaries(edgeRel);
 
         var row = new Dictionary<string, object> {
             ["file"] = Path.GetFileName(path),
@@ -187,11 +194,16 @@ class Program
             row["oracle_ok"] = false;
         }
         row["wall_ms"] = Sanitize(Math.Round(swTotal.Elapsed.TotalMilliseconds, 2));
+        // probe #2535: surface untangle + slide post-pass on the rejected candidate of the sample ids (second T-mesh run, deterministic), keys prefixed s_
+        if (inSample) {
+            try { foreach (var kv in SlideProbe.BuildRow(path, edgeRel)) row["s_" + kv.Key] = kv.Value; }
+            catch (Exception ex) { row["s_error"] = ex.GetType().Name + ": " + ex.Message; }
+        }
         Emit(row);
         return 0;
     }
 
-    struct EvalResult
+    internal struct EvalResult
     {
         public bool OracleOk;
         public bool TriClosed;
@@ -206,7 +218,7 @@ class Program
         public double HausdorffVertMaxS;
     }
 
-    static EvalResult EvaluateOutput(DMesh3 mesh, DPolyMesh result, QuadRemeshStatus st, double edge, int inComps, int inEuler, int[] inCompEulers, Dictionary<string, object> row)
+    internal static EvalResult EvaluateOutput(DMesh3 mesh, DPolyMesh result, QuadRemeshStatus st, double edge, int inComps, int inEuler, int[] inCompEulers, Dictionary<string, object> row)
     {
         var ev = new EvalResult { HausdorffMaxS = double.NaN, HausdorffVertMaxS = double.NaN };
         if (result == null || result.FaceCount == 0)
@@ -302,7 +314,7 @@ class Program
         return ev;
     }
 
-    static void EvaluateQuadsIndependently(DMesh3 src, DPolyMesh res, double edge, out int diagFlipped, out int normalFlipped, out int nonConvex, out int degen)
+    internal static void EvaluateQuadsIndependently(DMesh3 src, DPolyMesh res, double edge, out int diagFlipped, out int normalFlipped, out int nonConvex, out int degen)
     {
         diagFlipped = 0;
         normalFlipped = 0;
@@ -360,6 +372,12 @@ class Program
                     normalFlipped++;
             }
         }
+    }
+
+    internal static int CountStrictFolds(DMesh3 src, DPolyMesh res, double edge)
+    {
+        EvaluateQuadsIndependently(src, res, edge, out int d, out int n, out _, out int dg);
+        return d + n + dg;
     }
 
     static readonly (string Name, bool Reflex, int Mode)[] Variants = { ("fix1", false, 1), ("fix2", true, 0), ("both", true, 1) };
@@ -462,7 +480,7 @@ class Program
         return ok ? 0 : 1;
     }
 
-    static AxisAlignedBox3d ComputeReferencedBounds(DMesh3 mesh)
+    internal static AxisAlignedBox3d ComputeReferencedBounds(DMesh3 mesh)
     {
         AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
         foreach (int tid in mesh.TriangleIndices()) {
@@ -474,7 +492,7 @@ class Program
         return box;
     }
 
-    static DMesh3 MakeGenus2Block()
+    internal static DMesh3 MakeGenus2Block()
     {
         const int nx = 5, ny = 3, nz = 2;
         var solid = new bool[nx, ny, nz];
@@ -508,7 +526,7 @@ class Program
         return m;
     }
 
-    static void ComputeMeshTopo(DMesh3 m, out int components, out int totalEuler, out int[] compEulers, out bool vertexManifold)
+    internal static void ComputeMeshTopo(DMesh3 m, out int components, out int totalEuler, out int[] compEulers, out bool vertexManifold)
     {
         var visited = new bool[m.MaxTriangleID];
         var seenV = new int[m.MaxVertexID];
@@ -552,6 +570,6 @@ class Program
         compEulers = eulers.ToArray();
     }
 
-    static double? Sanitize(double x) => double.IsFinite(x) ? x : (double?)null;
-    static void Emit(Dictionary<string, object> row) => Console.WriteLine(JsonSerializer.Serialize(row));
+    internal static double? Sanitize(double x) => double.IsFinite(x) ? x : (double?)null;
+    internal static void Emit(Dictionary<string, object> row) => Console.WriteLine(JsonSerializer.Serialize(row));
 }
