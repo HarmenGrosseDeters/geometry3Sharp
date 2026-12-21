@@ -49,7 +49,11 @@ class GuardTests(unittest.TestCase):
         self.assertTrue(any(e.startswith("queue") for e in g.check(env(), two)[0]))
         self.assertEqual(g.check(env(G_QUEUE_OVERRIDE=R), two)[0], [])
         many = [("w%d" % i, "queued") for i in range(6)]
-        self.assertTrue(any(e.startswith("queue") for e in g.check(env(), many)[0]))
+        self.assertEqual(g.check(env(), many)[0], [])                       # a pilot is not held back by other workflows
+        full = env(G_MODELS="300", G_SHARDS="6", G_FULL_REASON=R)
+        self.assertTrue(any(e.startswith("queue") for e in g.check(full, many)[0]))
+        off = env(G_MODELS="", G_PILOT_RULE="off")                          # no model count: not a pilot
+        self.assertTrue(any(e.startswith("queue") for e in g.check(off, many)[0]))
         self.assertEqual(g.check(env(), None)[0], [])
 
     def test_pilot_rule_off(self):

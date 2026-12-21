@@ -7,7 +7,7 @@ Runs as the first step of the `plan` job. It refuses a dispatch that breaks a ru
   2. pilot first: more than PILOT_MODELS models (or "all") need `full_reason`: why the pilot cannot settle the question;
   3. no empty shards: shards <= cases, and a shard gets at least MIN_CASES_PER_SHARD cases unless `full_reason` is given;
   4. the estimated runner time is printed (cases x seconds per case + setup per shard) and goes to the step summary;
-  5. queue: at most MAX_SAME other runs of the same workflow and MAX_TOTAL other runs of all measurement workflows queued or running,
+  5. queue: at most MAX_SAME other runs of the same workflow and, above a pilot, MAX_TOTAL of all measurement workflows queued or running,
      unless `queue_override` names a reason.
 
 Everything comes from environment variables (G_*), so the same step serves every workflow. Python 3 standard library only.
@@ -87,8 +87,10 @@ def check(env, queue=None):
     if queue is not None:
         same = sum(1 for n, _ in queue if n == wf)
         total = len(queue)
-        if (same > MAX_SAME or total > MAX_TOTAL) and len((env.get("G_QUEUE_OVERRIDE") or "").strip()) < MIN_TEXT:
-            errors.append("queue: %d other runs of this workflow and %d of all measurement workflows are queued or running (limit %d and %d). Wait, or give queue_override with the reason" % (same, total, MAX_SAME, MAX_TOTAL))
+        # a pilot (at most PILOT_MODELS models) is cheap and is how a question gets settled: only the same-workflow limit holds it back
+        small = models is not None and models <= PILOT_MODELS
+        if (same > MAX_SAME or (total > MAX_TOTAL and not small)) and len((env.get("G_QUEUE_OVERRIDE") or "").strip()) < MIN_TEXT:
+            errors.append("queue: %d other runs of this workflow and %d of all measurement workflows are queued or running (limit %d and, above a pilot, %d). Wait, or give queue_override with the reason" % (same, total, MAX_SAME, MAX_TOTAL))
         else:
             notes.append("queue: %d other runs of this workflow, %d of all measurement workflows" % (same, total))
     return errors, notes
