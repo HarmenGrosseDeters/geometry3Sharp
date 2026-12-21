@@ -229,7 +229,12 @@ static class Program
         if (e == null || e.InnerException == null) return null;
         var parts = new List<string>();
         var queue = new Queue<Exception>();
-        queue.Enqueue(e.InnerException);
+        if (e is AggregateException root) {
+            foreach (Exception inner in root.Flatten().InnerExceptions)
+                queue.Enqueue(inner);
+        } else {
+            queue.Enqueue(e.InnerException);
+        }
         while (queue.Count > 0 && parts.Count < maxParts) {
             Exception cur = queue.Dequeue();
             if (cur is AggregateException agg) {

@@ -202,9 +202,9 @@ def print_lfs_summary(rs):
     import math
     def is_num(x):
         return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(float(x))
-    if not any(is_num(r.get(k)) for r in rs for k, _ in LFS_METRICS):
-        return
     wall_keys = {"cell_over_lfs_wall_min", "cell_over_lfs_wall_p05", "cell_over_lfs_wall_p50", "d_over_lfs_wall_p50", "tol_over_lfs_wall_min"}
+    if not any(is_num(r.get(k)) and not (k in wall_keys and r.get("lfs_wall_cancelled") is True) for r in rs for k, _ in LFS_METRICS):
+        return
     def vals(rows, k):
         return [float(r[k]) for r in rows if is_num(r.get(k)) and not (k in wall_keys and r.get("lfs_wall_cancelled") is True)]
     ok_all = [r for r in rs if r["verdict"] == "ok"]
