@@ -10,6 +10,12 @@ name: Boolean trace (phase breakdown and sampling profile)
 on:
   workflow_dispatch:
     inputs:
+      question:
+        description: 'Required: the question, the decision it changes and the stop rule (or the issue number with the preregistration). docs/qa/benchmark-rules.md'
+        default: ''
+      queue_override:
+        description: 'Reason to dispatch while other measurement runs are queued or running (limit: 1 other run of this workflow, 5 of all)'
+        default: ''
       library_ref:
         description: 'Library and benchmark tool ref to measure (a branch, a tag or a SHA)'
         default: 'master'
@@ -33,7 +39,31 @@ permissions:
   contents: read
 
 jobs:
+  guard:
+    if: github.repository == 'harmengrossedeters/geometry3Sharp'
+    runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read          # the queue check
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: tools/dispatch_guard.py
+          path: guard
+          persist-credentials: false
+      - name: Dispatch guard (question, queue; docs/qa/benchmark-rules.md)
+        env:
+          G_WORKFLOW: boolean-trace
+          G_PILOT_RULE: 'off'
+          G_QUESTION: ${{ inputs.question }}
+          G_QUEUE_OVERRIDE: ${{ inputs.queue_override }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I guard/tools/dispatch_guard.py
+
   trace:
+    needs: guard
     if: github.repository == 'harmengrossedeters/geometry3Sharp'
     runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
     timeout-minutes: 300

@@ -64,7 +64,11 @@ def check(env, queue=None):
     shards = int(env.get("G_SHARDS") or 1)
     if len(q) < MIN_TEXT:
         errors.append("question: say the question, the decision it changes and the stop rule (or give the issue with the preregistration), at least %d characters" % MIN_TEXT)
+    # G_PILOT_RULE=off: a workflow without a model count input (fixed corpus or sample): question and queue only
     pilot = models is not None and models <= PILOT_MODELS
+    if env.get("G_PILOT_RULE") == "off":
+        pilot = True
+        notes.append("no model count input: the pilot rule does not apply; add one before the next full run")
     if not pilot and len(full) < MIN_TEXT:
         errors.append("full_reason: %s models is more than the pilot (%d). Run the pilot first (count %d, with the canary); give full_reason (why the pilot cannot settle the question: a small rate, a regression, a census) for the full set" % ("all" if models is None else models, PILOT_MODELS, PILOT_MODELS))
     if cases is not None:
@@ -78,7 +82,7 @@ def check(env, queue=None):
             notes.append("estimate: %d cases x %.0f s = %.0f runner minutes + %.0f setup (%d shards); wall about %.0f min" % (cases, spc, cases * spc / 60, setup, shards, cases * spc / 60 / shards + SETUP_MIN_PER_SHARD))
         else:
             notes.append("estimate: %d cases, %d shards, %.0f runner minutes of setup; no measured seconds per case for this workflow (set G_SEC_PER_CASE)" % (cases, shards, setup))
-    else:
+    elif env.get("G_PILOT_RULE") != "off":
         notes.append("the whole list: %d shards, at least %.0f runner minutes of setup; see the inventory for the measured cost of a full run" % (shards, shards * SETUP_MIN_PER_SHARD))
     if queue is not None:
         same = sum(1 for n, _ in queue if n == wf)

@@ -52,6 +52,13 @@ class GuardTests(unittest.TestCase):
         self.assertTrue(any(e.startswith("queue") for e in g.check(env(), many)[0]))
         self.assertEqual(g.check(env(), None)[0], [])
 
+    def test_pilot_rule_off(self):
+        e = env(G_MODELS="", G_PILOT_RULE="off", G_SHARDS="6")
+        self.assertEqual(g.check(e, [])[0], [])
+        self.assertTrue(g.check(dict(e, G_QUESTION=""), [])[0])
+        two = [("mitered-offset-thingi", "queued")] * 2
+        self.assertTrue(g.check(e, two)[0])
+
     def test_estimate_printed(self):
         notes = g.check(env(G_SEC_PER_CASE="240"), [])[1]
         self.assertTrue(any("estimate: 30 cases x 240 s = 120 runner minutes" in n for n in notes))
