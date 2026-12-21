@@ -169,6 +169,24 @@ class RuntimeSetup(unittest.TestCase):
                 seen += [c["id"] for c in t.load_cases(os.path.join(d, "x.jsonl"))]
             self.assertEqual(sorted(seen), sorted(models))
 
+    def test_the_plan_command_passes_cost_csv_to_the_packing(self):
+        """the command line (as the workflow calls it) must reach pack_models: a plan that ignores --cost-csv would give round robin"""
+        models = list(dict.fromkeys(c["id"] for c in Plan().cases(count=12)))
+        with tempfile.TemporaryDirectory() as d:
+            csvp = os.path.join(d, "c.csv")
+            with open(csvp, "w") as f:
+                f.write("id,seconds\n" + "".join(f"{k},{1000 if i == 0 else 1}\n" for i, k in enumerate(models)))
+            got = {}
+            for sh in range(2):
+                argv = ["thingi_offset.py", "plan", os.path.join(d, "x.jsonl"), "--count", "12", "--fractions", "0.02", "--modes", "Outward",
+                        "--shard", str(sh), "--shards", "2", "--cost-csv", csvp]
+                from unittest import mock
+                with mock.patch.object(sys, "argv", argv), contextlib.redirect_stdout(io.StringIO()):
+                    t.main()
+                got[sh] = list(dict.fromkeys(c["id"] for c in t.load_cases(os.path.join(d, "x.jsonl"))))
+            self.assertEqual(got[0], [models[0]])                       # the heavy model alone
+            self.assertEqual(sorted(got[1]), sorted(models[1:]))        # (round robin would give 6 and 6)
+
     def run_cases(self, early_stop, outcomes):
         """runs a 2-case plan (variants p50 and p90 of one model) with the process replaced by the given outcomes: "timeout" or a verdict"""
         import subprocess

@@ -54,7 +54,7 @@ on:
         description: 'Optional repo-relative CSV id,seconds (e.g. benchmarks/MeshMiteredOffsetThingi/model_cost_seconds.csv): pack whole models into the shards by this measured cost instead of round robin; empty: round robin (the models of a shard then differ from a run with the file, so use the same value in runs that are compared model by model only if the shards are not compared)'
         default: ''
       early_stop:
-        description: 'Skip the other variants of a case whose first variant (the original frame) timed out or failed; they get the row verdict skipped-original-failed and no process. Off by default'
+        description: 'Skip the other variants of a case whose first variant timed out or failed (the first variant of `variants` is its "original frame": list the original order first, e.g. master:50,master:90,...); they get the row verdict skipped-original-failed and no process. Off by default'
         type: boolean
         default: false
       run_canary:
@@ -93,6 +93,7 @@ jobs:
           IDS: ${{ inputs.ids }}
           VARIANTS: ${{ inputs.variants }}
           SAMPLE_CSV: ${{ inputs.sample_csv }}
+          COST_CSV: ${{ inputs.cost_csv }}
           STRATA: ${{ inputs.strata }}
         run: |
           python3 - <<'PY'
@@ -114,6 +115,9 @@ jobs:
           if e["SAMPLE_CSV"]:
               if e["SAMPLE_CSV"].startswith("/") or ".." in e["SAMPLE_CSV"].split("/") or not re.fullmatch(r"[A-Za-z0-9._/-]+\.csv", e["SAMPLE_CSV"]):
                   sys.exit("sample_csv must be a safe repo-relative .csv path")
+          if e["COST_CSV"]:
+              if e["COST_CSV"].startswith("/") or ".." in e["COST_CSV"].split("/") or not re.fullmatch(r"[A-Za-z0-9._/-]+\.csv", e["COST_CSV"]):
+                  sys.exit("cost_csv must be a safe repo-relative .csv path")
           if e["STRATA"] and not re.fullmatch(r"[A-Za-z0-9_]+(,[A-Za-z0-9_]+)*", e["STRATA"]):
               sys.exit("strata must be comma separated identifiers")
           shards = list(range(int(e["SHARDS"])))
