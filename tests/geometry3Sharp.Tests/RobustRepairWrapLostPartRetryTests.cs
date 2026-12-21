@@ -253,6 +253,7 @@ namespace geometry3Sharp.Tests
             double a0 = DefaultAlpha();
             MeshRobustRepair rr = null;
             rr = Rr(Scene(1, true, true), true, a => { rr.lostFarRejected = true; return a < 1.5 * a0; });
+            rr.RetryRerunStagesForTests = true;       // (the carried retry inherits the first attempt's stage outputs on purpose: lostFarRejected is set by the stages, which it does not run again)
             int hooks = 0;
             rr.RetryInstanceTestHook = c => {
                 ++hooks;
@@ -268,7 +269,7 @@ namespace geometry3Sharp.Tests
 
         // every field of the instance that a passed retry takes over (all but the ones that belong to the run as a whole)
         static readonly string[] OwnFields = { "PhaseMilliseconds", "phase_timer", "applyCache", "givenFor", "givenStamp", "givenWelded", "LostPartCallsRun", "RetryCountedWork",
-            "wrapAlphaScale", "retryPriorWork", "ResultPath", "LostPartCheckSkipped", "coreInput", "lostPartInput", "lostPartCheckedInput", "lostPartCheckedMesh", "lostPartCheckedStamp", "wrapGuardInput" };
+            "wrapAlphaScale", "retryPriorWork", "ResultPath", "LostPartCheckSkipped", "coreInput", "lostPartInput", "lostPartCheckedInput", "lostPartCheckedMesh", "lostPartCheckedStamp", "wrapGuardInput", "wrapEntry" };
         static string Differences(MeshRobustRepair a, MeshRobustRepair b)
         {
             var sb = new System.Text.StringBuilder();
@@ -365,7 +366,9 @@ namespace geometry3Sharp.Tests
             rr.WrapWorkBudgetForTests = budget;
             var caps = new System.Collections.Generic.List<int>();
             var spent = new System.Collections.Generic.List<long>();
+            var kids = new System.Collections.Generic.List<MeshRobustRepair>();
             rr.RetryInstanceTestHook = c => {
+                kids.Add(c);
                 spent.Add(rr.counted_work() - rr.ClusterCountedWork);                  // (the refused run and the earlier retries)
                 caps.Add(c.wrap_point_cap());
             };
@@ -373,7 +376,8 @@ namespace geometry3Sharp.Tests
             Assert.Equal(2, caps.Count);
             for (int i = 0; i < caps.Count; ++i) {
                 Assert.True(spent[i] > 0);
-                Assert.Equal((int)((budget - spent[i]) / 18), caps[i]);                 // (not budget / 18: the work already spent is subtracted)
+                // (not budget / 18: the work already spent is subtracted; the carried retry holds the solidify of the first attempt, whose nodes the cap subtracts too)
+                Assert.Equal((int)((budget - spent[i] - (kids[i].Solidify != null ? kids[i].Solidify.WindingNodes : 0)) / 18), caps[i]);
             }
             Assert.True(spent[1] > spent[0]);                                           // (the refused x2 retry is charged to the x4 retry)
         }
@@ -462,6 +466,7 @@ namespace geometry3Sharp.Tests
             // (mutant G: dropping "c.UsedAlphaWrap &&" from the retry pass check; a > 0 so ForceLostPartForTests does not also refuse the solidify result, which passes 0)
             double a0 = DefaultAlpha();
             var rr = Rr(Scene(), true, a => a > 0 && a < 1.5 * a0);
+            rr.RetryRerunStagesForTests = true;       // (a carried retry runs no solidify: this is the pass check of the rerun path)
             var kids = new System.Collections.Generic.List<MeshRobustRepair>();
             rr.RetryInstanceTestHook = c => {
                 kids.Add(c);
@@ -477,6 +482,58 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", kids[0].ResultReason);
             Assert.Equal(4 * a0, rr.AlphaWrap.UsedAlpha);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(rr.Mesh, rr.CheckSelfIntersections));
+        }
+
+        // the retries carry the alpha-independent stages over (#3104): the result of a carried retry is that of a retry that runs every stage again
+        [Theory]
+        [InlineData(1.5, false)]
+        [InlineData(3.0, false)]
+        [InlineData(1.5, true)]
+        public void CarriedRetry_GivesTheResultOfARetryThatRunsEveryStageAgain(double refuseBelowTimes, bool unweldedInconsistent)
+        {
+            double a0 = DefaultAlpha();
+            var carried = Rr(Scene(1, unweldedInconsistent, unweldedInconsistent), true, a => a < refuseBelowTimes * a0);
+            var rerun = Rr(Scene(1, unweldedInconsistent, unweldedInconsistent), true, a => a < refuseBelowTimes * a0);
+            rerun.RetryRerunStagesForTests = true;
+            Assert.True(carried.Apply());
+            Assert.True(rerun.Apply());
+            Assert.True(carried.WrapAlphaEscalation >= 2);
+            Assert.Equal(rerun.WrapAlphaEscalation, carried.WrapAlphaEscalation);
+            Assert.Equal(Hash(rerun.Mesh), Hash(carried.Mesh));
+            Assert.Equal(rerun.AlphaWrap.UsedAlpha, carried.AlphaWrap.UsedAlpha);
+            Assert.Equal(rerun.AlphaWrap.UsedOffset, carried.AlphaWrap.UsedOffset);
+            Assert.Equal(rerun.ResultReason, carried.ResultReason);
+            Assert.Equal(rerun.ResultPath, carried.ResultPath);
+            Assert.Equal(rerun.UsedInput, carried.UsedInput);
+            Assert.Equal(rerun.SolidifyReason, carried.SolidifyReason);
+            Assert.Equal(rerun.ExactResolveReason, carried.ExactResolveReason);
+            Assert.Equal(rerun.FallbackReason, carried.FallbackReason);
+            Assert.Equal(rerun.AlphaWrapTriangles, carried.AlphaWrapTriangles);
+            Assert.Equal(rerun.AlphaWrapSimplified, carried.AlphaWrapSimplified);
+            Assert.Equal(rerun.WrapFilledLoops, carried.WrapFilledLoops);
+            Assert.Equal(rerun.RetryCountedWork, carried.RetryCountedWork);
+            Assert.Equal(rerun.counted_work(), carried.counted_work());
+        }
+
+        [Fact]
+        public void CarriedRetry_DoesNotRunTheStagesBeforeTheWrapAgain()
+        {
+            // (RepairF is the repair stage: once for the first attempt, and once more for each retry that reruns the stages)
+            double a0 = DefaultAlpha();
+            int carriedCalls = 0, rerunCalls = 0;
+            var carried = Rr(Scene(), true, a => a < 3 * a0);
+            carried.RepairF = x => { ++carriedCalls; return new DMesh3(x); };
+            var rerun = Rr(Scene(), true, a => a < 3 * a0);
+            rerun.RepairF = x => { ++rerunCalls; return new DMesh3(x); };
+            rerun.RetryRerunStagesForTests = true;
+            Assert.True(carried.Apply());
+            Assert.True(rerun.Apply());
+            Assert.Equal(4, carried.WrapAlphaEscalation);
+            Assert.Equal(1, carriedCalls);
+            Assert.Equal(3, rerunCalls);
+            Assert.True(carried.PhaseMilliseconds.ContainsKey("retry4_wrap"));
+            Assert.False(carried.PhaseMilliseconds.Keys.Any(k => k.StartsWith("retry4_solidify") || k == "retry4_repair"));
+            Assert.True(rerun.PhaseMilliseconds.Keys.Any(k => k.StartsWith("retry4_solidify")));
         }
     }
 }
