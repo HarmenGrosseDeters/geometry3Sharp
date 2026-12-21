@@ -81,6 +81,10 @@ namespace QuadJudging
             // the row without a verdict first: if the judge fails or runs out of time, the result still counts as closed and as not judged
             row["judge_status"] = "NotFinished";
             Console.WriteLine(JsonSerializer.Serialize(row));
+            Console.Out.Flush();
+            // the judge has its own time limit, the same for every tool, whatever the remeshing took
+            using var limit = int.TryParse(Environment.GetEnvironmentVariable("QUAD_JUDGE_TIMEOUT_S"), out int seconds) && seconds > 0
+                ? new System.Threading.Timer(_ => Environment.Exit(0), null, seconds * 1000L, System.Threading.Timeout.Infinite) : null;
             try {
                 Judge(mesh, result, edge, row);
                 row["judge_status"] = "Success";
@@ -107,15 +111,15 @@ namespace QuadJudging
             row["tri_closed"] = j.TriClosed; row["topo_ok"] = j.TopologyOk; row["orient_ok"] = j.OrientationOk;
             row["folded"] = j.FoldedFaces; row["fold_crossed"] = j.CrossedFaces; row["fold_against"] = j.AgainstInput; row["fold_layers"] = j.LayeredTriangles;
             row["layers_no_turn"] = j.LayeredWithoutTurn; row["against_nearest"] = j.AgainstNearest; row["concave"] = j.ConcaveQuads; row["degenerate"] = j.DegenerateFaces; row["self_int"] = j.SelfIntersections;
-            var wide = new QuadJudge { OutputWindow = 1.0, InputWindow = 1.5 };   // sensitivity: the sheet test with a wider window
-            wide.Compute(mesh, result, edge, distance: false);
-            row["fold_layers_wide"] = wide.LayeredTriangles;
+            row["fold_layers_tight"] = j.LayeredTight; row["layer_notes"] = j.LayeredNotes;
             row["h"] = Number(j.Hausdorff); row["h_out_in"] = Number(j.HausdorffOutToIn); row["h_in_out"] = Number(j.HausdorffInToOut);
+            row["t_judge_ms"] = swJudge.ElapsedMilliseconds;
             if (j.Clean) {
+                row["judge_status"] = "Success";   // the verdict stands without the control below
+                Console.WriteLine(JsonSerializer.Serialize(row));
                 QuadJudge.InjectedFolds(mesh, result, edge, 20, 1, out int injected, out int found);
                 row["inj"] = injected; row["inj_found"] = found;
             }
-            row["t_judge_ms"] = swJudge.ElapsedMilliseconds;
         }
 
         static object Number(double x) => double.IsFinite(x) ? Math.Round(x, 4) : (object)null;

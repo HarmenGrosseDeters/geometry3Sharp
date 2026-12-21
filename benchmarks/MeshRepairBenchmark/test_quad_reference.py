@@ -29,7 +29,8 @@ class TestQuadReference(unittest.TestCase):
         first = b'{"q_status": "Success", "t_total_ms": 5, "judge_status": "NotFinished", "clean": false}\n{"q_sta'
         with mock.patch.dict(os.environ, {"QUAD_JUDGE_DLL": "fake.dll"}), mock.patch.object(qr.subprocess, "run", side_effect=qr.subprocess.TimeoutExpired("x", 1, output=first)) as run:
             row = qr.run_judge("default", "/tmp/123.stl", 0.04, 10)
-            self.assertEqual(run.call_args.kwargs["timeout"], 10 + qr.JUDGE_TIMEOUT)
+            self.assertEqual(run.call_args.kwargs["timeout"], 10 + qr.JUDGE_TIMEOUT + 60)   # the judge stops itself after JUDGE_TIMEOUT
+        self.assertEqual(run.call_args.kwargs["env"]["QUAD_JUDGE_TIMEOUT_S"], str(qr.JUDGE_TIMEOUT))
         self.assertEqual((row["q_status"], row["judge_status"], row["clean"]), ("Success", "NotFinished", False))
         self.assertEqual(qr.not_clean_reasons(row), ["not judged"])
         with mock.patch.dict(os.environ, {"QUAD_JUDGE_DLL": "fake.dll"}), mock.patch.object(qr.subprocess, "run", side_effect=qr.subprocess.TimeoutExpired("x", 1)):
@@ -38,6 +39,14 @@ class TestQuadReference(unittest.TestCase):
     def test_run_judge_a_remeshing_over_the_timeout_is_a_timeout(self):
         row = self.judge(returncode=0, stdout='{"clean": true, "q_status": "Success", "t_total_ms": 10001}\n', stderr="")
         self.assertEqual((row["q_status"], row["clean"]), ("Timeout", False))
+
+    def test_a_model_after_the_deadline_gets_a_row(self):
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+            with open(os.path.join(tmp, "ids"), "w") as fh:
+                fh.write("1\n2\n")
+            qr.cmd_run([os.path.join(tmp, "ids"), os.path.join(tmp, "out"), "--tools", "ours,quadriflow", "--deadline-min", "1e-12"])
+            data = qr.load(os.path.join(tmp, "out"))
+        self.assertEqual({t: [(r["file"], r["q_status"]) for r in rows] for t, rows in data.items()}, {t: [("1.stl", "NotRun"), ("2.stl", "NotRun")] for t in ("ours", "quadriflow")})
 
     def test_retries_run_only_where_the_default_is_refused(self):
         def fake(mode, mesh, edge, timeout, output=None):
