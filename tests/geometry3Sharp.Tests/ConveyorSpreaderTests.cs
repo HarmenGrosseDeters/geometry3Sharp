@@ -3367,6 +3367,8 @@ namespace geometry3Sharp.Tests
             Assert.False(sp.IsSelfBuiltTrackReady(store, net.DumpBenchSegment, 24f));   // the ground as it is is too rough
             var probe = new Vector2(500f, 300f + 24f);
             double before = store.SampleHeight(probe.X, probe.Y);
+            var field = new List<double>();   // the whole strip the belt and crawler lines of the move cross, every 4 m
+            for (float x = 150f; x <= 850f; x += 4f) for (float y = 240f; y <= 420f; y += 4f) field.Add(store.SampleHeight(x, y));
             bool ok = sp.MoveTrackReady(store, net.DumpBenchSegment, 24f, new List<int>());
             if (bound > 100_000.0) {
                 Assert.True(ok, sp.SelfBuiltReason);
@@ -3377,6 +3379,15 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(1, sp.ShiftsRefusedByBound);
                 Assert.True(sp.LastRefusedShiftEarthworkM3 > bound);
                 Assert.Equal(before, store.SampleHeight(probe.X, probe.Y), 9);   // refused on the copy: the real ground is untouched
+                int k = 0;
+                for (float x = 150f; x <= 850f; x += 4f) for (float y = 240f; y <= 420f; y += 4f) Assert.Equal(field[k++], store.SampleHeight(x, y));   // nowhere, bit for bit
+                Assert.Equal(0.0, sp.LastShiftEarthworkM3);   // no earthwork booked for the refused move
+                // the old levelling path (ProfileGradedMoves off) books a refusal by the bound in the same counters
+                var old = new SpreaderAgent { Mode = DumpMode.Hochschuettung, TargetLiftM = 10.0, MaxShiftEarthworkM3 = 1.0, ProfileGradedMoves = false, MaxPlanumDeviationM = 100.0 };
+                old.ResetToConveyor(store, net.DumpBenchSegment);
+                Assert.False(old.MoveTrackReady(store, net.DumpBenchSegment, 24f, new List<int>()));
+                Assert.Equal(1, old.ShiftsRefusedByBound);
+                Assert.True(old.LastRefusedShiftEarthworkM3 > 1.0);
             }
         }
 

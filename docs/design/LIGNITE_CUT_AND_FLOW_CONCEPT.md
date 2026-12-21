@@ -760,20 +760,6 @@ Canary hook `--force-shift-h H`: from hour H every spreader that has not moved i
 - **Weak points named now:** the 8 h bound and the crew rate are assumptions; a refused move leaves the spreader on a full strip, which only
   takeover routing absorbs.
 
-### 9.14 result: pass (2026-12-17, UI 72 h seeds 1 and 2, forced pair 24 h, commit 9724568)
-
-- **Volume:** 1,134,315 / 1,155,423 m3, identical to 9.13i on both seeds (pass line 99.5 %); excavators blocked 0 h; overhang 0, fall-backs 0.
-- **Canary:** `--old-dump-layout --no-shift-bound --old-shift-grading` gives the 9.13i seed 1 cut list exactly.
-- **Forced pair (a move every 3 h, seed 1):** without the bound the high dump (Absetzer_3) accepts a move with a 15.8 h dozer hold (about
-  126k m3, the 9.6 case); with it no move above 64,000 m3 is accepted and 135 are refused, priced up to 171,489 m3, the real ground
-  untouched. Volume identical in both (takeover routing absorbs the hold).
-- **Layout:** with the rule the dump benches are trimmed to the track (263 / 295 / 345 m instead of 375 / 330 / 345 m) and the spreaders
-  start on it; Absetzer_2 now travels along its bench (40 -> 92 / 100 m) and its stall drops (17,790 -> 9,869 s on seed 1). No new anomaly
-  class against the canary. No bench move in the 72 h runs (all spreaders still have strip room).
-- **Weak point:** Absetzer_1 stalls more on seed 1 (6,700 -> 24,409 s): its trimmed bench lies on the shallow -39 m level, not the -140 m
-  one, so it has less room per stand; total spreader stall seed 1 +17 % (56.3k -> 66.0k s), with no effect on the excavators. The 8 h bound
-  and the crew rate are assumptions.
-
 ### 9.14a Forced-move canary missed twice; cause and amended pre-registration (2026-12-17, before measuring the fix)
 
 Forced pair 1 (`--force-shift-h 6`, once): the forced moves were free (self-built track), so the bound was never reached. Forced pair 2 (a
@@ -789,6 +775,20 @@ bound. Known-answer test `HighDumpMove_OverWavyGround_IsGradedUsable_AndBoundedB
 Amended runs (same pass/kill lines as 9.14): seeds 1 and 2 with the fix; canary `--old-dump-layout --no-shift-bound --old-shift-grading`
 vs 9.13i seed 1; forced pair every 3 h with and without `--no-shift-bound`, where the run without the bound must now accept a move above
 64,000 m3 and the run with it none.
+
+### 9.14 result: pass (2026-12-17, UI 72 h seeds 1 and 2, forced pair 24 h, commit 9724568)
+
+- **Volume:** 1,134,315 / 1,155,423 m3, identical to 9.13i on both seeds (pass line 99.5 %); excavators blocked 0 h; overhang 0, fall-backs 0.
+- **Canary:** `--old-dump-layout --no-shift-bound --old-shift-grading` gives the 9.13i seed 1 cut list exactly.
+- **Forced pair (a move every 3 h, seed 1):** without the bound the high dump (Absetzer_3) accepts a move with a 15.8 h dozer hold (about
+  126k m3, the 9.6 case); with it no move above 64,000 m3 is accepted and 135 are refused, priced up to 171,489 m3, the real ground
+  untouched. Volume identical in both (takeover routing absorbs the hold).
+- **Layout:** with the rule the dump benches are trimmed to the track (263 / 295 / 345 m instead of 375 / 330 / 345 m) and the spreaders
+  start on it; Absetzer_2 now travels along its bench (40 -> 92 / 100 m) and its stall drops (17,790 -> 9,869 s on seed 1). No new anomaly
+  class against the canary. No bench move in the 72 h runs (all spreaders still have strip room).
+- **Weak point:** Absetzer_1 stalls more on seed 1 (6,700 -> 24,409 s): its trimmed bench lies on the shallow -39 m level, not the -140 m
+  one, so it has less room per stand; total spreader stall seed 1 +17 % (56.3k -> 66.0k s), with no effect on the excavators. The 8 h bound
+  and the crew rate are assumptions.
 
 ### 9.13j result: kill, code removed (2026-12-17, UI 72 h, seeds 1 and 2)
 
