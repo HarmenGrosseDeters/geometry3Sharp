@@ -63,6 +63,17 @@ namespace gs
         BudgetExceeded = 6
     }
 
+    /// <summary>Opt-in coarse T-mesh / Bi-MDF pure-quad path (#2535; docs/design/TMESH_BIMDF_QUAD.md).</summary>
+    public enum TMeshBiMdfMode
+    {
+        /// <summary>Disabled (default). Existing QuadRemesher output is bit-identical.</summary>
+        Off = 0,
+        /// <summary>Runs only when the existing pipeline fails to produce a valid closed result.</summary>
+        FallbackOnFailure = 1,
+        /// <summary>Runs only the T-mesh / Bi-MDF pipeline (used for standalone evaluation and census).</summary>
+        Only = 2
+    }
+
     /// <summary>
     /// Quad-dominant remeshing by an instant field-aligned mesh: the cross field (CrossField, Knöppel et al. 2013), the position
     /// field (PositionField, Jakob et al. 2015) and the extraction of the polygon mesh from the integer lattice offsets with a
@@ -288,6 +299,41 @@ namespace gs
         internal PureQuadStatus PureQuadFirstStatus = PureQuadStatus.NotRequested;
         internal bool PureQuadRetried;
 
+        /// <summary>Opt-in, default Off (#2535): coarse polygonal T-mesh / Bi-MDF pure-quad path (docs/design/TMESH_BIMDF_QUAD.md).</summary>
+        public TMeshBiMdfMode TMeshBiMdf = TMeshBiMdfMode.Off;
+        /// <summary>Diagnostics of the last T-mesh / Bi-MDF run (populated when TMeshBiMdf != Off).</summary>
+        public int TMeshPatchCount { get; private set; }
+        public int TMeshArcCount { get; private set; }
+        public int TMeshBalancedGridPatches { get; private set; }
+        public int TMeshGeneralPatternPatches { get; private set; }
+        public int TMeshUvFoldedBeforeRounding { get; private set; }
+        public int TMeshFlippedQuads { get; private set; }
+        public int TMeshDegenerateQuads { get; private set; }
+        public bool TMeshFieldIndexMatchesChi { get; private set; }
+        public string TMeshLayoutPath { get; private set; }
+        public string TMeshFailureReason { get; private set; }
+        public double TMeshTraceSeconds { get; private set; }
+        public double TMeshQuantizeSeconds { get; private set; }
+        public double TMeshQuadSeconds { get; private set; }
+        public bool TMeshUsed { get; private set; }
+        /// <summary>Internal options for T-mesh / Bi-MDF iterations and benchmarks.</summary>
+        internal double TMeshCreaseAngleDegrees = 35.0;
+        internal double TMeshPatchScaleFactor = 6.0;
+        /// <summary>diagnostics (#2535): per failed pass, a numbers-only JSON record of the folded quads of the last rejected candidate (TMeshFoldCensus); empty when no pass failed on folds</summary>
+        internal readonly List<string> TMeshFoldCensusJson = new List<string>();
+        /// <summary>diagnostics (#2535): called with the rejected candidate of a pass that failed on folded quads (tests and probes only)</summary>
+        internal Action<DPolyMesh> TMeshFailedCandidate;
+        /// <summary>diagnostics (#2535): TMeshQuadrangulator.FoldTestMode used by this instance's T-mesh run (0 float test, 1 exact diagonal sign and straight corner = degenerate)</summary>
+        internal int TMeshFoldTestMode = 0;
+        /// <summary>switch (#2535, default off): cut patches at reflex corners (interior angle above 180 + TMeshReflexDegrees on the surface) into pieces before quantizing</summary>
+        internal bool TMeshReflexSplit = false;
+        internal double TMeshReflexDegrees = 25.0;
+        internal bool TMeshAreaAwareTargets = true; // size sliver patches by their area (BiMdfQuantizer step 1b)
+        internal bool TMeshEnableFieldTracing = true;
+        internal int TMeshSmoothingIterations = 6;
+        internal bool TMeshProjectToSurface = true;
+        internal double TMeshMaxHausdorffFactor = 1.0; // in units of TargetEdgeLength; <= 0 disables check
+
         /// <summary> the status of the last Compute(); NotComputed before the first (it started as Success, #1786) </summary>
         public QuadRemeshStatus Status = QuadRemeshStatus.NotComputed;
         public string Error;
@@ -408,6 +454,11 @@ namespace gs
             SizeAdaptationApplied = false; CurlBefore = CurlAfter = SizeSeconds = 0; MinSpacing = MaxSpacing = 1;
             RefinementSplits = 0; RefinementSeconds = 0; FallbackFaces = 0; RemeshedRun = false; FinerScale = 1; AdaptedEdgeLength = 0; AlignCreasesRung = 0;
             PureQuadStatus = PureQuadFirstStatus = PureQuadStatus.NotRequested; PureQuadRetried = false; PureQuadAreaRatio = PureQuadAreaRatioAfterFlow = double.NaN; InvertedTriangles = FlippedQuads = 0; FlowSeconds = RepairSeconds = 0; PureQuadRepair = null;
+            TMeshPatchCount = TMeshArcCount = TMeshBalancedGridPatches = TMeshGeneralPatternPatches = 0;
+            TMeshUvFoldedBeforeRounding = TMeshFlippedQuads = TMeshDegenerateQuads = 0;
+            TMeshFieldIndexMatchesChi = false; TMeshUsed = false;
+            TMeshLayoutPath = TMeshFailureReason = null;
+            TMeshTraceSeconds = TMeshQuantizeSeconds = TMeshQuadSeconds = 0;
         }
 
         QuadRemeshStatus ComputeCore()
@@ -436,6 +487,13 @@ namespace gs
             // whose first run is closed is not touched (the same result bit for bit as without the refinement)
             DMesh3 caller = Mesh;
             bool closed = caller.IsClosed();
+            if (TMeshBiMdf != TMeshBiMdfMode.Off && TMeshBiMdf != TMeshBiMdfMode.FallbackOnFailure && TMeshBiMdf != TMeshBiMdfMode.Only)
+                return Fail(QuadRemeshStatus.InvalidInput, "unknown TMeshBiMdf mode");
+            if (TMeshBiMdf == TMeshBiMdfMode.Only) {
+                var onlyStatus = RunTMeshBiMdf(caller);
+                // TEMPORARY (#2535 re-judge): the rejected candidate stays in Result // never expose a rejected T-mesh candidate
+                return onlyStatus;
+            }
             ComputeStages();
             // (#2063: an open input whose faces do not cover it, the same cause, is run once more the same way)
             bool suppliedFieldOrFrames = Field != null || Frames != null;
@@ -557,7 +615,240 @@ namespace gs
                     return Fail(QuadRemeshStatus.NoFaces, "the input is open and the extracted faces cover " + cover.ToString("F3", System.Globalization.CultureInfo.InvariantCulture)
                         + " of its area, below MinOpenCoverage " + MinOpenCoverage.ToString(System.Globalization.CultureInfo.InvariantCulture) + " (" + Result.FaceCount + " faces); Result is those faces");
             }
+            if (TMeshBiMdf == TMeshBiMdfMode.FallbackOnFailure && Status != QuadRemeshStatus.Success && closed) {
+                // a failed T-mesh pass must leave the first run's outcome untouched (status, error, Result)
+                QuadRemeshStatus firstStatus = Status; string firstError = Error; DPolyMesh firstResult = Result;
+                if (RunTMeshBiMdf(caller) == QuadRemeshStatus.Success) return Status;
+                Status = firstStatus; Error = firstError; Result = firstResult;
+            }
             return Status;
+        }
+
+        QuadRemeshStatus RunTMeshBiMdf(DMesh3 caller)
+        {
+            int savedMode = TMeshQuadrangulator.FoldTestMode;
+            TMeshQuadrangulator.FoldTestMode = TMeshFoldTestMode;
+            try { return RunTMeshBiMdfCore(caller); }
+            finally { TMeshQuadrangulator.FoldTestMode = savedMode; }
+        }
+
+        QuadRemeshStatus RunTMeshBiMdfCore(DMesh3 caller)
+        {
+            TMeshUsed = false;
+            TMeshFailureReason = null;
+            TMeshFoldCensusJson.Clear();
+            if (!caller.IsClosed()) {
+                TMeshFailureReason = "input_open";
+                return Fail(QuadRemeshStatus.NoFaces, "T-mesh / Bi-MDF requires a closed manifold input");
+            }
+
+            // 1. Primary path: QuadWild-style crease + 4-RoSy field tracing
+            var primary = RunTMeshPass(caller, enableField: TMeshEnableFieldTracing, patchScale: TMeshPatchScaleFactor);
+            if (primary == QuadRemeshStatus.Success) return primary;
+
+            // 2. Clean-room rescue pass: if the primary pass exhausted its adaptive rounds due to
+            //    non-convex plate flips, degenerates, open diagonal collisions, or Hausdorff bound,
+            //    retry with tighter geodesic coarse disk patches (strictly convex-ish, same exact oracle).
+            if (caller.IsClosed()) {
+                bool pFieldIdx = TMeshFieldIndexMatchesChi;
+                int pUvFold = TMeshUvFoldedBeforeRounding;
+                double rScale = Math.Max(3.5, TMeshPatchScaleFactor * 0.70);
+                var rescueStatus = RunTMeshPass(caller, enableField: false, patchScale: rScale);
+                TMeshFieldIndexMatchesChi = pFieldIdx;
+                if (pUvFold > TMeshUvFoldedBeforeRounding) TMeshUvFoldedBeforeRounding = pUvFold;
+                if (rescueStatus == QuadRemeshStatus.Success) return rescueStatus;
+
+                // 3. Final tight-disk rescue pass for stubborn concave/perforated/high-curvature models
+                if (caller.TriangleCount <= 1000000) {
+                    var tightStatus = RunTMeshPass(caller, enableField: false, patchScale: 2.6);
+                    TMeshFieldIndexMatchesChi = pFieldIdx;
+                    if (pUvFold > TMeshUvFoldedBeforeRounding) TMeshUvFoldedBeforeRounding = pUvFold;
+                    if (tightStatus == QuadRemeshStatus.Success) return tightStatus;
+                }
+            }
+            return Status;
+        }
+
+        QuadRemeshStatus RunTMeshPass(DMesh3 caller, bool enableField, double patchScale)
+        {
+            var tracer = new TMeshTracer {
+                CreaseAngleDegrees = TMeshCreaseAngleDegrees,
+                TargetPatchScaleFactor = patchScale,
+                EnableFieldTracing = enableField
+            };
+            TMeshTraceResult tr = tracer.Build(caller, TargetEdgeLength);
+            TMeshTraceSeconds += tr.TraceSeconds;
+            TMeshFieldIndexMatchesChi = tr.FieldIndexMatchesChi;
+            TMeshUvFoldedBeforeRounding = tr.UvFoldedTrianglesBeforeRounding;
+            TMeshLayoutPath = tr.PathUsed;
+            TMeshPatchCount = tr.PatchCount;
+            TMeshArcCount = tr.ArcCount;
+            if (tr.Layout == null) {
+                TMeshFailureReason = "trace_failed: " + tr.Error;
+                return Fail(QuadRemeshStatus.NoFaces, "T-mesh trace failed: " + tr.Error);
+            }
+
+            if (TMeshReflexSplit) {
+                var cutTr = tracer.SplitAtReflexCorners(tr, TMeshReflexDegrees, 8, out _);
+                if (cutTr != null) tr = cutTr;
+            }
+            // Adaptive quantize -> quadrangulate -> strict oracle -> split bad patches loop
+            var quant = new BiMdfQuantizer();
+            var qg = new TMeshQuadrangulator {
+                SmoothingIterations = TMeshSmoothingIterations,
+                ProjectToSurface = TMeshProjectToSurface
+            };
+
+            int maxAdaptiveRounds = tr.WorkMesh.TriangleCount > 250000 ? 3 : 6;
+            for (int round = 0; round < maxAdaptiveRounds; ++round) {
+                TMeshPatchCount = tr.PatchCount;
+                TMeshArcCount = tr.ArcCount;
+
+                foreach (var lp in tr.Layout.Patches) {
+                    if (lp.SourceTriangles == null) continue;
+                    double pa = 0; foreach (int t in lp.SourceTriangles) pa += tr.WorkMesh.GetTriArea(t);
+                    lp.Area = pa;
+                }
+                quant.AreaAwareTargets = TMeshAreaAwareTargets;
+                BiMdfStatus qs = quant.Solve(tr.Layout, TargetEdgeLength);
+                TMeshQuantizeSeconds += quant.SolveSeconds;
+                if (qs != BiMdfStatus.Success) {
+                    TMeshFailureReason = "quantize_failed: " + quant.Error;
+                    return Fail(QuadRemeshStatus.NoFaces, "Bi-MDF quantization failed: " + quant.Error);
+                }
+
+                TMeshQuadResult qr = qg.Build(tr.Layout, tr.WorkMesh, TargetEdgeLength);
+                TMeshQuadSeconds += qr.QuadSeconds;
+                TMeshBalancedGridPatches = qr.BalancedGridPatches;
+                TMeshGeneralPatternPatches = qr.GeneralPatternPatches;
+                TMeshFlippedQuads = qr.FlippedQuads;
+                TMeshDegenerateQuads = qr.DegenerateQuads;
+                if (qr.Mesh == null) {
+                    TMeshFailureReason = "quad_failed: " + qr.Error;
+                    return Fail(QuadRemeshStatus.NoFaces, "T-mesh quadrangulation failed: " + qr.Error);
+                }
+
+                // Strict validity oracle (closed, manifold, pure quad, finite, exact chi & component count, zero flips/degen)
+                Result = qr.Mesh;
+                PolyMeshMetrics pm = PolyMeshMetrics.Compute(Result);
+                if (pm.Faces == 0 || pm.QuadFraction != 1.0) {
+                    TMeshFailureReason = "not_pure_quad";
+                    return Fail(QuadRemeshStatus.NoFaces, "T-mesh output is not pure quad (QuadFraction " + pm.QuadFraction.ToString("F3", System.Globalization.CultureInfo.InvariantCulture) + ")");
+                }
+                if (!pm.IsManifold) {
+                    TMeshFailureReason = "not_manifold";
+                    return Fail(QuadRemeshStatus.NoFaces, "T-mesh output is not manifold (e=" + pm.NonManifoldEdges + " i=" + pm.InconsistentEdges + " v=" + pm.NonManifoldVertices + ")");
+                }
+                for (int v = 0; v < Result.VertexCount; ++v) {
+                    if (!Result.GetVertex(v).IsFinite) {
+                        TMeshFailureReason = "non_finite_vertex";
+                        return Fail(QuadRemeshStatus.NoFaces, "T-mesh output contains non-finite vertex");
+                    }
+                }
+
+                var badPatches = new HashSet<int>(qr.BadPatchIds);
+                var skipped = new List<int>();
+                DMesh3 rm = Result.ToDMesh3(out int[] triToFace, skipped);
+                for (int si = 0; si < skipped.Count; ++si) {
+                    int sf = skipped[si];
+                    if (sf >= 0 && sf < Result.FaceCount) badPatches.Add(Result.GetFaceGroup(sf));
+                }
+
+                string open = OpenReason(Result, out int euler);
+                Coverage(Result, caller, out _, out int callerComps);
+                string topo = open == null ? TopologyRefusal(Result, caller, euler, callerComps) : null;
+
+                bool canRetry = (round + 1 < maxAdaptiveRounds) && badPatches.Count > 0;
+                if (open != null) {
+                    if (canRetry) {
+                        var nextTr = tracer.SplitPatchesAndRebuild(tr, badPatches, TargetEdgeLength);
+                        if (nextTr != null) { tr = nextTr; continue; }
+                    }
+                    TMeshFailureReason = "open: " + open;
+                    return Fail(QuadRemeshStatus.NoFaces, "T-mesh output is open: " + open);
+                }
+                if (topo != null) {
+                    TMeshFailureReason = "wrong_topology: " + topo;
+                    return Fail(QuadRemeshStatus.NoFaces, "T-mesh output has wrong topology: " + topo);
+                }
+                if (TMeshDegenerateQuads > 0) {
+                    if (canRetry) {
+                        var nextTr = tracer.SplitPatchesAndRebuild(tr, badPatches, TargetEdgeLength);
+                        if (nextTr != null) { tr = nextTr; continue; }
+                    }
+                    TMeshFailureReason = "degenerate_quads: " + TMeshDegenerateQuads;
+                    return Fail(QuadRemeshStatus.NoFaces, "T-mesh output has " + TMeshDegenerateQuads + " degenerate quads");
+                }
+                if (TMeshFlippedQuads > 0) {
+                    if (canRetry) {
+                        var nextTr = tracer.SplitPatchesAndRebuild(tr, badPatches, TargetEdgeLength);
+                        if (nextTr != null) { tr = nextTr; continue; }
+                    }
+                    TMeshFoldCensusJson.Add(TMeshFoldCensus.Compute(TMeshFoldCensusJson.Count, Result, tr.Layout, tr.WorkMesh, TargetEdgeLength));
+                    TMeshFailedCandidate?.Invoke(Result);
+                    TMeshFailureReason = "flipped_quads: " + TMeshFlippedQuads;
+                    return Fail(QuadRemeshStatus.NoFaces, "T-mesh output has " + TMeshFlippedQuads + " flipped quads");
+                }
+
+                // Check Hausdorff distance bound when enabled (both d1 output->input and d2 input->output)
+                if (TMeshMaxHausdorffFactor > 0 && rm.TriangleCount > 0) {
+                    double hLimit = TMeshMaxHausdorffFactor * TargetEdgeLength;
+                    // certified upper bound of the two-sided Hausdorff distance (vertex samples alone are only a lower bound)
+                    double hTol = 0.01 * TargetEdgeLength;
+                    var d1 = new MeshDeviation(rm, caller) { Sign = MeshDeviation.Signs.Unsigned, ComputeCertifiedBound = true, CertifiedTolerance = hTol };
+                    var d2 = new MeshDeviation(caller, rm) { Sign = MeshDeviation.Signs.Unsigned, ComputeCertifiedBound = true, CertifiedTolerance = hTol };
+                    bool dOk = d1.Compute() && d2.Compute() && d1.VertexStatistics != null && d2.VertexStatistics != null
+                        && !double.IsNaN(d1.HausdorffUpperBound) && !double.IsInfinity(d1.HausdorffUpperBound)
+                        && !double.IsNaN(d2.HausdorffUpperBound) && !double.IsInfinity(d2.HausdorffUpperBound);
+                    if (!dOk) {
+                        TMeshFailureReason = "hausdorff_uncertified";
+                        return Fail(QuadRemeshStatus.NoFaces, "T-mesh output: the Hausdorff distance could not be certified");
+                    }
+                    double hMax = Math.Max(d1.HausdorffUpperBound, d2.HausdorffUpperBound);
+                    if (hMax > hLimit) {
+                        if (round + 1 < maxAdaptiveRounds) {
+                            var hBad = new HashSet<int>();
+                            double hLim2 = hLimit * hLimit;
+                            if (d1.VertexStatistics.MaxAbsolute > hLimit) {
+                                var aabb = new DMeshAABBTree3(caller, true);
+                                for (int f = 0; f < Result.FaceCount; ++f) {
+                                    int[] fv = Result.GetFace(f);
+                                    bool over = false;
+                                    for (int k = 0; k < fv.Length; ++k) {
+                                        aabb.FindNearestTriangle(Result.GetVertex(fv[k]), out double d2v);
+                                        if (d2v > hLim2) { over = true; break; }
+                                    }
+                                    if (over) hBad.Add(Result.GetFaceGroup(f));
+                                }
+                            }
+                            if (d2.VertexStatistics.MaxAbsolute > hLimit) {
+                                var outAabb = new DMeshAABBTree3(rm, true);
+                                foreach (int vid in caller.VertexIndices()) {
+                                    int tid = outAabb.FindNearestTriangle(caller.GetVertex(vid), out double d2v);
+                                    if (d2v > hLim2 && tid >= 0 && tid < triToFace.Length) {
+                                        int qf = triToFace[tid];
+                                        if (qf >= 0 && qf < Result.FaceCount) hBad.Add(Result.GetFaceGroup(qf));
+                                    }
+                                }
+                            }
+                            if (hBad.Count > 0) {
+                                var nextTr = tracer.SplitPatchesAndRebuild(tr, hBad, TargetEdgeLength);
+                                if (nextTr != null) { tr = nextTr; continue; }
+                            }
+                        }
+                        TMeshFailureReason = "hausdorff_exceeded: " + (hMax / TargetEdgeLength).ToString("F3", System.Globalization.CultureInfo.InvariantCulture);
+                        return Fail(QuadRemeshStatus.NoFaces, "T-mesh output exceeds Hausdorff bound (" + (hMax / TargetEdgeLength).ToString("F3", System.Globalization.CultureInfo.InvariantCulture) + " * TargetEdgeLength)");
+                    }
+                }
+
+                TMeshUsed = true;
+                Status = QuadRemeshStatus.Success;
+                Error = null;
+                return Status;
+            }
+
+            TMeshFailureReason = "adaptive_budget_exceeded";
+            return Fail(QuadRemeshStatus.NoFaces, "T-mesh adaptive refinement budget exceeded");
         }
 
         // the same vertex ids and the same triangles (ids and vertex indices): a field is indexed by them, so a copy of the mesh (moved

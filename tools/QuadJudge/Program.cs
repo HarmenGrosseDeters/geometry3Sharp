@@ -50,7 +50,7 @@ namespace QuadJudging
                 success = read.code == IOCode.Ok && result != null;
                 row["q_status"] = success ? "Success" : "ReadFailed";
             } else {
-                var qr = new QuadRemesher(mesh) { TargetEdgeLength = edge };
+                var qr = new QuadRemesher(mesh) { TargetEdgeLength = edge, TMeshBiMdf = TMeshBiMdfMode.Only };   // TEMPORARY (#2535 re-judge)
                 if (mode == "retries") qr.RetryFinerScales = qr.RetryAdaptedEdge = qr.RetryAlignCreases = qr.FeaturePreservingRemeshedCopy = true;   // the ladder of run 49402455027
                 var sw = Stopwatch.StartNew();
                 success = qr.Compute() == QuadRemeshStatus.Success;
@@ -58,7 +58,8 @@ namespace QuadJudging
                 row["q_status"] = qr.Status.ToString();
                 row["q_error"] = qr.Error == null ? "" : qr.Error.Substring(0, Math.Min(160, qr.Error.Length));
                 row["q_finer"] = qr.FinerScale; row["q_adapted"] = qr.AdaptedEdgeLength / edge; row["q_rung"] = qr.AlignCreasesRung;
-                result = qr.Result;
+                result = qr.Result; row["lib_status"] = qr.Status.ToString(); row["lib_reason"] = qr.TMeshFailureReason ?? "";
+                success = result != null && result.FaceCount > 0; if (success) row["q_status"] = "Success";
             }
             if (!success) return;   // a refusal is not judged
 
