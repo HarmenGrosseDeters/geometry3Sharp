@@ -397,7 +397,7 @@ namespace g3
         }
 
         // (lineDirection: the ray's ExactRayTriangle.LineDirection, once per query)
-        public static long ProbeBoxTests, ProbeLeafTris, ProbeNodeVisits;   // (probe #2359, never merged: plain counters, read only where the query runs serially)
+        public static bool[] ProbeOutlier; public static long ProbeLeafOut; public static long ProbeBoxTests, ProbeLeafTris, ProbeNodeVisits;   // (probe #2359, never merged: plain counters, read only where the query runs serially)
         void find_hit_triangle(int iBox, ref Ray3d ray, ref Vector3d lineDirection, ref double fNearestT, ref int tID)
         {
             int idx = box_to_index[iBox];
@@ -405,6 +405,7 @@ namespace g3
                 Triangle3d tri = new Triangle3d();
                 int num_tris = index_list[idx];
                 ProbeLeafTris += num_tris; ProbeNodeVisits++;
+                if (ProbeOutlier != null) for (int pi = 1; pi <= num_tris; ++pi) if (ProbeOutlier[index_list[idx + pi]]) ProbeLeafOut++;
                 for (int i = 1; i <= num_tris; ++i) {
                     int ti = index_list[idx + i];
                     if (TriangleFilterF != null && TriangleFilterF(ti) == false)
