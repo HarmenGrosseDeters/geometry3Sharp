@@ -1728,6 +1728,7 @@ namespace gs
                     return true;
                 }
                 // (a retry that is kept counts as the result; a carried one did not run the solidify again: its nodes are counted once, with the first attempt)
+                foreach (var kv in c.PhaseMilliseconds) add_phase("retryrefused" + factor + "_" + kv.Key, kv.Value);      // (PROBE ONLY)
                 RetryCountedWork += c.counted_work() - ClusterCountedWork - (carry && c.Solidify != null ? c.Solidify.WindingNodes : 0);
             }
             return false;
