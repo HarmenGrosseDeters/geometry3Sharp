@@ -374,6 +374,33 @@ class Program
         }
     }
 
+    /// <summary> the library's own fold criterion: diagonal flips plus degenerate quads (no input-normal test) </summary>
+    internal static int CountDiagFolds(DMesh3 src, DPolyMesh res, double edge)
+    {
+        EvaluateQuadsIndependently(src, res, edge, out int d, out _, out _, out int dg);
+        return d + dg;
+    }
+
+    /// <summary> input-normal flips counted only where all four quad vertices see a negative input normal (a thin wall's other sheet rarely fools all four) </summary>
+    internal static int CountNormalFlips4(DMesh3 src, DMeshAABBTree3 tree, DPolyMesh res)
+    {
+        int n = 0;
+        for (int f = 0; f < res.FaceCount; ++f) {
+            int[] fv = res.GetFace(f);
+            if (fv.Length != 4) continue;
+            Vector3d p0 = res.GetVertex(fv[0]), p1 = res.GetVertex(fv[1]), p2 = res.GetVertex(fv[2]), p3 = res.GetVertex(fv[3]);
+            Vector3d qn = (p1 - p0).Cross(p2 - p0) + (p2 - p0).Cross(p3 - p0);
+            if (!(qn.Length > 0)) continue;
+            int neg = 0;
+            foreach (int v in fv) {
+                int tid = tree.FindNearestTriangle(res.GetVertex(v));
+                if (tid >= 0 && qn.Dot(src.GetTriNormal(tid)) < 0) neg++;
+            }
+            if (neg == 4) n++;
+        }
+        return n;
+    }
+
     internal static int CountStrictFolds(DMesh3 src, DPolyMesh res, double edge)
     {
         EvaluateQuadsIndependently(src, res, edge, out int d, out int n, out _, out int dg);

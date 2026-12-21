@@ -17,6 +17,7 @@ static class SurfaceQuadUntangler
         public string Stop = "";
     }
 
+    [ThreadStatic] static Vector3d[] NV0;
     internal static bool PinDigons = true;
     const double Eps0 = 1e-14; // in units of h^2
 
@@ -37,8 +38,10 @@ static class SurfaceQuadUntangler
         var pos = new Vector3d[nv];
         for (int v = 0; v < nv; ++v) pos[v] = m.GetVertex(v) * inv;
         var nQuad = new Vector3d[nq];
+        NV0 = new Vector3d[nv];
+        for (int v = 0; v < nv; ++v) NV0[v] = SurfaceNormalAt(pos[v], input, tree, h);
 
-        res.FoldsBefore = Program.CountStrictFolds(input, m, h);
+        res.FoldsBefore = Program.CountDiagFolds(input, m, h);
         res.MinAreaBefore = MinCornerArea(quads, pos, nQuad, input, tree, h, nQuad);
         if (res.FoldsBefore == 0) { res.FoldsAfter = 0; res.MinAreaAfter = res.MinAreaBefore; res.Stop = "no_folds"; res.Seconds = sw.Elapsed.TotalSeconds; return res; }
 
@@ -73,7 +76,7 @@ static class SurfaceQuadUntangler
             res.Sweeps = sweep + 1;
             // fold count in the real strict evaluator on the current positions
             for (int v = 0; v < nv; ++v) m.SetVertex(v, pos[v] * h);
-            int folds = Program.CountStrictFolds(input, m, h);
+            int folds = Program.CountDiagFolds(input, m, h);
             if (Environment.GetEnvironmentVariable("SLIDE_DEBUG") == "2") Console.WriteLine($"  sweep {sweep} folds={folds} minArea={minArea:F4} eps={eps:F4} ring={ring}");
             if (folds < bestFolds) { bestFolds = folds; sinceBest = 0; } else sinceBest++;
             if (folds == 0) {
@@ -88,7 +91,7 @@ static class SurfaceQuadUntangler
         }
         if (res.Stop == "") res.Stop = "max_sweeps";
         for (int v = 0; v < nv; ++v) m.SetVertex(v, pos[v] * h);
-        res.FoldsAfter = Program.CountStrictFolds(input, m, h);
+        res.FoldsAfter = Program.CountDiagFolds(input, m, h);
         if (Environment.GetEnvironmentVariable("SLIDE_DEBUG") == "3") {
             MinCornerArea(quads, pos, nQuad, input, tree, h, nQuad);
             for (int f = 0; f < nq; ++f) {
@@ -188,7 +191,7 @@ static class SurfaceQuadUntangler
         double mn = double.MaxValue;
         for (int f = 0; f < quads.Length; ++f) {
             Vector3d s = Vector3d.Zero;
-            for (int k = 0; k < 4; ++k) s += SurfaceNormalAt(pos[quads[f][k]], input, tree, h);
+            for (int k = 0; k < 4; ++k) s += NV0[quads[f][k]]; // normals fixed at the start (the vertices start on their own sheet; keeps thin walls apart)
             double l = s.Length;
             Vector3d sref = l > 1e-12 ? s / l : Vector3d.AxisZ;
             // the evaluator orients each quad by its own normal (sum of the two diagonal triangles); use it when it agrees with the surface

@@ -84,8 +84,10 @@ static class SlideProbe
                 var tmp0 = new Dictionary<string, object>();
                 Program.EvaluateOutput(mesh, cand, QuadRemeshStatus.Success, edge, inComps, inEuler, inCompEulers, tmp0);
                 Merge(row, "pre_", tmp0.Where(k => k.Key.StartsWith("eval_") || k.Key == "topo_ok" || k.Key == "tri_closed").ToDictionary(k => k.Key, k => k.Value));
+                row["pre_normal4"] = Program.CountNormalFlips4(mesh, tree, cand);
                 var r = SurfaceQuadUntangler.Run(cand, mesh, tree, edge, 120);
-                row["folds_before"] = r.FoldsBefore; row["folds_after"] = r.FoldsAfter; row["stop"] = r.Stop; row["sweeps"] = r.Sweeps; row["pinned"] = r.Pinned;
+                row["post_normal4"] = Program.CountNormalFlips4(mesh, tree, cand);
+                row["fold_metric"] = "diag+degen"; row["folds_before"] = r.FoldsBefore; row["folds_after"] = r.FoldsAfter; row["stop"] = r.Stop; row["sweeps"] = r.Sweeps; row["pinned"] = r.Pinned;
                 row["slide_s"] = Program.Sanitize(Math.Round(r.Seconds, 2));
                 row["min_area_before"] = Program.Sanitize(Math.Round(r.MinAreaBefore, 4)); row["min_area_after"] = Program.Sanitize(Math.Round(r.MinAreaAfter, 4));
                 var tmp = new Dictionary<string, object>();
