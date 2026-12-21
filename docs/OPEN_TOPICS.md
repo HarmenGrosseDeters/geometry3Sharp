@@ -53,6 +53,10 @@ design notes.
 | Offsets: `MeshMiteredOffset` Outward 0.05 on Thingi10K 238636 and 472122 needs more than 5 GiB (`OutOfMemoryException`, runners lost) | Open | Triage; a memory guard or budget | #2785 |
 | Deformation: `BiharmonicMeshDeformer` escalated `SparseQR` exceeds 20 s on 101k severe-sliver grids (Theta(N^1.5) Givens work) | Open; a 20 s rule finding | Diagnose | #2787 |
 | Quad: crease ladder retry `RetryAlignCreases` exceeds the 20 s rule (median 43 s, max 144 s; opt-in `#2792`) | Open | Time budget or a cheaper ladder | #2809, #2535 |
+| New class `ExactMeshSweptVolume` (exact translational swept volume) | PR 1 merged (`#3088`); open: real-data verdict pre-registration (`#3083`), 24 s on one axis-aligned twin sweep, model 99468 (`#3085`), Debug-only assert on non-finite input (`#3089`, a test input fixed by `#3171`), PR 2 for 6-DOF rotation (`#3128`) | Real-data verdict, then PR 2 | #3083, #3085, #3089, #3128 |
+| New class `ExactMeshMinkowskiSum` (exact 3D Minkowski sum) | Path 1 + Path 2b merged (`#3080`), Step A certified inputs and deterministic parallel patch hulls (`#3157`), spike record (`#3096`); open: collinear T-junction hole of `ExactMeshArrangement` that triggers `OpenInput` in the Minkowski tree (`#3165`, legacy path `#3166`) | Fix `#3165` | #3077, #3165, #3166 |
+| New class `MeshConvexDecomposition` (approximate convex decomposition, built on `ConvexHull3`) | Merged (`#3091`, design `#3084`); open: 35 of 100 Thingi10K models above 20 s (`#3130`, a 20 s rule finding), merge pass before the hull-overlap step (`#3129`) | Diagnose `#3130` (profile before fixing) | #3084, #3129, #3130 |
+| New classes `VolumetricMeshUntangler` and `HexMeshQuality` (hex meshing track stage 2) | Merged (`#3109`), runner workflow for the untangler (`#3163`); the hex meshing Stage 0 verdict is open | Stage 0 verdict | #3092 |
 | Other: TPMS Lidinoid formula, primary-source check | Citation verified, paper not opened | Read the paper, update SOURCES.md | [research](roadmap/research.md), [plan](plans/tpms-lidinoid-primary-source.md) (was #1245) |
 
 ## 4. Parked or on hold by owner decision
