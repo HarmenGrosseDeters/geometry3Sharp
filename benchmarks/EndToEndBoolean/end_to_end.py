@@ -70,9 +70,10 @@ def load(p): return [json.loads(l) for l in open(p) if l.strip()]
 
 def read_off(p):
     import numpy as np
-    with open(p) as f:
-        f.readline(); nv, nt, _ = map(int, f.readline().split())
-        a = np.fromfile(f, sep=" ", count=3 * nv + 4 * nt)
+    with open(p) as f: L = [l for l in f if l.strip() and not l.lstrip().startswith("#")]      # (other tools write comment lines after the header)
+    if not L[0].startswith("OFF"): raise ValueError("no OFF header")
+    nv, nt = map(int, L[1].split()[:2])
+    a = np.array(" ".join(L[2:]).split(), float)[:3 * nv + 4 * nt]
     return a[:3 * nv].reshape(-1, 3), a[3 * nv:].reshape(-1, 4)[:, 1:].astype(np.int64)
 
 def winding(V, F, P):
@@ -252,6 +253,9 @@ def canary(fix=None):
             r = case(os.path.join(d, n + ".off"), os.path.join(d, "clean.off"), pose, q, t, 120, fix)
             v = {p: [verdict(r["paths"][p][o]) for o in OPS] for p in r["paths"]}
             print("canary", n, pose, json.dumps(v), json.dumps(r["truth"]))
+            for p in r["paths"]:
+                why = r["paths"][p][OPS[0]].get("why", "")
+                if "crash" in v[p]: print("canary crash", p, why)
             if v["repair"] != ["right"] * 3: bad.append(f"{n} {pose}: repair {v['repair']}")
             if n == "clean" and any(x != ["right"] * 3 for x in v.values()): bad.append(f"clean {pose}: {v}")
     # the judge must see a wrong solid: A alone given as the union, and A u B given as the difference; and a known volume
