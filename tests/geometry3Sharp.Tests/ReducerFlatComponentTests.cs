@@ -75,7 +75,7 @@ namespace geometry3Sharp.Tests
         public void KnownGain_WithoutTheOption_ThePillowIsReduced_WithIt_ItIsUntouched()
         {
             DMesh3 input = Scene(1.0);
-            int target = 12 + 12;      // (the box has 24 triangles, the pillow 12; the cube alone cannot reach 24 in total: the reduction must take triangles from the pillow)
+            int target = 14;      // (the box cannot go below 12 triangles, so without the option the pillow has to give, whatever the order of ties)
             DMesh3 off = Reduce(input, target, 0);
             DMesh3 on = Reduce(input, target, 1e-9);
             Assert.True(PillowTriangles(off) < 12, "without the option the pillow is reduced");
@@ -104,7 +104,8 @@ namespace geometry3Sharp.Tests
             int[] b = new int[Ring];
             for (int i = 0; i < Ring; i++) { double a = 2 * Math.PI * i / Ring; b[i] = m.AppendVertex(new Vector3d(Math.Cos(a), Math.Sin(a), 0)); }
             for (int i = 0; i < Ring; i++) m.AppendTriangle(ct, b[i], b[(i + 1) % Ring]);
-            DMesh3 on = Reduce(m, 24, 1e-9);
+            // (target below the box alone, so that the fan has to give whatever the order of ties on the platform)
+            DMesh3 on = Reduce(m, 14, 1e-9);
             Assert.True(PillowTriangles(on) < 6, "the open fan is reduced");
         }
 
@@ -168,18 +169,17 @@ namespace geometry3Sharp.Tests
             Assert.Equal(12, flat);
         }
 
-        [Fact]
-        public void PartitionedReducer_LeavesAPillowSpanningTheSlabsUntouched()
+        // two sheets of a 40 x 20 grid, 2h apart, closed along the border
+        static DMesh3 Sheets(double h)
         {
-            // two sheets of a 40 x 20 grid, 1e-11 apart, closed along the border
             const int nx = 40, ny = 20;
             var m = new DMesh3();
             var top = new int[nx + 1, ny + 1]; var bot = new int[nx + 1, ny + 1];
             for (int i = 0; i <= nx; i++)
                 for (int j = 0; j <= ny; j++) {
                     bool border = i == 0 || j == 0 || i == nx || j == ny;
-                    top[i, j] = m.AppendVertex(new Vector3d(2.0 * i / nx, 1.0 * j / ny, border ? 0 : 1e-11));
-                    bot[i, j] = border ? top[i, j] : m.AppendVertex(new Vector3d(2.0 * i / nx, 1.0 * j / ny, -1e-11));
+                    top[i, j] = m.AppendVertex(new Vector3d(2.0 * i / nx, 1.0 * j / ny, border ? 0 : h));
+                    bot[i, j] = border ? top[i, j] : m.AppendVertex(new Vector3d(2.0 * i / nx, 1.0 * j / ny, -h));
                 }
             for (int i = 0; i < nx; i++)
                 for (int j = 0; j < ny; j++) {
@@ -196,11 +196,48 @@ namespace geometry3Sharp.Tests
                     }
                 }
             Assert.True(m.IsClosed());
+            return m;
+        }
+
+        [Fact]
+        public void PartitionedReducer_LeavesAPillowSpanningTheSlabsUntouched()
+        {
+            DMesh3 m = Sheets(1e-11);
             var off = new PartitionedReducer { MinTriangles = 100, Configure = r => r.MinComponentVolumeRelative = 0 };
             Assert.True(off.Reduce(m, 1e-3).TriangleCount < m.TriangleCount / 2, "without the option the sheets are reduced");
             var on = new PartitionedReducer { MinTriangles = 100 };
-            Assert.Equal(m.TriangleCount, on.Reduce(m, 1e-3).TriangleCount);
+            DMesh3 onMesh = on.Reduce(m, 1e-3);
+            Assert.Equal(m.TriangleCount, onMesh.TriangleCount);
             Assert.True(on.UsedPartition);
+            var serial = new PartitionedReducer { MinTriangles = 100, MaxThreads = 1 };
+            Assert.Equal("", Invariance.Difference(serial.Reduce(m, 1e-3), onMesh));
+        }
+
+        [Fact]
+        public void PartitionedReducer_UsesTheThresholdOfConfigure_InTheRegions()
+        {
+            // with a threshold that makes every closed component flat, a thick solid is left as it is (the regions too)
+            DMesh3 m = Sheets(0.05);
+            var p = new PartitionedReducer { MinTriangles = 100, Configure = r => r.MinComponentVolumeRelative = 1e9 };
+            Assert.Equal(m.TriangleCount, p.Reduce(m, 1e-3).TriangleCount);
+            Assert.True(p.UsedPartition);
+        }
+
+        [Fact]
+        public void PartitionedReduction_RetrySlabs_LeavesThePillowUntouched()
+        {
+            DMesh3 m = Sheets(1e-11);
+            Action<Reducer> cfg = r => r.PreserveBoundaryShape = false;
+            var pr = new PartitionedReduction { Slabs = 8, Configure = cfg, CaptureRound0 = true };
+            Assert.Equal(m.TriangleCount, pr.Reduce(m, 1e-3).TriangleCount);
+            var box = new AxisAlignedBox3d(new Vector3d(0.7, 0.2, -0.1), new Vector3d(1.3, 0.8, 0.1));
+            foreach (int[] bad in new[] { new[] { 0 }, new[] { 3, 4 }, new[] { 0, 1, 2, 3, 4, 5, 6, 7 } })
+                foreach (bool pin in new[] { false, true }) {
+                    var mask = new bool[8];
+                    foreach (int k in bad) mask[k] = true;
+                    DMesh3 res = pr.RetrySlabs(pr.Round0, pr.Round1, mask, box, 0.1, cfg, cfg, pinCleanInLastPass: pin);
+                    Assert.Equal(m.TriangleCount, res.TriangleCount);
+                }
         }
 
         sealed class Lift : IProjectionTarget
