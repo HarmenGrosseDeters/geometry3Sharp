@@ -3934,20 +3934,28 @@ namespace geometry3Sharp.Tests
             Assert.True(p1.CuttingH > 0.0 && p1.DrivingH > 0.0);
         }
 
-        /// <summary> I2b at the choice of the dump bench: a side whose bridge (rail to crawler stand, 45 m) would climb more than the belt grade is not used when the other side is level </summary>
+        /// <summary> I2b at the choice of the dump bench: a side whose bridge (physical length BridgeLengthM, crawler stand BridgePerpOffsetM) would climb more than the belt grade is not used when the other side is level </summary>
         [Theory]
         [InlineData(true)]
         [InlineData(false)]
         public void I2b_TheDumpSideWithASteepBridgeIsNotChosen(bool steepOnRight)
         {
-            // bench along +x at y = 600; right of +x is -y. Ground climbs 20 m within the 45 m bridge on one side only (tan 0.44 > the belt grade limit)
-            var store = MineTestTerrain.FromFunction(2, (x, y) => 100.0 + (steepOnRight ? Math.Max(0.0, 600.0 - y) : Math.Max(0.0, y - 600.0)) * 0.44);
+            // bench along +x at y = 600; right of +x is -y. Scale terrain slope so dz across BridgePerpOffsetM yields tan ~0.44 over BridgeLengthM (> BridgeTanLimit).
+            double steepSlope = 0.44 * (SpreaderAgent.BridgeLengthM / SpreaderAgent.BridgePerpOffsetM);
+            var store = MineTestTerrain.FromFunction(2, (x, y) => 100.0 + (steepOnRight ? Math.Max(0.0, 600.0 - y) : Math.Max(0.0, y - 600.0)) * steepSlope);
             var line = new List<Vector2> { new Vector2(400f, 600f), new Vector2(700f, 600f) };
             double steep = AutoMineCoordinator.MaxBridgeInclineTan(store, line, steepOnRight), level = AutoMineCoordinator.MaxBridgeInclineTan(store, line, !steepOnRight);
             Assert.True(steep > AutoMineCoordinator.BridgeTanLimit, $"canary: the steep side must measure steep, got {steep:F2}");
             Assert.True(level < 0.01, $"the level side measures {level:F2}");
             Assert.Equal(!steepOnRight, AutoMineCoordinator.BridgeFittingSide(store, line, steepOnRight));    // asked for the steep side: switched
             Assert.Equal(!steepOnRight, AutoMineCoordinator.BridgeFittingSide(store, line, !steepOnRight));   // asked for the level side: kept
+
+            // Discriminating 130 m check: raw terrain slope 0.44 exceeds the old 45 m bridge limit (~0.301) but stays under it on a 130 m bridge (~0.152).
+            var raw044 = MineTestTerrain.FromFunction(2, (x, y) => 100.0 + (steepOnRight ? Math.Max(0.0, 600.0 - y) : Math.Max(0.0, y - 600.0)) * 0.44);
+            double tan130 = AutoMineCoordinator.MaxBridgeInclineTan(raw044, line, steepOnRight);
+            Assert.InRange(tan130, 0.14, 0.17);
+            Assert.True(tan130 <= AutoMineCoordinator.BridgeTanLimit);
+            Assert.Equal(steepOnRight, AutoMineCoordinator.BridgeFittingSide(raw044, line, steepOnRight));
         }
 
         /// <summary> the call site of I2b: the side the dump bench is built on is the one whose bridge fits, and a bench where no side fits reports no room </summary>
@@ -3956,13 +3964,14 @@ namespace geometry3Sharp.Tests
         [InlineData(false)]
         public void I2b_TheBenchDumpSide_IsTheFittingOne_AndNoSideFitting_MeansNoRoom(bool steepOnRight)
         {
-            var store = MineTestTerrain.FromFunction(2, (x, y) => 100.0 + (steepOnRight ? Math.Max(0.0, 600.0 - y) : Math.Max(0.0, y - 600.0)) * 0.44);
+            double steepSlope = 0.44 * (SpreaderAgent.BridgeLengthM / SpreaderAgent.BridgePerpOffsetM);
+            var store = MineTestTerrain.FromFunction(2, (x, y) => 100.0 + (steepOnRight ? Math.Max(0.0, 600.0 - y) : Math.Max(0.0, y - 600.0)) * steepSlope);
             var line = new List<Vector2> { new Vector2(400f, 600f), new Vector2(700f, 600f) };
             Assert.Equal(!steepOnRight, AutoMineCoordinator.ChooseBenchDumpSide(store, line, steepOnRight, false, out double room));   // asked for the steep side: the level one is used
             Assert.Equal(!steepOnRight, AutoMineCoordinator.ChooseBenchDumpSide(store, line, !steepOnRight, false, out room));
             Assert.True(AutoMineCoordinator.MaxBridgeInclineTan(store, line, !steepOnRight) <= AutoMineCoordinator.BridgeTanLimit, "canary: the chosen side fits");
             // both sides climb: nothing fits, the bench has no usable room
-            var both = MineTestTerrain.FromFunction(2, (x, y) => 100.0 + Math.Abs(y - 600.0) * 0.44);
+            var both = MineTestTerrain.FromFunction(2, (x, y) => 100.0 + Math.Abs(y - 600.0) * steepSlope);
             AutoMineCoordinator.ChooseBenchDumpSide(both, line, steepOnRight, false, out room);
             Assert.Equal(0.0, room);
             // a fitting bench reports its real room (flat ground beside the bench has room), so the zero above comes from the bridge and not from the terrain
@@ -4816,6 +4825,258 @@ namespace geometry3Sharp.Tests
             // one stand removed: feasible again
             st.ClearStandDisc("high");
             Assert.True(NetworkPlan.Plan(st, new[] { a }).Feasible);
+        }
+    }
+
+    /// <summary> Unit tests for the #3146 Phase 2 approved Hambach belt-layout rules. </summary>
+    public class ConveyorLayoutRules3146Tests
+    {
+        [Fact]
+        public void BeltSlopeRules_TypicalIs2Deg_CeilingIs16Deg_AndRoutePrefersGentleGrade()
+        {
+            Assert.Equal(2.0, TerrainPlanner.BeltTypicalGradeDeg, 12);
+            Assert.Equal(5.5, TerrainPlanner.BeltPreferredRampGradeDeg, 12);
+            Assert.Equal(16.0, TerrainPlanner.BeltMaxGradeDeg, 12);
+            Assert.Equal(1.50, TerrainPlanner.BeltGentleDetourMaxRatio, 12);
+            Assert.Equal(Math.Tan(2.0 * Math.PI / 180.0), NetworkPlan.TypicalSlope, 12);
+            Assert.True(NetworkPlan.TypicalSlope < NetworkPlan.PlannedSlope);
+            Assert.True(NetworkPlan.PlannedSlope < NetworkPlan.HardSlope);
+            Assert.True(NetworkPlan.HardSlope < Math.Tan(TerrainPlanner.BeltMaxGradeDeg * Math.PI / 180.0));
+
+            // Gentle terrain with a narrow steep ridge between endpoints: route prefers ~2 deg detour around ridge rather than climbing straight over it.
+            double ridgeSlope = Math.Tan(10.0 * Math.PI / 180.0);
+            var gentle = MineTestTerrain.FromFunction(2, (x, y) => {
+                double dx = Math.Abs(x - 1000.0);
+                double dy = Math.Abs(y - 1000.0);
+                if (dy < 160.0 && dx < 220.0)
+                    return 50.0 + (220.0 - dx) * ridgeSlope;
+                return 50.0;
+            });
+            var route = TerrainPlanner.PlanConveyorRoute(gentle, new Vector2(600f, 1000f), new Vector2(1400f, 1000f), 16f);
+            Assert.True(route.Count >= 2);
+            double routeLen = 0.0;
+            for (int i = 0; i + 1 < route.Count; ++i) routeLen += Vector2.Distance(route[i], route[i + 1]);
+            Assert.True(routeLen <= 800.0 * TerrainPlanner.BeltGentleDetourMaxRatio, $"Expected detour <= 1.50x direct, got {routeLen:F1} m");
+            double maxDeg = TerrainPlanner.MaxGradeDeg(gentle, route);
+            Assert.True(maxDeg <= 2.5, $"Expected gentle ~2 deg route around ridge, got {maxDeg:F2} deg");
+
+            // Wide 4.5 deg ridge (|y - 1000| < 600 m, direct distance = 800 m): detouring around it at 2 deg takes ~1760 m (2.20x direct,
+            // rejected by BeltGentleDetourMaxRatio = 1.50), while at the 16 deg ceiling crossing straight costs less than detouring (~800 m, 1.00x).
+            // Directly kills a mutant that removes the detour-ratio check.
+            double wideSlope = Math.Tan(4.5 * Math.PI / 180.0);
+            var wideRidge = MineTestTerrain.FromFunction(2, (x, y) => {
+                double dx = Math.Abs(x - 1000.0);
+                double dy = Math.Abs(y - 1000.0);
+                if (dy < 600.0 && dx < 220.0)
+                    return 50.0 + (220.0 - dx) * wideSlope;
+                return 50.0;
+            });
+            var wideRoute = TerrainPlanner.PlanConveyorRoute(wideRidge, new Vector2(600f, 1000f), new Vector2(1400f, 1000f), 16f);
+            Assert.True(wideRoute.Count >= 2);
+            double wideLen = 0.0;
+            for (int i = 0; i + 1 < wideRoute.Count; ++i) wideLen += Vector2.Distance(wideRoute[i], wideRoute[i + 1]);
+            Assert.True(wideLen <= 800.0 * TerrainPlanner.BeltGentleDetourMaxRatio,
+                $"Wide-ridge route should not take a > {TerrainPlanner.BeltGentleDetourMaxRatio:F2}x detour, got {wideLen:F1} m ({wideLen / 800.0:F2}x)");
+            Assert.True(TerrainPlanner.MaxGradeDeg(wideRidge, wideRoute) > 3.5,
+                "Wide-ridge route should climb over the 4.5 deg ridge rather than taking a > 1.50x gentle detour.");
+
+            // Uniform 10 deg slope: exceeds 2 deg and 5.5 deg tiers, still succeeds via the 16 deg ceiling tier.
+            var ramp = MineTestTerrain.FromFunction(2, (x, y) => 50.0 + x * ridgeSlope);
+            var rampRoute = TerrainPlanner.PlanConveyorRoute(ramp, new Vector2(400f, 1000f), new Vector2(1200f, 1000f), 16f);
+            Assert.True(rampRoute.Count >= 2);
+            Assert.True(TerrainPlanner.MaxGradeDeg(ramp, rampRoute) <= TerrainPlanner.BeltMaxGradeDeg + TerrainPlanner.GradeToleranceDeg);
+        }
+
+        [Fact]
+        public void SpreaderBridge_Is130m_WithSeparate45mPerpOffset_AndInclineUses130m()
+        {
+            Assert.Equal(130.0, SpreaderAgent.BridgeLengthM, 12);
+            Assert.Equal(45.0, SpreaderAgent.BridgePerpOffsetM, 12);
+
+            double lim = Math.Tan((TerrainPlanner.BeltMaxGradeDeg + TerrainPlanner.GradeToleranceDeg) * Math.PI / 180.0) * 130.0;
+            Assert.True(SpreaderAgent.BridgeMoveAllowed(100.0 + lim - 0.5, 100.0, 100.0, 100.0));
+            Assert.False(SpreaderAgent.BridgeMoveAllowed(100.0 + lim + 0.5, 100.0, 100.0, 100.0));
+            // Old 45 m limit (~13.5 m dz) must be allowed with a 130 m bridge (~39.1 m limit).
+            double oldLim = Math.Tan((TerrainPlanner.BeltMaxGradeDeg + TerrainPlanner.GradeToleranceDeg) * Math.PI / 180.0) * 45.0;
+            Assert.True(SpreaderAgent.BridgeMoveAllowed(100.0 + oldLim + 5.0, 100.0, 100.0, 100.0));
+
+            var store = DgmTileStore.CreateFlatForTest(tiles: 2, flatZ: 50.0);
+            var net = new ConveyorNetwork();
+            var dumpPts = new List<Vector2> { new Vector2(400f, 1000f), new Vector2(900f, 1000f) };
+            net.BuildMultiTopology(store,
+                new[] { ("exc0", new Vector2(1200f, 1200f), (IReadOnlyList<Vector2>)null, true) },
+                new[] { ("sp0", (IReadOnlyList<Vector2>)dumpPts) },
+                new Vector2(600f, 600f), new Vector2(800f, 800f));
+            var bridge = net.BridgeBySpreaderId["sp0"];
+            float bridgeLen = Vector2.Distance(bridge.Points[0], bridge.Points[1]);
+            float perpOff = MathF.Abs(bridge.Points[1].Y - bridge.Points[0].Y);
+            Assert.InRange(bridgeLen, 129.5f, 130.5f);
+            Assert.InRange(perpOff, 44.5f, 45.5f);
+
+            // Live crawler simulation keeps the spreader perpendicular at BridgePerpOffsetM (45 m), tracked verbatim by UpdateBswAndSpreader.
+            var spAgent = new SpreaderAgent { DumpToRight = true };
+            spAgent.ResetToConveyor(store, net.DumpBenchBySpreaderId["sp0"]);
+            net.UpdateBswAndSpreader(store, spAgent.BswPos, spAgent.Pos, "sp0");
+            Assert.InRange(Vector2.Distance(bridge.Points[0], bridge.Points[1]), 44.5f, 45.5f);
+            Assert.InRange(MathF.Abs(spAgent.Pos.Y - spAgent.BswPos.Y), 44.5f, 45.5f);
+
+            // Rotated 45-degree dump bench: 130 m bridge and 45 m perpendicular offset are invariant.
+            var netRot = new ConveyorNetwork();
+            var dDir = new Vector2(MathF.Cos(MathF.PI / 4f), MathF.Sin(MathF.PI / 4f));
+            var dNrm = new Vector2(-dDir.Y, dDir.X);
+            var rotPts = new List<Vector2> { new Vector2(500f, 500f), new Vector2(500f, 500f) + dDir * 500f };
+            netRot.BuildMultiTopology(store,
+                new[] { ("exc0", new Vector2(1200f, 1200f), (IReadOnlyList<Vector2>)null, true) },
+                new[] { ("sp0", (IReadOnlyList<Vector2>)rotPts) },
+                new Vector2(600f, 600f), new Vector2(800f, 800f));
+            var brRot = netRot.BridgeBySpreaderId["sp0"];
+            Vector2 brVec = brRot.Points[1] - brRot.Points[0];
+            Assert.InRange(brVec.Length(), 129.5f, 130.5f);
+            Assert.InRange(MathF.Abs(Vector2.Dot(brVec, dNrm)), 44.5f, 45.5f);
+        }
+
+        [Fact]
+        public void LongHaulLayout_Canary_Hits6km_320Dump_200Face_45To55Transfers_NoHairpins_130Bridge()
+        {
+            var flat = DgmTileStore.CreateFlatForTest(tiles: 10, flatZ: 80.0);
+            var net = ConveyorLayoutRules.BuildLongHaulLayout(flat, excavatorCount: 5, spreaderCount: 4);
+            var m = ConveyorLayoutRules.MeasureLayoutMetrics(net, flat);
+
+            Assert.Equal(9, m.HubToTerminalChainLengthsM.Length);
+            Assert.All(m.HubToTerminalChainLengthsM, len => Assert.InRange(len, 5950.0, 6050.0));
+            Assert.All(m.DumpBenchSpacingsM, sp => Assert.InRange(sp, 319.5, 320.5));
+            Assert.All(m.FaceBenchSpacingsM, sp => Assert.InRange(sp, 199.5, 200.5));
+            Assert.NotEmpty(m.TransferDeflectionAnglesDeg);
+            Assert.All(m.TransferDeflectionAnglesDeg, ang => Assert.InRange(ang, 45.0, 55.0));
+            Assert.Equal(0, m.HairpinCount);
+            Assert.All(m.SpreaderBridgeLengthsM, bl => Assert.InRange(bl, 129.5, 130.5));
+            Assert.Equal(0.0, m.MaxGradeDeg, 9);
+
+            // Zero orphan nodes: every node participates in at least one segment.
+            var touchedNodes = new HashSet<ConveyorNode>();
+            foreach (var seg in net.Segments) { touchedNodes.Add(seg.From); touchedNodes.Add(seg.To); }
+            Assert.All(net.Nodes, n => Assert.Contains(n, touchedNodes));
+
+            // Determinism: repeat call yields identical metrics bit-for-bit.
+            var net2 = ConveyorLayoutRules.BuildLongHaulLayout(flat, excavatorCount: 5, spreaderCount: 4);
+            var m2 = ConveyorLayoutRules.MeasureLayoutMetrics(net2, flat);
+            Assert.Equal(m.HubToTerminalChainLengthsM, m2.HubToTerminalChainLengthsM);
+            Assert.Equal(m.TransferDeflectionAnglesDeg, m2.TransferDeflectionAnglesDeg);
+            Assert.Equal(m.DumpBenchSpacingsM, m2.DumpBenchSpacingsM);
+            Assert.Equal(m.FaceBenchSpacingsM, m2.FaceBenchSpacingsM);
+
+            // spreaderCount > excavatorCount: zero orphan nodes, exact counts and angles.
+            var netMoreSpr = ConveyorLayoutRules.BuildLongHaulLayout(flat, excavatorCount: 2, spreaderCount: 5);
+            var mMoreSpr = ConveyorLayoutRules.MeasureLayoutMetrics(netMoreSpr, flat);
+            Assert.Equal(7, mMoreSpr.HubToTerminalChainLengthsM.Length);
+            Assert.Equal(5, mMoreSpr.DumpBenchSpacingsM.Length);
+            Assert.Equal(2, mMoreSpr.FaceBenchSpacingsM.Length);
+            Assert.All(mMoreSpr.TransferDeflectionAnglesDeg, ang => Assert.InRange(ang, 45.0, 55.0));
+            var touched2 = new HashSet<ConveyorNode>();
+            foreach (var seg in netMoreSpr.Segments) { touched2.Add(seg.From); touched2.Add(seg.To); }
+            Assert.All(netMoreSpr.Nodes, n => Assert.Contains(n, touched2));
+
+            // Undersized domains throw instead of silently skewing/clamping transfer angles; 2x2 km fits ~565 m chains cleanly.
+            Assert.Throws<ArgumentException>(() => ConveyorLayoutRules.BuildLongHaulLayout(DgmTileStore.CreateFlatForTest(tiles: 1, flatZ: 80.0)));
+            var smallNet = ConveyorLayoutRules.BuildLongHaulLayout(DgmTileStore.CreateFlatForTest(tiles: 2, flatZ: 80.0));
+            var smallM = ConveyorLayoutRules.MeasureLayoutMetrics(smallNet, null);
+            Assert.All(smallM.HubToTerminalChainLengthsM, len => Assert.InRange(len, ConveyorLayoutRules.MinFeasibleChainLengthM, 600.0));
+            Assert.All(smallM.TransferDeflectionAnglesDeg, ang => Assert.InRange(ang, 45.0, 55.0));
+
+            // Empty metrics return NaN consistently.
+            var empty = new ConveyorLayoutMetrics();
+            Assert.True(double.IsNaN(empty.MaxTransferAngleDeg));
+            Assert.True(double.IsNaN(empty.MaxGradeDeg));
+            Assert.True(double.IsNaN(empty.MedianChainLengthM));
+            Assert.Throws<ArgumentOutOfRangeException>(() => ConveyorLayoutMetrics.Quantile(new[] { 1.0, 2.0 }, double.NaN));
+            Assert.Throws<ArgumentOutOfRangeException>(() => ConveyorLayoutMetrics.Quantile(new[] { 1.0, 2.0 }, double.PositiveInfinity));
+
+            // Input validation.
+            Assert.Throws<ArgumentNullException>(() => ConveyorLayoutRules.BuildLongHaulLayout(null));
+            Assert.Throws<ArgumentOutOfRangeException>(() => ConveyorLayoutRules.BuildLongHaulLayout(flat, excavatorCount: 0));
+            Assert.Throws<ArgumentOutOfRangeException>(() => ConveyorLayoutRules.BuildLongHaulLayout(flat, spreaderCount: 0));
+            Assert.Throws<ArgumentOutOfRangeException>(() => ConveyorLayoutRules.BuildLongHaulLayout(flat, transferAngleDeg: 30.0));
+            Assert.Throws<ArgumentOutOfRangeException>(() => ConveyorLayoutRules.BuildLongHaulLayout(flat, transferAngleDeg: 120.0));
+            Assert.Throws<ArgumentOutOfRangeException>(() => ConveyorLayoutRules.BuildLongHaulLayout(flat, transferAngleDeg: double.NaN));
+            Assert.Throws<ArgumentOutOfRangeException>(() => ConveyorLayoutRules.BuildLongHaulLayout(flat, targetChainLengthM: double.NaN));
+            Assert.Throws<ArgumentOutOfRangeException>(() => ConveyorLayoutRules.BuildLongHaulLayout(flat, targetChainLengthM: double.PositiveInfinity));
+            Assert.Throws<ArgumentOutOfRangeException>(() => ConveyorLayoutRules.BuildLongHaulLayout(flat, targetChainLengthM: 0.0));
+            Assert.Throws<ArgumentOutOfRangeException>(() => ConveyorLayoutRules.BuildLongHaulLayout(flat, dumpSpacingM: double.NaN));
+            Assert.Throws<ArgumentOutOfRangeException>(() => ConveyorLayoutRules.BuildLongHaulLayout(flat, dumpSpacingM: -10.0));
+            Assert.Throws<ArgumentOutOfRangeException>(() => ConveyorLayoutRules.BuildLongHaulLayout(flat, faceSpacingM: double.PositiveInfinity));
+            Assert.Throws<ArgumentOutOfRangeException>(() => ConveyorLayoutRules.BuildLongHaulLayout(flat, faceSpacingM: 0.0));
+
+            // PlanConveyorRoute refuses non-finite or non-positive maxSlopeDeg (returns straight fallback without crashing).
+            var direct = TerrainPlanner.PlanConveyorRoute(flat, new Vector2(100f, 100f), new Vector2(500f, 500f), float.NaN);
+            Assert.Equal(2, direct.Count);
+            Assert.Equal(2, TerrainPlanner.PlanConveyorRoute(flat, new Vector2(100f, 100f), new Vector2(500f, 500f), 0f).Count);
+            Assert.Equal(2, TerrainPlanner.PlanConveyorRoute(flat, new Vector2(100f, 100f), new Vector2(500f, 500f), -5f).Count);
+        }
+
+        [Fact]
+        public void LongHaulLayout_GradeBelts_RespectsBeltGradeCeilingOnSlopedTerrain()
+        {
+            double slope = Math.Tan(8.0 * Math.PI / 180.0);
+            var sloped = MineTestTerrain.FromFunction(10, (x, y) => 50.0 + x * slope);
+            var net = ConveyorLayoutRules.BuildLongHaulLayout(sloped, excavatorCount: 3, spreaderCount: 3, gradeBelts: true);
+            var m = ConveyorLayoutRules.MeasureLayoutMetrics(net, sloped);
+            Assert.True(m.MaxGradeDeg <= TerrainPlanner.BeltMaxGradeDeg + TerrainPlanner.GradeToleranceDeg,
+                $"Expected graded belts within ceiling, got {m.MaxGradeDeg:F2} deg");
+            Assert.All(m.TransferDeflectionAnglesDeg, ang => Assert.InRange(ang, 45.0, 55.0));
+        }
+
+        [Fact]
+        public void GradeGroundBeltsJointly_OverlappingSideSlopes_NeverPushAdjacentBeltAbove16Deg()
+        {
+            // Terrain: flat 50 m ground with a 110 m mound centred at (500, 532).
+            // Corridor A (y = 500, x = 200..800) lies flat at 50 m; Corridor B (y = 532, x = 450..550) crosses the 110 m stand disc
+            // (radius 6 + StandPinMarginM 17 = 23 m -> y >= 509, clear of Belt A, yet well inside the 46 m batter reach).
+            var nA = new ConveyorNode("a0", ConveyorNodeKind.FaceDriveStation, new Vector2(200f, 500f), 50.0);
+            var nA1 = new ConveyorNode("a1", ConveyorNodeKind.Bandverteiler, new Vector2(800f, 500f), 50.0);
+            var nB = new ConveyorNode("b0", ConveyorNodeKind.FaceDriveStation, new Vector2(450f, 532f), 110.0);
+            var nB1 = new ConveyorNode("b1", ConveyorNodeKind.Bandverteiler, new Vector2(550f, 532f), 110.0);
+            var segA = new ConveyorSegment("Belt A", nA, nA1, new List<Vector2> { nA.Position, nA1.Position }, isShiftable: false);
+            var segB = new ConveyorSegment("Belt B", nB, nB1, new List<Vector2> { nB.Position, nB1.Position }, isShiftable: false);
+
+            DgmTileStore MakeStore()
+            {
+                var st = MineTestTerrain.FromFunction(1, (x, y) => Math.Abs(x - 500.0) <= 12.0 && Math.Abs(y - 532.0) <= 12.0 ? 110.0 : 50.0);
+                st.SetStandDisc("highStand", new Vector2(500f, 532f), 6.0);
+                return st;
+            }
+
+            // Control (old sequential GradeBeltLine behavior): B's 40 m batter overwrites A near x = 500, pushing A far above 16 deg.
+            var seqStore = MakeStore();
+            TerrainPlanner.GradeBeltLine(seqStore, segA.Points, TerrainPlanner.BeltMaxGradeDeg, usePlan: false);
+            TerrainPlanner.GradeBeltLine(seqStore, segB.Points, TerrainPlanner.BeltMaxGradeDeg, usePlan: false);
+            double seqWorstA = TerrainPlanner.MaxGradeDeg(seqStore, new List<Vector2>(segA.Points));
+            Assert.True(seqWorstA > TerrainPlanner.BeltMaxGradeDeg,
+                $"Control expected sequential GradeBeltLine to push Belt A above 16 deg, got {seqWorstA:F2} deg");
+
+            // Joint grading: Voronoi cell ownership keeps both 6 m pads within their planned grade limits (<= 16 deg).
+            var jointStore = MakeStore();
+            ConveyorLayoutRules.GradeGroundBeltsJointly(jointStore, new[] { segA, segB }, TerrainPlanner.BeltMaxGradeDeg);
+            double jointWorstA = TerrainPlanner.MaxGradeDeg(jointStore, new List<Vector2>(segA.Points));
+            double jointWorstB = TerrainPlanner.MaxGradeDeg(jointStore, new List<Vector2>(segB.Points));
+            Assert.True(jointWorstA <= TerrainPlanner.BeltMaxGradeDeg,
+                $"Expected joint grading Belt A <= 16 deg, got {jointWorstA:F2} deg");
+            Assert.True(jointWorstB <= TerrainPlanner.BeltMaxGradeDeg,
+                $"Expected joint grading Belt B <= 16 deg, got {jointWorstB:F2} deg");
+        }
+
+        [Fact]
+        public void ExcavatorToBeltOffset_RemainsUnchangedAt115m()
+        {
+            var store = DgmTileStore.CreateFlatForTest(tiles: 2, flatZ: 50.0);
+            var net = new ConveyorNetwork();
+            var bench = new List<Vector2> { new Vector2(800f, 800f), new Vector2(1200f, 800f) };
+            net.BuildMultiTopology(store,
+                new[] { ("exc0", new Vector2(800f, 800f), (IReadOnlyList<Vector2>)bench, true) },
+                new[] { ("sp0", (IReadOnlyList<Vector2>)new[] { new Vector2(400f, 1200f), new Vector2(900f, 1200f) }) },
+                new Vector2(600f, 600f), new Vector2(700f, 700f));
+            var faceSeg = net.FaceBenchByExcavatorId["exc0"];
+            float perp = MathF.Abs(faceSeg.Points[0].Y - bench[0].Y);
+            Assert.InRange(perp, 114.5f, 115.5f);
         }
     }
 }

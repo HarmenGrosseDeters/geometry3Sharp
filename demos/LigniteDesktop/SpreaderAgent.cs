@@ -29,7 +29,13 @@ namespace LigniteDesktop
     {
         public const double SwellFactor = 1.25;
         public const double BoomLengthM = 100.0;
-        public const double BridgeLengthM = 45.0;
+        /// <summary> Physical receiving bridge length from tripper car (BSW) to spreader crawler (#3146 Phase 2: 124.6-142.0 m across 2023/2025). </summary>
+        public const double BridgeLengthM = 130.0;
+        /// <summary> Pivot-dependent perpendicular offset of the spreader crawler track from the dump bench rail (#3146 Phase 2: 8-75 m range). </summary>
+        public const double BridgePerpOffsetM = 45.0;
+        /// <summary> Along-rail projection of the <see cref="BridgeLengthM"/> receiving bridge at <see cref="BridgePerpOffsetM"/> perpendicular offset. </summary>
+        public static readonly double BridgeAlongOffsetM =
+            Math.Sqrt(Math.Max(0.0, BridgeLengthM * BridgeLengthM - BridgePerpOffsetM * BridgePerpOffsetM));
         public const double CrestSetbackM = 28.0;
         /// <summary> Maximum traversable terrain slope for a 5,000 t crawler-mounted spreader (degrees). </summary>
         public const double MaxCrawlerSlopeDeg = 7.0;
@@ -271,7 +277,7 @@ namespace LigniteDesktop
             Vector2 leftNormal = new Vector2(-dir.Y, dir.X);
             Vector2 shift = leftNormal * lateralShiftM;
             float sideSign = DumpToRight ? -1f : 1f;
-            Vector2 crawlerOffset = leftNormal * (sideSign * (float)BridgeLengthM);
+            Vector2 crawlerOffset = leftNormal * (sideSign * (float)BridgePerpOffsetM);
             double maxTan = Math.Tan((MaxCrawlerSlopeDeg + 0.5) * Math.PI / 180.0);
             const int probes = 9;
             for (int i = 0; i < probes; ++i) {
@@ -319,7 +325,7 @@ namespace LigniteDesktop
             dir = Vector2.Normalize(dir);
             Vector2 leftNormal = new Vector2(-dir.Y, dir.X);
             Vector2 shift = leftNormal * lateralShiftM;
-            Vector2 crawlerOffset = leftNormal * ((DumpToRight ? -1f : 1f) * (float)BridgeLengthM);
+            Vector2 crawlerOffset = leftNormal * ((DumpToRight ? -1f : 1f) * (float)BridgePerpOffsetM);
             double maxTan = Math.Tan((MaxCrawlerSlopeDeg + 0.5) * Math.PI / 180.0);
             const int probes = 13;
             // the spreader does not need the whole bench level: it needs a usable stretch (slope within the crawler limit on the belt line and the crawler path) that holds its present position
@@ -397,7 +403,7 @@ namespace LigniteDesktop
             dir = Vector2.Normalize(dir);
             Vector2 leftNormal = new Vector2(-dir.Y, dir.X);
             Vector2 shift = leftNormal * lateralShiftM;
-            Vector2 crawlerOffset = leftNormal * ((DumpToRight ? -1f : 1f) * (float)BridgeLengthM);
+            Vector2 crawlerOffset = leftNormal * ((DumpToRight ? -1f : 1f) * (float)BridgePerpOffsetM);
             var belt = new List<Vector2>(); var crawler = new List<Vector2>();
             const int n = 13;
             if (ProfileGradedMoves) {
@@ -492,7 +498,7 @@ namespace LigniteDesktop
             double W = store.WidthMetres, H = store.HeightMetres;
             Vector2 Bsw(double d) { Vector2 p = a + dir * (float)Math.Clamp(d, 0.0, len); return new Vector2(Math.Clamp(p.X, 20f, (float)W - 20f), Math.Clamp(p.Y, 20f, (float)H - 20f)); }
             double Zb(double d) { Vector2 p = Bsw(d); return store.SampleHeight(p.X, p.Y); }
-            double Zs(double d) { Vector2 p = Bsw(d) + n * (float)BridgeLengthM; return store.SampleHeight(Math.Clamp(p.X, CrestSetbackM, W - CrestSetbackM), Math.Clamp(p.Y, CrestSetbackM, H - CrestSetbackM)); }
+            double Zs(double d) { Vector2 p = Bsw(d) + n * (float)BridgePerpOffsetM; return store.SampleHeight(Math.Clamp(p.X, CrestSetbackM, W - CrestSetbackM), Math.Clamp(p.Y, CrestSetbackM, H - CrestSetbackM)); }
             var zs = new double[9];
             for (int i = 0; i < 9; ++i) zs[i] = Zb(len * i / 8.0);
             Array.Sort(zs);
@@ -541,10 +547,10 @@ namespace LigniteDesktop
             double by = Math.Clamp(candBsw.Y, 20.0, store.HeightMetres - 20.0);
             double candBswZ = store.SampleHeight(bx, by);
 
-            // the spreader's own crawler path (allows Tiefschuettung edge offset without stalling)
+            // the spreader's own crawler path at perpendicular offset BridgePerpOffsetM (consistent with DumpRoomM3, MaxBridgeInclineTan, and shift tracks)
             float sideSign = DumpToRight ? -1f : 1f;
             float dumpNormal = BswHeading + sideSign * MathF.PI * 0.5f;
-            Vector2 candSp = candBsw + new Vector2(MathF.Cos(dumpNormal), MathF.Sin(dumpNormal)) * (float)BridgeLengthM;
+            Vector2 candSp = candBsw + new Vector2(MathF.Cos(dumpNormal), MathF.Sin(dumpNormal)) * (float)BridgePerpOffsetM;
             double sx = Math.Clamp(candSp.X, 20.0, store.WidthMetres - 20.0);
             double sy = Math.Clamp(candSp.Y, 20.0, store.HeightMetres - 20.0);
             double candSpZ = store.SampleHeight(sx, sy);
@@ -561,10 +567,12 @@ namespace LigniteDesktop
             Vector2 dir = ahead - behind;
             BswHeading = dir.LengthSquared() > 1e-4f ? MathF.Atan2(dir.Y, dir.X) : 0f;
 
-            // Spreader stands offset from the BSW rail by BridgeLengthM on the dump side
+            // Live crawler simulation keeps the spreader perpendicular at BridgePerpOffsetM = 45 m
+            // (matching DumpRoomM3, MaxBridgeInclineTan, RefreshBenchPlanum, and shift tracks; avoids bench-end overhang).
+            // Physical BridgeLengthM = 130 m governs bridge incline limits and the initial pivot-angled network layouts.
             float sideSign = DumpToRight ? -1f : 1f;
             float dumpNormal = BswHeading + sideSign * MathF.PI * 0.5f;
-            Pos = BswPos + new Vector2(MathF.Cos(dumpNormal), MathF.Sin(dumpNormal)) * (float)BridgeLengthM;
+            Pos = BswPos + new Vector2(MathF.Cos(dumpNormal), MathF.Sin(dumpNormal)) * (float)BridgePerpOffsetM;
             Yaw = dumpNormal;
 
             if (store != null) {
