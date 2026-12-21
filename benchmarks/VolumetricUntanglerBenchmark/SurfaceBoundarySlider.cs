@@ -18,6 +18,7 @@ namespace VolumetricUntanglerBenchmark
         public int OuterIterations = 7;
         public double CreaseAngleDeg = 30.0;
         public bool EnableParallel = true;
+        public bool TracePhases = false;
         public Func<bool> CancelF;
     }
 
@@ -44,6 +45,24 @@ namespace VolumetricUntanglerBenchmark
         public int CreaseVerticesSnapped;
         public int CornerVerticesSnapped;
         public double ElapsedSeconds;
+
+        // Per-phase profiling (ms) and counters.
+        public double PrepNormTopoMs;
+        public double Phase0UntangleMs;
+        public double Phase1aInteriorMs;
+        public double Phase1bTargetsCacheMs;
+        public double Phase1cProjMs;
+        public double Phase1dRescueMs;
+        public double Phase1eGnSlideMs;
+        public double Phase2PolishMs;
+        public double Phase3TightenMs;
+        public double HausdorffMs;
+        public double FinalOracleFoldsMs;
+        public int UntanglerCalls;
+        public long ProjectPointCalls;
+        public Vector3d WorstHdPoint;
+        public Vector3d WorstHdClosest;
+        public bool WorstHdOnB;
     }
 
     internal static class SurfaceBoundarySlider
@@ -387,8 +406,10 @@ namespace VolumetricUntanglerBenchmark
                 localEdge[i] = topo.MinEdge[i] < double.MaxValue && topo.MinEdge[i] > 0 ? topo.MinEdge[i] : edgeFallback;
 
             // Surface query helpers.
+            long projectPointCalls = 0;
             Vector3d ProjectPoint(in Vector3d p, out Vector3d triNormal, out double dist)
             {
+                System.Threading.Interlocked.Increment(ref projectPointCalls);
                 int tid = tree.FindNearestTriangle(p, out double dSq);
                 if (tid == DMesh3.InvalidID) {
                     triNormal = Vector3d.Zero;
@@ -664,6 +685,7 @@ namespace VolumetricUntanglerBenchmark
             var bSmoothTarget = new Vector3d[nv];
             var bTarget = new Vector3d[nv];
             var bTriNormal = new Vector3d[nv];
+            var bIsCreaseTarget = new bool[nv];
 
             void RebuildCornerPins()
             {
@@ -704,6 +726,7 @@ namespace VolumetricUntanglerBenchmark
                     bTriNormal[v] = tn;
                     vtxCadNormal[v] = tn;
                     bTarget[v] = sp;
+                    bIsCreaseTarget[v] = false;
                     if (!snapCreases) return;
                     if (cornerPin[v] >= 0) {
                         bTarget[v] = featIdx.Corners[cornerPin[v]];
@@ -714,6 +737,7 @@ namespace VolumetricUntanglerBenchmark
                         double cTol = localEdge[v] * 0.65;
                         if (featIdx.FindNearestCreasePoint(sp, cTol, out Vector3d cp, out _)) {
                             bTarget[v] = cp;
+                            bIsCreaseTarget[v] = true;
                             creaseFlags[bi] = 1;
                         }
                     }
@@ -749,6 +773,7 @@ namespace VolumetricUntanglerBenchmark
                     CancelF = options.CancelF
                 };
                 var r = u.Compute();
+                result.UntanglerCalls++;
                 result.UntanglerStagesUsed += r.StagesUsed;
                 result.UntanglerSweepsUsed += r.SweepsUsed;
                 if (r.Status == VolumetricUntangleStatus.Cancelled) {
@@ -774,16 +799,51 @@ namespace VolumetricUntanglerBenchmark
                     for (int idx = 0; idx < count; idx++) body(list[idx]);
             }
 
+            void TraceState(string label)
+            {
+                if (!options.TracePhases) return;
+                HexQualityStatistics ts = HexMeshQuality.Measure(verts, hexes);
+                CountAllFoldedQuads(verts, out int tf, out int te, out int tc, out int tr, out int tco);
+                double maxD = 0.0;
+                int worstVid = -1;
+                for (int bi = 0; bi < bndVids.Count; bi++) {
+                    int v = bndVids[bi];
+                    ProjectPoint(verts[v], out _, out double dv);
+                    if (dv > maxD) { maxD = dv; worstVid = v; }
+                }
+                double maxPct = diag > 0 ? 100.0 * maxD / diag : 0.0;
+                string wInfo = worstVid >= 0
+                    ? $"vid={worstVid} p=({verts[worstVid].x:F4},{verts[worstVid].y:F4},{verts[worstVid].z:F4}) cr={isHexCreaseVtx[worstVid]} co={isHexCornerVtx[worstVid]} pin={cornerPin[worstVid]}"
+                    : "none";
+                Console.WriteLine($"  [trace] {label,-16} inv={ts.Invalid,-4} minSJ={ts.MinScaledJacobian:F5} avgSJ={ts.AverageScaledJacobian:F5} folds={tf}(e={te},c={tc},r={tr},co={tco}) maxVtxDist={maxPct:F3}% crSnap={result.CreaseVerticesSnapped} coSnap={result.CornerVerticesSnapped} {wInfo}");
+            }
+
             result.InitialInvalidElements = CountInvalidHexes(rawNorm, hexes);
+            result.PrepNormTopoMs = sw.Elapsed.TotalMilliseconds;
+
+            if (options.TracePhases) {
+                int hexCr = 0, hexCo = 0;
+                for (int bi = 0; bi < bndVids.Count; bi++) {
+                    if (isHexCreaseVtx[bndVids[bi]]) hexCr++;
+                    if (isHexCornerVtx[bndVids[bi]]) hexCo++;
+                }
+                Console.WriteLine($"  [trace] meta             nv={nv} nh={nh} bnd={bndVids.Count} nq={nq} featSegs={featIdx.Segments.Count} featCorners={featIdx.Corners.Count} hexCreaseVtx={hexCr} hexCornerVtx={hexCo} initCornerPins={cornerPin.Count(x => x >= 0)}");
+                TraceState("raw");
+            }
 
             var allFreePins = new bool[nv]; // all false
             var bndPins = (bool[])isBnd.Clone();
             var intPins = new bool[nv];
             for (int i = 0; i < nv; i++) intPins[i] = !isBnd[i];
 
+            var phaseSw = new Stopwatch();
+
             // Phase 0: Unfold raw pillow with free boundary softly anchored to raw positions.
             if (result.InitialInvalidElements > 0 && !(options.CancelF != null && options.CancelF())) {
+                phaseSw.Restart();
                 RunUntangler(allFreePins, rawNorm, 1.0, 8, 5, 2, true);
+                result.Phase0UntangleMs += phaseSw.Elapsed.TotalMilliseconds;
+                TraceState("phase0");
             }
 
             var invalidMask = new bool[nh];
@@ -798,15 +858,20 @@ namespace VolumetricUntanglerBenchmark
                 result.OuterIterationsUsed++;
 
                 // (a) Relax interior with boundary held fixed.
+                phaseSw.Restart();
                 RunUntangler(bndPins, null, 0.0, allValid ? 0 : 4, allValid ? 1 : 4, allValid ? 2 : 1, true);
+                result.Phase1aInteriorMs += phaseSw.Elapsed.TotalMilliseconds;
                 if (result.Cancelled) break;
 
                 // (b) Refresh feature targets and cached quad fold state.
+                phaseSw.Restart();
                 if (iter == 1) RebuildCornerPins();
                 RefreshTargets(iter >= 1);
                 RebuildQuadCache();
+                result.Phase1bTargetsCacheMs += phaseSw.Elapsed.TotalMilliseconds;
 
                 // (c) Progressive fold-guarded projection onto bTarget per color class.
+                phaseSw.Restart();
                 double blendGoal = iter == 0 ? 0.65 : (iter == 1 ? 0.85 : 1.0);
                 double smoothFloor = iter == 0 ? 0.10 : (iter == 1 ? 0.12 : 0.14);
                 double creaseFloor = 0.18;
@@ -881,8 +946,11 @@ namespace VolumetricUntanglerBenchmark
                         }
                     }, list);
                 }
+                result.Phase1cProjMs += phaseSw.Elapsed.TotalMilliseconds;
+                TraceState($"p1.iter{iter}.c");
 
                 // (d) Invalid-hex rescue ONLY when badNow > 0.
+                phaseSw.Restart();
                 int badNow = CountInvalidHexes(verts, hexes, invalidMask);
                 if (badNow > 0) {
                     var badV = new bool[nv];
@@ -934,10 +1002,12 @@ namespace VolumetricUntanglerBenchmark
                     }
                     badNow = CountInvalidHexes(verts, hexes, invalidMask);
                 }
+                result.Phase1dRescueMs += phaseSw.Elapsed.TotalMilliseconds;
 
                 allValid = (badNow == 0);
 
                 // (e) Coupled fold-guarded Gauss-Newton tangential boundary sliding (matches GaranzhaUntangler3D).
+                phaseSw.Restart();
                 if (iter < options.OuterIterations - 1 && allValid && !result.Cancelled) {
                     var trialRes = RunUntangler(intPins, bTarget, 2.5, 0, 1, 1, false);
                     if (result.Cancelled) break;
@@ -951,6 +1021,12 @@ namespace VolumetricUntanglerBenchmark
                                 Vector3d p = verts[vid];
                                 Vector3d tv = trialVerts[vid];
                                 if (!double.IsFinite(tv.x) || !double.IsFinite(tv.y) || !double.IsFinite(tv.z)) return;
+                                if (bIsCreaseTarget[vid]) {
+                                    double slideTol = Math.Max(localEdge[vid] * 2.0, diag * 0.05);
+                                    if (!featIdx.FindNearestCreasePoint(tv, slideTol, out Vector3d cp, out _))
+                                        return;
+                                    tv = cp;
+                                }
                                 if ((tv - p).LengthSquared <= (1e-24 * diag * diag)) return;
                                 if (!AllIncidentValid(vid, p, out double curSJ)) return;
                                 int curFolds = CountLocalFoldedQuads(vid, p, vtxCadNormal[vid]);
@@ -976,9 +1052,12 @@ namespace VolumetricUntanglerBenchmark
                     // (f) Final interior polish sweeps.
                     RunUntangler(bndPins, null, 0.0, 0, 1, 2, true);
                 }
+                result.Phase1eGnSlideMs += phaseSw.Elapsed.TotalMilliseconds;
+                TraceState($"p1.iter{iter}.e");
             }
 
             // Phase 2: Targeted worst-hex / fold polish (3 passes).
+            phaseSw.Restart();
             if (!result.Cancelled && allValid) {
                 double maxDrift = 0.002 * diag;
                 for (int pass = 0; pass < 3; pass++) {
@@ -1088,7 +1167,11 @@ namespace VolumetricUntanglerBenchmark
                 }
             }
 
+            result.Phase2PolishMs = phaseSw.Elapsed.TotalMilliseconds;
+            TraceState("phase2");
+
             // Phase 3: Final zero-drift surface/crease tightening.
+            phaseSw.Restart();
             if (!result.Cancelled && allValid) {
                 RefreshTargets(true);
                 RebuildQuadCache();
@@ -1131,8 +1214,11 @@ namespace VolumetricUntanglerBenchmark
                     }, list);
                 }
             }
+            result.Phase3TightenMs = phaseSw.Elapsed.TotalMilliseconds;
+            TraceState("phase3");
 
             // Final symmetric Hausdorff in working space (invariant under 2^k scaling).
+            phaseSw.Restart();
             if (!result.Cancelled) {
                 try {
                     var hexNorm = new SpikeHexMesh();
@@ -1148,6 +1234,12 @@ namespace VolumetricUntanglerBenchmark
                     if (hd.Compute()) {
                         result.HausdorffDist = Math.ScaleB(hd.UpperBound, scaleExp);
                         result.HausdorffPctDiag = diag > 0 ? (100.0 * hd.UpperBound / diag) : 0.0;
+                        result.WorstHdPoint = hd.WorstPoint;
+                        result.WorstHdClosest = hd.WorstPointClosest;
+                        result.WorstHdOnB = hd.WorstPointOnB;
+                        if (options.TracePhases) {
+                            Console.WriteLine($"  [trace] hausdorff        HD={result.HausdorffPctDiag:F4}% onB={hd.WorstPointOnB} wp=({hd.WorstPoint.x:F5},{hd.WorstPoint.y:F5},{hd.WorstPoint.z:F5}) cp=({hd.WorstPointClosest.x:F5},{hd.WorstPointClosest.y:F5},{hd.WorstPointClosest.z:F5}) subs={hd.Subdivisions} conv={hd.Converged}");
+                        }
                     }
                 } catch (Exception ex) {
                     result.HausdorffPctDiag = -1.0;
@@ -1155,8 +1247,10 @@ namespace VolumetricUntanglerBenchmark
                         result.OracleReason = $"hausdorff error: {ex.Message}";
                 }
             }
+            result.HausdorffMs = phaseSw.Elapsed.TotalMilliseconds;
 
             // Restore exact world coordinates.
+            phaseSw.Restart();
             var outVerts = new Vector3d[nv];
             for (int i = 0; i < nv; i++) outVerts[i] = origin + ScaleVec(verts[i], scaleExp);
             result.Vertices = outVerts;
@@ -1175,6 +1269,24 @@ namespace VolumetricUntanglerBenchmark
             result.CadFlipQuads = cTot;
             result.ReflexQuads = rTot;
             result.CollapsedQuads = colTot;
+            result.FinalOracleFoldsMs = phaseSw.Elapsed.TotalMilliseconds;
+            result.ProjectPointCalls = System.Threading.Interlocked.Read(ref projectPointCalls);
+
+            if (options.TracePhases && cTot > 0) {
+                int printed = 0;
+                for (int qi = 0; qi < nq && printed < 5; qi++) {
+                    bool self = EvalQuadSelf(qi, verts, -1, Vector3d.Zero, Vector3d.Zero, false,
+                        out Vector3d qn, out Vector3d qcn, out bool ok, out bool cf, out bool rf, out bool co);
+                    if (!cf) continue;
+                    int[] q = bQuads[qi].q;
+                    Vector3d cen = 0.25 * (verts[q[0]] + verts[q[1]] + verts[q[2]] + verts[q[3]]);
+                    ProjectPoint(cen, out _, out double dCen);
+                    double rawDisp = 0.0;
+                    for (int k = 0; k < 4; k++) rawDisp = Math.Max(rawDisp, (verts[q[k]] - rawNorm[q[k]]).Length);
+                    Console.WriteLine($"  [trace] cad_flip[{printed}]      qi={qi} v=({q[0]},{q[1]},{q[2]},{q[3]}) dot(qn,qcn)={qn.Dot(qcn):F4} dCenPct={(100.0 * dCen / diag):F3}% maxRawDispPct={(100.0 * rawDisp / diag):F3}% rf={rf} co={co} cen=({cen.x:F4},{cen.y:F4},{cen.z:F4})");
+                    printed++;
+                }
+            }
 
             sw.Stop();
             result.ElapsedSeconds = sw.Elapsed.TotalSeconds;

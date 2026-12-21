@@ -267,7 +267,7 @@ namespace HexMeshSpike
             return bestResult;
         }
 
-        static List<DMesh3> DecomposeIntoSolidComponents(DMesh3 mesh)
+        internal static List<DMesh3> DecomposeIntoSolidComponents(DMesh3 mesh)
         {
             // Extract connected surface shells in deterministic order of lowest triangle id
             var tVis = new HashSet<int>();

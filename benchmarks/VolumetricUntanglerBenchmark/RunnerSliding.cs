@@ -127,14 +127,37 @@ namespace VolumetricUntanglerBenchmark
             return "NONE";
         }
 
+        static void PrintProfile(string label, SlidingResult r)
+        {
+            double tot = Math.Max(r.ElapsedSeconds * 1000.0, 1e-6);
+            void P(string name, double ms) =>
+                Console.WriteLine($"  [profile] {label} {name,-20} {ms,9:F2} ms ({100.0 * ms / tot,5:F1}%)");
+            P("PrepNormTopo", r.PrepNormTopoMs);
+            P("Phase0Untangle", r.Phase0UntangleMs);
+            P("Phase1aInterior", r.Phase1aInteriorMs);
+            P("Phase1bTargetsCache", r.Phase1bTargetsCacheMs);
+            P("Phase1cProj", r.Phase1cProjMs);
+            P("Phase1dRescue", r.Phase1dRescueMs);
+            P("Phase1eGnSlide", r.Phase1eGnSlideMs);
+            P("Phase2Polish", r.Phase2PolishMs);
+            P("Phase3Tighten", r.Phase3TightenMs);
+            P("Hausdorff", r.HausdorffMs);
+            P("FinalOracleFolds", r.FinalOracleFoldsMs);
+            double accounted = r.PrepNormTopoMs + r.Phase0UntangleMs + r.Phase1aInteriorMs + r.Phase1bTargetsCacheMs +
+                               r.Phase1cProjMs + r.Phase1dRescueMs + r.Phase1eGnSlideMs + r.Phase2PolishMs +
+                               r.Phase3TightenMs + r.HausdorffMs + r.FinalOracleFoldsMs;
+            Console.WriteLine($"  [profile] {label} {"TOTAL",-20} {tot,9:F2} ms (accounted {accounted:F2} ms) untCalls={r.UntanglerCalls} stages={r.UntanglerStagesUsed} sweeps={r.UntanglerSweepsUsed} projCalls={r.ProjectPointCalls}");
+        }
+
         static void RunSlidingCanaryOne(
             StreamWriter w, string name, DMesh3 surf, IReadOnlyList<Vector3d> rawVerts, List<int[]> hexes,
-            double prepS, int baseDepth, int surfaceDepth, int maxDepth, ref bool allPass)
+            double prepS, int baseDepth, int surfaceDepth, int maxDepth, bool trace, bool profile, ref bool allPass)
         {
             double diag = surf.CachedBounds.DiagonalLength;
             var topo = RunnerSingleMesh.AnalyzeHexTopology(rawVerts, hexes);
             var sr = SurfaceBoundarySlider.SlideAndUntangle(rawVerts, hexes, surf, diag,
-                new SlidingOptions { EnableParallel = true });
+                new SlidingOptions { EnableParallel = true, TracePhases = trace });
+            if (profile) PrintProfile(name, sr);
             var (p2, pr) = CheckSlidingInvariance(rawVerts, hexes, surf, diag, sr.Vertices);
             string fc = ClassifySliding(sr);
             bool ok = sr.OracleOk && sr.MinScaledJacobian >= 0.10 && sr.FoldedBoundaryQuads == 0 && p2 == "true" && pr == "true";
@@ -306,20 +329,23 @@ namespace VolumetricUntanglerBenchmark
             }
         }
 
-        public static int RunSlidingCanaries(string outCsv)
+        public static int RunSlidingCanaries(string outCsv, bool trace = false, bool profile = false, string canaryFilter = null)
         {
             using var w = OpenCsv(outCsv, overwrite: true);
             bool allPass = true;
+            bool Want(string n) => string.IsNullOrEmpty(canaryFilter) || n.Equals(canaryFilter, StringComparison.OrdinalIgnoreCase);
 
-            // 1. Exact axis-aligned cube n=4 (must pass cleanly with 0 HD, MSJ=1).
-            var c1 = BuildBoxSurface(0.0, 1.0, 0.0, 1.0, 0.0, 1.0);
-            var c1Opts = new OctreeDualOptions {
-                BaseDepth = 2, SurfaceDepth = 2, MaxOctreeDepth = 4, MaxHexes = 250_000, TimeoutSeconds = 60.0, AllowDepthRetry = true, EnableFitting = false
-            };
-            var sw1 = Stopwatch.StartNew();
-            var c1Res = OctreeDualMesher.Mesh(c1, c1Opts);
-            sw1.Stop();
-            RunSlidingCanaryOne(w, "cube-n4", c1, c1Res.HexMesh.Vertices, c1Res.HexMesh.Hexes, sw1.Elapsed.TotalSeconds, 2, 2, 4, ref allPass);
+            // 1. Exact axis-aligned cube n=4 (must pass cleanly with ~0.1% HD).
+            if (Want("cube-n4")) {
+                var c1 = BuildBoxSurface(0.0, 1.0, 0.0, 1.0, 0.0, 1.0);
+                var c1Opts = new OctreeDualOptions {
+                    BaseDepth = 2, SurfaceDepth = 2, MaxOctreeDepth = 4, MaxHexes = 250_000, TimeoutSeconds = 60.0, AllowDepthRetry = true, EnableFitting = false
+                };
+                var sw1 = Stopwatch.StartNew();
+                var c1Res = OctreeDualMesher.Mesh(c1, c1Opts);
+                sw1.Stop();
+                RunSlidingCanaryOne(w, "cube-n4", c1, c1Res.HexMesh.Vertices, c1Res.HexMesh.Hexes, sw1.Elapsed.TotalSeconds, 2, 2, 4, trace, profile, ref allPass);
+            }
 
             // 2-4. Octree-dual sphere, tilted sharp L-block, rotated box.
             var opts = new OctreeDualOptions {
@@ -331,6 +357,7 @@ namespace VolumetricUntanglerBenchmark
                 ("octree-filleted-box", BuildRotatedBoxSurface)
             };
             foreach (var (cname, build) in canaries) {
+                if (!Want(cname)) continue;
                 var psw = Stopwatch.StartNew();
                 DMesh3 surf = build();
                 var oRes = OctreeDualMesher.Mesh(surf, opts);
@@ -340,12 +367,14 @@ namespace VolumetricUntanglerBenchmark
                     allPass = false;
                     continue;
                 }
-                RunSlidingCanaryOne(w, cname, surf, oRes.HexMesh.Vertices, oRes.HexMesh.Hexes, psw.Elapsed.TotalSeconds, 3, 5, 9, ref allPass);
+                RunSlidingCanaryOne(w, cname, surf, oRes.HexMesh.Vertices, oRes.HexMesh.Hexes, psw.Elapsed.TotalSeconds, 3, 5, 9, trace, profile, ref allPass);
             }
             return allPass ? 0 : 1;
         }
 
-        public static int RunSingleMeshSliding(string meshPath, string id, string tracksArg, string out1c, string out1s)
+        public static int RunSingleMeshSliding(
+            string meshPath, string id, string tracksArg, string out1c, string out1s,
+            int surfaceDepth = 5, bool trace = false, bool profile = false)
         {
             var requested = new HashSet<string>(
                 (tracksArg ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries).Select(s => s.Trim().ToLowerInvariant()));
@@ -353,6 +382,8 @@ namespace VolumetricUntanglerBenchmark
             bool want1s = requested.Contains("1s");
             using var w1c = want1c && !string.IsNullOrEmpty(out1c) ? OpenCsv(out1c, overwrite: false) : null;
             using var w1s = want1s && !string.IsNullOrEmpty(out1s) ? OpenCsv(out1s, overwrite: false) : null;
+            int maxOctreeDepth = Math.Max(9, surfaceDepth + 2);
+            double meshTimeoutS = surfaceDepth >= 7 ? 150.0 : (surfaceDepth == 6 ? 90.0 : SlidingTimeoutSeconds);
 
             DMesh3 surf;
             try {
@@ -371,40 +402,143 @@ namespace VolumetricUntanglerBenchmark
             double diag = surf.CachedBounds.DiagonalLength;
 
             if (want1c) {
-                var psw = Stopwatch.StartNew();
-                var noFitOpts = new OctreeDualOptions {
-                    BaseDepth = 3, SurfaceDepth = 5, MaxOctreeDepth = 9, MaxHexes = 250_000, TimeoutSeconds = 60.0, AllowDepthRetry = true, EnableFitting = false
-                };
-                var oRes = OctreeDualMesher.Mesh(surf, noFitOpts);
-                psw.Stop();
-                if (oRes.HexMesh == null || !(oRes.Status == HexMeshStatus.Success || (oRes.Status == HexMeshStatus.OracleFailed && oRes.Pillowed))) {
-                    WriteRow(w1c, "1C-sliding", "thingi", id, 0, 0, 0, "SkippedPrep", "SKIP", 0, 0, 0, 0, 0, 0, psw.Elapsed.TotalSeconds, -1, -1, -1, false, "", "", 0, 0, 0, 0, 0, $"{oRes.Status}: {oRes.Reason}");
+                var solidComps = OctreeDualMesher.DecomposeIntoSolidComponents(surf);
+                if (solidComps.Count <= 1) {
+                    var psw = Stopwatch.StartNew();
+                    var noFitOpts = new OctreeDualOptions {
+                        BaseDepth = 3, SurfaceDepth = surfaceDepth, MaxOctreeDepth = maxOctreeDepth, MaxHexes = 250_000, TimeoutSeconds = 60.0, AllowDepthRetry = true, EnableFitting = false
+                    };
+                    var oRes = OctreeDualMesher.Mesh(surf, noFitOpts);
+                    psw.Stop();
+                    if (oRes.HexMesh == null || !(oRes.Status == HexMeshStatus.Success || (oRes.Status == HexMeshStatus.OracleFailed && oRes.Pillowed))) {
+                        WriteRow(w1c, "1C-sliding", "thingi", id, 0, 0, 0, "SkippedPrep", "SKIP", 0, 0, 0, 0, 0, 0, psw.Elapsed.TotalSeconds, -1, -1, -1, false, "", "", 0, 0, 0, 0, 0, $"{oRes.Status}: {oRes.Reason}");
+                        Console.WriteLine($"[1C-sliding] {id} d={surfaceDepth} SkippedPrep {oRes.Status}: {oRes.Reason} prep={psw.Elapsed.TotalSeconds:F2}s");
+                    } else {
+                        var topo = RunnerSingleMesh.AnalyzeHexTopology(oRes.HexMesh.Vertices, oRes.HexMesh.Hexes);
+                        var tsw = Stopwatch.StartNew();
+                        var sr = SurfaceBoundarySlider.SlideAndUntangle(
+                            oRes.HexMesh.Vertices, oRes.HexMesh.Hexes, surf, diag,
+                            new SlidingOptions {
+                                EnableParallel = true,
+                                TracePhases = trace,
+                                CancelF = () => tsw.Elapsed.TotalSeconds >= meshTimeoutS
+                            });
+                        if (profile) PrintProfile($"{id}(d={surfaceDepth})", sr);
+                        string fc = ClassifySliding(sr);
+                        string st = sr.Cancelled ? "Cancelled" : (sr.OracleOk ? "Success" : "InvertedElements");
+                        WriteRow(w1c, "1C-sliding", "thingi", id, oRes.HexMesh.NumHexes, topo.FreeVertices.Count, topo.BoundaryQuads.Count,
+                            st, fc, sr.InitialInvalidElements, sr.FinalInvalidElements, sr.OuterIterationsUsed, sr.UntanglerStagesUsed, sr.UntanglerSweepsUsed,
+                            sr.ElapsedSeconds, psw.Elapsed.TotalSeconds, sr.MinScaledJacobian, sr.AvgScaledJacobian, sr.HausdorffPctDiag, sr.OracleOk,
+                            "", "", sr.FoldedBoundaryQuads, sr.EdgeFoldedQuads, sr.CadFlipQuads, sr.ReflexQuads, sr.CollapsedQuads, sr.OracleReason ?? "");
+                        Console.WriteLine($"[1C-sliding] {id} d={surfaceDepth} h={oRes.HexMesh.NumHexes} st={st} fc={fc} minSJ={sr.MinScaledJacobian:F5} avgSJ={sr.AvgScaledJacobian:F5} folds={sr.FoldedBoundaryQuads} HD={sr.HausdorffPctDiag:F3}% prep={psw.Elapsed.TotalSeconds:F2}s t={sr.ElapsedSeconds:F2}s");
+                    }
                 } else {
-                    var topo = RunnerSingleMesh.AnalyzeHexTopology(oRes.HexMesh.Vertices, oRes.HexMesh.Hexes);
-                    var tsw = Stopwatch.StartNew();
-                    var sr = SurfaceBoundarySlider.SlideAndUntangle(
-                        oRes.HexMesh.Vertices, oRes.HexMesh.Hexes, surf, diag,
-                        new SlidingOptions { EnableParallel = true, CancelF = () => tsw.Elapsed.TotalSeconds >= SlidingTimeoutSeconds });
-                    string fc = ClassifySliding(sr);
-                    string st = sr.Cancelled ? "Cancelled" : (sr.OracleOk ? "Success" : "InvertedElements");
-                    WriteRow(w1c, "1C-sliding", "thingi", id, oRes.HexMesh.NumHexes, topo.FreeVertices.Count, topo.BoundaryQuads.Count,
-                        st, fc, sr.InitialInvalidElements, sr.FinalInvalidElements, sr.OuterIterationsUsed, sr.UntanglerStagesUsed, sr.UntanglerSweepsUsed,
-                        sr.ElapsedSeconds, psw.Elapsed.TotalSeconds, sr.MinScaledJacobian, sr.AvgScaledJacobian, sr.HausdorffPctDiag, sr.OracleOk,
-                        "", "", sr.FoldedBoundaryQuads, sr.EdgeFoldedQuads, sr.CadFlipQuads, sr.ReflexQuads, sr.CollapsedQuads, sr.OracleReason ?? "");
-                    Console.WriteLine($"[1C-sliding] {id} h={oRes.HexMesh.NumHexes} st={st} fc={fc} minSJ={sr.MinScaledJacobian:F5} folds={sr.FoldedBoundaryQuads} HD={sr.HausdorffPctDiag:F3}% t={sr.ElapsedSeconds:F2}s");
+                    var mergedVerts = new List<Vector3d>();
+                    var mergedHexes = new List<int[]>();
+                    int remainingHexes = 250_000;
+                    double totalPrepS = 0.0, totalSlideS = 0.0;
+                    int totalInitInv = 0, totalOuter = 0, totalStages = 0, totalSweeps = 0;
+                    bool cancelled = false, prepFailed = false;
+                    string prepFailNote = "";
+
+                    var totalSw = Stopwatch.StartNew();
+                    for (int ci = 0; ci < solidComps.Count; ci++) {
+                        DMesh3 comp = solidComps[ci];
+                        var psw = Stopwatch.StartNew();
+                        var cOpts = new OctreeDualOptions {
+                            BaseDepth = 3, SurfaceDepth = surfaceDepth, MaxOctreeDepth = maxOctreeDepth,
+                            MaxHexes = Math.Max(1000, remainingHexes), TimeoutSeconds = 60.0,
+                            AllowDepthRetry = true, EnableFitting = false
+                        };
+                        var oRes = OctreeDualMesher.Mesh(comp, cOpts);
+                        psw.Stop();
+                        totalPrepS += psw.Elapsed.TotalSeconds;
+                        if (oRes.HexMesh == null || !(oRes.Status == HexMeshStatus.Success || (oRes.Status == HexMeshStatus.OracleFailed && oRes.Pillowed))) {
+                            prepFailed = true;
+                            prepFailNote = $"comp {ci + 1}/{solidComps.Count}: {oRes.Status}: {oRes.Reason}";
+                            break;
+                        }
+                        remainingHexes -= oRes.HexMesh.NumHexes;
+                        double compDiag = comp.CachedBounds.DiagonalLength;
+                        var sr = SurfaceBoundarySlider.SlideAndUntangle(
+                            oRes.HexMesh.Vertices, oRes.HexMesh.Hexes, comp, compDiag,
+                            new SlidingOptions {
+                                EnableParallel = true,
+                                TracePhases = trace,
+                                CancelF = () => totalSw.Elapsed.TotalSeconds >= meshTimeoutS
+                            });
+                        if (profile) PrintProfile($"{id}.c{ci}(d={surfaceDepth})", sr);
+                        totalSlideS += sr.ElapsedSeconds;
+                        totalInitInv += sr.InitialInvalidElements;
+                        totalOuter += sr.OuterIterationsUsed;
+                        totalStages += sr.UntanglerStagesUsed;
+                        totalSweeps += sr.UntanglerSweepsUsed;
+                        if (sr.Cancelled) { cancelled = true; break; }
+
+                        int vOff = mergedVerts.Count;
+                        mergedVerts.AddRange(sr.Vertices);
+                        foreach (var h in oRes.HexMesh.Hexes) {
+                            var nh = new int[8];
+                            for (int k = 0; k < 8; k++) nh[k] = h[k] + vOff;
+                            mergedHexes.Add(nh);
+                        }
+                    }
+
+                    if (prepFailed) {
+                        WriteRow(w1c, "1C-sliding", "thingi", id, 0, 0, 0, "SkippedPrep", "SKIP", 0, 0, 0, 0, 0, 0, totalPrepS, -1, -1, -1, false, "", "", 0, 0, 0, 0, 0, prepFailNote);
+                        Console.WriteLine($"[1C-sliding] {id} d={surfaceDepth} SkippedPrep {prepFailNote} prep={totalPrepS:F2}s");
+                    } else {
+                        var topo = RunnerSingleMesh.AnalyzeHexTopology(mergedVerts, mergedHexes);
+                        string nvr = HexMeshQuality.NotValidReason(mergedVerts, mergedHexes);
+                        bool oracleOk = !cancelled && nvr == null;
+                        HexQualityStatistics hstats = HexMeshQuality.Measure(mergedVerts, mergedHexes);
+                        CountStage0Folds(mergedVerts, mergedHexes, surf, diag, out int ft, out int fe, out int fcQ, out int fr, out int fco);
+                        double hdPct = -1.0;
+                        if (!cancelled) {
+                            try {
+                                var hexAll = new SpikeHexMesh();
+                                hexAll.Vertices.AddRange(mergedVerts);
+                                foreach (var h in mergedHexes) hexAll.Hexes.Add((int[])h.Clone());
+                                DMesh3 skin = hexAll.ExtractBoundaryDMesh3(out _, out _);
+                                var hd = new MeshHausdorffDistance(skin, surf) {
+                                    Symmetric = true,
+                                    RelativeTolerance = 1e-3,
+                                    MaxSubdivisions = 2_000_000,
+                                    CancelF = () => totalSw.Elapsed.TotalSeconds >= meshTimeoutS
+                                };
+                                if (hd.Compute()) hdPct = diag > 0 ? (100.0 * hd.UpperBound / diag) : 0.0;
+                            } catch (Exception ex) {
+                                if (string.IsNullOrEmpty(nvr)) nvr = $"hausdorff error: {ex.Message}";
+                            }
+                        }
+                        var combinedRes = new SlidingResult {
+                            Cancelled = cancelled,
+                            OracleOk = oracleOk,
+                            MinScaledJacobian = hstats.MinScaledJacobian,
+                            FoldedBoundaryQuads = ft,
+                            HausdorffPctDiag = hdPct
+                        };
+                        string fc = ClassifySliding(combinedRes);
+                        string st = cancelled ? "Cancelled" : (oracleOk ? "Success" : "InvertedElements");
+                        WriteRow(w1c, "1C-sliding", "thingi", id, mergedHexes.Count, topo.FreeVertices.Count, topo.BoundaryQuads.Count,
+                            st, fc, totalInitInv, hstats.Invalid, totalOuter, totalStages, totalSweeps,
+                            totalSlideS, totalPrepS, hstats.MinScaledJacobian, hstats.AverageScaledJacobian, hdPct, oracleOk,
+                            "", "", ft, fe, fcQ, fr, fco, nvr ?? $"comps={solidComps.Count}");
+                        Console.WriteLine($"[1C-sliding] {id} d={surfaceDepth} comps={solidComps.Count} h={mergedHexes.Count} st={st} fc={fc} minSJ={hstats.MinScaledJacobian:F5} avgSJ={hstats.AverageScaledJacobian:F5} folds={ft}(e={fe},c={fcQ},r={fr},co={fco}) HD={hdPct:F3}% prep={totalPrepS:F2}s t={totalSlideS:F2}s");
+                    }
                 }
             }
 
             if (want1s) {
                 var s0sw = Stopwatch.StartNew();
                 var s0Opts = new OctreeDualOptions {
-                    BaseDepth = 3, SurfaceDepth = 5, MaxOctreeDepth = 9, MaxHexes = 250_000, TimeoutSeconds = 60.0, AllowDepthRetry = true, EnableFitting = true
+                    BaseDepth = 3, SurfaceDepth = surfaceDepth, MaxOctreeDepth = maxOctreeDepth, MaxHexes = 250_000, TimeoutSeconds = meshTimeoutS, AllowDepthRetry = true, EnableFitting = true
                 };
                 var s0Res = OctreeDualMesher.Mesh(surf, s0Opts);
                 s0sw.Stop();
                 if (s0Res.HexMesh == null) {
                     WriteRow(w1s, "1S-stage0", "thingi", id, 0, 0, 0, s0Res.Status.ToString(), "Stage0Fail", 0, 0, 0, 0, 0, s0sw.Elapsed.TotalSeconds, 0, -1, -1, -1, false, "", "", 0, 0, 0, 0, 0, s0Res.Reason ?? "");
-                    Console.WriteLine($"[1S-stage0]  {id} {s0Res.Status} t={s0sw.Elapsed.TotalSeconds:F2}s");
+                    Console.WriteLine($"[1S-stage0]  {id} d={surfaceDepth} {s0Res.Status} t={s0sw.Elapsed.TotalSeconds:F2}s ({s0Res.Reason})");
                 } else {
                     var topo = RunnerSingleMesh.AnalyzeHexTopology(s0Res.HexMesh.Vertices, s0Res.HexMesh.Hexes);
                     string nvr = HexMeshQuality.NotValidReason(s0Res.HexMesh.Vertices, s0Res.HexMesh.Hexes);
@@ -417,7 +551,7 @@ namespace VolumetricUntanglerBenchmark
                         ok ? "Success" : s0Res.Status.ToString(), fcls, 0, st.Invalid, s0Res.FitIterations, 0, 0,
                         s0sw.Elapsed.TotalSeconds, 0, st.MinScaledJacobian, st.AverageScaledJacobian, hdPct, ok,
                         "", "", ft, fe, fc, fr, fco, nvr ?? s0Res.Reason ?? "");
-                    Console.WriteLine($"[1S-stage0]  {id} h={s0Res.HexMesh.NumHexes} valid={ok} fc={fcls} minSJ={st.MinScaledJacobian:F5} folds={ft} HD={hdPct:F3}% t={s0sw.Elapsed.TotalSeconds:F2}s");
+                    Console.WriteLine($"[1S-stage0]  {id} d={surfaceDepth} h={s0Res.HexMesh.NumHexes} valid={ok} fc={fcls} iters={s0Res.FitIterations} minSJ={st.MinScaledJacobian:F5} avgSJ={st.AverageScaledJacobian:F5} folds={ft}(e={fe},c={fc},r={fr},co={fco}) HD={hdPct:F3}% t={s0sw.Elapsed.TotalSeconds:F2}s");
                 }
             }
             return 0;
