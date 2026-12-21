@@ -1,3 +1,4 @@
+using System.Linq;
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
@@ -267,6 +268,27 @@ namespace geometry3Sharp.Tests
             Assert.Equal(na, nb);
             Assert.Equal(da, db);
             Assert.Equal(BitConverter.DoubleToInt64Bits(a.Volume), BitConverter.DoubleToInt64Bits(b.Volume));
+        }
+
+        [Fact]
+        public void LargeCapFacets_FollowedByManySmallFacets_MergeCorrectly()
+        {
+            // Two 128-gon caps make the merge step's edge set large before the 128 small side facets.
+            const int n = 128;
+            var pts = new List<Vector3d>();
+            for (int i = 0; i < n; ++i) {
+                double t = 2.0 * Math.PI * i / n;
+                double x = Math.Round(1000.0 * Math.Cos(t)), y = Math.Round(1000.0 * Math.Sin(t));
+                pts.Add(new Vector3d(x, y, 0.0));
+                pts.Add(new Vector3d(x, y, 100.0));
+            }
+            var hull = new ConvexHull3(pts);
+            Assert.True(hull.Compute());
+            AssertValidHullOracle(hull, pts);
+            Assert.Equal(2 * n, hull.HullVertices.Length);
+            Assert.Equal(n + 2, hull.HullFacets.Length);
+            Assert.Equal(2, hull.HullFacets.Count(f => f.Length == n));
+            Assert.Equal(n, hull.HullFacets.Count(f => f.Length == 4));
         }
 
         [Fact]
