@@ -138,6 +138,60 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // a mesh that overlaps itself in a plane (plate with ten box tops) against a finely subdivided face in the same plane: the plane is on the
+        // linear pair path, so the fine triangles are not in Coplanar of the plate's triangles (#3085 review)
+        static DMesh3[] PlateWithBoxesAndFineBox()
+        {
+            DMesh3 a = Box(0, 0, 0, 4, 4, 1);
+            for (int i = 0; i < 10; ++i)
+                MeshEditor.Append(a, Box(0.3 * i + 0.15, 0.2 * i + 0.1, 0.5, 0.3 * i + 1.7, 0.2 * i + 1.45, 1));
+            return new[] { a, FineBox(0.37, 0.41, 0.25, 3.3, 3.1, 1, 6) };
+        }
+
+        [Theory]
+        [InlineData(ExactMeshBoolean.Operations.Union)]
+        [InlineData(ExactMeshBoolean.Operations.Intersection)]
+        [InlineData(ExactMeshBoolean.Operations.Difference)]
+        public void TheWalk_GivesTheScansStacks_OnAnActivePlaneOfTheLinearPairPath(ExactMeshBoolean.Operations op)
+        {
+            DMesh3[] m = PlateWithBoxesAndFineBox();
+            AssertWalkEqualsScan(m, op, "plate, boxes and fine box " + op);
+            AssertWalkEqualsScan(new[] { m[1], m[0] }, op, "fine box, plate and boxes " + op);
+        }
+
+        [Fact]
+        public void WithRegionClipping_TheWalkGivesTheScan_OnRandomBoxes()
+        {
+            var rng = new Random(3085);
+            double Grid(int lo, int hi) => rng.Next(lo, hi) / 8.0;
+            for (int i = 0; i < 40; ++i) {
+                DMesh3 a = Box(0, 0, 0, 4, 4, 1);
+                for (int k = rng.Next(2, 6); k > 0; --k) {
+                    double x = Grid(1, 18), y = Grid(1, 18);
+                    MeshEditor.Append(a, Box(x, y, 0.5, x + Grid(4, 13), y + Grid(4, 13), 1));
+                }
+                double u = Grid(1, 12), v = Grid(1, 12);
+                DMesh3 b = FineBox(u, v, 0.25, u + Grid(8, 20), v + Grid(8, 20), 1, rng.Next(3, 7));
+                AssertWalkEqualsScan(new[] { a, b }, ExactMeshBoolean.Operations.Union, "random " + i);
+            }
+        }
+
+        [Fact]
+        public void WithRegionClipping_TheWalkIsTheSameUnderSimilaritiesOnSeveralThreadsAndOnReuse()
+        {
+            DMesh3[] m = PlateWithBoxesAndFineBox();
+            foreach (Similarity sim in Similarity.All()) {
+                var pair = new[] { Invariance.Transformed(m[0], sim), Invariance.Transformed(m[1], sim) };
+                string scan = ResultText(Run(pair, ExactMeshBoolean.Operations.Union, Mode.Scan, regions: true));
+                Assert.True(scan == ResultText(Run(pair, ExactMeshBoolean.Operations.Union, Mode.Forced, serial: false, regions: true)), sim.Name);
+            }
+            var b = new ExactMeshBoolean(m, ExactMeshBoolean.Operations.Union) { RecordStacks = true, RecordCertificate = true, CoplanarWalkMinCoplanar = 0, CoplanarWalkMinPieces = 0 };
+            Assert.True(b.Compute(), b.Error);
+            string first = ResultText(b);
+            Assert.True(b.Compute(), b.Error);
+            Assert.True(first == ResultText(b));
+        }
+
         [Fact]
         public void WithRegionClipping_OverlappingFansStillWalk()
         {
