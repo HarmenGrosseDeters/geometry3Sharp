@@ -469,7 +469,11 @@ static partial class Program
             row[key + "_diam_over_diag"] = holeDiam / diag; row[key + "_loop_vertices"] = loop.VertexCount; row[key + "_removed"] = removed.Count;
             double removedArea = removed.Sum(t => mesh.GetTriArea(t));
             double meanLoopEdge = MeanLoopEdge(punched, loop);
-            foreach (string filler in new[] { "minimal", "smoothed", "smoothed0", "liepa", "biharmonic", "auto" }) {   // (smoothed0: the volume guard off, #2749: the guard's effect within one run)
+            {   // (#2749: one untimed fill first, so that the guard-on fill, which runs before the guard-off one, is not charged with the JIT)
+                var w = new DMesh3(punched);
+                try { new SmoothedHoleFill(w, new MeshBoundaryLoops(w).Loops[0]) { TargetEdgeLength = meanLoopEdge }.Apply(); } catch (Exception) { }
+            }
+            foreach (string filler in new[] { "minimal", "smoothed", "smoothed0", "liepa", "biharmonic", "auto" }) {   // (smoothed0: the old behaviour, volume guard and fallback off, #2749)
                 string k = key + "_" + filler;
                 var m = new DMesh3(punched);
                 var loops = new MeshBoundaryLoops(m);
@@ -482,8 +486,8 @@ static partial class Program
                             minimalReason = f.FailureReason;
                             break;
                         }
-                        case "smoothed": { var f = new SmoothedHoleFill(m, lp) { TargetEdgeLength = meanLoopEdge }; ok = f.Apply(); fillTris = f.FillTriangles; row[k + "_guard_retried"] = f.VolumeGuardRetried; row[k + "_guard_change"] = f.VolumeChange; break; }
-                        case "smoothed0": { var f = new SmoothedHoleFill(m, lp) { TargetEdgeLength = meanLoopEdge, VolumeGuard = 0 }; ok = f.Apply(); fillTris = f.FillTriangles; break; }
+                        case "smoothed": { var f = new SmoothedHoleFill(m, lp) { TargetEdgeLength = meanLoopEdge }; ok = f.Apply(); fillTris = f.FillTriangles; row[k + "_guard_retried"] = f.VolumeGuardRetried; row[k + "_guard_change"] = f.VolumeChange; row[k + "_fallback"] = f.ConstrainedFallbackUsed; break; }
+                        case "smoothed0": { var f = new SmoothedHoleFill(m, lp) { TargetEdgeLength = meanLoopEdge, VolumeGuard = 0, FallBackToConstrained = false }; ok = f.Apply(); fillTris = f.FillTriangles; break; }
                         case "liepa": { var f = new LiepaHoleFill(m, lp); ok = f.Apply(); fillTris = f.FillTriangles; break; }
                         case "biharmonic": { var f = new BiharmonicHoleFill(m, lp) { MaxFillTriangles = 200000 }; ok = f.Apply(); fillTris = f.FillTriangles; if (!ok) row[k + "_reason"] = Head(f.FailureReason); break; }
                         default: { var f = new AutoHoleFill(m, lp) { TargetEdgeLength = meanLoopEdge }; ok = f.Apply(); fillTris = f.FillTriangles; row[k + "_used"] = f.UsedFill; break; }
