@@ -93,7 +93,11 @@ static class Program
             var trace = new List<Dictionary<string, object>>();
             var probeTree = new DMeshAABBTree3(new DMesh3(mesh), true);
             var total = Stopwatch.StartNew();
-            MeshRobustRepair.ProbeTrace = (stage, tm) => trace.Add(Snapshot(stage, tm, probeTree, diag, total.ElapsedMilliseconds));
+            DMeshAABBTree3 frameTree = null; double frameDiag = 0;
+            MeshRobustRepair.ProbeTrace = (stage, tm) => {
+                if (tm != null && frameTree == null) { frameTree = new DMeshAABBTree3(new DMesh3(tm), true); frameDiag = MeshRepairMetrics.TriangleBounds(tm).DiagonalLength; }
+                trace.Add(Snapshot(stage, tm, frameTree, frameDiag, total.ElapsedMilliseconds));
+            };
             var repair = new MeshRobustRepair(new DMesh3(mesh)) { SafeRounding = rounding };
             var sw = Stopwatch.StartNew();
             bool ok = repair.Apply();
@@ -260,7 +264,7 @@ static class Program
         o["tris"] = m.TriangleCount;
         var cc = new MeshConnectedComponents(m); cc.FindConnectedT();
         double d = MeshRepairMetrics.TriangleBounds(m).DiagonalLength;
-        int nz = 0, neg = 0, open = 0; var nzTris = new List<int>();
+        int nz = 0, neg = 0, open = 0; var nzTris = new List<double[]>();
         foreach (var comp in cc.Components) {
             bool isOpen = false;
             foreach (int tid in comp.Indices) {
@@ -270,7 +274,16 @@ static class Program
             if (isOpen) { ++open; continue; }
             double v = MeshMeasurements.VolumeArea(m, comp.Indices, m.GetVertex).x;
             if (v < 0) ++neg;
-            if (Math.Abs(v) < 1e-9 * d * d * d) { ++nz; if (nzTris.Count < 16) nzTris.Add(comp.Indices.Length); }
+            if (Math.Abs(v) < 1e-9 * d * d * d) {
+                ++nz;
+                if (nzTris.Count < 60) {
+                    var box = AxisAlignedBox3d.Empty; double ar = 0, largest = 0;
+                    foreach (int tid in comp.Indices) { box.Contain(m.GetTriBounds(tid)); ar += m.GetTriArea(tid); largest = Math.Max(largest, m.GetTriBounds(tid).Max.MaxAbs); }
+                    // triangles, box diagonal / mesh diagonal, mean thickness 2|V|/area / mesh diagonal, thickness in ulps of the largest coordinate
+                    double th = 2 * Math.Abs(v) / ar;
+                    nzTris.Add(new[] { comp.Indices.Length, box.DiagonalLength / d, th / d, th / (Math.BitIncrement(Math.Max(1e-300, largest)) - Math.Max(1e-300, largest)) });
+                }
+            }
         }
         o["comps"] = cc.Count; o["open_comps"] = open; o["near_zero"] = nz; o["negative"] = neg; o["near_zero_tris"] = nzTris;
         double area = 0, far = 0, max = 0, cut = 1e-3 * diag;
