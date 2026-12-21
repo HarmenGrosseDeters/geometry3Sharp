@@ -885,6 +885,39 @@ class Program
             r["wrap_aabb_diag"] = aabbDiag; r["wrap_obb_diag"] = obbDiag; r["wrap_obb_valid"] = obb.ResultValid;
             if (obb.ResultValid && obbDiag > 0 && aabbDiag > 0) { relAlpha *= aabbDiag / obbDiag; relOffset *= aabbDiag / obbDiag; }
         }
+        // BENCH_WRAP_ALPHA_REF=diam (#2430 probe): alpha from the diameter of the input's vertex set (the largest distance between two vertices, from the convex hull;
+        // exactly invariant under rotation), instead of the axis-aligned box diagonal; falls back to the box diagonal if the hull fails
+        if (Environment.GetEnvironmentVariable("BENCH_WRAP_ALPHA_REF") == "diam") {
+            var tref = Stopwatch.StartNew();
+            double aabbDiag = input.GetBounds().DiagonalLength, diam = 0;
+            int hullVerts = 0;
+            try {
+                var pts = new System.Collections.Generic.List<Vector3d>();
+                foreach (int vid in input.VertexIndices()) pts.Add(input.GetVertex(vid));
+                var hull = new ConvexHull3(pts) { BuildMesh = false };
+                if (hull.Compute()) {
+                    Vector3d[] hv = hull.HullVertices; hullVerts = hv.Length;
+                    Vector3d c = Vector3d.Zero; foreach (var v in hv) c += v; c /= Math.Max(1, hv.Length);
+                    var order = new int[hv.Length]; var rad = new double[hv.Length];
+                    for (int i = 0; i < hv.Length; ++i) { order[i] = i; rad[i] = (hv[i] - c).Length; }
+                    Array.Sort(rad, order); Array.Reverse(rad); Array.Reverse(order);
+                    double best = 0;
+                    for (int i = 0; i < hv.Length; ++i) {
+                        if (rad[i] + rad[0] <= best) break;
+                        for (int j = i + 1; j < hv.Length; ++j) {
+                            if (rad[i] + rad[j] <= best) break;
+                            double d = (hv[order[i]] - hv[order[j]]).Length;
+                            if (d > best) best = d;
+                        }
+                    }
+                    diam = best;
+                }
+            } catch (Exception) { diam = 0; }
+            r["wrap_aabb_diag"] = aabbDiag; r["wrap_diameter"] = diam; r["wrap_hull_vertices"] = hullVerts; r["wrap_alpha_ref_ms"] = tref.ElapsedMilliseconds;
+            double cDiam = double.Parse(Environment.GetEnvironmentVariable("BENCH_WRAP_ALPHA_C") ?? "1", inv);   // (alpha = cDiam * diameter / BENCH_WRAP_ALPHA)
+            if (diam > 0 && aabbDiag > 0) { relAlpha *= aabbDiag / (cDiam * diam); relOffset *= aabbDiag / (cDiam * diam); }
+            sw.Restart();
+        }
         var wrap = new MeshAlphaWrap(input) { RelativeAlpha = relAlpha, RelativeOffset = relOffset };
         // BENCH_WRAP_BUDGET: MeshAlphaWrap.MaxEstimatedTriangles in the pipeline as well (it was read only by the robust mode)
         string wrapBudget = Environment.GetEnvironmentVariable("BENCH_WRAP_BUDGET");
