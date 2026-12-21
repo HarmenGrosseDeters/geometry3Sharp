@@ -64,6 +64,7 @@ namespace HexMeshSpike
         public int AdaptiveMaxRounds = 3;
         public int AdaptiveMaxHexes = 60_000;
         public int AdaptiveMaxDepth = 8;
+        public int HardFinalHexCap = 0;
         public Func<SpikeHexMesh, DMesh3, double, Func<double>, (bool valid, int folds, double minSJ, double hdPct, bool timedOut, Vector3d worstPt, Vector3d worstClosest)> AdaptiveFitter = null;
     }
 
@@ -394,6 +395,7 @@ namespace HexMeshSpike
                     AdaptiveMaxRounds = opts.AdaptiveMaxRounds,
                     AdaptiveMaxHexes = opts.AdaptiveMaxHexes,
                     AdaptiveMaxDepth = opts.AdaptiveMaxDepth,
+                    HardFinalHexCap = opts.HardFinalHexCap,
                     AdaptiveFitter = opts.AdaptiveFitter,
                 };
                 var cr = MeshSingleComponent(comps[i], cTopo, cOpts, timedOut, computeHausdorff: false);
@@ -960,10 +962,11 @@ namespace HexMeshSpike
                         bool plateau = adaptiveRoundsDone >= 1
                             && bestAdaptiveScore.valid && bestAdaptiveScore.folds == 0 && bestAdaptiveScore.minSJ >= 0.10
                             && fit.hdPct >= prevHdPct * 0.95;
+                        int capLimit = opts.HardFinalHexCap > 0 ? Math.Min(opts.AdaptiveMaxHexes, opts.HardFinalHexCap) : opts.AdaptiveMaxHexes;
                         bool canRefineMore = !fit.timedOut && !meetsTarget && !plateau
                             && adaptiveRoundsDone < opts.AdaptiveMaxRounds
                             && lastRes.HexMesh != null
-                            && lastRes.HexMesh.NumHexes < opts.AdaptiveMaxHexes
+                            && lastRes.HexMesh.NumHexes < capLimit
                             && !timedOut()
                             && (remainingSeconds == null || remainingSeconds() > 8.0);
                         if (canRefineMore)
@@ -971,7 +974,7 @@ namespace HexMeshSpike
                             prevHdPct = fit.hdPct;
                             double errThresh = 0.9 * opts.AdaptiveErrorThreshold * diag;
                             double errThresh2 = errThresh * errThresh;
-                            int maxSplits = Math.Min(1500, Math.Max(1, (opts.AdaptiveMaxHexes - lastRes.HexMesh.NumHexes) / 8));
+                            int maxSplits = Math.Min(1500, Math.Max(1, (capLimit - lastRes.HexMesh.NumHexes) / 8));
                             int adaptMaxD = Math.Min(Math.Min(maxDepth, opts.AdaptiveMaxDepth), curMaxDepth + 1);
                             var errPts = FindErrorPointsSorted(lastRes.HexMesh, tree, feat, errThresh, errThresh,
                                 maxPts: 2500, maxTriSamples: 16000, inputMeshForVerts: mesh);
@@ -1738,6 +1741,13 @@ namespace HexMeshSpike
                 res.Pillowed = true;
                 ApplyInwardPillowLayer(hexMesh, hexRestEdge, out double[] newRestEdge);
                 hexRestEdge = newRestEdge;
+            }
+
+            if (opts.HardFinalHexCap > 0 && hexMesh.NumHexes > opts.HardFinalHexCap)
+            {
+                res.Status = HexMeshStatus.HexBudgetExceeded;
+                res.Reason = $"post-pillow hex count {hexMesh.NumHexes} > hard cap {opts.HardFinalHexCap}";
+                return res;
             }
 
             if (opts.EnableFitting && !skipPillow)
