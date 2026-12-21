@@ -469,7 +469,7 @@ static partial class Program
             row[key + "_diam_over_diag"] = holeDiam / diag; row[key + "_loop_vertices"] = loop.VertexCount; row[key + "_removed"] = removed.Count;
             double removedArea = removed.Sum(t => mesh.GetTriArea(t));
             double meanLoopEdge = MeanLoopEdge(punched, loop);
-            foreach (string filler in new[] { "minimal", "smoothed", "liepa", "biharmonic", "auto" }) {
+            foreach (string filler in new[] { "minimal", "smoothed", "smoothed0", "liepa", "biharmonic", "auto" }) {   // (smoothed0: the volume guard off, #2749: the guard's effect within one run)
                 string k = key + "_" + filler;
                 var m = new DMesh3(punched);
                 var loops = new MeshBoundaryLoops(m);
@@ -482,7 +482,8 @@ static partial class Program
                             minimalReason = f.FailureReason;
                             break;
                         }
-                        case "smoothed": { var f = new SmoothedHoleFill(m, lp) { TargetEdgeLength = meanLoopEdge }; ok = f.Apply(); fillTris = f.FillTriangles; break; }
+                        case "smoothed": { var f = new SmoothedHoleFill(m, lp) { TargetEdgeLength = meanLoopEdge }; ok = f.Apply(); fillTris = f.FillTriangles; row[k + "_guard_retried"] = f.VolumeGuardRetried; row[k + "_guard_change"] = f.VolumeChange; break; }
+                        case "smoothed0": { var f = new SmoothedHoleFill(m, lp) { TargetEdgeLength = meanLoopEdge, VolumeGuard = 0 }; ok = f.Apply(); fillTris = f.FillTriangles; break; }
                         case "liepa": { var f = new LiepaHoleFill(m, lp); ok = f.Apply(); fillTris = f.FillTriangles; break; }
                         case "biharmonic": { var f = new BiharmonicHoleFill(m, lp) { MaxFillTriangles = 200000 }; ok = f.Apply(); fillTris = f.FillTriangles; if (!ok) row[k + "_reason"] = Head(f.FailureReason); break; }
                         default: { var f = new AutoHoleFill(m, lp) { TargetEdgeLength = meanLoopEdge }; ok = f.Apply(); fillTris = f.FillTriangles; row[k + "_used"] = f.UsedFill; break; }
@@ -550,6 +551,10 @@ static partial class Program
                         row[k + "_tri_delta"] = m.TriangleCount - punched.TriangleCount; row[k + "_loop_n"] = loop.VertexCount;
                     }
                     continue;
+                }
+                {   // (#2749: the volume the fill added to the model, signed, over the cube of the hole's size; the hole was punched out of a closed model, so the original volume is the reference)
+                    double v1 = MeshMeasurements.VolumeArea(m, m.TriangleIndices(), m.GetVertex).x, v0 = MeshMeasurements.VolumeArea(mesh, mesh.TriangleIndices(), mesh.GetVertex).x;
+                    row[k + "_vol_change_over_diam3"] = (v1 - v0) / (holeDiam * holeDiam * holeDiam);
                 }
                 double fillArea = fillTris.Sum(t => m.GetTriArea(t));
                 // (#2749, owner OK 2026-12-17: the area of the fill is judged against the surface it replaces: the removed hole plus the triangles of the punched mesh that the filler
