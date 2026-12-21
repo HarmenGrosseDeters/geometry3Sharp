@@ -312,6 +312,19 @@
      1.616
     ],
     "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
+   },
+   {
+    "date": "2026-12-21T07:14:47Z",
+    "flags": [],
+    "machine": "Intel(R) Xeon(R) 6975P-C",
+    "median_s": 1.239,
+    "ok": true,
+    "runs_s": [
+     1.216,
+     1.239,
+     1.312
+    ],
+    "sha": "f0ec2ab8c498c66b9225c1ad1d14497fa9cd3448"
    }
   ],
   "alphawrap-knot-dense-wrap": [
@@ -626,6 +639,19 @@
      1.733
     ],
     "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
+   },
+   {
+    "date": "2026-12-21T07:14:47Z",
+    "flags": [],
+    "machine": "Intel(R) Xeon(R) 6975P-C",
+    "median_s": 1.416,
+    "ok": true,
+    "runs_s": [
+     1.441,
+     1.416,
+     1.39
+    ],
+    "sha": "f0ec2ab8c498c66b9225c1ad1d14497fa9cd3448"
    }
   ],
   "alphawrap-thingi-111959-wrappipe": [
@@ -944,6 +970,19 @@
      18.299
     ],
     "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
+   },
+   {
+    "date": "2026-12-21T07:14:47Z",
+    "flags": [],
+    "machine": "Intel(R) Xeon(R) 6975P-C",
+    "median_s": 15.911,
+    "ok": true,
+    "runs_s": [
+     15.962,
+     15.911,
+     15.268
+    ],
+    "sha": "f0ec2ab8c498c66b9225c1ad1d14497fa9cd3448"
    }
   ],
   "alphawrap-thingi-1514905-wrappipe": [
@@ -1258,6 +1297,19 @@
      10.5
     ],
     "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
+   },
+   {
+    "date": "2026-12-21T07:14:47Z",
+    "flags": [],
+    "machine": "Intel(R) Xeon(R) 6975P-C",
+    "median_s": 7.955,
+    "ok": true,
+    "runs_s": [
+     7.955,
+     7.981,
+     7.78
+    ],
+    "sha": "f0ec2ab8c498c66b9225c1ad1d14497fa9cd3448"
    }
   ],
   "alphawrap-thingi-222687-wrappipe": [
@@ -1576,6 +1628,19 @@
      22.796
     ],
     "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
+   },
+   {
+    "date": "2026-12-21T07:14:47Z",
+    "flags": [],
+    "machine": "Intel(R) Xeon(R) 6975P-C",
+    "median_s": 17.041,
+    "ok": true,
+    "runs_s": [
+     16.776,
+     17.041,
+     17.332
+    ],
+    "sha": "f0ec2ab8c498c66b9225c1ad1d14497fa9cd3448"
    }
   ],
   "alphawrap-thingi-222695-wrappipe": [
@@ -1894,6 +1959,19 @@
      24.44
     ],
     "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
+   },
+   {
+    "date": "2026-12-21T07:14:47Z",
+    "flags": [],
+    "machine": "Intel(R) Xeon(R) 6975P-C",
+    "median_s": 17.474,
+    "ok": true,
+    "runs_s": [
+     17.869,
+     17.474,
+     17.332
+    ],
+    "sha": "f0ec2ab8c498c66b9225c1ad1d14497fa9cd3448"
    }
   ],
   "alphawrap-thingi-224108-wrappipe": [
@@ -2212,6 +2290,19 @@
      15.28
     ],
     "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
+   },
+   {
+    "date": "2026-12-21T07:14:47Z",
+    "flags": [],
+    "machine": "Intel(R) Xeon(R) 6975P-C",
+    "median_s": 11.881,
+    "ok": true,
+    "runs_s": [
+     11.889,
+     11.727,
+     11.881
+    ],
+    "sha": "f0ec2ab8c498c66b9225c1ad1d14497fa9cd3448"
    }
   ],
   "alphawrap-thingi-39368-wrappipe": [
@@ -2528,6 +2619,19 @@
      15.273
     ],
     "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
+   },
+   {
+    "date": "2026-12-21T07:14:47Z",
+    "flags": [],
+    "machine": "Intel(R) Xeon(R) 6975P-C",
+    "median_s": 11.761,
+    "ok": true,
+    "runs_s": [
+     12.032,
+     11.687,
+     11.761
+    ],
+    "sha": "f0ec2ab8c498c66b9225c1ad1d14497fa9cd3448"
    }
   ],
   "alphawrap-thingi-40118-wrappipe": [
@@ -2812,6 +2916,19 @@
      58.907
     ],
     "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
+   },
+   {
+    "date": "2026-12-21T07:14:47Z",
+    "flags": [],
+    "machine": "Intel(R) Xeon(R) 6975P-C",
+    "median_s": 44.873,
+    "ok": true,
+    "runs_s": [
+     44.783,
+     45.085,
+     44.873
+    ],
+    "sha": "f0ec2ab8c498c66b9225c1ad1d14497fa9cd3448"
    }
   ],
   "alphawrap-thingi-49901-wrappipe": [
@@ -3130,6 +3247,19 @@
      15.793
     ],
     "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
+   },
+   {
+    "date": "2026-12-21T07:14:47Z",
+    "flags": [],
+    "machine": "Intel(R) Xeon(R) 6975P-C",
+    "median_s": 12.699,
+    "ok": true,
+    "runs_s": [
+     12.039,
+     12.699,
+     12.734
+    ],
+    "sha": "f0ec2ab8c498c66b9225c1ad1d14497fa9cd3448"
    }
   ],
   "alphawrap-thingi-49998-wrappipe": [
@@ -3448,6 +3578,19 @@
      15.551
     ],
     "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
+   },
+   {
+    "date": "2026-12-21T07:14:47Z",
+    "flags": [],
+    "machine": "Intel(R) Xeon(R) 6975P-C",
+    "median_s": 12.663,
+    "ok": true,
+    "runs_s": [
+     12.874,
+     12.632,
+     12.663
+    ],
+    "sha": "f0ec2ab8c498c66b9225c1ad1d14497fa9cd3448"
    }
   ],
   "alphawrap-thingi-500097-wrappipe": [
@@ -3766,6 +3909,19 @@
      23.297
     ],
     "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
+   },
+   {
+    "date": "2026-12-21T07:14:47Z",
+    "flags": [],
+    "machine": "Intel(R) Xeon(R) 6975P-C",
+    "median_s": 17.549,
+    "ok": true,
+    "runs_s": [
+     17.698,
+     17.54,
+     17.549
+    ],
+    "sha": "f0ec2ab8c498c66b9225c1ad1d14497fa9cd3448"
    }
   ],
   "alphawrap-thingi-500099-wrappipe": [
@@ -4084,6 +4240,19 @@
      18.22
     ],
     "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
+   },
+   {
+    "date": "2026-12-21T07:14:47Z",
+    "flags": [],
+    "machine": "Intel(R) Xeon(R) 6975P-C",
+    "median_s": 13.399,
+    "ok": true,
+    "runs_s": [
+     13.305,
+     13.621,
+     13.399
+    ],
+    "sha": "f0ec2ab8c498c66b9225c1ad1d14497fa9cd3448"
    }
   ],
   "alphawrap-thingi-500115-wrappipe": [
@@ -4402,6 +4571,19 @@
      21.11
     ],
     "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
+   },
+   {
+    "date": "2026-12-21T07:14:47Z",
+    "flags": [],
+    "machine": "Intel(R) Xeon(R) 6975P-C",
+    "median_s": 15.574,
+    "ok": true,
+    "runs_s": [
+     16.314,
+     15.574,
+     15.331
+    ],
+    "sha": "f0ec2ab8c498c66b9225c1ad1d14497fa9cd3448"
    }
   ],
   "alphawrap-thingi-520646-wrappipe": [
@@ -4720,6 +4902,19 @@
      24.425
     ],
     "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
+   },
+   {
+    "date": "2026-12-21T07:14:47Z",
+    "flags": [],
+    "machine": "Intel(R) Xeon(R) 6975P-C",
+    "median_s": 18.35,
+    "ok": true,
+    "runs_s": [
+     18.48,
+     18.179,
+     18.35
+    ],
+    "sha": "f0ec2ab8c498c66b9225c1ad1d14497fa9cd3448"
    }
   ],
   "alphawrap-thingi-535629-wrappipe": [
@@ -5038,6 +5233,19 @@
      24.637
     ],
     "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
+   },
+   {
+    "date": "2026-12-21T07:14:47Z",
+    "flags": [],
+    "machine": "Intel(R) Xeon(R) 6975P-C",
+    "median_s": 18.205,
+    "ok": true,
+    "runs_s": [
+     18.269,
+     18.205,
+     18.046
+    ],
+    "sha": "f0ec2ab8c498c66b9225c1ad1d14497fa9cd3448"
    }
   ],
   "alphawrap-thingi-679615-wrappipe": [
@@ -5356,6 +5564,19 @@
      18.4
     ],
     "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
+   },
+   {
+    "date": "2026-12-21T07:14:47Z",
+    "flags": [],
+    "machine": "Intel(R) Xeon(R) 6975P-C",
+    "median_s": 13.551,
+    "ok": true,
+    "runs_s": [
+     13.369,
+     13.551,
+     13.616
+    ],
+    "sha": "f0ec2ab8c498c66b9225c1ad1d14497fa9cd3448"
    }
   ],
   "alphawrap-thingi-69261-wrappipe": [
@@ -5674,6 +5895,19 @@
      25.026
     ],
     "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
+   },
+   {
+    "date": "2026-12-21T07:14:47Z",
+    "flags": [],
+    "machine": "Intel(R) Xeon(R) 6975P-C",
+    "median_s": 18.277,
+    "ok": true,
+    "runs_s": [
+     18.277,
+     18.465,
+     18.188
+    ],
+    "sha": "f0ec2ab8c498c66b9225c1ad1d14497fa9cd3448"
    }
   ],
   "alphawrap-thingi-78968-wrappipe": [
@@ -5992,6 +6226,19 @@
      19.438
     ],
     "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
+   },
+   {
+    "date": "2026-12-21T07:14:47Z",
+    "flags": [],
+    "machine": "Intel(R) Xeon(R) 6975P-C",
+    "median_s": 14.929,
+    "ok": true,
+    "runs_s": [
+     14.929,
+     14.632,
+     15.049
+    ],
+    "sha": "f0ec2ab8c498c66b9225c1ad1d14497fa9cd3448"
    }
   ],
   "alphawrap-thingi-84042-wrappipe": [
@@ -6308,6 +6555,19 @@
      14.315
     ],
     "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
+   },
+   {
+    "date": "2026-12-21T07:14:47Z",
+    "flags": [],
+    "machine": "Intel(R) Xeon(R) 6975P-C",
+    "median_s": 11.871,
+    "ok": true,
+    "runs_s": [
+     11.879,
+     11.79,
+     11.871
+    ],
+    "sha": "f0ec2ab8c498c66b9225c1ad1d14497fa9cd3448"
    }
   ],
   "alphawrap-thingi-860049-wrappipe": [
@@ -6625,6 +6885,19 @@
      46.489
     ],
     "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
+   },
+   {
+    "date": "2026-12-21T07:14:47Z",
+    "flags": [],
+    "machine": "Intel(R) Xeon(R) 6975P-C",
+    "median_s": 36.744,
+    "ok": true,
+    "runs_s": [
+     36.744,
+     36.914,
+     35.19
+    ],
+    "sha": "f0ec2ab8c498c66b9225c1ad1d14497fa9cd3448"
    }
   ],
   "boolean-knot-default-union": [
@@ -6939,6 +7212,19 @@
      1.552
     ],
     "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
+   },
+   {
+    "date": "2026-12-21T07:14:47Z",
+    "flags": [],
+    "machine": "Intel(R) Xeon(R) 6975P-C",
+    "median_s": 1.479,
+    "ok": true,
+    "runs_s": [
+     1.582,
+     1.479,
+     1.221
+    ],
+    "sha": "f0ec2ab8c498c66b9225c1ad1d14497fa9cd3448"
    }
   ],
   "boolean-knot-dense-union": [
@@ -7253,6 +7539,19 @@
      3.293
     ],
     "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
+   },
+   {
+    "date": "2026-12-21T07:14:47Z",
+    "flags": [],
+    "machine": "Intel(R) Xeon(R) 6975P-C",
+    "median_s": 2.638,
+    "ok": true,
+    "runs_s": [
+     2.645,
+     2.638,
+     2.446
+    ],
+    "sha": "f0ec2ab8c498c66b9225c1ad1d14497fa9cd3448"
    }
   ],
   "boolean-thingi-1005586-union": [
@@ -7571,6 +7870,19 @@
      31.355
     ],
     "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
+   },
+   {
+    "date": "2026-12-21T07:14:47Z",
+    "flags": [],
+    "machine": "Intel(R) Xeon(R) 6975P-C",
+    "median_s": 26.216,
+    "ok": true,
+    "runs_s": [
+     26.206,
+     26.216,
+     26.345
+    ],
+    "sha": "f0ec2ab8c498c66b9225c1ad1d14497fa9cd3448"
    }
   ],
   "boolean-thingi-107554-union": [
@@ -7889,6 +8201,19 @@
      16.121
     ],
     "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
+   },
+   {
+    "date": "2026-12-21T07:14:47Z",
+    "flags": [],
+    "machine": "Intel(R) Xeon(R) 6975P-C",
+    "median_s": 19.022,
+    "ok": true,
+    "runs_s": [
+     19.022,
+     18.896,
+     19.09
+    ],
+    "sha": "f0ec2ab8c498c66b9225c1ad1d14497fa9cd3448"
    }
   ],
   "boolean-thingi-1087141-union": [
@@ -8211,6 +8536,19 @@
      21.745
     ],
     "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
+   },
+   {
+    "date": "2026-12-21T07:14:47Z",
+    "flags": [],
+    "machine": "Intel(R) Xeon(R) 6975P-C",
+    "median_s": 19.92,
+    "ok": true,
+    "runs_s": [
+     19.92,
+     20.036,
+     19.918
+    ],
+    "sha": "f0ec2ab8c498c66b9225c1ad1d14497fa9cd3448"
    }
   ],
   "boolean-thingi-112798-union": [
@@ -8529,6 +8867,19 @@
      23.634
     ],
     "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
+   },
+   {
+    "date": "2026-12-21T07:14:47Z",
+    "flags": [],
+    "machine": "Intel(R) Xeon(R) 6975P-C",
+    "median_s": 19.694,
+    "ok": true,
+    "runs_s": [
+     19.964,
+     19.5,
+     19.694
+    ],
+    "sha": "f0ec2ab8c498c66b9225c1ad1d14497fa9cd3448"
    }
   ],
   "boolean-thingi-113906-union": [
@@ -8847,6 +9198,19 @@
      0.097
     ],
     "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
+   },
+   {
+    "date": "2026-12-21T07:14:47Z",
+    "flags": [],
+    "machine": "Intel(R) Xeon(R) 6975P-C",
+    "median_s": 0.073,
+    "ok": true,
+    "runs_s": [
+     0.075,
+     0.073,
+     0.072
+    ],
+    "sha": "f0ec2ab8c498c66b9225c1ad1d14497fa9cd3448"
    }
   ],
   "boolean-thingi-117959-union": [
@@ -9165,6 +9529,19 @@
      23.638
     ],
     "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
+   },
+   {
+    "date": "2026-12-21T07:14:47Z",
+    "flags": [],
+    "machine": "Intel(R) Xeon(R) 6975P-C",
+    "median_s": 19.696,
+    "ok": true,
+    "runs_s": [
+     19.598,
+     19.927,
+     19.696
+    ],
+    "sha": "f0ec2ab8c498c66b9225c1ad1d14497fa9cd3448"
    }
   ],
   "boolean-thingi-1368057-union": [
@@ -9483,6 +9860,19 @@
      17.403
     ],
     "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
+   },
+   {
+    "date": "2026-12-21T07:14:47Z",
+    "flags": [],
+    "machine": "Intel(R) Xeon(R) 6975P-C",
+    "median_s": 13.56,
+    "ok": true,
+    "runs_s": [
+     13.496,
+     13.708,
+     13.56
+    ],
+    "sha": "f0ec2ab8c498c66b9225c1ad1d14497fa9cd3448"
    }
   ],
   "boolean-thingi-42327-union": [
@@ -9801,6 +10191,19 @@
      14.535
     ],
     "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
+   },
+   {
+    "date": "2026-12-21T07:14:47Z",
+    "flags": [],
+    "machine": "Intel(R) Xeon(R) 6975P-C",
+    "median_s": 13.383,
+    "ok": true,
+    "runs_s": [
+     13.383,
+     13.495,
+     13.301
+    ],
+    "sha": "f0ec2ab8c498c66b9225c1ad1d14497fa9cd3448"
    }
   ],
   "boolean-thingi-498458-union": [
@@ -10115,6 +10518,19 @@
      9.318
     ],
     "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
+   },
+   {
+    "date": "2026-12-21T07:14:47Z",
+    "flags": [],
+    "machine": "Intel(R) Xeon(R) 6975P-C",
+    "median_s": 7.71,
+    "ok": true,
+    "runs_s": [
+     7.71,
+     7.719,
+     7.668
+    ],
+    "sha": "f0ec2ab8c498c66b9225c1ad1d14497fa9cd3448"
    }
   ],
   "boolean-thingi-519511-union": [
@@ -10429,6 +10845,19 @@
      13.571
     ],
     "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
+   },
+   {
+    "date": "2026-12-21T07:14:47Z",
+    "flags": [],
+    "machine": "Intel(R) Xeon(R) 6975P-C",
+    "median_s": 11.018,
+    "ok": true,
+    "runs_s": [
+     10.824,
+     11.205,
+     11.018
+    ],
+    "sha": "f0ec2ab8c498c66b9225c1ad1d14497fa9cd3448"
    }
   ],
   "boolean-thingi-55928-difference": [
@@ -10701,6 +11130,19 @@
      4.527
     ],
     "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
+   },
+   {
+    "date": "2026-12-21T07:14:47Z",
+    "flags": [],
+    "machine": "Intel(R) Xeon(R) 6975P-C",
+    "median_s": 3.885,
+    "ok": true,
+    "runs_s": [
+     3.885,
+     3.839,
+     3.918
+    ],
+    "sha": "f0ec2ab8c498c66b9225c1ad1d14497fa9cd3448"
    }
   ],
   "boolean-thingi-55928-union": [
@@ -10973,6 +11415,17 @@
      173.36
     ],
     "sha": "095a775de7d35800bfe021b8595f950a7a4b8c11"
+   },
+   {
+    "date": "2026-12-21T07:14:47Z",
+    "flags": [],
+    "machine": "Intel(R) Xeon(R) 6975P-C",
+    "median_s": 132.365,
+    "ok": true,
+    "runs_s": [
+     132.365
+    ],
+    "sha": "f0ec2ab8c498c66b9225c1ad1d14497fa9cd3448"
    }
   ]
  },
