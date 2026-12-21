@@ -204,10 +204,12 @@ namespace g3
         /// that then have a repeated vertex are dropped, and triangle pairs on the same three vertices with opposite orientation (a zero-thickness
         /// fold that the merge creates) are removed together, like the plain contraction when its neighbourhood is valid (#2904). Only where the
         /// result keeps every edge of the touched triangles two-sided with one triangle per direction; no point moves, so the covered set and the
-        /// volume are unchanged. The link of b must stay one cycle (an input vertex on the rim or a bowtie, or a merge that would split the link, is refused), and where the merge is refused the plain contraction runs as without the option. A LockedEdgeF edge at a moves to b without the rule-lock check of the plain path (LockedEdgeF(a, x) does not imply LockedEdgeF(b, x)). Default false: output as before, bit for bit.
+        /// volume are unchanged. The link of b must stay one cycle (an input vertex on the rim or a bowtie, or a merge that would split the link, is refused), and where the merge is refused the plain contraction runs as without the option. A LockedEdgeF edge at a moves to b without the rule-lock check of the plain path (LockedEdgeF(a, x) does not imply LockedEdgeF(b, x)).
+        /// The same merge removes a folded pair: two crossing triangles that share an edge and whose third corners are two vertices at exactly the same position,
+        /// not joined by an edge (the same triangle in both directions; on a fixed seam no move or contraction opens it, #2904). Default false: output as before, bit for bit.
         /// </summary>
         public bool AllowZeroVolumePocketRemoval = false;
-        /// <summary> zero-length edges merged under AllowZeroVolumePocketRemoval </summary>
+        /// <summary> zero-length edges and folded pairs merged under AllowZeroVolumePocketRemoval </summary>
         public int ZeroLengthEdgesMerged;
         /// <summary>
         /// Refuses a single edit (collapse, flip, zip, move, zero-length merge) that would add a strictly down-facing triangle (the exact xy-orientation
@@ -5681,6 +5683,27 @@ namespace g3
             return true;
         }
 
+        // (AllowZeroVolumePocketRemoval) ta and tb share an edge and their third corners c, d are two vertices at exactly the same position: the
+        // same triangle twice, once in each direction, a fold that encloses nothing (#2904: a fold on a seam, whose vertices are fixed, so that no
+        // move or contraction opens it). Both are removed and c is merged into d, or d into c (a fixed one is kept first); no point moves. The
+        // merge is the one of a zero-length edge, with its checks: the triangles around the kept vertex close one cycle, and improves
+        bool try_remove_folded_pair(int ta, int tb)
+        {
+            if (stopped)
+                return false;
+            Index3i a = Mesh.GetTriangle(ta), b = Mesh.GetTriangle(tb);
+            for (int k = 0; k < 3; ++k) {
+                if (across(ta, a[k], a[(k + 1) % 3]) != tb)
+                    continue;
+                int c = a[(k + 2) % 3], d = IndexUtil.find_tri_other_vtx(a[k], a[(k + 1) % 3], b.array);
+                if (d < 0 || c == d || Mesh.GetVertex(c) != Mesh.GetVertex(d))
+                    continue;
+                if (is_fixed(c) && is_fixed(d) == false) { int x = c; c = d; d = x; }
+                return try_merge_zero_length(c, d) || try_merge_zero_length(d, c);
+            }
+            return false;
+        }
+
         internal static bool IsZeroLengthContraction(Vector3d pa, Vector3d pb, Vector3d p) { return p == pb && pa == p; }
 
         // contract edge (a, b): b is kept, at position p
@@ -7447,6 +7470,8 @@ namespace g3
         [MethodImpl(JitHints.Optimize)]
         void fix_intersection(int ta, int tb)
         {
+            if (AllowZeroVolumePocketRemoval && try_remove_folded_pair(ta, tb))
+                return;
             if (collapse_any(ta, tb))
                 return;
             Index3i a = Mesh.GetTriangle(ta), b = Mesh.GetTriangle(tb);
