@@ -112,8 +112,8 @@ namespace gs
         public int MaxBandSplitDepth = 6;
         /// <summary>
         /// Opt-in (default 0 = disabled, #3134 K4 Step 1): extra split levels (up to depth 12) allowed strictly on qualifying
-        /// depth-0 failing leaves (all centre &lt;= tol, at most 64 + tris/50 triangles, single reused collector, global budget
-        /// 524288 evaluations, CancelF). Negative is InvalidParameters. With default 0, output matches master bit for bit and agrees
+        /// depth-0 failing leaves (all centre &lt;= tol, at most 64 + tris/50 triangles, single reused collector, per-call budget
+        /// 524288 evaluations — up to 4 calls per Compute() with RefineUncertified, more with FallbackToFinerCell — and CancelF). Negative is InvalidParameters. With default 0, output matches master bit for bit and agrees
         /// with CertifyBand at the same MaxBandSplitDepth. When &gt; 0, BandCertified / BandDeviation / UncertifiedTriangles can
         /// tighten, RefineUncertified and FallbackToFinerCell may produce a different mesh, and CertifyBand still uses extraCertDepth = 0.
         /// </summary>
@@ -1048,8 +1048,9 @@ namespace gs
             // when only a bounded count of triangles fail (<= 64 + tris/50), collect and continue only their depth-0 leaves
             // (where every leaf had centre <= tol) for up to `extra` more levels under the exact same proven stop rule (tighten = -2).
             // Runs serially in deterministic (dev desc, index asc) order using a single reused collector (zero pass-1 allocation)
-            // under a hard global eval budget (MaxTotalExtraEvals) and CancelF, guaranteeing bit-identical serial == parallel results,
-            // zero mesh change, and zero bound weakening.
+            // under a per-call eval budget (MaxTotalExtraEvals; up to 4x per Compute() with RefineUncertified, more with FallbackToFinerCell)
+            // and CancelF, guaranteeing bit-identical serial == parallel results and zero bound weakening
+            // (zero mesh change only when RefineUncertified and FallbackToFinerCell are both false).
             if (extra > 0) {
                 int certCap = 64 + tris.Length / 50;
                 if (uncertified <= certCap) {

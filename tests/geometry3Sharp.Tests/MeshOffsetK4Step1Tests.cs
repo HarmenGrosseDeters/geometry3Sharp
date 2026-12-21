@@ -650,5 +650,137 @@ namespace geometry3Sharp.Tests
             Assert.False(o.EarlyRefusedVolThickness);
             Assert.Equal(BitConverter.DoubleToInt64Bits(vtMid), BitConverter.DoubleToInt64Bits(o.VolumetricThickness));
         }
+
+        [Fact]
+        public void BandDeviation_ExtraCertDepth_CapsAtDepth12_Not13()
+        {
+            // Kills H4 (12 - maxDepth -> 13 - maxDepth): at maxDepth = 10 with gap = 5e-6, depth 12 stays uncertified (unc == 1);
+            // both extraCertDepth = 2 and extraCertDepth = 3 must clamp to extra = 2 (depth 12) and produce identical evals and deviation bits.
+            DMesh3 input = UnitBox();
+            DMeshAABBTree3 tree = Tree(input);
+            const double d = 0.1, tol = 0.001, gap = 5e-6;
+            var surf = new DMesh3();
+            surf.AppendTriangle(
+                surf.AppendVertex(new Vector3d(0.45, 0.45, 1.1)),
+                surf.AppendVertex(new Vector3d(0.50, 0.45, 1.1)),
+                surf.AppendVertex(new Vector3d(0.475, 0.493, 1.1 + tol - gap)));
+
+            MeshOffset.BandEvaluationsForTests = 0;
+            double dev2 = MeshOffset.band_deviation(input, tree, surf, d, tol, 10, false, out int unc2, null, extraCertDepth: 2);
+            long evals2 = MeshOffset.BandEvaluationsForTests;
+
+            MeshOffset.BandEvaluationsForTests = 0;
+            double dev3 = MeshOffset.band_deviation(input, tree, surf, d, tol, 10, false, out int unc3, null, extraCertDepth: 3);
+            long evals3 = MeshOffset.BandEvaluationsForTests;
+
+            Assert.Equal(1, unc2);
+            Assert.Equal(unc2, unc3);
+            Assert.Equal(evals2, evals3);
+            Assert.Equal(BitConverter.DoubleToInt64Bits(dev2), BitConverter.DoubleToInt64Bits(dev3));
+        }
+
+        [Fact]
+        public void BandDeviation_ExtraCertDepth_CancelBetweenLeaves_StopsMidTriangle()
+        {
+            // Kills H12 (dropping cancelF() inside the per-leaf continuation loop):
+            // AboveAt(1.1049, 1) at maxDepth = 6 collects 4096 qualifying depth-0 leaves.
+            // cancelF returns false on calls 1 (before replay) and 2 (after replay), then true from call 3 onward
+            // (first per-leaf check), so pass 2 must break before evaluating any continuation leaf.
+            DMesh3 input = UnitBox();
+            DMeshAABBTree3 tree = Tree(input);
+            DMesh3 oneNearTol = AboveAt(1.1049, 1);
+
+            MeshOffset.BandEvaluationsForTests = 0;
+            double devBase = MeshOffset.band_deviation(input, tree, oneNearTol, 0.1, 0.005, 6, false, out int uncBase, null, extraCertDepth: 0);
+            long evalsBase = MeshOffset.BandEvaluationsForTests;
+            Assert.Equal(1, uncBase);
+
+            int calls = 0;
+            MeshOffset.BandEvaluationsForTests = 0;
+            double devCan = MeshOffset.band_deviation(input, tree, oneNearTol, 0.1, 0.005, 6, false, out int uncCan, null, extraCertDepth: 3,
+                cancelF: () => ++calls >= 3);
+            long evalsExtra = MeshOffset.BandEvaluationsForTests - evalsBase;
+
+            Assert.True(calls >= 3, $"Expected cancelF to reach per-leaf check, calls={calls}");
+            Assert.Equal(1, uncCan);
+            Assert.Equal(BitConverter.DoubleToInt64Bits(devBase), BitConverter.DoubleToInt64Bits(devCan));
+            // Collector replay alone evaluates at most ~5461 nodes (1 + 4 + ... + 4^6 = 5461);
+            // without the per-leaf cancel check, continuation would run thousands more leaf evaluations (up to 524288).
+            Assert.True(evalsExtra <= 6000, $"Expected per-leaf cancelF to stop before continuing leaves, evalsExtra={evalsExtra}");
+        }
+
+        [Fact]
+        public void EarlyRefusal_ZeroRoundedVolThick_DoesNotRefuseEarly()
+        {
+            // Kills H6 (dropping volThick > 0 &&): a closed, single-component, self-intersection-free box of height 5e-324
+            // has exact positive volume, passes InsideOut and OverlapsItself without SkipOverlapCheckForTests,
+            // and rounds volThick to 0.0 in IEEE-754 double (0.1 * 5e-324 == 0.0). With factor = 1.0, ad >= factor * 0.0
+            // would refuse early if volThick > 0 were dropped.
+            DMesh3 ultraThin = BooleanFuzzShapes.Box(new Vector3d(0, 0, 0), new Vector3d(1, 0.1, 5e-324));
+            Assert.True(ultraThin.IsClosed());
+            var o = new MeshOffset(ultraThin, -0.04) { RelativeCellSize = 0.5, EarlyRefusalVolThicknessFactor = 1.0, UseParallel = false };
+            o.Compute();
+            Assert.False(o.EarlyRefusedVolThickness);
+            Assert.Equal(0.0, o.VolumetricThickness);
+        }
+
+        static DMesh3 TiltedCube()
+        {
+            DMesh3 m = DegenerateFamilies.Box(new Vector3d(-1.5, -1.5, -1.5), new Vector3d(1.5, 1.5, 1.5));
+            MeshTransforms.Rotate(m, Vector3d.Zero, Quaterniond.AxisAngleD(new Vector3d(1, 2, 3).Normalized, 53));
+            return m;
+        }
+
+        [Fact]
+        [Trait("Category", "Slow")]
+        public void MeshOffset_ExtraCertDepth_CombinedWithRefineUncertified_ChangesRefinementAndStaysClean()
+        {
+            // Documents and pins ExtraCertifyDepth = 3 with RefineUncertified = true on TiltedCube (D = -0.4, TolOverD = 0.07):
+            // tightened bounds change the flagged/refined cells (and therefore the mesh) vs default ExtraCertifyDepth = 0.
+            DMesh3 m = TiltedCube();
+            const double d = -0.4, tol = 0.07 * 0.4;
+            var oOff = new MeshOffset(m, d) { RefineUncertified = true, ExtraCertifyDepth = 0, BandTolerance = tol, UseParallel = true };
+            var oOn = new MeshOffset(m, d) { RefineUncertified = true, ExtraCertifyDepth = 3, BandTolerance = tol, UseParallel = true };
+            Assert.True(oOff.Compute());
+            Assert.True(oOn.Compute());
+            Assert.Equal(MeshOffset.Status.Success, oOn.ResultStatus);
+            Assert.True(oOn.Result.IsClosed());
+            Assert.True(oOn.SelfIntersectionFree);
+            Assert.Equal(0, oOn.NonManifoldTriangles);
+            Assert.True(oOn.BandDeviation <= oOff.BandDeviation + 1e-12);
+            // At default 0, RefinedCells == 208 (pinned in MeshOffsetRefineUncertifiedTests); ExtraCertifyDepth = 3 tightens bounds
+            // so fewer cells need refinement (mesh genuinely differs from default 0).
+            Assert.True(oOn.RefinedCells < oOff.RefinedCells || oOn.Result.TriangleCount != oOff.Result.TriangleCount,
+                $"Expected ExtraCertifyDepth = 3 to affect RefineUncertified: off=({oOff.RefinedCells},{oOff.Result.TriangleCount}), on=({oOn.RefinedCells},{oOn.Result.TriangleCount})");
+        }
+
+        [Fact]
+        public void MeshOffset_ExtraCertDepth_CombinedWithFallbackToFinerCell_ForwardsOptionAndStaysClean()
+        {
+            // Verifies ExtraCertifyDepth is forwarded into finer_cell_fallback() (kills dropping ExtraCertifyDepth = ExtraCertifyDepth
+            // there): on UnitBox (d = -0.4, CellSize = 0.2, tol = 0.0046, MaxBandSplitDepth = 4), the first grid stays uncertified
+            // at both depth 4 (~0.0093) and depth 5 (~0.00466); the 0.1 fallback stays uncertified at depth 4 (~0.00466) when
+            // ExtraCertifyDepth = 0, and certifies at depth 5 (~0.00233) when ExtraCertifyDepth = 1 is forwarded (well under 524288 evals).
+            DMesh3 box = UnitBox();
+            const double d = -0.4, cell = 0.2, tol = 0.0046;
+            var fbOff = new MeshOffset(box, d) { CellSize = cell, BandTolerance = tol, MaxBandSplitDepth = 4, FallbackToFinerCell = true, RefineUncertified = false, ExtraCertifyDepth = 0, UseParallel = false };
+            var fbOn = new MeshOffset(box, d) { CellSize = cell, BandTolerance = tol, MaxBandSplitDepth = 4, FallbackToFinerCell = true, RefineUncertified = false, ExtraCertifyDepth = 1, UseParallel = false };
+            Assert.True(fbOff.Compute());
+            Assert.True(fbOn.Compute());
+            Assert.True(fbOff.FinerCellTried);
+            Assert.False(fbOff.FinerCellUsed);
+            Assert.False(fbOff.BandCertified);
+
+            Assert.Equal(MeshOffset.Status.Success, fbOn.ResultStatus);
+            Assert.True(fbOn.FinerCellTried);
+            Assert.True(fbOn.FinerCellUsed, $"Expected ExtraCertifyDepth=1 forwarded to finer_cell_fallback() to certify: dev={fbOn.BandDeviation:R}, unc={fbOn.UncertifiedTriangles}");
+            Assert.True(fbOn.BandCertified);
+            Assert.Equal(0, fbOn.UncertifiedTriangles);
+            Assert.True(fbOn.BandDeviation <= tol);
+            Assert.True(fbOn.Result.IsClosed());
+            Assert.True(fbOn.SelfIntersectionFree);
+            Assert.Equal(0, fbOn.NonManifoldTriangles);
+            Assert.Equal(0.1, fbOn.UsedCellSize, 12);
+        }
     }
 }
