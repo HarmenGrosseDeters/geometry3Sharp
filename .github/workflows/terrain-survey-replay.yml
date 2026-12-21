@@ -1,0 +1,85 @@
+name: Terrain survey replay (real-data boolean check, issues 2978 and 2958)
+
+# Replays the committed cut list (benchmarks/TerrainDigBenchmark, 419 cuts) on the real NRW DGM1 Hambach block with `--survey` (survey reconciliation of the
+# as-mined ground against the planned strips: exact Difference and slab Intersection per 16 m chunk) and reports the chunks that are not clean (SURVEY FAILURE
+# lines: status, NotCleanReason, RoundingClean). One run per ref, so a fix of the exact boolean or the rounding repair is judged on the same real data as the
+# defect (the 6 of 209 chunks of issue 2978). The benchmark's own canary (flat ground, analytic volume) runs first; the run is invalid if it fails.
+# Data: Geobasis NRW DGM1 (licence dl-de/zero-2-0), downloaded at run time by the demo's loader, deleted with the runner, never committed or uploaded;
+# the artifact holds the log lines (counts, chunk indices, reasons), no geometry. Manual only. `ref` must be a full 40-character commit SHA; the log names the checked-out commit.
+# Approved by the owner on 2026-12-21 (test workflows for real-data checks are allowed without a new approval).
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Full 40-character commit SHA of the library and the benchmark'
+        required: true
+      survey_hours:
+        description: 'Also survey every n simulated hours (0 = only at the end of the run)'
+        required: false
+        default: '0'
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  REF: ${{ inputs.ref }}
+  SURVEY_HOURS: ${{ inputs.survey_hours }}
+
+concurrency:
+  group: terrain-survey-replay
+  cancel-in-progress: false
+
+jobs:
+  survey:
+    if: github.repository == 'harmengrossedeters/geometry3Sharp'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Validate the inputs
+        run: |
+          python3 -I -c "import os,re,sys; sys.exit(0 if re.fullmatch(r'[0-9a-f]{40}', os.environ['REF']) else 'ref must be a full 40-character SHA')"
+          python3 -I -c "import os,re,sys; sys.exit(0 if re.fullmatch(r'[0-9]{1,2}', os.environ['SURVEY_HOURS']) else 'survey_hours must be 0 to 99')"
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.REF }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Log the checked-out commit
+        run: |
+          test "$(git rev-parse HEAD)" = "$REF"
+          echo "ref=$REF commit=$(git rev-parse HEAD) cores=$(nproc)" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Build the benchmark
+        run: dotnet build benchmarks/TerrainDigBenchmark -c Release
+      - name: Replay the cut list with the survey
+        shell: bash
+        run: |
+          set -o pipefail
+          bin=$(ls -d benchmarks/TerrainDigBenchmark/bin/Release/net*/ | head -1)
+          mkdir -p out
+          set +e
+          dotnet "${bin}TerrainDigBenchmark.dll" replay benchmarks/TerrainDigBenchmark/cuts-hambach-6h.csv --out out/run --survey --survey-hours "$SURVEY_HOURS" 2>&1 | tee out/replay.log
+          echo "replay exit code ${PIPESTATUS[0]}" | tee -a out/replay.log
+          set -e
+          grep -q 'canary: .*OK' out/replay.log || { echo "canary failed, the run is invalid"; exit 1; }
+      - name: Summarise the survey (numbers only)
+        shell: bash
+        run: |
+          {
+            echo "### Survey readout (ref $REF)"
+            grep -E '^(commit|canary|cuts |SURVEY )' out/replay.log | grep -v '^SURVEY FAILURE' || true
+            echo
+            echo "SURVEY FAILURE lines: $(grep -c '^SURVEY FAILURE' out/replay.log || true)"
+            grep '^SURVEY FAILURE' out/replay.log || true
+          } | tee out/survey.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: terrain-survey-replay
+          path: |
+            out/survey.md
+            out/replay.log
+          if-no-files-found: ignore
