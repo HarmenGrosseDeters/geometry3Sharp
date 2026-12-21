@@ -105,6 +105,9 @@ static class Program
             bool ok = op.Compute();
             row["ms"] = sw.ElapsedMilliseconds;
             row["status"] = op.Status.ToString();
+            // diagnostic only (#2764): did the convex inset fast path run, did it fall back (internal fields, read by reflection)
+            row["convex_used"] = ReadInternalBool(op, "UsedConvexInset");
+            row["convex_fellback"] = ReadInternalBool(op, "ConvexInsetFellBack");
             if (op.Status == MeshMiteredOffset.OffsetStatus.Empty) { Emit(row, "empty"); return 0; }
             if (!ok || op.Status != MeshMiteredOffset.OffsetStatus.Success || op.Result == null) {
                 row["error"] = Head(op.Error ?? "", 1400);
@@ -241,6 +244,12 @@ static class Program
     }
 
     // the first line of a message, numbers masked so that the failure classes group (a class is the text without digits)
+    static bool ReadInternalBool(object o, string name)
+    {
+        var f = o.GetType().GetField(name, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public);
+        return f != null && f.GetValue(o) is bool b && b;
+    }
+
     static string Head(string s, int max = 160)
     {
         if (string.IsNullOrEmpty(s)) return "";
