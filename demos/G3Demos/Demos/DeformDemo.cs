@@ -112,6 +112,10 @@ namespace G3Demos.Demos
             var g = new StatusGroup(p.Method == "biharmonic" ? "BiharmonicMeshDeformer" : "ArapMeshDeformer")
                 .Check("succeeded", ok && exception == null, statusStr, exception ?? statusStr);
             if (!string.IsNullOrEmpty(extra)) g.Add("solver", extra);
+            if (statusStr == nameof(ArapMeshDeformer.Status.UnanchoredComponent))
+                g.Add("Why", "the mesh has a separate part with no handle: the demo only holds the -X end and moves the +X end", RowState.Warn);
+            if (statusStr == nameof(BiharmonicMeshDeformer.Status.ResourceLimit))
+                g.Add("Why", "the mesh is larger than the solver limit Options.MaxMatrixContributions (10,000,000)", RowState.Warn);
             g.Add("time", $"{ms} ms");
             res.Groups.Add(g);
 

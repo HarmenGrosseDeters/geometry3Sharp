@@ -196,6 +196,12 @@ for (const tab of ['tolerance-band', 'terrain-offset', 'certified-remesh', 'swee
     await page.waitForFunction(() => document.querySelector('#headline')?.textContent.includes('too large')
             && document.querySelector('#headline').classList.contains('warn'), null, { timeout: 30000 })
         .catch(() => problems.push('sweep: a too large upload is not a warning that says so'));
+    // a ring-shaped cut section gets a clean cap
+    await page.click('#tab-cutoffset');
+    await waitDone('cutoffset (torus upload)');
+    await page.setInputFiles('#mesh-upload', torus);
+    await page.waitForFunction(() => document.querySelector('#headline')?.textContent.includes('both halves closed and clean'), null, { timeout: 15000 })
+        .catch(async () => problems.push('cutoffset: the cut of a torus is not clean: ' + await page.textContent('#headline')));
     await page.click('#tab-decomp');
     await waitDone('decomp (large upload)');
     const before = await page.textContent('#headline');
