@@ -209,6 +209,7 @@ namespace gs
                 MaxDeviation = MaxDeviation,
                 MaxDeviationTwoSided = MaxDeviation > 0 && MaxDeviationTwoSided,
                 MinCollapseTriangleQuality = MinTriangleQuality,
+                MinCollapseTriangleAreaRelative = MinTriangleQuality > 0 ? 1e-12 : 0,    // (0 switches both guards off: the plain Reducer, #3108)
                 PairCoincidentVertices = pair && groupCons == null,
                 Progress = new ProgressCancel(() => Cancellation.IsCancellationRequested)
             };

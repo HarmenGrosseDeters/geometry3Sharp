@@ -44,5 +44,20 @@ class Gate(unittest.TestCase):
         r = run(["OK"] * 17 + ["VERIFY_FAIL"] * 3)
         self.assertEqual(r["gate"], "MET")
 
+class WorkflowHeader(unittest.TestCase):
+    def test_workflow_header_matches_meshrun_header(self):
+        import re
+        here = os.path.dirname(os.path.abspath(__file__))
+        with open(os.path.join(here, "..", "MeshRun.cs"), encoding="utf-8") as f:
+            meshrun = f.read()
+        with open(os.path.join(here, "..", "..", "..", ".github", "workflows", "tet-cdt-step1.yml"), encoding="utf-8") as f:
+            wf = f.read()
+        m_cs = re.search(r'public const string Header = "([^"]+)";', meshrun)
+        self.assertIsNotNone(m_cs, "MeshRun.Header not found")
+        expected = m_cs.group(1)
+        self.assertEqual(len(expected.split(",")), 24)
+        self.assertIn('{ echo "' + expected + '";', wf)
+        self.assertIn("cat out/SUMMARY.md", wf)
+
 if __name__ == "__main__":
     unittest.main()

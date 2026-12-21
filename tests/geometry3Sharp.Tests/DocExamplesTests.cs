@@ -1082,6 +1082,17 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void VolumetricUntanglerExample_UntanglesTangledTetGrid()
+        {
+            VolumetricUntangleResult res = VolumetricUntanglerExample.Run();
+            Assert.True(res.Ok, res.Error);
+            Assert.True(res.InitialInvalidElements > 0);
+            Assert.Equal(0, res.FinalInvalidElements);
+            Assert.NotNull(res.TetMesh);
+            Assert.Null(TetMeshQuality.NotValidReason(res.TetMesh));
+        }
+
+        [Fact]
         public void TetMeshSizeControlExample_BuildsValidSizedTetMeshes()
         {
             MeshTetrahedralization curvatureWithBoundary, targeted;
@@ -1870,6 +1881,23 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void MinkowskiSumExample_ComputesExactPath1AndPath2bSums()
+        {
+            var r = MinkowskiSumExample.Run();
+            Assert.Equal(ExactMeshMinkowskiSum.MinkowskiStatus.Success, r.ConvexStatus);
+            Assert.Equal(ExactMeshMinkowskiSum.ExecutionPaths.ConvexConvex, r.ConvexPath);
+            Assert.Equal(new System.Numerics.BigInteger(8), r.ConvexExactVolumeNum);
+            Assert.Equal(System.Numerics.BigInteger.One, r.ConvexExactVolumeDen);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(r.ConvexMesh, checkSelfIntersections: true));
+
+            Assert.Equal(ExactMeshMinkowskiSum.MinkowskiStatus.Success, r.PatchSweepStatus);
+            Assert.Equal(ExactMeshMinkowskiSum.ExecutionPaths.BoundaryPatchSweep, r.PatchSweepPath);
+            Assert.Equal(new System.Numerics.BigInteger(325), r.PatchSweepExactVolumeNum);
+            Assert.Equal(new System.Numerics.BigInteger(64), r.PatchSweepExactVolumeDen);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(r.PatchSweepMesh, checkSelfIntersections: true));
+        }
+
+        [Fact]
         public void Tutorial05VoxelsWindingAndSolidifyExample_SolidifiesCrackedSoupNestedAndInsideOut()
         {
             var r = Tutorial05VoxelsWindingAndSolidifyExample.CompareVoxelizationVsSolidify();
@@ -1954,6 +1982,17 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", utm.UtmCenterOnCleanReason);
             Assert.Equal(0, utm.UtmCenterOnOutsideCount);
             Assert.True(utm.MaxUtmVsOriginVertexDrift < 1e-6);
+        }
+
+        [Fact]
+        public void ConvexDecompositionExample_DecomposesLBracketCleanly()
+        {
+            var r = ConvexDecompositionExample.Run();
+            Assert.Equal(ConvexDecompositionStatus.Success, r.Status);
+            Assert.Equal(2, r.Pieces.Count);
+            Assert.True(r.AllPartsClean);
+            Assert.True(r.AllHullsConvexAndClean);
+            Assert.True(r.MaxConcavity <= 0.01 * r.ReferenceScale);
         }
     }
 }

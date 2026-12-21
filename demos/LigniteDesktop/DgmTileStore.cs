@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
@@ -36,7 +36,7 @@ namespace LigniteDesktop
         // pit it is compared with, so a stripping-ratio check against it is a plausibility check, not a validation. The 4 m parting is an assumption, the dip of the
         // published layers (3 deg north-east) is not modelled (the horizon dip below is the older demo value).
         public const double SeamRoofDepthM = 347.0, PartingTopDepthM = 372.0, PartingBottomDepthM = 376.0, SeamBaseDepthM = 417.0;
-        public const string SeamBasis = "assumed: main seam 70 m (published ~70 m, up to 100 m), anchored so that the real pit floor is in coal";
+        public const string SeamBasis = "synthetic geology (assumed: main seam 70 m, published ~70 m, up to 100 m; anchored so that the real pit floor is in coal)";
 
         static readonly (double d0, double d1, int cls)[] Layers = {
             (0, 12, 0), (12, 48, 1), (48, 62, 2), (62, 85, 1), (85, 100, 2), (100, 125, 1), (125, 150, 2), (150, 180, 1), (180, 200, 2),

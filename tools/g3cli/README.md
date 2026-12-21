@@ -8,14 +8,15 @@
 
 Detailed flags, input schemas, additive JSON fields, and worked examples are organized by domain:
 
-- **[Mesh Commands](docs/mesh-commands.md)** — `repair`, `boolean`, `solid_boolean`, `solid_boolean_diagnose`, `sheet_extend`, `sheet_extend_diagnose`, `resolve`, `remesh`, `simplify`, `offset`, `wrap`, `passage_wrap`, `sweep`, `quad`, `tetmesh`, `uv`, `convert`
-- **[Analysis & Query Commands](docs/analysis-commands.md)** — `measure`, `fidelity`, `quality`, `curvature`, `deviation`, `thickness`, `fit`, `geodesic`, `query3d`
-- **[2D, Terrain & Lattice Commands](docs/2d-and-terrain.md)** — `mesh2d`, `query2d`, `polygon2d`, `polygon_solids`, `hull2d`, `dgm`, `dgm_tin`, `slope`, `cell_volumes`, `tpms`
+- **[Mesh Commands](docs/mesh-commands.md)** — `repair`, `boolean`, `solid_boolean`, `solid_boolean_diagnose`, `sheet_extend`, `sheet_extend_diagnose`, `resolve`, `convex_decomp`, `remesh`, `remesh_quality`, `smooth`, `deform`, `simplify`, `offset`, `mitered_offset`, `wrap`, `passage_wrap`, `sweep`, `plane_cut`, `partition`, `tolerance_boolean`, `quad`, `tetmesh`, `uv`, `convert`
+- **[Analysis & Query Commands](docs/analysis-commands.md)** — `measure`, `qa`, `fidelity`, `quality`, `curvature`, `deviation`, `thickness`, `fit`, `hull3d`, `icp`, `geodesic`, `query3d`
+- **[2D, Terrain & Lattice Commands](docs/2d-and-terrain.md)** — `mesh2d`, `query2d`, `polygon2d`, `polygon_solids`, `hull2d`, `svg_export`, `point_cloud`, `dgm`, `dgm_tin`, `terrain_basins`, `slope`, `cell_volumes`, `tpms`
 - **[MCP Server Reference](docs/mcp-reference.md)** — `g3cli mcp` stdio setup, Claude Code & JSON config, tool schemas, raw JSON-RPC examples
 
 | Command | Summary | Library classes | Reference |
 |---|---|---|---|
 | `measure` | Counts, components, closedness, volume, area, genus, self-intersections, Hausdorff | `MeshMeasurements`, `MeshRepairMetrics`, `MeshHausdorffDistance` | [Analysis](docs/analysis-commands.md#measure) |
+| `qa` | Pre-check, repair, mandatory signed deviation & volume delta, failing components/faces (`qa_report.json`) | `MeshRobustRepair`, `MeshAutoRepair`, `MeshDeviation`, `MeshRepairMetrics`, `MeshPostRepairCleanup` | [Analysis](docs/analysis-commands.md#qa) |
 | `repair` | Robust (`--method robust`, default) or auto mesh repair into a clean solid | `MeshRobustRepair`, `MeshAutoRepair` | [Mesh](docs/mesh-commands.md#repair) |
 | `boolean` | Exact binary/n-ary union, intersection, difference, `at_least`, `xor` + SafeRounding | `ExactMeshBoolean`, `MeshRoundingRepair` | [Mesh](docs/mesh-commands.md#boolean--resolve) |
 | `boolean --volume-gradient` | Gradient of the exact result's volume per input vertex, with bounds and flush contacts (.csv / .json) | `BooleanVolumeGradient` | [Mesh](docs/mesh-commands.md#volume-gradient---volume-gradient) |
@@ -23,12 +24,17 @@ Detailed flags, input schemas, additive JSON fields, and worked examples are org
 | `solid_boolean` / `solid_boolean_diagnose` | Full `SolidBooleanPipeline` (verification, reduction, sheet extension, batch union, typed `remediations[]`, `strict_agent` policy, `timeout_ms`) and read-only `Diagnose()` | `SolidBooleanPipeline`, `SolidBooleanRemediation` | [Mesh](docs/mesh-commands.md#solid_boolean--solid_boolean_diagnose) |
 | `sheet_extend` / `sheet_extend_diagnose` | Extend or diagnose an open cutting sheet rim up to a closed workpiece surface | `MeshSheetExtension` | [Mesh](docs/mesh-commands.md#sheet_extend--sheet_extend_diagnose) |
 | `resolve` | Resolve self-intersections, nested shells, and duplicate faces in one mesh | `ExactMeshBoolean.Resolve` | [Mesh](docs/mesh-commands.md#boolean--resolve) |
+| `convex_decomp` | Approximate convex decomposition into convex hulls and watertight solid cut parts | `MeshConvexDecomposition` | [Mesh](docs/mesh-commands.md#convex_decomp) |
 | `remesh` | Isotropic remeshing preserving boundaries, creases, sharp vertices (`--safe`) | `Remesher`, `MeshConstraintUtil` | [Mesh](docs/mesh-commands.md#remesh) |
 | `simplify` | QEM simplification by count, ratio, error, or edge length (`--partitioned`) | `Reducer`, `PartitionedReducer` | [Mesh](docs/mesh-commands.md#simplify) |
 | `offset` | Signed distance offset surface (`sdf_mc` or certified `--method mesh_offset`) | `MeshSignedDistanceGrid`, `MarchingCubes`, `MeshOffset` | [Mesh](docs/mesh-commands.md#offset) |
 | `wrap` | Closed, 2-manifold alpha wrap around any mesh or triangle soup (opt-in `--snap-to-input`, `--pull-pinch-points`, `--max-estimated-triangles`) | `MeshAlphaWrap` | [Mesh](docs/mesh-commands.md#wrap) |
 | `passage_wrap` | Clearance-certified alpha wrap keeping specified test-pin bores/channels open | `PassageWrap`, `PassagePin` | [Mesh](docs/mesh-commands.md#passage_wrap) |
 | `sweep` | Exact translational swept volume (`M ⊕ polyline`) or direct unrounded subtraction (`--subtract`) | `ExactMeshSweptVolume` | [Mesh](docs/mesh-commands.md#sweep) |
+| `partition` | Exact multi-material conformal partition of 2+ closed solids | `ExactMeshPartition` | [Mesh](docs/mesh-commands.md#partition) |
+| `tolerance_boolean` | Certified 3-valued tolerance-band boolean (`Certain`/`Uncertain`/`Possible`) | `ToleranceBandBoolean` | [Mesh](docs/mesh-commands.md#tolerance_boolean) |
+| `hull3d` | Exact 3D convex hull of a mesh or point cloud with exact rational volume | `ConvexHull3` | [Analysis](docs/analysis-commands.md#hull3d) |
+| `plane_cut` | Cut a mesh by a plane and optionally cap cut boundary loops | `MeshPlaneCut` | [Mesh](docs/mesh-commands.md#plane_cut) |
 | `quad` | Quad-dominant or opt-in `--pure-quads` remeshing (OBJ / PLY output) | `QuadRemesher`, `PolyMeshMetrics`, `PolyMeshIO` | [Mesh](docs/mesh-commands.md#quad) |
 | `tetmesh` | Tetrahedral meshing with markers & quality targets (Medit / Gmsh / VTK) | `MeshTetrahedralization`, `TetMeshMarkers`, `TetMeshWriter` | [Mesh](docs/mesh-commands.md#tetmesh) |
 | `uv` | UV atlas generation (cones/charts, BFF, packing, exact overlap check) | `UVAtlasGenerator`, `MeshDiscCut`, `ConeFlattening` | [Mesh](docs/mesh-commands.md#uv--convert) |
@@ -39,17 +45,25 @@ Detailed flags, input schemas, additive JSON fields, and worked examples are org
 | `deviation` | Signed/unsigned vertex deviation statistics + optional `--certified` Hausdorff | `MeshDeviation`, `DeviationStatistics` | [Analysis](docs/analysis-commands.md#deviation-thickness--fit) |
 | `thickness` | Wall thickness (`ray`, `shape_diameter`, `inscribed_sphere`) & thin triangles | `MeshWallThickness` | [Analysis](docs/analysis-commands.md#deviation-thickness--fit) |
 | `fit` | RANSAC + LM fit of plane, sphere, cylinder, cone, or `--primitive all` | `PrimitiveFit3` | [Analysis](docs/analysis-commands.md#deviation-thickness--fit) |
-| `geodesic` | Heat geodesic distances (`--intrinsic-refine`, `--trace-from`) & FlipOut paths | `MeshGeodesicDistance`, `MeshGeodesicPath` | [Analysis](docs/analysis-commands.md#geodesic--query3d) |
+| `geodesic` | Geodesic distances (`--method heat\|polyhedral`, `--intrinsic-refine`, `--trace-from`) & FlipOut paths | `MeshGeodesicDistance`, `PolyhedralGeodesicDistance`, `MeshGeodesicPath` | [Analysis](docs/analysis-commands.md#geodesic--query3d) |
+| `icp` | Rigid ICP alignment of source mesh/point cloud onto target mesh | `MeshICP` | [Analysis](docs/analysis-commands.md#icp) |
+| `point_cloud` | Outward normal estimation and surface reconstruction from a point cloud | `PointCloudNormals`, `PointCloudSurface` | [2D & Terrain](docs/2d-and-terrain.md#point_cloud) |
+| `remesh_quality` | Certified worst-first triangle quality post-pass within deviation band | `RemeshQualityPass` | [Mesh](docs/mesh-commands.md#remesh_quality) |
 | `query3d` | Batch ray hits, nearest points, inside tests, pinhole `--camera` depth images | `MeshBatchQueries`, `DMeshAABBTree3` | [Analysis](docs/analysis-commands.md#geodesic--query3d) |
 | `mesh2d` | 2D constrained Delaunay or quality mesh from JSON or Triangle `.poly`/`.node` | `QualityMesh2`, `ConstrainedDelaunayMesh2` | [2D & Terrain](docs/2d-and-terrain.md#mesh2d) |
 | `query2d` | 2D terrain heights, rectangle hits, and k-nearest triangles | `TriangleQuadtree2d` | [2D & Terrain](docs/2d-and-terrain.md#query2d) |
 | `polygon2d` | 2D GeoJSON polygon/line booleans, offsets, simplification, Minkowski sums | `Clipper2Polygons` (`geometry3Sharp.Clipper2`) | [2D & Terrain](docs/2d-and-terrain.md#polygon2d-polygon_solids--hull2d) |
 | `polygon_solids` | Nest arbitrary GeoJSON loops into polygons with holes | `PlanarComplex.FindSolidRegions` | [2D & Terrain](docs/2d-and-terrain.md#polygon2d-polygon_solids--hull2d) |
 | `hull2d` | 2D convex hull of points or mesh XY vertices (`double` or `int64`) | `ConvexHull2` | [2D & Terrain](docs/2d-and-terrain.md#polygon2d-polygon_solids--hull2d) |
-| `dgm` / `dgm_tin` | Read/write XYZ/ESRI height grids and build error-certified TINs with breaklines | `HeightGridReader`/`Writer`, `TerrainGridTin` | [2D & Terrain](docs/2d-and-terrain.md#height-grids-dgm-dgm_tin) |
+| `dgm` / `dgm_tin` | Read XYZ/ESRI/GeoTIFF height grids, write XYZ/ESRI, build error-certified TINs with breaklines | `HeightGridReader`/`Writer`, `GeoTiffReader`, `TerrainGridTin` | [2D & Terrain](docs/2d-and-terrain.md#height-grids-dgm-dgm_tin) |
+| `terrain_basins` | Depression merge tree, spill levels, depths, and lake volumes of a terrain mesh | `TerrainBasins` | [2D & Terrain](docs/2d-and-terrain.md#terrain_basins) |
+| `mitered_offset` | Exact mitered offset or double-sided sheet thickening (`outward`/`inward`/`double_sided`) | `MeshMiteredOffset` | [Mesh](docs/mesh-commands.md#mitered_offset) |
 | `slope` | Certified cut/fill slope design from GeoJSON toes to a terrain TIN | `TerrainSlopeDesign`, `SlopeToe`, `SlopeSpec` | [2D & Terrain](docs/2d-and-terrain.md#slope-design-input-slope) |
 | `cell_volumes` | Cut/fill volumes per regular XY lattice cell (and elevation band, `--bands`) between two terrains | `TerrainCellVolumes` | [2D & Terrain](docs/2d-and-terrain.md#cell_volumes--tpms) |
 | `tpms` | Certified TPMS lattices (gyroid, Schwarz, Neovius, I-WP, Lidinoid) | `TpmsLattice` | [2D & Terrain](docs/2d-and-terrain.md#cell_volumes--tpms) |
+| `deform` | Handle-based deformation (`arap` or `biharmonic`) | `ArapMeshDeformer`, `BiharmonicMeshDeformer` | [Mesh](docs/mesh-commands.md#deform) |
+| `smooth` | Iterative surface smoothing (`uniform`, `cotan`, `mean_value`) | `MeshIterativeSmooth` | [Mesh](docs/mesh-commands.md#smooth) |
+| `svg_export` | Export 2D GeoJSON polygons/polylines to SVG | `SVGWriter` | [2D & Terrain](docs/2d-and-terrain.md#svg_export) |
 
 ---
 

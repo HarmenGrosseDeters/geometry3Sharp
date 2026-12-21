@@ -224,7 +224,7 @@ namespace geometry3Sharp.Tests
             tightDeformer.Options.RelativeTolerance = 1e-15;
             var rTight = tightDeformer.Compute(tightHandles);
             AssertValidDeformedOutput(tightMesh, rTight, tightHandles, maxResidual: 1e-15);
-            Assert.Equal(BiharmonicMeshDeformer.SolvePath.EscalatedSchur, tightDeformer.LastSolvePath);
+            Assert.Equal(BiharmonicMeshDeformer.SolvePath.FastCholeskyRefined, tightDeformer.LastSolvePath);
         }
 
         [Fact]
@@ -501,7 +501,7 @@ namespace geometry3Sharp.Tests
             var dTight = new BiharmonicMeshDeformer(mesh);
             dTight.Options.RelativeTolerance = 5e-16;
             var resTight = dTight.Compute(handles);
-            Assert.Equal(BiharmonicMeshDeformer.SolvePath.EscalatedSchur, dTight.LastSolvePath);
+            Assert.Equal(BiharmonicMeshDeformer.SolvePath.FastCholeskyRefined, dTight.LastSolvePath);
             Assert.True(
                 resTight.Status == BiharmonicMeshDeformer.Status.Success ||
                 resTight.Status == BiharmonicMeshDeformer.Status.LinearSolveFailed);
@@ -1095,7 +1095,7 @@ namespace geometry3Sharp.Tests
                     10000000L, ref qrWork, 10000000L * BiharmonicMeshDeformer.QrWorkPerContribution));
         }
 
-        static DMesh3 PermuteMesh(DMesh3 src, IReadOnlyDictionary<int, Vector3d> handles,
+        internal static DMesh3 PermuteMesh(DMesh3 src, IReadOnlyDictionary<int, Vector3d> handles,
             Random rng, bool reverseIds, out Dictionary<int, Vector3d> permHandles, out int[] oldToNew)
         {
             int nV = src.MaxVertexID;

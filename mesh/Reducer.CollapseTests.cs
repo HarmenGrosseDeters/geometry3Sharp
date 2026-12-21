@@ -12,8 +12,29 @@ namespace g3
         Vector3d[] refNormals;
         double[] refLengths;
 
+        // MinCollapseTriangleAreaRelative -> the absolute area bound, from the bounds of the triangles at the start of the reduction
+        // (later bounds are never larger: the bound is the stricter one)
+        void ensure_min_collapse_area()
+        {
+            MinCollapseTriangleArea = 0;
+            double rel = MinCollapseTriangleAreaRelative;
+            if (!(rel > 0))
+                return;
+            AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
+            foreach (int tid in mesh.TriangleIndices()) {
+                Index3i t = mesh.GetTriangle(tid);
+                box.Contain(mesh.GetVertex(t.a)); box.Contain(mesh.GetVertex(t.b)); box.Contain(mesh.GetVertex(t.c));
+            }
+            if (!(box.Max.x >= box.Min.x))
+                return;
+            double d2 = (box.Max - box.Min).LengthSquared;
+            if (d2 > 0 && !double.IsInfinity(d2))
+                MinCollapseTriangleArea = rel * d2;
+        }
+
         void ensure_reference_normals()
         {
+            ensure_min_collapse_area();
             if (PreventFoldOver == false) {
                 refNormals = null; refLengths = null;
                 return;
@@ -181,10 +202,11 @@ namespace g3
                 else throw new Exception("should never be here!");
                 if (edge_flip_metric(ref ncur, ref nnew) <= edge_flip_tol)
                     return true;
-                if (MinCollapseTriangleQuality > 0) {
+                if (MinCollapseTriangleQuality > 0 || MinCollapseTriangleArea > 0) {
                     Vector3d na = (curt.a == vid) ? newv : va, nb = (curt.b == vid) ? newv : vb, nc = (curt.c == vid) ? newv : vc;
-                    double qNew = TriangleQuality(ref na, ref nb, ref nc);
-                    if (collapse_quality_rejects(qNew, ref va, ref vb, ref vc))
+                    if (MinCollapseTriangleQuality > 0 && collapse_quality_rejects(TriangleQuality(ref na, ref nb, ref nc), ref va, ref vb, ref vc))
+                        return true;
+                    if (MinCollapseTriangleArea > 0 && collapse_area_rejects(ref na, ref nb, ref nc, ref va, ref vb, ref vc))
                         return true;
                 }
                 if (curt.a == vid) va = newv; else if (curt.b == vid) vb = newv; else vc = newv;
