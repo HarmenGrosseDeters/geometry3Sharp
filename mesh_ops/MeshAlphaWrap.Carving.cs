@@ -617,7 +617,7 @@ namespace gs
         public static bool Reach;
         void reach_report()
         {
-            var ts = new[] { 0.0, 0.5, 0.89, 0.95, 1.0, 1.05, 1.11, 1.3 };
+            var ts = new[] { 0.0, 0.8, 0.9, 0.95, 1.0, 1.04, 1.11, 1.3 };
             var sb = new System.Text.StringBuilder();
             double boxV = dt.Box.Volume;
             foreach (double t in ts) {
@@ -649,6 +649,7 @@ namespace gs
         {
             p = Vector3d.Zero;
             
+            if (Guard < 0) return false;
             double r = Guard == 3 ? alpha_at(c, i) : alpha_at(c, i) - offset;
             if (!(r > 2 * offset)) return false;
             if (Guard < 2 && !(oracle.Distance(to) >= r)) return false;

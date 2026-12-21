@@ -95,14 +95,19 @@ static class Program
             // the wrap itself on the raw input: three settings, off and on, twice (r0 warms up)
             var inTree = new DMeshAABBTree3(mesh, true);
             foreach (var (nm, ra, ro) in new[] { ("def", 20.0, 600.0), ("a100", 100.0, 1000.0), ("a300", 300.0, 3000.0) })
-            for (int rep = 0; rep < 2; ++rep)
-            foreach (int guard in new[] { 0, 3 }) {
+            for (int rep = 0; rep < 7; ++rep) {
+                // rep 0, 1 warm up; 2..5 are timed in the order on, off, off, on without the reach report; 6 is the reach report of both
+                foreach (int guard in rep < 2 ? new[] { 0, 3 } : rep == 6 ? new[] { 0, 3 } : new[] { rep == 2 || rep == 5 ? 3 : 0 }) {
                 string k = nm + (guard == 0 ? "_off_" : "_on_") + "r" + rep + "_";
-                MeshAlphaWrap.Guard = guard; MeshAlphaWrap.GuardHits = 0; MeshAlphaWrap.Reach = false;
+                MeshAlphaWrap.Guard = guard; MeshAlphaWrap.GuardHits = 0; MeshAlphaWrap.Reach = rep == 6; MeshAlphaWrap.ReachText = null;
+                // (off counts only in this probe: Guard = -1 skips the clearance query, as master does)
+                if (guard == 0 && rep < 6) MeshAlphaWrap.Guard = -1;
                 var w = new MeshAlphaWrap(mesh) { RelativeAlpha = ra, RelativeOffset = ro };
-                var sww = Stopwatch.StartNew(); bool okw = w.Compute(); row[k + "ms"] = sww.ElapsedMilliseconds;
-                if (rep == 0) continue;
-                row[k + "ok"] = okw; row[k + "hits"] = MeshAlphaWrap.GuardHits;
+                GC.Collect(); GC.WaitForPendingFinalizers();
+                var sww = Stopwatch.StartNew(); bool okw = w.Compute(); double wms = sww.Elapsed.TotalMilliseconds;
+                if (rep >= 2 && rep < 6) row[k + "ms"] = Math.Round(wms, 1);
+                if (rep < 6) continue;
+                row[k + "ok"] = okw; row[k + "hits"] = MeshAlphaWrap.GuardHits; row[k + "reach"] = MeshAlphaWrap.ReachText;
                 DMesh3 wr = w.Result; if (wr == null) continue;
                 row[k + "raw"] = wr.TriangleCount; row[k + "hash"] = HashMesh(wr);
                 w.Counts.TryGetValue("pocket_cells", out long pk); row[k + "pocket"] = pk;
@@ -117,6 +122,7 @@ static class Program
                 var wt = new DMeshAABBTree3(wr, true); int outN = 0, st = Math.Max(1, mesh.MaxVertexID / 2000);
                 for (int v = 0; v < mesh.MaxVertexID; v += st) if (mesh.IsVertex(v) && wt.WindingNumber(mesh.GetVertex(v)) < 0.5) outN++;
                 row[k + "outside"] = outN;
+                }
             }
             Emit(row, "wrapprobe");
             return 0;
