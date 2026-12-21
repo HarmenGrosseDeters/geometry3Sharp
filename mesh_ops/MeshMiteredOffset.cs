@@ -4230,37 +4230,29 @@ namespace gs
                 }
             }
 
-            // 4. Clip by incident edge half-spaces. 5. Reject unbounded saddle corners (any surviving vertex reaching the artificial box boundary).
-            List<int> used = null;
-            bool clip_edges_bounded(List<(Vector3d dir, double rhs, double maxLenNorm)> clips)
-            {
-                for (int i = 0; i < clips.Count; ++i) {
-                    if (!clip_corner(clips[i].dir, clips[i].rhs, clipEps, slabKind))
+            // 4. Clip by incident edge half-spaces.
+            for (int i = 0; i < edgePlanes.Count; ++i) {
+                if (!clip_corner(edgePlanes[i].dir, edgePlanes[i].rhs, clipEps, slabKind))
+                    return false;
+            }
+
+            // 5. Reject unbounded saddle corners (any surviving vertex reaching the artificial box boundary).
+            var used = poly.CollectUsedVertexIndices();
+            if (used.Count < 4)
+                return false;
+            if (reaches_box(poly, used, boundLimit)) {
+                // (#2363) Where the face normals of the umbrella lie nearly on one great circle (a vertex of a finely faceted cylinder, or of a crease that bends slightly), or
+                // where a shifted patch plane meets a nearly parallel one, the common point of three of the planes lies far out along an edge, and the edge planes relaxed to
+                // reach it let the polyhedron grow to the box. Without a corner the vertex stays exposed: a gap down to the input surface. Coverage does not need the relaxation
+                // (part 2 of the argument above holds at the unrelaxed rhs), so the corner is cut back with the unrelaxed edge planes; only a corner that is still unbounded is rejected.
+                if (ReferenceEquals(edgePlanes, rawEdgePlanes))
+                    return false;
+                for (int i = 0; i < rawEdgePlanes.Count; ++i) {
+                    if (!clip_corner(rawEdgePlanes[i].dir, rawEdgePlanes[i].rhs, clipEps, slabKind))
                         return false;
                 }
                 used = poly.CollectUsedVertexIndices();
-                if (used.Count < 4)
-                    return false;
-                for (int i = 0; i < used.Count; ++i) {
-                    Vector3d p = poly.Verts[used[i]];
-                    if (Math.Abs(p.x) >= boundLimit || Math.Abs(p.y) >= boundLimit || Math.Abs(p.z) >= boundLimit)
-                        return false;
-                }
-                return true;
-            }
-            bool relaxedEdges = !ReferenceEquals(edgePlanes, rawEdgePlanes);
-            ConvexPolyhedron beforeEdges = relaxedEdges ? poly.Copy() : null;
-            int absOpsBefore = absOps != null ? absOps.Count : 0;
-            if (!clip_edges_bounded(edgePlanes)) {
-                // (#2363) Where the face normals of the umbrella lie nearly on one great circle (a vertex of a finely faceted cylinder, or of a crease that bends slightly), or
-                // where a shifted patch plane meets a nearly parallel one, the common point of three of the planes lies far out along an edge. The edge planes relaxed to reach it
-                // let the polyhedron grow to the box, and without a corner the vertex stays exposed: a gap down to the input surface. Coverage does not need the relaxation (part 2
-                // of the argument above holds at the unrelaxed rhs), so the corner is built with the unrelaxed edge planes; it is a subset of the relaxed one.
-                if (!relaxedEdges)
-                    return false;
-                poly = beforeEdges;
-                if (absOps != null) absOps.RemoveRange(absOpsBefore, absOps.Count - absOpsBefore);
-                if (!clip_edges_bounded(rawEdgePlanes))
+                if (used.Count < 4 || reaches_box(poly, used, boundLimit))
                     return false;
                 unrelaxedCorners++;
             }
@@ -4296,6 +4288,16 @@ namespace gs
             }
             return poly.EmitScaled(dst, vPos, d, ref nonPositivePolyhedron, minVol6: 1e-12, outTriKinds: outTriKinds,
                 dropOctree: dropOctree, droppedByOctree: out droppedByOctree);
+        }
+
+        static bool reaches_box(ConvexPolyhedron poly, List<int> used, double boundLimit)
+        {
+            for (int i = 0; i < used.Count; ++i) {
+                Vector3d p = poly.Verts[used[i]];
+                if (Math.Abs(p.x) >= boundLimit || Math.Abs(p.y) >= boundLimit || Math.Abs(p.z) >= boundLimit)
+                    return true;
+            }
+            return false;
         }
 
         static void add_unique_dir(List<Vector3d> dirs, Vector3d u)
@@ -4400,12 +4402,6 @@ namespace gs
                 Verts = verts;
                 Faces = faces;
                 FaceKinds = faceKinds;
-            }
-
-            /// <summary> an independent copy (the face lists are shared: a clip replaces them and never edits one in place) </summary>
-            public ConvexPolyhedron Copy()
-            {
-                return new ConvexPolyhedron(new List<Vector3d>(Verts), new List<List<int>>(Faces), FaceKinds != null ? new List<byte>(FaceKinds) : null);
             }
 
             public static ConvexPolyhedron CreateBox(double b, bool trackKinds = false, byte initialKind = 0)
