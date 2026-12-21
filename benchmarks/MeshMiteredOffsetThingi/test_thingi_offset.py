@@ -132,5 +132,90 @@ class Log(unittest.TestCase):
                 f.write("2026-12-11T08:00:01.000Z row| " + json.dumps(r)[:20])          # (cut in the middle of a row)
             self.assertEqual(t.load_rows([p]), [r])
 
+class RuntimeSetup(unittest.TestCase):
+    def test_pack_models_partitions_and_balances_by_cost(self):
+        pool = [str(i) for i in range(1, 13)]
+        cost = {k: float(100 if k in ("1", "2") else 10) for k in pool}
+        parts = t.pack_models(pool, cost, 3)
+        self.assertEqual(sorted(sum(parts, [])), sorted(pool))
+        self.assertEqual(parts, t.pack_models(pool, cost, 3))            # deterministic
+        loads = [sum(cost[k] for k in p) for p in parts]
+        self.assertLessEqual(max(loads) - min(loads), 100)
+        self.assertNotEqual(parts[0].count("1") + parts[0].count("2"), 2)  # the two heavy models are not together
+        self.assertEqual([x for x in parts[0] if x in pool], sorted(parts[0], key=pool.index))   # the order of the pool is kept in a shard
+
+    def test_pack_models_takes_the_heaviest_first(self):
+        pool = [str(i) for i in range(1, 13)]
+        cost = {k: float(i + 1) for i, k in enumerate(pool)}      # 2 .. 13 in pool order: only longest-first reaches the even split (30 each)
+        loads = [sum(cost[k] for k in p) for p in t.pack_models(pool, cost, 3)]
+        self.assertEqual(max(loads), min(loads))
+
+    def test_pack_models_unknown_model_counts_as_the_median_and_no_cost_is_round_robin(self):
+        pool = ["1", "2", "3", "4"]
+        self.assertEqual(sorted(sum(t.pack_models(pool, {"1": 5.0, "2": 7.0}, 2), [])), pool)
+        self.assertEqual(t.pack_models(pool, {}, 2), [["1", "3"], ["2", "4"]])
+
+    def test_plan_with_cost_csv_partitions_the_models(self):
+        with tempfile.TemporaryDirectory() as d:
+            csvp = os.path.join(d, "c.csv")
+            ids = [c["id"] for c in Plan().cases(count=12)]
+            models = list(dict.fromkeys(ids))
+            with open(csvp, "w") as f:
+                f.write("id,seconds\n" + "".join(f"{k},{(i + 1) * 3}\n" for i, k in enumerate(models)))
+            seen = []
+            for sh in range(3):
+                with contextlib.redirect_stdout(io.StringIO()):
+                    t.plan(os.path.join(d, "x.jsonl"), 12, 20000, 12, ["0.01"], ["Outward"], sh, 3, cost_csv=csvp)
+                seen += [c["id"] for c in t.load_cases(os.path.join(d, "x.jsonl"))]
+            self.assertEqual(sorted(seen), sorted(models))
+
+    def run_cases(self, early_stop, outcomes):
+        """runs a 2-case plan (variants p50 and p90 of one model) with the process replaced by the given outcomes: "timeout" or a verdict"""
+        import subprocess
+        from unittest import mock
+        calls = []
+        def fake(cmd, **kw):
+            calls.append(cmd)
+            o = outcomes[len(calls) - 1]
+            if o == "timeout":
+                raise subprocess.TimeoutExpired(cmd, 1)
+            return mock.Mock(returncode=0, stdout=json.dumps({"verdict": o, "tris": 12}) + "\n", stderr="")
+        with tempfile.TemporaryDirectory() as d:
+            cp, out = os.path.join(d, "c.jsonl"), os.path.join(d, "o.jsonl")
+            with contextlib.redirect_stdout(io.StringIO()):
+                t.plan(cp, 1, 20000, 12, ["0.02"], ["Outward"], 0, 1, variants=[("master", 50), ("master", 90), ("master", 91)])
+                with mock.patch.object(t.subprocess, "run", fake), mock.patch.object(t, "mesh_path", lambda d, i: "m"):
+                    t.run(cp, d, out, 5, "tool.dll", (), early_stop)
+            with open(out) as f:
+                return [json.loads(l) for l in f], len(calls)
+
+    def test_early_stop_skips_the_other_frames_of_a_case_whose_original_frame_timed_out(self):
+        rows, calls = self.run_cases(True, ["timeout"])
+        self.assertEqual(calls, 1)
+        self.assertEqual([r["verdict"] for r in rows], ["timeout", t.SKIPPED, t.SKIPPED])
+        self.assertTrue(all(r["wall_s"] == 0 for r in rows[1:]))
+
+    def test_early_stop_off_runs_every_frame(self):
+        rows, calls = self.run_cases(False, ["timeout", "ok", "ok"])
+        self.assertEqual((calls, [r["verdict"] for r in rows]), (3, ["timeout", "ok", "ok"]))
+
+    def test_early_stop_keeps_running_when_the_original_frame_is_fine(self):
+        rows, calls = self.run_cases(True, ["ok", "timeout", "ok"])
+        self.assertEqual((calls, [r["verdict"] for r in rows]), (3, ["ok", "timeout", "ok"]))
+
+    def test_skipped_rows_are_not_counted_in_the_summary(self):
+        rows = [{"case": "5-Outward-0.02-master-p50", "id": "5", "mode": "Outward", "fraction": "0.02", "variant": "master", "perm": 50, "verdict": "timeout", "tris": 12},
+                {"case": "5-Outward-0.02-master-p90", "id": "5", "mode": "Outward", "fraction": "0.02", "variant": "master", "perm": 90, "verdict": t.SKIPPED, "tris": 12}]
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "r.jsonl")
+            with open(p, "w") as f:
+                f.write("".join(json.dumps(r) + "\n" for r in rows))
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                t.summary([p])
+        text = buf.getvalue()
+        self.assertIn("1 rows were skipped", text)
+        self.assertIn("| master | 1 | 0 | 1 |", text)      # one run in the variant table, not two
+
 if __name__ == "__main__":
     unittest.main()

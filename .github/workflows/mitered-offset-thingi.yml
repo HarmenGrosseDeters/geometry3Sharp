@@ -50,6 +50,13 @@ on:
       strata:
         description: 'Optional comma-separated strata filter for sample_csv'
         default: ''
+      cost_csv:
+        description: 'Optional repo-relative CSV id,seconds (e.g. benchmarks/MeshMiteredOffsetThingi/model_cost_seconds.csv): pack whole models into the shards by this measured cost instead of round robin; empty: round robin (the models of a shard then differ from a run with the file, so use the same value in runs that are compared model by model only if the shards are not compared)'
+        default: ''
+      early_stop:
+        description: 'Skip the other variants of a case whose first variant (the original frame) timed out or failed; they get the row verdict skipped-original-failed and no process. Off by default'
+        type: boolean
+        default: false
       run_canary:
         description: 'Run procedural canaries before the shard (fails the shard if any canary fails)'
         type: boolean
@@ -158,18 +165,22 @@ jobs:
           VARIANTS: ${{ inputs.variants }}
           SAMPLE_CSV: ${{ inputs.sample_csv }}
           STRATA: ${{ inputs.strata }}
+          COST_CSV: ${{ inputs.cost_csv }}
         run: |
           S=benchmarks/MeshMiteredOffsetThingi/thingi_offset.py
-          python3 -I $S plan cases.jsonl --count "$COUNT" --max-tris "$MAX_TRIS" --fractions "$FRACTIONS" --modes "$MODES" --ids "$IDS" --variants "$VARIANTS" --sample-csv "$SAMPLE_CSV" --strata "$STRATA" --shard "$SHARD" --shards "$SHARDS"
+          python3 -I $S plan cases.jsonl --count "$COUNT" --max-tris "$MAX_TRIS" --fractions "$FRACTIONS" --modes "$MODES" --ids "$IDS" --variants "$VARIANTS" --sample-csv "$SAMPLE_CSV" --strata "$STRATA" --cost-csv "$COST_CSV" --shard "$SHARD" --shards "$SHARDS"
           python3 -I $S fetch "$RUNNER_TEMP/data" cases.jsonl
       - name: Run the cases
         env:
           TIMEOUT_S: ${{ inputs.timeout_s }}
           REPAIR_FIRST: ${{ inputs.repair_first }}
+          EARLY_STOP: ${{ inputs.early_stop }}
         run: |
           EXTRA=""
           [ "$REPAIR_FIRST" = "true" ] && EXTRA="--repair-first"
-          python3 -I benchmarks/MeshMiteredOffsetThingi/thingi_offset.py run cases.jsonl "$RUNNER_TEMP/data" "rows-${{ matrix.shard }}.jsonl" --timeout "$TIMEOUT_S" --extra="$EXTRA"
+          STOP=""
+          [ "$EARLY_STOP" = "true" ] && STOP="--early-stop"
+          python3 -I benchmarks/MeshMiteredOffsetThingi/thingi_offset.py run cases.jsonl "$RUNNER_TEMP/data" "rows-${{ matrix.shard }}.jsonl" --timeout "$TIMEOUT_S" --extra="$EXTRA" $STOP
       - uses: actions/upload-artifact@v4
         if: always()
         with:

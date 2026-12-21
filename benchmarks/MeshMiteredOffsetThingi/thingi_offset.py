@@ -2,13 +2,15 @@
 # repository: the models are fetched at run time into a directory outside it, and the rows hold ids, sizes, verdicts and times only.
 #
 #   python3 thingi_offset.py plan <cases.jsonl> [--count N] [--max-tris T] [--min-tris T] [--fractions f1,f2,..] [--modes Outward,Inward]
-#           [--ids 'a b'] [--shard I --shards K]
+#           [--ids 'a b'] [--shard I --shards K] [--cost-csv FILE]
 #           N models of the clean list (benchmarks/BooleanComparison/thingi-pairs/clean_models.csv: closed, manifold, no degenerate
 #           faces, no self-intersections) in a SplitMix64 order (seed 20261211, a prefix does not depend on N), the shard I of K
-#           (round robin), each with every mode and every fraction of the bounding box diagonal (default 0.005,0.02,0.05; 1 case = 1 process)
+#           (round robin; with --cost-csv: whole models packed by their measured cost, see pack_models), each with every mode and every fraction of the bounding box diagonal (default 0.005,0.02,0.05; 1 case = 1 process)
 #   python3 thingi_offset.py fetch <dir> <cases.jsonl>       the models of the cases -> <dir>/meshes (huggingface)
 #   python3 thingi_offset.py run <cases.jsonl> <dir> <out.jsonl> [--timeout S] [--tool MeshMiteredOffsetThingi.dll]
 #           one process per case; resumes (cases in out.jsonl are skipped); a case over the timeout gets the verdict "timeout"
+#           --early-stop (default off): when the first case of a (model, mode, fraction) in the plan (the original frame, the first variant) ends in
+#           timeout, error, load-failed or process failed, its other variants are not run and get the row verdict "skipped-original-failed"
 #   python3 thingi_offset.py summary <out.jsonl|job.log>...  (a job log: its "row| <json>" lines, so a shard that lost its runner still counts) failure rates by mode and fraction, failure classes, one row per failing case
 import argparse, csv, json, os, re, shlex, subprocess, sys, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "BooleanComparison", "data"))   # (also under python3 -I)
@@ -24,6 +26,7 @@ OK = ("ok", "empty")                       # empty: an Inward inset that consume
 WRONG = ("oracle-fail", "not-clean")       # a Success whose result is wrong
 REFUSED = ("refused", "repair-failed")     # a status other than Success / Empty (or repair failed under --repair-first): the library says no
 BROKEN = ("error", "load-failed", "timeout", "process failed")
+SKIPPED = "skipped-original-failed"        # --early-stop: not run because the original frame of the same case ended in BROKEN; never counted as ok, refused, wrong, broken or a flip
 
 def seeded(ids, seed):
     pool = sorted(ids, key=int)
@@ -49,7 +52,31 @@ def read_sample_csv(path, strata=()):
             out.append((fid, st))
     return out
 
-def plan(out, count, max_tris, min_tris, fractions, modes, shard, shards, ids=(), variants=(), sample_csv="", strata=()):
+def read_cost_csv(path):
+    """id,seconds rows (measured seconds of one model over all its cases); the header is optional"""
+    cost = {}
+    with open(path, encoding="utf-8") as f:
+        for r in csv.reader(f):
+            if len(r) >= 2 and r[0].strip().isdigit():
+                cost[r[0].strip()] = float(r[1])
+    return cost
+
+def pack_models(pool, cost, shards):
+    """whole models into shards, longest first onto the lightest shard (ties: lower shard index); a model without a measured cost counts as the median of the measured ones
+    (no measured cost at all: every model weighs 1, which is a round robin in the order of the pool). Returns the list of shards, each a list of models in the order of the pool."""
+    known = sorted(cost[k] for k in pool if k in cost)
+    fallback = known[len(known) // 2] if known else 1.0
+    weight = {k: cost.get(k, fallback) for k in pool}
+    order = sorted(range(len(pool)), key=lambda i: (-weight[pool[i]], i))
+    load = [0.0] * shards
+    parts = [[] for _ in range(shards)]
+    for i in order:
+        j = min(range(shards), key=lambda j: (load[j], j))
+        load[j] += weight[pool[i]]
+        parts[j].append(i)
+    return [[pool[i] for i in sorted(p)] for p in parts]
+
+def plan(out, count, max_tris, min_tris, fractions, modes, shard, shards, ids=(), variants=(), sample_csv="", strata=(), cost_csv=""):
     tris = {k: n for k, n in tp.read_clean()}
     stratum_map = {}
     if ids:         # (named models: not restricted by the size limits; models outside the clean list get 0 triangles in the plan)
@@ -68,7 +95,8 @@ def plan(out, count, max_tris, min_tris, fractions, modes, shard, shards, ids=()
     else:
         pool = [k for k in seeded([k for k in tris if min_tris <= tris[k] <= max_tris], SEED)][:count]
     cases = []
-    for k in pool[shard::shards]:
+    mine = pack_models(pool, read_cost_csv(cost_csv), shards)[shard] if cost_csv else pool[shard::shards]
+    for k in mine:
         for m in modes:
             for f in fractions:
                 base_case = {"id": k, "mode": m, "fraction": f, "tris": tris[k]}
@@ -135,10 +163,29 @@ def load_rows(paths):
 # with 'runner lost communication' / shutdown signal on the heavy 0.05 cases); the managed heap is capped at 5 GiB of the 7 GiB of a hosted runner
 CASE_ENV = dict(os.environ, DOTNET_GCHeapHardLimit="0x140000000")
 
-def run(cases, d, out, timeout, tool, extra_args=()):
-    done = {r["case"] for r in load_rows([out])} if os.path.exists(out) else set()
+def run(cases, d, out, timeout, tool, extra_args=(), early_stop=False):
+    prior = load_rows([out]) if os.path.exists(out) else []
+    done = {r["case"] for r in prior}
+    # --early-stop: the first case of a (model, mode, fraction) in the plan is its original frame; the keys whose original frame ended in BROKEN skip the other variants
+    first, broken_original = {}, set()
+    for c in load_cases(cases):
+        first.setdefault((c["id"], c["mode"], c["fraction"]), c["case"])
+    if early_stop:
+        broken_original = {(r["id"], r["mode"], r["fraction"]) for r in prior
+                           if first.get((r["id"], r["mode"], r["fraction"])) == r["case"] and r["verdict"] in BROKEN}
     for c in load_cases(cases):
         if c["case"] in done:
+            continue
+        key = (c["id"], c["mode"], c["fraction"])
+        if early_stop and "variant" in c and first[key] != c["case"] and key in broken_original:
+            r = {"verdict": SKIPPED, "case": c["case"], "id": c["id"], "mode": c["mode"], "fraction": c["fraction"], "tris": c["tris"], "wall_s": 0,
+                 "variant": c["variant"], "perm": c["perm"]}
+            if "stratum" in c:
+                r["stratum"] = c["stratum"]
+            with open(out, "a") as f:
+                f.write(json.dumps(r) + "\n")
+            print(c["case"], r["verdict"], flush=True)
+            print(ROW_PREFIX + json.dumps(r, separators=(",", ":")), flush=True)
             continue
         t0 = time.time()
         try:
@@ -159,6 +206,8 @@ def run(cases, d, out, timeout, tool, extra_args=()):
                 f.write(json.dumps(r) + "\n")
             print(c["case"], r["verdict"], r.get("status", ""), f'{r["wall_s"]}s', flush=True)
             print(ROW_PREFIX + json.dumps(r, separators=(",", ":")), flush=True)     # (the row in the job log: a runner that is shut down loses its files, not its log)
+            if early_stop and first[key] == c["case"] and r["verdict"] in BROKEN:
+                broken_original.add(key)
 
 def cls(r):
     """the failure class: the verdict and the status or the message with its numbers masked"""
@@ -206,6 +255,11 @@ def summary(paths):
         if r["case"] not in seen:
             seen.add(r["case"]); uniq.append(r)
     rs = uniq
+    skipped = [r for r in rs if r["verdict"] == SKIPPED]
+    rs = [r for r in rs if r["verdict"] != SKIPPED]
+    if skipped:
+        print(f"{len(skipped)} rows were skipped by --early-stop (the original frame of their case ended in a timeout or an error): "
+              "they are not counted as ok, refused, wrong, broken or as a flip.\n")
     is_variant_row = lambda r: "variant" in r and bool(re.search(r"-(master|B|abs|Babs)-p\d+$", r.get("case", "")))
     vrows = [r for r in rs if is_variant_row(r)]
     rs = [r for r in rs if not is_variant_row(r)]
@@ -281,11 +335,13 @@ def main():
     p.add_argument("--sample-csv", default="", help="CSV with file_id,stratum columns (e.g. demos/PrintPrep/data/sample_500.csv)")
     p.add_argument("--strata", default="", help="comma separated strata filter for --sample-csv")
     p.add_argument("--shard", type=int, default=0); p.add_argument("--shards", type=int, default=1)
+    p.add_argument("--cost-csv", default="", help="CSV id,seconds: pack whole models into the shards by their measured cost instead of round robin")
     p.add_argument("--variants", default="", help="comma list of variant:order, eg master:0,B:0,B:1 (variant master, B, abs or Babs; order 0 is the file's order, N > 0 a seeded permutation of the triangles)")
     p = sp.add_parser("fetch"); p.add_argument("dir"); p.add_argument("cases")
     p = sp.add_parser("run"); p.add_argument("cases"); p.add_argument("dir"); p.add_argument("out"); p.add_argument("--timeout", type=int, default=300)
     p.add_argument("--tool", default=os.path.join(HERE, "bin", "Release", "net10.0", "MeshMiteredOffsetThingi.dll"))
     p.add_argument("--extra", default="", help="extra flags forwarded to the tool (shell-quoted)")
+    p.add_argument("--early-stop", action="store_true", help="skip the other variants of a case whose original frame (its first variant) timed out or failed; the rows get the verdict skipped-original-failed")
     p = sp.add_parser("summary"); p.add_argument("paths", nargs="+")
     a = ap.parse_args()
     if a.cmd == "plan":
@@ -307,9 +363,9 @@ def main():
             if v not in ("master", "B", "abs", "Babs") or not o.isdigit() or int(o) > 99:
                 sys.exit("variants: comma separated variant:order, variant master, B, abs or Babs, order 0 to 99")
             variants.append((v, int(o)))
-        plan(a.out, a.count, a.max_tris, a.min_tris, fr, modes, a.shard, a.shards, ids, variants, a.sample_csv, strata)
+        plan(a.out, a.count, a.max_tris, a.min_tris, fr, modes, a.shard, a.shards, ids, variants, a.sample_csv, strata, a.cost_csv)
     elif a.cmd == "fetch": fetch(a.dir, a.cases)
-    elif a.cmd == "run": run(a.cases, a.dir, a.out, a.timeout, a.tool, shlex.split(a.extra) if a.extra else ())
+    elif a.cmd == "run": run(a.cases, a.dir, a.out, a.timeout, a.tool, shlex.split(a.extra) if a.extra else (), **({"early_stop": True} if a.early_stop else {}))
     else: sys.exit(summary(a.paths))
 
 if __name__ == "__main__":
