@@ -303,7 +303,7 @@ static partial class Program
                 string bendPath = lastBiharmonicPath;
                 var info2 = Run(mesh, h, arap, null);
                 if (info2.mesh != null && !SamePositions(r, info2.mesh)) Defect("not_deterministic", 1);
-                if (!arap) BiharmonicNumbering(mesh, h, info.status, bendPath, r, seed);
+                if (!arap) { BiharmonicNumbering(mesh, h, info.status, bendPath, r, seed); BiharmonicFrames(mesh, h, info.status, bendPath, r, diag, seed); }
                 if (arap) {
                     // the energy of the converged result against one iteration: more iterations never raise it
                     var one = Run(mesh, h, true, 1);
@@ -335,6 +335,38 @@ static partial class Program
     }
 
     static string lastBiharmonicPath = "";
+
+    // K2 frame check (retro 2026-12-21): the same bend case in other coordinate frames (exact: rot90 about z, mirror at x = 0, x/y swap; inexact: a seeded rotation, a UTM-like translation).
+    // Rows bhf_<name>_path / _status / _same_route / _maxdiff_over_diag (result mapped back, against the base run).
+    static void BiharmonicFrames(DMesh3 mesh, Dictionary<int, Vector3d> h, string baseStatus, string basePath, DMesh3 baseResult, double diag, ulong seed)
+    {
+        var rr = new Rng(seed ^ 0xABCDEF1234567UL);
+        Matrix3d rot = new Quaterniond(rr.Unit(), 20 + 300 * rr.Uniform()).ToRotationMatrix();
+        var frames = new (string name, Func<Vector3d, Vector3d> fwd, Func<Vector3d, Vector3d> inv, bool flip)[] {
+            ("rot90", p => new Vector3d(-p.y, p.x, p.z), p => new Vector3d(p.y, -p.x, p.z), false),
+            ("mirror", p => new Vector3d(-p.x, p.y, p.z), p => new Vector3d(-p.x, p.y, p.z), true),
+            ("swapxy", p => new Vector3d(p.y, p.x, p.z), p => new Vector3d(p.y, p.x, p.z), true),
+            ("rot", p => rot * p, p => rot.Transpose() * p, false),
+            ("utm", p => p + new Vector3d(632117.25, 5712043.5, 113.75), p => p - new Vector3d(632117.25, 5712043.5, 113.75), false),
+        };
+        foreach (var fr in frames) {
+            var fm = new DMesh3();
+            var map = new int[mesh.MaxVertexID];
+            foreach (int v in mesh.VertexIndices()) map[v] = fm.AppendVertex(fr.fwd(mesh.GetVertex(v)));
+            foreach (int t in mesh.TriangleIndices()) { Index3i tr = mesh.GetTriangle(t); if (fr.flip) fm.AppendTriangle(map[tr.a], map[tr.c], map[tr.b]); else fm.AppendTriangle(map[tr.a], map[tr.b], map[tr.c]); }
+            var fh = new Dictionary<int, Vector3d>();
+            foreach (var kv in h) fh[map[kv.Key]] = fr.fwd(kv.Value);
+            var info = Run(fm, fh, false, null);
+            string k = "bhf_" + fr.name + "_";
+            row[k + "path"] = lastBiharmonicPath; row[k + "status"] = info.status;
+            row[k + "same_route"] = lastBiharmonicPath == basePath && info.status == baseStatus;
+            if (info.mesh != null && baseResult != null) {
+                double md = 0;
+                foreach (int v in mesh.VertexIndices()) md = Math.Max(md, (fr.inv(info.mesh.GetVertex(map[v])) - baseResult.GetVertex(v)).Length);
+                row[k + "maxdiff_over_diag"] = md / diag;
+            }
+        }
+    }
 
     // K2 (#2829, #2841): the route and the result of the biharmonic bend case must not depend on the numbering. Runs the same case on
     // a copy with reversed ids and on a copy with seeded shuffled ids; rows: route, status, bits of the mapped result against the base run.
