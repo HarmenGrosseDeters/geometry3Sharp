@@ -377,6 +377,7 @@ static partial class Program
         ClipperChecks(A, B, diag);
         Cdt(A, B, diag);
         ConvexPartitionChecks(A, B, diag);
+        NavChecks(A, B, diag);
     }
 
     // ConvexPartition2d (Hertel-Mehlhorn, issue 3210 feature 5) on the resolved polygons of both sections (Clipper2 union, even-odd: outers with holes, as a game
@@ -439,6 +440,152 @@ static partial class Program
         }
         row["convexpart_polygons"] = polys; row["convexpart_pieces"] = pieces; row["convexpart_ms"] = ms; row["convexpart_max_ms"] = maxMs;
         if (maxMs > 20000) Defect("convexpart_over_20s", maxMs / 1000.0);
+    }
+
+    // NavMeshPath2d (funnel, issue 3210 feature 3) on the resolved polygons: per polygon (the three largest) a constrained Delaunay mesh, 12 seeded pairs of triangle centroids.
+    // Per pair: Success; the path starts and ends at the query points, its corners are mesh vertices, no collinear interior vertex, it touches every portal of the corridor in
+    // order, is not longer than the polyline through the portal midpoints and not shorter than the straight line; for corridors of at most 120 triangles its length equals
+    // the shortest path inside the corridor (visibility graph over the corridor vertices, exact orientation tests); a second query on the same instance gives the same path.
+    // Canary: an L shaped room, path from (7,2) to (2,7) bends at (4,4), length 2 sqrt(13).
+    static void NavChecks(List<Polygon2d> A, List<Polygon2d> B, double diag)
+    {
+        var lroom = new ConstrainedMesh2Input();
+        lroom.Points.AddRange(new[] { new Vector2d(0, 0), new Vector2d(8, 0), new Vector2d(8, 4), new Vector2d(4, 4), new Vector2d(4, 8), new Vector2d(0, 8) });
+        lroom.Rings.Add(new Mesh2Ring(new[] { 0, 1, 2, 3, 4, 5 }));
+        var cn = new NavMeshPath2d(new ConstrainedDelaunayMesh2().Compute(lroom).Mesh).Find(new Vector2d(7, 2), new Vector2d(2, 7));
+        if (!cn.Ok || cn.Path.Count != 3 || cn.Path[1] != new Vector2d(4, 4) || Math.Abs(cn.Length - 2 * Math.Sqrt(13)) > 1e-12) Defect("nav_canary", 1);
+        var opt = new Clipper2Options { FillRule = FillRule.EvenOdd };
+        var u = Clipper2Polygons.BooleanPaths(ClipType.Union, A.Concat(B).ToList(), new List<Polygon2d>(), opt);
+        if (!u.Ok) return;
+        var rng = new Rng(SeedOf("nav", "slice2d"));
+        int pairs = 0, bruteChecked = 0; long maxMs = 0; double worstDetour = 1;
+        foreach (GeneralPolygon2d g in u.Polygons.OrderByDescending(p => p.Area).Take(3)) {
+            var input = new ConstrainedMesh2Input();
+            void AddRing(Polygon2d ring, bool hole) {
+                if (ring.VertexCount < 3) return;
+                var ids = new int[ring.VertexCount];
+                for (int i = 0; i < ids.Length; ++i) { ids[i] = input.Points.Count; input.Points.Add(ring[i]); }
+                input.Rings.Add(new Mesh2Ring(ids, hole));
+            }
+            AddRing(g.Outer, false);
+            foreach (var h in g.Holes) AddRing(h, true);
+            if (input.Rings.Count == 0) continue;
+            var tri = new ConstrainedDelaunayMesh2().Compute(input);
+            if (tri.Status != Triangulation2Status.Success) continue;      // (CDT status is the slice2d cdt check's business)
+            var mesh = tri.Mesh;
+            var nav = new NavMeshPath2d(mesh);
+            for (int k = 0; k < 12; ++k) {
+                int t1 = rng.Below(mesh.Triangles.Count), t2 = rng.Below(mesh.Triangles.Count);
+                Vector2d c1 = TriCentroid(mesh, t1), c2 = TriCentroid(mesh, t2);
+                var sw = Stopwatch.StartNew();
+                var res = nav.Find(c1, c2);
+                maxMs = Math.Max(maxMs, sw.ElapsedMilliseconds);
+                ++pairs;
+                if (!res.Ok) { Defect("nav_status_" + res.Status, 1); continue; }
+                string bad = NavCheck(mesh, res, c1, c2, out bool brute);
+                if (bad != null) Defect("nav_" + bad, 1);
+                if (brute) ++bruteChecked;
+                double straight = (c2 - c1).Length;
+                if (straight > 0) worstDetour = Math.Max(worstDetour, res.Length / straight);
+                var again = nav.Find(c1, c2);
+                if (!again.Ok || !again.Path.SequenceEqual(res.Path)) Defect("nav_not_deterministic", 1);
+            }
+        }
+        row["nav_pairs"] = pairs; row["nav_brute_checked"] = bruteChecked; row["nav_max_ms"] = maxMs; row["nav_worst_detour"] = worstDetour;
+        if (maxMs > 20000) Defect("nav_over_20s", maxMs / 1000.0);
+    }
+
+    static Vector2d TriCentroid(ConstrainedMesh2 m, int t) { Index3i tr = m.Triangles[t]; return (m.Vertices[tr.a] + m.Vertices[tr.b] + m.Vertices[tr.c]) / 3.0; }
+
+    static bool NavOnSeg(Vector2d a, Vector2d b, Vector2d p) =>
+        ExactPredicates.Orient2d(a, b, p) == 0 && Math.Min(a.x, b.x) <= p.x && p.x <= Math.Max(a.x, b.x) && Math.Min(a.y, b.y) <= p.y && p.y <= Math.Max(a.y, b.y);
+
+    static bool NavTouch(Vector2d a, Vector2d b, Vector2d c, Vector2d d)
+    {
+        int o1 = ExactPredicates.Orient2d(a, b, c), o2 = ExactPredicates.Orient2d(a, b, d), o3 = ExactPredicates.Orient2d(c, d, a), o4 = ExactPredicates.Orient2d(c, d, b);
+        return (o1 * o2 < 0 && o3 * o4 < 0) || NavOnSeg(a, b, c) || NavOnSeg(a, b, d) || NavOnSeg(c, d, a) || NavOnSeg(c, d, b);
+    }
+
+    static bool NavInside(ConstrainedMesh2 m, int t, Vector2d p)
+    {
+        Index3i tr = m.Triangles[t];
+        for (int k = 0; k < 3; ++k) if (ExactPredicates.Orient2d(m.Vertices[tr[k]], m.Vertices[tr[(k + 1) % 3]], p) < 0) return false;
+        return true;
+    }
+
+    /// <summary> null if all checks hold, else the defect name. </summary>
+    static string NavCheck(ConstrainedMesh2 mesh, NavPathResult res, Vector2d from, Vector2d to, out bool brute)
+    {
+        brute = false;
+        if (res.Path[0] != from || res.Path[res.Path.Count - 1] != to) return "endpoints";
+        var vset = new HashSet<Vector2d>(mesh.Vertices);
+        for (int i = 1; i + 1 < res.Path.Count; ++i) {
+            if (!vset.Contains(res.Path[i])) return "corner_not_a_vertex";
+            if (ExactPredicates.Orient2d(res.Path[i - 1], res.Path[i], res.Path[i + 1]) == 0) return "collinear_corner";
+        }
+        var portals = new List<(Vector2d l, Vector2d r)>();
+        for (int i = 0; i + 1 < res.Corridor.Count; ++i) {
+            int t = res.Corridor[i]; Index3i tr = mesh.Triangles[t];
+            for (int k = 0; k < 3; ++k) if (mesh.Neighbours[t][k] == res.Corridor[i + 1]) portals.Add((mesh.Vertices[tr[(k + 2) % 3]], mesh.Vertices[tr[(k + 1) % 3]]));
+        }
+        int seg = 0;
+        foreach (var (l, r) in portals) {
+            while (seg < res.Path.Count - 1 && !NavTouch(res.Path[seg], res.Path[seg + 1], l, r)) ++seg;
+            if (seg >= res.Path.Count - 1) return "portal_missed";
+        }
+        double mids = 0; Vector2d cur = from;
+        foreach (var (l, r) in portals) { Vector2d m = (l + r) * 0.5; mids += (m - cur).Length; cur = m; }
+        mids += (to - cur).Length;
+        double eps = 1e-9 * Math.Max(1.0, mids);
+        if (res.Length > mids + eps) return "longer_than_midpoint_polyline";
+        if (res.Length < (to - from).Length - eps) return "shorter_than_straight_line";
+        if (res.Corridor.Count > 120) return null;
+        brute = true;
+        double want = NavBrute(mesh, res.Corridor, from, to);
+        return Math.Abs(want - res.Length) > 1e-9 * Math.Max(1.0, want) ? "not_shortest_in_corridor" : null;
+    }
+
+    static double NavBrute(ConstrainedMesh2 mesh, IReadOnlyList<int> corridor, Vector2d from, Vector2d to)
+    {
+        var inC = new HashSet<int>(corridor);
+        var boundary = new List<(Vector2d, Vector2d)>();
+        var verts = new List<Vector2d> { from, to };
+        var cons = new HashSet<(int, int)>();
+        foreach (var s in mesh.Subsegments) { cons.Add((s.A, s.B)); cons.Add((s.B, s.A)); }
+        foreach (int t in corridor) {
+            Index3i tr = mesh.Triangles[t];
+            for (int k = 0; k < 3; ++k) {
+                int a = tr[(k + 1) % 3], b = tr[(k + 2) % 3], n = mesh.Neighbours[t][k];
+                if (n < 0 || !inC.Contains(n) || cons.Contains((a, b))) boundary.Add((mesh.Vertices[a], mesh.Vertices[b]));
+                verts.Add(mesh.Vertices[a]);
+            }
+        }
+        verts = verts.Distinct().ToList();
+        bool Valid(Vector2d p, Vector2d q) {
+            foreach (var (a, b) in boundary)
+                if (ExactPredicates.Orient2d(p, q, a) * ExactPredicates.Orient2d(p, q, b) < 0 && ExactPredicates.Orient2d(a, b, p) * ExactPredicates.Orient2d(a, b, q) < 0) return false;
+            var cuts = new List<Vector2d> { p, q };
+            foreach (Vector2d v in verts) if (v != p && v != q && NavOnSeg(p, q, v)) cuts.Add(v);
+            cuts = cuts.OrderBy(v => (v - p).LengthSquared).ToList();
+            for (int i = 0; i + 1 < cuts.Count; ++i) {
+                Vector2d mid = (cuts[i] + cuts[i + 1]) * 0.5;
+                if (!corridor.Any(t => NavInside(mesh, t, mid))) return false;
+            }
+            return true;
+        }
+        int n0 = verts.Count;
+        var dist = Enumerable.Repeat(double.PositiveInfinity, n0).ToArray();
+        var done = new bool[n0];
+        dist[0] = 0;
+        for (int it = 0; it < n0; ++it) {
+            int u = -1;
+            for (int i = 0; i < n0; ++i) if (!done[i] && (u < 0 || dist[i] < dist[u])) u = i;
+            if (u < 0 || double.IsPositiveInfinity(dist[u])) break;
+            done[u] = true;
+            for (int v = 0; v < n0; ++v)
+                if (!done[v] && Valid(verts[u], verts[v])) dist[v] = Math.Min(dist[v], dist[u] + (verts[u] - verts[v]).Length);
+        }
+        return dist[1];
     }
 
     static List<Polygon2d> Section(DMesh3 mesh, int axis, double h, out int paths)

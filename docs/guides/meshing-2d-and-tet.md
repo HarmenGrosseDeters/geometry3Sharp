@@ -83,6 +83,14 @@ if (!free.Ok)
 
 ---
 
+## 2D Shortest Paths in a Walkable Area (`NavMeshPath2d`)
+
+- **Example:** [NavMeshPath2dExample.cs](../examples/NavMeshPath2dExample.cs)
+- **What it does:** `new NavMeshPath2d(mesh).Find(from, to)` finds a corridor of triangles of a `ConstrainedMesh2` (walls and holes are its boundary and constraint edges) by A* over the triangle neighbours, then pulls a string through the corridor with the funnel algorithm and exact orientation tests. `StringPull` does the second step for a corridor from elsewhere.
+- **Guarantees & limits:** The path is the shortest path inside the corridor found, not necessarily the globally shortest one; corners are mesh vertices and no interior vertex is collinear with its neighbours. Statuses name a start or end outside the domain, no way across constraints, and an invalid corridor. An agent with a radius: offset the walkable area inward (`Clipper2Polygons.Offset`) and mesh that. One instance answers many queries and is not thread safe.
+
+---
+
 ## Loop Nesting & 2D Convex Hull (Core Library)
 
 - **Solid regions from arbitrary loops (`g3.PlanarComplex.FindSolidRegions`):** Groups outer rings and nested holes purely by containment regardless of input winding. Note that default simplification tolerance is `0.1` (absolute); set it smaller or `0` for closely spaced loops.

@@ -1191,6 +1191,18 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void NavMeshPath2dExample_PathBendsAtThePillarCorner()
+        {
+            NavPathResult res = NavMeshPath2dExample.AroundThePillar();
+            Assert.True(res.Ok);
+            // (1,1) to (19,19) is blocked by the pillar: the shortest path touches a pillar corner on the far side, (15,5) or (5,15)
+            Assert.Equal(3, res.Path.Count);
+            Assert.True(res.Path[1] == new Vector2d(15, 5) || res.Path[1] == new Vector2d(5, 15));
+            double want = (new Vector2d(15, 5) - new Vector2d(1, 1)).Length + (new Vector2d(19, 19) - new Vector2d(15, 5)).Length;
+            Assert.Equal(want, res.Length, 9);
+        }
+
+        [Fact]
         public void ConvexPartition2dExample_PiecesAreConvexAndTileTheRoom()
         {
             ConvexPartition2dResult res = ConvexPartition2dExample.RoomWithPillar();
