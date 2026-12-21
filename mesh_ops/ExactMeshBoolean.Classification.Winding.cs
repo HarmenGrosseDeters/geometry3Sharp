@@ -267,6 +267,17 @@ namespace g3
             return true;
         }
 
+        // (CoverMesh) the centroid p of a piece of t, in the closed coplanar triangle ui, is on an edge of ui that the arrangement had to insert into t: it is
+        // inside the piece, so that part of the edge was left out, and the point is strictly inside a cover: the piece is not on the result's boundary
+        [MethodImpl(JitHints.Optimize)]
+        bool on_left_out_edge(ExactMeshArrangement.InputTriangle t, int ui, ref ExactMeshArrangement.CentroidQuery p)
+        {
+            Index3i c = arr.Triangles[ui].Corners;
+            for (int k = 0; k < 3; ++k)
+                if (arr.is_ghost_edge(ui, k) == false && arr.OrientCentroid(t, c[k], c[(k + 1) % 3], ref p) == 0)
+                    return true;
+            return false;
+        }
 
         /// <summary>
         /// Winding number of the mesh just in front of output piece i (on the side its source triangle's normal

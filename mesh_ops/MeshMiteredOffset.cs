@@ -196,6 +196,8 @@ namespace gs
         internal bool OutwardPreCheckFellBack;
         internal bool OutwardDirectPreCheckExit;
         internal bool NonPositivePolyhedronFallback;
+        /// <summary> prototype (#2363, docs/design/MITERED_COVERED_CUT_LINES.md): leave out the parts of the cut lines strictly inside an offset polyhedron </summary>
+        internal bool LeaveOutCoveredLines;
         /// <summary> (tests) called right after the Outward workMesh pre-check Compute() (eg to inject InsideOutUndecided &gt; 0). </summary>
         internal Action<ExactMeshBoolean> OutwardPreCheckHook;
 
@@ -969,17 +971,7 @@ namespace gs
                 if (is_cancelled()) { fail(OffsetStatus.Cancelled, "cancelled"); return false; }
                 if (Mode == OffsetModes.Inward && certifiedOctree != null && certifiedOctree.ProvedInwardEmpty) {
                     // Verify workMesh is a valid 0/1-winding solid (never bypass InsideOut or self-overlap resolution).
-                    var pre = new ExactMeshBoolean(workMesh, new DMesh3(), ExactMeshBoolean.Operations.Union) {
-                        SafeRounding = false,
-                        AllowOpenMeshes = false,
-                        CountInsideOutCells = true,
-                        RetainClassification = true,
-                        SkipMeshOutput = true,
-                        MaxPieces = MaxPieces,
-                        CellGraphMinMeshes = CellGraphMinMeshes,
-                        CellGraphMinPatches = CellGraphMinPatches,
-                        Cancellation = Cancellation
-                    };
+                    var pre = new_input_check(workMesh);
                     bool preOk = pre.Compute();
                     if (!preOk && pre.Status == ExactMeshBoolean.BooleanStatus.Cancelled) {
                         fail(OffsetStatus.Cancelled, "cancelled during inward empty pre-check");
@@ -1389,17 +1381,7 @@ namespace gs
                         Cancellation = Cancellation
                     });
                 } else {
-                    var pre = new ExactMeshBoolean(workMesh, new DMesh3(), ExactMeshBoolean.Operations.Union) {
-                        SafeRounding = false,
-                        AllowOpenMeshes = false,
-                        CountInsideOutCells = true,
-                        RetainClassification = true,
-                        SkipMeshOutput = true,
-                        MaxPieces = MaxPieces,
-                        CellGraphMinMeshes = CellGraphMinMeshes,
-                        CellGraphMinPatches = CellGraphMinPatches,
-                        Cancellation = Cancellation
-                    };
+                    var pre = new_input_check(workMesh);
                     bool preOk = pre.Compute();
                     OutwardPreCheckHook?.Invoke(pre);
                     if (!preOk && pre.Status == ExactMeshBoolean.BooleanStatus.Cancelled) {
@@ -1506,6 +1488,27 @@ namespace gs
             }
 
             CancelledTrianglePairs = cancelledPairs;
+            if (LeaveOutCoveredLines && nonPositivePolyhedron == false && (Mode != OffsetModes.Outward || usedSingleMeshOutward)) {
+                bool inputChecked = true;
+                if (Mode == OffsetModes.Inward) {
+                    // (Outward: checked above.) The boolean below no longer sees every cell of the input, so its winding numbers are checked alone
+                    ExactMeshBoolean pre = new_input_check(workMesh);
+                    inputChecked = pre.Compute();
+                    if (inputChecked == false && pre.Status == ExactMeshBoolean.BooleanStatus.Cancelled) {
+                        fail(OffsetStatus.Cancelled, "cancelled during input winding pre-check");
+                        return false;
+                    }
+                    if (inputChecked && (pre.InsideOutCellsOfInput[0] > 0 || pre.InsideOutUndecided > 0)) {
+                        fail(OffsetStatus.InsideOut, "closed input mesh contains an inside-out shell");
+                        return false;
+                    }
+                    if (inputChecked && pre.WindingOutsideZeroOneOfInput != null && pre.WindingOutsideZeroOneOfInput[0])
+                        return resolve_self_overlapping_work_mesh(workMesh, dWork, roundingMaxDisp, resolvedSelfOverlap,
+                            out res, out booleanRoundingClean, out refWorkMesh, out refBoundaryEdges);
+                }
+                if (inputChecked)
+                    booleanOp.CoverMesh = combined;
+            }
             PiecesStageHook?.Invoke(workMesh, combined);
             bool booleanOk = booleanOp.Compute();
             if (trackProv) {
@@ -1581,6 +1584,22 @@ namespace gs
                 }
             }
             return true;
+        }
+
+        // the classification of the closed input alone: inside-out cells and winding numbers outside 0 and 1, no output
+        ExactMeshBoolean new_input_check(DMesh3 workMesh)
+        {
+            return new ExactMeshBoolean(workMesh, new DMesh3(), ExactMeshBoolean.Operations.Union) {
+                SafeRounding = false,
+                AllowOpenMeshes = false,
+                CountInsideOutCells = true,
+                RetainClassification = true,
+                SkipMeshOutput = true,
+                MaxPieces = MaxPieces,
+                CellGraphMinMeshes = CellGraphMinMeshes,
+                CellGraphMinPatches = CellGraphMinPatches,
+                Cancellation = Cancellation
+            };
         }
 
         bool resolve_self_overlapping_work_mesh(DMesh3 workMesh, double dWork, double roundingMaxDisp, bool resolvedSelfOverlap,
