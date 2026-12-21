@@ -153,6 +153,7 @@ namespace geometry3Sharp.Tests
             double dev2 = MeshOffset.band_deviation(input, tree, surf, d, tol, 1, false, out int unc2, null, extraCertDepth: 2);
             Assert.Equal(1, unc2);
             Assert.True(dev2 > tol, $"Expected extraCertDepth=2 to fail: dev={dev2:R}");
+            Assert.True(dev2 < 0.1, $"Expected extraCertDepth=2 to keep tightened bound (kills reverting Math.Min at lazy tighten): dev={dev2:R}");
 
             double dev3 = MeshOffset.band_deviation(input, tree, surf, d, tol, 1, false, out int unc3, null, extraCertDepth: 3);
             Assert.Equal(0, unc3);
@@ -165,20 +166,37 @@ namespace geometry3Sharp.Tests
             DMesh3 input = UnitBox();
             DMeshAABBTree3 tree = Tree(input);
 
-            // 65 flat triangles right on sd - d == tol (worst case: every leaf has centre <= tol < dev).
-            // Without leaf-only continuation + global eval budget, this would execute ~22.7M extra evaluations.
-            DMesh3 onTol = AboveAt(1.105, 65);
-            MeshOffset.BandEvaluationsForTests = 0;
-            double dev0 = MeshOffset.band_deviation(input, tree, onTol, 0.1, 0.005, 6, false, out int unc0, null, extraCertDepth: 0);
-            long evalsBase = MeshOffset.BandEvaluationsForTests;
-            Assert.Equal(65, unc0);
+            // Size series right below sd - d == tol (1.1049 -> centre ~ 0.0049 <= 0.005, accounting for PointTriangleUpper slack):
+            // every triangle collects 4096 qualifying depth-0 leaves and exhausts MaxTotalExtraEvals = 524288 exactly,
+            // independent of triangle count (10 vs 65). Kills deleting HasEvalBudget or setting MaxTotalExtraEvals = long.MaxValue.
+            foreach (int nTris in new[] { 10, 65 }) {
+                DMesh3 nearTol = AboveAt(1.1049, nTris);
+                MeshOffset.BandEvaluationsForTests = 0;
+                double dev0 = MeshOffset.band_deviation(input, tree, nearTol, 0.1, 0.005, 6, false, out int unc0, null, extraCertDepth: 0);
+                long evalsBase = MeshOffset.BandEvaluationsForTests;
+                Assert.Equal(nTris, unc0);
 
+                MeshOffset.BandEvaluationsForTests = 0;
+                double devCap = MeshOffset.band_deviation(input, tree, nearTol, 0.1, 0.005, 6, false, out int uncCap, null, extraCertDepth: 3);
+                long evalsExtra = MeshOffset.BandEvaluationsForTests;
+                Assert.Equal(nTris, uncCap);
+                Assert.True(devCap > 0.005 && devCap <= dev0 + 1e-12);
+                Assert.Equal(524288L, evalsExtra - evalsBase);
+            }
+
+            // MaxExtraLeavesPerTri = 8192 abort path: 1 triangle at maxDepth = 7 yields 4^7 = 16384 > 8192 depth-0 leaves.
+            // Pass 2 aborts leaf collection inside the single triangle (no continuation, well under MaxTotalExtraEvals).
+            DMesh3 oneNearTol = AboveAt(1.1049, 1);
             MeshOffset.BandEvaluationsForTests = 0;
-            double devCap = MeshOffset.band_deviation(input, tree, onTol, 0.1, 0.005, 6, false, out int uncCap, null, extraCertDepth: 3);
-            long evalsExtra = MeshOffset.BandEvaluationsForTests;
-            Assert.Equal(65, uncCap);
-            Assert.True(devCap > 0.005 && devCap <= dev0 + 1e-12);
-            Assert.True(evalsExtra - evalsBase <= 262144 + 65 * 85, $"Extra evals exceeded cap: extra={evalsExtra - evalsBase}");
+            MeshOffset.band_deviation(input, tree, oneNearTol, 0.1, 0.005, 7, false, out int unc7Base, null, extraCertDepth: 0);
+            long evals7Base = MeshOffset.BandEvaluationsForTests;
+            MeshOffset.BandEvaluationsForTests = 0;
+            double dev7 = MeshOffset.band_deviation(input, tree, oneNearTol, 0.1, 0.005, 7, false, out int unc7, null, extraCertDepth: 3);
+            long evals7Extra = MeshOffset.BandEvaluationsForTests - evals7Base;
+            Assert.Equal(1, unc7Base);
+            Assert.Equal(1, unc7);
+            Assert.True(dev7 > 0.005);
+            Assert.True(evals7Extra < 524288L, $"Expected MaxExtraLeavesPerTri abort before exhausting budget: extra={evals7Extra}");
 
             // CancelF immediately skips extra certification (never falsely certifies).
             double devCan = MeshOffset.band_deviation(input, tree, AboveAt(1.1), 0.1, 0.035, 1, false, out int uncCan, null, extraCertDepth: 3, cancelF: () => true);
@@ -487,6 +505,15 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0.0, o.SuggestedCellSize);
             double rel = Math.Abs(o.VolumetricThickness - expected) / expected;
             Assert.True(rel <= 1e-12, $"got={o.VolumetricThickness:R}, want={expected:R}, rel={rel:R}");
+
+            // Subnormal side (< 2^-1022): vk clamps to 1022 so Pow2 stays within |k| <= 1022 and early refusal still fires.
+            const double sub = 1e-315;
+            DMesh3 subBox = DegenerateFamilies.Box(Vector3d.Zero, new Vector3d(sub, sub, sub));
+            var oSub = new MeshOffset(subBox, -1.0) { EarlyRefusalVolThicknessFactor = 0.8, UseParallel = false };
+            Assert.False(oSub.Compute());
+            Assert.Equal(MeshOffset.Status.NotResolved, oSub.ResultStatus);
+            Assert.True(oSub.EarlyRefusedVolThickness);
+            Assert.True(oSub.VolumetricThickness > 0, $"Subnormal box produced zero VolumetricThickness: {oSub.VolumetricThickness:R}");
         }
     }
 }

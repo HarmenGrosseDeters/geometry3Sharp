@@ -465,7 +465,9 @@ namespace gs
                 AxisAlignedBox3d mb = mesh.CachedBounds;
                 Vector3d vc = 0.5 * mb.Min + 0.5 * mb.Max;     // (halves first: no overflow when recentering was skipped for h < Pow2(-1000))
                 double vMaxDim = mb.MaxDim;
-                int vk = (vMaxDim > 0 && MathUtil.IsFinite(vMaxDim)) ? -Exponent(vMaxDim) : 0;
+                int vk = (vMaxDim > 0 && MathUtil.IsFinite(vMaxDim))
+                    ? (vMaxDim >= 2.2250738585072014e-308 ? -Exponent(vMaxDim) : 1022)
+                    : 0;
                 double vs = Pow2(vk), vsInv = Pow2(-vk);
                 double vol6 = 0, area = 0;
                 foreach (int t in mesh.TriangleIndices()) {
@@ -1000,7 +1002,7 @@ namespace gs
         /// <summary> extra split levels allowed strictly on qualifying depth-0 failing leaves (zero mesh change, same proven ExactInterval bound) </summary>
         const int ExtraCertifyDepth = 3;
         const int MaxExtraLeavesPerTri = 8192;
-        const long MaxTotalExtraEvals = 262144;
+        const long MaxTotalExtraEvals = 524288;
 
         internal static double band_deviation(DMesh3 input, DMeshAABBTree3 tree, DMesh3 surface, double d, double tol, int maxDepth, bool parallel,
             out int uncertified, List<int> badTriangles = null, int extraCertDepth = 0, Func<bool> cancelF = null)
@@ -1010,23 +1012,13 @@ namespace gs
             bool[] bad = new bool[tris.Length];
             // Overflow-proof: never compute maxDepth + extraCertDepth when maxDepth >= 12 (also prevents shallower re-run).
             int extra = (maxDepth >= 12 || extraCertDepth <= 0) ? 0 : Math.Min(extraCertDepth, 12 - maxDepth);
-            CertLeaf[][] triLeaves = extra > 0 ? new CertLeaf[tris.Length][] : null;
-            double[] triMaxCertDev = extra > 0 ? new double[tris.Length] : null;
             Action<int, BandQueryState> one = (ti, st) => {
                 Index3i t = surface.GetTriangle(tris[ti]);
                 Vector3d v0 = surface.GetVertex(t.a), v1 = surface.GetVertex(t.b), v2 = surface.GetVertex(t.c);
                 bool ok;
-                if (extra > 0) {
-                    if (st.Collector == null) st.Collector = new ExtraCertCollector();
-                    st.Collector.Reset();
-                }
                 dev[ti] = triangle_deviation(st, tree, v0, v1, v2, new Vector3d(1, 0, 0), new Vector3d(0, 1, 0), new Vector3d(0, 0, 1),
                     d, tol, maxDepth, default(SignWitness), -2, out ok);
                 bad[ti] = !ok;
-                if (extra > 0 && !ok && !st.Collector.Aborted && st.Collector.Leaves.Count > 0) {
-                    triLeaves[ti] = st.Collector.Leaves.ToArray();
-                    triMaxCertDev[ti] = st.Collector.MaxCertDev;
-                }
             };
             if (parallel) {
                 gParallel.ForRange(tris.Length, () => new BandQueryState(input), one);
@@ -1047,17 +1039,19 @@ namespace gs
             if (nan) return double.PositiveInfinity;
             if (uncertified == 0) return m;
             // #3134 K4 Step 1 (acute-tip certificate looseness, AUROC 0.789; 8/8 Wave C1 defects had sampled error < tol):
-            // when only a bounded count of triangles fail (<= 64 + tris/50), continue only their depth-0 leaves (where every leaf
-            // had centre <= tol) for up to `extra` more levels under the exact same proven stop rule (tighten = -2).
-            // Runs serially in deterministic (dev desc, index asc) order under a hard global eval budget and CancelF, guaranteeing
-            // bit-identical serial == parallel results, zero mesh change, and zero bound weakening.
+            // when only a bounded count of triangles fail (<= 64 + tris/50), collect and continue only their depth-0 leaves
+            // (where every leaf had centre <= tol) for up to `extra` more levels under the exact same proven stop rule (tighten = -2).
+            // Runs serially in deterministic (dev desc, index asc) order using a single reused collector (zero pass-1 allocation)
+            // under a hard global eval budget (MaxTotalExtraEvals) and CancelF, guaranteeing bit-identical serial == parallel results,
+            // zero mesh change, and zero bound weakening.
             if (extra > 0) {
                 int certCap = 64 + tris.Length / 50;
                 if (uncertified <= certCap) {
                     var certOrder = new List<int>(uncertified);
                     for (int i = 0; i < tris.Length; ++i)
-                        if (bad[i] && triLeaves[i] != null) certOrder.Add(i);
+                        if (bad[i]) certOrder.Add(i);
                     certOrder.Sort((a, b) => { int c = dev[b].CompareTo(dev[a]); return c != 0 ? c : a.CompareTo(b); });
+                    var collector = new ExtraCertCollector();
                     var st = new BandQueryState(input) { HasEvalBudget = true, EvalsRemaining = MaxTotalExtraEvals };
                     bool changed = false;
                     for (int idx = 0; idx < certOrder.Count; ++idx) {
@@ -1065,11 +1059,20 @@ namespace gs
                         int ti = certOrder[idx];
                         Index3i tr = surface.GetTriangle(tris[ti]);
                         Vector3d v0 = surface.GetVertex(tr.a), v1 = surface.GetVertex(tr.b), v2 = surface.GetVertex(tr.c);
-                        CertLeaf[] leaves = triLeaves[ti];
+                        collector.Reset();
+                        st.Collector = collector;
+                        st.BudgetExhausted = false;
+                        bool ignoredOk;
+                        triangle_deviation(st, tree, v0, v1, v2, new Vector3d(1, 0, 0), new Vector3d(0, 1, 0), new Vector3d(0, 0, 1),
+                            d, tol, maxDepth, default(SignWitness), -2, out ignoredOk);
+                        st.Collector = null;
+                        if (st.BudgetExhausted || (cancelF != null && cancelF())) break;
+                        if (collector.Aborted || collector.Leaves.Count == 0) continue;
+                        List<CertLeaf> leaves = collector.Leaves;
                         bool allOk = true;
                         bool completed = true;
                         double maxLeafDev = 0;
-                        for (int li = 0; li < leaves.Length; ++li) {
+                        for (int li = 0; li < leaves.Count; ++li) {
                             if (st.EvalsRemaining <= 0 || (cancelF != null && cancelF())) { completed = false; break; }
                             CertLeaf lf = leaves[li];
                             bool leafOk;
@@ -1081,7 +1084,7 @@ namespace gs
                             if (!leafOk || !(best <= tol)) allOk = false;
                         }
                         if (!completed) break;
-                        double newDev = Math.Max(triMaxCertDev[ti], maxLeafDev);
+                        double newDev = Math.Max(collector.MaxCertDev, maxLeafDev);
                         if (allOk && newDev <= tol) {
                             dev[ti] = newDev;
                             bad[ti] = false;
