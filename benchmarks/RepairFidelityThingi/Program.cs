@@ -105,6 +105,7 @@ static class Program
             row["repair_iou"] = repair.RepairVolumeIoU;
             row["flipped_by_nesting"] = repair.ComponentsFlippedByNesting;
             row["exact_reason"] = Head(repair.ExactResolveReason);
+            row["fallback_reason"] = Head(repair.FallbackReason);
             row["exact_rounds"] = repair.ExactResolveRoundsUsed;
             row["thin_removed"] = repair.ThinComponentsRemoved;
             row["used_input"] = repair.UsedInput;
