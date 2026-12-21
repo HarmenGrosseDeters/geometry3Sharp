@@ -191,3 +191,25 @@ Canaries (all pass): procedural cut of 10.8 Mio m3 inside a polygon returned exa
 **Art. 6 wording.** Read from the licence text published by Copernicus Data Space (`License-COPDEM-30.pdf`, through a fetch tool that returns a summary with quoted passages, not the PDF bytes; the page carries no version or date). 6(a) and 6(b) notices, the 6(c) disclaimer sentence and 6(d) no-endorsement agree with `CopernicusDem.AttributionNotice`, `ModifiedNotice`, `Disclaimer` and `NoEndorsement`; no change of the strings was indicated by the summary. **Open items (owner or a person with the PDF):** (1) verify the strings against the PDF itself, since only a summary with quoted passages was read; (2) decide how 6(e) flow-down and the Art. 2 "Subsequent User" status apply to a demo that fetches the data from a public mirror; (3) commercial use is not addressed by the page. Two points the licence adds, not yet in the demo: 6(e) flow-down (anyone who receives the demo and passes it on or communicates it must keep the notices; the demo shows them in its header, and the data itself is fetched by each user from the public bucket, nothing is redistributed from the repository), and Art. 2, where a user who did not get the data from the licensor directly is a "Subsequent User" (the AWS open-data bucket is such a mirror; the licence does not say how this works in practice). The page does not address commercial use. Not a licence change: no owner decision is raised, but a reading of the original PDF by a person remains the authority.
 
 **Fill check.** The OSM file (`landuse=quarry` and `landuse=landfill` in the Hambach area, osm_base 2026-12-15T06:30:21Z) holds three landfills (Deponie Bergheim Ahe, a power-station residue landfill, one unnamed small way); none is the Sophienhöhe or an internal dump of Hambach. So the registered pit-and-dump fill check cannot be run from this file, and Overpass is not reachable from this container to ask for the dump by name or tag. Open: a query for the Sophienhöhe and the internal dump areas (name and `natural`/`landuse=forest` tags, not only landfill), run where Overpass answers, then the in-pit-plus-dump fill/cut check of 5d.
+
+### 6.9 Threshold sweep and shifted-polygon null for 6.7 (run 2026-12-15, commit `4343a276a`; not pre-registered)
+
+Two of the checks that the counter-review of 6.7 left open. Same rasters, cell size, interval and outline as 6.7 (© OpenStreetMap contributors, ODbL). The harness is kept in the project files, not committed.
+
+**Threshold.** Cut inside the pit outline, fill in brackets, in Mio m3 a: 182.7 (143.5) for `T = 0 m`, 182.1 (143.0) for 4 m, 181.5 (142.7) for 8 m, 180.5 (141.7) for 16 m. The threshold moves the cut by less than 1.5 %.
+
+**Null.** The outer ring of the pit, shifted by a hand-chosen offset, `T = 8 m`. Cells outside the 20 km window are not counted, so most shifted polygons are partly cut off. The pit itself gives 3.81 Mio m3 a per km2.
+
+| Shift east, north (m) | Area in window (km2) | Cut (Mio m3 a) | Cut per km2 |
+|---|---|---|---|
+| -12000, 0 | 25.7 | 6.4 | 0.25 |
+| 0, -9000 | 35.3 | 0.7 | 0.02 |
+| 0, 9000 | 31.5 | 0.1 | 0.00 |
+| -8000, -8000 | 43.6 | 31.0 | 0.71 |
+| 8000, 8000 | 16.8 | 0.3 | 0.02 |
+
+A sixth shift (12000, 0) keeps only 0.5 km2 in the window and is not usable. All five usable shifts give a cut below the lower edge of the H4a band (77 Mio m3 a). The largest, to the south-west, reaches 31.0, a factor 2.5 below it; it probably covers the Inden pit or other earthworks, which was not checked. So the H4a band is not met by any polygon of this shape placed elsewhere in the block, as far as these shifts go.
+
+**Verdict for 6.7: order of magnitude, not validated; the interval dominates.** The threshold does not matter, but the interval alone moves the rate by a factor of about 1.5 (6.7), and neither check narrows that.
+
+**Weakest points:** the shifts are few and chosen by hand after the result of 6.7 was known, their areas differ, and the 1 m comparison on the pit walls and the classification of the cut outside the outline are still not done.
