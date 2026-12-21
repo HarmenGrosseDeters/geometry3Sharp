@@ -469,7 +469,7 @@ static partial class Program
             row[key + "_diam_over_diag"] = holeDiam / diag; row[key + "_loop_vertices"] = loop.VertexCount; row[key + "_removed"] = removed.Count;
             double removedArea = removed.Sum(t => mesh.GetTriArea(t));
             double meanLoopEdge = MeanLoopEdge(punched, loop);
-            foreach (string filler in new[] { "minimal", "smoothed", "smoothedc", "liepa", "biharmonic", "auto" }) {
+            foreach (string filler in new[] { "minimal", "smoothed", "smoothedc", "sx_u_L0", "sx_u_L1", "sx_u_L2", "sx_u_NL", "sx_u_A0", "sx_c_L0", "sx_c_L1", "sx_c_L2", "sx_c_NL", "sx_c_A0", "liepa", "biharmonic", "auto" }) {
                 string k = key + "_" + filler;
                 var m = new DMesh3(punched);
                 var loops = new MeshBoundaryLoops(m);
@@ -484,6 +484,18 @@ static partial class Program
                         }
                         case "smoothed": { var f = new SmoothedHoleFill(m, lp) { TargetEdgeLength = meanLoopEdge }; ok = f.Apply(); fillTris = f.FillTriangles; break; }
                         case "smoothedc": { var f = new SmoothedHoleFill(m, lp) { TargetEdgeLength = meanLoopEdge, ConstrainToHoleInterior = true }; ok = f.Apply(); fillTris = f.FillTriangles; break; }   // (probe #2749: constrained to the hole interior)
+                        case string sx when sx.StartsWith("sx_"): {   // (probe #2749 stage ladder: L0 initial fill only, L1 + remesh before, L2 + laplacian, NL full without laplacian, A0 full with SmoothAlpha 0; u unconstrained, c constrained)
+                            string[] pt = sx.Split('_');
+                            var f = new SmoothedHoleFill(m, lp) { TargetEdgeLength = meanLoopEdge, ConstrainToHoleInterior = pt[1] == "c" };
+                            switch (pt[2]) {
+                                case "L0": f.RemeshBeforeSmooth = false; f.EnableLaplacianSmooth = false; f.RemeshAfterSmooth = false; break;
+                                case "L1": f.EnableLaplacianSmooth = false; f.RemeshAfterSmooth = false; break;
+                                case "L2": f.RemeshAfterSmooth = false; break;
+                                case "NL": f.EnableLaplacianSmooth = false; break;
+                                case "A0": f.SmoothAlpha = 0; break;
+                            }
+                            ok = f.Apply(); fillTris = f.FillTriangles; break;
+                        }
                         case "liepa": { var f = new LiepaHoleFill(m, lp); ok = f.Apply(); fillTris = f.FillTriangles; break; }
                         case "biharmonic": { var f = new BiharmonicHoleFill(m, lp) { MaxFillTriangles = 200000 }; ok = f.Apply(); fillTris = f.FillTriangles; if (!ok) row[k + "_reason"] = Head(f.FailureReason); break; }
                         default: { var f = new AutoHoleFill(m, lp) { TargetEdgeLength = meanLoopEdge }; ok = f.Apply(); fillTris = f.FillTriangles; row[k + "_used"] = f.UsedFill; break; }
