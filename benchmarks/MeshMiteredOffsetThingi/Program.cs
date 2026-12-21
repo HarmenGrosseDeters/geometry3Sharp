@@ -77,6 +77,8 @@ static class Program
                 mesh = repair.Mesh;
             } catch (Exception e) {
                 row["error"] = Head(e.GetType().Name + ": " + e.Message);
+                string inner = InnerSummary(e);
+                if (inner != null) row["inner"] = inner;
                 Emit(row, "repair-failed");
                 return 0;
             }
@@ -138,6 +140,8 @@ static class Program
         }
         catch (Exception e) {
             row["error"] = Head(e.GetType().Name + ": " + e.Message);
+            string inner = InnerSummary(e);
+            if (inner != null) row["inner"] = inner;
             Emit(row, "error");
         }
         return 0;
@@ -220,6 +224,25 @@ static class Program
         return s.Length > max ? s.Substring(0, max) : s;
     }
 
+    static string InnerSummary(Exception e, int maxParts = 3)
+    {
+        if (e == null || e.InnerException == null) return null;
+        var parts = new List<string>();
+        if (e is AggregateException agg) {
+            foreach (Exception inner in agg.Flatten().InnerExceptions) {
+                if (parts.Count >= maxParts) break;
+                parts.Add(Head(inner.GetType().Name + ": " + inner.Message, 120));
+            }
+        } else {
+            Exception cur = e.InnerException;
+            while (cur != null && parts.Count < maxParts) {
+                parts.Add(Head(cur.GetType().Name + ": " + cur.Message, 120));
+                cur = cur.InnerException;
+            }
+        }
+        return parts.Count > 0 ? Head(string.Join(" | ", parts), 360) : null;
+    }
+
     static string Opt(string[] args, string name)
     {
         int i = Array.IndexOf(args, name);
@@ -293,6 +316,8 @@ static class Program
                 }
             } catch (Exception e) {
                 row["error"] = Head(e.GetType().Name + ": " + e.Message);
+                string inner = InnerSummary(e);
+                if (inner != null) row["inner"] = inner;
                 v = "error";
             }
             long ms = row.TryGetValue("ms", out object mv) ? (long)mv : long.MaxValue;
