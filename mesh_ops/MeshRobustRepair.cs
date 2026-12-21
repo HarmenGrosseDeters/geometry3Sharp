@@ -1899,6 +1899,7 @@ namespace gs
             } else {
                 var repair = new MeshAutoRepair(Mesh) { PostRepairCleanup = true, InvertedCache = applyCache?.Inverted };
                 ConfigureRepair?.Invoke(repair);
+                if (ProbeTrace != null) repair.OnStage = (n, sm) => ProbeTrace("auto " + n, sm);
                 if (frameScale != 1) {
                     // lengths the caller set are in its units: into the frame (a default value stays the default, which is relative)
                     if (repair.ToleranceMode == MeshAutoRepair.ToleranceModes.Absolute || repair.RepairTolerance != MathUtil.ZeroTolerancef)

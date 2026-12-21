@@ -273,6 +273,7 @@ namespace gs
              * TODO: maybe we need to repair orientation first? if we want to use MWN...
              */
 			do_remove_inside();
+			stage("start_after_remove_inside");
                 if (Cancelled()) return false;
 
             int repeat_count = 0;
