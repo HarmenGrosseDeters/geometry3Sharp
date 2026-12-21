@@ -3351,6 +3351,35 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0.0, AutoMineCoordinator.MeanFaceHeightM(flat, stations, 120.0), 6);
         }
 
+        [Theory]
+        [InlineData(400_000.0)]
+        [InlineData(64_000.0)]
+        public void HighDumpMove_OverWavyGround_IsGradedUsable_AndBoundedByDozerTime(double bound)
+        {
+            // doc 9.14: a high-dump bench move over ground waving 8 m (period ~94 m) was graded to the grade limit only, then judged too rough, so the
+            // real ground was graded and no move followed (the earthwork was charged to a later move: the -23 % case of 9.6). Now the track is graded
+            // to the roughness contract on a copy first; it is usable, and the R3 bound refuses it without touching the real ground when too costly
+            var store = MineTestTerrain.FromFunction(2, (x, y) => Math.Abs(y - 300.0) < 6.0 ? 40.0 : 40.0 + 8.0 * Math.Max(0.0, Math.Sin(x / 15.0)));
+            var net = new ConveyorNetwork();
+            net.BuildTopology(store, new Vector2(700f, 750f), new List<Vector2> { new Vector2(200f, 300f), new Vector2(800f, 300f) });
+            var sp = new SpreaderAgent { Mode = DumpMode.Hochschuettung, TargetLiftM = 10.0, MaxShiftEarthworkM3 = bound };
+            sp.ResetToConveyor(store, net.DumpBenchSegment);
+            Assert.False(sp.IsSelfBuiltTrackReady(store, net.DumpBenchSegment, 24f));   // the ground as it is is too rough
+            var probe = new Vector2(500f, 300f + 24f);
+            double before = store.SampleHeight(probe.X, probe.Y);
+            bool ok = sp.MoveTrackReady(store, net.DumpBenchSegment, 24f, new List<int>());
+            if (bound > 100_000.0) {
+                Assert.True(ok, sp.SelfBuiltReason);
+                Assert.True(sp.LastShiftEarthworkM3 > SpreaderAgent.ShiftEarthworkBoundM3, $"{sp.LastShiftEarthworkM3:F0}");   // the case the bound is for
+                Assert.True(sp.IsSelfBuiltTrackReady(store, net.DumpBenchSegment, 24f), sp.SelfBuiltReason);
+            } else {
+                Assert.False(ok);
+                Assert.Equal(1, sp.ShiftsRefusedByBound);
+                Assert.True(sp.LastRefusedShiftEarthworkM3 > bound);
+                Assert.Equal(before, store.SampleHeight(probe.X, probe.Y), 9);   // refused on the copy: the real ground is untouched
+            }
+        }
+
         [Fact]
         public void ShiftCapacity_DeepPit_UsesMeasuredRoomNotTheModelStrip()
         {

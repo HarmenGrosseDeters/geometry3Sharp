@@ -2382,7 +2382,7 @@ namespace LigniteDesktop
                     DumpToRight = chosenDumps[j].dumpRight
                 };
                 if (CitedSpreaderClass) agent.CapacityBankM3PerHour = CitedRatings.SpreaderLooseM3PerHour / SpreaderAgent.SwellFactor;
-                agent.AdvanceOnlyWhenArcFull = SpreaderSlewingBlocks;
+                agent.AdvanceOnlyWhenArcFull = SpreaderSlewingBlocks; if (BoundShiftEarthwork) agent.MaxShiftEarthworkM3 = SpreaderAgent.ShiftEarthworkBoundM3; agent.GradeToChord = ShiftGradeToChord;
                 agent.ResetToConveyor(store, seg);
                 using (SimPerfCensus.Measure("UpdateBswAndSpreader"))
                     net.UpdateBswAndSpreader(store, agent.BswPos, agent.Pos, sid);
@@ -2866,7 +2866,7 @@ namespace LigniteDesktop
                     DumpToRight = chosenDumps[j].dumpRight
                 };
                 if (CitedSpreaderClass) agent.CapacityBankM3PerHour = CitedRatings.SpreaderLooseM3PerHour / SpreaderAgent.SwellFactor;
-                agent.AdvanceOnlyWhenArcFull = SpreaderSlewingBlocks;
+                agent.AdvanceOnlyWhenArcFull = SpreaderSlewingBlocks; if (BoundShiftEarthwork) agent.MaxShiftEarthworkM3 = SpreaderAgent.ShiftEarthworkBoundM3; agent.GradeToChord = ShiftGradeToChord;
                 agent.ResetToConveyor(store, seg);
                 using (SimPerfCensus.Measure("UpdateBswAndSpreader"))
                     net.UpdateBswAndSpreader(store, agent.BswPos, agent.Pos, sid);
@@ -3032,6 +3032,7 @@ namespace LigniteDesktop
             using (SimPerfCensus.Measure("ConveyorStep"))
                 net.Step(simDt, sid => _spreaderById.TryGetValue(sid, out var sp) ? sp : null);
 
+            _simSeconds += simDt;
             foreach (var (sid, _, agent, bench) in Spreaders) {
                 if (!_spreaderFlowApplied.Contains(agent)) {
                     _spreaderFlowApplied.Add(agent);
@@ -3045,6 +3046,12 @@ namespace LigniteDesktop
                 foreach (int t in dt) touched.Add(t);
                 if (MeasuredStripCapacity && double.IsNaN(agent.MeasuredStripLooseM3)) agent.MeasuredStripLooseM3 = DumpRoomM3(store, bench.Points, agent.DumpToRight, agent.Mode == DumpMode.Hochschuettung);
                 bool planned = agent.PlannedShiftDue(ShiftCapacityLooseM3(MeasuredStripCapacity, agent.MeasuredStripLooseM3, StripCapacityLooseM3(bench.LengthM)));
+                // canary hook: every ForceShiftEveryHours a spreader tries to move its bench (the move is priced and bounded as any other), so
+                // later moves run onto rougher ground; the clock restarts at each move
+                if (!double.IsNaN(ForceShiftEveryHours)) {
+                    if (!_lastForcedMoveS.TryGetValue(sid, out double t0) || GetSpreaderShiftCount(sid) != _forcedMoveCount.GetValueOrDefault(sid)) { _lastForcedMoveS[sid] = _simSeconds; _forcedMoveCount[sid] = GetSpreaderShiftCount(sid); t0 = _simSeconds; }
+                    if (_simSeconds - t0 >= ForceShiftEveryHours * 3600.0) planned = true;
+                }
                 bool stuck = agent.IsStuckForShift || planned;
                 if (stuck) agent.ResetStuckStreak();   // retry the move once an hour at most
                 if (agent.ConsumePassWrapped() || stuck) {
@@ -3137,6 +3144,15 @@ namespace LigniteDesktop
         public FaceAdvanceModel DumpStrip { get; set; } = new FaceAdvanceModel();
         /// <summary> The planned dump-bench move is due at a share of the strip room MEASURED along the bench (DumpRoomM3), not of the 25 m x 60 m model strip, which a deep dump into a pit exceeds several times (concept doc 9.13i). Off: the model strip (before 9.13i). </summary>
         public bool MeasuredStripCapacity { get; set; } = true;
+        /// <summary> R3 (concept doc 9.14): a dump bench move is refused when its dozer earthwork is above one shift of the crew (<see cref="SpreaderAgent.ShiftEarthworkBoundM3"/>); off = the old 400,000 m3 cap. </summary>
+        public bool BoundShiftEarthwork { get; set; } = true;
+        /// <summary> Doc 9.14: a moved track is graded to its roughness contract, on a copy first (SpreaderAgent.GradeToChord). False: the old grading (before 9.14). </summary>
+        public bool ShiftGradeToChord { get; set; } = true;
+        /// <summary> Test/canary hook: a spreader tries to move its bench once this many simulated hours passed since its last move (NaN = never). </summary>
+        public double ForceShiftEveryHours { get; set; } = double.NaN;
+        readonly Dictionary<string, double> _lastForcedMoveS = new Dictionary<string, double>();
+        readonly Dictionary<string, int> _forcedMoveCount = new Dictionary<string, int>();
+        double _simSeconds;
         /// <summary> The strip capacity the planned move is judged against: the measured room when on and measured (positive), else the model strip. </summary>
         internal static double ShiftCapacityLooseM3(bool measuredOn, double measuredLooseM3, double modelLooseM3)
             => measuredOn && !double.IsNaN(measuredLooseM3) && measuredLooseM3 > 0.0 ? measuredLooseM3 : modelLooseM3;
