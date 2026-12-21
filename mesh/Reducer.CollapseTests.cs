@@ -16,20 +16,7 @@ namespace g3
         // (later bounds are never larger: the bound is the stricter one)
         void ensure_min_collapse_area()
         {
-            MinCollapseTriangleArea = 0;
-            double rel = MinCollapseTriangleAreaRelative;
-            if (!(rel > 0))
-                return;
-            AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
-            foreach (int tid in mesh.TriangleIndices()) {
-                Index3i t = mesh.GetTriangle(tid);
-                box.Contain(mesh.GetVertex(t.a)); box.Contain(mesh.GetVertex(t.b)); box.Contain(mesh.GetVertex(t.c));
-            }
-            if (!(box.Max.x >= box.Min.x))
-                return;
-            double d2 = (box.Max - box.Min).LengthSquared;
-            if (d2 > 0 && !double.IsInfinity(d2))
-                MinCollapseTriangleArea = rel * d2;
+            MinCollapseTriangleArea = min_area_from_bounds(MinCollapseTriangleAreaRelative);
         }
 
         void ensure_reference_normals()
