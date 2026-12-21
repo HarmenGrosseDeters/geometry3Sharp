@@ -60,6 +60,19 @@ static partial class Program
                 motions.Add((name, h));
             }
         }
+        foreach (var (name, h) in motions.Where(m => m.name == "mod_bend" || m.name == "demo_bend100" || m.name == "demo_twist100")) {   // #2708 follow-up: the smallest trial of ComputePath's first step, t = 1/512
+            var hs = new Dictionary<int, Vector3d>(); foreach (var kv in h) { var r0 = mesh.GetVertex(kv.Key); hs[kv.Key] = r0 + (1.0 / 512) * (kv.Value - r0); }
+            var rr = new ArapMeshDeformer(mesh).Compute(hs); string k = name + "_tiny_"; if (rr.Mesh == null) { row[k + "status"] = rr.Status.ToString(); continue; }
+            double mx = 0; var end1 = new Vector3d[mesh.MaxVertexID]; foreach (int v in mesh.VertexIndices()) { end1[v] = rr.Mesh.GetVertex(v); mx = Math.Max(mx, (end1[v] - mesh.GetVertex(v)).Length); }
+            row[k + "status"] = rr.Status.ToString(); row[k + "move_edges"] = mx / meanEdge; row[k + "handle_move_edges"] = hs.Max(kv => (kv.Value - mesh.GetVertex(kv.Key)).Length) / meanEdge;
+            row[k + "end_clean"] = !MeshRepairMetrics.HasSelfIntersections(rr.Mesh);
+            foreach (bool exact in new[] { false, true }) {
+                var sw2 = new MeshSweepCollision(mesh, end1) { Parallel = false, CollectAll = false, ExactCertification = exact };
+                var st2 = sw2.Compute(); string kk = k + (exact ? "exact_" : "cons_");
+                row[kk + "status"] = st2.ToString(); row[kk + "toi"] = sw2.EarliestTimeOfImpact.ToString("g6"); row[kk + "contacts"] = sw2.Contacts.Count;
+                if (sw2.Contacts.Count > 0) { var c = sw2.Contacts[0]; row[kk + "kind"] = c.Kind.ToString(); row[kk + "pair_status"] = c.Result.Status.ToString(); row[kk + "near_time"] = c.Result.NearContactTime.ToString("g6"); if (exact) row[kk + "exact_time"] = c.ExactTime.ToString(); }
+            }
+        }
         foreach (var (name, h) in motions) {
             string t = name + "_";
             double step = 0; foreach (var kv in h) step = Math.Max(step, (kv.Value - mesh.GetVertex(kv.Key)).Length);
