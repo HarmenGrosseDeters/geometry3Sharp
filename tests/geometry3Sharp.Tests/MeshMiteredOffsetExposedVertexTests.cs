@@ -33,9 +33,13 @@ namespace geometry3Sharp.Tests
             // two ridges: the edges to the first and the last ring vertex are nearly opposite (179.95 and 179.77 degrees)
             new[] { new Vector3d(0, 0, 0), new Vector3d(-0.001, -1.23, 0), new Vector3d(1.297, -0.71, -0.21), new Vector3d(0, 2.75, 0), new Vector3d(0.218, -0.31, -2) },
             new[] { new Vector3d(0, 0, 0), new Vector3d(-0.005, -2.05, 0.04), new Vector3d(0.671, -1.61, -0.24), new Vector3d(1.288, 0.63, -0.23), new Vector3d(-0.003, 2.1, -0.04), new Vector3d(-0.864, -0.49, -2) },
-            // two ridges next to a nearly flat fan (shifted patch planes); see Outward_RidgeNextToShiftedPatch
+            // four nearly straight ridges next to a nearly flat fan (shifted patch planes); see Outward_NearlyStraightRidge
             new[] { new Vector3d(0, 0, 0), new Vector3d(-0.001208, -1.021994, 4.8491318750955894E-05), new Vector3d(1.088929, -1.337071, -0.04266120751408193), new Vector3d(1.346443, -0.191827, -0.05281506726294612), new Vector3d(0.684855, 1.258182, -0.026905679635480448), new Vector3d(-0.001212, 1.328969, -8.944397344015876E-06), new Vector3d(0.115345, -0.136383, -2) },
             new[] { new Vector3d(0, 0, 0), new Vector3d(-1.4E-05, -2.778774, 1.3137861181737973E-06), new Vector3d(1.479679, -2.94059, -0.25513903151565204), new Vector3d(1.114381, -2.114663, -0.19210396957058334), new Vector3d(0.564491, -0.041055, -0.09732111238876474), new Vector3d(-9E-05, 1.136111, 9.450006912746997E-06), new Vector3d(-0.527155, -0.222507, -2) },
+            new[] { new Vector3d(0, 0, 0), new Vector3d(-4.1E-05, -3.117226, -2.6136380088647716E-06), new Vector3d(0.779813, -0.74341, -0.2209108935677221), new Vector3d(0.603044, 2.539174, -0.17079222598559865), new Vector3d(-2E-05, 3.504029, 9.921954391362957E-06), new Vector3d(0.511429, 0.118901, -2) },
+            new[] { new Vector3d(0, 0, 0), new Vector3d(-3E-06, -2.622467, 1.1476883781623495E-05), new Vector3d(0.555531, -0.555032, -0.041257229675958705), new Vector3d(1.302915, 0.656938, -0.09676569566809415), new Vector3d(0.840815, 1.980121, -0.062436302765851395), new Vector3d(-4E-06, 1.983804, -8.939692816221287E-06), new Vector3d(0.03875, 0.241974, -2) },
+            // a ridge whose tip is between the miter limit and the clipping box
+            new[] { new Vector3d(0, 0, 0), new Vector3d(-0.008502, -1.483807, 6.1944103903113584E-09), new Vector3d(0.669681, 0.91482, -0.10944797340539912), new Vector3d(0.639936, 1.781119, -0.10458665997841211), new Vector3d(-0.007866, 2.244072, 1.4767984597952713E-08), new Vector3d(-1.239206, -0.451088, -2) },
         };
 
         static DMesh3 Shape(int i)
@@ -109,12 +113,14 @@ namespace geometry3Sharp.Tests
             AssertGoodOffset(Run(m, Inward, d), m, $"cavity {shape} d {d}");
         }
 
-        // Shape 6: the corner needs the largest overlap margin that bounds it (with the smallest one a gap stays open: "below 0.9 d").
-        // Shape 7: the corner must end within the miter limit (a bounded but longer tip: "exceeds mitered offset bound").
+        // The corner keeps its full overlap margin and its tip ends at the offset plane of the steep side. Margins small enough to shorten the tip left gaps on these shapes
+        // (shape 6 below 0.9 d; shapes 8 and 9 a Success at 0.94 and 0.91 d that the oracle rejects), the uncut tip of shape 7 exceeded the miter bound.
         [Theory]
         [InlineData(6, 0.021)]
         [InlineData(7, 0.068)]
-        public void Outward_RidgeNextToShiftedPatch(int shape, double d)
+        [InlineData(8, 0.052)]
+        [InlineData(9, 0.037)]
+        public void Outward_NearlyStraightRidge(int shape, double d)
         {
             DMesh3 m = Shape(shape);
             AssertGoodOffset(Run(m, Outward, d), m, $"shape {shape} d {d}");
@@ -129,6 +135,7 @@ namespace geometry3Sharp.Tests
         [InlineData(5, 0.02)]
         [InlineData(5, 0.036)]
         [InlineData(5, 0.1)]
+        [InlineData(10, 0.019)]
         public void Outward_RidgeVertexCornerHasNoTip(int shape, double d)
         {
             DMesh3 m = Shape(shape);
@@ -143,13 +150,30 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // the corner grows to the clipping box along each axis in turn (cyclic permutations of the coordinates keep the orientation)
+        [Theory]
+        [InlineData(1)]
+        [InlineData(2)]
+        public void Outward_VertexGetsItsCorner_AlongEveryAxis(int shift)
+        {
+            for (int i = 0; i < Shapes.Length; ++i) {
+                DMesh3 m = Shape(i);
+                foreach (int v in m.VertexIndices()) {
+                    Vector3d p = m.GetVertex(v);
+                    m.SetVertex(v, shift == 1 ? new Vector3d(p.z, p.x, p.y) : new Vector3d(p.y, p.z, p.x));
+                }
+                double d = i == 6 ? 0.021 : i == 7 ? 0.068 : i == 9 ? 0.037 : i == 10 ? 0.019 : 0.05;
+                AssertGoodOffset(Run(m, Outward, d), m, $"shape {i} shift {shift}");
+            }
+        }
+
         // the same corner whatever the frame; the power-of-two scalings bit for bit
         [Theory]
         [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
         public void Outward_SameInEveryFrame(string name)
         {
             Similarity s = Similarity.ByName(name);
-            for (int i = 0; i < Shapes.Length; ++i) {
+            for (int i = 0; i < 8; ++i) {
                 const double d = 0.05;
                 DMesh3 m = Shape(i), t = Invariance.Transformed(m, s);
                 MeshMiteredOffset a = Run(m, Outward, d), b = Run(t, Outward, d * s.Scale);

@@ -1264,7 +1264,7 @@ namespace gs
                             }
                         } else if (emit_vertex_corner_clipped(combined, v, umb, umbSet, workVerts, tris, faceNormal, patchId, +1.0,
                             posExtraPlanes, bndAtV, dWork, MiterLimit, ref nonPositivePolyhedron, combinedKinds, pplanes,
-                            certifiedOctree, out droppedCorner, ref cutBackCorners)) {
+                            certifiedOctree, out droppedCorner, edgeInc, ref cutBackCorners)) {
                             if (droppedCorner) {
                                 OctreeDroppedCorners++;
                             } else {
@@ -1293,7 +1293,7 @@ namespace gs
                             }
                         } else if (emit_vertex_corner_clipped(combined, v, umb, umbSet, workVerts, tris, faceNormal, patchId, -1.0,
                             negExtraPlanes, bndAtV, dWork, MiterLimit, ref nonPositivePolyhedron, combinedKinds, pplanes,
-                            certifiedOctree, out droppedCorner, ref cutBackCorners)) {
+                            certifiedOctree, out droppedCorner, edgeInc, ref cutBackCorners)) {
                             if (droppedCorner) {
                                 OctreeDroppedCorners++;
                             } else {
@@ -2852,7 +2852,7 @@ namespace gs
             return u < v ? ((long)u << 32) | (uint)v : ((long)v << 32) | (uint)u;
         }
 
-        static void add_edge_inc(Dictionary<long, List<HalfEdgeInc>> edgeInc, int u, int v, int opp, int tri)
+        internal static void add_edge_inc(Dictionary<long, List<HalfEdgeInc>> edgeInc, int u, int v, int opp, int tri)
         {
             long key = edge_key(u, v);
             if (!edgeInc.TryGetValue(key, out var list)) {
@@ -3994,7 +3994,7 @@ namespace gs
             Vector3d[] workVerts, List<Index3i> tris, Vector3d[] faceNormals, int[] patchId, double side,
             List<(Vector3d n, double rhs)> extraPlanes, List<(int tri, int otherVert, int oppVert)> bndAtV,
             double d, double miterLimit, ref bool nonPositivePolyhedron, List<byte> outTriKinds, PatchPlanes pp,
-            CertifiedOctree dropOctree, out bool droppedByOctree, ref int cutBackCorners)
+            CertifiedOctree dropOctree, out bool droppedByOctree, Dictionary<long, List<HalfEdgeInc>> edgeInc, ref int cutBackCorners)
         {
             droppedByOctree = false;
             // 1. Collect deduplicated face normals and extra bevel/partner planes for this umbrella.
@@ -4246,22 +4246,22 @@ namespace gs
                 //     patch plane meets a nearly parallel one: the common point of three planes lies far out along an edge, and the edge planes were relaxed to reach it;
                 //   - two edges of the vertex are nearly opposite (a vertex a little off a straight ridge): the overlap margin of their edge planes opens a long flat tip between them.
                 // Without a corner the vertex stays exposed: a gap down to the input surface. Coverage does not need the relaxation (part 2 of the argument above holds at the unrelaxed
-                // rhs), so the corner is cut back with the unrelaxed edge planes, then with 1/8, 1/64, ... of their margin until it ends within the miter limit (a longer tip sticks out
-                // of the offset). The largest margin that does it is taken: with a tiny margin alone, gaps of 0.6 to 0.8 d stayed at vertices next to shifted patch planes (a sweep, 5 of
-                // 217 vertices). The margin stays positive (part 3). A corner that is unbounded at the smallest margin is rejected.
-                double margin = 1.0;
-                for (int step = 0; step < CornerMarginSteps; ++step, margin *= 0.125) {
-                    for (int i = 0; i < rawEdgePlanes.Count; ++i) {
-                        if (!clip_corner(rawEdgePlanes[i].dir, rawEdgePlanes[i].rhs * margin, clipEps, slabKind))
+                // rhs), so the corner is cut back with the unrelaxed edge planes. A tip that is still longer than the miter limit is cut by the offset plane of the face across the ridge,
+                // where the offset ends. Smaller overlap margins also shorten the tip, but a margin below the rounding noise of the patch planes leaves gaps (0.6 to 0.98 d in a sweep).
+                for (int i = 0; i < rawEdgePlanes.Count; ++i) {
+                    if (!clip_corner(rawEdgePlanes[i].dir, rawEdgePlanes[i].rhs, clipEps, slabKind))
+                        return false;
+                }
+                used = poly.CollectUsedVertexIndices();
+                if (max_reach(poly, used) > miterLimit * (1.0 + 1e-5)) {
+                    for (int i = 0; i < umbrella.Count; ++i) {
+                        if (ridge_plane_across(v, tris[umbrella[i]], umbrella[i], edgeInc, workVerts, faceNormals, side, d, out Vector3d n, out double rhs)
+                            && !clip_corner(n, rhs, clipEps, outerKind))
                             return false;
                     }
                     used = poly.CollectUsedVertexIndices();
-                    if (used.Count < 4)
-                        return false;
-                    if (max_reach(poly, used) <= miterLimit * (1.0 + 1e-5))
-                        break;
                 }
-                if (reaches_box(poly, used, boundLimit))
+                if (used.Count < 4 || reaches_box(poly, used, boundLimit))
                     return false;
                 cutBackCorners++;
             }
@@ -4299,8 +4299,25 @@ namespace gs
                 dropOctree: dropOctree, droppedByOctree: out droppedByOctree);
         }
 
-        // Overlap margins tried for a corner that has to be cut back: 1, 1/8, ..., 1/4096 of the margin of its edge planes.
-        const int CornerMarginSteps = 5;
+        /// <summary>
+        /// (#2363) The offset plane (in units of d, relative to v) of the face across the edge opposite to v in the triangle f, if that edge is a manifold edge and v lies on the inner side of
+        /// the face (a ridge as seen from the offset side): the offset of the solid near v ends there. Cutting a corner with it cannot open a gap: v is height >= 0 below the face, so every
+        /// point within 1 of v satisfies n . p <= 1 <= rhs.
+        /// </summary>
+        internal static bool ridge_plane_across(int v, Index3i f, int tri, Dictionary<long, List<HalfEdgeInc>> edgeInc, Vector3d[] workVerts, Vector3d[] faceNormals, double side, double d,
+            out Vector3d n, out double rhs)
+        {
+            n = Vector3d.Zero;
+            rhs = 0;
+            int a = f.a == v ? f.b : f.a, b = f.c == v ? f.b : f.c;
+            Vector3d da = workVerts[a] - workVerts[v], db = workVerts[b] - workVerts[v];
+            if (!edgeInc.TryGetValue(edge_key(a, b), out var inc) || inc.Count != 2)
+                return false;
+            n = side * faceNormals[inc[0].tri == tri ? inc[1].tri : inc[0].tri];
+            double height = Math.Max(n.Dot(da), n.Dot(db)) / d;
+            rhs = 1.0 + height;
+            return height >= 0 && n.LengthSquared > 0.5;
+        }
 
         static double max_reach(ConvexPolyhedron poly, List<int> used)
         {

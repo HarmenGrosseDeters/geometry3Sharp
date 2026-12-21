@@ -1,4 +1,5 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
+using System.Collections.Generic;
 using g3;
 using gs;
 using Xunit;
@@ -56,6 +57,42 @@ namespace geometry3Sharp.Tests
             var op = new MeshMiteredOffset { Mesh = m, Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = 0.181 };
             Assert.False(op.Compute());
             Assert.Equal(0, op.CutBackCornerCount);
+        }
+
+        // The cutting plane of a tip is the offset plane of the face across the edge opposite to the vertex: it holds the points of that face moved out by d. No plane where the vertex lies
+        // outside that face (a valley), on a boundary edge, or for a face without a normal. An end-to-end test cannot see a plane that lies too close, the ridge wedges cover the same region.
+        [Theory]
+        [InlineData(+1.0)]
+        [InlineData(-1.0)]
+        public void RidgePlaneAcross_IsTheOffsetPlaneOfTheOtherFace(double side)
+        {
+            const double d = 0.25;
+            // the triangle (0, 1, 2) in z = 0 and the face (1, 3, 2) across its edge, bent down by 0.7 (a ridge from above); from below the same face bent up is the ridge
+            var verts = new[] { new Vector3d(1, 2, 3), new Vector3d(1.5, 1, 3), new Vector3d(1.5, 3.5, 3), new Vector3d(2, 2, 3 - 0.7 * side) };
+            var tris = new[] { new Index3i(0, 1, 2), new Index3i(1, 3, 2) };
+            var normals = new Vector3d[2];
+            var inc = new Dictionary<long, List<MeshMiteredOffset.HalfEdgeInc>>();
+            for (int t = 0; t < 2; ++t) {
+                Index3i f = tris[t];
+                normals[t] = MathUtil.Normal(verts[f.a], verts[f.b], verts[f.c]);
+                MeshMiteredOffset.add_edge_inc(inc, f.a, f.b, f.c, t);
+                MeshMiteredOffset.add_edge_inc(inc, f.b, f.c, f.a, t);
+                MeshMiteredOffset.add_edge_inc(inc, f.c, f.a, f.b, t);
+            }
+
+            foreach (Index3i f in new[] { new Index3i(0, 1, 2), new Index3i(2, 0, 1), new Index3i(1, 2, 0) }) {
+                Assert.True(MeshMiteredOffset.ridge_plane_across(0, f, 0, inc, verts, normals, side, d, out Vector3d n, out double rhs));
+                foreach (int w in new[] { 1, 2, 3 }) {
+                    Vector3d onOffset = verts[w] + side * d * normals[1];
+                    Assert.Equal(rhs, n.Dot((onOffset - verts[0]) / d), 1e-12);
+                }
+                Assert.True(rhs > 1.5);
+            }
+
+            Assert.False(MeshMiteredOffset.ridge_plane_across(0, tris[0], 0, inc, verts, normals, -side, d, out _, out _));   // a valley from the other side
+            Assert.False(MeshMiteredOffset.ridge_plane_across(3, tris[1], 1, inc, verts, new[] { Vector3d.Zero, normals[1] }, side, d, out _, out _));
+            inc.Clear();
+            Assert.False(MeshMiteredOffset.ridge_plane_across(0, tris[0], 0, inc, verts, normals, side, d, out _, out _));
         }
     }
 }
