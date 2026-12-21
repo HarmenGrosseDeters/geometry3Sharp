@@ -79,7 +79,7 @@ if (!free.Ok)
 
 - **Example:** [ConvexPartition2dExample.cs](../examples/ConvexPartition2dExample.cs)
 - **What it does:** `ConvexPartition2d.HertelMehlhorn` splits a `GeneralPolygon2d` (holes allowed) or the domain of a `ConstrainedMesh2` into convex pieces: it triangulates, then drops every diagonal whose removal leaves an angle of at most 180 degrees at both ends (exact orientation tests). The pieces are unions of triangles, so no point is constructed and they tile the polygon exactly.
-- **Guarantees & limits:** Pieces are counter-clockwise and strictly convex; `KeepCollinearVertices` keeps collinear corners so the pieces share all end points (default drops them, which can leave T junctions between pieces). The count is at most `2r - h + 1` for `r` reflex vertices and `h` holes; the partition is not minimal and depends on the triangulation. Constraint segments inside the domain are never removed. Not the 3D `MeshConvexDecomposition`.
+- **Guarantees & limits:** Pieces are counter-clockwise and strictly convex; `KeepCollinearVertices` keeps collinear corners so the pieces share all end points (default drops them, which can leave T junctions between pieces). For a polygon the count is at most `2r - h + 1` for `r` reflex vertices and `h` holes (interior vertices of a mesh are not covered). The partition is not minimal and depends on the triangulation and the point order of the input. Constraint segments inside the domain are never removed. Not the 3D `MeshConvexDecomposition`.
 
 ---
 

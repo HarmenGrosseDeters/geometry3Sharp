@@ -60,9 +60,22 @@ namespace geometry3Sharp.Tests
                 Assert.True(p.VertexCount >= 3);
                 for (int i = 0; i < p.VertexCount; ++i)
                     Assert.True(ExactPredicates.Orient2d(p[i], p[(i + 1) % p.VertexCount], p[(i + 2) % p.VertexCount]) > 0, "piece is not strictly convex");
+                AssertOneTurn(p);
                 twice += TwiceArea(p.Vertices.ToList());
             }
             Assert.Equal(TwiceDomainArea(g), twice);
+        }
+
+        /// <summary> Left turns only and one full turn in all: the ring is simple. </summary>
+        static void AssertOneTurn(Polygon2d p)
+        {
+            double turn = 0;
+            for (int i = 0; i < p.VertexCount; ++i)
+            {
+                Vector2d d0 = p[(i + 1) % p.VertexCount] - p[i], d1 = p[(i + 2) % p.VertexCount] - p[(i + 1) % p.VertexCount];
+                turn += Math.Atan2(d0.x * d1.y - d0.y * d1.x, d0.Dot(d1));
+            }
+            Assert.Equal(2 * Math.PI, turn, 6);
         }
 
         static void CheckConformingTiling(ConvexPartition2dResult res)
@@ -210,12 +223,51 @@ namespace geometry3Sharp.Tests
             Assert.Equal(2 * 64, res.Pieces.Sum(p => TwiceArea(p.Vertices.ToList())));
         }
 
+        static void CheckMeshWithInteriorPoints(Vector2d[] interior)
+        {
+            var input = new ConstrainedMesh2Input();
+            input.Points.AddRange(new[] { new Vector2d(0, 0), new Vector2d(8, 0), new Vector2d(8, 8), new Vector2d(0, 8) });
+            input.Points.AddRange(interior);
+            input.Rings.Add(new Mesh2Ring(new[] { 0, 1, 2, 3 }));
+            var mesh = new ConstrainedDelaunayMesh2().Compute(input).Mesh;
+            foreach (bool keepCollinear in new[] { false, true })
+            {
+                var res = ConvexPartition2d.HertelMehlhorn(mesh, new ConvexPartition2dOptions { KeepCollinearVertices = keepCollinear });
+                Assert.True(res.Ok, res.Detail);
+                double twice = 0;
+                foreach (int[] ids in res.PieceVertices) Assert.Equal(ids.Length, ids.Distinct().Count());
+                foreach (Polygon2d p in res.Pieces)
+                {
+                    for (int i = 0; i < p.VertexCount; ++i)
+                    {
+                        int o = ExactPredicates.Orient2d(p[i], p[(i + 1) % p.VertexCount], p[(i + 2) % p.VertexCount]);
+                        Assert.True(keepCollinear ? o >= 0 : o > 0, "piece is not convex");
+                    }
+                    AssertOneTurn(p);
+                    twice += TwiceArea(p.Vertices.ToList());
+                }
+                Assert.Equal(128.0, twice);
+                if (keepCollinear) CheckConformingTiling(res);
+            }
+        }
+
+        [Fact]
+        public void MeshWithInteriorPoints_NoDanglingDiagonal()
+        {
+            CheckMeshWithInteriorPoints(new[] { new Vector2d(2, 5), new Vector2d(4, 2) });
+            CheckMeshWithInteriorPoints(new[] { new Vector2d(4, 4) });
+            var rnd = new Random(11);
+            for (int run = 0; run < 200; ++run)
+                CheckMeshWithInteriorPoints(Enumerable.Range(0, 1 + rnd.Next(6))
+                    .Select(_ => new Vector2d(1 + rnd.Next(7), 1 + rnd.Next(7))).Distinct().ToArray());
+        }
+
         [Fact]
         public void DegenerateInput_IsEmpty()
         {
             var g = new GeneralPolygon2d(Ring((0, 0), (4, 0), (8, 0)));
             var res = ConvexPartition2d.HertelMehlhorn(g);
-            Assert.NotEqual(ConvexPartition2dStatus.Success, res.Status);
+            Assert.Equal(ConvexPartition2dStatus.Empty, res.Status);
             Assert.Empty(res.Pieces);
         }
 
