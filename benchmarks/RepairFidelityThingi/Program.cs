@@ -86,6 +86,13 @@ static class Program
                     row["tris_total"] = ids.Count; row["long_tris"] = nOut; row["ratio_over_100"] = n100; row["ratio_p99"] = sr[sr.Count * 99 / 100]; row["ratio_p999"] = sr[sr.Count * 999 / 1000]; row["ratio_max"] = sr[sr.Count - 1]; row["median_box_diag"] = medDiag; row["max_box_diag_over_median"] = sd[sd.Count - 1] / medDiag;
                     DMeshAABBTree3.ProbeOutlier = outl; DMeshAABBTree3.ProbeLeafOut = 0;
                 }
+                {   // the fast winding number near the surface (what the solidify's octree.fine evaluates): 20000 serial queries, and the exact one for 2000
+                    var tr = new DMeshAABBTree3(m3, true); tr.FastWindingNumber(Vector3d.Zero);
+                    var qs = new List<Vector3d>(); int stepT = Math.Max(1, m3.TriangleCount / 20000), kq = 0; var medE = new List<double>();
+                    foreach (int t in m3.TriangleIndices()) { if ((kq++ % stepT) != 0) continue; m3.GetTriInfo(t, out Vector3d nn2, out double ar2, out Vector3d ce2); double h2 = Math.Sqrt(Math.Max(ar2, 1e-300)); qs.Add(ce2 + nn2 * (0.5 * h2 * ((kq & 1) == 0 ? 1 : -1))); }
+                    var swq = System.Diagnostics.Stopwatch.StartNew(); double acc = 0; foreach (var q in qs) acc += tr.FastWindingNumber(q); row["fwn_queries"] = qs.Count; row["fwn_ms"] = swq.ElapsedMilliseconds; row["fwn_sum"] = acc;
+                    swq.Restart(); int ne = Math.Min(2000, qs.Count); for (int i = 0; i < ne; ++i) acc += tr.WindingNumber(qs[i * (qs.Count / ne)]); row["exact_wn_queries"] = ne; row["exact_wn_ms"] = swq.ElapsedMilliseconds;
+                }
                 MeshRepairOrientation.Probe = true; sw3.Restart(); o3.ComputeStatistics(); MeshRepairOrientation.Probe = false;
                 row["leaf_tests_on_long"] = DMeshAABBTree3.ProbeLeafOut; row["leaf_tests_total"] = MeshRepairOrientation.PLeaf; DMeshAABBTree3.ProbeOutlier = null;
                 row["rays_serial_ms"] = sw3.ElapsedMilliseconds; row["probe_components"] = MeshRepairOrientation.PComps; row["probe_max_component_tris"] = MeshRepairOrientation.PMaxComp; row["probe_rays"] = MeshRepairOrientation.PRays;
