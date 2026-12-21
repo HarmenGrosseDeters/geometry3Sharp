@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
@@ -5023,6 +5023,45 @@ namespace geometry3Sharp.Tests
             Assert.True(m.MaxGradeDeg <= TerrainPlanner.BeltMaxGradeDeg + TerrainPlanner.GradeToleranceDeg,
                 $"Expected graded belts within ceiling, got {m.MaxGradeDeg:F2} deg");
             Assert.All(m.TransferDeflectionAnglesDeg, ang => Assert.InRange(ang, 45.0, 55.0));
+        }
+
+        [Fact]
+        public void GradeGroundBeltsJointly_OverlappingSideSlopes_NeverPushAdjacentBeltAbove16Deg()
+        {
+            // Terrain: flat 50 m ground with a 110 m mound centred at (500, 532).
+            // Corridor A (y = 500, x = 200..800) lies flat at 50 m; Corridor B (y = 532, x = 450..550) crosses the 110 m stand disc
+            // (radius 6 + StandPinMarginM 17 = 23 m -> y >= 509, clear of Belt A, yet well inside the 46 m batter reach).
+            var nA = new ConveyorNode("a0", ConveyorNodeKind.FaceDriveStation, new Vector2(200f, 500f), 50.0);
+            var nA1 = new ConveyorNode("a1", ConveyorNodeKind.Bandverteiler, new Vector2(800f, 500f), 50.0);
+            var nB = new ConveyorNode("b0", ConveyorNodeKind.FaceDriveStation, new Vector2(450f, 532f), 110.0);
+            var nB1 = new ConveyorNode("b1", ConveyorNodeKind.Bandverteiler, new Vector2(550f, 532f), 110.0);
+            var segA = new ConveyorSegment("Belt A", nA, nA1, new List<Vector2> { nA.Position, nA1.Position }, isShiftable: false);
+            var segB = new ConveyorSegment("Belt B", nB, nB1, new List<Vector2> { nB.Position, nB1.Position }, isShiftable: false);
+
+            DgmTileStore MakeStore()
+            {
+                var st = MineTestTerrain.FromFunction(1, (x, y) => Math.Abs(x - 500.0) <= 12.0 && Math.Abs(y - 532.0) <= 12.0 ? 110.0 : 50.0);
+                st.SetStandDisc("highStand", new Vector2(500f, 532f), 6.0);
+                return st;
+            }
+
+            // Control (old sequential GradeBeltLine behavior): B's 40 m batter overwrites A near x = 500, pushing A far above 16 deg.
+            var seqStore = MakeStore();
+            TerrainPlanner.GradeBeltLine(seqStore, segA.Points, TerrainPlanner.BeltMaxGradeDeg, usePlan: false);
+            TerrainPlanner.GradeBeltLine(seqStore, segB.Points, TerrainPlanner.BeltMaxGradeDeg, usePlan: false);
+            double seqWorstA = TerrainPlanner.MaxGradeDeg(seqStore, new List<Vector2>(segA.Points));
+            Assert.True(seqWorstA > TerrainPlanner.BeltMaxGradeDeg,
+                $"Control expected sequential GradeBeltLine to push Belt A above 16 deg, got {seqWorstA:F2} deg");
+
+            // Joint grading: Voronoi cell ownership keeps both 6 m pads within their planned grade limits (<= 16 deg).
+            var jointStore = MakeStore();
+            ConveyorLayoutRules.GradeGroundBeltsJointly(jointStore, new[] { segA, segB }, TerrainPlanner.BeltMaxGradeDeg);
+            double jointWorstA = TerrainPlanner.MaxGradeDeg(jointStore, new List<Vector2>(segA.Points));
+            double jointWorstB = TerrainPlanner.MaxGradeDeg(jointStore, new List<Vector2>(segB.Points));
+            Assert.True(jointWorstA <= TerrainPlanner.BeltMaxGradeDeg,
+                $"Expected joint grading Belt A <= 16 deg, got {jointWorstA:F2} deg");
+            Assert.True(jointWorstB <= TerrainPlanner.BeltMaxGradeDeg,
+                $"Expected joint grading Belt B <= 16 deg, got {jointWorstB:F2} deg");
         }
 
         [Fact]

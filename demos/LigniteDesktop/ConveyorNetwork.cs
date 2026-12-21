@@ -1439,13 +1439,72 @@ namespace LigniteDesktop
             }
 
             if (gradeBelts) {
-                foreach (var seg in net.Segments) {
-                    if (seg.Points.Count < 2 || seg.Name.StartsWith("BSW ->") || seg.Name.StartsWith("HubBus ")) continue;
-                    TerrainPlanner.GradeBeltLine(store, seg.Points, TerrainPlanner.BeltMaxGradeDeg, usePlan: false);
-                }
+                var groundBelts = net.Segments
+                    .Where(seg => seg.Points.Count >= 2
+                        && !seg.Name.StartsWith("BSW ->", StringComparison.Ordinal)
+                        && !seg.Name.StartsWith("HubBus ", StringComparison.Ordinal))
+                    .ToList();
+                GradeGroundBeltsJointly(store, groundBelts, TerrainPlanner.BeltMaxGradeDeg);
             }
 
             return net;
+        }
+
+        /// <summary>
+        /// Grades a set of conveyor corridors jointly so adjacent side slopes never overwrite an earlier
+        /// corridor's flat pad above <paramref name="maxGradeDeg"/>. Uses <see cref="NetworkPlan.Plan"/>
+        /// for joint heights (crossings, joints, parallel proximity) when feasible and applies all
+        /// corridors in one Voronoi pass via <see cref="DgmTileStore.GradeCorridorsJointly"/>.
+        /// </summary>
+        public static List<int> GradeGroundBeltsJointly(
+            DgmTileStore store,
+            IReadOnlyList<ConveyorSegment> belts,
+            double maxGradeDeg = TerrainPlanner.BeltMaxGradeDeg)
+        {
+            if (store == null || store.Tiles == null || belts == null || belts.Count == 0) return new List<int>();
+            if (!double.IsFinite(maxGradeDeg) || maxGradeDeg <= 0.0) throw new ArgumentOutOfRangeException(nameof(maxGradeDeg));
+            double tanClamp = Math.Tan(maxGradeDeg * 0.8 * Math.PI / 180.0);
+            var valid = belts.Where(s => s != null && s.Points != null && s.Points.Count >= 2).ToList();
+            if (valid.Count == 0) return new List<int>();
+
+            var corridors = new List<(IReadOnlyList<Vector2> centre, IReadOnlyList<double> zAtVertex)>(valid.Count);
+            var planInput = valid.Select(s => (s.Name, (IReadOnlyList<Vector2>)s.Points)).ToList();
+            var plan = NetworkPlan.Plan(store, planInput, tanClamp);
+            if (plan.Feasible && plan.Profiles.Count == valid.Count) {
+                foreach (var seg in valid) {
+                    var (pts, z) = plan.Profiles[seg.Points];
+                    corridors.Add((pts, z));
+                }
+            } else {
+                // Fallback when joint pin/crossing constraints are infeasible: clamp each belt independently
+                // against the original ground and still apply all corridors in a single Voronoi pass.
+                foreach (var seg in valid) {
+                    var dense = TerrainPlanner.Resample(new List<Vector2>(seg.Points), 15f);
+                    if (dense.Count < 2) continue;
+                    if (Vector2.Distance(dense[dense.Count - 1], seg.Points[seg.Points.Count - 1]) > 0.5f)
+                        dense.Add(seg.Points[seg.Points.Count - 1]);
+                    var z = new List<double>(dense.Count);
+                    for (int i = 0; i < dense.Count; ++i)
+                        z.Add(store.SampleHeight(dense[i].X, dense[i].Y));
+                    for (int pass = 0; pass < 2; ++pass) {
+                        for (int i = 1; i < dense.Count; ++i) {
+                            double d = Vector2.Distance(dense[i], dense[i - 1]);
+                            z[i] = Math.Clamp(z[i], z[i - 1] - tanClamp * d, z[i - 1] + tanClamp * d);
+                        }
+                        for (int i = dense.Count - 2; i >= 0; --i) {
+                            double d = Vector2.Distance(dense[i], dense[i + 1]);
+                            z[i] = Math.Clamp(z[i], z[i + 1] - tanClamp * d, z[i + 1] + tanClamp * d);
+                        }
+                    }
+                    corridors.Add((dense, z));
+                }
+            }
+
+            if (corridors.Count == 0) return new List<int>();
+            store.EarthworkTag = "belt";
+            double tanBatter = 1.0 / TerrainPlanner.BeltBatterHperV;
+            return store.GradeCorridorsJointly(corridors, halfWidthM: 6.0, tanCut: tanBatter, tanFill: tanBatter,
+                out _, out _, maxBatterM: 40.0);
         }
 
         /// <summary> Measures #3146 Phase 2 metrics on any <see cref="ConveyorNetwork"/> against <paramref name="store"/>. </summary>
