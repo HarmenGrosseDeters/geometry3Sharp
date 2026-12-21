@@ -868,6 +868,21 @@ namespace geometry3Sharp.Tests
             return coord;
         }
 
+        // Twelve 6 s steps bring both excavators to their first station (no cut yet), then 1 s steps: the first two that cut make 16 exact cuts each, and
+        // the second of them is the first one prepared in parallel. 17 steps are therefore the shortest run with a parallel batch; every further cutting step
+        // adds 16 exact cuts per rig (about 2.5 s) and no new kind of work (#1928).
+        const int RigSteps = 17;
+
+        // independent rigs (own store, net and coordinator) run side by side, so a comparison of two costs the wall time of one
+        static void StepRigs(params (AutoMineCoordinator coord, DgmTileStore store, ConveyorNetwork net)[] rigs)
+            => System.Threading.Tasks.Parallel.ForEach(rigs, r => StepRig(r.coord, r.store, r.net));
+
+        static void StepRig(AutoMineCoordinator coord, DgmTileStore store, ConveyorNetwork net)
+        {
+            for (int step = 0; step < RigSteps; ++step)
+                coord.Step(step < 12 ? 6f : 1f, 0f, store, net, out _);
+        }
+
         static void AssertBitIdenticalExactRun(DgmTileStore serialStore, ConveyorNetwork serialNet, DgmTileStore parallelStore, ConveyorNetwork parallelNet)
         {
             Assert.Equal(MinePlan.TerrainRefOf(serialStore).Id, MinePlan.TerrainRefOf(parallelStore).Id);
@@ -919,7 +934,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(BitConverter.DoubleToInt64Bits(serialNet.QueuedBankM3), BitConverter.DoubleToInt64Bits(parallelNet.QueuedBankM3));
         }
 
-        // Slow: 5.2 s alone (exact-dig rigs of 15 steps) (#1928)
+        // Slow: about 8 s alone (two exact-dig rigs side by side, 32 exact cuts each) (#1928)
         [Fact]
         [Trait("Category", "Slow")]
         public void ParallelExcavatorCuts_DisjointChunkSets_AreBitIdenticalToSerial_AndExerciseParallelBatches()
@@ -933,10 +948,7 @@ namespace geometry3Sharp.Tests
             var coordSerial = StartTwoExcavatorExactRig(storeSerial, netSerial, parallelCuts: false, overlapping: false);
             var coordParallel = StartTwoExcavatorExactRig(storeParallel, netParallel, parallelCuts: true, overlapping: false);
 
-            for (int step = 0; step < 30; ++step) {
-                coordSerial.Step(6f, 0f, storeSerial, netSerial, out _);
-                coordParallel.Step(6f, 0f, storeParallel, netParallel, out _);
-            }
+            StepRigs((coordSerial, storeSerial, netSerial), (coordParallel, storeParallel, netParallel));
 
             Assert.Equal(0, coordSerial.ParallelCutBatches);
             Assert.True(coordParallel.ParallelCutBatches > 0, "Expected disjoint excavators to run parallel cut batches.");
@@ -1031,7 +1043,7 @@ namespace geometry3Sharp.Tests
             // (ChunksResynced), the prepared cut did not, so it must not be used
             => SpeculativeCutCase(st => st.CarveSector(567.5, 500.5, 0.0, Math.PI, Math.PI, 0.0, 1.2, 44.0, 30.0, 100.0, out _), expectUsed: false);
 
-        // Slow: about 5 s alone (exact-dig rigs of 15 steps) (#1928)
+        // Slow: about 5 s alone (two exact-dig rigs side by side) (#1928)
         [Fact]
         [Trait("Category", "Slow")]
         public void ParallelExcavatorCuts_OverlappingChunkSets_FallBackToSerial_AndStayBitIdentical()
@@ -1045,10 +1057,7 @@ namespace geometry3Sharp.Tests
             var coordSerial = StartTwoExcavatorExactRig(storeSerial, netSerial, parallelCuts: false, overlapping: true);
             var coordParallel = StartTwoExcavatorExactRig(storeParallel, netParallel, parallelCuts: true, overlapping: true);
 
-            for (int step = 0; step < 20; ++step) {
-                coordSerial.Step(6f, 0f, storeSerial, netSerial, out _);
-                coordParallel.Step(6f, 0f, storeParallel, netParallel, out _);
-            }
+            StepRigs((coordSerial, storeSerial, netSerial), (coordParallel, storeParallel, netParallel));
 
             Assert.True(coordParallel.SerialOverlapFallbacks > 0,
                 "Overlapping excavator chunk envelopes must trigger serial overlap fallback.");
@@ -1056,7 +1065,7 @@ namespace geometry3Sharp.Tests
             AssertBitIdenticalExactRun(storeSerial, netSerial, storeParallel, netParallel);
         }
 
-        // Slow: 4-5 s alone (repeated exact-dig runs) (#1928)
+        // Slow: about 10 s alone (the same coordinator digs twice, one run after the other) (#1928)
         [Fact]
         [Trait("Category", "Slow")]
         public void ParallelExcavatorCuts_RepeatedRuns_And_Reuse_AreDeterministic()
@@ -1068,8 +1077,7 @@ namespace geometry3Sharp.Tests
             var netB = new ConveyorNetwork();
 
             var coord = StartTwoExcavatorExactRig(storeA, netA, parallelCuts: true, overlapping: false);
-            for (int step = 0; step < 15; ++step)
-                coord.Step(6f, 0f, storeA, netA, out _);
+            StepRig(coord, storeA, netA);
             long batchesA = coord.ParallelCutBatches;
             Assert.True(batchesA > 0);
 
@@ -1088,14 +1096,13 @@ namespace geometry3Sharp.Tests
             optResult.SelectedBenches.Add(new BenchCandidatePlan { BenchLine = line1, Stations = MiningPlan.Build(line1, opts).SelectMany(p => p.Stations).ToList(), Options = opts });
             coord.StartOptimized(storeB, netB, optResult, spreaderCount: 1, dumpZone: null);
             Assert.Equal(0, coord.ParallelCutBatches);
-            for (int step = 0; step < 15; ++step)
-                coord.Step(6f, 0f, storeB, netB, out _);
+            StepRig(coord, storeB, netB);
 
             Assert.Equal(batchesA, coord.ParallelCutBatches);
             AssertBitIdenticalExactRun(storeA, netA, storeB, netB);
         }
 
-        // Slow: 6.4 s alone (three exact-dig rigs of 15 steps) (#1928)
+        // Slow: about 9 s alone (three exact-dig rigs side by side) (#1928)
         [Fact]
         [Trait("Category", "Slow")]
         public void ParallelExcavatorCuts_ChunkAlignedTranslation_ProducesMatchingExcavationAndSerialBitIdentity()
@@ -1116,11 +1123,8 @@ namespace geometry3Sharp.Tests
             var coordShiftedSerial = StartTwoExcavatorExactRig(storeShiftedSerial, netShiftedSerial, parallelCuts: false, dx: shiftX, dy: shiftY, overlapping: false);
             var coordShiftedParallel = StartTwoExcavatorExactRig(storeShiftedParallel, netShiftedParallel, parallelCuts: true, dx: shiftX, dy: shiftY, overlapping: false);
 
-            for (int step = 0; step < 15; ++step) {
-                coordOrig.Step(6f, 0f, storeOrig, netOrig, out _);
-                coordShiftedSerial.Step(6f, 0f, storeShiftedSerial, netShiftedSerial, out _);
-                coordShiftedParallel.Step(6f, 0f, storeShiftedParallel, netShiftedParallel, out _);
-            }
+            StepRigs((coordOrig, storeOrig, netOrig), (coordShiftedSerial, storeShiftedSerial, netShiftedSerial),
+                (coordShiftedParallel, storeShiftedParallel, netShiftedParallel));
 
             Assert.True(coordShiftedParallel.ParallelCutBatches > 0);
             AssertBitIdenticalExactRun(storeShiftedSerial, netShiftedSerial, storeShiftedParallel, netShiftedParallel);
