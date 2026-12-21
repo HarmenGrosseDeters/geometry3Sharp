@@ -24,30 +24,25 @@ namespace LigniteDesktop
         public string EpochE2Name { get; set; } = "E2";
         public string MaskName { get; set; } = "none";
 
-        /// <summary> Sampling cell size (m) for the planned CutFillGrid and SurfaceChangeRadar. </summary>
         public double CellM { get; set; } = 50.0;
-        /// <summary> Maximum allowed raster cells across the slice window. </summary>
         public int MaxGridCells { get; set; } = 100_000;
-        /// <summary> Coarse horizontal cell size (m) for the PushbackScheduler block model. </summary>
-        public double PushbackCellM { get; set; } = 0.0; // 0 = auto-derived to keep columns <= MaxPushbackColumns
+        /// <summary> Coarse horizontal cell size (m) for the PushbackScheduler block model (0 = auto-derived). </summary>
+        public double PushbackCellM { get; set; } = 0.0;
         public int MaxPushbackColumns { get; set; } = 400;
 
         // Rule-based synthetic design surface parameters (never read from E2)
         public double BenchHeightM { get; set; } = 25.0;
         public int BenchCount { get; set; } = 3;
         public double BatterDeg { get; set; } = 26.0;
-        public double BermWidthM { get; set; } = 0.0; // 0 = machine working minimum
-        public double FinalWallBermM { get; set; } = 0.0; // 0 = RampWidthM
+        public double BermWidthM { get; set; } = 0.0;
+        public double FinalWallBermM { get; set; } = 0.0;
         public double MiningDirectionDeg { get; set; } = 0.0;
         /// <summary> Target pit floor Z (m). NaN = auto-set to minFinite(E0) - 0.5 * BenchHeightM. </summary>
         public double FloorZ { get; set; } = double.NaN;
-        /// <summary> Semi-axes fraction of window width/height for the default rule-based floor ellipse. </summary>
         public double FloorRadiusFraction { get; set; } = 0.14;
         /// <summary> Synthetic seam thickness (m) used by the PushbackScheduler block model (#3000: synthetic geology). </summary>
         public double SyntheticSeamThicknessM { get; set; } = 30.0;
-        /// <summary> Vertical offset below floorZ for the synthetic seam base (m). </summary>
         public double SyntheticSeamBaseOffsetM { get; set; } = 0.0;
-        /// <summary> Per-phase cut volume budget (m³). 0 = auto-set to 25% of planned CutM3 (min 1.0). </summary>
         public double PeriodCutBudgetM3 { get; set; } = 0.0;
         public double[] RevenueFactors { get; set; } = new[] { 0.7, 1.0 };
         public double PushbackSlopeDeg { get; set; } = 26.0;
@@ -116,6 +111,7 @@ namespace LigniteDesktop
         public IReadOnlyList<EarthworksPhaseSummary> Phases { get; init; } = Array.Empty<EarthworksPhaseSummary>();
 
         public bool HasActualEpoch { get; init; }
+        public bool UsedFixedThresholdFallback { get; init; }
         public string EpochE0Name { get; init; } = "";
         public string EpochE2Name { get; init; } = "";
         public string MaskName { get; init; } = "";
@@ -131,10 +127,11 @@ namespace LigniteDesktop
         public double PlannedVsActualCutIoU { get; init; } = double.NaN;
 
         public EarthworksOverlayMode OverlayMode { get; init; }
+        public double OverlayLiftM { get; init; }
         public double OverlayBuildMs { get; init; }
         public double TotalMs { get; init; }
 
-        // Internal retained results for instant overlay re-colouring without recomputation
+        public double[] E0Grid { get; init; }
         public CutFillGrid PlannedCutFill { get; init; }
         public CutFillGrid ActualCutFill { get; init; }
         public SurfaceChangeRadarResult RadarResult { get; init; }
@@ -150,13 +147,25 @@ namespace LigniteDesktop
                 "EarthworksSlice [NON-CERTIFIED / synthetic]: {0}x{1} @{2:F1}m | planned cut={3:F0} m3, fill={4:F0} m3 | phases={5} (cut={6:F0} m3, feasible={7}) | actual={8}",
                 Nx, Ny, CellM, PlannedCutM3, PlannedFillM3, PushbackCount, PushbackTotalCutM3, PushbackAllClosureFeasible,
                 HasActualEpoch
-                    ? string.Format(CultureInfo.InvariantCulture, "cut={0:F0} m3, fill={1:F0} m3, p95|dz|={2:F3} m, verdict={3}, cutIoU={4:F3}",
-                        ActualCutM3, ActualFillM3, RadarStableP95AbsM, RadarVerdict, PlannedVsActualCutIoU)
+                    ? string.Format(CultureInfo.InvariantCulture, "cut={0:F0} m3, fill={1:F0} m3, p95|dz|={2:F3} m, verdict={3}, cutIoU={4:F3}{5}",
+                        ActualCutM3, ActualFillM3, RadarStableP95AbsM, RadarVerdict, PlannedVsActualCutIoU,
+                        UsedFixedThresholdFallback ? " [fixed-threshold-fallback]" : "")
                     : "none");
     }
 
     public static class EarthworksSliceRunner
     {
+        static readonly Vector3[] PushbackPalette = {
+            new Vector3(0.16f, 0.62f, 0.98f),
+            new Vector3(0.18f, 0.80f, 0.56f),
+            new Vector3(0.95f, 0.80f, 0.20f),
+            new Vector3(0.98f, 0.52f, 0.16f),
+            new Vector3(0.92f, 0.28f, 0.34f),
+            new Vector3(0.70f, 0.42f, 0.94f),
+            new Vector3(0.24f, 0.84f, 0.88f),
+            new Vector3(0.88f, 0.44f, 0.72f)
+        };
+
         public static EarthworksSliceReport Evaluate(
             Func<double, double, double> epochE0,
             double x0,
@@ -189,7 +198,7 @@ namespace LigniteDesktop
 
             // 1. Sample E0 stats strictly without reading E2 (non-circularity)
             double minE0 = double.PositiveInfinity, maxE0 = double.NegativeInfinity;
-            var e0Grid = new double[nx * ny];
+            var e0Grid = new double[checked(nx * ny)];
             for (int iy = 0; iy < ny; ++iy) {
                 double cy = y0 + (iy + 0.5) * options.CellM;
                 int row = iy * nx;
@@ -209,13 +218,15 @@ namespace LigniteDesktop
             double floorZ = double.IsFinite(options.FloorZ)
                 ? options.FloorZ
                 : minE0 - 0.5 * options.BenchHeightM;
+            if (!double.IsFinite(floorZ))
+                throw new ArgumentOutOfRangeException(nameof(options), "Computed DesignFloorZ is not finite.");
 
             // 2. Build rule-based directional DesignSurface strictly from E0 rules
             double cxMid = x0 + 0.5 * widthM;
             double cyMid = y0 + 0.5 * heightM;
             double rx = Math.Max(options.CellM, options.FloorRadiusFraction * widthM);
             double ry = Math.Max(options.CellM, options.FloorRadiusFraction * heightM);
-            double dirRad = options.MiningDirectionDeg * Math.PI / 180.0;
+            double dirRad = options.MiningDirectionDeg * (Math.PI / 180.0);
             var floor = PitFloor.Ellipse(cxMid, cyMid, rx, ry, n: 48, rotationRad: dirRad);
             var pitBase = new PitDesignParameters {
                 BenchHeightM = options.BenchHeightM,
@@ -237,18 +248,30 @@ namespace LigniteDesktop
                 x0, y0, x0 + nx * options.CellM, y0 + ny * options.CellM,
                 options.CellM, options.OnTargetTolM);
 
-            // 3. Build coarse synthetic block model from E0 and schedule pushback phases
+            // 3. Overflow-safe, aspect-ratio-safe coarse pushback grid strictly inside [x0, x0+widthM] x [y0, y0+heightM]
             double pushCellM = options.PushbackCellM > 0.0
                 ? options.PushbackCellM
-                : Math.Max(options.CellM, Math.Sqrt((widthM * heightM) / Math.Max(16, options.MaxPushbackColumns)));
-            // Keep at least 2 cells per side while staying bounded
-            int pnx = Math.Max(2, Math.Min(options.MaxPushbackColumns, ComputeCellCount(widthM, pushCellM, options.MaxPushbackColumns, nameof(widthM))));
-            int pny = Math.Max(2, Math.Min(options.MaxPushbackColumns, ComputeCellCount(heightM, pushCellM, options.MaxPushbackColumns, nameof(heightM))));
+                : Math.Max(options.CellM, Math.Sqrt(widthM) * Math.Sqrt(heightM) / Math.Sqrt(Math.Max(4, options.MaxPushbackColumns)));
+            // Also ensure the long axis alone never exceeds MaxPushbackColumns
+            double minAxisCell = Math.Max(widthM, heightM) / options.MaxPushbackColumns;
+            if (pushCellM < minAxisCell) pushCellM = minAxisCell;
+            if (!double.IsFinite(pushCellM) || !(pushCellM > 0.0))
+                throw new ArgumentOutOfRangeException(nameof(options), "Computed PushbackCellM is not finite and positive.");
+
+            int pnx = ComputeClampedAxisCount(widthM, pushCellM);
+            int pny = ComputeClampedAxisCount(heightM, pushCellM);
+            int guard = 0;
             while ((long)pnx * pny > options.MaxPushbackColumns) {
-                pushCellM *= 1.15;
-                pnx = Math.Max(2, ComputeCellCount(widthM, pushCellM, options.MaxPushbackColumns, nameof(widthM)));
-                pny = Math.Max(2, ComputeCellCount(heightM, pushCellM, options.MaxPushbackColumns, nameof(heightM)));
+                double next = pushCellM * 1.15;
+                if (!double.IsFinite(next) || next <= pushCellM || ++guard > 1000)
+                    throw new ArgumentOutOfRangeException(nameof(options), "Unable to fit pushback grid within MaxPushbackColumns.");
+                pushCellM = next;
+                pnx = ComputeClampedAxisCount(widthM, pushCellM);
+                pny = ComputeClampedAxisCount(heightM, pushCellM);
             }
+            double pushWidth = Math.Min(widthM, pnx * pushCellM);
+            double pushHeight = Math.Min(heightM, pny * pushCellM);
+
             double seamBaseZ = floorZ - options.SyntheticSeamBaseOffsetM;
             double seamTopZ = seamBaseZ + options.SyntheticSeamThicknessM;
             double CoalThick(double x, double y, double top, double bot)
@@ -260,7 +283,7 @@ namespace LigniteDesktop
             var econ = new PitEconomics { ReferenceZ = maxE0 };
             var blockModel = BlockModel3D.FromCallbacks(
                 epochE0, CoalThick, (x, y) => seamBaseZ,
-                x0, y0, x0 + pnx * pushCellM, y0 + pny * pushCellM,
+                x0, y0, x0 + pushWidth, y0 + pushHeight,
                 pushCellM, options.BenchHeightM, econ,
                 baseEpochName: options.EpochE0Name);
 
@@ -296,14 +319,16 @@ namespace LigniteDesktop
             SurfaceChangeRadarResult radar = null;
             CutFillGrid actualCutFill = null;
             double cutIoU = double.NaN;
+            bool usedFallback = false;
             if (epochE2 != null) {
                 Func<double, double, bool> stableExclude = excludeFromStableMask;
                 if (stableExclude == null) {
                     stableExclude = (x, y) => {
-                        int ix = (int)Math.Floor((x - x0) / options.CellM);
-                        int iy = (int)Math.Floor((y - y0) / options.CellM);
-                        if (ix < 0 || ix >= plannedCutFill.Nx || iy < 0 || iy >= plannedCutFill.Ny) return false;
-                        double d = plannedCutFill.DeltaAt(ix, iy);
+                        double fx = Math.Floor((x - x0) / options.CellM);
+                        double fy = Math.Floor((y - y0) / options.CellM);
+                        if (!double.IsFinite(fx) || !double.IsFinite(fy) || fx < 0.0 || fy < 0.0 || fx >= plannedCutFill.Nx || fy >= plannedCutFill.Ny)
+                            return false;
+                        double d = plannedCutFill.DeltaAt((int)fx, (int)fy);
                         return double.IsFinite(d) && d > options.OnTargetTolM;
                     };
                 }
@@ -323,6 +348,7 @@ namespace LigniteDesktop
                         epochE0, epochE2, x0, y0, nx * options.CellM, ny * options.CellM, options.CellM,
                         radarOpts, aboveGroundMask, stableExclude, explicitExcludeMask);
                 } catch (InvalidOperationException) {
+                    usedFallback = true;
                     var fallbackOpts = new SurfaceChangeRadarOptions {
                         EpochAName = options.EpochE0Name,
                         EpochBName = options.EpochE2Name,
@@ -380,6 +406,7 @@ namespace LigniteDesktop
                 PushbackAllClosureFeasible = allFeasible,
                 Phases = phaseSummaries,
                 HasActualEpoch = radar != null,
+                UsedFixedThresholdFallback = usedFallback,
                 EpochE0Name = options.EpochE0Name,
                 EpochE2Name = options.EpochE2Name,
                 MaskName = options.MaskName,
@@ -394,8 +421,10 @@ namespace LigniteDesktop
                 RadarVerdict = radar?.MaskVerdict.ToString() ?? "NotEvaluated",
                 PlannedVsActualCutIoU = cutIoU,
                 OverlayMode = options.OverlayMode,
+                OverlayLiftM = options.OverlayLiftM,
                 OverlayBuildMs = swOv.Elapsed.TotalMilliseconds,
                 TotalMs = swTotal.Elapsed.TotalMilliseconds,
+                E0Grid = e0Grid,
                 PlannedCutFill = plannedCutFill,
                 ActualCutFill = actualCutFill,
                 RadarResult = radar,
@@ -414,9 +443,17 @@ namespace LigniteDesktop
             double liftM = 1.5)
         {
             if (design == null || e0Grid == null || nx <= 0 || ny <= 0) return new SubsurfaceMesh();
-            var pos = new List<Vector3>(nx * ny * 4);
-            var col = new List<Vector3>(nx * ny * 4);
-            var idx = new List<uint>(nx * ny * 12);
+            if (!double.IsFinite(x0) || !double.IsFinite(y0) || !double.IsFinite(cellM) || !(cellM > 0.0) || !double.IsFinite(liftM))
+                throw new ArgumentOutOfRangeException(nameof(cellM), "Overlay domain parameters must be finite with cellM > 0.");
+            int cellCount = checked(nx * ny);
+            if (e0Grid.Length < cellCount)
+                throw new ArgumentException($"e0Grid length {e0Grid.Length} is smaller than {nx}x{ny} ({cellCount}).", nameof(e0Grid));
+            int vertCap = checked(cellCount * 4);
+            int idxCap = checked(cellCount * 12);
+
+            var pos = new List<Vector3>(vertCap);
+            var col = new List<Vector3>(vertCap);
+            var idx = new List<uint>(idxCap);
             double half = 0.5 * cellM;
 
             for (int iy = 0; iy < ny; ++iy) {
@@ -427,11 +464,12 @@ namespace LigniteDesktop
                     double cx = x0 + (ix + 0.5) * cellM;
                     double tz = design.TargetZ(cx, cy);
                     if (!double.IsFinite(e0) || !double.IsFinite(tz)) continue;
-                    double dz = e0 - tz; // positive = cut
-                    if (Math.Abs(dz) < 1e-6) continue;
+                    double dz = e0 - tz;
+                    double tol = 1e-12 * Math.Max(1.0, Math.Abs(e0));
+                    if (Math.Abs(dz) <= tol) continue;
                     Vector3 c = dz > 0.0
-                        ? new Vector3(0.10f, 0.72f, 0.96f) // cyan = cut target below E0
-                        : new Vector3(0.96f, 0.72f, 0.15f); // amber = fill target above E0
+                        ? new Vector3(0.10f, 0.72f, 0.96f)
+                        : new Vector3(0.96f, 0.72f, 0.15f);
                     EmitQuad(pos, col, idx, cx - half, cy - half, cx + half, cy + half, tz + liftM, c);
                 }
             }
@@ -444,16 +482,23 @@ namespace LigniteDesktop
             double liftM = 2.0)
         {
             if (schedule == null || epochE0 == null || schedule.Phases.Count == 0) return new SubsurfaceMesh();
+            if (!double.IsFinite(liftM)) throw new ArgumentOutOfRangeException(nameof(liftM));
             var p0 = schedule.Phases[0];
             int nx = p0.Nx, ny = p0.Ny, nz = p0.Nz;
             if (nx <= 0 || ny <= 0 || nz <= 0) return new SubsurfaceMesh();
-            var colPhase = new int[nx * ny];
+            int colCount = checked(nx * ny);
+            int totalCells = checked(colCount * nz);
+            var colPhase = new int[colCount];
             Array.Fill(colPhase, -1);
 
             for (int pIdx = 0; pIdx < schedule.Phases.Count; ++pIdx) {
                 var ph = schedule.Phases[pIdx];
+                if (ph.Nx != nx || ph.Ny != ny || ph.Nz != nz)
+                    throw new ArgumentException($"Phase {pIdx} dimensions ({ph.Nx}x{ph.Ny}x{ph.Nz}) do not match phase 0 ({nx}x{ny}x{nz}).", nameof(schedule));
                 var sel = ph.PhaseSelected;
                 if (sel == null) continue;
+                if (sel.Length < totalCells)
+                    throw new ArgumentException($"Phase {pIdx} PhaseSelected length {sel.Length} is smaller than {totalCells}.", nameof(schedule));
                 for (int iy = 0; iy < ny; ++iy) {
                     for (int ix = 0; ix < nx; ++ix) {
                         int ci = ix + iy * nx;
@@ -468,15 +513,6 @@ namespace LigniteDesktop
                 }
             }
 
-            Vector3[] palette = {
-                new Vector3(0.16f, 0.62f, 0.98f),
-                new Vector3(0.18f, 0.80f, 0.56f),
-                new Vector3(0.95f, 0.80f, 0.20f),
-                new Vector3(0.98f, 0.52f, 0.16f),
-                new Vector3(0.92f, 0.28f, 0.34f),
-                new Vector3(0.70f, 0.42f, 0.94f)
-            };
-
             var pos = new List<Vector3>();
             var col = new List<Vector3>();
             var idx = new List<uint>();
@@ -488,10 +524,10 @@ namespace LigniteDesktop
                 for (int ix = 0; ix < nx; ++ix) {
                     int phaseIdx = colPhase[ix + iy * nx];
                     if (phaseIdx < 0) continue;
-                    double z = epochE0(p0.X0 + (ix + 0.5) * cell, cy);
-                    if (!double.IsFinite(z)) continue;
                     double cx = p0.X0 + (ix + 0.5) * cell;
-                    EmitQuad(pos, col, idx, cx - half, cy - half, cx + half, cy + half, z + liftM, palette[phaseIdx % palette.Length]);
+                    double z = epochE0(cx, cy);
+                    if (!double.IsFinite(z)) continue;
+                    EmitQuad(pos, col, idx, cx - half, cy - half, cx + half, cy + half, z + liftM, PushbackPalette[phaseIdx % PushbackPalette.Length]);
                 }
             }
             return new SubsurfaceMesh { Positions = pos.ToArray(), Colors = col.ToArray(), Indices = idx.ToArray() };
@@ -505,7 +541,24 @@ namespace LigniteDesktop
             double liftM = 2.5)
         {
             if (radar == null || e0Grid == null || radar.Nx <= 0 || radar.Ny <= 0) return new SubsurfaceMesh();
+            if (!double.IsFinite(liftM)) throw new ArgumentOutOfRangeException(nameof(liftM));
             int nx = radar.Nx, ny = radar.Ny;
+            int cellCount = checked(nx * ny);
+            if (e0Grid.Length < cellCount)
+                throw new ArgumentException($"e0Grid length {e0Grid.Length} is smaller than {nx}x{ny} ({cellCount}).", nameof(e0Grid));
+            if (radar.Classes == null || radar.Classes.Length < cellCount || radar.DeltaZ == null || radar.DeltaZ.Length < cellCount)
+                throw new ArgumentException("Radar result arrays do not match Nx*Ny.", nameof(radar));
+            if (mode == EarthworksOverlayMode.PlannedVsActual && plannedCutFill != null) {
+                double tol = 1e-6 * Math.Max(1.0, radar.CellM);
+                if (plannedCutFill.Nx != nx || plannedCutFill.Ny != ny
+                    || Math.Abs(plannedCutFill.X0 - radar.X0) > tol
+                    || Math.Abs(plannedCutFill.Y0 - radar.Y0) > tol
+                    || Math.Abs(plannedCutFill.CellM - radar.CellM) > tol)
+                    throw new ArgumentException("plannedCutFill grid origin, cell size, and dimensions must match radar in PlannedVsActual mode.", nameof(plannedCutFill));
+            }
+
+            int vertCap = checked(cellCount * 4);
+            int idxCap = checked(cellCount * 12);
             double cell = radar.CellM;
             double half = 0.5 * cell;
             double p5 = radar.AllValidStats != null && double.IsFinite(radar.AllValidStats.P5) ? Math.Abs(radar.AllValidStats.P5) : 0.0;
@@ -513,9 +566,9 @@ namespace LigniteDesktop
             double maxAbsScale = Math.Max(radar.ThresholdM, Math.Max(p5, p95));
             if (!(maxAbsScale > 0.0)) maxAbsScale = 1.0;
 
-            var pos = new List<Vector3>(nx * ny * 4);
-            var col = new List<Vector3>(nx * ny * 4);
-            var idx = new List<uint>(nx * ny * 12);
+            var pos = new List<Vector3>(vertCap);
+            var col = new List<Vector3>(vertCap);
+            var idx = new List<uint>(idxCap);
 
             for (int iy = 0; iy < ny; ++iy) {
                 double cy = radar.Y0 + (iy + 0.5) * cell;
@@ -542,25 +595,23 @@ namespace LigniteDesktop
                         } else {
                             float t = (float)Math.Clamp(dz / maxAbsScale, -1.0, 1.0);
                             c = t < 0f
-                                ? new Vector3(0.92f, 0.92f * (1f + t), 0.92f * (1f + t))   // red = cut
-                                : new Vector3(0.92f * (1f - t), 0.92f * (1f - 0.5f * t), 0.92f); // blue = fill
+                                ? new Vector3(0.92f, 0.92f * (1f + t), 0.92f * (1f + t))
+                                : new Vector3(0.92f * (1f - t), 0.92f * (1f - 0.5f * t), 0.92f);
                         }
                     } else {
-                        // PlannedVsActual
                         if (isMasked) {
-                            c = new Vector3(0.55f, 0.24f, 0.72f); // purple = masked
+                            c = new Vector3(0.55f, 0.24f, 0.72f);
                         } else {
                             bool actualCut = cls == RadarChangeClass.Cut;
                             bool actualFill = cls == RadarChangeClass.Fill;
                             bool plannedCut = plannedCutFill != null
-                                && ix < plannedCutFill.Nx && iy < plannedCutFill.Ny
                                 && double.IsFinite(plannedCutFill.DeltaAt(ix, iy))
                                 && plannedCutFill.DeltaAt(ix, iy) > plannedCutFill.OnTargetTolM;
-                            if (actualCut && plannedCut) c = new Vector3(0.12f, 0.86f, 0.38f);      // green = hit
-                            else if (actualCut) c = new Vector3(0.94f, 0.22f, 0.18f);               // red = actual cut only
-                            else if (plannedCut) c = new Vector3(0.16f, 0.52f, 0.96f);              // blue = planned cut only
-                            else if (actualFill) c = new Vector3(0.96f, 0.68f, 0.14f);              // amber = actual fill
-                            else c = new Vector3(0.52f, 0.55f, 0.58f);                              // grey = stable
+                            if (actualCut && plannedCut) c = new Vector3(0.12f, 0.86f, 0.38f);
+                            else if (actualCut) c = new Vector3(0.94f, 0.22f, 0.18f);
+                            else if (plannedCut) c = new Vector3(0.16f, 0.52f, 0.96f);
+                            else if (actualFill) c = new Vector3(0.96f, 0.68f, 0.14f);
+                            else c = new Vector3(0.52f, 0.55f, 0.58f);
                         }
                     }
 
@@ -574,6 +625,8 @@ namespace LigniteDesktop
         static void EmitQuad(List<Vector3> pos, List<Vector3> col, List<uint> idx,
             double x0, double y0, double x1, double y1, double z, Vector3 color)
         {
+            if (pos.Count > int.MaxValue - 4)
+                throw new OverflowException("Overlay vertex count exceeded Int32 capacity.");
             float fx0 = (float)x0, fy0 = (float)y0, fx1 = (float)x1, fy1 = (float)y1, fz = (float)z;
             if (!float.IsFinite(fx0) || !float.IsFinite(fy0) || !float.IsFinite(fx1) || !float.IsFinite(fy1) || !float.IsFinite(fz))
                 return;
@@ -587,11 +640,21 @@ namespace LigniteDesktop
             pos.Add(new Vector3(fx1, fy1, fz));
             pos.Add(new Vector3(fx0, fy1, fz));
             col.Add(c); col.Add(c); col.Add(c); col.Add(c);
-            // Double-sided translucent overlay
             idx.Add(b); idx.Add(b + 1); idx.Add(b + 2);
             idx.Add(b); idx.Add(b + 2); idx.Add(b + 3);
             idx.Add(b); idx.Add(b + 2); idx.Add(b + 1);
             idx.Add(b); idx.Add(b + 3); idx.Add(b + 2);
+        }
+
+        static int ComputeClampedAxisCount(double spanM, double cellM)
+        {
+            double q = spanM / cellM;
+            if (!double.IsFinite(q) || q <= 0.0) return 1;
+            double rounded = Math.Round(q);
+            double nD = Math.Abs(q - rounded) <= 1e-9 * Math.Max(1.0, rounded) ? rounded : Math.Floor(q);
+            if (!double.IsFinite(nD) || nD < 1.0) return 1;
+            if (nD > int.MaxValue) return int.MaxValue;
+            return (int)nD;
         }
 
         static void ValidateOptions(EarthworksSliceOptions o)

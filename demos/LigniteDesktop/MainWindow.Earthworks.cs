@@ -1,5 +1,4 @@
 using System;
-using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -12,9 +11,14 @@ namespace LigniteDesktop
         EarthworksSliceReport _lastEarthworksSlice;
         EarthworksOverlayMode _earthworksOverlayMode = EarthworksOverlayMode.PlannedVsActual;
 
+        static double? FiniteOrNull(double v) => double.IsFinite(v) ? v : null;
+
         async Task<McpToolResult> ExecuteEvaluateEarthworksSliceMcpToolAsync(JsonObject args)
         {
             if (_store == null) return new McpToolResult { Text = "Terrain not loaded yet.", IsError = true };
+            if (!McpHandlerArgs.TryValidateToolArgs("evaluate_earthworks_slice", args, out string vErr))
+                return new McpToolResult { Text = vErr, IsError = true };
+
             if (!McpArgValidation.TryGetOptionalFiniteDouble(args, "cellM", 50.0, out double cellM, out string err)
                 || !McpArgValidation.TryGetOptionalFiniteDouble(args, "benchHeightM", 25.0, out double benchH, out err)
                 || !McpArgValidation.TryGetOptionalInt(args, "benchCount", 3, out int benchCount, out err)
@@ -37,6 +41,7 @@ namespace LigniteDesktop
                 || !Enum.IsDefined(typeof(EarthworksOverlayMode), mode))
                 return new McpToolResult { Text = $"Invalid overlayMode '{modeStr}'. Allowed: ChangeClass, SignedDelta, PlannedVsActual.", IsError = true };
 
+            var startStore = _store;
             var copy = CloneLiveStore();
             if (copy == null) return new McpToolResult { Text = "Terrain snapshot failed.", IsError = true };
 
@@ -46,29 +51,32 @@ namespace LigniteDesktop
                 try {
                     CopernicusDem.Utm32ToLonLat(copy.OriginEasting + copy.WidthMetres * 0.5, copy.OriginNorthing + copy.HeightMetres * 0.5, out double lon, out double lat);
                     var dem = await CopernicusDem.DownloadAsync(lon, lat);
-                    if (dem != null) {
-                        epochE2 = (x, y) => dem.SampleUtm(copy.OriginEasting + x, copy.OriginNorthing + y);
-                        e2Name = "Copernicus_GLO30";
-                    }
+                    if (dem == null)
+                        return new McpToolResult { Text = "Failed to load comparison epoch: Copernicus DEM download returned null.", IsError = true };
+                    epochE2 = (x, y) => dem.SampleUtm(copy.OriginEasting + x, copy.OriginNorthing + y);
+                    e2Name = "Copernicus_GLO30";
                 } catch (Exception ex) {
                     return new McpToolResult { Text = "Failed to load comparison epoch: " + ex.Message, IsError = true };
                 }
             }
 
+            if (!ReferenceEquals(_store, startStore))
+                return new McpToolResult { Text = "Terrain was reloaded while fetching comparison epoch; please re-run evaluate_earthworks_slice.", IsError = true };
+
             var opts = new EarthworksSliceOptions {
                 EpochE0Name = "LoadedTerrain_E0",
                 EpochE2Name = e2Name,
-                CellM = Math.Clamp(cellM, 10.0, 500.0),
-                BenchHeightM = Math.Clamp(benchH, 5.0, 50.0),
-                BenchCount = Math.Clamp(benchCount, 1, 10),
-                BatterDeg = Math.Clamp(batterDeg, 10.0, 70.0),
-                BermWidthM = Math.Max(0.0, bermW),
-                FinalWallBermM = Math.Max(0.0, finalBermW),
+                CellM = cellM,
+                BenchHeightM = benchH,
+                BenchCount = benchCount,
+                BatterDeg = batterDeg,
+                BermWidthM = bermW,
+                FinalWallBermM = finalBermW,
                 MiningDirectionDeg = dirDeg,
                 FloorZ = floorZOpt ?? double.NaN,
-                PeriodCutBudgetM3 = Math.Max(0.0, budgetM3),
-                NoiseBandM = Math.Max(0.0, noiseBandM),
-                VegBuildingThresholdM = Math.Max(0.1, vegThrM),
+                PeriodCutBudgetM3 = budgetM3,
+                NoiseBandM = noiseBandM,
+                VegBuildingThresholdM = vegThrM,
                 OverlayMode = mode,
                 BuildOverlays = true
             };
@@ -82,6 +90,9 @@ namespace LigniteDesktop
                 return new McpToolResult { Text = ex.Message, IsError = true };
             }
 
+            if (!ReferenceEquals(_store, startStore))
+                return new McpToolResult { Text = "Terrain was reloaded while evaluating earthworks slice; discarded stale result.", IsError = true };
+
             _lastEarthworksSlice = rep;
             _earthworksOverlayMode = mode;
             Viewport.SetDesignSurface(rep.DesignSurfaceOverlay);
@@ -91,6 +102,18 @@ namespace LigniteDesktop
             Viewport.ShowPushbackPhases = showPush && rep.PushbackPhasesOverlay?.Indices.Length > 0;
             Viewport.ShowRadarOverlay = showRadar && rep.RadarOverlay?.Indices.Length > 0;
             Say(rep.Summary());
+
+            var phasesJson = rep.Phases.Select(p => new {
+                p.PhaseIndex,
+                p.RevenueFactor,
+                p.PhaseBlocks,
+                p.CutVolumeM3,
+                p.CoalVolumeM3,
+                p.WasteVolumeM3,
+                p.CumulativeCutVolumeM3,
+                strippingRatio = FiniteOrNull(p.StrippingRatio),
+                p.ClosureFeasible
+            }).ToArray();
 
             return new McpToolResult {
                 Text = JsonSerializer.Serialize(new {
@@ -112,8 +135,9 @@ namespace LigniteDesktop
                     rep.PushbackCount,
                     rep.PushbackTotalCutM3,
                     rep.PushbackAllClosureFeasible,
-                    phases = rep.Phases,
+                    phases = phasesJson,
                     rep.HasActualEpoch,
+                    rep.UsedFixedThresholdFallback,
                     rep.EpochE0Name,
                     rep.EpochE2Name,
                     rep.ActualCutM3,
@@ -121,11 +145,11 @@ namespace LigniteDesktop
                     rep.ActualNetM3,
                     rep.RadarThresholdM,
                     rep.RadarMaskedFraction,
-                    rep.RadarStableP5M,
-                    rep.RadarStableP95M,
-                    rep.RadarStableP95AbsM,
+                    radarStableP5M = FiniteOrNull(rep.RadarStableP5M),
+                    radarStableP95M = FiniteOrNull(rep.RadarStableP95M),
+                    radarStableP95AbsM = FiniteOrNull(rep.RadarStableP95AbsM),
                     rep.RadarVerdict,
-                    plannedVsActualCutIoU = double.IsFinite(rep.PlannedVsActualCutIoU) ? rep.PlannedVsActualCutIoU : (double?)null,
+                    plannedVsActualCutIoU = FiniteOrNull(rep.PlannedVsActualCutIoU),
                     overlayMode = mode.ToString(),
                     showDesignSurface = Viewport.ShowDesignSurface,
                     showPushbackPhases = Viewport.ShowPushbackPhases,
@@ -145,16 +169,9 @@ namespace LigniteDesktop
                     || !Enum.IsDefined(typeof(EarthworksOverlayMode), mode))
                     return new McpToolResult { Text = $"Invalid overlayMode '{modeStr}'. Allowed: ChangeClass, SignedDelta, PlannedVsActual.", IsError = true };
                 _earthworksOverlayMode = mode;
-                if (_lastEarthworksSlice?.RadarResult != null && _store != null) {
+                if (_lastEarthworksSlice?.RadarResult != null && _lastEarthworksSlice.E0Grid != null) {
                     var rep = _lastEarthworksSlice;
-                    var e0Grid = new double[rep.Nx * rep.Ny];
-                    for (int iy = 0; iy < rep.Ny; ++iy) {
-                        double cy = rep.Y0 + (iy + 0.5) * rep.CellM;
-                        int row = iy * rep.Nx;
-                        for (int ix = 0; ix < rep.Nx; ++ix)
-                            e0Grid[row + ix] = _store.SampleHeight(rep.X0 + (ix + 0.5) * rep.CellM, cy);
-                    }
-                    var radarOv = EarthworksSliceRunner.BuildRadarOverlay(rep.RadarResult, rep.PlannedCutFill, e0Grid, mode);
+                    var radarOv = EarthworksSliceRunner.BuildRadarOverlay(rep.RadarResult, rep.PlannedCutFill, rep.E0Grid, mode, rep.OverlayLiftM);
                     Viewport.SetRadarOverlay(radarOv);
                 }
             }
@@ -165,6 +182,7 @@ namespace LigniteDesktop
             return new McpToolResult {
                 Text = JsonSerializer.Serialize(new {
                     hasSlice = _lastEarthworksSlice != null,
+                    certified = false,
                     nonCertified = true,
                     syntheticGeology = true,
                     showDesignSurface = Viewport.ShowDesignSurface,

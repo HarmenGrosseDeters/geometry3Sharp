@@ -15,19 +15,19 @@ Connect three existing demo modules into one end-to-end interactive view in `Lig
 `EarthworksSliceRunner.Evaluate(...)` (pure C#, cross-platform, linked into `geometry3Sharp.Tests.csproj`) computes:
 
 - **Planned cut/fill (`E0 -> Design`):** `CutFillGrid.Compute(epochE0, design.TargetZ, ...)` returning `CutM3`, `FillM3`, `NetM3`, and per-cell `DeltaZ`.
-- **Pushback phases:** `PushbackScheduler.Schedule(...)` on a `BlockModel3D` built from `epochE0` and synthetic seam roof/base callbacks (`seamRoofZ`, `seamFloorZ`), producing phase cut/coal/waste volumes and a per-column earliest-phase index grid.
-- **Actual `E0 -> E2` radar (optional):** when an `epochE2` sampler is provided, runs `SurfaceChangeRadar.Compare(epochE0, epochE2, ...)` (with optional `aboveGroundMask` and `excludeFromStableMask`), computes `actualCutFill = CutFillGrid.Compute(epochE0, epochE2, ...)`, and reports `PlannedVsActualCutIoU = CutFillGrid.CutVolumeIoU(plannedCutFill, actualCutFill)`.
-- **Three translucent `SubsurfaceMesh` viewport drapes** (double-sided, finite coordinates and colors, clamped lifts above `E0`):
-  - `ShowDesignSurface` / `SetDesignSurface`: target surface elevation surface (translucent cyan/blue).
-  - `ShowPushbackPhases` / `SetPushbackPhases`: discrete phase-colored drape over `E0` columns.
-  - `ShowRadarOverlay` / `SetRadarOverlay`: selectable `EarthworksOverlayMode`:
+- **Pushback phases:** `PushbackScheduler.Schedule(...)` on a `BlockModel3D` built from `epochE0` and synthetic seam callbacks (`coalThicknessBetween` + `seamBaseZ`), producing phase cut/coal/waste volumes and a per-column earliest-phase index grid.
+- **Actual `E0 -> E2` radar (optional):** when an `epochE2` sampler is provided, runs `SurfaceChangeRadar.Compare(epochE0, epochE2, ...)` (with optional `aboveGroundMask` and `excludeFromStableMask`; defaults `excludeFromStableMask` to the rule-based `E0` design cut footprint so a deep pit cut does not inflate `tau`), computes `actualCutFill = CutFillGrid.Compute(epochE0, epochE2, ...)`, and reports `PlannedVsActualCutIoU = CutFillGrid.CutVolumeIoU(plannedCutFill, actualCutFill)`.
+- **Three translucent `SubsurfaceMesh` viewport drapes** (double-sided, finite coordinates and colors, lifted by `OverlayLiftM >= 0`):
+  - `ShowDesignSurface` / `SetDesignSurface`: target surface elevation surface lifted above `TargetZ` (cyan = cut below `E0`, amber = fill above `E0`).
+  - `ShowPushbackPhases` / `SetPushbackPhases`: discrete 8-color phase drape lifted above `E0`.
+  - `ShowRadarOverlay` / `SetRadarOverlay`: selectable `EarthworksOverlayMode` lifted above `E0`:
     - `ChangeClass` (red = cut, green = fill, grey = stable, purple = masked),
     - `SignedDelta` (diverging red/white/blue scaled to `max(|p5|, |p95|, threshold)`),
     - `PlannedVsActual` (green = both cut, red = actual cut only, blue = planned cut only, amber = actual fill, grey = neither/stable, purple = masked).
 
 ## MCP Tools & Validation
 
-Both new tools are registered in `McpBridgeServer.cs`, explicitly marked **`NON-CERTIFIED`**, and validated atomically by `McpHandlerArgs.TryValidateToolArgs` (rejecting wrong JSON types, `NaN`, and `±Infinity` before mutating viewport state):
+Both new tools are registered in `McpBridgeServer.cs`, explicitly marked **`NON-CERTIFIED`**, and validated atomically by `McpHandlerArgs.TryValidateToolArgs` (rejecting wrong JSON types, `NaN`, `±Infinity`, and out-of-range schema bounds before mutating viewport state):
 
 - **`evaluate_earthworks_slice`** — evaluates `DesignSurface` + `PushbackScheduler` + optional `E0 -> E2` `SurfaceChangeRadar` on the loaded terrain window (using `CopernicusDem` or caller-provided real `E0`/`E2` data when available, keeping raw data outside the repository), uploads selected overlays to `Dx11Viewport`, and returns the generic JSON summary with `certified: false`, `nonCertified: true`, `syntheticGeology: true`, and `disclaimer`.
 - **`set_earthworks_overlay`** — toggles `showDesignSurface`, `showPushbackPhases`, `showRadarOverlay`, and `overlayMode` without re-running the computation.

@@ -264,6 +264,9 @@ namespace LigniteDesktop
                 if (GwCalibrationText != null) GwCalibrationText.Text = "";
                 _qualityModel = null; UpdateQualityUi(null); UpdateLifecycleUi(null);
                 _lastCertSlope = null; UpdateCertifiedTerrainUi(null);
+                _lastEarthworksSlice = null;
+                Viewport.SetDesignSurface(null); Viewport.SetPushbackPhases(null); Viewport.SetRadarOverlay(null);
+                Viewport.ShowDesignSurface = false; Viewport.ShowPushbackPhases = false; Viewport.ShowRadarOverlay = false;
                 _conveyorEnabled = ConveyorEnabledCheck?.IsChecked == true;
                 ReadOptions();
                 RebuildDumpConveyor();

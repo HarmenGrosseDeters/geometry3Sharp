@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Numerics;
@@ -2100,9 +2100,9 @@ float4 PSMain(PSIn i) : SV_TARGET
             if (_device == null || m == null || m.Indices.Length == 0) return;
             var v = new VertexPNColor[m.Positions.Length];
             for (int i = 0; i < v.Length; ++i) v[i] = new VertexPNColor { Pos = m.Positions[i], Normal = Vector3.UnitZ, Color = m.Colors[i] };
-            _designIdx = m.Indices.Length;
             _designVB = _device.CreateBuffer(v.AsSpan(), BindFlags.VertexBuffer);
             _designIB = _device.CreateBuffer(m.Indices.AsSpan(), BindFlags.IndexBuffer);
+            _designIdx = m.Indices.Length;
         }
 
         public void SetPushbackPhases(SubsurfaceMesh m)
@@ -2111,9 +2111,9 @@ float4 PSMain(PSIn i) : SV_TARGET
             if (_device == null || m == null || m.Indices.Length == 0) return;
             var v = new VertexPNColor[m.Positions.Length];
             for (int i = 0; i < v.Length; ++i) v[i] = new VertexPNColor { Pos = m.Positions[i], Normal = Vector3.UnitZ, Color = m.Colors[i] };
-            _pushIdx = m.Indices.Length;
             _pushVB = _device.CreateBuffer(v.AsSpan(), BindFlags.VertexBuffer);
             _pushIB = _device.CreateBuffer(m.Indices.AsSpan(), BindFlags.IndexBuffer);
+            _pushIdx = m.Indices.Length;
         }
 
         public void SetRadarOverlay(SubsurfaceMesh m)
@@ -2122,9 +2122,9 @@ float4 PSMain(PSIn i) : SV_TARGET
             if (_device == null || m == null || m.Indices.Length == 0) return;
             var v = new VertexPNColor[m.Positions.Length];
             for (int i = 0; i < v.Length; ++i) v[i] = new VertexPNColor { Pos = m.Positions[i], Normal = Vector3.UnitZ, Color = m.Colors[i] };
-            _radarIdx = m.Indices.Length;
             _radarVB = _device.CreateBuffer(v.AsSpan(), BindFlags.VertexBuffer);
             _radarIB = _device.CreateBuffer(m.Indices.AsSpan(), BindFlags.IndexBuffer);
+            _radarIdx = m.Indices.Length;
         }
 
         /// <summary> Uploads a reconstructed LiDAR / scan DMesh3 (in UTM coordinates) as a 3D overlay coloured by height difference vs the loaded DGM. </summary>

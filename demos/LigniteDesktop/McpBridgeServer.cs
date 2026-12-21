@@ -1233,23 +1233,32 @@ namespace LigniteDesktop
                         && McpArgValidation.TryGetNullableBool(args, "showSubsidence", out _, out error);
 
                 case "evaluate_earthworks_slice":
-                    if (!McpArgValidation.TryGetOptionalFiniteDouble(args, "cellM", 50.0, out _, out error)
-                        || !McpArgValidation.TryGetOptionalFiniteDouble(args, "benchHeightM", 25.0, out _, out error)
-                        || !McpArgValidation.TryGetOptionalInt(args, "benchCount", 3, out _, out error)
-                        || !McpArgValidation.TryGetOptionalFiniteDouble(args, "batterDeg", 26.0, out _, out error)
-                        || !McpArgValidation.TryGetOptionalFiniteDouble(args, "bermWidthM", 0.0, out _, out error)
-                        || !McpArgValidation.TryGetOptionalFiniteDouble(args, "finalWallBermM", 0.0, out _, out error)
+                    if (!McpArgValidation.TryGetOptionalFiniteDouble(args, "cellM", 50.0, out double ewCellM, out error)
+                        || !McpArgValidation.TryGetOptionalFiniteDouble(args, "benchHeightM", 25.0, out double ewBenchH, out error)
+                        || !McpArgValidation.TryGetOptionalInt(args, "benchCount", 3, out int ewBenchCnt, out error)
+                        || !McpArgValidation.TryGetOptionalFiniteDouble(args, "batterDeg", 26.0, out double ewBatter, out error)
+                        || !McpArgValidation.TryGetOptionalFiniteDouble(args, "bermWidthM", 0.0, out double ewBermW, out error)
+                        || !McpArgValidation.TryGetOptionalFiniteDouble(args, "finalWallBermM", 0.0, out double ewFinalBermW, out error)
                         || !McpArgValidation.TryGetOptionalFiniteDouble(args, "miningDirectionDeg", 0.0, out _, out error)
                         || !McpArgValidation.TryGetNullableFiniteDouble(args, "floorZ", out _, out error)
-                        || !McpArgValidation.TryGetOptionalFiniteDouble(args, "periodCutBudgetM3", 0.0, out _, out error)
-                        || !McpArgValidation.TryGetOptionalFiniteDouble(args, "noiseBandM", 0.7, out _, out error)
-                        || !McpArgValidation.TryGetOptionalFiniteDouble(args, "vegThresholdM", 2.0, out _, out error)
+                        || !McpArgValidation.TryGetOptionalFiniteDouble(args, "periodCutBudgetM3", 0.0, out double ewBudget, out error)
+                        || !McpArgValidation.TryGetOptionalFiniteDouble(args, "noiseBandM", 0.7, out double ewNoise, out error)
+                        || !McpArgValidation.TryGetOptionalFiniteDouble(args, "vegThresholdM", 2.0, out double ewVegThr, out error)
                         || !McpArgValidation.TryGetOptionalBool(args, "useCopernicusComparison", false, out _, out error)
                         || !McpArgValidation.TryGetOptionalBool(args, "showDesignSurface", true, out _, out error)
                         || !McpArgValidation.TryGetOptionalBool(args, "showPushbackPhases", true, out _, out error)
                         || !McpArgValidation.TryGetOptionalBool(args, "showRadarOverlay", true, out _, out error)
                         || !McpArgValidation.TryGetOptionalString(args, "overlayMode", "PlannedVsActual", out string ewMode, out error))
                         return false;
+                    if (ewCellM < 10.0 || ewCellM > 500.0) { error = "Parameter 'cellM' must be in [10, 500]."; return false; }
+                    if (ewBenchH < 5.0 || ewBenchH > 50.0) { error = "Parameter 'benchHeightM' must be in [5, 50]."; return false; }
+                    if (ewBenchCnt < 1 || ewBenchCnt > 10) { error = "Parameter 'benchCount' must be in [1, 10]."; return false; }
+                    if (ewBatter < 10.0 || ewBatter > 70.0) { error = "Parameter 'batterDeg' must be in [10, 70]."; return false; }
+                    if (ewBermW < 0.0) { error = "Parameter 'bermWidthM' must be >= 0."; return false; }
+                    if (ewFinalBermW < 0.0) { error = "Parameter 'finalWallBermM' must be >= 0."; return false; }
+                    if (ewBudget < 0.0) { error = "Parameter 'periodCutBudgetM3' must be >= 0."; return false; }
+                    if (ewNoise < 0.0) { error = "Parameter 'noiseBandM' must be >= 0."; return false; }
+                    if (ewVegThr < 0.1) { error = "Parameter 'vegThresholdM' must be >= 0.1."; return false; }
                     if (!string.Equals(ewMode, "ChangeClass", StringComparison.OrdinalIgnoreCase)
                         && !string.Equals(ewMode, "SignedDelta", StringComparison.OrdinalIgnoreCase)
                         && !string.Equals(ewMode, "PlannedVsActual", StringComparison.OrdinalIgnoreCase)) {
