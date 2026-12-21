@@ -204,6 +204,21 @@ namespace geometry3Sharp.Tests
             Assert.Equal(2, exact);
         }
 
+        // a smooth sphere cut by a box, on both sides of the surface: the cells of the smooth faces (bisector caps) are built from parts with their own vertices,
+        // so by vertex ids they are open components, which must not cover
+        [Fact]
+        public void Offset_DoubleSided_WithCellsBuiltFromParts_SameVertices()
+        {
+            DMesh3 sphere = new Sphere3Generator_NormalizedCube { Radius = 1.0, EdgeVertices = 6 }.Generate().MakeDMesh();
+            DMesh3 box = new TrivialBox3Generator { Box = new Box3d(new Vector3d(0.95, 0, 0), new Vector3d(0.25, 0.25, 0.25)) }.Generate().MakeDMesh();
+            var union = new ExactMeshBoolean(sphere, box, ExactMeshBoolean.Operations.Union);
+            Assert.True(union.Compute(), union.Error);
+            MeshMiteredOffset complete = Offset(union.Result, MeshMiteredOffset.OffsetModes.DoubleSided, 0.02, false), covered = Offset(union.Result, MeshMiteredOffset.OffsetModes.DoubleSided, 0.02, true);
+            Assert.True(covered.BisectorCapVertexCount > 0);
+            Assert.True(covered.Status == MeshMiteredOffset.OffsetStatus.Success, covered.Error);
+            AssertSame(complete.Result, covered.Result, "sphere and box");
+        }
+
         [Fact]
         public void Offset_ComputeTwice_AndWithTheOtherSetting_OnOneInstance()
         {

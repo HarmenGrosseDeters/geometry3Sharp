@@ -11,13 +11,23 @@ namespace g3
     internal partial class ExactMeshArrangement
     {
         /// <summary>
-        /// closed oriented triangle meshes (one per connected component, no vertex shared between them) whose kernels cover: a point strictly inside the
+        /// closed oriented triangle meshes (one per connected component of its vertex ids; a component that is not closed covers nothing) whose kernels cover: a point strictly inside the
         /// planes of all triangles of a component has winding number at least 1 there, whatever its shape (all solid angles have one sign).
         /// Null: nothing is left out. The triangles only give planes and points of the grid: they are in no pair, tree or output.
         /// </summary>
         internal DMesh3 CoverMesh;
+        /// <summary>
+        /// the caller could not show for every component that its winding number is 0 or more everywhere. Then a component counts as positive only if its vertex
+        /// centroid is certainly inside all its planes (it is star-shaped then), and no component covers whose box meets the box of another one: outside that box the
+        /// other's winding number is 0, so inside the cover the sum stays at least 1.
+        /// </summary>
+        internal bool CoversMayBeNegative;
+        /// <summary> of the last Compute: closed components that cover, and with CoversMayBeNegative those not shown positive and those not used for that reason </summary>
+        internal int CoverComponents, CoversNotPositive, CoversNearNegative;
         /// <summary> of the last Compute: lines that were asked, left out completely, and cut; and the points kept between two covers </summary>
         internal long CoverLines, CoverLinesDropped, CoverLinesCut, CoverPointsKept, CoverFilterDropped;
+        /// <summary> of the last Compute: input triangles that lie in a cover </summary>
+        internal int CoverCulled;
 
         int[] coverVertexPoints;
         int coverFirst = -1;                    // the first cover triangle in Triangles (-1: none)
@@ -72,10 +82,39 @@ namespace g3
                 }
                 lists[c].Add(coverFirst + k);
             }
+            // only closed components cover: each edge as often in one direction as in the other (a polyhedron that was built from parts with their own vertices
+            // is several open components here, and the planes of a part alone bound a larger region)
+            var open = new bool[lists.Count];
+            var balance = new Dictionary<long, int>(3 * coverTids.Count, EdgeKeyComparer.Instance);
+            foreach (int tid in coverTids) {
+                Index3i t = CoverMesh.GetTriangle(tid);
+                for (int k = 0; k < 3; ++k) {
+                    int a = t[k], b = t[(k + 1) % 3], n;
+                    long key = a < b ? ((long)a << 32) | (uint)b : ((long)b << 32) | (uint)a;
+                    balance.TryGetValue(key, out n);
+                    balance[key] = n + (a < b ? 1 : -1);
+                }
+            }
+            foreach (int tid in coverTids) {
+                Index3i t = CoverMesh.GetTriangle(tid);
+                int c;
+                if (component.TryGetValue(find_root(root, t.a), out c) == false)
+                    continue;
+                for (int k = 0; k < 3; ++k) {
+                    int a = t[k], b = t[(k + 1) % 3];
+                    open[c] |= balance[a < b ? ((long)a << 32) | (uint)b : ((long)b << 32) | (uint)a] != 0;
+                }
+            }
             coverTris = new List<int>(coverTids.Count);
             coverStart = new List<int>(lists.Count + 1);
             var boxes = new List<AxisAlignedBox3d>(lists.Count);
-            foreach (List<int> l in lists) {
+            CoversNotPositive = CoversNearNegative = 0;
+            if (CoversMayBeNegative)
+                exclude_negative(lists, open);
+            for (int i = 0; i < lists.Count; ++i) {
+                if (open[i])
+                    continue;
+                List<int> l = lists[i];
                 coverStart.Add(coverTris.Count);
                 AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
                 foreach (int ti in l) {
@@ -92,6 +131,67 @@ namespace g3
             coverStart.Add(coverTris.Count);
             coverTree = new TriangleBoxTree(boxes);
             coverLimbs = new PreparedLimbs[coverTris.Count];
+            CoverComponents = boxes.Count;
+        }
+
+        // CoversMayBeNegative: marks as open (no cover) the components not shown positive and those whose box meets the box of one
+        void exclude_negative(List<List<int>> lists, bool[] open)
+        {
+            var boxes = new AxisAlignedBox3d[lists.Count];
+            var negative = new List<AxisAlignedBox3d>();
+            // (open components are parts of polyhedra: only all of them together have winding number 0 outside their box)
+            AxisAlignedBox3d parts = AxisAlignedBox3d.Empty;
+            bool anyParts = false;
+            for (int i = 0; i < lists.Count; ++i) {
+                AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
+                Vector3d sum = Vector3d.Zero;
+                foreach (int ti in lists[i])
+                    for (int k = 0; k < 3; ++k) {
+                        Vector3d x = approx[triCorners[ti][k]];
+                        box.Contain(x);
+                        sum += x;
+                    }
+                // (the approximations are off by a few units in the last place)
+                double pad = 1e-9 * ((box.Max.x - box.Min.x) + (box.Max.y - box.Min.y) + (box.Max.z - box.Min.z));
+                var margin = new Vector3d(pad, pad, pad);
+                box.Contain(box.Min - margin);
+                box.Contain(box.Max + margin);
+                boxes[i] = box;
+                if (open[i]) {
+                    parts.Contain(box);
+                    anyParts = true;
+                } else if (inside_all_planes(lists[i], sum / (3 * lists[i].Count)) == false) {
+                    negative.Add(box);
+                    open[i] = true;
+                    CoversNotPositive++;
+                }
+            }
+            if (anyParts)
+                negative.Add(parts);
+            if (negative.Count == 0)
+                return;
+            var tree = new TriangleBoxTree(negative);
+            var hits = new List<int>();
+            for (int i = 0; i < lists.Count; ++i) {
+                if (open[i])
+                    continue;
+                hits.Clear();
+                tree.Query(boxes[i], hits);
+                if (hits.Count > 0) {
+                    open[i] = true;
+                    CoversNearNegative++;
+                }
+            }
+        }
+
+        bool inside_all_planes(List<int> tris, Vector3d x)
+        {
+            foreach (int ti in tris) {
+                double err, v = plane_value(Triangles[ti].PlaneApprox, 0, x, 0, out err);
+                if (!(v < -err))
+                    return false;
+            }
+            return true;
         }
 
         static int find_root(int[] root, int x)
@@ -119,6 +219,31 @@ namespace g3
                 Plane p = Triangles[coverTris[k]].P;
                 coverLimbs[k] = new PreparedLimbs(p.A, p.B, p.C, p.D);
             });
+        }
+
+        // the triangles with all three corners certainly strictly inside one cover (a kernel is convex, so the whole triangle is): no part of them is on the result's
+        // boundary, and the lines in which they cut other triangles are covered too, so they are in no pair and give no piece. In doubles with their error bounds;
+        // a triangle that is missed only stays
+        void cull_covered()
+        {
+            gParallel.ForRange(coverFirst, (ti) => {
+                if (triDegenerate[ti] || Culled[ti])
+                    return;
+                Index3i t = triCorners[ti];
+                double[] q = (coverScratch ?? (coverScratch = new CoverScratch())).Points;
+                AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
+                for (int k = 0; k < 3; ++k) {
+                    Vector3d x = approx[t[k]];
+                    q[5 * k] = x.x; q[5 * k + 1] = x.y; q[5 * k + 2] = x.z; q[5 * k + 3] = approxErr[t[k]];
+                    box.Contain(x);
+                }
+                if (find_cover(box, q, 3))
+                    Culled[ti] = true;
+            });
+            CoverCulled = 0;
+            for (int ti = 0; ti < coverFirst; ++ti)
+                if (Culled[ti])
+                    CoverCulled++;
         }
 
         // the side of point id to the plane of triangle ti: -1 behind it (inside), 0 on it, +1 in front. Exact
@@ -209,6 +334,13 @@ namespace g3
                 box.Contain(new Vector3d(q[5 * n], q[5 * n + 1], q[5 * n + 2]));
                 n++;
             }
+            return find_cover(box, q, n);
+        }
+
+        // some component has the n points of q (their approximations in box) certainly strictly inside
+        [MethodImpl(JitHints.Optimize)]
+        bool find_cover(AxisAlignedBox3d box, double[] q, int n)
+        {
             int last = lastCover;
             if (last < coverStart.Count - 1 && covered_by(last, q, n))
                 return true;

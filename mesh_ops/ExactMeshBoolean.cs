@@ -1057,14 +1057,16 @@ namespace g3
 
         /// <summary>
         /// ExactMeshArrangement.CoverMesh (docs/design/MITERED_COVERED_CUT_LINES.md): closed polyhedra strictly inside which no point is on the result's boundary; the caller
-        /// guarantees it (each is part of the operands, and no operand has a negative winding number). Null (default): the arrangement is complete.
+        /// guarantees it (each is part of the operands, and no operand has a negative winding number there). Null (default): the arrangement is complete.
         /// </summary>
         internal DMesh3 CoverMesh;
+        /// <summary> ExactMeshArrangement.CoversMayBeNegative </summary>
+        internal bool CoversMayBeNegative;
 
         ExactMeshArrangement new_arrangement(List<DMesh3> inputs)
         {
             return new ExactMeshArrangement(inputs) {
-                CoverMesh = CoverMesh,
+                CoverMesh = CoverMesh, CoversMayBeNegative = CoversMayBeNegative,
                 SkipSelfPairs = skip_self_pairs_of(inputs), SelfIntersections = true, DisableFilters = DisableFilters, CandidateBatchSize = CandidateBatchSize,
                 FixedWidthPoints = FixedWidthPoints, MaxPieces = MaxPieces, Cancellation = Cancellation, LocalFilters = LocalTriangulationFilters,
                 HashSalt = ArrangementHashSalt, SingleShard = ArrangementSingleShard, PreDecideCoplanar = ArrangementPreDecideCoplanar,
