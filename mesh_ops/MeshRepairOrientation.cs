@@ -53,7 +53,7 @@ namespace gs
 		/// axes) pay for their big boxes in the plain tree (20 to 43 s for 1.4M rays on 718k triangles). null (default): used where at
 		/// least 200 triangles and one per thousand of the component have a box of at least 100 times their area (decided per component); true: always; false: never (the plain tree).
 		/// </summary>
-		public bool? SplitLongTriangles = null;
+		public bool? SplitLongTriangles = false;
 		public static long ProbeBuildMs, ProbeStatMs, ProbeEntries, ProbeSplits, ProbeTrisTree, ProbeTrisAll, ProbeCalls;      // (probe #2359, never merged)
 
 		internal int rayTreeComponents;     // (components of ComputeStatistics that used the ray tree of long triangles; for tests)
