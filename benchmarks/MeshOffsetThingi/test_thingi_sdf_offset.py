@@ -98,10 +98,30 @@ class Summary(unittest.TestCase):
         auc, v = t.lfs_verdict([3.5, 6.0, 6.5, 7.0, 7.5], [1.0, 2.0, 3.0, 4.0, 8.0], True)
         self.assertAlmostEqual(auc, 0.76, places=6)
         self.assertEqual(v, "separates")
-        # Boundary: AUROC = 20/25 = 0.80 with overlapping IQRs (p25=5.0 <= n75=6.0) -> inconclusive
+        # Boundary: AUROC = 16/25 = 0.64 < 0.70, non-overlapping IQRs (p25=5 > n75=4) -> killed (kills dropping `auc < 0.70 or`)
+        auc, v = t.lfs_verdict([0.0, 5.0, 6.0, 7.0, 8.0], [1.0, 2.0, 3.0, 4.0, 100.0], True)
+        self.assertAlmostEqual(auc, 0.64, places=6)
+        self.assertEqual(v, "killed")
+        # Boundary: exact AUROC = 22.5/30 = 0.75, non-overlapping IQRs (p25=6.0 > n75=4.75) -> separates (kills >= -> >)
+        auc, v = t.lfs_verdict([3.0, 6.0, 7.0, 8.0, 9.0], [1.0, 2.0, 3.0, 4.0, 5.0, 10.0], True)
+        self.assertAlmostEqual(auc, 0.75, places=6)
+        self.assertEqual(v, "separates")
+        # Boundary: exact AUROC = 17.5/25 = 0.70, non-overlapping IQRs (p25=5.0 > n75=4.0) -> inconclusive (kills < -> <=)
+        auc, v = t.lfs_verdict([2.0, 5.0, 5.5, 6.0, 6.5], [1.0, 2.0, 2.5, 4.0, 7.0], True)
+        self.assertAlmostEqual(auc, 0.70, places=6)
+        self.assertEqual(v, "inconclusive")
+        # Boundary: AUROC = 20/25 = 0.80, overlapping IQRs (p25=5.0 <= n75=6.0) -> inconclusive
         auc, v = t.lfs_verdict([3.0, 5.0, 8.0, 9.0, 10.0], [1.0, 2.0, 4.0, 6.0, 7.0], True)
         self.assertAlmostEqual(auc, 0.80, places=6)
         self.assertEqual(v, "inconclusive")
+        # Touching IQRs: p25(pos) == n75(neg) -> NOT non-overlapping -> inconclusive (AUROC >= 0.75)
+        auc, v = t.lfs_verdict([4.0, 4.0, 8.0, 9.0, 10.0], [1.0, 2.0, 3.0, 4.0, 5.0], True)
+        self.assertEqual(v, "inconclusive")
+        auc, v = t.lfs_verdict([1.0, 2.0, 3.0, 4.0, 4.0], [4.0, 4.0, 6.0, 7.0, 8.0], False)
+        self.assertEqual(v, "inconclusive")
+        # Boundary: len(pos) == 4 uses small-n rule, not >= 5 rule
+        auc, v = t.lfs_verdict([10.0, 11.0, 12.0, 13.0], [1.0, 2.0, 3.0, 4.0, 5.0], True)
+        self.assertEqual(v, "small-n>p90")
         # Reversed direction (smaller = worse)
         auc, v = t.lfs_verdict([0.01, 0.02, 0.03, 0.04, 0.05], [0.5, 0.6, 0.7, 0.8, 0.9], False)
         self.assertEqual(auc, 1.0)
@@ -113,27 +133,42 @@ class Summary(unittest.TestCase):
         self.assertEqual(v, "small-n<=p90")
         auc, v = t.lfs_verdict([0.1], [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], False)
         self.assertEqual(v, "small-n<p10")
+        auc, v = t.lfs_verdict([0.1, 2.0], [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], False)
+        self.assertEqual(v, "small-n>=p10")
 
     def test_lfs_summary_in_report(self):
         rows = [
-            row(i, "ok", status="Success", cell_over_lfs_wall_min=0.2 + 0.01 * i, lfs_min_comp_diag_over_diag=0.8 + 0.01 * i)
+            row(i, "ok", status="Success", ms=100, res_tris=1000, cell_over_lfs_wall_min=0.2 + 0.01 * i, lfs_min_comp_diag_over_diag=0.8 + 0.01 * i)
             for i in range(1, 7)
+        ] + [
+            row(7, "ok", status="Success", ms=None, res_tris=None, cell_over_lfs_wall_min=0.25),
+            row(8, "ok", status="Success", ms=25000, res_tris=1000, cell_over_lfs_wall_min=1.5),
+            row(9, "ok", status="Success", ms=100, res_tris=1_500_000, cell_over_lfs_wall_min=1.6),
+            row(16, "ok", status="Success", ms=100, res_tris=1000, cell_over_lfs_wall_min=9.9, lfs_wall_cancelled=True),
         ] + [
             row(i, "defect", status="Success", defects="band-uncertified", cell_over_lfs_wall_min=2.0 + 0.1 * i, lfs_min_comp_diag_over_diag=0.05 + 0.01 * i)
             for i in range(10, 15)
         ] + [
             row(20, "refused", status="NotResolved", cell_over_lfs_wall_min=5.0),
+            row(21, "refused", status="GridTooLarge", cell_over_lfs_wall_min=6.0),
+            row(22, "timeout", timeout_s=300, cell_over_lfs_wall_min=7.0),
         ]
         s = self.run_summary(rows)
         self.assertIn("### Local feature size (LFS) separation (#3134 K4 Step 0)", s)
-        self.assertIn("| band-uncertified | `cell_over_lfs_wall_min` | hi=worse | 5 | 6 |", s)
+        # ok_all excludes cancelled row 16 -> 9 ok rows (1..9)
+        self.assertIn("| band-uncertified | `cell_over_lfs_wall_min` | hi=worse | 5 | 9 |", s)
         self.assertIn("| separates |", s)
         self.assertIn("| band-uncertified | `lfs_min_comp_diag_over_diag` | lo=worse | 5 | 6 |", s)
-        self.assertIn("| refused / NotResolved | `cell_over_lfs_wall_min` | hi=worse | 1 | 6 |", s)
+        self.assertIn("| refused / NotResolved | `cell_over_lfs_wall_min` | hi=worse | 1 | 9 |", s)
+        self.assertIn("| refused / GridTooLarge | `cell_over_lfs_wall_min` | hi=worse | 1 | 9 |", s)
+        # oversized includes rows 8 (ms>=20s), 9 (res_tris>=1M), 22 (timeout); ok_not_over excludes 8, 9, and cancelled 16 -> 7 rows (1..7)
+        self.assertIn("| oversized (>=20s or >=1M) | `cell_over_lfs_wall_min` | hi=worse | 3 | 7 |", s)
         self.assertIn("| small-n>p90 |", s)
-        # Non-LFS rows omit the LFS section
+        # Non-LFS rows and bool-only rows omit the LFS section
         plain = self.run_summary([row(1, "ok", status="Success")])
         self.assertNotIn("Local feature size (LFS)", plain)
+        bool_only = self.run_summary([row(1, "ok", status="Success", cell_over_lfs_wall_min=True)])
+        self.assertNotIn("Local feature size (LFS)", bool_only)
 
 if __name__ == "__main__":
     unittest.main()

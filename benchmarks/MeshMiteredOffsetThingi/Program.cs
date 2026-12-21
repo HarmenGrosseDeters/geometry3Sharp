@@ -228,17 +228,17 @@ static class Program
     {
         if (e == null || e.InnerException == null) return null;
         var parts = new List<string>();
-        if (e is AggregateException agg) {
-            foreach (Exception inner in agg.Flatten().InnerExceptions) {
-                if (parts.Count >= maxParts) break;
-                parts.Add(Head(inner.GetType().Name + ": " + inner.Message, 120));
+        var queue = new Queue<Exception>();
+        queue.Enqueue(e.InnerException);
+        while (queue.Count > 0 && parts.Count < maxParts) {
+            Exception cur = queue.Dequeue();
+            if (cur is AggregateException agg) {
+                foreach (Exception inner in agg.Flatten().InnerExceptions)
+                    queue.Enqueue(inner);
+                continue;
             }
-        } else {
-            Exception cur = e.InnerException;
-            while (cur != null && parts.Count < maxParts) {
-                parts.Add(Head(cur.GetType().Name + ": " + cur.Message, 120));
-                cur = cur.InnerException;
-            }
+            parts.Add(Head(cur.GetType().Name + ": " + cur.Message, 120));
+            if (cur.InnerException != null) queue.Enqueue(cur.InnerException);
         }
         return parts.Count > 0 ? Head(string.Join(" | ", parts), 360) : null;
     }

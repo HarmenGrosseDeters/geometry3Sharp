@@ -462,37 +462,31 @@ static class Program
         row["hd_converged"] = hd.Converged;
     }
 
-    static string Head(string s)
+    static string Head(string s, int max = 160)
     {
         if (string.IsNullOrEmpty(s)) return "";
         int nl = s.IndexOfAny(new[] { '\r', '\n' });
         if (nl >= 0) s = s.Substring(0, nl);
-        return s.Length > 160 ? s.Substring(0, 160) : s;
+        return s.Length > max ? s.Substring(0, max) : s;
     }
 
     static string InnerSummary(Exception e, int maxParts = 3)
     {
         if (e == null || e.InnerException == null) return null;
         var parts = new List<string>();
-        if (e is AggregateException agg) {
-            foreach (Exception inner in agg.Flatten().InnerExceptions) {
-                if (parts.Count >= maxParts) break;
-                string m = inner.GetType().Name + ": " + inner.Message;
-                parts.Add(m.Length > 120 ? m.Substring(0, 120) : m);
+        var queue = new Queue<Exception>();
+        queue.Enqueue(e.InnerException);
+        while (queue.Count > 0 && parts.Count < maxParts) {
+            Exception cur = queue.Dequeue();
+            if (cur is AggregateException agg) {
+                foreach (Exception inner in agg.Flatten().InnerExceptions)
+                    queue.Enqueue(inner);
+                continue;
             }
-        } else {
-            Exception cur = e.InnerException;
-            while (cur != null && parts.Count < maxParts) {
-                string m = cur.GetType().Name + ": " + cur.Message;
-                parts.Add(m.Length > 120 ? m.Substring(0, 120) : m);
-                cur = cur.InnerException;
-            }
+            parts.Add(Head(cur.GetType().Name + ": " + cur.Message, 120));
+            if (cur.InnerException != null) queue.Enqueue(cur.InnerException);
         }
-        if (parts.Count == 0) return null;
-        string s = string.Join(" | ", parts);
-        int nl = s.IndexOfAny(new[] { '\r', '\n' });
-        if (nl >= 0) s = s.Substring(0, nl);
-        return s.Length > 360 ? s.Substring(0, 360) : s;
+        return parts.Count > 0 ? Head(string.Join(" | ", parts), 360) : null;
     }
 
     // G3M1: 4 bytes "G3M1", int64 vertex count, int64 triangle count, float64 x y z per vertex, int32 a b c per triangle (compacted indices), little endian
@@ -570,12 +564,14 @@ static class Program
         var sw = Stopwatch.StartNew();
         try {
             double diag = mesh.CachedBounds.DiagonalLength;
-            // 1. Volumetric thickness: 2 * |V| / A (same definition as AlphaWrapEstimate).
+            Vector3d center = mesh.CachedBounds.Center;
+            // 1. Volumetric thickness: 2 * |V| / A (same definition as AlphaWrapEstimate), centered for numerical stability.
             double vol6 = 0, area = 0;
             foreach (int t in mesh.TriangleIndices()) {
                 Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
                 mesh.GetTriVertices(t, ref a, ref b, ref c);
-                vol6 += a.Dot(b.Cross(c));
+                Vector3d ac = a - center, bc = b - center, cc = c - center;
+                vol6 += ac.Dot(bc.Cross(cc));
                 area += 0.5 * (b - a).Cross(c - a).Length;
             }
             double volThick = area > 0 ? (2.0 * Math.Abs(vol6) / 6.0) / area : double.NaN;
@@ -603,10 +599,10 @@ static class Program
                 Index2i et = mesh.GetEdgeT(eid);
                 if (et.b == DMesh3.InvalidID) { openEdges++; continue; }
                 Vector3d n1 = mesh.GetTriNormal(et.a), n2 = mesh.GetTriNormal(et.b);
-                if (n1.LengthSquared < 1e-24 || n2.LengthSquared < 1e-24) continue;
+                if (!(n1.LengthSquared >= 1e-24) || !(n2.LengthSquared >= 1e-24)) continue;
                 double dot = Math.Max(-1.0, Math.Min(1.0, n1.Dot(n2)));
                 double extDeg = Math.Acos(dot) * 180.0 / Math.PI;
-                if (extDeg < 1.0) continue;
+                if (!(extDeg >= 1.0)) continue;
                 Index2i ov = mesh.GetEdgeOpposingV(eid);
                 Vector3d p0 = mesh.GetVertex(mesh.GetEdgeV(eid).a);
                 bool convex = (mesh.GetVertex(ov.b) - p0).Dot(n1) < 0;
@@ -622,7 +618,7 @@ static class Program
             row["lfs_min_convex_half_angle_deg"] = minHalfDeg;
             row["lfs_p05_convex_half_angle_deg"] = p05HalfDeg;
 
-            // 4. Connected components (edge-connected shells via BFS) and smallest component diagonal.
+            // 4. Connected components (edge-connected shells via iterative DFS) and smallest component diagonal.
             var visited = new bool[mesh.MaxTriangleID];
             var stack = new Stack<int>();
             int compCount = 0;
@@ -644,11 +640,12 @@ static class Program
                     if (nbrs.c != DMesh3.InvalidID && !visited[nbrs.c]) { visited[nbrs.c] = true; stack.Push(nbrs.c); }
                 }
                 double cd = cb.DiagonalLength;
-                if (cd < minCompDiag) minCompDiag = cd;
+                if (double.IsFinite(cd) && cd < minCompDiag) minCompDiag = cd;
             }
+            bool validCompDiag = compCount > 0 && double.IsFinite(minCompDiag);
             row["lfs_comp_count"] = compCount;
-            row["lfs_min_comp_diag"] = compCount > 0 ? minCompDiag : double.NaN;
-            row["lfs_min_comp_diag_over_diag"] = (compCount > 0 && diag > 0) ? minCompDiag / diag : double.NaN;
+            row["lfs_min_comp_diag"] = validCompDiag ? minCompDiag : double.NaN;
+            row["lfs_min_comp_diag_over_diag"] = (validCompDiag && diag > 0) ? minCompDiag / diag : double.NaN;
 
             // 5. Inscribed-sphere wall thickness (<= 20k tris, 10 s cap so LFS never dominates shard wall time).
             double wallMin = double.NaN, wallP05 = double.NaN, wallP50 = double.NaN;
@@ -663,11 +660,12 @@ static class Program
                     ComputeTriangles = true,
                     MaxBallIterations = 100,
                     SeparationAngle = 30.0,
-                    CancelF = () => { if (wsw.Elapsed.TotalSeconds > 10.0) { timedOut = true; return true; } return false; }
+                    CancelF = () => { if (wsw.Elapsed.TotalSeconds > 10.0) { Volatile.Write(ref timedOut, true); return true; } return false; }
                 };
-                wt.Compute();
+                bool wtOk = wt.Compute();
+                bool cancelled = Volatile.Read(ref timedOut) || !wtOk;
                 row["lfs_wall_ms"] = wsw.ElapsedMilliseconds;
-                row["lfs_wall_cancelled"] = timedOut;
+                row["lfs_wall_cancelled"] = cancelled;
                 var vals = new List<double>();
                 int nanCount = 0;
                 if (wt.TriangleThickness != null) {
@@ -677,10 +675,11 @@ static class Program
                         else nanCount++;
                     }
                 }
-                vals.Sort();
                 row["lfs_wall_samples"] = vals.Count;
                 row["lfs_wall_nan"] = nanCount;
-                if (vals.Count > 0) {
+                // Do not publish partial thread-schedule-dependent stats when cancelled.
+                if (!cancelled && vals.Count > 0) {
+                    vals.Sort();
                     wallMin = vals[0];
                     wallP05 = Quantile(vals, 0.05);
                     wallP50 = Quantile(vals, 0.50);
@@ -738,11 +737,12 @@ static class Program
             };
             ComputeLfs(mesh, cell, d, 0.5 * cell, row);
             var (ok, detail) = pred(row);
-            row["canary_pass"] = ok;
+            bool clean = ok && !row.ContainsKey("lfs_error") && row.TryGetValue("lfs_wall_cancelled", out object wc) && wc is false;
+            row["canary_pass"] = clean;
             row["check"] = detail;
-            if (!ok) allPass = false;
-            Emit(row, ok ? "ok" : "fail");
-            return ok;
+            if (!clean) allPass = false;
+            Emit(row, clean ? "ok" : "fail");
+            return clean;
         }
         bool DIn(Dictionary<string, object> r, string k, double lo, double hi)
             => r.TryGetValue(k, out object v) && v is double x && double.IsFinite(x) && x >= lo && x <= hi;

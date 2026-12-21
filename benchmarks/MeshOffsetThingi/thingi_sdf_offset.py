@@ -199,14 +199,18 @@ def lfs_verdict(pos, neg, higher_is_worse=True):
     return auc, ("small-n<p10" if all(v < p10 for v in pos) else "small-n>=p10")
 
 def print_lfs_summary(rs):
-    if not any(isinstance(r.get(k), (int, float)) for r in rs for k, _ in LFS_METRICS):
+    import math
+    def is_num(x):
+        return isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(float(x))
+    if not any(is_num(r.get(k)) for r in rs for k, _ in LFS_METRICS):
         return
+    wall_keys = {"cell_over_lfs_wall_min", "cell_over_lfs_wall_p05", "cell_over_lfs_wall_p50", "d_over_lfs_wall_p50", "tol_over_lfs_wall_min"}
     def vals(rows, k):
-        return [float(r[k]) for r in rows if isinstance(r.get(k), (int, float)) and not isinstance(r.get(k), bool)]
+        return [float(r[k]) for r in rows if is_num(r.get(k)) and not (k in wall_keys and r.get("lfs_wall_cancelled") is True)]
     ok_all = [r for r in rs if r["verdict"] == "ok"]
     ok_not_over = [r for r in ok_all if (r.get("ms") or 0) < 20000 and (r.get("res_tris") or 0) < 1_000_000]
     classes = [
-        ("band-uncertified", [r for r in rs if r["verdict"] == "defect" and "band-uncertified" in (r.get("defects") or "")], ok_all),
+        ("band-uncertified", [r for r in rs if r["verdict"] == "defect" and "band-uncertified" in (r.get("defects") or "").split(",")], ok_all),
         ("refused / NotResolved", [r for r in rs if r["verdict"] == "refused" and r.get("status") == "NotResolved"], ok_all),
         ("refused / GridTooLarge", [r for r in rs if r["verdict"] == "refused" and r.get("status") == "GridTooLarge"], ok_all),
         ("oversized (>=20s or >=1M)", [r for r in rs if r["verdict"] != "empty" and ((r.get("ms") or 0) >= 20000 or (r.get("res_tris") or 0) >= 1_000_000 or r["verdict"] == "timeout")], ok_not_over),
