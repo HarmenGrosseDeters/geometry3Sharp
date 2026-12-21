@@ -1721,6 +1721,10 @@ namespace LigniteDesktop
 
         async Task<McpToolResult> DispatchMcpToolAsync(string name, JsonObject args)
         {
+            args ??= new JsonObject();
+            if (!McpHandlerArgs.TryValidateToolArgs(name, args, out string validationError))
+                return new McpToolResult { Text = validationError, IsError = true };
+
             if (name == "evaluate_plan") {
                 // the terrain copy is made on the UI thread, the run happens off it
                 return await await Dispatcher.InvokeAsync(() => ExecutePlanToolAsync(name, args));
@@ -2109,33 +2113,6 @@ namespace LigniteDesktop
                     return new McpToolResult { Text = JsonSerializer.Serialize(new { stepM, count = samples.Count, samples }) };
                 }
 
-                case "set_visual_options": {
-                    if (args["terrainShadowsAndAo"] != null) {
-                        bool v = args["terrainShadowsAndAo"].GetValue<bool>();
-                        Viewport.EnableTerrainShadowsAndAo = v;
-                        if (TerrainAoShadowCheck != null) TerrainAoShadowCheck.IsChecked = v;
-                    }
-                    if (args["showExactCutAtlas"] != null) {
-                        bool v = args["showExactCutAtlas"].GetValue<bool>();
-                        Viewport.ShowExactCutAtlas = v;
-                        if (CutAtlasCheck != null) CutAtlasCheck.IsChecked = v;
-                    }
-                    if (args["maximize"]?.GetValue<bool>() == true)
-                        WindowState = WindowState.Maximized;
-                    if (args["timeScale"] != null) {
-                        float ts = Math.Clamp(args["timeScale"].GetValue<float>(), 1f, 3000f);
-                        Viewport.TimeScale = ts;
-                        if (TimeSlider != null) TimeSlider.Value = Math.Clamp(ts, TimeSlider.Minimum, TimeSlider.Maximum);
-                    }
-                    return new McpToolResult {
-                        Text = JsonSerializer.Serialize(new {
-                            terrainShadowsAndAo = Viewport.EnableTerrainShadowsAndAo,
-                            showExactCutAtlas = Viewport.ShowExactCutAtlas,
-                            timeScale = Viewport.TimeScale
-                        })
-                    };
-                }
-
                 case "set_view_mode": {
                     int mode = Math.Clamp(args["mode"]?.GetValue<int>() ?? 0, 0, 4);
                     Viewport.ViewMode = mode;
@@ -2221,10 +2198,12 @@ namespace LigniteDesktop
                 }
 
                 case "set_dig_mode": {
-                    string ms = (args["mode"]?.GetValue<string>() ?? "").Trim().ToLowerInvariant();
-                    _digMode = ms == "exact" || ms == "boolean" ? DigMode.ExactBoolean
-                        : ms == "grid" || ms == "heightgrid" ? DigMode.HeightGrid
-                        : throw new ArgumentException("mode must be 'exact' or 'grid'");
+                    if (!McpArgValidation.TryGetOptionalString(args, "mode", "", out string msRaw, out string msErr))
+                        return new McpToolResult { Text = msErr, IsError = true };
+                    string ms = (msRaw ?? "").Trim().ToLowerInvariant();
+                    if (ms == "exact" || ms == "boolean") _digMode = DigMode.ExactBoolean;
+                    else if (ms == "grid" || ms == "heightgrid") _digMode = DigMode.HeightGrid;
+                    else return new McpToolResult { Text = "Parameter 'mode' must be 'exact' or 'grid'.", IsError = true };
                     if (_store != null) _store.DigMode = _digMode;
                     if (ExactDigCheck != null) ExactDigCheck.IsChecked = _digMode == DigMode.ExactBoolean;
                     PublishImmediateSnapshot();
@@ -2246,10 +2225,13 @@ namespace LigniteDesktop
                 }
 
                 case "set_language": {
-                    string ls = (args["language"]?.GetValue<string>() ?? "").Trim().ToLowerInvariant();
-                    UiLanguage lang = ls == "de" || ls == "german" || ls == "deutsch" ? UiLanguage.De
-                        : ls == "en" || ls == "english" ? UiLanguage.En
-                        : throw new ArgumentException("language must be 'en' or 'de'");
+                    if (!McpArgValidation.TryGetOptionalString(args, "language", "", out string lsRaw, out string lsErr))
+                        return new McpToolResult { Text = lsErr, IsError = true };
+                    string ls = (lsRaw ?? "").Trim().ToLowerInvariant();
+                    UiLanguage lang;
+                    if (ls == "de" || ls == "german" || ls == "deutsch") lang = UiLanguage.De;
+                    else if (ls == "en" || ls == "english") lang = UiLanguage.En;
+                    else return new McpToolResult { Text = "Parameter 'language' must be 'en' or 'de'.", IsError = true };
                     ApplyLanguage(lang);
                     return new McpToolResult { Text = JsonSerializer.Serialize(new { language = lang == UiLanguage.De ? "de" : "en" }) };
                 }
@@ -2258,20 +2240,10 @@ namespace LigniteDesktop
                     if (_store == null) return new McpToolResult { Text = "Terrain not loaded yet.", IsError = true };
                     int nExc = Math.Clamp(args["excavators"]?.GetValue<int>() ?? 3, 1, 4);
                     int nSp = Math.Clamp(args["spreaders"]?.GetValue<int>() ?? 3, 1, 3);
-                    List<Vector2> ParsePoly(JsonNode node)
-                    {
-                        if (node is not JsonArray arr || arr.Count < 3) return null;
-                        var pts = new List<Vector2>();
-                        foreach (var item in arr) {
-                            if (item is JsonArray pair && pair.Count >= 2)
-                                pts.Add(new Vector2(pair[0].GetValue<float>(), pair[1].GetValue<float>()));
-                            else if (item is JsonObject obj && obj["x"] != null && obj["y"] != null)
-                                pts.Add(new Vector2(obj["x"].GetValue<float>(), obj["y"].GetValue<float>()));
-                        }
-                        return pts.Count >= 3 ? pts : null;
-                    }
-                    var ez = ParsePoly(args["excZone"]);
-                    var dz = ParsePoly(args["dumpZone"]);
+                    if (!McpArgValidation.TryGetOptionalPolygon(args, "excZone", out List<Vector2> ez, out string ezErr))
+                        return new McpToolResult { Text = ezErr, IsError = true };
+                    if (!McpArgValidation.TryGetOptionalPolygon(args, "dumpZone", out List<Vector2> dz, out string dzErr))
+                        return new McpToolResult { Text = dzErr, IsError = true };
                     _simWorker?.ClearError();
                     string msg = _auto.BuildAndStart(_store, _conveyor, nExc, nSp, ReadOptions(), ez, dz);
                     PublishImmediateSnapshot(includeOverlay: true);

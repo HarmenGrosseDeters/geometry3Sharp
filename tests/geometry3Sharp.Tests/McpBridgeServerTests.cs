@@ -4,7 +4,7 @@ using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
 using System.Text;
-using System.Linq;
+using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 using LigniteDesktop;
 using Xunit;
@@ -129,6 +129,220 @@ namespace geometry3Sharp.Tests
                 "set_water_well", "set_water_pump", "set_section_overlay", "evaluate_mine_lifecycle"
             })
                 Assert.Contains($"\"{expectedTool}\"", json);
+        }
+
+        [Fact]
+        public void JsonRpc_RejectsNonStringMethodNameAndNonObjectParams()
+        {
+            string r1 = SyncAsync.Run(() => _server.HandleJsonRpcAsync("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":123}"));
+            Assert.Contains("\"error\"", r1);
+            Assert.Contains("method", r1);
+
+            string r2 = SyncAsync.Run(() => _server.HandleJsonRpcAsync("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":[]}"));
+            Assert.Contains("\"error\"", r2);
+            Assert.Contains("params", r2);
+
+            string r3 = SyncAsync.Run(() => _server.HandleJsonRpcAsync("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":42}}"));
+            Assert.Contains("\"error\"", r3);
+            Assert.Contains("name", r3);
+
+            string r4 = SyncAsync.Run(() => _server.HandleJsonRpcAsync("{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"get_simulation_state\",\"arguments\":\"bad\"}}"));
+            Assert.Contains("\"error\"", r4);
+            Assert.Contains("arguments", r4);
+        }
+
+        [Fact]
+        public void AllParameterizedHandlers_RejectWrongTypesNaNAndInfinity_ForEveryParam()
+        {
+            var specs = new (string tool, string[] doubles, string[] floats, string[] ints, string[] bools, string[] strings, string[] objs, string[] strArrays, string[] polys, string[] required)[]
+            {
+                ("evaluate_plan", Array.Empty<string>(), Array.Empty<string>(), new[] { "steps" }, new[] { "showOverlay" }, new[] { "name" }, new[] { "plan" }, Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>()),
+                ("save_plan", Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), new[] { "name" }, new[] { "plan" }, Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>()),
+                ("load_plan", Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), new[] { "apply" }, new[] { "name" }, Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>()),
+                ("compare_plans", Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), new[] { "planAName", "planBName" }, new[] { "planA", "planB" }, Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>()),
+                ("compare_terrain_epoch", new[] { "thresholdM", "cellM", "intervalYears" }, Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>()),
+                ("solve_groundwater_darcy", new[] { "kSandMps", "kClayMps", "kCoalMps" }, Array.Empty<string>(), Array.Empty<string>(), new[] { "showWaterTable", "showDrawdownMap" }, Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>()),
+                ("solve_groundwater_transient", new[] { "kSandMps", "kClayMps", "kCoalMps", "totalDays" }, Array.Empty<string>(), new[] { "timeSteps" }, new[] { "useFaultBarrier", "usePumpCurve", "showWaterTable", "showDrawdownMap", "post2030Rebound" }, Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>()),
+                ("generate_rim_well_gallery", new[] { "totalRateM3PerH" }, Array.Empty<string>(), new[] { "wellCount" }, Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>()),
+                ("evaluate_hydro_economics", new[] { "electricityEurPerKWh", "rhineFeeEurPerM3", "erftaueMm3PerYr", "erftaueLiftM", "pitLakeTargetZ" }, Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>()),
+                ("run_coupled_lake_filling", new[] { "targetLakeZ", "rhineInflowMm3PerYr", "totalYears", "electricityEurPerKWh", "rhineFeeEurPerM3" }, Array.Empty<string>(), new[] { "timeSteps" }, Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>()),
+                ("rank_well_dispatch", new[] { "electricityEurPerKWh" }, Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>()),
+                ("apply_optimal_dispatch", new[] { "curtailFraction", "electricityEurPerKWh" }, Array.Empty<string>(), Array.Empty<string>(), new[] { "applyToPumps" }, Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>()),
+                ("set_lake_fill_step", Array.Empty<string>(), Array.Empty<string>(), new[] { "stepIndex" }, new[] { "showBackfill" }, Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>()),
+                ("simulate_sulfate_transport", new[] { "rhineSulfateMgPerL", "spoilSeepSulfateMgPerL" }, Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>()),
+                ("optimize_epex_dispatch", new[] { "meanTariffEurPerKWh" }, Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>()),
+                ("export_well_schedule", Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), new[] { "format" }, Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>()),
+                ("import_well_schedule", Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), new[] { "csv" }, Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>()),
+                ("inspect_nrw_gauge", new[] { "x", "y" }, Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), new[] { "name" }, Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>()),
+                ("evaluate_slope_stability", Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), new[] { "showSlipSurface" }, new[] { "situation" }, Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>()),
+                ("evaluate_slope_at_point", new[] { "x", "y" }, Array.Empty<string>(), Array.Empty<string>(), new[] { "showSlipSurface" }, new[] { "situation" }, Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), new[] { "x", "y" }),
+                ("evaluate_coupled_schedule", new[] { "periodDays" }, Array.Empty<string>(), new[] { "periods" }, Array.Empty<string>(), new[] { "situation" }, Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>()),
+                ("scan_surface", new[] { "sizeM", "cellM", "centreX", "centreY", "noiseM", "windowEasting", "windowNorthing" }, Array.Empty<string>(), new[] { "seed" }, new[] { "nrwLidar" }, new[] { "file" }, Array.Empty<string>(), new[] { "paths" }, Array.Empty<string>(), Array.Empty<string>()),
+                ("load_hambach", Array.Empty<string>(), Array.Empty<string>(), new[] { "km" }, Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>()),
+                ("build_tet_quality_model", new[] { "sectionPosPct" }, Array.Empty<string>(), new[] { "seed", "boreholes" }, new[] { "showSection", "sectionAlongY" }, new[] { "field" }, Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>()),
+                ("design_certified_slope", new[] { "faceSlopeDeg", "toeElevationZ", "toeElevationOffsetM", "benchHeightM", "bermWidthM", "rampGradePct", "safetyDistanceM" }, Array.Empty<string>(), Array.Empty<string>(), new[] { "isCut", "auto", "includeRamp", "applyToTerrain" }, Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), new[] { "toePolygon" }, Array.Empty<string>()),
+                ("set_view_mode", Array.Empty<string>(), Array.Empty<string>(), new[] { "mode" }, new[] { "texturesEnabled", "orthoPhotoEnabled", "materialsEnabled", "aerialDerivedMaterials", "clipToOsm" }, Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>()),
+                ("sample_terrain_and_geology", Array.Empty<string>(), new[] { "x0", "y0", "x1", "y1", "stepM" }, Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>()),
+                ("set_visual_options", Array.Empty<string>(), new[] { "timeScale" }, Array.Empty<string>(), new[] { "terrainShadowsAndAo", "showExactCutAtlas", "maximize", "resetFrameStats" }, Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>()),
+                ("set_camera", Array.Empty<string>(), new[] { "targetX", "targetY", "targetZ", "orbitDist" }, Array.Empty<string>(), Array.Empty<string>(), new[] { "mode", "preset" }, Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>()),
+                ("take_over_excavator", Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), new[] { "unitId", "camera" }, Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>()),
+                ("set_dig_mode", Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), new[] { "mode" }, Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), new[] { "mode" }),
+                ("get_dig_log", Array.Empty<string>(), Array.Empty<string>(), new[] { "last" }, Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>()),
+                ("set_language", Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), new[] { "language" }, Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), new[] { "language" }),
+                ("start_auto_mode", Array.Empty<string>(), Array.Empty<string>(), new[] { "excavators", "spreaders" }, Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), new[] { "excZone", "dumpZone" }, Array.Empty<string>()),
+                ("shift_dump_conveyor", Array.Empty<string>(), new[] { "offsetM" }, Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>()),
+                ("place_machine", Array.Empty<string>(), new[] { "x", "y" }, Array.Empty<string>(), Array.Empty<string>(), new[] { "kind", "mode" }, Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), new[] { "x", "y", "kind" }),
+                ("optimize_mining_plan", Array.Empty<string>(), Array.Empty<string>(), new[] { "excavators", "spreaders", "rollouts" }, new[] { "apply" }, Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>()),
+                ("set_water_well", new[] { "x", "y", "depthM", "screenTopM", "screenBottomM", "qM3PerH", "startDay" }, Array.Empty<string>(), new[] { "index" }, Array.Empty<string>(), new[] { "action", "name" }, Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>()),
+                ("set_water_pump", new[] { "capacityM3PerH" }, Array.Empty<string>(), new[] { "index", "wellIndex" }, new[] { "enabled" }, new[] { "action", "name" }, Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>()),
+                ("set_section_overlay", new[] { "posPct" }, Array.Empty<string>(), Array.Empty<string>(), new[] { "alongY", "show" }, new[] { "field" }, Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>()),
+                ("evaluate_mine_lifecycle", new[] { "riverFeedM3PerYear", "skeletalStorageCoeff" }, Array.Empty<string>(), new[] { "periods", "periodDays", "lakeRecoveryYears" }, Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>()),
+                ("set_lifecycle_overlay", Array.Empty<string>(), Array.Empty<string>(), new[] { "lakeYear" }, new[] { "showPitLake", "showBackfill", "showSubsidence" }, Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>(), Array.Empty<string>())
+            };
+
+            JsonObject BaseValid(string tool)
+            {
+                return tool switch {
+                    "evaluate_slope_at_point" => new JsonObject { ["x"] = 100.0, ["y"] = 200.0 },
+                    "set_dig_mode" => new JsonObject { ["mode"] = "exact" },
+                    "set_language" => new JsonObject { ["language"] = "en" },
+                    "place_machine" => new JsonObject { ["x"] = 10.0, ["y"] = 20.0, ["kind"] = "excavator" },
+                    _ => new JsonObject()
+                };
+            }
+
+            void AssertRejects(string tool, string key, System.Text.Json.Nodes.JsonNode badValue, string label)
+            {
+                var args = BaseValid(tool);
+                args[key] = badValue;
+                bool ok = McpHandlerArgs.TryValidateToolArgs(tool, args, out string err);
+                Assert.False(ok, $"{tool}.{key} accepted {label}");
+                Assert.False(string.IsNullOrWhiteSpace(err), $"{tool}.{key} returned empty error for {label}");
+                Assert.Contains(key, err);
+            }
+
+            foreach (var sp in specs) {
+                // Valid baseline must pass
+                Assert.True(McpHandlerArgs.TryValidateToolArgs(sp.tool, BaseValid(sp.tool), out string baseErr), $"{sp.tool} valid baseline failed: {baseErr}");
+
+                // Missing required keys must fail
+                foreach (string req in sp.required) {
+                    var args = BaseValid(sp.tool);
+                    args.Remove(req);
+                    Assert.False(McpHandlerArgs.TryValidateToolArgs(sp.tool, args, out string reqErr), $"{sp.tool} accepted missing required '{req}'");
+                    Assert.Contains(req, reqErr);
+                }
+
+                // Double params: wrong type, NaN, +Inf, -Inf, string literals
+                foreach (string k in sp.doubles) {
+                    AssertRejects(sp.tool, k, System.Text.Json.Nodes.JsonValue.Create("12.3"), "string");
+                    AssertRejects(sp.tool, k, System.Text.Json.Nodes.JsonValue.Create(true), "bool");
+                    AssertRejects(sp.tool, k, new JsonObject(), "object");
+                    AssertRejects(sp.tool, k, System.Text.Json.Nodes.JsonValue.Create(double.NaN), "NaN");
+                    AssertRejects(sp.tool, k, System.Text.Json.Nodes.JsonValue.Create(double.PositiveInfinity), "+Inf");
+                    AssertRejects(sp.tool, k, System.Text.Json.Nodes.JsonValue.Create(double.NegativeInfinity), "-Inf");
+                    AssertRejects(sp.tool, k, System.Text.Json.Nodes.JsonValue.Create("NaN"), "string NaN");
+                    AssertRejects(sp.tool, k, System.Text.Json.Nodes.JsonValue.Create("Infinity"), "string +Inf");
+                    AssertRejects(sp.tool, k, System.Text.Json.Nodes.JsonValue.Create("-Infinity"), "string -Inf");
+                }
+
+                // Float params: wrong type, NaN, ±Inf, double-to-float overflow
+                foreach (string k in sp.floats) {
+                    AssertRejects(sp.tool, k, System.Text.Json.Nodes.JsonValue.Create("1.5"), "string");
+                    AssertRejects(sp.tool, k, System.Text.Json.Nodes.JsonValue.Create(false), "bool");
+                    AssertRejects(sp.tool, k, System.Text.Json.Nodes.JsonValue.Create(double.NaN), "NaN");
+                    AssertRejects(sp.tool, k, System.Text.Json.Nodes.JsonValue.Create(double.PositiveInfinity), "+Inf");
+                    AssertRejects(sp.tool, k, System.Text.Json.Nodes.JsonValue.Create(double.NegativeInfinity), "-Inf");
+                    AssertRejects(sp.tool, k, System.Text.Json.Nodes.JsonValue.Create(1e308), "float overflow");
+                    AssertRejects(sp.tool, k, System.Text.Json.Nodes.JsonValue.Create(-1e308), "float underflow");
+                }
+
+                // Int params: wrong type, fractional, NaN, ±Inf, int overflow
+                foreach (string k in sp.ints) {
+                    AssertRejects(sp.tool, k, System.Text.Json.Nodes.JsonValue.Create("5"), "string");
+                    AssertRejects(sp.tool, k, System.Text.Json.Nodes.JsonValue.Create(true), "bool");
+                    AssertRejects(sp.tool, k, System.Text.Json.Nodes.JsonValue.Create(2.5), "fractional");
+                    AssertRejects(sp.tool, k, System.Text.Json.Nodes.JsonValue.Create(double.NaN), "NaN");
+                    AssertRejects(sp.tool, k, System.Text.Json.Nodes.JsonValue.Create(double.PositiveInfinity), "+Inf");
+                    AssertRejects(sp.tool, k, System.Text.Json.Nodes.JsonValue.Create(double.NegativeInfinity), "-Inf");
+                    AssertRejects(sp.tool, k, System.Text.Json.Nodes.JsonValue.Create((long)int.MaxValue + 10), "long overflow");
+                }
+
+                // Bool params: wrong type
+                foreach (string k in sp.bools) {
+                    AssertRejects(sp.tool, k, System.Text.Json.Nodes.JsonValue.Create("true"), "string");
+                    AssertRejects(sp.tool, k, System.Text.Json.Nodes.JsonValue.Create(1), "int");
+                    AssertRejects(sp.tool, k, new System.Text.Json.Nodes.JsonArray(), "array");
+                }
+
+                // String params: wrong type
+                foreach (string k in sp.strings) {
+                    AssertRejects(sp.tool, k, System.Text.Json.Nodes.JsonValue.Create(42), "int");
+                    AssertRejects(sp.tool, k, System.Text.Json.Nodes.JsonValue.Create(true), "bool");
+                    AssertRejects(sp.tool, k, new JsonObject(), "object");
+                }
+
+                // Object params: wrong type
+                foreach (string k in sp.objs) {
+                    AssertRejects(sp.tool, k, System.Text.Json.Nodes.JsonValue.Create("obj"), "string");
+                    AssertRejects(sp.tool, k, new System.Text.Json.Nodes.JsonArray(), "array");
+                }
+
+                // String[] params: wrong container & wrong element
+                foreach (string k in sp.strArrays) {
+                    AssertRejects(sp.tool, k, System.Text.Json.Nodes.JsonValue.Create("wrap"), "string");
+                    AssertRejects(sp.tool, k, new System.Text.Json.Nodes.JsonArray(System.Text.Json.Nodes.JsonValue.Create(123)), "int element");
+                    AssertRejects(sp.tool, k, new System.Text.Json.Nodes.JsonArray((System.Text.Json.Nodes.JsonNode)null), "null element");
+                }
+
+                // Polygon params: valid array + malformed / NaN / ±Inf / short
+                foreach (string k in sp.polys) {
+                    var okArgs = BaseValid(sp.tool);
+                    okArgs[k] = new System.Text.Json.Nodes.JsonArray(
+                        new System.Text.Json.Nodes.JsonArray(0, 0),
+                        new System.Text.Json.Nodes.JsonArray(10, 0),
+                        new JsonObject { ["x"] = 10, ["y"] = 10 });
+                    Assert.True(McpHandlerArgs.TryValidateToolArgs(sp.tool, okArgs, out string pe), $"{sp.tool}.{k} valid polygon failed: {pe}");
+
+                    AssertRejects(sp.tool, k, System.Text.Json.Nodes.JsonValue.Create("poly"), "string");
+                    AssertRejects(sp.tool, k, new System.Text.Json.Nodes.JsonArray(new System.Text.Json.Nodes.JsonArray(0, 0)), "too few points");
+                    AssertRejects(sp.tool, k, new System.Text.Json.Nodes.JsonArray(
+                        new System.Text.Json.Nodes.JsonArray(0, 0),
+                        new System.Text.Json.Nodes.JsonArray(double.NaN, 1),
+                        new System.Text.Json.Nodes.JsonArray(1, 1)), "NaN point");
+                    AssertRejects(sp.tool, k, new System.Text.Json.Nodes.JsonArray(
+                        new System.Text.Json.Nodes.JsonArray(0, 0),
+                        new JsonObject { ["x"] = 1, ["y"] = double.PositiveInfinity },
+                        new System.Text.Json.Nodes.JsonArray(1, 1)), "+Inf point");
+                    AssertRejects(sp.tool, k, new System.Text.Json.Nodes.JsonArray(
+                        new System.Text.Json.Nodes.JsonArray(0, 0),
+                        new JsonObject { ["x"] = double.NegativeInfinity, ["y"] = 1 },
+                        new System.Text.Json.Nodes.JsonArray(1, 1)), "-Inf point");
+                    AssertRejects(sp.tool, k, new System.Text.Json.Nodes.JsonArray(
+                        new System.Text.Json.Nodes.JsonArray(0, 0),
+                        new System.Text.Json.Nodes.JsonArray("bad", 1),
+                        new System.Text.Json.Nodes.JsonArray(1, 1)), "string coord");
+                }
+            }
+
+            // Explicit range & enum checks
+            Assert.False(McpHandlerArgs.TryValidateToolArgs("build_tet_quality_model", new JsonObject { ["boreholes"] = 2 }, out _));
+            Assert.False(McpHandlerArgs.TryValidateToolArgs("build_tet_quality_model", new JsonObject { ["boreholes"] = 101 }, out _));
+            Assert.False(McpHandlerArgs.TryValidateToolArgs("import_well_schedule", new JsonObject { ["csv"] = new string('a', 2 * 1024 * 1024 + 1) }, out _));
+            Assert.False(McpHandlerArgs.TryValidateToolArgs("set_dig_mode", new JsonObject { ["mode"] = "invalid" }, out _));
+            Assert.False(McpHandlerArgs.TryValidateToolArgs("set_language", new JsonObject { ["language"] = "fr" }, out _));
+            Assert.False(McpHandlerArgs.TryValidateToolArgs("place_machine", new JsonObject { ["x"] = 1, ["y"] = 2, ["kind"] = "truck" }, out _));
+        }
+
+        [Fact]
+        public void ValidateToolArgs_AcceptsParsedJsonIntegersForDoubleAndFloatParams()
+        {
+            var args = System.Text.Json.Nodes.JsonNode.Parse("{\"x\": 100, \"y\": 250, \"situation\": \"BS-T\"}").AsObject();
+            Assert.True(McpHandlerArgs.TryValidateToolArgs("evaluate_slope_at_point", args, out string err), err);
+            Assert.True(McpArgValidation.TryGetFiniteDouble(args, "x", out double x, out err), err);
+            Assert.Equal(100.0, x);
+            Assert.True(McpArgValidation.TryGetFiniteFloat(args, "y", out float y, out err), err);
+            Assert.Equal(250f, y);
         }
     }
 }
