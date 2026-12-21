@@ -91,7 +91,7 @@ static partial class Program
         var sw = Stopwatch.StartNew();
         var poly = new PolyhedralGeodesicDistance(mesh) { CancelRequested = Deadline(budgetS) };
         PolyhedralGeodesicStatus st = poly.Compute(new[] { s });
-        row["poly_ms"] = sw.ElapsedMilliseconds; row["poly_status"] = st.ToString(); row["poly_windows"] = poly.Windows;
+        row["poly_ms"] = sw.ElapsedMilliseconds; row["poly_status"] = st.ToString(); row["poly_windows"] = poly.Windows; row["diag_census"] = poly.DiagCensus;
         double[] dp = null;
         if (st == PolyhedralGeodesicStatus.Ok) {
             dp = poly.Distance;

@@ -165,8 +165,28 @@ namespace g3
 
         // ------------------------------------------------------------------ compute
 
+        internal string DiagCensus;      // lab (#3249)
+        void Census()
+        {
+            long live = 0, narrow6 = 0, narrow3 = 0, onLine = 0, xiBig = 0, maxl = 0, linked = 0; int ms = -1;
+            for (int sd = 0; sd < head.Length; ++sd) {
+                long len = 0;
+                for (int cur = head[sd]; cur >= 0; cur = Next(cur)) {
+                    ++linked; ref Window w = ref W(cur); if (!(w.B1 > w.B0)) continue;
+                    ++live; ++len; double rel = (w.B1 - w.B0) / elen[sd >> 1];
+                    if (rel < 1e-6) ++narrow6; if (rel < 1e-3) ++narrow3; if (w.Sy == 0) ++onLine; if (w.Xi > xiCap) ++xiBig;
+                }
+                if (len > maxl) { maxl = len; ms = sd; }
+            }
+            var org = new HashSet<int>(); long lineNarrow = 0;
+            if (ms >= 0) for (int cur = head[ms]; cur >= 0; cur = Next(cur)) { ref Window w = ref W(cur); if (w.B1 > w.B0) { org.Add(w.Origin); if ((w.B1 - w.B0) < 1e-6 * elen[ms >> 1]) ++lineNarrow; } }
+            int fl = 0, nv = 0; foreach (int v in Mesh.VertexIndices()) { ++nv; if (flat[v]) ++fl; }
+            DiagCensus = $"live={live} narrow6={narrow6} narrow3={narrow3} sy0={onLine} xiBig={xiBig} maxList={maxl} maxListOrigins={org.Count} maxListNarrow6={lineNarrow} flatShare={(double)fl / nv:F3} visitsPerWindow={(double)WindowVisits / Math.Max(1, Windows):F0} merges={Merges}";
+        }
+
         public PolyhedralGeodesicStatus Compute(IEnumerable<int> sourceVertices)
         {
+            DiagCensus = null;
             if (double.IsNaN(MaxDistance) || MaxDistance < 0) throw new ArgumentOutOfRangeException(nameof(MaxDistance));
             int n = Mesh.MaxVertexID;
             Status = PolyhedralGeodesicStatus.NotComputed;
@@ -270,7 +290,7 @@ namespace g3
             foreach (int s in src) { kind[s] = 1; root[s] = s; dist[s] = 0; vrec[s].Kind = 1; Push(~s, 0); }
             long pops = 0;
             while (hn > 0) {
-                if (Windows > maxWindows) { KeepFinalAtStop(n); return PolyhedralGeodesicStatus.WindowLimit; }
+                if (Windows > maxWindows) { Census(); KeepFinalAtStop(n); return PolyhedralGeodesicStatus.WindowLimit; }
                 if ((++pops & 1023) == 0 && CancelRequested != null && CancelRequested()) return PolyhedralGeodesicStatus.Cancelled;
                 int id = PopMin();
                 if (id < 0) { int v = ~id; if (dist[v] < emitted[v]) Emit(v); continue; }
@@ -279,6 +299,7 @@ namespace g3
                 int side = w.Side; w.Side = ~side;
                 Propagate(id, side);
             }
+            Census();
             // (only after a complete run: the early returns above, WindowLimit and Cancelled, leave dead windows linked, which
             // nothing reads: WindowLimit's kept distances are read before it returns, and TracePath needs Ok)
             CompactWindowLists();
