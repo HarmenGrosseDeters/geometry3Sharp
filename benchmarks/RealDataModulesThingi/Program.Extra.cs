@@ -548,45 +548,54 @@ static partial class Program
 
     static double NavBrute(ConstrainedMesh2 mesh, IReadOnlyList<int> corridor, Vector2d from, Vector2d to)
     {
-        var inC = new HashSet<int>(corridor);
-        var boundary = new List<(Vector2d, Vector2d)>();
-        var verts = new List<Vector2d> { from, to };
-        var cons = new HashSet<(int, int)>();
-        foreach (var s in mesh.Subsegments) { cons.Add((s.A, s.B)); cons.Add((s.B, s.A)); }
-        foreach (int t in corridor) {
-            Index3i tr = mesh.Triangles[t];
-            for (int k = 0; k < 3; ++k) {
-                int a = tr[(k + 1) % 3], b = tr[(k + 2) % 3], n = mesh.Neighbours[t][k];
-                if (n < 0 || !inC.Contains(n) || cons.Contains((a, b))) boundary.Add((mesh.Vertices[a], mesh.Vertices[b]));
-                verts.Add(mesh.Vertices[a]);
-            }
+        var portals = new List<(Vector2d l, Vector2d r)> { (from, from) };
+        for (int i = 0; i + 1 < corridor.Count; ++i) {
+            Index3i tr = mesh.Triangles[corridor[i]];
+            for (int k = 0; k < 3; ++k)
+                if (mesh.Neighbours[corridor[i]][k] == corridor[i + 1]) portals.Add((mesh.Vertices[tr[(k + 2) % 3]], mesh.Vertices[tr[(k + 1) % 3]]));
         }
-        verts = verts.Distinct().ToList();
-        bool Valid(Vector2d p, Vector2d q) {
-            foreach (var (a, b) in boundary)
-                if (ExactPredicates.Orient2d(p, q, a) * ExactPredicates.Orient2d(p, q, b) < 0 && ExactPredicates.Orient2d(a, b, p) * ExactPredicates.Orient2d(a, b, q) < 0) return false;
-            var cuts = new List<Vector2d> { p, q };
-            foreach (Vector2d v in verts) if (v != p && v != q && NavOnSeg(p, q, v)) cuts.Add(v);
-            cuts = cuts.OrderBy(v => (v - p).LengthSquared).ToList();
-            for (int i = 0; i + 1 < cuts.Count; ++i) {
-                Vector2d mid = (cuts[i] + cuts[i + 1]) * 0.5;
-                if (!corridor.Any(t => NavInside(mesh, t, mid))) return false;
-            }
-            return true;
-        }
-        int n0 = verts.Count;
-        var dist = Enumerable.Repeat(double.PositiveInfinity, n0).ToArray();
-        var done = new bool[n0];
+        portals.Add((to, to));
+        var nodes = new List<(int level, Vector2d p)> { (0, from) };
+        for (int i = 1; i + 1 < portals.Count; ++i) { nodes.Add((i, portals[i].l)); nodes.Add((i, portals[i].r)); }
+        nodes.Add((portals.Count - 1, to));
+        var dist = Enumerable.Repeat(double.PositiveInfinity, nodes.Count).ToArray();
         dist[0] = 0;
-        for (int it = 0; it < n0; ++it) {
-            int u = -1;
-            for (int i = 0; i < n0; ++i) if (!done[i] && (u < 0 || dist[i] < dist[u])) u = i;
-            if (u < 0 || double.IsPositiveInfinity(dist[u])) break;
-            done[u] = true;
-            for (int v = 0; v < n0; ++v)
-                if (!done[v] && Valid(verts[u], verts[v])) dist[v] = Math.Min(dist[v], dist[u] + (verts[u] - verts[v]).Length);
+        for (int j = 1; j < nodes.Count; ++j)
+            for (int i = 0; i < j; ++i) {
+                if (nodes[i].level >= nodes[j].level || double.IsPositiveInfinity(dist[i])) continue;
+                Vector2d u = nodes[i].p, v = nodes[j].p;
+                double d = dist[i] + (u - v).Length;
+                if (d >= dist[j]) continue;
+                bool ok = true;
+                double t = 0;      // how far along u-v the portals crossed so far are
+                for (int k = nodes[i].level + 1; ok && k < nodes[j].level; ++k) {
+                    var (a, b) = portals[k];
+                    if (u == v) ok = NavOnSeg(a, b, u);
+                    else {
+                        ok = SleeveSpan(u, v, a, b, out double lo, out double hi) && hi >= t - 1e-12;
+                        t = Math.Max(t, lo);
+                    }
+                }
+                if (ok) dist[j] = d;
+            }
+        return dist[nodes.Count - 1];
+    }
+
+    /// <summary> Parameter range on u-v (u != v) where it meets the closed segment a-b. </summary>
+    static bool SleeveSpan(Vector2d u, Vector2d v, Vector2d a, Vector2d b, out double lo, out double hi)
+    {
+        lo = hi = 0;
+        int o1 = ExactPredicates.Orient2d(u, v, a), o2 = ExactPredicates.Orient2d(u, v, b);
+        Vector2d d = v - u, e = b - a, f = a - u;
+        if (o1 == 0 && o2 == 0) {
+            double ta = f.Dot(d) / d.LengthSquared, tb = (b - u).Dot(d) / d.LengthSquared;
+            lo = Math.Max(0, Math.Min(ta, tb));
+            hi = Math.Min(1, Math.Max(ta, tb));
+            return lo <= hi + 1e-12;
         }
-        return dist[1];
+        if (o1 * o2 > 0 || ExactPredicates.Orient2d(a, b, u) * ExactPredicates.Orient2d(a, b, v) > 0) return false;
+        lo = hi = (f.x * e.y - f.y * e.x) / (d.x * e.y - d.y * e.x);
+        return true;
     }
 
     // Visibility2d (triangular expansion, issue 3210 feature 4) on the resolved polygons: per polygon (the three largest) 8 seeded eyes (triangle centroids) and 200 seeded
