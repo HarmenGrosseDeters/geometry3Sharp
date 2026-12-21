@@ -101,7 +101,6 @@ namespace LigniteDesktop
         /// <summary> Raises (+) or lowers (-) the whole geological reference horizon against the terrain, in m; 0 for real data. Lets tests and scenarios put a chosen depth range of the layer table at the surface. </summary>
         public double GeologyHorizonShiftM { get; set; }
 
-        /// <summary> World point (m, canvas coordinates) about which the tilted, faulted reference horizon is laid out; NaN (default) = the canvas centre. Setting it makes the geology depend on world coordinates only, so a scenario moved on the canvas keeps its geology. </summary>
         /// <summary>
         /// Canvas coordinates (m) of the world point at which the auto planner's sampling lattices start (pit mask cells, bench/dump candidate scan, step 80 / 120 m): the
         /// planner then sees the same stands whatever the canvas offset. NaN = the canvas corner (the lattices start at 0 and at the scan margin, as before).
@@ -121,6 +120,7 @@ namespace LigniteDesktop
         public double PlanningExtentMinY { get; set; } = double.NaN;
         /// <summary> see <see cref="PlanningExtentMinX"/> </summary>
         public double PlanningExtentMaxY { get; set; } = double.NaN;
+        /// <summary> World point (m, canvas coordinates) about which the tilted, faulted reference horizon is laid out; NaN (default) = the canvas centre. Setting it makes the geology depend on world coordinates only, so a scenario moved on the canvas keeps its geology. </summary>
         public double GeologyAnchorX { get; set; } = double.NaN;
         /// <summary> see <see cref="GeologyAnchorX"/> </summary>
         public double GeologyAnchorY { get; set; } = double.NaN;
@@ -442,7 +442,11 @@ namespace LigniteDesktop
         /// <summary> reference level of the former surface (90 % percentile of the heights): the material layers are counted in metres below it </summary>
         public double ZRef => _zRef ??= ComputeZRef(0.90);
         /// <summary> Fixes the reference level instead of taking it from the heights of the canvas: the 90 % percentile depends on how much flat ground a canvas holds around the data, so a scenario laid out on another canvas must carry its reference level with it. </summary>
-        public void SetZRef(double z) => _zRef = z;
+        public void SetZRef(double z)
+        {
+            if (!double.IsFinite(z)) throw new ArgumentOutOfRangeException(nameof(z), "Reference elevation must be finite.");
+            _zRef = z;
+        }
         /// <summary> true once <see cref="ZRef"/> was computed (it is taken from the heights at its first use, so its time of first use is part of the run) </summary>
         internal bool ZRefComputed => _zRef.HasValue;
 

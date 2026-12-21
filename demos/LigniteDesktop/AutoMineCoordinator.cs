@@ -1958,15 +1958,19 @@ namespace LigniteDesktop
                 ? Vector2.Normalize(lateralPivotDir.Value)
                 : Vector2.Normalize(new Vector2(-1f, -1f));
 
+            double exW = Math.Max(0.0, ex1 - ex0), exH = Math.Max(0.0, ey1 - ey0);
+            float margin = (float)Math.Min(120.0, Math.Min(exW, exH) * 0.08);
+            double minClampX = ex0 + margin, maxClampX = Math.Max(minClampX, ex1 - margin);
+            double minClampY = ey0 + margin, maxClampY = Math.Max(minClampY, ey1 - margin);
+
             for (int iy = 0; iy < _ny; ++iy) {
                 for (int ix = 0; ix < _nx; ++ix) {
                     int distCells = _distFromPit[ix, iy];
                     if (distCells < 1 || distCells > maxRimCells) continue;
-                    float margin = MathF.Min(120f, MathF.Min(_w, _h) * 0.08f);
                     float cx = _x0 + (ix + 0.5f) * _cellSize, cy = _y0 + (iy + 0.5f) * _cellSize;
                     if (cx < ex0 || cx > ex1 || cy < ey0 || cy > ey1) continue;   // padding around the data is not terrain
-                    float x = (float)Math.Clamp(cx, ex0 + margin, ex1 - margin);
-                    float y = (float)Math.Clamp(cy, ey0 + margin, ey1 - margin);
+                    float x = (float)Math.Clamp(cx, minClampX, maxClampX);
+                    float y = (float)Math.Clamp(cy, minClampY, maxClampY);
                     float z = store.SampleHeight(x, y);
                     if (z < store.ZRef - 38f) continue;
 
@@ -1992,9 +1996,10 @@ namespace LigniteDesktop
             for (int iy = 0; iy < _ny; ++iy) {
                 for (int ix = 0; ix < _nx; ++ix) {
                     if (_distFromPit[ix, iy] != 1) continue;
-                    float margin = MathF.Min(120f, MathF.Min(_w, _h) * 0.08f);
-                    float x = Math.Clamp(_x0 + (ix + 0.5f) * _cellSize, margin, _w - margin);
-                    float y = Math.Clamp(_y0 + (iy + 0.5f) * _cellSize, margin, _h - margin);
+                    float cx = _x0 + (ix + 0.5f) * _cellSize, cy = _y0 + (iy + 0.5f) * _cellSize;
+                    if (cx < ex0 || cx > ex1 || cy < ey0 || cy > ey1) continue;   // padding around the data is not terrain
+                    float x = (float)Math.Clamp(cx, minClampX, maxClampX);
+                    float y = (float)Math.Clamp(cy, minClampY, maxClampY);
                     float score = Vector2.Dot(new Vector2(x - PitFloor.X, y - PitFloor.Y), prefDir);
                     if (score > bestScore) { bestScore = score; best = new Vector2(x, y); }
                 }
@@ -2165,13 +2170,16 @@ namespace LigniteDesktop
             _spreaderFlowApplied.Clear();
         }
 
-        /// <summary>
-        /// Isolates the single deepest open-pit basin via 8-connected flood-fill from the deepest terrain point
-        /// so auto-planned benches, dumps, distributor hubs, and critical slopes stay inside one connected mine.
-        /// </summary>
         /// <summary> first lattice coordinate (>= margin, below margin + step) of a scan lattice that starts at the planning origin <paramref name="origin"/> (NaN: at the margin) </summary>
-        internal static float LatticeStart(double origin, float margin, float step) =>
-            double.IsNaN(origin) ? margin : (float)(origin + margin + step * Math.Ceiling(-origin / step));
+        internal static float LatticeStart(double origin, float margin, float step)
+        {
+            if (double.IsNaN(origin)) return margin;
+            if (!double.IsFinite(origin) || !(step > 0f)) throw new ArgumentOutOfRangeException(nameof(step), "Origin must be finite (or NaN) and step must be positive.");
+            double s = origin + margin + step * Math.Ceiling(-origin / step);
+            float f = (float)s;
+            if (f < margin || f >= margin + step) f = margin;
+            return f;
+        }
 
         /// <summary> first and last coordinate of one axis of the candidate scan: the lattice from <see cref="LatticeStart"/> inside the data extent (the canvas, or the window the store sets) minus the margin </summary>
         internal static void ScanRange(double origin, double winMin, double winMax, float margin, float step, double size, out float first, out float last)
@@ -2188,19 +2196,29 @@ namespace LigniteDesktop
         /// <summary>
         /// Canvas-free mode (a planning origin is set): rounds a point to a lattice of <paramref name="step"/> metres in world coordinates (canvas minus origin). The contour trace
         /// that follows amplifies a 1 mm change of its seed up to 1800x on a flat bench, and float32 canvas coordinates of two frames differ by about 1 mm; snapping gives both the same seed
-        /// (except when the jitter crosses a lattice boundary). No origin (NaN): the point is returned unchanged.
+        /// (except when the jitter crosses a lattice boundary). No origin (NaN): the axis is returned unchanged.
         /// </summary>
         internal static Vector2 SnapToWorldLattice(Vector2 p, double originX, double originY, float step)
         {
-            if (double.IsNaN(originX) || double.IsNaN(originY)) return p;
-            double x = Math.Round((p.X - originX) / step) * step + originX, y = Math.Round((p.Y - originY) / step) * step + originY;
+            double x = double.IsNaN(originX) ? p.X : Math.Round((p.X - originX) / step) * step + originX;
+            double y = double.IsNaN(originY) ? p.Y : Math.Round((p.Y - originY) / step) * step + originY;
             return new Vector2((float)x, (float)y);
         }
 
         /// <summary> offset in [0, cell) of the first cell edge of a mask grid that has a cell edge at the planning origin (NaN: 0) </summary>
-        internal static float CellPhase(double origin, float cell) =>
-            double.IsNaN(origin) ? 0f : (float)(((origin % cell) + cell) % cell);
+        internal static float CellPhase(double origin, float cell)
+        {
+            if (double.IsNaN(origin)) return 0f;
+            if (!double.IsFinite(origin) || !(cell > 0f)) throw new ArgumentOutOfRangeException(nameof(cell), "Origin must be finite (or NaN) and cell must be positive.");
+            float p = (float)(((origin % cell) + cell) % cell);
+            if (p < 0f || p >= cell) p = 0f;
+            return p;
+        }
 
+        /// <summary>
+        /// Isolates the single deepest open-pit basin via 8-connected flood-fill from the deepest terrain point
+        /// so auto-planned benches, dumps, distributor hubs, and critical slopes stay inside one connected mine.
+        /// </summary>
         public static PrimaryPitMask BuildPrimaryPitMask(DgmTileStore store, float stepM = 80f, float depthThresholdM = 12f)
         {
             if (store == null || store.Tiles == null) {
