@@ -261,8 +261,8 @@
                 </Expander>
                 <Expander x:Name="AutoExpander" Header="Auto &amp; Semi-Auto Operation (Multi-Bagger &amp; Spreaders)" IsExpanded="True">
                     <StackPanel>
-                        <TextBlock x:Name="AutoExcCountText" Text="Excavators: 3" />
-                        <Slider x:Name="AutoExcCountSlider" Minimum="1" Maximum="4" Value="3" IsSnapToTickEnabled="True" TickFrequency="1" ValueChanged="SliderLabel_ValueChanged" />
+                        <TextBlock x:Name="AutoExcCountText" Text="Excavators: 4" />
+                        <Slider x:Name="AutoExcCountSlider" Minimum="1" Maximum="4" Value="4" IsSnapToTickEnabled="True" TickFrequency="1" ValueChanged="SliderLabel_ValueChanged" />
                         <TextBlock x:Name="AutoSpreaderCountText" Text="Spreaders: 3" />
                         <Slider x:Name="AutoSpreaderCountSlider" Minimum="1" Maximum="3" Value="3" IsSnapToTickEnabled="True" TickFrequency="1" ValueChanged="SliderLabel_ValueChanged" />
                         <TextBlock x:Name="VolumeAlphaLabelText" Text="Planned zone opacity: 10%" />

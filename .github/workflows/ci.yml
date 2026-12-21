@@ -348,6 +348,8 @@ jobs:
           for p in benchmarks/*/*.csproj tools/PredicateCompiler/*.csproj tools/ErrorBoundAudit/Adversarial/*.csproj; do dotnet build "$p" -c Release -f net10.0 || exit 1; done
           # the Blazor WebAssembly demos (demos/G3Demos) reference the library's netstandard2.0 build: an API change that breaks them shows here
           dotnet build demos/G3Demos -c Release
+          # the lignite desktop app (WPF, cross-built): the tests compile only some of its files, so a break in the windows shows only here
+          dotnet build demos/LigniteDesktop -c Release -p:EnableWindowsTargeting=true
       - name: Error bound audit (the derivations with their source anchors; the library's filters against ExactDyadic)
         run: |
           python3 -m unittest discover -s tools/ErrorBoundAudit -p 'test_*.py' -v
