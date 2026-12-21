@@ -715,3 +715,11 @@ Process: add a HANDOVER entry at every merge batch (retro 2026-12-19); open retr
 - Lane-offline practice (Harmen 17:44): merge-only fixes may be pushed to lane PR branches and noted on the PR: 3119 master merge, 3091 master merge + cap/pin tests (80509128, needs Opus delta review), 3114 owed oracle tests (f3b0dc4a; merge only after review-thread PASS since I wrote the tests).
 - Labels: pkg: labels added to the 20 unlabelled issues; the `20s-rule` label still does not exist.
 - #3162 red full-ci: five old-cap tests (RoundingSeparatingAxesTests gear 40/plate 8, three RoundingParallelScansTests) fail because the PR removes the 1/16 cap; owner thread must update them.
+
+## 2026-12-21 (Berlin 21:55)
+
+- Temporary change until 2026-12-24 (Harmen 2026-12-21 21:47, extra usage reset until then): many more threads work in parallel (seven new packages: MeshOffset speed; geodesics and deformation solver; mesh repair; swept volume and convex decomposition; MiteredOffset; result checks; docs and tests). Expect more PRs, peak about 2026-12-23 evening. Merge queue: reviewed PRs go ahead of benchmarks; tell the coordinator when 4 or more PRs wait on full-ci or a queued benchmark holds up a reviewed PR.
+- Model versions (Harmen 2026-12-21): Sonnet 5.6 and Opus 5.6 everywhere.
+- Merged this stretch: 3188 502bcc99, 3182 dd6023ab, 3187 686bc2fd, 3178 67a104f2, 3185 a5dca794, 3197 67475684, 3198 f76db92b, 3186 74459fc5, 3199 07112b99, 3205 c382e728, 3203 3f967dec, 3200 35746008, 3206 89d92005, 3207 7aec837e, 3213 ac36bddb.
+- Owner OKs: #3186 gate files; #3185 removal of the 5 ms wall-clock assert (perf guard moves to a benchmark, open); #3217 merge once its re-check passed (dispatch guard, 39 workflows).
+- Runner queue (Harmen 15:10 UTC): cancel only clearly unneeded runs; never pre-registered measurement runs. Full-ci does not run the AOT browser smoke (only pages.yml after merge).
