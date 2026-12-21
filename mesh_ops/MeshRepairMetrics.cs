@@ -1552,7 +1552,7 @@ namespace gs
         static bool same_bits(double a, double b) { return BitConverter.DoubleToInt64Bits(a) == BitConverter.DoubleToInt64Bits(b); }
 
         internal static double volume_iou(Func<Vector3d, bool> referenceInside, SampleRegion region, Func<Vector3d, bool> resultInside,
-            out double missing, out double extra, int samples, int seed, bool serial, InsideCache resultCache = null)
+            out double missing, out double extra, int samples, int seed, bool serial, InsideCache resultCache = null, Func<bool> cancel = null)
         {
             missing = extra = 0;
             var rnd = new Random(seed);
@@ -1585,7 +1585,15 @@ namespace gs
                     }
                 }
             }
-            classify_reference(referenceInside, pts, cls, pilot, samples, serial);
+            // (with cancel: in chunks, asked on this thread between them; NaN, the caller discards the result, #2818)
+            const int cancelChunk = 8192;
+            for (int from = pilot; from < samples; from += cancelChunk) {
+                if (cancel != null && cancel())
+                    return double.NaN;
+                classify_reference(referenceInside, pts, cls, from, cancel == null ? samples : Math.Min(samples, from + cancelChunk), serial);
+                if (cancel == null)
+                    break;
+            }
             int inputSolid = 0;
             foreach (int c in cls)
                 inputSolid += c;
@@ -1603,13 +1611,17 @@ namespace gs
             Vector3d[] known = resultCache != null && resultCache.Points != null && resultCache.Points.Length == samples ? resultCache.Points : null;
             bool[] knownInside = known != null ? resultCache.Inside : null;
             bool[] inside = resultCache != null ? new bool[samples] : null;
-            gParallel.BlockStartEnd(0, samples - 1, (start, end) => {
+            for (int from = 0; from < samples; from += cancel == null ? samples : cancelChunk) {
+                if (cancel != null && cancel())
+                    return double.NaN;
+                gParallel.BlockStartEnd(from, (cancel == null ? samples : Math.Min(samples, from + cancelChunk)) - 1, (start, end) => {
                 for (int k = start; k <= end; ++k) {
                     bool b = (known != null && same_bits(known[k].x, pts[k].x) && same_bits(known[k].y, pts[k].y) && same_bits(known[k].z, pts[k].z)) ? knownInside[k] : resultInside(pts[k]);
                     if (inside != null) inside[k] = b;
                     cls[k] |= b ? 2 : 0;
                 }
-            }, 256, serial);
+                }, 256, serial);
+            }
             if (resultCache != null) {
                 resultCache.Points = pts;
                 resultCache.Inside = inside;

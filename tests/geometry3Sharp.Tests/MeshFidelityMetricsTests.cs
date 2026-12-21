@@ -1011,6 +1011,41 @@ namespace geometry3Sharp.Tests
             Assert.Equal(2, most);
         }
 
+        [Fact]
+        public void OuterFaces_CancelIsAskedInsideTheFirstRound()
+        {
+            // #2818: the first round judges every face of the reference (8 winding numbers each) in one parallel loop, which a cancel could not stop: on a
+            // thin-walled reference of 424k faces it ran about 80 s past a 60 s budget. The loop now runs in chunks with a poll before each but the first
+            DMesh3 reference = Sphere(1.0, 40);     // 9,126 faces: three chunks of 4096
+            int polls = 0;
+            MeshFidelityMetrics f = null;
+            f = new MeshFidelityMetrics(reference, new DMesh3(reference)) { SurfaceSamples = 100, EdgeSamples = 100, VolumeSamples = 100, Curvature = false,
+                CancelF = () => { if (f.OuterFaceRounds == 1 && f.OuterFaceRemovedIds == null) ++polls; return false; } };
+            Assert.True(f.Compute());
+            Assert.True(polls >= 3, $"{polls} polls in the first round");
+            // a cancel at the first of them leaves the round unfinished
+            int seen = 0;
+            f.CancelF = () => f.OuterFaceRounds == 1 && ++seen == 1;
+            f.Compute();
+            Assert.False(f.OuterFacesConverged);
+        }
+
+        [Fact]
+        public void VolumeSampling_CancelIsAskedBetweenItsChunks()
+        {
+            // #2818: the volume samples are winding numbers too (100k on each solid), not cancellable before: more samples now mean more polls
+            DMesh3 box = Box(Vector3d.Zero, Vector3d.One);
+            Func<int, int> polls = (samples) => {
+                int n = 0;
+                var f = new MeshFidelityMetrics(box, new DMesh3(box)) { SurfaceSamples = 100, EdgeSamples = 100, VolumeSamples = samples, Curvature = false,
+                    OuterSurface = false, CancelF = () => { ++n; return false; } };
+                Assert.True(f.Compute());
+                Assert.Equal(1.0, f.VolumeIoU);
+                return n;
+            };
+            Assert.True(polls(100000) >= polls(1000) + 20, $"{polls(100000)} against {polls(1000)}");
+        }
+
         [Trait("Category", "Slow")]
         [Fact]
         public void OuterVolumeIoU_NotConverged_NaN()
