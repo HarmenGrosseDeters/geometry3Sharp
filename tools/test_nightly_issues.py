@@ -32,6 +32,11 @@ class Failures(unittest.TestCase):
         f = n.failures_of({"a.B.Nightly_X": "ToleranceBandBoolean nightly base 1036000: 1 failure(s):\ntolerance seed 1036215 A|B (scaled 1000): band mesh unclean: degenerate triangles (T2)"})
         self.assertEqual([(x["seed"], x["base"]) for x in f], [(1036215, 1036000)])
 
+    def test_failure_lines_are_sanitized(self):
+        for message in ("seed 1: cannot read /home/runner/work/a/b.obj", "cannot read /home/runner/work/a/b.obj"):
+            f = n.failures_of({"a.B.Nightly_Y": message})
+            self.assertNotIn("runner", f[0]["line"] + f[0]["class"], message)
+
     def test_a_failure_without_a_seed_is_kept(self):
         f = n.failures_of({"a.B.Nightly_Y": "Assert.True() Failure"})
         self.assertEqual((f[0]["seed"], f[0]["class"]), (None, "Nightly_Y: Assert.True() Failure"))
@@ -109,6 +114,16 @@ class Decide(unittest.TestCase):
         self.assertIn("not replayed", a[0][2])
         self.assertNotIn("failed again", a[0][2])
         self.assertTrue(a[0][2].endswith(n.FOOTER))
+
+    def test_a_failure_without_a_seed_names_no_seed(self):
+        a = n.decide(n.failures_of({"a.B.Nightly_Y": "Assert.True() Failure"}), {}, [], "abc", "u")
+        self.assertIn("- on abc, not replayed:", a[0][2])
+        self.assertNotIn("None", a[0][2])
+        self.assertNotIn("seed", a[0][2])
+
+    def test_two_lines_of_one_seed_are_one_entry(self):
+        a = n.decide([self.f[0], dict(self.f[0])], self.both, [], "abc", "u")
+        self.assertEqual(len(n.recorded_seeds([a[0][2]])), 1)
 
     def test_only_five_new_issues_and_one_summary(self):
         many = [dict(self.f[0], **{"class": "c%d" % i}) for i in range(9)]

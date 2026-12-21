@@ -161,7 +161,8 @@ def describe(entries, replay, sha, url):
     lines = []
     for f in entries:
         how = "failed again on replay" if replay.get((f["test"], f["base"], f["seed"])) == "fails" else "not replayed"
-        lines.append("- seed %s (base %s) on %s, %s: `%s`" % (f["seed"], f["base"], sha[:9], how, f["line"].replace("`", "'")))
+        seed = "" if f["seed"] is None else "seed %s (base %s) " % (f["seed"], f["base"])
+        lines.append("- %son %s, %s: `%s`" % (seed, sha[:9], how, f["line"].replace("`", "'")))
     markers = [seed_marker(f) for f in entries if f["seed"] is not None and f["base"] is not None]
     return "\n".join(lines + ["", "Run: " + url] + markers)
 
@@ -171,7 +172,9 @@ def decide(failures, replay, issues, sha, url):
     issues: [{number, body, seeds, state, reason}] of this workflow. replay: {(test, base, seed): outcome}"""
     actions, by_class, overflow = [], {}, []
     for f in failures:
-        if replay.get((f["test"], f["base"], f["seed"])) != "passes":
+        key = (f["test"], f["base"], f["seed"])
+        # several failure lines of one seed are one entry: they take one of the MAX_PER_ISSUE places
+        if replay.get(key) != "passes" and all((e["test"], e["base"], e["seed"]) != key for e in by_class.get(f["class"], [])):
             by_class.setdefault(f["class"], []).append(f)
     opened = [i for i in issues if i.get("state", "open") == "open"]
     dropped = [i for i in issues if i.get("reason") == "not_planned"]
