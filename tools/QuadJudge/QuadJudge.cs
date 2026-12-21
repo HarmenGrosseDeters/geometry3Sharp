@@ -17,9 +17,11 @@ namespace QuadJudging
     ///    give two triangles of opposite orientation", so it does not depend on the first vertex; a planar dart is concave (<see cref="ConcaveQuads"/>), not folded.
     /// 2. <see cref="AgainstInput"/>: no input triangle within one target edge of the face faces the same way (cosine above 0). The nearest triangle alone is not used:
     ///    on a wall thinner than the error of the result it can be the other side.
-    /// 3. <see cref="LayeredTriangles"/>: on the line through each triangle of a face along the normal of the face, within half a target edge, the result has more sheets facing one way than
-    ///    the input has within one edge around that line (17 lines, lateral radius up to half an edge). A pleat is three sheets where the input has one; on a thin wall both
-    ///    have one sheet each way, whichever side is nearer.
+    /// 3. <see cref="LayeredTriangles"/>: on the line through each triangle of a face along the normal of the face, within half a target edge or within one, the result has more sheets facing
+    ///    one way than the input can have there. A sheet of the result lies within one edge of the input (<see cref="MaxDistance"/>), so the input is searched one edge further along the line
+    ///    and one edge around it (25 lines). A pleat is three sheets where the input has one; on a thin wall both have one sheet each way, whichever side is nearer.
+    ///    <see cref="LayeredTight"/> is the same test with the input searched only half an edge further and around: it finds more pleats where sheets of the input are close, but can flag a
+    ///    result that is only displaced, so it is reported and is not part of Clean.
     ///
     /// Not part of Clean: a result whose walls pass through each other without a fold (its sheets are as many as the input's, only in the wrong order) shows in
     /// <see cref="SelfIntersections"/> alone, so report that count next to it.
@@ -28,12 +30,9 @@ namespace QuadJudging
     {
         public double MaxDistance = 1.0;
         public double DensityFactor = 2.0;
-        /// <summary> half length of the line of test 3 in the result and in the input, in target edges </summary>
-        public double OutputWindow = 0.5, InputWindow = 1.0;   // (enough: the sheets of a wider pleat meet at its folds)
-
         public PolyMeshMetrics Metrics;
         public bool TriClosed, TopologyOk, OrientationOk, Finite, Clean, AtDensity;
-        public int CrossedFaces, AgainstInput, LayeredTriangles, ConcaveQuads, DegenerateFaces;
+        public int CrossedFaces, AgainstInput, LayeredTriangles, LayeredTight, ConcaveQuads, DegenerateFaces;
         /// <summary> the test of the first judge, for comparison: the nearest input triangle faces the other way (wrong on thin walls) </summary>
         public int AgainstNearest;
         /// <summary> the faces of test 3 without an edge that turns by more than 120 degrees within two rings: a pleat has one, so a result where this is every layered face is doubtful (on a thin wall the other side of a pleat is flagged too). Information only </summary>
@@ -43,13 +42,22 @@ namespace QuadJudging
         /// <summary> in target edges; NaN if not computed </summary>
         public double Hausdorff = double.NaN, HausdorffOutToIn = double.NaN, HausdorffInToOut = double.NaN;
         public double TargetFaces;
+        /// <summary> for the first faces of test 3: sheets of the result facing each way / of the input, and where the sheets of the result lie along the line, in target edges </summary>
+        public List<string> LayeredNotes = new List<string>();
         /// <summary> the faces each test flags </summary>
-        public HashSet<int> CrossedFaceIds = new HashSet<int>(), AgainstInputIds = new HashSet<int>(), LayeredIds = new HashSet<int>();
+        public HashSet<int> CrossedFaceIds = new HashSet<int>(), AgainstInputIds = new HashSet<int>(), LayeredIds = new HashSet<int>(), LayeredTightIds = new HashSet<int>();
 
         public int FoldedFaces { get { return CrossedFaceIds.Union(AgainstInputIds).Union(LayeredIds).Count(); } }
 
         public void Compute(DMesh3 input, DPolyMesh result, double edge, bool distance = true)
         {
+            Metrics = null;
+            TriClosed = TopologyOk = OrientationOk = Finite = Clean = AtDensity = false;
+            CrossedFaces = AgainstInput = LayeredTriangles = LayeredTight = ConcaveQuads = DegenerateFaces = AgainstNearest = LayeredWithoutTurn = 0;
+            SelfIntersections = -1;
+            Hausdorff = HausdorffOutToIn = HausdorffInToOut = double.NaN;
+            CrossedFaceIds.Clear(); AgainstInputIds.Clear(); LayeredIds.Clear(); LayeredTightIds.Clear(); LayeredNotes.Clear();
+
             double area = MeshMeasurements.VolumeArea(input, input.TriangleIndices(), input.GetVertex).y;
             TargetFaces = area / (edge * edge);
             if (result == null || result.FaceCount == 0 || !(edge > 0)) return;
@@ -65,7 +73,7 @@ namespace QuadJudging
             TriClosed = skipped.Count == 0 && tris.TriangleCount > 0 && tris.IsClosed();
             TopologyOk = ComponentEulers(input).SequenceEqual(ComponentEulers(tris));
 
-            OrientationOk = NegativeComponents(input) == NegativeComponents(tris);
+            OrientationOk = NegativeComponents(input, out double volIn) == NegativeComponents(tris, out double volOut) && volIn < 0 == volOut < 0;   // (the total: a hollow body turned inside out also has one negative component)
 
             CrossedFaceTest(result);
             var inTree = new DMeshAABBTree3(input, true);
@@ -181,36 +189,58 @@ namespace QuadJudging
                 if (!(l > 1e-12)) continue;
                 n /= l;
                 Vector3d p = 0.31830988 * a + 0.26794919 * b + 0.41374093 * c;   // (no round numbers: the line should not run along an edge of another sheet of a regular grid)
-                List<int> same = Sheets(tris, outTree, p, n, OutputWindow * edge, 1, hits), opposite = Sheets(tris, outTree, p, n, OutputWindow * edge, -1, hits);
-                if (same.Count <= 1 && opposite.Count <= 1) continue;   // the input always counts as at least one sheet each way
-                if (same.Count > InputSheets(input, inTree, p, n, edge, 1, hits) || opposite.Count > InputSheets(input, inTree, p, n, edge, -1, hits)) {
-                    LayeredTriangles++;
-                    LayeredIds.Add(triToFace[t]);
+                bool layered = false, tight = false;
+                foreach (double window in Windows) {
+                    int same = Sheets(tris, outTree, p, n, window * edge, 1, hits).Count, opposite = Sheets(tris, outTree, p, n, window * edge, -1, hits).Count;
+                    if (same <= 1 && opposite <= 1) continue;   // the input always counts as at least one sheet each way
+                    int inSame = InputSheets(input, inTree, p, n, edge, window + MaxDistance, MaxDistance, 1, hits), inOpposite = InputSheets(input, inTree, p, n, edge, window + MaxDistance, MaxDistance, -1, hits);
+                    if (same > inSame || opposite > inOpposite) {
+                        if (!layered && LayeredNotes.Count < 5)
+                            LayeredNotes.Add(Note(tris, outTree, p, n, window, edge, same + "+" + opposite + "/" + inSame + "+" + inOpposite, hits));
+                        layered = tight = true;
+                    }
+                    tight = tight || same > InputSheets(input, inTree, p, n, edge, window + 0.5, 0.5, 1, hits) || opposite > InputSheets(input, inTree, p, n, edge, window + 0.5, 0.5, -1, hits);
                 }
+                if (layered) { LayeredTriangles++; LayeredIds.Add(triToFace[t]); }
+                if (tight) { LayeredTight++; LayeredTightIds.Add(triToFace[t]); }
             }
         }
 
+        /// <summary> half lengths of the line of test 3 in the result, in target edges </summary>
+        static readonly double[] Windows = { 0.5, 1.0 };
+
+        static string Note(DMesh3 m, DMeshAABBTree3 tree, Vector3d p, Vector3d n, double window, double edge, string counts, List<int> hits)
+        {
+            var at = new List<double>();
+            foreach (int side in new[] { 1, -1 })
+                foreach (int t in Sheets(m, tree, p, n, window * edge, side, hits)) {
+                    Vector3d tn = m.GetTriNormal(t);
+                    at.Add(tn.Dot(m.GetTriVertex(t, 0) - p) / tn.Dot(n) / edge);
+                }
+            return counts + " at " + string.Join(" ", at.OrderBy(x => x).Select(x => x.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)));
+        }
+
         /// <summary>
-        /// the sheets of the input that face n (side 1) or -n (side -1) near p: the most that one of the 17 lines meets, or, if larger, the number of different sheets the
+        /// the sheets of the input that face n (side 1) or -n (side -1) near p: the most that one of the 25 lines (up to radius edges away) meets, or, if larger, the number of different sheets the
         /// lines meet together. Two hit triangles are on the same sheet if triangles facing that side connect them within the window, so a sheet that is oblique to the lines is one
         /// </summary>
-        int InputSheets(DMesh3 input, DMeshAABBTree3 tree, Vector3d p, Vector3d n, double edge, int side, List<int> hits)
+        int InputSheets(DMesh3 input, DMeshAABBTree3 tree, Vector3d p, Vector3d n, double edge, double window, double radius, int side, List<int> hits)
         {
             Vector3d u = Vector3d.Zero, w = Vector3d.Zero;
             Vector3d.GenerateComplementBasis(ref u, ref w, n);
             int most = 1;
             var all = new HashSet<int>();
-            for (int k = 0; k < 17; ++k) {
-                double r = k == 0 ? 0 : k <= 8 ? 0.25 * edge : 0.5 * edge, ang = k * Math.PI / 4 + (k > 8 ? 0.39 : 0.0);
-                List<int> s = Sheets(input, tree, p + r * (Math.Cos(ang) * u + Math.Sin(ang) * w), n, InputWindow * edge, side, hits);
+            for (int k = 0; k < 25; ++k) {
+                double r = (k + 7) / 8 / 3.0 * radius * edge, ang = k * Math.PI / 4 + (k + 7) / 8 * 0.39;
+                List<int> s = Sheets(input, tree, p + r * (Math.Cos(ang) * u + Math.Sin(ang) * w), n, window * edge, side, hits);
                 most = Math.Max(most, s.Count);
                 all.UnionWith(s);
             }
             int sheets = 0;
-            double reach = InputWindow * edge * InputWindow * edge;
+            double reach = (window * window + radius * radius) * edge * edge * (1 + 1e-9);   // the farthest a hit can be from p: a smaller ball would leave hits of one sheet unconnected
             var seen = new HashSet<int>(); var stack = new Stack<int>();
             foreach (int start in all) {
-                if (!seen.Add(start)) continue;
+                if (side * input.GetTriNormal(start).Dot(n) <= 0.1 || !seen.Add(start)) continue;   // a wall almost along the line joins two levels and is no sheet of its own
                 sheets++;
                 stack.Push(start);
                 while (stack.Count > 0) {
@@ -267,8 +297,9 @@ namespace QuadJudging
         }
 
         /// <summary> how many components have a negative volume (cavities, or parts that are inside out) </summary>
-        static int NegativeComponents(DMesh3 m)
+        static int NegativeComponents(DMesh3 m, out double total)
         {
+            total = 0;
             var comps = new MeshConnectedComponents(m);
             comps.FindConnectedT();
             int n = 0;
@@ -276,6 +307,7 @@ namespace QuadJudging
                 Vector3d o = m.GetTriVertex(c.Indices[0], 0);
                 double v = 0;
                 foreach (int t in c.Indices) v += (m.GetTriVertex(t, 0) - o).Dot((m.GetTriVertex(t, 1) - o).Cross(m.GetTriVertex(t, 2) - o));
+                total += v;
                 if (v < 0) n++;
             }
             return n;

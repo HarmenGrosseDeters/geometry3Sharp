@@ -253,12 +253,14 @@ namespace geometry3Sharp.Tests
             Assert.InRange(Judge(Plate(4), r).LayeredTriangles, 8, 20);
         }
 
-        [Fact]
-        public void Step_WithAnOverhangInTheResult_IsClean()
+        [Theory]
+        [InlineData(0.4)]
+        [InlineData(0.7)]
+        public void Step_WithAnOverhangInTheResult_IsClean(double over)
         {
-            // two levels 0.4 edges apart; the riser of the result leans over by 0.8 edges, so it has three sheets over the step where the input has one beside it
+            // two levels 0.4 edges apart; the riser of the result leans over by twice over, so it has three sheets over the step where the input has one beside it
             DMesh3 input = Box(new[] { 0, 5, 5 + 1e-3, 10 }, Line(5, 10), Line(1, 2), p => p.z > 1 && p.x > 5 ? new Vector3d(p.x, p.y, 1.6) : p).ToDMesh3(out _);
-            DPolyMesh r = Box(Line(10, 10), Line(10, 10), Line(2, 2), p => p.z < 1.5 || p.x < 5 ? p : p.x == 5 ? new Vector3d(p.y % 10 == 0 ? 5 : 5.4, p.y, 2) : new Vector3d(p.x == 6 && p.y % 10 != 0 ? 4.6 : p.x, p.y, 1.6));   // (the side faces stay flat and simple)
+            DPolyMesh r = Box(Line(10, 10), Line(10, 10), Line(2, 2), p => p.z < 1.5 || p.x < 5 ? p : p.x == 5 ? new Vector3d(p.y % 10 == 0 ? 5 : 5 + over, p.y, 2) : new Vector3d(p.x == 6 && p.y % 10 != 0 ? 5 - over : p.x, p.y, 1.6));   // (the side faces stay flat and simple)
             QuadJudge j = Judge(input, r);
             Assert.True(j.FoldedFaces == 0, Tell(r, j));
         }
@@ -294,6 +296,110 @@ namespace geometry3Sharp.Tests
             QuadJudge.InjectedFolds(input, r, 1, 20, 1, out int injected, out int found);
             Assert.True(injected >= 4, "injected " + injected);
             Assert.Equal(injected, found);
+        }
+
+        [Theory]
+        [InlineData(5)]
+        [InlineData(50)]
+        [InlineData(150)]
+        [InlineData(200)]
+        public void SteepPleat_IsFound_WhateverTheTessellationOfTheInput(int n)
+        {
+            DPolyMesh r = Box(Line(10, 10), Line(10, 10), Line(1, 0.2), p => !(p.z > 0 && p.y > 0 && p.y < 10) ? p
+                : p.x == 5 ? new Vector3d(5.802, p.y, 0.551) : p.x == 6 ? new Vector3d(5.481, p.y, 1.11) : p);
+            QuadJudge j = Judge(Box(Line(n, 10), Line(n, 10), Line(1, 0.2)).ToDMesh3(out _), r);
+            Assert.True(j.TriClosed && j.SelfIntersections == 0 && j.Hausdorff < 1, "h " + j.Hausdorff);   // only the folds make it unclean
+            Assert.True(j.LayeredTriangles > 0 && !j.Clean, "layered " + j.LayeredTriangles);
+            Assert.All(j.LayeredNotes, x => Assert.Contains("/1+1 ", x));   // the plate is one sheet each way, however oblique the line and fine the mesh
+        }
+
+        // a simple polygon, either orientation
+        static List<Index3i> EarClip(Vector2d[] p)
+        {
+            double Det(int a, int b, int c) => (p[b] - p[a]).DotPerp(p[c] - p[a]);
+            double sign = Math.Sign(Enumerable.Range(0, p.Length).Sum(i => p[i].DotPerp(p[(i + 1) % p.Length])));
+            var left = Enumerable.Range(0, p.Length).ToList();
+            var tris = new List<Index3i>();
+            while (left.Count > 3) {
+                int n = left.Count, ear = Enumerable.Range(0, n).First(i => {
+                    int a = left[(i + n - 1) % n], b = left[i], c = left[(i + 1) % n];
+                    return sign * Det(a, b, c) > 1e-9 && !left.Any(q => q != a && q != b && q != c && sign * Det(a, b, q) >= 0 && sign * Det(b, c, q) >= 0 && sign * Det(c, a, q) >= 0);
+                });
+                tris.Add(new Index3i(left[(ear + n - 1) % n], left[ear], left[(ear + 1) % n]));
+                left.RemoveAt(ear);
+            }
+            tris.Add(new Index3i(left[0], left[1], left[2]));
+            return tris;
+        }
+
+        [Theory]
+        [InlineData(0.3, 0.05, 0.75, 1.28)]
+        [InlineData(0.5, 0.1, 0.75, 1.45)]
+        public void PleatWithSheetsMoreThanHalfAnEdgeApart_IsFound(double top, double low, double mid, double high)
+        {
+            double[] x = { 0, 1, 2, 3, 4, 5, 6, 6.1, 5, 3.9, 4, 5, 6, 7, 8, 9, 10 }, z = { top, top, top, low, low, low, low, mid, mid, mid, high, high, high, high, top, top, top };
+            var profile = x.Zip(z, (a, b) => new Vector2d(a, b)).Concat(Enumerable.Range(0, 11).Select(i => new Vector2d(10 - i, 0))).ToArray();
+            int k = profile.Length;
+            var r = new DPolyMesh();
+            for (int row = 0; row <= 10; ++row) foreach (Vector2d q in profile) r.AppendVertex(new Vector3d(q.x, row, q.y));
+            for (int row = 0; row < 10; ++row)
+                for (int i = 0; i < k; ++i) r.AppendFace(new[] { row * k + i, row * k + (i + 1) % k, (row + 1) * k + (i + 1) % k, (row + 1) * k + i }, 0);
+            foreach (Index3i t in EarClip(profile)) { r.AppendFace(new[] { t.a, t.c, t.b }, 0); r.AppendFace(new[] { 10 * k + t.a, 10 * k + t.b, 10 * k + t.c }, 0); }
+            QuadJudge j = Judge(Plate(top), r);
+            Assert.True(j.TriClosed && j.OrientationOk && j.SelfIntersections == 0 && j.Hausdorff < 1, "closed " + j.TriClosed + " orient " + j.OrientationOk + " h " + j.Hausdorff + " si " + j.SelfIntersections);
+            Assert.True(j.LayeredTriangles > 0 && !j.Clean, "layered " + j.LayeredTriangles);
+        }
+
+        [Theory]
+        [InlineData(0.2)]
+        [InlineData(0.5)]
+        public void ThinHollowBody_InsideOut_IsNotClean(double wall)
+        {
+            DPolyMesh Shell(bool outward)
+            {
+                var r = new DPolyMesh();
+                DPolyMesh outer = Box(Line(8, 8), Line(8, 8), Line(8, 8)), inner = Box(Line(8, 8), Line(8, 8), Line(8, 8), p => new Vector3d(wall, wall, wall) + p * (1 - wall / 4));
+                foreach ((DPolyMesh m, bool keep) in new[] { (outer, outward), (inner, !outward) }) {
+                    int n = r.VertexCount;
+                    for (int v = 0; v < m.VertexCount; ++v) r.AppendVertex(m.GetVertex(v));
+                    for (int f = 0; f < m.FaceCount; ++f) { int[] fv = m.GetFace(f).Select(v => v + n).ToArray(); r.AppendFace(keep ? fv : fv.Reverse().ToArray(), 0); }
+                }
+                return r;
+            }
+            DMesh3 input = Shell(true).ToDMesh3(out _);
+            Assert.True(Judge(input, Shell(true)).Clean);
+            QuadJudge j = Judge(input, Shell(false));
+            Assert.True(!j.OrientationOk && !j.Clean);
+        }
+
+        [Fact]
+        public void PleatOnOneOfTwoPlatesCloseTogether_IsFound()
+        {
+            // the second plate is 1.7 edges away: too far to explain sheets within half an edge, close enough to explain those within one
+            DPolyMesh Two(int n, Func<Vector3d, Vector3d> map)
+            {
+                DPolyMesh a = Box(Line(n, 10), Line(n, 10), Line(1, Thin), map), b = Box(Line(n, 10), Line(n, 10), Line(1, Thin), p => p + 1.7 * Vector3d.AxisZ);
+                int first = a.VertexCount;
+                for (int v = 0; v < b.VertexCount; ++v) a.AppendVertex(b.GetVertex(v));
+                for (int f = 0; f < b.FaceCount; ++f) a.AppendFace(b.GetFace(f).Select(v => v + first).ToArray(), 0);
+                return a;
+            }
+            DMesh3 input = Two(5, p => p).ToDMesh3(out _);
+            Assert.True(Judge(input, Two(10, p => p)).Clean);
+            Assert.True(Judge(input, Two(10, p => Pleat(p, Thin))).LayeredTriangles > 0);
+        }
+
+        [Fact]
+        public void Compute_TwiceOnOneInstance_ForgetsTheFirstResult()
+        {
+            DPolyMesh good = Box(Line(10, 10), Line(10, 10), Line(1, Thin)), folded = Box(Line(10, 10), Line(10, 10), Line(1, Thin), p => Pleat(p, Thin));
+            var j = new QuadJudge();
+            j.Compute(Plate(Thin), folded, 1);
+            Assert.False(j.Clean);
+            j.Compute(Plate(Thin), good, 1);
+            Assert.True(j.Clean && j.FoldedFaces == 0);
+            j.Compute(Plate(Thin), null, 1);
+            Assert.False(j.Clean);
         }
 
         [Fact]

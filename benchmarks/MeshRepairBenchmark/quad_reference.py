@@ -292,12 +292,13 @@ def cmd_canary(args):
 
 
 def run_judge(mode, mesh, edge, timeout, output=None):
-    """The JSON row of tools/QuadJudge (mode default, retries or external). timeout is for the remeshing alone, as for the external tools; the judge gets JUDGE_TIMEOUT on top.
+    """The JSON row of tools/QuadJudge (mode default, retries or external). timeout is for the remeshing alone, as for the external tools; the judge stops itself after JUDGE_TIMEOUT, counted from its own start, so every tool gets the same.
     The tool prints the row once before it judges, so a result whose judging fails still counts as closed (judge_status tells)."""
     t0 = time.monotonic()
     cmd = ["dotnet", os.environ["QUAD_JUDGE_DLL"], mode, mesh, str(edge)] + ([output] if output else [])
     try:
-        cp = subprocess.run(cmd, env=dict(os.environ, DOTNET_GCHeapHardLimit=format(MEM_LIMIT, "x")), capture_output=True, text=True, timeout=(0 if output else timeout) + JUDGE_TIMEOUT)
+        cp = subprocess.run(cmd, env=dict(os.environ, DOTNET_GCHeapHardLimit=format(MEM_LIMIT, "x"), QUAD_JUDGE_TIMEOUT_S=str(JUDGE_TIMEOUT)),
+                            capture_output=True, text=True, timeout=(0 if output else timeout) + JUDGE_TIMEOUT + 60)
         stdout, err, status = cp.stdout, "rc=%s: %s" % (cp.returncode, (cp.stderr or cp.stdout)[-160:]), "JudgeError"
     except subprocess.TimeoutExpired as exc:
         stdout, err, status = exc.stdout or "", "", "Timeout"
@@ -324,10 +325,15 @@ def cmd_run(args):
     os.makedirs(os.path.join(out, "raw"), exist_ok=True)
     start = time.monotonic()
     meshes = os.path.join(HERE, "data", "ids", "meshes")
+    late = False
     for mid in [x.strip() for x in open(ids_file) if x.strip()]:
-        if deadline and time.monotonic() - start > deadline:
+        late = late or bool(deadline and time.monotonic() - start > deadline)
+        if late:   # a row all the same, so that the report shows how many are missing
             print("deadline reached before", mid, flush=True)
-            break
+            for tool in tools:
+                with open(os.path.join(out, "raw", tool + ".jsonl"), "a") as w:
+                    w.write(json.dumps({"tool": tool, "file": mid + ext_in, "q_status": "NotRun", "clean": False}) + "\n")
+            continue
         mesh = os.path.join(meshes, mid + ext_in)
         if not os.path.exists(mesh):
             continue
