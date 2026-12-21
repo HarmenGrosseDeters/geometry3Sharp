@@ -143,7 +143,7 @@ jobs:
               sys.exit("modes must be comma separated Outward, Inward and/or DoubleSided")
           if not re.fullmatch(r"[0-9]+( [0-9]+){0,19}|", e["IDS"]):
               sys.exit("ids must be at most 20 numbers separated by single spaces")
-          if not re.fullmatch(r"((master|B|abs|Babs|red|cells):[0-9]{1,2}(,(master|B|abs|Babs|red|cells):[0-9]{1,2}){0,39})?", e["VARIANTS"]):
+          if not re.fullmatch(r"((master|B|abs|Babs|red|cells|cut):[0-9]{1,2}(,(master|B|abs|Babs|red|cells|cut):[0-9]{1,2}){0,39})?", e["VARIANTS"]):
               sys.exit("variants must be at most 40 comma separated variant:order entries (variant master, B, abs or Babs; order 0 to 99)")
           if e["SAMPLE_CSV"]:
               if e["SAMPLE_CSV"].startswith("/") or ".." in e["SAMPLE_CSV"].split("/") or not re.fullmatch(r"[A-Za-z0-9._/-]+\.csv", e["SAMPLE_CSV"]):

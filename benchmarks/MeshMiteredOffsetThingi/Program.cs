@@ -44,7 +44,7 @@ static class Program
         double frac = double.Parse(args[2], ci);
         double miter = args.Length > 3 && !args[3].StartsWith("--") ? double.Parse(args[3], ci) : 4.0;
         string variant = Opt(args, "--variant") ?? "master";
-        if (variant != "master" && variant != "B" && variant != "abs" && variant != "Babs" && variant != "red" && variant != "cells") { Console.Error.WriteLine("variant must be master, B, abs or Babs"); return 1; }
+        if (variant != "master" && variant != "B" && variant != "abs" && variant != "Babs" && variant != "red" && variant != "cells" && variant != "cut") { Console.Error.WriteLine("variant must be master, B, abs or Babs"); return 1; }
         string permOpt = Opt(args, "--perm");
         int perm = int.Parse(permOpt ?? "0", ci);
         int canonIdx = Array.IndexOf(args, "--canonical");
@@ -103,12 +103,18 @@ static class Program
             MiteredOffsetHooks.SetVerifyHook(op, (r, inp, dw) => { lastVerify = (r, inp, dw); });
             stats = MiteredOffsetHooks.TrackArrangement(op);
             // probe of #2363: red = whole polyhedra contained in the closed union of the others (and the input) are left out; cells = the piece count of a spatial split with a reduced set per cell (counted only, no result)
-            if (variant == "red" || variant == "cells")
+            if (variant == "red" || variant == "cells" || variant == "cut")
                 MiteredOffsetHooks.SetPolyhedraBuiltHook(op, (w, c, dw) => {
                     if (variant == "red") {
                         var red = new Redundancy { Descending = true }; red.Run(w, c, dw, mode == MeshMiteredOffset.OffsetModes.Outward);
                         row["polys"] = red.Total; row["removed"] = red.Removed; row["red_ms"] = red.Ms; row["red_capped"] = red.Capped;
                         return;
+                    }
+                    if (variant == "cut") {
+                        var cut = new SegProbe2 { MaxSeconds = 240 }; cut.Run(w, c, dw, mode == MeshMiteredOffset.OffsetModes.Outward);
+                        row["cut_tris"] = cut.Tris; row["cut_pairs"] = cut.Pairs; row["cut_segs_in"] = cut.SegIn; row["cut_segs_left"] = cut.SegLeft; row["cut_segs_tiny"] = cut.Tiny; row["cut_crossings"] = cut.CrossLeft;
+                        row["cut_pieces"] = cut.PiecesLeft; row["cut_pieces_nodedup"] = cut.Tris + 2 * cut.CrossLeft + 3 * cut.SegLeft; row["cut_max_segs"] = cut.MaxSegLeft; row["cut_ms"] = cut.Ms; row["cut_cut_off"] = cut.TimedOut;
+                        Emit(row, "counted"); Environment.Exit(0);
                     }
                     var k = new Redundancy { LeafSize = 12, MaxSeconds = 240 }; k.Cells(w, c, dw, mode == MeshMiteredOffset.OffsetModes.Outward);
                     row["polys"] = k.Total; row["cells"] = k.CellCount; row["covered_cells"] = k.CoveredCells; row["leaves"] = k.Leaves; row["leaf_pieces"] = k.LeafPieces; row["leaf_crossings"] = k.LeafCross;
