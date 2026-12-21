@@ -978,13 +978,16 @@ namespace gs
             public bool HasEvalBudget;
             public long EvalsRemaining;
             public bool BudgetExhausted;
-            // the last sign this thread proved, with its ball. The side of a point is a fact of the input, so which centres a
-            // thread saw before cannot change a result; it only saves the ray cast (neighbouring triangles are far closer
-            // to each other than to the input, #3201)
+            // the last sign this thread proved, with its ball. The side of a point is a fact of a CLOSED input, so which centres
+            // a thread saw before cannot change a result; it only saves the ray cast (neighbouring triangles are far closer
+            // to each other than to the input, #3201). On an open input (CertifyBand does not refuse one) the parity is not
+            // constant on a ball off the mesh, so Last is not used there: the result would depend on the thread schedule
             public SignWitness Last;
+            public readonly bool ShareSigns;
 
-            public BandQueryState(DMesh3 mesh)
+            public BandQueryState(DMesh3 mesh, bool shareSigns)
             {
+                ShareSigns = shareSigns;
                 Mesh = mesh;
                 Trav = new DMeshAABBTree3.TreeTraversal {
                     NextBoxDF = (box, depth) => box_lower_sq(box, C) <= ULoSq,
@@ -1023,6 +1026,7 @@ namespace gs
             bool[] bad = new bool[tris.Length];
             // Overflow-proof: never compute maxDepth + extraCertDepth when maxDepth >= 12 (also prevents shallower re-run).
             int extra = (maxDepth >= 12 || extraCertDepth <= 0) ? 0 : Math.Min(extraCertDepth, 12 - maxDepth);
+            bool closed = input.IsClosed();
             Action<int, BandQueryState> one = (ti, st) => {
                 Index3i t = surface.GetTriangle(tris[ti]);
                 Vector3d v0 = surface.GetVertex(t.a), v1 = surface.GetVertex(t.b), v2 = surface.GetVertex(t.c);
@@ -1032,9 +1036,9 @@ namespace gs
                 bad[ti] = !ok;
             };
             if (parallel) {
-                gParallel.ForRange(tris.Length, () => new BandQueryState(input), one);
+                gParallel.ForRange(tris.Length, () => new BandQueryState(input, closed), one);
             } else {
-                var st = new BandQueryState(input);
+                var st = new BandQueryState(input, closed);
                 for (int i = 0; i < tris.Length; ++i) one(i, st);
             }
             double m = 0;
@@ -1064,7 +1068,7 @@ namespace gs
                         if (bad[i]) certOrder.Add(i);
                     certOrder.Sort((a, b) => { int c = dev[b].CompareTo(dev[a]); return c != 0 ? c : a.CompareTo(b); });
                     var collector = new ExtraCertCollector();
-                    var st = new BandQueryState(input) { HasEvalBudget = true, EvalsRemaining = MaxTotalExtraEvals };
+                    var st = new BandQueryState(input, closed) { HasEvalBudget = true, EvalsRemaining = MaxTotalExtraEvals };
                     bool changed = false;
                     for (int idx = 0; idx < certOrder.Count; ++idx) {
                         if (st.EvalsRemaining <= 0 || (cancelF != null && cancelF())) break;
@@ -1157,8 +1161,8 @@ namespace gs
                     t[k] = triangle_deviation(st, tree, surface.GetVertex(tr.a), surface.GetVertex(tr.b), surface.GetVertex(tr.c),
                         new Vector3d(1, 0, 0), new Vector3d(0, 1, 0), new Vector3d(0, 0, 1), d, tol, maxDepth, default(SignWitness), -1, out ignored);
                 };
-                if (parallel && n > 1) gParallel.ForRange(n, () => new BandQueryState(input), tightenOne);
-                else { var st = new BandQueryState(input); for (int k = 0; k < n; ++k) tightenOne(k, st); }
+                if (parallel && n > 1) gParallel.ForRange(n, () => new BandQueryState(input, closed), tightenOne);
+                else { var st = new BandQueryState(input, closed); for (int k = 0; k < n; ++k) tightenOne(k, st); }
                 for (int k = 0; k < n; ++k) {
                     double tk = Math.Min(t[k], dev[order[start + k]]);
                     if (tk > tight) tight = tk;
@@ -1250,7 +1254,7 @@ namespace gs
             double sLo, sHi, uLoOut;
             int signOut;
             signed_distance_bounds(st, tree, c, knownSign, out sLo, out sHi, out uLoOut, out signOut);
-            if (signOut != 0) st.Last = new SignWitness(c, uLoOut, signOut);
+            if (signOut != 0 && st.ShareSigns) st.Last = new SignWitness(c, uLoOut, signOut);
             // sd is 1-Lipschitz: sd(x) in [sLo - r, sHi + r] on the sub-triangle
             ExactInterval R = ExactInterval.Of(r), D = ExactInterval.Of(d);
             double dev = Math.Max((ExactInterval.Of(sHi) + R - D).Hi, (D - ExactInterval.Of(sLo) + R).Hi);
@@ -1313,7 +1317,7 @@ namespace gs
         /// </summary>
         internal static void signed_distance_bounds(DMesh3 mesh, DMeshAABBTree3 tree, Vector3d c, out double sLo, out double sHi)
         {
-            var st = new BandQueryState(mesh);
+            var st = new BandQueryState(mesh, false);
             signed_distance_bounds(st, tree, c, 0, out sLo, out sHi, out _, out _);
         }
 

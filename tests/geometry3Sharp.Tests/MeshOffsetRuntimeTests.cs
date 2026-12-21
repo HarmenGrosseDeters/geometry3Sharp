@@ -40,6 +40,26 @@ namespace geometry3Sharp.Tests
             Assert.InRange(MeshOffset.BandRayCastsForTests, 1, surface.TriangleCount / 10);
         }
 
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void CertifyBand_OpenInput_DoesNotShareSigns(bool parallel)
+        {
+            // (the parity of an open input is not constant on a ball off the mesh: a sign taken from a neighbouring
+            // triangle would depend on which triangles the thread saw before)
+            DMesh3 input = Sphere(1.0, 14), surface = Sphere(1.2, 40);
+            foreach (int t in new List<int>(input.TriangleIndices()))
+                if (input.GetTriCentroid(t).z > 1.0)
+                    input.RemoveTriangle(t);
+            Assert.False(input.IsClosed());
+            MeshOffset.BandRayCastsForTests = 0;
+            MeshOffset.CertifyBand(input, surface, 0.2, 0.05, out double dev, out int unc, 6, parallel);
+            Assert.Equal(963, unc);
+            Assert.Equal(0.0, dev - 0.433497, 5);
+            if (!parallel)
+                Assert.True(MeshOffset.BandRayCastsForTests > surface.TriangleCount / 2);
+        }
+
         class Ball : ImplicitFunction3d
         {
             public double Value(ref Vector3d p) { return 1.0 - p.Length; }
