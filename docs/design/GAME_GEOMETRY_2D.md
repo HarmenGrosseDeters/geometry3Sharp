@@ -1,6 +1,6 @@
 # 2D game geometry package: design and plan
 
-Status: plan for the owner and for an Opus design cross-check (2026-12-21). No code yet. Request: owner, 2026-12-21 ("let one thread implement it, plan it carefully first").
+Status: four features are built (see "As built" below). The sections after it are the plan of 2026-12-21 as written before the code; where they differ, "As built" holds. Request: owner, 2026-12-21 ("let one thread implement it, plan it carefully first").
 Gap list: five library features that a 2D game with cutting, shattering and enemies needs and that the library lacks (checked on master by class names).
 
 1. Attribute (UV) carrying polygon booleans.
@@ -17,9 +17,21 @@ Why these are library work and not game code: each has an exact oracle that the 
 
 ---
 
+## As built (2026-12-21)
+
+| Feature | API | Where it differs from the plan |
+|---|---|---|
+| Convex partition | `ConvexPartition2d.HertelMehlhorn(GeneralPolygon2d or ConstrainedMesh2, options)` | The result depends on the point order of the input. |
+| Shortest paths | `new NavMeshPath2d(mesh).Find(from, to)`, `StringPull(corridor, from, to)` | No `NavPathOptions`. A* costs are floating-point distances between triangle centroids, ties by triangle id. |
+| Visibility | `new Visibility2d(mesh).Compute(eye)` | No segment-soup entry point. Ray hit points are floating point. |
+| Voronoi fracture | `PolygonFracture2d.Voronoi(polygon, sites, Clipper2Options)` | No per-shard UV. Four far auxiliary points close the outer cells (no box, no strip fallback). |
+| Attribute booleans | none | Dropped (below); a texture example replaces them, in the Voronoi change. |
+
+Patent check as done: no formal patent database search. For convex partition, funnel and visibility the check rests on the age of the methods and a web search; for the fracture no search was done. The details are in `docs/sources/meshing-and-repair.md`.
+
 ## Scope change of 2026-12-21 (owner)
 
-Item 1 (attribute-carrying booleans) is dropped, and with it every USINGZ option: no change to the vendored Clipper2 and no second copy. 2D games rarely need it: ground and wall textures are usually laid over the world by position; for a flat picture that is cut or shattered the texture position of a new point is an affine formula of the point, so an ordinary boolean is enough; only bent or stretched pictures differ, and there the position is looked up in the old triangle mesh. A short example (`docs/examples/Clipper2/TexturedCutExample.cs`) replaces the feature. This rests on how such games are usually built, not on a survey. Sections 0, 2.1 and 7.1 below are kept as the record of what was examined (pilot of 7.1: identical results, allocations 12 to 19 % higher with Z).
+Item 1 (attribute-carrying booleans) is dropped, and with it every USINGZ option: no change to the vendored Clipper2 and no second copy. 2D games rarely need it: ground and wall textures are usually laid over the world by position; for a flat picture that is cut or shattered the texture position of a new point is an affine formula of the point, so an ordinary boolean is enough; only bent or stretched pictures differ, and there the position is looked up in the old triangle mesh. A short example (`docs/examples/Clipper2/TexturedCutExample.cs`, added with the Voronoi change) replaces the feature. This rests on how such games are usually built, not on a survey. Sections 0, 2.1 and 7.1 below are kept as the record of what was examined (pilot of 7.1: identical areas and vertex counts (coordinates and offsets were not compared), allocations 12 to 19 % higher with Z).
 
 ---
 
@@ -68,7 +80,7 @@ The faults seen so far in the existing 2D modules (`docs/perf/REAL_DATA_2D_THING
 | C5 order and determinism: output order must not depend on hash order, threads or input frame | all | 1 to 5 |
 | C6 failure contract: a status and a reason, no exception for bad input | `Clipper2Status`, `Triangulation2Status` | 1 to 5 |
 
-Rules that follow from the map: no absolute epsilon anywhere (C1, scale invariance); decisions (left/right, in-circle, convexity) through `ExactPredicates` (existing, not edited); every new result type carries a status; every ordering is a function of the geometry (index tie-breaks), never of a hash.
+Rules that follow from the map: no absolute epsilon anywhere (C1, scale invariance); decisions (left/right, in-circle, convexity) through `ExactPredicates` (existing, not edited); every new result type carries a status; every ordering is fixed by the input (geometry and input indices), never by a hash.
 
 ---
 
@@ -124,7 +136,7 @@ All APIs are additive (no break of 1.0.324, no entry in `CompatibilitySuppressio
 ## 3. Exactness, invariance, determinism (all features)
 
 - Predicates: `ExactPredicates.Orient2d` and `InCircle`, existing and not edited. New code is not exact code, so no `.editorconfig` entry; if a feature needs a new predicate it comes as a separate exact-reviewed step.
-- Frame: items 1 and 2 pass through `ClipperFrame`, so scale invariance holds for 2^k exactly (the frame is a power of two); items 3 to 5 use only orientation tests and incidence, which are scale invariant by construction, and construct no new point except the visibility polygon's ray hit points (computed from two input segments, scale covariant: tested bit for bit over 2^k).
+- Frame: items 1 and 2 pass through `ClipperFrame`, so scale invariance holds for 2^k exactly (the frame is a power of two); items 3 to 5 decide with orientation tests and incidence (only the A* corridor search of the paths uses floating-point distances) and construct no new point except the visibility polygon's ray hit points (computed from two input segments, scale covariant: tested bit for bit over 2^k).
 - Tests per feature: invariance over `Similarity.All2D()` (2^k bit for bit, others to a stated tolerance); a reuse test where an operation has `Compute()`; determinism (repeated runs equal, serial equals parallel if a parallel path is ever added); a success-path result check (valid, finite, oracle), not only the status; `ReaderFuzzTests` is not touched (no new reader).
 - Test time: at most 5 s each, procedural inputs of at most a few thousand vertices; the real-data runs live in the benchmark, not in tests.
 
@@ -137,9 +149,9 @@ All APIs are additive (no break of 1.0.324, no entry in `CompatibilitySuppressio
 ## 5. Licences and patents
 
 - Clipper2: Boost 1.0, already vendored with its notices; item 1 option A or D only enables an existing compile switch of that code.
-- Algorithms are implemented from papers, not from code: no GPL source (CGAL, GEOS, Triangle) is read. Permissive sources (Recast and Detour, zlib; Mononen's funnel notes) may be read, ported code keeps the notice. Everything adopted is listed in `docs/SOURCES.md` (domain file in `docs/sources/`).
+- Algorithms are implemented from papers, not from code: no copyleft or non-free source is read (CGAL: GPL; GEOS: LGPL; Triangle: its own non-commercial licence). Permissive sources (Recast and Detour, zlib; Mononen's funnel notes) may be read, ported code keeps the notice. Everything adopted is listed in `docs/SOURCES.md` (domain file in `docs/sources/`).
 - Candidate literature, to be read fully in step 0 and cited only after that: Hertel and Mehlhorn (convex partition, 1983); Lee and Preparata (funnel, 1984); Asano and Bungiu et al. (visibility, angular sweep and triangular expansion); Fortune and the Delaunay dual (Voronoi). Rough dates are from memory; each is to be confirmed when read.
-- Patent check: every algorithm above dates from 1983 to about 2014 and is textbook material. The check per algorithm (search of patent databases for the title and the claimed method, result written to `docs/SOURCES.md`) is part of step 0 and gates the first line of code of that feature. Status today: open, cost about an hour per feature, running as step 0.
+- Patent check: the methods date from 1983 to 2014 (triangular expansion is a 2014 paper). The plan asked for a patent database search per algorithm before its code; that was not done (see "As built").
 
 ## 6. Plan, order and PRs
 
