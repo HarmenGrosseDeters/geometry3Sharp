@@ -107,8 +107,12 @@ namespace g3
             flatMask = RegionClipping ? new byte[Triangles.Count] : null;
             regionClipped = null;
             for (int mi = 0; mi < Meshes.Count; ++mi) {
-                // the (at most) two triangles of each edge, in the order of the mesh's triangles (DMesh3 holds no edge of three)
+                // the (at most) two triangles of each edge, in the order of the mesh's triangles (DMesh3 holds no edge of three, but the corners are point
+                // ids: unwelded vertices at one position share an id, so a third triangle can reach an edge; #3166: such an edge is no flat edge, the
+                // third triangle's plane has to see the points on it. A flat edge is joined only after the mesh's loop, once it is known to have two)
                 var first = new Dictionary<long, int>(EdgeKeyComparer.Instance);
+                List<int> joins = null;   // (other, ti, k, oj) of each flat pair found
+                Dictionary<long, int> multi = null;
                 foreach (int ti in MeshTriangles[mi]) {
                     if (triDegenerate[ti] || (eligible != null && eligible[ti] == false)) continue;
                     for (int k = 0; k < 3; ++k) {
@@ -117,15 +121,29 @@ namespace g3
                         int other, oj;
                         if (first.TryGetValue(e, out other) == false)
                             first[e] = ti;
-                        else if (flat_edge(other, ti, a, b, triCorners[ti][(k + 2) % 3], out oj)) {
-                            join(parent, other, ti);
-                            if (flatMask != null) {
-                                flatMask[ti] |= (byte)(1 << k);
-                                flatMask[other] |= (byte)(1 << oj);
+                        else if (other < 0)
+                            (multi ?? (multi = new Dictionary<long, int>(EdgeKeyComparer.Instance)))[e] = 1;
+                        else {
+                            first[e] = ~other;   // (a second triangle has come)
+                            if (flat_edge(other, ti, a, b, triCorners[ti][(k + 2) % 3], out oj))
+                            {
+                                List<int> jl = joins ?? (joins = new List<int>());
+                                jl.Add(other); jl.Add(ti); jl.Add(k); jl.Add(oj);
                             }
                         }
                     }
                 }
+                if (joins != null)
+                    for (int q = 0; q < joins.Count; q += 4) {
+                        int jo = joins[q], jt = joins[q + 1], jk = joins[q + 2], joj = joins[q + 3];
+                        if (multi != null && multi.ContainsKey(EdgeKey(triCorners[jt][jk], triCorners[jt][(jk + 1) % 3])))
+                            continue;
+                        join(parent, jo, jt);
+                        if (flatMask != null) {
+                            flatMask[jt] |= (byte)(1 << jk);
+                            flatMask[jo] |= (byte)(1 << joj);
+                        }
+                    }
             }
             for (int i = 0; i < parent.Length; ++i) {
                 int r = i;
