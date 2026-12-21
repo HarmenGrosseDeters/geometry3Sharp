@@ -217,6 +217,26 @@ public static class ModifyPipeline
     }
 
     // PROBE (#3108 follow-up, model 78533): per component triangle count, signed volume and bounds, and the components the nonzero rule would reverse
+    public static void Pillows(string tag, DMesh3 m)
+    {
+        var cc = new MeshConnectedComponents(m);
+        cc.FindConnectedT();
+        Vector3d c0 = m.GetBounds().Center;
+        double d = m.GetBounds().DiagonalLength;
+        int tiny = 0, neg = 0;
+        foreach (var comp in cc.Components)
+        {
+            double vol = 0;
+            foreach (int t in comp.Indices)
+            {
+                Index3i tr = m.GetTriangle(t);
+                vol += (m.GetVertex(tr.a) - c0).Dot((m.GetVertex(tr.b) - c0).Cross(m.GetVertex(tr.c) - c0)) / 6.0;
+            }
+            if (Math.Abs(vol) < 1e-9 * d * d * d) { ++tiny; if (vol < 0) ++neg; }
+        }
+        Console.Error.WriteLine($"PILLOWS {tag} tris={m.TriangleCount} components={cc.Components.Count} near_zero_volume={tiny} negative={neg} diag={d:R}");
+    }
+
     static void Diag(string tag, DMesh3 m)
     {
         var cc = new MeshConnectedComponents(m);

@@ -130,7 +130,9 @@ public static class Stage2Runner
             return Finish(rec, rec.HollowStatus, "hollow", $"hollow:{offset.ResultStatus}", totalSw);
         }
 
+        ModifyPipeline.Pillows("repair", repair.Mesh);
         DMesh3 current = Canaries.CanaryGenerators.CombineHollowShell(repair.Mesh, offset.Result);
+        ModifyPipeline.Pillows("hollow", current);
         rec.HollowStatus = offset.BandCertified ? CheckStatus.Pass : CheckStatus.Uncertified;
         if (!offset.BandCertified)
         {
@@ -162,6 +164,7 @@ public static class Stage2Runner
         }
         rec.DrainStatus = CheckStatus.Pass;
         current = drain.Mesh;
+        ModifyPipeline.Pillows("drain", current);
 
         // Stage 2b: Embossed text (procedural PolygonFont2d + Exact Boolean Union)
         BooleanStageResult text = ModifyPipeline.ApplyEmbossedText(current, "PP", wallT, TimedOut);
@@ -187,6 +190,7 @@ public static class Stage2Runner
         }
         rec.TextStatus = CheckStatus.Pass;
         current = text.Mesh;
+        ModifyPipeline.Pillows("text", current);
 
         // Stage 2c: Reducer (PreventSelfIntersections = true)
         SimplifyStageResult reduce = ModifyPipeline.ApplyReduce(current, 0.75);
