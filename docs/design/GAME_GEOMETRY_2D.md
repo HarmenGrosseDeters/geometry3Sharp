@@ -13,7 +13,7 @@ Out of scope: 2D cage or mean-value deformation, planar ARAP, 2D continuous coll
 
 Why these are library work and not game code: each has an exact oracle that the library can run on real data (areas sum, pieces are convex and tile, path stays in the corridor, visibility equals brute force).
 
-**Names**: `Clipper2Polygons`, `Clipper2Result`, `ClipperFrame`, `ConstrainedDelaunayMesh2`, `TriangulationMesh2`, `DelaunayMesh2`, `Triangulation2Result`, `Polygon2d`, `GeneralPolygon2d`, `Arrangement2d`, `ExactPredicates`, `Similarity`, `MeshConvexDecomposition`.
+**Names**: `ConstrainedMesh2`, `Clipper2Polygons`, `Clipper2Result`, `ClipperFrame`, `ConstrainedDelaunayMesh2`, `TriangulationMesh2`, `DelaunayMesh2`, `Triangulation2Result`, `Polygon2d`, `GeneralPolygon2d`, `Arrangement2d`, `ExactPredicates`, `Similarity`, `MeshConvexDecomposition`.
 
 ---
 
@@ -30,9 +30,22 @@ Item 1 needs to know, for every output vertex, where it came from. Clipper2 has 
 | B. Wrapper only, no vendor change | after the boolean, find the source edge of each output vertex by exact integer match (input vertices) or nearest source edge (crossings) | none on existing paths | a crossing within one grid unit of two edges is ambiguous; policy and tolerance needed |
 | D. Second copy with `USINGZ` | generated copy (sed) of the 10 files in a second internal namespace, used only by the attribute API | about 10k lines of generated code in the assembly | existing paths untouched; two copies to keep in step (the sed is the contract) |
 
-Recommendation (long-term first): A, if the pre-registered A/B (section 7.1) shows at most 10 % more time and memory on the 350-model corpus and bit-identical existing outputs; else D. B stays the fallback if the owner wants no vendored change. Short-term arguments: B ships soonest. Prior art: Clipper2's own documentation uses the Z callback for exactly this (attribute interpolation at new vertices); Clipper2 (C++, Boost) does the same behind `USINGZ`. Reading of the Clipper2 documentation is part of step 0.
+Recommendation (long-term first): A, if the pre-registered A/B (section 7.1) shows at most 10 % more time and memory on the 350-model corpus bit-identical existing outputs and correct Z provenance on outputs where repair fired; else D. B stays the fallback if the owner wants no vendored change. Short-term arguments: B ships soonest. Prior art: Clipper2's own documentation uses the Z callback for exactly this (attribute interpolation at new vertices); Clipper2 (C++, Boost) does the same behind `USINGZ`. Reading of the Clipper2 documentation is part of step 0.
 
 Important: Z provenance alone is not enough for UV. A vertex that is an input vertex of the clip operand but lies inside the subject has no subject edge to interpolate along. Its UV must come from a field over the subject (section 2.1). So the field design is independent of the A/B/D choice, and the decision only changes how crossings are identified.
+
+---
+
+## Review of 2026-12-21 (Opus cross-check of head d30fcc0): changes in this revision
+
+- Mesh type: `TriangulationMesh2` comes from `DelaunayMesh2` only (convex hull, no constraints or holes). The CDT returns `ConstrainedMesh2` (`Neighbours` is -1 on the domain boundary, `Subsegments`, domain-aware `TryLocate`). Items 3, 4, 5 and the UV field use `ConstrainedMesh2`. Triangular expansion and A* stop at interior constraint `Subsegments`, not only at -1.
+- USINGZ: the engine has post-passes that create or move vertices without setting Z (`ClipperPlanarRepair` after a defect, the spatial-tree union that feeds outputs back as inputs, 7 local engine patches). A passing test suite shows only that the build works. Section 7.1 now checks Z provenance on outputs where repair fired, and option B must handle repaired vertices too. Pooled clippers keep a Z callback between calls: option A or D resets it.
+- Voronoi fracture: all cell clips share one explicit `Clipper2Options.Frame` (else each call picks its own grid). Every cell is clipped to the box in doubles first (far circumcentres of near-collinear sites would leave the frame). Collinear and two-site inputs have no Delaunay triangle: a strip-cell fallback with its own canary. Tolerance corrected to the sum of the shard perimeters times the grid. Primary oracle, exact on the shared frame: twice the integer area of the shards sums to twice the integer area of the snapped polygon, plus a twin-edge check (every interior shard edge has a reversed partner).
+- UV: the affine oracle cannot tell a wrong triangulation from a right one, so a piecewise-linear field with a hole is a second canary. One UV per vertex cannot serve union or xor boundaries between faces of different fields: the API supports intersection and difference only, others get a refusal status. A clip-edge by clip-edge crossing (self-intersecting clip) and a subject and a clip vertex on the same grid point: the subject wins, documented and tested. Atlas seams are not expressible with per-vertex UV (stated).
+- Oracles: the funnel adds "no collinear interior vertex in the path" (the length test does not kill the strict versus non-strict mutant). Visibility defines the exclusion band as 8 ulp of the coordinate range, not a grid, and its canary eye is not inside the pillar. The Hertel-Mehlhorn comb canary asserts at most `2r + 1` pieces, not `k + 1`; the removal order is fixed (diagonals by lowest vertex ids) because the result depends on it.
+- Tests: the CDT snap tolerance is relative to the largest coordinate, so UTM results may move; 2^k stays bit for bit, the other similarities get a tolerance. `ExactRegionArea` exists only in the Clipper2 test project, so the item 5 area oracle lives there or the helper moves.
+- Placement: items 1 and 2 are in the addon `geometry3Sharp.Clipper2`; items 3 to 5 are in the core library (additive API, checked by `dotnet pack` against 1.0.324). The Hertel-Mehlhorn bound `2r + 1` for polygons with holes follows from Euler (pieces = kept diagonals - h + 1) and the lemma of two essential diagonals per reflex vertex, both from memory; step 0 confirms them from the paper.
+- Lantern lane code (read 2026-12-21): its `VisibilityPolygon2d` casts rays with an absolute perturbation of 1e-7 and sorts by `atan2`. That breaks the scale-invariance and no-epsilon rules, so the library version is written from the papers (triangular expansion), and the lane's tests are reused as extra known inputs.
 
 ---
 
@@ -59,7 +72,7 @@ All APIs are additive (no break of 1.0.324, no entry in `CompatibilitySuppressio
 
 ### 2.1 Item 1: attribute-carrying polygon booleans
 
-- API (package `geometry3Sharp.Clipper2`): `Clipper2Polygons.BooleanWithUv(ClipType, UvPolygon subject, UvPolygon clip, Clipper2Options)` returning `Clipper2UvResult` (the `Clipper2Result` data, a `Vector2d` UV per output vertex, and a per-vertex `Clipper2VertexOrigin`: subject vertex, clip vertex, crossing). `UvPolygon` = a `GeneralPolygon2d` plus a `UvField2` (an interface `Vector2d Evaluate(Vector2d p)`, with one implementation from a `TriangulationMesh2` and per-vertex UV, built with `TryLocate` and barycentric weights).
+- API (package `geometry3Sharp.Clipper2`): `Clipper2Polygons.BooleanWithUv(ClipType, UvPolygon subject, UvPolygon clip, Clipper2Options)` returning `Clipper2UvResult` (the `Clipper2Result` data, a `Vector2d` UV per output vertex, and a per-vertex `Clipper2VertexOrigin`: subject vertex, clip vertex, crossing). `UvPolygon` = a `GeneralPolygon2d` plus a `UvField2` (an interface `Vector2d Evaluate(Vector2d p)`, with one implementation from a `ConstrainedMesh2` (the CDT result, domain aware: no interpolation across holes) and per-vertex UV, built with its `TryLocate` and barycentric weights).
 - Rules: output vertex = subject vertex: its UV. Crossing: interpolation along the subject edge with the parameter of the output point (exact integer arithmetic on the frame grid, converted once). Clip vertex inside the subject: subject field. Clip vertex outside the subject (union, xor): the clip operand's own field. Collinear overlap: the subject wins; documented.
 - Oracle (linear precision): for an affine UV field `uv = A p + b`, every output UV equals `A p + b` within `|A| * Resolution` (the frame grid). Plus: UV-space area of the result equals `|det A|` times the area for every operation.
 - Canary: unit square with `uv = p`, difference with a rotated square; the result UVs are the positions, to grid precision. A second canary: non-affine field (bilinear) where the result is only checked for continuity along shared edges.
@@ -77,7 +90,7 @@ All APIs are additive (no break of 1.0.324, no entry in `CompatibilitySuppressio
 
 ### 2.3 Item 3: navmesh funnel
 
-- API: `NavMeshPath2d.Find(TriangulationMesh2 walkable, Vector2d from, Vector2d to, NavPathOptions)` returning `NavPathResult` (status, corridor triangles, path points). Also `NavMeshPath2d.StringPull(mesh, corridor, from, to)` for a corridor from elsewhere.
+- API: `NavMeshPath2d.Find(ConstrainedMesh2 walkable, Vector2d from, Vector2d to, NavPathOptions)` returning `NavPathResult` (status, corridor triangles, path points). Also `NavMeshPath2d.StringPull(ConstrainedMesh2 mesh, corridor, from, to)` for a corridor from elsewhere.
 - Method: locate both points (`TryLocate`), A* over the triangle dual graph (cost between edge midpoints, tie-break by triangle id), then the funnel algorithm over the portals with `ExactPredicates.Orient2d`. Agent radius is not part of the funnel: the walkable area is shrunk first with `Clipper2Polygons.Offset` and re-triangulated (documented in the API summary).
 - Oracle: every path segment crosses the portals of the corridor in order, so it lies in the union of the corridor triangles; the path is no longer than the polyline through the portal midpoints; on small cases the path length equals the shortest path inside the corridor computed by a brute-force visibility graph over the corridor's vertices.
 - Canary: L-shaped room, path with one bend at the reflex corner, exact length. Second: from and to on the same triangle gives a two-point path.
@@ -85,7 +98,7 @@ All APIs are additive (no break of 1.0.324, no entry in `CompatibilitySuppressio
 
 ### 2.4 Item 4: visibility polygon
 
-- API: `VisibilityPolygon2d.Compute(Vector2d eye, TriangulationMesh2 walls)` returning `Visibility2dResult` (status, `Polygon2d`, status for eye on a boundary, in a hole, outside). A second entry point for segment soup (walls without a triangulation) if the lane code is handed over (below).
+- API: `VisibilityPolygon2d.Compute(Vector2d eye, ConstrainedMesh2 walls)` returning `Visibility2dResult` (status, `Polygon2d`, status for eye on a boundary, in a hole, outside). A second entry point for segment soup (walls without a triangulation) if the lane code is handed over (below).
 - Method (to choose after reading, step 0): triangular expansion on the CDT (every decision is an exact orientation test, no angular sort, no `atan2`) versus an angular sweep over the wall segments. Recommendation: triangular expansion for the polygon-with-holes case, because it reuses the CDT and needs no trigonometry (C1, C5); sweep for the segment-soup entry point only.
 - Source: the game's own `VisibilityPolygon2d` lives in the lantern lane repo, which this thread cannot see. It is the owner's code; to move it into the library the owner hands it over (a file or a PR), and it gets the oracle below. Until then the library version is written from the papers.
 - Oracle: for sampled points `q` (fixed seed, inside the polygon), `q` is in the result if and only if the open segment `eye q` crosses no wall edge (exact test), with points within one grid unit of the result boundary excluded and counted; the result is star-shaped around the eye; its area is at most the polygon area.
@@ -94,7 +107,7 @@ All APIs are additive (no break of 1.0.324, no entry in `CompatibilitySuppressio
 
 ### 2.5 Item 5: 2D convex decomposition
 
-- API: `ConvexPartition2d.HertelMehlhorn(GeneralPolygon2d, ConvexPartition2dOptions)` and an overload on `TriangulationMesh2` returning `ConvexPartition2dResult` (status, convex `Polygon2d` pieces, diagonal count). The name avoids the 3D `MeshConvexDecomposition`.
+- API: `ConvexPartition2d.HertelMehlhorn(GeneralPolygon2d, ConvexPartition2dOptions)` and an overload on `ConstrainedMesh2` returning `ConvexPartition2dResult` (status, convex `Polygon2d` pieces, diagonal count). The name avoids the 3D `MeshConvexDecomposition`.
 - Method: triangulate with `ConstrainedDelaunayMesh2` (holes included), then remove every diagonal whose removal keeps both end vertices convex (exact orientation test), merging pieces. Output pieces are strictly convex (collinear vertices dropped, option to keep).
 - Oracle: pieces are convex by exact test; their areas sum to the polygon area (exact rational in the test, `ExactRegionArea`); pieces are interior-disjoint and cover the polygon (area of the union of the pieces via `Clipper2Polygons.Union` equals the polygon area); piece count is at most `2r + 1` for a simple polygon with `r` reflex vertices (to be checked against the paper in step 0; for polygons with holes the data decides the bound the test uses).
 - Canary: an L shape gives two pieces; a convex polygon gives one; a comb with `k` teeth gives `k + 1` pieces.
@@ -139,7 +152,7 @@ One session per PR (Sonnet; Opus for the design cross-check of this note and for
 
 - Hypothesis: with `USINGZ` and the namespace edit, existing `Clipper2Polygons` calls produce bit-identical results and cost at most 10 % more median and P95 time and at most 10 % more allocated bytes on the 350-model corpus.
 - Kill rule: any result difference, or either bound exceeded, rules out A for the whole copy; D is then the choice.
-- Validation: canary `SteppedHollowTower` bit-identical; same machine, interleaved, 2 runs; commit logged; the weakest point is the net48 and netstandard builds of the copy, which the PR builds.
+- Validation: canary `SteppedHollowTower` bit-identical; Z provenance checked (every output vertex that is an input vertex carries its Z, every other has a crossing Z) with the count of calls where `ClipperPlanarRepair` fired reported; same machine, interleaved, 2 runs; commit logged; the weakest point is the net48 and netstandard builds of the copy, which the PR builds.
 
 ### 7.2 Per feature (details on the issue)
 
