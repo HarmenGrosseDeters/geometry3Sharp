@@ -397,12 +397,14 @@ namespace g3
         }
 
         // (lineDirection: the ray's ExactRayTriangle.LineDirection, once per query)
+        public static long ProbeBoxTests, ProbeLeafTris, ProbeNodeVisits;   // (probe #2359, never merged: plain counters, read only where the query runs serially)
         void find_hit_triangle(int iBox, ref Ray3d ray, ref Vector3d lineDirection, ref double fNearestT, ref int tID)
         {
             int idx = box_to_index[iBox];
             if ( idx < triangles_end ) {            // triange-list case, array is [N t1 t2 ... tN]
                 Triangle3d tri = new Triangle3d();
                 int num_tris = index_list[idx];
+                ProbeLeafTris += num_tris; ProbeNodeVisits++;
                 for (int i = 1; i <= num_tris; ++i) {
                     int ti = index_list[idx + i];
                     if (TriangleFilterF != null && TriangleFilterF(ti) == false)
@@ -430,6 +432,7 @@ namespace g3
 
             } else {                                // internal node, either 1 or 2 child boxes
                 double e = MathUtil.ZeroTolerancef;
+                ProbeNodeVisits++; ProbeBoxTests += 2;
 
                 int iChild1 = index_list[idx];
                 if ( iChild1 < 0 ) {                 // 1 child, descend if nearer than cur min-dist

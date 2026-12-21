@@ -315,7 +315,15 @@ namespace gs
 		/// For each component found by OrientComponents(), sum the area of triangles hit from the front and
 		/// from the back by rays from far outside (used by SolveGlobalOrientation).
 		/// </summary>
+		public static bool ProbeCalls;
+		public static List<string> PCallLog = new List<string>();
 		public void ComputeStatistics()
+		{
+			var pcw = ProbeCalls ? System.Diagnostics.Stopwatch.StartNew() : null;
+			ComputeStatisticsCore();
+			if (pcw != null) lock (PCallLog) PCallLog.Add("t" + Mesh.TriangleCount + ":c" + Components.Count + ":" + pcw.ElapsedMilliseconds + "ms");
+		}
+		void ComputeStatisticsCore()
 		{
 			if (Components.Count <= 1)
 				{ var s = this.Spatial; }  // make sure this exists (one component: its rays go through the tree of the mesh; else through a tree of the component, below)
@@ -346,8 +354,12 @@ namespace gs
 			return box;
 		}
 
+		/// <summary>probe #2359 (never merged): when set, the rays of ComputeStatistics run serially and these are filled</summary>
+		public static bool Probe;
+		public static long PComps, PTris, PRays, PSubMs, PTreeMs, PLoopMs, PBox, PLeaf, PVisits, PMaxComp;
 		void compute_statistics(Component c)
 		{
+			var pw = System.Diagnostics.Stopwatch.StartNew();
 			int NC = c.triangles.Count;
 			c.inFacing = c.outFacing = 0;
             double dist = 2 * finiteBounds.DiagonalLength;
@@ -382,8 +394,10 @@ namespace gs
                     if (sub.AppendTriangle(mapped) != sub.TriangleCount - 1) { subOk = false; break; }
                 }
                 foreach (int v in used) subVertexMap[v] = -1;
+                if (Probe) { PSubMs += pw.ElapsedMilliseconds; pw.Restart(); }
                 if (subOk)
                     tree = new DMeshAABBTree3(sub, true);
+                if (Probe) { PTreeMs += pw.ElapsedMilliseconds; pw.Restart(); }
                 else
                     own = false;
             }
@@ -405,7 +419,8 @@ namespace gs
             // order, so that the result does not depend on the thread schedule
             double[] evidence = new double[NC];
 
-			gParallel.BlockStartEnd(0, NC - 1, (a, b) => {
+			long b0 = DMeshAABBTree3.ProbeBoxTests, l0 = DMeshAABBTree3.ProbeLeafTris, v0 = DMeshAABBTree3.ProbeNodeVisits; long rays = 0;
+			Action<int, int> rayBody = (a, b) => {
 				for (int i = a; i <= b; ++i) {
 					int ti = c.triangles[i];
 					Vector3d normal, centroid; double area;
@@ -433,7 +448,12 @@ namespace gs
 
                     evidence[i] = (hit_neg == self) ? -area : area;
 				}
-			});
+			};
+			if (Probe) {
+				rayBody(0, NC - 1);
+				PComps++; PTris += NC; PLoopMs += pw.ElapsedMilliseconds; PBox += DMeshAABBTree3.ProbeBoxTests - b0; PLeaf += DMeshAABBTree3.ProbeLeafTris - l0; PVisits += DMeshAABBTree3.ProbeNodeVisits - v0; PRays += 2L * NC; if (NC > PMaxComp) PMaxComp = NC;
+			} else
+				gParallel.BlockStartEnd(0, NC - 1, rayBody);
             for (int i = 0; i < NC; ++i) {
                 if (evidence[i] < 0)
                     c.inFacing -= evidence[i];

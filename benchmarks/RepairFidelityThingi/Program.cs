@@ -70,6 +70,20 @@ static class Program
             row["closed_pos_parts_in"] = pos; row["closed_neg_parts_in"] = neg; row["open_parts_in"] = open;
         }
         bool probe = args.Length > 3 && args[3] == "probe";
+        if (probe) {   // (#2359 probe, never merged: the cost of the rays of SolveGlobalOrientation on the input, serial, with box tests per ray)
+            {
+                var m3 = new DMesh3(mesh); var sw3 = System.Diagnostics.Stopwatch.StartNew();
+                var o3 = new MeshRepairOrientation(m3); o3.OrientComponents(); row["orient_components_ms"] = sw3.ElapsedMilliseconds;
+                var rsA = new List<double>(); int kk = 0;
+                foreach (int t in m3.TriangleIndices()) { if ((kk++ % 50) != 0) continue; var bb = m3.GetTriBounds(t); double sa = 2 * (bb.Width * bb.Height + bb.Width * bb.Depth + bb.Height * bb.Depth); rsA.Add(sa / Math.Max(m3.GetTriArea(t), 1e-300)); }
+                rsA.Sort(); row["boxarea_over_triarea_median"] = rsA[rsA.Count / 2]; row["boxarea_over_triarea_p90"] = rsA[rsA.Count * 9 / 10];
+                MeshRepairOrientation.Probe = true; sw3.Restart(); o3.ComputeStatistics(); MeshRepairOrientation.Probe = false;
+                row["rays_serial_ms"] = sw3.ElapsedMilliseconds; row["probe_components"] = MeshRepairOrientation.PComps; row["probe_max_component_tris"] = MeshRepairOrientation.PMaxComp; row["probe_rays"] = MeshRepairOrientation.PRays;
+                row["probe_sub_ms"] = MeshRepairOrientation.PSubMs; row["probe_tree_ms"] = MeshRepairOrientation.PTreeMs; row["probe_loop_ms"] = MeshRepairOrientation.PLoopMs;
+                row["box_per_ray"] = (double)MeshRepairOrientation.PBox / Math.Max(1, MeshRepairOrientation.PRays); row["leaf_tris_per_ray"] = (double)MeshRepairOrientation.PLeaf / Math.Max(1, MeshRepairOrientation.PRays); row["node_visits_per_ray"] = (double)MeshRepairOrientation.PVisits / Math.Max(1, MeshRepairOrientation.PRays);
+                Emit(row, "probe"); return 0;
+            }
+        }
         if (probe) {
             // the orientation steps of the repair stage on the input, step by step (signed volumes of the components, no geometry): what makes a closed
             // single-part input of mixed winding end up with other triangle orientations
@@ -90,7 +104,7 @@ static class Program
             return 0;
         }
         try {
-            Dictionary<string, long> stageTimes = null;
+            Dictionary<string, long> stageTimes = null; MeshRepairOrientation.ProbeCalls = true;
             var repair = new MeshRobustRepair(new DMesh3(mesh)) { SafeRounding = rounding };
             {   // (#2359: wall time between the stages of MeshAutoRepair, summed over its runs; benchmark fields only)
                 var stageMs = new Dictionary<string, long>(); var stageSw = new System.Diagnostics.Stopwatch();
@@ -115,6 +129,7 @@ static class Program
             row["thin_removed"] = repair.ThinComponentsRemoved;
             row["used_input"] = repair.UsedInput;
             foreach (var kv in repair.PhaseMilliseconds) row["ms_" + kv.Key.Replace('.', '_')] = kv.Value;
+            { lock (MeshRepairOrientation.PCallLog) row["orient_stats_calls"] = string.Join(";", MeshRepairOrientation.PCallLog); }
             if (stageTimes != null) foreach (var kv in stageTimes) row["rs_" + kv.Key] = kv.Value;
             // (#2359 re-profile: the last exact resolve round's rounding record, and the separation rounding's; benchmark fields only)
             foreach (var pr in new[] { ("rr", repair.ExactResolveRounding), ("sr", repair.SeparatedRounding) }) {
