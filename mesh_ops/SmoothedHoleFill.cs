@@ -68,6 +68,15 @@ namespace gs
         /// </summary>
         public double VolumeGuard = 0.03;
 
+        /// <summary>
+        /// When no attempt of the unconstrained fill passes the fold and intersection checks, the hole is filled with ConstrainToHoleInterior = true
+        /// instead of returning false (#3208). Default true; false gives the old failure. <see cref="ConstrainedFallbackUsed"/> tells which fill was made.
+        /// </summary>
+        public bool FallBackToConstrained = true;
+
+        /// <summary> true if the last Apply() made the constrained fill because the unconstrained one failed </summary>
+        public bool ConstrainedFallbackUsed { get; private set; }
+
         /// <summary> output: the volume guard replaced the unconstrained fill by the constrained one </summary>
         public bool VolumeGuardRetried { get; private set; }
 
@@ -136,6 +145,7 @@ namespace gs
             AttemptCount = 0;
             RestoreIncomplete = false;
             VolumeGuardRetried = false;
+            ConstrainedFallbackUsed = false;
             VolumeChange = 0;
             guardActive = true;
             Dictionary<int, Vector3f> savedNormals = (guarded && Mesh.HasVertexNormals) ? save_normals_near(useLoop) : null;
@@ -193,6 +203,17 @@ namespace gs
             }
             if (snapshot != null)
                 RestoreIncomplete = !snapshot.Restore(useLoop, FillTriangles);
+            // no unconstrained attempt passed the checks (#3208): the constrained fill, which stays inside the hole, may still fill it
+            if (FallBackToConstrained && snapshot != null && !RestoreIncomplete && OffsetDistance <= 0 && useLoop.Vertices.Length > 3) {
+                SmoothedHoleFill c = constrained_copy(useLoop);
+                if (c.Apply()) {
+                    AttemptCount += c.AttemptCount;
+                    FillTriangles = c.FillTriangles; FillVertices = c.FillVertices;
+                    ConstrainedFallbackUsed = true;
+                    return true;
+                }
+                AttemptCount += c.AttemptCount;
+            }
             if (savedNormals != null) {
                 foreach (KeyValuePair<int, Vector3f> kv in savedNormals)
                     if (Mesh.IsVertex(kv.Key))
@@ -559,7 +580,7 @@ namespace gs
                 OffsetDirection = OffsetDirection, OffsetDistance = OffsetDistance, TargetEdgeLength = TargetEdgeLength, SmoothAlpha = SmoothAlpha,
                 InitialRemeshPasses = InitialRemeshPasses, RemeshBeforeSmooth = RemeshBeforeSmooth, RemeshAfterSmooth = RemeshAfterSmooth,
                 ConfigureRemesherF = ConfigureRemesherF, EnableLaplacianSmooth = EnableLaplacianSmooth, SmoothSolveIterations = SmoothSolveIterations,
-                ConstrainToHoleInterior = true, VolumeGuard = 0
+                ConstrainToHoleInterior = true, VolumeGuard = 0, FallBackToConstrained = false
             };
         }
 

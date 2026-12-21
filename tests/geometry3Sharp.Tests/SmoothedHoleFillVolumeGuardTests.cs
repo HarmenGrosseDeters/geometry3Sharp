@@ -191,6 +191,84 @@ namespace geometry3Sharp.Tests
             Assert.Equal(Volume(a), Volume(b));
         }
 
+        // #3208: torus (major 0.4, minor 0.17, 40 x 20 quads, rational circles, second diagonal), the triangles with centroid within `radius` of the vertex (0.57, 0, 0) removed: an 8-vertex hole the unconstrained fill declines
+        static DMesh3 TorusWithHole(out EdgeLoop loop, double radius = 0.055, int variant = 3, int ci = 0, int cj = 0, bool check = true)
+        {
+            const int nu = 40, nv = 20;
+            var m = new DMesh3();
+            int[,] id = new int[nu, nv];
+            for (int i = 0; i < nu; ++i) for (int j = 0; j < nv; ++j) {
+                Vector2d cu = Circle(i, nu, (variant & 2) != 0), cv = Circle(j, nv, (variant & 2) != 0);
+                id[i, j] = m.AppendVertex(new Vector3d((0.4 + 0.17 * cv.x) * cu.x, (0.4 + 0.17 * cv.x) * cu.y, 0.17 * cv.y));
+            }
+            for (int i = 0; i < nu; ++i) for (int j = 0; j < nv; ++j) {
+                int i1 = (i + 1) % nu, j1 = (j + 1) % nv;
+                if ((variant & 1) == 0) { m.AppendTriangle(id[i, j], id[i1, j], id[i1, j1]); m.AppendTriangle(id[i, j], id[i1, j1], id[i, j1]); }
+                else { m.AppendTriangle(id[i, j], id[i1, j], id[i, j1]); m.AppendTriangle(id[i1, j], id[i1, j1], id[i, j1]); }
+            }
+            Vector3d c = m.GetVertex(id[ci, cj]);
+            foreach (int t in m.TriangleIndices().ToList())
+                if (m.GetTriCentroid(t).Distance(c) < radius) m.RemoveTriangle(t, true, false);
+            var loops = new MeshBoundaryLoops(m);
+            if (!check) { loop = null; return m; }
+            Assert.True(loops.Count == 1, $"loops {loops.Count} v={string.Join(',', loops.Select(l => l.VertexCount))}");
+            loop = loops[0];
+            return m;
+        }
+
+        // a point of the unit circle: the angle, or the rational parametrization of each quadrant (t = k / steps in [0, 1])
+        static Vector2d Circle(int k, int n, bool rational)
+        {
+            if (!rational) { double a = 2 * Math.PI * k / n; return new Vector2d(Math.Cos(a), Math.Sin(a)); }
+            int per = n / 4, q = k / per; double t = (double)(k % per) / per;
+            double x = (1 - t * t) / (1 + t * t), y = 2 * t / (1 + t * t);
+            for (int r = 0; r < q; ++r) { double nx = -y, ny = x; x = nx; y = ny; }
+            return new Vector2d(x, y);
+        }
+
+        static double MeanEdge(EdgeLoop l) { double s = 0; foreach (int e in l.Edges) { Index2i ev = l.Mesh.GetEdgeV(e); s += l.Mesh.GetVertex(ev.a).Distance(l.Mesh.GetVertex(ev.b)); } return s / l.Edges.Length; }
+
+        [Fact]
+        public void Fallback_TorusHoleTheUnconstrainedFillDeclines_IsFilledConstrained()
+        {
+            DMesh3 m0 = TorusWithHole(out EdgeLoop l0);
+            var old = new SmoothedHoleFill(m0, l0) { TargetEdgeLength = MeanEdge(l0), FallBackToConstrained = false };
+            Assert.False(old.Apply());                        // the reproducer of #3208
+            Assert.False(old.ConstrainedFallbackUsed);
+            Assert.Equal(8, new MeshBoundaryLoops(m0).Loops[0].VertexCount);
+
+            DMesh3 m = TorusWithHole(out EdgeLoop l);
+            var f = new SmoothedHoleFill(m, l) { TargetEdgeLength = MeanEdge(l) };
+            Assert.True(f.Apply());
+            Assert.True(f.ConstrainedFallbackUsed);
+            AssertClosedManifold(m);
+            Assert.NotEmpty(f.FillTriangles);
+            foreach (int t in f.FillTriangles) Assert.True(m.IsTriangle(t));
+        }
+
+        [Fact]
+        public void Fallback_Off_KeepsTheFailureAndTheMesh()
+        {
+            DMesh3 m = TorusWithHole(out EdgeLoop l);
+            var before = new DMesh3(m);
+            var f = new SmoothedHoleFill(m, l) { TargetEdgeLength = MeanEdge(l), FallBackToConstrained = false };
+            Assert.False(f.Apply());
+            Assert.Equal(before.TriangleCount, m.TriangleCount);
+            Assert.Equal(before.VertexCount, m.VertexCount);
+            foreach (int v in before.VertexIndices()) Assert.True(m.IsVertex(v) && m.GetVertex(v) == before.GetVertex(v));
+            foreach (int t in before.TriangleIndices()) Assert.True(m.IsTriangle(t) && m.GetTriangle(t) == before.GetTriangle(t));
+            Assert.Equal(8, new MeshBoundaryLoops(m).Loops[0].VertexCount);
+        }
+
+        [Fact]
+        public void Fallback_NotUsedWhenTheUnconstrainedFillSucceeds()
+        {
+            DMesh3 m = Lossy();
+            var f = Fill(m, x => x.VolumeGuard = 0);
+            Assert.True(f.Apply());
+            Assert.False(f.ConstrainedFallbackUsed);
+        }
+
         public static IEnumerable<object[]> Frames() => Similarity.All().Select(s => new object[] { s.Name });
 
         [Theory]
