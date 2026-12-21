@@ -5,6 +5,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -409,6 +410,37 @@ class TwoStageWorkflow(unittest.TestCase):
         self.assertIn("tools/ci_scope.py --quick", q)
         self.assertIn('--filter "$(cat filter.txt)"', q)
         self.assertIn("timeout-minutes: 20", h)
+
+    def run_full_step(self, action, label="true", gh_exit=0):
+        """runs the bash of the step `full` with a stub `gh`; returns (value of the output full, the gh calls)"""
+        block = self.job("scope").split("- id: full")[1].split("        run: |\n")[1].split("\n      # (review of #1469")[0]
+        script = "\n".join(line[10:] for line in block.split("\n"))
+        with tempfile.TemporaryDirectory() as d:
+            calls, out = os.path.join(d, "calls"), os.path.join(d, "out")
+            with open(os.path.join(d, "gh"), "w", encoding="utf-8") as f:
+                f.write('#!/bin/sh\necho "$@" >> "%s"\nexit %d\n' % (calls, gh_exit))
+            os.chmod(os.path.join(d, "gh"), 0o755)
+            env = dict(os.environ, PATH=d + os.pathsep + os.environ["PATH"], EVENT="pull_request", ACTION=action, FULL_LABEL=label,
+                       PR="7", REPO="o/r", GITHUB_OUTPUT=out, GITHUB_STEP_SUMMARY=os.path.join(d, "summary"))
+            subprocess.run(["bash", "-e", "-o", "pipefail", "-c", script], env=env, check=True, capture_output=True)
+            with open(out, encoding="utf-8") as f:
+                full = f.read().strip()
+            made = ""
+            if os.path.exists(calls):
+                with open(calls, encoding="utf-8") as f:
+                    made = f.read().strip()
+        return full, made
+
+    @unittest.skipIf(os.name == "nt", "runs the step's bash")
+    def test_a_push_removes_full_ci_and_does_not_restart_the_full_matrix(self):
+        self.assertEqual(self.run_full_step("synchronize"), ("full=false", "api -X DELETE repos/o/r/issues/7/labels/full-ci"))
+        for action in ("labeled", "opened", "reopened", "ready_for_review"):
+            self.assertEqual(self.run_full_step(action), ("full=true", ""), action)
+        self.assertEqual(self.run_full_step("synchronize", label="false"), ("full=false", ""))
+        self.assertEqual(self.run_full_step("synchronize", gh_exit=1)[0], "full=false")     # (a fork PR: read-only token)
+
+    def test_the_scope_job_may_remove_the_label(self):
+        self.assertIn("\n      pull-requests: write", self.header("scope"))
 
     def test_the_full_output_comes_from_the_label_the_batch_or_always(self):
         step = self.job("scope").split("- id: full")[1]
