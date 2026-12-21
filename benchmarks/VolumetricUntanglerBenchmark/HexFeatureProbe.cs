@@ -19,7 +19,7 @@ namespace VolumetricUntanglerBenchmark
         public static string OutPath = null;
         public const string Header =
             "id,hexes,skin_tris,exact_hd_pct,samp_hd_pct,hd_noC1,hd_noC2,hd_noC3,hd_noThin,hd_noC2_noThin,hd_C2only,worst_dcrease_h,worst_thin," +
-            "n_over05,n_over05_C2,n_over05_thin,proj_hd,proj_snap1_hd,proj_snap2_hd,samples,t_s";
+            "n_over05,n_over05_C2,n_over05_thin,proj_hd,proj_snap1_hd,proj_snap2_hd,samples,t_s,naive_snap1_inv_hexes,naive_snap1_min_sj,naive_snap1_moved";
 
         sealed class Samples
         {
@@ -182,6 +182,34 @@ namespace VolumetricUntanglerBenchmark
             return res;
         }
 
+        // naive snap on the hex mesh itself: boundary vertices projected onto the input, then snapped onto a crease within 1 local edge;
+        // no guards, so the count of inverted hexes says how much room the slider's guarded moves would have to find
+        static string NaiveSnap(InputCtx c, List<Vector3d> verts, List<int[]> hexes)
+        {
+            var topo = RunnerSingleMesh.AnalyzeHexTopology(verts, hexes);
+            var bv = new Dictionary<int, (double sum, int n)>();
+            foreach (var bq in topo.BoundaryQuads)
+                for (int k = 0; k < 4; k++) {
+                    int a = bq.q[k], b = bq.q[(k + 1) & 3];
+                    double l = (verts[a] - verts[b]).Length;
+                    bv.TryGetValue(a, out var ta); bv[a] = (ta.sum + l, ta.n + 1);
+                    bv.TryGetValue(b, out var tb); bv[b] = (tb.sum + l, tb.n + 1);
+                }
+            var nv = verts.ToArray();
+            int moved = 0;
+            foreach (var kv in bv) {
+                Vector3d p = verts[kv.Key];
+                int tid = c.Tree.FindNearestTriangle(p, out _);
+                if (tid < 0) continue;
+                Vector3d q = new DistPoint3Triangle3(p, TriOf(c.Surf, tid)).Compute().TriangleClosest;
+                double h = kv.Value.sum / kv.Value.n;
+                if (c.Feat.FindNearestCreasePoint(q, h, out Vector3d cp, out _)) q = cp;
+                nv[kv.Key] = q; moved++;
+            }
+            var st = HexMeshQuality.Measure(nv, hexes);
+            return $"{st.Invalid},{st.MinScaledJacobian.ToString("F4", CultureInfo.InvariantCulture)},{moved}";
+        }
+
         static DMesh3 ProjectAndSnap(InputCtx c, DMesh3 skin, double r)
         {
             var m = new DMesh3(skin);
@@ -214,14 +242,14 @@ namespace VolumetricUntanglerBenchmark
                 hm.Vertices.AddRange(verts);
                 foreach (var h in hexes) hm.Hexes.Add((int[])h.Clone());
                 DMesh3 skin = hm.ExtractBoundaryDMesh3(out _, out _);
-                RunSkin(id, surf, skin, diag, exactHdPct, hexes.Count, sw);
+                RunSkin(id, surf, skin, diag, exactHdPct, hexes.Count, sw, c => NaiveSnap(c, verts, hexes));
             } catch (Exception ex) {
                 WriteLine($"{id},ERR,{ex.GetType().Name}: {ex.Message.Replace(',', ';').Replace('\n', ' ')}");
                 Console.WriteLine($"[hex-probe] {id} ERROR {ex.Message}");
             }
         }
 
-        static void RunSkin(string id, DMesh3 surf, DMesh3 skin, double diag, double exactHdPct, int nHexes, System.Diagnostics.Stopwatch sw)
+        static void RunSkin(string id, DMesh3 surf, DMesh3 skin, double diag, double exactHdPct, int nHexes, System.Diagnostics.Stopwatch sw, Func<InputCtx, string> extra = null)
         {
             {
                 double s = 5e-4 * diag;
@@ -254,7 +282,8 @@ namespace VolumetricUntanglerBenchmark
                     exactHdPct.ToString("F4", CultureInfo.InvariantCulture), F(r0.All), F(r0.NoC1), F(r0.NoC2), F(r0.NoC3), F(r0.NoThin), F(r0.NoC2NoThin), F(r0.C2Only),
                     r0.WorstDcrH.ToString("F2", CultureInfo.InvariantCulture), r0.WorstThin ? "1" : "0",
                     r0.Over05.ToString(), r0.Over05C2.ToString(), r0.Over05Thin.ToString(),
-                    F(rp.All), F(r1.All), F(r2.All), r0.Samples.ToString(), sw.Elapsed.TotalSeconds.ToString("F1", CultureInfo.InvariantCulture)
+                    F(rp.All), F(r1.All), F(r2.All), r0.Samples.ToString(), sw.Elapsed.TotalSeconds.ToString("F1", CultureInfo.InvariantCulture),
+                    extra != null ? extra(c) : "-,-,-"
                 });
                 WriteLine(line);
                 Console.WriteLine($"[hex-probe] {id} exact={exactHdPct:F3}% samp={F(r0.All)}% noC2={F(r0.NoC2)}% noC2noThin={F(r0.NoC2NoThin)}% proj={F(rp.All)}% snap1={F(r1.All)}% snap2={F(r2.All)}% t={sw.Elapsed.TotalSeconds:F1}s");
