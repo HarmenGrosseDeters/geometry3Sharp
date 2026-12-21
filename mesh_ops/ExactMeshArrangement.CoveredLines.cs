@@ -11,7 +11,7 @@ namespace g3
     internal partial class ExactMeshArrangement
     {
         /// <summary>
-        /// closed oriented triangle meshes (one per connected component, no vertex shared between them) whose kernels cover: a point strictly inside the
+        /// closed oriented triangle meshes (one per connected component of its vertex ids; a component that is not closed covers nothing) whose kernels cover: a point strictly inside the
         /// planes of all triangles of a component has winding number at least 1 there, whatever its shape (all solid angles have one sign).
         /// Null: nothing is left out. The triangles only give planes and points of the grid: they are in no pair, tree or output.
         /// </summary>
@@ -72,10 +72,36 @@ namespace g3
                 }
                 lists[c].Add(coverFirst + k);
             }
+            // only closed components cover: each edge as often in one direction as in the other (a polyhedron that was built from parts with their own vertices
+            // is several open components here, and the planes of a part alone bound a larger region)
+            var open = new bool[lists.Count];
+            var balance = new Dictionary<long, int>(3 * coverTids.Count, EdgeKeyComparer.Instance);
+            foreach (int tid in coverTids) {
+                Index3i t = CoverMesh.GetTriangle(tid);
+                for (int k = 0; k < 3; ++k) {
+                    int a = t[k], b = t[(k + 1) % 3], n;
+                    long key = a < b ? ((long)a << 32) | (uint)b : ((long)b << 32) | (uint)a;
+                    balance.TryGetValue(key, out n);
+                    balance[key] = n + (a < b ? 1 : -1);
+                }
+            }
+            foreach (int tid in coverTids) {
+                Index3i t = CoverMesh.GetTriangle(tid);
+                int c;
+                if (component.TryGetValue(find_root(root, t.a), out c) == false)
+                    continue;
+                for (int k = 0; k < 3; ++k) {
+                    int a = t[k], b = t[(k + 1) % 3];
+                    open[c] |= balance[a < b ? ((long)a << 32) | (uint)b : ((long)b << 32) | (uint)a] != 0;
+                }
+            }
             coverTris = new List<int>(coverTids.Count);
             coverStart = new List<int>(lists.Count + 1);
             var boxes = new List<AxisAlignedBox3d>(lists.Count);
-            foreach (List<int> l in lists) {
+            for (int i = 0; i < lists.Count; ++i) {
+                if (open[i])
+                    continue;
+                List<int> l = lists[i];
                 coverStart.Add(coverTris.Count);
                 AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
                 foreach (int ti in l) {
