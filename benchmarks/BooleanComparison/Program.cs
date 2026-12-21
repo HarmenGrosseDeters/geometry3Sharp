@@ -353,7 +353,7 @@ static class Program
     // reduced); "ok" is Status Success, an empty result included.
     static readonly int SteadyRuns = int.TryParse(Environment.GetEnvironmentVariable("BOOLCMP_STEADY_RUNS"), out int sr) && sr >= 3 ? sr : 10;   // PROBE (#2751)
 
-    static string CpuModel()   // PROBE (#2751)
+    internal static string CpuModel()   // PROBE (#2751)
     {
         try {
             foreach (string line in System.IO.File.ReadLines("/proc/cpuinfo"))

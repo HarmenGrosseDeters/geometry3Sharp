@@ -345,30 +345,18 @@ static class Profile
                         fl["phases_serial_ms"] = phasesSer.ToDictionary(kv => kv.Key, kv => kv.Value.OrderBy(x => x).ElementAt(kv.Value.Count / 2));
                         fl["par_interleaved_total_ms"] = parMs; fl["par_interleaved_hash_equal"] = parHashEq; fl["par_interleaved_self_join_skipped"] = parSkipped;
                         fl["phases_par_interleaved_ms"] = phasesPar.ToDictionary(kv => kv.Key, kv => kv.Value.OrderBy(x => x).ElementAt(kv.Value.Count / 2));
-                        // the pipeline's own timers at 4 threads (input check, boolean, reduction, final check; median of 3)
-                        var pipe = new Dictionary<string, List<long>>();
-                        for (int k = 0; k < 3; ++k) {
-                            var sp = new SolidBooleanPipeline(new List<DMesh3> { floorA, floorB }, floorRun.Operation);
-                            sp.Compute();
-                            var rep = sp.Report;
-                            var vals = new Dictionary<string, long> { ["input_check"] = rep.InputCheckMilliseconds, ["repair"] = rep.RepairMilliseconds,
-                                ["boolean"] = rep.BooleanMilliseconds, ["verification"] = rep.VerificationMilliseconds, ["reduction"] = rep.ReductionMilliseconds,
-                                ["final_check"] = rep.FinalCheckMilliseconds, ["pair_pass"] = rep.PairPassMilliseconds, ["total"] = rep.TotalMilliseconds };
-                            foreach (var kv in vals) { if (!pipe.ContainsKey(kv.Key)) pipe[kv.Key] = new List<long>(); pipe[kv.Key].Add(kv.Value); }
-                            if (k == 0) fl["pipeline_status"] = sp.Status.ToString();
-                            if (k == 2 && sp.Result != null && sp.Result.TriangleCount > 0) {
-                                // the final check in parts on the pipeline's result (median of 3 each): all of it, NotCleanReason
-                                // without the self-intersection search, and the search alone
-                                Func<Action, double> med = (act) => { var t = new List<double>(); for (int q = 0; q < 3; ++q) { var w = Stopwatch.StartNew(); act(); t.Add(w.Elapsed.TotalMilliseconds); } t.Sort(); return Math.Round(t[1], 2); };
-                                DMesh3 res = sp.Result;
-                                fl["fc_all_ms"] = med(() => SolidBooleanPipeline.FinalCheck(res, new SolidBooleanReport()));
-                                fl["fc_no_si_ms"] = med(() => MeshRobustRepair.NotCleanReason(res, false));
-                                fl["fc_si_ms"] = med(() => MeshRepairMetrics.HasSelfIntersections(res));
-                                fl["fc_reason"] = MeshRobustRepair.NotCleanReason(res);
-                                fl["fc_result_is_boolean_result"] = sp.Report.ResultTriangles == floorRun.Result.TriangleCount;
-                            }
+                        // PROBE (#2751, final-check certificate, prereg 7904351267): the pipeline with the certificate checked against the full
+                        // search (CheckRoundingCertificateOnThisThread: throws on a difference), then an interleaved A/B (A: certificate off,
+                        // B: on; order AB, BA, ...) of the pipeline's total time, result hash and report fields per side
+                        fl["cpu"] = Program.CpuModel();
+                        if (!fcCanaryDone) {
+                            fcCanaryDone = true;
+                            DMesh3 q1 = new Sphere3Generator_NormalizedCube() { EdgeVertices = 80 }.Generate().MakeDMesh();
+                            DMesh3 q2 = new DMesh3(q1);
+                            MeshTransforms.Translate(q2, new Vector3d(0.37, 0.21, 0.13));
+                            fl["fc_canary"] = PipelineAB(q1, q2, ExactMeshBoolean.Operations.Union, FcPairs);
                         }
-                        fl["pipeline_ms"] = pipe.ToDictionary(kv => kv.Key, kv => kv.Value.OrderBy(x => x).ElementAt(1));
+                        fl["fc_ab"] = PipelineAB(floorA, floorB, floorRun.Operation, FcPairs);
                         fl["certified_hash_equal"] = hashCert.Count == 1 && hashCert.Contains(Hash(floorRun.Result));
                         best["floor"] = fl;
                     }
@@ -519,6 +507,49 @@ static class Profile
     }
 
     // vertex coordinates (bits) and triangles, in the order of the mesh
+    // PROBE (#2751): the final-check certificate A/B of SolidBooleanPipeline on one pair (see the call)
+    static bool fcCanaryDone;
+    static readonly int FcPairs = int.TryParse(Environment.GetEnvironmentVariable("BOOLCMP_FC_PAIRS"), out int fp) && fp >= 1 ? fp : 7;
+    static Dictionary<string, object> PipelineAB(DMesh3 a, DMesh3 b, ExactMeshBoolean.Operations op, int pairs)
+    {
+        var res = new Dictionary<string, object>();
+        long uses0 = SolidBooleanPipeline.RoundingCertificateUsesOnThisThread;
+        string checkError = null;
+        SolidBooleanPipeline.CheckRoundingCertificateOnThisThread = true;
+        try { new SolidBooleanPipeline(new List<DMesh3> { a, b }, op).Compute(); }
+        catch (Exception e) { checkError = e.GetType().Name; }
+        finally { SolidBooleanPipeline.CheckRoundingCertificateOnThisThread = false; }
+        res["check_ok"] = checkError == null;
+        if (checkError != null) res["check_error"] = checkError;
+        res["used"] = SolidBooleanPipeline.RoundingCertificateUsesOnThisThread - uses0;
+        var ms = new[] { new List<long>(), new List<long>() };
+        var fcMs = new[] { new List<long>(), new List<long>() };
+        var keys = new[] { new HashSet<string>(), new HashSet<string>() };
+        for (int r = 0; r < pairs; ++r)
+            for (int k = 0; k < 2; ++k) {
+                int side = r % 2 == 0 ? k : 1 - k;
+                GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
+                var sp = new SolidBooleanPipeline(new List<DMesh3> { a, b }, op);
+                SolidBooleanPipeline.NoRoundingCertificateOnThisThread = side == 0;
+                var w = Stopwatch.StartNew();
+                try { sp.Compute(); } finally { SolidBooleanPipeline.NoRoundingCertificateOnThisThread = false; }
+                ms[side].Add(w.ElapsedMilliseconds);
+                fcMs[side].Add(sp.Report.FinalCheckMilliseconds);
+                var rep = sp.Report;
+                keys[side].Add(sp.Status + "/" + (sp.Result != null ? Hash(sp.Result) : "-") + "/" + rep.NotCleanReason + "/" + rep.ContactsResult + "/" + rep.SelfIntersectingTriangles + "/" + rep.OnlyContacts + "/" + rep.ResultTriangles);
+            }
+        Func<List<long>, double> med = (l) => { var t = l.OrderBy(x => x).ToList(); return t.Count % 2 == 1 ? t[t.Count / 2] : 0.5 * (t[t.Count / 2 - 1] + t[t.Count / 2]); };
+        res["a_ms"] = ms[0]; res["b_ms"] = ms[1];
+        res["a_fc_ms"] = fcMs[0]; res["b_fc_ms"] = fcMs[1];
+        res["a_med"] = med(ms[0]); res["b_med"] = med(ms[1]);
+        res["r"] = med(ms[0]) > 0 ? Math.Round(1 - med(ms[1]) / med(ms[0]), 4) : 0;
+        res["deterministic"] = keys[0].Count == 1 && keys[1].Count == 1;
+        res["equal"] = keys[0].Count == 1 && keys[0].SetEquals(keys[1]);
+        res["status"] = keys[0].FirstOrDefault()?.Split('/')[0];
+        res["reason"] = keys[0].FirstOrDefault()?.Split('/')[2];
+        return res;
+    }
+
     internal static string Hash(DMesh3 mesh)
     {
         var sb = new StringBuilder();
