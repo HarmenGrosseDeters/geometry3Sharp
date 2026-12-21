@@ -153,6 +153,7 @@ static class Program
             row["used_input"] = repair.UsedInput;
             foreach (var kv in repair.PhaseMilliseconds) row["ms_" + kv.Key.Replace('.', '_')] = kv.Value;
             { lock (MeshRepairOrientation.PCallLog) row["orient_stats_calls"] = string.Join(";", MeshRepairOrientation.PCallLog); }
+            row["volume_log"] = string.Join(" | ", MeshRobustRepair.ProbeVolLog);
             if (stageTimes != null) foreach (var kv in stageTimes) row["rs_" + kv.Key] = kv.Value;
             // (#2359 re-profile: the last exact resolve round's rounding record, and the separation rounding's; benchmark fields only)
             foreach (var pr in new[] { ("rr", repair.ExactResolveRounding), ("sr", repair.SeparatedRounding) }) {

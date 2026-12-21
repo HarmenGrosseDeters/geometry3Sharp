@@ -2509,6 +2509,7 @@ namespace gs
         }
 
         // "" if the solid of res agrees with the input's (IoU at least MinVolumeIoU, no component lost), otherwise why not
+        public static List<string> ProbeVolLog = new List<string>();   // (probe #2359, never merged)
         string volume_check(DMesh3 input, DMesh3 res, out double iou)
         {
             iou = double.NaN;
@@ -2516,6 +2517,7 @@ namespace gs
             if (MinVolumeIoU <= 0)
                 return "";      // (no volume checks at all)
             // (the input's solid once per Apply(), the result's once for both checks)
+            var pvw = System.Diagnostics.Stopwatch.StartNew();
             input_solid(input);
             if (rawReferenceMesh != null && ReferenceEquals(input, rawReferenceFor)) {
                 if (rawReferenceSolid == null) {
@@ -2526,10 +2528,14 @@ namespace gs
                 inputSolidOf = input;
             }
             VolumeReferenceTriangles = inputSolid.Mesh.TriangleCount;
+            long pvInput = pvw.ElapsedMilliseconds; pvw.Restart();
             var resultSolid = unoriented_solid(res);
+            long pvRes = pvw.ElapsedMilliseconds; pvw.Restart();
             var stats = new MeshRepairMetrics.VolumeCheckStats { SortSamplesByMorton = BenchmarkSortVolumeSamplesByMorton };
             VolumeCheckStats.Add(stats);
-            if (MinVolumeIoU > 0 && MeshRepairMetrics.VolumeIoUAtLeast(inputSolid, resultSolid, MinVolumeIoU, out iou, stats: stats, useCells: SampleCellsInVolumeCheck, childBudget: SampleCellsChildBudget) == false)
+            bool pvFail = MinVolumeIoU > 0 && MeshRepairMetrics.VolumeIoUAtLeast(inputSolid, resultSolid, MinVolumeIoU, out iou, stats: stats, useCells: SampleCellsInVolumeCheck, childBudget: SampleCellsChildBudget) == false;
+            ProbeVolLog.Add("input_solid=" + pvInput + ",result_solid=" + pvRes + ",iou=" + pvw.ElapsedMilliseconds + ",samples=" + stats.Samples + ",wind_evals=" + stats.WindingEvaluations + ",cells=" + stats.Cells + ",refTris=" + VolumeReferenceTriangles);
+            if (pvFail)
                 return VolumeDiffers;
             if (CheckLostComponents && MeshRepairMetrics.LostComponents(inputSolid, resultSolid.Inside) > 0)
                 return PartsLost;
