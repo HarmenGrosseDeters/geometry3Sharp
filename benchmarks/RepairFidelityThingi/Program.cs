@@ -95,10 +95,10 @@ static class Program
             string mid = row["id"].ToString();
             double k0 = mid == "101952" ? 3.4409918649477604 : mid == "163739" ? 2.8441340341205374 : mid == "37402" ? 3.249011859822186 : 1.0;
             var cells = new List<double>();
-            if (k0 == 1.0) cells.Add(1.0);
+            if (k0 == 1.0) { cells.Add(1.0); cells.Add(1.0); }   // (twice: the first pair is the warm-up of the times)
             else foreach (int n in new[] { -3, -2, 0, 1, 2 }) cells.Add(BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(k0) + n));
             for (int ci = 0; ci < cells.Count; ++ci)
-            foreach (int guard in new[] { 0, 2, 3 }) {
+            foreach (int guard in k0 == 1.0 ? new[] { 0, 3 } : new[] { 0, 2, 3 }) {
                 string k = "s" + ci + (guard == 3 ? "alpha_" : guard == 2 ? "strict_" : guard == 1 ? "on_" : "off_");
                 double kk = cells[ci];
                 MeshAlphaWrap.Guard = guard; MeshAlphaWrap.GuardHits = 0; MeshAlphaWrap.Reach = k0 != 1.0; MeshAlphaWrap.ReachText = null;
