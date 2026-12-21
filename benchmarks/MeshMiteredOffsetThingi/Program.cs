@@ -44,7 +44,7 @@ static class Program
         double frac = double.Parse(args[2], ci);
         double miter = args.Length > 3 && !args[3].StartsWith("--") ? double.Parse(args[3], ci) : 4.0;
         string variant = Opt(args, "--variant") ?? "master";
-        if (variant != "master" && variant != "B" && variant != "abs" && variant != "Babs") { Console.Error.WriteLine("variant must be master, B, abs or Babs"); return 1; }
+        if (variant != "master" && variant != "B" && variant != "abs" && variant != "Babs" && variant != "red" && variant != "cells") { Console.Error.WriteLine("variant must be master, B, abs or Babs"); return 1; }
         string permOpt = Opt(args, "--perm");
         int perm = int.Parse(permOpt ?? "0", ci);
         int canonIdx = Array.IndexOf(args, "--canonical");
@@ -89,6 +89,7 @@ static class Program
         double d = frac * diag;
         row["tris"] = mesh.TriangleCount;
         row["distance"] = d;
+        Func<(long pieces, long crossings)> stats = null;
         try {
             var sw = Stopwatch.StartNew();
             var op = new MeshMiteredOffset {
@@ -100,8 +101,31 @@ static class Program
             // the hook only keeps references (no cost on passing runs); the lines are built after a refusal and are not part of "ms"
             (DMesh3 r, DMesh3 inp, double dw)? lastVerify = null;
             MiteredOffsetHooks.SetVerifyHook(op, (r, inp, dw) => { lastVerify = (r, inp, dw); });
+            stats = MiteredOffsetHooks.TrackArrangement(op);
+            // probe of #2363: red = whole polyhedra contained in the closed union of the others (and the input) are left out; cells = the piece count of a spatial split with a reduced set per cell (counted only, no result)
+            if (variant == "red" || variant == "cells")
+                MiteredOffsetHooks.SetPolyhedraBuiltHook(op, (w, c, dw) => {
+                    if (variant == "red") {
+                        var red = new Redundancy { Descending = true }; red.Run(w, c, dw, mode == MeshMiteredOffset.OffsetModes.Outward);
+                        row["polys"] = red.Total; row["removed"] = red.Removed; row["red_ms"] = red.Ms; row["red_capped"] = red.Capped;
+                        return;
+                    }
+                    var k = new Redundancy { LeafSize = 12, MaxSeconds = 240 }; k.Cells(w, c, dw, mode == MeshMiteredOffset.OffsetModes.Outward);
+                    row["polys"] = k.Total; row["cells"] = k.CellCount; row["covered_cells"] = k.CoveredCells; row["leaves"] = k.Leaves; row["leaf_pieces"] = k.LeafPieces; row["leaf_crossings"] = k.LeafCross;
+                    row["max_active"] = k.MaxActive; row["depth_stops"] = k.DepthStops; row["red_capped"] = k.Capped; row["cells_ms"] = k.CellMs; row["cells_cut_off"] = k.TimedOut;
+                    Emit(row, "counted"); Environment.Exit(0);
+                });
+            if (variant == "red" && mesh.TriangleCount < 1100) {      // the canary model: the same case without the removal
+                var bas = new MeshMiteredOffset { Mesh = new DMesh3(mesh), Mode = mode, Distance = d, MiterLimit = miter, SafeRounding = true, SimplifyFlatRegions = true };
+                MiteredOffsetHooks.SetCanonicalInputOrder(bas, canonical); var bs = MiteredOffsetHooks.TrackArrangement(bas); bas.Compute();
+                row["base_ms"] = sw.ElapsedMilliseconds; row["base_status"] = bas.Status.ToString(); row["base_pieces"] = bs().pieces; row["base_crossings"] = bs().crossings; row["base_res_tris"] = bas.Result?.TriangleCount ?? 0;
+                if (bas.Result != null) row["base_volume"] = MeshMeasurements.VolumeArea(bas.Result, bas.Result.TriangleIndices(), bas.Result.GetVertex).x;
+                sw.Restart();
+            }
             bool ok = op.Compute();
+            if (op.Result != null) row["volume"] = MeshMeasurements.VolumeArea(op.Result, op.Result.TriangleIndices(), op.Result.GetVertex).x;
             row["ms"] = sw.ElapsedMilliseconds;
+            row["pieces"] = stats().pieces; row["crossings"] = stats().crossings;
             row["status"] = op.Status.ToString();
             if (op.Status == MeshMiteredOffset.OffsetStatus.Empty) { Emit(row, "empty"); return 0; }
             if (!ok || op.Status != MeshMiteredOffset.OffsetStatus.Success || op.Result == null) {
@@ -142,6 +166,7 @@ static class Program
             row["error"] = Head(e.GetType().Name + ": " + e.Message);
             string inner = InnerSummary(e);
             if (inner != null) row["inner"] = inner;
+            if (stats != null) { row["pieces"] = stats().pieces; row["crossings"] = stats().crossings; }
             Emit(row, "error");
         }
         return 0;

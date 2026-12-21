@@ -13,6 +13,17 @@ namespace geometry3Sharp.Tests
         /// <summary> sets <c>CanonicalInputOrderEnabled</c> (#2764): the work mesh is renumbered by coordinates before anything is built </summary>
         public static void SetCanonicalInputOrder(MeshMiteredOffset op, bool enabled) { op.CanonicalInputOrderEnabled = enabled; }
 
+        /// <summary> sets <c>PolyhedraBuiltHook</c> (probe of #2363: may remove whole polyhedra before the exact boolean) </summary>
+        public static void SetPolyhedraBuiltHook(MeshMiteredOffset op, Action<DMesh3, DMesh3, double> hook) { op.PolyhedraBuiltHook = hook; }
+
+        /// <summary> the predicted pieces and segment crossings of the last boolean the offset created (also after an exception) </summary>
+        public static Func<(long pieces, long crossings)> TrackArrangement(MeshMiteredOffset op)
+        {
+            ExactMeshBoolean last = null;
+            op.BooleanCreatedHook = b => last = b;
+            return () => last?.Arrangement == null ? (0, 0) : (last.Arrangement.PredictedPieces, last.Arrangement.SegmentCrossings);
+        }
+
         /// <summary> sets the #2363 probe switches (process-wide, default off; for one-case-per-process tools): the wedge apex shift for a wedge with one shifted face, and the corner polyhedron clipped in the absolute frame </summary>
         public static void SetProbeSwitches(bool wedgeApexShift, bool cornerAbsoluteFrame)
         {

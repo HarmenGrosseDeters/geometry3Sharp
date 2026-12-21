@@ -305,7 +305,7 @@ def summary(paths):
     if skipped:
         print(f"{len(skipped)} rows were skipped by --early-stop (the original frame of their case ended in a timeout or an error): "
               "they are not counted as ok, refused, wrong, broken or as a flip.\n")
-    is_variant_row = lambda r: "variant" in r and bool(re.search(r"-(master|B|abs|Babs)-p\d+$", r.get("case", "")))
+    is_variant_row = lambda r: "variant" in r and bool(re.search(r"-(master|B|abs|Babs|red|cells)-p\d+$", r.get("case", "")))
     vrows = [r for r in rs if is_variant_row(r)]
     rs = [r for r in rs if not is_variant_row(r)]
     if vrows:
@@ -406,7 +406,7 @@ def main():
         variants = []
         for x in [x for x in a.variants.split(",") if x]:
             v, _, o = x.partition(":")
-            if v not in ("master", "B", "abs", "Babs") or not o.isdigit() or int(o) > 99:
+            if v not in ("master", "B", "abs", "Babs", "red", "cells") or not o.isdigit() or int(o) > 99:
                 sys.exit("variants: comma separated variant:order, variant master, B, abs or Babs, order 0 to 99")
             variants.append((v, int(o)))
         plan(a.out, a.count, a.max_tris, a.min_tris, fr, modes, a.shard, a.shards, ids, variants, a.sample_csv, strata, a.cost_csv)

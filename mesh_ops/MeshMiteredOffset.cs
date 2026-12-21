@@ -265,6 +265,8 @@ namespace gs
         internal Action<PatchStageInfo> PatchStageHook;
         /// <summary> Diagnostic hook (#2764, default null): the work mesh and the combined offset pieces just before the exact boolean runs. </summary>
         internal Action<DMesh3, DMesh3> PiecesStageHook;
+        /// <summary> Probe hook (#2363, default null): the work mesh, the combined offset polyhedra as built (before the exact cancellation) and the distance in the work frame; the hook may remove whole polyhedra. </summary>
+        internal Action<DMesh3, DMesh3, double> PolyhedraBuiltHook;
         internal sealed class PatchStageInfo
         {
             internal Vector3d[] Verts; internal List<Index3i> Tris; internal bool[] Valid; internal int[] PatchId; internal Vector3d[] Normal;
@@ -1329,6 +1331,7 @@ namespace gs
             }
 
             PolyhedraCount = polyCount;
+            PolyhedraBuiltHook?.Invoke(workMesh, combined, dWork);
             if (ExtraComponentForTests != null)
                 MeshEditor.Append(combined, ExtraComponentForTests);
             if (combined.TriangleCount == 0) {
