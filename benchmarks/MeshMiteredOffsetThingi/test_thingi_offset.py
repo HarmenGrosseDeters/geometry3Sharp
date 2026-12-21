@@ -217,5 +217,55 @@ class RuntimeSetup(unittest.TestCase):
         self.assertIn("1 rows were skipped", text)
         self.assertIn("| master | 1 | 0 | 1 |", text)      # one run in the variant table, not two
 
+class Compare(unittest.TestCase):
+    def rows(self, d, name, ids, verdicts):
+        p = os.path.join(d, name)
+        with open(p, "w") as f:
+            for i in ids:
+                for perm, v in zip((50, 90, 91), verdicts[i]):
+                    f.write(json.dumps({"case": f"{i}-Outward-0.02-master-p{perm}", "id": i, "mode": "Outward", "fraction": "0.02", "variant": "master", "perm": perm,
+                                        "verdict": v, "tris": 12}) + "\n")
+        return p
+
+    def run_compare(self, a, b):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            code = t.compare([a], [b])
+        return code, buf.getvalue()
+
+    def test_compare_refuses_runs_on_different_models(self):
+        with tempfile.TemporaryDirectory() as d:
+            v = {"1": ["ok", "ok", "ok"], "2": ["ok", "ok", "ok"], "3": ["ok", "ok", "ok"]}
+            a = self.rows(d, "a.jsonl", ["1", "2"], v)
+            b = self.rows(d, "b.jsonl", ["1", "3"], v)
+            code, text = self.run_compare(a, b)
+            self.assertEqual(code, 2)
+            self.assertIn("REFUSED", text)
+            self.assertNotIn("comparable", text)       # no numbers
+
+    def test_compare_refuses_runs_with_different_variants(self):
+        with tempfile.TemporaryDirectory() as d:
+            a = self.rows(d, "a.jsonl", ["1"], {"1": ["ok", "ok", "ok"]})
+            b = self.rows(d, "b.jsonl", ["1"], {"1": ["ok", "ok"]})        # one order less
+            self.assertEqual(self.run_compare(a, b)[0], 2)
+
+    def test_compare_counts_flips_and_original_changes_on_the_same_cases(self):
+        with tempfile.TemporaryDirectory() as d:
+            a = self.rows(d, "a.jsonl", ["1", "2"], {"1": ["ok", "refused", "ok"], "2": ["ok", "ok", "ok"]})
+            b = self.rows(d, "b.jsonl", ["1", "2"], {"1": ["ok", "ok", "ok"], "2": ["refused", "refused", "refused"]})
+            code, text = self.run_compare(a, b)
+            self.assertEqual(code, 0)
+            self.assertIn("run 1: 2 cases, 2 comparable, 1 cases with a class flip, flips per order {90: 1}", text)
+            self.assertIn("run 2: 2 cases, 2 comparable, 0 cases with a class flip", text)
+            self.assertIn("('ok', 'refused'): 1", text)
+
+    def test_plan_writes_its_inputs_and_models_next_to_the_cases(self):
+        with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()):
+            t.plan(os.path.join(d, "c.jsonl"), 5, 20000, 12, ["0.02"], ["Outward"], 0, 1)
+            with open(os.path.join(d, "c.jsonl.meta.json")) as f:
+                meta = json.load(f)
+            self.assertEqual((meta["count"], meta["max_tris"], meta["shards"]), (5, 20000, 1))
+            self.assertEqual(len(meta["models"]), 5)
+
 if __name__ == "__main__":
     unittest.main()

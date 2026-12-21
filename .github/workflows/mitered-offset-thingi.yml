@@ -189,6 +189,7 @@ jobs:
             rows-${{ matrix.shard }}.jsonl
             canary.jsonl
             lib_sha.txt
+            cases.jsonl.meta.json
 
   report:
     needs: [plan, measure]

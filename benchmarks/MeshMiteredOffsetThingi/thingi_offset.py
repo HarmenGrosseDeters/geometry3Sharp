@@ -11,6 +11,9 @@
 #           one process per case; resumes (cases in out.jsonl are skipped); a case over the timeout gets the verdict "timeout"
 #           --early-stop (default off): when the first case of a (model, mode, fraction) in the plan (the original frame, the first variant) ends in
 #           timeout, error, load-failed or process failed, its other variants are not run and get the row verdict "skipped-original-failed"
+#   python3 thingi_offset.py compare <rows of run 1>... --vs <rows of run 2>...
+#           class flips of the other frames against the original frame, and the original-frame verdict changes, run 1 against run 2; REFUSES (exit 2) when the case sets
+#           (model, mode, fraction, variant, order) of the two runs differ, so two runs on different models are never compared (2026-12-21)
 #   python3 thingi_offset.py summary <out.jsonl|job.log>...  (a job log: its "row| <json>" lines, so a shard that lost its runner still counts) failure rates by mode and fraction, failure classes, one row per failing case
 import argparse, csv, json, os, re, shlex, subprocess, sys, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "BooleanComparison", "data"))   # (also under python3 -I)
@@ -111,6 +114,11 @@ def plan(out, count, max_tris, min_tris, fractions, modes, shard, shards, ids=()
     with open(out, "w") as w:
         for c in cases:
             w.write(json.dumps(c) + "\n")
+    # the inputs of the plan and the models of this shard travel with the rows (an artifact of the shard), so two runs can be checked for the same case set
+    with open(out + ".meta.json", "w") as w:
+        json.dump({"count": count, "max_tris": max_tris, "min_tris": min_tris, "fractions": list(fractions), "modes": list(modes), "ids": list(ids),
+                   "variants": [list(v) for v in variants], "sample_csv": sample_csv, "strata": list(strata), "cost_csv": cost_csv, "shard": shard, "shards": shards,
+                   "models": sorted({c["id"] for c in cases}, key=int)}, w, sort_keys=True)
     print(len(cases), "cases,", len({c["id"] for c in cases}), "models")
 
 def load_cases(p):
@@ -248,6 +256,43 @@ def variant_summary(rs):
         print(f"| {v} | {k} | {n} |")
     print()
 
+def case_keys(rs):
+    return {(r["id"], r["mode"], float(r["fraction"]), r.get("variant", ""), r.get("perm", -1)) for r in rs}
+
+def compare(paths1, paths2):
+    """run 1 against run 2 (rows files or job logs). Exit code 2 and no numbers when the case sets differ."""
+    r1, r2 = load_rows(paths1), load_rows(paths2)
+    k1, k2 = case_keys(r1), case_keys(r2)
+    if k1 != k2:
+        m1, m2 = {k[0] for k in k1}, {k[0] for k in k2}
+        print(f"REFUSED: the case sets differ (run 1: {len(k1)} cases of {len(m1)} models, run 2: {len(k2)} cases of {len(m2)} models; "
+              f"cases only in run 1: {len(k1 - k2)}, only in run 2: {len(k2 - k1)}; models in both: {len(m1 & m2)}). Two runs on different cases are not compared.")
+        return 2
+    broken = BROKEN + (SKIPPED,)
+    def per_case(rs):
+        d = defaultdict(dict)
+        for r in rs:
+            d[(r["id"], r["mode"], float(r["fraction"]))][r.get("perm", -1)] = r
+        return d
+    d1, d2 = per_case(r1), per_case(r2)
+    perms = sorted({r.get("perm", -1) for r in r1})
+    first = perms[0]
+    def klass(r):
+        return r["verdict"] if r["verdict"] in OK else ("refused" if r["verdict"] in REFUSED else "wrong" if r["verdict"] in WRONG else "broken")
+    for name, d in (("run 1", d1), ("run 2", d2)):
+        comp, flipcases, flips = 0, 0, Counter()
+        for v in d.values():
+            if any(x["verdict"] in broken for x in v.values()):
+                continue
+            comp += 1
+            f = [p for p, x in v.items() if p != first and klass(x) != klass(v[first])]
+            flips.update(f)
+            flipcases += bool(f)
+        print(f"{name}: {len(d)} cases, {comp} comparable, {flipcases} cases with a class flip, flips per order {dict(sorted(flips.items()))}")
+    tr = Counter((d1[k][first]["verdict"], d2[k][first]["verdict"]) for k in d1 if d1[k][first]["verdict"] != d2[k][first]["verdict"])
+    print("original-order verdict changes (run 1 -> run 2):", dict(tr) if tr else "none")
+    return 0
+
 def summary(paths):
     rs = load_rows(paths)
     seen, uniq = set(), []
@@ -343,6 +388,7 @@ def main():
     p.add_argument("--extra", default="", help="extra flags forwarded to the tool (shell-quoted)")
     p.add_argument("--early-stop", action="store_true", help="skip the other variants of a case whose original frame (its first variant) timed out or failed; the rows get the verdict skipped-original-failed")
     p = sp.add_parser("summary"); p.add_argument("paths", nargs="+")
+    p = sp.add_parser("compare"); p.add_argument("paths", nargs="+"); p.add_argument("--vs", nargs="+", required=True)
     a = ap.parse_args()
     if a.cmd == "plan":
         fr = list(dict.fromkeys(x for x in a.fractions.split(",") if x))
@@ -366,6 +412,7 @@ def main():
         plan(a.out, a.count, a.max_tris, a.min_tris, fr, modes, a.shard, a.shards, ids, variants, a.sample_csv, strata, a.cost_csv)
     elif a.cmd == "fetch": fetch(a.dir, a.cases)
     elif a.cmd == "run": run(a.cases, a.dir, a.out, a.timeout, a.tool, shlex.split(a.extra) if a.extra else (), **({"early_stop": True} if a.early_stop else {}))
+    elif a.cmd == "compare": sys.exit(compare(a.paths, a.vs))
     else: sys.exit(summary(a.paths))
 
 if __name__ == "__main__":
