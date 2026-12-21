@@ -53,7 +53,7 @@ namespace gs
 		/// axes) pay for their big boxes in the plain tree (20 to 43 s for 1.4M rays on 718k triangles). null (default): used where at
 		/// least 200 triangles and one per thousand have a box of at least 100 times their area; true: always; false: never (the plain tree).
 		/// </summary>
-		public bool? SplitLongTriangles = null;
+		public bool? SplitLongTriangles = false;
 
 		/// <summary> spatial is an optional prebuilt AABB tree of mesh3 (built on demand otherwise) </summary>
 		public MeshRepairOrientation(DMesh3 mesh3, DMeshAABBTree3 spatial = null)
