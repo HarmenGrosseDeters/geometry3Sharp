@@ -96,6 +96,9 @@
                     <select @bind="dcp.Shape" @bind:after="Changed">
                         <option value="lbracket">L-bracket with bore</option>
                         <option value="flange">flange</option>
+                        <option value="gear">spur gear</option>
+                        <option value="torus">torus</option>
+                        <option value="genus2">genus-2 surface</option>
                         <option value="tblock">T-shaped block</option>
                         <option value="ublock">U-shaped block</option>
                         @if (HasUploadedMesh(uploadedA)) { <option value="uploaded">uploaded: @uploadedA.FileName</option> }

@@ -23,6 +23,9 @@ namespace G3Demos.Demos
         {
             switch (p.Shape) {
                 case "flange": return ComplexShapes.Flange();
+                case "gear": return ComplexShapes.SpurGear();
+                case "torus": return Shapes.Torus(0.4, 0.17, 20, 10);
+                case "genus2": return ComplexShapes.Genus2();
                 case "tblock": return ComplexShapes.ExtrudePolygonZ(new List<Vector2d> {
                     new Vector2d(-0.15, 0.1), new Vector2d(-0.15, -0.45), new Vector2d(0.15, -0.45), new Vector2d(0.15, 0.1),
                     new Vector2d(0.5, 0.1), new Vector2d(0.5, 0.4), new Vector2d(-0.5, 0.4), new Vector2d(-0.5, 0.1) }, -0.15, 0.15);
