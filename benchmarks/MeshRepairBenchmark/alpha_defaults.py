@@ -29,21 +29,21 @@ import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-CONFIG_ENV = {"A": {}, "B": {"BENCH_WRAP_FEATURES": "1"}, "C": {"BENCH_WRAP_BUDGET": "300000"},
+CONFIG_ENV = {"A": {}, "B": {"BENCH_WRAP_BUDGET": "200000", "BENCH_WRAP_TWOPASS": "1"}, "C": {"BENCH_WRAP_BUDGET": "300000", "BENCH_WRAP_TWOPASS": "1"},
               # the budget with a limit on the coarsening (MeshAlphaWrap.MaxAlphaCoarsening, #846 follow-up, owner 2026-11-17)
-              "D": {"BENCH_WRAP_BUDGET": "300000", "BENCH_WRAP_COARSEN_CAP": "1.5"},
-              "E": {"BENCH_WRAP_BUDGET": "300000", "BENCH_WRAP_COARSEN_CAP": "1.2"},
+              "D": {"BENCH_WRAP_BUDGET": "400000", "BENCH_WRAP_TWOPASS": "1"},
+              "E": {"BENCH_WRAP_ALPHA_REF": "sqrtarea"},
               # the quality-aware manifold step (MeshAlphaWrap.PullPinchPoints, docs/design/ALPHA_WRAP_MANIFOLD_QUALITY.md)
-              "F": {"BENCH_WRAP_PULL": "1"},
+              "F": {"BENCH_WRAP_ALPHA_REF": "sqrtarea", "BENCH_XFORM": "rot"},
               # the snap back onto the input (MeshAlphaWrap.SnapToInput, #1478: criterion (a) of the accuracy note, clean on at least 99 %)
-              "G": {"BENCH_WRAP_SNAP": "1"},
+              "G": {"BENCH_XFORM": "rot"},
               # opt-in localized replay in Reducer (WindingContouring + SimplifyWithin, #2429 / #2226)
               "H": {"BENCH_LOCALIZED_REPLAY": "1"}}
 # the BENCH_REPAIR modes the measurement may run (validated by the workflow and by cmd_run / run_one)
 REPAIR_MODES = ("wrappipe", "robust")
 # the configurations that mean something in each mode (robust reads BENCH_WRAP_BUDGET, BENCH_WRAP_COARSEN_CAP and BENCH_LOCALIZED_REPLAY)
 ROBUST_CONFIGS = "ACDEH"
-UNSET = ("BENCH_WRAP_FEATURES", "BENCH_WRAP_BUDGET", "BENCH_WRAP_COARSEN_CAP", "BENCH_WRAP_PULL", "BENCH_WRAP_SNAP", "BENCH_LOCALIZED_REPLAY", "BENCH_FIDELITY")
+UNSET = ("BENCH_WRAP_TWOPASS", "BENCH_WRAP_ALPHA_REF", "BENCH_XFORM", "BENCH_WRAP_FEATURES", "BENCH_WRAP_BUDGET", "BENCH_WRAP_COARSEN_CAP", "BENCH_WRAP_PULL", "BENCH_WRAP_SNAP", "BENCH_LOCALIZED_REPLAY", "BENCH_FIDELITY")
 
 
 def read_ids(path):
