@@ -68,6 +68,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [SWEPT_VOLUME.md](SWEPT_VOLUME.md) | Exact polyhedral swept volumes (`g3.ExactMeshSweptVolume`): PR 1 translational 2-cycle with exact shared-wall cancellation and void preservation (merged `#3088`); PR 2 rotation linked below |
 | [SWEPT_VOLUME_ROTATION.md](SWEPT_VOLUME_ROTATION.md) | Draft/gated PR 2 6-DOF rigid rotation note (R1–R8 fixed): `OuterBound` vs `ChordApprox`, Theorem A (no miss bound), Theorem B (directed outward rounding, `η`, time-matched screw & Bagger full-wheel Taylor bounds), cost estimate, reproducible checks |
 | [swept_volume_rotation_checks.py](swept_volume_rotation_checks.py) | Stdlib-only Python script reproducing all exact/numerical numbers in `SWEPT_VOLUME_ROTATION.md` (Theorem A balance, R1 slanted edge, R2 screw bound, R3 `50k` quaternion rounding check, R7 Bagger 288 full wheel, §5 twist/sector tables) |
+| [swept_volume_rotation_adapt200.py](swept_volume_rotation_adapt200.py) | Stdlib-only runner step-0 script regenerating and verifying the pre-registered 200-cutter adaptive-`N` table (`#3093` / `#3128`, tight §4.4 minimum uniform `N`, `SHA256 = d3521bd3...90de7`) |
 | [CONVEX_HULL_3D.md](CONVEX_HULL_3D.md) | Exact 3D convex hull (`g3.ConvexHull3`, `ComputeExactGrid`) via shared generic Quickhull, BFS coplanar facet merge, exact volume, `PointLocation`, `Support`, and `IsClosedMeshConvex` (PR 1 of #3077) |
 
 ---
