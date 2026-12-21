@@ -247,6 +247,7 @@ namespace gs
         public bool Compute()
         {
             reset();
+            samplingCancelled = false;
             if (Reference == null || Mesh == null || Reference.TriangleCount == 0 || Mesh.TriangleCount == 0
                 || finite(Reference) == false || finite(Mesh) == false || SurfaceSamples <= 0 || EdgeSamples <= 0)
                 return false;
@@ -350,7 +351,7 @@ namespace gs
             // outputs do not depend on VolumeSamples)
             if (VolumeSamples > 0) {
                 volume_ious(MeshRepairMetrics.OrientedForVolume(reference) ?? reference, mesh, meshSurface, size, degenerateArea);
-                if (CancelF())
+                if (samplingCancelled || CancelF())
                     return fail();
             }
 
@@ -371,6 +372,14 @@ namespace gs
                 return fail();
             Size = size;
             return true;
+        }
+
+        // a cancel seen inside the volume sampling leaves a NaN that must not be read as "no sample in the solid": Compute() fails, also if CancelF was true only once
+        bool samplingCancelled;
+        bool sampling_cancel()
+        {
+            samplingCancelled = samplingCancelled || CancelF();
+            return samplingCancelled;
         }
 
         bool fail()
@@ -444,7 +453,7 @@ namespace gs
             // answers are taken from the first)
             var meshInside = new MeshRepairMetrics.InsideCache();
             VolumeIoU = iou(oriented, inRef, mesh, inMesh, serial, meshInside, out VolumeMissing, out VolumeExtra);
-            if (CancelF())
+            if (samplingCancelled)
                 return;     // (Compute() discards all outputs)
             if (double.IsNaN(VolumeIoU)) {
                 // no solid in the oriented reference, but closed parts that no open body encloses (turned inside out by the reversal of the
@@ -482,10 +491,10 @@ namespace gs
         double iou(DMesh3 reference, Func<Vector3d, bool> inRef, DMesh3 mesh, Func<Vector3d, bool> inMesh, bool serial, MeshRepairMetrics.InsideCache meshInside, out double missing, out double extra)
         {
             double v = MeshRepairMetrics.volume_iou(inRef, MeshRepairMetrics.sample_region(reference, mesh), inMesh,
-                out missing, out extra, VolumeSamples, Seed, serial, meshInside, CancelF);
+                out missing, out extra, VolumeSamples, Seed, serial, meshInside, sampling_cancel);
             if (double.IsNaN(v)) {
                 missing = extra = double.NaN;
-                if (CancelF() == false && MeshRepairMetrics.has_solid(inRef, reference, Seed))
+                if (samplingCancelled == false && MeshRepairMetrics.has_solid(inRef, reference, Seed))
                     v = 0;
             }
             return v;

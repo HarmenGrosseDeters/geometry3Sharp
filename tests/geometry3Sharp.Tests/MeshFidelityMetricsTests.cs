@@ -1049,6 +1049,29 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void VolumeSampling_ASingleCancel_FailsAndTheInstanceComputesAgain()
+        {
+            // #2818: CancelF true only once, at any one of the polls (those between the sample chunks among them): never a successful run with a wrong IoU
+            DMesh3 box = Box(Vector3d.Zero, Vector3d.One);
+            var f = new MeshFidelityMetrics(box, new DMesh3(box)) { SurfaceSamples = 100, EdgeSamples = 100, VolumeSamples = 40000, Curvature = false };
+            int total = 0;
+            f.CancelF = () => { ++total; return false; };
+            Assert.True(f.Compute());
+            for (int at = 1; at <= total; ++at) {
+                int n = 0;
+                f.CancelF = () => ++n == at;
+                if (f.Compute()) {      // (a single true at a poll between outer-face rounds only ends the classification)
+                    Assert.Equal(1.0, f.VolumeIoU);
+                    Assert.True(double.IsNaN(f.OuterVolumeIoU) || f.OuterVolumeIoU == 1.0, $"poll {at}: {f.OuterVolumeIoU}");
+                }
+                f.CancelF = () => false;
+                Assert.True(f.Compute());
+                Assert.Equal(1.0, f.VolumeIoU);
+                Assert.Equal(1.0, f.OuterVolumeIoU);
+            }
+        }
+
+        [Fact]
         public void VolumeSampling_CancelIsAskedBetweenItsChunks()
         {
             // #2818: the volume samples are winding numbers too (100k on each solid), not cancellable before: more samples now mean more polls
