@@ -446,7 +446,7 @@ namespace gs
 
         // true in the run of Compute on the input with its sub-resolution edges collapsed (#2363)
         bool needleRun;
-        // set by compute_once: the input has an edge that the needle run would collapse
+        // set by compute_once: the input has edges that the needle run can collapse without losing surface
         bool hasShortEdges;
         /// <summary> (tests) 1 when Compute ran again with sub-resolution edges collapsed (#2363), else 0 </summary>
         internal int NeedleRuns;
@@ -457,7 +457,9 @@ namespace gs
         /// <summary>
         /// The triangles with every edge of length at most tol collapsed: each vertex moves to the first vertex (in index
         /// order) of its short edges that is itself not moved, and triangles with a repeated vertex are dropped, so a closed
-        /// input stays closed. Null when no edge is that short.
+        /// input stays closed. Null when no edge is that short, or when the collapse would lose surface: each dropped triangle
+        /// must end on an edge (or a vertex) of a kept one and no two kept ones may be the same triangle. Then every point of the input is
+        /// within tol of the collapsed surface and the reverse, and no thin part (a needle-like spike, strut or shell) vanishes.
         /// </summary>
         internal static List<Index3i> collapse_short_edges(Vector3d[] verts, List<Index3i> tris, double tol)
         {
@@ -484,6 +486,22 @@ namespace gs
             foreach (Index3i f in tris) {
                 var g = new Index3i(map(f.a), map(f.b), map(f.c));
                 if (g.a != g.b && g.b != g.c && g.c != g.a) result.Add(g);
+            }
+            var keptVerts = new HashSet<int>();
+            var keptEdges = new HashSet<(int, int)>();
+            var keptFaces = new HashSet<(int, int, int)>();
+            (int, int) edge(int a, int b) => a < b ? (a, b) : (b, a);
+            foreach (Index3i g in result) {
+                int lo = Math.Min(g.a, Math.Min(g.b, g.c)), hi = Math.Max(g.a, Math.Max(g.b, g.c));
+                if (!keptFaces.Add((lo, g.a ^ g.b ^ g.c ^ lo ^ hi, hi))) return null;
+                keptVerts.Add(g.a); keptVerts.Add(g.b); keptVerts.Add(g.c);
+                keptEdges.Add(edge(g.a, g.b)); keptEdges.Add(edge(g.b, g.c)); keptEdges.Add(edge(g.c, g.a));
+            }
+            foreach (Index3i f in tris) {
+                int a = map(f.a), b = map(f.b), c = map(f.c);
+                if (a != b && b != c && c != a) continue;
+                int other = b != a ? b : c;
+                if (other == a ? !keptVerts.Contains(a) : !keptEdges.Contains(edge(a, other))) return null;
             }
             return result;
         }

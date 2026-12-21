@@ -98,9 +98,8 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, op.NeedleRuns);
         }
 
-        // a thin blade stays refused after the collapse run, with the refusal of the first run
-        [Fact]
-        public void CollapseRunThatRefuses_KeepsTheFirstError()
+        // the thin blade of #2062; with split > 0 one edge is split at that fraction of its length (2.3)
+        static DMesh3 Blade(double split)
         {
             var m = new DMesh3();
             int a = m.AppendVertex(new Vector3d(-1, 0, 0)), b = m.AppendVertex(new Vector3d(1.3, 0, 0));
@@ -109,11 +108,18 @@ namespace geometry3Sharp.Tests
             m.AppendTriangle(b, a, c2);
             m.AppendTriangle(a, c, c2);
             m.AppendTriangle(c, b, c2);
-            var plain = Run(m, 0.05);
+            if (split > 0) Assert.Equal(MeshResult.Ok, m.SplitEdge(m.FindEdge(a, b), out _, split));
+            return m;
+        }
+
+        // a thin blade stays refused after the collapse run, with the refusal of the first run
+        [Fact]
+        public void CollapseRunThatRefuses_KeepsTheFirstError()
+        {
+            var plain = Run(Blade(0), 0.05);
             Assert.Equal(MeshMiteredOffset.OffsetStatus.Failed, plain.Status);
             Assert.Equal(0, plain.NeedleRuns);
-            Assert.Equal(MeshResult.Ok, m.SplitEdge(m.FindEdge(a, b), out _, 1e-9));
-            var op = Run(m, 0.05);
+            var op = Run(Blade(1e-9), 0.05);
             Assert.Equal(MeshMiteredOffset.OffsetStatus.Failed, op.Status);
             Assert.Equal(1, op.NeedleRuns);
             Assert.Equal(plain.Error, op.Error);
@@ -145,6 +151,94 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(MeshMiteredOffset.OffsetStatus.Failed, op.Status);
                 Assert.Contains("0.1695*d", op.Error);
             }
+        }
+
+        // a part thinner than the collapse length would vanish with its short edges and the result would lack its offset: such an
+        // input is not collapsed. A spindle of length 2 next to the sphere, and one whose tips lie on the sphere's vertices.
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void ThinPart_IsNeverCollapsedAway(bool attached)
+        {
+            DMesh3 m = FoldedNeedleSphere(231);
+            int a, b;
+            Vector3d mid;
+            if (attached) {
+                a = m.VertexIndices().First();
+                b = m.VertexIndices().OrderByDescending(v => m.GetVertex(v).Distance(m.GetVertex(a))).First();
+                mid = 0.5 * (m.GetVertex(a) + m.GetVertex(b));
+            } else {
+                a = m.AppendVertex(new Vector3d(2, 0, 0));
+                b = m.AppendVertex(new Vector3d(4, 0, 0));
+                mid = new Vector3d(3, 0, 0);
+            }
+            Vector3d axis = (m.GetVertex(b) - m.GetVertex(a)).Normalized;
+            Vector3d y = axis.UnitCross(Math.Abs(axis.z) < 0.9 ? Vector3d.AxisZ : Vector3d.AxisX), z = axis.UnitCross(y);
+            var ring = new int[3];
+            var offsets = new[] { new Vector2d(1, 0), new Vector2d(-0.5, 0.8), new Vector2d(-0.5, -0.8) };
+            for (int i = 0; i < 3; ++i)
+                ring[i] = m.AppendVertex(mid + 1e-7 * (offsets[i].x * y + offsets[i].y * z));
+            var verts = Enumerable.Range(0, m.MaxVertexID).Select(v => m.GetVertex(v)).ToArray();
+            List<Index3i> tris = m.TriangleIndices().Select(t => m.GetTriangle(t)).ToList();
+            Assert.NotNull(MeshMiteredOffset.collapse_short_edges(verts, tris, 3e-7));
+            for (int i = 0; i < 3; ++i) {
+                int j = (i + 1) % 3;
+                tris.Add(new Index3i(a, ring[j], ring[i]));
+                tris.Add(new Index3i(b, ring[i], ring[j]));
+            }
+            Assert.Null(MeshMiteredOffset.collapse_short_edges(verts, tris, 3e-7));
+            if (attached) return;
+            foreach (Index3i f in tris.Skip(m.TriangleCount).ToList()) Assert.True(m.AppendTriangle(f) >= 0);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
+            var op = Run(m, 0.03);
+            Assert.Equal(0, op.NeedleRuns);
+            Assert.Equal(MeshMiteredOffset.OffsetStatus.Failed, op.Status);
+        }
+
+        // a triangle-shaped sheet thinner than the collapse length: its two sides would become the same triangle
+        [Fact]
+        public void ThinSheet_IsNotCollapsed()
+        {
+            var low = new[] { new Vector3d(0, 0, 0), new Vector3d(1, 0, 0), new Vector3d(0, 1, 0) };
+            var verts = low.Concat(low.Select(p => p + 1e-8 * Vector3d.AxisZ)).ToArray();
+            var tris = new List<Index3i> { new Index3i(0, 2, 1), new Index3i(3, 4, 5) };
+            for (int i = 0; i < 3; ++i) {
+                int j = (i + 1) % 3;
+                tris.Add(new Index3i(i, j, j + 3));
+                tris.Add(new Index3i(i, j + 3, i + 3));
+            }
+            Assert.Null(MeshMiteredOffset.collapse_short_edges(verts, tris, 1e-7));
+        }
+
+        // a separate speck smaller than the collapse length: all its vertices would become one point that no kept triangle uses
+        [Fact]
+        public void Speck_IsNotCollapsed()
+        {
+            var verts = new[] {
+                new Vector3d(0, 0, 0), new Vector3d(1e-8, 0, 0), new Vector3d(0, 1e-8, 0), new Vector3d(0, 0, 1e-8),
+                new Vector3d(5, 0, 0), new Vector3d(6, 0, 0), new Vector3d(5, 1, 0), new Vector3d(5, 0, 1)
+            };
+            var tris = new List<Index3i>();
+            foreach (int k in new[] { 0, 4 }) {
+                tris.Add(new Index3i(k, k + 2, k + 1));
+                tris.Add(new Index3i(k, k + 1, k + 3));
+                tris.Add(new Index3i(k, k + 3, k + 2));
+                tris.Add(new Index3i(k + 1, k + 2, k + 3));
+            }
+            Assert.Null(MeshMiteredOffset.collapse_short_edges(verts, tris, 1e-7));
+        }
+
+        // the collapse length is the smaller of 1e-7 of the diagonal and 1e-3 d, and only SafeRounding has the run
+        [Fact]
+        public void CollapseRun_OnlyBelowTheLimitAndWithSafeRounding()
+        {
+            DMesh3 m = FoldedNeedleSphere(231);
+            Assert.Equal(1, Run(m, 0.03).NeedleRuns);
+            var raw = new MeshMiteredOffset { Mesh = m, Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = 0.03, SafeRounding = false };
+            raw.Compute();
+            Assert.Equal(0, raw.NeedleRuns);
+            Assert.Equal(1, Run(Blade(1e-9), 0.05).NeedleRuns);
+            Assert.Equal(0, Run(Blade(1e-6), 0.05).NeedleRuns);
         }
 
         [Fact]
