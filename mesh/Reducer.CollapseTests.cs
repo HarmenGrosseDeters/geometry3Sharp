@@ -14,13 +14,34 @@ namespace g3
 
         // MinCollapseTriangleAreaRelative -> the absolute area bound, from the bounds of the triangles at the start of the reduction
         // (later bounds are never larger: the bound is the stricter one)
-        // MinComponentVolumeRelative: the vertices and edges of the closed components of near-zero volume are pinned (constraints, created if null),
-        // so no collapse touches them. Their orientation is the sign of a volume that is rounding noise, and a collapse can flip it (#3108, PrintPrep 78533)
+        // MinComponentVolumeRelative: the triangles of the closed components of near-zero volume (FlatComponentTriangles) as of the
+        // start of the reduction; no collapse removes or moves them. Their orientation is the sign of a volume that is rounding noise, and
+        // a collapse can flip it (#3108, PrintPrep 78533). Private state of this reducer, not part of the caller's constraints
+        HashSet<int> flatTriangles;
+        bool[] flatVertices;
+
         void freeze_flat_components()
         {
-            double rel = MinComponentVolumeRelative;
-            if (!(rel > 0))
+            flatTriangles = FlatComponentTriangles(mesh, MinComponentVolumeRelative);
+            flatVertices = null;
+            if (flatTriangles == null)
                 return;
+            flatVertices = new bool[mesh.MaxVertexID];
+            foreach (int t in flatTriangles) {
+                Index3i tr = mesh.GetTriangle(t);
+                flatVertices[tr.a] = flatVertices[tr.b] = flatVertices[tr.c] = true;
+            }
+        }
+
+        bool is_flat_triangle(int t) => flatTriangles != null && t != DMesh3.InvalidID && flatTriangles.Contains(t);
+        bool is_flat_vertex(int v) => flatVertices != null && v < flatVertices.Length && flatVertices[v];
+
+        /// <summary> the triangles of the closed components whose |volume| is below rel times their own box diagonal cubed; null if none or rel is not positive </summary>
+        internal static HashSet<int> FlatComponentTriangles(DMesh3 mesh, double rel)
+        {
+            if (!(rel > 0))
+                return null;
+            HashSet<int> flat = null;
             var cc = new MeshConnectedComponents(mesh);
             cc.FindConnectedT();
             foreach (var comp in cc.Components) {
@@ -44,19 +65,12 @@ namespace g3
                 double d = box.DiagonalLength;
                 if (!(Math.Abs(vol) < rel * d * d * d))
                     continue;
-                if (constraints == null)
-                    constraints = new MeshConstraints();
-                foreach (int t in tris) {
-                    Index3i tr = mesh.GetTriangle(t);
-                    constraints.SetOrUpdateVertexConstraint(tr.a, VertexConstraint.Pinned);
-                    constraints.SetOrUpdateVertexConstraint(tr.b, VertexConstraint.Pinned);
-                    constraints.SetOrUpdateVertexConstraint(tr.c, VertexConstraint.Pinned);
-                    Index3i te = mesh.GetTriEdges(t);
-                    constraints.SetOrUpdateEdgeConstraint(te.a, EdgeConstraint.FullyConstrained);
-                    constraints.SetOrUpdateEdgeConstraint(te.b, EdgeConstraint.FullyConstrained);
-                    constraints.SetOrUpdateEdgeConstraint(te.c, EdgeConstraint.FullyConstrained);
-                }
+                if (flat == null)
+                    flat = new HashSet<int>();
+                foreach (int t in tris)
+                    flat.Add(t);
             }
+            return flat;
         }
 
         void ensure_min_collapse_area()

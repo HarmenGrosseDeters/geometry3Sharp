@@ -119,17 +119,136 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void ConstraintsOfTheCaller_AreKept_AndExtended()
+        public void ConstraintsOfTheCaller_AreNotChanged()
         {
             DMesh3 input = Scene(1.0);
             var m = new DMesh3(input);
             var cons = new MeshConstraints();
+            // an edge of the pillow carries a set id of the caller: it stays as it is, and nothing is added for the other edges
+            int tagged = m.EdgeIndices().First(e => m.GetVertex(m.GetEdgeV(e).a).x < 5);
+            cons.SetOrUpdateEdgeConstraint(tagged, new EdgeConstraint(EdgeRefineFlags.NoConstraint) { TrackingSetID = 5 });
             var r = new Reducer(m) { MinCollapseTriangleQuality = 0.05 };
             r.SetExternalConstraints(cons);
             r.ReduceToTriangleCount(24);
             Assert.Same(cons, r.Constraints);
+            Assert.Equal(5, cons.GetEdgeConstraint(tagged).TrackingSetID);
+            Assert.Single(cons.FindConstrainedEdgesBySetID(5));
+            foreach (int v in m.VertexIndices()) Assert.False(cons.GetVertexConstraint(v).Fixed);
             Assert.Equal(12, PillowTriangles(m));
         }
+
+        [Fact]
+        public void SwitchingTheOptionOff_OnTheSameInstance_ReducesThePillow()
+        {
+            var m = new DMesh3(Scene(1.0));
+            var r = new Reducer(m) { MinCollapseTriangleQuality = 0.05 };
+            r.ReduceToTriangleCount(24);
+            Assert.Equal(12, PillowTriangles(m));
+            r.MinComponentVolumeRelative = 0;
+            r.ReduceToTriangleCount(12);
+            Assert.True(PillowTriangles(m) < 12);
+        }
+
+        [Fact]
+        public void PairCoincidentVertices_LeavesThePillowUntouched_AndCanBeRunTwice()
+        {
+            // the pillow and a solid bipyramid over the same ring positions: every ring vertex has a twin
+            var m = new DMesh3();
+            AddPillow(m, Vector3d.Zero, 1e-11);
+            AddPillow(m, Vector3d.Zero, 0.5);
+            var r = new Reducer(m) { PairCoincidentVertices = true, MinCollapseTriangleQuality = 0, PreventFoldOver = false };
+            r.ReduceToTriangleCount(20);
+            r.ReduceToTriangleCount(2);
+            // (the pillow's triangles are those with an apex at |z| = 1e-11; the bipyramid's may end up in the ring plane)
+            int flat = m.TriangleIndices().Count(t => {
+                Index3i tr = m.GetTriangle(t);
+                double z = Math.Abs(m.GetVertex(tr.a).z) + Math.Abs(m.GetVertex(tr.b).z) + Math.Abs(m.GetVertex(tr.c).z);
+                return z > 0 && z < 1e-6;
+            });
+            Assert.Equal(12, flat);
+        }
+
+        [Fact]
+        public void PartitionedReducer_LeavesAPillowSpanningTheSlabsUntouched()
+        {
+            // two sheets of a 40 x 20 grid, 1e-11 apart, closed along the border
+            const int nx = 40, ny = 20;
+            var m = new DMesh3();
+            var top = new int[nx + 1, ny + 1]; var bot = new int[nx + 1, ny + 1];
+            for (int i = 0; i <= nx; i++)
+                for (int j = 0; j <= ny; j++) {
+                    bool border = i == 0 || j == 0 || i == nx || j == ny;
+                    top[i, j] = m.AppendVertex(new Vector3d(2.0 * i / nx, 1.0 * j / ny, border ? 0 : 1e-11));
+                    bot[i, j] = border ? top[i, j] : m.AppendVertex(new Vector3d(2.0 * i / nx, 1.0 * j / ny, -1e-11));
+                }
+            for (int i = 0; i < nx; i++)
+                for (int j = 0; j < ny; j++) {
+                    // (the diagonal points into the sheet at two corners, so that the sheets share border edges only)
+                    bool other = (i == 0 && j == ny - 1) || (i == nx - 1 && j == 0);
+                    int[] tq = { top[i, j], top[i + 1, j], top[i + 1, j + 1], top[i, j + 1] };
+                    int[] bq = { bot[i, j], bot[i + 1, j], bot[i + 1, j + 1], bot[i, j + 1] };
+                    Index3i[] quad = other
+                        ? new[] { new Index3i(0, 1, 3), new Index3i(1, 2, 3) }
+                        : new[] { new Index3i(0, 1, 2), new Index3i(0, 2, 3) };
+                    foreach (Index3i q in quad) {
+                        Assert.True(m.AppendTriangle(tq[q.a], tq[q.b], tq[q.c]) >= 0);
+                        Assert.True(m.AppendTriangle(bq[q.a], bq[q.c], bq[q.b]) >= 0);
+                    }
+                }
+            Assert.True(m.IsClosed());
+            var off = new PartitionedReducer { MinTriangles = 100, Configure = r => r.MinComponentVolumeRelative = 0 };
+            Assert.True(off.Reduce(m, 1e-3).TriangleCount < m.TriangleCount / 2, "without the option the sheets are reduced");
+            var on = new PartitionedReducer { MinTriangles = 100 };
+            Assert.Equal(m.TriangleCount, on.Reduce(m, 1e-3).TriangleCount);
+            Assert.True(on.UsedPartition);
+        }
+
+        sealed class Lift : IProjectionTarget
+        {
+            public Vector3d Project(Vector3d v, int identifier = -1) => v + new Vector3d(0, 0, 0.001);
+        }
+
+        [Fact]
+        public void TheProjectionAfterTheReduction_DoesNotMoveThePillow()
+        {
+            var m = new DMesh3(Scene(1.0));
+            var r = new Reducer(m) { MinCollapseTriangleQuality = 0.05 };
+            r.SetProjectionTarget(new Lift());
+            r.ReduceToTriangleCount(24);
+            foreach (int v in m.VertexIndices()) {
+                Vector3d p = m.GetVertex(v);
+                if (p.x < 5) Assert.True(Math.Abs(p.z) < 1e-10, "a vertex of the pillow was projected: z = " + p.z);
+            }
+        }
+
+        [Fact]
+        public void LargeInsideOutSolid_IsStillReduced()
+        {
+            // (a negative volume of large magnitude is not flat)
+            var m = new DMesh3();
+            AddBox(m, new Vector3d(10, 0, 0), 1.0);
+            m.ReverseOrientation();
+            Assert.Equal(12, Reduce(m, 12, 1e-9).TriangleCount);
+        }
+
+        [Theory]
+        [InlineData(1234.567)]
+        [InlineData(98765.4321)]
+        public void PillowFarFromTheOrigin_IsUntouched(double offset)
+        {
+            var m = new DMesh3();
+            AddBox(m, new Vector3d(offset + 10, offset, offset), 1.0);
+            // (turned and moved off the lattice, so that the terms of the signed volume do not cancel by symmetry)
+            var p = new DMesh3();
+            AddPillow(p, Vector3d.Zero, 1e-9);
+            MeshTransforms.Rotate(p, Vector3d.Zero, Quaterniond.AxisAngleD(new Vector3d(1, 2, 3).Normalized, 33));
+            MeshTransforms.Translate(p, new Vector3d(offset, offset, offset));
+            MeshEditor.Append(m, p);
+            int Pillow(DMesh3 x) => x.TriangleIndices().Count(t => x.GetVertex(x.GetTriangle(t).a).x < offset + 5);
+            Assert.True(Pillow(Reduce(m, 14, 0)) < 12, "without the option it is reduced");
+            Assert.Equal(12, Pillow(Reduce(m, 14, 1e-9)));
+        }
+
 
         public static IEnumerable<object[]> Frames()
         {

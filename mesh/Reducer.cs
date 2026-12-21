@@ -225,10 +225,11 @@ namespace g3
 
         /// <summary>
         /// A closed component whose volume is below this share of the cube of the diagonal of its own bounds (default 1e-9; 0 switches it off) is left
-        /// untouched by the reduction: its vertices and edges are pinned with the constraints (created if there are none, added to them otherwise). Such a
+        /// untouched by the reduction: none of its triangles is collapsed, moved or projected (also in <see cref="PartitionedReducer"/>; the constraints are not changed). Such a
         /// component has no solid (a flat pillow of two coincident faces, a sliver closed by a repair); its orientation is the sign of a rounding-noise
         /// volume, and a collapse can flip it, which the exact nonzero rule then reads as an inside-out component (#3108, PrintPrep model 78533). A thin
-        /// solid above the threshold (thickness above about 1e-9 of its size) is reduced as before. Open components are not affected.
+        /// solid above the threshold is reduced as before. The threshold is relative to the diagonal, so a long thin rod is below it earlier than a flat
+        /// plate (a box of 1 x 1.5e-5 x 1.5e-5 is left untouched). Open components are not affected.
         /// </summary>
         public double MinComponentVolumeRelative = 1e-9;
         /// <summary>
