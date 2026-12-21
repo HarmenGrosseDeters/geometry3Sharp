@@ -340,6 +340,7 @@ namespace gs
                     return 0;
 
             // step 1: do stupid hole fill
+            int probeOldMax = Mesh.MaxVertexID;     // (probe #2749)
             SimpleHoleFiller filler = new SimpleHoleFiller(Mesh, useLoop);
             if (filler.Fill() == false)
                 return 0;
@@ -350,7 +351,7 @@ namespace gs
                 return -1;
             }
 
-            if (VolProbe.On) { VolProbe.D.Clear(); VolProbe.S0 = VolProbe.Vol(Mesh); VolProbe.Stage = "pre"; }
+            if (VolProbe.On) { VolProbe.D.Clear(); VolProbe.D2.Clear(); VolProbe.OldMax = probeOldMax; VolProbe.S0 = VolProbe.Vol(Mesh); VolProbe.Stage = "pre"; }
             MeshFaceSelection tris = new MeshFaceSelection(Mesh);
             tris.Select(filler.NewTriangles);
             if (activeSnapshot != null) { activeSnapshot.AddOurs(filler.NewTriangles); activeSnapshot.Ensure(filler.NewTriangles, SnapshotRings); }

@@ -202,9 +202,14 @@ namespace g3 {
             do {
                 if (mesh.IsEdge(cur_eid)) {
                     double pv0 = VolProbe.On ? VolProbe.Vol(mesh) : 0;
+                    string ecls = "";
+                    if (VolProbe.On) { Index2i ev = mesh.GetEdgeV(cur_eid); ecls = (ev.a < VolProbe.OldMax ? "o" : "n") + (ev.b < VolProbe.OldMax ? "o" : "n"); if (ecls == "no") ecls = "on"; }
                     ProcessResult result = ProcessEdge(cur_eid);
-                    if (VolProbe.On && (result == ProcessResult.Ok_Collapsed || result == ProcessResult.Ok_Flipped || result == ProcessResult.Ok_Split))
-                        VolProbe.Add(result == ProcessResult.Ok_Collapsed ? "collapse" : result == ProcessResult.Ok_Flipped ? "flip" : "split", VolProbe.Vol(mesh) - pv0);
+                    if (VolProbe.On && (result == ProcessResult.Ok_Collapsed || result == ProcessResult.Ok_Flipped || result == ProcessResult.Ok_Split)) {
+                        string opn = result == ProcessResult.Ok_Collapsed ? "collapse" : result == ProcessResult.Ok_Flipped ? "flip" : "split";
+                        double dv = VolProbe.Vol(mesh) - pv0;
+                        VolProbe.Add(opn, dv); VolProbe.Add(opn + "_" + ecls, dv); VolProbe.Add2(opn + "_n_" + ecls, 1);
+                    }
                     if (result == ProcessResult.Ok_Collapsed || result == ProcessResult.Ok_Flipped || result == ProcessResult.Ok_Split)
                         ModifiedEdgesLastPass++;
                 }
@@ -218,6 +223,7 @@ namespace g3 {
                 return;
 
             double pvs = VolProbe.On ? VolProbe.Vol(mesh) : 0;
+            VolProbe.Snap psnap = VolProbe.On ? VolProbe.Snapshot(mesh) : null;
             begin_smooth();
             if (EnableSmoothing && SmoothSpeedT > 0) {
                 if (EnableSmoothInPlace && !(MaxDeviation > 0))     // (MaxDeviation: buffered, so the moves are checked)
@@ -227,7 +233,7 @@ namespace g3 {
                 DoDebugChecks();
             }
             end_smooth();
-            if (VolProbe.On) VolProbe.Add("smooth", VolProbe.Vol(mesh) - pvs);
+            if (VolProbe.On) { VolProbe.Add("smooth", VolProbe.Vol(mesh) - pvs); VolProbe.SmoothDone(mesh, psnap); }
 
             if (Cancelled())
                 return;
