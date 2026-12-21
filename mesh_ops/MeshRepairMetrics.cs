@@ -748,7 +748,18 @@ namespace gs
                 return VolumeIoU(scaled(input, scale), scaled(result, scale), out missing, out extra, samples, seed);
             // the solid the solidify fallback sees: inside-out inputs (winding number -1 inside) count as
             // their solid, not as none
-            return volume_iou_oriented(WindingContouring.OrientedCopy(input), input, result, out missing, out extra, samples, seed);
+            return volume_iou_oriented(OrientedForVolume(input) ?? WindingContouring.OrientedCopy(input), input, result, out missing, out extra, samples, seed);
+        }
+
+        /// <summary>
+        /// (#3132) The solid of an input whose triangles disagree in orientation (InconsistentlyOrientedEdges > 0): welded and made consistent per component
+        /// (as MeshRobustRepair reads its input for ResultVolumeIoU), then oriented as WindingContouring.OrientedCopy does. The raw winding number of such an
+        /// input cancels inside the solid, so an IoU against it measured a solid that is not there. Null for a consistently oriented input (the callers then
+        /// read it as before, bit for bit).
+        /// </summary>
+        internal static DMesh3 OrientedForVolume(DMesh3 input)
+        {
+            return input.TriangleCount > 0 && InconsistentlyOrientedEdges(input) > 0 ? MeshRobustRepair.OrientedReference(input) : null;
         }
 
         // VolumeIoU of an input whose oriented copy is given (original: the input itself, for the closed parts). Without a solid
@@ -1046,7 +1057,7 @@ namespace gs
                 if (orient)
                     original = input;
                 Mesh = input.TriangleCount > 0 && orient
-                    ? (orientF != null ? orientF(input) : WindingContouring.OrientedCopy(input))
+                    ? (orientF != null ? orientF(input) : (OrientedForVolume(input) ?? WindingContouring.OrientedCopy(input)))
                     : input;
                 if (Mesh.TriangleCount > 0)
                     Inside = winding_inside(Mesh, out Tree);
