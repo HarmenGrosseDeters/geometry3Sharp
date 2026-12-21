@@ -1332,7 +1332,11 @@ namespace gs
             return atLeast;
         }
 
-        /// <summary> as above, against a reference solid given by its inside test (see VolumeIoU), sampled in box (expanded by 1%) </summary>
+        /// <summary>
+        /// as above, against a reference solid given by its inside test (see VolumeIoU), sampled in box (expanded by 1%). iou comes from the samples used up to the
+        /// answer, which can be as few as samples / 32: it decides the question, it is not a measurement (a 0.9 cube in a unit cube, true IoU 0.729, reads 0.756 at
+        /// samples 20000 with minIoU 0.99, and 0.730 with minIoU 0.729, where all samples are used). Use VolumeIoU for the value
+        /// </summary>
         public static bool VolumeIoUAtLeast(Func<Vector3d, bool> referenceInside, AxisAlignedBox3d box, DMesh3 result, double minIoU, out double iou, int samples = 100000, int seed = 1, double z = 4)
         {
             box.Expand(0.01 * box.DiagonalLength);
