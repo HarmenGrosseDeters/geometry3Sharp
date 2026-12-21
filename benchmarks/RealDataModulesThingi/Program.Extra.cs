@@ -376,6 +376,69 @@ static partial class Program
         row["points"] = A.Sum(p => p.VertexCount) + B.Sum(p => p.VertexCount);
         ClipperChecks(A, B, diag);
         Cdt(A, B, diag);
+        ConvexPartitionChecks(A, B, diag);
+    }
+
+    // ConvexPartition2d (Hertel-Mehlhorn, issue 3210 feature 5) on the resolved polygons of both sections (Clipper2 union, even-odd: outers with holes, as a game
+    // cut would hand them over). Per polygon: Success, every piece strictly convex (exact orientation), the piece areas add up to the polygon area (1e-9 of the squared
+    // diagonal), with KeepCollinearVertices no directed edge is used twice and every edge that is not on the polygon boundary has its reverse in another piece, the piece
+    // count is at most 2r - h + 1 (r reflex vertices, h holes), a second run gives the same pieces. Canary (known result): a 40 x 40 square with a 20 x 20 hole has
+    // exact area 1200 and at least four pieces; a wrong canary is a defect and the row is invalid.
+    static void ConvexPartitionChecks(List<Polygon2d> A, List<Polygon2d> B, double diag)
+    {
+        var canary = new GeneralPolygon2d(new Polygon2d(new[] { new Vector2d(0, 0), new Vector2d(40, 0), new Vector2d(40, 40), new Vector2d(0, 40) }));
+        canary.AddHole(new Polygon2d(new[] { new Vector2d(10, 10), new Vector2d(10, 30), new Vector2d(30, 30), new Vector2d(30, 10) }), false, false);
+        var cr = ConvexPartition2d.HertelMehlhorn(canary);
+        if (!cr.Ok || cr.Pieces.Count < 4 || cr.Pieces.Sum(q => q.Area) != 1200.0) Defect("convexpart_canary", 1);
+        var opt = new Clipper2Options { FillRule = FillRule.EvenOdd };
+        var u = Clipper2Polygons.BooleanPaths(ClipType.Union, A.Concat(B).ToList(), new List<Polygon2d>(), opt);
+        if (!u.Ok) { row["convexpart_union_status"] = u.Status.ToString(); return; }
+        double tol = 1e-9 * diag * diag;
+        int polys = 0, pieces = 0; long ms = 0, maxMs = 0;
+        foreach (GeneralPolygon2d g in u.Polygons) {
+            if (g.Outer == null || g.Outer.VertexCount < 3) continue;
+            ++polys;
+            var sw = Stopwatch.StartNew();
+            var res = ConvexPartition2d.HertelMehlhorn(g);
+            long t = sw.ElapsedMilliseconds; ms += t; maxMs = Math.Max(maxMs, t);
+            if (res.Status == ConvexPartition2dStatus.Empty) { row["convexpart_empty"] = true; continue; }
+            if (res.Status != ConvexPartition2dStatus.Success) { Defect("convexpart_status_" + res.Status, 1); row["convexpart_detail"] = Head(res.Detail); continue; }
+            pieces += res.Pieces.Count;
+            double area = 0; bool convex = true;
+            foreach (Polygon2d q in res.Pieces) {
+                area += q.Area;
+                for (int i = 0; i < q.VertexCount; ++i)
+                    if (ExactPredicates.Orient2d(q[i], q[(i + 1) % q.VertexCount], q[(i + 2) % q.VertexCount]) <= 0) convex = false;
+            }
+            if (!convex) Defect("convexpart_piece_not_strictly_convex", 1);
+            double want = g.Area;
+            if (Math.Abs(area - want) > tol) Defect("convexpart_area_mismatch", Math.Abs(area - want) / (diag * diag));
+            int r = 0;
+            foreach (Polygon2d ring in new[] { g.Outer }.Concat(g.Holes)) {
+                bool cw = ring.IsClockwise, hole = !ReferenceEquals(ring, g.Outer);
+                for (int i = 0; i < ring.VertexCount; ++i) {
+                    int o = ExactPredicates.Orient2d(ring[(i + ring.VertexCount - 1) % ring.VertexCount], ring[i], ring[(i + 1) % ring.VertexCount]);
+                    if (hole != cw) o = -o;   // normalize: domain on the left (outer counter-clockwise, hole clockwise)
+                    if (o < 0) ++r;
+                }
+            }
+            if (res.Pieces.Count > Math.Max(1, 2 * r - g.Holes.Count + 1)) Defect("convexpart_piece_count_above_bound", res.Pieces.Count - (2 * r - g.Holes.Count + 1));
+            var keep = ConvexPartition2d.HertelMehlhorn(g, new ConvexPartition2dOptions { KeepCollinearVertices = true });
+            var used = new HashSet<(int, int)>(); bool twice = false;
+            foreach (int[] ids in keep.PieceVertices)
+                for (int i = 0; i < ids.Length; ++i) if (!used.Add((ids[i], ids[(i + 1) % ids.Length]))) twice = true;
+            var boundary = new HashSet<(int, int)>();
+            foreach (var sseg in keep.Mesh.Subsegments) { boundary.Add((sseg.A, sseg.B)); boundary.Add((sseg.B, sseg.A)); }
+            bool orphan = used.Any(e => !used.Contains((e.Item2, e.Item1)) && !boundary.Contains(e));
+            if (twice) Defect("convexpart_edge_used_twice", 1);
+            if (orphan) Defect("convexpart_edge_without_partner", 1);
+            var again = ConvexPartition2d.HertelMehlhorn(g);
+            bool same = again.PieceVertices.Count == res.PieceVertices.Count;
+            for (int i = 0; same && i < res.PieceVertices.Count; ++i) same = res.PieceVertices[i].SequenceEqual(again.PieceVertices[i]);
+            if (!same) Defect("convexpart_not_deterministic", 1);
+        }
+        row["convexpart_polygons"] = polys; row["convexpart_pieces"] = pieces; row["convexpart_ms"] = ms; row["convexpart_max_ms"] = maxMs;
+        if (maxMs > 20000) Defect("convexpart_over_20s", maxMs / 1000.0);
     }
 
     static List<Polygon2d> Section(DMesh3 mesh, int axis, double h, out int paths)
