@@ -21,7 +21,17 @@ static partial class Program
         int sliver = 0; foreach (int t in mesh.TriangleIndices()) { var tr = mesh.GetTriangle(t); var A = mesh.GetVertex(tr.a); var B = mesh.GetVertex(tr.b); var C = mesh.GetVertex(tr.c);
             double l = Math.Max((A - B).Length, Math.Max((B - C).Length, (C - A).Length)); if (l <= 0 || 2 * mesh.GetTriArea(t) / l < 0.1 * meanEdge) ++sliver; }
         row["mean_edge"] = meanEdge; row["sliver_share"] = sliver / (double)mesh.TriangleCount;
-        row["si_canary"] = Canary(); row["arap_probe"] = "path8";
+        row["si_canary"] = Canary();
+        {   // #2708 pilot follow-up: a sweep with zero motion on the input; NoCollision is expected for a clean mesh
+            foreach (bool exact in new[] { false, true }) {
+                var end0 = new Vector3d[mesh.MaxVertexID]; foreach (int v in mesh.VertexIndices()) end0[v] = mesh.GetVertex(v);
+                var sw1 = new MeshSweepCollision(mesh, end0) { Parallel = false, CollectAll = false, ExactCertification = exact };
+                var st1 = sw1.Compute(); string k = exact ? "static_exact_" : "static_";
+                row[k + "status"] = st1.ToString(); row[k + "toi"] = sw1.EarliestTimeOfImpact.ToString("g6");
+                row[k + "contacts"] = sw1.Contacts.Count;
+                if (sw1.Contacts.Count > 0) { var c = sw1.Contacts[0]; row[k + "kind"] = c.Kind.ToString(); row[k + "pair_status"] = c.Result.Status.ToString(); row[k + "error_bound"] = c.Result.ErrorBound.ToString("g6"); if (exact) row[k + "exact_time"] = c.ExactTime.ToString(); }
+            }
+        } row["arap_probe"] = "path8";
         var sw0 = Stopwatch.StartNew(); bool inputClean = !MeshRepairMetrics.HasSelfIntersections(mesh); row["ms_input_check"] = sw0.ElapsedMilliseconds;
         row["input_clean"] = inputClean;
         if (!inputClean) { skipped = true; return; }
