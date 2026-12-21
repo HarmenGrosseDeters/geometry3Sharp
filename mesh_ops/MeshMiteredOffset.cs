@@ -603,6 +603,7 @@ namespace gs
 
             if (CanonicalInputOrderEnabled && ArrangementProvenanceHook == null)
                 canonicalize_input_order(ref workVerts, ref tris);
+            diagVerts = workVerts;
             if (!compute_in_work_frame(workVerts, tris, dWork, resolvedSelfOverlap: false,
                 out DMesh3 res, out bool booleanRoundingClean, out DMesh3 refWorkMesh, out List<(Vector3d a, Vector3d b)> refBoundaryEdges))
                 return false;
@@ -3443,9 +3444,19 @@ namespace gs
             if (ra != rb) parent[rb] = ra;
         }
 
+        // The diagonal of a side quad is chosen from the coordinates of the edge's endpoints (lexicographic), not from the vertex ids: collinear edges, which
+        // give overlapping coplanar walls, then agree on the direction of the diagonal whatever the numbering (ids along a line are arbitrary, and crossing
+        // diagonals of overlapping walls leave slivers below the degenerate area, #2764). Ties (coincident points) go by id.
+        [ThreadStatic] internal static Vector3d[] diagVerts;
+        static bool id_less(int a, int b)
+        {
+            if (diagVerts != null && a < diagVerts.Length && b < diagVerts.Length) { int c = compare_points(diagVerts[a], diagVerts[b]); if (c != 0) return c < 0; }
+            return a < b;
+        }
+
         static void append_canonical_quad(DMesh3 dst, int a0, int b0, int b1, int a1, int aId, int bId)
         {
-            if (aId < bId) {
+            if (id_less(aId, bId)) {
                 dst.AppendTriangle(a0, b0, b1);
                 dst.AppendTriangle(a0, b1, a1);
             } else {
@@ -4439,18 +4450,18 @@ namespace gs
                     int j = (i + 1) % k;
                     if (i == 0 && isNegSide) {
                         // Matches append_canonical_quad(va[1], vb[1], vb[0], va[0], idA, idB)
-                        f.Add(idA < idB ? new List<int> { 1, k + 1, k, 0 } : new List<int> { 0, 1, k + 1, k });
+                        f.Add(id_less(idA, idB) ? new List<int> { 1, k + 1, k, 0 } : new List<int> { 0, 1, k + 1, k });
                     } else if (i == k - 1) {
                         if (isNegSide) {
                             // Matches append_canonical_quad(vb[k-1], va[k-1], va[0], vb[0], idB, idA)
-                            f.Add(idB < idA ? new List<int> { 0, k, 2 * k - 1, k - 1 } : new List<int> { k - 1, 0, k, 2 * k - 1 });
+                            f.Add(id_less(idB, idA) ? new List<int> { 0, k, 2 * k - 1, k - 1 } : new List<int> { k - 1, 0, k, 2 * k - 1 });
                         } else {
                             // Matches append_canonical_quad(va[0], vb[0], vb[k-1], va[k-1], idA, idB)
-                            f.Add(idA < idB ? new List<int> { 0, k, 2 * k - 1, k - 1 } : new List<int> { k, 2 * k - 1, k - 1, 0 });
+                            f.Add(id_less(idA, idB) ? new List<int> { 0, k, 2 * k - 1, k - 1 } : new List<int> { k, 2 * k - 1, k - 1, 0 });
                         }
                     } else {
                         // Matches append_canonical_quad(vb[i], va[i], va[j], vb[j], idB, idA)
-                        f.Add(idB < idA ? new List<int> { k + i, i, j, k + j } : new List<int> { i, j, k + j, k + i });
+                        f.Add(id_less(idB, idA) ? new List<int> { k + i, i, j, k + j } : new List<int> { i, j, k + j, k + i });
                     }
                 }
                 return new ConvexPolyhedron(v, f);
