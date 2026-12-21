@@ -124,6 +124,89 @@ namespace geometry3Sharp.Tests
             double devOverCap = MeshOffset.band_deviation(input, tree, AboveAt(1.1, 66), d, tol, 1, false, out int uncOverCap, null, extraCertDepth: 3);
             Assert.Equal(66, uncOverCap);
             Assert.True(devOverCap > tol, $"Over certCap=65 expected skip: dev={devOverCap:R}");
+
+            // Distinguish /50 from /51: 100 tris gives cap = 64 + 100/50 = 66 (vs 65 with /51).
+            var m100Pass = AboveAt(1.1, 66);
+            for (int i = 0; i < 34; ++i) {
+                double dx = (i % 10) * 0.01;
+                double dy = (i / 10) * 0.01;
+                m100Pass.AppendTriangle(
+                    m100Pass.AppendVertex(new Vector3d(0.2 + dx, 0.2 + dy, 1.1)),
+                    m100Pass.AppendVertex(new Vector3d(0.21 + dx, 0.2 + dy, 1.1)),
+                    m100Pass.AppendVertex(new Vector3d(0.2 + dx, 0.21 + dy, 1.1)));
+            }
+            double dev100 = MeshOffset.band_deviation(input, tree, m100Pass, d, tol, 1, false, out int unc100, null, extraCertDepth: 3);
+            Assert.Equal(0, unc100);
+            Assert.True(dev100 <= tol, $"At 66/100 expected certification: dev={dev100:R}");
+        }
+
+        [Fact]
+        public void BandDeviation_ExtraCertDepth_RequiresThirdExtraLevel()
+        {
+            // AboveAt(1.1) has radius ~0.4: with maxDepth = 1 and tol = 0.035,
+            // depth 3 (r ~ 0.05) fails while depth 4 (1 + 3, r ~ 0.025) certifies. Kills ExtraCertifyDepth = 1 or 2.
+            DMesh3 input = UnitBox();
+            DMeshAABBTree3 tree = Tree(input);
+            DMesh3 surf = AboveAt(1.1);
+            const double d = 0.1, tol = 0.035;
+
+            double dev2 = MeshOffset.band_deviation(input, tree, surf, d, tol, 1, false, out int unc2, null, extraCertDepth: 2);
+            Assert.Equal(1, unc2);
+            Assert.True(dev2 > tol, $"Expected extraCertDepth=2 to fail: dev={dev2:R}");
+
+            double dev3 = MeshOffset.band_deviation(input, tree, surf, d, tol, 1, false, out int unc3, null, extraCertDepth: 3);
+            Assert.Equal(0, unc3);
+            Assert.True(dev3 <= tol, $"Expected extraCertDepth=3 to certify: dev={dev3:R}");
+        }
+
+        [Fact]
+        public void BandDeviation_ExtraCertDepth_BudgetCapsWorstCase_AndRespectsCancel()
+        {
+            DMesh3 input = UnitBox();
+            DMeshAABBTree3 tree = Tree(input);
+
+            // 65 flat triangles right on sd - d == tol (worst case: every leaf has centre <= tol < dev).
+            // Without leaf-only continuation + global eval budget, this would execute ~22.7M extra evaluations.
+            DMesh3 onTol = AboveAt(1.105, 65);
+            MeshOffset.BandEvaluationsForTests = 0;
+            double dev0 = MeshOffset.band_deviation(input, tree, onTol, 0.1, 0.005, 6, false, out int unc0, null, extraCertDepth: 0);
+            long evalsBase = MeshOffset.BandEvaluationsForTests;
+            Assert.Equal(65, unc0);
+
+            MeshOffset.BandEvaluationsForTests = 0;
+            double devCap = MeshOffset.band_deviation(input, tree, onTol, 0.1, 0.005, 6, false, out int uncCap, null, extraCertDepth: 3);
+            long evalsExtra = MeshOffset.BandEvaluationsForTests;
+            Assert.Equal(65, uncCap);
+            Assert.True(devCap > 0.005 && devCap <= dev0 + 1e-12);
+            Assert.True(evalsExtra - evalsBase <= 262144 + 65 * 85, $"Extra evals exceeded cap: extra={evalsExtra - evalsBase}");
+
+            // CancelF immediately skips extra certification (never falsely certifies).
+            double devCan = MeshOffset.band_deviation(input, tree, AboveAt(1.1), 0.1, 0.035, 1, false, out int uncCan, null, extraCertDepth: 3, cancelF: () => true);
+            Assert.Equal(1, uncCan);
+            Assert.True(devCan > 0.035);
+        }
+
+        [Fact]
+        public void BandDeviation_ExtraCertDepth_NoOverflowOrShallowerRerunAtMaxDepth12()
+        {
+            DMesh3 input = UnitBox();
+            DMeshAABBTree3 tree = Tree(input);
+            DMesh3 surf = AboveAt(1.106);
+
+            // maxDepth = int.MaxValue - 1 must not overflow maxDepth + extraCertDepth to negative.
+            double devMax = MeshOffset.band_deviation(input, tree, surf, 0.1, 0.005, int.MaxValue - 1, false, out int uncMax, null, extraCertDepth: 3);
+            Assert.Equal(1, uncMax);
+            Assert.True(devMax >= 0.006 - 1e-12);
+
+            // maxDepth = 12 must not re-run at a shallower depth or spend extra evaluations.
+            MeshOffset.BandEvaluationsForTests = 0;
+            MeshOffset.band_deviation(input, tree, surf, 0.1, 0.005, 12, false, out int uncBase, null, extraCertDepth: 0);
+            long baseEvals = MeshOffset.BandEvaluationsForTests;
+            MeshOffset.BandEvaluationsForTests = 0;
+            MeshOffset.band_deviation(input, tree, surf, 0.1, 0.005, 12, false, out int unc12, null, extraCertDepth: 3);
+            Assert.Equal(1, uncBase);
+            Assert.Equal(1, unc12);
+            Assert.Equal(baseEvals, MeshOffset.BandEvaluationsForTests);
         }
 
         [Fact]
@@ -190,7 +273,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", Invariance.Difference(first, o6.Result));
             Assert.Equal(BitConverter.DoubleToInt64Bits(firstDev), BitConverter.DoubleToInt64Bits(o6.BandDeviation));
 
-            // Representative 2^k exact frames (all scales + rotated/flipped frame) keep bit-identical mesh and scaled bound.
+            // Exact 2^k scale frames (2^-10, 2^10, plus any exact non-identity unit frame) keep bit-identical mesh and scaled bound.
             int checkedFrames = 0;
             bool sawDown = false, sawUp = false, sawUnit = false;
             foreach (Similarity sim in Similarity.All()) {
@@ -243,6 +326,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(MeshOffset.Status.NotResolved, o.ResultStatus);
             Assert.Null(o.Result);
             Assert.True(o.EarlyRefusedVolThickness);
+            Assert.Equal(0.0, o.SuggestedCellSize);
             Assert.False(o.BandCertified);
             Assert.False(o.SelfIntersectionFree);
             Assert.True(o.UsedCellSize > 0);
@@ -362,22 +446,47 @@ namespace geometry3Sharp.Tests
             DMesh3 slab = ThinSlab(0.05);
             double expected = SlabVolThick(0.05);
             foreach (Similarity sim in Similarity.All()) {
-                if (!sim.IsExact) continue;
                 DMesh3 m = Invariance.Transformed(slab, sim);
                 var o = new MeshOffset(m, sim.ApplyLength(-0.04)) { EarlyRefusalVolThicknessFactor = 0.8, UseParallel = false };
                 Assert.False(o.Compute(), sim.Name);
                 Assert.Equal(MeshOffset.Status.NotResolved, o.ResultStatus);
                 Assert.True(o.EarlyRefusedVolThickness, sim.Name);
-                Assert.Equal(expected * sim.Scale, o.VolumetricThickness, 11);
+                double want = expected * sim.Scale;
+                double rel = Math.Abs(o.VolumetricThickness - want) / want;
+                double tolRel = sim.IsExact ? 1e-12 : 1e-6;
+                Assert.True(rel <= tolRel, $"{sim.Name}: got={o.VolumetricThickness:R}, want={want:R}, rel={rel:R}");
             }
 
-            // Far from origin: centering keeps vol6 accurate despite 1e6 coordinates.
+            // Force recentering OFF so vc = 0.5*(Min+Max) is genuinely exercised at 1e6 coordinates (kills vc = Vector3d.Zero).
             DMesh3 shifted = TranslatedCopy(slab, new Vector3d(1e6, -1e6, 1e6));
-            var oShift = new MeshOffset(shifted, -0.04) { EarlyRefusalVolThicknessFactor = 0.8, UseParallel = false };
-            Assert.False(oShift.Compute());
-            Assert.Equal(MeshOffset.Status.NotResolved, oShift.ResultStatus);
-            Assert.True(oShift.EarlyRefusedVolThickness);
-            Assert.Equal(expected, oShift.VolumetricThickness, 10);
+            double prev = MeshOffset.RecentreExtentsForTests;
+            MeshOffset.RecentreExtentsForTests = double.PositiveInfinity;
+            try {
+                var oShift = new MeshOffset(shifted, -0.04) { EarlyRefusalVolThicknessFactor = 0.8, UseParallel = false };
+                Assert.False(oShift.Compute());
+                Assert.Equal(MeshOffset.Status.NotResolved, oShift.ResultStatus);
+                Assert.True(oShift.EarlyRefusedVolThickness);
+                Assert.True(Math.Abs(oShift.VolumetricThickness - expected) / expected <= 1e-9,
+                    $"got={oShift.VolumetricThickness:R}, want={expected:R}");
+            } finally {
+                MeshOffset.RecentreExtentsForTests = prev;
+            }
+        }
+
+        [Fact]
+        public void EarlyRefusal_TinyMeshLargeDistance_DoesNotUnderflow()
+        {
+            // Box [0, 1e-110]^3 with Distance = -1.0: without power-of-two scaling in EarlyRefusal, vol6 underflows to 0.0.
+            const double side = 1e-110;
+            DMesh3 tiny = DegenerateFamilies.Box(Vector3d.Zero, new Vector3d(side, side, side));
+            double expected = side / 3.0;
+            var o = new MeshOffset(tiny, -1.0) { EarlyRefusalVolThicknessFactor = 0.8, UseParallel = false };
+            Assert.False(o.Compute());
+            Assert.Equal(MeshOffset.Status.NotResolved, o.ResultStatus);
+            Assert.True(o.EarlyRefusedVolThickness);
+            Assert.Equal(0.0, o.SuggestedCellSize);
+            double rel = Math.Abs(o.VolumetricThickness - expected) / expected;
+            Assert.True(rel <= 1e-12, $"got={o.VolumetricThickness:R}, want={expected:R}, rel={rel:R}");
         }
     }
 }
