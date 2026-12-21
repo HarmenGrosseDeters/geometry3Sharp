@@ -96,12 +96,12 @@ static class Program
             double k0 = mid == "101952" ? 3.4409918649477604 : mid == "163739" ? 2.8441340341205374 : mid == "37402" ? 3.249011859822186 : 1.0;
             var cells = new List<double>();
             if (k0 == 1.0) cells.Add(1.0);
-            else for (int n = -3; n <= 3; ++n) cells.Add(BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(k0) + n));
+            else foreach (int n in new[] { -3, -2, 0, 1, 2 }) cells.Add(BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(k0) + n));
             for (int ci = 0; ci < cells.Count; ++ci)
-            for (int guard = ci == 0 ? 0 : 1; guard < 3; ++guard) {
-                string k = "s" + ci + (guard == 2 ? "strict_" : guard == 1 ? "on_" : "off_");
+            foreach (int guard in new[] { 0, 2, 3 }) {
+                string k = "s" + ci + (guard == 3 ? "alpha_" : guard == 2 ? "strict_" : guard == 1 ? "on_" : "off_");
                 double kk = cells[ci];
-                MeshAlphaWrap.Guard = guard; MeshAlphaWrap.GuardHits = 0; MeshAlphaWrap.EntryTrace = k0 != 1.0 ? new List<string>() : null;
+                MeshAlphaWrap.Guard = guard; MeshAlphaWrap.GuardHits = 0; MeshAlphaWrap.Reach = k0 != 1.0; MeshAlphaWrap.ReachText = null;
                 var rp = new MeshRobustRepair(new DMesh3(mesh)) { SafeRounding = rounding, WrapRelativeAlpha = 300 / kk, WrapRelativeOffset = 3000 / kk };
                 var swc = Stopwatch.StartNew();
                 bool okc = rp.Apply();
@@ -109,6 +109,7 @@ static class Program
                 row[k + "ok"] = okc;
                 row[k + "hits"] = MeshAlphaWrap.GuardHits;
                 if (MeshAlphaWrap.EntryTrace != null) row[k + "entries"] = string.Join(" | ", MeshAlphaWrap.EntryTrace);
+                if (MeshAlphaWrap.ReachText != null) row[k + "reach"] = MeshAlphaWrap.ReachText;
                 row[k + "path"] = rp.ResultPath.ToString();
                 row[k + "iou"] = rp.RepairVolumeIoU;
                 DMesh3 rm = rp.Mesh;

@@ -246,7 +246,9 @@ namespace gs
                 applyBody = k => apply_gate(roundKept[k]);
                 pushBody = k => compute_pushes(roundKept[k]);
             }
-            return carve_rounds_loop();
+            var rst = carve_rounds_loop();
+            if (Reach) { ReachText = null; reach_report(); }
+            return rst;
         }
 
         WrapStatus carve_rounds_loop()
@@ -609,6 +611,36 @@ namespace gs
                     EntryTrace.Add($"w={r.Item2:F2} from={r.Item4:F2} min={r.Item5:F2} to={r.Item6:F2} phi={r.Item7:F2} steiner={steiner}");
             }
         }
+        /// <summary> probe: outside volume (share of the box) and cells reachable from the box while the ball's center keeps t alpha from the input </summary>
+        public static string ReachText;
+        /// <summary> probe </summary>
+        public static bool Reach;
+        void reach_report()
+        {
+            var ts = new[] { 0.0, 0.5, 0.89, 0.95, 1.0, 1.05, 1.11, 1.3 };
+            var sb = new System.Text.StringBuilder();
+            double boxV = dt.Box.Volume;
+            foreach (double t in ts) {
+                var seen = new HashSet<int>(); var st = new Stack<int>();
+                foreach (int c in dt.CellIndices())
+                    if (label[c] == Outside)
+                        for (int i = 0; i < 4; ++i) if (dt.Neighbour(c, i) < 0) { if (seen.Add(c)) st.Push(c); break; }
+                double vol = 0; long n = 0;
+                while (st.Count > 0) {
+                    int c = st.Pop(); n++;
+                    var cv = dt.GetCell(c); Vector3d a = dt.GetVertex(cv.a);
+                    vol += Math.Abs((dt.GetVertex(cv.b) - a).Dot((dt.GetVertex(cv.c) - a).Cross(dt.GetVertex(cv.d) - a))) / 6;
+                    for (int i = 0; i < 4; ++i) {
+                        int m = dt.Neighbour(c, i);
+                        if (m < 0 || label[m] != Outside || seen.Contains(m)) continue;
+                        if (t > 0) { dual_edge(m, dt.FacetTo(m, c), out Vector3d from, out Vector3d to); if (oracle.FirstEntry(from, to, t * alpha) >= 0) continue; }
+                        seen.Add(m); st.Push(m);
+                    }
+                }
+                sb.Append(System.FormattableString.Invariant($"{t}:{vol / boxV:F4}/{n} "));
+            }
+            ReachText = sb.ToString();
+        }
         /// <summary> probe </summary>
         public static int Guard = 0;
         /// <summary> probe </summary>
@@ -617,9 +649,9 @@ namespace gs
         {
             p = Vector3d.Zero;
             
-            double r = alpha_at(c, i) - offset;
+            double r = Guard == 3 ? alpha_at(c, i) : alpha_at(c, i) - offset;
             if (!(r > 2 * offset)) return false;
-            if (Guard != 2 && !(oracle.Distance(to) >= r)) return false;
+            if (Guard < 2 && !(oracle.Distance(to) >= r)) return false;
             double t = oracle.FirstEntry(from, to, r);
             if (t < 0) return false;
             Interlocked.Increment(ref GuardHits);
