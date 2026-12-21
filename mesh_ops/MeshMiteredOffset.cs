@@ -283,6 +283,8 @@ namespace gs
         public int PolyhedraCount { get; private set; }
         /// <summary> Number of world-coordinate positions with duplicated vertices in <see cref="Result"/> (exact touching contacts). </summary>
         public int Contacts { get; private set; }
+        /// <summary> (#2363) Number of clipped corners built with the unrelaxed edge planes in the last Compute(), because the relaxed ones let the corner grow to the clipping box. </summary>
+        internal int UnrelaxedCornerCount { get; private set; }
         /// <summary> True when <see cref="SafeRounding"/> verified the result free of rounding defects. </summary>
         public bool RoundingClean { get; private set; }
 
@@ -495,6 +497,7 @@ namespace gs
             BisectorCapVertexCount = 0;
             BisectorNonPositiveCells = 0;
             ConvexC1CornerCount = 0;
+            UnrelaxedCornerCount = 0;
             ConvexC1FallbackCount = 0;
             OctreeDroppedPrisms = 0;
             OctreeDroppedWedges = 0;
@@ -745,6 +748,7 @@ namespace gs
             refWorkMesh = null;
             refBoundaryEdges = null;
             ConvexC1CornerCount = 0;
+            UnrelaxedCornerCount = 0;
             ConvexC1FallbackCount = 0;
             OctreeDroppedPrisms = 0;
             OctreeDroppedWedges = 0;
@@ -1220,6 +1224,7 @@ namespace gs
                 ? compute_c1_non_planar_patch_verts(nv, workVerts, tris, faceNormal, patchId, patchFaces, convexNoiseWork)
                 : null;
 
+            int unrelaxedCorners = 0;
             thinRimCornerLost = false;
             // 3. Per-(vertex, umbrella) mitered convex corner polyhedra: strictly convex interior Tier-1 vertices use
             //    C1 Voronoi-cone cells with exact W(e) end-cap matching (unsnapSlab == 0), failing closed to legacy;
@@ -1259,7 +1264,7 @@ namespace gs
                             }
                         } else if (emit_vertex_corner_clipped(combined, v, umb, umbSet, workVerts, tris, faceNormal, patchId, +1.0,
                             posExtraPlanes, bndAtV, dWork, MiterLimit, ref nonPositivePolyhedron, combinedKinds, pplanes,
-                            certifiedOctree, out droppedCorner)) {
+                            certifiedOctree, out droppedCorner, ref unrelaxedCorners)) {
                             if (droppedCorner) {
                                 OctreeDroppedCorners++;
                             } else {
@@ -1288,7 +1293,7 @@ namespace gs
                             }
                         } else if (emit_vertex_corner_clipped(combined, v, umb, umbSet, workVerts, tris, faceNormal, patchId, -1.0,
                             negExtraPlanes, bndAtV, dWork, MiterLimit, ref nonPositivePolyhedron, combinedKinds, pplanes,
-                            certifiedOctree, out droppedCorner)) {
+                            certifiedOctree, out droppedCorner, ref unrelaxedCorners)) {
                             if (droppedCorner) {
                                 OctreeDroppedCorners++;
                             } else {
@@ -1302,6 +1307,7 @@ namespace gs
                     }
                 }
             }
+            UnrelaxedCornerCount = unrelaxedCorners;
             if (trackProv) {
                 cornerPolyCount = polyCount - prismPolyCount - wedgePolyCount;
                 fill_kinds_to(combinedKinds, combined.MaxTriangleID, (byte)OffsetPrimitiveKind.CornerOuter);
@@ -3988,7 +3994,7 @@ namespace gs
             Vector3d[] workVerts, List<Index3i> tris, Vector3d[] faceNormals, int[] patchId, double side,
             List<(Vector3d n, double rhs)> extraPlanes, List<(int tri, int otherVert, int oppVert)> bndAtV,
             double d, double miterLimit, ref bool nonPositivePolyhedron, List<byte> outTriKinds, PatchPlanes pp,
-            CertifiedOctree dropOctree, out bool droppedByOctree)
+            CertifiedOctree dropOctree, out bool droppedByOctree, ref int unrelaxedCorners)
         {
             droppedByOctree = false;
             // 1. Collect deduplicated face normals and extra bevel/partner planes for this umbrella.
@@ -4214,27 +4220,49 @@ namespace gs
                         double proj = edgePlanes[e].dir.Dot(p);
                         if (proj > edgePlanes[e].rhs) {
                             double relaxed = Math.Min(edgePlanes[e].maxLenNorm, proj + 0.02);
-                            if (relaxed > edgePlanes[e].rhs)
+                            if (relaxed > edgePlanes[e].rhs) {
+                                if (ReferenceEquals(edgePlanes, rawEdgePlanes))
+                                    edgePlanes = new List<(Vector3d dir, double rhs, double maxLenNorm)>(rawEdgePlanes);
                                 edgePlanes[e] = (edgePlanes[e].dir, relaxed, edgePlanes[e].maxLenNorm);
+                            }
                         }
                     }
                 }
             }
 
-            // 4. Clip by incident edge half-spaces.
-            for (int i = 0; i < edgePlanes.Count; ++i) {
-                if (!clip_corner(edgePlanes[i].dir, edgePlanes[i].rhs, clipEps, slabKind))
+            // 4. Clip by incident edge half-spaces. 5. Reject unbounded saddle corners (any surviving vertex reaching the artificial box boundary).
+            List<int> used = null;
+            bool clip_edges_bounded(List<(Vector3d dir, double rhs, double maxLenNorm)> clips)
+            {
+                for (int i = 0; i < clips.Count; ++i) {
+                    if (!clip_corner(clips[i].dir, clips[i].rhs, clipEps, slabKind))
+                        return false;
+                }
+                used = poly.CollectUsedVertexIndices();
+                if (used.Count < 4)
                     return false;
+                for (int i = 0; i < used.Count; ++i) {
+                    Vector3d p = poly.Verts[used[i]];
+                    if (Math.Abs(p.x) >= boundLimit || Math.Abs(p.y) >= boundLimit || Math.Abs(p.z) >= boundLimit)
+                        return false;
+                }
+                return true;
             }
-
-            // 5. Reject unbounded saddle corners (any surviving vertex reaching the artificial box boundary).
-            var used = poly.CollectUsedVertexIndices();
-            if (used.Count < 4)
-                return false;
-            for (int i = 0; i < used.Count; ++i) {
-                Vector3d p = poly.Verts[used[i]];
-                if (Math.Abs(p.x) >= boundLimit || Math.Abs(p.y) >= boundLimit || Math.Abs(p.z) >= boundLimit)
+            bool relaxedEdges = !ReferenceEquals(edgePlanes, rawEdgePlanes);
+            ConvexPolyhedron beforeEdges = relaxedEdges ? poly.Copy() : null;
+            int absOpsBefore = absOps != null ? absOps.Count : 0;
+            if (!clip_edges_bounded(edgePlanes)) {
+                // (#2363) Where the face normals of the umbrella lie nearly on one great circle (a vertex of a finely faceted cylinder, or of a crease that bends slightly), or
+                // where a shifted patch plane meets a nearly parallel one, the common point of three of the planes lies far out along an edge. The edge planes relaxed to reach it
+                // let the polyhedron grow to the box, and without a corner the vertex stays exposed: a gap down to the input surface. Coverage does not need the relaxation (part 2
+                // of the argument above holds at the unrelaxed rhs), so the corner is built with the unrelaxed edge planes; it is a subset of the relaxed one.
+                if (!relaxedEdges)
                     return false;
+                poly = beforeEdges;
+                if (absOps != null) absOps.RemoveRange(absOpsBefore, absOps.Count - absOpsBefore);
+                if (!clip_edges_bounded(rawEdgePlanes))
+                    return false;
+                unrelaxedCorners++;
             }
 
             // 6. Final symmetric bevel clamp for corners that did not already receive a bevel cap in Step 3:
@@ -4372,6 +4400,12 @@ namespace gs
                 Verts = verts;
                 Faces = faces;
                 FaceKinds = faceKinds;
+            }
+
+            /// <summary> an independent copy (the face lists are shared: a clip replaces them and never edits one in place) </summary>
+            public ConvexPolyhedron Copy()
+            {
+                return new ConvexPolyhedron(new List<Vector3d>(Verts), new List<List<int>>(Faces), FaceKinds != null ? new List<byte>(FaceKinds) : null);
             }
 
             public static ConvexPolyhedron CreateBox(double b, bool trackKinds = false, byte initialKind = 0)
