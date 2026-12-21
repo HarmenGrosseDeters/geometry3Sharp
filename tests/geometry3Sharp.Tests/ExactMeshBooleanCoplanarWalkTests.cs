@@ -207,6 +207,24 @@ namespace geometry3Sharp.Tests
                 == Snapshot(Run(meshes, ExactMeshBoolean.Operations.Union, Mode.Default, regions: true)));
         }
 
+        [Fact]
+        public void WithRegionClipping_AnActivePlaneDoesNotStopTheWalkElsewhere()
+        {
+            // the self-overlapping fans sit far above the active plane of the plate and the fine box: they must still walk
+            DMesh3 a = Cylinder(10);
+            var fans = new DMesh3(a);
+            MeshEditor.Append(fans, Shifted(a, 0));
+            MeshTransforms.Translate(fans, new Vector3d(0, 0, 100));
+            DMesh3[] plate = PlateWithBoxesAndFineBox();
+            var both = new DMesh3(plate[0]);
+            MeshEditor.Append(both, fans);
+            long Tests(DMesh3[] m, Mode mode) => Run(m, ExactMeshBoolean.Operations.Union, mode, regions: true).Counts["coplanar_tests"];
+            long saved = Tests(new[] { fans }, Mode.Scan) - Tests(new[] { fans }, Mode.Default);
+            long savedBesideThePlane = Tests(new[] { both, plate[1] }, Mode.Scan) - Tests(new[] { both, plate[1] }, Mode.Default);
+            Assert.True(saved > 0 && savedBesideThePlane * 2 > saved, saved + " tests saved alone, " + savedBesideThePlane + " beside the active plane");
+            AssertWalkEqualsScan(new[] { both, plate[1] }, ExactMeshBoolean.Operations.Union, "fans beside an active plane");
+        }
+
         public static IEnumerable<object[]> Cases()
         {
             foreach (ExactMeshBoolean.Operations op in new[] { ExactMeshBoolean.Operations.Union, ExactMeshBoolean.Operations.Intersection, ExactMeshBoolean.Operations.Difference }) {
