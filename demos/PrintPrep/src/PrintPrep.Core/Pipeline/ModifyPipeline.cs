@@ -216,6 +216,35 @@ public static class ModifyPipeline
         }
     }
 
+    // PROBE (#3108 follow-up, model 78533): per component triangle count, signed volume and bounds, and the components the nonzero rule would reverse
+    static void Diag(string tag, DMesh3 m)
+    {
+        var cc = new MeshConnectedComponents(m);
+        cc.FindConnectedT();
+        Vector3d c0 = m.GetBounds().Center;
+        var flips = MeshPostRepairCleanup.FindInvertedComponents(m);
+        var flipSet = new HashSet<int>();
+        foreach (var f in flips) foreach (int t in f) flipSet.Add(t);
+        int k = 0;
+        foreach (var comp in cc.Components)
+        {
+            double vol = 0; int open = 0;
+            foreach (int t in comp.Indices)
+            {
+                Index3i tr = m.GetTriangle(t);
+                Vector3d a = m.GetVertex(tr.a) - c0, b = m.GetVertex(tr.b) - c0, c = m.GetVertex(tr.c) - c0;
+                vol += a.Dot(b.Cross(c)) / 6.0;
+                Index3i te = m.GetTriEdges(t);
+                if (m.IsBoundaryEdge(te.a) || m.IsBoundaryEdge(te.b) || m.IsBoundaryEdge(te.c)) ++open;
+            }
+            var box = AxisAlignedBox3d.Empty;
+            foreach (int t in comp.Indices) box.Contain(m.GetTriBounds(t));
+            bool flagged = comp.Indices.Length > 0 && flipSet.Contains(comp.Indices[0]);
+            Console.Error.WriteLine($"REDUCEDIAG {tag} comp{k++} tris={comp.Indices.Length} vol={vol:R} open_tris={open} flagged_inverted={flagged} box=({box.Min.x:R},{box.Min.y:R},{box.Min.z:R})-({box.Max.x:R},{box.Max.y:R},{box.Max.z:R})");
+        }
+        Console.Error.WriteLine($"REDUCEDIAG {tag} components={cc.Components.Count} notclean=\"{MeshRobustRepair.NotCleanReason(m, true)}\"");
+    }
+
     public static SimplifyStageResult ApplyReduce(DMesh3 mesh, double targetFraction = 0.75)
     {
         var sw = Stopwatch.StartNew();
@@ -229,8 +258,10 @@ public static class ModifyPipeline
                 PreventSelfIntersections = true,
                 MinCollapseTriangleQuality = 0.05
             };
+            Diag("before", copy);
             reducer.ReduceToTriangleCount(targetTris);
             sw.Stop();
+            Diag("after", copy);
 
             CleanlinessCheckResult clean = MeshCleanlinessOracle.Check(copy, checkSelfIntersections: true);
             return new SimplifyStageResult(
