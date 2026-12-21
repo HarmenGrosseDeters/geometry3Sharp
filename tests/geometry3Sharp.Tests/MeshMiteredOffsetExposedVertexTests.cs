@@ -12,7 +12,8 @@ namespace geometry3Sharp.Tests
     /// (#2363) A vertex whose face normals lie nearly on one great circle (a vertex of a finely faceted cylinder, or of a crease that bends slightly) got no corner polyhedron: three of
     /// its offset planes, or two and the miter cap, meet many d away along an edge, the edge planes relaxed to reach that point let the corner grow to the clipping box, and it was
     /// dropped. The wedges there have different end caps, so a gap down to the vertex stayed open: Failed, "result vertex distance (0*d) is below offset distance bound (0.9*d)".
-    /// Four Thingi10K models (697213, 697216, 196209, 1482990) refused with the same angle lists. Public API only (runs against the base library too).
+    /// Four Thingi10K models (697213, 697216, 196209, 1482990) refused with the same angle lists. A vertex a little off a straight ridge lost its corner the same way, through the
+    /// overlap margin of its two nearly opposite edges. Public API only (runs against the base library too).
     /// </summary>
     public class MeshMiteredOffsetExposedVertexTests
     {
@@ -29,6 +30,12 @@ namespace geometry3Sharp.Tests
             new[] { new Vector3d(0, 0, 0), new Vector3d(0.55, -0.91, -0.02), new Vector3d(0, 2.01, 0), new Vector3d(-0.53, 1.41, -0.05), new Vector3d(-0.53, 0.98, -0.05), new Vector3d(0, 0, -3.15) },
             // 12.2 168.5 156.4
             new[] { new Vector3d(0, 0, 0), new Vector3d(0, -6.72, 0), new Vector3d(0.56, 4.88, -0.08), new Vector3d(-0.28, -4.91, -0.02), new Vector3d(0, 0, -2.66) },
+            // two ridges: the edges to the first and the last ring vertex are nearly opposite (179.95 and 179.77 degrees)
+            new[] { new Vector3d(0, 0, 0), new Vector3d(-0.001, -1.23, 0), new Vector3d(1.297, -0.71, -0.21), new Vector3d(0, 2.75, 0), new Vector3d(0.218, -0.31, -2) },
+            new[] { new Vector3d(0, 0, 0), new Vector3d(-0.005, -2.05, 0.04), new Vector3d(0.671, -1.61, -0.24), new Vector3d(1.288, 0.63, -0.23), new Vector3d(-0.003, 2.1, -0.04), new Vector3d(-0.864, -0.49, -2) },
+            // two ridges next to a nearly flat fan (shifted patch planes); see Outward_RidgeNextToShiftedPatch
+            new[] { new Vector3d(0, 0, 0), new Vector3d(-0.001208, -1.021994, 4.8491318750955894E-05), new Vector3d(1.088929, -1.337071, -0.04266120751408193), new Vector3d(1.346443, -0.191827, -0.05281506726294612), new Vector3d(0.684855, 1.258182, -0.026905679635480448), new Vector3d(-0.001212, 1.328969, -8.944397344015876E-06), new Vector3d(0.115345, -0.136383, -2) },
+            new[] { new Vector3d(0, 0, 0), new Vector3d(-1.4E-05, -2.778774, 1.3137861181737973E-06), new Vector3d(1.479679, -2.94059, -0.25513903151565204), new Vector3d(1.114381, -2.114663, -0.19210396957058334), new Vector3d(0.564491, -0.041055, -0.09732111238876474), new Vector3d(-9E-05, 1.136111, 9.450006912746997E-06), new Vector3d(-0.527155, -0.222507, -2) },
         };
 
         static DMesh3 Shape(int i)
@@ -79,7 +86,7 @@ namespace geometry3Sharp.Tests
 
         public static IEnumerable<object[]> Cases()
         {
-            for (int i = 0; i < Shapes.Length; ++i)
+            for (int i = 0; i < 6; ++i)
                 foreach (double d in new[] { 0.02, 0.05, 0.1 })
                     yield return new object[] { i, d };
         }
@@ -100,6 +107,40 @@ namespace geometry3Sharp.Tests
             DMesh3 m = Cavity(shape);
             Assert.True(m.IsClosed());
             AssertGoodOffset(Run(m, Inward, d), m, $"cavity {shape} d {d}");
+        }
+
+        // Shape 6: the corner needs the largest overlap margin that bounds it (with the smallest one a gap stays open: "below 0.9 d").
+        // Shape 7: the corner must end within the miter limit (a bounded but longer tip: "exceeds mitered offset bound").
+        [Theory]
+        [InlineData(6, 0.021)]
+        [InlineData(7, 0.068)]
+        public void Outward_RidgeNextToShiftedPatch(int shape, double d)
+        {
+            DMesh3 m = Shape(shape);
+            AssertGoodOffset(Run(m, Outward, d), m, $"shape {shape} d {d}");
+        }
+
+        // The corner of a vertex a little off a straight ridge must not stick out over the steep side: with the full overlap margin it is a flat tip several d long between the two nearly
+        // opposite edges. The angle between the top and the steep side is near 90 degrees, so the offset stays within 2 d of the input there.
+        [Theory]
+        [InlineData(4, 0.02)]
+        [InlineData(4, 0.05)]
+        [InlineData(4, 0.112)]
+        [InlineData(5, 0.02)]
+        [InlineData(5, 0.036)]
+        [InlineData(5, 0.1)]
+        public void Outward_RidgeVertexCornerHasNoTip(int shape, double d)
+        {
+            DMesh3 m = Shape(shape);
+            MeshMiteredOffset op = Run(m, Outward, d);
+            Assert.True(op.Status == MeshMiteredOffset.OffsetStatus.Success, op.Error);
+            var tree = new DMeshAABBTree3(m, true);
+            foreach (int v in op.Result.VertexIndices()) {
+                Vector3d p = op.Result.GetVertex(v);
+                if (p.Length > 6 * d) continue;   // vertex 0 is the origin
+                tree.FindNearestTriangleByClosestPoint(p, out double dist);
+                Assert.True(dist <= 2 * d, "vertex at " + dist / d + " d");
+            }
         }
 
         // the same corner whatever the frame; the power-of-two scalings bit for bit

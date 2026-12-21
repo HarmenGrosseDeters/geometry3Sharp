@@ -283,8 +283,8 @@ namespace gs
         public int PolyhedraCount { get; private set; }
         /// <summary> Number of world-coordinate positions with duplicated vertices in <see cref="Result"/> (exact touching contacts). </summary>
         public int Contacts { get; private set; }
-        /// <summary> (#2363) Number of clipped corners built with the unrelaxed edge planes in the last Compute(), because the relaxed ones let the corner grow to the clipping box. </summary>
-        internal int UnrelaxedCornerCount { get; private set; }
+        /// <summary> (#2363) Number of clipped corners in the last Compute() that had grown to the clipping box and were cut back by tighter edge planes. </summary>
+        internal int CutBackCornerCount { get; private set; }
         /// <summary> True when <see cref="SafeRounding"/> verified the result free of rounding defects. </summary>
         public bool RoundingClean { get; private set; }
 
@@ -497,7 +497,7 @@ namespace gs
             BisectorCapVertexCount = 0;
             BisectorNonPositiveCells = 0;
             ConvexC1CornerCount = 0;
-            UnrelaxedCornerCount = 0;
+            CutBackCornerCount = 0;
             ConvexC1FallbackCount = 0;
             OctreeDroppedPrisms = 0;
             OctreeDroppedWedges = 0;
@@ -748,7 +748,7 @@ namespace gs
             refWorkMesh = null;
             refBoundaryEdges = null;
             ConvexC1CornerCount = 0;
-            UnrelaxedCornerCount = 0;
+            CutBackCornerCount = 0;
             ConvexC1FallbackCount = 0;
             OctreeDroppedPrisms = 0;
             OctreeDroppedWedges = 0;
@@ -1224,7 +1224,7 @@ namespace gs
                 ? compute_c1_non_planar_patch_verts(nv, workVerts, tris, faceNormal, patchId, patchFaces, convexNoiseWork)
                 : null;
 
-            int unrelaxedCorners = 0;
+            int cutBackCorners = 0;
             thinRimCornerLost = false;
             // 3. Per-(vertex, umbrella) mitered convex corner polyhedra: strictly convex interior Tier-1 vertices use
             //    C1 Voronoi-cone cells with exact W(e) end-cap matching (unsnapSlab == 0), failing closed to legacy;
@@ -1264,7 +1264,7 @@ namespace gs
                             }
                         } else if (emit_vertex_corner_clipped(combined, v, umb, umbSet, workVerts, tris, faceNormal, patchId, +1.0,
                             posExtraPlanes, bndAtV, dWork, MiterLimit, ref nonPositivePolyhedron, combinedKinds, pplanes,
-                            certifiedOctree, out droppedCorner, ref unrelaxedCorners)) {
+                            certifiedOctree, out droppedCorner, ref cutBackCorners)) {
                             if (droppedCorner) {
                                 OctreeDroppedCorners++;
                             } else {
@@ -1293,7 +1293,7 @@ namespace gs
                             }
                         } else if (emit_vertex_corner_clipped(combined, v, umb, umbSet, workVerts, tris, faceNormal, patchId, -1.0,
                             negExtraPlanes, bndAtV, dWork, MiterLimit, ref nonPositivePolyhedron, combinedKinds, pplanes,
-                            certifiedOctree, out droppedCorner, ref unrelaxedCorners)) {
+                            certifiedOctree, out droppedCorner, ref cutBackCorners)) {
                             if (droppedCorner) {
                                 OctreeDroppedCorners++;
                             } else {
@@ -1307,7 +1307,7 @@ namespace gs
                     }
                 }
             }
-            UnrelaxedCornerCount = unrelaxedCorners;
+            CutBackCornerCount = cutBackCorners;
             if (trackProv) {
                 cornerPolyCount = polyCount - prismPolyCount - wedgePolyCount;
                 fill_kinds_to(combinedKinds, combined.MaxTriangleID, (byte)OffsetPrimitiveKind.CornerOuter);
@@ -3994,7 +3994,7 @@ namespace gs
             Vector3d[] workVerts, List<Index3i> tris, Vector3d[] faceNormals, int[] patchId, double side,
             List<(Vector3d n, double rhs)> extraPlanes, List<(int tri, int otherVert, int oppVert)> bndAtV,
             double d, double miterLimit, ref bool nonPositivePolyhedron, List<byte> outTriKinds, PatchPlanes pp,
-            CertifiedOctree dropOctree, out bool droppedByOctree, ref int unrelaxedCorners)
+            CertifiedOctree dropOctree, out bool droppedByOctree, ref int cutBackCorners)
         {
             droppedByOctree = false;
             // 1. Collect deduplicated face normals and extra bevel/partner planes for this umbrella.
@@ -4241,20 +4241,29 @@ namespace gs
             if (used.Count < 4)
                 return false;
             if (reaches_box(poly, used, boundLimit)) {
-                // (#2363) Where the face normals of the umbrella lie nearly on one great circle (a vertex of a finely faceted cylinder, or of a crease that bends slightly), or
-                // where a shifted patch plane meets a nearly parallel one, the common point of three of the planes lies far out along an edge, and the edge planes relaxed to
-                // reach it let the polyhedron grow to the box. Without a corner the vertex stays exposed: a gap down to the input surface. Coverage does not need the relaxation
-                // (part 2 of the argument above holds at the unrelaxed rhs), so the corner is cut back with the unrelaxed edge planes; only a corner that is still unbounded is rejected.
-                if (ReferenceEquals(edgePlanes, rawEdgePlanes))
-                    return false;
-                for (int i = 0; i < rawEdgePlanes.Count; ++i) {
-                    if (!clip_corner(rawEdgePlanes[i].dir, rawEdgePlanes[i].rhs, clipEps, slabKind))
+                // (#2363) Two kinds of vertex let the polyhedron grow to the box:
+                //   - the face normals of the umbrella lie nearly on one great circle (a vertex of a finely faceted cylinder, or of a crease that bends slightly), or a shifted
+                //     patch plane meets a nearly parallel one: the common point of three planes lies far out along an edge, and the edge planes were relaxed to reach it;
+                //   - two edges of the vertex are nearly opposite (a vertex a little off a straight ridge): the overlap margin of their edge planes opens a long flat tip between them.
+                // Without a corner the vertex stays exposed: a gap down to the input surface. Coverage does not need the relaxation (part 2 of the argument above holds at the unrelaxed
+                // rhs), so the corner is cut back with the unrelaxed edge planes, then with 1/8, 1/64, ... of their margin until it ends within the miter limit (a longer tip sticks out
+                // of the offset). The largest margin that does it is taken: with a tiny margin alone, gaps of 0.6 to 0.8 d stayed at vertices next to shifted patch planes (a sweep, 5 of
+                // 217 vertices). The margin stays positive (part 3). A corner that is unbounded at the smallest margin is rejected.
+                double margin = 1.0;
+                for (int step = 0; step < CornerMarginSteps; ++step, margin *= 0.125) {
+                    for (int i = 0; i < rawEdgePlanes.Count; ++i) {
+                        if (!clip_corner(rawEdgePlanes[i].dir, rawEdgePlanes[i].rhs * margin, clipEps, slabKind))
+                            return false;
+                    }
+                    used = poly.CollectUsedVertexIndices();
+                    if (used.Count < 4)
                         return false;
+                    if (max_reach(poly, used) <= miterLimit * (1.0 + 1e-5))
+                        break;
                 }
-                used = poly.CollectUsedVertexIndices();
-                if (used.Count < 4 || reaches_box(poly, used, boundLimit))
+                if (reaches_box(poly, used, boundLimit))
                     return false;
-                unrelaxedCorners++;
+                cutBackCorners++;
             }
 
             // 6. Final symmetric bevel clamp for corners that did not already receive a bevel cap in Step 3:
@@ -4288,6 +4297,17 @@ namespace gs
             }
             return poly.EmitScaled(dst, vPos, d, ref nonPositivePolyhedron, minVol6: 1e-12, outTriKinds: outTriKinds,
                 dropOctree: dropOctree, droppedByOctree: out droppedByOctree);
+        }
+
+        // Overlap margins tried for a corner that has to be cut back: 1, 1/8, ..., 1/4096 of the margin of its edge planes.
+        const int CornerMarginSteps = 5;
+
+        static double max_reach(ConvexPolyhedron poly, List<int> used)
+        {
+            double max = 0;
+            for (int i = 0; i < used.Count; ++i)
+                max = Math.Max(max, poly.Verts[used[i]].Length);
+            return max;
         }
 
         static bool reaches_box(ConvexPolyhedron poly, List<int> used, double boundLimit)

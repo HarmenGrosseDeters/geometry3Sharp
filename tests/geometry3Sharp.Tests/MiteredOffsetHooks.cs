@@ -13,8 +13,8 @@ namespace geometry3Sharp.Tests
         /// <summary> sets <c>CanonicalInputOrderEnabled</c> (#2764): the work mesh is renumbered by coordinates before anything is built </summary>
         public static void SetCanonicalInputOrder(MeshMiteredOffset op, bool enabled) { op.CanonicalInputOrderEnabled = enabled; }
 
-        /// <summary> the number of corners the last Compute() built with the unrelaxed edge planes (#2363) </summary>
-        public static int UnrelaxedCornerCount(MeshMiteredOffset op) { return op.UnrelaxedCornerCount; }
+        /// <summary> the number of corners the last Compute() cut back by tighter edge planes (#2363) </summary>
+        public static int CutBackCornerCount(MeshMiteredOffset op) { return op.CutBackCornerCount; }
 
         /// <summary> sets the #2363 probe switches (process-wide, default off; for one-case-per-process tools): the wedge apex shift for a wedge with one shifted face, and the corner polyhedron clipped in the absolute frame </summary>
         public static void SetProbeSwitches(bool wedgeApexShift, bool cornerAbsoluteFrame)
