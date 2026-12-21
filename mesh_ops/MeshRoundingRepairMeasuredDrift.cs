@@ -34,11 +34,18 @@ namespace g3
         // the same. A result without a defect before this stage is the same with it, bit for bit
         void measured_stage(ref List<Index2i> pairs, ref List<int> bad)
         {
-            for (int round = 0; round < MaxMeasuredRounds && (bad.Count > 0 || pairs.Count > 0) && stopped == false; ++round) {
+            // (a repair at its effort limit is over: no records would help it)
+            if (EvaluationLimitReached)
+                return;
+            long evaluationsBefore = maxEvaluations, pairsBefore = pairBudget;
+            for (int round = 0; round < MaxMeasuredRounds && (bad.Count > 0 || pairs.Count > 0) && EvaluationLimitReached == false; ++round) {
                 int defects = bad.Count + pairs.Count;
                 if (measure_drift(bad, pairs) == false)
-                    return;
+                    break;
                 MeasuredDriftRounds++;
+                // (a budget of its own, for the defects that are left)
+                maxEvaluations = evaluations + 10000 + (long)MaxEvaluationsPerDefect * defects;
+                pairBudget = pairTests + part_pair_budget(pairs, bad) / 4;
                 repair_passes(ref pairs, ref bad);
                 for (int k = 0; k < MaxSearchRounds && (bad.Count > 0 || pairs.Count > 0) && stopped == false && position_search(bad, pairs) > 0; ++k) {
                     bad = degenerate_triangles();
@@ -48,8 +55,12 @@ namespace g3
                 if (JointSearch && NoJointSearchOnThisThread == false && bad.Count > 0 && stopped == false)
                     joint_stage(ref pairs, ref bad);
                 if (bad.Count + pairs.Count >= defects)
-                    return;
+                    break;
             }
+            // (its limit is not the repair's: the edits before it ended by themselves, and what EvaluationLimitReached says is said of them)
+            maxEvaluations = evaluationsBefore;
+            pairBudget = pairsBefore;
+            EvaluationLimitReached = StoppedByPairTests = false;
         }
 
         // replaces the records around the defects by measured ones, component by component; true if any was replaced
