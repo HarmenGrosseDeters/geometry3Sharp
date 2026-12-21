@@ -94,6 +94,23 @@ namespace geometry3Sharp.Tests
             Assert.InRange(f.MaxBoundaryVertexToInput, 0.9 * distance, 1.1 * distance);
         }
 
+        // every run reports it, and a run without a result does not keep the one before
+        [Fact]
+        public void Compute_ReportsFidelity_OfEveryRun()
+        {
+            DMesh3 box = Box(new Vector3d(4, 2, 1));
+            var op = new MeshTetrahedralization(box) { RelativeAlpha = 10, CreaseAngleDegrees = 30 };
+            Assert.Null(op.Fidelity);
+            Assert.True(op.Compute(), op.Error);
+            TetMeshFidelity f = TetMeshFidelity.Measure(op.Result, box);
+            Assert.Equal(f.VolumeDrift, op.Fidelity.VolumeDrift);
+            Assert.Equal(f.MaxBoundaryVertexToInput, op.Fidelity.MaxBoundaryVertexToInput);
+            Assert.Equal(f.MaxInputVertexToBoundary, op.Fidelity.MaxInputVertexToBoundary);
+            op.CancelF = () => true;
+            Assert.False(op.Compute());
+            Assert.Null(op.Fidelity);
+        }
+
         // an inside-out input has the same solid, and a vertex in no triangle is no part of it
         [Fact]
         public void InsideOutInputAndUnusedVertex_ChangeNothing()
