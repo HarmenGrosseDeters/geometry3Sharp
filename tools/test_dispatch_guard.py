@@ -115,7 +115,7 @@ class GuardTests(unittest.TestCase):
 
     def test_fetch_queue(self):
         lines = {"queued": "5\t.github/workflows/a.yml\n10\t.github/workflows/b.yml\n20\t.github/workflows/a.yml\n4\t.github/workflows/ci.yml\n",
-                 "in_progress": "3\t.github/workflows/c.yml\n", "pending": "2\t.github/workflows/d.yml\n", "waiting": "1\\t.github/workflows/e.yml\\n"}
+                 "in_progress": "3\t.github/workflows/c.yml\n", "pending": "2\t.github/workflows/d.yml\n", "waiting": "1\t.github/workflows/e.yml\n"}
         def run(cmd, **kw):
             status = [c for c in cmd if c.startswith("status=")][0][7:]
             return mock.Mock(returncode=0, stdout=lines[status])
