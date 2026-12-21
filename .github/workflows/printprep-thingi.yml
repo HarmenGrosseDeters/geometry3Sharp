@@ -8,6 +8,15 @@ name: PrintPrep Thingi10K sweep
 on:
   workflow_dispatch:
     inputs:
+      question:
+        description: 'Required: the question, the decision it changes and the stop rule (or the issue number with the preregistration). docs/qa/benchmark-rules.md'
+        default: ''
+      full_reason:
+        description: 'Required above 8 models or for the whole list: why a pilot of 5 models cannot settle the question. docs/qa/benchmark-rules.md'
+        default: ''
+      queue_override:
+        description: 'Reason to dispatch while other measurement runs are queued or running (limit: 1 other run of this workflow, 5 of all)'
+        default: ''
       ref:
         description: 'Ref of the repository to check out and run'
         default: 'master'
@@ -20,10 +29,10 @@ on:
         default: 'stage2'
       count:
         description: 'Number of models from data/sample_500.csv (1 to 500)'
-        default: '500'
+        default: '5'
       shards:
         description: 'Number of round-robin shards (1 to 16)'
-        default: '8'
+        default: '1'
       max_layers:
         description: 'Maximum toolpath layers per model (stage2 only, 4 to 200)'
         default: '24'
@@ -46,7 +55,26 @@ jobs:
     timeout-minutes: 5
     outputs:
       shards: ${{ steps.p.outputs.shards }}
+    permissions:
+      contents: read
+      actions: read          # the queue check of the dispatch guard
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: tools/dispatch_guard.py
+          path: guard
+          persist-credentials: false
+      - name: Dispatch guard (question, pilot first, shards, queue; docs/qa/benchmark-rules.md)
+        env:
+          G_WORKFLOW: printprep-thingi
+          G_MODELS: ${{ inputs.count }}
+          G_SHARDS: ${{ inputs.shards }}
+          G_QUESTION: ${{ inputs.question }}
+          G_FULL_REASON: ${{ inputs.full_reason }}
+          G_QUEUE_OVERRIDE: ${{ inputs.queue_override }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I guard/tools/dispatch_guard.py
       - id: p
         env:
           REF: ${{ inputs.ref }}

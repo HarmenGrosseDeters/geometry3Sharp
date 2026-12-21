@@ -10,6 +10,15 @@ name: FastWindingNumber vs exact winding on Thingi10K
 on:
   workflow_dispatch:
     inputs:
+      question:
+        description: 'Required: the question, the decision it changes and the stop rule (or the issue number with the preregistration). docs/qa/benchmark-rules.md'
+        default: ''
+      full_reason:
+        description: 'Required above 8 models or for the whole list: why a pilot of 5 models cannot settle the question. docs/qa/benchmark-rules.md'
+        default: ''
+      queue_override:
+        description: 'Reason to dispatch while other measurement runs are queued or running (limit: 1 other run of this workflow, 5 of all)'
+        default: ''
       ref:
         description: 'Ref of the library, the benchmark and the scripts'
         default: 'master'
@@ -18,10 +27,10 @@ on:
         default: 'clean,selfint'
       count:
         description: 'Models per set (1 to 3000) in the seeded order'
-        default: '300'
+        default: '5'
       shards:
         description: 'Number of shards (1 to 32), many small ones'
-        default: '12'
+        default: '1'
       max_tris:
         description: 'Only models with at most this many triangles (12 to 1000000)'
         default: '100000'
@@ -50,7 +59,27 @@ jobs:
     timeout-minutes: 5
     outputs:
       shards: ${{ steps.m.outputs.shards }}
+    permissions:
+      contents: read
+      actions: read          # the queue check of the dispatch guard
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: tools/dispatch_guard.py
+          path: guard
+          persist-credentials: false
+      - name: Dispatch guard (question, pilot first, shards, queue; docs/qa/benchmark-rules.md)
+        env:
+          G_WORKFLOW: winding-agreement-thingi
+          G_MODELS: ${{ inputs.count }}
+          G_SHARDS: ${{ inputs.shards }}
+          G_QUESTION: ${{ inputs.question }}
+          G_FULL_REASON: ${{ inputs.full_reason }}
+          G_QUEUE_OVERRIDE: ${{ inputs.queue_override }}
+          GH_TOKEN: ${{ github.token }}
+          G_SETS: ${{ inputs.sets }}
+        run: python3 -I guard/tools/dispatch_guard.py
       - id: m
         env:
           SETS: ${{ inputs.sets }}
