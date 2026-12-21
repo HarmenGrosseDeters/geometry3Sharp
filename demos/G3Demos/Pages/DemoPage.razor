@@ -103,6 +103,10 @@
                     </select></label>
                 <label>Concavity threshold: @dcp.Concavity.ToString("F2", CultureInfo.InvariantCulture)
                     <input id="decomp-value" type="range" min="0.08" max="0.2" step="0.02" @bind="dcp.Concavity" @bind:event="onchange" @bind:after="Changed" /></label>
+                <label class="check"><input id="decomp-merge" type="checkbox" @bind="dcp.Merge" @bind:after="Changed" /> merge pass (slow on large concave meshes)</label>
+                @if (SlowUpload()) {
+                    <div class="upload-info warn">@uploadedA.Mesh.TriangleCount triangles: click Run when ready. A concave mesh of this size can take minutes, and the page does not respond meanwhile. Unticking the merge pass makes it much faster.</div>
+                }
                 <label>Max pieces: @dcp.MaxHulls
                     <input type="range" min="4" max="16" step="4" @bind="dcp.MaxHulls" @bind:event="onchange" @bind:after="Changed" /></label>
                 <label class="check"><input type="checkbox" @bind="dcp.ShowHulls" @bind:after="Changed" /> Show the convex hulls instead of the parts</label>
@@ -937,6 +941,7 @@
         if (uploadedA.IsValid) {
             if (uploadedA.IsLarge) autoRun = false;
             SelectUploadedForCurrentTab();
+            if (SlowUpload()) autoRun = false;
             if (autoRun) await RunNow();
         }
         StateHasChanged();
@@ -1043,8 +1048,13 @@
         }
     }
 
+    // a run that blocks the page for minutes starts only from the Run button
+    bool SlowUpload() => tab == "decomp" && dcp.Shape == "uploaded" && uploadedA?.Mesh != null
+        && uploadedA.Mesh.TriangleCount > DecompParams.SlowUploadTriangles;
+
     async Task Changed()
     {
+        if (SlowUpload()) autoRun = false;
         if (!autoRun) return;
         if (busy) { pending = true; return; }
         await RunNow();

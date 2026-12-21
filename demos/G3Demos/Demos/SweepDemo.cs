@@ -90,6 +90,11 @@ namespace G3Demos.Demos
                 result.Meshes.Add(RenderMesh.Of(a, "#94a3b8", 0.5, edges: true));
                 result.Headline = $"Minkowski sum: {op.Status}: {op.Error}";
                 result.HeadlineState = RowState.Bad;
+                if (op.Status == ExactMeshMinkowskiSum.MinkowskiStatus.BudgetExceeded) {
+                    // a refusal by the work budget, not a fault: say so in words
+                    result.Headline = $"Mesh too large for the exact Minkowski sum ({a.TriangleCount} triangles): {op.Error}";
+                    result.HeadlineState = RowState.Warn;
+                }
                 return result;
             }
             g.Add("execution path", op.ExecutionPath.ToString());
