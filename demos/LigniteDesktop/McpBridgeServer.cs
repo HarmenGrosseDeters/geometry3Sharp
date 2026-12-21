@@ -522,7 +522,7 @@ namespace LigniteDesktop
                         ["periodCutBudgetM3"] = new JsonObject { ["type"] = "number", ["default"] = 0.0, ["minimum"] = 0.0 },
                         ["noiseBandM"] = new JsonObject { ["type"] = "number", ["default"] = 0.7, ["minimum"] = 0.0 },
                         ["vegThresholdM"] = new JsonObject { ["type"] = "number", ["default"] = 2.0, ["minimum"] = 0.1 },
-                        ["useCopernicusComparison"] = new JsonObject { ["type"] = "boolean", ["default"] = false },
+                        ["useCopernicusComparison"] = new JsonObject { ["type"] = "boolean", ["default"] = false, ["description"] = "Use the older Copernicus surface as E0 and the loaded terrain as E2: design and pushbacks start from the older surface, ground dug since then is cut." },
                         ["showDesignSurface"] = new JsonObject { ["type"] = "boolean", ["default"] = true },
                         ["showPushbackPhases"] = new JsonObject { ["type"] = "boolean", ["default"] = true },
                         ["showRadarOverlay"] = new JsonObject { ["type"] = "boolean", ["default"] = true },
