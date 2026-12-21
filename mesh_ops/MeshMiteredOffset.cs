@@ -4301,8 +4301,8 @@ namespace gs
 
         /// <summary>
         /// (#2363) The offset plane (in units of d, relative to v) of the face across the edge opposite to v in the triangle f, if that edge is a manifold edge and v lies on the inner side of
-        /// the face (a ridge as seen from the offset side): the offset of the solid near v ends there. Cutting a corner with it cannot open a gap: v is height >= 0 below the face, so every
-        /// point within 1 of v satisfies n . p <= 1 <= rhs.
+        /// the face (a ridge as seen from the offset side): the offset of the solid near v ends there. Cutting a corner with it cannot open a gap: v lies on or below the face, so every
+        /// point within 1 of v satisfies the plane.
         /// </summary>
         internal static bool ridge_plane_across(int v, Index3i f, int tri, Dictionary<long, List<HalfEdgeInc>> edgeInc, Vector3d[] workVerts, Vector3d[] faceNormals, double side, double d,
             out Vector3d n, out double rhs)
