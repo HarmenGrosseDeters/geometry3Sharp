@@ -12,7 +12,8 @@ from collections import Counter
 SKIP_STATUSES = {"SkippedSource", "SkippedPrep", "SkippedNoValidRest"}
 FAIL_CLASS_ORDER = [
     "Q_2D_QuadFold",
-    "Q_BndPinLock",
+    "P_BndPinProven",
+    "C_BndConstrained",
     "V_5TetVolMismatch",
     "T_Timeout",
     "C_3DInteriorConv",
@@ -245,27 +246,30 @@ def evaluate(canaries, tracks, expected_ids, max_single_s=20.0):
             )
         md.append("")
 
-    md.append("### Track Summary (Target: `>= 99%` with `MinSJ > 0` and Exact Oracle OK)")
+    md.append("### Track Summary (Headline: `1A` and `1B` with `MinSJ > 0` and Exact Oracle OK; `2-perturbed` is a regression check only)")
     md.append("| Track | Eval | Init Tangled | Raw Acceptance | Feasible Acc. (excl. `Q_2D_QuadFold`) | Invalid (`init -> final`) | `2^k` | `ser==par` | Over `20 s` | Time (med / p90 / max) |")
     md.append("| --- | ---: | --- | --- | --- | --- | --- | --- | ---: | --- |")
     for s in summaries:
         feas = f"{s['feas_ok']}/{s['feas_den']} ({pct(s['feas_ok'], s['feas_den'])})" if s["feas_den"] is not None else "n/a"
         p2 = f"{s['pow2_total'] - len(s['pow2_fail'])}/{s['pow2_total']}" if s["pow2_total"] else "n/a"
         pr = f"{s['par_total'] - len(s['par_fail'])}/{s['par_total']}" if s["par_total"] else "n/a"
+        lbl = s["label"] + " *(regression check only)*" if s["label"].startswith("2-") else s["label"]
         md.append(
-            f"| **{s['label']}** | {s['eval_count']} | {s['init_tangled']}/{s['eval_count']} ({pct(s['init_tangled'], s['eval_count'])}) | "
+            f"| **{lbl}** | {s['eval_count']} | {s['init_tangled']}/{s['eval_count']} ({pct(s['init_tangled'], s['eval_count'])}) | "
             f"{s['ok_count']}/{s['eval_count']} ({pct(s['ok_count'], s['eval_count'])}) | {feas} | "
             f"{s['init_inv_sum']} -> {s['final_inv_sum']} | {p2} | {pr} | {len(s['over_20'])} | "
             f"{s['med_t']:.3f}s / {s['p90_t']:.3f}s / {s['max_t']:.3f}s |"
         )
     md.append("")
 
+    extra_classes = sorted({fc_name for s in summaries for fc_name in s["fail_classes"] if fc_name not in FAIL_CLASS_ORDER})
+    all_classes = list(FAIL_CLASS_ORDER) + extra_classes
     md.append("### Failure Classes")
     header = "| Failure Class | " + " | ".join(s["label"] for s in summaries) + " |"
     sep = "| --- | " + " | ".join("---:" for _ in summaries) + " |"
     md.append(header)
     md.append(sep)
-    for fc_name in FAIL_CLASS_ORDER:
+    for fc_name in all_classes:
         vals = [str(s["fail_classes"].get(fc_name, 0)) for s in summaries]
         md.append(f"| `{fc_name}` | " + " | ".join(vals) + " |")
     md.append("| **Total failures** | " + " | ".join(str(s["fail_total"]) for s in summaries) + " |")

@@ -153,6 +153,22 @@ class SummarizeUntanglerTests(unittest.TestCase):
         self.assertTrue(any("pow2_exact=false" in r for r in res["invalid_reasons"]))
         self.assertTrue(any("par_exact=false" in r for r in res["invalid_reasons"]))
 
+    def test_proof_based_pin_classes_and_extra_class_rendered(self):
+        ids = ["1", "2", "3", "4"]
+        rows = [
+            make_row(name="1"),
+            make_row(name="2", status="InvertedElements", fail_class="P_BndPinProven", final_inv="1", min_sj="-1.0", oracle_ok="False", inv_on_bnd="1"),
+            make_row(name="3", status="InvertedElements", fail_class="C_BndConstrained", final_inv="2", min_sj="-1.0", oracle_ok="False", inv_on_bnd="2"),
+            make_row(name="4", status="InvertedElements", fail_class="X_UnexpectedClass", final_inv="1", min_sj="-1.0", oracle_ok="False", inv_on_bnd="1"),
+        ]
+        res = su.evaluate([ok_canary()], [("1A-raw-pillow", rows, False), ("2-perturbed", [make_row(name=i) for i in ids], False)], ids)
+        md = res["markdown"]
+        self.assertIn("`P_BndPinProven`", md)
+        self.assertIn("`C_BndConstrained`", md)
+        self.assertIn("`X_UnexpectedClass`", md)
+        self.assertNotIn("`Q_BndPinLock`", md)
+        self.assertIn("regression check only", md)
+
 
 if __name__ == "__main__":
     unittest.main()

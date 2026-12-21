@@ -235,6 +235,35 @@ namespace VolumetricUntanglerBenchmark
             public int InvOnBnd;
             public int InvInterior;
             public int InvWith2dFold;
+            public int InvPin7Plus;
+            public int InvAllPinCorner;
+        }
+
+        static readonly int[][] PinCornerTets = {
+            new[] { 1, 3, 4, 0 },
+            new[] { 2, 0, 5, 1 },
+            new[] { 3, 1, 6, 2 },
+            new[] { 0, 2, 7, 3 },
+            new[] { 7, 5, 0, 4 },
+            new[] { 4, 6, 1, 5 },
+            new[] { 5, 7, 2, 6 },
+            new[] { 6, 4, 3, 7 }
+        };
+
+        static void InspectPinProof(IReadOnlyList<Vector3d> verts, int[] h, bool[] isBnd, BoundaryFoldDiag d)
+        {
+            int pinnedCount = 0;
+            for (int k = 0; k < 8; k++) if (isBnd[h[k]]) pinnedCount++;
+            if (pinnedCount >= 7) d.InvPin7Plus++;
+            for (int c = 0; c < 8; c++) {
+                int[] ct = PinCornerTets[c];
+                int a = h[ct[3]], b = h[ct[0]], cc = h[ct[1]], dd = h[ct[2]];
+                if (!(isBnd[a] && isBnd[b] && isBnd[cc] && isBnd[dd])) continue;
+                if (ExactPredicates.Orient3d(verts[a], verts[b], verts[cc], verts[dd]) <= 0) {
+                    d.InvAllPinCorner++;
+                    break;
+                }
+            }
         }
 
         static Vector3d NearestTriNormal(DMeshAABBTree3 tree, in Vector3d p, out Vector3d closest)
@@ -365,6 +394,7 @@ namespace VolumetricUntanglerBenchmark
                         }
                         if (touches2dFold) break;
                     }
+                    InspectPinProof(verts, h, topo.IsBoundaryVtx, d);
                     if (touchesBnd) d.InvOnBnd++;
                     else d.InvInterior++;
                     if (touches2dFold) d.InvWith2dFold++;
@@ -490,6 +520,7 @@ namespace VolumetricUntanglerBenchmark
                     bool valid = HexMeshQuality.IsHexValid(vs[h[0]], vs[h[1]], vs[h[2]], vs[h[3]], vs[h[4]], vs[h[5]], vs[h[6]], vs[h[7]], out _);
                     double vol = HexMeshQuality.HexVolume(vs[h[0]], vs[h[1]], vs[h[2]], vs[h[3]], vs[h[4]], vs[h[5]], vs[h[6]], vs[h[7]]);
                     if (!valid || !(vol > 0.0)) {
+                        InspectPinProof(vs, h, topo.IsBoundaryVtx, fd);
                         bool onBnd = false;
                         for (int k = 0; k < 8; k++) if (topo.IsBoundaryVtx[h[k]]) { onBnd = true; break; }
                         if (onBnd) fd.InvOnBnd++;
@@ -500,9 +531,12 @@ namespace VolumetricUntanglerBenchmark
 
             if (!oracleOk && failClass == "NONE") {
                 if (fd != null && fd.InvWith2dFold > 0) failClass = "Q_2D_QuadFold";
-                else if (fd != null && fd.InvOnBnd > 0) failClass = "Q_BndPinLock";
+                else if (fd != null && (fd.InvPin7Plus > 0 || fd.InvAllPinCorner > 0)) failClass = "P_BndPinProven";
+                else if (fd != null && fd.InvOnBnd > 0) failClass = "C_BndConstrained";
                 else if (fd != null && fd.InvInterior > 0) failClass = "C_3DInteriorConv";
                 else failClass = "E_Other";
+                if (fd != null && fd.InvOnBnd > 0)
+                    note = $"pin7p={fd.InvPin7Plus} allPinCorner={fd.InvAllPinCorner}; " + note;
             }
 
             bool expectOk = oracleOk;
