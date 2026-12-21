@@ -236,6 +236,19 @@ for (const tab of ['tolerance-band', 'terrain-offset', 'certified-remesh', 'swee
     await waitDone('decomp (merge on)');
 }
 
+// The gear cut keeps closed halves at a section where the planar filler alone fails
+await page.click('#tab-cutoffset');
+await waitDone('cutoffset (gear)');
+await page.locator('aside.params select').first().selectOption('cut-gear');
+await waitDone('cutoffset gear');
+await page.locator('#cutoffset-value').fill('0.6');
+await page.locator('#cutoffset-value').dispatchEvent('change');
+await page.waitForFunction(() => document.querySelector('#headline')?.dataset.state === 'done'
+    && document.querySelector('#status')?.textContent.includes('(0.6 of the height)'), null, { timeout: 5000 })
+    .catch(() => problems.push('cutoffset gear: value 0.6 did not reach the status'));
+if ((await page.getAttribute('#headline', 'class'))?.includes('bad'))
+    problems.push('cutoffset gear at 0.6: ' + await page.textContent('#headline'));
+
 // Verify client-side mesh upload with a tiny synthetic OBJ tetrahedron on the Analysis tab
 await page.click('#tab-analysis');
 await waitDone('analysis (upload prep)');

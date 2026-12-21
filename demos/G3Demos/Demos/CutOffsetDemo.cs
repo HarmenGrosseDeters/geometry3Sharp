@@ -29,6 +29,23 @@ namespace G3Demos.Demos
             return p.Scene.StartsWith("cut-") || p.Scene == "uploaded" ? Cut(p, uploaded) : Offset(p);
         }
 
+        /// <summary>
+        /// The quick fan fill (MeshPlaneCut.FillHoles); where its cap is not clean (nested loops, eg a ring-shaped section), the
+        /// planar filler is tried on a second copy and kept only if it succeeds and is clean.
+        /// </summary>
+        static (DMesh3 mesh, MeshPlaneCut cut, bool ok) CutAndCap(DMesh3 input, Vector3d origin, Vector3d normal)
+        {
+            var mesh = new DMesh3(input);
+            var cut = new MeshPlaneCut(mesh, origin, normal);
+            if (!cut.Cut()) return (mesh, cut, false);
+            bool ok = cut.FillHoles();
+            if (ok && MeshCheck.Of(mesh).Clean) return (mesh, cut, true);
+            var other = new DMesh3(input);
+            var otherCut = new MeshPlaneCut(other, origin, normal);
+            if (otherCut.Cut() && new PlanarHoleFiller(otherCut).Fill() && MeshCheck.Of(other).Clean) return (other, otherCut, true);
+            return (mesh, cut, ok);
+        }
+
         static DemoResult Cut(CutOffsetParams p, UploadedMesh uploaded)
         {
             if (p.Scene == "uploaded" && (uploaded == null || !uploaded.IsValid || uploaded.IsPointCloud)) throw new InvalidOperationException("no valid uploaded mesh (a closed mesh is needed)");
@@ -36,10 +53,9 @@ namespace G3Demos.Demos
             AxisAlignedBox3d bb = input.GetBounds();
             double z = bb.Min.z + Math.Max(0.05, Math.Min(0.95, p.Value)) * (bb.Max.z - bb.Min.z);
             var origin = new Vector3d(bb.Center.x, bb.Center.y, z);
-            DMesh3 upper = new DMesh3(input), lower = new DMesh3(input);   // the side the normal points to is removed
             var sw = Stopwatch.StartNew();
-            var cutLow = new MeshPlaneCut(lower, origin, new Vector3d(0, 0, 1)); bool okLow = cutLow.Cut(); if (okLow) okLow = new PlanarHoleFiller(cutLow).Fill();   // handles nested loops (a ring-shaped section)
-            var cutUp = new MeshPlaneCut(upper, origin, new Vector3d(0, 0, -1)); bool okUp = cutUp.Cut(); if (okUp) okUp = new PlanarHoleFiller(cutUp).Fill();
+            var (lower, cutLow, okLow) = CutAndCap(input, origin, new Vector3d(0, 0, 1));   // the side the normal points to is removed
+            var (upper, cutUp, okUp) = CutAndCap(input, origin, new Vector3d(0, 0, -1));
             sw.Stop();
             var result = new DemoResult { FitKey = "cutoffset:" + p.Scene, InputHash = Shapes.Hash(input) };
             var g = new StatusGroup("MeshPlaneCut");

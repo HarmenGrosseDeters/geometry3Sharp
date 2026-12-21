@@ -113,9 +113,9 @@ namespace G3Demos.Demos
                 .Check("succeeded", ok && exception == null, statusStr, exception ?? statusStr);
             if (!string.IsNullOrEmpty(extra)) g.Add("solver", extra);
             if (statusStr == nameof(ArapMeshDeformer.Status.UnanchoredComponent))
-                g.Add("Why", "the mesh has a separate part with no handle: the demo only holds the -X end and moves the +X end", RowState.Warn);
+                g.Add("Why", "a part of the mesh is tied to no handle (a separate piece, or one cut off by flat triangles): the demo only holds the -X end and moves the +X end", RowState.Warn);
             if (statusStr == nameof(BiharmonicMeshDeformer.Status.ResourceLimit))
-                g.Add("Why", "the mesh is larger than the solver limit Options.MaxMatrixContributions (10,000,000)", RowState.Warn);
+                g.Add("Why", "the solve exceeds the work budget set by Options.MaxMatrixContributions (a large mesh or very thin triangles)", RowState.Warn);
             g.Add("time", $"{ms} ms");
             res.Groups.Add(g);
 

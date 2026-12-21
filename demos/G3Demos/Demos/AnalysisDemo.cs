@@ -229,7 +229,7 @@ namespace G3Demos.Demos
                         g.Add("fitted cone angle", $"{fit.Cone.Angle * 180 / Math.PI:F2} deg");
                 }
                 if (fit.Result == PrimitiveFit3.Results.RejectedByLimits)
-                    g.Add("Limits", $"the fitted shape is outside MaxRadius (0 = 10 x diagonal) or MaxConeAngle ({fit.MaxConeAngle:F0} deg): raise them for very flat shapes", RowState.Warn);
+                    g.Add("Limits", $"every candidate shape is outside the limits MaxRadius (0 = 10 x diagonal) or, for cones, MaxConeAngle ({fit.MaxConeAngle:F0} deg): raise them for very flat shapes", RowState.Warn);
                 g.Add("time", $"{ms} ms");
                 res.Groups.Add(g);
                 res.OutputHash = $"fit:{fit.Result}:{fit.InlierCount}";

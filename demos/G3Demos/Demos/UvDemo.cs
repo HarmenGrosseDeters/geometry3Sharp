@@ -66,7 +66,7 @@ namespace G3Demos.Demos
                 .Check("Status", atlas.Status == UVAtlasStatus.Success, "Success", exception ?? atlas.Status.ToString());
             if (!string.IsNullOrEmpty(atlas.Error)) g.Add("Error", atlas.Error, RowState.Bad);
             if (atlas.Status == UVAtlasStatus.DistortionLimitExceeded)
-                g.Add("Limits", "the atlas is usable, but some charts are stretched beyond the limit; the library allows more cuts with MaxCharts (128), MaxCones (64) and MaxNormalAngle (50 deg)", RowState.Warn);
+                g.Add("Limits", "the atlas is usable, but some charts are stretched beyond the area or conformal distortion limit (the two sliders): raise them to accept it", RowState.Warn);
             g.Add("charts / cones / components", $"{atlas.ChartCount} / {atlas.ConeCount} / {atlas.ComponentCount}");
             g.Add("packing coverage", $"{atlas.Coverage:P1}");
             g.Add("seam length", MeshCheck.F(atlas.SeamLength));
