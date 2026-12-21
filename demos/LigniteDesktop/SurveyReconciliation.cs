@@ -184,12 +184,16 @@ namespace LigniteDesktop
             System.IO.File.WriteAllText(System.IO.Path.Combine(dir, id + ".txt"), $"chunk ({r.Cx},{r.Cy}), frame: world metres, sample column origin ({x0},{y0}) = x {x0 + 0.5}, y {y0 + 0.5}\nfailure: {why}\nops: plan minus mined, then mined minus plan, ExactMeshBoolean default options\n");
         }
 
+        // the displacement bound of the rounding repair, relative to the solid's diagonal: ten times tighter than the library's default 1e-5. The default lets the repair contract an
+        // edge of 4.5e-5 m, which moved one chunk's volume by 6.0e-4 m3, more than the volume identity (1e-6 relative) allows; the exact result needs about 1e-9 m there (#2978)
+        internal const double RoundingDisplacement = 1e-6;
+
         // a minus b as a clean closed solid; its volume (about a local origin) in total and per band
         internal static string Difference(DMesh3 a, DMesh3 b, IReadOnlyList<(string name, double lo, double hi)> bands, Action<ExactMeshBoolean> configure,
             int x0, int x1, int y0, int y1, double zMin, out double volume, double[] perBand, ref int contacts)
         {
             volume = 0;
-            var op = new ExactMeshBoolean(a, new DMesh3(b), ExactMeshBoolean.Operations.Difference);
+            var op = new ExactMeshBoolean(a, new DMesh3(b), ExactMeshBoolean.Operations.Difference) { RoundingMaxDisplacement = RoundingDisplacement };
             configure?.Invoke(op);
             if (!op.Compute() || op.Result == null) return $"boolean {op.Status}: {op.Error}";
             DMesh3 res = op.Result;
@@ -205,7 +209,7 @@ namespace LigniteDesktop
             for (int k = 0; k < bands.Count; ++k) {
                 var (name, lo, hi) = bands[k];
                 DMesh3 slab = Slab(x0 - 1.0, x1 + 2.0, y0 - 1.0, y1 + 2.0, Math.Max(lo, zMin - 10.0), Math.Min(hi, 1e5));
-                var iop = new ExactMeshBoolean(res, slab, ExactMeshBoolean.Operations.Intersection);
+                var iop = new ExactMeshBoolean(res, slab, ExactMeshBoolean.Operations.Intersection) { RoundingMaxDisplacement = RoundingDisplacement };
                 configure?.Invoke(iop);
                 if (!iop.Compute() || iop.Result == null) return $"slab {name}: boolean {iop.Status}: {iop.Error}";
                 if (iop.Result.TriangleCount == 0) continue;
