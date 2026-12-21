@@ -91,7 +91,10 @@ namespace geometry3Sharp.Tests
 
             Assert.False(MeshMiteredOffset.ridge_plane_across(0, tris[0], 0, inc, verts, normals, -side, d, out _, out _));   // a valley from the other side
             Assert.False(MeshMiteredOffset.ridge_plane_across(3, tris[1], 1, inc, verts, new[] { Vector3d.Zero, normals[1] }, side, d, out _, out _));
+            MeshMiteredOffset.add_edge_inc(inc, 1, 2, 3, 1);   // a third face at the edge
+            Assert.False(MeshMiteredOffset.ridge_plane_across(0, tris[0], 0, inc, verts, normals, side, d, out _, out _));
             inc.Clear();
+            MeshMiteredOffset.add_edge_inc(inc, 1, 2, 0, 0);   // a boundary edge
             Assert.False(MeshMiteredOffset.ridge_plane_across(0, tris[0], 0, inc, verts, normals, side, d, out _, out _));
         }
     }
