@@ -13,7 +13,7 @@ equals the document's.
 Usage:
     python3 tools/check_doc_constants.py [--root <path>] [--verbose]
 
-Exit code 1 on a mismatch.
+Exit code 1 on a mismatch, a stale SETTINGS entry, or when nothing at all was checked (a wrong --root).
 """
 
 import argparse
@@ -74,7 +74,7 @@ def doc_pairs(lines):
 def declarations(texts):
     values, aliases = {}, {}
     for text in texts:
-        text = re.sub(r"//[^\n]*", "", text)
+        text = re.sub(r"/\*.*?\*/|//[^\n]*", "", text, flags=re.S)
         for m in DECL_RE.finditer(text):
             value = parse_code_number(m.group(2))
             if value is not None:
@@ -102,18 +102,26 @@ def library_texts(root):
 def check(root):
     """(errors, checked count, unchecked names)."""
     values = declarations(library_texts(root))
-    errors, checked, unchecked = [], 0, set()
+    errors, checked, unchecked, used = [], 0, set(), set()
+    documents = set()
     for path in sorted(glob.glob(os.path.join(root, "docs", "design", "*_ALGORITHM.md"))):
         with open(path, encoding="utf-8") as f:
             lines = f.read().splitlines()
+        documents.add(os.path.basename(path))
         for number, name, value in doc_pairs(lines):
             if name not in values:
                 unchecked.add(name)
                 continue
             checked += 1
-            if value not in values[name] and (os.path.basename(path), name, value) not in SETTINGS:
+            key = (os.path.basename(path), name, value)
+            if key in SETTINGS:
+                used.add(key)
+            elif value not in values[name]:
                 in_code = ", ".join(repr(v) for v in sorted(values[name]))
                 errors.append(f"{os.path.relpath(path, root)}:{number}: `{name}` is {value!r} in the document, {in_code} in the code")
+    for document, name, value in sorted(SETTINGS - used):
+        if document in documents:
+            errors.append(f"SETTINGS entry ({document}, {name}, {value!r}) matches nothing: remove it")
     return errors, checked, unchecked
 
 
@@ -128,7 +136,7 @@ def main(argv=None):
     if args.verbose:
         print("not checked (no literal initializer): " + ", ".join(sorted(unchecked)))
     print(f"check_doc_constants: {len(errors)} mismatches, {checked} values checked")
-    return 1 if errors else 0
+    return 1 if errors or checked == 0 else 0
 
 
 if __name__ == "__main__":

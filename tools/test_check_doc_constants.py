@@ -49,6 +49,23 @@ class CheckDocConstants(unittest.TestCase):
         self.assertEqual(([], 0), (errors, checked))
         self.assertEqual({"Unknown", "Commented"}, unchecked)
 
+    def test_block_comments_give_no_values(self):
+        errors, checked, _ = self.check("`Old` 9", "/* int Old = 9; */")
+        self.assertEqual(([], 0), (errors, checked))
+
+    def test_nothing_checked_fails(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.assertEqual(1, cdc.main(["--root", root]))
+
+    def test_a_setting_that_matches_nothing_is_reported(self):
+        with tempfile.TemporaryDirectory() as root:
+            os.makedirs(os.path.join(root, "docs", "design"))
+            with open(os.path.join(root, "docs", "design", "REPAIR_ALGORITHM.md"), "w") as f:
+                f.write("nothing\n")
+            errors, _, _ = cdc.check(root)
+            self.assertEqual(1, len(errors))
+            self.assertIn("RoundWindow", errors[0])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -279,6 +279,8 @@ point = lerp(a, b, t)
 normal = side * (point - nearest point of the input) / length      # no nearest triangle or zero length: return false, DualContouring takes a finite-difference gradient
 ```
 
+On a true return `DualContouring` uses the returned point as the Hermite point of the edge.
+
 **Names**: `DualContouring.Generate`, `run_sparse_flood_fill`, `finish_sparse_crossings`, `quadrant_cell`, `solve_qef`, `cell_patches`, `resolve_self_intersections`, `QEFCellMargin`, `QEFEigenTolerance` (pinned to `LegacyQEFEigenTolerance` here), `ParallelCompute`, `Simplify` (pinned false), `AreaFloor`, `ResolveSelfIntersections`, `SetRefinement`, `HiddenGapF` / `HiddenWallF` (not used by `MeshOffset`), `FieldImplicit`, `hermite`.
 
 **Known failure modes**
@@ -342,7 +344,7 @@ else recurse on the 4 children (midpoints (l0+l1)/2 etc., 3 corner and 1 middle)
 
 **The first pass** runs every result triangle with `depth = MaxBandSplitDepth` and `tighten = -2`. A triangle fails (is "uncertified") if it does not reach `dev <= tol` everywhere. If none fails, `BandDeviation` is the largest `dev`.
 
-**Extra certification depth** (opt-in `ExtraCertifyDepth`, default 0; `extra = min(ExtraCertifyDepth, 12 - MaxBandSplitDepth)`, none if `MaxBandSplitDepth >= 12`): only if at most `64 + tris/50` triangles fail. Serially, in the order of `dev` descending (ties by index), a failing triangle is run again, its depth-0 leaves with `centre <= tol` are collected (any other failing leaf, or more than 8192, drops the triangle) and each is split `extra` more levels. All leaves within `tol` certifies the triangle; a lower bound is kept in any case. One `band_deviation` call spends at most 524,288 evaluations here; cancel stops it.
+**Extra certification depth** (opt-in `ExtraCertifyDepth`, default 0; `extra = min(ExtraCertifyDepth, 12 - MaxBandSplitDepth)`, none if `MaxBandSplitDepth >= 12`): only if at most `64 + tris/50` triangles fail. Serially, in the order of `dev` descending (ties by index), a failing triangle is run again, its depth-0 leaves with `centre <= tol` are collected (any other failing leaf, or more than 8192, drops the triangle) and each is split `extra` more levels. All leaves within `tol` certifies the triangle; for a triangle that was not dropped and whose leaves were all done within the budget, the smaller (tighter) upper bound is kept. One `band_deviation` call spends at most 524,288 evaluations here; cancel stops it.
 
 **The lazy tightening** of the reported number (only the failing triangles):
 
@@ -351,7 +353,7 @@ order = failing triangles by dev descending (ties: index);  cap = 64 + tris / 50
 if count > cap and dev[order[cap]] >= dev[order[0]]: cap = 0          # the cap cannot lower the maximum
 for batches of order (size max(8, 4 * processors), 1 if serial):
    stop if dev[next] <= tight;  at cap: unprocessed = dev[next], stop
-   t = triangle_deviation(tighten = -1)        # where centre > tol: split 3 more levels (TightenDepth), take min(own dev, children's max)
+   t = triangle_deviation(tighten = -1)        # where centre > tol: up to 3 more levels (TightenDepth), never beyond MaxBandSplitDepth; min(own dev, children's max)
    tight = max(tight, min(t, dev))
 BandDeviation = max(largest dev of the passing triangles, tight, unprocessed);  if it is <= tol: a few ulps above tol
 ```
