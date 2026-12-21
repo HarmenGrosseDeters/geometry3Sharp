@@ -175,23 +175,63 @@ For any point $x \in \widetilde{H}_k(f)$, $L_\infty$ padding plus corner roundin
 
 ---
 
-## 6. `OuterBound` Cost Estimate & Feasibility (§8 item 4)
+## 6. `OuterBound` Cost Plan — Measured on 5 Real Thingi10K Cutters (§8 item 4)
 
-Without culling or wall cancellation, each 48-corner `ConvexHull3` emits roughly `40–90` triangles (worst case `92` for a general 48-vertex convex polytope):
+Measured with a standalone Release console probe calling `g3.ConvexHull3` directly on 5 clean, closed, manifold Thingi10K models from `benchmarks/BooleanComparison/thingi-pairs/clean_models.csv` (fetched outside the repo; zero PR 2 library code, single-threaded, **zero arrangement time included**).
 
-| tool tris `|F|` | steps `N` | hulls (`|F| × N`) | raw arrangement tris (`40–90 / hull`) |
-|---:|---:|---:|---:|
-| `64` (Bagger wheel) | `16` | `1,024` | `41k – 92k` |
-| `64` (Bagger wheel) | `64` | `4,096` | `164k – 369k` |
-| `1,000` (small Thingi) | `16` | `16,000` | `0.64M – 1.44M` |
-| `10,000` (CAD tool) | `64` | `640,000` | **`25.6M – 57.6M`** |
+### 6.1 Measured Raw Triangle Counts & `ConvexHull3` Build Time (48-Corner `L∞` Hull)
 
-**Open feasibility constraint:** Naive zero-culling `OuterBound` is **not** feasible for `10k`-face tools at `64` steps. Candidate mitigations to benchmark (or prove separately) before scaling PR 2:
+Screw motion `90°` around Z through centroid (`ctr`), `N = 16` (`5.62°/step`) and `N = 64` (`1.41°/step`), plus `off10` (axis at `10× diam`, `N = 64`) and pitch `1× diam` (`ctr_p`, `N = 16`). All hulls succeeded (`fail = 0`).
 
-1. **Adaptive step sizing** driven by a target `ε` budget (fewer steps when rotation/radius is small).
-2. **Per-step batching + balanced binary union tree** with `ExactPlanarSimplify` (reusing PR 1's pattern so intermediate overlaps collapse immediately).
-3. **Conservative trailing-face culling** via constant body twist (requires its own soundness proof showing skipped faces stay inside $M_k$ by margin $> \varepsilon_{\text{tot}}$).
-4. **Hard `MaxCycleEntries` / `MaxPieces` budgets** failing loudly with `BudgetExceeded` (never OOM).
+| Thingi ID | `|F|` | `ctr_90_N64` tris/h (avg) | tris/step | `N=64` raw tris | `ms/step` | `proj_s` (`N=64` hulls only) | `off10` `N=64` tris | `ctr_p` `N=16` tris/h |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `37928` | `1,198` | `32/44/46/48` (`43.7`) | `52,324` | `3.35M` | `365.6`* | **`23.40 s`** | `3.34M` | `47.4` |
+| `37967` | `2,540` | `38/44/46/48` (`44.0`) | `111,828` | `7.16M` | `759.2` | **`48.59 s`** | `7.16M` | `48.8` |
+| `37272` | `4,450` | `28/42/48/52` (`42.8`) | `190,592` | `12.20M` | `1,334.6` | **`85.41 s`** | `12.17M` | `47.4` |
+| `39158` | `8,396` | `24/40/44/44` (`39.7`) | `333,720` | `21.36M` | `2,345.7` | **`150.12 s`** | `21.50M` | `45.6` |
+| `41098` | `9,600` | `38/44/44/44` (`42.0`) | `403,344` | **`25.81M`** | `2,766.5` | **`177.06 s`** | `25.78M` | `48.0` |
+
+*\*Steady-state `ctr_90_N64` time shown (`37928` first config `ctr_90_N16` hit a `1,248.3 ms` JIT/GC spike; subsequent `ctr_90_N16_p` was `378.4 ms`). Actual `L∞` hulls average **`39.7–44.0` tris** (max `54` with pitch), ~`290 µs/hull` sequentially — even **without** any exact arrangement, fixed `N = 64` already exceeds the `20 s` rule on **all 5 cutters** (`23.4–177.1 s`).*
+
+**Padding-shape overhead (`37928`, `1,198` tris, `ctr_90_N64`):** `0-pad` (`6` corners) emits `9,502` tris (`7.9/f`, `98.5 ms/step`, `6.3 s` for `N=64`); `L1`-octahedron (`36` corners, radius `√3·ε`) emits `44,070` tris (`36.8/f`, `334.8 ms/step`); `L∞`-cube (`48` corners) emits `52,324` tris (`43.7/f`, `369.6 ms/step`). `L∞` padding inflates triangle count **`5.5×`** and hull time **`3.75×`**.
+
+### 6.2 What Adaptive Stepping Saves (Exact §4.4 Bound)
+
+Minimum uniform `N_adapt` so `max_f ε_screw(f) <= tol × diam` (compared to fixed `N = 64`):
+
+| Thingi ID | `ctr` `90°` `tol=1e-2` | `ctr` `90°` `tol=1e-3` | `ctr` `90°` `tol=1e-4` | `ctr` `179°` `tol=1e-3` | `off10` `90°` `tol=1e-3` | `off10` `90°` `tol=1e-4` |
+|---|---:|---:|---:|---:|---:|---:|
+| `37928` (`R/d=0.35`) | `5` (`-92%`) | `14` (`-78%`) | `42` (`-34%`) | `27` (`-58%`) | `71` (**`+11%`**) | `224` (**`+250%`**) |
+| `37967` (`R/d=0.46`) | `5` (`-92%`) | `15` (`-77%`) | `47` (`-27%`) | `30` (`-53%`) | `72` (**`+13%`**) | `225` (**`+252%`**) |
+| `37272` (`R/d=0.41`) | `5` (`-92%`) | `15` (`-77%`) | `45` (`-30%`) | `28` (`-56%`) | `71` (**`+11%`**) | `224` (**`+250%`**) |
+| `39158` (`R/d=0.29`) | `4` (`-94%`) | `12` (`-81%`) | `38` (`-41%`) | `24` (`-63%`) | `71` (**`+11%`**) | `224` (**`+250%`**) |
+| `41098` (`R/d=0.35`) | `5` (`-92%`) | `14` (`-78%`) | `42` (`-34%`) | `26` (`-59%`) | `71` (**`+11%`**) | `224` (**`+250%`**) |
+
+*(For `5°` centered, all 5 cutters need only `N = 1` at `tol = 1e-2..1e-3` — `-98%` vs `N = 64` — and `N = 3` at `1e-4`. For `off10` at `tol = 1e-3`, `41098` needs `71` steps = **`28.6M` tris / `~197 s` hulls only**.)*
+
+### 6.3 Trailing-Face Culling Upper Bound (Body-Twist Flux)
+
+Share of faces with `n·ξ(v) < 0` on all 3 vertices (`back`), and with margin `min_v (-n·ξ(v)) > √3·ε_tot` (`mS3`, plus hull-tri share `tSaved`). **Upper bound only** — a local backward-flux test is **not** sound on concave tools without an interior-occupation proof:
+
+| Thingi ID | `ctr_90_N64` `back / mS3 (tSaved)` | `off10_90_N64` `back / mS3 (tSaved)` | `ctr_p_90_N16` `back / mS3 (tSaved)` |
+|---|---|---|---|
+| `37928` (`1,198`) | `40.7% / 39.2% (39.5%)` | `77.6% / 73.0% (74.4%)` | `47.7% / 41.1% (41.6%)` |
+| `37967` (`2,540`) | `48.5% / 47.0% (46.9%)` | `50.4% / 48.5% (48.3%)` | `47.9% / 46.1% (46.3%)` |
+| `37272` (`4,450`) | `43.1% / 41.1% (41.5%)` | `17.8% / 15.9% (15.8%)` | `31.3% / 26.5% (26.3%)` |
+| `39158` (`8,396`) | **`0.0% / 0.0% (0.0%)`** | `45.3% / 45.3% (46.1%)` | **`1.2% / 1.2% (1.1%)`** |
+| `41098` (`9,600`) | **`0.0% / 0.0% (0.0%)`** | `50.0% / 49.1% (49.1%)` | `48.8% / 48.8% (48.8%)` |
+
+**Key finding:** On axisymmetric parts rotated around their own axis (`39158`, `41098`), trailing-face culling saves **`0.0%`**. Even off-axis or on asymmetric tools it is bounded at **`15.8%–74.4%`** (before any concavity proof).
+
+### 6.4 Concrete Cost Plan for PR 2 (Staying Under the `20 s` Rule)
+
+Naive per-face 48-corner `g3.ConvexHull3` **fails the `20 s` rule in hull construction alone** (`23.4–177.1 s` at `N = 64`; even `41098` at `ctr`, `90°`, `tol = 1e-3`, `N_adapt = 14` is `5.65M` tris / `~38.7 s` sequentially). Before scaling PR 2 to `10k`-face tools:
+
+1. **Adaptive step sizing (§6.2):** drive `Δθ_k` from a target `ε` budget (cuts centered `90°` by `77%–94%` and `5°` by `98%`; surfaces `off10` cost upfront instead of hiding under-refinement).
+2. **Replace per-face `Quickhull` on 48 corners:** benchmark deterministic parallel hull building **and** a closed-form/analytic hull of `conv(f_k ∪ f_{k+1}) ⊕ B_∞(ε)` (or fewer-corner padding), targeting `<= 50 µs/face` instead of `290 µs/face`.
+3. **Per-step batching + balanced binary union tree** with `ExactPlanarSimplify` (reusing PR 1's pattern so intermediate overlaps collapse before climbing the tree).
+4. **Hard `MaxCycleEntries` / `MaxPieces` / `MaxRawTriangles` budgets** failing loudly with `BudgetExceeded` (never OOM or silent hang).
+5. **Conservative trailing-face culling** is **optional follow-up**, not the primary lever (`0%` on centered axisymmetric cutters; requires its own global soundness proof).
 
 ---
 
@@ -220,7 +260,7 @@ Without culling or wall cancellation, each 48-corner `ConvexHull3` emits roughly
 | 1 | Screw bound (`Fix A` / `R2` / Item 2 / `F1`–`F4`) | **Fixed (axis-free, trig-free):** interval `delta_n` (`F2`), scaled L2 norm (`F3`), `halfPiUp = BitIncrement(π)/2` & `delta_q = 16u` (`F4`), NaN-safe refusal `!(dtheta+ < π)` (`F1`); `0` fails on `(0°, 179.9°]` and `10k` non-unit `[2^-100, 2^100]`; `ε_k^screw` uses `BitIncrement(√3)` (`N4`). |
 | 2 | Directed rounding & `η_k` (`R3` / Item 4 / `F2`) | **Fixed:** option `(b)` removed; `BitDecrement`/`BitIncrement` only with explicit `eta_corner` (`<= 2 ulp`, finite `< Double.MaxValue`); interval `delta_n` (`25k` unit `max = 0.5282`, `25k` non-unit `max = 0.4379`, `0` fails), evaluated in order `fl(R̂ v + p)`. |
 | 3 | `M̂_0` skin & masking (`R4`, `R5`) | **Fixed:** linear-homotopy proof + mandatory exact `w(M̂_0) ∈ {0, 1}` precheck (`w(M̂_k)` per step in `ChordApprox`) + explicit $C^{\text{out}}$ / $C^{\text{chord}}$ formulas. |
-| 4 | `ConvexHull3` degeneracy & cost | **Degeneracy safe** (padded `>= 1 ulp`-scale); **cost estimated & flagged open** (`25.6M–57.6M` raw tris at `10k × 64`; §6 mitigations + budgets required). |
+| 4 | `ConvexHull3` degeneracy & cost | **Degeneracy safe** (`fail=0` on all 5 real cutters); **measured cost & plan (§6):** `41098` (`9,600` tris) at `N=64` = **`25.81M` raw tris / `177.06 s` hulls only** (`39.7–44.0` tris/hull); adaptive stepping saves `77%–98%` centered (`+11%..+252%` off-axis `10×`); culling = `0%` on axisymmetric parts; requires analytic/parallel hull + union tree + hard budgets. |
 | 5 | `ChordApprox` miss & on-axis (`R1`) | **Fixed:** mandatory API warning ($O(\Delta\theta)$ miss, no bound); math PASS for on-axis vertices (code path tested in PR 2). |
 | — | `H2` excess & rates (`Fix B` / `R8` / Items 1, 3–6 / `F5`) | **Fixed:** oscillation $\Delta\theta_k$ re-derives `c = 1` for `FromCurve` (`0/25k` fails, `max = 0.7361`), `c = 1/2` screw (`0/50k`, `0.5488`), `eta_corner`, full-speed `delta_oracle` (`d_{∥,k}` per step), unambiguous helix canary (`F5`), `N = 32 -> 64` tolerances `[3.5, 4.5]` / `[1.8, 2.2]`, lower-estimate caveat sampling hull vertices + face points. |
 
