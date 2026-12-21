@@ -38,6 +38,7 @@ namespace g3
             public double[] CompMaxAbs;
             public double[] CompDiag;
             public double[] AreaDiag;
+            public double[] SheetFloor;
         }
 
         // ==================== Exact Dyadic Det3 & Incremental Shell Volume (uses g3.ExactDyadic) ====================

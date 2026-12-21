@@ -745,6 +745,8 @@ namespace g3
     /// no triangle of a result is degenerate by the area floor of <see cref="MeshRobustRepair.NotCleanReason"/>, except where a mesh's
     /// parts lie far apart (its diagonal above 100 times its largest component's): there the floor is relative to that component, as in
     /// <see cref="MeshRoundingRepair.DegenerateArea"/>, and <c>NotCleanReason</c> can still call a result degenerate.
+    /// Where the repair cannot remove such a triangle within its displacement bound, <see cref="RoundingClean"/> is <c>false</c> with a
+    /// successful status, also under <see cref="StrictRounding"/>.
     /// <list type="bullet">
     ///   <item><description><see cref="CertainMesh"/> (<c>Mat = 1</c>): rounded boundary of the exact region guaranteed inside <c>F(S_1, ..., S_N)</c> for every admissible realization <c>S_i^- &lt;= S_i &lt;= S_i^+</c>.</description></item>
     ///   <item><description><see cref="UncertainBandMesh"/> (<c>Mat = 2</c>): rounded boundary of the exact 3D tolerance uncertainty shell.</description></item>
