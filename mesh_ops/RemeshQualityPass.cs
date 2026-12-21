@@ -98,6 +98,18 @@ namespace gs
     /// </summary>
     public class RemeshQualityPass
     {
+        /// <summary>Normalises <paramref name="v"/> without an absolute length threshold (false for a zero or non-finite
+        /// vector). <c>Vector3d.Normalize()</c> zeroes any vector shorter than 2.2e-16, so an area-weighted normal (length
+        /// ~ scale squared) would flip to zero at one power-of-two frame and not at another.</summary>
+        internal static bool TryScaleFreeUnit(ref Vector3d v)
+        {
+            double len = v.Length;
+            if (!(len > 0) || double.IsInfinity(len)) return false;
+            double inv = 1.0 / len; // as Vector3d.Normalize, so results above its cutoff keep their bits
+            v = new Vector3d(v.x * inv, v.y * inv, v.z * inv);
+            return true;
+        }
+
         internal DMesh3 Mesh { get; private set; }
         internal DMesh3 Reference { get; private set; }
 
@@ -1067,8 +1079,7 @@ namespace gs
                         Index3i tv = Mesh.GetTriangle(t);
                         nrm += (Mesh.GetVertex(tv.b) - Mesh.GetVertex(tv.a)).Cross(Mesh.GetVertex(tv.c) - Mesh.GetVertex(tv.a));
                     }
-                    if (!(nrm.Length > 0)) continue;
-                    nrm.Normalize();
+                    if (!TryScaleFreeUnit(ref nrm)) continue;
                     Vector3d q = cen - (cen - p).Dot(nrm) * nrm;
                     if (cls == Free) {
                         Vector3d cp = closest_on_reference(p), cq = closest_on_reference(q);
