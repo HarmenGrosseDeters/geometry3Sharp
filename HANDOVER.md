@@ -723,3 +723,8 @@ Process: add a HANDOVER entry at every merge batch (retro 2026-12-19); open retr
 - Merged this stretch: 3188 502bcc99, 3182 dd6023ab, 3187 686bc2fd, 3178 67a104f2, 3185 a5dca794, 3197 67475684, 3198 f76db92b, 3186 74459fc5, 3199 07112b99, 3205 c382e728, 3203 3f967dec, 3200 35746008, 3206 89d92005, 3207 7aec837e, 3213 ac36bddb.
 - Owner OKs: #3186 gate files; #3185 removal of the 5 ms wall-clock assert (perf guard moves to a benchmark, open); #3217 merge once its re-check passed (dispatch guard, 39 workflows).
 - Runner queue (Harmen 15:10 UTC): cancel only clearly unneeded runs; never pre-registered measurement runs. Full-ci does not run the AOT browser smoke (only pages.yml after merge).
+
+## 2026-12-21 (Berlin 22:25)
+- Merged: #3215 520e0fb1, #3217 5d79ac26.
+- Until 2026-12-24 (coordinator): the merge thread sets full-ci itself on any package PR whose review passed on its final head, merges on green, reports only blocked ones.
+- Branch protection stays off (Harmen 2026-12-14, relayed by the coordinator).
