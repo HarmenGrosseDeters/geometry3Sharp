@@ -92,6 +92,35 @@ static class Program
         // PROBE #2965 (never merge): the narrow-passage guard of the alpha wrap, off (count only) and on, at adjacent alphas
         try {
             var aTree = new DMeshAABBTree3(mesh, true);
+            // the wrap itself on the raw input: three settings, off and on, twice (r0 warms up)
+            var inTree = new DMeshAABBTree3(mesh, true);
+            foreach (var (nm, ra, ro) in new[] { ("def", 20.0, 600.0), ("a100", 100.0, 1000.0), ("a300", 300.0, 3000.0) })
+            for (int rep = 0; rep < 2; ++rep)
+            foreach (int guard in new[] { 0, 3 }) {
+                string k = nm + (guard == 0 ? "_off_" : "_on_") + "r" + rep + "_";
+                MeshAlphaWrap.Guard = guard; MeshAlphaWrap.GuardHits = 0; MeshAlphaWrap.Reach = false;
+                var w = new MeshAlphaWrap(mesh) { RelativeAlpha = ra, RelativeOffset = ro };
+                var sww = Stopwatch.StartNew(); bool okw = w.Compute(); row[k + "ms"] = sww.ElapsedMilliseconds;
+                if (rep == 0) continue;
+                row[k + "ok"] = okw; row[k + "hits"] = MeshAlphaWrap.GuardHits;
+                DMesh3 wr = w.Result; if (wr == null) continue;
+                row[k + "raw"] = wr.TriangleCount; row[k + "hash"] = HashMesh(wr);
+                w.Counts.TryGetValue("pocket_cells", out long pk); row[k + "pocket"] = pk;
+                row[k + "clean"] = Head(MeshRobustRepair.NotCleanReason(wr, true));
+                double ar = 0, vol = 0, mx = 0, sum = 0;
+                foreach (int tid in wr.TriangleIndices()) {
+                    Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero; wr.GetTriVertices(tid, ref a, ref b, ref c);
+                    double t = Vector3d.Cross(b - a, c - a).Length * 0.5; ar += t; vol += a.Dot(b.Cross(c)) / 6;
+                    inTree.FindNearestTriangle((a + b + c) / 3, out double dsq); double d = Math.Sqrt(dsq) / w.UsedAlpha; mx = Math.Max(mx, d); sum += d * t;
+                }
+                row[k + "area"] = ar; row[k + "vol"] = vol; row[k + "maxd_alpha"] = mx; row[k + "meand_alpha"] = sum / ar;
+                var wt = new DMeshAABBTree3(wr, true); int outN = 0, st = Math.Max(1, mesh.MaxVertexID / 2000);
+                for (int v = 0; v < mesh.MaxVertexID; v += st) if (mesh.IsVertex(v) && wt.WindingNumber(mesh.GetVertex(v)) < 0.5) outN++;
+                row[k + "outside"] = outN;
+            }
+            Emit(row, "wrapprobe");
+            return 0;
+#pragma warning disable CS0162
             string mid = row["id"].ToString();
             double k0 = mid == "101952" ? 3.4409918649477604 : mid == "163739" ? 2.8441340341205374 : mid == "37402" ? 3.249011859822186 : 1.0;
             var cells = new List<double>();
