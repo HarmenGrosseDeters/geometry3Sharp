@@ -116,7 +116,10 @@ def run_quadwild(src, dst, faces, timeout):
             if left <= 1:
                 return "timeout"
             try:
-                return subprocess.run(cmd, cwd=qw, capture_output=True, text=True, timeout=left, preexec_fn=limit_memory).returncode   # cwd: the configs name files relative to the checkout
+                r = subprocess.run(cmd, cwd=qw, capture_output=True, text=True, timeout=left, preexec_fn=limit_memory)   # cwd: the configs name files relative to the checkout
+                if r.returncode != 0:
+                    extra["qw_err_" + os.path.basename(cmd[0])] = (r.stderr[-300:] + " | " + r.stdout[-300:]).replace("\n", " / ")
+                return r.returncode
             except subprocess.TimeoutExpired:
                 return "timeout"
 
@@ -135,14 +138,45 @@ def run_quadwild(src, dst, faces, timeout):
             out = sorted(glob.glob(os.path.join(tmp, "*quadrangulation_smooth.obj")))
             return r, (out[0] if out else None)
 
-        rc, out = quads(1.0)
-        f1 = len(obj_faces(out) or []) if out else 0
-        extra["qw_faces_pass1"] = f1
-        if out and f1 > 0 and faces > 0:
-            scale = math.sqrt(f1 / float(faces))
-            extra["qw_scale"] = round(scale, 4)
-            if abs(scale - 1.0) > 0.05:
-                rc, out = quads(scale)
+        # scaleFact is not a quad-area power law on this fork (a sphere gave 24 faces at 1 and 248152 at 0.48), so search the scale in log space:
+        # start at 1, then bracket and bisect (at most 7 runs, or the timeout) until the face count is within a factor 1.5 of the target
+        tries = []   # (scale, rc, out, faces)
+
+        def probe(sc):
+            r, o = quads(sc)
+            if o:   # quads() clears the previous outputs, so keep this one under a name its glob does not match
+                keep = os.path.join(tmp, "keep%d.obj" % len(tries))
+                shutil.copyfile(o, keep)
+                o = keep
+            n = len(obj_faces(o) or []) if o else 0
+            tries.append((sc, r, o, n))
+            return n
+
+        def err(t):
+            return abs(math.log(t[3] / float(faces))) if t[3] > 0 and faces > 0 else 1e9
+
+        n = probe(1.0)
+        extra["qw_faces_pass1"] = n
+        lo, hi = None, None   # lo: a scale that gave too many faces or failed (too fine); hi: one that gave too few (too coarse); lo < hi
+        sc = 1.0
+        for _ in range(6):
+            if faces <= 0 or (n > 0 and faces / 1.5 <= n <= faces * 1.5):
+                break
+            if n == 0 or n > faces:
+                lo = sc
+            else:
+                hi = sc
+            sc = math.sqrt(lo * hi) if lo and hi else (lo * 2.0 if lo else hi * 0.5)
+            if t_end - time.monotonic() <= 1:
+                break
+            n = probe(sc)
+        good = [t for t in tries if t[2]]
+        out, rc = (None, tries[-1][1])
+        if good:
+            best = min(good, key=err)
+            rc, out = best[1], best[2]
+            extra["qw_scale"] = round(best[0], 4)
+            extra["qw_tries"] = len(tries)
         if not out:
             return rc if rc != 0 else "no_output", extra
         shutil.copyfile(out, dst)
@@ -280,6 +314,18 @@ def run_tmesh_eval(dll, mode, mesh, edge, timeout):
         return {"id": mid, "file": os.path.basename(mesh), "tool": tool, "q_status": "Timeout", "oracle_ok": False, "t_total_ms": timeout * 1000}
 
 
+def run_strict_external(dll, mesh, edge, dst, timeout):
+    """strict_* fields for the output file of an external tool: folds, degenerate faces, topology, certified Hausdorff in edge lengths."""
+    try:
+        cp = subprocess.run(["dotnet", dll, "external", mesh, str(edge), dst], capture_output=True, text=True, timeout=timeout,
+                            env=dict(os.environ, DOTNET_GCHeapHardLimit=format(MEM_LIMIT, "x")))
+        lines = [x for x in cp.stdout.splitlines() if x.startswith("{")]
+        row = json.loads(lines[-1]) if cp.returncode == 0 and lines else {"q_status": "EvalError", "q_error": (cp.stderr or "")[:180]}
+    except subprocess.TimeoutExpired:
+        row = {"q_status": "Timeout"}
+    return {"strict_" + k: v for k, v in row.items() if k not in ("id", "tool")}
+
+
 def cmd_run(args):
     ids_file, out = args[0], args[1]
     opt = dict(zip(args[2::2], args[3::2]))
@@ -335,6 +381,8 @@ def cmd_run(args):
                 row["t_total_ms"] = int((time.monotonic() - t0) * 1000)
                 ev = bench(mesh, {"BENCH_REPAIR": "quadeval", "BENCH_QUAD_OBJ": dst}, timeout)
                 row.update({k: v for k, v in ev.items() if k not in ("file", "mode", "status", "load_ms")})
+                if tmesh_dll and os.path.exists(dst):   # the strict judge of tools/QuadTMeshEval on the same output, as strict_* fields
+                    row.update(run_strict_external(tmesh_dll, mesh, edge, dst, timeout))
                 rows[tool] = row
         for tool, row in rows.items():
             row.setdefault("tool", tool)

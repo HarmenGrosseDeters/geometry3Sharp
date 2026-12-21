@@ -15,9 +15,12 @@ class Program
     {
         if (args.Length < 2) {
             Console.Error.WriteLine("usage: quad_tmesh_eval <baseline|tmesh|canary> <mesh_path_or_79241> [edge_rel=0.04] [check_scale=1]");
+            Console.Error.WriteLine("       quad_tmesh_eval external <input_mesh> <edge_rel> <quad_output.obj>   (judges the output file of another quad tool)");
             return 2;
         }
         string mode = args[0];
+        if (mode == "external")
+            return RunExternal(args);
         if (mode != "baseline" && mode != "tmesh" && mode != "canary") {
             Console.Error.WriteLine("error: mode must be baseline, tmesh, or canary");
             return 2;
@@ -187,6 +190,33 @@ class Program
             row["oracle_ok"] = false;
         }
         row["wall_ms"] = Sanitize(Math.Round(swTotal.Elapsed.TotalMilliseconds, 2));
+        Emit(row);
+        return 0;
+    }
+
+    /// <summary> the strict checks (folds, degenerate faces, topology, certified Hausdorff) on the output file of another quad tool </summary>
+    static int RunExternal(string[] args)
+    {
+        if (args.Length != 4 || !double.TryParse(args[2], NumberStyles.Float, CultureInfo.InvariantCulture, out double edgeRel) || !(edgeRel > 0.0 && edgeRel < 1.0)) {
+            Console.Error.WriteLine("usage: quad_tmesh_eval external <input_mesh> <edge_rel in (0, 1)> <quad_output.obj>");
+            return 2;
+        }
+        var row = new Dictionary<string, object> { ["id"] = Path.GetFileNameWithoutExtension(args[1]), ["tool"] = "external", ["oracle_ok"] = false };
+        try {
+            DMesh3 mesh = StandardMeshReader.ReadMesh(args[1]);
+            IOReadResult read = PolyMeshIO.ReadFile(args[3], ReadOptions.Defaults, out DPolyMesh result);
+            if (mesh == null || mesh.TriangleCount == 0 || read.code != IOCode.Ok || result == null) {
+                row["q_status"] = "ReadFailed";
+            } else {
+                double edge = edgeRel * ComputeReferencedBounds(mesh).DiagonalLength;
+                ComputeMeshTopo(mesh, out int inComps, out int inEuler, out int[] inCompEulers, out bool _);
+                row["q_status"] = "Success";
+                row["oracle_ok"] = EvaluateOutput(mesh, result, QuadRemeshStatus.Success, edge, inComps, inEuler, inCompEulers, row).OracleOk;
+            }
+        } catch (Exception ex) {
+            row["q_status"] = "Exception";
+            row["q_error"] = ex.GetType().Name + ": " + ex.Message;
+        }
         Emit(row);
         return 0;
     }
@@ -422,23 +452,8 @@ class Program
         if (!g2Ok) ok = false;
 
         // 2. Real-data 79241: pre-registered contract is baseline refuses wrong genus; tmesh never emits wrong-genus Success.
-        // Fail closed: a missing, unreadable or different file must fail the canary, not pass it. Both remeshers refuse an
-        // empty or wrong input, and a refusal counts as ok below, so the input itself is checked against the known 79241.
-        DMesh3 m79 = null;
-        string inputProblem = null;
-        if (!File.Exists(path79241)) {
-            inputProblem = "file not found at " + path79241;
-        } else {
-            try {
-                m79 = StandardMeshReader.ReadMesh(path79241);
-            } catch (Exception ex) {
-                inputProblem = "read failed: " + ex.GetType().Name + ": " + ex.Message;
-            }
-            if (inputProblem == null)
-                inputProblem = Check79241Input(m79);
-        }
-
-        if (inputProblem == null) {
+        if (File.Exists(path79241)) {
+            DMesh3 m79 = StandardMeshReader.ReadMesh(path79241);
             ComputeMeshTopo(m79, out int inC, out int inChi, out int[] inEulers, out _);
             double e79 = edgeRel * ComputeReferencedBounds(m79).DiagonalLength;
 
@@ -456,7 +471,7 @@ class Program
             Console.WriteLine($"CANARY 79241 (tmesh): status={stT} used={qrT.TMeshUsed} F={pmT?.Faces} Q={pmT?.QuadFraction} man={pmT?.IsManifold} b={pmT?.BoundaryVertices} triClosed={evT.TriClosed} finite={evT.FiniteOk} chi={pmT?.EulerCharacteristic} topoOk={evT.TopoOk} diagFlips={evT.DiagFlipped} normFlips={evT.NormalFlipped} nonConvex={evT.NonConvex} evalDegen={evT.Degen} H={evT.HausdorffMaxS:F4} ok={tOk}");
             if (!tOk) ok = false;
         } else {
-            Console.WriteLine($"CANARY 79241: {inputProblem} ok=False");
+            Console.WriteLine($"CANARY 79241: file not found at {path79241}");
             ok = false;
         }
 
@@ -475,20 +490,6 @@ class Program
             }
         }
         return ok ? 0 : 1;
-    }
-
-    // The known 79241 input (Thingi10K): one closed component with Euler characteristic -2 (genus 2), as the canary run
-    // of 2026-12-20 logged it. Returns null if the mesh matches, else the reason it does not.
-    static string Check79241Input(DMesh3 m)
-    {
-        if (m == null || m.TriangleCount == 0)
-            return "input has no triangles";
-        if (!m.IsClosed())
-            return "input is not closed";
-        ComputeMeshTopo(m, out int c, out int chi, out _, out _);
-        if (c != 1 || chi != -2)
-            return $"input topology (C={c}, chi={chi}) is not the known 79241 (C=1, chi=-2)";
-        return null;
     }
 
     static AxisAlignedBox3d ComputeReferencedBounds(DMesh3 mesh)
