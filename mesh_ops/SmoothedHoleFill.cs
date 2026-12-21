@@ -58,6 +58,22 @@ namespace gs
         /// <summary>If this is true, we don't modify any triangles outside hole (often results in lower-quality fill)</summary>
         public bool ConstrainToHoleInterior = false;
 
+        /// <summary>
+        /// Volume guard of the unconstrained fill (#2749, default on, 0 switches it off). The remeshing of the triangles around the hole can
+        /// remove volume (the median loss was 2 to 10 percent of the cube of the hole's diameter on a third of the holes of real models, up to 70 percent). The change of
+        /// the enclosed volume between the first fill of the hole and the final fill (the triangles of the remeshed region and 6 rings around it)
+        /// is measured; when it is below -VolumeGuard times the cube of the diameter of the hole's bounding box, the fill is undone and the hole is
+        /// filled with ConstrainToHoleInterior = true (<see cref="VolumeGuardRetried"/>). If that fill is not possible (it declines some holes) the
+        /// unconstrained fill is kept as it was, so the guard never makes a fill fail. Not used with an offset, with ConstrainToHoleInterior, or for holes of three vertices.
+        /// </summary>
+        public double VolumeGuard = 0.03;
+
+        /// <summary> output: the volume guard replaced the unconstrained fill by the constrained one </summary>
+        public bool VolumeGuardRetried { get; private set; }
+
+        /// <summary> output: the measured change of volume of the last unconstrained fill in units of the cube of the diameter of the hole (0 when not measured) </summary>
+        public double VolumeChange { get; private set; }
+
 
         /*
          *  ways to specify the hole we will fill
@@ -119,6 +135,9 @@ namespace gs
             bool guarded = ConstrainToHoleInterior && OffsetDistance <= 0 && useLoop.Vertices.Length > 3;
             AttemptCount = 0;
             RestoreIncomplete = false;
+            VolumeGuardRetried = false;
+            VolumeChange = 0;
+            guardActive = true;
             Dictionary<int, Vector3f> savedNormals = (guarded && Mesh.HasVertexNormals) ? save_normals_near(useLoop) : null;
             // the unconstrained fill remeshes triangles of the input around the hole, which undo_fill cannot bring back (#1830):
             // keep the triangles and vertices around the hole for a failed Apply: only the region the remeshing reaches, not the mesh
@@ -157,8 +176,18 @@ namespace gs
                     }
                     return true;
                 }
-                if (FillIsSound(Mesh, FillTriangles))
+                if (FillIsSound(Mesh, FillTriangles)) {
+                    if (snapshot != null) {
+                        double change = guard_change();
+                        if (!double.IsNaN(change)) VolumeChange = change;
+                        if (!double.IsNaN(change) && change < -VolumeGuard && snapshot.Covers(FillTriangles)) {
+                            int r = guard_refill(useLoop, snapshot);
+                            if (r < 0) return false;
+                            VolumeGuardRetried = r > 0;
+                        }
+                    }
                     return true;
+                }
                 if (snapshot != null) break;
                 undo_fill();
             }
@@ -172,6 +201,42 @@ namespace gs
             FillTriangles = new int[0];
             FillVertices = new int[0];
             return false;
+        }
+
+        // The unconstrained fill lost volume: undo it and try the constrained fill. False (and the unconstrained fill is made again, as it was) if the constrained fill
+        // is declined, so that the guard never turns a fill into a failure. The mesh is restored from the snapshot; the vertex normals around the hole are kept as the failed fill keeps them.
+        // 1: the constrained fill was made, 0: it was declined and the unconstrained fill was made again, -1: that failed (the hole is open)
+        internal bool DeclineConstrainedForTests;
+
+        int guard_refill(EdgeLoop useLoop, RegionSnapshot snapshot)
+        {
+            double change = VolumeChange;
+            int[] keepTris = FillTriangles, keepVerts = FillVertices;
+            Dictionary<int, Vector3f> savedNormals = Mesh.HasVertexNormals ? save_normals_near(useLoop) : null;
+            if (!snapshot.Restore(useLoop, FillTriangles)) { RestoreIncomplete = true; }
+            SmoothedHoleFill c = constrained_copy(useLoop);
+            bool ok = !DeclineConstrainedForTests && c.Apply();
+            AttemptCount += c.AttemptCount;
+            if (ok) {
+                FillTriangles = c.FillTriangles; FillVertices = c.FillVertices;
+                guardTris = null;
+                return 1;
+            }
+            // declined: the hole is open again (restored); fill it as before, without the guard
+            guardActive = false;
+            RegionSnapshot again = new RegionSnapshot(Mesh);
+            activeSnapshot = again;
+            FillTriangles = new int[0]; FillVertices = new int[0];
+            int r = fill_once(useLoop, TargetEdgeLength);
+            guardActive = true;
+            VolumeChange = change;
+            if (r <= 0) {
+                // the same failure as an unconstrained Apply() that fails: the mesh is brought back as it was before this Apply()
+                RestoreIncomplete = !again.Restore(useLoop, FillTriangles) || RestoreIncomplete;
+                FillTriangles = new int[0]; FillVertices = new int[0];
+                return -1;
+            }
+            return 0;
         }
 
         // the exact tests throw beyond their range of coordinates: the fill is not judged to cut then
@@ -240,6 +305,22 @@ namespace gs
                         for (int j = 0; j < 3; ++j)
                             if (vertices.ContainsKey(t[j]) == false) vertices[t[j]] = mesh.GetVertexAll(t[j]);
                     }
+            }
+
+            /// <summary> true if Restore() would find everything the fill changed recorded (nothing is changed) </summary>
+            public bool Covers(int[] fillTriangles)
+            {
+                HashSet<int> fill = new HashSet<int>(ours);
+                if (fillTriangles != null)
+                    foreach (int tid in fillTriangles) if (mesh.IsTriangle(tid)) fill.Add(tid);
+                foreach (int tid in fill) {
+                    if (mesh.IsTriangle(tid) == false) continue;
+                    Index3i t = mesh.GetTriangle(tid);
+                    for (int j = 0; j < 3; ++j)
+                        foreach (int nt in mesh.VtxTrianglesItr(t[j]))
+                            if (fill.Contains(nt) == false && (triangles.ContainsKey(nt) == false || vertices.ContainsKey(t[j]) == false)) return false;
+                }
+                return true;
             }
 
             /// <returns> false if the fill reached input that was not recorded (the mesh is restored as far as it was recorded) </returns>
@@ -348,6 +429,7 @@ namespace gs
                 return -1;
             }
 
+            guard_begin(useLoop, filler.NewTriangles);
             MeshFaceSelection tris = new MeshFaceSelection(Mesh);
             tris.Select(filler.NewTriangles);
             if (activeSnapshot != null) { activeSnapshot.AddOurs(filler.NewTriangles); activeSnapshot.Ensure(filler.NewTriangles, SnapshotRings); }
@@ -426,6 +508,61 @@ namespace gs
         /// </summary>
         /// <summary> number of fill attempts of the last Apply() (1 unless the first fill was not sound) </summary>
         internal int AttemptCount;
+
+        // volume guard: the triangles around the first fill (6 rings), their volume about the centre of the hole, and the diameter of the hole
+        HashSet<int> guardTris;
+        double guardV0, guardDiameter;
+        Vector3d guardOrigin;
+        bool guardActive;       // false while the guard's own re-fill runs
+
+        static double det_volume(DMesh3 mesh, int tid, Vector3d o)
+        {
+            Index3i t = mesh.GetTriangle(tid);
+            Vector3d a = mesh.GetVertex(t.a) - o, b = mesh.GetVertex(t.b) - o, c = mesh.GetVertex(t.c) - o;
+            return a.Dot(b.Cross(c)) / 6.0;
+        }
+
+        void guard_begin(EdgeLoop loop, int[] fanTriangles)
+        {
+            guardTris = null;
+            if (!(VolumeGuard > 0) || !guardActive || ConstrainToHoleInterior || OffsetDistance > 0) return;
+            AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
+            foreach (int v in loop.Vertices) box.Contain(Mesh.GetVertex(v));
+            double d = box.DiagonalLength;
+            if (!(d > 0) || !(d < double.MaxValue)) return;
+            MeshFaceSelection sel = new MeshFaceSelection(Mesh);
+            sel.Select(fanTriangles);
+            sel.ExpandToOneRingNeighbours(6);
+            guardTris = new HashSet<int>(sel);
+            guardOrigin = box.Center; guardDiameter = d;
+            guardV0 = 0;
+            foreach (int tid in guardTris) guardV0 += det_volume(Mesh, tid, guardOrigin);
+        }
+
+        // the change of volume of the fill in units of the cube of the diameter, NaN if it was not measured
+        double guard_change()
+        {
+            if (guardTris == null) return double.NaN;
+            HashSet<int> after = new HashSet<int>();
+            foreach (int tid in guardTris) if (Mesh.IsTriangle(tid)) after.Add(tid);
+            foreach (int tid in FillTriangles) if (Mesh.IsTriangle(tid)) after.Add(tid);
+            double v1 = 0;
+            foreach (int tid in after) v1 += det_volume(Mesh, tid, guardOrigin);
+            double c = (v1 - guardV0) / (guardDiameter * guardDiameter * guardDiameter);
+            return double.IsNaN(c) || double.IsInfinity(c) ? double.NaN : c;
+        }
+
+        // the guard's fill with the constrained mode: same settings, the loop given
+        SmoothedHoleFill constrained_copy(EdgeLoop loop)
+        {
+            return new SmoothedHoleFill(Mesh, loop) {
+                OffsetDirection = OffsetDirection, OffsetDistance = OffsetDistance, TargetEdgeLength = TargetEdgeLength, SmoothAlpha = SmoothAlpha,
+                InitialRemeshPasses = InitialRemeshPasses, RemeshBeforeSmooth = RemeshBeforeSmooth, RemeshAfterSmooth = RemeshAfterSmooth,
+                ConfigureRemesherF = ConfigureRemesherF, EnableLaplacianSmooth = EnableLaplacianSmooth, SmoothSolveIterations = SmoothSolveIterations,
+                ConstrainToHoleInterior = true, VolumeGuard = 0
+            };
+        }
+
 
         static readonly double[] RetryBoundaryFactors = { 0.75, 1.0, 0.5 };
 

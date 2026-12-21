@@ -1,0 +1,218 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using g3;
+using gs;
+using Xunit;
+
+namespace geometry3Sharp.Tests
+{
+    /// <summary>#2749: the volume guard of SmoothedHoleFill (the unconstrained fill that lost volume is redone with ConstrainToHoleInterior).</summary>
+    public class SmoothedHoleFillVolumeGuardTests
+    {
+        // a bumpy sphere (radius 1 +- amp) with a hole near a direction; the unconstrained fill of this hole (edge length 0.2) loses about 10 % of the cube of the hole's size
+        static DMesh3 Bumpy(Vector3d near, double radius, double amp, int n, bool hole)
+        {
+            var g = new Sphere3Generator_NormalizedCube { Radius = 1, EdgeVertices = n }; g.Generate();
+            DMesh3 m = g.MakeDMesh();
+            foreach (int v in m.VertexIndices().ToList()) {
+                Vector3d p = m.GetVertex(v);
+                m.SetVertex(v, p * (1 + amp * Math.Sin(4 * p.x + 1) * Math.Cos(5 * p.y) * Math.Sin(3 * p.z)));
+            }
+            if (hole)
+                foreach (int t in m.TriangleIndices().ToList())
+                    if (m.GetTriCentroid(t).Distance(near) < radius) m.RemoveTriangle(t, true, false);
+            return m;
+        }
+
+        static readonly Vector3d LossyAt = new Vector3d(Math.Cos(4.4), Math.Sin(4.4) * 0.6, Math.Sin(2.8)).Normalized;
+
+        static DMesh3 Lossy(bool hole = true) => Bumpy(LossyAt, 0.25, 0.25, 14, hole);
+
+        static double Volume(DMesh3 m)
+        {
+            Vector3d o = m.GetVertex(m.VertexIndices().First());
+            double v = 0;
+            foreach (int t in m.TriangleIndices()) {
+                Index3i i = m.GetTriangle(t);
+                v += (m.GetVertex(i.a) - o).Dot((m.GetVertex(i.b) - o).Cross(m.GetVertex(i.c) - o)) / 6.0;
+            }
+            return v;
+        }
+
+        static void AssertClosedManifold(DMesh3 m)
+        {
+            Assert.True(m.CheckValidity(true, FailMode.ReturnOnly));
+            Assert.Empty(m.BoundaryEdgeIndices());
+        }
+
+        static SmoothedHoleFill Fill(DMesh3 m, Action<SmoothedHoleFill> set = null)
+        {
+            var loops = new MeshBoundaryLoops(m);
+            Assert.Equal(1, loops.Count);
+            var f = new SmoothedHoleFill(m, loops[0]) { TargetEdgeLength = 0.2 };
+            set?.Invoke(f);
+            return f;
+        }
+
+        [Fact]
+        public void Guard_RedoesALossyFillConstrained_AndKeepsTheVolume()
+        {
+            double v0 = Volume(Lossy(false));
+            DMesh3 off = Lossy();
+            var fo = Fill(off, f => f.VolumeGuard = 0);
+            Assert.True(fo.Apply());
+            AssertClosedManifold(off);
+            double lossOff = Math.Abs(Volume(off) - v0);
+
+            DMesh3 on = Lossy();
+            var fg = Fill(on);
+            Assert.True(fg.Apply());
+            AssertClosedManifold(on);
+            Assert.True(fg.VolumeGuardRetried);
+            Assert.True(fg.VolumeChange < -0.03);
+            double lossOn = Math.Abs(Volume(on) - v0);
+            Assert.True(lossOff > 0.02, "the fixture must lose volume without the guard: " + lossOff);
+            Assert.True(lossOn < 0.25 * lossOff, $"guard {lossOn} against {lossOff}");
+            Assert.NotEmpty(fg.FillTriangles);
+            foreach (int t in fg.FillTriangles) Assert.True(on.IsTriangle(t));
+            foreach (int v in fg.FillVertices) Assert.True(on.IsVertex(v));
+        }
+
+        [Fact]
+        public void Guard_Off_IsTheUnconstrainedFill()
+        {
+            DMesh3 a = Lossy(), b = Lossy();
+            var fa = Fill(a, f => f.VolumeGuard = 0);
+            var fb = Fill(b, f => f.VolumeGuard = 0);
+            Assert.True(fa.Apply()); Assert.True(fb.Apply());
+            Assert.False(fa.VolumeGuardRetried);
+            Assert.Equal(0, fa.VolumeChange);
+            Assert.Equal(a.TriangleCount, b.TriangleCount);
+            Assert.Equal(Volume(a), Volume(b));
+        }
+
+        [Fact]
+        public void Guard_ConstrainedDeclined_KeepsTheUnconstrainedFill()
+        {
+            DMesh3 off = Lossy();
+            Assert.True(Fill(off, f => f.VolumeGuard = 0).Apply());
+
+            DMesh3 m = Lossy();
+            var f2 = Fill(m, f => f.DeclineConstrainedForTests = true);
+            Assert.True(f2.Apply());
+            Assert.False(f2.VolumeGuardRetried);
+            Assert.True(f2.VolumeChange < -0.03);
+            AssertClosedManifold(m);
+            // the fill is made again after the restore: the same kind of fill (ids and the order of the free ids may differ, so not bit for bit)
+            double v0 = Volume(Lossy(false));
+            Assert.True(Math.Abs(Volume(m) - v0) > 0.02, "the kept fill is the lossy one");
+            Assert.True(Math.Abs(Volume(m) - Volume(off)) < 0.25 * Math.Abs(Volume(off) - v0), $"{Volume(m)-v0} {Volume(off)-v0}");
+            Assert.True(f2.FillTriangles.Length > 0, $"ft={f2.FillTriangles.Length} tri={m.TriangleCount} att={f2.AttemptCount}");
+            foreach (int t in f2.FillTriangles) Assert.True(m.IsTriangle(t));
+        }
+
+        [Fact]
+        public void Guard_BelowThreshold_DoesNotRetry()
+        {
+            // a hole in a flat grid: nothing to lose
+            var m = new DMesh3();
+            const int n = 14;
+            int[,] id = new int[n, n];
+            for (int j = 0; j < n; ++j) for (int i = 0; i < n; ++i) id[i, j] = m.AppendVertex(new Vector3d(i, j, 0.02 * Math.Sin(0.7 * i) * Math.Cos(0.5 * j)));
+            for (int j = 0; j + 1 < n; ++j) for (int i = 0; i + 1 < n; ++i) {
+                m.AppendTriangle(id[i, j], id[i + 1, j + 1], id[i + 1, j]);
+                m.AppendTriangle(id[i, j], id[i, j + 1], id[i + 1, j + 1]);
+            }
+            foreach (int t in m.TriangleIndices().ToList())
+                if (m.GetTriCentroid(t).Distance(new Vector3d(6.5, 6.5, 0)) < 2.5) m.RemoveTriangle(t, true, false);
+            var loops = new MeshBoundaryLoops(m);
+            var f = new SmoothedHoleFill(m, loops.OrderBy(l => l.VertexCount).First()) { TargetEdgeLength = 1 };
+            Assert.True(f.Apply());
+            Assert.False(f.VolumeGuardRetried);
+            Assert.True(f.VolumeChange > -0.03, "change " + f.VolumeChange);
+            Assert.Single(new MeshBoundaryLoops(m).ToList());
+        }
+
+        [Fact]
+        public void Guard_ThresholdIsTheLimit()
+        {
+            DMesh3 probe = Lossy();
+            var p = Fill(probe);
+            Assert.True(p.Apply());
+            double change = p.VolumeChange;       // < -0.03 (lossy fixture)
+            DMesh3 below = Lossy();
+            var fb = Fill(below, f => f.VolumeGuard = -change + 0.01);   // the loss is under this limit
+            Assert.True(fb.Apply());
+            Assert.False(fb.VolumeGuardRetried);
+            Assert.Equal(change, fb.VolumeChange);
+            DMesh3 above = Lossy();
+            var fa = Fill(above, f => f.VolumeGuard = -change - 0.01);
+            Assert.True(fa.Apply());
+            Assert.True(fa.VolumeGuardRetried);
+        }
+
+        [Fact]
+        public void Guard_NotInConstrainedMode_NorWithOffset()
+        {
+            DMesh3 c = Lossy();
+            var fc = Fill(c, f => f.ConstrainToHoleInterior = true);
+            fc.Apply();
+            Assert.False(fc.VolumeGuardRetried);
+            Assert.Equal(0, fc.VolumeChange);
+
+            DMesh3 o = Lossy();
+            var fo = Fill(o, f => f.OffsetDistance = 0.02);
+            fo.Apply();
+            Assert.False(fo.VolumeGuardRetried);
+            Assert.Equal(0, fo.VolumeChange);
+        }
+
+        [Fact]
+        public void Guard_ThreeVertexLoop_IsLeftAlone()
+        {
+            var m = new DMesh3();
+            int a = m.AppendVertex(new Vector3d(0, 0, 0)), b = m.AppendVertex(new Vector3d(1, 0, 0)), c = m.AppendVertex(new Vector3d(0, 1, 0)), d = m.AppendVertex(new Vector3d(1, 1, 1));
+            m.AppendTriangle(a, c, d); m.AppendTriangle(c, b, d); m.AppendTriangle(b, a, d);
+            var f = Fill(m);
+            Assert.True(f.Apply());
+            Assert.False(f.VolumeGuardRetried);
+            AssertClosedManifold(m);
+        }
+
+        [Fact]
+        public void Guard_Reuse_GivesTheSameResult()
+        {
+            DMesh3 a = Lossy(), b = Lossy();
+            var fa = Fill(a); Assert.True(fa.Apply());
+            var fb = Fill(b); Assert.True(fb.Apply());
+            Assert.Equal(fa.VolumeGuardRetried, fb.VolumeGuardRetried);
+            Assert.Equal(fa.VolumeChange, fb.VolumeChange);
+            Assert.Equal(Volume(a), Volume(b));
+        }
+
+        public static IEnumerable<object[]> Frames() => Similarity.All().Select(s => new object[] { s.Name });
+
+        [Theory]
+        [MemberData(nameof(Frames))]
+        public void Guard_IsInvariantUnderSimilarities(string name)
+        {
+            Similarity s = Similarity.All().First(x => x.Name == name);
+            DMesh3 id = Lossy();
+            var fi = Fill(id); Assert.True(fi.Apply());
+
+            DMesh3 m = Lossy();
+            foreach (int v in m.VertexIndices().ToList()) m.SetVertex(v, s.Apply(m.GetVertex(v)));
+            var f = Fill(m, x => x.TargetEdgeLength = s.ApplyLength(fi.TargetEdgeLength));
+            Assert.True(f.Apply());
+            Assert.Equal(fi.VolumeGuardRetried, f.VolumeGuardRetried);
+            AssertClosedManifold(m);
+            if (s.Name.StartsWith("scale 2^") || s.Name == "identity")
+                Assert.Equal(fi.VolumeChange, f.VolumeChange);
+            else {      // the remeshing is not invariant under rotations: the loss differs, the decision is the same
+                Assert.True(f.VolumeChange < -0.03, $"{fi.VolumeChange} {f.VolumeChange}");
+                Assert.True(f.VolumeGuardRetried);
+            }
+        }
+    }
+}
