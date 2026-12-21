@@ -124,6 +124,21 @@
                 <label>Plane height / distance: @cop.Value.ToString("F2", CultureInfo.InvariantCulture) (a fraction of the height, or of 0.1)
                     <input id="cutoffset-value" type="range" min="0.1" max="0.9" step="0.1" @bind="cop.Value" @bind:event="onchange" @bind:after="Changed" /></label>
             }
+            @if (tab == "hex") {
+                <h2>Hex mesh untangling</h2>
+                <p class="muted">A hexahedral grid whose interior vertices are shaken (fixed pseudo-random seed) until hexes invert, then untangled with the boundary pinned. <b>HexMeshQuality</b> tests every hex exactly (valid or not) and reports the Verdict scaled Jacobian; the result must have 0 invalid hexes and an unchanged boundary. Left: before; right: after; red hexes are inverted.</p>
+                <label>Grid
+                    <select @bind="hxp.Scene" @bind:after="Changed">
+                        <option value="cube3">3 x 3 x 3</option>
+                        <option value="cube4">4 x 4 x 4</option>
+                        <option value="cube5">5 x 5 x 5</option>
+                        <option value="slab">6 x 6 x 2 slab</option>
+                    </select></label>
+                <label>Tangle (fraction of a cell): @hxp.Tangle.ToString("F2", CultureInfo.InvariantCulture)
+                    <input id="hex-value" type="range" min="0.1" max="0.9" step="0.1" @bind="hxp.Tangle" @bind:event="onchange" @bind:after="Changed" /></label>
+                <label>Cutaway height: @hxp.CutHeight.ToString("F1", CultureInfo.InvariantCulture)
+                    <input type="range" min="0.2" max="1.0" step="0.2" @bind="hxp.CutHeight" @bind:event="onchange" @bind:after="Changed" /></label>
+            }
             @if (tab == "terrain-offset") {
                 <h2>Terrain offset</h2>
                 <p class="muted">A surface at a constant distance <b>above</b> a terrain (clearance, keep-out, minimum cover for flight or cable paths) or <b>below</b> it (excavation depth, trench), with the exact normal and few triangles. It covers the terrain's XY footprint only. An uploaded mesh is used as a height field (z over XY).</p>
@@ -839,6 +854,7 @@
         ("sweep", "Minkowski & sweep"),
         ("decomp", "Convex decomposition"),
         ("cutoffset", "Cut & mitered offset"),
+        ("hex", "Hex untangling"),
         ("dig-game", "Tunnel digger"),
         ("mine-game", "Lignite mine")
     };
@@ -863,6 +879,7 @@
     SweepParams swp = new SweepParams();
     DecompParams dcp = new DecompParams();
     CutOffsetParams cop = new CutOffsetParams();
+    HexParams hxp = new HexParams();
 
     UploadedMesh uploadedA, uploadedB;
     bool recenterUpload = true;
@@ -1094,6 +1111,7 @@
                     "sweep" => SweepDemo.Compute(swp, uploadedA),
                     "decomp" => DecompDemo.Compute(dcp, uploadedA),
                     "cutoffset" => CutOffsetDemo.Compute(cop, uploadedA),
+                    "hex" => HexDemo.Compute(hxp),
                     _ => BooleanDemo.Compute(bp, uploadedA, uploadedB)
                 };
                 results[tab] = result;

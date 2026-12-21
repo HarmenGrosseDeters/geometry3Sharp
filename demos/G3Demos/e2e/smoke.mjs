@@ -58,7 +58,7 @@ async function waitDone(label) {
     }
 }
 
-const allTabs = ['boolean', 'repair', 'remesh', 'wrap', 'contour', 'quad', 'geodesic', 'tet', 'analysis', 'uv', 'mesh2d', 'terrain', 'deform', 'tolerance-band', 'terrain-offset', 'certified-remesh', 'sweep', 'decomp', 'cutoffset'];
+const allTabs = ['boolean', 'repair', 'remesh', 'wrap', 'contour', 'quad', 'geodesic', 'tet', 'analysis', 'uv', 'mesh2d', 'terrain', 'deform', 'tolerance-band', 'terrain-offset', 'certified-remesh', 'sweep', 'decomp', 'cutoffset', 'hex'];
 
 await page.goto(`http://localhost:${port}/`);
 await waitDone('boolean (initial)');
@@ -76,7 +76,7 @@ for (const tab of allTabs) {
     await page.waitForTimeout(100);
     await waitDone(tab + ' (run)');
     const elapsed = Date.now() - started;
-    if (['tolerance-band', 'terrain-offset', 'certified-remesh', 'sweep', 'decomp', 'cutoffset'].includes(tab) && elapsed > 5000)
+    if (['tolerance-band', 'terrain-offset', 'certified-remesh', 'sweep', 'decomp', 'cutoffset', 'hex'].includes(tab) && elapsed > 5000)
         problems.push(`${tab}: operation took ${elapsed} ms (limit 5000 ms)`);
     await page.waitForTimeout(300);
     const headline = await page.textContent('#headline');
@@ -94,7 +94,8 @@ for (const [tab, input, value] of [
     ['certified-remesh', 'certified-remesh-value', '0.25'],
     ['sweep', 'sweep-value', '0.12'],
     ['decomp', 'decomp-value', '0.12'],
-    ['cutoffset', 'cutoffset-value', '0.4']
+    ['cutoffset', 'cutoffset-value', '0.4'],
+    ['hex', 'hex-value', '0.3']
 ]) {
     if (await page.locator(`#tab-${tab}`).count() !== 1) continue;
     await page.click(`#tab-${tab}`);
