@@ -154,7 +154,7 @@ def main(argv=None):
     ap.add_argument("mesh_dir", help="Directory containing the 200 Thingi10K STLs (outside repo)")
     ap.add_argument("--csv", default=DEFAULT_CSV, help="Path to clean_models.csv")
     ap.add_argument("--out", default="", help="Optional output CSV path")
-    ap.add_argument("--cap", type=int, default=2_000_000, help="MaxRawTriangles for refusal summary")
+    ap.add_argument("--cap", type=int, default=250_000, help="MaxRawTriangles for refusal summary")
     ap.add_argument("--k-max", type=int, default=92, help="Worst-case tris/hull+cap factor (92/68/44)")
     ap.add_argument("--check-sha", default="", help="Exit non-zero if table SHA256 != expected value")
     args = ap.parse_args(argv)

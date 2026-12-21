@@ -1,6 +1,6 @@
 # Exact Polyhedral Swept Volumes — PR 2: 6-DOF Rigid Rotation Design & Proof Note
 
-Status: **Review `#6439924711` fixes `A1`, `A2`, `B4` (+ nits) applied; `B3` (budget / time rule) left open pending owner decision.** Pre-registration issue: `#3128` (synced at this revision). Do **not** write PR 2 rotation code until PR `#3093` is signed off and merged.
+Status: **Review `#6439924711` complete — `A1`, `A2`, `B4` (+ nits) and `B3` (owner chose Option A: `MaxRawTriangles = 250,000`, `MaxCandidatePairs = 350,000`, multi-angle `Model B`, rule `(iv)` moved to a later arrangement-speed package) applied.** Ready for final delta check and merge. Pre-registration issue: `#3128` (synced at this revision). Do **not** write PR 2 rotation code until PR `#3093` is signed off and merged.
 
 Companion to [SWEPT_VOLUME.md](SWEPT_VOLUME.md) (PR 1 translational `ExactMeshSweptVolume`, merged via `#3088`). Uses `g3.ConvexHull3` (merged via `#3087`).
 
@@ -256,25 +256,50 @@ Screw motion `90°` around Z through centroid (`ctr`), `N = 16` (`5.62°/step`) 
 
 **Padding-shape overhead (`37928`, `1,198` tris, `ctr_90_N64`):** `0-pad` (`6` corners) emits `9,502` tris (`7.9/f`, `98.5 ms/step`, `6.3 s` for `N=64`); `L1`-octahedron (`36` corners, radius `√3·ε`) emits `44,070` tris (`36.8/f`, `334.8 ms/step`); `L∞`-cube (`48` corners) emits `52,324` tris (`43.7/f`, `369.6 ms/step`). `L∞` padding inflates triangle count **`5.5×`** and hull time **`3.75×`**.
 
-### 6.1.1 Measured `ExactMeshBoolean` Arrangement Time (Single-Chunk `h = 1`)
+### 6.1.1 Measured `ExactMeshBoolean` Arrangement Time (Single-Chunk `h = 1`, Multi-Angle)
 
-§6.1 above measured **hull construction only** (`zero arrangement time`). To fit an explicit arrangement term for kill rule `(iii)` without guessing, a separate Release probe ran `ExactMeshBoolean(cycle, empty, Union)` (`SafeRounding = true`, `StrictRounding = true`, `SimplifyFlatRegions = true`, single chunk `h = 1`) on `L∞`-padded `OuterBound` 2-cycles of the same §6.1 cutters:
+§6.1 above measured **hull construction only** (`zero arrangement time`). To fit an arrangement term across **more than 2 cutters and more than `5°` (including `90°`)** for `B3` Option A, a standalone Release probe ran `ExactMeshBoolean(cycle, empty, Union)` (`SafeRounding = true`, `StrictRounding = true`, `SimplifyFlatRegions = true`, single chunk `h = 1`) on tight §4.4 `L∞`-padded `OuterBound` 2-cycles (`N = 1`) of all 5 §6.1 cutters (`37928`, `37967`, `37272`, `39158`, `41098`) across `5°`, `15°`, `30°`, and `90°`, logging `CandidatePairs` (`ExactMeshArrangement.CandidatePairs`), `pieces`, and `points`. All 14 completed runs returned `Success` with `rem_comps = 0`:
 
-| Case (`Δθ`, `N`) | `raw_tris` | `hull_ms` | `bool_ms` | `status` | `rem_comps` | `out_tris` | `max_drift` |
-|---|---:|---:|---:|---|---:|---:|---:|
-| `37928` sub100 (`5°`, `N=1`) | `4,538` | `42.5` | `244.8` | `Success` | `0` | `2,884` | `1.71e-4` |
-| `37928` sub300 (`5°`, `N=1`) | `13,496` | `122.2` | `900.6` | `Success` | `0` | `6,552` | `7.10e-5` |
-| `37928` full (`5°`, `N=1`) | `53,258` | `452.0` | **`5,796.7`** | `Success` | `0` | `12,250` | `1.16e-4` |
-| `37967` full (`5°`, `N=1`) | `114,302` | `2,026.9` | **`14,192.2`** | `Success` | `0` | `24,548` | `6.90e-5` |
-| `37272` full (`5°`, `N=1`) | `192,300` | `1,574.2` | `> 30,000`* | `Cancelled` | — | — | — |
-| `39158` full (`5°`, `N=1`) | `336,704` | `2,952.0` | `> 30,000`* | `Cancelled` | — | — | — |
-| `41098` full (`5°`, `N=1`) | `412,704` | `3,314.0` | `> 30,000`* | `Cancelled` | — | — | — |
+| Case (`cutter`, `Δθ`) | `raw_tris` | `hull_ms` | `bool_ms` | `out_tris` | `cand_pairs` | `pieces` | `max_drift` |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `37928_5_N1_full` | `53,262` | `1,661.4` | `7,030.7` | `12,100` | `270,161` | `1,193,472` | `1.65e-4` |
+| `37967_5_N1_full` | `114,302` | `883.0` | `13,674.5` | `24,246` | `602,863` | `2,736,376` | `7.26e-5` |
+| `37272_5_N1_full` | `192,296` | `1,533.2` | `47,030.9` | `37,448` | `1,368,271` | `6,849,336` | `4.36e-4` |
+| `37928_15_N1_full` | `53,280` | `1,357.2` | `9,862.8` | `12,414` | `350,644` | `1,748,860` | `7.33e-5` |
+| `37928_30_N1_full` | `53,272` | `433.6` | `20,216.3` | `12,966` | `628,806` | `3,989,642` | `4.87e-5` |
+| `37928_90_N1_sub100` | `4,380` | `242.2` | `3,107.3` | `1,742` | `59,429` | `421,354` | `0.00` |
+| `37928_90_N1_sub300` | `13,156` | `494.3` | `45,390.6` | `4,676` | `659,654` | `8,214,924` | `0.00` |
+| `37967_15_N1_sub300` | `13,158` | `557.1` | `3,933.4` | `5,116` | `125,538` | `708,414` | `1.48e-5` |
+| `37967_30_N1_sub300` | `13,126` | `149.1` | `22,811.2` | `4,056` | `442,075` | `4,710,426` | `2.17e-6` |
+| `37272_15_N1_sub300` | `10,846` | `115.3` | `2,611.4` | `8,000` | `90,438` | `486,164` | `1.00e-4` |
+| `37272_30_N1_sub300` | `10,834` | `137.7` | `7,323.9` | `7,206` | `180,518` | `1,243,330` | `8.67e-5` |
+| `37272_90_N1_sub300` | `10,786` | `168.9` | `79,961.4` | `4,010` | `760,702` | `13,899,314` | `1.15e-5` |
+| `41098_5_N1_sub300` | `12,574` | `98.5` | `2,570.9` | `8,464` | `106,896` | `574,192` | `2.23e-4` |
+| `41098_30_N1_sub300` | `12,574` | `116.9` | `23,970.0` | `7,482` | `423,048` | `4,833,858` | `3.29e-4` |
 
-*\*At `30 s` timeout, `37272`/`39158`/`41098` exited at `39.7`/`31.8`/`30.0 s` (showing the non-cancellable block latency). In addition, all 6 single-chunk **`90°`** runs (`37928 N=1,2,4`, `37967 N=1,2`, `37272 N=1`; `51,790–225,028` raw tris) hit a `45 s` timeout due to heavy bloated-hull overlap. (Synthetic baseline: `cube` `412..1,612` tris = `378..2,246 ms`, `sph2..5` `412..8,688` tris = `51.6..1,174.2 ms`; all `rem_comps = 0`.)*
+*(Cold-start JIT accounts for higher `hull_ms` on each batch's first row: `37928_5_N1_full`, `37928_15_N1_full`, `37928_90_N1_sub100`.)* **Cancelled / OOM rows (tight §4.4):**
 
-**Fitted `5° N=1` arrangement model (`n = 4` completed real-cutter points; ratios `0.943–1.057`):**
-$$t_{\text{arr,ms}}(\text{raw\_tris}) = 0.005262 \cdot \text{raw\_tris}^{1.273} \qquad (\text{lower-bound model for } \Delta\theta_{\text{step}} \le 5^\circ).$$
-Combined with the §6.1 hull rate (`c = 6.93 µs/actual raw tri`), the model predicts `t_total <= 20 s` up to **`raw_tris ≈ 141,388`** (`0.98 s` hull + `19.02 s` arrangement; `37967` actual = `16.22 s` vs `15.30 s` predicted, ratio `1.060`), and **`568.9 s`** at `2,000,000` raw tris (`13.9 s` hull + `555.0 s` arrangement). Arrangement dominates hull time by `12.8×` at `53k` tris and `~40×` at `2M` tris.
+| Case (`cutter`, `Δθ`) | `raw_tris` | `hull_ms` | `bool_ms` | Outcome | `cand_pairs` | `points` | `pieces` / Model B pred |
+|---|---:|---:|---:|---|---:|---:|---|
+| `39158_5_N1_full` | `336,704` | `3,072.6` | `343,496.3` | `Cancelled` | `4,859,931` | `9,625,256` | `31,867,718` (`197.8 s`) |
+| `37967_90_N1_sub300` | `13,196` | `222.9` | `120,302.4` | `Cancelled` | `1,964,252` | `11,344,813` | pred `248.7 s` |
+| `39158_90_N1_sub300` | `10,024` | `102.5` | `120,981.9` | `Cancelled` | `1,643,105` | `2,526,660` | pred `217.7 s` |
+| `41098_90_N1_sub300` | `12,516` | `161.7` | `120,763.9` | `Cancelled` | `1,288,938` | `7,244,429` | pred `135.7 s` |
+| `37928_90_N1_full` | `~52k` | — | — | **OOM (exit `134`)** | — | — | *`2.6%` of old `2M` cap* |
+
+*(Supersedes the earlier `5°`-only Jordan-padded table, which fit `0.005262 * raw_tris^1.273 ms` on 2 cutters and hit `45 s` timeouts on `90°` runs. Notably, `37928_90_N1_full` ran out of memory at only `~52k` raw triangles, showing that raw triangle count alone cannot bound arrangement memory or time when `Δθ_step` is large.)*
+
+**Fitted arrangement models (`n = 14` completed runs, 4 cutters `37928`/`37967`/`37272`/`41098`, 4 angles `5°`/`15°`/`30°`/`90°`):**
+
+- **Model B (primary — both inputs known *before* arrangement runs):**
+  $$t_{\text{arr,ms}}(\text{cand\_pairs}, \text{raw\_tris}) = 9.618045 \times 10^{-3} \cdot \text{cand\_pairs}^{1.498} \cdot \text{raw\_tris}^{-0.490}$$
+  **All 14/14** completed runs fall within ratio **`[0.792, 1.376]`** (all well inside `2×`; `37928_90_N1_sub100`: `1.376`, `37928_90_N1_sub300`: `0.935`, `37272_90_N1_sub300`: `1.207`, `37928_5_N1_full`: `1.094`, `37967_5_N1_full`: `0.929`, `37272_5_N1_full`: `1.207`). With the §6.1 hull term `0.00693 * raw_tris`, **all 14/14** total times fall within **`[0.801, 1.464]`**. Cancelled checks: `37967_90_sub300`, `39158_90_sub300`, and `41098_90_sub300` were cut off at `~120 s` below Model B's `135.7–248.7 s` predictions; `39158_5_full` ran `343.5 s` before cancelling vs `197.8 s` predicted (`1.74×`, still `< 2×`).
+- **Diagnostic alternatives (for comparison):**
+  - *Model A (post-arrangement `pieces`):* `6.442039e-3 * pieces^0.990`, ratio `[0.797, 1.309]` (nearly linear in output arrangement pieces).
+  - *Model C (`cand_pairs`, `deg`):* `2.296155e-3 * cand_pairs^1.141 * deg^0.354`, ratio `[0.643, 1.387]`.
+  - *Fit 1 (`cand_pairs` alone):* `7.722267e-3 * cand_pairs^1.128`, ratio `[0.535, 2.406]` (fails `2×` on `37272_90_N1_sub300`).
+  - *Fit 2 (`raw_tris`, `deg` — pre-hull screening of the 200-cutter draw only):* `2.119692e-2 * raw_tris^1.023 * deg^1.008`, ratio `[0.295, 3.024]`. Total `20 s` crossings (with `0.00693 * raw_tris`): `5°`: `135,327`, `15°`: `47,251`, `30°`: `24,049`, `90°`: `8,186` actual raw triangles.
+  - *Fit 3 (`5°` only, `n = 4`, 4 cutters):* `1.957461e-1 * raw_tris^0.986`.
 
 ### 6.2 What Adaptive Stepping Saves (Pinned Minimum Uniform `N`, Tight §4.4 Bound)
 
@@ -311,31 +336,39 @@ Naive per-face 48-corner `g3.ConvexHull3` **fails the `20 s` rule in hull constr
 1. **Adaptive step sizing (§6.2, pinned minimum uniform `N`):** pick the smallest uniform `N` meeting `ε_tight <= tol * diam` (cuts centered `90°` by `81%–95%` at `tol = 1e-3..1e-2` and `5°` by `98%` at `1e-3`; surfaces `off10` cost upfront instead of hiding under-refinement).
 2. **Replace per-face `Quickhull` on 48 corners:** benchmark deterministic parallel hull building **and** a closed-form/analytic hull of `conv(f_k ∪ f_{k+1}) ⊕ B_∞(ε)` (or `tetra`/`L1-oct` padding, §6.5b), targeting `<= 50 µs/face` instead of `290 µs/face`.
 3. **Per-step batching + balanced binary union tree** with `ExactPlanarSimplify` (reusing PR 1's pattern so intermediate overlaps collapse before climbing the tree).
-4. **Per-operation budgets (Opus pt 7; NOT per-chunk as in PR 1; `B3` left open pending owner decision):**
+4. **Per-operation budgets (Opus pt 7; NOT per-chunk as in PR 1; `B3` Option A — owner decision):**
    In PR 1 (`ExactMeshSweptVolume.cs:67-80`, `Builder.cs:422, 618, 742`), `MaxPieces` and `MaxCycleEntries` default to `0` (unlimited) and `MaxCycleEntries` is checked only *per chunk*, while all chunks stay resident until `merge_chunk_range` finishes. PR 2 leaves PR 1's existing fields untouched and enforces **per-operation** budgets on every `FromFrames` / `FromCurve` call (all finite, non-zero by default; failing loudly with `SweepStatus.BudgetExceeded` or `SweepStatus.Cancelled` — never OOM or silent hang):
 
    | Budget option (PR 2) | Scope & accounting unit | Default | When / where checked |
    |---|---|---|---|
-   | `MaxRawTriangles` | Upfront **and** incremental triangle count (overflow-safe `checked` / `Int128`) | **`2,000,000`** *(Option A)* | **Before** any hull: `\|F\| + \|F\| * N * k_max` (`k_max = 92` `L∞`, `68` `L1-oct`, `44` `tetra`; `12` `ChordApprox`), plus per emitted batch / split. Upfront overflow = **listed `BudgetExceeded` refusal** |
+   | `MaxRawTriangles` | Upfront **and** incremental triangle count (overflow-safe `checked` / `Int128`) | **`250,000`** *(B3 Option A)* | **Before** any hull: `\|F\| + \|F\| * N * k_max` (`k_max = 92` `L∞`, `68` `L1-oct`, `44` `tetra`; `12` `ChordApprox`), plus per emitted batch / split. Upfront overflow = **listed `BudgetExceeded` refusal** |
+   | `MaxCandidatePairs` | Pre-arrangement AABB-overlapping triangle pairs (`ExactMeshArrangement.CandidatePairs` at `:2933`) | **`350,000`** *(B3 Option A)* | Computed via AABB sweep-and-prune **before** calling `ExactMeshArrangement`; overflow = **listed `BudgetExceeded` refusal** (protects against `37928_90_N1`-style OOMs/timeouts on large `Δθ_step`) |
    | `MaxLiveCycleEntries` | Peak **resident** entry count (entries, **not** bytes) across all live chunks & union-tree nodes | `4,000,000` | Add on chunk build; subtract when freed after merge; add parent output. Tracks peak watermark; harness records peak managed heap bytes separately |
    | `MaxTotalCycleEntries` | **Cumulative** entry count (entries, **not** bytes) across all chunks + union-tree stages | `16,000,000` | Incremented on every chunk emit and every union-tree node output |
    | `MaxTotalPieces` | Cumulative distinct hull/tet solids fed into exact arrangements across the **whole** call | `2,000,000` | Checked upfront (`\|F\| * N + 1` for `OuterBound`, `3 * \|F\| * N + 1` for `ChordApprox`) and per chunk |
    | `MaxAdaptiveSteps` | Maximum uniform step count `N_adapt` allowed by the pinned minimum-uniform-`N` rule (§6.2, `B4`) | `1,024` | Checked before building hulls (refuses loudly with `BudgetExceeded` if no `N <= MaxAdaptiveSteps` satisfies `tol`) |
    | `TimeBudgetMs` + `CancellationToken` | Linked `CTS` with `CancelAfter(TimeBudgetMs)` *(soft in repair)* | `20,000` ms | Passed into `ExactMeshBoolean.Cancellation`, `w ∈ {0, 1}` prechecks, optional `MeshConvexDecomposition.Cancellation`; polled every `256` faces in hull build. `MeshRoundingRepair` (`ExactMeshBoolean.cs:1081, 1473`, `Builder.cs:524`) does not poll it (bounded by `RoundingMaxPairTests`) |
 
-   **Why `MaxRawTriangles = 2,000,000` (Option A) is only a hull-phase placeholder pending §6.1.1 (`B3` held for owner decision):** Single-threaded `g3.ConvexHull3` runs at `6.79–7.03 µs/actual raw tri` (mean **`6.93 µs/raw tri`**; `39.7–44.0` actual tris/hull vs `92` worst case), so `2,000,000` caps actual hulls at `0.67M–0.94M` tris (**`4.69–6.58 s`** hulls only). However, §6.1.1 shows single-chunk `ExactMeshBoolean` already takes `5.80 s` at `53k` tris and `14.19 s` at `114k` tris (`t_total <= 20 s` crosses at **`~141k` actual raw tris**, predicting **`568.9 s`** at `2M`!). PR 2 must therefore earn its real `MaxRawTriangles` under kill rule `(iv)` after arrangement/chunking work.
+   **Why `MaxRawTriangles = 250,000` + `MaxCandidatePairs = 350,000` (`B3` Option A):**
+   - At `300,000` (`k_max = 92`), `Fit 2` predicts `ctr_5` has `2/71` (`2.8%`) > `20 s`, **and `ctr_30` admits 1 tool at `Δθ_step = 15°` (`1/1 = 100% > 20 s`, predicted `58.2 s`)**.
+   - At **`250,000`**, **zero** `ctr_30` tools enter (`Δθ_step <= 5°` on every in-budget adaptive-`N` case), and on the `Fit 2` screen **`0/62` (`0.0% <= 10%`)** exceed `20 s` for `ctr_5` and fixed `N = 1` at `5°`, and **`0/22` (`0.0%`)** for fixed `N = 2` at `5°` (theoretical `N = 1` ceiling `floor(250,000 / 93) = 2,688` faces; largest in-budget tool in the 200-cutter draw is `|F| = 2,652`, `~119k` actual raw tris).
+   - Because `37928_90_N1_full` OOMed at only `~52k` raw tris, **`MaxCandidatePairs = 350,000`** caps pair density *before* calling `ExactMeshArrangement`: across the 200-cutter draw (`|F| >= 1,004`, `R_est >= 45,180`), `Model B` predicts **`10.58 s`** total (`10.26 s` arr) at `|F| = 1,004` and **`7.21 s`** (`6.38 s` arr) at `|F| = 2,652`, passing `37928_5_full` (`270,161`, `7.03 s`) while refusing `37928_30_full` (`628,806`, `20.22 s`) and `37967_30_sub300`/`41098_30_sub300` (`423k–442k`, `22.8–24.0 s`).
 
-   **5-cutter `N_max` at `2,000,000` (`k_max = 92`):** `37928` (`1,198`): `18`; `37967` (`2,540`): `8`; `37272` (`4,450`): `4`; `39158` (`8,396`): `2`; `41098` (`9,600`): `2`.
+     *(Trade-off: `37967_5_full` completes in `14.56 s` with `cp = 602,863` and is conservatively refused by `350,000`; a density-aware `Model B` check is optional follow-up. Also note smaller `k_max = 68/44` admit larger `|F|` under `250,000` — `8/77` and `27/96` > `20 s` on `ctr_5` under `Fit 2` — so default padding remains `L∞`, `k_max = 92`.)*
+
+   **5-cutter `N_max` at `250,000` (`k_max = 92`):** `37928` (`1,198`): `2`; `37967` (`2,540`): `1`; `37272` (`4,450`): `0`; `39158` (`8,396`): `0`; `41098` (`9,600`): `0`.
 
    **Pre-registered refusal formula (independent of `cap` or `k_max`):** Upfront refusal triggers iff `|F| * (1 + N * k_max) > MaxRawTriangles` over the committed 200-ID draw (`rows = sorted(csv.DictReader(...), key=lambda r: int(r["id"])); sample200 = random.Random(20261221).sample(rows, 200)`, `statistics.median = 5,990`, `SHA256 = 89f22b421c5b7be41cafe3745abc5e0caa52ac07c162c7c45c2d00648989505a`). Changing `MaxRawTriangles` or `k_max` (`92` `L∞`, `68` `L1-oct`, `44` `tetra`) re-evaluates rule `(ii)` automatically.
 
-   **Example instantiation at `cap = 2,000,000`, `k_max = 92` (fixed `N`):** `N=1`: `45/200` (`22.5%`), `N=2`: `69/200` (`34.5%`), `N=4`: `104/200` (`52.0%`), `N=8`: `137/200` (`68.5%`), `N=16`: `178/200` (`89.0%`), `N=32/64`: `200/200` (`100.0%`). *Scope limit: for large tools at `2M / k=92`, real-data `H1`/`H2` evidence comes only from `N <= 2`.*
+   **Instantiation at `cap = 250,000`, `k_max = 92` (fixed `N`, 200-cutter draw):** `N=1`: **`138/200` (`69.0%`)**, `62` pass (`sha=a7bea26391c292d1`; `k=68`: `123`, `k=44`: `104`); `N=2`: **`178/200` (`89.0%`)**, `22` pass (`sha=a678242633ee17d5`; `k=68`: `158`, `k=44`: `132`); `N>=4` (`4, 8, 16, 32, 64`): **`200/200` (`100.0%`)**, `0` pass (`sha=89f22b421c5b7be4`; `N=4, k=44`: `175/200`). *(Full `3,236`-model `clean_models.csv`, `k=92`: `N=1`: `2,248/3,236` (`69.5%`, `988` pass); `N=2`: `2,910/3,236` (`89.9%`, `326` pass); `N>=4`: `3,236/3,236` (`100.0%`).)*
 
-   **Full 200-cutter adaptive-`N` prediction (`tol = 1e-3`, minimum uniform `N`, tight §4.4 formula; reproduced by committed runner step-0 script [`swept_volume_rotation_adapt200.py`](swept_volume_rotation_adapt200.py) with `--check-sha d3521bd37a2bcba403e71fb169c663081b136edf9c0ef7e322ae4e7c14d90de7`):**
+   **Full 200-cutter adaptive-`N` prediction at `cap = 250,000` (`tol = 1e-3`, minimum uniform `N`, tight §4.4 formula; reproduced by committed runner step-0 script [`swept_volume_rotation_adapt200.py`](swept_volume_rotation_adapt200.py) with `--check-sha d3521bd37a2bcba403e71fb169c663081b136edf9c0ef7e322ae4e7c14d90de7`):**
 
-   - Pitch `0`: `ctr_5` `N=1` (`45/200` = `22.5%` ref, `155` pass); `ctr_30` `N=2..5` (`107/200` = `53.5%`, `93` pass); `ctr_90` `N=6..13` (`154/200` = `77.0%`, `46` pass); `ctr_179` `N=11..25` (`196/200` = `98.0%`, `4` pass).
-   - Pitch `1·diam` (total axial travel): `ctr_p_5` `N=4` (`104/200`, `96` pass); `ctr_p_30` `N=9` (`141/200`, `59` pass); `ctr_p_90` `N=15..16` (`175/200`, `25` pass); `ctr_p_179` `N=21..27` (`200/200`, `0` pass).
-   - Off-axis `10·diam` (pitch `0` / `1·diam`): `off10_5` `N=4` (`104/200`, `96` pass); `off10_30` `N=19..20` (`191/200`, `9` pass); `off10_90` `N=56..57` (`200/200`, `0` pass); `off10_179` `N=111..114` (`200/200`, `0` pass).
+   - Pitch `0`: `ctr_5` **`138/200` (`69.0%`)** ref, **`62` pass** (`sha=a7bea26391c292d1`; `k=68`: `123`, `k=44`: `104`); `ctr_30` **`200/200`** ref (`k=68`: `198`, `k=44`: `174`); `ctr_90`, `ctr_179` **`200/200`** ref (`sha=89f22b421c5b7be4`).
+   - Pitch `1·diam` (total axial travel): `ctr_p_5` **`200/200`** ref (`k=44`: `175`); `ctr_p_30`, `ctr_p_90`, `ctr_p_179` **`200/200`** ref (`sha=89f22b421c5b7be4`).
+   - Off-axis `10·diam` (pitch `0` / `1·diam`): `off10_5`, `off10_p_5` **`200/200`** ref (`k=44`: `175`); all remaining 6 (`off10_30/90/179`, `off10_p_30/90/179`) **`200/200`** ref (`sha=89f22b421c5b7be4`).
+
+   *Scope limit at `250k / 350k`: real-data `H1`/`H2` evidence covers small tools (`|F| <= 2,652` at `N = 1`, `|F| <= 1,328` at `N = 2`) and small `Δθ_step` (`ctr_5` / `<= 5°`); larger tools and `N >= 4` stay listed `BudgetExceeded` refusals until the later arrangement-speed package raises `MaxRawTriangles`.*
 
    Callers may raise any limit explicitly for offline batch runs; pre-registration and regression tests keep the `20,000 ms` budget and record every individual over-budget in-budget-sized case as a defect under `CLAUDE.md`.
 5. **Conservative trailing-face culling** is **optional follow-up**, not the primary lever (`0%` on centered axisymmetric cutters; requires its own global soundness proof).
@@ -424,28 +457,32 @@ How published swept-volume papers keep cost down (papers only; no GPL code):
   - **Runner step 0 (`B4`):** before the PR 2 real-data run, the runner executes `python3 -I docs/design/swept_volume_rotation_adapt200.py <mesh_dir> --check-sha d3521bd37a2bcba403e71fb169c663081b136edf9c0ef7e322ae4e7c14d90de7` to regenerate and verify the committed 200-row table directly on the runner.
   - **Primary configuration (`B4` pinned rule):** **minimum uniform `N`** in `[1, 1024]` with `Δθ = Δθ_total / N < π` (not bisection!) satisfying `eps_tight(r, Δθ, d_par / N) <= 1e-3 * diam` (with `diam` = AABB diagonal, `center` = AABB midpoint, `"pitch 1·diam"` = total axial travel over the move; runtime adds `2·BitIncrement(sqrt(3))·eta_k` to `L_max^+` and rounds upward).
 
-    Seeded screw paths: `Δθ ∈ {5°, 30°, 90°, 179°}`, axis through `center` and `+10×` `diam`, pitch `0` and `1×` `diam`, plus **fixed-`N` sweeps** (`N ∈ {1, 2, 4, 8, 16, 32, 64}`) reported alongside. *Scope limit: at `cap = 2M / k=92`, large-tool real-data `H1`/`H2` evidence comes only from `N <= 2` (`ctr_5`, `ctr_30`, `ctr_p_5`, `off10_5` have `93–155` passing tools; `off10_90`/`off10_179` have `0`). On `off10`, `δ_tree` can also rival `ε = 1e-3·diam` at `h >= 5`.*
-  - Bagger 288 full wheel cutter: slew `-25°..+25°`, pitch `+5°..-5°`, `N ∈ {2..64}`, standalone and terrain subtraction.
-  - **Default size budget (Option A placeholder, §6.4):** `MaxRawTriangles = 2,000,000` (upfront refusal formula **`|F| * (1 + N * k_max) > MaxRawTriangles`**, listed `BudgetExceeded`, not a kill).
-- **Kill rules (restated per `#7907831607` and `#6439546806`; `B3` left open pending owner decision):**
+    Seeded screw paths: `Δθ ∈ {5°, 30°, 90°, 179°}`, axis through `center` and `+10×` `diam`, pitch `0` and `1×` `diam`, plus **fixed-`N` sweeps** (`N ∈ {1, 2, 4, 8, 16, 32, 64}`) reported alongside. *Scope limit at `250k / 350k` (`k=92`): real-data `H1`/`H2` evidence covers small tools (`|F| <= 2,652` at `N = 1`, `|F| <= 1,328` at `N = 2`) and small `Δθ_step` (`ctr_5`: `62` passing; fixed `N = 1`: `62`, `N = 2`: `22`, `N >= 4`: `0`; the other 15 adaptive paths: `0`). On `off10`, `δ_tree` can also rival `ε = 1e-3·diam` at `h >= 5`.*
+  - Bagger 288 full wheel cutter: slew `-25°..+25°`, pitch `+5°..-5°`, `N ∈ {2..64}`, standalone and terrain subtraction. *(Runs under explicit caller-raised offline budget if above the `250k / 350k` default; default PR 2 calls refuse with `BudgetExceeded`.)*
+  - **Default size budget (`B3` Option A, §6.4):** `MaxRawTriangles = 250,000` (upfront refusal formula **`|F| * (1 + N * k_max) > MaxRawTriangles`**, listed `BudgetExceeded`, not a kill) plus pre-arrangement **`MaxCandidatePairs = 350,000`** (checked via AABB sweep-and-prune *before* `ExactMeshArrangement`, listed `BudgetExceeded`, not a kill).
+- **Kill rules (restated per `#7907831607`, `#6439546806`, and `#6439924711` `B3` Option A):**
   - **(i) Correctness (all in-budget cases):** any `OuterBound` oracle miss on the **real returned `DMesh3`** (beyond `delta_pose` on irrational poses), any `ChordApprox` sampled-pose miss, excess above the §5.4 bound (`+ delta_tree + delta_oracle + delta_pose`), `RemovedComponents > 0` or `K_node > K_max` silently accepted, canary halving ratio outside `±15%` of its reference ratio at `N = 32 -> 64` or outside its asymptotic band at `>= N_asymp`, unlisted refusal or `not_clean`, `volume_decreased`, nondeterminism, or exception.
-  - **(ii) Deterministic refusal formula:** pre-register **`|F| * (1 + N * k_max) > MaxRawTriangles`** over the committed 200-ID draw (and committed per-tool minimum-uniform-`N` table for adaptive `N`, `SHA256 = d3521bd3...90de7`, regenerated by runner step 0). Changing `MaxRawTriangles` or `k_max` (`92` `L∞`, `68` `L1-oct`, `44` `tetra`) re-evaluates the predicted set automatically; **any mismatch** between actual and formula-predicted refusal sets is a kill.
-  - **(iii) Time per fixed `N` & raw-triangle size class *(B3 open — held for owner decision)*:** kill if **`> 10%` of in-budget cases exceed `20 s`** OR measured time exceeds **`2×` the explicit pre-registered cost model** (`raw_tris` = actual emitted `M_0 + hull` triangles):
-    $$t_{\text{model,ms}}(\text{raw\_tris}) = 0.00693 \cdot \text{raw\_tris} + 0.005262 \cdot \text{raw\_tris}^{1.273}$$
-    (hull rate from §6.1, arrangement lower-bound fit from §6.1.1; re-baselined only when hull or arrangement construction changes). Every individual in-budget case `> 20 s` also opens a defect issue under `CLAUDE.md`. *(The old `"median > 10× PR 1"` rule is dropped — **N3**.)*
-  - **(iv) Performance target PR 2 must earn *(B3 open — held for owner decision)*:** define **`measured MaxRawTriangles`** as the **largest cap `M*`** at which kill rule `(iii)` holds on the in-budget 200-cutter draw (measured on runners — raising the default without speeding up hull/arrangement cannot satisfy `(iv)`). PR 2 must earn an `M*` giving **`<= 50%` refusal at `N = 8`** on the fixed 200-cutter draw (`>= 4,404,312` for `L∞` `k_max = 92`, `>= 3,256,920` for `L1-oct` `k_max = 68`, or `>= 2,109,528` for `tetra` `k_max = 44`; current single-chunk §6.1.1 model crosses `20 s` at `~141k` actual raw tris). Blind counter-review of code and oracle before verdict.
+  - **(ii) Deterministic refusal formula:** pre-register **`|F| * (1 + N * k_max) > MaxRawTriangles`** over the committed 200-ID draw (and committed per-tool minimum-uniform-`N` table for adaptive `N`, `SHA256 = d3521bd3...90de7`, regenerated by runner step 0). At `MaxRawTriangles = 250,000`, `k_max = 92`: fixed `N = 1` & `ctr_5` refuse `138/200` (`sha=a7bea26391c292d1`); fixed `N = 2` refuses `178/200` (`sha=a678242633ee17d5`); fixed `N >= 4` & the other 15 adaptive paths refuse `200/200` (`sha=89f22b421c5b7be4`).
+
+    Changing `MaxRawTriangles` or `k_max` (`92`/`68`/`44`) re-evaluates automatically; **any mismatch** between actual and formula-predicted upfront refusal sets is a kill. *(Pre-arrangement `MaxCandidatePairs = 350,000` refusals are logged separately because they depend on emitted hull AABBs.)*
+  - **(iii) Time per fixed `N` & raw-triangle / pair size class (`B3` Option A):** kill if **`> 10%` of in-budget cases exceed `20 s`** OR measured time exceeds **`2×` the explicit pre-registered `Model B` cost model** (`raw_tris` = actual emitted `M_0 + hull` triangles; `cand_pairs` = pre-arrangement AABB-overlapping triangle pairs):
+    $$t_{\text{model,ms}}(\text{raw\_tris}, \text{cand\_pairs}) = 0.00693 \cdot \text{raw\_tris} + 0.009618 \cdot \text{cand\_pairs}^{1.498} \cdot \text{raw\_tris}^{-0.490}$$
+    (hull rate from §6.1, arrangement fit from §6.1.1 across 4 cutters and `5°–90°`; all 14 completed runs within **`[0.792, 1.376]`** arr / **`[0.801, 1.464]`** total; re-baselined only when hull or arrangement construction changes). Every individual in-budget case `> 20 s` also opens a defect issue under `CLAUDE.md`. *(The old `"median > 10× PR 1"` rule is dropped — **N3**.)*
+  - **(iv) Deferred to a later arrangement-speed package *(NOT a PR 2 target / NOT a PR 2 kill rule; `B3` Option A)*:** Raising the default `MaxRawTriangles` back to earn `<= 50%` refusal at `N = 8` on the fixed 200-cutter draw (`>= 4,404,312` for `L∞` `k_max = 92`, `>= 3,256,920` for `L1-oct` `k_max = 68`, or `>= 2,109,528` for `tetra` `k_max = 44`) moves to a follow-on package targeting arrangement and chunking speed.
+
+    In that package, **`measured MaxRawTriangles`** is defined as the **largest cap `M*`** at which rule `(iii)` holds on the in-budget 200-cutter draw (so raising a default without speeding up hull/arrangement cannot satisfy it). Blind counter-review of code and oracle remains required before the PR 2 verdict.
 
 ---
 
-## 8. Cross-Check Status (Originally §7; Through Review `#6439924711`)
+## 8. Cross-Check Status (Originally §7; Through Review `#6439924711` + `B3` Option A)
 
 | # | Cross-check item | Status |
 |---|---|---|
 | 1 | Screw bound (`Fix A`, `R2`, `F1`–`F4`, Opus pts 2–3, 8) | **Fixed:** shortest-arc ScLERP (`q_rel.w >= 0`, raw `w < 0` flipped not refused, `Δθ = π` refused); `delta_prod = roundUp(4γ_4 + 4·Double.Epsilon)` added to `delta_q` (`0/10k` unit & non-unit, tiny steps to `1e-16`); interval `delta_n`, scaled L2 norm + `BitIncrement(ScaleB)`, `halfPiUp`, `!(dtheta+ < π)`; `0` fails `(0°, 179.9°]` & `10k` non-unit. |
 | 2 | Real-output rounding & `δ_tree` (`R3`, `F2`, `#6439546806` **A**, `#6439924711` **A1/A2**) | **Fixed:** **§4.3.1** uses per-chunk base coverage (`M̂_0` + step-0 hulls in chunk `0`; **A1**), edit-by-edit proof re-derived from `MeshRoundingRepair.cs` code incl. `try_zip` / `zip_strip` (**A2**), explicit `c_edit = 16·K_max`, `D_diag = D_0 + 4√3·δ_tree`, `RemovedComponents == 0`, and diagnostic `SafeRounding = false` + `ResultExactVertices`. |
 | 3 | `M̂_0` skin & masking (`R4`, `R5`) | **Fixed:** linear-homotopy proof + per-chunk `δ_tree` base coverage + mandatory exact `w(M̂_0) ∈ {0, 1}` precheck (`w(M̂_k)` per step in `ChordApprox`) + explicit $C^{\text{out}}$ / $C^{\text{chord}}$ formulas. |
-| 4 | Cost, arrangement fit, `(a)`–`(c)`, budgets (`#6439546806` **B**, `#6439924711` **B3**) | **Measured (§6.1–§6.5); `B3` OPEN (owner decision):** hull rate `6.93 µs/tri`; §6.1.1 fit `0.005262 * raw_tris^1.273 ms`; `(a)` `6.7×–80.6×` fewer tris (`30.27 s`/`30.42 s`); `(b)` `tetra` `-27%..30%` (`√3× ε_k`, `3× η_k`); `(c)` `0%` axisymmetric. `CancelAfter` + soft-timeout repair nit noted. |
+| 4 | Cost, arrangement fit, `(a)`–`(c)`, budgets (`#6439546806` **B**, `#6439924711` **B3**) | **Fixed (`B3` Option A):** `MaxRawTriangles = 250,000`, `MaxCandidatePairs = 350,000`; §6.1.1 multi-angle `Model B` fit (`n = 14`, 4 cutters, `5°–90°`, ratios `[0.792, 1.376]`) + `37928_90_N1_full` OOM finding; rule `(iv)` moved to follow-on package. `(a)` `6.7×–80.6×` fewer tris; `(b)` `tetra` `-27%..30%`; `(c)` `0%` axisymmetric. |
 | 5 | `ChordApprox` miss & on-axis (`R1`) | **Fixed:** mandatory API warning ($O(\Delta\theta)$ miss, no bound); math PASS for on-axis vertices (code path tested in PR 2). |
-| — | `H2`, oracle, `B4` `N_adapt` script & kills (`#6439924711` **B4**) | **Fixed (`B3` held):** `diam(f)` + `(√3+1)·δ_tree` + off-axis note; Cayley `Δθ_sub_max <= 2Δs`; canary 1 exact hook / canary 2 `b/a` pre-coding / canary 7 exact+non-exact shifts; **pinned minimum uniform `N`** + committed runner step-0 `swept_volume_rotation_adapt200.py` (`SHA256 = d3521bd3...90de7`). |
+| — | `H2`, oracle, `B4` `N_adapt` script & kills (`#6439924711` **B4**) | **Fixed:** `diam(f)` + `(√3+1)·δ_tree` + off-axis note; Cayley `Δθ_sub_max <= 2Δs`; canary 1 exact hook / canary 2 `b/a` pre-coding / canary 7 exact+non-exact shifts; **pinned minimum uniform `N`** + committed runner step-0 `swept_volume_rotation_adapt200.py` (`SHA256 = d3521bd3...90de7`). |
 
-*Label mapping note:* `R1`–`R8` match `b0f0e322`; items 1–6 match `1ae5f1f2`; `F1`–`F5`/`N1`–`N5` match `ebd85e40`; Opus pts 1–8 match `7906281736` (`368860dd`); `#7907831607` (`577c925e`) closed hook/cancellation/IDs/N1–N3; `#6439546806` (`fdaf9df7`) introduced `(A)`/`(B)`; `#6439924711` (`aead48b5`) fixes `A1`, `A2`, `B4` (+ nits), leaving `B3` for owner decision.
+*Label mapping note:* `R1`–`R8` match `b0f0e322`; items 1–6 match `1ae5f1f2`; `F1`–`F5`/`N1`–`N5` match `ebd85e40`; Opus pts 1–8 match `7906281736` (`368860dd`); `#7907831607` (`577c925e`) closed hook/cancellation/IDs/N1–N3; `#6439546806` (`fdaf9df7`) introduced `(A)`/`(B)`; `#6439924711` (`aead48b5` / `ac52ae61`) fixed `A1`, `A2`, `B4` (+ nits); this commit closes **`B3`** via Harmen's Option A decision.
