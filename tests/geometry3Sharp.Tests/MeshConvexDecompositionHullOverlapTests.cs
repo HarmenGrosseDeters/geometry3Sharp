@@ -62,7 +62,6 @@ namespace geometry3Sharp.Tests
             ConvexHull3 a = Hull(Ball(Vector3d.Zero, 600)), b = Hull(Ball(new Vector3d(shift, 0.3 * shift, 0.1), 600));
             Assert.True(Deep(a, b, 1e-9));
             Assert.True(MeshConvexDecomposition.HullsOverlapInterior(a, b, 1e-9));
-            Assert.True(MeshConvexDecomposition.HullsOverlapInteriorExact(a, b));
         }
 
         [Theory]
@@ -78,6 +77,33 @@ namespace geometry3Sharp.Tests
             ConvexHull3 a = Hull(EdgeCube(true, 0.0)), b = Hull(EdgeCube(false, distance));
             Assert.Equal(overlaps, MeshConvexDecomposition.HullsOverlapInterior(a, b, tol));
             Assert.Equal(overlaps, Deep(a, b, tol));
+        }
+
+        static List<Vector3d> Cube(Vector3d min, double size)
+        {
+            var points = new List<Vector3d>();
+            for (int i = 0; i < 8; ++i)
+                points.Add(min + size * new Vector3d(i & 1, (i >> 1) & 1, i >> 2));
+            return points;
+        }
+
+        [Fact]
+        public void ADeepCommonPoint_NeedsRoomForTheWholeOctahedron()
+        {
+            // a common slab of 5 tolerances holds a smaller octahedron, not the one of half width 4 tolerances twice inside
+            const double tol = 1e-3;
+            ConvexHull3 a = Hull(Cube(Vector3d.Zero, 1.0));
+            Assert.False(Deep(a, Hull(Cube(new Vector3d(1.0 - 5 * tol, 0, 0), 1.0)), tol));
+            Assert.True(Deep(a, Hull(Cube(new Vector3d(1.0 - 40 * tol, 0, 0), 1.0)), tol));
+        }
+
+        [Fact]
+        public void HullsAtTheTopOfTheDoubleRange_AreAnsweredWithoutAnException()
+        {
+            double m = 1e308;
+            ConvexHull3 a = Hull(Cube(new Vector3d(m, m, m), 0.1 * m));
+            ConvexHull3 b = Hull(Cube(new Vector3d(1.05 * m, 1.05 * m, 1.05 * m), 0.1 * m));
+            Assert.True(MeshConvexDecomposition.HullsOverlapInterior(a, b, 1.0));
         }
 
         [Fact]

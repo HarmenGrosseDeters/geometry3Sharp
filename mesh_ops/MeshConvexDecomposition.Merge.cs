@@ -170,10 +170,11 @@ namespace gs
                 return false;
 
             // Search in doubles: over-relaxed projection onto the most violated facet plane.
+            // (halved before the sum: near the top of the double range the sum would overflow)
             var p = new Vector3d(
-                0.5 * (Math.Max(ba.Min.x, bb.Min.x) + Math.Min(ba.Max.x, bb.Max.x)),
-                0.5 * (Math.Max(ba.Min.y, bb.Min.y) + Math.Min(ba.Max.y, bb.Max.y)),
-                0.5 * (Math.Max(ba.Min.z, bb.Min.z) + Math.Min(ba.Max.z, bb.Max.z)));
+                0.5 * Math.Max(ba.Min.x, bb.Min.x) + 0.5 * Math.Min(ba.Max.x, bb.Max.x),
+                0.5 * Math.Max(ba.Min.y, bb.Min.y) + 0.5 * Math.Min(ba.Max.y, bb.Max.y),
+                0.5 * Math.Max(ba.Min.z, bb.Min.z) + 0.5 * Math.Min(ba.Max.z, bb.Max.z));
             double half = 4.0 * contactTol;
             bool found = false;
             for (int iter = 0; iter < DeepPointIterations && !found; ++iter) {
@@ -188,7 +189,8 @@ namespace gs
                 else
                     p -= (1.5 * (worst + 3.0 * half)) * normals[wi];
             }
-            if (!found)
+            // (an overflowed plane distance leaves p not finite, which the exact predicate rejects)
+            if (!found || !IsFinite(p))
                 return false;
 
             // Certificate: the six octahedron corners are inside every facet of both hulls.
