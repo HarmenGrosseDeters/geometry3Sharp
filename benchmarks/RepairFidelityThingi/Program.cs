@@ -89,6 +89,64 @@ static class Program
             Emit(row, "probe");
             return 0;
         }
+        // PROBE #2965 (never merge): the narrow-passage guard of the alpha wrap, off (count only) and on, at adjacent alphas
+        try {
+            var aTree = new DMeshAABBTree3(mesh, true);
+            string mid = row["id"].ToString();
+            double k0 = mid == "101952" ? 3.4409918649477604 : mid == "163739" ? 2.8441340341205374 : mid == "37402" ? 3.249011859822186 : 1.0;
+            var cells = new List<double>();
+            if (k0 == 1.0) cells.Add(1.0);
+            else for (int n = -3; n <= 3; ++n) cells.Add(BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(k0) + n));
+            for (int ci = 0; ci < cells.Count; ++ci)
+            for (int guard = 0; guard < 2; ++guard) {
+                string k = "s" + ci + (guard == 1 ? "on_" : "off_");
+                double kk = cells[ci];
+                MeshAlphaWrap.Guard = guard; MeshAlphaWrap.GuardHits = 0;
+                var rp = new MeshRobustRepair(new DMesh3(mesh)) { SafeRounding = rounding, WrapRelativeAlpha = 300 / kk, WrapRelativeOffset = 3000 / kk };
+                var swc = Stopwatch.StartNew();
+                bool okc = rp.Apply();
+                row[k + "ms"] = swc.ElapsedMilliseconds;
+                row[k + "ok"] = okc;
+                row[k + "hits"] = MeshAlphaWrap.GuardHits;
+                row[k + "path"] = rp.ResultPath.ToString();
+                row[k + "iou"] = rp.RepairVolumeIoU;
+                DMesh3 rm = rp.Mesh;
+                row[k + "tris_out"] = rm?.TriangleCount ?? 0;
+                row[k + "hash"] = rm == null ? "" : HashMesh(rm);
+                if (rp.AlphaWrap != null) {
+                    row[k + "raw"] = rp.AlphaWrapTriangles;
+                    foreach (string cn in new[] { "pocket_cells", "carved_cells", "steiner_points", "rejected_points" })
+                        if (rp.AlphaWrap.Counts.TryGetValue(cn, out long cv)) row[k + cn] = cv;
+                    foreach (string pn in new[] { "wrap.carve", "wrap.intersection", "wrap.insert" })
+                        if (rp.AlphaWrap.PhaseMilliseconds.TryGetValue(pn, out long pv)) row[k + pn] = pv;
+                }
+                if (rm != null && rm.TriangleCount > 0) {
+                    double area = 0, far = 0, maxd = 0, d2cut = 1e-3 * diag * 1e-3 * diag;
+                    foreach (int tid in rm.TriangleIndices()) {
+                        Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero; rm.GetTriVertices(tid, ref a, ref b, ref c);
+                        double ar = Vector3d.Cross(b - a, c - a).Length * 0.5;
+                        area += ar;
+                        aTree.FindNearestTriangle((a + b + c) / 3, out double dsq);
+                        maxd = Math.Max(maxd, dsq);
+                        if (dsq > d2cut) far += ar;
+                    }
+                    row[k + "far_1e3"] = area > 0 ? far / area : 0.0;
+                    row[k + "max_dist_rel"] = Math.Sqrt(maxd) / diag;
+                    // (enclosure: the input's vertices outside the result)
+                    var rt = new DMeshAABBTree3(rm, true); rt.WindingNumber(Vector3d.Zero);
+                    int outV = 0, step = Math.Max(1, mesh.MaxVertexID / 3000);
+                    for (int v = 0; v < mesh.MaxVertexID; v += step) if (mesh.IsVertex(v) && rt.WindingNumber(mesh.GetVertex(v)) < 0.5) outV++;
+                    row[k + "input_outside"] = outV;
+                    row[k + "not_clean"] = Head(MeshRobustRepair.NotCleanReason(rm, true));
+                }
+            }
+            Emit(row, "guardprobe");
+        } catch (Exception e) {
+            row["error"] = Head(e.GetType().Name + ": " + e.Message);
+            Emit(row, "exception");
+        }
+        return 0;
+#pragma warning disable CS0162
         try {
             var repair = new MeshRobustRepair(new DMesh3(mesh)) { SafeRounding = rounding };
             var sw = Stopwatch.StartNew();
@@ -130,6 +188,14 @@ static class Program
             Emit(row, "exception");
         }
         return 0;
+    }
+
+    static string HashMesh(DMesh3 m)
+    {
+        ulong h = 14695981039346656037UL;
+        foreach (int v in m.VertexIndices()) { Vector3d p = m.GetVertex(v); foreach (double d in new[] { p.x, p.y, p.z }) h = (h ^ (ulong)BitConverter.DoubleToInt64Bits(d)) * 1099511628211UL; }
+        foreach (int t in m.TriangleIndices()) { Index3i tr = m.GetTriangle(t); h = (h ^ (ulong)tr.a) * 1099511628211UL; h = (h ^ (ulong)tr.b) * 1099511628211UL; h = (h ^ (ulong)tr.c) * 1099511628211UL; }
+        return h.ToString("X16");
     }
 
     // the measures of a result against the input (all below the repair itself: they also judge the result of another tool)

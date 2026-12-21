@@ -109,6 +109,11 @@ namespace gs
                     if (which == 1) rule1++; else rule2++;
                     continue;
                 }
+                if (narrow_passage(c, i, from, to, out steinerPoint)) {
+                    if (steiner >= MaxSteinerPoints) { status = WrapStatus.PointLimitReached; break; }
+                    if (!insert_steiner(steinerPoint, c, 3)) { rejected++; rejected2++; } else rule2++;
+                    continue;
+                }
                 // carve
                 labelsManifold = false;
                 label[c] = Outside;
@@ -545,6 +550,8 @@ namespace gs
                 g.Which = 2;
                 if (!rule_projection(c, i, to, out p, g)) { g.Kind = GateRejected; return; }
                 g.Kind = GateInsert;
+            } else if (narrow_passage(c, i, from, to, out p)) {
+                g.Kind = GateInsert; g.Which = 3;
             } else {
                 g.Kind = GateCarve;
                 return;
@@ -578,6 +585,24 @@ namespace gs
                         add_push(g, m, dt.FacetTo(m, g.C));
                 }
             }
+        }
+
+        /// <summary> probe </summary>
+        public static int Guard = 0;
+        /// <summary> probe </summary>
+        public static long GuardHits;
+        bool narrow_passage(int c, int i, Vector3d from, Vector3d to, out Vector3d p)
+        {
+            p = Vector3d.Zero;
+            
+            double r = alpha_at(c, i) - offset;
+            if (!(r > 2 * offset)) return false;
+            if (!(oracle.Distance(to) >= r)) return false;
+            double t = oracle.FirstEntry(from, to, r);
+            if (t < 0) return false;
+            Interlocked.Increment(ref GuardHits);
+            if (Guard == 0) return false;   // (probe: counts only)
+            return project_to_offset(c, i, from + t * (to - from), out p);
         }
 
         void add_push(RoundGate g, int c, int i)
