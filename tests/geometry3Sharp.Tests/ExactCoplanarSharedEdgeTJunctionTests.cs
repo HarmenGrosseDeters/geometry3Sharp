@@ -102,6 +102,8 @@ namespace geometry3Sharp.Tests
             var (a, b) = Inputs();
             var op = new ExactMeshBoolean(a, b, ExactMeshBoolean.Operations.Union) { ArrangementLinearCoplanarPairs = false, SafeRounding = safeRounding, SimplifyFlatRegions = false };
             op.Compute();
+            Assert.Equal(ExactMeshBoolean.BooleanStatus.Success, op.Status);
+            Assert.True(op.Result.TriangleCount > 0);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(op.Result, true));
         }
 

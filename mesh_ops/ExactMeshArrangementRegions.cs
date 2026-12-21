@@ -89,7 +89,7 @@ namespace g3
 
         /// <summary>
         /// per input triangle, its region: the lowest triangle index of the set of triangles of one mesh that lie in one exact plane and are joined
-        /// through flat edges. A flat edge is an edge of two triangles of the mesh (an edge has at most two: DMesh3 holds no third triangle on an edge) that traverse it in opposite directions (consistent
+        /// through flat edges. A flat edge is an edge of exactly two triangles of the mesh by point id (DMesh3 holds no third triangle on an edge, but unwelded vertices at one position share a point id: an edge that a third triangle reaches is no flat edge, #3166) that traverse it in opposite directions (consistent
         /// orientation; not "opposite normals"), lie in the same exact plane, and have their third corners strictly on opposite sides of it
         /// (exact in-plane Orient of input points, as meets_only_at_shared). A triangle with no flat edge is a region of its own. Null unless
         /// BuildRegions is set, and before the pair stage. Serial, a function of the triangles alone.
@@ -114,6 +114,7 @@ namespace g3
                 List<int> joins = null;   // (other, ti, k, oj) of each flat pair found
                 Dictionary<long, int> multi = null;
                 foreach (int ti in MeshTriangles[mi]) {
+                    // (an ineligible triangle is in no candidate pair, so no other mesh puts points on its sides: it need not mark an edge as multi)
                     if (triDegenerate[ti] || (eligible != null && eligible[ti] == false)) continue;
                     for (int k = 0; k < 3; ++k) {
                         int a = triCorners[ti][k], b = triCorners[ti][(k + 1) % 3];
