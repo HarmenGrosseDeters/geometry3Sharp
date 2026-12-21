@@ -689,7 +689,8 @@ namespace gs
                         AreaFloor = UseAreaFloor ? AreaFloorFor(Math.Pow(nx * h, 2) + Math.Pow(ny * h, 2) + Math.Pow(nz * h, 2)) : 0,
                         Bounds = new AxisAlignedBox3d(origin, origin + new Vector3d((nx - 1) * h, (ny - 1) * h, (nz - 1) * h)),
                         CandidateCells = cells,
-                        NodeValueF = nodeValue
+                        NodeValueF = nodeValue,
+                        NodeValuesAreStored = true
                     };
                     dc.HermiteF = (Vector3d a, Vector3d b, Vector3d p, out Vector3d point, out Vector3d normal) =>
                         hermite(tree, d, edgeSide, a, b, out point, out normal);
@@ -977,6 +978,10 @@ namespace gs
             public bool HasEvalBudget;
             public long EvalsRemaining;
             public bool BudgetExhausted;
+            // the last sign this thread proved, with its ball. The side of a point is a fact of the input, so which centres a
+            // thread saw before cannot change a result; it only saves the ray cast (neighbouring triangles are far closer
+            // to each other than to the input, #3201)
+            public SignWitness Last;
 
             public BandQueryState(DMesh3 mesh)
             {
@@ -1241,9 +1246,11 @@ namespace gs
                        Math.Max(bary_radius_upper(c, v0, v1, v2, l1),
                                 bary_radius_upper(c, v0, v1, v2, l2)));
             int knownSign = parent.KnownSignAt(c);
+            if (knownSign == 0) knownSign = st.Last.KnownSignAt(c);
             double sLo, sHi, uLoOut;
             int signOut;
             signed_distance_bounds(st, tree, c, knownSign, out sLo, out sHi, out uLoOut, out signOut);
+            if (signOut != 0) st.Last = new SignWitness(c, uLoOut, signOut);
             // sd is 1-Lipschitz: sd(x) in [sLo - r, sHi + r] on the sub-triangle
             ExactInterval R = ExactInterval.Of(r), D = ExactInterval.Of(d);
             double dev = Math.Max((ExactInterval.Of(sHi) + R - D).Hi, (D - ExactInterval.Of(sLo) + R).Hi);
@@ -1292,6 +1299,8 @@ namespace gs
 
         /// <summary> (tests) the number of signed distance bound evaluations (triangle_deviation calls) on this thread since it was last reset </summary>
         [ThreadStatic] internal static long BandEvaluationsForTests;
+        /// <summary> (tests) the number of ray casts the band certificate made for a sign on this thread since it was last reset </summary>
+        [ThreadStatic] internal static long BandRayCastsForTests;
 
         /// <summary> levels a sub-triangle whose centre alone is beyond the tolerance is split further, for a tight BandDeviation only (see triangle_deviation) </summary>
         const int TightenDepth = 3;
@@ -1322,6 +1331,7 @@ namespace gs
             double uLo = st.ULo;
             uLoOut = uLo;
             if (!(uLo > 0)) { sLo = -uHi; sHi = uHi; signOut = 0; return; }
+            if (knownSign == 0) BandRayCastsForTests++;
             bool inside = (knownSign != 0) ? (knownSign < 0) : tree.IsInside(c);
             signOut = inside ? -1 : 1;
             if (inside) { sLo = -uHi; sHi = -uLo; }
