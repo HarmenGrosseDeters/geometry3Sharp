@@ -83,6 +83,14 @@ if (!free.Ok)
 
 ---
 
+## 2D Visibility Polygon (`Visibility2d`)
+
+- **Example:** [Visibility2dExample.cs](../examples/Visibility2dExample.cs)
+- **What it does:** `new Visibility2d(mesh).Compute(eye)` returns what the point sees among the walls of a `ConstrainedMesh2` (domain boundary, holes and constraint segments) by triangular expansion: the sight cone moves from triangle to triangle and narrows at their vertices, with exact orientation tests and no angle computation.
+- **Guarantees & limits:** The result is a counter-clockwise polygon, star-shaped around the eye. Where a sight ray hits a wall the point is computed in floating point. Zero-width parts (a wall seen edge on) are omitted. An eye outside the domain or on a wall gets a status. Worst case time grows with the square of the number of triangles (many holes in a row); usually only the visible triangles are visited. No range limit: intersect with a disc afterwards.
+
+---
+
 ## 2D Shortest Paths in a Walkable Area (`NavMeshPath2d`)
 
 - **Example:** [NavMeshPath2dExample.cs](../examples/NavMeshPath2dExample.cs)

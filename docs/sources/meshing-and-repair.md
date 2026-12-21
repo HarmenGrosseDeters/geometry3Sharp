@@ -12,6 +12,12 @@ S. Hertel and K. Mehlhorn, *Fast Triangulation of the Plane with Respect to Simp
 
 ---
 
+## 2D visibility (`Visibility2d`)
+
+F. Bungiu, M. Hemmer, J. Hershberger, K. Huang and A. Kröller, *Efficient Computation of Visibility Polygons*, arXiv:1403.3905, 2014, read in full (2026-12-21): section 3.3, triangular expansion on a constrained Delaunay triangulation; worst case `O(n h)` for `h` holes. Implemented from the paper; the authors' CGAL package (GPL) was not read. Patent check: a web search for patents on the method found none (2026-12-21, not a formal database search); the method is from 2014, so this check is weaker than for the other 2D features.
+
+---
+
 ## 2D navigation paths (`NavMeshPath2d`)
 
 The funnel (shortest path through a sequence of triangles, with an apex and two chains) is credited to D. T. Lee and F. P. Preparata, *Euclidean shortest paths in the presence of rectilinear barriers*, Networks 14(3), 1984; the credit and the structure were read in the lecture notes of J. Hershberger and J. Snoeyink (section 3.1, "Computing minimum length paths of a given homotopy class"), the original paper was not read. The apex-and-two-sides sweep over the portals follows the widely used "simple stupid funnel algorithm" idea (M. Mononen's blog, not read): implemented here from the geometric description with exact orientation tests, no code read; the shortest-in-corridor property is checked against a visibility graph. Patent check: published in 1984, any patent has expired by age; a web search found none (2026-12-21, not a formal database search).

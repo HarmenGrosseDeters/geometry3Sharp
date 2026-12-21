@@ -1191,6 +1191,15 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void Visibility2dExample_ShadowBehindThePillar()
+        {
+            Visibility2dResult res = Visibility2dExample.GuardBehindPillar();
+            Assert.True(res.Ok);
+            // 100 - 4 (pillar) - 26 (shadow behind it)
+            Assert.Equal(70.0, res.Polygon.Area, 9);
+        }
+
+        [Fact]
         public void NavMeshPath2dExample_PathBendsAtThePillarCorner()
         {
             NavPathResult res = NavMeshPath2dExample.AroundThePillar();

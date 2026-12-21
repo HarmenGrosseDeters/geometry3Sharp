@@ -378,6 +378,7 @@ static partial class Program
         Cdt(A, B, diag);
         ConvexPartitionChecks(A, B, diag);
         NavChecks(A, B, diag);
+        VisibilityChecks(A, B, diag);
     }
 
     // ConvexPartition2d (Hertel-Mehlhorn, issue 3210 feature 5) on the resolved polygons of both sections (Clipper2 union, even-odd: outers with holes, as a game
@@ -586,6 +587,82 @@ static partial class Program
                 if (!done[v] && Valid(verts[u], verts[v])) dist[v] = Math.Min(dist[v], dist[u] + (verts[u] - verts[v]).Length);
         }
         return dist[1];
+    }
+
+    // Visibility2d (triangular expansion, issue 3210 feature 4) on the resolved polygons: per polygon (the three largest) 8 seeded eyes (triangle centroids) and 200 seeded
+    // sample points per eye inside the domain. Per eye: Success (or EyeOnWall), the result is counter-clockwise, a sample is in the result iff the segment from the eye to it
+    // crosses no wall (exact orientation tests; samples within 1e-9 of the diagonal of the result boundary are left out), a second query gives the same polygon.
+    // Canary: a 10 x 10 room with a square pillar, eye (2,5): the visible area is 70.
+    static void VisibilityChecks(List<Polygon2d> A, List<Polygon2d> B, double diag)
+    {
+        var room = new ConstrainedMesh2Input();
+        room.Points.AddRange(new[] { new Vector2d(0, 0), new Vector2d(10, 0), new Vector2d(10, 10), new Vector2d(0, 10), new Vector2d(4, 4), new Vector2d(6, 4), new Vector2d(6, 6), new Vector2d(4, 6) });
+        room.Rings.Add(new Mesh2Ring(new[] { 0, 1, 2, 3 }));
+        room.Rings.Add(new Mesh2Ring(new[] { 4, 5, 6, 7 }, true));
+        var cr = new Visibility2d(new ConstrainedDelaunayMesh2().Compute(room).Mesh).Compute(new Vector2d(2, 5));
+        if (!cr.Ok || Math.Abs(cr.Polygon.Area - 70) > 1e-9) Defect("vis_canary", 1);
+        var opt = new Clipper2Options { FillRule = FillRule.EvenOdd };
+        var u = Clipper2Polygons.BooleanPaths(ClipType.Union, A.Concat(B).ToList(), new List<Polygon2d>(), opt);
+        if (!u.Ok) return;
+        var rng = new Rng(SeedOf("vis", "slice2d"));
+        int eyes = 0, samples = 0, wrong = 0; long maxMs = 0, onWall = 0;
+        foreach (GeneralPolygon2d g in u.Polygons.OrderByDescending(p => p.Area).Take(3)) {
+            var input = new ConstrainedMesh2Input();
+            void AddRing(Polygon2d ring, bool hole) {
+                if (ring.VertexCount < 3) return;
+                var ids = new int[ring.VertexCount];
+                for (int i = 0; i < ids.Length; ++i) { ids[i] = input.Points.Count; input.Points.Add(ring[i]); }
+                input.Rings.Add(new Mesh2Ring(ids, hole));
+            }
+            AddRing(g.Outer, false);
+            foreach (var h in g.Holes) AddRing(h, true);
+            if (input.Rings.Count == 0) continue;
+            var tri = new ConstrainedDelaunayMesh2().Compute(input);
+            if (tri.Status != Triangulation2Status.Success) continue;
+            var mesh = tri.Mesh;
+            var walls = mesh.Subsegments.Select(x => (mesh.Vertices[x.A], mesh.Vertices[x.B])).ToList();
+            var vis = new Visibility2d(mesh);
+            var box = g.Outer.GetBounds();
+            for (int k = 0; k < 8; ++k) {
+                Vector2d eye = TriCentroid(mesh, rng.Below(mesh.Triangles.Count));
+                var sw = Stopwatch.StartNew();
+                var res = vis.Compute(eye);
+                maxMs = Math.Max(maxMs, sw.ElapsedMilliseconds);
+                if (res.Status == Visibility2dStatus.EyeOnWall) { ++onWall; continue; }
+                if (!res.Ok) { Defect("vis_status_" + res.Status, 1); continue; }
+                ++eyes;
+                var p = res.Polygon;
+                if (p.VertexCount < 3 || p.IsClockwise) Defect("vis_orientation", 1);
+                int done = 0, bad = 0;
+                for (int tries = 0; tries < 4000 && done < 200; ++tries) {
+                    var q = new Vector2d(box.Min.x + rng.Uniform() * box.Width, box.Min.y + rng.Uniform() * box.Height);
+                    if (!mesh.TryLocate(q, out _)) continue;
+                    bool near = false;
+                    for (int i = 0; i < p.VertexCount && !near; ++i) near = VisDistance(q, p[i], p[(i + 1) % p.VertexCount]) < 1e-9 * diag;
+                    if (near) continue;
+                    ++done;
+                    bool blocked = false;
+                    foreach (var (a, b) in walls) {
+                        int o1 = ExactPredicates.Orient2d(eye, q, a), o2 = ExactPredicates.Orient2d(eye, q, b);
+                        if (o1 * o2 <= 0 && ExactPredicates.Orient2d(a, b, eye) * ExactPredicates.Orient2d(a, b, q) <= 0 && !(o1 == 0 && o2 == 0)) { blocked = true; break; }
+                    }
+                    if (blocked == p.Contains(q)) ++bad;
+                }
+                samples += done; wrong += bad;
+                if (bad > 0) Defect("vis_sample_mismatch", bad / (double)done);
+                var again = vis.Compute(eye);
+                if (!again.Ok || !again.Polygon.Vertices.SequenceEqual(p.Vertices)) Defect("vis_not_deterministic", 1);
+            }
+        }
+        row["vis_eyes"] = eyes; row["vis_samples"] = samples; row["vis_wrong"] = wrong; row["vis_eye_on_wall"] = onWall; row["vis_max_ms"] = maxMs;
+        if (maxMs > 20000) Defect("vis_over_20s", maxMs / 1000.0);
+    }
+
+    static double VisDistance(Vector2d p, Vector2d a, Vector2d b)
+    {
+        Vector2d d = b - a;
+        double t = d.LengthSquared == 0 ? 0 : Math.Max(0, Math.Min(1, (p - a).Dot(d) / d.LengthSquared));
+        return (a + t * d - p).Length;
     }
 
     static List<Polygon2d> Section(DMesh3 mesh, int axis, double h, out int paths)
