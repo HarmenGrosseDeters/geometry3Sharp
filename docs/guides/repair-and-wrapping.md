@@ -173,6 +173,11 @@ Bulk use: the check of `MinimalHoleFill` scans the mesh once per hole, `O(M)` pe
 
 `SmoothedHoleFill` (it adds vertices) stays the closest to a removed curved surface: median deviation 0.39 % of the diagonal against 0.68 % for `LiepaHoleFill` and 0.66 % for `MinimalHoleFill`. Choose `LiepaHoleFill` when the loop vertices must stay the only vertices.
 
+`SmoothedHoleFill.RefineAndFair` (opt-in, with `ConstrainToHoleInterior`) replaces a remeshed inner fill by the `LiepaHoleFill` triangulation, refined to the edge length of the loop and faired to continue the mesh tangentially. If that is not possible, or the inner fill has no new vertices, the fill is the same as without it, bit for bit; `RefinedAndFaired` tells which one was made. `TargetEdgeLength` does not act on it.
+
+- What it gains: on 57 holes of 160 random 3D-print models (52 of 200 triangles, 5 of 2,000) it was closer to the removed surface than the remeshed fill on 39 and farther on 9; the median distance fell from 1.4 % to 0.6 % of the hole's diameter.
+- What it does not: about one hole in six gets worse, and nothing known beforehand tells which. On smooth round shapes the remeshed fill is often closer. For holes of about 2,000 triangles 5 cases are too few for a claim.
+
 `gs.BiharmonicHoleFill` preserves existing vertex normals and attributes (setting unit normals on new interior vertices when `HasVertexNormals` is enabled) and falls back to C^0 continuity at loop vertices that also lie on another open boundary. On failure, all added triangles and vertices are removed cleanly (allocation counters such as `MaxVertexID`/`MaxTriangleID`/`Timestamp` may still advance).
 
 ```csharp
