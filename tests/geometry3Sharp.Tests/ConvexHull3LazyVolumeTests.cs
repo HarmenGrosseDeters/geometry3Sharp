@@ -65,6 +65,28 @@ namespace geometry3Sharp.Tests
             Assert.False(hull.ComputeExactVolume(out _, out _));
         }
 
+        // the predicate counts pin the order in which orphaned points are offered to the new faces (same hull, other order, other count)
+        [Theory]
+        [InlineData(20, 186)]
+        [InlineData(40, 460)]
+        [InlineData(60, 815)]
+        public void PredicateCountsAreThoseBeforeTheReuseOfBuffers(int count, long calls)
+        {
+            var points = Enumerable.Range(0, count).Select(i => new Vector3d((37 * i + 11) % 101, (53 * i * i + 7) % 103, (29 * i * i * i + 5) % 107)).ToArray();
+            var hull = new ConvexHull3(points);
+            Assert.True(hull.Compute());
+            Assert.Equal(calls, hull.Orient3dCalls);
+        }
+
+        [Fact]
+        public void VolumeIsRoundedOnce()
+        {
+            double e = Math.Pow(2, -30);
+            var hull = new ConvexHull3(new[] { Vector3d.Zero, new Vector3d(1 + 4 * e, 0, 0), new Vector3d(0, 1 + 12 * e, 0), new Vector3d(0, 0, 1 + 28 * e) });
+            Assert.True(hull.Compute());
+            Assert.Equal(0.16666667349636563, hull.Volume);   // numerator and denominator rounded apart give ...557
+        }
+
         [Fact]
         public void ConcurrentFirstReadsAgree()
         {

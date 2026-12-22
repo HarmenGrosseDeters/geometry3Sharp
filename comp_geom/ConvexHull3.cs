@@ -80,7 +80,7 @@ namespace g3
 
         /// <summary>
         /// Exact hull volume rounded once to nearest IEEE-754 double via <see cref="ExactPoint3.ToDouble"/>. Computed on first access
-        /// (as <see cref="ComputeExactVolume"/>): for large hulls it costs as much as the hull itself.
+        /// (as <see cref="ComputeExactVolume"/>), outside <see cref="Cancellation"/>: for large hulls it adds about half the time of <see cref="Compute()"/>.
         /// </summary>
         public double Volume => exactVolume()?.Value ?? 0.0;
 
@@ -133,7 +133,6 @@ namespace g3
         static readonly int[] EmptyInts = new int[0];
         static readonly Index3i[] EmptyTris = new Index3i[0];
         static readonly int[][] EmptyFacets = new int[0][];
-
 
         /// <summary>Construct a 3D convex hull builder for a list of 3D points.</summary>
         public ConvexHull3(IReadOnlyList<Vector3d> points)
@@ -1375,6 +1374,7 @@ namespace g3
             var spareLists = new Stack<List<int>>();
             var orderedHorizon = new List<(int u, int v, int twinFace, int twinEdge)>();
             var nextEdgeMap = new Dictionary<int, int>();
+            int edgeMapPeak = 0;   // largest horizon since the map was made: what its Clear costs
             // Per-step marks are stamps, not sets: clearing a set costs its capacity on every step.
             var orphanStamp = new int[n];
             int step = 0;
@@ -1431,10 +1431,13 @@ namespace g3
                     throw new InvalidOperationException("ConvexHull3: horizon loop has fewer than 3 edges");
 
                 // (a new map after a much larger horizon: Clear costs the capacity)
-                if (nextEdgeMap.Count > 64 && nextEdgeMap.Count > 8 * horizonEdges.Count)
+                if (edgeMapPeak > 64 && edgeMapPeak > 8 * horizonEdges.Count) {
                     nextEdgeMap = new Dictionary<int, int>();
-                else
+                    edgeMapPeak = 0;
+                } else {
                     nextEdgeMap.Clear();
+                }
+                edgeMapPeak = Math.Max(edgeMapPeak, horizonEdges.Count);
                 for (int k = 0; k < horizonEdges.Count; ++k) {
                     int u = horizonEdges[k].u;
                     if (nextEdgeMap.ContainsKey(u))
