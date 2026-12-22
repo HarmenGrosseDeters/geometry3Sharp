@@ -3,6 +3,7 @@
 // opengeodata.nrw.de, licence dl-de/zero-2-0, cached in the local app data; nothing is committed). The committed cut list holds cut parameters only.
 //
 //   dotnet run -c Release --project benchmarks/TerrainDigBenchmark -- slab [--n 70 --reps 12]      (known-gain case of the self-join skip: a 20k-triangle slab minus a 12-triangle cutter)
+//   dotnet run -c Release --project benchmarks/TerrainDigBenchmark -- ego [--frames 800] [--max-ms 5.0]  (EgoKinematicsEngine step-time guard on an immutable snapshot)
 //   dotnet run -c Release --project benchmarks/TerrainDigBenchmark -- replay benchmarks/TerrainDigBenchmark/cuts-hambach-6h.csv [--chunk 16] [--out dir] [--limit n] [--certify-chunks]
 //   dotnet run -c Release --project benchmarks/TerrainDigBenchmark -- record [--hours 6] [--out dir] [--ui] [--km n] [--frame-dt s] [--time-scale x] [--hourly] [--machines] [--trace] [--serial|--parallel] [--reactive]      (auto mode, UI defaults: writes a new cut list)
 //     --ui: as the demo runs Auto Mode (10 km region, frame step 1/60 s x time scale 40); --hourly: progress every simulated hour; --spec n: excavator preset (0 = Bagger 288, 1 = 289, 2 = 290); --terraces n; --top-down (default bottom-to-top); invariants I1-I10 are checked every 12 simulated hours; --machines: with machine states
@@ -26,10 +27,18 @@ static class Program
 
     static int Main(string[] args)
     {
-        if (args.Length == 0) { Console.Error.WriteLine("usage: selftest | replay <cuts.csv> [--chunk n] [--out dir] [--limit n] [--grid] | record [--hours h] [--out dir] [--ui] [--km n] [--frame-dt s] [--time-scale x] [--hourly] [--machines] [--trace [--trace-min m]] [--reactive] [--bottom-up] [--serial|--parallel]"); return 2; }
+        if (args.Length == 0) { Console.Error.WriteLine("usage: selftest | ego [--frames n] [--max-ms x] | slab [--n n --reps r] | replay <cuts.csv> [--chunk n] [--out dir] [--limit n] [--grid] | record [--hours h] [--out dir] [--ui] [--km n] [--frame-dt s] [--time-scale x] [--hourly] [--machines] [--trace [--trace-min m]] [--reactive] [--bottom-up] [--serial|--parallel]"); return 2; }
         if (args[0] == "selftest") return SelfTest.Run();
         if (args[0] == "slab") return SlabKnownGain.Run(args.Length > 2 && args[1] == "--n" ? int.Parse(args[2], Inv) : 70, args.Length > 4 && args[3] == "--reps" ? int.Parse(args[4], Inv) : 12);   // known-gain case of the self-join skip (issue 2751, 1a)
         string Opt(string name, string def) { int i = Array.IndexOf(args, name); return i >= 0 && i + 1 < args.Length ? args[i + 1] : def; }
+        if (args[0] == "ego") {
+            if (!int.TryParse(Opt("--frames", "800"), NumberStyles.Integer, Inv, out int frames)
+                || !double.TryParse(Opt("--max-ms", "5.0"), NumberStyles.Float, Inv, out double maxMs)) {
+                Console.Error.WriteLine("ego: invalid --frames or --max-ms value.");
+                return 2;
+            }
+            return EgoBench.Run(frames, maxMs);
+        }
         string outDir = Opt("--out", "terrain-dig-out");
         ExactDigWorld.ChunkCells = int.Parse(Opt("--chunk", ExactDigWorld.ChunkCells.ToString(Inv)), Inv);
         if (ExactDigWorld.ChunkCells < 2 || ExactDigWorld.ChunkCells > 1024) { Console.Error.WriteLine("--chunk must be 2..1024"); return 2; }

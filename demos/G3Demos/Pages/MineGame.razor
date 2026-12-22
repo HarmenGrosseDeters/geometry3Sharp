@@ -324,7 +324,7 @@
         StateHasChanged();
     }
 
-    Task PlanPit() => ApplyPlan(new BenchPlan { Benches = planBenches, Outline = BenchPlan.Preset(planOutline), FloorTop = 8, BenchHeight = 1.5, Top = 11, Batter = 0.75, Berm = 2.25 }, HambachScenario.UnitMetres, "planned pit");
+    Task PlanPit() => ApplyPlan(BenchPlan.ForPage(planOutline, planBenches), HambachScenario.UnitMetres, "planned pit");
 
     Task LoadSeed() => ApplyPlan(BenchPlan.FromSeed(seed), HambachScenario.UnitMetres, $"seed {seed} pit");
 

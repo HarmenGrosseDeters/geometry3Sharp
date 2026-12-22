@@ -1580,37 +1580,58 @@ namespace LigniteDesktop
         public List<int> GradeCorridor(IReadOnlyList<Vector2> centre, IReadOnlyList<double> zAtVertex, double halfWidthM, double tanCut, double tanFill,
             out double cutM3, out double fillM3, double maxBatterM = 90.0)
         {
+            if (centre == null || centre.Count == 0 || zAtVertex == null || zAtVertex.Count != centre.Count) {
+                cutM3 = 0.0; fillM3 = 0.0;
+                return new List<int>();
+            }
+            return GradeCorridorsJointly(new[] { (centre, zAtVertex) }, halfWidthM, tanCut, tanFill, out cutM3, out fillM3, maxBatterM);
+        }
+
+        /// <summary>
+        /// Grades multiple corridors in a single Voronoi nearest-centerline pass so an adjacent corridor's
+        /// batter slope cannot overwrite another corridor's flat pad. Existing single-corridor behavior of
+        /// <see cref="GradeCorridor"/> is unchanged.
+        /// </summary>
+        public List<int> GradeCorridorsJointly(IReadOnlyList<(IReadOnlyList<Vector2> centre, IReadOnlyList<double> zAtVertex)> corridors,
+            double halfWidthM, double tanCut, double tanFill, out double cutM3, out double fillM3, double maxBatterM = 90.0)
+        {
             cutM3 = 0.0; fillM3 = 0.0;
             var touched = new HashSet<int>();
-            if (Tiles == null || centre == null || centre.Count == 0 || zAtVertex == null || zAtVertex.Count != centre.Count) return new List<int>();
+            if (Tiles == null || corridors == null || corridors.Count == 0) return new List<int>();
             if (!double.IsFinite(halfWidthM) || !double.IsFinite(tanCut) || !double.IsFinite(tanFill)) return new List<int>();   // invariant I7
-            for (int ci = 0; ci < centre.Count; ++ci) if (!double.IsFinite(zAtVertex[ci]) || !float.IsFinite(centre[ci].X) || !float.IsFinite(centre[ci].Y)) return new List<int>();
+            foreach (var (centre, zAtVertex) in corridors) {
+                if (centre == null || centre.Count == 0 || zAtVertex == null || zAtVertex.Count != centre.Count) return new List<int>();
+                for (int ci = 0; ci < centre.Count; ++ci)
+                    if (!double.IsFinite(zAtVertex[ci]) || !float.IsFinite(centre[ci].X) || !float.IsFinite(centre[ci].Y)) return new List<int>();
+            }
             double reach = halfWidthM + maxBatterM;
             double span = Math.Max(1.0, ZMax - ZMin);
             double tc = Math.Max(0.05, tanCut), tf = Math.Max(0.05, tanFill);
 
-            // nearest point of the polyline per cell: one pass over the bounding box of each segment (a long belt must not scan the box of the whole line)
+            // nearest point across all corridor polylines per cell: one pass over each segment's bounding box
             var best = new Dictionary<long, (double d2, double z)>();
-            int nSeg = Math.Max(1, centre.Count - 1);
             int wMax = (int)WidthMetres - 1, hMax = (int)HeightMetres - 1;
-            for (int i = 0; i < nSeg; ++i) {
-                Vector2 pa = centre[i], pb = centre.Count == 1 ? centre[0] : centre[i + 1];
-                double za = zAtVertex[i], zb = centre.Count == 1 ? za : zAtVertex[i + 1];
-                double ax = pa.X, ay = pa.Y, bx = pb.X - ax, by = pb.Y - ay;
-                double l2 = bx * bx + by * by;
-                int x0 = Math.Max(0, (int)Math.Floor(Math.Min(pa.X, pb.X) - reach)), x1 = Math.Min(wMax, (int)Math.Ceiling(Math.Max(pa.X, pb.X) + reach));
-                int y0 = Math.Max(0, (int)Math.Floor(Math.Min(pa.Y, pb.Y) - reach)), y1 = Math.Min(hMax, (int)Math.Ceiling(Math.Max(pa.Y, pb.Y) + reach));
-                for (int y = y0; y <= y1; ++y) {
-                    double py = y + 0.5;
-                    for (int x = x0; x <= x1; ++x) {
-                        double px = x + 0.5;
-                        double t = l2 > 1e-12 ? Math.Clamp(((px - ax) * bx + (py - ay) * by) / l2, 0.0, 1.0) : 0.0;
-                        double qx = px - (ax + t * bx), qy = py - (ay + t * by);
-                        double d2 = qx * qx + qy * qy;
-                        if (d2 > reach * reach) continue;
-                        long key = (long)y * 1_000_003L + x;
-                        double zc = za + t * (zb - za);
-                        if (!best.TryGetValue(key, out var cur0) || d2 < cur0.d2) best[key] = (d2, zc);
+            foreach (var (centre, zAtVertex) in corridors) {
+                int nSeg = Math.Max(1, centre.Count - 1);
+                for (int i = 0; i < nSeg; ++i) {
+                    Vector2 pa = centre[i], pb = centre.Count == 1 ? centre[0] : centre[i + 1];
+                    double za = zAtVertex[i], zb = centre.Count == 1 ? za : zAtVertex[i + 1];
+                    double ax = pa.X, ay = pa.Y, bx = pb.X - ax, by = pb.Y - ay;
+                    double l2 = bx * bx + by * by;
+                    int x0 = Math.Max(0, (int)Math.Floor(Math.Min(pa.X, pb.X) - reach)), x1 = Math.Min(wMax, (int)Math.Ceiling(Math.Max(pa.X, pb.X) + reach));
+                    int y0 = Math.Max(0, (int)Math.Floor(Math.Min(pa.Y, pb.Y) - reach)), y1 = Math.Min(hMax, (int)Math.Ceiling(Math.Max(pa.Y, pb.Y) + reach));
+                    for (int y = y0; y <= y1; ++y) {
+                        double py = y + 0.5;
+                        for (int x = x0; x <= x1; ++x) {
+                            double px = x + 0.5;
+                            double t = l2 > 1e-12 ? Math.Clamp(((px - ax) * bx + (py - ay) * by) / l2, 0.0, 1.0) : 0.0;
+                            double qx = px - (ax + t * bx), qy = py - (ay + t * by);
+                            double d2 = qx * qx + qy * qy;
+                            if (d2 > reach * reach) continue;
+                            long key = (long)y * 1_000_003L + x;
+                            double zc = za + t * (zb - za);
+                            if (!best.TryGetValue(key, out var cur0) || d2 < cur0.d2) best[key] = (d2, zc);
+                        }
                     }
                 }
             }
