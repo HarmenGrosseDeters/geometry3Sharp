@@ -273,6 +273,26 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void BuildAgain_BoundCacheIsRebuilt()
+        {
+            DMesh3 m = Stack();
+            var tree = new DMeshAABBTree3(m, true);
+            tree.EnsureFastWindingBoundCache();
+            tree.TopDownLeafMaxTriCount = 10;
+            tree.Build();
+            tree.EnsureFastWindingBoundCache();
+            var fresh = new DMeshAABBTree3(m, false) { TopDownLeafMaxTriCount = 10 };
+            fresh.Build();
+            fresh.EnsureFastWindingBoundCache();
+            foreach (Vector3d p in Points(m, 300)) {
+                double a = fresh.FastWindingNumberWithBound(p, 0.5, out double ca, out double ba);
+                double b = tree.FastWindingNumberWithBound(p, 0.5, out double cb, out double bb);
+                Assert.True(ba < double.PositiveInfinity, $"no bound at {p}");
+                Assert.True(Same(a, b) && Same(ca, cb) && Same(ba, bb), $"at {p}: bound {bb:R} vs fresh {ba:R}");
+            }
+        }
+
+        [Fact]
         public void Queries_ParallelEqualSerial_AndRepeatable()
         {
             DMesh3 m = Stack(6, 14);
