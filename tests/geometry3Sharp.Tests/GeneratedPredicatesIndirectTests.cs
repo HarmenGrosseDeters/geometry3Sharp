@@ -168,6 +168,21 @@ namespace geometry3Sharp.Tests
             Assert.ThrowsAny<Xunit.Sdk.XunitException>(() => CheckPath(big, () => { if (++calls == AllocationProbe.WarmUpCalls + 2) sink = new byte[64]; return 0; }));  // the BigInteger path must allocate in every call
             GC.KeepAlive(sink);
         }
+
+        // what the two helpers can see of a path that allocates on some calls only (R1218-2): the windowed one sees it, five single calls do not
+        [Theory]
+        [InlineData(2)]
+        [InlineData(3)]
+        public void AllocationOnEveryNthCall_IsSeenByTheWindows_NotByTheSingleCalls(int n)
+        {
+            object sink = null;
+            int calls = 0;
+            Action sometimes = () => { if (++calls % n == 0) sink = new byte[64]; };
+            Assert.True(Allocations.Least(1000, sometimes) > 0);
+            calls = 0;
+            Assert.Equal(0, AllocationProbe.Measure(sometimes).Min);
+            GC.KeepAlive(sink);
+        }
 #endif
 
         static int LPI(ExactPoint3[] P)

@@ -752,7 +752,8 @@ namespace gs
                 double contactTol = 1e-8 * ReferenceScale;
                 for (int i = 0; i < outHullObjs.Length && !overlapFinal; ++i) {
                     for (int j = i + 1; j < outHullObjs.Length; ++j) {
-                        if (HullsOverlapInterior(outHullObjs[i], outHullObjs[j], contactTol)) {
+                        // (caller frame, not centred: far from the origin the two tests can differ, so the edge loop alone decides here)
+                        if (HullsOverlapInterior(outHullObjs[i], outHullObjs[j], contactTol, commonPointShortcut: false)) {
                             overlapFinal = true;
                             break;
                         }

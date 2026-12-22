@@ -75,6 +75,7 @@ namespace gs
                     SkipConflictRun = !conflictRun,
                     Cancellation = Cancellation
                 };
+                SheetOffsetSetupForTests?.Invoke(miter);
                 if (!miter.Compute() || miter.Result == null || miter.Result.TriangleCount == 0 || !ExactMeshBoolean.IsWindingClosed(miter.Result)) {
                     robustRefusal = "MeshMiteredOffset " + miter.Status + (string.IsNullOrEmpty(miter.Error) ? "" : ": " + miter.Error);
                     return null;
@@ -116,6 +117,8 @@ namespace gs
         internal bool SkipAutoRepairForTests;
         // tests: settings of the MeshRobustRepair of the repair (a cheaper grid and wrap than the defaults)
         internal Action<MeshRobustRepair> RobustRepairSetupForTests;
+        // for tests (#2978): sees the offset that thickens an open sheet before it runs
+        internal Action<MeshMiteredOffset> SheetOffsetSetupForTests;
 
         string refusalSuffix()
         {
