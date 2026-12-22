@@ -122,21 +122,6 @@ namespace geometry3Sharp.Tests
             SameMesh(off, kept);
         }
 
-        // with an offset the inner fill is no replacement (its extrusion is not checked): the fill stays as it was
-        [Fact]
-        public void WithAnOffset_TheFillIsNotReplaced()
-        {
-            DMesh3 m = SmoothedHoleFillUnevenHoleTests.UnevenBox(130, out EdgeLoop l), old = SmoothedHoleFillUnevenHoleTests.UnevenBox(130, out EdgeLoop lo);
-            SmoothedHoleFill f = Fill(m, l, false), f0 = Fill(old, lo, false);
-            foreach (SmoothedHoleFill x in new[] { f, f0 }) { x.OffsetDistance = 0.001; x.OffsetDirection = Vector3d.AxisZ; }
-            f0.FallBackToConstrained = false;
-            Assert.True(f0.Apply());
-            Assert.NotEqual("", MeshRobustRepair.NotCleanReason(old, true));     // (it has a reason to be replaced)
-            Assert.True(f.Apply());
-            Assert.False(f.ConstrainedFallbackUsed);
-            SameMesh(old, m);
-        }
-
         // a ConfigureRemesherF that changes the mesh outside its region: the fill cannot be undone completely, so it is not tried
         [Fact]
         public void AFillThatReachedBeyondTheRecord_IsKept()

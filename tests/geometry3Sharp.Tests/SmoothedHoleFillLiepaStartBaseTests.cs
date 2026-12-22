@@ -66,5 +66,17 @@ namespace geometry3Sharp.Tests
             Assert.True(new SmoothedHoleFill(m, loop) { TargetEdgeLength = MeanEdge(loop), RemeshAfterSmooth = false, RemeshBeforeSmooth = !neither }.Apply());
             Assert.Equal("", MeshRobustRepair.NotCleanReason(m, true));
         }
+
+        // the same with an offset: the inner fill has the offset, too
+        [Theory]
+        [InlineData(16, 0.05)] [InlineData(110, 0.05)] [InlineData(346, 0.001)] [InlineData(385, 0.05)]
+        public void DefaultFill_WithAnOffset_OfAThinPart_IsClean(int seed, double offset)
+        {
+            DMesh3 m = SmoothedHoleFillUnevenHoleTests.UnevenBox(seed, out EdgeLoop loop);
+            var f = new SmoothedHoleFill(m, loop) { TargetEdgeLength = MeanEdge(loop), OffsetDistance = offset, OffsetDirection = Vector3d.AxisZ };
+            Assert.True(f.Apply());
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(m, true));
+            Assert.NotEmpty(f.FillTriangles);
+        }
     }
 }

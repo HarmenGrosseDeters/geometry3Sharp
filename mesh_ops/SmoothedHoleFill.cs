@@ -215,7 +215,7 @@ namespace gs
                         if (!double.IsNaN(change)) VolumeChange = change;
                         if (!double.IsNaN(change) && change < -VolumeGuard && snapshot.Covers(FillTriangles))
                             VolumeGuardRetried = guard_refill(useLoop, snapshot);
-                        else if (FallBackToConstrained && OffsetDistance <= 0 && snapshot.Covers(FillTriangles) && !whole_fill_is_sound(snapshot))
+                        else if (FallBackToConstrained && snapshot.Covers(FillTriangles) && !whole_fill_is_sound(snapshot))
                             ConstrainedFallbackUsed = guard_refill(useLoop, snapshot);
                     }
                     FlatTriangleCount = CountSlivers(Mesh, FillTriangles);
