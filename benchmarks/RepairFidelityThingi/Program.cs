@@ -91,51 +91,56 @@ static class Program
             return 0;
         }
         try {
-            // PROBE (never merged): MeshRobustRepair with RawInputReference off and on, same process; measures only where the outputs differ
-            var arms = new Dictionary<string, DMesh3>();
-            var hashes = new Dictionary<string, string>();
-            foreach (string arm in new[] { "off", "on" }) {
-                var r = new MeshRobustRepair(new DMesh3(mesh)) { SafeRounding = rounding, ReadInsideOutOpenParts = arm == "on", MeasureLostArea = true };
-                var t = Stopwatch.StartNew();
-                bool rok = r.Apply();
-                row[arm + "_ms"] = t.ElapsedMilliseconds;
-                row[arm + "_ok"] = rok;
-                row[arm + "_path"] = r.ResultPath.ToString();
-                row[arm + "_reason"] = Head(r.ResultReason);
-                row[arm + "_exact_reason"] = Head(r.ExactResolveReason);
-                var res = r.Mesh;
-                row[arm + "_tris"] = res?.TriangleCount ?? 0;
-                if (arm == "on" && r.OpenPartCounts != null) {
-                    var pc = r.OpenPartCounts;
-                    row["op_open"] = pc.Open; row["op_outward"] = pc.Outward; row["op_inward"] = pc.Inward; row["op_neither"] = pc.Neither; row["op_enclosed"] = pc.Enclosed; row["op_reversed"] = pc.Reversed;
-                    double at = pc.InwardArea + pc.OutwardArea + pc.NeitherArea;
-                    row["op_inward_area"] = at > 0 ? pc.InwardArea / at : 0; row["op_neither_area"] = at > 0 ? pc.NeitherArea / at : 0;
-                }
-                row[arm + "_lost"] = r.LostAreaShare; row[arm + "_lost_outside"] = r.LostOutsideShare; row[arm + "_lost_max"] = r.LostAreaMaxDistance / diag;
-                row[arm + "_not_clean"] = res == null || res.TriangleCount == 0 ? "empty" : Head(MeshRobustRepair.NotCleanReason(res, true));
-                hashes[arm] = rok + " " + r.ResultPath + " " + Hash(res);
-                arms[arm] = res;
-                if (res != null && res.TriangleCount > 0) Stray(row, arm, res);
-                Console.Error.WriteLine("apply_done " + arm + " ms=" + t.ElapsedMilliseconds);
+            // PROBE (never merged): one repair with the volume checks off (the exact result, right or wrong): how much of the input surface is further than
+            // 1 % of the diagonal from the mesh after each step of the repair stage, and from the result
+            Func<DMesh3, double, double> far = FarShare(mesh, diag, 6000);
+            var steps = new List<object>(); double unit = 0; double last = 0; int calls = 0;
+            var r = new MeshRobustRepair(new DMesh3(mesh)) { SafeRounding = rounding, ReadInsideOutOpenParts = true, MeasureLostArea = true, MinVolumeIoU = 0 };
+            r.ConfigureRepair = ar => ar.OnStage += (name, sm) => {
+                if (sm.TriangleCount == 0) { steps.Add(name + " empty"); return; }
+                if (unit == 0) unit = Math.Pow(2, Math.Round(Math.Log(sm.GetBounds().DiagonalLength / diag, 2)));
+                if (calls++ > 60) return;
+                double f = far(sm, unit);
+                if (f > last + 0.002 || f < last - 0.002) { steps.Add(name + " " + f.ToString("F4", System.Globalization.CultureInfo.InvariantCulture)); last = f; }
+            };
+            bool rok = r.Apply();
+            row["ok"] = rok; row["path"] = r.ResultPath.ToString(); row["reason"] = Head(r.ResultReason); row["exact_reason"] = Head(r.ExactResolveReason);
+            row["steps"] = steps; row["unit"] = unit; row["after_repair"] = last;
+            row["on_lost"] = r.LostAreaShare; row["on_lost_outside"] = r.LostOutsideShare; row["on_tris"] = r.Mesh.TriangleCount;
+            if (r.Mesh.TriangleCount > 0) {
+                row["far_result"] = far(r.Mesh, 1);
+                Classify(row, mesh, r.Mesh, r.Mesh, diag);
             }
-            bool same = hashes["off"] == hashes["on"];
-            row["same"] = same;
-            if (!same)
-                foreach (string arm in new[] { "off", "on" }) {
-                    var res = arms[arm];
-                    if (res == null || res.TriangleCount == 0) continue;
-                    var m = new Dictionary<string, object>();
-                    Measure(m, mesh, res, diag, budget);
-                    row[arm + "_measures"] = m;
-                }
-            if (!same) Classify(row, mesh, arms["off"], arms["on"], diag);
-            Emit(row, "ab");
+            if (r.OpenPartCounts != null) { row["op_reversed"] = r.OpenPartCounts.Reversed; row["op_neither"] = r.OpenPartCounts.Neither; row["op_open"] = r.OpenPartCounts.Open; }
+            Emit(row, "stages");
             return 0;
         } catch (Exception e) {
             row["error"] = Head(e.GetType().Name + ": " + e.Message);
             Emit(row, "exception");
             return 0;
         }
+    }
+
+    // share of n area-uniform points of mesh further than 1 % of the diagonal from another mesh (its coordinates divided by unit)
+    static Func<DMesh3, double, double> FarShare(DMesh3 mesh, double diag, int n)
+    {
+        var rnd = new Random(11); var tids = new List<int>(); var cum = new List<double>(); double total = 0;
+        foreach (int t in mesh.TriangleIndices()) { total += mesh.GetTriArea(t); tids.Add(t); cum.Add(total); }
+        var pts = new Vector3d[n];
+        for (int s = 0; s < n; ++s) {
+            int k = cum.BinarySearch(rnd.NextDouble() * total); if (k < 0) k = ~k; if (k >= tids.Count) k = tids.Count - 1;
+            Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero; mesh.GetTriVertices(tids[k], ref a, ref b, ref c);
+            double r1 = Math.Sqrt(rnd.NextDouble()), r2 = rnd.NextDouble();
+            pts[s] = (1 - r1) * a + r1 * (1 - r2) * b + r1 * r2 * c;
+        }
+        return (m, unit) => {
+            var tree = new DMeshAABBTree3(new DMesh3(m, true), true); int lost = 0;
+            foreach (var p in pts) {
+                int near = tree.FindNearestTriangle(p * unit);
+                if (Math.Sqrt(MeshQueries.TriangleDistance(tree.Mesh, near, p * unit).DistanceSquared) > 0.01 * diag * unit) lost++;
+            }
+            return (double)lost / n;
+        };
     }
 
     // where the input surface lies that a result does not come near (further than 1 % of the diagonal): classed by the winding number of the input
