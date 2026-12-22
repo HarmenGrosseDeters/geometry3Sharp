@@ -72,10 +72,11 @@ static class Program
             var bands = new List<(string, double, double)>();
             double zLo = double.MaxValue, zHi = double.MinValue;
             foreach (var c in all) if (!c.Refused) { zLo = Math.Min(zLo, c.FloorZ); zHi = Math.Max(zHi, c.FloorZ); }
-            for (double z = Math.Floor(zLo / 6.0) * 6.0; z <= zHi + 1e-9; z += 6.0) bands.Add((FormattableString.Invariant($"band {Rel(z):+0;-0} m"), z - 3.0, z + 3.0));
+            double zLowest = Math.Floor(zLo / 6.0) * 6.0;   // the bands are printed relative to the lowest one: their edges are multiples of 6 m, which relative to zMiddle would give its height modulo 6 m
+            for (double z = zLowest; z <= zHi + 1e-9; z += 6.0) bands.Add((FormattableString.Invariant($"band +{z - zLowest:F0} m"), z - 3.0, z + 3.0));
             if (bands.Count > 0) { bands[0] = (bands[0].Item1, double.NegativeInfinity, bands[0].Item3); bands[^1] = (bands[^1].Item1, bands[^1].Item2, double.PositiveInfinity); }
             var rep = SurveyReconciliation.Reconcile(store, surveyPlan.Height, bands, chunkRange: surveyPlan.ChunkRange(ExactDigWorld.ChunkCells));
-            Console.WriteLine($"SURVEY {label}: {surveyPlan.Cuts} planned strips; " + rep.Summary(zMiddle));
+            Console.WriteLine($"SURVEY {label}: {surveyPlan.Cuts} planned strips; " + rep.Summary(zLowest));
             Console.WriteLine(FormattableString.Invariant($"SURVEY {label}: prism reference over {rep.RefOverM3:F1} under {rep.RefUnderM3:F1} m3; ratio over {rep.OverM3 / Math.Max(1e-9, rep.RefOverM3):F4} under {rep.UnderM3 / Math.Max(1e-9, rep.RefUnderM3):F4}"));
             foreach (var c in rep.Chunks.Where(c => c.Failure.Length > 0)) Console.WriteLine("SURVEY FAILURE " + c);
             double maxDiff = rep.Chunks.Where(c => !c.Skipped && c.Failure.Length == 0).Select(c => Math.Max(Math.Abs(c.OverM3 - c.RefOverM3), Math.Abs(c.UnderM3 - c.RefUnderM3))).DefaultIfEmpty(0).Max();
