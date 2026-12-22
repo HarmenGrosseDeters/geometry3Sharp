@@ -1955,3 +1955,47 @@ complete run's windows, the rule keeps 75 to 96 % of the reached vertices, each 
 vertices it drops include values up to 6e-3 above the final ones, so keeping every reached value would be wrong. X is below 2e-8 there. On thin strips
 (aspect 1e5 and beyond) X grows to the strip's length, since the grazing windows' xi grows by their openings (A.7 (e)): 27 of 3278 vertices kept in
 1 of 60 limited runs (#2208); the chord rule above keeps every reached vertex of the flat ones.
+
+### A.13 A second attempt with proven bounds (#3387)
+
+`PolyhedralGeodesicDistance` refuses meshes with needle triangles or stops at its window budget. There `SecondAttempt` computes a candidate in about 106 bits
+(`PolyhedralGeodesicMmp`, a port of D. Kirsanov's MIT-licensed MMP code) and accepts it only if two bounds prove it (`PolyhedralGeodesicCheck`). The bounds do not use how the
+candidate was computed, so an error in the port, in its tolerances or in its arithmetic can cost an answer, but not make a wrong one.
+
+**The candidate.** A function f on the edges: on each edge, intervals that cover it, each with f(x) = D + |(x, 0) - (S, -H)|, H >= 0, x the arc length. Intervals narrower than 1e-9
+of the edge are left out first and their neighbours take their place (they are remains of the propagation with values far too high).
+
+**Lower bound.** For a triangle T let w_T >= 0 be such that f(x) - f(y) <= |x - y| + w_T for all points x, y on two different edges of T. Where two intervals of an edge meet, f has both
+values, and w_T holds for both. Let V be the sum over the vertices of the largest minus the smallest value f has there on the edges at the vertex, and Z the largest value at a source. Then
+d(v) >= f(v) - (sum of w_T + V + Z), f(v) the smallest value at v.
+
+*Proof.* Take a shortest path from a source to v. If it meets a triangle T more than once, replace the part between the first and the last point in T by the straight segment, which lies in T
+and is not longer. The number of triangles the path meets more than once falls, since the new segment lies in T and meets another triangle only in a common vertex or a common edge, on which the
+path then stays. So some shortest path meets every triangle in at most one segment and passes every vertex and every point of an edge at most once. Cut it at the edges and vertices. A piece inside T
+between points x and y of two different edges: f(y) <= f(x) + |x - y| + w_T for each value f has at x and y. A piece along an edge runs from one end to the other; the first end is also a point of
+the triangle's other edge there, so the same holds with that edge's value. Each T is used once. An interior point of an edge needs nothing more: the bound for the piece that arrives holds for both values of f there.
+At a vertex the path may change the edge on which f is read: at most the spread there. It starts with at most Z. Adding up, f(v) <= length + the three sums. Several sources: the same for the source the path starts at.
+
+**The largest violation in a triangle.** For an interval i of one edge and j of another, with the common corner at 0 and the angle t between the edges, x = (u, 0), y = v (cos t, sin t):
+the minimum over v on the whole line of f_j(v) + |x - y| is D_j + |x - P|, where P = (S cos t - H sin t, S sin t + H cos t) is the image of j's origin behind its edge, taken at
+v0 = u (S sin t + H cos t) / (H + u sin t). The expression is convex in v, so over the piece [a, b] the minimum is at a where v0 <= a, at b where v0 >= b, else at v0. v0 < a is
+u ((S - a) sin t + H cos t) - a H < 0, linear in u: at most two cuts divide i into three parts. (If the factor of u is negative, v0 <= a holds on all of i. With H = 0 and u = 0 every v between 0 and S is a
+minimum over the line; the end a, or b, is right there too when S < a, or S > b.) On each part the violation is c + |x - (S_i, H_i)| - |x - Q| with a fixed point Q = (q, r): P or an end of j. Its derivative vanishes only where x, (S_i, H_i) and Q,
+all taken on one side of the axis, are on one line; that is a maximum only for H_i > r, and the value there is c + |(S_i, H_i) - Q|, which by the triangle inequality it exceeds nowhere. So the
+largest violation is at an end of the part, or that value where the line meets the part. No position of a maximum has to be computed, only the sign of two expressions at the ends.
+
+**Rounding.** All numbers that enter a bound are `ExactInterval`s with outward rounding, from the vertex positions on (their translation and scaling to the unit frame are exact). An uncertain sign takes the larger
+bound: the value over the whole line of j is below that over the piece, so it is always allowed; a cut is moved into the part where the sign is certain. For the inner maximum two more upper bounds are
+used where rounding hides whether it is on the part: the value at an end plus H_i + r (both points moved onto the axis, where the difference is monotone), and the lower of the two end values plus twice the length of the part. Most pairs are settled
+by squares before any root is taken; each comparison has one rounding on one side and four on the other, which the factor 1 -+ 2^-50 covers. w_T starts at 4e-15 of the extent.
+
+**Upper bound.** The length of a path from v to a source, or to a vertex that has one already, by points that lie exactly on edges (a + t (b - a), t = x / L in interval arithmetic); the sum of the upper ends of the segment lengths. The
+path is found in plain double arithmetic and may be any path. `Distance` is this number, so it is never below the true distance.
+
+**Result.** `Ok` with `Proven` if upper minus lower is at most 1e-6 of the extent at every vertex of the sources' components; `MaxErrorBound` is the largest difference.
+
+**Limits.** The work is counted (comparisons of intervals, pairs of intervals): at most 8000 per vertex and 2e8, and 32 for each window of an explicit `MaxWindows`. NaN, infinite or uncovered candidates are refused before any bound.
+
+**Measured** (2026-12-22). Generated sheets with gaps of 1e-12 to 1e-3, bent and flat, 100,000 runs with known distances: of 14,396 refused runs 14,377 are answered, of 1,774 stopped ones 1,770; no distance outside its bounds; the
+83,830 `Ok` runs are unchanged. 7 Thingi10K models, raw and as marching cubes output (514 to 27,082 vertices): the second attempt, forced on all 14 meshes, proves all of them within 2e-8 of the extent, in at most 13 s. Attempts that pass the limit took 19 s on 90,000 vertices and 19 to 44 s on 490,000 (one core).
+Against wrong candidates: `PolyhedralGeodesicSecondAttemptTests` (nine kinds of faults, the two bounds themselves under small ones, a smooth wrong wave that a check by sampling accepts, NaN, holes).

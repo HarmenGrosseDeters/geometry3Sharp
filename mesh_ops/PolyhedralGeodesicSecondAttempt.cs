@@ -1,0 +1,84 @@
+// Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
+using System;
+using System.Collections.Generic;
+
+namespace g3
+{
+    public sealed partial class PolyhedralGeodesicDistance
+    {
+        /// <summary>
+        /// Where a run would end with DegenerateTriangles (narrow triangles, not those without area), WindowLimit or PartiallyReached, compute the distances a second time in about 106 bits and
+        /// prove them (#3387): two bounds of every distance, with outward rounding, that do not depend on how it was computed. If they are within
+        /// <see cref="ProvenTolerance"/> of the extent at every vertex the result is Ok and <see cref="Proven"/> is true; otherwise it is that of the first run. On by default. A run
+        /// that is Ok without it is not repeated and keeps its bits. The second attempt has a work limit (about 20 seconds, 44 measured on 490 000 vertices; less in proportion where <see cref="MaxWindows"/> is set).
+        /// </summary>
+        public bool SecondAttempt = true;
+
+        /// <summary>
+        /// the distances of the last Compute come from the second attempt (<see cref="SecondAttempt"/>). Each is the length of a path on the surface, rounded up, so never below the true distance, and at most <see cref="MaxErrorBound"/>
+        /// above it: here that is a proven bound. <see cref="TracePath(int)"/> is not available then (NotComputed)
+        /// </summary>
+        public bool Proven { get; private set; }
+
+        /// <summary> of the extent: a second attempt whose bounds are farther apart at some vertex is not returned </summary>
+        public const double ProvenTolerance = 1e-6;
+
+        // the work limit of the second attempt in steps (comparisons of intervals, then pairs of intervals in the check; about 0.1 us each): the largest real mesh measured
+        // (27 000 vertices) needed 4400 per vertex. With MaxWindows set, in proportion to it (the default of 256 windows per vertex is 8000 steps)
+        internal long SecondWorkPerVertex { get; set; } = 8000;
+        internal long SecondWorkLeast { get; set; } = 1000000;
+        internal long SecondWorkMost { get; set; } = 200000000;
+        internal bool WorkFollowsMaxWindows { get; set; } = true;               // (for the tests)
+        internal PolyhedralGeodesicCheck LastCheck { get; private set; }        // (for the tests)
+        internal Action<PolyhedralGeodesicCheck> BeforeCheck { get; set; }      // (for the tests: changes the candidate)
+        internal long SecondWork { get; private set; }
+
+        PolyhedralGeodesicStatus TrySecond(PolyhedralGeodesicStatus status)
+        {
+            if (kind == null || flat == null) return status;                    // ended before the vertices were classified
+            int n = Mesh.MaxVertexID;
+            var turns = new bool[n];
+            // (a turn at a convex vertex only adds paths: where the double angle sum did not decide, one is allowed)
+            foreach (int v in Mesh.VertexIndices()) turns[v] = kind[v] == 1 || flat[v] || !TryFastAngleSumKind(v, Mesh.GetVtxTriangleCount(v), out _);
+            var frame = new PolyhedralGeodesicFrame(Mesh, vx, vy, vz, turns, sources);
+            long limit = Math.Min(SecondWorkMost, Math.Max(SecondWorkLeast, SecondWorkPerVertex * Mesh.VertexCount));
+            if (MaxWindows > 0 && WorkFollowsMaxWindows) limit = Math.Min(limit, MaxWindows > limit / 32 ? limit : 32 * MaxWindows);
+            var mmp = new PolyhedralGeodesicMmp(frame);
+            bool ran = mmp.Run(sources, limit, CancelRequested);
+            SecondWork = mmp.Work;
+            var check = new PolyhedralGeodesicCheck(frame, extent);
+            if (ran && check.Take(mmp)) {
+                BeforeCheck?.Invoke(check);
+                LastCheck = check;
+                bool bounded = check.Run(sources, limit - mmp.Work, CancelRequested);
+                SecondWork += check.Work;
+                if (bounded && Accept(check, frame)) return PolyhedralGeodesicStatus.Ok;
+            }
+            if (CancelRequested != null && CancelRequested()) { ClearResults(); return PolyhedralGeodesicStatus.Cancelled; }
+            return status;
+        }
+
+        bool Accept(PolyhedralGeodesicCheck check, PolyhedralGeodesicFrame frame)
+        {
+            double worst = 0;
+            foreach (int v in Mesh.VertexIndices()) {
+                if (!frame.InPart[v]) continue;
+                double gap = ExactInterval.Up(check.Upper[v] - check.Lower[v]);
+                // (NaN and infinity too; a lower bound above the upper one would be a defect of the check)
+                if (!(gap <= ProvenTolerance * extent) || check.Lower[v] > check.Upper[v]) return false;
+                worst = Math.Max(worst, gap);
+            }
+            ClearResults();
+            foreach (int v in Mesh.VertexIndices())
+                if (frame.InPart[v] && check.Upper[v] <= maxDistU) { Distance[v] = Up(check.Upper[v]); NearestSource[v] = check.Source[v]; }
+            MaxErrorBound = Up(worst); Proven = true; vrec = null;              // (no records of how the distances arose: TracePath says NotComputed)
+            return true;
+        }
+
+        void ClearResults()
+        {
+            for (int v = 0; v < Distance.Length; ++v) { Distance[v] = double.NaN; NearestSource[v] = -1; }
+            UnreachedVertices = 0; MaxErrorBound = double.NaN;
+        }
+    }
+}
