@@ -26,7 +26,7 @@ public sealed class Stage2PipelineTests
             PerimeterCount = 3,
             InfillSpacingRatio = 0.04,
             OverhangMaxDeg = 45.0,
-            OffsetRelativeCellSize = 0.25,
+            OffsetRelativeCellSize = 0.5,
             PerModelTimeoutSeconds = 60.0,
             SingleOpPerfFlagSeconds = 20.0
         }

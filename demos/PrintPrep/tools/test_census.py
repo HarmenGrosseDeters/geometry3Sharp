@@ -21,8 +21,19 @@ class PrintableSectionTests(unittest.TestCase):
         text = census.printable_section(rows, ["5"])
         self.assertIn("**A, printable as a solid part: 2 / 4 = 50.0 %", text)
         self.assertIn("B, whole chain `Pass` (hollow, drain holes, toolpaths): 1 / 4", text)
-        self.assertIn("Left out: 1 (flat 1); A over all files: 2 / 5", text)
+        self.assertIn("Left out: 1 (flat 1; IDs 4); A over all files: 2 / 5", text)
         self.assertIn("| `no_row` | 1 | 25.0 %", text)
+
+    def test_unusable_share_counts_models_without_any_hole(self):
+        # no hole placed: the drain step is skipped, the row is Unusable
+        rows = [row(i, overall="Unusable", drain_status="Skip", cavities=1, usability_issues=["no_hole_position"]) for i in range(3)]
+        rows += [row(8, drain_status="Pass", cavities=1), row(9, overall="Refused:TooThin", drain_status="Skip")]
+        self.assertIn("`Unusable`: 3 of 4 that reached the drain step", census.printable_section(rows, []))
+
+    def test_a_solid_only_run_shows_no_chain_rate(self):
+        text = census.printable_section([row(1, overall="Skip"), row(2, False, "repair:failed", "Fail")], [])
+        self.assertIn("1 / 2", text)
+        self.assertNotIn("whole chain", text.lower())
 
     def test_other_scale_readings_change_the_thickness_only(self):
         thin = row(1, False, "too_thin", thin_area_solid_200mm=0.0, thin_area_solid_100mm=0.2)
@@ -55,10 +66,16 @@ class SampleTests(unittest.TestCase):
         self.assertEqual(sorted(sum(parts, [])), list(range(10, 35)))
         self.assertEqual(fetch.select(rows, 0, 0, 0, 1), rows)
 
+    def test_ids_select_known_models_only(self):
+        rows = [(str(i), "p", "random") for i in range(9)]
+        self.assertEqual([r[0] for r in fetch.select(rows, 0, 5, 0, 1, ["7", "2", "7"])], ["7", "2"])
+        with self.assertRaises(SystemExit):
+            fetch.select(rows, 0, 5, 0, 1, ["77"])
+
     def test_the_committed_sample_has_no_duplicate(self):
-        with open(os.path.join(HERE, "../data/random_1000.csv"), encoding="utf-8") as f:
+        with open(os.path.join(HERE, "../data/random_order.csv"), encoding="utf-8") as f:
             rows = list(csv.DictReader(f))
-        self.assertEqual(len({r["file_id"] for r in rows}), 1000)
+        self.assertEqual(len({r["file_id"] for r in rows}), 10000)
         self.assertEqual({r["stratum"] for r in rows}, {"random"})
 
 

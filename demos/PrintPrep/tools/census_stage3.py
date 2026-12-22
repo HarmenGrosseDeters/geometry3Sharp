@@ -62,10 +62,11 @@ def printable_section(records, missing):
     n = len(counted) + len(missing)
     a = [r for r in counted if r.get("printable")]
     b = Counter(r.get("overall", "") for r in counted)
+    solid_only = bool(counted) and all(r.get("overall") in ("Skip", "Fail", "Timeout", "Exception") and r.get("cavities") is None for r in counted)
     out = ["## Printable", "",
            f"- **A, printable as a solid part: {rate(len(a), n)}**",
-           f"- B, whole chain `Pass` (hollow, drain holes, toolpaths): {rate(b['Pass'], n)}; `Pass:ReducedWall` beside it: {b['Pass:ReducedWall']}",
-           f"- Left out: {len(left)} (" + (", ".join(f"{k} {v}" for k, v in sorted(Counter(r["left_out"] for r in left).items())) or "none") + f"); A over all files: {rate(len(a), n + len(left))}",
+           *([] if solid_only else [f"- B, whole chain `Pass` (hollow, drain holes, toolpaths): {rate(b['Pass'], n)}; `Pass:ReducedWall` beside it: {b['Pass:ReducedWall']}"]),
+           f"- Left out: {len(left)} (" + (", ".join(f"{k} {v}" for k, v in sorted(Counter(r["left_out"] for r in left).items())) or "none") + ("; IDs " + ", ".join(r["model_id"] for r in left[:20]) if left else "") + f"); A over all files: {rate(len(a), n + len(left))}",
            f"- Without a row (counted as not printable): {len(missing)}" + (f" ({', '.join(missing[:8])})" if missing else ""),
            f"- Files read as 100 mm because of an unlikely size: {sum(1 for r in counted if r.get('rescaled'))} of {len(counted)}",
            f"- A with the wall limit read at another size, every part 100 mm: {rate(sum(printable_at(r, 'thin_area_solid_100mm') for r in counted), n)}; 200 mm: {rate(sum(printable_at(r, 'thin_area_solid_200mm') for r in counted), n)}",
@@ -83,8 +84,10 @@ def printable_section(records, missing):
             out.append(f"| `{reason}` | {k} | {100.0 * k / max(n, 1):.1f} % | {sum(1 for r in sub if r.get('input_open'))} | {thin} | {', '.join(ids)} |")
         out.append("")
     issues = Counter(i for r in counted for i in r.get("usability_issues") or [])
-    reached = sum(1 for r in counted if r.get("drain_status", "Skip") != "Skip")
-    out.append(f"- Whole chain `Unusable`: {b['Unusable']} of {reached} that reached the drain step" + (" (" + ", ".join(f"{k} {v}" for k, v in issues.most_common()) + ")" if issues else ""))
+    # (not drain_status: it stays Skip where no hole could be placed, and those rows end as Unusable)
+    reached = sum(1 for r in counted if r.get("cavities") is not None)
+    if reached:
+        out.append(f"- Whole chain `Unusable`: {b['Unusable']} of {reached} that reached the drain step" + (" (" + ", ".join(f"{k} {v}" for k, v in issues.most_common()) + ")" if issues else ""))
     mem = [r["peak_memory_mb"] for r in records if r.get("peak_memory_mb")]
     if mem:
         out.append(f"- Peak memory per model: p50 {percentile(mem, 0.5):.0f} MB, p95 {percentile(mem, 0.95):.0f} MB, max {max(mem):.0f} MB")

@@ -36,6 +36,19 @@ public sealed class Stage2Record
     [JsonPropertyName("repair_status")]
     public string RepairStatus { get; set; } = CheckStatus.Skip;
 
+    // how the repair went (MeshRobustRepair ResultPath, ResultReason, NotCleanReason), cut to 300 characters
+    [JsonPropertyName("repair_path")]
+    public string RepairPath { get; set; } = "";
+
+    [JsonPropertyName("repair_reason")]
+    public string RepairReason { get; set; } = "";
+
+    [JsonPropertyName("repair_not_clean")]
+    public string RepairNotClean { get; set; } = "";
+
+    [JsonPropertyName("exception_message")]
+    public string? ExceptionMessage { get; set; }
+
     [JsonPropertyName("hollow_status")]
     public string HollowStatus { get; set; } = CheckStatus.Skip;
 

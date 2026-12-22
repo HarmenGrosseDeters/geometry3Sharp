@@ -1,7 +1,7 @@
 name: PrintPrep Thingi10K sweep
 
 # Manual-only workflow (workflow_dispatch) running the demos/PrintPrep 3D-print preparation harness
-# across Thingi10K subsets: a random order of all files (data/random_1000.csv, for rates) or the stratified one (data/sample_500.csv).
+# across Thingi10K subsets: a random order of all files (data/random_order.csv, for rates) or the stratified one (data/sample_500.csv).
 # Models are fetched from Hugging Face at run time into $RUNNER_TEMP and never committed or uploaded.
 # Only JSONL result rows (numbers, statuses, failure signatures, IDs) and the summary markdown are uploaded.
 # GitHub-hosted runners only, read-only token, no secrets.
@@ -21,25 +21,29 @@ on:
         description: 'Ref of the repository to check out and run'
         default: 'master'
       mode:
-        description: 'Pipeline mode (stage1 or stage2)'
+        description: 'solid: repair and the printable verdict; stage2: also hollow, drain holes, toolpaths; stage1: repair, hollow, slices'
         type: choice
         options:
+          - solid
           - stage2
           - stage1
         default: 'stage2'
       count:
-        description: 'Number of models of the sample (1 to 1000)'
+        description: 'Number of models of the sample (1 to 10000)'
         default: '5'
       sample:
         description: 'Model list: random (every file equally likely, for rates) or stratified (difficult inputs overweighted)'
         type: choice
         options:
-          - random_1000.csv
+          - random_order.csv
           - sample_500.csv
-        default: 'random_1000.csv'
+        default: 'random_order.csv'
       first:
-        description: 'Skip that many models of the sample (0 to 999)'
+        description: 'Skip that many models of the sample (0 to 9999)'
         default: '0'
+      ids:
+        description: 'Only these file IDs of the sample (comma separated; replaces count and first)'
+        default: ''
       placement:
         description: 'Drain holes: on-material, or bounding-box-centre (the known-bad placement before #3248, comparison only)'
         type: choice
@@ -86,6 +90,7 @@ jobs:
         env:
           G_WORKFLOW: printprep-thingi
           G_MODELS: ${{ inputs.count }}
+          G_IDS: ${{ inputs.ids }}
           G_SHARDS: ${{ inputs.shards }}
           G_QUESTION: ${{ inputs.question }}
           G_FULL_REASON: ${{ inputs.full_reason }}
@@ -97,6 +102,7 @@ jobs:
           REF: ${{ inputs.ref }}
           COUNT: ${{ inputs.count }}
           FIRST: ${{ inputs.first }}
+          IDS: ${{ inputs.ids }}
           SHARDS: ${{ inputs.shards }}
           MAX_LAYERS: ${{ inputs.max_layers }}
         run: |
@@ -108,8 +114,10 @@ jobs:
           def check_int(name, lo, hi):
               if not re.fullmatch(r"[0-9]{1,5}", e[name]) or not lo <= int(e[name]) <= hi:
                   sys.exit(f"{name.lower()} must be {lo} to {hi}")
-          check_int("COUNT", 1, 1000)
-          check_int("FIRST", 0, 999)
+          if not re.fullmatch(r"[0-9, ]{0,2000}", e["IDS"]):
+              sys.exit("ids must be numbers separated by commas")
+          check_int("COUNT", 1, 10000)
+          check_int("FIRST", 0, 9999)
           check_int("SHARDS", 1, 16)
           check_int("MAX_LAYERS", 4, 200)
           with open(e["GITHUB_OUTPUT"], "a") as f:
@@ -143,6 +151,7 @@ jobs:
         env:
           SAMPLE: ${{ inputs.sample }}
           FIRST: ${{ inputs.first }}
+          IDS: ${{ inputs.ids }}
           COUNT: ${{ inputs.count }}
           SHARD: ${{ matrix.shard }}
           SHARDS: ${{ inputs.shards }}
@@ -150,6 +159,7 @@ jobs:
           python3 demos/PrintPrep/tools/fetch_thingi10k.py \
             --sample-csv "demos/PrintPrep/data/$SAMPLE" \
             --first "$FIRST" \
+            --ids "$IDS" \
             --count "$COUNT" \
             --shard "$SHARD" \
             --shards "$SHARDS" \
@@ -170,7 +180,8 @@ jobs:
               --out "$RUNNER_TEMP/rows-$SHARD.jsonl" \
               --resume
           else
-            "$BIN" run-stage2 \
+            SOLID=(); if [ "$MODE" = solid ]; then SOLID=(--solid-only); fi
+            "$BIN" run-stage2 "${SOLID[@]}" \
               --sample "$RUNNER_TEMP/shard.csv" \
               --meshes "$RUNNER_TEMP/meshes" \
               --out "$RUNNER_TEMP/rows-$SHARD.jsonl" \
@@ -206,11 +217,12 @@ jobs:
           MODE: ${{ inputs.mode }}
           SAMPLE: ${{ inputs.sample }}
           FIRST: ${{ inputs.first }}
+          IDS: ${{ inputs.ids }}
           COUNT: ${{ inputs.count }}
         run: |
           set -euo pipefail
           cat art/rows-*.jsonl > merged.jsonl
-          awk -v a="$FIRST" -v n="$COUNT" 'NR == 1 || (NR > a + 1 && NR <= a + 1 + n)' "demos/PrintPrep/data/$SAMPLE" > sample_target.csv
+          python3 demos/PrintPrep/tools/fetch_thingi10k.py --sample-csv "demos/PrintPrep/data/$SAMPLE" --first "$FIRST" --count "$COUNT" --ids "$IDS" --write-shard-csv "$PWD/sample_target.csv" --list-only
           if [ "$MODE" = "stage1" ]; then
             python3 demos/PrintPrep/tools/summarize_run.py --jsonl merged.jsonl --sample sample_target.csv --allow-partial | tee report.md | tee -a "$GITHUB_STEP_SUMMARY"
           else

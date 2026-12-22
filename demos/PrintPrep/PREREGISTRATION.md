@@ -11,7 +11,7 @@ Registered on [#3248](https://github.com/HarmenGrosseDeters/geometry3Sharp/issue
 - Holes are placed on material (`FixturePlacement`), no longer at the centre of the bounding box.
 - New status `Unusable`: a sealed cavity, no place for a hole, or a loose piece that a step added. `printprep-v1` reported these as `Pass`.
 - The thin-wall count (`C2`, `MeshWallThickness`) starts below the wall minus the offset's own band deviation.
-- `printable`, the verdict on the repaired solid (README, "What 'printable' means"), with the sample `data/random_1000.csv` (seed 20261222, all files).
+- `printable`, the verdict on the repaired solid (README, "What 'printable' means"), with the sample `data/random_order.csv` (seed 20261222, all files).
 - The embossed text is gone from the chain (owner, 2026-12-22: not relevant), so the statuses below that name it are history.
 - Files the reader refuses are told apart from files without a triangle.
 

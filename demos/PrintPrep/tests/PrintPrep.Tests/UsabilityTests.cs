@@ -63,6 +63,16 @@ public sealed class UsabilityTests
         Assert.True(rec.Printable, rec.NotPrintableReason);
     }
 
+    [Fact]
+    public void SolidOnly_GivesTheSameVerdictWithoutTheChain()
+    {
+        Stage2Record full = Run(Part("block")), solid = Stage2Runner.RunMesh("unit", "unit", Part("block"), Config, 8, solidOnly: true);
+        Assert.Equal((CheckStatus.Skip, CheckStatus.Skip), (solid.Overall, solid.HollowStatus));
+        Assert.True(solid.Printable);
+        Assert.Equal((full.ThinAreaSolid, full.InputSurfaceKeptFine, full.Parts), (solid.ThinAreaSolid, solid.InputSurfaceKeptFine, solid.Parts));
+        Assert.NotEqual("", solid.RepairPath);
+    }
+
     // the known-bad case: the first version's placement, which reported these two as Pass
     [Theory]
     [InlineData("tube", "sealed_cavity")]

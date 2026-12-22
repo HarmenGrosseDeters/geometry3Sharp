@@ -30,7 +30,7 @@ See [PREREGISTRATION.md](PREREGISTRATION.md) for the locked checks, tolerances, 
 
 - `PREREGISTRATION.md` and `preregistration.json` — locked tolerances and sampling plan.
 - `SOURCES.md` — dependencies and clean-room references.
-- `data/random_1000.csv` — the first 1000 of one random order of all files (for rates).
+- `data/random_order.csv` — one random order of all 10,000 files; its first N are a random sample (for rates).
 - `data/sample_50.csv` and `data/sample_500.csv` — reproducible stratified Thingi10K ID/path/stratum lists (no mesh files).
 - `tools/fetch_thingi10k.py` — local or sharded Thingi10K fetcher (writes meshes outside git).
 - `tools/summarize_run.py`, `tools/summarize_stage2.py`, `tools/census_stage3.py` — checks tables, the two rates with their 95 % interval, and the failures by cause.
@@ -50,7 +50,7 @@ dotnet run --project demos/PrintPrep/src/PrintPrep.Cli -c Release -- canary
 Pilot first (5 models), then the sample. A rate comes only from the random list: the stratified one overweights difficult inputs.
 
 ```bash
-gh workflow run printprep-thingi.yml -f ref=<full SHA> -f sample=random_1000.csv -f count=5 -f shards=1 -f question="#3248"
+gh workflow run printprep-thingi.yml -f ref=<full SHA> -f mode=solid -f sample=random_order.csv -f count=5 -f shards=1 -f question="#3248"
 ```
 
 ## Rules

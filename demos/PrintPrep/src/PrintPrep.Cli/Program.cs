@@ -173,13 +173,14 @@ static int RunStage2(PreregistrationConfig cfg, string[] args)
     string? outPath = GetArg(args, "--out");
     if (string.IsNullOrEmpty(sampleCsv) || string.IsNullOrEmpty(meshesDir) || string.IsNullOrEmpty(outPath))
     {
-        Console.Error.WriteLine("Usage: run-stage2 --sample <sample.csv> --meshes <dir> --out <results.jsonl> [--resume] [--limit N] [--max-layers N] [--placement on-material|bounding-box-centre]");
+        Console.Error.WriteLine("Usage: run-stage2 --sample <sample.csv> --meshes <dir> --out <results.jsonl> [--resume] [--limit N] [--max-layers N] [--placement on-material|bounding-box-centre] [--solid-only]");
         return 2;
     }
 
     bool resume = HasFlag(args, "--resume");
     int limit = int.TryParse(GetArg(args, "--limit"), out int lim) ? lim : int.MaxValue;
     int maxLayers = int.TryParse(GetArg(args, "--max-layers"), out int ml) ? ml : 24;
+    bool solidOnly = HasFlag(args, "--solid-only");   // repair and the "printable" verdict, without the chain
     string placementName = GetArg(args, "--placement") ?? "on-material";
     if (placementName is not ("on-material" or "bounding-box-centre"))
     {
@@ -207,7 +208,7 @@ static int RunStage2(PreregistrationConfig cfg, string[] args)
 
     HashSet<string> completed = resume ? JsonlStore.LoadCompletedIds(outPath) : [];
     Console.WriteLine($"PrintPrep Stage 2 | Run ID: {cfg.RunId} | Manifest SHA-256: {cfg.Sha256Hex}");
-    Console.WriteLine($"Sample rows: {rows.Count} | Already done: {completed.Count} | Limit: {limit} | Toolpath max layers: {maxLayers} | Placement: {placementName}");
+    Console.WriteLine($"Sample rows: {rows.Count} | Already done: {completed.Count} | Limit: {limit} | Toolpath max layers: {maxLayers} | Placement: {placementName} | Solid only: {solidOnly}");
 
     int processed = 0;
     for (int i = 0; i < rows.Count && processed < limit; i++)
@@ -222,7 +223,7 @@ static int RunStage2(PreregistrationConfig cfg, string[] args)
             meshPath = Path.Combine(meshesDir, relPath);
 
         bool perModel = PeakMemory.Reset();
-        Stage2Record rec = Stage2Runner.RunFile(id, stratum, meshPath, cfg, maxLayers, placement);
+        Stage2Record rec = Stage2Runner.RunFile(id, stratum, meshPath, cfg, maxLayers, placement, solidOnly);
         rec.PeakMemoryMb = perModel ? PeakMemory.Megabytes() : null;
         Stage2JsonlStore.AppendRecord(outPath, rec);
         processed++;

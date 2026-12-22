@@ -190,7 +190,7 @@ MESHER2D_PATHS = ("benchmarks/Meshing2Benchmark/", "comp_geom/ConstrainedDelauna
 PRINTPREP_PATHS = ("demos/PrintPrep/", "addons/geometry3Sharp.Clipper2/", "mesh/Reducer", "mesh_ops/ExactMeshBoolean",
                    "mesh_ops/SolidBooleanPipeline", "mesh_ops/MeshOffset", "mesh_ops/MeshRobustRepair", "mesh_ops/MeshPostRepairCleanup",
                    "mesh_ops/MeshRepairOrientation", "mesh_ops/MeshRoundingRepair", "mesh_ops/MeshFidelityMetrics", "mesh_ops/MeshPlaneCut",
-                   "mesh_ops/MeshWallThickness")
+                   "mesh_ops/MeshWallThickness", "mesh_ops/MeshAutoRepair", "mesh/MeshRefinerBase")
 
 
 def path_gates(paths):

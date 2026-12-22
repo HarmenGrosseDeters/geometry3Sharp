@@ -17,7 +17,8 @@ public static class Stage2Runner
         string meshPath,
         PreregistrationConfig config,
         int maxToolpathLayers = 24,
-        FixturePlacementMode placement = FixturePlacementMode.OnMaterial)
+        FixturePlacementMode placement = FixturePlacementMode.OnMaterial,
+        bool solidOnly = false)
     {
         var rec = new Stage2Record
         {
@@ -41,7 +42,7 @@ public static class Stage2Runner
             return rec;
         }
 
-        return RunAndJudge(rec, load.Mesh, config, maxToolpathLayers, placement, totalSw);
+        return RunAndJudge(rec, load.Mesh, config, maxToolpathLayers, placement, solidOnly, totalSw);
     }
 
     public static Stage2Record RunMesh(
@@ -50,7 +51,8 @@ public static class Stage2Runner
         DMesh3 inputMesh,
         PreregistrationConfig config,
         int maxToolpathLayers = 24,
-        FixturePlacementMode placement = FixturePlacementMode.OnMaterial)
+        FixturePlacementMode placement = FixturePlacementMode.OnMaterial,
+        bool solidOnly = false)
     {
         var rec = new Stage2Record
         {
@@ -59,16 +61,17 @@ public static class Stage2Runner
             RunId = config.RunId,
             ManifestSha256 = config.Sha256Hex
         };
-        return RunAndJudge(rec, inputMesh, config, maxToolpathLayers, placement, Stopwatch.StartNew());
+        return RunAndJudge(rec, inputMesh, config, maxToolpathLayers, placement, solidOnly, Stopwatch.StartNew());
     }
 
-    /// <summary>The chain, then the solid's own verdict: a failure after the repair does not decide whether the solid is printable.</summary>
+    /// <summary>The chain (with solidOnly just its repair), then the solid's own verdict: a failure after the repair does not decide whether the solid is printable.</summary>
     private static Stage2Record RunAndJudge(
         Stage2Record rec,
         DMesh3 inputMesh,
         PreregistrationConfig config,
         int maxToolpathLayers,
         FixturePlacementMode placement,
+        bool solidOnly,
         Stopwatch totalSw)
     {
         rec.InputTriangles = inputMesh.TriangleCount;
@@ -76,10 +79,11 @@ public static class Stage2Runner
         DMesh3? repaired = null;
         try
         {
-            RunMeshCore(rec, inputMesh, config, maxToolpathLayers, placement, totalSw, ref repaired);
+            RunMeshCore(rec, inputMesh, config, maxToolpathLayers, placement, solidOnly, totalSw, ref repaired);
         }
         catch (Exception e)
         {
+            rec.ExceptionMessage = Short($"{e.Message} | {e.StackTrace?.Split('\n')[0].Trim().Split(" in ")[0]}");
             Finish(rec, CheckStatus.Exception, "chain", $"chain:exception:{e.GetType().Name}", totalSw);
         }
         if (repaired == null)
@@ -94,6 +98,7 @@ public static class Stage2Runner
         }
         catch (Exception e)
         {
+            rec.ExceptionMessage = Short(e.Message);
             rec.NotPrintableReason = $"measure:exception:{e.GetType().Name}";
             return rec;
         }
@@ -123,6 +128,7 @@ public static class Stage2Runner
         PreregistrationConfig config,
         int maxToolpathLayers,
         FixturePlacementMode placement,
+        bool solidOnly,
         Stopwatch totalSw,
         ref DMesh3? repaired)
     {
@@ -133,6 +139,10 @@ public static class Stage2Runner
         // Upstream: Repair
         RepairResult repair = RepairPipeline.Repair(inputMesh, TimedOut);
         rec.RepairSeconds = repair.ElapsedSeconds;
+        rec.RepairPath = repair.ResultPath.ToString();
+        rec.RepairReason = Short(repair.ResultReason);
+        rec.RepairNotClean = Short(repair.NotCleanReason);
+        rec.ExceptionMessage = repair.ExceptionMessage == null ? null : Short(repair.ExceptionMessage);
         CheckPerf(rec, "repair", repair.ElapsedSeconds, perfSec);
         if (repair.Cancelled || TimedOut())
             return Finish(rec, CheckStatus.Timeout, "repair", "repair:timeout", totalSw);
@@ -145,6 +155,7 @@ public static class Stage2Runner
         }
         rec.RepairStatus = CheckStatus.Pass;
         repaired = repair.Mesh;
+        if (solidOnly) return Finish(rec, CheckStatus.Skip, null, null, totalSw);
 
         AxisAlignedBox3d bounds = repair.Mesh.CachedBounds;
         double diag = bounds.DiagonalLength;
@@ -443,6 +454,8 @@ public static class Stage2Runner
         rec.TotalSeconds = sw.Elapsed.TotalSeconds;
         return rec;
     }
+
+    private static string Short(string s) => s.Length <= 300 ? s : s[..300];
 
     private static string FirstWord(string s)
     {
