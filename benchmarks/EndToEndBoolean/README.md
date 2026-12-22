@@ -12,14 +12,18 @@ start from filtered clean models (`BooleanComparison`, `thingi-pairs`) or stop a
   `AutoRepairThenRobust` and `ByNesting`), `repair` (`MeshRobustRepair` of both, then `ExactMeshBoolean`: the way the guide recommends),
   `repair_raw` (the same with `RawInputReference`); as black boxes
   `manifold` (with its `merge()`), `meshfix_manifold` (MeshFix, then Manifold) and `repair_manifold` (our repair, then Manifold). `E2E_PATHS=repair,pipeline` runs only these, `E2E_POSES=random` only this pose.
-- **Judge:** no code of the library. libigl's fast winding number of the files as given says at 20,000 random points what the two solids are (nonzero
-  rule; a mesh of negative volume is reversed first). Points where the winding number of a file is not near an integer, or is negative, are not judged.
-  A result is the **wrong solid** if more than 1 % of the judged points of A ∪ B are on the wrong side.
+- **Judge:** libigl's fast winding number of `A.off` and `B.off` says at 20,000 random points what the two solids are (nonzero rule; a mesh of negative volume is reversed first). The library reads, scales and
+  poses the files that the judge gets, so a part that the reader drops would be missing for the judge too; `end_to_end.py import` compares the reader with libigl's.
+- **Not judged:** points where the winding number of a file is not near an integer, or is negative. A pair is judged only if at least 80 % of the points and at least 200 points of A ∪ B are (in every pose); the others have their own column and are never right.
+- **Wrong solid:** at least 5 points, and more than 1 % of the solid the operation should give, are on the wrong side, or a vertex lies outside both sample boxes. The summary also counts at 0.5 % and 0.2 %.
 - **Validity** (closed, manifold, no self-intersection) is checked with `MeshRobustRepair.NotCleanReasons`, for all tools alike; tiny triangles alone do
   not count against anybody. A solid that only touches itself along an edge or at a vertex, without a crossing, counts as valid; the column "touching itself" counts these.
-- **Verdicts:** `right`, `refused`, `flagged` (a bad result that the path itself calls not clean), `silent` (a bad result reported as good).
-  A result that is right by both judges although the path calls it not clean (`RoundingClean` false) counts as `right`; the summary counts these on their
-  own, because a caller who checks the flag throws them away.
+- **Verdicts:** `right`, `refused`, `flagged` (a bad result that the path itself calls not clean), `silent` (a bad result reported as good), `unmeasured` (an answer without a result file or a check). A row that failed or a file that cannot be read
+  is a failure of every path and stays in the denominator. A result that is right by both judges although the path calls it not clean (`RoundingClean` false) counts as `right`; the summary counts these on their own, because a caller who checks the
+  flag throws them away.
+- **Pairs:** the first table of `summary` counts pairs whose operations are right in every pose, for each path and for "pipeline, then repair" (the pipeline's answer, and the repaired one where it refuses; not a path of the library).
+- **Canary:** results planted with a known verdict go through the same code (23 of them, and the counting of the summary). 23 of 23 hand mutants of the judge fail it, among them all of the review of #3265.
+- **Older rows** hold no size of the solid of each operation. `E2E_PATHS=truth` computes only that, and `summary old.jsonl truth.jsonl` judges the old rows again; it stops if the truth is not the same.
 
 ```
 dotnet build -c Release benchmarks/EndToEndBoolean
