@@ -223,6 +223,8 @@ public sealed class UsabilityTests
         Assert.Equal(leftOut, rec.LeftOut);
         Assert.False(rec.Printable);
         Assert.Equal("load", rec.EarliestFailureStage);
+        Assert.False(string.IsNullOrWhiteSpace(rec.ExceptionMessage));   // the row says why
+        Assert.DoesNotContain(Path.GetTempPath(), rec.ExceptionMessage);
     }
 
     [Fact]
