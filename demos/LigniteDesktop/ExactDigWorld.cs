@@ -1043,8 +1043,8 @@ namespace LigniteDesktop
             return p;
         }
 
-        /// <summary> the pivot of a cut beside a seam plane by less than the seam snap is put on it (<see cref="SeamCoordinate"/>, #3003); G3_DIG_NOPIVOT switches it off for an A/B run </summary>
-        static readonly bool PivotOnSeam = Environment.GetEnvironmentVariable("G3_DIG_NOPIVOT") == null;
+        /// <summary> the pivot of a cut beside a seam plane by less than the seam snap is put on it (<see cref="SeamCoordinate"/>, #3003); only a test switches it off, to compare </summary>
+        internal bool PivotOnSeamForTests = true;
 
         /// <summary>
         /// The coordinate (x or y) of a cut's pivot, or that of the chunk seam plane if it lies within <see cref="SeamTwinDistance"/> of one. A flat side of the cutter that is parallel to a
@@ -1069,7 +1069,7 @@ namespace LigniteDesktop
             double lap = 0;
             void Lap(string k) { double t = sw.Elapsed.TotalMilliseconds; AddPhase(ph, k, t - lap); lap = t; }
 
-            if (PivotOnSeam) { rec.Px = px = SeamCoordinate(px); rec.Py = py = SeamCoordinate(py); }
+            if (PivotOnSeamForTests) { rec.Px = px = SeamCoordinate(px); rec.Py = py = SeamCoordinate(py); }
             DMesh3 cutter = BuildCutter(px, py, axis, lo, hi, rIn, rOut, floorZ, window, tanBatter, _store.ZMin);
             if (cutter == null) { rec.Reason = "empty cutter"; prep.NeedsGridFallback = true; return prep; }
             if (SignedVolume(cutter) < 0) cutter.ReverseOrientation();
