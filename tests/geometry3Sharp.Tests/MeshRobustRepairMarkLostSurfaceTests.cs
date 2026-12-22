@@ -118,6 +118,18 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void TheLargestPart_GivesTheLimit_NotTheFirst()
+        {
+            // a small box first, then the body, whose top is 0.001 lower in the result: within 0.1 % of the body's diagonal (0.0017), not of the small box's
+            DMesh3 small = Box(new Vector3d(60, 0, 0), new Vector3d(.05, .05, .05)), m = new DMesh3(small), result = new DMesh3(small);
+            MeshEditor.Append(m, Box(new Vector3d(0.5, 0.5, 0.5), new Vector3d(.5, .5, .5)));
+            MeshEditor.Append(result, Box(new Vector3d(0.5, 0.5, 0.4995), new Vector3d(.5, .5, .4995)));
+            var r = Run(m, c => { GridOnly(c); c.RepairF = x => result; });
+            Assert.Equal(0.0, r.LostSurfaceShare);
+            Assert.Equal(MeshRobustRepair.Losses.None, r.ResultLosses);
+        }
+
+        [Fact]
         public void LooseTriangles_AreOnePart_NotMeasuredByTheirOwnSize()
         {
             // the surface lies 0.002 outside the result: within 0.1 % of the sphere's diagonal (3.46), not of a triangle's (at most 0.3)
