@@ -109,6 +109,10 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install --require-hashes -r tools/Z3Pilot/requirements.txt
+      # The drift proof's facts about the code (MeshRoundingRepair.cs, Vector3d.Distance), about 7 s; the solver part of the suite is
+      # too slow for the loop below. python -k with no match runs no test and exits 5, so a renamed test fails the step.
+      - name: Source contract of the drift proof
+        run: python -m unittest discover -s tools/Z3Pilot -p test_drift_reference.py -k source_contract -v
       - name: Run Z3 verification
         shell: bash
         run: |
