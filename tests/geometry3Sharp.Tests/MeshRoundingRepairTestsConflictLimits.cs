@@ -288,6 +288,21 @@ namespace geometry3Sharp.Tests
 #endif
 
         [Fact]
+        public void Pipeline_AnEmptyResultOfTheLastRun_IsRejected()
+        {
+            // on the last run a closed box that holds the whole input is subtracted: a clean result without a triangle
+            int booleans = 0;
+            DMesh3 big = new TrivialBox3Generator() { Box = new Box3d(new Vector3d(0, 0, 0), new Vector3d(1e8, 1e8, 1e8)) }.Generate().MakeDMesh();
+            var p = new SolidBooleanPipeline(new List<DMesh3> { Input(), new DMesh3() }, ExactMeshBoolean.Operations.Difference) { AutomaticSteps = SolidBooleanPipeline.AutomaticStepModes.None };
+            p.ConfigureBoolean = b => { if (++booleans == 2) b.Meshes[1] = big; };
+            Assert.False(p.Compute());
+            Assert.Equal(2, booleans);
+            Assert.Equal(ExactMeshBoolean.BooleanStatus.RoundingNotClean, p.BooleanStatus);
+            Assert.Null(p.Result);
+            Assert.Contains("its result is empty although the first input is not", p.Report.Route.Single(s => s.Name == "ConflictSearch").Change);
+        }
+
+        [Fact]
         public void Pipeline_ConfigureBooleanCanSwitchItOff()
         {
             SolidBooleanPipeline p = Pipeline(SolidBooleanPipeline.AutomaticStepModes.None, b => b.RoundingConflictSearch = false);

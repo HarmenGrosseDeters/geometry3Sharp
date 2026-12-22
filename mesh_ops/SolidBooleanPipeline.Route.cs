@@ -70,11 +70,14 @@ namespace gs
                 conflictRun = false;
             }
             s.Change = "the run is done again with the conflict search of the rounding (two vertices moved together within the displacement bound)";
-            if (done || Status == PipelineStatus.Cancelled) {
+            // (the first run had a boolean result with a crossing or contact in it: an empty one lost its solid, as in the Grid step)
+            bool destroyed = done && DestroyedByRetry(Inputs[0], Result);
+            if ((done && !destroyed) || Status == PipelineStatus.Cancelled) {
                 addStageTimes(Report, firstReport);
                 return done;
             }
-            s.Change += "; it failed too (" + Status + ": " + Error + "), so the first failure is the result";
+            s.Change += destroyed ? "; its result is empty although the first input is not, so it is rejected and the first failure is the result"
+                : "; it failed too (" + Status + ": " + Error + "), so the first failure is the result";
             Result = null;
             ResultProvenance = null;
             route.RemoveRange(mine, route.Count - mine);
