@@ -38,6 +38,9 @@ namespace gs
     /// filled; such an input is refused with TetStatus.CavityInput (Error names the components) unless FillEnclosedCavities is true. Meshing the
     /// cavity as a hole is a roadmap item (docs/roadmap/alpha-wrap-and-repair.md).
     ///
+    /// Success says that the tets are valid, not how close they are to the input: TetMeshFidelity.Measure gives the volume drift and the
+    /// distances for a result (#2964).
+    ///
     /// Deterministic (bit-identical across MaxThreads); relative parameters only, so scaling the input by 2^k gives the scaled result bit for bit.
     /// </summary>
     public class MeshTetrahedralization
@@ -344,6 +347,11 @@ namespace gs
         /// surface (unrefined_bad_tets) and stage 2 is hill climbing, so the flags can be false. null if Compute() gave no Result.
         /// </summary>
         public TetTargetReport Targets;
+        /// <summary>
+        /// how far Result is from the input (#2964): volume drift and vertex distances, see TetMeshFidelity. Success does not bound it.
+        /// null if Compute() gave no Result.
+        /// </summary>
+        public TetMeshFidelity Fidelity { get; private set; }
         /// <summary> tet_splits (inserted points), refused_floor, refused_surface (undone: the cavity reached the surface), unrefined_bad_tets </summary>
         public Dictionary<string, long> Counts = new Dictionary<string, long>();
         /// <summary> the alpha, offset and feature floor of the wrap the tets were built on; 0 when the wrap failed or was cancelled </summary>
@@ -523,6 +531,15 @@ namespace gs
         /// second was kept); the target is checked on the output as ever, so a miss is reported in Targets, never silent.
         /// </summary>
         public bool Compute()
+        {
+            Fidelity = null;
+            bool ok = ComputeCanonical();
+            if (Result != null && Mesh != null)
+                Fidelity = TetMeshFidelity.Measure(Result, Mesh);
+            return ok;
+        }
+
+        bool ComputeCanonical()
         {
             // with CreaseAngleDegrees the wrap, the feature pass and the recovery run on a copy of the input in a canonical numbering: they are
             // chaotic in the vertex and triangle id order (the recovery fails for some orders of the same geometry, #2442), so the result then

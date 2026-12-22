@@ -196,6 +196,15 @@ for (const tab of ['tolerance-band', 'terrain-offset', 'certified-remesh', 'swee
     await page.waitForFunction(() => document.querySelector('#headline')?.textContent.includes('too large')
             && document.querySelector('#headline').classList.contains('warn'), null, { timeout: 30000 })
         .catch(() => problems.push('sweep: a too large upload is not a warning that says so'));
+    // a ring-shaped cut section gets a clean cap
+    await page.click('#tab-cutoffset');
+    await waitDone('cutoffset (torus upload)');
+    await page.setInputFiles('#mesh-upload', torus);
+    // two loops per half tell this result from the cached one of the cube upload
+    await page.waitForFunction(() => document.querySelector('#headline')?.dataset.state === 'done'
+            && document.querySelector('#status')?.textContent.includes('cut loops (lower / upper)2 / 2')
+            && document.querySelector('#headline').textContent.includes('both halves closed and clean'), null, { timeout: 30000 })
+        .catch(async () => problems.push('cutoffset: the cut of a torus is not clean: ' + await page.textContent('#headline')));
     await page.click('#tab-decomp');
     await waitDone('decomp (large upload)');
     const before = await page.textContent('#headline');
@@ -229,6 +238,19 @@ for (const tab of ['tolerance-band', 'terrain-offset', 'certified-remesh', 'swee
     await page.locator('#decomp-merge').check();
     await waitDone('decomp (merge on)');
 }
+
+// The gear cut keeps closed halves at a section where the planar filler alone fails
+await page.click('#tab-cutoffset');
+await waitDone('cutoffset (gear)');
+await page.locator('aside.params select').first().selectOption('cut-gear');
+await waitDone('cutoffset gear');
+await page.locator('#cutoffset-value').fill('0.6');
+await page.locator('#cutoffset-value').dispatchEvent('change');
+await page.waitForFunction(() => document.querySelector('#headline')?.dataset.state === 'done'
+    && document.querySelector('#status')?.textContent.includes('(0.6 of the height)'), null, { timeout: 30000 })
+    .catch(() => problems.push('cutoffset gear: value 0.6 did not reach the status'));
+if ((await page.getAttribute('#headline', 'class'))?.includes('bad'))
+    problems.push('cutoffset gear at 0.6: ' + await page.textContent('#headline'));
 
 // Verify client-side mesh upload with a tiny synthetic OBJ tetrahedron on the Analysis tab
 await page.click('#tab-analysis');
