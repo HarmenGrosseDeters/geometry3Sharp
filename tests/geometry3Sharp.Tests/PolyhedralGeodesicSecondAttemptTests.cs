@@ -4,6 +4,7 @@ using System.Linq;
 using System.Numerics;
 using System.Threading.Tasks;
 using g3;
+using g3.CoreMathPort;
 using Xunit;
 
 namespace geometry3Sharp.Tests
@@ -395,10 +396,11 @@ namespace geometry3Sharp.Tests
             foreach (int s in sources) { Assert.Equal(0, b.Distance[s]); Assert.Equal(s, b.NearestSource[s]); }
             Assert.True(m.VertexIndices().Count(v => a.NearestSource[v] == b.NearestSource[v]) >= m.VertexCount - 1);
         }
+        // (CoreMath: the same mesh on every platform, the last bits of Math.Sin differ between Linux and Windows)
         static DMesh3 Waves(int n)
         {
             var m = new DMesh3();
-            for (int j = 0; j < n; ++j) for (int i = 0; i < n; ++i) { double x = i / (n - 1.0), y = j / (n - 1.0); m.AppendVertex(new Vector3d(x + 0.01 * Math.Sin(9 * y), y, 0.15 * Math.Sin(6 * x) * Math.Cos(5 * y))); }
+            for (int j = 0; j < n; ++j) for (int i = 0; i < n; ++i) { double x = i / (n - 1.0), y = j / (n - 1.0); m.AppendVertex(new Vector3d(x + 0.01 * CoreMath.Sin(9 * y), y, 0.15 * CoreMath.Sin(6 * x) * CoreMath.Cos(5 * y))); }
             for (int j = 0; j + 1 < n; ++j) for (int i = 0; i + 1 < n; ++i) { int a = j * n + i; m.AppendTriangle(a, a + 1, a + n + 1); m.AppendTriangle(a, a + n + 1, a + n); }
             return m;
         }
@@ -451,6 +453,9 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 m = Waves(14); var g = Forced(m); Assert.Equal(Ok, g.Compute(new[] { 0 }));
             Assert.Equal(42190, g.SecondWork);
+            // (and every bit of the result, on every platform)
+            ulong bits = 14695981039346656037UL; foreach (double d in g.Distance.Append(g.MaxErrorBound)) bits = (bits ^ (ulong)BitConverter.DoubleToInt64Bits(d)) * 1099511628211UL;
+            Assert.Equal(11073027751086504131UL, bits);
             var r = new Random(3); int[] to = m.VertexIndices().OrderBy(v => r.Next()).ToArray(), at = new int[to.Length]; var q = new DMesh3();
             for (int k = 0; k < to.Length; ++k) { at[to[k]] = k; q.AppendVertex(m.GetVertex(to[k])); }
             foreach (int t in m.TriangleIndices().OrderBy(t => r.Next())) { Index3i tv = m.GetTriangle(t); q.AppendTriangle(at[tv.a], at[tv.b], at[tv.c]); }
