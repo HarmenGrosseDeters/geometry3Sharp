@@ -89,6 +89,38 @@ namespace gs
             return planes;
         }
 
+        // Weight of the total excess volume in the search score. The worst concavity alone stays flat over the few cuts the
+        // search looks ahead (a ring keeps its hole's depth until it is cut several times); then rounding-size differences
+        // decided, and the search peeled off thin wafers until a budget ran out. The total excess falls with every useful cut.
+        // The worst concavity keeps a small weight: it is direction 1 only, which on a thin plate is half the thickness and so
+        // rewards slicing the plate thinner. Weights from 0.15 to 0.4 give the same successes on the design sample (#3130).
+        const double ExcessVolumeWeight = 2.0;
+        const double ConcavityWeight = 0.2;
+
+        // Hull diameter of the input in the working frame, the unit of the tie breakers. (ReferenceScale is in the caller's units.)
+        double searchScale;
+
+        // Tie breakers, fractions of searchScale. On a plate with a grid of holes no single cut lowers the total excess, since a hole
+        // cut in half still leaves its full excess, so useful cuts tie with useless ones. The summed hull area grows by twice the
+        // section of a cut: short cuts win over slicing the plate into layers. The balance (sum of squared volume shares) wins over
+        // peeling off strips. Balances from 0.02 to 0.1 solve the whole design sample, smaller ones lose single inputs (#3130).
+        const double CutAreaWeight = 0.01;
+        const double BalanceWeight = 0.03;
+
+        // The radius of the ball that has the volume by which the hulls exceed the pieces, weighted, plus the tie breakers.
+        double CutTerm(IReadOnlyList<ProbePiece> pieces)
+        {
+            double sum = 0.0, area = 0.0, vol = 0.0, vol2 = 0.0;
+            for (int i = 0; i < pieces.Count; ++i) {
+                sum += pieces[i].ExcessVolume;
+                area += pieces[i].HullArea;
+                vol += pieces[i].Volume;
+                vol2 += pieces[i].Volume * pieces[i].Volume;
+            }
+            return ExcessVolumeWeight * DeterministicCbrt(3.0 * sum / (4.0 * Math.PI)) + CutAreaWeight * area / searchScale
+                + (vol > 0.0 ? BalanceWeight * searchScale * (vol2 / (vol * vol)) : 0.0);
+        }
+
         sealed class MctsNode
         {
             public readonly MctsNode Parent;
@@ -174,7 +206,7 @@ namespace gs
                 double cPos = ComputeProbeConcavity(pos, VolumeWeight, sampleN, computeHb: true).Concavity;
                 // Secondary balance term breaks exact ties deterministically (CoACD / V-HACD)
                 double balance = Math.Abs(neg.Volume - pos.Volume) / Math.Max(1e-18, neg.Volume + pos.Volume);
-                scores[i] = Math.Max(cNeg, cPos) + 1e-4 * tauWork * balance;
+                scores[i] = Math.Max(cNeg, cPos) + CutTerm(new[] { neg, pos }) + 1e-4 * tauWork * balance;
                 valid[i] = true;
             }
 
@@ -251,13 +283,13 @@ namespace gs
                 var cs = new double[parts.Count];
                 double mx = 0.0;
                 for (int pi = 0; pi < parts.Count; ++pi) {
-                    double c = ComputeProbeConcavity(parts[pi], VolumeWeight, rolloutSamples, computeHb: true, computeDir2: false).Concavity;
+                    double c = parts[pi].SearchConcavity(VolumeWeight, rolloutSamples);
                     cs[pi] = c;
                     if (c > mx) mx = c;
                 }
                 rootParts[i] = parts;
                 rootConcs[i] = cs;
-                rootImmediate[i] = mx;
+                rootImmediate[i] = ConcavityWeight * mx + CutTerm(parts);
                 rootValid[i] = true;
             }
 
@@ -347,6 +379,13 @@ namespace gs
                 rootUntried);
 
             int maxDepth = Math.Max(1, MctsMaxDepth);
+
+            // The root is known to be too concave. If its own samples miss that, those of its parts do as well, and every cut that
+            // changes nothing would count as solved: ask for a clearly smaller measured value than the root's.
+            const double ClearlySmaller = 0.95;
+            double rootMeasured = ComputeProbeConcavity(rootProbe, VolumeWeight, Math.Max(rolloutSamples, SamplePointCount),
+                computeHb: true, computeDir2: true, maxCutoff: tauWork / ClearlySmaller).Concavity;
+            double solvedLimit = Math.Min(tauWork, ClearlySmaller * rootMeasured);
             int maxIters = Math.Max(keepRoot, MctsIterations);
             if (rootProbe.Tris.Count > 2000)
                 maxIters = Math.Min(maxIters, Math.Max(keepRoot, 48));
@@ -385,11 +424,12 @@ namespace gs
                             splitParts = rootParts[rIdx];
                             splitConcs = rootConcs[rIdx];
                         } else {
-                            if (!SplitProbeMulti(target, cp.Normal, cp.Offset, out splitParts))
+                            splitParts = target.SplitCached(cp);
+                            if (splitParts == null)
                                 continue;
                             splitConcs = new double[splitParts.Count];
                             for (int pi = 0; pi < splitParts.Count; ++pi)
-                                splitConcs[pi] = ComputeProbeConcavity(splitParts[pi], VolumeWeight, rolloutSamples, computeHb: true, computeDir2: false).Concavity;
+                                splitConcs[pi] = splitParts[pi].SearchConcavity(VolumeWeight, rolloutSamples);
                         }
 
                         var childPieces = new List<ProbePiece>(cur.Pieces.Count - 1 + splitParts.Count);
@@ -436,7 +476,7 @@ namespace gs
 
                 // DefaultPolicy: fast greedy look-ahead rollout to maxDepth using Dir1 + Rv.
                 MctsNode rolledLeaf = cur;
-                double score = RolloutScore(cur, maxDepth, frameAxes, rootCandidates, tauWork, refScale, rolloutSamples);
+                double score = RolloutScore(cur, maxDepth, frameAxes, rootCandidates, tauWork, solvedLimit, refScale, rolloutSamples);
                 if (rolledLeaf.Depth == 1 && score > 0.0)
                     depth1Solved = true;
 
@@ -535,7 +575,7 @@ namespace gs
 
         double RolloutScore(
             MctsNode start, int maxDepth, Vector3d[] frameAxes, List<CuttingPlane> rootCandidates,
-            double tauWork, double refScale, int sampleN)
+            double tauWork, double solvedLimit, double refScale, int sampleN)
         {
             bool isTerminalStart = start.Depth >= maxDepth || start.Concavities[start.WorstIdx] <= tauWork;
             if (isTerminalStart && start.HasCachedTerminalScore)
@@ -585,21 +625,23 @@ namespace gs
                 double[] bestConcs = null;
                 for (int i = 0; i < rollPlanes.Count; ++i) {
                     CuttingPlane cp = rollPlanes[i];
-                    if (!SplitProbeMulti(target, cp.Normal, cp.Offset, out List<ProbePiece> sp))
+                    List<ProbePiece> sp = target.SplitCached(cp);
+                    if (sp == null)
                         continue;
                     var sc = new double[sp.Count];
                     double mx = 0.0;
                     bool pruned = false;
                     for (int pi = 0; pi < sp.Count; ++pi) {
-                        double c = ComputeProbeConcavity(
-                            sp[pi], VolumeWeight, sampleN, computeHb: true, computeDir2: false, maxCutoff: bestMax).Concavity;
+                        double c = sp[pi].SearchConcavity(VolumeWeight, sampleN, bestMax / ConcavityWeight);
                         sc[pi] = c;
                         if (c > mx) mx = c;
-                        if (mx >= bestMax) {
+                        if (ConcavityWeight * mx >= bestMax) {
                             pruned = true;
                             break;
                         }
                     }
+                    if (!pruned)
+                        mx = ConcavityWeight * mx + CutTerm(sp);
                     if (!pruned && mx < bestMax) {
                         bestMax = mx;
                         bestParts = sp;
@@ -622,18 +664,22 @@ namespace gs
             for (int i = 0; i < concs.Count; ++i)
                 if (concs[i] > worst) worst = concs[i];
 
-            // Confirm apparent early-solve with full bidirectional check on pieces whose fast score is <= tauWork.
+            // Confirm an apparent early solve in both directions, first with the few samples of the rollouts, which reject most, then
+            // with all: the few miss the holes of a plate, and then every cut that only makes it thinner counts as solved.
             if (worst <= tauWork) {
                 worst = 0.0;
-                for (int i = 0; i < pieces.Count; ++i) {
-                    double fullC = ComputeProbeConcavity(pieces[i], VolumeWeight, sampleN, computeHb: true, computeDir2: true).Concavity;
-                    if (fullC > worst) worst = fullC;
-                }
+                for (int i = 0; i < pieces.Count; ++i)
+                    worst = Math.Max(worst, pieces[i].TwoSidedConcavity(VolumeWeight, sampleN));
+                for (int i = 0; i < pieces.Count && worst <= tauWork; ++i)
+                    worst = Math.Max(worst, pieces[i].ConfirmedConcavity(VolumeWeight, Math.Max(sampleN, SamplePointCount), tauWork));
             }
 
-            // Early-solve bonus: solving (worst <= tauWork) in fewer cuts strictly beats solving in more cuts.
-            double penalty = 0.01 * Math.Max(tauWork, 1e-6 * refScale) * splitsUsed;
-            double result = worst <= tauWork ? (tauWork - worst - penalty) : (-worst - penalty);
+            // A solved state (positive score) with fewer cuts always beats one with more, the margin decides only between equal counts.
+            // With the margin first, cutting off a sliver before the same useful cuts could win, again and again until MaxDepth.
+            double unit = Math.Max(tauWork, 1e-6 * refScale);
+            double result = worst <= solvedLimit
+                ? unit * (maxDepth - splitsUsed + 1) - worst
+                : -ConcavityWeight * worst - 0.01 * unit * splitsUsed - CutTerm(pieces);
             if (isTerminalStart) {
                 start.CachedTerminalScore = result;
                 start.HasCachedTerminalScore = true;
@@ -677,7 +723,7 @@ namespace gs
             double cn = ComputeProbeConcavity(neg, VolumeWeight, sampleN, computeHb: true, computeDir2: false).Concavity;
             double cpv = ComputeProbeConcavity(pos, VolumeWeight, sampleN, computeHb: true, computeDir2: false).Concavity;
             double balance = Math.Abs(neg.Volume - pos.Volume) / Math.Max(1e-18, neg.Volume + pos.Volume);
-            return Math.Max(cn, cpv) + 1e-4 * tauWork * balance;
+            return ConcavityWeight * Math.Max(cn, cpv) + CutTerm(new[] { neg, pos }) + 1e-4 * tauWork * balance;
         }
 
         static int FindWorst(IReadOnlyList<double> concs)

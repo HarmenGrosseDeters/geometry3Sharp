@@ -134,6 +134,7 @@ namespace gs
 
             var edgesA = ExtractUniqueEdges(a);
             var edgesB = ExtractUniqueEdges(b);
+            var extremes = new Index4i(0, 0, 0, 0);
             for (int i = 0; i < edgesA.Count; ++i) {
                 Vector3d da = a.HullVertices[edgesA[i].b] - a.HullVertices[edgesA[i].a];
                 for (int j = 0; j < edgesB.Count; ++j) {
@@ -144,14 +145,15 @@ namespace gs
                     double sLen = sAxis.Length;
                     if (sLen <= 0.0)
                         continue;
-                    if (IsSeparatedOnUnitAxis(a.HullVertices, b.HullVertices, sAxis / sLen, contactTol))
+                    if (IsSeparatedOnUnitAxis(a.HullVertices, b.HullVertices, sAxis / sLen, contactTol, ref extremes))
                         return false;
                 }
             }
             return true;
         }
 
-        const int DeepPointIterations = 64;
+        const int DeepPointIterations = 1024;
+        const double NeedleSine = 1e-6;
 
         /// <summary>
         /// True when an octahedron of half-width <c>4 * contactTol</c> (it holds a ball of radius
@@ -166,8 +168,9 @@ namespace gs
             var tri = new Vector3d[3 * n];
             var normals = new Vector3d[n];
             var offsets = new double[n];
-            if (!TryFacetTriangles(a, tri, normals, offsets, 0) || !TryFacetTriangles(b, tri, normals, offsets, nA))
-                return false;
+            var bounds = new bool[n];
+            FacetTriangles(a, tri, normals, offsets, bounds, 0);
+            FacetTriangles(b, tri, normals, offsets, bounds, nA);
 
             // Search in doubles: over-relaxed projection onto the most violated facet plane.
             // (halved before the sum: near the top of the double range the sum would overflow)
@@ -200,7 +203,7 @@ namespace gs
                 if (q[c / 2] == p[c / 2])
                     return false;
                 for (int i = 0; i < n; ++i) {
-                    if (ExactPredicates.Orient3d(tri[3 * i], tri[3 * i + 1], tri[3 * i + 2], q) >= 0)
+                    if (bounds[i] && ExactPredicates.Orient3d(tri[3 * i], tri[3 * i + 1], tri[3 * i + 2], q) >= 0)
                         return false;
                 }
             }
@@ -208,7 +211,7 @@ namespace gs
         }
 
         // For each facet polygon its best conditioned fan triangle and the unit plane of it.
-        static bool TryFacetTriangles(ConvexHull3 hull, Vector3d[] tri, Vector3d[] normals, double[] offsets, int first)
+        static void FacetTriangles(ConvexHull3 hull, Vector3d[] tri, Vector3d[] normals, double[] offsets, bool[] bounds, int first)
         {
             Vector3d[] v = hull.HullVertices;
             for (int fi = 0; fi < hull.HullFacets.Length; ++fi) {
@@ -223,17 +226,35 @@ namespace gs
                     if (best > 0.1)
                         break;
                 }
-                if (bestK == 0)
-                    return false;
                 int i = first + fi;
+                if (bestK == 0) {
+                    // No area in doubles. On one line exactly, the facet bounds nothing; else any triangle with an area is its plane.
+                    for (int k = 1; k + 1 < f.Length && bestK == 0; ++k)
+                        if (!AreCollinear(p0, v[f[k]], v[f[k + 1]]))
+                            bestK = k;
+                    if (bestK == 0) {
+                        normals[i] = Vector3d.Zero;
+                        offsets[i] = double.PositiveInfinity;
+                        bounds[i] = false;
+                        continue;
+                    }
+                }
+                bounds[i] = true;
                 tri[3 * i] = p0;
                 tri[3 * i + 1] = v[f[bestK]];
                 tri[3 * i + 2] = v[f[bestK + 1]];
-                normals[i] = bestCross / bestCross.Length;
-                offsets[i] = normals[i].Dot(p0);
+                // (the normal of a needle is noise and would push the search point out: leave it to the exact certificate)
+                bool needle = best < NeedleSine;
+                normals[i] = needle ? Vector3d.Zero : bestCross / bestCross.Length;
+                offsets[i] = needle ? double.PositiveInfinity : normals[i].Dot(p0);
             }
-            return true;
         }
+
+        // Exact: collinear in space means collinear in all three coordinate planes.
+        static bool AreCollinear(Vector3d a, Vector3d b, Vector3d c)
+            => ExactPredicates.Orient2d(new Vector2d(a.x, a.y), new Vector2d(b.x, b.y), new Vector2d(c.x, c.y)) == 0
+            && ExactPredicates.Orient2d(new Vector2d(a.y, a.z), new Vector2d(b.y, b.z), new Vector2d(c.y, c.z)) == 0
+            && ExactPredicates.Orient2d(new Vector2d(a.z, a.x), new Vector2d(b.z, b.x), new Vector2d(c.z, c.x)) == 0;
 
         static double ScaleNormalizedCross(Vector3d a, Vector3d b, out Vector3d cross)
         {
@@ -279,21 +300,27 @@ namespace gs
             return false;
         }
 
-        static bool IsSeparatedOnUnitAxis(Vector3d[] va, Vector3d[] vb, Vector3d u, double contactTol)
+        // extremes: (min of A, max of A, min of B, max of B), vertex indices from the previous axis. If these already overlap by more than
+        // the tolerance, the full projections do too, since they only reach farther: the answer is the one of the full scan.
+        internal static bool IsSeparatedOnUnitAxis(Vector3d[] va, Vector3d[] vb, Vector3d u, double contactTol, ref Index4i extremes)
         {
-            double minA = double.PositiveInfinity, maxA = double.NegativeInfinity;
-            double minB = double.PositiveInfinity, maxB = double.NegativeInfinity;
-            for (int i = 0; i < va.Length; ++i) {
-                double d = va[i].Dot(u);
-                if (d < minA) minA = d;
-                if (d > maxA) maxA = d;
-            }
-            for (int i = 0; i < vb.Length; ++i) {
-                double d = vb[i].Dot(u);
-                if (d < minB) minB = d;
-                if (d > maxB) maxB = d;
-            }
+            if (va[extremes.b].Dot(u) > vb[extremes.c].Dot(u) + contactTol && vb[extremes.d].Dot(u) > va[extremes.a].Dot(u) + contactTol)
+                return false;
+            ProjectedRange(va, u, out double minA, out double maxA, out extremes.a, out extremes.b);
+            ProjectedRange(vb, u, out double minB, out double maxB, out extremes.c, out extremes.d);
             return maxA <= minB + contactTol || maxB <= minA + contactTol;
+        }
+
+        static void ProjectedRange(Vector3d[] points, Vector3d u, out double min, out double max, out int minI, out int maxI)
+        {
+            min = double.PositiveInfinity;
+            max = double.NegativeInfinity;
+            minI = maxI = 0;
+            for (int i = 0; i < points.Length; ++i) {
+                double d = points[i].Dot(u);
+                if (d < min) { min = d; minI = i; }
+                if (d > max) { max = d; maxI = i; }
+            }
         }
 
         static bool HasSeparatingFacet(ConvexHull3 src, ConvexHull3 other)
@@ -468,6 +495,7 @@ namespace gs
             public AxisAlignedBox3d Bounds;
             public int Version;
             public bool Alive = true;
+            public WorkingPiece Clone() => (WorkingPiece)MemberwiseClone();
         }
 
         sealed class MergePairCache

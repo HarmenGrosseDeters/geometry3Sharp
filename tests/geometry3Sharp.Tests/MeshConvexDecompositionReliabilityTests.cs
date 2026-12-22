@@ -1,0 +1,185 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using g3;
+using gs;
+using Xunit;
+
+namespace geometry3Sharp.Tests
+{
+    /// <summary>
+    /// #3130: inputs on which the search ran out of its budgets (plates with holes) or the hulls of the two halves of a cut overlapped.
+    /// </summary>
+    public class MeshConvexDecompositionReliabilityTests
+    {
+        static DMesh3 Prism(int n, double r, double cx, double cy, double z0, double z1)
+        {
+            var m = new DMesh3();
+            foreach (double z in new[] { z0, z1 })
+                for (int i = 0; i < n; ++i)
+                    m.AppendVertex(new Vector3d(cx + r * Math.Cos(2 * Math.PI * i / n), cy + r * Math.Sin(2 * Math.PI * i / n), z));
+            for (int i = 1; i + 1 < n; ++i) {
+                m.AppendTriangle(0, i + 1, i);
+                m.AppendTriangle(n, n + i, n + i + 1);
+            }
+            for (int i = 0; i < n; ++i) {
+                int j = (i + 1) % n;
+                m.AppendTriangle(i, j, n + j);
+                m.AppendTriangle(i, n + j, n + i);
+            }
+            return m;
+        }
+
+        // a plate of nx times ny unit cells, each with a hole of radius 0.35
+        internal static DMesh3 Plate(int nx, int ny, int sides, double thickness)
+        {
+            DMesh3 m = MeshConvexDecompositionTests.MakeBox(0, 0, 0, nx, ny, thickness);
+            for (int i = 0; i < nx; ++i)
+                for (int j = 0; j < ny; ++j) {
+                    var cut = new ExactMeshBoolean(m, Prism(sides, 0.35, i + 0.5, j + 0.5, -1, 1 + thickness), ExactMeshBoolean.Operations.Difference);
+                    Assert.True(cut.Compute() && cut.RoundingClean, cut.Error);
+                    m = cut.Result;
+                }
+            return m;
+        }
+
+        internal static DMesh3 Rotated(DMesh3 mesh, double degrees)
+        {
+            var m = new DMesh3(mesh);
+            Matrix3d rot = Matrix3d.AxisAngleD(new Vector3d(1, 2, 3).Normalized, degrees);
+            foreach (int vid in m.VertexIndices())
+                m.SetVertex(vid, rot * m.GetVertex(vid));
+            return m;
+        }
+
+        // No single cut lowers the excess volume of such a plate much, and a few samples miss the holes: the search sliced the plate
+        // into layers or peeled strips off until MaxHulls or MaxDepth stopped it.
+        [Theory]
+        [InlineData(3, 2, 8, 0.1, 0)]    // needs the check of solved states with all samples
+        [InlineData(3, 2, 8, 0.1, 37)]
+        [InlineData(3, 3, 6, 0.1, 0)]
+        [InlineData(4, 2, 8, 0.5, 37)]
+        [InlineData(5, 3, 8, 0.1, 37)]
+        [InlineData(4, 4, 6, 0.2, 0)]    // has pieces just above the threshold whose samples are below it
+        public void PlateWithHoles_Succeeds(int nx, int ny, int sides, double thickness, double degrees)
+        {
+            DMesh3 plate = Rotated(Plate(nx, ny, sides, thickness), degrees);
+            var d = new MeshConvexDecomposition(plate);
+            Assert.True(d.Compute(), d.Status + ": " + d.Error);
+            // (every piece within the threshold was checked by the operation; here the parts, hulls, volumes and overlaps)
+            MeshConvexDecompositionOracleTests.AssertValidDecomposition(plate, d, checkCertifiedConcavity: false);
+            Assert.All(d.Pieces, p => Assert.True(p.ConcavityCertified));
+            Assert.True(d.MaxConcavity <= d.ConcavityThreshold * d.ReferenceScale);
+        }
+
+        // A plate with one hole in all frames: the weights of the search score must not depend on the units.
+        [Fact]
+        public void PlateWithHole_SimilarityInvariance()
+        {
+            DMesh3 plate = Plate(1, 1, 12, 0.1);
+            var d0 = new MeshConvexDecomposition(plate);
+            Assert.True(d0.Compute(), d0.Error);
+            foreach (Similarity sim in Similarity.All()) {
+                DMesh3 m = Invariance.Transformed(plate, sim);
+                var d = new MeshConvexDecomposition(m);
+                Assert.True(d.Compute(), sim.Name + ": " + d.Error);
+                MeshConvexDecompositionOracleTests.AssertValidDecomposition(m, d, checkCertifiedConcavity: false);
+                Assert.True(d.Hulls.Count <= 2 * d0.Hulls.Count, $"{sim.Name}: {d.Hulls.Count} hulls instead of {d0.Hulls.Count}");
+                if (!sim.IsExact)
+                    continue;
+                Assert.Equal(d0.Hulls.Count, d.Hulls.Count);
+                for (int i = 0; i < d.Hulls.Count; ++i) {
+                    DMesh3 back = Invariance.MappedBack(d.Hulls[i], sim);
+                    Assert.Equal(d0.Hulls[i].Vertices(), back.Vertices());
+                    Assert.Equal(d0.Hulls[i].Triangles(), back.Triangles());
+                }
+            }
+        }
+
+        [Fact]
+        public void PlateWithHoles_SerialEqualsParallel_AndReuse()
+        {
+            DMesh3 plate = Rotated(Plate(1, 1, 8, 0.1), 37);
+            var serial = new MeshConvexDecomposition(plate) { MaxThreads = 1 };
+            var parallel = new MeshConvexDecomposition(plate) { MaxThreads = 8 };
+            Assert.True(serial.Compute(), serial.Error);
+            for (int run = 0; run < 2; ++run) {
+                Assert.True(parallel.Compute(), parallel.Error);
+                Assert.Equal(serial.Counts.OrderBy(k => k.Key), parallel.Counts.OrderBy(k => k.Key));
+                Assert.Equal(serial.Hulls.Count, parallel.Hulls.Count);
+                for (int i = 0; i < serial.Hulls.Count; ++i) {
+                    Assert.Equal(serial.Hulls[i].Vertices(), parallel.Hulls[i].Vertices());
+                    Assert.Equal(serial.Hulls[i].Triangles(), parallel.Hulls[i].Triangles());
+                }
+            }
+        }
+
+        // MaxHulls limits the result; the pieces before merging may be more.
+        [Fact]
+        public void MaxHulls_LimitsTheMergedResult()
+        {
+            DMesh3 plate = Plate(3, 3, 6, 0.1);
+            var free = new MeshConvexDecomposition(plate);
+            Assert.True(free.Compute(), free.Error);
+            int hulls = free.Hulls.Count;
+            Assert.True(free.Counts["merges"] > 2, "the case must need more pieces before merging");
+
+            var tight = new MeshConvexDecomposition(plate) { MaxHulls = hulls };
+            Assert.True(tight.Compute(), tight.Error);
+            Assert.Equal(hulls, tight.Hulls.Count);
+
+            // too few: refused, with a result that keeps the limit and the volume
+            var tooFew = new MeshConvexDecomposition(Plate(1, 1, 12, 0.1)) { MaxHulls = 3 };
+            Assert.False(tooFew.Compute());
+            Assert.Equal(ConvexDecompositionStatus.BudgetExceeded, tooFew.Status);
+            Assert.InRange(tooFew.Hulls.Count, 1, 3);
+            Assert.Equal(tooFew.InputVolume, tooFew.Pieces.Sum(p => p.PartVolume), 9);
+        }
+
+        // Cuts through three vertices of a tilted torus leave needles on the cut. Their repair must not push a vertex over the cut plane:
+        // the hulls of the halves would overlap there.
+        [Theory]
+        [InlineData(10, 6, 37, 16, 30, 0)]
+        [InlineData(10, 6, 37, 28, 18, 39)]
+        [InlineData(24, 8, 0, 130, 131, 62)]
+        [InlineData(24, 8, 0, 142, 27, 92)]
+        public void ExactPlaneCut_HalvesStayOnTheirSide(int n, int k, double degrees, int a, int b, int c)
+        {
+            DMesh3 torus = Rotated(MeshConvexDecompositionTests.BuildTorus(n, k, 1.0, 0.35), degrees);
+            Vector3d p = torus.GetVertex(a);
+            Vector3d normal = (torus.GetVertex(b) - p).Cross(torus.GetVertex(c) - p).Normalized;
+            double offset = normal.Dot(p);
+            Assert.True(MeshConvexDecomposition.ExactPlaneCut(torus, normal, offset, out DMesh3 neg, out DMesh3 pos, out _, out string error), error);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(neg, true));
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(pos, true));
+            double over = Math.Max(neg.Vertices().Max(v => normal.Dot(v) - offset), pos.Vertices().Max(v => offset - normal.Dot(v)));
+            Assert.True(over <= 1e-10, $"a vertex lies {over:E1} on the wrong side");
+        }
+
+        // An L of 2 mm at UTM coordinates: the coordinate resolution bends its faces by about 1e-7 of its size. A cut along a bent face
+        // can need a second one, and rounding the parts back can make two hulls overlap by more than the contact tolerance, which is
+        // refused, never returned as a success.
+        [Fact]
+        public void LBracket_RotatedMillimetreUtm_ValidOrRefusedAsOverlap()
+        {
+            DMesh3 l = MeshConvexDecompositionTests.BuildLBracket();
+            const int angles = 12;
+            int two = 0, refused = 0;
+            for (int i = 0; i < angles; ++i) {
+                var sim = new Similarity("angle " + i, 1e-3, Matrix3d.AxisAngleD(new Vector3d(i % 3, 1, i % 2), 7 + 11 * i), new Vector3d(632117.25, 5712043.5, 113.75));
+                DMesh3 m = Invariance.Transformed(l, sim);
+                var d = new MeshConvexDecomposition(m) { ConcavityThreshold = 0.01, MctsIterations = 30 };
+                if (!d.Compute()) {
+                    Assert.Contains("overlap", d.Error);
+                    refused++;
+                    continue;
+                }
+                MeshConvexDecompositionOracleTests.AssertValidDecomposition(m, d, 0.01 * d.ReferenceScale);
+                Assert.InRange(d.Hulls.Count, 2, 3);
+                if (d.Hulls.Count == 2)
+                    two++;
+            }
+            Assert.True(refused <= 1 && two >= angles - 2, $"{refused} refused, two hulls at {two} of {angles} angles");
+        }
+    }
+}
