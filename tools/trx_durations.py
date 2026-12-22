@@ -24,7 +24,8 @@ alone). The rule is judged on the time alone:
   - --rerun-filter FILE (with --slow-list and --backlog, no trx) writes the expression for the tests tagged Slow and the
     backlog methods: the candidates, known before the full run, so CI re-runs them in a job parallel to it;
   - --flag-filter FILE writes a `dotnet test --filter` expression for every method with a row of --threshold seconds or
-    more (or of --flag-from);
+    more (or of --flag-from); with --isolated, only for the rows that have no passed result alone yet (CI: the tests above
+    the threshold in the full run that are neither Slow nor on the backlog, run alone before they are judged);
   - the flagged tests run again alone (`dotnet test --no-build --filter "$(cat FILE)" --logger trx -- xUnit.ParallelizeTestCollections=false`), and --isolated TRX... gives that trx: the time of a test in it replaces its time in the full run for
     the ratchet and the lists (the full-run time stays in the report as "full run N s"). Rows that were not re-run keep
     their full-run time.
@@ -231,7 +232,12 @@ def main(argv=None):
         names = read_slow_list(a.slow_list)
         rows = [(n, sec, o, slow or n in names) for n, sec, o, slow in rows]
     if a.flag_filter:
-        expression = flag_filter(rows, a.flag_from if a.flag_from is not None else a.threshold)
+        flag_from = a.flag_from if a.flag_from is not None else a.threshold
+        flagged = rows
+        if a.isolated:      # only what has no passed result alone yet
+            done = [r for f in a.isolated for r in read_trx(f)]
+            flagged = [(n, sec, "Passed", False) for n, sec in missing_from_rerun(rows, done, flag_from)]
+        expression = flag_filter(flagged, flag_from)
         with open(a.flag_filter, "w", encoding="utf-8", newline="\n") as f:
             f.write(expression)
         print(f"{expression.count('FullyQualifiedName~')} methods flagged")

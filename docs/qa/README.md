@@ -40,7 +40,7 @@ done since and what is open.
   test showed up in repeated runs, after the `BitArray` races were fixed (ThreadingFixesTests).
 
 **Test tiers (2026-11-09).** A full run of the suite (8133 tests) took 21-23 min on 4 cores, and PR CI 25-35 min.
-- A test that takes 5 s or more (alone: CI re-runs the tests tagged Slow and the backlog alone and judges those on that time; every other test on its full-run time, see "Judged alone" below) carries `[Trait("Category", "Slow")]`. A long test is split into
+- A test that takes 5 s or more (judged on its time alone: CI runs it again on its own, see "Judged alone" below) carries `[Trait("Category", "Slow")]`. A long test is split into
   test classes that xUnit runs in parallel (it runs the classes in parallel, but the tests of one class one after
   another), each class checking a share of the rows, with a test that the shares are exactly the old set
   (`RowGroups_PartitionTheCoveredRows`, `TagCheckRows_PartitionTheCoveredM3Rows`, `QueryMeshes_AreCoveredByTheOracleTests`).
@@ -70,7 +70,7 @@ done since and what is open.
   and F-38/d of `ExtremeScales`). Also three K checks that are runs by nature, each with a reduced variant in the PR tier
   (`Solidify_IsDeterministic_Reduced`, `InsertionOrder_Reduced_DoesNotChangeTheResult`, `RemesherPro_FullRemesh_Reduced_...`). The (retired) Stryker filters named classes of the exact arithmetic and did not
   contain these; a class that gets Nightly tests and is in a filter needs `&Category!=Nightly` there.
-- The test time rule of CLAUDE.md (5 s, up to 10 s with `Slow` and a reason, nothing above) is a ratchet over the full run: the tests tagged `Slow` and those on the backlog are judged on their time alone (the master batch and manual runs re-run them, below; not each PR since 2026-12-08), every other test on its full-run time:
+- The test time rule of CLAUDE.md (5 s, up to 10 s with `Slow` and a reason, nothing above) is a ratchet over the full run, judged on the time each test takes alone (owner 2026-12-22, #1928; the master batch and manual runs, below; not each PR since 2026-12-08):
   `tools/trx_durations.py --backlog tests/geometry3Sharp.Tests/SLOW_BACKLOG.txt` fails for a test above 10 s, and for one of
   5 s or more without `Slow`, unless its method (`Class.Method`) is on that list. The list was made from a full run with
   every method that has a row of 4 s or more (a margin: the CI runner is not that machine) and may only shrink: the run
@@ -92,10 +92,11 @@ done since and what is open.
   (498 test rows, all rows of a flagged theory) took 15 min alone, against 15.5 min for the full run; 129 tests of 5 s or more
   in the full run were 50 alone. Rows of methods below the threshold in the full run are not re-run. In CI the job `isolated` (parallel to `linux`) runs the tests tagged
   `Slow` and the methods of `SLOW_BACKLOG.txt` alone, one class after the other (`--rerun-filter`: the candidates are known before the
-  full run), and the job `time-rule` judges the full run's trx with `--isolated`, with the "Potential defects" section in its step
+  full run). The job `time-rule` then runs alone every other test of 5 s or more in the full run (`--flag-filter` with
+  `--isolated`, owner 2026-12-22) and judges the full run's trx with both results, with the "Potential defects" section in its step
   summary. It runs in report mode (`RATCHET_ENFORCE: '0'` in the job) until the backlog is remade from isolated times and the job has
-  been green on master. A test above the rule that is neither tagged Slow nor on the backlog has no result alone: it stays judged
-  on its full-run time, and the report lists it.
+  been green on master. A test without a passed result alone (the run failed or was cut off) stays
+  judged on its full-run time, and the report lists it.
   **Above 20 s (owner 2026-11-12).** A test above 20 s in any run, the full parallel run included, is a potential defect
   (starvation, a hang, a pathological input or algorithm), whatever its time alone: it gets an issue with the full-run and
   isolated times and a diagnosis, not only a backlog line. The report lists them in a separate "Potential defects" section
