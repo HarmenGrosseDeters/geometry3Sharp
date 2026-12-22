@@ -367,8 +367,6 @@ namespace gs
         }
 
         internal Action BeforeResultCheckForTests;
-        public string OldCheckForRun;
-        public int CutPartsForRun;
 
         // sets Report.RepairVolumeNotConfirmed (returned) and RepairResultError of a result with repaired copies
         bool markRepaired(List<DMesh3> given, List<SolidBooleanInputRepair> repairs, bool sheets)
@@ -380,14 +378,6 @@ namespace gs
             // (null where it was cancelled: the result was there first, so it stays, marked)
             ResultCheck check = sheets ? null : ResultCheck.Run(given, Operation, Result, RepairOnRefusalMaxResultError, Cancellation);
             Report.RepairResultError = check != null ? check.Share : double.NaN;
-            OldCheckForRun = null;
-            if (check != null) {
-                ResultCheck.OldBoxes = true;
-                try {
-                    ResultCheck old = ResultCheck.Run(given, Operation, Result, RepairOnRefusalMaxResultError, Cancellation);
-                    OldCheckForRun = old == null ? null : old.Solid + " " + old.Wrong + " " + old.Exceeds(RepairOnRefusalMaxResultError) + " new " + check.Solid + " " + check.Wrong + " " + check.Exceeds(RepairOnRefusalMaxResultError);
-                } finally { ResultCheck.OldBoxes = false; }
-            }
             // (not measured, no point in the solid: the volumes of the repaired copies decide as well)
             sheets |= check != null && double.IsNaN(check.Share);
             bool differs = check != null && !double.IsNaN(check.Share) ? check.Exceeds(RepairOnRefusalMaxResultError) : !sheets || !repairs.TrueForAll(r => r.VolumeIoU >= RepairOnRefusalMinVolumeIoU);

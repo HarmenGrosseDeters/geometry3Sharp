@@ -102,7 +102,7 @@ namespace gs
                         check.Wrong += c == 1 || c == 2 ? 1 : 0;
                     }
                     // (no point in the solid yet says nothing, unless the result has points there: then all of it is wrong)
-                    if ((OldBoxes || check.Solid + check.Wrong > 0) && (check.Upper() <= maxShare || check.Lower() > maxShare))
+                    if (check.Solid + check.Wrong > 0 && (check.Upper() <= maxShare || check.Lower() > maxShare))
                         break;
                 }
                 return check;
@@ -121,20 +121,8 @@ namespace gs
 
             // the boxes that the samples come from: one for each part, so that a small part far from the others gets its points too. The parts are taken by position. Parts
             // that are open by themselves (the pieces of a surface whose corners do not match) enclose something only together: those whose boxes meet share one box
-            // RUN BRANCH ONLY: the boxes and the stop of head b9a3053c, to count how often its fault occurs in real files
-            [ThreadStatic] internal static bool OldBoxes;
             static void AddBoxes(DMesh3 m, List<AxisAlignedBox3d> boxes)
             {
-                if (OldBoxes) {
-                    foreach (List<int> comp in MeshRoundingRepair.connected_components(m)) {
-                        var b = AxisAlignedBox3d.Empty;
-                        foreach (int t in comp)
-                            b.Contain(m.GetTriBounds(t));
-                        b.Expand(0.01 * b.DiagonalLength);
-                        boxes.Add(b);
-                    }
-                    return;
-                }
                 int[] vid = Weld(m);
                 var open = new List<AxisAlignedBox3d>();
                 foreach (List<int> part in Parts(m, vid)) {
