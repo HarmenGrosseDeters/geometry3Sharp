@@ -1130,7 +1130,7 @@ namespace g3
         /// <summary>
         /// Remove the connected components whose volume is below min_volume or whose area is below min_area, and
         /// return how many. The volume counts without its sign, so an inside-out part (eg the inner wall of a
-        /// hollow) is judged by its size. An open component has no volume: the value computed for it depends on
+        /// hollow) is judged by its size. An open component has no volume: the value computed for it can depend on
         /// where it lies. A mesh of a single component is left as it is.
         /// </summary>
         public int RemoveSmallComponents(double min_volume, double min_area)
