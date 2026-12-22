@@ -150,6 +150,16 @@ Because `MeshRobustRepair` outputs a clean solid, it intentionally drops interio
 - **Interpreting & cost:** A large `LostArea` alone does not imply damage (an interior wall removed by design reads as lost area); combine `LostOutsideShare`, `LostTriangleIds`, and `ResultVolumeIoU`. Off by default because it adds an input copy, AABB tree, and batch queries (~14–110% overhead in `benchmarks/LostAreaBenchmark`; slow on non-closed results because winding cannot shortcut).
 - **Example:** [MeshRepairExample.cs](../examples/MeshRepairExample.cs) (`LostAreaShare`).
 
+### Known losses of a result (`ResultLosses`, `MarkLostSurface`)
+
+`ResultLosses` is a set of flags that says what the result in `Mesh` is known to have lost of the input. It is set after a successful `Apply()` and after a false one that leaves a result; the reason of a false `Apply()` stays in `ResultReason`.
+
+- **`OuterSurface`** (only with `MarkLostSurface = true`, off by default): more than 1 % of the input's area (`LostSurfaceMarkShare`) lies outside the result's solid and farther from it than 0.1 % of the diagonal of the input's largest part (`LostSurfaceMarkTolerance`). `LostSurfaceShare` is the measured share, `NaN` if not measured. The typical case is a thin wall that the grid of the solidify fallback does not resolve.
+- **Difference to `MeasureLostArea`:** the derived tolerance there is two grid cells after a solidify, so a thin wall next to kept surface reads as present. The mark uses one tolerance for every path. The two switches do not affect each other.
+- **What it does not say:** which result would be right. A fin or an open sheet that no solid can keep is marked as well. Dropped interior walls, filled hollows and added volume are not seen.
+- **Cost:** a copy of the input and one lost-area report. `Mesh`, `ResultReason` and the other outputs are bit for bit the same with and without it. A cancel during the report makes `Apply()` false.
+- **Example:** [MeshRepairExample.cs](../examples/MeshRepairExample.cs) (`RepairAndCheckWalls`).
+
 ---
 
 ## Hole Filling

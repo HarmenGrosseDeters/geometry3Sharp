@@ -1717,7 +1717,7 @@ namespace LigniteDesktop
         /// shared positions, which the exact result has where the cutter grazes the ground, is no crossing). Slivers the fixed seam vertices keep (area below
         /// 1e-12 of the squared diagonal) are exact pieces of the solid: counted in <paramref name="tiny"/>, not defects.
         /// </summary>
-        static string RepairAndCheck(DMesh3 res, Func<Vector3d, bool> onSeam, (bool xAxis, double v)[] planes, double zBottom, out double repairMs, out long edits, out long crossings, out bool tiny)
+        internal static string RepairAndCheck(DMesh3 res, Func<Vector3d, bool> onSeam, (bool xAxis, double v)[] planes, double zBottom, out double repairMs, out long edits, out long crossings, out bool tiny)
         {
             // (G3_DIG_SHADOW: the same input once more with the opposite setting of the degenerate seam repair, to count paired differences; the result of the shadow is dropped)
             if (Environment.GetEnvironmentVariable("G3_DIG_SHADOW") != null) {
@@ -1759,6 +1759,12 @@ namespace LigniteDesktop
                 keep = f.area2 == faces[i].area2 || Math.Abs(f.area2 - faces[i].area2) <= 1e-12 * Math.Max(1.0, faces[i].area2);
                 if (keep) keep = f.verts.Count == faces[i].verts.Count && f.verts.SequenceEqual(faces[i].verts);
             }
+            MeshRoundingRepair StrictStage2() => new MeshRoundingRepair(res) {
+                SharedPositionsTouch = true, FixedHard = true, RemoveTinyComponents = false,
+                FixedVertexF = OnSeam,
+                LockedEdgeF = (a, b) => OnSeam(a) || OnSeam(b),
+                RejectFoldingEdits = FoldReject
+            };
             if (!keep) {
                 res.Copy(before, false, false, false);
                 repair = new MeshRoundingRepair(res) {
@@ -1770,19 +1776,24 @@ namespace LigniteDesktop
                 repair.Apply();
                 // (the options can drop a seam vertex that only the fold used, which the neighbour chunk keeps: then the plain stage 2, no seam change possible)
                 if (degenerate) {
-                    bool same = true;
-                    for (int i = 0; same && i < planes.Length; i++) {
-                        var f = SeamFace(res, planes[i].xAxis, planes[i].v);
-                        same = (f.area2 == faces[i].area2 || Math.Abs(f.area2 - faces[i].area2) <= 1e-12 * Math.Max(1.0, faces[i].area2)) && f.verts.SequenceEqual(faces[i].verts);
+                    bool SameFaces() {
+                        for (int i = 0; i < planes.Length; i++) {
+                            var f = SeamFace(res, planes[i].xAxis, planes[i].v);
+                            if (f.area2 != faces[i].area2 && !(Math.Abs(f.area2 - faces[i].area2) <= 1e-12 * Math.Max(1.0, faces[i].area2))) return false;
+                            if (!f.verts.SequenceEqual(faces[i].verts)) return false;
+                        }
+                        return true;
+                    }
+                    bool same = SameFaces();
+                    // the dropped vertices are put back on the seam edge they lie on, as UnifySeams does, and the result is judged again (#2904, the crossing at hour 68 of the 78 h record)
+                    if (!same && repair.RemainingIntersections == 0 && RestoreSeamVertices(res, planes, faces) > 0 && SameFaces()) {
+                        var again = StrictStage2();
+                        again.Apply();
+                        same = again.RemainingIntersections == 0 && SameFaces();
                     }
                     if (!same) {
                         res.Copy(before, false, false, false);
-                        repair = new MeshRoundingRepair(res) {
-                            SharedPositionsTouch = true, FixedHard = true, RemoveTinyComponents = false,
-                            FixedVertexF = OnSeam,
-                            LockedEdgeF = (a, b) => OnSeam(a) || OnSeam(b),
-                            RejectFoldingEdits = FoldReject
-                        };
+                        repair = StrictStage2();
                         repair.Apply();
                     }
                 }
@@ -1835,6 +1846,18 @@ namespace LigniteDesktop
                 : foldAdded ? "the repair folded the surface above the overhang tolerance"
                 : repair.RemainingIntersections > 0 ? $"{repair.RemainingIntersections} crossing pairs after the rounding"
                 : repair.ScaleNotFinite || repair.OutsideRange ? "coordinates out of range" : "";
+        }
+
+        /// <summary> puts the vertices back that the walls of <paramref name="faces"/> have and the walls of <paramref name="m"/> lack: a split of the wall edge that holds them (<see cref="SplitSeamEdgesAt"/>, within <see cref="SeamTwinDistance"/>). Returns the splits. </summary>
+        internal static int RestoreSeamVertices(DMesh3 m, (bool xAxis, double v)[] planes, (List<(double, double)> verts, double area2)[] faces)
+        {
+            int n = 0;
+            for (int i = 0; i < planes.Length; i++) {
+                var have = new HashSet<(double, double)>(SeamFace(m, planes[i].xAxis, planes[i].v).verts);
+                var lost = faces[i].verts.FindAll(q => !have.Contains(q));
+                if (lost.Count > 0) n += SplitSeamEdgesAt(m, planes[i].xAxis, planes[i].v, lost);
+            }
+            return n;
         }
 
         /// <summary> a vertex off the seam closer than this (m) to a seam vertex is put on it before the repair (well inside the repair's own drift, millimetres) </summary>

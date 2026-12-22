@@ -51,14 +51,15 @@ namespace gs
 
         /// <summary>
         /// true if a triangle pair with a triangle for which isFill is true intersects (as HasSelfIntersections decides); stops at the first
-        /// such pair, and pairs of two other triangles are not tested exactly (hole fill check, #2657)
+        /// such pair, and pairs of two other triangles are not tested exactly (hole fill check, #2657). Of the pairs that intersect only those
+        /// count for which alsoIf (if given) is true; it is called from several threads
         /// </summary>
-        internal static bool HasIntersectionWith(DMesh3 mesh, Func<int, bool> isFill)
+        internal static bool HasIntersectionWith(DMesh3 mesh, Func<int, bool> isFill, Func<int, int, bool> alsoIf = null)
         {
             Func<int, int, bool> pairOf = (ta, tb) => {
                 if (!isFill(ta) && !isFill(tb)) return false;
                 Triangle3d A = triangle(mesh, ta), B = triangle(mesh, tb);
-                return Remesher.pair_intersects(mesh.GetTriangle(ta), ref A, mesh.GetTriangle(tb), ref B);
+                return Remesher.pair_intersects(mesh.GetTriangle(ta), ref A, mesh.GetTriangle(tb), ref B) && (alsoIf == null || alsoIf(ta, tb));
             };
             return self_intersection_pairs(mesh, 1, pairOf).Count > 0;
         }
@@ -2037,6 +2038,28 @@ namespace gs
         {
             int[] componentOf;
             return LargestDiagonal(ComponentBoxes(mesh, out componentOf));
+        }
+
+        // the diagonal of the largest part of a scene: a part is a group of components whose boxes, padded by 1e-3 of their own diagonals, meet (the
+        // grouping of MeshRobustRepairLostParts and of the per-cluster repair), so a cracked surface or loose triangles that share corners are one part.
+        // The scale of lengths by which a repair may move or remove surface: unlike the diagonal of all triangles it does not grow with the empty
+        // space between parts. One part: exactly the diagonal of TriangleBounds
+        internal static double LargestPartDiagonal(DMesh3 mesh)
+        {
+            int[] componentOf;
+            List<AxisAlignedBox3d> boxes = ComponentBoxes(mesh, out componentOf);
+            if (boxes.Count < 2)
+                return TriangleBounds(mesh).DiagonalLength;
+            int count;
+            int[] partOf = MeshRobustRepairSolidifyGuard.group(boxes, MeshRobustRepairLostParts.BoxPadding, out count);
+            if (count < 2)
+                return TriangleBounds(mesh).DiagonalLength;
+            var parts = new AxisAlignedBox3d[count];
+            for (int i = 0; i < count; ++i)
+                parts[i] = AxisAlignedBox3d.Empty;
+            for (int i = 0; i < boxes.Count; ++i)
+                parts[partOf[i]].Contain(boxes[i]);
+            return LargestDiagonal(new List<AxisAlignedBox3d>(parts));
         }
 
         // uniform random points in a union of boxes: a box picked by volume, a point in it, kept if no earlier box
