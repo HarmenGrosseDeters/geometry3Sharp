@@ -206,6 +206,91 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // the part as loose triangles in random order, the first gone of them missing, the next twice of them doubled, every corner moved by up to crack
+        static DMesh3 Damaged(DMesh3 part, Random rnd, double crack, int gone, int twice)
+        {
+            DMesh3 m = Soup(part);
+            int[] ids = m.TriangleIndices().OrderBy(_ => rnd.Next()).ToArray();
+            for (int i = gone; i < gone + twice; ++i) {
+                Vector3d a = Vector3d.Zero, b = a, c = a;
+                m.GetTriVertices(ids[i], ref a, ref b, ref c);
+                m.AppendTriangle(m.AppendVertex(a), m.AppendVertex(b), m.AppendVertex(c));
+            }
+            for (int i = 0; i < gone; ++i)
+                m.RemoveTriangle(ids[i]);
+            m = new DMesh3(m, true);
+            foreach (int v in m.VertexIndices())
+                m.SetVertex(v, m.GetVertex(v) + crack * new Vector3d(2 * rnd.NextDouble() - 1, 2 * rnd.NextDouble() - 1, 2 * rnd.NextDouble() - 1));
+            return m;
+        }
+
+        // with the lengths relative to the largest part no exact result comes out here: without the last attempt, with the lengths of the scene, the first
+        // case ends with "scale disparity" and the second one with the approximate result of the solidify
+        [Theory]
+        [InlineData(1e-7)]
+        [InlineData(0)]
+        public void WhereThePartsLimitsGiveNoExactResult_TheLimitsOfTheSceneAreTried(double farCrack)
+        {
+            var rnd = new Random(17);
+            DMesh3 mesh = Damaged(Box(new Vector3d(0.2, 0.1, 0), new Vector3d(0.3, 0.3, 0.3)), rnd, 1e-6, 1, 1);
+            MeshEditor.Append(mesh, Damaged(Box(new Vector3d(600, 20, 0), Vector3d.One, 3), rnd, farCrack, 4, 0));
+
+            var repair = new MeshRobustRepair(new DMesh3(mesh));
+            for (int run = 0; run < 2; ++run) {
+                Assert.True(repair.Apply(), repair.ResultReason);
+                Assert.Equal(MeshRobustRepair.ResultPaths.ExactResolve, repair.ResultPath);
+                Assert.False(repair.UsedAlphaWrap || repair.UsedSolidify);
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(repair.Mesh));
+                Assert.InRange(Math.Abs(Invariance.Volume(repair.Mesh)), 8 + 0.216 - 1e-5, 8 + 0.216 + 1e-5);
+                Assert.Contains("retry1_repair", repair.PhaseMilliseconds.Keys);
+                // (the next run starts with the limits of the part again)
+                repair.Mesh = Scene(0.0033, 600, true, 0);
+                Assert.True(repair.Apply(), repair.ResultReason);
+                Assert.InRange(repair.PartShare, 0.001, 0.02);
+                repair.Mesh = new DMesh3(mesh);
+            }
+        }
+
+        [Theory]
+        [MemberData(nameof(Names))]
+        public void Invariance_WithTheLimitsOfTheScene(string name)
+        {
+            Similarity s = Similarity.ByName(name);
+            var rnd = new Random(17);
+            DMesh3 input = Damaged(Box(new Vector3d(0.2, 0.1, 0), new Vector3d(0.3, 0.3, 0.3)), rnd, 1e-6, 1, 1);
+            MeshEditor.Append(input, Damaged(Box(new Vector3d(600, 20, 0), Vector3d.One, 3), rnd, 0, 4, 0));
+
+            // (moved with rounding, this damaged part needs the solidify in some frames, with the limits of the scene as before them)
+            MeshRobustRepair first = Run(input), moved = new MeshRobustRepair(Invariance.Transformed(input, s)) { SolidifyResolution = 32 };
+            Assert.Contains("retry1_repair", first.PhaseMilliseconds.Keys);
+            Assert.True(moved.Apply(), moved.ResultReason);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(moved.Mesh));
+            DMesh3 b = first.Mesh, m = moved.Mesh;
+            if (s.IsExact) {
+                Assert.Equal(b.TriangleCount, m.TriangleCount);
+                foreach (int v in b.VertexIndices())
+                    Assert.Equal(b.GetVertex(v) * s.Scale, m.GetVertex(v));
+            } else {
+                double scale = s.Scale * s.Scale * s.Scale;
+                Assert.InRange(Math.Abs(Invariance.Volume(m)) / scale, 8.216 - 1e-3, 8.216 + 1e-3);
+            }
+        }
+
+        // the same without the exact step: an unclean repair is run again before the approximate stages
+        [Fact]
+        public void WithoutTheExactStep_TheLimitsOfTheSceneAreTriedToo()
+        {
+            var rnd = new Random(17);
+            DMesh3 mesh = Damaged(Box(new Vector3d(0.2, 0.1, 0), new Vector3d(0.3, 0.3, 0.3)), rnd, 1e-6, 1, 1);
+            MeshEditor.Append(mesh, Damaged(Box(new Vector3d(600, 20, 0), Vector3d.One, 3), rnd, 0, 4, 0));
+
+            var repair = new MeshRobustRepair(mesh) { ExactResolve = false };
+            Assert.True(repair.Apply(), repair.ResultReason);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(repair.Mesh));
+            Assert.InRange(Math.Abs(Invariance.Volume(repair.Mesh)), 8 + 0.216 - 1e-3, 8 + 0.216 + 1e-3);
+            Assert.Contains("retry1_repair", repair.PhaseMilliseconds.Keys);
+        }
+
         [Theory]
         [InlineData(15000, true)]
         [InlineData(60000, false)]

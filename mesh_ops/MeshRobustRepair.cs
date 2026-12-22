@@ -1614,6 +1614,7 @@ namespace gs
         bool apply_checked_whole_once()
         {
             bool ok;
+            sceneLimits = false;
             lostPartCheckedInput = null;
             lostPartCheckedMesh = null;
             lostPartCheckedStamp = 0;
@@ -1940,6 +1941,20 @@ namespace gs
             return false;
         }
 
+        // the limits of apply_core relative to the diagonal of the scene, as for one part (partShare stays 1)
+        bool sceneLimits;
+        // No exact result with the limits relative to the largest part: all stages again from the same input with the limits relative to the scene, before the
+        // approximate stages (a crack that only the longer lengths close would otherwise go to them, or be refused). So a result that is not exact is
+        // the one of the scene's limits. On a copy, as the retries of the wrap; true if it succeeded, its outputs are taken over either way
+        bool apply_core_with_scene_limits(DMesh3 input)
+        {
+            MeshRobustRepair c = retry_instance(input, coreInputWasGiven, 1);
+            c.sceneLimits = true;
+            bool ok = c.apply_core();
+            adopt_retry(c);
+            return ok;
+        }
+
         bool apply_core()
         {
             DMesh3 input = new DMesh3(Mesh);
@@ -1968,7 +1983,8 @@ namespace gs
             double wholeDiagonal = MeshRepairMetrics.TriangleBounds(input).DiagonalLength, partDiagonal = MeshRepairMetrics.LargestPartDiagonal(input);
             // (beyond MinPartShare the degenerate area of NotCleanReason, relative to all triangles, covers the triangles of the parts themselves: no repair of
             // them can be clean, and the retry relative to the largest component, ScaleDisparity and the lost part checks decide as before)
-            partShare = partDiagonal < wholeDiagonal && partDiagonal >= MinPartShare * wholeDiagonal ? partDiagonal / wholeDiagonal : 1;
+            // (sceneLimits: every length relative to the scene, the last attempt)
+            partShare = sceneLimits == false && partDiagonal < wholeDiagonal && partDiagonal >= MinPartShare * wholeDiagonal ? partDiagonal / wholeDiagonal : 1;
             if (MinVolumeIoU > 0)
                 wrapGuardInput = reference;
             end_phase("pre_core");
@@ -2120,6 +2136,8 @@ namespace gs
                     ResultReason = "";
                     return true;
                 }
+                if (partShare < 1)
+                    return apply_core_with_scene_limits(input);
                 // resolved, and clean but for the degenerate area of NotCleanReason, which components far apart make
                 // too large: not repaired (NotCleanReason rejects it), but the resolved mesh is returned, not the
                 // solidify's or the wrap's, which cannot keep the parts at that scale
@@ -2138,6 +2156,8 @@ namespace gs
                 TopologyChanged = false;
                 GenusBefore = GenusAfter = double.NaN;
             }
+            if (partShare < 1 && CancelF() == false)
+                return apply_core_with_scene_limits(input);
             if (accept_as_given(input, reference))
                 return true;
             if (CancelF())
