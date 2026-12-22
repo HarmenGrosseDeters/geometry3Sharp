@@ -85,7 +85,7 @@ namespace geometry3Sharp.Tests
         }
 
         // no HermiteF: the crossings are interpolated between the node values, so their rounding to float is visible
-        static DualContouring Contour(bool stored, bool parallel)
+        static DualContouring Contour(bool stored, bool parallel, Func<Vector3i, bool> candidate = null, bool shuffled = false, Vector3i shift = default)
         {
             const int N = 24;
             double h = 2.6 / N;
@@ -94,10 +94,20 @@ namespace geometry3Sharp.Tests
             for (int k = 0; k < N; ++k)
                 for (int j = 0; j < N; ++j)
                     for (int i = 0; i < N; ++i)
-                        cells.Add(new Vector3i(i, j, k));
+                        if (candidate == null || candidate(new Vector3i(i, j, k)))
+                            cells.Add(new Vector3i(i, j, k) + shift);
+            if (shuffled) {
+                var rnd = new Random(7);
+                cells.AddRange(cells.GetRange(0, cells.Count / 3));
+                for (int i = cells.Count - 1; i > 0; --i) {
+                    int j = rnd.Next(i + 1);
+                    Vector3i t = cells[i]; cells[i] = cells[j]; cells[j] = t;
+                }
+            }
+            origin -= h * new Vector3d(shift.x, shift.y, shift.z);
             var dc = new DualContouring() {
                 Implicit = new Ball(), IsoValue = 0, CellSize = h, Simplify = false, ParallelCompute = parallel, ExactHermite = false,
-                Bounds = new AxisAlignedBox3d(origin, -origin), CandidateCells = cells,
+                Bounds = new AxisAlignedBox3d(origin, origin + 2.6 * Vector3d.One), CandidateCells = cells,
                 NodeValueF = (n) => 1.0 - (origin + h * new Vector3d(n.x, n.y, n.z)).Length,
                 NodeValuesAreStored = stored
             };
@@ -114,6 +124,81 @@ namespace geometry3Sharp.Tests
             Assert.True(direct.TriangleCount > 1000);
             Assert.True(direct.IsClosed());
             Assert.Equal("", Invariance.Difference(cached, direct));
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void StoredNodeValues_CandidatesThatAreNotClosed_StillGiveTheWholeSurface(bool parallel)
+        {
+            // a few cells of the surface only: the rest is found by following the crossings, as with the cached values
+            Func<Vector3i, bool> seed = (c) => c.x == 12 && c.z == 12;
+            DMesh3 cached = Contour(false, parallel, seed).Mesh, direct = Contour(true, parallel, seed).Mesh;
+            Assert.True(direct.TriangleCount > 1000);
+            Assert.True(direct.IsClosed());
+            Assert.Equal("", Invariance.Difference(cached, direct));
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void StoredNodeValues_CandidatesInAnyOrderWithRepeats_GiveTheSameMesh(bool parallel)
+        {
+            DMesh3 cached = Contour(false, parallel).Mesh, direct = Contour(true, parallel, null, true).Mesh;
+            Assert.Equal("", Invariance.Difference(cached, direct));
+        }
+
+        // the keys of the cells read back only inside [-2^20, 2^20): the shortcut is taken up to the last cell whose
+        // neighbours are in that range, else the search runs (MeshOffset's sparse grid lost the far part of a Success there)
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1)]
+        [InlineData(2)]
+        public void StoredNodeValues_CandidatesAtTheKeyRange_UseTheShortcutOnlyInside(int axis)
+        {
+            const int Bias = 1 << 20, Top = 23;      // (cells 0 .. Top from the shift)
+            foreach (var (shift, inside) in new[] { (Bias - 2 - Top, true), (Bias - 1 - Top, false), (-Bias + 1, true), (-Bias, false) }) {
+                var at = Vector3i.Zero;
+                at[axis] = shift;
+                DualContouring direct = Contour(true, true, null, false, at);
+                Assert.Equal(inside, direct.CrossingsFromCandidates);
+                Assert.True(direct.Mesh.TriangleCount > 1000 || axis < 2);
+                // along z the keys stay distinct, so the cached values give the same mesh
+                if (axis == 2) Assert.Equal("", Invariance.Difference(Contour(false, true, null, false, at).Mesh, direct.Mesh));
+            }
+            // and past the range along z the whole surface is still there
+            if (axis == 2) {
+                DualContouring past = Contour(true, false, null, false, new Vector3i(0, 0, Bias - 12));
+                Assert.False(past.CrossingsFromCandidates);
+                Assert.True(past.Mesh.IsClosed() && past.Mesh.TriangleCount > 1000);
+            }
+        }
+
+        [Fact]
+        public void Unite_FromSeveralThreads_GivesOneSetRootedAtTheSmallestRank()
+        {
+            // groups of a hub (the largest rank) and one leaf per thread; the threads run over the groups side by side, so
+            // their links of the same hub collide
+            const int groups = 200000, threads = 4, size = threads + 1;
+            int[] parent = new int[groups * size], rank = new int[groups * size];
+            for (int round = 0; round < 5; ++round) {
+                for (int s = 0; s < parent.Length; ++s) { parent[s] = s; rank[s] = s % size == 0 ? int.MaxValue - s : s; }
+                var start = new System.Threading.Barrier(threads);
+                var run = new System.Threading.Thread[threads];
+                for (int t = 0; t < threads; ++t) {
+                    int leaf = t + 1;
+                    run[t] = new System.Threading.Thread(() => {
+                        start.SignalAndWait();
+                        for (int g = 0; g < groups; ++g) MeshOffset.unite(parent, rank, g * size, g * size + leaf);
+                    });
+                    run[t].Start();
+                }
+                foreach (var t in run) t.Join();
+                int wrong = 0;
+                for (int s = 0; s < parent.Length; ++s)
+                    if (MeshOffset.root_of(parent, s) != s - s % size + 1) ++wrong;
+                Assert.True(wrong == 0, "round " + round + ": " + wrong + " nodes in another set");
+            }
         }
 
         [Fact]

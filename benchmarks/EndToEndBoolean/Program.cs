@@ -1,5 +1,6 @@
 // End-to-end boolean on models as they are in the file (open, self-intersecting, inside-out, ...): import, repair, boolean. README.md.
 //   EndToEndBoolean prepare <A> <B> <outdir> <pose> qx qy qz qw tx ty tz    reads both files (all their meshes), writes A.off / B.off as every path gets them
+//   EndToEndBoolean read <A> <out.off>                                     the file as it is read, unscaled, for the import check
 //   EndToEndBoolean run <outdir> <path>                                    path: exact | pipeline | pipeline_repair | pipeline_refusal | repair; writes <path>_<op>.off and prints a json row
 //   EndToEndBoolean check <mesh.off>...                                    one json line per mesh: every failed check of MeshRobustRepair
 using System;
@@ -20,6 +21,11 @@ static class Program
         switch (a[0]) {
             case "prepare": return Prepare(a);
             case "run": return Run(a[1], a[2]);
+            case "read":
+                DMesh3 all = ReadAll(a[1], out int meshes);
+                if (all != null) WriteOff(all, a[2]);
+                Console.WriteLine(all == null ? "{\"meshes\":0}" : "{\"meshes\":" + meshes + ",\"tris\":" + all.TriangleCount + "}");
+                return 0;
             case "trace": return Trace(a[1], a[2]);
             case "check": foreach (string f in a.Skip(1)) Check(f); return 0;
         }
@@ -131,11 +137,12 @@ static class Program
         if (path == "repair" || path == "repair_raw") {
             DMesh3[] r = new DMesh3[2];
             for (int i = 0; i < 2; ++i) {
-                var rep = new MeshRobustRepair(new DMesh3(i == 0 ? A : B)) { RawInputReference = path == "repair_raw" };
+                var rep = new MeshRobustRepair(new DMesh3(i == 0 ? A : B)) { RawInputReference = path == "repair_raw", MeasureResultVolumeIoU = true };
                 bool ok = false;
                 try { ok = rep.Apply(); } catch (Exception e) { row["exception"] = e.GetType().Name; }
                 row["repair_" + "AB"[i]] = ok ? rep.ResultPath.ToString() : "refused: " + rep.ResultReason;
                 if (ok) r[i] = rep.Mesh;
+                if (ok && !double.IsNaN(rep.ResultVolumeIoU)) row["iou_" + "AB"[i]] = Math.Round(rep.ResultVolumeIoU, 5);      // (what the repair itself could say about its result)
             }
             row["repair_ms"] = sw.ElapsedMilliseconds;
             if (r[0] == null || r[1] == null) {
@@ -169,7 +176,11 @@ static class Program
                         o["not_confirmed"] = p.Report.RepairVolumeNotConfirmed;
                         o["repaired"] = p.Report.RepairedInputs.Select(r => "AB"[r.Index] + " " + r.RepairPath + " iou " + r.VolumeIoU.ToString("G4") + " " + r.TrianglesBefore + ">" + r.TrianglesAfter + " v " + r.VolumeBefore.ToString("G5") + ">" + r.VolumeAfter.ToString("G5") + " a " + r.AreaBefore.ToString("G5") + ">" + r.AreaAfter.ToString("G5")).ToArray();
                         var step = p.Report.Route.LastOrDefault(r => r.Name == "RepairOnRefusal");
-                        if (step != null) { o["step"] = step.Reason.Split(':')[0]; if (!ok) o["step_failed"] = step.Change.Length > 300 ? step.Change.Substring(0, 300) : step.Change; }
+                        if (step != null) { o["step"] = step.Reason.Split(':')[0]; if (!ok) { string sf = NoCoordinates(step.Change); o["step_failed"] = sf.Length > 300 ? sf.Substring(0, 300) : sf; } }
+                        o["steps"] = p.Report.Route.Select(r => r.Name);
+                        o["result_error"] = p.Report.RepairResultError is double re && double.IsFinite(re) ? Math.Round(re, 5) : null;
+                        // (registration on #1786, U2: a refusal names the input and the reason)
+                        if (!ok) { string er = NoCoordinates(p.Error ?? ""); o["error"] = er.Length > 200 ? er.Substring(0, 200) : er; }
                         o["repair_ms"] = p.Report.RepairMilliseconds;
                     }
                 } else {
@@ -189,6 +200,13 @@ static class Program
         }
         Console.WriteLine(JsonSerializer.Serialize(row));
         return 0;
+    }
+
+    // rows hold no geometry: the points that the messages name are left out
+    static string NoCoordinates(string s)
+    {
+        const string n = @"-?\d+(\.\d+)?([eE][-+]?\d+)?";
+        return System.Text.RegularExpressions.Regex.Replace(s, "\\(?" + n + "[ ,]+" + n + "[ ,]+" + n + "\\)?", "(point)");
     }
 
     static void Check(string f)

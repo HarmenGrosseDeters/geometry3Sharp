@@ -57,6 +57,8 @@ Pilot first (5 models), then the sample. A rate comes only from the random list:
 gh workflow run printprep-thingi.yml -f ref=<full SHA> -f mode=solid -f sample=random_order.csv -f count=5 -f shards=1 -f question="#3248"
 ```
 
+`mode=read` repairs nothing: it compares what the reader returns with the faces written in each file (`ReadCheck`).
+
 ## Rules
 
 - Zero changes to library code outside `demos/PrintPrep/`.

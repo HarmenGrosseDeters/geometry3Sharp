@@ -23,6 +23,19 @@ namespace geometry3Sharp.Tests
 
         static DgmTileStore Store(double shift = 0) => DgmTileStore.CreateFlatForTest(-300 + shift, 150 + shift, Flat + shift, tiles: 1, digMode: DigMode.ExactBoolean);
 
+        // the log of a run on real terrain gives the heights of the bands relative to a height of the block (issue 2904); by default they are absolute, as in the UI
+        [Fact]
+        public void Summary_GivesTheBandsRelativeToTheReference()
+        {
+            var r = new SurveyReport();
+            r.Bands.Add(new SurveyBand { Name = "low", ZLo = double.NegativeInfinity, ZHi = 113.5 });
+            r.Bands.Add(new SurveyBand { Name = "high", ZLo = 113.5, ZHi = 119.5 });
+            Assert.Contains("high: z 113.5..119.5:", r.Summary());
+            string relative = r.Summary(100);
+            Assert.Contains("high: z 13.5..19.5:", relative);
+            Assert.DoesNotContain("113.5", relative);
+        }
+
         [Fact]
         public void Canary_PlanBelowGround_IsUnderExcavationOfKnownVolume()
         {
