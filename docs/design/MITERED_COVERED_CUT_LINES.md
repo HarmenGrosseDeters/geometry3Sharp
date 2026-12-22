@@ -158,7 +158,7 @@ Real data, both paths one after the other on the same runner (run 50983028852, 4
 
 The limit of 25 crossings per pair comes from this table: the last two rows take the path with all lines.
 
-Full set with the limits of section 6 (run 51065478232, 15 models, both paths on the same runner; results and rules on #2363): 23 cases run out of memory with all lines. All 23 finish with covers, 19 succeed (5.3 to 120 s) and 4 are refused by the rounding check (1482990 three times, 79861 `Outward` 0.05). No case that succeeded before fails.
+Full set with the limits of section 6 (run 51065478232, 15 models, both paths on the same runner; results and rules on #2363): 23 cases run out of memory with all lines. All 23 finish with covers, 19 succeed (5.3 to 120 s) and 4 are refused: 1482990 `Outward` 0.02 and 79861 `Outward` 0.05 by the rounding check, 1482990 `Inward` 0.02 and `Outward` 0.05 by the distance check (a vertex at 0.3 d and 0 d; both succeed since PR 3261 and PR 3344 fixed the corner gaps). No case that succeeded before fails.
 
 Time against the achievable time (`docs/qa/benchmark-rules.md`): input plus output triangles times 55 us (one winding number near the surface 41 us, two nearest triangles 6 us, one exact union 6 us) gives 0.1 to 3.4 s for the 36 cases that succeed with covers. The measured time is 7 to 62 times that, 24 times in the median. The covers solve the memory, not the time: about half of it (32 to 74 %) is the pairs of triangles and the search for the uncovered parts of their lines.
 

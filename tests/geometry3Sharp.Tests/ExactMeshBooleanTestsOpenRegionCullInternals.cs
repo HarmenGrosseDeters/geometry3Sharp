@@ -70,6 +70,30 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // covers leave out cut lines and record no touches: a region that crosses the other mesh must not be culled as one that never meets it
+        [Fact]
+        public void WithCovers_ARegionThatCrossesTheOtherMesh_IsKept()
+        {
+            DMesh3 b = OpenBox(new Vector3d(0, 0, 0), new Vector3d(4, 4, 4), 4, openTop: true);
+            DMesh3 a = OpenBox(new Vector3d(1.5, 1.5, 1.5), new Vector3d(5.0, 5.0, 5.0), 3, openTop: false);
+            MeshEditor.Append(a, ExactMeshBooleanTestsOpenRegionCull.DenseOpenCrossedPatch(new Vector3d(-0.31, 0.4, 0.5), 0.9, 0.9, 10, 10, 0.15));
+            foreach (Ops op in new[] { Ops.Union, Ops.Difference, Ops.Intersection }) {
+                ExactMeshBoolean all = NewOp(a, b, op), covered = NewOp(a, b, op);
+                covered.CoverMesh = OpenRegionCover();
+                Assert.True(all.Compute(), all.Error);
+                Assert.True(covered.Compute(), covered.Error);
+                Assert.True(covered.UsedCovers, $"{op}: covers not used");
+                Assert.Equal("", Invariance.Difference(all.Result, covered.Result));
+            }
+        }
+
+        // a closed box away from both meshes: nothing is left out, but the code with covers runs
+        static DMesh3 OpenRegionCover()
+        {
+            DMesh3 box = new TrivialBox3Generator() { Box = new Box3d(new Vector3d(20, 20, 20), new Vector3d(1, 1, 1)) }.Generate().MakeDMesh();
+            return new MergeCoincidentEdges(box).Apply() ? box : null;
+        }
+
         [Fact]
         public void SimilarityAll_MatchesOffBitIdentical()
         {

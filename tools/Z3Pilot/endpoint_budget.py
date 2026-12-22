@@ -21,6 +21,14 @@ ANCHORS = [
      '37d3b490a9c8cec889bc7f47512e2de804f9b0cbfd0947ad37166839f3176873'),
 ]
 
+COVERED_SOURCE = 'mesh_ops/ExactMeshArrangement.CoveredLines.cs'
+# where the premise lo <= part_begin <= part_end <= hi is made
+COVERED_ANCHORS = [
+    ('void uncovered_parts(int lo, int hi', '// two covers that touch at the point where one ends', '1e89904a6d03749d875a0fcddf91852d81b2bc6b15b54161b7901d0db92a355e'),
+    ('Segment[] parts_of_edge(int ui, int k, int ti)', 'if (any == false)', '7c2b574cd37fe4f725c2a045f9a1bc8acb989ec7762b75fa47ab18b4f3022abe'),
+    ('if (any == false)', 't.Segments = kept;', '9e6ab2aece8776b17cdf592d2abe7a699a154d81326c5521fc91f7cda43740aa'),
+]
+
 
 def geometry_obligations(timeout_ms):
     t0, t1, u0, u1, x = z3.Reals('t_lo t_hi u_lo u_hi section_coordinate')
@@ -36,7 +44,8 @@ def geometry_obligations(timeout_ms):
     ]
     result = [check_expr(*row, timeout_ms, 'QF_LRA') for row in rows]
     # Covered cut lines (#2363): intersect() then records parts [p, q] of the common section [lo, hi] (uncovered_parts, clip_parts), or single points
-    # of it, instead of the whole; the recorded points are still points of both triangles, and what is left out (also in clip_into, a single point) only lowers the count of known points.
+    # of it, instead of the whole; the recorded points are still points of both triangles, and what is left out (also in clip_into, a single point)
+    # is not recorded, so it is in neither count. The ends of the parts are new known points; they are recorded and kept as vertices like the others.
     p, q, begin = z3.Reals('part_begin part_end begin_of_the_line')
     part = sections + [lo <= p, p <= q, q <= hi, p <= x, x <= q]
     result.append(check_expr('uncovered_part_can_leave_a_section', part, z3.Not(overlap), 'unsat', timeout_ms, 'QF_LRA'))
@@ -69,6 +78,7 @@ def geometry_obligations(timeout_ms):
 
 def run(timeout_ms=8000):
     source_contract(SOURCE, ANCHORS)
+    source_contract(COVERED_SOURCE, COVERED_ANCHORS)
     inner, edge, known, raw, limit = z3.Ints('interior boundary known raw limit')
     # The geometric premise is that the known points survive as distinct, non-corner vertices.
     points = [inner >= 0, edge >= 0, known >= 0, known <= inner + edge, known <= raw, limit > 0]
