@@ -44,7 +44,7 @@ static partial class Program
     static void CollisionBlock(DgmTileStore s, int id, Block b, double e0 = 0, double n0 = 0)
     {
         var ground = Moved(Terrain(s, b, 40, 1), new Vector3d(e0, n0, 0)); var gt = new DMeshAABBTree3(ground, true);
-        var tally = new Dictionary<string, Tally>(); var rng = new SplitMix((ulong)(100 + id));
+        var tally = new Dictionary<string, Tally>(); var planted = new Dictionary<string, Tally>(); int plantedTimes = 0, plantedSeen = 0; var rng = new SplitMix((ulong)(100 + id));
         double worstDist = 0, sweepMs = 0, sweepExactMs = 0, testMs = 0; int sweeps = 0, sweepWrong = 0, lateEstimate = 0; string firstSweep = ""; double earliest = 0;
         for (int spot = 0; spot < 3; ++spot) foreach (double heading in new[] { 0.0, 36.86989764584402 }) {
             double x = Math.Round((rng.Next() * 2 - 1) * 12), y = Math.Round((rng.Next() * 2 - 1) * 12); if (spot == 2) { x += 0.5; y += 0.25; }
@@ -55,8 +55,10 @@ static partial class Program
             var steps = new List<double> { 0 }; for (int k = 1; k <= 3; ++k) { steps.Add(k * ulp); steps.Add(-k * ulp); } foreach (double d in new[] { 1e-9, 1e-6, 1e-3 }) { steps.Add(d); steps.Add(-d); }
             foreach (double step in steps) {
                 var m = Moved(at, new Vector3d(0, 0, step));
-                ClearanceOracle.Smallest(m, ground, 2, false, out Frac c);
+                if (!ClearanceOracle.Smallest(m, ground, 2, false, out Frac c)) throw new InvalidOperationException("no line meets both");
                 var sw = Stopwatch.StartNew(); gt.TestIntersection(m); testMs = Math.Max(testMs, sw.Elapsed.TotalMilliseconds);
+                // planted: a query that is asked 1 mm too high must miss contacts, one asked 1 mm too low must see false ones
+                Ask(planted, "1 mm too high", gt.TestIntersection(Moved(m, new Vector3d(0, 0, 0.001))), c.Sign <= 0, ""); Ask(planted, "1 mm too low", gt.TestIntersection(Moved(m, new Vector3d(0, 0, -0.001))), c.Sign <= 0, "");
                 AskAll(tally, m, ground, gt, c.Sign <= 0, $"spot {spot} heading {heading:F0} step {step:E1} clearance {c.Nearest():E2}");
             }
             // distance from 0.1 m and 3 m above
@@ -73,12 +75,15 @@ static partial class Program
                 var ex = new MeshSweepCollision(start, end, ground, stay) { ExactCertification = true }; var sw = Stopwatch.StartNew(); var st = ex.Compute(); sweepExactMs = Math.Max(sweepExactMs, sw.Elapsed.TotalMilliseconds);
                 bool okx = hit ? st == MeshSweepStatus.Collision && ex.ExactEarliestTimeOfImpact.ToDoubleNearest() == t : st == MeshSweepStatus.NoCollision;
                 if (!okx) { ++sweepWrong; if (firstSweep == "") firstSweep = $"spot {spot} heading {heading:F0} axis {"xyz"[axis]}: {st} {ex.ExactEarliestTimeOfImpact.ToDoubleNearest():R}, oracle {t:R}"; }
+                // planted: the same move, 0.1 % longer and shorter, must give another time
+                if (hit) foreach (double off in new[] { 0.001, -0.001 }) { ++plantedTimes; var p = new MeshSweepCollision(start, start.VertexIndices().Select(v => start.GetVertex(v) + dir * (1 + off)).ToArray(), ground, stay) { ExactCertification = true }; p.Compute(); if (p.ExactEarliestTimeOfImpact.ToDoubleNearest() != t) ++plantedSeen; }
                 var co = new MeshSweepCollision(start, end, ground, stay); sw.Restart(); var sc = co.Compute(); sweepMs = Math.Max(sweepMs, sw.Elapsed.TotalMilliseconds);
                 if (hit && !(co.EarliestTimeOfImpact <= t)) ++lateEstimate; if (hit) earliest = Math.Max(earliest, t - co.EarliestTimeOfImpact);
             }
         }
-        foreach (var kv in tally) Row(new { kind = "collision", id, b.Class, utm = e0 != 0, query = kv.Key, kv.Value.Asked, kv.Value.Contacts, kv.Value.Missed, falseContact = kv.Value.False, first = kv.Value.First });
-        Row(new { kind = "collision-sweep", id, b.Class, utm = e0 != 0, sweeps, wrongExact = sweepWrong, first = firstSweep, lateEstimate, largestEarly = earliest, exactMs = Math.Round(sweepExactMs), ms = Math.Round(sweepMs), testMs = Math.Round(testMs, 2), distanceError = worstDist });
+        bool seen = planted["1 mm too high"].Missed > 0 && planted["1 mm too low"].False > 0;
+        foreach (var kv in tally) Row(new { kind = "collision", verdict = Verdict("collision " + kv.Key, true, kv.Value.Missed + kv.Value.False == 0 && kv.Value.Contacts > 0 && kv.Value.Contacts < kv.Value.Asked, seen), id, b.Class, utm = e0 != 0, query = kv.Key, kv.Value.Asked, kv.Value.Contacts, kv.Value.Missed, falseContact = kv.Value.False, first = kv.Value.First });
+        Row(new { kind = "collision-sweep", verdict = Verdict("collision-sweep", true, sweepWrong == 0 && lateEstimate == 0 && worstDist < 1e-8, plantedTimes > 0 && plantedSeen == plantedTimes), plantedTimes, plantedSeen, id, b.Class, utm = e0 != 0, sweeps, wrongExact = sweepWrong, first = firstSweep, lateEstimate, largestEarly = earliest, exactMs = Math.Round(sweepExactMs), ms = Math.Round(sweepMs), testMs = Math.Round(testMs, 2), distanceError = worstDist });
     }
     static DMesh3 Quantised(DMesh3 m) { foreach (int v in m.VertexIndices()) m.SetVertex(v, Snap(m.GetVertex(v))); return m; }
     static DMesh3 MirrorX(DMesh3 m) { var c = new DMesh3(m); foreach (int v in c.VertexIndices()) { var p = c.GetVertex(v); c.SetVertex(v, new Vector3d(-p.x, p.y, p.z)); } return c; }
@@ -96,6 +101,20 @@ static partial class Program
         var two = BoxMesh(BoxPts(1, 0, -1, 3, 3, 0.125)); MeshEditor.Append(two, BoxMesh(BoxPts(-0.5, -0.5, -1, 0.5, 0.5, 0.75)));
         var lean = Box(2); foreach (int v in new[] { 5, 6 }) lean.SetVertex(v, lean.GetVertex(v) + new Vector3d(Math.ScaleB(1, -30), 0, 0));
         foreach (bool ahead in new[] { false, true }) { bool any = ClearanceOracle.Smallest(lean, two, 2, ahead, out Frac w); Expect("collision-corner-under-wall", any && w.Nearest() == 1.25, new { clearance = any ? w.Nearest() : double.NaN }); }
+        // the reviewer's case: a corner just outside a triangle that is seen almost edge-on must not end the search (the answer is 5; the second version of this oracle found nothing)
+        foreach (double e in new[] { 1.2e-6, 2e-6, 4e-6, 1e-4 }) foreach (bool x in new[] { false, true }) {
+            DMesh3 Soup(params Vector3d[] p) { var m = new DMesh3(); foreach (var q in p) m.AppendVertex(x ? new Vector3d(q.z, q.x, q.y) : q); for (int i = 0; i < p.Length; i += 3) m.AppendTriangle(i, i + 1, i + 2); return m; }
+            double k = e / 4, off = 9e-8 / 4; var floor = Soup(new(-9, -9, 0), new(9, -9, 0), new(0, 9, 0), new(-1, -1, 0), new(1, 1, 0), new(k, -k, -60)); var mover = Soup(new(-off, off, 5), new(-1, 0.5, 5), new(-0.5, 1, 5));
+            bool any = ClearanceOracle.Smallest(mover, floor, x ? 0 : 2, false, out Frac w); Expect("collision-corner-beside-edge-on" + (x ? "-x" : ""), any && w.Nearest() == 5, new { e, clearance = any ? w.Nearest() : double.NaN });
+        }
+        // against the version that uses fractions only and leaves nothing out: small random soups with corners that repeat, triangles seen edge-on or almost, both axes, with and without "ahead only"
+        var rs = new SplitMix(41); int compared = 0, differ = 0, hits = 0;
+        for (int n = 0; n < 1500; ++n) {
+            DMesh3 Random(double z) { var m = new DMesh3(); for (int i = 0; i < 12; ++i) { double C(int q) { double v = (int)(rs.Next() * q) - q / 2; double r = rs.Next(); return r < 0.5 ? v : r < 0.75 ? v + (rs.Next() - 0.5) * Math.Pow(10, -1 - 12 * rs.Next()) : v + rs.Next(); } var p = new Vector3d(C(4), C(4), C(4)); if (n % 2 == 1) m.AppendVertex(new Vector3d(p.z + z, p.x, p.y)); else m.AppendVertex(new Vector3d(p.x, p.y, p.z + z)); } for (int i = 0; i < 12; i += 3) m.AppendTriangle(i, i + 1, i + 2); return m; }
+            var g = Random(0); var mv = Random(n % 3 == 0 ? 1 : 6); bool ahead = n % 4 < 2; int axis = n % 2 == 1 ? 0 : 2;
+            bool a = ClearanceOracle.Smallest(mv, g, axis, ahead, out Frac fa), q0 = ClearanceOracle.SmallestSlow(mv, g, axis, ahead, out Frac fq); ++compared; if (q0) ++hits; if (a != q0 || (a && fa.CompareTo(fq) != 0)) ++differ;
+        }
+        Expect("clearance-against-fractions-only", differ == 0 && hits > compared / 2, new { compared, hits, differ });
         // the oracle sees one raised corner
         var up = new DMesh3(plate); up.SetVertex(6, new Vector3d(5, 5, Math.BitIncrement(0.1))); ClearanceOracle.Smallest(Box(0.1), up, 2, false, out Frac r); Expect("collision-raised-corner-is-seen", r.Sign < 0, new { clearance = r.Nearest() });
         // a drop with a known time: from 0.1 + 1 to 0.1 - 3
@@ -117,9 +136,11 @@ static partial class Program
                 double before = Vol(state); hulls.AddRange(SweepHulls(tool, path));
                 var cycle = new ExactMeshSweptVolume(tool.Mesh, path).BuildExactSweepCycle(out _, out string err);
                 var bo = new ExactMeshBoolean(state, cycle, ExactMeshBoolean.Operations.Difference) { SafeRounding = true }; var sw = Stopwatch.StartNew(); bool ok = bo.Compute(); double ms = sw.Elapsed.TotalMilliseconds;
-                if (!ok) { Row(new { kind = "chain", id, cls = b.Class, tool = tool.Name, name, status = bo.Status.ToString(), err }); break; }
-                state = bo.Result; drift += bo.Rounding?.MaxDrift ?? 0; double tol = Math.Max(1e-6, 2 * drift); var o = ColumnOracle.Check(state, ground, hulls, true, 250, 7, tol);
-                Row(new { kind = "chain", id, cls = b.Class, tool = tool.Name, name, status = bo.Status.ToString(), ms = Math.Round(ms), tris = state.TriangleCount, clean = Clean(state), bo.RoundingClean, drift, tol, bad = o.Bad, worst = o.WorstM, unbalanced = o.Unbalanced, at = o.Bad > 0 ? o.WorstAt : "", removed = before - Vol(state) });
+                if (!ok) { Row(new { kind = "chain", verdict = Verdict("chain", false, false, false), id, cls = b.Class, tool = tool.Name, name, status = bo.Status.ToString(), err }); break; }
+                var was = state; state = bo.Result; drift += bo.Rounding?.MaxDrift ?? 0; double tol = Math.Min(RoundingTol, Math.Max(1e-6, 2 * drift)); var o = ColumnOracle.Check(state, ground, hulls, true, 250, 7, tol);
+                // planted: the result against tools 1 cm higher and lower, and the state before this cut (a repeated cut changes nothing, so there the untouched ground)
+                bool seen = new[] { 0.01, -0.01 }.All(h => ColumnOracle.Check(state, ground, hulls.Select(q => q.Select(p => p + new Vector3d(0, 0, h)).ToArray()).ToList(), true, 250, 7, tol).Bad > 0) && ColumnOracle.Check(name == "repeat" ? ground : was, ground, hulls, true, 250, 7, tol).Bad > 0;
+                Row(new { kind = "chain", verdict = Verdict("chain", true, Clean(state) == "" && o.Right, seen), meanLen = o.ColumnVolume, id, cls = b.Class, tool = tool.Name, name, status = bo.Status.ToString(), ms = Math.Round(ms), tris = state.TriangleCount, clean = Clean(state), bo.RoundingClean, drift, tol, bad = o.Bad, worst = o.WorstM, unbalanced = o.Unbalanced, at = o.Bad > 0 ? o.WorstAt : "", removed = before - Vol(state) });
             }
         }
     }

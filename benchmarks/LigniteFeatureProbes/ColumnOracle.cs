@@ -15,6 +15,7 @@ static class ColumnOracle
         public string WorstAt = "";
         public double ColumnVolume;         // expected measure along the lines, per line (a check that the lines hit something)
         public int Unbalanced;              // lines on which the crossings of the result do not close
+        public bool Right => Bad == 0 && Unbalanced == 0 && ColumnVolume > 0;
     }
 
     // axis 0, 1, 2: the line runs along x, y or z; (u, v) are the other two coordinates in cyclic order
@@ -67,6 +68,14 @@ static class ColumnOracle
             balanced = wn == 0;
             return res;
         }
+    }
+
+    /// <summary> is a point inside a closed mesh (winding number above 0), by a vertical line 2e-7 m beside it, so that it does not run along the grid lines of the meshes </summary>
+    public sealed class Inside
+    {
+        readonly Tris _t; readonly Vector3d _c;
+        public Inside(DMesh3 m) { if (m.TriangleCount > 0) { _c = m.GetBounds().Center; _t = new Tris(m, 2, _c); } }
+        public bool At(Vector3d p, out bool balanced) { balanced = true; if (_t == null) return false; p -= _c; foreach (var (lo, hi) in _t.Cross(p.x + 1.37e-7, p.y + 0.83e-7, out balanced)) if (lo < p.z && p.z < hi) return true; return false; }
     }
 
     sealed class Hull
@@ -150,16 +159,35 @@ static class ColumnOracle
         return o;
     }
 
-    /// <summary> the longest stretch, on random lines along each axis, that is in the inner solid and in none of the outer ones; each solid is given as meshes and convex point sets that are united </summary>
-    public static (double worst, int bad, int lines) Outside(IReadOnlyList<DMesh3> innerMeshes, IReadOnlyList<Vector3d[]> innerHulls, IReadOnlyList<DMesh3> outerMeshes, IReadOnlyList<Vector3d[]> outerHulls, AxisAlignedBox3d box, int perAxis, ulong seed, double tol, bool common = false)
+    /// <summary> compares a plane cut with the base solid on the kept side of the plane, (p - origin).n &lt; 0: each line is clipped at its own crossing with the plane. A line nearly in the plane counts only by its side </summary>
+    public static Outcome CheckCut(DMesh3 result, DMesh3 baseSolid, Vector3d origin, Vector3d n, int perAxis, ulong seed, double tol)
     {
-        Vector3d c = box.Center; var rng = new SplitMix(seed); double worst = 0; int bad = 0;
+        var o = new Outcome(); AxisAlignedBox3d box = baseSolid.GetBounds(); Vector3d c = box.Center; var rng = new SplitMix(seed); double at0 = n.Dot(origin - c);
+        for (int axis = 0; axis < 3; ++axis) {
+            var rt = new Tris(result, axis, c); var bt = new Tris(baseSolid, axis, c); var (hu, hv, _) = Split(box.Extents, axis); var (nu, nv, nw) = Split(n, axis);
+            for (int i = 0; i < perAxis; ++i) {
+                double u = (2 * rng.Next() - 1) * hu, v = (2 * rng.Next() - 1) * hv, left = at0 - nu * u - nv * v; var want = bt.Cross(u, v, out _); double scale = 1;
+                if (Math.Abs(nw) < 1e-3) { if (Math.Abs(left) < 0.1) continue; if (left < 0) want.Clear(); }
+                else { double w = left / nw; want = Minus(want, new List<(double lo, double hi)> { nw > 0 ? (w, double.MaxValue) : (-double.MaxValue, w) }); scale = Math.Abs(nw); }
+                var got = rt.Cross(u, v, out bool bal); double d = Difference(want, got);
+                ++o.Columns; o.ColumnVolume += want.Sum(x => x.hi - x.lo); if (!bal) ++o.Unbalanced; if (d * scale > tol) ++o.Bad;
+                if (d > o.WorstM) { o.WorstM = d; o.WorstAt = $"axis {"xyz"[axis]} u {u:R} v {v:R} about the box centre"; }
+            }
+        }
+        o.ColumnVolume /= Math.Max(1, o.Columns);
+        return o;
+    }
+
+    /// <summary> the longest stretch, on random lines along each axis, that is in the inner solid and in none of the outer ones; each solid is given as meshes and convex point sets that are united </summary>
+    public static (double worst, int bad, int unbalanced) Outside(IReadOnlyList<DMesh3> innerMeshes, IReadOnlyList<Vector3d[]> innerHulls, IReadOnlyList<DMesh3> outerMeshes, IReadOnlyList<Vector3d[]> outerHulls, AxisAlignedBox3d box, int perAxis, ulong seed, double tol, bool common = false)
+    {
+        Vector3d c = box.Center; var rng = new SplitMix(seed); double worst = 0; int bad = 0, open = 0;
         for (int axis = 0; axis < 3; ++axis) {
             Tris[] im = innerMeshes.Select(m => new Tris(m, axis, c)).ToArray(), om = outerMeshes.Select(m => new Tris(m, axis, c)).ToArray();
             Hull[] ih = innerHulls.Select(h => new Hull(h, axis, c)).ToArray(), oh = outerHulls.Select(h => new Hull(h, axis, c)).ToArray();
             var (hu, hv, _) = Split(box.Extents, axis); var us = new double[perAxis]; var vs = new double[perAxis]; var d = new double[perAxis];
             for (int i = 0; i < perAxis; ++i) { us[i] = (2 * rng.Next() - 1) * hu; vs[i] = (2 * rng.Next() - 1) * hv; }
-            List<(double lo, double hi)> All(Tris[] ms, Hull[] hs, double u, double v) { var r = new List<(double lo, double hi)>(); foreach (var m in ms) r.AddRange(m.Cross(u, v, out _)); foreach (var h in hs) if (h.Interval(u, v, out double lo, out double hi)) r.Add((lo, hi)); return Union(r, 0); }
+            List<(double lo, double hi)> All(Tris[] ms, Hull[] hs, double u, double v) { var r = new List<(double lo, double hi)>(); foreach (var m in ms) { r.AddRange(m.Cross(u, v, out bool bal)); if (!bal) System.Threading.Interlocked.Increment(ref open); } foreach (var h in hs) if (h.Interval(u, v, out double lo, out double hi)) r.Add((lo, hi)); return Union(r, 0); }
             System.Threading.Tasks.Parallel.For(0, perAxis, i => {
                 var a = All(im, ih, us[i], vs[i]); var left = Minus(a, All(om, oh, us[i], vs[i]));
                 if (common) left = Minus(a, left);        // the part in both instead of the part outside
@@ -167,7 +195,7 @@ static class ColumnOracle
             });
             foreach (double x in d) { worst = Math.Max(worst, x); if (x > tol) ++bad; }
         }
-        return (worst, bad, 3 * perAxis);
+        return (worst, bad, open);
     }
 }
 

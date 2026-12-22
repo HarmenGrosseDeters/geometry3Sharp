@@ -20,7 +20,11 @@ static partial class Program
         var sw = Stopwatch.StartNew(); bool ok = op.Compute(); double ms = sw.Elapsed.TotalMilliseconds;
         bool any = op.Hulls.Count > 0;
         var gap = any ? ColumnOracle.Outside(new[] { solid }, NoHull, op.Hulls, NoHull, solid.GetBounds(), 700, 11, 1e-6) : (double.NaN, -1, 0);
-        Row(new { kind = "proxy", id, cls, name, tris = solid.TriangleCount, clean = Clean(solid), status = op.Status.ToString(), error = op.Error, ms = Math.Round(ms), hulls = op.Hulls.Count, uncoveredLines = gap.Item2, worstGap = gap.Item1, volumeRatio = any ? op.Hulls.Sum(Vol) / Vol(solid) : double.NaN, maxConcavity = op.MaxConcavity });
+        // a hull must not be too large either: its corners are points of the solid. Planted: without the largest hull, and all hulls 1 % larger
+        double Beyond(IEnumerable<DMesh3> hulls) { double w = 0; var inside = new ColumnOracle.Inside(solid); var t = solid.TriangleIndices().Select(i => { var v = solid.GetTriangle(i); return (solid.GetVertex(v.a), solid.GetVertex(v.b), solid.GetVertex(v.c)); }).ToArray(); foreach (var h in hulls) foreach (int v in h.VertexIndices()) { var p = h.GetVertex(v); if (!inside.At(p, out _)) w = Math.Max(w, t.Min(x => OffsetJudge.PointTriangle(p, x.Item1, x.Item2, x.Item3))); } return w; }
+        double beyond = any ? Beyond(op.Hulls) : double.NaN; bool seen = any && Beyond(op.Hulls.Select(h => { var c = h.GetBounds().Center; return Moved(Scaled(Moved(h, -c), 1.01), c); })) > 1e-3
+            && ColumnOracle.Outside(new[] { solid }, NoHull, op.Hulls.OrderBy(Vol).SkipLast(1).ToArray(), NoHull, solid.GetBounds(), 700, 11, 1e-6).bad > 0;
+        Row(new { kind = "proxy", verdict = Verdict("proxy", ok, gap.Item2 == 0 && gap.Item3 == 0 && beyond <= 1e-6 && op.Hulls.All(h => Clean(h) == ""), seen), beyond, unbalanced = gap.Item3, id, cls, name, tris = solid.TriangleCount, clean = Clean(solid), status = op.Status.ToString(), error = op.Error, ms = Math.Round(ms), hulls = op.Hulls.Count, uncoveredLines = gap.Item2, worstGap = gap.Item1, volumeRatio = any ? op.Hulls.Sum(Vol) / Vol(solid) : double.NaN, maxConcavity = op.MaxConcavity });
     }
 
     /// <summary> the parts of the machine as one solid (boom, body and wheel overlap; the decomposition refuses that input, as documented) </summary>
@@ -46,18 +50,13 @@ static partial class Program
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         var op = new MeshMiteredOffset { Mesh = ground, Mode = mode, Distance = d, Cancellation = cts.Token };
         var sw = Stopwatch.StartNew(); bool ok = op.Compute(); double ms = sw.Elapsed.TotalMilliseconds;
-        (double w, int bad, int n) near = (double.NaN, -1, 0), far = near;
-        if (ok) {
-            var ball = SumHulls(ground, Clearance("ball", 0.95 * d).pts); var r = new[] { op.Result }; var g = new[] { ground }; var box = op.Result.GetBounds(); box.Contain(ground.GetBounds());
-            if (mode == MeshMiteredOffset.OffsetModes.Outward) {
-                near = ColumnOracle.Outside(g, ball, r, NoHull, box, 150, 12, 1e-6);
-                far = ColumnOracle.Outside(r, NoHull, g, SumHulls(ground, Clearance("box", 4 * 1.05 * Math.Sqrt(3) * d).pts), box, 150, 13, 1e-6);
-            } else {
-                near = ColumnOracle.Outside(r, NoHull, NoMesh, ball, box, 150, 12, 1e-6, common: true);       // the result inside the zone of a surface triangle
-                far = ColumnOracle.Outside(r, NoHull, g, NoHull, box, 150, 13, 1e-6);                         // the result outside the ground
-            }
-        }
-        Row(new { kind = "offset", id, cls, cell, d, mode = mode.ToString(), inTris = ground.TriangleCount, status = op.Status.ToString(), error = op.Error, ms = Math.Round(ms), tris = op.Result?.TriangleCount ?? 0, clean = ok ? Clean(op.Result) : "", op.RoundingClean, tooNear = near.bad, tooNearM = near.w, tooFar = far.bad, tooFarM = far.w });
+        bool outward = mode == MeshMiteredOffset.OffsetModes.Outward; OffsetJudge.Outcome J(DMesh3 m, double at) => OffsetJudge.Judge(ground, m, outward, at, 20000, 12);
+        var o = ok ? J(op.Result, d) : null;
+        // planted, by the same function on the same input: a result made for 1.2 d and one for 0.9 d, nothing at all, and the untouched ground
+        var plants = new[] { ("1.2 d", J2(1.2)), ("0.9 d", J2(0.9)), ("empty", J(new DMesh3(), d)), ("ground", J(ground, d)) };
+        OffsetJudge.Outcome J2(double f) { var q = new MeshMiteredOffset { Mesh = ground, Mode = mode, Distance = f * d, Cancellation = cts.Token }; return q.Compute() ? J(q.Result, d) : null; }
+        bool seen = plants.All(p => p.Item2 != null && !p.Item2.Right);
+        Row(new { kind = "offset", verdict = Verdict("offset", ok, ok && o.Right && Clean(op.Result) == "", seen), judge = o?.ToString() ?? "", planted = string.Join("; ", plants.Select(p => p.Item1 + ": " + (p.Item2?.ToString() ?? "refused"))), id, cls, cell, d, mode = mode.ToString(), inTris = ground.TriangleCount, status = op.Status.ToString(), error = op.Error, ms = Math.Round(ms), tris = op.Result?.TriangleCount ?? 0, clean = ok ? Clean(op.Result) : "", op.RoundingClean });
     }
 
     static void CoverCanaries()
@@ -65,12 +64,17 @@ static partial class Program
         var u = UBlade(0); var hulls = u.Parts.Select(p => { var h = new ConvexHull3(p); h.Compute(); return h.Result; }).ToList();
         var all = ColumnOracle.Outside(new[] { u.Mesh }, NoHull, hulls, NoHull, u.Mesh.GetBounds(), 400, 1, 1e-6); var less = ColumnOracle.Outside(new[] { u.Mesh }, NoHull, hulls.Skip(1).ToList(), NoHull, u.Mesh.GetBounds(), 400, 1, 1e-6);
         Expect("cover", all.bad == 0 && less.bad > 0, new { all.worst, missingPartSeen = less.bad });
-        // a box of 10 x 6 x 4: offsets by 1, and the same results held against 1.1 (must be seen as too near)
-        var box = BoxMesh(BoxPts(0, 0, 0, 10, 6, 4));
-        foreach (var (mode, vol) in new[] { (MeshMiteredOffset.OffsetModes.Outward, 12.0 * 8 * 6), (MeshMiteredOffset.OffsetModes.Inward, 8.0 * 4 * 2) }) {
-            var op = new MeshMiteredOffset { Mesh = box, Mode = mode, Distance = 1 }; bool ok = op.Compute(); int Near(double r) => !ok ? -1 : mode == MeshMiteredOffset.OffsetModes.Outward ? ColumnOracle.Outside(new[] { box }, SumHulls(box, Clearance("box", r).pts), new[] { op.Result }, NoHull, op.Result.GetBounds(), 300, 2, 1e-6).bad
-                : ColumnOracle.Outside(new[] { op.Result }, NoHull, NoMesh, SumHulls(box, Clearance("box", r).pts), box.GetBounds(), 300, 2, 1e-6, common: true).bad;
-            Expect("offset-box-" + mode, ok && Math.Abs(Vol(op.Result) / vol - 1) < 1e-9 && Near(1 - 1e-9) == 0 && Near(1.1) > 0, new { status = op.Status.ToString(), vol = ok ? Vol(op.Result) : 0, near = Near(1 - 1e-9), planted = Near(1.1) });
-        }
+        // the offset judge, by the function that judges the real rows: a box (its offsets are known boxes), a flat and a wavy slab, each with the right result and with wrong ones in both directions
+        double Wave(double x, double y) => Math.Sin(0.4 * x) + 0.5 * Math.Cos(0.7 * y);
+        foreach (var (name, solid) in new[] { ("box", BoxMesh(BoxPts(0, 0, 0, 10, 6, 5))), ("flat", PitSolids.TerrainBlock((x, y) => 0, -8, -8, 8, 8, 2, -12)), ("wavy", PitSolids.TerrainBlock(Wave, -8, -8, 8, 8, 2, -12)) })
+            foreach (bool outward in new[] { true, false }) {
+                DMesh3 Off(double r) { var op = new MeshMiteredOffset { Mesh = solid, Mode = outward ? MeshMiteredOffset.OffsetModes.Outward : MeshMiteredOffset.OffsetModes.Inward, Distance = r }; return op.Compute() ? op.Result : null; }
+                OffsetJudge.Outcome J(DMesh3 m) => OffsetJudge.Judge(solid, m, outward, 1, 8000, 2);
+                var right = name == "box" ? (outward ? BoxMesh(BoxPts(-1, -1, -1, 11, 7, 6)) : BoxMesh(BoxPts(1, 1, 1, 9, 5, 4))) : Off(1); var good = J(right);
+                var wrong = new List<(string, DMesh3)> { ("empty", new DMesh3()), ("input", solid), ("other place", Moved(right, new Vector3d(0.2, 0, 0))) }; foreach (double r in new[] { 0.5, 0.82, 0.9, 1.05, 1.1, 1.5, 2, 2.4 }) { var m = Off(r); if (m != null) wrong.Add(($"{r} d", m)); }
+                if (!outward) wrong.Add(("small box", BoxMesh(BoxPts(-1, -1, -7, 1, 1, -5)))); if (outward) { var extra = new DMesh3(right); MeshEditor.Append(extra, Moved(BoxMesh(BoxPts(0, 0, 0, 2, 2, 2)), new Vector3d(-14, 0, -4))); wrong.Add(("extra piece", extra)); }
+                var passed = wrong.Where(w => J(w.Item2).Right).Select(w => w.Item1).ToArray();
+                Expect($"offset-judge-{name}-{(outward ? "out" : "in")}", good.Right && passed.Length == 0 && wrong.Count >= 9, new { good = good.ToString(), planted = wrong.Count, passed });
+            }
     }
 }

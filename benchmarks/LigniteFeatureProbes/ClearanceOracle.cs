@@ -37,37 +37,52 @@ static class ClearanceOracle
     /// <summary> the smallest of (mover - ground) along the axis over all lines that meet both; with <paramref name="aheadOnly"/> only the ground in front (clearance 0 or more) counts. False: no line meets both. </summary>
     public static bool Smallest(DMesh3 mover, DMesh3 ground, int axis, bool aheadOnly, out Frac best)
     {
-        double[][] M = Read(mover, axis), G = Read(ground, axis);
-        double dbest = double.MaxValue; Frac b = default; bool any = false;
-        var cand = new List<(double d, double[] m, double[] g, int kind, int i, int j)>();
+        double[][] M = Read(mover, axis), G = Read(ground, axis); Frac b = default; bool any = false; double stop = double.MaxValue;
+        // Doubles only put the candidates in order; only a clearance confirmed in fractions ends the search. A candidate is left out when its clearance is certainly above the best confirmed one: by its double value where that
+        // is accurate (a triangle, or two edges, seen at an angle: Clear below; the error is then far below 1e-3 for coordinates below 1e7 and sizes below 1e3), otherwise by the heights of the two triangles, which hold always.
+        var cand = new List<(double low, double[] m, double[] g, int kind, int i, int j)>();
         foreach (var m in M) foreach (var g in G) {
             if (Math.Max(m[9], g[9]) > Math.Min(m[10], g[10]) || Math.Max(m[11], g[11]) > Math.Min(m[12], g[12])) continue;
-            for (int i = 0; i < 3; ++i) { Point(m, i, g, true); Point(g, i, m, false); for (int j = 0; j < 3; ++j) Edge(m, i, g, j); }
+            double floor = Math.Min(m[2], Math.Min(m[5], m[8])) - Math.Max(g[2], Math.Max(g[5], g[8])), roof = Math.Max(m[2], Math.Max(m[5], m[8])) - Math.Min(g[2], Math.Min(g[5], g[8]));
+            if (aheadOnly && roof < -1e-6) continue; floor -= 1e-6;      // (the difference of the heights is rounded)
+            for (int i = 0; i < 3; ++i) { Point(m, i, g, floor, true); Point(g, i, m, floor, false); for (int j = 0; j < 3; ++j) Edge(m, i, g, j, floor); }
         }
-        // doubles only thin out the candidates (coordinates below 1e7, heights within 1e3: the error of a clearance that is not grazing is far below 1e-3)
-        foreach (var c in cand) if (c.d <= dbest + 1e-3) {
+        cand.Sort((x, y) => x.low.CompareTo(y.low));
+        foreach (var c in cand) {
+            if (any && c.low > stop) break;
             if (!Exact(c.m, c.g, c.kind, c.i, c.j, out Frac f) || (aheadOnly && f.Sign < 0)) continue;
-            if (!any || f.CompareTo(b) < 0) { b = f; any = true; }
+            if (!any || f.CompareTo(b) < 0) { b = f; any = true; stop = b.Nearest() + 1e-6; }
         }
         best = b; return any;
 
-        void Add(double d, double[] m, double[] g, int kind, int i, int j) { if (aheadOnly && d < -1e-3) return; cand.Add((d, m, g, kind, i, j)); if (d < dbest) dbest = Math.Max(d, aheadOnly ? 0 : double.MinValue); }
-        void Point(double[] p, int i, double[] t, bool pIsMover)
+        void Add(double d, double floor, double[] m, double[] g, int kind, int i, int j) { double low = Math.Max(d - 1e-3, floor); if (aheadOnly && d < -1e-3) return; cand.Add((low, m, g, kind, i, j)); }
+        void Point(double[] p, int i, double[] t, double floor, bool pIsMover)
         {
-            double u = p[3 * i], v = p[3 * i + 1], e0 = Side(t, 0, 1, u, v), e1 = Side(t, 1, 2, u, v), e2 = Side(t, 2, 0, u, v), s = e0 + e1 + e2, tol = 1e-7;
-            if (!((e0 >= -tol && e1 >= -tol && e2 >= -tol) || (e0 <= tol && e1 <= tol && e2 <= tol)) || s == 0) return;
-            double w = (e1 * t[2] + e2 * t[5] + e0 * t[8]) / s, d = pIsMover ? p[3 * i + 2] - w : w - p[3 * i + 2];
-            if (Math.Abs(s) < 1e-6) { cand.Add((double.MinValue, pIsMover ? p : t, pIsMover ? t : p, pIsMover ? 0 : 1, i, 0)); return; }      // a triangle seen edge-on: always looked at exactly, and no bound for the others
-            Add(d, pIsMover ? p : t, pIsMover ? t : p, pIsMover ? 0 : 1, i, 0);
+            double u = p[3 * i], v = p[3 * i + 1], e0 = Side(t, 0, 1, u, v), e1 = Side(t, 1, 2, u, v), e2 = Side(t, 2, 0, u, v), s = e0 + e1 + e2, tol = 1e-7; double[] mm = pIsMover ? p : t, gg = pIsMover ? t : p; int kind = pIsMover ? 0 : 1;
+            if (!((e0 >= -tol && e1 >= -tol && e2 >= -tol) || (e0 <= tol && e1 <= tol && e2 <= tol))) return;
+            if (Math.Abs(s) < Clear) { cand.Add((floor, mm, gg, kind, i, 0)); return; }
+            double w = (e1 * t[2] + e2 * t[5] + e0 * t[8]) / s; Add(pIsMover ? p[3 * i + 2] - w : w - p[3 * i + 2], floor, mm, gg, kind, i, 0);
         }
-        void Edge(double[] m, int i, double[] g, int j)
+        void Edge(double[] m, int i, double[] g, int j, double floor)
         {
             int i1 = (i + 1) % 3, j1 = (j + 1) % 3;
             double au = m[3 * i], av = m[3 * i + 1], bu = m[3 * i1] - au, bv = m[3 * i1 + 1] - av, cu = g[3 * j] - au, cv = g[3 * j + 1] - av, du = g[3 * j1] - g[3 * j], dv = g[3 * j1 + 1] - g[3 * j + 1];
-            double den = bu * dv - bv * du; if (den == 0) return;
+            if (Math.Max(Math.Min(0, bu), Math.Min(cu, cu + du)) > Math.Min(Math.Max(0, bu), Math.Max(cu, cu + du)) + 1e-6 || Math.Max(Math.Min(0, bv), Math.Min(cv, cv + dv)) > Math.Min(Math.Max(0, bv), Math.Max(cv, cv + dv)) + 1e-6) return;
+            double den = bu * dv - bv * du; if (bu == 0 && bv == 0 || du == 0 && dv == 0) return;      // (an edge along the axis: its ends are corners, looked at above)
+            if (Math.Abs(den) < Clear) { cand.Add((floor, m, g, 2, i, j)); return; }
             double s = (cu * dv - cv * du) / den, t = (cu * bv - cv * bu) / den; if (s < -1e-6 || s > 1 + 1e-6 || t < -1e-6 || t > 1 + 1e-6) return;
-            Add(m[3 * i + 2] + s * (m[3 * i1 + 2] - m[3 * i + 2]) - g[3 * j + 2] - t * (g[3 * j1 + 2] - g[3 * j + 2]), m, g, 2, i, j);
+            Add(m[3 * i + 2] + s * (m[3 * i1 + 2] - m[3 * i + 2]) - g[3 * j + 2] - t * (g[3 * j1 + 2] - g[3 * j + 2]), floor, m, g, 2, i, j);
         }
+    }
+    const double Clear = 1e-2;
+
+    /// <summary> the same answer without any double and without leaving anything out (every corner over every triangle, every crossing of two edges); only for small meshes, to check <see cref="Smallest"/> </summary>
+    public static bool SmallestSlow(DMesh3 mover, DMesh3 ground, int axis, bool aheadOnly, out Frac best)
+    {
+        best = default; bool any = false;
+        foreach (var m in Read(mover, axis)) foreach (var g in Read(ground, axis)) for (int kind = 0; kind < 3; ++kind) for (int i = 0; i < 3; ++i) for (int j = 0; j < (kind == 2 ? 3 : 1); ++j)
+            if (Exact(m, g, kind, i, j, out Frac f) && !(aheadOnly && f.Sign < 0) && (!any || f.CompareTo(best) < 0)) { best = f; any = true; }
+        return any;
     }
 
     static bool Exact(double[] m, double[] g, int kind, int i, int j, out Frac f)

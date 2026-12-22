@@ -19,16 +19,21 @@ static partial class Program
     static int Main(string[] args)
     {
         string mode = args.Length > 0 ? args[0] : "canary";
-        Row(new { kind = "run", mode, sha = Environment.GetEnvironmentVariable("G3_REF_SHA") ?? "unknown", cores = Environment.ProcessorCount });
-        Canaries(); CollisionCanaries(); CoverCanaries();
+        var (sha, dirty) = Commit(); string lib = System.Reflection.CustomAttributeExtensions.GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>(typeof(DMesh3).Assembly)?.InformationalVersion ?? "unknown";
+        Row(new { kind = "run", mode, args = string.Join(" ", args.Skip(1)), sha, dirty, library = lib, cores = Environment.ProcessorCount });
+        if (sha == "unknown" && mode != "canary" && !mode.EndsWith("-dry")) { Row(new { kind = "invalid", reason = "no commit: run inside the repository or set G3_REF_SHA" }); return 1; }
+        Canaries(); CollisionCanaries(); CoverCanaries(); CutCanaries(); SimplifyCanaries();
         if (canaryFailed) { Row(new { kind = "invalid", reason = "a canary is wrong" }); return 1; }
         if (mode == "canary") return 0;
+        if (mode.EndsWith("-dry")) { foreach (var g in MakeGrounds(-1, "canary", WavyHeight, 12, 1)) RunGround(mode[..^4], g); return 0; }       // the second round on the procedural ground, without a download
         if (mode == "walls") { WallCost(); return 0; }
         var store = DgmTileStore.DownloadHambach1mAsync(10).GetAwaiter().GetResult();
         var blocks = PickBlocks(store);
+        if (mode is "grounds" or "cut" or "reduce" or "remesh") blocks.AddRange(PickHardPlaces(store));      // ids 8 to 11, only for the second round
         var only = args.Skip(1).Select(int.Parse).ToArray();
         for (int i = 0; i < blocks.Count; ++i) {
             if (only.Length > 0 && !only.Contains(i)) continue;
+            if (mode is "grounds" or "cut" or "reduce" or "remesh") foreach (var g in Grounds(store, i, blocks[i])) RunGround(mode, g);
             if (mode == "sweep") SweepBlock(store, i, blocks[i]);
             if (mode == "mink") MinkowskiBlock(store, i, blocks[i]);
             if (mode == "chain") ChainBlock(store, i, blocks[i]);
@@ -36,7 +41,30 @@ static partial class Program
             if (mode == "offset") OffsetBlock(store, i, blocks[i]);
             if (mode == "collision") { CollisionBlock(store, i, blocks[i]); CollisionBlock(store, i, blocks[i], Utm0E, Utm0N); }
         }
-        return 0;
+        int wrong = 0;
+        foreach (var kv in Verdicts) { wrong += kv.Value.wrong + kv.Value.notJudged; Row(new { kind = "total", of = kv.Key, kv.Value.right, kv.Value.wrong, kv.Value.refused, kv.Value.notJudged, all = kv.Value.right + kv.Value.wrong + kv.Value.refused + kv.Value.notJudged }); }
+        return wrong > 0 ? 2 : 0;
+    }
+
+    static readonly SortedDictionary<string, (int right, int wrong, int refused, int notJudged)> Verdicts = new();
+    /// <summary> the verdict of a row, also counted for the total at the end. A row counts as right only if the judge, on this very input, sees the planted wrong results in both directions (<paramref name="plantsSeen"/>) </summary>
+    static string Verdict(string of, bool success, bool right, bool plantsSeen)
+    {
+        Verdicts.TryGetValue(of, out var v); string s = !success ? "refused" : !right ? "wrong" : plantsSeen ? "right" : "not judged";
+        if (s == "refused") ++v.refused; else if (s == "wrong") ++v.wrong; else if (s == "right") ++v.right; else ++v.notJudged; Verdicts[of] = v; return s;
+    }
+
+    /// <summary> the checked-out commit and whether tracked files differ from it </summary>
+    static (string sha, bool dirty) Commit()
+    {
+        string set = Environment.GetEnvironmentVariable("G3_REF_SHA");
+        string Git(string a) { try { var i = new ProcessStartInfo("git", a) { RedirectStandardOutput = true, RedirectStandardError = true }; using var p = Process.Start(i); string r = p.StandardOutput.ReadToEnd().Trim(); p.WaitForExit(); return p.ExitCode == 0 ? r : null; } catch (System.ComponentModel.Win32Exception) { return null; } }
+        string head = Git("rev-parse HEAD"); return (set ?? head ?? "unknown", head != null && Git("status --porcelain --untracked-files=no") != "");
+    }
+
+    static void RunGround(string mode, Ground g)
+    {
+        if (mode == "cut") CutGround(g); if (mode == "reduce") ReduceGround(g); if (mode == "remesh") RemeshGround(g);
     }
 
     static readonly JsonSerializerOptions Json = new JsonSerializerOptions { NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.AllowNamedFloatingPointLiterals };
@@ -150,7 +178,7 @@ static partial class Program
     static void SweepBlock(DgmTileStore s, int id, Block b)
     {
         var ground = Terrain(s, b, 32, 1);
-        Row(new { kind = "block", id, b.Class, relief = Math.Round(b.Relief, 2), tris = ground.TriangleCount, clean = Clean(ground) });
+        Row(new { kind = "block", id, b.Class, b.X, b.Y, relief = Math.Round(b.Relief, 2), tris = ground.TriangleCount, clean = Clean(ground) });
         foreach (string pk in new[] { "grid", "heading", "overlap", "abut" })
             foreach (var tool in pk == "heading" ? new[] { Blade(36.86989764584402), UBlade(36.86989764584402), Wheel(36.86989764584402) } : new[] { Blade(0), UBlade(0), Wheel(0) })
                 SweepCase(id, b.Class, pk, tool, Path(s, b, pk, 0.5), ground);
@@ -168,8 +196,10 @@ static partial class Program
         sw.Restart(); var direct = new ExactMeshSweptVolume(tool.Mesh, path).ToExactMesh(out SweepStatus st, out string err);
         var cut = direct != null ? ExactMesh.FromDMesh(ground).Difference(direct).Round() : null; double cutMs = sw.Elapsed.TotalMilliseconds;
         var oc = cut != null ? ColumnOracle.Check(cut, ground, hulls, true, 250, 2, 1e-6) : null;
-        double twoStep = double.NaN; string twoStatus = "";
-        if (ok) { var bo = new ExactMeshBoolean(ground, op.Result, ExactMeshBoolean.Operations.Difference) { SafeRounding = true }; if (bo.Compute()) twoStep = Vol(bo.Result); twoStatus = bo.Status + (bo.Result != null ? " " + Clean(bo.Result) : ""); }
+        double twoStep = double.NaN; string twoStatus = ""; ColumnOracle.Outcome o2 = null; string clean2 = "";
+        // planted: the same results against a path 1 cm higher and 1 cm lower, and an empty result
+        bool Seen(DMesh3 m, bool isCut) => new[] { 0.01, -0.01 }.All(h => ColumnOracle.Check(m, isCut ? ground : null, SweepHulls(tool, path.Select(p => p + new Vector3d(0, 0, h)).ToList()), isCut, 250, 1, 1e-6).Bad > 0) && (isCut ? ColumnOracle.Check(ground, ground, hulls, true, 250, 2, 1e-6) : ColumnOracle.Check(new DMesh3(), null, hulls, false, 250, 1, 1e-6)).Bad > 0;
+        if (ok) { var bo = new ExactMeshBoolean(ground, op.Result, ExactMeshBoolean.Operations.Difference) { SafeRounding = true }; if (bo.Compute()) { twoStep = Vol(bo.Result); clean2 = Clean(bo.Result); o2 = ColumnOracle.Check(bo.Result, ground, hulls, true, 250, 2, RoundingTol); } twoStatus = bo.Status + (bo.Result != null ? " " + Clean(bo.Result) : ""); }
 
         // frames: UTM (the same status and volume) and 8 times larger (the same bits)
         var utm = new ExactMeshSweptVolume(tool.Mesh, path.Select(p => p + new Vector3d(Utm0E, Utm0N, 0)).ToArray()); bool okUtm = utm.Compute();
@@ -179,9 +209,15 @@ static partial class Program
             vol = ok ? Vol(op.Result) : double.NaN, bad = o?.Bad, worst = o?.WorstM, unbalanced = o?.Unbalanced, at = o?.Bad > 0 ? o.WorstAt : "",
             cutStatus = st.ToString() + (err != null ? " " + err : ""), cutMs = Math.Round(cutMs), cutTris = cut?.TriangleCount ?? 0, cutClean = cut != null ? Clean(cut) : "none", cutBad = oc?.Bad, cutWorst = oc?.WorstM, cutUnbalanced = oc?.Unbalanced,
             removed = cut != null ? Vol(ground) - Vol(cut) : double.NaN, twoStep = Vol(ground) - twoStep, twoStatus,
+            meanLen = o?.ColumnVolume, cutMeanLen = oc?.ColumnVolume, twoBad = o2?.Bad,
+            verdict = Verdict("sweep", ok, clean == "" && Near(o), ok && Seen(op.Result, false)), cutVerdict = Verdict("sweep-cut", cut != null, cut != null && Clean(cut) == "" && Near(oc), cut != null && Seen(cut, true)), twoStepVerdict = Verdict("sweep-cut-two-steps", o2 != null, clean2 == "" && Near(o2), o2 != null),
             utmStatus = utm.Status.ToString(), utmVolRel = ok && okUtm ? Math.Abs(Vol(utm.Result) / Vol(op.Result) - 1) : double.NaN, scaleBits = ok && okBig ? SameBits(op.Result, big.Result, 8) : ok == okBig });
         if (o?.Bad > 0 || oc?.Bad > 0) Explain(id, pk, tool, path, ground, hulls);
     }
+
+    // the rounding repair may move the surface (documented: up to 1e-5 of the diagonal, above 1e-3 m here); a line that is off by more than 1e-4 m is wrong in any case, one between 1e-6 and 1e-4 m is explained by a rerun without the repair (Explain)
+    const double RoundingTol = 1e-4;
+    static bool Near(ColumnOracle.Outcome o) => o != null && o.Unbalanced == 0 && o.ColumnVolume > 0 && o.WorstM <= RoundingTol;
 
     /// <summary> a line that differs: is it the rounding repair (gone without it, and within the drift it reports) or the exact result? </summary>
     static void Explain(int id, string pk, Tool tool, List<Vector3d> path, DMesh3 ground, List<Vector3d[]> hulls)
@@ -235,7 +271,9 @@ static partial class Program
             var big = new ExactMeshMinkowskiSum(Scaled(ground, 8), Scaled(c.mesh, 8)); bool okBig = big.Compute(); scale = ok && okBig ? SameBits(op.Result, big.Result, 8) : ok == okBig;
             var u = new ExactMeshMinkowskiSum(Moved(ground, new Vector3d(Utm0E, Utm0N, 0)), c.mesh); bool okU = u.Compute(); utm = u.Status + (ok && okU ? $" {Math.Abs(Vol(u.Result) / Vol(op.Result) - 1):E1}" : "");
         }
-        Row(new { kind = "mink", id, cls, cell, tool = toolName, r, inTris = ground.TriangleCount, status = op.Status.ToString(), error = op.Error ?? "", path = op.ExecutionPath.ToString(), ms = Math.Round(ms), tris = op.Result?.TriangleCount ?? 0,
+        // planted: the result against a clearance 1 % larger and 1 % smaller, and an empty result
+        bool seen = ok && new[] { 1.01, 0.99 }.All(f => ColumnOracle.Check(op.Result, ground, SumHulls(ground, Clearance(toolName, f * r).pts), false, 40, 3, 1e-6).Bad > 0) && ColumnOracle.Check(new DMesh3(), ground, SumHulls(ground, c.pts), false, 40, 3, 1e-6).Bad > 0;
+        Row(new { kind = "mink", verdict = Verdict("mink", ok, ok && Clean(op.Result) == "" && o.Right, seen), meanLen = o?.ColumnVolume, id, cls, cell, tool = toolName, r, inTris = ground.TriangleCount, status = op.Status.ToString(), error = op.Error ?? "", path = op.ExecutionPath.ToString(), ms = Math.Round(ms), tris = op.Result?.TriangleCount ?? 0,
             clean = ok ? Clean(op.Result) : "", op.RoundingClean, drift = op.MaxRoundingDrift, relVol = op.RoundingVolumeRelativeDifference, bad = o?.Bad, worst = o?.WorstM, unbalanced = o?.Unbalanced, at = o?.Bad > 0 ? o.WorstAt : "", utm, scaleBits = scale,
             oracleMs = Math.Round(oracleMs), pieces = op.Counts.TryGetValue("arrangement_pieces", out long pc) ? pc : -1 });
     }
