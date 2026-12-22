@@ -294,7 +294,7 @@ namespace gs
                 for (int k = 0; k < window && gates.Count > 0; ++k) {
                     gates.Pop(out double key, out int c, out int i, out int stampC);
                     ++popped;
-                    if (key < 0 && roundGates.Count > 0 && roundGates[0].Key > 0) {
+                    if (!(key > 0) && roundGates.Count > 0 && roundGates[0].Key > 0) {     // (not key < 0: -1 / Phi is -0.0 for an infinite Phi)
                         --popped;
                         gates.Push(key, c, i, stampC);      // (a postponed gate waits until no other gate is left)
                         break;
@@ -314,7 +314,7 @@ namespace gs
                     bit_set(innerBits, dirtyInnerWords, c);
                     roundGates.Add(g);
                 }
-                RoundKindsF?.Invoke(roundGates.Count(g => g.Key > 0), roundGates.Count(g => g.Key < 0), (int)(queued - gates.Count - (popped - popped0)));
+                RoundKindsF?.Invoke(roundGates.Count(g => g.Key > 0), roundGates.Count(g => !(g.Key > 0)), (int)(queued - gates.Count - (popped - popped0)));
                 if (dirtyInnerWords.Count > 0)
                     clear_bits(innerBits, dirtyInnerWords);
                 if (roundGates.Count == 0) {
@@ -356,7 +356,7 @@ namespace gs
                     }
                     if (g.Fallback) projectionFallbacks++;
                     if (g.Kind == GateDrop) { staleGates++; continue; }
-                    if (g.Kind == GateRequeue) { if (g.NewKey < 0) postponedGates++; else requeuedGates++; roundKept.Add(g); continue; }
+                    if (g.Kind == GateRequeue) { if (!(g.NewKey > 0)) postponedGates++; else requeuedGates++; roundKept.Add(g); continue; }
                     if (g.Kind == GateRejected) { rejected++; rejected2++; continue; }
                     if (g.Kind == GateInsert) {
                         // (as the serial loop: the limit is checked when the rule decides to insert, before the triangulation

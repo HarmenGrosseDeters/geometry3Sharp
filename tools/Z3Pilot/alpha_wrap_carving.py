@@ -38,9 +38,14 @@ WRAP_ANCHORS = [
     ('static bool bit_is_set(ulong[] bits, int c)', '// body(k) for k in [0, count):',
      '750b634f361fe681950532a8887f5e9b2d353a3edac7ef30ee1b61cd43789ee6'),
     ('for (int k = 0; k < window && gates.Count > 0; ++k)', 'if (roundGates.Count == 0)',
-     '2e4eab9f0763f2403b19937072e1e204b1c52d0f57f2b8efc1abcd3d2356678e'),
+     '324fed6884294c8fd98c1284a18282c95697b9f203b4c8cf70c1c3d3ef0833c0'),
+    # (the postponed key: computed and recognized in the serial loop and in evaluate)
+    ('// (traversable: only such gates are queued.', '// (rejected: too close to a vertex',
+     '6181856522b49b61fe71938db54c8c60596b67191b5b233fd3fe0e42fe8c2d5f'),
+    ('void evaluate(RoundGate g, uint walkSeed)', '// (tests) called by the narrow-passage guard',
+     'fb392ed95ce4e98cfbbc19e295608b69522b7c001dab03da708c9c27cfcc50aa'),
     ('ulong[] markBits = roundMarkBits;', "// (the evaluation's wall time,",
-     'd59c4714d76a84cf8d71b321268309e6c7c14bb29a017bf8c8450afecd52d8b9'),
+     'c708d47be14471be9451c7fdc25143d4d1755cab7e82b77df6afe2845d202bc4'),
     ('void apply_gate(RoundGate g)', '// the gates the serial loop pushes',
      'dc031b18b52838b20f7608e2a96f6e4023d32534b2b07b49d5c509e7d9dda94e'),
     ('const double MinNormal', 'static int Pow2Exp(', 'd4a45623489d5f8023ebfefc22836d75b01eb9932da20c65f8ee5ff21b309aeb'),
@@ -295,9 +300,10 @@ def postponed_key_obligations(timeout_ms):
     kept = z3.Bool('kept')
     traversable = [alpha > 0, phi1 > alpha, phi2 > alpha]
     # the pop: `first` is the key of roundGates[0], `later` of a gate popped after it (max-heap); it stays in the round unless
-    # `key < 0 && roundGates.Count > 0 && roundGates[0].Key > 0` puts it back and ends the pop
-    pop = [first != 0, later != 0, later <= first]
-    put_back = z3.And(later < 0, first > 0)
+    # `!(key > 0) && roundGates.Count > 0 && roundGates[0].Key > 0` puts it back and ends the pop
+    # (0 stands for -0.0, the key of a postponed gate with an infinite Phi)
+    pop = [later <= first]
+    put_back = z3.And(z3.Not(later > 0), first > 0)
     mixed = z3.And(kept, (first > 0) != (later > 0))
     return [
         check_expr('postponed_key_can_reach_an_ordinary_key', traversable, -1 / phi1 >= phi2, 'unsat', timeout_ms, 'QF_NRA'),
@@ -307,9 +313,11 @@ def postponed_key_obligations(timeout_ms):
                    'sat', timeout_ms, 'QF_NRA'),
         check_expr('round_can_mix_ordinary_and_postponed_gates', pop + [kept == z3.Not(put_back)], mixed,
                    'unsat', timeout_ms, 'QF_LRA'),
-        check_expr('round_of_postponed_gates_reachable', pop + [kept == z3.Not(put_back)], z3.And(kept, first < 0, later < 0),
+        check_expr('round_of_postponed_gates_reachable', pop + [kept == z3.Not(put_back)], z3.And(kept, z3.Not(first > 0), z3.Not(later > 0)),
                    'sat', timeout_ms, 'QF_LRA'),
         check_expr('mutant_drop_put_back_allows_a_mixed_round', pop + [kept], mixed, 'sat', timeout_ms, 'QF_LRA'),
+        check_expr('mutant_put_back_by_negative_key_misses_minus_zero', pop + [kept == z3.Not(z3.And(later < 0, first > 0))], mixed,
+                   'sat', timeout_ms, 'QF_LRA'),
     ]
 
 
@@ -372,7 +380,13 @@ def replay_fp():
     r_sub = math.sqrt(1.499) * 2.0**-537
     r_sub2 = z3.fpMul(rnd, fp(r_sub), fp(r_sub))
 
+    # 7. An infinite Phi: its postponed key -1 / Phi is -0.0, which is not < 0. The code tests !(key > 0), and -1 / Phi == key still holds.
+    key_inf = z3.fpDiv(rnd, fp(-1.0), fp(math.inf))
+
     checks = {
+        'postponed_key_of_an_infinite_radius_is_minus_zero_and_not_ordinary':
+            true(z3.fpIsNegative(key_inf)) and true(z3.fpIsZero(key_inf)) and not true(z3.fpGT(key_inf, fp(0.0)))
+            and not true(z3.fpLT(key_inf, fp(0.0))) and same(z3.fpDiv(rnd, fp(-1.0), fp(math.inf)), 0.0),
         'degree5_numerator_overflows_at_2p210_outside_fast_range':
             same(num_big, math.inf) and s_big > c['FastFacetMax'] and not true(facet_fast_path(s_big, w2_big)),
         'degree5_numerator_underflows_at_2m220_outside_fast_range':
@@ -417,9 +431,11 @@ RESCALING_CONTROLS = [('lemmaA_term1', 'lemma_A_term1_x'),
 
 ASSUMPTIONS = [
     'eval_reads2: the evaluation of a gate (evaluate, facet_empty_ball, dual_edge) reads only {g.C, g.N} U Plan.Reads, and '
-    'PlanInsert\'s walk adds every cell it reads to Plan.Reads; these spans are not pinned or modelled.',
+    'PlanInsert\'s walk adds every cell it reads to Plan.Reads; evaluate is pinned, the others are not, and none is modelled.',
     'Pow2Exp, ScaleVec, SafeLength, SafePlaneSignedOffset are not modelled and not pinned: scaling by a power of two is exact '
     'unless the result is subnormal; the C# tests check the extreme-scale results.',
+    'The postponed keys are modelled over the reals: -1 / Phi rounded to binary64 is monotone, but two gates with nearly equal Phi can '
+    'get the same key; their order is then that of the ties of the queue.',
     'Pinned but unmodelled code (the round-loop spans, ApplyInsert, EmptyBallRadius outside its branches, the rest of '
     'FacetCircumcenter) is pinned for drift detection only: a change forces a review, nothing is proved about it.',
     'Lemmas A and B hold over the reals and without premises on the code (polynomial/rational identities); they justify the '
