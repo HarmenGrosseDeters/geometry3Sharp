@@ -42,30 +42,23 @@ static partial class Program
         var round = Enumerable.Range(0, n).Where(i => spher[i] > 0.5).ToList();
         row["parts"] = n; row["round_parts"] = round.Count;
         row["max_sphericity"] = spher.Max();
-        if (round.Count == 0) return;
-        row["min_round_radius_over_target"] = round.Min(i => radius[i]) / target1;
         var tree = new DMeshAABBTree3(mesh, true);
         foreach (var (pre, target) in new[] { ("", target1), ("t2_", 2 * target1) }) {
             if (mesh.TriangleCount > 100000 && pre == "") continue;
             foreach (bool guard in new[] { false, true }) {
-                int[] aTris = null; double[] aVol = null; bool[] aBad = null;
-                foreach (bool capped in new[] { false, true }) {
-                    string name = pre + (guard ? "guard_" : "noguard_") + (capped ? "cap" : "plain");
-                    if (capped && round.All(i => radius[i] >= target)) continue;
+                string key = pre + (guard ? "guard_" : "noguard_");
+                // limit[p]: the target edge length of part p
+                (DMesh3 res, double[] outVol, int[] outTris, bool[] seen, long ms) Arm(double[] limit) {
                     var res = new DMesh3(mesh);
                     var r = new Remesher(res) { SmoothSpeedT = 0.5, PreventSelfIntersections = guard };
                     r.SetProjectionTarget(MeshProjectionTarget.Auto(mesh));
                     MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);
                     r.SetTargetEdgeLength(target);
-                    if (capped) {
-                        double tg = target;
-                        r.TargetEdgeLengthF = v => { int p = triPart[tree.FindNearestTriangle(v)]; return spher[p] > 0.5 ? Math.Min(tg, radius[p]) : tg; };
-                    }
+                    if (limit != null) r.TargetEdgeLengthF = v => limit[triPart[tree.FindNearestTriangle(v)]];
                     var sw = Stopwatch.StartNew();
                     r.Progress = new ProgressCancel(Deadline(budgetS));
                     for (int k = 0; k < 10; ++k) r.BasicRemeshPass();
-                    row[name + "_ms"] = sw.ElapsedMilliseconds;
-                    if (sw.Elapsed.TotalSeconds > budgetS) { row[name + "_timeout"] = true; refused = "remesh over the budget"; continue; }
+                    long ms = sw.ElapsedMilliseconds;
                     var outVol = new double[n]; var outTris = new int[n]; var seen = new bool[n];
                     var oc = new MeshConnectedComponents(res); oc.FindConnectedT();
                     foreach (var c in oc.Components) {
@@ -76,21 +69,52 @@ static partial class Program
                         seen[part] = true; outTris[part] += c.Indices.Length;
                         outVol[part] += MeshMeasurements.VolumeArea(res, c.Indices, res.GetVertex).x;
                     }
-                    var bad = new bool[n]; int lost = 0, coll = 0, inv = 0;
-                    for (int i = 0; i < n; ++i) {
-                        if (!seen[i]) { lost++; bad[i] = true; }
-                        else if (Math.Abs(outVol[i]) < 0.2 * Math.Abs(vol[i])) { coll++; bad[i] = true; }
-                        else if (outVol[i] * vol[i] < 0) { inv++; bad[i] = true; }
-                    }
-                    row[name + "_lost"] = lost; row[name + "_collapsed"] = coll; row[name + "_inside_out"] = inv;
-                    row[name + "_bad_round"] = round.Count(i => bad[i]);
-                    row[name + "_tris"] = res.TriangleCount;
-                    row[name + "_not_clean"] = Head(MeshRobustRepair.NotCleanReason(res, true));
-                    if (lost + coll + inv > 0) Defect(name + "_part", lost + coll + inv);
-                    if (!capped) { aTris = outTris; aVol = outVol; aBad = bad; }
-                    else if (aTris != null)
-                        row[name + "_fine_changed"] = Enumerable.Range(0, n).Count(i => !aBad[i] && (Math.Abs(outTris[i] - aTris[i]) > 0.05 * aTris[i] || Math.Abs(outVol[i] - aVol[i]) > 0.01 * Math.Abs(aVol[i])));
+                    return (res, outVol, outTris, seen, ms);
                 }
+                // signed volume kept, 0 for a lost part, negative for an inverted one
+                double Ratio((DMesh3 res, double[] outVol, int[] outTris, bool[] seen, long ms) x, int i) => x.seen[i] ? x.outVol[i] / vol[i] : 0;
+                void Record(string name, (DMesh3 res, double[] outVol, int[] outTris, bool[] seen, long ms) x) {
+                    var ratio = Enumerable.Range(0, n).Select(i => Ratio(x, i)).ToArray();
+                    row[name + "_ms"] = x.ms; row[name + "_tris"] = x.res.TriangleCount;
+                    row[name + "_lost"] = Enumerable.Range(0, n).Count(i => !x.seen[i]);
+                    row[name + "_inverted"] = ratio.Count(q => q < 0);
+                    row[name + "_below02"] = ratio.Count(q => q >= 0 && q < 0.2);
+                    row[name + "_below05"] = ratio.Count(q => q >= 0 && q < 0.5);
+                    row[name + "_below08"] = ratio.Count(q => q >= 0 && q < 0.8);
+                    row[name + "_bad_round"] = round.Count(i => !(ratio[i] >= 0.5));
+                    if (x.ms > budgetS * 1000) row[name + "_timeout"] = true;
+                }
+                var plain = Arm(null);
+                Record(key + "plain", plain);
+                var plainBad = Enumerable.Range(0, n).Where(i => !(Ratio(plain, i) >= 0.5)).ToList();
+                // every bad part: sphericity, radius over target, volume ratio
+                if (plainBad.Count > 0) row[key + "bad_parts"] = string.Join(";", plainBad.Take(20).Select(i => $"{spher[i]:F2},{radius[i] / target:F2},{Ratio(plain, i):F2}"));
+                row[key + "plain_not_clean"] = Head(MeshRobustRepair.NotCleanReason(plain.res, true));
+                if (plainBad.Count > 0) Defect(key + "plain_part", plainBad.Count);
+                int FineChanged((DMesh3 res, double[] outVol, int[] outTris, bool[] seen, long ms) x) => Enumerable.Range(0, n).Count(i => !plainBad.Contains(i) && (Math.Abs(x.outTris[i] - plain.outTris[i]) > 0.05 * plain.outTris[i] || Math.Abs(x.outVol[i] - plain.outVol[i]) > 0.01 * Math.Abs(plain.outVol[i])));
+                // rule A: cap the target of every round part at its radius
+                if (round.Any(i => radius[i] < target)) {
+                    var cap = Arm(Enumerable.Range(0, n).Select(i => spher[i] > 0.5 ? Math.Min(target, radius[i]) : target).ToArray());
+                    Record(key + "cap", cap);
+                    row[key + "cap_fine_changed"] = FineChanged(cap);
+                    row[key + "cap_fixed"] = plainBad.Count(i => Ratio(cap, i) >= 0.5);
+                }
+                if (plainBad.Count == 0) continue;
+                // rule B: rerun with half the target on the bad parts (up to three times), rule C (keep the input part) for what stays bad
+                var limit = Enumerable.Repeat(target, n).ToArray();
+                var cur = plain; var bad = plainBad; long extraMs = 0; int rounds = 0;
+                while (bad.Count > 0 && rounds < 3) {
+                    foreach (int i in bad) limit[i] = Math.Min(0.5 * limit[i], radius[i] / (1 << rounds));
+                    cur = Arm(limit); extraMs += cur.ms; rounds++;
+                    bad = Enumerable.Range(0, n).Where(i => !(Ratio(cur, i) >= 0.5)).ToList();
+                    row[key + "rerun" + rounds + "_bad"] = bad.Count;
+                }
+                Record(key + "rerun", cur);
+                row[key + "rerun_rounds"] = rounds; row[key + "rerun_extra_ms"] = extraMs;
+                row[key + "rerun_fine_changed"] = FineChanged(cur);
+                row[key + "rerun_fixed"] = plainBad.Count(i => Ratio(cur, i) >= 0.5);
+                // (rule C alone: the input's triangles of the bad parts replace the result's)
+                row[key + "keep_tris"] = plain.res.TriangleCount + plainBad.Sum(i => comp.Components[i].Indices.Length - plain.outTris[i]);
             }
         }
     }
