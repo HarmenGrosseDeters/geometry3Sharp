@@ -340,7 +340,7 @@ namespace g3
             BigInteger[] normal = with_bits(src.NX, src.NY, src.NZ, false, bits);
             var r = new BigInteger[3];
             for (int k = 0; k < 3; ++k)
-                r[k] = p[k] / p.W + (toA[k] + ((toB[k] + normal[k] + (new BigInteger(rng.Next(-1000, 1001)) << (bits - 12))) >> s)) * ext;
+                r[k] = p[k] / p.W + (toA[k] + ((toB[k] + normal[k] + (new BigInteger((long)rng.Next(-1000, 1001)) << (bits - 12))) >> s)) * ext;
             return ExactPoint3.FromInteger(r[0], r[1], r[2]);
         }
 
