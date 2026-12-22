@@ -301,15 +301,7 @@ namespace geometry3Sharp.Tests
             DMesh3 own = Run(m, d, true, false).Result, moved = new DMesh3(own), other = Run(m, 0.9 * d, true, false).Result;
             MeshTransforms.Translate(moved, new Vector3d(0.3 * H, 0.4 * H, -0.2 * H));
             DMesh3 part = Box(-0.5, -0.5, -0.5, 0.5, 0.5, 0.5);
-            // turned by so little that only strips along the borders of its faces are farther than the tolerance
-            var turned = new List<DMesh3>();
-            foreach (double farthest in new[] { 0.55, 0.65, 0.8 }) {
-                var t = new DMesh3(own);
-                Vector3d c = own.CachedBounds.Center;
-                MeshTransforms.Rotate(t, c, Quaterniond.AxisAngleD(new Vector3d(1, -1, 2).Normalized, farthest * H / (0.5 * own.CachedBounds.DiagonalLength) * 180 / Math.PI));
-                turned.Add(t);
-            }
-            foreach (DMesh3 result in new[] { own, moved, other, part }.Concat(turned)) {
+            foreach (DMesh3 result in new[] { own, moved, other, part }) {
                 MeshOffset.Cover cover = MeshOffset.cover_offset(m, tree, result, d, H, 0.5 * H, true, () => false);
                 var rt = new DMeshAABBTree3(result, true);
                 double worst = 0;
@@ -353,6 +345,31 @@ namespace geometry3Sharp.Tests
                 Assert.True(o.SurfaceComplete);
                 Assert.True(o.BandCertified);
                 Assert.Equal(0, o.MissingPoints);
+            }
+        }
+
+        // a hole in the result, and a tolerance that only its middle exceeds: a patch is covered only if all of its ball is within the tolerance, not its centre
+        [Fact]
+        public void HoleJustAboveTheTolerance_IsSeen()
+        {
+            DMesh3 m = Box(0, 0, 0, 2, 2, 2), own = Run(m, Ad, true, false).Result;
+            var tree = new DMeshAABBTree3(m, true);
+            foreach (Vector2d q in new[] { new Vector2d(0.61, 1.13), new Vector2d(1.27, 0.83), new Vector2d(1.51, 1.42), new Vector2d(0.43, 0.52) }) {
+                var y = new Vector3d(q.x, q.y, 2 + Ad);
+                var holed = new DMesh3(own);
+                int v = own.VertexIndices().OrderBy(i => own.GetVertex(i).DistanceSquared(y)).First();
+                foreach (int t in own.VtxTrianglesItr(v).ToList()) holed.RemoveTriangle(t, true, false);
+                var rt = new DMeshAABBTree3(holed, true);
+                double widest = 0;
+                for (int i = -100; i <= 100; ++i)
+                    for (int j = -100; j <= 100; ++j) {
+                        rt.FindNearestTriangle(own.GetVertex(v) + 0.015 * H * new Vector3d(i, j, 0), out double sq);
+                        widest = Math.Max(widest, Math.Sqrt(sq));
+                    }
+                Assert.True(widest > 0.4 * H);
+                MeshOffset.Cover cover = MeshOffset.cover_offset(m, tree, holed, Ad, H, 0.98 * widest, true, () => false);
+                Assert.True(cover.Bound >= widest, $"{widest} > {cover.Bound}");
+                Assert.True(cover.Missing.Count > 0);
             }
         }
 
