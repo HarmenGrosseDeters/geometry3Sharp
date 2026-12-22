@@ -61,6 +61,8 @@ namespace g3
         public const long DefaultMaxRerunWork = 19416710;
 
         /// <summary> the degenerate area of MeshRobustRepair.NotCleanReason, relative to the squared diagonal </summary>
+        /// <summary> MEASUREMENT BRANCH ONLY: false: the guard of master </summary>
+        public static bool UseCheckedPasses = true;
         const double DegenerateAreaRelative = 1e-12;
 
         /// <summary> region reruns after a rerun that exceeded the budget (each one adds the crossings it left to the region) </summary>
@@ -171,6 +173,7 @@ namespace g3
             DMesh3 again = new DMesh3(original);
             Remesher r2 = make(again);
             r2.PreventSelfIntersections = true;
+            r2.CheckedPasses = UseCheckedPasses && r2.GetType() == typeof(Remesher);      // (a subclass can keep state that a repeated pass would not restore)
             if (maxRerunWork > 0)
                 r2.Progress = new ProgressCancel(() => r2.GuardWork > maxRerunWork);
             run(r2);
