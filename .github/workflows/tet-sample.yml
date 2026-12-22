@@ -96,13 +96,8 @@ jobs:
           for id in $(cat benchmarks/TetMeshBenchmark/compare/surface-ids-inscope.txt); do
             k=$idx; idx=$((idx + 1)); [ $((k % 4)) -eq ${{ matrix.shard }} ] || continue
             f="$RUNNER_TEMP/meshes/$id.stl"
-            curl -fsS -L --retry 4 --retry-all-errors -m 600 -o "$f" "https://huggingface.co/datasets/Thingi10K/Thingi10K/resolve/main/raw_meshes/$id.stl" || { echo "$id,CDT,0,MISSING_MESH" >> out/surface-${{ matrix.shard }}.csv; continue; }
-            G3_FLIP=1e-6 G3_EXPORT="$RUNNER_TEMP/$id.tets" G3_DEADLINE_S=540 timeout -k 30 600 dotnet $REF mesh "$f" "$id" 400 20000 2>>"$RUNNER_TEMP/run.err" | grep "^$id," | tee -a out/cdt-${{ matrix.shard }}.csv
-            if [ -s "$RUNNER_TEMP/$id.tets" ]; then
-              line=$(G3_INSERT=1 G3_STOP=5 timeout -k 30 900 dotnet $TB tetfile "$RUNNER_TEMP/$id.tets" "$f" "$id" 2>>"$RUNNER_TEMP/run.err" | grep "^$id," | tail -n 1)
-              grep -E "^(census|bad),$id," "$RUNNER_TEMP/run.err" >> out/census-${{ matrix.shard }}.csv || true
-              echo "${line:-$id,CDT,0,NO_ROW}" | tee -a out/surface-${{ matrix.shard }}.csv
-            else echo "$id,CDT,0,NO_EXPORT" | tee -a out/surface-${{ matrix.shard }}.csv; fi
+            curl -fsS -L --retry 4 --retry-all-errors -m 600 -o "$f" "https://huggingface.co/datasets/Thingi10K/Thingi10K/resolve/main/raw_meshes/$id.stl" || { echo "$id,CDT,0,MISSING_MESH" >> out/final.csv; continue; }
+            bash benchmarks/TetMeshBenchmark/compare/flat_route.sh "$f" "$id" out "$RUNNER_TEMP" "$REF" "$TB"
             rm -f "$f" "$RUNNER_TEMP/$id.tets"
           done
       - uses: actions/upload-artifact@v4
