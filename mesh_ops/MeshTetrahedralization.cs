@@ -594,7 +594,7 @@ namespace gs
         internal int MaxFinerWrapTriangles = 400000;        // (the largest of 100 random models had below 330,000)
         internal int MaxFinerPoints = 400000;               // (points of the refinement: about 2.4 million tets, four times the largest of the 100)
         internal bool StopAtOpenings = true;                // (tests: off, the tries are meshed and judged)
-        string StopFinerTry(DMesh3 wrapped, double solid)
+        internal string StopFinerTry(DMesh3 wrapped, double solid)
         {
             // it encloses too little for the limit: it went through an opening of the input and is a thin shell along the surface (a guard for the time, Judge decides)
             if (StopAtOpenings && Math.Abs(TetMeshFidelity.SignedVolume(wrapped)) < (1 - (LimitOn(MaxVolumeError) ? Math.Min(MaxVolumeError, 0.5) : 0.05)) * solid) return "a finer wrap goes through an opening of the input and follows its surface from both sides (close the opening first, eg with MeshRobustRepair)";
@@ -615,7 +615,7 @@ namespace gs
                     ++ran;
                     RelativeAlpha = alpha * (ran == 1 ? 2.5 : 5); RelativeOffset = offset * (ran == 1 ? 4 : 25.0 / 3);
                     Fidelity = null;
-                    // (asked for the first wrap of the try only: with a local alpha a second one follows, and the result of the first counts then)
+                    // (asked in the first run of the try only: ComputeWithLocalRetry may run it again with a smoother alpha, and stopped there the first run would be lost)
                     bool asked = false; stopFinerTry = w => { if (asked) return null; asked = true; return StopFinerTry(w, solid); };
                     bool ok = ComputeCanonical();
                     if (Status == TetStatus.Cancelled) { best.Restore(this); Status = TetStatus.Cancelled; Counts["fidelity_retries"] = ran; return false; }
