@@ -8,6 +8,7 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 
 | Class / member | 1.0.324 | Now |
 |---|---|---|
+| `MeshOffset.Compute` (#3113) | The retry at the suggested cell ran on the dense grid where it fits `MaxGridNodes` | It runs on the sparse grid there too: same mesh and status, less time and memory; `UsedSparseGrid` is `true` |
 | `DMeshAABBTree3.Build()` (empty mesh / leaf count) | Bottom-up strategies built invalid root and queries threw; `TopDownLeafMaxTriCount < 2` stack-overflowed | Valid empty leaf with standard no-hit sentinels; `TopDownLeafMaxTriCount < 2` clamped to `2` |
 | `DMeshAABBTree3` tree-vs-tree queries (`TestIntersection`, `FindAllIntersections`, `FindNearestTriangles`) | Checked modification timestamp on receiver mesh only | Also rejects a modified or unbuilt argument tree before traversal; rebuild both trees after edits |
 | `DMeshAABBTree3` box padding (`FindNearestTriangle`, `NextBoxF`/`NextBoxDF`) | Fixed `6e-6` padding changed traversal order and tie winners across scales | Padded by `2^-40 * max(meshSize, originDist)`; bit-identical under `2^k` scaling; tighter boxes at unit scale |
