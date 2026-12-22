@@ -77,12 +77,38 @@ static partial class Program
     //  - zero at the source, finite exactly on the source's component, non negative
     //  - symmetry: the distance s -> t equals the distance t -> s (polyhedral)
     //  - the heat method against the polyhedral distance (its documented accuracy), determinism of both (a second run gives the same bits)
+    // edges whose two distances differ by more than the edge is long: impossible for geodesic distances
+    static int Lip(DMesh3 m, double[] d, double diag)
+    {
+        int bad = 0;
+        foreach (int e in m.EdgeIndices()) { Index2i ev = m.GetEdgeV(e); if (Math.Abs(d[ev.a] - d[ev.b]) > (m.GetVertex(ev.a) - m.GetVertex(ev.b)).Length + 1e-9 * diag) ++bad; }
+        return bad;
+    }
+
     static void Geodesic(DMesh3 mesh, double diag, ulong seed)
     {
         int n = mesh.MaxVertexID;
         var rng = new Rng(seed);
         int s = rng.Below(n), t = rng.Below(n);
         while (t == s && n > 1) t = rng.Below(n);
+        {   // lab (#3306): thin triangles, and master (no promotion) against the fix on the models that have one
+            var old = new PolyhedralGeodesicDistance(mesh) { LabNoPromote = true, CancelRequested = Deadline(budgetS) };
+            var sto = old.Compute(new[] { s });
+            row["thin_tris"] = old.LabThin; row["old_status"] = sto.ToString();
+            row["old_lipschitz"] = sto == PolyhedralGeodesicStatus.Ok ? Lip(mesh, old.Distance, diag) : -1;
+            if (old.LabThin == 0) return;
+            var fix = new PolyhedralGeodesicDistance(mesh) { CancelRequested = Deadline(budgetS) };
+            var stf = fix.Compute(new[] { s });
+            row["fix_status"] = stf.ToString(); row["fix_lipschitz"] = stf == PolyhedralGeodesicStatus.Ok ? Lip(mesh, fix.Distance, diag) : -1;
+            row["old_windows"] = old.Windows; row["fix_windows"] = fix.Windows;
+            if (sto == PolyhedralGeodesicStatus.Ok && stf == PolyhedralGeodesicStatus.Ok) {
+                double worst = 0;
+                foreach (int v in mesh.VertexIndices()) worst = Math.Max(worst, Math.Abs(old.Distance[v] - fix.Distance[v]) / diag);
+                row["old_fix_rel"] = worst;
+            }
+            return;
+        }
+#pragma warning disable CS0162
         double meanEdge = MeanEdge(mesh);
         row["mean_edge_over_diag"] = meanEdge / diag;
         double[] dij = Dijkstra(mesh, s);
