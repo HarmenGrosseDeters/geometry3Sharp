@@ -95,6 +95,8 @@ namespace gs
         public double VolumeIoU = double.NaN;
         /// <summary> with RepairOnRefusal: the input is an open tool of a Difference that may be a cutting surface (OpenShare above RepairOnRefusalMarkOpenShare) and was closed into a solid because the run with it as it is was refused </summary>
         public bool ClosedSurface;
+        /// <summary> with RepairOnRefusal: the copy was taken from RepairOnRefusalCache, no repair ran </summary>
+        public bool Reused;
     }
 
     /// <summary>

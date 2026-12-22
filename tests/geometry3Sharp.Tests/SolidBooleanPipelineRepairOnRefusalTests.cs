@@ -121,6 +121,116 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void TheCache_RepairsEachInputOnce_WithTheSameResults()
+        {
+            DMesh3 a = Defective(Workpiece(), "missing"), b = Defective(Tool(), "missing");
+            var cache = new SolidBooleanRepairCache();
+            int repairs = 0;
+            Func<Ops, SolidBooleanRepairCache, SolidBooleanPipeline> run = (op, c) => {
+                var p = new SolidBooleanPipeline(a, b, op) { RepairOnRefusal = true, RepairOnRefusalCache = c, RobustRepairSetupForTests = r => ++repairs };
+                Assert.True(p.Compute(), p.Error);
+                AssertSolid(p, Expected(op), 1e-12);
+                return p;
+            };
+            foreach (Ops op in new[] { Ops.Union, Ops.Intersection, Ops.Difference }) {
+                SolidBooleanPipeline alone = run(op, null);
+                repairs = 0;
+                SolidBooleanPipeline cached = run(op, cache);
+                Assert.Equal(op == Ops.Union ? 2 : 0, repairs);
+                AssertSameMesh(alone.Result, cached.Result);
+                Assert.Equal(2, cached.Report.RepairedInputs.Count);
+                for (int i = 0; i < 2; ++i) {
+                    SolidBooleanInputRepair x = alone.Report.RepairedInputs[i], y = cached.Report.RepairedInputs[i];
+                    Assert.Equal((x.Index, x.RepairPath, x.VolumeIoU, x.VolumeAfter, x.AreaAfter, x.TrianglesAfter), (y.Index, y.RepairPath, y.VolumeIoU, y.VolumeAfter, y.AreaAfter, y.TrianglesAfter));
+                    Assert.False(x.Reused);
+                    Assert.Equal(op != Ops.Union, y.Reused);
+                }
+            }
+            Assert.Equal(2, cache.Count);
+            cache.Clear();
+            Assert.Equal(0, cache.Count);
+            repairs = 0;
+            run(Ops.Union, cache);
+            Assert.Equal(2, repairs);
+        }
+
+        [Fact]
+        public void TheCache_DoesNotUseTheRepairOfAChangedInput()
+        {
+            DMesh3 b = Defective(Tool(), "missing");
+            var cache = new SolidBooleanRepairCache();
+            var p = new SolidBooleanPipeline(Workpiece(), b, Ops.Union) { RepairOnRefusal = true, RepairOnRefusalCache = cache };
+            Assert.True(p.Compute(), p.Error);
+            AssertSolid(p, 72, 1e-12);
+            foreach (int v in b.VertexIndices().ToArray())
+                if (b.GetVertex(v).z == 6)
+                    b.SetVertex(v, b.GetVertex(v) + 2 * Vector3d.AxisZ);
+            Assert.True(p.Compute(), p.Error);
+            AssertSolid(p, 80, 1e-12);
+            Assert.False(Assert.Single(p.Report.RepairedInputs).Reused);
+            Assert.Equal(2, cache.Count);       // (the old state of b is gone)
+            // a copy that somebody changed is not used either
+            Assert.True(p.Compute(), p.Error);
+            Assert.True(Assert.Single(p.Report.RepairedInputs).Reused);
+            DMesh3 copy = cache.Find(b).Repaired;
+            copy.SetVertex(copy.VertexIndices().First(), Vector3d.Zero);
+            Assert.True(p.Compute(), p.Error);
+            AssertSolid(p, 80, 1e-12);
+            Assert.False(Assert.Single(p.Report.RepairedInputs).Reused);
+        }
+
+        [Fact]
+        public void TheCache_KeepsARefusal_ButNoCancelledRepair_AndNotMoreThanItsCapacity()
+        {
+            DMesh3 a = Workpiece(), b = Defective(Tool(), "missing");
+            var cache = new SolidBooleanRepairCache();
+            int repairs = 0;
+            var p = new SolidBooleanPipeline(a, b, Ops.Union) { RepairOnRefusal = true, RepairOnRefusalCache = cache };
+            var cancel = new System.Threading.CancellationTokenSource();
+            p.Cancellation = cancel.Token;
+            p.RobustRepairSetupForTests = r => cancel.Cancel();
+            Assert.False(p.Compute());
+            Assert.Equal(PS.Cancelled, p.Status);
+            Assert.Equal(0, cache.Count);
+            p.Cancellation = System.Threading.CancellationToken.None;
+            p.RobustRepairSetupForTests = r => { if (++repairs == 2) { r.RepairF = m => m; r.ExactResolve = false; r.SolidifyResolution = 0; r.AlphaWrapFallback = false; } };
+            var changes = new List<string>();
+            for (int k = 0; k < 2; ++k) {
+                Assert.False(p.Compute());
+                Assert.Equal(PS.OpenInput, p.Status);
+                changes.Add(p.Report.Route.Last(x => x.Name == "RepairOnRefusal").Change);
+            }
+            Assert.Equal(2, repairs);
+            Assert.Contains("refused input 1", changes[0]);
+            Assert.Equal(changes[0], changes[1]);
+
+            var small = new SolidBooleanRepairCache(1);
+            var q = new SolidBooleanPipeline(a, b, Ops.Union) { RepairOnRefusal = true, RepairOnRefusalCache = small };
+            Assert.True(q.Compute(), q.Error);
+            Assert.Equal(1, small.Count);
+            Assert.Null(small.Find(a));
+            Assert.NotNull(small.Find(b));
+            Assert.Throws<ArgumentOutOfRangeException>(() => new SolidBooleanRepairCache(0));
+        }
+
+        [Fact]
+        public void TheCache_SharedByParallelPipelines_GivesTheSameResults()
+        {
+            DMesh3 a = Defective(Workpiece(), "missing"), b = Defective(Tool(), "missing");
+            var ops = new[] { Ops.Union, Ops.Intersection, Ops.Difference };
+            var alone = ops.Select(op => { var p = new SolidBooleanPipeline(a, b, op) { RepairOnRefusal = true }; Assert.True(p.Compute()); return p.Result; }).ToList();
+            var cache = new SolidBooleanRepairCache();
+            var got = new DMesh3[12];
+            System.Threading.Tasks.Parallel.For(0, got.Length, k => {
+                var p = new SolidBooleanPipeline(a, b, ops[k % 3]) { RepairOnRefusal = true, RepairOnRefusalCache = cache };
+                if (p.Compute()) got[k] = p.Result;
+            });
+            for (int k = 0; k < got.Length; ++k)
+                AssertSameMesh(alone[k % 3], got[k]);
+            Assert.Equal(2, cache.Count);
+        }
+
+        [Fact]
         public void ARunThatSucceeds_IsNotTouched()
         {
             // (a self-intersecting input: the boolean takes it, a repair would resolve it first)
