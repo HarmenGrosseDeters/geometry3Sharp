@@ -325,6 +325,9 @@ namespace geometry3Sharp.Tests
             }
             Assert.Contains("volume identity broken", Balance(1e-5));   // (the library's default, the bound of the survey before)
             Assert.Equal("", Balance(0));
+            // the lower side is pinned as a number: on the terrain list a tenth of it leaves a needle that the repair cannot remove (one chunk more fails); 3,693 random tips
+            // of this block gave no such case, so there is no procedural one
+            Assert.Equal(1e-6, SurveyReconciliation.RoundingDisplacement);
         }
 
         [Fact]
