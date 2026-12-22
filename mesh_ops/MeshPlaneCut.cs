@@ -113,11 +113,14 @@ namespace g3
 		/// <summary>
 		/// Split the edges that cross the plane, remove the triangles on the positive side, and find the cut
 		/// boundary loops/spans (CutLoops, CutSpans, CutLoopsFailed, FoundOpenSpans). Modifies Mesh in place.
+		/// A triangle that lies in the plane is kept, except on a closed mesh (without CutFaceSet) where its normal points
+		/// against PlaneNormal: the solid it bounds is on the removed side, so it would be left as a sheet without a volume.
 		/// Returns true; throws an Exception if an edge split fails.
 		/// </summary>
 		public virtual bool Cut()
 		{
 			double invalidDist = double.MinValue;
+			bool closedInput = CutFaceSet == null && Mesh.IsClosed();
 
             MeshEdgeSelection CutEdgeSet = null;
             MeshVertexSelection CutVertexSet = null;
@@ -218,6 +221,8 @@ namespace g3
 				}
 			}
 
+            bool OnPlane(int vid) => vid >= MaxVID || signs[vid] == 0;    // (a new vertex of an edge split is on the plane)
+
             // remove one-rings of all positive-side vertices. 
             IEnumerable<int> vertexSet = Interval1i.Range(MaxVID);
             if (CutVertexSet != null)
@@ -226,6 +231,16 @@ namespace g3
 				if (signs[vid] > 0 && Mesh.IsVertex(vid))
 					Mesh.RemoveVertex(vid, true, false);
 			}
+
+            // (#3325) on a closed mesh, a triangle in the plane that faces the kept side has the solid on the removed side:
+            // kept, it stays as a sheet that FillHoles caps a second time
+            if (closedInput) {
+                foreach (int tid in new List<int>(Mesh.TriangleIndices())) {
+                    Index3i t = Mesh.GetTriangle(tid);
+                    if (OnPlane(t.a) && OnPlane(t.b) && OnPlane(t.c) && Mesh.GetTriNormal(tid).Dot(PlaneNormal) < 0)
+                        Mesh.RemoveTriangle(tid, true, false);
+                }
+            }
 
             // collapse degenerate edges if we got em
             if (CollapseDegenerateEdgesOnCut) {
