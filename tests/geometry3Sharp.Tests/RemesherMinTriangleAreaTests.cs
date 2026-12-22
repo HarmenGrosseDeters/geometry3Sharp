@@ -217,6 +217,78 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", Invariance.Difference(Run(1e-12), m));
         }
 
+        // a hexagonal patch around the edge uv, and a far triangle that makes the floor (1e-12 of the squared diagonal) larger than the patch:
+        // the collapse of uv to its midpoint keeps the triangles well shaped, and shrinks some of them
+        static DMesh3 CollapsePatch()
+        {
+            var m = new DMesh3();
+            Vector3d[] p = { new Vector3d(0, 0, 0), new Vector3d(1, 0, 0), new Vector3d(0.5, 0.9, 0), new Vector3d(-0.5, 1.3, 0), new Vector3d(-1, 0, 0),
+                new Vector3d(-0.5, -0.9, 0), new Vector3d(0.5, -0.9, 0), new Vector3d(1.5, -0.9, 0), new Vector3d(2, 0, 0), new Vector3d(1.5, 0.9, 0),
+                new Vector3d(1e7, 0, 0), new Vector3d(1e7 + 10, 0, 0), new Vector3d(1e7, 10, 0) };
+            foreach (var v in p) m.AppendVertex(v);
+            int[] t = { 0,1,2, 0,2,3, 0,3,4, 0,4,5, 0,5,6, 1,0,6, 1,6,7, 1,7,8, 1,8,9, 1,9,2, 10,11,12 };
+            for (int i = 0; i < t.Length; i += 3) m.AppendTriangle(t[i], t[i + 1], t[i + 2]);
+            return m;
+        }
+
+        [Fact]
+        public void CollapseBelowTheFloor_IsRefusedWithTheFloorOnly()
+        {
+            Func<double, int> trianglesAfter = rel => {
+                DMesh3 m = CollapsePatch();
+                var r = new Remesher(m) { MinTriangleAreaRelative = rel, MinTriangleQuality = 0.2 };
+                r.EnableSplits = false; r.EnableFlips = false; r.EnableSmoothing = false;
+                r.MinEdgeLength = 2.5; r.MaxEdgeLength = 100;
+                // only the edge uv is short enough to collapse: the field asks for a tiny length everywhere else
+                r.TargetEdgeLengthF = v => v.Distance(new Vector3d(0.5, 0, 0)) < 1e-7 ? 100 : 1e-9;
+                r.BasicRemeshPass();
+                return m.TriangleCount;
+            };
+            Assert.Equal(9, trianglesAfter(0));
+            Assert.Equal(11, trianglesAfter(1e-12));
+        }
+
+        // (the floor is taken from the bounds of each pass: here the mesh grows by 1000 between two passes of one instance)
+        [Fact]
+        public void TheFloorIsTakenAgainInEveryPass()
+        {
+            DMesh3 m = Bipyramid(1e-3);
+            var r = FlipsOnly(m, 1e-12);
+            r.EnableFlips = false;
+            r.BasicRemeshPass();
+            MeshTransforms.Scale(m, 1000);
+            r.EnableFlips = true;
+            for (int i = 0; i < 3; i++) r.BasicRemeshPass();
+            Assert.Equal(0, BelowFloor(m));
+        }
+
+        // what the floored procedure does: the later reruns have the floor, a larger floor of the caller stays, a defect of the first result is
+        // allowed in the repeat, and the report names the remesher that made the mesh
+        [Theory]
+        [InlineData(0.0, false)]
+        [InlineData(1e-10, false)]
+        [InlineData(0.0, true)]
+        public void GuardedRemesh_FlooredProcedure_RerunsWithTheFloor(double callersFloor, bool bothHaveADefect)
+        {
+            DMesh3 m = Bipyramid();
+            var calls = new List<(double, bool)>();
+            Action<Remesher> run = r => {
+                calls.Add((r.MinTriangleAreaRelative, r.PreventSelfIntersections));
+                double floor = r.MinTriangleAreaRelative;
+                if (callersFloor > 0 && floor == callersFloor && calls.Count == 1) r.MinTriangleAreaRelative = 0;
+                Passes(r);
+                if (bothHaveADefect) r.Mesh.ReverseTriOrientation(0);
+                if (calls.Count == 2) r.Mesh.SetVertex(0, new Vector3d(0, 0, -3));      // (the unguarded floored run ends with crossings)
+                r.MinTriangleAreaRelative = floor;
+            };
+            GuardedRemesh.Run(m, x => FlipsOnly(x, callersFloor), run, 0, 0, out long work, out GuardedRemeshReport report);
+            double used = Math.Max(callersFloor, 1e-12);
+            Assert.Equal(new[] { (callersFloor, false), (used, false), (used, true) }, calls);
+            Assert.True(report.AreaFloorUsed);
+            Assert.Equal(0, BelowFloor(m));
+            Assert.False(MeshRepairMetrics.HasSelfIntersections(m));
+        }
+
         // the rule on one quad (a, b the edge; c, d opposite): a new triangle below the floor refuses the flip unless it is not smaller than the smaller old one
         static bool Rejects(Vector3d a, Vector3d b, Vector3d c, Vector3d d, double floor)
         {
@@ -238,6 +310,8 @@ namespace geometry3Sharp.Tests
             Assert.False(Rejects(a, b, c, d, 1e-15));
             // an ordinary quad: accepted
             Assert.False(Rejects(new Vector3d(0, 0, 0), new Vector3d(2, 0, 0), new Vector3d(1, 1, 0), new Vector3d(1, -1, 0), 1e-10));
+            // the tiny triangle at the other end of the edge (a)
+            Assert.True(Rejects(b, a, c, d, 1e-10));
             // the old pair is already smaller than the new triangle (both below the floor): the flip does not make it worse, accepted
             Assert.False(Rejects(new Vector3d(0, 0, 0), new Vector3d(1e-7, 0, 0), new Vector3d(5e-8, 1e-9, 0), new Vector3d(5e-8, -1e-9, 0), 1e-10));
             // a NaN area never refuses

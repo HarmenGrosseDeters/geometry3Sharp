@@ -38,6 +38,9 @@ namespace geometry3Sharp.Tests
             var m = new DMesh3(input);
             var st = GuardedRemesh.Run(m, Make(input, 0.8), Passes, 0);
             Assert.Equal(GuardedRemeshStatus.GuardedRerun, st);
+            // the kept remesher (the source of the report's counters) is the one of the rerun
+            GuardedRemesh.run_kept(new DMesh3(input), Make(input, 0.8), Passes, 0, 0, out long _, out Remesher rerun);
+            Assert.True(rerun.PreventSelfIntersections);
             Assert.Equal(0, MeshRepairMetrics.SelfIntersections(m));
             Assert.Equal("", Invariance.Difference(Plain(input, 0.8, true), m));
         }
@@ -205,6 +208,7 @@ namespace geometry3Sharp.Tests
             var m = new DMesh3(plain);
             Remesher last = null;
             Assert.True(GuardedRemesh.RegionRerun(m, input, Make(input, 0.8), run, long.MaxValue, Edge, ref last));
+            Assert.NotNull(last.GuardBoxes);       // (the kept remesher is the region rerun's)
             Assert.Equal(2, rounds);
             Assert.False(MeshRepairMetrics.HasSelfIntersections(m));
             // never clean: every round is used, and the mesh stays as it was
