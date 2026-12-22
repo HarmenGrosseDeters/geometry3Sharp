@@ -1,4 +1,4 @@
-import json, os, sys, tempfile, unittest
+import contextlib, io, json, os, sys, tempfile, unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import lost_surface as ls
 
@@ -10,7 +10,7 @@ def arm(**k):
 
 
 def row(case="a", which="web", closed=True, decided=1.0, **arms):
-    r = {"case": case, "set": which, "verdict": "done", "closed": closed, "decided": decided, "def": arm(), "grid": arm()}
+    r = {"case": case, "id": case, "n": 0, "set": which, "verdict": "done", "closed": closed, "decided": decided, "def": arm(), "grid": arm()}
     r.update(arms)
     return r
 
@@ -42,6 +42,8 @@ class Tests(unittest.TestCase):
             c = canaries()
             c[i][a][k] = v
             self.assertFalse(ls.canaries_ok(c))
+            self.assertFalse(ls.canaries_ok(c + canaries()))     # (a wrong part is not hidden by a right one)
+            self.assertFalse(ls.canaries_ok(canaries() + c))
 
     def test_plan_and_summary(self):
         with tempfile.TemporaryDirectory() as d:
@@ -56,9 +58,23 @@ class Tests(unittest.TestCase):
             self.assertEqual([c["set"] for c in cases], ["canary", "canary"] + ["thingi", "web"] * 3)
             self.assertEqual([c["id"] for c in cases[:2]], ls.CANARIES)
             with open(p, "w") as f:
-                for r in canaries() + [row(), row("b", **{"def": arm(vis_lost=0.2, marked=True)}), {"case": "c", "set": "web", "verdict": "timeout"}]:
+                for r in canaries() + [row(), row("b", **{"def": arm(vis_lost=0.2, marked=True)}), {"case": "c", "id": "c", "n": 2, "set": "web", "verdict": "timeout"}]:
                     f.write(json.dumps(r) + "\n")
             self.assertTrue(ls.summary([p]))
+
+    def test_first_60_in_the_order_of_the_list(self):
+        rows = [row(f"m{n}", **{"def": arm(marked=n >= 60)}) for n in range(70)]
+        for n, r in enumerate(rows):
+            r["n"] = n
+        with tempfile.TemporaryDirectory() as d:
+            parts = [os.path.join(d, f"{i}.jsonl") for i in range(2)]
+            for i, p in enumerate(parts):
+                with open(p, "w") as f:
+                    f.writelines(json.dumps(r) + "\n" for r in canaries() + rows[i::2])
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertTrue(ls.summary(parts[::-1]))
+            self.assertIn("first 60 right results: 0 marked, at most 4.9%", out.getvalue())
 
 
 if __name__ == "__main__":

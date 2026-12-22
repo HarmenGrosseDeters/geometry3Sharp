@@ -17,3 +17,25 @@ Both must come out as below, else `summary` exits with 1 and the run is invalid.
 |---|---|
 | `canary-wall` (box and thin plate) | `def`: `PassThrough`, not marked. `grid`: `Solidify`, marked, `parts_lost` 1 (share 0.2515) |
 | `canary-soup` (sphere, a fifth of the triangles missing) | `def`: `Solidify`, `vis_lost` above 0.01 (0.0646), not marked: the surface lies inside the result, which bulges over it |
+
+## The registered check, by hand (Windows, Linux or macOS)
+
+Needs git, the .NET 10 SDK, Python 3.8 or newer (standard library only) and about 5 GB of free disk. `<commit>` is the full SHA of the registration; `<work>`
+is a new, empty folder outside the repository. On Windows `python` may be called `py -3`.
+
+1. `git fetch origin <commit>` and `git worktree add --detach <work>/src <commit>`; run the other steps in `<work>/src`. `git rev-parse HEAD` must print `<commit>`.
+2. `dotnet build benchmarks/LostSurfaceRun/LostSurfaceRun.csproj -c Release`
+3. `python -I benchmarks/LostSurfaceRun/lost_surface.py plan <work>/cases.jsonl --set both --count 60`
+   writes the list: 2 canaries, then 120 models (60 Thingi10K, 60 web, alternating). The list is fixed; do not replace or reorder models.
+4. `python -I benchmarks/LostSurfaceRun/lost_surface.py fetch <work>/data <work>/cases.jsonl`
+   downloads from huggingface.co and waits by itself where the server asks for it. Called again it fetches only what is missing. A model it reports as "not fetched" stays in the list.
+5. `python -I benchmarks/LostSurfaceRun/lost_surface.py run <work>/cases.jsonl <work>/data <work>/rows.jsonl --timeout 600`
+   runs one model at a time, each in its own process with at most 600 s, and writes one row each. The canaries come first: if step 6 says they are wrong, stop and
+   report it. Stopped or restarted, the same command goes on after the last row. Keep the machine on mains power.
+6. `python -I benchmarks/LostSurfaceRun/lost_surface.py summary <work>/rows.jsonl`
+   must begin with `Canaries: as expected`. Its second line is the registered count. The exit code is 1 if a canary is missing or wrong.
+7. Upload `rows.jsonl` and the output of step 6, nothing else. A row holds the model id, counts, shares and times, no path, user or machine name and no mesh. Then
+   remove `<work>` (`git worktree remove <work>/src`, then the folder): the models have their own licences and are never committed or passed on.
+
+To go faster, split step 5: `plan ... --shard I --shards K` writes part I (0 to K-1) of the list, each with both canaries. Run each part with its own cases and rows
+file, at most one part per 4 CPU cores and 4 GB of memory, and give `summary` all rows files. Do not change the code, the limits or the timeout, and do not judge results by eye.

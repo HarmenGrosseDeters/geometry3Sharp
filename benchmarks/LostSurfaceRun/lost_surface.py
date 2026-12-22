@@ -27,7 +27,9 @@ def plan(out, which, count, first, max_tris, shard, shards):
         pool = [c for pair in zip(models("thingi", count, first, max_tris), models("web", count, first, max_tris)) for c in pair]
     else:
         pool = models(which, count, first, max_tris)
-    cases = [{"case": c, "set": "canary", "id": c} for c in CANARIES] + pool[shard::shards]
+    for n, c in enumerate(pool):     # (the place in the whole list: the registered count goes by it, also where the list ran in parts)
+        c["n"] = n
+    cases = [{"case": c, "set": "canary", "id": c, "n": -1} for c in CANARIES] + pool[shard::shards]
     with open(out, "w") as f:
         for c in cases:
             f.write(json.dumps(c) + "\n")
@@ -93,7 +95,7 @@ def run(cases, d, out, timeout, tool):
         except subprocess.TimeoutExpired as e:
             err = e.stderr.decode("utf-8", "replace") if isinstance(e.stderr, bytes) else (e.stderr or "")
             r = {"verdict": "timeout", "timeout_s": timeout, "arms_done": err.count("arm_done")}
-        r.update({"case": c["case"], "id": c["id"], "set": c["set"], "wall_s": round(time.time() - t0, 1)})
+        r.update({"case": c["case"], "id": c["id"], "n": c["n"], "set": c["set"], "wall_s": round(time.time() - t0, 1)})
         with open(out, "a") as f:
             f.write(json.dumps(r) + "\n")
         print("row| " + json.dumps(r), flush=True)
@@ -122,16 +124,18 @@ def upper(k, n):
 
 
 def canaries_ok(rows):
-    by = {r["case"]: r for r in rows if r["set"] == "canary"}
-    if set(by) != set(CANARIES) or any(r["verdict"] != "done" for r in by.values()):
-        return False
-    w, s = by["canary-wall"], by["canary-soup"]
+    """both canaries are there, and every row of them is right (a list that ran in parts has them in each part)"""
+    walls, soups = ([r for r in rows if r["set"] == "canary" and r["case"] == c] for c in CANARIES)
+    return bool(walls and soups) and all(r["verdict"] == "done" for r in walls + soups) and all(canary_pair_ok(w, s) for w in walls for s in soups)
+
+
+def canary_pair_ok(w, s):
     return (w["def"]["path"] == "PassThrough" and not w["def"]["marked"] and w["grid"]["path"] == "Solidify" and w["grid"]["marked"] and w["grid"]["parts_lost"] == 1
             and s["def"]["path"] == "Solidify" and not s["def"]["marked"] and s["def"]["vis_lost"] > 0.01)
 
 
 def summary(paths):
-    rows = tf.load_rows(paths)
+    rows = sorted(tf.load_rows(paths), key=lambda r: r["n"])
     ok = canaries_ok(rows)
     print("Canaries:", "as expected" if ok else "**WRONG OR MISSING, the run is invalid**")
     # (the registered bar: false marks of the default repair among the first 60 right results in the order of the list, both sets together)
