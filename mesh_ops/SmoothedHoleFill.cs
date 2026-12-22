@@ -300,8 +300,8 @@ namespace gs
         /// <summary>
         /// Remove the slivers (HasSliver) of the fill whose three points lie on a line: flip the longest edge (a,c) of (a,b,c), where b lies on that edge up to a
         /// millionth of its length. The two triangles (a,c,d) and (a,b,c) become (a,b,d) and (b,c,d), which cover (a,c,d) again: the surface moves by at most the altitude
-        /// of the sliver. Not possible, and left as it is: the longest edge belongs to the input too, the edge (b,d) exists, or the flip would give another sliver
-        /// that is no better, or a fold. Every flip raises the smaller flatness of its two triangles, so the loop ends. Triangle ids are kept.
+        /// of the sliver. Not possible, and left as it is: the longest edge belongs to the input too, the edge (b,d) exists, or the flip would leave a sliver or a fold.
+        /// Every flip takes away a sliver and makes none, so the loop ends. Triangle ids are kept.
         /// </summary>
         /// <returns> the number of slivers left </returns>
         internal static int RemoveFlatCaps(DMesh3 mesh, int[] tris)
@@ -318,23 +318,9 @@ namespace gs
             fill = new HashSet<int>(tris);
             work.Sort();
             // (a flip can make its neighbour possible, as in a chain of points on one line: passes until nothing changes)
-            for (bool changed = true; changed; ) {
-                changed = false;
-                List<int> left = new List<int>();
-                foreach (int tid in work) {
-                    if (try_flip_cap(mesh, tid, fill, out int other)) {
-                        changed = true;
-                        foreach (int t in new[] { tid, other }) {
-                            mesh.GetTriVertices(t, ref a, ref b, ref c);
-                            if (!(flatness(a, b, c, out _) >= FlatLimit) && left.Contains(t) == false) left.Add(t);
-                        }
-                    } else {
-                        mesh.GetTriVertices(tid, ref a, ref b, ref c);
-                        if (!(flatness(a, b, c, out _) >= FlatLimit) && left.Contains(tid) == false) left.Add(tid);
-                    }
-                }
-                left.Sort();
-                work = left;
+            for (int before = work.Count + 1; work.Count > 0 && work.Count < before; ) {
+                before = work.Count;
+                work.RemoveAll(tid => try_flip_cap(mesh, tid, fill));
             }
             return work.Count;
         }
@@ -403,30 +389,22 @@ namespace gs
             return FillIsSound(Mesh, tris);
         }
 
-        static bool try_flip_cap(DMesh3 mesh, int tid, HashSet<int> fill, out int other)
+        static bool try_flip_cap(DMesh3 mesh, int tid, HashSet<int> fill)
         {
-            other = DMesh3.InvalidID;
             Index3i t = mesh.GetTriangle(tid);
-            Vector3d p0 = mesh.GetVertex(t.a), p1 = mesh.GetVertex(t.b), p2 = mesh.GetVertex(t.c);
-            double flat = flatness(p0, p1, p2, out int j);
-            if (flat >= FlatLimit) return false;            // (a flip of a neighbour has mended it)
+            flatness(mesh.GetVertex(t.a), mesh.GetVertex(t.b), mesh.GetVertex(t.c), out int j);
             int eid = mesh.GetTriEdge(tid, j);
             Index2i et = mesh.GetEdgeT(eid);
-            other = (et.a == tid) ? et.b : et.a;
+            int other = (et.a == tid) ? et.b : et.a;
             if (other == DMesh3.InvalidID || fill.Contains(other) == false) return false;
             int va = t[j], vc = t[(j + 1) % 3], vb = t[(j + 2) % 3];
             Index3i o = mesh.GetTriangle(other);
             int vd = (o.a != va && o.a != vc) ? o.a : (o.b != va && o.b != vc) ? o.b : o.c;
-            if (vd == vb) return false;
             Vector3d a = mesh.GetVertex(va), b = mesh.GetVertex(vb), c = mesh.GetVertex(vc), d = mesh.GetVertex(vd);
-            double flatO = flatness(c, a, d, out _);
-            double flat1 = flatness(a, d, b, out _), flat2 = flatness(d, c, b, out _);
-            if (!(Math.Min(flat1, flat2) > Math.Min(flat, flatO))) return false;
-            // no fold: both new triangles face as the neighbour does (it has an area, or there is nothing to compare with yet)
-            if (flatO >= FlatLimit) {
-                Vector3d n = facing(c, a, d);
-                if (!(facing(a, d, b).Dot(n) > 0) || !(facing(d, c, b).Dot(n) > 0)) return false;
-            }
+            // both new triangles have an area, and face as the neighbour does (a neighbour that is a sliver itself has to go first)
+            if (!(flatness(c, a, d, out _) >= FlatLimit) || !(flatness(a, d, b, out _) >= FlatLimit) || !(flatness(d, c, b, out _) >= FlatLimit)) return false;
+            Vector3d n = facing(c, a, d);
+            if (!(facing(a, d, b).Dot(n) > 0) || !(facing(d, c, b).Dot(n) > 0)) return false;
             return mesh.FlipEdge(eid, out _) == MeshResult.Ok;
         }
 

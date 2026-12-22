@@ -142,6 +142,23 @@ namespace geometry3Sharp.Tests
             Assert.True(m.CheckValidity(true, FailMode.ReturnOnly));
         }
 
+        // points on one oblique line: their areas are rounding errors, which differ with the order of the points. A flip "for the better" went back and forth for ever
+        [Fact]
+        public void Flip_EndsWhereAllAreasAreRoundingErrors()
+        {
+            var r = new Random(5);
+            for (int k = 0; k < 2000; ++k) {
+                Vector3d o = new Vector3d(r.NextDouble(), r.NextDouble(), r.NextDouble()), d = new Vector3d(r.NextDouble(), r.NextDouble(), r.NextDouble());
+                int n = 4 + r.Next(5);
+                var m = new DMesh3();
+                foreach (double t in Enumerable.Range(0, n).Select(i => r.NextDouble()).ToArray()) m.AppendVertex(o + t * d);
+                for (int i = 2; i < n; ++i) m.AppendTriangle(0, i - 1, i);
+                int[] all = m.TriangleIndices().ToArray();
+                Assert.Equal(n - 2, SmoothedHoleFill.RemoveFlatCaps(m, all));
+                Assert.Equal(n - 2, m.TriangleCount);
+            }
+        }
+
         [Fact]
         public void Flip_LeavesInputEdgesAndExistingEdgesAlone()
         {
@@ -177,10 +194,22 @@ namespace geometry3Sharp.Tests
             DMesh3 m = Mesh(1, new double[,] { { 0, 0, 0 }, { 1, 0, 0 }, { 3, 0, 0 }, { 2, 0, 0 } }, 0, 1, 2, 0, 2, 3);
             Assert.Equal(2, SmoothedHoleFill.RemoveFlatCaps(m, new[] { 0, 1 }));
             Assert.NotEqual(DMesh3.InvalidID, m.FindEdge(0, 2));
-            // the point 1 is above the line 0-3, so the triangle (0,3,1) of the flip would face down
-            m = Mesh(1, new double[,] { { 0, 0, 0 }, { 0.1, 0.9e-6, 0 }, { 1, 0, 0 }, { 0.7, 1.35e-6, 0 } }, 0, 1, 2, 0, 2, 3);
-            Assert.Equal(1, SmoothedHoleFill.RemoveFlatCaps(m, new[] { 0, 1 }));
-            Assert.NotEqual(DMesh3.InvalidID, m.FindEdge(0, 2));
+            foreach (bool mirrored in new[] { false, true }) {
+                double X(double x) => mirrored ? 1 - x : x;
+                void Stays(int slivers, double bx, double by, double dx, double dy)
+                {
+                    DMesh3 q = Mesh(1, new double[,] { { X(0), 0, 0 }, { X(bx), by, 0 }, { X(1), 0, 0 }, { X(dx), dy, 0 } }, mirrored ? new[] { 2, 1, 0, 2, 0, 3 } : new[] { 0, 1, 2, 0, 2, 3 });
+                    Assert.Equal(slivers, SmoothedHoleFill.CountSlivers(q, new[] { 0, 1 }));
+                    Assert.Equal(slivers, SmoothedHoleFill.RemoveFlatCaps(q, new[] { 0, 1 }));
+                    Assert.NotEqual(DMesh3.InvalidID, q.FindEdge(0, 2));
+                }
+                // the point 1 is above the line 0-3, so the triangle (0,3,1) of the flip would face down
+                Stays(1, 0.1, 0.9e-6, 0.7, 1.35e-6);
+                // the point 1 is so close to the point 0 that the flip would leave a needle
+                Stays(1, 1e-7, 0, 0.5, 1);
+                // the neighbour is a sliver, too
+                Stays(2, 0.1, -0.9e-6, 0.1, 0.9e-6);
+            }
         }
 
         // a square 0..3 of the fill below the input edge 0-1 (input triangle 0 1 5), with the fill vertex 4 on that edge
