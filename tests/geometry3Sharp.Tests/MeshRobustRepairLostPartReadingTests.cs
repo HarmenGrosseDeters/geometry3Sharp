@@ -56,6 +56,19 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // every part is there, but the result has not the volume of the input (3 of the 9 such refusals of Thingi10K, a coarse fallback): refused as before
+        [Fact]
+        public void AResultWithAnotherVolume_StaysRefused()
+        {
+            // cells of a tenth of the body: every part is there, 990 of 996 of the volume
+            var r = new MeshRobustRepair(Hollow(2.5, true)) { ExactResolve = false, NoClusterRepair = true, AlphaWrapFallback = false, SolidifyResolution = 10, MinVolumeIoU = 0.999 };
+            Assert.False(r.Apply(), "V " + Invariance.Volume(r.Mesh));
+            Assert.Contains("is lost", r.ResultReason);
+            Assert.Equal(MeshRobustRepair.ResultPaths.Solidify, r.ResultPath);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh));
+            Assert.InRange(Invariance.Volume(r.Mesh), 980, 992);
+        }
+
         // a hollow whose wall has both orientations: the sides along z turned
         static DMesh3 Mixed(double cx, double cz, double half)
         {

@@ -2682,8 +2682,12 @@ namespace gs
             if (consistent == null)
                 return true;
             WindingContouring.OrientedCopy(consistent, out int turnedByNesting);
-            return turnedByNesting > 0
-                || MeshRepairMetrics.LostComponents(new MeshRepairMetrics.SolidReference(withoutFlat), resultSolid.Inside, relativeToLargest: true) > 0;
+            if (turnedByNesting > 0)
+                return true;
+            // (and only a result whose solid is that of the reading: a fallback on an open input can keep a piece of every part and lose a third of the solid)
+            var reading = new MeshRepairMetrics.SolidReference(withoutFlat);
+            return MeshRepairMetrics.LostComponents(reading, resultSolid.Inside, relativeToLargest: true) > 0
+                || MeshRepairMetrics.VolumeIoUAtLeast(reading, resultSolid, MinVolumeIoU, out double _, useCells: SampleCellsInVolumeCheck, childBudget: SampleCellsChildBudget) == false;
         }
 
         // "" if the solid of res agrees with the input's (IoU at least MinVolumeIoU, no component lost), otherwise why not
