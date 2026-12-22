@@ -18,20 +18,36 @@ public static class ThinWallCorrection
     /// <summary>The walls are aimed a little above the limit: a face takes the mean of its samples.</summary>
     private const double Aim = 1.05;
 
-    /// <summary>Printable once its thin walls are thickened at the given size (0: the size the file is read at)? Judged against the input as it is, limits unchanged. Null unless the walls are the only thing that is wrong.</summary>
-    public static (bool Printable, string Reason)? Try(DMesh3 input, DMesh3 repaired, PrintableCheck.Result asIs, double atSizeMm = 0)
+    /// <summary>Part: null unless it is printable. Reason: what the last attempt failed on, or "" . By: "faces" (only the thin walls grew) or "offset" (the whole part did).</summary>
+    public sealed record Result(DMesh3? Part, string Reason, string By);
+
+    /// <summary>
+    /// The part with walls that are thick enough, at the size it is given in, judged against the input as it is with the unchanged limits. Null unless
+    /// the walls are the only thing that is wrong. Where the grown faces fold into each other (a mesh finer than the way they go), the whole part is
+    /// offset instead, by what the 5 % thinnest walls miss.
+    /// </summary>
+    public static Result? Try(DMesh3 input, DMesh3 part, PrintableCheck.Result asIs, string[]? ways = null)
     {
         if (asIs.Reason != "too_thin") return null;
-        double extent = repaired.GetBounds().MaxDim, wall = PrintableCheck.MinWallMm;
-        if (atSizeMm > 0)
-            (input, repaired) = (SizeCorrection.Scaled(input, atSizeMm / extent), SizeCorrection.Scaled(repaired, atSizeMm / extent));
-        else
-            wall *= extent / asIs.SizeMm;
-        var sw = Stopwatch.StartNew();
-        DMesh3? thick = Thicken(repaired, wall, () => sw.Elapsed.TotalSeconds > BudgetSeconds);
-        if (thick == null) return (false, "not_resolved");
-        PrintableCheck.Result r = PrintableCheck.Judge(input, thick);
-        return (r.Printable, r.Reason);
+        double unit = part.GetBounds().MaxDim / asIs.SizeMm, wall = PrintableCheck.MinWallMm * unit;
+        string reason = "not_resolved";
+        foreach (string by in ways ?? ["faces", "offset"])
+        {
+            var sw = Stopwatch.StartNew();
+            bool Late() => sw.Elapsed.TotalSeconds > BudgetSeconds;
+            DMesh3? thick = by == "faces" ? Thicken(part, wall, Late) : Offset(part, 0.5 * (Aim * wall - asIs.ThinWallMm * unit), Late);
+            if (thick == null) continue;
+            reason = PrintableCheck.Judge(input, thick).Reason;
+            if (reason == "") return new Result(thick, "", by);
+        }
+        return new Result(null, reason, "");
+    }
+
+    private static DMesh3? Offset(DMesh3 part, double distance, Func<bool> cancel)
+    {
+        var offset = new MeshOffset(part, distance) { RelativeCellSize = 0.5, CancelF = cancel };
+        offset.Compute();
+        return offset.ResultStatus == MeshOffset.Status.Success && Oracles.MeshCleanlinessOracle.Check(offset.Result).Clean ? offset.Result : null;
     }
 
     /// <summary>A thickened copy of a clean solid, clean again, or null if nothing was thin or the grown walls could not be resolved.</summary>

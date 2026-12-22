@@ -256,9 +256,20 @@ public sealed class UsabilityTests
     {
         DMesh3 plate = Box(0, 0, 0, 40 * scale, 40 * scale, 0.04 * scale);
         PrintableCheck.Result asIs = Judge(plate, plate);
-        Assert.Equal((true, ""), ThinWallCorrection.Try(plate, plate, asIs));
-        Assert.Equal((true, ""), ThinWallCorrection.Try(plate, plate, asIs, 200));   // 0.2 mm there, still too thin
+        Assert.Equal(("", "faces"), (ThinWallCorrection.Try(plate, plate, asIs)!.Reason, ThinWallCorrection.Try(plate, plate, asIs)!.By));
         Assert.Null(ThinWallCorrection.Try(plate, plate, asIs with { Reason = "shape_lost" }));
+    }
+
+    [Fact]
+    public void ThinWallCorrection_TheOffsetIsAsWideAsTheThinWallsNeed()
+    {
+        // the second attempt on its own: walls of 0.2 mm get 0.42 mm, so every side moves by 0.11 mm
+        DMesh3 part = Append(Box(0, 0, 0, 14, 4, 3), Box(0, 0, 4, 8, 4, 4.2));
+        ThinWallCorrection.Result r = ThinWallCorrection.Try(part, part, Judge(part, part), ["offset"])!;
+        Assert.Equal(("", "offset"), (r.Reason, r.By));
+        Assert.True(Judge(part, r.Part!).Printable);
+        Assert.Equal(14.22, r.Part!.GetBounds().Width, 1);
+        Assert.Equal(4.31, r.Part!.GetBounds().Max.z, 1);
     }
 
     [Fact]

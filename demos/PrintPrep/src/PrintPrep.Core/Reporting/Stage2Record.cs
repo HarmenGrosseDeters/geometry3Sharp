@@ -236,6 +236,10 @@ public sealed class Stage2Record
     [JsonPropertyName("not_printable_thickened_reason")]
     public string? NotPrintableThickenedReason { get; set; }
 
+    // "faces": only the thin walls moved; "offset": the whole part
+    [JsonPropertyName("thickened_by")]
+    public string? ThickenedBy { get; set; }
+
     [JsonPropertyName("printable_scaled_thickened")]
     public bool? PrintableScaledThickened { get; set; }
 
