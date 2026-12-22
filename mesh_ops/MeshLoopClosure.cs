@@ -180,19 +180,25 @@ namespace g3
         internal bool IsAcceptable(DMesh3 before)
         {
             HashSet<int> closed = new HashSet<int>(InitialBorderLoop.Edges);
-            HashSet<(Vector3d, Vector3d)> boundary = new HashSet<(Vector3d, Vector3d)>();
+            // counted by positions: several boundary edges can lie in the same place
+            Dictionary<(Vector3d, Vector3d), int> boundary = new Dictionary<(Vector3d, Vector3d), int>();
             foreach (int eid in before.BoundaryEdgeIndices()) {
-                if (!closed.Contains(eid))
-                    boundary.Add(edge_key(before, eid));
+                if (!closed.Contains(eid)) {
+                    var key = edge_key(before, eid);
+                    boundary.TryGetValue(key, out int n0);
+                    boundary[key] = n0 + 1;
+                }
             }
-            int count = 0;
             foreach (int eid in Mesh.BoundaryEdgeIndices()) {
-                if (!boundary.Contains(edge_key(Mesh, eid)))
+                var key = edge_key(Mesh, eid);
+                if (!boundary.TryGetValue(key, out int left) || left == 0)
                     return false;
-                ++count;
+                boundary[key] = left - 1;
             }
-            if (count != boundary.Count)
-                return false;
+            foreach (int left in boundary.Values) {
+                if (left != 0)
+                    return false;
+            }
 
             Vector3d n = FlatClosePlane.GetAxis(1);
             n.Normalize();
@@ -216,7 +222,7 @@ namespace g3
                         nearest = Math.Min(nearest, Math.Abs((Mesh.GetVertex(tv[j]) - origin).Dot(n)));
                 }
             }
-            return nearest <= 0.25 * depth + eps && !any_crossing(changed, eps, false);
+            return nearest <= 0.25 * depth + eps && !any_crossing(changed, eps);
         }
 
         static (Vector3d, Vector3d) edge_key(DMesh3 mesh, int eid)
@@ -230,8 +236,8 @@ namespace g3
 
 
         // true when one of the triangles is degenerate or crosses another triangle of the mesh. Triangles that share a
-        // vertex are compared only with 'neighbours' set (they touch at it, so it is moved a little into each of them)
-        bool any_crossing(List<int> triangles, double eps, bool neighbours)
+        // vertex touch at it, so it is moved a little into each of them
+        bool any_crossing(List<int> triangles, double eps)
         {
             if (triangles.Count == 0)
                 return false;
@@ -255,10 +261,7 @@ namespace g3
                             if (ov.a == tv[j] || ov.b == tv[j] || ov.c == tv[j])
                                 ++shared;
                         }
-                        if (shared == 0 || (neighbours && shared < 3))
-                            crosses = cross(tid, other);
-                        else if (shared == 3)
-                            crosses = true;
+                        crosses = shared == 3 || cross(tid, other);
                     }
                 });
                 if (crosses)
@@ -417,7 +420,7 @@ namespace g3
             }
 
             // only walls can cross: the cap lies in the plane, and the rest of the mesh is strictly on one side of it
-            return !any_crossing(new List<int>(walls), eps, true);
+            return !any_crossing(new List<int>(walls), eps);
         }
 
 

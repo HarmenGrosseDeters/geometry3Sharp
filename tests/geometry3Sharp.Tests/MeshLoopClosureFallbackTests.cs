@@ -168,7 +168,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void FineTube_KeepsTheRemeshedResult()
         {
-            DMesh3 m = Tube(Circle(24), 16, Similarity.Identity, 0.2);
+            DMesh3 m = Tube(Circle(48), 16, Similarity.Identity, 0.1875);
             DMesh3 straight = new DMesh3(m);
             Assert.True(Closure(straight, false, -1, Similarity.Identity).CloseStraight());
             DMesh3 before = new DMesh3(m);
@@ -436,6 +436,36 @@ namespace geometry3Sharp.Tests
                 };
                 Assert.False(close.CloseStraight());
             }
+        }
+
+        // the remeshed cap folded onto a wall, between triangles that share a vertex
+        [Fact]
+        public void RemeshFoldedAtASharedVertex_IsReplaced()
+        {
+            DMesh3 m = Tube(Circle(24), 12, Similarity.Identity, 0.1);
+            DMesh3 before = new DMesh3(m);
+            Assert.True(Closure(m, true, 3.2, Similarity.Identity).Close());
+            AssertClosedOneEnd(before, m, true, 3.2, Similarity.Identity);
+            foreach (int vid in before.VertexIndices())
+                Assert.Equal(before.GetVertex(vid), m.GetVertex(vid));
+        }
+
+        // two boundary edges in the same place, away from the loop, are no damage
+        [Fact]
+        public void IsAcceptable_CoincidentBoundaryEdges()
+        {
+            DMesh3 m = Tube(Circle(12), 6, Similarity.Identity);
+            for (int k = 0; k < 2; ++k) {
+                int a = m.AppendVertex(new Vector3d(5, 2, 0)), b = m.AppendVertex(new Vector3d(6, 2, 0)),
+                    c = m.AppendVertex(new Vector3d(5, 2 + 0.2 * k, 1 - k));
+                m.AppendTriangle(a, b, c);
+            }
+            DMesh3 before = new DMesh3(m);
+            MeshLoopClosure close = Closure(m, false, -1, Similarity.Identity);
+            var loop = close.InitialBorderLoop;
+            close.InitialBorderLoop = new EdgeLoop(m) { Vertices = (int[])loop.Vertices.Clone(), Edges = (int[])loop.Edges.Clone() };
+            Assert.True(close.CloseStraight());
+            Assert.True(close.IsAcceptable(before));
         }
     }
 }
