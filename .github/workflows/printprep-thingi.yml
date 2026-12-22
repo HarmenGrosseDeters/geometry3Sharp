@@ -2,6 +2,7 @@ name: PrintPrep Thingi10K sweep
 
 # Manual-only workflow (workflow_dispatch) running the demos/PrintPrep 3D-print preparation harness
 # across Thingi10K subsets: a random order of all files (data/random_order.csv, for rates) or the stratified one (data/sample_500.csv).
+# or a random list of web models (data/web_random_order.csv, Objaverse 1.0, CC BY and CC0 only).
 # Models are fetched from Hugging Face at run time into $RUNNER_TEMP and never committed or uploaded.
 # Only JSONL result rows (numbers, statuses, failure signatures, IDs) and the summary markdown are uploaded.
 # GitHub-hosted runners only, read-only token, no secrets.
@@ -21,22 +22,24 @@ on:
         description: 'Ref of the repository to check out and run'
         default: 'master'
       mode:
-        description: 'solid: repair and the printable verdict; stage2: also hollow, drain holes, toolpaths; stage1: repair, hollow, slices'
+        description: 'solid: repair and the printable verdict; stage2: also hollow, drain holes, toolpaths; stage1: repair, hollow, slices; read: only count what the reader returns against the file'
         type: choice
         options:
           - solid
           - stage2
           - stage1
+          - read
         default: 'stage2'
       count:
         description: 'Number of models of the sample (1 to 10000)'
         default: '5'
       sample:
-        description: 'Model list: random (every file equally likely, for rates) or stratified (difficult inputs overweighted)'
+        description: 'Model list: random (every file equally likely, for rates), stratified (difficult inputs overweighted) or web (Objaverse, CC BY and CC0, random)'
         type: choice
         options:
           - random_order.csv
           - sample_500.csv
+          - web_random_order.csv
         default: 'random_order.csv'
       first:
         description: 'Skip that many models of the sample (0 to 9999)'
@@ -114,8 +117,8 @@ jobs:
           def check_int(name, lo, hi):
               if not re.fullmatch(r"[0-9]{1,5}", e[name]) or not lo <= int(e[name]) <= hi:
                   sys.exit(f"{name.lower()} must be {lo} to {hi}")
-          if not re.fullmatch(r"[0-9, ]{0,2000}", e["IDS"]):
-              sys.exit("ids must be numbers separated by commas")
+          if not re.fullmatch(r"[0-9a-f, ]{0,20000}", e["IDS"]):
+              sys.exit("ids must be file IDs separated by commas")
           check_int("COUNT", 1, 10000)
           check_int("FIRST", 0, 9999)
           check_int("SHARDS", 1, 16)
@@ -179,6 +182,8 @@ jobs:
               --meshes "$RUNNER_TEMP/meshes" \
               --out "$RUNNER_TEMP/rows-$SHARD.jsonl" \
               --resume
+          elif [ "$MODE" = "read" ]; then
+            "$BIN" read-check --sample "$RUNNER_TEMP/shard.csv" --meshes "$RUNNER_TEMP/meshes" --out "$RUNNER_TEMP/rows-$SHARD.jsonl"
           else
             SOLID=(); if [ "$MODE" = solid ]; then SOLID=(--solid-only); fi
             "$BIN" run-stage2 "${SOLID[@]}" \
@@ -225,6 +230,8 @@ jobs:
           python3 demos/PrintPrep/tools/fetch_thingi10k.py --sample-csv "demos/PrintPrep/data/$SAMPLE" --first "$FIRST" --count "$COUNT" --ids "$IDS" --write-shard-csv "$PWD/sample_target.csv" --list-only
           if [ "$MODE" = "stage1" ]; then
             python3 demos/PrintPrep/tools/summarize_run.py --jsonl merged.jsonl --sample sample_target.csv --allow-partial | tee report.md | tee -a "$GITHUB_STEP_SUMMARY"
+          elif [ "$MODE" = "read" ]; then
+            echo "$(wc -l < merged.jsonl) files read, $(($(wc -l < sample_target.csv) - 1)) in the sample" | tee report.md | tee -a "$GITHUB_STEP_SUMMARY"
           else
             python3 demos/PrintPrep/tools/census_stage3.py --jsonl merged.jsonl --sample sample_target.csv --allow-partial | tee report.md | tee -a "$GITHUB_STEP_SUMMARY"
           fi

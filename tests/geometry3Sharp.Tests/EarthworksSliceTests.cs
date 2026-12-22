@@ -124,6 +124,112 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void EvaluateSinceOlderSurvey_CountsGroundDugSinceTheSurveyAsCut_AndDrapesOnTheLoadedTerrain()
+        {
+            // Since the older survey a 600 x 400 m pit was dug 30 m deep and a 400 x 400 m heap of 10 m was dumped.
+            double Older(double x, double y) => x > 1900.0 ? double.NaN : 100.0;   // last column outside the older raster
+            double Loaded(double x, double y)
+                => x > 700.0 && x < 1300.0 && y > 800.0 && y < 1200.0 ? 70.0
+                 : x < 400.0 && y < 400.0 ? 110.0 : 100.0;
+            var opts = new EarthworksSliceOptions {
+                CellM = 100.0,
+                BenchHeightM = 20.0,
+                BenchCount = 2,
+                FloorZ = 60.0,
+                NoiseBandM = 0.5,
+                StableBorderMarginM = 400.0,
+                OverlayMode = EarthworksOverlayMode.ChangeClass
+            };
+
+            var r = EarthworksSliceRunner.EvaluateSinceOlderSurvey(Loaded, Older, 0.0, 0.0, 2000.0, 2000.0, opts);
+            Assert.Equal(600.0 * 400.0 * 30.0, r.ActualCutM3, 3);
+            Assert.Equal(400.0 * 400.0 * 10.0, r.ActualFillM3, 3);
+            Assert.Equal(20.0 / 400.0, r.RadarMaskedFraction, 9);
+            Assert.True(r.PlannedVsActualCutIoU > 0.0 && r.PlannedVsActualCutIoU < 1.0, $"IoU {r.PlannedVsActualCutIoU}");
+
+            // The plan starts from the older surface: digging since then must not change it.
+            var planOnly = EarthworksSliceRunner.Evaluate(Older, 0.0, 0.0, 2000.0, 2000.0, opts);
+            Assert.Equal(planOnly.PlannedCutM3, r.PlannedCutM3);
+            Assert.Equal(planOnly.PushbackTotalCutM3, r.PushbackTotalCutM3);
+
+            // The drapes lie on the terrain that is on screen: every quad at the loaded height plus the lift.
+            foreach (var overlay in new[] { r.RadarOverlay, r.PushbackPhasesOverlay }) {
+                AssertValidOverlay(overlay, expectNonEmpty: true);
+                bool inPit = false;
+                for (int v = 0; v < overlay.Positions.Length; v += 4) {
+                    double cx = 0.5 * (overlay.Positions[v].X + overlay.Positions[v + 2].X);
+                    double cy = 0.5 * (overlay.Positions[v].Y + overlay.Positions[v + 2].Y);
+                    double ground = Loaded(cx, cy);
+                    inPit |= ground == 70.0;
+                    Assert.Equal((float)(ground + opts.OverlayLiftM), overlay.Positions[v].Z, 3);
+                }
+                Assert.True(inPit, "no overlay quad inside the dug pit");
+            }
+            Assert.Equal(70.0, r.DrapeGrid[10 * r.Nx + 10]);
+            Assert.Equal(100.0, r.E0Grid[10 * r.Nx + 10]);
+
+            Assert.Throws<ArgumentNullException>(() => EarthworksSliceRunner.EvaluateSinceOlderSurvey(null, Older, 0, 0, 1000, 1000));
+            Assert.Throws<ArgumentNullException>(() => EarthworksSliceRunner.EvaluateSinceOlderSurvey(Loaded, null, 0, 0, 1000, 1000));
+        }
+
+        [Fact]
+        public void FixedChangeThreshold_CountsAPitThatCoversMostOfTheGroundTakenAsStable()
+        {
+            // The pit covers most of the block, far beyond the planned cut, so the derived threshold is its own depth.
+            double Older(double x, double y) => 100.0;
+            double Loaded(double x, double y) => x < 1500.0 ? 70.0 : 95.0;   // 30 m dug, elsewhere 5 m lower: below the threshold
+            var opts = new EarthworksSliceOptions { CellM = 100.0, BenchHeightM = 20.0, BenchCount = 1, FloorZ = 80.0, StableBorderMarginM = 100.0, BuildOverlays = false };
+            var derived = EarthworksSliceRunner.EvaluateSinceOlderSurvey(Loaded, Older, 0.0, 0.0, 2000.0, 2000.0, opts);
+            Assert.Equal(30.0, derived.RadarThresholdM, 9);
+            Assert.Equal(0.0, derived.ActualCutM3, 6);
+
+            opts.FixedChangeThresholdM = 8.0;
+            var r = EarthworksSliceRunner.EvaluateSinceOlderSurvey(Loaded, Older, 0.0, 0.0, 2000.0, 2000.0, opts);
+            Assert.Equal(8.0, r.RadarThresholdM);
+            Assert.Equal(1500.0 * 2000.0 * 30.0, r.ActualCutM3, 3);
+            Assert.Equal(0.0, r.ActualFillM3);
+            Assert.False(r.UsedFixedThresholdFallback);
+
+            foreach (double bad in new[] { -1.0, double.NaN, double.PositiveInfinity })
+                Assert.Throws<ArgumentOutOfRangeException>(() => EarthworksSliceRunner.Evaluate(Older, 0, 0, 1000, 1000, new EarthworksSliceOptions { FixedChangeThresholdM = bad }));
+        }
+
+        [Fact]
+        public void EvaluateSinceCopernicus_TakesItAsTheOlderEpoch_IgnoresChangesBelowItsHeightError_AndCarriesTheCredit()
+        {
+            double Copernicus(double x, double y) => 100.0;
+            // 30 m dug in 600 x 400 m; everywhere else 5 m lower (canopy, radar noise): no digging
+            double Loaded(double x, double y) => x > 700.0 && x < 1300.0 && y > 800.0 && y < 1200.0 ? 70.0 : 95.0;
+            double LoadedNoNoise(double x, double y) => Loaded(x, y) == 95.0 ? 100.0 : 70.0;
+            EarthworksSliceOptions Opts(double noise) => new EarthworksSliceOptions { CellM = 100.0, BenchHeightM = 20.0, BenchCount = 2, FloorZ = 60.0, NoiseBandM = noise, StableBorderMarginM = 100.0, BuildOverlays = false };
+
+            var r = EarthworksSliceRunner.EvaluateSinceCopernicus(Loaded, Copernicus, 0.0, 0.0, 2000.0, 2000.0, Opts(0.7));
+            Assert.Equal(EpochDifference.DefaultThresholdM, r.RadarThresholdM);
+            Assert.Equal(600.0 * 400.0 * 30.0, r.ActualCutM3, 3);
+            Assert.Equal(0.0, r.ActualFillM3);
+            Assert.Equal("Copernicus_GLO30", r.EpochE0Name);
+            Assert.Equal("LoadedTerrain", r.EpochE2Name);
+            Assert.Equal(CopernicusDem.Credit, r.DataCredit);
+            Assert.Equal(70.0, r.DrapeGrid[10 * r.Nx + 10]);
+
+            // the overlap of plan and digging does not see the 5 m either
+            var clean = EarthworksSliceRunner.EvaluateSinceCopernicus(LoadedNoNoise, Copernicus, 0.0, 0.0, 2000.0, 2000.0, Opts(0.7));
+            Assert.InRange(clean.PlannedVsActualCutIoU, 0.01, 0.99);
+            Assert.Equal(clean.PlannedVsActualCutIoU, r.PlannedVsActualCutIoU);
+
+            // a plan of 5 m cuts lies below the threshold: no overlap to report where nothing was dug, 0 where something was
+            var small = Opts(0.7); small.BenchCount = 1; small.BenchHeightM = 5.0; small.FloorZ = 95.0;
+            var undug = EarthworksSliceRunner.EvaluateSinceCopernicus(Copernicus, Copernicus, 0.0, 0.0, 2000.0, 2000.0, small);
+            Assert.True(undug.PlannedCutM3 > 0.0);
+            Assert.True(double.IsNaN(undug.PlannedVsActualCutIoU), $"IoU {undug.PlannedVsActualCutIoU}");
+            Assert.Equal(0.0, EarthworksSliceRunner.EvaluateSinceCopernicus(Loaded, Copernicus, 0.0, 0.0, 2000.0, 2000.0, small).PlannedVsActualCutIoU);
+
+            // a larger noise band wins; without the comparison there is no credit
+            Assert.Equal(12.0, EarthworksSliceRunner.EvaluateSinceCopernicus(Loaded, Copernicus, 0.0, 0.0, 2000.0, 2000.0, Opts(12.0)).RadarThresholdM);
+            Assert.Null(EarthworksSliceRunner.Evaluate(Loaded, 0.0, 0.0, 2000.0, 2000.0, Opts(0.7)).DataCredit);
+        }
+
+        [Fact]
         public void Evaluate_IsInvariantUnder2DSimilarity()
         {
             const double w = 1600.0, h = 1600.0, cell = 100.0;

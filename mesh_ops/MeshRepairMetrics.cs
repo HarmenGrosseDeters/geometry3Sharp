@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using g3;
+using g3.CoreMathPort;
 
 namespace gs
 {
@@ -219,7 +220,8 @@ namespace gs
                     return pairs;
                 OutlierBoxPartition part = OutlierBoxPartition.TryBuild(tids.Count, boxes, getTri);
                 if (part == null) {
-                    var tree = new TriangleBoxTree(boxes);
+                    // (#2230 step 2) long thin triangles tilted against the axes: boxes in a frame aligned to them, the same pairs
+                    var tree = new TriangleBoxTree(ExactMeshAlignedBoxes.TryBuild(boxes, getTri) ?? boxes);
                     List<Index2i> tasks = tree.SelfPairTasks(256);
                     found = new List<Index2i>[tasks.Count];
                     gParallel.ForRange(tasks.Count, () => 0, (k, unused) => {
@@ -388,13 +390,23 @@ namespace gs
                 if (cancel.IsCancellationRequested)
                     return new List<Index2i>[0];
                 partN = OutlierBoxPartition.TryBuild(withoutHub.Count, nb, getNoHubTri);
-                if (partN == null) {
-                    treeN = new TriangleBoxTree(nb);
-                } else {
+                if (partN != null) {
                     if (cancel.IsCancellationRequested)
                         return new List<Index2i>[0];
                     ooCandsN = partN.CollectOutlierOutlierCandidates(getNoHubTri, out long ooWorkN);
                     System.Threading.Interlocked.Add(ref work, ooWorkN);
+                }
+            }
+            // (#2230 step 2) as in ExactMeshArrangement.self_pairs_hubs: without the partition, every box in a frame aligned to the triangles
+            if (partN == null) {
+                boxes = ExactMeshAlignedBoxes.TryBuild(boxes, (int idx, out Vector3d v0, out Vector3d v1, out Vector3d v2) => {
+                    Index3i tv = mesh.GetTriangle(tids[idx]);
+                    v0 = mesh.GetVertex(tv.a); v1 = mesh.GetVertex(tv.b); v2 = mesh.GetVertex(tv.c);
+                }) ?? boxes;
+                if (withoutHub.Count > 0) {
+                    var nb = new List<AxisAlignedBox3d>(withoutHub.Count);
+                    foreach (int i in withoutHub) nb.Add(boxes[i]);
+                    treeN = new TriangleBoxTree(nb);
                 }
             }
             var treeG = new TriangleBoxTree[nh];
@@ -1343,12 +1355,27 @@ namespace gs
             return volume_iou_at_least(referenceInside, new SampleRegion(box), null, SolidInside(result), minIoU, out iou, samples, seed, z, null, SortsSamplesByMorton(0, result.TriangleCount));   // (the reference is a function: the result's size decides)
         }
 
-        // erfc(x) for x >= 0, fractional error below 1.2e-7 (Chebyshev fit; W. H. Press et al., Numerical Recipes, 6.2)
-        static double erfc(double x)
+        /// <summary>
+        /// erfc(x) for x >= 0, relative error below 1e-13 up to x = 26 (compared with 30 digits). Below 1.5: 1 - erf(x) with the series erf(x) = 2 / sqrt(pi) exp(-x^2) sum 2^n x^(2n+1) / (2n+1)!!
+        /// (Abramowitz and Stegun, 7.1.6). From 1.5 on, where that difference starts to cancel: Laplace's continued fraction sqrt(pi) exp(x^2) erfc(x) = 1/(x + (1/2)/(x + 1/(x + (3/2)/(x + ...)))) (7.1.14),
+        /// evaluated from the inside. CoreMath.Exp: the same bits on every platform
+        /// </summary>
+        internal static double erfc(double x)
         {
-            double t = 1 / (1 + 0.5 * x);
-            return t * Math.Exp(-x * x - 1.26551223 + t * (1.00002368 + t * (0.37409196 + t * (0.09678418 + t * (-0.18628806
-                + t * (0.27886807 + t * (-1.13520398 + t * (1.48851587 + t * (-0.82215223 + t * 0.17087277)))))))));
+            const double InvSqrtPi = 0.56418958354775628695;
+            double e = CoreMath.Exp(-x * x) * InvSqrtPi;
+            if (x < 1.5) {
+                double term = x, sum = x;
+                for (int n = 1; term > 1e-17 * sum; ++n) {
+                    term *= 2 * x * x / (2 * n + 1);
+                    sum += term;
+                }
+                return 1 - 2 * e * sum;
+            }
+            double f = x;
+            for (int n = 120; n > 0; --n)
+                f = x + 0.5 * n / f;
+            return e / f;
         }
 
         // the z of each of two intervals that together miss at most as often as one interval at z (Bonferroni: each gets

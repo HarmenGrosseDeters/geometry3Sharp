@@ -96,19 +96,20 @@ static class Program
                 SafeRounding = true, SimplifyFlatRegions = true
             };
             MiteredOffsetHooks.SetCanonicalInputOrder(op, canonical);
-            // the result that the 0.9 d verification refuses is examined before it is thrown away (the vertices closer than 0.9 d to the input, one line each)
+            // the result that the 0.95 d verification refuses is examined before it is thrown away (the vertices closer than 0.95 d to the input, one line each)
             // the hook only keeps references (no cost on passing runs); the lines are built after a refusal and are not part of "ms"
             (DMesh3 r, DMesh3 inp, double dw)? lastVerify = null;
             MiteredOffsetHooks.SetVerifyHook(op, (r, inp, dw) => { lastVerify = (r, inp, dw); });
             bool ok = op.Compute();
             row["ms"] = sw.ElapsedMilliseconds;
             row["status"] = op.Status.ToString();
+            row["cut_back_corners"] = MiteredOffsetHooks.CutBackCornerCount(op);
             if (op.Status == MeshMiteredOffset.OffsetStatus.Empty) { Emit(row, "empty"); return 0; }
             if (!ok || op.Status != MeshMiteredOffset.OffsetStatus.Success || op.Result == null) {
                 row["error"] = Head(op.Error ?? "", 1400);
                 if (lastVerify != null && (op.Error ?? "").Contains("below offset distance bound")) {
-                    // 0.9 copies the verifier's bound (verify_result_distances_core minFactor)
-                    var below = NotchDiagnostics(lastVerify.Value.inp, lastVerify.Value.r, lastVerify.Value.dw, 0.9);
+                    // 0.95 copies the verifier's bound (verify_result_distances_core minFactor)
+                    var below = NotchDiagnostics(lastVerify.Value.inp, lastVerify.Value.r, lastVerify.Value.dw, 0.95);
                     if (below.Count > 0) row["below"] = below;
                 }
                 Emit(row, "refused");

@@ -18,7 +18,8 @@ public static class Stage2Runner
         PreregistrationConfig config,
         int maxToolpathLayers = 24,
         FixturePlacementMode placement = FixturePlacementMode.OnMaterial,
-        bool solidOnly = false)
+        bool solidOnly = false,
+        Action<Stage2Record>? judged = null)
     {
         var rec = new Stage2Record
         {
@@ -38,11 +39,12 @@ public static class Stage2Runner
             if (load.Error == RepairPipeline.EmptyMesh) rec.LeftOut = "empty";
             rec.NotPrintableReason = "load";
             rec.FailureSignature = "load:failed";
+            rec.ExceptionMessage = load.Error;
             rec.TotalSeconds = totalSw.Elapsed.TotalSeconds;
             return rec;
         }
 
-        return RunAndJudge(rec, load.Mesh, config, maxToolpathLayers, placement, solidOnly, totalSw);
+        return RunAndJudge(rec, load.Mesh, config, maxToolpathLayers, placement, solidOnly, totalSw, judged);
     }
 
     public static Stage2Record RunMesh(
@@ -52,7 +54,8 @@ public static class Stage2Runner
         PreregistrationConfig config,
         int maxToolpathLayers = 24,
         FixturePlacementMode placement = FixturePlacementMode.OnMaterial,
-        bool solidOnly = false)
+        bool solidOnly = false,
+        Action<Stage2Record>? judged = null)
     {
         var rec = new Stage2Record
         {
@@ -61,10 +64,11 @@ public static class Stage2Runner
             RunId = config.RunId,
             ManifestSha256 = config.Sha256Hex
         };
-        return RunAndJudge(rec, inputMesh, config, maxToolpathLayers, placement, solidOnly, Stopwatch.StartNew());
+        return RunAndJudge(rec, inputMesh, config, maxToolpathLayers, placement, solidOnly, Stopwatch.StartNew(), judged);
     }
 
-    /// <summary>The chain (with solidOnly just its repair), then the solid's own verdict: a failure after the repair does not decide whether the solid is printable.</summary>
+    /// <summary>The chain (with solidOnly just its repair), then the solid's own verdict: a failure after the repair does not decide whether the solid is printable.
+    /// judged: gets the row with its verdict before the corrections start, which can take minutes and much memory.</summary>
     private static Stage2Record RunAndJudge(
         Stage2Record rec,
         DMesh3 inputMesh,
@@ -72,7 +76,8 @@ public static class Stage2Runner
         int maxToolpathLayers,
         FixturePlacementMode placement,
         bool solidOnly,
-        Stopwatch totalSw)
+        Stopwatch totalSw,
+        Action<Stage2Record>? judged)
     {
         rec.InputTriangles = inputMesh.TriangleCount;
         rec.LeftOut = PrintableCheck.LeftOut(inputMesh);
@@ -83,25 +88,101 @@ public static class Stage2Runner
         }
         catch (Exception e)
         {
-            rec.ExceptionMessage = Short($"{e.Message} | {e.StackTrace?.Split('\n')[0].Trim().Split(" in ")[0]}");
+            rec.ExceptionMessage = Where(e);
             Finish(rec, CheckStatus.Exception, "chain", $"chain:exception:{e.GetType().Name}", totalSw);
         }
-        if (repaired == null)
+        try { rec.SolidShare = VisibleSurface.SolidShare(inputMesh); }   // (after the repair: not on its clock)
+        catch (Exception) { }
+        PrintableCheck.Result? r = null;
+        if (repaired == null) rec.NotPrintableReason = rec.FailureSignature ?? "repair";
+        else
         {
-            rec.NotPrintableReason = rec.FailureSignature ?? "repair";
-            return rec;
+            try
+            {
+                r = PrintableCheck.Judge(inputMesh, repaired);
+                Fill(rec, r);
+            }
+            catch (Exception e)
+            {
+                rec.ExceptionMessage = Where(e);
+                rec.NotPrintableReason = $"measure:exception:{e.GetType().Name}";
+            }
         }
-        PrintableCheck.Result r;
-        try
+        if (!rec.Printable && rec.LeftOut == "")
         {
-            r = PrintableCheck.Judge(inputMesh, repaired);
+            judged?.Invoke(rec);
+            Correct(rec, inputMesh, repaired, r);
         }
-        catch (Exception e)
+        return rec;
+    }
+
+    /// <summary>
+    /// The automatic corrections of a part that is not printable as it is. The verdict is in the row already: whatever happens here (an
+    /// exception is a reason like every other) does not touch it.
+    /// </summary>
+    public static void Correct(Stage2Record rec, DMesh3 input, DMesh3? repaired, PrintableCheck.Result? r)
+    {
+        if (repaired != null && r is { Reason: "too_thin" })
         {
-            rec.ExceptionMessage = Short(e.Message);
-            rec.NotPrintableReason = $"measure:exception:{e.GetType().Name}";
-            return rec;
+            Guarded(() =>
+            {
+                SizeCorrection.Result? scaled = SizeCorrection.Try(input, repaired, r);
+                rec.PrintableScaled = scaled?.Printable;
+                rec.NotPrintableScaledReason = scaled?.Reason;
+                rec.NeededSizeMm = scaled is { NeededSizeMm: < double.PositiveInfinity } ? scaled.NeededSizeMm : null;
+            }, reason => (rec.PrintableScaled, rec.NotPrintableScaledReason) = (false, reason));
+            Guarded(() =>
+            {
+                ThinWallCorrection.Result? thickened = ThinWallCorrection.Try(input, repaired, r);
+                rec.PrintableThickened = thickened == null ? null : thickened.Part != null;
+                rec.ThickenedBy = thickened?.By;
+                rec.NotPrintableThickenedReason = thickened?.Reason;
+            }, reason => (rec.PrintableThickened, rec.NotPrintableThickenedReason) = (false, reason));
+            if (rec.PrintableScaled == false && rec.PrintableThickened == false && r.SizeMm < SizeCorrection.MaxSizeMm)
+                Guarded(() =>
+                {
+                    double scale = SizeCorrection.MaxSizeMm / repaired.GetBounds().MaxDim;
+                    DMesh3 input200 = SizeCorrection.Scaled(input, scale), part200 = SizeCorrection.Scaled(repaired, scale);
+                    ThinWallCorrection.Result? both = ThinWallCorrection.Try(input200, part200, PrintableCheck.Judge(input200, part200));
+                    rec.PrintableScaledThickened = both == null ? null : both.Part != null;
+                    rec.NotPrintableScaledThickenedReason = both?.Reason;
+                }, reason => (rec.PrintableScaledThickened, rec.NotPrintableScaledThickenedReason) = (false, reason));
         }
+        Guarded(() =>
+        {
+            var sw = Stopwatch.StartNew();
+            WrapCorrection.Result wrapped = WrapCorrection.Try(input, r?.ThinWallMm ?? double.NaN);
+            rec.PrintableWrapped = wrapped.Part != null;
+            rec.NotPrintableWrappedReason = wrapped.Reason;
+            rec.WrappedVisibleKept = wrapped.VisibleKept;
+            rec.WrapSeconds = sw.Elapsed.TotalSeconds;
+            double extent = input.GetBounds().MaxDim;
+            if (wrapped.Part == null && PrintableCheck.ReadSizeMm(extent) < WrapCorrection.SmallMm)
+            {
+                WrapCorrection.Result larger = WrapCorrection.Try(SizeCorrection.Scaled(input, WrapCorrection.SmallMm / extent));
+                rec.PrintableScaledWrapped = larger.Part != null;
+                rec.NotPrintableScaledWrappedReason = larger.Reason;
+                rec.ScaledWrappedVisibleKept = larger.VisibleKept;
+            }
+            rec.WrapSeconds = sw.Elapsed.TotalSeconds;
+        }, reason =>
+        {
+            if (rec.PrintableWrapped == null) (rec.PrintableWrapped, rec.NotPrintableWrappedReason) = (false, reason);
+            else (rec.PrintableScaledWrapped, rec.NotPrintableScaledWrappedReason) = (false, reason);
+        });
+    }
+
+    private static void Guarded(Action correction, Action<string> failed)
+    {
+        try { correction(); }
+        catch (Exception e) { failed($"exception:{e.GetType().Name}"); }
+    }
+
+    // the type and the place only: a message can quote numbers of the file
+    private static string Where(Exception e) => Short($"{e.GetType().Name} | {e.StackTrace?.Split('\n')[0].Trim().Split(" in ")[0]}");
+
+    private static void Fill(Stage2Record rec, PrintableCheck.Result r)
+    {
         rec.Printable = r.Printable;
         rec.NotPrintableReason = r.Reason;
         rec.InputOpen = r.OpenInput;
@@ -117,6 +198,8 @@ public static class Stage2Runner
         rec.ThinFeature = r.ThinFeature;
         rec.InputDiagonal = r.InputDiagonal;
         rec.ResultDiagonal = r.ResultDiagonal;
+        rec.VisibleSurfaceKept = Known(r.VisibleKept);
+        rec.VisibleSurfaceKeptFine = Known(r.VisibleKeptFine);
         rec.ShapeKeptAtResultSize = r.ShapeKeptAtResultSize;
         rec.Parts = r.Parts;
         rec.PartsOffBed = r.PartsOffBed;
@@ -124,7 +207,6 @@ public static class Stage2Runner
         rec.Rescaled = r.Rescaled;
         rec.VoidsInSolid = r.Voids;
         rec.MeasureSeconds = r.Seconds;
-        return rec;
     }
 
     private static Stage2Record RunMeshCore(
