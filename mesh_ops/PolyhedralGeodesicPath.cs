@@ -15,9 +15,9 @@ namespace g3
         InvalidTarget,
         /// <summary> the target has no distance (cut off by MaxDistance, in another component than every source, or one of the UnreachedVertices): no path </summary>
         Unreached,
-        /// <summary> the unfolding of the path did not end at a source (the walk left the mesh at a boundary, or ran out of its step budget). <b>Points is not a path</b>:
-        /// it holds the points found from the target up to where the walk stopped (in target-to-source order and without a first point at a source); only Distance
-        /// and Source are meaningful. Not seen on any tested family: it is a guard, not an expected outcome </summary>
+        /// <summary> the unfolding of the path did not end at a source (the walk left the mesh at a boundary, or ran out of its step budget), or ended at one with a path
+        /// whose length is not the distance. <b>Points is not a path</b>: it holds the points the walk found, in target-to-source order; only Distance and Source are
+        /// meaningful. Rare on ordinary meshes; next to triangles narrower than about 1e-5 of the extent a few percent of the targets end here </summary>
         TraceFailed
     }
 
@@ -150,14 +150,14 @@ namespace g3
         PolyhedralGeodesicPath Finish(PolyhedralGeodesicPath res, List<SurfacePathPoint> pts, List<int> fcs, bool ok)
         {
             if (!ok) { res.Status = PolyhedralGeodesicPathStatus.TraceFailed; res.Points = pts; res.Faces = fcs; return res; }
-            pts.Reverse(); fcs.Reverse();
-            res.Source = pts[0].Vertex;                      // the vertex the walk ended at (a source); equals the root of the run except at near ties
             double len = 0;
-            for (int i = 0; i + 1 < pts.Count; ++i) len += Down(pts[i].Position - pts[i + 1].Position).Length;
+            for (int i = pts.Count - 2; i >= 0; --i) len += Down(pts[i + 1].Position - pts[i].Position).Length;      // (from the source end: the order of the returned points)
             // the walk runs in rounded unfoldings: a path that does not have the distance's length went a wrong way (narrow triangles) and is not returned as one
             bool off = !(Math.Abs(len - Down(res.Distance)) <= 1e-6 * extent);
+            if (off) { res.Status = PolyhedralGeodesicPathStatus.TraceFailed; res.Points = pts; res.Faces = fcs; return res; }
+            pts.Reverse(); fcs.Reverse();
+            res.Source = pts[0].Vertex;                      // the vertex the walk ended at (a source); equals the root of the run except at near ties
             len = Up(len);
-            if (off) { res.Status = PolyhedralGeodesicPathStatus.TraceFailed; res.Points = pts; res.Faces = fcs; res.Length = len; return res; }
             res.Status = PolyhedralGeodesicPathStatus.Ok; res.Points = pts; res.Faces = fcs; res.Length = len;
             return res;
         }

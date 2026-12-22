@@ -7,7 +7,7 @@ namespace geometry3Sharp.Tests
     public class PolyhedralGeodesicNarrowPathTests
     {
         // a flat, convex 6 x 6 grid whose second column is gap wide: every path is the straight segment
-        static DMesh3 Grid(double gap)
+        static DMesh3 Grid(double gap, bool flip = false)
         {
             double[] xs = { 0, 1, 1 + gap, 2 + gap, 3 + gap, 4 + gap };
             var m = new DMesh3();
@@ -15,9 +15,22 @@ namespace geometry3Sharp.Tests
             for (int j = 0; j < 5; ++j)
                 for (int i = 0; i < 5; ++i) {
                     int a = j * 6 + i, b = a + 1, c = a + 6, d = a + 7;
-                    m.AppendTriangle(a, b, d); m.AppendTriangle(a, d, c);
+                    if (!flip) { m.AppendTriangle(a, b, d); m.AppendTriangle(a, d, c); }
+                    else { m.AppendTriangle(a, b, c); m.AppendTriangle(b, d, c); }
                 }
             return m;
+        }
+
+        // the other diagonals: 25 -> 11 needs the origin tolerance of 1e-7 (1e-8 ends TraceFailed)
+        [Fact]
+        public void OtherDiagonals_PathEndsAtItsSource()
+        {
+            DMesh3 m = Grid(1e-7, flip: true);
+            var g = new PolyhedralGeodesicDistance(m);
+            Assert.Equal(PolyhedralGeodesicStatus.Ok, g.Compute(new[] { 25 }));
+            PolyhedralGeodesicPath p = g.TracePath(11);
+            Assert.Equal(PolyhedralGeodesicPathStatus.Ok, p.Status);
+            Assert.True(System.Math.Abs(p.Length - (m.GetVertex(11) - m.GetVertex(25)).Length) <= 1e-6);
         }
 
         [Theory]
@@ -57,6 +70,8 @@ namespace geometry3Sharp.Tests
             Assert.Equal(PolyhedralGeodesicStatus.Ok, g.Compute(new[] { 10 }));
             PolyhedralGeodesicPath p = g.TracePath(9);
             Assert.Equal(PolyhedralGeodesicPathStatus.TraceFailed, p.Status);
+            Assert.Equal(0, p.Length);
+            Assert.Equal(9, p.Points[0].Vertex);      // (target-to-source order)
         }
 
         public static System.Collections.Generic.IEnumerable<object[]> Frames() => Similarity.Names();
