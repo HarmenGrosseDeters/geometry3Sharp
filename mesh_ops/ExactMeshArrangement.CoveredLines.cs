@@ -239,7 +239,7 @@ namespace g3
             return true;
         }
 
-        static int find_root(int[] root, int x)
+        internal static int find_root(int[] root, int x)
         {
             while (root[x] != x)
                 x = root[x] = root[root[x]];
@@ -681,8 +681,27 @@ namespace g3
             Index3i c = triCorners[ti];
             if (id == c[k] || id == c[(k + 1) % 3])
                 return 0;
+            PointKey key = keys[id];
+            long edge = EdgeKey(c[k], c[(k + 1) % 3]);
+            if ((key.Kind == PointKind.Segments && (key.A == edge || key.B == edge)) || (key.Kind == PointKind.EdgePlane && key.A == edge))
+                return 0;
             load_end(id, ref loaded, ref point);
             return plane_value(Triangles[ti].EdgePlanes[k], point).Sign;
+        }
+
+        // point id is outside an edge of triangle ti, by the approximations
+        [MethodImpl(JitHints.Optimize)]
+        bool certainly_outside(int id, int ti)
+        {
+            if (DisableFilters)
+                return false;
+            double[] pa = Triangles[ti].PlaneApprox;
+            for (int k = 1; k <= 3; ++k) {
+                double err, v = plane_value(pa, 4 * k, approx[id], approxErr[id], out err);
+                if (v > err)
+                    return true;
+            }
+            return false;
         }
 
         // the point id, in which the triangles x and y meet, is strictly inside a component or on a facet of one that needs no cut there. Exact, and all components
@@ -698,6 +717,8 @@ namespace g3
             ExactPoint3 point = default(ExactPoint3);
             s.PointHits.Clear();
             coverTree.Query(box, s.PointHits);
+            // (the point is in the planes of x and y: no exact sign is needed for these)
+            int planeX = CanonicalPlane(4 * (x < 0 ? ~x : x)), planeY = CanonicalPlane(4 * y);
             foreach (int c in s.PointHits) {
                 component = c;
                 for (int f = facetStart[c]; f < facetStart[c + 1]; ++f) {
@@ -705,7 +726,11 @@ namespace g3
                     double err, v = plane_value(Triangles[u].PlaneApprox, 0, approx[id], approxErr[id], out err);
                     if (v > err || v < -err)
                         continue;
-                    if (OnPlaneByConstruction(id, CanonicalPlane(4 * u)) == false) {
+                    int plane = CanonicalPlane(4 * u);
+                    bool inX = plane == planeX, inY = plane == planeY;
+                    if ((inX && inY && c >= triComponent[y]) || certainly_outside(id, u))
+                        continue;       // (on_facet)
+                    if (inX == false && inY == false && OnPlaneByConstruction(id, plane) == false) {
                         load_end(id, ref loaded, ref point);
                         if (plane_value(Triangles[u].P, point).IsZero == false)
                             continue;
@@ -727,7 +752,7 @@ namespace g3
                 // (the certain signs first: most covers are left there)
                 for (int k = coverStart[c]; k < coverStart[c + 1] && strict; ++k) {
                     double err, v = plane_value(Triangles[coverTris[k]].PlaneApprox, 0, approx[id], approxErr[id], out err);
-                    strict = !(v > err);
+                    strict = !(v > err) && coverPlane[k] != planeX && coverPlane[k] != planeY;
                 }
                 for (int k = coverStart[c]; k < coverStart[c + 1] && strict; ++k) {
                     double err, v = plane_value(Triangles[coverTris[k]].PlaneApprox, 0, approx[id], approxErr[id], out err);
@@ -847,10 +872,6 @@ namespace g3
         }
 
 
-//DBG
-        internal string KeyForTests(int id) { var k = keys[id]; string f(int pl) => (pl & 3) == 0 ? $"T{pl >> 2}(c{(pl >> 2 < coverFirst ? triComponent[pl >> 2] : -2)})" : $"E{(pl - 1) & 3} of T{pl >> 2}"; return k.Kind + (k.Kind == PointKind.Planes ? $"[{f((int)k.A)} {f((int)k.B)} {f((int)k.C)}]" : $"[{k.A >> 32}-{k.A & 0xFFFFFFFF} x {f((int)k.B)} {k.C}]"); }
-        internal int triComponentX(int ti) { return triComponent == null ? -1 : triComponent[ti]; }
-//DBGEND
         // the corners of triangle ti, turned so that the smallest id is the first
         Index3i corner_key(int ti)
         {

@@ -2867,6 +2867,9 @@ namespace g3
             if (extraPoints != null)
                 foreach (Index2i ep in extraPoints)
                     needed[ep.a] = true;
+            // (the cover triangles are in no pair, their planes are compared with those of the others)
+            for (int ti = coverFirst; ti >= 0 && ti < Triangles.Count; ++ti)
+                needed[ti] = true;
             // and the same plane for triangles in one plane: candidates by a key from the plane's double
             // approximation (normalized by its largest normal component, rounded), then compared exactly with at most
             // MaxPlaneCandidates planes of the bucket. Equal planes whose keys round apart, or that are not among those
@@ -2897,8 +2900,10 @@ namespace g3
             if (linearState != null)
                 apply_active_plane_reps(linearState, rep);
             planeRep = rep;
-            if (has_covers)
+            if (has_covers) {
                 prepare_covers();
+                find_open_cells();
+            }
             if (RegionClipping) {
                 build_regions(needed);
                 if (linearState != null)
@@ -4036,6 +4041,10 @@ namespace g3
                 System.Threading.Interlocked.Increment(ref PrefilterRejected);
             }
 
+            if (has_covers && meet_in_covered_cells(ti, ui)) {
+                System.Threading.Interlocked.Increment(ref CoverCellPairsDropped);
+                return;
+            }
             if (has_covers && covered_line_filter(T, sT0, sT1, sT2, U, sU0, sU1, sU2)) {
                 System.Threading.Interlocked.Increment(ref IntersectingPairs);
                 System.Threading.Interlocked.Increment(ref CoverFilterDropped);

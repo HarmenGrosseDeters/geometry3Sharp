@@ -199,6 +199,51 @@ namespace gs
         /// <summary> (tests) leave out the parts of the cut lines strictly inside an offset polyhedron (#2363, docs/design/MITERED_COVERED_CUT_LINES.md). The result is the same
         /// without it; the pieces and the memory then grow with the third power of the number of polyhedra that overlap. The cell graph runs only without it. </summary>
         internal bool LeaveOutCoveredLines = true;
+        /// <summary>
+        /// LeaveOutCoveredLines only where many polyhedra overlap: k planes that meet pairwise in a region cut it into about k^3 pieces, so the measure is the mean of k^3 over the
+        /// polyhedra, k the other polyhedra whose boxes meet a polyhedron's box. Below MinBoxOverlaps^3 finding the covered parts costs more than it saves (an offset by a small
+        /// distance has k about 15 to 25, from the polyhedra of the edges and vertices around); 0: always
+        /// </summary>
+        internal int MinBoxOverlaps = 30;
+        /// <summary> of the last Compute: the mean of k^3 (MinBoxOverlaps), and whether the covered parts were left out </summary>
+        internal double BoxOverlapsCubed;
+        internal bool UsedCoveredLines;
+
+        static double box_overlaps_cubed(DMesh3 polyhedra)
+        {
+            var root = new int[polyhedra.MaxVertexID];
+            for (int i = 0; i < root.Length; ++i) root[i] = i;
+            foreach (Index3i t in polyhedra.Triangles())
+                for (int k = 1; k < 3; ++k) {
+                    int a = ExactMeshArrangement.find_root(root, t[0]), b = ExactMeshArrangement.find_root(root, t[k]);
+                    if (a != b) root[Math.Max(a, b)] = Math.Min(a, b);
+                }
+            var index = new int[root.Length];
+            var boxes = new List<AxisAlignedBox3d>();
+            foreach (int v in polyhedra.VertexIndices()) {
+                int r = ExactMeshArrangement.find_root(root, v);        // (the smallest id: seen first)
+                if (r == v) {
+                    index[v] = boxes.Count;
+                    boxes.Add(AxisAlignedBox3d.Empty);
+                }
+                AxisAlignedBox3d box = boxes[index[r]];
+                box.Contain(polyhedra.GetVertex(v));
+                boxes[index[r]] = box;
+            }
+            if (boxes.Count == 0)
+                return 0;
+            var tree = new TriangleBoxTree(boxes);
+            var hits = new List<int>();
+            double sum = 0;
+            foreach (AxisAlignedBox3d box in boxes) {
+                hits.Clear();
+                tree.Query(box, hits);
+                double k = hits.Count - 1;
+                sum += k * k * k;
+            }
+            return sum / boxes.Count;
+        }
+
         /// <summary> (tests) called right after the Outward workMesh pre-check Compute() (eg to inject InsideOutUndecided &gt; 0). </summary>
         internal Action<ExactMeshBoolean> OutwardPreCheckHook;
 
@@ -1495,7 +1540,9 @@ namespace gs
             }
 
             CancelledTrianglePairs = cancelledPairs;
-            if (LeaveOutCoveredLines) {
+            BoxOverlapsCubed = LeaveOutCoveredLines ? box_overlaps_cubed(combined) : 0;
+            UsedCoveredLines = LeaveOutCoveredLines && BoxOverlapsCubed >= (double)MinBoxOverlaps * MinBoxOverlaps * MinBoxOverlaps;
+            if (UsedCoveredLines) {
                 bool inputChecked = true;
                 if (Mode == OffsetModes.Inward || (Mode == OffsetModes.Outward && usedSingleMeshOutward == false)) {
                     // (Outward in one mesh: checked above.) The boolean below no longer sees every cell of the input, so its winding numbers are checked alone
