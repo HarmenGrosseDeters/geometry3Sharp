@@ -6,7 +6,9 @@ import math
 import os
 import sys
 
-LADDER = ["600", "2400", "10000", "40000"]
+# settings as alpha:offset (run_fidelity.sh SETTINGS); SKIP_CDT=1: a run without the exact reference
+LADDER = os.environ.get("SETTINGS", "40:600 40:2400 40:10000 40:40000").split()
+SKIP_CDT = os.environ.get("SKIP_CDT") == "1"
 
 
 def num(s):
@@ -46,25 +48,28 @@ def misses(r):
 
 def main(d, idfile):
     ids = [x for x in open(idfile).read().split()]
-    fid = {(r[0], r[2]): r for r in rows(d, "fidelity*.csv")}
+    fid = {(r[0], r[1] + ":" + r[2]): r for r in rows(d, "fidelity*.csv")}
     cdt = {r[0]: r for r in rows(d, "cdt*.csv")}
     qual = {r[1]: r for r in rows(d, "quality*.csv") if r[0] == "quality"}
-    canary = {(r[0], r[2]): r for r in rows(d, "canary.csv") if len(r) > 8}
+    canary = {(r[0], r[1] + ":" + r[2]): r for r in rows(d, "canary.csv") if len(r) > 8}
     invalid = []
-    for key, lo, hi in ((("canary_cube", "600"), 0.0161, 0.0181), (("canary_slab", "600"), 0.398, 0.418)):
+    for key, lo, hi in ((("canary_cube", "40:600"), 0.0161, 0.0181), (("canary_slab", "40:600"), 0.398, 0.418),
+                        (("canary_slot", "40:10000"), 0.015, 0.03), (("canary_slot", "200:10000"), 0.0, 0.006)):
+        if key[0] == "canary_slot" and not SKIP_CDT:
+            continue
         v = num(canary[key][8]) if key in canary else math.nan
         if not lo <= v <= hi:
             invalid.append("canary %s drift %s outside %s..%s" % (key[0], v, lo, hi))
-    missing = [i for i in ids if i not in cdt or any((i, ro) not in fid for ro in LADDER)]
+    missing = [i for i in ids if (not SKIP_CDT and i not in cdt) or any((i, ro) not in fid for ro in LADDER)]
     if missing:
         invalid.append("ids without all rows: " + " ".join(missing))
     out = ["## Tet fidelity on Thingi10K (#2736)", ""]
     if invalid:
         out.append("**INVALID RUN**: " + "; ".join(invalid))
     n = len(ids)
-    closed = [i for i in ids if (i, "600") in fid and len(fid[(i, "600")]) > 8 and not math.isnan(num(fid[(i, "600")][8]))]
+    closed = [i for i in ids if (i, LADDER[0]) in fid and len(fid[(i, LADDER[0])]) > 8 and not math.isnan(num(fid[(i, LADDER[0])][8]))]
     out.append("ids %d, closed and oriented (drift defined) %d" % (n, len(closed)))
-    out += ["", "| offset | Success | meets the bar (closed) | median drift (closed) | median time s |", "|---|---|---|---|---|"]
+    out += ["", "| alpha:offset | Success | meets the bar (closed) | median drift (closed) | median time s |", "|---|---|---|---|---|"]
 
     def median(v):
         v = sorted(x for x in v if not math.isnan(x))
@@ -81,9 +86,9 @@ def main(d, idfile):
     q = [qual[i] for i in ok if i in qual and len(qual[i]) > 5 and qual[i][3]]
     out.append("exact CDT reference: %d of %d OK; smallest dihedral below 5 degrees on %d of %d with a quality row (median of the smallest: %s)"
                % (len(ok), n, sum(num(r[3]) < 5 for r in q), len(q), median(num(r[3]) for r in q)))
-    out += ["", "| id | closed | ladder | best setting or misses at 40000 | drift 600 / 40000 | time s 600 / 40000 | time / expected at 600 | CDT | CDT min dihedral |", "|---|---|---|---|---|---|---|---|---|"]
+    out += ["", "| id | closed | ladder | best setting or misses at the last setting | drift first / last | time s first / last | time / expected at first | CDT | CDT min dihedral |", "|---|---|---|---|---|---|---|---|---|"]
     for i in ids:
-        a, b = fid.get((i, "600"), [""] * 16), fid.get((i, "40000"), [""] * 16)
+        a, b = fid.get((i, LADDER[0]), [""] * 16), fid.get((i, LADDER[-1]), [""] * 16)
         good = [ro for ro in LADDER if (i, ro) in fid and not misses(fid[(i, ro)])]
         note = good[0] if good else (" + ".join(misses(b)) if len(b) > 3 else "-")
 
