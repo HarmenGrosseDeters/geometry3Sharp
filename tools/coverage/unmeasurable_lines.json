@@ -440,20 +440,11 @@
   },
   {
     "file": "tools/g3cli/OffsetCommand.cs",
-    "text": "warnings.Add($\"the band is not certified within half a cell: {o.UncertifiedTriangles} triangles exceed it, the proven bound is band_deviation\");",
-    "after": [
-      "else if (!o.BandCertified)",
-      "warnings.Add(\"the band bound is not finite (a triangle bound was not finite): enclosure_claim none\");"
-    ],
-    "reason": "a warning of method mesh_offset that no test input reaches: the band bound is finite for a finite input, and the command enforces a cell of at most half the distance, with which the band is certified and the repair leaves no self-intersection on every procedural input tried (cube, sphere, offsets outward and inward); the warning reports it if the library's guarantee fails on another input. Not proven unreachable: a test that finds such an input replaces the entry",
-    "approved_in": "#959"
-  },
-  {
-    "file": "tools/g3cli/OffsetCommand.cs",
     "text": "warnings.Add(\"the result has self-intersections that the repair could not remove\");",
     "after": [
       "if (!o.SelfIntersectionFree)",
-      "warnings.Add($\"the band is not certified within half a cell: {o.UncertifiedTriangles} triangles exceed it, the proven bound is band_deviation\");"
+      "}",
+      "? \"; the finer grid of fallback_to_finer_cell did not fit the node limits (max_cells; at most 10 million stored nodes)\" : \"\"));"
     ],
     "reason": "a warning of method mesh_offset that no test input reaches: the band bound is finite for a finite input, and the command enforces a cell of at most half the distance, with which the band is certified and the repair leaves no self-intersection on every procedural input tried (cube, sphere, offsets outward and inward); the warning reports it if the library's guarantee fails on another input. Not proven unreachable: a test that finds such an input replaces the entry",
     "approved_in": "#959"

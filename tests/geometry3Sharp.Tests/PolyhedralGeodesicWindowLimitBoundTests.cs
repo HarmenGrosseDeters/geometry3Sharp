@@ -64,11 +64,23 @@ namespace geometry3Sharp.Tests
         public void StopMaxXi_IncludesTheWindowsXi()
         {
             DMesh3 m = PolyhedralGeodesicWindowLimitTests.Family("saddle");      // extent 1, so cEps = 16 Eps
-            var g = new PolyhedralGeodesicDistance(m) { RecordStopState = true, MaxWindows = 1 };
+            var g = new PolyhedralGeodesicDistance(m) { RecordStopState = true, MaxWindows = 1, EdgeSlack = 1 };
             Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, g.Compute(new[] { PolyhedralGeodesicWindowLimitTests.Centre }));
             double cEps = 16 * Eps;
             Assert.True(m.VertexIndices().All(v => double.IsNaN(g.XiAtStop[v]) || g.XiAtStop[v] <= cEps));
             Assert.True(g.StopMaxXi >= PolyhedralGeodesicDistance.PinSlack * cEps, $"X {g.StopMaxXi}");
+        }
+
+        // an emission's edge steps carry the slack of its windows: they are part of the cover of a dropped fan (A.7 rule 4'')
+        [Fact]
+        public void EdgeSteps_CarryTheDropSlack()
+        {
+            DMesh3 m = PolyhedralGeodesicWindowLimitTests.Family("saddle");
+            var g = new PolyhedralGeodesicDistance(m) { RecordStopState = true, MaxWindows = 1 };
+            Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, g.Compute(new[] { PolyhedralGeodesicWindowLimitTests.Centre }));
+            var reached = m.VertexIndices().Where(v => v != PolyhedralGeodesicWindowLimitTests.Centre && !double.IsNaN(g.XiAtStop[v])).ToList();
+            Assert.NotEmpty(reached);
+            Assert.All(reached, v => Assert.True(g.XiAtStop[v] >= PolyhedralGeodesicDistance.DropSlack * 16 * Eps, $"vertex {v}: {g.XiAtStop[v]}"));
         }
 
         // X is the windows' largest xi and the running maximum of every xi SetDist was offered by a candidate that can cover (A.11 point 7). Next to a sliver ring (1e-3 around the

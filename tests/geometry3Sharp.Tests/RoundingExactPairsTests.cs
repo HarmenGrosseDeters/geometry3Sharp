@@ -234,7 +234,7 @@ namespace geometry3Sharp.Tests
         }
 
         // the frames of Similarity.All() by index, in three rows (#698: Cluster's base and 8 frames in one row took up to 9.4 s alone and
-        // 19.5 s in the full run; its "rotated, scale 1e-3, utm" frame alone takes about 4.5 s); each row runs the base, and the rows
+        // 19.5 s in the full run; its "rotated, scale 1e-3, utm" frame: see ClusterFarFrame); each row runs the base, and the rows
         // together are all the frames (FrameRows_AreAllTheFramesOnce)
         static readonly int[][] FrameRows = { new[] { 7 }, new[] { 0, 1, 2, 5 }, new[] { 3, 4, 6 } };
 
@@ -251,8 +251,38 @@ namespace geometry3Sharp.Tests
         public void Similarities_SameResult_Pow2BitIdentical(string name, int row)
         {
             var all = Similarity.All().ToList();
-            SameUnderSimilarities(name, FrameRows[row].Select(i => all[i]));
+            IEnumerable<Similarity> frames = FrameRows[row].Select(i => all[i]);
+            if (name == "Cluster" && row == 0)
+                ClusterFarFrame(frames);
+            else
+                SameUnderSimilarities(name, frames);
         }
+
+        // Cluster's far frame: the Boolean takes about 1 s there, with the check about 18 s (it scans every triangle per
+        // query; 12.7 s alone in CI, #1928). The check runs in that frame on a cluster of 7 instead of 9, seed 2 (still
+        // left unclean, so the repair's retries run; seed 1 comes out clean at 7), the full input runs there without it; the check on the full input is the
+        // Nightly test below
+        static void ClusterFarFrame(IEnumerable<Similarity> frames)
+        {
+            (DMesh3 a, DMesh3 b, Ops op) = Inputs("Cluster");
+            Run(a, b, op, check: true);
+            DMesh3 small = SafeRoundingDegenerateInputTests.Make(Family.Cluster, 36, 2, 7);
+            foreach (Similarity sim in frames) {
+                Assert.False(sim.IsExact, $"{sim}: an exact frame needs the bit comparison of SameUnderSimilarities");
+                ExactMeshBoolean full = Run(Invariance.Transformed(a, sim), Invariance.Transformed(b, sim), op);
+                Assert.True(full.Result.IsClosed() && Invariance.AllFinite(full.Result), $"full {sim}");
+                ExactMeshBoolean bs = Run(Invariance.Transformed(small, sim), new DMesh3(), op, check: true);
+                Assert.True(bs.Result.IsClosed() && Invariance.AllFinite(bs.Result), $"small {sim}");
+                Assert.True(bs.Rounding.SkippedExactQueries > 0, $"small {sim}: nothing skipped");
+                Assert.False(bs.RoundingClean, $"small {sim}: the case is one that stays unclean");
+            }
+        }
+
+        // about 18 s: the run is the check (every query of the repair against a scan of all triangles)
+        [Trait("Category", "Nightly")]
+        [Fact]
+        public void Similarities_SameResult_Pow2BitIdentical_Cluster_FarFrameChecked() =>
+            SameUnderSimilarities("Cluster", new[] { Similarity.RotatedUtmMillimetre });
 
         // FoldedCluster (36, seed 1) is the case that stays unclean (the documented path): 1.5-2.7 s a run with the check, 13.5 s for the
         // base and the 8 frames. All 8 frames are Nightly (the run is the check); the PR tier keeps the base and one 2^k scale frame, so
