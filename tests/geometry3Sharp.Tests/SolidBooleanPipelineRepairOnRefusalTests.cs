@@ -88,9 +88,36 @@ namespace geometry3Sharp.Tests
             SolidBooleanPipeline.MeasureInput(inputs[which], out double volume, out double area);
             Assert.Equal(volume, r.VolumeBefore);
             Assert.Equal(area, r.AreaBefore);
+            Assert.InRange(r.VolumeIoU, 0.99, 1.0);
+            Assert.False(on.Report.RepairVolumeNotConfirmed);
             SolidBooleanRouteStep s = on.Report.Route.Last(x => x.Name == "RepairOnRefusal");
             Assert.StartsWith(off.Status + ": ", s.Reason);
             Assert.Contains("input " + which + " by " + r.RepairPath, s.Change);
+        }
+
+        [Fact]
+        public void ARepairThatLosesVolume_MarksTheResult()
+        {
+            // the repair of the test gives a tool that is 0.5 shorter: 14 of 16
+            Action<MeshRobustRepair> loses = r => { r.RepairF = m => Box(1, 1, 2, 3, 3, 5.5); r.MinVolumeIoU = 0; r.PassThroughCleanParts = false; };
+            DMesh3 tool = Defective(Tool(), "missing");
+            var p = new SolidBooleanPipeline(Workpiece(), tool, Ops.Union) { RepairOnRefusal = true, RobustRepairSetupForTests = r => { if (r.Mesh.TriangleCount == 11) loses(r); } };
+            Assert.True(p.Compute(), p.Error);
+            AssertSolid(p, 70, 1e-12);          // (marked, not refused)
+            Assert.Equal(0.875, Assert.Single(p.Report.RepairedInputs).VolumeIoU, 2);
+            Assert.True(p.Report.RepairVolumeNotConfirmed);
+            Assert.Contains("volume IoU 0.8", p.Report.Route.Last(x => x.Name == "RepairOnRefusal").Change);
+            // the limit is the caller's
+            p.RepairOnRefusalMinVolumeIoU = 0.8;
+            Assert.True(p.Compute());
+            Assert.False(p.Report.RepairVolumeNotConfirmed);
+            p.RepairOnRefusalMinVolumeIoU = 0.99;
+            Assert.True(p.Compute());
+            Assert.True(p.Report.RepairVolumeNotConfirmed);
+            // and the mark is gone with a run that needs no repair
+            p.Inputs[1] = Tool();
+            Assert.True(p.Compute());
+            Assert.False(p.Report.RepairVolumeNotConfirmed);
         }
 
         [Fact]

@@ -14,7 +14,7 @@ namespace gs
         /// (OpenInput, InconsistentOrientation, InsideOutInput, or BooleanFailed with RoundingNotClean or with an open first input under a sheet) is done once more
         /// with every solid input repaired by MeshRobustRepair on a copy. If a repair refuses, if no repair changes an input, or if that run fails too, the first refusal is
         /// the result. The step RepairOnRefusal of Report.Route says why it was taken and how it ended, Report.RepairedInputs which stage of the
-        /// repair gave each input and what it changed (RepairPath, triangles, volume, area). Not answered: a cancelled run, a spent budget, invalid or
+        /// repair gave each input and what it changed (RepairPath, triangles, volume, area, VolumeIoU); Report.RepairVolumeNotConfirmed marks a result whose repair may have changed the solid. Not answered: a cancelled run, a spent budget, invalid or
         /// thin inputs, a failed Verification, and a sheet that refuses for another reason. A stated sheet is never repaired.
         ///
         /// Why not the repair first: a repair can change a solid that the boolean takes as it is, and on real files that order gave more wrong solids (#1786).
@@ -29,6 +29,12 @@ namespace gs
         /// The default lies between a box without one of its six faces (0.2) and an open half sphere (0.5) or a U-shaped sheet (0.33 and more). In [0, 1]; 1 or more: never refused
         /// </summary>
         public double RepairOnRefusalMaxOpenShare = 0.25;
+
+        /// <summary>
+        /// RepairOnRefusal: Report.RepairVolumeNotConfirmed is set where a repaired copy shares less than this of its volume with its input (SolidBooleanInputRepair.VolumeIoU).
+        /// The default is that of MeshRobustRepair.MinVolumeIoU. It marks a result and refuses none
+        /// </summary>
+        public double RepairOnRefusalMinVolumeIoU = 0.99;
 
         // the inputs that the repair of RepairOnRefusal stands in for (while its run is under way), else null
         bool[] refusalRepaired;
@@ -219,6 +225,8 @@ namespace gs
                 route = firstRoute;
                 Report.Route = route;
                 Report.RepairedInputs.InsertRange(0, repairs);
+                // (also where it is NaN)
+                Report.RepairVolumeNotConfirmed = done && !repairs.TrueForAll(r => r.VolumeIoU >= RepairOnRefusalMinVolumeIoU);
                 Report.InputTriangles = firstReport.InputTriangles;
                 Report.InputClosed = firstReport.InputClosed;
                 Report.RepairMilliseconds += repairMs;
@@ -265,7 +273,7 @@ namespace gs
                     }
                 }
                 var clock = Stopwatch.StartNew();
-                var robust = new MeshRobustRepair(new DMesh3(given[i])) { CancelF = () => Cancellation.IsCancellationRequested };
+                var robust = new MeshRobustRepair(new DMesh3(given[i])) { MeasureResultVolumeIoU = true, CancelF = () => Cancellation.IsCancellationRequested };
                 RobustRepairSetupForTests?.Invoke(robust);
                 bool ok = robust.Apply();
                 if (Cancellation.IsCancellationRequested)
@@ -276,7 +284,7 @@ namespace gs
                 }
                 if (robust.ResultPath == MeshRobustRepair.ResultPaths.PassThrough)
                     continue;
-                var r = new SolidBooleanInputRepair { Index = i, Method = "MeshRobustRepair", RepairPath = robust.ResultPath, TrianglesBefore = given[i].TriangleCount, TrianglesAfter = robust.Mesh.TriangleCount };
+                var r = new SolidBooleanInputRepair { Index = i, Method = "MeshRobustRepair", RepairPath = robust.ResultPath, VolumeIoU = robust.ResultVolumeIoU, TrianglesBefore = given[i].TriangleCount, TrianglesAfter = robust.Mesh.TriangleCount };
                 MeasureInput(given[i], out r.VolumeBefore, out r.AreaBefore);
                 MeasureInput(robust.Mesh, out r.VolumeAfter, out r.AreaAfter);
                 r.Milliseconds = clock.ElapsedMilliseconds;
@@ -295,7 +303,7 @@ namespace gs
             var parts = new List<string>();
             foreach (SolidBooleanInputRepair r in repairs)
                 parts.Add("input " + r.Index + " by " + r.RepairPath + ", " + r.TrianglesBefore + " -> " + r.TrianglesAfter + " triangles, volume "
-                    + r.VolumeBefore.ToString("G6", CultureInfo.InvariantCulture) + " -> " + r.VolumeAfter.ToString("G6", CultureInfo.InvariantCulture));
+                    + r.VolumeBefore.ToString("G6", CultureInfo.InvariantCulture) + " -> " + r.VolumeAfter.ToString("G6", CultureInfo.InvariantCulture) + ", volume IoU " + r.VolumeIoU.ToString("G4", CultureInfo.InvariantCulture));
             return string.Join("; ", parts);
         }
     }

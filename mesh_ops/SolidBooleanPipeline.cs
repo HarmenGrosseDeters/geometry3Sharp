@@ -91,6 +91,8 @@ namespace gs
         public MeshRobustRepair.ResultPaths RepairPath = MeshRobustRepair.ResultPaths.None;
         /// <summary> with RepairOnRefusal: the volume enclosed by the triangles (signed; of an open input that of the cone over them) and their area, of the input and of its repaired copy; NaN for a repair by InputRepair </summary>
         public double VolumeBefore = double.NaN, VolumeAfter = double.NaN, AreaBefore = double.NaN, AreaAfter = double.NaN;
+        /// <summary> with RepairOnRefusal: MeshRobustRepair.ResultVolumeIoU, the volume that the input's winding number solid and the repaired copy share relative to their union (an estimate); NaN for a repair by InputRepair and where the input encloses no volume </summary>
+        public double VolumeIoU = double.NaN;
     }
 
     /// <summary>
@@ -347,6 +349,8 @@ namespace gs
         public List<int> InputsUsedUnsnapped = new List<int>();
         /// <summary> the inputs that were repaired, with the method (empty if none) </summary>
         public List<SolidBooleanInputRepair> RepairedInputs = new List<SolidBooleanInputRepair>();
+        /// <summary> with RepairOnRefusal: the result was made from a repaired copy whose VolumeIoU is below SolidBooleanPipeline.RepairOnRefusalMinVolumeIoU or could not be measured: the repair may have changed the solid (eg lost a thin wall), look at the result. Not a refusal </summary>
+        public bool RepairVolumeNotConfirmed;
         /// <summary>
         /// the route of the inputs that are not closed, as the steps taken in their order, each with its reason and what it changed (see
         /// SolidBooleanRouteStep), and the Grid step of AutomaticSteps; empty when no input was tried as a sheet, repaired or refused as open
