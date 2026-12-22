@@ -333,6 +333,51 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void Move_TakesAwayOneSliverWhereAnotherOneStays()
+        {
+            // the sliver 4 7 6 points along the move of the vertex 4 and stays one; the vertex 6 is moved for it afterwards
+            DMesh3 m = Mesh(1, new double[,] { { 0, 0, 0 }, { 4, 0, 0 }, { 4, -3, 0 }, { 0, -3, 0 }, { 2, 0, 0 }, { 2, 3, 0 }, { 2, -1, 0 }, { 2, -2, 0 } },
+                            0, 1, 5, 1, 0, 4, 2, 1, 4, 7, 2, 4, 6, 7, 4, 3, 6, 4, 0, 3, 4, 3, 7, 6, 3, 2, 7);
+            int[] fill = { 1, 2, 3, 4, 5, 6, 7, 8 };
+            Assert.Equal(new[] { 4, 6 }, SmoothedHoleFill.MoveVerticesOffSeam(m, fill).Select(x => x.Key));
+            Assert.Equal(0, SmoothedHoleFill.CountSlivers(m, fill));
+        }
+
+        [Fact]
+        public void Move_MakesNoNewSliver()
+        {
+            // the first step would put the vertex 4 2e-9 above the line 0-3
+            DMesh3 m = Mesh(1, new double[,] { { 0, 0, 0 }, { 4, 0, 0 }, { 4, -3, 0 }, { 1, -0.375 - 1e-9, 0 }, { 2, 0, 0 }, { 2, 3, 0 } }, 0, 1, 5, 1, 0, 4, 2, 1, 4, 3, 2, 4, 0, 3, 4);
+            int[] fill = { 1, 2, 3, 4 };
+            Assert.Single(SmoothedHoleFill.MoveVerticesOffSeam(m, fill));
+            Assert.Equal(2.125, m.GetVertex(4).x, 6);      // a quarter of the way
+            Assert.Equal(0, SmoothedHoleFill.CountSlivers(m, fill));
+        }
+
+        [Fact]
+        public void Move_ThatHelpsNoTriangle_IsNotMade()
+        {
+            // the mean of the other neighbours 2, 6 and 3 is the vertex 4 itself
+            DMesh3 m = Mesh(1, new double[,] { { -2, 0, 0 }, { 2, 0, 0 }, { 2, -2, 0 }, { -2, 2, -3 }, { 0, 0, 0 }, { 0, 3, 0 }, { 0, 0, 3 } },
+                            0, 1, 5, 1, 0, 4, 2, 1, 4, 6, 2, 4, 3, 6, 4, 0, 3, 4);
+            Assert.Null(SmoothedHoleFill.MoveVerticesOffSeam(m, new[] { 1, 2, 3, 4, 5 }));
+            Assert.Equal(Vector3d.Zero, m.GetVertex(4));
+        }
+
+        [Fact]
+        public void Undo_OfAVertexMovedTwice_GivesTheFirstPosition()
+        {
+            // the vertex 4 is the middle of two slivers, on 0-1 and on 6-7: the first move goes along 6-7
+            DMesh3 m = Mesh(1, new double[,] { { -2, 0, 0 }, { 4, 0, 0 }, { -1, -2, 3 }, { 1, -2, -3 }, { 0, 0, 0 }, { 0, 3, 0 }, { 0, 1, 0 }, { 0, -2, 0 } },
+                            0, 1, 5, 1, 0, 4, 0, 2, 4, 2, 6, 4, 6, 7, 4, 7, 3, 4, 3, 1, 4);
+            var moves = SmoothedHoleFill.MoveVerticesOffSeam(m, new[] { 1, 2, 3, 4, 5, 6 });
+            Assert.Equal(new[] { 4, 4 }, moves.Select(x => x.Key));
+            Assert.NotEqual(moves[0].Value, moves[1].Value);
+            SmoothedHoleFill.UndoMoves(m, moves);
+            Assert.Equal(Vector3d.Zero, m.GetVertex(4));
+        }
+
+        [Fact]
         public void Move_LeavesVerticesOfTheInputAlone()
         {
             DMesh3 m = OnTheSeam(1);

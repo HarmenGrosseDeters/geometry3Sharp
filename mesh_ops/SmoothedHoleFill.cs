@@ -354,6 +354,12 @@ namespace gs
             return moves;
         }
 
+        // (backwards: a vertex can be moved twice)
+        internal static void UndoMoves(DMesh3 mesh, List<KeyValuePair<int, Vector3d>> moves)
+        {
+            for (int i = moves.Count - 1; i >= 0; --i) mesh.SetVertex(moves[i].Key, moves[i].Value);
+        }
+
         static bool try_move_off_edge(DMesh3 mesh, int vb, int va, int vc, HashSet<int> fill, double firstStep)
         {
             if (mesh.IsBoundaryVertex(vb)) return false;
@@ -402,7 +408,7 @@ namespace gs
                     List<KeyValuePair<int, Vector3d>> moves = MoveVerticesOffSeam(Mesh, tris, step);
                     if (moves == null) break;
                     if (FillIsSound(Mesh, tris)) return true;
-                    for (int i = moves.Count - 1; i >= 0; --i) Mesh.SetVertex(moves[i].Key, moves[i].Value);
+                    UndoMoves(Mesh, moves);
                 }
             }
             return FillIsSound(Mesh, tris);
