@@ -336,6 +336,13 @@ namespace g3 {
 
 
 
+        // farther from its curve than rounding (the threshold is relative to the edge length)
+        bool off_its_curve(int vID, IProjectionTarget curve)
+        {
+            Vector3d p = Mesh.GetVertex(vID);
+            return (curve.Project(p, vID) - p).LengthSquared > 1e-6 * MaxEdgeLength * MaxEdgeLength;
+        }
+
         /// <summary>
         /// This computes smoothed positions w/ proper constraints/etc.
         /// Does not modify mesh.
@@ -382,6 +389,18 @@ namespace g3 {
 
             // (MinTriangleQuality: flips and quality; PreventNormalFlips alone: flips only)
             if ((MinTriangleQuality > 0 || PreventNormalFlips) && move_degrades(vID, vSmoothed, flipsOnly: !(MinTriangleQuality > 0))) {
+                // PreventSelfIntersections: a vertex that a split left off its constraint curve (the guard refused its projection) only
+                // gets back by this move. A part of the step, as a projection takes it (issue #3329)
+                if (PreventSelfIntersections && vConstraint.Target != null && off_its_curve(vID, vConstraint.Target)) {
+                    Vector3d cur = Mesh.GetVertex(vID);
+                    for (double step = 0.5; step >= 0.125; step *= 0.5) {
+                        Vector3d part = Vector3d.Lerp(cur, vSmoothed, step);
+                        if (!move_degrades(vID, part, flipsOnly: !(MinTriangleQuality > 0))) {
+                            bModified = true;
+                            return part;
+                        }
+                    }
+                }
                 OnVertexMoveRejected(vID);
                 return Mesh.GetVertex(vID);
             }
