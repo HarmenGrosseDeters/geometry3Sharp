@@ -311,11 +311,11 @@ namespace geometry3Sharp.Tests
             AppendBox(m, Vector3d.Zero, new Vector3d(100, 1, 1), Quaterniond.Identity);
             for (int i = 0; i < 40; ++i)
                 AppendBox(m, new Vector3d(2 * i + 0.5, 0.5, 0.5), new Vector3d(2 * i + 1.5, 2, 2), Quaterniond.Identity);
-            Assert.Equal(1, MeshMiteredOffset.box_overlaps_cubed(m));
+            Assert.Equal(1, MeshMiteredOffset.box_overlaps_cubed(m, out _));
             var all = new DMesh3();
             for (int i = 0; i < 10; ++i)
                 AppendBox(all, new Vector3d(i, 0, 0), new Vector3d(i + 20, 1, 1), Quaterniond.Identity);
-            Assert.Equal(9 * 9 * 9, MeshMiteredOffset.box_overlaps_cubed(all));
+            Assert.Equal(9 * 9 * 9, MeshMiteredOffset.box_overlaps_cubed(all, out _));
         }
 
         // lines in the outer plane of a box are left out too: many boxes with one top and one bottom plane; and the open cells drop only pairs that give nothing
@@ -550,6 +550,45 @@ namespace geometry3Sharp.Tests
                 Assert.True(op.BooleanPieces > covered.BooleanPieces);
                 AssertSame(complete.Result, op.Result, "cone");
             }
+        }
+
+        // one deep place in a large input: the means are low, the sums over the deep places decide
+        [Fact]
+        public void Offset_TheSumsOfTheDeepPlacesDecideToo()
+        {
+            DMesh3 cone = Revolved(10, (0, -0.4), (1.4, -0.4), (1.4, 0), (1, 0), (0.05, 2), (0, 2));
+            foreach ((double overlaps, double crossings) in new[] { (1e8, 1e7), (0.0, 1e7), (1e8, 0.0), (0.0, 0.0) }) {
+                var op = new MeshMiteredOffset { Mesh = cone, Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = 0.1, MaxDeepOverlaps = overlaps, MaxCrossings = crossings };
+                Assert.True(op.Compute(), op.Error);
+                Assert.InRange(op.BoxOverlapsCubed, 1, 25 * 25 * 25 - 1);
+                Assert.Equal(overlaps == 0 && crossings == 0, op.UsedCoveredLines);
+            }
+        }
+
+        // 60 boxes, each shifted a little, through one plate, and 300 that touch nothing
+        [Fact]
+        public void Union_DeepSums_CountOnlyTheDeepPlace()
+        {
+            var m = new DMesh3();
+            AppendBox(m, new Vector3d(-10, -10, -0.5), new Vector3d(10, 10, 0.5), Quaterniond.Identity);
+            for (int i = 0; i < 60; ++i)
+                AppendBox(m, new Vector3d(-1 + 0.03 * i, -1 - 0.02 * i, -2 + 0.01 * i), new Vector3d(1 + 0.03 * i, 1 - 0.02 * i, 2 + 0.01 * i), Quaterniond.Identity);
+            double alone = MeshMiteredOffset.box_overlaps_cubed(m, out double deepAlone);
+            Assert.Equal(60.0 * 60 * 60 * 61, deepAlone);
+            Assert.Equal(60.0 * 60 * 60, alone);
+            for (int i = 0; i < 300; ++i)
+                AppendBox(m, new Vector3d(20 + 3 * i, 0, 0), new Vector3d(22 + 3 * i, 1, 1), Quaterniond.Identity);
+            Assert.InRange(MeshMiteredOffset.box_overlaps_cubed(m, out double deep), 1, alone / 5);
+            Assert.Equal(deepAlone, deep);
+            var results = new List<DMesh3>();
+            foreach (double max in new[] { double.MaxValue, 1e3 }) {
+                var op = new ExactMeshBoolean(m, new DMesh3(), ExactMeshBoolean.Operations.Union) { CoverMesh = m, CoverMinCrossings = double.MaxValue, CoverMaxCrossings = max };
+                Assert.True(op.Compute(), op.Error);
+                Assert.InRange(op.Arrangement.CoverDeepCrossings, 1e3, 1e9);
+                Assert.Equal(max == 1e3, op.Arrangement.UsedCovers);
+                results.Add(op.Result);
+            }
+            AssertSameSolid(results[0], results[1], "deep place");
         }
 
         [Fact]

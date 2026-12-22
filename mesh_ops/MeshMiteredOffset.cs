@@ -208,17 +208,25 @@ namespace gs
         /// </summary>
         internal int MinBoxOverlaps = 25;
         /// <summary>
-        /// and only where the cut lines cross often enough (ExactMeshArrangement.CoverMinCrossings), as counted before the arrangement is built. On modelled parts the covers gain nothing up to
-        /// 7 crossings per pair, and win by a factor of 3 to 5 at 54 and 92. Below the limit all lines are cut; 0: always leave out
+        /// and only where the cut lines cross often enough (ExactMeshArrangement.CoverMinCrossings), as counted before the arrangement is built. Of the real cases that finish with every cut
+        /// line, those with 29 to 48 crossings per pair are up to 2 times as fast with the covers or equal, one of two with 22 is 2 times as slow (#2363). Below the limit all lines are cut; 0:
+        /// always leave out
         /// </summary>
-        internal double MinCrossings = 10;
-        /// <summary> of the last Compute: the mean of h^3 (MinBoxOverlaps), the crossings per pair (MinCrossings, where h^3 is enough), and whether the covered parts were left out </summary>
-        internal double BoxOverlapsCubed, Crossings;
+        internal double MinCrossings = 25;
+        /// <summary>
+        /// A mean says nothing about one narrow bore in a large part, which can take all the memory. So the sum counts too, over the places that are really deep: h^3 of the polyhedra with
+        /// h of at least 50, and the crossings in the triangles with at least 50 lines (ExactMeshArrangement.CoverMaxCrossings; arrangements that run out of 5 GB have 2e8 and more)
+        /// </summary>
+        internal double MaxDeepOverlaps = 1e8, MaxCrossings = 1e7;
+        internal const int DeepOverlap = 50;
+        /// <summary> of the last Compute: the mean of h^3 (MinBoxOverlaps), the crossings per pair (MinCrossings, where h^3 is enough), the sums of the deep places, and whether the covered parts were left out </summary>
+        internal double BoxOverlapsCubed, Crossings, DeepOverlapsCubed, DeepCrossings;
         internal bool UsedCoveredLines;
 
         const int MaxOverlapPairs = 20000000;
-        internal static double box_overlaps_cubed(DMesh3 polyhedra)
+        internal static double box_overlaps_cubed(DMesh3 polyhedra, out double deep)
         {
+            deep = 0;
             var root = new int[polyhedra.MaxVertexID];
             for (int i = 0; i < root.Length; ++i) root[i] = i;
             foreach (Index3i t in polyhedra.Triangles())
@@ -247,7 +255,7 @@ namespace gs
                 tree.Query(boxes[i], hits);     // (appends; the box itself too)
                 start[i + 1] = hits.Count;
                 if (hits.Count > MaxOverlapPairs)
-                    return double.MaxValue;     // (many overlap for certain; the list would take the memory)
+                    return deep = double.MaxValue;     // (many overlap for certain; the list would take the memory)
             }
             double sum = 0;
             var degrees = new List<int>();
@@ -260,6 +268,8 @@ namespace gs
                 double h = 0;
                 while (h < degrees.Count && degrees[degrees.Count - 1 - (int)h] > h) h++;
                 sum += h * h * h;
+                if (h >= DeepOverlap)
+                    deep += h * h * h;
             }
             return sum / boxes.Count;
         }
@@ -1663,8 +1673,9 @@ namespace gs
             }
 
             CancelledTrianglePairs = cancelledPairs;
-            BoxOverlapsCubed = LeaveOutCoveredLines ? box_overlaps_cubed(combined) : 0;
-            UsedCoveredLines = LeaveOutCoveredLines && BoxOverlapsCubed >= (double)MinBoxOverlaps * MinBoxOverlaps * MinBoxOverlaps;
+            DeepOverlapsCubed = 0;
+            BoxOverlapsCubed = LeaveOutCoveredLines ? box_overlaps_cubed(combined, out DeepOverlapsCubed) : 0;
+            UsedCoveredLines = LeaveOutCoveredLines && (BoxOverlapsCubed >= (double)MinBoxOverlaps * MinBoxOverlaps * MinBoxOverlaps || DeepOverlapsCubed >= MaxDeepOverlaps);
             if (UsedCoveredLines) {
                 bool inputChecked = true;
                 if (Mode == OffsetModes.Inward || (Mode == OffsetModes.Outward && usedSingleMeshOutward == false)) {
@@ -1690,6 +1701,7 @@ namespace gs
                 if (inputChecked) {
                     booleanOp.CoverMesh = combined;
                     booleanOp.CoverMinCrossings = MinCrossings;
+                    booleanOp.CoverMaxCrossings = MaxCrossings;
                     booleanOp.CoversMayBeNegative = nonPositivePolyhedron;
                 }
             }
@@ -1711,6 +1723,7 @@ namespace gs
                 });
             }
             Crossings = booleanOp.Arrangement?.CoverCrossings ?? 0;
+            DeepCrossings = booleanOp.Arrangement?.CoverDeepCrossings ?? 0;
             UsedCoveredLines = booleanOp.Arrangement?.UsedCovers ?? false;
             UsedCellGraph = booleanOp.UsedCellGraph;
             BooleanPatches = booleanOp.Patches;

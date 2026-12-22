@@ -89,8 +89,9 @@ A tolerance is not allowed at these places. Faces that are coplanar only up to r
 
 - **Switch.** One boolean, no second attempt. The covers are used where two counts are large enough. The first is the mean of `h^3` over the polyhedra: at least `25^3` (`MeshMiteredOffset.MinBoxOverlaps`). For one polyhedron, `h` is the largest number so that `h` others meet it (by their boxes) and meet at least `h` others themselves. It is known before the arrangement is built, and `2^k` frames give the same number.
   Below the limit the complete arrangement runs as before, bit for bit.
-- **Second count.** Boxes overlap far more often than triangles meet on narrow triangles around an axis. So the arrangement counts the pairs `m` of each triangle and adds `m (m - 1) / 2`, the most crossings that `m` lines can have. This sum per pair has to be at least 10 (`MinCrossings`). A pair costs the same whether its line is covered or not; the saving comes from the pieces, so from the crossings.
-  Modelled parts with 4 to 7 crossings per pair gain nothing or lose up to a factor of 2, those with 54 and 92 win by a factor of 3 to 5. Below the limit all lines are cut: only the triangles inside one cover stay out. The first design counted the crossings of a first run and started again; that costs the memory of the first run.
+- **Second count.** Boxes overlap far more often than triangles meet, above all on narrow triangles around an axis. So the arrangement counts the pairs `m` of each triangle and adds `m (m - 1) / 2`, the most crossings that `m` lines can have. This sum per pair has to be at least 25 (`MinCrossings`). A pair costs the same whether its line is covered or not; the saving comes from the pieces, so from the crossings. Below the limit all lines are cut, and only the triangles inside one cover stay out.
+- **Sums.** A mean hides one narrow bore in a large part. So the covers are also used where the deep places alone are too much: the sum of `h^3` over the polyhedra with `h >= 50` is at least 1e8, and the crossings in the triangles with at least 50 pairs are at least 1e7. Cases that run out of 5 GB have 2e8 crossings and more.
+- **No second attempt.** The first design counted the crossings of a first run and started again; that costs the memory of the first run.
 - **Which polyhedra cover.** Those that are closed by their vertex ids. A cell of the bisector caps is built from parts with their own vertices; each part is open, and its planes alone bound a larger region.
 - **A polyhedron not shown positive** (the `nonPositivePolyhedron` flag): only polyhedra that are star-shaped from their vertex centroid cover, and only if their box meets the box of no other polyhedron that is not. Outside that box the winding number of the other one is 0.
 - **`M` is not used as a cover.** Its parts inside the polyhedra are left out like all others.
@@ -134,20 +135,26 @@ Real data (run 50908619603, probe commit 5691f682, count only, no result; canoni
 | 62286 | `Inward` 0.02 | out of memory | 432,967 | 43.4 M | 72 s |
 | 1517909 | `Outward` 0.05 (finishes today) | 485,780 | 39,634 | 0.3 M | 1 s |
 
-Real data with the finished method (run 50967830699, probe commit bc75f497; 4 cores; every result passes the sampling oracle):
+Real data, both paths one after the other on the same runner (run 50983028852, 4 cores, .NET limit 5 GB; every result passes the sampling oracle). "Crossings" is the second count of section 6 per pair.
 
-| model | mode, distance | before | after | pieces after |
-|---|---|---:|---:|---:|
-| 77927 | `Inward` 0.05 | out of memory | 6.3 s | 109,617 |
-| 77927 | `Outward` 0.05 | 78 s | 5.4 s | 73,811 |
-| 472055 | `Outward` 0.05 | out of memory | 51 s | 1,095,940 |
-| 472055 | `Inward` 0.02 | out of memory | 41 s | 726,892 |
-| 55448 | `Outward` 0.05 | 275 s | 25 s | 380,502 |
-| 55448 | `Inward` 0.02 | 97 s | 32 s | 527,673 |
-| 82378 | `Outward` 0.05 | 56 s | 30 s | 234,904 |
-| 55448 | `Outward` 0.02 | 7.8 s | 13.9 s | 166,182 |
+| model | mode, distance | crossings | all lines | covers | pieces, all lines | pieces, covers |
+|---|---|---:|---:|---:|---:|---:|
+| 82378 | `Outward` 0.05 | 1033 | out of memory | 19.5 s | - | 234,904 |
+| 77927 | `Outward` 0.05 | 405 | out of memory | 6.4 s | 24,423,228 | 73,811 |
+| 77927 | `Inward` 0.05 | 402 | out of memory | 7.4 s | 37,714,816 | 109,617 |
+| 472055 | `Outward` 0.05 | 370 | out of memory | 42.0 s | 52,390,062 | 1,095,940 |
+| 55448 | `Inward` 0.02 | 245 | out of memory | 34.0 s | 29,918,725 | 527,673 |
+| 472055 | `Inward` 0.05 | 241 | out of memory | 18.9 s | 24,020,721 | 350,976 |
+| 55448 | `Outward` 0.05 | 237 | out of memory | 25.8 s | 21,727,626 | 380,502 |
+| 472055 | `Inward` 0.02 | 188 | out of memory | 33.2 s | - | 726,892 |
+| 77927 | `Inward` 0.02 | 48 | 7.4 s | 6.4 s | 537,865 | 133,577 |
+| 77927 | `Outward` 0.02 | 39 | 6.2 s | 4.5 s | 532,344 | 66,735 |
+| 472055 | `Outward` 0.02 (refused) | 36 | 37.2 s | 39.6 s | 3,466,056 | 1,185,950 |
+| 1517909 | `Outward` 0.05 | 29 | 4.2 s | 2.1 s | 485,780 | 67,193 |
+| 55448 | `Outward` 0.02 | 22 | 6.5 s | 13.5 s | 474,926 | 166,182 |
+| 82378 | `Outward` 0.02 | 22 | 12.6 s | 10.5 s | 1,232,834 | 253,233 |
 
-The last row is a loss: the limit of section 6 does not see every case where the search costs more than it saves.
+The limit of 25 crossings per pair comes from this table: the last two rows take the path with all lines.
 
 The largest of all 21 counted cases has 1.50 million pieces. The limit set before the run was 4 million. The count says nothing yet about finishing or about refusals.
 
@@ -171,5 +178,5 @@ The largest of all 21 counted cases has 1.50 million pieces. The limit set befor
 ## 10. Weak points
 
 - **Refusals after finishing (open, measured in 9.6).** The rounding repair gets the same solid as today's path would give. Cases that finish can still be refused for one degenerate triangle. That is the separate refusals package.
-- **Time of the covers (measured).** On the cases that finished before, the search can cost more than it saves near the limit of section 6 (table in section 7). About 50 polyhedra are asked per line on a finely divided part.
+- **Time of the covers (measured).** The search along a line costs about 0.1 to 0.2 ms of one core on a finely divided part, where about 100 polyhedra are near each line and 60 exact signs are needed per point. The limit of section 6 keeps the known case that loses (55448, `Outward` 0.02) on the other path; near the limit a loss of up to a factor of 2 stays possible. The time is still far above what the size of the result would need.
 - **Pairs (accepted).** `k^2` pairs stay. The list needs 8 bytes per pair, at most 370 MB in the pilot.
