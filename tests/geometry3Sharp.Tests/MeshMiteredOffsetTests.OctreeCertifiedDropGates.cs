@@ -219,8 +219,10 @@ namespace geometry3Sharp.Tests
             MeshTransforms.Translate(blade, new Vector3d(1.2, 0.0, 0.0));
             MeshEditor.Append(m, blade);
 
-            var off = Run(m, MeshMiteredOffset.OffsetModes.Outward, 0.12, 4.0, o => o.OctreeCertifiedDropEnabled = false);
-            var on = Run(m, MeshMiteredOffset.OffsetModes.Outward, 0.12, 4.0, o => o.OctreeMinDropsPerFiller = 0);
+            // Without the joins at blades (#2062), as in the second try of Compute: with them no rim corner is missing.
+            Assert.False(Run(m, MeshMiteredOffset.OffsetModes.Outward, 0.12, 4.0, o => o.OctreeMinDropsPerFiller = 0).OctreeFellBackThinRim);
+            var off = Run(m, MeshMiteredOffset.OffsetModes.Outward, 0.12, 4.0, o => { o.NoBladeJoinsForTests = true; o.OctreeCertifiedDropEnabled = false; });
+            var on = Run(m, MeshMiteredOffset.OffsetModes.Outward, 0.12, 4.0, o => { o.NoBladeJoinsForTests = true; o.OctreeMinDropsPerFiller = 0; });
             Assert.Equal(MeshMiteredOffset.OffsetStatus.Failed, off.Status);
             Assert.Equal(off.Status, on.Status);
             Assert.Equal(off.Error, on.Error);
@@ -249,8 +251,10 @@ namespace geometry3Sharp.Tests
             // replace them. The solid is the same with and without the retry here (the fixture is bit-identical either way), so the retry is
             // pinned at counter level: after it no primitive is dropped and no filler is emitted, and the result equals the path without drops.
             DMesh3 m = BladeInCavity();
-            var off = Run(m, MeshMiteredOffset.OffsetModes.Outward, 0.12, 4.0, o => o.OctreeCertifiedDropEnabled = false);
-            var on = Run(m, MeshMiteredOffset.OffsetModes.Outward, 0.12, 4.0, o => o.OctreeMinDropsPerFiller = 0);
+            // Without the joins at blades (#2062), as in the second try of Compute: with them no rim corner is missing.
+            Assert.False(Run(m, MeshMiteredOffset.OffsetModes.Outward, 0.12, 4.0, o => o.OctreeMinDropsPerFiller = 0).OctreeFellBackThinRim);
+            var off = Run(m, MeshMiteredOffset.OffsetModes.Outward, 0.12, 4.0, o => { o.NoBladeJoinsForTests = true; o.OctreeCertifiedDropEnabled = false; });
+            var on = Run(m, MeshMiteredOffset.OffsetModes.Outward, 0.12, 4.0, o => { o.NoBladeJoinsForTests = true; o.OctreeMinDropsPerFiller = 0; });
             Assert.Equal(MeshMiteredOffset.OffsetStatus.Success, off.Status);
             Assert.True(on.OctreeFellBackThinRim);
             Assert.Equal(0, on.OctreeDroppedPrisms + on.OctreeDroppedWedges + on.OctreeDroppedCorners + on.OctreeFillerBoxes);
@@ -324,7 +328,9 @@ namespace geometry3Sharp.Tests
             Assert.True(op.OctreeSkippedNoBuriedCandidate); Assert.False(op.OctreeFellBackNoBenefit); Assert.False(op.OctreeFellBackThinRim);
             Go(BlockWithCavity(), 0.12, 13);
             Assert.False(op.OctreeSkippedNoBuriedCandidate); Assert.True(op.OctreeFellBackNoBenefit); Assert.False(op.OctreeFellBackThinRim);
+            op.NoBladeJoinsForTests = true;      // (with the joins at blades no rim corner is missing, #2062)
             Go(BladeInCavity(), 0.12, 0);
+            op.NoBladeJoinsForTests = false;
             Assert.False(op.OctreeSkippedNoBuriedCandidate); Assert.False(op.OctreeFellBackNoBenefit); Assert.True(op.OctreeFellBackThinRim);
             Go(BlockWithCavity(), 0.12, 10);
             Assert.False(op.OctreeSkippedNoBuriedCandidate); Assert.False(op.OctreeFellBackNoBenefit); Assert.False(op.OctreeFellBackThinRim);
