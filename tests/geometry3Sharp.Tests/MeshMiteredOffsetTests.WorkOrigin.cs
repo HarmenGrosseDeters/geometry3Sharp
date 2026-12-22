@@ -133,7 +133,7 @@ namespace geometry3Sharp.Tests
             } else {
                 // On non-inverting frames the remeshed cylinder's 3e-15 cap flap hits the documented #2062 thin-blade refusal.
                 Assert.Equal(MeshMiteredOffset.OffsetStatus.Failed, op.Status);
-                Assert.Equal(MeshMiteredOffsetThinBladeTests.ThinBladeRefusalText, op.Error);
+                Assert.Equal(MeshMiteredOffsetThinBladeTests.ThinBladeRefusalText + MeshMiteredOffset.RoundedOffsetAdvice, op.Error);
             }
         }
 
@@ -162,7 +162,7 @@ namespace geometry3Sharp.Tests
                 AssertCleanOutwardResult(transformed, op, ds, ml, s.Name);
             } else {
                 Assert.Equal(MeshMiteredOffset.OffsetStatus.Failed, op.Status);
-                Assert.Equal(MeshMiteredOffsetThinBladeTests.ThinBladeRefusalText, op.Error);
+                Assert.Equal(MeshMiteredOffsetThinBladeTests.ThinBladeRefusalText + MeshMiteredOffset.RoundedOffsetAdvice, op.Error);
             }
         }
 
