@@ -25,19 +25,21 @@ static partial class Program
             var gone = surface.Where(t => (m.GetTriCentroid(t).xy - at).Length < 4).ToArray(); if (gone.Length < 10) { Row(new { kind = "hole-skipped", g.Id, ground = g.Kind, name, why = "surface missing there" }); continue; }
             double lo = gone.Min(t => m.GetTriBounds(t).Min.z), hi = gone.Max(t => m.GetTriBounds(t).Max.z); var open = new DMesh3(m); foreach (int t in gone) open.RemoveTriangle(t); open = new DMesh3(open, true);
             var loops = new MeshBoundaryLoops(open); if (loops.Count != 1 || Shells(open).shells != Shells(m).shells) { Row(new { kind = "hole-skipped", g.Id, ground = g.Kind, name, why = "not one hole" }); continue; }
-            var da = new DistanceOracle(m, 2); var kept = open.TriangleIndices().Select(t => Key(open, t)).ToHashSet(); var all = m.TriangleIndices().Select(t => Key(m, t)).ToHashSet(); double limit = Math.Max(0.5, hi - lo);
+            var da = new DistanceOracle(m, 2); var kept = open.TriangleIndices().Select(t => Key(open, t)).ToHashSet(); var all = m.TriangleIndices().Select(t => Key(m, t)).ToHashSet(); var shells = Shells(m); var outside = open.TriangleIndices().Where(t => (open.GetTriCentroid(t).xy - at).Length > 9).Select(t => Key(open, t)).ToHashSet(); double limit = Math.Max(0.5, hi - lo);
             foreach (string how in new[] { "liepa", "biharmonic", "smoothed", "smoothed inside", "refine and fair" }) {
                 var r = new DMesh3(open); var loop = new MeshBoundaryLoops(r).Loops[0]; bool ok; string note = ""; int[] fill; var sw = Stopwatch.StartNew();
                 if (how == "liepa") { var f = new LiepaHoleFill(r, loop); ok = f.Apply(); note = f.FailureReason; fill = f.FillTriangles; }
                 else if (how == "biharmonic") { var f = new BiharmonicHoleFill(r, loop); ok = f.Apply(); note = f.FailureReason; fill = f.FillTriangles; }
                 else { var f = new SmoothedHoleFill(r, loop) { TargetEdgeLength = 1, ConstrainToHoleInterior = how != "smoothed", RefineAndFair = how == "refine and fair" }; ok = f.Apply(); fill = f.FillTriangles; note = (f.ConstrainedFallbackUsed ? "fallback " : "") + (f.VolumeGuardRetried ? "volume guard " : "") + (f.RefinedAndFaired ? "faired" : ""); }
                 double ms = sw.Elapsed.TotalMilliseconds;
-                // right: clean; every triangle outside the hole as it was (the unconstrained fill may change a ring around it); the fill no farther from the surface that was there than the heights in the hole differ (at least 0.5 m)
-                bool Right(DMesh3 x, out string why, out double far) { far = double.PositiveInfinity; why = Clean(x); if (why == "" && !x.IsClosed()) why = "open"; if (why == "" && how != "smoothed") { var now = x.TriangleIndices().Select(t => Key(x, t)).ToHashSet(); if (!kept.IsSubsetOf(now)) why = "outside changed"; } if (why != "") return false; DMesh3 more = Without(x, all), less = Without(m, x.TriangleIndices().Select(t => Key(x, t)).ToHashSet()); far = Math.Max(more.TriangleCount == 0 ? 0 : da.Largest(more, 0.4).max, less.TriangleCount == 0 ? 0 : new DistanceOracle(x, 2).Largest(less, 0.4).max); if (far > limit) why = "far"; return why == ""; }
+                // right: clean; every triangle outside the hole as it was (the unconstrained fill may change a ring around it: there from 9 m on, 5 m from the hole); the same shells; the fill no farther from the surface that was there than the heights in the hole differ (at least 0.5 m)
+                bool Right(DMesh3 x, out string why, out double far) { far = double.PositiveInfinity; why = Clean(x); if (why == "" && !x.IsClosed()) why = "open"; if (why == "" && Shells(x) != shells) why = "shells"; if (why == "") { var now = x.TriangleIndices().Select(t => Key(x, t)).ToHashSet(); if (!(how == "smoothed" ? outside : kept).IsSubsetOf(now)) why = "outside changed"; } if (why != "") return false; DMesh3 more = Without(x, all), less = Without(m, x.TriangleIndices().Select(t => Key(x, t)).ToHashSet()); far = Math.Max(more.TriangleCount == 0 ? 0 : da.Largest(more, 0.4).max, less.TriangleCount == 0 ? 0 : new DistanceOracle(x, 2).Largest(less, 0.4).max); if (far > limit) why = "far"; return why == ""; }
                 if (!ok) { Row(new { kind = "hole", verdict = Verdict("hole " + how, false, false, false), g.Id, g.Class, ground = g.Kind, name, how, note, loop = loop.VertexCount }); continue; }
                 bool right = Right(r, out string why, out double far); double mean = fill == null || fill.Length == 0 ? double.NaN : fill.Where(r.IsTriangle).Average(t => da.Distance(r.GetTriCentroid(t)));
                 var plants = new List<DMesh3> { open }; var inside = fill.Where(r.IsTriangle).First(); var c1 = new DMesh3(r); c1.PokeTriangle(inside, out DMesh3.PokeTriangleInfo pk); c1.SetVertex(pk.new_vid, c1.GetVertex(pk.new_vid) + new Vector3d(0, 0, 3 * limit + 20)); plants.Add(c1); var c2 = new DMesh3(r); c2.RemoveTriangle(inside); plants.Add(c2);
-                if (how != "smoothed") { var c3 = new DMesh3(r); int far0 = c3.VertexIndices().First(v => (c3.GetVertex(v).xy - at).Length > 12 && c3.GetVertex(v).x < 30); c3.SetVertex(far0, c3.GetVertex(far0) + new Vector3d(0, 0, 1e-6)); plants.Add(c3); }
+                { var c3 = new DMesh3(r); int far0 = c3.VertexIndices().First(v => (c3.GetVertex(v).xy - at).Length > 12 && c3.GetVertex(v).x < 30); c3.SetVertex(far0, c3.GetVertex(far0) + new Vector3d(0, 0, 1e-6)); plants.Add(c3); }
+                // a small closed box above the hole, within the distance that is allowed; and a vertex that is not a number
+                var c4 = new DMesh3(r); MeshEditor.Append(c4, Moved(BoxMesh(BoxPts(-0.15, -0.15, -0.15, 0.15, 0.15, 0.15)), new Vector3d(at.x, at.y, m.GetTriCentroid(gone.OrderBy(t => (m.GetTriCentroid(t).xy - at).Length).First()).z + 0.6 * limit))); plants.Add(c4); var c5 = new DMesh3(r); c5.SetVertex(c5.GetTriangle(inside).a, new Vector3d(double.NaN, 0, 0)); plants.Add(c5);
                 Row(new { kind = "hole", verdict = Verdict("hole " + how, true, right, plants.All(p => !Right(p, out _, out _))), why, g.Id, g.Class, ground = g.Kind, name, how, note, loop = loop.VertexCount, relief = Math.Round(hi - lo, 2), farthest = far, mean, volume = Vol(r) - Vol(m), ms = Math.Round(ms), fill = fill.Length });
             }
         }
@@ -60,14 +62,21 @@ static partial class Program
         return o;
     }
 
+    /// <summary> one vertex of every component of the result lies at the distance d from the ground, so no piece is there that does not belong there, however small </summary>
+    static bool PiecesAt(DistanceOracle dist, DMesh3 result, double d, double tol)
+    {
+        var cc = new MeshConnectedComponents(result); cc.FindConnectedT(); return cc.Components.All(c => Math.Abs(dist.Distance(result.GetVertex(result.GetTriangle(c.Indices[0]).a)) - Math.Abs(d)) <= tol);
+    }
+
     static void RoundOffsetGround(Ground g)
     {
         var dist = new DistanceOracle(g.Mesh, 2);
         foreach (double d in new[] { 1.0, -1.0 }) {
             var op = new MeshOffset(g.Mesh, d); var sw = Stopwatch.StartNew(); bool ok = op.Compute() && op.ResultStatus == MeshOffset.Status.Success; double ms = sw.Elapsed.TotalMilliseconds, tol = Math.Min(0.15, op.BandDeviation) + 1e-6;
             var o = ok ? JudgeRound(g.Mesh, dist, op.Result, d, tol, 20000, 4) : null; string clean = ok ? Clean(op.Result) : "";
-            bool seen = ok && !JudgeRound(g.Mesh, dist, op.Result, 1.25 * d, tol, 20000, 4).Right && !JudgeRound(g.Mesh, dist, op.Result, 0.75 * d, tol, 20000, 4).Right && !JudgeRound(g.Mesh, dist, new DMesh3(), d, tol, 20000, 4).Right && !JudgeRound(g.Mesh, dist, g.Mesh, d, tol, 20000, 4).Right;
-            Row(new { kind = "round-offset", verdict = Verdict("round offset", ok, ok && o.Right && clean == "", seen && o.Decides), g.Id, g.Class, ground = g.Kind, d, status = op.ResultStatus.ToString(), ms = Math.Round(ms), tris = op.Result?.TriangleCount ?? 0, clean, judge = o?.ToString() ?? "", undecidedShare = o?.UndecidedShare, op.BandCertified, op.BandDeviation, op.SelfIntersectionFree, cell = op.UsedCellSize, shells = ok ? Shells(op.Result).ToString() : "" });
+            var extra = ok ? new DMesh3(op.Result) : null; if (ok) { var bb = op.Result.GetBounds(); MeshEditor.Append(extra, Moved(BoxMesh(BoxPts(0, 0, 0, 0.2, 0.2, 0.2)), new Vector3d(bb.Center.x, bb.Center.y, bb.Max.z + 2))); } bool pieces = ok && PiecesAt(dist, op.Result, d, tol);
+            bool seen = ok && !PiecesAt(dist, extra, d, tol) && !JudgeRound(g.Mesh, dist, op.Result, 1.25 * d, tol, 20000, 4).Right && !JudgeRound(g.Mesh, dist, op.Result, 0.75 * d, tol, 20000, 4).Right && !JudgeRound(g.Mesh, dist, new DMesh3(), d, tol, 20000, 4).Right && !JudgeRound(g.Mesh, dist, g.Mesh, d, tol, 20000, 4).Right;
+            Row(new { kind = "round-offset", verdict = Verdict("round offset", ok, ok && o.Right && pieces && clean == "", seen && o.Decides), g.Id, g.Class, ground = g.Kind, d, status = op.ResultStatus.ToString(), ms = Math.Round(ms), tris = op.Result?.TriangleCount ?? 0, clean, judge = o?.ToString() ?? "", undecidedShare = o?.UndecidedShare, pieces, op.BandCertified, op.BandDeviation, op.SelfIntersectionFree, cell = op.UsedCellSize, shells = ok ? Shells(op.Result).ToString() : "" });
         }
     }
 
@@ -94,11 +103,41 @@ static partial class Program
         double last = Energy(); return (first, first > 0 ? 1 - last / first : 0);
     }
 
+    /// <summary>
+    /// An own solve of what the biharmonic deformer states: the displacements that minimise the squared cotangent Laplacian over the vertex areas, with the handles fixed. Dense Cholesky with one correction step; the
+    /// factor is made once for a set of free vertices.
+    /// </summary>
+    sealed class BiharmonicReference
+    {
+        readonly DMesh3 m; readonly int[] free; readonly Dictionary<int, int> at = new(); readonly Dictionary<int, double>[] rows; readonly double[] area; readonly double[][] a, l; readonly double[] scale;
+        public BiharmonicReference(DMesh3 mesh, int[] freeVertices)
+        {
+            m = mesh; free = freeVertices; int n = free.Length; for (int i = 0; i < n; ++i) at[free[i]] = i; rows = new Dictionary<int, double>[m.MaxVertexID]; area = new double[m.MaxVertexID]; foreach (int v in m.VertexIndices()) rows[v] = new Dictionary<int, double>();
+            void Add(int i, int j, double w) { rows[i][j] = rows[i].GetValueOrDefault(j) - w; rows[i][i] = rows[i].GetValueOrDefault(i) + w; }
+            foreach (int t in m.TriangleIndices()) { var v = m.GetTriangle(t); double third = m.GetTriArea(t) / 3; for (int k = 0; k < 3; ++k) { int i = v[(k + 1) % 3], j = v[(k + 2) % 3]; Vector3d p = m.GetVertex(i) - m.GetVertex(v[k]), q = m.GetVertex(j) - m.GetVertex(v[k]); double w = 0.5 * p.Dot(q) / p.Cross(q).Length; Add(i, j, w); Add(j, i, w); area[v[k]] += third; } }
+            a = new double[n][]; for (int i = 0; i < n; ++i) a[i] = new double[n];
+            foreach (int v in m.VertexIndices()) foreach (var x in rows[v]) if (at.TryGetValue(x.Key, out int i)) foreach (var y in rows[v]) if (at.TryGetValue(y.Key, out int j)) a[i][j] += x.Value * y.Value / area[v];
+            scale = a.Select((x, i) => 1 / Math.Sqrt(x[i])).ToArray(); l = new double[n][]; for (int i = 0; i < n; ++i) l[i] = new double[i + 1];
+            for (int j = 0; j < n; ++j) { double d = a[j][j] * scale[j] * scale[j]; for (int k = 0; k < j; ++k) d -= l[j][k] * l[j][k]; l[j][j] = Math.Sqrt(d); Parallel.For(j + 1, n, i => { var li = l[i]; var lj = l[j]; double s = a[i][j] * scale[i] * scale[j]; for (int k = 0; k < j; ++k) s -= li[k] * lj[k]; li[j] = s / lj[j]; }); }
+        }
+        double[] Solve(double[] b) { int n = b.Length; var x = new double[n]; for (int i = 0; i < n; ++i) { double s = b[i] * scale[i]; for (int k = 0; k < i; ++k) s -= l[i][k] * x[k]; x[i] = s / l[i][i]; } for (int i = n - 1; i >= 0; --i) { x[i] /= l[i][i]; for (int k = 0; k < i; ++k) x[k] -= l[i][k] * x[i]; } for (int i = 0; i < n; ++i) x[i] *= scale[i]; return x; }
+        /// <summary> the positions of the free vertices, and the largest last correction (how accurate the reference is) </summary>
+        public Dictionary<int, Vector3d> Positions(Dictionary<int, Vector3d> handles, out double correction)
+        {
+            var u = new Vector3d[m.MaxVertexID]; foreach (var h in handles) u[h.Key] = h.Value - m.GetVertex(h.Key); correction = 0;
+            for (int round = 0; round < 3; ++round) {
+                var g = new Vector3d[free.Length]; foreach (int v in m.VertexIndices()) { Vector3d s = Vector3d.Zero; foreach (var x in rows[v]) s += x.Value * (u[x.Key] - u[v]); s /= area[v]; foreach (var x in rows[v]) if (at.TryGetValue(x.Key, out int i)) g[i] -= x.Value * s; }        // (a row sums to 0, so differences keep the digits)
+                double[] dx = Solve(g.Select(p => p.x).ToArray()), dy = Solve(g.Select(p => p.y).ToArray()), dz = Solve(g.Select(p => p.z).ToArray()); correction = 0; for (int i = 0; i < free.Length; ++i) { var d = new Vector3d(dx[i], dy[i], dz[i]); u[free[i]] += d; correction = Math.Max(correction, d.Length); }
+            }
+            return free.ToDictionary(v => v, v => m.GetVertex(v) + u[v]);
+        }
+    }
+
     static void DeformGround(Ground g)
     {
         var m = g.Mesh; Vector2d c = new Vector2d(3, -2); double R(int v) => (m.GetVertex(v).xy - c).Length; bool Top(int v) { var p = m.GetVertex(v); return Math.Abs(g.Height(p.x, p.y) - p.z) < 1e-6; }
         var near = m.VertexIndices().Where(v => R(v) < 12).ToArray(); var pushed = near.Where(v => R(v) < 3 && Top(v)).ToArray(); var stay = m.VertexIndices().Where(v => R(v) >= 12).ToArray(); if (pushed.Length < 5) { Row(new { kind = "deform-skipped", g.Id, ground = g.Kind }); return; }
-        var rot = new Quaterniond(new Vector3d(0.3, 0.2, 1).Normalized, 30);
+        var free1 = near.Except(pushed).ToArray(); var reference = new BiharmonicReference(m, free1); var rot = new Quaterniond(new Vector3d(0.3, 0.2, 1).Normalized, 30);
         foreach (string how in new[] { "arap", "biharmonic" }) foreach (string motion in new[] { "none", "rigid", "up 1 m", "down 1 m", "aside 1 m" }) {
             Vector3d move = motion == "up 1 m" ? new Vector3d(0, 0, 1) : motion == "down 1 m" ? new Vector3d(0, 0, -1) : motion == "aside 1 m" ? new Vector3d(0.8, 0.6, 0) : Vector3d.Zero; if (motion == "rigid" && how == "biharmonic") move = new Vector3d(3, -2, 5);        // (a biharmonic surface keeps shifts, not rotations)
             bool known = motion is "none" or "rigid"; Vector3d Rigid(Vector3d p) => motion == "none" ? p : how == "arap" ? rot * p + new Vector3d(3, -2, 5) : p + move;
@@ -106,18 +145,22 @@ static partial class Program
             var sw = Stopwatch.StartNew(); DMesh3 r; string status, si = ""; bool ok; var hs = Handles(1);
             (DMesh3, string, string) Run(Dictionary<int, Vector3d> h) { if (how == "arap") { var a = new ArapMeshDeformer(m) { Options = { CheckSelfIntersections = true } }.Compute(h); return (a.Mesh, a.Status.ToString(), a.SelfIntersections.ToString()); } var b = new BiharmonicMeshDeformer(m).Compute(h); return (b.Mesh, b.Status.ToString(), ""); }
             (r, status, si) = Run(hs); double ms = sw.Elapsed.TotalMilliseconds; ok = r != null && status is "Success" or "MaxIterations";
-            // right: the handles exactly where they were asked to be, everything finite, no vertex moved more than 1.5 times as far as the push; a motion with a known answer gives it within 1e-6 m; the biharmonic result of half the push is half the way
-            DMesh3 half = ok && how == "biharmonic" && !known ? Run(Handles(0.5)).Item1 : null;
+            // right: every vertex finite, the same triangles, the handles where they were asked to be; a motion with a known answer gives it within 1e-6 m; the biharmonic result is the own solution within 1e-6 m;
+            // ARAP: no vertex moved more than 1.5 times as far as the push, and the pose is a minimum (below)
+            double correction = 0; var own = how == "biharmonic" ? reference.Positions(hs, out correction) : null;
             bool Right(DMesh3 x, out string why, out double worst)
             {
-                worst = 0; why = ""; foreach (var kv in hs) if (!(x.GetVertex(kv.Key) - kv.Value).Length.Equals(0.0)) { why = "handle"; worst = (x.GetVertex(kv.Key) - kv.Value).Length; if (worst > 1e-9) return false; why = ""; }
-                foreach (int v in near) { var p = x.GetVertex(v); double e = known ? (p - Rigid(m.GetVertex(v))).Length : Math.Max((p - m.GetVertex(v)).Length - 1.5, half != null ? ((p - m.GetVertex(v)) - 2 * (half.GetVertex(v) - m.GetVertex(v))).Length : 0); if (!(e <= worst)) worst = e; } if (!(worst <= 1e-6)) why = "position"; return why == "";
+                worst = 0; why = ""; if (x.TriangleCount != m.TriangleCount || x.VertexCount != m.VertexCount || !m.TriangleIndices().All(t => x.IsTriangle(t) && x.GetTriangle(t) == m.GetTriangle(t))) { why = "triangles"; return false; } foreach (int v in m.VertexIndices()) if (!x.GetVertex(v).IsFinite) { why = "not finite"; return false; }
+                foreach (var kv in hs) { double e = (x.GetVertex(kv.Key) - kv.Value).Length; if (!(e <= 1e-9)) { why = "handle"; worst = e; return false; } }
+                foreach (int v in free1) { var p = x.GetVertex(v); double e = known ? (p - Rigid(m.GetVertex(v))).Length : own != null ? (p - own[v]).Length : (p - m.GetVertex(v)).Length - 1.5; if (!(e <= 1e-6)) why = "position"; worst = Math.Max(worst, e); } return why == "";
             }
             if (!ok) { Row(new { kind = "deform", verdict = Verdict("deform " + how, false, false, false), g.Id, g.Class, ground = g.Kind, how, motion, status }); continue; }
-            bool plantsOk = true; bool right = Right(r, out string w, out double far); string clean = Clean(r); if (how == "arap" && right && (si == "Clean") != (clean != "self-intersections") && clean is "" or "self-intersections" && (si == "Clean") != (clean == "")) { right = false; w = "verdict on crossings differs"; }
-            double energy = double.NaN, removed = double.NaN; if (how == "arap" && !known) { var free1 = near.Where(v => !hs.ContainsKey(v)).ToArray(); (energy, removed) = RigidEnergy(m, r, free1, 40); var start = new DMesh3(m); foreach (var kv in hs) start.SetVertex(kv.Key, kv.Value); var bent = new DMesh3(r); foreach (int v in free1) bent.SetVertex(v, r.GetVertex(v) + 0.1 * (m.GetVertex(v) - r.GetVertex(v))); if (!(removed < 1e-3)) { right = false; w = "not a minimum"; } plantsOk = RigidEnergy(m, start, free1, 40).removed > 1e-3 && RigidEnergy(m, bent, free1, 40).removed > 1e-3; }
-            DMesh3 P(int v, double z) { var x = new DMesh3(r); x.SetVertex(v, x.GetVertex(v) + new Vector3d(0, 0, z)); return x; } int free = near.First(v => !hs.ContainsKey(v)); bool seen = plantsOk && !Right(P(pushed[0], 1e-6), out _, out _) && !Right(P(free, 4), out _, out _) && !Right(P(free, -4), out _, out _) && (motion == "none" || !Right(m, out _, out _));
-            Row(new { kind = "deform", verdict = Verdict("deform " + how, true, right, seen), why = w, g.Id, g.Class, ground = g.Kind, how, motion, status, reported = si, clean, worst = far, energy, removed, free = near.Length - pushed.Length, ms = Math.Round(ms) });
+            bool plantsOk = true; bool right = Right(r, out string w, out double far); string clean = Clean(r); if (clean is not ("" or "self-intersections")) { right = false; w = clean; } if (how == "arap" && right && (si == "Clean") != (clean == "")) { right = false; w = "verdict on crossings differs"; }
+            double energy = double.NaN, removed = double.NaN; if (how == "arap" && !known) { (energy, removed) = RigidEnergy(m, r, free1, 40); var start = new DMesh3(m); foreach (var kv in hs) start.SetVertex(kv.Key, kv.Value); var bent = new DMesh3(r); foreach (int v in free1) bent.SetVertex(v, r.GetVertex(v) + 0.1 * (m.GetVertex(v) - r.GetVertex(v))); if (!(removed < 1e-3)) { right = false; w = "not a minimum"; } plantsOk = RigidEnergy(m, start, free1, 40).removed > 1e-3 && RigidEnergy(m, bent, free1, 40).removed > 1e-3; }
+            DMesh3 P(int v, double z) { var x = new DMesh3(r); x.SetVertex(v, x.GetVertex(v) + new Vector3d(0, 0, z)); return x; } int free = free1[0]; DMesh3 N(int v) { var x = new DMesh3(r); x.SetVertex(v, new Vector3d(double.NaN, 0, 0)); return x; }
+            // planted: a handle off by 1e-6 m, a free vertex 4 m off (biharmonic: 1e-5 m), not a number at a free vertex and at an outer handle, the rest pose, and the rest pose with only the handles placed (ARAP: in the energy check above)
+            var placed = new DMesh3(m); foreach (var kv in hs) placed.SetVertex(kv.Key, kv.Value); bool seen = plantsOk && !Right(N(free), out _, out _) && !Right(N(stay[0]), out _, out _) && (motion == "none" || (how == "arap" && !known) || !Right(placed, out _, out _)) && (own == null || !Right(P(free, 1e-5), out _, out _)) && !Right(P(pushed[0], 1e-6), out _, out _) && !Right(P(free, 4), out _, out _) && !Right(P(free, -4), out _, out _) && (motion == "none" || !Right(m, out _, out _));
+            Row(new { kind = "deform", verdict = Verdict("deform " + how, true, right, seen), why = w, g.Id, g.Class, ground = g.Kind, how, motion, status, reported = si, clean, worst = far, correction, energy, removed, free = near.Length - pushed.Length, ms = Math.Round(ms) });
         }
     }
 

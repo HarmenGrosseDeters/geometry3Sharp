@@ -65,17 +65,63 @@ static partial class Program
         Row(new { kind = promised ? "geo-heat" : "geo-heat-measured", verdict = promised ? Verdict("geodesic heat", ok, ok && Off(1) <= 1, ok && Off(1.3) > 1 && Off(0.7) > 1) : "outside the promise", id, cls, name, src, ms = Math.Round(ms), vertices = m.VertexCount, worstOfAllowed = ok ? Off(1) : double.NaN, worstRelBeyondAnEdge = ok ? m.VertexIndices().Max(v => double.IsInfinity(want(v)) || want(v) < 5 * edge ? 0 : (Math.Abs(g.Distance[v] - want(v)) - edge) / want(v)) : double.NaN, shareOver2Percent = share });
     }
 
+    static double Angle(Vector3d a, Vector3d b) => Math.Atan2(a.Cross(b).Length, a.Dot(b));
+
+    /// <summary>
+    /// How far a path on the surface is from locally shortest: at every inner point the missing angle times the shorter of the two neighbouring segments (metres). On an edge the path must go straight on when
+    /// the two triangles are laid flat, and from one triangle into the other; at a vertex the surface angle on both sides must be at least 180 degrees (at a border: on the inner side); inside a triangle it must be a line.
+    /// Infinite for a point that is on no triangle.
+    /// </summary>
+    static double Bend(DMesh3 m, List<Vector3d> path)
+    {
+        var p = new List<Vector3d>(); foreach (var q in path) if (p.Count == 0 || (q - p[^1]).Length > 1e-9) p.Add(q); double worst = 0;
+        for (int i = 1; i + 1 < p.Count; ++i) {
+            Vector3d at = p[i], a = p[i - 1] - at, b = p[i + 1] - at; double missing; int v = -1; foreach (int k in m.VertexIndices()) if ((m.GetVertex(k) - at).Length < 1e-7) { v = k; break; }
+            if (v >= 0) {
+                // the triangles around the vertex in order, the angle summed up, and where the two directions lie in it
+                var next = new Dictionary<int, int>(); foreach (int t in m.VtxTrianglesItr(v)) { var tv = m.GetTriangle(t); int k = tv.a == v ? 0 : tv.b == v ? 1 : 2; next[tv[(k + 1) % 3]] = tv[(k + 2) % 3]; }
+                int start = next.Keys.Where(k => !next.ContainsValue(k)).DefaultIfEmpty(next.Keys.First()).First(); bool border = !next.ContainsValue(start); double sum = 0, ea = 1e9, eb = 1e9, pa = 0, pb = 0; int c = start, steps = 0;
+                do { int n = next[c]; Vector3d x = m.GetVertex(c) - at, y = m.GetVertex(n) - at; double w = Angle(x, y), oa = Angle(x, a) + Angle(a, y) - w, ob = Angle(x, b) + Angle(b, y) - w; if (oa < ea) { ea = oa; pa = sum + Angle(x, a); } if (ob < eb) { eb = ob; pb = sum + Angle(x, b); } sum += w; c = n; } while (++steps < next.Count && next.ContainsKey(c));
+                if (steps != next.Count) return double.PositiveInfinity; double side = Math.Abs(pa - pb); missing = Math.PI - (border ? side : Math.Min(side, sum - side));
+            } else {
+                int e = -1; double best = 1e-7; foreach (int k in m.EdgeIndices()) { var ev = m.GetEdgeV(k); double d = new Segment3d(m.GetVertex(ev.a), m.GetVertex(ev.b)) is var sg ? (sg.NearestPoint(at) - at).Length : 0; if (d < best) { best = d; e = k; } }
+                if (e >= 0) {
+                    var ev = m.GetEdgeV(e); var et = m.GetEdgeT(e); Vector3d u = m.GetVertex(ev.b) - m.GetVertex(ev.a); bool Across(int s, int t) => t >= 0 && OffTriangle(m, s, p[i - 1]) < 1e-7 && OffTriangle(m, t, p[i + 1]) < 1e-7;
+                    missing = Across(et.a, et.b) || (et.b >= 0 && Across(et.b, et.a)) ? Math.Abs(Angle(a, u) + Angle(b, u) - Math.PI) : Math.PI;
+                } else missing = m.TriangleIndices().Any(t => OffTriangle(m, t, at) < 1e-7) ? Math.PI - Angle(a, b) : double.PositiveInfinity;
+            }
+            worst = Math.Max(worst, Math.Max(0, missing) * Math.Min(a.Length, b.Length));
+        }
+        return worst;
+    }
+
+    /// <summary> why a path from src to v is not a right one, "" if it is: it starts and ends there, lies on the surface, has the reported length, is locally shortest, is not shorter than the shortest way, and on a sheet is the shortest </summary>
+    static string PathFault(DMesh3 m, DistanceOracle o, int src, int v, List<Vector3d> path, double reported, double want, bool exact, out double len, out double away, out double bend)
+    {
+        // the points are traced within 1e-6 of an edge length (MeshGeodesicPath.trace_tolerance), so they may be off a straight line, and their length off the reported one, by that
+        len = 0; away = 0; bend = 0; if (path == null || path.Count < 2) return "empty"; foreach (var q in path) if (!q.IsFinite) return "not finite";
+        if ((path[0] - m.GetVertex(src)).Length > 1e-9 || (path[^1] - m.GetVertex(v)).Length > 1e-9) return "ends elsewhere";
+        for (int k = 0; k + 1 < path.Count; ++k) { len += (path[k + 1] - path[k]).Length; for (int q = 0; q <= 4; ++q) away = Math.Max(away, o.Distance(path[k] + (path[k + 1] - path[k]) * (q / 4.0))); }
+        if (!(away < 1e-7)) return "off the surface"; if (!(Math.Abs(len / reported - 1) < 1e-6)) return "reported length"; if (!(reported > want * (1 - 1e-9) && len > want * (1 - 1e-6))) return "shorter than the shortest"; if (exact && !(reported < want * (1 + 1e-9))) return "not the shortest";
+        bend = Bend(m, path); return bend < 2e-6 ? "" : "bends";
+    }
+
     static void Paths(int id, string cls, string name, DMesh3 m, int src, Func<int, double> want, bool exact)
     {
-        var rng = new SplitMix(5); var vs = m.VertexIndices().Where(v => v != src && !double.IsInfinity(want(v)) && !double.IsNaN(want(v))).ToArray(); var o = new DistanceOracle(m, Math.Max(1, m.GetBounds().DiagonalLength / 60)); int bad = 0, longer = 0, notOk = 0; double most = 1, off = 0, lengthOff = 0, reportedOff = 0; string first = ""; var sw = new Stopwatch(); bool seen = true;
+        var rng = new SplitMix(5); var vs = m.VertexIndices().Where(v => v != src && !double.IsInfinity(want(v)) && !double.IsNaN(want(v))).ToArray(); var o = new DistanceOracle(m, Math.Max(1, m.GetBounds().DiagonalLength / 60)); int bad = 0, longer = 0, notOk = 0, bentPlants = 0; double most = 1, off = 0, lengthOff = 0, reportedOff = 0, bendOff = 0; string first = ""; var sw = new Stopwatch(); bool seen = true;
         for (int i = 0; i < 12; ++i) {
             int v = vs[(int)(rng.Next() * vs.Length)]; var g = new MeshGeodesicPath(m); sw.Start(); var st = g.Compute(src, v); sw.Stop(); if (st != GeodesicPathStatus.Success) { ++notOk; if (first == "") first = st.ToString(); continue; }
-            double len = 0, away = 0; for (int k = 0; k + 1 < g.Path.Count; ++k) { len += (g.Path[k + 1] - g.Path[k]).Length; for (int q = 0; q <= 4; ++q) away = Math.Max(away, o.Distance(g.Path[k] + (g.Path[k + 1] - g.Path[k]) * (q / 4.0))); }
-            // the points are traced within 1e-6 of an edge length (MeshGeodesicPath.trace_tolerance), so their length may differ from the reported one by that
-            bool Good(double l, double a) => a < 1e-7 && Math.Abs(l / g.Length - 1) < 1e-6 && g.Length > want(v) * (1 - 1e-9) && l > want(v) * (1 - 1e-6) && (!exact || g.Length < want(v) * (1 + 1e-9)); lengthOff = Math.Max(lengthOff, Math.Abs(len / g.Length - 1)); reportedOff = Math.Max(reportedOff, exact ? Math.Abs(g.Length / want(v) - 1) : 0); if (!Good(len, away)) { ++bad; if (first == "") first = $"length {len} reported {g.Length} want {want(v)} away {away}"; }
-            seen &= !Good((m.GetVertex(src) - m.GetVertex(v)).Length * 0.999, away) && !Good(len * 1.001, away) && !Good(len, 0.01); off = Math.Max(off, away); double r = len / want(v); most = Math.Max(most, r); if (r > 1 + 2e-6) ++longer;
+            string fault = PathFault(m, o, src, v, g.Path, g.Length, want(v), exact, out double len, out double away, out double bend); if (fault != "") { ++bad; if (first == "") first = $"{fault}: length {len} reported {g.Length} want {want(v)} away {away} bend {bend}"; }
+            lengthOff = Math.Max(lengthOff, Math.Abs(len / g.Length - 1)); reportedOff = Math.Max(reportedOff, exact ? Math.Abs(g.Length / want(v) - 1) : 0); off = Math.Max(off, away); bendOff = Math.Max(bendOff, bend); double r = len / want(v); most = Math.Max(most, r); if (r > 1 + 2e-6) ++longer;
+            // planted: the straight chord, a length 0.1 % off, a point 1 cm off the surface, not a number, no path, the path to a vertex at least as far away, and a path with one crossing moved 1 cm along its edge
+            bool Passes(List<Vector3d> path, double reported) => PathFault(m, o, src, v, path, reported, want(v), exact, out _, out _, out _) == "";
+            var chord = new List<Vector3d> { m.GetVertex(src), m.GetVertex(v) }; if (chord[0].Distance(chord[1]) < want(v) * (1 - 1e-6)) seen &= !Passes(chord, chord[0].Distance(chord[1])); seen &= !Passes(g.Path, 1.001 * len) && !Passes(g.Path, 0.999 * len) && !Passes(new List<Vector3d>(), g.Length);
+            var up = new List<Vector3d>(g.Path); int mid = up.Count / 2; if (up.Count > 2) { up[mid] += 0.01 * Vector3d.AxisZ; seen &= !Passes(up, Along(up)); up[mid] = new Vector3d(double.NaN, 0, 0); seen &= !Passes(up, g.Length); }
+            int w = vs.Where(x => want(x) >= want(v)).OrderBy(x => (m.GetVertex(x) - m.GetVertex(v)).LengthSquared).Skip(1).FirstOrDefault(v); if (w != v) { var h = new MeshGeodesicPath(m); if (h.Compute(src, w) == GeodesicPathStatus.Success) seen &= !Passes(h.Path, h.Length); }
+            for (int k = 1; k + 1 < g.Path.Count; ++k) { int e = m.EdgeIndices().Where(x => { var ev = m.GetEdgeV(x); Vector3d a = m.GetVertex(ev.a), b = m.GetVertex(ev.b), n = new Segment3d(a, b).NearestPoint(g.Path[k]); return (n - g.Path[k]).Length < 1e-9 && n.Distance(a) > 0.05 && n.Distance(b) > 0.05; }).DefaultIfEmpty(-1).First(); if (e < 0) continue; var bent = new List<Vector3d>(g.Path); var y = m.GetEdgeV(e); bent[k] += 0.01 * (m.GetVertex(y.b) - m.GetVertex(y.a)).Normalized; ++bentPlants; seen &= Bend(m, bent) > 2e-6 && !Passes(bent, Along(bent)); break; }
         }
-        Row(new { kind = "geo-path", verdict = Verdict("geodesic path", notOk == 0, bad == 0, seen), id, cls, name, src, bad, notOk, longerThanShortest = longer, longestRatio = most, awayFromSurface = off, pointsAgainstReported = lengthOff, reportedAgainstExact = exact ? reportedOff : double.NaN, first, ms = Math.Round(sw.Elapsed.TotalMilliseconds / 12, 1) });
+        static double Along(List<Vector3d> p) { double s = 0; for (int k = 0; k + 1 < p.Count; ++k) s += p[k].Distance(p[k + 1]); return s; }
+        Row(new { kind = "geo-path", verdict = Verdict("geodesic path", bad > 0 || notOk == 0, bad == 0, seen && bentPlants > 0), id, cls, name, src, bad, notOk, longerThanShortest = longer, longestRatio = most, awayFromSurface = off, pointsAgainstReported = lengthOff, reportedAgainstExact = exact ? reportedOff : double.NaN, bend = bendOff, bentPlants, first, ms = Math.Round(sw.Elapsed.TotalMilliseconds / 12, 1) });
     }
 
     /// <summary> the distance of a point from a triangle </summary>
@@ -112,6 +158,9 @@ static partial class Program
     static void GeodesicCanaries()
     {
         // a cube: from a corner to the opposite corner the shortest way over the surface is sqrt(5); over the edge points it is a little longer
-        var c = BoxMesh(BoxPts(0, 0, 0, 1, 1, 1)); var up = EdgePointDistance(c, 0, 5); Expect("edge-point-distance", up[6] >= Math.Sqrt(5) - 1e-12 && up[6] < Math.Sqrt(5) * 1.01, new { got = up[6], want = Math.Sqrt(5) });
+        var c = BoxMesh(BoxPts(0, 0, 0, 1, 1, 1)); var up = EdgePointDistance(c, 0, 5); // a path over the edge between two faces of the cube: straight when laid flat, bent when the crossing is moved; around a corner of the cube no path is locally shortest; going back into the same face is no crossing
+        List<Vector3d> L(params double[] x) => Enumerable.Range(0, x.Length / 3).Select(i => new Vector3d(x[3 * i], x[3 * i + 1], x[3 * i + 2])).ToList();
+        double good = Bend(c, L(0, 0, 0, 0.5, 0, 1, 1, 1, 1)), moved = Bend(c, L(0, 0, 0, 0.6, 0, 1, 1, 1, 1)), corner = Bend(c, L(0.5, 0, 0, 1, 0, 0, 1, 0.5, 0)), back = Bend(c, L(0.25, 0, 0, 0.5, 0, 1, 0.75, 0, 0));
+        Expect("bend", good < 1e-12 && moved > 0.05 && corner > 0.1 && back > 0.1, new { good, moved, corner, back }); Expect("edge-point-distance", up[6] >= Math.Sqrt(5) - 1e-12 && up[6] < Math.Sqrt(5) * 1.01, new { got = up[6], want = Math.Sqrt(5) });
     }
 }

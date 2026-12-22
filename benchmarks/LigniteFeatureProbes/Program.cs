@@ -97,7 +97,7 @@ static partial class Program
     static double H(DgmTileStore s, double x, double y) => s.SampleHeight(x + 0.5, y + 0.5);      // integer coordinates are sample points: the height is the measured one
 
     static double Vol(DMesh3 m) => m.TriangleCount == 0 ? 0 : PitSafetyZones.Volume(m);
-    static string Clean(DMesh3 m) { try { return MeshRobustRepair.NotCleanReason(m) ?? ""; } catch (ArgumentException e) { return "check refused: " + e.Message; } }       // (it throws on a coordinate that is not finite)
+    static string Clean(DMesh3 m) { try { return MeshRobustRepair.NotCleanReason(m) ?? ""; } catch (Exception e) when (e is ArgumentException || e is AggregateException { InnerException: ArgumentException }) { return "check refused: " + e.Message; } }       // (it throws on a coordinate that is not finite)
 
     // ---------------------------------------------------------------- tools
 
