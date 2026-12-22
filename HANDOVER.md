@@ -742,3 +742,59 @@ Also: #2978 ranks first in the boolean package; more parallel threads until 2026
 - Merged: #3222, #3223, #3225, #3226, #3231, #3233.
 - PRs that touch MeshMiteredOffset.cs merge one at a time; the next one merges master and gets a fresh full-ci first (coordinator).
 - 2D stack #3211/#3214/#3216/#3221/#3228 merges as one train after its three review fixes.
+
+## Night 2026-12-21/22 (final state, written 2026-12-22 07:10 Berlin)
+Mandate (Harmen 00:07): work until morning, decide by the largest long-term benefit, without them where possible. It ended with the 07:01 summary. Source: project memory night-2026-12-22.md. Merge states checked on GitHub.
+
+**Organisation**
+- Merge queue moved off the ops thread (blocked by the long #3243 review), then split at 01:40 after a stall (0 merges from 00:32): labels and merges in one thread, Opus exact reviews in a second, other reviews in a third.
+- Merged: #3215 #3217 #3222 #3223 #3225 #3226 #3229 #3231 #3233 #3237 and the 2D stack (#3211 #3214 #3216 #3221 #3228); then #3184 #3209 #3212 #3227 #3230 #3232 #3234 #3235 #3239 #3240 #3242 #3244 #3246 #3247 #3251 #3252 #3253 #3254 #3255 #3256 #3257 #3258 #3263 #3267 #3269 #3272 #3273 #3275 #3277 #3280 #3282 #3283 #3285 #3286 #3289.
+- CI/rule edits among them: #3251 (CLAUDE.md and checklist, Harmen's card), #3252 (PrintPrep build and test in ci.yml, Harmen's card), #3253 (CI compiles the lignite app; lignite card).
+
+**Output changes to report**
+#3209 smoothed hole fill default (Harmen's option C); #3227 geodesics last digits on meshes with merges; #3235 and #3273 MiteredOffset refusals become successes; #3244 ToleranceBandBoolean no longer calls results with degenerate triangles clean; #3255 ARAP path check accepts contacts after an exact check; #3269 plane-cut caps; #3283 OBJ line continuations. #3254 changes opt-in behaviour only.
+
+**Decisions taken without Harmen (undo in brackets)**
+- #3202, #3195: default output stays; near-zero parts are real thin cells, far triangles are the hole fill of a cut non-orientable seam (both issues are still open).
+- #3104 closed (19.95 s, about 6 s achievable, cause named) and #3019 closed, refusal is right (reopen).
+- #3243: the new rounding stage runs only after all of today's steps fail, so successful booleans stay bit-identical; no owner decision needed if the re-review confirms it (revert the PR).
+- #3273: the 9 bowtie results only touch themselves (winding 0 or 1, checked independently) and stay successes; the 2 out-of-bound results are refused (extra check can be dropped). Replaces the 04:53 wish to refuse all 11.
+- ResultVolumeIoU stays opt-in: it marks 102 of 249 shape-loss models and costs more than the repair on quick models (make it default later). Replaces the question whether to report it by default.
+- #3279 (#3003) stays unmerged: missed its registered bar (9 failures, max 5). Widening the seam acceptance is not pursued (Harmen may overrule).
+- #3154 not merged as is (its one changed successful mesh gets much coarser); a variant keeping successful meshes identical is being measured (merge #3154 as is).
+- PR #3271 (#2749): a remaining zero-area triangle stays a reported success, counted in FlatTriangleCount (one line).
+- Quad: the own T-mesh layout method is ended; the own remesher is kept for mixed meshes (clean at requested density of 850: default 251, with retries 293, QuadriFlow 213).
+- Repair surface loss: opt-in "read inside-out open parts as solid" being tested on Opus 5.6 (drop the option).
+
+**Corrections (the earlier claim is replaced)**
+- RawInputReference: NOT as default (4,476 models: 137 change, 67 newly fall back, 58 only worse). This replaces the "yes" of 00:56.
+- PR #3260: STOPPED by its registered rule (1 of 7 real refusals rescued, bar 5); #3110 stays open, cause not understood. Do not quote "4 of 4 real cases" or "closes #3110". 90 of 90 procedural orders did not carry over to real refusals.
+- PR #3271: "no zero-area triangle left" held for procedural holes only; on 51 real models 47 affected fills before, 1 after.
+- "Repair on refusal" mode (PR #3268): do NOT say it has no silent errors. Review = CHANGES: one safety check compares with the repaired copy instead of the input, and a wide open input can give a wrong solid without the mark. Its measured rates (120 Thingi10K pairs: today 88 right, option 116; 50 web pairs: 8 against 35) predate this finding. Not ready.
+- Boolean goal: the good rates hold for 3D-print files; on web models pipeline plus repair is right on 39 of 55 judgeable pairs with silent errors.
+- ResultVolumeIoU and MeshFidelityMetrics share the inside-out reading error, so fidelity rates on open multi-part models may be too good. PrintPrep 92.7 % is probably unaffected; the check on 462 open multi-part passes was still running (worst case 88.1 %).
+- Tets: exact CDT cells are unusable as tets; the current mesher reaches 1 % volume error on 5 of 5 real models with finer settings at 59-105x the tets and 12-25x the time (replaces "30-100x more tets"). A 76-model run was started.
+
+**Results**
+- PrintPrep goal reached: 9,272 of 9,997 files printable (92.7 %, pre-registered definition; 88.2 % with every stricter reading at once).
+- Library assessment done: https://claude.ai/artifact/SF1LHgdYYCQ1yVsPwy7Ykd
+
+**Harmen, morning of 12-22**
+- 06:56 (card): "Core first, experiments allowed" (reading, boolean, repair, release first). Does not cover default changes, the release itself or freezing modules.
+- 06:59: the core-first work goes into the CURRENT plan and includes making SolidBooleanPipeline completely robust (owners: boolean thread; repair thread for repair causes; assessment thread for plan update, release checklist, PR #3265).
+- Open questions posted 07:01: (1) accept a repair that passes today's check or the input-as-given check (recommended yes; a wrongly oriented cavity wall would be filled; loosens a check); (2) quad: check plus second try on by default, refuse the still folded results (PRs #3241, #3264; some cases take 15 s median, up to 58 s); quads-only needed? (3) PR #3276 biharmonic work cap (recommended yes); (4) stop exact tet research; (5) two CI changes (#1928 judge every test on an alone re-run; run the drift proof on PRs touching MeshRoundingRepair.cs or Z3Pilot); (6) start the usable PrintPrep feature.
+- Not yet raised (low priority): some old run logs and artifacts quote a few values from public data against the "no geometry" rule (fixed in #3212, #3272); delete them or leave (recommended leave).
+
+**Held or open at 07:07 Berlin**
+- Waiting for Harmen: #3276, #3241 (then #3264).
+- In CI: #3287, #3271 (#3271 also waits for about 20 random real models), #3284 (also waits for a 150-pair check).
+- #3274 alpha-wrap leak fix: no decision needed now; waits for the leak count on more random models.
+- Not ready: #3243 (3 real models), #3259 (PASS, draft), #3261 (repeat on 30 open models and delta review), #3262 (waits for a runner), #3268, #3279. #3260 stopped.
+- #2230 reopened and open (20 s rule); #3278 open (double-sided corner spikes reported as success).
+
+**Lessons**
+- A merge owner does no reviews or builds; at most 2 builds per machine. Long reviews run in the background.
+- Procedural success does not stand in for real refusals (#3260).
+- A measurement quoted for a PR must be on its current head.
+- No runner-guard exceptions: several small runs were allowed overnight while PRs waited for CI, some possibly through the guard's override; this crowded the runners. No real-data dispatch while 4 or more PRs wait on full-ci.
+- The coordinator session cannot read Actions runs; ask threads for run states.
