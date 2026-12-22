@@ -36,15 +36,29 @@ namespace g3
         }
 
 
+        // the mesh as it was, when the last Close_Flat ended with a result that does not pass the check
+        DMesh3 refused_input;
+
+        /// <summary>
+        /// Extrudes the loop to FlatClosePlane and closes it. Returns false, with the mesh unchanged, when the only
+        /// result found changes other boundaries, misses the plane, or has degenerate or crossing triangles.
+        /// </summary>
         public virtual bool Close()
         {
             Close_Flat();
-            return true;
+            if (refused_input == null)
+                return true;
+            Mesh.Copy(refused_input);
+            return false;
         }
 
 
+        /// <summary>
+        /// As Close, but keeps a result that Close refuses
+        /// </summary>
         public void Close_Flat()
         {
+            refused_input = null;
             double minlen, maxlen, avglen;
             MeshQueries.EdgeLengthStats(Mesh, out minlen, out maxlen, out avglen, 1000);
             double target_edge_len = (TargetEdgeLen <= 0) ? avglen : TargetEdgeLen;
@@ -164,12 +178,14 @@ namespace g3
 
             // on a coarse mesh the remeshing and smoothing above can shrink or move other boundaries, pull the new
             // part away from the plane or fold it, and still finish. Then take the straight closure if it is clean,
-            // else keep this result
+            // else keep this result, which Close refuses
             if (!IsAcceptable(before)) {
                 DMesh3 remeshed = new DMesh3(Mesh);
                 Mesh.Copy(before);
-                if (!CloseStraight())
+                if (!CloseStraight()) {
                     Mesh.Copy(remeshed);
+                    refused_input = before;
+                }
             }
         }
 
