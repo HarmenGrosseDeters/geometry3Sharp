@@ -27,6 +27,8 @@ TOOL = os.path.join(HERE, "bin", "Release", "net10.0", "LostSurfaceRun.dll")
 # files of the lists that a trial has read: left out, the next of the list take their place. A new trial (--trial) reads only these
 USED = {"68381", "265204", "73134", "44061", "42323", "56103", "81109", "42892", "08b49a46", "fab4d4d4", "8c660600", "cdbbb772", "b6bdb5ef", "35c7df10",
         "62259723", "96d007a2"}
+# canary-part, further planted results: lost of judged closed parts, and hollows
+PLANTED = {"beside_sheet": "1 of 1, 0", "beside_sheet_kept": "0 of 1, 0", "tiny": "1 of 1, 0", "hollow_kept": "0 of 1, 1", "hollow_open": "0 of 0, 0", "left_40": "1 of 1, 0", "left_60": "0 of 1, 0", "far_apart": "1 open"}
 GONE = 0.01     # nothing is gone: at most this share of the visible surface, and no closed part
 LOST = 0.02     # a clear loss: twice the share of the mark, which is of all surface at fixed samples (the judge: of the visible one at random points)
 
@@ -226,7 +228,8 @@ def canary_ok(r):
     if r["case"] == "canary-soup":
         return d["path"] == "Solidify" and not d["marked"] and d["vis_lost"] > 0.01 and not lost(r, "def")
     if r["case"] == "canary-part":
-        return not r["closed"] and d["parts"] == 1 and d["parts_lost"] == 1 and d["vis_lost_out"] < GONE and lost(r, "def") and not nothing_gone(r)
+        return not r["closed"] and d["parts"] == 1 and d["parts_lost"] == 1 and d["vis_lost_out"] < GONE and lost(r, "def") and not nothing_gone(r) \
+            and [d.get(k) for k in PLANTED] == list(PLANTED.values())
     # (#3413; whether Apply() is true is not asked: a repair that refuses the loss instead is right too)
     return d["marked"] and 0.45 < d["share"] < 0.55 and d["vis_lost_out"] > 0.3
 
@@ -252,7 +255,10 @@ def summary(paths):
     gaps = sorted(set(range(of)) - here)
     print(f"Files with a row: {len(here)} of {of}" + (f". **INCOMPLETE, no verdict**, missing places in the list: {gaps[:20]}" if gaps else ""))
     ok = ok and not gaps
-    print("Closed parts too small to be judged:", sum(r["def"].get("parts_small", 0) for r in rows if r["set"] != "canary" and r["verdict"] == "done"))
+    done = [r for r in rows if r["set"] != "canary" and r["verdict"] == "done"]
+    print("Files without a measurement (timeout, not fetched, failed):", len(here) - len(done), "of", len(here))
+    count = lambda k: sum(r["def"].get(k, 0) for r in done)
+    print(f"Closed parts judged: {count('parts')}; not judged: {count('parts_flat')} without a solid, {count('parts_hollow')} hollows, {count('parts_unclear')} unclear beside open surface")
     # (the registered bar: false marks of the default repair among the first 60 results with nothing gone in the order of the list, both sets together)
     kept = [r["def"]["marked"] for r in rows if r["set"] != "canary" and r["verdict"] == "done" and nothing_gone(r)][:60]
     print(f"Default repair, first {len(kept)} results with nothing gone: {sum(kept)} marked, at most {upper(sum(kept), len(kept)):.1%} (95 %)")
@@ -264,12 +270,17 @@ def summary(paths):
     for r in told:
         if nothing_gone(r):
             print(f"- false mark: {r['case']} ({r['set']}), share {r['def']['share']}, visible and gone {r['def']['vis_lost_out']}")
+    few = [r for r in told if not nothing_gone(r) and (r["def"].get("vis_lost_out") or 0) <= GONE]
+    print(f"Default repair, marked, and all that is gone is a closed part with at most 1 % of the visible surface: {len(few)} {[r['case'] for r in few]}")
     share = [r["def"]["ms_lost_surface"] / max(1, r["def"]["ms"]) for r in rows if r["set"] != "canary" and r["verdict"] == "done" and "ms_lost_surface" in r["def"]]
     if share:
         print(f"Time of the mark in the repair with it: median {statistics.median(share):.0%}, largest {max(share):.0%}")
     # (the other half of the question: what a caller of the default repair would not be told. All successful results, judged by volume or not)
     gone = [r for r in rows if r["set"] != "canary" and r["verdict"] == "done" and r["def"]["apply"] and lost(r, "def")]
-    print(f"Default repair, successful results that lost surface or a part: {len(gone)}, not marked: {sum(not r['def']['marked'] for r in gone)}")
+    print(f"Default repair, successful results that lost surface or a part: {len(gone)}, not marked: {sum(not r['def']['marked'] for r in gone)}"
+          f" ({sum(not r['def']['marked'] and (r['def'].get('vis_lost_out') or 0) <= GONE for r in gone)} of them lost at most 1 % of the visible surface, which the mark does not promise to see)")
+    open_ = [r for r in rows if r["set"] != "canary" and r["verdict"] == "done" and r["def"]["apply"] and r["def"].get("open_lost", 0) > 0]
+    print(f"Default repair, successful results that lost an open part: {len(open_)}, not marked: {sum(not r['def']['marked'] for r in open_)}")
     near = [r for r in rows if r["set"] != "canary" and r["verdict"] == "done" and r["def"]["apply"] and not lost(r, "def") and (r["def"].get("vis_lost_out") or 0) > GONE]
     print(f"Between 1 % and 2 % of the visible surface gone: {len(near)}, not marked: {sum(not r['def']['marked'] for r in near)}")
     for r in gone + near:

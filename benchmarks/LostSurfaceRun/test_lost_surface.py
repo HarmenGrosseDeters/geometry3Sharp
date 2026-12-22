@@ -19,7 +19,7 @@ def canaries():
     return [row("canary-wall", "canary", **{"def": arm(path="PassThrough"), "grid": arm(marked=True, parts_lost=1)}),
             row("canary-soup", "canary", closed=False, **{"def": arm(vis_lost=0.06)}),
             row("canary-tube", "canary", **{"def": arm(marked=True, share=0.507, vis_lost=0.4, vis_lost_out=0.4)}),
-            row("canary-part", "canary", closed=False, **{"def": arm(path="Planted", vis_lost_out=0.006, parts_lost=1)})]
+            row("canary-part", "canary", closed=False, **{"def": arm(path="Planted", vis_lost_out=0.006, parts_lost=1, **ls.PLANTED)})]
 
 
 class Tests(unittest.TestCase):
@@ -42,7 +42,8 @@ class Tests(unittest.TestCase):
         self.assertFalse(ls.canaries_ok(canaries()[:1]))
         for i, a, k, v in ((0, "grid", "marked", False), (0, "def", "marked", True), (1, "def", "marked", True), (1, "def", "vis_lost", 0),
                            (1, "def", "vis_lost_out", 0.03), (2, "def", "marked", False), (2, "def", "share", 0.2), (2, "def", "vis_lost_out", 0),
-                           (3, "def", "parts_lost", 0), (3, "def", "parts", 0)):
+                           (3, "def", "parts_lost", 0), (3, "def", "parts", 0),
+                           (3, "def", "beside_sheet", "0 of 0, 0"), (3, "def", "beside_sheet_kept", "1 of 1, 0"), (3, "def", "tiny", "0 of 0, 0"), (3, "def", "hollow_kept", "1 of 2, 0"), (3, "def", "far_apart", "0 open"), (3, "def", "hollow_open", "1 of 1, 0"), (3, "def", "left_40", "0 of 1, 0"), (3, "def", "left_60", "1 of 1, 0")):
             c = canaries()
             c[i][a][k] = v
             self.assertFalse(ls.canaries_ok(c))
@@ -68,7 +69,7 @@ class Tests(unittest.TestCase):
 
     def test_losses_not_marked(self):
         rows = [row("quiet", **{"def": arm(vis_lost=0.2, vis_lost_out=0.2)}), row("told", **{"def": arm(vis_lost_out=0.2, marked=True)}), row("covered", **{"def": arm(vis_lost=0.2)}),
-                row("part", **{"def": arm(parts_lost=1)}), row("false", **{"def": arm(marked=True, vis_lost_out=0.005)}), row("near", **{"def": arm(vis_lost_out=0.015)}), row("refused", **{"def": arm(apply=False, vis_lost_out=0.2)})]
+                row("part", **{"def": arm(parts_lost=1, open_lost=1)}), row("small", **{"def": arm(parts_lost=1, marked=True, vis_lost_out=None)}), row("false", **{"def": arm(marked=True, vis_lost_out=0.005)}), row("near", **{"def": arm(vis_lost_out=0.015)}), row("refused", **{"def": arm(apply=False, vis_lost_out=0.2)})]
         with tempfile.TemporaryDirectory() as d:
             p = os.path.join(d, "r.jsonl")
             with open(p, "w") as f:
@@ -76,8 +77,10 @@ class Tests(unittest.TestCase):
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
                 ls.summary([p])
-        self.assertIn("all marked successful results: 2, with nothing gone: 1", out.getvalue())
-        self.assertIn("lost surface or a part: 3, not marked: 2", out.getvalue())
+        self.assertIn("all marked successful results: 3, with nothing gone: 1", out.getvalue())
+        self.assertIn("lost surface or a part: 4, not marked: 2 (1 of them lost at most 1 %", out.getvalue())
+        self.assertIn("at most 1 % of the visible surface: 1 ['small']", out.getvalue())
+        self.assertIn("lost an open part: 1, not marked: 1", out.getvalue())
         self.assertEqual([l.split()[3] for l in out.getvalue().splitlines() if l.startswith("- not marked")], ["quiet", "part", "near"])
         self.assertIn("surface gone: 1, not marked: 1", out.getvalue())
 

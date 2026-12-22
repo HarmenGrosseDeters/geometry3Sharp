@@ -3,13 +3,14 @@
 //   LostSurfaceRun canary-wall  a unit box with a thin plate above it, grid resolution 48 (expected values: README.md)
 //   LostSurfaceRun canary-soup  a sphere as loose triangles, a fifth of them missing, grid resolution 48
 //   LostSurfaceRun canary-tube  two boxes, the upper one inside out, joined by a square tube (#3413): half of the surface is lost
-//   LostSurfaceRun canary-part  the judge alone: a box with a triangle missing and a closed cube, the cube removed (def: planted result, no repair)
+//   LostSurfaceRun canary-part  the judge alone: a box with a triangle missing and a closed cube, the cube removed (def: planted result, no repair), and more planted cases
 // Arms: "def" the default repair, "grid" the solidify alone at its default resolution. Both with MarkLostSurface.
 // The judge does not use the mark or the rule: agree = agreement of result and file at 100000 random points where the file's winding number is within 0.15 of a
 // whole number (decided = share of those points; the file is reversed as a whole if its volume is negative); parts_lost = closed parts of the file (also of a file with other, open parts) of which the result keeps less
-// than half of the solid inside; vis_lost = share of the visible surface (20000 points, 200 directions) farther than 0.1 % of the diagonal from the result;
+// than half of the solid inside, by 200 points of its own; vis_lost = share of the visible surface (20000 points, 200 directions) farther from the result than 0.1 % of the diagonal of the
+// file's largest part (parts whose boxes meet, the scale of the mark);
 // vis_lost_out = the part of vis_lost that lies outside the result's solid (surface that is gone, not covered by a result that bulges over it);
-// invented = share of the result's surface farther than 1 % of the diagonal from the file's
+// invented = share of the result's surface farther than ten times that distance from the file's; open_lost = open parts that lost more than half of their visible samples
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -94,16 +95,54 @@ static class Program
 
     internal static object Number(double x) { return double.IsNaN(x) || double.IsInfinity(x) ? null : (object)Math.Round(x, 5); }
 
-    // a file with an open part, and a result without its closed part (0.6 % of the surface, so that only the count of the parts shows it)
+    // Planted results, the judge alone, a file with an open part and a closed cube: 1 a box with a triangle missing, the cube (0.6 % of the surface) removed, so that
+    // only the count of the parts shows it; 2 one large triangle close to a cube, the cube removed; 3 the same with the cube kept; 4 a cube far smaller than the file
+    // (a millionth of its volume and less) removed; 5 a box with a hollow, kept, beside the triangle, and one with a triangle missing: a hollow is no part;
+    // 6 four and six tenths of the cube left; 7 two cubes far apart, a sheet close to one removed
     static Dictionary<string, object> PlantedPart()
     {
+        DMesh3 cube(double x, double half) { return new TrivialBox3Generator() { Box = new Box3d(new Vector3d(x, 0, 0), new Vector3d(half, half, half)), NoSharedVertices = false }.Generate().MakeDMesh(); }
         DMesh3 open = new GridBox3Generator() { Box = new Box3d(Vector3d.Zero, new Vector3d(.5, .5, .5)), EdgeVertices = 8, NoSharedVertices = false }.Generate().MakeDMesh();
         open.RemoveTriangle(0);
-        var mesh = new DMesh3(open);
-        MeshEditor.Append(mesh, new TrivialBox3Generator() { Box = new Box3d(new Vector3d(1, 0, 0), new Vector3d(.04, .04, .04)), NoSharedVertices = false }.Generate().MakeDMesh());
+        var sheet = new DMesh3();
+        sheet.AppendTriangle(sheet.AppendVertex(new Vector3d(.7, -15, -15)), sheet.AppendVertex(new Vector3d(.7, 0, 15)), sheet.AppendVertex(new Vector3d(.7, 15, -15)));
+        DMesh3 hollow = cube(0, .5), inner = cube(0, .3);
+        inner.ReverseOrientation();
+        MeshEditor.Append(hollow, inner);
+        var row = Planted(open, cube(1, .04), false);
+        var r = (Dictionary<string, object>)row["def"];
+        r["beside_sheet"] = Lost(Planted(sheet, cube(0, .5), false));
+        r["beside_sheet_kept"] = Lost(Planted(sheet, cube(0, .5), true));
+        r["tiny"] = Lost(Planted(sheet, cube(0, .05), false));
+        r["hollow_kept"] = Lost(Planted(sheet, hollow, true));
+        // a sheet 0.4 % of a cube's size above it, and a second cube a hundred sizes away: the empty space between the cubes is no measure of what is gone
+        DMesh3 cubes = cube(0, .5), wall = new DMesh3();
+        MeshEditor.Append(cubes, cube(100, .5));
+        wall.AppendTriangle(wall.AppendVertex(new Vector3d(-.504, -.5, -.5)), wall.AppendVertex(new Vector3d(-.504, .5, -.5)), wall.AppendVertex(new Vector3d(-.504, 0, .5)));
+        // the hollow in a box with a triangle missing, kept: neither a part nor lost
+        r["hollow_open"] = Lost(Planted(open, inner, true));
+        // four and six tenths of the cube are left
+        DMesh3 slab(double part) { return new TrivialBox3Generator() { Box = new Box3d(new Vector3d((part - 1) / 2, 0, 0), new Vector3d(part / 2, .5, .5)), NoSharedVertices = false }.Generate().MakeDMesh(); }
+        r["left_40"] = Lost(Planted(sheet, cube(0, .5), false, slab(.4)));
+        r["left_60"] = Lost(Planted(sheet, cube(0, .5), false, slab(.6)));
+        r["far_apart"] = ((Dictionary<string, object>)Planted(cubes, wall, false)["def"])["open_lost"] + " open";
+        return row;
+    }
+
+    // "<lost> of <judged>, <hollows>"
+    static string Lost(Dictionary<string, object> row)
+    {
+        var r = (Dictionary<string, object>)row["def"];
+        return r["parts_lost"] + " of " + r["parts"] + ", " + r["parts_hollow"];
+    }
+
+    static Dictionary<string, object> Planted(DMesh3 open, DMesh3 part, bool kept, DMesh3 result = null)
+    {
+        DMesh3 mesh = new DMesh3(open);
+        MeshEditor.Append(mesh, part);
         var judge = new Judge(mesh);
         var r = new Dictionary<string, object>() { ["ms"] = 0, ["apply"] = true, ["path"] = "Planted", ["marked"] = false, ["share"] = 0 };
-        judge.Measure(open, r);
+        judge.Measure(result ?? (kept ? mesh : open), r);
         return new Dictionary<string, object>() { ["tris_in"] = mesh.TriangleCount, ["closed"] = judge.Closed, ["decided"] = Math.Round(judge.Decided, 4), ["def"] = r, ["grid"] = r, ["verdict"] = "done" };
     }
 
@@ -193,14 +232,19 @@ static class Program
 
 sealed class Judge
 {
-    const int SurfacePoints = 20000, VolumePoints = 100000, Rays = 200;
+    const int SurfacePoints = 20000, VolumePoints = 100000, Rays = 200, PartPoints = 200;
+    const double WeldDistance = 1e-8;       // of the diagonal: the largest of MeshAutoRepair
     public bool Closed;             // every part of the file
     public double Decided;
-    readonly double diagonal;
+    readonly double diagonal, distance;     // distance: farther from the result than this is gone
     readonly Vector3d[] surface, points;
     readonly bool[] visible, sure, solid;
-    int smallParts;                 // closed parts with fewer than 10 of the points inside: not judged
-    readonly List<int[]> parts = new List<int[]>();       // the points in the solid inside each closed part
+    // closed parts that are not judged. flat: no solid (fills less than 0.05 % of its own box, or thinner than the weld distance); hollow: a hollow of another
+    // part (or one that its overlap with parts of the other direction cancels); unclear: open surface around it takes its solid back (a hollow in a
+    // shell with a hole, or a part between several open sheets)
+    int flatParts, hollowParts, unclearParts;
+    readonly List<Vector3d[]> parts = new List<Vector3d[]>();       // points in the solid inside each closed part
+    readonly int[] openPart;        // the open part of each surface sample, -1 in a closed one
     readonly DMeshAABBTree3 inputTree;
 
     public Judge(DMesh3 input)
@@ -209,10 +253,14 @@ sealed class Judge
         if (MeshMeasurements.VolumeArea(mesh, mesh.TriangleIndices(), mesh.GetVertex).x < 0)
             mesh.ReverseOrientation();
         diagonal = mesh.CachedBounds.DiagonalLength;
+        List<(DMesh3 mesh, bool open)> all = Components(mesh, out int[] partOf);
+        Closed = all.Count > 0 && all.All(c => c.open == false);
+        distance = 1e-3 * (all.Count > 0 ? LargestDiagonal(all) : diagonal);
         inputTree = new DMeshAABBTree3(mesh, true);
         inputTree.FastWindingNumber(Vector3d.Zero);
         var rnd = new Random(20261222);
-        surface = Samples(mesh, rnd, out Vector3d[] normals);
+        surface = Samples(mesh, rnd, out Vector3d[] normals, out int[] triangles);
+        openPart = triangles.Select(t => partOf[t] >= 0 && all[partOf[t]].open ? partOf[t] : -1).ToArray();
         var rays = new Vector3d[Rays];
         for (int i = 0; i < Rays; ++i) {
             double z = 2 * rnd.NextDouble() - 1, a = MathUtil.TwoPI * rnd.NextDouble(), s = Math.Sqrt(1 - z * z);
@@ -241,11 +289,12 @@ sealed class Judge
             solid[i] = Math.Abs(w) >= 0.5;
         });
         Decided = sure.Count(b => b) / (double)VolumePoints;
-        FindParts(mesh);
+        FindParts(all);
     }
 
     // closed: no edge of one triangle with vertices welded by position. The parts are connected through the welded vertices
-    void FindParts(DMesh3 mesh)
+    // the parts of a mesh: triangles connected by vertices at the same position. Open: with an edge of only one triangle
+    static List<(DMesh3 mesh, bool open)> Components(DMesh3 mesh, out int[] partOf)
     {
         var ids = new Dictionary<Vector3d, int>();
         var parent = new List<int>();
@@ -277,30 +326,103 @@ sealed class Judge
                 parent[Root(a)] = Root(b);
             }
         }
-        Closed = tris.Count > 0 && edges.Values.All(n => n > 1);
         var open = new HashSet<int>();
         foreach (var e in edges)
             if (e.Value == 1)
                 open.Add(Root(e.Key.a));
+        partOf = Enumerable.Repeat(-1, mesh.MaxTriangleID).ToArray();
+        var found = new List<(DMesh3 mesh, bool open)>();
         foreach (var group in tris.GroupBy(t => Root(t.a))) {
-            if (open.Contains(group.Key))
-                continue;
             var part = new DMesh3();
             foreach (Index4i t in group) {
                 Index3i tri = mesh.GetTriangle(t.d);
                 part.AppendTriangle(part.AppendVertex(mesh.GetVertex(tri.a)), part.AppendVertex(mesh.GetVertex(tri.b)), part.AppendVertex(mesh.GetVertex(tri.c)));
+                partOf[t.d] = found.Count;
             }
-            var tree = new DMeshAABBTree3(part, true);
-            AxisAlignedBox3d box = part.CachedBounds;
-            int[] inside = Enumerable.Range(0, VolumePoints).Where(i => sure[i] && solid[i] && box.Contains(points[i]) && Math.Abs(tree.FastWindingNumber(points[i])) > 0.5).ToArray();
-            if (inside.Length >= 10)
-                parts.Add(inside);
+            found.Add((part, open.Contains(group.Key)));
+        }
+        return found;
+    }
+
+    static DMeshAABBTree3 TreeOfClosed(List<(DMesh3 mesh, bool open)> all)
+    {
+        var closed = new DMesh3();
+        foreach (var c in all)
+            if (c.open == false)
+                MeshEditor.Append(closed, c.mesh);
+        if (closed.TriangleCount == 0)
+            return null;
+        var tree = new DMeshAABBTree3(closed, true);
+        tree.FastWindingNumber(Vector3d.Zero);
+        return tree;
+    }
+
+    // the scale of the mark: the diagonal of the largest group of parts whose boxes (0.1 % larger) meet, so that empty space between parts does not count
+    static double LargestDiagonal(List<(DMesh3 mesh, bool open)> all)
+    {
+        AxisAlignedBox3d[] boxes = all.Select(c => c.mesh.CachedBounds).ToArray();
+        AxisAlignedBox3d[] wide = boxes.Select(b => { b.Expand(1e-3 * b.DiagonalLength); return b; }).ToArray();
+        int[] group = Enumerable.Range(0, boxes.Length).ToArray(), order = group.OrderBy(i => wide[i].Min.x).ToArray();
+        int Root(int i) {
+            while (group[i] != i)
+                i = group[i] = group[group[i]];
+            return i;
+        }
+        for (int i = 0; i < order.Length; ++i)
+            for (int j = i + 1; j < order.Length && wide[order[j]].Min.x <= wide[order[i]].Max.x; ++j)
+                if (wide[order[i]].Intersects(wide[order[j]]))
+                    group[Root(order[i])] = Root(order[j]);
+        return Enumerable.Range(0, boxes.Length).GroupBy(Root).Max(g => {
+            AxisAlignedBox3d b = AxisAlignedBox3d.Empty;
+            foreach (int i in g)
+                b.Contain(boxes[i]);
+            return b.DiagonalLength;
+        });
+    }
+
+    // Each closed part by its own points: drawn in its own box and inside by its own winding number, so neither the size of the file nor an open sheet beside
+    // the part decides whether it is judged
+    void FindParts(List<(DMesh3 mesh, bool open)> all)
+    {
+        DMeshAABBTree3 closedTree = TreeOfClosed(all);
+        var rnd = new Random(20261223);
+        foreach (var c in all) {
+            if (c.open)
+                continue;
+            var tree = new DMeshAABBTree3(c.mesh, true);
+            tree.FastWindingNumber(Vector3d.Zero);
+            AxisAlignedBox3d box = c.mesh.CachedBounds;
+            var inside = new List<Vector3d>();
+            int drawn = 0;
+            while (inside.Count < PartPoints && drawn < 100 * PartPoints) {
+                var p = new Vector3d[PartPoints];
+                for (int i = 0; i < p.Length; ++i)
+                    p[i] = box.Min + new Vector3d(rnd.NextDouble() * box.Width, rnd.NextDouble() * box.Height, rnd.NextDouble() * box.Depth);
+                var isIn = new bool[p.Length];
+                gParallel.ForEach(Interval1i.Range(p.Length), i => { isIn[i] = Math.Abs(tree.FastWindingNumber(p[i])) > 0.5; });
+                inside.AddRange(p.Where((x, i) => isIn[i]));
+                drawn += p.Length;
+            }
+            // a solid thinner than the distance within which the repair welds vertices is a sheet to it
+            double thickness = 2 * box.Volume * inside.Count / drawn / c.mesh.TriangleIndices().Sum(t => c.mesh.GetTriArea(t));
+            if (inside.Count < 10 || !(thickness > WeldDistance * diagonal)) {
+                flatParts++;
+                continue;
+            }
+            // solid in the file: by the closed parts together (a hollow is not), and not taken back by the open ones (a hollow in a shell with a hole).
+            // A single open sheet changes the number by at most a half, so it takes nothing back
+            Vector3d[] solidHere = inside.Where(p => Math.Abs(closedTree.FastWindingNumber(p)) > 0.5).ToArray();
+            Vector3d[] kept = solidHere.Where(p => Math.Abs(inputTree.FastWindingNumber(p)) > 0.45).ToArray();
+            if (20 * kept.Length >= inside.Count)
+                parts.Add(kept);
+            else if (20 * solidHere.Length >= inside.Count)
+                unclearParts++;
             else
-                smallParts++;
+                hollowParts++;
         }
     }
 
-    static Vector3d[] Samples(DMesh3 mesh, Random rnd, out Vector3d[] normals)
+    static Vector3d[] Samples(DMesh3 mesh, Random rnd, out Vector3d[] normals, out int[] triangles)
     {
         int[] ids = mesh.TriangleIndices().ToArray();
         var sums = new double[ids.Length];
@@ -309,9 +431,10 @@ sealed class Judge
             sums[i] = area += mesh.GetTriArea(ids[i]);
         var points = new Vector3d[SurfacePoints];
         normals = new Vector3d[SurfacePoints];
+        triangles = new int[SurfacePoints];
         for (int i = 0; i < SurfacePoints; ++i) {
             int k = Array.BinarySearch(sums, rnd.NextDouble() * area);
-            int t = ids[Math.Min(k < 0 ? ~k : k, ids.Length - 1)];
+            int t = triangles[i] = ids[Math.Min(k < 0 ? ~k : k, ids.Length - 1)];
             Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
             mesh.GetTriVertices(t, ref a, ref b, ref c);
             double x = Math.Sqrt(rnd.NextDouble()), y = rnd.NextDouble();
@@ -338,27 +461,35 @@ sealed class Judge
     }
 
     // a successful repair without a triangle: everything is gone
+    void CountParts(Dictionary<string, object> r)
+    {
+        r["parts"] = parts.Count;
+        r["parts_flat"] = flatParts;
+        r["parts_hollow"] = hollowParts;
+        r["parts_unclear"] = unclearParts;
+    }
+
     public void MeasureNothing(Dictionary<string, object> r)
     {
         r["vis_lost"] = r["vis_lost_out"] = r["all_lost"] = 1;
         r["agree"] = 0;
-        r["parts"] = r["parts_lost"] = parts.Count;
-        r["parts_small"] = smallParts;
+        CountParts(r);
+        r["parts_lost"] = parts.Count;
     }
 
     public void Measure(DMesh3 result, Dictionary<string, object> r)
     {
         var tree = new DMeshAABBTree3(result, true);
         tree.FastWindingNumber(Vector3d.Zero);
-        r["vis_lost"] = Program.Number(ShareFarther(surface, visible, tree, 1e-3 * diagonal));
+        r["vis_lost"] = Program.Number(ShareFarther(surface, visible, tree, distance));
         var gone = new bool[SurfacePoints];
         gParallel.ForEach(Interval1i.Range(SurfacePoints), i => {
             tree.FindNearestTriangle(surface[i], out double d2);
-            gone[i] = visible[i] && Math.Sqrt(d2) > 1e-3 * diagonal && tree.WindingNumber(surface[i]) < 0.5;     // (exact: the fast one is off near the surface)
+            gone[i] = visible[i] && Math.Sqrt(d2) > distance && tree.WindingNumber(surface[i]) < 0.5;     // (exact: the fast one is off near the surface)
         });
         r["vis_lost_out"] = Program.Number(gone.Count(b => b) / (double)visible.Count(b => b));
-        r["all_lost"] = Program.Number(ShareFarther(surface, null, tree, 1e-3 * diagonal));
-        r["invented"] = Program.Number(ShareFarther(Samples(result, new Random(1), out _), null, inputTree, 1e-2 * diagonal));
+        r["all_lost"] = Program.Number(ShareFarther(surface, null, tree, distance));
+        r["invented"] = Program.Number(ShareFarther(Samples(result, new Random(1), out _, out _), null, inputTree, 10 * distance));
         var inside = new bool[VolumePoints];
         gParallel.ForEach(Interval1i.Range(VolumePoints), i => { inside[i] = tree.FastWindingNumber(points[i]) > 0.5; });
         int both = 0, any = 0;
@@ -368,8 +499,9 @@ sealed class Judge
                 if (solid[i] || inside[i]) any++;
             }
         r["agree"] = any == 0 ? null : Program.Number((double)both / any);
-        r["parts"] = parts.Count;
-        r["parts_small"] = smallParts;
-        r["parts_lost"] = parts.Count(p => 2 * p.Count(i => inside[i]) < p.Length);
+        CountParts(r);
+        r["parts_lost"] = parts.Count(p => 2 * p.Count(x => tree.FastWindingNumber(x) > 0.5) < p.Length);
+        // (open parts of at least 10 visible samples, for information: the mark promises nothing below 1 % of the surface)
+        r["open_lost"] = Enumerable.Range(0, SurfacePoints).Where(i => visible[i] && openPart[i] >= 0).GroupBy(i => openPart[i]).Count(g => g.Count() >= 10 && 2 * g.Count(i => gone[i]) > g.Count());
     }
 }

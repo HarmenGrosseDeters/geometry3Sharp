@@ -188,7 +188,9 @@ class LostSurface(Spatial):
     def canary(self, a, rows, summary):
         """only the canaries: the summary's exit code is also 1 while files have no row yet"""
         p = self.judged(rows)
-        return "ok" if "Canaries: as expected" in p.stdout else "INVALID RUN: a canary is wrong or missing " + p.stderr[-300:]
+        if "Traceback" in p.stderr:
+            return "INVALID RUN: the summary failed: " + p.stderr[-300:]
+        return "ok" if "Canaries: as expected" in p.stdout else "INVALID RUN: a canary is wrong or missing"
 
 
 RUNS = {r.name: r for r in (Fidelity(), Hollow(), Spatial(), LostSurface())}
