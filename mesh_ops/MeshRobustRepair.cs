@@ -149,9 +149,9 @@ namespace gs
         /// Opt-in (false, the default; #3248), for open inputs and parts that cross themselves: where every exact attempt was refused, the exact resolve is tried
         /// once more before the solidify and the wrap, with two other rules.
         /// The nonzero winding rule: a part that crosses itself, eg an open strip twisted like a figure eight and closed by its hole fill, encloses one
-        /// region the right way round (winding number 1) and another inside out (-1). The attempts before keep the first only; here both are solid (a cavity,
-        /// winding number 0, stays empty).
-        /// The volume check counts only where the input decides: a point is solid with a generalized winding number (either sign) of at least 3/4 and empty with
+        /// region the right way round (winding number 1) and another inside out (-1). The attempts before keep the first only; here both are solid. Each connected
+        /// part is read on its own: the wall of a cavity counts against the solid, so a cavity stays empty, also where it overlaps another or leaves the body.
+        /// The volume check counts only where the input decides: a point is solid with a generalized winding number (by the same rule) of at least 3/4 and empty with
         /// at most 1/4. In between, near the holes of an open input, the input does not say where its solid ends, and the hole fill does. MinVolumeIoU bounds
         /// the rest, no connected part may be lost and no cavity filled, and at most 3 % of the solid at the threshold 1/2 is missing: a hole fill may bulge out of a hole, but one that caves in cuts real space away.
         /// It is also tried where an attempt before was accepted but lacks more than 0.1 % of the input's surface on the outside (the volume check judges by the
@@ -2811,10 +2811,10 @@ namespace gs
             int thin = ThinComponentsRemoved;
             bool topology = TopologyChanged;
             MeshRoundingRepair rounding = ExactResolveRounding, separated = SeparatedRounding;
+            // (resolve_exactly refuses a result without a far part itself)
             DMesh3 exact = resolve_exactly(from, reference, false, false, true);
             if (exact != null
                 && (NoLostPartCheck || MeshRobustRepairLostParts.FirstLost(MeshRobustRepairLostParts.Parts(input), exact) == null)
-                && (lostPartInput == null || lost_part(lostPartInput, exact) == false)
                 && (accept == null || accept(exact)))
                 return exact;
             ExactResolveReason = reason;
@@ -3640,10 +3640,36 @@ namespace gs
             return false;
         }
 
+        // the parts of m that do not cross themselves as one mesh, then each of the others, with its sign (MeshRobustRepairPartSigns)
+        static List<DMesh3> split_crossing_parts(DMesh3 m, List<Index2i> pairs, out List<int> sign)
+        {
+            var tree = new DMeshAABBTree3(m, true);
+            List<MeshRobustRepairPartSigns.Part> parts = MeshRobustRepairPartSigns.Judge(m, tree);
+            var partOf = new Dictionary<int, int>();
+            for (int k = 0; k < parts.Count; ++k)
+                foreach (int t in parts[k].Triangles)
+                    partOf[t] = k;
+            var crossing = new SortedSet<int>();
+            foreach (Index2i pair in pairs ?? MeshRepairMetrics.SelfIntersectionPairs(m))
+                if (partOf.TryGetValue(pair.a, out int a) && partOf.TryGetValue(pair.b, out int b) && a == b && parts[a].Sign != 0)
+                    crossing.Add(a);
+            var rest = new DMesh3(m);
+            var meshes = new List<DMesh3> { rest };
+            sign = new List<int>();
+            foreach (int k in crossing) {
+                meshes.Add(new DSubmesh3(m, parts[k].Triangles).SubMesh);
+                sign.Add(parts[k].Sign);
+                foreach (int t in parts[k].Triangles)
+                    rest.RemoveTriangle(t);
+            }
+            meshes[0] = new DMesh3(rest, true);
+            return meshes;
+        }
+
         // the solid of the mesh with its self-intersections resolved exactly, or null (ExactResolveReason says why)
         // (largestScale: the cleanups relative to the diagonal of the largest component, and a resolve clean but for the
         // degenerate area of NotCleanReason kept as scaleOnly)
-        // (nonzero: the space of negative winding number is solid too (ResolveOpenInputs), in the resolve and in the checks)
+        // (nonzero: the space that a part encloses the other way round is solid too (ResolveOpenInputs), in the resolve and in the checks)
         DMesh3 resolve_exactly(DMesh3 from, DMesh3 input, bool orientByInput, bool largestScale = false, bool nonzero = false)
         {
             var timer = Stopwatch.StartNew();
@@ -3701,11 +3727,20 @@ namespace gs
                 };
                 // (the first round only: its result is the boundary of that solid, outward, and a later round resolves what the rounding left)
                 bool insideOut = false;
-                if (nonzero && round == 0)
+                if (nonzero && round == 0) {
+                    // (each part that crosses itself is a mesh of its own, so that the rule sees its winding number)
+                    List<DMesh3> meshes = split_crossing_parts(m, gatePairs, out List<int> sign);
+                    resolve.Meshes = meshes;
+                    resolve.PrecomputedSelfPairs = null;
                     resolve.WindingPredicate = (w) => {
-                        insideOut |= w[0] < 0;
-                        return w[0] != 0;
+                        int sum = w[0];
+                        for (int k = 0; k < sign.Count; ++k) {
+                            insideOut |= sign[k] * w[k + 1] < 0;
+                            sum += sign[k] * Math.Abs(w[k + 1]);
+                        }
+                        return sum > 0;
                     };
+                }
                 DMesh3 res = resolve.Compute() ? resolve.Result : null;
                 // (the solid of the attempts before, and a closed input decides every point: refused again)
                 if (nonzero && round == 0 && insideOut == false && input_solid(input).WindingClosed)
