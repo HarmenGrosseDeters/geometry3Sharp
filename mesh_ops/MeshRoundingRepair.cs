@@ -203,8 +203,9 @@ namespace g3
         /// RuleLockedEdges is not, nor is a vertex with an edge there) is removed by merging its end a into b: the triangles at a move to b, those
         /// that then have a repeated vertex are dropped, and triangle pairs on the same three vertices with opposite orientation (a zero-thickness
         /// fold that the merge creates) are removed together, like the plain contraction when its neighbourhood is valid (#2904). Only where the
-        /// result keeps every edge of the touched triangles two-sided with one triangle per direction; no point moves, so the covered set and the
-        /// volume are unchanged. The link of b must stay one cycle (an input vertex on the rim or a bowtie, or a merge that would split the link, is refused), and where the merge is refused the plain contraction runs as without the option. A LockedEdgeF edge at a moves to b without the rule-lock check of the plain path (LockedEdgeF(a, x) does not imply LockedEdgeF(b, x)). Default false: output as before, bit for bit.
+        /// result keeps every edge of the touched triangles two-sided with one triangle per direction; no point moves and the volume is unchanged. The
+        /// area of a removed fold is covered by nothing else: its distance to what stays counts as drift (MaxDrift), and a fold larger than the
+        /// drift bound (MaxDisplacement times the diagonal) stays (#3250). The link of b must stay one cycle (an input vertex on the rim or a bowtie, or a merge that would split the link, is refused), and where the merge is refused the plain contraction runs as without the option. A LockedEdgeF edge at a moves to b without the rule-lock check of the plain path (LockedEdgeF(a, x) does not imply LockedEdgeF(b, x)). Default false: output as before, bit for bit.
         /// </summary>
         public bool AllowZeroVolumePocketRemoval = false;
         /// <summary> zero-length edges merged under AllowZeroVolumePocketRemoval </summary>
@@ -5565,6 +5566,31 @@ namespace g3
             return Mesh.IsBoundaryEdge(eid) || Mesh.IsBoundaryVertex(a) == false;
         }
 
+        bool added_has_edge(int u, int v)
+        {
+            foreach (Index3i t in added)
+                if ((t.a == u || t.b == u || t.c == u) && (t.a == v || t.b == v || t.c == v))
+                    return true;
+            return false;
+        }
+
+        // a bound on the distance of every point of the triangle (b, x, y) to what stays of its border: the segment b-x if keepX, b-y if keepY, always the
+        // point b. The distance to a segment is convex, so over the triangle it is largest at a corner: at the one opposite the segment. With both
+        // segments: a parallel to x-y meets the triangle in a segment no longer than x-y whose ends lie on b-x and b-y, so half of x-y is a bound, and
+        // so is the distance of b to x-y: where b projects into x-y, the parallels to that altitude lead from every point to b-x or b-y within its length,
+        // and where it does not, that distance is |b-x| or |b-y|, not less than the distance of that corner to the other segment (#3250)
+        internal static double RemovedFoldDistance(Vector3d b, Vector3d x, Vector3d y, bool keepX, bool keepY)
+        {
+            double d = Math.Max(b.Distance(x), b.Distance(y));
+            if (keepX)
+                d = Math.Min(d, segment_distance(y, b, x));
+            if (keepY)
+                d = Math.Min(d, segment_distance(x, b, y));
+            if (keepX && keepY)
+                d = Math.Min(d, Math.Min(0.5 * x.Distance(y), segment_distance(b, x, y)));
+            return d;
+        }
+
         // (AllowZeroVolumePocketRemoval) merge the end a of the zero-length edge a-b into b; see the option
         bool try_merge_zero_length(int a, int b)
         {
@@ -5643,7 +5669,29 @@ namespace g3
                 }
                 if (ok == false) return false;
             }
-            if (improves(0, 0, true) == false)
+            // (no point moves, but what goes can leave its place uncovered: that distance is the edit's surface bound, #3250. Every triangle of a is the one it is
+            // renamed to, at distance 0, but for two kinds. A pair: both are the same triangle of points, so the one at b stands for both. A triangle (a, b, x) of
+            // the edge a-b: the segment b-x, covered by an added triangle with that edge, or in the bound of a pair with it; otherwise nothing of it need stay but b)
+            double uncovered = 0;
+            foreach (int t in existingDead) {
+                Index3i tv = Mesh.GetTriangle(t);
+                int k = tv.a == b ? 0 : tv.b == b ? 1 : 2;
+                int x = tv[(k + 1) % 3], y = tv[(k + 2) % 3];
+                uncovered = Math.Max(uncovered, RemovedFoldDistance(Mesh.GetVertex(b), Mesh.GetVertex(x), Mesh.GetVertex(y), added_has_edge(b, x), added_has_edge(b, y)));
+            }
+            foreach (int t in ta) {
+                Index3i tv = Mesh.GetTriangle(t);
+                if (tv.a != b && tv.b != b && tv.c != b) continue;
+                int x = tv.a != a && tv.a != b ? tv.a : tv.b != a && tv.b != b ? tv.b : tv.c;
+                bool inPair = false;
+                foreach (int p in existingDead) {
+                    Index3i pv = Mesh.GetTriangle(p);
+                    if (pv.a == x || pv.b == x || pv.c == x) inPair = true;
+                }
+                if (inPair == false && added_has_edge(b, x) == false)
+                    uncovered = Math.Max(uncovered, Mesh.GetVertex(b).Distance(Mesh.GetVertex(x)));
+            }
+            if (improves(0, uncovered, true) == false)
                 return false;
             Vector3d pa = Mesh.GetVertex(a);
             var old = new List<Index3i>();

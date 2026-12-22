@@ -6,6 +6,30 @@ Back to [Sources Index](../SOURCES.md) · [sources/README.md](README.md)
 
 The [certified medial-axis study](../research/CERTIFIED_MEDIAL_AXIS_STUDY.md) uses the ordinary local feature size definition from N. Amenta and M. Bern, [Surface Reconstruction by Voronoi Filtering](https://escholarship.org/uc/item/4rc7z0d1), DCG 22 (1999). The contact-radius filter is from F. Chazal and A. Lieutier, [The λ-medial axis](https://geometrica.saclay.inria.fr/team/Fred.Chazal/papers/cl-lma-05/mlambda.pdf), Graphical Models 67 (2005). The critical-point criterion is from F. Chazal, D. Cohen-Steiner and A. Lieutier, [A Sampling Theory for Compact Sets in Euclidean Space](https://geometrica.saclay.inria.fr/team/Fred.Chazal/papers/ccsl-stcse-09/ccsl-stcse-09.pdf), DCG 41 (2009). Paper text only.
 
+## 2D convex partition (`ConvexPartition2d`)
+
+S. Hertel and K. Mehlhorn, *Fast Triangulation of the Plane with Respect to Simple Polygons*, Information and Control 64, 1985 (first in FCT 1983): drop every triangulation edge that divides a convex angle; at most two edges are essential for each point with a concave angle; at most `2r + 1` pieces, under four times the optimum, for a simple polygon. Read: the convex-partition section of the journal version (2026-12-21). The paper does not treat holes; the bound `2r - h + 1` for `h` holes follows: every kept diagonal is essential at a reflex end point, so there are at most `2r` of them, and by Euler's formula `k` diagonals in a domain with `h` holes give `k - h + 1` pieces. Implemented from the paper, no third-party code read. Patent check: the method was published in 1983/1985, so any patent on it has expired by age; a web search found no patent (2026-12-21, not a formal database search).
+
+---
+
+## 2D Voronoi fracture (`PolygonFracture2d`)
+
+The Voronoi diagram as the dual of the Delaunay triangulation (textbook material, eg M. de Berg et al., *Computational Geometry: Algorithms and Applications*, chapters 7 and 9, cited from memory). Closing the outer cells with four far auxiliary points and computing each vertex once in exact integer arithmetic on the grid are our own formulation; no code read. The idea of fracturing by Voronoi cells is common game practice. Patent check: the construction is decades old; no database search was done for the fracture use.
+
+---
+
+## 2D visibility (`Visibility2d`)
+
+F. Bungiu, M. Hemmer, J. Hershberger, K. Huang and A. Kröller, *Efficient Computation of Visibility Polygons*, arXiv:1403.3905, 2014, read in full (2026-12-21): section 3.3, triangular expansion on a constrained Delaunay triangulation; worst case `O(n h)` for `h` holes. Implemented from the paper; the authors' CGAL package (GPL) was not read. Patent check: a web search for patents on the method found none (2026-12-21, not a formal database search); the method is from 2014, so this check is weaker than for the other 2D features.
+
+---
+
+## 2D navigation paths (`NavMeshPath2d`)
+
+The funnel (shortest path through a sequence of triangles, with an apex and two chains) is credited to D. T. Lee and F. P. Preparata, *Euclidean shortest paths in the presence of rectilinear barriers*, Networks 14(3), 1984; the credit and the structure were read in the lecture notes of J. Hershberger and J. Snoeyink (section 3.1, "Computing minimum length paths of a given homotopy class"), the original paper was not read. The apex-and-two-sides sweep over the portals follows the widely used "simple stupid funnel algorithm" idea (M. Mononen's blog, not read): implemented here from the geometric description with exact orientation tests, no code read; the shortest-in-corridor property is checked against a brute force search through the portals in order. Patent check: published in 1984, any patent has expired by age; a web search found none (2026-12-21, not a formal database search).
+
+---
+
 ## Willmore fairing
 
 K. Crane, U. Pinkall and P. Schröder, *Robust Fairing via Conformal Curvature Flow*, ACM TOG 32(4), 2013. The authors describe a curvature-space formulation with fixed connectivity. The ring-torus study uses its own restricted radius descent and the library's mixed-area curvature estimator. [Authors’ publication summary](https://www.cs.cmu.edu/~kmcrane/Projects/ConformalWillmoreFlow/)
