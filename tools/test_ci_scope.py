@@ -545,7 +545,7 @@ class AuditCuts(unittest.TestCase):
     # --- item 2: path gates
     def test_gates_are_false_for_unrelated_changes_and_true_for_their_area(self):
         none = c.scope(["math/Vector3d.cs", "tools/ci_scope.py_not", "docs/x.md"])
-        for k in ("bench", "reader_fuzz", "mesh_fuzz", "clipper2", "mesher2d"):
+        for k in ("bench", "reader_fuzz", "mesh_fuzz", "clipper2", "mesher2d", "printprep"):
             self.assertFalse(none[k], k)
         for path, gate in (("benchmarks/UVAtlasBenchmark/compare_report.py", "bench"), ("tools/FPTaylorPilot/x.py", "bench"),
                            ("tools/ReaderFuzzPilot/FuzzTarget.cs", "reader_fuzz"), ("tools/MeshFuzzPilot/Program.cs", "mesh_fuzz"),
@@ -553,34 +553,36 @@ class AuditCuts(unittest.TestCase):
                            ("tests/geometry3Sharp.Clipper2.Tests/ClipTests.cs", "clipper2"),
                            ("comp_geom/QualityMesh2.cs", "mesher2d"), ("comp_geom/ConstrainedMesh2Types.cs", "mesher2d"),
                            ("comp_geom/DelaunayKernel2.Deletion.cs", "mesher2d"), ("math/ExactPoint3.cs", "mesher2d"),
-                           ("benchmarks/Meshing2Benchmark/golden/x.json", "mesher2d")):
+                           ("benchmarks/Meshing2Benchmark/golden/x.json", "mesher2d"),
+                           ("demos/PrintPrep/src/PrintPrep.Core/Checks/PrintableCheck.cs", "printprep"),
+                           ("mesh_ops/MeshRobustRepairLostParts.cs", "printprep"), ("mesh/Reducer.Queue.cs", "printprep")):
             r = c.scope([path])
             self.assertTrue(r[gate], (path, gate))
         # only its own gate (a fuzz harness change does not run the Clipper2 steps)
         r = c.scope(["tools/ReaderFuzzPilot/FuzzTarget.cs"])
-        self.assertEqual([k for k in ("bench", "reader_fuzz", "mesh_fuzz", "clipper2", "mesher2d") if r[k]], ["reader_fuzz"])
+        self.assertEqual([k for k in ("bench", "reader_fuzz", "mesh_fuzz", "clipper2", "mesher2d", "printprep") if r[k]], ["reader_fuzz"])
 
     def test_a_change_of_the_gates_themselves_runs_all_of_them(self):
         for path in (".github/workflows/ci.yml", "tools/ci_scope.py"):
             r = c.scope([path])
-            for k in ("bench", "reader_fuzz", "mesh_fuzz", "clipper2", "mesher2d"):
+            for k in ("bench", "reader_fuzz", "mesh_fuzz", "clipper2", "mesher2d", "printprep"):
                 self.assertTrue(r[k], (path, k))
 
     def test_all_runs_every_gate(self):
         out = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "ci_scope.py"), "--all"], capture_output=True, text=True,
                              input="").stdout
-        for k in ("bench", "reader_fuzz", "mesh_fuzz", "clipper2", "mesher2d"):
+        for k in ("bench", "reader_fuzz", "mesh_fuzz", "clipper2", "mesher2d", "printprep"):
             self.assertIn(k + "=true", out)
 
     def test_ci_yml_gates_each_step_on_a_pr_only_and_exports_the_outputs(self):
         header = re.search(r"\n  scope:\n(.*?)\n    steps:", self.text, re.S).group(1)
-        for k in ("bench", "reader_fuzz", "mesh_fuzz", "clipper2", "mesher2d"):
+        for k in ("bench", "reader_fuzz", "mesh_fuzz", "clipper2", "mesher2d", "printprep"):
             self.assertIn("%s: ${{ steps.scope.outputs.%s }}" % (k, k), header)
         gate = "(github.event_name != 'pull_request' || needs.scope.outputs.%s == 'true')"
         for step, k in (("Test the Clipper2 package (addons", "clipper2"), ("Pack the Clipper2 package", "clipper2"),
                         ("Clipper2 package smoke test", "clipper2"), ("Test the reader fuzz harness", "reader_fuzz"),
                         ("Test the mesh-operation fuzz harness", "mesh_fuzz"), ("Acceptance gates of the 2D mesher", "mesher2d"),
-                        ("Test the benchmark analysis", "bench")):
+                        ("Test the benchmark analysis", "bench"), ("Test the print preparation demo", "printprep")):
             self.assertIn(gate % k, self.step(step), step)
         # the add-on is still built on a PR that does not change it (a break of the library's API is a compile error there)
         build = self.step("Build the Clipper2 package")
@@ -588,6 +590,11 @@ class AuditCuts(unittest.TestCase):
         # kept unchanged: the golden-row reason check, the CI-script tests, the error bound audit (no path gate)
         for step in ("A changed golden row of the 2D mesher states a reason", "Test the CI scripts", "Error bound audit"):
             self.assertNotIn("needs.scope.outputs", self.step(step), step)
+
+    def test_every_path_of_the_printprep_gate_exists(self):
+        files = subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True).stdout.split("\n")
+        for p in c.PRINTPREP_PATHS:
+            self.assertTrue(any(f.startswith(p) for f in files), p)
 
     # --- item 3, 8: the status
     def test_new_tests_on_base_needs_the_bugfix_label_to_run(self):

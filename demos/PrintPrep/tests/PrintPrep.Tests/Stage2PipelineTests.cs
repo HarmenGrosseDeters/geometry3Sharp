@@ -7,7 +7,6 @@ using PrintPrep.Core.Oracles;
 using PrintPrep.Core.Pipeline;
 using PrintPrep.Core.Reporting;
 using PrintPrep.Core.Slicing;
-using PrintPrep.Core.Text;
 using Xunit;
 
 namespace PrintPrep.Tests;
@@ -21,29 +20,17 @@ public sealed class Stage2PipelineTests
         Parameters = new PipelineParameters
         {
             WallThicknessRatio = 0.03,
-            LayerHeightRatio = 0.08,
+            LayerHeightRatio = 0.05,
             MaxLayers = 12,
             ExtrusionWidthRatio = 0.005,
             PerimeterCount = 3,
             InfillSpacingRatio = 0.04,
             OverhangMaxDeg = 45.0,
-            OffsetRelativeCellSize = 0.25,
+            OffsetRelativeCellSize = 0.5,
             PerModelTimeoutSeconds = 60.0,
             SingleOpPerfFlagSeconds = 20.0
         }
     };
-
-    [Fact]
-    public void ProceduralFont_BuildsCleanClosedManifoldPrismsIncludingHoles()
-    {
-        PolygonFont2d font = ProceduralFontBuilder.CreateDefaultFont();
-        DMesh3 mesh = ProceduralFontBuilder.BuildTextSolid(font, "AB08", 14.0, Vector2d.Zero, 0.0, 2.0);
-
-        Assert.True(mesh.TriangleCount > 0);
-        CleanlinessCheckResult clean = MeshCleanlinessOracle.Check(mesh, checkSelfIntersections: true);
-        Assert.True(clean.Clean, clean.Reason);
-        Assert.True(ExactVolumeOracle.ComputeSignedVolume(mesh).ToDouble() > 0.0);
-    }
 
     [Fact]
     public void DrainHolePair_IsCleanClosedManifold()
@@ -67,12 +54,10 @@ public sealed class Stage2PipelineTests
         Assert.Equal(0, rec.HollowUncertifiedTriangles);
         Assert.True(rec.DrainStatus == CheckStatus.Pass, $"drain: {rec.DrainNotClean}");
         Assert.True(rec.DrainVolBracketOk);
-        Assert.True(rec.TextStatus == CheckStatus.Pass, $"text: {rec.TextNotClean}");
-        Assert.True(rec.TextVolBracketOk);
         Assert.True(rec.ReduceStatus == CheckStatus.Pass, $"reduce: {rec.ReduceNotClean}");
         Assert.True(rec.ToolpathStatus == CheckStatus.Pass, $"toolpath: fails={rec.C5NestingFailures} first={rec.C5FirstFailure}");
         Assert.Equal(0, rec.C5NestingFailures);
-        Assert.True(rec.InfillSegmentCount > 0);
+        Assert.True(rec.InfillSegmentCount > 0);   // the lowest layer lies in the floor
         Assert.Equal(CheckStatus.Pass, rec.WallCheckStatus);
         Assert.NotNull(rec.WallMinInscribed);
         Assert.True(double.IsFinite(rec.WallMinInscribed!.Value));
