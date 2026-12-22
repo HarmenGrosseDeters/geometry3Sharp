@@ -56,11 +56,17 @@ def bench(mesh, env_extra, timeout):
         return {"file": os.path.basename(mesh), "status": "timeout_or_crash"}
 
 
+QF_OPTIONS = {"quadriflow-sharp": ["-sharp"], "quadriflow-mcf": ["-mcf"], "quadriflow-sharp-mcf": ["-sharp", "-mcf"], "quadriflow-fine": ["fine"], "quadriflow-sharp-fine": ["-sharp", "fine"]}
+
+
 def tool_cmd(tool, src, dst, faces, edge):
     if tool == "instant":
         # -d: deterministic, -f: target face count, -o: batch mode (no GUI). The pinned build writes about 4.05 times the quads it is asked for
         # (200 -> 808, 800 -> 3314, 3200 -> 13028 on a sphere, measured), so it gets a quarter of the target; the report shows faces / target
         return [os.environ["INSTANT_MESHES"], src, "-o", dst, "-f", str(max(2, int(round(faces / 4.0)))), "-d"]
+    if tool in QF_OPTIONS:   # its README's options; "fine" asks for 1.4 times the faces, as the first finer retry of QuadRemesher does
+        opt = QF_OPTIONS[tool]
+        return [os.environ["QUADRIFLOW"]] + [o for o in opt if o != "fine"] + ["-i", src, "-o", dst, "-f", str(int(round(faces * (1.4 if "fine" in opt else 1))))]
     if tool in ("quadriflow", "quadriflow-sat"):   # -sat: its README's flip removal, "guarantee a watertight result mesh"; needs minisat on the PATH
         return [os.environ["QUADRIFLOW"]] + (["-sat"] if tool == "quadriflow-sat" else []) + ["-i", src, "-o", dst, "-f", str(faces)]
     raise ValueError("unknown tool " + tool)
@@ -350,7 +356,9 @@ def cmd_run(args):
                 rows["retries"] = dict(rows["ours"], same_as_default=True)
             else:
                 rows["retries"] = run_judge("retries", mesh, edge, timeout)
-        ext = [t for t in tools if t not in ("ours", "retries")]
+        if "creases" in tools:
+            rows["creases"] = run_judge("creases", mesh, edge, timeout)
+        ext = [t for t in tools if t not in ("ours", "retries", "creases")]
         with tempfile.TemporaryDirectory() as tmp:
             src, dst = os.path.join(tmp, "in.obj"), os.path.join(tmp, "out.obj")
             prep = bench(mesh, {"BENCH_REPAIR": "quadprep", "BENCH_QUAD_OBJ": src}, timeout) if ext else {}

@@ -20,7 +20,7 @@ namespace QuadJudging
             string mode = args.Length > 0 ? args[0] : "";
             if (mode == "canary") return Canary();
             bool external = mode == "external";
-            if ((!external && mode != "default" && mode != "retries") || args.Length != (external ? 4 : 3)
+            if ((!external && mode != "default" && mode != "retries" && mode != "creases") || args.Length != (external ? 4 : 3)
                 || !double.TryParse(args[2], NumberStyles.Float, CultureInfo.InvariantCulture, out double rel) || !(rel > 0 && rel < 1)) {
                 Console.Error.WriteLine(Usage);
                 return 2;
@@ -67,6 +67,7 @@ namespace QuadJudging
                 row["q_status"] = success ? "Success" : "ReadFailed";
             } else {
                 var qr = new QuadRemesher(mesh) { TargetEdgeLength = edge };
+                if (mode == "creases") qr.PreserveCreases = true;
                 if (mode == "retries") qr.RetryFinerScales = qr.RetryAdaptedEdge = qr.RetryAlignCreases = qr.FeaturePreservingRemeshedCopy = true;   // the ladder of run 49402455027
                 var sw = Stopwatch.StartNew();
                 success = qr.Compute() == QuadRemeshStatus.Success;
