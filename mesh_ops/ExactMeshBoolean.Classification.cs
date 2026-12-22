@@ -116,7 +116,6 @@ namespace g3
             var steps = new PhaseClock(PhaseMilliseconds, PhaseAllocatedBytes);
             var stack = new List<int>[n];
             bool[] representative = new bool[n];
-            leftOutEdges = CoverMesh != null ? new List<Index2i>[n] : null;
             double[] coplanarBoxes = coplanar_boxes();
             // (#1630: the sources that are walked; their pieces are not scanned one by one)
             List<int> walks = CoplanarWalk && CoverMesh == null ? walked_sources(output) : null;     // (the walk needs every boundary of a coplanar triangle as a constraint; covers leave some out)
@@ -645,7 +644,7 @@ namespace g3
                     continue;
                 ++tests;
                 if (inside_coplanar(src, arr.Triangles[ui], ref c)) {
-                    if (CoverMesh != null && on_left_out_edge(piece, ot, src, ui, ref c) == false)
+                    if (CoverMesh != null && on_left_out_edge(ot, src, ui, ref c) == false)
                         continue;
                     if (stack == null)
                         stack = new List<int>() { ot.Source };

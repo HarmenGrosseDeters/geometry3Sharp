@@ -62,7 +62,7 @@ namespace g3
                         var rim = new List<int>();
                         for (int f = facetStart[c]; f < facetStart[c + 1]; ++f) {
                             int u = facetTris[f];
-                            if (CanonicalPlane(4 * u) != coverPlane[k] || same_side(coverTris[k], u) == false)
+                            if (same_side(coverTris[k], u) == false)        // (not by CanonicalPlane: equal planes can have two keys, and the rim would stay open)
                                 continue;
                             for (int e = 0; e < 3; ++e)
                                 if ((flatEdges[u - coverFirst] & (1 << e)) == 0)

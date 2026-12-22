@@ -294,7 +294,13 @@ namespace g3
 		/// </summary>
 		public bool Contains(Vector2d P)
 		{
-			// based on http://geomalgorithms.com/a03-_inclusion.html	
+			// based on http://geomalgorithms.com/a03-_inclusion.html
+			// Copyright 2000 softSurfer, 2012 Dan Sunday
+			// This code may be freely used and modified for any purpose
+			// providing that this copyright notice is included with it.
+			// SoftSurfer makes no warranty for this code, and cannot be held
+			// liable for any real or imagined damage resulting from its use.
+			// Users of this code must verify correctness for their application.
 			int nWindingNumber = 0;
 
 			int N = vertices.Count;
@@ -576,6 +582,12 @@ namespace g3
 
         // Polygon simplification
         // code adapted from: http://softsurfer.com/Archive/algorithm_0205/algorithm_0205.htm
+        // Copyright 2002, softSurfer (www.softsurfer.com)
+        // This code may be freely used and modified for any purpose
+        // providing that this copyright notice is included with it.
+        // SoftSurfer makes no warranty for this code, and cannot be held
+        // liable for any real or imagined damage resulting from its use.
+        // Users of this code must verify correctness for their application.
         // simplifyDP():
         //  This is the Douglas-Peucker recursive simplification routine
         //  It just marks vertices that are part of the simplified polyline

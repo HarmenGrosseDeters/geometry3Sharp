@@ -32,6 +32,7 @@ namespace g3
     /// See DijkstraGraphDistance for example usage.
     /// 
     /// conceptually based on https://github.com/BlueRaja/High-Speed-Priority-Queue-for-C-Sharp
+    /// (MIT License, Copyright (c) 2013 Daniel "BlueRaja" Pflughoeft; the text is in THIRD-PARTY-NOTICES.txt)
     /// </summary>
     public class DynamicPriorityQueue<T> : IEnumerable<T>
         where T : DynamicPriorityQueueNode

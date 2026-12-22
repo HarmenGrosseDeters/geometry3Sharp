@@ -1135,7 +1135,8 @@ namespace g3
             SimplifyParallelComponents = 0;
             SimplifyKernelFallbacks = SimplifyRemoveDegreeSum = SimplifyDelaunayScans = 0;
             ArrangementPreDecidedPairs = ArrangementUsedPrecomputedSelfPairs = 0;
-            UsedCellGraph = false;
+            UsedCellGraph = UsedCovers = false;
+            CoverCrossings = CoverDeepCrossings = 0;
             CellGraphPatches = CellGraphCells = CellGraphAnchorRays = CellGraphChainReused = CellGraphFastCase1 = CellGraphFastCase2 = CellGraphRadialFallbacks = 0;
             fullVertexCopies = null;
             SplitBowtieVertices = 0;
@@ -1322,12 +1323,14 @@ namespace g3
             if (arr.CoversDoNotPay) {
                 // (nothing is cut yet: the same boolean as with CoverMesh null from here on, bit for bit)
                 DMesh3 covers = CoverMesh;
+                double crossings = CoverCrossings, deepCrossings = CoverDeepCrossings;
                 CoverMesh = null;
                 try {
                     return Compute();
                 } finally {
                     CoverMesh = covers;
-                    UsedCovers = false;
+                    CoverCrossings = crossings;
+                    CoverDeepCrossings = deepCrossings;
                 }
             }
             UsedCovers = CoverMesh != null;

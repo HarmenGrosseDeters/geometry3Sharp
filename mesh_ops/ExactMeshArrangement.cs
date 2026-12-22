@@ -1542,7 +1542,7 @@ namespace g3
             triMesh = null; triTid = null; triCorners = null; triDegenerate = null; triPlanes = null; triTouch = null; RegionOf = null; flatMask = null; regionClipped = null; activeCoplanar = null;
             UsedLinearCoplanarPairs = false;
             UsedPrecomputedSelfPairs = 0;
-            SelfJoinHubs = 0;
+            SelfJoinHubs = 0; SelfJoinBoxPairs = 0;
             SelfJoinStarsAllPairs = 0;
             ProxySelfJoinHubMeshes = 0;
             ProxyNeededHits = 0;
@@ -2730,6 +2730,8 @@ namespace g3
         [ThreadStatic] internal static int HubDegreeOverrideOnThisThread;
         /// <summary> diagnostic for tests: hub vertices and fallback all-pair stars handled by self_pairs_hubs in the last Compute() </summary>
         internal int SelfJoinHubs, SelfJoinStarsAllPairs;
+        // tests: the box pairs the joins of the last Compute with hubs gave the exact test (without the outlier partition's and the stars')
+        internal long SelfJoinBoxPairs;
         /// <summary> diagnostic for tests: meshes whose same-mesh pairs of the linear coplanar path came from the hub-star join (#2492) in the last Compute() </summary>
         internal int ProxySelfJoinHubMeshes;
         /// <summary> per mesh: box tree of its triangles (in the order of MeshTriangles), after Compute() (ExactMeshBoolean releases them after its classification) </summary>
@@ -2750,7 +2752,7 @@ namespace g3
             checkPrefilter = CheckPrefilterOnThisThread;
             UsedLinearCoplanarPairs = false;
             UsedPrecomputedSelfPairs = 0;
-            SelfJoinHubs = 0;
+            SelfJoinHubs = 0; SelfJoinBoxPairs = 0;
             SelfJoinStarsAllPairs = 0;
             ProxySelfJoinHubMeshes = 0;
             ProxyNeededHits = 0;
@@ -3238,7 +3240,11 @@ namespace g3
                     self += self_pairs_partitioned(tris, map, part, getTri, pairs);
                     continue;
                 }
-                if (culledHere > 0)
+                // (#2230 step 2) long thin triangles tilted against the axes: boxes in a frame aligned to them, the same pairs
+                List<AxisAlignedBox3d> alignedBoxes = ExactMeshAlignedBoxes.TryBuild(joinBoxes, getTri);
+                if (alignedBoxes != null)
+                    tree = new TriangleBoxTree(alignedBoxes);
+                else if (culledHere > 0)
                     tree = new TriangleBoxTree(joinBoxes);
                 List<Index2i> tasks = tree.SelfPairTasks(SelfJoinTasks);
                 var found = new List<long>[tasks.Count];
@@ -3533,12 +3539,26 @@ namespace g3
                 if (Cancellation.IsCancellationRequested)
                     return 0;
                 partN = OutlierBoxPartition.TryBuild(withoutHub.Count, nb, getNoHubTri);
-                if (partN == null) {
-                    treeN = new TriangleBoxTree(nb);
-                } else {
+                if (partN != null) {
                     if (Cancellation.IsCancellationRequested)
                         return 0;
                     ooCandsN = partN.CollectOutlierOutlierCandidates(getNoHubTri, out _);
+                }
+            }
+            // (#2230 step 2) a tilted fan or wall of long thin triangles: every box below in a frame aligned to them, the same
+            // pairs. Not with the partition, whose trees and axes are those of the world boxes
+            if (partN == null) {
+                List<AxisAlignedBox3d> aligned = ExactMeshAlignedBoxes.TryBuild(joinBoxes, (int idx, out Vector3d v0, out Vector3d v1, out Vector3d v2) => {
+                    InputTriangle t = Triangles[tris[map == null ? idx : map[idx]]];
+                    v0 = t.V0; v1 = t.V1; v2 = t.V2;
+                });
+                if (aligned != null)
+                    joinBoxes = aligned;
+                if (withoutHub.Count > 0) {
+                    var nb = new List<AxisAlignedBox3d>(withoutHub.Count);
+                    for (int i = 0; i < withoutHub.Count; ++i)
+                        nb.Add(joinBoxes[withoutHub[i]]);
+                    treeN = new TriangleBoxTree(nb);
                 }
             }
 
@@ -3670,6 +3690,7 @@ namespace g3
             }
 
             var found = new List<long>[items.Count];
+            var boxPairCount = new long[items.Count];
             gParallel.ForRange(items.Count, (k) => {
                 if (Cancellation.IsCancellationRequested)
                     return;
@@ -3680,6 +3701,7 @@ namespace g3
                         var boxPairs = new List<Index2i>();
                         if (partN == null) {
                             treeN.SelfPairs(tasksN[it.A], boxPairs);
+                            boxPairCount[k] = boxPairs.Count;
                             for (int b = 0; b < boxPairs.Count; ++b) {
                                 int li = withoutHub[boxPairs[b].a], lj = withoutHub[boxPairs[b].b];
                                 if (li > lj) { int tmp = li; li = lj; lj = tmp; }
@@ -3796,6 +3818,7 @@ namespace g3
                             // (matching MeshRoundingRepair): world-axis AABB internal nodes rarely prune dense rotated
                             // strips, so per-node BoxApart is a net wall-time loss despite slightly fewer leaf hits.
                             targetTree.Query(joinBoxes[li0], hits);
+                            boxPairCount[k] += hits.Count;
                             for (int h = 0; h < hits.Count; ++h) {
                                 int lj0 = it.Kind == 1 ? withoutHub[hits[h]] : members[it.B][hits[h]];
                                 int ui0 = tris[map == null ? lj0 : map[lj0]];
@@ -3842,6 +3865,8 @@ namespace g3
                 }
                 found[k] = local;
             });
+            foreach (long c in boxPairCount)
+                SelfJoinBoxPairs += c;
 
             int self = 0;
             for (int k = 0; k < found.Length; ++k) {
