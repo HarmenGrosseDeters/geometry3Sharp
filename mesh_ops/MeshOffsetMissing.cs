@@ -81,6 +81,7 @@ namespace gs
             public double Largest, Bound;
             public readonly List<Vector3d> Open = new List<Vector3d>();
             public long Patches;
+            public Func<Vector3d, bool> Nearby;      // (if set: only the patches there are searched, the others are known to be covered)
             public bool Cancelled;
             readonly long limit;
             readonly Func<bool> cancelF;
@@ -97,10 +98,11 @@ namespace gs
             bool open(Vector3d p, Vector3d n, double size, double error, bool onPatch, ref bool sided)
             {
                 if (Cancelled) return false;
+                Vector3d y = p + ad * n;
+                if (Nearby != null && !sided && !Nearby(y)) return false;
                 if ((++Patches & 1023) == 0 && cancelF()) { Cancelled = true; return false; }
                 bool capped = Patches > limit;
                 double r = size + error + slack;
-                Vector3d y = p + ad * n;
                 if (r < tol && result.FindNearestTriangle(y, tol - r) != DMesh3.InvalidID) return false;
                 double deep = ad + 0.5 * step, r2 = r * (1 + step / ad);
                 Vector3d y2 = p + (ad + step) * n;
@@ -201,7 +203,7 @@ namespace gs
         static double face_error(double error, double ad, double longest) { return 3 * error * (ad + 2 * longest) + 1e-15 * longest + 1e-14 * ad; }
         const double NeedleError = 1.0 / 2048;      // (in cells: small against the smallest patch)
 
-        internal static Cover cover_offset(DMesh3 input, DMeshAABBTree3 tree, DMesh3 result, double d, double h, double tol, bool parallel, Func<bool> cancelF, double block = 512)
+        internal static Cover cover_offset(DMesh3 input, DMeshAABBTree3 tree, DMesh3 result, double d, double h, double tol, bool parallel, Func<bool> cancelF, Func<Vector3d, bool> nearby = null, double block = 512)
         {
             double ad = Math.Abs(d), sign = d < 0 ? -1 : 1;
             var resultTree = new DMeshAABBTree3(result, true);
@@ -231,7 +233,7 @@ namespace gs
             long limit = (long)(PatchesPerFirst * Math.Max(block, 512));
             Action<int> one = (blk) => {
                 if (cancelF()) return;
-                var s = new PatchSearch(tree, resultTree, d, h, tol, limit, cancelF);
+                var s = new PatchSearch(tree, resultTree, d, h, tol, limit, cancelF) { Nearby = nearby };
                 for (int k = starts[blk]; k < starts[blk + 1]; ++k) {
                     PatchRows w = items[k];
                     if (w.Element < nt) cover_face(input, tids[w.Element], sign, ad, h, w.From, w.To, s);
@@ -348,9 +350,10 @@ namespace gs
 
         // One contour with the cells around the missing points (and those of prior) at h / F; null: rejected. The region grows through every coarse face that the
         // finer surface crosses where the coarse grid sees no crossing, so that the transition to the coarse cells joins the same surface on both sides
-        DMesh3 refine_missing(DualContouring dc, Func<Vector3i, double> nodeValue, Vector3d origin, double h, DMeshAABBTree3 tree, DMesh3 input, DMesh3 first,
-            List<Vector3d> missing, List<Vector3i> badCells, double d, double tol, int F, ref List<Vector3i> region, ref double dev, ref int unc)
+        DMesh3 refine_missing(DualContouring dc, LocalBase local, Func<Vector3i, double> nodeValue, Vector3d origin, double h, DMeshAABBTree3 tree, DMesh3 input, DMesh3 first,
+            List<Vector3d> missing, List<Vector3i> badCells, double d, double tol, int F, ref List<Vector3i> region, ref double dev, ref int unc, ref bool free, out Func<Vector3d, bool> nearby)
         {
+            nearby = null;
             double ad = Math.Abs(d), hf = h / F;
             int log2F = F == 2 ? 1 : F == 4 ? 2 : 3;
             Func<Vector3i, double> fine = fine_node_value(tree, nodeValue, origin, h, d, F);
@@ -414,29 +417,49 @@ namespace gs
             if (!any) return null;
             Comparison<Vector3i> order = (a, b) => a.z != b.z ? a.z.CompareTo(b.z) : (a.y != b.y ? a.y.CompareTo(b.y) : a.x.CompareTo(b.x));
             cells.Sort(order); fineCells.Sort(order);
+            int unc2 = 0; double dev2 = 0;
+            var bad = new List<Vector3d>();
+            RefineRejectReason = "";
+            DMesh3 joined = refine_local(local, origin, h, tree, input, first, cells, fineCells, fine, d, tol, F, ref dev2, ref unc2, bad, out nearby);
+            if (CancelF() || RefineRejectReason != "") return null;
+            if (joined != null) {
+                next_cells(bad, origin, h, badCells);
+                if (!(dev2 <= Math.Max(tol, dev))) { RefineRejectReason = "bound not lower"; return null; }
+                dev = dev2; unc = unc2; region = cells; free = local.CoarseFree;
+                return joined;
+            }
             dc.SetRefinement(F, cells, fineCells, fine);
             dc.Generate();
             DMesh3 second = dc.Mesh;
             if (CancelF()) return null;
             string reject = refined_reject_reason(dc, first, second, SelfIntersectionFree);
             if (reject != "") { RefineRejectReason = reject; return null; }
-            int unc2;
-            var bad = new List<int>();
-            double dev2 = band_deviation(input, tree, second, d, tol, MaxBandSplitDepth, UseParallel, out unc2, bad, ExtraCertifyDepth, CancelF);
-            // the cells of triangles that are not certified join the next, finer region
-            badCells.Clear();
-            foreach (int tid in bad) {
-                Index3i t = second.GetTriangle(tid);
-                for (int k = 0; k < 3; ++k) {
-                    Vector3d v = second.GetVertex(t[k]);
-                    var c = new Vector3i((int)Math.Floor((v.x - origin.x) / h), (int)Math.Floor((v.y - origin.y) / h), (int)Math.Floor((v.z - origin.z) / h));
-                    if (badCells.Count == 0 || badCells[badCells.Count - 1] != c) badCells.Add(c);
-                }
-            }
+            var badTids = new List<int>();
+            dev2 = band_deviation(input, tree, second, d, tol, MaxBandSplitDepth, UseParallel, out unc2, badTids, ExtraCertifyDepth, CancelF);
+            add_corners(second, badTids, bad);
+            next_cells(bad, origin, h, badCells);
             if (!(dev2 <= Math.Max(tol, dev))) { RefineRejectReason = "bound not lower"; return null; }
-            dev = dev2; unc = unc2; region = cells;
+            dev = dev2; unc = unc2; region = cells; free = dc.SelfIntersectionFree;
             return second;
         }
+
+        static void add_corners(DMesh3 mesh, List<int> tids, List<Vector3d> corners)
+        {
+            foreach (int tid in tids) {
+                Index3i t = mesh.GetTriangle(tid);
+                for (int k = 0; k < 3; ++k) corners.Add(mesh.GetVertex(t[k]));
+            }
+        }
+        // the cells of the corners of triangles that are not certified: they join the next, finer region
+        static void next_cells(List<Vector3d> corners, Vector3d origin, double h, List<Vector3i> cells)
+        {
+            cells.Clear();
+            foreach (Vector3d v in corners) {
+                Vector3i c = cell_at(v, origin, h);
+                if (cells.Count == 0 || cells[cells.Count - 1] != c) cells.Add(c);
+            }
+        }
+        static Vector3i cell_at(Vector3d v, Vector3d origin, double h) { return new Vector3i((int)Math.Floor((v.x - origin.x) / h), (int)Math.Floor((v.y - origin.y) / h), (int)Math.Floor((v.z - origin.z) / h)); }
 
         // the fine cells of the cube of size^3 fine cells at lo with a sign change; F = d - sd is 1-Lipschitz, so a cube whose centre is farther from the offset surface than its half diagonal has none
         internal static void crossed_fine_cells(DMeshAABBTree3 tree, Func<Vector3i, double> fine, Vector3d origin, double h, double ad, Vector3i lo, int size, int F, List<Vector3i> found, ref long evaluations)

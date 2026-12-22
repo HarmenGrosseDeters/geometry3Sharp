@@ -443,6 +443,10 @@ CheckMissingSurface / RefineMissingSurface (MeshOffsetMissing.cs, after RefineUn
     region = the coarse cells of the missing and open patches, of earlier kept rounds and of the last round's uncertified triangles; grown through every coarse face that the fine
              surface crosses unseen (corners of one sign with a fine sign change, or a face edge with two), so that the coarse side of a transition holds the same surface
     fine cells by Lipschitz pruning of each region cell (|sd(centre)| against |d|); more than 8 MaxStoredNodes evaluations or MaxStoredNodes / 4 such cells: stop, the result so far stays
+    contour only the cells within 6 rings of the region, and take from it the triangles with a corner within 3 rings; the others stay those of the contour without finer cells. A vertex depends
+      on its cell and the cells next to it, so this is the contour of the whole grid, bit for bit. The band is certified for the new triangles, the uncertified ones that stay are tested
+      again, and only patches within 6 rings are covered again. The part is open, so its orientation is that of the first contour, not that of its volume. Not possible (the first contour
+      or the part intersects itself, the seam does not close, or the part is over half of the cells): the whole grid
     contour, accept if as clean as before, band bound <= max(tolerance, bound before), and MissingBound lower (or about the same with fewer patches left)
   no attempt of M6 free with the finer cells: the first grid without them, if that is free
 ```
