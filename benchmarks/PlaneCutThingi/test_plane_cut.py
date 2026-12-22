@@ -45,9 +45,10 @@ class Local(unittest.TestCase):
             with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()):
                 out, cases = os.path.join(d, "rows.jsonl"), [{"case": k, "id": k} for k in ("a", "slow", "bad", "b", "long")]
                 got = pc.run_parallel(cases, d, out, 1, "", 3)
-                self.assertEqual({"a": "ok", "slow": "ok", "bad": "process failed", "b": "ok", "long": "ok"}, {k: r["verdict"] for k, r in got.items()})
-                self.assertEqual({"slow", "long"}, {k for k, r in got.items() if r["alone"]})
-                self.assertEqual([1, 1], most[-2:])
+                self.assertEqual({"a": "ok", "slow": "ok", "bad": "ok", "b": "ok", "long": "ok"}, {k: r["verdict"] for k, r in got.items()})
+                self.assertEqual({"slow", "bad", "long"}, {k for k, r in got.items() if r["alone"]})
+                self.assertEqual({"a": 3, "slow": 1, "bad": 1, "b": 3, "long": 1}, {k: r["jobs"] for k, r in got.items()})
+                self.assertEqual([1, 1, 1], most[-3:])
                 with open(out, "a") as f:
                     f.write('{"case": "a", "verd')      # (a line cut off)
                 self.assertEqual({"ok"}, {r["verdict"] for r in pc.run_parallel(cases, d, out, 1, "", 3).values()})

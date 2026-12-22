@@ -68,7 +68,7 @@ def step(cmd, cwd=None):
     return p.stdout.strip()
 
 def run_parallel(cases, d, out, timeout, tool, jobs):
-    """every case without an answer, jobs at a time; then those over the time limit or budget once more, alone (the load of the others must not decide).
+    """every case without an answer, jobs at a time; then those that failed or were over the time limit or budget once more, alone (the load of the others must not decide).
     A case that failed or timed out is tried again at the next start; the last row of a case counts."""
     lock, stop = threading.Lock(), threading.Event()
     def rows():
@@ -89,7 +89,7 @@ def run_parallel(cases, d, out, timeout, tool, jobs):
             count[0] += 1
             left = (time.time() - start) / count[0] * (len(todo) - count[0])
             print(f"[{count[0]}/{len(todo)}] {r['id']}: {r['verdict']}, {r['wall_s']:.0f} s; about {left / 60:.0f} min left", flush=True)
-    for workers, again in ((jobs, lambda r: r is None or r["verdict"] in ("timeout", "process failed")), (1, lambda r: r is None or not r.get("alone") and (r["verdict"] == "timeout" or r.get("truncated")))):
+    for workers, again in ((jobs, lambda r: r is None or r["verdict"] in ("timeout", "process failed")), (1, lambda r: r is None or not r.get("alone") and (r["verdict"] in ("timeout", "process failed") or r.get("truncated")))):
         have = rows()
         todo = [c for c in cases if again(have.get(c["case"]))]
         start, count = time.time(), [0]

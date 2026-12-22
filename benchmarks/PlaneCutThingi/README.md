@@ -50,6 +50,6 @@ On your own machine, Windows included, one command does all steps (build, canary
 python benchmarks/PlaneCutThingi/plane_cut.py local C:\g3-planecut-data --count 300
 ```
 
-`--jobs` sets the models at a time; without it the cores and the free memory decide (two cores and 1.5 GB each). It needs git, Python 3.8 or newer and the .NET 10 SDK. The result file holds the commit, ids, numbers and verdicts: no meshes, paths, user or machine names. Verdicts count; times on a laptop do not.
+`--jobs` sets the models at a time; without it the cores and the free memory decide (two cores and 1.5 GB each, two cores left free). It needs git, Python 3.8 or newer and the .NET 10 SDK. The result file holds the commit, ids, numbers and verdicts: no meshes, paths, user or machine names. Verdicts count; times on a laptop do not.
 
 On GitHub: `plane-cut-thingi.yml` (manual only). The models `SolidPlaneCut` was developed on are left out of the sample.
