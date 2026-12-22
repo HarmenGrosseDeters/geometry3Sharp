@@ -20,8 +20,9 @@ public static class WrapCorrection
     public const double SmallMm = 100.0;
     private const int MaxPoints = 3000000;
 
-    /// <summary>Part: null unless it is printable. Reason: what the last attempt failed on, or "". VisibleKept: whether what is visible of the input is all
-    /// there within the shape limits and every other limit holds (NaN counts as no), Strict: also in the strict reading of VisibleSurface, which is known also where the verdict's own measure takes inner surfaces of the input for outer ones.</summary>
+    /// <summary>Part: null unless it is printable. Reason: what the last attempt failed on, or "". VisibleKept: a skin kept all
+    /// that is visible of the input and passed every other limit; Strict: also in the strict reading of VisibleSurface. Both are known also where the
+    /// verdict's own measure takes inner surfaces of the input for outer ones.</summary>
     public sealed record Result(DMesh3? Part, string Reason, bool VisibleKept, bool VisibleKeptStrict);
 
     /// <summary>
@@ -35,31 +36,45 @@ public static class WrapCorrection
         List<(double Distance, double Detail)> ways = [.. DetailMm.Select(d => (DistanceMm, d))];
         if (thinWallMm > 0 && thinWallMm < PrintableCheck.MinWallMm) ways.Add((DistanceMm - 0.5 * thinWallMm, DetailMm[^1]));
         string reason = "";
-        bool visible = false, strict = false, detail = false;
+        DMesh3? skin = null, whole = null;   // the last one, and the last one with all that is visible
+        double diagonal = 0;
         foreach ((double distance, double size) in ways)
         {
-            if (reason != "" && reason != "detail_lost" && !detail) break;   // a finer wrap only follows more detail
             var wrap = new MeshAlphaWrap(input)
             {
                 Alpha = size * unit, Offset = distance * unit, MaxSteinerPoints = MaxPoints, CancelF = () => sw.Elapsed.TotalSeconds > budgetSeconds
             };
             if (!wrap.Compute() || wrap.Status != MeshAlphaWrap.WrapStatus.Success)
-                return new Result(null, reason == "" ? "wrap:" + wrap.Status : reason, visible, strict);
+            {
+                if (reason == "") reason = "wrap:" + wrap.Status;
+                break;
+            }
             PrintableCheck.Result r = PrintableCheck.Judge(input, wrap.Result);
-            reason = r.Reason;
-            visible = r.VisibleKept >= PrintableCheck.MinInputKept && r.VisibleKeptFine >= PrintableCheck.MinInputKeptFine
-                && r.ResultNearInput >= PrintableCheck.MinResultNearInput && r.ThinArea <= PrintableCheck.MaxThinArea;
-            strict = visible && Strict(input, wrap.Result, r.InputDiagonal, unit);
-            detail = !visible && r.VisibleKept >= PrintableCheck.MinInputKept && r.VisibleKeptFine < PrintableCheck.MinInputKeptFine;
-            if (reason == "") return new Result(wrap.Result, "", visible, strict);
+            (reason, skin, diagonal) = (r.Reason, wrap.Result, r.InputDiagonal);
+            if (KeepsTheVisible(r)) whole = skin;
+            if (reason == "" || !FinerMayHelp(r)) break;
         }
-        return new Result(null, reason, visible, strict);
+        // (after the last skin: the strict reading takes up to a minute, which is not the skins' time)
+        bool strict = false;
+        try { strict = whole != null && Strict(input, whole, diagonal, unit); }
+        catch (Exception) { }
+        return new Result(reason == "" ? skin : null, reason, whole != null, strict);
     }
+
+    /// <summary>What is visible of the input is there within the shape limits, and every limit but the shape limits themselves holds.</summary>
+    public static bool KeepsTheVisible(PrintableCheck.Result r) =>
+        Enough(r.VisibleKept, r.VisibleKeptFine) && r.ResultNearInput >= PrintableCheck.MinResultNearInput && r.ThinArea <= PrintableCheck.MaxThinArea;
+
+    private static bool Enough(double kept, double keptFine) => kept >= PrintableCheck.MinInputKept && keptFine >= PrintableCheck.MinInputKeptFine;
+
+    /// <summary>Only fine detail is missing, by the verdict's measure or of what is visible. A coarse loss stays with a finer skin.</summary>
+    public static bool FinerMayHelp(PrintableCheck.Result r) =>
+        r.Reason == "detail_lost" || (r.Reason == "shape_lost" && r.VisibleKept >= PrintableCheck.MinInputKept && r.VisibleKeptFine < PrintableCheck.MinInputKeptFine);
 
     private static bool Strict(DMesh3 input, DMesh3 skin, double diagonal, double unit)
     {
         double tolerance = PrintableCheck.ShapeTolerance * diagonal;
         double[] kept = VisibleSurface.Kept(input, skin, [tolerance, Math.Min(tolerance, PrintableCheck.MinWallMm * unit)], strict: true);
-        return kept[0] >= PrintableCheck.MinInputKept && kept[1] >= PrintableCheck.MinInputKeptFine;
+        return Enough(kept[0], kept[1]);
     }
 }

@@ -6,9 +6,10 @@ namespace PrintPrep.Core.Checks;
 /// <summary>
 /// How much of the input that can be seen from outside is in the result? A cross-check of the shape limits (#3248) that uses no
 /// triangle direction and no winding number, so a part that is inside out cannot hide a loss. A point counts as visible if one of
-/// 64 fixed directions leaves the input from it; the inside of an open part seen through its hole counts  too.
+/// 64 fixed directions leaves the input from it; the inside of an open part seen through its hole counts too.
 /// The strict reading looks at a point that the result misses from 2048 directions before it counts as hidden: then also what is seen only through
-/// a pinhole or at the bottom of a deep hole counts as visible. The truth for a print lies between the two.
+/// a pinhole or at the bottom of a deep hole counts as visible. It is harder only for the smallest
+/// tolerance: a point it adds can be within a larger one.
 /// </summary>
 public static class VisibleSurface
 {

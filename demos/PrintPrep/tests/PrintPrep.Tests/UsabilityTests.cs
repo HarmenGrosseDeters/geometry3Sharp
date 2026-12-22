@@ -338,6 +338,36 @@ public sealed class UsabilityTests
         Assert.Equal("wrap:Cancelled", WrapCorrection.Try(part, budgetSeconds: 0).Reason);
     }
 
+    [Theory]
+    [InlineData(0.15, 1, true)]
+    [InlineData(0.3, 1, false)]
+    public void WrapCorrection_TellsHiddenSurfaceInBothReadings(double width, int count, bool strict)
+    {
+        // wells of 15 mm that the skin closes: 64 directions see only their mouth, 2,048 see deeper
+        DMesh3 body = Box(0, 0, 0, 20, 20, 20);
+        for (int i = 0; i < count; ++i)
+            body = Bool(body, Box(5 + 6 * i, 10, 5, 5 + 6 * i + width, 10 + width, 30), ExactMeshBoolean.Operations.Difference);
+        WrapCorrection.Result r = WrapCorrection.Try(body);
+        Assert.Equal((true, "shape_lost", true, strict), (r.Part == null, r.Reason, r.VisibleKept, r.VisibleKeptStrict));
+    }
+
+    [Fact]
+    public void WrapCorrection_OtherLimitsAndFinerSkins()
+    {
+        DMesh3 cube = Box(0, 0, 0, 40, 40, 40);
+        PrintableCheck.Result good = Judge(cube, cube), lost = good with { Reason = "shape_lost" };
+        Assert.True(WrapCorrection.KeepsTheVisible(lost));
+        Assert.False(WrapCorrection.KeepsTheVisible(lost with { ResultNearInput = 0.94 }));
+        Assert.False(WrapCorrection.KeepsTheVisible(lost with { ThinArea = 0.06 }));
+        Assert.False(WrapCorrection.KeepsTheVisible(lost with { VisibleKept = 0.998 }));
+        Assert.False(WrapCorrection.KeepsTheVisible(lost with { VisibleKeptFine = double.NaN }));
+        Assert.True(WrapCorrection.FinerMayHelp(good with { Reason = "detail_lost" }));
+        Assert.True(WrapCorrection.FinerMayHelp(lost with { VisibleKeptFine = 0.98 }));
+        Assert.False(WrapCorrection.FinerMayHelp(lost));
+        Assert.False(WrapCorrection.FinerMayHelp(lost with { VisibleKept = 0.9, VisibleKeptFine = 0.9 }));
+        Assert.False(WrapCorrection.FinerMayHelp(good with { Reason = "too_thin", VisibleKeptFine = 0.98 }));
+    }
+
     [Fact]
     public void Corrections_ASmallPartIsAlsoWrappedAt100mm()
     {
@@ -433,6 +463,9 @@ public sealed class UsabilityTests
         double area = 6 * 1600 + 4 * 4 * 30, lost = area - VisibleSurface.Kept(well, body, [0.1], strict: true)[0] * area;
         Assert.InRange(lost, 440, 500);
         Assert.InRange(area - VisibleSurface.Kept(well, body, [0.1])[0] * area, 150, 300);
+        double[] both = VisibleSurface.Kept(well, body, [25, 0.1], strict: true);   // (what only the smaller tolerance misses is looked at too)
+        Assert.Equal(1.0, both[0]);
+        Assert.InRange(area - both[1] * area, 440, 500);
     }
 
     [Fact]
