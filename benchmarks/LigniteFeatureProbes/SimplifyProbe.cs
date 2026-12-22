@@ -32,13 +32,13 @@ static partial class Program
             bool dev = recipe[0] == 'd'; double bound = dev ? double.Parse(recipe.Substring(4), System.Globalization.CultureInfo.InvariantCulture) : double.PositiveInfinity; int target = recipe == "count-10%" ? n / 10 : n / 50;
             void Reduce(DMesh3 m, double k) { var r = new Reducer(m) { PreventSelfIntersections = guard }; if (dev) { r.MaxDeviation = k * bound; r.MaxDeviationTwoSided = true; r.ReduceToTriangleCount(4); } else r.ReduceToTriangleCount(target); }
             // right: clean, the same shells, the number of triangles reached (a deviation run: fewer than half), and with a bound no sample point farther away than it
-            bool Right(DMesh3 m, out string why, out (double ab, double ba, Vector3d at) d)
+            bool Right(DMesh3 m, bool plant, out string why, out (double ab, double ba, Vector3d at) d)
             {
-                d = (double.PositiveInfinity, double.PositiveInfinity, Vector3d.Zero); why = m.TriangleCount == 0 ? "empty" : Clean(m); if (why == "" && Shells(m) != shells) why = "shells"; if (why == "" && m.TriangleCount > (dev ? n / 2 : target)) why = "too many triangles"; if (why != "" && why != "too many triangles" && m.TriangleCount == 0) return false;
+                d = (double.PositiveInfinity, double.PositiveInfinity, Vector3d.Zero); why = m.TriangleCount == 0 ? "empty" : Clean(m); if (why == "" && Shells(m) != shells) why = "shells"; if (why == "" && m.TriangleCount > (dev ? n / 2 : target)) why = "too many triangles"; if (m.TriangleCount == 0 || (plant && why != "")) return false;      // (a plant that is already rejected needs no distance)
                 d = TwoWay(g.Mesh, da, m); if (why == "" && Math.Max(d.ab, d.ba) > bound * (1 + 1e-9)) why = "too far"; return why == "";
             }
             var m = new DMesh3(g.Mesh); var sw = Stopwatch.StartNew(); Reduce(m, 1); double ms = sw.Elapsed.TotalMilliseconds;
-            bool right = Right(m, out string why, out var d); var passed = SimplifyPlants(m, g.Mesh, dev ? 3 * bound : 0).Where(p => Right(p.mesh, out _, out _)).Select(p => p.name).ToArray(); var big = Scaled(g.Mesh, 8); Reduce(big, 8);
+            bool right = Right(m, false, out string why, out var d); var passed = SimplifyPlants(m, g.Mesh, dev ? 3 * bound : 0).Where(p => Right(p.mesh, true, out _, out _)).Select(p => p.name).ToArray(); var big = Scaled(g.Mesh, 8); Reduce(big, 8);
             Row(new { kind = "reduce", verdict = Verdict(guard ? "reduce guarded" : "reduce plain", true, right, passed.Length == 0), why, plantsPassed = string.Join(", ", passed), g.Id, g.Class, ground = g.Kind, recipe, guard, ms = Math.Round(ms), inTris = n, tris = m.TriangleCount, shells = m.TriangleCount > 0 ? Shells(m).ToString() : "", inToOut = d.ab, outToIn = d.ba,
                 at = d.at.ToString(), volRel = Vol(m) / Vol(g.Mesh) - 1, scaleBits = SameBits(m, big, 8) });
         }
@@ -57,13 +57,13 @@ static partial class Program
         foreach (double edge in new[] { 0.7, 1.5, 4.0 }) {
             // right: clean, the same shells, no sample point farther away than half the edge length, not the input itself, and most edges between 0.5 and 1.6 of the wanted length (pinned creases may keep short ones)
             double Fit(DMesh3 m) => m.EdgeIndices().Count(e => { var v = m.GetEdgeV(e); double l = (m.GetVertex(v.a) - m.GetVertex(v.b)).Length / edge; return l > 0.5 && l < 1.6; }) / (double)Math.Max(1, m.EdgeCount);
-            bool Right(DMesh3 m, out string why, out (double ab, double ba, Vector3d at) d)
+            bool Right(DMesh3 m, bool plant, out string why, out (double ab, double ba, Vector3d at) d)
             {
-                d = (double.PositiveInfinity, double.PositiveInfinity, Vector3d.Zero); why = m.TriangleCount == 0 ? "empty" : Clean(m); if (m.TriangleCount == 0) return false; if (why == "" && Shells(m) != shells) why = "shells"; if (why == "" && SameBits(m, g.Mesh, 1)) why = "unchanged"; if (why == "" && Fit(m) < 0.8) why = "edge lengths";
+                d = (double.PositiveInfinity, double.PositiveInfinity, Vector3d.Zero); why = m.TriangleCount == 0 ? "empty" : Clean(m); if (m.TriangleCount == 0) return false; if (why == "" && Shells(m) != shells) why = "shells"; if (why == "" && SameBits(m, g.Mesh, 1)) why = "unchanged"; if (why == "" && Fit(m) < 0.8) why = "edge lengths"; if (plant && why != "") return false;
                 d = TwoWay(g.Mesh, da, m); if (why == "" && Math.Max(d.ab, d.ba) > edge / 2) why = "too far"; return why == "";
             }
-            var m = new DMesh3(g.Mesh); var sw = Stopwatch.StartNew(); var st = Remesh(m, edge, out long work); double ms = sw.Elapsed.TotalMilliseconds; bool right = Right(m, out string why, out var d); bool? bits = null;
-            var passed = SimplifyPlants(m, g.Mesh, 1.5 * edge).Where(p => Right(p.mesh, out _, out _)).Select(p => p.name).ToArray();
+            var m = new DMesh3(g.Mesh); var sw = Stopwatch.StartNew(); var st = Remesh(m, edge, out long work); double ms = sw.Elapsed.TotalMilliseconds; bool right = Right(m, false, out string why, out var d); bool? bits = null;
+            var passed = SimplifyPlants(m, g.Mesh, 1.5 * edge).Where(p => Right(p.mesh, true, out _, out _)).Select(p => p.name).ToArray();
             if (ms < 8000) { var big = Scaled(g.Mesh, 8); Remesh(big, 8 * edge, out _); bits = SameBits(m, big, 8); }
             Row(new { kind = "remesh", verdict = Verdict("remesh", st is GuardedRemeshStatus.Unguarded or GuardedRemeshStatus.GuardedRerun, right, passed.Length == 0), why, plantsPassed = string.Join(", ", passed), g.Id, g.Class, ground = g.Kind, edge, status = st.ToString(), work, ms = Math.Round(ms), inTris = g.Mesh.TriangleCount, tris = m.TriangleCount, fit = Fit(m), shells = m.TriangleCount > 0 ? Shells(m).ToString() : "", inToOut = d.ab, outToIn = d.ba,
                 at = d.at.ToString(), volRel = Vol(m) / Vol(g.Mesh) - 1, scaleBits = bits });
