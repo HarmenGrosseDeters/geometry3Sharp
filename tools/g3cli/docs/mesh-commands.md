@@ -366,8 +366,8 @@ g3cli plane_cut box.stl half.stl --origin 0,0,0 --normal 1,0,0 --fill-holes
 ```
 
 - **Flags:** `input`, `output`, `--origin 'x,y,z'` (required), `--normal 'x,y,z'` (required, non-zero), `--fill-holes` (default `true`), `--collapse-degenerate` (default `true`), `--self-intersections`, `--binary`.
-- **JSON fields:** `input`, `output`, `origin`, `normal`, `cut_loops`, `cut_loops_failed`, `holes_filled`, `exact_cut`, `mesh`, `warnings`. If `FillHoles` does not close all loops, `holes_filled` is `false` and a warning is emitted.
-- **Closed input, `--fill-holes`:** if the capped half is not a clean solid, it is cut again with `gs.SolidPlaneCut`. `exact_cut` is `true` if that needed the exact boolean; the result then has no vertex normals, colors or UVs (a warning says so), `--collapse-degenerate` does not apply to the second cut, and an empty half gives `empty_mesh`. `cut_loops` and `cut_loops_failed` describe the first cut. If the exact cut refuses, the first result is written with a warning that names the defect.
+- **JSON fields:** `input`, `output`, `origin`, `normal`, `cut_loops`, `cut_loops_failed`, `holes_filled`, `exact_cut`, `mesh`, `warnings`. If `FillHoles` does not close all loops, or a cap is degenerate or crosses the mesh, `holes_filled` is `false` and a warning is emitted.
+- **Closed input, `--fill-holes`:** if a cap or the capped half is not clean, it is cut again with `gs.SolidPlaneCut`. `exact_cut` is `true` if that needed the exact boolean; the result then has no vertex normals, colors or UVs (a warning says so), `--collapse-degenerate` does not apply to the second cut, and an empty half gives `empty_mesh`. `cut_loops` and `cut_loops_failed` describe the first cut. If the exact cut refuses, the first result is written with a warning that names the defect.
 - **Errors:** returns `empty_mesh` if the cut removes all triangles, or `operation_failed` if `Cut()` fails.
 
 ---
