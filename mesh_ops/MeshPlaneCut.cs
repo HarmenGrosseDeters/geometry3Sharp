@@ -321,11 +321,26 @@ namespace g3
 		{
 			bool bAllOk = true;
 
-			LoopFillTriangles = new List<int[]>(CutLoops.Count);
-			int[][] planar = fill_planar_loops(constantGroupID);
+			int n = CutLoops.Count;
+			Polygon2d[] polys = project_loops();
+			List<int>[] groups = find_planar_groups(polys);
+			var planar = new int[n][];
+			var tried = new bool[n];
 
-			for ( int i = 0; i < CutLoops.Count; ++i ) {
-				if ( planar != null && planar[i] != null ) {
+			// in loop order, so that the fans before the first planar fill are as they always were
+			LoopFillTriangles = new List<int[]>(n);
+			for ( int i = 0; i < n; ++i ) {
+				List<int> group = groups?[i];
+				if ( group != null && !tried[group[0]] ) {
+					tried[group[0]] = true;
+					int[] tids = fill_group(group, polys, constantGroupID);
+					if ( tids != null ) {
+						foreach (int j in group)
+							planar[j] = new int[0];
+						planar[group[0]] = tids;
+					}
+				}
+				if ( planar[i] != null ) {
 					LoopFillTriangles.Add(planar[i]);
 					continue;
 				}
@@ -344,37 +359,72 @@ namespace g3
 		} // FillHoles
 
 
-		// fills the loops a fan would get wrong. Returns the new triangles by loop (null: not filled here), or null if there is no
-		// such loop to look at
-		int[][] fill_planar_loops(int constantGroupID)
+		// the loops in plane coordinates, scaled by one power of two to about 1, so that 2^k sizes are treated alike
+		Polygon2d[] project_loops()
 		{
 			int n = CutLoops.Count;
 			Vector3d normal = PlaneNormal.Normalized, axisX = Vector3d.Zero, axisY = Vector3d.Zero;
 			Vector3d.ComputeOrthogonalComplement(1, normal, ref axisX, ref axisY);
-			var polys = new Polygon2d[n];
-			var area = new double[n];
-			var bounds = new AxisAlignedBox2d[n];
+			var points = new Vector2d[n][];
+			double max = 0;
 			for (int i = 0; i < n; ++i) {
-				var poly = new Polygon2d();
-				foreach (int vid in CutLoops[i].Vertices) {
-					Vector3d d = Mesh.GetVertex(vid) - PlaneOrigin;
-					poly.AppendVertex(new Vector2d(axisX.Dot(d), axisY.Dot(d)));
+				int[] loop = CutLoops[i].Vertices;
+				points[i] = new Vector2d[loop.Length];
+				for (int j = 0; j < loop.Length; ++j) {
+					Vector3d d = Mesh.GetVertex(loop[j]) - PlaneOrigin;
+					var p = new Vector2d(axisX.Dot(d), axisY.Dot(d));
+					points[i][j] = p;
+					max = Math.Max(max, Math.Max(Math.Abs(p.x), Math.Abs(p.y)));
 				}
-				polys[i] = poly;
-				area[i] = poly.SignedArea;
-				bounds[i] = poly.Bounds;
 			}
+			int exponent = 0;
+			if (max > 0 && !double.IsInfinity(max)) {
+				int biased = (int)((BitConverter.DoubleToInt64Bits(max) >> 52) & 0x7FF);
+				exponent = biased - 1023;
+			}
+			var polys = new Polygon2d[n];
+			for (int i = 0; i < n; ++i) {
+				polys[i] = new Polygon2d();
+				foreach (Vector2d p in points[i])
+					polys[i].AppendVertex(new Vector2d(ExactPoint3.ScaleB(p.x, -exponent), ExactPoint3.ScaleB(p.y, -exponent)));
+			}
+			return polys;
+		}
 
-			// the parent of a loop is the smallest loop around it (cut loops do not cross, so one vertex decides)
+
+		// by loop, the group a planar fill takes it in (the outer loop first, then its holes), or null for a fan
+		List<int>[] find_planar_groups(Polygon2d[] polys)
+		{
+			int n = polys.Length;
+			var area = new double[n];
 			var parent = new int[n];
 			var depth = new int[n];
+			var firstX = new double[n];
+			var order = new int[n];
 			for (int i = 0; i < n; ++i) {
+				area[i] = polys[i].SignedArea;
 				parent[i] = -1;
-				Vector2d v = polys[i][0];
-				for (int j = 0; j < n; ++j) {
-					if (i == j || Math.Abs(area[j]) <= Math.Abs(area[i]) || !bounds[j].Contains(bounds[i]) || !polys[j].Contains(v))
+				firstX[i] = polys[i][0].x;
+				order[i] = i;
+			}
+			Array.Sort(firstX, order);
+
+			// the parent of a loop is the smallest loop around it (cut loops do not cross, so one vertex decides); only the loops
+			// whose first vertex is within the x range of a loop are tested against it
+			for (int j = 0; j < n; ++j) {
+				AxisAlignedBox2d box = polys[j].Bounds;
+				int k = Array.BinarySearch(firstX, box.Min.x);
+				if (k < 0)
+					k = ~k;
+				while (k > 0 && firstX[k - 1] >= box.Min.x)
+					--k;
+				for (; k < n && firstX[k] <= box.Max.x; ++k) {
+					int i = order[k];
+					Vector2d v = polys[i][0];
+					if (i == j || v.y < box.Min.y || v.y > box.Max.y || Math.Abs(area[j]) <= Math.Abs(area[i]) || !polys[j].Contains(v))
 						continue;
 					depth[i]++;
+					// (equal areas: the lower index, whatever the order of the search)
 					if (parent[i] < 0 || Math.Abs(area[j]) < Math.Abs(area[parent[i]]))
 						parent[i] = j;
 				}
@@ -385,28 +435,22 @@ namespace g3
 					return null;
 			}
 
-			int[][] result = null;
+			var holes = new List<int>[n];
+			for (int i = 0; i < n; ++i) {
+				if (parent[i] >= 0 && depth[i] % 2 != 0)
+					(holes[parent[i]] = holes[parent[i]] ?? new List<int>()).Add(i);
+			}
+			var groups = new List<int>[n];
 			for (int outer = 0; outer < n; ++outer) {
-				if (depth[outer] % 2 != 0)
+				if (depth[outer] % 2 != 0 || (holes[outer] == null && is_fan_safe(polys[outer], area[outer])))
 					continue;
 				var group = new List<int>() { outer };
-				for (int i = 0; i < n; ++i) {
-					if (parent[i] == outer)
-						group.Add(i);
-				}
-				if (group.Count == 1 && is_fan_safe(polys[outer], area[outer]))
-					continue;
-				int[] tids = fill_group(group, polys, constantGroupID);
-				if (tids == null)
-					continue;
-				result = result ?? new int[n][];
-				result[outer] = tids;
-				foreach (int i in group) {
-					if (i != outer)
-						result[i] = new int[0];
-				}
+				if (holes[outer] != null)
+					group.AddRange(holes[outer]);
+				foreach (int i in group)
+					groups[i] = group;
 			}
-			return result;
+			return groups;
 		}
 
 
@@ -480,16 +524,22 @@ namespace g3
 					break;
 			}
 
-			int gid = (constantGroupID >= 0) ? constantGroupID : Mesh.AllocateTriangleGroup();
 			var tids = new List<int>(triangles.Count);
 			foreach (Index3i t in triangles) {
-				int tid = Mesh.AppendTriangle(flip ? new Index3i(t.a, t.c, t.b) : t, gid);
+				int tid = Mesh.AppendTriangle(flip ? new Index3i(t.a, t.c, t.b) : t);
 				if (tid < 0)
 					break;
 				tids.Add(tid);
 			}
-			if (tids.Count == triangles.Count && closes_loops(Mesh, group, tids))
+			if (tids.Count == triangles.Count && closes_loops(Mesh, group, tids)) {
+				// (the group id is taken only for a fill that stays)
+				int gid = (constantGroupID >= 0) ? constantGroupID : Mesh.AllocateTriangleGroup();
+				if (Mesh.HasTriangleGroups) {
+					foreach (int tid in tids)
+						Mesh.SetTriangleGroup(tid, gid);
+				}
 				return tids.ToArray();
+			}
 			foreach (int tid in tids)
 				Mesh.RemoveTriangle(tid, false);
 			return null;

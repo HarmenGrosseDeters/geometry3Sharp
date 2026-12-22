@@ -138,6 +138,120 @@ namespace geometry3Sharp.Tests
             Assert.Equal(cut.CutLoops.Sum(l => l.VertexCount), cut.LoopFillTriangles.Sum(t => t.Length));
         }
 
+        // an inward oriented ring (the loops the other way round) gets a cap that goes with it
+        [Fact]
+        public void InwardRing_GetsAConsistentCap()
+        {
+            DMesh3 mesh = Torus(Vector3d.Zero, 1, 0.35);
+            mesh.ReverseOrientation();
+            MeshPlaneCut cut = CutAt(mesh, new Vector3d(0, 0, 0.11), Vector3d.AxisZ);
+            Assert.True(cut.FillHoles());
+            Assert.True(mesh.IsClosed());
+            Assert.Equal(0, MeshRepairMetrics.InconsistentlyOrientedEdges(mesh));
+            Assert.Contains(cut.LoopFillTriangles, t => t.Length == 0);
+        }
+
+        // the loops before the first planar fill are fanned as ever, ids and groups included
+        [Fact]
+        public void FanBeforeAPlanarFill_IsUnchanged()
+        {
+            DMesh3 mesh = new TrivialBox3Generator { Box = new Box3d(new Vector3d(-9, 0, 0.5), new Vector3d(1, 1, 0.5)) }.Generate().MakeDMesh();
+            mesh.EnableTriangleGroups();
+            MeshEditor.Append(mesh, UPrism());
+            MeshPlaneCut cut = CutAt(mesh, new Vector3d(0, 0, 0.4), Vector3d.AxisZ);
+            Assert.Equal(2, cut.CutLoops.Count);
+            var fanned = new DMesh3(mesh);
+            int first = cut.CutLoops[0].Vertices.Any(v => mesh.GetVertex(v).x < -5) ? 0 : 1;
+            Assert.Equal(0, first);
+            var fan = new SimpleHoleFiller(fanned, cut.CutLoops[0]);
+            int gid = fanned.AllocateTriangleGroup();
+            Assert.True(fan.Fill(gid));
+            Assert.True(cut.FillHoles());
+            Assert.Equal(fan.NewTriangles, cut.LoopFillTriangles[0]);
+            Assert.All(fan.NewTriangles, t => Assert.Equal(fanned.GetTriangle(t), mesh.GetTriangle(t)));
+            Assert.All(fan.NewTriangles, t => Assert.Equal(gid, mesh.GetTriangleGroup(t)));
+        }
+
+        // where the triangulation cannot be added (one of its edges already has two triangles), the loop is fanned as before and
+        // nothing of the attempt stays
+        [Fact]
+        public void PlanarFillThatCannotBeAdded_LeavesTheFan()
+        {
+            DMesh3 mesh = UPrism();
+            MeshPlaneCut cut = CutAt(mesh, new Vector3d(0, 0, 0.5), Vector3d.AxisZ);
+            var copy = new DMesh3(mesh);
+            var probe = new MeshPlaneCut(copy, cut.PlaneOrigin, cut.PlaneNormal) { CutLoops = cut.CutLoops };
+            Assert.True(probe.FillHoles());
+            var loop = cut.CutLoops[0].Vertices;
+            // a diagonal of the cap
+            Index2i diagonal = probe.LoopFillTriangles[0].SelectMany(t => new[] { 0, 1, 2 }.Select(j => new Index2i(copy.GetTriangle(t)[j], copy.GetTriangle(t)[(j + 1) % 3])))
+                .Last(e => mesh.FindEdge(e.a, e.b) == DMesh3.InvalidID);      // (of the last triangles, so that some are added first)
+            int apex0 = mesh.AppendVertex(new Vector3d(2, 2, -3)), apex1 = mesh.AppendVertex(new Vector3d(2, 2, -4));
+            Assert.True(mesh.AppendTriangle(diagonal.a, diagonal.b, apex0) >= 0);
+            Assert.True(mesh.AppendTriangle(diagonal.b, diagonal.a, apex1) >= 0);
+            var fanned = new DMesh3(mesh);
+            var fan = new SimpleHoleFiller(fanned, cut.CutLoops[0]);
+            bool fanOk = fan.Fill(fanned.AllocateTriangleGroup());
+            Assert.Equal(fanOk, cut.FillHoles());
+            Assert.Equal(fanned.TriangleCount, mesh.TriangleCount);
+            Assert.Equal(fanned.VertexCount, mesh.VertexCount);
+            Assert.Equal(loop.Length, cut.LoopFillTriangles[0].Length);
+        }
+
+        // the hole may come before its outer loop in CutLoops
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void Cavity_IsFilled_WhateverTheLoopOrder(bool cavityFirst)
+        {
+            DMesh3 outer = new TrivialBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(2, 2, 2)) }.Generate().MakeDMesh();
+            DMesh3 cavity = new TrivialBox3Generator { Box = new Box3d(Vector3d.Zero, Vector3d.One) }.Generate().MakeDMesh();
+            cavity.ReverseOrientation();
+            DMesh3 mesh = cavityFirst ? cavity : outer;
+            MeshEditor.Append(mesh, cavityFirst ? outer : cavity);
+            MeshPlaneCut cut = CutAt(mesh, new Vector3d(0, 0, 0.3), Vector3d.AxisZ);
+            Assert.Equal(2, cut.CutLoops.Count);
+            Assert.True(cut.FillHoles());
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(mesh, checkSelfIntersections: true));
+        }
+
+        // many loops side by side are not compared pair by pair
+        [Fact]
+        public void ManyLoops_AreFilled()
+        {
+            var mesh = new DMesh3();
+            DMesh3 box = new TrivialBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(0.25, 0.25, 0.5)) }.Generate().MakeDMesh();
+            for (int i = 0; i < 40; ++i) {
+                for (int j = 0; j < 40; ++j) {
+                    DMesh3 b = new DMesh3(box);
+                    MeshTransforms.Translate(b, new Vector3d(i, j, 0));
+                    MeshEditor.Append(mesh, b);
+                }
+            }
+            MeshPlaneCut cut = CutAt(mesh, new Vector3d(0, 0, 0.1), Vector3d.AxisZ);
+            Assert.Equal(1600, cut.CutLoops.Count);
+            Assert.True(cut.FillHoles());
+            Assert.True(mesh.IsClosed());
+        }
+
+        // sizes beyond the triangulation's coordinate limit are scaled into it
+        [Theory]
+        [InlineData(-400)]
+        [InlineData(400)]
+        public void ExtremeSizes_GetTheSamePlanarCap(int k)
+        {
+            double f = Math.Pow(2, k);
+            int[] Cap(double scale)
+            {
+                DMesh3 mesh = UPrism();
+                MeshTransforms.Scale(mesh, scale);
+                MeshPlaneCut cut = CutAt(mesh, new Vector3d(0, 0, 0.5 * scale), Vector3d.AxisZ);
+                Assert.True(cut.FillHoles());
+                return new[] { cut.LoopFillTriangles[0].Length, cut.CutLoops[0].VertexCount };
+            }
+            Assert.Equal(Cap(1), Cap(f));
+        }
+
         // loops of equal orientation (a shell inside a shell, not a cavity) are fanned as before
         [Fact]
         public void EquallyOrientedNestedLoops_AreStillFans()
