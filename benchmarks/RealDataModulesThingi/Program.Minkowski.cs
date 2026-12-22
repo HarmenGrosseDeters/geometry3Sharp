@@ -95,7 +95,7 @@ static partial class Program
         row[p + "ms"] = ms;
         row[p + "status"] = op.Status.ToString();
         row[p + "path"] = op.ExecutionPath.ToString();
-        foreach (string k in new[] { "coplanar_patch_count", "patch_count", "arrangement_pieces", "union_calls", "rounding_edits" })
+        foreach (string k in new[] { "coplanar_patch_count", "patch_count", "arrangement_pieces", "union_calls", "rounding_edits", "single_patch_retry" })
             if (op.Counts.TryGetValue(k, out long n)) row[p + k] = n;
         op.Counts.TryGetValue("patch_count", out long hulls);
         op.Counts.TryGetValue("arrangement_pieces", out long pieces);
