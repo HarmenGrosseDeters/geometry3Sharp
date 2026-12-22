@@ -73,6 +73,12 @@ namespace g3
                         PassesFullyGuarded++;
                     if (Cancelled())
                         return true;
+                    // the pass turned a part inside out and was undone: free of crossings, but no pass. The next one would start from the same mesh and mostly
+                    // do the same, so the guard, which keeps the walls apart, has to help
+                    if (everywhere == false && InvertingPassesRejected > inverting) {
+                        everywhere = true;
+                        continue;
+                    }
                     List<Index2i> pairs = MeshRepairMetrics.SelfIntersectionPairs(mesh);
                     if (everywhere || pairs.Count == 0) {
                         // free of crossings, but a whole part can have passed through another one: then it is on another side of it now
