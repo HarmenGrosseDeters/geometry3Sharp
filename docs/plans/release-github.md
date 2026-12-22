@@ -9,7 +9,8 @@ of the library (the tags are the five old `nuget-*` ones and a pre-release that 
 | Id | Missing | Why | Who |
 |---|---|---|---|
 | G1 | End criteria E1 and E5 of the week plan and R1; the leak of alpha wrap (#2965, PR #3274), or alpha wrap moves down in section 2 | a first release should not contain known silent errors on 3D-print files | boolean and repair threads |
-| G2 | Licence notice of the vendored code in the package | `math/CoreMath` is MIT (CORE-MATH, CoreMathSharp, musl). The notices are in the source headers, but the package holds only the Boost `LICENSE`, and MIT asks for the notice in every copy | PR #3296 adds the notices; whether the licence field of the package names MIT too is the owner's decision |
+| G2 | Licence notice of the vendored code in the package | `math/CoreMath` is MIT (CORE-MATH, CoreMathSharp, musl), and so are a few older ports; MIT asks for the notice in every copy | PR #3296 adds the notices and names MIT in the licence field (approved by the owner 2026-12-22) |
+| G2b | Three ports with unclear or other terms | `MeshICP` quotes MPL-2.0 code (Sparse ICP), `MeshRepairMetrics.erfc` uses the *Numerical Recipes* fit, `gParallel.for_each` comes from a Microsoft download without known terms | small code changes, listed in PR #3296 |
 | G3 | Package identity | `PackageId`, `Authors`, `Company` and `Copyright` are those of upstream, so a user cannot tell the fork's package from upstream's | owner: name and author line |
 | G4 | Version and tag | `1.1.0` stands in the project file, and no tag or release notes exist for it | owner: number |
 | G5 | Support table in the README | the README lists every class in the same tone; a user cannot see what is robust (section 2) | this thread, after the owner agrees to section 2 |

@@ -17,7 +17,7 @@ Decided by the owner on 2026-12-22. The list covers all 28 module groups of the 
 | Alpha wrap | now, one point | leaks through gaps narrower than the ball; size jumps after tiny changes of the input | the leak fix is merged (owner sees the numbers first) | #2965, #3027, PR #3274 |
 | Hole filling | now, one point | smoothed fills lost volume (fixed, PR #3209); triangles of area 0 on straight holes; rate not measured since | PR #3271 is merged, then one run on real holes | #2749 |
 | `MeshMiteredOffset` | now, then stop | about 10 % refused, corner gaps, memory; in 12 of the last 15 red nightly runs | the three agreed packages are merged; what still fails is refused and documented | #2363, #2979, #3278, #2740 |
-| `QuadRemesher` | now, second priority | clean at the asked density on 251 of 850 models; reports success on folded results | folded results are refused by default: PRs #3241 and #3264 (open) add the check, the approved default change is still to be made; more only after the core | "Count only clean quad results", #2535 |
+| `QuadRemesher` | now, second priority | clean at the asked density on 251 of 850 models; reports success on folded results | folded results are refused by default: PR #3264 (open) adds the check, the approved default change is still to be made; more only after the core | "Count only clean quad results", #2535 |
 | `MeshOffset` | now, one point | slow at small distances: 218 of 299 inward runs above 20 s | the slow cases have a fix or a time estimate; the two options that raise the certified rate from 82 to 98 % are the default or named in the refusal | "Speed up MeshOffset at small distances", #3201 |
 | Exact geodesics | now, one point | 15 to 26 s on nearly flat regions | #3249 is closed | "Fix slow geodesics and deformation solves", #3249 |
 | Terrain | now, with the boolean | the same 6 of 209 cuts; no success rate for slopes and basins | #2978 is closed; later one run for slopes and basins | #2978 |
@@ -30,7 +30,7 @@ Decided by the owner on 2026-12-22. The list covers all 28 module groups of the 
 | Spatial queries, convex hull, collision | later | no rate of their own | one comparison with brute force on real models | no owner yet |
 | 2D triangulation and polygons | leave | none known: 0 defects in 20,796 calls | done | bug fixes only |
 | Winding numbers | leave | none known: agree with the exact number on 600 models | done | bug fixes only |
-| Deformation (ARAP, biharmonic) | leave | 56 % of ARAP motions cross themselves; the optional back-off makes 96 % of these clean | done once PR #3276 (approved, open) is merged; reopens with a real user | PR #3276 |
+| Deformation (ARAP, biharmonic) | leave | 56 % of ARAP motions cross themselves; the optional back-off makes 96 % of these clean | done, PR #3276 is merged; reopens with a real user | PR #3276 |
 | TPMS lattices | leave | 17.5 % refused, 0.3 % failed | done, refusals documented | bug fixes only |
 | Heat geodesics | leave | approximate: 78 % outside 2 % plus half an edge | done, stated in the guide; the exact ones exist | bug fixes only |
 | UV atlas | leave | 159 of 250 within the distortion limit, no overlaps | done, limit documented | bug fixes only |
