@@ -30,7 +30,23 @@ namespace gs
         /// </summary>
         NoFaces = 4,
         /// <summary> Compute() has not run (the initial value; also left by a Compute() that threw) </summary>
-        NotComputed = 5
+        NotComputed = 5,
+        /// <summary>
+        /// only with QuadRemesher.ResultCheck = Refuse: the result closes with the input's topology, but has folded faces, is inside out or lies farther than MaxResultDistance from the
+        /// input (Result is that mesh, FoldedFaces and ResultDistance are its measures, and Error says what)
+        /// </summary>
+        NotClean = 6
+    }
+
+    /// <summary> QuadRemesher.ResultCheck: whether the result is checked for folded faces and for its distance to the input (PolyRemeshCheck). </summary>
+    public enum QuadResultCheckMode
+    {
+        /// <summary> no check (default) </summary>
+        Off = 0,
+        /// <summary> FoldedFaces and ResultDistance are computed; Status and Result are as without the check </summary>
+        Report = 1,
+        /// <summary> as Report, and a result that is not clean gives the status NotClean </summary>
+        Refuse = 2
     }
 
     /// <summary> QuadRemesher.SizeAdaptation: what the position field may vary to close up the lattice on a curved surface (IntegrableFrames). </summary>
@@ -323,6 +339,39 @@ namespace gs
         public bool Success { get { return Status == QuadRemeshStatus.Success; } }
 
         /// <summary>
+        /// Opt-in, off by default (#2535): a Success is a mesh that closes with the input's topology (or covers an open input); it can still have folded faces or lie far from the input, eg
+        /// at thin walls. Report measures both, Refuse also turns such a result into NotClean. The faces are the same in every mode. The check adds typically 0.2 to 2 s at 1000 to 10000 faces
+        /// (PolyRemeshCheck: its limits; self-intersections without a fold are not counted).
+        /// </summary>
+        public QuadResultCheckMode ResultCheck = QuadResultCheckMode.Off;
+        /// <summary> the largest two-sided Hausdorff distance to the input that Refuse accepts, in units of TargetEdgeLength </summary>
+        public double MaxResultDistance = 1.0;
+        /// <summary> of the last Compute() with ResultCheck: the number of folded faces of Result (PolyRemeshCheck.FoldedFaces); -1 if not checked (Off, or no Success) </summary>
+        public int FoldedFaces { get; private set; } = -1;
+        /// <summary> of the last Compute() with ResultCheck: a certified upper bound of the two-sided Hausdorff distance between Result (as triangles) and Mesh, in units of TargetEdgeLength; NaN if not checked </summary>
+        public double ResultDistance { get; private set; } = double.NaN;
+
+        // the result against the caller's mesh, in the unit scale of ComputeScaled where that is used (the same verdict at every power-of-two scale)
+        QuadRemeshStatus CheckResult()
+        {
+            if (ResultCheck == QuadResultCheckMode.Off || Status != QuadRemeshStatus.Success) return Status;
+            var check = new PolyRemeshCheck(Mesh, Result, TargetEdgeLength);
+            bool ran = check.Compute();
+            if (ran) { FoldedFaces = check.FoldedFaces; ResultDistance = check.Hausdorff; }
+            if (ResultCheck != QuadResultCheckMode.Refuse) return Status;
+            var c = System.Globalization.CultureInfo.InvariantCulture;
+            var why = new List<string>();
+            if (!ran) why.Add("the check could not run");
+            else {
+                if (check.FoldedFaces > 0) why.Add(check.FoldedFaces.ToString(c) + " folded faces");
+                if (check.DegenerateFaces.Count > 0) why.Add(check.DegenerateFaces.Count.ToString(c) + " degenerate faces");
+                if (check.InsideOut) why.Add("inside out");
+                if (!(check.Hausdorff <= MaxResultDistance)) why.Add("distance to the input " + check.Hausdorff.ToString("0.###", c) + " target edges, above MaxResultDistance " + MaxResultDistance.ToString(c));
+            }
+            return why.Count == 0 ? Status : Fail(QuadRemeshStatus.NotClean, "the result is not clean (" + string.Join(", ", why) + "); Result is that mesh");
+        }
+
+        /// <summary>
         /// Runs the remesher. The mesh is processed in a unit scale (#1377): a copy with the coordinates times 2^-k, k the binary
         /// exponent of the longest edge, so that a mesh scaled by 2^j gives the same quads bit for bit at every scale and the fourth
         /// powers of the parameterization stay in the double range; Result, SizeFunction and TargetEdgeLength are in the units of the mesh.
@@ -364,7 +413,8 @@ namespace gs
                 int k = IntrinsicTriangulation.EdgeExponent(Mesh);
                 if (k != 0) return ComputeScaled(k);
             }
-            return ComputeCore();
+            ComputeCore();
+            return CheckResult();
         }
 
         QuadRemeshStatus ComputeScaled(int k)
@@ -387,6 +437,7 @@ namespace gs
                 SizeFunction = p => ExactPoint3.ScaleB(size(new Vector3d(ExactPoint3.ScaleB(p.x, k), ExactPoint3.ScaleB(p.y, k), ExactPoint3.ScaleB(p.z, k))), -k);
             try {
                 ComputeCore();
+                CheckResult();
             } finally {
                 Mesh = caller; TargetEdgeLength = target; SizeFunction = size;
             }
@@ -407,6 +458,7 @@ namespace gs
             CollapsedEdges = RemovedValence2 = DroppedFaces = 0;
             SizeAdaptationApplied = false; CurlBefore = CurlAfter = SizeSeconds = 0; MinSpacing = MaxSpacing = 1;
             RefinementSplits = 0; RefinementSeconds = 0; FallbackFaces = 0; RemeshedRun = false; FinerScale = 1; AdaptedEdgeLength = 0; AlignCreasesRung = 0;
+            FoldedFaces = -1; ResultDistance = double.NaN;
             PureQuadStatus = PureQuadFirstStatus = PureQuadStatus.NotRequested; PureQuadRetried = false; PureQuadAreaRatio = PureQuadAreaRatioAfterFlow = double.NaN; InvertedTriangles = FlippedQuads = 0; FlowSeconds = RepairSeconds = 0; PureQuadRepair = null;
         }
 
@@ -424,6 +476,7 @@ namespace gs
             if (!(MiddleRegularization >= 1e-6)) return Fail(QuadRemeshStatus.InvalidInput, "MiddleRegularization must be at least 1e-6");
             if (!(MismatchLimit >= 0)) return Fail(QuadRemeshStatus.InvalidInput, "MismatchLimit must be non-negative (NaN turned the filter off)");
             if (!(CollapseLength >= 0)) return Fail(QuadRemeshStatus.InvalidInput, "CollapseLength must be non-negative");
+            if (ResultCheck == QuadResultCheckMode.Refuse && !(MaxResultDistance > 0)) return Fail(QuadRemeshStatus.InvalidInput, "MaxResultDistance must be positive (infinity: no limit)");
             if (double.IsNaN(SizeAdaptationMinGain)) return Fail(QuadRemeshStatus.InvalidInput, "SizeAdaptationMinGain is NaN (it never applied the size field)");
             if (PreserveCreases && PureQuads) return Fail(QuadRemeshStatus.InvalidInput, "PreserveCreases and PureQuads cannot be combined (the pure-quad repair does not keep the feature curves)");
             if (SizeAdaptation != SizeAdaptationMode.Off) {

@@ -1137,6 +1137,14 @@ namespace geometry3Sharp.Tests
 
         // #1797: the raw Boolean result (cap fans, edges well above the target) gives a closed quad mesh, the box with a through hole (genus 1)
         [Fact]
+        public void QuadRemeshExample_Checked_ReportsACleanSphere()
+        {
+            QuadRemesher qr = QuadRemeshExample.Checked(new Sphere3Generator_NormalizedCube() { Radius = 1, EdgeVertices = 10 }.Generate().MakeDMesh(), 0.3);
+            Assert.Equal(QuadRemeshStatus.Success, qr.Status);
+            Assert.True(qr.FoldedFaces == 0 && qr.ResultDistance <= 0.5, "distance " + qr.ResultDistance);
+        }
+
+        [Fact]
         public void QuadRemeshExample_BooleanResult_IsAClosedQuadMesh()
         {
             QuadRemesher qr = QuadRemeshExample.BooleanResult();

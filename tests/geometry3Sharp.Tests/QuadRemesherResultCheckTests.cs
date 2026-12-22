@@ -1,0 +1,152 @@
+// Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
+using System;
+using System.Linq;
+using g3;
+using gs;
+using Xunit;
+
+namespace geometry3Sharp.Tests
+{
+    /// <summary> QuadRemesher.ResultCheck (#2535): a result that closes but has a folded face or lies far from the input is reported, or refused, on request. </summary>
+    public class QuadRemesherResultCheckTests
+    {
+        // a plate of 1 x 1 x 0.2, every side 10 x 10: the remesher closes it at an edge of 0.04 of the diagonal, but cuts off a corner with a crossed hexagon
+        static DMesh3 Plate()
+        {
+            var m = new DMesh3();
+            var ids = new System.Collections.Generic.Dictionary<(int, int, int), int>();
+            int V(int i, int j, int k)
+            {
+                if (!ids.TryGetValue((i, j, k), out int id)) ids[(i, j, k)] = id = m.AppendVertex(new Vector3d(i / 10.0, j / 10.0, k / 50.0));
+                return id;
+            }
+            void Q(int a, int b, int c, int d) { m.AppendTriangle(a, b, c); m.AppendTriangle(a, c, d); }
+            for (int i = 0; i < 10; ++i) for (int j = 0; j < 10; ++j) {
+                Q(V(0, i, j), V(0, i, j + 1), V(0, i + 1, j + 1), V(0, i + 1, j));
+                Q(V(10, i, j), V(10, i + 1, j), V(10, i + 1, j + 1), V(10, i, j + 1));
+                Q(V(i, 0, j), V(i + 1, 0, j), V(i + 1, 0, j + 1), V(i, 0, j + 1));
+                Q(V(i, 10, j), V(i, 10, j + 1), V(i + 1, 10, j + 1), V(i + 1, 10, j));
+                Q(V(i, j, 0), V(i, j + 1, 0), V(i + 1, j + 1, 0), V(i + 1, j, 0));
+                Q(V(i, j, 10), V(i + 1, j, 10), V(i + 1, j + 1, 10), V(i, j + 1, 10));
+            }
+            return m;
+        }
+
+        static DMesh3 Sphere() => new Sphere3Generator_NormalizedCube { Radius = 1, EdgeVertices = 16 }.Generate().MakeDMesh();
+
+        static QuadRemesher Run(DMesh3 m, double edge, QuadResultCheckMode mode, double maxDistance = 1)
+        {
+            var qr = new QuadRemesher(m) { TargetEdgeLength = edge, ResultCheck = mode, MaxResultDistance = maxDistance };
+            qr.Compute();
+            return qr;
+        }
+
+        static double Folding(DMesh3 plate) => 0.07 * plate.CachedBounds.DiagonalLength;   // (this edge gives one folded face, 0.03 to 0.06 and 0.08 give none)
+
+        static void AssertSameFaces(DPolyMesh a, DPolyMesh b)
+        {
+            Assert.Equal(a.VertexCount, b.VertexCount); Assert.Equal(a.FaceCount, b.FaceCount);
+            for (int v = 0; v < a.VertexCount; ++v) Assert.Equal(a.GetVertex(v), b.GetVertex(v));
+            for (int f = 0; f < a.FaceCount; ++f) Assert.Equal(a.GetFace(f), b.GetFace(f));
+        }
+
+        [Fact]
+        public void FoldedResult_IsReportedOrRefused_AndTheFacesStayTheSame()
+        {
+            DMesh3 m = Plate();
+            QuadRemesher off = Run(m, Folding(m), QuadResultCheckMode.Off), report = Run(m, Folding(m), QuadResultCheckMode.Report), refuse = Run(m, Folding(m), QuadResultCheckMode.Refuse);
+            Assert.Equal(QuadRemeshStatus.Success, off.Status);
+            Assert.True(off.FoldedFaces == -1 && double.IsNaN(off.ResultDistance));
+            Assert.Equal(QuadRemeshStatus.Success, report.Status);
+            Assert.Null(report.Error);
+            Assert.True(report.FoldedFaces > 0 && report.ResultDistance > 0 && report.ResultDistance < 1, report.FoldedFaces + " " + report.ResultDistance);
+            Assert.Equal(QuadRemeshStatus.NotClean, refuse.Status);
+            Assert.Contains("folded", refuse.Error);
+            Assert.True(!refuse.Success && refuse.FoldedFaces == report.FoldedFaces && refuse.ResultDistance == report.ResultDistance);
+            AssertSameFaces(off.Result, report.Result);
+            AssertSameFaces(off.Result, refuse.Result);
+        }
+
+        [Fact]
+        public void CleanResult_PassesTheCheck_AndTheLimitOfTheDistanceIsUsed()
+        {
+            DMesh3 m = Sphere();
+            QuadRemesher clean = Run(m, 0.25, QuadResultCheckMode.Refuse);
+            Assert.Equal(QuadRemeshStatus.Success, clean.Status);
+            Assert.Equal(0, clean.FoldedFaces);
+            Assert.True(clean.Result.ToDMesh3(out _).IsClosed());
+            double independent = clean.ResultDeviation(out _);   // vertex samples, a lower bound
+            Assert.InRange(clean.ResultDistance, independent, 0.5);
+            QuadRemesher strict = Run(m, 0.25, QuadResultCheckMode.Refuse, 0.9 * clean.ResultDistance);
+            Assert.Equal(QuadRemeshStatus.NotClean, strict.Status);
+            Assert.Contains("MaxResultDistance", strict.Error);
+            Assert.Equal(QuadRemeshStatus.Success, Run(m, 0.25, QuadResultCheckMode.Refuse, double.PositiveInfinity).Status);
+        }
+
+        [Fact]
+        public void InvalidLimit_IsRefused_OnlyWhereItIsUsed()
+        {
+            foreach (double bad in new[] { 0, -1, double.NaN }) {
+                Assert.Equal(QuadRemeshStatus.InvalidInput, Run(Sphere(), 0.25, QuadResultCheckMode.Refuse, bad).Status);
+                Assert.Equal(QuadRemeshStatus.Success, Run(Sphere(), 0.25, QuadResultCheckMode.Report, bad).Status);
+            }
+        }
+
+        [Fact]
+        public void Compute_TwiceOnOneInstance_ForgetsTheFirstCheck()
+        {
+            DMesh3 m = Plate();
+            var qr = new QuadRemesher(m) { TargetEdgeLength = Folding(m), ResultCheck = QuadResultCheckMode.Refuse };
+            Assert.Equal(QuadRemeshStatus.NotClean, qr.Compute());
+            int folded = qr.FoldedFaces; double distance = qr.ResultDistance;
+            Assert.Equal(QuadRemeshStatus.NotClean, qr.Compute());
+            Assert.True(folded == qr.FoldedFaces && distance == qr.ResultDistance);
+            qr.TargetEdgeLength = 0.05 * m.CachedBounds.DiagonalLength;
+            Assert.Equal(QuadRemeshStatus.Success, qr.Compute());
+            Assert.Equal(0, qr.FoldedFaces);
+            qr.ResultCheck = QuadResultCheckMode.Off;
+            Assert.Equal(QuadRemeshStatus.Success, qr.Compute());
+            Assert.True(qr.FoldedFaces == -1 && double.IsNaN(qr.ResultDistance));
+        }
+
+        [Fact]
+        public void Check_IsInvariant()
+        {
+            DMesh3 m = Plate();
+            double edge = Folding(m);
+            QuadRemesher reference = Run(m, edge, QuadResultCheckMode.Refuse);
+            foreach (Similarity s in Similarity.All()) {
+                QuadRemesher q = Run(Invariance.Transformed(m, s), s.ApplyLength(edge), QuadResultCheckMode.Refuse);
+                if (s.IsExact) Assert.True(q.Status == reference.Status && q.FoldedFaces == reference.FoldedFaces && q.ResultDistance == reference.ResultDistance && q.Error == reference.Error, s + ": " + q.Error);
+                // (a rotation or a shift can change the faces: the verdict must agree with its own counts, and the same faces moved back must get the same count)
+                DPolyMesh back = new DPolyMesh();
+                for (int v = 0; v < q.Result.VertexCount; ++v) back.AppendVertex(s.Inverse(q.Result.GetVertex(v)));
+                for (int f = 0; f < q.Result.FaceCount; ++f) back.AppendFace(q.Result.GetFace(f), 0);
+                var again = new PolyRemeshCheck(m, back, edge);
+                Assert.True(again.Compute());
+                Assert.Equal(again.FoldedFaces, q.FoldedFaces);
+                Assert.True(Math.Abs(again.Hausdorff - q.ResultDistance) < 0.02, s + ": " + again.Hausdorff + " " + q.ResultDistance);
+                Assert.Equal(q.FoldedFaces > 0 || !(q.ResultDistance <= 1) ? QuadRemeshStatus.NotClean : QuadRemeshStatus.Success, q.Status);
+            }
+        }
+
+        [Fact]
+        public void PolyRemeshCheck_WithoutAUsableMesh_ChecksNothing()
+        {
+            DMesh3 m = Plate();
+            DPolyMesh r = Run(m, Folding(m), QuadResultCheckMode.Off).Result;
+            var c = new PolyRemeshCheck(m, r, Folding(m));
+            Assert.True(c.Compute() && c.FoldedFaces > 0);
+            foreach (Action<PolyRemeshCheck> spoil in new Action<PolyRemeshCheck>[] { x => x.Input = null, x => x.Result = null, x => x.Input = new DMesh3(), x => x.EdgeLength = 0, x => x.EdgeLength = double.NaN, x => x.EdgeLength = double.PositiveInfinity }) {
+                c.Input = m; c.Result = r; c.EdgeLength = Folding(m);
+                Assert.True(c.Compute());
+                spoil(c);
+                Assert.False(c.Compute());
+                Assert.True(c.FoldedFaces == 0 && double.IsNaN(c.Hausdorff));
+            }
+            DMesh3 broken = Plate();
+            broken.SetVertex(0, new Vector3d(double.NaN, 0, 0));
+            Assert.False(new PolyRemeshCheck(broken, r, 1).Compute());
+        }
+    }
+}
