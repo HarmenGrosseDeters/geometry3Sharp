@@ -28,7 +28,8 @@ namespace g3
     /// along both sides (distinct, their third corners outside the strip) are split at the vertices of the other side,
     /// so that both share one chain (StripZips). Where the coordinates are coarse (far from the origin compared to the
     /// mesh's size, see UlpFactor), a vertex of valence 3 that the rounding put onto the position of another vertex is
-    /// removed, its three triangles replaced by the one of its neighbours (VertexRemovals), and FixedVertexF is not used if
+    /// removed, its three triangles replaced by the one of its neighbours (VertexRemovals; also, at any coordinates, a corner of valence 3 of
+    /// a degenerate triangle that nothing else repaired, #2979), and FixedVertexF is not used if
     /// FixedWhereCoarse is false (the fixed vertices carry rounding errors of the size of the bound there themselves). The
     /// contractions keep the mesh manifold (link condition, DMesh3.CollapseEdge). Edits at the boundary of open
     /// meshes stay on the boundary curve: a boundary vertex keeps its coordinates in a contraction and is
@@ -1399,6 +1400,14 @@ namespace g3
                 // (no check_all_bounds here: the ghosts of the components removed above are not taken off their lists; every edit of the stage is
                 // checked in commit_drift)
                 joint_stage(ref pairs, ref bad);
+            }
+            // and by the removal of a corner of valence 3, where its three triangles are one (#2979): no contraction of the needle is within the
+            // bound if all its edges are longer, but the surface does not move
+            if (NoCornerRemovalOnThisThread == false && MaxPasses > 0 && SearchWithoutPasses == false && bad.Count > 0
+                && remove_degenerate_corners(bad) > 0) {
+                bad = degenerate_triangles();
+                pairs = intersecting_pairs();
+                repair_passes(ref pairs, ref bad);
             }
             // (a measurement never asked for: dropped with its copy; with CheckOnThisThread taken now and compared)
             if (check)
@@ -6445,6 +6454,26 @@ namespace g3
                             again = true;
                             break;
                         }
+            }
+            return removedNow;
+        }
+
+        // (for tests) the repair without remove_degenerate_corners
+        [ThreadStatic] internal static bool NoCornerRemovalOnThisThread;
+
+        // per degenerate triangle left (in id order) the first corner of valence 3 whose removal improves
+        int remove_degenerate_corners(List<int> bad)
+        {
+            int removedNow = 0;
+            foreach (int t in bad) {
+                if (Mesh.IsTriangle(t) == false || is_bad(t) == false)
+                    continue;
+                Index3i tv = Mesh.GetTriangle(t);
+                for (int k = 0; k < 3; ++k)
+                    if (try_remove_vertex(tv[k])) {
+                        removedNow++;
+                        break;
+                    }
             }
             return removedNow;
         }
