@@ -9,16 +9,16 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// The last resort of MeshRoundingRepair for a needle with a corner of valence 3 (#2979, docs/design/SAFE_ROUNDING_D1_DRIFT.md
-    /// section 10): the corner is removed and its three triangles become one. The mitered offset of a flat terrain block of 1500 m was
+    /// section 9): the corner is removed and its three triangles become one. The mitered offset of a flat terrain block of 1500 m was
     /// refused with one such needle left: its edges were longer than the bound, or contracting them made another defect.
     /// </summary>
     public class MeshRoundingRepairCornerRemovalTests
     {
         const double Bound = 1e-5;      // of the diagonal
 
-        // a triangle (a, p, q) in a flat face with p and q 1e-3 bounds apart, split by a vertex u two bounds from p and q, height above it (in
+        // a triangle (a, p, q) in a flat face with p and q 1e-3 bounds apart, split by a vertex u length (two) bounds from p and q, height above it (in
         // bounds). a, p and q stay where they are and the edge p-q is locked, so only u can go
-        static MeshRoundingRepair NeedleCase(double height, out int u, bool fixU = false, double scale = 1)
+        static MeshRoundingRepair NeedleCase(double height, out int u, bool fixU = false, double scale = 1, double length = 2)
         {
             DMesh3 m = new GridBox3Generator { Box = new Box3d(Vector3d.Zero, Vector3d.One), EdgeVertices = 4 }.Generate().MakeDMesh();
             double bound = Bound * m.CachedBounds.DiagonalLength;
@@ -32,7 +32,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(MeshResult.Ok, m.PokeTriangle(t, out DMesh3.PokeTriangleInfo poke));
             u = poke.new_vid;
             Vector3d mid = 0.5 * (m.GetVertex(p) + m.GetVertex(q));
-            m.SetVertex(u, mid + 2 * bound * (m.GetVertex(a) - mid).Normalized + height * bound * Vector3d.AxisZ);
+            m.SetVertex(u, mid + length * bound * (m.GetVertex(a) - mid).Normalized + height * bound * Vector3d.AxisZ);
             foreach (int v in m.VertexIndices().ToList())
                 m.SetVertex(v, scale * m.GetVertex(v));
             var stay = new HashSet<int> { a, p, q };
@@ -96,6 +96,138 @@ namespace geometry3Sharp.Tests
             Assert.True(first.Apply());
             Assert.Equal(1, first.VertexRemovals);
             Assert.Equal("", Invariance.Difference(result, first.Mesh));
+        }
+
+        // the default setting: no list of the vertices at a position is kept
+        [Fact]
+        public void Needle_WithoutSharedPositionsTouch_IsRepairedToo()
+        {
+            MeshRoundingRepair r = NeedleCase(0.5, out int u);
+            r.SharedPositionsTouch = false;
+            Assert.True(r.Apply());
+            Assert.Equal(1, r.VertexRemovals);
+            Assert.False(r.Mesh.IsVertex(u));
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh));
+        }
+
+        // three needles in three boxes: each is removed
+        [Fact]
+        public void Needles_AreAllRepaired()
+        {
+            MeshRoundingRepair one = NeedleCase(0.5, out int _);
+            var all = new DMesh3();
+            var stay = new HashSet<int>();
+            var locks = new HashSet<Index2i>();
+            for (int k = 0; k < 3; ++k) {
+                DMesh3 box = NeedleCase(0.5, out int _).Mesh;
+                MeshTransforms.Translate(box, new Vector3d(4 * k, 0, 0));
+                new MeshEditor(all).AppendMesh(box, out int[] map);
+                foreach (int v in box.VertexIndices())
+                    if (one.FixedVertexF(v))
+                        stay.Add(map[v]);
+                foreach (int e in box.EdgeIndices()) {
+                    Index2i ev = box.GetEdgeV(e);
+                    if (one.LockedEdgeF(ev.a, ev.b)) {
+                        locks.Add(new Index2i(map[ev.a], map[ev.b]));
+                        locks.Add(new Index2i(map[ev.b], map[ev.a]));
+                    }
+                }
+            }
+            var r = new MeshRoundingRepair(all) {
+                SharedPositionsTouch = true, MaxDisplacement = Bound, FixedVertexF = stay.Contains, FixedHard = true, LockedEdgeF = (x, y) => locks.Contains(new Index2i(x, y))
+            };
+            Assert.True(r.Apply(), $"{r.RemainingDegenerate}");
+            Assert.Equal(3, r.VertexRemovals);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(all));
+        }
+
+        [Fact]
+        public void Needle_StaysWhereAnEdgeOfTheCornerIsLocked()
+        {
+            MeshRoundingRepair r = NeedleCase(0.5, out int u);
+            Func<int, int, bool> before = r.LockedEdgeF;
+            int x = r.Mesh.VtxVerticesItr(u).First();
+            r.LockedEdgeF = (i, j) => before(i, j) || (i == u && j == x) || (i == x && j == u);
+            Assert.False(r.Apply());
+            Assert.Equal(0, r.VertexRemovals);
+            Assert.True(r.Mesh.IsVertex(u));
+        }
+
+        // the new triangle belongs to the face of the largest of the three, not to the needle's
+        [Fact]
+        public void Needle_TheNewTriangleGetsTheGroupOfTheLargest()
+        {
+            for (int first = 0; first < 3; ++first) {
+                MeshRoundingRepair r = NeedleCase(0, out int u);
+                DMesh3 m = r.Mesh;
+                m.EnableTriangleGroups();
+                List<int> fan = m.VtxTrianglesItr(u).ToList();
+                for (int k = 0; k < 3; ++k)
+                    m.SetTriangleGroup(fan[k], 10 + k);
+                List<int> ring = m.VtxVerticesItr(u).ToList();
+                // (a third of the way along one of the long edges, so that one triangle is clearly the largest)
+                Vector3d far = m.GetVertex(ring.OrderByDescending(v => m.GetVertex(v).Distance(m.GetVertex(u))).First());
+                m.SetVertex(u, m.GetVertex(u) + first * 1e-9 * (far - m.GetVertex(u)));
+                int largest = m.GetTriangleGroup(fan.OrderByDescending(t => m.GetTriArea(t)).First());
+                Assert.True(r.Apply());
+                Assert.Equal(1, r.VertexRemovals);
+                int made = m.FindTriangle(ring[0], ring[1], ring[2]);
+                Assert.True(made >= 0);
+                Assert.Equal(largest, m.GetTriangleGroup(made));
+            }
+        }
+
+        // the step has a budget of its own: where it runs out, only CornerStageStopped says so
+        [Fact]
+        public void Budget_TheStageHasItsOwn_AndDoesNotReachTheRepairs()
+        {
+            MeshRoundingRepair r = NeedleCase(0.5, out int _);
+            r.CornerEffortDivisor = int.MaxValue;
+            r.CollectDiagnostics = true;
+            Assert.False(r.Apply());
+            Assert.Equal(0, r.VertexRemovals);
+            Assert.True(r.CornerStageStopped);
+            Assert.False(r.EvaluationLimitReached);
+            Assert.False(r.StoppedByPairTests);
+            Assert.EndsWith(" corner_stopped=1", r.Diagnostics.Summary());
+            r.CornerEffortDivisor = 1;
+            Assert.True(r.Apply());
+            Assert.False(r.CornerStageStopped);
+            Assert.EndsWith(" corner_stopped=0", r.Diagnostics.Summary());
+        }
+
+        // needles in a needle: the corner w of the inner ones is the first to go, that leaves the outer one degenerate, and then its corner u goes. With w
+        // nearer to the one end and to the other
+        [Fact]
+        public void NestedNeedles_AreRemovedOneAfterTheOther()
+        {
+            for (int side = 0; side < 2; ++side) {
+                MeshRoundingRepair r = NeedleCase(0, out int u, length: 4);
+                DMesh3 m = r.Mesh;
+                List<int> ring = m.VtxVerticesItr(u).ToList();
+                int p = ring[0], q = ring[1];
+                foreach (int x in ring)
+                    foreach (int y in ring)
+                        if (x < y && m.GetVertex(x).Distance(m.GetVertex(y)) < m.GetVertex(p).Distance(m.GetVertex(q))) {
+                            p = x; q = y;
+                        }
+                Assert.Equal(MeshResult.Ok, m.PokeTriangle(m.FindTriangle(u, p, q), out DMesh3.PokeTriangleInfo poke));
+                int w = poke.new_vid;
+                Vector3d mid = 0.5 * (m.GetVertex(p) + m.GetVertex(q));
+                m.SetVertex(w, mid + (side == 0 ? 0.4 : 0.6) * (m.GetVertex(u) - mid));
+                long most = 0;
+                Without(() => {
+                    MeshRoundingRepair other = NeedleCase(0, out int _, length: 4);
+                    other.Mesh = new DMesh3(m);
+                    other.Apply();
+                    most = other.MaxEvaluations;
+                });
+                Assert.True(r.Apply(), $"{r.RemainingDegenerate} {r.VertexRemovals}");
+                Assert.Equal(2, r.VertexRemovals);
+                Assert.Equal(most, r.MaxEvaluations);
+                Assert.False(m.IsVertex(u) || m.IsVertex(w));
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
+            }
         }
 
         // the removal is an edit of the full repair only: not of a check without passes or of a search alone

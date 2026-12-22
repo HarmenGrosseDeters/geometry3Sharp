@@ -19,8 +19,8 @@ namespace geometry3Sharp.Tests
     /// </summary>
     public class MeshRoundingRepairTestsJointMove : IDisposable
     {
-        // (the joint stage alone: the counts and the defects left are those before the removal of corners of valence 3 after it, #2979)
-        public MeshRoundingRepairTestsJointMove() { MeshRoundingRepair.NoCornerRemovalOnThisThread = true; }
+        // (a test whose counts or start state are those of the joint stage switches the removal of corners of valence 3 after it off, #2979)
+        static void JointStageAlone() { MeshRoundingRepair.NoCornerRemovalOnThisThread = true; }
         public void Dispose() { MeshRoundingRepair.NoCornerRemovalOnThisThread = false; }
 
         const ExactMeshBoolean.Operations Difference = ExactMeshBoolean.Operations.Difference;
@@ -414,6 +414,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Cluster_EvaluationLimitNearlyUsedUp_TheStageStopsBeforeTheLimit()
         {
+            JointStageAlone();      // (the start is what the joint stage leaves)
             // the repair alone, on the 13 degenerate triangles that cluster k36 is left with, with the smallest effort limit (10 000 evaluations):
             // the stage's own budget (1 024 per triangle, 13 312) is more than what is left, so it ends at the repair's limit and does not reach it
             DMesh3 left = RunCluster(36, false).Result;
@@ -730,6 +731,7 @@ namespace geometry3Sharp.Tests
         [MemberData(nameof(FixedCornerStates))]
         public void FixedCorner_StateLeftByTheFreePairs_IsCleanWithThePairsWithAFixedCorner(string name, int n, int dn, double t, double e, double ratio, double shift, bool diff, int left, int moves, int withFixed)
         {
+            JointStageAlone();      // (the removal alone repairs two of these states)
             // without the extension (the stage of before): degenerate triangles left, the status of a strict run is RoundingNotClean
             ExactMeshBoolean old = RunPlatesStrict(name, n, dn, t, e, ratio, shift, diff, SkipExtension);
             Assert.Equal(ExactMeshBoolean.BooleanStatus.RoundingNotClean, old.Status);
@@ -808,6 +810,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void FixedCorner_JointExtensionOff_ByTheProperty_TheStageOfBefore()
         {
+            JointStageAlone();      // (the start is the state before the joint stage)
             // the state the repair leaves without the stage, as a mesh for a repair of its own with the fixed corners of the boolean
             DMesh3 left = StateWithoutTheStage(out Func<int, bool> isFixed, 3, 0.002, 1.1612562144082896E-09, -1.1, 0.0, false);
             var on = Repair(new DMesh3(left), isFixed, hard: false, extension: true);
@@ -838,6 +841,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void FixedCorner_HardFixed_NeverMoved_TheDefectIsLeft()
         {
+            JointStageAlone();      // (the start is the state before the joint stage)
             DMesh3 left = StateWithoutTheStage(out Func<int, bool> isFixed, 3, 0.002, 1.1612562144082896E-09, -1.1, 0.0, false);
             // (soft: the extension moves a fixed corner and repairs the triangle)
             DMesh3 soft = new DMesh3(left);
@@ -891,6 +895,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void FixedCorner_ReusedInstance_CountersAreThoseOfTheLastApply()
         {
+            JointStageAlone();      // (the start is the state before the joint stage)
             DMesh3 left = StateWithoutTheStage(out Func<int, bool> isFixed, 3, 0.002, 1.1612562144082896E-09, -1.1, 0.0, false);
             var r = Repair(new DMesh3(left), isFixed, hard: false, extension: true);
             r.Apply();
@@ -1096,9 +1101,14 @@ namespace geometry3Sharp.Tests
             MeshRoundingRepair.WastedProposalsDivisorOnThisThread = proposals;
             MeshRoundingRepair.WastedProbesDivisorOnThisThread = probes;
             gParallel.SerialOnThisThread = serial;
+            // (without the removal of corners of valence 3, #2979: it repairs 8 of the 9 triangles the joint stage leaves. Here and not per test,
+            // because CappedReference is made by whichever test comes first)
+            bool before = MeshRoundingRepair.NoCornerRemovalOnThisThread;
+            MeshRoundingRepair.NoCornerRemovalOnThisThread = true;
             try {
                 op.Compute();
             } finally {
+                MeshRoundingRepair.NoCornerRemovalOnThisThread = before;
                 MeshRoundingRepair.WastedProposalsDivisorOnThisThread = MeshRoundingRepair.WastedProbesDivisorOnThisThread = 0;
                 gParallel.SerialOnThisThread = false;
             }
