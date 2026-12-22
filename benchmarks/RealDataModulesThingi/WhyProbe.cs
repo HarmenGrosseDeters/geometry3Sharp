@@ -119,4 +119,9 @@ static class WhyProbe
         }
         return res;
     }
+
+    // the same triangles and vertices, id for id and bit for bit
+    public static bool Same(DMesh3 a, DMesh3 b)
+        => a.TriangleIndices().SequenceEqual(b.TriangleIndices()) && a.VertexIndices().SequenceEqual(b.VertexIndices())
+           && a.TriangleIndices().All(t => a.GetTriangle(t) == b.GetTriangle(t)) && a.VertexIndices().All(v => a.GetVertex(v) == b.GetVertex(v));
 }

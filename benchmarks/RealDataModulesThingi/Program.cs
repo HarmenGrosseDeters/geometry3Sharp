@@ -471,14 +471,16 @@ static partial class Program
             double meanLoopEdge = MeanLoopEdge(punched, loop);
             {   // (probe #2749, never merged: the volume question, and the triangles of area 0 of the constrained fill without and with their removal)
                 WhyProbe.Run(mesh, punched, removed, holeDiam, meanLoopEdge, key, row);
+                foreach (bool constrained in new[] { true, false }) { DMesh3 first = null; bool firstOk = false;
                 foreach (bool mend in new[] { false, true }) {
-                    var c = new DMesh3(punched); string ck = key + (mend ? "_mend" : "_nomend");
-                    var cf = new SmoothedHoleFill(c, new MeshBoundaryLoops(c).Loops[0]) { TargetEdgeLength = meanLoopEdge, ConstrainToHoleInterior = true, mendSlivers = mend };
+                    var c = new DMesh3(punched); string ck = key + (constrained ? "" : "_default") + (mend ? "_mend" : "_nomend");
+                    var cf = new SmoothedHoleFill(c, new MeshBoundaryLoops(c).Loops[0]) { TargetEdgeLength = meanLoopEdge, ConstrainToHoleInterior = constrained, mendSlivers = mend };
                     bool cok = cf.Apply();
                     row[ck + "_ok"] = cok; row[ck + "_flat"] = cf.FlatTriangleCount; row[ck + "_attempts"] = cf.AttemptCount;
                     if (cok) row[ck + "_left"] = WhyProbe.Left(c, cf.FillTriangles, punched);
                     if (cok) row[ck + "_reason"] = MeshRobustRepair.NotCleanReason(c, true);
-                }
+                    if (!mend) { first = c; firstOk = cok; } else row[ck + "_changed"] = firstOk != cok || !WhyProbe.Same(first, c);
+                } }
             }
             {   // (#2749: one untimed fill first, so that the guard-on fill, which runs before the guard-off one, is not charged with the JIT)
                 var w = new DMesh3(punched);
