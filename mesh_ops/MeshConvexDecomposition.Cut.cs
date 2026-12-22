@@ -452,7 +452,9 @@ namespace gs
                 for (int i = 1; i + 1 < f.Length; ++i)
                     n += (hv[f[i]] - hv[f[0]]).Cross(hv[f[i + 1]] - hv[f[0]]);
                 double len = n.Length;
-                // (the normal of a sliver facet is too inaccurate far from it; the facets around it bound the hull there)
+                // (The normal of a sliver facet is too inaccurate far from it. The facets around it bound the hull there, except at the end of
+                // a rod thinner than about 3e-5 of its length: a vertex pushed out there is not reported, and the overlap test of the hulls
+                // has to find it.)
                 if (!(len > 1e-9 * diag * diag))
                     continue;
                 n /= len;

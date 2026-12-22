@@ -70,6 +70,8 @@ static partial class Program
             }
             Planted("missing_hull", "uncovered", hulls.Where((_, i) => i != big).ToList(), parts.Where((_, i) => i != big).ToList());
             Planted("double_hull", "overlap", hulls.Append(hulls[big]).ToList(), parts.Append(parts[big]).ToList());
+            int small = Enumerable.Range(0, hulls.Count).OrderBy(i => MeshMeasurements.VolumeArea(hulls[i], hulls[i].TriangleIndices(), hulls[i].GetVertex).x).First();
+            Planted("double_small_hull", "overlap", hulls.Append(hulls[small]).ToList(), parts.Append(parts[small]).ToList());
             var dented = new DMesh3(hulls[big]);
             int v0 = dented.VertexIndices().First();
             Vector3d mid = Vector3d.Zero;
@@ -77,7 +79,8 @@ static partial class Program
             dented.SetVertex(v0, 0.5 * (dented.GetVertex(v0) + mid));
             Planted("dent", "part_outside", hulls.Select((h, i) => i == big ? dented : h).ToList(), parts);
             var large = new DMesh3(hulls[big]);
-            foreach (int v in large.VertexIndices()) large.SetVertex(v, mid + 2.0 * (large.GetVertex(v) - mid));
+            double grow = 2 + 8 * op.ConcavityThreshold * op.ReferenceScale / large.CachedBounds.DiagonalLength;
+            foreach (int v in large.VertexIndices()) large.SetVertex(v, mid + grow * (large.GetVertex(v) - mid));
             Planted("large_hull", "too_far", hulls.Select((h, i) => i == big ? large : h).ToList(), parts);
         }
         row["judge_ms"] = sw.ElapsedMilliseconds;
@@ -107,6 +110,7 @@ static partial class Program
                 if (w > 0.9)
                     inside.Add(p);
             }
+            inside.AddRange(solid.Vertices());     // (also finds a missing piece that is too small for the random points)
         }
 
         static double Volume(DMesh3 m)
@@ -124,6 +128,7 @@ static partial class Program
             int open = 0, bent = 0, outside = 0;
             double far = 0, partVolume = 0;
             var planes = new List<Vector4d[]>();
+            List<Vector2d> sizes = hulls.Select(h => MeshMeasurements.VolumeArea(h, h.TriangleIndices(), h.GetVertex)).ToList();
             for (int i = 0; i < hulls.Count; ++i) {
                 DMesh3 h = hulls[i];
                 if (!h.IsClosed()) open++;
@@ -146,17 +151,20 @@ static partial class Program
                 far = Math.Max(far, Farthest(h, parts[i]));
             }
             int uncovered = inside.Count(p => !planes.Any(q => q.All(n => n.x * p.x + n.y * p.y + n.z * p.z - n.w <= 1e-7 * diag)));
-            double overlap = 0;
+            double overlap = 0;     // of the smaller hull; touching hulls may overlap by the contact tolerance over their surface
             for (int i = 0; i < hulls.Count; ++i)
                 for (int j = i + 1; j < hulls.Count; ++j)
-                    if (hulls[i].CachedBounds.Intersects(hulls[j].CachedBounds))
-                        overlap = Math.Max(overlap, ClippedVolume(hulls[i], planes[j]));
+                    if (hulls[i].CachedBounds.Intersects(hulls[j].CachedBounds)) {
+                        double common = ClippedVolume(hulls[i], planes[j]), least = Math.Min(sizes[i].x, sizes[j].x);
+                        if (common > 1e-6 * least + 2e-8 * diag * Math.Min(sizes[i].y, sizes[j].y))
+                            overlap = Math.Max(overlap, common / least);
+                    }
             if (open > 0) found.Add(("hull_open", open));
             if (bent > 0) found.Add(("hull_not_convex", bent));
             if (outside > 0) found.Add(("part_outside", outside));
             if (Math.Abs(partVolume - volume) > 1e-6 * volume) found.Add(("part_volume", partVolume / volume - 1));
             if (uncovered > 0) found.Add(("uncovered", (double)uncovered / inside.Count));
-            if (overlap > 1e-6 * volume) found.Add(("overlap", overlap / volume));
+            if (overlap > 0) found.Add(("overlap", overlap));
             if (far > tau * (1 + 1e-6)) found.Add(("too_far", far / tau));
             return found;
         }
@@ -212,6 +220,7 @@ static partial class Program
                 }
                 if (next.Count == 0)
                     return 0;
+                rim = rim.Distinct().ToList();     // (every corner comes from several faces; kept, they multiply from cut to cut)
                 if (rim.Count > 2) {
                     Vector3d mid = Vector3d.Zero;
                     foreach (Vector3d r in rim) mid += r / rim.Count;

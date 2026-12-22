@@ -142,12 +142,14 @@ namespace geometry3Sharp.Tests
 
         // This cut leaves needles that cannot be repaired within the hull of the half: the cut reports how far a vertex left it, and
         // is taken only if no other plane does better.
-        [Fact]
-        public void CutBeyondTheHull_IsReported_AndTakenOnlyAsLastResort()
+        [Theory]
+        [InlineData(1)]
+        [InlineData(-1)]    // the vertex leaves the other half
+        public void CutBeyondTheHull_IsReported_AndTakenOnlyAsLastResort(int side)
         {
             DMesh3 torus = MeshConvexDecompositionReliabilityTests.Rotated(MeshConvexDecompositionTests.BuildTorus(10, 6, 1.0, 0.35), 11);
             Vector3d p = torus.GetVertex(13);
-            Vector3d normal = (torus.GetVertex(33) - p).Cross(torus.GetVertex(52) - p).Normalized;
+            Vector3d normal = side * (torus.GetVertex(33) - p).Cross(torus.GetVertex(52) - p).Normalized;
             double offset = normal.Dot(p);
             Assert.True(MeshConvexDecomposition.ExactPlaneCut(torus, normal, offset, out DMesh3 neg, out DMesh3 pos, out _, out string error, out double crossing), error);
             double over = Math.Max(neg.Vertices().Max(v => normal.Dot(v) - offset), pos.Vertices().Max(v => offset - normal.Dot(v)));

@@ -1241,6 +1241,21 @@ namespace geometry3Sharp.Tests
             Assert.All(signs, n => Assert.True(n > 5000));
         }
 
+        // The bound of the filter as derived in CONVEX_HULL_3D.md section 4: 64 u m1 m2 E, and no filter where the products can underflow.
+        [Fact]
+        public void PlaneFilterBound_IsTheDerivedOne()
+        {
+            var pts = new[] { new Vector3d(0, 0, 0), new Vector3d(0.25, -0.5, 0.125), new Vector3d(0.0625, 0.125, -0.25), new Vector3d(0.75, 0, 0) };
+            var kernel = new ConvexHull3.DoubleKernel(pts, 0, default(System.Threading.CancellationToken));
+            kernel.MakePlane(0, 1, 2, out ConvexHull3.FacePlane plane);
+            Assert.Equal(64 * 1.1102230246251565E-16 * 0.5 * 0.25 * 0.75, plane.Bound);
+            pts[1] *= ExactPoint3.ScaleB(1.0, -500);
+            pts[2] *= ExactPoint3.ScaleB(1.0, -500);
+            kernel = new ConvexHull3.DoubleKernel(pts, 0, default(System.Threading.CancellationToken));
+            kernel.MakePlane(0, 1, 2, out plane);
+            Assert.Equal(double.PositiveInfinity, plane.Bound);
+        }
+
         // Among equally far points the lowest index is the next apex: pinned by the triangles of a lattice without merging.
         [Fact]
         public void Lattice_TiesTakeTheLowestIndex()

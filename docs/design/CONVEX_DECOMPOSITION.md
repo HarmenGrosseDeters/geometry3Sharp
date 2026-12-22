@@ -95,7 +95,8 @@ code. Each rule below removes one cause; `MeshConvexDecompositionReliabilityTest
    step then split until a budget ended. Where the half does not get clean under this limit, the repair runs without it, and up to
    three further planes are tried before such a cut is taken.
 5. **`MaxHulls` after merging.** The split may reach `2 * MaxHulls`. The state at `MaxHulls` is kept; if the longer run fails or its
-   merged result is still too large, the run continues from there without further splits.
+   merged result is still too large, the run continues from there without further splits. An input
+   that needs more than `MaxHulls` therefore pays for both runs and ends in `BudgetExceeded` with the partial result.
 
 Cost: the parts and concavities of a probe piece are kept while its search runs, since the tree and the rollouts evaluate the same
 planes many times; the exact hull uses a plane filter ([CONVEX_HULL_3D.md](CONVEX_HULL_3D.md) section 4) and its exact volume is

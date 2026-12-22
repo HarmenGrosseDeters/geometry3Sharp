@@ -48,7 +48,7 @@ namespace g3
         /// <summary>Optional cap on input points (0 = unlimited). For <see cref="SourceMesh"/>, counts triangle-referenced vertices.</summary>
         public int MaxInputPoints = 0;
 
-        /// <summary>Optional cap on exact <c>Orient3d</c> calls (0 = unlimited).</summary>
+        /// <summary>Optional cap on orientation tests, those decided by the plane filter included (0 = unlimited).</summary>
         public long MaxOrient3dCalls = 0;
 
         /// <summary>Optional cooperative cancellation token checked during initial simplex search, Quickhull iterations, and facet merging.</summary>
@@ -80,7 +80,8 @@ namespace g3
 
         /// <summary>
         /// Exact hull volume rounded once to nearest IEEE-754 double via <see cref="ExactPoint3.ToDouble"/>. Computed on first access
-        /// (or by <see cref="ComputeExactVolume"/>): it takes longer than the hull itself.
+        /// (or by <see cref="ComputeExactVolume"/>) from <see cref="HullVertices"/> and <see cref="HullTriangles"/>, so do not change these arrays
+        /// before: it takes longer than the hull itself.
         /// </summary>
         public double Volume {
             get {
@@ -134,7 +135,7 @@ namespace g3
         double surfaceArea;
         volatile bool hasSurfaceArea;
 
-        /// <summary>Number of exact <c>Orient3d</c> evaluations performed during the most recent <see cref="Compute()"/> call.</summary>
+        /// <summary>Number of orientation tests, those decided by the plane filter included, during the most recent <see cref="Compute()"/> call.</summary>
         public long Orient3dCalls { get; private set; }
 
         /// <summary>Number of arbitrary-precision <see cref="BigInteger"/> fallback evaluations (always 0 for double-precision hulls).</summary>

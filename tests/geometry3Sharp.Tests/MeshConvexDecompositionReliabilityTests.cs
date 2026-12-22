@@ -151,6 +151,21 @@ namespace geometry3Sharp.Tests
             Assert.Equal(tooFew.InputVolume, tooFew.Pieces.Sum(p => p.PartVolume), 9);
         }
 
+        // If the longer run fails, the state at MaxHulls is still the result.
+        [Fact]
+        public void MaxHulls_FailureOfTheLongerRun_KeepsThePartialResult()
+        {
+            var cut = new ExactMeshBoolean(MeshConvexDecompositionTests.MakeBox(0, 0, 0, 3, 3, 0.1), MeshConvexDecompositionTests.MakeBox(1, 1, -1, 2, 2, 1), ExactMeshBoolean.Operations.Difference);
+            Assert.True(cut.Compute() && cut.RoundingClean, cut.Error);
+            int calls = 0;
+            var d = new MeshConvexDecomposition(cut.Result) { MaxHulls = 2, RankedPlanesTestHook = r => ++calls == 2 ? new List<MeshConvexDecomposition.CuttingPlane>() : r };
+            Assert.False(d.Compute());
+            Assert.Equal(2, calls);
+            Assert.Equal(ConvexDecompositionStatus.BudgetExceeded, d.Status);
+            Assert.Equal(2, d.Hulls.Count);
+            Assert.Equal(d.InputVolume, d.Pieces.Sum(p => p.PartVolume), 9);
+        }
+
         // Cuts through three vertices of a tilted torus leave needles on the cut. Their repair must not push a vertex over the cut plane:
         // the hulls of the halves would overlap there.
         [Theory]

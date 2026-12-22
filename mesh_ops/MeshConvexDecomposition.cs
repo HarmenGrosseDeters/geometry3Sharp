@@ -122,7 +122,7 @@ namespace gs
         /// <summary>Weight <c>k</c> on the volumetric concavity surrogate <c>R_v</c> in <c>max(H_b, k * R_v)</c> (default <c>0.3</c>).</summary>
         public double VolumeWeight { get; set; } = 0.3;
 
-        /// <summary>Maximum number of output convex hulls (default <c>64</c>), counted after merging: with <see cref="MergeHulls"/> the split may first make up to twice as many pieces. Exceeding this returns <see cref="ConvexDecompositionStatus.BudgetExceeded"/>.</summary>
+        /// <summary>Maximum number of output convex hulls (default <c>64</c>), counted after merging: with <see cref="MergeHulls"/> the split may first make up to twice as many pieces, and if that is not enough the run goes back to the state at this limit, which costs both times. Exceeding this returns <see cref="ConvexDecompositionStatus.BudgetExceeded"/>.</summary>
         public int MaxHulls { get; set; } = 64;
 
         /// <summary>Maximum binary cut recursion depth (default <c>16</c>). Exceeding this returns <see cref="ConvexDecompositionStatus.BudgetExceeded"/>.</summary>

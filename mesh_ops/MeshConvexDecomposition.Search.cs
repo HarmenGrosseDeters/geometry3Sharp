@@ -206,7 +206,7 @@ namespace gs
                 double cPos = ComputeProbeConcavity(pos, VolumeWeight, sampleN, computeHb: true).Concavity;
                 // Secondary balance term breaks exact ties deterministically (CoACD / V-HACD)
                 double balance = Math.Abs(neg.Volume - pos.Volume) / Math.Max(1e-18, neg.Volume + pos.Volume);
-                scores[i] = Math.Max(cNeg, cPos) + CutTerm(new[] { neg, pos }) + 1e-4 * tauWork * balance;
+                scores[i] = ConcavityWeight * Math.Max(cNeg, cPos) + CutTerm(new[] { neg, pos }) + 1e-4 * tauWork * balance;
                 valid[i] = true;
             }
 
