@@ -172,7 +172,8 @@ namespace gs
                 }
             }
             // the same lengths again from the triangulation of LiepaHoleFill, then that triangulation as it is (#2749)
-            int attempts = !guarded ? 1 : lengths.Count * (startFromLiepa ? 2 : 1) + (startFromLiepa && keepLiepa ? 1 : 0);
+            int attempts = !guarded ? 1 : startFromLiepa ? 2 * lengths.Count + 1 : lengths.Count;
+            liepaTriangles = null;
             for (int attempt = 0; attempt < attempts; ++attempt) {
                 ++AttemptCount;
                 FillTriangles = new int[0];
@@ -180,7 +181,7 @@ namespace gs
                 bool fromLiepa = attempt >= lengths.Count;
                 int fill_result;
                 if (attempt == 2 * lengths.Count)
-                    fill_result = fill_liepa(useLoop, true) ? 1 : 0;
+                    fill_result = fill_liepa(useLoop) ? 1 : 0;
                 else
                     fill_result = fill_once(useLoop, lengths[attempt % lengths.Count], fromLiepa);
                 if (fill_result == 0 && fromLiepa)
@@ -660,18 +661,26 @@ namespace gs
 
         // The fan of the first attempts joins every edge of the loop with the mean of its vertices: on a hole across an edge or a corner of the part that point can lie
         // off the surface, and the fan crosses itself or the mesh (#2749). The triangulation of LiepaHoleFill has the smallest largest dihedral angle and avoids the mesh.
-        // It is tried when no attempt from the fan is sound
+        // It is tried when no attempt from the fan is sound; when no remeshed fill is sound at all, that triangulation itself is the last attempt
         internal bool startFromLiepa = true;
-        // keep that triangulation itself, without vertices inside the hole, when no remeshed fill is sound
-        internal bool keepLiepa;
+        List<Index3i> liepaTriangles;       // (of the hole of this Apply(): made once, it is the same for every attempt)
 
-        // check: judge it as LiepaHoleFill does; false: the start of the remeshing, which is judged at its end
-        bool fill_liepa(EdgeLoop useLoop, bool check)
+        // fill the hole with the triangulation of LiepaHoleFill; it is not checked here but after the attempt, like every other fill
+        bool fill_liepa(EdgeLoop useLoop)
         {
-            LiepaHoleFill liepa = new LiepaHoleFill(Mesh, useLoop) { CheckFill = check };
-            if (liepa.Apply() == false)
-                return false;
-            FillTriangles = liepa.FillTriangles;
+            if (liepaTriangles == null) {
+                LiepaHoleFill liepa = new LiepaHoleFill(Mesh, useLoop) { CheckFill = false };
+                if (liepa.Apply() == false)
+                    return false;
+                FillTriangles = liepa.FillTriangles;
+                liepaTriangles = new List<Index3i>(FillTriangles.Length);
+                foreach (int tid in FillTriangles) liepaTriangles.Add(Mesh.GetTriangle(tid));
+            } else {
+                int gid = Mesh.AllocateTriangleGroup();
+                FillTriangles = new int[liepaTriangles.Count];
+                for (int i = 0; i < FillTriangles.Length; ++i)
+                    FillTriangles[i] = Mesh.AppendTriangle(liepaTriangles[i], gid);     // (the hole is as it was when the first call added them)
+            }
             FillVertices = new int[0];
             return true;
         }
@@ -687,7 +696,7 @@ namespace gs
             // step 1: do stupid hole fill
             int[] first;
             if (fromLiepa) {
-                if (fill_liepa(useLoop, false) == false)
+                if (fill_liepa(useLoop) == false)
                     return 0;
                 first = FillTriangles;
             } else {
@@ -833,7 +842,7 @@ namespace gs
                 InitialRemeshPasses = InitialRemeshPasses, RemeshBeforeSmooth = RemeshBeforeSmooth, RemeshAfterSmooth = RemeshAfterSmooth,
                 ConfigureRemesherF = ConfigureRemesherF, EnableLaplacianSmooth = EnableLaplacianSmooth, SmoothSolveIterations = SmoothSolveIterations,
                 ConstrainToHoleInterior = true, VolumeGuard = 0, FallBackToConstrained = false, declineSlivers = true, mendSlivers = mendSlivers,
-                startFromLiepa = startFromLiepa, keepLiepa = startFromLiepa
+                startFromLiepa = startFromLiepa
             };
         }
 
