@@ -199,6 +199,11 @@ namespace geometry3Sharp.Tests
             Assert.True(inside(0));
             Assert.True(inside(0.9 * op.Rounding.MaxLength));
             Assert.False(inside(1.1 * op.Rounding.MaxLength));
+            // several pieces of one part are added up: each 0.75 % of it, together 1.5 %
+            info.MeasuredVolume = -0.015;
+            Assert.False(inside(0));
+            op.Rounding.RemovedComponentInfos.Add(new MeshRoundingRepair.RemovedComponentInfo { Resolvable = true, Bounds = info.Bounds, MeasuredBefore = true, MeasuredVolume = 0.015 });
+            Assert.True(inside(0));
             // a loose triangle encloses nothing that could be lost
             var loose = new DMesh3();
             loose.AppendTriangle(loose.AppendVertex(new Vector3d(4, 4, 4)), loose.AppendVertex(new Vector3d(8, 8, 4)), loose.AppendVertex(new Vector3d(8, 8, 8)));
