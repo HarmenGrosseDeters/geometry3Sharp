@@ -1748,7 +1748,8 @@ namespace gs
         }
 
         // this instance takes the outputs and state of a retry that passed (every field of the copy but the ones that belong to the run as a whole)
-        void adopt_retry(MeshRobustRepair c)
+        // phasePrefix: before the names of the retry's phases
+        void adopt_retry(MeshRobustRepair c, string phasePrefix)
         {
             var phases = PhaseMilliseconds;
             var timer = phase_timer;
@@ -1760,7 +1761,7 @@ namespace gs
             long work = RetryCountedWork;
             long prior = retryPriorWork;
             foreach (var kv in c.PhaseMilliseconds)
-                add_phase("retry" + c.wrapAlphaScale + "_" + kv.Key, kv.Value);
+                add_phase(phasePrefix + kv.Key, kv.Value);
             c.PhaseMilliseconds = phases;
             c.phase_timer = timer;
             c.applyCache = cache;
@@ -1799,7 +1800,7 @@ namespace gs
                 if (passed) {
                     c.WrapAlphaEscalation = factor;
                     c.ResultReason = "";
-                    adopt_retry(c);
+                    adopt_retry(c, "retry" + factor + "_");
                     return true;
                 }
                 // (a retry that is kept counts as the result; a carried one did not run the solidify again: its nodes are counted once, with the first attempt)
@@ -1951,7 +1952,15 @@ namespace gs
             MeshRobustRepair c = retry_instance(input, coreInputWasGiven, 1);
             c.sceneLimits = true;
             bool ok = c.apply_core();
-            adopt_retry(c);
+            // (the phases of the attempt before become "partlimits_" + name; the pre_ steps before the stages stay)
+            foreach (string name in new List<string>(PhaseMilliseconds.Keys)) {
+                if (name.StartsWith("pre_", StringComparison.Ordinal) || name.StartsWith("attempt1_", StringComparison.Ordinal))
+                    continue;
+                add_phase("partlimits_" + name, PhaseMilliseconds[name]);
+                PhaseMilliseconds.Remove(name);
+            }
+            adopt_retry(c, "");
+            phase_timer.Restart();     // (the time of the copy is in its phases)
             return ok;
         }
 
