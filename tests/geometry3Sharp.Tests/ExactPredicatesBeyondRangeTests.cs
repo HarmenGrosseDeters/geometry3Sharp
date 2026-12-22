@@ -70,14 +70,14 @@ namespace geometry3Sharp.Tests
                 return s;
             };
             // Warm-up, then a few measured runs (issue #1074). The runtime sometimes allocates on the calling thread by itself, once, in
-            // one call of one run (seen with the quick JIT off: 2000 and 936 bytes; see also AllocationProbe, #2953). A predicate that
-            // allocates does so again for the same input, so the test fails when one call allocates in two runs, or every run allocates.
+            // one call of one run (seen with the quick JIT off: 2000 and 936 bytes; see also AllocationProbe, #2953). So one allocating
+            // call in all measured runs together passes; a second one, or an allocation in every run, fails.
             int first = run();      // (compiles the path)
             first = run();
             long least = long.MaxValue;
             long[] bytesPerRun = new long[MeasuredRuns];
-            int[] runsAllocating = new int[perCall.Length];
-            int repeated = 0;
+            var allocating = new System.Text.StringBuilder(perCall.Length);
+            int allocatingCalls = 0;
             int attempts = 0, gc0 = GC.CollectionCount(0), gc2 = GC.CollectionCount(2);
 #if NET6_0_OR_GREATER
             long jitAll = System.Runtime.JitInfo.GetCompiledMethodCount(false);
@@ -91,15 +91,15 @@ namespace geometry3Sharp.Tests
                 bytesPerRun[attempts++] = allocated;
                 least = Math.Min(least, allocated);
                 for (int i = 0; i < perCall.Length; ++i)
-                    if (perCall[i] != 0 && ++runsAllocating[i] == 2)
-                        repeated++;
+                    if (perCall[i] != 0 && ++allocatingCalls <= 20)
+                        allocating.Append("run ").Append(attempts).Append(" call ").Append(i).Append(": ").Append(perCall[i]).Append(", ");
             }
 #if !NET
-            repeated = 0;        // .NET Framework: the counter moves in allocation quanta, which a call can hit in any run
+            allocatingCalls = 0;        // .NET Framework: the counter moves in allocation quanta, which a call can hit in any run
 #endif
-            if (least != 0 || repeated != 0) {
+            if (least != 0 || allocatingCalls > 1) {
                 var sb = new System.Text.StringBuilder();
-                sb.Append($"calls that allocated in two runs: {repeated}; bytes per run (thread {Environment.CurrentManagedThreadId}): ")
+                sb.Append($"calls that allocated: {allocatingCalls}; bytes per run (thread {Environment.CurrentManagedThreadId}): ")
                   .Append(string.Join(", ", bytesPerRun.Take(attempts))).Append(" bytes; GC counts gen0/gen2 +")
                   .Append(GC.CollectionCount(0) - gc0).Append("/+").Append(GC.CollectionCount(2) - gc2);
 #if NET6_0_OR_GREATER
@@ -107,9 +107,7 @@ namespace geometry3Sharp.Tests
 #endif
                 sb.Append("; coverage instrumentation (coverlet Tracker type): library ").Append(HasCoverletTracker(typeof(ExactPredicates).Assembly))
                   .Append(", tests ").Append(HasCoverletTracker(typeof(ExactPredicatesBeyondRangeTests).Assembly))
-                  .Append("; calls that allocated in the last run (index: bytes; 0-199 Orient3d, then Orient2d/InCircle pairs): ");
-                for (int i = 0; i < perCall.Length; ++i)
-                    if (perCall[i] != 0) sb.Append(i).Append(": ").Append(perCall[i]).Append(", ");
+                  .Append("; the first of those calls (0-199 Orient3d, then Orient2d/InCircle pairs): ").Append(allocating);
                 Assert.Fail(sb.ToString());
             }
         }
