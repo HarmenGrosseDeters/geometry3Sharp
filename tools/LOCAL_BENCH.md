@@ -1,0 +1,41 @@
+# Real-data runs on your own machine
+
+`tools/local_bench.py` runs a measurement on Linux or WSL instead of on GitHub runners. It calls the same scripts as the
+workflow, so the rows have the same form, and the script's `summary` reads the result file.
+
+## Once
+
+In the WSL terminal (not on a Windows drive: builds there are slow):
+
+```
+git clone https://github.com/HarmenGrosseDeters/geometry3Sharp.git ~/geometry3Sharp
+sudo apt-get update && sudo apt-get install -y git dotnet-sdk-10.0
+```
+
+## A run
+
+Each pull request that wants a run has a block to copy. It has this form:
+
+```
+cd ~/geometry3Sharp && git pull -q && python3 tools/local_bench.py <run> --ref <commit> ...
+```
+
+- Runs: `repair-fidelity` (`repair-fidelity-thingi.yml`), `hollow` (several library versions, `--arms name=commit,...`).
+- `--check` only checks the machine and says what is missing and how many models run at a time.
+- Ctrl+C stops; the same command continues. Keep the laptop on mains power and switch off standby.
+- At the end it prints the path of one result file in `~/g3bench/`. Upload that file. `rm -rf ~/g3bench` frees the rest.
+
+## What it does to the machine
+
+Each model gets 4 threads, like on a runner, and 4 logical CPUs stay free; the processes run at low priority. A model over
+12 GB (`--mem-gb`) or over its time limit is stopped, and it runs once more alone at the end, so that the load of the other
+models does not decide a verdict. The models are fetched into the work folder and deleted when the run ends.
+
+## What the result file holds
+
+Model ids, numbers, the commit, CPU model, core count, memory and the canary result. No meshes, paths, user or machine
+names. A run whose canary says `INVALID RUN` does not count.
+
+Verdicts (right or wrong, clean or not) count like a runner's. Times do not: the CPU mixes fast and slow cores, WSL cannot
+pin a process to the fast ones, and a laptop throttles. `--jobs 1` with two arms (run alternately, model by model) gives a
+rough comparison of two versions; speed numbers come from GitHub runners.
