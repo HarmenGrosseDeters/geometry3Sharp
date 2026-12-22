@@ -317,7 +317,7 @@ public sealed class UsabilityTests
     {
         DMesh3 roof = Roof(scale);
         WrapCorrection.Result r = WrapCorrection.Try(roof);
-        Assert.Equal(("", true), (r.Reason, r.VisibleKept));
+        Assert.Equal(("", true, true), (r.Reason, r.VisibleKept, r.VisibleKeptStrict));
         PrintableCheck.Result judged = Judge(roof, r.Part!);
         Assert.True(judged.Printable, judged.Reason);
         double unit = scale == 2.0 ? 1 : 20 * scale / 100;
@@ -334,8 +334,77 @@ public sealed class UsabilityTests
         WrapCorrection.Result r = WrapCorrection.Try(part);
         Assert.Null(r.Part);
         Assert.Contains(r.Reason, new[] { "shape_lost", "detail_lost" });
-        Assert.False(r.VisibleKept);
+        Assert.False(r.VisibleKept || r.VisibleKeptStrict);
         Assert.Equal("wrap:Cancelled", WrapCorrection.Try(part, budgetSeconds: 0).Reason);
+    }
+
+    [Theory]
+    [InlineData(0.15, 1, true)]
+    [InlineData(0.3, 1, false)]
+    public void WrapCorrection_TellsHiddenSurfaceInBothReadings(double width, int count, bool strict)
+    {
+        // wells of 15 mm that the skin closes: 64 directions see only their mouth, 2,048 see deeper
+        DMesh3 body = Box(0, 0, 0, 20, 20, 20);
+        for (int i = 0; i < count; ++i)
+            body = Bool(body, Box(5 + 6 * i, 10, 5, 5 + 6 * i + width, 10 + width, 30), ExactMeshBoolean.Operations.Difference);
+        WrapCorrection.Result r = WrapCorrection.Try(body), without = WrapCorrection.Try(body, strict: false);
+        Assert.Equal((true, false), (without.VisibleKept, without.VisibleKeptStrict));
+        Assert.Equal((true, "shape_lost", true, strict), (r.Part == null, r.Reason, r.VisibleKept, r.VisibleKeptStrict));
+    }
+
+    [Fact]
+    public void WrapCorrection_OtherLimitsAndFinerSkins()
+    {
+        DMesh3 cube = Box(0, 0, 0, 40, 40, 40);
+        PrintableCheck.Result good = Judge(cube, cube), lost = good with { Reason = "shape_lost" };
+        Assert.True(WrapCorrection.KeepsTheVisible(lost));
+        Assert.False(WrapCorrection.KeepsTheVisible(lost with { ResultNearInput = 0.94 }));
+        Assert.False(WrapCorrection.KeepsTheVisible(lost with { ThinArea = 0.06 }));
+        Assert.False(WrapCorrection.KeepsTheVisible(lost with { VisibleKept = 0.998 }));
+        Assert.False(WrapCorrection.KeepsTheVisible(lost with { VisibleKeptFine = double.NaN }));
+        Assert.True(WrapCorrection.FinerMayHelp(good with { Reason = "detail_lost" }));
+        Assert.True(WrapCorrection.FinerMayHelp(lost with { VisibleKeptFine = 0.98 }));
+        Assert.False(WrapCorrection.FinerMayHelp(lost));
+        Assert.False(WrapCorrection.FinerMayHelp(lost with { VisibleKept = 0.9, VisibleKeptFine = 0.9 }));
+        Assert.False(WrapCorrection.FinerMayHelp(good with { Reason = "too_thin" }));
+        Assert.True(WrapCorrection.FinerMayHelp(good with { Reason = "too_thin", VisibleKeptFine = 0.98 }));
+    }
+
+    [Fact]
+    public void WrapCorrection_WhichSkinsRunAndWhichOneCounts()
+    {
+        DMesh3 cube = Box(0, 0, 0, 5, 5, 5);
+        PrintableCheck.Result good = Judge(cube, cube), hidden = good with { Reason = "shape_lost" }, fine = hidden with { VisibleKeptFine = 0.98 },
+            coarse = hidden with { VisibleKept = 0.9, VisibleKeptFine = 0.9 }, detail = good with { Reason = "detail_lost" };
+
+        // (the skins that ran, the reason, printable, normal, strict)
+        Assert.Equal((1, "", true, true, true), Run([good]));
+        Assert.Equal((2, "", true, true, true), Run([fine, good]));             // only visible fine detail is missing: a finer skin
+        Assert.Equal((2, "", true, true, true), Run([detail, good]));
+        Assert.Equal((1, "shape_lost", false, true, true), Run([hidden, good]));   // what is hidden, or lost at large, stays so
+        Assert.Equal((1, "shape_lost", false, false, false), Run([coarse, good]));
+        Assert.Equal((2, "shape_lost", false, true, true), Run([detail, coarse]));  // the first skin kept all that is visible: it counts, and is the one looked at
+        Assert.Equal((1, "", true, true, false), Run([good], strictFine: 0.98));    // both limits of the strict reading
+        Assert.Equal((1, "", true, true, false), Run([good], strictCoarse: 0.99));
+        Assert.Equal((1, "", true, true, false), Run([good], strictFine: double.NaN));
+
+        (int, string, bool, bool, bool) Run(PrintableCheck.Result[] verdicts, double strictCoarse = 1, double strictFine = 1)
+        {
+            var skins = new System.Collections.Generic.List<DMesh3>();
+            DMesh3 looked = null;
+            WrapCorrection.Result r = WrapCorrection.Try(cube, double.NaN, 60, 0, skin =>
+            {
+                skins.Add(skin);
+                return verdicts[skins.Count - 1];
+            }, (skin, _) =>
+            {
+                looked = skin;
+                return [strictCoarse, strictFine];
+            });
+            if (r.VisibleKept) Assert.Same(skins[System.Array.FindLastIndex(verdicts, skins.Count - 1, v => WrapCorrection.KeepsTheVisible(v))], looked);
+            else Assert.Null(looked);
+            return (skins.Count, r.Reason, r.Part != null, r.VisibleKept, r.VisibleKeptStrict);
+        }
     }
 
     [Fact]
@@ -423,6 +492,19 @@ public sealed class UsabilityTests
         double[] kept = VisibleSurface.Kept(body, Box(0, 0, 0, 40, 40, 39), [0.5, 1.5]);
         Assert.InRange(kept[0], 0.8, 0.84);
         Assert.Equal(1.0, kept[1]);
+    }
+
+    [Fact]
+    public void VisibleSurface_ALostNarrowWellIsNotHidden()
+    {
+        // 4 x 4 mm wide and 30 mm deep: its lower half is visible from less than 1 of 64 directions, but it is visible
+        DMesh3 body = Box(0, 0, 0, 40, 40, 40), well = Bool(body, Box(18, 18, 10, 22, 22, 50), ExactMeshBoolean.Operations.Difference);
+        double area = 6 * 1600 + 4 * 4 * 30, lost = area - VisibleSurface.Kept(well, body, [0.1], strict: true)[0] * area;
+        Assert.InRange(lost, 440, 500);
+        Assert.InRange(area - VisibleSurface.Kept(well, body, [0.1])[0] * area, 150, 300);
+        double[] both = VisibleSurface.Kept(well, body, [25, 0.1], strict: true);   // (what only the smaller tolerance misses is looked at too)
+        Assert.Equal(1.0, both[0]);
+        Assert.InRange(area - both[1] * area, 440, 500);
     }
 
     [Fact]
