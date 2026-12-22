@@ -47,7 +47,7 @@ They share no code with the features.
 - `hole`: clean, the same shells, nothing changed outside the hole (the default `SmoothedHoleFill` remeshes around it: there nothing
   beyond 6 rings of triangles), and the fill no farther from the removed surface than the heights in the hole differ.
 - `round`: 20,000 points, inside exactly where the signed distance to the ground is below the offset, within `BandDeviation`; and
-  one vertex of every separate piece lies at the offset distance.
+  one vertex of every separate piece lies at the offset distance, on the right side.
 - `deform`: finite, the same triangles, exact handles, and motions with a known answer. Biharmonic: an own dense solution of the same problem
   (within 1e-6 m). ARAP: no vertex moves more than 1.5 times as far as the push, and an own minimisation of the same energy gains at most
   0.1 %. Crossings are counted, not judged.

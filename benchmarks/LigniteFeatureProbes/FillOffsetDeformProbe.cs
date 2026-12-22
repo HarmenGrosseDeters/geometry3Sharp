@@ -67,10 +67,11 @@ static partial class Program
         return o;
     }
 
-    /// <summary> one vertex of every component of the result lies at the distance d from the ground, so no piece is there that does not belong there, however small </summary>
-    static bool PiecesAt(DistanceOracle dist, DMesh3 result, double d, double tol)
+    /// <summary> one vertex of every component of the result lies at the distance d from the ground, on the right side of it, so no piece is there that does not belong there, however small </summary>
+    static bool PiecesAt(DMesh3 solid, DistanceOracle dist, DMesh3 result, double d, double tol)
     {
-        var cc = new MeshConnectedComponents(result); cc.FindConnectedT(); return cc.Components.All(c => Math.Abs(dist.Distance(result.GetVertex(result.GetTriangle(c.Indices[0]).a)) - Math.Abs(d)) <= tol);
+        var cc = new MeshConnectedComponents(result); cc.FindConnectedT(); var ins = new ColumnOracle.Inside(solid);
+        return cc.Components.All(c => { var p = result.GetVertex(result.GetTriangle(c.Indices[0]).a); return Math.Abs((ins.At(p, out _) ? -1 : 1) * dist.Distance(p) - d) <= tol; });
     }
 
     static void RoundOffsetGround(Ground g)
@@ -79,8 +80,8 @@ static partial class Program
         foreach (double d in new[] { 1.0, -1.0 }) {
             var op = new MeshOffset(g.Mesh, d); var sw = Stopwatch.StartNew(); bool ok = op.Compute() && op.ResultStatus == MeshOffset.Status.Success; double ms = sw.Elapsed.TotalMilliseconds, tol = Math.Min(0.15, op.BandDeviation) + 1e-6;
             var o = ok ? JudgeRound(g.Mesh, dist, op.Result, d, tol, 20000, 4) : null; string clean = ok ? Clean(op.Result) : "";
-            var extra = ok ? new DMesh3(op.Result) : null; if (ok) { var bb = op.Result.GetBounds(); MeshEditor.Append(extra, Moved(BoxMesh(BoxPts(0, 0, 0, 0.2, 0.2, 0.2)), new Vector3d(bb.Center.x, bb.Center.y, bb.Max.z + 2))); } bool pieces = ok && PiecesAt(dist, op.Result, d, tol);
-            bool seen = ok && !PiecesAt(dist, extra, d, tol) && !JudgeRound(g.Mesh, dist, op.Result, 1.25 * d, tol, 20000, 4).Right && !JudgeRound(g.Mesh, dist, op.Result, 0.75 * d, tol, 20000, 4).Right && !JudgeRound(g.Mesh, dist, new DMesh3(), d, tol, 20000, 4).Right && !JudgeRound(g.Mesh, dist, g.Mesh, d, tol, 20000, 4).Right;
+            var extra = ok ? new DMesh3(op.Result) : null; if (ok) { var bb = op.Result.GetBounds(); MeshEditor.Append(extra, Moved(BoxMesh(BoxPts(0, 0, 0, 0.2, 0.2, 0.2)), new Vector3d(bb.Center.x, bb.Center.y, bb.Max.z + 2))); } bool pieces = ok && PiecesAt(g.Mesh, dist, op.Result, d, tol);
+            bool seen = ok && !PiecesAt(g.Mesh, dist, extra, d, tol) && !JudgeRound(g.Mesh, dist, op.Result, 1.25 * d, tol, 20000, 4).Right && !JudgeRound(g.Mesh, dist, op.Result, 0.75 * d, tol, 20000, 4).Right && !JudgeRound(g.Mesh, dist, new DMesh3(), d, tol, 20000, 4).Right && !JudgeRound(g.Mesh, dist, g.Mesh, d, tol, 20000, 4).Right;
             Row(new { kind = "round-offset", verdict = Verdict("round offset", ok, ok && o.Right && pieces && clean == "", seen && o.Decides), g.Id, g.Class, ground = g.Kind, d, status = op.ResultStatus.ToString(), ms = Math.Round(ms), tris = op.Result?.TriangleCount ?? 0, clean, judge = o?.ToString() ?? "", undecidedShare = o?.UndecidedShare, pieces, op.BandCertified, op.BandDeviation, op.SelfIntersectionFree, cell = op.UsedCellSize, shells = ok ? Shells(op.Result).ToString() : "" });
         }
     }
