@@ -12,8 +12,8 @@ namespace geometry3Sharp.Tests
     /// </summary>
     public class MeshOffsetNotResolvedTests : IDisposable
     {
-        // these tests are about what the grids decide; the proof on cubes before them would answer most of the empty cases (MeshOffsetEmptyProofTests)
-        public MeshOffsetNotResolvedTests() { MeshOffset.SkipCubeProofForTests = true; }
+        // (tests of what the grids decide switch off the proof on cubes, which would give Empty before them: MeshOffsetEmptyProofTests)
+        static void GridsAlone() { MeshOffset.SkipCubeProofForTests = true; }
         public void Dispose() { MeshOffset.SkipCubeProofForTests = false; }
 
         static DMesh3 Box() => new TrivialBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(0.5, 0.35, 0.25)) }.Generate().MakeDMesh();
@@ -111,6 +111,7 @@ namespace geometry3Sharp.Tests
         [InlineData(0.12, 200000)]
         public void NearLimitEmpty_CostsAtMostOneRefinement(double relativeCellSize, long maxRefinementNodes)
         {
+            GridsAlone();
             var op = new MeshOffset(Box(), -0.252) { MaxStoredNodes = 1, RetryAtSuggestedCell = false, RelativeCellSize = relativeCellSize, MaxRefinementNodes = maxRefinementNodes };
             Assert.False(op.Compute());
             Assert.Equal(MeshOffset.Status.NotResolved, op.ResultStatus);
@@ -156,6 +157,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void BeyondThePart_ByLessThanTheBound_IsNotResolved_ThenEmptyWhenRefinedFurther()
         {
+            GridsAlone();
             var two = new MeshOffset(Box(), -0.26) { RetryAtSuggestedCell = false };
             Assert.False(two.Compute());
             Assert.Equal(MeshOffset.Status.NotResolved, two.ResultStatus);
@@ -217,6 +219,7 @@ namespace geometry3Sharp.Tests
         [InlineData(-0.26)]      // nothing is left: Empty
         public void RetryAtSuggestedCell_GivesTheRunAtTheSuggestedCell(double d)
         {
+            GridsAlone();
             var off = new MeshOffset(Box(), d) { MaxStoredNodes = 1, RetryAtSuggestedCell = false, MaxRefinementNodes = 100000 };
             Assert.False(off.Compute());
             Assert.Equal(MeshOffset.Status.NotResolved, off.ResultStatus);
@@ -295,6 +298,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void RetryAtSuggestedCell_RunsOnce()
         {
+            GridsAlone();
             double d = -0.26, first = 0.25 * Math.Abs(d);
             var op = new MeshOffset(Box(), d) { MaxCellRefinements = 0 };
             Assert.False(op.Compute());
@@ -309,6 +313,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void RetryAtSuggestedCell_AfterALimitedHalving_IsNotReportedAsLimited()
         {
+            GridsAlone();
             double d = -0.2525, first = 0.25 * Math.Abs(d);
             var op = new MeshOffset(Box(), d) { MaxStoredNodes = 1, MaxRefinementNodes = 100000 };      // one halving runs (46k nodes), the second does not
             Assert.False(op.Compute());
@@ -372,6 +377,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void GroupB_SharpRidge_AtTwiceDistance_PinsNotResolvedVsEmptyWithRetry()
         {
+            GridsAlone();
             const double L = 0.15, W = 0.4;
             var ridge = new DMesh3();
             int v0 = ridge.AppendVertex(new Vector3d(-L, -W, 0.0));

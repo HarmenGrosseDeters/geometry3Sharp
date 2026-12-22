@@ -543,7 +543,7 @@ namespace gs
                 // first the search on cubes: where it proves that nothing is left, no finer grid is needed for it (#3201)
                 if (d < 0 && allowHalving && !cubesTried && !SkipCubeProofForTests) {
                     cubesTried = true;
-                    bool empty = no_point_deeper_than(tree, mesh.CachedBounds, ad, CancelF, Math.Min(EmptyProofMaxEvaluations, (long)(2 * emptyDenseCount)), UseParallel, ref EmptyProofEvaluations);
+                    bool empty = no_point_deeper_than(tree, mesh.CachedBounds, ad, CancelF, (long)Math.Min(EmptyProofMaxEvaluations, 2 * emptyDenseCount), UseParallel, ref EmptyProofEvaluations);
                     phase("emptycubes");
                     if (CancelF()) { fail(Status.Cancelled); return false; }
                     if (empty) {

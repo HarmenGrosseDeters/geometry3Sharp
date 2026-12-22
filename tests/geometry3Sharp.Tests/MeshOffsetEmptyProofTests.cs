@@ -96,6 +96,55 @@ namespace geometry3Sharp.Tests
                 Assert.True(Proof(m, radius * (1 + above), out long n), "no proof at " + (1 + above) + " of the radius, " + n + " cubes");
         }
 
+        // the octahedron |x| + |y| + |z| <= 1 with its centre at (0, 0, H / 2), and four small boxes that set the root cube to [-H, H]^3 and so the centres of the cubes
+        static DMesh3 Octahedron(double H)
+        {
+            var m = new DMesh3();
+            var o = new Vector3d(0, 0, 0.5 * H);
+            foreach (Vector3d v in new[] { Vector3d.AxisX, Vector3d.AxisY, -Vector3d.AxisX, -Vector3d.AxisY, Vector3d.AxisZ, -Vector3d.AxisZ })
+                m.AppendVertex(o + v);
+            for (int i = 0; i < 4; ++i) {
+                m.AppendTriangle(i, (i + 1) % 4, 4);
+                m.AppendTriangle((i + 1) % 4, i, 5);
+            }
+            foreach (Vector3d c in new[] { new Vector3d(H - 0.05, 0, 0), new Vector3d(0.05 - H, 0, 0), new Vector3d(0, 0, H - 0.05), new Vector3d(0, 0, 0.05 - H) })
+                MeshEditor.Append(m, new TrivialBox3Generator { Box = new Box3d(c, 0.05 * Vector3d.One) }.Generate().MakeDMesh());
+            return m;
+        }
+
+        // its inscribed ball (radius 1 / sqrt(3)) is centred at the corner of the cubes, so the bounds are tight there: the smallest error of a bound gives a wrong proof
+        [Theory]
+        [InlineData(2.6666666289989993, 1.7e-8)]     // with the root of the squared distance: proven, wrongly
+        [InlineData(2.664, 1e-4)]
+        [InlineData(2.664, 0.02)]
+        public void TightAtTheCornerOfTheCubes_NoWrongProof(double H, double below)
+        {
+            DMesh3 m = Octahedron(H);
+            Assert.True(m.IsClosed());
+            Assert.False(Proof(m, (1 - below) / Math.Sqrt(3), out _));
+            Assert.True(Proof(m, 1.01 / Math.Sqrt(3), out _));
+        }
+
+        [Fact]
+        public void TightAtTheCornerOfTheCubes_TheOffsetIsNotEmpty()
+        {
+            var op = new MeshOffset(Octahedron(2.6666666289989993), -0.5773502634161232) { RelativeCellSize = 0.5, MaxCellRefinements = 0, RetryAtSuggestedCell = false };
+            op.Compute();
+            Assert.Equal(MeshOffset.Status.NotResolved, op.ResultStatus);
+            Assert.False(op.EmptyByCubes);
+        }
+
+        // the deepest places are at the two ends of the box of the input
+        [Fact]
+        public void DeepestAtTheEndsOfTheBox_AreInTheRootCube()
+        {
+            DMesh3 m = Box(0.9, 0.02, 0.02);
+            foreach (double x in new[] { -0.96, 0.96 })
+                MeshEditor.Append(m, new TrivialBox3Generator { Box = new Box3d(new Vector3d(x, 0, 0), 0.04 * Vector3d.One) }.Generate().MakeDMesh());
+            Assert.False(Proof(m, 0.039, out _));
+            Assert.True(Proof(m, 0.041, out _));
+        }
+
         // the same cubes on one thread and on several, on repeated runs, and in every frame with a scale of 2^k
         [Fact]
         public void SameCubes_ParallelRepeatedAndScaled()

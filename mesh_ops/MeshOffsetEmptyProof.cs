@@ -37,9 +37,9 @@ namespace gs
         {
             Vector3d mid = 0.5 * box.Min + 0.5 * box.Max;
             double half = 0.5 * box.MaxDim;
-            if (!(half > 0) || !(ad > 0))
+            if (!(half > 0) || !(ad > 0) || maxEvaluations < 1)
                 return false;
-            // the distances and centres are off by a few ulps of the coordinates
+            // the distances to the closest points and the centres are off by a few ulps of the coordinates
             double reach = half + Math.Max(mid.MaxAbs, half);
             double margin = 1e-12 * reach;
             double smallest = ad / (1 << EmptyProofDepth);
@@ -47,7 +47,7 @@ namespace gs
             var next = new List<Vector3d>();
             for (long used = 0; level.Count > 0; half *= 0.5) {
                 used += level.Count;
-                if (used > maxEvaluations || half < smallest)
+                if (half < smallest)
                     return false;
                 evaluations += level.Count;
                 double R = Math.Sqrt(3) * half * (1 + 1e-12), h = half;
@@ -69,6 +69,12 @@ namespace gs
                 if (found != 0)
                     return false;
                 next.Clear();
+                long splits = 0;
+                for (int i = 0; i < level.Count; ++i)
+                    if (verdict[i] > 0)
+                        ++splits;
+                if (used + 8 * splits > maxEvaluations)
+                    return false;
                 for (int i = 0; i < level.Count; ++i)
                     if (verdict[i] > 0)
                         for (int k = 0; k < 8; ++k)
@@ -80,7 +86,8 @@ namespace gs
 
         static sbyte examine_cube(DMeshAABBTree3 tree, Vector3d c, double half, double R, double ad, double margin)
         {
-            double u = tree.FindNearestTriangle(c, out double dsq) != DMesh3.InvalidID ? Math.Sqrt(dsq) : double.MaxValue;
+            // (not the root of the squared distance of FindNearestTriangle: that cancels near the surface and can be 1e-9 of a triangle's size too small)
+            tree.FindNearestTriangleByClosestPoint(c, out double u);
             if (u + R + margin < ad)
                 return 0;
             bool clear = u >= R + margin;
