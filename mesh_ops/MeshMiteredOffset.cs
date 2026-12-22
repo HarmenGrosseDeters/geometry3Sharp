@@ -35,7 +35,7 @@ namespace gs
     /// normal range; coordinates with |v - origin| &lt; 2^(scaleExp - 1022) underflow in ScaleB).
     /// Output verification: when <see cref="SafeRounding"/> is true, the boolean runs with strict rounding tied to Distance
     /// (`min(1e-5, 0.05 * Distance / diag)`), every result vertex distance to the input is verified within
-    /// `[0.90 * Distance, MiterLimit * sqrt(3) * 1.05 * Distance]` (with DoubleSided flat rim vertices exempted along
+    /// `[0.95 * Distance, MiterLimit * sqrt(3) * 1.05 * Distance]` (with DoubleSided flat rim vertices exempted along
     /// open boundary edges), and the returned world-coordinate mesh is verified closed, 2-manifold, positively oriented,
     /// and free of degenerate triangles and crossing self-intersections (exact touching contacts where offset shells meet
     /// are split into manifold pairs and counted in <see cref="Contacts"/>).
@@ -337,11 +337,17 @@ namespace gs
             return Cancellation.IsCancellationRequested;
         }
 
+        internal const string RoundedOffsetAdvice = " (gs.MeshOffset is an alternative: it rounds the edges instead of mitering them)";
+
         OffsetStatus fail(OffsetStatus status, string error)
         {
             Result = null;
             Status = status;
             Error = error ?? "";
+            // a valid request the operation cannot do: name the other offset (advice only, nothing switches to it; not for DoubleSided,
+            // whose open sheets MeshOffset refuses)
+            if ((status == OffsetStatus.Failed || status == OffsetStatus.BudgetExceeded) && Mode != OffsetModes.DoubleSided)
+                Error += RoundedOffsetAdvice;
             return status;
         }
 
@@ -1943,12 +1949,12 @@ namespace gs
         // input from a generator is not exactly convex: the cone of #1806 (float radii) has quads that are planar only up to 1e-14, a rotated or UTM-shifted box up to the
         // ulp of its coordinates, and an exact test would send every such input to the general path. A solid convex within tau has reflex edges of depth at most tau; the
         // general path would add wedges of that size to an otherwise identical shell, so the inset differs by O(tau), far below the 5 % of d that the rounding repair may move
-        // vertices and the 10 % of d of the distance check that every fast result passes. The test costs faces times vertices exact predicates, bounded by
+        // vertices and the 5 % of d of the distance check that every fast result passes. The test costs faces times vertices exact predicates, bounded by
         // ConvexInsetCheckBudget (about 4 million, 0.2 s); a larger solid takes the general path. Coplanar neighbouring faces are allowed.
         //
         // Soundness of the tolerance, in one place: the general path's shell for such an input is the fast path's plus wedges at the reflex edges (depth <= tau = 1e-3 d), so
         // the exact insets differ by O(tau); the welds move a vertex by at most 1e-3 d; both are far below the 5 % of d that the rounding repair of the general path may
-        // move vertices and the 10 % of d of the distance window that the fast result must pass as well. A nearly convex input can therefore get another triangulation
+        // move vertices and the 5 % of d of the distance window that the fast result must pass as well. A nearly convex input can therefore get another triangulation
         // than the general path would give (one fan per plane against the arrangement's), the same solid within those bounds.
         //
         // The result is the polytope clipped from a box by the shifted planes (one per patch of coplanar faces), emitted as fans. It goes through the checks of the
@@ -2044,7 +2050,7 @@ namespace gs
             if (ConvexInsetResultHook != null)
                 candidate = ConvexInsetResultHook(candidate);
             // the checks of the general path's result (also with SafeRounding off: the fast path has no other judge), and the one it promises besides: no vertex deeper than d
-            // by more than the tolerance and the weld (a vertex of the inset of a convex solid is at the distance d from the input; the lower bound 0.9 d is in the core check)
+            // by more than the tolerance and the weld (a vertex of the inset of a convex solid is at the distance d from the input; the lower bound 0.95 d is in the core check)
             if (candidate == null || candidate.TriangleCount == 0
                 || MeshRobustRepair.NotCleanReason(candidate, checkSelfIntersections: true) != ""
                 || !verify_result_distances_core(candidate, workMesh, null, dWork, Mode, MiterLimit, Cancellation, out _, out _)
@@ -2249,7 +2255,10 @@ namespace gs
                 ? new SegmentBvh(boundaryEdges)
                 : null;
             double maxFactor = miterLimit * Math.Sqrt(3.0) * maxSlack;
-            double minFactor = 0.90;
+            // #2740: a notch at 0.93 d passed 0.90 d. One rounding repair may move a vertex by 0.05 d (MaxDisplacement), and real
+            // results at d = 1e-4 of the diagonal lie at 0.97 d, so 0.99 d refused them. A vertex that two repairs in a row moved
+            // below 0.95 d is refused
+            double minFactor = 0.95;
             double rimFactor = 1.10;
 
             foreach (int vid in resWork.VertexIndices()) {
