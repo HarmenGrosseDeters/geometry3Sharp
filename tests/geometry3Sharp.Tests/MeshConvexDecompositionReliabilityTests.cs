@@ -72,6 +72,21 @@ namespace geometry3Sharp.Tests
             Assert.True(d.MaxConcavity <= d.ConcavityThreshold * d.ReferenceScale);
         }
 
+        // The number of hulls shows what the terms of the search score do: without the section area the plate is cut into layers (19 hulls),
+        // without the excess volume the ring needs 13 (upright) and 15 (tilted).
+        [Fact]
+        public void HullCounts_StayLow()
+        {
+            DMesh3 plate = Rotated(Plate(2, 1, 8, 0.1), 37);
+            var ring = new ExactMeshBoolean(Prism(24, 1.0, 0, 0, 0, 0.2), Prism(24, 0.8, 0, 0, -1, 1), ExactMeshBoolean.Operations.Difference);
+            Assert.True(ring.Compute() && ring.RoundingClean, ring.Error);
+            foreach (var (name, mesh, most) in new[] { ("plate", plate, 14), ("ring", ring.Result, 11), ("tilted ring", Rotated(ring.Result, 37), 11) }) {
+                var d = new MeshConvexDecomposition(mesh);
+                Assert.True(d.Compute(), name + ": " + d.Error);
+                Assert.True(d.Hulls.Count <= most, $"{name}: {d.Hulls.Count} hulls, at most {most} expected");
+            }
+        }
+
         // A plate with one hole in all frames: the weights of the search score must not depend on the units.
         [Fact]
         public void PlateWithHole_SimilarityInvariance()

@@ -48,20 +48,21 @@ namespace geometry3Sharp.Tests
             return h;
         }
 
-        // Two vertices 1e-10 apart on an edge of a cube give facets that are needles. Their normals are rounding noise, which pushed
+        // Vertices within 1e-10 of an edge, down to its rounding, of a cube give facets that are needles. Their normals are rounding noise, which pushed
         // the search for a common point away; the exact certificate alone judges them.
         [Fact]
         public void HaveDeepCommonPoint_FoundDespiteNeedleFacets()
         {
             var rnd = new Random(7);
             int needles = 0;
-            for (int t = 0; t < 50; ++t) {
+            for (int t = 0; t < 200; ++t) {
                 Matrix3d rot = Matrix3d.AxisAngleD(Cloud(rnd, 1, Vector3d.Zero)[0].Normalized, 360 * rnd.NextDouble());
                 var a = new List<Vector3d>();
                 for (int c = 0; c < 8; ++c)
                     a.Add(rot * new Vector3d(c & 1, (c >> 1) & 1, (c >> 2) & 1));
-                for (int k = 1; k <= 3; ++k)
-                    a.Add(rot * new Vector3d(0.25 * k, 1e-10 * (rnd.NextDouble() - 0.6), 1e-10 * (rnd.NextDouble() - 0.6)));
+                double off = new[] { 1e-10, 1e-14, 1e-16, 0 }[t % 4];
+                for (int k = 1; k <= 9; ++k)
+                    a.Add(rot * new Vector3d(0.1 * k, off * (rnd.NextDouble() - 0.6), off * (rnd.NextDouble() - 0.6)));
                 List<Vector3d> b = a.Select(p => p + rot * new Vector3d(0.3, 0.2, 0.1)).ToList();
                 ConvexHull3 ha = Hull(a), hb = Hull(b);
                 if (ha.HullFacets.Any(f => IsNeedle(ha, f)))
@@ -74,7 +75,7 @@ namespace geometry3Sharp.Tests
                 ConvexHull3 hc = Hull(a.Select(p => p + rot * new Vector3d(0, 0, 1)).ToList());
                 Assert.False(MeshConvexDecomposition.HaveDeepCommonPoint(ha, hc, ba, Bounds(hc.HullVertices), 1e-9), $"touching, case {t}");
             }
-            Assert.True(needles > 25, $"needles in {needles} cases");
+            Assert.True(needles > 100, $"needles in {needles} cases");
         }
 
         // A flat spike that ends in a needle facet, and a box beyond that end: without the needle the spike would go on into the box.
