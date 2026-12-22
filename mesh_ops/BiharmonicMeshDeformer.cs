@@ -19,7 +19,7 @@ namespace g3
             /// <summary>Largest accepted stationarity residual of the free rows (see <see cref="ResultInfo.Residual"/>) and tolerance for the fast-path forward-error estimates (floored at 1e-14, or 1e-15 for residual escalation) and escalated solver checks.</summary>
             public double RelativeTolerance = 1e-8;
             /// <summary>Upper bound on assembled triangular outer-product contributions, before duplicate entries are compressed; also derives the fill and Givens work limits of the escalated sparse-QR fallback.</summary>
-            public long MaxMatrixContributions = 10000000;
+            public long MaxMatrixContributions = 100000000;
         }
 
         public class ResultInfo {
