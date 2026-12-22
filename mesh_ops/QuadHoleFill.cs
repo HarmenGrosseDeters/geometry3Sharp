@@ -229,14 +229,17 @@ namespace gs
             return s.ToArray();
         }
 
-        static bool BestChord(int[] l, Func<int, Vector3d> pos, HashSet<long> edges, out int bi, out int bj)
+        internal static bool BestChord(int[] l, Func<int, Vector3d> pos, HashSet<long> edges, out int bi, out int bj)
         {
             int n = l.Length; bi = bj = -1;
             Vector3d nw = Vector3d.Zero;
             Vector3d o = pos(l[0]);       // (relative to a vertex of the loop: the cross products stay small far from the origin)
             for (int k = 0; k < n; ++k) nw += (pos(l[k]) - o).Cross(pos(l[(k + 1) % n]) - o);
             if (!(nw.LengthSquared > 0)) return false;
-            Vector3d e1 = (Math.Abs(nw.x) < Math.Abs(nw.y) ? new Vector3d(1, 0, 0) : new Vector3d(0, 1, 0)).Cross(nw).Normalized, e2 = nw.Normalized.Cross(e1);
+            // (Normalize(0), not Normalized: nw scales with length squared, and Normalized zeroes a vector shorter than 2.2e-16)
+            Vector3d e1 = (Math.Abs(nw.x) < Math.Abs(nw.y) ? new Vector3d(1, 0, 0) : new Vector3d(0, 1, 0)).Cross(nw), unit = nw;
+            e1.Normalize(0); unit.Normalize(0);
+            Vector3d e2 = unit.Cross(e1);
             var p = new Vector2d[n];
             for (int k = 0; k < n; ++k) p[k] = new Vector2d(pos(l[k]).Dot(e1), pos(l[k]).Dot(e2));
             int bestBal = int.MaxValue; double bestLen = double.MaxValue;

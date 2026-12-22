@@ -13,6 +13,15 @@ on:
     - cron: '0 3 * * 0'
   workflow_dispatch:
     inputs:
+      question:
+        description: 'Required: the question, the decision it changes and the stop rule (or the issue number with the preregistration). docs/qa/benchmark-rules.md'
+        default: ''
+      full_reason:
+        description: 'Required above 8 models or for the whole list: why a pilot of 5 models cannot settle the question. docs/qa/benchmark-rules.md'
+        default: ''
+      queue_override:
+        description: 'Reason to dispatch while other measurement runs are queued or running (limit: 1 other run of this workflow; above a pilot also 5 of all measurement runs)'
+        default: ''
       ref:
         description: 'Ref of the library, the benchmark and the scripts (a full SHA)'
         default: 'master'
@@ -24,7 +33,7 @@ on:
         default: 'repair'
       count:
         description: 'Objects in the seeded order (0: all that pass the filters)'
-        default: '400'
+        default: '5'
       meta_shard:
         description: 'Objaverse metadata shard (000-000 to 159-xxx; 5000 objects each)'
         default: '000-000'
@@ -33,7 +42,7 @@ on:
         default: '50000'
       shards:
         description: 'Number of shards (1 to 64); the cases go round robin over them'
-        default: '32'
+        default: '1'
       timeout_s:
         description: 'Timeout per case in seconds (30 to 900)'
         default: '300'
@@ -63,7 +72,28 @@ jobs:
     timeout-minutes: 5
     outputs:
       shards: ${{ steps.m.outputs.shards }}
+    permissions:
+      contents: read
+      actions: read          # the queue check of the dispatch guard
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: tools/dispatch_guard.py
+          path: guard
+          persist-credentials: false
+      - name: Dispatch guard (question, pilot first, shards, queue; docs/qa/benchmark-rules.md)
+        if: github.event_name == 'workflow_dispatch'   # the weekly scheduled run has no inputs and is not a dispatch
+        env:
+          G_WORKFLOW: real-data-scanned-sets
+          G_MODELS: ${{ inputs.count }}
+          G_SHARDS: ${{ inputs.shards }}
+          G_QUESTION: ${{ inputs.question }}
+          G_FULL_REASON: ${{ inputs.full_reason }}
+          G_QUEUE_OVERRIDE: ${{ inputs.queue_override }}
+          GH_TOKEN: ${{ github.token }}
+          G_MODULES: ${{ inputs.modules }}
+        run: python3 -I guard/tools/dispatch_guard.py
       - id: m
         env:
           DATASET: ${{ inputs.dataset || 'objaverse' }}   # (a scheduled run has no inputs: the defaults of the weekly Objaverse repair sample)

@@ -27,7 +27,7 @@ namespace geometry3Sharp.Tests
             DMesh3 sphere = new Sphere3Generator_NormalizedCube() { Radius = 1, EdgeVertices = 6 }.Generate().MakeDMesh();
             sphere.RemoveTriangle(5, true, false);
             // a sliver triangle on a boundary edge of the hole (below the degenerate area of the scene, 1e-12 D^2) and a second part, a box of half size 0.5
-            // at 3 units: two components with a triangle below the area threshold, which arms the final lost-part check (global_scale_share)
+            // at 6 units (the default wrap alpha grows with the scene's diagonal, so the far box halves the wrap time of every test here, #1928): two components with a triangle below the area threshold, which arms the final lost-part check (global_scale_share)
             int e = sphere.BoundaryEdgeIndices().First();
             Index2i ev = sphere.GetEdgeV(e);
             Vector3d a = sphere.GetVertex(ev.a), b = sphere.GetVertex(ev.b);
@@ -35,7 +35,7 @@ namespace geometry3Sharp.Tests
             Vector3d perp = Math.Abs(dir.x) < 0.5 ? dir.Cross(Vector3d.AxisX) : dir.Cross(Vector3d.AxisY);
             int vm = sphere.AppendVertex((a + b) * 0.5 + perp.Normalized * 1e-12);
             Assert.True(sphere.AppendTriangle(ev.b, ev.a, vm) >= 0);
-            var g = new TrivialBox3Generator { Box = new Box3d(new Vector3d(3, 0, 0), new Vector3d(0.5, 0.5, 0.5)), NoSharedVertices = unwelded };
+            var g = new TrivialBox3Generator { Box = new Box3d(new Vector3d(6, 0, 0), new Vector3d(0.5, 0.5, 0.5)), NoSharedVertices = unwelded };
             g.Generate();
             DMesh3 box = g.MakeDMesh();
             if (reverseBox)
@@ -323,11 +323,11 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        // a closed scene that the exact resolve accepts: sphere, box at 3 units and a tiny closed tetrahedron (a triangle below the degenerate area arms the check)
+        // a closed scene that the exact resolve accepts: sphere, box at 6 units and a tiny closed tetrahedron (a triangle below the degenerate area arms the check)
         static DMesh3 ClosedScene()
         {
             DMesh3 m = new Sphere3Generator_NormalizedCube() { Radius = 1, EdgeVertices = 6 }.Generate().MakeDMesh();
-            var g = new TrivialBox3Generator { Box = new Box3d(new Vector3d(3, 0, 0), new Vector3d(0.5, 0.5, 0.5)) };
+            var g = new TrivialBox3Generator { Box = new Box3d(new Vector3d(6, 0, 0), new Vector3d(0.5, 0.5, 0.5)) };
             g.Generate();
             new MeshEditor(m).AppendMesh(g.MakeDMesh());
             var t = new DMesh3();

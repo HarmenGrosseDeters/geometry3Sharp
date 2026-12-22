@@ -9,6 +9,7 @@ This directory organizes the QA strategy, test tiers, verification gates, fuzzin
 | [mutation-and-coverage.md](mutation-and-coverage.md) | Retirement record of Stryker mutation testing (2026-12-07) and the changed-line coverage gate |
 | [fuzzing-and-corpora.md](fuzzing-and-corpora.md) | Fuzzing, regression corpora, failure minimization, reference parts, pipeline fuzzer (#1786), robustness sweep, external issue cases |
 | [ci-and-gates.md](ci-and-gates.md) | API compatibility, gate files (review class 13), two-stage PR CI and batched master CI, scheduled runs, Windows `net48` hang diagnosis, performance & runtime watch |
+| [benchmark-rules.md](benchmark-rules.md) | Rules for benchmarks and real-data runs: question first, pilot before the full set, same inputs, queue limit, time without result; enforced by `tools/dispatch_guard.py`. How fast an operation should be: expected time, factor, reference tools per module |
 | [local-setup.md](local-setup.md) | Local .NET SDK installation and verification commands |
 | [test-gap-audit.md](test-gap-audit.md) | Test-gap audit of 2026-11-25: gaps, weak tests and edge cases of the exact Boolean, repair, predicates, remeshing and 2D meshing, with hand mutations and a ranked top 15 |
 | [silent-success-audit.md](silent-success-audit.md) | Audit of success / clean statuses against their checks (2026-11-25): inventory, risk classes, probes, issues #1566, #1567, #1569 |
@@ -51,8 +52,8 @@ done since and what is open.
   `quick`: the library builds for net10.0 and netstandard2.0, the net10.0 test build and the net10.0 tests of the changed areas
   without `Slow` and `Nightly` (`tools/ci_scope.py --quick`; a broad change runs a smoke set and says so), about 5 minutes, a
   signal. The **full stage** (`linux` with every net10.0 test, `netstandard` with net48: on a PR the build, the changed areas and a platform set, the full net48 suite in two shards on master ([ci-and-gates.md](ci-and-gates.md) 2.16), `windows-net10`, and the reusable workflows `new-tests-on-base` (with `bugfix`), `determinism`; `isolated` and `time-rule` only on master, [ci-and-gates.md](ci-and-gates.md) 2.19) runs only while the PR has the label **`full-ci`**, which the
-  coordinator sets (like `bugfix`): setting it starts the full stage on the current head, every later push runs it again on the new
-  head. The merge gate is the commit status `full-ci` (green only from a full run on the PR's final head; `docs.yml` posts it
+  coordinator sets (like `bugfix`): setting it starts the full stage on the current head, a later push removes it (set it again for a full run of the new
+  head). The merge gate is the commit status `full-ci` (green only from a full run on the PR's final head; `docs.yml` posts it
   for a PR of Markdown that no test reads). Master: no run per merge; a scheduled run every 2 hours tests master's head when
   anything but such Markdown changed since the last tested head
   (`tools/master_batch.py`), `workflow_dispatch` and tags run everything. `FULL_TIER` in `ci.yml` is the switch for the Slow tier:
@@ -116,7 +117,9 @@ done since and what is open.
   | Thingi10K 55928 with its rotated, shifted copy | `ExactMeshBoolean` union and difference | 312 s (`50d04c0e`, 20.7 us per piece) | 15.1M | an open, self-intersecting model; about 67 s of the time is a floor that output-identical levers cannot remove ([EXACT_BOOLEAN_TAIL_55928.md](../design/EXACT_BOOLEAN_TAIL_55928.md), [#2409](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2409)) | `tools/runtime-watch/cases.json` (`boolean-thingi-55928-union`, `-difference`), `benchmarks/ExtremeBooleans`, `benchmarks/SolidBooleanAudit/ENDPOINT_BUDGET.md` |
 | Thingi10K 90151 | `MeshRobustRepair.Apply` (default, `SafeRounding`) | 42.6 s on a hosted 2-core runner (`815c142e`; repair stage 4.9 s, exact volume check 19-20 s) | 424k input triangles | an open (0.067 % open edges), self-intersecting thin-walled model: the volume check of the open input needs about 97k winding-number samples (the IoU 0.993 is near the 0.99 threshold) and every sample is expensive; the certified-cell lever measured no gain ([#2431](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2431), owner 2026-12-15) | `benchmarks/RepairFidelityThingi` via `repair-fidelity-thingi.yml` (manual) |
 
-  A new entry is an owner decision with the measurement (time, pieces, floor) and the levers tried.
+  A new entry is an owner decision with the measurement (time, pieces, floor) and the levers tried. It also states the
+  expected time of [benchmark-rules.md](benchmark-rules.md#how-fast-should-it-be-time-against-expected-time), which can be lower than a floor that
+  only output-identical changes leave (as for 55928).
 - A PR that changes only `tools/`, `benchmarks/` or `docs/` files that the library build and the test projects do not read
   (`tools/ci_scope.py`, which lists the ones they read; `test_ci_scope.py` checks that against the `.csproj` includes)
   skips the library suites (net10.0, net48, Clipper2). The library build, the API validation (pack), the smoke tests,

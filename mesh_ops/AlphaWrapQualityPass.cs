@@ -951,8 +951,7 @@ namespace gs
                     Index3i tv = Mesh.GetTriangle(t);
                     nrm += (Mesh.GetVertex(tv.b) - Mesh.GetVertex(tv.a)).Cross(Mesh.GetVertex(tv.c) - Mesh.GetVertex(tv.a));
                 }
-                if (!(nrm.Length > 0)) continue;
-                nrm.Normalize();
+                if (!RemeshQualityPass.TryScaleFreeUnit(ref nrm)) continue;
                 Vector3d q = cen - (cen - p).Dot(nrm) * nrm;
                 if (FollowReference) {
                     // the closest point of the reference to q, plus the vertex's own offset from the reference
