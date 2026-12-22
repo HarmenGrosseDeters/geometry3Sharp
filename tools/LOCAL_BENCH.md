@@ -29,7 +29,7 @@ cd ~/geometry3Sharp && git pull -q && python3 tools/local_bench.py <run> --ref <
 - The canary models run first; if one is wrong, the run stops there.
 - A later library version: the same command with one more `--arms` entry (same `--ref`, `--count`). Finished rows are kept.
 - `--check` only checks the machine and says what is missing and how many models run at a time.
-- Ctrl+C stops; the same command continues. Keep the laptop on mains power and switch off standby.
+- Ctrl+C stops (closing the terminal too); the same command continues and tries again what gave no answer. Keep the laptop on mains power and switch off standby.
 - At the end it prints the path of one result file in `~/g3bench/`. Upload that file. `rm -rf ~/g3bench` frees the rest.
 
 ## What it does to the machine

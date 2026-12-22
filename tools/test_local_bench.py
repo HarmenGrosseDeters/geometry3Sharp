@@ -1,4 +1,4 @@
-import json, os, signal, sys, tempfile, threading, time, unittest
+import contextlib, io, json, os, signal, subprocess, sys, tempfile, threading, time, unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "benchmarks", "RepairFidelityThingi"))
@@ -113,10 +113,85 @@ class LocalBenchTest(unittest.TestCase):
             self.assertIn("canary wrong", str(stop.exception))
             self.assertEqual(os.listdir(os.path.join(work, "cases")), [])
 
+    def test_repair_that_ran_out_of_time_is_a_timeout(self):
+        self.assertTrue(lb.timed_out({"ok": False, "repair_s": 120.0, "reason": "cancelled"}, 120))
+        self.assertFalse(lb.timed_out({"ok": False, "repair_s": 119.9}, 120))
+
+    def test_resume_tries_again_what_gave_no_answer(self):
+        with tempfile.TemporaryDirectory() as work:
+            self.assertEqual(self.run_cases(work, {"a": "child"}, jobs=1, mem=150 * 1024 * 1024)[0], {"a": "memory"})
+            self.assertEqual(self.run_cases(work, {"a": "ok"})[0], {})
+            with open(os.path.join(work, "cases", "a.rows"), "w") as f:
+                f.write('{"id": "1", "verdict": "process failed"}\n')
+            self.assertEqual(self.run_cases(work, {"a": "ok"})[0], {})
+            self.assertEqual(lb.json_lines(os.path.join(work, "cases", "a.rows"))[0]["verdict"], "clean")
+
+    def test_rows_of_an_earlier_run_over_the_repair_time_are_computed_again(self):
+        with tempfile.TemporaryDirectory() as work:
+            os.mkdir(os.path.join(work, "cases"))
+            lb.write_rows(os.path.join(work, "cases", "a.rows"), [{"id": "1", "ok": False, "repair_s": 121.0}])
+            with open(os.path.join(work, "cases", "a.done"), "w") as f:
+                f.write("ok")
+            with open(os.path.join(work, "fake.py"), "w") as f:
+                f.write(FAKE)
+            args = type("A", (), {"timeout": 120})()
+            pool = lb.Pool(2, lb.GB, 30, dict(os.environ))
+            cases = {"a": {"case": "a", "mode": "ok"}}
+            lb.run_cases(pool, FakeRun(), args, None, work, cases, None, progress=lambda *_, **__: None)
+            self.assertEqual(lb.json_lines(os.path.join(work, "cases", "a.rows")), [{"id": "1", "verdict": "clean"}])
+
+    def test_removed_arm_keeps_its_rows(self):
+        with tempfile.TemporaryDirectory() as work:
+            os.mkdir(os.path.join(work, "cases"))
+            path = os.path.join(work, "cases", "a.rows")
+            lb.write_rows(path, [{"arm": "master"}, {"arm": "x"}])
+            self.assertEqual(lb.new_arms(work, "master=1,x=2", "master=1"), "master=1,x=2")
+            self.assertEqual(len(lb.json_lines(path)), 2)
+
+    def test_closed_terminal_stops_the_models(self):
+        with tempfile.TemporaryDirectory() as work:
+            code = ("import os, signal, sys; sys.path.insert(0, sys.argv[1]); import local_bench as lb\n"
+                    "lb.stop_on_signals()\n"
+                    "cmd = [sys.executable, '-c', 'import os, time; open(sys_argv, \"w\").write(str(os.getpid())); time.sleep(60)'.replace('sys_argv', repr(sys.argv[2]))]\n"
+                    "pool = lb.Pool(1, lb.GB, 60, dict(os.environ))\n"
+                    "pool.map(['a'], lambda k: (cmd, sys.argv[2] + '.log'), lambda *a: None)\n")
+            pid_file = os.path.join(work, "pid")
+            p = subprocess.Popen([sys.executable, "-c", code, os.path.dirname(os.path.abspath(__file__)), pid_file], stderr=subprocess.DEVNULL)
+            for _ in range(100):
+                if lb.read(pid_file):
+                    break
+                time.sleep(0.05)
+            p.send_signal(signal.SIGHUP)
+            p.wait(timeout=10)
+            with self.assertRaises(ProcessLookupError):
+                os.kill(int(lb.read(pid_file)), 0)
+
+    def test_work_folder_inside_the_repository_is_refused(self):
+        err = io.StringIO()
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            lb.main(["repair-fidelity", "--ref", "a" * 40, "--work", os.path.join(lb.REPO, "x"), "--check"])
+        self.assertIn("outside the repository", err.getvalue())
+
+    def test_spatial_canary_is_the_scripts_exit_code(self):
+        with tempfile.TemporaryDirectory() as work:
+            script = os.path.join(work, lb.SPATIAL)
+            os.makedirs(os.path.dirname(script))
+            with open(script, "w") as f:
+                f.write("import sys\nbad = 'plant' in open(sys.argv[-1]).read()\nprint('canary wrong: x' if bad else 'fine'); sys.exit(1 if bad else 0)\n")
+            run = lb.Spatial()
+            run.src, run.work = work, work
+            self.assertEqual(run.canary(None, [{"case": "canary"}], ""), "ok")
+            self.assertIn("canary wrong: x", run.canary(None, [{"case": "canary-plant"}], ""))
+
     def test_scrub(self):
+        user = lb.getpass.getuser
+        lb.getpass.getuser = lambda: "max"
+        self.addCleanup(setattr, lb.getpass, "getuser", user)
+        self.assertEqual(lb.scrub({"max_tris": "max", "n": [1]}), {"max_tris": "<user>", "n": [1]})
         out = lb.scrub('{"error": "at /home/someone/x/y.cs", "r": "a/b </tmp/q> 1/2", "w": "/mnt/c/Users/Me Too"}')
         self.assertNotIn("someone", out)
         self.assertNotIn("/mnt/c", out)
+        self.assertNotIn("Too", out)
         self.assertIn("a/b", out)
         json.loads(out)
 

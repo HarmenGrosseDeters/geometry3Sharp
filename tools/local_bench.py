@@ -7,7 +7,7 @@ One command: checks the machine, checks out the commit, builds, fetches the mode
 (several at a time, each with a time and a memory limit), and writes one result file. Stop with Ctrl+C; the same command continues.
 The result file holds model ids, numbers, the commit, the CPU and the canary result: no meshes, paths, user or machine names.
 """
-import argparse, concurrent.futures, getpass, hashlib, json, os, platform, re, shutil, signal, socket, subprocess, sys, threading, time, urllib.error, urllib.request
+import argparse, concurrent.futures, fcntl, getpass, hashlib, json, os, platform, re, shutil, signal, socket, subprocess, sys, threading, time, urllib.error, urllib.request
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FIDELITY = "benchmarks/RepairFidelityThingi/thingi_fidelity.py"
@@ -263,14 +263,14 @@ class Pool:
             return "stopped"
         with open(log, "w") as out:
             p = subprocess.Popen(cmd, stdout=out, stderr=subprocess.STDOUT, env=self.env, start_new_session=True)
-        self.running[key], end, why = [p, 0, None], time.time() + self.seconds, None
+        self.running[key], end, why = [p, 0, None], time.monotonic() + self.seconds, None
         try:
             while p.poll() is None:
                 time.sleep(0.2)
                 rss = self.running[key][1] = group_rss(p.pid)
                 if self.stop.is_set():
                     why = "stopped"
-                elif time.time() > end:
+                elif time.monotonic() > end:
                     why = "time"
                 elif rss > self.mem:
                     why = "memory"
@@ -304,8 +304,22 @@ class Pool:
             ex.shutdown(wait=True)
 
 
-def timed_out(row):
-    return row.get("verdict") == "timeout" or row.get("error") == "timeout"
+def timed_out(row, timeout):
+    """the process hit its limit, or (hollow) the repair ran out of its own time, which its row shows only as a refusal"""
+    return row.get("verdict") == "timeout" or row.get("error") == "timeout" or row.get("repair_s", 0) >= timeout
+
+
+def broke(row):
+    return row.get("verdict") == "process failed" or str(row.get("error", "")).startswith("process failed")
+
+
+def write_rows(path, rows):
+    with open(path, "w") as f:
+        f.writelines(json.dumps(r) + "\n" for r in rows)
+
+
+def arms_of(a):
+    return dict(x.split("=", 1) for x in a.arms.split(",")) if getattr(a, "arms", "") else {}
 
 
 def run_cases(pool, run, a, src, work, cases, data, progress=print):
@@ -345,18 +359,27 @@ def run_cases(pool, run, a, src, work, cases, data, progress=print):
         tried = (read(f"{d}/{k}.alone") or "").split("\n")
         if status(k) in ("memory", "time") and f"{status(k)}:{a_arms}" not in tried:
             return True
-        return any(timed_out(r) and r.get("arm", "-") not in tried for r in json_lines(f"{d}/{k}.rows"))
+        return any(late(r) and r.get("arm", "-") not in tried for r in json_lines(f"{d}/{k}.rows"))
 
-    a_arms = getattr(a, "arms", "")
+    def late(r):
+        return (not arms or r.get("arm") in arms) and timed_out(r, timeout)
+
+    a_arms, arms, timeout = getattr(a, "arms", ""), arms_of(a), getattr(a, "timeout", float("inf"))
+    for k in cases:       # a new start tries again what gave no answer (the limits may be higher now)
+        rows = json_lines(f"{d}/{k}.rows")
+        if status(k) not in (None, "ok") or any(broke(r) for r in rows):
+            if any(broke(r) for r in rows):
+                write_rows(f"{d}/{k}.rows", [r for r in rows if not broke(r)])
+            for ext in ("done", "alone"):
+                if os.path.exists(f"{d}/{k}.{ext}"):
+                    os.remove(f"{d}/{k}.{ext}")
     jobs = pool.jobs
     phase([k for k in cases if status(k) is None], jobs, False)
     again = [k for k in cases if retry(k)]
     if again and jobs > 1:
         for k in again:
-            keep = [r for r in json_lines(f"{d}/{k}.rows") if not timed_out(r)]
             if os.path.exists(f"{d}/{k}.rows"):
-                with open(f"{d}/{k}.rows", "w") as f:
-                    f.writelines(json.dumps(r) + "\n" for r in keep)
+                write_rows(f"{d}/{k}.rows", [r for r in json_lines(f"{d}/{k}.rows") if not late(r)])
             os.remove(f"{d}/{k}.done")
         progress(f"{len(again)} cases hit a limit under load: running them again, one at a time", flush=True)
         start = time.time()
@@ -367,24 +390,28 @@ def run_cases(pool, run, a, src, work, cases, data, progress=print):
 
 def new_arms(work, before, now):
     """other library versions: every case runs again (the script computes only the missing rows); the rows of a version whose
-    commit changed under the same name are dropped"""
+    commit changed under the same name are dropped. Returns all versions that have rows here."""
     old, new = (dict(x.split("=", 1) for x in s.split(",")) for s in (before, now))
-    changed = {n for n in old if old[n] != new.get(n)}
+    changed = {n for n in new if n in old and old[n] != new[n]}
     d = f"{work}/cases"
     for n in os.listdir(d) if os.path.isdir(d) else []:
-        if n.endswith(".done"):
+        if n.endswith(".done") or (n.endswith(".alone") and changed):
             os.remove(f"{d}/{n}")
         elif n.endswith(".rows") and changed:
-            keep = [r for r in json_lines(f"{d}/{n}") if r.get("arm") not in changed]
-            with open(f"{d}/{n}", "w") as f:
-                f.writelines(json.dumps(r) + "\n" for r in keep)
-        elif n.endswith(".alone") and changed:
-            os.remove(f"{d}/{n}")
+            print(f"dropping the rows of {', '.join(sorted(changed))} in {n[:-5]}: its commit changed")
+            write_rows(f"{d}/{n}", [r for r in json_lines(f"{d}/{n}") if r.get("arm") not in changed])
+    return ",".join(f"{n}={r}" for n, r in {**old, **new}.items())
 
 
-def scrub(text):
-    """no local paths, user or machine names in the result file"""
-    text = re.sub(r"(?<![\w.<])/(?:home|root|mnt|tmp|Users|var)\b[^\s\"']*", "<path>", text)
+def scrub(value):
+    """no local paths, user or machine names in what leaves the machine (strings only: the field names stay)"""
+    if isinstance(value, dict):
+        return {k: scrub(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [scrub(v) for v in value]
+    if not isinstance(value, str):
+        return value
+    text = re.sub(r"(?<![\w.<])/(?:home|root|mnt|media|tmp|Users|var)/[^\"':\n]*", "<path>", value)
     for word, with_ in ((getpass.getuser(), "<user>"), (socket.gethostname(), "<host>")):
         if len(word) >= 3 and word not in ("root", "user"):
             text = re.sub(rf"(?<![A-Za-z0-9]){re.escape(word)}(?![A-Za-z0-9])", with_, text, flags=re.I)
@@ -393,9 +420,9 @@ def scrub(text):
 
 def write_result(path, header, rows, summary):
     """line 1 'run| {...}', then the rows as the runner writes them, then the summary as comment: the scripts' `summary` reads this file"""
-    lines = ["run| " + json.dumps(header)] + [json.dumps(r) for r in rows] + ["# " + l for l in summary.splitlines()]
+    lines = ["run| " + json.dumps(scrub(header))] + [json.dumps(scrub(r)) for r in rows] + ["# " + scrub(l) for l in summary.splitlines()]
     with open(path, "w") as f:
-        f.write(scrub("\n".join(lines)) + "\n")
+        f.write("\n".join(lines) + "\n")
 
 
 def check_canary(run, a, work, cases):
@@ -403,12 +430,21 @@ def check_canary(run, a, work, cases):
     rows = [r for k in cases for r in json_lines(f"{work}/cases/{k}.rows")]
     canary = run.canary(a, rows, "")
     if canary != "ok":
+        report = f"{work}/canary-failed.txt"
+        with open(report, "w") as f:
+            f.write(scrub(canary + "\n" + "".join(f"--- {k}\n{read(f'{work}/cases/{k}.log') or ''}" for k in cases)))
         for k in cases:       # so that the next call computes them again
             for ext in ("rows", "done", "alone"):
                 if os.path.exists(f"{work}/cases/{k}.{ext}"):
                     os.remove(f"{work}/cases/{k}.{ext}")
-        sys.exit(f"STOPPED, canary wrong: {canary}\nThe other models were not run. Please send this message and the *.log files in {work}/cases/")
+        sys.exit(f"STOPPED, canary wrong: {canary}\nThe other models were not run. Please upload this file: {report}")
     print("canary: ok, running the models", flush=True)
+
+
+def stop_on_signals():
+    """a closed terminal or kill stops the models like Ctrl+C (they run in their own process groups)"""
+    for sig in (signal.SIGHUP, signal.SIGTERM):
+        signal.signal(sig, signal.default_int_handler)
 
 
 def main(argv=None):
@@ -439,6 +475,10 @@ def main(argv=None):
         if not all(re.fullmatch(r"[A-Za-z0-9_-]+=[0-9a-f]{40}(\+resolve)?", x) for x in a.arms.split(",")) or not re.search(r"(^|,)master=", a.arms):
             ap.error("--arms is name=<40-character commit>[+resolve], comma separated, one of them named master")
 
+    work_root = os.path.realpath(a.work)
+    if os.path.commonpath([work_root, os.path.realpath(REPO)]) == os.path.realpath(REPO):
+        ap.error("--work must be outside the repository (models are never committed)")
+    stop_on_signals()
     os.environ.update(DOTNET_CLI_TELEMETRY_OPTOUT="1", DOTNET_NOLOGO="1")
     os.makedirs(a.work, exist_ok=True)
     missing = check_machine(a.work)
@@ -447,6 +487,8 @@ def main(argv=None):
     jobs = a.jobs or run.jobs or max(1, min(((os.cpu_count() or 4) - RESERVED_CPUS) // CORES_PER_JOB, int(meminfo("MemAvailable") / (3 * GB))))
     mem = a.mem_gb or min(12.0, 0.75 * meminfo("MemTotal") / GB)
     print(f"{jobs} models at a time, {CORES_PER_JOB} threads each, at most {mem:.0f} GB per model (most need under 1 GB)")
+    if run.jobs == 1 and jobs > 1:
+        print("warning: this run's times are used; --jobs above 1 distorts them")
     if a.check:
         return 0
 
@@ -454,6 +496,11 @@ def main(argv=None):
     work = os.path.join(os.path.abspath(a.work), f"{a.run}-{a.ref[:8]}-{hashlib.sha1(key.encode()).hexdigest()[:6]}")
     src, data = f"{work}/src", f"{work}/data"
     os.makedirs(work, exist_ok=True)
+    lock = open(f"{work}/lock", "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        sys.exit("this run is already going in another terminal")
     if not os.path.exists(f"{work}/checked-out"):
         shutil.rmtree(src, ignore_errors=True)     # a checkout cut off by Ctrl+C
         sh(["git", "fetch", "-q", "origin", a.ref], REPO)
@@ -461,8 +508,9 @@ def main(argv=None):
         sh(["git", "worktree", "add", "-q", "--detach", src, a.ref], REPO)
         open(f"{work}/checked-out", "w").close()
     before = read(f"{work}/arms.given")
+    given = a.arms
     if a.arms and before and before != a.arms:
-        new_arms(work, before, a.arms)
+        given = new_arms(work, before, a.arms)
         if os.path.exists(f"{work}/built"):
             os.remove(f"{work}/built")
     if not os.path.exists(f"{work}/built"):
@@ -470,7 +518,7 @@ def main(argv=None):
         run.build(a, src, work)
         open(f"{work}/built", "w").close()
         with open(f"{work}/arms.given", "w") as f:
-            f.write(a.arms)
+            f.write(given)
     run.plan(a, src, work, f"{work}/cases.jsonl")
     cases = {c["case"]: c for c in (json.loads(l) for l in open(f"{work}/cases.jsonl") if l.strip())}
     print(f"{len(cases)} models; fetching ...", flush=True)
@@ -484,9 +532,8 @@ def main(argv=None):
     check_canary(run, a, work, first)
     no_answer = run_cases(pool, run, a, src, work, cases, data)
 
-    all_rows = [r for k in cases for r in json_lines(f"{work}/cases/{k}.rows")]
-    with open(f"{work}/rows.jsonl", "w") as f:
-        f.writelines(json.dumps(r) + "\n" for r in all_rows)
+    all_rows = [r for k in cases for r in json_lines(f"{work}/cases/{k}.rows") if not a.arms or r.get("arm") in arms_of(a)]
+    write_rows(f"{work}/rows.jsonl", all_rows)
     summary = run.summary(a, src, f"{work}/rows.jsonl")
     canary = run.canary(a, all_rows, summary)
     header = {"run": a.run, "ref": a.ref, "arms": open(f"{work}/arms/refs.txt").read().split("\n")[:-1] if a.run == "hollow" else [],
@@ -494,7 +541,9 @@ def main(argv=None):
               "cpu": cpu_name(), "logical_cpus": os.cpu_count(), "memory_gb": round(meminfo("MemTotal") / GB),
               "dotnet": sh(["dotnet", "--version"]).strip(), "jobs": jobs, "threads_per_job": CORES_PER_JOB, "mem_limit_gb": round(mem),
               "cases": len(cases), "no_answer": no_answer, "canary": canary,
-              "times": "not comparable with the runners (mixed cores, parallel jobs)"}
+              "over_timeout": sorted(f"{r.get('id')} {r.get('arm', '')}".strip() for r in all_rows if timed_out(r, a.timeout)),
+              "tool": sh(["git", "rev-parse", "HEAD"], REPO).strip(),
+              "times": "not comparable with the runners (mixed cores" + (", parallel jobs)" if jobs > 1 else ")")}
     result = os.path.join(os.path.abspath(a.work), f"result-{os.path.basename(work)}.txt")
     write_result(result, header, all_rows, summary)
     shutil.rmtree(data, ignore_errors=True)
