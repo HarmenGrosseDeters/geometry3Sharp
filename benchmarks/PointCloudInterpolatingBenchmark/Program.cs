@@ -12,7 +12,7 @@ static class Program
 {
     static int Main(string[] args)
     {
-        if (args.Length != 3) { Console.Error.WriteLine("usage: c1|wrap|co3ne|co3ne-serial|fill|repair|check|why|selfint <in> <out.obj>"); return 2; }
+        if (args.Length != 3) { Console.Error.WriteLine("usage: c1|wrap|co3ne|co3ne-serial|fill|repair|check|why|selfint|scan <in> <out.obj>"); return 2; }
         string mode = args[0], status;
         DMesh3 result;
         if (mode == "check") {          // the library's own verdict on a mesh
@@ -30,6 +30,18 @@ static class Program
             var normals = new PointCloudNormals(pts);
             normals.Compute();
             Console.WriteLine(FormattableString.Invariant($"{normals.Status} confident={normals.ConfidentFraction:0.000} escalations={normals.Escalations} {normals.Error}"));
+            return 0;
+        }
+        if (mode == "scan") {      // PointCloudNormals with scanner positions ('-': without); the normals go to <in>.normals
+            List<Vector3d> Read(string f) => File.ReadLines(f).Skip(1).Select(l => l.Split(' ').Select(t => double.Parse(t, CultureInfo.InvariantCulture)).ToArray())
+                .Select(v => new Vector3d(v[0], v[1], v[2])).ToList();
+            var normals = new PointCloudNormals(Read(args[1])) { ScannerPositions = args[2] == "-" ? null : Read(args[2]) };
+            var clock = Stopwatch.StartNew();
+            normals.Compute();
+            if (normals.Normals != null)
+                File.WriteAllLines(args[1] + ".normals", normals.Normals.Select(n => FormattableString.Invariant($"{n.x:R} {n.y:R} {n.z:R}")));
+            Console.WriteLine(FormattableString.Invariant(
+                $"{normals.Status} blocked={(double)normals.BlockedCount / normals.Normals.Length:0.000} confident={normals.ConfidentFraction:0.000} s={clock.Elapsed.TotalSeconds:0.0}"));
             return 0;
         }
         var timer = new Stopwatch();
