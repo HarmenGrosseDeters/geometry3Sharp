@@ -159,6 +159,8 @@ Read and write point sets via `StandardMeshReader` / `StandardMeshWriter` using 
 - **Namespace & class:** `gs.PointCloudNormals`
 - **How it works** (an implementation note, not a guarantee: the method may change): Computes unoriented axes via 16-nearest-neighbor PCA, then resolves outward sign using two probe points at `1.5 * (Alpha + Offset)` against an alpha wrap of the cloud (`Alpha` auto-selected from spacing/noise and widened up to 3× if a hole leaks inside). The contract is the diagnostics and statuses below.
 - **Diagnostics:** Reports `Confident[i]`, `ConfidentFraction`, `Spacing`, `NoiseSigma`, `DegenerateCount`, and `Status` (`AlphaBelowCondition`, `AmbiguousOrientation` for open sheets/thin walls, `DegenerateInput`, `WrapFailed`). Exact duplicate points are merged.
+- **Scanner positions (optional):** Set `ScannerPositions` (one per point: where the sensor stood when it measured the point) if the scanner reports them. Each normal is then turned towards its sensor instead of being decided by probes, so walls thinner than the probe distance are oriented too. `PointCloudSurface.ScannerPositions` passes them on.
+- **Positions that contradict the points:** If the line of sight from a point to its sensor passes through other points for more than `MaxBlockedFraction` of the points (`BlockedCount`), `Status` is `ScannerContradicts`: wrong poses or a swapped order. A wrong position that looks past every point is not detected, eg one behind a single-sided open sheet.
 
 ### 3. Detailed Surface Reconstruction (`PointCloudSurface`)
 
