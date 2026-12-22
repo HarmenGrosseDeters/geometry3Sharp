@@ -173,6 +173,7 @@ static class Program
                     p.RepairOnRefusalCache = repaired;     // (the three operations repair each input once)
                     ok = p.Compute(); result = p.Result; status = p.Status + " " + p.Report.ResultKind;
                     o["clean"] = p.Report.Clean || p.Report.OnlyContacts || p.Report.ResultKind == SolidBooleanResultKind.EmptyExact;
+                    if (path == "pipeline_auto") { o["not_confirmed"] = p.Report.RepairVolumeNotConfirmed; o["repair_ms"] = p.Report.RepairMilliseconds; if (!ok) o["error"] = NoCoordinates(p.Error ?? "") is string er2 && er2.Length > 160 ? er2.Substring(0, 160) : NoCoordinates(p.Error ?? ""); }
                     if (path == "pipeline_refusal") {
                         o["check_ms"] = Math.Round(p.CheckMs);
                         o["not_confirmed"] = p.Report.RepairVolumeNotConfirmed;

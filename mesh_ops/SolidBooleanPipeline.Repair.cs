@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.Numerics;
 using System.Threading;
 using g3;
@@ -34,7 +35,7 @@ namespace gs
         SolidBooleanInputRepair repair(int i, DMesh3 input, out DMesh3 repaired)
         {
             repaired = null;
-            robustRefusal = null;
+            robustRefusal = copyRefusal = null;
             var clock = Stopwatch.StartNew();
             if (InputRepair == InputRepairModes.ThickenOpenSheet) {
                 MeshMiteredOffset.SplitClosedAndOpenComponents(input, out DMesh3 closedPart, out DMesh3 openPart);
@@ -85,13 +86,43 @@ namespace gs
                     : miter.Result;
                 return new SolidBooleanInputRepair { Index = i, Method = "MeshMiteredOffset", TrianglesBefore = input.TriangleCount, TrianglesAfter = repaired.TriangleCount, Milliseconds = clock.ElapsedMilliseconds };
             }
-            var auto = new MeshAutoRepair(new DMesh3(input));
-            if (SkipAutoRepairForTests == false)
+            // (cracks wider than the weld distance are closed only in part, and the repair then throws away what it left loose (#3414): a wider weld is tried where the copy is open or lost the solid)
+            DMesh3 passed = null;       // the first copy that passes; one of a wider weld that intersects itself (cracks welded in part) only if no later one is better
+            int unclear = 0;
+            bool marked = false;
+            for (int k = 0; k < WeldDistances.Length && !SkipAutoRepairForTests && !Cancellation.IsCancellationRequested; ++k) {
+                var auto = new MeshAutoRepair(new DMesh3(input));
+                if (k > 0)
+                    auto.RelativeRepairTolerance = WeldDistances[k];
                 auto.Apply();
-            if (SkipAutoRepairForTests == false && ExactMeshBoolean.IsWindingClosed(auto.Mesh) && auto.Mesh.TriangleCount > 0) {
-                repaired = auto.Mesh;
-                TurnCavitiesBack(input, repaired, out int unclear);
-                Report.RepairVolumeNotConfirmed |= unclear > 0;
+                if (auto.Mesh.TriangleCount == 0 || !ExactMeshBoolean.IsWindingClosed(auto.Mesh))
+                    continue;
+                TurnCavitiesBack(input, auto.Mesh, 4 * WeldDistances[k], out int filled);
+                ResultCheck check = ResultCheck.Run(new List<DMesh3> { input }, ExactMeshBoolean.Operations.Union, auto.Mesh, RepairOnRefusalMaxResultError, Cancellation);
+                if (check == null)
+                    return null;
+                if (check.ClearlyExceeds(RepairOnRefusalMaxResultError)) {
+                    copyRefusal = "every closed copy of MeshAutoRepair is another solid than the input: " + (100.0 * check.ClearWrong / Math.Max(1, check.ClearSolid)).ToString("G3", CultureInfo.InvariantCulture)
+                        + " % of it is missing or added";
+                    continue;
+                }
+                int pairs = k == 0 ? 0 : selfIntersectingPairs(auto.Mesh);
+                if (pairs < 0)
+                    return null;
+                if (passed == null || pairs == 0) {
+                    passed = auto.Mesh;
+                    unclear = filled;
+                    marked = filled > 0 || check.Exceeds(RepairOnRefusalMaxResultError) || check.LostParts > 0;
+                }
+                if (pairs == 0)
+                    break;
+            }
+            if (Cancellation.IsCancellationRequested)
+                return null;
+            if (passed != null) {
+                copyRefusal = null;
+                Report.RepairVolumeNotConfirmed |= marked;
+                repaired = passed;
                 return new SolidBooleanInputRepair { Index = i, Method = "MeshAutoRepair", UnclearHollowSpaces = unclear, TrianglesBefore = input.TriangleCount, TrianglesAfter = repaired.TriangleCount, Milliseconds = clock.ElapsedMilliseconds };
             }
             if (InputRepair != InputRepairModes.AutoRepairThenRobust)
@@ -121,7 +152,8 @@ namespace gs
         /// more than 3/4 of its area is kept, or more than half and it is no sliver. Returns the number of components turned; left: those that run against the solid around them in the input, enclose
         /// something, and stay outward although they may be hollow spaces
         /// </summary>
-        internal static int TurnCavitiesBack(DMesh3 given, DMesh3 repaired, out int left)
+        internal static int TurnCavitiesBack(DMesh3 given, DMesh3 repaired, out int left) { return TurnCavitiesBack(given, repaired, KeptDistance, out left); }
+        internal static int TurnCavitiesBack(DMesh3 given, DMesh3 repaired, double keptDistance, out int left)
         {
             left = 0;
             var parts = new MeshConnectedComponents(repaired);
@@ -140,7 +172,7 @@ namespace gs
             var hollow = new bool[count];       // may be a hollow space: it is a component of the input and encloses something
             var unclear = new bool[count];      // too little of it is kept to say so
             var box = new AxisAlignedBox3d[count];
-            double near = KeptDistance * MeshRepairMetrics.TriangleBounds(given).DiagonalLength;
+            double near = Math.Max(KeptDistance, keptDistance) * MeshRepairMetrics.TriangleBounds(given).DiagonalLength;
             DMeshAABBTree3 givenTree = null;
             for (int k = 0; k < count; ++k) {
                 box[k] = AxisAlignedBox3d.Empty;
@@ -204,6 +236,9 @@ namespace gs
             return turn.Count;
         }
 
+        // the weld distances of MeshAutoRepair that are tried, relative to the diagonal of the input; the first is its default
+        static readonly double[] WeldDistances = { 1e-8, 1e-7, 1e-6 };
+
         // how far the repair may move a triangle that counts as kept, relative to the diagonal of the input: above its weld distance
         internal const double KeptDistance = 1e-6;
 
@@ -238,6 +273,8 @@ namespace gs
 
         // why MeshRobustRepair or MeshMiteredOffset was refused by the last repair(), else null
         string robustRefusal;
+        // why the copy of MeshAutoRepair was not used although it is closed
+        string copyRefusal;
         // tests: skip MeshAutoRepair so that an input reaches MeshRobustRepair (MeshAutoRepair closes nearly every open surface)
         internal bool SkipAutoRepairForTests;
         // tests: settings of the MeshRobustRepair of the repair (a cheaper grid and wrap than the defaults)
@@ -247,6 +284,8 @@ namespace gs
 
         string refusalSuffix()
         {
+            if (robustRefusal == null && copyRefusal != null)
+                return ": " + copyRefusal;
             if (robustRefusal == null)
                 return "";
             if (InputRepair == InputRepairModes.ThickenOpenSheet)
@@ -401,7 +440,7 @@ namespace gs
             return true;
         }
 
-        /// <summary> the most intersecting triangle pairs (raw ids, contacts included) for which the final check counts the crossing triangles; above it SelfIntersectingTriangles is -1 </summary>
+        /// <summary> the most intersecting triangle pairs (raw ids, contacts included) for which the final check counts the passed triangles; above it SelfIntersectingTriangles is -1 </summary>
         internal const int FinalCheckPairCap = 20000;
 
         /// <summary> for tests: FinalCheck also runs the self-intersection search where the rounding certificate skips it, and throws on a difference </summary>
@@ -426,7 +465,7 @@ namespace gs
         /// <summary>
         /// the final check of a result into the report: ContactsResult, NotCleanReason, and for "self-intersections" the exact
         /// SelfIntersectingTriangles (CrossingTriangles over all vertices) and OnlyContacts; the three others are reset.
-        /// countCrossings false: the two are left at 0 / false without the (more expensive) count of the crossing pairs, which
+        /// countCrossings false: the two are left at 0 / false without the (more expensive) count of the passed pairs, which
         /// is the full enumeration of the intersecting pairs (no cap, no cancellation check: its cost grows with their number).
         /// roundingCertified: the mesh is the boolean's rounded result, certified clean by its rounding (MeshRoundingRepair.IsClean: no two
         /// triangles intersect beyond what they share, vertices at one position counting as one; no degenerate triangle) and not edited
@@ -473,10 +512,10 @@ namespace gs
         /// </summary>
         internal static HashSet<int> CrossingTrianglesOfAll(DMesh3 mesh)
         {
-            var crossing = new HashSet<int>();
+            var passed = new HashSet<int>();
             List<Index2i> pairs = MeshRepairMetrics.SelfIntersectionPairs(mesh);
             if (pairs.Count == 0)
-                return crossing;
+                return passed;
             var canon = new Dictionary<Vector3d, int>();
             Func<int, int> id = (v) => {
                 Vector3d p = mesh.GetVertex(v);
@@ -487,7 +526,7 @@ namespace gs
                 return c;
             };
             foreach (Index2i pr in pairs) {
-                if (crossing.Contains(pr.a) && crossing.Contains(pr.b))
+                if (passed.Contains(pr.a) && passed.Contains(pr.b))
                     continue;
                 var A = new Triangle3d();
                 var B = new Triangle3d();
@@ -497,11 +536,11 @@ namespace gs
                 var ia = new Index3i(id(ta.a), id(ta.b), id(ta.c));
                 var ib = new Index3i(id(tb.a), id(tb.b), id(tb.c));
                 if (ExactTriangleIntersection.IntersectsBeyondShared(ia, ref A, ib, ref B)) {
-                    crossing.Add(pr.a);
-                    crossing.Add(pr.b);
+                    passed.Add(pr.a);
+                    passed.Add(pr.b);
                 }
             }
-            return crossing;
+            return passed;
         }
 
         // the number of positions with two or more vertices (the vertices of those, if a set is given)
