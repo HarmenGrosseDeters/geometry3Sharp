@@ -1504,7 +1504,7 @@ if one of them may be a neighbour outside the crossing, under the unchanged rule
 for degenerate triangles only, and pairs only the corners of that triangle.
 
 **The rule** (`conflict_stage`, `search_conflicts`, `star_crossings`; `ConflictSearch`, false by default in the repair, see "Where it runs"):
-- *When:* at the very end of `Apply`, after the joint stage, where a crossing or a contact the rounding made is left; not with `MaxPasses` 0, not in a closed component that is inside out. Rounds over what is left until one makes no move.
+- *When:* near the end of `Apply`, after the joint stage, where a crossing or a contact the rounding made is left. Only the measured drift (section 9 of [SAFE_ROUNDING_D1_DRIFT.md](SAFE_ROUNDING_D1_DRIFT.md)) follows, for what this stage leaves; not with `MaxPasses` 0, not in a closed component that is inside out. Rounds over what is left until one makes no move.
 - *First vertex u:* the corners of the crossing, or the vertices of the contact that `separate_false_contacts` may move; free ones before those of `FixedVertexF`, each in the order of their positions. No boundary vertex, bowtie or hard-fixed vertex.
 - *Its moves:* the 26 directions and sizes room / 2^j of the position search. Kept are those that remove a crossing at u and leave no more of them than before (at a contact: that make at most 4), and make no triangle degenerate.
 - *Second vertex w:* the corners of the crossings the kept moves make, the most frequent first; only of the component of u (`try_move_pair` refuses a pair of two components).
