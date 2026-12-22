@@ -98,21 +98,23 @@ namespace geometry3Sharp.Tests
 
         // the same tip, but as a part of an input: a small part next to a large one is not a splinter of the boolean, and the result must not lose it silently
         [Theory]
-        [InlineData(Ops.Union)]
-        [InlineData(Ops.Difference)]
-        public void AWholePartOfAnInput_IsNeverGivenUp(Ops op)
+        [InlineData(Ops.Union, 1)] [InlineData(Ops.Difference, 1)] [InlineData(Ops.Union, 100)] [InlineData(Ops.Difference, 100)]
+        public void AWholePartOfAnInput_IsNeverGivenUpSilently(Ops op, double length)
         {
             double e = Math.Pow(2, -10);
-            DMesh3 big = Box(0, 0, 0, 1024, 1024, 1024), cube = Box(1100, 0, 0, 1100 + e, e, e);
+            DMesh3 big = Box(0, 0, 0, 1024, 1024, 1024), cube = Box(1100, 0, 0, 1100 + length * e, e, e);
             if (op == Ops.Difference)
                 MeshEditor.Append(big, cube);
             var p = new SolidBooleanPipeline(big, op == Ops.Union ? cube : Box(-100, -100, -100, 100, 100, 100), op) { RepairOnRefusal = true };
             // (the repair of the inputs is not the subject)
             p.RobustRepairSetupForTests = r => r.RepairF = m => m;
-            if (p.Compute())
-                Assert.True(p.Result.VertexIndices().Any(v => p.Result.GetVertex(v).x > 1050), "the cube is lost");
+            bool ok = p.Compute();
+            if (ok)
+                Assert.True(p.Report.RepairVolumeNotConfirmed && p.Report.RoundingRemoved.Count > 0 || p.Result.VertexIndices().Any(v => p.Result.GetVertex(v).x > 1050), "the part is lost");
             else
                 Assert.Equal(ExactMeshBoolean.BooleanStatus.RoundingNotClean, p.BooleanStatus);
+            // (dust does not stop the result, a part longer than the rounding may move a vertex does)
+            Assert.Equal(length == 1, ok);
         }
 
         // the inputs need the repair AND its run ends with the splinter: the step comes after the repair too (the inputs as given stay refused for the flip)
@@ -147,7 +149,7 @@ namespace geometry3Sharp.Tests
         // the same small cube, but only the repaired copy has it: a splinter that the repair made. Where the input as given has it too, it is a part of the input
         [Theory]
         [InlineData(false)] [InlineData(true)]
-        public void ASplinterThatTheRepairMade_IsAccepted_APartOfTheInputIsNot(bool given)
+        public void ASplinterThatTheRepairMade_IsAccepted_ALostPartOfTheInputIsMarked(bool given)
         {
             double e = Math.Pow(2, -10);
             DMesh3 withCube = Box(0, 0, 0, 1024, 1024, 1024), input = Box(0, 0, 0, 1024, 1024, 1024);
@@ -159,16 +161,12 @@ namespace geometry3Sharp.Tests
             var cache = new SolidBooleanRepairCache();
             cache.Add(new SolidBooleanRepairCache.Entry(input) { Repaired = withCube, RepairedTimestamp = withCube.Timestamp, Path = MeshRobustRepair.ResultPaths.ExactResolve, VolumeIoU = 1 });
             var p = new SolidBooleanPipeline(input, Box(-100, -100, -100, 100, 100, 100), Ops.Difference) { RepairOnRefusal = true, RepairOnRefusalCache = cache };
-            Assert.True(!given == p.Compute(), string.Join(" | ", p.Report.Route.Select(s => s.Name + " " + s.Change)));
+            Assert.True(p.Compute(), string.Join(" | ", p.Report.Route.Select(s => s.Name + " " + s.Change)));
             Assert.Contains(p.Report.Route, s => s.Name == "RepairOnRefusal");
-            if (given) {
-                Assert.Contains(p.Report.Route, r => r.Change.Contains("it failed too (BooleanFailed: RoundingNotClean"));
-                return;
-            }
             Assert.Equal("Residue", Names(p).Last());
             Assert.Equal("", MeshRobustRepair.NotCleanReason(p.Result));
             Assert.Equal(1024.0 * 1024 * 1024 - 1e6, Volume(p.Result), 3);
-            Assert.False(p.Report.RepairVolumeNotConfirmed);
+            Assert.Equal(given, p.Report.RepairVolumeNotConfirmed);
         }
 
         [Fact]
@@ -177,23 +175,30 @@ namespace geometry3Sharp.Tests
             var op = new ExactMeshBoolean(Workpiece(), CornerSlab(Tip), Ops.Difference) { StrictRounding = true };
             Assert.False(op.Compute());
             Assert.Equal(1, op.Rounding.RemovedResolvable);
-            Assert.False(SolidBooleanPipeline.LosesASolidOf(new List<DMesh3> { op.MeshA, op.MeshB }, op.Rounding));
+            Assert.False(SolidBooleanPipeline.LosesASolidOf(new List<DMesh3> { op.MeshA, op.MeshB }, op.Rounding, out _));
             DMesh3 tip = Box(0, 0, 0, Tip / 2, Tip / 2, Tip / 2), withTip = Workpiece();
             MeshEditor.Append(withTip, tip);
-            Assert.True(SolidBooleanPipeline.LosesASolidOf(new List<DMesh3> { Workpiece(), withTip }, op.Rounding));
-            Assert.False(SolidBooleanPipeline.LosesASolidOf(new List<DMesh3> { withTip }, null));
+            Assert.False(SolidBooleanPipeline.LosesASolidOf(new List<DMesh3> { withTip, Workpiece() }, op.Rounding, out bool tipIsDust));
+            Assert.True(tipIsDust);
+            Assert.False(SolidBooleanPipeline.LosesASolidOf(new List<DMesh3> { withTip }, null, out _));
             // a part a little larger than the piece: the rounding may have moved the piece by up to its bound
             MeshRoundingRepair.RemovedComponentInfo info = op.Rounding.RemovedComponentInfos.Single(r => r.Resolvable);
             info.Bounds = new AxisAlignedBox3d(new Vector3d(5, 5, 5), new Vector3d(6, 6, 6));
             info.MeasuredVolume = info.Volume = 0;
-            Func<double, bool> loses = by => SolidBooleanPipeline.LosesASolidOf(new List<DMesh3> { Box(5 - by, 5, 5, 6, 6, 6) }, op.Rounding);
+            Func<double, bool> loses = by => SolidBooleanPipeline.LosesASolidOf(new List<DMesh3> { Box(5 - by, 5, 5, 6, 6, 6) }, op.Rounding, out _);
             Assert.True(op.Rounding.MaxLength > 0);
             Assert.True(loses(0));
             Assert.True(loses(0.9 * op.Rounding.MaxLength));
             Assert.False(loses(1.1 * op.Rounding.MaxLength));
+            // dust, a part smaller than the bound itself: said, and no loss
+            foreach (double size in new[] { 0.99, 1.01 }) {
+                double s = size * op.Rounding.MaxLength / Math.Sqrt(3);
+                Assert.Equal(size > 1, SolidBooleanPipeline.LosesASolidOf(new List<DMesh3> { Box(5.5, 5.5, 5.5, 5.5 + s, 5.5 + s, 5.5 + s) }, op.Rounding, out bool dust));
+                Assert.Equal(size < 1, dust);
+            }
             // a piece inside the box of a part, up to the same bound: it counts by its volume
             info.MeasuredVolume = 0.02;
-            Func<double, bool> inside = by => SolidBooleanPipeline.LosesASolidOf(new List<DMesh3> { Box(5 + by, 5, 5, 6, 6, 7) }, op.Rounding);
+            Func<double, bool> inside = by => SolidBooleanPipeline.LosesASolidOf(new List<DMesh3> { Box(5 + by, 5, 5, 6, 6, 7) }, op.Rounding, out _);
             Assert.False(inside(0));
             info.MeasuredVolume = -0.03;
             Assert.True(inside(0));
@@ -207,7 +212,7 @@ namespace geometry3Sharp.Tests
             // a loose triangle encloses nothing that could be lost
             var loose = new DMesh3();
             loose.AppendTriangle(loose.AppendVertex(new Vector3d(4, 4, 4)), loose.AppendVertex(new Vector3d(8, 8, 4)), loose.AppendVertex(new Vector3d(8, 8, 8)));
-            Assert.False(SolidBooleanPipeline.LosesASolidOf(new List<DMesh3> { loose }, op.Rounding));
+            Assert.False(SolidBooleanPipeline.LosesASolidOf(new List<DMesh3> { loose }, op.Rounding, out _));
         }
 
         // a thin part of an input that the tool cuts in two is lost in two pieces, each smaller than the part (also where the file stores loose triangles, or is refused for a flip first)

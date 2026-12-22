@@ -231,30 +231,41 @@ namespace gs
         // the box of a piece, or the pieces in the box of a part have together more than MaxLostShare of its volume (a thin part that the tool cut into several pieces). Boxes up to the
         // rounding's displacement bound. A small part of a large scene is no residue
         internal const double MaxLostShare = 0.01;
-        internal static bool LosesASolidOf(List<DMesh3> meshes, MeshRoundingRepair r)
+        // dust: such a part, but smaller than the distance that the rounding may move a vertex. No refusal of the whole result for that (real files have such parts, #1786 web pair 112),
+        // but the result is marked
+        internal static bool LosesASolidOf(List<DMesh3> meshes, MeshRoundingRepair r, out bool dust)
         {
+            dust = false;
             if (r == null || r.RemovedResolvable == 0)
                 return false;
             foreach (DMesh3 m in meshes)
                 foreach (var part in ResultCheck.PartsOf(m)) {
-                    AxisAlignedBox3d around = part.box;
-                    around.Expand(r.MaxLength);
-                    double lost = 0;
-                    foreach (MeshRoundingRepair.RemovedComponentInfo info in r.RemovedComponentInfos) {
-                        if (!info.Resolvable)
-                            continue;
-                        AxisAlignedBox3d piece = info.Bounds;
-                        piece.Expand(r.MaxLength);
-                        if (piece.Contains(part.box))
-                            return true;
-                        if (around.Contains(info.Bounds))
-                            lost += Math.Abs(info.MeasuredBefore ? info.MeasuredVolume : info.Volume);
-                    }
-                    // (a loose triangle or two enclose nothing)
-                    if (lost > MaxLostShare * part.volume && part.triangles >= 4)
+                    if (!isLost(part.box, part.volume, part.triangles, r))
+                        continue;
+                    if (part.box.DiagonalLength > r.MaxLength)
                         return true;
+                    dust = true;
                 }
             return false;
+        }
+
+        static bool isLost(AxisAlignedBox3d box, double volume, int triangles, MeshRoundingRepair r)
+        {
+            AxisAlignedBox3d around = box;
+            around.Expand(r.MaxLength);
+            double lost = 0;
+            foreach (MeshRoundingRepair.RemovedComponentInfo info in r.RemovedComponentInfos) {
+                if (!info.Resolvable)
+                    continue;
+                AxisAlignedBox3d piece = info.Bounds;
+                piece.Expand(r.MaxLength);
+                if (piece.Contains(box))
+                    return true;
+                if (around.Contains(info.Bounds))
+                    lost += Math.Abs(info.MeasuredBefore ? info.MeasuredVolume : info.Volume);
+            }
+            // (a loose triangle or two enclose nothing)
+            return lost > MaxLostShare * volume && triangles >= 4;
         }
 
         // the diagonal of the box of the meshes
@@ -384,7 +395,7 @@ namespace gs
             bool differs = decides ? check.Exceeds(RepairOnRefusalMaxResultError) : !sheets || !repairs.TrueForAll(r => r.VolumeIoU >= RepairOnRefusalMinVolumeIoU);
             // (an input that encloses nothing, VolumeIoU NaN, has no solid that the result could be compared with)
             // (a tool closed although it may be a cutting surface, ClosedSurface, is open by more than that too)
-            return Report.RepairVolumeNotConfirmed = differs || !repairs.TrueForAll(r => r.OpenShare <= RepairOnRefusalMarkOpenShare && !double.IsNaN(r.VolumeIoU));
+            return Report.RepairVolumeNotConfirmed |= differs || !repairs.TrueForAll(r => r.OpenShare <= RepairOnRefusalMarkOpenShare && !double.IsNaN(r.VolumeIoU));
         }
 
         // the route with the copies in place of the inputs. destroyed: it gave an empty result that is not taken (as in the other retries: the first run had a boolean
