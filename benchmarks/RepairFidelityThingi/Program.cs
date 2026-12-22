@@ -108,6 +108,7 @@ static class Program
                         row[k + "ok"] = okw;
                         if (w.Result == null) { row[k + "status"] = w.Status.ToString(); continue; }
                         row[k + "tris"] = w.Result.TriangleCount; row[k + "hash"] = HashMesh(w.Result);
+                        Shape(row, k, w.Result, inTree, w.UsedAlpha);
                         w.Counts.TryGetValue("pocket_cells", out long pk); row[k + "pocket"] = pk;
                         w.Counts.TryGetValue("steiner_passage", out long sp); row[k + "hits"] = sp;
                     }
@@ -136,6 +137,7 @@ static class Program
                 row[k + "hash"] = rm == null ? "" : HashMesh(rm);
                 if (rp.AlphaWrap != null) {
                     row[k + "raw"] = rp.AlphaWrapTriangles;
+                    if (rp.AlphaWrap.Result != null) Shape(row, k + "wrap_", rp.AlphaWrap.Result, inTree, rp.AlphaWrap.UsedAlpha);
                     foreach (string cn in new[] { "pocket_cells", "carved_cells", "steiner_points", "rejected_points", "steiner_passage" })
                         if (rp.AlphaWrap.Counts.TryGetValue(cn, out long cv)) row[k + cn] = cv;
                     foreach (string pn in new[] { "wrap.carve", "wrap.intersection", "wrap.insert" })
@@ -209,6 +211,18 @@ static class Program
             Emit(row, "exception");
         }
         return 0;
+    }
+
+    // area, volume, distance of the triangle centers to the input in alphas (area mean and largest)
+    static void Shape(Dictionary<string, object> row, string k, DMesh3 m, DMeshAABBTree3 inTree, double alpha)
+    {
+        double ar = 0, vol = 0, mx = 0, sum = 0;
+        foreach (int tid in m.TriangleIndices()) {
+            Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero; m.GetTriVertices(tid, ref a, ref b, ref c);
+            double t = Vector3d.Cross(b - a, c - a).Length * 0.5; ar += t; vol += a.Dot(b.Cross(c)) / 6;
+            inTree.FindNearestTriangle((a + b + c) / 3, out double dsq); double d = Math.Sqrt(dsq) / alpha; mx = Math.Max(mx, d); sum += d * t;
+        }
+        row[k + "area"] = Math.Round(ar, 6); row[k + "vol"] = Math.Round(vol, 6); row[k + "maxd"] = Math.Round(mx, 4); row[k + "meand"] = Math.Round(sum / ar, 5);
     }
 
     static string HashMesh(DMesh3 m)
