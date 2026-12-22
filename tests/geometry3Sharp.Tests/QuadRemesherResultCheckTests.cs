@@ -36,7 +36,7 @@ namespace geometry3Sharp.Tests
 
         static QuadRemesher Run(DMesh3 m, double edge, QuadResultCheckMode mode, double maxDistance = 1)
         {
-            var qr = new QuadRemesher(m) { TargetEdgeLength = edge, ResultCheck = mode, MaxResultDistance = maxDistance };
+            var qr = new QuadRemesher(m) { TargetEdgeLength = edge, ResultCheck = mode, MaxResultDistance = maxDistance, RetryNotClean = false };
             qr.Compute();
             return qr;
         }
@@ -173,7 +173,7 @@ namespace geometry3Sharp.Tests
             DMesh3 m = Plate();
             int calls = 0, throwAt = int.MaxValue;
             double edge = Folding(m);
-            var q = new QuadRemesher(m) { TargetEdgeLength = edge, ResultCheck = QuadResultCheckMode.Refuse, MaxResultDistance = 1e-9, Parallel = false, SizeFunction = p => ++calls >= throwAt ? throw new InvalidOperationException("size") : edge };
+            var q = new QuadRemesher(m) { TargetEdgeLength = edge, ResultCheck = QuadResultCheckMode.Refuse, MaxResultDistance = 1e-9, Parallel = false, SizeFunction = p => ++calls >= throwAt ? throw new InvalidOperationException("size") : edge, RetryNotClean = false };
             Assert.Equal(QuadRemeshStatus.NotClean, q.Compute());
             throwAt = calls + 1; calls = 0;
             q.RetryNotClean = true;
@@ -220,6 +220,121 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1.0, Given(0.8 * first.ResultDistance).FinerScale);
         }
 
+        static QuadRemesher Default(DMesh3 m, double edge, Action<QuadRemesher> set = null)
+        {
+            var qr = new QuadRemesher(m) { TargetEdgeLength = edge };
+            set?.Invoke(qr);
+            qr.Compute();
+            return qr;
+        }
+
+        // the default (owner 2026-12-22): folds are repaired by the second try or refused, a distance above the limit is reported
+        [Fact]
+        public void Default_RepairsAFoldedResult()
+        {
+            DMesh3 m = Plate();
+            var untouched = new QuadRemesher(m);
+            Assert.True(untouched.ResultCheck == QuadResultCheckMode.RefuseFolded && untouched.RetryNotClean && untouched.MaxResultDistance == 1);
+            QuadRemesher q = Default(m, Folding(m));
+            Assert.True(q.Success && q.FinerScale == 0.85 && q.FoldedFaces == 0 && q.NotCleanReason == null, q.Status + " " + q.Error);
+            QuadRemesher report = Default(m, Folding(m), x => x.ResultCheck = QuadResultCheckMode.Report);   // (Report keeps the second try, too)
+            AssertSameFaces(q.Result, report.Result);
+            var again = new PolyRemeshCheck(m, q.Result, Folding(m));
+            Assert.True(again.Compute() && again.FoldedFaces == 0 && again.Hausdorff <= 1 && !again.InsideOut);
+            Assert.True(q.Result.ToDMesh3(out _).IsClosed());
+        }
+
+        [Fact]
+        public void Default_RefusesAFoldedResult_WithoutASecondTry()
+        {
+            DMesh3 m = Plate();
+            QuadRemesher q = Default(m, Folding(m), x => x.RetryNotClean = false);
+            Assert.Equal(QuadRemeshStatus.NotClean, q.Status);
+            Assert.True(q.FoldedFaces == 1 && q.Error.Contains("1 folded faces") && q.Result != null, q.Error);
+            AssertSameFaces(Run(m, Folding(m), QuadResultCheckMode.Off).Result, q.Result);
+            // a caller who takes open results (ClosedOutputGuard off) gets a folded one too, with the count
+            QuadRemesher unguarded = Default(m, 0.09 * m.CachedBounds.DiagonalLength, x => { x.RetryNotClean = false; x.ClosedOutputGuard = false; });
+            Assert.True(unguarded.Success && unguarded.FoldedFaces == 1 && unguarded.NotCleanReason != null, unguarded.Status + " " + unguarded.FoldedFaces);
+        }
+
+        [Fact]
+        public void Default_OnlyReportsTheDistance()
+        {
+            DMesh3 m = Sphere();
+            QuadRemesher off = Run(m, 0.25, QuadResultCheckMode.Off), q = Default(m, 0.25, x => x.MaxResultDistance = 1e-9);
+            Assert.True(q.Success && q.Error == null && q.FoldedFaces == 0 && q.FinerScale == 1, q.Status + " " + q.FinerScale);
+            Assert.Contains("MaxResultDistance", q.NotCleanReason);
+            AssertSameFaces(off.Result, q.Result);
+        }
+
+        // nothing is clean at this limit, but the runs of the second try have no fold: the nearer one is taken by the default, Refuse keeps the first
+        [Fact]
+        public void Default_PrefersAResultWithoutFolds()
+        {
+            DMesh3 m = Plate();
+            double edge = Folding(m);
+            double near85 = 0.85 * Run(m, 0.85 * edge, QuadResultCheckMode.Report).ResultDistance, near75 = 0.75 * Run(m, 0.75 * edge, QuadResultCheckMode.Report).ResultDistance;
+            Assert.Equal(0, Run(m, 0.75 * edge, QuadResultCheckMode.Report).FoldedFaces);
+            QuadRemesher q = Default(m, edge, x => x.MaxResultDistance = 1e-9);
+            Assert.True(q.Success && q.FoldedFaces == 0 && q.NotCleanReason != null, q.Status + " " + q.Error);
+            Assert.Equal(near85 <= near75 ? 0.85 : 0.75, q.FinerScale);
+            Assert.Equal(Math.Min(near85, near75), q.ResultDistance, 1);
+            Assert.True(q.Success && Default(m, edge, x => { x.MaxResultDistance = 1e-9; x.ResultCheck = QuadResultCheckMode.Report; }).FinerScale == 1);
+        }
+
+        [Fact]
+        public void Default_TakesNoOtherFoldedResult()
+        {
+            // folded at the edge and at 0.85 of it, not closed at 0.75: the first result stays, refused
+            DMesh3 thin = Plate();
+            MeshTransforms.Scale(thin, new Vector3d(1, 1, 0.25), Vector3d.Zero);
+            double edge = 0.135 * thin.CachedBounds.DiagonalLength;
+            Assert.True(Run(thin, edge, QuadResultCheckMode.Report).FoldedFaces > 0 && Run(thin, 0.85 * edge, QuadResultCheckMode.Report).FoldedFaces > 0);
+            Assert.Equal(QuadRemeshStatus.NoFaces, Run(thin, 0.75 * edge, QuadResultCheckMode.Report).Status);
+            QuadRemesher q = Default(thin, edge);
+            Assert.True(q.Status == QuadRemeshStatus.NotClean && q.FinerScale == 1 && q.FoldedFaces > 0, q.Status + " " + q.FinerScale);
+            AssertSameFaces(Run(thin, edge, QuadResultCheckMode.Off).Result, q.Result);
+
+            // folded at the edge and at 0.75 of it, where it is nearer than without folds at 0.85: that at 0.85 is taken
+            DMesh3 narrow = Plate();
+            MeshTransforms.Scale(narrow, new Vector3d(0.6, 1, 0.25), Vector3d.Zero);
+            edge = 0.17 * narrow.CachedBounds.DiagonalLength;
+            QuadRemesher near85 = Run(narrow, 0.85 * edge, QuadResultCheckMode.Report), near75 = Run(narrow, 0.75 * edge, QuadResultCheckMode.Report);
+            Assert.True(near85.Success && near85.FoldedFaces == 0 && near75.FoldedFaces > 0 && 0.75 * near75.ResultDistance < 0.85 * near85.ResultDistance);
+            q = Default(narrow, edge, x => x.MaxResultDistance = 1e-9);
+            Assert.True(q.Success && q.FinerScale == 0.85 && q.FoldedFaces == 0, q.Status + " " + q.FinerScale);
+        }
+
+        [Fact]
+        public void Default_OnlyReportsAnOpenInput()
+        {
+            DMesh3 m = Plate();
+            double edge = 0.065 * m.CachedBounds.DiagonalLength;
+            foreach (int t in m.TriangleIndices().ToList()) if (m.GetTriCentroid(t).x > 0.75) m.RemoveTriangle(t);
+            QuadRemesher off = Run(m, edge, QuadResultCheckMode.Off), q = Default(m, edge);
+            Assert.True(q.Success && q.FoldedFaces == 1 && q.FinerScale == 1 && q.NotCleanReason != null, q.Status + " " + q.FoldedFaces);
+            AssertSameFaces(off.Result, q.Result);
+        }
+
+        [Fact]
+        public void Default_IsInvariantAndDeterministic()
+        {
+            DMesh3 m = Plate();
+            double edge = Folding(m);
+            QuadRemesher reference = Default(m, edge), serial = Default(m, edge, x => x.Parallel = false);
+            AssertSameFaces(reference.Result, serial.Result);
+            Assert.Equal(QuadRemeshStatus.Success, serial.Compute());
+            AssertSameFaces(reference.Result, serial.Result);
+            foreach (Similarity s in Similarity.All()) {
+                QuadRemesher q = Default(Invariance.Transformed(m, s), s.ApplyLength(edge));
+                if (s.IsExact) {
+                    Assert.True(q.Status == reference.Status && q.FinerScale == reference.FinerScale && q.Result.VertexCount == reference.Result.VertexCount, s + ": " + q.Error);
+                    for (int v = 0; v < q.Result.VertexCount; ++v) Assert.Equal(reference.Result.GetVertex(v), s.Inverse(q.Result.GetVertex(v)));
+                }
+                Assert.True(q.Success ? q.FoldedFaces == 0 : q.Status == QuadRemeshStatus.NotClean && q.FoldedFaces > 0, s + ": " + q.Status);
+            }
+        }
+
         [Fact]
         public void InvalidLimit_IsRefused_OnlyWithTheCheck()
         {
@@ -234,7 +349,7 @@ namespace geometry3Sharp.Tests
         public void Compute_TwiceOnOneInstance_ForgetsTheFirstCheck()
         {
             DMesh3 m = Plate();
-            var qr = new QuadRemesher(m) { TargetEdgeLength = Folding(m), ResultCheck = QuadResultCheckMode.Refuse };
+            var qr = new QuadRemesher(m) { TargetEdgeLength = Folding(m), ResultCheck = QuadResultCheckMode.Refuse, RetryNotClean = false };
             Assert.Equal(QuadRemeshStatus.NotClean, qr.Compute());
             int folded = qr.FoldedFaces; double distance = qr.ResultDistance;
             Assert.Equal(QuadRemeshStatus.NotClean, qr.Compute());
@@ -295,15 +410,18 @@ namespace geometry3Sharp.Tests
             DMesh3 m = Sphere();
             DPolyMesh good = Run(m, 0.25, QuadResultCheckMode.Off).Result;
             string Why(DMesh3 input, DPolyMesh r) { var c = new PolyRemeshCheck(input, r, 0.25); return QuadRemesher.CleanRefusal(c.Compute() ? c : null, 1); }
+            bool Folded(DPolyMesh r) { var c = new PolyRemeshCheck(m, r, 0.25); Assert.True(c.Compute()); return QuadRemesher.IsFolded(c); }
             Assert.Null(Why(m, good));
             Assert.Equal("the check could not run", Why(m, null));
             var flipped = new DPolyMesh(); var degenerate = new DPolyMesh();
             for (int v = 0; v < good.VertexCount; ++v) { flipped.AppendVertex(good.GetVertex(v)); degenerate.AppendVertex(good.GetVertex(v)); }
             for (int f = 0; f < good.FaceCount; ++f) { flipped.AppendFace(Enumerable.Reverse(good.GetFace(f)).ToArray(), 0); degenerate.AppendFace(good.GetFace(f), 0); }
             Assert.Contains("inside out", Why(m, flipped));
+            Assert.True(Folded(flipped) && !Folded(good) && QuadRemesher.IsFolded(new PolyRemeshCheck(m, good, 0.25) { InsideOut = true }));
             int a = good.GetFace(0)[0], b = good.GetFace(0)[1];
             degenerate.AppendFace(new[] { a, b, degenerate.AppendVertex(0.5 * (good.GetVertex(a) + good.GetVertex(b))) }, 0);   // (no area)
             Assert.Contains("1 degenerate faces", Why(m, degenerate));
+            Assert.False(Folded(degenerate));
         }
 
         [Fact]

@@ -142,7 +142,8 @@ namespace geometry3Sharp.Tests
             var plain = new SolidBooleanPipeline(SolidBooleanPipelineInputGridTests.Fragment(), D) { AutomaticSteps = Auto.None };
             Assert.False(plain.Compute());
             Assert.Equal(ExactMeshBoolean.BooleanStatus.RoundingNotClean, plain.BooleanStatus);
-            Assert.Empty(plain.Report.Route);
+            // (a crossing is left: the last run of #2978 is tried where no other step is left, and fails too)
+            Assert.Equal("ConflictSearch:-1", Names(plain));
 
             var p = new SolidBooleanPipeline(SolidBooleanPipelineInputGridTests.Fragment(), D) { AutomaticSteps = Auto.Grid };
             Assert.True(p.Compute(), p.Status + " " + p.Error);
@@ -177,7 +178,7 @@ namespace geometry3Sharp.Tests
             var plain = new SolidBooleanPipeline(inputs(), D) { Orientation = ExactMeshBoolean.OrientationModes.AreaMajority, AutomaticSteps = Auto.None };
             Assert.False(plain.Compute());
             Assert.Equal(ExactMeshBoolean.BooleanStatus.RoundingNotClean, plain.BooleanStatus);
-            Assert.Equal("SheetRole:1,Fallback:-1", Names(plain));
+            Assert.Equal("SheetRole:1,Fallback:-1,ConflictSearch:-1", Names(plain));
             Assert.NotEqual(Rim, plain.Report.Route[1].SheetReason);
 
             var p = new SolidBooleanPipeline(inputs(), D) { Orientation = ExactMeshBoolean.OrientationModes.AreaMajority, AutomaticSteps = Auto.Grid };
@@ -243,13 +244,14 @@ namespace geometry3Sharp.Tests
                 int booleans = 0;
                 p.ConfigureBoolean = op => { if (++booleans == 2) op.MaxPieces = 1; };
                 Assert.False(p.Compute());
-                Assert.Equal(2, booleans);
+                // (the third: the last run with the conflict search, #2978, which a rounding with a crossing left gets)
+                Assert.Equal(sheet ? 2 : 3, booleans);
                 Assert.Null(p.Result);
                 Assert.Equal(plain.Status, p.Status);
                 Assert.Equal(plain.Error, p.Error);
                 Assert.Equal(sheet ? ExactMeshBoolean.BooleanStatus.SheetRefused : ExactMeshBoolean.BooleanStatus.RoundingNotClean, p.BooleanStatus);
                 Assert.Equal(sheet ? Rim : ExactMeshBoolean.SheetRefusal.None, p.SheetReason);
-                Assert.Equal("Grid:-1", Names(p));
+                Assert.Equal(sheet ? "Grid:-1" : "Grid:-1,ConflictSearch:-1", Names(p));
                 Assert.Contains("it failed too (BooleanFailed: BudgetExceeded: ", p.Report.Route[0].Change);
                 Assert.Equal(0, p.Report.InputSnappedVertices);
             }
@@ -268,12 +270,13 @@ namespace geometry3Sharp.Tests
             };
             p.ConfigureBoolean = op => { if (++booleans == 1) op.Orientation = ExactMeshBoolean.OrientationModes.AreaMajority; };
             Assert.False(p.Compute());
-            Assert.Equal(2, booleans);
+            Assert.Equal(3, booleans);      // (the third: the last run with the conflict search, #2978)
             Assert.Equal(SolidBooleanPipeline.PipelineStatus.BooleanFailed, p.Status);
             Assert.Equal(ExactMeshBoolean.BooleanStatus.RoundingNotClean, p.BooleanStatus);
             Assert.StartsWith("RoundingNotClean: ", p.Error);
-            Assert.Equal("Grid:-1", Names(p));
+            Assert.Equal("Grid:-1,ConflictSearch:-1", Names(p));
             Assert.Contains("it failed too (InconsistentOrientation: ", p.Report.Route[0].Change);
+            Assert.Contains("it failed too (InconsistentOrientation: ", p.Report.Route[1].Change);
         }
 
         [Fact]
@@ -390,7 +393,7 @@ namespace geometry3Sharp.Tests
             var p = new SolidBooleanPipeline(inputs(), D) { InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepair, AutomaticSteps = Auto.Grid };
             Assert.False(p.Compute());
             Assert.Equal(ExactMeshBoolean.BooleanStatus.RoundingNotClean, p.BooleanStatus);
-            Assert.Equal("SheetRole:1,Grid:-1,Fallback:-1,InputRepair:1", Names(p));
+            Assert.Equal("SheetRole:1,Grid:-1,Fallback:-1,InputRepair:1,ConflictSearch:-1", Names(p));
             Assert.Single(p.Report.RepairedInputs);
         }
         const int HoleTriangle = 11;
@@ -443,7 +446,7 @@ namespace geometry3Sharp.Tests
             var fragment = new SolidBooleanPipeline(SolidBooleanPipelineInputGridTests.Fragment(), D) { InputGrid = Pow2(-60), AutomaticSteps = Auto.Grid };
             Assert.False(fragment.Compute());
             Assert.Equal(ExactMeshBoolean.BooleanStatus.RoundingNotClean, fragment.BooleanStatus);
-            Assert.Empty(fragment.Report.Route);
+            Assert.Equal("ConflictSearch:-1", Names(fragment));
         }
 
         [Theory]

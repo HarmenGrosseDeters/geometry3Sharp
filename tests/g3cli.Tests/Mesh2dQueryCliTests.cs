@@ -645,9 +645,15 @@ namespace g3cli.Tests
             Assert.True(B(r["mesh"]["clean"]), r["mesh"].ToJsonString());
             double bound = D(r["boolean"]["rounding"]["max_length"]);
 
-            // strict: the relative bound alone is not enough, so it fails with the reason and writes nothing
+            // strict: the relative bound alone was not enough before #2978; the last search of the rounding (two vertices together) makes it clean
             string strictOut = m.Path_("utm_strict.g3mesh");
-            (exit, r) = Run("resolve", input, strictOut, "--strict-rounding");
+            (exit, r) = Run("resolve", input, m.Path_("utm_strict_ok.g3mesh"), "--strict-rounding");
+            AssertOk(exit, r);
+            Assert.True(B(r["boolean"]["rounding_clean"]));
+            Assert.True(B(r["mesh"]["clean"]), r["mesh"].ToJsonString());
+            Assert.Equal(0, D(r["boolean"]["rounding_ulp_factor"]));
+            // with an effort limit that ends the repair before that search it fails with the reason and writes nothing
+            (exit, r) = Run("resolve", input, strictOut, "--strict-rounding", "--rounding-max-pair-tests", "3000");
             Assert.Equal(ResultCodes.OperationFailed, S(r["code"]));
             Assert.Contains("RoundingNotClean", S(r["message"]));
             Assert.Equal("rounding_not_clean", S(r["boolean_status"]));       // additive: the status and the library's text in the error result
@@ -707,7 +713,7 @@ namespace g3cli.Tests
 
             // the same options on boolean; strict needs safe rounding, tolerances are >= 0
             // (with itself: a cube at the origin would make the diagonal, and so the relative bound, huge)
-            (exit, r) = Run("boolean", input, input, m.Path_("utm_b.g3mesh"), "--op", "union", "--strict-rounding");
+            (exit, r) = Run("boolean", input, input, m.Path_("utm_b.g3mesh"), "--op", "union", "--strict-rounding", "--rounding-max-pair-tests", "3000");
             Assert.Equal(ResultCodes.OperationFailed, S(r["code"]));
             Assert.Contains("RoundingNotClean", S(r["message"]));
             (exit, r) = Run("boolean", m.Cube, m.Shifted, m.Path_("b_bad.obj"), "--op", "union", "--strict-rounding", "--no-safe-rounding");
