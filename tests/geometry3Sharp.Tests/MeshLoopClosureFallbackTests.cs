@@ -1,0 +1,283 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using g3;
+using Xunit;
+
+namespace geometry3Sharp.Tests
+{
+    /// <summary>
+    /// MeshLoopClosure on coarse boundaries, where the remesh of the boundary neighbourhood replaces every edge of the
+    /// loop. This threw; it now extrudes the given loop straight to the plane and caps it, if that gives a clean mesh.
+    /// </summary>
+    public class MeshLoopClosureFallbackTests
+    {
+        // a prism of 'rows' steps from y = 1, with the given cross section
+        static DMesh3 Tube(IList<Vector2d> section, int rows, Similarity s, double step = 0.3)
+        {
+            int around = section.Count;
+            var m = new DMesh3();
+            for (int y = 0; y <= rows; ++y)
+                for (int i = 0; i < around; ++i)
+                    m.AppendVertex(s.Apply(new Vector3d(section[i].x, y * step + 1, section[i].y)));
+            for (int y = 0; y < rows; ++y)
+                for (int i = 0; i < around; ++i) {
+                    int a = y * around + i, b = y * around + (i + 1) % around, c = a + around, d = b + around;
+                    m.AppendTriangle(a, c, b);
+                    m.AppendTriangle(b, c, d);
+                }
+            return m;
+        }
+
+        static Vector2d[] Circle(int around) =>
+            Enumerable.Range(0, around).Select(i => new Vector2d(Math.Cos(2 * Math.PI * i / around), Math.Sin(2 * Math.PI * i / around))).ToArray();
+
+        static MeshLoopClosure Closure(DMesh3 m, bool top, double planeY, Similarity s)
+        {
+            var loops = new MeshBoundaryLoops(m).Loops.OrderBy(l => s.Inverse(m.GetVertex(l.Vertices[0])).y).ToList();
+            var plane = new Frame3f((Vector3f)s.Apply(new Vector3d(0, planeY, 0)), (Vector3f)s.ApplyDirection(Vector3d.AxisY), 1);
+            return new MeshLoopClosure(m, loops[top ? 1 : 0]) { FlatClosePlane = plane };
+        }
+
+        static void AssertClosedOneEnd(DMesh3 before, DMesh3 m, bool top, double planeY, Similarity s)
+        {
+            ResultChecks.AssertValid(m, s.Name);
+            var loops = new MeshBoundaryLoops(m);
+            Assert.Equal(1, loops.Count);
+            // the other end is as it was
+            var otherEnd = new MeshBoundaryLoops(before).Loops.OrderBy(l => s.Inverse(before.GetVertex(l.Vertices[0])).y).ToList()[top ? 0 : 1];
+            Assert.Equal(otherEnd.Vertices.OrderBy(v => v), loops[0].Vertices.OrderBy(v => v));
+            foreach (int vid in before.VertexIndices())
+                Assert.Equal(before.GetVertex(vid), m.GetVertex(vid));
+            var y = m.VertexIndices().Select(v => s.Inverse(m.GetVertex(v)).y).ToList();
+            Assert.Equal(planeY, top ? y.Max() : y.Min(), 0.4);        // the float plane origin is rounded at utm
+            foreach (int a in m.TriangleIndices())
+                foreach (int b in m.TriangleIndices().Where(b => b > a)) {
+                    Index3i ta = m.GetTriangle(a), tb = m.GetTriangle(b);
+                    if (ta.array.Any(v => v == tb.a || v == tb.b || v == tb.c))
+                        continue;
+                    Triangle3d x = new Triangle3d(), z = new Triangle3d();
+                    m.GetTriVertices(a, ref x.V0, ref x.V1, ref x.V2);
+                    m.GetTriVertices(b, ref z.V0, ref z.V1, ref z.V2);
+                    Assert.False(new IntrTriangle3Triangle3(x, z).Test(), $"triangles {a} and {b} cross");
+                }
+        }
+
+        // tubes whose remesh replaced every edge of the loop (around, step, which end)
+        public static IEnumerable<object[]> Coarse() =>
+            from c in new[] { (3, 1.0, false), (4, 0.2, false), (5, 0.1, false), (7, 0.5, true), (12, 0.3, true), (14, 1.0, false) }
+            from s in Similarity.All()
+            where s != Similarity.RotatedUtmMillimetre && s != Similarity.RotatedZUtmMillimetre     // the float plane origin is off by 500 units
+            select new object[] { c.Item1, c.Item2, c.Item3, s.Name };
+
+        [Theory]
+        [MemberData(nameof(Coarse))]
+        public void CoarseTube_ClosesThatEnd(int around, double step, bool top, string frame)
+        {
+            Similarity s = Similarity.ByName(frame);
+            DMesh3 m = Tube(Circle(around), 6, s, step), before = new DMesh3(m);
+            double planeY = top ? 3 + 6 * step : -1;       // a margin: the float origin of the plane is rounded at utm
+            Assert.True(Closure(m, top, planeY, s).Close());
+            AssertClosedOneEnd(before, m, top, planeY, s);
+
+            DMesh3 again = new DMesh3(before);
+            Closure(again, top, planeY, s).Close();
+            Assert.Equal("", Invariance.Difference(m, again));
+        }
+
+        static void AssertStillThrows(DMesh3 m, bool top, double planeY)
+        {
+            DMesh3 before = new DMesh3(m);
+            MeshLoopClosure close = Closure(m, top, planeY, Similarity.Identity);
+            Assert.Throws<ArgumentOutOfRangeException>(() => close.Close());
+            Assert.Equal("", Invariance.Difference(before, m));
+        }
+
+        // the walls would run through the tube
+        [Theory]
+        [InlineData(0)]
+        [InlineData(2)]
+        public void PlaneNotBeyondTheMesh_ThrowsAndLeavesTheMesh(double planeY)
+        {
+            AssertStillThrows(Tube(Circle(12), 6, Similarity.Identity), true, planeY);
+        }
+
+        // a U-shaped cross section: the fan from the centre of the loop folds over itself
+        [Fact]
+        public void FoldedFan_ThrowsAndLeavesTheMesh()
+        {
+            Vector2d[] u = {
+                new Vector2d(0, 0), new Vector2d(3, 0), new Vector2d(3, 3), new Vector2d(2, 3),
+                new Vector2d(2, 1), new Vector2d(1, 1), new Vector2d(1, 3), new Vector2d(0, 3)
+            };
+            AssertStillThrows(Tube(u, 6, Similarity.Identity), false, 0);
+        }
+
+        // another part of the mesh lies between the loop and the plane
+        [Fact]
+        public void SomethingInTheWay_ThrowsAndLeavesTheMesh()
+        {
+            DMesh3 m = Tube(Circle(12), 6, Similarity.Identity);
+            // a triangle across the wall of the extrusion, above the top loop at y = 2.8
+            int a = m.AppendVertex(new Vector3d(0.5, 3.3, 0)), b = m.AppendVertex(new Vector3d(1.5, 3.3, -0.3)),
+                c = m.AppendVertex(new Vector3d(1.5, 3.3, 0.3));
+            m.AppendTriangle(a, b, c);
+            var top = new MeshBoundaryLoops(m).Loops.Single(l => l.Vertices.Contains(6 * 12));
+            var close = new MeshLoopClosure(m, top) { FlatClosePlane = new Frame3f(new Vector3f(0, 4, 0), Vector3f.AxisY, 1) };
+            DMesh3 before = new DMesh3(m);
+            Assert.Throws<ArgumentOutOfRangeException>(() => close.Close());
+            Assert.Equal("", Invariance.Difference(before, m));
+        }
+
+        // the remesh finished, but moved or collapsed the other end of the tube (no exception): the straight closure
+        [Theory]
+        [InlineData(16, 0.3, false)]
+        [InlineData(8, 0.3, true)]
+        [InlineData(3, 0.1, false)]
+        public void CoarseTube_DamagingRemesh_IsReplaced(int around, double step, bool top)
+        {
+            DMesh3 m = Tube(Circle(around), 6, Similarity.Identity, step), before = new DMesh3(m);
+            double planeY = top ? 3 + 6 * step : -1;
+            Assert.True(Closure(m, top, planeY, Similarity.Identity).Close());
+            AssertClosedOneEnd(before, m, top, planeY, Similarity.Identity);
+        }
+
+        // a result that passes the check is the remeshed one: it has far more vertices than the straight closure
+        [Fact]
+        public void FineTube_KeepsTheRemeshedResult()
+        {
+            DMesh3 m = Tube(Circle(48), 32, Similarity.Identity, 0.1);
+            DMesh3 straight = new DMesh3(m);
+            Assert.True(Closure(straight, false, -1, Similarity.Identity).CloseStraight());
+            DMesh3 before = new DMesh3(m);
+            MeshLoopClosure close = Closure(m, false, -1, Similarity.Identity);
+            close.Close();
+            Assert.True(close.IsAcceptable(before));
+            Assert.NotEqual(straight.VertexCount, m.VertexCount);
+        }
+
+        // the check, on a straight closure that is then damaged in one way at a time
+        [Fact]
+        public void IsAcceptable_FindsEachDamage()
+        {
+            DMesh3 before = Tube(Circle(12), 6, Similarity.Identity);
+            DMesh3 m = new DMesh3(before);
+            MeshLoopClosure close = Closure(m, false, -1, Similarity.Identity);
+            close.InitialBorderLoop = new EdgeLoop(m) {
+                Vertices = (int[])close.InitialBorderLoop.Vertices.Clone(), Edges = (int[])close.InitialBorderLoop.Edges.Clone()
+            };
+            Assert.True(close.CloseStraight());
+            Assert.True(close.IsAcceptable(before));
+            DMesh3 closed = new DMesh3(m);
+            int capCentre = closed.MaxVertexID - 1;
+            Assert.Equal(-1, closed.GetVertex(capCentre).y);
+
+            // the other end closed as well
+            new SimpleHoleFiller(m, new MeshBoundaryLoops(m).Loops[0]).Fill();
+            Assert.False(close.IsAcceptable(before));
+
+            // a vertex in the middle of the tube pushed through the opposite wall
+            m.Copy(closed);
+            m.SetVertex(3 * 12, new Vector3d(-3, m.GetVertex(3 * 12).y, 0.05));
+            Assert.False(close.IsAcceptable(before));
+
+            // a vertex of the other end moved
+            m.Copy(closed);
+            m.SetVertex(6 * 12, m.GetVertex(6 * 12) + new Vector3d(0, 0.01, 0));
+            Assert.False(close.IsAcceptable(before));
+
+            // a hole somewhere else
+            m.Copy(closed);
+            m.RemoveTriangle(30, false);
+            Assert.False(close.IsAcceptable(before));
+
+            // the new part does not reach the plane
+            m.Copy(closed);
+            foreach (int vid in m.VertexIndices().ToList()) {
+                Vector3d v = m.GetVertex(vid);
+                if (v.y < 0)
+                    m.SetVertex(vid, new Vector3d(v.x, 0, v.z));
+            }
+            Assert.False(close.IsAcceptable(before));
+
+            // the cap centre pushed through the wall
+            m.Copy(closed);
+            m.SetVertex(capCentre, new Vector3d(3, 1.5, 0.05));
+            Assert.False(close.IsAcceptable(before));
+
+            // a new triangle without area
+            m.Copy(closed);
+            m.SetVertex(capCentre, m.GetVertex(capCentre - 1));
+            Assert.False(close.IsAcceptable(before));
+        }
+
+        // two triangles that cross each other far from the loop were there before: they do not count against the result
+        [Fact]
+        public void IsAcceptable_IgnoresUntouchedCrossings()
+        {
+            DMesh3 m = Tube(Circle(12), 6, Similarity.Identity);
+            foreach (Vector3d v in new[] { new Vector3d(9, 1, 0), new Vector3d(11, 1, 0), new Vector3d(10, 3, 0),
+                                           new Vector3d(10, 2, -1), new Vector3d(10, 2, 1), new Vector3d(12, 2, 0) })
+                m.AppendVertex(v);
+            int first = 7 * 12;
+            m.AppendTriangle(first, first + 1, first + 2);
+            m.AppendTriangle(first + 3, first + 4, first + 5);
+            var loop = new MeshBoundaryLoops(m).Loops.Single(l => l.Vertices.Contains(0));
+            var close = new MeshLoopClosure(m, loop) { FlatClosePlane = new Frame3f(new Vector3f(0, -1, 0), Vector3f.AxisY, 1) };
+            DMesh3 before = new DMesh3(m);
+            Assert.True(close.CloseStraight());
+            Assert.True(close.IsAcceptable(before));
+        }
+
+        // the check fails, and the straight closure is refused: the remeshed result stays
+        [Fact]
+        public void DamagingRemesh_NoStraightClosure_KeepsTheRemeshedResult()
+        {
+            DMesh3 m = Tube(Circle(16), 6, Similarity.Identity);
+            var close = Closure(m, false, -1, Similarity.Identity);
+            m.AppendTriangle(m.AppendVertex(new Vector3d(10, -5, 0)), m.AppendVertex(new Vector3d(11, -5, 0)), m.AppendVertex(new Vector3d(10, -5, 1)));
+            int triangles = m.TriangleCount;
+            Assert.True(close.Close());
+            Assert.NotEqual(triangles, m.TriangleCount);
+        }
+
+        // something far to the side, beyond the plane: nothing crosses, but the plane is not beyond the mesh
+        [Fact]
+        public void CloseStraight_PlaneNotBeyondEverything_Refused()
+        {
+            DMesh3 m = Tube(Circle(12), 6, Similarity.Identity);
+            var bottom = Closure(m, false, 0, Similarity.Identity);
+            int a = m.AppendVertex(new Vector3d(10, -5, 0)), b = m.AppendVertex(new Vector3d(11, -5, 0)),
+                c = m.AppendVertex(new Vector3d(10, -5, 1));
+            m.AppendTriangle(a, b, c);
+            DMesh3 before = new DMesh3(m);
+            Assert.False(bottom.CloseStraight());
+            Assert.Equal("", Invariance.Difference(before, m));
+        }
+
+        // a pyramid-like dent whose tip is in the plane of one wall, between the loop and the closing plane
+        [Theory]
+        [InlineData(0.5, false)]
+        [InlineData(1.5, true)]
+        public void CloseStraight_TriangleOnTheWall(double tipHeight, bool closes)
+        {
+            var m = new DMesh3();
+            foreach (Vector3d v in new[] { new Vector3d(0, 1, 0), new Vector3d(1, 1, 0), new Vector3d(1, 1, 1), new Vector3d(0, 1, 1), new Vector3d(0.5, tipHeight, 0) })
+                m.AppendVertex(v);
+            for (int i = 0; i < 4; ++i)
+                m.AppendTriangle(i, (i + 1) % 4, 4);
+            var close = new MeshLoopClosure(m, new MeshBoundaryLoops(m).Loops[0]) { FlatClosePlane = new Frame3f(Vector3f.Zero, Vector3f.AxisY, 1) };
+            Assert.Equal(closes, close.CloseStraight());
+        }
+
+        // a wall triangle of the tube reaches up past its loop edge: the new wall would lie on it
+        [Fact]
+        public void TriangleFoldedOntoTheWall_ThrowsAndLeavesTheMesh()
+        {
+            DMesh3 m = Tube(Circle(12), 6, Similarity.Identity);
+            Vector3d v = m.GetVertex(5 * 12);
+            m.SetVertex(5 * 12, new Vector3d(v.x, 3.1, v.z));
+            AssertStillThrows(m, true, 4);
+        }
+    }
+}

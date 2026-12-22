@@ -51,7 +51,17 @@ namespace g3
 
             // massage around boundary loop
             List<int> refinedBorderEdges;
+            DMesh3 before = new DMesh3(Mesh);
             cleanup_boundary(Mesh, InitialBorderLoop, avglen, out refinedBorderEdges, 3);
+
+            // on a coarse mesh the remesh above can replace every edge of the loop, which used to throw here. Then
+            // close the given loop on the unchanged mesh without remeshing or smoothing; if that does not give a clean
+            // result, the mesh stays as it was and this throws as before
+            if (refinedBorderEdges.Count == 0) {
+                Mesh.Copy(before);
+                if (CloseStraight())
+                    return;
+            }
 
             // find new border loop. try to find new loop containing edges from loop we refined in cleanup_boundary,
             // if that fails just use largest loop.
@@ -151,8 +161,171 @@ namespace g3
 
             // smooth around the join region to clean up ugliness
             smooth_region(Mesh, r.Region.BaseBorderV, 3);
+
+            // on a coarse mesh the remeshing and smoothing above can shrink or move other boundaries, pull the new
+            // part away from the plane or fold it, and still finish. Then take the straight closure if it is clean,
+            // else keep this result
+            if (!IsAcceptable(before)) {
+                DMesh3 remeshed = new DMesh3(Mesh);
+                Mesh.Copy(before);
+                if (!CloseStraight())
+                    Mesh.Copy(remeshed);
+            }
         }
 
+
+
+        // true when every boundary other than the closed loop is as in 'before', the result reaches the plane, and no
+        // triangle that was added or moved is degenerate or crosses another one
+        internal bool IsAcceptable(DMesh3 before)
+        {
+            HashSet<int> closed = new HashSet<int>(InitialBorderLoop.Edges);
+            HashSet<(Vector3d, Vector3d)> boundary = new HashSet<(Vector3d, Vector3d)>();
+            foreach (int eid in before.BoundaryEdgeIndices()) {
+                if (!closed.Contains(eid))
+                    boundary.Add(edge_key(before, eid));
+            }
+            int count = 0;
+            foreach (int eid in Mesh.BoundaryEdgeIndices()) {
+                if (!boundary.Contains(edge_key(Mesh, eid)))
+                    return false;
+                ++count;
+            }
+            if (count != boundary.Count)
+                return false;
+
+            Vector3d n = FlatClosePlane.GetAxis(1);
+            n.Normalize();
+            Vector3d origin = (Vector3d)FlatClosePlane.Origin;
+            double eps = 1e-6 * before.GetBounds().DiagonalLength;
+            double depth = 0;
+            foreach (int vid in InitialBorderLoop.Vertices)
+                depth += Math.Abs((before.GetVertex(vid) - origin).Dot(n)) / InitialBorderLoop.Vertices.Length;
+            double nearest = double.MaxValue;
+            List<int> changed = new List<int>();
+            foreach (int tid in Mesh.TriangleIndices()) {
+                Index3i tv = Mesh.GetTriangle(tid);
+                bool same = before.IsTriangle(tid) && before.GetTriangle(tid) == tv;
+                for (int j = 0; j < 3; ++j) {
+                    Vector3d v = Mesh.GetVertex(tv[j]);
+                    same = same && before.GetVertex(tv[j]) == v;
+                }
+                if (!same) {
+                    changed.Add(tid);
+                    for (int j = 0; j < 3; ++j)
+                        nearest = Math.Min(nearest, Math.Abs((Mesh.GetVertex(tv[j]) - origin).Dot(n)));
+                }
+            }
+            return nearest <= 0.25 * depth + eps && !any_crossing(changed, eps);
+        }
+
+        static (Vector3d, Vector3d) edge_key(DMesh3 mesh, int eid)
+        {
+            Index2i ev = mesh.GetEdgeV(eid);
+            Vector3d a = mesh.GetVertex(ev.a), b = mesh.GetVertex(ev.b);
+            bool ordered = a.x < b.x || (a.x == b.x && (a.y < b.y || (a.y == b.y && a.z <= b.z)));
+            return ordered ? (a, b) : (b, a);
+        }
+
+
+
+        // true when one of the triangles is degenerate or crosses a triangle of the mesh that shares no vertex with it
+        bool any_crossing(List<int> triangles, double eps)
+        {
+            if (triangles.Count == 0)
+                return false;
+            DMeshAABBTree3 tree = new DMeshAABBTree3(Mesh, true);
+            foreach (int tid in triangles) {
+                Index3i tv = Mesh.GetTriangle(tid);
+                Triangle3d t = new Triangle3d();
+                Mesh.GetTriVertices(tid, ref t.V0, ref t.V1, ref t.V2);
+                if (!((t.V1 - t.V0).Cross(t.V2 - t.V0).Length > eps * eps))
+                    return true;
+                AxisAlignedBox3d box = Mesh.GetTriBounds(tid);
+                bool crosses = false;
+                tree.DoTraversal(new DMeshAABBTree3.TreeTraversal() {
+                    NextBoxDF = (b, depth) => !crosses && b.Intersects(box),
+                    NextTriangleF = (other) => {
+                        Index3i ov = Mesh.GetTriangle(other);
+                        if (crosses || ov.a == tv.a || ov.a == tv.b || ov.a == tv.c || ov.b == tv.a || ov.b == tv.b
+                            || ov.b == tv.c || ov.c == tv.a || ov.c == tv.b || ov.c == tv.c || !box.Intersects(Mesh.GetTriBounds(other)))
+                            return;
+                        Triangle3d o = new Triangle3d();
+                        Mesh.GetTriVertices(other, ref o.V0, ref o.V1, ref o.V2);
+                        crosses = new IntrTriangle3Triangle3(t, o).Test();
+                    }
+                });
+                if (crosses)
+                    return true;
+            }
+            return false;
+        }
+
+
+
+
+        // extrude the loop straight to the plane and cap it with a fan. Returns false, with the mesh unchanged, unless
+        // the plane is beyond the whole mesh, the fan is not folded and no wall crosses or folds onto the mesh
+        internal bool CloseStraight()
+        {
+            int[] loop = InitialBorderLoop.Vertices;
+            Vector3d n = FlatClosePlane.GetAxis(1);
+            n.Normalize();
+            Vector3d origin = (Vector3d)FlatClosePlane.Origin;
+
+            double side = Math.Sign((Mesh.GetVertex(loop[0]) - origin).Dot(n));
+            double eps = 1e-6 * Mesh.GetBounds().DiagonalLength;
+            foreach (int vid in Mesh.VertexIndices()) {
+                if (!(side * (Mesh.GetVertex(vid) - origin).Dot(n) > eps))
+                    return false;
+            }
+
+            // a triangle at the loop that lies in the plane of its wall and reaches toward the plane is covered by it
+            for (int i = 0; i < loop.Length; ++i) {
+                int a = loop[i], b = loop[(i + 1) % loop.Length];
+                int eid = Mesh.FindEdge(a, b);
+                if (eid == DMesh3.InvalidID || !Mesh.IsBoundaryEdge(eid))
+                    return false;
+                Vector3d pa = Mesh.GetVertex(a), pb = Mesh.GetVertex(b);
+                Vector3d c = Mesh.GetVertex(IndexUtil.find_tri_other_vtx(a, b, Mesh.GetTriangle(Mesh.GetEdgeT(eid).a)));
+                Vector3d wall = (pb - pa).Cross(n);
+                double height = Math.Max(side * (pa - origin).Dot(n), side * (pb - origin).Dot(n));
+                if (!(wall.Length > eps) || (Math.Abs((c - pa).Dot(wall.Normalized)) <= eps && side * (c - origin).Dot(n) < height))
+                    return false;
+            }
+
+            DMesh3 before = new DMesh3(Mesh);
+            MeshExtrudeLoop extrude = new MeshExtrudeLoop(Mesh, InitialBorderLoop);
+            extrude.PositionF = (v, nv, i) => project_to_plane(v);
+            SimpleHoleFiller filler = null;
+            bool ok = extrude.Extrude((ExtrudeGroup == -1) ? Mesh.AllocateTriangleGroup() : ExtrudeGroup);
+            if (ok) {
+                filler = new SimpleHoleFiller(Mesh, extrude.NewLoop);
+                ok = filler.Fill((FillGroup == -1) ? Mesh.AllocateTriangleGroup() : FillGroup)
+                    && is_clean(extrude.NewTriangles, filler.NewTriangles, n, eps);
+            }
+            if (!ok)
+                Mesh.Copy(before);
+            return ok;
+        }
+
+
+
+        bool is_clean(int[] walls, int[] cap, Vector3d n, double eps)
+        {
+            double orientation = 0;
+            foreach (int tid in cap) {
+                Triangle3d t = new Triangle3d();
+                Mesh.GetTriVertices(tid, ref t.V0, ref t.V1, ref t.V2);
+                double a = (t.V1 - t.V0).Cross(t.V2 - t.V0).Dot(n);
+                if (!(Math.Abs(a) > eps * eps) || a * orientation < 0)
+                    return false;
+                orientation = a;
+            }
+
+            // only walls can cross: the cap lies in the plane, and the rest of the mesh is strictly on one side of it
+            return !any_crossing(new List<int>(walls), eps);
+        }
 
 
 
