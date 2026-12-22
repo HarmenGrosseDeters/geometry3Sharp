@@ -27,6 +27,96 @@ namespace g3
         readonly HashSet<int> removedFrom = new HashSet<int>();
         [ThreadStatic] internal static bool MeasureAfterRemovalOnThisThread;
 
+        // DIAGNOSTIC BRANCH ONLY: the cap t = (v, a, b), v at the long edge a-b, and the triangle (b, a, d) across it: what the flip a-b -> v-d would make,
+        // and which chains of up to 3 flips near it leave no degenerate triangle there. No coordinates
+        List<string> ExplainCap(int t)
+        {
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            string f(double x) { return x.ToString("G4", inv); }
+            var lines = new List<string>();
+            Index3i tv = Mesh.GetTriangle(t);
+            double L = maxLength_of(tv.a), eps = areaEps_of(tv.a);
+            int kv = 0; double longest = -1;
+            for (int k = 0; k < 3; ++k) {
+                double len = pos(tv[(k + 1) % 3]).Distance(pos(tv[(k + 2) % 3]));
+                if (len > longest) { longest = len; kv = k; }
+            }
+            int v = tv[kv], a = tv[(kv + 1) % 3], b = tv[(kv + 2) % 3];
+            int eid = Mesh.FindEdge(a, b);
+            Index2i et = Mesh.GetEdgeT(eid), ov = Mesh.GetEdgeOpposingV(eid);
+            int n = et.a == t ? et.b : et.a, d = ov.a == v ? ov.b : ov.a;
+            Vector3d A = pos(a), B = pos(b), dir = (B - A).Normalized;
+            double along(int x) { return (pos(x) - A).Dot(dir) / longest; }
+            double off(int x) { Vector3d w = pos(x) - A; return (w - w.Dot(dir) * dir).Length / L; }
+            double area(int x, int y, int z) { return 0.5 * (pos(y) - pos(x)).Cross(pos(z) - pos(x)).Length / eps; }
+            double angle(int x, int y, int z, int nt) { Vector3d c = (pos(y) - pos(x)).Cross(pos(z) - pos(x)).Normalized; return Vector3d.AngleD(c, Mesh.GetTriNormal(nt)); }
+            lines.Add(string.Format(inv, "cap long={0} v_along={1} v_off={2} | across: d_along={3} d_off={4} val_d={5} d_fixed={6} area={7} bad={8} | flip: edge_v_d={9} areas={10},{11} turn={12},{13} | locked={14}",
+                f(longest / L), f(along(v)), f(off(v)), f(along(d)), f(off(d)), Mesh.GetVtxEdgeCount(d), is_fixed(d), f(area(b, a, d)), is_bad(n),
+                Mesh.FindEdge(v, d) >= 0, f(area(v, d, b)), f(area(d, v, a)), f(angle(v, d, b, n)), f(angle(d, v, a, n)), has_locks && locked(a, b)));
+            var near = new SortedSet<int>();
+            foreach (int x in new[] { v, a, b, d })
+                foreach (int y in Mesh.VtxVerticesItr(x)) near.Add(y);
+            near.Add(v); near.Add(a); near.Add(b); near.Add(d);
+            foreach (int x in near)
+                if (off(x) < 1 && along(x) > -0.1 && along(x) < 1.1)
+                    lines.Add("  on the line: " + (x == v ? "v" : x == a ? "a" : x == b ? "b" : x == d ? "d" : "other") + " along=" + f(along(x)) + " off=" + f(off(x)) + " val=" + Mesh.GetVtxEdgeCount(x) + " fixed=" + is_fixed(x)
+                        + " edge_to_v=" + (Mesh.FindEdge(x, v) >= 0) + " edge_to_d=" + (Mesh.FindEdge(x, d) >= 0));
+            foreach (int x in new[] { v, d }) {
+                var star = new List<string>();
+                foreach (int s in Mesh.VtxTrianglesItr(x))
+                    star.Add((is_bad(s) ? "bad:" : "") + f(Vector3d.AngleD(Mesh.GetTriNormal(s), Mesh.GetTriNormal(n))) + "deg/" + f(Mesh.GetTriArea(s) / eps));
+                lines.Add("  star of " + (x == v ? "v" : "d") + " (angle to the triangle across / area): " + string.Join(" ", star));
+            }
+            // chains of flips
+            var m = new DMesh3(Mesh);
+            bool bad(DMesh3 mm, int x) { Index3i q = mm.GetTriangle(x); return 0.5 * (mm.GetVertex(q.b) - mm.GetVertex(q.a)).Cross(mm.GetVertex(q.c) - mm.GetVertex(q.a)).Length <= eps; }
+            int start = degenerate_triangles().Count, tried = 0, found = 0;
+            var results = new List<(int, int, double, int, string)>();
+            var path = new List<string>();
+            var touchedT = new List<int>();
+            void go(int depth, double moved)
+            {
+                var edges = new SortedSet<int>();
+                foreach (int x in touchedT) {
+                    Index3i te = m.GetTriEdges(x);
+                    for (int k = 0; k < 3; ++k) edges.Add(te[k]);
+                }
+                foreach (int e in edges) {
+                    if (m.IsBoundaryEdge(e)) continue;
+                    Index2i ev = m.GetEdgeV(e), eo = m.GetEdgeOpposingV(e), es = m.GetEdgeT(e);
+                    if (m.FindEdge(eo.a, eo.b) >= 0) continue;
+                    double move = 2 * segments_distance(m.GetVertex(ev.a), m.GetVertex(ev.b), m.GetVertex(eo.a), m.GetVertex(eo.b));
+                    if (moved + move > L) continue;
+                    tried++;
+                    if (m.FlipEdge(e, out DMesh3.EdgeFlipInfo info) != MeshResult.Ok) continue;
+                    int c0 = touchedT.Count;
+                    touchedT.Add(es.a); touchedT.Add(es.b);
+                    path.Add(f(move / L));
+                    int badNow = 0;
+                    foreach (int x in new HashSet<int>(touchedT)) if (bad(m, x)) badNow++;
+                    if (badNow == 0) {
+                        found++;
+                        if (results.Count < 12) {
+                            var check = new MeshRoundingRepair(new DMesh3(m)) { SharedPositionsTouch = SharedPositionsTouch, MaxDisplacement = MaxDisplacement, MaxPasses = 0, MaxPairTests = MaxPairTests };
+                            check.Apply();
+                            results.Add((check.InitialIntersections, check.InitialDegenerate, moved + move, depth, string.Join(",", path)));
+                        }
+                    } else if (depth < 3)
+                        go(depth + 1, moved + move);
+                    path.RemoveAt(path.Count - 1);
+                    touchedT.RemoveRange(c0, touchedT.Count - c0);
+                    Index2i back = m.GetEdgeV(e);
+                    if (m.FlipEdge(e, out info) != MeshResult.Ok) { m = new DMesh3(Mesh); lines.Add("  (undo failed)"); return; }
+                }
+            }
+            touchedT.Add(t);
+            go(1, 0);
+            lines.Add("  flip chains: tried=" + tried + " without a degenerate triangle=" + found + " (degenerate at the start " + start + ")");
+            foreach (var r in results)
+                lines.Add(string.Format(inv, "    flips={0} moves={1} total={2} then intersections={3} degenerate={4}", r.Item4, r.Item5, f(r.Item3 / L), r.Item1, r.Item2));
+            return lines;
+        }
+
         // DIAGNOSTIC BRANCH ONLY (never merged): the shape of each degenerate triangle left, in units of its bound; no coordinates
         internal List<string> DescribeLeft()
         {
@@ -54,6 +144,8 @@ namespace g3
             }
             if (Diagnostics != null)
                 lines.AddRange(Diagnostics.Lines());
+            foreach (int t in degenerate_triangles())
+                lines.AddRange(ExplainCap(t));
             return lines;
         }
 
