@@ -472,6 +472,7 @@ static partial class Program
             double meanLoopEdge = MeanLoopEdge(punched, loop);
             {   // (probe #2749, never merged: the volume question, and the triangles of area 0 of the constrained fill without and with their removal)
                 WhyProbe.Run(mesh, punched, removed, holeDiam, meanLoopEdge, key, row);
+                RefusalProbe.Run(mesh, punched, holeDiam * holeDiam * holeDiam, meanLoopEdge, key, row);
                 foreach (bool constrained in new[] { true, false }) { DMesh3 first = null; bool firstOk = false;
                 foreach (bool mend in new[] { false, true }) {
                     var c = new DMesh3(punched); string ck = key + (constrained ? "" : "_default") + (mend ? "_mend" : "_nomend");

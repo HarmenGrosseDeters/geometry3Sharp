@@ -125,3 +125,44 @@ static class WhyProbe
         => a.TriangleIndices().SequenceEqual(b.TriangleIndices()) && a.VertexIndices().SequenceEqual(b.VertexIndices())
            && a.TriangleIndices().All(t => a.GetTriangle(t) == b.GetTriangle(t)) && a.VertexIndices().All(v => a.GetVertex(v) == b.GetVertex(v));
 }
+
+// why an attempt of the inner fill is refused (#2749): counts and angles only, no coordinates
+static class RefusalProbe
+{
+    public static string Reason(DMesh3 m, int[] fill)
+    {
+        var f = new HashSet<int>(fill.Where(m.IsTriangle)); double seam = 0, input = 0, inner = 0;
+        double Ang(int a, int b) => LiepaHoleFill.NormalAngleR(LiepaHoleFill.UnitTriNormal(m, a), LiepaHoleFill.UnitTriNormal(m, b)) * MathUtil.Rad2Deg;
+        var old = new HashSet<int>();
+        foreach (int t in f) foreach (int n in m.TriTrianglesItr(t)) if (n >= 0) { if (f.Contains(n)) inner = Math.Max(inner, Ang(t, n)); else { seam = Math.Max(seam, Ang(t, n)); old.Add(n); } }
+        foreach (int t in old) foreach (int n in m.TriTrianglesItr(t)) if (n >= 0 && !f.Contains(n)) input = Math.Max(input, Ang(t, n));
+        int ff = 0, fi = 0, ii = 0;
+        foreach (var p in MeshRepairMetrics.SelfIntersectionPairs(m)) { int k = (f.Contains(p.a) ? 1 : 0) + (f.Contains(p.b) ? 1 : 0); if (k == 2) ff++; else if (k == 1) fi++; else ii++; }
+        double limit = Math.Min(Math.Max(170, input + 3), 178.5);
+        return $"tris={f.Count} seam={seam:F1}/{limit:F1}{(seam > limit ? " FOLD" : "")} inner={inner:F1} fillfill={ff} fillinput={fi} slivers={SmoothedHoleFill.CountSlivers(m, fill)}";
+    }
+
+    public static SmoothedHoleFill Fill(DMesh3 punched, double edge, bool constrained, bool start, bool keep, out DMesh3 c, out bool ok, List<string> log)
+    {
+        c = new DMesh3(punched);
+        var fill = new SmoothedHoleFill(c, new MeshBoundaryLoops(c).Loops[0]) { TargetEdgeLength = edge, ConstrainToHoleInterior = constrained, startFromLiepa = start, keepLiepa = keep && start };
+        if (log != null) SmoothedHoleFill.ProbeAttempt = (i, n, sound, m, tris) => log.Add($"{(i >= 2 * n ? "liepa kept" : i >= n ? "liepa start " + (i - n) : "fan start " + i)}: {(sound ? "sound" : "refused")} {Reason(m, tris)}");
+        try { ok = fill.Apply(); } finally { SmoothedHoleFill.ProbeAttempt = null; }
+        return fill;
+    }
+
+    public static void Run(DMesh3 mesh, DMesh3 punched, double d3, double edge, string key, IDictionary<string, object> row)
+    {
+        double v0 = WhyProbe.Vol(mesh);
+        foreach (var (name, constrained, start, keep) in new[] { ("inner_old", true, false, false), ("inner_new", true, true, false), ("inner_new_keep", true, true, true), ("default_old", false, false, false), ("default_new", false, true, true) }) {
+            var log = new List<string>(); string k = key + "_" + name;
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            Fill(punched, edge, constrained, start, keep, out _, out _, null); double ms = sw.Elapsed.TotalMilliseconds;
+            var f = Fill(punched, edge, constrained, start, keep, out DMesh3 c, out bool ok, log);
+            row[k + "_ok"] = ok; row[k + "_attempts"] = f.AttemptCount; row[k + "_ms"] = ms; row[k + "_log"] = log;
+            if (!ok) continue;
+            row[k + "_dvol"] = (WhyProbe.Vol(c) - v0) / d3; row[k + "_flat"] = f.FlatTriangleCount; row[k + "_notclean"] = MeshRobustRepair.NotCleanReason(c, true);
+            row[k + "_retried"] = f.VolumeGuardRetried; row[k + "_fallback"] = f.ConstrainedFallbackUsed;
+        }
+    }
+}

@@ -203,6 +203,7 @@ namespace gs
                     return true;
                 }
                 bool sound = (guarded && mendSlivers) ? mend_and_check(FillTriangles) : FillIsSound(Mesh, FillTriangles);
+                ProbeAttempt?.Invoke(attempt, lengths.Count, sound, Mesh, FillTriangles);
                 if (sound && (declineSlivers == false || HasSliver(Mesh, FillTriangles) == false)) {
                     if (snapshot != null) {
                         double change = guard_change();
@@ -631,6 +632,7 @@ namespace gs
         // The fan of the first attempts joins every edge of the loop with the mean of its vertices: on a hole across an edge or a corner of the part that point can lie
         // off the surface, and the fan crosses itself or the mesh (#2749). The triangulation of LiepaHoleFill has the smallest largest dihedral angle and avoids the mesh.
         // It is tried when no attempt from the fan is sound
+        internal static Action<int, int, bool, DMesh3, int[]> ProbeAttempt;   // (probe #2749, never merged)
         internal bool startFromLiepa = true;
         // keep that triangulation itself, without vertices inside the hole, when no remeshed fill is sound
         internal bool keepLiepa;
