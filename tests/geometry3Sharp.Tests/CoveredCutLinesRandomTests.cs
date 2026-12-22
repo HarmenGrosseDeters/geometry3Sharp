@@ -142,7 +142,7 @@ namespace geometry3Sharp.Tests
             DMesh3 m = new DMesh3(), reversed = new DMesh3();
             var boxes = new[] { new[] { 0, 0, 0, 3, 3, 3 }, new[] { 1, 1, 0, 4, 4, 3 }, new[] { 2, 0, 1, 5, 2, 3 } };
             foreach (int[] b in boxes) AppendBox(m, b[0], b[1], b[2], b[3], b[4], b[5]);
-            foreach (int[] b in boxes.Reverse()) AppendBox(reversed, b[0], b[1], b[2], b[3], b[4], b[5]);
+            foreach (int[] b in Enumerable.Reverse(boxes)) AppendBox(reversed, b[0], b[1], b[2], b[3], b[4], b[5]);
             foreach (DMesh3 covers in new[] { m, reversed }) {
                 var op = new ExactMeshBoolean(m, new DMesh3(), ExactMeshBoolean.Operations.Union) { CoverMesh = covers };
                 Assert.True(op.Compute(), op.Error);
