@@ -63,6 +63,15 @@ namespace g3 {
         /// </remarks>
         public bool PreventNormalFlips = false;
 
+        /// <summary>
+        /// Area floor, relative to the squared diagonal of the bounds of the mesh at the start of each pass (default 0 = off; 1e-12 is the "degenerate
+        /// triangles" threshold of MeshRobustRepair.NotCleanReason). An edge flip that would make a triangle below the floor
+        /// and smaller than the smaller triangle of the pair it replaces is refused, and so is a collapse (with PreventNormalFlips or
+        /// MinTriangleQuality) by the same rule as Reducer.MinCollapseTriangleAreaRelative. A quality ratio is scale free and does not see a
+        /// small well-shaped triangle in a cluster of nearly coincident vertices; the area does (#2229).
+        /// </summary>
+        public double MinTriangleAreaRelative = 0;
+
 		/// <summary> edges shorter than this are collapsed. Usually set with SetTargetEdgeLength() </summary>
 		public double MinEdgeLength = 0.001f;
 		/// <summary> edges longer than this are split. Usually set with SetTargetEdgeLength() </summary>
