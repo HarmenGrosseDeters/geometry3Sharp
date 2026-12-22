@@ -26,7 +26,7 @@ public sealed class CanaryTests
     public void PreregistrationManifest_LoadsAndMatchesLockedDefaults()
     {
         PreregistrationConfig cfg = LoadConfig();
-        Assert.Equal("printprep-v1", cfg.RunId);
+        Assert.Equal("printprep-v2", cfg.RunId);
         Assert.Equal(1e-9, cfg.Tolerances.HollowVolumeRelTol);
         Assert.Equal(1e-9, cfg.Tolerances.SliceAreaRelTol);
         Assert.True(cfg.Tolerances.ScaleBitIdentical);
