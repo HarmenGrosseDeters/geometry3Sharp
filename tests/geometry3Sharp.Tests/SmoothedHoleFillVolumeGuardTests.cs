@@ -118,6 +118,57 @@ namespace geometry3Sharp.Tests
             foreach (int t in f2.FillTriangles) Assert.True(m.IsTriangle(t));
         }
 
+        // the replacement by the guard (hole in the bumpy sphere) and by the fallback (hole in a box): FillVertices are the inner vertices of its triangles, and it uses the caller's hook
+        [Theory]
+        [InlineData(false)] [InlineData(true)]
+        public void Replacement_SetsFillVertices_AndUsesTheRemesherHook(bool fallback)
+        {
+            SmoothedHoleFill Make(out DMesh3 mesh, List<int> regions)
+            {
+                SmoothedHoleFill f;
+                if (fallback) { mesh = PunchedBox(11, out EdgeLoop loop); f = new SmoothedHoleFill(mesh, loop) { TargetEdgeLength = MeanEdge(loop) }; }
+                else { mesh = Lossy(); f = Fill(mesh); }
+                f.ConfigureRemesherF = (r, first) => regions.Add(((RegionRemesher)r).CurrentBaseTriangles.Length);
+                return f;
+            }
+            var without = new List<int>(); var with = new List<int>();
+            SmoothedHoleFill f0 = Make(out _, without); f0.VolumeGuard = 0; f0.FallBackToConstrained = false;
+            Assert.Equal(!fallback, f0.Apply());
+            SmoothedHoleFill f1 = Make(out DMesh3 m, with);
+            Assert.True(f1.Apply());
+            Assert.True(fallback ? f1.ConstrainedFallbackUsed : f1.VolumeGuardRetried);
+            Assert.True(with.Count > without.Count && without.Count > 0, $"{with.Count} calls against {without.Count}");
+
+            var tris = new HashSet<int>(f1.FillTriangles);
+            int[] inner = f1.FillTriangles.SelectMany(t => { Index3i v = m.GetTriangle(t); return new[] { v.a, v.b, v.c }; }).Distinct().Where(v => m.VtxTrianglesItr(v).All(tris.Contains)).OrderBy(v => v).ToArray();
+            Assert.NotEmpty(inner);
+            Assert.Equal(inner, f1.FillVertices.OrderBy(v => v));
+        }
+
+        [Fact]
+        public void Fallback_NotUsedAfterAnIncompleteUndo()
+        {
+            // as Guard_FillReachedBeyondTheRecord_IsKept, where the unconstrained fill fails: what is left is not the input, so nothing is built on it
+            DMesh3 m = TorusWithHole(out EdgeLoop loop);
+            var f = new SmoothedHoleFill(m, loop) { TargetEdgeLength = MeanEdge(loop) };
+            f.ConfigureRemesherF = (r, first) => { if (!first) PokeAround(m, ((RegionRemesher)r).CurrentBaseTriangles); };
+            Assert.False(f.Apply());
+            Assert.True(f.RestoreIncomplete);
+            Assert.False(f.ConstrainedFallbackUsed);
+        }
+
+        // split all triangles that touch the region from outside, returns the number of new triangle ids
+        // (all of them: the first new triangles can take ids that the fill freed, and those are recorded and can be undone)
+        static int PokeAround(DMesh3 m, int[] tris)
+        {
+            var region = new HashSet<int>(tris);
+            var outside = tris.SelectMany(t => { Index3i tv = m.GetTriangle(t); return new[] { tv.a, tv.b, tv.c }; }).Distinct()
+                .SelectMany(v => m.VtxTrianglesItr(v)).Where(t => !region.Contains(t)).Distinct().OrderBy(t => t).ToList();
+            int max = m.MaxTriangleID;
+            foreach (int nt in outside) Assert.Equal(MeshResult.Ok, m.PokeTriangle(nt, out _));
+            return m.MaxTriangleID - max;
+        }
+
         [Fact]
         public void Guard_FillReachedBeyondTheRecord_IsKept()
         {
@@ -127,13 +178,7 @@ namespace geometry3Sharp.Tests
             int newIds = 0;
             var f2 = Fill(m, f => f.ConfigureRemesherF = (r, first) => {
                 if (first) return;
-                var region = new HashSet<int>(((RegionRemesher)r).CurrentBaseTriangles);
-                // (all of them: the first new triangles can take ids that the fill freed, and those are recorded and can be undone)
-                var outside = region.SelectMany(t => { Index3i tv = m.GetTriangle(t); return new[] { tv.a, tv.b, tv.c }; }).Distinct()
-                    .SelectMany(v => m.VtxTrianglesItr(v)).Where(t => !region.Contains(t)).Distinct().OrderBy(t => t).ToList();
-                int max = m.MaxTriangleID;
-                foreach (int nt in outside) Assert.Equal(MeshResult.Ok, m.PokeTriangle(nt, out _));
-                newIds += m.MaxTriangleID - max;
+                newIds += PokeAround(m, ((RegionRemesher)r).CurrentBaseTriangles);
             });
             Assert.True(f2.Apply());
             Assert.True(newIds > 0);
