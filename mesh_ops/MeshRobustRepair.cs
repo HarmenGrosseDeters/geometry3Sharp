@@ -135,14 +135,16 @@ namespace gs
         /// </summary>
         public bool RawInputReference = false;
         /// <summary>
-        /// On by default (#2429): a result that the volume checks refuse against the library's reading of the input (welded and re-oriented, see
-        /// RawInputReference) is accepted if it passes the same checks (MinVolumeIoU and CheckLostComponents) against the input as given, the
-        /// reference of RawInputReference, and does not lack a part that is inside out in it (such an open part has no solid as given; the reading
-        /// orients it). What passes against the reading is accepted as before and never compared with the input as given.
-        /// RepairVolumeIoU is then the IoU with the input as given; ResultVolumeIoU stays the one with the reading, so a low value there marks such a
-        /// result. false: only the reading counts. Without effect with RawInputReference or MinVolumeIoU &lt;= 0.
+        /// On by default (#2429): where every exact result was refused only for its volume against the library's reading of the input (welded and
+        /// re-oriented, see RawInputReference), the first of them that agrees with the input as given is accepted before the solidify and the wrap: it passes the
+        /// same checks (MinVolumeIoU and CheckLostComponents) against the reference of RawInputReference, lacks no part that is inside out there, and
+        /// keeps every connected part and every cavity of the reading. A result the reading accepts is found first and stays the same. RepairVolumeIoU is then the
+        /// IoU with the input as given; ResultVolumeIoU stays the one with the reading, so a low value there marks such a result. false: only the
+        /// reading counts. Without effect with RawInputReference or MinVolumeIoU &lt;= 0.
         /// </summary>
         public bool AcceptInputAsGiven = true;
+        /// <summary> the result agrees with the input as given only, not with the library's reading of it (AcceptInputAsGiven); for a union of clusters: that of one of them does </summary>
+        public bool AcceptedAsGiven { get; private set; }
         /// <summary>
         /// also a result that lost a connected component of the input (MeshRepairMetrics.LostComponents: a part too small
         /// for the volume IoU, eg a screw of an assembly) is treated like one whose volume differs ("parts of the input lost").
@@ -1465,6 +1467,7 @@ namespace gs
             c.ExactRoundingEdits = new List<Index2i>();
             c.PhaseMilliseconds = new Dictionary<string, long>();
             c.VolumeCheckStats = new List<MeshRepairMetrics.VolumeCheckStats>();
+            c.asGivenCandidates = new List<AsGivenCandidate>();
             c.phase_timer = new Stopwatch();
             c.inputSolid = null;
             c.inputSolidOf = null;
@@ -1538,12 +1541,13 @@ namespace gs
             Mesh = union;
             ClusterCount = clusters.Count;
             clusterStageTerm = stageTerm;
-            UsedExactResolve = UsedSolidify = UsedAlphaWrap = UsedInput = false;
+            UsedExactResolve = UsedSolidify = UsedAlphaWrap = UsedInput = AcceptedAsGiven = false;
             foreach (MeshRobustRepair c in results) {
                 UsedExactResolve |= c.UsedExactResolve;
                 UsedSolidify |= c.UsedSolidify;
                 UsedAlphaWrap |= c.UsedAlphaWrap;
                 UsedInput |= c.UsedInput;
+                AcceptedAsGiven |= c.AcceptedAsGiven;
             }
             ResultReason = "";
             return true;
@@ -1574,6 +1578,7 @@ namespace gs
                     }
                 }
             } finally {
+                asGivenCandidates.Clear();
                 lostPartInput = null;
                 lostPartCheckedInput = null;
                 lostPartCheckedMesh = null;
@@ -1615,6 +1620,7 @@ namespace gs
             c.ExactRoundingEdits = new List<Index2i>();
             c.PhaseMilliseconds = new Dictionary<string, long>();
             c.VolumeCheckStats = new List<MeshRepairMetrics.VolumeCheckStats>();
+            c.asGivenCandidates = new List<AsGivenCandidate>();
             c.phase_timer = new Stopwatch();
             c.inputSolid = null;
             c.inputSolidOf = null;
@@ -1652,6 +1658,7 @@ namespace gs
             c.ExactResolveSelfIntersections = new List<int>(ExactResolveSelfIntersections);
             c.ExactRoundingEdits = new List<Index2i>(ExactRoundingEdits);
             c.VolumeCheckStats = new List<MeshRepairMetrics.VolumeCheckStats>(VolumeCheckStats);
+            c.asGivenCandidates = new List<AsGivenCandidate>();
             c.PhaseMilliseconds = new Dictionary<string, long>();
             c.phase_timer = Stopwatch.StartNew();      // (the wrap stage's first end_phase reads it)
             c.lostPartInput = wrapEntry.LostPartInput;
@@ -1763,6 +1770,7 @@ namespace gs
             UsedSolidify = false;
             ResultReason = "not repaired";
             UsedInput = false;
+            AcceptedAsGiven = false;
             UsedAlphaWrap = false;
             WrapFilledLoops = WrapFillCandidateLoops = 0;
             AlphaWrapTriangles = 0;
@@ -1881,10 +1889,10 @@ namespace gs
             // (the welded copy of apply_reported, if Mesh is still the mesh it took it from; a pass-through of parts repairs another mesh)
             DMesh3 reference = (givenFor == Mesh && givenStamp == Mesh.ShapeTimestamp)
                 ? (givenWelded != null ? oriented_copy(givenWelded) : input) : OrientedReference(input) ?? input;
-            // (RawInputReference, AcceptInputAsGiven: the checks against this attempt's reference judge against this attempt's own input copy; a pass-through of parts
+            // (RawInputReference: the checks against this attempt's reference judge against this attempt's own input copy; a pass-through of parts
             // repairs another mesh, the repaired rest, which is judged against its own copy, not the whole input)
             rawReferenceSolid = null;
-            rawReferenceMesh = (RawInputReference || AcceptInputAsGiven) && MinVolumeIoU > 0 ? input : null;
+            rawReferenceMesh = RawInputReference && MinVolumeIoU > 0 ? input : null;
             rawReferenceFor = reference;
             bool disparity = global_scale_share(input) > 0;
             // far parts for the repair stage and the first resolve: few closed components (a cracked or unwelded surface, a soup, has many
@@ -1945,6 +1953,8 @@ namespace gs
             if (FallbackReason == "") {
                 // (NaN: the input has no solid to compare with, accepted)
                 string differs = volume_check(reference, result, out RepairVolumeIoU);
+                if (differs != "")
+                    refused_by_reading(null, result, 0, 0);
                 // components far apart: the repair stage's cleanups (relative to all triangles) may have collapsed a part, which the
                 // volume check does not see; the input is resolved instead
                 if (differs == "" && lostPartInput != null && BypassEarlyLostPartChecks == false) {
@@ -2055,6 +2065,10 @@ namespace gs
                 TopologyChanged = false;
                 GenusBefore = GenusAfter = double.NaN;
             }
+            if (accept_as_given(input, reference))
+                return true;
+            if (CancelF())
+                return false;
             bool solidified = false;
             if (SkipSolidifyForTests) {
                 Solidify = null;
@@ -2611,35 +2625,20 @@ namespace gs
                 return "";      // (no volume checks at all)
             // (the input's solid once per Apply(), the result's once for both checks)
             input_solid(input);
-            bool hasRaw = rawReferenceMesh != null && ReferenceEquals(input, rawReferenceFor);
-            if (hasRaw && RawInputReference) {
-                inputSolid = raw_reference_solid();
+            if (rawReferenceMesh != null && ReferenceEquals(input, rawReferenceFor)) {
+                if (rawReferenceSolid == null) {
+                    DMesh3 rawFlat = WithoutFlatSheets(rawReferenceMesh);
+                    rawReferenceSolid = applyCache != null ? new MeshRepairMetrics.SolidReference(rawFlat, applyCache.GetOrientedCopy) : new MeshRepairMetrics.SolidReference(rawFlat);
+                }
+                inputSolid = rawReferenceSolid;
                 inputSolidOf = input;
             }
-            string differs = volume_check_against(inputSolid, res, out iou);
-            if (differs == "" || hasRaw == false || RawInputReference)
-                return differs;
-            // (AcceptInputAsGiven: inputSolid stays the reading, for the lost part checks. Without a welded copy the two references are the same)
-            double rawIou;
-            if (ReferenceEquals(rawReferenceMesh, input) || volume_check_against(raw_reference_solid(), res, out rawIou) != ""
-                || MeshRepairMetrics.LosesInsideOutParts(inputSolid, raw_reference_solid(), unoriented_solid(res), 1 - MinVolumeIoU))
-                return differs;
-            iou = rawIou;
-            return "";
+            return volume_check_against(inputSolid, unoriented_solid(res), out iou);
         }
-        MeshRepairMetrics.SolidReference raw_reference_solid()
-        {
-            if (rawReferenceSolid == null) {
-                DMesh3 rawFlat = WithoutFlatSheets(rawReferenceMesh);
-                rawReferenceSolid = applyCache != null ? new MeshRepairMetrics.SolidReference(rawFlat, applyCache.GetOrientedCopy) : new MeshRepairMetrics.SolidReference(rawFlat);
-            }
-            return rawReferenceSolid;
-        }
-        // the two checks of volume_check against one reference
-        string volume_check_against(MeshRepairMetrics.SolidReference reference, DMesh3 res, out double iou)
+        // the checks of volume_check against one reference
+        string volume_check_against(MeshRepairMetrics.SolidReference reference, MeshRepairMetrics.SolidReference resultSolid, out double iou)
         {
             VolumeReferenceTriangles = reference.Mesh.TriangleCount;
-            var resultSolid = unoriented_solid(res);
             var stats = new MeshRepairMetrics.VolumeCheckStats { SortSamplesByMorton = BenchmarkSortVolumeSamplesByMorton };
             VolumeCheckStats.Add(stats);
             if (MeshRepairMetrics.VolumeIoUAtLeast(reference, resultSolid, MinVolumeIoU, out iou, stats: stats, useCells: SampleCellsInVolumeCheck, childBudget: SampleCellsChildBudget) == false)
@@ -2648,9 +2647,75 @@ namespace gs
                 return PartsLost;
             return "";
         }
+        // AcceptInputAsGiven: a clean result of this apply_core() that only the volume checks against the reading refused, in the order the attempts made
+        // them (From: the mesh that was resolved, null for the repair stage's result)
+        sealed class AsGivenCandidate
+        {
+            public DMesh3 From, Result;
+            public int Thin;
+            public double ThinArea;
+            public MeshRoundingRepair Rounding, Separated;
+        }
+        List<AsGivenCandidate> asGivenCandidates = new List<AsGivenCandidate>();
+        void refused_by_reading(DMesh3 from, DMesh3 result, int thin, double thinArea)
+        {
+            if (AcceptInputAsGiven && RawInputReference == false && MinVolumeIoU > 0)
+                asGivenCandidates.Add(new AsGivenCandidate { From = from, Result = result, Thin = thin, ThinArea = thinArea,
+                    Rounding = from == null ? null : ExactResolveRounding, Separated = from == null ? null : SeparatedRounding });
+        }
+
+        // the first of the refused results that agrees with the input as given becomes the result (true); input: the input copy of this apply_core()
+        bool accept_as_given(DMesh3 input, DMesh3 reference)
+        {
+            // (without a welded copy the two references are the same)
+            if (asGivenCandidates.Count == 0 || ReferenceEquals(input, reference))
+                return false;
+            DMesh3 flatOut = WithoutFlatSheets(input);
+            var asGiven = applyCache != null ? new MeshRepairMetrics.SolidReference(flatOut, applyCache.GetOrientedCopy) : new MeshRepairMetrics.SolidReference(flatOut);
+            MeshRepairMetrics.SolidReference reading = input_solid(reference);
+            List<MeshRobustRepairLostParts.Part> parts = NoLostPartCheck ? null : MeshRobustRepairLostParts.Parts(input);
+            bool accepted = false;
+            foreach (AsGivenCandidate c in asGivenCandidates) {
+                if (CancelF())
+                    break;
+                MeshRepairMetrics.SolidReference solid = unoriented_solid(c.Result);
+                double iou;
+                if (volume_check_against(asGiven, solid, out iou) != "" || MeshRepairMetrics.LosesInsideOutParts(reading, asGiven, solid, 1 - MinVolumeIoU)
+                    || MeshRepairMetrics.LosesAPartOrCavity(reading, solid))
+                    continue;
+                // (the checks Apply() makes of its result at the end, so that none of them refuses this one where a fallback would have passed)
+                if (MeshRobustRepairLostParts.FirstLost(parts, c.Result) != null || (lostPartInput != null && lost_part(lostPartInput, c.Result)))
+                    continue;
+                if (c.From != null && topology_changed(c.From, c.Result) && RejectTopologyChange)
+                    continue;
+                Mesh = c.Result;
+                RepairVolumeIoU = iou;
+                ResultReason = "";
+                AcceptedAsGiven = true;
+                UsedExactResolve = c.From != null;
+                UsedInput = ReferenceEquals(c.From, reference);
+                if (c.From == null) {
+                    FallbackReason = "";
+                } else {
+                    ExactResolveReason = "";
+                    ExactResolveRounding = c.Rounding;
+                    SeparatedRounding = c.Separated;
+                    ThinComponentsRemoved = c.Thin;
+                    ThinComponentsArea = c.ThinArea * frameAreaBack();
+                }
+                accepted = true;
+                break;
+            }
+            if (accepted == false || UsedExactResolve == false) {
+                TopologyChanged = false;
+                GenusBefore = GenusAfter = double.NaN;
+            }
+            end_phase("as_given");
+            return accepted;
+        }
         MeshRepairMetrics.SolidReference inputSolid;
         DMesh3 inputSolidOf;
-        // RawInputReference, AcceptInputAsGiven: the input copy of the apply_core() attempt (after CapCurvedSheets) and its solid, and the reference it replaces in the checks
+        // RawInputReference: the input copy of the apply_core() attempt (after CapCurvedSheets) and its solid, and the reference it replaces in the checks
         DMesh3 rawReferenceMesh, rawReferenceFor;
         MeshRepairMetrics.SolidReference rawReferenceSolid;
         /// <summary> triangles of the reference mesh of the last volume check (for tests) </summary>
@@ -3627,6 +3692,8 @@ namespace gs
                     add_phase("exact.volume", timer.ElapsedMilliseconds);
                     if (differs != "") {
                         ExactResolveReason = differs;
+                        if (onlyScale == false)
+                            refused_by_reading(from, res, thin, thinArea);
                         return null;
                     }
                     // (a rejected result must not leave its IoU: checked first)

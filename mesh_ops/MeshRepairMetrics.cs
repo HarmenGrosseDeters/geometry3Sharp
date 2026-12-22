@@ -897,6 +897,66 @@ namespace gs
         }
 
         /// <summary>
+        /// Does result lack most of a connected part of the reading, an open one included, or fill most of a cavity whose wall is such a part? The space that only this part makes solid (winding number of
+        /// the part alone above 0.5, of the reading above 0.5, of the others below 0.5) is sampled in the part's box until 64 of at most 2048 points lie in it; the
+        /// part is lost if fewer than half of them lie in the result. For the wall of a cavity (winding number of the part alone below -0.5) it is the space that
+        /// is empty in the reading, solid without the wall, and lost if more than half of it is solid in the result. Parts with fewer than 8 such points (sheets, walls thin against their box, parts inside others) and parts below MinComponentDiagonal of the largest are not
+        /// judged; at most maxParts, the largest boxes first. Deterministic (seed). Unlike LostComponents, which leaves open parts out.
+        /// </summary>
+        internal static bool LosesAPartOrCavity(SolidReference reading, SolidReference result, int maxParts = 1000, int seed = 1)
+        {
+            DMesh3 mesh = reading.Mesh;
+            if (mesh.TriangleCount == 0 || reading.Tree == null)
+                return false;
+            var comps = new MeshConnectedComponents(mesh);
+            comps.FindConnectedT();
+            var parts = new List<KeyValuePair<double, int[]>>();
+            foreach (var comp in comps.Components) {
+                AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
+                foreach (int t in comp.Indices)
+                    box.Contain(mesh.GetTriBounds(t));
+                parts.Add(new KeyValuePair<double, int[]>(MeshRobustRepairLostParts.diagonal(box), comp.Indices));
+            }
+            double min = MinComponentDiagonal * parts.Max(p => p.Key);
+            parts = parts.Where(p => p.Key > 0 && p.Key >= min).OrderByDescending(p => p.Key).Take(maxParts).ToList();
+            var lost = new bool[parts.Count];
+            gParallel.ForEach(Interval1i.Range(parts.Count), (k) => {
+                var part = new DMesh3();
+                var map = new Dictionary<int, int>();
+                Func<int, int> vertex = (v) => {
+                    int m;
+                    if (map.TryGetValue(v, out m) == false)
+                        map[v] = m = part.AppendVertex(mesh.GetVertex(v));
+                    return m;
+                };
+                foreach (int t in parts[k].Value) {
+                    Index3i tri = mesh.GetTriangle(t);
+                    part.AppendTriangle(vertex(tri.a), vertex(tri.b), vertex(tri.c));
+                }
+                DMeshAABBTree3 own;
+                winding_inside(part, out own);
+                AxisAlignedBox3d box = TriangleBounds(part);
+                var rnd = new Random(seed + 7919 * k);
+                int inside = 0, covered = 0;
+                for (int tries = 0; tries < 2048 && inside < 64; ++tries) {
+                    var p = box.Min + new Vector3d(rnd.NextDouble() * box.Width, rnd.NextDouble() * box.Height, rnd.NextDouble() * box.Depth);
+                    double w = own.FastWindingNumber(p);
+                    if (!(Math.Abs(w) > 0.5))
+                        continue;
+                    double all = reading.Tree.FastWindingNumber(p);
+                    bool solid = all > 0.5;
+                    if (solid != w > 0.5 || solid == all - w > 0.5)
+                        continue;
+                    inside++;
+                    if (result.Inside(p) == solid)
+                        covered++;
+                }
+                lost[k] = inside >= 8 && 2 * covered < inside;
+            });
+            return lost.Any(l => l);
+        }
+
+        /// <summary>
         /// Is VolumeIoU(input, result) at least minIoU? Samples are classified in rounds (samples / 32, then
         /// doubling), and after each round the share of the union that is in only one of the solids gets a
         /// confidence interval (Wilson score, z standard deviations); the answer is given as soon as the interval
