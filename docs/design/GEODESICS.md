@@ -1320,8 +1320,12 @@ collapsed, an `Ok` run was up to the whole extent too long, with a small bound.
   for the placement of c). Then q0 emits from now on. An emission is a set of paths on the surface, so R holds; q0's windows cover the fan as in the
   proof of rule 4'.
 - It takes a product, not a short edge alone: rows 1.9e-5 apart with columns 1e-11 apart failed too. A limit on R alone (1e7 cEps) left 42 of 215 wrong runs.
-- Not proven: a fan that passes the first face without a vertex can hold one farther on. No such case occurred in 244,000 runs. On
-  meshes without such angles nothing changes.
+- A fan that passes the first face without a vertex can hold one farther on. The angle test alone left 6 wrong `Ok` runs of 720,000 (up to 0.3 of the
+  extent, found in review), all on meshes whose smallest triangle height was below 1e-9 of the extent. On such a mesh (`NarrowHeight`) q0 therefore emits
+  after every plain collapse. The limit is measured, not derived: a wrong result needs a collapse on both sides of the shortest path. Above the limit no
+  wrong run is known, but a fan's later faces are not proven empty there.
+- Neither rule is enough alone: without the angle test, runs with a smallest height of 1.1e-9 to 1.3e-8 of the extent were wrong again.
+- Emitting after every collapse on all meshes costs 22 % (from a corner) to 118 % more windows on regular grids. The windows of a mesh without narrow triangles or such angles do not change.
 - A promotion during a run can pass on a value below the queue's current key, which the keep test of A.11 does not foresee, as it did not foresee
   the loss itself.
 

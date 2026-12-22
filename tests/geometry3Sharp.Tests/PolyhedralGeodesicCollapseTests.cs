@@ -83,6 +83,65 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // a flat sheet with narrow columns or rows, whose fan passes the first face without a vertex and holds one farther on (review of PR 3371):
+        // vertex 26 was 1.7361 instead of 1.3491, with a bound of 8e-5
+        [Fact]
+        public void FanHoldingAVertexFartherOn_TheShortWayIsFound()
+        {
+            (double x, double y)[] p = {
+                (0, 0), (0.39039594376943815, 0), (1.3490969401547206, 0), (2.0591167734745506, 0),
+                (0, 1.1160433339961076), (0.39039594376603104, 1.1160433339979956), (1.3490969401550414, 1.1160433339919753), (2.0591167734745506, 1.1160433339961076),
+                (0, 1.1160433341213434), (0.3903959437728653, 1.1160433341176133), (1.3490969401529795, 1.1160433341175309), (2.0591167734745506, 1.1160433341213434),
+                (0, 1.4842825173182528), (0.39039594376737463, 1.484282517320223), (1.3490969401580954, 1.4842825173223027), (2.0591167734745506, 1.4842825173182528),
+                (0, 2.1792543017064205), (0.3903959437712255, 2.179254301710184), (1.3490969401517416, 2.1792543017098844), (2.0591167734745506, 2.1792543017064205),
+                (0, 2.537978139802311), (0.390395943766122, 2.537978139801176), (1.3490969401562474, 2.537978139802997), (2.0591167734745506, 2.537978139802311),
+                (0, 2.5379781405456097), (0.3903959437684012, 2.5379781405487267), (1.3490969401514266, 2.5379781405493365), (2.0591167734745506, 2.5379781405456097),
+                (0, 2.8818246262366833), (0.39039594376943815, 2.8818246262366833), (1.3490969401547206, 2.8818246262366833), (2.0591167734745506, 2.8818246262366833)
+            };
+            DMesh3 m = Mesh(p.Select(q => new Vector3d(q.x, q.y, 0)).ToArray(),
+                "0 1 5,0 5 4,1 2 5,2 6 5,2 3 6,3 7 6,4 5 9,4 9 8,5 6 9,6 10 9,6 7 10,7 11 10,8 9 12,9 13 12," +
+                "9 10 14,9 14 13,10 11 14,11 15 14,12 13 16,13 17 16,13 14 17,14 18 17,14 15 19,14 19 18,16 17 20,17 21 20,17 18 21,18 22 21," +
+                "18 19 22,19 23 22,20 21 25,20 25 24,21 22 25,22 26 25,22 23 27,22 27 26,24 25 28,25 29 28,25 26 30,25 30 29,26 27 31,26 31 30");
+            var g = new PolyhedralGeodesicDistance(m);
+            Assert.Equal(PolyhedralGeodesicStatus.Ok, g.Compute(new[] { 24 }));
+            foreach (int v in m.VertexIndices()) {
+                double d = m.GetVertex(v).Distance(m.GetVertex(24));
+                Assert.True(System.Math.Abs(g.Distance[v] - d) <= 1e-6, $"vertex {v}: {g.Distance[v]} instead of {d}");
+            }
+        }
+
+        // no triangle as narrow as NarrowHeight: here the angle alone decides. Vertex 7 was 0.47 of the extent too far when only narrow meshes were treated
+        [Fact]
+        public void NoTriangleBelowNarrowHeight_TheAngleDecides()
+        {
+            double[] xs = { 0, 0.7104294881273199, 0.7104380431659029, 0.7104418812791994, 1.1129433086160287 };
+            double[] ys = { 0, 0.7428236081464326, 1.930840305113625, 1.9308403133139798, 3.183787521484269 };
+            DMesh3 m = Mesh(ys.SelectMany(y => xs.Select(x => new Vector3d(x, y, 0))).ToArray(),
+                "0 1 6,0 6 5,1 2 6,2 7 6,2 3 8,2 8 7,3 4 8,4 9 8,5 6 10,6 11 10,6 7 12,6 12 11,7 8 12,8 13 12,8 9 14,8 14 13," +
+                "10 11 16,10 16 15,11 12 16,12 17 16,12 13 17,13 18 17,13 14 19,13 19 18,15 16 20,16 21 20,16 17 22,16 22 21,17 18 22,18 23 22,18 19 23,19 24 23");
+            var g = new PolyhedralGeodesicDistance(m);
+            Assert.Equal(PolyhedralGeodesicStatus.Ok, g.Compute(new[] { 17 }));
+            foreach (int v in m.VertexIndices()) {
+                double d = m.GetVertex(v).Distance(m.GetVertex(17));
+                Assert.True(System.Math.Abs(g.Distance[v] - d) <= 1e-6, $"vertex {v}: {g.Distance[v]} instead of {d}");
+            }
+        }
+
+        // the angle test takes the collapse's whole tolerance (P_c + 4 cEps): with 4 cEps alone these are 19 and 21 windows. (Above NarrowHeight
+        // no distance was wrong with the smaller one in 170,000 runs, so the windows are what shows it)
+        [Theory]
+        [InlineData(2, 20)]
+        [InlineData(3, 22)]
+        public void AngleTest_TakesTheWholeTolerance(int source, long windows)
+        {
+            double[] xs = { 0, 0.8787700850417699, 1.3013411138678628, 1.3013411158245096 }, ys = { 0, 1.0510194223146045, 1.48782134274385 };
+            DMesh3 m = Mesh(ys.SelectMany(y => xs.Select(x => new Vector3d(x, y, 0))).ToArray(),
+                "0 1 5,0 5 4,1 2 6,1 6 5,2 3 7,2 7 6,4 5 9,4 9 8,5 6 10,5 10 9,6 7 11,6 11 10");
+            var g = new PolyhedralGeodesicDistance(m);
+            Assert.Equal(PolyhedralGeodesicStatus.Ok, g.Compute(new[] { source }));
+            Assert.Equal(windows, g.Windows);
+        }
+
         // the vertex at angle a from the edge is in the fan while a R <= 4 tolS
         [Theory]
         [InlineData(1.0, 1e-10, 3.9e-4, true)]
