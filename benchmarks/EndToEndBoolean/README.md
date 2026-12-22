@@ -13,7 +13,8 @@ start from filtered clean models (`BooleanComparison`, `thingi-pairs`) or stop a
   `repair_raw` (the same with `RawInputReference`); as black boxes
   `manifold` (with its `merge()`), `meshfix_manifold` (MeshFix, then Manifold) and `repair_manifold` (our repair, then Manifold). `E2E_PATHS=repair,pipeline` runs only these, `E2E_POSES=random` only this pose.
 - **Judge:** libigl's fast winding number of `A.off` and `B.off` says at 20,000 random points what the two solids are (nonzero rule; a mesh of negative volume is reversed first). The library reads, scales and
-  poses the files that the judge gets, so a part that the reader drops would be missing for the judge too; `end_to_end.py import` compares the reader with libigl's.
+  poses the files that the judge gets, so a part that the reader drops would be missing for the judge too; `end_to_end.py import` compares the reader with libigl's
+  (for glb files, which libigl does not read, with trimesh, there with node transforms and winding).
 - **Closed parts with mixed orientation** (registered on #1786, comments 7940785341 and 7945820750, each before its code): in such a part some triangles are flipped, so its winding number means nothing. A part (triangles connected over edges, corners at the same
   position are one vertex) whose edges all have an even number of triangles, and which has an edge that does not cancel, is judged by the parity of ray crossings (majority of three directions) with the sign of its volume, measured from its own corners. Parts with holes keep the winding number, and so does
   a part with a sheet that is there several times (two triangles with a common edge that lie on each other and face the same way), because parity would cancel the sheet.

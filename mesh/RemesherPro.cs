@@ -477,6 +477,7 @@ namespace gs
             if (Cancelled())
                 return;
 
+            beforeSmoothing = null;
             begin_smooth();
             if (EnableSmoothing && SmoothSpeedT > 0) {
                 TrackedSmoothPass(EnableParallelSmooth);
@@ -552,6 +553,7 @@ namespace gs
                     smooth(vID);
             }
 
+            remember_before_smoothing();
             ApplyVertexBuffer(bParallel);
             //System.Console.WriteLine("Smooth Pass: queue: {0}", modified_edges.Count);
         }
@@ -605,7 +607,7 @@ namespace gs
                     project(vID);
             }
 
-            ApplyVertexBuffer(bParallel);
+            apply_projection_buffer(bParallel);
             //System.Console.WriteLine("Projection Pass: queue: {0}", modified_edges.Count);
         }
 

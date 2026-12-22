@@ -292,6 +292,14 @@ namespace gs
                     captureSheetWitness(op);
                     return fail(op.Status == ExactMeshBoolean.BooleanStatus.OpenInput ? PipelineStatus.OpenInput : PipelineStatus.BooleanFailed, op.Status + ": " + (op.Status == ExactMeshBoolean.BooleanStatus.OpenInput ? OpenInputText : op.Error), total);
                 }
+                // (of the inputs as given: a tiny component that only the repaired copy has is a splinter of the repair, web pair 191)
+                if (residueRun) {
+                    if (LosesASolidOf(refusalGiven ?? used, op.Rounding, out bool dust)) {
+                        BooleanStatus = ExactMeshBoolean.BooleanStatus.RoundingNotClean;
+                        return fail(PipelineStatus.BooleanFailed, BooleanStatus + ": a removed piece is a whole component of an input", total);
+                    }
+                    Report.RepairVolumeNotConfirmed |= dust;
+                }
                 Report.InsideOutCells = op.InsideOutCells;
                 Report.InsideOutUndecided = op.InsideOutUndecided;
                 if (op.InsideOutCellsOfInput != null) {
@@ -363,6 +371,7 @@ namespace gs
             }
             Report.ContactsBoolean = thinOnly ? countContacts(mesh, null) : op.Contacts;
             Report.NonManifoldEdgesBoolean = op.NonManifoldEdges;
+            Report.InputDegenerateKept = batchedRun ? 0 : op.AcceptedInputDegenerates;
             Report.ThinComponentsKept = batchThinComponentsKept >= 0 ? batchThinComponentsKept : (thinOnly ? op.Rounding.ScaleDisparity : 0);
             if (MinThickness > 0) {
                 Report.RemovedThinSolids = RemoveThinSolids(mesh, MinThickness);
