@@ -44,6 +44,12 @@ namespace gs
         /// </summary>
         public double RepairOnRefusalMinVolumeIoU = 0.99;
 
+        /// <summary>
+        /// RepairOnRefusal: keeps the repaired copies for further runs with the same input meshes, so that a Union, an Intersection and a Difference of the same two inputs repair each of them once
+        /// (the repair takes most of the time of such a run). The results are the same as without it. null (default): every run repairs its inputs itself
+        /// </summary>
+        public SolidBooleanRepairCache RepairOnRefusalCache = null;
+
         // the inputs that the repair of RepairOnRefusal stands in for (while its run is under way), else null
         bool[] refusalRepaired;
 
@@ -214,8 +220,8 @@ namespace gs
 
             bool destroyed, done = runWithCopies(given, copies, repairs, firstStatus, total, out destroyed);
             string before = "";
-            if (!done && Status == PipelineStatus.OpenInput && surfaces.Count > 0) {
-                // the open tools are no cutting surfaces for the pipeline either: close them too
+            if (!done && surfaces.Count > 0 && (Status == PipelineStatus.OpenInput || Status == PipelineStatus.InconsistentOrientation)) {
+                // the open tools are no cutting surfaces for the pipeline either (open, or not oriented consistently): close them too
                 before = "the run with repaired copies of the inputs (" + repairsText(repairs) + ") failed (" + Status + ": " + Error + "); ";
                 clock.Restart();
                 List<DMesh3> closed = closeSurfaces(given, copies, repairs, surfaces, out refused);
@@ -346,23 +352,37 @@ namespace gs
         {
             refused = null;
             var clock = Stopwatch.StartNew();
-            var robust = new MeshRobustRepair(new DMesh3(given[i])) { MeasureResultVolumeIoU = true, CancelF = () => Cancellation.IsCancellationRequested };
-            RobustRepairSetupForTests?.Invoke(robust);
-            bool ok = robust.Apply();
-            if (Cancellation.IsCancellationRequested)
-                return false;
-            if (!ok || robust.Mesh.TriangleCount == 0) {
-                refused = "MeshRobustRepair refused input " + i + " (" + (robust.ResultReason != "" ? robust.ResultReason : "no triangles left") + ")";
+            SolidBooleanRepairCache.Entry e = RepairOnRefusalCache?.Find(given[i]);
+            bool reused = e != null;
+            if (!reused) {
+                e = new SolidBooleanRepairCache.Entry(given[i]);
+                var robust = new MeshRobustRepair(new DMesh3(given[i])) { MeasureResultVolumeIoU = true, CancelF = () => Cancellation.IsCancellationRequested };
+                RobustRepairSetupForTests?.Invoke(robust);
+                bool ok = robust.Apply();
+                if (Cancellation.IsCancellationRequested)
+                    return false;
+                if (!ok || robust.Mesh.TriangleCount == 0)
+                    e.Refused = robust.ResultReason != "" ? robust.ResultReason : "no triangles left";
+                else {
+                    e.Repaired = robust.Mesh;
+                    e.RepairedTimestamp = robust.Mesh.Timestamp;
+                    e.Path = robust.ResultPath;
+                    e.VolumeIoU = robust.ResultVolumeIoU;
+                }
+                RepairOnRefusalCache?.Add(e);
+            }
+            if (e.Refused != null) {
+                refused = "MeshRobustRepair refused input " + i + " (" + e.Refused + ")";
                 return false;
             }
-            if (robust.ResultPath == MeshRobustRepair.ResultPaths.PassThrough)
+            if (e.Path == MeshRobustRepair.ResultPaths.PassThrough)
                 return true;
-            var r = new SolidBooleanInputRepair { Index = i, Method = "MeshRobustRepair", RepairPath = robust.ResultPath, VolumeIoU = robust.ResultVolumeIoU, ClosedSurface = surface, TrianglesBefore = given[i].TriangleCount, TrianglesAfter = robust.Mesh.TriangleCount };
+            var r = new SolidBooleanInputRepair { Index = i, Method = "MeshRobustRepair", RepairPath = e.Path, VolumeIoU = e.VolumeIoU, ClosedSurface = surface, Reused = reused, TrianglesBefore = given[i].TriangleCount, TrianglesAfter = e.Repaired.TriangleCount };
             MeasureInput(given[i], out r.VolumeBefore, out r.AreaBefore);
-            MeasureInput(robust.Mesh, out r.VolumeAfter, out r.AreaAfter);
+            MeasureInput(e.Repaired, out r.VolumeAfter, out r.AreaAfter);
             r.Milliseconds = clock.ElapsedMilliseconds;
             repairs.Add(r);
-            copies[i] = robust.Mesh;
+            copies[i] = e.Repaired;
             return true;
         }
 
