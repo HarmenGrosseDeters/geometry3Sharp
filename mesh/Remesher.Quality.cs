@@ -155,6 +155,19 @@ namespace g3 {
             return Math.Min(TriangleQuality(ref vC, ref vD, ref vB), TriangleQuality(ref vD, ref vC, ref vA)) < DegenerateFlipQuality;
         }
 
+        // MinTriangleAreaRelative: edge [a,b] with opposite vertices c and d: a triangle of the flip is below the area floor and smaller than the
+        // smaller of the two triangles it replaces (a NaN area never refuses)
+        internal bool flip_area_rejects(ref Vector3d vA, ref Vector3d vB, int c, int d)
+        {
+            Vector3d vC = mesh.GetVertex(c), vD = mesh.GetVertex(d);
+            double n0 = 0.5 * (vD - vC).Cross(vB - vC).Length, n1 = 0.5 * (vC - vD).Cross(vA - vD).Length;
+            double nMin = Math.Min(n0, n1);
+            if (!(nMin < MinCollapseTriangleArea))
+                return false;
+            double oMin = Math.Min(0.5 * (vB - vA).Cross(vC - vA).Length, 0.5 * (vA - vB).Cross(vD - vB).Length);
+            return nMin < oMin;
+        }
+
         // edge [a,b] with opposite vertices c and d: true if one of its triangles is degenerate, both
         // triangles after the flip are not, and the flip keeps the orientation (cd crosses ab)
         bool flip_removes_degenerate(ref Vector3d vA, ref Vector3d vB, int c, int d)

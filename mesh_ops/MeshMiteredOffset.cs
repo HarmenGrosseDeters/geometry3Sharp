@@ -489,8 +489,6 @@ namespace gs
         internal int RunsWithoutBladeJoins;
         /// <summary> (#2062) whether a run of the last Compute built a join at a blade that differs from the one before #2062 </summary>
         internal bool BladeJoinsUsed => bladeJoinsUsed;
-        /// <summary> (#2062) the refusal of thin blades before the joins. No run returns it any more; the exception of the pipeline fuzzer (PipelineFuzzerSteps3.cs) still names it </summary>
-        internal const string ThinBladeRefusal = "the offset of a thin blade is not supported";
         /// <summary> (tests) no joins at blades: the construction before #2062 </summary>
         internal bool NoBladeJoinsForTests;
 
