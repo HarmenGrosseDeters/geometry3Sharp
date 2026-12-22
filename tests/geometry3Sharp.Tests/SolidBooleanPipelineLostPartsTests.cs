@@ -101,15 +101,24 @@ namespace geometry3Sharp.Tests
             Assert.Equal(12, Run(Join(Box(20, 21), given), Box(20, 21), Ops.Union).LostParts);
         }
 
-        // most of it is gone, or some of it; and of a part that is hidden up to 1 % nothing is said
+        // more than a quarter of it is gone, or less; and of a part that is hidden up to 1 % nothing is said, of one that shows a little more it is
         [Fact]
-        public void APart_IsLost_WhereMostOfWhatShowsIsMissing()
+        public void APart_IsLost_WhereAQuarterOfWhatShowsIsMissing()
         {
             Func<double, DMesh3> beside = z => Box(new Vector3d(-2, 0, 0), new Vector3d(-1, 1, z));
-            Assert.Equal(1, Run(Join(Box(0, 10), beside(1)), Join(Box(0, 10), beside(0.3)), Ops.Union).LostParts);
-            Assert.Equal(0, Run(Join(Box(0, 10), beside(1)), Join(Box(0, 10), beside(0.7)), Ops.Union).LostParts);
-            foreach (double shows in new[] { 0.01, 0.2 })
-                Assert.Equal(shows > 0.1 ? 1 : 0, Run(Join(Box(0, 10), Box(new Vector3d(-shows, 1, 1), new Vector3d(1 - shows, 2, 2))), Box(0, 10), Ops.Union).LostParts);
+            Assert.Equal(1, Run(Join(Box(0, 10), beside(1)), Join(Box(0, 10), beside(0.65)), Ops.Union).LostParts);
+            Assert.Equal(0, Run(Join(Box(0, 10), beside(1)), Join(Box(0, 10), beside(0.85)), Ops.Union).LostParts);
+            foreach (double shows in new[] { 0.01, 0.05, 0.2 })
+                Assert.Equal(shows > 0.02 ? 1 : 0, Run(Join(Box(0, 10), Box(new Vector3d(-shows, 1, 1), new Vector3d(1 - shows, 2, 2))), Box(0, 10), Ops.Union).LostParts);
+        }
+
+        // a separate shell that faces inward is a solid (nonzero rule); an open part counts only where it is clear what is inside
+        [Fact]
+        public void ALostPart_IsSeen_ThatFacesInward()
+        {
+            DMesh3 inward = Hollow(-1, -0.5);
+            Assert.Equal(1, Run(Join(Box(0, 10), inward), Box(0, 10), Ops.Union).LostParts);
+            Assert.Equal(0, Run(Join(Box(0, 10), inward), Join(Box(0, 10), Box(-1, -0.5)), Ops.Union).LostParts);
         }
 
         // open sheets beside a body, alone or crossing each other, enclose nothing: no part is lost with them

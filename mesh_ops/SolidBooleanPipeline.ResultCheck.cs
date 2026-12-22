@@ -15,6 +15,11 @@ namespace gs
         {
             /// <summary> the points in the solid that the operation should give, and the points where the result differs from it (missing and added) </summary>
             public int Solid, Wrong;
+            /// <summary>
+            /// The same for the file's own word on open patches that contradict themselves: Reading orients such a patch, as the repair does, and the two may agree on a solid where the file as given
+            /// has none. Counted only where the winding numbers of all inputs are close to whole numbers; 0 if Reading changed no open patch
+            /// </summary>
+            public int FileSolid, FileWrong;
             /// <summary> the operation gives nothing because the boxes of the inputs have no common volume: no point is needed to know that </summary>
             public bool NothingByBoxes;
             /// <summary>
@@ -27,10 +32,19 @@ namespace gs
             internal const int FirstSamples = 4096, MaxSamples = 1 << 16;
             const double Z = 3;
 
-            /// <summary> whether an error above maxShare was found or cannot be excluded although points differ </summary>
+            /// <summary> whether an error above maxShare was found or cannot be excluded although points differ, or the file as given contradicts the result by more than that </summary>
             public bool Exceeds(double maxShare)
             {
-                return Wrong > 0 && (Share > maxShare || Upper() > maxShare);
+                return Wrong > 0 && (Share > maxShare || Upper() > maxShare) || FileExceeds(maxShare);
+            }
+
+            bool FileExceeds(double maxShare) { return Bound(FileSolid, FileWrong, -1) > maxShare; }
+
+            /// <summary> the larger of Share and the share by the file's own word, that one only where it exceeds maxShare </summary>
+            public double Error(double maxShare)
+            {
+                double file = FileExceeds(maxShare) ? Math.Min(1, (double)FileWrong / Math.Max(1, FileSolid)) : 0;
+                return file > 0 && !(Share >= file) ? file : Share;
             }
 
             /// <summary>
@@ -39,34 +53,38 @@ namespace gs
             /// </summary>
             public bool Decides(double maxShare)
             {
-                return Wrong > 0 || NothingByBoxes || Upper() <= maxShare;
+                return Wrong > 0 || NothingByBoxes || Upper() <= maxShare || FileExceeds(maxShare);
             }
 
             // the ends of the Wilson interval of the share
-            double Upper() { return Bound(1); }
-            double Lower() { return Bound(-1); }
-            double Bound(int sign)
+            double Upper() { return Bound(Solid, Wrong, 1); }
+            double Lower() { return Bound(Solid, Wrong, -1); }
+            static double Bound(int solid, int wrong, int sign)
             {
-                if (Solid == 0)
-                    return 1;
-                double n = Solid, p = Math.Min(1, Wrong / n), z2 = Z * Z;
+                if (solid == 0)
+                    return sign > 0 || wrong > 0 ? 1 : 0;
+                double n = solid, p = Math.Min(1, wrong / n), z2 = Z * Z;
                 return (p + z2 / (2 * n) + sign * Z * Math.Sqrt(p * (1 - p) / n + z2 / (4 * n * n))) / (1 + z2 / n);
             }
 
-            /// <summary> null if it was cancelled or if the inputs have no triangle </summary>
             /// <summary> the parts of the inputs as given that the result lost: a solid that is missing, or a hollow space that is filled, however small it is (see LostPartsOf) </summary>
             public int LostParts;
 
+            /// <summary> null if it was cancelled </summary>
             public static ResultCheck Run(List<DMesh3> given, ExactMeshBoolean.Operations op, DMesh3 result, double maxShare, CancellationToken cancel, bool serial = false)
             {
                 var check = new ResultCheck();
                 var inputs = new List<Func<Vector3d, bool>>();
                 var read = new List<DMesh3>();
                 var windings = new List<Func<Vector3d, double>>();
+                var fileWindings = new List<Func<Vector3d, double>>();
+                bool contradicts = false;
                 var boxes = new List<AxisAlignedBox3d>();
                 for (int i = 0; i < given.Count; ++i) {
-                    DMesh3 m = Reading(given[i]);
+                    DMesh3 m = Reading(given[i], out DMesh3 file);
                     Func<Vector3d, double> w = Winding(m);
+                    fileWindings.Add(file == m ? w : Winding(file));
+                    contradicts |= file != m;
                     read.Add(m);
                     windings.Add(w);
                     inputs.Add(p => Math.Abs(w(p)) >= 0.5);
@@ -91,6 +109,7 @@ namespace gs
                     return check;
                 Func<Vector3d, bool> resultInside = Inside(result);
                 Func<Vector3d, bool> expected = p => Expected(inputs, op, p);
+                var fileInputs = fileWindings.ConvertAll<Func<Vector3d, bool>>(w => p => Math.Abs(w(p)) >= 0.5);
                 var region = new MeshRepairMetrics.SampleRegion(boxes, true);
                 var rnd = new Random(1);
                 for (int done = 0, count = FirstSamples; done < MaxSamples; done += count, count = done) {
@@ -102,19 +121,25 @@ namespace gs
                     var cls = new byte[count];
                     gParallel.BlockStartEnd(0, count - 1, (start, end) => {
                         for (int k = start; k <= end; ++k)
-                            cls[k] = (byte)((expected(pts[k]) ? 1 : 0) | (resultInside(pts[k]) ? 2 : 0));
+                            cls[k] = (byte)((expected(pts[k]) ? 1 : 0) | (resultInside(pts[k]) ? 2 : 0)
+                                | (contradicts && fileWindings.TrueForAll(w => Clear(w(pts[k]))) ? Expected(fileInputs, op, pts[k]) ? 12 : 4 : 0));
                     }, 256, serial);
                     foreach (byte c in cls) {
                         check.Solid += c & 1;
-                        check.Wrong += c == 1 || c == 2 ? 1 : 0;
+                        check.Wrong += (c & 3) == 1 || (c & 3) == 2 ? 1 : 0;
+                        check.FileSolid += c >> 3;
+                        check.FileWrong += (c & 4) != 0 && (c >> 3) != (c >> 1 & 1) ? 1 : 0;
                     }
                     // (no point in the solid yet says nothing, unless the result has points there: then all of it is wrong)
-                    if (check.Solid + check.Wrong > 0 && (check.Upper() <= maxShare || check.Lower() > maxShare))
+                    if (check.Solid + check.Wrong > 0 && (check.Lower() > maxShare || check.Upper() <= maxShare && (!contradicts || check.FileExceeds(maxShare) || Bound(check.FileSolid, check.FileWrong, 1) <= maxShare)))
                         break;
                 }
                 check.LostParts = LostPartsOf(read, windings, inputs, op, resultInside, cancel, serial);
                 return check.LostParts < 0 ? null : check;
             }
+
+            // near an open boundary, and at an open sheet, nobody can say whether a point is inside
+            static bool Clear(double w) { return Math.Abs(w - Math.Round(w)) <= 0.15; }
 
             static bool Expected(List<Func<Vector3d, bool>> inputs, ExactMeshBoolean.Operations op, Vector3d p)
             {
@@ -130,7 +155,7 @@ namespace gs
             }
 
             // The share of the whole solid does not show a small part that is gone or a small hollow space that is filled, and a cut opens it. So every part of the inputs is looked at by itself:
-            // of the points where the part decides whether the operation gives solid (with it and without it the answer differs), more than half are wrong in the result. A part inside other
+            // of the points where the part decides whether the operation gives solid (with it and without it the answer differs), more than a quarter are wrong in the result. A part inside other
             // solid material, or cut away, decides nothing. Dust, a part of which the rounding may move all vertices to one point, is left out. Returns -1 if it was cancelled
             internal const int PartSamples = 64, PartSampleBudget = 1 << 18;
             static int LostPartsOf(List<DMesh3> read, List<Func<Vector3d, double>> windings, List<Func<Vector3d, bool>> inputs, ExactMeshBoolean.Operations op, Func<Vector3d, bool> resultInside,
@@ -174,42 +199,49 @@ namespace gs
                 foreach (List<int> p in g.Parts)
                     tris.AddRange(p);
                 var rnd = new Random(seed);
-                var pts = new Vector3d[samples];
-                var bad = new bool[samples];
-                bool any = false;
-                for (int k = 0; k < samples; ++k) {
+                Func<Vector3d, double> own = null;
+                List<Func<Vector3d, bool>> without = null;
+                int body = 0, decides = 0, wrong = 0;
+                // (points in which the result is right are kept until one is wrong: nearly all parts need no more than that. Then more points, for a part of which little shows)
+                var pts = new List<Vector3d>();
+                for (int k = 0, last = samples; k < last; ++k) {
+                    Vector3d q;
                     // (half of them between two points of its surface: a thin part across its box gets points inside too)
                     if ((k & 1) == 0) {
                         Vector3d a = surfacePoint(m, tris, rnd), b = surfacePoint(m, tris, rnd);
-                        pts[k] = a + rnd.NextDouble() * (b - a);
+                        q = a + rnd.NextDouble() * (b - a);
                     } else {
                         Vector3d d = g.Box.Diagonal;
-                        pts[k] = g.Box.Min + new Vector3d(d.x * rnd.NextDouble(), d.y * rnd.NextDouble(), d.z * rnd.NextDouble());
+                        q = g.Box.Min + new Vector3d(d.x * rnd.NextDouble(), d.y * rnd.NextDouble(), d.z * rnd.NextDouble());
                     }
-                    bad[k] = Expected(inputs, op, pts[k]) != resultInside(pts[k]);
-                    any |= bad[k];
-                }
-                if (!any)
-                    return false;
-                Func<Vector3d, double> own = Winding(tris.Count == m.TriangleCount ? m : new DSubmesh3(m, tris).SubMesh);
-                var without = new List<Func<Vector3d, bool>>(inputs);
-                without[input] = p => Math.Abs(windings[input](p) - own(p)) >= 0.5;
-                int body = 0, decides = 0, wrong = 0;
-                // (in it: where its winding number is close to a whole number. Near an opening, and at an open sheet, nobody can say)
-                Func<double, bool> inside = w => Math.Abs(w) >= 0.5 && Math.Abs(w - Math.Round(w)) <= 0.15;
-                for (int k = 0; k < samples; ++k) {
-                    if (!inside(own(pts[k])))
-                        continue;
-                    body++;
-                    if (Expected(inputs, op, pts[k]) != Expected(without, op, pts[k])) {
-                        decides++;
-                        wrong += bad[k] ? 1 : 0;
+                    pts.Add(q);
+                    if (own == null) {
+                        if (Expected(inputs, op, q) == resultInside(q))
+                            continue;
+                        own = Winding(tris.Count == m.TriangleCount ? m : new DSubmesh3(m, tris).SubMesh);
+                        without = new List<Func<Vector3d, bool>>(inputs);
+                        without[input] = p => Math.Abs(windings[input](p) - own(p)) >= 0.5;
+                        last = MoreSamples * samples;
                     }
+                    foreach (Vector3d p in pts) {
+                        // (in it: where its winding number is clear and not 0)
+                        double w = own(p);
+                        if (Math.Abs(w) < 0.5 || !Clear(w))
+                            continue;
+                        body++;
+                        if (Expected(inputs, op, p) != Expected(without, op, p)) {
+                            decides++;
+                            wrong += Expected(inputs, op, p) != resultInside(p) ? 1 : 0;
+                        }
+                    }
+                    pts.Clear();
                 }
-                // (one point alone: a part that is almost hidden, whose visible rest is as small as a repair may move a surface)
+                // (a part of which less than a fiftieth shows is as good as hidden: a repair may move a surface by as much)
                 // (and where open sheets meet or bend, a wedge between them looks like a body; the solid of a group whose parts are open by themselves fills more of it)
-                return wrong >= 2 && 2 * wrong > decides && (g.Parts.Count == 1 ? 16 : 4) * body >= samples;
+                return wrong >= 2 && 4 * wrong > decides && 50 * decides >= body && (g.Parts.Count == 1 ? 16 : 4) * body >= MoreSamples * samples;
             }
+
+            internal const int MoreSamples = 8;
 
             static Vector3d surfacePoint(DMesh3 m, List<int> tris, Random rnd)
             {
@@ -415,7 +447,10 @@ namespace gs
             /// same direction. The winding number of such a patch means nothing, so it is oriented consistently, in the orientation that most of its area has. All other patches keep the orientation
             /// that the file gives them. (Not the oriented copy of MeshRobustRepair: the check must not share the reading of the repair that it checks)
             /// </summary>
-            internal static DMesh3 Reading(DMesh3 m)
+            internal static DMesh3 Reading(DMesh3 m) { return Reading(m, out _); }
+
+            /// <summary> file: the same with every open patch as the file gives it (its own word, see FileSolid); the reading itself if no open patch was changed </summary>
+            internal static DMesh3 Reading(DMesh3 m, out DMesh3 file)
             {
                 int[] vid = Weld(m);
                 // the sides (triangle * 3 + corner) at an edge; -1: more than two
@@ -433,7 +468,8 @@ namespace gs
                 var flip = new bool[m.MaxTriangleID];
                 var seen = new bool[m.MaxTriangleID];
                 var patch = new List<int>();
-                DMesh3 read = null;
+                DMesh3 read = null, closed = null;
+                bool openChanged = false;
                 foreach (int t0 in m.TriangleIndices()) {
                     if (seen[t0])
                         continue;
@@ -441,6 +477,7 @@ namespace gs
                     patch.Add(t0);
                     seen[t0] = true;
                     double kept = 0, turned = 0;
+                    bool open = false;
                     for (int i = 0; i < patch.Count; ++i) {
                         int t = patch[i];
                         if (flip[t])
@@ -449,8 +486,13 @@ namespace gs
                             kept += m.GetTriArea(t);
                         for (int e = 0; e < 3; ++e) {
                             Index2i k = edgeOf(m, vid, 3 * t + e), sides;
-                            if (k.a == k.b || !at.TryGetValue(k, out sides) || sides.b < 0)
+                            if (k.a == k.b)
                                 continue;
+                            sides = at[k];
+                            if (sides.b < 0) {
+                                open |= sides.a >= 0;
+                                continue;
+                            }
                             int other = sides.a == 3 * t + e ? sides.b : sides.a, u = other / 3;
                             if (seen[u])
                                 continue;
@@ -464,9 +506,16 @@ namespace gs
                         if (flip[t] != most) {
                             read = read ?? new DMesh3(m);
                             read.ReverseTriOrientation(t);
+                            openChanged |= open;
+                            if (!open) {
+                                closed = closed ?? new DMesh3(m);
+                                closed.ReverseTriOrientation(t);
+                            }
                         }
                 }
-                return read ?? m;
+                read = read ?? m;
+                file = openChanged ? closed ?? m : read;
+                return read;
             }
 
             static int startOf(DMesh3 m, int[] vid, int side) { return vid[m.GetTriangle(side / 3)[side % 3]]; }
