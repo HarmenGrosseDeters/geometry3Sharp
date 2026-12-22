@@ -8,9 +8,9 @@
 #           the canaries come first in every shard
 #   python3 -I lost_surface.py fetch <dir> <cases.jsonl>
 #   python3 -I lost_surface.py run <cases.jsonl> <dir> <out.jsonl> [--timeout S] [--tool LostSurfaceRun.dll]     one process per case, resumes
-#   python3 -I lost_surface.py summary <file>...     rows files or logs with "row| " lines; exit code 1 if a canary is missing or wrong
+#   python3 -I lost_surface.py summary <file>...     rows files or logs with "row| " lines; exit code 1 if a canary is missing or wrong, or a file has no row
 #   python3 -I lost_surface.py local <dir> [--count N] [--jobs J] [--timeout S] [--trial]     all of it on your own machine (Windows too), jobs from its free memory and cores
-import argparse, csv, json, math, os, re, shutil, statistics, subprocess, sys, time, urllib.error, urllib.request
+import argparse, csv, http.client, json, math, os, re, shutil, statistics, subprocess, sys, time, urllib.error, urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, os.path.join(ROOT, "benchmarks", "RepairFidelityThingi"))
@@ -21,7 +21,7 @@ tp = tf.tp
 
 WEB = "https://huggingface.co/datasets/allenai/objaverse/resolve/main/"
 WEB_LIST = os.path.join(ROOT, "demos", "PrintPrep", "data", "web_random_order.csv")
-CANARIES = ["canary-wall", "canary-soup", "canary-tube"]
+CANARIES = ["canary-wall", "canary-soup", "canary-tube", "canary-part"]
 ARMS = ["def", "grid"]
 TOOL = os.path.join(HERE, "bin", "Release", "net10.0", "LostSurfaceRun.dll")
 # files of the lists that a trial has read: left out, the next of the list take their place. A new trial (--trial) reads only these
@@ -37,8 +37,8 @@ def plan(out, which, count, first, max_tris, shard, shards, trial=False):
     else:
         pool = models(which, count, first, max_tris, trial)
     for n, c in enumerate(pool):     # (the place in the whole list: the registered count goes by it, also where the list ran in parts)
-        c["n"] = n
-    cases = [{"case": c, "set": "canary", "id": c, "n": -1} for c in CANARIES] + pool[shard::shards]
+        c["n"], c["of"] = n, len(pool)
+    cases = [{"case": c, "set": "canary", "id": c, "n": -1, "of": len(pool)} for c in CANARIES] + pool[shard::shards]
     with open(out, "w") as f:
         for c in cases:
             f.write(json.dumps(c) + "\n")
@@ -74,13 +74,18 @@ def fetch(d, cases):
             continue
         for attempt in range(6):
             try:
-                urllib.request.urlretrieve(WEB + c["path"], web_file(d, c) + ".part")
+                with urllib.request.urlopen(WEB + c["path"], timeout=120) as r, open(web_file(d, c) + ".part", "wb") as f:
+                    shutil.copyfileobj(r, f)
+                    if r.headers.get("Content-Length") and f.tell() != int(r.headers["Content-Length"]):
+                        raise http.client.IncompleteRead(b"")
                 os.replace(web_file(d, c) + ".part", web_file(d, c))
                 break
             except urllib.error.HTTPError as e:
                 if e.code != 429:
                     break
                 time.sleep(int(e.headers.get("Retry-After") or 120))     # (the server allows 500 requests in 5 minutes)
+            except (OSError, http.client.HTTPException):     # (no connection, a stall or a short read; a file that stays away is reported as not fetched)
+                time.sleep(5)
         missing += not os.path.exists(web_file(d, c))
         time.sleep(1.5)
     print(len(todo) - len(CANARIES), "models,", missing, "not fetched")
@@ -110,7 +115,7 @@ def measure(c, d, timeout, tool):
     except subprocess.TimeoutExpired as e:
         err = e.stderr.decode("utf-8", "replace") if isinstance(e.stderr, bytes) else (e.stderr or "")
         r = {"verdict": "timeout", "timeout_s": timeout, "arms_done": err.count("arm_done")}
-    r.update({"case": c["case"], "id": c["id"], "n": c["n"], "set": c["set"], "wall_s": round(time.time() - t0, 1)})
+    r.update({"case": c["case"], "id": c["id"], "n": c["n"], "of": c["of"], "set": c["set"], "wall_s": round(time.time() - t0, 1)})
     return r
 
 
@@ -220,6 +225,8 @@ def canary_ok(r):
         return d["path"] == "PassThrough" and not d["marked"] and g["path"] == "Solidify" and g["marked"] and g["parts_lost"] == 1 and lost(r, "grid")
     if r["case"] == "canary-soup":
         return d["path"] == "Solidify" and not d["marked"] and d["vis_lost"] > 0.01 and not lost(r, "def")
+    if r["case"] == "canary-part":
+        return not r["closed"] and d["parts"] == 1 and d["parts_lost"] == 1 and d["vis_lost_out"] < GONE and lost(r, "def") and not nothing_gone(r)
     # (#3413; whether Apply() is true is not asked: a repair that refuses the loss instead is right too)
     return d["marked"] and 0.45 < d["share"] < 0.55 and d["vis_lost_out"] > 0.3
 
@@ -240,6 +247,12 @@ def summary(paths):
     rows = sorted((r for r in tf.load_rows(paths) if "case" in r), key=lambda r: r["n"])
     ok = canaries_ok(rows)
     print("Canaries:", "as expected" if ok else "**WRONG OR MISSING, the run is invalid**")
+    # (a shard that failed leaves holes: no verdict from what is left)
+    here, of = {r["n"] for r in rows if r["n"] >= 0}, max((r["of"] for r in rows), default=0)
+    gaps = sorted(set(range(of)) - here)
+    print(f"Files with a row: {len(here)} of {of}" + (f". **INCOMPLETE, no verdict**, missing places in the list: {gaps[:20]}" if gaps else ""))
+    ok = ok and not gaps
+    print("Closed parts too small to be judged:", sum(r["def"].get("parts_small", 0) for r in rows if r["set"] != "canary" and r["verdict"] == "done"))
     # (the registered bar: false marks of the default repair among the first 60 results with nothing gone in the order of the list, both sets together)
     kept = [r["def"]["marked"] for r in rows if r["set"] != "canary" and r["verdict"] == "done" and nothing_gone(r)][:60]
     print(f"Default repair, first {len(kept)} results with nothing gone: {sum(kept)} marked, at most {upper(sum(kept), len(kept)):.1%} (95 %)")

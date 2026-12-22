@@ -10,7 +10,7 @@ def arm(**k):
 
 
 def row(case="a", which="web", closed=True, decided=1.0, **arms):
-    r = {"case": case, "id": case, "n": 0, "set": which, "verdict": "done", "closed": closed, "decided": decided, "def": arm(), "grid": arm()}
+    r = {"case": case, "id": case, "n": 0, "of": 1, "set": which, "verdict": "done", "closed": closed, "decided": decided, "def": arm(), "grid": arm()}
     r.update(arms)
     return r
 
@@ -18,7 +18,8 @@ def row(case="a", which="web", closed=True, decided=1.0, **arms):
 def canaries():
     return [row("canary-wall", "canary", **{"def": arm(path="PassThrough"), "grid": arm(marked=True, parts_lost=1)}),
             row("canary-soup", "canary", closed=False, **{"def": arm(vis_lost=0.06)}),
-            row("canary-tube", "canary", **{"def": arm(marked=True, share=0.507, vis_lost=0.4, vis_lost_out=0.4)})]
+            row("canary-tube", "canary", **{"def": arm(marked=True, share=0.507, vis_lost=0.4, vis_lost_out=0.4)}),
+            row("canary-part", "canary", closed=False, **{"def": arm(path="Planted", vis_lost_out=0.006, parts_lost=1)})]
 
 
 class Tests(unittest.TestCase):
@@ -40,7 +41,8 @@ class Tests(unittest.TestCase):
         self.assertTrue(ls.canaries_ok(canaries()))
         self.assertFalse(ls.canaries_ok(canaries()[:1]))
         for i, a, k, v in ((0, "grid", "marked", False), (0, "def", "marked", True), (1, "def", "marked", True), (1, "def", "vis_lost", 0),
-                           (1, "def", "vis_lost_out", 0.03), (2, "def", "marked", False), (2, "def", "share", 0.2), (2, "def", "vis_lost_out", 0)):
+                           (1, "def", "vis_lost_out", 0.03), (2, "def", "marked", False), (2, "def", "share", 0.2), (2, "def", "vis_lost_out", 0),
+                           (3, "def", "parts_lost", 0), (3, "def", "parts", 0)):
             c = canaries()
             c[i][a][k] = v
             self.assertFalse(ls.canaries_ok(c))
@@ -52,15 +54,15 @@ class Tests(unittest.TestCase):
             p = os.path.join(d, "c.jsonl")
             ls.plan(p, "web", 4, 1201, 0, 1, 2)
             cases = [json.loads(l) for l in open(p)]
-            self.assertEqual([c["set"] for c in cases], ["canary"] * 3 + ["web", "web"])
+            self.assertEqual([c["set"] for c in cases], ["canary"] * 4 + ["web", "web"])
             ls.plan(p, "thingi", 3, 1, 200000, 0, 1)
-            self.assertEqual(len(open(p).readlines()), 6)
+            self.assertEqual(len(open(p).readlines()), 7)
             ls.plan(p, "both", 3, 1201, 200000, 0, 1)
             cases = [json.loads(l) for l in open(p)]
-            self.assertEqual([c["set"] for c in cases], ["canary"] * 3 + ["thingi", "web"] * 3)
-            self.assertEqual([c["id"] for c in cases[:3]], ls.CANARIES)
+            self.assertEqual([c["set"] for c in cases], ["canary"] * 4 + ["thingi", "web"] * 3)
+            self.assertEqual([c["id"] for c in cases[:4]], ls.CANARIES)
             with open(p, "w") as f:
-                for r in canaries() + [row(), row("b", **{"def": arm(vis_lost=0.2, marked=True)}), {"case": "c", "id": "c", "n": 2, "set": "web", "verdict": "timeout"}]:
+                for r in canaries() + [row(), row("b", **{"def": arm(vis_lost=0.2, marked=True)}), {"case": "c", "id": "c", "n": 0, "of": 1, "set": "web", "verdict": "timeout"}]:
                     f.write(json.dumps(r) + "\n")
             self.assertTrue(ls.summary([p]))
 
@@ -78,6 +80,37 @@ class Tests(unittest.TestCase):
         self.assertIn("lost surface or a part: 3, not marked: 2", out.getvalue())
         self.assertEqual([l.split()[3] for l in out.getvalue().splitlines() if l.startswith("- not marked")], ["quiet", "part", "near"])
         self.assertIn("surface gone: 1, not marked: 1", out.getvalue())
+
+    def test_missing_rows_are_no_verdict(self):
+        rows = [row(f"m{n}") for n in range(70)]
+        for n, r in enumerate(rows):
+            r["n"], r["of"] = n, 72
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "r.jsonl")
+            for keep, ok in ((rows, False), (rows + [dict(row(), n=70, of=72), dict(row(), n=71, of=72)], True)):
+                with open(p, "w") as f:
+                    f.writelines(json.dumps(r) + "\n" for r in canaries() + keep)
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    self.assertEqual(ls.summary([p]), ok)
+                self.assertEqual("INCOMPLETE" in out.getvalue(), not ok)
+
+    def test_a_web_file_that_cannot_be_read_is_not_fetched(self):
+        c = {"case": "w", "id": "w", "path": "w.glb", "set": "web", "n": 0, "of": 1}
+        old, sleep = ls.urllib.request.urlopen, ls.time.sleep
+        try:
+            ls.time.sleep = lambda s: None
+            for error in (ls.urllib.error.URLError("planted"), TimeoutError(), ls.http.client.IncompleteRead(b"")):
+                def fail(*a, **k): raise error
+                ls.urllib.request.urlopen = fail
+                with tempfile.TemporaryDirectory() as d:
+                    p = os.path.join(d, "c.jsonl")
+                    with open(p, "w") as f:
+                        f.write(json.dumps(c) + "\n")
+                    ls.fetch(d, p)
+                    self.assertEqual(ls.measure(c, d, 1, "")["verdict"], "not fetched")
+        finally:
+            ls.urllib.request.urlopen, ls.time.sleep = old, sleep
 
     def test_nothing_gone(self):
         self.assertTrue(ls.nothing_gone(row(**{"def": arm(agree=0.5, vis_lost_out=0.01)})))      # (a wrong volume can keep the surface)
@@ -107,7 +140,7 @@ class Tests(unittest.TestCase):
     def test_first_60_in_the_order_of_the_list(self):
         rows = [row(f"m{n}", **{"def": arm(marked=n >= 60)}) for n in range(70)]
         for n, r in enumerate(rows):
-            r["n"] = n
+            r["n"], r["of"] = n, 70
         with tempfile.TemporaryDirectory() as d:
             parts = [os.path.join(d, f"{i}.jsonl") for i in range(2)]
             for i, p in enumerate(parts):

@@ -3,9 +3,10 @@
 //   LostSurfaceRun canary-wall  a unit box with a thin plate above it, grid resolution 48 (expected values: README.md)
 //   LostSurfaceRun canary-soup  a sphere as loose triangles, a fifth of them missing, grid resolution 48
 //   LostSurfaceRun canary-tube  two boxes, the upper one inside out, joined by a square tube (#3413): half of the surface is lost
+//   LostSurfaceRun canary-part  the judge alone: a box with a triangle missing and a closed cube, the cube removed (def: planted result, no repair)
 // Arms: "def" the default repair, "grid" the solidify alone at its default resolution. Both with MarkLostSurface.
 // The judge does not use the mark or the rule: agree = agreement of result and file at 100000 random points where the file's winding number is within 0.15 of a
-// whole number (decided = share of those points; the file is reversed as a whole if its volume is negative); parts_lost = closed parts of the file of which the result keeps less
+// whole number (decided = share of those points; the file is reversed as a whole if its volume is negative); parts_lost = closed parts of the file (also of a file with other, open parts) of which the result keeps less
 // than half of the solid inside; vis_lost = share of the visible surface (20000 points, 200 directions) farther than 0.1 % of the diagonal from the result;
 // vis_lost_out = the part of vis_lost that lies outside the result's solid (surface that is gone, not covered by a result that bulges over it);
 // invented = share of the result's surface farther than 1 % of the diagonal from the file's
@@ -27,11 +28,15 @@ static class Program
     {
         CultureInfo.DefaultThreadCurrentCulture = CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
         if (args.Length != 1) {
-            Console.Error.WriteLine("usage: LostSurfaceRun <mesh>|canary-wall|canary-soup|canary-tube");
+            Console.Error.WriteLine("usage: LostSurfaceRun <mesh>|canary-wall|canary-soup|canary-tube|canary-part");
             return 1;
         }
         var row = new Dictionary<string, object>();
         try {
+            if (args[0] == "canary-part") {
+                Console.WriteLine(JsonSerializer.Serialize(PlantedPart()));
+                return 0;
+            }
             DMesh3 mesh = args[0] == "canary-wall" ? Wall() : args[0] == "canary-soup" ? Soup() : args[0] == "canary-tube" ? Tube() : Load(args[0]);
             coarse = args[0].StartsWith("canary-");
             if (mesh == null || mesh.TriangleCount == 0) {
@@ -81,11 +86,26 @@ static class Program
         if (repair.Mesh.TriangleCount > 0 && repair.ResultPath != MeshRobustRepair.ResultPaths.None) {
             r["not_clean"] = MeshRobustRepair.NotCleanReason(repair.Mesh, true) != "";
             judge.Measure(repair.Mesh, r);
+        } else if (ok) {
+            judge.MeasureNothing(r);
         }
         return r;
     }
 
     internal static object Number(double x) { return double.IsNaN(x) || double.IsInfinity(x) ? null : (object)Math.Round(x, 5); }
+
+    // a file with an open part, and a result without its closed part (0.6 % of the surface, so that only the count of the parts shows it)
+    static Dictionary<string, object> PlantedPart()
+    {
+        DMesh3 open = new GridBox3Generator() { Box = new Box3d(Vector3d.Zero, new Vector3d(.5, .5, .5)), EdgeVertices = 8, NoSharedVertices = false }.Generate().MakeDMesh();
+        open.RemoveTriangle(0);
+        var mesh = new DMesh3(open);
+        MeshEditor.Append(mesh, new TrivialBox3Generator() { Box = new Box3d(new Vector3d(1, 0, 0), new Vector3d(.04, .04, .04)), NoSharedVertices = false }.Generate().MakeDMesh());
+        var judge = new Judge(mesh);
+        var r = new Dictionary<string, object>() { ["ms"] = 0, ["apply"] = true, ["path"] = "Planted", ["marked"] = false, ["share"] = 0 };
+        judge.Measure(open, r);
+        return new Dictionary<string, object>() { ["tris_in"] = mesh.TriangleCount, ["closed"] = judge.Closed, ["decided"] = Math.Round(judge.Decided, 4), ["def"] = r, ["grid"] = r, ["verdict"] = "done" };
+    }
 
     static DMesh3 Wall()
     {
@@ -174,11 +194,12 @@ static class Program
 sealed class Judge
 {
     const int SurfacePoints = 20000, VolumePoints = 100000, Rays = 200;
-    public bool Closed;
+    public bool Closed;             // every part of the file
     public double Decided;
     readonly double diagonal;
     readonly Vector3d[] surface, points;
     readonly bool[] visible, sure, solid;
+    int smallParts;                 // closed parts with fewer than 10 of the points inside: not judged
     readonly List<int[]> parts = new List<int[]>();       // the points in the solid inside each closed part
     readonly DMeshAABBTree3 inputTree;
 
@@ -257,9 +278,13 @@ sealed class Judge
             }
         }
         Closed = tris.Count > 0 && edges.Values.All(n => n > 1);
-        if (Closed == false)
-            return;
+        var open = new HashSet<int>();
+        foreach (var e in edges)
+            if (e.Value == 1)
+                open.Add(Root(e.Key.a));
         foreach (var group in tris.GroupBy(t => Root(t.a))) {
+            if (open.Contains(group.Key))
+                continue;
             var part = new DMesh3();
             foreach (Index4i t in group) {
                 Index3i tri = mesh.GetTriangle(t.d);
@@ -270,6 +295,8 @@ sealed class Judge
             int[] inside = Enumerable.Range(0, VolumePoints).Where(i => sure[i] && solid[i] && box.Contains(points[i]) && Math.Abs(tree.FastWindingNumber(points[i])) > 0.5).ToArray();
             if (inside.Length >= 10)
                 parts.Add(inside);
+            else
+                smallParts++;
         }
     }
 
@@ -310,6 +337,15 @@ sealed class Judge
         return n == 0 ? double.NaN : (double)k / n;
     }
 
+    // a successful repair without a triangle: everything is gone
+    public void MeasureNothing(Dictionary<string, object> r)
+    {
+        r["vis_lost"] = r["vis_lost_out"] = r["all_lost"] = 1;
+        r["agree"] = 0;
+        r["parts"] = r["parts_lost"] = parts.Count;
+        r["parts_small"] = smallParts;
+    }
+
     public void Measure(DMesh3 result, Dictionary<string, object> r)
     {
         var tree = new DMeshAABBTree3(result, true);
@@ -333,6 +369,7 @@ sealed class Judge
             }
         r["agree"] = any == 0 ? null : Program.Number((double)both / any);
         r["parts"] = parts.Count;
+        r["parts_small"] = smallParts;
         r["parts_lost"] = parts.Count(p => 2 * p.Count(i => inside[i]) < p.Length);
     }
 }

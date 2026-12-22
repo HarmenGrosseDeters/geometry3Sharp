@@ -176,7 +176,7 @@ class Spatial(Fidelity):
 class LostSurface(Spatial):
     """the lost-surface mark of MeshRobustRepair (#3248): --count models of each of the two lists; verdicts only, so several at a time"""
     name, defaults = "lost-surface", {"count": 5, "max_tris": 200000, "timeout": 600}
-    canaries, jobs, script = {"canary-wall": None, "canary-soup": None, "canary-tube": None}, None, LOST
+    canaries, jobs, script = {"canary-wall": None, "canary-soup": None, "canary-tube": None, "canary-part": None}, None, LOST
 
     def build(self, a, src, work):
         sh(["dotnet", "build", "benchmarks/LostSurfaceRun/LostSurfaceRun.csproj", "-c", "Release"], src, f"{work}/build.log")
@@ -184,6 +184,11 @@ class LostSurface(Spatial):
     def plan(self, a, src, work, out):
         self.src, self.work = src, work
         sh(py(src, LOST, "plan", out, "--set", "both", "--count", str(a.count), "--max-tris", str(a.max_tris)))
+
+    def canary(self, a, rows, summary):
+        """only the canaries: the summary's exit code is also 1 while files have no row yet"""
+        p = self.judged(rows)
+        return "ok" if "Canaries: as expected" in p.stdout else "INVALID RUN: a canary is wrong or missing " + p.stderr[-300:]
 
 
 RUNS = {r.name: r for r in (Fidelity(), Hollow(), Spatial(), LostSurface())}

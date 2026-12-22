@@ -1,7 +1,7 @@
 name: Lost-surface mark on real files
 
 # MeshRobustRepair.MarkLostSurface on 60 Thingi10K and 60 web files (benchmarks/LostSurfaceRun, #3248): false marks and losses without a mark, judged by separate code.
-# Three canaries run first in every shard. Every row is printed into the job log ("row| {json}") as well as uploaded; `lost_surface.py summary job.log` reads them.
+# Four canaries run first in every shard. Every row is printed into the job log ("row| {json}") as well as uploaded; `lost_surface.py summary job.log` reads them.
 # Manual only (workflow_dispatch, no other trigger): the models are fetched from huggingface at run time, which a PR-tier test never does; no model is
 # committed and no row holds a mesh. GitHub-hosted runners only, read-only token, no secrets. The library, the benchmark and the scripts all come from `ref`.
 on:
@@ -17,7 +17,7 @@ on:
         description: 'Reason to dispatch while other measurement runs are queued or running (limit: 1 other run of this workflow; above a pilot also 5 of all measurement runs)'
         default: ''
       ref:
-        description: 'Ref of the library, the benchmark and the scripts'
+        description: 'Ref of the library, the benchmark and the scripts; a full commit id if trial is off'
         default: 'master'
       count:
         description: 'Models of each of the two lists (1 to 400); 60 is the registered check'
@@ -84,6 +84,8 @@ jobs:
           SHARDS: ${{ inputs.shards }}
           MAX_TRIS: ${{ inputs.max_tris }}
           TIMEOUT_S: ${{ inputs.timeout_s }}
+          REF: ${{ inputs.ref }}
+          TRIAL: ${{ inputs.trial }}
         run: |
           python3 - <<'PY'
           import json, os, re, sys
@@ -92,6 +94,8 @@ jobs:
               if not re.fullmatch(r"[0-9]{1,6}", e[name]) or not lo <= int(e[name]) <= hi:
                   sys.exit(f"{name.lower()} must be {lo} to {hi}")
           num("COUNT", 1, 400); num("SHARDS", 1, 16); num("MAX_TRIS", 12, 1000000); num("TIMEOUT_S", 30, 900)
+          if e["TRIAL"] != "true" and not re.fullmatch(r"[0-9a-f]{40}", e["REF"]):
+              sys.exit("ref must be the full commit id of the registration (every job resolves it again)")
           with open(e["GITHUB_OUTPUT"], "a") as f:
               f.write("shards=" + json.dumps(list(range(int(e["SHARDS"])))) + "\n")
           PY
@@ -116,7 +120,7 @@ jobs:
       - name: Build the benchmark
         run: |
           dotnet build benchmarks/LostSurfaceRun/LostSurfaceRun.csproj -c Release
-          { git rev-parse HEAD; nproc; dotnet --version; } > lib_sha.txt
+          { git rev-parse HEAD; nproc; dotnet --version; } | tee lib_sha.txt
       - name: Plan and fetch the shard's models (huggingface, outside the repository, never committed)
         env:
           SHARD: ${{ matrix.shard }}
