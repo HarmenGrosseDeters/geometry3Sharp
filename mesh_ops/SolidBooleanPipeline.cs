@@ -363,7 +363,8 @@ namespace gs
         public bool RepairVolumeNotConfirmed;
         /// <summary>
         /// with RepairOnRefusal, for a result made from repaired copies: the share of the solid that the operation on the inputs as given should have and that is on the wrong side
-        /// in the result (missing and added), estimated by sample points; the inputs are read by their winding number. NaN where it was not measured (no repair, or a cutting surface among the inputs)
+        /// in the result (missing and added), estimated by sample points; the inputs are read by their winding number. NaN where it was not measured (no repair, a cutting surface among the inputs, or no
+        /// sample point in that solid or in the result: it is empty or too thin; the volumes of the repaired copies decide then)
         /// </summary>
         public double RepairResultError = double.NaN;
         /// <summary>

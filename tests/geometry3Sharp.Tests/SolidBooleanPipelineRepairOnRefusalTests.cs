@@ -628,6 +628,9 @@ namespace geometry3Sharp.Tests
                 Assert.True(p.Compute(), p.Status + " " + p.BooleanStatus + " " + p.Error);
                 AssertSolid(p, 32, 1e-12);
                 Assert.Equal(0, Assert.Single(p.Report.RepairedInputs).Index);
+                // (no point is inside a surface, so the result is not compared with the inputs)
+                Assert.True(double.IsNaN(p.Report.RepairResultError));
+                Assert.False(p.Report.RepairVolumeNotConfirmed);
             }
             // a stated sheet that looks like a solid with a hole (a box without one triangle of its top, 0.05 of its area): the caller's word counts
             DMesh3 box = Box(-1, -1, 2, 5, 5, 9);
@@ -706,6 +709,14 @@ namespace geometry3Sharp.Tests
             Assert.Equal(off.Status, on.Status);
             Assert.Equal(off.Error, on.Error);
             Assert.Contains("its result is empty although the first input is not", on.Report.Route.Last(x => x.Name == "RepairOnRefusal").Change);
+            // nothing of the rejected run stays, its provenance neither (at the effort limit of the rounding no other run comes after it)
+            input = 0;
+            on.TrackFaceProvenance = true;
+            on.ConfigureBoolean = op => op.RoundingMaxPairTests = 1;
+            Assert.False(on.Compute());
+            Assert.Equal("RepairOnRefusal", on.Report.Route.Last().Name);
+            Assert.Contains("its result is empty although the first input is not", on.Report.Route.Last().Change);
+            Assert.Null(on.ResultProvenance);
         }
 
         [Fact]

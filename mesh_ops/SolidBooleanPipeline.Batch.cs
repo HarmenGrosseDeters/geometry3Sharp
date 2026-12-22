@@ -9,7 +9,7 @@ namespace gs
 {
     public partial class SolidBooleanPipeline
     {
-        ExactMeshBoolean runBoolean(List<DMesh3> meshes, List<int> active, bool batchLeaf = false)
+        internal ExactMeshBoolean runBoolean(List<DMesh3> meshes, List<int> active, bool batchLeaf = false)
         {
             var op = new ExactMeshBoolean(meshes, Operation);
             op.CertifiedInputs = SelfIntersectionCertificate.ValidOf(meshes);      // (the result of a step of this pipeline that was clean, handed on as it was)

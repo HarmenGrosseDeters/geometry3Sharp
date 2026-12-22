@@ -206,7 +206,7 @@ namespace gs
         // displacement bound (ExactMeshBoolean.RoundingMaxDisplacement, 1e-5). The pieces met on real files are 1e-8 to 1e-7 thick and at most 1e-16 of the volume (#1786)
         internal const double ResidueThickness = 1e-6;
         // the last run of RepairOnRefusal is under way: its boolean accepts what no edit of the rounding can clean (see runBoolean)
-        bool residueRun;
+        internal bool residueRun;
 
         // The Residue step (#1786): the last run of RepairOnRefusal, on the inputs of the run before, where that one ended with RoundingNotClean. It accepts two residues of the rounding
         // that no edit can clean, and nothing else: pieces of the exact result thinner than ResidueThickness that the rounding removed (Report.RoundingRemoved) and that are no whole component of an input, and triangles of an
@@ -227,29 +227,32 @@ namespace gs
             }
         }
 
-        // whether a removed piece that counts (RemovedComponentInfo.Resolvable) is a whole component of an input and not a splinter that the boolean made: the box of
-        // a component lies in the box of the piece up to the rounding's displacement bound. A small part of a large scene is no residue
+        // whether the removed pieces that count (RemovedComponentInfo.Resolvable) are a part of an input and not splinters that the boolean made: the box of a part (by position) lies in
+        // the box of a piece, or the pieces in the box of a part have together more than MaxLostShare of its volume (a thin part that the tool cut into several pieces). Boxes up to the
+        // rounding's displacement bound. A small part of a large scene is no residue
+        internal const double MaxLostShare = 0.01;
         internal static bool LosesASolidOf(List<DMesh3> meshes, MeshRoundingRepair r)
         {
             if (r == null || r.RemovedResolvable == 0)
                 return false;
-            var pieces = new List<AxisAlignedBox3d>();
-            foreach (MeshRoundingRepair.RemovedComponentInfo info in r.RemovedComponentInfos)
-                if (info.Resolvable) {
-                    AxisAlignedBox3d b = info.Bounds;
-                    b.Expand(r.MaxLength);
-                    pieces.Add(b);
-                }
             foreach (DMesh3 m in meshes)
-                foreach (List<int> comp in MeshRoundingRepair.connected_components(m)) {
-                    var box = AxisAlignedBox3d.Empty;
-                    foreach (int t in comp) {
-                        Index3i tv = m.GetTriangle(t);
-                        box.Contain(m.GetVertex(tv.a)); box.Contain(m.GetVertex(tv.b)); box.Contain(m.GetVertex(tv.c));
-                    }
-                    foreach (AxisAlignedBox3d p in pieces)
-                        if (p.Contains(box))
+                foreach (var part in ResultCheck.PartsOf(m)) {
+                    AxisAlignedBox3d around = part.box;
+                    around.Expand(r.MaxLength);
+                    double lost = 0;
+                    foreach (MeshRoundingRepair.RemovedComponentInfo info in r.RemovedComponentInfos) {
+                        if (!info.Resolvable)
+                            continue;
+                        AxisAlignedBox3d piece = info.Bounds;
+                        piece.Expand(r.MaxLength);
+                        if (piece.Contains(part.box))
                             return true;
+                        if (around.Contains(info.Bounds))
+                            lost += Math.Abs(info.MeasuredBefore ? info.MeasuredVolume : info.Volume);
+                    }
+                    // (a loose triangle or two enclose nothing)
+                    if (lost > MaxLostShare * part.volume && part.triangles >= 4)
+                        return true;
                 }
             return false;
         }
@@ -375,7 +378,9 @@ namespace gs
             // (null where it was cancelled: the result was there first, so it stays, marked)
             ResultCheck check = sheets ? null : ResultCheck.Run(given, Operation, Result, RepairOnRefusalMaxResultError, Cancellation);
             Report.RepairResultError = check != null ? check.Share : double.NaN;
-            bool differs = check != null ? check.Exceeds(RepairOnRefusalMaxResultError) : !sheets || !repairs.TrueForAll(r => r.VolumeIoU >= RepairOnRefusalMinVolumeIoU);
+            // (not measured, no point in the solid: the volumes of the repaired copies decide as well)
+            sheets |= check != null && double.IsNaN(check.Share);
+            bool differs = check != null && !double.IsNaN(check.Share) ? check.Exceeds(RepairOnRefusalMaxResultError) : !sheets || !repairs.TrueForAll(r => r.VolumeIoU >= RepairOnRefusalMinVolumeIoU);
             // (an input that encloses nothing, VolumeIoU NaN, has no solid that the result could be compared with)
             // (a tool closed although it may be a cutting surface, ClosedSurface, is open by more than that too)
             return Report.RepairVolumeNotConfirmed = differs || !repairs.TrueForAll(r => r.OpenShare <= RepairOnRefusalMarkOpenShare && !double.IsNaN(r.VolumeIoU));

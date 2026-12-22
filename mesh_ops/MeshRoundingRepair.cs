@@ -530,7 +530,7 @@ namespace g3
         }
 
         // the corners of a triangle in the order of their coordinates (-0 counts as 0)
-        static (Vector3d, Vector3d, Vector3d) corners_key(DMesh3 mesh, int t)
+        internal static (Vector3d, Vector3d, Vector3d) corners_key(DMesh3 mesh, int t)
         {
             Index3i tv = mesh.GetTriangle(t);
             var zero = new Vector3d(0.0, 0.0, 0.0);
