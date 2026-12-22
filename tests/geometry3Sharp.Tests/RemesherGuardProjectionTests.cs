@@ -109,5 +109,34 @@ namespace geometry3Sharp.Tests
             double sum = mesh.VertexIndices().Sum(v => mesh.GetVertex(v).x + 3 * mesh.GetVertex(v).y + 7 * mesh.GetVertex(v).z);
             Assert.Equal("9.279291994034416", sum.ToString("R", CultureInfo.InvariantCulture));
         }
+
+        // a vertex left off its constraint curve gets back by the smoothing move. The whole step would flip a triangle
+        // here (the vertex below it lies between the vertex and the curve): with the guard a part of the step is taken
+        [Theory]
+        [InlineData(true, 0.75)]
+        [InlineData(false, 1.0)]
+        public void CurveVertexOffItsCurve_TakesAPartOfTheStep_WithTheGuardOnly(bool guard, double expected)
+        {
+            var mesh = new DMesh3();
+            int v = mesh.AppendVertex(new Vector3d(0, 1, 0));
+            int left = mesh.AppendVertex(new Vector3d(-1, 0, 0)), below = mesh.AppendVertex(new Vector3d(0, 0.5, 0));
+            int right = mesh.AppendVertex(new Vector3d(1, 0, 0)), above = mesh.AppendVertex(new Vector3d(0, 2, 0));
+            mesh.AppendTriangle(v, above, left);
+            mesh.AppendTriangle(v, left, below);
+            mesh.AppendTriangle(v, below, right);
+            mesh.AppendTriangle(v, right, above);
+            var line = new DCurveProjectionTarget(new DCurve3(new[] { new Vector3d(-2, 0, 0), new Vector3d(2, 0, 0) }, false));
+            var constraints = new MeshConstraints();
+            foreach (int end in new[] { left, right })
+                constraints.SetOrUpdateEdgeConstraint(mesh.FindEdge(v, end), new EdgeConstraint(EdgeRefineFlags.NoFlip, line));
+            constraints.SetOrUpdateVertexConstraint(v, new VertexConstraint(line));
+            foreach (int w in new[] { left, below, right, above })
+                constraints.SetOrUpdateVertexConstraint(w, VertexConstraint.Pinned);
+            var r = new Remesher(mesh) { SmoothSpeedT = 1, PreventSelfIntersections = guard,
+                EnableSplits = false, EnableCollapses = false, EnableFlips = false };
+            r.SetExternalConstraints(constraints);
+            r.BasicRemeshPass();
+            Assert.Equal(new Vector3d(0, expected, 0), mesh.GetVertex(v));
+        }
     }
 }
