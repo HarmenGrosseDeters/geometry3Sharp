@@ -161,6 +161,23 @@ namespace geometry3Sharp.Tests
             Assert.Equal(new[] { 1, 2, 3 }, off.RetryOrdersForTests);
         }
 
+        // #2978: the condition itself, without the test's word: every order of this input leaves a crossing or a contact, and only that lets one run again with the search
+        [Fact]
+        public void Retry_WithTheConflictSearch_ByTheDefectsThatAreLeft()
+        {
+            DMesh3 input = SafeRoundingDegenerateInputTests.Make(SafeRoundingDegenerateInputTests.Family.Cluster, 36, 3, 8);
+            var off = new ExactMeshBoolean(input, new DMesh3(), ExactMeshBoolean.Operations.Union) { StrictRounding = true, RoundingRetryOrders = 3, RoundingConflictSearch = false };
+            Assert.False(off.Compute());
+            Assert.Equal(ExactMeshBoolean.BooleanStatus.RoundingNotClean, off.Status);
+            Assert.Equal(new[] { 1, 2, 3 }, off.RetryOrdersForTests);
+            var on = new ExactMeshBoolean(input, new DMesh3(), ExactMeshBoolean.Operations.Union) { StrictRounding = true, RoundingRetryOrders = 3 };
+            Assert.True(on.Compute(), on.Error);
+            Assert.Equal(1, on.Counts["rounding_retries"]);
+            Assert.Equal(1, on.RetryOrdersForTests.Count(o => o < 0));
+            Assert.True(on.RoundingClean);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(on.Result));
+        }
+
         [Fact]
         public void NoRetry_AboveFiveDegenerateTriangles()
         {
