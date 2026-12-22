@@ -2013,6 +2013,7 @@ namespace g3
             }
             coverFirst = -1;
             coverTris = null;
+            UsedCoverFacets = false;
             if (CoverMesh != null) {
                 // (the covers: planes and corners only, of mesh -1)
                 var tids = new List<int>(CoverMesh.TriangleIndices());
@@ -4041,6 +4042,17 @@ namespace g3
                 return;
             }
 
+            // an edge of one in the plane of the other: the parts of the edge that stay are the same for every triangle of that plane
+            int edgeU = -1, edgeT = -1;
+            if (UsedCoverFacets) {
+                edgeU = edge_in_plane(sU0, sU1, sU2); edgeT = edge_in_plane(sT0, sT1, sT2);
+                if ((edgeU >= 0 && parts_of_edge(ui, edgeU, ti).Length == 0) || (edgeT >= 0 && parts_of_edge(ti, edgeT, ui).Length == 0)) {
+                    System.Threading.Interlocked.Increment(ref IntersectingPairs);
+                    System.Threading.Interlocked.Increment(ref CoverFilterDropped);
+                    return;
+                }
+            }
+
             // All points where T and U meet the intersection line L = Plane(T) ∩ Plane(U) are collinear on L.
             // ComparePoints is a strict linear-lexicographic order (Alpha.p, x, y, z), hence strictly monotonic
             // along every line in Q^3 — ordering the two intervals along L needs no cross-product Direction.
@@ -4059,6 +4071,8 @@ namespace g3
                 return;
             System.Threading.Interlocked.Increment(ref IntersectingPairs);
             if (c == 0) {
+                if (UsedCoverFacets && covered_point(lo, ti, ui, out _))
+                    return;
                 lock (T.Lock) {
                     T.AddPoint(lo);
                     if (crossMeshMask != null && T.Mesh != U.Mesh)
@@ -4071,7 +4085,9 @@ namespace g3
                 }
             } else if (has_covers) {
                 var parts = new List<Segment>();
-                uncovered_parts(lo, hi, 4 * ti, 4 * ui, 0, parts);
+                if (edgeU >= 0 && edgeT < 0 && sU0 + sU1 + sU2 < 0) clip_parts(parts_of_edge(ui, edgeU, ti), lo, hi, 4 * ti, 4 * ui, ti, ui, 0, parts);
+                else if (edgeT >= 0 && edgeU < 0 && sT0 + sT1 + sT2 < 0) clip_parts(parts_of_edge(ti, edgeT, ui), lo, hi, 4 * ti, 4 * ui, ti, ui, 0, parts);
+                else uncovered_parts(lo, hi, 4 * ti, 4 * ui, ti, ui, 0, parts);
                 for (int side = 0; side < 2 && parts.Count > 0; ++side) {
                     InputTriangle X = side == 0 ? T : U;
                     int other = side == 0 ? ui : ti;
@@ -4344,6 +4360,9 @@ namespace g3
             if (n == 0)
                 return false;
             bool isPt = lo == hi || ComparePoints(lo, hi) == 0;
+            // (the lines are cut in cut_coplanar_lines, once the flat edges are known)
+            if (isPt && UsedCoverFacets && covered_point(lo, t.Index, line >> 2, out _))
+                return true;
             lock (t.Lock) {
                 if (isPt)
                     t.AddPoint(lo);
