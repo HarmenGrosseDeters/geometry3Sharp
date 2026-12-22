@@ -376,6 +376,7 @@ namespace gs
         // (#3278) The last run of DoubleSided: the plain union of the polyhedra of both sides without cut tips, all of DoubleSided before #3278. It can leave a tip outside the shell, so it runs only
         // after a refusal, where it cannot make an earlier result worse:
         // - solids that touch along an edge, or at a vertex of such an edge: Inward can have a gap there, which the exact shell shows and its distance check refuses; a corner of the other side fills it
+        // - a sheet that hangs on an edge of a solid: the whole part counts as open, and a tip cut can come closer to the input than the distance check allows
         // - the rounding of the exact shell, or of the sheet with cut tips, left a defect
         bool plain_union_run()
         {
@@ -1918,7 +1919,7 @@ namespace gs
 
             if (res != null && res.TriangleCount > 0) {
                 if (!verify_result_distances(res, workMesh, boundaryEdgeSegs, dWork)) {
-                    plainUnionCanHelp |= touchingSolids;
+                    plainUnionCanHelp |= touchingSolids || sheetTipCuts > 0;
                     return false;
                 }
                 if (SimplifyFlatRegions) {

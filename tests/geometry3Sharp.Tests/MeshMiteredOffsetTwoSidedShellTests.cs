@@ -404,6 +404,39 @@ namespace geometry3Sharp.Tests
             Assert.Equal((MeshMiteredOffset.OffsetStatus.Failed, 0, 0), (op.Status, op.SheetTipRuns, op.PlainUnionRuns));
         }
 
+        // a triangle that hangs on an edge of a flat tetrahedron: three faces meet there, so the whole part counts as open and its tips are cut. The cut can come closer to the input than
+        // 0.95 d (0.94 d here); the last run then gives the result of master
+        [Fact]
+        public void SheetHangingOnAnEdgeOfASolid_IsNotLost()
+        {
+            DMesh3 m = Triangles(new[] { 5.889611, 0, 0.002224, -54.450454, -0.476281, -0.001346, 0, 0, 0, 0.379322, 1.240832, -0.00215 }, new[] { 1, 0, 2, 1, 3, 0, 3, 1, 2, 3, 2, 0 });
+            MeshEditor.Append(m, Triangles(new[] { 5.889611, 0, 0.002224, -54.450454, -0.476281, -0.001346, -24.57695, 3.829254, 2.201 }, new[] { 1, 0, 2 }));
+            var op = new MeshMiteredOffset { Mesh = m, Mode = DoubleSided, Distance = 1, MiterLimit = 2.7 };
+            Assert.True(op.Compute(), op.Error);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(op.Result));
+            Assert.Equal(1, op.PlainUnionRuns);
+        }
+
+        // two open sheets beside a solid, one of them with a tip to cut: each part as on its own (every open part is found, and its tips are cut also beside a solid)
+        [Theory]
+        [InlineData(0.01)]
+        [InlineData(-0.01)]
+        public void TwoOpenSheetsBesideASolid_EachGivesItsOwnShell(double side)
+        {
+            var (xyz, d, miterLimit) = Case("tipA");
+            DMesh3 star = Star(xyz, closed: false), box = new TrivialBox3Generator { Box = new Box3d(new Vector3d(-5, 0, 0), 4 * d * Vector3d.One) }.Generate().MakeDMesh();
+            DMesh3 all = WithFarSheet(box, side);
+            MeshEditor.Append(all, star);       // (before or after the plain sheet at x = 9 or -9: the open parts after the first one count too)
+            MeshMiteredOffset both = Run(all, DoubleSided, d, miterLimit);
+            double sum = 0, most = 0;
+            foreach (DMesh3 part in new[] { box, star, WithFarSheet(new DMesh3(), side) }) {
+                MeshMiteredOffset one = Run(part, DoubleSided, d, miterLimit);
+                sum += Invariance.Volume(one.Result);
+                most = Math.Max(most, MaxDistance(one, part));
+            }
+            Assert.Equal(sum / (d * d * d), Invariance.Volume(both.Result) / (d * d * d), 5e-3);
+            Assert.Equal(most, MaxDistance(both, all), 1e-3);
+        }
         // a sheet folded over at a knife edge: the bevelled miter of the fold stands 4.11 d out along the whole edge and at the vertex on it. It is right and must not be cut
         [Fact]
         public void OpenSheet_TheMiterOfAFoldStays()
