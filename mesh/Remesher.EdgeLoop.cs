@@ -313,7 +313,7 @@ namespace g3 {
         // (SeparateSweeps) triangle t of edge ab has an edge that is longer than ab and may not be split (eg a coarse fixed border), and the midpoint of ab
         // is so close to it that the triangle over it is poor (MinTriangleQuality). The edges beside such an edge stay too long however often they are split,
         // and each split halves the distance to it, until the triangles over it are flat
-        bool split_flattens_at_fixed_edge(int a, int b, int t)
+        internal bool split_flattens_at_fixed_edge(int a, int b, int t)
         {
             if (constraints == null || t == DMesh3.InvalidID)
                 return false;

@@ -235,6 +235,76 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // triangle P Q V over the edge PQ of length 8, with V above its middle, and a second triangle on the edge PV
+        static DMesh3 TwoTriangles(double height, bool secondFirst = false)
+        {
+            var m = new DMesh3();
+            m.AppendVertex(Vector3d.Zero); m.AppendVertex(new Vector3d(8, 0, 0)); m.AppendVertex(new Vector3d(4, height, 0)); m.AppendVertex(new Vector3d(0, height + 3, 0));
+            if (secondFirst) { m.AppendTriangle(0, 2, 3); m.AppendTriangle(0, 1, 2); } else { m.AppendTriangle(0, 1, 2); m.AppendTriangle(0, 2, 3); }
+            return m;
+        }
+
+        [Theory]
+        [InlineData(0.6, true, true)]           // PV is 4.0 long, its middle 0.3 above PQ
+        [InlineData(0.6, false, false)]         // PQ may be split: its own split mends the triangle
+        [InlineData(5, true, false)]            // PV is 6.4 long, the triangle over PQ stays good
+        [InlineData(100, true, false)]          // PQ is the shorter edge: the triangle is poor because of the edge that is split
+        public void SplitBesideALongFixedEdge_OnlyWhereItDoesNotFlatten(double height, bool isFixed, bool refused)
+        {
+            foreach (bool secondFirst in new[] { false, true }) {
+                DMesh3 m = TwoTriangles(height, secondFirst);
+                var r = new Remesher(m) { EnableCollapses = false, EnableFlips = false, EnableSmoothing = false };
+                r.SetExternalConstraints(new MeshConstraints());
+                if (isFixed) r.Constraints.SetOrUpdateEdgeConstraint(m.FindEdge(0, 1), EdgeConstraint.FullyConstrained);
+                int over = secondFirst ? 1 : 0;
+                Assert.Equal(refused, r.split_flattens_at_fixed_edge(0, 2, over));
+                Assert.False(r.split_flattens_at_fixed_edge(0, 2, 1 - over));
+                Assert.False(r.split_flattens_at_fixed_edge(1, 2, DMesh3.InvalidID));
+                Assert.False(new Remesher(m).split_flattens_at_fixed_edge(0, 2, over));         // no constraints
+                // the split sweep asks for both triangles of the edge
+                if (!isFixed) continue;
+                r.Constraints.SetOrUpdateEdgeConstraint(m.FindEdge(1, 2), EdgeConstraint.FullyConstrained);
+                r.MinEdgeLength = 0.1; r.MaxEdgeLength = 0.9 * m.GetVertex(0).Distance(m.GetVertex(2));
+                r.BasicRemeshPass();
+                Assert.Equal(refused, m.FindEdge(0, 2) != DMesh3.InvalidID);
+            }
+        }
+
+        // V is 1e-8 above (side 1) or below (side -1) the edge PQ, a flat triangle; three good triangles around it face up
+        class Mover : Remesher
+        {
+            public Mover(DMesh3 m) : base(m) { }
+            public bool Refused(int v, Vector3d p) => move_degrades(v, p, true);
+            public bool MovesTogether(params (int v, Vector3d p)[] moves)
+            {
+                InitializeVertexBufferForPass();
+                foreach (var (v, p) in moves) { vBufferV[v] = p; vModifiedV[v] = true; }
+                revert_flipping_moves();
+                bool all = moves.All(q => vModifiedV[q.v]);
+                foreach (var (v, _) in moves) vModifiedV[v] = false;
+                return all;
+            }
+        }
+
+        [Theory]
+        [InlineData(1, true)]
+        [InlineData(1, false)]
+        [InlineData(-1, true)]
+        public void FlatTriangle_MayNotTurnOver(int side, bool sweeps)
+        {
+            var m = new DMesh3();
+            m.AppendVertex(new Vector3d(-1, 0, 0)); m.AppendVertex(new Vector3d(1, 0, 0)); m.AppendVertex(new Vector3d(0, side * 1e-8, 0));
+            m.AppendVertex(new Vector3d(1, 1, 0)); m.AppendVertex(new Vector3d(-1, 1, 0));
+            m.AppendTriangle(0, 1, 2); m.AppendTriangle(1, 3, 2); m.AppendTriangle(3, 4, 2); m.AppendTriangle(4, 0, 2);
+            var r = new Mover(m) { SeparateSweeps = sweeps, MinTriangleQuality = 0, PreventNormalFlips = true };
+            Vector3d at(double y) => new Vector3d(0.01, y, 0);
+            bool turnIsRefused = side > 0 && sweeps;           // (a triangle that faces the wrong way already may move on)
+            Assert.Equal(turnIsRefused, r.Refused(2, at(-3e-8)));
+            Assert.False(r.Refused(2, at(3e-8)));
+            Assert.Equal(!turnIsRefused, r.MovesTogether((2, at(-3e-8))));
+            Assert.True(r.MovesTogether((2, at(3e-8))));
+        }
+
         // with one kind of operation there is one sweep that does something: the single walk, bit for bit
         [Theory]
         [InlineData(true)]

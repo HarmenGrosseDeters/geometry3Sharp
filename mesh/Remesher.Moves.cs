@@ -206,7 +206,7 @@ namespace g3 {
         // MinTriangleQuality: each buffered move was checked against the old positions of its neighbours, but neighbours
         // move together: revert the moves of every (not flat) triangle that the buffered positions flip, until none
         // does. In triangle id order, so the result does not depend on the thread timing.
-        void revert_flipping_moves()
+        internal void revert_flipping_moves()
         {
             bool changed = true;
             while (changed) {
