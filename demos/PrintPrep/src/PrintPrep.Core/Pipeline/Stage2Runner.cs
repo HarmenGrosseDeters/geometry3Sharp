@@ -18,7 +18,8 @@ public static class Stage2Runner
         PreregistrationConfig config,
         int maxToolpathLayers = 24,
         FixturePlacementMode placement = FixturePlacementMode.OnMaterial,
-        bool solidOnly = false)
+        bool solidOnly = false,
+        Action<Stage2Record>? judged = null)
     {
         var rec = new Stage2Record
         {
@@ -43,7 +44,7 @@ public static class Stage2Runner
             return rec;
         }
 
-        return RunAndJudge(rec, load.Mesh, config, maxToolpathLayers, placement, solidOnly, totalSw);
+        return RunAndJudge(rec, load.Mesh, config, maxToolpathLayers, placement, solidOnly, totalSw, judged);
     }
 
     public static Stage2Record RunMesh(
@@ -53,7 +54,8 @@ public static class Stage2Runner
         PreregistrationConfig config,
         int maxToolpathLayers = 24,
         FixturePlacementMode placement = FixturePlacementMode.OnMaterial,
-        bool solidOnly = false)
+        bool solidOnly = false,
+        Action<Stage2Record>? judged = null)
     {
         var rec = new Stage2Record
         {
@@ -62,10 +64,11 @@ public static class Stage2Runner
             RunId = config.RunId,
             ManifestSha256 = config.Sha256Hex
         };
-        return RunAndJudge(rec, inputMesh, config, maxToolpathLayers, placement, solidOnly, Stopwatch.StartNew());
+        return RunAndJudge(rec, inputMesh, config, maxToolpathLayers, placement, solidOnly, Stopwatch.StartNew(), judged);
     }
 
-    /// <summary>The chain (with solidOnly just its repair), then the solid's own verdict: a failure after the repair does not decide whether the solid is printable.</summary>
+    /// <summary>The chain (with solidOnly just its repair), then the solid's own verdict: a failure after the repair does not decide whether the solid is printable.
+    /// judged: gets the row with its verdict before the corrections start, which can take minutes and much memory.</summary>
     private static Stage2Record RunAndJudge(
         Stage2Record rec,
         DMesh3 inputMesh,
@@ -73,7 +76,8 @@ public static class Stage2Runner
         int maxToolpathLayers,
         FixturePlacementMode placement,
         bool solidOnly,
-        Stopwatch totalSw)
+        Stopwatch totalSw,
+        Action<Stage2Record>? judged)
     {
         rec.InputTriangles = inputMesh.TriangleCount;
         rec.LeftOut = PrintableCheck.LeftOut(inputMesh);
@@ -104,7 +108,11 @@ public static class Stage2Runner
                 rec.NotPrintableReason = $"measure:exception:{e.GetType().Name}";
             }
         }
-        if (rec.Printable != true && rec.LeftOut == "") Correct(rec, inputMesh, repaired, r);
+        if (!rec.Printable && rec.LeftOut == "")
+        {
+            judged?.Invoke(rec);
+            Correct(rec, inputMesh, repaired, r);
+        }
         return rec;
     }
 
@@ -147,6 +155,7 @@ public static class Stage2Runner
             rec.PrintableWrapped = wrapped.Part != null;
             rec.NotPrintableWrappedReason = wrapped.Reason;
             rec.WrappedVisibleKept = wrapped.VisibleKept;
+            rec.WrapSeconds = sw.Elapsed.TotalSeconds;
             double extent = input.GetBounds().MaxDim;
             if (wrapped.Part == null && PrintableCheck.ReadSizeMm(extent) < WrapCorrection.SmallMm)
             {
@@ -156,7 +165,11 @@ public static class Stage2Runner
                 rec.ScaledWrappedVisibleKept = larger.VisibleKept;
             }
             rec.WrapSeconds = sw.Elapsed.TotalSeconds;
-        }, reason => (rec.PrintableWrapped, rec.NotPrintableWrappedReason) = (false, reason));
+        }, reason =>
+        {
+            if (rec.PrintableWrapped == null) (rec.PrintableWrapped, rec.NotPrintableWrappedReason) = (false, reason);
+            else (rec.PrintableScaledWrapped, rec.NotPrintableScaledWrappedReason) = (false, reason);
+        });
     }
 
     private static void Guarded(Action correction, Action<string> failed)

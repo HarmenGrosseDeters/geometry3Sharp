@@ -10,6 +10,7 @@ namespace PrintPrep.Core.Checks;
 /// </summary>
 public static class WrapCorrection
 {
+    /// <summary>For each size that is tried.</summary>
     public const double BudgetSeconds = 60.0;
     /// <summary>Half a wall and a little more: a sheet becomes 0.42 mm thick.</summary>
     public const double DistanceMm = 0.525 * PrintableCheck.MinWallMm;
