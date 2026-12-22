@@ -170,6 +170,24 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", Invariance.Difference(Run(0), m));
         }
 
+        // the floored result differs from the first only by a small closed part that crosses the surface: no other defect, not farther away
+        [Fact]
+        public void GuardedRemesh_KeepsTheFirstResult_IfTheFlooredOneOnlyHasANewCrossing()
+        {
+            DMesh3 m = Bipyramid();
+            Action<Remesher> run = r => {
+                Passes(r);
+                if (!(r.MinTriangleAreaRelative > 0)) return;
+                var box = new TrivialBox3Generator { Box = new Box3d(new Vector3d(-0.4, -0.1, 0.5), new Vector3d(0.2, 0.2, 0.2)), NoSharedVertices = false }.Generate().MakeDMesh();
+                if (MeshMeasurements.VolumeArea(box, box.TriangleIndices(), box.GetVertex).x < 0) box.ReverseOrientation();
+                MeshEditor.Append(r.Mesh, box);
+            };
+            var st = GuardedRemesh.run_kept(m, Make(), run, 0, 0, out long _, out Remesher kept);
+            Assert.Equal(GuardedRemeshStatus.Unguarded, st);
+            Assert.Equal(0, kept.MinTriangleAreaRelative);
+            Assert.Equal("", Invariance.Difference(Run(0), m));
+        }
+
         [Fact]
         public void GuardedRemesh_KeepsTheFirstResult_IfTheFlooredOneEndsWithCrossings()
         {
@@ -281,7 +299,9 @@ namespace geometry3Sharp.Tests
                 if (calls.Count == 2) r.Mesh.SetVertex(0, new Vector3d(0, 0, -3));      // (the unguarded floored run ends with crossings)
                 r.MinTriangleAreaRelative = floor;
             };
-            GuardedRemesh.Run(m, x => FlipsOnly(x, callersFloor), run, 0, 0, out long work, out GuardedRemeshReport report);
+            var st = GuardedRemesh.Run(m, x => FlipsOnly(x, callersFloor), run, 0, 0, out long work, out GuardedRemeshReport report);
+            Assert.Equal(GuardedRemeshStatus.GuardedRerun, st);      // (the status and the work are those of the floored procedure)
+            Assert.True(work > 0);
             double used = Math.Max(callersFloor, 1e-12);
             Assert.Equal(new[] { (callersFloor, false), (used, false), (used, true) }, calls);
             Assert.True(report.AreaFloorUsed);
