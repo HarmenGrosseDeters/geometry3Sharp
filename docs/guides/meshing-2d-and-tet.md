@@ -109,6 +109,18 @@ if (!free.Ok)
 
 ---
 
+## 2D Straight Skeleton and Roof Generation (`StraightSkeleton2d`, `PolygonRoofGenerator`)
+
+- **Namespace & classes:** `g3.StraightSkeleton2d`, `g3.StraightSkeleton2dOptions`, `g3.StraightSkeleton2dResult`, `g3.PolygonRoofGenerator`, `g3.PolygonRoofResult`
+- **Example & design:** [StraightSkeletonExample.cs](../examples/StraightSkeletonExample.cs), [STRAIGHT_SKELETON_2D.md](../design/STRAIGHT_SKELETON_2D.md)
+- **What it does:** `StraightSkeleton2d` computes the unweighted 2D straight skeleton of a simple `GeneralPolygon2d` with arbitrary holes via corrected wavefront propagation (SLAV). `PolygonRoofGenerator` builds a closed, outward-oriented `DMesh3` either as a full hipped roof (`FullRoof`) or truncated at `BevelWidth` with a flat top (`Bevel`).
+- **Exactness & invariants:** Event ordering, simultaneous multi-way clustering, CCW cyclic fan pairing, and antiparallel collapses use certified `ExactInterval` filters and exact Besicovitch radical-sum arithmetic with zero epsilon guesses. Power-of-two scaling (`2^k`) produces bit-identical topology and scaled outputs.
+- **Triangle groups (`PolygonRoofGenerator`):** Bottom cap at `z = 0` uses group `BottomCapGroupId` (`0`), flat bevel top cap uses `FlatTopGroupId` (`1`), and each sloped face uses `RoofFaceGroupBase + InputEdgeId` (`2 + e`) with vertex height `z = Slope * d` to its supporting edge line.
+- **Limits & refusals:** Rejects null, non-finite, self-intersecting, zero-length, or 180-degree foldback rings and misplaced/crossing holes (`InvalidInput`). Refuses with a concrete reason when exact radical precision (`MaxRadicalBits`, default `4096`) or the global event-pop budget (`MaxWorkSteps`) is exceeded, or when an invariant fails (including mid-propagation 180-degree collinear merges at irrational coordinates). Never reports an unverified skeleton or dirty mesh as `Success`.
+- **Cleanliness gate (`PolygonRoofGenerator`):** Prefers full `MeshRobustRepair.NotCleanReason == ""` (trying direct assembly and certified `<= 4 * Slope * ulp + 2 * ulp` internal micro-edge contraction for 1-ULP near-simultaneous clusters). For genuine sub-threshold ridges that cannot be collapsed within 4 ULP, accepts only meshes with zero closed, manifold, orientation, or exact self-intersection defects and strictly positive exact 3D area on every triangle.
+
+---
+
 ## Loop Nesting & 2D Convex Hull (Core Library)
 
 - **Solid regions from arbitrary loops (`g3.PlanarComplex.FindSolidRegions`):** Groups outer rings and nested holes purely by containment regardless of input winding. Note that default simplification tolerance is `0.1` (absolute); set it smaller or `0` for closely spaced loops.
