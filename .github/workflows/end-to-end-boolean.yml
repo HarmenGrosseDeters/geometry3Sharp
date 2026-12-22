@@ -133,7 +133,7 @@ jobs:
       - name: Build
         run: |
           dotnet build benchmarks/EndToEndBoolean/EndToEndBoolean.csproj -c Release
-          python3 -m pip install -q numpy==2.5.3 manifold3d==4.0.0 libigl==2.6.3
+          python3 -m pip install -q numpy==2.5.3 manifold3d==4.0.0 libigl==2.6.3 trimesh==5.2.6 scipy==1.18.1
           { git rev-parse HEAD; nproc; dotnet --version; python3 -m pip list 2>/dev/null | grep -i -E "manifold|igl|numpy"; } | tee lib_sha.txt
       - name: 'Build MeshFix (a black box: the pinned commit is built as it is and run; nothing of it is read, copied or ported)'
         run: |

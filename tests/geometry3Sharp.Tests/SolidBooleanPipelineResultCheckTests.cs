@@ -390,6 +390,108 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // an open patch, half of it turned: the file's own winding number is near 0 in the middle, where the reading (and a repair) sees a solid. A closed patch is solid in any case, and a few
+        // turned triangles take nothing from the middle. At 1 %: the share by the file's own word is seen from the points where all winding numbers are clear
+        [Theory]
+        [InlineData(true, 0.0, true)] [InlineData(true, 0.25, false)] [InlineData(true, -0.1, true)] [InlineData(false, 0.0, false)]
+        public void AnOpenPatchThatContradictsItself_IsComparedAsGivenToo(bool open, double above, bool seen)
+        {
+            DMesh3 ball = Sphere(4, 0), given = new DMesh3(ball), far = Box(20, 0, 0, 21, 1, 1);
+            foreach (int t in ball.TriangleIndices())
+                if (ball.GetTriCentroid(t).z > above)
+                    given.ReverseTriOrientation(t);
+            if (open)
+                given.RemoveTriangle(ball.TriangleIndices().OrderBy(t => ball.GetTriCentroid(t).z).First());
+            Check.Reading(given, out DMesh3 file);
+            Assert.Equal(open, MeshRepairMetrics.InconsistentlyOrientedEdges(file) > 0);
+            foreach (Similarity s in Similarity.All()) {
+                DMesh3 g = Invariance.Transformed(given, s), b = Invariance.Transformed(far, s), right = Invariance.Transformed(Join(ball, far), s);
+                Check first = null;
+                foreach (bool serial in new[] { false, true, false }) {
+                    Check c = Run(g, b, Ops.Union, right, serial);
+                    Assert.True(c.Share < 0.01, c.Share.ToString());
+                    Assert.Equal(seen, c.Exceeds(0.01));
+                    Assert.Equal(seen, c.Error(0.01) > 0.01);
+                    Assert.Equal(open, c.FileSolid + c.FileWrong > 0);
+                    first = first ?? c;
+                    Assert.Equal((first.Solid, first.Wrong, first.FileSolid, first.FileWrong), (c.Solid, c.Wrong, c.FileSolid, c.FileWrong));
+                }
+            }
+        }
+
+        // a closed patch that contradicts itself is solid, also beside an open one, and with a fin at one of its edges (three triangles there: no opening)
+        [Theory]
+        [InlineData(false)] [InlineData(true)]
+        public void AClosedPatchThatContradictsItself_IsSolid(bool fin)
+        {
+            DMesh3 half = Sphere(4, 0), open = Sphere(4, 2), right = Join(half, open), far = Box(20, 0, 0, 21, 1, 1);
+            foreach (int t in right.TriangleIndices().Take(half.TriangleCount).ToArray())
+                if (right.GetTriCentroid(t).z > 0)
+                    half.ReverseTriOrientation(t);
+            open.ReverseTriOrientation(0);
+            open.RemoveTriangle(open.TriangleCount - 1);
+            DMesh3 given = fin ? half : Join(half, open);
+            if (fin) {
+                Index3i e = given.GetTriangle(0);
+                given.AppendTriangle(given.AppendVertex(given.GetVertex(e.a)), given.AppendVertex(given.GetVertex(e.b)), given.AppendVertex(1.1 * given.GetVertex(e.a)));
+            }
+            Check c = Run(given, far, Ops.Union, Join(fin ? Sphere(4, 0) : right, far));
+            Assert.False(c.Exceeds(0.01));
+            Assert.Equal(fin, c.FileSolid == 0);
+        }
+
+        // near the turned triangles the winding number says nothing: only clear points count
+        [Fact]
+        public void TheFilesWord_IsTakenFromClearPoints()
+        {
+            DMesh3 ball = Sphere(4, 0), given = new DMesh3(ball), far = Box(2, 0, 0, 2.1, .1, .1);
+            foreach (int t in ball.TriangleIndices())
+                if (ball.GetTriCentroid(t).z > 0.2)
+                    given.ReverseTriOrientation(t);
+            given.RemoveTriangle(ball.TriangleIndices().OrderBy(t => ball.GetTriCentroid(t).z).First());
+            Check c = Run(given, far, Ops.Union, Join(ball, far));
+            Assert.InRange(c.FileSolid, c.Solid / 10, c.Solid / 2);         // (without that rule: 80 %)
+        }
+
+        // one share without a point in the solid by the file, and one that is found although the reading says nothing
+        [Fact]
+        public void TheFilesWord_Decides()
+        {
+            var c = new Check { FileWrong = 5 };
+            Assert.True(c.Exceeds(0.01));
+            Assert.True(c.Decides(0.01));
+            Assert.Equal(1.0, c.Error(0.01));
+            c = new Check { FileWrong = 50, FileSolid = 200 };
+            Assert.True(c.Decides(0.01));
+            Assert.Equal(0.25, c.Error(0.01));
+            c = new Check { FileWrong = 2, FileSolid = 200, Solid = 10000, Wrong = 10 };       // 1 % by the file is within the chance of so few points
+            Assert.False(c.Exceeds(0.01));
+            Assert.Equal(0.001, c.Error(0.01));
+        }
+
+        // the pipeline marks it
+        [Fact]
+        public void Pipeline_AnOpenPatchThatContradictsItself_IsMarked()
+        {
+            foreach (double above in new[] { 0.0, 0.25 }) {
+                DMesh3 ball = Sphere(4, 0), given = new DMesh3(ball);
+                foreach (int t in ball.TriangleIndices())
+                    if (ball.GetTriCentroid(t).z > above)
+                        given.ReverseTriOrientation(t);
+                given.RemoveTriangle(ball.TriangleIndices().OrderBy(t => ball.GetTriCentroid(t).z).First());
+                int nt = given.TriangleCount;
+                var p = new SolidBooleanPipeline(given, Box(20, 0, 0, 21, 1, 1), Ops.Union) { RepairOnRefusal = true, RobustRepairSetupForTests = r => {
+                    r.MinVolumeIoU = 0;
+                    if (r.Mesh.TriangleCount == nt)
+                        r.RepairF = m => new DMesh3(ball);
+                } };
+                Assert.True(p.Compute(), p.Error);
+                Assert.Equal(above == 0, p.Report.RepairVolumeNotConfirmed);
+                Assert.Equal(above == 0, p.Report.RepairResultError > 0.01);
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(p.Result));
+            }
+        }
+
         [Fact]
         public void Reading_LeavesAConsistentMesh_AndOrientsOnlyThePartThatContradictsItself()
         {

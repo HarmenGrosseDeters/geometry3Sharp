@@ -476,8 +476,36 @@ def distinct(V, F):
     C = V.astype(np.float32).astype(float) + 0.0; T = C[F]; area = np.linalg.norm(np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0]), axis=1) / 2
     return {tuple(sorted(map(tuple, t.tolist()))): x for t, x in zip(T, area) if x > 0}
 
+def read_glb(p):
+    """the second reader for glTF, which libigl does not read: trimesh (MIT) with the node transforms applied; a mirroring node turns the winding (glTF 2.0, 3.7.4)"""
+    import numpy as np, trimesh
+    s = trimesh.load(p, force="scene", process=False); V, F, n = [], [], 0
+    for node in s.graph.nodes_geometry:
+        M, name = s.graph[node]; g = s.geometry[name]
+        if not isinstance(g, trimesh.Trimesh): continue      # (points and lines)
+        V.append(g.vertices @ M[:3, :3].T + M[:3, 3]); F.append((g.faces[:, ::-1] if np.linalg.det(M[:3, :3]) < 0 else g.faces) + n); n += len(g.vertices)
+    return (np.concatenate(V), np.concatenate(F)) if F else (np.zeros((0, 3)), np.zeros((0, 3), int))
+
+def oriented(V, F, W, G, tol=1e-6):
+    """the triangles of (V, F) and (W, G) as sets with their winding, and their areas; positions closer than tol times the size of (V, F) are one (two
+    readers need not round a transformed vertex the same way); without the triangles of no area"""
+    import numpy as np
+    from scipy.spatial import cKDTree
+    P = np.concatenate([V, W]); eps = tol * float(np.linalg.norm(np.ptp(V, axis=0))) if len(V) else 0.0
+    U, back = np.unique(P, axis=0, return_inverse=True)
+    pairs = cKDTree(U).query_pairs(eps, output_type="ndarray")
+    rep = np.arange(len(U))
+    for a, b in pairs[np.lexsort((pairs[:, 1], pairs[:, 0]))]: rep[b] = min(rep[b], rep[a])
+    ids = rep[back.reshape(-1)]
+    def triangles(X, H, offset):
+        area = np.linalg.norm(np.cross(X[H[:, 1]] - X[H[:, 0]], X[H[:, 2]] - X[H[:, 0]]), axis=1) / 2
+        T = ids[H + offset]
+        return {min((a, b, c), (b, c, a), (c, a, b)): x for (a, b, c), x in zip(T.tolist(), area) if x > 0 and a != b != c != a}
+    return triangles(V, F, 0), triangles(W, G, len(V))
+
 def import_check(d, cases):
-    """does the library read what is in the file? Against libigl's readers: distinct triangles that one of the two does not have, and their share of the area"""
+    """does the library read what is in the file? Against libigl's readers (trimesh for glb, there with the winding): distinct triangles that one of the two does not
+    have, and their share of the area"""
     import igl, numpy as np
     names = {f.split(".")[0]: os.path.join(d, "meshes", f) for f in os.listdir(os.path.join(d, "meshes"))}
     n = Counter()
@@ -485,8 +513,11 @@ def import_check(d, cases):
         w = tempfile.mkdtemp(prefix="read"); o = os.path.join(w, "o.off"); r = {"id": k, "ext": names[k].rsplit(".", 1)[-1]}
         try:
             q = subprocess.run(["dotnet", TOOL, "read", names[k], o], capture_output=True, text=True, timeout=300); r.update(json.loads(q.stdout.strip().splitlines()[-1]))
-            x = igl.read_triangle_mesh(names[k]); V, F = np.asarray(x[0], float), np.asarray(x[1]); r["raw"] = len(F)
-            A, B = distinct(V, F), distinct(*read_off(o)); total = sum(A.values()) or 1.0
+            if r["ext"] == "glb":
+                V, F = read_glb(names[k]); r["raw"] = len(F); A, B = oriented(V, F, *read_off(o))
+            else:
+                x = igl.read_triangle_mesh(names[k]); V, F = np.asarray(x[0], float), np.asarray(x[1]); r["raw"] = len(F); A, B = distinct(V, F), distinct(*read_off(o))
+            total = sum(A.values()) or 1.0
             r.update(distinct_raw=len(A), distinct=len(B), missing=len(A.keys() - B.keys()), missing_area=round(sum(A[t] for t in A.keys() - B.keys()) / total, 6), extra=len(B.keys() - A.keys()), extra_area=round(sum(B[t] for t in B.keys() - A.keys()) / total, 6))
             n["same" if r["missing"] == r["extra"] == 0 else "differs"] += 1
         except Exception as e: r["error"] = repr(e)[:200]; n["error"] += 1

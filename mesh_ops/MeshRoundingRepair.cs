@@ -176,7 +176,7 @@ namespace g3
         /// and never removed (in no edit: a contraction keeps it at its position, a strip zip, a vertex removal and the separation
         /// of false contacts leave it alone), also where the coordinates are coarse. Tiny components are not removed: set
         /// RemoveTinyComponents to false with it (Apply does not remove any while FixedVertexF would lose a vertex). Without it
-        /// FixedVertexF is a preference. (AllowZeroVolumePocketRemoval merges the end a of a zero-length edge into its twin b at the same position: a fixed vertex a vanishes, its position stays, and a vertex that only the removed fold used vanishes with it; an edge of LockedEdges or RuleLockedEdges at a or in a removed back-to-back pair refuses the merge.) More defects can remain than without it (counted as usual).
+        /// FixedVertexF is a preference. (AllowZeroVolumePocketRemoval merges the end a of a zero-length edge into its twin b at the same position, a fixed a only into a fixed b: a vanishes, its position stays, and a vertex that only the removed fold used vanishes with it; an edge of LockedEdges or RuleLockedEdges at a or in a removed back-to-back pair refuses the merge.) More defects can remain than without it (counted as usual).
         /// </summary>
         public bool FixedHard = false;
         /// <summary>
@@ -205,10 +205,12 @@ namespace g3
         /// fold that the merge creates) are removed together, like the plain contraction when its neighbourhood is valid (#2904). Only where the
         /// result keeps every edge of the touched triangles two-sided with one triangle per direction; no point moves and the volume is unchanged. The
         /// area of a removed fold is covered by nothing else: its distance to what stays counts as drift (MaxDrift), and a fold larger than the
-        /// drift bound (MaxDisplacement times the diagonal) stays (#3250). The link of b must stay one cycle (an input vertex on the rim or a bowtie, or a merge that would split the link, is refused), and where the merge is refused the plain contraction runs as without the option. A LockedEdgeF edge at a moves to b without the rule-lock check of the plain path (LockedEdgeF(a, x) does not imply LockedEdgeF(b, x)). Default false: output as before, bit for bit.
+        /// drift bound (MaxDisplacement times the diagonal) stays (#3250). The link of b must stay one cycle (an input vertex on the rim or a bowtie, or a merge that would split the link, is refused), and where the merge is refused the plain contraction runs as without the option. A LockedEdgeF edge at a moves to b without the rule-lock check of the plain path (LockedEdgeF(a, x) does not imply LockedEdgeF(b, x)).
+        /// The same merge removes a folded pair: two crossing triangles that share an edge and whose third corners are two vertices at exactly the same position,
+        /// not joined by an edge (the same triangle in both directions; on a fixed seam no move or contraction opens it, #2904). Default false: output as before, bit for bit.
         /// </summary>
         public bool AllowZeroVolumePocketRemoval = false;
-        /// <summary> zero-length edges merged under AllowZeroVolumePocketRemoval </summary>
+        /// <summary> zero-length edges and folded pairs merged under AllowZeroVolumePocketRemoval </summary>
         public int ZeroLengthEdgesMerged;
         /// <summary>
         /// Refuses a single edit (collapse, flip, zip, move, zero-length merge) that would add a strictly down-facing triangle (the exact xy-orientation
@@ -5677,6 +5679,9 @@ namespace g3
         // (AllowZeroVolumePocketRemoval) merge the end a of the zero-length edge a-b into b; see the option
         bool try_merge_zero_length(int a, int b)
         {
+            // (FixedHard holds vertex ids: a free b in the place of a fixed a could be moved by a later edit)
+            if (hard_fixed(a) && hard_fixed(b) == false)
+                return false;
             if (LockedEdges != null || RuleLockedEdges != null) {
                 foreach (int x in Mesh.VtxVerticesItr(a))
                     if ((LockedEdges != null && LockedEdges.Contains(LockedKey(a, x))) || (RuleLockedEdges != null && RuleLockedEdges.Contains(LockedKey(a, x))))
@@ -5810,6 +5815,27 @@ namespace g3
             commit_drift();
             ZeroLengthEdgesMerged++;
             return true;
+        }
+
+        // (AllowZeroVolumePocketRemoval) ta and tb share an edge and their third corners c, d are two vertices at exactly the same position: the
+        // same triangle twice, once in each direction, a fold that encloses nothing (#2904: a fold on a seam, whose vertices are fixed, so that no
+        // move or contraction opens it). Both are removed and c is merged into d, or d into c (a fixed one is kept first); no point moves. The
+        // merge is the one of a zero-length edge, with its checks: the triangles around the kept vertex close one cycle, and improves
+        bool try_remove_folded_pair(int ta, int tb)
+        {
+            if (stopped)
+                return false;
+            Index3i a = Mesh.GetTriangle(ta), b = Mesh.GetTriangle(tb);
+            for (int k = 0; k < 3; ++k) {
+                if (across(ta, a[k], a[(k + 1) % 3]) != tb)
+                    continue;
+                int c = a[(k + 2) % 3], d = IndexUtil.find_tri_other_vtx(a[k], a[(k + 1) % 3], b.array);
+                if (d < 0 || c == d || Mesh.GetVertex(c) != Mesh.GetVertex(d))
+                    continue;
+                if (is_fixed(c) && is_fixed(d) == false) { int x = c; c = d; d = x; }
+                return try_merge_zero_length(c, d) || try_merge_zero_length(d, c);
+            }
+            return false;
         }
 
         internal static bool IsZeroLengthContraction(Vector3d pa, Vector3d pb, Vector3d p) { return p == pb && pa == p; }
@@ -7588,6 +7614,8 @@ namespace g3
         [MethodImpl(JitHints.Optimize)]
         void fix_intersection(int ta, int tb)
         {
+            if (AllowZeroVolumePocketRemoval && try_remove_folded_pair(ta, tb))
+                return;
             if (collapse_any(ta, tb))
                 return;
             Index3i a = Mesh.GetTriangle(ta), b = Mesh.GetTriangle(tb);

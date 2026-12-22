@@ -31,7 +31,7 @@ setup (SDK install): [docs/QA.md#5-local-setup](docs/QA.md#5-local-setup).
   on demand; PR and master CI exclude it): only for a check whose run is the check and takes more than 10 s, with the
   reason in the test (eg the exact reference path of the 2D mesher oracle); it must still finish in the job's time budget.
 - A new reader or input format is added to `ReaderFuzzTests`.
-- Licenses: implement from papers; port only from MIT / Apache / BSD sources, never from GPL code (CGAL,
+- Licenses: implement from papers; port only from MIT / Apache / BSD / zlib sources, never from GPL code (CGAL,
   parts of TetWild). List the sources in `docs/SOURCES.md`.
 - Do not commit mesh files (Thingi10K and other test meshes have their own licenses); generate test meshes
   procedurally.
@@ -77,7 +77,7 @@ Run the steps of `.github/workflows/ci.yml` locally:
 dotnet test tests/geometry3Sharp.Tests -c Release
 dotnet test tests/g3cli.Tests -c Release
 dotnet pack geometry3Sharp_netstandard.csproj -c Release -o <dir> -p:Version=1.0.0-ci.1
-dotnet run --project tests/PackageSmokeTest -c Release -p:G3PackageVersion=1.0.0-ci.1 -p:G3PackageSource=<dir> -- <dir>/geometry3Sharp.1.0.0-ci.1.nupkg
+dotnet run --project tests/PackageSmokeTest -c Release -p:G3PackageVersion=1.0.0-ci.1 -p:G3PackageSource=<dir> -- <dir>/geometry3Sharp.Robust.1.0.0-ci.1.nupkg
 dotnet build tests/geometry3Sharp.Tests -c Release -f net48 -p:TestNet48=true
 dotnet test tests/geometry3Sharp.Clipper2.Tests -c Release
 dotnet pack addons/geometry3Sharp.Clipper2/geometry3Sharp.Clipper2.csproj -c Release -o <dir> -p:Version=1.0.0-ci.1
