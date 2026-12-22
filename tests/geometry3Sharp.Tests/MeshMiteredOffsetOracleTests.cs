@@ -232,7 +232,7 @@ namespace geometry3Sharp.Tests
         {
             // Construct a clean Outward offset of the unit box [-0.5, 0.5]^3 at d = 0.1 -> [-0.6, 0.6]^3.
             // Subdivide the +Z face with a center vertex pushed inward to z = 0.5 + 0.95*d = 0.595:
-            //   - Every vertex has dist >= 0.95*d > 0.90*d (so MeshMiteredOffset's 0.90*d vertex check passes it).
+            //   - Every vertex has dist >= 0.95*d (so MeshMiteredOffset's 0.95*d vertex check passes it, at the bound).
             //   - The Step 0 sampled containment oracle (innerMarginFraction = 0.02 -> 0.98*d) MUST catch it!
             DMesh3 box = MakeBox(1.0, 1.0, 1.0);
             const double d = 0.1;

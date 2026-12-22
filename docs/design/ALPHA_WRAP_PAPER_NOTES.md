@@ -305,3 +305,62 @@ The wrap is already within δ at convex creases (gain 0 at the median). At conca
 the α limit: the rounding there is set by α, by definition of the wrap, not by where the Steiner points lie; CGAL's
 wrap has the same limit. Crease-aware Steiner points that keep the α-ball semantics cannot recover it, so option 3 is
 not built. Only a locally smaller α (option 4, a change of the wrap's semantics) could; that stays research.
+
+## 9. Narrow passages: the ball measured against the input (2026-12-22, #2965, #3027)
+
+**Defect.** The raw wrap of one model jumped between two sizes with the last bit of α or a translation of the input
+(Thingi10K 101952 and 163739 up to 2.3 times the triangles, a procedural pit 2.4 times). The larger state had entered a
+space the ball does not fit into.
+
+**Cause.** Φ(f) is measured against the vertices inserted so far. A gap that carries no vertex yet can have Φ(f) > α although
+its input elements are closer. R1 misses it if the dual edge stays outside I_δ, R2 if the inside cell lies between the input
+elements. Whether a vertex lies in the gap in time depends on rounding. On both models the extra volume lies behind openings
+of 0.89 to 1.00 α (runs 50919086136 and 50922054044, pre-registered on #2965). The paper has no guarantee against it: it
+bounds the facets of the result, not the way the ball took.
+
+**Rule R3** (`GuardNarrowPassages`, default on, our addition). It looks at a gate where neither R1 nor R2 applies. If its dual edge
+comes within α of the input and its inner end k_cn keeps α, the ball seems to come out behind a gap:
+
+1. The guard searches a way for the ball: a polyline that keeps α from the input, from the *anchor* of the outside cell to k_cn. The anchor
+   is the last place on the way into that cell where the center kept α. If there is a way, the ball fits and the gate is carved. In an opening of
+   α to α + δ the dual edges run beside the middle, often in several short steps, and come closer than α to a wall although the ball fits.
+2. Else the gate is postponed: it goes back into the queue below all others (key −1/Φ). If the space behind the gap is open to the
+   ball on another way, that way carves the cell first.
+3. If it is still a gate when only postponed gates are left, the cell is not carved. With m the first point of the edge at a distance of at
+   most α, the projection p of m onto I_δ is inserted.
+
+In the parallel rounds a postponed gate never shares a round with an ordinary one ([ALPHA_WRAP_ROUNDS.md](ALPHA_WRAP_ROUNDS.md) section 1).
+
+A gate whose inner end is within α is a dead end (the last step into every concave corner) and is carved as in the paper. Its cell
+inherits the anchor.
+
+*The search.* A segment that keeps α is a way. Else the middle of its part within α is pushed away from the nearest input place, across the
+segment (at most 12 steps, less than α in all), and both halves are searched (depth 4). It is a heuristic: a missed way costs an unneeded wait or
+point. A way it returns has been checked segment by segment.
+
+- *Separation and termination.* The ball around m through the facet's vertices is empty and larger than α. With
+  d = dist(m, I) <= α, p is |d − δ| from m. For d >= δ that is at most α − δ, so p lies more than δ inside the ball; for d < δ it
+  lies more than α − δ inside. The insertion radius is at least min(δ, α − δ), and the ball around m is no longer
+  empty, so m leaves the dual edge (the inside cell is replaced, or the facet stays with a shorter edge). Lemma 2's packing argument holds
+  unchanged. A gate is postponed at most once per key. The rule is off where α <= 2δ.
+- *Enclosure.* Unchanged: R3 only inserts points, and a cell that touches the input is still never carved (R2).
+- *No leak.* A carved cell whose circumcenter keeps α was reached over a dual edge that keeps α, or over a checked way from the anchor.
+  The anchor is such a circumcenter itself, or outside the box. By induction the wrap enters no space where the center keeps α except on a way that keeps α.
+  This holds for a uniform α. With `AlphaField` every edge and way is checked with the α of its own facet, so a way may have kept only a smaller α before.
+- *Always entered above α + δ.* The vertices are at distance δ from the input, so a ball of radius α whose center keeps
+  more than α + δ stays empty whatever is inserted. Every facet its center crosses has Φ(f) > α (the barycentric
+  identity of [PASSAGE_WRAP.md](PASSAGE_WRAP.md)), so it is a gate until it is carved.
+- *Limits.* Between α and α + δ the vertices decide, as before. A space behind a gap where the center keeps α nowhere (thinner than
+  2α) is not covered; 300 sampled blocks of that kind showed no jump with or without the guard.
+
+**Measured** (Thingi10K, run 51006817982, pre-registered on #2965). Raw triangles over five adjacent α in the repair: 101952 from 34,478–63,570 to
+20,394–20,556, 163739 from 40,206–40,524 to 18,296–18,626. On 149 other models at three settings and five adjacent α (2,235 wraps): 2,078
+bit-identical (111 models in every wrap), the others 0.990 to 1.004 times the triangles and 1.000 to 1.004 times the volume. No model changes its
+shape between adjacent α more than without the guard. One (77168, 6.4 %) does so with and without it: an opening of just α to α + δ. Time in alternating order:
+1.08 times (median), 1.10 times in the sum. 540 sampled blocks: 20 entered without the guard, none with it (first version of the rule, below).
+
+**Rules tried and dropped.** A clearance of α − δ, only where the edge ends that far from the input (101952 still jumps 1.96 times);
+α − δ on the whole edge (2.16 times); α on the whole edge, dead ends included: no jump, but every wrap changes (+2.4 % triangles
+in the median, up to +28 %), because the ball also stops before concave corners.
+R3 without the search of a way: the leaks are gone, but the guard also stopped the ball in openings of 1.0 to 1.1 α where it fits. One of 150
+random models (376260) then changed its volume by 5.6 % between adjacent α, which it does not without the guard, and few wraps stayed bit-identical.
