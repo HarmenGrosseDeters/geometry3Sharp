@@ -347,6 +347,35 @@ namespace geometry3Sharp.Tests
             Broken("volumes", () => cells.Add((int[])cells[7].Clone()));
         }
 
+        // one cell of the filling of a hole: the corner (0,0,0), (12,0,0), (0,12,0), (0,0,12) on its first face, against another face of the hole's border.
+        // Real models need this (Thingi10K 500088 has no filling without the test of the faces); no small closed shape is known that does.
+        [Theory]
+        [InlineData("nothing else", true), InlineData("away 20,20,20 30,20,20 20,30,20", true), InlineData("touches a corner c3 5,-5,20 -5,5,20", true)]
+        [InlineData("a point inside 2,2,2 20,20,20 30,20,20", false), InlineData("a point on a face 3,0,3 3,-9,3 4,-9,3", false)]
+        [InlineData("next cell right", true), InlineData("next cell wrong", false)]
+        [InlineData("cut by a large face -20,-20,6 60,-20,6 -20,60,6", false)]
+        [InlineData("an edge goes through 3,-30,3 3,30,3 3,-30,4", false)]
+        [InlineData("a corner in the face -5,-5,12 5,-5,12 0,10,12", false)]
+        [InlineData("overlap in a plane 7,0,7 5,0,-2 8,0,8 slant", false), InlineData("beside in a plane c1 c3 12,0,12 slant", true)]
+        public void ACellOfAFillingMustNotMeetTheFrontOtherwise(string other, bool valid)
+        {
+            var at = new List<Vector3d> { new Vector3d(0, 0, 0), new Vector3d(12, 0, 0), new Vector3d(0, 12, 0), new Vector3d(0, 0, 12) }; var face = new List<int>();
+            foreach (string w in other.Split(' ')) {
+                string[] x = w.Split(',');
+                if (x.Length == 3) { face.Add(at.Count); at.Add(new Vector3d(int.Parse(x[0]), int.Parse(x[1]), int.Parse(x[2]))); }
+                else if (w.Length == 2 && w[0] == 'c') face.Add(w[1] - '0');
+            }
+            var c = new ExactMeshTetCdt(MeshTetrahedralization.to_integers(at, out _), new Index3i[0], 0, () => false); const int F = TetCdtDelaunay.Far;
+            int[] cell = { F, F + 1, F + 2, F + 3 }; TetCdtPoint[] p4 = MeshTetrahedralization.to_integers(at, out _).Take(4).Select(x => new TetCdtPoint(x)).ToArray();
+            Assert.True(TetCdtPoint.Orient(p4[0], p4[1], p4[2], p4[3]) > 0);
+            var front = new List<(int, int, int)> { (cell[0], cell[1], cell[2]) };
+            bool kept = c.ValidCellForTest(cell, front); Assert.True(kept);
+            if (other.EndsWith("slant")) front.Add(TetCdtDelaunay.Face(cell, 3));
+            if (other.StartsWith("next")) { var (p, q, r) = TetCdtDelaunay.Face(cell, 1); front.Add(valid ? (p, q, r) : (p, r, q)); }
+            else if (face.Count == 3) front.Add((face[0] + F, face[1] + F, face[2] + F));
+            Assert.Equal(valid, c.ValidCellForTest(cell, front));
+        }
+
         [Fact]
         public void PointsOnFlatFacesOfTheLatticeAreRecovered()
         {

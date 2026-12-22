@@ -57,14 +57,15 @@ Changes against the reference, each because the library must give the same bits 
 - Hand mutants of every exact decision, each with the input that kills it.
 - Real data: the 76 models through the public API. Open inputs are refused now, so 37825 and 100033, which passed the study, count as failures. **Accepted at 54 or more; expected 55.** Any other model that passed in run 51099472586 and does not now is a defect to explain.
 - **Result (run 51145975233, 2026-12-22): accepted, 56 of 76.** 72 meshes, all exactly valid, at most 0.0101 % of the diagonal from the input. Lost against the study: 37825 and 100033 (open) and 85770 (its ASCII file read as doubles instead of floats, a pass by 0.2 degrees). Gained: 129992 and 104431.
-- Simplified after that run, with the same tets on 8 models of it and on 268 small shapes: no rule for cells coplanar with a new point (they are in the cavity by the sphere test), no removal of faces with another diagonal (never seen on 2,018 shapes; Verify refuses it).
+- Simplified after that run, with the same tets on 8 models of it and on 268 small shapes: no rule for cells coplanar with a new point (they are in the cavity by the sphere test), no removal of faces with another diagonal (never seen on 2,018 shapes; Verify refuses it). The test of a new cell against the faces of the hole stays: 500088 has no filling without it, though none of 475 random shapes needs it, so it is tested on one cell directly.
 
 ## 5. Limits
 
 - Small inputs only; no parallel path.
 - Self-crossing and open inputs are refused, not repaired. `MeshRobustRepair` first is the user's choice.
 - Some tets below 5° remain on most models (40 of 57 in the study).
-- Speed: BigInteger points with double filters. The next step after acceptance is a kernel on `Delaunay3` with implicit points (TET_CDT_DESIGN.md section 4).
+- Speed: BigInteger points with double filters. After the 76-model run three loops were cut (cell list rebuilt per insertion; no box test before the exact tests of facet recovery), with the same tets on the five profiled models: 105 s to 70 s on the slowest, about half on three others (own machine, #3297 comment 7966057331). The largest shares now: point insertions of the improver that fail, then facet recovery. An insertion order (BRIO) or parallel insertion gains at most 10 % at this input size, since most insertions are edge splits, each decided by the one before.
+- The next step after acceptance is a kernel on `Delaunay3` with implicit points (TET_CDT_DESIGN.md section 4).
 
 ## 6. Prior art
 

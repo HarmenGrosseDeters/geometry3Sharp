@@ -79,9 +79,6 @@ namespace gs
             int open = net.Values.Count(n => n != 0);
             if (open > 0) throw new TetCdtException(TetCdtFailure.Input, "the surface is open or not consistently oriented (" + open + " edges)");
             List<(int u, int v)> segs = net.Keys.OrderBy(k => k).ToList();
-            // boxes in doubles, widened by far more than the approximation of the coordinates
-            Vector3d ext(int v) { Vector3d f = pts[v].F; return new Vector3d(Math.Abs(f.x), Math.Abs(f.y), Math.Abs(f.z)) * 1e-12; }
-            AxisAlignedBox3d box(params int[] vs) { var b = AxisAlignedBox3d.Empty; foreach (int v in vs) { b.Contain(pts[v].F - ext(v)); b.Contain(pts[v].F + ext(v)); } return b; }
             var segBox = segs.Select(s => box(s.u, s.v)).ToArray();
             for (int t = 0; t < tris.Count; ++t) {
                 check_cancel();
@@ -96,6 +93,13 @@ namespace gs
             return segs;
         }
 
+        /// <summary> a box in doubles, widened by far more than the approximation of the coordinates </summary>
+        AxisAlignedBox3d box(params int[] vs)
+        {
+            var b = AxisAlignedBox3d.Empty;
+            foreach (int v in vs) { Vector3d f = pts[v].F, e = new Vector3d(Math.Abs(f.x), Math.Abs(f.y), Math.Abs(f.z)) * 1e-12; b.Contain(f - e); b.Contain(f + e); }
+            return b;
+        }
         /// <summary> closed boxes (AxisAlignedBox3d.Intersects is false for flat boxes in a common plane: at the coordinate 0 the boxes have no width) </summary>
         static bool boxes_meet(in AxisAlignedBox3d a, in AxisAlignedBox3d b)
         {
@@ -235,11 +239,16 @@ namespace gs
             }
         }
 
-        /// <summary> per point: its side of the plane of t, and whether it lies in the closed triangle </summary>
-        void classify(int t, out int[] sides, out bool[] inT)
+        /// <summary> per point: does it lie in the closed triangle t (the exact test only for points in its box: most triangles have three points and are faces already) </summary>
+        bool[] points_in(int t)
         {
-            sides = new int[pts.Count]; inT = new bool[pts.Count];
-            for (int i = 0; i < pts.Count; ++i) { sides[i] = side(t, i); inT[i] = sides[i] == 0 && locate(t, i) > 0; }
+            var (a, b, c) = tris[t]; AxisAlignedBox3d tb = box(a, b, c); var inT = new bool[pts.Count];
+            for (int i = 0; i < pts.Count; ++i) {
+                Vector3d f = pts[i].F; double x = Math.Abs(f.x) * 1e-12, y = Math.Abs(f.y) * 1e-12, z = Math.Abs(f.z) * 1e-12;
+                if (f.x + x < tb.Min.x || f.x - x > tb.Max.x || f.y + y < tb.Min.y || f.y - y > tb.Max.y || f.z + z < tb.Min.z || f.z - z > tb.Max.z) continue;
+                inT[i] = side(t, i) == 0 && locate(t, i) > 0;
+            }
+            return inT;
         }
         IEnumerable<(int, int, int)> faces_in(bool[] inT) { return faces.Keys.Where(k => inT[k.Item1] && inT[k.Item2] && inT[k.Item3]); }
         bool covered(int t, IEnumerable<(int, int, int)> by)
@@ -250,11 +259,12 @@ namespace gs
 
         string recover_facet(int t)
         {
-            classify(t, out int[] sides, out bool[] inT);
+            bool[] inT = points_in(t);
             if (covered(t, faces_in(inT))) return null;
             List<(int, int, int)> lid = triangulate(t, Enumerable.Range(Far, pts.Count - Far).Where(i => inT[i]));
             if (lid == null) return "its points have no triangulation";
             // the cells it crosses (a face in its plane with another diagonal than the lid's would stay and make the area in Verify too large: refused; not seen on 2,000 shapes)
+            int[] sides = Enumerable.Range(0, pts.Count).Select(i => side(t, i)).ToArray();
             var hole = new List<int[]>(); var keep = new List<int[]>();
             foreach (int[] c in cells) (crosses(t, c, sides) ? hole : keep).Add(c);
             if (hole.Count == 0) return "no cell crosses it";
@@ -305,8 +315,8 @@ namespace gs
         {
             bool above = false, below = false;
             foreach (int v in cell) { above |= sides[v] > 0; below |= sides[v] < 0; }
-            if (!above || !below) return false;
-            var (a, b, c) = tris[t]; var section = new List<TetCdtPoint>();
+            var (a, b, c) = tris[t];
+            if (!above || !below || !boxes_meet(box(cell), box(a, b, c))) return false; var section = new List<TetCdtPoint>();
             foreach (int v in cell) if (sides[v] == 0) section.Add(pts[v]);
             for (int i = 0; i < 4; ++i) for (int j = i + 1; j < 4; ++j)
                 if (sides[cell[i]] * sides[cell[j]] < 0) section.Add(TetCdtPoint.Meet(pts[cell[i]], pts[cell[j]], pts[a], pts[b], pts[c]));
@@ -407,9 +417,10 @@ namespace gs
 
         bool faces_conflict(int[] f, int[] g)
         {
+            if (!boxes_meet(box(f), box(g))) return false;
             if (pierces(f, g) || pierces(g, f)) return true;
             foreach (int v in f) if (Array.IndexOf(g, v) < 0 && in_triangle(v, g)) return true;
-            foreach (int v in g) if (Array.IndexOf(f, v) < 0 && in_triangle(v, f)) return true;
+            // (no vertex of g is in f: valid_cell has refused every vertex of the front in the closed cell)
             foreach (int v in f) if (orient(g, v) != 0) return false;
             return overlap(f.Select(v => pts[v]).ToList(), g.Select(v => pts[v]).ToList(), TetCdtPoint.OffPlane(pts[g[0]], pts[g[1]], pts[g[2]]));
         }
@@ -455,7 +466,7 @@ namespace gs
             faceTriangle.Clear();
             for (int t = 0; t < tris.Count; ++t) {
                 check_cancel();
-                classify(t, out _, out bool[] inT);
+                bool[] inT = points_in(t);
                 List<(int, int, int)> on = count.Keys.Where(k => inT[k.Item1] && inT[k.Item2] && inT[k.Item3]).ToList();
                 if (!covered(t, on)) return "an input triangle is not covered by faces";
                 foreach (var k in on) { if (faceTriangle.ContainsKey(k)) return "a face lies in two input triangles"; faceTriangle[k] = t; }
@@ -466,6 +477,12 @@ namespace gs
 
         /// <summary> tests: a wrong result that Verify has to see </summary>
         internal List<int[]> CellsForTest { get { return cells; } }
+        internal bool ValidCellForTest(int[] cell, IEnumerable<(int a, int b, int c)> frontFaces)
+        {
+            var front = new SortedDictionary<(int, int, int), (int, int, int)>();
+            foreach (var f in frontFaces) front[TetCdtDelaunay.FaceKey(f.a, f.b, f.c)] = f;
+            return valid_cell(cell, front, new SortedSet<int>(front.Values.SelectMany(f => new[] { f.Item1, f.Item2, f.Item3 })));
+        }
 
         // ---- inside ----
 
