@@ -63,6 +63,7 @@ SHARED = (
     "benchmarks/Meshing2Benchmark/MeshCommand.cs",
     "benchmarks/Meshing2Benchmark/golden/",
     "benchmarks/TerrainBenchmark/ClosestFields.cs",
+    "tools/QuadJudge/QuadJudge.cs",       # QuadJudgeTests (the judge of quad-reference.yml)
     "benchmarks/Shared/UvEvaluation.cs",   # UVAtlasEvaluationTests (the evaluation of a UV atlas)
     "benchmarks/ReducerRemesherBaseline/Harness.cs",
     "benchmarks/BooleanComparison/ContactTransforms.cs",       # ThingiContactTransformTests
