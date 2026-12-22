@@ -3451,6 +3451,8 @@ namespace gs
         // the solid of the mesh with its self-intersections resolved exactly, or null (ExactResolveReason says why)
         // (largestScale: the cleanups relative to the diagonal of the largest component, and a resolve clean but for the
         // degenerate area of NotCleanReason kept as scaleOnly)
+        // PROBE (#3248): the mesh given to the exact resolve, before and after the orientation and the thin component removal
+        internal Action<DMesh3, DMesh3> ProbeResolveInput;
         DMesh3 resolve_exactly(DMesh3 from, DMesh3 input, bool orientByInput, bool largestScale = false)
         {
             var timer = Stopwatch.StartNew();
@@ -3467,6 +3469,7 @@ namespace gs
             // closed components of numerically zero volume (#1983, the rule of #1067), eg an open sheet that the repair stage capped with a
             // flat fill: exactly flat in one frame, a sub-ulp sliver in a rotated one, so its fate depended on the frame
             m = DropThinComponents(m, out int thin, out double thinArea, ZeroVolumeUlpsLog, ZeroVolumeProvenance ? () => provenance_positions(input) : (Func<HashSet<Vector3d>>)null);
+            ProbeResolveInput?.Invoke(from, m);
             bool closed = ExactMeshBoolean.IsWindingClosed(m);
             add_phase("exact.closed", timer.ElapsedMilliseconds); timer.Restart();
             if (closed == false) {

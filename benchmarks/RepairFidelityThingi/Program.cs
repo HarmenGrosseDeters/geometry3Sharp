@@ -103,6 +103,8 @@ static class Program
                 double f = far(sm, unit);
                 if (f > last + 0.002 || f < last - 0.002) { steps.Add(name + " " + f.ToString("F4", System.Globalization.CultureInfo.InvariantCulture)); last = f; }
             };
+            DMesh3 rin = null, rm = null; int resolves = 0;
+            r.ProbeResolveInput = (f0, m0) => { rin = new DMesh3(f0); rm = new DMesh3(m0); ++resolves; };
             bool rok = r.Apply();
             row["ok"] = rok; row["path"] = r.ResultPath.ToString(); row["reason"] = Head(r.ResultReason); row["exact_reason"] = Head(r.ExactResolveReason);
             row["steps"] = steps; row["unit"] = unit; row["after_repair"] = last;
@@ -110,6 +112,7 @@ static class Program
             if (r.Mesh.TriangleCount > 0) {
                 row["far_result"] = far(r.Mesh, 1);
                 Classify(row, mesh, r.Mesh, r.Mesh, diag);
+                if (rm != null) { row["resolves"] = resolves; ResolveClasses(row, mesh, rin, rm, r.Mesh, unit == 0 ? 1 : unit, diag); }
             }
             if (r.OpenPartCounts != null) { row["op_reversed"] = r.OpenPartCounts.Reversed; row["op_neither"] = r.OpenPartCounts.Neither; row["op_open"] = r.OpenPartCounts.Open; }
             Emit(row, "stages");
@@ -141,6 +144,33 @@ static class Program
             }
             return (double)lost / n;
         };
+    }
+
+    // input surface further than 1 % of the diagonal from the result: what the mesh given to the exact resolve has there. Classes by the winding number of that
+    // (closed) mesh on both sides of its nearest triangle: "neg" one side below -0.5 and none above 0.5, "zero" both about 0, "in" both above 0.5, "bound" the
+    // boundary of the solid (kept by the resolve), "thin" not in the mesh but in the one before the thin component removal, "absent" in neither
+    static void ResolveClasses(Dictionary<string, object> row, DMesh3 mesh, DMesh3 rin, DMesh3 rm, DMesh3 res, double unit, double diag)
+    {
+        var tres = new DMeshAABBTree3(new DMesh3(res, true), true); var tm = new DMeshAABBTree3(new DMesh3(rm, true), true); var tin = new DMeshAABBTree3(new DMesh3(rin, true), true);
+        var rnd = new Random(13); var tids = new List<int>(); var cum = new List<double>(); double total = 0;
+        foreach (int t in mesh.TriangleIndices()) { total += mesh.GetTriArea(t); tids.Add(t); cum.Add(total); }
+        double Dist(DMeshAABBTree3 tree, Vector3d q, out int near) { near = tree.FindNearestTriangle(q); return near < 0 ? double.MaxValue : Math.Sqrt(MeshQueries.TriangleDistance(tree.Mesh, near, q).DistanceSquared); }
+        var n = new Dictionary<string, int> { { "neg", 0 }, { "zero", 0 }, { "in", 0 }, { "bound", 0 }, { "thin", 0 }, { "absent", 0 } };
+        const int N = 20000; int lost = 0; double tau = 0.01 * diag;
+        for (int s = 0; s < N; ++s) {
+            int k = cum.BinarySearch(rnd.NextDouble() * total); if (k < 0) k = ~k; if (k >= tids.Count) k = tids.Count - 1;
+            Vector3d a = Vector3d.Zero, b = a, c = a; mesh.GetTriVertices(tids[k], ref a, ref b, ref c);
+            double r1 = Math.Sqrt(rnd.NextDouble()), r2 = rnd.NextDouble();
+            Vector3d q = (1 - r1) * a + r1 * (1 - r2) * b + r1 * r2 * c;
+            if (Dist(tres, q, out _) <= tau) continue;
+            ++lost; int near;
+            if (Dist(tm, q * unit, out near) > tau * unit) { n[Dist(tin, q * unit, out _) <= tau * unit ? "thin" : "absent"]++; continue; }
+            var p = MeshQueries.TriangleDistance(tm.Mesh, near, q * unit).TriangleClosest; var nv = tm.Mesh.GetTriNormal(near); double eps = 1e-6 * diag * unit;
+            double w1 = Math.Round(tm.WindingNumber(p + eps * nv)), w2 = Math.Round(tm.WindingNumber(p - eps * nv)), lo = Math.Min(w1, w2), hi = Math.Max(w1, w2);
+            n[lo >= 1 ? "in" : hi >= 1 ? "bound" : lo <= -1 ? "neg" : "zero"]++;
+        }
+        row["rc_lost"] = (double)lost / N; foreach (var kv in n) row["rc_" + kv.Key] = (double)kv.Value / N;
+        row["rc_closed"] = ExactMeshBoolean.IsWindingClosed(rm);
     }
 
     // where the input surface lies that a result does not come near (further than 1 % of the diagonal): classed by the winding number of the input
