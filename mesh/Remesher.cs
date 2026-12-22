@@ -236,7 +236,6 @@ namespace g3 {
         /// GuardedRemesh uses it as a budget.
         /// </summary>
         public long GuardWork { get; private set; }
-        bool countGuardWork;
 
         /// <summary>
         /// Opt-in band (default 0 = off, docs/design/CERTIFIED_REMESHING.md section 10): if positive, every triangle a
