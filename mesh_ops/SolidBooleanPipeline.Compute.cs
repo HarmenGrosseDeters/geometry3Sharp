@@ -407,8 +407,11 @@ namespace gs
             TriangleProvenance[] opProv = thinOnly ? op.RoundingProvenance : op.ResultProvenance;
             if (TrackFaceProvenance && Report.StopReason == SolidBooleanStopReason.NotReduced && opProv != null) {
                 HashSet<int> repairedSet = null;
-                if (Report.RepairedInputs.Count > 0) {
+                if (Report.RepairedInputs.Count > 0 || refusalRepaired != null) {
                     repairedSet = new HashSet<int>();
+                    for (int i = 0; refusalRepaired != null && i < refusalRepaired.Length; ++i)
+                        if (refusalRepaired[i])
+                            repairedSet.Add(i);
                     foreach (SolidBooleanInputRepair r in Report.RepairedInputs)
                         repairedSet.Add(r.Index);
                 }
