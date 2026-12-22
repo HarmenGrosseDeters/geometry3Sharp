@@ -11,16 +11,16 @@ namespace gs
         /// <summary>
         /// Opt-in for inputs that are meant to be solids but may be defective (holes, self-intersections, flipped or duplicated triangles). The run is the
         /// one without the option, and its result is returned bit for bit where it has one. Only a run that refuses for a reason that a repair can answer
-        /// (OpenInput, InconsistentOrientation, InsideOutInput, or BooleanFailed with RoundingNotClean or a sheet that the pipeline tried by itself) is done once more
+        /// (OpenInput, InconsistentOrientation, InsideOutInput, or BooleanFailed with RoundingNotClean or with an open first input under a sheet) is done once more
         /// with every solid input repaired by MeshRobustRepair on a copy. If a repair refuses, if no repair changes an input, or if that run fails too, the first refusal is
         /// the result. The step RepairOnRefusal of Report.Route says why it was taken and how it ended, Report.RepairedInputs which stage of the
         /// repair gave each input and what it changed (RepairPath, triangles, volume, area). Not answered: a cancelled run, a spent budget, invalid or
-        /// thin inputs, a failed Verification, and a run with a stated sheet that refuses. A stated sheet is never repaired.
+        /// thin inputs, a failed Verification, and a sheet that refuses for another reason. A stated sheet is never repaired.
         ///
         /// Why not the repair first: a repair can change a solid that the boolean takes as it is, and on real files that order gave more wrong solids (#1786).
         ///
-        /// A tool of a Difference that is a surface and not a solid with holes (OpenShare above RepairOnRefusalMaxOpenShare) is not repaired: the closed
-        /// copy would be a solid that the caller did not mean (#1211). The run then keeps its first refusal
+        /// An open tool of a Difference that is a surface and not a solid with holes (OpenShare above RepairOnRefusalMaxOpenShare) is not repaired: the closed
+        /// copy would be a solid that the caller did not mean (#1211). It stays the cutting surface that the pipeline takes it for, next to the repaired first input
         /// </summary>
         public bool RepairOnRefusal = false;
 
@@ -152,7 +152,8 @@ namespace gs
                 case PipelineStatus.InsideOutInput:
                     return true;
                 case PipelineStatus.BooleanFailed:
-                    return BooleanStatus == ExactMeshBoolean.BooleanStatus.RoundingNotClean;
+                    return BooleanStatus == ExactMeshBoolean.BooleanStatus.RoundingNotClean
+                        || (BooleanStatus == ExactMeshBoolean.BooleanStatus.SheetRefused && SheetReason == ExactMeshBoolean.SheetRefusal.WorkpieceNotClosed);
                 default:
                     return false;
             }
@@ -250,22 +251,19 @@ namespace gs
         List<DMesh3> repairAll(List<DMesh3> given, List<SolidBooleanInputRepair> repairs, out string refused)
         {
             refused = null;
-            // (all tools first: the test is cheap, a repair is not)
-            if (Operation == ExactMeshBoolean.Operations.Difference)
-                for (int i = 1; i < given.Count; ++i) {
-                    if (statedSheet(i) || ExactMeshBoolean.IsWindingClosed(given[i]))
-                        continue;
-                    double open = OpenShare(given[i]);
-                    if (!(open <= RepairOnRefusalMaxOpenShare)) {
-                        refused = "input " + i + " is a tool of the Difference and looks like a cutting surface, not like a solid with holes (caps over its boundary would have "
-                            + open.ToString("G3", CultureInfo.InvariantCulture) + " of its area, RepairOnRefusalMaxOpenShare is " + RepairOnRefusalMaxOpenShare.ToString("G3", CultureInfo.InvariantCulture) + "): no repair";
-                        return null;
-                    }
-                }
+            string surfaces = "";
             var copies = new List<DMesh3>(given);
             for (int i = 0; i < given.Count; ++i) {
                 if (statedSheet(i))
                     continue;
+                if (Operation == ExactMeshBoolean.Operations.Difference && i > 0 && !ExactMeshBoolean.IsWindingClosed(given[i])) {
+                    double open = OpenShare(given[i]);
+                    if (open > RepairOnRefusalMaxOpenShare) {
+                        surfaces += "; input " + i + " is a tool of the Difference and looks like a cutting surface, not like a solid with holes (caps over its boundary would have "
+                            + open.ToString("G3", CultureInfo.InvariantCulture) + " of its area, RepairOnRefusalMaxOpenShare is " + RepairOnRefusalMaxOpenShare.ToString("G3", CultureInfo.InvariantCulture) + "): it is not repaired";
+                        continue;
+                    }
+                }
                 var clock = Stopwatch.StartNew();
                 var robust = new MeshRobustRepair(new DMesh3(given[i])) { CancelF = () => Cancellation.IsCancellationRequested };
                 RobustRepairSetupForTests?.Invoke(robust);
@@ -273,7 +271,7 @@ namespace gs
                 if (Cancellation.IsCancellationRequested)
                     return null;
                 if (!ok || robust.Mesh.TriangleCount == 0) {
-                    refused = "MeshRobustRepair refused input " + i + " (" + (robust.ResultReason != "" ? robust.ResultReason : "no triangles left") + ")";
+                    refused = "MeshRobustRepair refused input " + i + " (" + (robust.ResultReason != "" ? robust.ResultReason : "no triangles left") + ")" + surfaces;
                     return null;
                 }
                 if (robust.ResultPath == MeshRobustRepair.ResultPaths.PassThrough)
@@ -286,7 +284,7 @@ namespace gs
                 copies[i] = robust.Mesh;
             }
             if (repairs.Count == 0) {
-                refused = "the repair finds nothing to repair in the inputs";
+                refused = "the repair finds nothing to repair in the inputs" + surfaces;
                 return null;
             }
             return copies;

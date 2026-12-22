@@ -661,6 +661,24 @@ It flags self-overlapping or inside-out inputs, **not wrong results**: the resul
 - **Unchanged:** inputs that pass `IsWindingClosed`, Union and Intersection, and an open first input with closed tools.
 - **Cost of a refusal:** the sheet attempt is one more arrangement of the inputs before the run without the route; its time is part of `Report.BooleanMilliseconds`.
 
+### Defective Solids: Repair Only on a Refusal (`RepairOnRefusal`)
+
+`RepairOnRefusal` (opt-in, default `false`; #1786) is for inputs that are meant to be solids but may have holes, flipped or doubled triangles or wrong orientation, eg downloaded meshes. The pipeline runs on the inputs as given. Only if it refuses, the inputs are repaired on copies with `MeshRobustRepair` and the pipeline runs once more.
+
+```csharp
+var pipeline = new SolidBooleanPipeline(a, b, ExactMeshBoolean.Operations.Union) { RepairOnRefusal = true };
+if (pipeline.Compute() && pipeline.Report.RepairedInputs.Count > 0)
+    foreach (SolidBooleanInputRepair r in pipeline.Report.RepairedInputs)
+        Console.WriteLine($"input {r.Index}: {r.RepairPath}, volume {r.VolumeBefore} -> {r.VolumeAfter}, triangles {r.TrianglesBefore} -> {r.TrianglesAfter}");
+```
+
+- **Why not repair first:** a repair can change a solid that the boolean takes as it is. A call that succeeds without the option returns the same mesh with it, bit for bit, at the same cost.
+- **What it answers:** `OpenInput`, `InconsistentOrientation`, `InsideOutInput`, `RoundingNotClean`, and an open first input under a sheet. Not a cancelled run, a spent budget, invalid or thin inputs, or a failed `Verification`.
+- **What it reports:** the step `RepairOnRefusal` in `Report.Route` holds the first refusal and what was done; `Report.RepairedInputs` holds the stage that gave each copy (`RepairPath`) and its volume, area and triangle count before and after. `Solidify` and `AlphaWrap` remesh the whole surface.
+- **If the repair does not help,** `Status` and `Error` are those of the first refusal, and the route step says why.
+- **Cutting surfaces are not repaired.** Closing an open tool of a Difference can make a solid that nobody meant. A tool whose `OpenShare` (caps over its boundary relative to its area) is above `RepairOnRefusalMaxOpenShare` (0.25) stays a sheet, and so does one with the role `Sheet`. A box without one face has 0.2, an open half sphere 0.5.
+- **It is a guess about the input.** The share of a deep open channel can be below the limit. State the role `Sheet` where you know it, or add `Verification = NoInventedSurface`, which compares the result with the inputs as given.
+
 ### The Grid Step (`AutomaticSteps`)
 
 `AutomaticSteps` takes flags: `None` (no step), `GridBeforeFallback` (2), `GridAfterRoundingNotClean` (4) and `Grid` (1, which includes both and adds the retry of a stated sheet). **The default is `GridBeforeFallback | GridAfterRoundingNotClean`** (owner decision 2026-11-24: on private inputs the runs that the narrower default still refused with `RoundingNotClean` all succeeded with the grid retry, nearly all with the right volume). A failure is answered with one retry on a snapping grid:
