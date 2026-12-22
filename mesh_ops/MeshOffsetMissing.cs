@@ -21,7 +21,8 @@ namespace gs
         /// <summary>
         /// Opt-in (default false): where the check finds missing surface, the cells around it are contoured again at half, a quarter and an eighth of the cell, and a
         /// result is kept only if it is closed and manifold, no worse in SelfIntersectionFree and degenerate triangles, its BandDeviation is within the tolerance or
-        /// no larger than before, and fewer points are missing. Implies CheckMissingSurface. Changes the output only where it is on and surface is missing. A part thinner than about an eighth of the cell can stay missing: see MissingPoints.
+        /// no larger than before, and MissingBound is lower (or as high with less missing). Implies CheckMissingSurface. Changes the output only where it is on and SurfaceComplete is false
+        /// without it. A part thinner than about an eighth of the cell can stay missing: see SurfaceComplete.
         /// </summary>
         public bool RefineMissingSurface = false;
         /// <summary> with CheckMissingSurface: the patches tested (0: not tested) </summary>
@@ -57,8 +58,12 @@ namespace gs
             public double Largest, Bound;       // the largest distance of a point known to be missing; every point of the offset surface is within Bound of the result
             public List<Vector3d> Open = new List<Vector3d>();
             public long Patches;
-            // fewer missing, or as many and fewer open
-            public bool BetterThan(Cover o) { return Missing.Count != o.Missing.Count ? Missing.Count < o.Missing.Count : Open.Count < o.Open.Count; }
+            // a lower bound, or (the farthest part still missing) about the same with fewer patches left
+            public bool BetterThan(Cover o, double h)
+            {
+                double less = o.Bound - Bound;
+                return Math.Abs(less) > 0.01 * h ? less > 0 : Missing.Count + Open.Count < o.Missing.Count + o.Open.Count;
+            }
         }
 
         sealed class PatchSearch
@@ -186,16 +191,35 @@ namespace gs
             var tids = new List<int>(input.TriangleIndices());
             var eids = new List<int>(input.EdgeIndices());
             var vids = new List<int>(input.VertexIndices());
-            const int Block = 64;
-            int nt = tids.Count, ne = eids.Count, nv = vids.Count, blocks = (nt + ne + nv + Block - 1) / Block;
+            int nt = tids.Count, ne = eids.Count, nv = vids.Count;
+            // blocks of about equal work, whatever the number of threads: elements, and of a large one some of its rows of patches
+            const double Block = 64;
+            var items = new List<PatchRows>();
+            var starts = new List<int>();
+            double load = Block;
+            for (int i = 0; i < nt + ne + nv; ++i) {
+                double rows, cols;
+                if (i < nt) face_rows(input, tids[i], h, out rows, out cols);
+                else if (i < nt + ne) edge_rows(input, eids[i - nt], h, out rows, out cols);
+                else { rows = 1; cols = 8; }
+                for (double r = 0; r < rows; ) {
+                    if (load >= Block) { starts.Add(items.Count); load = 0; }
+                    double n = Math.Min(rows - r, Math.Max(1, Math.Ceiling((Block - load) / cols)));
+                    items.Add(new PatchRows { Element = i, From = r, To = r + n });
+                    load += n * cols; r += n;
+                }
+            }
+            int blocks = starts.Count;
+            starts.Add(items.Count);
             var done = new PatchSearch[blocks];
             Action<int> one = (blk) => {
                 if (cancelF()) return;
                 var s = new PatchSearch(tree, resultTree, d, h, tol);
-                for (int i = blk * Block; i < Math.Min(nt + ne + nv, (blk + 1) * Block); ++i) {
-                    if (i < nt) cover_face(input, tids[i], sign, ad, h, s);
-                    else if (i < nt + ne) cover_edge(input, eids[i - nt], sign, ad, h, s);
-                    else cover_vertex(input, vids[i - nt - ne], s);
+                for (int k = starts[blk]; k < starts[blk + 1]; ++k) {
+                    PatchRows w = items[k];
+                    if (w.Element < nt) cover_face(input, tids[w.Element], sign, ad, h, w.From, w.To, s);
+                    else if (w.Element < nt + ne) cover_edge(input, eids[w.Element - nt], sign, ad, h, w.From, w.To, s);
+                    else cover_vertex(input, vids[w.Element - nt - ne], s);
                 }
                 done[blk] = s;
             };
@@ -210,7 +234,24 @@ namespace gs
             return all;
         }
 
-        static void cover_face(DMesh3 input, int tid, double sign, double ad, double h, PatchSearch search)
+        struct PatchRows { public int Element; public double From, To; }
+
+        // the rows of patches of half a cell over a face, up from its longest side; cols: patches in the first
+        static void face_rows(DMesh3 input, int tid, double h, out double rows, out double cols)
+        {
+            Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+            input.GetTriVertices(tid, ref a, ref b, ref c);
+            double longest = Math.Max((b - a).Length, Math.Max((c - b).Length, (a - c).Length)), area2 = (b - a).Cross(c - a).Length;
+            rows = longest > 0 ? Math.Max(1, Math.Ceiling(area2 / longest / (0.5 * h))) : 1; cols = Math.Max(1, Math.Ceiling(longest / (0.5 * h)));
+        }
+        // the rows along an edge; cols: at most this many patches around it
+        static void edge_rows(DMesh3 input, int eid, double h, out double rows, out double cols)
+        {
+            Index2i ev = input.GetEdgeV(eid);
+            rows = Math.Max(1, Math.Ceiling(input.GetVertex(ev.a).Distance(input.GetVertex(ev.b)) / (0.5 * h))); cols = 8;
+        }
+
+        static void cover_face(DMesh3 input, int tid, double sign, double ad, double h, double from, double to, PatchSearch search)
         {
             Vector3d n; double error;
             if (!unit_normal(input, tid, out n, out error)) return;        // (a needle: every point of it is next to its edges, which sweep a full circle below)
@@ -224,16 +265,17 @@ namespace gs
             double foot = (c - a).Dot(u), height = (c - a).Dot(v), side = 0.5 * h;
             if (!(height > 0)) return;
             double err = 3 * error * (ad + 2 * lab) + 1e-15 * lab + 1e-14 * ad;      // (also the gap of a flat edge to the next face, cover_edge)
-            double rows = Math.Max(1, Math.Ceiling(height / side));
-            for (double r = 0; r < rows; ++r) {
+            double rows, cols;
+            face_rows(input, tid, h, out rows, out cols);
+            for (double r = from; r < to; ++r) {
                 double y0 = height * r / rows, y1 = height * (r + 1) / rows, left = y0 / height * foot, right = lab - y0 / height * (lab - foot);
-                double cols = Math.Max(1, Math.Ceiling((right - left) / side));
+                cols = Math.Max(1, Math.Ceiling((right - left) / side));
                 for (double q = 0; q < cols; ++q)
                     search.Face(a, u, v, sign * n, lab, foot, height, left + (right - left) * q / cols, left + (right - left) * (q + 1) / cols, y0, y1, err);
             }
         }
 
-        static void cover_edge(DMesh3 input, int eid, double sign, double ad, double h, PatchSearch search)
+        static void cover_edge(DMesh3 input, int eid, double sign, double ad, double h, double from, double to, PatchSearch search)
         {
             Index2i ev = input.GetEdgeV(eid), et = input.GetEdgeT(eid);
             Vector3d a = input.GetVertex(ev.a), b = input.GetVertex(ev.b), e = b - a;
@@ -264,8 +306,9 @@ namespace gs
                 Vector3d.MakePerpVectors(ref e, out n0, out c);
                 t1 = 2 * Math.PI; err = 0;
             }
-            double side = 0.5 * h, rows = Math.Max(1, Math.Ceiling(len / side)), arcs = Math.Max(1, Math.Ceiling(ad * (t1 - t0) / side));
-            for (double i = 0; i < rows; ++i)
+            double rows, cols, arcs = Math.Max(1, Math.Ceiling(ad * (t1 - t0) / (0.5 * h)));
+            edge_rows(input, eid, h, out rows, out cols);
+            for (double i = from; i < to; ++i)
                 for (double j = 0; j < arcs; ++j)
                     search.Edge(a, e, n0, c, len * i / rows, len * (i + 1) / rows, t1 * j / arcs, t1 * (j + 1) / arcs, err + 1e-15 * len);
         }

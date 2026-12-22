@@ -827,7 +827,7 @@ namespace gs
                         if (refined == null) { if (RefineRejectReason == "node limit") break; continue; }
                         Cover left = cover_offset(mesh, tree, refined, d, h, near, UseParallel, CancelF);
                         if (CancelF()) break;
-                        if (!left.BetterThan(cover)) { RefineRejectReason = "not less missing"; continue; }
+                        if (!left.BetterThan(cover, h)) { RefineRejectReason = "not less missing"; continue; }
                         result = refined; cover = left; region = region2; dev = dev2; unc = unc2;
                         SelfIntersectionFree = dcLast.SelfIntersectionFree; MissingRefineFactor = F; RefineRejectReason = "";
                     }
