@@ -261,6 +261,24 @@ namespace geometry3Sharp.Tests
             Assert.InRange(Assert.Single(boxes).Max.x, 1, 1.1);
         }
 
+        // six loose faces find each other and get the tight box of all; two open boxes with the same gap stay apart
+        [Fact]
+        public void AddBoxes_LooseFacesReachFarther_AndAreSampledInTheirOwnBox()
+        {
+            DMesh3 box = Box(0, 0, 0, 1, 1, 1), faces = new DMesh3();
+            foreach (int t in box.TriangleIndices()) {
+                Vector3d n = 0.1 * box.GetTriNormal(t);
+                Index3i v = box.GetTriangle(t);
+                faces.AppendTriangle(faces.AppendVertex(box.GetVertex(v.a) + n), faces.AppendVertex(box.GetVertex(v.b) + n), faces.AppendVertex(box.GetVertex(v.c) + n));
+            }
+            var boxes = new List<AxisAlignedBox3d>();
+            Check.AddBoxes(faces, boxes);
+            Assert.InRange(Assert.Single(boxes).Max.x, 1.1, 1.12);
+            boxes.Clear();
+            Check.AddBoxes(Join(WithoutTriangle(Box(0, 0, 0, 1, 1, 1)), WithoutTriangle(Box(1.2, 0, 0, 2.2, 1, 1))), boxes);
+            Assert.Equal(2, boxes.Count);
+        }
+
         // boxes that meet, also through a group that has grown, in any order; what is left at the limit is one group
         [Fact]
         public void Merged_JoinsTheBoxesThatMeet()
