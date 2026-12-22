@@ -10,11 +10,12 @@ namespace PrintPrep.Core.Pipeline;
 
 /// <summary>
 /// The command `compare` of the comparison with other tools (tools/compare_tools.py): the same input and the same judge for every tool.
-/// `input` writes a model as the tools get it, `run` makes one of our results, `judge` judges any result against the input.
+/// `input` writes a model as our reader takes it, for the judge; `run` makes one of our results from the model itself; `judge` judges any result.
+/// The time of `run` is reading, the work and writing an STL, the same span as for the other tools.
 /// </summary>
 public static class CompareCommand
 {
-    public const string Usage = "Usage: compare input <model> <input.obj> | compare run repair|wrap|prepare <input.obj> <result.obj> | compare judge <input.obj> <result.obj>";
+    public const string Usage = "Usage: compare input <model> <input.obj> | compare run repair|wrap|prepare <model> <result.obj> | compare judge <input.obj> <result.obj>";
 
     /// <summary>What a judge row says: "" printable; "too_thin" clean and the right shape; "hidden_lost" clean, and only surface hidden inside is gone.</summary>
     public sealed record Verdict(string Reason, string NotClean, int Triangles, double Kept, double KeptFine, double VisibleKept, double NearInput, double ThinArea);
@@ -27,12 +28,11 @@ public static class CompareCommand
                 Write(Read(model), to);
                 return 0;
             case ["run", ("repair" or "wrap" or "prepare") and var way, var from, var to]:
-                DMesh3 input = Read(from);
                 // twice: the first run includes compiling the code
-                (DMesh3? result, string note, double[]? place, double first) = Timed(way, input);
-                double second = Timed(way, input).Seconds;
-                if (result != null) Write(result, to);
-                output.WriteLine(JsonSerializer.Serialize(new { ok = result != null, note, place, seconds = first, seconds_warm = second }));
+                (DMesh3? result, string note, double[]? place, double first, double work) = Timed(way, from, to + ".timed.stl");
+                (_, _, _, double second, double secondWork) = Timed(way, from, to + ".timed.stl");
+                if (result != null) Write(result, to);      // every digit, for the judge; not timed
+                output.WriteLine(JsonSerializer.Serialize(new { ok = result != null, note, place, seconds = first, work, seconds_warm = second, work_warm = secondWork }));
                 return 0;
             case ["judge", var from, var to]:
                 output.WriteLine(JsonSerializer.Serialize(Judge(Read(from), Read(to))));
@@ -55,17 +55,21 @@ public static class CompareCommand
 
     private static double Number(double v) => double.IsFinite(v) ? v : -1;   // (JSON has no NaN)
 
-    // Place: where the model is in the part, scale and move; null if it was not moved
-    private static (DMesh3? Result, string Note, double[]? Place, double Seconds) Timed(string way, DMesh3 input)
+    // Place: where the model is in the part, scale and move; null if it was not moved. Seconds: with reading and writing; Work: without
+    private static (DMesh3? Result, string Note, double[]? Place, double Seconds, double Work) Timed(string way, string from, string stl)
     {
         var sw = Stopwatch.StartNew();
+        DMesh3 input = Read(from);
+        double read = sw.Elapsed.TotalSeconds;
         (DMesh3? result, string note, double[]? place) = way switch
         {
             "repair" => RepairPipeline.Repair(input) is { Applied: true } r ? (r.Mesh, r.ResultPath.ToString(), null) : (null, "refused", null),
             "prepare" => PartPreparation.Prepare(input) is var p ? (p.Part, p.Message, [p.Scale, p.Moved.x, p.Moved.y, p.Moved.z]) : default,
             _ => Wrap(input)
         };
-        return (result, note, place, sw.Elapsed.TotalSeconds);
+        double worked = sw.Elapsed.TotalSeconds;
+        if (result != null) StandardMeshWriter.WriteFile(stl, [new WriteMesh(result)], new WriteOptions { bWriteBinary = true });
+        return (result, note, place, sw.Elapsed.TotalSeconds, worked - read);
     }
 
     private static (DMesh3?, string, double[]?) Wrap(DMesh3 input)

@@ -236,7 +236,7 @@ jobs:
           python-version: '3.12'
       - name: Install the tools (packages only)
         run: |
-          python3 -m pip install -q numpy pillow scipy networkx pymeshfix pymeshlab pytetwild pyvista trimesh open3d manifold3d
+          python3 -m pip install -q numpy==2.5.5 pillow scipy networkx pymeshfix==0.18.1 pymeshlab==2025.7.post1 pytetwild==0.4.2 pyvista trimesh==5.2.6 open3d==0.20.0 manifold3d==4.0.0
           sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends prusa-slicer libopengl0 libgl1 libegl1 > /dev/null
           dotnet build demos/PrintPrep/src/PrintPrep.Cli/PrintPrep.Cli.csproj -c Release
           { git rev-parse HEAD; nproc; grep -m1 'model name' /proc/cpuinfo; dotnet --version
@@ -255,7 +255,7 @@ jobs:
           SETS: ${{ inputs.sets }}
         run: |
           python3 demos/PrintPrep/tools/compare_tools.py run --cli demos/PrintPrep/src/PrintPrep.Cli/bin/Release/net10.0/PrintPrep.Cli \
-            --meshes "$RUNNER_TEMP/meshes" --sets "$SETS" --out "$RUNNER_TEMP/compare.jsonl"
+            --meshes "$RUNNER_TEMP/meshes" --sets "$SETS" --out "$RUNNER_TEMP/compare.jsonl" --one-thread
       - name: Report (fails if a canary is wrong)
         run: |
           set -o pipefail

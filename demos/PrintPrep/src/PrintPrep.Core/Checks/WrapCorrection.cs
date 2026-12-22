@@ -14,9 +14,9 @@ public static class WrapCorrection
     public const double BudgetSeconds = 60.0;
     /// <summary>Half a wall and a little more: a sheet becomes 0.42 mm thick.</summary>
     public const double DistanceMm = 0.525 * PrintableCheck.MinWallMm;
-    /// <summary>The size of the triangles, coarse first; the finer one follows narrow grooves.</summary>
     /// <summary>Detail of the first, coarser skin.</summary>
     public const double CoarseDetailMm = 0.25;
+    /// <summary>The size of the triangles, coarse first; the finer one follows narrow grooves.</summary>
     private static readonly double[] DetailMm = [CoarseDetailMm, 0.12];
     /// <summary>The distance is too much for the shape of a smaller part, which is tried at this size too.</summary>
     public const double SmallMm = 100.0;

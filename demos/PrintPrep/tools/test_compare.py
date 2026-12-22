@@ -133,7 +133,7 @@ class Report(unittest.TestCase):
     def test_counts(self):
         code, text = self.report("large_cap")
         self.assertEqual(code, 0)
-        self.assertIn("| meshfix | 3 | 2 | 1 | 1 | - | 1.00 | 1.0 |", text)
+        self.assertIn("| meshfix | 3 | 2 | 1 | 1 | - | 1.00 | 1.0 | - | - |", text)
         self.assertIn("not_clean (self-intersections) 1", text)
         self.assertIn("0 of 1 right", text)
 

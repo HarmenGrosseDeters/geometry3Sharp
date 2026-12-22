@@ -46,6 +46,17 @@ def read_obj(path):
     return np.array(v, float).reshape(-1, 3), np.array(f, np.int32).reshape(-1, 3)
 
 
+def read_original(path):
+    """The model as it is in the file, without our reader: every face, equal points taken as one (as the STL readers of the tools do)."""
+    import numpy as np
+    import trimesh
+    m = trimesh.load(path, process=False, force="mesh")
+    v, index = np.unique(np.asarray(m.vertices, float).reshape(-1, 3), axis=0, return_inverse=True)
+    if path.endswith((".glb", ".gltf")):        # y is up there, and z for a printer
+        v = np.stack([v[:, 0], -v[:, 2], v[:, 1]], 1)
+    return v, index.reshape(-1)[np.asarray(m.faces, np.int64).reshape(-1, 3)].astype(np.int32)
+
+
 def write_obj(path, v, f):
     with open(path, "w") as file:
         file.writelines("v %r %r %r\n" % tuple(map(float, p)) for p in v)
@@ -108,53 +119,67 @@ def wrap(pymeshlab, ms, alpha, offset):
 # --- the tools ------------------------------------------------------------------------------------------------------------------------------
 
 def tool(name, source, target):
-    """Runs one tool; prints its own time without starting Python, reading and writing."""
-    v, f = read_obj(source)
+    """Runs one tool on the original file. Its time is reading, the work and writing an STL; starting Python and loading the package are left out."""
+    stl, own_stl = target + ".timed.stl", source.endswith(".stl")
     if name.startswith("meshfix"):
         import pymeshfix
-        if name == "meshfix from file":     # the cross-check of the call with arrays: the same file as MeshFix reads it itself
-            stl = target + ".in.stl"
-            write_stl(stl, v, f)
-            start = time.perf_counter()
-            pymeshfix.clean_from_file(stl, target + ".stl")
-            seconds = time.perf_counter() - start
-            print("ROW " + json.dumps({"ok": os.path.exists(target + ".stl"), "seconds": seconds}))
-            return
-        start = time.perf_counter()
-        rv, rf = pymeshfix.clean_from_arrays(v, f, remove_smallest_components=name == "meshfix")
     elif name in ("meshlab", "cgal wrap (meshlab)"):
         import pymeshlab
+    elif name == "ftetwild":
+        import pytetwild
+    elif name != "trimesh":
+        sys.exit(f"unknown tool {name}")
+    import trimesh
+    start = time.perf_counter()
+    if name == "meshfix from file":     # MeshFix reads and writes by itself
+        if not own_stl:
+            own = target + ".in.stl"
+            write_stl(own, *read_original(source))
+            source = own
+        read = time.perf_counter()
+        pymeshfix.clean_from_file(source, target + ".stl")
+        worked = end = time.perf_counter()
+        print("ROW " + json.dumps({"ok": os.path.exists(target + ".stl"), "seconds": end - start, "work": worked - read}))
+        return
+    if name in ("meshlab", "cgal wrap (meshlab)"):
         ms = pymeshlab.MeshSet(verbose=False)
-        ms.add_mesh(pymeshlab.Mesh(v, f))
-        start = time.perf_counter()
+        if own_stl:
+            ms.load_new_mesh(source)
+        else:
+            ms.add_mesh(pymeshlab.Mesh(*read_original(source)))
+        read = time.perf_counter()
         if name == "meshlab":
             for step, options in (("meshing_remove_duplicate_vertices", {}), ("meshing_remove_duplicate_faces", {}), ("meshing_remove_null_faces", {}),
                                   ("meshing_repair_non_manifold_edges", {}), ("meshing_repair_non_manifold_vertices", {}),
                                   ("meshing_close_holes", {"maxholesize": 1000000}), ("meshing_re_orient_faces_coherently", {})):
                 ms.apply_filter(step, **options)
         else:
+            v = ms.current_mesh().vertex_matrix()
             diagonal, unit = float(((v.max(0) - v.min(0)) ** 2).sum() ** 0.5), 1 / mm_per_unit(v)
             alpha, offset = (w * unit / diagonal for w in WRAP_MM)
             wrap(pymeshlab, ms, alpha, offset)
+        worked = time.perf_counter()
         rv, rf = ms.current_mesh().vertex_matrix(), ms.current_mesh().face_matrix()
-    elif name == "ftetwild":
-        import pytetwild
-        start = time.perf_counter()
-        rv, rf = boundary_of_tets(*pytetwild.tetrahedralize(v, f, quiet=True)[:2])
-    elif name == "trimesh":
-        import trimesh
-        start = time.perf_counter()
-        m = trimesh.Trimesh(v, f, process=True, validate=True)
-        trimesh.repair.fix_winding(m)
-        trimesh.repair.fill_holes(m)
-        trimesh.repair.fix_normals(m)
-        rv, rf = m.vertices, m.faces
     else:
-        sys.exit(f"unknown tool {name}")
+        v, f = read_original(source)
+        read = time.perf_counter()
+        if name.startswith("meshfix"):
+            rv, rf = pymeshfix.clean_from_arrays(v, f, remove_smallest_components=name == "meshfix")
+        elif name == "ftetwild":
+            rv, rf = boundary_of_tets(*pytetwild.tetrahedralize(v, f, quiet=True)[:2])
+        else:
+            m = trimesh.Trimesh(v, f, process=True, validate=True)
+            trimesh.repair.fix_winding(m)
+            trimesh.repair.fill_holes(m)
+            trimesh.repair.fix_normals(m)
+            rv, rf = m.vertices, m.faces
+        worked = time.perf_counter()
+    if len(rf):
+        write_stl(stl, rv, rf)
     seconds = time.perf_counter() - start
     if len(rf):
-        write_obj(target, rv, rf)
-    print("ROW " + json.dumps({"ok": len(rf) > 0, "seconds": seconds}))
+        write_obj(target, rv, rf)       # every digit, for the judge; not timed
+    print("ROW " + json.dumps({"ok": len(rf) > 0, "seconds": seconds, "work": worked - read}))
 
 
 # --- the slicer -----------------------------------------------------------------------------------------------------------------------------
@@ -203,6 +228,8 @@ def compare_layers(v, f, images, layer_mm, pixel_mm):
     """Shares of the solid's volume that the layers miss and add, away from the outline by 2 pixels, and the worst layer. The best of the 8 orientations."""
     import numpy as np
     low, high = v.min(0), v.max(0)
+    from scipy import ndimage
+    added = {k: [] for k in range(8)}
     turned = {k: [0.0] * 5 for k in range(8)}      # missing, extra, solid, worst layer, not decided because the file is open
     boxes = [np.nonzero(m) for m in images]
     filled = [b for b in boxes if len(b[0])]
@@ -228,23 +255,30 @@ def compare_layers(v, f, images, layer_mm, pixel_mm):
             want, opened = inside_rows(v, f, z, centre[0] + grid - shift[1] * pixel_mm, centre[1] + grid - shift[0] * pixel_mm)
             use = ~near_edge(want, 2) & ~opened[:, None]
             missing, extra = (want & ~m & use).sum(), (m & ~want & use).sum()
+            added[k].append((want, m & ~want & use))
             t = turned[k]
             t[0] += missing
             t[1] += extra
             t[2] += want.sum()
             t[3] = max(t[3], (missing + extra) / max(want.sum(), 1))
             t[4] += (want & opened[:, None]).sum()
-    best = min(turned.values(), key=lambda t: t[0] + t[1])
+    which = min(turned, key=lambda k: turned[k][0] + turned[k][1])
+    best = turned[which]
     if not best[2]:
         return None
-    return {"missing": float(best[0] / best[2]), "extra": float(best[1] / best[2]), "worst_layer": float(best[3]), "open": float(best[4] / best[2]), "layers": len(images)}
+    # what was added outside of hollows that are closed all round: a filled hollow is not seen, as for the judge of the repairs
+    empty = np.pad(~np.stack([want for want, _ in added[which]]), 1, constant_values=True)
+    parts, _ = ndimage.label(empty)
+    outside = (parts == parts[0, 0, 0])[1:-1, 1:-1, 1:-1]
+    extra_outside = (np.stack([extra for _, extra in added[which]]) & outside).sum()
+    return {"missing": float(best[0] / best[2]), "extra": float(best[1] / best[2]), "extra_outside": float(extra_outside / best[2]), "worst_layer": float(best[3]), "open": float(best[4] / best[2]), "layers": len(images)}
 
 
 def slicer(source, folder, timeout):
     """PrusaSlicer's layers as pictures (its export for resin printers): they show which areas it takes for solid."""
     import numpy as np
     from PIL import Image
-    v, f = read_obj(source)
+    v, f = read_original(source)
     v = v * mm_per_unit(v)
     extent = v.max(0) - v.min(0)
     pixel = max(0.05, float(max(extent[:2])) / 400)
@@ -264,14 +298,17 @@ def slicer(source, folder, timeout):
         images = [np.array(Image.open(z.open(n)).convert("L")) > 127 for n in names]
     found = compare_layers(v, f, images, layer, pixel)
     row = {**done, **(found or {})}
-    row["reason"] = "nothing sliced" if not found else "open file" if found["open"] > 0.01 else "missing" if found["missing"] > 0.01 else "extra" if found["extra"] > 0.01 else ""
+    row["seconds"] = done["wall"]
+    row["reason"] = "nothing sliced" if not found else "open file" if found["open"] > 0.01 else "missing" if found["missing"] > 0.01 else "hollow filled" if found["extra"] > 0.01 >= found["extra_outside"] else "extra" if found["extra"] > 0.01 else ""
     return row
 
 
 # --- the run --------------------------------------------------------------------------------------------------------------------------------
 
-def timed(command, timeout, folder):
-    """In `folder`: fTetWild leaves files where it runs."""
+def timed(command, timeout, folder, one_thread=False):
+    """In `folder`: fTetWild leaves files where it runs. one_thread: held on one processor, so that every tool, whatever it is made with, has one."""
+    if one_thread:
+        command = ["taskset", "-c", "0", *command]
     before, start = resource.getrusage(resource.RUSAGE_CHILDREN), time.perf_counter()
     try:
         p = subprocess.run(command, capture_output=True, text=True, timeout=timeout, cwd=folder)
@@ -309,6 +346,7 @@ def cube(path, kind="cube"):
 
 def run(a):
     tools = a.tools.split(",") if a.tools else [*OURS, *OTHERS, SLICER]
+    import numpy as np
     cases = [("canary", "cube", None), ("canary", "broken cube", None), ("canary", "hollow cube", None)]
     for part in a.sets.split(";"):
         name, _, ids = part.partition("=")
@@ -318,22 +356,47 @@ def run(a):
     with open(a.out, "w") as out:
         for group, model, file_id in cases:
             folder = tempfile.mkdtemp()
-            source, result = os.path.join(folder, "in.obj"), os.path.join(folder, "out.obj")
+            source, original, result = os.path.join(folder, "judged.obj"), os.path.join(folder, "in.obj"), os.path.join(folder, "out.obj")
             if file_id is None:
-                cube(source, model)
+                cube(original, model)
             else:
-                mesh = next(os.path.join(a.meshes, n) for n in sorted(os.listdir(a.meshes)) if n.split(".")[0] == file_id)
-                subprocess.run([a.cli, "compare", "input", mesh, source], check=True, capture_output=True)
-            points, faces = read_obj(source)
+                original = next(os.path.join(a.meshes, n) for n in sorted(os.listdir(a.meshes)) if n.split(".")[0] == file_id)
+            try:
+                subprocess.run([a.cli, "compare", "input", original, source], check=True, capture_output=True)
+                points, faces = read_original(original)
+                ours = read_obj(source)
+            except Exception as e:
+                out.write(json.dumps({"set": group, "model": model, "unreadable": type(e).__name__}) + "\n")
+                shutil.rmtree(folder)
+                continue
             triangles, closed = len(faces), is_closed(points, faces)
+            # does our reader give the same faces and points as the file has? The judge takes ours, the second one the file
+            same = len(ours[1]) == len(faces) and len(ours[0]) == len(np.unique(faces))
+            judged_by_file = os.path.join(folder, "file.obj")
+            write_obj(judged_by_file, points, faces)
             for name in tools:
-                for old in (result, result + ".stl"):
+                first = os.path.join(folder, "first.obj")
+                for old in (result, result + ".stl", first):
                     if os.path.exists(old):
                         os.remove(old)
                 if name == SLICER:
-                    row = slicer(source, folder, a.timeout)
+                    try:
+                        row = slicer(original, folder, a.timeout)
+                    except Exception as e:
+                        row = {"ok": False, "wall": 0.0, "reason": "not judged " + type(e).__name__}
                 else:
-                    row = timed([a.cli, "compare", "run", OURS[name], source, result] if name in OURS else [*here, name, source, result], a.timeout, folder)
+                    command = [a.cli, "compare", "run", OURS[name], original, result] if name in OURS else [*here, name, original, result]
+                    alone = {}
+                    if a.one_thread:
+                        alone = timed(command, a.timeout, folder, one_thread=True)
+                        if name == "ftetwild" and alone["ok"] and os.path.exists(result):
+                            shutil.copy(result, first)
+                        for old in (result, result + ".stl"):
+                            if os.path.exists(old):
+                                os.remove(old)
+                    row = timed(command, a.timeout, folder)
+                    if a.one_thread:
+                        row["one_thread"] = {k: alone[k] for k in ("seconds", "work", "seconds_warm", "work_warm", "wall") if k in alone}
                     message = row.pop("note", "")
                     if name == "printprep prepare":
                         # judged inside, at the size and place it was brought to
@@ -342,16 +405,22 @@ def run(a):
                         row["scaled"] = "Scaled up" in message
                     elif row["ok"] and (written := next((p for p in (result, result + ".stl") if os.path.exists(p)), None)):
                         judged = timed([a.cli, "compare", "judge", source, written], 900, folder)
+                        if judged.get("Reason") not in ("", "hidden_lost") and os.path.exists(first):
+                            # fTetWild gives another result in every run: the better of its two runs counts
+                            again = timed([a.cli, "compare", "judge", source, first], 900, folder)
+                            if again.get("Reason") in ("", "hidden_lost"):
+                                judged, row["other_run"] = again, True
+                                shutil.copy(first, result)
                         row.update({k: judged[k] for k in ("Reason", "NotClean", "Triangles", "Kept", "KeptFine", "VisibleKept", "NearInput", "ThinArea") if k in judged})
                         row["reason"] = row.pop("Reason", "not judged")
                     else:
                         row["reason"] = row.get("reason") or "no result"
                 place = row.pop("place", None)
                 if name != SLICER and row["ok"] and (written := next((p for p in (result, result + ".stl") if os.path.exists(p)), None)):
-                    second = timed([sys.executable, os.path.join(os.path.dirname(here[1]), "second_judge.py"), source, written, *map(str, place or [])], 900, folder)
+                    second = timed([sys.executable, os.path.join(os.path.dirname(here[1]), "second_judge.py"), judged_by_file, written, *map(str, place or [])], 900, folder)
                     row["second"] = second.get("reason", "not judged")
                     row["second_row"] = {k: second[k] for k in ("manifold", "bad_rays", "kept", "kept_fine", "near", "thin") if k in second}
-                row = {"set": group, "model": model, "triangles": triangles, "closed": closed, "tool": name, **row}
+                row = {"set": group, "model": model, "triangles": triangles, "closed": closed, "same_as_file": same, "tool": name, **row}
                 out.write(json.dumps(row) + "\n")
                 out.flush()
                 print(group, model, name, row["reason"] or "printable", f"{row['seconds']:.2f} s" if "seconds" in row else "", flush=True)
@@ -363,7 +432,7 @@ BEST = {"MeshFix, best of its ways": ("meshfix", "meshfix all parts", "meshfix f
 
 
 def best_of(rows):
-    order = ["", "hidden_lost", "too_thin", "large_cap", "shape_added", "detail_lost", "shape_lost"]
+    order = ["", "hidden_lost", "too_thin", "large_cap", "shape_added", "detail_lost", "shape_lost", "not_clean"]
     out = []
     for group, model in dict.fromkeys((r["set"], r["model"]) for r in rows):
         for title, tools in BEST.items():
@@ -378,16 +447,18 @@ def best_of(rows):
 
 def report(path):
     with open(path) as file:
-        rows = best_of([json.loads(line) for line in file])
+        rows = [json.loads(line) for line in file]
+    unread = [r["model"] for r in rows if "unreadable" in r]
+    rows = best_of([r for r in rows if "unreadable" not in r])
     print("Counts per tool. *Right shape*: closed, clean, and nothing lost or added (thin walls or surface hidden inside may be left). *Printable*: also thick enough, "
-          "surface hidden inside does not count. A *large cap* closes an open file with much surface that is not in it: right for a missing side, wrong for a sheet.\n")
+          "surface hidden inside does not count. *Seconds*: reading the original file, the work and writing an STL, first call in the process, on all processors and on one; failed runs count. A *large cap* closes an open file with much surface that is not in it: right for a missing side, wrong for a sheet.\n")
     groups = {}
     for r in rows:
         groups.setdefault(r["set"], []).append(r)
         if r["set"] != "canary" and "closed" in r:
             groups.setdefault(r["set"] + (", closed files" if r["closed"] else ", open files"), []).append(r)
     for group, mine in groups.items():
-        print(f"### {group}: {len({r['model'] for r in mine})} files\n\n| tool | clean | right shape | closed with a large cap | printable | printable, second judge | median s | slowest s | why not |\n|---|---:|---:|---:|---:|---:|---:|---:|---|")
+        print(f"### {group}: {len({r['model'] for r in mine})} files\n\n| tool | clean | right shape | closed with a large cap | printable | printable, second judge | median s | slowest s | one thread: median s | slowest s | why not |\n|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|")
         for name in dict.fromkeys(r["tool"] for r in mine if r["tool"] != SLICER):
             t = [r for r in mine if r["tool"] == name]
             bad = ("not_clean", "no result", "refused", "timeout", "not judged", "exit")
@@ -399,15 +470,20 @@ def report(path):
                 if r["reason"]:
                     key = r["reason"] + (f" ({r['NotClean']})" if r.get("NotClean") else "")
                     why[key] = why.get(key, 0) + 1
-            seconds = [r.get("seconds_warm", r.get("seconds", r["wall"])) for r in t]
+            seconds = [r.get("seconds", r["wall"]) for r in t]
+            alone = [r["one_thread"].get("seconds", r["one_thread"].get("wall", 0)) for r in t if r.get("one_thread")]
             print(f"| {name} | {len(clean)} | {len(shape)} | {capped} | {sum(r['reason'] in ('', 'hidden_lost') for r in t)} | {sum(r.get('second') == '' for r in t) if any('second' in r for r in t) else '-'} | {statistics.median(seconds):.2f} | {max(seconds):.1f} | "
+                  + (f"{statistics.median(alone):.2f} | {max(alone):.1f} | " if alone else "- | - | ")
                   + ", ".join(f"{k} {n}" for k, n in sorted(why.items())) + " |")
         s = [r for r in mine if r["tool"] == SLICER]
         if s:
             print(f"\n{SLICER}, layers against the solid (another kind of success: it repairs nothing and says nothing about thin walls): "
                   f"{sum(r['reason'] == '' for r in s)} of {len(s)} right; median {statistics.median(r['wall'] for r in s):.1f} s, slowest {max(r['wall'] for r in s):.1f} s. "
-                  + "; ".join(f"{r['model']}: {r['reason']}" + (f" (missing {r['missing']:.1%}, extra {r['extra']:.1%}, open {r['open']:.1%})" if "missing" in r else "") for r in s if r["reason"]))
-        print()
+                  + "; ".join(f"{r['model']}: {r['reason']}" + (f" (missing {r['missing']:.1%}, extra {r['extra']:.1%}, of it outside closed hollows {r.get('extra_outside', r['extra']):.1%}, open {r['open']:.1%})" if "missing" in r else "") for r in s if r["reason"]))
+        apart = {r["model"] for r in mine if r.get("same_as_file") is False}
+        print(f"\nFiles where our reader gives other faces or points than the file has: {len(apart)} of {len({r['model'] for r in mine})}. {' '.join(sorted(apart))}\n")
+    if unread:
+        print(f"Not readable: {' '.join(unread)}\n")
     twice = [r for r in rows if "second" in r and r["tool"] not in BEST]
     apart = [r for r in twice if (r["reason"] in ("", "hidden_lost")) != (r["second"] == "")]
     if twice:
@@ -428,6 +504,7 @@ def main():
     r = sub.add_parser("run")
     for name in ("--cli", "--meshes", "--sets", "--out"):
         r.add_argument(name, required=True)
+    r.add_argument("--one-thread", action="store_true", help="time every tool a second time on one processor")
     r.add_argument("--tools", default="")
     r.add_argument("--timeout", type=float, default=300)
     sub.add_parser("report").add_argument("rows")
