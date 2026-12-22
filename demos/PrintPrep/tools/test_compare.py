@@ -23,7 +23,7 @@ class Layers(unittest.TestCase):
 
     def solid(self):
         with tempfile.TemporaryDirectory() as d:
-            c.cube(os.path.join(d, "a.obj"), False)
+            c.cube(os.path.join(d, "a.obj"))
             v, f = c.read_obj(os.path.join(d, "a.obj"))
         # an L: two overlapping boxes, not symmetric
         return np.concatenate([v * [1, 2, 0.5], v * [1.5, 0.4, 0.5] + [2, 0, 0]]), np.concatenate([f, f + 8])

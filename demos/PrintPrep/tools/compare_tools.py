@@ -22,8 +22,9 @@ import time
 import zipfile
 
 OURS = {"printprep repair": "repair", "printprep wrap": "wrap", "printprep prepare": "prepare"}
-# what the two test cubes have to give, or the run is invalid: the repair closes the missing side, which the judge calls a large cap
-CANARY = {("broken cube", "printprep repair"): "large_cap"}
+# what the test cubes have to give, or the run is invalid: the repair closes the missing side, which the judge calls a large cap,
+# and the closed skin around a hollow cube leaves the hollow out
+CANARY = {("broken cube", "printprep repair"): "large_cap", ("hollow cube", "printprep wrap"): "hidden_lost"}
 OTHERS = ["meshfix", "meshfix all parts", "meshfix from file", "meshlab", "cgal wrap (meshlab)", "ftetwild", "trimesh"]
 SLICER = "prusaslicer"
 WALL_MM = 0.4
@@ -280,14 +281,17 @@ def timed(command, timeout, folder):
     return row
 
 
-def cube(path, broken):
-    """A cube of 20 mm; broken: one side is missing and a bar crosses it."""
+def cube(path, kind="cube"):
+    """A cube of 20 mm; broken: one side is missing and a bar crosses it; hollow: with an empty cube of 12 mm inside."""
     import numpy as np
     def box(lo, hi):
         v = np.array([[(lo, hi)[(i >> a) & 1][a] for a in range(3)] for i in range(8)], float)
         return v, np.array([[0, 2, 1], [1, 2, 3], [4, 5, 6], [5, 7, 6], [0, 1, 4], [1, 5, 4], [2, 6, 3], [3, 6, 7], [0, 4, 2], [2, 4, 6], [1, 3, 5], [3, 7, 5]])
     v, f = box((0, 0, 0), (20, 20, 20))
-    if broken:
+    if kind == "hollow cube":
+        w, g = box((4, 4, 4), (16, 16, 16))
+        v, f = np.concatenate([v, w]), np.concatenate([f, g[:, ::-1] + 8])
+    if kind == "broken cube":
         w, g = box((-5, 8, 8), (25, 12, 12))
         v, f = np.concatenate([v, w]), np.concatenate([f[2:], g + 8])
     write_obj(path, v, f)
@@ -295,7 +299,7 @@ def cube(path, broken):
 
 def run(a):
     tools = a.tools.split(",") if a.tools else [*OURS, *OTHERS, SLICER]
-    cases = [("canary", "cube", None), ("canary", "broken cube", None)]
+    cases = [("canary", "cube", None), ("canary", "broken cube", None), ("canary", "hollow cube", None)]
     for part in a.sets.split(";"):
         name, _, ids = part.partition("=")
         cases += [(name, i, i) for i in ids.replace(" ", "").split(",") if i]
@@ -306,7 +310,7 @@ def run(a):
             folder = tempfile.mkdtemp()
             source, result = os.path.join(folder, "in.obj"), os.path.join(folder, "out.obj")
             if file_id is None:
-                cube(source, model.startswith("broken"))
+                cube(source, model)
             else:
                 mesh = next(os.path.join(a.meshes, n) for n in sorted(os.listdir(a.meshes)) if n.split(".")[0] == file_id)
                 subprocess.run([a.cli, "compare", "input", mesh, source], check=True, capture_output=True)
