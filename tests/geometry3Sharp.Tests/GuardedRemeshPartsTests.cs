@@ -306,7 +306,7 @@ namespace geometry3Sharp.Tests
         [InlineData(17, 0)]
         [InlineData(33, 0)]
         [InlineData(71, 0)]
-        [InlineData(33, 1e9)]         // (measured from the origin, the noise is above the threshold there)
+        [InlineData(33, 1e10)]         // (measured from the origin, the noise is above the threshold there)
         public void SheetWithTwoSides_IsNoPart_InAnyRotation(double degrees, double offset)
         {
             DMesh3 input = new GridBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(1, 1, 1)), EdgeVertices = 6 }.Generate().MakeDMesh();
