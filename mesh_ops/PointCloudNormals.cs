@@ -38,6 +38,10 @@ namespace gs
     /// self-intersections; otherwise a coarser Alpha is tried (Alpha chosen by the class, up to MaxEscalations times), and then the status is WrapFailed. DegenerateCount tells how many
     /// points have a zero normal also when the run is a Success.
     ///
+    /// A point farther than 0.9 Alpha from the wrap is not confident: the wrap did not reach it, so its probes can agree on the
+    /// wrong side (a narrow gap beside a wall). This catches walls thicker than that limit only: beside a gap that the wrap
+    /// bridges, a thinner wall can still end as Success with wrong signs on the faces at the gap (#3428).
+    ///
     /// Limits: a surface that is not the boundary of a solid has no outside (an open sheet, a wall thinner than about
     /// 2 * (Alpha + Offset) * ProbeFactor); its points are reported as not confident. Holes larger than Alpha that the wrap enters
     /// make the points near them not confident. Normals of points whose neighbourhood is degenerate (coincident or collinear
@@ -326,6 +330,7 @@ namespace gs
                 else if (plus == InsideStatus.Inside && minus == InsideStatus.Outside) { normals[i] = -normals[i]; confident[i] = true; }
                 else ambiguous.Add(i);
             }
+            RejectFarFromWrap(tree, pts, ids, confident, options);
             if (ambiguous.Count > 0) {
                 Vector3d[] amb = ambiguous.Select(i => pts[i]).ToArray();
                 NearestPointResult[] near = new NearestPointResult[amb.Length];
@@ -337,6 +342,24 @@ namespace gs
                 }
             }
         }
+
+        // The probes speak for a point only if the wrap comes near it. A point behind a gap that the wrap bridges lies inside the wrap,
+        // and can pass both probes with the wrong sign: the outer one ends in the body across the gap and the inner one leaves
+        // through the point's own thin wall (#3428). Alpha is at least 6.5 NoiseSigma (the condition), so noisy points stay within
+        // reach. A wall thinner than the limit is not caught. The sign is not changed.
+        void RejectFarFromWrap(DMeshAABBTree3 tree, Vector3d[] pts, int[] ids, bool[] confident, BatchOptions options)
+        {
+            double limit = WrapReachInAlpha * UsedAlpha;
+            int[] check = ids.Where(i => confident[i]).ToArray();
+            if (check.Length == 0) return;
+            NearestPointResult[] near = new NearestPointResult[check.Length];
+            MeshBatchQueries.NearestPointBatch(tree, check.Select(i => pts[i]).ToArray(), near, null, options);
+            for (int j = 0; j < check.Length; ++j)
+                if (!(near[j].Point.Distance(pts[check[j]]) <= limit))
+                    confident[check[j]] = false;
+        }
+
+        const double WrapReachInAlpha = 0.9;
 
         static Vector3d CanonicalSign(Vector3d v)
         {

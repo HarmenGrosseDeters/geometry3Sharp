@@ -78,6 +78,43 @@ namespace geometry3Sharp.Tests
             Assert.Equal(pts.Count, pn.ConfidentCount);
         }
 
+        // two slabs with a narrow gap: a point on a face at the gap passes the two probes with the wrong sign (the outer one ends in
+        // the other slab, the inner one behind its own wall). The run must not be a Success (#3428: Success with 40 % wrong)
+        [Theory]
+        [InlineData(0.045, 0.012)]
+        [InlineData(0.06, 0.03)]
+        [InlineData(0.09, 0.045)]
+        public void SlabsWithNarrowGap_AreNotASuccess(double thickness, double gap)
+        {
+            var rnd = new Random(1);
+            var pts = new List<Vector3d>();
+            var truth = new List<Vector3d>();
+            Slab(rnd, 0, thickness, 10000, pts, truth);
+            Slab(rnd, thickness + gap, thickness, 10000, pts, truth);
+            var pn = new PointCloudNormals(pts);
+            Assert.False(pn.Compute());
+            int wrong = Enumerable.Range(0, pts.Count).Count(i => pn.Normals[i].Dot(truth[i]) < 0);
+            Assert.True(pn.Status == PointCloudNormals.NormalsStatus.AmbiguousOrientation, $"{pn.Status} with {wrong} of {pts.Count} signs wrong");
+        }
+
+        // points uniform by area on the box [0,1] x [0,1] x [z, z + thickness], with the outward face normals
+        static void Slab(Random rnd, double z, double thickness, int count, List<Vector3d> pts, List<Vector3d> normals)
+        {
+            var min = new Vector3d(0, 0, z);
+            var size = new Vector3d(1, 1, thickness);
+            double[] area = { size.y * size.z, size.x * size.z, size.x * size.y };
+            for (int i = 0; i < count; ++i) {
+                double pick = rnd.NextDouble() * (area[0] + area[1] + area[2]);
+                int axis = pick < area[0] ? 0 : pick < area[0] + area[1] ? 1 : 2;
+                bool high = rnd.Next(2) == 1;
+                var p = min + new Vector3d(rnd.NextDouble() * size.x, rnd.NextDouble() * size.y, rnd.NextDouble() * size.z);
+                p[axis] = min[axis] + (high ? size[axis] : 0);
+                var n = Vector3d.Zero;
+                n[axis] = high ? 1 : -1;
+                pts.Add(p); normals.Add(n);
+            }
+        }
+
         // Guide claim: terrain-and-pointclouds#point-clouds
         [Fact]
         public void OpenSheet_IsReportedNotGuessed()
