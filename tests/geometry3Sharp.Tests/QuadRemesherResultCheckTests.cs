@@ -140,9 +140,11 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void RetryNotClean_IsForClosedInputsOnly()
         {
-            DMesh3 m = Plate();
+            DMesh3 m = Sphere();
             m.RemoveTriangle(m.TriangleIndices().First());
-            QuadRemesher q = Retry(m, Folding(m), 1e-9);
+            double first = Run(m, 0.3, QuadResultCheckMode.Report).ResultDistance, finer = 0.75 * Run(m, 0.225, QuadResultCheckMode.Report).ResultDistance;
+            Assert.True(finer < first);   // (a finer run would be clean at this limit)
+            QuadRemesher q = Retry(m, 0.3, 0.5 * (first + finer));
             Assert.True(q.Status == QuadRemeshStatus.NotClean && q.FinerScale == 1, q.Status + " " + q.FinerScale);
         }
 
