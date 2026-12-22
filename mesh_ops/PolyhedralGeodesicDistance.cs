@@ -246,7 +246,7 @@ namespace g3
             // an origin that close to a vertex looks "on the line" of edges through it, and rule 4 drops the whole fan behind that vertex.
             // Every emission is a path on the surface, so this only adds cover
             double thin = DropHeight * cEps;
-            bool hasThin = false;
+            hasThin = false;
             foreach (int t in Mesh.TriangleIndices()) {
                 Index3i tri = Mesh.GetTriangle(t);
                 Vector3d a = InFrame(Mesh.GetVertex(tri.a)), b = InFrame(Mesh.GetVertex(tri.b)), c = InFrame(Mesh.GetVertex(tri.c));
@@ -354,11 +354,13 @@ namespace g3
                 double L = reached && chord && (RecordStopState || (candidate && !keep)) ? ChordLower(v) : double.NaN;
                 if (RecordStopState) { ReachedAtStop[v] = reached ? Up(dist[v]) : double.NaN; XiAtStop[v] = reached ? Up(xiV[v]) : double.NaN; CovAtStop[v] = reached ? Up(cov[v]) : double.NaN; ChordAtStop[v] = Up(L); }
                 if (candidate && !keep && chord) keep = IsChordFinal(dist[v], L, cEps);
-                if (keep) { Distance[v] = Up(dist[v]); NearestSource[v] = root[v]; }
+                // (next to thin triangles a value is kept only within the bound that a complete run answers with, #3306)
+                if (keep && (!hasThin || Math.Max(xiV[v], cov[v]) <= ThinBoundLimit * extent)) { Distance[v] = Up(dist[v]); NearestSource[v] = root[v]; }
             }
         }
 
         int[] sources;
+        bool hasThin;       // a triangle of this run has a height below the arithmetic's resolution (#3306)
         // the chord rule tests every source: a run with more sources keeps by the keep test alone (the cost is one pass over the reached vertices per source)
         internal const int ChordSourceLimit = 64;
 

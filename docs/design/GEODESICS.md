@@ -1323,6 +1323,8 @@ start. An emission is a set of paths on the surface, so R is unaffected; C gains
 non-integer coordinates, review of #3309). So a mesh with such a triangle whose largest bound exceeds ThinBoundLimit = 1e-4 of the extent is
 refused (`DegenerateTriangles`): every wrong value measured had a bound above 1e-2, right answers on the real models with such triangles are below
 1e-5. The bound is published as `MaxErrorBound`.
+A run that ends `WindowLimit` keeps, on such a mesh, only the values whose bound is within the same limit. The extra emissions need windows, so some runs that
+were `Ok` end `WindowLimit` at the same budget.
 
 *(d) Vertex pins (rule 2, addition).* At a clip end pinned at a vertex p, rule 2 (c)'s angle term `4 cEps / R` is dropped when the wedge it covers is covered otherwise. The pinned ends are:
 - an end snapped to the split vertex;

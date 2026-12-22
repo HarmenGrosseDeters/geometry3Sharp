@@ -55,6 +55,21 @@ namespace geometry3Sharp.Tests
             Assert.True(ok >= 15, $"{ok} sources answered");
         }
 
+        static DMesh3 NarrowSheet(System.Random rnd)
+        {
+            var xs = new double[rnd.Next(4, 7)]; var ys = new double[rnd.Next(3, 6)];
+            for (int i = 1; i < xs.Length; ++i) xs[i] = xs[i - 1] + System.Math.Round(0.3 + rnd.NextDouble(), 2);
+            for (int i = 1; i < ys.Length; ++i) ys[i] = ys[i - 1] + System.Math.Round(0.3 + rnd.NextDouble(), 2);
+            for (int k = rnd.Next(1, 3); k > 0; --k) {
+                double gap = new[] { 5e-15, 1e-14, 2e-14, 1e-13 }[rnd.Next(4)];
+                double[] a = rnd.Next(2) == 0 ? xs : ys;
+                int i = rnd.Next(1, a.Length - 1);
+                a[i + 1] = a[i] + gap;
+                if (i + 2 < a.Length && a[i + 2] <= a[i + 1]) a[i + 2] = a[i + 1] + 0.5;
+            }
+            return Grid(xs, ys);
+        }
+
         // random flat sheets with narrow columns and rows (the pattern of the review of #3309): an Ok run has the straight lines, the rest is refused
         [Fact]
         public void RandomNarrowSheets_NeverOkWithAWrongDistance()
@@ -62,17 +77,7 @@ namespace geometry3Sharp.Tests
             var rnd = new System.Random(11);
             int ok = 0, refused = 0;
             for (int it = 0; it < 150; ++it) {
-                var xs = new double[rnd.Next(4, 7)]; var ys = new double[rnd.Next(3, 6)];
-                for (int i = 1; i < xs.Length; ++i) xs[i] = xs[i - 1] + System.Math.Round(0.3 + rnd.NextDouble(), 2);
-                for (int i = 1; i < ys.Length; ++i) ys[i] = ys[i - 1] + System.Math.Round(0.3 + rnd.NextDouble(), 2);
-                for (int k = rnd.Next(1, 3); k > 0; --k) {
-                    double gap = new[] { 5e-15, 1e-14, 2e-14, 1e-13 }[rnd.Next(4)];
-                    double[] a = rnd.Next(2) == 0 ? xs : ys;
-                    int i = rnd.Next(1, a.Length - 1);
-                    a[i + 1] = a[i] + gap;
-                    if (i + 2 < a.Length && a[i + 2] <= a[i + 1]) a[i + 2] = a[i + 1] + 0.5;
-                }
-                DMesh3 m = Grid(xs, ys);
+                DMesh3 m = NarrowSheet(rnd);
                 var g = new PolyhedralGeodesicDistance(m);
                 for (int s = 0; s < m.VertexCount; s += 3) {
                     PolyhedralGeodesicStatus st = g.Compute(new[] { s });
@@ -86,6 +91,41 @@ namespace geometry3Sharp.Tests
                 }
             }
             Assert.True(ok >= 700 && refused >= 100, $"ok {ok}, refused {refused}");
+        }
+
+        // the overshoot bound cov counts in the refusal: the xi of this source's run alone is within the limit
+        [Fact]
+        public void OvershootBound_Refuses()
+        {
+            var rnd = new System.Random(11);
+            for (int it = 0; it < 9; ++it) NarrowSheet(rnd);
+            var g = new PolyhedralGeodesicDistance(NarrowSheet(rnd));
+            Assert.Equal(PolyhedralGeodesicStatus.DegenerateTriangles, g.Compute(new[] { 0 }));
+        }
+
+        // a run stopped by MaxWindows keeps only values it would answer with
+        [Fact]
+        public void WindowLimit_KeptValuesAreRight()
+        {
+            var rnd = new System.Random(11);
+            int stopped = 0, kept = 0;
+            for (int it = 0; it < 150; ++it) {
+                DMesh3 m = NarrowSheet(rnd);
+                foreach (long budget in new long[] { 10, 20, 40, 80 }) {
+                    var g = new PolyhedralGeodesicDistance(m) { MaxWindows = budget };
+                    for (int s = 0; s < m.VertexCount; s += 3) {
+                        if (g.Compute(new[] { s }) != PolyhedralGeodesicStatus.WindowLimit) continue;
+                        ++stopped;
+                        foreach (int v in m.VertexIndices()) {
+                            if (double.IsNaN(g.Distance[v])) continue;
+                            ++kept;
+                            double d = (m.GetVertex(v) - m.GetVertex(s)).Length;
+                            Assert.True(System.Math.Abs(g.Distance[v] - d) <= 1e-6, $"sheet {it}, source {s}, budget {budget}, vertex {v}: {g.Distance[v]} instead of {d}");
+                        }
+                    }
+                }
+            }
+            Assert.True(stopped >= 1000 && kept >= 2000, $"stopped {stopped}, kept {kept}");
         }
 
         // two sheets of the review that ended Ok too short (by 2.3e-3 and 5.6e-3); master's answers were too long resp. a refusal
