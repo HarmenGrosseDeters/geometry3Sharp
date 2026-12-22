@@ -72,6 +72,8 @@ static class FairProbe {
      return new[]{mean/(2*N)/D,max/D,nd/N,inA}; }
   string F(double[] a)=>$"mean {a[0]:F4} max {a[1]:F3} nrm {a[2]:F1} dih {a[3]:F0}";
   row[key+"_f_kept"]=kept; row[key+"_f_inner"]=iok; row[key+"_f_innerWhy"]=iok?"":"no inner fill"; row[key+"_f_loop"]=l.Vertices.Length; row[key+"_f_inClean"]=iok?MeshRobustRepair.NotCleanReason(inner,true):"-"; if(inTris!=null) row[key+"_f_IN"]=M(inner,inTris);
+  { var N=new DMesh3(p); var ln=new MeshBoundaryLoops(N).Loops[0]; var sw1=Stopwatch.StartNew(); var fn=new SmoothedHoleFill(N,ln){TargetEdgeLength=e,ConstrainToHoleInterior=true,RefineAndFair=true}; bool nok=fn.Apply(); double t1=sw1.Elapsed.TotalMilliseconds; var N2=new DMesh3(p); var l2=new MeshBoundaryLoops(N2).Loops[0]; sw1.Restart(); new SmoothedHoleFill(N2,l2){TargetEdgeLength=e,ConstrainToHoleInterior=true}.Apply(); double t2=sw1.Elapsed.TotalMilliseconds;
+    row[key+"_f_NEW"]=nok?M(N,fn.FillTriangles):null; row[key+"_f_NEWfaired"]=fn.RefinedAndFaired; row[key+"_f_NEWclean"]=nok?MeshRobustRepair.NotCleanReason(N,true):"-"; row[key+"_f_NEWms"]=t1; row[key+"_f_OFFms"]=t2; }
   if(!lok){row[key+"_f_liepa"]=false; return;}
   var a0=M(T,lf.FillTriangles); 
   var B=new DMesh3(p); var bf=new BiharmonicHoleFill(B,new MeshBoundaryLoops(B).Loops[0]){MaxFillTriangles=200000}; bool bok=bf.Apply(); double[] ab=bok?M(B,bf.FillTriangles):null;

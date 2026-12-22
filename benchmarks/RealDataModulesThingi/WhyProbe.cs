@@ -146,8 +146,8 @@ static class RefusalProbe
     {
         c = new DMesh3(punched);
         var fill = new SmoothedHoleFill(c, new MeshBoundaryLoops(c).Loops[0]) { TargetEdgeLength = edge, ConstrainToHoleInterior = constrained, startFromLiepa = start };
-        if (log != null) SmoothedHoleFill.ProbeAttempt = (i, n, sound, m, tris) => log.Add($"{(i >= 2 * n ? "liepa kept" : i >= n ? "liepa start " + (i - n) : "fan start " + i)}: {(sound ? "sound" : "refused")} {Reason(m, tris)}");
-        try { ok = fill.Apply(); } finally { SmoothedHoleFill.ProbeAttempt = null; }
+        // = (i, n, sound, m, tris) => log.Add($"{(i >= 2 * n ? "liepa kept" : i >= n ? "liepa start " + (i - n) : "fan start " + i)}: {(sound ? "sound" : "refused")} {Reason(m, tris)}");
+        try { ok = fill.Apply(); } finally { }
         return fill;
     }
 
