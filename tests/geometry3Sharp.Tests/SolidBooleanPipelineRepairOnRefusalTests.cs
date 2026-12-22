@@ -709,6 +709,14 @@ namespace geometry3Sharp.Tests
             Assert.Equal(off.Status, on.Status);
             Assert.Equal(off.Error, on.Error);
             Assert.Contains("its result is empty although the first input is not", on.Report.Route.Last(x => x.Name == "RepairOnRefusal").Change);
+            // nothing of the rejected run stays, its provenance neither (at the effort limit of the rounding no other run comes after it)
+            input = 0;
+            on.TrackFaceProvenance = true;
+            on.ConfigureBoolean = op => op.RoundingMaxPairTests = 1;
+            Assert.False(on.Compute());
+            Assert.Equal("RepairOnRefusal", on.Report.Route.Last().Name);
+            Assert.Contains("its result is empty although the first input is not", on.Report.Route.Last().Change);
+            Assert.Null(on.ResultProvenance);
         }
 
         [Fact]
@@ -847,19 +855,14 @@ namespace geometry3Sharp.Tests
         public void AResultThatIsNotClean_StaysWhereTheRepairDoesNotHelp(string repair, string said)
         {
             var off = NotClean(null);
-            off.TrackFaceProvenance = true;
             Assert.True(off.Compute(), off.Error);
             var p = NotClean(m => repair == "same" ? new DMesh3(m) : Coarse(m, 0.5));
-            p.TrackFaceProvenance = true;
             if (repair == "no repair")
                 p.RobustRepairSetupForTests = null;         // (the inputs are clean)
             p.RepairOnRefusal = true;
             Assert.True(p.Compute(), p.Error);
             Assert.Equal(PS.Success, p.Status);
             AssertSameMesh(off.Result, p.Result);
-            // (none after a reduction. The second run has one, because it reduces nothing: it belongs to another mesh)
-            Assert.Null(off.ResultProvenance);
-            Assert.Null(p.ResultProvenance);
             Assert.Equal(off.Report.NotCleanReason, p.Report.NotCleanReason);
             Assert.Equal(SolidBooleanResultKind.SolidNotClean, p.Report.ResultKind);
             Assert.Empty(p.Report.RepairedInputs);

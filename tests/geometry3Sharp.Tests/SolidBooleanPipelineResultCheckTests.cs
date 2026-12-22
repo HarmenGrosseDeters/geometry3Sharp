@@ -180,6 +180,43 @@ namespace geometry3Sharp.Tests
             Assert.True(Run(a, tool, Ops.Union, Exact(body, tool, Ops.Union)).Exceeds(0.01));
         }
 
+        // parts that are open by themselves share a box only where they meet: two of them far apart get their points each
+        [Fact]
+        public void ALostPart_IsSeen_WhereOpenPartsAreFarApart()
+        {
+            DMesh3 body = Box(-.5, -.5, -.5, .5, .5, .5), far = Sphere(8, 0), tool = Box(-.2, -.2, .5, .2, .2, 1.5);
+            double lost = Invariance.Volume(far), share = lost / (1 + lost + .16);
+            MeshTransforms.Translate(far, new Vector3d(1000, 1000, 1000));
+            Assert.InRange(Run(Soup(Join(body, far), 1e-9), tool, Ops.Union, Exact(body, tool, Ops.Union), max: 0).Share, share * 0.8, share * 1.2);
+        }
+
+        // a first round without a point in the solid is not the end: the later rounds find some
+        [Fact]
+        public void AThinSolid_GetsMoreRounds()
+        {
+            DMesh3 bar = Box(0, 0, 0, 4, .02, .02), quarter = Box(0, 0, 0, 1, .02, .02);
+            foreach (DMesh3 m in new[] { bar, quarter })
+                MeshTransforms.Rotate(m, Vector3d.Zero, Quaterniond.AxisAngleD(new Vector3d(1, -2, 1).Normalized, 50));
+            Check c = Run(bar, Box(10, 0, 0, 11, 1, 1), Ops.Difference, quarter);
+            Assert.True(c.Wrong > 0, c.Solid + " " + c.Wrong);
+            Assert.True(c.Exceeds(0.01));
+        }
+
+        [Fact]
+        public void PartsOf_AreTakenByPosition_OrientedAndMeasuredFromTheirCentre()
+        {
+            DMesh3 box = Box(1000, 0, 0, 1001, 1, 1), hole = Box(2000, 0, 0, 2001, 1, 1);
+            for (int t = 0; t < 5; ++t)
+                box.ReverseTriOrientation(t);
+            hole.RemoveTriangle(0);
+            var parts = Check.PartsOf(Soup(Join(box, hole)));
+            Assert.Equal(new[] { 12, 11 }, parts.Select(p => p.triangles));
+            Assert.Equal(1.0, parts[0].volume, 9);
+            Assert.Equal(11 / 12.0, parts[1].volume, 9);
+            Assert.Equal(1000.0, parts[0].box.Min.x);
+            Assert.Equal(2001.0, parts[1].box.Max.x);
+        }
+
         [Fact]
         public void Pipeline_ASoupThatLosesAPart_IsMarked()
         {

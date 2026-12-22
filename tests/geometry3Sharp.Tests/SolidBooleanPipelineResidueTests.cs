@@ -191,6 +191,18 @@ namespace geometry3Sharp.Tests
             Assert.True(loses(0));
             Assert.True(loses(0.9 * op.Rounding.MaxLength));
             Assert.False(loses(1.1 * op.Rounding.MaxLength));
+            // a piece inside the box of a part, up to the same bound: it counts by its volume
+            info.MeasuredVolume = 0.02;
+            Func<double, bool> inside = by => SolidBooleanPipeline.LosesASolidOf(new List<DMesh3> { Box(5 + by, 5, 5, 6, 6, 7) }, op.Rounding);
+            Assert.False(inside(0));
+            info.MeasuredVolume = -0.03;
+            Assert.True(inside(0));
+            Assert.True(inside(0.9 * op.Rounding.MaxLength));
+            Assert.False(inside(1.1 * op.Rounding.MaxLength));
+            // a loose triangle encloses nothing that could be lost
+            var loose = new DMesh3();
+            loose.AppendTriangle(loose.AppendVertex(new Vector3d(4, 4, 4)), loose.AppendVertex(new Vector3d(8, 8, 4)), loose.AppendVertex(new Vector3d(8, 8, 8)));
+            Assert.False(SolidBooleanPipeline.LosesASolidOf(new List<DMesh3> { loose }, op.Rounding));
         }
 
         // a thin part of an input that the tool cuts in two is lost in two pieces, each smaller than the part (also where the file stores loose triangles, or is refused for a flip first)
