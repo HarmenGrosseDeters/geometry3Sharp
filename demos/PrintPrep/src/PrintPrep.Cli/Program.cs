@@ -9,6 +9,7 @@ using PrintPrep.Core.Reporting;
 using PrintPrep.Core.Slicing;
 
 string command = args.Length > 0 ? args[0].ToLowerInvariant() : "canary";
+if (command == "prepare") return PrepareCommand.Run(args[1..], Console.Out, Console.Error);   // the tool itself: needs no registered run
 string? manifestPath = GetArg(args, "--manifest") ?? PreregistrationConfig.FindDefaultPath();
 if (manifestPath == null)
 {
@@ -31,7 +32,7 @@ return command switch
 
 static int UnknownCommand(string command)
 {
-    Console.Error.WriteLine($"Unknown command '{command}'. Supported: canary, smoke, run-stage1, run-stage2, read-check, inscribed-canary");
+    Console.Error.WriteLine($"Unknown command '{command}'. Supported: prepare, canary, smoke, run-stage1, run-stage2, read-check, inscribed-canary");
     return 2;
 }
 

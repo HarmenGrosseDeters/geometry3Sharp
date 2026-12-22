@@ -36,6 +36,8 @@ namespace gs
             bool result = computeRoute0(total);
             if (!result)
                 result = conflictRetry(total);
+            if (!result)
+                result = repairRetry(total);
             // (the helper ran in the run that is not the result too, eg before the fallback)
             Report.SheetExtensionMilliseconds = sheetExtMs;
             return result;

@@ -27,10 +27,12 @@ serial (study, section 2a: queries, Delaunay and bookkeeping a third each).
    the existing stamp / label test are dropped as today (they count towards W). A gate whose inside cell c already has a gate in
    the round is deferred without an evaluation: after the first gate of c, c is carved or replaced in almost every case,
    so the second would be deferred after its evaluation anyway (deferring is always allowed: it only changes the queue
-   order). (A key band, admitting a gate only while
+   order). A gate postponed by the narrow-passage guard ([paper notes](ALPHA_WRAP_PAPER_NOTES.md) section 9; key −1/Φ, below all others) goes back and
+   ends the pop if the round holds an ordinary gate, so a round has one kind only. A round of postponed gates (more than one only with 128 or
+   more in the queue) decides all of them against the same state; the serial loop would first carve what the first one opens. (A key band, admitting a gate only while
    its key is at least a fraction of the round's first key, was measured and dropped: section 5.)
 2. **Evaluate** (parallel, read only): for every gate of the round, against the triangulation as it is at the start of
-   the round: the Phi(f) re-check, the dual edge, rule 1, the touch test, rule 2, and for a gate that inserts a point p
+   the round: the Phi(f) re-check, the dual edge, rule 1, the touch test, rule 2, the narrow-passage guard (oracle queries on the input only, so R(g) is unchanged), and for a gate that inserts a point p
    the conflict region of p (the cavity: the cells whose circumsphere strictly contains p, grown to be star-shaped as in
    `Delaunay3.Insert`) with its boundary facets and their outer neighbours, and the TooClose / Failed / Outside checks of
    `Insert`. Each gate's result is written to its own slot; nothing shared is written (section 4.2).

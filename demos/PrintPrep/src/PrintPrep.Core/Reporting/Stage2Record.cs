@@ -253,9 +253,13 @@ public sealed class Stage2Record
     [JsonPropertyName("not_printable_wrapped_reason")]
     public string? NotPrintableWrappedReason { get; set; }
 
-    // whether the wrap keeps what is visible of the input: a cross-check, no part of the verdict
+    // whether the wrap keeps what is visible of the input and passes every other limit: a cross-check, no part of the verdict
     [JsonPropertyName("wrapped_visible_kept")]
     public bool? WrappedVisibleKept { get; set; }
+
+    // the same, with what is visible from only a few of 2048 directions
+    [JsonPropertyName("wrapped_visible_kept_strict")]
+    public bool? WrappedVisibleKeptStrict { get; set; }
 
     // the same at 100 mm, for a smaller part that the wrap could not help at its own size
     [JsonPropertyName("printable_scaled_wrapped")]
@@ -266,6 +270,9 @@ public sealed class Stage2Record
 
     [JsonPropertyName("scaled_wrapped_visible_kept")]
     public bool? ScaledWrappedVisibleKept { get; set; }
+
+    [JsonPropertyName("scaled_wrapped_visible_kept_strict")]
+    public bool? ScaledWrappedVisibleKeptStrict { get; set; }
 
     [JsonPropertyName("wrap_seconds")]
     public double? WrapSeconds { get; set; }

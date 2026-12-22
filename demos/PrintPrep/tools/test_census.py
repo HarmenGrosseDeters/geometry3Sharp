@@ -63,12 +63,13 @@ class PrintableSectionTests(unittest.TestCase):
         rows += [row(8, False, "shape_lost", printable_wrapped=True), row(9, False, "shape_lost", printable_wrapped=False, printable_scaled_wrapped=True),
                  row(10, False, "shape_lost", printable_wrapped=False, not_printable_wrapped_reason="shape_lost", wrapped_visible_kept=True),
                  row(11, False, "too_thin", printable_scaled=True, printable_wrapped=False, not_printable_wrapped_reason="shape_lost", wrapped_visible_kept=True)]
+        rows.append(row(12, False, "shape_lost", printable_wrapped=False, wrapped_visible_kept=False, scaled_wrapped_visible_kept=True, scaled_wrapped_visible_kept_strict=True))
         text = census.printable_section(rows, ["5"])
-        self.assertIn("also at 100 mm): 3 / 11", text)
-        self.assertIn("or the skin: 7 / 11", text)
-        self.assertIn("**A, printable as a solid part: 1 / 11", text)
-        self.assertIn("scaling or thickening: 5 / 11", text)
-        self.assertIn("not judged): 1\n", text)
+        self.assertIn("also at 100 mm): 3 / 12", text)
+        self.assertIn("or the skin: 7 / 12", text)
+        self.assertIn("**A, printable as a solid part: 1 / 12", text)
+        self.assertIn("scaling or thickening: 5 / 12", text)
+        self.assertIn("seen from 64 directions: 2; from 2,048 directions: 1\n", text)
         self.assertNotIn("C1", census.printable_section([row(1)], []))
 
     def test_web_files_that_are_no_solids_are_counted_apart(self):
