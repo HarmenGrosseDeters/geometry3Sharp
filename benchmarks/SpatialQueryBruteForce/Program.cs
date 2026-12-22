@@ -12,7 +12,7 @@ using System.Text;
 using g3;
 using gs;
 
-class Kind { public int N, Bad; public double TreeMs, BruteMs; public string Example; }
+class Kind { public int N, Bad; public double TreeMs, BruteMs; public string Example; public List<Func<object>> Calls = new List<Func<object>>(); }
 
 static class Program
 {
@@ -21,15 +21,30 @@ static class Program
     static double windingBuildMs, fastBuildMs;
 
     // done: work on an answer that is not part of the query (sorting, checking), applied to both outside the stopwatch
-    static void Compare(string name, Func<object> tree, Func<object> brute, Func<object, object, bool> same, Func<object, object> damage, Func<object, object> done = null)
+    // once: time this call itself (a long one, run once); otherwise TimeStructures() times the structure's calls afterwards
+    static void Compare(string name, Func<object> tree, Func<object> brute, Func<object, object, bool> same, Func<object, object> damage, Func<object, object> done = null, bool once = false)
     {
         if (!kinds.TryGetValue(name, out Kind k)) kinds[name] = k = new Kind();
-        var sw = Stopwatch.StartNew(); object a = tree(); k.TreeMs += sw.Elapsed.TotalMilliseconds;
+        var sw = Stopwatch.StartNew(); object a = tree();
+        if (once) k.TreeMs += sw.Elapsed.TotalMilliseconds; else k.Calls.Add(tree);
         sw.Restart(); object b = brute(); k.BruteMs += sw.Elapsed.TotalMilliseconds;
         if (done != null) { a = done(a); b = done(b); }
         if (plant) b = damage(b);
         ++k.N;
         if (!same(a, b)) { ++k.Bad; k.Example = k.Example ?? $"tree {Show(a)} brute {Show(b)}"; }
+    }
+    // Warm times. A call that follows a brute force over all elements finds the structure evicted from the caches (3 to 5 times
+    // slower), so the structure's calls of one kind run back to back: a first pass to load the caches, a second one timed.
+    static void TimeStructures()
+    {
+        foreach (Kind k in kinds.Values) {
+            if (k.Calls.Count == 0) continue;
+            foreach (var call in k.Calls) call();
+            var sw = Stopwatch.StartNew();
+            foreach (var call in k.Calls) call();
+            k.TreeMs += sw.Elapsed.TotalMilliseconds;
+            k.Calls.Clear();
+        }
     }
     static string Show(object o) => o is int[] a ? a.Length + " ids" : Convert.ToString(o, CultureInfo.InvariantCulture);
     static void Number(string name, Func<double> tree, Func<double> brute, double tol) =>
@@ -143,6 +158,7 @@ static class Program
         }
 
         Pairs(tree, D, r, tris, tids, () => InTime(0.6));
+        TimeStructures();   // before the hull, which would pay for collecting the closures kept so far
         if (InTime(0.65)) {
             var hull = new ConvexHull3(mesh);
             var input = new HashSet<Vector3d>(verts);
@@ -161,12 +177,14 @@ static class Program
                 return faults;
             }
             // the time is of Compute() alone; the check of its result runs outside the stopwatch
+            GC.Collect();   // what the queries before left on the heap is not part of it
             Compare("hull.compute", () => hull.Compute(), () => null, (a, b) => (int)a == (int)b, b => (int)b + 1,
-                a => a == null ? 0 : (bool)a || (hull.Dimension >= 0 && hull.Dimension < 3) ? Faults() : -1);
+                a => a == null ? 0 : (bool)a || (hull.Dimension >= 0 && hull.Dimension < 3) ? Faults() : -1, once: true);
         }
 
         Flat(mesh, queries, D, box, r, verts, tris, eids, () => InTime(0.85));
         Curves(mesh, queries, D, r, verts, eids, () => InTime(1.0), Query);
+        TimeStructures();
         return buildMs;
     }
 

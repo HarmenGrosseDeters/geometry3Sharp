@@ -5,6 +5,11 @@ and `ConvexHull3`) with brute force over all elements on real models, and record
 One JSON row per model: per query kind the number of queries, of disagreements, and the mean microseconds of the structure and of the brute force.
 The brute force is written for clarity, not speed: the factor says whether a structure pays, not how good it is.
 
+The structure's time is a warm one: after the comparison, its calls of one kind run back to back, once to load the caches and once timed.
+A call that follows a brute force over all elements is 3 to 5 times slower, which made the first pilots' times too high
+([correction](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3369#issuecomment-7963488606)). On a large model the warm times
+are a lower bound for scattered queries, because the second pass repeats the same query paths.
+
 ```
 dotnet build benchmarks/SpatialQueryBruteForce -c Release
 S=benchmarks/SpatialQueryBruteForce/spatial_queries.py
