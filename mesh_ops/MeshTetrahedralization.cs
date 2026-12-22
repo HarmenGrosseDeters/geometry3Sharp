@@ -38,8 +38,8 @@ namespace gs
     /// filled; such an input is refused with TetStatus.CavityInput (Error names the components) unless FillEnclosedCavities is true. Meshing the
     /// cavity as a hole is a roadmap item (docs/roadmap/alpha-wrap-and-repair.md).
     ///
-    /// Success says that the tets are valid, not how close they are to the input: TetMeshFidelity.Measure gives the volume drift and the
-    /// distances for a result (#2964).
+    /// Success says that the tets are valid, not how close they are to the input: Fidelity gives the volume drift and the distances of a result, and
+    /// MaxVolumeError sets a limit (#2964).
     ///
     /// Deterministic (bit-identical across MaxThreads); relative parameters only, so scaling the input by 2^k gives the scaled result bit for bit.
     /// </summary>
@@ -321,8 +321,24 @@ namespace gs
             /// input (non-finite coordinates stay the wrap's InvalidInput), so it takes precedence over the wrap's other refusals (eg an input
             /// outside its coordinate range). A cancel (CancelF) during the check gives Cancelled. Meshing the cavity as a hole is a roadmap item
             /// </summary>
-            CavityInput = 4
+            CavityInput = 4,
+            /// <summary> Result is a valid mesh but does not follow the input: it is above MaxVolumeError (Error and Fidelity give the numbers). Only with that limit </summary>
+            InputNotFollowed = 5
         }
+
+        /// <summary>
+        /// the largest volume error of a Success as a fraction of the input's volume (0.05 = 5 %); 0, a negative value, NaN or infinity = no limit (the default:
+        /// Success says nothing about the distance to the input, #2964). The tets fill the alpha wrap, which fills everything narrower than alpha and adds an offset on
+        /// every side: at the default alpha most CAD parts are above 5 %. Above the limit Compute() tries again with a finer wrap (FidelityRetries) and, if no
+        /// try is below it, returns false with InputNotFollowed and the try with the smallest error in Result. The error is TetMeshFidelity.VolumeError.
+        /// </summary>
+        public double MaxVolumeError = 0;
+        /// <summary>
+        /// the finer tries if the result is above MaxVolumeError, 0 to 2 (default 2): RelativeAlpha times 2.5 and RelativeOffset times 4, then times 5 and 25/3 (from the
+        /// defaults 100 / 2400 and 200 / 5000), about 6 and 23 times the tets. Counts["fidelity_retries"] says how many ran; the options themselves are not changed.
+        /// Not used with TargetTetCount (which sets the size itself)
+        /// </summary>
+        public int FidelityRetries = 2;
 
         public TetStatus Status;
         /// <summary> the reason of a refusal (CavityInput: which component encloses which); null otherwise </summary>
@@ -536,7 +552,59 @@ namespace gs
             bool ok = ComputeCanonical();
             if (Result != null && Mesh != null)
                 Fidelity = TetMeshFidelity.Measure(Result, Mesh);
-            return ok;
+            if (Fidelity == null || !(MaxVolumeError > 0) || double.IsInfinity(MaxVolumeError))
+                return ok;
+            Fidelity.MeasureVolumeError(Result, Mesh);
+            return ok && FollowInput();        // (PointLimitReached keeps its status; Fidelity.VolumeError is there)
+        }
+
+        // MaxVolumeError on a result with Success: measured, finer tries, the status
+        bool FollowInput()
+        {
+            double alpha = RelativeAlpha, offset = RelativeOffset;
+            int tries = TargetTetCount > 0 ? 0 : Math.Min(2, FidelityRetries), ran = 0;
+            var best = new Attempt(this);
+            try {
+                while (!(best.Fidelity.VolumeError <= MaxVolumeError) && ran < tries) {
+                    ++ran;
+                    RelativeAlpha = alpha * (ran == 1 ? 2.5 : 5); RelativeOffset = offset * (ran == 1 ? 4 : 25.0 / 3);
+                    Fidelity = null;
+                    bool ok = ComputeCanonical();
+                    if (Status == TetStatus.Cancelled) { Result = null; Targets = null; return false; }
+                    if (!ok || Result == null) continue;                // (the finer wrap or refinement did not finish: the results before count)
+                    Fidelity = TetMeshFidelity.Measure(Result, Mesh);
+                    Fidelity.MeasureVolumeError(Result, Mesh);
+                    if (Fidelity.VolumeError < best.Fidelity.VolumeError || double.IsNaN(best.Fidelity.VolumeError)) best = new Attempt(this);
+                }
+            }
+            finally { RelativeAlpha = alpha; RelativeOffset = offset; }
+            best.Restore(this);
+            if (ran > 0) Counts["fidelity_retries"] = ran;
+            if (Fidelity.VolumeError <= MaxVolumeError) return true;
+            Status = TetStatus.InputNotFollowed;
+            Error = "the volume of the tets is off by " + (100 * Fidelity.VolumeError).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + " % of the input's, more than MaxVolumeError = "
+                + (100 * MaxVolumeError).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + " %: the wrap is too coarse for the input (RelativeAlpha, RelativeOffset)";
+            return false;
+        }
+
+        // everything a finished run leaves, to keep the best of several
+        sealed class Attempt
+        {
+            public readonly TetMeshFidelity Fidelity;
+            readonly TetMesh3 result; readonly TetTargetReport targets; readonly MeshAlphaWrap wrap; readonly MeshAlphaWrap.WrapStatus wrapStatus; readonly TetStatus status;
+            readonly Dictionary<string, long> counts; readonly double alpha, offset, floor; readonly string error; readonly long invalidSizes; readonly List<string> diagnostics;
+            public Attempt(MeshTetrahedralization m)
+            {
+                Fidelity = m.Fidelity; result = m.Result; targets = m.Targets; wrap = m.Wrap; wrapStatus = m.WrapStatus; status = m.Status; counts = m.Counts; error = m.Error;
+                alpha = m.UsedAlpha; offset = m.UsedOffset; floor = m.UsedFloor;
+                invalidSizes = m.InvalidSizeSamples; diagnostics = m.DiagnosticLines;
+            }
+            public void Restore(MeshTetrahedralization m)
+            {
+                m.Fidelity = Fidelity; m.Result = result; m.Targets = targets; m.Wrap = wrap; m.WrapStatus = wrapStatus; m.Status = status; m.Counts = counts; m.Error = error;
+                m.UsedAlpha = alpha; m.UsedOffset = offset; m.UsedFloor = floor;
+                m.InvalidSizeSamples = invalidSizes; m.DiagnosticLines = diagnostics;
+            }
         }
 
         bool ComputeCanonical()

@@ -57,6 +57,7 @@ namespace g3cli
             c.Params.Add(new Param("boundary_follows_size", ParamType.Boolean, "opt-in boundary sizing: with target_edge_length or curvature_sizing_factor, re-wraps with a graded local alpha so boundary triangles match interior size (default false)") { Default = false });
             c.Params.Add(new Param("max_steiner_points", ParamType.Integer, "stop refining after this many inserted points (status point_limit_reached; library default 2000000; the library's work bound of the refinement gives the same status)"));
             c.Params.Add(new Param("fill_enclosed_cavities", ParamType.Boolean, "an input with an enclosed cavity (a closed inward shell inside an outward one: a hollow solid) fails with tet_status cavity_input by default, as the tets would fill the cavity; true meshes it with the cavity filled (the solid of the outer shell)") { Default = false });
+            c.Params.Add(new Param("max_volume_error", ParamType.Number, "largest volume error against the input as a fraction (0.05 = 5 %; 0 = no limit, the library default). Above it two finer wraps are tried (about 6 and 23 times the tets); if none is below it, the command fails with tet_status input_not_followed. Without a limit an error above 5 % is a warning"));
             c.Params.Add(new Param("improve", ParamType.Boolean, "flips, smoothing, splits and contractions after the refinement (library default true)"));
             c.Params.Add(new Param("markers", ParamType.Boolean, "compute the boundary markers and region ids and write them as refs (false: every ref is 0)") { Default = true });
             c.Params.Add(Deviation());
@@ -84,6 +85,12 @@ namespace g3cli
                     if (n < 1 || n > 2000000)
                         throw new CommandException(ResultCodes.InvalidArguments, "'max_steiner_points' must be in 1..2000000 (the library default)");
                     tm.MaxSteinerPoints = n;
+                }
+                if (args.Has("max_volume_error")) {
+                    double v = args.Number("max_volume_error");
+                    if (!(v >= 0 && v <= 10))
+                        throw new CommandException(ResultCodes.InvalidArguments, "'max_volume_error' must be in [0, 10] (0.05 = 5 %, 0 = no limit)");
+                    tm.MaxVolumeError = v;
                 }
                 if (args.Has("improve")) tm.Improve = args.Bool("improve");
                 tm.FillEnclosedCavities = args.Bool("fill_enclosed_cavities");
@@ -218,6 +225,8 @@ namespace g3cli
                     ["max_boundary_vertex_to_input"] = Val(fid.MaxBoundaryVertexToInput),
                     ["max_input_vertex_to_boundary"] = Val(fid.MaxInputVertexToBoundary),
                 };
+                if (tm.MaxVolumeError == 0 && Math.Abs(fid.VolumeDrift) > 0.05)
+                    warnings.Add(FormattableString.Invariant($"the tets do not follow the input: the volume is off by {100 * fid.VolumeDrift:0.#} % (a finer wrap: --max-volume-error 0.05, or --relative-alpha and --relative-offset)"));
                 o["input_mesh"] = MeshReport.Metrics(input, false);
                 o["boundary_mesh"] = MeshReport.Metrics(boundary, args.Bool("self_intersections"));
                 o["warnings"] = Warnings(warnings);

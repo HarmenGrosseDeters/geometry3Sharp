@@ -21,6 +21,19 @@ namespace gs
         /// FillEnclosedCavities counts as drift. Like the distances, meant for coordinates whose squares and cubes are normal numbers.
         /// </summary>
         public double VolumeDrift { get; private set; }
+        /// <summary>
+        /// the volume error for a limit (MeshTetrahedralization.MaxVolumeError), 0.05 for 5 %: |VolumeDrift| where the signed volume is the input's volume (closed,
+        /// consistently oriented, one component), else ExcessVolume. NaN until MeasureVolumeError ran (only with a limit: it can cost a winding number tree)
+        /// </summary>
+        public double VolumeError { get; private set; } = double.NaN;
+        /// <summary>
+        /// the volume of the tets outside the input over the volume inside, by the winding number of the input at VolumeSamples points spread evenly over the tets: defined
+        /// for open, overlapping and nested inputs too, but it does not see volume that is missing. Standard error about 0.004 at 0.05. An input that encloses nothing
+        /// (a single sheet) gives a very large value. NaN if not measured
+        /// </summary>
+        public double ExcessVolume { get; private set; } = double.NaN;
+        internal const int VolumeSamples = 4000;
+
         /// <summary> the largest distance of a boundary vertex of the tet mesh to the input surface </summary>
         public double MaxBoundaryVertexToInput { get; private set; }
         /// <summary>
@@ -61,6 +74,42 @@ namespace gs
             }
             return fidelity;
         }
+
+        /// <summary> sets VolumeError, and ExcessVolume where the signed volume does not say it (see there); result and input as given to Measure </summary>
+        internal void MeasureVolumeError(TetMesh3 result, DMesh3 input)
+        {
+            var parts = new MeshConnectedComponents(input); parts.FindConnectedT();
+            if (!double.IsNaN(VolumeDrift) && parts.Count == 1) { VolumeError = Math.Abs(VolumeDrift); return; }
+            VolumeError = ExcessVolume = excess_volume(result, input);
+        }
+
+        static double volume6(TetMesh3 m, Index4i t)
+        {
+            Vector3d a = m.Vertices[t.a];
+            return Math.Abs((m.Vertices[t.b] - a).Dot((m.Vertices[t.c] - a).Cross(m.Vertices[t.d] - a)));
+        }
+
+        // systematic samples in the volume of the tets (equal steps of the running volume), the place in the tet by a low-discrepancy sequence: no random numbers, no threads
+        static double excess_volume(TetMesh3 m, DMesh3 input)
+        {
+            if (m.Tets.Count == 0 || input.TriangleCount == 0) return double.NaN;
+            var tree = new DMeshAABBTree3(input, autoBuild: true);
+            double total = 0, sum = 0; int next = 0, outside = 0;
+            foreach (Index4i t in m.Tets) total += volume6(m, t);
+            if (!(total > 0)) return double.NaN;
+            foreach (Index4i t in m.Tets) {
+                sum += volume6(m, t);
+                for (; next < VolumeSamples && (next + 0.5) * total <= sum * VolumeSamples; ++next) {
+                    // three numbers in [0, 1) (steps: powers of the inverse of the root of x^4 = x + 1), sorted: the gaps are uniform barycentric coordinates
+                    double x = fraction(0.5 + 0.8191725133961645 * next), y = fraction(0.5 + 0.6710436067037893 * next), z = fraction(0.5 + 0.5497004779019703 * next);
+                    double lo = Math.Min(x, Math.Min(y, z)), hi = Math.Max(x, Math.Max(y, z)), mid = Math.Max(Math.Min(x, y), Math.Min(Math.Max(x, y), z));
+                    Vector3d p = m.Vertices[t.a] * lo + m.Vertices[t.b] * (mid - lo) + m.Vertices[t.c] * (hi - mid) + m.Vertices[t.d] * (1 - hi);
+                    if (Math.Abs(tree.FastWindingNumber(p)) < 0.5) ++outside;
+                }
+            }
+            return outside / Math.Max(1.0, next - outside);
+        }
+        static double fraction(double x) { return x - Math.Floor(x); }
 
         // the largest distance of a vertex of a triangle of from to the surface of to
         static double max_vertex_distance(DMesh3 from, DMesh3 to)
