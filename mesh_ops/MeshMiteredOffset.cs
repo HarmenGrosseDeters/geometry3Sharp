@@ -393,7 +393,10 @@ namespace gs
             if (Status == OffsetStatus.Cancelled)
                 return false;
             // (the refusal of the runs before stands, also where this run gives an empty Inward result)
-            fail(refused, refusal);
+            // (not through fail(): the text has the advice of RoundedOffsetAdvice already)
+            Result = null;
+            Status = refused;
+            Error = refusal;
             PolyhedraCount = refusedPolyhedra;
             Contacts = refusedContacts;
             RoundingClean = refusedClean;
