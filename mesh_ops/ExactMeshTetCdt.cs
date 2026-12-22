@@ -85,14 +85,20 @@ namespace gs
             for (int t = 0; t < tris.Count; ++t) {
                 check_cancel();
                 var (a, b, c) = tris[t]; AxisAlignedBox3d tb = box(a, b, c);
-                for (int s = 0; s < segs.Count; ++s) if (tb.Intersects(segBox[s]) && segment_meets_triangle(segs[s].u, segs[s].v, t)) throw new TetCdtException(TetCdtFailure.Input, "faces cross or touch");
+                for (int s = 0; s < segs.Count; ++s) if (boxes_meet(tb, segBox[s]) && segment_meets_triangle(segs[s].u, segs[s].v, t)) throw new TetCdtException(TetCdtFailure.Input, "faces cross or touch");
             }
             // two edges that cross in a common plane (a triangle that overlaps another without a vertex in it)
             for (int i = 0; i < segs.Count; ++i) {
                 if ((i & 63) == 0) check_cancel();
-                for (int j = i + 1; j < segs.Count; ++j) if (segBox[i].Intersects(segBox[j]) && segments_meet(segs[i], segs[j])) throw new TetCdtException(TetCdtFailure.Input, "edges cross or touch");
+                for (int j = i + 1; j < segs.Count; ++j) if (boxes_meet(segBox[i], segBox[j]) && segments_meet(segs[i], segs[j])) throw new TetCdtException(TetCdtFailure.Input, "edges cross or touch");
             }
             return segs;
+        }
+
+        /// <summary> closed boxes (AxisAlignedBox3d.Intersects is false for flat boxes in a common plane: at the coordinate 0 the boxes have no width) </summary>
+        static bool boxes_meet(in AxisAlignedBox3d a, in AxisAlignedBox3d b)
+        {
+            return a.Min.x <= b.Max.x && b.Min.x <= a.Max.x && a.Min.y <= b.Max.y && b.Min.y <= a.Max.y && a.Min.z <= b.Max.z && b.Min.z <= a.Max.z;
         }
 
         /// <summary> does the edge meet the closed triangle t in more than a shared vertex or edge </summary>

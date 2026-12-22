@@ -66,6 +66,11 @@ namespace gs
         /// contractions, which do not add tets for good, go on. 0 = off
         /// </summary>
         internal double StopAtFirstPercentile = 0;
+        /// <summary>
+        /// (#3297) no more points are added once this many more were added than contracted away: a mesh that does not converge otherwise grows without end.
+        /// Counted, not timed. 0 = no limit
+        /// </summary>
+        internal long MaxAddedPoints = 0;
         bool growthOff;
         internal readonly long[] Census = new long[6];   // tried / kept: boundary edge, boundary face, interior
 
@@ -805,11 +810,14 @@ namespace gs
                     if (MaxVisits > 0 && visits >= MaxVisits) { Counts["work_cap_reached"] = 1; visitCapSpent = true; break; }
                     visits++;
                     improve(id);
+                    if (MaxAddedPoints > 0 && !growthOff && added_points() >= MaxAddedPoints) { growthOff = true; Counts["growth_limit_reached"] = 1; }
                 }
                 if (visitCapSpent) break;
                 if (Counts["edge_removals"] + Counts["face_removals"] + Counts["smooth_moves"] + Counts["boundary_moves"] + ins_count() == before) break;
             }
         }
+
+        long added_points() { return (Counts.TryGetValue("insertions", out long a) ? a : 0) - (Counts.TryGetValue("contractions", out long b) ? b : 0); }
 
         long ins_count() { return (Counts.TryGetValue("insertions", out long a) ? a : 0) + (Counts.TryGetValue("contractions", out long b) ? b : 0); }
 

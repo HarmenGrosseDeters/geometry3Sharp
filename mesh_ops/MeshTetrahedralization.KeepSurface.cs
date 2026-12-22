@@ -127,7 +127,10 @@ namespace gs
                 var imp = new TetMeshImprover(m) {
                     TargetDegrees = SliverDihedralDegrees, CancelF = CancelF, MaxPasses = ImprovePasses, RescuePasses = RescuePasses, RescueCompoundPasses = RescueCompoundPasses,
                     RescueCompoundMaxBadTets = RescueCompoundMaxBadTets, StallStopPasses = StallStopPasses, Contraction = ContractEdges, Insertion = SplitEdges,
-                    InPlaneInsertion = SplitEdges, StopAtFirstPercentile = KeepSurfacePercentileDegrees };
+                    InPlaneInsertion = SplitEdges, StopAtFirstPercentile = KeepSurfacePercentileDegrees,
+                    MaxAddedPoints = Math.Max(4000, 2L * m.Tets.Count) };
+                // the work limit: models that reach the target need at most about 35 visits per tet of the start (250 on tiny ones), others would go on for all passes
+                imp.MaxVisits = Math.Max(100000, 50L * m.Tets.Count);
                 if (MaxImproveVisitsPerVertex > 0 && !double.IsInfinity(MaxImproveVisitsPerVertex))
                     imp.MaxVisits = (long)Math.Min(Math.Ceiling(MaxImproveVisitsPerVertex * m.Vertices.Count), long.MaxValue / 2);
                 imp.Run();
