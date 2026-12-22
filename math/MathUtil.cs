@@ -374,6 +374,10 @@ namespace g3
         }
 
 
+        /// <summary>
+        /// Signed angle in degrees from vFrom to vTo, both projected into the plane. Projected directions closer than
+        /// about 0.06 degrees to parallel or antiparallel give exactly 0 or 180.
+        /// </summary>
         public static float PlaneAngleSignedD(Vector3f vFrom, Vector3f vTo, int nPlaneNormalIdx = 1)
         {
             vFrom[nPlaneNormalIdx] = vTo[nPlaneNormalIdx] = 0.0f;
@@ -387,6 +391,10 @@ namespace g3
             float fAngle = fSign * Vector3f.AngleD(vFrom, vTo);
             return fAngle;
         }
+        /// <summary>
+        /// Signed angle in degrees from vFrom to vTo, both projected into the plane. Projected directions closer than
+        /// about 0.006 degrees to parallel or antiparallel give exactly 0 or 180.
+        /// </summary>
         public static double PlaneAngleSignedD(Vector3d vFrom, Vector3d vTo, int nPlaneNormalIdx = 1)
         {
             vFrom[nPlaneNormalIdx] = vTo[nPlaneNormalIdx] = 0.0;
@@ -401,6 +409,10 @@ namespace g3
             return fAngle;
         }
 
+        /// <summary>
+        /// Signed angle in degrees from vFrom to vTo, both projected into the plane. Projected directions closer than
+        /// about 0.06 degrees to parallel or antiparallel give exactly 0 or 180.
+        /// </summary>
         public static float PlaneAngleSignedD(Vector3f vFrom, Vector3f vTo, Vector3f planeN)
         {
             vFrom = vFrom - Vector3f.Dot(vFrom, planeN) * planeN;
@@ -415,6 +427,10 @@ namespace g3
             float fAngle = fSign * Vector3f.AngleD(vFrom, vTo);
             return fAngle;
         }
+        /// <summary>
+        /// Signed angle in degrees from vFrom to vTo, both projected into the plane. Projected directions closer than
+        /// about 0.006 degrees to parallel or antiparallel give exactly 0 or 180.
+        /// </summary>
         public static double PlaneAngleSignedD(Vector3d vFrom, Vector3d vTo, Vector3d planeN)
         {
             vFrom = vFrom - Vector3d.Dot(vFrom, planeN) * planeN;

@@ -16,9 +16,19 @@ ANCHORS = [
     ('void prepare_triangle(int ti, PrepareScratch scratch)', 'void triangulate(int ti',
      '6a62249a9fe62e61c4ac17e7a0cd9e95502ba48465c5bb0b72ccbf919989a5af'),
     ('void intersect(int ti, int ui)', '// Devillers and Guigue (2002), the proper case',
-     'ad19508af35934558a383db3d94d2b2462e62463f470461d95147ec7591c693f'),
+     'afd70b4790259eedf045e88345f80dc5de4c2da4b0ae3486cc34ba13ff012d0a'),
     ('bool clip_into(InputTriangle t, int p, int q, int line)', '// r (on the line p-q)',
-     '89fe0c25f6ba3a34ce1b9b82c0c240a57fa7e71b4b00dbaa94575f177d61f8f8'),
+     '37d3b490a9c8cec889bc7f47512e2de804f9b0cbfd0947ad37166839f3176873'),
+]
+
+COVERED_SOURCE = 'mesh_ops/ExactMeshArrangement.CoveredLines.cs'
+# where the premise lo <= part_begin <= part_end <= hi is made
+COVERED_ANCHORS = [
+    ('bool facet_interval(', '// the corners of triangle ti, turned so that', '212d53fc431dc281622601111c8775cc6634f4d199009cfdde8af00cb0e7c261'),
+    ('bool cover_interval(', '// a few of the intervals with the same union', 'e07fcb33d419623f8e3224577e67aa3642a5c1701c5927e1dd5d7db5104ec876'),
+    ('void uncovered_parts(int lo, int hi', '// two covers that touch at the point where one ends', '1e89904a6d03749d875a0fcddf91852d81b2bc6b15b54161b7901d0db92a355e'),
+    ('Segment[] parts_of_edge(int ui, int k, int ti)', 'if (any == false)', '7c2b574cd37fe4f725c2a045f9a1bc8acb989ec7762b75fa47ab18b4f3022abe'),
+    ('if (any == false)', 't.Segments = kept;', '9e6ab2aece8776b17cdf592d2abe7a699a154d81326c5521fc91f7cda43740aa'),
 ]
 
 
@@ -35,6 +45,14 @@ def geometry_obligations(timeout_ms):
          sections + [t0 < u0, lo <= hi], z3.And(x == t0, z3.Not(overlap)), 'sat'),
     ]
     result = [check_expr(*row, timeout_ms, 'QF_LRA') for row in rows]
+    # Covered cut lines (#2363): intersect() then records parts [p, q] of the common section [lo, hi] (uncovered_parts, clip_parts), or single points
+    # of it, instead of the whole; the recorded points are still points of both triangles, and what is left out (also in clip_into, a single point)
+    # is not recorded, so it is in neither count. The ends of the parts are new known points; they are recorded and kept as vertices like the others.
+    p, q, begin = z3.Reals('part_begin part_end begin_of_the_line')
+    part = sections + [lo <= p, p <= q, q <= hi, p <= x, x <= q]
+    result.append(check_expr('uncovered_part_can_leave_a_section', part, z3.Not(overlap), 'unsat', timeout_ms, 'QF_LRA'))
+    result.append(check_expr('part_that_begins_before_the_common_section_can_leave_it',
+                             sections + [lo <= hi, begin < lo, begin <= x, x <= hi], z3.Not(overlap), 'sat', timeout_ms, 'QF_LRA'))
     sa, sb, parameter = z3.Reals('edge_start_plane_sign edge_end_plane_sign segment_parameter')
     result.append(check_expr('proper_plane_section_endpoint_can_leave_source_edge',
                              [sa > 0, sb < 0, (1-parameter)*sa + parameter*sb == 0],
@@ -62,6 +80,7 @@ def geometry_obligations(timeout_ms):
 
 def run(timeout_ms=8000):
     source_contract(SOURCE, ANCHORS)
+    source_contract(COVERED_SOURCE, COVERED_ANCHORS)
     inner, edge, known, raw, limit = z3.Ints('interior boundary known raw limit')
     # The geometric premise is that the known points survive as distinct, non-corner vertices.
     points = [inner >= 0, edge >= 0, known >= 0, known <= inner + edge, known <= raw, limit > 0]

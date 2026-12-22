@@ -129,7 +129,8 @@ namespace geometry3Sharp.Tests
                 Mode = mode,
                 Distance = d,
                 MiterLimit = ml,
-                OctreeCertifiedDropEnabled = false
+                OctreeCertifiedDropEnabled = false,
+                LeaveOutCoveredLines = false        // (which lines are left out depends on the polyhedra, so the drop changes the triangles of flat faces there; that path is checked below)
             };
             bool okOff = opOff.Compute();
 
@@ -139,7 +140,8 @@ namespace geometry3Sharp.Tests
                 Distance = d,
                 MiterLimit = ml,
                 OctreeCertifiedDropEnabled = true,
-                OutwardOctreeDrop = true
+                OutwardOctreeDrop = true,
+                LeaveOutCoveredLines = false
             };
             bool okOn = opOn.Compute();
 
@@ -161,6 +163,13 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", MeshRobustRepair.NotCleanReason(opOn.Result, checkSelfIntersections: true));
             var oracle = MiteredOffsetOracle.CheckSampledContainment(mesh, opOn.Result, mode, d, ml);
             Assert.True(oracle.Passed, $"{label}: {oracle.FailureSummary}");
+
+            // the default: the same solid
+            var opCovers = new MeshMiteredOffset { Mesh = new DMesh3(mesh), Mode = mode, Distance = d, MiterLimit = ml, OutwardOctreeDrop = true };
+            Assert.True(opCovers.Compute(), $"{label}: {opCovers.Error}");
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(opCovers.Result, checkSelfIntersections: true));
+            double volume = Invariance.Volume(opOff.Result);
+            Assert.True(Math.Abs(Invariance.Volume(opCovers.Result) - volume) <= 1e-9 * volume, $"{label}: volume");
         }
 
         [Fact]

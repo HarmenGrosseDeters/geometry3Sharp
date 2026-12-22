@@ -14,6 +14,7 @@ The numbers of a run, registered on #3248 before the first run (`Checks/Printabl
   - Size: file units are read as mm if the largest extent is between 5 and 300 mm, else the part is taken as 100 mm large.
 - **C1, printable after scaling** (`printable_scaled`, `needed_size_mm`): a part whose only fault is thin walls is scaled up to the smallest size at which
   it prints, at most 200 mm, and judged anew with the same limits (`Checks/SizeCorrection.cs`). Never mixed with A.
+  Scaling rounds the coordinates, so surfaces that nearly touch can cross; such a part is repaired once more (`SizeCorrection.Clean`, also in `prepare`).
 - **C2 and C, printable after thickening** (`printable_thickened`, `printable_scaled_thickened`): only the faces with less than 0.4 mm behind them move outward, by
   half of what is missing; where they fold into each other, the whole part is offset by that way instead (`thickened_by`,
   `Checks/ThinWallCorrection.cs`). The result is judged against the input as it is. C2 is at the file's size; C counts scaling, thickening, or both.

@@ -185,7 +185,7 @@ def double_word(timeout_ms):
     path = 'math/ExactDoubleWord.cs'
     source_contract(path, 'const double ErrFloor', 'public DoubleWord(double hi', '7172e68d018291e66d1cf08f0b76cb34de8dff69f40ac5e329f1db3068998b97')
     source_contract(path, 'public static DoubleWord Div(', 'public bool RoundsTo(', '48a1bce22ab78f636cdff8be7dad61c6779e90e3d895cefe5eb61c950ae8b80a')
-    source_contract(path, 'public double Mag', 'static void TwoSum(', '7779f0e5811e188630b500b605745a79d75574e0971f37f813ce18c565d56c4c')
+    source_contract(path, 'public double Mag', 'static void TwoSum(', '2566854ead6f713a56e07bb920200b890cd49dabe5bb70f25fca8f755619a190')
     head, tail, error, exact_divisor, first, den = z.Reals('head tail error divisor first den')
     exact_den = head - tail - error
     premises = [
@@ -219,6 +219,11 @@ def double_word(timeout_ms):
     ]
     one_third = Fraction(1, 3)
     weakened = Fraction(1.0 / 3.0)
+    # Sign and Abs: value is the exact number, within err of the unrounded hi + lo; |lo| <= u |hi| for every DoubleWord.
+    value, hi, lo, err, rounded_sum = z.Reals('value hi lo err rounded_sum')
+    word = [absolute(lo) <= q(U) * absolute(hi), err >= 0, absolute(value - (hi + lo)) <= err, rounded(rounded_sum, hi + lo)]
+    negate = z.Or(hi < 0, z.And(hi == 0, lo < 0))
+    absolute_word = z.If(negate, -hi - lo, hi + lo)
     result = results([
         ('accepted_denominator_reachable', premises, den > 0, 'sat'),
         ('accepted_denominator_below_floor', premises, exact_den < q(Fraction(7, 10)) * head, 'unsat'),
@@ -236,6 +241,12 @@ def double_word(timeout_ms):
         ('floor_fails_for_subnormal_quotient', floor_case,
          numerator > q(Fraction(1, 2**1000)), 'unsat'),
         ('min_normal_floor_mutant', floor_case, numerator > min_normal, 'sat'),
+        ('sign_reachable', word + [err > 0], rounded_sum > 2 * err, 'sat'),
+        ('sign_positive_for_a_value_that_is_not', word + [rounded_sum > 2 * err], value <= 0, 'unsat'),
+        ('sign_negative_for_a_value_that_is_not', word + [rounded_sum < -2 * err], value >= 0, 'unsat'),
+        ('sign_compared_with_the_bound_once_mutant', word + [rounded_sum > err], value <= 0, 'sat'),
+        ('absolute_value_leaves_the_bound', word, absolute(absolute(value) - absolute_word) > err, 'unsat'),
+        ('absolute_value_without_negation_mutant', word, absolute(absolute(value) - (hi + lo)) > err, 'sat'),
     ], timeout_ms)
     assert Fraction(1, 2**960) * (1 - U)**3 / (1 + 4 * U) > Fraction(1, 2**1022)
     replayed = weakened < one_third
