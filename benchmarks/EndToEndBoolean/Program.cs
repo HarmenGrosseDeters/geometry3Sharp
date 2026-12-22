@@ -1,6 +1,6 @@
 // End-to-end boolean on models as they are in the file (open, self-intersecting, inside-out, ...): import, repair, boolean. README.md.
 //   EndToEndBoolean prepare <A> <B> <outdir> <pose> qx qy qz qw tx ty tz    reads both files (all their meshes), writes A.off / B.off as every path gets them
-//   EndToEndBoolean run <outdir> <path>                                    path: exact | pipeline | pipeline_repair | repair; writes <path>_<op>.off and prints a json row
+//   EndToEndBoolean run <outdir> <path>                                    path: exact | pipeline | pipeline_repair | pipeline_refusal | repair; writes <path>_<op>.off and prints a json row
 //   EndToEndBoolean check <mesh.off>...                                    one json line per mesh: every failed check of MeshRobustRepair
 using System;
 using System.Collections.Generic;
@@ -110,6 +110,7 @@ static class Program
         for (int i = 0; i < 2; ++i) {
             string n = i == 0 ? "A" : "B";
             WriteOff(m[i], Path.Combine(a[3], n + ".off"));
+            info["open_share_" + n] = Math.Round(SolidBooleanPipeline.OpenShare(m[i]), 5);
             info["tris_" + n] = m[i].TriangleCount;
             info["defects_" + n] = MeshRobustRepair.NotCleanReasons(m[i]);
         }
@@ -159,8 +160,15 @@ static class Program
                         p.InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepairThenRobust;
                         p.Orientation = ExactMeshBoolean.OrientationModes.ByNesting;
                     }
+                    p.RepairOnRefusal = path == "pipeline_refusal";
                     ok = p.Compute(); result = p.Result; status = p.Status + " " + p.Report.ResultKind;
                     o["clean"] = p.Report.Clean || p.Report.OnlyContacts || p.Report.ResultKind == SolidBooleanResultKind.EmptyExact;
+                    if (path == "pipeline_refusal") {
+                        o["repaired"] = p.Report.RepairedInputs.Select(r => "AB"[r.Index] + " " + r.RepairPath + " " + r.TrianglesBefore + ">" + r.TrianglesAfter + " v " + r.VolumeBefore.ToString("G5") + ">" + r.VolumeAfter.ToString("G5") + " a " + r.AreaBefore.ToString("G5") + ">" + r.AreaAfter.ToString("G5")).ToArray();
+                        var step = p.Report.Route.LastOrDefault(r => r.Name == "RepairOnRefusal");
+                        if (step != null) { o["step"] = step.Reason.Split(':')[0]; if (!ok) o["step_failed"] = step.Change.Length > 300 ? step.Change.Substring(0, 300) : step.Change; }
+                        o["repair_ms"] = p.Report.RepairMilliseconds;
+                    }
                 } else {
                     var b = new ExactMeshBoolean(A, B, op);
                     ok = b.Compute(); result = b.Result; status = b.Status.ToString();
@@ -170,7 +178,11 @@ static class Program
             o["ms"] = sw.ElapsedMilliseconds;
             o["status"] = ok ? "ok" : "refused";
             o["why"] = status;
-            if (ok && result != null) WriteOff(result, Path.Combine(dir, path + "_" + op + ".off"));
+            if (ok && result != null) {
+                string f = Path.Combine(dir, path + "_" + op + ".off");
+                WriteOff(result, f);
+                o["hash"] = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(f))).Substring(0, 16);
+            }
         }
         Console.WriteLine(JsonSerializer.Serialize(row));
         return 0;
