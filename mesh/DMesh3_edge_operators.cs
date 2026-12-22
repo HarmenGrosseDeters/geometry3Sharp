@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
@@ -838,7 +838,7 @@ namespace g3
 		/// Merge two boundary edges. Boundary edges from both merged vertices to the same neighbour are merged, too. Returns Failed_InvalidNeighbourhood, with the mesh unchanged,
 		/// where the merge would put more than two triangles on an edge, or two edges between the same vertices (#3288). Returns Failed_HitValenceLimit if a vertex would get more than 32,766 triangles (its count is a short, #1684): the mesh is then unchanged.
 		/// </summary>
-		public MeshResult MergeEdges(int eKeep, int eDiscard, out MergeEdgesInfo merge_info) 
+		public MeshResult MergeEdgesNew(int eKeep, int eDiscard, out MergeEdgesInfo merge_info) 
 		{
 			merge_info = new MergeEdgesInfo();
 			if (IsEdge(eKeep) == false || IsEdge(eDiscard) == false)
@@ -886,7 +886,7 @@ namespace g3
             if (b != d && find_edge(b, d) != DMesh3.InvalidID)
                 return MeshResult.Failed_InvalidNeighbourhood;
             // an edge a-d or b-c would become a third edge between the merged vertices (#3288)
-            if (a != c && b != d && (find_edge(a, d) != DMesh3.InvalidID || find_edge(b, c) != DMesh3.InvalidID))
+            if (a != c && b != d && (find_edge(a, d) != DMesh3.InvalidID || find_edge(b, c) != DMesh3.InvalidID) && (++ProbeAcross > 0))
                 return MeshResult.Failed_InvalidNeighbourhood;
 
             // if vertices at either end already share a common neighbour vertex, and we 

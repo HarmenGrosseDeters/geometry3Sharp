@@ -48,7 +48,7 @@ static partial class Program
                 case "geodesic": Geodesic(mesh, diag, seed); break;
                 case "arap": if (Environment.GetEnvironmentVariable("ARAP_SI") == "1") ArapSi(mesh, diag, seed); else Deform(mesh, diag, seed, true); break;   // ARAP_SI=1: introduced-self-intersection measurement (opt-in; ARAP_GUARD_PROBE=1 adds the guard probe to the default path)
                 case "biharmonic": Deform(mesh, diag, seed, false); break;
-                case "holefill": HoleFill(mesh, diag, seed); break;
+                case "holefill": MergeProbe.Run(mesh, diag, row); break;
                 case "tpms": Tpms(mesh, diag, seed); break;
                 case "remesh": Remesh(mesh, diag, seed); break;
                 case "remesh_ext": RemeshExt(mesh, diag, seed); break;
