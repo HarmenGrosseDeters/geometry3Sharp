@@ -5,6 +5,10 @@ the library's own report: it samples points inside each inner shell and reads th
 An inner shell is `hollow` (faces against the shell around it, the file is empty inside), `same` (faces the same way) or
 `unclear-mixed`. `HollowThingi plant` must pass before a run counts.
 
+Three more readings do not depend on the hollow classes: `island` (a body in a hollow: kept or lost), `space` (random points over the whole
+model: solid of the file that the result lost, empty space that it filled; this sees a pillar through a hollow), and `twosided` (parts
+stored with both sides, which hold no hollow space, so a refusal for one is a false one).
+
 One run compares several library versions (arms) on the same models. Workflow: `repair-fidelity-thingi.yml` on the branch of
 this benchmark. Locally (at most 10 models, deleted afterwards):
 

@@ -86,6 +86,10 @@ def summary(rows):
                 t[0] += 1
                 t[1] += s["filled"]
                 t[2] += s["filled"] and r["ok"]
+        islands = [(r["id"], s) for r in judged if r["ok"] for s in r.get("shells", []) if s["cls"] == "island"]
+        out.append(f"bodies in a hollow, in a success: {len(islands)}, missing in the result: {[k for k, s in islands if not s['filled']]}")
+        two = [r["id"] for r in rs if r.get("twosided")]
+        out.append(f"models with a part stored two-sided: {len(two)} {two[:40]}, refused: {[r['id'] for r in judged if r.get('twosided') and not r['ok']]}")
         out.append("| class in the file | shells | filled | filled in a success |\n|---|---|---|---|")
         out += [f"| {k} | {v[0]} | {v[1]} | {v[2]} |" for k, v in sorted(shells.items())]
         would = [r for r in judged if filled(r)]
@@ -100,13 +104,19 @@ def summary(rows):
             out.append(f"success on master, not here: {len(lost)} {sorted(lost, key=int)[:30]}")
             for k in sorted(lost, key=int):
                 r = by[(k, arm)]
-                out.append(f"  {k}: {r.get('reason', '')}")
+                out.append(f"  {k}: {r.get('reason', '')}" + (f" (the file has parts stored two-sided, diagonals {[round(x, 3) for x in r['twosided'][:5]]})" if r.get("twosided") else ""))
                 out += [f"    {s['cls']}: thickness {s['thickRel']:.2g} of the model, filled {s['filled']}, crosses {s['crossings']} other triangles of the file"
                         for s in r.get("shells", []) if s["cls"] in STORED_HOLLOW and s.get("thickRel") is not None]
             out.append(f"success on master, no answer here (timeout or error): {len(slow)} {sorted(slow, key=int)[:30]}")
             other = [k for (k, n), r in by.items() if n == arm and "result" in r and "result" in by.get((k, "master"), {}) and r["result"] != by[(k, "master")]["result"] and k not in CANARIES]
             outside = [k for k in other if not any(s["cls"] in STORED_HOLLOW for s in by[(k, "master")].get("shells", []))]
             out.append(f"result mesh differs from master: {len(other)} {sorted(other, key=int)[:40]}; of these without a stored hollow: {len(outside)} {sorted(outside, key=int)[:40]}")
+            def worse(k, i):   # more points wrong than on master, among the same points
+                a, b = by[(k, arm)].get("space"), by.get((k, "master"), {}).get("space")
+                return a and b and by[(k, arm)].get("ok") and a[i] > b[i]
+            ks = sorted({k for (k, n) in by if n == arm and k not in CANARIES}, key=int)
+            out.append(f"solid lost against master (points, successes): {[(k, by[(k, 'master')]['space'][1], by[(k, arm)]['space'][1], by[(k, arm)]['space'][0]) for k in ks if worse(k, 1)]}")
+            out.append(f"space filled against master (points, successes): {[(k, by[(k, 'master')]['space'][3], by[(k, arm)]['space'][3], by[(k, arm)]['space'][2]) for k in ks if worse(k, 3)]}")
             out.append(f"fills more than master: {len(more)} {sorted(more, key=int)[:30]}")
     return "\n".join(out)
 
