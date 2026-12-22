@@ -40,7 +40,7 @@ namespace QuadJudging
 
         public int CrossedFaces { get { return CrossedFaceIds.Count; } }
         public int AgainstInput { get { return AgainstInputIds.Count; } }
-        /// <summary> faces, not triangles (the name is that of the column of older rows) </summary>
+        /// <summary> faces; rows of runs before PR 3264 count triangles in this column, so the numbers are not comparable (zero or not is) </summary>
         public int LayeredTriangles { get { return LayeredIds.Count; } }
         public int LayeredTight { get { return LayeredTightIds.Count; } }
         public int FoldedFaces { get { return CrossedFaceIds.Union(AgainstInputIds).Union(LayeredIds).Count(); } }

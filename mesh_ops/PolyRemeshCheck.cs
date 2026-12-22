@@ -63,23 +63,45 @@ namespace gs
             InsideOut = false;
             Hausdorff = HausdorffResultToInput = HausdorffInputToResult = double.NaN;
             if (Input == null || Input.TriangleCount == 0 || Result == null || Result.FaceCount == 0 || !(EdgeLength > 0) || double.IsInfinity(EdgeLength)) return false;
-            foreach (int v in Input.VertexIndices()) if (!Input.GetVertex(v).IsFinite) return false;
+            foreach (int v in Input.VertexIndices()) if (Input.GetVtxEdgeCount(v) > 0 && !Input.GetVertex(v).IsFinite) return false;
             for (int v = 0; v < Result.VertexCount; ++v) if (!Result.GetVertex(v).IsFinite) return false;
 
-            DMesh3 tris = Result.ToDMesh3(out int[] triToFace);
-            CrossedFaceTest(Result);
-            var inTree = new DMeshAABBTree3(Input, true);
-            OpposedTest(Input, inTree, Result, EdgeLength);
+            // in a unit scale (times a power of two, so the bits of the verdict are the same at every such scale and no product or normal leaves the double range)
+            DMesh3 input = Input; DPolyMesh result = Result; double edge = EdgeLength;
+            int k = Exponent(edge);
+            if (k != 0) {
+                edge = ExactPoint3.ScaleB(edge, -k);
+                input = new DMesh3(Input);
+                foreach (int v in input.VertexIndices()) input.SetVertex(v, Scaled(input.GetVertex(v), -k));
+                result = new DPolyMesh();
+                for (int v = 0; v < Result.VertexCount; ++v) result.AppendVertex(Scaled(Result.GetVertex(v), -k));
+                for (int f = 0; f < Result.FaceCount; ++f) result.AppendFace(Result.GetFace(f), 0);
+            }
+
+            DMesh3 tris = result.ToDMesh3(out int[] triToFace);
+            CrossedFaceTest(result);
+            var inTree = new DMeshAABBTree3(input, true);
+            OpposedTest(input, inTree, result, edge);
             if (tris.TriangleCount == 0) return true;
-            LayerTest(Input, inTree, Result, tris, triToFace, EdgeLength);
-            if (Input.IsClosed() && tris.IsClosed())
-                InsideOut = NegativeComponents(Input, out double volIn) != NegativeComponents(tris, out double volOut) || volIn < 0 != volOut < 0;   // (the total: a hollow body turned inside out also has one negative component)
+            LayerTest(input, inTree, result, tris, triToFace, edge);
+            if (input.IsClosed() && tris.IsClosed())
+                InsideOut = NegativeComponents(input, out double volIn) != NegativeComponents(tris, out double volOut) || volIn < 0 != volOut < 0;   // (the total: a hollow body turned inside out also has one negative component)
             if (ComputeDistance) {
-                HausdorffResultToInput = Certified(tris, Input, EdgeLength);
-                HausdorffInputToResult = Certified(Input, tris, EdgeLength);
+                HausdorffResultToInput = Certified(tris, input, edge);
+                HausdorffInputToResult = Certified(input, tris, edge);
                 Hausdorff = Math.Max(HausdorffResultToInput, HausdorffInputToResult);
             }
             return true;
+        }
+
+        static Vector3d Scaled(Vector3d p, int k) => new Vector3d(ExactPoint3.ScaleB(p.x, k), ExactPoint3.ScaleB(p.y, k), ExactPoint3.ScaleB(p.z, k));
+
+        // the binary exponent of a positive finite x: x times 2^-e is in [1, 2)
+        static int Exponent(double x)
+        {
+            int e = (int)Math.Floor(Math.Log(x, 2));
+            double y = ExactPoint3.ScaleB(x, -e);   // (the logarithm can be off by one next to a power of two)
+            return y >= 2 ? e + 1 : y < 1 ? e - 1 : e;
         }
 
         static double Certified(DMesh3 a, DMesh3 b, double edge)

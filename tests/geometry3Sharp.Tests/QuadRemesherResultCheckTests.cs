@@ -61,7 +61,9 @@ namespace geometry3Sharp.Tests
             Assert.Null(report.Error);
             Assert.True(report.FoldedFaces > 0 && report.ResultDistance > 0 && report.ResultDistance < 1, report.FoldedFaces + " " + report.ResultDistance);
             Assert.Equal(QuadRemeshStatus.NotClean, refuse.Status);
-            Assert.Contains("folded", refuse.Error);
+            Assert.Contains(report.NotCleanReason, refuse.Error);
+            Assert.Contains("1 folded faces", report.NotCleanReason);
+            Assert.Null(off.NotCleanReason);
             Assert.True(!refuse.Success && refuse.FoldedFaces == report.FoldedFaces && refuse.ResultDistance == report.ResultDistance);
             AssertSameFaces(off.Result, report.Result);
             AssertSameFaces(off.Result, refuse.Result);
@@ -84,11 +86,12 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void InvalidLimit_IsRefused_OnlyWhereItIsUsed()
+        public void InvalidLimit_IsRefused_OnlyWithTheCheck()
         {
             foreach (double bad in new[] { 0, -1, double.NaN }) {
                 Assert.Equal(QuadRemeshStatus.InvalidInput, Run(Sphere(), 0.25, QuadResultCheckMode.Refuse, bad).Status);
-                Assert.Equal(QuadRemeshStatus.Success, Run(Sphere(), 0.25, QuadResultCheckMode.Report, bad).Status);
+                Assert.Equal(QuadRemeshStatus.InvalidInput, Run(Sphere(), 0.25, QuadResultCheckMode.Report, bad).Status);
+                Assert.Equal(QuadRemeshStatus.Success, Run(Sphere(), 0.25, QuadResultCheckMode.Off, bad).Status);
             }
         }
 
@@ -128,6 +131,62 @@ namespace geometry3Sharp.Tests
                 Assert.True(Math.Abs(again.Hausdorff - q.ResultDistance) < 0.02, s + ": " + again.Hausdorff + " " + q.ResultDistance);
                 Assert.Equal(q.FoldedFaces > 0 || !(q.ResultDistance <= 1) ? QuadRemeshStatus.NotClean : QuadRemeshStatus.Success, q.Status);
             }
+        }
+
+        [Fact]
+        public void PolyRemeshCheck_GivesTheSameBits_AtEveryPowerOfTwo()
+        {
+            DMesh3 m = Plate();
+            double edge = Folding(m);
+            DPolyMesh r = Run(m, edge, QuadResultCheckMode.Off).Result;
+            var reference = new PolyRemeshCheck(m, r, edge);
+            Assert.True(reference.Compute() && reference.FoldedFaces == 1);
+            foreach (int k in new[] { -900, -600, -300, -50, -1, 1, 60, 300, 510, 900 }) {
+                var mk = new DMesh3(m); var rk = new DPolyMesh();
+                Func<Vector3d, Vector3d> scale = p => new Vector3d(ExactPoint3.ScaleB(p.x, k), ExactPoint3.ScaleB(p.y, k), ExactPoint3.ScaleB(p.z, k));
+                foreach (int v in m.VertexIndices()) mk.SetVertex(v, scale(m.GetVertex(v)));
+                for (int v = 0; v < r.VertexCount; ++v) rk.AppendVertex(scale(r.GetVertex(v)));
+                for (int f = 0; f < r.FaceCount; ++f) rk.AppendFace(r.GetFace(f), 0);
+                var c = new PolyRemeshCheck(mk, rk, ExactPoint3.ScaleB(edge, k));
+                Assert.True(c.Compute());
+                Assert.True(c.CrossedFaces.SetEquals(reference.CrossedFaces) && c.OpposedFaces.SetEquals(reference.OpposedFaces) && c.LayeredFaces.SetEquals(reference.LayeredFaces)
+                    && c.DegenerateFaces.Count == 0 && c.InsideOut == reference.InsideOut && c.Hausdorff == reference.Hausdorff, "2^" + k + ": folded " + c.FoldedFaces + " h " + c.Hausdorff);
+            }
+        }
+
+        [Fact]
+        public void EveryReason_IsNamed()
+        {
+            DMesh3 m = Sphere();
+            DPolyMesh good = Run(m, 0.25, QuadResultCheckMode.Off).Result;
+            string Why(DMesh3 input, DPolyMesh r) { var c = new PolyRemeshCheck(input, r, 0.25); return QuadRemesher.CleanRefusal(c.Compute() ? c : null, 1); }
+            Assert.Null(Why(m, good));
+            Assert.Equal("the check could not run", Why(m, null));
+            var flipped = new DPolyMesh(); var degenerate = new DPolyMesh();
+            for (int v = 0; v < good.VertexCount; ++v) { flipped.AppendVertex(good.GetVertex(v)); degenerate.AppendVertex(good.GetVertex(v)); }
+            for (int f = 0; f < good.FaceCount; ++f) { flipped.AppendFace(Enumerable.Reverse(good.GetFace(f)).ToArray(), 0); degenerate.AppendFace(good.GetFace(f), 0); }
+            Assert.Contains("inside out", Why(m, flipped));
+            int a = good.GetFace(0)[0], b = good.GetFace(0)[1];
+            degenerate.AppendFace(new[] { a, b, degenerate.AppendVertex(0.5 * (good.GetVertex(a) + good.GetVertex(b))) }, 0);   // (no area)
+            Assert.Contains("1 degenerate faces", Why(m, degenerate));
+        }
+
+        [Fact]
+        public void IsolatedInputVertex_ThatIsNotFinite_DoesNotMatter()
+        {
+            DMesh3 m = Sphere();
+            m.AppendVertex(new Vector3d(double.NaN, 0, 0));
+            QuadRemesher q = Run(m, 0.25, QuadResultCheckMode.Refuse);
+            Assert.True(q.Status == QuadRemeshStatus.Success && q.FoldedFaces == 0 && q.ResultDistance < 0.5, q.Status + " " + q.Error + " " + q.ResultDistance);
+        }
+
+        [Fact]
+        public void Check_IsDeterministic()
+        {
+            DMesh3 m = Plate();
+            DPolyMesh r = Run(m, Folding(m), QuadResultCheckMode.Off).Result;
+            double[] h = Enumerable.Range(0, 4).AsParallel().Select(i => { var c = new PolyRemeshCheck(m, r, Folding(m)); c.Compute(); return c.HausdorffInputToResult + 10 * c.HausdorffResultToInput; }).ToArray();
+            Assert.All(h, x => Assert.Equal(h[0], x));
         }
 
         [Fact]
