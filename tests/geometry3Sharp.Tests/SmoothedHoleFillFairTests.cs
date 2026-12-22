@@ -258,7 +258,7 @@ namespace geometry3Sharp.Tests
 
         // the vertices go only a part of the way (or not at all, the last three), where all of it folds the fill or drives it into the mesh
         [Theory]
-        [InlineData(49)] [InlineData(100)] [InlineData(205)] [InlineData(241)] [InlineData(255)] [InlineData(474)] [InlineData(553)] [InlineData(2173)] [InlineData(79)] [InlineData(253)] [InlineData(2404)]
+        [InlineData(49)] [InlineData(100)] [InlineData(205)] [InlineData(17490)] [InlineData(20892)] [InlineData(255)] [InlineData(474)] [InlineData(553)] [InlineData(2173)] [InlineData(79)] [InlineData(253)] [InlineData(2404)]
         public void WhereTheSmoothSurfaceIsNotSound_TheVerticesGoBack(int seed)
         {
             DMesh3 m = UnevenBox(seed, out EdgeLoop l);
