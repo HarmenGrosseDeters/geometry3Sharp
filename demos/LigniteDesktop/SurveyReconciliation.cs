@@ -51,13 +51,14 @@ namespace LigniteDesktop
         public double TotalMs, MaxChunkMs;
         public bool Clean => ChunksFailed == 0;
 
-        public string Summary()
+        /// <param name="zReference"> the heights of the bands are given relative to this height </param>
+        public string Summary(double zReference = 0.0)
         {
             var sb = new StringBuilder();
             var ci = CultureInfo.InvariantCulture;
             sb.Append(string.Format(ci, "over-excavation {0:F1} m3 (plan stays, survey gone), under-excavation {1:F1} m3 (survey above plan); {2} chunks computed, {3} skipped (plan = ground), {4} failed; {5:F1} s, slowest chunk {6:F2} s", OverM3, UnderM3, ChunksComputed, ChunksSkipped, ChunksFailed, TotalMs / 1000.0, MaxChunkMs / 1000.0));
             if (ChunksFailed > 0) sb.Append(string.Format(ci, "\n  NOTE: {0} failed chunks are counted at their prism-reference value (exact, no Boolean), not in the bands", ChunksFailed));
-            foreach (var b in Bands) sb.Append(string.Format(ci, "\n  {0}: z {1:F1}..{2:F1}: over {3:F1}, under {4:F1} m3", b.Name, b.ZLo, b.ZHi, b.OverM3, b.UnderM3));
+            foreach (var b in Bands) sb.Append(string.Format(ci, "\n  {0}: z {1:F1}..{2:F1}: over {3:F1}, under {4:F1} m3", b.Name, b.ZLo - zReference, b.ZHi - zReference, b.OverM3, b.UnderM3));
             return sb.ToString();
         }
     }
