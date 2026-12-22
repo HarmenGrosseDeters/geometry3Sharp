@@ -70,6 +70,7 @@ For cross-cutting performance analyses and profiling write-ups, see [docs/perf/R
 | [AlphaWrapFixStarBenchmark](AlphaWrapFixStarBenchmark/README.md) | Alpha-wrap manifold step (`fix_star`) at large box-corner stars, `MaxSteinerPoints` sweep (issue #1607) |
 | [SmallInputWrapBenchmark](SmallInputWrapBenchmark/README.md) | Alpha-wrap fallback sizing on very small inputs (`SmallInputWrapTriangles`) |
 | [LostAreaBenchmark](LostAreaBenchmark/README.md) | Cost of the `MeshRobustRepair.MeasureLostArea` report against the repair on procedural inputs |
+| [LostSurfaceRun](LostSurfaceRun/README.md) | `MarkLostSurface` and `RecoverLostSurface` on real files: false marks, better and worse results |
 | [HoleFillBenchmark](HoleFillBenchmark/README.md) | Hole fillers (`SimpleHoleFiller`, `MinimalHoleFill`, `SmoothedHoleFill`, `LiepaHoleFill`) on 35 procedural holes: folds, angles, deviation from the removed surface, time |
 | [MeshTrimLoopBenchmark](MeshTrimLoopBenchmark/README.md) | `MeshTrimLoop.Trim` before/after timing and output-hash parity on ~100k-triangle and ~1.5k-triangle procedural spheres (R58) |
 | [CertifiedMedialAxisProbe](CertifiedMedialAxisProbe/README.md) | Why a certified lower bound on local feature size cannot replace SafeRounding's thin-solid criteria (crease witnesses, thin slabs) |
