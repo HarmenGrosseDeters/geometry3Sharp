@@ -354,6 +354,12 @@ namespace gs
             return moves;
         }
 
+        // (backwards: a vertex can be moved twice)
+        internal static void UndoMoves(DMesh3 mesh, List<KeyValuePair<int, Vector3d>> moves)
+        {
+            for (int i = moves.Count - 1; i >= 0; --i) mesh.SetVertex(moves[i].Key, moves[i].Value);
+        }
+
         static bool try_move_off_edge(DMesh3 mesh, int vb, int va, int vc, HashSet<int> fill, double firstStep)
         {
             if (mesh.IsBoundaryVertex(vb)) return false;
@@ -396,16 +402,17 @@ namespace gs
         // remove the slivers of the fill where that is possible, and judge the fill. A vertex is not moved if the fill is sound only without that
         internal bool mend_and_check(int[] tris)
         {
-            if (RemoveFlatCaps(Mesh, tris) > 0) {
-                // (a long step makes the better triangles; a short one stays closer to the surface, which may be needed next to other parts of the mesh)
-                foreach (double step in new[] { 0.5, 1.0 / 16, 1.0 / 128 }) {
-                    List<KeyValuePair<int, Vector3d>> moves = MoveVerticesOffSeam(Mesh, tris, step);
-                    if (moves == null) break;
-                    if (FillIsSound(Mesh, tris)) return true;
-                    for (int i = moves.Count - 1; i >= 0; --i) Mesh.SetVertex(moves[i].Key, moves[i].Value);
-                }
+            if (RemoveFlatCaps(Mesh, tris) == 0) return FillIsSound(Mesh, tris);
+            // (a long step makes the better triangles; a short one stays closer to the surface, which may be needed next to other parts of the mesh or between folds)
+            bool sound = false;
+            foreach (double step in new[] { 0.5, 1.0 / 16, 1.0 / 128 }) {
+                List<KeyValuePair<int, Vector3d>> moves = MoveVerticesOffSeam(Mesh, tris, step);
+                if (moves == null) continue;
+                if (FillIsSound(Mesh, tris) == false) { UndoMoves(Mesh, moves); continue; }
+                sound = true;
+                if (CountSlivers(Mesh, tris) == 0) break;
             }
-            return FillIsSound(Mesh, tris);
+            return sound || FillIsSound(Mesh, tris);
         }
 
         static bool try_flip_cap(DMesh3 mesh, int tid, HashSet<int> fill)

@@ -298,15 +298,15 @@ namespace geometry3Sharp.Tests
             return m;
         }
 
-        // 2600 to 4132: stacked slivers; 3729: the fill is sound only with a short step
+        // 2600 to 4132: stacked slivers; 3729: the fill is sound only with a short step; 23590: no triangle can be mended with the long step
         [Theory]
-        [InlineData(2600)] [InlineData(3460)] [InlineData(3499)] [InlineData(4132)] [InlineData(3729)]
+        [InlineData(2600)] [InlineData(3460)] [InlineData(3499)] [InlineData(4132)] [InlineData(3729)] [InlineData(23590)]
         public void ConstrainedFill_OfAnUnevenHole_HasNoFlatTriangle(int seed)
         {
             DMesh3 old = UnevenBox(seed, out EdgeLoop l0);
             var f0 = Constrained(old, l0, false);
             bool filled = f0.Apply();
-            Assert.Equal(seed != 3729, filled);     // (its flat triangle lies in the input: declined without the change)
+            Assert.Equal(seed != 3729 && seed != 23590, filled);     // (their flat triangle touches the input: declined without the change)
             Assert.True(!filled || f0.FlatTriangleCount > 0, "the fixture must show the triangle");
             DMesh3 m = UnevenBox(seed, out EdgeLoop l);
             var input = new DMesh3(m);
@@ -320,7 +320,7 @@ namespace geometry3Sharp.Tests
 
         // the fill is a valley with its lowest line 4-6; the move lifts the middle of it, through the input triangle that stands in the valley: a shorter step, or none
         [Theory]
-        [InlineData(1.0, 0.5)] [InlineData(-1.2, 1.0 / 16)] [InlineData(-1.4999, 0.0)]
+        [InlineData(1.0, 0.5)] [InlineData(-1.2, 1.0 / 16)] [InlineData(-1.46, 1.0 / 128)] [InlineData(-1.4999, 0.0)]
         public void Move_IsShortenedOrUndoneWhereTheFillWouldCutTheInput(double tip, double step)
         {
             DMesh3 m = Mesh(1, new double[,] { { 0, 0, 0 }, { 4, 0, 0 }, { 4, -3, 0 }, { 0, -3, 0 }, { 2, -1e-9, 0 }, { 2, 3, 0 }, { 2, -3, -3 } },
@@ -330,6 +330,68 @@ namespace geometry3Sharp.Tests
             Assert.True(SmoothedHoleFill.FillIsSound(m, fill), "before");
             Assert.True(new SmoothedHoleFill(m).mend_and_check(fill));
             if (step == 0) Assert.Equal(new Vector3d(2, -1e-9, 0), m.GetVertex(4)); else Assert.Equal(-step, m.GetVertex(4).z, 6);
+        }
+
+        [Fact]
+        public void Move_TakesAwayOneSliverWhereAnotherOneStays()
+        {
+            // the sliver 4 7 6 points along the move of the vertex 4 and stays one; the vertex 6 is moved for it afterwards
+            DMesh3 m = Mesh(1, new double[,] { { 0, 0, 0 }, { 4, 0, 0 }, { 4, -3, 0 }, { 0, -3, 0 }, { 2, 0, 0 }, { 2, 3, 0 }, { 2, -1, 0 }, { 2, -2, 0 } },
+                            0, 1, 5, 1, 0, 4, 2, 1, 4, 7, 2, 4, 6, 7, 4, 3, 6, 4, 0, 3, 4, 3, 7, 6, 3, 2, 7);
+            int[] fill = { 1, 2, 3, 4, 5, 6, 7, 8 };
+            Assert.Equal(new[] { 4, 6 }, SmoothedHoleFill.MoveVerticesOffSeam(m, fill).Select(x => x.Key));
+            Assert.Equal(0, SmoothedHoleFill.CountSlivers(m, fill));
+        }
+
+        [Fact]
+        public void Move_MakesNoNewSliver()
+        {
+            // the first step would put the vertex 4 2e-9 above the line 0-3
+            DMesh3 m = Mesh(1, new double[,] { { 0, 0, 0 }, { 4, 0, 0 }, { 4, -3, 0 }, { 1, -0.375 - 1e-9, 0 }, { 2, 0, 0 }, { 2, 3, 0 } }, 0, 1, 5, 1, 0, 4, 2, 1, 4, 3, 2, 4, 0, 3, 4);
+            int[] fill = { 1, 2, 3, 4 };
+            Assert.Single(SmoothedHoleFill.MoveVerticesOffSeam(m, fill));
+            Assert.Equal(2.125, m.GetVertex(4).x, 6);      // a quarter of the way
+            Assert.Equal(0, SmoothedHoleFill.CountSlivers(m, fill));
+        }
+
+        [Fact]
+        public void Move_ThatHelpsNoTriangle_IsNotMade()
+        {
+            // the mean of the other neighbours 2, 6 and 3 is the vertex 4 itself
+            DMesh3 m = Mesh(1, new double[,] { { -2, 0, 0 }, { 2, 0, 0 }, { 2, -2, 0 }, { -2, 2, -3 }, { 0, 0, 0 }, { 0, 3, 0 }, { 0, 0, 3 } },
+                            0, 1, 5, 1, 0, 4, 2, 1, 4, 6, 2, 4, 3, 6, 4, 0, 3, 4);
+            Assert.Null(SmoothedHoleFill.MoveVerticesOffSeam(m, new[] { 1, 2, 3, 4, 5 }));
+            Assert.Equal(Vector3d.Zero, m.GetVertex(4));
+        }
+
+        [Fact]
+        public void Undo_OfAVertexMovedTwice_GivesTheFirstPosition()
+        {
+            // the vertex 4 is the middle of two slivers, on 0-1 and on 6-7: the first move goes along 6-7
+            DMesh3 m = Mesh(1, new double[,] { { -2, 0, 0 }, { 4, 0, 0 }, { -1, -2, 3 }, { 1, -2, -3 }, { 0, 0, 0 }, { 0, 3, 0 }, { 0, 1, 0 }, { 0, -2, 0 } },
+                            0, 1, 5, 1, 0, 4, 0, 2, 4, 2, 6, 4, 6, 7, 4, 7, 3, 4, 3, 1, 4);
+            var moves = SmoothedHoleFill.MoveVerticesOffSeam(m, new[] { 1, 2, 3, 4, 5, 6 });
+            Assert.Equal(new[] { 4, 4 }, moves.Select(x => x.Key));
+            Assert.NotEqual(moves[0].Value, moves[1].Value);
+            SmoothedHoleFill.UndoMoves(m, moves);
+            Assert.Equal(Vector3d.Zero, m.GetVertex(4));
+        }
+
+        [Theory]
+        [InlineData(true)] [InlineData(false)]
+        public void Mend_UsesAShortStepForWhatTheLongOneLeaves(bool both)
+        {
+            // two fills: the vertex 4 can move far, the vertex 11 only by 1/128, as its neighbour 10 is close to the edge 7-8
+            DMesh3 m = Mesh(1, new double[,] { { 0, 0, 0 }, { 4, 0, 0 }, { 4, -3, 0 }, { 0, -3, 0 }, { 2, -1e-9, 0 }, { 2, 3, 0 }, { 0, -9, 0 },
+                                               { 10, 0, 0 }, { 14, 0, 0 }, { 14, -0.5, 0 }, { 10.5, -0.01, 0 }, { 12, -1e-9, 0 }, { 12, 3, 0 }, { 10, -9, 0 } },
+                            0, 1, 5, 1, 0, 4, 2, 1, 4, 3, 2, 4, 0, 3, 4,
+                            7, 8, 12, 8, 7, 11, 9, 8, 11, 13, 9, 11, 10, 13, 11, 7, 10, 11);
+            int[] fill = both ? new[] { 1, 2, 3, 4, 6, 7, 8, 9, 10 } : new[] { 6, 7, 8, 9, 10 };
+            Assert.Equal(both ? 2 : 1, SmoothedHoleFill.CountSlivers(m, fill));
+            Assert.True(new SmoothedHoleFill(m).mend_and_check(fill));
+            Assert.Equal(0, SmoothedHoleFill.CountSlivers(m, fill));
+            Assert.Equal(both ? -1.5 : 0, m.GetVertex(4).y, 6);
+            Assert.InRange(m.GetVertex(11).y, -0.04, -0.01);
         }
 
         [Fact]
