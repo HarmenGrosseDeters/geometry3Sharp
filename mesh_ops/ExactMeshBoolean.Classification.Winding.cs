@@ -282,7 +282,7 @@ namespace g3
             bool inside = true;
             for (int k = 0; k < 3; ++k) {
                 int a = c[k], b = c[(k + 1) % 3];
-                if (arr.is_ghost_edge(ui, k) || arr.OrientCentroid(t, a, b, ref p) != 0)
+                if (arr.OrientCentroid(t, a, b, ref p) != 0)
                     continue;
                 if (s == 0) s = arr.Orient(t, c[0], c[1], c[2]);
                 int side = arr.Orient(t, a, b, ot.A);

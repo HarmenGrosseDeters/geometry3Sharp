@@ -168,6 +168,51 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // Inward: the polyhedra are taken from a solid that has triangles of its own in their outer planes, some of them equal to theirs
+        [Theory]
+        [InlineData(0, 77662)]
+        [InlineData(3, 69945)]
+        [InlineData(4, 71437)]
+        public void Difference_SolidWithTheTrianglesOfTheCovers_SameSolid_OuterPlanesUsed(int kind, long expectedPieces)
+        {
+            long pieces = 0, all = 0;
+            var wrong = new List<string>();
+            for (int seed = 0; seed < 150; ++seed) {
+                DMesh3 covers = Boxes(kind, 1000 + seed, 4 + seed % 5, spread: 3), solid = Boxes(kind, 1000 + seed, 2, spread: 3);
+                AppendBox(solid, new Vector3d(1, 1, 0), new Vector3d(5, 6, 4), Quaterniond.Identity);
+                var complete = new ExactMeshBoolean(solid, covers, ExactMeshBoolean.Operations.Difference);
+                var op = new ExactMeshBoolean(solid, covers, ExactMeshBoolean.Operations.Difference) { CoverMesh = covers };
+                Assert.True(complete.Compute(), complete.Error);
+                if (op.Compute() == false || op.Arrangement.UsedCoverFacets == false
+                    || MeshRobustRepair.NotCleanReason(op.Result) != MeshRobustRepair.NotCleanReason(complete.Result)
+                    || Math.Abs(Invariance.Volume(complete.Result) - Invariance.Volume(op.Result)) > 1e-12 * 80)
+                    wrong.Add($"{seed}: {op.Error} facets {op.Arrangement.UsedCoverFacets} clean '{MeshRobustRepair.NotCleanReason(op.Result)}' / '{MeshRobustRepair.NotCleanReason(complete.Result)}' volume {Invariance.Volume(op.Result)} / {Invariance.Volume(complete.Result)}");
+                pieces += op.Counts["pieces"];
+                all += complete.Counts["pieces"];
+            }
+            Assert.True(wrong.Count == 0, $"{wrong.Count} sets, seeds {string.Join("; ", wrong.Take(5))}");
+            Assert.True(pieces < all, "fewer pieces");
+            Assert.Equal(expectedPieces, pieces);
+        }
+
+        // Inward, reduced: a piece whose centroid is on the corner of a left-out face, between the face's two triangles; and a face whose inner diagonal ends on a line of the solid
+        // where the face's outline was left out
+        [Theory]
+        [InlineData(new[] { 2, 3, 0, 4, 5, 1 }, new[] { 1, 2, 0, 3, 5, 2 })]
+        [InlineData(new[] { 1, 2, 0, 3, 5, 3 }, new[] { 1, 3, 2, 2, 4, 3 })]
+        public void Difference_TwoCovers_Closed(int[] first, int[] second)
+        {
+            DMesh3 solid = new DMesh3(), covers = new DMesh3();
+            AppendBox(solid, new Vector3d(1, 1, 1), new Vector3d(4, 4, 4), Quaterniond.Identity);
+            foreach (int[] b in new[] { first, second })
+                AppendBox(covers, new Vector3d(b[0], b[1], b[2]), new Vector3d(b[3], b[4], b[5]), Quaterniond.Identity);
+            var complete = new ExactMeshBoolean(solid, covers, ExactMeshBoolean.Operations.Difference);
+            var op = new ExactMeshBoolean(solid, covers, ExactMeshBoolean.Operations.Difference) { CoverMesh = covers };
+            Assert.True(complete.Compute() && op.Compute());
+            Assert.True(op.Arrangement.UsedCoverFacets);
+            AssertSameSolid(complete.Result, op.Result, "two boxes");
+        }
+
         // the centroid of the top of a prism is on the edges of two others that stand on it, inside two boxes that overlap (no triangle is inside one of them, so none is left out as a whole): the winding number changes across these edges, and the side
         // with the two is a sector of only 0.4 degrees next to the direction in which the ray starts
         [Theory]

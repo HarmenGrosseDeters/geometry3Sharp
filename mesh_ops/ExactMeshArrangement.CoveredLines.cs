@@ -1076,7 +1076,8 @@ namespace g3
         }
 
         // the component of every input triangle, found by its corners (the cover triangles are copies of input triangles). The order of the components must be that of
-        // the triangles, as a piece is given by the first of the triangles that contain it: where several components have the triangle, it is the first that keeps the order
+        // the triangles, as a piece is given by the first of the triangles that contain it: where several components have the triangle, it is the first that keeps the order.
+        // Only the last operand is made of them (Inward: the first is the input, whose triangles have the corners of the prisms' outer faces and stand before all components)
         void find_facets(int[] component)
         {
             var first = new Dictionary<Index3i, int>();
@@ -1089,10 +1090,12 @@ namespace g3
                     first[key] = k;
                 }
             triComponent = new int[coverFirst];
-            int last = -1;
+            int from = coverFirst, last = -1;          // the last operand that has triangles
+            for (int mi = Meshes.Count - 1; mi >= 0 && from == coverFirst; --mi)
+                from -= MeshTriangles[mi].Count;
             for (int ti = 0; ti < coverFirst; ++ti) {
                 int c = -1, k;
-                if (triDegenerate[ti] == false && first.TryGetValue(corner_key(ti), out k)) {
+                if (ti >= from && triDegenerate[ti] == false && first.TryGetValue(corner_key(ti), out k)) {
                     while (k >= 0 && component[k] < last)
                         k = next[k];
                     if (k < 0)
