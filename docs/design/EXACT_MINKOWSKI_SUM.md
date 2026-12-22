@@ -86,7 +86,8 @@ $$G \oplus C = (G + b_0) \cup \bigcup_{p \in \mathcal{P}(\partial G)} (p \oplus 
   - Group non-degenerate triangles of `G` by exact outward `ExactPlaneKey`.
   - Sort triangles within each plane group canonically by welded vertex `ExactInt3` coordinates.
   - Greedily grow convex polygon patches: merge an adjacent unvisited coplanar triangle sharing strictly one contiguous directed edge `(u, v)` with the patch boundary when both newly formed splice corners remain convex (`ExactOrient2d >= 0` using `BigInteger` 2D cross product oriented by `DomSign`). Remove exact collinear loop vertices after each patch finishes.
-  - Enforce `patches.Count <= MaxPatchHulls` (else `BudgetExceeded`).
+- **Joined convex patches (`ConvexPatchJoiner`, `mesh_ops/ExactMeshMinkowskiSum.ConvexPatches.cs`):** neighbouring coplanar patches are joined to clusters `P` whose convex hull lies in the solid `G`; section 3.6. One hull `conv(P) + V_C` replaces the hulls of all patches of `P`.
+  - Enforce `clusters <= MaxPatchHulls` (else `BudgetExceeded`). `Counts["coplanar_patch_count"]` is the number before the joining, `Counts["patch_count"]` the number of hulls.
 - **Anchor & patch hulls:**
   - Select canonical anchor $b_0 \in V_C$ minimizing exact squared distance to `(minC + maxC) >> 1` (lexicographic `ExactInt3` tie-break).
   - Check `sum(|patch_k| * |V_C|) <= MaxConvexPointPairs` (else `BudgetExceeded`).
@@ -96,6 +97,30 @@ $$G \oplus C = (G + b_0) \cup \bigcup_{p \in \mathcal{P}(\partial G)} (p \oplus 
   - `HierarchicalTree`: compute exact 30-bit 3D Morton code (10 bits per axis) for each hull center relative to the exact integer bounding box of all hull centers (100% `2^k`-scale bit-identical; tie-break by canonical patch index). Sort hulls by Morton code and union in balanced batches of size `TreeGroupSize` (always `SafeRounding = true` on intermediate levels so every child input is clean and closed), then merge pairs level-by-level until one `H_union` remains, finishing with `ExactMeshBoolean(G0, H_union, Union)` capturing `(CertificateAssembled, ResultExactVertices)`.
   - `HasSingleExactVolume` is `true` on Path 1 (Quickhull runs in exact `BigInteger` before rounding), and on Path 2b only when `ExactInputsToUnion == true` and `union_calls == 1`.
   - Default `UnionModes.Auto`: calibrated by the local Thingi10K A/B benchmark in `benchmarks/MinkowskiSumBenchmark/README.md`.
+
+### 3.6 Joined Convex Patches
+For a set `P` of boundary triangles with `conv(P)` in the closed solid `G`: `P ⊕ C ⊂ conv(P) ⊕ C ⊂ G ⊕ C`. So the hull of `P + V_C` can stand for the hulls of all patches of `P`, and the union `(G + b_0) ∪ ⋃ (conv(P_i) ⊕ C)` is still `G ⊕ C`.
+
+**Growth.** Seeds are taken by decreasing patch area (computed on the common grid, ties by canonical patch index). From a seed the cluster grows breadth-first over patches that share an edge. A patch is added if no vertex of the cluster lies above its plane and no vertex of it lies above the plane of a patch of the cluster. Then every triangle of the cluster lies on the boundary of `conv(P)`.
+
+**Acceptance.** `conv(P)` lies in `G` if
+1. no triangle of `G` outside the cluster meets the open hull, and
+2. the winding number of `G` at one point of the open hull is positive.
+
+With (1) no triangle of `G` meets the open hull at all, so the winding number is constant there and (2) decides for all of it. If (1) fails, the longest prefix of the growth order that fulfils it is found by bisection: the hulls of the prefixes are nested, so (1) is monotone. A cluster that ends with one patch or in one plane is left as its coplanar patches.
+
+**Separation test for (1).** A triangle misses the open hull if a plane has the hull on one closed side and the triangle on the other, with at least one hull vertex off the plane. Three kinds are tried:
+- a face of the hull,
+- the plane of the triangle,
+- a silhouette edge of the hull (seen from a triangle vertex) with that vertex.
+
+Every plane is verified against all vertices with `ExactPredicates.Orient3d` on the input coordinates, so a plane that is missed makes a cluster smaller and never a result wrong. On irregular surfaces the third kind matters: on Thingi10K 1601406 (14,507 coplanar patches) it reduces the number of hulls from 10,223 to 5,472. A fourth kind, an edge of the triangle with a vertex of the hull, changed the number on none of three models and is left out.
+
+**Winding number for (2).** The test point is the mean of the hull vertices, used only if it lies strictly inside the hull (exact signs). The signed crossings of a ray along x are counted with the perturbed rule of `ExactRayTriangle`. (2) matters for self-overlapping input: a small solid inside an inverted shell has winding number 0 and is not solid.
+
+**Bounds.** A cluster has at most 512 patches, and its vertex count times that of the tool is limited to `2^16`: the growth compares each patch with all vertices of its cluster, and one hull is built from all vertex sums.
+
+**Dropping contained pieces gains nothing.** `conv(P) ⊕ C ⊂ conv(Q) ⊕ C` holds only if `conv(P) ⊂ conv(Q)` (cancellation law for convex bodies). By (1) the triangles of `P` do not enter the open hull of `Q`, so this happens only for coplanar leftovers.
 
 ---
 
@@ -164,6 +189,6 @@ Measured 2026-12-18 (`Release`, `net10.0`) via `benchmarks/MinkowskiSumBenchmark
 | `pow2` bit-identity (`2^-10`, `2^10`, Thingi10K `single`) | 3/3 `PASS` (`105338.stl`, `89518.stl`, `106705.stl`) | Bit-for-bit equal after inverse power-of-two scaling |
 | Scaling-knee probe (`tree8`, `MaxPatchHulls = 20000`) | `2.7k`–`5.4k` clean; `14.8k` cancelled (`90.1 s`) | `129918.stl` (`3,528/3,536` patches): `19.97 s`; `852088.stl` (`5,251` patches): `30.45 s` |
 
-- **`UnionModes.Auto` decision:** `HierarchicalTree(g=8)` passes the pre-registered bar (`>= 1.5x` median speedup, `100 %` clean, `0` oracle mismatches, `|V_tree - V_single|/V_single <= 1e-3`). `Auto` keeps `SingleArrangement` for `<= 32` patches (preserving `HasSingleExactVolume = true` on CAD parts) and uses Morton `HierarchicalTree(TreeGroupSize = 8)` above `32` patches.
+- **`UnionModes.Auto` decision:** `HierarchicalTree(g=8)` passes the pre-registered bar (`>= 1.5x` median speedup, `100 %` clean, `0` oracle mismatches, `|V_tree - V_single|/V_single <= 1e-3`). `Auto` keeps `SingleArrangement` for `<= 32` patches (preserving `HasSingleExactVolume = true` on CAD parts) and uses Morton `HierarchicalTree(TreeGroupSize = 8)` above `32` patches. Since the joining of convex patches (section 3.6) the default is `TreeGroupSize = 4`: with fewer and larger hulls it is the fastest of 2, 4 and 8 on 38781 and 263199 and equal to 8 on 1601406.
 - **Measured limits & follow-up:** Path 2b wall time is driven by cumulative union arrangement work, **not** patch count: across 35 calibration Thingi10K models (`tree8`, `cube` 2 %), `r(patches, union_ms) = 0.793` whereas `r(arrangement_pieces, union_ms) = 0.987` (median `12.9 µs/piece`). Three models under `MaxPatchHulls = 3000` still exceeded `20 s` (`213388.stl`: `2,807` patches / `1,227,544` pieces / `20.7 s`; `51139.stl`: `2,287` / `1,646,140` / `23.7 s`; `263199.stl`: `2,835` / `2,252,924` / `30.7 s`). Default `MaxArrangementPieces` is **`900,000`** cumulative across all union calls (`EnableEarlyPieceBudgetCheck = true`; 19/19 calibration models `<= 900,000` completed in `<= 12.7 s`, and across 60 disjoint held-out models — `30` `1k–6k` + `30` `2k–4k` stress — `48/48` `Success` runs were clean with `0/2,872` mem mismatches and `0` `> 20 s` successes, max `16.6 s`, plus `12/60` clean `BudgetExceeded` refusals). **This default is a deterministic work budget, not a 20 s wall-clock time bound:** cost per piece varies `2–3×` (`10.2–25.4 µs/piece` on the 60 held-out models, and `~38.8 µs/piece` on `112230.stl` in one earlier run: `18.88 s` vs `8.65 s` in calibration), so a high-cost mesh near `900,000` pieces can exceed `20 s`, and cumulative piece-budget refusals occur mid-tree/pre-root after `~10.8–14.7 s`. Callers needing strict wall-clock bounds should pass `CancellationToken`. Also, `ExactInputsToUnion == False` on all 14 real STLs due to wide floating-point exponents, and `ExactMeshBoolean` checks cancellation between stages (`107068.stl` `single` stopped at `110.3 s` under a `60 s` token). Reduced convolution (#3077) is the algorithmic follow-up for curved parts; the >20 s union-work caveats are also noted on #3130.
 

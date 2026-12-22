@@ -13,13 +13,43 @@ dotnet run -c Release --project benchmarks/MinkowskiSumBenchmark -- --dir <thing
 
 - `--dir <path>`: directory containing `*.stl`, `*.off`, or `*.obj` meshes (not committed).
 - `--tool cube|tet|ico`: convex tool shape scaled to `--scale` times the part's bounding-box diagonal (default `cube`, `0.02`).
-- `--mode single|tree2|tree8|ab`: `SingleArrangement`, Morton `HierarchicalTree` (`TreeGroupSize = 2` or `8`), or interleaved `ab`.
+- `--mode single|tree2|tree8|ab`: `SingleArrangement`, Morton `HierarchicalTree` (`TreeGroupSize = 2` or `8`; the library default is `4`), or interleaved `ab`.
 - `--max-tris <N>`: maximum input triangle count (default `2500`).
 - `--timeout-sec <S>`: per-run cancellation timeout in seconds (default `60`).
 - `--repair-open`: optional separate stratum repairing open/inverted inputs via `MeshRobustRepair` before running.
 - `--pow2-checks <N>`: number of closed models verified bit-for-bit under `2^-10` and `2^10` scaling (default `3`).
 - `--canaries-only`: run only the procedural canaries (`cube+cube`, `lshape+cube`, `icosphere320+cube`, `sphere300+ico12`, `sphere300+cube`).
 - Note: the benchmark sets `MaxPatchHulls = 20000` (library default `3000`) and `MaxArrangementPieces = 0` (library default `900000`, cumulative across all union calls) to measure the curved-mesh scaling knee beyond the default budgets.
+
+## Joined convex patches and groups of 4 (measured 2026-12-22)
+
+Ten Thingi10K models with 1,214 to 16,528 triangles, cube and icosahedron of 1 % of the diagonal, limits lifted, one process on a 4-core cloud machine. "Before" is one hull per coplanar patch and `TreeGroupSize = 8`; "after" is the default (`JoinConvexPatches`, `TreeGroupSize = 4`, the double filter of `ConvexHull3.ComputeExactGrid` in both). Both are clean in all 20 cases. "Points" counts disagreements between the two solids at 10,000 points per case, 1e-2 to 1e-7 of the diagonal beside the surfaces. Times are a pilot on a machine that also ran other work; the verdict on speed comes from a runner.
+
+| Model | Tool | Hulls before | after | Time before (s) | after | Factor | Triangles before | after | Rel. volume difference | Points |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 99467 | cube | 1375 | 109 | 6.7 | 0.8 | 8.4 | 6136 | 4068 | `-7.5E-015` | 0 |
+| 99467 | ico | 1375 | 109 | 6.6 | 1.5 | 4.4 | 14794 | 9524 | `9.8E-011` | 0 |
+| 99468 | cube | 1376 | 110 | 6.0 | 0.8 | 7.5 | 6208 | 4148 | `-5.8E-015` | 0 |
+| 99468 | ico | 1376 | 110 | 5.2 | 1.0 | 5.2 | 11030 | 9084 | `-3.7E-011` | 0 |
+| 107068 | cube | 500 | 132 | 2.4 | 0.5 | 4.8 | 3412 | 1830 | `1.1E-016` | 0 |
+| 107068 | ico | 500 | 132 | 2.0 | 1.0 | 2.0 | 6738 | 4964 | `1.1E-013` | 0 |
+| 112230 | cube | 1220 | 462 | 4.4 | 2.0 | 2.2 | 5830 | 4244 | `2.7E-009` | 5 |
+| 112230 | ico | 1220 | 462 | 10.7 | 2.8 | 3.8 | 10264 | 8842 | `3.0E-013` | 0 |
+| 904481 | cube | 1096 | 382 | 4.8 | 1.5 | 3.2 | 6978 | 6376 | `1.5E-012` | 0 |
+| 904481 | ico | 1096 | 382 | 4.3 | 1.9 | 2.3 | 7300 | 6998 | `5.5E-011` | 0 |
+| 213388 | cube | 2807 | 1016 | 9.9 | 3.7 | 2.7 | 11324 | 10350 | `1.5E-012` | 0 |
+| 213388 | ico | 2807 | 1016 | 7.0 | 3.7 | 1.9 | 14218 | 12434 | `1.9E-010` | 0 |
+| 51139 | cube | 2287 | 1106 | 7.5 | 3.9 | 1.9 | 8328 | 7032 | `-3.9E-016` | 0 |
+| 51139 | ico | 2287 | 1106 | 13.2 | 11.7 | 1.1 | 49522 | 43914 | `-1.6E-011` | 0 |
+| 263199 | cube | 2835 | 1109 | 12.6 | 3.4 | 3.7 | 11932 | 9818 | `4.3E-014` | 0 |
+| 263199 | ico | 2835 | 1109 | 10.1 | 6.8 | 1.5 | 48404 | 36134 | `-9.8E-012` | 0 |
+| 38781 | cube | 6050 | 1242 | 19.8 | 4.1 | 4.8 | 48120 | 25402 | `4.3E-015` | 0 |
+| 38781 | ico | 6050 | 1242 | 19.8 | 10.3 | 1.9 | 78190 | 54222 | `-2.8E-011` | 1 |
+| 1601406 | cube | 14507 | 5472 | 30.6 | 18.4 | 1.7 | 69614 | 69420 | `-1.4E-011` | 0 |
+| 1601406 | ico | 14507 | 5472 | 27.8 | 14.3 | 1.9 | 83152 | 80326 | `3.9E-011` | 0 |
+
+- The 5 and 1 differing points (112230 cube, 38781 ico) lie within the displacement that `SafeRounding` may use. On 112230 the volumes before the last rounding vary by 5e-10 of the volume over the group sizes 2 to 16 with one hull per patch and by 5e-12 with joined patches: fewer union levels round less.
+- What is left is the exact union: about three quarters of the time. Pieces wholly inside others do not exist beyond coplanar leftovers ([EXACT_MINKOWSKI_SUM.md](../../docs/design/EXACT_MINKOWSKI_SUM.md) 3.6).
 
 ## Results (measured 2026-12-18, Release, `net10.0`, local Thingi10K STLs)
 
