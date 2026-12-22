@@ -40,12 +40,13 @@ namespace gs
     /// and free of degenerate triangles and crossing self-intersections (exact touching contacts where offset shells meet
     /// are split into manifold pairs and counted in <see cref="Contacts"/>).
     /// Cost: all offset polyhedra enter one exact arrangement. Where Distance exceeds the local thickness of a finely
-    /// tessellated sharp feature (eg Inward on a needle-like cone tip), all n polyhedra around it overlap and the time grows
-    /// as n^3 (#1806); <see cref="MaxPieces"/> refuses such inputs early with <see cref="OffsetStatus.BudgetExceeded"/>.
+    /// tessellated sharp feature (eg Inward on a needle-like cone tip), all n polyhedra around it overlap. The cut lines inside them are left out
+    /// there (#2363, #1806), so the pieces grow about with the result, the pairs of triangles still as n^2; <see cref="MaxPieces"/> refuses
+    /// inputs with more pieces early with <see cref="OffsetStatus.BudgetExceeded"/>.
     /// Exception: an Inward inset of a convex solid is computed directly, in linear time, as the intersection of its face
     /// planes moved inward by Distance (see "The convex Inward inset" in the source for the proof and the tolerance): a needle cone of 32 slices
     /// takes milliseconds instead of 50 s. The result is the same solid with another triangulation (one face per plane, a fan of triangles); a
-    /// non-convex needle stays n^3 (#1806, known general fix: exact intermediate results in the arrangement).
+    /// non-convex needle takes the arrangement.
     /// Coplanar cleanup (#2080): when <see cref="SimplifyFlatRegions"/> is true (default), redundant vertices inside flat offset faces and along
     /// straight creases between two flat faces are removed after the exact boolean under a deterministic linear work budget, keeping boundary edges,
     /// non-manifold edges, and exact touching-contact vertices/edges locked and rolling back to the unsimplified mesh if any post-check fails.
@@ -196,6 +197,83 @@ namespace gs
         internal bool OutwardPreCheckFellBack;
         internal bool OutwardDirectPreCheckExit;
         internal bool NonPositivePolyhedronFallback;
+        /// <summary> (tests) leave out the parts of the cut lines strictly inside an offset polyhedron, where many of them overlap (#2363, docs/design/MITERED_COVERED_CUT_LINES.md). The
+        /// result is the same without it; the pieces and the memory then grow with the third power of the number of polyhedra that overlap. The cell graph runs only without it. </summary>
+        internal bool LeaveOutCoveredLines = true;
+        /// <summary>
+        /// LeaveOutCoveredLines only where many polyhedra overlap: h planes that meet pairwise in a region cut it into about h^3 pieces, so the measure is the mean of h^3 over the
+        /// polyhedra. h is the largest number so that h other polyhedra meet a polyhedron (by their boxes) and meet at least h others themselves: one large face among many small ones, which
+        /// do not meet each other, does not count. Below MinBoxOverlaps^3 finding the covered parts costs more than it saves (an offset by a small distance has h about 15 to 25, from
+        /// the polyhedra of the edges and vertices around); 0: always
+        /// </summary>
+        internal int MinBoxOverlaps = 25;
+        /// <summary>
+        /// and only where the cut lines cross often enough (ExactMeshArrangement.CoverMinCrossings), as counted before the arrangement is built. Of the real cases that finish with every cut
+        /// line, those with 29 to 48 crossings per pair are up to 2 times as fast with the covers or equal, one of two with 22 is 2 times as slow (#2363). Below the limit all lines are cut; 0:
+        /// always leave out
+        /// </summary>
+        internal double MinCrossings = 25;
+        /// <summary>
+        /// A mean says nothing about one narrow bore in a large part, which can take all the memory. So the sum counts too, over the places that are really deep: h^3 of the polyhedra with
+        /// h of at least 50, and the crossings in the triangles with at least 50 lines (ExactMeshArrangement.CoverMaxCrossings; arrangements that run out of 5 GB have 2e8 and more)
+        /// </summary>
+        internal double MaxDeepOverlaps = 1e8, MaxCrossings = 1e7;
+        internal const int DeepOverlap = 50;
+        /// <summary> of the last Compute: the mean of h^3 (MinBoxOverlaps), the crossings per pair (MinCrossings, where h^3 is enough), the sums of the deep places, and whether the covered parts were left out </summary>
+        internal double BoxOverlapsCubed, Crossings, DeepOverlapsCubed, DeepCrossings;
+        internal bool UsedCoveredLines;
+
+        const int MaxOverlapPairs = 20000000;
+        internal static double box_overlaps_cubed(DMesh3 polyhedra, out double deep)
+        {
+            deep = 0;
+            var root = new int[polyhedra.MaxVertexID];
+            for (int i = 0; i < root.Length; ++i) root[i] = i;
+            foreach (Index3i t in polyhedra.Triangles())
+                for (int k = 1; k < 3; ++k) {
+                    int a = ExactMeshArrangement.find_root(root, t[0]), b = ExactMeshArrangement.find_root(root, t[k]);
+                    if (a != b) root[Math.Max(a, b)] = Math.Min(a, b);
+                }
+            var index = new int[root.Length];
+            var boxes = new List<AxisAlignedBox3d>();
+            foreach (int v in polyhedra.VertexIndices()) {
+                int r = ExactMeshArrangement.find_root(root, v);        // (the smallest id: seen first)
+                if (r == v) {
+                    index[v] = boxes.Count;
+                    boxes.Add(AxisAlignedBox3d.Empty);
+                }
+                AxisAlignedBox3d box = boxes[index[r]];
+                box.Contain(polyhedra.GetVertex(v));
+                boxes[index[r]] = box;
+            }
+            if (boxes.Count == 0)
+                return 0;
+            var tree = new TriangleBoxTree(boxes);
+            var hits = new List<int>();
+            var start = new int[boxes.Count + 1];
+            for (int i = 0; i < boxes.Count; ++i) {
+                tree.Query(boxes[i], hits);     // (appends; the box itself too)
+                start[i + 1] = hits.Count;
+                if (hits.Count > MaxOverlapPairs)
+                    return deep = double.MaxValue;     // (many overlap for certain; the list would take the memory)
+            }
+            double sum = 0;
+            var degrees = new List<int>();
+            for (int i = 0; i < boxes.Count; ++i) {
+                degrees.Clear();
+                for (int j = start[i]; j < start[i + 1]; ++j)
+                    if (hits[j] != i)
+                        degrees.Add(start[hits[j] + 1] - start[hits[j]] - 1);
+                degrees.Sort();
+                double h = 0;
+                while (h < degrees.Count && degrees[degrees.Count - 1 - (int)h] > h) h++;
+                sum += h * h * h;
+                if (h >= DeepOverlap)
+                    deep += h * h * h;
+            }
+            return sum / boxes.Count;
+        }
+
         /// <summary> (tests) called right after the Outward workMesh pre-check Compute() (eg to inject InsideOutUndecided &gt; 0). </summary>
         internal Action<ExactMeshBoolean> OutwardPreCheckHook;
 
@@ -676,6 +754,8 @@ namespace gs
             offsetRatio = double.NaN;
             UsedConvexInset = false;
             UsedCellGraph = false;
+            UsedCoveredLines = false;
+            BoxOverlapsCubed = Crossings = DeepOverlapsCubed = DeepCrossings = 0;
             BooleanPatches = 0;
             BooleanPieces = 0;
             BooleanCoplanarTests = 0;
@@ -1180,17 +1260,7 @@ namespace gs
                 if (is_cancelled()) { fail(OffsetStatus.Cancelled, "cancelled"); return false; }
                 if (Mode == OffsetModes.Inward && certifiedOctree != null && certifiedOctree.ProvedInwardEmpty) {
                     // Verify workMesh is a valid 0/1-winding solid (never bypass InsideOut or self-overlap resolution).
-                    var pre = new ExactMeshBoolean(workMesh, new DMesh3(), ExactMeshBoolean.Operations.Union) {
-                        SafeRounding = false,
-                        AllowOpenMeshes = false,
-                        CountInsideOutCells = true,
-                        RetainClassification = true,
-                        SkipMeshOutput = true,
-                        MaxPieces = MaxPieces,
-                        CellGraphMinMeshes = CellGraphMinMeshes,
-                        CellGraphMinPatches = CellGraphMinPatches,
-                        Cancellation = Cancellation
-                    };
+                    var pre = new_input_check(workMesh);
                     bool preOk = pre.Compute();
                     if (!preOk && pre.Status == ExactMeshBoolean.BooleanStatus.Cancelled) {
                         fail(OffsetStatus.Cancelled, "cancelled during inward empty pre-check");
@@ -1576,7 +1646,8 @@ namespace gs
             //      (skipping output assembly/rounding): refuse InsideOut directly, jump straight to self-overlap
             //      resolution on WindingOutsideZeroOne (avoiding a wasted two-mesh union), or if clean cancel across
             //      workMesh + combined into a single unwelded 2-cycle (keeping an empty second operand so nm = 2 keeps
-            //      the cell graph active). Any other pre-check failure (e.g. BudgetExceeded) falls back unchanged.
+            //      the cell graph active). A pre-check above MaxPieces refuses the offset (the boolean below
+            //      contains the input too); any other pre-check failure falls back unchanged.
             //    - Inward: keep workMesh as operand 0 of Difference(workMesh, cancelled) and cancel only within combined.
             //    - DoubleSided: cancel within combined alone (shared walls and opposite +/-n prism bottoms).
             bool usedSingleMeshOutward = false;
@@ -1605,21 +1676,16 @@ namespace gs
                         Cancellation = Cancellation
                     });
                 } else {
-                    var pre = new ExactMeshBoolean(workMesh, new DMesh3(), ExactMeshBoolean.Operations.Union) {
-                        SafeRounding = false,
-                        AllowOpenMeshes = false,
-                        CountInsideOutCells = true,
-                        RetainClassification = true,
-                        SkipMeshOutput = true,
-                        MaxPieces = MaxPieces,
-                        CellGraphMinMeshes = CellGraphMinMeshes,
-                        CellGraphMinPatches = CellGraphMinPatches,
-                        Cancellation = Cancellation
-                    };
+                    var pre = new_input_check(workMesh);
                     bool preOk = pre.Compute();
                     OutwardPreCheckHook?.Invoke(pre);
                     if (!preOk && pre.Status == ExactMeshBoolean.BooleanStatus.Cancelled) {
                         fail(OffsetStatus.Cancelled, "cancelled during input winding pre-check");
+                        return false;
+                    }
+                    if (!preOk && pre.Status == ExactMeshBoolean.BooleanStatus.BudgetExceeded) {
+                        OutwardPreCheckFellBack = true;
+                        fail_budget(pre);
                         return false;
                     }
                     bool workInsideOut = (pre.InsideOutCellsOfInput != null && pre.InsideOutCellsOfInput[0] > 0) || pre.InsideOutUndecided > 0;
@@ -1722,6 +1788,38 @@ namespace gs
             }
 
             CancelledTrianglePairs = cancelledPairs;
+            DeepOverlapsCubed = 0;
+            BoxOverlapsCubed = LeaveOutCoveredLines ? box_overlaps_cubed(combined, out DeepOverlapsCubed) : 0;
+            UsedCoveredLines = LeaveOutCoveredLines && (BoxOverlapsCubed >= (double)MinBoxOverlaps * MinBoxOverlaps * MinBoxOverlaps || DeepOverlapsCubed >= MaxDeepOverlaps);
+            if (UsedCoveredLines) {
+                bool inputChecked = true;
+                if (Mode == OffsetModes.Inward || (Mode == OffsetModes.Outward && usedSingleMeshOutward == false)) {
+                    // (Outward in one mesh: checked above.) The boolean below no longer sees every cell of the input, so its winding numbers are checked alone
+                    ExactMeshBoolean pre = new_input_check(workMesh);
+                    inputChecked = pre.Compute();
+                    if (inputChecked == false && pre.Status == ExactMeshBoolean.BooleanStatus.Cancelled) {
+                        fail(OffsetStatus.Cancelled, "cancelled during input winding pre-check");
+                        return false;
+                    }
+                    if (inputChecked == false && pre.Status == ExactMeshBoolean.BooleanStatus.BudgetExceeded) {
+                        fail_budget(pre);
+                        return false;
+                    }
+                    if (inputChecked && (pre.InsideOutCellsOfInput[0] > 0 || pre.InsideOutUndecided > 0)) {
+                        fail(OffsetStatus.InsideOut, "closed input mesh contains an inside-out shell");
+                        return false;
+                    }
+                    if (inputChecked && pre.WindingOutsideZeroOneOfInput != null && pre.WindingOutsideZeroOneOfInput[0])
+                        return resolve_self_overlapping_work_mesh(workMesh, dWork, roundingMaxDisp, resolvedSelfOverlap,
+                            out res, out booleanRoundingClean, out refWorkMesh, out refBoundaryEdges);
+                }
+                if (inputChecked) {
+                    booleanOp.CoverMesh = combined;
+                    booleanOp.CoverMinCrossings = MinCrossings;
+                    booleanOp.CoverMaxCrossings = MaxCrossings;
+                    booleanOp.CoversMayBeNegative = nonPositivePolyhedron;
+                }
+            }
             PiecesStageHook?.Invoke(workMesh, combined);
             bool booleanOk = booleanOp.Compute();
             if (trackProv) {
@@ -1739,6 +1837,9 @@ namespace gs
                     CornerTriCounts = cornerTriCounts
                 });
             }
+            Crossings = booleanOp.CoverCrossings;
+            DeepCrossings = booleanOp.CoverDeepCrossings;
+            UsedCoveredLines = booleanOp.UsedCovers;
             UsedCellGraph = booleanOp.UsedCellGraph;
             BooleanPatches = booleanOp.Patches;
             BooleanPieces = booleanOp.Counts.TryGetValue("pieces", out long bp) ? bp : 0;
@@ -1748,9 +1849,7 @@ namespace gs
                 return false;
             }
             if (!booleanOk && booleanOp.Status == ExactMeshBoolean.BooleanStatus.BudgetExceeded) {
-                fail(OffsetStatus.BudgetExceeded, "the exact boolean of the offset polyhedra would have "
-                    + (booleanOp.Counts.TryGetValue("predicted_pieces", out long predicted) ? predicted.ToString(System.Globalization.CultureInfo.InvariantCulture) : "more")
-                    + " pieces, more than MaxPieces = " + MaxPieces.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                fail_budget(booleanOp);
                 return false;
             }
 
@@ -1798,6 +1897,30 @@ namespace gs
                 }
             }
             return true;
+        }
+
+        // the boolean of the offset polyhedra, or the check of the input alone, has more pieces than MaxPieces
+        void fail_budget(ExactMeshBoolean op)
+        {
+            fail(OffsetStatus.BudgetExceeded, "the exact boolean of the offset polyhedra would have "
+                + (op.Counts.TryGetValue("predicted_pieces", out long predicted) ? predicted.ToString(System.Globalization.CultureInfo.InvariantCulture) : "more")
+                + " pieces, more than MaxPieces = " + MaxPieces.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+
+        // the classification of the closed input alone: inside-out cells and winding numbers outside 0 and 1, no output
+        ExactMeshBoolean new_input_check(DMesh3 workMesh)
+        {
+            return new ExactMeshBoolean(workMesh, new DMesh3(), ExactMeshBoolean.Operations.Union) {
+                SafeRounding = false,
+                AllowOpenMeshes = false,
+                CountInsideOutCells = true,
+                RetainClassification = true,
+                SkipMeshOutput = true,
+                MaxPieces = MaxPieces,
+                CellGraphMinMeshes = CellGraphMinMeshes,
+                CellGraphMinPatches = CellGraphMinPatches,
+                Cancellation = Cancellation
+            };
         }
 
         bool resolve_self_overlapping_work_mesh(DMesh3 workMesh, double dWork, double roundingMaxDisp, bool resolvedSelfOverlap,

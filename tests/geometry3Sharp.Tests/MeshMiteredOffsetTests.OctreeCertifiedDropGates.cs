@@ -64,11 +64,11 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", Invariance.Difference(off.Result, on.Result));
         }
 
-        // Timeout Class 3 (moved here from the public-API file, it needs the opt-in): Outward offset closing a finely tessellated small interior
-        // spherical cavity. Without the drop all cavity prisms/wedges/corners shoot across the cavity centre and blow past MaxPieces = 15 000;
-        // the drop plus cuboid fillers collapse the buried cavity to about 700 pieces.
+        // Timeout Class 3 (moved here from the public-API file): Outward offset closing a finely tessellated small interior
+        // spherical cavity. With every cut line all cavity prisms/wedges/corners shoot across the cavity centre and blow past MaxPieces = 15 000;
+        // leaving out the covered lines stays below it, and so does the opt-in: the drop plus cuboid fillers collapse the buried cavity to about 700 pieces.
         [Fact]
-        public void TimeoutClass3_OutwardClosedUpSmallInteriorCavity_NeedsTheOptInAndSucceedsWithinPieceBudget()
+        public void TimeoutClass3_OutwardClosedUpSmallInteriorCavity_SucceedsWithinPieceBudget_WithoutEveryCutLine()
         {
             DMesh3 input = BlockWithCavity(0.06, 4);
             const double d = 0.12;
@@ -77,9 +77,13 @@ namespace geometry3Sharp.Tests
             Assert.True(op.OctreeDroppedPrisms > 0);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(op.Result, checkSelfIntersections: true));
             Assert.True(MiteredOffsetOracle.CheckSampledContainment(input, op.Result, MeshMiteredOffset.OffsetModes.Outward, d, 4.0).Passed);
-            // default (opt-in off): the master path, which exceeds the piece budget
+            // without the drop: every cut line exceeds the piece budget; with the covered parts left out (the default) the budget is enough
+            var all = Run(input, MeshMiteredOffset.OffsetModes.Outward, d, 4.0, o => { o.OutwardOctreeDrop = false; o.LeaveOutCoveredLines = false; o.MaxPieces = 15000; });
+            Assert.Equal(MeshMiteredOffset.OffsetStatus.BudgetExceeded, all.Status);
             var def = Run(input, MeshMiteredOffset.OffsetModes.Outward, d, 4.0, o => { o.OutwardOctreeDrop = false; o.MaxPieces = 15000; });
-            Assert.NotEqual(MeshMiteredOffset.OffsetStatus.Success, def.Status);
+            Assert.Equal(MeshMiteredOffset.OffsetStatus.Success, def.Status);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(def.Result, checkSelfIntersections: true));
+            Assert.True(MiteredOffsetOracle.CheckSampledContainment(input, def.Result, MeshMiteredOffset.OffsetModes.Outward, d, 4.0).Passed);
         }
 
         [Fact]
