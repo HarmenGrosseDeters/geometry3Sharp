@@ -52,15 +52,19 @@ namespace g3
             if (DistanceSquared >= 0)
                 return DistanceSquared;
 
+            // (the normal of a Frame3f circle is unit only to float precision: without the division, a point on the axis kept a
+            // residual along the normal, and its "closest point" lay off the circle)
             // Projection of P-C onto plane is Q-C = P-C - Dot(N,P-C)*N.
             Vector3d PmC = point - circle.Center;
-            Vector3d QmC = PmC - circle.Normal.Dot(PmC) * circle.Normal;
+            Vector3d QmC = PmC - (circle.Normal.Dot(PmC) / circle.Normal.LengthSquared) * circle.Normal;
             double lengthQmC = QmC.Length;
             // (#1823) the projection onto the plane cancels: its rounding is a few units of |P - C|, so a radial part below 8 rounding units of
             // |P - C| is the axis (noise of any direction, also along the normal). Relative, not the absolute MathUtil.Epsilon, which took a
             // point on a circle of radius below 2e-16 for a point of the axis
             if (lengthQmC > 8 * MathUtil.Epsilon * PmC.Length) {
-                CircleClosest = circle.Center + circle.Radius * QmC / lengthQmC;
+                // project once more: close to the axis, the rounding of the first projection still has a part along the normal
+                QmC -= (circle.Normal.Dot(QmC) / circle.Normal.LengthSquared) * circle.Normal;
+                CircleClosest = circle.Center + circle.Radius * QmC / QmC.Length;
                 AllCirclePointsEquidistant = false;
             } else {
                 // All circle points are equidistant from P.  Return one of them.

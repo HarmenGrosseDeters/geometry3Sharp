@@ -230,6 +230,9 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 
 | Class / member | 1.0.324 | Now |
 |---|---|---|
+| `DistSegment3Triangle3` with a segment of length 0 | The distance could be wrong (too large) | It is the point-triangle distance |
+| `DistLine2Segment2` with a segment of length 0, or nearly parallel (below about `1e-4` rad) | Distance `0` for a point off the line; near-parallel pairs counted as parallel | Point-line distance; the same near-parallel solver as `DistLine2Line2` |
+| `DistPoint3Circle3`, point on or near the axis of a circle with a `float` frame | The closest point could lie off the circle, the distance wrong | The closest point is on the circle |
 | `Quaterniond.FromTo`, `Quaternionf.FromTo` (also `Frame3f.AlignAxis`, `Frame3f`/`Frame3d` from a direction) for opposite or nearly opposite vectors | Vectors of different lengths that point opposite ways often gave no rotation or a wrong one (the bisector was rounding noise) | Close to opposite (`\|from+to\|` below `1e-6`, float `1e-2`) the axis is `from x (from+to)`; all other pairs and exactly zero sums are unchanged, bit for bit |
 | `MathUtil.VectorCot` (short vectors) | `0` whenever `\|v1\|^2\|v2\|^2 - (v1.v2)^2 < 1e-8`, so always for edges around `0.001` | The threshold is relative for vectors shorter than 1 |
 | `BaseCurve2.GetTime` / `SampleArcLength`, `GetCurvature` (`BezierCurve2`, `NURBSCurve2`) on small curves | Absolute tolerance `1e-6`: on a curve of length `1e-6` the point was off by up to 40 % of the length; curvature `0` for speeds below `1e-4` | Curves shorter than `0.01` use a relative tolerance; a speed below `1e-4` is a cusp only if it is also small against the second derivative or is rounding noise of the coordinates |

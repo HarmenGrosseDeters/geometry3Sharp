@@ -67,7 +67,13 @@ namespace g3
             double det = Math.Abs((double)1 - a01 * a01);
             double b1, s0, s1, sqrDist, extDet;
 
-            if (det >= MathUtil.ZeroTolerance) {
+            if (segment.Direction == Vector2d.Zero) {
+                // a segment of length 0 is its point
+                s1 = 0;
+                s0 = -b0;
+                double cross = diff.Cross(line.Direction);
+                sqrDist = cross * cross;
+            } else if (det >= MathUtil.ZeroTolerance) {
                 // The line and segment are not parallel.
                 b1 = -diff.Dot(segment.Direction);
                 s1 = a01 * b0 - b1;
@@ -95,6 +101,11 @@ namespace g3
                     s0 = -(a01 * s1 + b0);
                     sqrDist = -s0 * s0 + s1 * (s1 + ((double)2) * b1) + c;
                 }
+            } else if (NearParallelDistance.TryFind(
+                           new Vector3d(line.Origin.x, line.Origin.y, 0), new Vector3d(line.Direction.x, line.Direction.y, 0), double.NegativeInfinity, double.PositiveInfinity,
+                           new Vector3d(segment.Center.x, segment.Center.y, 0), new Vector3d(segment.Direction.x, segment.Direction.y, 0), -segment.Extent, segment.Extent,
+                           true, out s0, out s1, out sqrDist)) {
+                // Nearly parallel (an angle below about 1e-4) but not parallel (as DistLine2Line2, DistSegment2Segment2).
             } else {
                 // The line and segment are parallel.  Choose the closest pair so that
                 // one point is at segment origin.
