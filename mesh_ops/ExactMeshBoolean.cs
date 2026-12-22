@@ -611,6 +611,11 @@ namespace g3
         public double AcceptThinRemovedThickness = 0;
         /// <summary> the summed |volume| (before the edits) of the removed components that AcceptThinRemovedThickness accepted, else 0 </summary>
         public double AcceptedRemovedVolume;
+        // with StrictRounding: a degenerate triangle left by the rounding is accepted where it is a triangle of an input, unchanged, and not degenerate for that input alone
+        // (MeshRoundingRepair.DegenerateLeftFromInputs, #1786); removed components beside it need AcceptThinRemovedThickness. RoundingClean is false then
+        internal bool AcceptInputDegenerates = false;
+        // the triangles that AcceptInputDegenerates accepted
+        internal int AcceptedInputDegenerates;
         bool roundingAcceptedThin;
         /// <summary> the repair run by SafeRounding (its counts), or null </summary>
         public MeshRoundingRepair Rounding;
@@ -1138,6 +1143,7 @@ namespace g3
             RetryOrdersForTests.Clear();
             Rounding = null;
             roundingAcceptedThin = false;
+            AcceptedInputDegenerates = 0;
             AcceptedRemovedVolume = 0;
             ResultExactVertices = null;
             ResultProvenance = null;
@@ -1594,7 +1600,15 @@ namespace g3
                     AcceptedRemovedVolume = acceptedVolume;
                     Counts["rounding_accepted_removed"] = Rounding.RemovedResolvable;
                 }
-                if (StrictRounding && Rounding.IsClean == false && roundingAcceptedThin == false) {
+                if (StrictRounding && AcceptInputDegenerates && Rounding.RemainingDegenerate > 0) {
+                    int fromInputs = Rounding.DegenerateLeftFromInputs(Meshes ?? new List<DMesh3>() { MeshA, MeshB });
+                    if (fromInputs > 0 && Rounding.OnlyResiduesBlock(AcceptThinRemovedThickness, fromInputs, out double lost)) {
+                        AcceptedInputDegenerates = fromInputs;
+                        AcceptedRemovedVolume = lost;
+                        Counts["rounding_accepted_input_degenerate"] = fromInputs;
+                    }
+                }
+                if (StrictRounding && Rounding.IsClean == false && roundingAcceptedThin == false && AcceptedInputDegenerates == 0) {
                     // (the head names a removed component that its coordinates resolve where nothing else remains, and the place of a defect is
                     // given where one is located: #1805)
                     Rounding.DescribeBlocker(out string head, out string at);

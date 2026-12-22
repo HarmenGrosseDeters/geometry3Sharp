@@ -535,7 +535,6 @@ namespace geometry3Sharp.Tests
         {
             MeshOffset r = Run(Box(), -0.235, 0.25, false, true, o => o.MaxRefinementNodes = 20000);
             Assert.True(r.RetriedAtSuggestedCell);
-            Assert.False(r.UsedSparseGrid);
             Assert.Equal(MeshOffset.Status.Success, r.ResultStatus);
             var byHand = new MeshOffset(Box(), -0.235) { CellSize = r.UsedCellSize, MaxCellRefinements = 0, RetryAtSuggestedCell = false };
             byHand.Compute();

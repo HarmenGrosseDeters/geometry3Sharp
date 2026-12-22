@@ -47,14 +47,15 @@ public static class PrintableCheck
     /// <summary>The printed size of a file of this extent: its own number in mm if that is likely, else FallbackSizeMm.</summary>
     public static double ReadSizeMm(double extent) => extent >= MinSizeMm && extent <= MaxSizeMm ? extent : FallbackSizeMm;
 
-    public static Result Judge(DMesh3 input, DMesh3 repaired, double budgetSeconds = MeasureBudgetSeconds)
+    /// <summary>mmPerUnit: the unit of both meshes where it is known; 0 reads it from the extent (ReadSizeMm).</summary>
+    public static Result Judge(DMesh3 input, DMesh3 repaired, double budgetSeconds = MeasureBudgetSeconds, double mmPerUnit = 0)
     {
         var sw = Stopwatch.StartNew();
         bool open = !input.IsClosed();
         AxisAlignedBox3d b = repaired.GetBounds();
         double extent = Math.Max(b.Width, Math.Max(b.Height, b.Depth));
-        bool rescaled = !(extent >= MinSizeMm && extent <= MaxSizeMm);
-        double sizeMm = ReadSizeMm(extent);
+        bool rescaled = !(mmPerUnit > 0) && !(extent >= MinSizeMm && extent <= MaxSizeMm);
+        double sizeMm = mmPerUnit > 0 ? extent * mmPerUnit : ReadSizeMm(extent);
         var shells = Pipeline.FixturePlacement.SignedComponents(repaired, b.DiagonalLength);
         // the bed is the lowest point of the file; a part that starts higher than a layer needs supports
         int offBed = shells.Count(c => c.volume > 0 && c.tris.Min(t => repaired.GetTriBounds(t).Min.z) > b.Min.z + 0.2 * extent / sizeMm);

@@ -38,6 +38,9 @@ namespace geometry3Sharp.Tests
             return () => last?.Arrangement == null ? (0, 0) : (last.Arrangement.PredictedPieces, last.Arrangement.SegmentCrossings);
         }
 
+        /// <summary> the number of corners the last Compute() cut back by tighter edge planes (#2363) </summary>
+        public static int CutBackCornerCount(MeshMiteredOffset op) { return op.CutBackCornerCount; }
+
         /// <summary> sets the #2363 probe switches (process-wide, default off; for one-case-per-process tools): the wedge apex shift for a wedge with one shifted face, and the corner polyhedron clipped in the absolute frame </summary>
         public static void SetProbeSwitches(bool wedgeApexShift, bool cornerAbsoluteFrame)
         {

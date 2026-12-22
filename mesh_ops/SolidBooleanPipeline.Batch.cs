@@ -9,7 +9,7 @@ namespace gs
 {
     public partial class SolidBooleanPipeline
     {
-        ExactMeshBoolean runBoolean(List<DMesh3> meshes, List<int> active, bool batchLeaf = false)
+        internal ExactMeshBoolean runBoolean(List<DMesh3> meshes, List<int> active, bool batchLeaf = false)
         {
             var op = new ExactMeshBoolean(meshes, Operation);
             op.CertifiedInputs = SelfIntersectionCertificate.ValidOf(meshes);      // (the result of a step of this pipeline that was clean, handed on as it was)
@@ -29,6 +29,11 @@ namespace gs
             // (only in the last run of the route, see conflictRetry; off there too if ConfigureBoolean set it off)
             if (!conflictRun)
                 op.RoundingConflictSearch = false;
+            // (only in the last run of RepairOnRefusal, see residueRetry; not in the parts of a batched union, whose results are inputs of the next boolean)
+            if (residueRun && !batchLeaf) {
+                op.AcceptThinRemovedThickness = Math.Max(op.AcceptThinRemovedThickness, ResidueThickness * ExtentOf(meshes));
+                op.AcceptInputDegenerates = true;
+            }
             if (batchLeaf) {
                 // Re-apply pipeline-owned per-leaf arrays after ConfigureBoolean so caller arrays sized for Inputs do not clobber or crash a leaf subset.
                 op.GroupOffsets = activeOffsets;
