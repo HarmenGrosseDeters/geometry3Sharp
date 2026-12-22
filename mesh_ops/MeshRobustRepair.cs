@@ -2658,7 +2658,7 @@ namespace gs
         }
         // the volume check of ResolveOpenInputs: the nonzero rule for the input's solid, judged only where its winding number decides, and no connected part of it
         // lost or cavity filled
-        string open_volume_check(DMesh3 input, DMesh3 res, out double iou)
+        internal string open_volume_check(DMesh3 input, DMesh3 res, out double iou)
         {
             VolumeChecksRun++;
             MeshRepairMetrics.SolidReference reference = input_solid(input).Nonzero(), solid = unoriented_solid(res);

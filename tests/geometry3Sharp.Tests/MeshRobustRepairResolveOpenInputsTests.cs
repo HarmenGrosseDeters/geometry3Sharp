@@ -221,5 +221,20 @@ namespace geometry3Sharp.Tests
             Assert.True(twoParts.Nonzero().Inside(new Vector3d(4, 0, 0)));
             Assert.False(twoParts.Inside(new Vector3d(4, 0, 0)));
         }
+
+        [Fact]
+        public void TheCheckOfTheResult_ReadsTheInputWithTheNonzeroRule()
+        {
+            DMesh3 big = Box(0, 1), hollow = Joined(big, Reversed(Box(0, 0.1)));
+            string Check(DMesh3 input, DMesh3 result, out double iou) => new MeshRobustRepair(new DMesh3(input)).open_volume_check(input, result, out iou);
+            Assert.Equal("", Check(big, big, out double same));
+            Assert.InRange(same, 0.99, 1);
+            Assert.Equal("volume differs from the input", Check(big, Box(0, 0.95), out double less));
+            Assert.InRange(less, 0.7, 0.9);
+            // 0.1 % of the volume each: the volume agrees, the part and the cavity decide
+            Assert.Equal("parts of the input lost", Check(Joined(big, Box(4, 0.1)), big, out _));
+            Assert.Equal("parts of the input lost", Check(hollow, big, out _));
+            Assert.Equal("", Check(hollow, hollow, out _));
+        }
     }
 }
