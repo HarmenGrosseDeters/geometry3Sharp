@@ -5,7 +5,7 @@ name: Terrain survey replay (real-data boolean check, issues 2978 and 2958)
 # lines: status, NotCleanReason, RoundingClean). One run per ref, so a fix of the exact boolean or the rounding repair is judged on the same real data as the
 # defect (the 6 of 209 chunks of issue 2978). The benchmark's own canary (flat ground, analytic volume) runs first; the run is invalid if it fails.
 # Data: Geobasis NRW DGM1 (licence dl-de/zero-2-0), downloaded at run time by the demo's loader, deleted with the runner, never committed or uploaded;
-# the artifact holds the log lines (counts, chunk indices, reasons; with dig_debug also the coordinates of single defect points), no meshes. Manual only. `ref` must be a full 40-character commit SHA; the log names the checked-out commit.
+# the artifact holds the log lines (counts, chunk indices, reasons, distances), no geometry and no coordinates. Manual only. `ref` must be a full 40-character commit SHA; the log names the checked-out commit.
 # Approved by the owner on 2026-12-21 (test workflows for real-data checks are allowed without a new approval).
 on:
   workflow_dispatch:
@@ -18,7 +18,7 @@ on:
         required: false
         default: ''
       dig_debug:
-        description: 'true = set G3_DIG_DEBUG=1 for the record; no effect without record_args (prints, per failing chunk, counters of the repair input and the position of one defect and, per seam mismatch, the plane and single differing points)'
+        description: 'true = set G3_DIG_DEBUG=1 for the record; no effect without record_args (prints, per failing chunk, counters of the repair input and the distance of one defect from the seam and, per seam mismatch, the two areas and how far apart the sides are; no coordinates)'
         required: false
         default: 'false'
       survey_hours:
@@ -88,7 +88,7 @@ jobs:
               { echo "diagnostic lines of the record (crossing left / seam mismatch):"; grep -E "^(crossing left|seam|SEAM|mismatch)|seam mismatch" out/record.log | cut -c1-600 || true; } | tee out/digdebug.txt | tee -a "$GITHUB_STEP_SUMMARY"
             fi
             if [ -f out/rec/trace-cuts.csv ]; then
-              { echo "cuts that fell back to the grid (t_h,seq,px,py,refused,fellback,exact_m3,fin_cells,fin_samples,reason):"; awk -F, 'NR>1 && $6==1' out/rec/trace-cuts.csv | cut -c1-400; } | tee out/fallbacks.txt | tee -a "$GITHUB_STEP_SUMMARY"
+              { echo "cuts that fell back to the grid (t_h,seq,refused,fellback,exact_m3,fin_cells,fin_samples,reason):"; awk -F, 'NR>1 && $6==1' out/rec/trace-cuts.csv | sed -E 's/^([^,]*,[^,]*),[^,]*,[^,]*/\1/' | cut -c1-400; } | tee out/fallbacks.txt | tee -a "$GITHUB_STEP_SUMMARY"
             fi
             cuts=out/rec/cuts.csv
             test -s "$cuts" || { echo "record produced no cut list"; exit 1; }

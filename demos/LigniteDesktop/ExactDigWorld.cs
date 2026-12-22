@@ -1555,6 +1555,13 @@ namespace LigniteDesktop
             return area;
         }
 
+        static double NearestSeamVertex((double u, double z) q, List<(double, double)> side)
+        {
+            double d = double.PositiveInfinity;
+            foreach (var (u, z) in side) d = Math.Min(d, Math.Sqrt((u - q.u) * (u - q.u) + (z - q.z) * (z - q.z)));
+            return d;
+        }
+
         internal static bool SeamsAgreeStrict(DMesh3 a, DMesh3 b, bool xAxis, double v, out string detail)
         {
             var (va, aa) = SeamFace(a, xAxis, v);
@@ -1562,9 +1569,9 @@ namespace LigniteDesktop
             detail = "";
             if (Math.Abs(aa - ab) > 1e-9 * Math.Max(1.0, Math.Max(aa, ab))) detail = $"seam area {0.5 * aa} vs {0.5 * ab} m2";
             var sb = new HashSet<(double, double)>(vb);
-            foreach (var q in va) if (!sb.Contains(q)) { detail += $" vertex {q} only on the first side"; break; }
+            foreach (var q in va) if (!sb.Contains(q)) { detail += $" a vertex only on the first side, {NearestSeamVertex(q, vb):G3} m from the nearest of the other"; break; }
             var sa = new HashSet<(double, double)>(va);
-            foreach (var q in vb) if (!sa.Contains(q)) { detail += $" vertex {q} only on the second side"; break; }
+            foreach (var q in vb) if (!sa.Contains(q)) { detail += $" a vertex only on the second side, {NearestSeamVertex(q, va):G3} m from the nearest of the other"; break; }
             detail = detail.Trim();
             return detail.Length == 0;
         }
@@ -1706,7 +1713,11 @@ namespace LigniteDesktop
                     if (pairVertices.Contains(f.a) || pairVertices.Contains(f.b) || pairVertices.Contains(f.c)) ++degenerateAtPair;
                 }
                 Console.WriteLine($"crossing left pairs: {left.Count} intersecting, {pairsSeam} with an all-seam triangle; {degenerate3} degenerate triangles left, {degenerateAtPair} of them at a vertex of such a pair");
-                Console.WriteLine($"crossing left at {at.x:R} {at.y:R} {at.z:R} drift {repair.MaxDrift:G3}; input {before.TriangleCount} triangles, {zero} with exactly zero area ({zeroSeam} of them with all 3 corners on the seam), {seamVerts} seam vertices, smallest nonzero area {minArea:G3}; initial {repair.InitialIntersections}, remaining {repair.RemainingIntersections}, stage-1 kept {keep}, degenerate options {degenerate}");
+                // (where: distances only, no coordinates; the log and the artifact of a run hold no geometry)
+                double toPlane = double.MaxValue, toVertex = double.MaxValue;
+                foreach (var (xAxis, v) in planes) toPlane = Math.Min(toPlane, Math.Abs((xAxis ? at.x : at.y) - v));
+                foreach (int v in before.VertexIndices()) if (onSeam(before.GetVertex(v))) toVertex = Math.Min(toVertex, before.GetVertex(v).Distance(at));
+                Console.WriteLine($"crossing left {toPlane:G3} m from a seam plane, {toVertex:G3} m from a seam vertex, drift {repair.MaxDrift:G3}; input {before.TriangleCount} triangles, {zero} with exactly zero area ({zeroSeam} of them with all 3 corners on the seam), {seamVerts} seam vertices, smallest nonzero area {minArea:G3}; initial {repair.InitialIntersections}, remaining {repair.RemainingIntersections}, stage-1 kept {keep}, degenerate options {degenerate}");
             }
             // (stage 2 has no fold test of its own, stage 1 accepts at most foldBefore + the tolerance: the same limit for the result of either stage; #2904, 21 of 137
             // fold-adding chunk repairs of a 120 h run were stage 2 and up to 2.4e-3 m2)
@@ -2021,7 +2032,7 @@ namespace LigniteDesktop
                     if (!seen.Add(ka < kb ? (ka, kb) : (kb, ka))) continue;
                     DMesh3 other = idx.TryGetValue(kb, out int j) ? results[j] : extra.TryGetValue(kb, out var ex) ? ex : getChunk(bx, by).Mesh;
                     DMesh3 first = mineFirst ? results[i] : other, second = mineFirst ? other : results[i];
-                    if (!SeamsAgreeWorld(first, second, mineFirst ? getChunk(cx, cy).Mesh : getChunk(bx, by).Mesh, mineFirst ? getChunk(bx, by).Mesh : getChunk(cx, cy).Mesh, xAxis, v, xAxis ? cy : cx, xAxis ? y0 : x0, xAxis ? y1 : x1, rec, accepted, out string d, height)) { ++bad; if (dbg) Console.WriteLine($"seam {(xAxis ? 'x' : 'y')}={v} chunk ({cx},{cy}) vs ({bx},{by}) {(idx.ContainsKey(kb) ? (changed[idx[kb]] ? "cut" : "in work, unchanged") : extra.ContainsKey(kb) ? "extra" : "untouched")}: {d}"); }
+                    if (!SeamsAgreeWorld(first, second, mineFirst ? getChunk(cx, cy).Mesh : getChunk(bx, by).Mesh, mineFirst ? getChunk(bx, by).Mesh : getChunk(cx, cy).Mesh, xAxis, v, xAxis ? cy : cx, xAxis ? y0 : x0, xAxis ? y1 : x1, rec, accepted, out string d, height)) { ++bad; if (dbg) Console.WriteLine($"seam {(xAxis ? 'x' : 'y')} chunk ({cx},{cy}) vs ({bx},{by}) {(idx.ContainsKey(kb) ? (changed[idx[kb]] ? "cut" : "in work, unchanged") : extra.ContainsKey(kb) ? "extra" : "untouched")}: {d}"); }
                 }
             }
             return bad;
