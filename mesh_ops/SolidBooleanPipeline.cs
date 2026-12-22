@@ -113,7 +113,8 @@ namespace gs
     /// "ConflictSearch" (the run failed with RoundingNotClean after all these steps and the rounding left a crossing or a contact: it is done once more with
     /// ExactMeshBoolean.RoundingConflictSearch, #2978; Change says whether it failed too).
     /// "RepairOnRefusal" (with the option of that name: the run refused after all other steps and is done once more with repaired copies of the inputs, or no
-    /// repair was possible; the steps after it are those of that run).
+    /// repair was possible; the steps after it are those of that run), and "Residue" (with that option: a run that still ended in RoundingNotClean is done a last time and
+    /// accepts very thin pieces that the rounding removed, Report.RoundingRemoved, and tiny triangles of an input that are unchanged, Report.InputDegenerateKept).
     /// </summary>
     public sealed class SolidBooleanRouteStep
     {
@@ -385,6 +386,12 @@ namespace gs
         /// MinThickness they are removed if they are thinner than it (RemovedThinSolids)
         /// </summary>
         public int ThinComponentsKept;
+        /// <summary>
+        /// with RepairOnRefusal: triangles of an input that are in the result as they were and are degenerate only by the size of the result (the limit is an area relative
+        /// to the square of its diagonal, 1e-12): no edit of the rounding could remove them, so the last run accepted them (step Residue of Route). The result is closed and has no
+        /// crossing, but Clean is false and ResultKind SolidNotClean because of them; 0 otherwise
+        /// </summary>
+        public int InputDegenerateKept;
         /// <summary>
         /// the closed components the boolean's rounding removed (ExactMeshBoolean.Rounding.RemovedComponentInfos: triangles, area, volume,
         /// thickness, reason), also where the run failed with BooleanStatus RoundingNotClean because one of them is a solid its

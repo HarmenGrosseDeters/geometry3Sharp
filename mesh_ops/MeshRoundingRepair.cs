@@ -467,12 +467,18 @@ namespace g3
         /// <summary>
         /// true where nothing but removed components that their coordinates resolve (RemovedResolvable) blocks the repair and each of them was no
         /// thicker than maxThickness and MaxLength (RemovedComponentInfo.MeasuredThickness: 2 |V| / A before the edits, positive area, and measured); volume: the summed |volume| of those (#2642,
-        /// ExactMeshBoolean.AcceptThinRemovedThickness)
+        /// ExactMeshBoolean.AcceptThinRemovedThickness).
         /// </summary>
         internal bool OnlyThinRemovedBlocks(double maxThickness, out double volume)
         {
+            return OnlyResiduesBlock(maxThickness, 0, out volume);
+        }
+
+        // OnlyThinRemovedBlocks with acceptedDegenerate degenerate triangles left that the caller accepts (DegenerateLeftFromInputs); with any, no removed component is needed
+        internal bool OnlyResiduesBlock(double maxThickness, int acceptedDegenerate, out double volume)
+        {
             volume = 0;
-            if (RemovedResolvable == 0 || RemainingIntersections != 0 || RemainingDegenerate != 0 || RemainingFalseContacts != 0
+            if ((RemovedResolvable == 0 && acceptedDegenerate == 0) || RemainingIntersections != 0 || RemainingDegenerate != acceptedDegenerate || RemainingFalseContacts != 0
                 || ScaleDisparity != 0 || ScaleNotFinite || OutsideRange)
                 return false;
             foreach (RemovedComponentInfo info in RemovedComponentInfos) {
@@ -484,6 +490,62 @@ namespace g3
                 volume += Math.Abs(info.MeasuredVolume);
             }
             return true;
+        }
+
+        // the triangles of Mesh that RemainingDegenerate counts
+        List<int> degenerateLeft;
+        /// <summary>
+        /// how many of the degenerate triangles left (RemainingDegenerate) are triangles of an input as it was given: the same three corners, bit for bit, in any
+        /// order, and not degenerate for that input alone (area above DegenerateArea times the square of the diagonal of its box). The test of a result
+        /// grows with the size of the result, so a tiny triangle of one input can be below it next to a larger other input, although nothing changed it
+        /// (#1786, ExactMeshBoolean.AcceptInputDegenerates)
+        /// </summary>
+        internal int DegenerateLeftFromInputs(List<DMesh3> inputs)
+        {
+            if (RemainingDegenerate == 0 || degenerateLeft == null)
+                return 0;
+            var left = new Dictionary<(Vector3d, Vector3d, Vector3d), int>();
+            foreach (int t in degenerateLeft) {
+                var k = corners_key(Mesh, t);
+                left.TryGetValue(k, out int n);
+                left[k] = n + 1;
+            }
+            int found = 0;
+            foreach (DMesh3 m in inputs) {
+                var box = AxisAlignedBox3d.Empty;
+                foreach (int t in m.TriangleIndices()) {
+                    Index3i tv = m.GetTriangle(t);
+                    box.Contain(m.GetVertex(tv.a)); box.Contain(m.GetVertex(tv.b)); box.Contain(m.GetVertex(tv.c));
+                }
+                double diag = box.DiagonalLength, limit = DegenerateArea * diag * diag;
+                foreach (int t in m.TriangleIndices()) {
+                    var k = corners_key(m, t);
+                    if (left.TryGetValue(k, out int n) && area_of(m, t) > limit) {
+                        found += n;
+                        left.Remove(k);
+                    }
+                }
+            }
+            return found;
+        }
+
+        // the corners of a triangle in the order of their coordinates (-0 counts as 0)
+        static (Vector3d, Vector3d, Vector3d) corners_key(DMesh3 mesh, int t)
+        {
+            Index3i tv = mesh.GetTriangle(t);
+            var zero = new Vector3d(0.0, 0.0, 0.0);
+            Vector3d a = mesh.GetVertex(tv.a) + zero, b = mesh.GetVertex(tv.b) + zero, c = mesh.GetVertex(tv.c) + zero;
+            if (b.CompareTo(a) < 0) { Vector3d s = a; a = b; b = s; }
+            if (c.CompareTo(b) < 0) { Vector3d s = b; b = c; c = s; }
+            if (b.CompareTo(a) < 0) { Vector3d s = a; a = b; b = s; }
+            return (a, b, c);
+        }
+
+        static double area_of(DMesh3 mesh, int t)
+        {
+            Index3i tv = mesh.GetTriangle(t);
+            Vector3d a = mesh.GetVertex(tv.a);
+            return 0.5 * (mesh.GetVertex(tv.b) - a).Cross(mesh.GetVertex(tv.c) - a).Length;
         }
         /// <summary>
         /// (diagnostics, #2642) the text with every removed component that counts in RemovedResolvable, one entry each (at most 8): reason, whether it was measured before
@@ -1423,6 +1485,7 @@ namespace g3
             drop_snapshot();
             RemainingIntersections = pairs.Count;
             RemainingDegenerate = bad.Count;
+            degenerateLeft = bad;
             List<List<int>> contactsLeft = PointIdF != null && atPosition != null ? false_contacts() : null;
             RemainingFalseContacts = contactsLeft != null ? contactsLeft.Count : 0;
             int at = FirstDefectTriangle(bad, pairs);

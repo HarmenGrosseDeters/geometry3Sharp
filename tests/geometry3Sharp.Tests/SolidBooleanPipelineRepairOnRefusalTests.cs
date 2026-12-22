@@ -792,5 +792,28 @@ namespace geometry3Sharp.Tests
             Assert.True(q.Compute());
             AssertSameMesh(first, q.Result);
         }
+
+        // the first input counts like the others
+        [Fact]
+        public void AWideOpenFirstInput_MarksTheResult()
+        {
+            var p = new SolidBooleanPipeline(VeryOpenTool(), Workpiece(), Ops.Union) { RepairOnRefusal = true };
+            Assert.True(p.Compute(), p.Error);
+            Assert.Equal(0, Assert.Single(p.Report.RepairedInputs).Index);
+            Assert.True(p.Report.RepairVolumeNotConfirmed);
+        }
+
+        // the meshes of an earlier run are no references of a later one on the same instance
+        [Fact]
+        public void NoInventedSurface_AfterARepairedRun_ComparesWithTheNewInputs()
+        {
+            DMesh3 reversed = Tool();
+            reversed.ReverseOrientation();
+            var p = new SolidBooleanPipeline(Workpiece(), reversed, Ops.Union) { RepairOnRefusal = true, Verification = SolidBooleanPipeline.VerificationModes.NoInventedSurface };
+            Assert.True(p.Compute(), p.Error);
+            p.Inputs = new List<DMesh3> { Box(20, 0, 0, 24, 4, 4), Box(21, 1, 2, 23, 3, 6) };
+            Assert.True(p.Compute(), p.Error);
+            Assert.Equal(0, p.Report.InventedSurfaceShare);
+        }
     }
 }
