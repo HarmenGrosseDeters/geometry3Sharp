@@ -87,7 +87,7 @@ namespace gs
             InvalidParameters = 4,
             /// <summary> Inward inset consumed the entire solid cleanly (empty result); Compute() returns true for it (unlike MeshOffset.Status.Empty) </summary>
             Empty = 5,
-            /// <summary> Exact arrangement / boolean, strict safe rounding, or world-coordinate cleanliness verification failed (see <see cref="Error"/>). The offset of a thin blade (at a rim vertex, not on a straight tip; Outward, and Inward and DoubleSided for a thin slit or cavity of that shape: two faces of an edge antiparallel within 1e-4, one of them a patch of nearly coplanar faces, a tip thinner than about 1.8e-6 of its length) fails with the message of <c>ThinBladeRefusal</c> (#2062) where its rim corners cannot be built and the offset has a notch there (the verification of the result finds it). </summary>
+            /// <summary> Exact arrangement / boolean, strict safe rounding, or world-coordinate cleanliness verification failed (see <see cref="Error"/>). </summary>
             Failed = 6,
             /// <summary> Cancelled via <see cref="Cancellation"/>. </summary>
             Cancelled = 7,
@@ -437,7 +437,36 @@ namespace gs
         /// </summary>
         public bool Compute()
         {
+            // #2062: with the joins at blades first; where that is refused (also for its number of pieces, the joins add some) and such a join was built, once
+            // more without them, as before #2062. So every success of the runs without them stays one, and the refusal of the first runs stands where both refuse
+            bladeJoinsOff = false;
+            bladeJoinsUsed = false;
+            RunsWithoutBladeJoins = 0;
             bool ok = compute_runs();
+            if (!ok && bladeJoinsUsed && (Status == OffsetStatus.Failed || Status == OffsetStatus.BudgetExceeded)) {
+                string refusal = Error;
+                OffsetStatus refused = Status;
+                int refusedPolyhedra = PolyhedraCount, refusedContacts = Contacts;
+                long refusedPieces = BooleanPieces;
+                bool refusedClean = RoundingClean;
+                bladeJoinsOff = true;
+                RunsWithoutBladeJoins = 1;
+                try {
+                    ok = compute_runs();
+                } finally {
+                    bladeJoinsOff = false;
+                }
+                if (!ok && Status != OffsetStatus.Cancelled) {
+                    // (not through fail(): the text has the advice of RoundedOffsetAdvice already)
+                    Result = null;
+                    Status = refused;
+                    Error = refusal;
+                    PolyhedraCount = refusedPolyhedra;
+                    Contacts = refusedContacts;
+                    BooleanPieces = refusedPieces;
+                    RoundingClean = refusedClean;
+                }
+            }
             // (the accepted-removal report belongs to a Success only: a refusal, an Empty result or a failure after an acceptance leaves none, #2642)
             if (!ok || Status != OffsetStatus.Success) {
                 AcceptedRemovedVolume = 0;
@@ -445,6 +474,19 @@ namespace gs
             }
             return ok;
         }
+
+        // true in the runs without the joins at blades (#2062)
+        bool bladeJoinsOff;
+        // a run of this Compute built such a join
+        bool bladeJoinsUsed;
+        /// <summary> (#2062) 1 when Compute ran again without the joins at blades, after a refusal with them, else 0 </summary>
+        internal int RunsWithoutBladeJoins;
+        /// <summary> (#2062) whether a run of the last Compute built a join at a blade that differs from the one before #2062 </summary>
+        internal bool BladeJoinsUsed => bladeJoinsUsed;
+        /// <summary> (#2062) the refusal of thin blades before the joins. No run returns it any more; the exception of the pipeline fuzzer (PipelineFuzzerSteps3.cs) still names it </summary>
+        internal const string ThinBladeRefusal = "the offset of a thin blade is not supported";
+        /// <summary> (tests) no joins at blades: the construction before #2062 </summary>
+        internal bool NoBladeJoinsForTests;
 
         bool compute_runs()
         {
@@ -1105,6 +1147,7 @@ namespace gs
             var patchFaces = patch_face_counts(patchId);
             // the per-plane face rule (#2363): one shifted plane per offset plane, read by prisms, wedges and corners
             // mixed vertices: a vertex with a convex and a reflex edge, or a non-manifold edge (the corner polyhedron there meets wedges and prisms of several planes)
+            BladeJoins blades = bladeJoinsOff || NoBladeJoinsForTests ? null : new BladeJoins();
             var mixedVert = new bool[nv];
             {
                 var hasConvex = new bool[nv];
@@ -1115,6 +1158,11 @@ namespace gs
                     if (inc.Count != 2 || !(e0.u == inc[1].v && e0.v == inc[1].u)) { mixedVert[e0.u] = true; mixedVert[e0.v] = true; continue; }
                     var e1 = inc[1];
                     if (is_same_offset_plane(patchId[e0.tri], faceNormal[e0.tri], patchId[e1.tri], faceNormal[e1.tri])) continue;
+                    // (#2062) at a blade with a patch normal the wedges and corners along the patch lie on top of each other, and planes that differ by the spread of the patch cut each other into slivers
+                    if (blades != null && blade_rim_direction(workVerts[e0.u], workVerts[e0.v], workVerts[e0.opp], faceNormal[e0.tri], faceNormal[e1.tri], MiterLimit, out _)) {
+                        mixedVert[e0.u] = true; mixedVert[e0.v] = true;
+                        blades.Used = true;
+                    }
                     int orient = manifold_edge_orient(workVerts[e0.u], workVerts[e0.v], workVerts[e0.opp], workVerts[e1.opp], faceNormal[e0.tri], faceNormal[e1.tri]);
                     // (an exactly coplanar edge between two planes, a razor fold, marks nothing: it is neither convex nor reflex, and the patches it joins are shifted only through their other vertices)
                     if (orient < 0) { hasConvex[e0.u] = true; hasConvex[e0.v] = true; }
@@ -1319,7 +1367,7 @@ namespace gs
 
             // The wedges are planned in a first pass (nothing is emitted: the cap polygons and clip planes of each wedge are collected) and emitted in the second: a clip plane that
             // splits the end cap of a wedge also clips the wedges that share that cap (#2579, see WedgeClipBook)
-            var wedgeBook = new WedgeClipBook();
+            var wedgeBook = new WedgeClipBook { Blades = blades };
             for (int wedgePass = 0; wedgePass < 2; ++wedgePass) {
                 wedgeBook.Collecting = wedgePass == 0;
                 // 2a. Manifold convex edge wedges (clipped against endpoint umbrella faces if an asymmetric corner would protrude).
@@ -1495,7 +1543,7 @@ namespace gs
                             }
                         } else if (emit_vertex_corner_clipped(combined, v, umb, umbSet, workVerts, tris, faceNormal, patchId, +1.0,
                             posExtraPlanes, bndAtV, dWork, MiterLimit, ref nonPositivePolyhedron, combinedKinds, pplanes,
-                            certifiedOctree, out droppedCorner, edgeInc, ref cutBackCorners, shell: Mode == OffsetModes.DoubleSided)) {
+                            certifiedOctree, out droppedCorner, edgeInc, ref cutBackCorners, shell: Mode == OffsetModes.DoubleSided, blades: blades, bladeEdges: vertPosConvexEdges[v])) {
                             if (droppedCorner) {
                                 OctreeDroppedCorners++;
                             } else {
@@ -1524,7 +1572,7 @@ namespace gs
                             }
                         } else if (emit_vertex_corner_clipped(combined, v, umb, umbSet, workVerts, tris, faceNormal, patchId, -1.0,
                             negExtraPlanes, bndAtV, dWork, MiterLimit, ref nonPositivePolyhedron, combinedKinds, pplanes,
-                            certifiedOctree, out droppedCorner, edgeInc, ref cutBackCorners, shell: Mode == OffsetModes.DoubleSided)) {
+                            certifiedOctree, out droppedCorner, edgeInc, ref cutBackCorners, shell: Mode == OffsetModes.DoubleSided, blades: blades, bladeEdges: vertNegConvexEdges[v])) {
                             if (droppedCorner) {
                                 OctreeDroppedCorners++;
                             } else {
@@ -1539,6 +1587,7 @@ namespace gs
                 }
             }
             CutBackCornerCount = cutBackCorners;
+            bladeJoinsUsed |= blades != null && blades.Used;
             if (trackProv) {
                 cornerPolyCount = polyCount - prismPolyCount - wedgePolyCount;
                 fill_kinds_to(combinedKinds, combined.MaxTriangleID, (byte)OffsetPrimitiveKind.CornerOuter);
@@ -1546,7 +1595,7 @@ namespace gs
             if (certifiedOctree != null && (OctreeDroppedPrisms > 0 || OctreeDroppedWedges > 0 || OctreeDroppedCorners > 0)) {
                 if (thinRimCornerLost) {
                     // Never emit 0.992*d cuboid fillers over a missing thin-blade rim corner (#2062), which could
-                    // mask ThinBladeRefusal or expose a grid cuboid stub: fall back cleanly to the un-dropped path.
+                    // hide the notch from the verification or expose a grid cuboid stub: fall back cleanly to the un-dropped path.
                     OctreeFellBackThinRim = true;
                     return compute_in_work_frame(workVerts, tris, dWork, resolvedSelfOverlap,
                         out res, out booleanRoundingClean, out refWorkMesh, out refBoundaryEdges, allowOctreeDrop: false);
@@ -2356,8 +2405,7 @@ namespace gs
             return true;
         }
 
-        // (#2062) set while the corner polyhedra are built: a rim vertex of a thin blade lost its corner (thin_rim_corner_lost). It does not refuse by itself (the neighbouring wedges
-        // can cover the dropped corner, a slightly bent tip gives a clean result); it names the cause when the verification of the result fails
+        // (#2062) set while the corner polyhedra are built: a rim vertex of a thin blade has no corner (thin_rim_corner_lost), only without the blade joins; then no octree cuboid may stand in its place
         bool thinRimCornerLost;
         // (#2363) a wedge of the last compute_in_work_frame has a tapered clip plane (WedgeClipPlan.Tapers): inputs that were refused before the taper; their result has to keep the narrower bound
         bool taperedWedges;
@@ -2369,9 +2417,6 @@ namespace gs
             if (verify_result_distances_core(resWork, inputWork, boundaryEdges, dWork, Mode, MiterLimit, Cancellation, out OffsetStatus errStatus, out string errMsg,
                 taperedWedges ? MaxDistanceSlackTapered : MaxDistanceSlack))
                 return true;
-            // a result vertex too near to or too far from the input, after a rim corner was lost: the notch of a thin blade, refused with the documented reason instead of the opaque one
-            if (thinRimCornerLost && errStatus == OffsetStatus.Failed && errMsg.StartsWith("result vertex distance", StringComparison.Ordinal))
-                errMsg = ThinBladeRefusal;
             fail(errStatus, errMsg);
             return false;
         }
@@ -3445,9 +3490,6 @@ namespace gs
             perVert[v].Add(info);
         }
 
-        /// <summary> (#2062) the tip of a thin blade is refused: see <see cref="thin_rim_corner_lost"/> </summary>
-        internal const string ThinBladeRefusal = "the offset of a thin blade is not supported: two faces that meet at an edge are antiparallel within 1e-4 (a tip dihedral below 1e-4 rad) and one of them is a patch of nearly coplanar faces (within CoplanarDotThreshold, 1.4e-5 rad), so the rim corner of the blade (at a vertex that is not in the middle of a straight tip) has no polyhedron and the offset would have a notch at its vertex; give the tip faces whose normals differ by more than 1.4e-5 rad (a tip thicker than about 1.8e-6 of its length), or merge the nearly coplanar faces of the tip into one beforehand";
-
         /// <summary> (#2062) |n1 + n2| up to which two face normals count as antiparallel (a blade tip): 2 / this exceeds every allowed MiterLimit (1e4 at most), so the wedge between them is a bevel </summary>
         const double NearRazorSumLength = 1e-4;
 
@@ -3459,6 +3501,96 @@ namespace gs
             var result = new int[patchId.Length];
             for (int t = 0; t < patchId.Length; ++t) result[t] = count[patchId[t]];
             return result;
+        }
+
+        /// <summary>
+        /// (#2062) The joins at the blades of the mesh: edges whose miter is longer than MiterLimit, so that their wedge ends in a bevel. <see cref="Used"/> is set where such a join
+        /// differs from the one without this object (null: none does). The derivation is in docs/design/MITERED_BLADE_JOINS.md
+        /// </summary>
+        internal sealed class BladeJoins
+        {
+            internal bool Used;
+        }
+
+        /// <summary> (#2062) two faces with these normals form a blade: they meet at less than about 29 degrees, and their miter (1 / cos of half the angle of the normals) is longer than the limit </summary>
+        internal static bool is_blade(Vector3d n1, Vector3d n2, double miterLimit) => (n1 + n2).Length * Math.Max(miterLimit, BladeMiter) < 2.0;
+        /// <summary> (#2062) the miter from which on an edge counts as a blade where MiterLimit is smaller, so that a low limit does not change the corners of a box </summary>
+        const double BladeMiter = 4.0;
+
+        /// <summary> (#2062) part of n1 + n2 along the edge, relative to its length, up to which the bevel direction of a blade is taken from n1 + n2 (rounding, not a patch normal) </summary>
+        const double BladeTilt = 1e-6;
+
+        /// <summary>
+        /// (#2062) The bevel direction of a blade's wedge from the edge itself: perpendicular to it and to n1 - n2, away from the face. n1 + n2 gives that direction only while both normals
+        /// are perpendicular to the edge; the mean normal of a patch is not, and for nearly opposite normals its tilt decides the direction of the sum. False where n1 + n2 is good
+        /// (every crease of two faces with their own normals) or is no blade.
+        /// </summary>
+        internal static bool blade_rim_direction(Vector3d pa, Vector3d pb, Vector3d pc0, Vector3d n1, Vector3d n2, double miterLimit, out Vector3d rim)
+        {
+            rim = Vector3d.Zero;
+            Vector3d sum = n1 + n2;
+            double sumLen = sum.Length;
+            if (!(sumLen > 1e-12) || !is_blade(n1, n2, miterLimit) || !safe_normalize(pb - pa, out Vector3d edge, out _))
+                return false;
+            if (Math.Abs(sum.Dot(edge)) <= BladeTilt * sumLen)
+                return false;
+            // (the same bits whichever of the two normals the caller lists first, #2051: the order changes the sign only, and the face decides it)
+            if (!safe_normalize((n1 - n2).Cross(edge), out rim, out _))
+                return false;
+            if (rim.Dot(pc0 - pa) > 0)
+                rim = -rim;
+            return true;
+        }
+
+        /// <summary> (#2062) the point x of the plane through rim and n with n . x = 1 and rim . x = miterLimit: where the offset plane of a blade's face meets the bevel </summary>
+        internal static Vector3d blade_bevel_point(Vector3d rim, Vector3d n, double miterLimit) => miterLimit * rim + (1.0 - miterLimit * rim.Dot(n)) * blade_bevel_slide(rim, n);
+
+        /// <summary> (#2062) the vector w of the plane through rim and n with n . w = 1 and rim . w = 0: moves a point of the bevel plane onto a shifted plane of the face </summary>
+        internal static Vector3d blade_bevel_slide(Vector3d rim, Vector3d n)
+        {
+            Vector3d w = n - rim.Dot(n) * rim;
+            return w / w.LengthSquared;
+        }
+
+        /// <summary> how far behind its vertex a corner may reach (-axis . x), in units of d: 0.01, less at short edges </summary>
+        internal static double back_stop_rhs(List<(Vector3d dir, double rhs, double maxLenNorm)> edges)
+        {
+            double rhs = 0.01;
+            for (int i = 0; i < edges.Count; ++i)
+                rhs = Math.Min(rhs, 0.25 * edges[i].maxLenNorm);
+            return rhs;
+        }
+
+        /// <summary>
+        /// (#2062) True where the back stop of a corner (-axis . x at most <paramref name="backStopRhs"/>) cuts into the cone of the vertex, the points with dir . x at most 0 for every edge:
+        /// those within 1 are the points the corner has to cover. It never does where the axis is a combination of the reversed edge directions, as at an ordinary convex corner; the mean of a
+        /// blade's normals can point anywhere.
+        /// </summary>
+        internal static bool back_stop_cuts_vertex_cone(List<(Vector3d dir, double rhs, double maxLenNorm)> edges, Vector3d axis, double backStopRhs)
+        {
+            // (the box holds the unit ball; -axis . x is largest at a vertex of the clipped box)
+            var cone = ConvexPolyhedron.CreateBox(1.0);
+            for (int i = 0; i < edges.Count; ++i)
+                if (!cone.Clip(edges[i].dir, 0.0, 1e-12))
+                    return false;
+            var used = cone.CollectUsedVertexIndices();
+            for (int i = 0; i < used.Count; ++i)
+                if (-axis.Dot(cone.Verts[used[i]]) > 0.1 * backStopRhs)
+                    return true;
+            return false;
+        }
+
+        /// <summary>
+        /// (#2062) Two of the bevels at a vertex differ, in any bit: a rim corner, or a tip that is only nearly straight, whose two wedges do not share their cap. A straight tip of two
+        /// coplanar patches with a vertex in its middle has one bevel direction, its wedges share the cap (#2051), and it needs no corner
+        /// </summary>
+        internal static bool has_two_bevels(List<(Vector3d n, double rhs)> planes)
+        {
+            if (planes != null)
+                for (int i = 1; i < planes.Count; ++i)
+                    if (planes[i].n != planes[0].n)
+                        return true;
+            return false;
         }
 
         /// <summary>
@@ -3828,7 +3960,14 @@ namespace gs
 
             Vector3d sum = n1 + n2;
             double sumLen = sum.Length;
-            if (sumLen > 1e-12) {
+            Vector3d rim = Vector3d.Zero;
+            bool bladeRim = book?.Blades != null && blade_rim_direction(pa, pb, pc0, n1, n2, miterLimit, out rim);
+            if (bladeRim) {
+                book.Blades.Used = true;
+                bevelPlane = (rim, miterLimit * d);
+                profile.Add(d * blade_bevel_point(rim, n1, miterLimit));
+                profile.Add(d * blade_bevel_point(rim, n2, miterLimit));
+            } else if (sumLen > 1e-12) {
                 Vector3d u = sum / sumLen;
                 // (#2051) the miter and bevel points are computed from the two normals in a fixed order (the lexicographically smaller one first), whichever of them the caller
                 // lists first: the wedges of two collinear edges that meet at a vertex (a straight crease of two coplanar patches with a vertex in its middle) list the faces in
@@ -3924,6 +4063,16 @@ namespace gs
                 Vector3d fA = shiftedA ? faceNormals[refTriA] : n1, fB = shiftedB ? faceNormals[refTriB] : n2;
                 if (shiftedA) { ptsA[1] = planes.Shift(pa, fA, pidA, sideSign, d); ptsB[1] = planes.Shift(pb, fA, pidA, sideSign, d); }
                 if (shiftedB) { ptsA[k - 1] = planes.Shift(pa, fB, pidB, sideSign, d); ptsB[k - 1] = planes.Shift(pb, fB, pidB, sideSign, d); }
+                if (bladeRim) {
+                    // (#2062) the bevel points of a blade move with their face points onto the shifted planes, along the bevel plane: else the wedge's face is off the prism cap next to it by
+                    // the spread of the patch, and the slivers between the two do not survive the rounding
+                    for (int e = 0; e < 2; ++e) {
+                        Vector3d q = e == 0 ? pa : pb;
+                        Vector3d[] pts = e == 0 ? ptsA : ptsB;
+                        if (shiftedA) pts[2] = q + (profile[2] + ((planes.Shift(q, fA, pidA, sideSign, d) - q).Dot(n1) - d) * blade_bevel_slide(rim, n1));
+                        if (shiftedB) pts[3] = q + (profile[3] + ((planes.Shift(q, fB, pidB, sideSign, d) - q).Dot(n2) - d) * blade_bevel_slide(rim, n2));
+                    }
+                }
                 if (k == 4 && ((shiftedA && shiftedB) || WedgeApexShiftConsistentEnabled)) {
                     double g = n1.Dot(n2), det = 1.0 - g * g;
                     if (det > 1e-6) {
@@ -4111,6 +4260,8 @@ namespace gs
         internal sealed class WedgeClipBook
         {
             public bool Collecting;
+            /// <summary> (#2062) the joins at the blades of the mesh, or null: the wedges have the bevel direction of n1 + n2 </summary>
+            public BladeJoins Blades;
             /// <summary> (#2979) the result of the wall nudge by the bits of the clipped point, so that wedges that share an end cap move a shared split point alike. </summary>
             public readonly Dictionary<(long, long, long), Vector3d> NudgeMap = new Dictionary<(long, long, long), Vector3d>();
             /// <summary> (#2363) after Propagate: some wedge took over a clip plane that rises along it </summary>
@@ -4346,7 +4497,7 @@ namespace gs
             Vector3d[] workVerts, List<Index3i> tris, Vector3d[] faceNormals, int[] patchId, double side,
             List<(Vector3d n, double rhs)> extraPlanes, List<(int tri, int otherVert, int oppVert)> bndAtV,
             double d, double miterLimit, ref bool nonPositivePolyhedron, List<byte> outTriKinds, PatchPlanes pp,
-            CertifiedOctree dropOctree, out bool droppedByOctree, Dictionary<long, List<HalfEdgeInc>> edgeInc, ref int cutBackCorners, bool shell = false)
+            CertifiedOctree dropOctree, out bool droppedByOctree, Dictionary<long, List<HalfEdgeInc>> edgeInc, ref int cutBackCorners, bool shell = false, BladeJoins blades = null, List<ConvexEdgeInfo> bladeEdges = null)
         {
             droppedByOctree = false;
             // 1. Collect deduplicated face normals and extra bevel/partner planes for this umbrella.
@@ -4374,8 +4525,16 @@ namespace gs
                     normalSum += n;
                 }
             }
-            if (normals.Count < 3)
-                return false;
+            // (#2062) a corner of a blade may be cut wherever the cut is at least d from the vertex, so it is never dropped (the rim of an open sheet ends flush, it has no such corner)
+            bool blade = false;
+            if (blades != null && bladeEdges != null && !(shell && bndAtV != null && bndAtV.Count > 0))
+                foreach (var e in bladeEdges)
+                    blade |= is_blade(faceNormals[e.triA], faceNormals[e.triB], miterLimit);
+            if (normals.Count < 3) {
+                if (!blade || !has_two_bevels(extraPlanes))
+                    return false;
+                blades.Used = true;
+            }
 
             // Collect incident edge directions first so they can also supply a strict supporting axis for acute corners.
             // Stryker disable once Arithmetic: initial capacity only
@@ -4413,6 +4572,11 @@ namespace gs
                         centroid += dualCone.Verts[coneUsed[i]];
                     hasBackStop = try_strict_cone_axis(normals, centroid, out nAvg);
                 }
+            }
+
+            if (blade && hasBackStop && back_stop_cuts_vertex_cone(rawEdgePlanes, nAvg, back_stop_rhs(rawEdgePlanes))) {
+                hasBackStop = false;
+                blades.Used = true;
             }
 
             // (#2213) Keep rawEdgePlanes' overlap margin min(0.02, 0.25 * lenNorm) on !hasBackStop corners as well.
@@ -4491,6 +4655,14 @@ namespace gs
                 if (absOps != null) absOps.Add((pn, prhs, peps, pkind, absFace >= 0 && absFace < absRhs.Count ? absRhs[absFace] : double.NaN));
                 return poly.Clip(pn, prhs, peps, pkind);
             }
+            // (#2062) what still reaches the box at a blade is cut at the miter limit, not dropped: every such plane is at least d from the vertex, so the ball the corner has to cover is kept
+            bool cut_blade_tips()
+            {
+                if (!blade || !reaches_box(poly, poly.CollectUsedVertexIndices(), boundLimit))
+                    return true;
+                blades.Used = true;
+                return cut_tips(poly, miterLimit, clip_corner, clipEps, outerKind);
+            }
             for (int i = 0; i < planes.Count; ++i) {
                 absFace = i;
                 if (!clip_corner(planes[i].n, planes[i].rhs, clipEps, outerKind))
@@ -4498,10 +4670,7 @@ namespace gs
             }
             absFace = -1;
             if (hasBackStop) {
-                double backStopRhs = 0.01;
-                for (int i = 0; i < edgePlanes.Count; ++i)
-                    backStopRhs = Math.Min(backStopRhs, 0.25 * edgePlanes[i].maxLenNorm);
-                if (!clip_corner(-nAvg, backStopRhs, clipEps, slabKind))
+                if (!clip_corner(-nAvg, back_stop_rhs(edgePlanes), clipEps, slabKind))
                     return false;
             }
             if (rimPlanes != null) {
@@ -4623,25 +4792,37 @@ namespace gs
                     // unbounded without that cut stays rejected, except at a reflex rim, where no plane holds it)
                     bool atReflexRim = false;
                     for (int i = 0; i < umbrella.Count; ++i) {
-                        if (rim_plane_across(v, tris[umbrella[i]], umbrella, tris, edgeInc, workVerts, faceNormals[umbrella[i]], d, out Vector3d n, out double rhs, out bool reflex)
-                            && !clip_corner(n, rhs, clipEps, outerKind))
-                            return false;
+                        // (#2062: at a blade no plane may be nearer than d to the vertex. The rim plane is that of the whole line of the rim edge, and beside the edge nothing else covers what it cuts)
+                        if (rim_plane_across(v, tris[umbrella[i]], umbrella, tris, edgeInc, workVerts, faceNormals[umbrella[i]], d, out Vector3d n, out double rhs, out bool reflex)) {
+                            if (blade && rhs < 1.0) {
+                                rhs = 1.0;
+                                blades.Used = true;
+                            }
+                            if (!clip_corner(n, rhs, clipEps, outerKind))
+                                return false;
+                        }
                         atReflexRim |= reflex;
                     }
+                    if (!cut_blade_tips())
+                        return false;
                     if (!atReflexRim && reaches_box(poly, poly.CollectUsedVertexIndices(), boundLimit))
                         return false;
                     if (!cut_tips(poly, Math.Min(natural_miter(normals), miterLimit), clip_corner, clipEps, outerKind))
                         return false;
                     used = poly.CollectUsedVertexIndices();
                 }
-                else if (hasBackStop && used.Count >= 4 && reaches_box(poly, used, boundLimit)) {
+                else if (!blade && hasBackStop && used.Count >= 4 && reaches_box(poly, used, boundLimit)) {
                     // (Outward, Inward: a convex vertex a little off a straight ridge between faces that belong to larger patches. The planes across the ridge meet the patch planes at a flat
                     // angle, so the tip still reaches the box. It ends at the natural miter as above. Only where the face
-                    // normals have a strict cone: at a saddle the corner stays rejected, and at a knife edge (#2062) the cut would leave a gap)
+                    // normals have a strict cone: at a saddle the corner stays rejected, and at a blade (#2062) the
+                    // cut would leave a gap: the one at the miter limit below is for it)
                     if (!cut_tips(poly, Math.Min(natural_miter(normals), miterLimit), clip_corner, clipEps, outerKind))
                         return false;
                     used = poly.CollectUsedVertexIndices();
                 }
+                if (!cut_blade_tips())
+                    return false;
+                used = poly.CollectUsedVertexIndices();
                 if (used.Count < 4 || reaches_box(poly, used, boundLimit))
                     return false;
                 if (shell) {
