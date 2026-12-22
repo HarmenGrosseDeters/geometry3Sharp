@@ -67,6 +67,12 @@ namespace g3
         /// <summary> a bound of |value| </summary>
         public double Mag { get { return Math.Abs(Hi) + Math.Abs(Lo); } }
 
+        /// <summary> the sign of the exact value if the bound certifies it, else 0. Hi + Lo is Hi or off by half an ulp of it, and the sum is compared with twice the bound </summary>
+        public int Sign { get { double v = Hi + Lo; return v > 2 * Err ? 1 : v < -2 * Err ? -1 : 0; } }
+
+        /// <summary> the absolute value, with the same bound: |a| and |b| are not farther apart than a and b </summary>
+        public DoubleWord Abs { get { return Hi < 0 || (Hi == 0 && Lo < 0) ? -this : this; } }
+
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         static DoubleWord Checked(double hi, double lo, double err)
         {

@@ -316,6 +316,34 @@ namespace g3
             return true;
         }
 
+        // v (or v negated, for flip) scaled by a power of two so that its largest component has the given number of bits, rounded down; zero stays zero
+        static BigInteger[] with_bits(BigInteger x, BigInteger y, BigInteger z, bool flip, int bits)
+        {
+            long size = Math.Max(ExactPoint3.BitLength(x), Math.Max(ExactPoint3.BitLength(y), ExactPoint3.BitLength(z)));
+            int up = Math.Max(0, bits - (int)size), down = Math.Max(0, (int)size - bits);
+            var v = new BigInteger[] { (x << up) >> down, (y << up) >> down, (z << up) >> down };
+            for (int k = 0; k < 3 && flip; ++k)
+                v[k] = -v[k];
+            return v;
+        }
+
+        // a far point for the ray of piece i that starts beside its left out edges: random far points miss the sector between two of these edges where many of them meet at
+        // the centroid p (nine edges there: 4 % of them hit it). The direction is the one to the corner A, plus 2^-s of the one to B, plus 2^-s of the normal and of a
+        // random vector. s grows with the attempt, so the direction gets into every sector, however thin; the caller tests it exactly
+        ExactPoint3 far_point_beside_edges(int i, ExactMeshArrangement.InputTriangle src, ExactPoint3 p, BigInteger ext, FarRng rng, int attempt)
+        {
+            int s = 2 + attempt % 200, bits = s + 64;
+            ExactMeshArrangement.OutputTriangle ot = arr.Output[i];
+            ExactPoint3 a = arr.Exact(ot.A), b = arr.Exact(ot.B);
+            BigInteger[] toA = with_bits(a.X * p.W - p.X * a.W, a.Y * p.W - p.Y * a.W, a.Z * p.W - p.Z * a.W, a.W.Sign * p.W.Sign < 0, bits);
+            BigInteger[] toB = with_bits(b.X * p.W - p.X * b.W, b.Y * p.W - p.Y * b.W, b.Z * p.W - p.Z * b.W, b.W.Sign * p.W.Sign < 0, bits);
+            BigInteger[] normal = with_bits(src.NX, src.NY, src.NZ, false, bits);
+            var r = new BigInteger[3];
+            for (int k = 0; k < 3; ++k)
+                r[k] = p[k] / p.W + (toA[k] + ((toB[k] + normal[k] + (new BigInteger(rng.Next(-1000, 1001)) << (bits - 12))) >> s)) * ext;
+            return ExactPoint3.FromInteger(r[0], r[1], r[2]);
+        }
+
         /// <summary>
         /// Winding number of the mesh just in front of output piece i (on the side its source triangle's normal
         /// points to): signed crossings of a segment from the piece's centroid to a far point in front, without
@@ -345,6 +373,7 @@ namespace g3
             int source = i >= 0 ? arr.Output[i].Source : sourceTriangle;
             bool hasSrc = source >= 0;
             ExactMeshArrangement.InputTriangle src = hasSrc ? arr.Triangles[source] : default(ExactMeshArrangement.InputTriangle);
+            bool besideEdges = i >= 0 && leftOutEdges != null && leftOutEdges[i] != null;
             List<int> tris = arr.MeshTriangles[mesh];
 
             BigInteger[] min, max;
@@ -380,7 +409,7 @@ namespace g3
                     rx = far.Grid[j].x; ry = far.Grid[j].y; rz = far.Grid[j].z;
                     rv = far.Input[j];
                 } else {
-                    Rp = far_point(min, max, ext, rng);
+                    Rp = besideEdges ? far_point_beside_edges(i, src, P, ext, rng, attempt) : far_point(min, max, ext, rng);
                     rx = ExactPoint3.ToDoubleNearest(Rp.X); ry = ExactPoint3.ToDoubleNearest(Rp.Y); rz = ExactPoint3.ToDoubleNearest(Rp.Z);
                     rv = Vector3d.Zero;
                 }
@@ -394,7 +423,7 @@ namespace g3
                     }
                     if (frontSign <= 0)
                         continue;
-                    if (i >= 0 && leftOutEdges != null && leftOutEdges[i] != null && starts_beside_edges(i, src, Rp) == false)
+                    if (besideEdges && starts_beside_edges(i, src, Rp) == false)
                         continue;
                 }
                 if (far == null)

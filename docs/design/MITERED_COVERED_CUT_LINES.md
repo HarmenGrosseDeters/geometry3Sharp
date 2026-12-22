@@ -1,6 +1,6 @@
 # Mitered offset: leaving out the covered parts of the cut lines
 
-Status: design, cross-checked by a separate Opus session on 2026-12-21 (sound with changes, all worked in below), not built. Tracking issue [#2363](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2363) (memory and time class), [#1806](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/1806).
+Status: built (`mesh_ops/ExactMeshArrangement.CoveredLines.cs`, `ExactMeshArrangement.CoveredCells.cs`, `MeshMiteredOffset.LeaveOutCoveredLines`). Sections 1 to 5 are the design, cross-checked by a separate Opus session on 2026-12-21; section 6 says what the code does, also where it differs. Tracking issue [#2363](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2363) (memory and time class), [#1806](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/1806).
 Companion of [MITERED_OFFSET_ALGORITHM.md](MITERED_OFFSET_ALGORITHM.md).
 
 ## 1. Problem
@@ -52,6 +52,26 @@ So the per-patch classification of today, one exact winding number per patch, st
 
 **What is not allowed.** The cell graph (`classify_cell_graph`) reads winding numbers across *cells*. Its cells need every wall, and `A'` has left walls out. That was the defect of the December experiment (41154 `Outward` 0.05: a pocket at 0.085 `d` was kept). With covered lines left out, the cell graph is off and every patch gets its own winding number.
 
+## 4a. Lines in an outer plane of a polyhedron
+
+A line in the plane of a triangle of `P_c` is on the boundary of `P_c`, so it is never in `K_c`. Around a hole in a flat face the prisms, wedges and corners all have the same outer plane: `n` of them overlap there, and their lines cut the plane into about `n^2` cells with up to `n` triangles on top of each other.
+
+**Facet.** `F` is a facet of `P_c` in the plane `Q`: the union of the triangles of `P_c` in `Q` with one side in front, without its rim. An edge between two of these triangles that run in opposite directions (a *flat edge*) is inside `F`.
+
+**What holds at a point `p` of `F`.** Just behind `p` the winding number of `P_c` is at least 1: it is 0 or more in front and one higher behind. So the points just behind `p` are inside the union (`Outward`, `DoubleSided`) or removed (`Inward`), whatever other sheets do there. A piece in `Q` stands for the result only if its triangle is the first of all triangles in `Q` over `p`; the triangles are in the order of the polyhedra.
+
+**Rule.** Let `x` and `y` be two triangles that meet at `p`. They need no cut at `p` in these cases:
+
+1. *`x` in `Q`, facing as `F`, with `c` before the polyhedron of `x`; `y` not in `Q`.* The triangle of `P_c` at `p` comes before `x`, so `x` stands for nothing on `F`. On `y`, the line is kept from the first triangle in `Q` over `p`, which no facet covers.
+2. *`x` and `y` in `Q`, the line is an edge of `y`, and `y` faces as `F` with `c` before the polyhedron of `y`.* The edge changes neither the side in front nor the side behind; it only ends a triangle that stands for nothing on `F`.
+3. *`x` not in `Q` and not reaching in front of `Q`.* Near `p` it lies in the region just behind, so it is off the result, and crossing it changes nothing in front of `Q`. If `y` reaches in front of `Q`, it keeps the line from the first triangle in `Q` over `p`, as in 1.
+
+So the faces stay homogeneous (Lemma 3 with this rule), and the vertices in `N` stay except those where only such lines meet: these are collinear on an edge or inside a flat face of the result. The result is the same solid. It can have fewer or other vertices in flat faces, and the repair before the rounding can then move other vertices.
+
+**Every triangle has to decide the same.** A line that one triangle in `Q` keeps and another leaves out would be a T-junction. So the facets of all polyhedra near the line are asked, exactly, and the answer depends on the order of the polyhedra only. The facets are the triangles themselves with their exact edge planes. (A first version took the facet from `K_c`; the walls of `P_c` are plane only up to rounding, so that facet was smaller by a few units in the last place, and gave T-junctions.)
+
+**Ends on a facet.** A part that stays can end at a facet because `K_c` misses a sliver next to it. Its end is moved to the first crossing with another plane of `P_c`. Otherwise it would put a vertex on the triangles that go on in front of the facet.
+
 ## 5. Signs that are needed, all exact
 
 1. Ends of a segment against the plane of a triangle of `P_j`: the sign of an implicit point (corner, edge and plane, or three planes) against an input plane.
@@ -61,17 +81,21 @@ So the per-patch classification of today, one exact winding number per patch, st
 
 A tolerance is not allowed at these places. Faces that are coplanar only up to rounding (every flat face of a rotated part) lie in an order of about 1e-16, and only the exact order says which one is on top. With plain double precision a rotated plate with one bore keeps 657,543 of 1,061,614 pieces. With the exact order it keeps 17,420.
 
-## 6. Where it is switched on, and what the code must keep
+## 6. What the code does
 
-- **Switch.** The arrangement of today runs first and stops as soon as the running count of proper crossings passes `X`, or when the predicted pieces pass `B`. Then the second path runs. The final count does not depend on the thread order, so "more than `X`" is the same in every run and in every `2^k` frame.
-  A limit on the predicted pieces alone is not enough: they are known only after all crossing points are made, and that already costs about 2.4 KB per piece (measured by the cross-check: 6.6 GB allocated for 2.7 million pieces). `X` and `B` lie above every case that finishes in 5 GiB today. Below them the output is bit-identical.
-- **`MaxPieces` of the user** applies to the pieces that are built. If it is below `B`, the first path stops there and the second path runs with the same limit.
-- **Input check.** `Inward` counts inside-out cells of `M` in its own boolean today. The second path checks `M` alone before, with all of today's outcomes: inside-out cells, undecided cells, and winding outside 0 and 1 (which leads to the self-overlap path).
-- **Coplanar pairs.** Whether two coplanar triangles overlap is recorded from the clips **before** anything is left out (`AddCoplanar`, `regionClipped`). Otherwise a pair whose overlap has only its outline covered would lose its stack.
-- **Covers are passed in uncancelled.** `CancelExactOppositeTriangles` removes shared walls, but `K_j` needs their planes. The polyhedra and `M` go in as cover-only triangles: they count for the integer grid and have plane keys, but take part in no pair, tree or winding number.
-- **Cancelled walls.** The relative interior of a wall cancelled between `P_i` and `P_j` counts as covered where all other planes of both are strictly satisfied. The membership is constant there. Without this rule a long line keeps one point per wall.
-- **Centroids.** A piece that is off the result can have its centroid on a left-out line. For a crossing sheet the winding number is still right for the side the ray takes. For coplanar sheets, a zero on an edge that is not a ghost proves that the piece is off the result, and it is dropped.
-- **Off in the second path:** the cell graph and `coplanar_walk`. The test harness checks winding numbers of kept pieces only.
+- **Switch.** One boolean, no second attempt. The covers are used where the mean of `h^3` over the polyhedra is at least `25^3` (`MeshMiteredOffset.MinBoxOverlaps`). For one polyhedron, `h` is the largest number so that `h` others meet it (by their boxes) and meet at least `h` others themselves. It is known before the arrangement is built, and `2^k` frames give the same number.
+  Below the limit the complete arrangement runs as before, bit for bit. The first design counted the crossings of a first run and started again; that costs the memory of the first run.
+- **Which polyhedra cover.** Those that are closed by their vertex ids. A cell of the bisector caps is built from parts with their own vertices; each part is open, and its planes alone bound a larger region.
+- **A polyhedron not shown positive** (the `nonPositivePolyhedron` flag): only polyhedra that are star-shaped from their vertex centroid cover, and only if their box meets the box of no other polyhedron that is not. Outside that box the winding number of the other one is 0.
+- **`M` is not used as a cover.** Its parts inside the polyhedra are left out like all others.
+- **Input check.** `M` is checked alone first, with the outcomes of the complete arrangement: inside-out cells, undecided cells, and winding outside 0 and 1 (which leads to the self-overlap path). If `M` alone is above `MaxPieces`, the offset is refused there.
+- **Triangles inside one cover** (all corners certainly strictly inside) take no part in any pair.
+- **Open cells.** Every other triangle is halved up to 8 times along its longest edge. A cell that is certainly strictly inside one cover, or on a facet of case 1 or 3, is left out. A pair of triangles that are not in one plane is dropped if no open cell of one meets an open cell of the other. All of this is in doubles with error bounds, so a wrong answer can only keep a pair.
+- **Exact step.** For the pairs that stay, the parts of the line outside all covers are computed with exact signs. The ends of the line in a cover are compared as fractions, without making a point.
+- **Coplanar pairs** are recorded before anything is left out. Their lines are cut afterwards, when the flat edges are known; the parts of each edge are computed once per plane.
+- **Two covers that touch in one wall.** The point between them is dropped if it is strictly inside all other planes of both.
+- **Centroids.** The centroid of a piece can lie on a line that was left out. The piece is then judged by a point next to the centroid, towards one of its corners, and the rays start on the same side.
+- **Off with covers:** the cell graph and the linear coplanar path.
 
 ## 7. Cost
 

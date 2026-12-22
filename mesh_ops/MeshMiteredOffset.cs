@@ -40,12 +40,13 @@ namespace gs
     /// and free of degenerate triangles and crossing self-intersections (exact touching contacts where offset shells meet
     /// are split into manifold pairs and counted in <see cref="Contacts"/>).
     /// Cost: all offset polyhedra enter one exact arrangement. Where Distance exceeds the local thickness of a finely
-    /// tessellated sharp feature (eg Inward on a needle-like cone tip), all n polyhedra around it overlap and the time grows
-    /// as n^3 (#1806); <see cref="MaxPieces"/> refuses such inputs early with <see cref="OffsetStatus.BudgetExceeded"/>.
+    /// tessellated sharp feature (eg Inward on a needle-like cone tip), all n polyhedra around it overlap. The cut lines inside them are left out
+    /// there (#2363, #1806), so the pieces grow about with the result, the pairs of triangles still as n^2; <see cref="MaxPieces"/> refuses
+    /// inputs with more pieces early with <see cref="OffsetStatus.BudgetExceeded"/>.
     /// Exception: an Inward inset of a convex solid is computed directly, in linear time, as the intersection of its face
     /// planes moved inward by Distance (see "The convex Inward inset" in the source for the proof and the tolerance): a needle cone of 32 slices
     /// takes milliseconds instead of 50 s. The result is the same solid with another triangulation (one face per plane, a fan of triangles); a
-    /// non-convex needle stays n^3 (#1806, known general fix: exact intermediate results in the arrangement).
+    /// non-convex needle takes the arrangement.
     /// Coplanar cleanup (#2080): when <see cref="SimplifyFlatRegions"/> is true (default), redundant vertices inside flat offset faces and along
     /// straight creases between two flat faces are removed after the exact boolean under a deterministic linear work budget, keeping boundary edges,
     /// non-manifold edges, and exact touching-contact vertices/edges locked and rolling back to the unsimplified mesh if any post-check fails.
@@ -211,7 +212,7 @@ namespace gs
         internal bool UsedCoveredLines;
 
         const int MaxOverlapPairs = 20000000;
-        static double box_overlaps_cubed(DMesh3 polyhedra)
+        internal static double box_overlaps_cubed(DMesh3 polyhedra)
         {
             var root = new int[polyhedra.MaxVertexID];
             for (int i = 0; i < root.Length; ++i) root[i] = i;

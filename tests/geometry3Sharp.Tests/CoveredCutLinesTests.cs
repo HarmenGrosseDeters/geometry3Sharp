@@ -15,18 +15,30 @@ namespace geometry3Sharp.Tests
     {
         // ---------------------------------------------------------------- polyhedra
 
-        static void AppendBox(DMesh3 m, Vector3d min, Vector3d max, Quaterniond q)
+        static void AppendBox(DMesh3 m, Vector3d min, Vector3d max, Quaterniond q, bool otherDiagonals = false)
         {
             int first = m.MaxVertexID;
             for (int i = 0; i < 8; ++i)
-                m.AppendVertex(q * new Vector3d((i & 1) != 0 ? max.x : min.x, (i & 2) != 0 ? max.y : min.y, (i & 4) != 0 ? max.z : min.z));
+                m.AppendVertex(q * new Vector3d((i & 1) != 0 != otherDiagonals ? max.x : min.x, (i & 2) != 0 ? max.y : min.y, (i & 4) != 0 ? max.z : min.z));
             int[] t = { 0, 2, 3, 0, 3, 1, 4, 5, 7, 4, 7, 6, 0, 1, 5, 0, 5, 4, 2, 6, 7, 2, 7, 3, 0, 4, 6, 0, 6, 2, 1, 3, 7, 1, 7, 5 };
             for (int i = 0; i < t.Length; i += 3)
-                m.AppendTriangle(first + t[i], first + t[i + 1], first + t[i + 2]);
+                m.AppendTriangle(first + t[i], first + t[otherDiagonals ? i + 2 : i + 1], first + t[otherDiagonals ? i + 1 : i + 2]);
+        }
+
+        // an octahedron over the rectangle x0 .. x1, y0 .. y1 at height z: its faces end on the plane of the rectangle, on both sides of it
+        static void AppendOctahedron(DMesh3 m, Vector3d min, Vector3d max, double z)
+        {
+            int first = m.MaxVertexID;
+            foreach (var v in new[] { new Vector3d(min.x, min.y, z), new Vector3d(max.x, min.y, z), new Vector3d(max.x, max.y, z), new Vector3d(min.x, max.y, z), min, max })
+                m.AppendVertex(v);
+            for (int k = 0; k < 4; ++k) {
+                m.AppendTriangle(first + (k + 1) % 4, first + k, first + 4);
+                m.AppendTriangle(first + k, first + (k + 1) % 4, first + 5);
+            }
         }
 
         // kind 0: boxes with small integer corners (faces in one plane, edges and corners that touch); 1: the same turned together (planes that are equal only up
-        // to rounding); 2: boxes turned at random; 3: a stack of boxes with one top plane
+        // to rounding); 2: boxes turned at random; 3: a stack of boxes with one top plane; 4: as 0, with octahedra and with the other diagonals in some boxes
         static DMesh3 Boxes(int kind, int seed, int count, int spread = 5)
         {
             var rnd = new Random(seed);
@@ -35,6 +47,14 @@ namespace geometry3Sharp.Tests
             for (int i = 0; i < count; ++i) {
                 var min = new Vector3d(rnd.Next(spread), rnd.Next(spread), kind == 3 ? 0 : rnd.Next(spread));
                 var size = new Vector3d(1 + rnd.Next(4), 1 + rnd.Next(4), kind == 3 ? 3 : 1 + rnd.Next(4));
+                if (kind == 4) {
+                    int form = rnd.Next(3);
+                    if (form == 0)
+                        AppendOctahedron(m, min, min + size + Vector3d.AxisZ, min.z + rnd.Next(1, (int)size.z + 1));
+                    else
+                        AppendBox(m, min, min + size, Quaterniond.Identity, form == 1);
+                    continue;
+                }
                 Quaterniond q = kind == 0 || kind == 3 ? Quaterniond.Identity : kind == 1 ? turned
                     : new Quaterniond(new Vector3d(rnd.NextDouble() + 0.1, rnd.NextDouble(), rnd.NextDouble()).Normalized, 360 * rnd.NextDouble());
                 AppendBox(m, min, min + size, q);
@@ -103,6 +123,82 @@ namespace geometry3Sharp.Tests
             DMesh3 r = Union(m, true).Result;
             Assert.Equal("", MeshRobustRepair.NotCleanReason(r));
             Assert.Equal(27.0, Invariance.Volume(r), 12);
+        }
+
+        // many small sets on a small integer grid: faces in one plane, equal faces, edges and corners that touch in every way
+        [Theory]
+        [InlineData(0, 72147)]
+        [InlineData(3, 64770)]
+        [InlineData(4, 64848)]
+        public void Union_ManySmallSetsOfBoxes_SameVolume_Clean(int kind, long expectedPieces)
+        {
+            long pieces = 0;
+            var wrong = new List<string>();
+            for (int seed = 100; seed < 500; ++seed) {
+                DMesh3 m = Boxes(kind, seed, 3 + seed % 4, spread: 3);
+                DMesh3 complete = Union(m, false).Result, covered;
+                try {
+                    ExactMeshBoolean op = Union(m, true);
+                    covered = op.Result;
+                    pieces += op.Counts["pieces"];
+                } catch (InvalidOperationException e) { wrong.Add(seed + ": " + e.Message); continue; }
+                if (Math.Abs(Invariance.Volume(complete) - Invariance.Volume(covered)) > 1e-12 * Invariance.Volume(complete)
+                    || MeshRobustRepair.NotCleanReason(covered) != MeshRobustRepair.NotCleanReason(complete))
+                    wrong.Add(seed + ": " + MeshRobustRepair.NotCleanReason(covered));
+            }
+            Assert.True(wrong.Count == 0, $"{wrong.Count} sets, seeds {string.Join("; ", wrong.Take(5))}");
+            // (exact arithmetic: the same number everywhere. More pieces: lines stay that need not)
+            Assert.Equal(expectedPieces, pieces);
+        }
+
+        static void AppendPrism(DMesh3 m, double z0, double z1, params Vector2d[] polygon)
+        {
+            int first = m.MaxVertexID, n = polygon.Length;
+            foreach (double z in new[] { z0, z1 })
+                foreach (Vector2d v in polygon)
+                    m.AppendVertex(new Vector3d(v.x, v.y, z));
+            for (int i = 0; i < n; ++i) {
+                int j = (i + 1) % n;
+                m.AppendTriangle(first + i, first + j, first + n + j);
+                m.AppendTriangle(first + i, first + n + j, first + n + i);
+                if (i >= 2) {
+                    m.AppendTriangle(first, first + i, first + i - 1);
+                    m.AppendTriangle(first + n, first + n + i - 1, first + n + i);
+                }
+            }
+        }
+
+        // the centroid of the top of a prism is on the edges of two others that stand on it, inside two boxes that overlap (no triangle is inside one of them, so none is left out as a whole): the winding number changes across these edges, and the side
+        // with the two is a sector of only 0.4 degrees next to the direction in which the ray starts
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Union_CentroidOnLeftOutEdges_TheRayStartsInTheNarrowSector(bool noFilters)
+        {
+            var m = new DMesh3();
+            AppendPrism(m, 0, 3, new Vector2d(300, 1), new Vector2d(-150, 200), new Vector2d(-150, -201));
+            foreach (double r in new[] { 500.0, 400.0 })
+                AppendPrism(m, 3, 6, new Vector2d(-r, -r / 100), new Vector2d(-r, -r), new Vector2d(r, -r), new Vector2d(r, r / 100));
+            AppendBox(m, new Vector3d(-600, -600, -5), new Vector3d(10, 600, 11), Quaterniond.Identity);
+            AppendBox(m, new Vector3d(-10, -600, -5), new Vector3d(600, 600, 11), Quaterniond.Identity);
+            ExactMeshBoolean op = Union(m, true, noFilters);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(op.Result));
+            Assert.Equal(1200.0 * 1200 * 16, Invariance.Volume(op.Result), 6);
+        }
+
+        // a long box that meets 40 small ones, which do not meet each other: many overlaps, but no place where many overlap
+        [Fact]
+        public void BoxOverlaps_CountWherePolyhedraMeetEachOther()
+        {
+            var m = new DMesh3();
+            AppendBox(m, Vector3d.Zero, new Vector3d(100, 1, 1), Quaterniond.Identity);
+            for (int i = 0; i < 40; ++i)
+                AppendBox(m, new Vector3d(2 * i + 0.5, 0.5, 0.5), new Vector3d(2 * i + 1.5, 2, 2), Quaterniond.Identity);
+            Assert.Equal(1, MeshMiteredOffset.box_overlaps_cubed(m));
+            var all = new DMesh3();
+            for (int i = 0; i < 10; ++i)
+                AppendBox(all, new Vector3d(i, 0, 0), new Vector3d(i + 20, 1, 1), Quaterniond.Identity);
+            Assert.Equal(9 * 9 * 9, MeshMiteredOffset.box_overlaps_cubed(all));
         }
 
         // lines in the outer plane of a box are left out too: many boxes with one top and one bottom plane; and the open cells drop only pairs that give nothing

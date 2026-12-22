@@ -32,12 +32,19 @@ namespace g3
         int[] coverVertexPoints;
         int coverFirst = -1;                    // the first cover triangle in Triangles (-1: none)
         List<int> coverTris;                    // the cover triangles, component after component: one for each of the component's planes
-        PreparedLimbs[] coverLimbs;             // their exact planes, loaded once
+        FourWords[] coverWords;                 // their exact planes, loaded once
+        double[] coverApprox;                   // their approximations, four doubles each, one after the other: every near component is asked for each point and line
+        int[] facetOrder;                   // the triangles of the components by plane: those in the plane of coverTris[k] are the entries planeStart[k] .. planeStart[k + 1]
+        int[] planeStart;
+        double[] facetApprox;                   // the approximations of the three edge planes of these triangles, twelve doubles each
+        int[] coverEntry;                       // per cover triangle: the entry of coverTris with its plane
+        FourWords[] facetEdges;                 // per cover triangle and edge: the plane of the edge, when a sign first needs it (whoever stores it, the same value)
         int[] coverPlane;                       // and the keys of these planes (CanonicalPlane)
         List<int> coverStart;                   // per component its first entry in coverTris (and the end)
         TriangleBoxTree coverTree;              // the components' boxes, in grid approximations (a filter only: a cover it misses only leaves more)
         [ThreadStatic] static int lastCover;
         [ThreadStatic] static CoverScratch coverScratch;
+        readonly object recentKey = new object();       // (the scratch of a thread outlives the arrangement; this keeps none alive)
 
         int[] triComponent;                     // per input triangle its component (-1: none that covers)
         List<int> facetTris;                    // all triangles of the components, component after component
@@ -52,12 +59,76 @@ namespace g3
 
         sealed class CoverScratch
         {
-            public readonly List<int> Hits = new List<int>(), PointHits = new List<int>();
+            public readonly List<int> Hits = new List<int>(), PointHits = new List<int>(), Near = new List<int>();
             public readonly List<CoverInterval> Found = new List<CoverInterval>(), Used = new List<CoverInterval>();
-            public PreparedLimbs Lo, Hi;        // the exact ends of the line at hand, computed when a plane first needs them
-            public ExactPoint3 LoPoint, HiPoint;
+            public FourWords Lo, Hi;        // the exact ends of the line at hand, computed when a plane first needs them
             public readonly double[] Points = new double[20];       // covered_line_filter: four points with their error and order key
             public sbyte[] S0 = new sbyte[32], S1 = new sbyte[32];
+            // the exact points asked for last, by id modulo their number: the lines of a triangle share ends
+            public readonly FourWords[] Recent = new FourWords[256];
+            public readonly int[] RecentId = new int[256];
+            public object RecentOf;
+        }
+
+        // four integers, a plane (A, B, C, D) or a point (X, Y, Z, W), for the signs of A X + B Y + C Z - D W: first as double words with a certified error, and as limbs
+        // where these cannot decide. Many planes pass nearer to a point than its approximation can tell (the outer planes of the pieces along a flat or
+        // slightly bent face), so the signs after the first filter are the main cost here (#2363)
+        sealed class FourWords
+        {
+            public readonly ExactPoint3 Point;      // (of a point)
+            readonly BigInteger v0, v1, v2, v3;
+            readonly DoubleWord w0, w1, w2, w3;
+            PreparedLimbs limbs;        // (when first needed: whoever stores it, the same value)
+
+            public FourWords(ExactPoint3 x) : this(x.X, x.Y, x.Z, x.W) { Point = x; }
+
+            public FourWords(BigInteger a, BigInteger b, BigInteger c, BigInteger d)
+            {
+                v0 = a; v1 = b; v2 = c; v3 = d;
+                // one power of two for the four values (it changes no sign), so that a product of two sums of products stays in the range of DoubleWord (2^480)
+                long bits = Math.Max(Math.Max(ExactPoint3.BitLength(a), ExactPoint3.BitLength(b)), Math.Max(ExactPoint3.BitLength(c), ExactPoint3.BitLength(d)));
+                int down = (int)Math.Max(0, bits - Bits);
+                w0 = word(a, down); w1 = word(b, down); w2 = word(c, down); w3 = word(d, down);
+            }
+
+            const int Bits = 116;
+
+            // v 2^-down: the floor is off by less than 1, and the second double by at most 2^-53 of itself
+            static DoubleWord word(BigInteger v, int down)
+            {
+                v >>= down;
+                double hi = ExactPoint3.ToDoubleNearest(v), lo = ExactPoint3.ToDoubleNearest(v - new BigInteger(hi));
+                return new DoubleWord(hi, lo, (down > 0 ? 1 : 0) + Math.Abs(lo) * DoubleWord.U * 2);
+            }
+
+            // A X + B Y + C Z - D W, up to the powers of two of the plane and of the point
+            [MethodImpl(JitHints.Optimize)]
+            public static DoubleWord Value(FourWords plane, FourWords x)
+            {
+                return plane.w0 * x.w0 + plane.w1 * x.w1 + (plane.w2 * x.w2 - plane.w3 * x.w3);
+            }
+
+            // its sign, exact
+            [MethodImpl(JitHints.Optimize)]
+            public static int Side(FourWords plane, FourWords x, bool filter)
+            {
+                if (filter) {
+                    int s = Value(plane, x).Sign;
+                    if (s != 0)
+                        return s;
+                }
+                return PreparedLimbs.PlaneSide(plane.prepared(), x.prepared());
+            }
+
+            PreparedLimbs prepared()
+            {
+                PreparedLimbs l = System.Threading.Volatile.Read(ref limbs);
+                if (l == null) {
+                    l = new PreparedLimbs(v0, v1, v2, v3);
+                    System.Threading.Volatile.Write(ref limbs, l);
+                }
+                return l;
+            }
         }
 
         // the open part of a line inside one component: between the points where the line meets the planes A and B (keys as in PlaneOf; -1: beyond
@@ -152,8 +223,10 @@ namespace g3
             }
             coverStart.Add(coverTris.Count);
             coverTree = new TriangleBoxTree(boxes);
-            coverLimbs = new PreparedLimbs[coverTris.Count];
+            coverWords = new FourWords[coverTris.Count];
             coverPlane = new int[coverTris.Count];
+            coverApprox = new double[4 * coverTris.Count];
+            gParallel.ForRange(coverTris.Count, (k) => Array.Copy(Triangles[coverTris[k]].PlaneApprox, 0, coverApprox, 4 * k, 4));
             CoverComponents = boxes.Count;
             UsedCoverFacets = CoverFacets;
             if (CoverFacets) {
@@ -257,14 +330,41 @@ namespace g3
             return same_plane(Triangles[s].P, Triangles[t].P);
         }
 
-        // PlaneApprox and the limbs of every cover plane, before the parallel use
+        // the exact words and the key of every cover plane, and the facets by plane, before the parallel use
         void prepare_covers()
         {
             gParallel.ForRange(coverTris.Count, (k) => {
                 Plane p = Triangles[coverTris[k]].P;
-                coverLimbs[k] = new PreparedLimbs(p.A, p.B, p.C, p.D);
+                coverWords[k] = new FourWords(p.A, p.B, p.C, p.D);
                 coverPlane[k] = CanonicalPlane(4 * coverTris[k]);
             });
+            coverEntry = new int[Triangles.Count - coverFirst];
+            for (int k = 0; k < coverTris.Count; ++k)
+                coverEntry[coverTris[k] - coverFirst] = k;
+            if (UsedCoverFacets == false)
+                return;
+            facetEdges = new FourWords[3 * (Triangles.Count - coverFirst)];
+            facetOrder = new int[facetTris.Count];
+            planeStart = new int[coverTris.Count + 1];
+            gParallel.ForRange(facetStart.Count - 1, (c) => {
+                for (int f = facetStart[c]; f < facetStart[c + 1]; ++f) {
+                    int u = facetTris[f], k = coverStart[c], plane = CanonicalPlane(4 * u);
+                    while (k < coverStart[c + 1] && coverPlane[k] != plane) ++k;
+                    if (k == coverStart[c + 1])         // (equal planes can have different keys: CanonicalPlane)
+                        for (k = coverStart[c]; same_side(coverTris[k], u) == false; ) ++k;
+                    coverEntry[u - coverFirst] = k;
+                }
+            });
+            foreach (int u in facetTris)
+                planeStart[coverEntry[u - coverFirst] + 1]++;
+            for (int k = 0; k < coverTris.Count; ++k)
+                planeStart[k + 1] += planeStart[k];
+            var next = new int[coverTris.Count];
+            Array.Copy(planeStart, next, next.Length);
+            foreach (int u in facetTris)
+                facetOrder[next[coverEntry[u - coverFirst]]++] = u;
+            facetApprox = new double[12 * facetOrder.Length];
+            gParallel.ForRange(facetOrder.Length, (f) => Array.Copy(Triangles[facetOrder[f]].PlaneApprox, 4, facetApprox, 12 * f, 12));
         }
 
         // the triangles with all three corners certainly strictly inside one cover (a kernel is convex, so the whole triangle is): no part of them is on the result's
@@ -308,25 +408,31 @@ namespace g3
 
         // cover_side after the filter, for an end of the line at hand (loaded: its exact point, kept for the next plane) and the cover plane k
         [MethodImpl(JitHints.Optimize)]
-        int end_side(int id, int k, ref PreparedLimbs loaded, ref ExactPoint3 point)
+        int end_side(int id, int k, ref FourWords loaded)
         {
             if (OnPlaneByConstruction(id, CanonicalPlane(4 * coverTris[k])))
                 return 0;
-            load_end(id, ref loaded, ref point);
-            return PreparedLimbs.PlaneSide(coverLimbs[k], loaded);
+            load_end(id, ref loaded);
+            return FourWords.Side(coverWords[k], loaded, DisableFilters == false);
         }
 
         // the exact point of an end of the line at hand, not stored for others (publish_exact would serialize the threads on its lock, for points of which most
         // are left out)
-        void load_end(int id, ref PreparedLimbs loaded, ref ExactPoint3 x)
+        void load_end(int id, ref FourWords loaded)
         {
             if (loaded != null)
                 return;
-            if (keys[id].Kind == PointKind.Input || System.Threading.Volatile.Read(ref exactRef.Ref(id)) != 0)
-                x = Exact(id);
-            else
-                x = compute_exact(keys[id], false);
-            loaded = new PreparedLimbs(x.X, x.Y, x.Z, x.W);
+            CoverScratch s = coverScratch ?? (coverScratch = new CoverScratch());
+            int at = id & (s.Recent.Length - 1);
+            if (s.RecentOf != recentKey) {
+                Array.Clear(s.Recent, 0, s.Recent.Length);
+                s.RecentOf = recentKey;
+            }
+            if (s.Recent[at] == null || s.RecentId[at] != id) {
+                s.Recent[at] = new FourWords(keys[id].Kind == PointKind.Input || System.Threading.Volatile.Read(ref exactRef.Ref(id)) != 0 ? Exact(id) : compute_exact(keys[id], false));
+                s.RecentId[at] = id;
+            }
+            loaded = s.Recent[at];
         }
 
         // the point where the boundary of t (sides s0, s1, s2 to the plane, not all 0) meets the plane, as approximations; false: fewer than two
@@ -415,9 +521,8 @@ namespace g3
         bool covered_by(int c, double[] q, int n)
         {
             for (int k = coverStart[c]; k < coverStart[c + 1]; ++k) {
-                double[] pa = Triangles[coverTris[k]].PlaneApprox;
                 for (int i = 0; i < n; ++i) {
-                    double err, v = plane_value(pa, 0, new Vector3d(q[5 * i], q[5 * i + 1], q[5 * i + 2]), q[5 * i + 3], out err);
+                    double err, v = plane_value(coverApprox, 4 * k, new Vector3d(q[5 * i], q[5 * i + 1], q[5 * i + 2]), q[5 * i + 3], out err);
                     if (!(v < -err))
                         return false;
                 }
@@ -453,17 +558,33 @@ namespace g3
             if (s.Found.Count > 0)
                 choose_covers(s.Found, s.Used);
             if (UsedCoverFacets) {
-                foreach (int c in s.Hits)
-                    for (int f = facetStart[c]; f < facetStart[c + 1]; ++f) {
-                        CoverInterval v;
-                        if (facet_interval(s, c, facetTris[f], lo, hi, x, y, planeX, planeY, out v) == false)
-                            continue;
-                        if (v.A < 0 && v.B < 0) {
-                            System.Threading.Interlocked.Increment(ref CoverLinesDropped);
-                            return;
+                Vector3d a = approx[lo], b = approx[hi];
+                double ea = approxErr[lo], eb = approxErr[hi];
+                foreach (int c in s.Hits) {
+                    if (planeX == planeY && c >= triComponent[y])
+                        continue;           // (on_facet)
+                    for (int k = coverStart[c]; k < coverStart[c + 1]; ++k) {
+                        bool inPlane = coverPlane[k] == planeX || coverPlane[k] == planeY;
+                        if (inPlane == false) {
+                            double e0, e1, v0 = plane_value(coverApprox, 4 * k, a, ea, out e0);
+                            if (v0 > e0 || v0 < -e0)
+                                continue;
+                            double v1 = plane_value(coverApprox, 4 * k, b, eb, out e1);
+                            if (v1 > e1 || v1 < -e1)
+                                continue;
                         }
-                        s.Used.Add(v);
+                        for (int f = planeStart[k]; f < planeStart[k + 1]; ++f) {
+                            CoverInterval v;
+                            if (facet_interval(s, c, f, lo, hi, x, y, ref inPlane, out v) == false)
+                                continue;
+                            if (v.A < 0 && v.B < 0) {
+                                System.Threading.Interlocked.Increment(ref CoverLinesDropped);
+                                return;
+                            }
+                            s.Used.Add(v);
+                        }
                     }
+                }
             }
             if (s.Used.Count == 0) {
                 add_part(lo, hi, true, true, k1, k2, x, y, line, parts);
@@ -571,10 +692,9 @@ namespace g3
 
         ExactPoint3 compute_exact_of(int id)
         {
-            PreparedLimbs loaded = null;
-            ExactPoint3 x = default(ExactPoint3);
-            load_end(id, ref loaded, ref x);
-            return x;
+            FourWords loaded = null;
+            load_end(id, ref loaded);
+            return loaded.Point;
         }
 
         // the end of an interval: the segment's own end where the plane passes through it, else the point of the three planes
@@ -622,13 +742,22 @@ namespace g3
         [MethodImpl(JitHints.Optimize)]
         int compare_crossings(CoverScratch s, int lo, int hi, int p, int q)
         {
+            load_end(lo, ref s.Lo);
+            load_end(hi, ref s.Hi);
+            if (DisableFilters == false) {
+                FourWords wp = cover_words(p), wq = cover_words(q);
+                DoubleWord d = FourWords.Value(wp, s.Lo).Abs * FourWords.Value(wq, s.Hi).Abs - FourWords.Value(wq, s.Lo).Abs * FourWords.Value(wp, s.Hi).Abs;
+                if (d.Sign != 0)
+                    return d.Sign;
+            }
             Plane a = PlaneOf(p), b = PlaneOf(q);
-            load_end(lo, ref s.Lo, ref s.LoPoint);
-            load_end(hi, ref s.Hi, ref s.HiPoint);
-            ExactPoint3 x = s.LoPoint, y = s.HiPoint;
+            ExactPoint3 x = s.Lo.Point, y = s.Hi.Point;
             BigInteger p0 = plane_value(a, x), p1 = plane_value(a, y), q0 = plane_value(b, x), q1 = plane_value(b, y);
             return (BigInteger.Abs(p0) * BigInteger.Abs(q1)).CompareTo(BigInteger.Abs(q0) * BigInteger.Abs(p1));
         }
+
+        // the plane p (a key as in PlaneOf) of a cover triangle or of its edge
+        FourWords cover_words(int p) { return (p & 3) == 0 ? coverWords[coverEntry[(p >> 2) - coverFirst]] : facet_edge(p >> 2, (p & 3) - 1); }
 
         // compare_crossings after the approximations t of the parts of the way and their errors e
         int order_crossings(CoverScratch s, int lo, int hi, int p, double tp, double ep, int q, double tq, double eq)
@@ -685,7 +814,7 @@ namespace g3
 
         // the side of point id to edge k of triangle ti, in the triangle's plane: -1 inside, 0 on its line, 1 outside. Exact
         [MethodImpl(JitHints.Optimize)]
-        int edge_side(int id, int ti, int k, ref PreparedLimbs loaded, ref ExactPoint3 point)
+        int edge_side(int id, int ti, int k, ref FourWords loaded)
         {
             double err, v = plane_value(Triangles[ti].PlaneApprox, 4 * (k + 1), approx[id], approxErr[id], out err);
             if (DisableFilters == false && (v > err || v < -err))
@@ -697,19 +826,31 @@ namespace g3
             long edge = EdgeKey(c[k], c[(k + 1) % 3]);
             if ((key.Kind == PointKind.Segments && (key.A == edge || key.B == edge)) || (key.Kind == PointKind.EdgePlane && key.A == edge))
                 return 0;
-            load_end(id, ref loaded, ref point);
-            return plane_value(Triangles[ti].EdgePlanes[k], point).Sign;
+            load_end(id, ref loaded);
+            return FourWords.Side(facet_edge(ti, k), loaded, DisableFilters == false);
         }
 
-        // point id is outside an edge of triangle ti, by the approximations
+        // the plane through edge k of the cover triangle ti
+        FourWords facet_edge(int ti, int k)
+        {
+            int at = 3 * (ti - coverFirst) + k;
+            FourWords e = System.Threading.Volatile.Read(ref facetEdges[at]);
+            if (e == null) {
+                Plane p = Triangles[ti].EdgePlanes[k];
+                e = new FourWords(p.A, p.B, p.C, p.D);
+                System.Threading.Volatile.Write(ref facetEdges[at], e);
+            }
+            return e;
+        }
+
+        // the point a (with the error e) is outside an edge of the triangle facetOrder[f], by the approximations
         [MethodImpl(JitHints.Optimize)]
-        bool certainly_outside(int id, int ti)
+        bool certainly_outside(Vector3d a, double e, int f)
         {
             if (DisableFilters)
                 return false;
-            double[] pa = Triangles[ti].PlaneApprox;
-            for (int k = 1; k <= 3; ++k) {
-                double err, v = plane_value(pa, 4 * k, approx[id], approxErr[id], out err);
+            for (int o = 12 * f; o < 12 * f + 12; o += 4) {
+                double err, v = plane_value(facetApprox, o, a, e, out err);
                 if (v > err)
                     return true;
             }
@@ -725,50 +866,40 @@ namespace g3
             CoverScratch s = coverScratch ?? (coverScratch = new CoverScratch());
             AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
             contain_point(ref box, id);
-            PreparedLimbs loaded = null;
-            ExactPoint3 point = default(ExactPoint3);
+            FourWords loaded = null;
             s.PointHits.Clear();
             coverTree.Query(box, s.PointHits);
-            // (the point is in the planes of x and y: no exact sign is needed for these)
+            // (first the planes of the component, most are far; the facets only of those that pass near the point. The planes of x and y have it: no exact sign for these)
             int planeX = CanonicalPlane(4 * (x < 0 ? ~x : x)), planeY = CanonicalPlane(4 * y);
+            Vector3d a = approx[id];
+            double e = approxErr[id];
             foreach (int c in s.PointHits) {
                 component = c;
-                for (int f = facetStart[c]; f < facetStart[c + 1]; ++f) {
-                    int u = facetTris[f];
-                    double err, v = plane_value(Triangles[u].PlaneApprox, 0, approx[id], approxErr[id], out err);
-                    if (v > err || v < -err)
-                        continue;
-                    int plane = CanonicalPlane(4 * u);
-                    bool inX = plane == planeX, inY = plane == planeY;
-                    if ((inX && inY && c >= triComponent[y]) || certainly_outside(id, u))
-                        continue;       // (on_facet)
-                    if (inX == false && inY == false && OnPlaneByConstruction(id, plane) == false) {
-                        load_end(id, ref loaded, ref point);
-                        if (plane_value(Triangles[u].P, point).IsZero == false)
-                            continue;
-                    }
-                    int zeros = 0;
-                    bool inside = true;
-                    for (int k = 0; k < 3 && inside; ++k) {
-                        int side = edge_side(id, u, k, ref loaded, ref point);
-                        if (side == 0) {
-                            zeros++;
-                            inside = (flatEdges[u - coverFirst] & (1 << k)) != 0;
-                        } else
-                            inside = side < 0;
-                    }
-                    if (inside && zeros < 2 && on_facet(c, u, x, y))
-                        return true;
-                }
                 bool strict = true;
-                // (the certain signs first: most covers are left there)
-                for (int k = coverStart[c]; k < coverStart[c + 1] && strict; ++k) {
-                    double err, v = plane_value(Triangles[coverTris[k]].PlaneApprox, 0, approx[id], approxErr[id], out err);
-                    strict = !(v > err) && coverPlane[k] != planeX && coverPlane[k] != planeY;
+                s.Near.Clear();
+                for (int k = coverStart[c]; k < coverStart[c + 1]; ++k) {
+                    double err, v = plane_value(coverApprox, 4 * k, a, e, out err);
+                    if (v > err)
+                        strict = false;     // (a facet can still have the point: the component need not be convex)
+                    else if (!(v < -err))
+                        s.Near.Add(k);
                 }
-                for (int k = coverStart[c]; k < coverStart[c + 1] && strict; ++k) {
-                    double err, v = plane_value(Triangles[coverTris[k]].PlaneApprox, 0, approx[id], approxErr[id], out err);
-                    strict = v < -err || end_side(id, k, ref loaded, ref point) < 0;
+                foreach (int k in s.Near) {
+                    // (the exact side only where it matters: for a facet triangle that can have the point, or if the point can be strictly inside)
+                    bool inX = coverPlane[k] == planeX, inY = coverPlane[k] == planeY;
+                    int side = inX || inY ? 0 : Unknown;
+                    if (inX == false || inY == false || c < triComponent[y])       // (on_facet)
+                        for (int f = planeStart[k]; f < planeStart[k + 1] && (side == 0 || side == Unknown); ++f) {
+                            int u = facetOrder[f];
+                            if (certainly_outside(a, e, f))
+                                continue;
+                            if (side == Unknown)
+                                side = end_side(id, k, ref loaded);
+                            if (side == 0 && on_facet_triangle(id, u, ref loaded) && on_facet(c, u, x, y))
+                                return true;
+                        }
+                    if (strict)
+                        strict = (side == Unknown ? end_side(id, k, ref loaded) : side) < 0;
                 }
                 if (strict)
                     return true;
@@ -776,41 +907,44 @@ namespace g3
             return false;
         }
 
-        // the part of the line lo-hi inside the facet triangle u of component c, if that needs no cut there; false: none. Exact
+        // the point id, in the plane of the triangle u of a facet, is inside u or on an edge of it with another triangle of the facet behind. Exact
         [MethodImpl(JitHints.Optimize)]
-        bool facet_interval(CoverScratch s, int c, int u, int lo, int hi, int x, int y, int planeX, int planeY, out CoverInterval v)
+        bool on_facet_triangle(int id, int u, ref FourWords loaded)
         {
-            v = new CoverInterval() { Component = c, A = -1, B = -1, TA = double.NegativeInfinity, TB = double.PositiveInfinity };
-            int plane = CanonicalPlane(4 * u);
-            if (planeX == planeY && c >= triComponent[y])
-                return false;       // (on_facet, before the points)
-            double[] pa = Triangles[u].PlaneApprox;
-            Vector3d a = approx[lo], b = approx[hi];
-            double ea = approxErr[lo], eb = approxErr[hi], e0, e1, v0, v1;
-            if (plane != planeX && plane != planeY) {
-                v0 = plane_value(pa, 0, a, ea, out e0);
-                v1 = plane_value(pa, 0, b, eb, out e1);
-                if (v0 > e0 || v0 < -e0 || v1 > e1 || v1 < -e1)
+            int zeros = 0;
+            for (int k = 0; k < 3; ++k) {
+                int side = edge_side(id, u, k, ref loaded);
+                if (side > 0 || (side == 0 && (++zeros > 1 || (flatEdges[u - coverFirst] & (1 << k)) == 0)))
                     return false;
             }
+            return true;
+        }
+
+        // the part of the line lo-hi inside the facet triangle facetOrder[f] of component c (inPlane: the line is known to be in its plane), if that needs no cut there; false: none. Exact
+        [MethodImpl(JitHints.Optimize)]
+        bool facet_interval(CoverScratch s, int c, int f, int lo, int hi, int x, int y, ref bool inPlane, out CoverInterval v)
+        {
+            v = new CoverInterval() { Component = c, A = -1, B = -1, TA = double.NegativeInfinity, TB = double.PositiveInfinity };
+            int u = facetOrder[f], at = 12 * f;
+            Vector3d a = approx[lo], b = approx[hi];
+            double ea = approxErr[lo], eb = approxErr[hi], e0, e1, v0, v1;
             // (an edge with both ends certainly outside first)
             for (int k = 0; k < 3; ++k) {
-                v0 = plane_value(pa, 4 * (k + 1), a, ea, out e0);
-                v1 = plane_value(pa, 4 * (k + 1), b, eb, out e1);
+                v0 = plane_value(facetApprox, at + 4 * k, a, ea, out e0);
+                v1 = plane_value(facetApprox, at + 4 * k, b, eb, out e1);
                 if (v0 > e0 && v1 > e1)
                     return false;
             }
             if (on_facet(c, u, x, y) == false)
                 return false;
-            if (plane != planeX && plane != planeY) {
-                Plane p = Triangles[u].P;
-                load_end(lo, ref s.Lo, ref s.LoPoint);
-                load_end(hi, ref s.Hi, ref s.HiPoint);
-                if (plane_value(p, s.LoPoint).IsZero == false || plane_value(p, s.HiPoint).IsZero == false)
+            if (inPlane == false) {
+                int entry = coverEntry[u - coverFirst];
+                if (end_side(lo, entry, ref s.Lo) != 0 || end_side(hi, entry, ref s.Hi) != 0)
                     return false;
+                inPlane = true;
             }
             for (int k = 0; k < 3; ++k) {
-                int s0 = edge_side(lo, u, k, ref s.Lo, ref s.LoPoint), s1 = edge_side(hi, u, k, ref s.Hi, ref s.HiPoint), edge = 4 * u + 1 + k;
+                int s0 = edge_side(lo, u, k, ref s.Lo), s1 = edge_side(hi, u, k, ref s.Hi), edge = 4 * u + 1 + k;
                 if (s0 < 0 && s1 < 0)
                     continue;
                 if (s0 == 0 && s1 == 0 && (flatEdges[u - coverFirst] & (1 << k)) != 0)
@@ -819,8 +953,8 @@ namespace g3
                     return false;
                 double t, dt;
                 if (s0 == 0) { t = 0; dt = 0; } else if (s1 == 0) { t = 1; dt = 0; } else {
-                    v0 = plane_value(pa, 4 * (k + 1), a, ea, out e0);
-                    v1 = plane_value(pa, 4 * (k + 1), b, eb, out e1);
+                    v0 = plane_value(facetApprox, at + 4 * k, a, ea, out e0);
+                    v1 = plane_value(facetApprox, at + 4 * k, b, eb, out e1);
                     crossing(v0, e0, v1, e1, out t, out dt);
                 }
                 if (s0 < 0) {
@@ -913,8 +1047,7 @@ namespace g3
             sbyte[] side0 = s.S0, side1 = s.S1;
             double enter = double.NegativeInfinity, leave = double.PositiveInfinity;
             for (int i = 0; i < n; ++i) {
-                double[] pa = Triangles[coverTris[first + i]].PlaneApprox;
-                double e0, e1, v0 = plane_value(pa, 0, a, ea, out e0), v1 = plane_value(pa, 0, b, eb, out e1);
+                double e0, e1, v0 = plane_value(coverApprox, 4 * (first + i), a, ea, out e0), v1 = plane_value(coverApprox, 4 * (first + i), b, eb, out e1);
                 int s0 = Unknown, s1 = Unknown;
                 if (DisableFilters == false) {
                     s0 = v0 > e0 ? 1 : v0 < -e0 ? -1 : Unknown;
@@ -933,12 +1066,20 @@ namespace g3
                         return false;
                 }
             }
+            // (the planes that pass near both ends first: they decide most of what is left)
+            for (int i = 0; i < n; ++i)
+                if (side0[i] == Unknown && side1[i] == Unknown) {
+                    side0[i] = (sbyte)end_side(lo, first + i, ref s.Lo);
+                    side1[i] = (sbyte)end_side(hi, first + i, ref s.Hi);
+                    if (side0[i] >= 0 && side1[i] >= 0)
+                        return false;
+                }
             for (int i = 0; i < n; ++i) {
                 int s0 = side0[i], s1 = side1[i];
-                if (s0 == Unknown) s0 = end_side(lo, first + i, ref s.Lo, ref s.LoPoint);
+                if (s0 == Unknown) s0 = end_side(lo, first + i, ref s.Lo);
                 if (s0 >= 0 && s1 == 1)
                     return false;
-                if (s1 == Unknown) s1 = end_side(hi, first + i, ref s.Hi, ref s.HiPoint);
+                if (s1 == Unknown) s1 = end_side(hi, first + i, ref s.Hi);
                 if (s0 < 0 && s1 < 0)
                     continue;
                 if (s0 >= 0 && s1 >= 0)
@@ -946,8 +1087,7 @@ namespace g3
                 double t, dt;
                 if (s0 == 0) { t = 0; dt = 0; } else if (s1 == 0) { t = 1; dt = 0; } else {
                     double e0, e1;
-                    double[] pa = Triangles[coverTris[first + i]].PlaneApprox;
-                    double v0 = plane_value(pa, 0, a, ea, out e0), v1 = plane_value(pa, 0, b, eb, out e1);
+                    double v0 = plane_value(coverApprox, 4 * (first + i), a, ea, out e0), v1 = plane_value(coverApprox, 4 * (first + i), b, eb, out e1);
                     crossing(v0, e0, v1, e1, out t, out dt);
                 }
                 if (s0 < 0) {
