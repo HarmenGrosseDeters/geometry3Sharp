@@ -64,19 +64,24 @@ jobs:
         run: |
           TB=benchmarks/TetMeshBenchmark/bin/Release/net10.0/TetMeshBenchmark.dll
           mkdir -p "$RUNNER_TEMP/meshes"
-          run() { # id arm-args...
+          : # id arm-args...
+          run() {
             local id=$1; shift
             line=$(timeout -k 30 600 dotnet $TB surface "$RUNNER_TEMP/meshes/$id.stl" "$id" "$@" 2>>"$RUNNER_TEMP/run.err" | grep "^$id," | tail -n 1); rc=$?
             [ -n "$line" ] || line="$id,$*,NO_ROW"
             echo "$line" | tee -a out/surface.csv
           }
+          dotnet build benchmarks/TetCdtReference -c Release
+          REF=benchmarks/TetCdtReference/bin/Release/net10.0/TetCdtReference.dll
           for id in $(cat benchmarks/TetMeshBenchmark/compare/surface-ids-pilot.txt); do
             f="$RUNNER_TEMP/meshes/$id.stl"
             curl -fsS -L --retry 4 --retry-all-errors -m 600 -o "$f" "https://huggingface.co/datasets/Thingi10K/Thingi10K/resolve/main/raw_meshes/$id.stl" || { echo "$id,MISSING_MESH" >> out/surface.csv; continue; }
-            case $id in 37179|343553) run $id 10; run $id 30;; esac
-            run $id 10 100
-            run $id 10 400
-            rm -f "$f"
+            G3_EXPORT="$RUNNER_TEMP/$id.tets" G3_DEADLINE_S=540 timeout -k 30 600 dotnet $REF mesh "$f" "$id" 400 20000 2>>"$RUNNER_TEMP/run.err" | grep "^$id," | tee -a out/cdt.csv
+            if [ -s "$RUNNER_TEMP/$id.tets" ]; then
+              line=$(timeout -k 30 600 dotnet $TB tetfile "$RUNNER_TEMP/$id.tets" "$f" "$id" 2>>"$RUNNER_TEMP/run.err" | grep "^$id," | tail -n 1)
+              echo "${line:-$id,CDT,NO_ROW}" | tee -a out/surface.csv
+            else echo "$id,CDT,NO_EXPORT" | tee -a out/surface.csv; fi
+            rm -f "$f" "$RUNNER_TEMP/$id.tets"
           done
           echo "=== rows ==="; cat out/surface.csv
       - uses: actions/upload-artifact@v4
