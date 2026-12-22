@@ -469,11 +469,21 @@ static partial class Program
             row[key + "_diam_over_diag"] = holeDiam / diag; row[key + "_loop_vertices"] = loop.VertexCount; row[key + "_removed"] = removed.Count;
             double removedArea = removed.Sum(t => mesh.GetTriArea(t));
             double meanLoopEdge = MeanLoopEdge(punched, loop);
+            {   // (probe #2749, never merged: the volume question, and the triangles of area 0 of the constrained fill without and with their removal)
+                WhyProbe.Run(mesh, punched, removed, holeDiam, meanLoopEdge, key, row);
+                foreach (bool mend in new[] { false, true }) {
+                    var c = new DMesh3(punched); string ck = key + (mend ? "_mend" : "_nomend");
+                    var cf = new SmoothedHoleFill(c, new MeshBoundaryLoops(c).Loops[0]) { TargetEdgeLength = meanLoopEdge, ConstrainToHoleInterior = true, mendSlivers = mend };
+                    bool cok = cf.Apply();
+                    row[ck + "_ok"] = cok; row[ck + "_flat"] = cf.FlatTriangleCount; row[ck + "_attempts"] = cf.AttemptCount;
+                    if (cok) row[ck + "_reason"] = MeshRobustRepair.NotCleanReason(c, true);
+                }
+            }
             {   // (#2749: one untimed fill first, so that the guard-on fill, which runs before the guard-off one, is not charged with the JIT)
                 var w = new DMesh3(punched);
                 try { new SmoothedHoleFill(w, new MeshBoundaryLoops(w).Loops[0]) { TargetEdgeLength = meanLoopEdge }.Apply(); } catch (Exception) { }
             }
-            foreach (string filler in new[] { "minimal", "smoothed", "smoothed0", "liepa", "biharmonic", "auto" }) {   // (smoothed0: the old behaviour, volume guard and fallback off, #2749)
+            foreach (string filler in new[] { "smoothed", "smoothed0" }) {   // (smoothed0: the old behaviour, volume guard and fallback off, #2749)
                 string k = key + "_" + filler;
                 var m = new DMesh3(punched);
                 var loops = new MeshBoundaryLoops(m);
