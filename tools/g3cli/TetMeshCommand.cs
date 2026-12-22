@@ -39,7 +39,7 @@ namespace g3cli
                     "(connected component); the file refs are marker + 1 and region + 1 (0 = unmarked). An input with an enclosed cavity fails with tet_status cavity_input unless fill_enclosed_cavities. Result: tet_status (success, or " +
                     "point_limit_reached: a valid mesh, less refined (max_steiner_points or the work bound of the refinement), with a warning), counts, 'valid' (exact check), quality statistics and 'targets' " +
                     "(the min_dihedral and max_radius_edge targets checked on the output: counts and 'met' flags, not a proof), the marker distances " +
-                    "(boundary centroid to nearest input triangle; with --deviation also the Hausdorff distance). Other statuses fail with operation_failed " +
+                    "(boundary centroid to nearest input triangle; with --deviation also the Hausdorff distance), and 'fidelity' (volume_drift against the input's signed volume, e.g. 0.41 for 41 % more, null for an open input, and the largest vertex distances both ways; success does not bound them). Other statuses fail with operation_failed " +
                     "and wrap_status or tet_status; nothing is written then.",
             };
             c.Params.Add(Input());
@@ -212,6 +212,12 @@ namespace g3cli
                 if (args.Bool("deviation"))
                     dev["hausdorff"] = Hausdorff(input, boundary);
                 o["deviation"] = dev;
+                TetMeshFidelity fid = tm.Fidelity;
+                o["fidelity"] = new JsonObject() {
+                    ["volume_drift"] = Val(fid.VolumeDrift),
+                    ["max_boundary_vertex_to_input"] = Val(fid.MaxBoundaryVertexToInput),
+                    ["max_input_vertex_to_boundary"] = Val(fid.MaxInputVertexToBoundary),
+                };
                 o["input_mesh"] = MeshReport.Metrics(input, false);
                 o["boundary_mesh"] = MeshReport.Metrics(boundary, args.Bool("self_intersections"));
                 o["warnings"] = Warnings(warnings);

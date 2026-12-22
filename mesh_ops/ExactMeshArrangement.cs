@@ -1693,6 +1693,22 @@ namespace g3
         // predict_pieces to the triangulation, which releases them
         int[][] touchedPoints;
 
+        // (#3085) true when the walk of the coplanar stacks cannot run on ti: it needs every boundary of a coplanar triangle inside ti as a
+        // constraint with a recorded edge plane. That fails when a coplanar triangle of ti is in a clipped region (its flat edges are ghost
+        // segments in ti) and on an active plane of the linear pair path (the partners of the other mesh are not in Coplanar, and their flat
+        // edges are never added)
+        internal bool HasGhostClips(int ti)
+        {
+            if (regionClipped == null)
+                return false;
+            if (IsOnActiveCoplanarPlane(ti))
+                return true;
+            foreach (int ui in Triangles[ti].Coplanar)
+                if (regionClipped[RegionOf[ui]])
+                    return true;
+            return false;
+        }
+
         // (#1630, #1775) RegionClipping classifies clips of flat edges of embedded regions as ghost segments:
         // prepare_touched moves them out of t.Segments into ghosts, where their endpoints may be discarded.
         // RegionOf, flatMask and regionClipped are frozen after find_intersections(), so calling this helper
