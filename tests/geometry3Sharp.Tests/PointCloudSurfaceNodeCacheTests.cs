@@ -72,6 +72,40 @@ namespace geometry3Sharp.Tests
             Assert.True(dense.LatticeNodes > 0 && dense.LatticeNodes == band.LatticeNodes);
             Assert.True(dense.LatticeEvaluations <= 1.1 * dense.LatticeNodes, "dense: " + dense.LatticeEvaluations + " evaluations for " + dense.LatticeNodes + " nodes");
             Assert.True(band.LatticeEvaluations > 1.5 * band.LatticeNodes, "band memo: " + band.LatticeEvaluations + " evaluations for " + band.LatticeNodes + " nodes");
+            // #3412: the dense path evaluates only near the surface (the band-memo path above evaluates every node, and gives the same mesh)
+            Assert.True(dense.LatticeEvaluations < dense.LatticeNodes / 2, "dense: " + dense.LatticeEvaluations + " evaluations for " + dense.LatticeNodes + " nodes");
+        }
+
+        // bubbles of a noisy cloud: a bubble that no point is near is not traced, the surface that is kept has the same triangles as
+        // with every node evaluated (#3412). Vertex numbers can differ: the removed bubbles leave other gaps
+        [Fact]
+        public void NoisyCloud_KeptSurfaceEqualsTheFullyEvaluatedOne()
+        {
+            var rng = new Random(3);
+            List<Vector3d> pts = Sphere(1000);
+            for (int i = 0; i < pts.Count; ++i)
+                pts[i] += 0.03 * new Vector3d(rng.NextDouble() - 0.5, rng.NextDouble() - 0.5, rng.NextDouble() - 0.5);
+            var near = new PointCloudSurface(pts) { CubeSize = 0.06 };
+            near.Compute();
+            var all = new PointCloudSurface(pts) { CubeSize = 0.06, DenseNodeLimit = 0 };
+            all.Compute();
+            Assert.NotNull(near.Result);
+            Assert.Equal(all.Status, near.Status);
+            Assert.Equal(Triangles(all.Result), Triangles(near.Result));
+            Assert.True(near.ComponentsRemoved <= all.ComponentsRemoved);
+            Assert.True(near.LatticeEvaluations < near.LatticeNodes / 2);
+        }
+
+        static List<string> Triangles(DMesh3 m)
+        {
+            var list = new List<string>();
+            foreach (int t in m.TriangleIndices()) {
+                Index3i i = m.GetTriangle(t);
+                Vector3d a = m.GetVertex(i.a), b = m.GetVertex(i.b), c = m.GetVertex(i.c);
+                list.Add(FormattableString.Invariant($"{a.x:R} {a.y:R} {a.z:R} {b.x:R} {b.y:R} {b.z:R} {c.x:R} {c.y:R} {c.z:R}"));
+            }
+            list.Sort(StringComparer.Ordinal);
+            return list;
         }
 
         // parallel equals serial with the shared node array (threads that compute the same node store the same bits), and Compute twice on one
@@ -87,15 +121,16 @@ namespace geometry3Sharp.Tests
             var serial = new PointCloudSurface(pts) { Parallel = false, CubeSize = 0.2 };
             Assert.True(serial.Compute(), "serial Compute: " + serial.Status + " " + serial.Error);
             Assert.Equal(h, Hash(serial.Result));
-            Assert.Equal(nodes, serial.LatticeEvaluations);         // (serial: exactly once per node)
+            long evaluations = serial.LatticeEvaluations;           // (serial: exactly once per node that is asked)
+            Assert.InRange(evaluations, 1, nodes);
             Assert.True(parallel.Compute(), "parallel Compute, second run on the instance: " + parallel.Status + " " + parallel.Error);
             Assert.True(parallel.DenseNodeCache, "the dense node cache was not used (the grid is small enough for it)");
             Assert.Equal(h, Hash(parallel.Result));
             Assert.Equal(nodes, parallel.LatticeNodes);
-            // (parallel: every node is evaluated at least once; two threads can evaluate the same node before either stores it, so there is
-            // no upper bound that does not depend on the schedule, #1940: the exact count is the serial assertion above)
-            Assert.True(nodes <= parallel.LatticeEvaluations,
-                "parallel evaluations " + parallel.LatticeEvaluations + " are fewer than the " + nodes + " lattice nodes");
+            // (parallel: two threads can evaluate the same node before either stores it, so there is no upper bound that does not depend
+            // on the schedule, #1940; the same nodes are asked as in the serial run)
+            Assert.True(evaluations <= parallel.LatticeEvaluations,
+                "parallel evaluations " + parallel.LatticeEvaluations + " are fewer than the serial " + evaluations);
         }
     }
 }
