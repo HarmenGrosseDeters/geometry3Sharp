@@ -154,7 +154,7 @@ namespace geometry3Sharp.Tests
             EdgeLoop loop = new MeshBoundaryLoops(m)[0];
             double mean = MeanBoundaryEdge(m);
             var before = new DMesh3(m);
-            var fill = new SmoothedHoleFill(m, loop) { TargetEdgeLength = 3 * mean };
+            var fill = new SmoothedHoleFill(m, loop) { TargetEdgeLength = 3 * mean, FallBackToConstrained = false };   // the failure of the unconstrained fill (#3208: with the fallback this hole is filled constrained)
             Assert.False(fill.Apply());
             Assert.Empty(fill.FillTriangles);
             Assert.Equal(before.TriangleCount, m.TriangleCount);

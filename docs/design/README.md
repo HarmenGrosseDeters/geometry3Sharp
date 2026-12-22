@@ -121,6 +121,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 |---|---|
 | [QUADTREE2D_SPEC.md](QUADTREE2D_SPEC.md) | Clean-room behavioral specification for `LooseQuadtree2d` & typed adapters |
 | [MESHING2D_SPEC.md](MESHING2D_SPEC.md) | Clean-room behavioral specification for 2D meshing |
+| [GAME_GEOMETRY_2D.md](GAME_GEOMETRY_2D.md) | 2D game features (convex partition, shortest paths, visibility polygon, Voronoi fracture): what was built, and the plan behind it with class map, oracles and real data |
 | [MESHING2D_PLAN.md](MESHING2D_PLAN.md) | 2D meshing staged implementation plan and handover |
 | [DELAUNAY2_DWYER_MERGE.md](DELAUNAY2_DWYER_MERGE.md) | Option C (#2220 Phase 2) Dwyer (1987) / Guibas & Stolfi (1985) seam merge proof note: Delaunay validity, Euler slot invariant, tie/degeneracy rules, worst-case guard, and determinism |
 | [CDT_M2_COVER_CERTIFICATE.md](CDT_M2_COVER_CERTIFICATE.md) | Cover certificate of `ConstrainedDelaunayMesh2` (#2220 PR 3): per-vertex near lists, the rule that skips `CoverSubsegment`, proof of equivalence |

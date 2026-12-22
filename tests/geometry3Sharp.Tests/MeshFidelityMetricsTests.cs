@@ -1011,6 +1011,112 @@ namespace geometry3Sharp.Tests
             Assert.Equal(2, most);
         }
 
+        [Fact]
+        public void OuterFaces_CancelIsAskedInsideTheFirstRound()
+        {
+            // #2818: the first round judges every face of the reference (8 winding numbers each) in one parallel loop, which a cancel could not stop: on a
+            // thin-walled reference of 424k faces it ran about 80 s past a 60 s budget. The loop now runs in chunks with a poll before each but the first
+            DMesh3 reference = Sphere(1.0, 40);     // 9,126 faces: three chunks of 4096
+            int polls = 0;
+            MeshFidelityMetrics f = null;
+            f = new MeshFidelityMetrics(reference, new DMesh3(reference)) { SurfaceSamples = 100, EdgeSamples = 100, VolumeSamples = 100, Curvature = false,
+                CancelF = () => { if (f.OuterFaceRounds == 1 && f.OuterFaceRemovedIds == null) ++polls; return false; } };
+            Assert.True(f.Compute());
+            Assert.True(polls >= 3, $"{polls} polls in the first round");
+            // a cancel at the first of them leaves the round unfinished
+            int seen = 0;
+            f.CancelF = () => f.OuterFaceRounds == 1 && ++seen == 1;
+            f.Compute();
+            Assert.False(f.OuterFacesConverged);
+        }
+
+        // the polls inside the outer-face classification of StackedLayers (132 faces) with the given chunk sizes; a single true at poll cancelAt
+        static MeshFidelityMetrics ChunkRun(int judge, int update, int redo, int cancelAt, out int polls)
+        {
+            DMesh3 reference = StackedLayers(out DMesh3 box);
+            int n = 0;
+            MeshFidelityMetrics f = null;
+            f = new MeshFidelityMetrics(reference, box) { SurfaceSamples = 100, EdgeSamples = 100, VolumeSamples = 100, Curvature = false,
+                JudgeChunk = judge, UpdateChunk = update, RedoChunk = redo,
+                CancelF = () => f.OuterFaceRounds >= 1 && f.OuterFaceRemovedIds == null && ++n == cancelAt };
+            f.Compute();
+            polls = n;
+            return f;
+        }
+
+        [Theory]
+        [InlineData(16, int.MaxValue, int.MaxValue)]        // first round
+        [InlineData(int.MaxValue, 16, int.MaxValue)]        // incremental update
+        [InlineData(int.MaxValue, int.MaxValue, 16)]        // judging again
+        public void OuterFaces_CancelBetweenTheChunksOfEachLoop_LeavesTheClassificationUnfinished(int judge, int update, int redo)
+        {
+            // #2818: each chunked loop polls between its chunks, and a single true at any poll of the classification stops it (not converged)
+            ChunkRun(int.MaxValue, int.MaxValue, int.MaxValue, 0, out int whole);
+            MeshFidelityMetrics full = ChunkRun(judge, update, redo, 0, out int polls);
+            Assert.True(full.OuterFacesConverged);
+            Assert.True(polls > whole, $"{polls} polls in chunks, {whole} in one piece");
+            for (int at = 1; at <= polls; ++at)
+                Assert.False(ChunkRun(judge, update, redo, at, out _).OuterFacesConverged, $"cancel at poll {at} of {polls}");
+        }
+
+        [Fact]
+        public void ChunkedLoops_ParallelEqualsSerial()
+        {
+            // the outer-face loops and the volume sampling run in chunks (#2818): the same result in parallel and in series, on two chunks and more
+            DMesh3 reference = Sphere(1.0, 16);
+            MeshEditor.Append(reference, Sphere(0.5, 16));
+            Func<bool, MeshFidelityMetrics> run = (parallel) => {
+                var f = new MeshFidelityMetrics(reference, Sphere(1.0, 10)) { SurfaceSamples = 100, EdgeSamples = 100, VolumeSamples = 20000, Curvature = false, Parallel = parallel,
+                    JudgeChunk = 256, UpdateChunk = 256, RedoChunk = 256 };
+                Assert.True(f.Compute());
+                return f;
+            };
+            MeshFidelityMetrics p = run(true), q = run(false);
+            Assert.Equal(q.OuterFaceRemovedIds, p.OuterFaceRemovedIds);
+            Assert.Equal(q.VolumeIoU, p.VolumeIoU);
+            Assert.Equal(q.OuterVolumeIoU, p.OuterVolumeIoU);
+            Assert.Equal(q.OuterFaceRedoFaces, p.OuterFaceRedoFaces);
+        }
+
+        [Fact]
+        public void VolumeSampling_ASingleCancel_FailsAndTheInstanceComputesAgain()
+        {
+            // #2818: CancelF true only once, at any one of the polls (those between the sample chunks among them): never a successful run with a wrong IoU
+            DMesh3 box = Box(Vector3d.Zero, Vector3d.One);
+            var f = new MeshFidelityMetrics(box, new DMesh3(box)) { SurfaceSamples = 100, EdgeSamples = 100, VolumeSamples = 40000, Curvature = false };
+            int total = 0;
+            f.CancelF = () => { ++total; return false; };
+            Assert.True(f.Compute());
+            for (int at = 1; at <= total; ++at) {
+                int n = 0;
+                f.CancelF = () => ++n == at;
+                if (f.Compute()) {      // (a single true at a poll between outer-face rounds only ends the classification)
+                    Assert.Equal(1.0, f.VolumeIoU);
+                    Assert.True(double.IsNaN(f.OuterVolumeIoU) || f.OuterVolumeIoU == 1.0, $"poll {at}: {f.OuterVolumeIoU}");
+                }
+                f.CancelF = () => false;
+                Assert.True(f.Compute());
+                Assert.Equal(1.0, f.VolumeIoU);
+                Assert.Equal(1.0, f.OuterVolumeIoU);
+            }
+        }
+
+        [Fact]
+        public void VolumeSampling_CancelIsAskedBetweenItsChunks()
+        {
+            // #2818: the volume samples are winding numbers too (100k on each solid), not cancellable before: more samples now mean more polls
+            DMesh3 box = Box(Vector3d.Zero, Vector3d.One);
+            Func<int, int> polls = (samples) => {
+                int n = 0;
+                var f = new MeshFidelityMetrics(box, new DMesh3(box)) { SurfaceSamples = 100, EdgeSamples = 100, VolumeSamples = samples, Curvature = false,
+                    OuterSurface = false, CancelF = () => { ++n; return false; } };
+                Assert.True(f.Compute());
+                Assert.Equal(1.0, f.VolumeIoU);
+                return n;
+            };
+            Assert.True(polls(100000) >= polls(1000) + 20, $"{polls(100000)} against {polls(1000)}");
+        }
+
         [Trait("Category", "Slow")]
         [Fact]
         public void OuterVolumeIoU_NotConverged_NaN()

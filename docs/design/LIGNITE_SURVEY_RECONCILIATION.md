@@ -22,7 +22,7 @@ coplanar wherever a floor was mined to the planned level, which is the point of 
 - both results must be clean: `MeshRobustRepair.NotCleanReason` empty, or the documented `self-intersections` of a result that touches itself
   (`ExactMeshBoolean.Contacts > 0` and `RoundingClean`; plan and ground meet along lines and points by design);
 - the bands add up to the whole;
-- the volume identity `V(plan) - V(mined) = over - under` holds to 1e-6 relative: an independent check of the two separate Booleans.
+- the volume identity `V(plan) - V(mined) = over - under` holds to 1e-6 relative: an independent check of the two separate Booleans. The rounding repair runs with `RoundingMaxDisplacement` 1e-6 (the library's default is 1e-5): with the default it can contract an edge short enough for its bound but long enough to break the identity (#2978, chunk (126,232)).
 
 A failed chunk is counted with its prism-reference value in the totals (flagged `FellBack`), not in the bands.
 

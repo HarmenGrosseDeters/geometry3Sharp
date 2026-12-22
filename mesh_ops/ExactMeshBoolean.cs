@@ -802,7 +802,8 @@ namespace g3
         /// #1630: the coplanar stacks of the pieces of an input triangle with at least CoplanarWalkMinCoplanar coplanar triangles and CoplanarWalkMinPieces pieces
         /// are carried from piece to piece across the edges they share (one exact scan for the first piece, then only the coplanar triangles whose boundary the crossed
         /// edge lies on are tested again) instead of a scan per piece; the same stacks in the same order (docs/design/COPLANAR_FAN_DIAGNOSIS.md, COPLANAR_PROPAGATION.md).
-        /// False: the scan of every piece, for A/B tests; 0 and 0 walk every source with coplanar triangles
+        /// False: the scan of every piece, for A/B tests; 0 and 0 walk every source with coplanar triangles.
+        /// Under RegionClipping the sources with ghost segments take the scan (#3085, ExactMeshArrangement.HasGhostClips)
         /// </summary>
         internal bool CoplanarWalk = true;
         internal int CoplanarWalkMinCoplanar = 16, CoplanarWalkMinPieces = 8;
@@ -1075,7 +1076,7 @@ namespace g3
                 HashSalt = ArrangementHashSalt, SingleShard = ArrangementSingleShard, PreDecideCoplanar = ArrangementPreDecideCoplanar,
                 LinearCoplanarPairs = ArrangementLinearCoplanarPairs && CoverMesh == null, LinearProxyCostRatio = ArrangementLinearProxyCostRatio,
                 ParallelProxySelfJoin = ArrangementParallelProxySelfJoin,
-                RecordEdgeLines = CoplanarWalk && RegionClipping == false, EdgeLinesMinCoplanar = CoplanarWalkMinCoplanar, RegionClipping = RegionClipping,
+                RecordEdgeLines = CoplanarWalk && CoverMesh == null, EdgeLinesMinCoplanar = CoplanarWalkMinCoplanar, RegionClipping = RegionClipping,
                 PreserveTriangleGroups = PreserveTriangleGroups };
         }
 

@@ -20,9 +20,10 @@ Most core types live in namespace `g3`, while many mesh-processing operations li
 using g3;
 using gs;
 
-// Read a mesh (OBJ, STL, OFF, PLY, 3MF, glTF/GLB, XYZ, g3mesh)
-DMesh3 a = StandardMeshReader.ReadMesh("part_a.glb");
-DMesh3 b = StandardMeshReader.ReadMesh("part_b.3mf");
+// Read a mesh (OBJ, STL, OFF, PLY, 3MF, glTF/GLB, XYZ, g3mesh), all parts of the file as one
+// (ReadMesh returns the first part only)
+DMesh3 a = StandardMeshReader.ReadMergedMesh("part_a.glb");
+DMesh3 b = StandardMeshReader.ReadMergedMesh("part_b.3mf");
 
 // Exact mesh boolean with SafeRounding (closed, manifold, self-intersection-free except at contacts of the exact solid)
 var op = new ExactMeshBoolean(a, b, ExactMeshBoolean.Operations.Difference);
