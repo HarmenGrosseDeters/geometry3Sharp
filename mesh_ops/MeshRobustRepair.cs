@@ -145,6 +145,16 @@ namespace gs
         /// lost-part check of Apply() reports), see FallbackReason and UsedInput.
         /// </summary>
         public bool CheckLostComponents = false;
+        /// <summary>
+        /// with ExactResolve: where every exact attempt was refused, one more resolves the input as it was read, before Solidify: no welding, no
+        /// orientation by the reference and no triangle left out (the other attempts use a welded, oriented copy, which leaves out a third
+        /// triangle on an edge and so breaks a solid that has more than two there, eg walls that share an edge: Solidify then rebuilds it on its grid
+        /// and loses what is thinner than a cell). The volume is checked against the input itself. Open inputs are tried too, the
+        /// result must be clean. Not tried if the input's winding number is negative next to a triangle (inside-out material, which this resolve would drop). Off by default
+        /// </summary>
+        public bool ResolveInputAsRead = false;
+        /// <summary> true if the result of the last Apply() is the exact resolve of the input as read (ResolveInputAsRead) </summary>
+        public bool UsedInputAsRead;
         /// <summary> configures the first stage (eg tolerances) </summary>
         public Action<MeshAutoRepair> ConfigureRepair = null;
         /// <summary> replaces the first stage (input -> repaired mesh); null = MeshAutoRepair </summary>
@@ -1067,7 +1077,8 @@ namespace gs
                     : ok && PassedThroughTriangles > 0 && wholePassedThrough ? ResultPaths.PassThrough : ResultPaths.Repair;
             }
             if (ok && givenInput != null && MeasureResultVolumeIoU) {
-                ResultVolumeIoU = final_volume_iou(givenSolid, Mesh);
+                // (as read: givenSolid is the welded copy that the attempt exists to avoid)
+                ResultVolumeIoU = UsedInputAsRead ? RepairVolumeIoU : final_volume_iou(givenSolid, Mesh);
                 end_phase("result_iou");
             }
             ComponentsFlippedByNesting = nested;
@@ -1529,12 +1540,13 @@ namespace gs
             Mesh = union;
             ClusterCount = clusters.Count;
             clusterStageTerm = stageTerm;
-            UsedExactResolve = UsedSolidify = UsedAlphaWrap = UsedInput = false;
+            UsedExactResolve = UsedSolidify = UsedAlphaWrap = UsedInput = UsedInputAsRead = false;
             foreach (MeshRobustRepair c in results) {
                 UsedExactResolve |= c.UsedExactResolve;
                 UsedSolidify |= c.UsedSolidify;
                 UsedAlphaWrap |= c.UsedAlphaWrap;
                 UsedInput |= c.UsedInput;
+                UsedInputAsRead |= c.UsedInputAsRead;
             }
             ResultReason = "";
             return true;
@@ -1769,6 +1781,7 @@ namespace gs
             AlphaWrap = null;
             WrapReason = "";
             UsedExactResolve = false;
+            UsedInputAsRead = false;
             wrapWorkStopped = false;
             ExactResolveReason = "";
             scaleOnly = null;
@@ -2016,6 +2029,16 @@ namespace gs
                             ExactResolveReason = reason + "; relative to the largest component: " + ExactResolveReason;
                         else
                             fromResult = from == result;
+                    }
+                }
+                if (exact == null && ResolveInputAsRead && CancelF() == false && has_negative_winding(input) == false) {
+                    string reason = ExactResolveReason;
+                    exact = resolve_exactly(input, input, false, false, true);
+                    if (exact == null)
+                        ExactResolveReason = reason + "; as read: " + ExactResolveReason;
+                    else {
+                        UsedInputAsRead = true;
+                        fromResult = false;
                     }
                 }
                 end_phase("exact");
@@ -3435,7 +3458,7 @@ namespace gs
         // the solid of the mesh with its self-intersections resolved exactly, or null (ExactResolveReason says why)
         // (largestScale: the cleanups relative to the diagonal of the largest component, and a resolve clean but for the
         // degenerate area of NotCleanReason kept as scaleOnly)
-        DMesh3 resolve_exactly(DMesh3 from, DMesh3 input, bool orientByInput, bool largestScale = false)
+        DMesh3 resolve_exactly(DMesh3 from, DMesh3 input, bool orientByInput, bool largestScale = false, bool asRead = false)
         {
             var timer = Stopwatch.StartNew();
             // components far apart (farParts): the cleanups are relative to the largest component from the first attempt on (they
@@ -3451,7 +3474,8 @@ namespace gs
             // closed components of numerically zero volume (#1983, the rule of #1067), eg an open sheet that the repair stage capped with a
             // flat fill: exactly flat in one frame, a sub-ulp sliver in a rotated one, so its fate depended on the frame
             m = DropThinComponents(m, out int thin, out double thinArea, ZeroVolumeUlpsLog, ZeroVolumeProvenance ? () => provenance_positions(input) : (Func<HashSet<Vector3d>>)null);
-            bool closed = ExactMeshBoolean.IsWindingClosed(m);
+            // (as read: open inputs too, the result must be clean anyway)
+            bool closed = asRead || ExactMeshBoolean.IsWindingClosed(m);
             add_phase("exact.closed", timer.ElapsedMilliseconds); timer.Restart();
             if (closed == false) {
                 ExactResolveReason = "not closed (winding number)";
@@ -3640,6 +3664,19 @@ namespace gs
                 return res;
             }
             return null;
+        }
+
+        // true if the winding number of mesh is below -0.5 next to one of its triangles: material that only an inside-out shell bounds
+        static bool has_negative_winding(DMesh3 mesh)
+        {
+            var tree = new DMeshAABBTree3(mesh, true);
+            double eps = 1e-6 * mesh.GetBounds().DiagonalLength;
+            foreach (int tid in mesh.TriangleIndices()) {
+                Vector3d c = mesh.GetTriCentroid(tid), n = mesh.GetTriNormal(tid);
+                if (tree.FastWindingNumber(c + eps * n) < -0.5 || tree.FastWindingNumber(c - eps * n) < -0.5)
+                    return true;
+            }
+            return false;
         }
 
         // the area of the working frame in the caller's units (the frame scales lengths by frameScale)
