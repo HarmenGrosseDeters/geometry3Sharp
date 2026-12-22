@@ -28,10 +28,10 @@ public static class WrapCorrection
     /// The wrapped input, judged against the input with the unchanged limits. thinWallMm: the thickness of the repaired part's thin walls, where known:
     /// a wrap closer to the input then does as well and rounds less.
     /// </summary>
-    public static Result Try(DMesh3 input, double thinWallMm = double.NaN, double budgetSeconds = BudgetSeconds)
+    public static Result Try(DMesh3 input, double thinWallMm = double.NaN, double budgetSeconds = BudgetSeconds, double mmPerUnit = 0)
     {
         var sw = Stopwatch.StartNew();
-        double extent = input.GetBounds().MaxDim, unit = extent / PrintableCheck.ReadSizeMm(extent);
+        double extent = input.GetBounds().MaxDim, unit = mmPerUnit > 0 ? 1 / mmPerUnit : extent / PrintableCheck.ReadSizeMm(extent);
         List<(double Distance, double Detail)> ways = [.. DetailMm.Select(d => (DistanceMm, d))];
         if (thinWallMm > 0 && thinWallMm < PrintableCheck.MinWallMm) ways.Add((DistanceMm - 0.5 * thinWallMm, DetailMm[^1]));
         string reason = "";
@@ -45,7 +45,7 @@ public static class WrapCorrection
             };
             if (!wrap.Compute() || wrap.Status != MeshAlphaWrap.WrapStatus.Success)
                 return new Result(null, reason == "" ? "wrap:" + wrap.Status : reason, visible);
-            PrintableCheck.Result r = PrintableCheck.Judge(input, wrap.Result);
+            PrintableCheck.Result r = PrintableCheck.Judge(input, wrap.Result, mmPerUnit: mmPerUnit);
             reason = r.Reason;
             visible = r.VisibleKept >= PrintableCheck.MinInputKept && r.VisibleKeptFine >= PrintableCheck.MinInputKeptFine;
             if (reason == "") return new Result(wrap.Result, "", visible);

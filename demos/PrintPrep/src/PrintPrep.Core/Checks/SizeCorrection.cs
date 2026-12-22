@@ -23,7 +23,7 @@ public static class SizeCorrection
         double needed = asIs.ThinWallMm > 0 ? Math.Ceiling(asIs.SizeMm * PrintableCheck.MinWallMm / asIs.ThinWallMm * (1 + 1e-6)) : double.PositiveInfinity;
         if (needed > MaxSizeMm) return new Result(false, "too_thin", needed);
         double scale = needed / repaired.GetBounds().MaxDim;
-        PrintableCheck.Result r = PrintableCheck.Judge(Scaled(input, scale), Scaled(repaired, scale));
+        PrintableCheck.Result r = PrintableCheck.Judge(Scaled(input, scale), Scaled(repaired, scale), mmPerUnit: 1);
         return new Result(r.Printable, r.Reason, needed);
     }
 
