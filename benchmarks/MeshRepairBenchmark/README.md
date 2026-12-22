@@ -51,21 +51,22 @@ Thingi10K models have individual licenses, see `data/input_summary.csv`.
 
 ## QuadRemesher on Thingi10K (`BENCH_REPAIR=quad`, #2535, 2026-12-11)
 
-`BENCH_REPAIR=quad` runs `QuadRemesher` with its default options on one mesh and prints one row: status, closedness, quad share, irregular vertices, corner and aspect percentiles,
+`BENCH_REPAIR=quad` runs `QuadRemesher` with its default options, but without the check of the result (`BENCH_QUAD_CHECK=1` turns it on), on one mesh and prints one row: status, closedness, quad share, irregular vertices, corner and aspect percentiles,
 holes of an open result (loop lengths, capped Euler characteristic, components), times, and whether the run on the remeshed copy was used (`q_remeshed`). `BENCH_QUAD_EDGE` is the
 target edge over the bounding box diagonal (default 0.04), `BENCH_QUAD_RETRY=0` switches the retry on a remeshed copy off, `BENCH_QUAD_PURE=1` is `PureQuads`, `BENCH_QUAD_CREASE=1`
 is `PreserveCreases`, `BENCH_QUAD_PREREMESH=1` remeshes the input first (forced, not only after a refusal). The sample is `cases/quad_thingi_list850.txt`: 850 closed, clean, single component
 models of `thingi-pairs/clean_models.csv`, stratified by size and seeded (ids only; the models are fetched at run time on GitHub-hosted runners, never committed). Results and the method:
 [docs/perf/QUAD_REMESHER_THINGI10K.md](../../docs/perf/QUAD_REMESHER_THINGI10K.md).
 
-`BENCH_QUAD_CENSUS=1` adds the stage 0 census of the cross and position field of the run (`QuadCensus.cs`, keys `c_*`; `BENCH_QUAD_CENSUS_FLOW=1` adds the integer map of the pure quad repair; `--quad-census-selftest` checks the probe on procedural meshes), see [QUAD_CONES_INTEGER_SEAMS_2026-12.md](../../docs/research/QUAD_CONES_INTEGER_SEAMS_2026-12.md) section 8. `quad_reference.py` reads extra `BENCH_QUAD_*` settings for our remesher from `cases/quad_ours_env.txt` when that file exists (a workflow input would be an owner decision); it is absent on master.
+`BENCH_QUAD_CENSUS=1` adds the stage 0 census of the cross and position field of the run (`QuadCensus.cs`, keys `c_*`; `BENCH_QUAD_CENSUS_FLOW=1` adds the integer map of the pure quad repair; `--quad-census-selftest` checks the probe on procedural meshes), see [QUAD_CONES_INTEGER_SEAMS_2026-12.md](../../docs/research/QUAD_CONES_INTEGER_SEAMS_2026-12.md) section 8. `quad_reference.py` reads extra `BENCH_QUAD_*` settings for our remesher from `cases/quad_ours_env.txt` when that file exists (a workflow input would be an owner decision); it is absent on master, and `quad-reference.yml` refuses it (its judge runs the default options or all retries).
 
 ### Reference comparison (`quad_reference.py`, `quad-reference.yml`)
 
 `.github/workflows/quad-reference.yml` (manual, GitHub-hosted runners) runs `QuadRemesher` and the black-box binaries of Instant Meshes and QuadriFlow on the same 850 models, with the target `area / edge²` quads and
-`BENCH_REPAIR=quadprep` (writes the input as OBJ) and `BENCH_REPAIR=quadeval` (judges a polygon OBJ: closed, manifold, the input's Euler characteristic) so that one judge decides for every tool. `mesh_range 0:20` is the smoke run.
+`BENCH_REPAIR=quadprep` (writes the input as OBJ) and `BENCH_REPAIR=quadeval` (judges a polygon OBJ: closed, manifold, the input's Euler characteristic) so that one judge decides for every tool. A closed result then goes to `tools/QuadJudge`: no folded face, certified two-sided distance to the input at most one target edge (`clean`), face count within a factor 2 of the target (`at_density`).
+Tools: `ours` (default options with `ResultCheck = Off`), `retries` (all opt-in retries of `QuadRemesher`; run only where the default is refused), `instant`, `quadriflow`, `quadriflow-sat` (with its flip removal).
 Rows go to the data branch `runs/quad-reference`; `python3 quad_reference.py report <dir>` prints success, quad share, irregular vertices, corner and aspect percentiles and time by size class and genus.
-`.github/workflows/quad-quadwild.yml` (manual, GitHub-hosted runners) adds QuadWild (GPL-3, the Bi-MDF fork `cgg-bern/quadwild-bimdf`, pinned; built and run as a black box on the runner only, no source read or committed, no binary uploaded) as the MIQ-family reference: tool `quadwild` of `quad_reference.py`, same target and judge; QuadWild has only `scaleFact`, so the driver calibrates it from a first pass (`scaleFact = sqrt(F1 / target)`, rows `qw_faces_pass1`, `qw_scale`), and a canary (`quad_reference.py canary`, procedural sphere and box) fails the job on a missing or open result. Rows go to `runs/quad-quadwild`.
+`.github/workflows/quad-quadwild.yml` (manual, GitHub-hosted runners) adds QuadWild (GPL-3, the Bi-MDF fork `cgg-bern/quadwild-bimdf`, pinned; built and run as a black box on the runner only, no source read or committed, no binary uploaded) as the MIQ-family reference: tool `quadwild` of `quad_reference.py`, same target and judge; QuadWild has only `scaleFact`, so the driver searches it in log space until the face count is within a factor 1.5 of the target (rows `qw_faces_pass1`, `qw_scale`, `qw_tries`), and a canary (`quad_reference.py canary`, procedural sphere and box) fails the job on a missing or open result. Rows go to `runs/quad-quadwild`.
 
 ## Quality metrics
 Each metric is counted before and after the repair:
