@@ -44,8 +44,7 @@ namespace gs
     }
 
     /// <summary>
-    /// Alpha wrap driven by a functional requirement, "this passage must stay open", instead of a raw alpha (opt-in; MeshAlphaWrap
-    /// is unchanged). The caller gives test pins (polyline axis and radius) and optionally a triangle budget; Compute() chooses the
+    /// Alpha wrap driven by a functional requirement, "this passage must stay open", instead of a raw alpha (opt-in). The caller gives test pins (polyline axis and radius) and optionally a triangle budget; Compute() chooses the
     /// coarsest alpha for which the wrap provably keeps the pins clear, wraps once, optionally simplifies, and measures the result.
     ///
     /// The a priori bound (own derivation, docs/design/PASSAGE_WRAP.md has the proof and its preconditions). Let r be the distance

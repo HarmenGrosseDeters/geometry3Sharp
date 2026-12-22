@@ -25,7 +25,7 @@ namespace geometry3Sharp.Tests
         // a slot (0.2 wide, 0.2 deep) in the top of a plate: two re-entrant edges at its bottom; after the flips edges are still missing (they need Steiner points on edges)
         // CanonicalOrder normalizes vertex/triangle numbering (compact, vertices lexicographically x/y/z, triangles by sorted vertex ids)
         // so the test does not depend on the boolean's internal id numbering (#2442)
-        static DMesh3 BuildSlotUnion(bool minDegreeOrder = true)
+        internal static DMesh3 BuildSlotUnion(bool minDegreeOrder = true)
         {
             var op = new ExactMeshBoolean(new List<DMesh3> { Box(0, 0, 0, 1.2, 0.8, 0.2), Box(0, 0, 0, 1.2, 0.3, 0.4), Box(0, 0.5, 0, 1.2, 0.8, 0.4) }, ExactMeshBoolean.Operations.Union) {
                 SimplifyMinDegreeOrder = minDegreeOrder
