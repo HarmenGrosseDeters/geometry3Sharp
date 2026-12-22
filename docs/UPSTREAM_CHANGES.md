@@ -230,6 +230,14 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 
 | Class / member | 1.0.324 | Now |
 |---|---|---|
+| `Quaterniond.FromTo`, `Quaternionf.FromTo` (also `Frame3f.AlignAxis`, `Frame3f`/`Frame3d` from a direction) for opposite or nearly opposite vectors | Vectors of different lengths that point opposite ways often gave no rotation or a wrong one (the bisector was rounding noise) | Close to opposite (`\|from+to\|` below `1e-6`, float `1e-2`) the axis is `from x (from+to)`; all other pairs and exactly zero sums are unchanged, bit for bit |
+| `MathUtil.VectorCot` (short vectors) | `0` whenever `\|v1\|^2\|v2\|^2 - (v1.v2)^2 < 1e-8`, so always for edges around `0.001` | The threshold is relative for vectors shorter than 1 |
+| `BaseCurve2.GetTime` / `SampleArcLength`, `GetCurvature` (`BezierCurve2`, `NURBSCurve2`) on small curves | Absolute tolerance `1e-6`: on a curve of length `1e-6` the point was off by up to 40 % of the length; curvature `0` for speeds below `1e-4` | Curves shorter than `0.01` use a relative tolerance; a speed below `1e-4` is a cusp only if it is also small against the second derivative or is rounding noise of the coordinates |
+| `BiArcFit2` (arcs shorter than about `1e-4`) | The arc kept the wrong direction, so the curves did not reach the end points or each other | Turned towards the point; other fits unchanged |
+| `CurveResampler.SplitCollapseResample` (open curve) | A short last edge dropped the end point | The end point is kept |
+| `CurveResampler.SplitCollapseResample` (closed curve) | A loop shorter than about 3 min-edge lengths became one vertex or a back-and-forth segment | Three well spread input vertices are returned |
+| `DCurve3.ResampleSharpTurns` with `flat_thresh` below 180 or `sharp_thresh` of 180 or more | An open curve lost its end; a finely sampled loop became one vertex | The ends are kept and nothing is added beyond them; a loop keeps at least three vertices |
+| `Segment2d`/`Segment2f.FastDistanceSquared` | Segments shorter than about `3e-7` (float `3e-4`) were treated as their first point | Only a segment of length 0 is |
 | `Polygon2d.SignedArea` (and `Area`, `IsClockwise`, `PlanarComplex`) | Absolute shoelace terms cancelled far from origin | Summed relative to first vertex (translation-invariant; minor last-bit differences on ordinary inputs) |
 | `GeneralPolygon2d.Contains(Polygon2d)` | Accepted polygons overlapping a hole | Rejects polygons overlapping holes |
 | `PlanarComplex.Add(polygon)` | Stored direct reference to caller's polygon | Stores a copy |

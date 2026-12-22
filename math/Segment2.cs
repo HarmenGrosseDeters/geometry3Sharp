@@ -171,7 +171,7 @@ namespace g3
             double vx = b.x - a.x, vy = b.y - a.y;
             double len2 = vx*vx + vy*vy;
             double dx = pt.x - a.x, dy = pt.y - a.y;
-            if (len2 < 1e-13) {
+            if (len2 <= 0) {
                 return dx * dx + dy * dy;
             }
             double t = (dx*vx + dy*vy);
@@ -369,7 +369,7 @@ namespace g3
             float vx = b.x - a.x, vy = b.y - a.y;
             float len2 = vx * vx + vy * vy;
             float dx = pt.x - a.x, dy = pt.y - a.y;
-            if (len2 < 1e-7) {
+            if (len2 <= 0) {
                 return dx * dx + dy * dy;
             }
             float t = (dx * vx + dy * vy);
