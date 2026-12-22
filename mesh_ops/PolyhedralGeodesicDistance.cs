@@ -39,8 +39,8 @@ namespace g3
         /// as far as coverage holds, as for an Ok run (known gap: a covering candidate rejected after a lower value, #2244). It also keeps a reached value at most 16 Eps of the extent above the straight distance to the nearest
         /// source (the chord rule of A.11, #2208, for up to 64 sources): the straight distance is a lower bound of the geodesic, so that value has its
         /// upper bound without coverage. On the flat thin strips of limit (2), where the keep test holds almost nowhere (the windows' error bounds grow to
-        /// the strip's length), this keeps every reached vertex; on curved ones only those the straight distance reaches. Next to slivers a distance can also lie below the straight distance, within the error bound xi of the window that sets it
-        /// (measured: 0.4 % at a vertex two 1e-7 edges from the source of a MarchingCubes torus, #1850). Ok guarantees a distance for every vertex of the sources' components when MaxDistance is infinite.</para>
+        /// the strip's length), this keeps every reached vertex; on curved ones only those the straight distance reaches. Next to slivers a window's value can lie below the straight distance, within its error
+        /// bound xi (measured: 0.4 % on a MarchingCubes torus, #1850); with up to 64 sources such a value is raised to the straight distance to the nearest one (#3320). Ok guarantees a distance for every vertex of the sources' components when MaxDistance is infinite.</para>
     /// <para><b>Paths.</b> <see cref="TracePath(int)"/> returns the shortest path from the nearest source to a vertex (or, with a barycentric point, to a point in a triangle) as a polyline on the
     /// surface, by backtracing through the unfolded origin images (GEODESICS.md A.8); its length equals the distance of the run to 1e-14 relative on the tested families (measured at most 6.0e-15, growing with the number of triangles crossed).</para>
     /// <para>Memory: a window is a 72-byte struct; a run holds at most about 128 bytes x (MaxWindows + 2 x the largest vertex
@@ -303,13 +303,18 @@ namespace g3
             return PolyhedralGeodesicStatus.Ok;
         }
 
-        // no path is shorter than the straight line to its source: a window's value next to slivers can be, by its error (#3320)
+        // no path is shorter than the straight line to the nearest source: a window's value next to slivers can be, by its error (#3320). A
+        // value more than 64 cEps below that line is raised to it (smaller shortfalls are rounding and keep their bits); where the line is beyond
+        // MaxDistance, so is the vertex. Up to ChordSourceLimit sources, as the chord rule. NearestSource stays the source the value came from
         void Report(int v)
         {
-            NearestSource[v] = root[v];
-            double straight = Down(Mesh.GetVertex(v) - Mesh.GetVertex(root[v])).Length;
-            // (a shortfall of rounding size, up to 64 cEps, stays: those values are compared bit for bit with the unfolding's own)
-            Distance[v] = Up(straight - dist[v] > 64 * cEps && straight <= maxDistU ? straight : dist[v]);
+            double d = dist[v];
+            if (sources.Length <= ChordSourceLimit) {
+                double L = ChordLower(v);
+                if (L - d > 64 * cEps) d = L;
+            }
+            if (!(d <= maxDistU)) return;
+            Distance[v] = Up(d); NearestSource[v] = root[v];
         }
 
         // whether a candidate d with error xi can cover a vertex whose value is distV with error xiVv (A.11 point 7): by R the true distance is at most
