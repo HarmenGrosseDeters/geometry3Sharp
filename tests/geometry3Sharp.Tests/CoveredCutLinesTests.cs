@@ -258,6 +258,33 @@ namespace geometry3Sharp.Tests
             Assert.True(inexact > 1000, $"{inexact}");
         }
 
+        // the number of pieces too: it depended on whether another thread had stored a point before (4 of 8 runs differed on this sheet)
+        [Fact]
+        public void Offset_WaveSheet_Repeated_SamePiecesAndMesh()
+        {
+            const int n = 8;
+            var m = new DMesh3();
+            for (int i = 0; i <= n; ++i)
+                for (int j = 0; j <= n; ++j) {
+                    double x = 2.0 * i / n - 1, y = 2.0 * j / n - 1;
+                    m.AppendVertex(new Vector3d(x, y, 0.25 * PortableMath.Sin(Math.PI * x) * PortableMath.Cos(Math.PI * y)));
+                }
+            for (int i = 0; i < n; ++i)
+                for (int j = 0; j < n; ++j) {
+                    int v = i * (n + 1) + j;
+                    m.AppendTriangle(v, v + n + 1, v + n + 2);
+                    m.AppendTriangle(v, v + n + 2, v + 1);
+                }
+            MeshMiteredOffset first = null;
+            for (int run = 0; run < 7; ++run) {
+                var op = new MeshMiteredOffset { Mesh = new DMesh3(m), Mode = MeshMiteredOffset.OffsetModes.DoubleSided, Distance = 0.05, MinBoxOverlaps = 0 };
+                Assert.True(op.Compute(), op.Error);
+                first = first ?? op;
+                Assert.Equal(first.BooleanPieces, op.BooleanPieces);
+                Assert.Equal("", Invariance.Difference(first.Result, op.Result));
+            }
+        }
+
         // the centroid of the top of a prism is on the edges of two others that stand on it, inside two boxes that overlap (no triangle is inside one of them, so none is left out as a whole): the winding number changes across these edges, and the side
         // with the two is a sector of only 0.4 degrees next to the direction in which the ray starts
         [Theory]
