@@ -253,12 +253,39 @@ namespace geometry3Sharp.Tests
         static DMesh3 Grid(int edgeVertices) =>
             new GridBox3Generator { Box = new Box3d(Vector3d.Zero, Vector3d.One), EdgeVertices = edgeVertices }.Generate().MakeDMesh();
 
-        static double Distance(Vector3d p, Vector3d a, Vector3d b, Vector3d c) 
+        // The distance of p from a triangle, good to a few ulps of the coordinates also on a needle: to its sides, and in a frame along its
+        // longest side where p is over its inside. (DistPoint3Triangle3 is up to 6e-7 too large over the inside of a triangle of 0.2 by 1e-6)
+        static double Distance(Vector3d p, Vector3d a, Vector3d b, Vector3d c)
         {
-            // (from the nearest point: the root of GetSquared is only good to 1e-8)
-            var query = new DistPoint3Triangle3(p, new Triangle3d(a, b, c));
-            query.GetSquared();
-            return p.Distance(query.TriangleClosest);
+            double side(Vector3d u, Vector3d v)
+            {
+                Vector3d e = v - u;
+                double l = e.LengthSquared;
+                return p.Distance(u + (l > 0 ? MathUtil.Clamp((p - u).Dot(e) / l, 0, 1) : 0) * e);
+            }
+            double d = Math.Min(side(a, b), Math.Min(side(b, c), side(c, a)));
+            double ab = a.Distance(b), bc = b.Distance(c), ca = c.Distance(a);
+            if (bc >= ab && bc >= ca)
+                (a, b, c) = (b, c, a);
+            else if (ca >= ab && ca >= bc)
+                (a, b, c) = (c, a, b);
+            double length = a.Distance(b);
+            if (length == 0)
+                return d;
+            Vector3d x = (b - a) / length;
+            bool nearA = c.DistanceSquared(a) < c.DistanceSquared(b);
+            Vector3d h = nearA ? c - a : c - b;
+            double along = h.Dot(x) + (nearA ? 0 : length);
+            h -= h.Dot(x) * x;
+            h -= h.Dot(x) * x;
+            double height = h.Length;
+            if (height < 1e-15)
+                return d;
+            Vector3d y = h / height;
+            double px = (p - a).Dot(x), py = (p - a).Dot(y), f = py / height;
+            if (f >= 0 && f <= 1 && px >= f * along && px <= length + f * (along - length))
+                d = Math.Min(d, (p - a - px * x - py * y).Length);
+            return d;
         }
 
         static List<Vector3d> Samples(Vector3d a, Vector3d b, Vector3d c, int n)
@@ -298,6 +325,9 @@ namespace geometry3Sharp.Tests
         [InlineData(4)]
         [InlineData(5)]
         [InlineData(6)]
+        // (flat boxes that miss the start by an ulp where the records are widened by their bound only, without the margin for the rounding)
+        [InlineData(19)]
+        [InlineData(27)]
         public void Script_RandomEditsAndMeasurements_EveryRecordHolds(int seed)
         {
             DMesh3 start = Grid(5);
@@ -337,24 +367,33 @@ namespace geometry3Sharp.Tests
 
         // a spike of 0.2 on a flat face is removed and leaves a ghost: a measurement at a short edge next to it has to look where that
         // ghost vouched for the spike, or nothing says any more that the spike was there
-        [Fact]
-        public void Script_RemovedSpike_StaysMeasuredWhenItsGhostIsDropped()
+        // (with a second box 0.05 above the spike: that one is near to where the spike was, but does not count)
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Script_RemovedSpike_StaysMeasuredWhenItsGhostIsDropped(bool boxAbove)
         {
             DMesh3 start = Grid(4);
             int t = start.TriangleIndices().First(i => start.GetTriVertex(i, 0).z == 1 && start.GetTriVertex(i, 1).z == 1 && start.GetTriVertex(i, 2).z == 1);
             Index3i f = start.GetTriangle(t);
-            Assert.Equal(MeshResult.Ok, start.PokeTriangle(t, out DMesh3.PokeTriangleInfo poke));
+            // (the triangle at a short edge a-x is split by the spike's tip. Without the tip it carries the 0.2, and the contraction of x
+            // makes it a ghost: nothing else knows of the spike then)
+            Assert.Equal(MeshResult.Ok, start.SplitEdge(f.a, f.b, out DMesh3.EdgeSplitInfo split));
+            int x = split.vNew;
+            start.SetVertex(x, start.GetVertex(f.a) + (start.GetVertex(f.b) - start.GetVertex(f.a)) / 32);
+            Assert.Equal(MeshResult.Ok, start.PokeTriangle(start.FindTriangle(f.a, x, f.c), out DMesh3.PokeTriangleInfo poke));
             int tip = poke.new_vid;
             start.SetVertex(tip, start.GetVertex(tip) + 0.2 * Vector3d.AxisZ);
-            Assert.Equal(MeshResult.Ok, start.SplitEdge(start.FindEdge(f.a, f.b), out DMesh3.EdgeSplitInfo split));
-            int x = split.vNew;
-            // (the split edge is a side of the spike too, so the tip has valence 4: it is contracted into the far corner)
-            start.SetVertex(x, start.GetVertex(f.a) + (start.GetVertex(f.b) - start.GetVertex(f.a)) / 32);
             var script = new List<Edit> {
-                new Edit { Kind = Kind.Collapse, A = tip, B = f.c, P = start.GetVertex(f.c) },
+                new Edit { Kind = Kind.RemoveVertex, A = tip },
                 new Edit { Kind = Kind.Collapse, A = x, B = f.a, P = start.GetVertex(f.a) },
                 Measure(f.a)
             };
+            if (boxAbove) {
+                DMesh3 above = Grid(4);
+                MeshTransforms.Translate(above, 0, 0, 2.25);
+                new MeshEditor(start).AppendMesh(above);
+            }
             DMesh3 m = new DMesh3(start);
             MeshRoundingRepair r = Run(m, script);
             Assert.True(r.LargestBound() >= 0.2 - 1e-12, $"{r.LargestBound():R}");
@@ -417,6 +456,10 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1, r.RemovedComponents);
             Assert.Equal(1, r.RemainingDegenerate);
             Assert.Equal(0, r.MeasuredDriftRounds);
+            // (and the next Apply starts without that)
+            r.Mesh = Refused.Value.Repair().Mesh;
+            Assert.True(r.Apply());
+            Assert.Equal(1, r.MeasuredDriftRounds);
         }
 
         // the thin box is edited and then removed before the stage, which asks for its
@@ -425,10 +468,28 @@ namespace geometry3Sharp.Tests
         public void ComponentRemovedBeforeTheStage_TheSnapshotIsStillThere()
         {
             MeshRoundingRepair r = WithThinBox(false);
+            DMesh3 start = new DMesh3(r.Mesh);
             Assert.True(r.Apply());
             Assert.Equal(1, r.RemovedComponents);
             Assert.Equal(1, r.MeasuredBefore);
             Assert.Equal(1, r.MeasuredDriftRounds);
+            // (a snapshot taken again at a later edit would be of an edited mesh, and the measured distances too small)
+            var tree = new DMeshAABBTree3(start, true);
+            double excess = 0;
+            foreach (var g in r.Records())
+                foreach (Vector3d p in Samples(g.a, g.b, g.c, 2)) {
+                    var box = new AxisAlignedBox3d(p, 2 * r.MaxLength);
+                    double nearest = double.MaxValue;
+                    tree.DoTraversal(new DMeshAABBTree3.TreeTraversal {
+                        NextBoxF = (b, depth) => new AxisAlignedBox3d(b.Min, b.Max).Intersects(box),
+                        NextTriangleF = t => {
+                            Index3i f = start.GetTriangle(t);
+                            nearest = Math.Min(nearest, Distance(p, start.GetVertex(f.a), start.GetVertex(f.b), start.GetVertex(f.c)));
+                        }
+                    });
+                    excess = Math.Max(excess, nearest - g.carry);
+                }
+            Assert.True(excess <= 1e-13, $"{excess:R}");
             Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh));
         }
 
@@ -458,6 +519,21 @@ namespace geometry3Sharp.Tests
             Assert.True(little.MeasuredDriftStopped);
             Assert.Contains("measured_rounds=1 measured_stopped=0", with.Diagnostics.Summary());
             Assert.Contains("measured_rounds=1 measured_stopped=1", little.Diagnostics.Summary());
+        }
+
+        // cluster k30 with a pair budget that the repair nearly uses up (88 %): the stage's own pair tests come after it
+        [Fact]
+        public void Limits_ThePairTestsOfTheStageAreItsOwn()
+        {
+            MeshRoundingRepair without = Case.OfCluster(30).Repair(), with = Case.OfCluster(30).Repair();
+            without.MaxPairTests = with.MaxPairTests = 90000;
+            Exec(false, () => without.Apply());
+            Assert.InRange(without.PairTests, 60000, 90000);
+            with.Apply();
+            Assert.Equal(1, with.MeasuredDriftRounds);
+            Assert.False(with.MeasuredDriftStopped);
+            Assert.False(with.EvaluationLimitReached);
+            Assert.True(with.PairTests > 90000, $"{with.PairTests}");
         }
 
         // Boxes 4 apart. A triangle at a box edge is split by a vertex at the middle of that edge: a cap that needs that vertex moved or the
