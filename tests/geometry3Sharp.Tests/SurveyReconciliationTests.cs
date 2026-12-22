@@ -306,6 +306,18 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void Difference_GivesEveryBooleanTheSurveyBound()
+        {
+            // (configure sees each boolean after its bound is set: the difference and the slab of each of the two bands)
+            DMesh3 plan = BlockWithThinTip(), mined = Box(0, 20, 0, 20, 0, 9.5);
+            var seen = new System.Collections.Generic.List<double>();
+            int contacts = 0;
+            var bands = new[] { ("low", double.NegativeInfinity, 10.0), ("high", 10.0, double.PositiveInfinity) };
+            Assert.Equal("", SurveyReconciliation.Difference(plan, mined, bands, b => seen.Add(b.RoundingMaxDisplacement), 0, 20, 0, 20, -10.0, out _, new double[2], ref contacts));
+            Assert.Equal(new[] { 1e-6, 1e-6, 1e-6 }, seen.ToArray());
+        }
+
+        [Fact]
         public void Difference_ThinTriangle_KeepsTheVolumeIdentity()
         {
             // #2978, chunk (126,232): with the library's default bound the rounding repair contracts the short edge and moves the volume by more than the identity allows
