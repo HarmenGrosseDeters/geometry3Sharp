@@ -13,6 +13,9 @@ static partial class Program
 
     static (Vector3d, Vector3d, Vector3d) Key(DMesh3 m, int t) { var v = m.GetTriangle(t); Vector3d a = m.GetVertex(v.a), b = m.GetVertex(v.b), c = m.GetVertex(v.c); int F(Vector3d p, Vector3d q) => p.x != q.x ? p.x.CompareTo(q.x) : p.y != q.y ? p.y.CompareTo(q.y) : p.z.CompareTo(q.z); while (F(a, b) > 0 || F(a, c) > 0) (a, b, c) = (b, c, a); return (a, b, c); }
 
+    /// <summary> the triangles whose corners are not in the set: a triangle that both meshes have needs no distance, it is 0 </summary>
+    static DMesh3 Without(DMesh3 m, HashSet<(Vector3d, Vector3d, Vector3d)> known) { var r = new DMesh3(); foreach (int t in m.TriangleIndices()) if (!known.Contains(Key(m, t))) { var v = m.GetTriangle(t); r.AppendTriangle(r.AppendVertex(m.GetVertex(v.a)), r.AppendVertex(m.GetVertex(v.b)), r.AppendVertex(m.GetVertex(v.c))); } return r; }
+
     static void HoleGround(Ground g)
     {
         var m = g.Mesh; var surface = m.TriangleIndices().Where(t => { var v = m.GetTriangle(t); return m.GetTriNormal(t).z > 0 && new[] { v.a, v.b, v.c }.All(i => { var p = m.GetVertex(i); return Math.Abs(p.x) < 31 && Math.Abs(p.y) < 31 && Math.Abs(g.Height(p.x, p.y) - p.z) < 1e-6 && p.x == Math.Round(p.x) && p.y == Math.Round(p.y); }); }).ToArray();
@@ -22,7 +25,7 @@ static partial class Program
             var gone = surface.Where(t => (m.GetTriCentroid(t).xy - at).Length < 4).ToArray(); if (gone.Length < 10) { Row(new { kind = "hole-skipped", g.Id, ground = g.Kind, name, why = "surface missing there" }); continue; }
             double lo = gone.Min(t => m.GetTriBounds(t).Min.z), hi = gone.Max(t => m.GetTriBounds(t).Max.z); var open = new DMesh3(m); foreach (int t in gone) open.RemoveTriangle(t); open = new DMesh3(open, true);
             var loops = new MeshBoundaryLoops(open); if (loops.Count != 1 || Shells(open).shells != Shells(m).shells) { Row(new { kind = "hole-skipped", g.Id, ground = g.Kind, name, why = "not one hole" }); continue; }
-            var da = new DistanceOracle(m, 2); var kept = open.TriangleIndices().Select(t => Key(open, t)).ToHashSet(); double limit = Math.Max(0.5, hi - lo);
+            var da = new DistanceOracle(m, 2); var kept = open.TriangleIndices().Select(t => Key(open, t)).ToHashSet(); var all = m.TriangleIndices().Select(t => Key(m, t)).ToHashSet(); double limit = Math.Max(0.5, hi - lo);
             foreach (string how in new[] { "liepa", "biharmonic", "smoothed", "smoothed inside", "refine and fair" }) {
                 var r = new DMesh3(open); var loop = new MeshBoundaryLoops(r).Loops[0]; bool ok; string note = ""; int[] fill; var sw = Stopwatch.StartNew();
                 if (how == "liepa") { var f = new LiepaHoleFill(r, loop); ok = f.Apply(); note = f.FailureReason; fill = f.FillTriangles; }
@@ -30,7 +33,7 @@ static partial class Program
                 else { var f = new SmoothedHoleFill(r, loop) { TargetEdgeLength = 1, ConstrainToHoleInterior = how != "smoothed", RefineAndFair = how == "refine and fair" }; ok = f.Apply(); fill = f.FillTriangles; note = (f.ConstrainedFallbackUsed ? "fallback " : "") + (f.VolumeGuardRetried ? "volume guard " : "") + (f.RefinedAndFaired ? "faired" : ""); }
                 double ms = sw.Elapsed.TotalMilliseconds;
                 // right: clean; every triangle outside the hole as it was (the unconstrained fill may change a ring around it); the fill no farther from the surface that was there than the heights in the hole differ (at least 0.5 m)
-                bool Right(DMesh3 x, out string why, out double far) { far = double.PositiveInfinity; why = Clean(x); if (why == "" && !x.IsClosed()) why = "open"; if (why == "" && how != "smoothed") { var now = x.TriangleIndices().Select(t => Key(x, t)).ToHashSet(); if (!kept.IsSubsetOf(now)) why = "outside changed"; } if (why != "") return false; far = Math.Max(da.Largest(x, 0.4).max, new DistanceOracle(x, 2).Largest(m, 0.4).max); if (far > limit) why = "far"; return why == ""; }
+                bool Right(DMesh3 x, out string why, out double far) { far = double.PositiveInfinity; why = Clean(x); if (why == "" && !x.IsClosed()) why = "open"; if (why == "" && how != "smoothed") { var now = x.TriangleIndices().Select(t => Key(x, t)).ToHashSet(); if (!kept.IsSubsetOf(now)) why = "outside changed"; } if (why != "") return false; DMesh3 more = Without(x, all), less = Without(m, x.TriangleIndices().Select(t => Key(x, t)).ToHashSet()); far = Math.Max(more.TriangleCount == 0 ? 0 : da.Largest(more, 0.4).max, less.TriangleCount == 0 ? 0 : new DistanceOracle(x, 2).Largest(less, 0.4).max); if (far > limit) why = "far"; return why == ""; }
                 if (!ok) { Row(new { kind = "hole", verdict = Verdict("hole " + how, false, false, false), g.Id, g.Class, ground = g.Kind, name, how, note, loop = loop.VertexCount }); continue; }
                 bool right = Right(r, out string why, out double far); double mean = fill == null || fill.Length == 0 ? double.NaN : fill.Where(r.IsTriangle).Average(t => da.Distance(r.GetTriCentroid(t)));
                 var plants = new List<DMesh3> { open }; var inside = fill.Where(r.IsTriangle).First(); var c1 = new DMesh3(r); c1.PokeTriangle(inside, out DMesh3.PokeTriangleInfo pk); c1.SetVertex(pk.new_vid, c1.GetVertex(pk.new_vid) + new Vector3d(0, 0, 3 * limit + 20)); plants.Add(c1); var c2 = new DMesh3(r); c2.RemoveTriangle(inside); plants.Add(c2);
