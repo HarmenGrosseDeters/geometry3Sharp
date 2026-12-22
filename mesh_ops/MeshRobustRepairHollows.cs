@@ -229,7 +229,7 @@ namespace gs
         }
         const int MaxTries = 128;
 
-        // per wall the components of m that are solid in its space (outward) and reach out of it. (A body around the space is not: the wall makes its winding number 0 there.) wallOf: the walls' own triangles
+        // per wall the components of m that are solid in its space (outward) and reach out of it, except a body around it. wallOf: the walls' own triangles
         static Dictionary<DMesh3, List<int[]>> parts_through(DMesh3 m, List<DMesh3> walls, Dictionary<DMesh3, int[]> wallOf)
         {
             var found = new Dictionary<DMesh3, List<int[]>>();
@@ -244,6 +244,7 @@ namespace gs
             var whole = new DMeshAABBTree3(m, true);
             foreach (DMesh3 wall in walls) {
                 AxisAlignedBox3d box = wall.CachedBounds;
+                int[] wallTriangles = System.Linq.Enumerable.ToArray(wall.TriangleIndices());
                 DMeshAABBTree3 space = null;
                 for (int i = 0; i < boxes.Length; ++i) {
                     if (boxes[i].Intersects(box) == false || comps[i].Indices[0] == wallOf[wall][0])
@@ -252,6 +253,9 @@ namespace gs
                     if (lies_in(space, m, comps[i].Indices))
                         continue;
                     var part = new DMeshAABBTree3(new DSubmesh3(m, comps[i].Indices).SubMesh, true);
+                    // (the body around the space, which would fill it: the space is empty of it only by the wall, and the wall of m can have holes)
+                    if (lies_in(part, wall, wallTriangles))
+                        continue;
                     AxisAlignedBox3d common = boxes[i].Intersect(box);
                     var rnd = new Random(1);
                     List<Vector3d> points = halfway(part);

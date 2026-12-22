@@ -450,6 +450,24 @@ namespace geometry3Sharp.Tests
             Assert.Equal(volume - 1, Invariance.Volume(back), 9);
         }
 
+        // the reading has holes in the wall and most triangles of the body twice, so its winding number says solid in the space, which is empty in the file as given: the body
+        // around the space is still no part that goes through its wall
+        [Fact]
+        public void TheBodyAroundAWallWithHoles_DoesNotFillTheSpace()
+        {
+            DMesh3 body = Box(0, 5, 2), wall = Reversed(Box(0, 3, 4)), open = new DMesh3(wall), twice = new DMesh3();
+            foreach (int t in body.TriangleIndices().Where(t => t % 5 != 0).ToArray()) {
+                Vector3d a = Vector3d.Zero, b = a, c = a;
+                body.GetTriVertices(t, ref a, ref b, ref c);
+                twice.AppendTriangle(twice.AppendVertex(a), twice.AppendVertex(b), twice.AppendVertex(c));
+            }
+            foreach (int t in new[] { 4, 13, 22, 31, 40, 49, 58, 67, 76, 85, 94, 103 })
+                open.RemoveTriangle(t);
+            DMesh3 back = MeshRobustRepairHollows.WithWalls(Joined(body, twice, new DMesh3(open, true)), Joined(body, wall), body, true, () => false);
+            AssertClean(back);
+            Assert.InRange(Invariance.Volume(back), 1000 - 216 - 1e-9, 1000 - 200);
+        }
+
         // a plate much thinner than its box, which random points miss, and a bar much longer than the space, whose triangles have their centres far outside it
         [Fact]
         public void AThinPlateAndALongBar_ThroughTheWall_AreKept()
