@@ -47,6 +47,7 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 
 | Class / member | 1.0.324 | Now |
 |---|---|---|
+| `StandardMeshReader.ReadMesh` (#3266) | Returns the first mesh of a file and drops the others without a message | Unchanged; the new `ReadMergedMesh` returns the whole file as one mesh and `ReadMeshes` one mesh per part |
 | `DMesh3.CompactInPlace()` | Could throw on isolated live vertices above deletion holes | Preserves isolated vertices, attributes, and vertex mapping |
 | `DMesh3.RebuildFromEdgeRefcounts()` & `gSerialization.Restore(DMesh3, ...)` | Reused destinations kept stale refcounts/adjacency; truncated or corrupt streams filled zeros or corrupted state | Resets derived topology before rebuilding; throws on inconsistent counts/topology (`GenericReaderError`) or truncated arrays (`EndOfStreamException`) |
 | `PolygonFont2d.ReadFont` / `Restore` (damaged sizes) | Allocated from the name length and polygon count of the file before reading (12 bytes cost 954 MB); `IndexOutOfRangeException` for a character without polygons | Sizes checked against the rest of the stream (chunked read without a length); bad input throws `EndOfStreamException`, `InvalidDataException` or `Exception`, as `gSerialization.Restore` (#1615) |
