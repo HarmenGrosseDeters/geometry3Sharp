@@ -199,7 +199,8 @@ namespace geometry3Sharp.Tests
             int calls = 0;
             r.Progress = new ProgressCancel(() => ++calls > 50);
             r.BasicRemeshPass();
-            Assert.True(calls > 50 && m.CheckValidity(eFailMode: FailMode.ReturnOnly));
+            Assert.Equal(51, calls);            // (no further sweep after the cancel)
+            Assert.True(m.CheckValidity(eFailMode: FailMode.ReturnOnly));
             r.Progress = null;
             r.SeparateSweeps = false;
             r.EnableCollapses = false;
