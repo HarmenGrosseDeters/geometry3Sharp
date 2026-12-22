@@ -2680,6 +2680,19 @@ namespace gs
             return oriented;
         }
 
+        // the refused results in turn, each first as the input as given orients it: the attempts were oriented by the reading, and a cavity wall that only the
+        // input as given shows to be one was turned outward and the cavity filled. A part with holes can be turned the wrong way by it, so the result as it is
+        // comes next (lazy: resolved again only if none before was accepted; a copy of the list, as oriented_as_given may add to it)
+        IEnumerable<AsGivenCandidate> as_given_in_turn(DMesh3 given)
+        {
+            foreach (AsGivenCandidate c in asGivenCandidates.ToArray()) {
+                AsGivenCandidate oriented = oriented_as_given(c, given);
+                if (oriented != null)
+                    yield return oriented;
+                yield return c;
+            }
+        }
+
         // the first of the refused results that agrees with the input as given becomes the result (true); input: the input copy of this apply_core()
         bool accept_as_given(DMesh3 input, DMesh3 reference)
         {
@@ -2691,11 +2704,9 @@ namespace gs
             MeshRepairMetrics.SolidReference reading = input_solid(reference);
             List<MeshRobustRepairLostParts.Part> parts = NoLostPartCheck ? null : MeshRobustRepairLostParts.Parts(input);
             bool accepted = false;
-            // (a copy of the list: oriented_as_given may add to it. The attempts were oriented by the reading: a cavity wall that only the input as given shows to be one was turned outward and the cavity filled)
-            foreach (AsGivenCandidate byReading in asGivenCandidates.ToArray()) {
+            foreach (AsGivenCandidate c in as_given_in_turn(flatOut)) {
                 if (CancelF())
                     break;
-                AsGivenCandidate c = oriented_as_given(byReading, flatOut) ?? byReading;
                 MeshRepairMetrics.SolidReference solid = unoriented_solid(c.Result);
                 double iou;
                 if (volume_check_against(asGiven, solid, out iou) != "" || MeshRepairMetrics.LosesInsideOutParts(reading, asGiven, solid, 1 - MinVolumeIoU)
