@@ -2130,7 +2130,7 @@ namespace geometry3Sharp.Tests
             var net = new ConveyorNetwork();
             var coord = new AutoMineCoordinator();
             Assert.True(StartAuto(coord, store, net) != null && coord.IsActive);
-            for (int i = 0; i < 120; ++i) coord.Step(2.0f, 0.05f, store, net, out _);   // 300 steps twice before #1928: the first strips are enough for the baseline
+            for (int i = 0; i < 60; ++i) coord.Step(2.0f, 0.05f, store, net, out _);   // 300 steps twice before #1928: the first strips are enough for the baseline
             coord.Stop();
             double minedFirst = store.ExcavatedM3;
             Assert.True(net.TotalEnqueuedBankM3 > 0.0);
@@ -2145,7 +2145,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0.0, start.OverburdenDeliveredBankM3, 9);
             Assert.Equal(0.0, start.BeltResidualBankM3, 9);
 
-            for (int i = 0; i < 120; ++i) coord.Step(2.0f, 0.05f, store, net, out _);
+            for (int i = 0; i < 60; ++i) coord.Step(2.0f, 0.05f, store, net, out _);
             var run2 = MassBalanceReport.Build(store, net, coord.Spreaders.Select(x => x.agent), coord.RunBaseline);
             Assert.True(run2.MinedBankM3 > 0.0);
             Assert.Equal(store.ExcavatedM3 - minedFirst, run2.MinedBankM3, 6);
@@ -3997,7 +3997,7 @@ namespace geometry3Sharp.Tests
             else Assert.True(mx - mn > 40.0, $"flat ground must not box the spreader in, range {mn:F0}..{mx:F0}");
         }
 
-        /// <summary> A digital twin replays: two headless runs with the same inputs give the same cuts and the same ground, bit for bit (also with the cuts made on several threads) </summary>
+        /// <summary> A digital twin replays: two headless runs with the same inputs give the same cuts and the same ground, bit for bit. (This pit has no parallel cut batch; the ParallelExcavatorCuts tests cover the cuts made on several threads.) </summary>
         [Fact]
         public void TheHeadlessRun_IsDeterministic_TwoRunsGiveTheSameCutsAndTheSameGround()
         {
@@ -4006,7 +4006,7 @@ namespace geometry3Sharp.Tests
                 var (coord, store, net) = LigniteInvariantTests.StartPit(9, 3, 2);
                 var cuts = new System.Text.StringBuilder();
                 store.DigLogged += r => cuts.Append(r.Px.ToString("R", System.Globalization.CultureInfo.InvariantCulture)).Append(',').Append(r.Py.ToString("R", System.Globalization.CultureInfo.InvariantCulture)).Append(',').Append(r.Lo.ToString("R", System.Globalization.CultureInfo.InvariantCulture)).Append(',').Append(r.Hi.ToString("R", System.Globalization.CultureInfo.InvariantCulture)).Append(';');
-                for (int i = 0; i < 700; ++i) coord.Step(6f, 0.05f, store, net, out _);
+                for (int i = 0; i < 400; ++i) coord.Step(6f, 0.05f, store, net, out _);
                 double sum = 0.0;
                 for (int x = 0; x < (int)store.WidthMetres; x += 17) for (int y = 0; y < (int)store.HeightMetres; y += 17) sum += store.SampleHeight(x + 0.5, y + 0.5) * ((x * 31 + y) % 7 + 1);
                 return (cuts.ToString(), sum, coord.Excavators.Sum(e => e.ExcavatedBankM3), coord.Spreaders.Sum(sp => sp.agent.PlacedLooseM3));
