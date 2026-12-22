@@ -266,7 +266,7 @@ namespace gs
         /// <summary> Diagnostic hook (#2764, default null): the work mesh and the combined offset pieces just before the exact boolean runs. </summary>
         internal Action<DMesh3, DMesh3> PiecesStageHook;
         // #2363 diagnostic branch only: the wedges (edge midpoint) and corners (vertex) that were not emitted, with the source line of the rejection
-        internal static List<(Vector3d at, string why)> DiagRejected;
+        internal static List<(Vector3d at, string why)> DiagRejected, DiagClipped;
         internal sealed class PatchStageInfo
         {
             internal Vector3d[] Verts; internal List<Index3i> Tris; internal bool[] Valid; internal int[] PatchId; internal Vector3d[] Normal;
@@ -3673,6 +3673,12 @@ namespace gs
                 clipPlanes = book.Merge(bookKey, clipPlanes);
             }
 
+            if (DiagClipped != null && clipPlanes != null) {
+                // (how far each clip plane reaches below the edge: > 0 = the edge itself is on the cut side at that end, in d)
+                var sb = new System.Text.StringBuilder($"own={(ownPlanes == null ? 0 : ownPlanes.Count)} all={clipPlanes.Count}");
+                foreach (var q in clipPlanes) sb.Append($" [{(q.n.Dot(pa - q.origin) - q.offset) / d:G3} {(q.n.Dot(pb - q.origin) - q.offset) / d:G3}]");
+                DiagClipped.Add((0.5 * (pa + pb), sb.ToString()));
+            }
             for (int attempt = 0; attempt < 2 && clipPlanes != null; ++attempt) {
                 // Asymmetric convex corner (e.g. hip roof ridge): clip wedge polyhedron directly in work coordinates
                 // using origin-shifted plane evaluations so unclipped vertices stay bit-identical to adjacent face prisms

@@ -101,7 +101,7 @@ static class Program
             // the hook only keeps references (no cost on passing runs); the lines are built after a refusal and are not part of "ms"
             (DMesh3 r, DMesh3 inp, double dw)? lastVerify = null;
             MiteredOffsetHooks.SetVerifyHook(op, (r, inp, dw) => { lastVerify = (r, inp, dw); });
-            DMesh3 pieces = null; var rejected = MiteredOffsetHooks.LogRejectedPieces();
+            DMesh3 pieces = null; var rejected = MiteredOffsetHooks.LogRejectedPieces(); MiteredOffsetHooks.CapturePatches(op);
             MiteredOffsetHooks.SetPiecesHook(op, (wm, comb) => { pieces = comb; });
             bool ok = op.Compute();
             row["ms"] = sw.ElapsedMilliseconds;
@@ -226,6 +226,12 @@ static class Program
         }
         found.Sort((a, b) => a.dist != b.dist ? a.dist.CompareTo(b.dist) : a.vid.CompareTo(b.vid));
         var lines = new List<string> { $"vertices={found.Count} result_components={comp.Where(c => c >= 0).Distinct().Count()} input_wn_components={Components(input).Where(c => c >= 0).Distinct().Count()} rejected: {string.Join(" ", rejected.GroupBy(r => r.why).OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => g.Key + "x" + g.Count()))}" };
+        // (a closed piece whose box does not hold the point adds nothing)
+        int npc = pieceComp.Length == 0 ? 0 : pieceComp.Max() + 1;
+        var box = new AxisAlignedBox3d[npc]; var ptris = new List<int>[npc];
+        for (int i = 0; i < npc; ++i) { box[i] = AxisAlignedBox3d.Empty; ptris[i] = new List<int>(); }
+        foreach (int t in pieces.TriangleIndices()) { Index3i f = pieces.GetTriangle(t); int c = pieceComp[t]; ptris[c].Add(t); box[c].Contain(pieces.GetVertex(f.a)); box[c].Contain(pieces.GetVertex(f.b)); box[c].Contain(pieces.GetVertex(f.c)); }
+        bool covered(Vector3d q) { for (int i = 0; i < npc; ++i) if (box[i].Contains(q)) { double w = 0; foreach (int t in ptris[i]) w += SolidAngle(pieces, t, q); if (w > 0.25) return true; } return false; }
         var seen = new HashSet<(int, int)>();
         foreach (var (dist, vid, tid, near) in found) {
             if (lines.Count >= 15) break;
@@ -268,6 +274,7 @@ static class Program
             Vector3d mid = (a + b + c) / 3;
             sb.Append(" centroid_up0.5 " + Wn(mid + 0.5 * d * n));
             sb.Append(" covering_pieces_up0.5=" + CoveringPieces(pieces, pieceComp, near + 0.5 * d * n));
+            sb.Append(" || " + MiteredOffsetHooks.EdgeReport(near, d, covered) + " ||");
             foreach (var (at, why) in rejected.OrderBy(r => r.at.Distance(near)).Take(3)) sb.Append($" rejected {why} at {at.Distance(near) / d:F3}d");
             lines.Add(sb.ToString());
         }
