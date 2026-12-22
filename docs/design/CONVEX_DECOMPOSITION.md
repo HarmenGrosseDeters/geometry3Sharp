@@ -74,7 +74,53 @@ All computations use pure algebraic IEEE-754 operations (no platform libm `Acos`
 
 ---
 
-## 5. Pre-Registered Benchmark & Verdict Protocol
+## 5. Search Score, Cuts and Limits (issue #3130)
+
+Seven of ten real models that failed or were slow in the first Thingi10K run failed for reasons in the search, not in the exact
+code. Each rule below removes one cause; `MeshConvexDecompositionReliabilityTests` has a procedural case for each.
+
+1. **Score.** The score of a state is `2 r(V) + 0.2 c + 0.01 A / D + 0.03 D s`: `V` the sum of hull minus piece volumes and `r(V)` the
+   radius of the ball of that volume, `c` the worst concavity (direction 1), `A` the summed hull area, `s` the sum of squared volume
+   shares, `D` the hull diameter of the input in the working frame. The worst concavity alone does not change over the few cuts the
+   search looks ahead (a ring keeps the depth of its hole), so rounding differences decided and the search peeled off wafers. On a
+   plate with a grid of holes `V` does not change either: `A` (short sections) and `s` (halves instead of strips) decide such ties.
+2. **Solved states.** A state counts as solved only if every piece is within the limit in both directions, first with the few samples
+   of the rollouts, then with all `SamplePointCount` samples. The few samples miss holes, and then every layer cut of a plate counted as
+   solved. The limit is `min(tau, 0.95 * measured concavity of the root)`: the certified root value is above `tau`, but its samples can
+   be below, and then every cut that changes nothing would count.
+3. **Fewer cuts first.** Among solved states the number of cuts decides, then the margin. With the margin first, cutting off a sliver
+   before the same useful cuts won again and again until `MaxDepth`.
+4. **Halves within their hulls.** The repair of thin triangles after a cut may move a vertex only within the convex hull of its half
+   (tolerance `1e-11` of the diagonal). A vertex pushed over the cut plane made the hulls of the two halves overlap, and the overlap
+   step then split until a budget ended. Where the half does not get clean under this limit, the repair runs without it, and up to
+   three further planes are tried before such a cut is taken.
+5. **`MaxHulls` after merging.** The split may reach `2 * MaxHulls`. The state at `MaxHulls` is kept; if the longer run fails or its
+   merged result is still too large, the run continues from there without further splits.
+
+Cost: the parts and concavities of a probe piece are kept while its search runs, since the tree and the rollouts evaluate the same
+planes many times; the exact hull uses a plane filter ([CONVEX_HULL_3D.md](CONVEX_HULL_3D.md) section 4) and its exact volume is
+computed only when read. The edge-pair part of the overlap test looks at the extreme vertices of the previous axis first, and the
+search for a common interior point leaves out facets that are needles (sine below `1e-6`); the exact certificate still checks them.
+None of these four changes a result.
+
+**Measured** (own machine, one thread per model, four models at a time; an independent judge in Python checks convexity in rational
+arithmetic, closedness, overlaps, coverage and distance):
+
+| Sample (Thingi10K) | Before: success, hulls, time | After |
+|---|---|---|
+| 30 models used to choose the weights | 19 of 30, 787, 581 s | 30 of 30, 508, 204 s |
+| 10 unseen random models, version and bars fixed before the draw | 10 of 10, 224, 59 s | 10 of 10, 124, 30 s |
+
+The weights were chosen on the 30 models, so only the second row is a test. Ten models give no success rate. Balance weights from
+0.02 to 0.1 solve all 30, 0.01 and smaller ones lose one.
+
+**Known limits.** A part of 2 mm at UTM coordinates (metres) is refused as overlapping at about one rotation in ten, before and after these
+changes: the coordinates there resolve only 1e-9 m, more than the contact tolerance. One hull count can go up (6 to 16 on one of the ten
+unseen models), since the weights prefer balanced cuts.
+
+---
+
+## 6. Pre-Registered Benchmark & Verdict Protocol
 
 Full hypotheses and kill rules are frozen in issue [#3084](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3084). Summary:
 
@@ -84,7 +130,7 @@ Full hypotheses and kill rules are frozen in issue [#3084](https://github.com/Ha
 
 ---
 
-## 6. Milestone-0 Cut-Cost Probe Results (Option 1C vs Option 1B Gate)
+## 7. Milestone-0 Cut-Cost Probe Results (Option 1C vs Option 1B Gate)
 
 Command: `dotnet run --project benchmarks/ConvexDecompositionBenchmark -c Release -- --probe-partition` (1C) and `--probe-cut` (1B), Linux `net10.0` Release.
 

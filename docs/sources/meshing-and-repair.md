@@ -618,6 +618,7 @@ Implemented from published papers only; **no external code read or ported**. Reu
 |---|---|
 | Collision-aware concavity `max(H_b, k * R_v)`, MCTS look-ahead cutting-plane search (Algorithm 2), ternary plane refinement, and greedy hull merging | X. Wei, M. Liu, Z. Ling, H. Su, *Approximate Convex Decomposition for 3D Meshes with Collision-Aware Concavity and Tree Search* (CoACD), ACM TOG 41(4), SIGGRAPH 2022, arXiv:2205.02961 |
 | Axis-aligned hierarchical plane decomposition baseline and vertex-capped bounding hull concept | K. Mamou, E. Lengyel, A. Peters, *Volumetric Hierarchical Approximate Convex Decomposition* (V-HACD), Game Engine Gems 3, 2016 |
+| Search score with the total excess volume of the hulls, a term for the section area and one for the balance of the volumes (#3130) | own choice after measurements ([CONVEX_DECOMPOSITION.md](../design/CONVEX_DECOMPOSITION.md) section 5); volume, balance and symmetry terms as such are known from V-HACD (row above) |
 | Concave-edge cutting-plane proposals for ACD | D. Thul, S. Ladický, M. Pollefeys, *Approximate Convex Decomposition and Transfer for Animated Meshes*, ACM TOG 37(6), 2018 |
 | Exact 3D Quickhull (reused via `g3.ConvexHull3`) | C. B. Barber, D. P. Dobkin, H. Huhdanpaa, *The Quickhull Algorithm for Convex Hulls*, ACM TOMS 22(4):469-483, 1996 |
 | Certified boundary Hausdorff distance (`MeshHausdorffDistance.CertifiedUpper`) | L. Sacht, A. Jacobson, *Cascading Upper Bounds for Triangle Soup Pompeiu-Hausdorff Distance*, SGP 2024 |
