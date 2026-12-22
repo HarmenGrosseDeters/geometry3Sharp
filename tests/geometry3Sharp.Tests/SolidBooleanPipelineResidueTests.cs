@@ -144,6 +144,33 @@ namespace geometry3Sharp.Tests
             Assert.False(op.Rounding.OnlyResiduesBlock(t * 0.999, 0, out _));
         }
 
+        // the same small cube, but only the repaired copy has it: a splinter that the repair made. Where the input as given has it too, it is a part of the input
+        [Theory]
+        [InlineData(false)] [InlineData(true)]
+        public void ASplinterThatTheRepairMade_IsAccepted_APartOfTheInputIsNot(bool given)
+        {
+            double e = Math.Pow(2, -10);
+            DMesh3 withCube = Box(0, 0, 0, 1024, 1024, 1024), input = Box(0, 0, 0, 1024, 1024, 1024);
+            MeshEditor.Append(withCube, Box(1100, 0, 0, 1100 + e, e, e));
+            if (given)
+                input = new DMesh3(withCube);
+            input.ReverseTriOrientation(0);
+            // (the repaired copy is given by the cache: the repair itself takes care not to make or lose such a part)
+            var cache = new SolidBooleanRepairCache();
+            cache.Add(new SolidBooleanRepairCache.Entry(input) { Repaired = withCube, RepairedTimestamp = withCube.Timestamp, Path = MeshRobustRepair.ResultPaths.ExactResolve, VolumeIoU = 1 });
+            var p = new SolidBooleanPipeline(input, Box(-100, -100, -100, 100, 100, 100), Ops.Difference) { RepairOnRefusal = true, RepairOnRefusalCache = cache };
+            Assert.True(!given == p.Compute(), string.Join(" | ", p.Report.Route.Select(s => s.Name + " " + s.Change)));
+            Assert.Contains(p.Report.Route, s => s.Name == "RepairOnRefusal");
+            if (given) {
+                Assert.Contains(p.Report.Route, r => r.Change.Contains("it failed too (BooleanFailed: RoundingNotClean"));
+                return;
+            }
+            Assert.Equal("Residue", Names(p).Last());
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(p.Result));
+            Assert.Equal(1024.0 * 1024 * 1024 - 1e6, Volume(p.Result), 3);
+            Assert.False(p.Report.RepairVolumeNotConfirmed);
+        }
+
         [Fact]
         public void LosesASolidOf_LooksForWholeComponents()
         {

@@ -684,7 +684,7 @@ if (pipeline.Compute() && pipeline.Report.RepairedInputs.Count > 0)
   - An input was open by more than `RepairOnRefusalMarkOpenShare` (0.25, `OpenShare` per input), because nobody can know a large missing part, or it encloses nothing.
   - A tool may be a cutting surface (below). Where one stays a surface there is no solid to compare with, and the volumes of the repaired copies decide (`VolumeIoU`, `RepairOnRefusalMinVolumeIoU`).
 - **The last run (step `Residue`):** where a run still ends in `RoundingNotClean`, it is done once more and accepts two leftovers that no edit of the rounding can clean. Every other defect is still refused.
-  - A splinter of the exact result thinner than 1e-6 of the inputs' diagonal that the rounding had to remove. It is listed in `Report.RoundingRemoved`. A whole component of an input is never given up this way.
+  - A splinter of the exact result thinner than 1e-6 of the inputs' diagonal that the rounding had to remove. It is listed in `Report.RoundingRemoved`. A whole component of an input as given is never given up this way.
   - A tiny triangle of an input that is unchanged in the result and counts as degenerate only because the result is larger than that input. `Report.InputDegenerateKept` counts them, and `Clean` is false because of them; the result is closed and has no crossing.
 - **If the repair does not help,** `Status` and `Error` are those of the first refusal, and the route step says why.
 - **Open tools of a Difference:** closing one can make a solid that nobody meant, so its `OpenShare` (caps over its boundary relative to its area) decides. A box without one face has 0.2, an open half sphere 0.5, a flat sheet 1.
