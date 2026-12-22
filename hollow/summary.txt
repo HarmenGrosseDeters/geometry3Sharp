@@ -1,0 +1,56 @@
+﻿canary 196125 on master: filled 0 of 3, expected 0 of 3: ok
+canary 96453 on master: filled 2 of 2, expected 2 of 2: ok
+
+## master: 400 models, 40 with inner shells, 39 repaired and judged, 0 without answer
+success 37, refused 2, shells not judged {'flat': 109, 'filled-by-another-part': 3, 'no-point': 2}
+| class in the file | shells | filled | filled in a success |
+|---|---|---|---|
+| hollow | 68 | 4 | 4 |
+| open-hollow | 2 | 2 | 2 |
+| open-same | 5 | 5 | 5 |
+| same | 83 | 83 | 77 |
+| unclear-mixed | 65 | 36 | 36 |
+successes that fill a stored hollow (would become refusals): 5
+  44874: 1 shell(s), largest diagonal 0.000571 of the model, volume 1.22e-10 of the shell around it
+  111388: 2 shell(s), largest diagonal 0.0886 of the model, volume 3e-05 of the shell around it
+  69977: 1 shell(s), largest diagonal 0.0937 of the model, volume 8.85e-11 of the shell around it
+  38318: 1 shell(s), largest diagonal 0.519 of the model, volume 0.2 of the shell around it
+  437349: 1 shell(s), largest diagonal 0.00155 of the model, volume 5.87e-10 of the shell around it
+
+## pr3350: 400 models, 40 with inner shells, 39 repaired and judged, 0 without answer
+success 37, refused 2, shells not judged {'flat': 109, 'filled-by-another-part': 3, 'no-point': 2}
+| class in the file | shells | filled | filled in a success |
+|---|---|---|---|
+| hollow | 68 | 4 | 4 |
+| open-hollow | 2 | 2 | 2 |
+| open-same | 5 | 5 | 5 |
+| same | 83 | 83 | 77 |
+| unclear-mixed | 65 | 36 | 36 |
+successes that fill a stored hollow (would become refusals): 5
+  44874: 1 shell(s), largest diagonal 0.000571 of the model, volume 1.22e-10 of the shell around it
+  111388: 2 shell(s), largest diagonal 0.0886 of the model, volume 3e-05 of the shell around it
+  69977: 1 shell(s), largest diagonal 0.0937 of the model, volume 8.85e-11 of the shell around it
+  38318: 1 shell(s), largest diagonal 0.519 of the model, volume 0.2 of the shell around it
+  437349: 1 shell(s), largest diagonal 0.00155 of the model, volume 5.87e-10 of the shell around it
+success on master, not here: 0 []
+success on master, no answer here (timeout or error): 0 []
+fills more than master: 0 []
+
+## pr3303: 400 models, 40 with inner shells, 39 repaired and judged, 0 without answer
+success 37, refused 2, shells not judged {'flat': 109, 'filled-by-another-part': 3, 'no-point': 2}
+| class in the file | shells | filled | filled in a success |
+|---|---|---|---|
+| hollow | 68 | 4 | 4 |
+| open-hollow | 2 | 2 | 2 |
+| open-same | 5 | 5 | 5 |
+| same | 83 | 83 | 77 |
+| unclear-mixed | 65 | 36 | 36 |
+successes that fill a stored hollow (would become refusals): 5
+  44874: 1 shell(s), largest diagonal 0.000571 of the model, volume 1.22e-10 of the shell around it
+  111388: 2 shell(s), largest diagonal 0.0886 of the model, volume 3e-05 of the shell around it
+  69977: 1 shell(s), largest diagonal 0.0937 of the model, volume 8.85e-11 of the shell around it
+  38318: 1 shell(s), largest diagonal 0.519 of the model, volume 0.2 of the shell around it
+  437349: 1 shell(s), largest diagonal 0.00155 of the model, volume 5.87e-10 of the shell around it
+success on master, not here: 0 []
+success on master, no answer here (timeout or error): 0 []
+fills more than master: 0 []

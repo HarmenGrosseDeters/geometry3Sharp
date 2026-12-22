@@ -1,0 +1,11 @@
+run=hollow-pr3377
+models=400
+arms=master,pr3350,pr3303
+jobs=1
+judge=27c2ec3ae8030bf5b4536dcda9fdcd3e0ec2e6d7
+pr_head=f2f8a32d139a96b8753a32f3284a5e160e5ec097
+cpu=13th Gen Intel(R) Core(TM) i7-13850HX
+logical_cpus=28
+os=Microsoft Windows NT 10.0.26300.0
+poweronline=
+charge=99
