@@ -161,9 +161,9 @@ namespace geometry3Sharp.Tests
             Assert.True(new MergeCoincidentEdges(around).Apply() && new MergeCoincidentEdges(low).Apply());
             MeshTransforms.Translate(low, new Vector3d(0, 0, -0.5));
             foreach (Modes mode in new[] { Modes.Outward, Modes.DoubleSided }) {
-                Assert.False(MeshMiteredOffset.covered_next_to_every_feature(input, triangle, 0.1, mode));
-                Assert.True(MeshMiteredOffset.covered_next_to_every_feature(input, around, 0.1, mode));
-                Assert.False(MeshMiteredOffset.covered_next_to_every_feature(input, low, 0.1, mode));
+                Assert.False(MeshMiteredOffset.covered_next_to_every_feature(input, triangle, 0.1, 0.0992, mode));
+                Assert.True(MeshMiteredOffset.covered_next_to_every_feature(input, around, 0.1, 0.0992, mode));
+                Assert.False(MeshMiteredOffset.covered_next_to_every_feature(input, low, 0.1, 0.0992, mode));
             }
             // slabs over the faces, and a second box inside: the points next to that one are in the input, which only Outward counts
             var slabs = new DMesh3();
@@ -178,12 +178,106 @@ namespace geometry3Sharp.Tests
             var nested = new DMesh3(input);
             MeshEditor.Append(nested, box(0.5));
             Assert.True(new MergeCoincidentEdges(nested).Apply());
-            Assert.True(MeshMiteredOffset.covered_next_to_every_feature(input, slabs, 0.1, Modes.DoubleSided));
-            Assert.True(MeshMiteredOffset.covered_next_to_every_feature(nested, slabs, 0.1, Modes.Outward));
-            Assert.False(MeshMiteredOffset.covered_next_to_every_feature(nested, slabs, 0.1, Modes.DoubleSided));
+            Assert.True(MeshMiteredOffset.covered_next_to_every_feature(input, slabs, 0.1, 0.0992, Modes.DoubleSided));
+            Assert.True(MeshMiteredOffset.covered_next_to_every_feature(nested, slabs, 0.1, 0.0992, Modes.Outward));
+            Assert.False(MeshMiteredOffset.covered_next_to_every_feature(nested, slabs, 0.1, 0.0992, Modes.DoubleSided));
             // (Inward the points above the low box are in the input and in no polyhedron)
-            Assert.False(MeshMiteredOffset.covered_next_to_every_feature(input, low, 0.1, Modes.Inward));
-            Assert.True(MeshMiteredOffset.covered_next_to_every_feature(input, around, 0.1, Modes.Inward));
+            Assert.False(MeshMiteredOffset.covered_next_to_every_feature(input, low, 0.1, 0.0992, Modes.Inward));
+            Assert.True(MeshMiteredOffset.covered_next_to_every_feature(input, around, 0.1, 0.0992, Modes.Inward));
+        }
+
+        static DMesh3 Slab(Vector3d min, Vector3d max)
+        {
+            DMesh3 m = new TrivialBox3Generator { Box = new Box3d(0.5 * (min + max), 0.5 * (max - min)) }.Generate().MakeDMesh();
+            Assert.True(new MergeCoincidentEdges(m).Apply());
+            return m;
+        }
+
+        // cells over the faces (kind 1), edges (2) and vertices (3) of the box from -1 to 1, of the kinds in the digits of the given number, from and to these distances
+        static void AppendAround(DMesh3 to, double low, double high, int kinds)
+        {
+            for (int i = 0; i < 27; ++i) {
+                var cell = new Index3i(i % 3 - 1, i / 3 % 3 - 1, i / 9 - 1);
+                int kind = Math.Abs(cell.a) + Math.Abs(cell.b) + Math.Abs(cell.c);
+                if (kind == 0 || kinds.ToString().Contains(kind.ToString()) == false)
+                    continue;
+                Vector3d min = -Vector3d.One, max = Vector3d.One;
+                for (int k = 0; k < 3; ++k)
+                    if (cell[k] != 0) {
+                        min[k] = cell[k] > 0 ? 1 + low : -1 - high;
+                        max[k] = cell[k] > 0 ? 1 + high : -1 - low;
+                    }
+                MeshEditor.Append(to, Slab(min, max));
+            }
+        }
+
+        // the points over the edges and the vertices, and both distances (0.05 and 0.0992), are needed: each of these leaves only one of them open
+        [Fact]
+        public void CoveredNextToEveryFeature_EdgesVerticesAndBothDistances()
+        {
+            // (turned: the boxes of the polyhedra are larger than they are then, so the planes decide)
+            DMesh3 turned(DMesh3 m)
+            {
+                MeshTransforms.Rotate(m, Vector3d.Zero, new Quaterniond(new Vector3d(1, 2, 3).Normalized, 37));
+                return m;
+            }
+            DMesh3 input = turned(Slab(-Vector3d.One, Vector3d.One));
+            bool covered(params (double low, double high, int kinds)[] parts)
+            {
+                var m = new DMesh3();
+                foreach (var part in parts)
+                    AppendAround(m, part.low, part.high, part.kinds);
+                return MeshMiteredOffset.covered_next_to_every_feature(input, turned(m), 0.1, 0.0992, Modes.Outward);
+            }
+            Assert.True(covered((-0.02, 0.12, 123)));
+            Assert.False(covered((-0.02, 0.12, 23)));
+            Assert.False(covered((-0.02, 0.12, 13)));
+            Assert.False(covered((-0.02, 0.12, 12)));
+            // over the faces a hollow at 0.05, and an end at 0.095
+            Assert.False(covered((-0.02, 0.12, 23), (-0.02, 0.04, 1), (0.06, 0.12, 1)));
+            Assert.False(covered((-0.02, 0.12, 23), (-0.02, 0.095, 1)));
+            Assert.True(covered((-0.02, 0.12, 23), (-0.02, 0.06, 1), (0.09, 0.12, 1)));
+        }
+
+        // an outer shell and a cavity just inside it. Only the polyhedra of the outer shell are there: they cover every point at half the distance next to the cavity too, and what they leave
+        // open there lies in the core as a whole. Without the points at the core's end the cavity was filled, with Success (found by the exact review)
+        [Theory]
+        [InlineData(6, 0.45)]
+        [InlineData(4, 0.45)]
+        [InlineData(6, 0.02)]
+        public void Offset_AShellWithoutPolyhedra_BesideAnother_NoCore(int n, double gap)
+        {
+            DMesh3 ball(double radius)
+            {
+                DMesh3 b = new Sphere3Generator_NormalizedCube { Radius = radius, EdgeVertices = n }.Generate().MakeDMesh();
+                Assert.True(new MergeCoincidentEdges(b).Apply());
+                return b;
+            }
+            const double d = 0.1;
+            DMesh3 outer = ball(0.9 + gap * d), both = new DMesh3(outer), cavity = ball(0.9);
+            cavity.ReverseOrientation();
+            MeshEditor.Append(both, cavity);
+            DMesh3 polyhedra = null;
+            Offset(outer, Modes.DoubleSided, d, 0, o => { o.BisectorCapsEnabled = false; o.PolyhedraHook = c => polyhedra = polyhedra ?? new DMesh3(c); });
+            // (the same bounds, so the same frame)
+            Action<MeshMiteredOffset> setup = o => { o.BisectorCapsEnabled = false; o.PolyhedraHook = c => c.Copy(polyhedra); };
+            MeshMiteredOffset without = Offset(both, Modes.DoubleSided, d, 0, setup), with = Offset(both, Modes.DoubleSided, d, Default, setup);
+            Assert.True(with.CorePolyhedronMissing && with.CoreCulled == 0, $"{with.Status} {with.Error} {with.CoreCulled}");
+            Assert.Equal(without.Status, with.Status);
+        }
+
+        [Fact]
+        public void Create_AndTheCheck_Cancelled()
+        {
+            DMesh3 input = Slab(-Vector3d.One, Vector3d.One), around = Slab(-1.2 * Vector3d.One, 1.2 * Vector3d.One);
+            using (var cancel = new System.Threading.CancellationTokenSource()) {
+                Assert.NotNull(DistanceCore.Create(input, 0.1, 0.02, 0.03, double.MaxValue, cancel.Token));
+                Assert.True(MeshMiteredOffset.covered_next_to_every_feature(input, around, 0.1, 0.0992, Modes.Outward, cancel.Token));
+                cancel.Cancel();
+                Assert.Null(DistanceCore.Create(input, 0.1, 0.02, 0.03, double.MaxValue, cancel.Token));
+                Assert.False(MeshMiteredOffset.covered_next_to_every_feature(input, around, 0.1, 0.0992, Modes.Outward, cancel.Token));
+            }
+            Assert.Null(DistanceCore.Create(input, double.PositiveInfinity, 0.02, 0.03, double.MaxValue));
         }
 
         // a wire far thinner than the distance: the surface at the distance is a tube, which the area of the wire says nothing about. Its cells need more memory than everything else

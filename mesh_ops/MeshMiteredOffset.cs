@@ -227,8 +227,8 @@ namespace gs
         /// where the covered lines are left out, also what is nearer to the input than this part of the distance, in cells of Distance / CoreCells (up to / MinCoreCells, or none, where the pairs of triangles are few): the offset polyhedra cover it (where they leave a
         /// gap the result is not closed, and the boolean runs again without). 0: off
         /// </summary>
-        internal double CoreFraction = 0.992;
-        internal const double CoreCells = 8, MinCoreCells = 3;
+        internal double CoreFraction = DefaultCoreFraction;
+        internal const double DefaultCoreFraction = 0.992, CoreCells = 8, MinCoreCells = 3;
         internal double CoreNodesPerPair = DistanceCore.NodesPerPair;
         /// <summary> of the last Compute: no core, because a point next to the input that the offset covers is in no polyhedron </summary>
         internal bool CorePolyhedronMissing;
@@ -236,10 +236,11 @@ namespace gs
         internal int CoreCulled;
         internal bool CoreFellBack;
 
-        // Whether a point at half the distance over every face, edge and vertex of the input, on the side of the offset, is in the input or a polyhedron (Inward: outside the input or in one). All
-        // of them are nearer than the distance, so one that is not shows a polyhedron that is missing. What a missing polyhedron leaves open can lie in the core as a whole, and then
-        // the result is closed without it: a shell is gone, or a hollow filled. In doubles: a wrong answer needs a sum of winding numbers that is off by 0.5
-        internal static bool covered_next_to_every_feature(DMesh3 input, DMesh3 polyhedra, double d, OffsetModes mode)
+        // Whether the points at half the distance and at reach (of the core) over every face, edge and vertex of the input, on the side of the offset, are in the input or a polyhedron (Inward:
+        // outside the input or in one). All of them are nearer than the distance, so one that is not shows a polyhedron that is missing. (At reach: a second shell close by covers the points at
+        // half the distance too; what its polyhedra leave uncovered in the core shows only near the core's end.) What a missing polyhedron leaves open can lie in the core as a whole, and then
+        // the result is closed without it: a shell is gone, or a hollow filled. In doubles: a wrong answer needs a sum of winding numbers that is off by 0.5. False too when cancelled
+        internal static bool covered_next_to_every_feature(DMesh3 input, DMesh3 polyhedra, double d, double reach, OffsetModes mode, CancellationToken cancel = default)
         {
             var normals = new Vector3d[input.MaxTriangleID];
             foreach (int tid in input.TriangleIndices())
@@ -249,10 +250,14 @@ namespace gs
             {
                 if (n.Normalize() < 1e-6)
                     return;
-                if (mode != OffsetModes.Inward)
+                if (mode != OffsetModes.Inward) {
                     points.Add(p + 0.5 * d * n);
-                if (mode != OffsetModes.Outward)
+                    points.Add(p + reach * n);
+                }
+                if (mode != OffsetModes.Outward) {
                     points.Add(p - 0.5 * d * n);
+                    points.Add(p - reach * n);
+                }
             }
             // (where the faces are flat there is no polyhedron for the edge or vertex, only the walls between those of the faces)
             bool flat(int s, int t) => (normals[s] - normals[t]).LengthSquared < 1e-12;
@@ -292,6 +297,8 @@ namespace gs
             var tree = new TriangleBoxTree(boxes);
             var left = new bool[points.Count];
             gParallel.ForRange(points.Count, (i) => {
+                if (cancel.IsCancellationRequested)
+                    return;
                 Vector3d p = points[i];
                 bool found = false;
                 tree.Query(new AxisAlignedBox3d(p), (k) => {
@@ -308,6 +315,8 @@ namespace gs
                 });
                 left[i] = found == false;
             });
+            if (cancel.IsCancellationRequested)
+                return false;
             var rest = new List<Vector3d>();
             for (int i = 0; i < left.Length; ++i)
                 if (left[i])
@@ -327,10 +336,10 @@ namespace gs
             }
             int open = 0;
             gParallel.ForRange(rest.Count, (i) => {
-                if (Volatile.Read(ref open) == 0 && covered(rest[i], true) == false && covered(rest[i], false) == false)
+                if (Volatile.Read(ref open) == 0 && cancel.IsCancellationRequested == false && covered(rest[i], true) == false && covered(rest[i], false) == false)
                     Interlocked.Exchange(ref open, 1);
             });
-            return open == 0;
+            return open == 0 && cancel.IsCancellationRequested == false;
         }
 
         const int MaxOverlapPairs = 20000000;
@@ -1934,8 +1943,8 @@ namespace gs
                     // (at an open rim the offset ends flat, nearer than the distance)
                     if (CoreFraction > 0 && hasOpenOrOddEdge == false)
                         booleanOp.CoverCore = (pairs) => {
-                            Func<Vector3d, Vector3d, int> core = DistanceCore.Create(workMesh, CoreFraction * dWork, dWork / CoreCells, dWork / MinCoreCells, CoreNodesPerPair * pairs);
-                            CorePolyhedronMissing = core != null && covered_next_to_every_feature(workMesh, combined, dWork, Mode) == false;
+                            Func<Vector3d, Vector3d, int> core = DistanceCore.Create(workMesh, CoreFraction * dWork, dWork / CoreCells, dWork / MinCoreCells, CoreNodesPerPair * pairs, Cancellation);
+                            CorePolyhedronMissing = core != null && covered_next_to_every_feature(workMesh, combined, dWork, Math.Min(CoreFraction, DefaultCoreFraction) * dWork, Mode, Cancellation) == false;
                             return CorePolyhedronMissing ? null : core;
                         };
                 }

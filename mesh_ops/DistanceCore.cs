@@ -50,13 +50,13 @@ namespace g3
         }
 
         /// <summary>
-        /// Ask of a new DistanceCore with cells of minCell, or twice that, ... up to maxCell: the smallest that needs at most about maxNodes nodes. Null: none, or reach is too small for the
-        /// mesh. The nodes are counted where the surface at the distance reach is, which can be much larger than the mesh (around a thin wire)
+        /// Ask of a new DistanceCore with cells of minCell, or twice that, ... up to maxCell: the smallest that needs at most about maxNodes nodes. Null: none, reach is too small for the
+        /// mesh or not finite, or cancelled. The nodes are counted where the surface at the distance reach is, which can be much larger than the mesh (around a thin wire)
         /// </summary>
-        internal static Func<Vector3d, Vector3d, int> Create(DMesh3 mesh, double reach, double minCell, double maxCell, double maxNodes)
+        internal static Func<Vector3d, Vector3d, int> Create(DMesh3 mesh, double reach, double minCell, double maxCell, double maxNodes, CancellationToken cancel = default)
         {
             maxNodes = Math.Min(MaxNodes, maxNodes);
-            if (mesh.TriangleCount == 0 || !(reach >= MinRelativeReach * mesh.CachedBounds.MaxDim))
+            if (mesh.TriangleCount == 0 || !(reach >= MinRelativeReach * mesh.CachedBounds.MaxDim) || double.IsInfinity(reach))
                 return null;
             // (at least one cell in the area of a cell's side, and seen from both of its sides and in the levels above about 13 nodes)
             double area = 0;
@@ -68,17 +68,22 @@ namespace g3
             if (!(cell <= maxCell))
                 return null;
             var core = new DistanceCore(mesh, reach, cell);
-            return core.fit(maxCell, maxNodes) ? core.Ask : (Func<Vector3d, Vector3d, int>)null;
+            return core.fit(maxCell, maxNodes, cancel) ? core.Ask : (Func<Vector3d, Vector3d, int>)null;
         }
 
-        // builds the levels down to cells of about reach, counts those with a part of the surface, and takes larger cells if the levels below would have too many. False: even maxCell is too small
-        bool fit(double maxCell, double maxNodes)
+        // builds the levels down to cells of about reach, counts those with a part of the surface, and takes larger cells if the levels below would have too many. False: even maxCell is too small, or cancelled
+        bool fit(double maxCell, double maxNodes, CancellationToken cancel)
         {
             var level = new List<Node>() { root };
             double size = 2 * root.Half, built = 1;
             for ( ; ; size *= 0.5) {
                 List<Node> nodes = level;
-                gParallel.ForRange(nodes.Count, (i) => nodes[i].State = state_of(nodes[i]));
+                gParallel.ForRange(nodes.Count, (i) => {
+                    if (cancel.IsCancellationRequested == false)
+                        nodes[i].State = state_of(nodes[i]);
+                });
+                if (cancel.IsCancellationRequested)
+                    return false;
                 nodes = nodes.FindAll((n) => n.State == Mixed);
                 if (size <= reach || size <= minCell || nodes.Count == 0) {
                     // (four times as many in each level, eight children each)

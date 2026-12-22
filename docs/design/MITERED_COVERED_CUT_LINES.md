@@ -177,15 +177,17 @@ But almost every point nearer to the input than `d` lies in the offset. `Distanc
 
 **What it rests on.** The proof of section 4 needs one property of the set that is left out: no point of the result's boundary is in it. For a kernel that is proven. For the core it is only expected, and it holds if the polyhedra leave no gap there. Three checks stand behind that, none of them a proof:
 
-1. *Before:* a point at `d / 2` over every face, and every edge and vertex that is not flat, of the input, on the side of the offset, is in a polyhedron (or in the input for `Outward`, outside it for `Inward`). All these points are nearer than `d`. If one is open, a polyhedron is missing, and there is no core.
+1. *Before:* the points at `d / 2` and at 0.992 `d` over every face, and every edge and vertex that is not flat, of the input, on the side of the offset, are in a polyhedron (or in the input for `Outward`, outside it for `Inward`). All these points are nearer than `d`. If one is open, a polyhedron is missing, and there is no core.
    Without this check a shell of the input that got no polyhedra at all would vanish: its faces lie in the core, the result is closed without them, and the distance check after the boolean only measures the vertices that are there.
+   The points at the end of the core are for a second shell close by, whose polyhedra cover the points at `d / 2` of both: the review filled a cavity 0.45 `d` inside its outer shell that way, with `Success`.
 2. *After:* the assembled mesh is closed and not empty. `ExactMeshBoolean` looks at it before the rounding, which could zip a narrow gap shut, and otherwise starts again without the core, bit for bit the path of section 6.
 3. The checks of the offset on the vertices of the result, as without the core.
 
-**What can still differ from the path without the core.** Both need a gap in the core that the first check does not see, so one much smaller than `d` or between its points, from rounded planes for example:
+**What can still differ from the path without the core.** Both need a gap in the core that none of the points of the first check lies in, from rounded planes or one polyhedron that is missing:
 
 - A void that lies in the core as a whole is filled. Its points are nearer than `d` and belong to the offset; without the core the distance check refuses such a result.
-- A crease of the boundary inside the core is not cut, and a face that reaches out of the core on both sides closes over it. The result is closed and lacks the notch, or a lump of about its size. The review of the change found two such cases of 756, with several polyhedra taken away at once and before the first check existed; other vertices refused both.
+- A crease of the boundary inside the core is not cut, and a face that reaches out of the core on both sides closes over it. The result is closed and lacks the notch, or has a lump of about its size. Known case (accepted): with one of 26 polyhedra taken away by hand, `Inward`, a lump of 0.08 by 0.13 by 0.09 `d` stays, with `Success`, where the path without the core refuses.
+  Its nearest vertex is at 0.963 `d`, inside the 0.95 `d` that the offset accepts everywhere. No such case is known with every polyhedron present (about 550 random offsets, bit for bit the same).
 
 **Where it is off.**
 
@@ -194,6 +196,8 @@ But almost every point nearer to the input than `d` lies in the offset. `Distanc
 - `d` below 1e-5 of the input's size: the nearest triangle is found with an error of up to about 1.5e-8 of the size, and 0.8 % of `d` must stay far above it.
 
 An empty result costs a second run, since it looks like a core that took everything.
+
+A cancelled offset stops while the octree is built and in the first check too.
 
 **Doubles suffice** for the core, with that margin. The state of a cell depends on the cell alone and the cell size on the mesh and the limits, so the answers do not depend on the threads.
 
@@ -208,7 +212,7 @@ An empty result costs a second run, since it looks like a core that took everyth
 | 314587 | `Outward` 0.02 (mean of 2) | 34.4 | 34.1 | 1.0 | 488,780 | 456,665 |
 | 1559370 | `Outward` 0.02 | 134.2 | 55.7 | 2.4 | 511,796 | 447,460 |
 
-Every mesh is the same bit for bit with and without the core, and the core was never given up. 314587 gains nothing: only 4 % of its triangles lie in the core (23 to 32 % in the first four rows, 17 % for 1559370).
+Every mesh is the same bit for bit with and without the core, and the core was never given up. 314587 gains nothing: only 4 % of its triangles lie in the core (23 to 32 % in the first four rows, 17 % for 1559370). A repeat with the points at the end of the core, which came later: 129920 1.5, 560534 `Inward` 1.8, 314587 1.0, the same meshes.
 
 ## 8. Prior art and patents
 
