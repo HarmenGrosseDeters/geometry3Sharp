@@ -202,14 +202,14 @@ namespace g3
 					continue;
 
 				DMesh3.EdgeSplitInfo splitInfo;
-				MeshResult result = Mesh.SplitEdge(eid, out splitInfo);
+				// split at the plane intersection, so that the attributes of the new vertex are those of that point
+				double t = f0 / (f0 - f1);
+				MeshResult result = Mesh.SplitEdge(eid, out splitInfo, t);
 				if (result != MeshResult.Ok) {
 					throw new Exception("MeshPlaneCut.Cut: failed in SplitEdge");
 					//return false;
 				}
 
-				// SplitEdge just bisects edge - use plane intersection instead
-				double t = f0 / (f0 - f1);
 				Vector3d newPos = (1 - t) * Mesh.GetVertex(ev.a) + (t) * Mesh.GetVertex(ev.b);
 				Mesh.SetVertex(splitInfo.vNew, newPos);
 
