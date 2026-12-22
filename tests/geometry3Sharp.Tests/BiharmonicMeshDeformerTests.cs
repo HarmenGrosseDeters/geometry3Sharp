@@ -496,6 +496,45 @@ namespace geometry3Sharp.Tests
             var result = solver.Compute(new Dictionary<int, Vector3d> { [1] = mesh.GetVertex(1) });
             Assert.Equal(BiharmonicMeshDeformer.Status.ResourceLimit, result.Status); Assert.Null(result.Mesh);
         }
+        // #2787: the default assembly bound grows with the input. The floor is lowered so that a small grid stands for a mesh
+        // with more than 10,000,000 contributions.
+        [Fact]
+        public void DefaultAssemblyLimit_GrowsWithTheInput_AndKeepsTheResultBitForBit()
+        {
+            var mesh = Grid(12); var handles = new Dictionary<int, Vector3d> { [0] = mesh.GetVertex(0), [1] = mesh.GetVertex(1) };
+            int last = mesh.MaxVertexID - 1; handles[last] = mesh.GetVertex(last) + new Vector3d(0, 0, 1);
+            var expected = new BiharmonicMeshDeformer(mesh).Compute(handles);
+            Assert.Equal(BiharmonicMeshDeformer.Status.Success, expected.Status);
+            var scaled = new BiharmonicMeshDeformer(mesh) { DefaultAssemblyFloor = 100 };
+            scaled.Options.MaxMatrixContributions = 100;
+            var result = scaled.Compute(handles);
+            Assert.Equal(BiharmonicMeshDeformer.Status.Success, result.Status);
+            foreach (int v in mesh.VertexIndices()) {
+                Vector3d a = expected.Mesh.GetVertex(v), b = result.Mesh.GetVertex(v);
+                Assert.Equal(BitConverter.DoubleToInt64Bits(a.x), BitConverter.DoubleToInt64Bits(b.x));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(a.y), BitConverter.DoubleToInt64Bits(b.y));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(a.z), BitConverter.DoubleToInt64Bits(b.z));
+            }
+            // a limit the caller chose is not raised
+            scaled.Options.MaxMatrixContributions = 101;
+            Assert.Equal(BiharmonicMeshDeformer.Status.ResourceLimit, scaled.Compute(handles).Status);
+        }
+        [Fact]
+        public void ScaledAssemblyLimit_StillBoundsADenseStar()
+        {
+            var mesh = new DMesh3(MeshComponents.None); mesh.AppendVertex(Vector3d.Zero);
+            const int count = 300;
+            for (int i = 0; i < count; ++i) {
+                double a = 2 * Math.PI * i / count;
+                mesh.AppendVertex(new Vector3d(Math.Cos(a), Math.Sin(a), 0));
+            }
+            for (int i = 0; i < count; ++i) mesh.AppendTriangle(0, i + 1, (i + 1) % count + 1);
+            var solver = new BiharmonicMeshDeformer(mesh) { DefaultAssemblyFloor = 100 };
+            solver.Options.MaxMatrixContributions = 100;
+            // the centre row alone has 300 * 301 / 2 = 45150 contributions, more than 64 * 301
+            var result = solver.Compute(new Dictionary<int, Vector3d> { [1] = mesh.GetVertex(1) });
+            Assert.Equal(BiharmonicMeshDeformer.Status.ResourceLimit, result.Status);
+        }
         [Fact]
         public void PartialRigidRotation_IsNotAssumedToBeEnergyMinimum()
         {

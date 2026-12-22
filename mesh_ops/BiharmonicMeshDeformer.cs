@@ -15,11 +15,17 @@ namespace g3
     {
         public enum Status { Success, InvalidInput, UnanchoredComponent, DegenerateTriangle, NumericalRange, LinearSolveFailed, NonFiniteResult, ResourceLimit }
 
+        const long DefaultMaxMatrixContributions = 10_000_000;
+        // A regular vertex (valence 6) adds 28 contributions, so 64 per vertex leaves room for irregular meshes while dense stars stay bounded.
+        const long DefaultContributionsPerVertex = 64;
+        // For the tests: the value that counts as "default" and is the least scaled assembly bound.
+        internal long DefaultAssemblyFloor = DefaultMaxMatrixContributions;
+
         public class Settings {
             /// <summary>Largest accepted stationarity residual of the free rows (see <see cref="ResultInfo.Residual"/>) and tolerance for the fast-path forward-error estimates (floored at 1e-14, or 1e-15 for residual escalation) and escalated solver checks.</summary>
             public double RelativeTolerance = 1e-8;
-            /// <summary>Upper bound on assembled triangular outer-product contributions, before duplicate entries are compressed; also derives the fill and Givens work limits of the escalated sparse-QR fallback.</summary>
-            public long MaxMatrixContributions = 10000000;
+            /// <summary>Upper bound on assembled triangular outer-product contributions, before duplicate entries are compressed; also derives the fill and Givens work limits of the escalated sparse-QR fallback. Left at its default (10,000,000), the assembly bound grows with the input to 64 per vertex of <see cref="Mesh"/> when that is more; any other value bounds assembly exactly. The sparse-QR limits always derive from this value alone.</summary>
+            public long MaxMatrixContributions = DefaultMaxMatrixContributions;
         }
 
         public class ResultInfo {
@@ -2112,12 +2118,13 @@ namespace g3
             for (int i = 0; i < n; ++i) free[i] = fixedV[i] ? -1 : count++;
             // Every Laplacian row contains at most the vertex and its topological
             // neighbors. Reject excessive assembly before evaluating its weights.
-            long contributions = 0;
+            long contributions = 0, assemblyCap = Options.MaxMatrixContributions;
+            if (assemblyCap == DefaultAssemblyFloor) assemblyCap = Math.Max(assemblyCap, DefaultContributionsPerVertex * n);
             for (int i = 0; i < n; ++i) if (active[i]) {
                 long nf = free[i] >= 0 ? 1 : 0;
                 foreach (int neighbor in Mesh.VtxVerticesItr(ids[i])) if (free[lookup[neighbor]] >= 0) ++nf;
                 long add = nf * (nf + 1) / 2;
-                if (add > Options.MaxMatrixContributions - contributions) { result.Status = Status.ResourceLimit; return result; }
+                if (add > assemblyCap - contributions) { result.Status = Status.ResourceLimit; return result; }
                 contributions += add;
             }
             var rows = new Dictionary<int, double>[n]; var mass = new double[n];

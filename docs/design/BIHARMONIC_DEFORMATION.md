@@ -68,6 +68,9 @@ was read.
 - Terms below half an ulp of a matrix entry, and the part of `target - rest` below half an ulp of the target, are rounded
   away like in any floating-point assembly. Rejected instead as `NumericalRange` are losses that remove a whole quantity:
   a dot-product term that underflows to zero, a handle motion flushed to zero by normalization, and intermediate overflow.
+- Assembly limit (#2787): left at its default, `MaxMatrixContributions` bounds assembly by `max(10^7, 64 n)` for `n`
+  vertices; a regular vertex adds 28 contributions, so meshes beyond about 360,000 vertices are no longer refused for
+  their size alone. Any other value is used as given. The `SparseQR` limits do not scale.
 - Limits: `MaxMatrixContributions` (default `10^7` uncompressed outer-product entries) bounds assembly, `SparseQR`
   structural fill (`2 * MaxMatrixContributions`), and Class B Givens merge work (`|r_j| + |w|` structural entries, cap
   `4e8` returning `Status.ResourceLimit` in ~5.3–5.6 s standalone / ~6.2 s test on 101k severe slivers, #2787).
