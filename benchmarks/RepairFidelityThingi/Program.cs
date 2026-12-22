@@ -452,7 +452,7 @@ static class Program
         var o = new Dictionary<string, object>();
         foreach (var kv in row)   // (NaN and infinities as strings: JSON has no literal for them)
             o[kv.Key] = kv.Value is double d && (double.IsNaN(d) || double.IsInfinity(d)) ? (object)d.ToString(ci) : kv.Value;
-        Console.WriteLine(JsonSerializer.Serialize(o));
+        Console.WriteLine(JsonSerializer.Serialize(o, new JsonSerializerOptions { NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.AllowNamedFloatingPointLiterals }));
         Console.Out.Flush();
     }
 
