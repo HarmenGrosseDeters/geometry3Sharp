@@ -102,7 +102,7 @@ static class SurfaceRouteProbe
         foreach (var f in faces.Values) if (f.count == 1) m.BoundaryTriangles.Add(f.face);
         var sw = Stopwatch.StartNew();
         var before = TetMeshQuality.Measure(m);
-        var imp = new TetMeshImprover(m) { TargetDegrees = 10, Contraction = true, Insertion = true, MaxPasses = 50, RescuePasses = 150, RescueCompoundPasses = 4, RescueCompoundMaxBadTets = 4 };
+        var imp = new TetMeshImprover(m) { TargetDegrees = 10, Contraction = true, Insertion = true, MaxPasses = 50, RescuePasses = 150, RescueCompoundPasses = 4, RescueCompoundMaxBadTets = 4, InPlaneInsertion = Environment.GetEnvironmentVariable("G3_INSERT") == "1" };
         imp.Run();
         TetMesh3 tets = imp.Result();
         double secs = sw.Elapsed.TotalSeconds;
@@ -115,9 +115,26 @@ static class SurfaceRouteProbe
         }
         var after = TetMeshQuality.Measure(tets);
         Classify(tets, id);
+        Console.Error.WriteLine("census," + id + "," + string.Join(",", TetMeshImprover.Census) + ",conforming," + Conforming(tets));
         Console.WriteLine(string.Join(",", id, "CDT", 0, "Done", input.TriangleCount, boundary.TriangleCount, 0, 0, tets.Tets.Count, F(secs), F(fid.VolumeDrift), F(Dist(boundary, input)), F(Dist(input, boundary)),
             F(after.MinDihedral.Worst), F(after.MinDihedral.Worst1Percent), "before: " + m.Tets.Count + " tets p1 " + F(before.MinDihedral.Worst1Percent)));
         return 0;
+    }
+
+    // every tet positive, no face in more than two tets, and the faces in exactly one tet are the listed boundary triangles
+    static bool Conforming(TetMesh3 m)
+    {
+        var count = new Dictionary<(int, int, int), int>();
+        (int, int, int) Key(int a, int b, int c) { var s = new[] { a, b, c }; Array.Sort(s); return (s[0], s[1], s[2]); }
+        foreach (Index4i t in m.Tets) {
+            if (ExactPredicates.Orient3d(m.Vertices[t.a], m.Vertices[t.b], m.Vertices[t.c], m.Vertices[t.d]) <= 0) return false;
+            var q = new[] { t.a, t.b, t.c, t.d };
+            for (int i = 0; i < 4; ++i) { var k = Key(q[(i + 1) % 4], q[(i + 2) % 4], q[(i + 3) % 4]); count[k] = count.TryGetValue(k, out int n) ? n + 1 : 1; }
+        }
+        int outer = 0;
+        foreach (int n in count.Values) { if (n > 2) return false; if (n == 1) ++outer; }
+        foreach (Index3i f in m.BoundaryTriangles) if (!count.TryGetValue(Key(f.a, f.b, f.c), out int n) || n != 1) return false;
+        return outer == m.BoundaryTriangles.Count;
     }
 
     // the dihedral angles below 5 degrees of the result, by what the kept surface decides: between two boundary faces of one tet (the
