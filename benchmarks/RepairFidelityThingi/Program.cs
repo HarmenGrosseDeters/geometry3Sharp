@@ -122,7 +122,7 @@ static class Program
                 BandProbe.Run(row, "band_off_", inTree, sets[0], ua, uo);
                 BandProbe.Run(row, "band_guard_", inTree, new List<DMesh3> { sets[0][0], sets[1][0] }, ua, uo);
             }
-            var cw = new[] { new List<DMesh3>(), new List<DMesh3>() }; double ca = 0, co = 0;
+            var cw = new[] { new List<DMesh3>(), new List<DMesh3>() }; double ca = 0, co = 0; DMeshAABBTree3 canTree = null;
             if (!leaky) { Emit(row, "wrapprobe"); return 0; }
 #pragma warning disable CS0162
             string mid = row["id"].ToString();
@@ -145,7 +145,7 @@ static class Program
                 DMesh3 rm = rp.Mesh;
                 row[k + "tris_out"] = rm?.TriangleCount ?? 0;
                 row[k + "hash"] = rm == null ? "" : HashMesh(rm);
-                if (rp.AlphaWrap?.Result != null) { cw[guard == 0 ? 0 : 1].Add(rp.AlphaWrap.Result); ca = rp.AlphaWrap.UsedAlpha; co = rp.AlphaWrap.UsedOffset; }
+                if (rp.AlphaWrap?.Result != null) { cw[guard == 0 ? 0 : 1].Add(rp.AlphaWrap.Result); canTree = new DMeshAABBTree3(rp.AlphaWrap.Mesh, true); ca = rp.AlphaWrap.UsedAlpha; co = rp.AlphaWrap.UsedOffset; }
                 if (rp.AlphaWrap != null) {
                     row[k + "raw"] = rp.AlphaWrapTriangles;
                     if (rp.AlphaWrap.Result != null) Shape(row, k + "wrap_", rp.AlphaWrap.Result, inTree, rp.AlphaWrap.UsedAlpha);
@@ -174,8 +174,8 @@ static class Program
                     row[k + "not_clean"] = Head(MeshRobustRepair.NotCleanReason(rm, true));
                 }
             }
-            BandProbe.Run(row, "band_on_", inTree, cw[1], ca, co);
-            BandProbe.Run(row, "band_off_", inTree, cw[0], ca, co);
+            BandProbe.Run(row, "band_on_", canTree, cw[1], ca, co);
+            BandProbe.Run(row, "band_off_", canTree, cw[0], ca, co);
             Emit(row, "guardprobe");
         } catch (Exception e) {
             row["error"] = Head(e.GetType().Name + ": " + e.Message);

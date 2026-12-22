@@ -29,6 +29,24 @@ static class BandProbe
         }
     }
 
+    // the largest clearance near p (pattern search down to 0.001 of the grid step; memoized per grid node)
+    static readonly Dictionary<Vector3d, double> peaks = new Dictionary<Vector3d, double>();
+    static double Peak(DMeshAABBTree3 tree, Vector3d p, double h)
+    {
+        if (peaks.TryGetValue(p, out double r)) return r;
+        double D(Vector3d v) { tree.FindNearestTriangle(v, out double q); return Math.Sqrt(q); }
+        Vector3d x = p; double best = D(x);
+        for (double s = h / 2; s > 0.001 * h;) {
+            bool up = false;
+            for (int i = -1; i <= 1; ++i) for (int j = -1; j <= 1; ++j) for (int k = -1; k <= 1; ++k) {
+                Vector3d v = x + s * new Vector3d(i, j, k); if ((v - p).Length > 2 * h) continue;
+                double q = D(v); if (q > best) { best = q; x = v; up = true; }
+            }
+            if (!up) s /= 2;
+        }
+        return peaks[p] = best;
+    }
+
     static float[] Clearance(DMeshAABBTree3 tree, Vector3d o, double h, int nx, int ny, int nz)
     {
         var d = new float[(long)nx * ny * nz];
@@ -69,6 +87,14 @@ static class BandProbe
         return r;
     }
 
+    static int Best(float[] d, int n, int c, int r)
+    {
+        int x = c % n, y = c / n % n, z = c / n / n, best = c;
+        for (int Z = Math.Max(0, z - r); Z <= Math.Min(n - 1, z + r); ++Z) for (int Y = Math.Max(0, y - r); Y <= Math.Min(n - 1, y + r); ++Y)
+            for (int X = Math.Max(0, x - r); X <= Math.Min(n - 1, x + r); ++X) { int k = X + n * (Y + n * Z); if (d[k] > d[best]) best = k; }
+        return best;
+    }
+
     public static void Run(Dictionary<string, object> row, string key, DMeshAABBTree3 tree, List<DMesh3> wraps, double alpha, double offset)
     {
         var box = AxisAlignedBox3d.Empty; foreach (var w in wraps) box.Contain(w.CachedBounds);
@@ -88,7 +114,7 @@ static class BandProbe
         int R = (int)Math.Ceiling(alpha / h);
         var ball = new List<(int, int, int)>();
         for (int i = -R; i <= R; ++i) for (int j = -R; j <= R; ++j) for (int k = -R; k <= R; ++k) if ((i * i + j * j + k * k) * h * h <= alpha * alpha) ball.Add((i, j, k));
-        var groups = new Dictionary<int, (long n, int node)>(); long thin = 0, unreached = 0, changed = 0;
+        var groups = new Dictionary<int, (long n, int node, long core)>(); long openCore = 0, thin = 0, unreached = 0, changed = 0;
         for (int c = 0; c < d.Length; ++c) {
             bool f = ins[0][c], diff = false; foreach (var a in ins) diff |= a[c] != f;
             if (!diff) continue;
@@ -104,7 +130,12 @@ static class BandProbe
             if (!fits) { thin++; continue; }
             if (best < 0) { unreached++; continue; }
             int g = best; while (d[g] > b[best]) g = parent[g];
-            groups.TryGetValue(g, out var old); groups[g] = (old.n + 1, old.n == 0 ? best : old.node);
+            if (g == best) {      // the ball position itself is the narrowest place: the grid can miss its peak, so climb to it
+                double pk = Peak(tree, o + h * new Vector3d(best % nx, best / nx % ny, best / nx / ny), h);
+                if (pk < alpha) { thin++; continue; }
+            }
+            groups.TryGetValue(g, out var old); groups[g] = (old.n + 1, old.n == 0 ? best : old.node, old.core + (d[c] >= alpha ? 1 : 0));
+            if (d[c] >= alpha + offset && b[c] >= alpha + offset) openCore++;   // (the proof says: never)
         }
         double cell = h * h * h;
         row[key + "changed"] = Math.Round(changed * cell, 3); row[key + "thin"] = Math.Round(thin * cell, 3); row[key + "unreached"] = Math.Round(unreached * cell, 3);
@@ -112,26 +143,27 @@ static class BandProbe
         foreach (var kv in groups.OrderByDescending(p => p.Value.n)) {
             // fringe of space that is open anyway: the coarse grid already proves it
             if (b[kv.Value.node] >= alpha + offset) { open += kv.Value.n * cell; continue; }
-            if (list.Count >= 14) { row[key + "rest"] = Math.Round((double)(row.TryGetValue(key + "rest", out object r0) ? r0 : 0.0) + kv.Value.n * cell, 3); continue; }
+            if (list.Count >= 120) { row[key + "rest"] = Math.Round((double)(row.TryGetValue(key + "rest", out object r0) ? r0 : 0.0) + kv.Value.n * cell, 3); continue; }
             var chain = new List<int>(); for (int c = kv.Value.node; c >= 0; c = parent[c]) chain.Add(c);
             double val = double.MaxValue; var done = new bool[chain.Count];
-            for (int it = 0; it < 6; ++it) {
+            for (int it = 0; it < 12; ++it) {
                 int m = -1; for (int i = 0; i < chain.Count; ++i) if (!done[i] && (m < 0 || d[chain[i]] < d[chain[m]])) m = i;
                 if (m < 0 || d[chain[m]] >= val) break;
                 Vector3d P(int c) => o + h * new Vector3d(c % nx, c / nx % ny, c / nx / ny);
-                Vector3d ctr = P(chain[m]); double half = 1.2 * alpha, hf = alpha / 40; int nf = 2 * (int)(half / hf) + 1; Vector3d of = ctr - hf * (nf / 2) * Vector3d.One;
+                Vector3d ctr = P(chain[m]); double half = 0.5 * alpha, hf = alpha / 100; int nf = 2 * (int)(half / hf) + 1; Vector3d of = ctr - hf * (nf / 2) * Vector3d.One;
                 bool In(int c) { Vector3d v = P(c) - ctr; return Math.Max(Math.Abs(v.x), Math.Max(Math.Abs(v.y), Math.Abs(v.z))) <= half - hf; }
                 int s = m, t = m; while (s + 1 < chain.Count && In(chain[s + 1])) s++; while (t > 0 && In(chain[t - 1])) t--;
                 for (int i = t; i <= s; ++i) done[i] = true;
                 float[] df = Clearance(tree, of, hf, nf, nf, nf); var bf = new float[df.Length]; var pf = new int[df.Length];
                 int F(int c) { Vector3d v = (P(c) - of) / hf; return (int)Math.Round(v.x) + nf * ((int)Math.Round(v.y) + nf * (int)Math.Round(v.z)); }
-                int S = F(chain[s]), T = F(chain[t]);
+                // from the best fine node within one step of each end (an end can lie beside the ridge)
+                int S = Best(df, nf, F(chain[s]), (int)Math.Ceiling(h / hf)), T = Best(df, nf, F(chain[t]), (int)Math.Ceiling(h / hf));
                 Widest(df, nf, nf, nf, 0f, new[] { S }, bf, pf, T);
                 val = Math.Min(val, Math.Max(bf[T], d[chain[m]]));
             }
-            list.Add(new[] { Math.Round(kv.Value.n * cell, 3), Math.Round(b[kv.Value.node] / alpha, 3), Math.Round(val / alpha, 3) });
+            list.Add(new[] { Math.Round(kv.Value.n * cell, 3), Math.Round(b[kv.Value.node] / alpha, 3), Math.Round(val / alpha, 3), Math.Round(kv.Value.core * cell, 3) });
         }
-        row[key + "open"] = Math.Round(open, 3); row[key + "groups"] = list;   // (volume, coarse and refined width of the way in, in alphas)
+        row[key + "open_core"] = Math.Round(openCore * cell, 3); row[key + "open"] = Math.Round(open, 3); row[key + "groups"] = list;   // (volume, coarse and refined width of the way in, in alphas)
     }
 
     // a room with walls of 3 and a square hole of half width w (alpha 10): the known answer is w
