@@ -133,6 +133,7 @@ read(input):
 
 - Nonzero rule as default after the nesting classification of the corpus (16 of 17 inward cases are true designed cavities, #2609 comment 7631373140).
 - A raw input reference (`RawInputReference`, off by default) judges the result against the input itself, not against the library's reading of it; it is not default because an unwelded soup cancels by its own winding number (#1548) and results that only the reading accepts would be refused (#2429). `AcceptInputAsGiven` (on by default) asks it only after every exact attempt failed against the reading, so no result accepted by the reading is lost.
+- `RecoverLostSurface` (opt-in, #3248), after a successful solidify or wrap: `MeshRobustRepairRefusedResult.Choose` compares the first refused exact result with the fallback by the input's own surface, not by the reading: visible samples (64 rays, any of them free) farther than 1e-3 of the diagonal from the result. Conditions and limits: the class comment. Dropped before it: the same choice without the limit on inconsistent orientation (11 of 153 picks clearly worse on random shapes), and the reference of `LosesAPartOrCavity` swapped to the input as given (more harm than help in two registered tests).
 
 ---
 

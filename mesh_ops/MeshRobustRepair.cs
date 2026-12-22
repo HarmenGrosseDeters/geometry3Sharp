@@ -146,6 +146,19 @@ namespace gs
         /// <summary> the result agrees with the input as given only, not with the library's reading of it (AcceptInputAsGiven); for a union of clusters: that of one of them does </summary>
         public bool AcceptedAsGiven { get; private set; }
         /// <summary>
+        /// Opt-in (false, the default; #3248): where the result of a fallback (solidify, alpha wrap) lost surface that can be seen from outside, eg a thin
+        /// wall below the grid, take the first exact result that only the volume checks refused, if it keeps clearly more of that surface, the triangles of the input
+        /// are consistently oriented, and it fills no hollow space that the fallback kept (MeshRobustRepairRefusedResult has the rule and its limits). For open
+        /// inputs whose solid the winding number does not decide. Only where the fallback alone would have succeeded; needs AcceptInputAsGiven (on by default),
+        /// which keeps the refused results. RecoveredLostSurface says that it happened, RepairVolumeIoU is then the agreement measured by the rule.
+        /// A cancel during the choice makes Apply() false
+        /// </summary>
+        public bool RecoverLostSurface = false;
+        /// <summary> the result is an exact one that the volume checks had refused, taken in place of a fallback that lost surface (RecoverLostSurface); for a union of clusters: that of one of them is </summary>
+        public bool RecoveredLostSurface { get; private set; }
+        // (tests, measurements) what the last choice of RecoverLostSurface was made from
+        internal MeshRobustRepairRefusedResult.Report RefusedResultReport;
+        /// <summary>
         /// also a result that lost a connected component of the input (MeshRepairMetrics.LostComponents: a part too small
         /// for the volume IoU, eg a screw of an assembly) is treated like one whose volume differs ("parts of the input lost").
         /// Only with MinVolumeIoU &gt; 0 (0 turns off both). Off by default: on the 430 Thingi10K meshes of
@@ -1541,13 +1554,14 @@ namespace gs
             Mesh = union;
             ClusterCount = clusters.Count;
             clusterStageTerm = stageTerm;
-            UsedExactResolve = UsedSolidify = UsedAlphaWrap = UsedInput = AcceptedAsGiven = false;
+            UsedExactResolve = UsedSolidify = UsedAlphaWrap = UsedInput = AcceptedAsGiven = RecoveredLostSurface = false;
             foreach (MeshRobustRepair c in results) {
                 UsedExactResolve |= c.UsedExactResolve;
                 UsedSolidify |= c.UsedSolidify;
                 UsedAlphaWrap |= c.UsedAlphaWrap;
                 UsedInput |= c.UsedInput;
                 AcceptedAsGiven |= c.AcceptedAsGiven;
+                RecoveredLostSurface |= c.RecoveredLostSurface;
             }
             ResultReason = "";
             return true;
@@ -1771,6 +1785,8 @@ namespace gs
             ResultReason = "not repaired";
             UsedInput = false;
             AcceptedAsGiven = false;
+            RecoveredLostSurface = false;
+            RefusedResultReport = new MeshRobustRepairRefusedResult.Report();
             UsedAlphaWrap = false;
             WrapFilledLoops = WrapFillCandidateLoops = 0;
             AlphaWrapTriangles = 0;
@@ -2110,7 +2126,7 @@ namespace gs
                     wrapEntry = new WrapEntry() { Input = input, SolidifyFrom = solidifyFrom, Reference = reference, SolidifyParts = solidifyParts, LostPartInput = lostPartInput };
                 bool? wrapped = wrap_stage(input, solidifyFrom, reference, solidifyParts);
                 if (wrapped.HasValue)
-                    return wrapped.Value;
+                    return wrapped.Value && recover_lost_surface(input);
             }
             if (solidified == false || CancelF())
                 return false;
@@ -2129,7 +2145,7 @@ namespace gs
             ResultReason = SolidifyReason;
             // a part replaced by a blob or a speck, or an unclean solidify result (eg self-intersections when the wrap is off, failed, or
             // rejected), is not a clean repair (#2733): return false, keeping the result in Mesh and the reason in ResultReason
-            return solidifyCoarse == false && ResultReason == "";
+            return solidifyCoarse == false && ResultReason == "" && recover_lost_surface(input);
         }
 
         // what the alpha wrap stage reads from the stages before it (input of apply_core, the solid the fallbacks start from, the reference, the per-part guard's parts)
@@ -2730,6 +2746,39 @@ namespace gs
             }
             end_phase("as_given");
             return accepted;
+        }
+
+        // RecoverLostSurface: the result of a fallback in Mesh is replaced by the first refused exact result where that is the better one. false only if cancelled
+        bool recover_lost_surface(DMesh3 input)
+        {
+            if (RecoverLostSurface == false)
+                return true;
+            AsGivenCandidate c = asGivenCandidates.Find((x) => x.From != null);
+            if (c == null)
+                return true;
+            RefusedResultReport = MeshRobustRepairRefusedResult.Choose(input, c.Result, Mesh, CancelF);
+            // (the checks Apply() makes of its result at the end, so that none of them refuses this one where the fallback would have passed)
+            bool take = RefusedResultReport.Take
+                && (NoLostPartCheck || MeshRobustRepairLostParts.FirstLost(MeshRobustRepairLostParts.Parts(input), c.Result) == null)
+                && (lostPartInput == null || lost_part(lostPartInput, c.Result) == false)
+                && !(topology_changed(c.From, c.Result) && RejectTopologyChange);
+            if (take) {
+                Mesh = c.Result;
+                RepairVolumeIoU = RefusedResultReport.AgreementExact;
+                RecoveredLostSurface = true;
+                UsedExactResolve = true;
+                UsedSolidify = UsedAlphaWrap = false;
+                ExactResolveReason = "";
+                ExactResolveRounding = c.Rounding;
+                SeparatedRounding = c.Separated;
+                ThinComponentsRemoved = c.Thin;
+                ThinComponentsArea = c.ThinArea * frameAreaBack();
+            } else {
+                TopologyChanged = false;
+                GenusBefore = GenusAfter = double.NaN;
+            }
+            end_phase("recover");
+            return CancelF() == false;
         }
         MeshRepairMetrics.SolidReference inputSolid;
         DMesh3 inputSolidOf;
