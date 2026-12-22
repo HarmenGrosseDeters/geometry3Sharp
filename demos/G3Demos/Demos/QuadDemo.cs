@@ -79,7 +79,6 @@ namespace G3Demos.Demos
                     field.Compute();
                 }
                 qr = new QuadRemesher(input) {
-                    Field = field != null && field.Status == CrossFieldStatus.Success ? field : null,
                     TargetEdgeLength = targetEdge,
                     PureQuads = p.PureQuads,
                     PreserveCreases = p.PreserveCreases && !p.PureQuads,   // the library refuses the combination (InvalidInput): the pure-quad repair does not keep the feature curves

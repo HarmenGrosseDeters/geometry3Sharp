@@ -35,7 +35,7 @@ namespace g3
                 return;
             }
 #if G3_USING_UNITY && (NET_2_0 || NET_2_0_SUBSET)
-            for_each<T>(source, body);
+            ForEach_Sequential<T>(source, body);
 #else
             caller_first_each<T>(source, body);
 #endif
@@ -128,7 +128,7 @@ namespace g3
                 return;
             }
 #if G3_USING_UNITY && (NET_2_0 || NET_2_0_SUBSET)
-            for_each<int>(Interval1i.Range(count), (i) => body(i, localInit()));
+            ForEach_Sequential<int>(Interval1i.Range(count), (i) => body(i, localInit()));
 #else
             try {
                 caller_first_range(0, count, localInit, body);
@@ -149,7 +149,7 @@ namespace g3
                 return;
             }
 #if G3_USING_UNITY && (NET_2_0 || NET_2_0_SUBSET)
-            for_each<int>(Interval1i.Range(count), body);
+            ForEach_Sequential<int>(Interval1i.Range(count), body);
 #else
             try {
                 caller_first_range(0, count, body);
@@ -217,7 +217,7 @@ namespace g3
         static void parallel_range(int from, int count, Action<int> body)
         {
 #if G3_USING_UNITY && (NET_2_0 || NET_2_0_SUBSET)
-            for_each<int>(Interval1i.Range(from, count - from), body);
+            ForEach_Sequential<int>(Interval1i.Range(from, count - from), body);
 #else
             try {
                 caller_first_range(from, count, body);
@@ -230,7 +230,7 @@ namespace g3
         static void parallel_range_local<TLocal>(int from, int count, Func<TLocal> localInit, Action<int, TLocal> body)
         {
 #if G3_USING_UNITY && (NET_2_0 || NET_2_0_SUBSET)
-            for_each<int>(Interval1i.Range(from, count - from), (k) => body(k, localInit()));
+            ForEach_Sequential<int>(Interval1i.Range(from, count - from), (k) => body(k, localInit()));
 #else
             try {
                 caller_first_range(from, count, localInit, body);
@@ -297,7 +297,7 @@ namespace g3
                     // (the workers of the rest start with locals of their own)
                     int from = i;
 #if G3_USING_UNITY && (NET_2_0 || NET_2_0_SUBSET)
-                    for_each<int>(Interval1i.Range(from, count - from), (k) => body(k, localInit()));
+                    ForEach_Sequential<int>(Interval1i.Range(from, count - from), (k) => body(k, localInit()));
 #else
                     try {
                         caller_first_range(from, count, localInit, body);
@@ -710,53 +710,6 @@ namespace g3
 
 #endif
 
-        // parallel for-each that will work on .net 3.5 (maybe?)
-        // adapted from https://www.microsoft.com/en-us/download/details.aspx?id=19222
-        static void for_each<T>( IEnumerable<T> source, Action<T> body )
-        {
-            int numProcs = Environment.ProcessorCount;
-            int remainingWorkItems = numProcs;
-            Exception last_exception = null;
-            using (var enumerator = source.GetEnumerator()) {
-                using (ManualResetEvent mre = new ManualResetEvent(false)) {
-                    // Create each of the work items.
-                    for (int p = 0; p < numProcs; p++) {
-                        ThreadPool.QueueUserWorkItem(delegate {
-                            // Iterate until there's no more work.
-                            while (true) {
-                                // Get the next item under a lock,
-                                // then process that item.
-                                T nextItem;
-                                lock (enumerator) {
-                                    if (!enumerator.MoveNext())
-                                        break;
-                                    nextItem = enumerator.Current;
-                                }
-
-                                // [RMS] added try/catch here because if body() throws an exception
-                                // then one thread breaks out of loop, and somehow we end up hung forever.
-                                // (Maybe the WaitOne() on other threads never finishes?)
-                                // Anyway, we will just hold onto the exception and throw it at the end.
-                                try {
-                                    body(nextItem);
-                                } catch (Exception e) {
-                                    last_exception = e;
-                                    break;
-                                }
-                            }
-                            if (Interlocked.Decrement(ref remainingWorkItems) == 0)
-                                mre.Set();
-                        });
-                    }
-                    // Wait for all threads to complete.
-                    mre.WaitOne();
-                }
-            }
-
-            // pass on last exception thrown by enumerables
-            if (last_exception != null)
-                throw last_exception;
-        }
 
 
     }

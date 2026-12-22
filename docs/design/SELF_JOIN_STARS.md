@@ -1,6 +1,6 @@
 # Self-intersection join of vertex stars (#2230)
 
-`MeshRepairMetrics.SelfIntersections` and its relatives (`HasSelfIntersections`, `SelfIntersectionsAtMost`, `HasNewSelfIntersections`, and so `MeshRobustRepair.NotCleanReason` and the final check of `SolidBooleanPipeline`) find the intersecting triangle pairs of a mesh with a box-tree self-join and the exact pair test. A **vertex of high degree** made that join quadratic. This note is the design of the fix of the vertex-sharing pairs; long thin triangles in general are not in it (section 8).
+`MeshRepairMetrics.SelfIntersections` and its relatives (`HasSelfIntersections`, `SelfIntersectionsAtMost`, `HasNewSelfIntersections`, and so `MeshRobustRepair.NotCleanReason` and the final check of `SolidBooleanPipeline`) find the intersecting triangle pairs of a mesh with a box-tree self-join and the exact pair test. A **vertex of high degree** made that join quadratic. This note is the design of the fix of the vertex-sharing pairs; long thin triangles tilted against the axes are section 9.
 
 ## 1. The problem
 
@@ -53,6 +53,28 @@ The work items are in a fixed order (the tasks of the join of the triangles with
 
 ## 8. Not in this step
 
-- **Long thin triangles in general.** A cylinder with the caps in a zigzag (every vertex of degree at most 6) is as quadratic: 0.2 % of its 93 M box pairs share a vertex. Splitting each triangle in 16 slabs cuts the exact tests 16 times and keeps the traversal quadratic. A tighter volume or a second-level filter is the open question of #2230.
-- **The arrangement's join** (`ExactMeshArrangement.self_pairs`, `touch_only`) and the rounding's per-triangle `Query` (`MeshRoundingRepair`) enumerate the same pairs. They are exact code and need the grouping by deduplicated corner ids and their own review.
+- **Long thin triangles in general** (done for one common direction: section 9). A cylinder with the caps in a zigzag (every vertex of degree at most 6) is as quadratic: 0.2 % of its 93 M box pairs share a vertex. Splitting each triangle in 16 slabs cuts the exact tests 16 times and keeps the traversal quadratic. A tighter volume or a second-level filter is the open question of #2230.
+- **The arrangement's join** (`ExactMeshArrangement.self_pairs`, `touch_only`) and the rounding's per-triangle `Query` (`MeshRoundingRepair`) enumerate the same pairs. Both have the grouping since (`self_pairs_hubs`, `intersecting_pairs_all_hubs`).
 - **An exact sweep** (Shamos and Hoey 1976, with exact predicates of degree 3 or 4 on the sphere around the hub) would certify a clean star without the double prefilter; it is only worth it if the prefilter's candidate count becomes the cost.
+
+## 9. Boxes aligned to the mesh (step 2)
+
+With the stars gone, a fan-capped cylinder that is tilted against the axes is still quadratic: the box of a long thin triangle on the world axes is fat, so cap overlaps cap and wall. The tests missed it because their "37 degrees" was passed in radians, a tilt of 0.65 degrees. `ExactMeshAlignedBoxes` gives the joins boxes on the axes of the solid instead, in the arrangement, the metrics and the rounding with hubs.
+
+- **Same pairs.** The frame is three fixed double vectors. The map to its coordinates is linear, so a common point of two triangles stays common, and boxes that contain the exact image of the corners overlap. The candidates are a superset of the meeting pairs, and the exact pair test decides them as before. The frame need not be orthonormal, and how it is chosen affects speed only.
+- **Margin.** The coordinate and the magnitude s are those of `TriangleSeparatingAxes` (error at most 8 u s + Tiny). The box adds twice that, 16 u s + 2 Tiny, which also covers the rounding of its ends. A value that is not finite gives no boxes: the world boxes are used.
+- **Choice.** From 1024 triangles up. The cost of the join is estimated by counting the overlapping boxes in a sample of 512 triangles, without the pairs that share a corner. World boxes with fewer than about 16 such pairs per triangle stay. The third axis is the direction with the most triangle area, the first that of the long edges of the triangles facing it. The frame is used if it saves a quarter of the sampled pairs. (The area of the boxes is no measure: in a flat disc the box of a cap triangle stays large in every frame, and is flat only in that of the disc.)
+- **Not used** with the partition of outliers (`OutlierBoxPartition`), whose trees and axes are those of the world boxes, nor in the rounding's search without hubs.
+
+Measured (128k triangles, tilted by 37 degrees, 4 cores; results bit-identical):
+
+| case | before | after |
+|---|---|---|
+| `ExactMeshBoolean`, tall fan-capped cylinder minus a box | 19.3 s | 1.6 s |
+| `NotCleanReason` of that cylinder | 15.4 s | 0.42 s |
+| `SolidBooleanPipeline`, the same boolean | 23.7 s | 7.4 s |
+| self-intersection pairs, flat cylinder (`SelfIntersectionBenchmark`) | 9.2 s, 260 M box pairs | 0.08 s, 0.6 M |
+
+Spheres of 84k to 1.6M triangles take the same time as before. What is left of the pipeline is another quadratic step, `DMesh3.CompactCopy`, whose edge search scans the list of the hub.
+
+Limits: one frame fits one direction. The union of two cylinders with different tilts is as slow as before (64k triangles: 24 s, half of it rounding). Where the outlier partition is active it decides, so the zigzag cylinder of the benchmark, whose partition activates, does not gain (3 s), while a tall one takes 0.03 s. Tests: `AlignedBoxesTests`, `TiltedFanSelfJoinTests`.
