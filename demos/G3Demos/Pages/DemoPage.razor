@@ -103,6 +103,10 @@
                     </select></label>
                 <label>Concavity threshold: @dcp.Concavity.ToString("F2", CultureInfo.InvariantCulture)
                     <input id="decomp-value" type="range" min="0.08" max="0.2" step="0.02" @bind="dcp.Concavity" @bind:event="onchange" @bind:after="Changed" /></label>
+                <label class="check"><input id="decomp-merge" type="checkbox" @bind="dcp.Merge" @bind:after="Changed" /> merge pass (slow on large concave meshes)</label>
+                @if (SlowUpload()) {
+                    <div class="upload-info warn">@uploadedA.Mesh.TriangleCount triangles: click Run when ready. A concave mesh of this size can take minutes, and the page does not respond meanwhile. Unticking the merge pass makes it much faster.</div>
+                }
                 <label>Max pieces: @dcp.MaxHulls
                     <input type="range" min="4" max="16" step="4" @bind="dcp.MaxHulls" @bind:event="onchange" @bind:after="Changed" /></label>
                 <label class="check"><input type="checkbox" @bind="dcp.ShowHulls" @bind:after="Changed" /> Show the convex hulls instead of the parts</label>
@@ -937,7 +941,7 @@
         if (uploadedA.IsValid) {
             if (uploadedA.IsLarge) autoRun = false;
             SelectUploadedForCurrentTab();
-            if (autoRun) await RunNow();
+            if (autoRun && !SlowUpload()) await RunNow();
         }
         StateHasChanged();
     }
@@ -987,6 +991,9 @@
         if (tbp.Scene == "uploaded") tbp.Scene = "pin";
         if (top.Scene == "uploaded") top.Scene = "hill";
         if (crp.Shape == "uploaded") crp.Shape = "sphere";
+        if (swp.Scene == "uploaded") swp.Scene = "mink-box";
+        if (dcp.Shape == "uploaded") dcp.Shape = "lbracket";
+        if (cop.Scene == "uploaded") cop.Scene = "cut-lbracket";
     }
 
     void SelectUploadedForCurrentTab()
@@ -1043,9 +1050,13 @@
         }
     }
 
+    // a run that blocks the page for minutes starts only from the Run button
+    bool SlowUpload() => tab == "decomp" && dcp.Shape == "uploaded" && uploadedA?.Mesh != null
+        && uploadedA.Mesh.TriangleCount > DecompParams.SlowUploadTriangles;
+
     async Task Changed()
     {
-        if (!autoRun) return;
+        if (!autoRun || SlowUpload()) return;
         if (busy) { pending = true; return; }
         await RunNow();
     }

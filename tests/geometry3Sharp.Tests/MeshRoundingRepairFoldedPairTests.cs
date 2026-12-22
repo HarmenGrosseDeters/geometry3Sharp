@@ -28,10 +28,10 @@ namespace geometry3Sharp.Tests
             return m;
         }
 
-        static MeshRoundingRepair Repair(DMesh3 m, bool allow = true, System.Func<int, bool> isFixed = null, HashSet<long> locked = null)
+        static MeshRoundingRepair Repair(DMesh3 m, bool allow = true, System.Func<int, bool> isFixed = null, HashSet<long> locked = null, double bound = 1)
         {
             var r = new MeshRoundingRepair(m) { SharedPositionsTouch = true, FixedHard = true, FixedVertexF = isFixed ?? (v => true), LockedEdgeF = (a, b) => true,
-                RemoveTinyComponents = false, AllowZeroVolumePocketRemoval = allow, LockedEdges = locked };
+                RemoveTinyComponents = false, AllowZeroVolumePocketRemoval = allow, LockedEdges = locked, MaxDisplacement = bound };
             r.Apply();
             return r;
         }
@@ -60,6 +60,21 @@ namespace geometry3Sharp.Tests
             Assert.True(m.FindEdge(X, Y) >= 0);
         }
 
+        // the area of the pair is covered by nothing else once it is gone: its distance to what stays is drift, so a fold larger than the bound stays (#3250)
+        [Fact]
+        public void AFoldLargerThanTheBound_Stays()
+        {
+            DMesh3 m = Fold(Similarity.Identity);
+            string before = Key(m);
+            MeshRoundingRepair r = Repair(m, bound: new MeshRoundingRepair(m).MaxDisplacement);
+            Assert.Equal(1, r.RemainingIntersections);
+            Assert.Equal(0, r.ZeroLengthEdgesMerged);
+            Assert.Equal(before, Key(m));
+            r = Repair(m);
+            Assert.Equal(0, r.RemainingIntersections);
+            Assert.InRange(r.MaxDrift, 1.329, 1.33);
+        }
+
         [Fact]
         public void Off_TheFoldStays()
         {
@@ -82,7 +97,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1, r.InitialIntersections);
             Assert.Equal(0, r.RemainingIntersections);
             Assert.Equal(1, r.ZeroLengthEdgesMerged);
-            Assert.Equal(0.0, r.MaxDrift);
+            Assert.InRange(r.MaxDrift / s.Scale, 1.328, 1.33);     // (no point moves; the distance is the height of the fold above what stays, #3250)
             Assert.Equal(8, m.TriangleCount);
             Assert.Equal(6, m.VertexCount);
             foreach (int v in m.VertexIndices()) Assert.Equal(before.GetVertex(v), m.GetVertex(v));

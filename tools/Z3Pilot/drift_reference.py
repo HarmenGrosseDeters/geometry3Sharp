@@ -37,7 +37,10 @@ replayed with fractions outside Z3; UNKNOWN never counts):
 MUTANTS of the rule (C) are searched for a counterexample the same way; each one found is pinned in
 test_drift_reference.py and replayed there with fractions.
 """
+import functools
 import itertools
+import os
+import pathlib
 import re
 from fractions import Fraction
 
@@ -913,6 +916,7 @@ RULE_METHODS = [
         }"""),
     ('void commit_drift(', r"""void commit_drift()
         {
+            commit_partners();
             if (editMoves) {
                 if (check) {
                     for (int i = 0; i < added.Count; ++i) {
@@ -984,6 +988,174 @@ RULE_METHODS = [
         }"""),
 ]
 
+# the merge of a zero-length edge (#3250), whole: the lists of the edit (every triangle of a and of the pairs at b removed, the others added again), the
+# link test and the bound of what it leaves uncovered, with its helpers. The proof is in SAFE_ROUNDING_D1_DRIFT.md, section 3.4
+MERGE_METHODS = [
+    ('bool try_merge_zero_length(', """bool try_merge_zero_length(int a, int b)
+        {
+            if (LockedEdges != null || RuleLockedEdges != null) {
+                foreach (int x in Mesh.VtxVerticesItr(a))
+                    if ((LockedEdges != null && LockedEdges.Contains(LockedKey(a, x))) || (RuleLockedEdges != null && RuleLockedEdges.Contains(LockedKey(a, x))))
+                        return false;
+            }
+            begin_edit();
+            var ta = new List<int>(Mesh.VtxTrianglesItr(a));
+            var taSet = new HashSet<int>(ta);
+            foreach (int t in ta) removed.Add(t);
+            var candidates = new List<Index3i>();
+            foreach (int t in ta) {
+                Index3i tv = Mesh.GetTriangle(t);
+                var n = new Index3i(tv.a == a ? b : tv.a, tv.b == a ? b : tv.b, tv.c == a ? b : tv.c);
+                if (n.a == n.b || n.b == n.c || n.c == n.a) continue;
+                candidates.Add(n);
+            }
+            var dead = new bool[candidates.Count];
+            var existingDead = new HashSet<int>();
+            for (int i = 0; i < candidates.Count; ++i) {
+                Index3i n = candidates[i];
+                int k = n.a == b ? 0 : n.b == b ? 1 : 2;
+                int exy = Mesh.FindEdge(n[(k + 1) % 3], n[(k + 2) % 3]);
+                if (exy < 0) continue;
+                Index2i xt = Mesh.GetEdgeT(exy);
+                foreach (int t in new[] { xt.a, xt.b }) {
+                    if (t == DMesh3.InvalidID || taSet.Contains(t) || existingDead.Contains(t)) continue;
+                    Index3i tv = Mesh.GetTriangle(t);
+                    if (tv.a == b || tv.b == b || tv.c == b) { dead[i] = true; existingDead.Add(t); break; }
+                }
+            }
+            if (LockedEdges != null || RuleLockedEdges != null) {
+                foreach (int t in existingDead) {
+                    Index3i tv = Mesh.GetTriangle(t);
+                    for (int k = 0; k < 3; ++k) {
+                        long key = LockedKey(tv[k], tv[(k + 1) % 3]);
+                        if ((LockedEdges != null && LockedEdges.Contains(key)) || (RuleLockedEdges != null && RuleLockedEdges.Contains(key)))
+                            return false;
+                    }
+                }
+            }
+            foreach (int t in existingDead) removed.Add(t);
+            for (int i = 0; i < candidates.Count; ++i)
+                if (dead[i] == false) { added.Add(candidates[i]); addedFrom.Add(-1); }
+            if (added.Count == 0) return false;
+            {
+                var next = new Dictionary<int, int>();
+                int links = 0;
+                bool ok = true;
+                void Link(Index3i t) {
+                    int k = t.a == b ? 0 : t.b == b ? 1 : 2;
+                    int u = t[(k + 1) % 3], v = t[(k + 2) % 3];
+                    ++links;
+                    if (next.ContainsKey(u)) ok = false; else next[u] = v;
+                }
+                foreach (int t in Mesh.VtxTrianglesItr(b))
+                    if (taSet.Contains(t) == false && existingDead.Contains(t) == false) Link(Mesh.GetTriangle(t));
+                foreach (Index3i t in added) Link(t);
+                if (ok) {
+                    int start = -1;
+                    foreach (var kv in next) { start = kv.Key; break; }
+                    int cur = start, steps = 0;
+                    do {
+                        if (next.TryGetValue(cur, out int nx) == false) { ok = false; break; }
+                        cur = nx; ++steps;
+                    } while (cur != start && steps <= links);
+                    if (ok && steps != links) ok = false;
+                }
+                if (ok == false) return false;
+            }
+            double uncovered = 0;
+            foreach (int t in existingDead) {
+                Index3i tv = Mesh.GetTriangle(t);
+                int k = tv.a == b ? 0 : tv.b == b ? 1 : 2;
+                int x = tv[(k + 1) % 3], y = tv[(k + 2) % 3];
+                uncovered = Math.Max(uncovered, RemovedFoldDistance(Mesh.GetVertex(b), Mesh.GetVertex(x), Mesh.GetVertex(y), added_has_edge(b, x), added_has_edge(b, y)));
+            }
+            foreach (int t in ta) {
+                Index3i tv = Mesh.GetTriangle(t);
+                if (tv.a != b && tv.b != b && tv.c != b) continue;
+                int x = tv.a != a && tv.a != b ? tv.a : tv.b != a && tv.b != b ? tv.b : tv.c;
+                bool inPair = false;
+                foreach (int p in existingDead) {
+                    Index3i pv = Mesh.GetTriangle(p);
+                    if (pv.a == x || pv.b == x || pv.c == x) inPair = true;
+                }
+                if (inPair == false && added_has_edge(b, x) == false)
+                    uncovered = Math.Max(uncovered, Mesh.GetVertex(b).Distance(Mesh.GetVertex(x)));
+            }
+            if (improves(0, uncovered, true) == false)
+                return false;
+            Vector3d pa = Mesh.GetVertex(a);
+            var old = new List<Index3i>();
+            var references = save_references(removed);
+            foreach (int t in removed) { old.Add(Mesh.GetTriangle(t)); remove_triangle(t); }
+            var tids = new List<int>();
+            foreach (Index3i t in added) {
+                int tid = Mesh.AppendTriangle(t.a, t.b, t.c);
+                if (tid < 0) {
+                    foreach (int u in tids) remove_triangle(u);
+                    for (int j = 0; j < old.Count; ++j) {
+                        int back = Mesh.AppendTriangle(old[j].a, old[j].b, old[j].c);
+                        if (back >= 0) { mark_dirty(back); restore_reference(back, references[j]); }
+                    }
+                    return false;
+                }
+                tids.Add(tid);
+                mark_dirty(tid);
+            }
+            if (Mesh.GetVtxEdgeCount(a) == 0) {
+                if (atPosition != null) position_remove(a, pa);
+                Mesh.RemoveVertex(a);
+            }
+            foreach (Index3i t in old)
+                for (int k = 0; k < 3; ++k)
+                    if (t[k] != a && Mesh.IsVertex(t[k]) && Mesh.GetVtxEdgeCount(t[k]) == 0) {
+                        if (atPosition != null) position_remove(t[k], Mesh.GetVertex(t[k]));
+                        Mesh.RemoveVertex(t[k]);
+                    }
+            touched.Add(b);
+            addedIds.AddRange(tids);
+            commit_drift();
+            ZeroLengthEdgesMerged++;
+            return true;
+        }"""),
+    ('bool added_has_edge(', """bool added_has_edge(int u, int v)
+        {
+            foreach (Index3i t in added)
+                if ((t.a == u || t.b == u || t.c == u) && (t.a == v || t.b == v || t.c == v))
+                    return true;
+            return false;
+        }"""),
+    ('static double RemovedFoldDistance(', """static double RemovedFoldDistance(Vector3d b, Vector3d x, Vector3d y, bool keepX, bool keepY)
+        {
+            double d = Math.Max(b.Distance(x), b.Distance(y));
+            if (keepX)
+                d = Math.Min(d, segment_distance(y, b, x));
+            if (keepY)
+                d = Math.Min(d, segment_distance(x, b, y));
+            if (keepX && keepY)
+                d = Math.Min(d, Math.Min(0.5 * x.Distance(y), segment_distance(b, x, y)));
+            return d;
+        }"""),
+    ('static double segment_distance(', """static double segment_distance(Vector3d p, Vector3d a, Vector3d b)
+        {
+            Vector3d ab = b - a;
+            double l2 = ab.LengthSquared;
+            double t = (l2 > 0) ? MathUtil.Clamp((p - a).Dot(ab) / l2, 0, 1) : 0;
+            return p.Distance(a + t * ab);
+        }"""),
+]
+
+
+
+
+@functools.lru_cache(maxsize=None)
+def _library_files():
+    """every C# file of the repository but the tests and the build output"""
+    found = []
+    for folder, sub, names in os.walk(ROOT):
+        sub[:] = [x for x in sub if x not in ('tests', 'bin', 'obj') and not x.startswith('.')]
+        found += [pathlib.Path(folder) / n for n in names if n.endswith('.cs')]
+    return sorted(found)
+
 
 def source_contract():
     """The code against the rule: the facts the note's lemma assumes (section 3.4: one place writes positions, only
@@ -1000,14 +1172,40 @@ def source_contract():
     # the displacement edits are try_move and try_collapse: only they propose a moved vertex
     proposals = re.findall(r'movedV = (\w+); movedPos = (\w+);( vanishing = \w+;)?', text)
     # (the joint move, try_move_pair, and its cheap pre-test pair_removes_bad, propose two: u at pu and w at pw)
+    # (and two test hooks, HubIndexQueryForTests and StarApartForTests, checked below: ('moved', 'movedTo') and a second ('v', 'p'),
+    # each with its restore)
     if sorted(proposals) != sorted([('b', 'p', ' vanishing = a;'), ('v', 'p', ''), ('saveV', 'savePos', ''),
-                                    ('saveV', 'savePos', ''), ('u', 'pu', ''), ('u', 'pu', '')]):
+                                    ('saveV', 'savePos', ''), ('u', 'pu', ''), ('u', 'pu', ''),
+                                    ('moved', 'movedTo', ''), ('saveV', 'savePos', ''), ('v', 'p', ''), ('sv', 'sp', '')]):
         raise ValueError('an edit other than try_move, try_collapse and try_move_pair proposes a moved vertex; review '
                          'drift_reference.py')
     # (every other write of movedV2 clears it, or restores what improves and near saved)
-    if sorted(re.findall(r'movedV2 = (-?\w+)', text)) != sorted(['-1'] * 7 + ['save2', 'saveV2', 'saveV2', 'w', 'w']):
+    if sorted(re.findall(r'movedV2 = (-?\w+)', text)) != sorted(['-1'] * 9 + ['save2'] * 2 + ['saveV2'] * 4 + ['w', 'w', 'moved2']):
         raise ValueError('a second moved vertex is proposed elsewhere than try_move_pair and its pre-test; review '
                          'drift_reference.py')
+    # the test hooks propose a vertex to ask a query and restore it in a finally; no library file calls them
+    for hook, propose, query, restore in (
+            ('HubIndexReason HubIndexQueryForTests(', 'movedV = moved; movedPos = movedTo; movedV2 = moved2; movedPos2 = movedTo2;',
+             'hub_index_neighbours(', 'movedV = saveV; movedPos = savePos; movedV2 = saveV2; movedPos2 = savePos2;'),
+            ('bool StarApartForTests(', 'movedV = v; movedPos = p;', 'return star_apart(', 'movedV = sv; movedPos = sp;')):
+        body = norm(_method(text, hook))
+        name = hook[hook.index(' ') + 1:]
+        at = [body.find(norm(x)) for x in (propose, 'try {', query, '} finally {' + restore)]
+        if -1 in at or at != sorted(at) or not body.endswith(norm('} finally {' + restore + '}}')) or any(
+                w in body for w in ('set_vertex(', 'improves(', 'commit_drift(', 'Mesh.Set', 'begin_edit(')):
+            raise ValueError(name + ' does more than ask a query about a proposed vertex; review drift_reference.py')
+        calls = sum(f.read_text(encoding='utf-8-sig').count(name) for f in _library_files())
+        if calls != 1:
+            raise ValueError(name + ' is called by the library; review drift_reference.py')
+    # the queries that look at the mesh without the proposal clear both proposed vertices and put them back, on every path:
+    # nothing between returns or throws, and nothing there writes a position or an edit's list
+    for method, count in (('void sync_near(', 1), ('int near_core(', 1)):
+        body = norm(_method(text, method))
+        inside = re.findall(norm('int save = movedV, save2 = movedV2; movedV = movedV2 = -1;').replace('+', r'\+')
+                            + '(.*?)' + norm('movedV = save; movedV2 = save2;'), body)
+        if len(inside) != count or any(w in inside[0] for w in ('return', 'throw', 'movedPos=', 'movedV=', 'set_vertex(', 'Mesh.Set',
+                                                                'removed.', 'added.', 'vanishing=')):
+            raise ValueError(method + ' does not restore the proposed vertices on every path; review drift_reference.py')
     # a move removes and re-adds every triangle of the moved vertex, corner for corner
     move = norm(_method(text, 'bool try_move('))
     if norm("""foreach (int t in Mesh.VtxTrianglesItr(v)) {
@@ -1102,22 +1300,80 @@ def source_contract():
 		}""") not in norm(vec):
         raise ValueError('Vector3d.Distance changed; review the rounding model of drift_reference.py')
     # the rule: the bounds, the proposal, the ghosts and the commit, as written
-    for signature, expected in RULE_METHODS:
+    for signature, expected in RULE_METHODS + MERGE_METHODS:
         if signature not in text:
             raise ValueError(signature + ' is gone; review drift_reference.py')
         if norm(_method(text, signature)) != norm(expected):
             raise ValueError(signature + ' changed; review it against the rule and update RULE_METHODS in drift_reference.py')
-    if text.count('within_bound(') != 2 or text.count('proposed_drift(') != 2 or text.count('commit_drift();') != 7:
+    if text.count('within_bound(') != 2 or text.count('proposed_drift(') != 2 or text.count('commit_drift();') != 8:
         raise ValueError('within_bound, proposed_drift or commit_drift is called elsewhere; review drift_reference.py')
-    # improves: the drift is the first thing checked, with the bound of the edit's component
-    improves = norm(_method(text, 'bool improves('))
+    # improves: a refusal of folding edits (it only reads, and can only refuse), then improves_core, which checks the drift
+    # first, with the bound of the edit's component; what follows only records an accept for the partner lists and the diagnostics
+    if norm(_method(text, 'bool improves(')) != norm("""bool improves(double displacement = 0, double surface = 0, bool hasSurface = false, bool removesContact = false)
+        {
+            recordPending = false;
+            recordPairs.Clear();
+            lastEvalCached = false;
+            rejectedBy = RejectNoGain;
+            if (RejectFoldingEdits && edit_adds_down_facing()) {
+                FoldEditsRejected++;
+                return false;
+            }
+            bool accepted = improves_core(displacement, surface, hasSurface, removesContact);
+            if (diagRec != null)
+                diag_note(accepted);
+            if (accepted && lastEvalCached)
+                CachedAccepts++;
+            if (accepted && usePartners && Script == null) {
+                recordPending = true;
+                recordAt = meshEdits;
+            }
+            return accepted;
+        }""") or norm(re.sub(r'//[^\n]*', '', text)).count('improves_core(') != 2:
+        raise ValueError('improves: more than improves_core decides an accept; review drift_reference.py')
+    core = norm(_method(text, 'bool improves_core('))
     accept = norm("""double step = hasSurface ? surface : displacement;
             double bound = removed.Count > 0 ? maxLength_of(Mesh.GetTriangle(removed[0]).a) : double.NaN;
-            if (within_bound(proposed_drift(step), bound) == false)
-                return false;""")
-    if not improves.startswith(norm('bool improves(double displacement = 0, double surface = 0, bool hasSurface = false, '
-                                    'bool removesContact = false)') + '{' + accept):
+            if (within_bound(proposed_drift(step), bound) == false) {
+                rejectedBy = RejectDrift;
+                return false;
+            }""")
+    if not core.startswith(norm('bool improves_core(double displacement, double surface, bool hasSurface, bool removesContact)') + '{' + accept):
         raise ValueError('improves: the drift is not checked first, or not by proposed_drift; review drift_reference.py')
+    # every edit names the bound of its step (E2 of a generic edit): a new edit, or another bound, needs its own proof. The merge
+    # of a zero-length edge passed 0 here although the pair it removes leaves its area uncovered (#3250)
+    calls = re.findall(r'(?<!bool )\bimproves\((.*)\)(?: == false\)|;)', re.sub(r'//[^\n]*', '', text))
+    if sorted(calls) != sorted(['Math.Max(p.Distance(Mesh.GetVertex(a)), p.Distance(Mesh.GetVertex(b)))', '0, surface, true', '0, surface, true',
+                                '0, 2 * w, true', '0, surface, true, true', 'p.Distance(Mesh.GetVertex(v)), removesContact: removesContact',
+                                'Math.Max(pu.Distance(Mesh.GetVertex(u)), pw.Distance(Mesh.GetVertex(w)))', '0, uncovered, true']):
+        raise ValueError('an edit, or the bound of its step, changed; prove the bound and review drift_reference.py')
+    for edit, bound in (('bool try_flip(', """double crossing = 2 * segments_distance(pa, pb, pc, pd);
+            double general = Math.Max(Math.Min(triangle_distance_bound(pc, pa, pb, pd), triangle_distance_bound(pd, pa, pb, pc)),
+                Math.Min(triangle_distance_bound(pa, pc, pd, pb), triangle_distance_bound(pb, pd, pc, pa)));
+            double surface = Math.Min(crossing, general);
+            if (surface > 0 && flat_convex(pa, pb, pc, pd))
+                surface = 0;
+            if (improves(0, surface, true) == false)"""),
+                        ('bool try_zip(', """double surface = 2 * Math.Max(segment_distance(pos(c), pa, pos(b)), segment_distance(pos(d), pa, pos(b)));
+            if (improves(0, surface, true) == false)"""),
+                        ('bool try_remove_vertex(', """double surface = Math.Max(pos(u).Distance(dist.TriangleClosest), dist.Get());
+            if (improves(0, surface, true, true) == false)""")):
+        if norm(bound) not in norm(_method(text, edit)):
+            raise ValueError(edit + ' charges another bound of its step; prove it and review drift_reference.py')
+    # the merge is called only for two vertices at the same position (then every added triangle is where the one it renames was)
+    # (in try_collapse, and for the third corners of a folded pair in try_remove_folded_pair, #2904)
+    folded = norm(_method(text, 'bool try_remove_folded_pair('))
+    if (norm('IsZeroLengthContraction(Mesh.GetVertex(a), Mesh.GetVertex(b), p) && try_merge_zero_length(a, b)') not in collapse
+            or text.count('try_merge_zero_length(') != 4
+            or norm('if (d < 0 || c == d || Mesh.GetVertex(c) != Mesh.GetVertex(d))') not in folded
+            or norm('return try_merge_zero_length(c, d) || try_merge_zero_length(d, c);') not in folded
+            or 'return p == pb && pa == p;' not in _method(text, 'static bool IsZeroLengthContraction(')):
+        raise ValueError('try_merge_zero_length is not limited to a zero-length edge; review drift_reference.py')
+    # the partner lists (a cache of intersecting pairs, updated at a commit) hold none of the drift records and write no mesh
+    writes = r'\bMesh\.(Set|Append|Remove|Insert|Split|Collapse|Flip|Compact|Reverse|Merge|Clear)|\b(refAnchor|refCarry|ghostsAt|edit[A-Z]\w*|moved\w+|vanishing)\b'
+    for method in ('void commit_partners(', 'void add_partner(', 'int find_triangle('):
+        if re.search(writes, re.sub(r'//[^\n]*', '', _method(text, method))):
+            raise ValueError(method + ' touches the drift records or the mesh; review drift_reference.py')
     # no move is proposed past the evaluation limit (before, a shortcut computed its drift with a second copy of the
     # rule, move_bound): every drift an edit is judged by, or SmallestRejectedDrift reports, comes from proposed_drift
     if norm('if (stopped) return false; begin_edit();') not in norm(_method(text, 'bool try_move(')) or 'move_bound' in text:
@@ -1131,7 +1387,8 @@ def source_contract():
                          'drift_reference.py')
     # every generic edit names its added triangles before commit_drift
     for edit, ids in (('bool try_flip(', 'addedIds.Add(et.a); addedIds.Add(et.b);'), ('bool try_zip(', 'addedIds.AddRange(tids);'),
-                      ('bool zip_strip(', 'addedIds.AddRange(tids);'), ('bool try_remove_vertex(', 'addedIds.Add(tid);')):
+                      ('bool zip_strip(', 'addedIds.AddRange(tids);'), ('bool try_remove_vertex(', 'addedIds.Add(tid);'),
+                      ('bool try_merge_zero_length(', 'addedIds.AddRange(tids);')):
         body = norm(_method(text, edit))
         if norm(ids + 'commit_drift();') not in body:
             raise ValueError(edit + ' does not set the ids of its added triangles before commit_drift; review '
@@ -1141,7 +1398,7 @@ def source_contract():
     # (Apply itself only reads the mesh, for the volume before and after, around apply, which holds the repair)
     if norm(_method(text, 'public bool Apply(')) != norm("""public bool Apply()
         {
-            Vector3d centre = gs.MeshRepairMetrics.TriangleBounds(Mesh).Center;
+            Vector3d centre = triangle_bounds().Center;
             VolumeBefore = signed_volume(centre);
             ComponentsBefore = null;
             ComponentOfVertexBefore = null;
@@ -1152,17 +1409,16 @@ def source_contract():
             } finally {
                 VolumeAfter = signed_volume(centre);
             }
-        }""") or text.count('apply()') != 2:
+        }""") or re.sub(r'//[^\n]*', '', text).count('apply()') != 2:
         raise ValueError('Apply: more than the two volumes and the component records around apply, or apply is called elsewhere; review drift_reference.py')
     # the component records of SolidBooleanPipeline (RecordComponents, #1488) only read the mesh
     if re.search(r'\bMesh\s*=[^=]|\bMesh\.(Set|Append|Remove|Insert|Split|Collapse|Flip|Compact|Reverse|Merge|Clear)',
                  _method(text, 'void record_components(')):
         raise ValueError('record_components writes to the mesh before the records start; review drift_reference.py')
-    if norm(_method(text, 'double signed_volume(')) != norm("""double signed_volume(Vector3d c)
-        {
-            return MeshMeasurements.VolumeArea(Mesh, Mesh.TriangleIndices(), (v) => Mesh.GetVertex(v) - c).x;
-        }"""):
-        raise ValueError('signed_volume changed: it must only read the mesh; review drift_reference.py')
+    # (the volume and the box, in blocks: they only read the mesh)
+    for method in ('double signed_volume(', 'double volume_block(', 'AxisAlignedBox3d triangle_bounds('):
+        if re.search(writes + r'|\bMesh\s*=[^=]|\bapply\(', re.sub(r'//[^\n]*', '', _method(text, method))):
+            raise ValueError(method + ' changed: it must only read the mesh; review drift_reference.py')
     apply = norm(_method(text, 'bool apply('))
     if norm("""refAnchor = new Vector3d[3 * Mesh.MaxTriangleID];
             refCarry = new double[Mesh.MaxTriangleID];

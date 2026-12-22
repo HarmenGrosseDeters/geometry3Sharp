@@ -1,0 +1,89 @@
+"""The two registered numbers of #3248 in census_stage3.py, and the sample selection of fetch_thingi10k.py."""
+import csv
+import os
+import sys
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import census_stage3 as census      # noqa: E402
+import fetch_thingi10k as fetch     # noqa: E402
+
+
+def row(i, printable=True, reason="", overall="Pass", left_out="", **more):
+    return {"model_id": str(i), "printable": printable, "not_printable_reason": reason, "overall": overall, "left_out": left_out,
+            "thin_area_solid_100mm": 0.0, "thin_area_solid_200mm": 0.0, **more}
+
+
+class PrintableSectionTests(unittest.TestCase):
+    def test_left_out_files_leave_the_denominator_and_missing_rows_do_not(self):
+        rows = [row(1), row(2, overall="Pass:ReducedWall"), row(3, False, "shape_lost", "Fail"), row(4, False, "load", "Fail", "flat")]
+        text = census.printable_section(rows, ["5"])
+        self.assertIn("**A, printable as a solid part: 2 / 4 = 50.0 %", text)
+        self.assertIn("B, whole chain `Pass` (hollow, drain holes, toolpaths): 1 / 4", text)
+        self.assertIn("Left out: 1 (flat 1; IDs 4); A over all files: 2 / 5", text)
+        self.assertIn("| `no_row` | 1 | 25.0 %", text)
+
+    def test_unusable_share_counts_models_without_any_hole(self):
+        # no hole placed: the drain step is skipped, the row is Unusable
+        rows = [row(i, overall="Unusable", drain_status="Skip", cavities=1, usability_issues=["no_hole_position"]) for i in range(3)]
+        rows += [row(8, drain_status="Pass", cavities=1), row(9, overall="Refused:TooThin", drain_status="Skip")]
+        self.assertIn("`Unusable`: 3 of 4 that reached the drain step", census.printable_section(rows, []))
+
+    def test_stricter_readings_only_take_models_away(self):
+        text = census.printable_section([row(1, thin_feature=True), row(2, thin_feature=False, parts_off_bed=1), row(3, False, "load", thin_feature=False)], [])
+        self.assertIn("on a large part, from thick material): 1 / 3", text)
+        self.assertIn("(they need supports): 1 / 3", text)
+        self.assertIn("solid part: 2 / 3", text)
+
+    def test_a_solid_only_run_shows_no_chain_rate(self):
+        text = census.printable_section([row(1, overall="Skip"), row(2, False, "repair:failed", "Fail")], [])
+        self.assertIn("1 / 2", text)
+        self.assertNotIn("whole chain", text.lower())
+
+    def test_other_scale_readings_change_the_thickness_only(self):
+        thin = row(1, False, "too_thin", thin_area_solid_200mm=0.0, thin_area_solid_100mm=0.2)
+        self.assertTrue(census.printable_at(thin, "thin_area_solid_200mm"))
+        self.assertFalse(census.printable_at(thin, "thin_area_solid_100mm"))
+        self.assertFalse(census.printable_at(row(2, False, "shape_lost"), "thin_area_solid_200mm"))
+        self.assertFalse(census.printable_at(row(3, thin_area_solid_100mm=0.06), "thin_area_solid_100mm"))
+        self.assertFalse(census.printable_at(row(4, False, "repair:failed", thin_area_solid_100mm=None), "thin_area_solid_100mm"))
+
+    def test_wilson_interval(self):
+        lo, hi = census.wilson(540, 600)     # 90 %: the published value is 0.8734 to 0.9216
+        self.assertAlmostEqual(lo, 0.8734, 3)
+        self.assertAlmostEqual(hi, 0.9216, 3)
+
+    def test_thin_limit_is_the_one_of_the_check(self):
+        with open(os.path.join(HERE, "../src/PrintPrep.Core/Checks/PrintableCheck.cs"), encoding="utf-8") as f:
+            self.assertIn("MaxThinArea = %s;" % census.MAX_THIN_AREA, f.read())
+
+
+class SampleTests(unittest.TestCase):
+    def test_a_longer_random_sample_starts_with_the_shorter_one(self):
+        files = {str(k): f"raw_meshes/{k}.stl" for k in range(50)}
+        a, b = fetch.build_random_sample(files, 1, 10), fetch.build_random_sample(dict(reversed(files.items())), 1, 30)
+        self.assertEqual(a, b[:10])
+        self.assertEqual(len({r[0] for r in b}), 30)
+
+    def test_shards_cover_the_selection_once(self):
+        rows = list(range(100))
+        parts = [fetch.select(rows, 10, 25, s, 4) for s in range(4)]
+        self.assertEqual(sorted(sum(parts, [])), list(range(10, 35)))
+        self.assertEqual(fetch.select(rows, 0, 0, 0, 1), rows)
+
+    def test_ids_select_known_models_only(self):
+        rows = [(str(i), "p", "random") for i in range(9)]
+        self.assertEqual([r[0] for r in fetch.select(rows, 0, 5, 0, 1, ["7", "2", "7"])], ["7", "2"])
+        with self.assertRaises(SystemExit):
+            fetch.select(rows, 0, 5, 0, 1, ["77"])
+
+    def test_the_committed_sample_has_no_duplicate(self):
+        with open(os.path.join(HERE, "../data/random_order.csv"), encoding="utf-8") as f:
+            rows = list(csv.DictReader(f))
+        self.assertEqual(len({r["file_id"] for r in rows}), 10000)
+        self.assertEqual({r["stratum"] for r in rows}, {"random"})
+
+
+if __name__ == "__main__":
+    unittest.main()
