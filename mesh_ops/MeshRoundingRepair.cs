@@ -1195,6 +1195,7 @@ namespace g3
             JointSearchProposals = 0;
             ConflictMoves = 0;
             ConflictSearchProposals = 0;
+            InitialCrossedContacts = RemainingCrossedContacts = ContactOrderMoves = 0;
             JointProbes = 0;
             PositionSearchProposals = 0;
             MaxDrift = 0;
@@ -1480,6 +1481,9 @@ namespace g3
             if (ConflictSearch && NoConflictSearchOnThisThread == false && MaxPasses > 0 && stopped == false
                 && (pairs.Count > 0 || (InitialFalseContacts > 0 && false_contacts().Count > 0)))
                 conflict_stage(ref pairs, ref bad);
+            // edges where the solid touches itself with the sheets crossed in the edge: only in a result that is clean otherwise
+            if (PointIdF != null && atPosition != null && pairs.Count == 0 && bad.Count == 0 && stopped == false && false_contacts().Count == 0)
+                contact_order_stage();
             // (a measurement never asked for: dropped with its copy; with CheckOnThisThread taken now and compared)
             if (check)
                 measure_now();
@@ -5103,7 +5107,7 @@ namespace g3
                 foreach (int u in there)
                     if (u != saveV && u != saveV2)
                         return false;
-            if (saveV2 >= 0 && key(savePos) == key(savePos2))
+            if (saveV2 >= 0 && movedTogether == false && key(savePos) == key(savePos2))
                 return false;
             // the cheap tests first: degenerate triangles and orientation, then the intersections
             movedV = movedV2 = -1;
@@ -6742,7 +6746,7 @@ namespace g3
         {
             // (the bound of an edit is that of the component of its first removed triangle, see improves: both vertices must be in it. The
             // callers pass two corners of one triangle; a pair of two components is refused)
-            if (u != w && componentOf != null && u < componentOf.Length && w < componentOf.Length && componentOf[u] != componentOf[w])
+            if (movedTogether == false && u != w && componentOf != null && u < componentOf.Length && w < componentOf.Length && componentOf[u] != componentOf[w])
                 return false;
             if (u == w || pu == Mesh.GetVertex(u) || pw == Mesh.GetVertex(w) || double.IsNaN(pu.x + pu.y + pu.z) || double.IsNaN(pw.x + pw.y + pw.z)
                 || hard_fixed(u) || hard_fixed(w))

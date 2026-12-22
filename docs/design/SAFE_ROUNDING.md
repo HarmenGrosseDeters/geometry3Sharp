@@ -1525,3 +1525,29 @@ directions and sizes room times powers of two, so a 2^k scale gives the same res
 **Result.** The terrain replay (`benchmarks/TerrainDigBenchmark/cuts-hambach-6h.csv --survey`): 6 failed chunks before, 2 after. The two are other causes:
 - A zero-length edge in the neck of a handle (9.1.2): two vertices are not enough, a search with three or four found clean positions.
 - A chunk whose three booleans are exact to 1e-10 m3 before the repair; the repair contracts an edge of 4.5e-5 m within the bound of 2.0e-4 m, which moves the volume by 6.0e-4 m3, more than the 1e-6 relative the survey check allows.
+
+### 9.3 Crossed contacts: two sheets that cross in the edge where the solid touches itself (#3379, 2026-12-22)
+
+**The defect.** Where the exact solid touches itself along an edge, the mesh has that edge twice or more, at equal positions; around it inside and
+outside alternate. The rounding, or an edit of the repair, can turn two nearly coplanar triangles at such an edge past each other. The sheets then
+cross in the edge itself, and a thin zone beside it has the winding number 2 or -1. No two triangles meet beyond what they share, so the pair test has
+nothing to report, and `IsClean` was true.
+
+**The test.** For every edge (by position) with more than two triangles: the triangles sorted around the edge with exact `Orient3d`, those in one
+half-plane together, and the running sum of their directions. It must take two neighbouring values only. Edges of open sheets are left out (the
+directions do not cancel).
+
+**The stage** (`MeshRoundingRepair.ContactOrder.cs`), at the very end of `Apply`:
+
+- *When:* the exact points are known (`PointIdF`, a Boolean), and no crossing, degenerate triangle or false contact is left.
+- *Its moves:* one position near a crossed edge: the far corners of its triangles and its two ends, free vertices first. From one unit in the last place
+  of the position, times 4, up to the bound, along the 26 directions of the position search. Where two vertices are at the position, both move
+  together as one edit, so the contact stays; positions with three or more are left alone.
+- *What is accepted:* a move that lowers the number of crossed edges and that `improves` accepts like every edit (drift, no crossing, no degenerate
+  triangle, no new contact). So the count falls with every move, and nothing else gets worse.
+- *Cost:* at most 1024 evaluations per crossed edge, within the budget of the repair. Without a crossed edge it is one pass over the edges at
+  shared positions.
+- *What is left* is counted (`RemainingCrossedContacts`); `IsClean` does not look at it.
+
+**Measured** (generated solids of `ExactBooleanManySolidsTests`, 56,148 results): 19 had crossed edges, 17 are solved, with one move each in most cases. The
+other two stay as they were: every move makes another crossing. The other results are the same bit for bit. **Not known:** the rate on real models.

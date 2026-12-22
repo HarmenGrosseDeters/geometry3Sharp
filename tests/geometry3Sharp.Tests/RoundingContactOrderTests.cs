@@ -1,0 +1,204 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using g3;
+using Xunit;
+
+namespace geometry3Sharp.Tests
+{
+    /// <summary>
+    /// #3379: where solids touch along an edge, the rounding can turn two nearly coplanar triangles past each other. The sheets
+    /// then cross in the edge itself, which no test of two triangles sees. MeshRoundingRepair counts such edges and moves a
+    /// position near them; ContactEdgeOrder (another implementation) and an exact union of the result with itself judge it here.
+    /// </summary>
+    public class RoundingContactOrderTests
+    {
+        // the rules of the cases: in one of the solids, in an odd number of them, in all
+        static bool Rule(string name, int set, int n) => name == "any" ? set != 0 : name == "all" ? set == (1 << n) - 1 : (Bits(set) & 1) == 1;
+        static int Bits(int set) { int n = 0; for (; set != 0; set &= set - 1) ++n; return n; }
+
+        static ExactMeshBoolean Run(IEnumerable<DMesh3> solids, string rule)
+        {
+            List<DMesh3> copies = solids.Select(m => new DMesh3(m)).ToList();
+            var b = new ExactMeshBoolean(copies, w => {
+                int set = 0;
+                for (int i = 0; i < w.Length; ++i) if (w[i] > 0) set |= 1 << i;
+                return Rule(rule, set, w.Length);
+            });
+            Assert.True(b.Compute(), b.Status + " " + b.Error);
+            return b;
+        }
+
+        static ExactMeshBoolean RunWithoutTheStage(IEnumerable<DMesh3> solids, string rule)
+        {
+            MeshRoundingRepair.NoContactOrderOnThisThread = true;
+            try { return Run(solids, rule); } finally { MeshRoundingRepair.NoContactOrderOnThisThread = false; }
+        }
+
+        // "": the exact union of the mesh with nothing is the mesh, so its winding number is 0 or 1 everywhere
+        static string Overlap(DMesh3 mesh)
+        {
+            var b = new ExactMeshBoolean(new[] { new DMesh3(mesh) }, w => w[0] > 0) { SafeRounding = false, ComputeExactVertices = true };
+            Assert.True(b.Compute(), b.Status + " " + b.Error);
+            return SurfaceFingerprint.Difference(SurfaceFingerprint.Of(b.Result, b.ResultExactVertices), SurfaceFingerprint.Of(mesh));
+        }
+
+        /// <summary> cases of ExactBooleanManySolidsTests' generators; what is moved: a free corner, or a position of two vertices (near 1392, near 1577, hollow 1996) </summary>
+        [Theory]
+        [InlineData("near", 1392, "odd")] [InlineData("near", 1485, "odd")] [InlineData("near", 1577, "odd")] [InlineData("near", 2120, "any")] [InlineData("near", 2311, "any")]
+        [InlineData("hollow", 1787, "all")] [InlineData("hollow", 1996, "odd")] [InlineData("hollow", 2080, "any")] [InlineData("hollow", 2318, "odd")]
+        public void ACrossingInAContactEdge_IsRepaired(string family, int seed, string rule)
+        {
+            DMesh3[] solids = BooleanManySolidsCases.Make(family, seed, out _);
+            ExactMeshBoolean before = RunWithoutTheStage(solids, rule), after = Run(solids, rule);
+            Assert.True(before.RoundingClean && after.RoundingClean);
+            int crossed = ContactEdgeOrder.WrongEdges(before.Result);
+            Assert.True(crossed > 0);
+            Assert.NotEqual("", Overlap(before.Result));
+            Assert.Equal(crossed, before.Rounding.InitialCrossedContacts);
+            Assert.Equal(crossed, before.Rounding.RemainingCrossedContacts);
+            Assert.Equal(crossed, after.Rounding.InitialCrossedContacts);
+
+            Assert.Equal(0, after.Rounding.RemainingCrossedContacts);
+            Assert.InRange(after.Rounding.ContactOrderMoves, 1, crossed);
+            Assert.Equal(0, ContactEdgeOrder.WrongEdges(after.Result));
+            Assert.Equal("", Overlap(after.Result));
+            Assert.Equal("", BooleanOracle.CleanReason(after.Result));
+            // the same contacts, and no vertex farther than the bound from where it was
+            Assert.Equal(before.Result.VertexCount, after.Result.VertexCount);
+            Assert.Equal(before.Result.Vertices().Distinct().Count(), after.Result.Vertices().Distinct().Count());
+            int[] moved = before.Result.VertexIndices().Where(v => before.Result.GetVertex(v) != after.Result.GetVertex(v)).ToArray();
+            Assert.InRange(moved.Length, 1, 2 * after.Rounding.ContactOrderMoves);
+            Assert.All(moved, v => Assert.True(before.Result.GetVertex(v).Distance(after.Result.GetVertex(v)) <= after.Rounding.MaxLength));
+            Assert.True(after.Rounding.MaxDrift <= after.Rounding.MaxLength);
+
+            // again, and at scales 2^k: the same bit for bit
+            Assert.Equal("", BooleanFuzzCheck.SameBits(after.Result, Run(solids, rule).Result, 1));
+            foreach (double f in new[] { 1024.0, 1.0 / 4096 })
+                Assert.Equal("", BooleanFuzzCheck.SameBits(after.Result, Run(solids.Select(m => BooleanFuzzShapes.Map(m, p => p * f)), rule).Result, f));
+        }
+
+        /// <summary> the count of the library is that of the other implementation, and a result without a crossed edge is the one without the stage, bit for bit </summary>
+        [Theory]
+        [InlineData("touch")] [InlineData("pencil")] [InlineData("near")] [InlineData("size")] [InlineData("hollow")]
+        public void OtherResults_StayAsTheyWere(string family)
+        {
+            int contacts = 0;
+            for (int seed = 0; seed < 25; ++seed) {
+                DMesh3[] solids = BooleanManySolidsCases.Make(family, seed, out _);
+                if (solids.All(ConvexCellOracle.IsSolid) == false) continue;
+                foreach (string rule in new[] { "any", "odd" }) {
+                    ExactMeshBoolean before = RunWithoutTheStage(solids, rule), after = Run(solids, rule);
+                    Assert.Equal(before.RoundingClean, after.RoundingClean);
+                    if (before.RoundingClean) Assert.Equal(ContactEdgeOrder.WrongEdges(before.Result), before.Rounding.InitialCrossedContacts);
+                    if (before.Rounding.InitialCrossedContacts > 0) continue;
+                    Assert.Equal(0, after.Rounding.ContactOrderMoves);
+                    Assert.Equal("", BooleanFuzzCheck.SameBits(before.Result, after.Result, 1));
+                    if (after.Result.Vertices().Distinct().Count() < after.Result.VertexCount) ++contacts;
+                }
+            }
+            Assert.True(contacts >= 3, contacts + " results with contacts");
+        }
+
+        // two tetrahedra on both sides of the triangle 0, y, z; the second has a vertex in that face, inside the first by depth
+        static DMesh3 TwoSheets(double depth, Vector3d inFace)
+        {
+            var m = new DMesh3();
+            foreach (double side in new[] { 1.0, -1.0 }) {
+                int o = m.VertexCount;
+                foreach (Vector3d v in new[] { Vector3d.Zero, Vector3d.AxisY, Vector3d.AxisZ, side * Vector3d.AxisX }) m.AppendVertex(v);
+                if (side < 0) m.AppendVertex(inFace + depth * Vector3d.AxisX);
+                void Add(int a, int b, int c) { if (side > 0) m.AppendTriangle(o + a, o + b, o + c); else m.AppendTriangle(o + b, o + a, o + c); }
+                foreach (var e in new[] { new Index2i(0, 1), new Index2i(1, 2), new Index2i(2, 0) }) {
+                    Add(e.a, e.b, 3);
+                    if (side < 0) Add(e.b, e.a, 4);
+                }
+                if (side > 0) Add(1, 0, 2);
+            }
+            return m;
+        }
+
+        // the points of the vertices, one per position
+        static MeshRoundingRepair RepairOf(DMesh3 m)
+        {
+            var ids = new Dictionary<Vector3d, int>();
+            int[] point = Enumerable.Range(0, m.MaxVertexID).Select(v => { if (!ids.TryGetValue(m.GetVertex(v), out int i)) ids[m.GetVertex(v)] = i = ids.Count; return i; }).ToArray();
+            return new MeshRoundingRepair(m) { SharedPositionsTouch = true, PointIdF = v => point[v] };
+        }
+
+        /// <summary> the repair alone, in every frame; without the exact points of the vertices it does not look </summary>
+        [Fact]
+        public void TheRepairAlone_InEveryFrame()
+        {
+            DMesh3 sheets = TwoSheets(1.0 / (1L << 20), new Vector3d(0, 0.25, 0.25));
+            Assert.Equal(3, ContactEdgeOrder.WrongEdges(sheets));
+            Assert.True(BooleanOracle.Volume(sheets) > 0);
+            foreach (Similarity s in Similarity.All()) {
+                DMesh3 m = BooleanFuzzShapes.Map(sheets, s.Apply);
+                int wrong = ContactEdgeOrder.WrongEdges(m);
+                Assert.Equal(3, wrong);
+                var blind = new MeshRoundingRepair(new DMesh3(m)) { SharedPositionsTouch = true };
+                Assert.True(blind.Apply());
+                Assert.Equal(0, blind.InitialCrossedContacts);
+                MeshRoundingRepair r = RepairOf(m);
+                Assert.True(r.Apply(), s.Name);
+                Assert.Equal(3, r.InitialCrossedContacts);
+                Assert.Equal(0, r.RemainingCrossedContacts);
+                Assert.Equal(1, r.ContactOrderMoves);
+                Assert.Equal(0, ContactEdgeOrder.WrongEdges(m));
+                Assert.Equal("", BooleanOracle.CleanReason(m));
+                // (used again: nothing left to do, and the counts are those of this run)
+                Assert.True(RepairOf(m).Apply());
+                Assert.True(r.Apply());
+                Assert.Equal(0, r.InitialCrossedContacts + r.ContactOrderMoves);
+            }
+        }
+
+        /// <summary> what cannot be solved within the bound is counted, and nothing is changed: a vertex 0.05 inside at a bound of 1e-5 of the size </summary>
+        [Fact]
+        public void ADeepOverlap_IsCountedAndLeft()
+        {
+            DMesh3 m = TwoSheets(0.05, new Vector3d(0, 0.25, 0.25)), copy = new DMesh3(m);
+            MeshRoundingRepair r = RepairOf(m);
+            Assert.True(r.Apply());
+            Assert.Equal(3, r.InitialCrossedContacts);
+            Assert.Equal(3, r.RemainingCrossedContacts);
+            Assert.Equal("", BooleanFuzzCheck.SameBits(copy, m, 1));
+        }
+
+        /// <summary>
+        /// the bound is per component where the unit in the last place sets it: here the first one reaches past x = 2^40, the second does
+        /// not and has half its bound. The two move together within the smaller one, which is too short to solve it
+        /// </summary>
+        [Fact]
+        public void AMoveOfTwoComponents_StaysWithinTheSmallerBound()
+        {
+            double unit = Math.Pow(2, -12);
+            DMesh3 At(double x) => BooleanFuzzShapes.Map(TwoSheets(3 * unit, new Vector3d(0, 0.25, 0.25)), p => p + x * Vector3d.AxisX);
+            foreach (bool past in new[] { true, false }) {
+                DMesh3 m = At(Math.Pow(2, 40) + (past ? 4 : -0.5)), copy = new DMesh3(m);
+                MeshRoundingRepair r = RepairOf(m);
+                r.UlpFactor = 8;
+                Assert.True(r.Apply());
+                Assert.Equal(8 * unit, r.MaxLength);
+                Assert.Equal(3, r.InitialCrossedContacts);
+                Assert.Equal(past ? 0 : 3, r.RemainingCrossedContacts);
+                if (past == false) Assert.Equal("", BooleanFuzzCheck.SameBits(copy, m, 1));
+            }
+        }
+
+        /// <summary> around the rim of an open sheet inside and outside are not defined: it is not counted </summary>
+        [Fact]
+        public void TheRimOfAnOpenSheet_IsNotCounted()
+        {
+            var m = new DMesh3();
+            // (three triangles at the edge 0 z, each with its own vertices, two of them through it in one direction side by side)
+            foreach (Vector3d far in new[] { new Vector3d(1, 0, 0), new Vector3d(1, 1, 0), new Vector3d(-1, 0.5, 0) })
+                m.AppendTriangle(m.AppendVertex(Vector3d.Zero), m.AppendVertex(Vector3d.AxisZ), m.AppendVertex(far));
+            MeshRoundingRepair r = RepairOf(m);
+            r.Apply();
+            Assert.True(ContactEdgeOrder.WrongEdges(m) > 0);
+            Assert.Equal(0, r.InitialCrossedContacts);
+        }
+    }
+}
