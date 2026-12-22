@@ -84,6 +84,19 @@ public class PreparationTests
     }
 
     [Fact]
+    public void APartThatIsNotGoodAfterTheMoveIsNotReturned()
+    {
+        DMesh3 good = Box(40, 20, 10), crossing = Box(40, 20, 10), half = Box(20, 20, 10);
+        MeshEditor.Append(crossing, Box(10, 40, 5));
+        Assert.False(MeshCleanlinessOracle.Check(crossing).Clean);
+        IsGoodPart(PartPreparation.Done(good, ""));
+        PartPreparation.Result refused = PartPreparation.Done(crossing, "", m => m), lost = PartPreparation.Done(good, "", _ => half);
+        Assert.Equal((false, true, false, true), (refused.Printable, refused.Part == null, lost.Printable, lost.Part == null));
+        Assert.Contains("after it was moved", refused.Message);
+        IsGoodPart(PartPreparation.Done(good, "", m => new DMesh3(m)));
+    }
+
+    [Fact]
     public void ScalingUpRepairsAgainToo()
     {
         // the verdict of the walls is given: only the size it asks for counts here

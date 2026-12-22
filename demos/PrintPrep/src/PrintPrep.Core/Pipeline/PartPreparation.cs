@@ -1,6 +1,7 @@
 using System.Globalization;
 using g3;
 using PrintPrep.Core.Checks;
+using PrintPrep.Core.Oracles;
 
 namespace PrintPrep.Core.Pipeline;
 
@@ -88,14 +89,14 @@ public static class PartPreparation
     private static string Wrapped(WrapCorrection.Result w) => $"The model got a closed skin {Text(WrapCorrection.DistanceMm)} mm outside its surface, because it has open surfaces, thin walls or parts that the repair cannot keep."
         + (w.Reason == "" ? "" : " What was hidden inside is gone: hollow spaces and inner surfaces are filled.");
 
-    // centred over the origin, lowest point at z = 0
-    private static Result Done(DMesh3 part, string message)
+    // centred over the origin, lowest point at z = 0. repair: SizeCorrection.Clean, or a stand-in for the tests
+    internal static Result Done(DMesh3 part, string message, Func<DMesh3, DMesh3>? repair = null)
     {
         AxisAlignedBox3d b = part.GetBounds();
         var placed = new DMesh3(part);
         MeshTransforms.Translate(placed, new Vector3d(-b.Center.x, -b.Center.y, -b.Min.z));
-        DMesh3 clean = SizeCorrection.Clean(placed);
-        if (clean != placed && !Judge(placed, clean).Printable)   // (against what was judged before it was moved)
+        DMesh3 clean = (repair ?? SizeCorrection.Clean)(placed);
+        if (!MeshCleanlinessOracle.Check(clean).Clean || clean != placed && !Judge(placed, clean).Printable)   // (against what was judged before it was moved)
             return new Result(false, null, b.MaxDim, "The part is printable, but not any more after it was moved onto the bed.");
         return new Result(true, clean, b.MaxDim, message);
     }
