@@ -238,6 +238,33 @@ public sealed class UsabilityTests
         LoadResult r = InTempFile("two.stl", Solid(0) + Solid(5), RepairPipeline.LoadMesh);
         Assert.Equal(8, r.InputTriangles);
         Assert.Equal(6.0, r.Mesh!.GetBounds().Width);
+
+        // two solids and one of them once more: 12 faces in the file, 8 different ones
+        ReadCheckRow c = InTempFile("three.stl", Solid(0) + Solid(5) + Solid(5), f => ReadCheck.Run("m", f));
+        Assert.Equal((3, 4, 12), (c.Meshes, c.FirstMeshTriangles, c.Triangles));
+        Assert.Equal((3, 12, 8), (c.FileSolids, c.FileFaces, c.FileFacesDistinct));
+        Assert.Equal(c.Area * 2 / 3, c.FileArea, 9);
+    }
+
+    [Fact]
+    public void ReadCheck_CountsBinaryStlAndObj()
+    {
+        DMesh3 box = Box(0, 0, 0, 1, 2, 3);
+        ReadCheckRow Of(string name, bool binary) => InTempFile(name, null, f =>
+        {
+            Assert.Equal(IOCode.Ok, StandardMeshWriter.WriteFile(f, [new WriteMesh(box)], new WriteOptions { bWriteBinary = binary }).code);
+            return ReadCheck.Run("m", f);
+        });
+        foreach (ReadCheckRow r in new[] { Of("b.stl", true), Of("a.stl", false), Of("a.obj", false) })
+        {
+            Assert.Equal((12, 12, 12, 1), (r.Triangles, r.FileFaces, r.FileFacesDistinct, r.Meshes));
+            Assert.Equal(22.0, r.FileArea, 6);
+            Assert.Equal(22.0, r.Area, 6);
+        }
+        // OBJ: a group and a material per part, a quad, a relative index
+        const string obj = "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\ng one\nusemtl a\nf 1 2 3 4\ng two\nusemtl b\nv 0 0 5\nf 1//1 2//1 -1//1\n";
+        ReadCheckRow o = InTempFile("p.obj", obj, f => ReadCheck.Run("m", f));
+        Assert.Equal((3, 3, 3), (o.Triangles, o.FileFaces, o.FileFacesDistinct));
     }
 
     [Theory]

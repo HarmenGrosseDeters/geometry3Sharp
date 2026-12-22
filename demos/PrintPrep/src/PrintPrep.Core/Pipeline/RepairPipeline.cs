@@ -10,7 +10,9 @@ public sealed record LoadResult(
     string Error,
     int InputTriangles,
     int InputVertices,
-    double ElapsedSeconds);
+    double ElapsedSeconds,
+    int Meshes = 0,
+    int FirstMeshTriangles = 0);
 
 public sealed record RepairResult(
     bool Applied,
@@ -41,11 +43,12 @@ public static class RepairPipeline
                 return new LoadResult(false, null, $"{read.code}: {read.message}", 0, 0, sw.Elapsed.TotalSeconds);
             DMesh3 mesh = builder.Meshes.Count > 0 ? builder.Meshes[0] : new DMesh3();
             // an ASCII STL gives one mesh per solid: the model is all of them
+            int meshes = builder.Meshes.Count(m => m.TriangleCount > 0), first = mesh.TriangleCount;
             foreach (DMesh3 more in builder.Meshes.Skip(1)) MeshEditor.Append(mesh, more);
             sw.Stop();
             if (mesh.TriangleCount == 0)
                 return new LoadResult(false, null, EmptyMesh, 0, 0, sw.Elapsed.TotalSeconds);
-            return new LoadResult(true, mesh, "", mesh.TriangleCount, mesh.VertexCount, sw.Elapsed.TotalSeconds);
+            return new LoadResult(true, mesh, "", mesh.TriangleCount, mesh.VertexCount, sw.Elapsed.TotalSeconds, meshes, first);
         }
         catch (Exception ex)
         {
