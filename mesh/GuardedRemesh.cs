@@ -30,6 +30,10 @@ namespace g3
         public int InvertingPassesRejected;
         /// <summary> the kept run had the area floor on, because the first run left a degenerate triangle </summary>
         public bool AreaFloorUsed;
+        /// <summary> with redoCollapsedParts: closed input parts that the kept result still loses, turns inside out or shrinks below half their volume (else 0) </summary>
+        public int CollapsedParts;
+        /// <summary> with redoCollapsedParts: the finer runs whose result replaced the one before (else 0) </summary>
+        public int PartRedoRounds;
     }
 
     /// <summary>
@@ -49,7 +53,7 @@ namespace g3
     /// Remesher.MinTriangleAreaRelative = 1e-12. That result replaces the first only if it has no degenerate triangle, no defect that neither the
     /// input nor the first result has, lies at most MaxEdgeLength farther from the input than the first, and has no crossings if the first has none.
     /// </summary>
-    public static class GuardedRemesh
+    public static partial class GuardedRemesh
     {
         /// <summary>
         /// Default of the work budget of the rerun: exact triangle pair tests of its edge operations (Remesher.GuardWork), the 95th percentile of the
