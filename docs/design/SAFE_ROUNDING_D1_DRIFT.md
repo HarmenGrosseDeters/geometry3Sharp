@@ -654,8 +654,8 @@ triangles over at the crease beside it.
 
 **The edit.** `try_remove_vertex` replaces the three triangles at u by the triangle of its neighbours. It was there for vertices that the
 rounding put onto one position in coarse coordinates, and was never tried for a needle. Now it is, for every corner of a degenerate triangle that is
-left after the joint search (`corner_stage`): first the removals that leave fewer defects, then those that leave as many (the new triangle is
-still degenerate, but its own corners can go next), again until none is left, and then the passes once more. The new triangle gets the triangle
+left after the joint search (`corner_stage`), also where as many defects stay (the new triangle is still degenerate, but its own corners can go
+next), again until none is left, and then the passes once more. The new triangle gets the triangle
 group of the largest of the three.
 
 **The bound.** Unchanged, section 3 (generic edit): with u moved to its nearest point q of (a, b, c) the three triangles tile (a, b, c), so old and new are
@@ -664,8 +664,8 @@ A hard-fixed vertex and one at a locked edge stay. A removal that leaves as many
 repairing it in the end; the result is then reported as not clean, as it was.
 
 **What stays the same.** A result that is clean without the stage is the same bit for bit. This holds for one `Apply`: with retry orders set
-(`RoundingRetryOrders`), a result that only a retry made clean can now be clean at once, and is then another one. The stage has a budget of its
-own, because the joint search may use up the repair's: `EvaluationLimitReached` means what it did (`RepairDiagnostics.CornerStageStopped` reports
+(`RoundingRetryOrders`), a result that only a retry made clean can now be clean at once, and is then another one. The stage has evaluations of its
+own, because the joint search may use up the repair's (the pair tests are what the repair has left): `EvaluationLimitReached` means what it did (`RepairDiagnostics.CornerStageStopped` reports
 the stage's own limit). `RemoveTinyComponents` runs before the stage and not again after it.
 
 **Measured.**

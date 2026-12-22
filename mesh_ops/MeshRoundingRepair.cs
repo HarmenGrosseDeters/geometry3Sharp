@@ -6478,56 +6478,48 @@ namespace g3
         // (for tests) the repair without remove_degenerate_corners
         [ThreadStatic] internal static bool NoCornerRemovalOnThisThread;
 
-        // The last resort for degenerate triangles: their corners of valence 3 are removed, then the passes run again. With a budget of its own:
-        // the joint stage before it may use up the repair's without reaching it, and that is what EvaluationLimitReached is about, so it does not change here
+        // The last resort for degenerate triangles: their corners of valence 3 are removed, then the passes run again. With evaluations of its own
+        // (the pair tests are what the repair has left): the joint stage before it may use up the repair's without reaching the limit, and that is what EvaluationLimitReached is about, so it does not change here
         // (CornerStageStopped says that this budget was used up)
         void corner_stage(ref List<Index2i> pairs, ref List<int> bad)
         {
             // (a repair at its effort limit is over)
             if (EvaluationLimitReached)
                 return;
-            long evaluationsBefore = maxEvaluations, pairsBefore = pairBudget;
+            long evaluationsBefore = maxEvaluations;
             maxEvaluations = evaluations + (10000 + (long)MaxEvaluationsPerDefect * (bad.Count + pairs.Count)) / CornerEffortDivisor;
-            pairBudget = pairTests + part_pair_budget(pairs, bad) / 4 / CornerEffortDivisor;
             if (remove_degenerate_corners(bad) > 0) {
                 bad = degenerate_triangles();
                 pairs = intersecting_pairs();
                 repair_passes(ref pairs, ref bad);
             }
             maxEvaluations = evaluationsBefore;
-            pairBudget = pairsBefore;
             CornerStageStopped = EvaluationLimitReached;
             EvaluationLimitReached = StoppedByPairTests = false;
         }
-        // (for tests) divides the budget of corner_stage; whether the last Apply used it up
+        // (for tests) divides the evaluations of corner_stage; whether the last Apply used it up
         internal int CornerEffortDivisor = 1;
         internal bool CornerStageStopped;
 
-        // removes corners of valence 3 of the degenerate triangles: first every one that leaves fewer defects, then those that leave as many (three
-        // triangles become one that is still degenerate, whose own corners can then go), again until none is left. Returns how many
+        // removes corners of valence 3 of the degenerate triangles, also where that leaves as many defects (three triangles become one that is
+        // still degenerate, whose own corners can then go), again until none is left. Returns how many
         int remove_degenerate_corners(List<int> bad)
         {
             int removedNow = 0;
             var work = new List<int>(bad);
             for (bool again = true; again; ) {
                 again = false;
-                for (int tie = 0; tie < 2; ++tie) {
-                    var next = new List<int>();
-                    foreach (int t in work) {
-                        if (Mesh.IsTriangle(t) == false || is_bad(t) == false)
-                            continue;
-                        Index3i tv = Mesh.GetTriangle(t);
-                        int made = DMesh3.InvalidID;
-                        for (int k = 0; k < 3 && made < 0; ++k)
-                            if (try_remove_vertex(tv[k], tie > 0, true))
-                                made = addedIds[0];
-                        if (made >= 0) {
+                for (int i = 0; i < work.Count; ++i) {
+                    if (Mesh.IsTriangle(work[i]) == false || is_bad(work[i]) == false)
+                        continue;
+                    Index3i tv = Mesh.GetTriangle(work[i]);
+                    for (int k = 0; k < 3; ++k)
+                        if (try_remove_vertex(tv[k], true)) {
+                            work[i] = addedIds[0];
                             removedNow++;
                             again = true;
+                            break;
                         }
-                        next.Add(made >= 0 ? made : t);
-                    }
-                    work = next;
                 }
             }
             return removedNow;
@@ -6539,7 +6531,7 @@ namespace g3
         // (tie: also where it leaves as many defects as before; largestGroup: the new triangle gets the group of the largest of the three, a needle
         // among them does not decide it, else that of the first)
         [MethodImpl(JitHints.Optimize)]
-        bool try_remove_vertex(int u, bool tie = true, bool largestGroup = false)
+        bool try_remove_vertex(int u, bool largestGroup = false)
         {
             if (Mesh.GetVtxEdgeCount(u) != 3 || Mesh.IsBoundaryVertex(u) || EvaluationLimitReached)
                 return false;
@@ -6579,7 +6571,7 @@ namespace g3
             var dist = new DistPoint3Triangle3(pos(u), tri);
             dist.GetSquared();
             double surface = Math.Max(pos(u).Distance(dist.TriangleClosest), dist.Get());
-            if (improves(0, surface, true, tie) == false)
+            if (improves(0, surface, true, true) == false)
                 return false;
             int from = fan[0];
             if (largestGroup)

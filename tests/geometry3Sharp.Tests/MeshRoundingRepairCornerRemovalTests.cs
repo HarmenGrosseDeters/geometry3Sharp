@@ -196,6 +196,48 @@ namespace geometry3Sharp.Tests
             Assert.EndsWith(" corner_stopped=0", r.Diagnostics.Summary());
         }
 
+        // once the needle is gone the step is over: the far corner of its triangle, by then a free corner of valence 3 in the plane, stays
+        [Fact]
+        public void Needle_AnIntactCornerOfTheNewTriangleStays()
+        {
+            MeshRoundingRepair r = NeedleCase(0, out int u);
+            DMesh3 m = r.Mesh;
+            List<int> ring = m.VtxVerticesItr(u).ToList();
+            int far = ring.OrderByDescending(v => m.GetVertex(v).Distance(m.GetVertex(u))).First();
+            ring.Remove(far);
+            // (a free vertex w halfway to the far corner: u is taken out, w put in, and u again next to p and q)
+            Vector3d at = m.GetVertex(u), mid = 0.5 * (m.GetVertex(ring[0]) + m.GetVertex(ring[1]));
+            m.SetVertex(u, 0.5 * (mid + m.GetVertex(far)));
+            int w = u;
+            Assert.Equal(MeshResult.Ok, m.PokeTriangle(m.FindTriangle(w, ring[0], ring[1]), out DMesh3.PokeTriangleInfo poke));
+            m.SetVertex(poke.new_vid, at);
+            Assert.True(r.Apply(), $"{r.RemainingDegenerate}");
+            Assert.Equal(1, r.VertexRemovals);
+            Assert.False(m.IsVertex(poke.new_vid));
+            Assert.True(m.IsVertex(w));
+            Assert.Equal(3, m.GetVtxEdgeCount(w));
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
+        }
+
+        // crossings that nothing can repair do not keep the step from the needle
+        [Fact]
+        public void Needle_IsRepairedAlsoWhereCrossingsAreLeft()
+        {
+            MeshRoundingRepair r = NeedleCase(0.5, out int u);
+            Func<int, bool> before = r.FixedVertexF;
+            int count = r.Mesh.MaxVertexID;
+            foreach (double x in new[] { 4.0, 4.5 }) {
+                DMesh3 box = new TrivialBox3Generator { Box = new Box3d(new Vector3d(x, x, x), Vector3d.One) }.Generate().MakeDMesh();
+                new MeshEditor(r.Mesh).AppendMesh(box, out int[] _);
+            }
+            r.FixedVertexF = v => v >= count || before(v);
+            Assert.False(r.Apply());
+            Assert.Equal(1, r.VertexRemovals);
+            Assert.False(r.Mesh.IsVertex(u));
+            Assert.Equal(0, r.RemainingDegenerate);
+            Assert.True(r.RemainingIntersections > 0);
+        }
+
         // needles in a needle: the corner w of the inner ones is the first to go, that leaves the outer one degenerate, and then its corner u goes. With w
         // nearer to the one end and to the other
         [Fact]
