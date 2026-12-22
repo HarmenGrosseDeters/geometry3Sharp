@@ -741,6 +741,19 @@ namespace geometry3Sharp.Tests
             Assert.InRange(Volume(mesh), 0.95 * 2.0 / 3 * Math.PI, 1.0 * 2.0 / 3 * Math.PI);  // half sphere
         }
 
+        [Fact]
+        public void SolidPlaneCutExample_GivesTwoSolids()
+        {
+            DMesh3 sphere = Sphere(1, Vector3d.Zero);
+            SolidPlaneCut cut = SolidPlaneCutExample.Run(sphere, new Vector3d(0, 0, 0.3), Vector3d.AxisZ);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(cut.Kept));
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(cut.Removed));
+            Assert.True(Volume(cut.Kept) > Volume(cut.Removed));
+            Assert.Equal(Volume(sphere), Volume(cut.Kept) + Volume(cut.Removed), 6);
+            sphere.RemoveTriangle(0);
+            Assert.Throws<InvalidOperationException>(() => SolidPlaneCutExample.Run(sphere, Vector3d.Zero, Vector3d.AxisZ));
+        }
+
         static DMesh3 Torus(double R, double r, int nu, int nv)
         {
             var mesh = new DMesh3();
