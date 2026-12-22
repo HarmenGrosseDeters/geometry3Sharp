@@ -69,7 +69,7 @@ namespace g3
 	///   2) convert to mesh objects based on options/etc
 	/// 
 	/// Reads v (optionally with r g b vertex colors), vn, vt and f lines (polygons are fan-triangulated,
-	/// negative indices are supported), "g" groups as triangle groups, and with ReadOptions.ReadMaterials
+	/// negative indices are supported; a \ at the end of such a line continues it on the next one), "g" groups as triangle groups, and with ReadOptions.ReadMaterials
 	/// mtllib/usemtl materials (set <see cref="MTLFileSearchPaths"/>; an mtllib name is read only from inside a search
 	/// path: rooted names and names that leave it with ../ are refused with a warning, symbolic links are not resolved, a link
 	/// inside the directory is followed). "o" objects are ignored, so all objects
@@ -389,11 +389,12 @@ namespace g3
             int nGroupCounter = 0;
             int nActiveGroup = Triangle.InvalidGroupID;
 
-            int nLines = 0;
+            int nLines = 0, nContinued = 0;     // nLines: the first line of a continued one, which messages name
             while (reader.Peek() >= 0) {
 
                 string line = reader.ReadLine();
-                nLines++;
+                nLines += 1 + nContinued;
+                nContinued = 0;
                 curLine = nLines;
                 // a comment at the end of a vertex or face line ("f 1 2 3 # note") is not part of the line
                 int iFirst = 0;
@@ -403,6 +404,7 @@ namespace g3
                     int iComment = line.IndexOf('#');
                     if (iComment >= 0)
                         line = line.Substring(0, iComment);
+                    line = MeshIOUtil.JoinOBJContinuations(reader, line, ref nContinued);
                 }
                 string[] tokens = line.Split( (char[])null , StringSplitOptions.RemoveEmptyEntries);
                 if (tokens.Length == 0)
