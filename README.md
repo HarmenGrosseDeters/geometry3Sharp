@@ -126,6 +126,6 @@ Additional specialized I/O classes include `PolyMeshIO` (quad/polygon OBJ & PLY)
 
 ## License & Credits
 
-Licensed under the **Boost Software License 1.0** ([LICENSE](LICENSE)).
+Licensed under the **Boost Software License 1.0** ([LICENSE](LICENSE)); the vendored `math/CoreMath` and a few ported functions are under the MIT License or similar permissive terms ([THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt)).
 
 Originally created by Ryan Schmidt ([gradientspace](http://www.gradientspace.com)), incorporating foundational ports from David Eberly's WildMagic5/GTEngine ([Geometric Tools](https://www.geometrictools.com/)) and Christopher Batty & Robert Bridson's [SDFGen](https://github.com/christopherbatty/SDFGen). See [docs/SOURCES.md](docs/SOURCES.md) for all papers and permissive sources used in this fork, and [docs/guides/upstream-history-and-tutorials.md](docs/guides/upstream-history-and-tutorials.md) for original upstream tutorials and history.
