@@ -41,7 +41,7 @@ public static class PrepareCommand
             }
         }
         if (model == null || outPath == null) return Fail(2, Usage);
-        if (SameFile(model, outPath)) return Fail(2, "The part would overwrite the model. Choose another file for --out.");
+        if (SameFile(model, outPath)) return Fail(2, "The file for --out is the model itself or a copy of it. Choose another one.");
 
         LoadResult load = RepairPipeline.LoadMesh(model);
         if (!load.Ok || load.Mesh == null) return Fail(1, $"The file could not be read: {load.Error}");
@@ -85,9 +85,10 @@ public static class PrepareCommand
         }
     }
 
+    // By content: a link to the model, or a folder on the way that is one, is found without resolving any path.
     private static bool SameFile(string a, string b)
     {
-        static string Target(string p) => File.ResolveLinkTarget(p, returnFinalTarget: true)?.FullName ?? Path.GetFullPath(p);
-        return File.Exists(a) && File.Exists(b) && string.Equals(Target(a), Target(b), StringComparison.OrdinalIgnoreCase);
+        if (string.Equals(Path.GetFullPath(a), Path.GetFullPath(b), StringComparison.OrdinalIgnoreCase)) return true;
+        return File.Exists(a) && File.Exists(b) && File.ReadAllBytes(a).AsSpan().SequenceEqual(File.ReadAllBytes(b));
     }
 }

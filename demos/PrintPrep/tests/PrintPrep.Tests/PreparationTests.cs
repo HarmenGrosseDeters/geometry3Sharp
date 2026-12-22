@@ -68,7 +68,7 @@ public class PreparationTests
     public void AnOpenSurfaceGetsASkin(double sizeMm, double expected)
     {
         // two crossing cards, as plants in web models are made
-        PartPreparation.Result r = PartPreparation.Prepare(sizeMm == 300 ? Cards(1, 1, 0.5) : Cards(1), sizeMm);
+        PartPreparation.Result r = PartPreparation.Prepare(sizeMm == 300 ? Cards(1, 0.6, 0.3) : Cards(1), sizeMm);
         IsGoodPart(r);
         Assert.Contains("closed skin", r.Message);
         Assert.InRange(Size(r.Part!).x, expected - 0.03, expected + 0.02);
@@ -105,7 +105,7 @@ public class PreparationTests
     public void WhatIsTooSmallForACorrectionIsScaledUpForIt()
     {
         // 10 mm: the skin is further out than 1 % of the part
-        PartPreparation.Result cards = PartPreparation.Prepare(Cards(0.25));
+        PartPreparation.Result cards = PartPreparation.Prepare(Cards(0.25, 3, 1));
         IsGoodPart(cards);
         Assert.InRange(cards.SizeMm, 100.39, 100.44);
         Assert.Contains("Scaled up from 10 mm", cards.Message);
@@ -138,6 +138,27 @@ public class PreparationTests
             IsGoodPart(r);
             Assert.InRange(Size(r.Part!).z, 0.41, 0.43);
         }
+    }
+
+    [Fact]
+    public void APartThatGrowsOutwardStillGetsTheSizeAskedFor()
+    {
+        // a plate with walls of 0.2 mm at both ends, which have to grow along the largest extent
+        static DMesh3 At(double x0, double z0, double x1, double z1)
+        {
+            DMesh3 b = Box(1, 1, 1);
+            foreach (int v in b.VertexIndices()) { Vector3d p = b.GetVertex(v); b.SetVertex(v, new Vector3d(p.x > 7.5 ? x1 : x0, p.y > 0.5 ? 20 : 0, p.z > -2.5 ? z1 : z0)); }
+            return b;
+        }
+        DMesh3 part = At(0, 0, 40, 2);
+        MeshEditor.Append(part, At(0, 1, 0.2, 15));
+        MeshEditor.Append(part, At(39.8, 1, 40, 15));
+        PartPreparation.Result free = PartPreparation.Prepare(part), sized = PartPreparation.Prepare(part, 40);
+        IsGoodPart(free);
+        IsGoodPart(sized);
+        Assert.InRange(free.SizeMm, 40.1, 40.5);
+        Assert.InRange(sized.SizeMm, 39.9, 40.02);
+        Assert.Contains("thick", sized.Message);
     }
 
     private static (int Code, string Out, string Error) Run(params string[] args)
@@ -173,6 +194,14 @@ public class PreparationTests
             Assert.Equal(before, File.ReadAllBytes(model));
             Assert.Equal(old, File.ReadAllBytes(part));
             Assert.Equal(3, Directory.GetFiles(dir).Length);   // nothing temporary is left
+
+            if (OperatingSystem.IsWindows()) return;   // (links need a right there)
+            string folder = Path.Combine(dir, "folder"), link = Path.Combine(dir, "link.stl");
+            Directory.CreateSymbolicLink(folder, ".");
+            File.CreateSymbolicLink(link, "a.stl");
+            foreach ((string from, string to) in new[] { (link, model), (model, link), (model, Path.Combine(folder, "a.stl")), (Path.Combine(folder, "a.stl"), model) })
+                Assert.Equal(2, Run(from, "--out", to, "--size", "60").Code);
+            Assert.Equal(before, File.ReadAllBytes(model));
         }
         finally { Directory.Delete(dir, true); }
     }

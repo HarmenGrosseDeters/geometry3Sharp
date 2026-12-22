@@ -55,7 +55,8 @@ public static class PartPreparation
         }
         // the skin counts as part of a size that was asked for
         DMesh3 inside = sizeMm == 0 ? file : SizeCorrection.Scaled(file, (sizeMm - 2 * WrapCorrection.DistanceMm) / Extent(file));
-        if (Wrap(inside, asIs?.ThinWallMm ?? double.NaN) is { } skin && (sizeMm == 0 || Extent(skin) <= sizeMm + SizeSlackMm)) return Done(skin, Wrapped);
+        // (a closer skin, for walls that need less, would miss the size)
+        if (Wrap(inside, sizeMm == 0 ? asIs?.ThinWallMm ?? double.NaN : double.NaN) is { } skin && (sizeMm == 0 || Extent(skin) <= sizeMm + SizeSlackMm)) return Done(skin, Wrapped);
 
         // at a larger size
         SizeCorrection.Result? larger = part == null ? null : SizeCorrection.Try(file, part, asIs!);
