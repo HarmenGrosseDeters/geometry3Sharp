@@ -317,7 +317,7 @@ public sealed class UsabilityTests
     {
         DMesh3 roof = Roof(scale);
         WrapCorrection.Result r = WrapCorrection.Try(roof);
-        Assert.Equal(("", true), (r.Reason, r.VisibleKept));
+        Assert.Equal(("", true, true), (r.Reason, r.VisibleKept, r.VisibleKeptStrict));
         PrintableCheck.Result judged = Judge(roof, r.Part!);
         Assert.True(judged.Printable, judged.Reason);
         double unit = scale == 2.0 ? 1 : 20 * scale / 100;
@@ -334,7 +334,7 @@ public sealed class UsabilityTests
         WrapCorrection.Result r = WrapCorrection.Try(part);
         Assert.Null(r.Part);
         Assert.Contains(r.Reason, new[] { "shape_lost", "detail_lost" });
-        Assert.False(r.VisibleKept);
+        Assert.False(r.VisibleKept || r.VisibleKeptStrict);
         Assert.Equal("wrap:Cancelled", WrapCorrection.Try(part, budgetSeconds: 0).Reason);
     }
 
@@ -423,6 +423,16 @@ public sealed class UsabilityTests
         double[] kept = VisibleSurface.Kept(body, Box(0, 0, 0, 40, 40, 39), [0.5, 1.5]);
         Assert.InRange(kept[0], 0.8, 0.84);
         Assert.Equal(1.0, kept[1]);
+    }
+
+    [Fact]
+    public void VisibleSurface_ALostNarrowWellIsNotHidden()
+    {
+        // 4 x 4 mm wide and 30 mm deep: its lower half is visible from less than 1 of 64 directions, but it is visible
+        DMesh3 body = Box(0, 0, 0, 40, 40, 40), well = Bool(body, Box(18, 18, 10, 22, 22, 50), ExactMeshBoolean.Operations.Difference);
+        double area = 6 * 1600 + 4 * 4 * 30, lost = area - VisibleSurface.Kept(well, body, [0.1], strict: true)[0] * area;
+        Assert.InRange(lost, 440, 500);
+        Assert.InRange(area - VisibleSurface.Kept(well, body, [0.1])[0] * area, 150, 300);
     }
 
     [Fact]
