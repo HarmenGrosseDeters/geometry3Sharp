@@ -169,6 +169,8 @@ namespace g3 {
 					mesh.SetVertex(iKeep, vNewPos);
                     if (guardRemovedVertices != null && iCollapse < guardRemovedVertices.Length)
                         guardRemovedVertices[iCollapse] = true;
+                    if (checkedRemovedVertices != null && iCollapse < checkedRemovedVertices.Length)
+                        checkedRemovedVertices[iCollapse] = true;
                     if (PreventSelfIntersections)
                         update_triangle_grid_after_collapse(iKeep);
                     if (constraints != null) {
