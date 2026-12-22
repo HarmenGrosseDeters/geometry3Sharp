@@ -519,11 +519,11 @@ namespace geometry3Sharp.Tests
         public void ThinStrip_MergeGuardMatchesFullScan()
         {
             // With the xiCap guard removed, the block skip misses a merge on this strip.
-            // The full scan and the optimized scan both finish under the small budget.
+            // The full scan and the optimized scan both finish under the small budget (1823 windows since #3357).
             double h = Math.Pow(2, -28);
             DMesh3 mesh = Grid(-1, -h, 1, h, 9, 5, (x, y) => 0, alternating: false);
-            var indexed = new PolyhedralGeodesicDistance(mesh) { MaxWindows = 1500 };
-            var full = new PolyhedralGeodesicDistance(mesh) { MaxWindows = 1500 };
+            var indexed = new PolyhedralGeodesicDistance(mesh) { MaxWindows = 2000 };
+            var full = new PolyhedralGeodesicDistance(mesh) { MaxWindows = 2000 };
             PropertyInfo useFull = typeof(PolyhedralGeodesicDistance).GetProperty("UseFullWindowScan", BindingFlags.Instance | BindingFlags.NonPublic);
             Assert.NotNull(useFull);
             useFull.SetValue(full, true);
