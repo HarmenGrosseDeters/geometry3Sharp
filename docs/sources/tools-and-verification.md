@@ -109,7 +109,7 @@ Used by the benchmark only, never read for the library or shipped with it: libig
 
 ## Print preparation against other tools (`demos/PrintPrep/tools/compare_tools.py`, `.github/workflows/printprep-thingi.yml` mode `compare`, `#3248`)
 
-Black boxes only, installed as packages on a GitHub runner, never read, linked or redistributed: MeshFix (pymeshfix 0.18.1, GPL), MeshLab (pymeshlab 2025.7, GPL) with CGAL's alpha wrap (GPL), PrusaSlicer 2.7.2 (AGPL-3.0), fTetWild (pytetwild 0.4.2; fTetWild is MPL-2.0) and trimesh 5.2.6 (MIT). ManifoldPlus is left out: its licence allows non-commercial use only.
+Black boxes only, installed as packages on a GitHub runner, never read, linked or redistributed: MeshFix (pymeshfix 0.18.1, GPL), MeshLab (pymeshlab 2025.7, GPL) with CGAL's alpha wrap (GPL), PrusaSlicer 2.7.2 (AGPL-3.0), fTetWild (pytetwild 0.4.2; fTetWild is MPL-2.0) and trimesh 5.2.6 (MIT). The second judge runs on Open3D (MIT, with Embree, Apache-2.0) and Manifold (Apache-2.0). ManifoldPlus is left out: its licence allows non-commercial use only.
 
 ## Black-box offset comparison (`.github/workflows/offset-blackbox-probe.yml`, `#3026`, `#3032`; comparison workflow `offset-blackbox-compare.yml`, `#3059`; `#2623`)
 

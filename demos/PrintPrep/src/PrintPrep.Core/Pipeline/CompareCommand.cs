@@ -29,10 +29,10 @@ public static class CompareCommand
             case ["run", ("repair" or "wrap" or "prepare") and var way, var from, var to]:
                 DMesh3 input = Read(from);
                 // twice: the first run includes compiling the code
-                (DMesh3? result, string note, double first) = Timed(way, input);
+                (DMesh3? result, string note, double[]? place, double first) = Timed(way, input);
                 double second = Timed(way, input).Seconds;
                 if (result != null) Write(result, to);
-                output.WriteLine(JsonSerializer.Serialize(new { ok = result != null, note, seconds = first, seconds_warm = second }));
+                output.WriteLine(JsonSerializer.Serialize(new { ok = result != null, note, place, seconds = first, seconds_warm = second }));
                 return 0;
             case ["judge", var from, var to]:
                 output.WriteLine(JsonSerializer.Serialize(Judge(Read(from), Read(to))));
@@ -55,23 +55,24 @@ public static class CompareCommand
 
     private static double Number(double v) => double.IsFinite(v) ? v : -1;   // (JSON has no NaN)
 
-    private static (DMesh3? Result, string Note, double Seconds) Timed(string way, DMesh3 input)
+    // Place: where the model is in the part, scale and move; null if it was not moved
+    private static (DMesh3? Result, string Note, double[]? Place, double Seconds) Timed(string way, DMesh3 input)
     {
         var sw = Stopwatch.StartNew();
-        (DMesh3? result, string note) = way switch
+        (DMesh3? result, string note, double[]? place) = way switch
         {
-            "repair" => RepairPipeline.Repair(input) is { Applied: true } r ? (r.Mesh, r.ResultPath.ToString()) : (null, "refused"),
-            "prepare" => PartPreparation.Prepare(input) is var p ? (p.Part, p.Message) : default,
+            "repair" => RepairPipeline.Repair(input) is { Applied: true } r ? (r.Mesh, r.ResultPath.ToString(), null) : (null, "refused", null),
+            "prepare" => PartPreparation.Prepare(input) is var p ? (p.Part, p.Message, [p.Scale, p.Moved.x, p.Moved.y, p.Moved.z]) : default,
             _ => Wrap(input)
         };
-        return (result, note, sw.Elapsed.TotalSeconds);
+        return (result, note, place, sw.Elapsed.TotalSeconds);
     }
 
-    private static (DMesh3?, string) Wrap(DMesh3 input)
+    private static (DMesh3?, string, double[]?) Wrap(DMesh3 input)
     {
         double unit = 1 / WrapCorrection.Unit(input, 0);
         var wrap = new MeshAlphaWrap(input) { Alpha = WrapCorrection.CoarseDetailMm * unit, Offset = WrapCorrection.DistanceMm * unit };
-        return wrap.Compute() && wrap.Status == MeshAlphaWrap.WrapStatus.Success ? (wrap.Result, "") : (null, wrap.Status.ToString());
+        return wrap.Compute() && wrap.Status == MeshAlphaWrap.WrapStatus.Success ? (wrap.Result, "", null) : (null, wrap.Status.ToString(), null);
     }
 
     private static DMesh3 Read(string path) =>

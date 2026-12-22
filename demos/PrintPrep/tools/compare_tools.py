@@ -69,6 +69,16 @@ def mm_per_unit(v):
     return 1.0 if 5 <= extent <= 300 else 100.0 / extent
 
 
+def is_closed(v, f):
+    """Every edge has an even number of faces, equal points taken as one. Web files are often sheets, which are no solid."""
+    import numpy as np
+    _, index = np.unique(v, axis=0, return_inverse=True)
+    f = index.reshape(-1)[f]
+    f = f[(f[:, 0] != f[:, 1]) & (f[:, 1] != f[:, 2]) & (f[:, 2] != f[:, 0])]
+    edges = np.sort(np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]), axis=1)
+    return bool((np.unique(edges, axis=0, return_counts=True)[1] % 2 == 0).all())
+
+
 def boundary_of_tets(v, t):
     """The surface of a tetrahedral mesh: the faces that only one tetrahedron has, turned outward."""
     import numpy as np
@@ -314,8 +324,8 @@ def run(a):
             else:
                 mesh = next(os.path.join(a.meshes, n) for n in sorted(os.listdir(a.meshes)) if n.split(".")[0] == file_id)
                 subprocess.run([a.cli, "compare", "input", mesh, source], check=True, capture_output=True)
-            with open(source) as s:
-                triangles = sum(line.startswith("f ") for line in s)
+            points, faces = read_obj(source)
+            triangles, closed = len(faces), is_closed(points, faces)
             for name in tools:
                 for old in (result, result + ".stl"):
                     if os.path.exists(old):
@@ -328,6 +338,7 @@ def run(a):
                     if name == "printprep prepare":
                         # judged inside, at the size and place it was brought to
                         row["reason"] = row.get("reason") or ("" if row["ok"] else "refused")
+                        row["corrected"] = message.startswith(("Scaled", "Walls", "The whole"))
                         row["scaled"] = "Scaled up" in message
                     elif row["ok"] and (written := next((p for p in (result, result + ".stl") if os.path.exists(p)), None)):
                         judged = timed([a.cli, "compare", "judge", source, written], 900, folder)
@@ -335,32 +346,48 @@ def run(a):
                         row["reason"] = row.pop("Reason", "not judged")
                     else:
                         row["reason"] = row.get("reason") or "no result"
-                row = {"set": group, "model": model, "triangles": triangles, "tool": name, **row}
+                place = row.pop("place", None)
+                if name != SLICER and row["ok"] and (written := next((p for p in (result, result + ".stl") if os.path.exists(p)), None)):
+                    second = timed([sys.executable, os.path.join(os.path.dirname(here[1]), "second_judge.py"), source, written, *map(str, place or [])], 900, folder)
+                    row["second"] = second.get("reason", "not judged")
+                    row["second_row"] = {k: second[k] for k in ("manifold", "bad_rays", "kept", "kept_fine", "near", "thin") if k in second}
+                row = {"set": group, "model": model, "triangles": triangles, "closed": closed, "tool": name, **row}
                 out.write(json.dumps(row) + "\n")
                 out.flush()
                 print(group, model, name, row["reason"] or "printable", f"{row['seconds']:.2f} s" if "seconds" in row else "", flush=True)
             shutil.rmtree(folder)
 
 
-def best_meshfix(rows):
-    """One more row per file: the best of the ways MeshFix was called, so that no call of ours counts against it."""
+# rows that take the best of several ways per file: MeshFix, so that no call of ours counts against it, and PrintPrep without thickening and scaling
+BEST = {"MeshFix, best of its ways": ("meshfix", "meshfix all parts", "meshfix from file"), "PrintPrep, repair or else skin": ("printprep repair", "printprep wrap")}
+
+
+def best_of(rows):
     order = ["", "hidden_lost", "too_thin", "large_cap", "shape_added", "detail_lost", "shape_lost"]
     out = []
     for group, model in dict.fromkeys((r["set"], r["model"]) for r in rows):
-        ways = [r for r in rows if (r["set"], r["model"]) == (group, model) and r["tool"].startswith("meshfix")]
-        if ways:
-            out.append({**min(ways, key=lambda r: order.index(r["reason"]) if r["reason"] in order else len(order)), "tool": "MeshFix, best of its ways"})
+        for title, tools in BEST.items():
+            ways = [r for r in rows if (r["set"], r["model"]) == (group, model) and r["tool"] in tools]
+            if ways:
+                best = {**min(ways, key=lambda r: order.index(r["reason"]) if r["reason"] in order else len(order)), "tool": title}
+                if any("second" in r for r in ways):
+                    best["second"] = "" if any(r.get("second") == "" for r in ways) else best.get("second", "no result")
+                out.append(best)
     return rows + out
 
 
 def report(path):
     with open(path) as file:
-        rows = best_meshfix([json.loads(line) for line in file])
+        rows = best_of([json.loads(line) for line in file])
     print("Counts per tool. *Right shape*: closed, clean, and nothing lost or added (thin walls or surface hidden inside may be left). *Printable*: also thick enough, "
           "surface hidden inside does not count. A *large cap* closes an open file with much surface that is not in it: right for a missing side, wrong for a sheet.\n")
-    for group in dict.fromkeys(r["set"] for r in rows):
-        mine = [r for r in rows if r["set"] == group]
-        print(f"### {group}: {len({r['model'] for r in mine})} files\n\n| tool | clean | right shape | closed with a large cap | printable | median s | slowest s | why not |\n|---|---:|---:|---:|---:|---:|---:|---|")
+    groups = {}
+    for r in rows:
+        groups.setdefault(r["set"], []).append(r)
+        if r["set"] != "canary" and "closed" in r:
+            groups.setdefault(r["set"] + (", closed files" if r["closed"] else ", open files"), []).append(r)
+    for group, mine in groups.items():
+        print(f"### {group}: {len({r['model'] for r in mine})} files\n\n| tool | clean | right shape | closed with a large cap | printable | printable, second judge | median s | slowest s | why not |\n|---|---:|---:|---:|---:|---:|---:|---:|---|")
         for name in dict.fromkeys(r["tool"] for r in mine if r["tool"] != SLICER):
             t = [r for r in mine if r["tool"] == name]
             bad = ("not_clean", "no result", "refused", "timeout", "not judged", "exit")
@@ -373,7 +400,7 @@ def report(path):
                     key = r["reason"] + (f" ({r['NotClean']})" if r.get("NotClean") else "")
                     why[key] = why.get(key, 0) + 1
             seconds = [r.get("seconds_warm", r.get("seconds", r["wall"])) for r in t]
-            print(f"| {name} | {len(clean)} | {len(shape)} | {capped} | {sum(r['reason'] in ('', 'hidden_lost') for r in t)} | {statistics.median(seconds):.2f} | {max(seconds):.1f} | "
+            print(f"| {name} | {len(clean)} | {len(shape)} | {capped} | {sum(r['reason'] in ('', 'hidden_lost') for r in t)} | {sum(r.get('second') == '' for r in t) if any('second' in r for r in t) else '-'} | {statistics.median(seconds):.2f} | {max(seconds):.1f} | "
                   + ", ".join(f"{k} {n}" for k, n in sorted(why.items())) + " |")
         s = [r for r in mine if r["tool"] == SLICER]
         if s:
@@ -381,8 +408,14 @@ def report(path):
                   f"{sum(r['reason'] == '' for r in s)} of {len(s)} right; median {statistics.median(r['wall'] for r in s):.1f} s, slowest {max(r['wall'] for r in s):.1f} s. "
                   + "; ".join(f"{r['model']}: {r['reason']}" + (f" (missing {r['missing']:.1%}, extra {r['extra']:.1%}, open {r['open']:.1%})" if "missing" in r else "") for r in s if r["reason"]))
         print()
+    twice = [r for r in rows if "second" in r and r["tool"] not in BEST]
+    apart = [r for r in twice if (r["reason"] in ("", "hidden_lost")) != (r["second"] == "")]
+    if twice:
+        print(f"The two judges disagree on {len(apart)} of {len(twice)} results"
+              + "".join(f"\n- {r['model']} {r['tool']}: {r['reason'] or 'printable'}, second judge {r['second'] or 'printable'} {json.dumps(r['second_row'])}" for r in apart) + "\n")
     canary = {(r["model"], r["tool"]): r["reason"] for r in rows if r["set"] == "canary"}
     wrong = [k for k, v in canary.items() if (k[0] == "cube" or k[1] in OURS) and v != CANARY.get(k, "")]
+    wrong += [(r["model"], r["tool"], "second judge") for r in twice if r["model"] == "cube" and r["second"] != ""]
     print("Canaries: " + ("right" if canary and not wrong else f"WRONG {wrong}"))
     return 0 if canary and not wrong else 1
 

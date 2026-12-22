@@ -54,7 +54,7 @@ See [PREREGISTRATION.md](PREREGISTRATION.md) for the locked checks, tolerances, 
 - `data/sample_50.csv` and `data/sample_500.csv` — reproducible stratified Thingi10K ID/path/stratum lists (no mesh files).
 - `tools/fetch_thingi10k.py` — local or sharded Thingi10K fetcher (writes meshes outside git).
 - `tools/summarize_run.py`, `tools/summarize_stage2.py`, `tools/census_stage3.py` — checks tables, the two rates with their 95 % interval, and the failures by cause.
-- `tools/compare_tools.py` — the same files through other tools, judged by the same judge (below).
+- `tools/compare_tools.py` — the same files through other tools, judged by the same judge (below) and by `tools/second_judge.py`, which does not use our library (Open3D and Manifold).
 - `src/PrintPrep.Core` — pipeline wrappers, independent exact oracles, canaries, and reporting types.
 - `src/PrintPrep.Cli` — headless CLI (`prepare`, `canary`, `smoke`, `run-stage1`, `run-stage2`).
 - `tests/PrintPrep.Tests` — xUnit canary, oracle mutation, Stage 1, and Stage 2 tests.

@@ -66,6 +66,55 @@ class Layers(unittest.TestCase):
         self.assertAlmostEqual(volume, 1 / 6 + 1 / 3)
 
 
+    def test_closed_files_are_told_from_sheets(self):
+        with tempfile.TemporaryDirectory() as d:
+            c.cube(os.path.join(d, "a.obj"))
+            v, f = c.read_obj(os.path.join(d, "a.obj"))
+        self.assertTrue(c.is_closed(v, f))
+        self.assertTrue(c.is_closed(v[f].reshape(-1, 3), np.arange(3 * len(f)).reshape(-1, 3)))     # without shared points, as in STL
+        self.assertFalse(c.is_closed(v, f[1:]))
+
+
+try:
+    import manifold3d  # noqa: F401
+    import open3d  # noqa: F401
+    import second_judge
+except (ImportError, OSError):     # (OSError: a system library of Open3D is missing)
+    second_judge = None
+
+
+@unittest.skipIf(second_judge is None, "needs open3d and manifold3d")
+class SecondJudge(unittest.TestCase):
+    def cube(self, kind="cube"):
+        with tempfile.TemporaryDirectory() as d:
+            c.cube(os.path.join(d, "a.obj"), kind)
+            return c.read_obj(os.path.join(d, "a.obj"))
+
+    def reason(self, given, made, mm=1.0):
+        return second_judge.judge(*given, *made, mm)["reason"]
+
+    def test_verdicts(self):
+        v, f = self.cube()
+        hollow = self.cube("hollow cube")
+        two = np.concatenate([v, v * 0.5 + [30, 0, 0]]), np.concatenate([f, f + 8])
+        crossing = np.concatenate([v, v * [1, 0.5, 0.5] + [10, 5, 5]]), np.concatenate([f, f + 8])
+        plate = v * [1, 1, 0.01], f
+        self.assertEqual(self.reason((v, f), (v, f)), "")
+        self.assertEqual(self.reason(hollow, (v, f)), "")                      # hidden surface does not count
+        self.assertEqual(self.reason((v, f), (v, f[:, ::-1])), "not_solid")    # inside out
+        self.assertEqual(self.reason((v, f), (v, f[1:])), "not_solid")
+        self.assertEqual(self.reason(crossing, crossing), "not_solid")
+        self.assertEqual(self.reason(two, (v, f)), "shape_lost")
+        self.assertEqual(self.reason((v, f), two), "shape_added")
+        self.assertEqual(self.reason(plate, plate), "too_thin")
+        self.assertEqual(self.reason(plate, plate, 5.0), "")
+
+    def test_parts_that_touch_are_no_fault(self):
+        v, f = self.cube()
+        touching = np.concatenate([v, v + [20, 0, 0]]), np.concatenate([f, f + 8])
+        self.assertEqual(self.reason(touching, touching), "")
+
+
 class Report(unittest.TestCase):
     def report(self, repair_of_the_broken_cube):
         def row(group, model, tool, reason, **more):
@@ -84,13 +133,19 @@ class Report(unittest.TestCase):
     def test_counts(self):
         code, text = self.report("large_cap")
         self.assertEqual(code, 0)
-        self.assertIn("| meshfix | 3 | 2 | 1 | 1 | 1.00 | 1.0 |", text)
+        self.assertIn("| meshfix | 3 | 2 | 1 | 1 | - | 1.00 | 1.0 |", text)
         self.assertIn("not_clean (self-intersections) 1", text)
         self.assertIn("0 of 1 right", text)
 
     def test_meshfix_counts_with_its_best_way(self):
         rows = [{"set": "a", "model": "1", "tool": t, "reason": r} for t, r in (("meshfix", "not_clean"), ("meshfix from file", "too_thin"), ("meshlab", ""))]
-        self.assertEqual([r["reason"] for r in c.best_meshfix(rows)], ["not_clean", "too_thin", "", "too_thin"])
+        self.assertEqual([r["reason"] for r in c.best_of(rows)], ["not_clean", "too_thin", "", "too_thin"])
+
+    def test_printprep_without_corrections_is_the_repair_or_else_the_skin(self):
+        rows = [{"set": "a", "model": "1", "tool": t, "reason": r, "second": s} for t, r, s in
+                (("printprep repair", "shape_lost", "shape_lost"), ("printprep wrap", "hidden_lost", ""), ("printprep prepare", "", ""))]
+        last = c.best_of(rows)[-1]
+        self.assertEqual((last["tool"], last["reason"], last["second"]), ("PrintPrep, repair or else skin", "hidden_lost", ""))
 
     def test_a_wrong_canary_fails(self):
         self.assertEqual(self.report("")[0], 1)
