@@ -53,6 +53,13 @@ namespace TetCdtReference
             for (int p = from; p < pts.Count; p++)
             {
                 if (p == u || p == v) continue;
+                {   // far from the diametral sphere in doubles: outside for certain
+                    Pt q = pts[p], s = pts[u], t = pts[v];
+                    double ax = s.Fx - q.Fx, ay = s.Fy - q.Fy, az = s.Fz - q.Fz, bx = t.Fx - q.Fx, by = t.Fy - q.Fy, bz = t.Fz - q.Fz;
+                    double dm = Math.Max(Math.Abs(ax) + Math.Abs(ay) + Math.Abs(az), Math.Abs(bx) + Math.Abs(by) + Math.Abs(bz));
+                    double mm = Math.Abs(q.Fx) + Math.Abs(q.Fy) + Math.Abs(q.Fz) + dm;
+                    if (ax * bx + ay * by + az * bz > 1e-10 * mm * dm) continue;
+                }
                 var a = Vec(pts[p], pts[u]); var b = Vec(pts[p], pts[v]);   // each scaled by the positive factor w_p * w_other: signs are unaffected
                 var dot = a.x * b.x + a.y * b.y + a.z * b.z;
                 if (dot.Sign <= 0) return false;
