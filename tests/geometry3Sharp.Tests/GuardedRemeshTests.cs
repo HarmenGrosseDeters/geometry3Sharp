@@ -38,6 +38,9 @@ namespace geometry3Sharp.Tests
             var m = new DMesh3(input);
             var st = GuardedRemesh.Run(m, Make(input, 0.8), Passes, 0);
             Assert.Equal(GuardedRemeshStatus.GuardedRerun, st);
+            // the kept remesher (the source of the report's counters) is the one of the rerun
+            GuardedRemesh.run_kept(new DMesh3(input), Make(input, 0.8), Passes, 0, 0, out long _, out Remesher rerun);
+            Assert.True(rerun.PreventSelfIntersections);
             Assert.Equal(0, MeshRepairMetrics.SelfIntersections(m));
             Assert.Equal("", Invariance.Difference(Plain(input, 0.8, true), m));
         }
@@ -203,13 +206,15 @@ namespace geometry3Sharp.Tests
                 Passes(r);
             };
             var m = new DMesh3(plain);
-            Assert.True(GuardedRemesh.RegionRerun(m, input, Make(input, 0.8), run, long.MaxValue, Edge));
+            Remesher last = null;
+            Assert.True(GuardedRemesh.RegionRerun(m, input, Make(input, 0.8), run, long.MaxValue, Edge, ref last));
+            Assert.NotNull(last.GuardBoxes);       // (the kept remesher is the region rerun's)
             Assert.Equal(2, rounds);
             Assert.False(MeshRepairMetrics.HasSelfIntersections(m));
             // never clean: every round is used, and the mesh stays as it was
             rounds = 0; unguardedRounds = int.MaxValue;
             var kept = new DMesh3(plain);
-            Assert.False(GuardedRemesh.RegionRerun(kept, input, Make(input, 0.8), run, long.MaxValue, Edge));
+            Assert.False(GuardedRemesh.RegionRerun(kept, input, Make(input, 0.8), run, long.MaxValue, Edge, ref last));
             Assert.Equal(4, rounds);
             // each round adds the pairs the last one left to the region of the earlier ones
             int pairs = MeshRepairMetrics.SelfIntersections(plain);
@@ -226,6 +231,7 @@ namespace geometry3Sharp.Tests
         [InlineData(true)]
         public void RegionRerun_ResultThatIsUncleanOrFarFromTheInput_IsNotKept(bool hole)
         {
+            Remesher unused = null;
             DMesh3 input = FoldedTube();
             DMesh3 plain = Plain(input, 0.8, false);
             DMesh3 clean = null;
@@ -238,7 +244,7 @@ namespace geometry3Sharp.Tests
                     MeshTransforms.Translate(r.Mesh, new Vector3d(3 * Edge, 0, 0));
             };
             var m = new DMesh3(plain);
-            Assert.False(GuardedRemesh.RegionRerun(m, input, Make(input, 0.8), run, long.MaxValue, Edge));
+            Assert.False(GuardedRemesh.RegionRerun(m, input, Make(input, 0.8), run, long.MaxValue, Edge, ref unused));
             Assert.False(MeshRepairMetrics.HasSelfIntersections(clean));
             Assert.Equal("", Invariance.Difference(plain, m));
         }
@@ -249,6 +255,7 @@ namespace geometry3Sharp.Tests
         [InlineData(true)]
         public void RegionRerun_OpenInput_IsKept_UnlessTheResultHasAnotherDefect(bool secondDefect)
         {
+            Remesher unused = null;
             DMesh3 input = FoldedTube();
             input.RemoveTriangle(input.TriangleIndices().First());
             DMesh3 plain = Plain(input, 0.8, false);
@@ -259,7 +266,7 @@ namespace geometry3Sharp.Tests
                     r.Mesh.ReverseTriOrientation(r.Mesh.TriangleIndices().First());
             };
             var m = new DMesh3(plain);
-            Assert.Equal(!secondDefect, GuardedRemesh.RegionRerun(m, input, Make(input, 0.8), run, long.MaxValue, Edge));
+            Assert.Equal(!secondDefect, GuardedRemesh.RegionRerun(m, input, Make(input, 0.8), run, long.MaxValue, Edge, ref unused));
             Assert.False(m.IsClosed());
             Assert.Equal(secondDefect, Invariance.Difference(plain, m) == "");
         }
@@ -267,6 +274,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void RegionRerun_RoundsShareTheBudget()
         {
+            Remesher unused = null;
             DMesh3 input = FoldedTube();
             DMesh3 plain = Plain(input, 0.8, false);
             var works = new List<long>();
@@ -281,27 +289,28 @@ namespace geometry3Sharp.Tests
                 works.Add(r.GuardWork);
                 if (++round == 1) r.Mesh.Copy(plain);       // (a guarded round that leaves the crossings)
             };
-            Assert.True(GuardedRemesh.RegionRerun(new DMesh3(plain), input, Make(input, 0.8), twoGuarded, long.MaxValue, Edge));
+            Assert.True(GuardedRemesh.RegionRerun(new DMesh3(plain), input, Make(input, 0.8), twoGuarded, long.MaxValue, Edge, ref unused));
             Assert.Equal(2, works.Count);
             long budget = works[0] + works[1] - 1;
             Assert.True(budget > works[1]);
             long first = works[0], second = works[1];
             works.Clear(); round = 0;
-            Assert.False(GuardedRemesh.RegionRerun(new DMesh3(plain), input, Make(input, 0.8), twoGuarded, budget, Edge));
+            Assert.False(GuardedRemesh.RegionRerun(new DMesh3(plain), input, Make(input, 0.8), twoGuarded, budget, Edge, ref unused));
             // a budget that the first round nearly uses up: the second is stopped early, not only judged after its end
             works.Clear(); round = 0;
             budget = first + second / 10;
-            Assert.False(GuardedRemesh.RegionRerun(new DMesh3(plain), input, Make(input, 0.8), twoGuarded, budget, Edge));
+            Assert.False(GuardedRemesh.RegionRerun(new DMesh3(plain), input, Make(input, 0.8), twoGuarded, budget, Edge, ref unused));
             Assert.True(works[1] < second / 2);
         }
 
         [Fact]
         public void RegionRerun_IsNotTriedForTooManyCrossingPairs()
         {
+            Remesher unused = null;
             DMesh3 crossing = Sheets(60);
             Assert.True(MeshRepairMetrics.SelfIntersections(crossing) > 2000);
             int runs = 0;
-            Assert.False(GuardedRemesh.RegionRerun(crossing, FoldedTube(), Make(FoldedTube(), 0.8), r => runs++, long.MaxValue, Edge));
+            Assert.False(GuardedRemesh.RegionRerun(crossing, FoldedTube(), Make(FoldedTube(), 0.8), r => runs++, long.MaxValue, Edge, ref unused));
             Assert.Equal(0, runs);
         }
 
