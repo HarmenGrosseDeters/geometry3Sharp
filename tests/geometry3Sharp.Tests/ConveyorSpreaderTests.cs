@@ -2123,14 +2123,17 @@ namespace geometry3Sharp.Tests
             Assert.False(coord.FreezesBelts);
         }
 
+        // Slow: about 6 s alone (the first run digs until the spreader has received overburden, so that its reset is checked) (#1928)
         [Fact]
+        [Trait("Category", "Slow")]
         public void SecondStart_MeasuresTheRunAgainstItsOwnBaseline_NothingAccumulates()
         {
             var store = PitStore();
             var net = new ConveyorNetwork();
             var coord = new AutoMineCoordinator();
             Assert.True(StartAuto(coord, store, net) != null && coord.IsActive);
-            for (int i = 0; i < 60; ++i) coord.Step(2.0f, 0.05f, store, net, out _);   // 300 steps twice before #1928: the first strips are enough for the baseline
+            for (int i = 0; i < 120; ++i) coord.Step(2.0f, 0.05f, store, net, out _);
+            Assert.True(net.OverburdenDeliveredBankM3 > 0.0, "the first run must deliver, or the reset below says nothing");
             coord.Stop();
             double minedFirst = store.ExcavatedM3;
             Assert.True(net.TotalEnqueuedBankM3 > 0.0);
@@ -3184,16 +3187,19 @@ namespace geometry3Sharp.Tests
             // weak point: with the class repose angles (19-26 deg) the limit rarely binds in this scenario (loess, clay and silt are already flatter than the stable angle); the pure rule is tested below
         }
 
+        // the buffers are cut to 10 m3 so that the belts back up within the run (with 250 m3 the first belt blocks only after about 1700 steps)
         [Fact]
         public void T4_T3_FullRun_QueuesStayInTheirBuffers_AndEverySpoilVolumeIsPlaced()
         {
             var (coord, store, net) = StartPit(5, 3, 2);
+            foreach (var seg in net.Segments) seg.BufferBankM3 = 10.0;
             double worst = double.MinValue;
-            for (int step = 0; step < 800; ++step) {   // (4000, then 2000 before #1928: the queue bound is checked at every step, the books at the end; the extra steps only dug more)
+            for (int step = 0; step < 800; ++step) {   // (the queue bound is checked at every step, the books at the end)
                 coord.Step(6f, 0.05f, store, net, out _);
                 worst = Math.Max(worst, WorstQueueExcess(net));
             }
             Assert.True(worst <= BufferOvershootM3(coord) + 1e-6, $"a belt queue exceeded its buffer by {worst:F0} m3");
+            Assert.True(net.Segments.Any(sg => sg.BlockedSeconds > 0.0), "a full buffer must have held the belt before it");
             var rep = MassBalanceReport.Build(store, net, coord.Spreaders.Select(x => x.agent), coord.RunBaseline);
             Assert.True(rep.Closes());
             Assert.True(rep.SpreaderReceivedBankM3 > 1000.0, "the scenario must move overburden");
