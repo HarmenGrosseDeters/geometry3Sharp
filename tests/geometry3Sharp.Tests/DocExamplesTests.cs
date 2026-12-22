@@ -378,6 +378,23 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void MeshRepairExample_RepairAndCheckWalls_MarksAnOpenSheetThatIsLost()
+        {
+            // a unit box with an open sheet through its top face, half of it outside: the box is the result
+            DMesh3 input = MeshRobustRepairLostOutsideTests.BoxWithSheetThroughTop();
+            bool wallLost;
+            double lostShare;
+            DMesh3 result = MeshRepairExample.RepairAndCheckWalls(input, out wallLost, out lostShare);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(result));
+            Assert.InRange(Volume(result), 1 - 1e-9, 1 + 1e-9);
+            Assert.True(wallLost);
+            Assert.InRange(lostShare, 0.05, 0.056);
+            MeshRepairExample.RepairAndCheckWalls(Sphere(1, Vector3d.Zero), out wallLost, out lostShare);
+            Assert.False(wallLost);
+            Assert.Equal(0.0, lostShare);
+        }
+
+        [Fact]
         public void HoleFillExample_FillsAllHoles()
         {
             DMesh3 mesh = Sphere(1, Vector3d.Zero);
@@ -739,6 +756,19 @@ namespace geometry3Sharp.Tests
             Assert.All(mesh.VertexIndices(), v => Assert.True(mesh.GetVertex(v).z < 1e-8));   // +Z side removed
             Assert.True(mesh.IsClosed());
             Assert.InRange(Volume(mesh), 0.95 * 2.0 / 3 * Math.PI, 1.0 * 2.0 / 3 * Math.PI);  // half sphere
+        }
+
+        [Fact]
+        public void SolidPlaneCutExample_GivesTwoSolids()
+        {
+            DMesh3 sphere = Sphere(1, Vector3d.Zero);
+            SolidPlaneCut cut = SolidPlaneCutExample.Run(sphere, new Vector3d(0, 0, 0.3), Vector3d.AxisZ);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(cut.Kept));
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(cut.Removed));
+            Assert.True(Volume(cut.Kept) > Volume(cut.Removed));
+            Assert.Equal(Volume(sphere), Volume(cut.Kept) + Volume(cut.Removed), 6);
+            sphere.RemoveTriangle(0);
+            Assert.Throws<InvalidOperationException>(() => SolidPlaneCutExample.Run(sphere, Vector3d.Zero, Vector3d.AxisZ));
         }
 
         static DMesh3 Torus(double R, double r, int nu, int nv)
@@ -1136,6 +1166,14 @@ namespace geometry3Sharp.Tests
         }
 
         // #1797: the raw Boolean result (cap fans, edges well above the target) gives a closed quad mesh, the box with a through hole (genus 1)
+        [Fact]
+        public void QuadRemeshExample_Checked_ReportsACleanSphere()
+        {
+            QuadRemesher qr = QuadRemeshExample.Checked(new Sphere3Generator_NormalizedCube() { Radius = 1, EdgeVertices = 10 }.Generate().MakeDMesh(), 0.3);
+            Assert.Equal(QuadRemeshStatus.Success, qr.Status);
+            Assert.True(qr.FoldedFaces == 0 && qr.ResultDistance <= 0.5, "distance " + qr.ResultDistance);
+        }
+
         [Fact]
         public void QuadRemeshExample_BooleanResult_IsAClosedQuadMesh()
         {

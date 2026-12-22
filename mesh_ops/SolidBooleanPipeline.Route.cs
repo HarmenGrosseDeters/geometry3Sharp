@@ -30,10 +30,78 @@ namespace gs
         // the run with its steps (sheet route, Grid step, fallback); the result is checked by Compute (Verification)
         bool computeRoute(Stopwatch total)
         {
+            conflictRun = false;
+            conflictLeft = false;
+            solidsRoute = false;
             bool result = computeRoute0(total);
+            if (!result)
+                result = conflictRetry(total);
+            if (!result)
+                result = repairRetry(total);
+            else if (RepairOnRefusal && KindOf(Status, Result, Report, ThinInputs, Operation) == SolidBooleanResultKind.SolidNotClean)
+                result = repairedRun(total, true) || Status == PipelineStatus.Success;
             // (the helper ran in the run that is not the result too, eg before the fallback)
             Report.SheetExtensionMilliseconds = sheetExtMs;
             return result;
+        }
+
+        // the last run of the route (ConflictSearch step): its booleans use ExactMeshBoolean.RoundingConflictSearch
+        bool conflictRun;
+        // a boolean of this Compute was refused with a crossing or a contact made by the rounding left
+        bool conflictLeft;
+        // the route took the Fallback step: the inputs are used as solids
+        bool solidsRoute;
+
+        // The ConflictSearch step (#2978): the route has failed with RoundingNotClean, after every step that AutomaticSteps allows, and the rounding of one of
+        // its booleans left a crossing or a contact. The run is done once more on the same route, with the inputs as given (InputGrid) and the conflict search
+        // of the rounding on. Only here, and not in the first run: a call that a step of before answers (the Grid step) keeps its result bit for bit.
+        // True: that run is the result. False: no such run, or it failed too; then the first failure is the result, except for a cancelled run
+        bool conflictRetry(Stopwatch total)
+        {
+            if (!conflictLeft)
+                return false;
+            conflictRun = true;
+            try {
+                return lastRun(total, "ConflictSearch", "the run is done again with the conflict search of the rounding (two vertices moved together within the displacement bound)");
+            } finally {
+                conflictRun = false;
+            }
+        }
+
+        // One more run on the same route, with the inputs as given (InputGrid), after the route failed with RoundingNotClean; the caller has set what differs in it.
+        // True: that run is the result. False: no such run, or it failed too; then the first failure is the result, except for a cancelled run
+        bool lastRun(Stopwatch total, string name, string change)
+        {
+            if (Status != PipelineStatus.BooleanFailed || BooleanStatus != ExactMeshBoolean.BooleanStatus.RoundingNotClean)
+                return false;
+            SolidBooleanReport firstReport = Report;
+            string firstError = Error;
+            RemediationSnapshot firstDiag = captureRemediationContext();
+            var s = new SolidBooleanRouteStep { Name = name, Reason = firstError };
+            route.Add(s);
+            int mine = route.Count;
+            bool done = compute(total, !solidsRoute);
+            s.Change = change;
+            // (the first run had a boolean result with a crossing or contact in it: an empty one lost its solid, as in the Grid step)
+            bool destroyed = done && DestroyedByRetry(Inputs[0], Result);
+            if ((done && !destroyed) || Status == PipelineStatus.Cancelled) {
+                addStageTimes(Report, firstReport);
+                return done;
+            }
+            s.Change += destroyed ? "; its result is empty although the first input is not, so it is rejected and the first failure is the result"
+                : "; it failed too (" + Status + ": " + Error + "), so the first failure is the result";
+            Result = null;
+            ResultProvenance = null;
+            route.RemoveRange(mine, route.Count - mine);
+            addStageTimes(firstReport, Report);
+            firstReport.TotalMilliseconds = total.ElapsedMilliseconds;
+            Report = firstReport;
+            Status = PipelineStatus.BooleanFailed;
+            Error = firstError;
+            BooleanStatus = ExactMeshBoolean.BooleanStatus.RoundingNotClean;
+            SheetReason = ExactMeshBoolean.SheetRefusal.None;
+            restoreRemediationContext(firstDiag);
+            return false;
         }
 
         bool computeRoute0(Stopwatch total)
@@ -70,6 +138,7 @@ namespace gs
                         return false;
                 }
                 long attempt = Report.BooleanMilliseconds;
+                solidsRoute = true;
                 step("Fallback", -1, "the sheet role refused: " + refusal + ": " + text,
                     "the inputs are used as solids, an open one goes to InputRepair (" + InputRepair + ")", refusal);
                 done = compute(total, false);

@@ -1492,3 +1492,36 @@ displacement bound (`RoundingMaxDisplacement`) where no other edit repaired a de
 | `wave,2,2,0.2,2.8027567423689835E-09,0.3,100,D` | 2^-34 | fails again, `RoundingNotClean` |
 
 Pinned by `MeshRoundingRepairTestsHandleNeck` (the cluster, the genus, the Euler characteristic -1 of its star, no edge passing the link condition, no part contracting to a disk).
+
+### 9.2 The conflict stage: the last resort for a crossing or a contact (#2978, #3194, 2026-12-21)
+
+**Where single moves get stuck.** On a thin sheet (two nearly coplanar inputs: a survey against a plan, a mitered offset at a shallow edge) a crossing is left whose every corner can leave it, but each such move makes a
+crossing with the next triangle of the sheet. The counts stay the same, so `improves` refuses it, at every size of the position search. Four of the 209 chunk results of the terrain replay ended so, one of the 114 UTM cases of
+`SafeRoundingBoundTests` under the strict bound, and one mitered offset (#3194) with a contact instead of a crossing.
+
+**What was measured** (offline, from the final states of the four, exact checks; #2978 comments of 2026-12-21): single moves of the corners down to the bound over 2^24 clear 0 of 4; two vertices moved together clear 4 of 4 in three seeds
+if one of them may be a neighbour outside the crossing, under the unchanged rule of `improves`. In all 18 seeded solutions examined the second vertex is a corner of the crossing that the first move would make. The joint stage of 9.1 does not reach this: it runs
+for degenerate triangles only, and pairs only the corners of that triangle.
+
+**The rule** (`conflict_stage`, `search_conflicts`, `star_crossings`; `ConflictSearch`, false by default in the repair, see "Where it runs"):
+- *When:* near the end of `Apply`, after the joint stage, where a crossing or a contact the rounding made is left. Only the measured drift (section 9 of [SAFE_ROUNDING_D1_DRIFT.md](SAFE_ROUNDING_D1_DRIFT.md)) follows, for what this stage leaves; not with `MaxPasses` 0, not in a closed component that is inside out. Rounds over what is left until one makes no move.
+- *First vertex u:* the corners of the crossing, or the vertices of the contact that `separate_false_contacts` may move; free ones before those of `FixedVertexF`, each in the order of their positions. No boundary vertex, bowtie or hard-fixed vertex.
+- *Its moves:* the 26 directions and sizes room / 2^j of the position search. Kept are those that remove a crossing at u and leave no more of them than before (at a contact: that make at most 4), and make no triangle degenerate.
+- *Second vertex w:* the corners of the crossings the kept moves make, the most frequent first; only of the component of u (`try_move_pair` refuses a pair of two components).
+- *Proposals:* every kept move of u with the 26 directions of w at the same j, the smallest first, through `try_move_pair`; the first that `improves` accepts is made. A contact counts as removed as in `separate_false_contacts` (equal counts are enough).
+- *Cost:* at most 16 384 evaluations per crossing or contact, the first scan included; the searches that make no move are capped at 131 072 for the stage; the scan of the triangles at a vertex stops within the vertex at 15/16 of the pair tests of the repair (as the joint stage), so a hub of k triangles costs no k^2; the repair's own limits hold and are not set by the stage. `ConflictMoves` counts the moves (also in `JointMoves` and `Moves`).
+
+**Guarantees.** Those of 9.1: the pair is one displacement edit, its drift is checked by `proposed_drift`; every accepted move lowers the number of crossings and degenerate triangles, or the number of vertices in contacts and raises neither, so the stage ends; fixed
+directions and sizes room times powers of two, so a 2^k scale gives the same result bit for bit; serial. A result without a crossing or a contact left is not touched.
+
+**Where it runs.** A successful call must not change because of the stage, so an operation that has an answer of its own to an unclean rounding asks its own steps first:
+- `ExactMeshBoolean.RoundingConflictSearch`: a direct call. By default (null) on with `StrictRounding`, where an unclean result is a failure, and off without it: `Compute` succeeds there with an unclean result, which a caller may go on with
+  (the tunnel demo does, and its pinned result moved with the stage on). Set to true it runs without `StrictRounding` too: an unclean result can become clean, or stay unclean and be another mesh; a clean one is the same bit for bit.
+- `SolidBooleanPipeline`: off in every run of the route. After the last step that `AutomaticSteps` allows has failed with `RoundingNotClean` and a crossing or contact was left, the route is run once more with it on (step `ConflictSearch`). If that fails too, the
+  first failure is the result.
+- `MeshMiteredOffset`: the same, one last run after its own repeats (`ConflictRuns`).
+- `MeshRobustRepair`, `MeshConvexDecomposition`, `MeshSheetExtension`, `ExactMeshMinkowskiSum`: off, because they go on from an unclean union in another way. `ExactMeshSweptVolume` has no such way (an unclean union is its failure), so it is on.
+
+**Result.** The terrain replay (`benchmarks/TerrainDigBenchmark/cuts-hambach-6h.csv --survey`): 6 failed chunks before, 2 after. The two are other causes:
+- A zero-length edge in the neck of a handle (9.1.2): two vertices are not enough, a search with three or four found clean positions.
+- A chunk whose three booleans are exact to 1e-10 m3 before the repair; the repair contracts an edge of 4.5e-5 m within the bound of 2.0e-4 m, which moves the volume by 6.0e-4 m3, more than the 1e-6 relative the survey check allows.

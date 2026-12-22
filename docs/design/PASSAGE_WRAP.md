@@ -1,6 +1,6 @@
 # PassageWrap: an alpha wrap driven by "this passage must stay open"
 
-`gs.PassageWrap` (mesh_ops/PassageWrap.cs, opt-in, additive; `MeshAlphaWrap` is unchanged). The caller gives test pins (a polyline
+`gs.PassageWrap` (mesh_ops/PassageWrap.cs, opt-in, additive). The caller gives test pins (a polyline
 axis and a radius) and optionally a triangle budget. `Compute()` takes the coarsest alpha that the bound below allows, wraps once,
 simplifies, and measures the result: a pin counts as passed only if the measurement says so. The study behind it (180 wraps, the
 tightness and monotonicity data) is on the data branch `runs/wrap-passage` (commit fbb7d152,
@@ -13,10 +13,10 @@ smallest radius of an empty ball through its three vertices (the paper's Definit
 traversable if Phi(f) > a).
 
 - **(P1)** Every vertex p of the wrap is within d of the input: dist(p, I) <= d. The vertices of the carving are on the offset surface
-  (rule 1 and rule 2 insert on it, up to rounding; box corners are not on the result, see (P4)). With `PullPinchPoints` the pulled
+  (rule 1, rule 2 and the narrow-passage guard insert on it, up to rounding; box corners are not on the result, see (P4)). With `PullPinchPoints` the pulled
   points are up to 2d from the input: use d_max = 2d.
 - **(P2)** At the end of the carving (and of every refinement that continues it) every facet between an inside and an outside cell has
-  Phi(f) <= a: a gate with Phi(f) > a is popped and carved, or replaced by a Steiner point (rule 1 or 2); the loop ends when none is left.
+  Phi(f) <= a: a gate with Phi(f) > a is popped and carved, or replaced by a Steiner point (rule 1, rule 2 or the narrow-passage guard, [paper notes](ALPHA_WRAP_PAPER_NOTES.md) section 9); the loop ends when none is left.
   (Paper notes section 2; `MeshAlphaWrap.Compute` loop.)
 - **(P3)** `MeshAlphaWrap.AlphaField` is not used (uniform alpha). (The proof needs only some ball through the three vertices with radius <= a: the smallest empty ball has R = Phi(f) <= a, and with `TraverseByEmptyBall` off, where gates use the circumradius, the circumball has R <= a: the bound holds for both.) The retry with another box (`RetryWithOtherBox`) starts a new run with fresh counts; the premises are those of the run that gave the result.
 - **(P4)** No rejected Steiner point (`Counts["rejected_points"]` = 0: a rejected point leaves a gate with Phi > a on the surface), no

@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using g3;
+using g3.CoreMathPort;
 
 namespace gs
 {
@@ -50,14 +51,15 @@ namespace gs
 
         /// <summary>
         /// true if a triangle pair with a triangle for which isFill is true intersects (as HasSelfIntersections decides); stops at the first
-        /// such pair, and pairs of two other triangles are not tested exactly (hole fill check, #2657)
+        /// such pair, and pairs of two other triangles are not tested exactly (hole fill check, #2657). Of the pairs that intersect only those
+        /// count for which alsoIf (if given) is true; it is called from several threads
         /// </summary>
-        internal static bool HasIntersectionWith(DMesh3 mesh, Func<int, bool> isFill)
+        internal static bool HasIntersectionWith(DMesh3 mesh, Func<int, bool> isFill, Func<int, int, bool> alsoIf = null)
         {
             Func<int, int, bool> pairOf = (ta, tb) => {
                 if (!isFill(ta) && !isFill(tb)) return false;
                 Triangle3d A = triangle(mesh, ta), B = triangle(mesh, tb);
-                return Remesher.pair_intersects(mesh.GetTriangle(ta), ref A, mesh.GetTriangle(tb), ref B);
+                return Remesher.pair_intersects(mesh.GetTriangle(ta), ref A, mesh.GetTriangle(tb), ref B) && (alsoIf == null || alsoIf(ta, tb));
             };
             return self_intersection_pairs(mesh, 1, pairOf).Count > 0;
         }
@@ -876,6 +878,89 @@ namespace gs
         }
 
         /// <summary>
+        /// Does result lack more than maxShare of the solid of asGiven, if the space inside its inside-out parts (winding number below -0.5) counts as
+        /// solid where reading (the same input, re-oriented) is solid? The winding number of the input as given has such an open part as empty, so a
+        /// result without it agrees with asGiven alone. A cavity is not solid in reading and does not count.
+        /// </summary>
+        internal static bool LosesInsideOutParts(SolidReference reading, SolidReference asGiven, SolidReference result, double maxShare,
+            int samples = 100000, int seed = 1, double z = 4)
+        {
+            DMeshAABBTree3 tree = asGiven.Tree;
+            if (tree == null)
+                return false;
+            double scale = normalizing_scale(asGiven.Mesh, result.Mesh);
+            if (scale != 1)
+                return LosesInsideOutParts(reading.Scaled(scale), asGiven.Scaled(scale), result.Scaled(scale), maxShare, samples, seed, z);
+            Func<Vector3d, bool> solid = (p) => {
+                double w = tree.FastWindingNumber(p);
+                return w > 0.5 || (w < -0.5 && reading.Inside(p));
+            };
+            return missing_share(solid, sample_region(asGiven.Mesh, null), result.Inside, samples, seed, false, maxShare, z) > maxShare;
+        }
+
+        // winding numbers of an open mesh up to which a point is outside and from which it is inside; between them, near a hole, the mesh does not say (the middle
+        // between the values of a closed mesh, 0 and 1, and the threshold 1/2 of the solid)
+        const double DecidedOutside = 0.25, DecidedInside = 0.75;
+
+        /// <summary>
+        /// Does result lack most of a connected part of the reading, an open one included, or fill most of a cavity whose wall is such a part? The space that only this part makes solid (winding number
+        /// of the reading at least 3/4, without the part at most 1/4: between them the winding number of an open mesh does not decide) is sampled in the part's box until 64 of at most 2048 points lie in it; the
+        /// part is lost if fewer than half of them lie in the result. For the wall of a cavity it is the space that
+        /// is empty in the reading, solid without the wall, and lost if more than half of it is solid in the result. Parts with fewer than 8 such points (sheets, wide open parts, walls thin against their box, parts inside others) and parts below MinComponentDiagonal of the largest are not
+        /// judged; at most maxParts, the largest boxes first. Deterministic (seed). Unlike LostComponents, which leaves open parts out.
+        /// </summary>
+        internal static bool LosesAPartOrCavity(SolidReference reading, SolidReference result, int maxParts = 1000, int seed = 1)
+        {
+            DMesh3 mesh = reading.Mesh;
+            if (mesh.TriangleCount == 0 || reading.Tree == null)
+                return false;
+            var comps = new MeshConnectedComponents(mesh);
+            comps.FindConnectedT();
+            var parts = new List<KeyValuePair<double, int[]>>();
+            foreach (var comp in comps.Components) {
+                AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
+                foreach (int t in comp.Indices)
+                    box.Contain(mesh.GetTriBounds(t));
+                parts.Add(new KeyValuePair<double, int[]>(MeshRobustRepairLostParts.diagonal(box), comp.Indices));
+            }
+            double min = MinComponentDiagonal * parts.Max(p => p.Key);
+            parts = parts.Where(p => p.Key > 0 && p.Key >= min).OrderByDescending(p => p.Key).Take(maxParts).ToList();
+            var lost = new bool[parts.Count];
+            gParallel.ForEach(Interval1i.Range(parts.Count), (k) => {
+                var part = new DMesh3();
+                var map = new Dictionary<int, int>();
+                Func<int, int> vertex = (v) => {
+                    int m;
+                    if (map.TryGetValue(v, out m) == false)
+                        map[v] = m = part.AppendVertex(mesh.GetVertex(v));
+                    return m;
+                };
+                foreach (int t in parts[k].Value) {
+                    Index3i tri = mesh.GetTriangle(t);
+                    part.AppendTriangle(vertex(tri.a), vertex(tri.b), vertex(tri.c));
+                }
+                DMeshAABBTree3 own;
+                winding_inside(part, out own);
+                AxisAlignedBox3d box = TriangleBounds(part);
+                var rnd = new Random(seed + 7919 * k);
+                int inside = 0, covered = 0;
+                for (int tries = 0; tries < 2048 && inside < 64; ++tries) {
+                    var p = box.Min + new Vector3d(rnd.NextDouble() * box.Width, rnd.NextDouble() * box.Height, rnd.NextDouble() * box.Depth);
+                    double all = reading.Tree.FastWindingNumber(p);
+                    double without = all - own.FastWindingNumber(p);
+                    bool solid = all >= DecidedInside && without <= DecidedOutside;
+                    if (solid == false && !(all <= DecidedOutside && without >= DecidedInside))
+                        continue;
+                    inside++;
+                    if (result.Inside(p) == solid)
+                        covered++;
+                }
+                lost[k] = inside >= 8 && 2 * covered < inside;
+            });
+            return lost.Any(l => l);
+        }
+
+        /// <summary>
         /// Is VolumeIoU(input, result) at least minIoU? Samples are classified in rounds (samples / 32, then
         /// doubling), and after each round the share of the union that is in only one of the solids gets a
         /// confidence interval (Wilson score, z standard deviations); the answer is given as soon as the interval
@@ -1354,12 +1439,27 @@ namespace gs
             return volume_iou_at_least(referenceInside, new SampleRegion(box), null, SolidInside(result), minIoU, out iou, samples, seed, z, null, SortsSamplesByMorton(0, result.TriangleCount));   // (the reference is a function: the result's size decides)
         }
 
-        // erfc(x) for x >= 0, fractional error below 1.2e-7 (Chebyshev fit; W. H. Press et al., Numerical Recipes, 6.2)
-        static double erfc(double x)
+        /// <summary>
+        /// erfc(x) for x >= 0, relative error below 1e-13 up to x = 26 (compared with 30 digits). Below 1.5: 1 - erf(x) with the series erf(x) = 2 / sqrt(pi) exp(-x^2) sum 2^n x^(2n+1) / (2n+1)!!
+        /// (Abramowitz and Stegun, 7.1.6). From 1.5 on, where that difference starts to cancel: Laplace's continued fraction sqrt(pi) exp(x^2) erfc(x) = 1/(x + (1/2)/(x + 1/(x + (3/2)/(x + ...)))) (7.1.14),
+        /// evaluated from the inside. CoreMath.Exp: the same bits on every platform
+        /// </summary>
+        internal static double erfc(double x)
         {
-            double t = 1 / (1 + 0.5 * x);
-            return t * Math.Exp(-x * x - 1.26551223 + t * (1.00002368 + t * (0.37409196 + t * (0.09678418 + t * (-0.18628806
-                + t * (0.27886807 + t * (-1.13520398 + t * (1.48851587 + t * (-0.82215223 + t * 0.17087277)))))))));
+            const double InvSqrtPi = 0.56418958354775628695;
+            double e = CoreMath.Exp(-x * x) * InvSqrtPi;
+            if (x < 1.5) {
+                double term = x, sum = x;
+                for (int n = 1; term > 1e-17 * sum; ++n) {
+                    term *= 2 * x * x / (2 * n + 1);
+                    sum += term;
+                }
+                return 1 - 2 * e * sum;
+            }
+            double f = x;
+            for (int n = 120; n > 0; --n)
+                f = x + 0.5 * n / f;
+            return e / f;
         }
 
         // the z of each of two intervals that together miss at most as often as one interval at z (Bonferroni: each gets
@@ -1938,6 +2038,28 @@ namespace gs
         {
             int[] componentOf;
             return LargestDiagonal(ComponentBoxes(mesh, out componentOf));
+        }
+
+        // the diagonal of the largest part of a scene: a part is a group of components whose boxes, padded by 1e-3 of their own diagonals, meet (the
+        // grouping of MeshRobustRepairLostParts and of the per-cluster repair), so a cracked surface or loose triangles that share corners are one part.
+        // The scale of lengths by which a repair may move or remove surface: unlike the diagonal of all triangles it does not grow with the empty
+        // space between parts. One part: exactly the diagonal of TriangleBounds
+        internal static double LargestPartDiagonal(DMesh3 mesh)
+        {
+            int[] componentOf;
+            List<AxisAlignedBox3d> boxes = ComponentBoxes(mesh, out componentOf);
+            if (boxes.Count < 2)
+                return TriangleBounds(mesh).DiagonalLength;
+            int count;
+            int[] partOf = MeshRobustRepairSolidifyGuard.group(boxes, MeshRobustRepairLostParts.BoxPadding, out count);
+            if (count < 2)
+                return TriangleBounds(mesh).DiagonalLength;
+            var parts = new AxisAlignedBox3d[count];
+            for (int i = 0; i < count; ++i)
+                parts[i] = AxisAlignedBox3d.Empty;
+            for (int i = 0; i < boxes.Count; ++i)
+                parts[partOf[i]].Contain(boxes[i]);
+            return LargestDiagonal(new List<AxisAlignedBox3d>(parts));
         }
 
         // uniform random points in a union of boxes: a box picked by volume, a point in it, kept if no earlier box

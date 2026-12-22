@@ -21,7 +21,8 @@ namespace gs
     ///   1. the Voronoi edge dual to the facet crosses the offset surface (the points at distance Offset from
     ///      the input): its first crossing, coming from outside, is inserted as a Steiner point;
     ///   2. the cell intersects the input: the projection of its circumcenter onto the offset surface is
-    ///      inserted.
+    ///      inserted;
+    ///   3. (not in the paper) the ball would come out behind a gap of the input narrower than itself: see GuardNarrowPassages.
     /// The result is the boundary between the outside and the remaining cells, made manifold by moving
     /// outside cells around non-manifold edges and vertices to the inside.
     ///
@@ -290,6 +291,19 @@ namespace gs
         internal int RoundQueueDivisor = 64;
 
         /// <summary>
+        /// Do not carve through a gap of the input that is narrower than the alpha ball (default true; #2965, #3027). The paper's test
+        /// measures the ball against the vertices inserted so far, not against the input, so the carving can slip through a gap that no
+        /// vertex marks yet into a space the ball does not reach: up to 2.4 times the triangles, switching with the last bit of Alpha or a
+        /// translation of the input. With the guard a space where the center of the ball keeps Alpha from the input is entered only on a way that
+        /// keeps Alpha too. A facet behind which no such way is found waits until no other is left (Counts["gates_postponed"]), and
+        /// then gets a point of the offset surface instead (Counts["steiner_passage"]). Without such a facet the wrap is bit for bit that
+        /// without the guard. An opening whose center line keeps more than Alpha + Offset is always entered; between Alpha and
+        /// Alpha + Offset it depends on the vertices. The last step into a concave corner is carved as before. False gives the wraps of
+        /// before bit for bit. No effect where Alpha is at most 2 * Offset.
+        /// </summary>
+        public bool GuardNarrowPassages = true;
+
+        /// <summary>
         /// (tests) gates by the paper's Phi(f) (Definition 2: the smallest empty ball through the facet's vertices, along
         /// its dual Voronoi edge) instead of the facet's circumradius (false: the circumradius, as before). Phi(f) is at
         /// least the circumradius, so more facets are gates: the obtuse facets whose circumcircle is smaller than alpha
@@ -456,7 +470,9 @@ namespace gs
         /// (an alpha ball passes a facet if Phi(f) is larger than alpha) uses the value at the centroid of the facet, clamped to
         /// [AlphaFieldFloorOffsets * offset, alpha]: the field can only make the wrap finer than the (used) uniform alpha, never coarser, and
         /// not finer than 3 offsets, which keeps the Steiner separation of the class doc (min(offset, alpha - offset), with the floor value
-        /// as alpha) and with it the termination. NaN counts as "no value here" (the uniform alpha). Nothing else of the wrap reads alpha, so
+        /// as alpha) and with it the termination. NaN counts as "no value here" (the uniform alpha). GuardNarrowPassages measures with the same value
+        /// (each gate and each way with the alpha of its own facet, so where the field grows along the way of the ball, an earlier part of that way
+        /// may keep only the smaller alpha). Nothing else of the wrap reads alpha, so
         /// the guarantees that do not depend on it stay as they are: the input is strictly inside (rules 1 and 2 decide on every carving, whatever the
         /// alpha), closed, consistently oriented, 2-manifold, no self-intersections. What changes is the detail: where the field is below the
         /// uniform alpha, cavities and gaps wider than about 2 * the local alpha are entered; the circumradius and angle bounds of the class doc

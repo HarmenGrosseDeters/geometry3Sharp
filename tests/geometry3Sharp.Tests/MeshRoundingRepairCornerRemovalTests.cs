@@ -9,7 +9,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// The last resort of MeshRoundingRepair for a needle with a corner of valence 3 (#2979, docs/design/SAFE_ROUNDING_D1_DRIFT.md
-    /// section 9): the corner is removed and its three triangles become one. The mitered offset of a flat terrain block of 1500 m was
+    /// section 10): the corner is removed and its three triangles become one. The mitered offset of a flat terrain block of 1500 m was
     /// refused with one such needle left: its edges were longer than the bound, or contracting them made another defect.
     /// </summary>
     public class MeshRoundingRepairCornerRemovalTests
@@ -194,6 +194,40 @@ namespace geometry3Sharp.Tests
             Assert.True(r.Apply());
             Assert.False(r.CornerStageStopped);
             Assert.EndsWith(" corner_stopped=0", r.Diagnostics.Summary());
+        }
+
+        // also where the measured drift before it has used more pair tests than the repair had left (they count, but that stage has a budget of its own): two
+        // boxes that cross far beyond the bound keep it busy
+        [Fact]
+        public void Budget_PairTestsUsedUpBefore_TheStageStillRuns()
+        {
+            MeshRoundingRepair Case()
+            {
+                MeshRoundingRepair r = NeedleCase(0.5, out int _);
+                foreach (double x in new[] { 4.0, 4.5 }) {
+                    DMesh3 box = new TrivialBox3Generator { Box = new Box3d(new Vector3d(x, x, x), Vector3d.One) }.Generate().MakeDMesh();
+                    new MeshEditor(r.Mesh).AppendMesh(box, out int[] _);
+                }
+                return r;
+            }
+            MeshRoundingRepair joint = Case(), measured = Case();
+            Without(() => {
+                measured.Apply();
+                MeshRoundingRepair.NoMeasuredDriftOnThisThread = true;
+                try {
+                    joint.Apply();
+                } finally {
+                    MeshRoundingRepair.NoMeasuredDriftOnThisThread = false;
+                }
+            });
+            Assert.True(joint.PairTests > 0 && measured.PairTests > joint.PairTests, $"{joint.PairTests} {measured.PairTests}");
+            MeshRoundingRepair all = Case();
+            all.MaxPairTests = joint.PairTests;
+            all.PairTestsDefectScale = 1e300;      // (the budget does not grow)
+            all.Apply();
+            Assert.False(all.EvaluationLimitReached);
+            Assert.True(all.PairTests > all.MaxPairTests);
+            Assert.True(all.VertexRemovals == 1, $"{joint.PairTests} {measured.PairTests} {all.PairTests} {all.CornerStageStopped}");
         }
 
         // once the needle is gone the step is over: the far corner of its triangle, by then a free corner of valence 3 in the plane, stays

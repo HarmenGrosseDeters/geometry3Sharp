@@ -350,5 +350,27 @@ namespace geometry3Sharp.Tests
             foreach (var s in r.Segments) { AssertOn(A, s.point0, "A"); AssertOn(B, s.point1, "B"); }
             foreach (var p in r.Points) { AssertOn(A, p.point, "A"); AssertOn(B, p.point, "B"); }
         }
+
+        // #3325: a degenerate triangle that touches the other mesh made FindAllIntersections throw ("found quantity 0")
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void AabbTree_FindAllIntersections_DegenerateTriangleContact(bool swap)
+        {
+            var A = new Triangle3d(new Vector3d(0, 0, 0), new Vector3d(4, 0, 0), new Vector3d(0, 4, 0));
+            var needle = new Triangle3d(new Vector3d(1, 1, -1), new Vector3d(1, 1, 0.5), new Vector3d(1, 1, 1));
+            var crossing = new Triangle3d(new Vector3d(2, 0.5, -1), new Vector3d(2, 0.5, 1), new Vector3d(5, 0.5, 0));
+            var other = One(needle);
+            other.AppendTriangle(other.AppendVertex(crossing.V0), other.AppendVertex(crossing.V1), other.AppendVertex(crossing.V2));
+            DMeshAABBTree3 ta = new DMeshAABBTree3(One(A), true), tb = new DMeshAABBTree3(other, true);
+            if (swap) (ta, tb) = (tb, ta);
+            Assert.True(ta.TestIntersection(tb));
+            var r = ta.FindAllIntersections(tb);
+            Assert.Empty(r.Points);
+            var s = Assert.Single(r.Segments);      // the regular crossing only
+            Assert.Equal(1, swap ? s.t0 : s.t1);
+            AssertOn(A, s.point0, "A");
+            AssertOn(crossing, s.point1, "crossing");
+        }
     }
 }

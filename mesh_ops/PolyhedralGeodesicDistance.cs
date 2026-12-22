@@ -39,8 +39,8 @@ namespace g3
         /// as far as coverage holds, as for an Ok run (known gap: a covering candidate rejected after a lower value, #2244). It also keeps a reached value at most 16 Eps of the extent above the straight distance to the nearest
         /// source (the chord rule of A.11, #2208, for up to 64 sources): the straight distance is a lower bound of the geodesic, so that value has its
         /// upper bound without coverage. On the flat thin strips of limit (2), where the keep test holds almost nowhere (the windows' error bounds grow to
-        /// the strip's length), this keeps every reached vertex; on curved ones only those the straight distance reaches. Next to slivers a distance can also lie below the straight distance, within the error bound xi of the window that sets it
-        /// (measured: 0.4 % at a vertex two 1e-7 edges from the source of a MarchingCubes torus, #1850). Ok guarantees a distance for every vertex of the sources' components when MaxDistance is infinite.</para>
+        /// the strip's length), this keeps every reached vertex; on curved ones only those the straight distance reaches. Next to slivers a window's value can lie below the straight distance, within its error
+        /// bound xi (measured: 0.4 % on a MarchingCubes torus, #1850); with up to 64 sources such a value is raised to the straight distance to the nearest one (#3320). Ok guarantees a distance for every vertex of the sources' components when MaxDistance is infinite.</para>
     /// <para><b>Paths.</b> <see cref="TracePath(int)"/> returns the shortest path from the nearest source to a vertex (or, with a barycentric point, to a point in a triangle) as a polyline on the
     /// surface, by backtracing through the unfolded origin images (GEODESICS.md A.8); its length equals the distance of the run to 1e-14 relative on the tested families (measured at most 6.0e-15, growing with the number of triangles crossed).</para>
     /// <para>Memory: a window is a 72-byte struct; a run holds at most about 128 bytes x (MaxWindows + 2 x the largest vertex
@@ -66,6 +66,9 @@ namespace g3
         /// <summary> optional, polled between steps; returning true ends Compute with Cancelled and NaN arrays </summary>
         public Func<bool> CancelRequested;
         public PolyhedralGeodesicStatus Status { get; private set; }
+        /// <summary> after Ok or PartiallyReached: the largest error bound of a reported distance (GEODESICS.md A.7), NaN otherwise. Small on meshes without
+        /// slivers; next to slivers a distance can lie that far below the true one </summary>
+        public double MaxErrorBound { get; private set; } = double.NaN;
         /// <summary> per vertex id: the distance to the nearest source; NaN for unused ids, unreached vertices, every vertex unless Status is Ok, PartiallyReached or WindowLimit, and at WindowLimit every vertex where the keep test of GEODESICS.md A.11 fails </summary>
         public double[] Distance { get; private set; }
         /// <summary> per vertex id: the source that realises Distance (the lowest id at an exact tie), -1 where Distance is NaN </summary>
@@ -82,8 +85,12 @@ namespace g3
         /// <summary> merges of windows in the last Compute (diagnostics) </summary>
         internal long Merges { get; private set; }
         /// <summary> for the tests: when set before Compute, each emission's vertex, distance, the bound it carries (#2228: max(xiV, cov)), R's xiV, and the
-        /// bound its edge steps and its windows carry less their own slack (cEps, PinSlack cEps), scaled back like Distance </summary>
+        /// bound its edge steps and its windows carry less their own slack (DropSlack cEps each), scaled back like Distance </summary>
         internal List<(int Vertex, double Sigma, double Xi, double XiV, double EdgeXi, double WindowXi)> EmissionLog { get; set; }
+
+        // the slack (in cEps) of an emission's edge steps, part of q's cover of a dropped fan (GEODESICS.md A.7 rule 4''). The tests of the
+        // overshoot bound (#2228) set 1: with equal slack on edges and windows their candidates no longer differ
+        internal double EdgeSlack { get; set; } = DropSlack;
         /// <summary> vertices classified on the fast double angle-sum path in the last Compute (diagnostics/tests) </summary>
         internal int FastClassifiedCount { get; private set; }
 
@@ -172,7 +179,7 @@ namespace g3
             Status = PolyhedralGeodesicStatus.NotComputed;
             Distance = new double[n]; NearestSource = new int[n];
             for (int v = 0; v < n; ++v) { Distance[v] = double.NaN; NearestSource[v] = -1; }
-            Windows = 0; Merges = 0; UnreachedVertices = 0; FastClassifiedCount = 0; WindowVisits = 0;
+            Windows = 0; Merges = 0; UnreachedVertices = 0; FastClassifiedCount = 0; WindowVisits = 0; MaxErrorBound = double.NaN;
             StopKey = StopMaxXi = StopWindowsXi = StopXiSeen = StopChordSlack = double.NaN; ReachedAtStop = XiAtStop = CovAtStop = ChordAtStop = null;
             try {
                 Status = Run(sourceVertices);
@@ -235,6 +242,19 @@ namespace g3
                     kind[v] = (byte)oracle.VertexKind(v); flat[v] = false;
                 }
             }
+            // the vertices of a triangle with a height below the arithmetic's resolution pass distances on themselves (pseudo-sources, #3306):
+            // an origin that close to a vertex looks "on the line" of edges through it, and rule 4 drops the whole fan behind that vertex.
+            // Every emission is a path on the surface, so this only adds cover
+            double thin = DropHeight * cEps;
+            hasThin = false; hasNarrow = false;
+            foreach (int t in Mesh.TriangleIndices()) {
+                Index3i tri = Mesh.GetTriangle(t);
+                Vector3d a = InFrame(Mesh.GetVertex(tri.a)), b = InFrame(Mesh.GetVertex(tri.b)), c = InFrame(Mesh.GetVertex(tri.c));
+                double longest = Math.Max(Len(tri.a, tri.b), Math.Max(Len(tri.b, tri.c), Len(tri.c, tri.a)));
+                double area2 = (b - a).Cross(c - a).Length;
+                if (area2 <= NarrowHeight * extent * longest) hasNarrow = true;
+                if (area2 <= thin * longest) { hasThin = true; for (int k = 0; k < 3; ++k) { kind[tri[k]] = 1; flat[tri[k]] = false; } }
+            }
             head = new int[2 * me]; for (int i = 0; i < head.Length; ++i) head[i] = -1;
             ungrouped = new byte[head.Length];
             blockRoots = new int[head.Length];
@@ -282,8 +302,15 @@ namespace g3
             // (only after a complete run: the early returns above, WindowLimit and Cancelled, leave dead windows linked, which
             // nothing reads: WindowLimit's kept distances are read before it returns, and TracePath needs Ok)
             CompactWindowLists();
+            double worst = 0;
             for (int v = 0; v < n; ++v)
-                if (Mesh.IsVertex(v) && dist[v] <= maxDistU && dist[v] < double.PositiveInfinity) { Distance[v] = Up(dist[v]); NearestSource[v] = root[v]; }
+                if (Mesh.IsVertex(v) && dist[v] <= maxDistU && dist[v] < double.PositiveInfinity) worst = Math.Max(worst, Math.Max(xiV[v], cov[v]));
+            // next to triangles below the resolution a distance can be far too short (within its own bound): such a mesh is answered only where the
+            // bound shows every distance within BoundLimit of the extent (#3306)
+            if (hasThin && worst > BoundLimit * extent) return PolyhedralGeodesicStatus.DegenerateTriangles;
+            MaxErrorBound = Up(worst);
+            for (int v = 0; v < n; ++v)
+                if (Mesh.IsVertex(v) && dist[v] <= maxDistU && dist[v] < double.PositiveInfinity) Report(v);
             if (double.IsPositiveInfinity(MaxDistance)) {
                 // Ok guarantees a distance for every vertex of the sources' components: a breadth-first walk over the edges from the sources
                 var seen = new bool[n]; var queue = new Queue<int>();
@@ -297,6 +324,20 @@ namespace g3
                 if (unreached > 0) { UnreachedVertices = unreached; return PolyhedralGeodesicStatus.PartiallyReached; }
             }
             return PolyhedralGeodesicStatus.Ok;
+        }
+
+        // no path is shorter than the straight line to the nearest source: a window's value next to slivers can be, by its error (#3320). A
+        // value more than 64 cEps below that line is raised to it (smaller shortfalls are rounding and keep their bits); where the line is beyond
+        // MaxDistance, so is the vertex. Up to ChordSourceLimit sources, as the chord rule. NearestSource stays the source the value came from
+        void Report(int v)
+        {
+            double d = dist[v];
+            if (sources.Length <= ChordSourceLimit) {
+                double L = ChordLower(v);
+                if (L - d > 64 * cEps) d = L;
+            }
+            if (!(d <= maxDistU)) return;
+            Distance[v] = Up(d); NearestSource[v] = root[v];
         }
 
         // whether a candidate d with error xi can cover a vertex whose value is distV with error xiVv (A.11 point 7): by R the true distance is at most
@@ -329,11 +370,18 @@ namespace g3
                 double L = reached && chord && (RecordStopState || (candidate && !keep)) ? ChordLower(v) : double.NaN;
                 if (RecordStopState) { ReachedAtStop[v] = reached ? Up(dist[v]) : double.NaN; XiAtStop[v] = reached ? Up(xiV[v]) : double.NaN; CovAtStop[v] = reached ? Up(cov[v]) : double.NaN; ChordAtStop[v] = Up(L); }
                 if (candidate && !keep && chord) keep = IsChordFinal(dist[v], L, cEps);
-                if (keep) { Distance[v] = Up(dist[v]); NearestSource[v] = root[v]; }
+                // the keep test says no later window lowers d, not that d is accurate: a value past narrow triangles carries a large bound of its
+                // own and can be far too short (#3336). It is kept only within BoundLimit, or where it is the straight line's lower bound
+                if (keep && Math.Max(xiV[v], cov[v]) > BoundLimit * extent) keep = chord && IsOnChord(dist[v], double.IsNaN(L) ? ChordLower(v) : L, cEps);
+                // a value below the straight line by more than its own bound proves that bound false (the chord rules accept any value not above the line)
+                if (keep && chord && (double.IsNaN(L) ? L = ChordLower(v) : L) - dist[v] > Math.Max(xiV[v], cov[v]) + 64 * cEps) keep = false;
+                if (keep) Report(v);
             }
         }
 
         int[] sources;
+        bool hasThin;       // a triangle of this run has a height below the arithmetic's resolution (#3306)
+        bool hasNarrow;     // or one of at most NarrowHeight (#3357)
         // the chord rule tests every source: a run with more sources keeps by the keep test alone (the cost is one pass over the reached vertices per source)
         internal const int ChordSourceLimit = 64;
 
@@ -352,6 +400,9 @@ namespace g3
         }
         // the chord test: d <= L + cEps, with the sum rounded down, so the exact d is at most cEps above the exact chord's lower bound L
         internal static bool IsChordFinal(double d, double L, double cEps) => d <= (ExactInterval.Of(L) + ExactInterval.Of(cEps)).Lo;
+
+        // d is the straight line's lower bound L, within the rounding that Report leaves and IsChordFinal accepts
+        static bool IsOnChord(double d, double L, double cEps) => L - d <= 64 * cEps && IsChordFinal(d, L, cEps);
 
         /// <summary> for the tests, with RecordStopState after WindowLimit (else NaN or null): the stop's K and X and every reached vertex's distance, xi and chord bound (NaN beyond ChordSourceLimit sources), final or not (all scaled back like Distance) </summary>
         internal bool RecordStopState { get; set; }
@@ -486,7 +537,7 @@ namespace g3
         {
             double sl = dist[v]; emitted[v] = sl;
             // the bound the emission carries: R's undercut xiV and C's overshoot cov (#2228)
-            double xe = Math.Max(xiV[v], cov[v]), xEdge = xe + cEps, winCarried = double.PositiveInfinity;
+            double xe = Math.Max(xiV[v], cov[v]), xEdge = xe + EdgeSlack * cEps, winCarried = double.PositiveInfinity;
             foreach (int nb in Mesh.VtxVerticesItr(v)) SetDist(nb, sl + Len(v, nb), root[v], xEdge, 2, -1, -1, v);
             foreach (int t in Mesh.VtxTrianglesItr(v)) {
                 Index3i tri = Mesh.GetTriangle(t);
@@ -497,11 +548,11 @@ namespace g3
                 double L = elen[e];
                 // (the origin is the placed third vertex: its position error, GEODESICS.md A.10 (5), is also the error of f = sigma + |x - S|)
                 double pe = EmissionError(sideCx[sIn], sideCy[sIn], cEps);
-                var w = new Window { Side = sIn ^ 1, Origin = v, B0 = 0, B1 = L, Sx = sideCx[sIn], Sy = -sideCy[sIn], Sigma = sl, Xi = xe + pe + PinSlack * cEps, E = 8 * Eps, P = pe };
-                if (EmissionLog != null) winCarried = Math.Min(winCarried, w.Xi - pe - PinSlack * cEps);
+                var w = new Window { Side = sIn ^ 1, Origin = v, B0 = 0, B1 = L, Sx = sideCx[sIn], Sy = -sideCy[sIn], Sigma = sl, Xi = xe + pe + DropSlack * cEps, E = 8 * Eps, P = pe };
+                if (EmissionLog != null) winCarried = Math.Min(winCarried, w.Xi - pe - DropSlack * cEps);
                 Add(ref w);
             }
-            EmissionLog?.Add((v, Up(sl), Up(xe), Up(xiV[v]), Up(xEdge - cEps), Up(winCarried)));
+            EmissionLog?.Add((v, Up(sl), Up(xe), Up(xiV[v]), Up(xEdge - EdgeSlack * cEps), Up(winCarried)));
         }
 
         // ---- the indexed heap
@@ -1010,7 +1061,7 @@ namespace g3
             // projects outside the edge, onto the side of its end vertex q, and q is a pseudo-source (saddle, boundary or source).
             // Every dropped ray crosses the edge at some X_u; the path q -> X_u (along the edge) -> on along the ray is at most
             // g(u) = |Sq| + u - |S X_u| <= h longer (g grows with u towards |Sq| - d <= h, d = the projection's distance from q), so q's
-            // windows cover the dropped fan within h + 2 Pc (the positions), which the slack PinSlack cEps of every emission covers.
+            // windows cover the dropped fan within h + 2 Pc (the positions), which the slack DropSlack cEps of every emission (at least PinSlack) covers.
             bool collapse = h <= tolS;
             if (!collapse && h <= w.Xi + 8 * cEps && h + 2 * Pc <= PinSlack * cEps && double.IsPositiveInfinity(maxDistU)) {
                 int q = csx <= 0 ? edgeA[e2] : (csx >= len ? edgeB[e2] : -1);
@@ -1025,9 +1076,17 @@ namespace g3
                 bool atP = pr <= 0.5 * len;
                 double xq = atP ? (left ? 0 : xc) : (left ? xc : L);
                 double Eq = EP(w, xq, L);
+                bool qIsA = atP == aIsP;
+                // the dropped fan passes q0 and goes on: only an emitting vertex carries it. Where the face beyond has its third vertex inside the
+                // fan's angle, a silent q0 emits from now on, else the straight way to that vertex is lost (#3357; every emission is a path). On a
+                // mesh with narrow triangles always: there the fan can hold a vertex of a face farther on
+                int q0 = qIsA ? edgeA[e2] : edgeB[e2];
+                if (kind[q0] == 0 && s2 >= 0 && (hasNarrow || FanHoldsVertex(sideCx[s2] - (qIsA ? 0 : len), sideCy[s2], Hyp(csx - (qIsA ? 0 : len), csy), tolS))) {
+                    kind[q0] = 1;
+                    if (dist[q0] <= maxDistU && dist[q0] < double.PositiveInfinity) Push(~q0, dist[q0]);
+                }
                 if (!(xq >= t0 - Eq && xq <= t1 + Eq)) return;
                 double qxp = atP ? Px : Qx, qyp = atP ? Py : Qy;
-                bool qIsA = atP == aIsP;
                 // (q may lie beyond the clip, within the end error EP: then the window's rays may not reach it, and the collapsed window's xi carries
                 // the excess of the real path through the nearer clip end, as a record in RecordEnds does; bound review of #1943)
                 double qex = CollapseExcess(sx, w.Sy, sy, xq, t0, t1, w.B0, w.B1, qxp, qyp);
@@ -1035,6 +1094,9 @@ namespace g3
                 // (its position and its value against the true ones: the placement of q and of the edge's far end, the rounding of |S q| and of the
                 // sum, GEODESICS.md A.10 (6))
                 CollapseErrors(Ax, Ay, Bx, By, sq, sigq, cEps, out double qPos, out double qXi);
+                // where q's own windows cover the dropped fan, the collapsed window only repeats their rays: add nothing
+                // (GEODESICS.md A.7 "Rule 4''"; q's distance is already recorded from w, as rule 4' requires; descendants of such windows were 94 % of the narrow windows of #3249)
+                if (double.IsPositiveInfinity(maxDistU) && CoveredByEnd(qIsA, csx, len, h, Pc, kind[qIsA ? edgeA[e2] : edgeB[e2]], cEps)) return;
                 var cw = new Window { Side = s2 < 0 ? 0 : s2, Origin = w.Origin, Sx = qIsA ? 0 : len, Sy = 0, Sigma = sigq, Xi = w.Xi + qXi + qex, E = w.E + 16 * Eps, P = qPos };
                 double ww = Math.Min(len, Math.Max(8 * cEps, Math.Min(Math.Max(tolS, h), 1e-9 * extent)));
                 if (qIsA) { cw.B0 = len - ww; cw.B1 = len; } else { cw.B0 = 0; cw.B1 = ww; }
@@ -1056,7 +1118,7 @@ namespace g3
             // nearer end. At an end pinned at a vertex p (snapped to the split vertex, or an emission window's edge vertex), the wedge between
             // the stored and the true end ray behind p (angle <= 2 Pc / (R - Pc), the siblings' origins rounded apart) is covered without it
             // (#1792, derivation in GEODESICS.md A.7 rule 2 (d)): by p's pseudo-source if p is a saddle, a boundary vertex or a source
-            // (kind 1; its windows' Xi carry PinSlack cEps, at least the distance excess 4 Pc of a path through p inside the wedge). Then that
+            // (kind 1; its windows' Xi carry DropSlack cEps, at least the distance excess 4 Pc of a path through p inside the wedge). Then that
             // end adds no angle term, and the child's Xi carries the excess 4 Pc of a path through p. Every other vertex (convex, flat, nearly
             // flat) keeps the term: a convex vertex's wedge would need the other side's rays to reach across it, which nothing guarantees.
             double Rt0 = Hyp(t0 - sx, sy), Rt1 = Hyp(t1 - sx, sy);
@@ -1287,6 +1349,25 @@ namespace g3
         // the largest position error (in cEps) at which a pin may drop its angle term: the slack every pseudo-source window carries
         internal const double PinSlack = 64;
 
+        // the slack (in cEps) in every emission's window Xi and edge steps: it covers the pins (PinSlack) and the fans dropped onto a pseudo-source
+        // (CoveredByEnd). 1024 cEps is about 2e-12 of the extent; with 64 the position error of long unfoldings rarely allowed the drop (#3249)
+        internal const double DropSlack = 1024;
+
+        // a triangle whose smallest height is at most this many cEps is below the propagation's resolution (#3306)
+        internal const double DropHeight = 1024;
+        // with a triangle whose smallest height is at most this fraction of the extent, every vertex that a collapse (rule 4) passes emits (#3357):
+        // measured, not derived (GEODESICS.md); above it FanHoldsVertex decides. A mesh with no such triangle keeps its windows
+        internal const double NarrowHeight = 1e-9;
+
+        // whether the fan that a collapse (rule 4) drops can hold the vertex c at (cx, cy) from the passed vertex q0 (the edge along x), #3357: the
+        // origin lies R behind q0 and off the edge's line by at most h + P_c <= 2 tolS, so the fan opens at q0 by at most about 2 tolS / R; a factor
+        // 2 on top for the placement of c and the angle's own rounding
+        internal static bool FanHoldsVertex(double cx, double cy, double R, double tolS) => Math.Abs(cy) * R <= 4 * tolS * Hyp(cx, cy);
+
+        // the largest error bound, relative to the extent, a mesh with such triangles is answered with (measured: every wrong value had one above
+        // 1e-2, real models 1e-5 or less)
+        internal const double BoundLimit = 1e-4;
+
         // the wedge behind the pin vertex p (-1: no pin) is covered by p's pseudo-source, see MakeChild (kind 1: a saddle, a boundary vertex or
         // a source, convex or not: Compute sets kind 1 for every source; only with MaxDistance infinite: with a finite one the pin vertex may lie beyond it and never emit)
         bool PinCovered(int p, double R, double Pc)
@@ -1294,6 +1375,11 @@ namespace g3
             if (p < 0 || !(R > 2 * Pc) || 4 * Pc > PinSlack * cEps) return false;
             return kind[p] == 1 && double.IsPositiveInfinity(maxDistU);
         }
+
+        // q, the end of the child's edge nearer to the origin, is a pseudo-source (kind 1), the origin lies beyond it (outside the edge),
+        // and the dropped fan is within DropSlack of q's windows (h + 2 Pc, the rule 4' bound). Not with a finite MaxDistance (the caller)
+        internal static bool CoveredByEnd(bool qIsA, double csx, double len, double h, double Pc, int qKind, double cEps) =>
+            (qIsA ? csx <= 0 : csx >= len) && qKind == 1 && h + 2 * Pc <= DropSlack * cEps;
 
         bool PinMayCover(int p) => p >= 0 && kind[p] == 1;
 
