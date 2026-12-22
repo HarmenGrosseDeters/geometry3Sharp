@@ -56,6 +56,44 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // a hollow whose wall has both orientations: the sides along z turned
+        static DMesh3 Mixed(double cx, double cz, double half)
+        {
+            DMesh3 m = Box(cx, cz, half, false);
+            foreach (int t in m.TriangleIndices().ToArray())
+                if (Math.Abs(m.GetTriNormal(t).z) > 0.5) m.ReverseTriOrientation(t);
+            return m;
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void AHollowThatFacesOutwardIsFilled_StaysRefused(bool mixed)
+        {
+            // the nonzero rule fills a hollow whose wall faces outward (#2609): the reading that says no part is lost has turned that wall by the nesting alone
+            DMesh3 input = Hollow(2.5, true);
+            MeshEditor.Append(input, Box(0, -2.5, 1, true));
+            if (mixed)
+                MeshEditor.Append(input, Mixed(-2.5, 0, 0.8));
+            var r = new MeshRobustRepair(input) { NoClusterRepair = true };
+            Assert.False(r.Apply());
+            Assert.Contains("is lost", r.ResultReason);
+        }
+
+        [Fact]
+        public void AFlatDoubleSheetAcrossTheSide_IsNoLostPart()
+        {
+            // a sheet without thickness across a side: no reading of the input has it as a solid
+            DMesh3 input = Hollow(2.5, true);
+            foreach (bool turned in new[] { false, true }) {
+                int a = input.AppendVertex(new Vector3d(-6, -1, -1)), b = input.AppendVertex(new Vector3d(-3, -1, -1)), c = input.AppendVertex(new Vector3d(-6, 1.5, 1));
+                input.AppendTriangle(a, turned ? c : b, turned ? b : c);
+            }
+            var r = new MeshRobustRepair(input);
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.Equal(1000 + 4 - 8, Invariance.Volume(r.Mesh), 6);
+        }
+
         [Fact]
         public void InEveryFrame_TheSameResult()
         {
