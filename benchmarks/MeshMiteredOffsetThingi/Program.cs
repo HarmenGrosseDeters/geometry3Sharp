@@ -142,7 +142,7 @@ static class Program
                     raw[k] = new MeshMiteredOffset { Mesh = new DMesh3(mesh), Mode = mode, Distance = d, MiterLimit = miter, SafeRounding = false, SimplifyFlatRegions = true };
                     MiteredOffsetHooks.SetLeaveOutCoveredLines(raw[k], k == 1); MiteredOffsetHooks.SetCanonicalInputOrder(raw[k], canonical); raw[k].Compute();
                 }
-                Func<DMesh3, DMesh3, double> far = (x, y) => { double m = 0; if (x == null || y == null) return -1; var tree = new DMeshAABBTree3(y, true); foreach (Vector3d p in x.Vertices()) { int t = tree.FindNearestTriangle(p); m = Math.Max(m, Math.Sqrt(MeshQueries.TriDistanceSqr(y, t, p))); } return m; };
+                Func<DMesh3, DMesh3, double> far = (x, y) => { double m = 0; if (x == null || y == null) return -1; var tree = new DMeshAABBTree3(y, true); foreach (Vector3d p in x.Vertices()) { int t = tree.FindNearestTriangle(p); m = Math.Max(m, MeshQueries.TriangleDistance(y, t, p).TriangleClosest.Distance(p)); } return m; };
                 Func<DMesh3, double> vol = x => x == null ? 0 : MeshMeasurements.VolumeArea(x, x.TriangleIndices(), x.GetVertex).x;
                 row["raw_volume_old"] = vol(raw[0].Result); row["raw_volume_new"] = vol(raw[1].Result); row["raw_status"] = raw[0].Status + "/" + raw[1].Status;
                 row["raw_new_off_old"] = far(raw[1].Result, raw[0].Result); row["raw_old_off_new"] = far(raw[0].Result, raw[1].Result); row["size"] = mesh.CachedBounds.DiagonalLength;
