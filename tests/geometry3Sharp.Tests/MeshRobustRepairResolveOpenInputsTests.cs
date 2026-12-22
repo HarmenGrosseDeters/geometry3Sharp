@@ -261,7 +261,7 @@ namespace geometry3Sharp.Tests
             }
             // (the pyramid has 1/6 of its height as share of the volume)
             Assert.InRange(MeshRepairMetrics.MaxCutShare, 0.02, 0.04);
-            foreach (double scale in new[] { 1.0, Math.Pow(2, 350), Math.Pow(2, -350) }) {
+            foreach (double scale in new[] { 1.0, Math.Pow(2, 530), Math.Pow(2, -530) }) {
                 bool Cuts(double tip)
                 {
                     DMesh3 r = Closed(tip), o = new DMesh3(open);
@@ -275,6 +275,8 @@ namespace geometry3Sharp.Tests
                 Assert.True(Cuts(-0.3));
             }
             string Check(DMesh3 result) => new MeshRobustRepair(new DMesh3(open)).open_volume_check(open, result, out _);
+            // an input without a solid decides nothing
+            Assert.True(MeshRepairMetrics.CutsIntoTheSolid(Solid(Sheet(1, 1, (x) => new Vector2d(x, 0.1 * x), 1)).Nonzero(), Solid(box)));
             Assert.Equal("", Check(Closed(0)));
             Assert.Equal("", Check(Closed(0.3)));
             Assert.Equal("volume differs from the input", Check(Closed(-0.3)));
