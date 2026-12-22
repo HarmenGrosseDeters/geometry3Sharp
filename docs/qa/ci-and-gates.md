@@ -382,6 +382,11 @@ the branch head, not the merge with the base.
 15,140 changed executable lines uncovered over the week and exited 1 (its policy: report uncovered lines of merged PRs, which nobody
 had cleared). Every scheduled run since 2026-11-12 ended red for that reason. It is a finding, not a broken step, so it is a report now.
 
+**Every test judged alone (owner 2026-12-22, #1928).** `time-rule` runs the tests of 5 s or more in the full run that `isolated`
+did not run (untagged, not on the backlog) alone before it judges them, so contention in the full run is no longer a violation.
+The limits (5 s, 10 s with `Slow`, 20 s as a potential defect in any run) and the report mode are unchanged. To undo: remove the
+steps "Which tests are still to run alone" and "Run them alone" from `time-rule`.
+
 ## 2.20 Merge train (owner 2026-12-14)
 
 **Why.** Measured 2026-12-14 over 7 days (the CI time analysis of 2026-12-14, in the project files): the jobs of the full matrix did not get slower (linux 12 min, linux-b 14-15, linux-c 13-16) but the median wall time of a full run went from 17 min (12-08 to 12-10) to 29 min (12-13) and 36 min (12-14), because jobs wait for a runner: the repository's 20 parallel jobs are shared by all workflows, and one full run per PR head costs about 0.9 runner-hours (about 57 a day).

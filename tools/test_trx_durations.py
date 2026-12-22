@@ -182,6 +182,16 @@ class Isolated(unittest.TestCase):
         with open(out, encoding="utf-8") as f:
             self.assertEqual(f.read(), "FullyQualifiedName~N.B+C.Row")
 
+    def test_flag_filter_with_a_rerun_names_only_what_has_no_passed_result_alone(self):
+        # (CI job time-rule: ISOLATED has SlowUntagged passed and Row failed, and not SlowTagged)
+        out = os.path.join(self.dir.name, "flag.txt")
+        self.assertEqual(t.main([self.full, "--isolated", self.alone, "--threshold", "5", "--flag-filter", out]), 0)
+        with open(out, encoding="utf-8") as f:
+            self.assertEqual(f.read(), "FullyQualifiedName~N.A.SlowTagged|FullyQualifiedName~N.B+C.Row")
+        # nothing left: an empty file, so CI runs nothing
+        self.assertEqual(t.main([self.full, "--isolated", self.alone, "--flag-from", "1000", "--flag-filter", out]), 0)
+        self.assertEqual(os.path.getsize(out), 0)
+
     def test_merge_uses_the_time_alone_for_passed_reruns_only(self):
         rows, full = t.merge_isolated(t.read_trx(self.full), t.read_trx(self.alone))
         by = {r[0]: r[1] for r in rows}
