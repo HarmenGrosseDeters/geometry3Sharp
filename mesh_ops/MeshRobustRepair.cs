@@ -2534,10 +2534,11 @@ namespace gs
                 var count = new Dictionary<Index2i, int>();
                 foreach (Index3i t in tris)
                     for (int j = 0; j < 3; ++j) {
-                        var e = new Index2i(Math.Min(t[j], t[(j + 1) % 3]), Math.Max(t[j], t[(j + 1) % 3]));
+                        Index2i e = MeshRobustRepairPatches.Edge(t, j);
                         count.TryGetValue(e, out int n);
                         count[e] = n + 1;
                     }
+                MeshRobustRepairPatches.Orient(input, tris, count);
                 m = welded_copy(input, rep, tris, count);
             }
             if (m.TriangleCount == 0)
@@ -2559,7 +2560,7 @@ namespace gs
             foreach (Index3i t in tris) {
                 int a = newId[t.a], b = newId[t.b], c = newId[t.c];
                 bool attach = edgeCount == null
-                    || (may_share(m, a, b, t.a, t.b, edgeCount) && may_share(m, b, c, t.b, t.c, edgeCount) && may_share(m, c, a, t.c, t.a, edgeCount));
+                    || (may_share(m, a, b) && may_share(m, b, c) && may_share(m, c, a));
                 if (attach && m.AppendTriangle(a, b, c) >= 0)
                     continue;
                 if (edgeCount == null)
@@ -2569,11 +2570,9 @@ namespace gs
             return m;
         }
 
-        // may a new triangle that runs from a to b share this edge: not where the edge has three or more triangles and the one there runs the same way
-        static bool may_share(DMesh3 m, int a, int b, int ra, int rb, Dictionary<Index2i, int> edgeCount)
+        // may a new triangle that runs from a to b share this edge: not with one that runs the same way
+        static bool may_share(DMesh3 m, int a, int b)
         {
-            if (edgeCount[new Index2i(Math.Min(ra, rb), Math.Max(ra, rb))] <= 2)
-                return true;
             int eid = m.FindEdge(a, b);
             if (eid == DMesh3.InvalidID)
                 return true;
