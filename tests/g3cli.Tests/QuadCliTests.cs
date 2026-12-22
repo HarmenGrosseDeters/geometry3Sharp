@@ -216,6 +216,44 @@ namespace g3cli.Tests
             Assert.False(File.Exists(output));
         }
 
+        // a plate of 1 x 1 x height, 10 x 10 on every side
+        string Plate(string name, double height)
+        {
+            string path = m.Path_(name);
+            var g = new DMesh3(); var ids = new Dictionary<(int, int, int), int>();
+            int V(int i, int j, int k) { if (!ids.TryGetValue((i, j, k), out int id)) ids[(i, j, k)] = id = g.AppendVertex(new Vector3d(i / 10.0, j / 10.0, k * height / 10)); return id; }
+            void Q(int a, int b, int c, int d) { g.AppendTriangle(a, b, c); g.AppendTriangle(a, c, d); }
+            for (int i = 0; i < 10; ++i) for (int j = 0; j < 10; ++j) {
+                Q(V(0, i, j), V(0, i, j + 1), V(0, i + 1, j + 1), V(0, i + 1, j)); Q(V(10, i, j), V(10, i + 1, j), V(10, i + 1, j + 1), V(10, i, j + 1));
+                Q(V(i, 0, j), V(i + 1, 0, j), V(i + 1, 0, j + 1), V(i, 0, j + 1)); Q(V(i, 10, j), V(i, 10, j + 1), V(i + 1, 10, j + 1), V(i + 1, 10, j));
+                Q(V(i, j, 0), V(i, j + 1, 0), V(i + 1, j + 1, 0), V(i + 1, j, 0)); Q(V(i, j, 10), V(i + 1, j, 10), V(i + 1, j + 1, 10), V(i, j + 1, 10));
+            }
+            Assert.Equal(IOCode.Ok, StandardMeshWriter.WriteMesh(path, g, WriteOptions.Defaults).code);
+            return path;
+        }
+
+        [Fact]
+        public void ResultThatIsNotClean_IsReported()
+        {
+            var (exit, clean) = Quad(m.Sphere, m.Path_("clean.obj"), "--edge-length", Edge);
+            Assert.Equal(0, exit);
+            Assert.True(clean["not_clean_reason"] == null && I(clean["folded_faces"]) == 0 && D(clean["finer_scale"]) == 1 && D(clean["result_distance_edges"]) < 1, clean.ToJsonString());
+            // farther than one edge: written, with a warning
+            string far = m.Path_("plate_far.obj");
+            (exit, clean) = Quad(Plate("plate_002.obj", 0.02), far, "--edge-length", "0.2");
+            Assert.Equal(0, exit);
+            Assert.True(File.Exists(far) && D(clean["result_distance_edges"]) > 1 && I(clean["folded_faces"]) == 0, clean.ToJsonString());
+            Assert.Contains("MaxResultDistance", S(clean["not_clean_reason"]));
+            Assert.Contains(clean["warnings"].AsArray(), w => S(w).Contains("not clean"));
+            // folded in every try: refused, nothing written
+            string folded = m.Path_("plate_folded.obj");
+            (exit, clean) = Quad(Plate("plate_003.obj", 0.03), folded, "--edge-length", "0.14");
+            AssertError(exit, clean, "operation_failed");
+            Assert.Equal("not_clean", S(clean["quad_status"]));
+            Assert.Contains("folded", S(clean["message"]));
+            Assert.False(File.Exists(folded));
+        }
+
         [Fact]
         public void NoFaces_IsOperationFailed_WithTheStatus_NothingWritten()
         {

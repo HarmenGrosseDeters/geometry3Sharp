@@ -5,7 +5,7 @@
 ## License Policy
 
 - New algorithms are implemented from published academic papers and public specifications.
-- Third-party code is ported or vendored **only** under compatible permissive licenses (Boost, MIT, BSD, Apache-2.0) and recorded in the domain catalogs below.
+- Third-party code is ported or vendored **only** under compatible permissive licenses (Boost, MIT, BSD, Apache-2.0, zlib) and recorded in the domain catalogs below.
 - Code under GPL or LGPL (e.g., CGAL, GPL parts of TetWild) and clean-room restricted code (Triangle / Triangle.NET, proprietary code) is **never** read or used as a source.
 
 ## Domain Catalogs
