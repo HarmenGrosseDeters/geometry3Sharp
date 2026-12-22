@@ -205,6 +205,21 @@ namespace geometry3Sharp.Tests
             Assert.InRange(MeshRepairMetrics.BonferroniZ(1.959964), 2.240, 2.242);
         }
 
+        [Theory]    // reference values: erfc of the C library (glibc)
+        [InlineData(0.0, 1.0)]
+        [InlineData(0.01, 0.9887165844441503)]
+        [InlineData(0.5, 0.4795001221869535)]
+        [InlineData(1.0, 0.15729920705028513)]
+        [InlineData(1.99, 0.004888586800383003)]
+        [InlineData(2.0, 0.004677734981047265)]
+        [InlineData(3.0, 2.2090496998585441e-05)]
+        [InlineData(5.656854249492381, 1.2441921148543513e-15)]
+        [InlineData(20.0, 5.3958656116079005e-176)]
+        public void Erfc_IsTheIntegral(double x, double expected)
+        {
+            Assert.InRange(MeshRepairMetrics.erfc(x) / expected, 1 - 3e-13, 1 + 3e-13);
+        }
+
         // ---------------------------------------------------------------- the region covers the union
 
         public static IEnumerable<object[]> CoverCases()
