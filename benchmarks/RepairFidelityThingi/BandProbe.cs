@@ -144,7 +144,7 @@ static class BandProbe
         foreach (var kv in groups.OrderByDescending(p => p.Value.n)) {
             // fringe of space that is open anyway: the coarse grid already proves it
             if (b[kv.Value.node] >= alpha + offset) { open += kv.Value.n * cell; continue; }
-            if ((list.Count >= 120 || clock.ElapsedMilliseconds > 200000)) { row[key + "rest"] = Math.Round((double)(row.TryGetValue(key + "rest", out object r0) ? r0 : 0.0) + kv.Value.n * cell, 3); continue; }
+            if (clock.ElapsedMilliseconds > 400000) { row[key + "rest"] = Math.Round((double)(row.TryGetValue(key + "rest", out object r0) ? r0 : 0.0) + kv.Value.n * cell, 3); continue; }
             var chain = new List<int>(); for (int c = kv.Value.node; c >= 0; c = parent[c]) chain.Add(c);
             double val = double.MaxValue; var done = new bool[chain.Count];
             for (int it = 0; it < 12; ++it) {

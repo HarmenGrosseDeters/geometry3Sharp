@@ -119,7 +119,7 @@ static class Program
                     }
                 }
                 BandProbe.Run(row, "band_on_", inTree, sets[1], ua, uo);
-                BandProbe.Run(row, "band_off_", inTree, sets[0], ua, uo);
+                
                 BandProbe.Run(row, "band_guard_", inTree, new List<DMesh3> { sets[0][0], sets[1][0] }, ua, uo);
             }
             var cw = new[] { new List<DMesh3>(), new List<DMesh3>() }; double ca = 0, co = 0; DMeshAABBTree3 canTree = null;
@@ -174,7 +174,7 @@ static class Program
                     row[k + "not_clean"] = Head(MeshRobustRepair.NotCleanReason(rm, true));
                 }
             }
-            BandProbe.Run(row, "band_on_", canTree, cw[1], ca, co);
+            
             BandProbe.Run(row, "band_off_", canTree, cw[0], ca, co);
             Emit(row, "guardprobe");
         } catch (Exception e) {
