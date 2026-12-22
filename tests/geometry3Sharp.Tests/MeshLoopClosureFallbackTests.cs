@@ -483,5 +483,24 @@ namespace geometry3Sharp.Tests
             Assert.True(close.CloseStraight());
             Assert.True(close.IsAcceptable(before));
         }
+
+        // a far-away part or an unused vertex does not change what is clean at the loop
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void FarGeometry_DoesNotChangeTheResult(bool unused)
+        {
+            DMesh3 m = Tube(Circle(48), 16, Similarity.Identity, 0.1875);
+            var close = Closure(m, false, -1, Similarity.Identity);
+            var far = new Vector3d(1e7, 1e7, 0);
+            int a = m.AppendVertex(far);
+            if (!unused)
+                m.AppendTriangle(a, m.AppendVertex(far + new Vector3d(1, 0, 0)), m.AppendVertex(far + new Vector3d(0, 1, 0)));
+            DMesh3 without = Tube(Circle(48), 16, Similarity.Identity, 0.1875);
+            Assert.True(Closure(without, false, -1, Similarity.Identity).Close());
+            Assert.True(close.Close());
+            if (unused)
+                Assert.Equal(without.TriangleCount, m.TriangleCount);     // a far triangle changes the average edge length
+        }
     }
 }
