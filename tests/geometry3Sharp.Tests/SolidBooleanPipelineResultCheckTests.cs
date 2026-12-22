@@ -190,6 +190,74 @@ namespace geometry3Sharp.Tests
             Assert.InRange(Run(Soup(Join(body, far), 1e-9), tool, Ops.Union, Exact(body, tool, Ops.Union), max: 0).Share, share * 0.8, share * 1.2);
         }
 
+        // loose triangles between two solids far apart, below and above any number of them, take no points from the solids
+        [Theory]
+        [InlineData(100)] [InlineData(4000)]
+        public void ALostPart_IsSeen_BetweenManyLooseTriangles(int loose)
+        {
+            DMesh3 big = Sphere(12, 0), small = Sphere(12, 0);
+            MeshTransforms.Scale(big, 5.0 / 3);
+            MeshTransforms.Scale(small, 2.5 / 3);
+            MeshTransforms.Translate(small, new Vector3d(30, 30, 30));
+            double share = Invariance.Volume(small) / (Invariance.Volume(small) + Invariance.Volume(big));
+            DMesh3 m = WithoutTriangle(Join(big, small));
+            var rnd = new Random(5);
+            for (int i = 0; i < loose; ++i) {
+                var p = new Vector3d(30 * rnd.NextDouble(), 30 * rnd.NextDouble(), 30 * rnd.NextDouble());
+                m.AppendTriangle(m.AppendVertex(p), m.AppendVertex(p + new Vector3d(.01, 0, 0)), m.AppendVertex(p + new Vector3d(0, .01, .01)));
+            }
+            DMesh3 far = Box(100, 0, 0, 101, 1, 1);
+            Check c = Run(m, far, Ops.Difference, big);
+            Assert.InRange(c.Share, 0.8 * share, 1.2 * share);
+            var p1 = new SolidBooleanPipeline(m, far, Ops.Difference) { RepairOnRefusal = true,
+                RobustRepairSetupForTests = r => { r.PassThroughCleanParts = false; r.MinVolumeIoU = 0; if (r.Mesh.TriangleCount > 12) r.RepairF = x => new DMesh3(big); } };
+            Assert.True(p1.Compute(), p1.Error);
+            Assert.True(p1.Report.RepairVolumeNotConfirmed);
+        }
+
+        [Fact]
+        public void Decides_NeedsAnErrorOrEnoughPoints()
+        {
+            Assert.False(new Check { Solid = 0 }.Decides(0.01));
+            Assert.False(new Check { Solid = 800 }.Decides(0.01));       // (3 sigma: 9 / 809)
+            Assert.True(new Check { Solid = 1000 }.Decides(0.01));
+            Assert.True(new Check { Solid = 10, Wrong = 1 }.Decides(0.01));
+            Assert.True(new Check { NothingByBoxes = true }.Decides(0.01));
+        }
+
+        // fewer than four triangles that belong together enclose nothing: no box, closed (a triangle and its back) or open
+        [Fact]
+        public void AddBoxes_NoBoxForLooseTriangles()
+        {
+            DMesh3 m = Box(0, 0, 0, 1, 1, 1);
+            for (int i = 1; i <= 6; ++i) {
+                int a = m.AppendVertex(new Vector3d(10 * i, 0, 0)), b = m.AppendVertex(new Vector3d(10 * i + 1, 0, 0)), c = m.AppendVertex(new Vector3d(10 * i, 1, 0));
+                m.AppendTriangle(a, b, c);
+                if (i > 3)
+                    m.AppendTriangle(m.AppendVertex(m.GetVertex(b)), m.AppendVertex(m.GetVertex(a)), m.AppendVertex(m.GetVertex(c)));
+            }
+            var boxes = new List<AxisAlignedBox3d>();
+            Check.AddBoxes(m, boxes);
+            Assert.InRange(Assert.Single(boxes).Max.x, 1, 1.1);
+        }
+
+        // boxes that meet, also through a group that has grown, in any order; what is left at the limit is one group
+        [Fact]
+        public void Merged_JoinsTheBoxesThatMeet()
+        {
+            Func<double, double, double, double, Check.Group> box = (x0, x1, y0, y1) => new Check.Group { Box = new AxisAlignedBox3d(x0, y0, 0, x1, y1, 1), Triangles = 1 };
+            // the last one joins the first two, and the box of the three meets the fourth
+            var boxes = new List<Check.Group> { box(0, 10, 0, 1), box(1, 10, 4, 5), box(2, 3, .5, 4.5), box(0, .5, 2, 3), box(20, 21, 0, 1), box(20.5, 22, 0, 1), box(40, 41, 0, 1) };
+            foreach (bool reverse in new[] { false, true }) {
+                if (reverse)
+                    boxes.Reverse();
+                Assert.Equal(new[] { 1, 2, 4 }, Check.Merged(boxes, 1000).Select(g => g.Triangles).OrderBy(n => n));
+                Check.Group all = Assert.Single(Check.Merged(boxes, 0));
+                Assert.Equal((7, 0.0, 41.0), (all.Triangles, all.Box.Min.x, all.Box.Max.x));
+            }
+            Assert.All(boxes, g => Assert.Equal(1, g.Triangles));
+        }
+
         // a first round without a point in the solid is not the end: the later rounds find some
         [Fact]
         public void AThinSolid_GetsMoreRounds()

@@ -33,6 +33,15 @@ namespace gs
                 return Wrong > 0 && (Share > maxShare || Upper() > maxShare);
             }
 
+            /// <summary>
+            /// whether the points say anything: an error was seen, or enough points are in the solid to exclude one above maxShare. Not where the solid is empty or so thin that
+            /// it got too few of them
+            /// </summary>
+            public bool Decides(double maxShare)
+            {
+                return Wrong > 0 || NothingByBoxes || Upper() <= maxShare;
+            }
+
             // the ends of the Wilson interval of the share
             double Upper() { return Bound(1); }
             double Lower() { return Bound(-1); }
@@ -120,54 +129,77 @@ namespace gs
             }
 
             // the boxes that the samples come from: one for each part, so that a small part far from the others gets its points too. The parts are taken by position. Parts
-            // that are open by themselves (the pieces of a surface whose corners do not match) enclose something only together: those whose boxes meet share one box
-            static void AddBoxes(DMesh3 m, List<AxisAlignedBox3d> boxes)
+            // that are open by themselves (the pieces of a surface whose corners do not match) enclose something only together: those whose boxes meet share one box. Fewer
+            // than four triangles enclose nothing and get no box, so loose triangles take no points from the solids
+            internal static void AddBoxes(DMesh3 m, List<AxisAlignedBox3d> boxes)
             {
                 int[] vid = Weld(m);
-                var open = new List<AxisAlignedBox3d>();
+                var open = new List<Group>();
                 foreach (List<int> part in Parts(m, vid)) {
-                    var box = AxisAlignedBox3d.Empty;
+                    var g = new Group { Box = AxisAlignedBox3d.Empty, Triangles = part.Count };
                     var odd = new HashSet<Index2i>();
                     foreach (int t in part) {
-                        box.Contain(m.GetTriBounds(t));
+                        g.Box.Contain(m.GetTriBounds(t));
                         for (int e = 0; e < 3; ++e) {
                             Index2i k = edgeOf(m, vid, 3 * t + e);
                             if (k.a != k.b && !odd.Remove(k))
                                 odd.Add(k);
                         }
                     }
-                    box.Expand(0.01 * box.DiagonalLength);
-                    (odd.Count == 0 ? boxes : open).Add(box);
+                    g.Box.Expand(0.01 * g.Box.DiagonalLength);
+                    if (odd.Count > 0)
+                        open.Add(g);
+                    else if (g.Triangles >= 4)
+                        boxes.Add(g.Box);
                 }
-                boxes.AddRange(Merged(open));
+                foreach (Group g in Merged(open, MaxBoxTests))
+                    if (g.Triangles >= 4)
+                        boxes.Add(g.Box);
             }
 
-            // the boxes that meet joined into one, group by group; more than MaxOpenParts are taken as one group
-            internal const int MaxOpenParts = 2048;
-            static List<AxisAlignedBox3d> Merged(List<AxisAlignedBox3d> boxes)
+            internal sealed class Group
             {
-                var root = new int[boxes.Count];
-                bool all = boxes.Count > MaxOpenParts;
-                for (int i = 0; i < root.Length; ++i)
-                    root[i] = all ? 0 : i;
-                for (int i = 0; i < root.Length && !all; ++i)
-                    for (int j = 0; j < i; ++j)
-                        if (boxes[i].Intersects(boxes[j]))
-                            root[find(root, i)] = find(root, j);
-                var merged = new Dictionary<int, int>();
-                var result = new List<AxisAlignedBox3d>();
-                for (int i = 0; i < root.Length; ++i) {
-                    int r = find(root, i), at;
-                    if (!merged.TryGetValue(r, out at)) {
-                        merged[r] = result.Count;
-                        result.Add(boxes[i]);
-                    } else {
-                        AxisAlignedBox3d b = result[at];
-                        b.Contain(boxes[i]);
-                        result[at] = b;
-                    }
+                public AxisAlignedBox3d Box;
+                public int Triangles;
+            }
+
+            // the boxes that meet joined into one. After maxTests tests the rest is taken as one group
+            internal const long MaxBoxTests = 20000000;
+            internal static List<Group> Merged(List<Group> groups, long maxTests)
+            {
+                // (a pass can leave groups that meet: a box that has grown can meet one that was tested or done before)
+                for (int before = int.MaxValue; groups.Count < before && maxTests > 0 || before == int.MaxValue; ) {
+                    before = groups.Count;
+                    groups = MergedOnce(groups, ref maxTests);
                 }
-                return result;
+                return groups;
+            }
+
+            // one pass along x: a group that ends before the next box begins is done
+            static List<Group> MergedOnce(List<Group> groups, ref long maxTests)
+            {
+                var order = new List<Group>(groups);
+                order.Sort((a, b) => a.Box.Min.CompareTo(b.Box.Min));
+                var done = new List<Group>();
+                var active = new List<Group>();
+                foreach (Group next in order) {
+                    var g = new Group { Box = next.Box, Triangles = next.Triangles };
+                    int kept = 0;
+                    for (int i = 0; i < active.Count; ++i) {
+                        Group h = active[i];
+                        if (maxTests-- <= 0 || h.Box.Intersects(g.Box)) {
+                            g.Box.Contain(h.Box);
+                            g.Triangles += h.Triangles;
+                        } else if (h.Box.Max.x < next.Box.Min.x)
+                            done.Add(h);
+                        else
+                            active[kept++] = h;
+                    }
+                    active.RemoveRange(kept, active.Count - kept);
+                    active.Add(g);
+                }
+                done.AddRange(active);
+                return done;
             }
 
             static int find(int[] root, int i)

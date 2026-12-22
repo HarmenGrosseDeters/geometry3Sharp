@@ -378,9 +378,10 @@ namespace gs
             // (null where it was cancelled: the result was there first, so it stays, marked)
             ResultCheck check = sheets ? null : ResultCheck.Run(given, Operation, Result, RepairOnRefusalMaxResultError, Cancellation);
             Report.RepairResultError = check != null ? check.Share : double.NaN;
-            // (not measured, no point in the solid: the volumes of the repaired copies decide as well)
-            sheets |= check != null && double.IsNaN(check.Share);
-            bool differs = check != null && !double.IsNaN(check.Share) ? check.Exceeds(RepairOnRefusalMaxResultError) : !sheets || !repairs.TrueForAll(r => r.VolumeIoU >= RepairOnRefusalMinVolumeIoU);
+            // (no error seen, but too few points in the solid to exclude one: the volumes of the repaired copies decide, as for a surface)
+            bool decides = check != null && check.Decides(RepairOnRefusalMaxResultError);
+            sheets |= check != null && !decides;
+            bool differs = decides ? check.Exceeds(RepairOnRefusalMaxResultError) : !sheets || !repairs.TrueForAll(r => r.VolumeIoU >= RepairOnRefusalMinVolumeIoU);
             // (an input that encloses nothing, VolumeIoU NaN, has no solid that the result could be compared with)
             // (a tool closed although it may be a cutting surface, ClosedSurface, is open by more than that too)
             return Report.RepairVolumeNotConfirmed = differs || !repairs.TrueForAll(r => r.OpenShare <= RepairOnRefusalMarkOpenShare && !double.IsNaN(r.VolumeIoU));
