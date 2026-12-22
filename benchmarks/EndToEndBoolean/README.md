@@ -55,3 +55,6 @@ Manifold documents that its input must not intersect itself, and MeshFix keeps o
 
 **The repair's own measure** (`ResultVolumeIoU`, in the rows as `iou_A` / `iou_B`) is below 0.99 for 13 of the 14 web pairs with a silent error and for both real
 defects of the Thingi10K pairs (68655, 148764). It is also below 0.99 for 5 of 232 right Thingi10K pairs and 8 of 38 right web pairs. One wrong model (745208a7) has 1.0.
+
+**Scanned objects** (60 pairs of Google Scanned Objects, pose `random`, run 50958467673): `pipeline` and `repair` 60 of 60 right, no silent error. These scans are closed
+apart from texture seams, so they are easier than raw scans with holes.
