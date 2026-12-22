@@ -56,7 +56,7 @@ public static class PartPreparation
         // the skin counts as part of a size that was asked for
         DMesh3 inside = sizeMm == 0 ? file : SizeCorrection.Scaled(file, (sizeMm - 2 * WrapCorrection.DistanceMm) / Extent(file));
         // (a closer skin, for walls that need less, would miss the size)
-        if (Wrap(inside, sizeMm == 0 ? asIs?.ThinWallMm ?? double.NaN : double.NaN) is { } skin && (sizeMm == 0 || Extent(skin) <= sizeMm + SizeSlackMm)) return Done(skin, Wrapped);
+        if (Wrap(inside, sizeMm == 0 ? asIs?.ThinWallMm ?? double.NaN : double.NaN) is { Part: { } skin } w && (sizeMm == 0 || Extent(skin) <= sizeMm + SizeSlackMm)) return Done(skin, Wrapped(w));
 
         // at a larger size
         SizeCorrection.Result? larger = part == null ? null : SizeCorrection.Try(file, part, asIs!);
@@ -72,8 +72,8 @@ public static class PartPreparation
             if (Thicken(file200, part200, Judge(file200, part200)) is { Part: { } both } b)
                 return Done(both, $"{scaledUp}. {Thickened(b.By)}");
         }
-        if (size < WrapCorrection.SmallMm && Wrap(SizeCorrection.Scaled(file, WrapCorrection.SmallMm / size)) is { } large)
-            return Done(large, $"{scaledUp}. {Wrapped}");
+        if (size < WrapCorrection.SmallMm && Wrap(SizeCorrection.Scaled(file, WrapCorrection.SmallMm / size)) is { Part: { } large } l)
+            return Done(large, $"{scaledUp}. {Wrapped(l)}");
         return new Result(false, null, size, problem);
     }
 
@@ -83,9 +83,10 @@ public static class PartPreparation
     private static double Extent(DMesh3 mesh) => mesh.GetBounds().MaxDim;
     private static PrintableCheck.Result Judge(DMesh3 file, DMesh3 part) => PrintableCheck.Judge(file, part, mmPerUnit: 1);
     private static ThinWallCorrection.Result? Thicken(DMesh3 file, DMesh3 part, PrintableCheck.Result asIs) => ThinWallCorrection.Try(file, part, asIs, mmPerUnit: 1);
-    private static DMesh3? Wrap(DMesh3 file, double thinWallMm = double.NaN) => WrapCorrection.Try(file, thinWallMm, mmPerUnit: 1, strict: false).Part;
+    private static WrapCorrection.Result Wrap(DMesh3 file, double thinWallMm = double.NaN) => WrapCorrection.Try(file, thinWallMm, mmPerUnit: 1);
 
-    private static string Wrapped => $"The model got a closed skin {Text(WrapCorrection.DistanceMm)} mm outside its surface, because it has open surfaces, thin walls or parts that the repair cannot keep.";
+    private static string Wrapped(WrapCorrection.Result w) => $"The model got a closed skin {Text(WrapCorrection.DistanceMm)} mm outside its surface, because it has open surfaces, thin walls or parts that the repair cannot keep."
+        + (w.Reason == "" ? "" : " What was hidden inside is gone: hollow spaces and inner surfaces are filled.");
 
     // centred over the origin, lowest point at z = 0
     private static Result Done(DMesh3 part, string message)

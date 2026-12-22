@@ -85,16 +85,37 @@ public static class VisibleSurface
         Vector3d[] dirs = Sphere(Directions), more = lost == null ? [] : Sphere(LostDirections);
         var inputTree = new DMeshAABBTree3(input, true);
         var values = new double[Samples];   // NaN: not visible
-        Parallel.For(0, Samples, i =>
+        // a neighbouring sample is mostly blocked by the same triangle: per direction the last one is tried before the tree. Any hit blocks, so the answer
+        // is the same whichever samples a thread gets
+        Parallel.For(0, Samples, () => (new int[dirs.Length], new int[more.Length]), (i, _, blocks) =>
         {
             Vector3d p = points[i];
             values[i] = double.NaN;
-            bool Seen(Vector3d[] from) => from.Any(d => inputTree.FindNearestHitTriangle(new Ray3d(p + 1e-6 * diag * d, d)) == DMesh3.InvalidID);
-            bool seen = Seen(dirs);
-            if (!seen && lost == null) return;
+            bool Seen(Vector3d[] from, int[] block)
+            {
+                for (int k = 0; k < from.Length; k++)
+                {
+                    var ray = new Ray3d(p + 1e-6 * diag * from[k], from[k]);
+                    if (block[k] > 0 && Hits(block[k] - 1, ray)) continue;
+                    int hit = inputTree.FindNearestHitTriangle(ray);
+                    if (hit == DMesh3.InvalidID) return true;
+                    block[k] = hit + 1;
+                }
+                return false;
+            }
+            bool seen = Seen(dirs, blocks.Item1);
+            if (!seen && lost == null) return blocks;
             double found = value(p, normals[i]);
-            if (seen || (lost!(found) && Seen(more))) values[i] = found;
-        });
+            if (seen || (lost!(found) && Seen(more, blocks.Item2))) values[i] = found;
+            return blocks;
+        }, _ => { });
+
+        bool Hits(int tid, Ray3d ray)
+        {
+            Vector3d a = default, b = default, c = default;
+            input.GetTriVertices(tid, ref a, ref b, ref c);
+            return IntrRay3Triangle3.Intersects(ref ray, ref a, ref b, ref c, out _);
+        }
         return values.Where(d => !double.IsNaN(d)).ToArray();
     }
 

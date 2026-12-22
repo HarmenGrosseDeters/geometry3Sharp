@@ -57,6 +57,7 @@ def printable_at(r, key):
 
 CORRECTED = ("printable", "printable_scaled", "printable_thickened", "printable_scaled_thickened")
 WRAPPED = ("printable_wrapped", "printable_scaled_wrapped")
+HIDDEN = ("wrapped_visible_kept_strict", "scaled_wrapped_visible_kept_strict")   # every limit holds but for surface hidden inside
 
 
 def solids_lines(records, missing, rate):
@@ -87,8 +88,9 @@ def printable_section(records, missing):
               f"- **C, printable after scaling or thickening: {rate(sum(1 for r in counted if any(r.get(k) for k in CORRECTED)), n)}**"]
              if any(r.get("printable_thickened") is not None for r in counted) else []),
            *([f"- C3, printable with a closed skin of 0.21 mm around the raw file (a part below 100 mm also at 100 mm): {rate(sum(1 for r in counted if any(r.get(k) for k in ('printable', *WRAPPED))), n)}",
-              f"- **C, printable after scaling, thickening or the skin: {rate(sum(1 for r in counted if any(r.get(k) for k in CORRECTED + WRAPPED)), n)}**",
-              f"- Not in C although the skin keeps all that is visible of the file within the limits and passes every other limit (the verdict's measure can take inner surfaces for outer ones), seen from 64 directions: {sum(1 for r in counted if not any(r.get(k) for k in CORRECTED + WRAPPED) and any(r.get(k) for k in ('wrapped_visible_kept', 'scaled_wrapped_visible_kept')))}; from 2,048 directions: {sum(1 for r in counted if not any(r.get(k) for k in CORRECTED + WRAPPED) and any(r.get(k) for k in ('wrapped_visible_kept_strict', 'scaled_wrapped_visible_kept_strict')))}",
+              f"- **C, printable after scaling, thickening or the skin; surface hidden inside does not count as lost (looked at from 2,048 directions): {rate(sum(1 for r in counted if any(r.get(k) for k in CORRECTED + WRAPPED + HIDDEN)), n)}**",
+              f"- C by the rule before that decision (#3248), for comparison with older numbers: {rate(sum(1 for r in counted if any(r.get(k) for k in CORRECTED + WRAPPED)), n)}",
+              f"- Not in C, but in it if 64 directions decided what is hidden: {sum(1 for r in counted if not any(r.get(k) for k in CORRECTED + WRAPPED + HIDDEN) and any(r.get(k) for k in ('wrapped_visible_kept', 'scaled_wrapped_visible_kept')))}",
               "- The corrections have time limits (60 s, the offset 120 s), so a slower runner can lose some of them. A has none of them."]
              if any(r.get("printable_wrapped") is not None for r in counted) else []),
            *solids_lines(records, missing, rate),

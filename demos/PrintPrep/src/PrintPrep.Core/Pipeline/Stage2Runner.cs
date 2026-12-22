@@ -152,16 +152,16 @@ public static class Stage2Runner
         {
             var sw = Stopwatch.StartNew();
             WrapCorrection.Result wrapped = WrapCorrection.Try(input, r?.ThinWallMm ?? double.NaN);
-            rec.PrintableWrapped = wrapped.Part != null;
+            rec.PrintableWrapped = wrapped.Reason == "";   // (hidden surface: in the _strict fields)
             rec.NotPrintableWrappedReason = wrapped.Reason;
             rec.WrappedVisibleKept = wrapped.VisibleKept;
             rec.WrappedVisibleKeptStrict = wrapped.VisibleKeptStrict;
             rec.WrapSeconds = sw.Elapsed.TotalSeconds;
             double extent = input.GetBounds().MaxDim;
-            if (wrapped.Part == null && PrintableCheck.ReadSizeMm(extent) < WrapCorrection.SmallMm)
+            if (wrapped.Reason != "" && PrintableCheck.ReadSizeMm(extent) < WrapCorrection.SmallMm)
             {
                 WrapCorrection.Result larger = WrapCorrection.Try(SizeCorrection.Scaled(input, WrapCorrection.SmallMm / extent));
-                rec.PrintableScaledWrapped = larger.Part != null;
+                rec.PrintableScaledWrapped = larger.Reason == "";
                 rec.NotPrintableScaledWrappedReason = larger.Reason;
                 rec.ScaledWrappedVisibleKept = larger.VisibleKept;
                 rec.ScaledWrappedVisibleKeptStrict = larger.VisibleKeptStrict;

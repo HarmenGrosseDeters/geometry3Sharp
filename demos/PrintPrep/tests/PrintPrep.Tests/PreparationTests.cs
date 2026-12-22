@@ -71,8 +71,28 @@ public class PreparationTests
         PartPreparation.Result r = PartPreparation.Prepare(sizeMm == 300 ? Cards(1, 0.6, 0.3) : Cards(1), sizeMm);
         IsGoodPart(r);
         Assert.Contains("closed skin", r.Message);
+        Assert.DoesNotContain("hidden inside", r.Message);
         Assert.InRange(Size(r.Part!).x, expected - 0.03, expected + 0.02);
         Assert.Equal(Size(r.Part!).x, r.SizeMm, 9);
+    }
+
+    [Fact]
+    public void SurfaceHiddenInsideMayGo_AndTheMessageSaysSo()
+    {
+        // two towers without a floor stand in a block, one of them inside out: the skin closes over what is inside the block
+        DMesh3 Tower(double x, double top, bool insideOut)
+        {
+            DMesh3 m = PrintPrep.Core.Canaries.CanaryGenerators.CreateBox(x, -5, 14, x + 10, 5, top);
+            foreach (int t in m.TriangleIndices().Where(t => m.GetTriNormal(t).z < -0.5).ToArray()) m.RemoveTriangle(t);
+            if (insideOut) m.ReverseOrientation();
+            return m;
+        }
+        DMesh3 file = PrintPrep.Core.Canaries.CanaryGenerators.CreateBox(-20, -15, 0, 20, 15, 24);
+        MeshEditor.Append(file, Tower(-14, 36, true));
+        MeshEditor.Append(file, Tower(4, 30, false));
+        PartPreparation.Result r = PartPreparation.Prepare(file);
+        IsGoodPart(r);
+        Assert.Contains("hidden inside is gone", r.Message);
     }
 
     [Fact]
