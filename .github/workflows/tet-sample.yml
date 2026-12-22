@@ -76,6 +76,17 @@ jobs:
           r = open('out/canary-${{ matrix.shard }}.csv').read().strip().split(',')
           assert r[3] == 'Success' and abs(float(r[10])) < 1e-9 and float(r[14]) >= 5, r
           PY
+      - name: Canary with point insertion (slotted block through the exact route)
+        run: |
+          python3 -I benchmarks/TetMeshBenchmark/compare/slot_stl.py "$RUNNER_TEMP/slot.stl"
+          G3_EXPORT="$RUNNER_TEMP/slot.tets" dotnet benchmarks/TetCdtReference/bin/Release/net10.0/TetCdtReference.dll mesh "$RUNNER_TEMP/slot.stl" 1 400 20000 > /dev/null
+          G3_INSERT=1 dotnet benchmarks/TetMeshBenchmark/bin/Release/net10.0/TetMeshBenchmark.dll tetfile "$RUNNER_TEMP/slot.tets" "$RUNNER_TEMP/slot.stl" 1 2>"$RUNNER_TEMP/slot.err" | tee out/slot-${{ matrix.shard }}.csv
+          cat "$RUNNER_TEMP/slot.err"
+          grep -q '^census,1,.*,conforming,True' "$RUNNER_TEMP/slot.err"
+          python3 -I - <<'PY'
+          r = open('out/slot-${{ matrix.shard }}.csv').read().strip().split(',')
+          assert r[3] == 'Done' and abs(float(r[10])) < 1e-6 and float(r[14]) >= 5, r
+          PY
       - name: Run
         run: |
           TB=benchmarks/TetMeshBenchmark/bin/Release/net10.0/TetMeshBenchmark.dll
