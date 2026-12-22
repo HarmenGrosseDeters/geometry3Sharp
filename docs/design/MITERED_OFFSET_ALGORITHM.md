@@ -229,6 +229,14 @@ octree drop: buried prisms, wedges and corners were skipped where the octree pro
 - The exact orientation of each cell is tested, not `is_strictly_positive_polyhedron`: the rounded centroid of so thin a cell can lie outside it.
 - Tests: `MeshMiteredOffsetNarrowFanTests`, `MeshMiteredOffsetFlatVertexCellTests`.
 
+**Where a region of bisector-cap cells ends** (`find_mixed_border_verts`, #2363). The cell of a face ends at the bisector planes to its neighbours around a vertex, and behind such a plane the neighbour's cell goes on. At the border of the region the neighbour can be an ordinary face, whose prism ends at its own edges.
+
+- Only convex edges at the vertex: the cells contain the prisms and wedges, nothing is added.
+- Only concave edges: near the vertex the nearest offset plane also belongs to the nearest face, nothing is added.
+- Both kinds (`IsMixedBorderVert`): the core faces there and the edges between them get their ordinary prisms and wedges as well as the cells. The wedges are also recorded, so the corner polyhedron counts all convex edges. The vertex then has every piece that a vertex outside the region has.
+
+Without these pieces a slit down to the vertex stayed open and the offset was refused.
+
 **The wedge cross-section** (`emit_edge_wedge`; `n1`, `n2` the two face normals on the side being offset):
 
 ```
@@ -485,7 +493,7 @@ What the document shows: the three problems sit in different phases. P4 problems
 | `2^k` scalings give bit-identical results | invariance tests over the exact similarities of `Similarity.All()` (the check is `s.IsExact`), e.g. `MeshMiteredOffsetCellGraphTests`, `MeshMiteredOffsetConvexInsetTests`, `MeshMiteredOffsetCreaseVertexTests`, `MeshMiteredOffsetSharedCapTests` |
 | Shared caps and per-plane faces (membranes) | `MeshMiteredOffsetSharedCapTests`, `MeshMiteredOffsetCreaseVertexTests`, `MeshMiteredOffsetTests_WedgeWallBehindPrism` (the nudge at unit level and a terrain block through the pipeline) |
 | Convex inset fast path | `MeshMiteredOffsetConvexInsetTests` |
-| Bisector caps, cell graph, thin acceptance, small distances | `MeshMiteredOffsetTests_BisectorCaps`, `MeshMiteredOffsetCellGraphTests`, `MeshMiteredOffsetTests_AcceptThin`, `MeshMiteredOffsetSmallDistanceTests` |
+| Bisector caps, cell graph, thin acceptance, small distances | `MeshMiteredOffsetTests_BisectorCaps`, `MeshMiteredOffsetSharedCellBorderTests` (where the cells end), `MeshMiteredOffsetCellGraphTests`, `MeshMiteredOffsetTests_AcceptThin`, `MeshMiteredOffsetSmallDistanceTests` |
 | Repair retry ladder (opt-in) | `MeshRoundingRetryOrdersTests` |
 | Real inputs: refusal and flip classes | the Thingi10K runner workflow `mitered-offset-thingi.yml` (runners only), rows in the job logs |
 
