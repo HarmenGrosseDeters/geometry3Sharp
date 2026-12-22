@@ -1,6 +1,6 @@
 name: Tet meshing runner sample
 
-# RUN BRANCH ONLY, not for merge: replaces the sample workflow of the same name so that #3297 (tets with a given surface as the boundary)
+# RUN BRANCH ONLY, not for merge: replaces the sample workflow of the same name so that #3297 (exact CDT cells + tet improver, 76 ids)
 # can be measured with a dispatch with ref=claude/tet-surface-run. Numbers per model id only; meshes are fetched at run time and deleted.
 on:
   workflow_dispatch:
@@ -10,6 +10,9 @@ on:
         default: ''
       queue_override:
         description: 'Reason to dispatch while other measurement runs are queued or running'
+        default: ''
+      full_reason:
+        description: 'Why the pilot cannot settle the question'
         default: ''
 
 permissions:
@@ -24,10 +27,10 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  surface:
+  guard:
     if: github.repository == 'harmengrossedeters/geometry3Sharp'
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 5
     permissions:
       contents: read
       actions: read
@@ -40,11 +43,25 @@ jobs:
           G_WORKFLOW: tet-sample
           G_QUESTION: ${{ inputs.question }}
           G_QUEUE_OVERRIDE: ${{ inputs.queue_override }}
-          G_MODELS: '5'
-          G_SHARDS: '1'
-          G_SEC_PER_CASE: '600'
+          G_FULL_REASON: ${{ inputs.full_reason }}
+          G_MODELS: '76'
+          G_SHARDS: '4'
+          G_SEC_PER_CASE: '120'
           GH_TOKEN: ${{ github.token }}
         run: python3 -I tools/dispatch_guard.py
+
+  shard:
+    needs: guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
@@ -52,41 +69,33 @@ jobs:
         run: |
           echo "commit=$(git rev-parse HEAD)" | tee -a "$GITHUB_STEP_SUMMARY"
           dotnet build benchmarks/TetMeshBenchmark -c Release
+          dotnet build benchmarks/TetCdtReference -c Release
           mkdir -p out
-          TB=benchmarks/TetMeshBenchmark/bin/Release/net10.0/TetMeshBenchmark.dll
-          dotnet $TB surfaceheader | tee out/surface.csv
-          timeout 300 dotnet $TB surface cube canary_cube 10 | tee out/canary.csv
+          timeout 300 dotnet benchmarks/TetMeshBenchmark/bin/Release/net10.0/TetMeshBenchmark.dll surface cube canary_cube 10 | tee out/canary-${{ matrix.shard }}.csv
           python3 -I - <<'PY'
-          r = open('out/canary.csv').read().strip().split(',')
+          r = open('out/canary-${{ matrix.shard }}.csv').read().strip().split(',')
           assert r[3] == 'Success' and abs(float(r[10])) < 1e-9 and float(r[14]) >= 5, r
           PY
       - name: Run
         run: |
           TB=benchmarks/TetMeshBenchmark/bin/Release/net10.0/TetMeshBenchmark.dll
-          mkdir -p "$RUNNER_TEMP/meshes"
-          : # id arm-args...
-          run() {
-            local id=$1; shift
-            line=$(timeout -k 30 600 dotnet $TB surface "$RUNNER_TEMP/meshes/$id.stl" "$id" "$@" 2>>"$RUNNER_TEMP/run.err" | grep "^$id," | tail -n 1); rc=$?
-            [ -n "$line" ] || line="$id,$*,NO_ROW"
-            echo "$line" | tee -a out/surface.csv
-          }
-          dotnet build benchmarks/TetCdtReference -c Release
           REF=benchmarks/TetCdtReference/bin/Release/net10.0/TetCdtReference.dll
-          for id in $(cat benchmarks/TetMeshBenchmark/compare/surface-ids-pilot.txt); do
+          mkdir -p "$RUNNER_TEMP/meshes"
+          idx=0
+          for id in $(cat benchmarks/TetMeshBenchmark/compare/surface-ids-inscope.txt); do
+            k=$idx; idx=$((idx + 1)); [ $((k % 4)) -eq ${{ matrix.shard }} ] || continue
             f="$RUNNER_TEMP/meshes/$id.stl"
-            curl -fsS -L --retry 4 --retry-all-errors -m 600 -o "$f" "https://huggingface.co/datasets/Thingi10K/Thingi10K/resolve/main/raw_meshes/$id.stl" || { echo "$id,MISSING_MESH" >> out/surface.csv; continue; }
-            G3_EXPORT="$RUNNER_TEMP/$id.tets" G3_DEADLINE_S=540 timeout -k 30 600 dotnet $REF mesh "$f" "$id" 400 20000 2>>"$RUNNER_TEMP/run.err" | grep "^$id," | tee -a out/cdt.csv
+            curl -fsS -L --retry 4 --retry-all-errors -m 600 -o "$f" "https://huggingface.co/datasets/Thingi10K/Thingi10K/resolve/main/raw_meshes/$id.stl" || { echo "$id,CDT,0,MISSING_MESH" >> out/surface-${{ matrix.shard }}.csv; continue; }
+            G3_EXPORT="$RUNNER_TEMP/$id.tets" G3_DEADLINE_S=540 timeout -k 30 600 dotnet $REF mesh "$f" "$id" 400 20000 2>>"$RUNNER_TEMP/run.err" | grep "^$id," | tee -a out/cdt-${{ matrix.shard }}.csv
             if [ -s "$RUNNER_TEMP/$id.tets" ]; then
               line=$(timeout -k 30 600 dotnet $TB tetfile "$RUNNER_TEMP/$id.tets" "$f" "$id" 2>>"$RUNNER_TEMP/run.err" | grep "^$id," | tail -n 1)
-              echo "${line:-$id,CDT,NO_ROW}" | tee -a out/surface.csv
-            else echo "$id,CDT,NO_EXPORT" | tee -a out/surface.csv; fi
+              echo "${line:-$id,CDT,0,NO_ROW}" | tee -a out/surface-${{ matrix.shard }}.csv
+            else echo "$id,CDT,0,NO_EXPORT" | tee -a out/surface-${{ matrix.shard }}.csv; fi
             rm -f "$f" "$RUNNER_TEMP/$id.tets"
           done
-          echo "=== rows ==="; cat out/surface.csv
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: surface
+          name: shard-${{ matrix.shard }}
           path: out/
           if-no-files-found: error
