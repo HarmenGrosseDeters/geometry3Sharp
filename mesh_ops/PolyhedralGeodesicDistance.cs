@@ -630,7 +630,7 @@ namespace g3
                         else keep.Add(sg);
                     }
                     if (merged) {
-                        ++Merges; b.Xi = nxi; b.E = Math.Max(b.E, win.E) + dp / Math.Max(Math.Abs(b.Sy), cEps); b.P = Math.Max(b.P, win.P + dp);
+                        ++Merges; b.Xi = nxi; b.E = MergedEndError(in b, in win, elen[e], dp, cEps); b.P = Math.Max(b.P, win.P + dp);
                         Push(cur, LowerKey(b));
                         RecordEnds(ref b, e, side);
                     }
@@ -656,6 +656,29 @@ namespace g3
                 }
             }
             return false;
+        }
+
+        // The angular error of the rays of the window b after a merge with w (GEODESICS.md A.7 "Merging"): b keeps its origin and takes the
+        // union of the intervals, w's ends come from an origin dp away. Seen from b's origin, the ray to a point at distance R turns by at most
+        // dp / (R - dp); R is the distance to the nearest point of the whole edge [0, len], since EP is also evaluated outside the interval
+        // (at the edge's ends, at xc). The end error is E R^2 / h, h the origin's distance from the edge's line: w's part is carried from w's h
+        // to b's (and by (R_w / R_b)^2 <= (1 + turn)^2). Before #3218 the turn was dp / h: for an origin nearly on the edge's line (h 1e-12)
+        // a rounding dp of 1e-17 became 1e-5 rad, then xi exceeded xiCap and nothing merged or pruned
+        static double MergedEndError(in Window b, in Window w, double len, double dp, double cEps)
+        {
+            // (R floored at cEps, as h is: an origin on a short edge gives no 0 / 0)
+            double turn = AngleTerm(dp, Math.Max(cEps, Hyp(Math.Min(Math.Max(b.Sx, 0), len) - b.Sx, b.Sy)));
+            double hb = Math.Max(Math.Abs(b.Sy), cEps), hw = Math.Max(Math.Abs(w.Sy), cEps);
+            double carried = w.E * Math.Max(1.0, hb / hw) * (1 + turn) * (1 + turn);
+            return Math.Max(b.E, carried) + turn;
+        }
+
+        /// <summary> for the tests: <see cref="MergedEndError(in Window, in Window, double, double, double)"/> of b (error eb, origin (sx, sy)) and w (error ew, origin height winSy) </summary>
+        internal static double MergedEndErrorForTests(double eb, double ew, double sx, double sy, double winSy, double len, double dp, double cEps)
+        {
+            var b = new Window { E = eb, Sx = sx, Sy = sy };
+            var w = new Window { E = ew, Sx = sx, Sy = winSy };
+            return MergedEndError(in b, in w, len, dp, cEps);
         }
 
         // A forest of complete trees over successive groups of windows. Visit newer groups and children first

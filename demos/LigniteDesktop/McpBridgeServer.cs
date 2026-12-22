@@ -277,7 +277,7 @@ namespace LigniteDesktop
                     })),
                 Tool("start_auto_mode", "Plan and start multi-excavator & multi-spreader operation (optionally inside excZone/dumpZone polygons).",
                     Schema(new JsonObject {
-                        ["excavators"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 4, ["default"] = 3 },
+                        ["excavators"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 4, ["default"] = AutoMineCoordinator.DefaultExcavators },
                         ["spreaders"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 3, ["default"] = 3 },
                         ["excZone"] = new JsonObject { ["type"] = "array" },
                         ["dumpZone"] = new JsonObject { ["type"] = "array" }
@@ -294,7 +294,7 @@ namespace LigniteDesktop
                     }, "kind", "x", "y")),
                 Tool("optimize_mining_plan", "Run Monte Carlo + seam-aligned slice optimization to maximize coal recovery and report P10/P50/P90 of a sensitivity study (assumed +/-6 m seam shift, not a calibrated uncertainty).",
                     Schema(new JsonObject {
-                        ["excavators"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 4, ["default"] = 3 },
+                        ["excavators"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 4, ["default"] = AutoMineCoordinator.DefaultExcavators },
                         ["spreaders"] = new JsonObject { ["type"] = "integer", ["minimum"] = 1, ["maximum"] = 3, ["default"] = 3 },
                         ["rollouts"] = new JsonObject { ["type"] = "integer", ["minimum"] = 10, ["maximum"] = 300, ["default"] = 80 },
                         ["apply"] = new JsonObject { ["type"] = "boolean", ["default"] = true }
@@ -522,7 +522,7 @@ namespace LigniteDesktop
                         ["periodCutBudgetM3"] = new JsonObject { ["type"] = "number", ["default"] = 0.0, ["minimum"] = 0.0 },
                         ["noiseBandM"] = new JsonObject { ["type"] = "number", ["default"] = 0.7, ["minimum"] = 0.0 },
                         ["vegThresholdM"] = new JsonObject { ["type"] = "number", ["default"] = 2.0, ["minimum"] = 0.1 },
-                        ["useCopernicusComparison"] = new JsonObject { ["type"] = "boolean", ["default"] = false },
+                        ["useCopernicusComparison"] = new JsonObject { ["type"] = "boolean", ["default"] = false, ["description"] = "Use the older Copernicus surface as E0 and the loaded terrain as E2: design and pushbacks start from the older surface, ground dug since then is cut." },
                         ["showDesignSurface"] = new JsonObject { ["type"] = "boolean", ["default"] = true },
                         ["showPushbackPhases"] = new JsonObject { ["type"] = "boolean", ["default"] = true },
                         ["showRadarOverlay"] = new JsonObject { ["type"] = "boolean", ["default"] = true },
@@ -1166,7 +1166,7 @@ namespace LigniteDesktop
                     return true;
 
                 case "start_auto_mode":
-                    return McpArgValidation.TryGetOptionalInt(args, "excavators", 3, out _, out error)
+                    return McpArgValidation.TryGetOptionalInt(args, "excavators", AutoMineCoordinator.DefaultExcavators, out _, out error)
                         && McpArgValidation.TryGetOptionalInt(args, "spreaders", 3, out _, out error)
                         && McpArgValidation.TryGetOptionalPolygon(args, "excZone", out _, out error)
                         && McpArgValidation.TryGetOptionalPolygon(args, "dumpZone", out _, out error);
@@ -1188,7 +1188,7 @@ namespace LigniteDesktop
                     return true;
 
                 case "optimize_mining_plan":
-                    return McpArgValidation.TryGetOptionalInt(args, "excavators", 3, out _, out error)
+                    return McpArgValidation.TryGetOptionalInt(args, "excavators", AutoMineCoordinator.DefaultExcavators, out _, out error)
                         && McpArgValidation.TryGetOptionalInt(args, "spreaders", 3, out _, out error)
                         && McpArgValidation.TryGetOptionalInt(args, "rollouts", 80, out _, out error)
                         && McpArgValidation.TryGetOptionalBool(args, "apply", true, out _, out error);

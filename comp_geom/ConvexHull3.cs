@@ -81,8 +81,21 @@ namespace g3
         /// <summary>Exact hull volume rounded once to nearest IEEE-754 double via <see cref="ExactPoint3.ToDouble"/>.</summary>
         public double Volume { get; private set; }
 
-        /// <summary>Surface area summed over <see cref="HullTriangles"/> in double precision.</summary>
-        public double SurfaceArea { get; private set; }
+        /// <summary>
+        /// Surface area summed over <see cref="HullTriangles"/> in double precision. Computed on first access:
+        /// it costs more than the exact volume, and callers that build many hulls mostly never read it.
+        /// </summary>
+        public double SurfaceArea {
+            get {
+                if (!hasSurfaceArea && Status == HullStatus.Success) {
+                    surfaceArea = computeArea(HullVertices, HullTriangles);
+                    hasSurfaceArea = true;   // volatile: published after the value
+                }
+                return surfaceArea;
+            }
+        }
+        double surfaceArea;
+        volatile bool hasSurfaceArea;
 
         /// <summary>Number of exact <c>Orient3d</c> evaluations performed during the most recent <see cref="Compute()"/> call.</summary>
         public long Orient3dCalls { get; private set; }
@@ -184,10 +197,9 @@ namespace g3
                     HullTriangles = raw.Triangles;
                     HullFacets = raw.Facets;
 
-                    computeExactVolumeAndArea(hullVerts, raw.Triangles, out exactVolNum, out exactVolDen, out double area);
+                    computeExactVolume(hullVerts, raw.Triangles, out exactVolNum, out exactVolDen);
                     hasExactVolume = true;
                     Volume = ExactPoint3.ToDouble(exactVolNum, exactVolDen, 0);
-                    SurfaceArea = area;
 
                     if (BuildMesh)
                         Result = buildMeshFromArrays(hullVerts, raw.Triangles);
@@ -632,7 +644,8 @@ namespace g3
             HullTriangles = EmptyTris;
             HullFacets = EmptyFacets;
             Volume = 0.0;
-            SurfaceArea = 0.0;
+            surfaceArea = 0.0;
+            hasSurfaceArea = false;
             Orient3dCalls = 0;
             BigIntFallbackCalls = 0;
             exactVolNum = BigInteger.Zero;
@@ -841,12 +854,11 @@ namespace g3
             return mesh;
         }
 
-        static void computeExactVolumeAndArea(
+        static void computeExactVolume(
             Vector3d[] verts,
             Index3i[] tris,
             out BigInteger num,
-            out BigInteger den,
-            out double area)
+            out BigInteger den)
         {
             ExactInt3[] gridPts = buildShiftedIntegerGrid(verts, out int eMin);
             BigInteger vol6 = computeVolume6(gridPts, tris);
@@ -866,7 +878,10 @@ namespace g3
             }
             num = rawNum;
             den = rawDen;
+        }
 
+        static double computeArea(Vector3d[] verts, Index3i[] tris)
+        {
             // Compute each triangle's area scale-safely (with exact BigInteger cross product on wide/cancelling triangles),
             // normalize each term to (m in [0.5, 1), exp), and sum relative to maxExp for 2^k bit-identity.
             var triMant = new double[tris.Length];
@@ -880,16 +895,14 @@ namespace g3
                 if (tm > 0.0 && te > maxExp)
                     maxExp = te;
             }
-            if (maxExp == int.MinValue) {
-                area = 0.0;
-                return;
-            }
+            if (maxExp == int.MinValue)
+                return 0.0;
             double sum = 0.0;
             for (int i = 0; i < tris.Length; ++i) {
                 if (triMant[i] > 0.0)
                     sum += ExactPoint3.ScaleB(triMant[i], triExp[i] - maxExp);
             }
-            area = ExactPoint3.ScaleB(sum, maxExp);
+            return ExactPoint3.ScaleB(sum, maxExp);
         }
 
         static void computeTriangleAreaTerm(Vector3d va, Vector3d vb, Vector3d vc, out double normMant, out int exp)
@@ -1262,6 +1275,7 @@ namespace g3
             public int Twin0, Twin1, Twin2;
             public int TwinEdge0, TwinEdge1, TwinEdge2;
             public bool Alive = true;
+            public int VisibleStamp;    // apex step (1-based) that found this face visible; 0 = none
             public List<int> Outside = new List<int>();
 
             public int Vert(int e) => e == 0 ? A : (e == 1 ? B : C);
@@ -1333,11 +1347,12 @@ namespace g3
             }
 
             var bfsQueue = new Queue<int>();
-            var visibleSet = new HashSet<int>();
             var visibleList = new List<int>();
             var horizonEdges = new List<(int u, int v, int twinFace, int twinEdge)>();
             var orphanPts = new List<int>();
-            var orphanSeen = new HashSet<int>();
+            // Per-step marks are stamps, not sets: clearing a set costs its capacity on every step.
+            var orphanStamp = new int[n];
+            int step = 0;
 
             while (activeWithOutside.Count > 0) {
                 ct.ThrowIfCancellationRequested();
@@ -1354,10 +1369,10 @@ namespace g3
 
                 // Flood-fill all faces strictly visible from apex.
                 bfsQueue.Clear();
-                visibleSet.Clear();
+                ++step;
                 visibleList.Clear();
                 bfsQueue.Enqueue(seedId);
-                visibleSet.Add(seedId);
+                seed.VisibleStamp = step;
                 while (bfsQueue.Count > 0) {
                     ct.ThrowIfCancellationRequested();
                     int fid = bfsQueue.Dequeue();
@@ -1365,11 +1380,10 @@ namespace g3
                     visibleList.Add(fid);
                     for (int e = 0; e < 3; ++e) {
                         int nid = f.Twin(e);
-                        if (visibleSet.Contains(nid)) continue;
                         HullFace nf = faces[nid];
-                        if (!nf.Alive) continue;
+                        if (nf.VisibleStamp == step || !nf.Alive) continue;
                         if (kernel.Orient3d(nf.A, nf.B, nf.C, apex) > 0) {
-                            visibleSet.Add(nid);
+                            nf.VisibleStamp = step;
                             bfsQueue.Enqueue(nid);
                         }
                     }
@@ -1381,7 +1395,7 @@ namespace g3
                     HullFace f = faces[visibleList[k]];
                     for (int e = 0; e < 3; ++e) {
                         int nid = f.Twin(e);
-                        if (!visibleSet.Contains(nid)) {
+                        if (faces[nid].VisibleStamp != step) {
                             int u = f.Vert(e);
                             int v = f.Vert((e + 1) % 3);
                             horizonEdges.Add((u, v, nid, f.TwinEdge(e)));
@@ -1418,14 +1432,15 @@ namespace g3
                     throw new InvalidOperationException("ConvexHull3: horizon did not close into one cycle");
 
                 orphanPts.Clear();
-                orphanSeen.Clear();
                 for (int k = 0; k < visibleList.Count; ++k) {
                     HullFace f = faces[visibleList[k]];
                     f.Alive = false;
                     for (int j = 0; j < f.Outside.Count; ++j) {
                         int pi = f.Outside[j];
-                        if (pi != apex && orphanSeen.Add(pi))
+                        if (pi != apex && orphanStamp[pi] != step) {
+                            orphanStamp[pi] = step;
                             orphanPts.Add(pi);
+                        }
                     }
                     f.Outside.Clear();
                 }
@@ -1484,6 +1499,7 @@ namespace g3
                 var patchQueue = new Queue<int>();
                 var patchFaces = new List<int>();
                 var directedEdges = new HashSet<long>(EdgeKeyComparer.Instance);
+                int edgeCapacity = 0;
                 int[] refCandidates = new int[4] { i0, i1, i2, i3 };
 
                 for (int i = 0; i < faces.Count; ++i) {
@@ -1516,6 +1532,12 @@ namespace g3
                     }
 
                     // Cancel interior directed edges within this coplanar facet.
+                    // A new set where the last large patch would make Clear cost more than this patch.
+                    if (edgeCapacity > 64 && edgeCapacity > 12 * patchFaces.Count) {
+                        directedEdges = new HashSet<long>(EdgeKeyComparer.Instance);
+                        edgeCapacity = 0;
+                    }
+                    edgeCapacity = Math.Max(edgeCapacity, 3 * patchFaces.Count);
                     directedEdges.Clear();
                     for (int k = 0; k < patchFaces.Count; ++k) {
                         HullFace pf = faces[patchFaces[k]];

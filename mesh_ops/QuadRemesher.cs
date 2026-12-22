@@ -1418,7 +1418,10 @@ namespace gs
             var pos2 = new Dictionary<int, Vector2d>();
             Index3i t0 = mesh.GetTriangle(path[0]);
             Vector3d a3 = mesh.GetVertex(t0.a), b3 = mesh.GetVertex(t0.b), c3 = mesh.GetVertex(t0.c);
-            Vector3d e1 = (b3 - a3).Normalized, n = (b3 - a3).Cross(c3 - a3).Normalized, e2 = n.Cross(e1);
+            // (Normalize(0), not Normalized: the cross product scales with length squared, and Normalized zeroes a vector shorter than 2.2e-16)
+            Vector3d e1 = b3 - a3, n = (b3 - a3).Cross(c3 - a3);
+            e1.Normalize(0); n.Normalize(0);
+            Vector3d e2 = n.Cross(e1);
             pos2[t0.a] = Vector2d.Zero; pos2[t0.b] = new Vector2d((b3 - a3).Dot(e1), (b3 - a3).Dot(e2)); pos2[t0.c] = new Vector2d((c3 - a3).Dot(e1), (c3 - a3).Dot(e2));
             Vector2d p2 = Bary(path[0], p);        // (before the other triangles are placed: a vertex of the first triangle can be placed again)
             for (int k = 1; k < path.Count; ++k) {

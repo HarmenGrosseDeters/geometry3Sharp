@@ -172,14 +172,17 @@ The quick stage is a signal; it can miss a test, the full stage cannot.
 full suite as `netstandard` / `netstandard-b`, section 2.16), `windows-net10` (2.15), `isolated` and `time-rule` (master batches, manual runs and tags only since 2026-12-08, 2.19), the tier rule (a step of leg `linux` since 2026-12-08, 2.19; `tier-rule.yml` stays for a manual run), `new-tests-on-base` and `determinism` (reusable workflows that `ci.yml` calls
 in the PR's context: `new-tests-on-base.yml` with the label `bugfix`, `determinism.yml` when the PR changes what it runs, `tools/ci_scope.py`
 `DETERMINISM_PATHS`; neither has a `pull_request` trigger of its own any more). On a PR it runs only while the PR has the label
-`full-ci`. When the full stage starts on a PR, the job `scope` sets `full-ci` to pending on the head at once (so a re-run on a
+`full-ci`. A push removes the label (owner 2026-12-21): the push runs `quick`, the new head has no green `full-ci`, and setting
+the label again asks for a full run on it. Reason: full runs cancelled by the next push used 2,879 of 14,237 CI job minutes
+(20 %) in 3.5 days. When the full stage starts on a PR, the job `scope` sets `full-ci` to pending on the head at once (so a re-run on a
 green head, eg after setting `bugfix`, never shows the old green while it runs). Note that `determinism` now gates: for a PR that
 changes its paths (the harness, the reach tool, the doc examples, the core math benchmark) its legs, including the arm64 runners
 (`ubuntu-24.04-arm`, `windows-11-arm`), must pass for `full-ci` to be green; before, it was informational. A leg that fails for
 runner capacity rather than for a difference needs a re-run of the failed jobs.
 
 - The coordinator sets `full-ci` (like `bugfix`) when the PR is ready to merge. The `labeled` event starts the full stage on the
-  current head; every later push while the label is on runs it again on the new head, so no removing and re-adding is needed.
+  current head; a later push removes the label, so it is set again for the new head (once it is gone: setting a label that is
+  still on starts nothing; a push to a draft keeps it, and `ready_for_review` then runs the full stage).
 - Setting `bugfix` re-runs it (so `new-tests-on-base` then requires a failing test). Any other label (`mutation`,
   `documentation`, ...) starts a run in a concurrency group of its own whose jobs are all skipped: it cancels nothing and posts no
   status (the gate is the status, not the job checks; its skipped job checks stand next to the real ones of the same head).
@@ -298,6 +301,15 @@ evaluated master run (its `gate-result`, kept 90 days, found among the last 60 m
 was 24 hours, which assumed the daily run). [mutation-and-coverage.md](mutation-and-coverage.md) 2.6. A coordinator task that
 dispatches `coverage.yml` daily (2.12) must move to Mondays as well; the schedule guard keeps one run per day, not per week.
 
+## Nightly failures become issues (owner 2026-12-21)
+
+Four red nights in a row went unnoticed, so the plain daily run of `nightly.yml` on master files its failures (`tools/nightly_issues.py`):
+
+- A failing seed is run again first (`G3_NIGHTLY_REPLAY`, `NightlyReplay` in the test project). A seed that passes then is logged and not filed. A failure that could not be replayed (no seed, a cut-off replay, over the limit) is filed and marked "not replayed", and so is a run that did not finish its tests.
+- One issue per class (test, operation and message without numbers), label `nightly-failure`, at most 5 seeds each. At most 5 new issues a night; the other classes go into one summary issue. A class closed as "not planned" is not filed again.
+- Each night up to 10 new seeds and up to 20 seeds of the open issues run again, whole issues, another one first each day. An issue whose seeds all pass is closed with the commit. A seed counts as passing only if its case ran. The base seed and the current generator rebuild the case, so a change of the generator can also make a seed pass.
+- The job `report` has `issues: write` and nothing else. Seeds are read only from the workflow's own issues and comments.
+
 ## 2.17 The .NET 11 leg (owner 2026-12-07, #2261)
 
 .NET 11 (a standard-term release) changed two runtime specifications the library met: `BigInteger` to `double` is correctly
@@ -340,7 +352,7 @@ removes, and what stays as the gate:
 | Item | Change | Audit fact |
 |---|---|---|
 | 1 | `isolated` and `time-rule` run on master batches, `workflow_dispatch` and tags, not on a PR | `isolated` was 27 % of the PR Linux minutes with no real catch in 30 days; `time-rule` ran with `RATCHET_ENFORCE=0` (report mode) |
-| 2 | Path gates on a PR (`tools/ci_scope.py` `path_gates`): benchmark analysis (`benchmarks/**`, `tools/FPTaylorPilot/**`), reader and mesh fuzz-harness tests, Clipper2 test, pack and smoke, the 2D mesher acceptance gates (its sources, the exact predicates, `benchmarks/Meshing2Benchmark/**`) | 0 failures in 30 days each |
+| 2 | Path gates on a PR (`tools/ci_scope.py` `path_gates`): benchmark analysis (`benchmarks/**`, `tools/FPTaylorPilot/**`), reader and mesh fuzz-harness tests, Clipper2 test, pack and smoke, the 2D mesher acceptance gates (its sources, the exact predicates, `benchmarks/Meshing2Benchmark/**`); the print preparation demo (`demos/PrintPrep/**` and the operations it chains, owner 2026-12-21: built in every full run) | 0 failures in 30 days each (the demo is new) |
 | 3 | `new-tests-on-base` runs only with the label `bugfix` | 23 failures in 30 days, all the `bugfix` rule itself |
 | 4 | The tier rule is a step of leg `linux` (a), not a job | 0 failures in 30 days; its own runner paid the checkout, setup and build again |
 | 5 | `runtime-watch.yml` weekly (Mondays 01:17 UTC) | the daily output was comments on the tracking issue #1462 |

@@ -55,7 +55,7 @@ was read.
   settings); `UnanchoredComponent`; `DegenerateTriangle` (exact zero-area test); `NumericalRange` (overflow or underflow
   of a weight, a dot product with a term that underflows to exactly zero, a handle motion that the normalization flushes to
   zero, a non-finite intermediate); `LinearSolveFailed` (factorization fails or forward-error estimates / residual exceed
-  tolerance); `NonFiniteResult`; `ResourceLimit` (matrix assembly exceeds `MaxMatrixContributions`, escalated `SparseQR` fill
+  tolerance); `NonFiniteResult`; `ResourceLimit` (matrix assembly exceeds its bound, see below, escalated `SparseQR` fill
   exceeds `2 * MaxMatrixContributions`, or escalated `SparseQR` Givens merge work exceeds `40 * MaxMatrixContributions`).
   `Mesh` is null unless `Success`.
 - `Residual` is the backward-error check against `RelativeTolerance` (default `1e-8`), **not** a bound on the position
@@ -68,10 +68,16 @@ was read.
 - Terms below half an ulp of a matrix entry, and the part of `target - rest` below half an ulp of the target, are rounded
   away like in any floating-point assembly. Rejected instead as `NumericalRange` are losses that remove a whole quantity:
   a dot-product term that underflows to zero, a handle motion flushed to zero by normalization, and intermediate overflow.
+- Assembly limit (#2787): while `MaxMatrixContributions` is its default, assembly is bounded by
+  `max(10^7, min(64 n, 1.5 * 10^7))` for `n` vertices; a regular vertex adds 28 contributions, so meshes up to about
+  535,000 vertices are solved. Above that the refusal reports the value that admits the input and a memory estimate.
+  An input admitted only by this growth is also refused when its Cholesky factor would exceed `1.5 * 10^8` values,
+  checked before the factor is allocated (surfaces with many handles fill in far more than grids). Any other value is
+  used as given. The `SparseQR` limits do not scale.
 - Limits: `MaxMatrixContributions` (default `10^7` uncompressed outer-product entries) bounds assembly, `SparseQR`
   structural fill (`2 * MaxMatrixContributions`), and Class B Givens merge work (`|r_j| + |w|` structural entries, cap
   `4e8` returning `Status.ResourceLimit` in ~5.3–5.6 s standalone / ~6.2 s test on 101k severe slivers, #2787).
-  `LastQrWork` and status are exact across renumberings, `Similarity.All()`, 90° rotations, mirrors, and `x/y` swaps when
+  Once `SparseQR` is entered (the route to it can differ between frames, #2829), `LastQrWork` and status are exact across renumberings, `Similarity.All()`, 90° rotations, mirrors, and `x/y` swaps when
   1-WL yields singletons or orbits (on contrived 1-WL-equitable non-vertex-transitive graphs, ties fall back to
   `canonRank` while staying renumbering- and `2^k`-invariant).
 - Determinism (no libm/FMA): `SparseCholesky` uses deterministic `gParallel.ForRange` and `Array.Sort`, `CholeskyAnalysis`

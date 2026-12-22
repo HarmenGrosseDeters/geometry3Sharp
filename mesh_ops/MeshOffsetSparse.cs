@@ -10,7 +10,7 @@ namespace gs
     //  1. hierarchical Lipschitz pruning: F = d - sd is 1-Lipschitz, so a cube of half-diagonal R around c holds a zero of F only if
     //     |u(c) - |d|| <= R (u the unsigned distance; F = 0 means u = |d|), so no sign is needed while pruning. From one cell over the whole
     //     grid down to the cells of the dense grid, each level keeps the cells that pass and splits them in 8;
-    //  2. the nodes of the kept finest cells (hash of packed node keys), their distances, their sides (one exact inside test per connected set of
+    //  2. the nodes of the kept finest cells (rows along x of runs of consecutive nodes), their distances, their sides (one exact inside test per connected set of
     //     far nodes, as the dense path) and the field values by the formula of the dense path, node by node;
     //  3. the candidate cells: those of the kept ones with a sign change among their corners, in the order of the dense path (z, then y, then x).
     // The values at the nodes and the candidate cells are those of the dense path (same code per node), so the contour is the same bit for bit.
@@ -41,7 +41,7 @@ namespace gs
             public bool NothingKept;      // every cell was pruned at some level: F has no zero in the grid (proof)
         }
 
-        /// <summary> (internal) the stored nodes allowed: MaxStoredNodes, at most 2^27 - 16 (2^27 doubles are 1 GB, the arrays stay below the 2 GB limit of net48; the hash table of 2 x the nodes, a power of two, stays at 2^28 ints with the 8 nodes of the last cell added before the check) </summary>
+        /// <summary> (internal) the stored nodes allowed: MaxStoredNodes, at most 2^27 - 16 (2^27 doubles are 1 GB, the arrays stay below the 2 GB limit of net48) </summary>
         internal static long EffectiveStoredLimit(long maxStoredNodes) { return Math.Min(maxStoredNodes, (1L << 27) - 16); }
         /// <summary> (internal) the array of the children of a level (8 per kept cell, longs) is refused above 2^27 entries (1 GB): more than 2^24 kept cells </summary>
         internal static bool ChildrenArrayTooLarge(long keptCount, long limitEntries = 1L << 27) { return keptCount * 8 > limitEntries; }
@@ -65,48 +65,246 @@ namespace gs
             else for (int b = 0; b < nb; ++b) one(b);
         }
 
-        // open addressing hash from node key to slot (the order of insertion)
-        sealed class NodeMap
+        // The nodes at the corners of the kept cells, by rows along x: a row (j, l) holds runs of consecutive i, the nodes of a run have
+        // consecutive indices, and the rows are in the order (l, j). No hash table of the nodes: a node is found by its row and run.
+        internal sealed class NodeRows
         {
-            public long[] Keys = new long[1024];
-            public int Count;
-            int[] table = new int[4096];
-            public NodeMap() { for (int i = 0; i < table.Length; ++i) table[i] = -1; }
-            static uint hash(long k) { return (uint)(((ulong)k * 0x9E3779B97F4A7C15UL) >> 32); }
-            public int Find(long key)
+            public long[] Row;          // packed (j, l) of each node row, ascending
+            public int[] RowRun;        // the first run of each row (one entry more at the end)
+            public int[] RunI;          // the first i of each run
+            public int[] RunNode;       // the first node index of each run (one entry more at the end)
+            Dictionary<long, int> rowOf;
+
+            public int Count { get { return RunNode[RunNode.Length - 1]; } }
+            public int RowIndex(long rowKey) { int r; return rowOf.TryGetValue(rowKey, out r) ? r : -1; }
+
+            public int Find(int i, int j, int l)
             {
-                uint mask = (uint)table.Length - 1;
-                for (uint p = hash(key) & mask; ; p = (p + 1) & mask) {
-                    int s = table[p];
-                    if (s < 0) return -1;
-                    if (Keys[s] == key) return s;
-                }
+                int r;
+                return rowOf.TryGetValue(((long)l << SparseKeyBits) | (long)j, out r) ? FindInRow(r, i) : -1;
             }
-            public void Add(long key)
+
+            public int FindInRow(int r, int i)
             {
-                if ((long)(Count + 1) * 2 > table.Length) grow();
-                uint mask = (uint)table.Length - 1;
-                for (uint p = hash(key) & mask; ; p = (p + 1) & mask) {
-                    int s = table[p];
-                    if (s < 0) {
-                        if (Count == Keys.Length) Array.Resize(ref Keys, Math.Min(Keys.Length * 2, int.MaxValue - 64));
-                        Keys[Count] = key; table[p] = Count++; return;
+                int lo = RowRun[r], hi = RowRun[r + 1] - 1;
+                while (lo < hi) {
+                    int mid = (lo + hi + 1) >> 1;
+                    if (RunI[mid] <= i) lo = mid;
+                    else hi = mid - 1;
+                }
+                int off = i - RunI[lo];
+                return (off >= 0 && off < RunNode[lo + 1] - RunNode[lo]) ? RunNode[lo] + off : -1;
+            }
+
+            // The rows of nodes of the cells (packed keys, sorted). rank[node] = 8 * cell + corner of the first cell and corner holding it
+            // (the order in which a pass over the cells meets the nodes). Null if there are more than maxStored nodes.
+            public static NodeRows Build(MeshOffset owner, long[] cells, long maxStored, out int[] rank)
+            {
+                rank = null;
+                // the rows of cells: ranges of the sorted keys
+                var cellRowKey = new List<long>();
+                var cellRowStart = new List<int>();
+                for (int q = 0; q < cells.Length; ++q) {
+                    long r = cells[q] >> SparseKeyBits;
+                    if (cellRowKey.Count == 0 || cellRowKey[cellRowKey.Count - 1] != r) { cellRowKey.Add(r); cellRowStart.Add(q); }
+                }
+                cellRowStart.Add(cells.Length);
+                var cellRowOf = new Dictionary<long, int>(cellRowKey.Count, EdgeKeyComparer.Instance);
+                for (int c = 0; c < cellRowKey.Count; ++c) cellRowOf[cellRowKey[c]] = c;
+
+                // the rows of nodes: each row of cells gives 4 (at j, j + 1 and l, l + 1)
+                long[] all = new long[(long)cellRowKey.Count * 4];
+                for (int c = 0; c < cellRowKey.Count; ++c)
+                    for (int o = 0; o < 4; ++o)
+                        all[4 * c + o] = cellRowKey[c] + (o & 1) + ((long)(o >> 1) << SparseKeyBits);
+                Array.Sort(all);
+                int rows = 0;
+                for (int q = 0; q < all.Length; ++q)
+                    if (rows == 0 || all[rows - 1] != all[q]) all[rows++] = all[q];
+                var m = new NodeRows { Row = new long[rows], RowRun = new int[rows + 1] };
+                Array.Copy(all, m.Row, rows);
+
+                // the rows of cells around a node row, the one with the smallest cell indices first: (j - 1, l - 1), (j, l - 1), (j - 1, l), (j, l)
+                Func<long, int, int> source = (rowKey, o) => {
+                    int dj = 1 - (o & 1), dl = 1 - (o >> 1);
+                    if ((rowKey & (SparseMaxAxis - 1)) < dj || (rowKey >> SparseKeyBits) < dl) return -1;
+                    int c;
+                    return cellRowOf.TryGetValue(rowKey - dj - ((long)dl << SparseKeyBits), out c) ? c : -1;
+                };
+                // the runs of a node row: the union of [i, i + 1] of the cells of its (at most 4) rows of cells
+                Func<long, int[], int[], int, long> merge = (rowKey, runI, runNode, first) => {
+                    int[] at = new int[4], end = new int[4];
+                    for (int o = 0; o < 4; ++o) {
+                        int c = source(rowKey, o);
+                        if (c >= 0) { at[o] = cellRowStart[c]; end[o] = cellRowStart[c + 1]; }
                     }
-                    if (Keys[s] == key) return;
+                    int runs = 0, start = 0, stop = -2;
+                    long nodes = 0;
+                    while (true) {
+                        int best = -1, i = int.MaxValue;
+                        for (int o = 0; o < 4; ++o)
+                            if (at[o] < end[o] && unpackI(cells[at[o]]) < i) { i = unpackI(cells[at[o]]); best = o; }
+                        if (best >= 0) ++at[best];
+                        if (best >= 0 && i <= stop + 1) { if (i + 1 > stop) stop = i + 1; continue; }
+                        if (stop >= 0) {
+                            if (runI != null) { runI[first + runs] = start; runNode[first + runs] = (int)nodes; }
+                            ++runs; nodes += stop - start + 1;
+                        }
+                        if (best < 0) break;
+                        start = i; stop = i + 1;
+                    }
+                    // (counting pass: the runs and the nodes of the row in one value; filling pass: unused)
+                    return (nodes << 32) | (uint)runs;
+                };
+
+                long[] size = new long[rows];
+                owner.blocks(rows, (a, b) => { for (int r = a; r < b; ++r) size[r] = merge(m.Row[r], null, null, 0); });
+                long total = 0;
+                long[] rowNode = new long[rows];
+                for (int r = 0; r < rows; ++r) {
+                    rowNode[r] = total;
+                    total += size[r] >> 32;
+                    m.RowRun[r + 1] = m.RowRun[r] + (int)(uint)size[r];
                 }
+                if (total > maxStored) return null;
+                m.RunI = new int[m.RowRun[rows]];
+                m.RunNode = new int[m.RowRun[rows] + 1];
+                m.RunNode[m.RowRun[rows]] = (int)total;
+                int[] ranks = new int[total];
+                owner.blocks(rows, (a, b) => {
+                    for (int r = a; r < b; ++r) {
+                        int first = m.RowRun[r], last = m.RowRun[r + 1];
+                        merge(m.Row[r], m.RunI, m.RunNode, first);
+                        // (the fill counts the nodes from 0 in each row)
+                        for (int k = first; k < last; ++k) m.RunNode[k] += (int)rowNode[r];
+                    }
+                });
+                m.rowOf = new Dictionary<long, int>(rows, EdgeKeyComparer.Instance);
+                for (int r = 0; r < rows; ++r) m.rowOf[m.Row[r]] = r;
+                // the ranks: the rows of cells with the largest indices first, each from its last cell, so the smallest is written last
+                owner.blocks(rows, (a, b) => {
+                    for (int r = a; r < b; ++r)
+                        for (int o = 3; o >= 0; --o) {
+                            int c = source(m.Row[r], o);
+                            if (c < 0) continue;
+                            int corner = 2 * (1 - (o & 1)) + 4 * (1 - (o >> 1));
+                            for (int q = cellRowStart[c + 1] - 1; q >= cellRowStart[c]; --q) {
+                                int s = m.FindInRow(r, unpackI(cells[q]));
+                                ranks[s + 1] = 8 * q + corner + 1;
+                                ranks[s] = 8 * q + corner;
+                            }
+                        }
+                });
+                rank = ranks;
+                return m;
             }
-            void grow()
-            {
-                int[] t = new int[table.Length * 2];
-                for (int i = 0; i < t.Length; ++i) t[i] = -1;
-                uint mask = (uint)t.Length - 1;
-                for (int s = 0; s < Count; ++s) {
-                    uint p = hash(Keys[s]) & mask;
-                    while (t[p] >= 0) p = (p + 1) & mask;
-                    t[p] = s;
+        }
+
+        // lock-free union of the far nodes: the root of a set is its node of the smallest rank, whatever the order of the unions
+        internal static int root_of(int[] parent, int s)
+        {
+            while (true) {
+                int p = System.Threading.Volatile.Read(ref parent[s]);
+                if (p == s) return s;
+                int g = System.Threading.Volatile.Read(ref parent[p]);
+                if (g != p) System.Threading.Interlocked.CompareExchange(ref parent[s], g, p);
+                s = g;
+            }
+        }
+
+        internal static void unite(int[] parent, int[] rank, int a, int b)
+        {
+            while (true) {
+                a = root_of(parent, a);
+                b = root_of(parent, b);
+                if (a == b) return;
+                if (rank[a] > rank[b]) { int t = a; a = b; b = t; }
+                if (System.Threading.Interlocked.CompareExchange(ref parent[b], a, b) == b) return;
+            }
+        }
+
+        // the nodes of the rows [a, b) in parallel: body(index, i, j, l)
+        void each_node(NodeRows map, Action<int, int, int, int> body)
+        {
+            blocks(map.Row.Length, (a, b) => {
+                for (int r = a; r < b; ++r) {
+                    int j = (int)(map.Row[r] & (SparseMaxAxis - 1)), l = (int)(map.Row[r] >> SparseKeyBits);
+                    for (int k = map.RowRun[r]; k < map.RowRun[r + 1]; ++k)
+                        for (int s = map.RunNode[k]; s < map.RunNode[k + 1]; ++s)
+                            body(s, map.RunI[k] + (s - map.RunNode[k]), j, l);
                 }
-                table = t;
-            }
+            });
+        }
+
+        // (internal) the side (-1 inside, 1 outside, 0 unknown) of each node; nearSide: of a near node without a far stored neighbour.
+        // Null if cancelled
+        internal sbyte[] node_sides(NodeRows map, int[] rank, double[] u, double reach, int nx, int ny, int nz,
+            Func<int, int, int, double> uAt, Func<int, int, int, bool> inside, out Func<int, int, int, sbyte> nearSide)
+        {
+            nearSide = null;
+            int n = map.Count, rows = map.Row.Length;
+            // sides: one exact inside test per connected set of nodes farther than reach (as the dense path, on the stored nodes).
+            // The sets: unions of neighbours along x (in the runs) and along y and z (the runs of two rows side by side)
+            int[] parent = new int[n];
+            for (int s = 0; s < n; ++s) parent[s] = s;
+            blocks(rows, (a, b) => {
+                for (int r = a; r < b; ++r) {
+                    for (int k = map.RowRun[r]; k < map.RowRun[r + 1]; ++k)
+                        for (int s = map.RunNode[k] + 1; s < map.RunNode[k + 1]; ++s)
+                            if (u[s] > reach && u[s - 1] > reach) unite(parent, rank, s - 1, s);
+                    for (int axis = 0; axis < 2; ++axis) {
+                        int other = map.RowIndex(map.Row[r] + (axis == 0 ? 1L : 1L << SparseKeyBits));
+                        if (other < 0) continue;
+                        int k = map.RowRun[r], m = map.RowRun[other];
+                        while (k < map.RowRun[r + 1] && m < map.RowRun[other + 1]) {
+                            int k0 = map.RunI[k], k1 = k0 + (map.RunNode[k + 1] - map.RunNode[k]);
+                            int m0 = map.RunI[m], m1 = m0 + (map.RunNode[m + 1] - map.RunNode[m]);
+                            for (int i = Math.Max(k0, m0); i < Math.Min(k1, m1); ++i) {
+                                int s = map.RunNode[k] + (i - k0), t = map.RunNode[m] + (i - m0);
+                                if (u[s] > reach && u[t] > reach) unite(parent, rank, s, t);
+                            }
+                            if (k1 <= m1) ++k;
+                            if (m1 <= k1) ++m;
+                        }
+                    }
+                }
+            });
+            if (CancelF()) return null;
+            // the set is judged at its node of the smallest rank
+            sbyte[] sideOf = new sbyte[n];
+            each_node(map, (s, i, j, l) => {
+                if (u[s] > reach && root_of(parent, s) == s) sideOf[s] = inside(i, j, l) ? (sbyte)-1 : (sbyte)1;
+            });
+            each_node(map, (s, i, j, l) => {
+                if (u[s] > reach) { int t = root_of(parent, s); if (t != s) sideOf[s] = sideOf[t]; }
+            });
+            if (CancelF()) return null;
+            // a node within reach: the side of the neighbouring far set of the smallest rank; else the side of a far neighbour that is not
+            // stored (as in the dense path, where every far node has one), else none (the dense path leaves 0 there too)
+            nearSide = (i, j, l) => {
+                for (int q = 0; q < 6; ++q) {
+                    int a = i + (q == 0 ? 1 : q == 1 ? -1 : 0), b = j + (q == 2 ? 1 : q == 3 ? -1 : 0), c = l + (q == 4 ? 1 : q == 5 ? -1 : 0);
+                    if (a < 0 || b < 0 || c < 0 || a >= nx || b >= ny || c >= nz) continue;
+                    if (uAt(a, b, c) > reach) return inside(a, b, c) ? (sbyte)-1 : (sbyte)1;
+                }
+                return 0;
+            };
+            Func<int, int, int, sbyte> near = nearSide;
+            each_node(map, (s, i, j, l) => {
+                if (u[s] > reach) return;
+                int best = -1;
+                for (int q = 0; q < 6; ++q) {
+                    int a = i + (q == 0 ? 1 : q == 1 ? -1 : 0), b = j + (q == 2 ? 1 : q == 3 ? -1 : 0), c = l + (q == 4 ? 1 : q == 5 ? -1 : 0);
+                    if (a < 0 || b < 0 || c < 0 || a >= nx || b >= ny || c >= nz) continue;
+                    int m = map.Find(a, b, c);
+                    if (m < 0 || !(u[m] > reach)) continue;
+                    int t = root_of(parent, m);
+                    if (best < 0 || rank[t] < rank[best]) best = t;
+                }
+                // (a far node's side is final before this pass; this pass writes only near nodes)
+                sideOf[s] = (best >= 0) ? sideOf[best] : near(i, j, l);
+            });
+            return sideOf;
         }
 
         // The sparse grid of the dense grid (origin, h, nx, ny, nz) of the offset d, nodes valued as the dense path (cap = |d| + 2 h)
@@ -184,59 +382,21 @@ namespace gs
             Array.Sort(cellKeys);
 
             // the nodes at their corners
-            var map = new NodeMap();
-            for (int q = 0; q < cellKeys.Length; ++q) {
-                long key = cellKeys[q];
-                int i = unpackI(key), j = unpackJ(key), l = unpackL(key);
-                for (int c = 0; c < 8; ++c)
-                    map.Add(pack(i + (c & 1), j + ((c >> 1) & 1), l + ((c >> 2) & 1)));
-                if (map.Count > maxStored) { band.TooLarge = true; return band; }
-                if ((q & 0xFFFF) == 0 && CancelF()) { band.Cancelled = true; return band; }
-            }
+            int[] rank;
+            NodeRows map = NodeRows.Build(this, cellKeys, maxStored, out rank);
+            if (map == null) { band.TooLarge = true; return band; }
+            if (CancelF()) { band.Cancelled = true; return band; }
             int n = map.Count;
-            long[] nodeKeys = map.Keys;
             band.Stored = n;
-
             double[] u = new double[n];
-            blocks(n, (a, b) => { for (int s = a; s < b; ++s) u[s] = uAt(unpackI(nodeKeys[s]), unpackJ(nodeKeys[s]), unpackL(nodeKeys[s])); });
+            each_node(map, (s, i, j, l) => u[s] = uAt(i, j, l));
             if (CancelF()) { band.Cancelled = true; return band; }
 
-            // sides: one exact inside test per connected set of nodes farther than reach (as the dense path, on the stored nodes)
             Func<int, int, int, bool> inside = (i, j, l) => tree.IsInside(new Vector3d(origin.x + h * i, origin.y + h * j, origin.z + h * l));
-            sbyte[] sideOf = new sbyte[n];
-            var stack = new Stack<int>();
-            long[] dk = { 1, -1, 1L << SparseKeyBits, -(1L << SparseKeyBits), 1L << (2 * SparseKeyBits), -(1L << (2 * SparseKeyBits)) };
-            for (int s0 = 0; s0 < n; ++s0) {
-                if (sideOf[s0] != 0 || !(u[s0] > reach)) continue;
-                sideOf[s0] = inside(unpackI(nodeKeys[s0]), unpackJ(nodeKeys[s0]), unpackL(nodeKeys[s0])) ? (sbyte)-1 : (sbyte)1;
-                stack.Push(s0);
-                while (stack.Count > 0) {
-                    int s = stack.Pop();
-                    long key = nodeKeys[s];
-                    int i = unpackI(key), j = unpackJ(key), l = unpackL(key);
-                    for (int q = 0; q < 6; ++q) {
-                        int a = i + (q == 0 ? 1 : q == 1 ? -1 : 0), b = j + (q == 2 ? 1 : q == 3 ? -1 : 0), c = l + (q == 4 ? 1 : q == 5 ? -1 : 0);
-                        if (a < 0 || b < 0 || c < 0 || a >= nx || b >= ny || c >= nz) continue;
-                        int m = map.Find(key + dk[q]);
-                        if (m < 0 || sideOf[m] != 0) continue;
-                        sideOf[m] = sideOf[s];
-                        if (u[m] > reach) stack.Push(m);
-                    }
-                }
-            }
-            // a node within reach that no far stored node reached: the side of a far neighbour that is not stored (as in the dense path, where
-            // every far node has one), else none (the dense path leaves 0 there too)
-            Func<int, int, int, sbyte> nearSide = (i, j, l) => {
-                for (int q = 0; q < 6; ++q) {
-                    int a = i + (q == 0 ? 1 : q == 1 ? -1 : 0), b = j + (q == 2 ? 1 : q == 3 ? -1 : 0), c = l + (q == 4 ? 1 : q == 5 ? -1 : 0);
-                    if (a < 0 || b < 0 || c < 0 || a >= nx || b >= ny || c >= nz) continue;
-                    if (uAt(a, b, c) > reach) return inside(a, b, c) ? (sbyte)-1 : (sbyte)1;
-                }
-                return 0;
-            };
-            for (int s = 0; s < n; ++s)
-                if (sideOf[s] == 0 && !(u[s] > reach))
-                    sideOf[s] = nearSide(unpackI(nodeKeys[s]), unpackJ(nodeKeys[s]), unpackL(nodeKeys[s]));
+            Func<int, int, int, sbyte> nearSide;
+            sbyte[] sideOf = node_sides(map, rank, u, reach, nx, ny, nz, uAt, inside, out nearSide);
+            rank = null;
+            if (sideOf == null) { band.Cancelled = true; return band; }
             double maxInsideU = 0;
             for (int s = 0; s < n; ++s)
                 if (sideOf[s] <= 0 && u[s] > maxInsideU) maxInsideU = u[s];
@@ -250,13 +410,20 @@ namespace gs
             // the candidate cells: a sign change among the corners
             bool[] change = new bool[cellKeys.Length];
             blocks(cellKeys.Length, (a, b) => {
+                long rowKey = -1;
+                int[] r = new int[4];
                 for (int q = a; q < b; ++q) {
                     long key = cellKeys[q];
-                    int i = unpackI(key), j = unpackJ(key), l = unpackL(key);
+                    int i = unpackI(key);
+                    if ((key >> SparseKeyBits) != rowKey) {
+                        rowKey = key >> SparseKeyBits;
+                        for (int o = 0; o < 4; ++o) r[o] = map.RowIndex(rowKey + (o & 1) + ((long)(o >> 1) << SparseKeyBits));
+                    }
                     bool any = false, all = true;
-                    for (int c = 0; c < 8; ++c) {
-                        bool ins = f[map.Find(pack(i + (c & 1), j + ((c >> 1) & 1), l + ((c >> 2) & 1)))] > 0;
-                        any |= ins; all &= ins;
+                    for (int o = 0; o < 4; ++o) {
+                        int s = map.FindInRow(r[o], i);
+                        bool ins0 = f[s] > 0, ins1 = f[s + 1] > 0;
+                        any |= ins0 | ins1; all &= ins0 & ins1;
                     }
                     change[q] = any && !all;
                 }
@@ -266,13 +433,19 @@ namespace gs
                 if (change[q]) band.Cells.Add(new Vector3i(unpackI(cellKeys[q]), unpackJ(cellKeys[q]), unpackL(cellKeys[q])));
 
             // the value at any node: stored, else computed by the same formula (the contouring asks for a few nodes beyond the cells)
+            var beyond = new System.Collections.Concurrent.ConcurrentDictionary<long, double>(EdgeKeyComparer.Instance);      // (the nodes computed on request)
             band.Value = (Vector3i nd) => {
                 if (nd.x < 0 || nd.y < 0 || nd.z < 0 || nd.x >= nx || nd.y >= ny || nd.z >= nz) return -cap;
-                int s = map.Find(pack(nd.x, nd.y, nd.z));
+                long key = pack(nd.x, nd.y, nd.z);
+                int s = map.Find(nd.x, nd.y, nd.z);
                 if (s >= 0) return f[s];
+                double value;
+                if (beyond.TryGetValue(key, out value)) return value;
                 double uu = uAt(nd.x, nd.y, nd.z);
                 sbyte sd = (uu > reach) ? (inside(nd.x, nd.y, nd.z) ? (sbyte)-1 : (sbyte)1) : nearSide(nd.x, nd.y, nd.z);
-                return d - (sd < 0 ? -uu : uu);
+                value = d - (sd < 0 ? -uu : uu);
+                beyond[key] = value;
+                return value;
             };
             return band;
         }

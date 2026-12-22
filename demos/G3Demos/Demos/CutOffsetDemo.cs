@@ -29,6 +29,23 @@ namespace G3Demos.Demos
             return p.Scene.StartsWith("cut-") || p.Scene == "uploaded" ? Cut(p, uploaded) : Offset(p);
         }
 
+        /// <summary>
+        /// The quick fan fill (MeshPlaneCut.FillHoles); where its cap is not clean (nested loops, eg a ring-shaped section), the
+        /// planar filler is tried on a second copy and kept only if it succeeds and is clean.
+        /// </summary>
+        static (DMesh3 mesh, MeshPlaneCut cut, bool ok) CutAndCap(DMesh3 input, Vector3d origin, Vector3d normal)
+        {
+            var mesh = new DMesh3(input);
+            var cut = new MeshPlaneCut(mesh, origin, normal);
+            if (!cut.Cut()) return (mesh, cut, false);
+            bool ok = cut.FillHoles();
+            if (ok && MeshCheck.Of(mesh).Clean) return (mesh, cut, true);
+            var other = new DMesh3(input);
+            var otherCut = new MeshPlaneCut(other, origin, normal);
+            if (otherCut.Cut() && new PlanarHoleFiller(otherCut).Fill() && MeshCheck.Of(other).Clean) return (other, otherCut, true);
+            return (mesh, cut, ok);
+        }
+
         static DemoResult Cut(CutOffsetParams p, UploadedMesh uploaded)
         {
             if (p.Scene == "uploaded" && (uploaded == null || !uploaded.IsValid || uploaded.IsPointCloud)) throw new InvalidOperationException("no valid uploaded mesh (a closed mesh is needed)");
@@ -36,10 +53,9 @@ namespace G3Demos.Demos
             AxisAlignedBox3d bb = input.GetBounds();
             double z = bb.Min.z + Math.Max(0.05, Math.Min(0.95, p.Value)) * (bb.Max.z - bb.Min.z);
             var origin = new Vector3d(bb.Center.x, bb.Center.y, z);
-            DMesh3 upper = new DMesh3(input), lower = new DMesh3(input);   // the side the normal points to is removed
             var sw = Stopwatch.StartNew();
-            var cutLow = new MeshPlaneCut(lower, origin, new Vector3d(0, 0, 1)); bool okLow = cutLow.Cut(); if (okLow) cutLow.FillHoles();
-            var cutUp = new MeshPlaneCut(upper, origin, new Vector3d(0, 0, -1)); bool okUp = cutUp.Cut(); if (okUp) cutUp.FillHoles();
+            var (lower, cutLow, okLow) = CutAndCap(input, origin, new Vector3d(0, 0, 1));   // the side the normal points to is removed
+            var (upper, cutUp, okUp) = CutAndCap(input, origin, new Vector3d(0, 0, -1));
             sw.Stop();
             var result = new DemoResult { FitKey = "cutoffset:" + p.Scene, InputHash = Shapes.Hash(input) };
             var g = new StatusGroup("MeshPlaneCut");
@@ -61,8 +77,8 @@ namespace G3Demos.Demos
             g.Check("both halves closed, manifold, finite", sound, "yes", "NO");
             g.Add("halves add up to the input volume", $"{MeshCheck.F(cl.Volume)} + {MeshCheck.F(cu.Volume)} vs {MeshCheck.F(v0)} (rel. {rel:E2})", rel < 1e-9 ? RowState.Good : RowState.Bad);
             g.Add("lower half vs exact Intersection with a half-space", $"{MeshCheck.F(cl.Volume)} vs {MeshCheck.F(exactLow)} (rel. {relLow:E2})", relLow < 1e-9 ? RowState.Good : RowState.Bad);
-            g.Add("halves clean (MeshRobustRepair.NotCleanReasons)", cleanHalves ? "yes" : "no: \"" + (cl.Clean ? cu.NotCleanReasons : cl.NotCleanReasons) + "\" (FillHoles is a quick fan fill: a section with a bore can self-intersect)", cleanHalves ? RowState.Good : RowState.Warn);
-            g.Add("time", $"{sw.ElapsedMilliseconds} ms");
+            g.Add("halves clean (MeshRobustRepair.NotCleanReasons)", cleanHalves ? "yes" : "no: \"" + (cl.Clean ? cu.NotCleanReasons : cl.NotCleanReasons) + "\"", cleanHalves ? RowState.Good : RowState.Warn);
+            g.Add("time (cut, cap and cap checks)", $"{sw.ElapsedMilliseconds} ms");
             result.Groups.Add(g);
             DMesh3 shifted = new DMesh3(upper);
             double gap = 0.15 * (bb.Max.z - bb.Min.z);
@@ -74,7 +90,7 @@ namespace G3Demos.Demos
             result.OutputHash = Shapes.Hash(lower, upper);
             result.ColorLegend = "Blue: the part below the plane; orange: the part above, lifted to show the caps (the export holds both)";
             bool good = okLow && okUp && sound && rel < 1e-9 && relLow < 1e-9;
-            result.Headline = !good ? "Plane cut: result failed checks" : cleanHalves ? "Plane cut: both halves closed and clean, volumes match the exact slab" : "Plane cut: closed, volumes match the exact slab, but a cap self-intersects (fan fill)";
+            result.Headline = !good ? "Plane cut: result failed checks" : cleanHalves ? "Plane cut: both halves closed and clean, volumes match the exact slab" : "Plane cut: closed, volumes match the exact slab, but a half is not clean";
             result.HeadlineState = !good ? RowState.Bad : cleanHalves ? RowState.Good : RowState.Warn;
             return result;
         }

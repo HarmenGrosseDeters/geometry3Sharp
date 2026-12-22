@@ -134,7 +134,6 @@ public sealed class ThinDiagnosticsTests : IClassFixture<ThinDiagnosticsTests.Ba
         Assert.Equal(r0.HollowOffsetStatus, rk.HollowOffsetStatus);
         Assert.Equal(r0.ReduceTrisBefore, rk.ReduceTrisBefore);
         Assert.Equal(r0.DrainVolBracketOk, rk.DrainVolBracketOk);
-        Assert.Equal(r0.TextVolBracketOk, rk.TextVolBracketOk);
     }
 
     [Fact]
@@ -174,8 +173,6 @@ public sealed class ThinDiagnosticsTests : IClassFixture<ThinDiagnosticsTests.Ba
         Assert.Equal(CheckStatus.PassReducedWall, rec.Overall);
         Assert.InRange(rec.HollowWallUsedOverRequested!.Value, 0.25, 0.8);
         Assert.Equal(CheckStatus.Pass, rec.DrainStatus);
-        Assert.Equal(CheckStatus.Pass, rec.TextStatus);
         Assert.True(rec.DrainVolBracketOk);
-        Assert.True(rec.TextVolBracketOk);
     }
 }

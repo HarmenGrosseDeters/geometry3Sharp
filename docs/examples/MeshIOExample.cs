@@ -34,7 +34,8 @@ namespace g3.Examples
                 if (read.code != IOCode.Ok)
                     throw new IOException(read.message);
                 result[ext] = builder.Meshes[0];
-                // for the first mesh only: DMesh3 mesh = StandardMeshReader.ReadMesh(path);  (null on error)
+                // the whole file as one mesh: StandardMeshReader.ReadMergedMesh(path); one mesh per part: ReadMeshes(path);
+                // ReadMesh(path) gives the first part only (all three: null on error)
             }
             return result;
         }

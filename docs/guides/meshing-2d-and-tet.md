@@ -61,6 +61,8 @@ if (!free.Ok)
     Console.WriteLine($"{free.Status}: {free.Error}");
 ```
 
+**Textures after a cut:** a boolean returns positions only. For a picture that lies flat on the shape the texture position of every result vertex is an affine formula of its point; [TexturedCutExample.cs](../examples/Clipper2/TexturedCutExample.cs) shows this and says when it is not enough.
+
 ### Supported Operations
 
 | Method | Input & behavior | Output field |
@@ -72,6 +74,38 @@ if (!free.Ok)
 | `OffsetPolyLines` | Band around open/closed polylines (`delta >= 0`); `EndType` (`Round`, `Butt`, `Square`, `Joined`) | `Polygons` |
 | `MinkowskiSum`, `MinkowskiDifference` | Pattern polygon around `(0, 0)` swept along a closed polygon or open path | `Polygons` |
 | `Simplify`, `SimplifyPolyLines` | Removes vertices within `epsilon` of their neighbor chord; polygons are re-unioned | `Polygons` / `PolyLines` |
+
+---
+
+## 2D Voronoi Fracture (`PolygonFracture2d`)
+
+- **Example:** [PolygonFracture2dExample.cs](../examples/Clipper2/PolygonFracture2dExample.cs)
+- **What it does:** `PolygonFracture2d.Voronoi(polygon, sites)` (package `geometry3Sharp.Clipper2`) cuts a `GeneralPolygon2d` along the Voronoi cells of the sites, eg for destructible 2D objects. Each shard names its site. A cell that misses the polygon gives no shard; a cell can give several.
+- **Guarantees & limits:** Sites and Voronoi vertices lie on the integer grid of the computation and each vertex is computed once, so neighbouring shards share their cell vertices. Sites on the same grid point are merged and listed in `MergedSites`. Areas add up to the polygon area within the grid rounding. Bad input gets a status. The grid covers polygon and sites, so a very far site makes it coarser and a polygon thinner than a grid unit can give no shard. The time grows with the number of sites times the polygon size.
+
+---
+
+## 2D Convex Partition (`ConvexPartition2d`)
+
+- **Example:** [ConvexPartition2dExample.cs](../examples/ConvexPartition2dExample.cs)
+- **What it does:** `ConvexPartition2d.HertelMehlhorn` splits a `GeneralPolygon2d` (holes allowed) or the domain of a `ConstrainedMesh2` into convex pieces: it triangulates, then drops every diagonal whose removal leaves an angle of at most 180 degrees at both ends (exact orientation tests). The pieces are unions of triangles, so no point is constructed and they tile the polygon exactly.
+- **Guarantees & limits:** Pieces are counter-clockwise and strictly convex; `KeepCollinearVertices` keeps collinear corners so the pieces share all end points (default drops them, which can leave T junctions between pieces). For a polygon the count is at most `2r - h + 1` for `r` reflex vertices and `h` holes (interior vertices of a mesh are not covered). The partition is not minimal and depends on the triangulation and the point order of the input. Constraint segments inside the domain are never removed. Not the 3D `MeshConvexDecomposition`.
+
+---
+
+## 2D Visibility Polygon (`Visibility2d`)
+
+- **Example:** [Visibility2dExample.cs](../examples/Visibility2dExample.cs)
+- **What it does:** `new Visibility2d(mesh).Compute(eye)` returns what the point sees among the walls of a `ConstrainedMesh2` (domain boundary, holes and constraint segments) by triangular expansion: the sight cone moves from triangle to triangle and narrows at their vertices, with exact orientation tests and no angle computation.
+- **Guarantees & limits:** The result is a counter-clockwise polygon, star-shaped around the eye. Where a sight ray hits a wall the point is computed in floating point. Parts of zero width from exactly collinear walls are omitted. Walls that are only nearly collinear (rotated input, for example) can leave slivers and very short edges, and the polygon can cross itself within the rounding of the hit points. An eye outside the domain or on a wall gets a status. Worst case time grows with the square of the number of triangles (many holes in a row); usually only the visible triangles are visited. No range limit: intersect with a disc afterwards.
+
+---
+
+## 2D Shortest Paths in a Walkable Area (`NavMeshPath2d`)
+
+- **Example:** [NavMeshPath2dExample.cs](../examples/NavMeshPath2dExample.cs)
+- **What it does:** `new NavMeshPath2d(mesh).Find(from, to)` finds a corridor of triangles of a `ConstrainedMesh2` (walls and holes are its boundary and constraint edges) by A* over the triangle neighbours, then pulls a string through the corridor with the funnel algorithm and exact orientation tests. `StringPull` does the second step for a corridor from elsewhere.
+- **Guarantees & limits:** The path is the shortest path inside the corridor found, not necessarily the globally shortest one; corners are mesh vertices and none lies on the straight segment between its neighbours. A query point on a wall or on a pinch vertex can start to any side. Statuses name a start or end outside the domain, no way across constraints, and an invalid corridor. An agent with a radius: offset the walkable area inward (`Clipper2Polygons.Offset`) and mesh that. One instance answers many queries and is not thread safe.
 
 ---
 
@@ -88,6 +122,8 @@ if (!free.Ok)
 - **Input / mutability:** Takes any triangle mesh (including soups, open or self-intersecting meshes); builds a valid volumetric tetrahedral mesh via alpha wrap, 3D Delaunay refinement, flips, and smoothing.
 - **Guarantees & limits:** The result is a valid tetrahedral mesh; `TetMeshQuality.NotValidReason` checks it exactly (null when every tet is exactly positively oriented, every facet is matched or on the boundary, and the boundary is a closed 2-manifold). Reports target compliance (a measurement of the output, not a promise) (`Targets`) against `SliverDihedralDegrees` (default `10°`) and `MaxRadiusEdgeRatio` (default `2.0`). Boundary triangles receive a marker (nearest input triangle's group ID if present, else triangle ID) and tets receive a connected-component region ID.
 - **Default compound rescue (`RescueCompoundPasses = 4`, `RescueCompoundMaxBadTets = 4`):** On by default when `1..4` bad tets below `SliverDihedralDegrees` (or failing `MaxDihedralDegrees` when active) remain after `ImprovePasses` and `RescuePasses` (also when `RescuePasses = 0`). Tries transactional seed splits/contractions with temporary quality dips and `O(cavity)` rollback (Klingner & Shewchuk 2007), adding zero work when `0` or `> 4` bad tets remain (`Counts["improve_rescue_compound_passes"]`, `_attempts`, `_accepted`; set `RescueCompoundPasses = 0` to turn off). Details: [TET_MESHING.md](../design/TET_MESHING.md) 17.21.
+- **Fidelity to the input:** `Success` means the tets are valid, not that they follow the input, because they fill the alpha wrap. After `Compute()` the property `Fidelity` (or `gs.TetMeshFidelity.Measure(result, input)`) gives the relative volume drift against the signed volume of the input (`NaN` for an open input; wrong for overlapping or nested shells) and the largest vertex distances both ways. A thin slab (6000 x 6000 x 70) at the defaults has about 41 % more volume from the offset shell; `RelativeOffset = 2400` instead of `600` brings it to about 10 %.
+- **Following a CAD part closely:** on a part with narrow concave detail a smaller offset is not enough, because alpha bridges the detail. `RelativeAlpha = 400` with `RelativeOffset = 10000` kept the volume drift at 0.2 to 1.0 %, the surface distance within 0.4 % of the diagonal and the smallest dihedral angle at 10° on five small CAD parts (defaults: 3 to 28 % drift). The cost: 59 to 105 times the tets (0.22 to 1.4 million) and 12 to 25 times the time (4 to 26 s). Five models are a sample, not a rate; check `Fidelity` on your own input. Measurements: [issue 2736](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2736#issuecomment-7935893769).
 - **Example:** [TetMeshExample.cs](../examples/TetMeshExample.cs)
 - **Further reading:** [TET_MESHING.md](../design/TET_MESHING.md), [TetMeshBenchmark README](../../benchmarks/TetMeshBenchmark/README.md)
 
