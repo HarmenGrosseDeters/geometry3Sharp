@@ -12,7 +12,7 @@ static class Program
 {
     static int Main(string[] args)
     {
-        if (args.Length != 3) { Console.Error.WriteLine("usage: c1|wrap|co3ne|co3ne-serial|fill|repair|check|why <in> <out.obj>"); return 2; }
+        if (args.Length != 3) { Console.Error.WriteLine("usage: c1|wrap|co3ne|co3ne-serial|fill|repair|check|why|selfint <in> <out.obj>"); return 2; }
         string mode = args[0], status;
         DMesh3 result;
         if (mode == "check") {          // the library's own verdict on a mesh
@@ -20,12 +20,16 @@ static class Program
             Console.WriteLine(MeshRobustRepair.NotCleanReason(m) is { Length: > 0 } why ? why : "clean");
             return 0;
         }
+        if (mode == "selfint") {
+            Console.WriteLine(MeshRepairMetrics.SelfIntersections(StandardMeshReader.ReadMesh(args[1])));
+            return 0;
+        }
         if (mode == "why") {
             var pts = File.ReadLines(args[1]).Skip(1).Select(l => l.Split(' ').Select(t => double.Parse(t, CultureInfo.InvariantCulture)).ToArray())
                 .Select(v => new Vector3d(v[0], v[1], v[2])).ToList();
             var normals = new PointCloudNormals(pts);
             normals.Compute();
-            Console.WriteLine($"{normals.Status} {normals.Error}");
+            Console.WriteLine(FormattableString.Invariant($"{normals.Status} confident={normals.ConfidentFraction:0.000} escalations={normals.Escalations} {normals.Error}"));
             return 0;
         }
         var timer = new Stopwatch();

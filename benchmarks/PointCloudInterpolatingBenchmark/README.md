@@ -82,6 +82,9 @@ took 26 s instead of 1.8 s (same output on all 20 data sets). Fixed in `Co3Ne.cs
 **Prototype against geogram.** Same distances within a few percent; the same bytes serial and parallel. It has more open edges
 before filling (no post-processing step) and is several times slower (its own k-d tree, no tuning).
 
+**Real object scans** (not run yet): `python scripts/real3d.py <real3d-ad-ply.zip>` runs the narrow test of #887 and prints why
+C1 refuses (#3426). Data: Real3D-AD camera scans, CC BY 4.0, downloaded by hand from the link in its repository.
+
 **Not covered.** No real handheld or turntable object scans (the Stanford repository is not reachable from the build machine); the real
 scans are airborne LiDAR. No scans with outliers or misaligned passes.
 
