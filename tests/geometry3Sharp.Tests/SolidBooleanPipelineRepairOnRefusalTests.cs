@@ -285,6 +285,24 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void ASheet_IsUsedAsItIs_NextToARepairedSolid()
+        {
+            DMesh3 sheet = Graph(1, (x, y) => 0);
+            MeshTransforms.Translate(sheet, -2, -2, 0);
+            MeshTransforms.Scale(sheet, 5);
+            MeshTransforms.Translate(sheet, 2, 2, 2);
+            // stated, or taken for a sheet by the pipeline
+            foreach (var roles in new[] { new List<ExactMeshBoolean.InputRole> { ExactMeshBoolean.InputRole.Solid, ExactMeshBoolean.InputRole.Sheet }, null }) {
+                var p = new SolidBooleanPipeline(Defective(Workpiece(), "missing"), sheet, Ops.Difference) { InputRoles = roles };
+                Assert.False(p.Compute());
+                p = new SolidBooleanPipeline(Defective(Workpiece(), "missing"), sheet, Ops.Difference) { InputRoles = roles, RepairOnRefusal = true };
+                Assert.True(p.Compute(), p.Status + " " + p.BooleanStatus + " " + p.Error);
+                AssertSolid(p, 32, 1e-12);
+                Assert.Equal(0, Assert.Single(p.Report.RepairedInputs).Index);
+            }
+        }
+
+        [Fact]
         public void ACancelInTheRepair_IsCancelled()
         {
             var source = new CancellationTokenSource();
@@ -305,6 +323,63 @@ namespace geometry3Sharp.Tests
             Assert.True(p.Compute(), p.Error);
             Assert.Equal(0, p.Result.TriangleCount);
             Assert.Equal(SolidBooleanResultKind.EmptyExact, p.Report.ResultKind);
+        }
+
+        [Fact]
+        public void ARoundingRefusal_IsAnswered_AndAnEmptyResultOfItIsRejected()
+        {
+            List<DMesh3> inputs = SolidBooleanPipelineInputGridTests.Fragment();
+            var off = new SolidBooleanPipeline(inputs, Ops.Difference) { AutomaticSteps = SolidBooleanPipeline.AutomaticStepModes.None };
+            Assert.False(off.Compute());
+            Assert.Equal(ExactMeshBoolean.BooleanStatus.RoundingNotClean, off.BooleanStatus);
+            // the inputs are clean: the repair has nothing to do, and the boolean is not run once more
+            int booleans = 0;
+            var on = new SolidBooleanPipeline(inputs, Ops.Difference) { AutomaticSteps = SolidBooleanPipeline.AutomaticStepModes.None, RepairOnRefusal = true, ConfigureBoolean = b => booleans++ };
+            Assert.False(on.Compute());
+            Assert.Equal(2, booleans);      // (the run and the last run of the conflict search)
+            Assert.Equal(off.Error, on.Error);
+            Assert.StartsWith("BooleanFailed: RoundingNotClean", on.Report.Route.Last().Reason);
+            Assert.Contains("nothing to repair", on.Report.Route.Last().Change);
+            // a repair that leaves nothing of the first input's solid (here: a repair of the test puts a box around everything in the tool's place) is no answer to a rounding refusal
+            AxisAlignedBox3d all = inputs[0].GetBounds();
+            all.Contain(inputs[1].GetBounds());
+            all.Expand(all.MaxDim);
+            int input = 0;
+            Action<MeshRobustRepair> loses = r => {
+                if (input++ == 0)
+                    return;
+                r.PassThroughCleanParts = false;
+                r.RepairF = m => Box(all.Min.x, all.Min.y, all.Min.z, all.Max.x, all.Max.y, all.Max.z);
+                r.MinVolumeIoU = 0;
+            };
+            on = new SolidBooleanPipeline(inputs, Ops.Difference) { AutomaticSteps = SolidBooleanPipeline.AutomaticStepModes.None, RepairOnRefusal = true, RobustRepairSetupForTests = loses };
+            Assert.False(on.Compute());
+            Assert.Null(on.Result);
+            Assert.Equal(off.Status, on.Status);
+            Assert.Equal(off.Error, on.Error);
+            Assert.Contains("its result is empty although the first input is not", on.Report.Route.Last().Change);
+        }
+
+        [Fact]
+        public void ARunThatFailsAgain_LeavesTheFirstRefusal()
+        {
+            // (the run with the repaired inputs, the second boolean, gets a budget of one piece)
+            DMesh3 tool = Defective(Tool(), "missing");
+            var off = new SolidBooleanPipeline(Workpiece(), tool, Ops.Union);
+            Assert.False(off.Compute());
+            int runs = 0;
+            var on = new SolidBooleanPipeline(Workpiece(), tool, Ops.Union) { RepairOnRefusal = true, ConfigureBoolean = b => { if (++runs == 2) b.MaxPieces = 1; } };
+            Assert.False(on.Compute());
+            Assert.Equal(2, runs);
+            Assert.Null(on.Result);
+            Assert.Equal(PS.OpenInput, on.Status);
+            Assert.Equal(off.Error, on.Error);
+            Assert.Equal(off.BooleanStatus, on.BooleanStatus);
+            Assert.Equal(Names(off) + ",RepairOnRefusal", Names(on));
+            Assert.Contains("it failed too (BooleanFailed: BudgetExceeded", on.Report.Route.Last().Change);
+            Assert.Empty(on.Report.RepairedInputs);
+            Assert.Equal(off.Report.InputClosed, on.Report.InputClosed);
+            Assert.Equal(off.Report.Remediations.Select(r => r.ActionId), on.Report.Remediations.Select(r => r.ActionId));
         }
 
         [Fact]
