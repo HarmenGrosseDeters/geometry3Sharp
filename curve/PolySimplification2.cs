@@ -29,6 +29,7 @@ namespace g3
     {
         List<Vector2d> Vertices;
         bool IsLoop;
+        bool spike_rule_used;       // a decision of the last pass depended on distances to segments instead of lines
 
         /// <summary>
         /// A series of points that deviates less than this distance from
@@ -87,15 +88,88 @@ namespace g3
 
         public void Simplify()
         {
+            spike_rule_used = false;
+            Result = simplify_pass(SimplifyDeviationThreshold, true);
+            if (spike_rule_used)
+                Result = without_new_crossings(Result);
+        }
+
+
+
+        List<Vector2d> simplify_pass(double deviationThreshold, bool keepSpikes)
+        {
             bool[] keep_seg = new bool[Vertices.Count];
-            Array.Clear(keep_seg, 0, keep_seg.Length);
 
             // collapse straight lines
-            List<Vector2d> linear = collapse_by_deviation_tol(Vertices, keep_seg, StraightLineDeviationThreshold);
+            List<Vector2d> linear = collapse_by_deviation_tol(Vertices, keep_seg, StraightLineDeviationThreshold, keepSpikes);
 
             find_constrained_segments(linear, keep_seg);
 
-            Result = collapse_by_deviation_tol(linear, keep_seg, SimplifyDeviationThreshold);
+            return collapse_by_deviation_tol(linear, keep_seg, deviationThreshold, keepSpikes);
+        }
+
+
+
+        // Keeping a spike can make a result cross itself where cutting it off did not. Where the result has more
+        // crossings than with the spikes cut off, smaller deviation thresholds are tried: they keep more vertices,
+        // and stay within the given one. If none of them helps, the result stays as it is.
+        List<Vector2d> without_new_crossings(List<Vector2d> result)
+        {
+            int count = CountCrossings(result, IsLoop);
+            if (count == 0)
+                return result;
+            int allowed = CountCrossings(simplify_pass(SimplifyDeviationThreshold, false), IsLoop);
+            if (count <= allowed)
+                return result;
+            double threshold = SimplifyDeviationThreshold;
+            for (int i = 0; i < 8; ++i) {
+                threshold *= 0.8;
+                List<Vector2d> finer = simplify_pass(threshold, true);
+                if (CountCrossings(finer, IsLoop) <= allowed)
+                    return finer;
+            }
+            return result;
+        }
+
+
+
+        // the number of edge pairs that cross properly (touching and collinear overlap do not count). Edges sorted by their
+        // smallest x, so that only edges with overlapping x ranges are compared.
+        internal static int CountCrossings(List<Vector2d> points, bool isLoop)
+        {
+            int N = points.Count;
+            int NE = isLoop ? N : N - 1;
+            if (NE < 3)
+                return 0;
+            double[] minx = new double[NE];
+            int[] order = new int[NE];
+            for (int i = 0; i < NE; ++i) {
+                minx[i] = Math.Min(points[i].x, points[(i + 1) % N].x);
+                order[i] = i;
+            }
+            Array.Sort(minx, order);
+            int count = 0;
+            for (int i = 0; i < NE; ++i) {
+                Vector2d a = points[order[i]], b = points[(order[i] + 1) % N];
+                double maxx = Math.Max(a.x, b.x);
+                for (int j = i + 1; j < NE && minx[j] < maxx; ++j) {
+                    Vector2d c = points[order[j]], d = points[(order[j] + 1) % N];
+                    if (opposite_sides(a, b, c, d) && opposite_sides(c, d, a, b))
+                        count++;
+                }
+            }
+            return count;
+        }
+
+        // c and d clearly on different sides of the line through a and b. A point within a millionth of the edge
+        // length of the line counts as on it: a spike that goes out and back on the same line is not a crossing,
+        // also when rounding (rotated or far from the origin) puts its points off the line
+        static bool opposite_sides(Vector2d a, Vector2d b, Vector2d c, Vector2d d)
+        {
+            Vector2d e = b - a;
+            double tol = 1e-6 * e.LengthSquared;
+            double sc = e.DotPerp(c - a), sd = e.DotPerp(d - a);
+            return (sc > tol && sd < -tol) || (sc < -tol && sd > tol);
         }
 
 
@@ -114,7 +188,7 @@ namespace g3
 
 
 
-        List<Vector2d> collapse_by_deviation_tol(List<Vector2d> input, bool[] keep_segments, double offset_threshold)
+        List<Vector2d> collapse_by_deviation_tol(List<Vector2d> input, bool[] keep_segments, double offset_threshold, bool keepSpikes)
         {
             int N = input.Count;
             int NStop = (IsLoop) ? input.Count : input.Count-1;
@@ -161,7 +235,13 @@ namespace g3
                 // find deviation of vertices between last_i and next
                 double max_dev_sqr = 0;
                 for (int k = last_i + 1; k <= cur_i; k++) {
-                    double distSqr = deviation_sqr(accum_line, accum_seg, input[k], offset_threshold);
+                    double distSqr = accum_line.DistanceSquared(input[k]);
+                    if (keepSpikes) {
+                        double spikeSqr = deviation_sqr(accum_line, accum_seg, input[k], offset_threshold);
+                        if (spikeSqr > thresh_sqr && distSqr <= thresh_sqr)
+                            spike_rule_used = true;
+                        distSqr = spikeSqr;
+                    }
                     if (distSqr > max_dev_sqr)
                         max_dev_sqr = distSqr;
                 }
@@ -183,15 +263,18 @@ namespace g3
             if ( IsLoop ) {
                 // if we skipped everything, rest of code doesn't work
                 if (result.Count < 3)
-                    return handle_tiny_case(result, input, keep_segments, offset_threshold);
+                    return handle_tiny_case(result, input, keep_segments, offset_threshold, keepSpikes);
 
                 Line2d last_line = Line2d.FromPoints(input[last_i], input[cur_i % N]);
                 bool collinear_startv = last_line.DistanceSquared(result[0]) < thresh_sqr;
                 bool collinear_starts = last_line.DistanceSquared(result[1]) < thresh_sqr;
                 // merging drops the start vertex, so it has to lie on the merged segment, not only on its line
-                bool start_on_merged = collinear_starts
-                    && new Segment2d(input[last_i], result[1]).DistanceSquared(result[0]) < thresh_sqr;
-                if (collinear_startv && start_on_merged && result.Count > 3) {
+                bool merge = collinear_startv && collinear_starts && result.Count > 3;
+                if (merge && keepSpikes && new Segment2d(input[last_i], result[1]).DistanceSquared(result[0]) >= thresh_sqr) {
+                    merge = false;
+                    spike_rule_used = true;
+                }
+                if (merge) {
                     // last seg is collinear w/ start seg, merge them
                     result[0] = input[last_i];
                     result.RemoveAt(result.Count - 1);
@@ -235,7 +318,7 @@ namespace g3
 
 
 
-        List<Vector2d> handle_tiny_case(List<Vector2d> result, List<Vector2d> input, bool[] keep_segments, double offset_threshold)
+        List<Vector2d> handle_tiny_case(List<Vector2d> result, List<Vector2d> input, bool[] keep_segments, double offset_threshold, bool keepSpikes)
         {
             int N = input.Count;
             if (N == 3)
@@ -245,7 +328,7 @@ namespace g3
 
             // three points at fixed indices can miss a corner by far more than the threshold: add the farthest
             // vertex until all are within it
-            while (keep.Count < N) {
+            while (keepSpikes && keep.Count < N) {
                 int far_i = -1, far_at = 0;
                 double far_sqr = offset_threshold * offset_threshold;
                 for (int j = 0; j < keep.Count; ++j) {
@@ -261,6 +344,7 @@ namespace g3
                 if (far_i < 0)
                     break;
                 keep.Insert(far_at, far_i);
+                spike_rule_used = true;
             }
 
             result.Clear();

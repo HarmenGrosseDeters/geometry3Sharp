@@ -62,6 +62,55 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(Simplify(input, loop, Similarity.Identity), result);
         }
 
+        static bool CrossesItself(IList<Vector2d> q)
+        {
+            int n = q.Count;
+            for (int i = 0; i < n; ++i)
+                for (int j = i + 2; j < n; ++j) {
+                    Vector2d a = q[i], b = q[(i + 1) % n], c = q[j], d = q[(j + 1) % n];
+                    if ((i != 0 || j != n - 1) && (b - a).DotPerp(c - a) * (b - a).DotPerp(d - a) < 0
+                        && (d - c).DotPerp(a - c) * (d - c).DotPerp(b - c) < 0)
+                        return true;
+                }
+            return false;
+        }
+
+        [Fact]
+        public void PolySimplification2_CountCrossings_OnlyProperCrossings()
+        {
+            Assert.Equal(1, PolySimplification2.CountCrossings(Points(0, 0, 1, 1, 1, 0, 0, 1), true));
+            // only the closing edge crosses: none in the open line
+            Assert.Equal(1, PolySimplification2.CountCrossings(Points(0, 0, 1, 0, 0, 1, 1, 1), true));
+            Assert.Equal(0, PolySimplification2.CountCrossings(Points(0, 0, 1, 0, 0, 1, 1, 1), false));
+            // a concave loop in all orientations: the line of one edge separates another edge's ends, no crossing
+            var concave = Points(0, 0, 10, 0, 10, 5, 5, 5, 5, 10, 0, 10);
+            var spike = Points(0, 0, 10, 0, 10, 5, 15, 0, 5, 0, 5, -5, 0, -5);      // two edges overlap on one line
+            for (int k = 0; k < 64; ++k) {
+                var turn = new Matrix2d(k * Math.PI / 32);
+                var mirror = (k % 2 == 0) ? 1.0 : -1.0;
+                Assert.Equal(0, PolySimplification2.CountCrossings(concave.Select(p => turn * new Vector2d(mirror * p.x, p.y)).ToList(), true));
+                // edges that overlap on one line, rounded off it
+                Assert.Equal(0, PolySimplification2.CountCrossings(spike.Select(p => turn * p + new Vector2d(632117.25, 5712043.5)).ToList(), true));
+                Assert.Equal(0, PolySimplification2.CountCrossings(spike.Select(p => turn * p).ToList(), true));
+            }
+        }
+
+        // with the given threshold the result of this loop (which does not cross itself) crosses itself at 4 vertices;
+        // a smaller threshold gives a simple one, within the given one
+        [Theory]
+        [MemberData(nameof(Similarity.Names2D), MemberType = typeof(Similarity))]
+        public void PolySimplification2_KeptSpikes_MakeNoNewCrossing(string frame)
+        {
+            Similarity s = Similarity.ByName(frame);
+            List<Vector2d> input = Points(1.5, 0.6, 1.4, 0.4, 1.4, 0.7, 0.1, 0.8, 1.7, 0.7);
+            Assert.False(CrossesItself(input));
+            List<Vector2d> result = Simplify(input, true, s);
+            Assert.False(CrossesItself(result));
+            Assert.True(MaxDistance(input, result, true) <= 0.42);
+            if (s.IsExact)
+                Assert.Equal(Simplify(input, true, Similarity.Identity), result);
+        }
+
         [Theory]
         [MemberData(nameof(Similarity.Names2D), MemberType = typeof(Similarity))]
         public void MinimalBoundingBox_EpsilonZero_ContainsThePoints(string frame)
