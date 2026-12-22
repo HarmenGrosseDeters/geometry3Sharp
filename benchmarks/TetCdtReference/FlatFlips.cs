@@ -8,41 +8,117 @@ namespace TetCdtReference
     /// file cuts its flat faces into arbitrary, often very thin triangles; the exact mesher would keep each of their edges (#3297).
     /// Vertices and creases stay; the surface moves by at most the tolerance per flip.
     /// </summary>
-    static class FlatFlips
+    sealed class FlatFlips
     {
-        public static int Run(List<double[]> p, List<(int, int, int)> tris, double relTol)
+        readonly List<double[]> p; readonly List<(int, int, int)> tris; readonly double tol, diag;
+        readonly Dictionary<(int, int), List<int>> edges = new Dictionary<(int, int), List<int>>();
+        readonly Queue<(int, int)> queue = new Queue<(int, int)>(); readonly HashSet<(int, int)> queued = new HashSet<(int, int)>();
+        public int Flips, Splits;
+
+        public FlatFlips(List<double[]> p, List<(int, int, int)> tris, double relTol)
         {
+            this.p = p; this.tris = tris;
             var lo = new[] { double.MaxValue, double.MaxValue, double.MaxValue }; var hi = new[] { double.MinValue, double.MinValue, double.MinValue };
             foreach (var q in p) for (int k = 0; k < 3; k++) { lo[k] = Math.Min(lo[k], q[k]); hi[k] = Math.Max(hi[k], q[k]); }
-            double diag = Len(Sub(hi, lo)), tol = relTol * diag;
-            var edges = new Dictionary<(int, int), List<int>>();
+            diag = Len(Sub(hi, lo)); tol = relTol * diag;
             for (int t = 0; t < tris.Count; t++) foreach (var e in Edges(tris[t])) Add(edges, e, t);
-            var queue = new Queue<(int, int)>(); var queued = new HashSet<(int, int)>();
-            foreach (var e in new SortedSet<(int, int)>(edges.Keys)) { queue.Enqueue(e); queued.Add(e); }
-            int flips = 0;
-            while (queue.Count > 0 && flips < 100 * tris.Count)
+        }
+
+        public void FlipAll()
+        {
+            foreach (var e in new SortedSet<(int, int)>(edges.Keys)) Enqueue(e);
+            Drain();
+        }
+        void Enqueue((int, int) e) { if (queued.Add(e)) queue.Enqueue(e); }
+        void Drain()
+        {
+            for (int budget = 100 * tris.Count; queue.Count > 0 && budget > 0;)
             {
                 var e = queue.Dequeue(); queued.Remove(e);
-                if (!edges.TryGetValue(e, out var ts) || ts.Count != 2) continue;
-                int t0 = ts[0], t1 = ts[1];
-                if (!Directed(tris[t0], e.Item1, e.Item2)) (t0, t1) = (t1, t0);
-                if (!Directed(tris[t0], e.Item1, e.Item2) || !Directed(tris[t1], e.Item2, e.Item1)) continue;   // not consistently oriented
-                int a = e.Item1, b = e.Item2, c = Third(tris[t0], a, b), d = Third(tris[t1], a, b);
+                if (!Quad(e, out int t0, out int t1, out int a, out int b, out int c, out int d, out var n)) continue;
                 if (c == d || edges.TryGetValue(Key(c, d), out var cd) && cd.Count > 0) continue;
-                double[] n0 = Normal(p[a], p[b], p[c]), n1 = Normal(p[b], p[a], p[d]);
-                bool big0 = Len(n0) >= Len(n1); var n = big0 ? n0 : n1; double nl = Len(n);
-                if (!(nl > 0) || !(Math.Abs(Dot(n, Sub(p[big0 ? d : c], p[a]))) <= tol * nl)) continue;           // not flat
                 if (!(Dot(Normal(p[a], p[d], p[c]), n) > 0) || !(Dot(Normal(p[d], p[b], p[c]), n) > 0)) continue; // the quad is not convex
                 if (!(Angle(p[c], p[a], p[b]) + Angle(p[d], p[a], p[b]) > Math.PI + 1e-9)) continue;              // Delaunay already
-                foreach (var x in Edges(tris[t0])) edges[x].Remove(t0);
-                foreach (var x in Edges(tris[t1])) edges[x].Remove(t1);
-                tris[t0] = (a, d, c); tris[t1] = (d, b, c);
-                foreach (var x in Edges(tris[t0])) Add(edges, x, t0);
-                foreach (var x in Edges(tris[t1])) Add(edges, x, t1);
-                foreach (var x in new[] { Key(a, d), Key(d, b), Key(b, c), Key(c, a) }) if (queued.Add(x)) queue.Enqueue(x);
-                flips++;
+                Replace(t0, (a, d, c)); Replace(t1, (d, b, c));
+                foreach (var x in new[] { Key(a, d), Key(d, b), Key(b, c), Key(c, a) }) Enqueue(x);
+                Flips++; budget--;
             }
-            return flips;
+        }
+        // the two triangles (a, b, c) and (b, a, d) at an edge, if they are flat within the tolerance; n: the normal of the larger one
+        bool Quad((int, int) e, out int t0, out int t1, out int a, out int b, out int c, out int d, out double[] n)
+        {
+            t0 = t1 = c = d = -1; n = null; a = e.Item1; b = e.Item2;
+            if (!edges.TryGetValue(e, out var ts) || ts.Count != 2) return false;
+            t0 = ts[0]; t1 = ts[1];
+            if (!Directed(tris[t0], a, b)) (t0, t1) = (t1, t0);
+            if (!Directed(tris[t0], a, b) || !Directed(tris[t1], b, a)) return false;   // not consistently oriented
+            c = Third(tris[t0], a, b); d = Third(tris[t1], a, b);
+            double[] n0 = Normal(p[a], p[b], p[c]), n1 = Normal(p[b], p[a], p[d]);
+            bool big0 = Len(n0) >= Len(n1); n = big0 ? n0 : n1; double nl = Len(n);
+            return nl > 0 && Math.Abs(Dot(n, Sub(p[big0 ? d : c], p[a]))) <= tol * nl;
+        }
+        void Replace(int t, (int, int, int) tri)
+        {
+            if (t == tris.Count) tris.Add(tri);
+            else { foreach (var x in Edges(tris[t])) edges[x].Remove(t); tris[t] = tri; }
+            foreach (var x in Edges(tri)) Add(edges, x, t);
+        }
+
+        /// <summary>
+        /// Splits long edges at their midpoint until no triangle has a longest edge above ratio times its shortest one (long thin parts give needle
+        /// tets no point inside can cure). The edge to split is the end of the triangle's longest-edge path (Rivara 1997); flat neighbours are
+        /// flipped after each split. New edges are at least ratio / 2 times as long as the short edge that asked for them, so it ends without
+        /// a size limit. No point leaves the input surface (up to the flip tolerance).
+        /// </summary>
+        public void Refine(double ratio, int maxSplits)
+        {
+            Splits = 0;
+            for (bool again = true; again;)
+            {
+                again = false;
+                for (int t = 0; t < tris.Count; t++)
+                    for (int guard = 0; guard < 1000 && Splits < maxSplits && Needle(tris[t], ratio); guard++)
+                    {
+                        var e = Longest(tris[t]);
+                        for (int cur = t, step = 0; step < tris.Count; step++)
+                        {
+                            var ts = edges[e]; if (ts.Count != 2) break;
+                            int o = ts[0] == cur ? ts[1] : ts[0]; var eo = Longest(tris[o]);
+                            if (eo == e || !(Length(eo) > Length(e))) break;
+                            e = eo; cur = o;
+                        }
+                        if (!Split(e)) break;
+                        again = true;
+                    }
+            }
+        }
+        bool Needle((int, int, int) t, double ratio)
+        {
+            double lo = double.MaxValue, hi = 0;
+            foreach (var e in Edges(t)) { double l = Length(e); lo = Math.Min(lo, l); hi = Math.Max(hi, l); }
+            return hi > ratio * lo;
+        }
+        double Length((int, int) e) { return Len(Sub(p[e.Item1], p[e.Item2])); }
+        (int, int) Longest((int, int, int) t)
+        {
+            var best = (-1, -1); double l = -1;
+            foreach (var e in Edges(t)) { double x = Length(e); if (x > l || x == l && e.CompareTo(best) < 0) { l = x; best = e; } }
+            return best;
+        }
+        bool Split((int, int) e)
+        {
+            int a = e.Item1, b = e.Item2, m = p.Count; var ts = edges[e].ToArray();
+            if (ts.Length != 2) return false;
+            p.Add(new[] { 0.5 * (p[a][0] + p[b][0]), 0.5 * (p[a][1] + p[b][1]), 0.5 * (p[a][2] + p[b][2]) });
+            foreach (int t in ts)
+            {
+                var old = tris[t]; int c = Third(old, a, b); bool ab = Directed(old, a, b); int u = ab ? a : b, v = ab ? b : a;
+                Replace(t, (u, m, c)); Replace(tris.Count, (m, v, c));
+                Enqueue(Key(u, c)); Enqueue(Key(v, c)); Enqueue(Key(m, c));
+            }
+            Enqueue(Key(a, m)); Enqueue(Key(m, b));
+            Splits++; Drain();
+            return true;
         }
 
         static (int, int) Key(int a, int b) { return a < b ? (a, b) : (b, a); }
