@@ -662,5 +662,69 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0.0, rStepped.HandleFraction);
             AssertFiniteAndClean(mesh, rStepped.Mesh);
         }
+
+        // #2708: c lies 1e-9 off the edge a-b of the other triangle (a sliver). Turning the mesh by 0.5 degrees is a rigid motion, but the
+        // conservative sweep reports a contact at time 0; only the exact certification shows that there is none.
+        static DMesh3 SliverPair(out Dictionary<int, Vector3d> turned)
+        {
+            var m = new DMesh3();
+            int a = m.AppendVertex(V(0, 0, 0)), b = m.AppendVertex(V(1, 0, 0)), c = m.AppendVertex(V(0.5, 1e-9, 0)), e = m.AppendVertex(V(0.5, -1, 0));
+            m.AppendTriangle(a, b, c);
+            m.AppendTriangle(b, a, e);
+            var q = new Quaterniond(Vector3d.AxisZ, 0.5);
+            turned = new Dictionary<int, Vector3d>();
+            foreach (int v in m.VertexIndices()) turned[v] = q * m.GetVertex(v);
+            return m;
+        }
+
+        [Fact]
+        public void ConservativeFalseContact_IsCertifiedExactly_SingleStepAndStepped()
+        {
+            DMesh3 mesh = SliverPair(out Dictionary<int, Vector3d> turned);
+            Assert.False(gs.MeshRepairMetrics.HasSelfIntersections(mesh));
+            var end = new Vector3d[mesh.MaxVertexID];
+            foreach (var kv in turned) end[kv.Key] = kv.Value;
+            Assert.Equal(MeshSweepStatus.Collision, new MeshSweepCollision(mesh, end).Compute());   // the premise: a false positive
+
+            foreach (bool backtrack in new[] { false, true }) {
+                var d = new ArapMeshDeformer(mesh);
+                d.Options.VerifyContinuousPath = true;
+                d.Options.BacktrackToClean = backtrack;
+                foreach (var res in new[] { d.Compute(turned), d.ComputePath(turned, steps: 4), d.ComputePath(turned, steps: 4) }) {   // reuse
+                    Assert.Equal(ArapMeshDeformer.Status.Success, res.Status);
+                    Assert.Equal(ArapMeshDeformer.SelfIntersectionStatus.Clean, res.SelfIntersections);
+                    Assert.Equal(1.0, res.HandleFraction);
+                    foreach (var kv in turned) Assert.Equal(kv.Value, res.Mesh.GetVertex(kv.Key));
+                }
+            }
+
+            // a minimum separation cannot be certified exactly: the conservative contact stands, and it is not an input error
+            var sep = new ArapMeshDeformer(mesh);
+            sep.Options.VerifyContinuousPath = true;
+            sep.ContinuousPathCcdOptions = new CcdOptions { MinSeparation = 1e-12 };
+            var blocked = sep.Compute(turned);
+            Assert.Equal(ArapMeshDeformer.Status.Success, blocked.Status);
+            Assert.Equal(ArapMeshDeformer.SelfIntersectionStatus.PathIntersects, blocked.SelfIntersections);
+        }
+
+        [Fact]
+        public void ConservativeFalseContact_Similarities_NeverClaimAnIntersectingPose()
+        {
+            DMesh3 mesh = SliverPair(out Dictionary<int, Vector3d> turned);
+            foreach (Similarity sim in Similarity.All()) {
+                var sm = new DMesh3(mesh);
+                foreach (int v in sm.VertexIndices()) sm.SetVertex(v, sim.Apply(sm.GetVertex(v)));
+                var sh = new Dictionary<int, Vector3d>();
+                foreach (var kv in turned) sh[kv.Key] = sim.Apply(kv.Value);
+                var d = new ArapMeshDeformer(sm);
+                d.Options.VerifyContinuousPath = true;
+                var res = d.ComputePath(sh, steps: 4);
+                if (res.Mesh != null) Assert.False(gs.MeshRepairMetrics.HasSelfIntersections(res.Mesh), sim.ToString());
+                if (sim.IsExact) {   // 2^k frames: the same verdict and the same pose bit for bit
+                    Assert.Equal(ArapMeshDeformer.Status.Success, res.Status);
+                    foreach (var kv in sh) Assert.Equal(kv.Value, res.Mesh.GetVertex(kv.Key));
+                }
+            }
+        }
     }
 }

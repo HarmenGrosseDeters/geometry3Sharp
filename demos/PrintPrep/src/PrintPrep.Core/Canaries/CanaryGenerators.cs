@@ -41,6 +41,27 @@ public static class CanaryGenerators
         return m;
     }
 
+    public static DMesh3 CreateBox(double x0, double y0, double z0, double x1, double y1, double z1)
+    {
+        DMesh3 m = CreateCube(1.0);
+        foreach (int v in m.VertexIndices())
+        {
+            Vector3d p = m.GetVertex(v);
+            m.SetVertex(v, new Vector3d(x0 + p.x * (x1 - x0), y0 + p.y * (y1 - y0), z0 + p.z * (z1 - z0)));
+        }
+        return m;
+    }
+
+    /// <summary>A slab on two legs: nothing but air under the centre of its bounding box.</summary>
+    public static DMesh3 CreateTable()
+    {
+        DMesh3 legs = CreateBox(2, 2, 0, 18, 18, 52);
+        MeshEditor.Append(legs, CreateBox(72, 72, 0, 88, 88, 52));
+        var union = new gs.SolidBooleanPipeline(CreateBox(0, 0, 50, 90, 90, 64), legs, ExactMeshBoolean.Operations.Union) { PreventSelfIntersections = true };
+        if (!union.Compute()) throw new InvalidOperationException(union.Error);
+        return union.Result;
+    }
+
     /// <summary>
     /// Builds a closed outward-oriented subdivided icosphere centered at <paramref name="center"/>.
     /// </summary>
