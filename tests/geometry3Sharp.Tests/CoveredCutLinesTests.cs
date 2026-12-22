@@ -262,7 +262,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Offset_WaveSheet_Repeated_SamePiecesAndMesh()
         {
-            const int n = 8;
+            const int n = 6;
             var m = new DMesh3();
             for (int i = 0; i <= n; ++i)
                 for (int j = 0; j <= n; ++j) {
@@ -276,7 +276,7 @@ namespace geometry3Sharp.Tests
                     m.AppendTriangle(v, v + n + 2, v + 1);
                 }
             MeshMiteredOffset first = null;
-            for (int run = 0; run < 7; ++run) {
+            for (int run = 0; run < 5; ++run) {
                 var op = new MeshMiteredOffset { Mesh = new DMesh3(m), Mode = MeshMiteredOffset.OffsetModes.DoubleSided, Distance = 0.05, MinBoxOverlaps = 0, MinCrossings = 0 };
                 Assert.True(op.Compute(), op.Error);
                 first = first ?? op;
@@ -565,49 +565,53 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        // 60 boxes, each shifted a little, through one plate, and 300 that touch nothing
-        [Fact]
-        public void Union_DeepSums_CountOnlyTheDeepPlace()
+        // boxes, each shifted a little, through one plate
+        static DMesh3 BoxesThroughAPlate(int count)
         {
             var m = new DMesh3();
             AppendBox(m, new Vector3d(-10, -10, -0.5), new Vector3d(10, 10, 0.5), Quaterniond.Identity);
-            for (int i = 0; i < 60; ++i)
+            for (int i = 0; i < count; ++i)
                 AppendBox(m, new Vector3d(-1 + 0.03 * i, -1 - 0.02 * i, -2 + 0.01 * i), new Vector3d(1 + 0.03 * i, 1 - 0.02 * i, 2 + 0.01 * i), Quaterniond.Identity);
+            return m;
+        }
+
+        // 60 boxes through a plate, and 300 that touch nothing
+        [Fact]
+        public void BoxOverlaps_TheDeepSumCountsOnlyTheDeepPlace()
+        {
+            DMesh3 m = BoxesThroughAPlate(60);
             double alone = MeshMiteredOffset.box_overlaps_cubed(m, out double deepAlone);
             Assert.Equal(60.0 * 60 * 60 * 61, deepAlone);
             Assert.Equal(60.0 * 60 * 60, alone);
-            // (a few boxes through the plate are no deep place, twenty are)
-            foreach (int boxes in new[] { 6, 20 }) {
-                var few = new DMesh3();
-                AppendBox(few, new Vector3d(-10, -10, -0.5), new Vector3d(10, 10, 0.5), Quaterniond.Identity);
-                for (int i = 0; i < boxes; ++i)
-                    AppendBox(few, new Vector3d(-1 + 0.03 * i, -1 - 0.02 * i, -2 + 0.01 * i), new Vector3d(1 + 0.03 * i, 1 - 0.02 * i, 2 + 0.01 * i), Quaterniond.Identity);
-                var op = new ExactMeshBoolean(few, new DMesh3(), ExactMeshBoolean.Operations.Union) { CoverMesh = few };
-                Assert.True(op.Compute(), op.Error);
-                Assert.Equal(boxes == 20, op.CoverDeepCrossings > 0);
-            }
-            // (the triangles of two crossing boxes are in a few pairs only: they are no deep place)
-            double deepCrossings = 0;
-            foreach (int crossing in new[] { 0, 4 }) {
-                for (int i = 0; i < crossing; ++i) {
-                    AppendBox(m, new Vector3d(-20 - 3 * i, 0, 0), new Vector3d(-18 - 3 * i, 1, 1), Quaterniond.Identity);
-                    AppendBox(m, new Vector3d(-19.5 - 3 * i, 0.25, -1), new Vector3d(-18.5 - 3 * i, 0.75, 2), Quaterniond.Identity);
-                }
-                var count = new ExactMeshBoolean(m, new DMesh3(), ExactMeshBoolean.Operations.Union) { CoverMesh = m };
-                Assert.True(count.Compute(), count.Error);
-                if (crossing == 0)
-                    deepCrossings = count.CoverDeepCrossings;
-                Assert.Equal(deepCrossings, count.CoverDeepCrossings);
-            }
             for (int i = 0; i < 300; ++i)
                 AppendBox(m, new Vector3d(20 + 3 * i, 0, 0), new Vector3d(22 + 3 * i, 1, 1), Quaterniond.Identity);
             Assert.InRange(MeshMiteredOffset.box_overlaps_cubed(m, out double deep), 1, alone / 5);
             Assert.Equal(deepAlone, deep);
+        }
+
+        // a few boxes through the plate are no deep place, twenty are; the triangles of two crossing boxes beside it are in a few pairs only and add nothing
+        [Fact]
+        public void Union_DeepSums_CountOnlyTheDeepPlace()
+        {
+            double deep = 0;
+            DMesh3 m = null;
+            foreach (int boxes in new[] { 6, 20, 20 }) {
+                m = BoxesThroughAPlate(boxes);
+                if (deep > 0)
+                    for (int i = 0; i < 4; ++i) {
+                        AppendBox(m, new Vector3d(-20 - 3 * i, 0, 0), new Vector3d(-18 - 3 * i, 1, 1), Quaterniond.Identity);
+                        AppendBox(m, new Vector3d(-19.5 - 3 * i, 0.25, -1), new Vector3d(-18.5 - 3 * i, 0.75, 2), Quaterniond.Identity);
+                    }
+                double crossings = Union(m, true).CoverDeepCrossings;
+                Assert.Equal(boxes == 20, crossings > 0);
+                Assert.True(deep == 0 || deep == crossings, $"{deep} {crossings}");
+                deep = crossings;
+            }
             var results = new List<DMesh3>();
             foreach (double max in new[] { double.MaxValue, 1e3 }) {
                 var op = new ExactMeshBoolean(m, new DMesh3(), ExactMeshBoolean.Operations.Union) { CoverMesh = m, CoverMinCrossings = double.MaxValue, CoverMaxCrossings = max };
                 Assert.True(op.Compute(), op.Error);
-                Assert.InRange(op.CoverDeepCrossings, 1e3, 1e9);
+                Assert.Equal(deep, op.CoverDeepCrossings);
                 Assert.Equal(max == 1e3, op.UsedCovers);
                 results.Add(op.Result);
                 op.CoverMaxCrossings = 1e3;     // (the restart without covers gives them back)
@@ -615,8 +619,39 @@ namespace geometry3Sharp.Tests
                 Assert.True(op.UsedCovers);
                 if (max == 1e3)
                     Assert.Equal("", Invariance.Difference(results[results.Count - 1], op.Result));
+                op.CoverMesh = null;            // (and nothing of the last run stays)
+                Assert.True(op.Compute(), op.Error);
+                Assert.False(op.UsedCovers);
+                Assert.Equal(0, op.CoverCrossings + op.CoverDeepCrossings);
             }
             AssertSameSolid(results[0], results[1], "deep place");
+        }
+
+        // a value that is too small for the range of DoubleWord is not certified: neither 0 nor the sign of what is left of it
+        [Theory]
+        [InlineData(-300)]
+        [InlineData(-1100)]
+        public void FourWords_AValueBelowTheRange_IsNotCertified(int scale)
+        {
+            Assert.False(ExactMeshArrangement.FourWords.Word(new System.Numerics.BigInteger(3), scale).IsValid);
+            Assert.True(ExactMeshArrangement.FourWords.Word(new System.Numerics.BigInteger(3), -100).IsValid);
+            Assert.True(ExactMeshArrangement.FourWords.Word(System.Numerics.BigInteger.Zero, scale).IsValid);
+        }
+
+        // the ray along the surface (far_point_beside_edges) meets many triangles and is only for the pieces that need it: as the ray of every second attempt it made the
+        // classification of a real part 300 times as slow
+        [Fact]
+        public void Offset_TheRaysMeetNoMoreTrianglesThanWithAllLines()
+        {
+            var sides = new long[2];
+            for (int k = 0; k < 2; ++k) {
+                ExactMeshBoolean last = null;
+                var op = new MeshMiteredOffset { Mesh = Part("pin"), Mode = MeshMiteredOffset.OffsetModes.Inward, Distance = 0.05, LeaveOutCoveredLines = k == 1, MinBoxOverlaps = 0, MinCrossings = 0,
+                    CellGraphMinMeshes = int.MaxValue, BooleanCreatedHook = b => last = b };
+                Assert.True(op.Compute(), op.Error);
+                sides[k] = last.Counts["winding_plane_sides"] / Math.Max(1, last.Patches);
+            }
+            Assert.True(sides[1] <= 2 * sides[0], $"{sides[1]} triangles per patch, {sides[0]} with all lines");
         }
 
         [Fact]

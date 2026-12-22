@@ -47,6 +47,7 @@ namespace geometry3Sharp.Tests
             op.StrictRounding = true;
             Assert.True(op.Compute(), op.Error);
             Assert.Equal(leaveOut, op.UsedCovers);
+            Assert.Equal(leaveOut && facets, op.Arrangement.UsedCoverFacets);
             return op;
         }
 
@@ -60,11 +61,15 @@ namespace geometry3Sharp.Tests
             double expected = Volume(all, origin);
             if (!double.IsNaN(volume))
                 Assert.Equal(volume, expected, 9);
+            long leftOut = 0;
             foreach (var (facets, cells) in new[] { (true, 8), (false, 8), (true, 0) }) {
-                DMesh3 r = Run(solid, covers, true, facets, cells).Result;
+                ExactMeshBoolean op = Run(solid, covers, true, facets, cells);
+                DMesh3 r = op.Result;
+                leftOut += op.Arrangement.CoverLinesDropped + op.Arrangement.CoverLinesCut + op.Arrangement.CoverCellPairsDropped;
                 Assert.True(MeshRobustRepair.NotCleanReason(r) is string reason && (reason == "" || reason == clean), $"{what} facets {facets} cells {cells}: {MeshRobustRepair.NotCleanReason(r)}");
                 Assert.True(Math.Abs(Volume(r, origin) - expected) <= 1e-6 * expected, $"{what} facets {facets} cells {cells}: volume {Volume(r, origin):R}, not {expected:R}");
             }
+            Assert.True(leftOut > 0, what + ": nothing was left out");
         }
 
         static double Volume(DMesh3 m, Vector3d origin)
@@ -112,6 +117,27 @@ namespace geometry3Sharp.Tests
             Append(c, "1,2,2;2,2,2;2,2,5;1,2,5;2,5,2;2,5,5;1,5,2;1,5,5", "0-1-2 0-2-3 1-4-5 1-5-2 4-6-7 4-7-5 6-0-3 6-3-7 0-4-1 3-2-5 0-6-4 3-5-7", 0.1, Far);
             AssertSameSolid(s, c, double.NaN, "two keys");
             Assert.Equal("", MeshRobustRepair.NotCleanReason(Run(s, c, true).Result));
+        }
+
+        // the second review: a ray must be judged by every triangle whose plane has the centroid, not only by some
+        [Fact]
+        public void Difference_TwoPartsMinusTen_EveryPlaneThroughTheCentreCounts()
+        {
+            const string Tet = "0-1-2 0-3-1 1-3-2 2-3-0", Pyramid = "1-0-4 0-1-5 2-1-4 1-2-5 3-2-4 2-3-5 0-3-4 3-0-5";
+            DMesh3 s = new DMesh3(), c = new DMesh3();
+            Append(s, "0,1,0;1,1,0;1,4,0;0,4,0;0,1,3;1,1,3;1,4,3;0,4,3", "0-1-5 0-5-4 1-2-5 2-6-5 2-3-6 3-7-6 3-0-4 3-4-7 3-1-0 7-4-5 3-2-1 7-5-6");
+            Append(s, "3,1,3;1,2,2;1,1,3;4,0,1", Tet);
+            Append(c, "2,3,2;1,1,3;3,3,3;0,0,0", Tet);
+            Append(c, "0,0,0;1,1,3;0,2,0;3,1,0", Tet);
+            Append(c, "1,1,3;1,4,0;0,0,0;4,0,1", Tet);
+            Append(c, "-1,0,0;-1,2,0;-1,2,2;-1,0,2;-1,1,1;2,1,1", Pyramid);
+            Append(c, "0,2,1;2,2,1;2,4,1;0,4,1;0,2,3;2,2,3;2,4,3;0,4,3", "0-1-5 0-5-4 1-2-5 2-6-5 2-3-7 2-7-6 3-0-4 3-4-7 0-2-1 4-5-6 0-3-2 4-6-7");
+            Append(c, "-1,3,0;1,3,0;1,5,0;-1,5,0;0,4,0;0,4,3", Pyramid);
+            Append(c, "1,0,0;3,0,0;3,2,0;1,2,0;2,1,0;2,1,1", Pyramid);
+            Append(c, "1,3,2;1,1,0;1,0,3;4,0,0", Tet);
+            Append(c, "0,3,1;1,3,1;1,5,1;0,5,1;0,3,3;1,3,3;1,5,3;0,5,3", "0-1-4 1-5-4 1-2-6 1-6-5 2-3-7 2-7-6 3-0-4 3-4-7 3-1-0 7-4-5 3-2-1 7-5-6");
+            Append(c, "3,3,2;2,3,2;0,2,0;2,4,0", Tet);
+            AssertSameSolid(s, c, double.NaN, "ten covers");
         }
 
         // the caches of the threads belong to one Compute, not to one arrangement
