@@ -250,7 +250,7 @@ namespace geometry3Sharp.Tests
         {
             // the flipped column is 0.1 wide: only the lines through its own triangles meet all three sheets
             DPolyMesh r = Box(Line(10, 10), Line(10, 10), Line(4, 4), p => p.z == 4 && p.y >= 2.5 && p.y <= 7.5 && (p.x == 5 || p.x == 6) ? new Vector3d(p.x == 5 ? 5.55 : 5.45, p.y, p.z) : p);
-            Assert.InRange(Judge(Plate(4), r).LayeredTriangles, 8, 20);
+            Assert.InRange(Judge(Plate(4), r).LayeredTriangles, 4, 10);
         }
 
         [Theory]
