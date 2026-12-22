@@ -158,6 +158,9 @@ namespace g3
 					signs[vid] = invalidDist;
 			});
 
+			// a closed piece of two triangles on both sides of the plane is clipped first: its edges cannot be split
+			clip_two_triangle_pieces(ref signs);
+
 			HashSet<int> ZeroEdges = new HashSet<int>();
 			HashSet<int> ZeroVertices = new HashSet<int>();
 			HashSet<int> OnCutEdges = new HashSet<int>();
@@ -260,6 +263,73 @@ namespace g3
 		} // Cut()
 
 
+
+        // Two triangles on the same three vertices (a closed piece without volume): splitting one of their edges would leave two
+        // edges between the new vertex and the third one, so SplitEdge refuses. Where such a piece crosses the plane, both
+        // triangles are replaced by its part on the kept side, again closed, so it adds no cut loop. The new vertices are on the
+        // plane: their entries in signs are 0.
+        void clip_two_triangle_pieces(ref double[] signs)
+        {
+            var pieces = new List<Index2i>();
+            foreach (int tid in Mesh.TriangleIndices()) {
+                // (two shared edges mean the same three vertices, so the third edge is shared too)
+                Index3i nb = Mesh.GetTriNeighbourTris(tid);
+                if (nb.a > tid && nb.a == nb.b
+                        && (CutFaceSet == null || CutFaceSet.IsSelected(tid) || CutFaceSet.IsSelected(nb.a)))
+                    pieces.Add(new Index2i(tid, nb.a));
+            }
+
+            foreach (Index2i piece in pieces) {
+                Index3i t = Mesh.GetTriangle(piece.a);
+                Vector3d f = new Vector3d(signs[t.a], signs[t.b], signs[t.c]);
+                if (!(Math.Min(f.x, Math.Min(f.y, f.z)) < 0 && Math.Max(f.x, Math.Max(f.y, f.z)) > 0))
+                    continue;
+
+                // the polygon on the kept side, 3 or 4 corners in the order of the first triangle
+                var p = new List<int>(4);
+                for (int j = 0; j < 3; ++j) {
+                    int k = (j + 1) % 3;
+                    if (f[j] <= 0)
+                        p.Add(t[j]);
+                    if ((f[j] < 0 && f[k] > 0) || (f[j] > 0 && f[k] < 0)) {
+                        int vid = append_between(t[j], t[k], f[j] / (f[j] - f[k]));
+                        if (vid >= signs.Length)
+                            Array.Resize(ref signs, Mesh.MaxVertexID);
+                        signs[vid] = 0;
+                        p.Add(vid);
+                    }
+                }
+
+                int g0 = Mesh.GetTriangleGroup(piece.a), g1 = Mesh.GetTriangleGroup(piece.b);
+                Mesh.RemoveTriangle(piece.a, false, false);
+                Mesh.RemoveTriangle(piece.b, false, false);
+                if (p.Count == 3) {
+                    Mesh.AppendTriangle(p[0], p[1], p[2], g0);
+                    Mesh.AppendTriangle(p[0], p[2], p[1], g1);
+                } else {
+                    // the other diagonal on the back, so that no edge gets more than two triangles
+                    Mesh.AppendTriangle(p[0], p[1], p[2], g0);
+                    Mesh.AppendTriangle(p[0], p[2], p[3], g0);
+                    Mesh.AppendTriangle(p[1], p[0], p[3], g1);
+                    Mesh.AppendTriangle(p[1], p[3], p[2], g1);
+                }
+            }
+        }
+
+        // a new vertex at parameter t between the vertices a and b, with their attributes
+        int append_between(int a, int b, double t)
+        {
+            NewVertexInfo u = Mesh.GetVertexAll(a), w = Mesh.GetVertexAll(b);
+            float s = (float)t;
+            u.v = (1 - t) * u.v + t * w.v;
+            if (u.bHaveN)
+                u.n = ((1 - s) * u.n + s * w.n).Normalized;
+            if (u.bHaveC)
+                u.c = (1 - s) * u.c + s * w.c;
+            if (u.bHaveUV)
+                u.uv = (1 - s) * u.uv + s * w.uv;
+            return Mesh.AppendVertex(u);
+        }
 
         // |a - b| > tol. In squares where neither overflows (as upstream); else from the half difference scaled by its largest component
         // (coordinates beyond about 1e154: tol2 or the squared length is infinite, and every edge was collapsed)

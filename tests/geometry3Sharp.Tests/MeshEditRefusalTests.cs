@@ -8,7 +8,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// Mesh edits that returned Ok and left a broken mesh (MergeEdges at a flipped neighbour, SplitEdge and FlipEdge on a
-    /// closed two-triangle piece), and ConvexHull2 / ContMinBox2 with epsilon 0.
+    /// closed two-triangle piece, which MeshPlaneCut clips as a whole), and ConvexHull2 / ContMinBox2 with epsilon 0.
     /// </summary>
     public class MeshEditRefusalTests
     {
@@ -125,6 +125,115 @@ namespace geometry3Sharp.Tests
             for (int i = 0; i < 5; ++i)
                 r.BasicRemeshPass();
             Assert.True(Valid(m));
+        }
+
+        /// <summary>
+        /// A closed sphere (3458 vertices) and, beside it, a two-triangle piece with corners at (x0,3,0), (x1,3,0), (x2,4,0):
+        /// area 1 per side, in group 100 and 101.
+        /// </summary>
+        static DMesh3 SphereAndPiece(Similarity sim, double x0, double x1, double x2, bool piece = true)
+        {
+            DMesh3 m = DegenerateFamilies.Sphere(25);
+            m.EnableTriangleGroups();
+            if (piece) {
+                int a = m.AppendVertex(new Vector3d(x0, 3, 0)), b = m.AppendVertex(new Vector3d(x1, 3, 0)), c = m.AppendVertex(new Vector3d(x2, 4, 0));
+                m.AppendTriangle(a, b, c, 100);
+                m.AppendTriangle(a, c, b, 101);
+            }
+            foreach (int vid in m.VertexIndices().ToArray())
+                m.SetVertex(vid, sim.Apply(m.GetVertex(vid)));
+            return m;
+        }
+
+        static MeshPlaneCut CutAtX0(DMesh3 m, Similarity sim) =>
+            new MeshPlaneCut(m, sim.Apply(Vector3d.Zero), sim.ApplyDirection(Vector3d.AxisX));
+
+        static double Area(DMesh3 m, int group) => m.TriangleIndices().Where(t => m.GetTriangleGroup(t) == group).Sum(t => m.GetTriArea(t));
+
+        [Theory]
+        [InlineData(-1, 1, -0.5, 4, 2.0 / 3)]  // one corner beyond the plane: four corners stay
+        [InlineData(-1, 1, 0.5, 2, 1.0 / 3)]   // two corners beyond: three stay
+        [InlineData(1, -1, 0.5, 2, 1.0 / 3)]
+        [InlineData(-1, 1, 0, 2, 0.5)]         // one corner on the plane
+        public void PlaneCut_TwoTrianglePieceAcrossThePlane_IsClipped(double x0, double x1, double x2, int triangles, double kept)
+        {
+            foreach (Similarity sim in Similarity.All()) {
+                DMesh3 alone = SphereAndPiece(sim, x0, x1, x2, false);
+                MeshPlaneCut reference = CutAtX0(alone, sim);
+                Assert.True(reference.Cut());
+
+                DMesh3 m = SphereAndPiece(sim, x0, x1, x2);
+                MeshPlaneCut cut = CutAtX0(m, sim);
+                Assert.True(cut.Cut());
+                Assert.True(Valid(m), sim.Name);
+                Assert.Equal(reference.CutLoops.Count, cut.CutLoops.Count);
+                Assert.Equal(reference.CutLoops[0].VertexCount, cut.CutLoops[0].VertexCount);
+                Assert.Empty(cut.CutSpans);
+                Assert.Equal(alone.TriangleCount + triangles, m.TriangleCount);
+                double scale = sim.Scale * sim.Scale;
+                Assert.Equal(kept, Area(m, 100) / scale, 6);
+                Assert.Equal(kept, Area(m, 101) / scale, 6);
+                double slack = 64 * sim.Resolution(4);
+                foreach (int vid in m.VertexIndices())
+                    Assert.True(sim.Inverse(m.GetVertex(vid)).x <= slack, sim.Name);
+
+                // the piece is closed as before, and only the sphere is left open along the cut
+                Assert.All(m.EdgeIndices().Where(m.IsBoundaryEdge), e => Assert.True(sim.Inverse(m.GetVertex(m.GetEdgeV(e).a)).y < 2));
+                Assert.True(cut.FillHoles());
+                Assert.True(m.IsClosed());
+                Assert.True(Valid(m), sim.Name);
+            }
+        }
+
+        [Fact]
+        public void PlaneCut_TwoTrianglePiece_AttributesAreInterpolated()
+        {
+            DMesh3 m = TwoTrianglePiece(Similarity.Identity, new[] { 0, 1, 2 });
+            m.EnableVertexUVs(Vector2f.Zero);
+            m.EnableVertexColors(Vector3f.Zero);
+            m.EnableVertexNormals(Vector3f.AxisZ);
+            m.SetVertexUV(1, new Vector2f(8, 0));
+            m.SetVertexColor(1, new Vector3f(1, 0, 0));
+            m.SetVertexNormal(0, Vector3f.AxisZ);
+            m.SetVertexNormal(1, Vector3f.AxisX);
+            Assert.True(new MeshPlaneCut(m, new Vector3d(1, 0, 0), Vector3d.AxisX).Cut());
+            Assert.True(Valid(m));
+            int v = m.VertexIndices().Single(i => m.GetVertex(i).Distance(new Vector3d(1, 0, 0)) < 1e-9);
+            Assert.Equal(new Vector2f(2, 0), m.GetVertexUV(v));
+            Assert.Equal(new Vector3f(0.25f, 0, 0), m.GetVertexColor(v));
+            Assert.True(m.GetVertexNormal(v).Distance(new Vector3f(1, 0, 3).Normalized) < 1e-6f);
+        }
+
+        [Fact]
+        public void PlaneCut_TwoTrianglePiece_OutsideTheCutFaceSetIsKept()
+        {
+            foreach (bool selected in new[] { false, true }) {
+                DMesh3 m = SphereAndPiece(Similarity.Identity, -1, 1, 0.5);
+                var faces = new MeshFaceSelection(m);
+                foreach (int tid in m.TriangleIndices())
+                    if (m.GetTriangleGroup(tid) != 100 && m.GetTriangleGroup(tid) != 101)
+                        faces.Select(tid);
+                    else if (selected && m.GetTriangleGroup(tid) == 101)
+                        faces.Select(tid);
+                var cut = CutAtX0(m, Similarity.Identity);
+                cut.CutFaceSet = faces;
+                Assert.True(cut.Cut());
+                Assert.True(Valid(m));
+                Assert.Equal(selected ? 1.0 / 3 : 1.0, Area(m, 100), 6);
+            }
+        }
+
+        [Fact]
+        public void PlaneCut_TwoTrianglePieceOnOneSide_IsNotTouched()
+        {
+            DMesh3 kept = TwoTrianglePiece(Similarity.Identity, new[] { 0, 1, 2 });
+            string before = Triangles(kept);
+            Assert.True(new MeshPlaneCut(kept, new Vector3d(4, 0, 0), Vector3d.AxisX).Cut());
+            Assert.Equal(before, Triangles(kept));
+            Assert.Equal(3, kept.VertexCount);
+            DMesh3 removed = TwoTrianglePiece(Similarity.Identity, new[] { 0, 1, 2 });
+            Assert.True(new MeshPlaneCut(removed, new Vector3d(0, 0, 0), Vector3d.AxisX).Cut());
+            Assert.Equal(0, removed.TriangleCount);
         }
 
         static readonly Vector2d[] Rectangle = {
