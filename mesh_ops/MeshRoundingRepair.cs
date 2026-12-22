@@ -173,7 +173,7 @@ namespace g3
         /// and never removed (in no edit: a contraction keeps it at its position, a strip zip, a vertex removal and the separation
         /// of false contacts leave it alone), also where the coordinates are coarse. Tiny components are not removed: set
         /// RemoveTinyComponents to false with it (Apply does not remove any while FixedVertexF would lose a vertex). Without it
-        /// FixedVertexF is a preference. (AllowZeroVolumePocketRemoval merges the end a of a zero-length edge into its twin b at the same position: a fixed vertex a vanishes, its position stays, and a vertex that only the removed fold used vanishes with it; an edge of LockedEdges or RuleLockedEdges at a or in a removed back-to-back pair refuses the merge.) More defects can remain than without it (counted as usual).
+        /// FixedVertexF is a preference. (AllowZeroVolumePocketRemoval merges the end a of a zero-length edge into its twin b at the same position, a fixed a only into a fixed b: a vanishes, its position stays, and a vertex that only the removed fold used vanishes with it; an edge of LockedEdges or RuleLockedEdges at a or in a removed back-to-back pair refuses the merge.) More defects can remain than without it (counted as usual).
         /// </summary>
         public bool FixedHard = false;
         /// <summary>
@@ -5580,6 +5580,9 @@ namespace g3
         // (AllowZeroVolumePocketRemoval) merge the end a of the zero-length edge a-b into b; see the option
         bool try_merge_zero_length(int a, int b)
         {
+            // (FixedHard holds vertex ids: a free b in the place of a fixed a could be moved by a later edit)
+            if (hard_fixed(a) && hard_fixed(b) == false)
+                return false;
             if (LockedEdges != null || RuleLockedEdges != null) {
                 foreach (int x in Mesh.VtxVerticesItr(a))
                     if ((LockedEdges != null && LockedEdges.Contains(LockedKey(a, x))) || (RuleLockedEdges != null && RuleLockedEdges.Contains(LockedKey(a, x))))

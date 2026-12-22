@@ -181,5 +181,24 @@ namespace geometry3Sharp.Tests
             Assert.True(m.FindEdge(twin, neighbour) >= 0);
             Assert.True(m.IsClosed());
         }
+
+        // the free twin cannot go (the lock), and the fixed one is not given up for it: a free vertex in its place could be moved later
+        [Theory]
+        [InlineData(V1, 2, V2)]
+        [InlineData(V2, 4, V1)]
+        public void ALockAtTheFreeTwin_KeepsTheFixedOneToo(int free, int neighbour, int isFixed)
+        {
+            DMesh3 m = Fold(Similarity.Identity);
+            string before = Key(m);
+            Vector3d at = m.GetVertex(isFixed);
+            MeshRoundingRepair r = Repair(m, true, v => v != free, new HashSet<long> { MeshRoundingRepair.LockedKey(free, neighbour) });
+            Assert.Equal(0, r.ZeroLengthEdgesMerged);
+            Assert.True(m.IsVertex(isFixed));
+            Assert.True(m.FindEdge(free, neighbour) >= 0);
+            Assert.Equal(before, Key(m));
+            Assert.Equal(at, m.GetVertex(isFixed));
+            // (a move of the free one opens the fold instead)
+            Assert.Equal(0, r.RemainingIntersections);
+        }
     }
 }

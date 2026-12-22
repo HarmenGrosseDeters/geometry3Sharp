@@ -993,6 +993,8 @@ RULE_METHODS = [
 MERGE_METHODS = [
     ('bool try_merge_zero_length(', """bool try_merge_zero_length(int a, int b)
         {
+            if (hard_fixed(a) && hard_fixed(b) == false)
+                return false;
             if (LockedEdges != null || RuleLockedEdges != null) {
                 foreach (int x in Mesh.VtxVerticesItr(a))
                     if ((LockedEdges != null && LockedEdges.Contains(LockedKey(a, x))) || (RuleLockedEdges != null && RuleLockedEdges.Contains(LockedKey(a, x))))
