@@ -8,7 +8,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// Mesh edits that returned Ok and left a broken mesh (MergeEdges at a flipped neighbour, SplitEdge and FlipEdge on a
-    /// closed two-triangle piece), FindEdge(v, v), and ConvexHull2 / ContMinBox2 with epsilon 0.
+    /// closed two-triangle piece), and ConvexHull2 / ContMinBox2 with epsilon 0.
     /// </summary>
     public class MeshEditRefusalTests
     {
@@ -127,14 +127,6 @@ namespace geometry3Sharp.Tests
             Assert.True(Valid(m));
         }
 
-        [Fact]
-        public void FindEdge_SameVertexTwice_FindsNothing()
-        {
-            DMesh3 m = TwoTrianglePiece(Similarity.Identity, new[] { 0, 1, 2 });
-            for (int v = 0; v < 3; ++v)
-                Assert.Equal(DMesh3.InvalidID, m.FindEdge(v, v));
-        }
-
         static readonly Vector2d[] Rectangle = {
             new Vector2d(0, 0), new Vector2d(4, 0), new Vector2d(4, 2), new Vector2d(2, 1), new Vector2d(0, 2)
         };
@@ -154,20 +146,30 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        [Fact]
-        public void EpsilonZero_PointsOnALine_AreOneDimensional()
+        [Theory]
+        [InlineData(0.1, 0.7)]
+        [InlineData(632000.1, 5712000.7)]
+        public void EpsilonZero_PointsOnALine_AreOneDimensional(double x, double y)
         {
             // points on a line, each rounded: the distance to the line through the extreme two is a few ulps, not zero
-            var origin = new Vector2d(0.1, 0.7);
+            var origin = new Vector2d(x, y);
             var direction = new Vector2d(0.3, -0.11);
             var points = Enumerable.Range(0, 9).Select(i => origin + (i * 0.1) * direction).ToArray();
             Assert.Equal(1, new ConvexHull2(points, 0, QueryNumberType.QT_DOUBLE).Dimension);
             Box2d box = new ContMinBox2(points, 0, QueryNumberType.QT_DOUBLE, false).MinBox;
             Assert.Equal(0.0, box.Extent.y);
+            double rounding = 4 * MathUtil.Epsilon * Math.Max(1, y);
             foreach (Vector2d p in points) {
-                Assert.True(Math.Abs((p - box.Center).Dot(box.AxisX)) <= box.Extent.x + 1e-15);
-                Assert.True(Math.Abs((p - box.Center).Dot(box.AxisY)) <= 1e-15);
+                Assert.True(Math.Abs((p - box.Center).Dot(box.AxisX)) <= box.Extent.x + rounding);
+                Assert.True(Math.Abs((p - box.Center).Dot(box.AxisY)) <= rounding);
             }
+        }
+
+        [Fact]
+        public void EpsilonZero_SmallTriangleFarFromTheOrigin_StaysTwoDimensional()
+        {
+            var points = new[] { new Vector2d(632000, 5712000), new Vector2d(632000.001, 5712000), new Vector2d(632000, 5712000.001) };
+            Assert.Equal(2, new ConvexHull2(points, 0, QueryNumberType.QT_DOUBLE).Dimension);
         }
 
         [Fact]

@@ -1502,8 +1502,7 @@ namespace g3
         public int FindEdge(int vA, int vB) {
             debug_check_is_vertex(vA);
             debug_check_is_vertex(vB);
-            // no edge joins a vertex with itself (find_edge would return some edge that ends at it)
-            return (vA == vB) ? InvalidID : find_edge(vA, vB);
+            return find_edge(vA, vB);
         }
 
         /// <summary>

@@ -430,10 +430,16 @@ namespace g3
                 }
             }
 
-            // (epsilon 0 asks for exact collinearity; points on one line still miss it by the rounding of the direction, and a
-            // hull of such a set as two-dimensional is wrong, so a few ulps of the range count as zero)
-            double tolerance = (epsilon > 0) ? epsilon : 16 * MathUtil.Epsilon;
-            if (maxDistance < tolerance * info.mMaxRange) {
+            // (epsilon 0 asks for exact collinearity; points on one line still miss it by the rounding of their coordinates
+            // and of the direction, and a hull of such a set as two-dimensional is wrong, so a few units of the largest
+            // coordinate count as zero; the range is at most twice that coordinate)
+            double threshold = epsilon * info.mMaxRange;
+            if (epsilon == 0) {
+                double maxAbs = Math.Max(Math.Max(Math.Abs(info.mMin.x), Math.Abs(info.mMax.x)),
+                    Math.Max(Math.Abs(info.mMin.y), Math.Abs(info.mMax.y)));
+                threshold = 8 * MathUtil.Epsilon * maxAbs;
+            }
+            if (maxDistance < threshold) {
                 info.mDimension = 1;
                 info.mExtreme[2] = info.mExtreme[1];
                 return;
