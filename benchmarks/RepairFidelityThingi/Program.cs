@@ -97,11 +97,14 @@ static class Program
             string pid = row["id"].ToString();
             bool leaky = pid == "101952" || pid == "163739";
             // how often does the size jump today: 3 settings, alpha and offset times (1 + e), off and guarded; counts and hashes only
+            for (int warm = 0; warm < 12; ++warm) new MeshAlphaWrap(mesh) { RelativeAlpha = 20, RelativeOffset = 600, GuardNarrowPassages = warm % 2 == 1 }.Compute();
+            foreach (int warm in new[] { 0, 1, 0, 1 }) new MeshAlphaWrap(mesh) { RelativeAlpha = 100, RelativeOffset = 1000, GuardNarrowPassages = warm == 1 }.Compute();
             foreach (var (nm, ra, ro) in new[] { ("a20", 20.0, 600.0), ("a100", 100.0, 1000.0), ("a300", 300.0, 3000.0) })
-                foreach (int guard in new[] { 0, 1 }) {
-                    int ei = 0;
-                    foreach (double e in new[] { 0, 4.5e-16, 1e-9, 1e-6, 1e-3 }) {
-                        string k = nm + (guard == 0 ? "_off_" : "_on_") + "e" + ei++ + "_";
+                for (int ei = 0; ei < 5; ++ei) {
+                    double e = new[] { 0, 4.5e-16, 1e-9, 1e-6, 1e-3 }[ei];
+                    // (times: warm-up before, then off/on in alternating order)
+                    foreach (int guard in ei % 2 == 0 ? new[] { 0, 1 } : new[] { 1, 0 }) {
+                        string k = nm + (guard == 0 ? "_off_" : "_on_") + "e" + ei + "_";
                         var w = new MeshAlphaWrap(mesh) { RelativeAlpha = ra / (1 + e), RelativeOffset = ro / (1 + e), GuardNarrowPassages = guard != 0 };
                         var sww = Stopwatch.StartNew(); bool okw = w.Compute();
                         row[k + "ms"] = Math.Round(sww.Elapsed.TotalMilliseconds, 1);
