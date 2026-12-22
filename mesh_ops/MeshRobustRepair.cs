@@ -134,6 +134,15 @@ namespace gs
         /// exact result keeps the input's surface. Only with MinVolumeIoU &gt; 0.
         /// </summary>
         public bool RawInputReference = false;
+        // PROBE (#3248): inside-out open parts are reversed in the reference of the volume checks (MeshRobustRepairOpenParts)
+        internal bool ReadInsideOutOpenParts = false;
+        internal MeshRobustRepairOpenParts.Counts OpenPartCounts;
+        DMesh3 open_parts_outward(DMesh3 m)
+        {
+            if (ReadInsideOutOpenParts == false || m == null || m.TriangleCount == 0) return m;
+            OpenPartCounts = new MeshRobustRepairOpenParts.Counts();
+            return MeshRobustRepairOpenParts.Reversed(m, OpenPartCounts) ?? m;
+        }
         /// <summary>
         /// also a result that lost a connected component of the input (MeshRepairMetrics.LostComponents: a part too small
         /// for the volume IoU, eg a screw of an assembly) is treated like one whose volume differs ("parts of the input lost").
@@ -1871,7 +1880,8 @@ namespace gs
             // disagree in orientation (#1548), else the input itself
             // (the welded copy of apply_reported, if Mesh is still the mesh it took it from; a pass-through of parts repairs another mesh)
             DMesh3 reference = (givenFor == Mesh && givenStamp == Mesh.ShapeTimestamp)
-                ? (givenWelded != null ? oriented_copy(givenWelded) : input) : OrientedReference(input) ?? input;
+                ? (givenWelded != null ? oriented_copy(open_parts_outward(givenWelded)) : open_parts_outward(input))
+                : ReadInsideOutOpenParts ? open_parts_reference(input) : OrientedReference(input) ?? input;
             // (RawInputReference: the checks against this attempt's reference judge against this attempt's own input copy; a pass-through of parts
             // repairs another mesh, the repaired rest, which is judged against its own copy, not the whole input)
             rawReferenceSolid = null;
@@ -2418,6 +2428,12 @@ namespace gs
         internal DMesh3 givenFor;
         internal bool coreInputWasGiven;      // (the first apply_core ran on the mesh that givenWelded was taken from: a retry must give its reference the same way)
         int givenStamp;
+
+        DMesh3 open_parts_reference(DMesh3 input)
+        {
+            DMesh3 welded = WeldedOriented(input);
+            return welded == null ? open_parts_outward(input) : WindingContouring.OrientedCopy(open_parts_outward(welded));
+        }
 
         internal static DMesh3 OrientedReference(DMesh3 input)
         {

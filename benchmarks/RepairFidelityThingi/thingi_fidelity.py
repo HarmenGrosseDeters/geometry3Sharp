@@ -31,13 +31,10 @@ def plan(out, count, max_tris, mode, shard, shards, ids=None):
     tris = {k: n for k, n, _ in tp.read_selfint()}
     pool = seeded([k for k in tris if tris[k] <= max_tris], SEED)
     if ids:      # (a list of models: all of them, in the order given, whatever count and max_tris say)
-        unknown = [k for k in ids if k not in tris]
-        if unknown:
-            sys.exit(f"ids not in selfint_models.csv: {unknown}")
-        pool = list(ids)
+        pool = list(ids)     # PROBE (never merged): also models outside selfint_models.csv
     if count > 0:
         pool = pool[:count]
-    cases = [{"case": f"{k}-{mode}", "id": k, "mode": mode, "tris": tris[k]} for k in pool[shard::shards]]
+    cases = [{"case": f"{k}-{mode}", "id": k, "mode": mode, "tris": tris.get(k, 0)} for k in pool[shard::shards]]
     with open(out, "w") as w:
         for c in cases:
             w.write(json.dumps(c) + "\n")

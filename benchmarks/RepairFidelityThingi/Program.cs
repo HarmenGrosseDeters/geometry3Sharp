@@ -28,6 +28,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Text.Json;
+using System.Linq;
 using g3;
 using gs;
 
@@ -89,6 +90,151 @@ static class Program
             Emit(row, "probe");
             return 0;
         }
+        try {
+            // PROBE (never merged): MeshRobustRepair with RawInputReference off and on, same process; measures only where the outputs differ
+            var arms = new Dictionary<string, DMesh3>();
+            var hashes = new Dictionary<string, string>();
+            foreach (string arm in new[] { "off", "on" }) {
+                var r = new MeshRobustRepair(new DMesh3(mesh)) { SafeRounding = rounding, ReadInsideOutOpenParts = arm == "on", MeasureLostArea = true };
+                var t = Stopwatch.StartNew();
+                bool rok = r.Apply();
+                row[arm + "_ms"] = t.ElapsedMilliseconds;
+                row[arm + "_ok"] = rok;
+                row[arm + "_path"] = r.ResultPath.ToString();
+                row[arm + "_reason"] = Head(r.ResultReason);
+                row[arm + "_exact_reason"] = Head(r.ExactResolveReason);
+                var res = r.Mesh;
+                row[arm + "_tris"] = res?.TriangleCount ?? 0;
+                if (arm == "on" && r.OpenPartCounts != null) {
+                    var pc = r.OpenPartCounts;
+                    row["op_open"] = pc.Open; row["op_outward"] = pc.Outward; row["op_inward"] = pc.Inward; row["op_neither"] = pc.Neither; row["op_enclosed"] = pc.Enclosed; row["op_reversed"] = pc.Reversed;
+                    double at = pc.InwardArea + pc.OutwardArea + pc.NeitherArea;
+                    row["op_inward_area"] = at > 0 ? pc.InwardArea / at : 0; row["op_neither_area"] = at > 0 ? pc.NeitherArea / at : 0;
+                }
+                row[arm + "_lost"] = r.LostAreaShare; row[arm + "_lost_outside"] = r.LostOutsideShare; row[arm + "_lost_max"] = r.LostAreaMaxDistance / diag;
+                row[arm + "_not_clean"] = res == null || res.TriangleCount == 0 ? "empty" : Head(MeshRobustRepair.NotCleanReason(res, true));
+                hashes[arm] = rok + " " + r.ResultPath + " " + Hash(res);
+                arms[arm] = res;
+                if (res != null && res.TriangleCount > 0) Stray(row, arm, res);
+                Console.Error.WriteLine("apply_done " + arm + " ms=" + t.ElapsedMilliseconds);
+            }
+            bool same = hashes["off"] == hashes["on"];
+            row["same"] = same;
+            if (!same)
+                foreach (string arm in new[] { "off", "on" }) {
+                    var res = arms[arm];
+                    if (res == null || res.TriangleCount == 0) continue;
+                    var m = new Dictionary<string, object>();
+                    Measure(m, mesh, res, diag, budget);
+                    row[arm + "_measures"] = m;
+                }
+            if (!same) Classify(row, mesh, arms["off"], arms["on"], diag);
+            Emit(row, "ab");
+            return 0;
+        } catch (Exception e) {
+            row["error"] = Head(e.GetType().Name + ": " + e.Message);
+            Emit(row, "exception");
+            return 0;
+        }
+    }
+
+    // where the input surface lies that a result does not come near (further than 1 % of the diagonal): classed by the winding number of the input
+    // (oriented per component) on both sides ("boundary": solid on exactly one side; "internal": solid on both; "sheet": on neither; "half": open sheet),
+    // by the result's winding number there ("buried": inside the result's solid), and by its input component (open, area share)
+    static void Classify(Dictionary<string, object> row, DMesh3 mesh, DMesh3 off, DMesh3 on, double diag)
+    {
+        var rf = new DMesh3(mesh);
+        new MeshRepairOrientation(rf).OrientComponents();
+        if (MeshMeasurements.VolumeArea(rf, rf.TriangleIndices(), rf.GetVertex).x < 0) rf.ReverseOrientation(false);
+        var tr = new DMeshAABBTree3(rf, true);
+        var ta = new DMeshAABBTree3(off, true);
+        var tb = new DMeshAABBTree3(on, true);
+        var comps = new MeshConnectedComponents(rf); comps.FindConnectedT();
+        var compOf = new int[rf.MaxTriangleID];
+        var compOpen = new bool[comps.Count]; var compArea = new double[comps.Count];
+        double total = 0;
+        var tids = new List<int>(); var cum = new List<double>();
+        for (int c = 0; c < comps.Count; ++c)
+            foreach (int t in comps[c].Indices) {
+                compOf[t] = c;
+                Index3i e = rf.GetTriEdges(t);
+                if (rf.IsBoundaryEdge(e.a) || rf.IsBoundaryEdge(e.b) || rf.IsBoundaryEdge(e.c)) compOpen[c] = true;
+                double a = rf.GetTriArea(t); compArea[c] += a; total += a;
+                tids.Add(t); cum.Add(total);
+            }
+        var rnd = new Random(7);
+        const int N = 40000;
+        double tau = 0.01 * diag, eps = 1e-5 * diag;
+        foreach (var arm in new[] { ("off", ta), ("on", tb) }) {
+            rnd = new Random(7);
+            var n = new Dictionary<string, int> { { "lost", 0 }, { "boundary", 0 }, { "internal", 0 }, { "sheet", 0 }, { "half", 0 }, { "buried", 0 }, { "open_comp", 0 }, { "small_comp", 0 }, { "boundary_outside", 0 } };
+            for (int s = 0; s < N; ++s) {
+                int k = cum.BinarySearch(rnd.NextDouble() * total); if (k < 0) k = ~k; if (k >= tids.Count) k = tids.Count - 1;
+                int t = tids[k];
+                double r1 = Math.Sqrt(rnd.NextDouble()), r2 = rnd.NextDouble();
+                Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero; rf.GetTriVertices(t, ref a, ref b, ref c);
+                Vector3d q = (1 - r1) * a + r1 * (1 - r2) * b + r1 * r2 * c;
+                int near = arm.Item2.FindNearestTriangle(q);
+                var d = MeshQueries.TriangleDistance(arm.Item2.Mesh, near, q);
+                if (Math.Sqrt(d.DistanceSquared) <= tau) continue;
+                n["lost"]++;
+                Vector3d nv = rf.GetTriNormal(t);
+                double wo = tr.FastWindingNumber(q + eps * nv), wi = tr.FastWindingNumber(q - eps * nv);
+                double lo = Math.Min(wo, wi), hi = Math.Max(wo, wi);
+                string cls = lo < 0.25 && hi > 0.75 ? "boundary" : lo > 0.75 ? "internal" : hi < 0.25 ? "sheet" : "half";
+                n[cls]++;
+                bool buried = arm.Item2.FastWindingNumber(q) > 0.5;
+                if (buried) n["buried"]++;
+                if (cls == "boundary" && !buried) n["boundary_outside"]++;
+                if (compOpen[compOf[t]]) n["open_comp"]++;
+                if (compArea[compOf[t]] < 0.01 * total) n["small_comp"]++;
+            }
+            foreach (var kv in n) row[arm.Item1 + "_far_" + kv.Key] = (double)kv.Value / N;
+        }
+    }
+
+    static string Hash(DMesh3 m)
+    {
+        if (m == null) return "null";
+        ulong h = 1469598103934665603UL;
+        void Add(long v) { h = (h ^ (ulong)v) * 1099511628211UL; }
+        foreach (int tid in m.TriangleIndices()) {
+            var t = m.GetTriangle(tid);
+            for (int j = 0; j < 3; ++j) {
+                var v = m.GetVertex(t[j]);
+                Add(BitConverter.DoubleToInt64Bits(v.x)); Add(BitConverter.DoubleToInt64Bits(v.y)); Add(BitConverter.DoubleToInt64Bits(v.z));
+            }
+        }
+        return m.TriangleCount + ":" + h.ToString("x16");
+    }
+
+    // closed components of negative volume: "stray" (inside-out in empty space: the whole mesh's winding number just inside them is below -0.5) against
+    // cavities of a solid (about 0). The point is the centroid of a triangle moved along its normal (into the region an inside-out shell encloses), majority of 5
+    static void Stray(Dictionary<string, object> row, string arm, DMesh3 m)
+    {
+        var cc = new MeshConnectedComponents(m); cc.FindConnectedT();
+        double diag = MeshRepairMetrics.TriangleBounds(m).DiagonalLength, pos = 0, neg = 0, stray = 0;
+        int nneg = 0, nstray = 0;
+        DMeshAABBTree3 tree = null;
+        foreach (var comp in cc.Components) {
+            double v = MeshMeasurements.VolumeArea(m, comp.Indices, m.GetVertex).x;
+            if (v >= 0) { pos += v; continue; }
+            ++nneg; neg -= v;
+            if (tree == null) tree = new DMeshAABBTree3(m, true);
+            int votes = 0;
+            for (int k = 0; k < 5; ++k) {
+                int tid = comp.Indices[(int)((long)comp.Indices.Length * k / 5)];
+                var p = m.GetTriCentroid(tid) + 1e-7 * diag * m.GetTriNormal(tid);
+                if (tree.FastWindingNumber(p) < -0.5) ++votes;
+            }
+            if (votes >= 3) { ++nstray; stray -= v; }
+        }
+        row[arm + "_neg"] = nneg; row[arm + "_stray"] = nstray;
+        row[arm + "_neg_share"] = pos > 0 ? neg / pos : 0.0; row[arm + "_stray_share"] = pos > 0 ? stray / pos : 0.0;
+    }
+
+    static int Unused(string[] args, DMesh3 mesh, Dictionary<string, object> row, bool rounding, double diag, double budget, string id)
+    {
         try {
             var repair = new MeshRobustRepair(new DMesh3(mesh)) { SafeRounding = rounding };
             var sw = Stopwatch.StartNew();
