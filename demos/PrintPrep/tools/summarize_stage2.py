@@ -52,7 +52,7 @@ def main() -> int:
     print(f"- Manifest SHA-256: `{records[0]['manifest_sha256']}`")
     print()
 
-    cols = ["Pass", "Pass:ReducedWall", "Uncertified", "Fail", "Refused:TooThin", "Refused:NotResolved", "Refused:GridTooLarge", "Timeout", "Exception", "Skip"]
+    cols = ["Pass", "Pass:ReducedWall", "Unusable", "Uncertified", "Fail", "Refused:TooThin", "Refused:NotResolved", "Refused:GridTooLarge", "Timeout", "Exception", "Skip"]
     print("## Stage & Check Counts")
     print()
     print("| Metric | " + " | ".join(cols) + " |")
@@ -62,7 +62,6 @@ def main() -> int:
         ("Repair (upstream)", "repair_status"),
         ("Hollow (upstream)", "hollow_status"),
         ("Drain holes (ExactBool Diff)", "drain_status"),
-        ("Embossed text (ExactBool Union)", "text_status"),
         ("Reducer (PreventSI)", "reduce_status"),
         ("Toolpaths + C5 nesting", "toolpath_status"),
         ("Thin walls (InscribedSphere)", "wall_check_status"),
@@ -75,9 +74,7 @@ def main() -> int:
     print("## ExactQuantities Bracket Check")
     print()
     drain_br = [r["drain_vol_bracket_ok"] for r in records if r.get("drain_vol_bracket_ok") is not None]
-    text_br = [r["text_vol_bracket_ok"] for r in records if r.get("text_vol_bracket_ok") is not None]
     print(f"- Drain holes `[ExactVolumeMin, ExactVolumeMax]` vs `ExactVolumeOracle`: `{sum(drain_br)} / {len(drain_br)}` pass")
-    print(f"- Embossed text `[ExactVolumeMin, ExactVolumeMax]` vs `ExactVolumeOracle`: `{sum(text_br)} / {len(text_br)}` pass")
 
     print()
     print("## Timing Distribution (seconds)")
@@ -87,7 +84,6 @@ def main() -> int:
     for label, key in [
         ("Total", "total_seconds"),
         ("Drain holes", "drain_seconds"),
-        ("Embossed text", "text_seconds"),
         ("Reducer", "reduce_seconds"),
         ("Toolpaths", "toolpath_seconds"),
         ("Wall check", "wall_check_seconds"),

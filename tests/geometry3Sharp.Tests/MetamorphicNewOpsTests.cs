@@ -508,13 +508,14 @@ namespace geometry3Sharp.Tests
             var wall = Stopwatch.StartNew();
             int total = 0, produced = 0;
             for (int i = 0; i < 400 && wall.Elapsed.TotalMinutes < 6.0; ++i, ++total) {
+                if (!NightlyReplay.Wants(baseSeed + 200 + i)) continue;
                 string r = CheckToleranceScene(baseSeed + 200 + i, out bool ran, farAndScaled: i % 4 == 3);
                 if (ran) produced++;
                 if (r != "") failures.Add(r);
             }
             output.WriteLine($"{total} scenes, {produced} with a result, {wall.Elapsed.TotalSeconds:F0} s");
-            Assert.True(failures.Count == 0, $"ToleranceBandBoolean nightly base {baseSeed}: {failures.Count} failure(s):\n" + string.Join("\n", failures.Take(10)));
-            Assert.True(produced * 2 >= total, $"only {produced} of {total} scenes produced a result");
+            Assert.True(failures.Count == 0, $"ToleranceBandBoolean nightly base {baseSeed}: {failures.Count} failure(s):\n" + string.Join("\n", failures.Take(NightlyReplay.Shown)));
+            Assert.True(NightlyReplay.Active || produced * 2 >= total, $"only {produced} of {total} scenes produced a result");
         }
 
         // Nightly: the run is the check (rotating seeds, 600 stress scenes with a baseline run each, about 30 s, above the 10 s of the PR tier)
@@ -527,6 +528,7 @@ namespace geometry3Sharp.Tests
             var wall = Stopwatch.StartNew();
             int total = 0, escalatedCount = 0, refusedCount = 0, contactCount = 0;
             for (int i = 0; i < 600 && wall.Elapsed.TotalMinutes < 6.0; ++i, ++total) {
+                if (!NightlyReplay.Wants(baseSeed + 300 + i)) continue;
                 string r = CheckPartitionScene(baseSeed + 300 + i, out bool esc, out bool refused, out bool contact);
                 if (contact) contactCount++;
                 if (esc) escalatedCount++;
@@ -534,7 +536,7 @@ namespace geometry3Sharp.Tests
                 if (r != "") failures.Add(r);
             }
             output.WriteLine($"{total} scenes, {escalatedCount} escalated, {refusedCount} honest refusals, {contactCount} with a pinch or touching-cavity contact, {wall.Elapsed.TotalSeconds:F0} s");
-            Assert.True(failures.Count == 0, $"coupled escalation nightly base {baseSeed}: {failures.Count} failure(s):\n" + string.Join("\n", failures.Take(10)));
+            Assert.True(failures.Count == 0, $"coupled escalation nightly base {baseSeed}: {failures.Count} failure(s):\n" + string.Join("\n", failures.Take(NightlyReplay.Shown)));
         }
     }
 }

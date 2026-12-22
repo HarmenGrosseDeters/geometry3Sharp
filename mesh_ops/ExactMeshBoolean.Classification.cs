@@ -119,7 +119,7 @@ namespace g3
             leftOutEdges = CoverMesh != null ? new List<Index2i>[n] : null;
             double[] coplanarBoxes = coplanar_boxes();
             // (#1630: the sources that are walked; their pieces are not scanned one by one)
-            List<int> walks = CoplanarWalk && RegionClipping == false ? walked_sources(output) : null;
+            List<int> walks = CoplanarWalk ? walked_sources(output) : null;
             bool[] walked = null;
             if (walks != null && walks.Count > 0) {
                 walked = new bool[n];
@@ -684,7 +684,7 @@ namespace g3
                 while (e < n && output[e].Source == source)
                     ++e;
                 var src = arr.Triangles[source];
-                if (e - s >= CoplanarWalkMinPieces && src.Coplanar.Count >= CoplanarWalkMinCoplanar && src.Coplanar.Count > 0 && arr.EdgeLinesOf(source) != null) {
+                if (e - s >= CoplanarWalkMinPieces && src.Coplanar.Count >= CoplanarWalkMinCoplanar && src.Coplanar.Count > 0 && arr.EdgeLinesOf(source) != null && arr.HasGhostClips(source) == false) {
                     runs.Add(s);
                     runs.Add(e);
                 }
