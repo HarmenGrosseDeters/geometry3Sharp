@@ -31,7 +31,7 @@ public static class PartPreparation
         PrintableCheck.Result? asIs = null;
         if (repaired != null)
         {
-            part = SizeCorrection.Scaled(repaired, size / extent);
+            part = SizeCorrection.Clean(SizeCorrection.Scaled(repaired, size / extent));
             asIs = Judge(file, part);
             if (asIs.Printable) return Done(part, "Printable without a correction.");
             problem = Explain(asIs.Reason);
@@ -40,7 +40,7 @@ public static class PartPreparation
                 if (sizeMm == 0 || Extent(thick) <= sizeMm + SizeSlackMm) return Done(thick, Thickened(t.By));
                 // the part grew beyond the size: once more from a part that is smaller by as much
                 double less = (2 * sizeMm - Extent(thick)) / sizeMm;
-                DMesh3 smallerFile = SizeCorrection.Scaled(file, less), smaller = SizeCorrection.Scaled(part, less);
+                DMesh3 smallerFile = SizeCorrection.Scaled(file, less), smaller = SizeCorrection.Clean(SizeCorrection.Scaled(part, less));
                 if (Thicken(smallerFile, smaller, Judge(smallerFile, smaller)) is { Part: { } fits } f && Extent(fits) <= sizeMm + SizeSlackMm)
                     return Done(fits, Thickened(f.By));
             }
@@ -63,12 +63,12 @@ public static class PartPreparation
         if (sizeMm != 0)
             return new Result(false, null, size, problem + (larger is { Printable: true } ? $" It is printable at {Text(larger.NeededSizeMm)} mm." : ""));
         string scaledUp = $"Scaled up from {Text(size)} mm";
-        if (larger is { Printable: true })
-            return Done(SizeCorrection.Scaled(part!, larger.NeededSizeMm / size), $"{scaledUp}, because the walls are too thin at that size.");
+        if (larger is { Part: { } big })
+            return Done(big, $"{scaledUp}, because the walls are too thin at that size.");
         if (part != null && size < SizeCorrection.MaxSizeMm)
         {
             double scale = SizeCorrection.MaxSizeMm / size;
-            DMesh3 file200 = SizeCorrection.Scaled(file, scale), part200 = SizeCorrection.Scaled(part, scale);
+            DMesh3 file200 = SizeCorrection.Scaled(file, scale), part200 = SizeCorrection.Clean(SizeCorrection.Scaled(part, scale));
             if (Thicken(file200, part200, Judge(file200, part200)) is { Part: { } both } b)
                 return Done(both, $"{scaledUp}. {Thickened(b.By)}");
         }
@@ -94,7 +94,10 @@ public static class PartPreparation
         AxisAlignedBox3d b = part.GetBounds();
         var placed = new DMesh3(part);
         MeshTransforms.Translate(placed, new Vector3d(-b.Center.x, -b.Center.y, -b.Min.z));
-        return new Result(true, placed, b.MaxDim, message);
+        DMesh3 clean = SizeCorrection.Clean(placed);
+        if (clean != placed && !Judge(placed, clean).Printable)   // (against what was judged before it was moved)
+            return new Result(false, null, b.MaxDim, "The part is printable, but not any more after it was moved onto the bed.");
+        return new Result(true, clean, b.MaxDim, message);
     }
 
     private static string Thickened(string by) => by == "faces"
