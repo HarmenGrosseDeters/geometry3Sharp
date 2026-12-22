@@ -8,15 +8,12 @@ namespace geometry3Sharp.Tests
 {
     // (#2062) The Outward offset of a thin blade: a closed tetrahedron whose tip is two faces that fold back onto each other. Where its bottom faces are within CoplanarDotThreshold of each
     // other (1 - dot < 1e-10: a tip thinner than about 1.8e-6 of its length) they become one patch with the mean normal, which is no longer perpendicular to the creases of its own
-    // faces; for the top face against that patch (normals antiparallel within a few 1e-6) the bevel direction of the wedge is the direction of the tilt, the corner polyhedra of the rim
-    // vertices are dropped and the offset has a notch at each. That was refused late, by the verification of the result ("result vertex distance (0*d) ..."); it is now refused
-    // when the lost rim corner is detected, with a message that names the limit (ThinBladeRefusalText). The redesign of the sheet-rim corner that would
-    // make it succeed is left to #2062.
+    // faces; the bevel direction of the wedge was then the direction of that tilt, the corners of the rim were dropped, and the offset was refused. The joins at blades
+    // (docs/design/MITERED_BLADE_JOINS.md) take the direction from the edge and never drop a corner of a blade.
     public class MeshMiteredOffsetThinBladeTests
     {
-        // the documented refusal text and the coplanar threshold of the class, as test-local constants (the tests of this file use only the public API; the file
-        // MeshMiteredOffsetThinBladeRuleTests.cs asserts that they equal the library's internal ones)
-        internal const string ThinBladeRefusalText = "the offset of a thin blade is not supported: two faces that meet at an edge are antiparallel within 1e-4 (a tip dihedral below 1e-4 rad) and one of them is a patch of nearly coplanar faces (within CoplanarDotThreshold, 1.4e-5 rad), so the rim corner of the blade (at a vertex that is not in the middle of a straight tip) has no polyhedron and the offset would have a notch at its vertex; give the tip faces whose normals differ by more than 1.4e-5 rad (a tip thicker than about 1.8e-6 of its length), or merge the nearly coplanar faces of the tip into one beforehand";
+        // the coplanar threshold of the class, as a test-local constant (the tests of this file use only the public API; the file
+        // MeshMiteredOffsetThinBladeRuleTests.cs asserts that it equals the library's internal one)
         internal const double CoplanarDotThresholdValue = 1.0 - 1e-10;
 
         // thin tetrahedron: the edge (a, b), a third vertex c in the plane of the top face, and a fourth c2 a distance t below that plane (on the line b - c, so its side face is a sliver)
@@ -41,46 +38,46 @@ namespace geometry3Sharp.Tests
             Assert.True(op.Status == MeshMiteredOffset.OffsetStatus.Success, label + ": " + op.Status + " " + op.Error);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(op.Result, checkSelfIntersections: true));
             Assert.True(Invariance.Volume(op.Result) > Invariance.Volume(input), label);
-            var tree = new DMeshAABBTree3(input, true);
-            foreach (int v in op.Result.VertexIndices())
-            {
-                tree.FindNearestTriangleByClosestPoint(op.Result.GetVertex(v), out double dist);
-                Assert.True(dist >= 0.9 * d, label + ": vertex at " + dist / d + " d");
-            }
+            AssertNoNotch(op.Result, input, d, label);
         }
 
-        static void AssertRefused(MeshMiteredOffset op, string label)
+        // no point of the result is nearer than d to the input: every triangle sampled at its vertices, edges and inside (a notch at a blade has all its corners at d or on its walls)
+        internal static void AssertNoNotch(DMesh3 result, DMesh3 input, double d, string label, double lower = 0.999)
         {
-            Assert.Equal(MeshMiteredOffset.OffsetStatus.Failed, op.Status);
-            Assert.Equal(ThinBladeRefusalText, op.Error);
-            Assert.True(op.Result == null, label);
+            var tree = new DMeshAABBTree3(input, true);
+            const int n = 6;
+            foreach (int t in result.TriangleIndices())
+                for (int i = 0; i <= n; ++i)
+                    for (int j = 0; i + j <= n; ++j)
+                    {
+                        tree.FindNearestTriangleByClosestPoint(result.GetTriBaryPoint(t, i / (double)n, j / (double)n, (n - i - j) / (double)n), out double dist);
+                        Assert.True(dist >= lower * d, label + ": a point at " + dist / d + " d");
+                    }
         }
 
-        // thickness sweep: from 1e-5 on the offset succeeds with the whole contract, below it is refused with the documented reason, never a Success
+        // thickness sweep: the offset succeeds with the whole contract, down to a tip of 1e-11 of its length
         [Theory]
-        [InlineData(1e-2, true)]
-        [InlineData(1e-3, true)]
-        [InlineData(1e-4, true)]
-        [InlineData(1e-5, true)]
-        [InlineData(1e-6, false)]
-        [InlineData(1e-7, false)]
-        [InlineData(1e-8, false)]
-        [InlineData(1e-9, false)]
-        [InlineData(1e-10, false)]
-        [InlineData(1e-11, false)]
-        public void ThicknessSweep_SucceedsFromOneE5_BelowIsTheDocumentedRefusal(double t, bool succeeds)
+        [InlineData(1e-2)]
+        [InlineData(1e-3)]
+        [InlineData(1e-4)]
+        [InlineData(1e-5)]
+        [InlineData(1e-6)]
+        [InlineData(1e-7)]
+        [InlineData(1e-8)]
+        [InlineData(1e-9)]
+        [InlineData(1e-10)]
+        [InlineData(1e-11)]
+        public void ThicknessSweep_Succeeds(double t)
         {
             DMesh3 blade = Blade(t);
             Assert.True(blade.IsClosed());
-            var op = Run(blade, 0.05);
-            if (succeeds) AssertSucceeded(op, blade, 0.05, "t " + t);
-            else AssertRefused(op, "t " + t);
+            AssertSucceeded(Run(blade, 0.05), blade, 0.05, "t " + t);
         }
 
-        // the boundary is the coplanar threshold: the two bottom faces are one patch where 1 - dot(n1, n2) <= 1 - CoplanarDotThreshold; find the thickness by bisection and
-        // test 5 % below and above it (the faces' normals differ by 1.4e-5 rad there)
+        // the coplanar threshold is no boundary: the two bottom faces are one patch where 1 - dot(n1, n2) <= 1 - CoplanarDotThreshold; find the thickness by bisection and
+        // test 5 % below and above it (the faces' normals differ by 1.4e-5 rad there). The volumes agree within a percent (the cuts at the miter limit lie differently: two planes below, three above)
         [Fact]
-        public void TheBoundaryIsTheCoplanarThreshold_JustAboveSucceeds_JustBelowIsRefused()
+        public void TheCoplanarThreshold_IsNoBoundary()
         {
             bool Merged(double t)
             {
@@ -94,53 +91,45 @@ namespace geometry3Sharp.Tests
             double tStar = Math.Sqrt(lo * hi);
             Assert.InRange(tStar, 1e-6, 3e-6);
             DMesh3 above = Blade(1.05 * tStar), below = Blade(0.95 * tStar);
-            AssertSucceeded(Run(above, 0.05), above, 0.05, "above");
-            AssertRefused(Run(below, 0.05), "below");
+            var a = Run(above, 0.05);
+            var b = Run(below, 0.05);
+            AssertSucceeded(a, above, 0.05, "above");
+            AssertSucceeded(b, below, 0.05, "below");
+            double va = Invariance.Volume(a.Result), vb = Invariance.Volume(b.Result);
+            Assert.True(Math.Abs(va - vb) <= 0.01 * va, "volumes " + va + " " + vb);
         }
 
-        // the limit does not depend on the frame: the 2^k scalings give the same outcome bit for bit (success) or the same refusal, every other frame (rotated, translated, UTM) either
-        // a clean offset or a refusal, never a wrong success
+        // every frame gives a clean offset, the 2^k scalings bit for bit the same one
         [Theory]
         [InlineData(1e-3)]
         [InlineData(1e-7)]
-        public void Similarities_BothOutcomesAreInvariant(double t)
+        public void Similarities_Succeed_ExactScalesBitForBit(double t)
         {
             DMesh3 blade = Blade(t);
             var reference = Run(blade, 0.05);
-            bool succeeds = reference.Status == MeshMiteredOffset.OffsetStatus.Success;
-            Assert.Equal(t >= 1e-5, succeeds);
+            AssertSucceeded(reference, blade, 0.05, "reference");
             foreach (Similarity s in Similarity.All())
             {
                 DMesh3 framed = Invariance.Transformed(blade, s);
                 double ds = s.ApplyLength(0.05);
                 var op = Run(framed, ds);
-                bool exact = s.IsExact && s.Scale != 1 && s.IsRotated == false && s.Translation == Vector3d.Zero;
-                if (succeeds)
-                {
-                    AssertSucceeded(op, framed, ds, s.Name);
-                    if (exact) Assert.Equal("", Invariance.Difference(reference.Result, Invariance.MappedBack(op.Result, s)));
-                }
-                else
-                {
-                    if (exact) AssertRefused(op, s.Name);
-                    else Assert.True(op.Status != MeshMiteredOffset.OffsetStatus.Success, s.Name + ": " + op.Status);
-                }
+                AssertSucceeded(op, framed, ds, s.Name);
+                if (s.IsExact && s.Scale != 1 && s.IsRotated == false && s.Translation == Vector3d.Zero)
+                    Assert.Equal("", Invariance.Difference(reference.Result, Invariance.MappedBack(op.Result, s)));
             }
         }
 
-        // a reused instance follows its input: the refusal does not stick
+        // a reused instance gives the result of a fresh one, bit for bit
         [Fact]
-        public void Reuse_ARefusalDoesNotStick()
+        public void Reuse_GivesTheResultOfAFreshInstance()
         {
-            var op = new MeshMiteredOffset { Mesh = Blade(1e-7), Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = 0.05 };
-            Assert.False(op.Compute());
-            Assert.Equal(ThinBladeRefusalText, op.Error);
-            op.Mesh = Blade(1e-3);
-            Assert.True(op.Compute(), op.Error);
-            Assert.Equal(MeshMiteredOffset.OffsetStatus.Success, op.Status);
-            op.Mesh = Blade(1e-7);
-            Assert.False(op.Compute());
-            Assert.Equal(ThinBladeRefusalText, op.Error);
+            var op = new MeshMiteredOffset { Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = 0.05 };
+            foreach (double t in new[] { 1e-7, 1e-3, 1e-7 })
+            {
+                op.Mesh = Blade(t);
+                Assert.True(op.Compute(), op.Error);
+                Assert.Equal("", Invariance.Difference(Run(Blade(t), 0.05).Result, op.Result));
+            }
         }
 
         // the same blade as a cavity of a solid (a box with the reversed blade inside it): the Inward and the DoubleSided offset meet the thin tip on their negative side (isNegSide)
@@ -156,21 +145,21 @@ namespace geometry3Sharp.Tests
         [Theory]
         [InlineData(MeshMiteredOffset.OffsetModes.Inward)]
         [InlineData(MeshMiteredOffset.OffsetModes.DoubleSided)]
-        public void BladeCavity_NegativeSide_ThinIsRefused_ThickSucceeds(MeshMiteredOffset.OffsetModes mode)
+        public void BladeCavity_NegativeSide_Succeeds(MeshMiteredOffset.OffsetModes mode)
         {
-            DMesh3 thick = BoxWithBladeCavity(1e-3), thin = BoxWithBladeCavity(1e-7);
-            var ok = new MeshMiteredOffset { Mesh = thick, Mode = mode, Distance = 0.05, ConvexInsetEnabled = false };
-            Assert.True(ok.Compute(), ok.Error);
-            Assert.Equal("", MeshRobustRepair.NotCleanReason(ok.Result, checkSelfIntersections: true));
-            var refused = new MeshMiteredOffset { Mesh = thin, Mode = mode, Distance = 0.05, ConvexInsetEnabled = false };
-            Assert.False(refused.Compute());
-            Assert.Equal(MeshMiteredOffset.OffsetStatus.Failed, refused.Status);
-            Assert.Equal(ThinBladeRefusalText, refused.Error);
+            foreach (double t in new[] { 1e-3, 1e-7 })
+            {
+                DMesh3 m = BoxWithBladeCavity(t);
+                var op = new MeshMiteredOffset { Mesh = m, Mode = mode, Distance = 0.05, ConvexInsetEnabled = false };
+                Assert.True(op.Compute(), t + ": " + op.Error);
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(op.Result, checkSelfIntersections: true));
+                AssertNoNotch(op.Result, m, 0.05, mode + " " + t);
+            }
         }
 
         // a wedge prism whose straight tip has an extra vertex in its middle (a subdivided knife edge, common in CAD tessellation): the tip edge from (0,0,0) to (0,0,1) with a vertex at
         // (0,0,0.5), back edges at (1, +-tan(alpha / 2), z), the two long faces as fans of exactly coplanar triangles (each a merged patch). The two near-antiparallel edges at the middle vertex
-        // are the two halves of one straight tip, its missing corner is correct (the collinear wedges share their cap, #2051): it must be offset as before the refusal existed
+        // are the two halves of one straight tip, its missing corner is correct (the collinear wedges share their cap, #2051): it needs no corner
         // bend: the middle vertex of the tip moved by bend along the bisector of the wedge (the tip bent in the blade plane); kink: the -y side as two planes that meet along the line from
         // the middle vertex to the middle of the back edge, the middle of the back edge moved by kink in y (negative: outwards, a convex kink)
         static DMesh3 WedgePrism(double alpha, int rotationSeed, double bend = 0, double kink = 0)
@@ -268,7 +257,7 @@ namespace geometry3Sharp.Tests
         }
 
         // a slightly BENT tip (the middle vertex moved by eps along the bisector): the fan faces are merged, the rim vertices of the tip have near-antiparallel non-collinear edges, but the
-        // neighbouring wedges cover the dropped corner and the offset is clean (review of #2072): it must not be refused
+        // offset is clean (review of #2072)
         [Theory, MemberData(nameof(BentTipCases))]
         public void BentTip_IsOffsetAsBefore(MeshMiteredOffset.OffsetModes mode, double alpha, double eps, int rotation)
         {
@@ -279,51 +268,41 @@ namespace geometry3Sharp.Tests
             AssertCleanOffset(op, wedge, 0.05, $"alpha {alpha} eps {eps} rotation {rotation} {mode}");
         }
 
-        // a bend that is too large for the neighbouring wedges: where the offset fails, it fails with the documented reason (the lost rim corner), never with the opaque
-        // distance message; and the refusal is only ever the reason of a failure (a Success is never replaced)
+        // a bend that the neighbouring wedges do not cover: the corner at the bend has to be built
         [Theory]
         [InlineData(MeshMiteredOffset.OffsetModes.Outward)]
         [InlineData(MeshMiteredOffset.OffsetModes.DoubleSided)]
-        public void BentTipOfOneTenth_SucceedsOrFailsWithTheDocumentedReason(MeshMiteredOffset.OffsetModes mode)
+        public void BentTipOfOneTenth_Succeeds(MeshMiteredOffset.OffsetModes mode)
         {
-            int refused = 0, succeeded = 0;
             foreach (double alpha in new[] { 2e-5, 5e-5, 9e-5 })
                 foreach (int rotation in new[] { 0, 1 })
                 {
                     DMesh3 wedge = WedgePrism(alpha, rotation, bend: 0.1);
                     var op = new MeshMiteredOffset { Mesh = wedge, Mode = mode, Distance = 0.05 };
                     op.Compute();
-                    if (op.Status == MeshMiteredOffset.OffsetStatus.Success) { AssertCleanOffset(op, wedge, 0.05, $"alpha {alpha} rotation {rotation}"); ++succeeded; }
-                    else
-                    {
-                        Assert.Equal(MeshMiteredOffset.OffsetStatus.Failed, op.Status);
-                        Assert.False(op.Error.StartsWith("result vertex distance"), $"alpha {alpha} rotation {rotation}: {op.Error}");
-                        Assert.Equal(ThinBladeRefusalText, op.Error);
-                        ++refused;
-                    }
+                    AssertCleanOffset(op, wedge, 0.05, $"alpha {alpha} rotation {rotation}");
+                    AssertNoNotch(op.Result, wedge, 0.05, $"alpha {alpha} rotation {rotation}");
                 }
-            Assert.Equal(6, refused + succeeded);
         }
 
-        // a kinked dihedral (the -y side as two planes that meet at the middle vertex): clean, or the documented reason
+        // a kinked dihedral (the -y side as two planes that meet at the middle vertex)
         [Theory]
         [InlineData(5e-5, -2e-5)]
         [InlineData(5.5e-5, -3e-5)]
         [InlineData(5e-5, -1e-3)]
-        public void KinkedSide_SucceedsOrFailsWithTheDocumentedReason(double alpha, double kink)
+        public void KinkedSide_Succeeds(double alpha, double kink)
         {
             DMesh3 wedge = WedgePrism(alpha, 1, bend: 1e-3, kink: kink);
             Assert.True(wedge.IsClosed());
             var op = new MeshMiteredOffset { Mesh = wedge, Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = 0.05 };
             op.Compute();
-            if (op.Status == MeshMiteredOffset.OffsetStatus.Success) AssertCleanOffset(op, wedge, 0.05, "kink " + kink);
-            else Assert.Equal(ThinBladeRefusalText, op.Error);
+            AssertCleanOffset(op, wedge, 0.05, "kink " + kink);
+            AssertNoNotch(op.Result, wedge, 0.05, "kink " + kink);
         }
 
-        // invariance over Similarity.All() for the bent tip: the 2^k scalings give the scaled result bit for bit, every other frame a clean offset; and the reuse of one instance
-        // across a refused blade, the bent tip and the refused blade again (the lost-corner flag does not stick)
+        // invariance over Similarity.All() for the bent tip: the 2^k scalings give the scaled result bit for bit, every other frame a clean offset
         [Fact]
-        public void BentTip_Similarities_AndReuse()
+        public void BentTip_Similarities()
         {
             DMesh3 wedge = WedgePrism(5e-5, 0, bend: 1e-3);
             var reference = Run(wedge, 0.05);
@@ -337,15 +316,6 @@ namespace geometry3Sharp.Tests
                 if (s.IsExact && s.Scale != 1 && s.IsRotated == false && s.Translation == Vector3d.Zero)
                     Assert.Equal("", Invariance.Difference(reference.Result, Invariance.MappedBack(op.Result, s)));
             }
-            var instance = new MeshMiteredOffset { Mesh = Blade(1e-7), Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = 0.05 };
-            Assert.False(instance.Compute());
-            Assert.Equal(ThinBladeRefusalText, instance.Error);
-            instance.Mesh = wedge;
-            Assert.True(instance.Compute(), instance.Error);
-            AssertCleanOffset(instance, wedge, 0.05, "reused");
-            instance.Mesh = Blade(1e-7);
-            Assert.False(instance.Compute());
-            Assert.Equal(ThinBladeRefusalText, instance.Error);
         }
 
     }

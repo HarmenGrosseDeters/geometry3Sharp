@@ -72,6 +72,56 @@ namespace geometry3Sharp.Tests
                 Assert.True(PolyMeshMetrics.Compute(q.Result).BoundaryVertices == 0);
         }
 
+        // #3342: in this frame the splits next to a needle give edges of the same length without end; the copy is given up there, long before the cap
+        [Fact]
+        public void RefinedCopy_ThatStandsStill_IsGivenUpEarly_AtEveryPowerOfTwoScale()
+        {
+            DMesh3 input = ChainInput(out double edge);
+            DMesh3 m = Invariance.Transformed(input, Similarity.RotatedUtmMillimetre);
+            double maxEdge = 0.5 * Similarity.RotatedUtmMillimetre.ApplyLength(edge);
+            double estimate = m.TriangleCount + 8 * m.TriangleIndices().Sum(t => m.GetTriArea(t)) / (maxEdge * maxEdge);
+            Assert.Null(QuadRemesher.RefinedCopy(m, maxEdge, out int splits, out int work));
+            Assert.True(splits == 0 && work > m.TriangleCount && work < estimate, work + " triangles, estimate " + estimate);   // (four times that before)
+            foreach (int k in new[] { -20, 3 }) {
+                double f = Math.Pow(2, k);
+                var scaled = new DMesh3(m);
+                MeshTransforms.Scale(scaled, f);
+                Assert.Null(QuadRemesher.RefinedCopy(scaled, f * maxEdge, out int _, out int scaledWork));
+                Assert.Equal(work, scaledWork);
+            }
+        }
+
+        // a round without a halved longest edge is no standstill yet: every edge of these frustums (some have such a round) is split down to the bound
+        [Fact]
+        public void RefinedCopy_ThatFinishes_LeavesNoLongEdge()
+        {
+            for (int n = 3; n <= 8; ++n) for (int top = 1; top <= 20; ++top) for (int r = 1; r <= 8; ++r) {
+                DMesh3 m = new CappedCylinderGenerator { BaseRadius = 0.12f * r, TopRadius = 0.006f * r * top, Height = 1, Slices = n, NoSharedVertices = false }.Generate().MakeDMesh();
+                foreach (double maxEdge in new[] { 0.1, 0.17, 0.243, 0.4 }) {
+                    DMesh3 fine = QuadRemesher.RefinedCopy(m, maxEdge, out int _);
+                    double longest = fine.EdgeIndices().Max(e => fine.GetEdgePoint(e, 0).Distance(fine.GetEdgePoint(e, 1)));
+                    Assert.True(longest <= maxEdge * (1 + 1e-12), n + " " + top + " " + r + " " + maxEdge + ": an edge of " + longest);
+                }
+            }
+        }
+
+        // the check of the result (#2535) refuses a folded result of a closed input: the fuzzer judges it as before the check
+        [Fact]
+        public void FuzzerStep_JudgesANotCleanResult()
+        {
+            // (4 of 240 plates of 0.02 to 0.08 stay folded; the rounding of a platform may close one of them)
+            int judged = 0;
+            foreach ((double height, int seed) in new[] { (0.03, 31), (0.02, 10), (0.02, 31), (0.02, 33) }) {
+                DMesh3 m = new GridBox3Generator { Box = new Box3d(new AxisAlignedBox3d(Vector3d.Zero, new Vector3d(1, 1, height))), EdgeVertices = 10, NoSharedVertices = false }.Generate().MakeDMesh();
+                var q = new QuadRemesher(new DMesh3(m)) { TargetEdgeLength = m.GetBounds().MaxDim * (0.06 + 0.08 * new Random(seed).NextDouble()) };
+                if (q.Compute() != QuadRemeshStatus.NotClean) continue;
+                ++judged;
+                FuzzStepResult r = new QuadRemeshStep().Run(m, new Random(seed));
+                Assert.True(r.Error == null && !r.Skipped && r.Keeps && r.Mesh.IsClosed(), r.Error);
+            }
+            Assert.True(judged > 0);
+        }
+
         [Fact]
         public void RefinedCopy_OfAnOrdinaryMesh_IsAsBefore_AndInvariant()
         {

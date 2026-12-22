@@ -181,6 +181,63 @@ namespace geometry3Sharp.Tests
             Run(DamagedScene());        // (clean and from the exact step)
         }
 
+        // loose triangles whose corners differ by up to 2e-7 or 2e-6: more than 1e-8 of the part, less than 1e-8 of the scene, whose merge distance closes them
+        [Theory]
+        [InlineData(1e-7)]
+        [InlineData(1e-6)]
+        public void ACrackedPart_IsClosedAsBefore_BesideAPartFarAway(double crack)
+        {
+            for (int seed = 0; seed < 6; ++seed) {
+                var rnd = new Random(seed);
+                Func<double> r = () => crack * (2 * rnd.NextDouble() - 1);
+                DMesh3 box = Box(Vector3d.Zero, new Vector3d(1, 0.03, 0.03), 4);
+                MeshTransforms.Rotate(box, Vector3d.Zero, Quaterniond.AxisAngleD(new Vector3d(1, 2, 3).Normalized, 20 + 50 * seed));
+                DMesh3 mesh = Soup(box);
+                foreach (int v in mesh.VertexIndices())
+                    mesh.SetVertex(v, mesh.GetVertex(v) + new Vector3d(r(), r(), r()));
+                foreach (double x in new double[] { 3, 900 })
+                    MeshEditor.Append(mesh, Box(new Vector3d(x, 0, 0), Vector3d.One));
+
+                var repair = new MeshRobustRepair(mesh);
+                Assert.True(repair.Apply(), "seed " + seed + ": " + repair.ResultReason);
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(repair.Mesh));
+                double volume = 16 + 8 * 0.03 * 0.03;
+                Assert.InRange(Math.Abs(Invariance.Volume(repair.Mesh)), volume - 1e-4, volume + 1e-4);
+            }
+        }
+
+        [Theory]
+        [InlineData(15000, true)]
+        [InlineData(60000, false)]
+        public void ASmallShareOfTheScene_KeepsTheLimitsOfTheScene(double distance, bool perPart)
+        {
+            // (the largest part has a diagonal of about 4: more or less than MinPartShare = 1e-4 of the scene)
+            var r = new MeshRobustRepair(Scene(0.01, distance, true, 11)) { SolidifyResolution = 32 };
+            r.Apply();
+            Assert.Equal(perPart, r.PartShare < 1);
+        }
+
+        [Fact]
+        public void LargestPartDiagonal_StopsWhereTooManyBoxesMeet()
+        {
+            // 15,000 loose triangles in one place are 1.1e8 pairs, above MaxPartPairs: the diagonal of the scene; 5,000 are not
+            foreach (int n in new int[] { 5000, 15000 }) {
+                var rnd = new Random(1);
+                Func<Vector3d> p = () => new Vector3d(rnd.NextDouble(), rnd.NextDouble(), rnd.NextDouble());
+                var m = new DMesh3();
+                for (int i = 0; i < n; ++i) {
+                    double x = 0.001 * i / n;
+                    m.AppendTriangle(m.AppendVertex(new Vector3d(-x, 0, 0)), m.AppendVertex(new Vector3d(1, 1, 1) + 0.001 * p()), m.AppendVertex(p()));
+                }
+                MeshEditor.Append(m, Box(new Vector3d(600, 0, 0), Vector3d.One));
+                double scene = MeshRepairMetrics.TriangleBounds(m).DiagonalLength, part = MeshRepairMetrics.LargestPartDiagonal(m);
+                if (n == 5000)
+                    Assert.InRange(part, 1.7, 3.5);
+                else
+                    Assert.Equal(scene, part);
+            }
+        }
+
         public static IEnumerable<object[]> Names() { return Similarity.Names(); }
 
         [Theory]

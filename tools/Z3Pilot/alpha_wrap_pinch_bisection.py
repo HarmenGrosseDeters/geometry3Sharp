@@ -37,7 +37,7 @@ WRAP_ANCHORS = [
     ('bool project_to_offset(int c, int i, Vector3d cc, out Vector3d p)', '// ---- post-processing ----',
      '419a5e5bdec44106c4e8c25db64cbdf941adb6d8b9f109e2320bc2005e0fb9b4'),
     ('if (insert) {', 'if (which == 1) rule1++;',
-     '60bbc07c7bda0f50869c81990758e0698e0d94532c4f8904b417a4cea88d0a0e'),
+     'e6a30922ed3e355dc520b5a7fc957cdab9a17d830f92cb397346b97b9de141dc'),
     ('WrapStatus refine_non_manifold(bool confirm = true)', '// (totals: the pinch refinement runs again after the quality refinement)',
      '07baa4065b2552b23f453327ed4e30d0d972600bf8865695513a1d9fa847b734'),
     ('bool pinch_point(int c, out Vector3d p)', 'bool pulled_pinch_point(int c, Vector3d cc, double depth, out Vector3d p)',

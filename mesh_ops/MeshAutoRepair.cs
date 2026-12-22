@@ -578,6 +578,7 @@ namespace gs
 			try {
 				MergeCoincidentEdges merge = new MergeCoincidentEdges(Mesh);
 				merge.OnlyUniquePairs = bUniqueOnly;
+				merge.AllowFlippedNeighbours = true;
 				merge.MergeDistance = mergeDist;
 				return merge.Apply();
 			} catch (Exception /*e*/) {
