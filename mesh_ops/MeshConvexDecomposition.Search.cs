@@ -327,6 +327,16 @@ namespace gs
             });
 
             int keepRoot = selectedIdx.Count;
+            // measurement branch only: what a bound could skip at most (all root planes not kept)
+            long rootHulls = 0, rootHullsNotKept = 0;
+            var keptSet = new HashSet<int>(selectedIdx);
+            for (int i = 0; i < nRoot; ++i) {
+                if (!rootValid[i]) continue;
+                rootHulls += rootParts[i].Count;
+                if (!keptSet.Contains(i)) rootHullsNotKept += rootParts[i].Count;
+            }
+            CensusAdd("root_searches", 1); CensusAdd("root_planes", nRoot); CensusAdd("root_kept", keepRoot);
+            CensusAdd("root_hulls", rootHulls); CensusAdd("root_hulls_not_kept", rootHullsNotKept);
             var rootUntried = new List<CuttingPlane>(keepRoot);
             var rootCache = new Dictionary<CuttingPlane, int>(keepRoot);
             for (int k = 0; k < keepRoot; ++k) {
@@ -489,6 +499,11 @@ namespace gs
             return ranked;
         }
 
+        void CensusAdd(string key, long n)
+        {
+            Counts[key] = Counts.TryGetValue(key, out long v) ? v + n : n;
+        }
+
         static int ClosestAxisIndex(Vector3d n, Vector3d[] axes)
         {
             double d0 = Math.Abs(n.Dot(axes[0]));
@@ -591,6 +606,7 @@ namespace gs
                     double mx = 0.0;
                     bool pruned = false;
                     for (int pi = 0; pi < sp.Count; ++pi) {
+                        CensusAdd("rollout_hulls", 1);
                         double c = ComputeProbeConcavity(
                             sp[pi], VolumeWeight, sampleN, computeHb: true, computeDir2: false, maxCutoff: bestMax).Concavity;
                         sc[pi] = c;

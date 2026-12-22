@@ -572,10 +572,38 @@ namespace gs
                 PhaseMilliseconds["certify"] = certifyMs;
             }
 
+            long mergeCount = 0;
+            int mergeUnionAttempts = 0;
+            bool mergeUnionCapHit = false;
+            long mergeMs = 0;
+
+            // Greedy merge pass; false if cancelled.
+            bool Merge()
+            {
+                var swM = Stopwatch.StartNew();
+                mergeCount += MergePass(leaves, tauWork, rootDiamWork, out bool mergeCancel, out int attempts, out bool capHit);
+                mergeUnionAttempts += attempts;
+                mergeUnionCapHit |= capHit;
+                mergeMs += swM.ElapsedMilliseconds;
+                PhaseMilliseconds["merge"] = mergeMs;
+                return !mergeCancel && !IsCancelled();
+            }
+
             // Enforce PreventHullOverlap across sibling leaves produced during splitting (e.g., enclosing components).
             bool overlapBudgetHit = false;
             long overlapSplits = 0;
             if (PreventHullOverlap && !budgetHit && leaves.Count > 1) {
+                // (#3129) leaves that merge cleanly need not be split apart first; without an overlap nothing changes
+                if (MergeHulls && AnyHullsOverlap(leaves, 1e-9 * rootDiamWork)) {
+                    Counts["pre_leaves"] = leaves.FindAll(l => l.Alive).Count;
+                    Counts["pre_overlap_pairs"] = OverlapPairs(leaves, 1e-9 * rootDiamWork);
+                    censusActive = true;
+                    if (!Merge())
+                        return Fail(ConvexDecompositionStatus.Cancelled, "cancelled");
+                    censusActive = false;
+                    Counts["pre_merges"] = mergeCount;
+                    Counts["pre_overlap_pairs_after"] = OverlapPairs(leaves, 1e-9 * rootDiamWork);
+                }
                 var swOv = Stopwatch.StartNew();
                 ResolveHullOverlaps(leaves, tauWork, rootDiamWork, out overlapBudgetHit, out bool overlapConcExceeded, out bool overlapCancel, out overlapSplits, ref exactCutAttempts);
                 swOv.Stop();
@@ -586,17 +614,8 @@ namespace gs
             }
 
             // Post-processing greedy merge pass.
-            long mergeCount = 0;
-            int mergeUnionAttempts = 0;
-            bool mergeUnionCapHit = false;
-            if (MergeHulls && leaves.Count > 1) {
-                var swM = Stopwatch.StartNew();
-                mergeCount = MergePass(leaves, tauWork, rootDiamWork, out bool mergeCancel, out mergeUnionAttempts, out mergeUnionCapHit);
-                swM.Stop();
-                PhaseMilliseconds["merge"] = swM.ElapsedMilliseconds;
-                if (mergeCancel || IsCancelled())
-                    return Fail(ConvexDecompositionStatus.Cancelled, "cancelled");
-            }
+            if (MergeHulls && leaves.Count > 1 && !Merge())
+                return Fail(ConvexDecompositionStatus.Cancelled, "cancelled");
 
             // Collect surviving leaves deterministically.
             var finalLeaves = new List<WorkingPiece>();
@@ -853,6 +872,28 @@ namespace gs
             }
 
             partOut = stage1;
+            return false;
+        }
+
+        static long OverlapPairs(List<WorkingPiece> leaves, double contactTol)
+        {
+            long n = 0;
+            for (int i = 0; i < leaves.Count; ++i)
+                for (int j = i + 1; j < leaves.Count; ++j)
+                    if (leaves[i].Alive && leaves[j].Alive && HullsOverlapInterior(leaves[i].HullObj, leaves[j].HullObj, contactTol))
+                        n++;
+            return n;
+        }
+
+        static bool AnyHullsOverlap(List<WorkingPiece> leaves, double contactTol)
+        {
+            for (int i = 0; i < leaves.Count; ++i) {
+                if (!leaves[i].Alive) continue;
+                for (int j = i + 1; j < leaves.Count; ++j) {
+                    if (leaves[j].Alive && HullsOverlapInterior(leaves[i].HullObj, leaves[j].HullObj, contactTol))
+                        return true;
+                }
+            }
             return false;
         }
 
