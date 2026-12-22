@@ -1085,23 +1085,6 @@ namespace geometry3Sharp.Tests
             return ax * (by * cz - bz * cy) - ay * (bx * cz - bz * cx) + az * (bx * cy - by * cx);
         }
 
-        static BigInteger ExactTetVol6(Vector3d a, Vector3d b, Vector3d c, Vector3d d, int minExp)
-        {
-            BigInteger ux = ScaledInt(b.x, minExp) - ScaledInt(a.x, minExp);
-            BigInteger uy = ScaledInt(b.y, minExp) - ScaledInt(a.y, minExp);
-            BigInteger uz = ScaledInt(b.z, minExp) - ScaledInt(a.z, minExp);
-            BigInteger vx = ScaledInt(c.x, minExp) - ScaledInt(a.x, minExp);
-            BigInteger vy = ScaledInt(c.y, minExp) - ScaledInt(a.y, minExp);
-            BigInteger vz = ScaledInt(c.z, minExp) - ScaledInt(a.z, minExp);
-            BigInteger wx = ScaledInt(d.x, minExp) - ScaledInt(a.x, minExp);
-            BigInteger wy = ScaledInt(d.y, minExp) - ScaledInt(a.y, minExp);
-            BigInteger wz = ScaledInt(d.z, minExp) - ScaledInt(a.z, minExp);
-            BigInteger cx = uy * vz - uz * vy;
-            BigInteger cy = uz * vx - ux * vz;
-            BigInteger cz = ux * vy - uy * vx;
-            return cx * wx + cy * wy + cz * wz;
-        }
-
         static int CommonMinExp(IEnumerable<Vector3d> pts)
         {
             int minExp = int.MaxValue;
@@ -1123,110 +1106,190 @@ namespace geometry3Sharp.Tests
             return sum;
         }
 
-        [Fact]
-        public void GrazingShearMixedSign_EmitsOnlyPositiveTets_KillsM3AndM15()
+        // 6 times the volume, with multiplicity, of the tool at the start and the slabs of its front triangles: the exact volume of the sweep cycle
+        static BigInteger SlabSumVol6(DMesh3 tool, IReadOnlyList<Vector3d> path, int minExp)
         {
-            // Mirrored outward tetrahedron whose canonicalized faces hit mixed-sign Orient3d on BOTH even==true and even==false branches.
-            var verts = new[] {
-                new Vector3d(0.0, 0.0, 0.0),
-                new Vector3d(0.0, -0.5, 0.0),
-                new Vector3d(0.5, 0.0, 0.5),
-                new Vector3d(-0.5, 0.5, 0.5)
-            };
-            var rawTris = new[] {
-                new Index3i(0, 2, 1),
-                new Index3i(0, 3, 2),
-                new Index3i(0, 1, 3),
-                new Index3i(1, 2, 3)
-            };
-            var tool = new DMesh3();
-            foreach (Vector3d v in verts) tool.AppendVertex(v);
-            foreach (Index3i t in rawTris) tool.AppendTriangle(t);
-
-            // Canonicalize identically to ExactMeshSweptVolume to compute exact theorem reference vol6 on realized pose vertices.
-            var order = Enumerable.Range(0, verts.Length).ToArray();
-            Array.Sort(order, (i, j) => {
-                int c = verts[i].x.CompareTo(verts[j].x);
-                if (c != 0) return c;
-                c = verts[i].y.CompareTo(verts[j].y);
-                if (c != 0) return c;
-                return verts[i].z.CompareTo(verts[j].z);
-            });
-            var remap = new int[verts.Length];
-            var p0 = new Vector3d[verts.Length];
-            for (int i = 0; i < order.Length; ++i) {
-                remap[order[i]] = i;
-                p0[i] = verts[order[i]];
-            }
-            var ctris = rawTris.Select(t => new Index3i(remap[t.a], remap[t.b], remap[t.c])).ToArray();
-
-            double ulp = ExactPoint3.ScaleB(1.0, -53);
-            var deltas = new[] {
-                new Vector3d(0.5 + ulp, 0.0, 0.5 + 2.0 * ulp),
-                new Vector3d(0.5 + 2.0 * ulp, 0.0, 0.5 + ulp)
-            };
-
-            foreach (Vector3d d in deltas) {
-                var op = new ExactMeshSweptVolume(tool, d);
-                DMesh3 cycle = op.BuildExactSweepCycle(out SweepStatus st, out string err);
-                Assert.Equal(SweepStatus.Success, st);
-                Assert.Null(err);
-                Assert.True(ExactMeshBoolean.IsWindingClosed(cycle));
-
-                var p1 = p0.Select(v => v + d).ToArray();
-                var allPts = p0.Concat(p1).Concat(cycle.VertexIndices().Select(vid => cycle.GetVertex(vid))).ToList();
-                int minExp = CommonMinExp(allPts);
-
-                BigInteger expectedVol6 = BigInteger.Zero;
-                bool sawMixedEven = false, sawMixedOdd = false;
-                foreach (Index3i f in ctris) {
-                    expectedVol6 += ExactDet3(p0[f.a], p0[f.b], p0[f.c], minExp);
-                    int u = f.a, v = f.b, w = f.c;
-                    if (u > v) { int tmp = u; u = v; v = tmp; }
-                    if (v > w) { int tmp = v; v = w; w = tmp; }
-                    if (u > v) { int tmp = u; u = v; v = tmp; }
-                    bool even = (f.a == u && f.b == v) || (f.b == u && f.c == v) || (f.c == u && f.a == v);
-
-                    BigInteger v1, v2, v3;
-                    int s1, s2, s3;
-                    if (even) {
-                        s1 = ExactPredicates.Orient3d(p0[u], p0[v], p0[w], p1[w]);
-                        s2 = ExactPredicates.Orient3d(p0[u], p0[v], p1[w], p1[v]);
-                        s3 = ExactPredicates.Orient3d(p0[u], p1[v], p1[w], p1[u]);
-                        v1 = ExactTetVol6(p0[u], p0[v], p0[w], p1[w], minExp);
-                        v2 = ExactTetVol6(p0[u], p0[v], p1[w], p1[v], minExp);
-                        v3 = ExactTetVol6(p0[u], p1[v], p1[w], p1[u], minExp);
-                    } else {
-                        s1 = ExactPredicates.Orient3d(p0[u], p0[w], p0[v], p1[w]);
-                        s2 = ExactPredicates.Orient3d(p0[u], p1[w], p0[v], p1[v]);
-                        s3 = ExactPredicates.Orient3d(p0[u], p1[w], p1[v], p1[u]);
-                        v1 = ExactTetVol6(p0[u], p0[w], p0[v], p1[w], minExp);
-                        v2 = ExactTetVol6(p0[u], p1[w], p0[v], p1[v], minExp);
-                        v3 = ExactTetVol6(p0[u], p1[w], p1[v], p1[u], minExp);
-                    }
-                    Assert.Equal(s1, v1.Sign);
-                    Assert.Equal(s2, v2.Sign);
-                    Assert.Equal(s3, v3.Sign);
-                    bool hasPos = s1 > 0 || s2 > 0 || s3 > 0;
-                    bool hasNeg = s1 < 0 || s2 < 0 || s3 < 0;
-                    if (hasPos && hasNeg) {
-                        if (even) sawMixedEven = true;
-                        else sawMixedOdd = true;
-                    }
-                    if (s1 > 0) expectedVol6 += v1;
-                    if (s2 > 0) expectedVol6 += v2;
-                    if (s3 > 0) expectedVol6 += v3;
+            BigInteger sum = ExactMeshVol6(tool, minExp);
+            for (int k = 0; k + 1 < path.Count; ++k) {
+                foreach (int tid in tool.TriangleIndices()) {
+                    Index3i t = tool.GetTriangle(tid);
+                    Vector3d a = tool.GetVertex(t.a), b = tool.GetVertex(t.b), c = tool.GetVertex(t.c);
+                    // (det(b - a, c - a, d) = det of the triangle with d as sum of the three minors)
+                    BigInteger[] D(Vector3d p, Vector3d q) => Enumerable.Range(0, 3).Select(i => ScaledInt(q[i], minExp) - ScaledInt(p[i], minExp)).ToArray();
+                    BigInteger[] u = D(a, b), v = D(a, c), d = D(path[k], path[k + 1]);
+                    BigInteger det = (u[1] * v[2] - u[2] * v[1]) * d[0] + (u[2] * v[0] - u[0] * v[2]) * d[1] + (u[0] * v[1] - u[1] * v[0]) * d[2];
+                    if (det.Sign > 0)
+                        sum += 3 * det;
                 }
-                Assert.True(sawMixedEven, $"expected mixed-sign even==true face for d={d}");
-                Assert.True(sawMixedOdd, $"expected mixed-sign even==false face for d={d}");
+            }
+            return sum;
+        }
 
-                BigInteger actualVol6 = ExactMeshVol6(cycle, minExp);
-                Assert.Equal(expectedVol6, actualVol6);
+        static void AssertNoOppositeTriangles(DMesh3 cycle)
+        {
+            var seen = new HashSet<(Vector3d, Vector3d, Vector3d)>();
+            (Vector3d, Vector3d, Vector3d) Key(Vector3d a, Vector3d b, Vector3d c)
+            {
+                if (Less(b, a) && Less(b, c)) return (b, c, a);
+                return Less(c, a) && Less(c, b) ? (c, a, b) : (a, b, c);
+            }
+            bool Less(Vector3d a, Vector3d b) => a.x != b.x ? a.x < b.x : a.y != b.y ? a.y < b.y : a.z < b.z;
+            foreach (int t in cycle.TriangleIndices()) {
+                Index3i f = cycle.GetTriangle(t);
+                Vector3d a = cycle.GetVertex(f.a), b = cycle.GetVertex(f.b), c = cycle.GetVertex(f.c);
+                Assert.DoesNotContain(Key(a, c, b), seen);
+                seen.Add(Key(a, b, c));
+            }
+        }
+
+        static DMesh3 MakeGrazingTetrahedron()
+        {
+            var tool = new DMesh3();
+            tool.AppendVertex(new Vector3d(0.0, 0.0, 0.0));
+            tool.AppendVertex(new Vector3d(0.0, -0.5, 0.0));
+            tool.AppendVertex(new Vector3d(0.5, 0.0, 0.5));
+            tool.AppendVertex(new Vector3d(-0.5, 0.5, 0.5));
+            tool.AppendTriangle(0, 2, 1);
+            tool.AppendTriangle(0, 3, 2);
+            tool.AppendTriangle(0, 1, 3);
+            tool.AppendTriangle(1, 2, 3);
+            return tool;
+        }
+
+        public static IEnumerable<object[]> CycleCases()
+        {
+            foreach (string tool in new[] { "box", "L", "hollow", "edge pair", "tetrahedron" })
+                foreach (string path in new[] { "straight", "bend", "zigzag", "retraced", "loop" })
+                    yield return new object[] { tool, path };
+        }
+
+        [Theory]
+        [MemberData(nameof(CycleCases))]
+        public void SweepCycle_IsTheToolPlusTheSlabsOfItsFrontTriangles(string toolName, string pathName)
+        {
+            DMesh3 tool = toolName == "box" ? MakeUnitBox() : toolName == "L" ? MakeLShape() : toolName == "hollow" ? MakeHollowBox(4.0, 1.0) : MakeGrazingTetrahedron();
+            if (toolName == "edge pair") {
+                // two boxes that share an edge: four triangles meet there, and up to two of them carry a wall
+                tool = MakeBox(0, 0, 0, 1, 1, 1);
+                MeshEditor.Append(tool, MakeBox(1, 1, 0, 2, 2, 1));
+            }
+            Vector3d p = new Vector3d(0.25, 0.5, -0.125), u = new Vector3d(0.75, 0.375, 0.25), v = new Vector3d(-0.25, 0.625, 0.5);
+            var path = new List<Vector3d> { p, p + u };
+            if (pathName == "straight") path.Add(p + 2 * u);
+            if (pathName == "bend") path.Add(p + u + v);
+            if (pathName == "zigzag") path.AddRange(new[] { p + u + v, p + 2 * u + v, p + 2 * u });
+            if (pathName == "retraced") path.AddRange(new[] { p + 0.5 * u, p + 2 * u });
+            if (pathName == "loop") path.AddRange(new[] { p + u + v, p });
+
+            foreach (bool groups in new[] { false, true }) {
+                var op = new ExactMeshSweptVolume(tool, path) { TrackSegmentGroups = groups };
+                DMesh3 cycle = op.BuildExactSweepCycle(out SweepStatus status, out string error);
+                Assert.Equal(SweepStatus.Success, status);
+                Assert.Null(error);
+                Assert.True(ExactMeshBoolean.IsWindingClosed(cycle));
+                AssertNoOppositeTriangles(cycle);
+                int minExp = Math.Min(CommonMinExp(path), Math.Min(CommonMinExp(tool.Vertices()), CommonMinExp(cycle.Vertices())));
+                Assert.Equal(SlabSumVol6(tool, path, minExp), ExactMeshVol6(cycle, minExp));
+
+                // (the winding is that of the tool at the start plus one for every slab around the point: positive exactly in the swept volume)
+                var rnd = new Random(5);
+                AxisAlignedBox3d box = cycle.CachedBounds;
+                for (int i = 0; i < 60; ++i) {
+                    var x = new Vector3d(box.Min.x + rnd.NextDouble() * box.Width, box.Min.y + rnd.NextDouble() * box.Height, box.Min.z + rnd.NextDouble() * box.Depth);
+                    int winding = OracleWinding(cycle, x);
+                    Assert.True(winding >= 0);
+                    Assert.Equal(OracleInTranslationalSweep(tool, path, x), winding > 0);
+                }
+                if (groups) {
+                    // (group 0: the tool at the start; group k: segment k, with the vertices of its two poses only)
+                    foreach (int t in cycle.TriangleIndices()) {
+                        int g = cycle.GetTriangleGroup(t);
+                        Assert.InRange(g, 0, path.Count - 1);
+                        Index3i f = cycle.GetTriangle(t);
+                        foreach (int vid in new[] { f.a, f.b, f.c }) {
+                            Vector3d at = cycle.GetVertex(vid);
+                            Assert.Contains(tool.Vertices(), w => w + path[g] == at || (g > 0 && w + path[g - 1] == at));
+                        }
+                    }
+                }
+            }
+        }
+
+        [Fact]
+        public void TwistedPoses_AreReplacedByExactTranslations()
+        {
+            // The rounding of v + p turns the ends and the walls of a slab of these tools to different sides. The poses then come from the tool and the way
+            // on a grid of 2^-52 or 2^-53 per axis (onGrid is the way there), so that the exact volume is that of exact translations.
+            DMesh3 Tetrahedron(Vector3d a, Vector3d b, Vector3d c, Vector3d d, bool flip)
+            {
+                var m = new DMesh3();
+                foreach (Vector3d v in new[] { a, b, c, d }) m.AppendVertex(v);
+                foreach (Index3i t in new[] { new Index3i(0, 1, 2), new Index3i(0, 2, 3), new Index3i(0, 3, 1), new Index3i(1, 3, 2) })
+                    m.AppendTriangle(flip ? new Index3i(t.a, t.c, t.b) : t);
+                return m;
+            }
+            double ulp = ExactPoint3.ScaleB(1.0, -53);
+            DMesh3 grazing = MakeGrazingTetrahedron();
+            // (only the end of a slab is on another side; only a wall is)
+            DMesh3 endOnly = Tetrahedron(new Vector3d(-0.5, -0.5, 0.5), new Vector3d(0.0, 0.25, -0.5), new Vector3d(0.25, 0.25, 0.5), new Vector3d(0.5, 0.5, -0.5), true);
+            DMesh3 wallOnly = Tetrahedron(new Vector3d(-0.5, 0.5, 0.0), new Vector3d(0.0, -0.5, 0.0), new Vector3d(0.25, 0.0, 0.5), new Vector3d(0.5, 0.5, -0.5), false);
+            var ways = new[] {
+                (grazing, new Vector3d(0.5 + ulp, 0.0, 0.5 + 2.0 * ulp), new Vector3d(0.5, 0.0, 0.5 + 2.0 * ulp)),
+                (grazing, new Vector3d(0.5 + 2.0 * ulp, 0.0, 0.5 + ulp), new Vector3d(0.5 + 2.0 * ulp, 0.0, 0.5)),
+                (endOnly, new Vector3d(-0.5 - ulp, 0.0, -0.5 - ulp), new Vector3d(-0.5, 0.0, -0.5)),
+                (wallOnly, new Vector3d(0.5 - 3.0 * ulp, -0.5 - ulp, 0.25 - 3.0 * ulp), new Vector3d(0.5 - 3.0 * ulp, -0.5, 0.25 - 3.0 * ulp))
+            };
+            foreach ((DMesh3 tool, Vector3d way, Vector3d onGrid) in ways) {
+                var op = new ExactMeshSweptVolume(tool, way);
+                DMesh3 cycle = op.BuildExactSweepCycle(out SweepStatus status, out string error);
+                Assert.Equal(SweepStatus.Success, status);
+                Assert.Null(error);
+                Assert.True(ExactMeshBoolean.IsWindingClosed(cycle));
+                foreach (Vector3d x in cycle.Vertices())
+                    Assert.Contains(tool.Vertices(), v => v == x || v + onGrid == x);
+                int minExp = Math.Min(CommonMinExp(new[] { onGrid }), Math.Min(CommonMinExp(tool.Vertices()), CommonMinExp(cycle.Vertices())));
+                Assert.Equal(SlabSumVol6(tool, new[] { Vector3d.Zero, onGrid }, minExp), ExactMeshVol6(cycle, minExp));
 
                 Assert.True(op.Compute(), op.Error);
-                Assert.Equal(SweepStatus.Success, op.Status);
                 Assert.True(op.RoundingClean);
                 AssertCleanResult(op.Result);
+                DMesh3 first = op.Result;
+                Assert.True(op.Compute(), op.Error);
+                AssertBitIdenticalScaled(first, op.Result, 1.0);
+                foreach (int k in new[] { -20, 13 }) {
+                    double scale = ExactPoint3.ScaleB(1.0, k);
+                    var scaled = new DMesh3(tool);
+                    MeshTransforms.Scale(scaled, scale);
+                    var other = new ExactMeshSweptVolume(scaled, scale * way);
+                    Assert.True(other.Compute(), other.Error);
+                    AssertBitIdenticalScaled(first, other.Result, scale);
+                }
+            }
+        }
+
+        [Fact]
+        public void PathsAlmostInAFacePlane_StayClean()
+        {
+            // Ways inside the plane of a face of a tilted box, up to rounding: its slab is twisted in most of these cases.
+            // (Leaving twisted triangles out, instead of exact translations, fails here.)
+            for (int seed = 0; seed < 150; ++seed) {
+                var rnd = new Random(seed);
+                Vector3d R() => new Vector3d(rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5);
+                DMesh3 tool = MakeBox(0, 0, 0, 0.1 + rnd.NextDouble(), 0.1 + rnd.NextDouble(), 0.1 + rnd.NextDouble());
+                MeshTransforms.Rotate(tool, Vector3d.Zero, Quaterniond.AxisAngleD(R().Normalized, 360 * rnd.NextDouble()));
+                if (seed % 2 == 0)
+                    MeshTransforms.Translate(tool, 100 * R());
+                var path = new List<Vector3d> { seed % 5 == 0 ? 1000 * R() : Vector3d.Zero };
+                int segments = 1 + rnd.Next(4);
+                for (int i = 0; i < segments; ++i) {
+                    Index3i f = tool.GetTriangle(rnd.Next(tool.TriangleCount));
+                    Vector3d u = tool.GetVertex(f.b) - tool.GetVertex(f.a), v = tool.GetVertex(f.c) - tool.GetVertex(f.a);
+                    path.Add(path[path.Count - 1] + 2 * (rnd.NextDouble() - 0.5) * u + (rnd.Next(2) == 0 ? 0.0 : 2 * (rnd.NextDouble() - 0.5)) * v);
+                }
+                var op = new ExactMeshSweptVolume(tool, path);
+                Assert.True(op.Compute(), "seed " + seed + ": " + op.Error);
+                Assert.True(op.RoundingClean, "seed " + seed);
+                Assert.True(string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(op.Result)), "seed " + seed + ": " + MeshRobustRepair.NotCleanReason(op.Result));
             }
         }
 

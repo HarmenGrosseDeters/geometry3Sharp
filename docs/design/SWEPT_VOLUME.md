@@ -26,7 +26,7 @@ The class is named `g3.ExactMeshSweptVolume` (`mesh_ops/ExactMeshSweptVolume*.cs
 |---|---|---|---|
 | **Sellán, Aigerman & Jacobson (SIGGRAPH 2021)**, *Swept Volumes via Spacetime Numerical Continuation* | Implicit SDF $g(x) = \min_{t} f(T(t)^{-1}x)$ traced via 4D numerical continuation and dual contouring | Handles smooth organic trajectories; grid-aliased (loses flat CNC faces and sharp creases), optimization local minima | **Not used:** public release notes a pending US patent filed in 2021 by Adobe Inc. |
 | **Campen & Kobbelt (SGP 2010)**, *Polygonal Boundary Evaluation of Minkowski Sums and Swept Volumes* | Superset facets (VF/FV/EE), local coveredness culling, localized octree-BSP outer-boundary extraction | Exact for translational sweeps and Minkowski sums, crisp edges; outer-boundary flood fill omits internal voids unless given witness points | Paper only (Boost-safe) |
-| **Weld & Leu (1990)**; **Abrams & Allen (2000)** | Boundary of a swept solid is contained in the sweep of its boundary ($\partial(M \otimes \tau) \subseteq \partial M \otimes \tau$) | Exact basis for outward-swept prisms and grazing splits; Abrams & Allen reported floating-point arrangement failures | Papers only (Boost-safe) |
+| **Weld & Leu (1990)**; **Abrams & Allen (2000)** | Boundary of a swept solid is contained in the sweep of its boundary ($\partial(M \otimes \tau) \subseteq \partial M \otimes \tau$) | Basis of the construction (3.2): front triangles, contour walls and the tool boundary are enough; Abrams & Allen reported floating-point arrangement failures | Papers only (Boost-safe) |
 | **Zhou et al. (SIGGRAPH 2016)**; **Cao et al. (arXiv:2412.15564 / SIGGRAPH 2026)** | Per-element positive solid polyhedra + exact 2-chain cancellation + exact winding-number arrangement ($w > 0$) | Resolves arbitrary self-intersections **and preserves all internal voids** with zero grid aliasing | Existing foundation in `ExactMeshBoolean` and `MeshMiteredOffset` |
 
 ---
@@ -40,67 +40,55 @@ Let $M \subset \mathbb{R}^3$ be a closed, consistently outward-oriented polyhedr
 Define the exact translational swept volume as:
 $$SV(M, \gamma) = \bigcup_{k=0}^{N-1} \bigcup_{t \in [0, 1]} \bigl(M + (1 - t) p_k + t p_{k+1}\bigr) = M \oplus \gamma.$$
 
-Write $M_k = M + p_k$, and for each segment $k$ let $d_k = p_{k+1} - p_k$. For each oriented triangle $f = (a, b, c)$ of $M$, let $f_k = f + p_k$ and $f_{k+1} = f + p_{k+1}$, and let $P_k(f)$ be the swept triangular prism $\operatorname{conv}(f_k \cup f_{k+1})$.
+Write $M_k = M + p_k$, and for each segment $k$ let $d_k = p_{k+1} - p_k$. For each oriented triangle $f = (a, b, c)$ of $M$, let $f_k = f + p_k$.
 
-### 3.2 Exact Decomposition into Positively Oriented Tetrahedra
+### 3.2 The Boundary, Emitted Directly
 
-Fix a global canonical vertex numbering on $M$ (via lexicographic `(x, y, z)` sorting, matching `MeshCanonicalOrder`). For any triangle $f$ of $M$, sort its three vertex indices as $u < v < w$ and let $\text{even} \in \{\text{true}, \text{false}\}$ indicate whether $(u, v, w)$ is an even permutation of the outward-oriented triple $(a, b, c)$.
+The front triangles of segment $k$ are those that face the way, $F^+_k = \{f : ((b_k - a_k) \times (c_k - a_k)) \cdot d_k > 0\}$. The boundary cycle of the swept solid follows from the boundary of the tool: it starts as $\partial M_0$, and segment $k$ changes it by
 
-Every quad side wall between an edge $(i, j)$ ($i < j$) at step $k$ and step $k+1$ uses the canonical diagonal $(i_k, j_{k+1})$. Because the diagonal depends only on the ordered pair $(i, j)$ of canonical vertex indices, any two triangles sharing edge $(i, j)$ share the exact same two wall triangles with opposite orientations.
+1. **ends:** the front triangles leave $M_k$ ($-f_k$) and arrive at $M_{k+1}$ ($+f_{k+1}$),
+2. **walls:** the contour edges, between a front triangle and one that is not, sweep a quad each, outward side as the front triangle runs the edge.
 
-Partition the prism $P_k(f)$ along those canonical diagonals into three tetrahedra:
+The contour is counted per edge: `contour[e]` is the number of front triangles that run edge $e$ upwards minus those that run it downwards. It is 0 between two front triangles, $\pm 1$ on the usual contour, and up to $\pm 2$ and more where several shells meet in an edge; as many walls are emitted. This is the boundary picture of Weld and Leu (1990) and of the swept boundary patches of Abrams and Allen (2000): only the parts of the boundary that can become boundary are generated. The prisms of the single triangles appear in the proof below, not in the code.
 
-- **When `even == true`** (outward base $(u_0, v_0, w_0)$, outward top $(u_1, v_1, w_1)$):
-  - $T_1 = (u_0, v_0, w_0, w_1)$
-  - $T_2 = (u_0, v_0, w_1, v_1)$
-  - $T_3 = (u_0, v_1, w_1, u_1)$
-- **When `even == false`** (outward base $(u_0, w_0, v_0)$, outward top $(u_1, w_1, v_1)$):
-  - $T_1 = (u_0, w_0, v_0, w_1)$
-  - $T_2 = (u_0, w_1, v_0, v_1)$
-  - $T_3 = (u_0, w_1, v_1, u_1)$
+What one segment adds and the next one removes is not emitted either: a triangle that is front in segments $k-1$ and $k$ would arrive at $M_k$ and leave it again, and a front triangle of segment 0 would leave the start. So the caps are $\{-f_k : f \in F^+_k \setminus F^+_{k-1}\}$ and $\{+f_{k+1} : f \in F^+_k \setminus F^+_{k+1}\}$, and at the start only the triangles outside $F^+_0$ remain. Triangles that still coincide with opposite orientation, eg where a way runs back over itself, cancel by exact position as before.
 
-**Pure-translation collinearity property:** Under exact arithmetic, $u_1 - u_0 = v_1 - v_0 = w_1 - w_0 = d_k$, so all three tetrahedra have the exact same signed volume:
-$$6 \operatorname{Vol}(T_1) = 6 \operatorname{Vol}(T_2) = 6 \operatorname{Vol}(T_3) = \bigl((b_0 - a_0) \times (c_0 - a_0)\bigr) \cdot d_k = 2 \operatorname{Vol}(P_k(f)).$$
+Every wall over edge $(i, j)$, $i < j$ in the canonical numbering (lexicographic `(x, y, z)`, matching `MeshCanonicalOrder`), is cut along the diagonal $(i_k, j_{k+1})$, so walls over the same edge are the same two triangles whichever triangle emits them.
 
-### 3.3 Realized Floating-Point Coordinates & 3-Tet Positivity Guard
+`MaxCycleEntries` counts, as a measure of the work that does not depend on what cancels, one entry per tool triangle and eight (two ends, six wall triangles) per front triangle and segment; `CancelledTrianglePairs` is half of the difference between this count and the triangles of the cycle.
 
-In IEEE-754 double arithmetic, computing realized pose vertices $u_k = \operatorname{fl}(u + p_k)$ can introduce up to $0.5\text{ ulp}$ of shear per coordinate between $u_1 - u_0$, $v_1 - v_0$, and $w_1 - w_0$. If the prism is evaluated on the *realized* pose vertices (the exact vertices passed into `ExactMeshArrangement`):
+### 3.3 Rounded Poses: Exact Translations Where It Matters
 
-- **Fast path:** If `Orient3d(T_1) > 0 && Orient3d(T_2) > 0 && Orient3d(T_3) > 0`, all three tetrahedra are strictly positively oriented and share their two internal diagonal faces with opposite orientations. Their internal diagonals cancel algebraically, so the union of their 12 faces equals the **8 outer faces** of the prism $P_k(f)$ with winding number $w_{P_k(f)} \in \{0, 1\}$ everywhere (never negative).
-- **1-ULP grazing shear fallback:** If some $T_j$ has `Orient3d(T_j) <= 0` while another has `Orient3d(T_i) > 0`, emit the 4 outward faces $(p, r, q), (p, q, s), (q, r, s), (r, p, s)$ of **only** the individual tetrahedra $T_j$ with `Orient3d(T_j) > 0`. Zero-volume and inverted tetrahedra are never emitted.
-- **Trailing faces:** If all three tetrahedra have `Orient3d(T_j) <= 0`, emit nothing for $f$ at step $k$.
+The poses are doubles, $v_k = \operatorname{fl}(v + p_k)$, so the two poses of a triangle can differ from a translation by an ulp per coordinate. The closedness of the cycle does not depend on it (3.2 uses vertex indices only). The sides do: for a triangle almost parallel to the way, the start $(a_k, b_k, c_k)$ seen from the end, the end seen from the start, and the walls can lie on different sides (*twisted*). No choice of front triangles then gives a slab with winding 0 or 1, and leaving the triangle out opens ulp-thin gaps beside it (in 5,000 random sweeps along faces of tilted tools this turned 160 results into refusals).
 
-**Short rounded-case proof (realized IEEE-754 pose vertices):** For each face $f$ at step $k$, the 3-tet sum $T_1(f) + T_2(f) + T_3(f)$ equals the prism 3-chain on the realized double pose vertices $M_k$ and $M_{k+1}$. Summing over all faces $f$ of $M$, every shared side-wall quad $(i_k, j_k, j_{k+1}, i_{k+1})$ uses the canonical diagonal $(i_k, j_{k+1})$ determined solely by canonical vertex indices $i < j$; because $M$ is winding-closed (`IsWindingClosed`), every directed edge $(i, j)$ is balanced by $(j, i)$, so all side walls cancel identically by exact position, leaving:
-$$\sum_f \bigl(T_1(f) + T_2(f) + T_3(f)\bigr) = [M_{k+1}] - [M_k].$$
-Emitting exactly the strictly positive tetrahedra ($\text{Orient3d}(T_j) > 0$) therefore yields the step chain:
-$$C_k = [M_k] + \sum_{T_j > 0} [T_j] = [M_{k+1}] + \sum_{T_j \le 0} \bigl(-[T_j]\bigr).$$
-Because every $[T_j]$ with $T_j > 0$ has $w \in \{0, 1\}$ and every $-[T_j]$ with $T_j \le 0$ has $w \in \{0, 1\}$ (zero when degenerate, $+1$ inside the negated inverted tetrahedron), both equalities give $w(C_k) \ge \max(w(M_k), w(M_{k+1}))$ everywhere off $\partial C_k$. By induction over $k = 0, \dots, N-1$, the full multi-step cycle satisfies $w(C) \ge \max_k w(M_k)$ on the realized rounded pose vertices.
+`untwist_poses` looks for a twisted triangle by three exact orientations per triangle and segment. If there is none, the poses are used as they are, bit for bit. If there is one, tool and way are rounded to a common grid, per axis: with $m = \max|v| + \max|p| < 2^e$ the grid is $2^{e-53}$, so that every $v + p_k$ is a multiple of the grid with $|v + p_k| \le 2^e$ and therefore a double. All poses are then **exact translations** of one tool, which is the assumption of 3.4. The grid is the last bit of the largest pose, so a pose moves by no more than the rounding of the sum could move it anyway: at most half of $2^{e-53}$ each for tool and way. The grid scales with $2^k$, so the results stay bit-identical under such scales.
 
-Non-negativity ($w(C) \ge 0$) additionally requires every realized rounded pose to satisfy $w(M_k) \ge 0$: this holds for exact translations (or non-inverted poses), whereas coordinate-wise rounding of a thin tool does not guarantee $w(M_k) \ge 0$ in general. `ExactMeshBoolean` runs with `Orientation = OrientationModes.Refuse`, so any negative cell fails loudly instead of silently producing inverted geometry.
-
-*(Note on `even == true` vs `even == false` shared internal faces: for `even == true`, $T_1 \cap T_2 = (u_0, v_0, w_1)$ appears as $(u_0, v_0, w_1)$ in $T_1$ and $(u_0, w_1, v_0)$ in $T_2$; $T_2 \cap T_3 = (u_0, v_1, w_1)$ appears as $(u_0, v_1, w_1)$ in $T_2$ and $(u_0, w_1, v_1)$ in $T_3$. For `even == false`, `EmitTet(u0, w0, v0, w1)` emits $(v_0, u_0, w_1) \equiv (u_0, w_1, v_0)$ and `EmitTet(u0, w1, v0, v1)` emits $(u_0, v_0, w_1)$; $T_2 \cap T_3 = (u_0, v_1, w_1)$ appears as $(u_0, w_1, v_1)$ in $T_2$ and $(u_0, v_1, w_1)$ in $T_3$. Both match the exact 8 outer faces listed in the implementation.)*
+Rounding the coordinates of a tool with walls thinner than that grid can invert it; this was so before, too, because its poses were rounded to the same grid. `ExactMeshBoolean` runs with `Orientation = OrientationModes.Refuse`, so a negative cell fails loudly instead of silently producing inverted geometry.
 
 ### 3.4 Theorem (Single-2-Cycle Correctness & Void Preservation)
 
-Let $F^+_k$ be the faces of $M$ contributing a positive prism (or positive tet subset) at step $k$, and let $S_k = M_k \cup \bigcup_{f \in F^+_k} P_k(f)$ (where $P_k(f)$ denotes the union of the emitted strictly positive tetrahedra for $f$). Define the 3-chain:
-$$C = [M_0] + \sum_{k=0}^{N-1} \sum_{f \in F^+_k} [P_k(f)].$$
+Write $P_k(f) = \operatorname{conv}(f_k \cup f_{k+1})$ for the slab of a front triangle; for exact translations it is a triangular prism with winding number 0 or 1. Let $S_k = M_k \cup \bigcup_{f \in F^+_k} P_k(f)$ and let $\partial C$ be the cycle of 3.2.
 
-**Claim.** For exact translations (where $u_1 - u_0 = d_k$ exactly), $M_{k+1} \subseteq S_k$ for every $k = 0, \dots, N-1$, and $S_k = M_k \oplus [0, d_k]$. Consequently, at every point $x \notin \operatorname{supp}(\partial C)$:
+**Lemma (the cycle is a sum of slabs).** $\partial C = \partial M_0 + \sum_k \sum_{f \in F^+_k} \partial P_k(f)$ as 2-chains, up to the choice of the diagonals, which is the same on both sides.
+*Proof.* $\partial P_k(f)$ is $-f_k + f_{k+1}$ plus one wall per edge of $f$, oriented as $f$ runs it. Summed over $F^+_k$, the walls over an edge $e$ add up to the net number of runs, which is `contour[e]`; all walls over $e$ use the same two triangles. The ends that 3.2 leaves out are pairs $+f_k - f_k$ of the sum. $\square$
 
-1. **Non-negativity:** $w_{\partial C}(x) = w_{M_0}(x) + \sum_{k=0}^{N-1} \sum_{f \in F^+_k} w_{P_k(f)}(x) \in \mathbb{Z}_{\ge 0}$.
-2. **Exact occupancy:** $w_{\partial C}(x) > 0 \iff x \in \bigcup_{k=0}^{N-1} S_k = SV(M, \gamma)$.
-3. **Exact void preservation:** Any enclosed void (such as the central hole of a closed box loop, or an internal cavity of a hollow tool moved less than the cavity width) lies outside every $M_0$ and every $P_k(f)$, so $w_{\partial C}(x) = 0$ there and the void boundary is extracted exactly.
+**Claim.** For exact translations, $S_k = M_k \oplus [0, d_k]$, in particular $M_{k+1} \subseteq S_k$. At every point $x \notin \operatorname{supp}(\partial C)$:
+
+1. **Non-negativity:** $w_{\partial C}(x) = w_{M_0}(x) + \sum_{k} \sum_{f \in F^+_k} w_{P_k(f)}(x) \ge 0$.
+2. **Exact occupancy:** $w_{\partial C}(x) > 0 \iff x \in \bigcup_k S_k = SV(M, \gamma)$.
+3. **Exact void preservation:** an enclosed void (the central hole of a closed box loop, a cavity of a hollow tool moved by less than its width) lies outside $M_0$ and every $P_k(f)$, so $w_{\partial C}(x) = 0$ there and its boundary is extracted exactly.
 
 **Proof.**
 
-- *($M_k \oplus [0, d_k] = S_k$):* Clearly $M_k \subseteq S_k$ and each point $q + t d_k$ of a forward-facing triangle $f \in F^+_k$ ($t \in [0, 1]$) lies in $P_k(f)$, so $P_k(f) \subseteq M_k \oplus [0, d_k]$ since $f \subseteq M_k$. Conversely, let $y \in M_k \oplus [0, d_k]$ with $y \notin M_k$. Consider the ray $r(t) = y - t d_k$ for $t \in [0, 1]$. At $t = 0$, $r(0) = y \notin M_k$; since $y \in M_k \oplus [0, d_k]$, there exists $t^* \in (0, 1]$ with $r(t^*) \in M_k$. Let $t_0 = \inf \{t \in (0, 1] : r(t) \in M_k\}$. Because $M_k$ is closed and $r(t) \notin M_k$ for $t < t_0$, the entry point $q = r(t_0)$ lies on $\partial M_k$ where the ray enters $M_k$ along $-d_k$. Any face $f \ni q$ entered from outside along $-d_k$ satisfies $n_f \cdot (-d_k) < 0$, i.e., $n_f \cdot d_k > 0$, so $f \in F^+_k$ and $y = q + t_0 d_k \in P_k(f) \subseteq S_k$. (For a boundary ray grazing a crease or vertex, the point $y$ lies in the closure $\overline{\bigcup_{f \in F^+_k} P_k(f)}$ because $M_k$ is a closed regular solid.) In particular, setting $t = 1$ gives $M_{k+1} \subseteq S_k$.
-- *(Non-negativity):* $M_0$ has $w_{M_0} \in \{0, 1\}$, and every emitted primitive $P_k(f)$ (or individual positive tet $T_j$) is a closed strictly positively oriented solid with $w \in \{0, 1\}$. By linearity of winding numbers on 2-cycles (Jacobson et al. 2013; Zhou et al. 2016), $w_{\partial C}(x)$ is a sum of terms in $\{0, 1\}$, hence in $\mathbb{Z}_{\ge 0}$.
-- *(Exact occupancy):* If $w_{\partial C}(x) > 0$, then either $x \in M_0 \subseteq S_0$ or $x \in P_k(f) \subseteq S_k$ for some $k, f$. Conversely, suppose $x \in \bigcup_{k=0}^{N-1} S_k$ and let $k^* = \min \{k : x \in S_k\}$. If $k^* = 0$, either $x \in M_0$ (so $w_{M_0}(x) = 1$) or $x \in P_0(f)$ for some $f$ (so $w_{P_0(f)}(x) = 1$). If $k^* > 0$, then $x \notin S_{k^*-1}$. Since $M_{k^*} \subseteq S_{k^*-1}$, we have $x \notin M_{k^*}$, so $x \in S_{k^*} \setminus M_{k^*} \subseteq \bigcup_{f \in F^+_{k^*}} P_{k^*}(f)$. Thus some $w_{P_{k^*}(f)}(x) = 1$, and by non-negativity $w_{\partial C}(x) \ge 1$.
-- *(Algebraic cancellation invariance):* Removing any pair of triangles $(+t, -t)$ with bit-identical vertex coordinates and opposite orientation contributes $+w_t(x) - w_t(x) = 0$ identically to $w_{\partial C}(x)$ everywhere. Between adjacent forward faces sharing edge $(i, j)$, the canonical side wall quads cancel bit-for-bit; between consecutive steps $k-1$ and $k$ when $f \in F^+_{k-1} \cap F^+_k$, the top cap $+f_k$ of $P_{k-1}(f)$ cancels the bottom cap $-f_k$ of $P_k(f)$ bit-for-bit; and at $k = 0$, $+f_0$ of $M_0$ cancels $-f_0$ of $P_0(f)$. Only $\partial C$'s uncancelled 2-cycle enters `ExactMeshArrangement`. $\square$
+- *($S_k = M_k \oplus [0, d_k]$):* Clearly $M_k \subseteq M_k \oplus [0, d_k]$, and $P_k(f) \subseteq M_k \oplus [0, d_k]$ since $f_k \subseteq M_k$. Conversely, let $y \in M_k \oplus [0, d_k]$ with $y \notin M_k$. On the ray $r(t) = y - t d_k$, $t \in [0, 1]$, some $r(t^*)$ lies in $M_k$. Let $t_0 = \inf \{t : r(t) \in M_k\}$. Because $M_k$ is closed, $q = r(t_0)$ lies on $\partial M_k$, where the ray enters $M_k$ along $-d_k$. A face $f \ni q$ entered along $-d_k$ satisfies $n_f \cdot d_k > 0$, so $f \in F^+_k$ and $y = q + t_0 d_k \in P_k(f)$. (A ray that grazes a crease or a vertex: $y$ lies in the closure, because $M_k$ is a closed regular solid.) $t = 1$ gives $M_{k+1} \subseteq S_k$.
+- *(Non-negativity):* by the lemma and the linearity of winding numbers on 2-cycles (Jacobson et al. 2013; Zhou et al. 2016), $w_{\partial C}$ is a sum of terms in $\{0, 1\}$.
+- *(Exact occupancy):* If $w_{\partial C}(x) > 0$, some term is positive and $x \in S_k$ for some $k$. Conversely, let $k^* = \min \{k : x \in S_k\}$. If $k^* = 0$, then $x \in M_0$ or $x \in P_0(f)$ for some $f$. If $k^* > 0$, then $x \notin S_{k^*-1} \supseteq M_{k^*}$, so $x \in P_{k^*}(f)$ for some $f$. In each case one term is 1 and the others are non-negative. $\square$
+
+Poses that are not twisted but still differ from a translation by an ulp: each $P_k(f)$ is then the solid between its two ends with walls cut along the canonical diagonals, all on the same side, so non-negativity holds as above; the occupancy holds up to the rounding of the poses.
 
 ### 3.5 Note on Self-Overlapping Positive Tools
 
-If the caller passes a multi-body tool whose shells overlap ($w_M(x) \ge 2$ somewhere), `ExactMeshSweptVolume` first detects `WindingOutsideZeroOneOfInput[0]` in the single-mesh pre-check and resolves the tool once via `ExactMeshBoolean` (`Union`) so $w_M \in \{0, 1\}$ before generating prisms. This avoids spurious internal faces on overlapping shank/flute primitives. Note that `count_inside_out` samples one triangle per connected component, so a single self-intersecting closed component that has $w = 0$ outside its sampled triangle but a negative-winding ($w = -1$) lobe elsewhere is resolved by `w > 0` (dropping the negative lobe) rather than refused as `InsideOut`.
+If the caller passes a multi-body tool whose shells overlap ($w_M(x) \ge 2$ somewhere), `ExactMeshSweptVolume` first detects `WindingOutsideZeroOneOfInput[0]` in the single-mesh pre-check and resolves the tool once via `ExactMeshBoolean` (`Union`) so $w_M \in \{0, 1\}$ before the cycle is built. This avoids spurious internal faces on overlapping shank/flute primitives. Note that `count_inside_out` samples one triangle per connected component, so a single self-intersecting closed component that has $w = 0$ outside its sampled triangle but a negative-winding ($w = -1$) lobe elsewhere is resolved by `w > 0` (dropping the negative lobe) rather than refused as `InsideOut`.
 
 ---
 
@@ -117,7 +105,7 @@ To satisfy exact $2^k$ scale invariance and handle UTM coordinates ($\sim 6 \tim
 
 ### 4.2 Direct Unrounded Subtraction (CNC & Dig Engine)
 
-`BuildExactSweepCycle()` constructs the cancelled winding-closed 2-cycle directly on realized world vertices `vWorld[i] + p_k` (using rolling $O(V)$ pose buffers and the same `Orient3d > 0` 3-tet check on those world vertices, guaranteeing zero unscale inversion; empty or collapsed cycles are refused). `ToExactMesh()` wraps it in `ExactMesh.FromDMesh(cycle)`.
+`BuildExactSweepCycle()` constructs the cancelled winding-closed 2-cycle directly on realized world vertices `vWorld[i] + p_k` (using rolling $O(V)$ pose buffers and the same twist check, 3.3, on those world vertices, so nothing is unscaled; empty or collapsed cycles are refused). `ToExactMesh()` wraps it in `ExactMesh.FromDMesh(cycle)`.
 
 A CNC simulator or chunked dig engine can then compute `new ExactMeshBoolean(workpieceOrChunk, cycle, Operations.Difference)` (or `workpiece.Difference(sweptExact).Round()`):
 - One arrangement and one final rounding instead of rounding the swept volume and then subtracting it.
@@ -129,7 +117,7 @@ A CNC simulator or chunked dig engine can then compute `new ExactMeshBoolean(wor
 
 For short trajectories (`BatchSegments == 0 || SegmentCount <= BatchSegments`), the whole cancelled 2-cycle runs in a single `ExactMeshBoolean` call (empty second mesh keeps `CellGraphMinMeshes = 2` active, matching `MeshMiteredOffset`).
 
-For longer trajectories (`SegmentCount > BatchSegments`, default `BatchSegments = 16`), contiguous chunks of `BatchSegments` segments each emit their own independent closed 2-cycle starting with $[M_{k_0}]$, resolve via `ExactMeshBoolean` (with `ExactPlanarSimplify` collapsing coplanar CNC floors and walls immediately), and merge in a deterministic balanced binary tree (contiguous chunk ranges always share a pose, so every merge invokes `ExactMeshBoolean.Union`).
+For longer trajectories (`SegmentCount > BatchSegments`, default `BatchSegments = 16`), contiguous chunks of `BatchSegments` segments each emit their own independent closed 2-cycle starting with $\partial M_{k_0}$, resolve via `ExactMeshBoolean` (with `ExactPlanarSimplify` collapsing coplanar CNC floors and walls immediately), and merge in a deterministic balanced binary tree (contiguous chunk ranges always share a pose, so every merge invokes `ExactMeshBoolean.Union`).
 
 `MaxPieces` is forwarded per `ExactMeshBoolean` call (not cumulative across chunks/merges; in `BuildExactSweepCycle()`, it applies only to tool pre-check and resolve). `MaxCycleEntries` caps raw triangle entries per sweep 2-cycle before cancellation (`0` = unlimited; returning `SweepStatus.BudgetExceeded`). In batched `Compute()`, `MaxCycleEntries` applies per chunk and all chunk solids stay resident until merged, so normal CLI `sweep` runs (up to 50k waypoints) are bounded by timeout rather than `MaxCycleEntries`. `g3cli sweep` sets a default cap for both sweep and `--subtract` modes.
 
