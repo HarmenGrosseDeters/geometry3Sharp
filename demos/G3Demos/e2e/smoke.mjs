@@ -84,6 +84,13 @@ for (const tab of allTabs) {
     console.log(`${tab}: ${headline.trim()} [${cls}]`);
     if (cls && cls.includes('bad'))
         problems.push(`${tab} headline bad: ${headline.trim()}`);
+    if (tab === 'decomp') {
+        // the headline and the table report the same (relative) concavity
+        const value = /max concavity (\S+)/.exec(headline)?.[1];
+        const status = await page.textContent('#status');
+        if (!value || !status.includes(`(relative to model size)${value}`))
+            problems.push(`decomp: the headline concavity ${value} is not the relative value of the table`);
+    }
     await page.screenshot({ path: join(shotDir, `${tab}.png`) });
 }
 
@@ -170,6 +177,57 @@ for (const tab of ['tolerance-band', 'terrain-offset', 'certified-remesh', 'swee
         const cls = (await page.getAttribute('#headline', 'class')) || '';
         if (cls.includes('bad')) problems.push(`${tab} uploaded cube: bad result: ${(await page.textContent('#headline'))?.trim()}`);
     }
+}
+
+// Uploads beyond what the exact tools can do in the browser say so: a torus of 9216 triangles
+{
+    const nu = 96, nv = 48, lines = [];
+    for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) {
+        const u = 2 * Math.PI * i / nu, v = 2 * Math.PI * j / nv, r = 1 + 0.35 * Math.cos(v);
+        lines.push(`v ${r * Math.cos(u)} ${r * Math.sin(u)} ${0.35 * Math.sin(v)}`);
+    }
+    const id = (i, j) => (i % nu) * nv + (j % nv) + 1;
+    for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++)
+        lines.push(`f ${id(i, j)} ${id(i + 1, j)} ${id(i + 1, j + 1)}`, `f ${id(i, j)} ${id(i + 1, j + 1)} ${id(i, j + 1)}`);
+    const torus = { name: 'torus.obj', mimeType: 'text/plain', buffer: Buffer.from(lines.join('\n') + '\n', 'utf8') };
+    await page.click('#tab-sweep');
+    await waitDone('sweep (large upload)');
+    await page.setInputFiles('#mesh-upload', torus);
+    await page.waitForFunction(() => document.querySelector('#headline')?.textContent.includes('too large')
+            && document.querySelector('#headline').classList.contains('warn'), null, { timeout: 30000 })
+        .catch(() => problems.push('sweep: a too large upload is not a warning that says so'));
+    await page.click('#tab-decomp');
+    await waitDone('decomp (large upload)');
+    const before = await page.textContent('#headline');
+    // a run blocks the page or changes the headline; neither may happen
+    const notRun = async when => {
+        await page.waitForTimeout(1000);
+        const ok = await page.waitForFunction(h => document.querySelector('#headline')?.dataset.state === 'done'
+            && document.querySelector('#headline').textContent === h, before, { timeout: 2000 }).then(() => true, () => false);
+        if (ok) return true;
+        // the page is now blocked by that run, so report and stop here
+        console.error(`FAILED:\n${problems.join('\n')}\ndecomp: a slow upload ran without the Run button (${when})`);
+        process.exit(1);
+    };
+    await page.setInputFiles('#mesh-upload', torus);
+    await page.locator('.upload-info.warn', { hasText: 'click Run when ready' }).waitFor({ timeout: 10000 })
+        .catch(() => problems.push('decomp: no warning for a slow upload'));
+    await notRun('upload');
+    await page.locator('#decomp-merge').uncheck();
+    await notRun('control change');
+    await page.locator('#decomp-merge').check();
+    // clearing the upload goes back to a built-in shape and runs it
+    await page.click('.upload-head .link-btn');
+    await waitDone('decomp (cleared upload)');
+    const cleared = await page.textContent('#headline');
+    if (!cleared.includes('convex pieces')) problems.push('decomp: no result after clearing the upload: ' + cleared);
+    // the merge checkbox reaches the library: the L-bracket stays in more pieces without the pass
+    await page.locator('#decomp-merge').uncheck();
+    await page.waitForFunction(h => document.querySelector('#headline')?.dataset.state === 'done'
+            && document.querySelector('#headline').textContent !== h, cleared, { timeout: 10000 })
+        .catch(() => problems.push('decomp: unticking the merge pass changes nothing'));
+    await page.locator('#decomp-merge').check();
+    await waitDone('decomp (merge on)');
 }
 
 // Verify client-side mesh upload with a tiny synthetic OBJ tetrahedron on the Analysis tab
