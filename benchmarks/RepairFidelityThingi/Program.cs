@@ -101,6 +101,7 @@ static class Program
                 row[arm + "_ms"] = t.ElapsedMilliseconds;
                 row[arm + "_ok"] = rok;
                 row[arm + "_path"] = r.ResultPath.ToString();
+                row[arm + "_as_given"] = r.AcceptedAsGiven;
                 row[arm + "_reason"] = Head(r.ResultReason);
                 row[arm + "_exact_reason"] = Head(r.ExactResolveReason);
                 var res = r.Mesh;
