@@ -115,6 +115,47 @@ static partial class Program
                 row[key + "rerun_fixed"] = plainBad.Count(i => Ratio(cur, i) >= 0.5);
                 // (rule C alone: the input's triangles of the bad parts replace the result's)
                 row[key + "keep_tris"] = plain.res.TriangleCount + plainBad.Sum(i => comp.Components[i].Indices.Length - plain.outTris[i]);
+                row[key + "rerun_not_clean"] = Head(MeshRobustRepair.NotCleanReason(cur.res, true));
+                // rule C: the good parts of the plain result and the input's triangles of the bad ones. Rule D: the bad part remeshed alone at a
+                // smaller target (up to three tries), else its input triangles
+                DMesh3 Part(int i) => new DSubmesh3(mesh, comp.Components[i].Indices).SubMesh;
+                DMesh3 Good() {
+                    var oc = new MeshConnectedComponents(plain.res); oc.FindConnectedT();
+                    var keepTris = new List<int>();
+                    foreach (var c in oc.Components) {
+                        var votes = new Dictionary<int, int>();
+                        int step = Math.Max(1, c.Indices.Length / 30);
+                        for (int x = 0; x < c.Indices.Length; x += step) { int p = triPart[tree.FindNearestTriangle(plain.res.GetTriCentroid(c.Indices[x]))]; votes[p] = votes.TryGetValue(p, out int q) ? q + 1 : 1; }
+                        if (!plainBad.Contains(votes.OrderByDescending(kv => kv.Value).First().Key)) keepTris.AddRange(c.Indices);
+                    }
+                    return keepTris.Count > 0 ? new DSubmesh3(plain.res, keepTris.ToArray()).SubMesh : new DMesh3();
+                }
+                var keep = Good();
+                foreach (int i in plainBad) MeshEditor.Append(keep, Part(i));
+                row[key + "keep_not_clean"] = Head(MeshRobustRepair.NotCleanReason(keep, true));
+                var alone = Good();
+                var swd = Stopwatch.StartNew();
+                int kept = 0;
+                foreach (int i in plainBad) {
+                    DMesh3 sub = Part(i), done = null;
+                    double t = target;
+                    for (int round = 0; round < 3 && done == null; ++round) {
+                        t = Math.Min(0.5 * t, radius[i] / (1 << round));
+                        var m = new DMesh3(sub);
+                        var r = new Remesher(m) { SmoothSpeedT = 0.5, PreventSelfIntersections = guard };
+                        r.SetProjectionTarget(MeshProjectionTarget.Auto(sub));
+                        MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);
+                        r.SetTargetEdgeLength(t);
+                        r.Progress = new ProgressCancel(Deadline(budgetS));
+                        for (int k = 0; k < 10; ++k) r.BasicRemeshPass();
+                        if (m.TriangleCount > 0 && MeshMeasurements.VolumeArea(m, m.TriangleIndices(), m.GetVertex).x / vol[i] >= 0.5) done = m;
+                    }
+                    if (done == null) { done = sub; kept++; }
+                    MeshEditor.Append(alone, done);
+                }
+                row[key + "alone_ms"] = swd.ElapsedMilliseconds; row[key + "alone_kept_input"] = kept;
+                row[key + "alone_tris"] = alone.TriangleCount;
+                row[key + "alone_not_clean"] = Head(MeshRobustRepair.NotCleanReason(alone, true));
             }
         }
     }
