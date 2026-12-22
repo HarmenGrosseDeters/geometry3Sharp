@@ -98,6 +98,30 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void ADeepCommonPoint_IsRefusedWhereTheOctahedronCornersRoundAway()
+        {
+            // at 2^40 a double steps by 2^-12, so no corner of an octahedron of half width 4e-9 differs from its centre
+            var far = new Vector3d(1L << 40, 1L << 40, 1L << 40);
+            ConvexHull3 a = Hull(Cube(far, 1.0)), b = Hull(Cube(far + new Vector3d(0.5, 0.5, 0.5), 1.0));
+            Assert.False(Deep(a, b, 1e-9));
+        }
+
+        [Fact]
+        public void ADeepCommonPoint_ChecksTheFacetsOfBothHulls()
+        {
+            // far from the origin the double search accepts a point that the exact test of the second hull refuses
+            List<Vector3d> Tet(params int[] c)
+            {
+                var points = new List<Vector3d>();
+                for (int i = 0; i < c.Length; i += 3)
+                    points.Add(new Vector3d((1 << 29) + c[i] / 8.0, (1 << 29) + c[i + 1] / 8.0, (1 << 29) + c[i + 2] / 8.0));
+                return points;
+            }
+            ConvexHull3 a = Hull(Tet(3, 4, 8, 1, 3, 3, 7, 6, 7, 4, 0, 5)), b = Hull(Tet(8, 2, 3, 0, 6, 7, 2, 2, 0, 1, 5, 0));
+            Assert.False(Deep(a, b, 1.7e-8));
+        }
+
+        [Fact]
         public void HullsAtTheTopOfTheDoubleRange_AreAnsweredWithoutAnException()
         {
             double m = 1e308;

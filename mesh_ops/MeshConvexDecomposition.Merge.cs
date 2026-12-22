@@ -111,7 +111,7 @@ namespace gs
         /// Returns <c>false</c> when the hulls are separated within <paramref name="contactTol"/>
         /// along any facet normal or edge-edge cross-product unit axis.
         /// </summary>
-        internal static bool HullsOverlapInterior(ConvexHull3 a, ConvexHull3 b, double contactTol)
+        internal static bool HullsOverlapInterior(ConvexHull3 a, ConvexHull3 b, double contactTol, bool commonPointShortcut = true)
         {
             if (contactTol <= 0.0)
                 return HullsOverlapInteriorExact(a, b);
@@ -129,7 +129,7 @@ namespace gs
                 return false;
 
             // Overlapping pairs are the expensive case below: every edge pair is projected before the answer is known.
-            if (HaveDeepCommonPoint(a, b, ba, bb, contactTol))
+            if (commonPointShortcut && HaveDeepCommonPoint(a, b, ba, bb, contactTol))
                 return true;
 
             var edgesA = ExtractUniqueEdges(a);
