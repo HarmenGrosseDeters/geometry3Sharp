@@ -126,6 +126,11 @@ namespace g3
         /// <summary> sparse mode: field value at grid node (i,j,k). Called once per node. Must be thread-safe if ParallelCompute. </summary>
         public Func<Vector3i, double> NodeValueF = null;
         /// <summary>
+        /// (internal) NodeValueF is a thread-safe lookup of values the caller already holds: the unrefined sparse grid calls
+        /// it each time and keeps no second copy (the inserts of millions of nodes contended on one dictionary, #3201)
+        /// </summary>
+        internal bool NodeValuesAreStored = false;
+        /// <summary>
         /// Optional unpropagated field value for coarse sparse nodes when NodeValueF may return canonical
         /// sign sentinels (WindingNumberOctree open propagation); identical to NodeValueF when null.
         /// </summary>
@@ -466,7 +471,7 @@ namespace g3
                 }
             };
             if (ParallelCompute)
-                gParallel.ForEach(Interval1i.Range(NC), compute_hermite);
+                gParallel.ForIndex(NC, compute_hermite);
             else
                 for (int ci = 0; ci < NC; ++ci) compute_hermite(ci);
             phase("hermite");
@@ -474,8 +479,10 @@ namespace g3
 
             // gather crossings per cell, by local cube edge (each crossing edge touches 4 cells). Fine
             // crossings inside a face of a coarse cell are kept in a separate list of that cell.
-            Dictionary<long, CellCrossings> cellCrossings = new Dictionary<long, CellCrossings>(EdgeKeyComparer.Instance);
+            // (about as many cells as crossings)
+            Dictionary<long, CellCrossings> cellCrossings = new Dictionary<long, CellCrossings>(Math.Min(NC, 1 << 23), EdgeKeyComparer.Instance);
             TransitionErrors = 0;
+            CellCrossings[] quadrants = new CellCrossings[4 * NC];      // the cell of crossing ci in quadrant q, at 4 ci + q
             for (int ci = 0; ci < NC; ++ci) {
                 GridEdge e = crossings[ci];
                 for (int q = 0; q < 4; ++q) {
@@ -487,6 +494,7 @@ namespace g3
                         cc = new CellCrossings() { Cell = cell, Edges = new int[] { -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1 } };
                         cellCrossings[key] = cc;
                     }
+                    quadrants[4 * ci + q] = cc;
                     int le = cell_edge_slot(cell, e, q);
                     if (le >= 0) {
                         if (cc.Edges[le] >= 0 && cc.Edges[le] != ci)
@@ -508,9 +516,10 @@ namespace g3
             long[] cellList = new long[cellCrossings.Count];
             cellCrossings.Keys.CopyTo(cellList, 0);
             Array.Sort(cellList);       // deterministic vertex order
-            lastCellKeys = cellList;
-            lastCells = new Dictionary<long, Cell>(cellList.Length, EdgeKeyComparer.Instance);
-            foreach (var kv in cellCrossings) lastCells[kv.Key] = kv.Value.Cell;
+            // (the cells only: the crossings per cell are not kept alive after Generate)
+            Cell[] keptCells = new Cell[cellList.Length];
+            for (int idx = 0; idx < cellList.Length; ++idx) keptCells[idx] = cellCrossings[cellList[idx]].Cell;
+            lastCellList = keptCells;
             int[][] cellEdgeGroup = new int[cellList.Length][];
             int[][] cellFaceGroup = new int[cellList.Length][];
             Vector3d[][] cellGroupPos = new Vector3d[cellList.Length][];
@@ -521,11 +530,13 @@ namespace g3
             int[][][] cellGroupCrossings = RecordVertexCrossings ? new int[cellList.Length][][] : null;
             bool[][] cellGroupFeature = new bool[cellList.Length][];
             int transitionErrors = 0;
-            Action<int, SymmetricEigenSolver> place_vertices = (idx, qefSolver) => {
+            Action<int, CellScratch> place_vertices = (idx, scratch) => {
+                SymmetricEigenSolver qefSolver = scratch.Solver;
                 CellCrossings cc = cellCrossings[cellList[idx]];
-                int[] groups, parent;
-                List<int> keys;
-                int nGroups = cell_patches(cc.Cell, cc.Edges, out groups, out parent, out keys);
+                int[] groups;
+                int[] parent = scratch.Parent;
+                List<int> keys = scratch.Keys, edges = scratch.Edges;
+                int nGroups = cell_patches(cc.Cell, cc.Edges, scratch, out groups);
                 int[] faceGroups = null;
                 if (cc.FaceCrossings != null) {
                     faceGroups = new int[cc.FaceCrossings.Count];
@@ -546,7 +557,6 @@ namespace g3
                 double csize = h * cell_size(cc.Cell);
                 Vector3d[] pos = new Vector3d[nGroups], mass = new Vector3d[nGroups], plane = new Vector3d[nGroups], centroid = new Vector3d[nGroups], edgeCentroid = new Vector3d[nGroups];
                 bool[] feature = new bool[nGroups];
-                List<int> edges = new List<int>(12);
                 for (int g = 0; g < nGroups; ++g) {
                     edges.Clear();
                     for (int le = 0; le < 12; ++le)
@@ -601,10 +611,10 @@ namespace g3
                 cellGroupFeature[idx] = feature;
             };
             if (ParallelCompute)
-                gParallel.ForRange(cellList.Length, () => new SymmetricEigenSolver(3, 64), place_vertices);
+                gParallel.ForRange(cellList.Length, () => new CellScratch(), place_vertices);
             else {
-                var qefSolver = new SymmetricEigenSolver(3, 64);   // (one solver for all cells: Solve resets its state)
-                for (int idx = 0; idx < cellList.Length; ++idx) place_vertices(idx, qefSolver);
+                var scratch = new CellScratch();   // (one for all cells: each cell resets what it reads)
+                for (int idx = 0; idx < cellList.Length; ++idx) place_vertices(idx, scratch);
             }
             TransitionErrors += transitionErrors;
             phase("vertices");
@@ -617,16 +627,15 @@ namespace g3
             var vertexLast = new List<Vector3d>();
             var vertexPatches = new List<int>();
             VertexCrossings = RecordVertexCrossings ? new List<int[]>() : null;
-            Dictionary<long, int[]> cellEdgeVertex = new Dictionary<long, int[]>(cellList.Length, EdgeKeyComparer.Instance);
-            Dictionary<long, Dictionary<int, int>> cellFaceVertex = new Dictionary<long, Dictionary<int, int>>(EdgeKeyComparer.Instance);
             for (int idx = 0; idx < cellList.Length; ++idx) {
+                CellCrossings here = cellCrossings[cellList[idx]];
                 int[] groupVertex = new int[cellGroupPos[idx].Length];
                 for (int g = 0; g < groupVertex.Length; ++g) {
                     groupVertex[g] = Mesh.AppendVertex(cellGroupPos[idx][g]);
                     vertexMass.Add(cellGroupMass[idx][g]);
                     if (VertexCrossings != null) VertexCrossings.Add(cellGroupCrossings[idx][g]);
                     vertexPlane.Add(cellGroupPlane[idx][g]);
-                    vertexCell.Add(cellCrossings[cellList[idx]].Cell);
+                    vertexCell.Add(here.Cell);
                     vertexPatches.Add(groupVertex.Length);
                     // last resort for resolving self-intersections:
                     // - single-patch cell at the finest resolution (!vc.Coarse || F == 1): the cell center (polygons
@@ -638,7 +647,7 @@ namespace g3
                     //   the same input triangle;
                     // - in every case, clamped strictly inside the cell with QEFCellMargin so resolve_self_intersections
                     //   can never move a vertex outside its cell (preserving Wang's disjoint-envelope invariant).
-                    Cell vc = cellCrossings[cellList[idx]].Cell;
+                    Cell vc = here.Cell;
                     Vector3d vcmin = node_pos(vc.Min);
                     double vcsize = h * cell_size(vc);
                     Vector3d vcenter = vcmin + 0.5 * vcsize * Vector3d.One;
@@ -654,13 +663,13 @@ namespace g3
                 int[] edgeVertex = new int[12];
                 for (int le = 0; le < 12; ++le)
                     edgeVertex[le] = (cellEdgeGroup[idx][le] >= 0) ? groupVertex[cellEdgeGroup[idx][le]] : -1;
-                cellEdgeVertex[cellList[idx]] = edgeVertex;
+                here.EdgeVertex = edgeVertex;
                 if (cellFaceGroup[idx] != null) {
-                    List<int> fc = cellCrossings[cellList[idx]].FaceCrossings;
+                    List<int> fc = here.FaceCrossings;
                     var map = new Dictionary<int, int>();
                     for (int i = 0; i < fc.Count; ++i)
                         map[fc[i]] = groupVertex[cellFaceGroup[idx][i]];
-                    cellFaceVertex[cellList[idx]] = map;
+                    here.FaceVertex = map;
                 }
             }
 
@@ -673,8 +682,7 @@ namespace g3
             HashSet<int> transitionVertices = new HashSet<int>();
             genMass = vertexMass; genPlane = vertexPlane; genCell = vertexCell; genLast = vertexLast; genPatches = vertexPatches;
             faceVertices = new Dictionary<EdgeKey, int>();
-            crossingIndex = new Dictionary<EdgeKey, int>(NC);
-            for (int c = 0; c < NC; ++c) crossingIndex[edge_key(crossings[c])] = c;
+            builtCrossingIndex = null;
             genPoints = hpoints; genNormals = hnormals;
             for (int ci = 0; ci < NC; ++ci) {
                 GridEdge e = crossings[ci];
@@ -683,9 +691,9 @@ namespace g3
                     Cell cell;
                     if (quadrant_cell(e, q, out cell) == false) { valid = false; break; }
                     polyCells[q] = cell;
-                    long key = cell_key(cell);
+                    CellCrossings cc = quadrants[4 * ci + q];
                     int le = cell_edge_slot(cell, e, q);
-                    poly[q] = (le >= 0) ? cellEdgeVertex[key][le] : cellFaceVertex[key][ci];
+                    poly[q] = (le >= 0) ? cc.EdgeVertex[le] : cc.FaceVertex[ci];
                     if (poly[q] < 0) valid = false;
                     if (cell.Coarse) anyCoarse = true; else anyFine = true;
                 }
@@ -918,6 +926,8 @@ namespace g3
             public Cell Cell;
             public int[] Edges;
             public List<int> FaceCrossings;
+            public int[] EdgeVertex;                    // the vertex of each crossing edge's patch (-1: none)
+            public Dictionary<int, int> FaceVertex;     // of each face crossing
         }
 
 
@@ -974,6 +984,10 @@ namespace g3
         const int KeyBias = 1 << 20;
         static long node_key(Vector3i n) {
             return (long)(n.x + KeyBias) | ((long)(n.y + KeyBias) << 21) | ((long)(n.z + KeyBias) << 42);
+        }
+
+        static Vector3i node_of(long key) {
+            return new Vector3i((int)(key & 0x1FFFFF) - KeyBias, (int)((key >> 21) & 0x1FFFFF) - KeyBias, (int)((key >> 42) & 0x1FFFFF) - KeyBias);
         }
 
         Vector3d node_pos(Vector3i n) { return origin + h * new Vector3d(n.x, n.y, n.z); }
@@ -1043,6 +1057,8 @@ namespace g3
         {
             if (sparse == false)
                 return grid_value(n.x + NI * (n.y + NJ * n.z));
+            if (NodeValuesAreStored && F == 1)
+                return store_value(NodeValueF(n));
             long key = node_key(n);
             double value;
             if (sparseValues.TryGetValue(key, out value) == false) {
@@ -1558,6 +1574,9 @@ namespace g3
                 return crossings;
             }
 
+            if (NodeValuesAreStored && F == 1 && HiddenGapF == null && HiddenWallF == null && candidate_crossings(crossings))
+                return crossings;
+
             // sparse: the edges of each candidate cell, then of every cell around a crossing edge that was
             // not a candidate (its other edges can cross too; without them the surface would have holes),
             // until no new cells come up. Corners of each batch of cells are evaluated in parallel first.
@@ -1588,6 +1607,72 @@ namespace g3
             finish_sparse_crossings(allCells, crossings, insideEdges, outsideEdges);
             save_incremental_state(candidateKeys, allCells, crossings, insideEdges, outsideEdges);
             return crossings;
+        }
+
+        /// <summary> (tests) the last search took its crossings from the candidate cells </summary>
+        internal bool CrossingsFromCandidates;
+
+        // The unrefined sparse grid whose candidate cells are closed: every cell around a crossing edge of a candidate is a
+        // candidate (MeshOffset passes all sign-changing cells). The search below then finds nothing beyond them, so its
+        // crossings are the edges from the origin corner of each candidate, here without hashing every edge (#3201). Same
+        // order: by node, then axis. false (nothing added): not closed, the search runs.
+        bool candidate_crossings(List<GridEdge> crossings)
+        {
+            CrossingsFromCandidates = false;
+            var keys = new List<long>();
+            var set = new HashSet<long>(EdgeKeyComparer.Instance);
+            foreach (Vector3i c in CandidateCells) {
+                // node_of reads a key back only inside the range of the keys (MeshOffset's sparse grid can be larger):
+                // there the search runs, as before this shortcut. (Past the range its keys are not distinct on x and y)
+                if (Math.Min(c.x, Math.Min(c.y, c.z)) <= -KeyBias || Math.Max(c.x, Math.Max(c.y, c.z)) >= KeyBias - 1)
+                    return false;
+                if (set.Add(node_key(c)))
+                    keys.Add(node_key(c));
+            }
+            keys.Sort();
+            int n = keys.Count;
+            byte[] own = new byte[n];       // bit a: the edge along axis a from the origin corner crosses
+            int open = 0;
+            Action<int> one = (idx) => {
+                Vector3i min = node_of(keys[idx]);
+                int inside = 0;
+                for (int lc = 0; lc < 8; ++lc)
+                    if (is_inside(node_value(min + local_offset(lc))))
+                        inside |= 1 << lc;
+                for (int le = 0; le < 12; ++le) {
+                    Index2i ce = cube_edge_corners[le];
+                    if (((inside >> ce.a) & 1) == ((inside >> ce.b) & 1))
+                        continue;
+                    int axis = le / 4;
+                    Vector3i start = min + local_offset(ce.a);
+                    if (start == min)
+                        own[idx] |= (byte)(1 << axis);
+                    for (int q = 0; q < 4; ++q) {
+                        Vector3i p = start;
+                        p[(axis + 1) % 3] += edge_du[q]; p[(axis + 2) % 3] += edge_dv[q];
+                        if (p != min && !set.Contains(node_key(p))) {
+                            System.Threading.Interlocked.Exchange(ref open, 1);
+                            return;
+                        }
+                    }
+                }
+            };
+            if (ParallelCompute)
+                gParallel.ForIndex(n, one);
+            else
+                for (int idx = 0; idx < n; ++idx) one(idx);
+            if (open != 0)
+                return false;
+            CrossingsFromCandidates = true;
+            for (int idx = 0; idx < n; ++idx) {
+                if (own[idx] == 0)
+                    continue;
+                Vector3i min = node_of(keys[idx]);
+                for (int axis = 0; axis < 3; ++axis)
+                    if ((own[idx] & (1 << axis)) != 0)
+                        crossings.Add(new GridEdge(min, axis, true));
+            }
+            return true;
         }
 
         // Incremental sparse crossing search after refined grew monotonically by delta at the same factor F.
@@ -1830,7 +1915,7 @@ namespace g3
                     }
                 };
                 if (ParallelCompute)
-                    gParallel.ForEach(Interval1i.Range(batch.Count), eval_corners);
+                    gParallel.ForIndex(batch.Count, eval_corners);
                 else
                     for (int idx = 0; idx < batch.Count; ++idx) eval_corners(idx);
 
@@ -1917,7 +2002,7 @@ namespace g3
                     }
                 };
                 if (ParallelCompute)
-                    gParallel.ForEach(Interval1i.Range(list.Count), test);
+                    gParallel.ForIndex(list.Count, test);
                 else
                     for (int i = 0; i < list.Count; ++i) test(i);
             }
@@ -2002,10 +2087,12 @@ namespace g3
         // is the standard face rule and only depends on the face, so neighbouring cells agree. A patch is
         // a pair (inside component, outside component), keys[g] = root(inside) * 8 + root(outside). Returns
         // the patch count; groups[le] is the patch of local edge le, or -1 if it has no crossing.
-        int cell_patches(Cell cell, int[] edgeCrossing, out int[] groups, out int[] parent, out List<int> keys)
+        int cell_patches(Cell cell, int[] edgeCrossing, CellScratch scratch, out int[] groups)
         {
-            bool[] inside = new bool[8];
-            parent = new int[8];
+            bool[] inside = scratch.Inside;
+            int[] parent = scratch.Parent;
+            List<int> keys = scratch.Keys;
+            keys.Clear();
             int s = cell_size(cell);
             for (int lc = 0; lc < 8; ++lc) {
                 inside[lc] = is_inside(node_value(cell.Min + s * local_offset(lc)));
@@ -2024,7 +2111,6 @@ namespace g3
                 }
             }
             groups = new int[12];
-            keys = new List<int>(4);
             for (int le = 0; le < 12; ++le) {
                 groups[le] = -1;
                 if (edgeCrossing[le] < 0)
@@ -2041,6 +2127,15 @@ namespace g3
             }
             return keys.Count;
         }
+        // the buffers one thread reuses from cell to cell (they held a fifth of the allocations of a large contour, #3201)
+        sealed class CellScratch
+        {
+            public readonly SymmetricEigenSolver Solver = new SymmetricEigenSolver(3, 64);      // (Solve resets its state)
+            public readonly bool[] Inside = new bool[8];
+            public readonly int[] Parent = new int[8];
+            public readonly List<int> Keys = new List<int>(4), Edges = new List<int>(12);
+        }
+
         static int find(int[] parent, int i) {
             while (parent[i] != i)
                 i = parent[i] = parent[parent[i]];
@@ -2204,12 +2299,13 @@ namespace g3
         public bool SelfIntersectionFree;
         /// <summary> rounds of the self-intersection resolve (each moves the vertices of the intersecting pairs) </summary>
         internal int MaxResolveRounds = 10;
+        /// <summary> (tests) the last resolve built a tree of its mesh </summary>
+        internal bool ResolveBuiltTree;
 
         // returns the time spent in the diagnostics (ms)
         long resolve_self_intersections(Func<int, Vector3d> fallback, Func<int, Vector3d> lastResort)
         {
             long diagnosticMs = 0;
-            var tree = new DMeshAABBTree3(Mesh, true);
             // only triangles the envelope criterion does not cover can intersect (a covered triangle lies in the
             // envelope of its grid edge, and the envelopes of different edges are disjoint): check those against all
             HashSet<int> candidates = new HashSet<int>();
@@ -2217,6 +2313,10 @@ namespace g3
                 if (coveredTriangles.Contains(t) == false)
                     candidates.Add(t);
             CheckedTriangles = candidates.Count;
+            // nothing to check (every triangle is covered): no tree is needed. It is built serially and cost about a fifth
+            // of a MeshOffset run with millions of triangles (#3201)
+            var tree = (candidates.Count > 0 || Diagnostics != null) ? new DMeshAABBTree3(Mesh, true) : null;
+            ResolveBuiltTree = tree != null;
             var moves = new Dictionary<int, int>();
             for (int round = 0; round < MaxResolveRounds; ++round) {
                 var moving = new HashSet<int>();
@@ -2224,7 +2324,7 @@ namespace g3
                 object lockObj = new object();
                 int[] cand = new int[candidates.Count];
                 candidates.CopyTo(cand);
-                gParallel.ForEach(Interval1i.Range(cand.Length), (k) => {
+                gParallel.ForIndex(cand.Length, (k) => {
                     int ta = cand[k];
                     Index3i ia = Mesh.GetTriangle(ta);
                     Triangle3d A = new Triangle3d(Mesh.GetVertex(ia.a), Mesh.GetVertex(ia.b), Mesh.GetVertex(ia.c));
@@ -2663,16 +2763,12 @@ namespace g3
         /// <summary> the cells of the last Generate (min node in fine units, size in nodes), sorted </summary>
         internal List<KeyValuePair<Vector3i, int>> ContourCells()
         {
-            var keys = new List<long>(lastCellKeys);
-            var list = new List<KeyValuePair<Vector3i, int>>(keys.Count);
-            foreach (long k in keys) {
-                Cell c = lastCells[k];
+            var list = new List<KeyValuePair<Vector3i, int>>(lastCellList.Length);
+            foreach (Cell c in lastCellList)
                 list.Add(new KeyValuePair<Vector3i, int>(c.Min, cell_size(c)));
-            }
             return list;
         }
-        long[] lastCellKeys = new long[0];
-        Dictionary<long, Cell> lastCells = new Dictionary<long, Cell>(EdgeKeyComparer.Instance);
+        Cell[] lastCellList = new Cell[0];
 
         /// <summary> (tests) the cell vertices (one per patch) of the last Generate's mesh, per cell (min node, size in nodes) </summary>
         internal Dictionary<(Vector3i, int), int> CellVertexCountsForTests()
@@ -2848,7 +2944,20 @@ namespace g3
         List<Vector3d> genMass, genPlane, genLast;
         List<Cell> genCell;
         internal List<int> genPatches;
-        Dictionary<EdgeKey, int> crossingIndex;
+        Dictionary<EdgeKey, int> builtCrossingIndex;
+        // built on the first use: only face vertices (and the certificate) ask for a crossing by its edge
+        // (the certificate asks from parallel loops: the table is filled before it is published)
+        Dictionary<EdgeKey, int> crossingIndex {
+            get {
+                Dictionary<EdgeKey, int> index = System.Threading.Volatile.Read(ref builtCrossingIndex);
+                if (index == null) {
+                    index = new Dictionary<EdgeKey, int>(crossings.Count);
+                    for (int c = 0; c < crossings.Count; ++c) index[edge_key(crossings[c])] = c;
+                    index = System.Threading.Interlocked.CompareExchange(ref builtCrossingIndex, index, null) ?? index;
+                }
+                return index;
+            }
+        }
         Vector3d[] genPoints, genNormals;
         // per (face, segment): the face vertex, or -1 if none could be placed (the face then stays dual)
         Dictionary<EdgeKey, int> faceVertices = new Dictionary<EdgeKey, int>();

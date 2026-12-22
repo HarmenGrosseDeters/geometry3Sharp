@@ -250,6 +250,8 @@ namespace G3Demos.Demos
                             .Add("TwoLevelSheet / Enclosure", $"{t.TwoLevelSheet} / {t.Enclosure}")
                             .Add("NotCleanReason / SelfIntersectionsFound", $"\"{t.NotCleanReason}\" / {t.SelfIntersectionsFound}", t.NotCleanReason == "" ? RowState.Good : RowState.Bad)
                             .Add("cells evaluated / grid shifts", $"{t.CellsEvaluated} / {t.GridShiftsUsed}");
+                        if (t.Status == TpmsStatus.TooLarge)
+                            r.Group.Add("Limits", "the grid exceeds MaxCells (2^28 nodes): use fewer cells or divisions", RowState.Warn);
                         break;
                     }
                 }

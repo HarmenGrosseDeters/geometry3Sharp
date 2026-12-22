@@ -16,6 +16,7 @@ Prints key=value lines for $GITHUB_OUTPUT:
     reader_fuzz=true|false, mesh_fuzz=true|false   the unit tests of tools/ReaderFuzzPilot / tools/MeshFuzzPilot run on a PR
     clipper2=true|false   the Clipper2 test step, pack and package smoke test run on a PR (addons/geometry3Sharp.Clipper2/**, tests/geometry3Sharp.Clipper2.Tests/**)
     mesher2d=true|false   the acceptance gates of the 2D mesher run on a PR (its sources, benchmarks/Meshing2Benchmark/**)
+    printprep=true|false  the tests of the print preparation demo run on a PR (demos/PrintPrep/** and the operations it chains)
                           (a scheduled master batch, workflow_dispatch and tags run all of them: ci.yml)
     ps1=true|false        the benchmark checks of the net48 job run: the reporting regression (benchmarks/MeshRepairBenchmark changed) and
                           the net48 / net10.0 smoke run of benchmarks/net48-compare (that directory or one of its three benchmarks changed)
@@ -62,6 +63,7 @@ SHARED = (
     "benchmarks/Meshing2Benchmark/MeshCommand.cs",
     "benchmarks/Meshing2Benchmark/golden/",
     "benchmarks/TerrainBenchmark/ClosestFields.cs",
+    "tools/QuadJudge/QuadJudge.cs",       # QuadJudgeTests (the judge of quad-reference.yml)
     "benchmarks/Shared/UvEvaluation.cs",   # UVAtlasEvaluationTests (the evaluation of a UV atlas)
     "benchmarks/ReducerRemesherBaseline/Harness.cs",
     "benchmarks/BooleanComparison/ContactTransforms.cs",       # ThingiContactTransformTests
@@ -185,6 +187,12 @@ MESHER2D_PATHS = ("benchmarks/Meshing2Benchmark/", "comp_geom/ConstrainedDelauna
                   "comp_geom/DelaunayKernel2", "comp_geom/DelaunayMesh2.cs", "comp_geom/QualityMesh2", "comp_geom/TriangulationMesh2.cs",
                   "math/Exact", "math/AdaptivePredicates.cs")   # (the exact predicates the mesher decides with)
 
+# the print preparation demo (demos/PrintPrep, owner 2026-12-21): the demo and the operations its chain calls
+PRINTPREP_PATHS = ("demos/PrintPrep/", "addons/geometry3Sharp.Clipper2/", "mesh/Reducer", "mesh_ops/ExactMeshBoolean",
+                   "mesh_ops/SolidBooleanPipeline", "mesh_ops/MeshOffset", "mesh_ops/MeshRobustRepair", "mesh_ops/MeshPostRepairCleanup",
+                   "mesh_ops/MeshRepairOrientation", "mesh_ops/MeshRoundingRepair", "mesh_ops/MeshFidelityMetrics", "mesh_ops/MeshPlaneCut",
+                   "mesh_ops/MeshWallThickness", "mesh_ops/MeshAutoRepair", "mesh/MeshRefinerBase")
+
 
 def path_gates(paths):
     """{output: bool} of the path-gated steps for the changed paths; every gate is true when a gate file (ci.yml, this file) changed"""
@@ -195,6 +203,7 @@ def path_gates(paths):
         "mesh_fuzz": all_on or any(p.startswith(MESH_FUZZ_PATHS) for p in paths),
         "clipper2": all_on or any(p.startswith(CLIPPER2_PATHS) for p in paths),
         "mesher2d": all_on or any(p.startswith(MESHER2D_PATHS) for p in paths),
+        "printprep": all_on or any(p.startswith(PRINTPREP_PATHS) for p in paths),
     }
 
 

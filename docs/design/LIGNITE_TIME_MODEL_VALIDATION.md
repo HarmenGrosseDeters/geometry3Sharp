@@ -24,7 +24,7 @@ Per machine, a seeded alternating schedule over the simulated clock: continuous 
 
 ## 4. V1: annual totals (pre-registered)
 
-Setup: the demo default fleet (3 excavators of the 240,000 m3/day class), 365 days, 20 seeds, the default option values fixed in the code before the comparison and not tuned afterwards.
+Setup: the demo default fleet of that time (3 excavators, 4 since 2026-12-22, of the 240,000 m3/day class), 365 days, 20 seeds, the default option values fixed in the code before the comparison and not tuned afterwards.
 
 - **H1.** The mean simulated annual volume (bank m3) lies within a factor 2 of the 2022 figure (80 Mio m3): `0.5 <= V_sim / 80e6 <= 2.0`. The ratio to 2023 (65 Mio m3) is reported, not tested.
 - **Kill rule.** If H1 fails, the default option set is declared implausible; the parameters are then changed only with a written physical reason (not to hit the number), and the failed result stays in section 6.

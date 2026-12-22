@@ -219,7 +219,8 @@ namespace gs
                     return pairs;
                 OutlierBoxPartition part = OutlierBoxPartition.TryBuild(tids.Count, boxes, getTri);
                 if (part == null) {
-                    var tree = new TriangleBoxTree(boxes);
+                    // (#2230 step 2) long thin triangles tilted against the axes: boxes in a frame aligned to them, the same pairs
+                    var tree = new TriangleBoxTree(ExactMeshAlignedBoxes.TryBuild(boxes, getTri) ?? boxes);
                     List<Index2i> tasks = tree.SelfPairTasks(256);
                     found = new List<Index2i>[tasks.Count];
                     gParallel.ForRange(tasks.Count, () => 0, (k, unused) => {
@@ -388,13 +389,23 @@ namespace gs
                 if (cancel.IsCancellationRequested)
                     return new List<Index2i>[0];
                 partN = OutlierBoxPartition.TryBuild(withoutHub.Count, nb, getNoHubTri);
-                if (partN == null) {
-                    treeN = new TriangleBoxTree(nb);
-                } else {
+                if (partN != null) {
                     if (cancel.IsCancellationRequested)
                         return new List<Index2i>[0];
                     ooCandsN = partN.CollectOutlierOutlierCandidates(getNoHubTri, out long ooWorkN);
                     System.Threading.Interlocked.Add(ref work, ooWorkN);
+                }
+            }
+            // (#2230 step 2) as in ExactMeshArrangement.self_pairs_hubs: without the partition, every box in a frame aligned to the triangles
+            if (partN == null) {
+                boxes = ExactMeshAlignedBoxes.TryBuild(boxes, (int idx, out Vector3d v0, out Vector3d v1, out Vector3d v2) => {
+                    Index3i tv = mesh.GetTriangle(tids[idx]);
+                    v0 = mesh.GetVertex(tv.a); v1 = mesh.GetVertex(tv.b); v2 = mesh.GetVertex(tv.c);
+                }) ?? boxes;
+                if (withoutHub.Count > 0) {
+                    var nb = new List<AxisAlignedBox3d>(withoutHub.Count);
+                    foreach (int i in withoutHub) nb.Add(boxes[i]);
+                    treeN = new TriangleBoxTree(nb);
                 }
             }
             var treeG = new TriangleBoxTree[nh];
@@ -1332,7 +1343,11 @@ namespace gs
             return atLeast;
         }
 
-        /// <summary> as above, against a reference solid given by its inside test (see VolumeIoU), sampled in box (expanded by 1%) </summary>
+        /// <summary>
+        /// as above, against a reference solid given by its inside test (see VolumeIoU), sampled in box (expanded by 1%). iou comes from the samples used up to the
+        /// answer, which can be as few as samples / 32: it decides the question, it is not a measurement (a 0.9 cube in a unit cube, true IoU 0.729, reads 0.756 at
+        /// samples 20000 with minIoU 0.99, and 0.730 with minIoU 0.729, where all samples are used). Use VolumeIoU for the value
+        /// </summary>
         public static bool VolumeIoUAtLeast(Func<Vector3d, bool> referenceInside, AxisAlignedBox3d box, DMesh3 result, double minIoU, out double iou, int samples = 100000, int seed = 1, double z = 4)
         {
             box.Expand(0.01 * box.DiagonalLength);
@@ -1552,7 +1567,7 @@ namespace gs
         static bool same_bits(double a, double b) { return BitConverter.DoubleToInt64Bits(a) == BitConverter.DoubleToInt64Bits(b); }
 
         internal static double volume_iou(Func<Vector3d, bool> referenceInside, SampleRegion region, Func<Vector3d, bool> resultInside,
-            out double missing, out double extra, int samples, int seed, bool serial, InsideCache resultCache = null)
+            out double missing, out double extra, int samples, int seed, bool serial, InsideCache resultCache = null, Func<bool> cancel = null)
         {
             missing = extra = 0;
             var rnd = new Random(seed);
@@ -1585,7 +1600,15 @@ namespace gs
                     }
                 }
             }
-            classify_reference(referenceInside, pts, cls, pilot, samples, serial);
+            // (with cancel: in chunks, asked on this thread between them; NaN, the caller discards the result, #2818)
+            const int cancelChunk = 8192;
+            for (int from = pilot; from < samples; from += cancelChunk) {
+                if (cancel != null && cancel())
+                    return double.NaN;
+                classify_reference(referenceInside, pts, cls, from, cancel == null ? samples : Math.Min(samples, from + cancelChunk), serial);
+                if (cancel == null)
+                    break;
+            }
             int inputSolid = 0;
             foreach (int c in cls)
                 inputSolid += c;
@@ -1603,13 +1626,17 @@ namespace gs
             Vector3d[] known = resultCache != null && resultCache.Points != null && resultCache.Points.Length == samples ? resultCache.Points : null;
             bool[] knownInside = known != null ? resultCache.Inside : null;
             bool[] inside = resultCache != null ? new bool[samples] : null;
-            gParallel.BlockStartEnd(0, samples - 1, (start, end) => {
+            for (int from = 0; from < samples; from += cancel == null ? samples : cancelChunk) {
+                if (cancel != null && cancel())
+                    return double.NaN;
+                gParallel.BlockStartEnd(from, (cancel == null ? samples : Math.Min(samples, from + cancelChunk)) - 1, (start, end) => {
                 for (int k = start; k <= end; ++k) {
                     bool b = (known != null && same_bits(known[k].x, pts[k].x) && same_bits(known[k].y, pts[k].y) && same_bits(known[k].z, pts[k].z)) ? knownInside[k] : resultInside(pts[k]);
                     if (inside != null) inside[k] = b;
                     cls[k] |= b ? 2 : 0;
                 }
-            }, 256, serial);
+                }, 256, serial);
+            }
             if (resultCache != null) {
                 resultCache.Points = pts;
                 resultCache.Inside = inside;
