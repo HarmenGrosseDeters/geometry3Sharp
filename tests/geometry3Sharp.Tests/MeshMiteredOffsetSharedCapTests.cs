@@ -267,6 +267,66 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void Book_APlaneThatRisesAlongTheOtherWedgeIsTaperedAndStopsThere()
+        {
+            // (#2363) the plane splits the cap at vertex 5 and falls away along wedge 1, so it rises along wedge 2: lifted clear of the cap at vertex 6, not passed on to wedge 3
+            // (the second plane rises so gently that without the lift it would split the cap at vertex 6 too)
+            foreach (Vector3d n in new[] { new Vector3d(0.6, 0.8, 0), new Vector3d(0.02, 1, 0).Normalized })
+            foreach (bool swapped in new[] { false, true }) {
+                var plane = (n, Vector3d.Zero, 0.05, 1);
+                var w1 = Wedge(4, 5, new Vector3d(-1, 0, 0), Vector3d.Zero, plane);
+                var w2 = swapped ? Wedge(6, 5, new Vector3d(1, 0, 0), Vector3d.Zero) : Wedge(5, 6, Vector3d.Zero, new Vector3d(1, 0, 0));
+                var w3 = Wedge(6, 7, new Vector3d(1, 0, 0), new Vector3d(2, 0, 0));
+                Book((4, 5, w1), (5, 6, w2), (6, 7, w3));
+                Assert.Null(w1.Tapers);
+                Assert.Single(w2.Extra);
+                Assert.Null(w3.Extra);
+                Assert.True(MeshMiteredOffset.WedgeClipPlan.TryGetTaper(w2.Tapers, plane, out var taper));
+                Assert.Equal(!swapped, taper.nearA);
+                double top = Cap(new Vector3d(1, 0, 0)).Max(q => plane.Item1.Dot(q) - plane.Item3);
+                Assert.Equal(top + 0.0005, taper.farLift, 1e-12);
+            }
+        }
+
+        [Fact]
+        public void TaperLifts_AreExactOnBothCapsAndLinearBetween()
+        {
+            // (#2363) the shared cap must be cut with the bits of the unlifted plane, though its points lie in the cap plane only up to rounding
+            var rng = new Random(3);
+            for (int k = 0; k < 20; ++k) {
+                double d = Math.Pow(2, k - 10);
+                Vector3d pa = 100 * d * new Vector3d(rng.NextDouble(), rng.NextDouble(), rng.NextDouble()), pb = pa + 7 * d * new Vector3d(rng.NextDouble(), rng.NextDouble(), rng.NextDouble() + 0.1);
+                Vector3d u = (pb - pa).Normalized, x = u.UnitCross(new Vector3d(0.3, 0.5, -0.8)), y = u.Cross(x);
+                var profile = new List<Vector3d> { Vector3d.Zero, d * x, d * (x + y), d * y };
+                var poly = MeshMiteredOffset.ConvexPolyhedron.CreateExtrudedPrism(pa, pb, profile, 1, 2, false);
+                poly.Verts.Add(pa + 0.25 * (pb - pa) + d * x);
+                foreach (bool nearA in new[] { true, false }) {
+                    double[] lift = MeshMiteredOffset.taper_lifts(poly, (nearA, 1.7 * d), pa, pb, d);
+                    for (int i = 0; i < 8; ++i)
+                        Assert.Equal((i < 4) == nearA ? 0.0 : 1.7 * d, lift[i]);
+                    Assert.Equal(nearA ? 0.25 : 0.75, lift[8] / (1.7 * d), 1e-9);
+                }
+            }
+        }
+
+        [Fact]
+        public void Clip_WithALiftCutsTheTiltedPlaneAlsoWhenThePlaneIsAxisParallel()
+        {
+            // (#2363) x <= c lifted by 0 at y = -1 and by 0.25 at y = 1: the new points at y = 1 lie at c + 0.25, those at y = -1 (the shared cap) exactly on x = c, as with the unlifted plane
+            foreach (double c in new[] { 0.1, 1.0 / 3.0, -0.7 }) {
+                var poly = MeshMiteredOffset.ConvexPolyhedron.CreateBox(1.0);
+                double[] lift = poly.Verts.Select(p => p.y > 0 ? 0.25 : 0.0).ToArray();
+                Assert.True(poly.Clip(Vector3d.AxisX, Vector3d.Zero, c, 1e-12, lift: lift));
+                var cut = poly.CollectUsedVertexIndices().Where(i => i >= 8).Select(i => poly.Verts[i]).ToList();
+                Assert.Equal(4, cut.Count);
+                foreach (Vector3d p in cut) {
+                    if (p.y > 0) Assert.Equal(c + 0.25, p.x, 1e-12);
+                    else Assert.Equal(c, p.x);
+                }
+            }
+        }
+
+        [Fact]
         public void Book_TheTwoWedgesClipTheirPlanesInOneCanonicalOrder()
         {
             var other = (Vector3d.AxisY, Vector3d.Zero, 0.02, 3);

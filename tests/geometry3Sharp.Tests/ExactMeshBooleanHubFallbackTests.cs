@@ -20,7 +20,7 @@ namespace geometry3Sharp.Tests
         static List<DMesh3> Inputs(int slices, Similarity sim)
         {
             DMesh3 cyl = new CappedCylinderGenerator() { BaseRadius = 0.5f, TopRadius = 0.5f, Height = 1, Slices = slices }.Generate().MakeDMesh();
-            var q = new Quaterniond(new Vector3d(1, 2, 3).Normalized, 37 * Math.PI / 180);
+            var q = new Quaterniond(new Vector3d(1, 2, 3).Normalized, 37);      // (degrees: up to 2026-12 this passed radians, a tilt of 0.65 degrees)
             DMesh3 box = new TrivialBox3Generator() { Box = new Box3d(q * new Vector3d(0.7, 0, 0.1), new Vector3d(0.3, 0.2, 0.2)) }.Generate().MakeDMesh();
             foreach (DMesh3 m in new[] { cyl, box }) {
                 for (int v = 0; v < m.MaxVertexID; ++v) {

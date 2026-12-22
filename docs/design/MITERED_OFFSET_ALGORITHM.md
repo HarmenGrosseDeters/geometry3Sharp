@@ -198,6 +198,7 @@ Order in the code: the convex fast path runs before the wedge and corner plannin
 - Each polyhedron is closed and strictly outward oriented about its centroid, so its winding number is 0 or 1 everywhere; the sum `w(C)` over all polyhedra is therefore at least 0. If any emitted polyhedron fails the strict positive-orientation check (`nonPositivePolyhedron`), P3 takes the two-mesh path.
 - Shared walls are triangulated by vertex id with one canonical diagonal per edge, so two pieces that share a wall emit the same triangles with opposite orientation; this is what P3 cancels.
 - Two wedges of the same two offset planes meeting at a vertex have the same end cap (#2579): `WedgeClipBook` plans all wedges first and lets a clip plane that splits a cap clip every wedge that shares the cap, in one canonical order.
+- A clip plane taken over from a neighbour (#2363) belongs to the shared cap, not to the wedge behind it. If it rises along that wedge's edge it would cut the wedge, and further on the edge itself (`0 d`: a small boss on a box face). Such a plane is tapered (`WedgeClipPlan.Tapers`): at the shared cap it keeps its bits, so both sides split the cap alike; toward the far cap its offset grows linearly until it is clear of that cap, and it is not passed on from there. A result with such a wedge was refused before, so it has to keep the upper distance bound with 2 % slack instead of 5 % (P5). Tests: `MeshMiteredOffsetRisingClipPlaneTests`, `MeshMiteredOffsetSharedCapTests`.
 
 **Algorithm**
 
@@ -369,7 +370,7 @@ if refused with RoundingNotClean and d < SmallOffsetLimit (1e-4 of the diagonal)
 
 ```
 verify_result_distances(result, input): for every vertex, dist = distance to the input surface; slack = 64 ulp of the coordinate scale
-    dist > MiterLimit sqrt(3) 1.05 d + slack          -> Failed (too far)
+    dist > MiterLimit sqrt(3) 1.05 d + slack          -> Failed (too far; 1.02 instead of 1.05 if a wedge has a tapered clip plane, P2)
     dist < 0.90 d - slack                              -> Failed (too near), unless DoubleSided and the vertex is within 1.10 d + slack of a boundary edge (segment BVH)
     a failure after thin_rim_corner_lost is reported as ThinBladeRefusal
 try_simplify_coplanar_faces (if SimplifyFlatRegions): CoplanarSimplifier on a work budget; the candidate is checked (closed, clean when SafeRounding, volume, distance window);

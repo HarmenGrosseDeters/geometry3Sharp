@@ -247,6 +247,9 @@ needs checking only when that condition holds for the diff; a bullet without it 
 - Tests: time or candidate counts at n and 4n, on clustered, outlier and multi-scale inputs too: a fixed-
   resolution grid or space-filling-curve key over the bounding box collapses when one point is far away
   (meshing M1 review: a quadratic build from one outlier).
+- *(when: a PR claims a speed-up or closes a runtime issue)* Does it state time, expected time with its source, factor,
+  machine and sizes, and name the cause of the rest if the factor is above 3
+  ([benchmark-rules.md](qa/benchmark-rules.md), "How fast should it be")?
 - *(when: a benchmark reports allocations)* Benchmark allocation columns identify the measured scope: current-thread counters do not include parallel
   workers, and retained heap deltas are neither total allocations nor peak memory. Compare equivalent preprocessing.
 - *(when: an index built on a type that stores a derived form (`Segment3d`))* A type that stores a derived form rounds its input: `Segment3d` keeps a center, a direction and an extent, so `P0` is not

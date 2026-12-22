@@ -2,6 +2,7 @@ using g3;
 using g3.Clipper2;
 using PrintPrep.Core;
 using PrintPrep.Core.Canaries;
+using PrintPrep.Core.Checks;
 using PrintPrep.Core.Oracles;
 using PrintPrep.Core.Pipeline;
 using PrintPrep.Core.Reporting;
@@ -23,13 +24,14 @@ return command switch
     "smoke" => RunProceduralSmoke(cfg, GetArg(args, "--out")),
     "run-stage1" => RunStage1(cfg, args),
     "run-stage2" => RunStage2(cfg, args),
+    "read-check" => RunReadCheck(args),
     "inscribed-canary" => RunInscribedCanary(cfg, args),
     _ => UnknownCommand(command)
 };
 
 static int UnknownCommand(string command)
 {
-    Console.Error.WriteLine($"Unknown command '{command}'. Supported: canary, smoke, run-stage1, run-stage2, inscribed-canary");
+    Console.Error.WriteLine($"Unknown command '{command}'. Supported: canary, smoke, run-stage1, run-stage2, read-check, inscribed-canary");
     return 2;
 }
 
@@ -55,6 +57,7 @@ static int RunCanaries(PreregistrationConfig cfg)
     bool allOk = true;
     allOk &= RunCubeCanary(cfg);
     allOk &= RunHollowSphereCanary(cfg);
+    allOk &= RunPrintableCanary(cfg);
 
     Console.WriteLine(allOk ? "OVERALL: PASS" : "OVERALL: FAIL");
     return allOk ? 0 : 1;
@@ -171,13 +174,21 @@ static int RunStage2(PreregistrationConfig cfg, string[] args)
     string? outPath = GetArg(args, "--out");
     if (string.IsNullOrEmpty(sampleCsv) || string.IsNullOrEmpty(meshesDir) || string.IsNullOrEmpty(outPath))
     {
-        Console.Error.WriteLine("Usage: run-stage2 --sample <sample.csv> --meshes <dir> --out <results.jsonl> [--resume] [--limit N] [--max-layers N]");
+        Console.Error.WriteLine("Usage: run-stage2 --sample <sample.csv> --meshes <dir> --out <results.jsonl> [--resume] [--limit N] [--max-layers N] [--placement on-material|bounding-box-centre] [--solid-only]");
         return 2;
     }
 
     bool resume = HasFlag(args, "--resume");
     int limit = int.TryParse(GetArg(args, "--limit"), out int lim) ? lim : int.MaxValue;
     int maxLayers = int.TryParse(GetArg(args, "--max-layers"), out int ml) ? ml : 24;
+    bool solidOnly = HasFlag(args, "--solid-only");   // repair and the "printable" verdict, without the chain
+    string placementName = GetArg(args, "--placement") ?? "on-material";
+    if (placementName is not ("on-material" or "bounding-box-centre"))
+    {
+        Console.Error.WriteLine($"Unknown placement '{placementName}'.");
+        return 2;
+    }
+    FixturePlacementMode placement = placementName == "on-material" ? FixturePlacementMode.OnMaterial : FixturePlacementMode.BoundingBoxCentre;
 
     var rows = new List<(string id, string path, string stratum)>();
     bool header = true;
@@ -198,7 +209,7 @@ static int RunStage2(PreregistrationConfig cfg, string[] args)
 
     HashSet<string> completed = resume ? JsonlStore.LoadCompletedIds(outPath) : [];
     Console.WriteLine($"PrintPrep Stage 2 | Run ID: {cfg.RunId} | Manifest SHA-256: {cfg.Sha256Hex}");
-    Console.WriteLine($"Sample rows: {rows.Count} | Already done: {completed.Count} | Limit: {limit} | Toolpath max layers: {maxLayers}");
+    Console.WriteLine($"Sample rows: {rows.Count} | Already done: {completed.Count} | Limit: {limit} | Toolpath max layers: {maxLayers} | Placement: {placementName} | Solid only: {solidOnly}");
 
     int processed = 0;
     for (int i = 0; i < rows.Count && processed < limit; i++)
@@ -212,15 +223,34 @@ static int RunStage2(PreregistrationConfig cfg, string[] args)
         if (!File.Exists(meshPath))
             meshPath = Path.Combine(meshesDir, relPath);
 
-        Stage2Record rec = Stage2Runner.RunFile(id, stratum, meshPath, cfg, maxLayers);
+        bool perModel = PeakMemory.Reset();
+        Stage2Record rec = Stage2Runner.RunFile(id, stratum, meshPath, cfg, maxLayers, placement, solidOnly);
+        rec.PeakMemoryMb = perModel ? PeakMemory.Megabytes() : null;
         Stage2JsonlStore.AppendRecord(outPath, rec);
         processed++;
 
         string sig = string.IsNullOrEmpty(rec.FailureSignature) ? "" : $" | sig={rec.FailureSignature}";
-        Console.WriteLine($"[{i + 1}/{rows.Count}] {id} ({stratum}) -> {rec.Overall} | d={rec.DrainStatus} t={rec.TextStatus} rd={rec.ReduceStatus} tp={rec.ToolpathStatus} w={rec.WallCheckStatus} | {rec.TotalSeconds:F2}s{sig}");
+        Console.WriteLine($"[{i + 1}/{rows.Count}] {id} ({stratum}) -> {rec.Overall} printable={rec.Printable} {rec.NotPrintableReason} {rec.LeftOut} | d={rec.DrainStatus} rd={rec.ReduceStatus} tp={rec.ToolpathStatus} w={rec.WallCheckStatus} | {rec.TotalSeconds:F2}s{sig}");
     }
 
     Console.WriteLine($"Done. Processed {processed} new models into {outPath}.");
+    return 0;
+}
+
+// one row per file: what the reader returned beside the faces written in the file (#3248)
+static int RunReadCheck(string[] args)
+{
+    string? sampleCsv = GetArg(args, "--sample"), meshesDir = GetArg(args, "--meshes"), outPath = GetArg(args, "--out");
+    if (string.IsNullOrEmpty(sampleCsv) || string.IsNullOrEmpty(meshesDir) || string.IsNullOrEmpty(outPath))
+    {
+        Console.Error.WriteLine("Usage: read-check --sample <sample.csv> --meshes <dir> --out <results.jsonl>");
+        return 2;
+    }
+    string[][] rows = File.ReadLines(sampleCsv).Skip(1).Select(l => l.Split(',')).Where(p => p.Length >= 3).ToArray();
+    var json = new System.Text.Json.JsonSerializerOptions { NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.AllowNamedFloatingPointLiterals };
+    File.WriteAllLines(outPath, rows.AsParallel().AsOrdered()
+        .Select(p => System.Text.Json.JsonSerializer.Serialize(ReadCheck.Run(p[0].Trim(), Path.Combine(meshesDir, Path.GetFileName(p[1].Trim()))), json)));
+    Console.WriteLine($"Checked {rows.Length} files.");
     return 0;
 }
 
@@ -314,6 +344,19 @@ static bool RunCubeCanary(PreregistrationConfig cfg)
         && scaleOk;
 
     Console.WriteLine($"[Cube] {(pass ? "PASS" : "FAIL")} | C1={clean.Clean} ({clean.Reason}) | C2 minWall={minWall:F6} (band={hollow.BandDeviation:F6}) | C3 volRelErr={volRelErr:E2} | C4 capErr={capErr:E2} midErr={midErr:E2} | C6={scaleOk} | overhang={overhang:F1} | t={hollow.ElapsedSeconds:F3}s");
+    return pass;
+}
+
+// known answers of the two numbers of #3248: a table is printable and passes, its cavity stays sealed with the old placement, a 0.2 mm plate is too thin
+static bool RunPrintableCanary(PreregistrationConfig cfg)
+{
+    DMesh3 plate = CanaryGenerators.CreateBox(0, 0, 0, 80, 60, 0.2);
+    PrintableCheck.Result thin = PrintableCheck.Judge(plate, plate);
+    DMesh3 table = CanaryGenerators.CreateTable();
+    Stage2Record good = Stage2Runner.RunMesh("table", "canary", table, cfg, 8);
+    Stage2Record old = Stage2Runner.RunMesh("table", "canary", table, cfg, 8, FixturePlacementMode.BoundingBoxCentre);
+    bool pass = thin.Reason == "too_thin" && good.Printable && good.Overall == CheckStatus.Pass && old.Overall == CheckStatus.Unusable;
+    Console.WriteLine($"[Printable] {(pass ? "PASS" : "FAIL")} | plate 0.2 mm: {thin.Reason} | table: printable={good.Printable} overall={good.Overall} {good.FailureSignature} | old placement: {old.Overall} {old.FailureSignature}");
     return pass;
 }
 
