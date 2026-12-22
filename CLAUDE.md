@@ -18,9 +18,12 @@ setup (SDK install): [docs/QA.md#5-local-setup](docs/QA.md#5-local-setup).
   a reuse test (compute twice on one instance) if it has `Compute()`, and a determinism test (parallel equals
   serial, repeated runs) if it has a parallel path. Tests of a success path check the result (closed,
   manifold, finite, eg `MeshRobustRepair.NotCleanReason`), not only the status.
-- Test time (owner 2026-11-09): a test takes at most 5 s (the master batch and manual runs re-run the tests tagged `Slow` and those on `SLOW_BACKLOG.txt` alone and judge them
-  on that time, not each PR; every other test is judged on its duration in the full CI run's trx, linux net10.0; owner 2026-11-12). A test or a library operation on one input above 20 s in
+- Test time (owner 2026-11-09): a test takes at most 5 s, judged on the time it takes alone, linux net10.0 (owner 2026-12-22; the master
+  batch and manual runs, not each PR, re-run alone the tests tagged `Slow`, those on `SLOW_BACKLOG.txt` and every other test of 5 s or
+  more in the full CI run). A test or a library operation on one input above 20 s in
   any run, the full run included, is a potential defect and gets an issue with a diagnosis.
+  20 s is the alarm, not the target: a speed result reports time, expected time and their factor
+  ([docs/qa/benchmark-rules.md](docs/qa/benchmark-rules.md), "How fast should it be").
   Exceptions up to 10 s carry the `Slow` trait and a one-line reason in the test; nothing above 10 s. A check that
   needs more (a corpus, a soak or long determinism run) is made cheaper with the same power (smaller procedural
   inputs, shared work, split cases; a mutant the old test kills must still be killed) or moves to a benchmark or a

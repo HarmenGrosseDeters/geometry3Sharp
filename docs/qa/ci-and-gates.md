@@ -352,7 +352,7 @@ removes, and what stays as the gate:
 | Item | Change | Audit fact |
 |---|---|---|
 | 1 | `isolated` and `time-rule` run on master batches, `workflow_dispatch` and tags, not on a PR | `isolated` was 27 % of the PR Linux minutes with no real catch in 30 days; `time-rule` ran with `RATCHET_ENFORCE=0` (report mode) |
-| 2 | Path gates on a PR (`tools/ci_scope.py` `path_gates`): benchmark analysis (`benchmarks/**`, `tools/FPTaylorPilot/**`), reader and mesh fuzz-harness tests, Clipper2 test, pack and smoke, the 2D mesher acceptance gates (its sources, the exact predicates, `benchmarks/Meshing2Benchmark/**`) | 0 failures in 30 days each |
+| 2 | Path gates on a PR (`tools/ci_scope.py` `path_gates`): benchmark analysis (`benchmarks/**`, `tools/FPTaylorPilot/**`), reader and mesh fuzz-harness tests, Clipper2 test, pack and smoke, the 2D mesher acceptance gates (its sources, the exact predicates, `benchmarks/Meshing2Benchmark/**`); the print preparation demo (`demos/PrintPrep/**` and the operations it chains, owner 2026-12-21: built in every full run) | 0 failures in 30 days each (the demo is new) |
 | 3 | `new-tests-on-base` runs only with the label `bugfix` | 23 failures in 30 days, all the `bugfix` rule itself |
 | 4 | The tier rule is a step of leg `linux` (a), not a job | 0 failures in 30 days; its own runner paid the checkout, setup and build again |
 | 5 | `runtime-watch.yml` weekly (Mondays 01:17 UTC) | the daily output was comments on the tracking issue #1462 |
@@ -381,6 +381,11 @@ the branch head, not the merge with the base.
 **Coverage (item 9).** Diagnosis (run 47838829387, job `gate`): the step ran correctly. `tools/changed_line_coverage.py` found 786 of
 15,140 changed executable lines uncovered over the week and exited 1 (its policy: report uncovered lines of merged PRs, which nobody
 had cleared). Every scheduled run since 2026-11-12 ended red for that reason. It is a finding, not a broken step, so it is a report now.
+
+**Every test judged alone (owner 2026-12-22, #1928).** `time-rule` runs the tests of 5 s or more in the full run that `isolated`
+did not run (untagged, not on the backlog) alone before it judges them, so contention in the full run is no longer a violation.
+The limits (5 s, 10 s with `Slow`, 20 s as a potential defect in any run) and the report mode are unchanged. To undo: remove the
+steps "Which tests are still to run alone" and "Run them alone" from `time-rule`.
 
 ## 2.20 Merge train (owner 2026-12-14)
 

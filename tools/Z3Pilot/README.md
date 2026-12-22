@@ -700,6 +700,7 @@ python -m unittest discover -s tools/Z3Pilot -p 'test_drift_reference.py' -v
   the position search (`search_corners`) taking only its candidate sizes from `room_at` and passing every candidate to
   `try_move`, every generic edit naming its added triangles, the records starting at `Apply`. A test applies the seven
   mutants, eleven changes to the joint move and seven other changes to the code and expects the contract to fail on each.
+  The workflow `z3-pilot.yml` runs these two tests on every one of its runs.
 
 Review only: the two-sided bounds (E1), (E2) per edit type; ghosts on edges (a chain has ghosts at vertices only);
 which simplices an edit removes; the induction over the edits; the rounding model. Result of 2026-11-09:

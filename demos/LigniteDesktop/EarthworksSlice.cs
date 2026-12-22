@@ -23,6 +23,8 @@ namespace LigniteDesktop
         public string EpochE0Name { get; set; } = "E0";
         public string EpochE2Name { get; set; } = "E2";
         public string MaskName { get; set; } = "none";
+        /// <summary> Credit the data of an epoch asks for; the report carries it on (null = none). </summary>
+        public string DataCredit { get; set; }
 
         public double CellM { get; set; } = 50.0;
         public int MaxGridCells { get; set; } = 100_000;
@@ -50,6 +52,8 @@ namespace LigniteDesktop
 
         // Radar options
         public double NoiseBandM { get; set; } = 0.7;
+        /// <summary> Height change (m) from which a cell counts as cut or fill, also in the planned-vs-actual IoU. Null: derived from the ground taken as stable, which is far too high if much of that ground was dug or filled too. </summary>
+        public double? FixedChangeThresholdM { get; set; }
         public double VegBuildingThresholdM { get; set; } = 2.0;
         public double MaxStableSlopeDeg { get; set; } = 5.0;
         public double StableBorderMarginM { get; set; } = 200.0;
@@ -115,6 +119,7 @@ namespace LigniteDesktop
         public string EpochE0Name { get; init; } = "";
         public string EpochE2Name { get; init; } = "";
         public string MaskName { get; init; } = "";
+        public string DataCredit { get; init; }
         public double ActualCutM3 { get; init; }
         public double ActualFillM3 { get; init; }
         public double ActualNetM3 { get; init; }
@@ -132,6 +137,8 @@ namespace LigniteDesktop
         public double TotalMs { get; init; }
 
         public double[] E0Grid { get; init; }
+        /// <summary> Heights the pushback and radar overlays are draped on: the overlay ground if one was given, else <see cref="E0Grid"/>. </summary>
+        public double[] DrapeGrid { get; init; }
         public CutFillGrid PlannedCutFill { get; init; }
         public CutFillGrid ActualCutFill { get; init; }
         public SurfaceChangeRadarResult RadarResult { get; init; }
@@ -166,6 +173,42 @@ namespace LigniteDesktop
             new Vector3(0.88f, 0.44f, 0.72f)
         };
 
+        /// <summary>
+        /// Slice against an older survey of the same area: the older surface is E0 (the design, the pushbacks and the
+        /// change start from it) and the loaded terrain is E2, so ground dug since the survey counts as cut.
+        /// The epoch names in <paramref name="options"/> must follow the same order. Overlays are draped on the loaded terrain.
+        /// </summary>
+        public static EarthworksSliceReport EvaluateSinceOlderSurvey(
+            Func<double, double, double> loadedTerrain,
+            Func<double, double, double> olderSurvey,
+            double x0, double y0, double widthM, double heightM,
+            EarthworksSliceOptions options = null)
+        {
+            if (loadedTerrain == null) throw new ArgumentNullException(nameof(loadedTerrain));
+            if (olderSurvey == null) throw new ArgumentNullException(nameof(olderSurvey));
+            return Evaluate(olderSurvey, x0, y0, widthM, heightM, options, epochE2: loadedTerrain, overlayGround: loadedTerrain);
+        }
+
+        /// <summary>
+        /// <see cref="EvaluateSinceOlderSurvey"/> against Copernicus GLO-30 heights (same coordinates as <paramref name="loadedTerrain"/>).
+        /// Sets the epoch names, the data credit and the change threshold in <paramref name="options"/>: the one of
+        /// <see cref="EpochDifference"/>, or the noise band if that is larger.
+        /// </summary>
+        public static EarthworksSliceReport EvaluateSinceCopernicus(
+            Func<double, double, double> loadedTerrain,
+            Func<double, double, double> copernicus,
+            double x0, double y0, double widthM, double heightM,
+            EarthworksSliceOptions options = null)
+        {
+            options ??= new EarthworksSliceOptions();
+            options.EpochE0Name = "Copernicus_GLO30";
+            options.EpochE2Name = "LoadedTerrain";
+            options.DataCredit = CopernicusDem.Credit;
+            options.FixedChangeThresholdM = Math.Max(EpochDifference.DefaultThresholdM, options.NoiseBandM);
+            return EvaluateSinceOlderSurvey(loadedTerrain, copernicus, x0, y0, widthM, heightM, options);
+        }
+
+        /// <summary> Evaluates the slice from E0 (the older epoch) to the optional E2 (the newer one). <paramref name="overlayGround"/>: terrain the pushback and radar overlays are draped on (null = E0). </summary>
         public static EarthworksSliceReport Evaluate(
             Func<double, double, double> epochE0,
             double x0,
@@ -176,7 +219,8 @@ namespace LigniteDesktop
             Func<double, double, double> epochE2 = null,
             Func<double, double, double> aboveGroundMask = null,
             Func<double, double, bool> excludeFromStableMask = null,
-            Func<double, double, bool> explicitExcludeMask = null)
+            Func<double, double, bool> explicitExcludeMask = null,
+            Func<double, double, double> overlayGround = null)
         {
             if (epochE0 == null) throw new ArgumentNullException(nameof(epochE0));
             if (!double.IsFinite(x0) || !double.IsFinite(y0))
@@ -338,6 +382,7 @@ namespace LigniteDesktop
                     MaskName = options.MaskName,
                     VegBuildingThresholdM = options.VegBuildingThresholdM,
                     MinNoiseM = options.NoiseBandM,
+                    FixedThresholdM = options.FixedChangeThresholdM,
                     MaxStableSlopeDeg = options.MaxStableSlopeDeg,
                     StableBorderMarginM = options.StableBorderMarginM,
                     PassMaxP95AbsM = options.PassMaxP95AbsM,
@@ -371,17 +416,27 @@ namespace LigniteDesktop
                     x0, y0, x0 + nx * options.CellM, y0 + ny * options.CellM,
                     options.CellM, options.OnTargetTolM);
 
-                cutIoU = CutFillGrid.CutVolumeIoU(plannedCutFill, actualCutFill, options.OnTargetTolM);
+                double iouThresholdM = Math.Max(options.OnTargetTolM, options.FixedChangeThresholdM ?? 0.0);
+                // (CutVolumeIoU gives 1 when neither side has a cut above the threshold: with a plan that lies below it there is nothing to compare, not a match)
+                bool planBelowThreshold = plannedCutFill.CutM3 > 0.0 && plannedCutFill.MaxCutM <= iouThresholdM && !(actualCutFill.MaxCutM > iouThresholdM);
+                cutIoU = planBelowThreshold ? double.NaN : CutFillGrid.CutVolumeIoU(plannedCutFill, actualCutFill, iouThresholdM);
             }
 
             // 5. Build viewport SubsurfaceMesh overlays
+            double[] drapeGrid = e0Grid;
+            if (overlayGround != null) {
+                drapeGrid = new double[e0Grid.Length];
+                for (int iy = 0; iy < ny; ++iy)
+                    for (int ix = 0; ix < nx; ++ix)
+                        drapeGrid[iy * nx + ix] = overlayGround(x0 + (ix + 0.5) * options.CellM, y0 + (iy + 0.5) * options.CellM);
+            }
             var swOv = Stopwatch.StartNew();
             SubsurfaceMesh designOv = null, pushOv = null, radarOv = null;
             if (options.BuildOverlays) {
                 designOv = BuildDesignSurfaceOverlay(design, e0Grid, x0, y0, nx, ny, options.CellM, options.OverlayLiftM);
-                pushOv = BuildPushbackOverlay(schedule, epochE0, options.OverlayLiftM);
+                pushOv = BuildPushbackOverlay(schedule, overlayGround ?? epochE0, options.OverlayLiftM);
                 if (radar != null)
-                    radarOv = BuildRadarOverlay(radar, plannedCutFill, e0Grid, options.OverlayMode, options.OverlayLiftM);
+                    radarOv = BuildRadarOverlay(radar, plannedCutFill, drapeGrid, options.OverlayMode, options.OverlayLiftM);
             }
             swOv.Stop();
             swTotal.Stop();
@@ -410,6 +465,7 @@ namespace LigniteDesktop
                 EpochE0Name = options.EpochE0Name,
                 EpochE2Name = options.EpochE2Name,
                 MaskName = options.MaskName,
+                DataCredit = options.DataCredit,
                 ActualCutM3 = radar?.CutVolumeM3 ?? 0.0,
                 ActualFillM3 = radar?.FillVolumeM3 ?? 0.0,
                 ActualNetM3 = radar?.NetVolumeM3 ?? 0.0,
@@ -425,6 +481,7 @@ namespace LigniteDesktop
                 OverlayBuildMs = swOv.Elapsed.TotalMilliseconds,
                 TotalMs = swTotal.Elapsed.TotalMilliseconds,
                 E0Grid = e0Grid,
+                DrapeGrid = drapeGrid,
                 PlannedCutFill = plannedCutFill,
                 ActualCutFill = actualCutFill,
                 RadarResult = radar,
@@ -478,10 +535,10 @@ namespace LigniteDesktop
 
         public static SubsurfaceMesh BuildPushbackOverlay(
             PushbackScheduleResult schedule,
-            Func<double, double, double> epochE0,
+            Func<double, double, double> ground,
             double liftM = 2.0)
         {
-            if (schedule == null || epochE0 == null || schedule.Phases.Count == 0) return new SubsurfaceMesh();
+            if (schedule == null || ground == null || schedule.Phases.Count == 0) return new SubsurfaceMesh();
             if (!double.IsFinite(liftM)) throw new ArgumentOutOfRangeException(nameof(liftM));
             var p0 = schedule.Phases[0];
             int nx = p0.Nx, ny = p0.Ny, nz = p0.Nz;
@@ -525,7 +582,7 @@ namespace LigniteDesktop
                     int phaseIdx = colPhase[ix + iy * nx];
                     if (phaseIdx < 0) continue;
                     double cx = p0.X0 + (ix + 0.5) * cell;
-                    double z = epochE0(cx, cy);
+                    double z = ground(cx, cy);
                     if (!double.IsFinite(z)) continue;
                     EmitQuad(pos, col, idx, cx - half, cy - half, cx + half, cy + half, z + liftM, PushbackPalette[phaseIdx % PushbackPalette.Length]);
                 }
@@ -536,16 +593,16 @@ namespace LigniteDesktop
         public static SubsurfaceMesh BuildRadarOverlay(
             SurfaceChangeRadarResult radar,
             CutFillGrid plannedCutFill,
-            double[] e0Grid,
+            double[] groundGrid,
             EarthworksOverlayMode mode,
             double liftM = 2.5)
         {
-            if (radar == null || e0Grid == null || radar.Nx <= 0 || radar.Ny <= 0) return new SubsurfaceMesh();
+            if (radar == null || groundGrid == null || radar.Nx <= 0 || radar.Ny <= 0) return new SubsurfaceMesh();
             if (!double.IsFinite(liftM)) throw new ArgumentOutOfRangeException(nameof(liftM));
             int nx = radar.Nx, ny = radar.Ny;
             int cellCount = checked(nx * ny);
-            if (e0Grid.Length < cellCount)
-                throw new ArgumentException($"e0Grid length {e0Grid.Length} is smaller than {nx}x{ny} ({cellCount}).", nameof(e0Grid));
+            if (groundGrid.Length < cellCount)
+                throw new ArgumentException($"groundGrid length {groundGrid.Length} is smaller than {nx}x{ny} ({cellCount}).", nameof(groundGrid));
             if (radar.Classes == null || radar.Classes.Length < cellCount || radar.DeltaZ == null || radar.DeltaZ.Length < cellCount)
                 throw new ArgumentException("Radar result arrays do not match Nx*Ny.", nameof(radar));
             if (mode == EarthworksOverlayMode.PlannedVsActual && plannedCutFill != null) {
@@ -575,8 +632,8 @@ namespace LigniteDesktop
                 int row = iy * nx;
                 for (int ix = 0; ix < nx; ++ix) {
                     int i = row + ix;
-                    double e0 = e0Grid[i];
-                    if (!double.IsFinite(e0)) continue;
+                    double z = groundGrid[i];
+                    if (!double.IsFinite(z)) continue;
                     RadarChangeClass cls = radar.Classes[i];
                     double dz = radar.DeltaZ[i];
                     Vector3 c;
@@ -616,7 +673,7 @@ namespace LigniteDesktop
                     }
 
                     double cx = radar.X0 + (ix + 0.5) * cell;
-                    EmitQuad(pos, col, idx, cx - half, cy - half, cx + half, cy + half, e0 + liftM, c);
+                    EmitQuad(pos, col, idx, cx - half, cy - half, cx + half, cy + half, z + liftM, c);
                 }
             }
             return new SubsurfaceMesh { Positions = pos.ToArray(), Colors = col.ToArray(), Indices = idx.ToArray() };
@@ -685,6 +742,8 @@ namespace LigniteDesktop
             if (o.MaxPushbackPhases < 1 || o.MaxPushbackPhases > PushbackScheduler.MaxPhasesLimit)
                 throw new ArgumentOutOfRangeException(nameof(o), "MaxPushbackPhases out of range.");
             if (!double.IsFinite(o.NoiseBandM) || o.NoiseBandM < 0.0) throw new ArgumentOutOfRangeException(nameof(o), "NoiseBandM must be finite and >= 0.");
+            if (o.FixedChangeThresholdM.HasValue && (!double.IsFinite(o.FixedChangeThresholdM.Value) || o.FixedChangeThresholdM.Value < 0.0))
+                throw new ArgumentOutOfRangeException(nameof(o), "FixedChangeThresholdM must be finite and >= 0.");
             if (!double.IsFinite(o.VegBuildingThresholdM) || !(o.VegBuildingThresholdM > 0.0)) throw new ArgumentOutOfRangeException(nameof(o), "VegBuildingThresholdM must be finite and > 0.");
             if (!double.IsFinite(o.MaxStableSlopeDeg) || o.MaxStableSlopeDeg <= 0.0 || o.MaxStableSlopeDeg >= 90.0)
                 throw new ArgumentOutOfRangeException(nameof(o), "MaxStableSlopeDeg must be in (0, 90).");
