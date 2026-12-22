@@ -38,7 +38,7 @@ They share no code with the features.
   Doubles only sort the candidates. Checked against a version that uses fractions only (1,500 random soups).
 - `OffsetJudge`: 20,000 points on both sides of the expected offset surface. A point nearer than 0.95 d to the input, or beyond
   the reach of every face (d), edge and corner (their miter length), has a forced answer; the points in between stay undecided. The share is
-  in each row and in the totals; most of them are samples on the surface of the result itself.
+  in each row and in the totals.
 
 - `DistanceOracle`: the distance of a point to every triangle near it, in a grid of cells; both directions, at points at most 0.4 m apart.
 - `geodesic`: a sheet with a real height profile unrolls to a plane, so every distance is known. On the blocks a known path over the
@@ -71,7 +71,10 @@ They share no code with the features.
 | `mink` | 32 | 32 | 0 | 3.3 s | 1,040 triangles plus a box or a 12-point ball |
 | `collision` | 4,992 questions, 192 moves | all | 0 | 0.56 s per move | down to one step of the last bit, local and UTM coordinates |
 | `proxy` | 11 | 11 | 0 | 5.4 s | no gap, no hull larger than its part of the solid; 5 have triangles without area (`hullsNotClean`) |
-| `offset` | 30 | 28 | 2 | 16 s | `RoundingNotClean`, one degenerate triangle left, the class of #2979; PR #3260 at `c058c74f` solves both, right |
+| `offset` | 30 | 28 | 2 | 14 s | `RoundingNotClean`, one degenerate triangle left, the class of #2979; PR #3260 at `c058c74f` solves both, right |
+
+`offset` was repeated with the library of master `154fa1d0` after the second review moved the judge's own samples off the
+undecided band: same outcome, 2 to 16 % of the points stay undecided (median 10 %; before 10 to 20 %).
 
 The first run of the same cases (library `6ac632cc`) had the same outcomes, but its offset judge could not see an offset that is
 too large and its clearance oracle could miss a contact; the review of PR #3368 found both.
@@ -83,7 +86,35 @@ result is right and the repair moved the surface, within its documented bound.
 the triangles in the result. On terrain the median is 1,167 against 151 ms. Side walls that are off their plane by one bit
 explain only part of it (345 ms); the rest is not explained.
 
+## Results of the second round (2026-12-22, library of master `154fa1d0`, 12 places, up to 5 runs at a time)
+
+| Mode | Cases | Right | Refused | Not right | Notes |
+|---|---:|---:|---:|---:|---|
+| `cut`, `MeshPlaneCut` and `FillHoles` | 630 halves | 472 | 0 | 158 | shape always right; not clean at planes on, or 1e-9 to 1e-5 m beside, a sample height, or on a face |
+| `cut`, `SolidPlaneCut` (PR #3374 at `f94ff70a`) | 630 halves | 624 | 6 | 0 | one plane along a face at a tile corner, a piece 1e-6 m thick |
+| `reduce`, guarded | 140 | 138 | 0 | 2 | the 2 keep 51 and 58 % of the triangles of a noisy tile corner at 5 cm; surface and distance are right |
+| `reduce`, without the guard | 70 | 49 | 0 | 21 | self-intersections after reduction to 10 or 2 % |
+| `remesh` | 105 | 96 | 1 | 8 | 7 with fewer than 80 % of the edges near the wanted length, 1 sample 2.19 m off with 4 m edges; refused: `RerunBudgetExceeded` |
+| `geodesic`, exact, sheets and blocks | 131 | 131 | 0 | 0 | sheets within 7e-15 of the exact distance |
+| `geodesic`, paths | 131 | 131 | 0 | 0 | locally shortest, up to 22 % longer than the shortest on blocks |
+| `geodesic`, heat, 1 m sheets | 48 | 47 | 0 | 1 | 4.6 % plus one edge on a wall; stated: up to 3.5 % |
+| `hole`, five methods | 515 | 509 | 6 | 0 | all 6 at one place, where the hollow lies just below |
+| `round` (`MeshOffset`, 1 m) | 70 | 70 | 0 | 0 | |
+| `deform`, ARAP and biharmonic | 350 | 348 | 0 | 2 | the 2 end with `MaxIterations`; crossings in 21 results, the ARAP check for them agrees with the exact one |
+
+**Remesher, long thin triangles.** On a generated block with walls of 1 x 60 m triangles and 0.7 m edges, the default 10 passes stop at 253,418
+triangles; 60,000 are needed, and 20 passes give 67,166. Alone, the slowest guarded case takes 80 s.
+
+**Reducer, two-sided bound.** `MaxDeviationTwoSided` makes a generated case of 8,432 triangles 14 to 19 times slower (13.5 to 15.2 s against 0.8 to 1.0 s) for
+the same number of triangles. On terrain the slowest case takes 30 s alone.
+
+**Hole fill, distance to the removed surface** (plain blocks, 36 holes): `RefineAndFair` is closer than the default fill inside the hole in 24
+and farther in 9; `LiepaHoleFill` is closer than `RefineAndFair` in 24 and farther in 8.
+
 ## Limits
+
+`geodesic` on blocks: a distance that is too long by less than the gap to the known path (up to 17 % close to the source on the steepest
+place, reported per row) would pass; the sheets cover the same code exactly. `hole`: the limit is loose on steep ground.
 
 `offset`: right means that the distance lies between 0.95 d (the documented lower limit) and the miter reach; whether the corners are
 mitred or round is not checked, and a defect smaller than about one cell can pass. `reduce`, `remesh`: distances are taken at points at
