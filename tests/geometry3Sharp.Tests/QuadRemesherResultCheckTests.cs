@@ -178,7 +178,7 @@ namespace geometry3Sharp.Tests
             throwAt = calls + 1; calls = 0;
             q.RetryNotClean = true;
             Assert.ThrowsAny<Exception>(() => q.Compute());
-            Assert.True(q.Status == QuadRemeshStatus.NotComputed && q.Result == null && !q.Success, q.Status.ToString());
+            Assert.True(q.Status == QuadRemeshStatus.NotComputed && q.Result == null && q.FoldedFaces == -1 && double.IsNaN(q.ResultDistance) && q.NotCleanReason == null, q.Status.ToString());
         }
 
         [Fact]
