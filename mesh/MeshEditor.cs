@@ -894,7 +894,8 @@ namespace g3
 
         /// <summary>
         /// Append all vertices and triangles of appendMesh (with its vertex attributes) as a separate part, not
-        /// welded. Triangles get appendGID if it is &gt;= 0, otherwise their own group. Always returns true.
+        /// welded. Triangles get appendGID if it is &gt;= 0, otherwise their own group; groups (like the vertex
+        /// attributes) are stored only if Mesh has them. Always returns true.
         /// </summary>
         public bool AppendMesh(IMesh appendMesh, int appendGID = -1)
         {
@@ -925,17 +926,18 @@ namespace g3
 
             return true;
         }
-        /// <summary> new mesh containing all the given meshes (not welded), each as a new triangle group </summary>
+        /// <summary> new mesh containing all the given meshes (not welded), the i-th as triangle group i </summary>
         public static DMesh3 Combine(params IMesh[] appendMeshes )
         {
-            DMesh3 m = new DMesh3();
+            DMesh3 m = new DMesh3(bWantTriGroups: true);
             MeshEditor editor = new MeshEditor(m);
             foreach ( var mesh in appendMeshes ) {
                 editor.AppendMesh(mesh, m.AllocateTriangleGroup());
             }
             return m;
         }
-        /// <summary> append a copy of append to appendTo (not welded), as a new triangle group </summary>
+        /// <summary> append a copy of append to appendTo (not welded), as a new triangle group if appendTo has
+        /// triangle groups (it does not get them otherwise) </summary>
         public static void Append(DMesh3 appendTo, DMesh3 append)
         {
             MeshEditor editor = new MeshEditor(appendTo);
