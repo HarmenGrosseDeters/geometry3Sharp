@@ -125,18 +125,102 @@ namespace geometry3Sharp.Tests
             AssertCut(s, 1, -1, 2);     // above: the slab [0,2] x [0,1] x [1,2], the underside face kept
         }
 
-        // sizes where DMesh3.GetTriNormal is zero (below its normalize threshold, above overflow)
+        // sizes where DMesh3.GetTriNormal is zero (below its normalize threshold, above overflow); tilted, a cross product
+        // of unscaled edges is not a number at 1e200
         [Theory]
         [InlineData(1e-16)]
         [InlineData(1e200)]
         public void CutAtTheUnderside_ExtremeSizes(double scale)
         {
-            DMesh3 mesh = OverhangPrism(new Similarity("size", scale, Matrix3d.Identity, Vector3d.Zero));
-            var cut = new MeshPlaneCut(mesh, new Vector3d(0, 0, scale), Vector3d.AxisZ);
-            Assert.True(cut.Cut());
-            Assert.True(cut.FillHoles());
-            Assert.Equal(16, mesh.TriangleCount);       // the stem: as at size 1
+            Matrix3d turn = new Quaterniond(new Vector3d(1, 2, 3).Normalized, 33).ToRotationMatrix();
+            foreach (Matrix3d r in new[] { Matrix3d.Identity, turn }) {
+                var s = new Similarity("size", scale, r, Vector3d.Zero);
+                DMesh3 mesh = OverhangPrism(s);
+                var cut = new MeshPlaneCut(mesh, s.Apply(new Vector3d(0, 0, 1)), s.ApplyDirection(Vector3d.AxisZ));
+                Assert.True(cut.Cut());
+                Assert.True(cut.FillHoles());
+                Assert.Equal(16, mesh.TriangleCount);       // the stem: as at size 1
+                Assert.True(mesh.IsClosed());
+                Vector3d x = s.ApplyDirection(Vector3d.AxisX);
+                foreach (int vid in mesh.VertexIndices())
+                    Assert.True(mesh.GetVertex(vid).Dot(x) <= scale * 1.000001);       // nothing of the underside is left
+            }
+        }
+
+        // the prism with a sliver in the underside: a point on a diagonal of that face, moved by off (away from the face's
+        // third corner there) within the plane. The sliver's normal is rounding noise (off = 0) or points the wrong way
+        static DMesh3 SliverUnderside(Similarity s, double off)
+        {
+            DMesh3 mesh = OverhangPrism(Similarity.Identity);
+            Assert.Equal(MeshResult.Ok, mesh.RemoveTriangle(mesh.FindTriangle(2, 9, 3), false));
+            var along = new Vector3d(1, 1, 0).Normalized;
+            int m = mesh.AppendVertex(Vector3d.Lerp(mesh.GetVertex(2), mesh.GetVertex(9), 0.3) + off * new Vector3d(-along.y, along.x, 0));
+            mesh.AppendTriangle(2, m, 3);
+            mesh.AppendTriangle(m, 9, 3);
+            mesh.AppendTriangle(2, 9, m);
             Assert.True(mesh.IsClosed());
+            foreach (int vid in mesh.VertexIndices())
+                mesh.SetVertex(vid, s.Apply(mesh.GetVertex(vid)));
+            return mesh;
+        }
+
+        [Theory]
+        [InlineData(0)]
+        [InlineData(2e-12)]      // area about 5e-13 of the squared diagonal: below the degenerate limit, but not by a factor of ten
+        public void SliverInTheUnderside_GoesWithItsNeighbours(double off)
+        {
+            var frames = new List<Similarity>();     // far from the origin the rounding lifts the point off the line by far more than the limit
+            foreach (Similarity s in Similarity.All())
+                if (s.IsExact)
+                    frames.Add(s);
+            for (int i = 1; i <= 40; ++i)
+                frames.Add(new Similarity("turn" + i, 1, new Quaterniond(new Vector3d(1, 2, 3).Normalized, 9.0 * i).ToRotationMatrix(), new Vector3d(0.1, 0.2, 0.3)));
+            foreach (Similarity s in frames) {
+                DMesh3 mesh = SliverUnderside(s, off);
+                var cut = new MeshPlaneCut(mesh, s.Apply(new Vector3d(0, 0, 1)), s.ApplyDirection(Vector3d.AxisZ));
+                Assert.True(cut.Cut());
+                Assert.True(cut.FillHoles(), s.Name);
+                Assert.True(mesh.IsClosed(), s.Name);
+                double stem = s.Scale * s.Scale * s.Scale;
+                Assert.InRange(Volume(mesh), stem * (1 - 1e-6), stem * (1 + 1e-6));
+                Assert.InRange(mesh.TriangleCount, 16, 18);      // the stem, with or without the point on its edge: nothing of the underside is left
+
+                // the other side keeps the face, sliver included: one loop to fill, where the stem was
+                DMesh3 slab = SliverUnderside(s, off);
+                var keep = new MeshPlaneCut(slab, s.Apply(new Vector3d(0, 0, 1)), -s.ApplyDirection(Vector3d.AxisZ));
+                Assert.True(keep.Cut());
+                Assert.True(keep.CutLoops.Count == 1, s.Name + ": " + keep.CutLoops.Count + " loops");
+                Assert.True(keep.FillHoles(), s.Name);
+                Assert.True(slab.IsClosed(), s.Name);
+                Assert.InRange(Volume(slab), 2 * stem * (1 - 1e-6), 2 * stem * (1 + 1e-6));
+            }
+        }
+
+        [Fact]
+        public void InsideOutMesh_IsClosedAfterFill()
+        {
+            DMesh3 mesh = OverhangPrism(Similarity.Identity);
+            mesh.ReverseOrientation();
+            var cut = new MeshPlaneCut(mesh, new Vector3d(0, 0, 1), Vector3d.AxisZ);
+            Assert.True(cut.Cut());
+            Assert.Single(cut.CutLoops);
+            Assert.True(cut.FillHoles());
+            Assert.Equal(16, mesh.TriangleCount);
+            Assert.True(mesh.IsClosed());
+            Assert.Equal(-1, Volume(mesh), 12);
+        }
+
+        [Fact]
+        public void CutFaceSet_KeepsTheFaceInThePlane()
+        {
+            DMesh3 mesh = OverhangPrism(Similarity.Identity);
+            var cut = new MeshPlaneCut(mesh, new Vector3d(0, 0, 1), Vector3d.AxisZ) {
+                CutFaceSet = new MeshFaceSelection(mesh)
+            };
+            foreach (int tid in mesh.TriangleIndices())
+                cut.CutFaceSet.Select(tid);
+            Assert.True(cut.Cut());
+            Assert.Contains(new List<int>(mesh.TriangleIndices()), tid => mesh.GetTriCentroid(tid).z == 1 && mesh.GetTriCentroid(tid).x > 1);
         }
 
         [Fact]

@@ -222,6 +222,7 @@ namespace g3
 			}
 
             bool OnPlane(int vid) => vid >= MaxVID || signs[vid] == 0;    // (a new vertex of an edge split is on the plane)
+            bool inward = closedInput && faces_inward(bounds);
 
             // remove one-rings of all positive-side vertices. 
             IEnumerable<int> vertexSet = Interval1i.Range(MaxVID);
@@ -234,13 +235,8 @@ namespace g3
 
             // (#3325) on a closed mesh, a triangle in the plane that faces the kept side has the solid on the removed side:
             // kept, it stays as a sheet that FillHoles caps a second time
-            if (closedInput) {
-                foreach (int tid in new List<int>(Mesh.TriangleIndices())) {
-                    Index3i t = Mesh.GetTriangle(tid);
-                    if (OnPlane(t.a) && OnPlane(t.b) && OnPlane(t.c) && faces_against(tid, PlaneNormal))
-                        Mesh.RemoveTriangle(tid, true, false);
-                }
-            }
+            if (closedInput)
+                remove_faces_in_plane(OnPlane, bounds, inward ? -PlaneNormal : PlaneNormal);
 
             // collapse degenerate edges if we got em
             if (CollapseDegenerateEdgesOnCut) {
@@ -275,6 +271,61 @@ namespace g3
 		} // Cut()
 
 
+
+        // the triangles with all corners on the plane that face against n. The normal of a triangle below the degenerate area
+        // (1e-12 of the squared diagonal) can be rounding noise: it goes only with a neighbour in the plane, after the larger ones.
+        void remove_faces_in_plane(Func<int, bool> onPlane, AxisAlignedBox3d bounds, Vector3d n)
+        {
+            double diag = relative_to_diagonal(bounds, 1);
+            var remove = new HashSet<int>();
+            var small = new List<int>();
+            foreach (int tid in Mesh.TriangleIndices()) {
+                Index3i t = Mesh.GetTriangle(tid);
+                if (!(onPlane(t.a) && onPlane(t.b) && onPlane(t.c)))
+                    continue;
+                if (scaled_area_vector(t.a, t.b, t.c, diag).Length < SliverArea)
+                    small.Add(tid);
+                else if (faces_against(tid, n))
+                    remove.Add(tid);
+            }
+            bool grew = remove.Count > 0;
+            while (grew) {
+                grew = false;
+                foreach (int tid in small) {
+                    Index3i nb = Mesh.GetTriNeighbourTris(tid);
+                    if (!remove.Contains(tid) && (remove.Contains(nb.a) || remove.Contains(nb.b) || remove.Contains(nb.c))) {
+                        remove.Add(tid);
+                        grew = true;
+                    }
+                }
+            }
+            foreach (int tid in remove)
+                Mesh.RemoveTriangle(tid, true, false);
+        }
+
+        // the closed mesh encloses a negative volume: its normals point into the solid
+        bool faces_inward(AxisAlignedBox3d bounds)
+        {
+            double diag = relative_to_diagonal(bounds, 1);
+            Vector3d o = 0.5 * bounds.Min + 0.5 * bounds.Max;
+            double volume = 0;
+            foreach (int tid in Mesh.TriangleIndices()) {
+                Index3i t = Mesh.GetTriangle(tid);
+                Vector3d a = Mesh.GetVertex(t.a) - o;
+                volume += new Vector3d(a.x / diag, a.y / diag, a.z / diag).Dot(scaled_area_vector(t.a, t.b, t.c, diag));
+            }
+            return volume < 0;
+        }
+
+        // twice the area below which a triangle is degenerate, for scaled_area_vector (NotCleanReason: area below 1e-12 diag^2)
+        const double SliverArea = 2e-12;
+
+        // twice the area vector of the vertices a, b, c in units of diag
+        Vector3d scaled_area_vector(int a, int b, int c, double diag)
+        {
+            Vector3d o = Mesh.GetVertex(a), u = Mesh.GetVertex(b) - o, v = Mesh.GetVertex(c) - o;
+            return new Vector3d(u.x / diag, u.y / diag, u.z / diag).Cross(new Vector3d(v.x / diag, v.y / diag, v.z / diag));
+        }
 
         // the triangle's normal points against n. The edges are scaled to about 1 first: GetTriNormal is zero for edges below
         // 2.2e-16 (its normalize threshold) or above 1e154 (overflow). A triangle without area faces nowhere (false).
@@ -355,6 +406,14 @@ namespace g3
 			var planar = new int[n][];
 			var tried = new bool[n];
 
+			fill_diagonal = double.NaN;
+			if (groups != null) {
+				AxisAlignedBox3d bounds = AxisAlignedBox3d.Empty;
+				foreach (int vid in Mesh.VertexIndices())
+					bounds.Contain(Mesh.GetVertex(vid));
+				fill_diagonal = relative_to_diagonal(bounds, 1);
+			}
+
 			// in loop order, so that the fans before the first planar fill are as they always were
 			LoopFillTriangles = new List<int[]>(n);
 			for ( int i = 0; i < n; ++i ) {
@@ -387,25 +446,20 @@ namespace g3
 		} // FillHoles
 
 
+		// the diagonal of the mesh bounds, set by FillHoles() before the planar fills
+		double fill_diagonal;
+
 		// (#3325) Points of a loop that lie on one line up to their rounding (a straight CAD edge) give the triangulation in
-		// the plane a triangle below the degenerate area of NotCleanReason (1e-12 of the squared diagonal). Its longest edge is
-		// flipped where the neighbour across it is in the fill too, the two new triangles keep the fill's orientation and the
-		// smaller of them is larger than the sliver. The vertices and the covered region stay the same, a fill without slivers
-		// too. It ends: each flip raises the smaller area of its pair.
+		// the plane a triangle below the degenerate area. Its longest edge is flipped where the neighbour across it is in the
+		// fill too and both new triangles keep the fill's orientation and are above that area. The vertices and the covered
+		// region stay the same, a fill without slivers too. It ends: every flip lowers the number of slivers (the margin of
+		// 0.1 % covers the rounding of an area computed from another corner).
 		void flip_slivers(List<int> tids)
 		{
-			AxisAlignedBox3d bounds = AxisAlignedBox3d.Empty;
-			foreach (int vid in Mesh.VertexIndices())
-				bounds.Contain(Mesh.GetVertex(vid));
-			double diag = relative_to_diagonal(bounds, 1);
+			double diag = fill_diagonal;
 			if (!(diag > 0 && diag <= double.MaxValue))
 				return;
-			// twice the area vector in units of the diagonal
-			Vector3d AreaVector(int a, int b, int c)
-			{
-				Vector3d o = Mesh.GetVertex(a), u = Mesh.GetVertex(b) - o, v = Mesh.GetVertex(c) - o;
-				return new Vector3d(u.x / diag, u.y / diag, u.z / diag).Cross(new Vector3d(v.x / diag, v.y / diag, v.z / diag));
-			}
+			Vector3d AreaVector(int a, int b, int c) => scaled_area_vector(a, b, c, diag);
 			Vector3d normal = Vector3d.Zero;
 			foreach (int tid in tids) {
 				Index3i t = Mesh.GetTriangle(tid);
@@ -418,7 +472,7 @@ namespace g3
 				foreach (int tid in tids) {
 					Index3i t = Mesh.GetTriangle(tid);
 					double area = AreaVector(t.a, t.b, t.c).Length;
-					if (area >= 2e-12)
+					if (area >= SliverArea)
 						continue;
 					int longest = 0;
 					double max = -1;
@@ -434,7 +488,7 @@ namespace g3
 						continue;
 					int d = IndexUtil.find_tri_other_vtx(a, b, Mesh.GetTriangle(other).array);
 					Vector3d n0 = AreaVector(a, d, c), n1 = AreaVector(d, b, c);
-					if (n0.Dot(normal) > 0 && n1.Dot(normal) > 0 && Math.Min(n0.Length, n1.Length) > area
+					if (n0.Dot(normal) > 0 && n1.Dot(normal) > 0 && Math.Min(n0.Length, n1.Length) > 1.001 * SliverArea
 							&& Mesh.FlipEdge(eid, out _) == MeshResult.Ok)
 						flipped = true;
 				}
