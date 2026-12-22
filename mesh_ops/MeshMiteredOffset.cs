@@ -359,7 +359,10 @@ namespace gs
         /// </summary>
         public bool Compute()
         {
+            TouchingSolidsRuns = 0;
             bool ok = compute_runs();
+            if (!ok && Status == OffsetStatus.Failed && touchingSolids)
+                ok = touching_solids_run();
             // (the accepted-removal report belongs to a Success only: a refusal, an Empty result or a failure after an acceptance leaves none, #2642)
             if (!ok || Status != OffsetStatus.Success) {
                 AcceptedRemovedVolume = 0;
@@ -367,6 +370,39 @@ namespace gs
             }
             return ok;
         }
+
+        // (#3278) DoubleSided of closed solids that touch along an edge, or at a vertex of such an edge: Inward can have a gap there, which the exact shell shows and which its distance check
+        // refuses. In the plain union of both sides (all of DoubleSided before #3278) a corner of the other side can fill it, so that runs last; every result of the runs before is unchanged
+        bool touching_solids_run()
+        {
+            string refusal = Error;
+            int polyhedra = PolyhedraCount, contacts = Contacts;
+            bool clean = RoundingClean;
+            plainUnionRun = true;
+            TouchingSolidsRuns = 1;
+            try {
+                if (compute_runs() && Status == OffsetStatus.Success)
+                    return true;
+            } finally {
+                plainUnionRun = false;
+            }
+            if (Status == OffsetStatus.Cancelled)
+                return false;
+            Result = null;
+            Status = OffsetStatus.Failed;
+            Error = refusal;
+            PolyhedraCount = polyhedra;
+            Contacts = contacts;
+            RoundingClean = clean;
+            return false;
+        }
+
+        // true in touching_solids_run: DoubleSided is the plain union of the polyhedra of both sides
+        bool plainUnionRun;
+        // set by compute_once: a DoubleSided shell taken as Outward minus Inward, of an input with a non-manifold edge
+        bool touchingSolids;
+        /// <summary> (tests) 1 when Compute ran touching_solids_run (#3278), else 0 </summary>
+        internal int TouchingSolidsRuns;
 
         bool compute_runs()
         {
@@ -419,6 +455,7 @@ namespace gs
         bool compute_runs0()
         {
             refusedByConflict = false;
+            SheetTipRuns = 0;
             // #2145: the default run first; only if one of the offset's three booleans refuses with RoundingNotClean (the rounding of its
             // d-sized pieces) at d < 1e-4 of the input's diagonal, once more with the small-offset degenerate area (rounding_degenerate_area).
             // Every result the default run gives is unchanged; only those refusals change. (A refusal of the default run at the final check
@@ -482,6 +519,12 @@ namespace gs
                 return true;
             if (Status == OffsetStatus.Cancelled || !SafeRounding || !refusedForDegenerate)
                 return false;
+            if (sheetTipCuts > 0 && SheetTipRuns == 0) {
+                if (sheet_tip_runs())
+                    return true;
+                if (Status == OffsetStatus.Cancelled)
+                    return false;
+            }
             if (offsetRatio < SmallOffsetLimit) {
                 smallOffsetFallback = true;
                 SmallOffsetFallbackRuns = 1;
@@ -508,6 +551,45 @@ namespace gs
             }
             return accepted;
         }
+
+        // (#3278) An open sheet's tips were cut (cut_tips) and the rounding of the boolean left a defect: whether it does depends on the last bits of the cut planes, so once more with the cuts
+        // a little farther out. If these runs refuse too, the refusal before them stands
+        bool sheet_tip_runs()
+        {
+            string refusal = Error;
+            int polyhedra = PolyhedraCount, contacts = Contacts;
+            bool clean = RoundingClean, slivers = refusedBySlivers, conflict = refusedByConflict;
+            try {
+                foreach (double factor in SheetTipFactors) {
+                    sheetTipFactor = factor;
+                    SheetTipRuns++;
+                    if (compute_once() && Status == OffsetStatus.Success)
+                        return true;
+                    if (Status == OffsetStatus.Cancelled)
+                        return false;
+                }
+            } finally {
+                sheetTipFactor = 1;
+            }
+            Result = null;
+            Status = OffsetStatus.Failed;
+            Error = refusal;
+            PolyhedraCount = polyhedra;
+            Contacts = contacts;
+            RoundingClean = clean;
+            refusedForDegenerate = true;
+            refusedBySlivers = slivers;
+            refusedByConflict = conflict;
+            return false;
+        }
+
+        static readonly double[] SheetTipFactors = { 1.001, 1.003 };
+        // the distance of the tip cuts of an open sheet in units of the miter they end at: 1 except in the runs of sheet_tip_runs
+        double sheetTipFactor = 1;
+        // set by compute_once: the number of corners of an open sheet with a tip cut inside the clipping box
+        int sheetTipCuts;
+        /// <summary> (tests) the number of runs with the tip cuts of an open sheet farther out (#3278), 0 if there was none </summary>
+        internal int SheetTipRuns;
 
         // true in the run of Compute on the input with its sub-resolution edges collapsed (#2363)
         bool needleRun;
@@ -623,6 +705,8 @@ namespace gs
         {
             refusedForDegenerate = false;
             refusedBySlivers = false;
+            sheetTipCuts = 0;
+            touchingSolids = false;
             AcceptedRemovedVolume = 0;
             AcceptedRemovedComponents = 0;
             Result = null;
@@ -1193,7 +1277,8 @@ namespace gs
             //    with canonical per-edge diagonals so shared walls cancel bit-for-bit.
             // (#3278) DoubleSided of a clean closed solid: each side keeps its own polyhedra, so that a corner tip that runs through the surface does not stand out on the other side (see the
             // boolean below). Everything else (open sheets, soup, overlapping shells) has no two sides and goes into one mesh
-            bool twoSided = Mode == OffsetModes.DoubleSided && !hasOpenOrOddEdge && is_clean_solid(workMesh);
+            bool twoSided = Mode == OffsetModes.DoubleSided && !plainUnionRun && !hasOpenOrOddEdge && is_clean_solid(workMesh);
+            touchingSolids = twoSided && nonManifoldSectors.Count > 0;
             if (is_cancelled()) { fail(OffsetStatus.Cancelled, "cancelled"); return false; }
             DMesh3 combinedNeg = twoSided ? new DMesh3() : combined;
             List<byte> combinedNegKinds = twoSided && trackProv ? new List<byte>() : combinedKinds;
@@ -1405,7 +1490,7 @@ namespace gs
                 ? compute_c1_non_planar_patch_verts(nv, workVerts, tris, faceNormal, patchId, patchFaces, convexNoiseWork)
                 : null;
 
-            int cutBackCorners = 0;
+            int cutBackCorners = 0, tipCuts = 0;
             thinRimCornerLost = false;
             // 3. Per-(vertex, umbrella) mitered convex corner polyhedra: strictly convex interior Tier-1 vertices use
             //    C1 Voronoi-cone cells with exact W(e) end-cap matching (unsnapSlab == 0), failing closed to legacy;
@@ -1445,7 +1530,7 @@ namespace gs
                             }
                         } else if (emit_vertex_corner_clipped(combined, v, umb, umbSet, workVerts, tris, faceNormal, patchId, +1.0,
                             posExtraPlanes, bndAtV, dWork, MiterLimit, ref nonPositivePolyhedron, combinedKinds, pplanes,
-                            certifiedOctree, out droppedCorner, edgeInc, ref cutBackCorners, shell: Mode == OffsetModes.DoubleSided && !twoSided, openSheet: hasOpenOrOddEdge)) {
+                            certifiedOctree, out droppedCorner, edgeInc, ref cutBackCorners, ref tipCuts, sheetTipFactor, shell: Mode == OffsetModes.DoubleSided && !twoSided, openSheet: hasOpenOrOddEdge)) {
                             if (droppedCorner) {
                                 OctreeDroppedCorners++;
                             } else {
@@ -1474,7 +1559,7 @@ namespace gs
                             }
                         } else if (emit_vertex_corner_clipped(combinedNeg, v, umb, umbSet, workVerts, tris, faceNormal, patchId, -1.0,
                             negExtraPlanes, bndAtV, dWork, MiterLimit, ref nonPositivePolyhedron, combinedNegKinds, pplanes,
-                            certifiedOctree, out droppedCorner, edgeInc, ref cutBackCorners, shell: Mode == OffsetModes.DoubleSided && !twoSided, openSheet: hasOpenOrOddEdge)) {
+                            certifiedOctree, out droppedCorner, edgeInc, ref cutBackCorners, ref tipCuts, sheetTipFactor, shell: Mode == OffsetModes.DoubleSided && !twoSided, openSheet: hasOpenOrOddEdge)) {
                             if (droppedCorner) {
                                 OctreeDroppedCorners++;
                             } else {
@@ -1489,6 +1574,7 @@ namespace gs
                 }
             }
             CutBackCornerCount = cutBackCorners;
+            sheetTipCuts = tipCuts;
             if (trackProv) {
                 cornerPolyCount = polyCount - prismPolyCount - wedgePolyCount;
                 fill_kinds_to(combinedKinds, combined.MaxTriangleID, (byte)OffsetPrimitiveKind.CornerOuter);
@@ -4268,7 +4354,7 @@ namespace gs
             Vector3d[] workVerts, List<Index3i> tris, Vector3d[] faceNormals, int[] patchId, double side,
             List<(Vector3d n, double rhs)> extraPlanes, List<(int tri, int otherVert, int oppVert)> bndAtV,
             double d, double miterLimit, ref bool nonPositivePolyhedron, List<byte> outTriKinds, PatchPlanes pp,
-            CertifiedOctree dropOctree, out bool droppedByOctree, Dictionary<long, List<HalfEdgeInc>> edgeInc, ref int cutBackCorners, bool shell = false, bool openSheet = false)
+            CertifiedOctree dropOctree, out bool droppedByOctree, Dictionary<long, List<HalfEdgeInc>> edgeInc, ref int cutBackCorners, ref int tipCuts, double tipFactor, bool shell = false, bool openSheet = false)
         {
             droppedByOctree = false;
             // 1. Collect deduplicated face normals and extra bevel/partner planes for this umbrella.
@@ -4577,11 +4663,19 @@ namespace gs
                     used = poly.CollectUsedVertexIndices();
                 }
                 cutBackCorners++;
-            } else if (shell && openSheet && hasBackStop && natural_miter(normals) < miterLimit) {
+            } else if (shell && openSheet) {
                 // (#3278) DoubleSided of an open sheet: the same long flat tip that ends before it reaches the box. No solid absorbs it, so it ends at the natural miter here too. Not above
                 // MiterLimit: the corners of a bevel cap rightly lie a little beyond the limit
-                if (!cut_tips(poly, natural_miter(normals), clip_corner, clipEps, outerKind))
+                double natural = hasBackStop ? natural_miter(normals) : double.PositiveInfinity;
+                int verts = poly.Verts.Count;
+                if (natural < miterLimit && !cut_tips(poly, natural * tipFactor, clip_corner, clipEps, outerKind))
                     return false;
+                // The natural miter says nothing about a saddle, nor where a sliver with a stray normal lies among the faces. A tip that comes out on the other side of a face of the vertex is
+                // wrong in any case: it ends at the longest miter of the ridges of the vertex
+                double ridge = longest_ridge_miter(v, umbrella, tris, edgeInc, workVerts, faceNormals, side);
+                if (ridge < miterLimit && !cut_tips(poly, ridge * tipFactor, clip_corner, clipEps, outerKind, through: normals))
+                    return false;
+                if (poly.Verts.Count > verts) tipCuts++;   // (a clip only adds vertices)
                 used = poly.CollectUsedVertexIndices();
                 if (used.Count < 4)
                     return false;
@@ -4727,15 +4821,35 @@ namespace gs
 
         delegate bool ClipCorner(Vector3d n, double rhs, double eps, byte kind);
 
-        /// <summary> cuts the corner's vertices that lie farther than <paramref name="reach"/> (&gt;= 1) from v, the farthest first, each with the plane at that distance across its direction: the ball of radius 1 around v is kept </summary>
-        static bool cut_tips(ConvexPolyhedron poly, double reach, ClipCorner clip, double eps, byte kind)
+        /// <summary>
+        /// (#3278) The longest miter length (in units of d) of the edges of v that are ridges as seen from this side: sqrt(2 / (1 + n0 . n1)), 1 if there is none.
+        /// </summary>
+        internal static double longest_ridge_miter(int v, List<int> umbrella, List<Index3i> tris, Dictionary<long, List<HalfEdgeInc>> edgeInc, Vector3d[] workVerts, Vector3d[] faceNormals, double side)
+        {
+            double minCos = 1.0;
+            for (int i = 0; i < umbrella.Count; ++i) {
+                Index3i f = tris[umbrella[i]];
+                for (int k = 0; k < 3; ++k) {
+                    if (f[k] == v || !edgeInc.TryGetValue(edge_key(v, f[k]), out var inc) || inc.Count != 2) continue;
+                    if (side * faceNormals[inc[0].tri].Dot(workVerts[inc[1].opp] - workVerts[v]) > 0) continue;
+                    minCos = Math.Min(minCos, faceNormals[inc[0].tri].Dot(faceNormals[inc[1].tri]));
+                }
+            }
+            return Math.Sqrt(2.0 / Math.Max(1e-12, 1.0 + minCos));
+        }
+
+        /// <summary>
+        /// cuts the corner's vertices that lie farther than <paramref name="reach"/> (&gt;= 1) from v, the farthest first, each with the plane at that distance across its direction: the ball of
+        /// radius 1 around v is kept. With <paramref name="through"/> only the vertices more than 1 below one of these face planes
+        /// </summary>
+        static bool cut_tips(ConvexPolyhedron poly, double reach, ClipCorner clip, double eps, byte kind, List<Vector3d> through = null)
         {
             const int MaxTipCuts = 40;
             for (int k = 0; k < MaxTipCuts; ++k) {
                 var used = poly.CollectUsedVertexIndices();
                 Vector3d tip = Vector3d.Zero;
                 for (int i = 0; i < used.Count; ++i)
-                    if (poly.Verts[used[i]].LengthSquared > tip.LengthSquared) tip = poly.Verts[used[i]];
+                    if (poly.Verts[used[i]].LengthSquared > tip.LengthSquared && (through == null || is_below_a_face(through, poly.Verts[used[i]]))) tip = poly.Verts[used[i]];
                 double len = tip.Length;
                 if (!(len > reach * 1.005))
                     return true;
@@ -4762,6 +4876,14 @@ namespace gs
             return check.Compute()
                 && !(check.InsideOutCellsOfInput != null && check.InsideOutCellsOfInput[0] > 0) && check.InsideOutUndecided == 0
                 && !(check.WindingOutsideZeroOneOfInput != null && check.WindingOutsideZeroOneOfInput[0]);
+        }
+
+        static bool is_below_a_face(List<Vector3d> normals, Vector3d p)
+        {
+            for (int i = 0; i < normals.Count; ++i)
+                if (normals[i].Dot(p) < -1.0 - 1e-6)
+                    return true;
+            return false;
         }
 
         static double max_reach(ConvexPolyhedron poly, List<int> used)

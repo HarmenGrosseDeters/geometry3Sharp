@@ -165,6 +165,84 @@ namespace geometry3Sharp.Tests
             Assert.True(rep.Passed, rep.FailureSummary);
         }
 
+        // a flat half fan with a wall below it, and in the fan a sliver triangle whose normal lies in the plane of the fan. The sliver makes the natural miter of the corner longer than MiterLimit, so
+        // it cuts nothing; the tip leaves the sheet on its other side. Before 6.0 d; the sheet without the sliver gives 1.41 d
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void OpenSheet_TheTipBelowAFanWithASliverIsCut(bool turned)
+        {
+            const double d = 0.1;
+            DMesh3 m = Star(new[] { 0, 0, 0, 2.0601, 0, 0, 1.5844, 0.7687, 0, 1.5844, 0.7687, -0.000028, 0.7105, 0.9017, 0, 0.3802, 1.7356, 0, -0.3944, 1.6395, 0, -1.5695, 1.9102, 0,
+                -2.149, 0.9889, 0, -1.1909, -0.0244, 0, -1.1951, -0.0529, -1.27904, 1.0415, -0.0529, -1.27904, 0, 0, 0 }, closed: false);
+            if (turned) m.ReverseOrientation();
+            MeshMiteredOffset op = Run(m, DoubleSided, d, 4);
+            Assert.InRange(MaxDistance(op, m), 1.0, 1.42);
+            MiteredOffsetOracle.ContainmentReport rep = MiteredOffsetOracle.CheckSampledContainment(m, op.Result, DoubleSided, d, 4);
+            Assert.True(rep.Passed, rep.FailureSummary);
+        }
+
+        // sheets whose tip cut leaves a degenerate triangle in the rounding: master gave a Success with spikes of 2.91 d and 2.01 d, one cut distance alone gives a refusal. The run with the cut a
+        // little farther out succeeds; where no tip is cut, or the first run succeeds, there is no such run
+        [Fact]
+        public void OpenSheet_ARefusedRoundingRunsAgainWithTheCutFartherOut()
+        {
+            var a = Star(new[] { 0, 0, 0, 2.6630470092236282, 0, 9.206065286272998E-07, 0.8802603902436762, 0.550823783595041, -0.9291930682722198, 0.8147734454944465, 1.123672433893397, -1.8955403373638626,
+                -0.006546637623461525, 1.2147921551254919, -2.0492517587678996, -0.8112905626109459, 1.87865307702359, -3.1691273100490855, -0.5004147209630867, 0.33895094930611386, -0.5717832054877664,
+                -1.6736696976196477, 0.00019693859322814913, 2.6037236133746488E-06, 0, 0, 0 }, closed: false);
+            // narrow strips along the rim
+            foreach ((int from, int to, Vector3d v) in new[] { (2, 1, new Vector3d(1.5989313807702954, 0.4495376225509795, -0.7514063221218565)), (3, 2, new Vector3d(0.8919970523995591, 0.8288843872319557, -1.3982578061803912)),
+                (5, 4, new Vector3d(-0.225125114379985, 1.4084162412507704, -2.375878762185657)), (6, 5, new Vector3d(-0.7396701984003486, 1.4564114256078209, -2.456842296179747)),
+                (7, 6, new Vector3d(-0.9720845141492945, 0.3167726620956879, -0.5374607091642466)), (1, 7, new Vector3d(-0.6045190590938482, 0.07048582501912551, -0.0013142553054408324)) })
+                a.AppendTriangle(from, to, a.AppendVertex(v));
+            MeshMiteredOffset op = Run(a, DoubleSided, 0.07921207926446672, 4);
+            Assert.InRange(MaxDistance(op, a), 1.0, 1.5);
+            Assert.InRange(op.SheetTipRuns, 1, 2);
+            DMesh3 first = op.Result;
+            Assert.True(op.Compute(), op.Error);
+            Assert.Equal("", Invariance.Difference(first, op.Result) ?? "");
+            Assert.InRange(op.SheetTipRuns, 1, 2);
+
+            Assert.Equal(0, Run(Star(TipA, closed: false), DoubleSided, 0.051, 10).SheetTipRuns);
+        }
+
+        // the solid and its copy turned by 180 degrees about its edge (a, b): the two touch along that edge
+        static DMesh3 TouchingPair(DMesh3 m, int a, int b)
+        {
+            Vector3d o = m.GetVertex(a), u = (m.GetVertex(b) - o).Normalized;
+            var pair = new DMesh3(m);
+            var id = new int[m.MaxVertexID];
+            foreach (int v in m.VertexIndices()) {
+                Vector3d p = m.GetVertex(v) - o;
+                id[v] = pair.AppendVertex(v == a || v == b ? m.GetVertex(v) : o + 2 * u.Dot(p) * u - p);
+            }
+            foreach (Index3i t in m.Triangles()) pair.AppendTriangle(id[t.a], id[t.b], id[t.c]);
+            return pair;
+        }
+
+        [Fact]
+        public void SolidsTouchingAlongAnEdge_TheShellIsOutwardMinusInward()
+        {
+            // before: largest distance 5.9 d, 1.34 d^3 too much
+            DMesh3 m = Star(new[] { 0, 0, 0, 2.2776, 0, 0, 1.5776, 1.1848, 0.3943, 0.1712, 0.6696, -0.0439, -0.3274, 0.9979, 0.0639, -0.9565, 0.9436, -0.1171, -1.1676, -0.0008, 0, 0.0668, -0.0682, -2.3143 }, closed: true);
+            AssertShellIsOutwardMinusInward(TouchingPair(m, 2, 1), 0.044, 10);
+        }
+
+        // Inward has a gap at the touching edge here (0.63 d) and refuses, and so does the exact shell: the plain union of both sides, which was all of DoubleSided before #3278, closes it
+        [Fact]
+        public void SolidsTouchingAlongAnEdge_WithAGapOfInward_StillSucceed()
+        {
+            DMesh3 m = TouchingPair(Star(new[] { 0, 0, 0, 2.6300041184900347, 0, -8.156651557363003E-11, 1.0425906794087276, 0.6544623207873913, -0.8097025311848787, 0.22423408623359148, 2.3888652134388435,
+                -2.9555104227224627, -1.7867612529841432, 1.5148691021838943, -1.8742000986377727, -2.7349773118453427, -0.13801835257237693, 7.380673159429187E-10, 0.06749040508525929, -0.39759649772189815,
+                -2.508076457077673 }, closed: true), 0, 2);
+            const double d = 0.021730437222287232;
+            Assert.False(new MeshMiteredOffset { Mesh = new DMesh3(m), Mode = Inward, Distance = d }.Compute());
+            MeshMiteredOffset op = Run(m, DoubleSided, d, 4);
+            Assert.Equal(1, op.TouchingSolidsRuns);
+            Assert.InRange(MaxDistance(op, m), 1.0, 4.1);
+            Assert.Equal(0, Run(Star(TipA, closed: true), DoubleSided, 0.051, 10).TouchingSolidsRuns);
+        }
+
         // a sheet folded over at a knife edge: the bevelled miter of the fold stands 4.11 d out along the whole edge and at the vertex on it. It is right and must not be cut
         [Fact]
         public void OpenSheet_TheMiterOfAFoldStays()
