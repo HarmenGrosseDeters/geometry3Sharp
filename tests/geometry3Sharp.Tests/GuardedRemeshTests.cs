@@ -145,14 +145,20 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void GuardWork_IsTheSame_SerialAndParallel_RepeatedAndOverSimilarities()
         {
+            // (the pin must see the same input bits on every platform: the tube's Math.Cos / Math.Sin values are snapped to a 2^-20 grid;
+            // one ulp in them changes the count by several percent)
             DMesh3 input = FoldedTube();
+            foreach (int v in input.VertexIndices()) {
+                Vector3d p = input.GetVertex(v);
+                input.SetVertex(v, new Vector3d(Math.Round(p.x * 1048576) / 1048576, Math.Round(p.y * 1048576) / 1048576, p.z));
+            }
             Func<DMesh3, double, bool, long> work = (inp, e, par) => {
                 var m = new DMesh3(inp);
                 GuardedRemesh.Run(m, MakeP(inp, e, par), Passes, 0, 0, out long w);
                 return w;
             };
             long w0 = work(input, 0.8, false);
-            Assert.Equal(16056L, w0);       // (pinned: the exact pair tests of the edge operations of the guarded rerun; a change of the count is a change of the budget scale. 47729 before #3329: the folded tube drifted and its edge operations met more neighbours)
+            Assert.Equal(16213L, w0);       // (pinned: the exact pair tests of the edge operations of the guarded rerun; a change of the count is a change of the budget scale. 39171 before #3329 on this input: the folded tube drifted and its edge operations met more neighbours)
             Assert.Equal(w0, work(input, 0.8, false));
             Assert.Equal(w0, work(input, 0.8, true));
             foreach (Similarity s in Similarity.All())
