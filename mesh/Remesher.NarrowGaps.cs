@@ -26,7 +26,7 @@ namespace g3
 
         // a collapse of edge v-other that leaves v at p would turn a triangle of v by more than 20 degrees (a triangle that is flat before or after has no
         // direction; collapse_creates_flat looks at those)
-        bool collapse_turns_triangle(int v, int other, ref Vector3d p)
+        internal bool collapse_turns_triangle(int v, int other, ref Vector3d p)
         {
             foreach (int tid in mesh.VtxTrianglesItr(v)) {
                 Index3i t = mesh.GetTriangle(tid);

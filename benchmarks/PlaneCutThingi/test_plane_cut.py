@@ -5,7 +5,7 @@ import plane_cut as pc
 
 class Summary(unittest.TestCase):
     def test_groups_kinds_and_missing_rows(self):
-        row = {"verdict": "ok", "tris": 10, "defects": "", "solid": True, "cuts": 3, "exact": 1, "contacts": 0, "solid_ms": 5, "solid_max_ms": 9, "bad": ["edge 2: volume 1e-2"]}
+        row = {"verdict": "ok", "tris": 10, "defects": "", "solid": True, "cuts": 3, "exact": 1, "contacts": 0, "solid_ms": 5, "solid_max_ms": 9, "points_redrawn": 2, "points_unused": 0, "bad": ["edge 2: volume 1e-2"]}
         rows = [dict(row, case="1", id="1", cells={"plain random right": 2, "plain edge wrong": 1, "solid random right": 2, "solid edge wrong": 1}),
                 dict(row, case="2", id="2", solid=False, defects="not closed", bad=[], cells={"plain axis refused": 3, "solid axis refused": 3}), {"case": "3", "id": "3", "verdict": "timeout"}]
         with tempfile.TemporaryDirectory() as d:
@@ -22,6 +22,7 @@ class Summary(unittest.TestCase):
         self.assertIn("| `SolidPlaneCut` (both halves) | difficult, 1 | 0 | 1 | 0 | 1 |", text)
         self.assertIn("| `SolidPlaneCut` (both halves) | ordinary, 3 | 0 | 0 | 3 | 0 |", text)
         self.assertIn("- 1: edge 2: volume 1e-2", text); self.assertIn("- 3: timeout", text)
+        self.assertIn("4 drawn again, 0 left out, in 2 models", text)
 
 class Local(unittest.TestCase):
     def test_a_failed_case_is_tried_again_and_its_last_row_counts(self):

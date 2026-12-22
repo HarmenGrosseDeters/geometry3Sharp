@@ -281,6 +281,7 @@ namespace g3 {
 			bool bTriedSplit = false;
 			if ( EnableSplits && (sweepOperations & Operations.Split) != 0 && constraint.CanSplit && edge_len_sqr > maxEdgeLen*maxEdgeLen
                     && (PreventCoincidentSplits == false || split_midpoint_is_new(ref vA, ref vB, c, d))
+                    && (!(SeparateSweeps && MinTriangleQuality > 0) || (split_flattens_at_fixed_edge(a, b, t0) || split_flattens_at_fixed_edge(a, b, t1)) == false)
                     && (!(MinTriangleQuality > 0) || has_flat_neighbour(ref vA, ref vB, c, d) == false)
                     && (PreventSelfIntersections == false || split_creates_intersection_counted(a, b, c, d, t0, t1) == false) ) {
                 // (MaxDeviation: the split itself needs no check: its halves lie in the old triangles, up to the rounding of
@@ -313,6 +314,26 @@ namespace g3 {
 		}
 
 
+
+        // (SeparateSweeps) triangle t of edge ab has an edge that is longer than ab and may not be split (eg a coarse fixed border), and the midpoint of ab
+        // is so close to it that the triangle over it is poor (MinTriangleQuality). The edges beside such an edge stay too long however often they are split,
+        // and each split halves the distance to it, until the triangles over it are flat
+        internal bool split_flattens_at_fixed_edge(int a, int b, int t)
+        {
+            if (constraints == null || t == DMesh3.InvalidID)
+                return false;
+            Vector3d vA = mesh.GetVertex(a), vB = mesh.GetVertex(b), mid = 0.5 * (vA + vB);
+            Index3i edges = mesh.GetTriEdges(t);
+            for (int k = 0; k < 3; ++k) {
+                if (constraints.GetEdgeConstraint(edges[k]).CanSplit)
+                    continue;       // (ab itself, too)
+                Index2i ev = mesh.GetEdgeV(edges[k]);
+                Vector3d p = mesh.GetVertex(ev.a), q = mesh.GetVertex(ev.b);
+                if (p.DistanceSquared(q) > vA.DistanceSquared(vB) && TriangleQuality(ref p, ref q, ref mid) < MinTriangleQuality)
+                    return true;
+            }
+            return false;
+        }
 
         // (SeparateSweeps) an edge of the vertex that a collapse of ab leaves at vNewPos would be longer than maxEdgeLen
         bool collapse_creates_long_edge(int a, int b, ref Vector3d vNewPos, double maxEdgeLen)

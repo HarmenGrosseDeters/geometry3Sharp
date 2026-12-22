@@ -85,6 +85,47 @@ namespace geometry3Sharp.Tests
                 Assert.Contains(input.Vertices(), q => q == p);
         }
 
+        // a strip in the plane with the vertex V = 1 (0, 0, 0) beside W = 0 (0.1, 0, 0); the far triangle of V turns by the angle about the y axis if V moves up
+        [Theory]
+        [InlineData(19, false)]
+        [InlineData(21, true)]
+        [InlineData(-19, false)]
+        [InlineData(-21, true)]
+        public void CollapseTurnsATriangle_AboveTwentyDegrees(double degrees, bool turns)
+        {
+            var m = new DMesh3();
+            m.AppendVertex(new Vector3d(0.1, 0, 0)); m.AppendVertex(Vector3d.Zero); m.AppendVertex(new Vector3d(-1, -1, 0)); m.AppendVertex(new Vector3d(-1, 1, 0)); m.AppendVertex(new Vector3d(0, 1, 0));
+            m.AppendTriangle(1, 3, 2); m.AppendTriangle(1, 0, 4);       // the second one has both ends of the edge: it goes with the collapse
+            var r = new Remesher(m);
+            var p = new Vector3d(0, 0, Math.Tan(degrees * Math.PI / 180));
+            Assert.Equal(turns, r.collapse_turns_triangle(1, 0, ref p));
+            Assert.False(r.collapse_turns_triangle(0, 1, ref p));
+        }
+
+        // a short edge across the ridge of a roof (90 degrees): refused whichever end it would keep
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void CollapseOverARidge_IsRefusedFromBothSides(bool turnedIds)
+        {
+            var m = new DMesh3();
+            // ridge along y through (0, y, 0), slopes down to both sides; S on the left slope, 0.64 beside the ridge vertex R
+            var ps = new[] { new Vector3d(0, 0, 0), new Vector3d(-0.45, 0, -0.45), new Vector3d(0, -1, 0), new Vector3d(0, 1, 0), new Vector3d(-1, 0, -1), new Vector3d(1, 0, -1) };
+            int[] id = turnedIds ? new[] { 1, 0, 2, 3, 4, 5 } : new[] { 0, 1, 2, 3, 4, 5 };     // id[k]: the vertex id of point k
+            for (int k = 0; k < 6; ++k) m.AppendVertex(ps[Array.IndexOf(id, k)]);
+            void tri(int a, int b, int c) => m.AppendTriangle(id[a], id[b], id[c]);
+            tri(0, 2, 5); tri(0, 5, 3); tri(1, 2, 0); tri(1, 0, 3); tri(1, 4, 2); tri(1, 3, 4);
+            foreach (bool keep in new[] { false, true }) {
+                var c = new DMesh3(m);
+                var r = new Remesher(c) { KeepNarrowGaps = keep, MinTriangleQuality = 0, EnableFlips = false, EnableSplits = false, EnableSmoothing = false };
+                r.MinEdgeLength = 0.7; r.MaxEdgeLength = 10;
+                r.BasicRemeshPass();
+                bool ridgeCut = !c.Vertices().Any(p => p.Length < 1e-12);
+                if (!keep) Assert.Equal(5, c.VertexCount);
+                else Assert.False(ridgeCut, "the ridge vertex is gone");
+            }
+        }
+
         [Theory]
         [InlineData(Remesher.SmoothTypes.Uniform)]
         [InlineData(Remesher.SmoothTypes.Cotan)]
@@ -94,7 +135,10 @@ namespace geometry3Sharp.Tests
             void OnlySmoothing(Remesher r) { r.EnableFlips = r.EnableSplits = r.EnableCollapses = false; r.SmoothType = type; r.SetProjectionTarget(null); }
             DMesh3 input = Sphere(1, false), without = Run(input, 0.4, false, 1, false, OnlySmoothing), with = Run(input, 0.4, true, 1, false, OnlySmoothing);
             double moved = 0;
+            Func<DMesh3, int, double, Vector3d> weights = type == Remesher.SmoothTypes.Uniform ? MeshUtil.UniformSmooth
+                : type == Remesher.SmoothTypes.Cotan ? MeshUtil.CotanSmooth : (Func<DMesh3, int, double, Vector3d>)MeshUtil.MeanValueSmooth;
             foreach (int v in input.VertexIndices()) {
+                Assert.Equal(weights(input, v, 0.5), without.GetVertex(v));
                 Vector3d p = input.GetVertex(v), n = MeshNormals.QuickCompute(input, v), move = without.GetVertex(v) - p;
                 Assert.True((with.GetVertex(v) - (p + move - n.Dot(move) * n)).Length < 1e-14);
                 moved = Math.Max(moved, (with.GetVertex(v) - p).Length);
