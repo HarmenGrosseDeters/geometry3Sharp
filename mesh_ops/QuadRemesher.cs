@@ -349,7 +349,7 @@ namespace gs
         /// <summary>
         /// Opt-in, off by default, used with ResultCheck Report or Refuse only (#2535; not with a given Field or Frames): a closed input whose result is not clean is run again at 0.85 and then 0.75 times the target edge (and SizeFunction); the first clean
         /// result (against TargetEdgeLength as asked) is taken, with <see cref="FinerScale"/> its factor and about 1.4 or 1.8 times the faces. A pure-quad first result (PureQuads) is replaced by a pure-quad one only. If neither is clean the first result stays, bit for bit; a clean
-        /// first result starts no run. Of 201 unclean results on 850 Thingi10K models (edge 0.04 of the diagonal) 83 become clean. Costs up to two more runs and checks
+        /// first result starts no run. On Thingi10K models (edge 0.04 of the diagonal) it makes 53 of 111 unclean results clean (417 models the two scales were not chosen on; #2535, run 50971268092). Costs up to two more runs and checks
         /// </summary>
         public bool RetryNotClean = false;
         /// <summary> of the last Compute() with ResultCheck: the number of folded faces of Result (PolyRemeshCheck.FoldedFaces); -1 if not checked (Off, or no result to check, or the check could not run: NotCleanReason) </summary>
