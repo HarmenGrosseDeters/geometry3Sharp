@@ -169,7 +169,7 @@ a part looks like: its ball touches the surface on opposite sides. Between two p
 much needed more than 9 million cubes; with rule 3 it needs 19,000. (Weights that also prefer the nearer triangle are worse: the sum then has a slope.)
 
 A centre inside with `u(c) > a` is a part that is left, and ends the search without a proof. So do cubes smaller than `a / 1024`, and more cubes than `EmptyProofMaxEvaluations` or twice the nodes of the grid that found nothing. The bounds have a
-margin of 1e-12 of the coordinates for rounding. That is enough because the distances are taken to the closest point (`FindNearestTriangleByClosestPoint`); the root of the usual squared distance can be 1e-9 of a triangle's size too small near the surface. The cubes of one level are independent, so the result and the number of cubes do not depend on the threads.
+margin of 1e-12 of the coordinates for rounding. That is enough because the distances are taken to the closest point (`FindNearestTriangleByClosestPoint`); the root of the usual squared distance can be some 1e-8 of a triangle's size too small near the surface. The cubes of one level are independent, so the result and the number of cubes do not depend on the threads.
 
 Only the all-empty case is refined: a thin part lost next to a thick one found stays `Success` with the thin part missing (one-sided limit, section 0.2).
 

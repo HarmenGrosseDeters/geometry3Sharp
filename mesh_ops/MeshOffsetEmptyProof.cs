@@ -86,7 +86,7 @@ namespace gs
 
         static sbyte examine_cube(DMeshAABBTree3 tree, Vector3d c, double half, double R, double ad, double margin)
         {
-            // (not the root of the squared distance of FindNearestTriangle: that cancels near the surface and can be 1e-9 of a triangle's size too small)
+            // (not the root of the squared distance of FindNearestTriangle: that cancels near the surface and can be some 1e-8 of a triangle's size too small)
             tree.FindNearestTriangleByClosestPoint(c, out double u);
             if (u + R + margin < ad)
                 return 0;

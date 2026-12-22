@@ -114,7 +114,7 @@ namespace geometry3Sharp.Tests
 
         // its inscribed ball (radius 1 / sqrt(3)) is centred at the corner of the cubes, so the bounds are tight there: the smallest error of a bound gives a wrong proof
         [Theory]
-        [InlineData(2.6666666289989993, 1.7e-8)]     // with the root of the squared distance: proven, wrongly
+        [InlineData(2.6666666289989993, 1e-8)]     // with the root of the squared distance: proven, wrongly
         [InlineData(2.664, 1e-4)]
         [InlineData(2.664, 0.02)]
         public void TightAtTheCornerOfTheCubes_NoWrongProof(double H, double below)
