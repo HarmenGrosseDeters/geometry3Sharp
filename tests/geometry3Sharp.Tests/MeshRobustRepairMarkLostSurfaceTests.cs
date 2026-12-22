@@ -1,0 +1,261 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using g3;
+using gs;
+using Xunit;
+using Xunit.Abstractions;
+
+namespace geometry3Sharp.Tests
+{
+    /// <summary>
+    /// MeshRobustRepair.MarkLostSurface / ResultLosses (#3248): a result that lost a thin wall on the outside is marked, also where the derived tolerance
+    /// of MeasureLostArea (2 grid cells after a Solidify) hides the loss; a right result is not, on a closed input and after a fallback.
+    /// </summary>
+    public class MeshRobustRepairMarkLostSurfaceTests
+    {
+        readonly ITestOutputHelper o;
+        public MeshRobustRepairMarkLostSurfaceTests(ITestOutputHelper output) { o = output; }
+
+        static DMesh3 Box(Vector3d c, Vector3d half) { return new TrivialBox3Generator() { Box = new Box3d(c, half) }.Generate().MakeDMesh(); }
+
+        static DMesh3 Sphere(double radius, int n)
+        {
+            return new Sphere3Generator_NormalizedCube() { Radius = radius, EdgeVertices = n }.Generate().MakeDMesh();
+        }
+
+        // a unit box and a closed plate of 0.004 thickness, 0.04 above it: thinner than a cell of the grid (0.036), and nearer to the box than 2 cells
+        internal static DMesh3 BoxWithThinPlate()
+        {
+            DMesh3 m = Box(new Vector3d(0.5, 0.5, 0.5), new Vector3d(.5, .5, .5));
+            MeshEditor.Append(m, Box(new Vector3d(0.5, 0.5, 1.042), new Vector3d(.5, .5, .002)));
+            return m;
+        }
+
+        static DMesh3 BoxWithInteriorWall()
+        {
+            DMesh3 m = Box(new Vector3d(0.5, 0.5, 0.5), new Vector3d(.5, .5, .5));
+            MeshEditor.Append(m, Box(new Vector3d(0.5, 0.5, 0.5), new Vector3d(.5, .05, .5)));
+            return m;
+        }
+
+        // an open sheet through the face x = 1 of a unit box, from 0.1 inside to height outside: no solid keeps it
+        static DMesh3 BoxWithFin(double height)
+        {
+            DMesh3 m = Box(new Vector3d(0.5, 0.5, 0.5), new Vector3d(.5, .5, .5));
+            int a = m.AppendVertex(new Vector3d(0.9, 0.5, 0)), b = m.AppendVertex(new Vector3d(1 + height, 0.5, 0));
+            int c = m.AppendVertex(new Vector3d(1 + height, 0.5, 1)), d = m.AppendVertex(new Vector3d(0.9, 0.5, 1));
+            m.AppendTriangle(a, b, c);
+            m.AppendTriangle(a, c, d);
+            return m;
+        }
+
+        static DMesh3 SphereWithHole(int n)
+        {
+            DMesh3 m = Sphere(1, n);
+            foreach (int t in m.TriangleIndices().Where(t => m.GetTriCentroid(t).z > 0.97).ToList())
+                m.RemoveTriangle(t, true, false);
+            Assert.False(m.IsClosed());
+            return m;
+        }
+
+        // the grid is the only stage: no repair result, no exact resolve, no wrap; its volume check is off, so that it returns what it lost
+        static readonly Action<MeshRobustRepair> GridOnly = r => {
+            r.RepairF = m => new DMesh3(); r.ExactResolve = false; r.AlphaWrapFallback = false; r.CheckLostComponents = false; r.MinVolumeIoU = 0;
+        };
+
+        static MeshRobustRepair Run(DMesh3 mesh, Action<MeshRobustRepair> configure = null, bool mark = true)
+        {
+            var r = new MeshRobustRepair(mesh) { MarkLostSurface = mark };
+            configure?.Invoke(r);
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh));
+            return r;
+        }
+
+        static string Bits(DMesh3 m)
+        {
+            return string.Join(";", m.VertexIndices().Select(v => {
+                Vector3d p = m.GetVertex(v);
+                return BitConverter.DoubleToInt64Bits(p.x) + "," + BitConverter.DoubleToInt64Bits(p.y) + "," + BitConverter.DoubleToInt64Bits(p.z);
+            })) + "|" + string.Join(";", m.TriangleIndices().Select(t => m.GetTriangle(t).ToString()));
+        }
+
+        [Fact]
+        public void ThinPlateLostByTheGrid_IsMarked_WhereTheDerivedToleranceHidesIt()
+        {
+            var r = Run(BoxWithThinPlate(), c => { GridOnly(c); c.SolidifyResolution = 48; c.MeasureLostArea = true; });
+            o.WriteLine($"path {r.ResultPath} share {r.LostSurfaceShare} derived {r.LostOutsideShare} tolerance {r.UsedLostAreaTolerance}");
+            Assert.Equal(MeshRobustRepair.ResultPaths.Solidify, r.ResultPath);
+            Assert.True(MeshMeasurements.BoundsT(r.Mesh, r.Mesh.TriangleIndices()).Max.z < 1.02, "the plate is lost");
+            Assert.Equal(MeshRobustRepair.Losses.OuterSurface, r.ResultLosses);
+            Assert.InRange(r.LostSurfaceShare, 0.24, 0.27);      // the plate: 2.016 of 8.016
+            Assert.True(r.LostOutsideShare < MeshRobustRepair.LostSurfaceMarkShare, "the report at its derived tolerance does not see it");
+        }
+
+        [Fact]
+        public void ThinPlateKept_IsNotMarked()
+        {
+            var r = Run(BoxWithThinPlate());
+            Assert.Equal(1.004, MeshMeasurements.VolumeArea(r.Mesh, r.Mesh.TriangleIndices(), r.Mesh.GetVertex).x, 6);
+            Assert.Equal(MeshRobustRepair.Losses.None, r.ResultLosses);
+            Assert.Equal(0.0, r.LostSurfaceShare);
+        }
+
+        [Fact]
+        public void RightResults_AreNotMarked()
+        {
+            // closed inputs: clean, and with an interior wall that is dropped by design
+            var closed = Run(Sphere(1, 12));
+            Assert.Equal(MeshRobustRepair.Losses.None, closed.ResultLosses);
+            Assert.Equal(0.0, closed.LostSurfaceShare);
+            var wall = Run(BoxWithInteriorWall(), c => c.MeasureLostArea = true);
+            Assert.True(wall.LostAreaShare > 0.2, "the wall's faces are lost, " + wall.LostAreaShare);
+            Assert.Equal(MeshRobustRepair.Losses.None, wall.ResultLosses);
+            Assert.True(wall.LostSurfaceShare < 0.001, "share " + wall.LostSurfaceShare);
+            // a hole that the repair closes: nothing of the input is gone
+            var hole = Run(SphereWithHole(12));
+            Assert.Equal(MeshRobustRepair.Losses.None, hole.ResultLosses);
+            Assert.True(hole.LostSurfaceShare < 0.001, "share " + hole.LostSurfaceShare);
+        }
+
+        [Fact]
+        public void RightFallbackResult_IsNotMarked()
+        {
+            // the grid at its default resolution: every wall is there, the surface is the contour's
+            foreach (Func<DMesh3> make in new Func<DMesh3>[] { () => Sphere(1, 12), () => SphereWithHole(12), BoxWithInteriorWall }) {
+                var r = Run(make(), GridOnly);
+                o.WriteLine($"path {r.ResultPath} share {r.LostSurfaceShare}");
+                Assert.Equal(MeshRobustRepair.ResultPaths.Solidify, r.ResultPath);
+                Assert.False(double.IsNaN(r.LostSurfaceShare));
+                Assert.Equal(MeshRobustRepair.Losses.None, r.ResultLosses);
+            }
+        }
+
+        [Fact]
+        public void TheLimitIsOnePercentOfTheInputsArea()
+        {
+            // a repair that drops a small cube of side s beside the unit cube: the lost share is s^2 / (1 + s^2)
+            foreach (double side in new double[] { 0.0995, 0.101 }) {
+                DMesh3 large = Box(Vector3d.Zero, new Vector3d(.5, .5, .5));
+                var input = new DMesh3(large);
+                MeshEditor.Append(input, Box(new Vector3d(1, 0, 0), new Vector3d(side / 2, side / 2, side / 2)));
+                var r = new MeshRobustRepair(input) { MarkLostSurface = true, RepairF = m => new DMesh3(large) };
+                r.PassThroughCleanParts = false;
+                Assert.False(r.Apply());        // (a lost part; the mark is measured all the same)
+                Assert.Equal(12, r.Mesh.TriangleCount);
+                Assert.Equal(side * side / (1 + side * side), r.LostSurfaceShare, 12);
+                Assert.Equal(side > 0.1005 ? MeshRobustRepair.Losses.OuterSurface : MeshRobustRepair.Losses.None, r.ResultLosses);
+            }
+        }
+
+        [Theory]
+        [InlineData(0.8e-3, false)]
+        [InlineData(1.2e-3, true)]
+        public void TheToleranceIsATenthOfAPercentOfTheDiagonal(double relative, bool marked)
+        {
+            // a repair that returns the unit box with its top (a sixth of the area) lower by the given part of the diagonal
+            double d = relative * Math.Sqrt(3);
+            var r = Run(Box(Vector3d.Zero, new Vector3d(.5, .5, .5)), c => {
+                c.PassThroughCleanParts = false;
+                c.RepairF = m => Box(new Vector3d(0, 0, -d / 2), new Vector3d(.5, .5, .5 - d / 2));
+            });
+            Assert.Equal(0.5 - d, MeshMeasurements.BoundsT(r.Mesh, r.Mesh.TriangleIndices()).Max.z, 9);
+            Assert.Equal(marked ? MeshRobustRepair.Losses.OuterSurface : MeshRobustRepair.Losses.None, r.ResultLosses);
+            Assert.InRange(r.LostSurfaceShare, marked ? 0.16 : 0.0, marked ? 0.17 : 0.0);
+        }
+
+        [Fact]
+        public void Off_ByDefault_NothingIsMeasured_AndTheMarkChangesNoOtherOutput()
+        {
+            Assert.False(new MeshRobustRepair(new DMesh3()).MarkLostSurface);
+            foreach (Action<MeshRobustRepair> configure in new Action<MeshRobustRepair>[] { c => { }, c => c.MeasureLostArea = true }) {
+                var off = Run(BoxWithFin(1), configure, mark: false);
+                var on = Run(BoxWithFin(1), configure);
+                Assert.True(double.IsNaN(off.LostSurfaceShare));
+                Assert.Equal(MeshRobustRepair.Losses.None, off.ResultLosses);
+                Assert.Equal(MeshRobustRepair.Losses.OuterSurface, on.ResultLosses);
+                Assert.Equal(Bits(off.Mesh), Bits(on.Mesh));
+                Assert.Equal(off.ResultReason, on.ResultReason);
+                Assert.Equal(off.ResultPath, on.ResultPath);
+                // (the report of MeasureLostArea, NaN without it)
+                Assert.Equal(off.LostArea, on.LostArea);
+                Assert.Equal(off.LostOutsideShare, on.LostOutsideShare);
+                Assert.Equal(off.UsedLostAreaTolerance, on.UsedLostAreaTolerance);
+                Assert.Equal(off.LostTriangleIds, on.LostTriangleIds);
+            }
+        }
+
+        [Fact]
+        public void Reuse_RepeatedRuns_GiveTheSameShare_AndASwitchedOffRunResets()
+        {
+            var r = Run(BoxWithFin(1));
+            double first = r.LostSurfaceShare;
+            Assert.Equal(1.0 / 7.1, first, 2);
+            // the result as input: nothing is lost
+            Assert.True(r.Apply());
+            Assert.Equal(MeshRobustRepair.Losses.None, r.ResultLosses);
+            Assert.Equal(0.0, r.LostSurfaceShare);
+            r.Mesh.Copy(BoxWithFin(1));
+            Assert.True(r.Apply());
+            Assert.Equal(MeshRobustRepair.Losses.OuterSurface, r.ResultLosses);
+            Assert.Equal(BitConverter.DoubleToInt64Bits(first), BitConverter.DoubleToInt64Bits(r.LostSurfaceShare));
+            r.MarkLostSurface = false;
+            r.Mesh.Copy(BoxWithFin(1));
+            Assert.True(r.Apply());
+            Assert.Equal(MeshRobustRepair.Losses.None, r.ResultLosses);
+            Assert.True(double.IsNaN(r.LostSurfaceShare));
+        }
+
+        [Fact]
+        public void EmptyInput_AndACancel_AreNotMeasured()
+        {
+            var empty = new MeshRobustRepair(new DMesh3()) { MarkLostSurface = true };
+            empty.Apply();
+            Assert.Equal(MeshRobustRepair.Losses.None, empty.ResultLosses);
+            Assert.True(double.IsNaN(empty.LostSurfaceShare));
+
+            // (ResultPath is set just before the mark; every stage before it runs to its end)
+            var r = new MeshRobustRepair(BoxWithFin(1)) { MarkLostSurface = true };
+            r.CancelF = () => r.ResultPath != MeshRobustRepair.ResultPaths.None;
+            Assert.False(r.Apply());
+            Assert.Equal("", r.ResultReason);
+            Assert.Equal(MeshRobustRepair.Losses.None, r.ResultLosses);
+            Assert.True(double.IsNaN(r.LostSurfaceShare));
+        }
+
+        [Fact]
+        public void AFalseApplyThatLeavesAResult_IsMarkedToo()
+        {
+            // a repair that drops a small separate sphere: Apply() is false (a lost part) with the large one in Mesh
+            DMesh3 large = Sphere(1, 12), small = Sphere(0.15, 12);
+            MeshTransforms.Translate(small, new Vector3d(3, 0, 0));
+            var input = new DMesh3(large);
+            MeshEditor.Append(input, small);
+            var r = new MeshRobustRepair(input) { RepairF = m => new DMesh3(large), MarkLostSurface = true };
+            Assert.False(r.Apply());
+            Assert.Equal(MeshRobustRepair.LostSeparatePart, r.ResultReason);
+            Assert.NotEqual(MeshRobustRepair.ResultPaths.None, r.ResultPath);
+            Assert.Equal(MeshRobustRepair.Losses.OuterSurface, r.ResultLosses);
+            Assert.Equal(0.0225 / 1.0225, r.LostSurfaceShare, 9);
+        }
+
+        public static IEnumerable<object[]> Names() { return Similarity.Names(); }
+
+        [Theory]
+        [MemberData(nameof(Names))]
+        public void Invariance_TheMarkAndTheShare(string name)
+        {
+            Similarity s = Similarity.ByName(name);
+            foreach (Func<DMesh3> make in new Func<DMesh3>[] { () => BoxWithFin(1), BoxWithInteriorWall, BoxWithThinPlate }) {
+                var b = Run(make());
+                var r = Run(Invariance.Transformed(make(), s));
+                Assert.Equal(b.ResultLosses, r.ResultLosses);
+                if (s.IsExact)
+                    Assert.Equal(BitConverter.DoubleToInt64Bits(b.LostSurfaceShare), BitConverter.DoubleToInt64Bits(r.LostSurfaceShare));
+                else        // (the tolerance follows the axis aligned box, so a rotated input has another one: other samples at the foot of the fin)
+                    Assert.InRange(r.LostSurfaceShare - b.LostSurfaceShare, -0.005, 0.005);
+            }
+        }
+    }
+}

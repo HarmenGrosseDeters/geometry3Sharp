@@ -15,9 +15,9 @@ namespace g3
         InvalidTarget,
         /// <summary> the target has no distance (cut off by MaxDistance, in another component than every source, or one of the UnreachedVertices): no path </summary>
         Unreached,
-        /// <summary> the unfolding of the path did not end at a source (the walk left the mesh at a boundary, or ran out of its step budget). <b>Points is not a path</b>:
-        /// it holds the points found from the target up to where the walk stopped (in target-to-source order and without a first point at a source); only Distance
-        /// and Source are meaningful. Not seen on any tested family: it is a guard, not an expected outcome </summary>
+        /// <summary> the unfolding of the path did not end at a source (the walk left the mesh at a boundary, or ran out of its step budget), or ended at one with a path
+        /// whose length is not the distance. <b>Points is not a path</b>: it holds the points the walk found, in target-to-source order; only Distance and Source are
+        /// meaningful. Rare on ordinary meshes; next to triangles narrower than about 1e-5 of the extent a few percent of the targets end here </summary>
         TraceFailed
     }
 
@@ -128,6 +128,12 @@ namespace g3
                     if (cand < best) { best = cand; bestCorner = -1; bestE = e; bestSide = side; bestOrigin = w.Origin; bestSx = w.Sx; bestSy = w.Sy; bestPx = px; bestPy = py; }
                 }
             }
+            // (the same floor as for vertices, #3320)
+            if (sources.Length <= ChordSourceLimit && best < double.PositiveInfinity) {
+                double L = double.PositiveInfinity;
+                foreach (int s in sources) L = Math.Min(L, ChordLower(pUnit.x, pUnit.y, pUnit.z, vx[s], vy[s], vz[s]));
+                if (L - best > 64 * cEps) best = L;
+            }
             if (!(best <= maxDistU && best < double.PositiveInfinity)) { res.Status = PolyhedralGeodesicPathStatus.Unreached; return res; }
             res.Distance = Up(best);
             var target = new SurfacePathPoint { Position = p + frameOrigin, Vertex = -1, Edge = -1, T = 0, Face = triangle };
@@ -139,7 +145,7 @@ namespace g3
                 ok = Walk(bestCorner, pts, fcs, ref steps);
             } else {
                 res.Source = root[bestOrigin];
-                via = TraceLeg(bestE, bestSide, bestSx, bestSy, bestPx, bestPy, triangle, pts, fcs, ref steps);
+                via = TraceLeg(bestE, bestSide, bestSx, bestSy, bestOrigin, bestPx, bestPy, triangle, pts, fcs, ref steps);
                 ok = via >= 0 && Walk(via, pts, fcs, ref steps);
             }
             return Finish(res, pts, fcs, ok);
@@ -150,10 +156,13 @@ namespace g3
         PolyhedralGeodesicPath Finish(PolyhedralGeodesicPath res, List<SurfacePathPoint> pts, List<int> fcs, bool ok)
         {
             if (!ok) { res.Status = PolyhedralGeodesicPathStatus.TraceFailed; res.Points = pts; res.Faces = fcs; return res; }
+            double len = 0;
+            for (int i = pts.Count - 2; i >= 0; --i) len += Down(pts[i + 1].Position - pts[i].Position).Length;      // (from the source end: the order of the returned points)
+            // the walk runs in rounded unfoldings: a path that does not have the distance's length went a wrong way (narrow triangles) and is not returned as one
+            bool off = !(Math.Abs(len - Down(res.Distance)) <= 1e-6 * extent);
+            if (off) { res.Status = PolyhedralGeodesicPathStatus.TraceFailed; res.Points = pts; res.Faces = fcs; return res; }
             pts.Reverse(); fcs.Reverse();
             res.Source = pts[0].Vertex;                      // the vertex the walk ended at (a source); equals the root of the run except at near ties
-            double len = 0;
-            for (int i = 0; i + 1 < pts.Count; ++i) len += Down(pts[i].Position - pts[i + 1].Position).Length;
             len = Up(len);
             res.Status = PolyhedralGeodesicPathStatus.Ok; res.Points = pts; res.Faces = fcs; res.Length = len;
             return res;
@@ -197,7 +206,7 @@ namespace g3
                         double px, py; int cf = -1;
                         if (v == ev.a) { px = 0; py = 0; } else if (v == ev.b) { px = L; py = 0; }
                         else { Place(ev.a, ev.b, v, L, out px, out py); cf = side >= 0 ? FaceOfSide(side) : -1; }
-                        int u = TraceLeg(e, side, vrec[v].X, vrec[v].Y, px, py, cf, pts, fcs, ref steps);
+                        int u = TraceLeg(e, side, vrec[v].X, vrec[v].Y, vrec[v].Org, px, py, cf, pts, fcs, ref steps);
                         if (u < 0) return false;
                         v = u; break;
                     }
@@ -209,7 +218,7 @@ namespace g3
         // One straight leg: from the point Q = (qx, qy) in the frame of the edge e (qy >= 0, in the triangle cf when qy > 0, else on the edge) to the unfolded image S = (sx, sy)
         // (sy <= 0) of a vertex, back across the triangles. The vertex the leg ends at (a corner of the triangle whose unfolded position is S) is returned and its point
         // appended, -1 on failure. side: the edge side the window entered (-1: a terminal window on a boundary edge).
-        int TraceLeg(int e, int side, double sx, double sy, double qx, double qy, int cf, List<SurfacePathPoint> pts, List<int> fcs, ref int steps)
+        int TraceLeg(int e, int side, double sx, double sy, int origin, double qx, double qy, int cf, List<SurfacePathPoint> pts, List<int> fcs, ref int steps)
         {
             int cap = TraceStepCap > 0 ? TraceStepCap : 2 * Mesh.TriangleCount + 16;
             double posTolGlobal = 1e-9 * extent, posTol = posTolGlobal;
@@ -233,8 +242,11 @@ namespace g3
                 Place(ev.a, ev.b, cp, L, out double cx, out double cy); double Cy = -cy;
                 // the tolerance for 'at a vertex' is 1e-9 extent but at most a millionth of the smallest edge of the triangle: a feature near the tolerance would be snapped away
                 posTol = Math.Min(posTolGlobal, 1e-6 * Math.Min(L, Math.Min(Hyp(cx, cy), Hyp(cx - L, cy))));
-                // S at a corner: the leg ends there
+                // S at a corner: the leg ends there. S is the image of the vertex `origin`, and a narrow triangle on the way turns it by eps / width
+                // (5e-9 for a width of 1e-7), far above posTol: at the origin itself the tolerance is that of the frames, or the walk goes on past it
                 int corner = -1;
+                if (cp == origin && Hyp(sx - cx, sy - Cy) <= posTolGlobal * 100) corner = origin;
+                if (corner < 0)
                 if (Hyp(sx, sy) <= posTol) corner = ev.a; else if (Hyp(sx - L, sy) <= posTol) corner = ev.b; else if (Hyp(sx - cx, sy - Cy) <= posTol) corner = cp;
                 if (corner >= 0) {
                     if (pts[pts.Count - 1].Vertex != corner) { fcs.Add(pf); pts.Add(VertexPoint(corner)); }

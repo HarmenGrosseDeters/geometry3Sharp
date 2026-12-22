@@ -535,7 +535,6 @@ namespace geometry3Sharp.Tests
         {
             MeshOffset r = Run(Box(), -0.235, 0.25, false, true, o => o.MaxRefinementNodes = 20000);
             Assert.True(r.RetriedAtSuggestedCell);
-            Assert.False(r.UsedSparseGrid);
             Assert.Equal(MeshOffset.Status.Success, r.ResultStatus);
             var byHand = new MeshOffset(Box(), -0.235) { CellSize = r.UsedCellSize, MaxCellRefinements = 0, RetryAtSuggestedCell = false };
             byHand.Compute();
@@ -719,6 +718,111 @@ namespace geometry3Sharp.Tests
             Assert.False(byHand.UsedSparseGrid);
             Assert.Equal(byHand.ResultStatus, retry.ResultStatus);
             if (byHand.Result != null) Assert.Equal("", Invariance.Difference(byHand.Result, retry.Result));
+        }
+
+        // where the dense retry at the suggested cell runs instead of a sparse halving, that halving is tried for the emptiness proof
+        // alone (#3147). The box is 0.5 thin: an inset of 0.28 is proven to remove it at half the cell, not at the first
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void EmptyProvenAtHalfTheCell_RunsNoRetry(bool parallel)
+        {
+            var o = new MeshOffset(Box(), -0.28) { RelativeCellSize = 0.25, MaxRefinementNodes = 20000, UseParallel = parallel };
+            for (int twice = 0; twice < 2; ++twice) {
+                Assert.False(o.Compute());
+                Assert.Equal(MeshOffset.Status.Empty, o.ResultStatus);
+                Assert.False(o.RetriedAtSuggestedCell);
+                Assert.True(o.UsedSparseGrid);
+                Assert.Equal(0.5 * 0.25 * 0.28, o.UsedCellSize, 12);
+            }
+        }
+
+        // not proven at half the cell (a part is left, or nothing is decided): the retry runs at a quarter, as without the try
+        [Theory]
+        [InlineData(-0.235, true)]
+        [InlineData(-0.255, false)]
+        public void NotProvenAtHalfTheCell_TheRetryRunsAsBefore(double d, bool found)
+        {
+            var o = new MeshOffset(Box(), d) { RelativeCellSize = 0.25, MaxRefinementNodes = 20000 };
+            Assert.Equal(found, o.Compute());
+            Assert.Equal(found ? MeshOffset.Status.Success : MeshOffset.Status.NotResolved, o.ResultStatus);
+            Assert.True(o.RetriedAtSuggestedCell);
+            Assert.Equal(0.25 * 0.25 * -d, o.UsedCellSize, 12);
+        }
+
+        // a proof grid over its limit, or no halving allowed: no proof, the retry decides (a grid that is too large has no
+        // distances and must not count as empty)
+        [Theory]
+        [InlineData(-0.235, 200, 2, MeshOffset.Status.Success)]
+        [InlineData(-0.28, 8, 2, MeshOffset.Status.Empty)]
+        [InlineData(-0.28, 20000, 0, MeshOffset.Status.Empty)]
+        public void NoProofWithinTheLimits_TheRetryRuns(double d, int maxRefinementNodes, int maxCellRefinements, MeshOffset.Status expected)
+        {
+            var o = new MeshOffset(Box(), d) { RelativeCellSize = 0.25, MaxRefinementNodes = maxRefinementNodes, MaxCellRefinements = maxCellRefinements };
+            o.Compute();
+            Assert.Equal(expected, o.ResultStatus);
+            Assert.True(o.RetriedAtSuggestedCell);
+        }
+
+        // a cancel request that is seen once only (also one seen by the proof grid alone) ends in Cancelled
+        [Fact]
+        public void EmptyProof_CancelledOnce_IsCancelled()
+        {
+            int calls = 0;
+            var o = new MeshOffset(Box(), -0.28) { RelativeCellSize = 0.25, MaxRefinementNodes = 20000, UseParallel = false };
+            o.CancelF = () => { ++calls; return false; };
+            o.Compute();
+            int total = calls;
+            Assert.True(total > 3);
+            for (int at = 1; at <= total; ++at) {
+                int n = 0;
+                o.CancelF = () => ++n == at;
+                Assert.False(o.Compute());
+                Assert.True(o.ResultStatus == MeshOffset.Status.Cancelled, "cancel at call " + at + " of " + total + ": " + o.ResultStatus);
+            }
+        }
+
+        [Fact]
+        public void EmptyProof_Similarities_AndSerialEqualsParallel()
+        {
+            DMesh3 m = Box();
+            const double d = -0.28;
+            var r0 = new MeshOffset(m, d) { RelativeCellSize = 0.25, MaxRefinementNodes = 20000 };
+            r0.Compute();
+            foreach (Similarity sim in Similarity.All()) {
+                DMesh3 t = Invariance.Transformed(m, sim);
+                var par = new MeshOffset(t, sim.ApplyLength(d)) { RelativeCellSize = 0.25, MaxRefinementNodes = 20000 };
+                var ser = new MeshOffset(t, sim.ApplyLength(d)) { RelativeCellSize = 0.25, MaxRefinementNodes = 20000, UseParallel = false };
+                par.Compute(); ser.Compute();
+                Assert.Equal(MeshOffset.Status.Empty, par.ResultStatus);
+                Assert.Equal(par.ResultStatus, ser.ResultStatus);
+                Assert.Equal(par.UsedCellSize, ser.UsedCellSize);
+                Assert.Equal(par.SparseStoredNodes, ser.SparseStoredNodes);
+                if (sim.IsExact) {
+                    Assert.Equal(r0.RetriedAtSuggestedCell, par.RetriedAtSuggestedCell);
+                    Assert.Equal(r0.UsedCellSize, par.UsedCellSize / sim.Scale);
+                    Assert.Equal(r0.SparseStoredNodes, par.SparseStoredNodes);
+                }
+            }
+        }
+
+        // insets just inside the largest inscribed radius: a part is left, so the proof grid must not call them Empty (the margin of
+        // the proof, and the recentred frame of an input far from the origin)
+        [Fact]
+        public void EmptyProof_JustInsideTheRadius_IsNotEmpty()
+        {
+            var o = new MeshOffset(CurvedSolids.Sphere(0.5, Vector3d.Zero, 7), -0.4879010187764191) { RelativeCellSize = 0.387, MaxRefinementNodes = 7841 };
+            o.Compute();
+            Assert.NotEqual(MeshOffset.Status.Empty, o.ResultStatus);
+        }
+
+        [Fact]
+        public void EmptyProof_FarFromTheOrigin_KeepsAPartThatIsLeft()
+        {
+            DMesh3 m = DegenerateFamilies.Box(new Vector3d(500000.25, 5700000.5, 100), new Vector3d(500001.25, 5700001.2, 100.5));
+            var o = new MeshOffset(m, -0.235) { RelativeCellSize = 0.25, MaxRefinementNodes = 20000 };
+            Assert.True(o.Compute(), o.ResultStatus.ToString());
+            Assert.True(o.Result.IsClosed() && o.Result.TriangleCount > 0);
         }
     }
 }

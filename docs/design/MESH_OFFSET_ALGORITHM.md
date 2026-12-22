@@ -150,6 +150,7 @@ decide():   # a grid found nothing and cannot be excluded as empty
   if refinements < MaxCellRefinements (default 2) and the halved grid fits:  h /= 2     # dense if it fits, else sparse within min(MaxStoredNodes, MaxRefinementNodes) (the grid that found nothing has at most half of that many stored nodes)
      # (when the dense halving does not fit but the dense retry at h/4 does (`masterRetry`), the sparse halving is skipped: pre-sparse master bit-identity, PR 2720;
      #  laterTooLarge restores h, UsedCellSize and the sparse fields when a halving fails and decides again)
+     # (where it is skipped, its pruned sparse grid is built for the emptiness proof alone: proven gives Empty at h/2, else as if not tried; #3147)
   elif RetryAtSuggestedCell (default true) and not yet retried and (the dense grid at h/4 fits, or the grid that found nothing has at most MaxStoredNodesForRetry / 4 stored nodes; MaxStoredNodesForRetry <= 0 uses MaxStoredNodes):   h /= 4     # one grid at the suggested cell
   else:                                                                        fail NotResolved, SuggestedCellSize = h / 4
 ```

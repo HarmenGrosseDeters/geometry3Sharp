@@ -349,7 +349,7 @@ namespace geometry3Sharp.Tests
                     DMesh3 m = QuadBooleanScenarioShapes.Shape("plate");
                     if (seed > 0) m = QuadBooleanScenarioShapes.RandomTieFlips(m, seed);
                     new Reducer(m) { MinCollapseTriangleAreaRelative = 0 }.ReduceToTriangleCount(m.TriangleCount / 3);
-                    return new QuadRemesher(new DMesh3(m, true)) { TargetEdgeLength = QuadBooleanScenarioShapes.TargetOf("plate") };
+                    return new QuadRemesher(new DMesh3(m, true)) { ResultCheck = QuadResultCheckMode.Off, TargetEdgeLength = QuadBooleanScenarioShapes.TargetOf("plate") };
                 }
                 case "wedge":
                 case "twin-box": {
@@ -357,24 +357,24 @@ namespace geometry3Sharp.Tests
                     DMesh3 s = QuadBooleanScenarioShapes.Shape(name);
                     if (seed > 0) s = QuadBooleanScenarioShapes.RandomTieFlips(s, seed);
                     DMesh3 r = QuadRemeshBooleanScenarioTests.SafeRemesh(s, (name == "twin-box" ? 2.0 / 3 : 0.5) * t);
-                    return new QuadRemesher(r) { TargetEdgeLength = t, PreserveCreases = true };
+                    return new QuadRemesher(r) { ResultCheck = QuadResultCheckMode.Off, TargetEdgeLength = t, PreserveCreases = true };
                 }
                 case "profile 16 2":
                 case "profile 16 2 refined": {
                     DMesh3 p = ProfileInput.Build(16, 2, portable: true);      // (the fuzzer's "profile 16 2" on Linux, the same on every platform)
                     double tp = 0.15 * p.GetBounds().MaxDim;
                     if (name.EndsWith("refined")) p = QuadRemesher.RefinedCopy(p, 0.5 * tp, out int _);
-                    return new QuadRemesher(p) { TargetEdgeLength = tp, PreserveCreases = true };
+                    return new QuadRemesher(p) { ResultCheck = QuadResultCheckMode.Off, TargetEdgeLength = tp, PreserveCreases = true };
                 }
                 case "torus 4 0 refined": {
                     DMesh3 m = PipelineFuzzer.BuildInput(PipelineChain.Parse("torus 4 0"));
                     double f = 0.13 * m.GetBounds().MaxDim;
-                    return new QuadRemesher(QuadRemesher.RefinedCopy(m, 0.5 * f, out int _)) { TargetEdgeLength = 0.8 * f };
+                    return new QuadRemesher(QuadRemesher.RefinedCopy(m, 0.5 * f, out int _)) { ResultCheck = QuadResultCheckMode.Off, TargetEdgeLength = 0.8 * f };
                 }
                 case "torus 4 1 refined": {
                     DMesh3 m = PipelineFuzzer.BuildInput(PipelineChain.Parse("torus 4 1"));
                     double f = 0.05 * m.GetBounds().MaxDim;
-                    return new QuadRemesher(QuadRemesher.RefinedCopy(m, 0.5 * f, out int _)) { TargetEdgeLength = 0.9 * f, PreserveCreases = true };
+                    return new QuadRemesher(QuadRemesher.RefinedCopy(m, 0.5 * f, out int _)) { ResultCheck = QuadResultCheckMode.Off, TargetEdgeLength = 0.9 * f, PreserveCreases = true };
                 }
             }
             throw new ArgumentException(name);

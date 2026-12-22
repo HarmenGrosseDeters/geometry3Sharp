@@ -174,6 +174,358 @@ public sealed class UsabilityTests
         Assert.Equal((2, 1), (Judge(both, both).Parts, Judge(both, both).PartsOffBed));
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void Printable_ALostHalfCountsWhateverTheDirectionOfTheParts(bool reverseA, bool reverseB)
+    {
+        // two overlapping spheres, each with a small hole, as models 51450 and 60745: the volume ratings read an inside-out open part as empty
+        DMesh3 a = CanaryGenerators.CreateIcosphere(20, 3, Vector3d.Zero), b = CanaryGenerators.CreateIcosphere(20, 3, new Vector3d(25, 0, 0));
+        DMesh3 union = Bool(a, b, ExactMeshBoolean.Operations.Union);
+        DMesh3 OpenPart(DMesh3 m, double side, bool reverse)
+        {
+            var open = new DMesh3(m);
+            open.RemoveTriangle(open.TriangleIndices().MaxBy(t => side * open.GetTriCentroid(t).x));
+            if (reverse) open.ReverseOrientation();
+            return open;
+        }
+        DMesh3 input = Append(OpenPart(a, -1, reverseA), OpenPart(b, 1, reverseB));
+        PrintableCheck.Result lost = Judge(input, a), right = Judge(input, union);
+        Assert.Equal("shape_lost", lost.Reason);
+        Assert.InRange(lost.VisibleKept, 0.4, 0.7);
+        Assert.InRange(right.VisibleKept, 0.98, 1.0);   // a little of the hidden part is seen through the holes
+        // known limit: with opposite directions the winding numbers cancel where the parts overlap, the hidden surface counts as outer, and
+        // the right result is refused. The check errs towards "not printable" there
+        Assert.Equal(reverseA == reverseB ? "" : "shape_lost", right.Reason);
+    }
+
+    private static SizeCorrection.Result? Try(DMesh3 input, DMesh3 part) => SizeCorrection.Try(input, part, Judge(input, part));
+
+    [Fact]
+    public void SizeCorrection_ScalesAThinPartToTheSmallestSizeThatWorks()
+    {
+        DMesh3 plate = Box(0, 0, 0, 50, 50, 0.23);   // 0.4 / 0.23 * 50 = 86.96
+        Assert.Equal(new SizeCorrection.Result(true, "", 87), Try(plate, plate));
+        // in other units (0.05 units are read as 100 mm): 100 * 0.4 / 0.46 is less than 100, so nothing to do; half as thick needs twice the size
+        DMesh3 small = Box(0, 0, 0, 0.05, 0.05, 0.00023), thinner = Box(0, 0, 0, 0.05, 0.05, 0.000115);
+        Assert.Null(Try(small, small));
+        Assert.Equal(new SizeCorrection.Result(true, "", 174), Try(thinner, thinner));
+        // more than 200 mm needed: not corrected, the size is still told
+        DMesh3 foil = Box(0, 0, 0, 50, 50, 0.0801);
+        Assert.Equal(new SizeCorrection.Result(false, "too_thin", 250), Try(foil, foil));
+    }
+
+    [Fact]
+    public void SizeCorrection_KeepsTheLimitsForTheScaledPart()
+    {
+        // 3 % of the area is 0.1 mm thick and may stay thin, the 12 % with 0.3 mm decide: 60 * 0.4 / 0.3 = 80 mm
+        DMesh3 mixed = Append(Append(Box(0, 0, 0, 30, 30, 30), Box(40, 0, 0, 60, 20, 0.3)), Box(40, 25, 0, 50, 35, 0.1));
+        Assert.Equal(new SizeCorrection.Result(true, "", 81), Try(mixed, mixed));
+        // the shape limit is 0.4 mm of the scaled part: a side moved by 0.3 mm is kept at 50 mm, and moves 0.52 mm at 87 mm
+        DMesh3 wall = Append(Box(0, 0, 0, 50, 50, 0.23), Box(0, 0, 5, 50, 50, 5.23));
+        DMesh3 moved = Append(Box(0, 0, 0, 50, 50, 0.23), Box(0, 0, 5.3, 50, 50, 5.53));
+        Assert.Equal("too_thin", Judge(wall, moved).Reason);
+        Assert.Equal(new SizeCorrection.Result(false, "detail_lost", 87), Try(wall, moved));
+        // nothing else is touched
+        Assert.Null(Try(Box(0, 0, 0, 40, 40, 40), Box(0, 0, 0, 40, 40, 40)));
+        Assert.Null(Try(Box(0, 0, 0, 50, 50, 0.23), Box(0, 0, 0, 20, 20, 0.2)));   // thin, but the shape is lost first
+    }
+
+    [Fact]
+    public void ThinWallCorrection_GrowsOnlyTheThinWall()
+    {
+        // a thick block with a fin of 0.2 mm on it, one body
+        DMesh3 part = Bool(Box(0, 0, 0, 40, 40, 10), Box(10, 20, 5, 30, 20.2, 40), ExactMeshBoolean.Operations.Union);
+        Assert.Equal("too_thin", Judge(part, part).Reason);
+        DMesh3 thick = ThinWallCorrection.Thicken(part, 0.4, () => false)!;
+        PrintableCheck.Result r = Judge(part, thick);
+        Assert.Equal("", r.Reason);
+        // the fin is 0.42 mm thick now, everything else is where it was
+        Assert.Equal(40 * 40 * 10 + 20 * 30 * 0.42, MeshMeasurements.VolumeArea(thick, thick.TriangleIndices(), thick.GetVertex).x, 0);
+        AxisAlignedBox3d b = thick.GetBounds();
+        Assert.True(b.Min.EpsilonEqual(Vector3d.Zero, 1e-3) && b.Max.EpsilonEqual(new Vector3d(40, 40, 40), 1e-3), b.ToString());
+    }
+
+    [Theory]
+    [InlineData(0.02)]    // file units: the block is 0.8 large and read as 100 mm
+    [InlineData(1.0)]
+    [InlineData(1.5)]
+    public void ThinWallCorrection_IsJudgedAtTheSizeOfTheFile(double scale)
+    {
+        DMesh3 plate = Box(0, 0, 0, 40 * scale, 40 * scale, 0.04 * scale);
+        PrintableCheck.Result asIs = Judge(plate, plate);
+        Assert.Equal(("", "faces"), (ThinWallCorrection.Try(plate, plate, asIs)!.Reason, ThinWallCorrection.Try(plate, plate, asIs)!.By));
+        Assert.Null(ThinWallCorrection.Try(plate, plate, asIs with { Reason = "shape_lost" }));
+    }
+
+    [Fact]
+    public void ThinWallCorrection_TheOffsetIsAsWideAsTheThinWallsNeed()
+    {
+        // the second attempt on its own: walls of 0.2 mm get 0.42 mm, so every side moves by 0.11 mm
+        DMesh3 part = Append(Box(0, 0, 0, 14, 4, 3), Box(0, 0, 4, 8, 4, 4.2));
+        ThinWallCorrection.Result r = ThinWallCorrection.Try(part, part, Judge(part, part), ["offset"])!;
+        Assert.Equal(("", "offset"), (r.Reason, r.By));
+        Assert.True(Judge(part, r.Part!).Printable);
+        Assert.Equal(14.22, r.Part!.GetBounds().Width, 1);
+        Assert.Equal(4.31, r.Part!.GetBounds().Max.z, 1);
+    }
+
+    [Fact]
+    public void ThinWallCorrection_KeepsTheCavityOfNestedThinShells()
+    {
+        // two boxes with walls of 0.1 mm, one 0.1 mm inside the other: they grow into one wall around the cavity
+        static DMesh3 Shell(double a) => Append(Box(a, a, a, 40 - a, 40 - a, 40 - a), Reversed(Box(a + 0.1, a + 0.1, a + 0.1, 39.9 - a, 39.9 - a, 39.9 - a)));
+        static DMesh3 Reversed(DMesh3 m) { m.ReverseOrientation(); return m; }
+
+        DMesh3 part = Append(Shell(0), Shell(0.2)), thick = ThinWallCorrection.Thicken(part, 0.4, () => false)!;
+        PrintableCheck.Result r = Judge(part, thick);
+        Assert.Equal(("", 1, 1), (r.Reason, r.Parts, r.Voids));
+        Assert.Null(ThinWallCorrection.Thicken(part, 0.4, () => true));
+    }
+
+    [Fact]
+    public void ThinWallCorrection_UnitesWallsThatGrowIntoEachOther()
+    {
+        DMesh3 pair = Append(Box(0, 0, 0, 40, 40, 0.1), Box(0, 0, 0.2, 40, 40, 0.3));
+        DMesh3 thick = ThinWallCorrection.Thicken(pair, 0.4, () => false)!;
+        Assert.Equal(("", 1), (Judge(pair, thick).Reason, Judge(pair, thick).Parts));
+    }
+
+    private static DMesh3 Sheet(double x0, double y0, double x1, double y1, double z)
+    {
+        var m = new DMesh3();
+        foreach ((double x, double y) in new[] { (x0, y0), (x1, y0), (x1, y1), (x0, y1) }) m.AppendVertex(new Vector3d(x, y, z));
+        m.AppendTriangle(0, 1, 2);
+        m.AppendTriangle(0, 2, 3);
+        return m;
+    }
+
+    private static DMesh3 Roof(double scale)
+    {
+        // a post and an open roof on it that is only a surface
+        DMesh3 m = Append(Box(9, 0.5, 0, 10, 1.5, 4), Sheet(0, 0, 20, 2, 3));
+        MeshTransforms.Scale(m, scale);
+        return m;
+    }
+
+    [Theory]
+    [InlineData(2.0)]
+    [InlineData(1.0 / 32)]    // below 5 units: read as 100 mm
+    public void WrapCorrection_ASheetBecomesAWall(double scale)
+    {
+        DMesh3 roof = Roof(scale);
+        WrapCorrection.Result r = WrapCorrection.Try(roof);
+        Assert.Equal(("", true, true), (r.Reason, r.VisibleKept, r.VisibleKeptStrict));
+        PrintableCheck.Result judged = Judge(roof, r.Part!);
+        Assert.True(judged.Printable, judged.Reason);
+        double unit = scale == 2.0 ? 1 : 20 * scale / 100;
+        Assert.InRange(r.Part!.GetBounds().Width, (20 * scale) + 0.41 * unit, (20 * scale) + 0.44 * unit);
+        Assert.InRange(judged.ThinWallMm, 0.4, double.PositiveInfinity);
+    }
+
+    [Fact]
+    public void WrapCorrection_KeepsTheLimits()
+    {
+        // two blocks 0.3 mm apart along a deep and long groove: the skin closes the groove, which is a loss of shape
+        DMesh3 part = new();
+        for (int i = 0; i < 6; i++) part = Append(part, Box(0, i * 2.3, 0, 20, i * 2.3 + 2, 10));
+        WrapCorrection.Result r = WrapCorrection.Try(part);
+        Assert.Null(r.Part);
+        Assert.Contains(r.Reason, new[] { "shape_lost", "detail_lost" });
+        Assert.False(r.VisibleKept || r.VisibleKeptStrict);
+        Assert.Equal("wrap:Cancelled", WrapCorrection.Try(part, budgetSeconds: 0).Reason);
+    }
+
+    [Theory]
+    [InlineData(0.15, 1, true)]
+    [InlineData(0.3, 1, false)]
+    public void WrapCorrection_TellsHiddenSurfaceInBothReadings(double width, int count, bool strict)
+    {
+        // wells of 15 mm that the skin closes: 64 directions see only their mouth, 2,048 see deeper
+        DMesh3 body = Box(0, 0, 0, 20, 20, 20);
+        for (int i = 0; i < count; ++i)
+            body = Bool(body, Box(5 + 6 * i, 10, 5, 5 + 6 * i + width, 10 + width, 30), ExactMeshBoolean.Operations.Difference);
+        WrapCorrection.Result r = WrapCorrection.Try(body);
+        Assert.Equal((strict, "shape_lost", true, strict), (r.Part != null, r.Reason, r.VisibleKept, r.VisibleKeptStrict));
+    }
+
+    [Fact]
+    public void WrapCorrection_OtherLimitsAndFinerSkins()
+    {
+        DMesh3 cube = Box(0, 0, 0, 40, 40, 40);
+        PrintableCheck.Result good = Judge(cube, cube), lost = good with { Reason = "shape_lost" };
+        Assert.True(WrapCorrection.KeepsTheVisible(lost));
+        Assert.False(WrapCorrection.KeepsTheVisible(lost with { ResultNearInput = 0.94 }));
+        Assert.False(WrapCorrection.KeepsTheVisible(lost with { ThinArea = 0.06 }));
+        Assert.False(WrapCorrection.KeepsTheVisible(lost with { VisibleKept = 0.998 }));
+        Assert.False(WrapCorrection.KeepsTheVisible(lost with { VisibleKeptFine = double.NaN }));
+        Assert.True(WrapCorrection.FinerMayHelp(good with { Reason = "detail_lost" }));
+        Assert.True(WrapCorrection.FinerMayHelp(lost with { VisibleKeptFine = 0.98 }));
+        Assert.False(WrapCorrection.FinerMayHelp(lost));
+        Assert.False(WrapCorrection.FinerMayHelp(lost with { VisibleKept = 0.9, VisibleKeptFine = 0.9 }));
+        Assert.False(WrapCorrection.FinerMayHelp(good with { Reason = "too_thin" }));
+        Assert.True(WrapCorrection.FinerMayHelp(good with { Reason = "too_thin", VisibleKeptFine = 0.98 }));
+    }
+
+    [Fact]
+    public void WrapCorrection_WhichSkinsRunAndWhichOneCounts()
+    {
+        DMesh3 cube = Box(0, 0, 0, 5, 5, 5);
+        PrintableCheck.Result good = Judge(cube, cube), hidden = good with { Reason = "shape_lost" }, fine = hidden with { VisibleKeptFine = 0.98 },
+            coarse = hidden with { VisibleKept = 0.9, VisibleKeptFine = 0.9 }, detail = good with { Reason = "detail_lost" };
+
+        // (the skins that ran, the reason, printable, normal, strict)
+        Assert.Equal((1, "", true, true, true), Run([good]));
+        Assert.Equal((2, "", true, true, true), Run([fine, good]));             // only visible fine detail is missing: a finer skin
+        Assert.Equal((2, "", true, true, true), Run([detail, good]));
+        Assert.Equal((1, "shape_lost", true, true, true), Run([hidden, good]));   // what is hidden, or lost at large, stays so
+        Assert.Equal((1, "shape_lost", false, false, false), Run([coarse, good]));
+        Assert.Equal((2, "shape_lost", true, true, true), Run([detail, coarse]));  // the first skin kept all that is visible: it counts, and is the one looked at
+        Assert.Equal((1, "shape_lost", false, true, false), Run([hidden], strictFine: 0.98));    // both limits of the strict reading
+        Assert.Equal((1, "shape_lost", false, true, false), Run([hidden], strictCoarse: 0.99));
+        Assert.Equal((1, "shape_lost", false, true, false), Run([hidden], strictFine: double.NaN));
+
+        // a strict reading that fails is no pass
+        WrapCorrection.Result failed = WrapCorrection.Try(cube, double.NaN, 60, 0, _ => hidden, (_, _) => throw new InvalidOperationException());
+        Assert.Equal((true, true, false), (failed.Part == null, failed.VisibleKept, failed.VisibleKeptStrict));
+
+        (int, string, bool, bool, bool) Run(PrintableCheck.Result[] verdicts, double strictCoarse = 1, double strictFine = 1)
+        {
+            var skins = new System.Collections.Generic.List<DMesh3>();
+            DMesh3 looked = null;
+            WrapCorrection.Result r = WrapCorrection.Try(cube, double.NaN, 60, 0, skin =>
+            {
+                skins.Add(skin);
+                return verdicts[skins.Count - 1];
+            }, (skin, _) =>
+            {
+                looked = skin;
+                return [strictCoarse, strictFine];
+            });
+            if (r.Reason == "") Assert.Same(skins[^1], r.Part);
+            else if (r.VisibleKeptStrict) Assert.Same(looked, r.Part);
+            if (r.VisibleKept && r.Reason != "") Assert.Same(skins[System.Array.FindLastIndex(verdicts, skins.Count - 1, v => WrapCorrection.KeepsTheVisible(v))], looked);
+            else Assert.Null(looked);
+            return (skins.Count, r.Reason, r.Part != null, r.VisibleKept, r.VisibleKeptStrict);
+        }
+    }
+
+    [Fact]
+    public void Corrections_ASmallPartIsAlsoWrappedAt100mm()
+    {
+        // at 10 mm the skin is further out than 1 % of the part
+        var rec = new Stage2Record();
+        Stage2Runner.Correct(rec, Roof(0.5), null, null);
+        Assert.Equal((false, true), (rec.PrintableWrapped, rec.PrintableScaledWrapped));
+    }
+
+    [Fact]
+    public void Corrections_FillTheirOwnFieldsOnly()
+    {
+        DMesh3 roof = Roof(2.0);
+        var early = new List<(string?, bool?)>();
+        Stage2Record rec = Stage2Runner.RunMesh("roof", "unit", roof, Config, solidOnly: true, judged: r => early.Add((r.NotPrintableReason, r.PrintableWrapped)));
+        Assert.Equal([(rec.NotPrintableReason, null)], early);   // the verdict was there before the corrections
+        Assert.Equal((false, true, (bool?)null), (rec.Printable, rec.PrintableWrapped, rec.PrintableScaled));
+        Assert.NotEqual("", rec.NotPrintableReason);
+        Assert.InRange(rec.SolidShare!.Value, 0.0, 0.9);
+
+        // a correction that throws is not printable for that reason, and the verdict's own fields stay
+        rec = new Stage2Record { NotPrintableReason = "too_thin", ThinAreaSolid = 0.5, SizeMm = 40 };
+        DMesh3 plate = Box(0, 0, 0, 40, 40, 0.1);
+        Stage2Runner.Correct(rec, null!, plate, Judge(plate, plate));
+        Assert.Equal((false, false, false), (rec.PrintableScaled, rec.PrintableThickened, rec.PrintableWrapped));
+        Assert.StartsWith("exception:", rec.NotPrintableThickenedReason);
+        Assert.StartsWith("exception:", rec.NotPrintableWrappedReason);
+        Assert.Equal(("too_thin", 0.5, 40.0), (rec.NotPrintableReason, rec.ThinAreaSolid!.Value, rec.SizeMm!.Value));
+    }
+
+    [Fact]
+    public void SolidShare_TellsSolidsFromSheets()
+    {
+        DMesh3 body = Box(0, 0, 0, 40, 40, 40), sheet = Box(0, 0, 0, 40, 40, 40);
+        Assert.Equal(1.0, VisibleSurface.SolidShare(body), 2);
+        foreach (int t in sheet.TriangleIndices().Where(t => sheet.GetTriNormal(t).z < 0.9).ToArray()) sheet.RemoveTriangle(t);
+        Assert.Equal(0.0, VisibleSurface.SolidShare(sheet));
+        // every triangle with its own vertices, and some reversed: still the same solid once welded
+        var soup = new DMesh3();
+        foreach (int t in body.TriangleIndices())
+        {
+            int a = soup.AppendVertex(body.GetTriVertex(t, 0)), b = soup.AppendVertex(body.GetTriVertex(t, 1)), c = soup.AppendVertex(body.GetTriVertex(t, 2));
+            if (t % 3 == 0) soup.AppendTriangle(a, c, b); else soup.AppendTriangle(a, b, c);
+        }
+        Assert.Equal(1.0, VisibleSurface.SolidShare(soup), 2);
+        soup.ReverseOrientation();
+        Assert.Equal(1.0, VisibleSurface.SolidShare(soup), 2);
+        // a sheet given twice is no solid either, whatever the directions (winding numbers 1 and 1, or 0 and 0)
+        DMesh3 back = new(sheet);
+        back.ReverseOrientation();
+        Assert.Equal(0.0, VisibleSurface.SolidShare(Append(sheet, sheet)));
+        Assert.Equal(0.0, VisibleSurface.SolidShare(Append(sheet, back)));
+        // a body beside a sheet: about 9600 of 9600 + 2 * 1600 seen from either side
+        Assert.InRange(VisibleSurface.SolidShare(Append(body, MeshTransformsMoved(sheet, 100))), 0.8, 0.9);
+    }
+
+    private static DMesh3 MeshTransformsMoved(DMesh3 m, double x)
+    {
+        var moved = new DMesh3(m);
+        MeshTransforms.Translate(moved, new Vector3d(x, 0, 0));
+        return moved;
+    }
+
+    [Fact]
+    public void Load_AGltfFileStandsUpright()
+    {
+        LoadResult r = InTempFile("a.glb", null, f =>
+        {
+            Assert.Equal(IOCode.Ok, StandardMeshWriter.WriteFile(f, [new WriteMesh(Box(0, 0, 0, 1, 2, 3))], WriteOptions.Defaults).code);
+            return RepairPipeline.LoadMesh(f);
+        });
+        AxisAlignedBox3d b = r.Mesh!.GetBounds();
+        Assert.Equal((1.0, 3.0, 2.0, 0.0), (b.Width, b.Height, b.Depth, b.Min.z));
+        Assert.True(MeshMeasurements.VolumeArea(r.Mesh, r.Mesh.TriangleIndices(), r.Mesh.GetVertex).x > 0);   // turned, not mirrored
+    }
+
+    [Fact]
+    public void VisibleSurface_LeavesOutWhatIsInside()
+    {
+        DMesh3 body = Box(0, 0, 0, 40, 40, 40), both = Append(body, Box(10, 10, 10, 30, 30, 30));
+        Assert.Equal(1.0, VisibleSurface.Kept(both, body, [0.1])[0]);
+        // a wall moved by 1: seen, and lost for the smaller tolerance only
+        double[] kept = VisibleSurface.Kept(body, Box(0, 0, 0, 40, 40, 39), [0.5, 1.5]);
+        Assert.InRange(kept[0], 0.8, 0.84);
+        Assert.Equal(1.0, kept[1]);
+    }
+
+    [Fact]
+    public void VisibleSurface_ALostNarrowWellIsNotHidden()
+    {
+        // 4 x 4 mm wide and 30 mm deep: its lower half is visible from less than 1 of 64 directions, but it is visible
+        DMesh3 body = Box(0, 0, 0, 40, 40, 40), well = Bool(body, Box(18, 18, 10, 22, 22, 50), ExactMeshBoolean.Operations.Difference);
+        double area = 6 * 1600 + 4 * 4 * 30, lost = area - VisibleSurface.Kept(well, body, [0.1], strict: true)[0] * area;
+        Assert.InRange(lost, 440, 500);
+        Assert.InRange(area - VisibleSurface.Kept(well, body, [0.1])[0] * area, 150, 300);
+        double[] both = VisibleSurface.Kept(well, body, [25, 0.1], strict: true);   // (what only the smaller tolerance misses is looked at too)
+        Assert.Equal(1.0, both[0]);
+        Assert.InRange(area - both[1] * area, 440, 500);
+    }
+
+    [Fact]
+    public void VisibleSurface_TheThreadsDoNotChangeTheAnswer()
+    {
+        // each thread remembers its last blockers: which samples it gets must not matter. A well (partly visible) and a hollow (not visible) are lost
+        DMesh3 body = Box(0, 0, 0, 40, 40, 40), well = Bool(body, Box(28, 28, 10, 32, 32, 50), ExactMeshBoolean.Operations.Difference);
+        DMesh3 hollow = Box(5, 5, 5, 11, 11, 11);
+        hollow.ReverseOrientation();
+        DMesh3 input = Append(well, hollow);
+        double[] first = VisibleSurface.Kept(input, body, [0.1, 0.4], strict: true);
+        Assert.InRange(first[0], 0.94, 0.97);   // (the well alone; the hollow is left out)
+        Assert.Equal(first, VisibleSurface.Kept(input, body, [0.1, 0.4], strict: true));
+        Assert.Equal(first, VisibleSurface.Kept(input, body, [0.1, 0.4], strict: true, threads: 1));
+    }
+
     [Fact]
     public void Printable_ASmallLostPinCounts()
     {

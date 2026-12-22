@@ -154,6 +154,16 @@ Because `MeshRobustRepair` outputs a clean solid, it intentionally drops interio
 - **Interpreting & cost:** A large `LostArea` alone does not imply damage (an interior wall removed by design reads as lost area); combine `LostOutsideShare`, `LostTriangleIds`, and `ResultVolumeIoU`. Off by default because it adds an input copy, AABB tree, and batch queries (~14–110% overhead in `benchmarks/LostAreaBenchmark`; slow on non-closed results because winding cannot shortcut).
 - **Example:** [MeshRepairExample.cs](../examples/MeshRepairExample.cs) (`LostAreaShare`).
 
+### Known losses of a result (`ResultLosses`, `MarkLostSurface`)
+
+`ResultLosses` is a set of flags that says what the result in `Mesh` is known to have lost of the input. It is set after a successful `Apply()` and after a false one that leaves a result; the reason of a false `Apply()` stays in `ResultReason`.
+
+- **`OuterSurface`** (only with `MarkLostSurface = true`, off by default): more than 1 % of the input's area (`LostSurfaceMarkShare`) lies outside the result's solid and farther from it than 0.1 % of the input's diagonal (`LostSurfaceMarkTolerance`). `LostSurfaceShare` is the measured share, `NaN` if not measured. The typical case is a thin wall that the grid of the solidify fallback does not resolve.
+- **Difference to `MeasureLostArea`:** the derived tolerance there is two grid cells after a solidify, so a thin wall next to kept surface reads as present. The mark uses one tolerance for every path. The two switches do not affect each other.
+- **What it does not say:** which result would be right. A fin or an open sheet that no solid can keep is marked as well. Dropped interior walls, filled hollows and added volume are not seen.
+- **Cost:** a copy of the input and one lost-area report. `Mesh`, `ResultReason` and the other outputs are bit for bit the same with and without it. A cancel during the report makes `Apply()` false.
+- **Example:** [MeshRepairExample.cs](../examples/MeshRepairExample.cs) (`RepairAndCheckWalls`).
+
 ---
 
 ## Hole Filling
@@ -165,7 +175,7 @@ Because `MeshRobustRepair` outputs a clean solid, it intentionally drops interio
 | Class | Best for |
 |---|---|
 | `gs.MinimalHoleFill` | Sharp/creased or developable holes; flips diagonals that would collide with existing outer edges. Checked exactly (`CheckFill`): a fill that cuts the mesh is removed and `Apply()` returns false |
-| `gs.SmoothedHoleFill` | Smooth organic surfaces requiring approximate boundary tangent continuity (solved relative to bounds center). With `ConstrainToHoleInterior` the fill is checked for folds over the seam and intersections and refilled with shorter edges, else `Apply()` returns false and the mesh is unchanged |
+| `gs.SmoothedHoleFill` | Smooth organic surfaces requiring approximate boundary tangent continuity (solved relative to bounds center). With `ConstrainToHoleInterior` the fill is checked for folds over the seam and intersections and retried with other edge lengths, then from the `LiepaHoleFill` triangulation (kept as it is if nothing smoother is sound; `FillVertices` is empty then), else `Apply()` returns false and the mesh is unchanged |
 | `gs.LiepaHoleFill` | No new vertices: Liepa 2003 O(n^3) dihedral-and-area dynamic programme (exact for planar/area, per-chord heuristic for 3D minimax dihedral). Loops up to `MaxLoopVertices` (500). Checked exactly (`CheckFill`, O(M) mesh scan per hole): intersecting or folded fills are removed and `Apply()` returns false |
 | `gs.BiharmonicHoleFill` | Curved holes needing C^1 tangent continuity (sphere caps, fillets, paraboloids, saddles): `2^k`-normalized isotropic interior remeshing plus re-weighted cotangent bilaplacian fairing (`SparseCholesky`, boundary loop and 1-ring fixed), capped by `MaxFillTriangles` (4096) and exact `CheckFill` rollback |
 | `gs.AutoHoleFill` | General-purpose: `MinimalHoleFill`, then `LiepaHoleFill`, then `SmoothedHoleFill` where one declines; `UsedFill` names the filler. A true result does not intersect the mesh |
@@ -228,6 +238,17 @@ if (wrap.Compute())
 else
     Console.WriteLine($"{wrap.Status}: {wrap.Error}");
 ```
+
+### Narrow gaps (`GuardNarrowPassages`, default `true`)
+
+The wrap enters an opening only if a ball of radius `Alpha` fits through it. Without this guard the carving can slip through a narrower gap that carries no wrap vertex yet, and the size of the wrap can jump by up to 2.4 times with the last bit of `Alpha`.
+
+- **What is entered:** a space with room for the ball is never entered through an opening whose centre line keeps less than `Alpha` from the input, and always through one that keeps more than `Alpha + Offset`. In between it depends on the wrap's vertices. For a hole of width `w` that is `w < 2 * Alpha` and `w > 2 * (Alpha + Offset)`.
+- **Other wraps:** most are bit-identical to those without the guard (2,078 of 2,235 on 149 Thingi10K models), the others differ by about 1 % at most. It costs about 8 % more time.
+- **Limit:** a space behind a narrow gap that is itself thinner than `2 * Alpha` is not guarded.
+- **Counts:** `Counts["steiner_passage"]` is the number of points that closed a gap, `0` on most models.
+- **Off:** `GuardNarrowPassages = false` (`MeshRobustRepair.WrapGuardNarrowPassages = false`). It has no effect where `Alpha` is at most `2 * Offset`.
+- **Why it holds:** [ALPHA_WRAP_PAPER_NOTES.md](../design/ALPHA_WRAP_PAPER_NOTES.md) section 9.
 
 ### Position independence (`CenterInput`, default `true`)
 

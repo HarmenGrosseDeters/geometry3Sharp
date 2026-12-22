@@ -72,8 +72,10 @@ namespace gs
                     Distance = halfThick,
                     MiterLimit = OpenSheetMiterLimit,
                     SafeRounding = true,
+                    SkipConflictRun = !conflictRun,
                     Cancellation = Cancellation
                 };
+                SheetOffsetSetupForTests?.Invoke(miter);
                 if (!miter.Compute() || miter.Result == null || miter.Result.TriangleCount == 0 || !ExactMeshBoolean.IsWindingClosed(miter.Result)) {
                     robustRefusal = "MeshMiteredOffset " + miter.Status + (string.IsNullOrEmpty(miter.Error) ? "" : ": " + miter.Error);
                     return null;
@@ -115,6 +117,8 @@ namespace gs
         internal bool SkipAutoRepairForTests;
         // tests: settings of the MeshRobustRepair of the repair (a cheaper grid and wrap than the defaults)
         internal Action<MeshRobustRepair> RobustRepairSetupForTests;
+        // for tests (#2978): sees the offset that thickens an open sheet before it runs
+        internal Action<MeshMiteredOffset> SheetOffsetSetupForTests;
 
         string refusalSuffix()
         {
@@ -453,6 +457,14 @@ namespace gs
             if (!(SeparateSelfContacts >= 0) || double.IsInfinity(SeparateSelfContacts)) {
                 invalidOptionTag = "SeparateSelfContacts";
                 return fail(PipelineStatus.InvalidInput, "SeparateSelfContacts must be finite and not negative", total);
+            }
+            if (!(RepairOnRefusalMaxOpenShare >= 0)) {
+                invalidOptionTag = "RepairOnRefusalMaxOpenShare";
+                return fail(PipelineStatus.InvalidInput, "RepairOnRefusalMaxOpenShare must not be negative or NaN", total);
+            }
+            if (!(RepairOnRefusalMarkOpenShare >= 0)) {
+                invalidOptionTag = "RepairOnRefusalMarkOpenShare";
+                return fail(PipelineStatus.InvalidInput, "RepairOnRefusalMarkOpenShare must not be negative or NaN", total);
             }
             if (ThinInputs < ThinInputModes.Keep || ThinInputs > ThinInputModes.Refuse) {
                 invalidOptionTag = "ThinInputs";

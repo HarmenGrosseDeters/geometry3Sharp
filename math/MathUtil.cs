@@ -634,7 +634,8 @@ namespace g3
 			double lensqr1 = v1.LengthSquared;
 			double lensqr2 = v2.LengthSquared;
 			double d = MathUtil.Clamp(lensqr1 * lensqr2 - fDot*fDot, 0.0f, Double.MaxValue);
-			if ( d < MathUtil.ZeroTolerance )
+			// relative to the lengths for short vectors (the cotangent does not depend on them), so that short edges do not give 0
+			if ( d < MathUtil.ZeroTolerance * Math.Min(1.0, lensqr1 * lensqr2) || d == 0 )
 				return 0;
 			else
 				return fDot / Math.Sqrt( d );
@@ -661,6 +662,12 @@ namespace g3
 
 
 		// code adapted from http://softsurfer.com/Archive/algorithm_0103/algorithm_0103.htm
+		// Copyright 2000 softSurfer, 2012 Dan Sunday
+		// This code may be freely used and modified for any purpose
+		// providing that this copyright notice is included with it.
+		// SoftSurfer makes no warranty for this code, and cannot be held
+		// liable for any real or imagined damage resulting from its use.
+		// Users of this code must verify correctness for their application.
 		//    Return: >0 for P2 left of the line through P0 and P1
 		//            =0 for P2 on the line
 		//            <0 for P2 right of the line

@@ -53,7 +53,7 @@ namespace geometry3Sharp.Tests
 
         static QuadRemesher Run(DMesh3 m, double edge, bool retry = true, bool parallel = true)
         {
-            var q = new QuadRemesher(m) { TargetEdgeLength = edge, RemeshRetry = retry, Parallel = parallel };
+            var q = new QuadRemesher(m) { ResultCheck = QuadResultCheckMode.Off, TargetEdgeLength = edge, RemeshRetry = retry, Parallel = parallel };
             q.Compute();
             return q;
         }
@@ -132,7 +132,7 @@ namespace geometry3Sharp.Tests
             DMesh3 m = ReducedTee(500);
             var cf = new CrossField(m);
             Assert.Equal(CrossFieldStatus.Success, cf.Compute());
-            var q = new QuadRemesher(m) { Field = cf, TargetEdgeLength = 0.08 * m.GetBounds().DiagonalLength };
+            var q = new QuadRemesher(m) { ResultCheck = QuadResultCheckMode.Off, Field = cf, TargetEdgeLength = 0.08 * m.GetBounds().DiagonalLength };
             q.Compute();
             // (the refused fixture: with a field of the input the run is not retried on a copy, so the refusal stays)
             Assert.Equal(QuadRemeshStatus.NoFaces, q.Status);
