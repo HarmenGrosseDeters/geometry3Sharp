@@ -464,6 +464,8 @@ def canary_judge(d, join, cube):
         (cave, away, "Union", join(cube, flip(small), away), True, "right"), (cave, away, "Union", join(cube, away), True, "silent: wrong solid"),
         (pull, small, "Union", join(cube, away), True, "right"), ((mix[0], mix[1] + [[0, 1, 7], [7, 1, 0]]), small, "Union", cube, True, "right"),
         ((mix[0], mix[1] + [[0, 1, 7], [7, 1, 0]] * 2), small, "Union", cube, True, "not judged"),
+        ((mix[0] + [[0.9, 0.87, 1]], mix[1] + [[0, 1, 7], [7, 1, 0], [0, 1, 8], [8, 1, 0]]), small, "Union", cube, True, "right"),      # one degree between two sheets is no repetition
+        (join(mix, (box((1.2, 0, 0), (1.25, 0.05, 0.05))[0], lid * 2)), small, "Union", cube, True, "right"), ((cube[0], lid + [[0, 0, 1]] + lid), small, "Union", small, True, "not judged"),
         (lap, small, "Union", box((0, 0, 0), (1.5, 1, 1)), True, "right"), (over, inner, "Intersection", inner, True, "right")]
     bad = []
     for i, (A, B, op, m, clean, want) in enumerate(plants):

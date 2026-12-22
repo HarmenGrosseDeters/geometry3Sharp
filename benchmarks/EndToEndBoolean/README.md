@@ -17,7 +17,9 @@ start from filtered clean models (`BooleanComparison`, `thingi-pairs`) or stop a
 - **Closed parts with mixed orientation** (registered on #1786, comments 7940785341 and 7945820750, each before its code): in such a part some triangles are flipped, so its winding number means nothing. A part (triangles connected over edges, corners at the same
   position are one vertex) whose edges all have an even number of triangles, and which has an edge that does not cancel, is judged by the parity of ray crossings (majority of three directions) with the sign of its volume, measured from its own corners. Parts with holes keep the winding number, and so does
   a part with a sheet that is there several times (two triangles with a common edge that lie on each other and face the same way), because parity would cancel the sheet.
-  Limits: where such a part overlaps itself without repeated triangles, parity says outside for the doubly covered region; a cavity in which about half of the area is flipped can get the wrong sign.
+  Limits: where such a part overlaps itself without repeated triangles, parity says outside for the doubly covered region. A thin-walled part or cavity with a few percent of its area
+  flipped in one patch (3 % at a wall of 0.02 of its size, 7 % at 0.05), or any part with about half of it flipped, can get the wrong sign: then a cavity is filled, or a solid inside another one is cut out.
+  A coarse, strongly curved open sheet stored several times with other diagonals can pass as closed and is then judged empty.
 - **Not judged:** points where the winding number of a file is not near an integer, or is negative. A pair is judged only if at least 80 % of the points and at least 200 points of A ∪ B are (in every pose); the others have their own column and are never right.
 - **Wrong solid:** at least 5 points, and more than 1 % of the solid the operation should give, are on the wrong side, or a vertex lies outside both sample boxes. The summary also counts at 0.5 % and 0.2 %.
 - **Validity** (closed, manifold, no self-intersection) is checked with `MeshRobustRepair.NotCleanReasons`, for all tools alike; tiny triangles alone do
@@ -26,7 +28,7 @@ start from filtered clean models (`BooleanComparison`, `thingi-pairs`) or stop a
   is a failure of every path and stays in the denominator. A result that is right by both judges although the path calls it not clean (`RoundingClean` false) counts as `right`; the summary counts these on their own, because a caller who checks the
   flag throws them away.
 - **Pairs:** the first table of `summary` counts pairs whose operations are right in every pose, for each path and for "pipeline, then repair" (the pipeline's answer, and the repaired one where it refuses; not a path of the library).
-- **Canary:** results planted with a known verdict go through the same code (47 of them, and the counting of the summary). 23 of 23 hand mutants of the judge fail it, among them all of the review of #3265, and 13 of 14 of the parity rule (the last, one ray instead of the majority, changes nothing on closed parts). Its amendment: 13 of 13.
+- **Canary:** results planted with a known verdict go through the same code (50 of them, and the counting of the summary). 23 of 23 hand mutants of the judge fail it, among them all of the review of #3265, and 13 of 14 of the parity rule (the last, one ray instead of the majority, changes nothing on closed parts). Its amendment: 16 of 16.
 - **Older rows** hold no size of the solid of each operation. `E2E_PATHS=truth` computes only that, and `summary old.jsonl truth.jsonl` judges the old rows again; it stops if the truth is not the same.
 
 ```
