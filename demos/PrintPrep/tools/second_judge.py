@@ -133,11 +133,10 @@ def judge(v, f, rv, rf, mm):
 
 
 def main():
-    from compare_tools import mm_per_unit, read_obj
+    from compare_tools import mm_per_unit, read_obj, read_original
     v, f = read_obj(sys.argv[1])
     if sys.argv[2].endswith(".stl"):
-        rows = np.fromfile(sys.argv[2], dtype=[("n", "<f4", 3), ("t", "<f4", (3, 3)), ("a", "<u2")], offset=84)
-        rv, rf = rows["t"].reshape(-1, 3).astype(float), np.arange(3 * len(rows)).reshape(-1, 3)
+        rv, rf = read_original(sys.argv[2])       # (MeshFix writes text STL)
     else:
         rv, rf = read_obj(sys.argv[2])
     mm = mm_per_unit(v)

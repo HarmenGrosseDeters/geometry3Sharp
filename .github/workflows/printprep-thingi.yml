@@ -51,6 +51,9 @@ on:
       sets:
         description: 'compare only: named groups of file IDs, e.g. random=1,2;hard=3,4 (the same IDs also in ids)'
         default: ''
+      tools:
+        description: 'compare only: names of tools as in compare_tools.py, separated by commas; empty: all'
+        default: ''
       placement:
         description: 'Drain holes: on-material, or bounding-box-centre (the known-bad placement before #3248, comparison only)'
         type: choice
@@ -253,9 +256,10 @@ jobs:
       - name: Run every tool on every file
         env:
           SETS: ${{ inputs.sets }}
+          TOOLS: ${{ inputs.tools }}
         run: |
           python3 demos/PrintPrep/tools/compare_tools.py run --cli demos/PrintPrep/src/PrintPrep.Cli/bin/Release/net10.0/PrintPrep.Cli \
-            --meshes "$RUNNER_TEMP/meshes" --sets "$SETS" --out "$RUNNER_TEMP/compare.jsonl" --one-thread
+            --meshes "$RUNNER_TEMP/meshes" --sets "$SETS" --out "$RUNNER_TEMP/compare.jsonl" --one-thread --tools "$TOOLS"
       - name: Report (fails if a canary is wrong)
         run: |
           set -o pipefail

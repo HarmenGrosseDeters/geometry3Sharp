@@ -7,6 +7,7 @@ import os
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 try:
     import numpy as np
@@ -108,6 +109,17 @@ class SecondJudge(unittest.TestCase):
         self.assertEqual(self.reason((v, f), two), "shape_added")
         self.assertEqual(self.reason(plate, plate), "too_thin")
         self.assertEqual(self.reason(plate, plate, 5.0), "")
+
+    def test_reads_text_stl_as_meshfix_writes_it(self):
+        v, f = self.cube()
+        with tempfile.TemporaryDirectory() as d:
+            given, made = os.path.join(d, "a.obj"), os.path.join(d, "b.stl")
+            c.write_obj(given, v, f)
+            with open(made, "w") as s:
+                s.write("solid\n" + "".join("facet normal 0 0 0\nouter loop\n" + "".join("vertex %g %g %g\n" % tuple(p) for p in v[t]) + "endloop\nendfacet\n" for t in f) + "endsolid\n")
+            with unittest.mock.patch("sys.argv", ["", given, made]), contextlib.redirect_stdout(io.StringIO()) as out:
+                second_judge.main()
+        self.assertEqual(json.loads(out.getvalue()[4:])["reason"], "")
 
     def test_parts_that_touch_are_no_fault(self):
         v, f = self.cube()
