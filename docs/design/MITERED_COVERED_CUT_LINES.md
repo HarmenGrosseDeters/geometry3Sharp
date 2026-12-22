@@ -94,7 +94,7 @@ A tolerance is not allowed at these places. Faces that are coplanar only up to r
 - **`M` is not used as a cover.** Its parts inside the polyhedra are left out like all others.
 - **Input check.** `M` is checked alone first, with the outcomes of the complete arrangement: inside-out cells, undecided cells, and winding outside 0 and 1 (which leads to the self-overlap path). If `M` alone is above `MaxPieces`, the offset is refused there.
 - **Triangles inside one cover** (all corners certainly strictly inside) take no part in any pair.
-- **Open cells.** Every other triangle is halved up to 8 times along its longest edge. A cell that is certainly strictly inside one cover, or on a facet of case 1 or 3, is left out. A pair of triangles that are not in one plane is dropped if no open cell of one meets an open cell of the other. All of this is in doubles with error bounds, so a wrong answer can only keep a pair.
+- **Open cells.** Every other triangle that is in a pair is halved along its longest edge, up to 8 times and only as far as its pairs pay for it (in `n` pairs: up to `8 n` cells; a cell costs about a fifth of a pair). A half asks only the planes that its parent was not certainly behind. A cell that is certainly strictly inside one cover, or on a facet of case 1 or 3, is left out. A pair of triangles that are not in one plane is dropped if no open cell of one meets an open cell of the other. All of this is in doubles with error bounds, so a wrong answer can only keep a pair.
 - **Exact step.** For the pairs that stay, the parts of the line outside all covers are computed with exact signs. The ends of the line in a cover are compared as fractions, without making a point.
 - **Coplanar pairs** are recorded before anything is left out. Their lines are cut afterwards, when the flat edges are known; the parts of each edge are computed once per plane.
 - **Two covers that touch in one wall.** The point between them is dropped if it is strictly inside all other planes of both.
@@ -103,6 +103,7 @@ A tolerance is not allowed at these places. Faces that are coplanar only up to r
 - **Centroids.** The centroid of a piece can lie on a line that was left out. The piece is then judged by a point next to the centroid, towards one of its corners, and the rays start on the same side. Flat edges count for this too: a centroid on the corner of a face is in only one of the face's triangles, or in none.
 - **The ray's direction** is built and not drawn at random: towards the first corner, a little towards the second and a little up. Random rays miss a narrow sector between two left-out edges (4 % hit where nine edges meet).
   A ray in a neighbouring sector would give another winding number but the same decision: a line is only left out where the winding number is at least 1 behind it on both sides.
+- **Same pieces in every run.** Which of two covers that end at the same place is taken depends on the approximation of the point, so the approximation is always made from the same exact form of the point. The form that another thread may have stored is reduced and gives other last bits; with it, the number of pieces (not the mesh) changed from run to run.
 - **Off with covers:** the cell graph and the linear coplanar path.
 
 ## 7. Cost
@@ -131,6 +132,21 @@ Real data (run 50908619603, probe commit 5691f682, count only, no result; canoni
 | 62286 | `Inward` 0.02 | out of memory | 432,967 | 43.4 M | 72 s |
 | 1517909 | `Outward` 0.05 (finishes today) | 485,780 | 39,634 | 0.3 M | 1 s |
 
+Real data with the finished method (run 50967830699, probe commit bc75f497; 4 cores; every result passes the sampling oracle):
+
+| model | mode, distance | before | after | pieces after |
+|---|---|---:|---:|---:|
+| 77927 | `Inward` 0.05 | out of memory | 6.3 s | 109,617 |
+| 77927 | `Outward` 0.05 | 78 s | 5.4 s | 73,811 |
+| 472055 | `Outward` 0.05 | out of memory | 51 s | 1,095,940 |
+| 472055 | `Inward` 0.02 | out of memory | 41 s | 726,892 |
+| 55448 | `Outward` 0.05 | 275 s | 25 s | 380,502 |
+| 55448 | `Inward` 0.02 | 97 s | 32 s | 527,673 |
+| 82378 | `Outward` 0.05 | 56 s | 30 s | 234,904 |
+| 55448 | `Outward` 0.02 | 7.8 s | 13.9 s | 166,182 |
+
+The last row is a loss: the limit of section 6 does not see every case where the search costs more than it saves.
+
 The largest of all 21 counted cases has 1.50 million pieces. The limit set before the run was 4 million. The count says nothing yet about finishing or about refusals.
 
 ## 8. Prior art and patents
@@ -153,5 +169,5 @@ The largest of all 21 counted cases has 1.50 million pieces. The limit set befor
 ## 10. Weak points
 
 - **Refusals after finishing (open, measured in 9.6).** The rounding repair gets the same solid as today's path would give. Cases that finish can still be refused for one degenerate triangle. That is the separate refusals package.
-- **Time of the covers (open until the prototype).** The count itself takes up to 80 s on a runner with 28-digit arithmetic and a simple filter. The prototype measures it before the switch is on by default.
+- **Time of the covers (measured).** On the cases that finished before, the search can cost more than it saves near the limit of section 6 (table in section 7). About 50 polyhedra are asked per line on a finely divided part.
 - **Pairs (accepted).** `k^2` pairs stay. The list needs 8 bytes per pair, at most 370 MB in the pilot.
