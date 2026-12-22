@@ -4066,8 +4066,10 @@ namespace g3
             // ComparePoints is a strict linear-lexicographic order (Alpha.p, x, y, z), hence strictly monotonic
             // along every line in Q^3 — ordering the two intervals along L needs no cross-product Direction.
             int loT, hiT, loU, hiU;
+            long tpp = System.Diagnostics.Stopwatch.GetTimestamp();
             plane_points_min_max(T, sT0, sT1, sT2, 4 * ui, out loT, out hiT);
             plane_points_min_max(U, sU0, sU1, sU2, 4 * ti, out loU, out hiU);
+            add(18, System.Diagnostics.Stopwatch.GetTimestamp() - tpp); add(19, 1);
             int lo = (ComparePoints(loT, loU) >= 0) ? loT : loU;
             int hi = (ComparePoints(hiT, hiU) <= 0) ? hiT : hiU;
             int c = ComparePoints(lo, hi);

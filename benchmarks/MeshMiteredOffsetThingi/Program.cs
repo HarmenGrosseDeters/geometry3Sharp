@@ -123,11 +123,11 @@ static class Program
                 });
             MiteredOffsetHooks.SetLeaveOutCoveredLines(op, variant == "cover");
             Func<DMesh3, string> vertexKey = r => { if (r == null) return "none"; var l = new List<string>(); foreach (int v in r.VertexIndices()) { var p = r.GetVertex(v); l.Add(p.x.ToString("R", CultureInfo.InvariantCulture) + " " + p.y.ToString("R", CultureInfo.InvariantCulture) + " " + p.z.ToString("R", CultureInfo.InvariantCulture)); } l.Sort(string.CompareOrdinal); return r.TriangleCount + ":" + string.Join("|", l); };
-            string baseKey = null;
+            string baseKey = null; DMesh3 baseMesh = null;
             if ((variant == "red" || variant == "cover") && mesh.TriangleCount < 1100) {      // the canary model: the same case without the removal
                 var bas = new MeshMiteredOffset { Mesh = new DMesh3(mesh), Mode = mode, Distance = d, MiterLimit = miter, SafeRounding = true, SimplifyFlatRegions = true };
                 MiteredOffsetHooks.SetLeaveOutCoveredLines(bas, false); MiteredOffsetHooks.SetCanonicalInputOrder(bas, canonical); var bs = MiteredOffsetHooks.TrackArrangement(bas); bas.Compute();
-                row["base_ms"] = sw.ElapsedMilliseconds; row["base_status"] = bas.Status.ToString(); row["base_pieces"] = bs().pieces; row["base_crossings"] = bs().crossings; row["base_res_tris"] = bas.Result?.TriangleCount ?? 0; baseKey = vertexKey(bas.Result);
+                row["base_ms"] = sw.ElapsedMilliseconds; baseMesh = bas.Result; row["base_status"] = bas.Status.ToString(); row["base_pieces"] = bs().pieces; row["base_crossings"] = bs().crossings; row["base_res_tris"] = bas.Result?.TriangleCount ?? 0; baseKey = vertexKey(bas.Result);
                 if (bas.Result != null) row["base_volume"] = MeshMeasurements.VolumeArea(bas.Result, bas.Result.TriangleIndices(), bas.Result.GetVertex).x;
                 sw.Restart(); stats = MiteredOffsetHooks.TrackArrangement(op);
             }
@@ -135,7 +135,20 @@ static class Program
             if (op.Result != null) row["volume"] = MeshMeasurements.VolumeArea(op.Result, op.Result.TriangleIndices(), op.Result.GetVertex).x;
             row["ms"] = sw.ElapsedMilliseconds;
             if (baseKey != null) row["base_same_vertices"] = baseKey == vertexKey(op.Result);
-            row["cover"] = MiteredOffsetHooks.LastStats(); row["pieces"] = stats().pieces; row["crossings"] = stats().crossings;
+            row["cover"] = MiteredOffsetHooks.LastStats(); row["timers"] = MiteredOffsetHooks.Timers();
+            if (baseKey != null) {      // the control: both paths once more without the rounding repair
+                var raw = new MeshMiteredOffset[2];
+                for (int k = 0; k < 2; ++k) {
+                    raw[k] = new MeshMiteredOffset { Mesh = new DMesh3(mesh), Mode = mode, Distance = d, MiterLimit = miter, SafeRounding = false, SimplifyFlatRegions = true };
+                    MiteredOffsetHooks.SetLeaveOutCoveredLines(raw[k], k == 1); MiteredOffsetHooks.SetCanonicalInputOrder(raw[k], canonical); raw[k].Compute();
+                }
+                Func<DMesh3, DMesh3, double> far = (x, y) => { double m = 0; if (x == null || y == null) return -1; var tree = new DMeshAABBTree3(y, true); foreach (Vector3d p in x.Vertices()) { int t = tree.FindNearestTriangle(p); m = Math.Max(m, Math.Sqrt(MeshQueries.TriDistanceSqr(y, t, p))); } return m; };
+                Func<DMesh3, double> vol = x => x == null ? 0 : MeshMeasurements.VolumeArea(x, x.TriangleIndices(), x.GetVertex).x;
+                row["raw_volume_old"] = vol(raw[0].Result); row["raw_volume_new"] = vol(raw[1].Result); row["raw_status"] = raw[0].Status + "/" + raw[1].Status;
+                row["raw_new_off_old"] = far(raw[1].Result, raw[0].Result); row["raw_old_off_new"] = far(raw[0].Result, raw[1].Result); row["size"] = mesh.CachedBounds.DiagonalLength;
+                row["rep_new_off_raw"] = far(op.Result, raw[1].Result); row["rep_old_off_raw"] = far(baseMesh, raw[0].Result);
+            }
+            row["pieces"] = stats().pieces; row["crossings"] = stats().crossings;
             row["status"] = op.Status.ToString();
             if (op.Status == MeshMiteredOffset.OffsetStatus.Empty) { Emit(row, "empty"); return 0; }
             if (!ok || op.Status != MeshMiteredOffset.OffsetStatus.Success || op.Result == null) {

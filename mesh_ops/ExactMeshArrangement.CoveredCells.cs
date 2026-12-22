@@ -227,9 +227,10 @@ namespace g3
             return result;
         }
 
+        bool meet_in_covered_cells(int ti, int ui) { long t0 = System.Diagnostics.Stopwatch.GetTimestamp(); bool r = meet0(ti, ui); add(10, System.Diagnostics.Stopwatch.GetTimestamp() - t0); add(11, 1); if (r) add(12, 1); return r; }
         // no point in which the triangles meet is outside all covers: certain, by their open cells
         [MethodImpl(JitHints.Optimize)]
-        bool meet_in_covered_cells(int ti, int ui)
+        bool meet0(int ti, int ui)
         {
             OpenCells t = openCells[ti], u = openCells[ui];
             if (t == null && u == null)
@@ -239,6 +240,7 @@ namespace g3
             if (nt == 0)
                 return true;
             int nu = open_cells_at(u, ui, t, ti, ref s.BoxU);
+            add(13, nt * (long)nu);
             for (int i = 0; i < nt; ++i)
                 for (int j = 0; j < nu; ++j)
                     if (meet(s.BoxT[i], s.BoxU[j]))

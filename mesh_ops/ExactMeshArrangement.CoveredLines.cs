@@ -57,6 +57,9 @@ namespace g3
 
         bool has_covers { get { return coverTris != null; } }
 
+        // (probe only) timers in ticks and counts
+        internal static long[] DB = new long[32]; static void add(int i, long v) { System.Threading.Interlocked.Add(ref DB[i], v); }
+        public static string Timers() { double f = 1000.0 / System.Diagnostics.Stopwatch.Frequency; return string.Format(System.Globalization.CultureInfo.InvariantCulture, "point_ms={0:F0} n={1} comps={2} planes={3} near={4} load_ms={5:F0} n={6} side_n={7} line_ms={8:F0} n={9} meet_ms={10:F0} n={11} dropped={12} tests={13} strict_ms={14:F0} facet_ms={15:F0} filter_ms={16:F0} n={17} minmax_ms={18:F0} n={19} linecomps={20} gc={21}", DB[0]*f, DB[1], DB[2], DB[3], DB[4], DB[5]*f, DB[6], DB[7], DB[8]*f, DB[9], DB[10]*f, DB[11], DB[12], DB[13], DB[14]*f, DB[15]*f, DB[16]*f, DB[17], DB[18]*f, DB[19], DB[20], GC.CollectionCount(0)+"/"+GC.CollectionCount(1)+"/"+GC.CollectionCount(2)); }
         sealed class CoverScratch
         {
             public readonly List<int> Hits = new List<int>(), PointHits = new List<int>(), Near = new List<int>();
@@ -412,7 +415,7 @@ namespace g3
         {
             if (OnPlaneByConstruction(id, CanonicalPlane(4 * coverTris[k])))
                 return 0;
-            load_end(id, ref loaded);
+            load_end(id, ref loaded); add(7, 1);
             return FourWords.Side(coverWords[k], loaded, DisableFilters == false);
         }
 
@@ -422,6 +425,10 @@ namespace g3
         {
             if (loaded != null)
                 return;
+            long t0 = System.Diagnostics.Stopwatch.GetTimestamp(); load_end0(id, ref loaded); add(5, System.Diagnostics.Stopwatch.GetTimestamp() - t0); add(6, 1);
+        }
+        void load_end0(int id, ref FourWords loaded)
+        {
             CoverScratch s = coverScratch ?? (coverScratch = new CoverScratch());
             int at = id & (s.Recent.Length - 1);
             if (s.RecentOf != recentKey) {
@@ -466,7 +473,8 @@ namespace g3
 
         // true: the line in which t and u meet lies strictly inside one component (decided in doubles with their error bounds, before any point is made)
         [MethodImpl(JitHints.Optimize)]
-        bool covered_line_filter(InputTriangle t, int st0, int st1, int st2, InputTriangle u, int su0, int su1, int su2)
+        bool covered_line_filter(InputTriangle t, int st0, int st1, int st2, InputTriangle u, int su0, int su1, int su2) { long t0 = System.Diagnostics.Stopwatch.GetTimestamp(); bool r = covered_line_filter0(t, st0, st1, st2, u, su0, su1, su2); add(16, System.Diagnostics.Stopwatch.GetTimestamp() - t0); add(17, 1); return r; }
+        bool covered_line_filter0(InputTriangle t, int st0, int st1, int st2, InputTriangle u, int su0, int su1, int su2)
         {
             if (DisableFilters)
                 return false;
@@ -537,7 +545,7 @@ namespace g3
         /// are exact and complete, so that all triangles that have the line keep the same.
         /// </summary>
         [MethodImpl(JitHints.Optimize)]
-        void uncovered_parts(int lo, int hi, int k1, int k2, int x, int y, int line, List<Segment> parts)
+        void uncovered_parts0(int lo, int hi, int k1, int k2, int x, int y, int line, List<Segment> parts)
         {
             CoverScratch s = coverScratch ?? (coverScratch = new CoverScratch());
             s.Hits.Clear(); s.Found.Clear(); s.Used.Clear();
@@ -545,6 +553,7 @@ namespace g3
             covers_near(lo, hi, s.Hits);
             System.Threading.Interlocked.Increment(ref CoverLines);
             int planeX = CanonicalPlane(4 * (x < 0 ? ~x : x)), planeY = CanonicalPlane(4 * y);
+            long t2 = System.Diagnostics.Stopwatch.GetTimestamp(); try {
             foreach (int c in s.Hits) {
                 CoverInterval v;
                 if (cover_interval(s, c, lo, hi, planeX, planeY, out v) == false)
@@ -555,9 +564,11 @@ namespace g3
                 }
                 s.Found.Add(v);
             }
+            } finally { add(14, System.Diagnostics.Stopwatch.GetTimestamp() - t2); }
             if (s.Found.Count > 0)
                 choose_covers(s.Found, s.Used);
-            if (UsedCoverFacets) {
+            long t1 = System.Diagnostics.Stopwatch.GetTimestamp(); add(20, s.Hits.Count);
+            if (UsedCoverFacets) try {
                 Vector3d a = approx[lo], b = approx[hi];
                 double ea = approxErr[lo], eb = approxErr[hi];
                 foreach (int c in s.Hits) {
@@ -586,6 +597,7 @@ namespace g3
                     }
                 }
             }
+            finally { add(15, System.Diagnostics.Stopwatch.GetTimestamp() - t1); }
             if (s.Used.Count == 0) {
                 add_part(lo, hi, true, true, k1, k2, x, y, line, parts);
                 return;
@@ -625,6 +637,7 @@ namespace g3
             System.Threading.Interlocked.Increment(ref (parts.Count == before ? ref CoverLinesDropped : ref CoverLinesCut));
         }
 
+        void uncovered_parts(int lo, int hi, int k1, int k2, int x, int y, int line, List<Segment> parts) { long t0 = System.Diagnostics.Stopwatch.GetTimestamp(); uncovered_parts0(lo, hi, k1, k2, x, y, line, parts); add(8, System.Diagnostics.Stopwatch.GetTimestamp() - t0); add(9, 1); }
         // the components whose box the segment lo-hi can meet; a long line across many small components has far more of them in its box
         void covers_near(int lo, int hi, List<int> hits)
         {
@@ -857,10 +870,11 @@ namespace g3
             return false;
         }
 
+        bool covered_point(int id, int x, int y, out int component) { long t0 = System.Diagnostics.Stopwatch.GetTimestamp(); bool r = covered_point0(id, x, y, out component); add(0, System.Diagnostics.Stopwatch.GetTimestamp() - t0); add(1, 1); return r; }
         // the point id, in which the triangles x and y meet, is strictly inside a component or on a facet of one that needs no cut there. Exact, and all components
         // are asked: every triangle that has the point decides the same
         [MethodImpl(JitHints.Optimize)]
-        bool covered_point(int id, int x, int y, out int component)
+        bool covered_point0(int id, int x, int y, out int component)
         {
             component = -1;
             CoverScratch s = coverScratch ?? (coverScratch = new CoverScratch());
@@ -873,8 +887,9 @@ namespace g3
             int planeX = CanonicalPlane(4 * (x < 0 ? ~x : x)), planeY = CanonicalPlane(4 * y);
             Vector3d a = approx[id];
             double e = approxErr[id];
+            add(2, s.PointHits.Count);
             foreach (int c in s.PointHits) {
-                component = c;
+                component = c; add(3, coverStart[c + 1] - coverStart[c]);
                 bool strict = true;
                 s.Near.Clear();
                 for (int k = coverStart[c]; k < coverStart[c + 1]; ++k) {
@@ -884,6 +899,7 @@ namespace g3
                     else if (!(v < -err))
                         s.Near.Add(k);
                 }
+                add(4, s.Near.Count);
                 foreach (int k in s.Near) {
                     // (the exact side only where it matters: for a facet triangle that can have the point, or if the point can be strictly inside)
                     bool inX = coverPlane[k] == planeX, inY = coverPlane[k] == planeY;
