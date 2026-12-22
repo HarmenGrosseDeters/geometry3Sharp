@@ -207,11 +207,11 @@ public sealed class UsabilityTests
     public void SizeCorrection_ScalesAThinPartToTheSmallestSizeThatWorks()
     {
         DMesh3 plate = Box(0, 0, 0, 50, 50, 0.23);   // 0.4 / 0.23 * 50 = 86.96
-        Assert.Equal(new SizeCorrection.Result(true, "", 87), Try(plate, plate));
+        Assert.Equal(new SizeCorrection.Result(true, "", 87), Try(plate, plate)! with { Part = null });
         // in other units (0.05 units are read as 100 mm): 100 * 0.4 / 0.46 is less than 100, so nothing to do; half as thick needs twice the size
         DMesh3 small = Box(0, 0, 0, 0.05, 0.05, 0.00023), thinner = Box(0, 0, 0, 0.05, 0.05, 0.000115);
         Assert.Null(Try(small, small));
-        Assert.Equal(new SizeCorrection.Result(true, "", 174), Try(thinner, thinner));
+        Assert.Equal(new SizeCorrection.Result(true, "", 174), Try(thinner, thinner)! with { Part = null });
         // more than 200 mm needed: not corrected, the size is still told
         DMesh3 foil = Box(0, 0, 0, 50, 50, 0.0801);
         Assert.Equal(new SizeCorrection.Result(false, "too_thin", 250), Try(foil, foil));
@@ -222,7 +222,7 @@ public sealed class UsabilityTests
     {
         // 3 % of the area is 0.1 mm thick and may stay thin, the 12 % with 0.3 mm decide: 60 * 0.4 / 0.3 = 80 mm
         DMesh3 mixed = Append(Append(Box(0, 0, 0, 30, 30, 30), Box(40, 0, 0, 60, 20, 0.3)), Box(40, 25, 0, 50, 35, 0.1));
-        Assert.Equal(new SizeCorrection.Result(true, "", 81), Try(mixed, mixed));
+        Assert.Equal(new SizeCorrection.Result(true, "", 81), Try(mixed, mixed)! with { Part = null });
         // the shape limit is 0.4 mm of the scaled part: a side moved by 0.3 mm is kept at 50 mm, and moves 0.52 mm at 87 mm
         DMesh3 wall = Append(Box(0, 0, 0, 50, 50, 0.23), Box(0, 0, 5, 50, 50, 5.23));
         DMesh3 moved = Append(Box(0, 0, 0, 50, 50, 0.23), Box(0, 0, 5.3, 50, 50, 5.53));
@@ -510,6 +510,18 @@ public sealed class UsabilityTests
         double[] both = VisibleSurface.Kept(well, body, [25, 0.1], strict: true);   // (what only the smaller tolerance misses is looked at too)
         Assert.Equal(1.0, both[0]);
         Assert.InRange(area - both[1] * area, 440, 500);
+    }
+
+    [Fact]
+    public void WrapCorrection_ReadsTheUnitFromTheFile()
+    {
+        // 299.9 units are mm; a skin of 300.3 alone would be read as an unlikely size, so as 100 mm
+        Assert.Equal(1.0, WrapCorrection.Unit(Box(0, 0, 0, 299.9, 40, 40), 0));
+        Assert.Equal(100 / 300.3, WrapCorrection.Unit(Box(0, 0, 0, 300.3, 40, 40), 0), 9);
+        Assert.Equal(25.4, WrapCorrection.Unit(Box(0, 0, 0, 2, 1, 1), 25.4));
+        // walls of 0.7 mm at the file's size; read as 100 mm they would have 0.23 mm and be too thin
+        WrapCorrection.Result r = WrapCorrection.Try(Box(0, 0, 0, 299.9, 3, 0.3));
+        Assert.Equal("", r.Reason);
     }
 
     [Fact]

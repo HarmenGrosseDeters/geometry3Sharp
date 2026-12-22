@@ -362,7 +362,9 @@ namespace g3
                 triVerts.RemoveAt(triVerts.Count-1);
 
                 DMesh3.PokeTriangleInfo pokeInfo;
-                MeshResult result = Target.PokeTriangle(tid, out pokeInfo);
+                Index3i tv = Target.GetTriangle(tid);
+                Vector3d bary = CutParameters.InTriangle(Target.GetVertex(tv.a), Target.GetVertex(tv.b), Target.GetVertex(tv.c), v.v);
+                MeshResult result = Target.PokeTriangle(tid, bary, out pokeInfo);
                 if (result != MeshResult.Ok)
                     throw new Exception("MeshMeshCut.insert_face_vertices: poke triangle failed - " + result.ToString());
                 int new_v = pokeInfo.new_vid;
@@ -449,7 +451,9 @@ namespace g3
                 Index2i splitTris = Target.GetEdgeT(eid);
 
                 DMesh3.EdgeSplitInfo splitInfo;
-                MeshResult result = Target.SplitEdge(eid, out splitInfo);
+                Index2i ev = Target.GetEdgeV(eid);
+                double t = CutParameters.OnEdge(Target.GetVertex(ev.a), Target.GetVertex(ev.b), v.v);
+                MeshResult result = Target.SplitEdge(eid, out splitInfo, t);
                 if (result != MeshResult.Ok)
                     throw new Exception("insert_edge_vertices: split failed!");
                 int new_v = splitInfo.vNew;
