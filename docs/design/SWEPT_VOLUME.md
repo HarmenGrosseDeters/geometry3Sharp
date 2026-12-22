@@ -61,9 +61,9 @@ Every wall over edge $(i, j)$, $i < j$ in the canonical numbering (lexicographic
 
 The poses are doubles, $v_k = \operatorname{fl}(v + p_k)$, so the two poses of a triangle can differ from a translation by an ulp per coordinate. The closedness of the cycle does not depend on it (3.2 uses vertex indices only). The sides do: for a triangle almost parallel to the way, the start $(a_k, b_k, c_k)$ seen from the end, the end seen from the start, and the walls can lie on different sides (*twisted*). No choice of front triangles then gives a slab with winding 0 or 1, and leaving the triangle out opens ulp-thin gaps beside it (in 5,000 random sweeps along faces of tilted tools this turned 160 results into refusals).
 
-`untwist_poses` looks for a twisted triangle by three exact orientations per triangle and segment. If there is none, the poses are used as they are, bit for bit. If there is one, tool and way are rounded to a common grid, per axis: with $m = \max|v| + \max|p| < 2^e$ the grid is $2^{e-53}$, so that every $v + p_k$ is a multiple of the grid with $|v + p_k| \le 2^e$ and therefore a double. All poses are then **exact translations** of one tool, which is the assumption of 3.4. The grid is the last bit of the largest pose, so a pose moves by no more than the rounding of the sum could move it anyway: at most half of $2^{e-53}$ each for tool and way. The grid scales with $2^k$, so the results stay bit-identical under such scales.
+`untwist_poses` looks for a twisted triangle by three exact orientations per triangle and segment. If there is none, the poses are used as they are, bit for bit. If there is one, tool and way are rounded to a common grid, per axis: with $m = \max|v| + \max|p| < 2^e$ the grid is $2^{e-53}$, so that every $v + p_k$ is a multiple of the grid with $|v + p_k| \le 2^e$ and therefore a double. All poses are then **exact translations** of one tool, which is the assumption of 3.4. The grid is the last bit of the largest pose. A pose moves by at most half of $2^{e-53}$ for the tool and half for the way, so by up to one step per axis: twice what the rounding of one sum moves the farthest pose. Poses near the origin, which the plain sums round more finely, move by up to that step too. The grid scales with $2^k$, so the results stay bit-identical under such scales.
 
-Rounding the coordinates of a tool with walls thinner than that grid can invert it; this was so before, too, because its poses were rounded to the same grid. `ExactMeshBoolean` runs with `Orientation = OrientationModes.Refuse`, so a negative cell fails loudly instead of silently producing inverted geometry.
+Rounding the coordinates of a tool with walls thinner than that grid can invert it; the plain sums do the same at the farthest pose, but not at poses near the origin. In random sweeps with tools thinner than $10^{-4}$ of their size, about 0.4 % more are refused than with the plain sums. `ExactMeshBoolean` runs with `Orientation = OrientationModes.Refuse`, so a negative cell fails loudly instead of silently producing inverted geometry.
 
 ### 3.4 Theorem (Single-2-Cycle Correctness & Void Preservation)
 
@@ -90,11 +90,11 @@ Poses that are not twisted but still differ from a translation by an ulp: each $
 
 If the caller passes a multi-body tool whose shells overlap ($w_M(x) \ge 2$ somewhere), `ExactMeshSweptVolume` first detects `WindingOutsideZeroOneOfInput[0]` in the single-mesh pre-check and resolves the tool once via `ExactMeshBoolean` (`Union`) so $w_M \in \{0, 1\}$ before the cycle is built. This avoids spurious internal faces on overlapping shank/flute primitives. Note that `count_inside_out` samples one triangle per connected component, so a single self-intersecting closed component that has $w = 0$ outside its sampled triangle but a negative-winding ($w = -1$) lobe elsewhere is resolved by `w > 0` (dropping the negative lobe) rather than refused as `InsideOut`.
 
-### 3.6 One Net per Axis-Parallel Plane (`MergePlanes`, internal, off by default)
+### 3.6 One Net per Wall Plane (`MergePlanes`, internal, off by default)
 
 A sweep along an axis stacks its caps and wall strips in few planes. The arrangement cuts all of them against each other: about $n^2$ pieces for $n$ strips.
-`ExactMeshPlaneNet` replaces the triangles of an axis-parallel plane with at least 16 of them by a triangulation of their sum, each region as often as the triangles
-cover it, counted with their orientation.
+`ExactMeshPlaneNet` replaces the triangles of a plane that is normal to an axis or along one, with at least 16 of them, by a triangulation of their sum, each region as
+often as the triangles cover it, counted with their orientation.
 
 **Why the solid does not change.** The old and the new chain lie in the plane and have the same boundary, edge for edge. Their difference is a closed chain in a plane,
 and its winding number is 0 at every point off the plane. So $w$ is the same everywhere off the plane, whatever was rounded inside it: the crossings that the 2D
@@ -102,7 +102,12 @@ triangulation rounds only move edges within the plane, and each input edge is jo
 checked with integers; a plane that fails, or gains nothing, keeps its triangles.
 
 New corners are marked, so that the clean-up of flat regions removes them like points of the arrangement. With `TrackSegmentGroups` nothing is merged, because the
-groups need the walls apart. Planes that are not parallel to an axis are left alone: their rounded corners would leave the plane.
+groups need the walls apart.
+
+**Slanted walls along an axis.** In a plane that is normal to an axis every rounded point stays in the plane. In a plane along $z$ that is normal to no axis (the wall of
+a prism that moves along $z$) a rounded crossing would leave it, so there the net uses only given vertices. Triangles are grouped by the segment that they are seen as
+along $z$, so the walls of one group lie between the same two lines along $z$: their edges along $z$ meet at vertices, and parallel edges do not cross. If two edges cross
+elsewhere, the group keeps its triangles. Planes along no axis are left alone.
 
 ---
 

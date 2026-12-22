@@ -1312,6 +1312,23 @@ which was the intent of rule 4, with the right quantity. Collapse also when h <=
   and neither merge nor prune each other. On the #3218 mesh split 4x, 433,000 of 1,318,000 windows were such descendants and one new window
   scanned 422 stored ones on average (28 after).
 
+*Rule 4, silent end vertex (#3357).* The plain collapse (h <= tolS = P_c + 4 cEps) drops the fan behind the edge's end q0 as well, but asks
+nothing of q0. A flat or convex q0 emits nothing, so a straight path through the fan is lost: with q0 flat and both edges beside the shortest path
+collapsed, an `Ok` run was up to the whole extent too long, with a small bound.
+- How wide the fan is: the true origin lies R behind q0 and at most h + P_c <= 2 tolS off the edge's line, so the fan opens at q0 by about 2 tolS / R.
+- So a vertex c of the face beyond is in it only if its angle at q0 is that small: |c_y| R <= 4 tolS |q0 c| (`FanHoldsVertex`; the factor 2 on top is
+  for the placement of c). Then q0 emits from now on. An emission is a set of paths on the surface, so R holds; q0's windows cover the fan as in the
+  proof of rule 4'.
+- It takes a product, not a short edge alone: rows 1.9e-5 apart with columns 1e-11 apart failed too. A limit on R alone (1e7 cEps) left 42 of 215 wrong runs.
+- A fan that passes the first face without a vertex can hold one farther on. The angle test alone left 6 wrong `Ok` runs of 720,000 (up to 0.3 of the
+  extent, found in review), all on meshes whose smallest triangle height was below 1e-9 of the extent. On such a mesh (`NarrowHeight`) q0 therefore emits
+  after every plain collapse. The limit is measured, not derived: a wrong result needs a collapse on both sides of the shortest path. Above the limit no
+  wrong run is known, but a fan's later faces are not proven empty there.
+- Neither rule is enough alone: without the angle test, runs with a smallest height of 1.1e-9 to 1.3e-8 of the extent were wrong again.
+- Emitting after every collapse on all meshes costs 22 % (from a corner) to 118 % more windows on regular grids. The windows of a mesh without narrow triangles or such angles do not change.
+- A promotion during a run can pass on a value below the queue's current key, which the keep test of A.11 does not foresee, as it did not foresee
+  the loss itself.
+
 *Without rule 4' but with P alone*, the far-translated planes (UTM-like) needed 10 to 90 times the windows. Input rounding leaves origins about 1e-13 off grid lines, and only (e) below fixes their cost.
 
 *Vertices of thin triangles emit (#3306).* The collapse by position (h <= P_c + 4 cEps) assumes that the origin's distance from the edge's ends is

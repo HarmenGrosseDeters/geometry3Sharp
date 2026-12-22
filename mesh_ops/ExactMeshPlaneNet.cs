@@ -31,7 +31,7 @@ namespace g3
 
         readonly List<Vector3d> pos = new List<Vector3d>();
         readonly Dictionary<Vector3d, int> index = new Dictionary<Vector3d, int>();
-        // the coordinates in the plane are ax and ay; axis is the third one, constant unless slanted (a plane along ay that is normal to no axis)
+        // the coordinates in the plane are ax and ay; axis is the third one, constant unless slanted (a plane along ax that is normal to no axis)
         int axis, ax, ay;
         bool slanted;
 
