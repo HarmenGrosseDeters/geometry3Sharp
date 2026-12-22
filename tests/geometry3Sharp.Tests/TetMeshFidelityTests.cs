@@ -56,6 +56,7 @@ namespace geometry3Sharp.Tests
         {
             TetMeshFidelity f = TetMeshFidelity.Measure(BoxTets(4, 2, 0.5), Box(new Vector3d(4, 2, 1)));
             Assert.Equal(-0.5, f.VolumeDrift);
+            f.MeasureVolumeError(BoxTets(4, 2, 0.5), Box(new Vector3d(4, 2, 1))); Assert.Equal(0.5, f.VolumeError);
             Assert.Equal(0.0, f.MaxBoundaryVertexToInput);
             Assert.Equal(0.5, f.MaxInputVertexToBoundary);
         }
@@ -203,21 +204,21 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        [Theory, InlineData("one box"), InlineData("overlapping"), InlineData("nested"), InlineData("open"), InlineData("inside out")]
+        [Theory, InlineData("one box"), InlineData("overlapping"), InlineData("nested"), InlineData("open"), InlineData("inside out"), InlineData("nested inside out")]
         public void ExcessVolume_WhereTheSignedVolumeSaysNothing(string name)
         {
             // the tets of a box of 8 x 4 x 2.5 around a solid of 8 x 4 x 2: a quarter too much
             DMesh3 m = Box(new Vector3d(4, 2, 1));
             switch (name) {
                 case "overlapping": m = Box(new Vector3d(3, 2, 1)); MeshTransforms.Translate(m, new Vector3d(-1, 0, 0)); { DMesh3 b = Box(new Vector3d(3, 2, 1)); MeshTransforms.Translate(b, new Vector3d(1, 0, 0)); MeshEditor.Append(m, b); } break;
-                case "nested": MeshEditor.Append(m, Box(new Vector3d(3, 1, 0.5))); break;
+                case "nested": case "nested inside out": MeshEditor.Append(m, Box(new Vector3d(3, 1, 0.5))); if (name != "nested") m.ReverseOrientation(); break;
                 case "open": { DMesh3 fine = new GridBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(4, 2, 1)), EdgeVertices = 8 }.Generate().MakeDMesh(); fine.RemoveTriangle(5); m = fine; break; }
                 case "inside out": m.ReverseOrientation(); break;
             }
             TetMesh3 tets = BoxTets(4, 2, 1.25); TetMeshFidelity f = TetMeshFidelity.Measure(tets, m); Assert.True(double.IsNaN(f.VolumeError));
             f.MeasureVolumeError(tets, m);
             Assert.InRange(f.VolumeError, 0.23, 0.27); Assert.Equal(name == "one box" || name == "inside out", double.IsNaN(f.ExcessVolume));
-            if (name == "overlapping" || name == "nested") Assert.True(f.VolumeDrift < 0.1, "the signed volume was right: no case for this test");
+            if (name == "overlapping" || name.StartsWith("nested")) Assert.True(f.VolumeDrift < 0.1, "the signed volume was right: no case for this test");
         }
 
         [Fact]
@@ -226,6 +227,16 @@ namespace geometry3Sharp.Tests
             var sheet = new DMesh3(); foreach (var (x, y) in new[] { (0, 0), (1, 0), (1, 1), (0, 1) }) sheet.AppendVertex(new Vector3d(x, y, 0)); sheet.AppendTriangle(0, 1, 2); sheet.AppendTriangle(0, 2, 3);
             MeshTetrahedralization tm = Run(sheet, 0.05, t => t.FidelityRetries = 0);
             Assert.Equal(MeshTetrahedralization.TetStatus.InputNotFollowed, tm.Status); Assert.True(tm.Fidelity.VolumeError > 1);
+            // a finer try is no better here: the first one, with fewer tets, stays
+            MeshTetrahedralization again = Run(sheet, 0.05, t => t.FidelityRetries = 1);
+            Assert.Equal(1, again.Counts["fidelity_retries"]); Assert.Equal(tm.UsedAlpha, again.UsedAlpha); AssertSameTets(tm.Result, again.Result);
+        }
+
+        [Fact]
+        public void ATargetTetCountIsNotOverriddenByFinerTries()
+        {
+            MeshTetrahedralization tm = Run(Box(new Vector3d(1, 1, 1)), 1e-4, t => t.TargetTetCount = 2000);
+            Assert.Equal(MeshTetrahedralization.TetStatus.InputNotFollowed, tm.Status); Assert.DoesNotContain("fidelity_retries", tm.Counts.Keys);
         }
 
         [Fact]
