@@ -20,6 +20,9 @@ namespace g3
             CancelledTrianglePairs = 0;
             RoundingClean = false;
             UsedBatchedTree = false;
+            LastPlaneNet = null;
+            netCycle = null;
+            netAdded = null;
         }
 
         bool fail(SweepStatus status, string error)
@@ -647,6 +650,10 @@ namespace g3
             return cycle;
         }
 
+        // the last cycle whose flat planes were replaced (ExactMeshPlaneNet), and which of its vertices that made
+        DMesh3 netCycle;
+        bool[] netAdded;
+
         ExactMeshBoolean run_union_boolean(DMesh3 meshA, DMesh3 meshB, bool preserveGroups)
         {
             if (is_cancelled()) {
@@ -654,6 +661,7 @@ namespace g3
                 return null;
             }
             var op = track_boolean(new ExactMeshBoolean(meshA, meshB, ExactMeshBoolean.Operations.Union) {
+                AddedVertices = meshA == netCycle ? netAdded : null,
                 SafeRounding = SafeRounding,
                 StrictRounding = SafeRounding,
                 SimplifyFlatRegions = SimplifyFlatRegions,
@@ -719,8 +727,21 @@ namespace g3
             SweepStatus status;
             string error;
             DMesh3 cycle = build_segment_range_cycle_no_fail_state(verts, tris, path, segStart, segEnd, out cancelledPairs, out status, out error);
-            if (cycle == null)
+            if (cycle == null) {
                 fail(status, error);
+                return null;
+            }
+            // (with groups the cap and wall triangles must stay apart, segment by segment)
+            if (MergePlanes && TrackSegmentGroups == false) {
+                var net = new ExactMeshPlaneNet() { Cancellation = Cancellation };
+                try {
+                    cycle = net.Apply(cycle);
+                } catch (OperationCanceledException) {
+                    fail(SweepStatus.Cancelled, "cancelled");
+                    return null;
+                }
+                LastPlaneNet = net; netCycle = cycle; netAdded = net.AddedVertices;
+            }
             return cycle;
         }
 

@@ -1042,6 +1042,8 @@ namespace g3
         /// The result is the same surface; the triangulation of coplanar clusters differs. The stack walk is not used with it.
         /// </summary>
         internal bool RegionClipping = true;
+        // per vertex of the first mesh: made by the caller inside a flat face (ExactMeshPlaneNet), so SimplifyFlatRegions may remove it like a point of its own. null: none
+        internal bool[] AddedVertices;
 
         // the arrangement of Compute() with this instance's settings (also the one-mesh arrangement of nest_input)
         /// <summary>

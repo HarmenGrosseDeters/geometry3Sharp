@@ -90,6 +90,20 @@ Poses that are not twisted but still differ from a translation by an ulp: each $
 
 If the caller passes a multi-body tool whose shells overlap ($w_M(x) \ge 2$ somewhere), `ExactMeshSweptVolume` first detects `WindingOutsideZeroOneOfInput[0]` in the single-mesh pre-check and resolves the tool once via `ExactMeshBoolean` (`Union`) so $w_M \in \{0, 1\}$ before the cycle is built. This avoids spurious internal faces on overlapping shank/flute primitives. Note that `count_inside_out` samples one triangle per connected component, so a single self-intersecting closed component that has $w = 0$ outside its sampled triangle but a negative-winding ($w = -1$) lobe elsewhere is resolved by `w > 0` (dropping the negative lobe) rather than refused as `InsideOut`.
 
+### 3.6 One Net per Axis-Parallel Plane (`MergePlanes`, internal, off by default)
+
+A sweep along an axis stacks its caps and wall strips in few planes. The arrangement cuts all of them against each other: about $n^2$ pieces for $n$ strips.
+`ExactMeshPlaneNet` replaces the triangles of an axis-parallel plane with at least 16 of them by a triangulation of their sum, each region as often as the triangles
+cover it, counted with their orientation.
+
+**Why the solid does not change.** The old and the new chain lie in the plane and have the same boundary, edge for edge. Their difference is a closed chain in a plane,
+and its winding number is 0 at every point off the plane. So $w$ is the same everywhere off the plane, whatever was rounded inside it: the crossings that the 2D
+triangulation rounds only move edges within the plane, and each input edge is joined to its rounded chain by slivers of the plane. The equality of the boundaries is
+checked with integers; a plane that fails, or gains nothing, keeps its triangles.
+
+New corners are marked, so that the clean-up of flat regions removes them like points of the arrangement. With `TrackSegmentGroups` nothing is merged, because the
+groups need the walls apart. Planes that are not parallel to an axis are left alone: their rounded corners would leave the plane.
+
 ---
 
 ## 4. Normalization, Determinism & Direct Boolean Integration
