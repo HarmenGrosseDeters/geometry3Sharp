@@ -28,6 +28,9 @@ on:
       shards:
         description: 'Number of shards (1 to 8)'
         default: '1'
+      ids:
+        description: 'Only these models besides the canaries (comma list of ids of selfint_models.csv; empty: the sample of count and max_tris)'
+        default: ''
       max_tris:
         description: 'Only models with at most this many triangles'
         default: '500000'
@@ -68,6 +71,7 @@ jobs:
           G_FULL_REASON: ${{ inputs.full_reason }}
           G_QUEUE_OVERRIDE: ${{ inputs.queue_override }}
           GH_TOKEN: ${{ github.token }}
+          G_IDS: ${{ inputs.ids }}
         run: python3 -I guard/tools/dispatch_guard.py
       - id: m
         env:
@@ -75,6 +79,7 @@ jobs:
           SHARDS: ${{ inputs.shards }}
           MAX_TRIS: ${{ inputs.max_tris }}
           TIMEOUT_S: ${{ inputs.timeout_s }}
+          IDS: ${{ inputs.ids }}
         run: |
           python3 - <<'PY'
           import json, os, re, sys
@@ -82,6 +87,8 @@ jobs:
           for name, lo, hi in (("COUNT", 0, 5000), ("SHARDS", 1, 8), ("MAX_TRIS", 12, 1000000), ("TIMEOUT_S", 30, 900)):
               if not re.fullmatch(r"[0-9]{1,7}", e[name]) or not lo <= int(e[name]) <= hi:
                   sys.exit(f"{name.lower()} must be {lo} to {hi}")
+          if not re.fullmatch(r"([0-9]{1,8}(,[0-9]{1,8}){0,199})?", e["IDS"]):
+              sys.exit("ids must be a comma list of model ids (at most 200)")
           with open(e["GITHUB_OUTPUT"], "a") as f:
               f.write("shards=" + json.dumps(list(range(int(e["SHARDS"])))) + "\n")
           PY
@@ -114,14 +121,15 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
           SHARDS: ${{ inputs.shards }}
-          COUNT: ${{ inputs.count }}
+          COUNT: ${{ inputs.ids != '' && '0' || inputs.count }}
+          IDS: ${{ inputs.ids }}
           MAX_TRIS: ${{ inputs.max_tris }}
         run: |
           S=benchmarks/RepairFidelityThingi/thingi_fidelity.py
           : > cases.jsonl
           if [ "$SHARD" = 0 ]; then python3 -I $S plan cases.jsonl --ids 196125,96453; fi
-          if [ "$COUNT" != 0 ]; then
-            python3 -I $S plan sample.jsonl --count "$COUNT" --max-tris "$MAX_TRIS" --shard "$SHARD" --shards "$SHARDS"
+          if [ "$COUNT" != 0 ] || [ -n "$IDS" ]; then
+            python3 -I $S plan sample.jsonl --count "$COUNT" --max-tris "$MAX_TRIS" --ids "$IDS" --shard "$SHARD" --shards "$SHARDS"
             grep -v -E '"id": "(196125|96453)"' sample.jsonl >> cases.jsonl || true
           fi
           python3 -I $S fetch "$RUNNER_TEMP/data" cases.jsonl
