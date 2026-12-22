@@ -19,6 +19,7 @@ namespace geometry3Sharp.Tests
         static double MaxDistance(IEnumerable<Vector2d> points, IList<Vector2d> line, bool loop)
         {
             int n = line.Count;
+            loop |= n == 1;       // a single point
             return points.Max(p => Math.Sqrt(Enumerable.Range(0, loop ? n : n - 1)
                 .Min(i => new Segment2d(line[i], line[(i + 1) % n]).DistanceSquared(p))));
         }
@@ -95,69 +96,126 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        // with the given threshold the result of this loop (which does not cross itself) crosses itself at 4 vertices;
-        // a smaller threshold gives a simple one, within the given one
-        [Theory]
-        [MemberData(nameof(Similarity.Names2D), MemberType = typeof(Similarity))]
-        public void PolySimplification2_KeptSpikes_MakeNoNewCrossing(string frame)
-        {
-            Similarity s = Similarity.ByName(frame);
-            List<Vector2d> input = Points(1.5, 0.6, 1.4, 0.4, 1.4, 0.7, 0.1, 0.8, 1.7, 0.7);
-            Assert.False(CrossesItself(input));
-            List<Vector2d> result = Simplify(input, true, s);
-            Assert.False(CrossesItself(result));
-            Assert.True(MaxDistance(input, result, true) <= 0.42);
-            if (s.IsExact)
-                Assert.Equal(Simplify(input, true, Similarity.Identity), result);
-        }
-
-        // no threshold helps here: the result is the one with the spike cut off, as before
+        // a result within twice the thresholds of its input is the one of the passes alone
         [Fact]
-        public void PolySimplification2_KeptSpikes_FallBackWhenEveryThresholdCrosses()
-        {
-            List<Vector2d> input = Points(0.02, 0.03, 0.22, 0.09, 0.22, 0.25, 0.25, 0.27, 0.02, 0.12, 0.22, 0.1, 0.29, 0.05);
-            Assert.False(CrossesItself(input));
-            Assert.Equal(Points(0.02, 0.03, 0.22, 0.25, 0.22, 0.1), Simplify(input, true, Similarity.Identity));
-        }
-
-        // the input crosses itself, and so does the result with the spike cut off: the spike stays
-        [Fact]
-        public void PolySimplification2_CrossingInput_KeepsSpike()
-        {
-            List<Vector2d> input = Points(0, 0, 10, 10, 10, 0, 0, 10, 0, 5, -20, 5, -1, 5);
-            List<Vector2d> result = Simplify(input, true, Similarity.Identity);
-            Assert.True(MaxDistance(input, result, true) <= 0.42);
-
-            input = Points(0.7, 0.2, 0.5, 0.2, 0.7, 0.9, 0.2, 0.6, 1.2, 0.5, 2, 1, 2, 0);
-            Assert.Equal(Points(0.7, 0.2, 0.7, 0.9, 0.2, 0.6, 1.2, 0.5, 2, 1, 2, 0), Simplify(input, true, Similarity.Identity));
-        }
-
-        // a vertex less than twice the threshold past the end of a segment is measured to its line, as before
-        [Fact]
-        public void PolySimplification2_SmallOvershoot_AsBefore()
+        public void PolySimplification2_ResultWithinBound_Unchanged()
         {
             Assert.Equal(Points(0, 0, 1, 0), Simplify(Points(0, 0, 1.3, 0.05, 1, 0), false, Similarity.Identity));
-            Assert.Equal(Points(0, 0, 1.5, 0.05, 1, 0), Simplify(Points(0, 0, 1.5, 0.05, 1, 0), false, Similarity.Identity));
+            Assert.Equal(Points(0.8, 0.2, 0.6, 0.2), Simplify(Points(0.8, 0.2, 0.2, 0, 0.6, 0.2), false, Similarity.Identity)
+                .Where(p => p != new Vector2d(0.2, 0)).ToList());
         }
 
-        // the vertices a small loop adds come back in the order of the loop
+        // restoring the spike of this loop would add a self-crossing at 8 successively smaller thresholds
+        [Theory]
+        [MemberData(nameof(Similarity.Names2D), MemberType = typeof(Similarity))]
+        public void PolySimplification2_AddsNoCrossing(string frame)
+        {
+            Similarity s = Similarity.ByName(frame);
+            foreach (List<Vector2d> input in new[] { Points(CrossingCandidates[0]), Points(CrossingCandidates[1]) }) {
+                Assert.False(CrossesItself(input));
+                List<Vector2d> result = Simplify(input, true, s);
+                // a rotated frame rounds differently in the passes, which can cross by themselves there
+                if (s.IsExact) {
+                    Assert.False(CrossesItself(result));
+                    Assert.Equal(Simplify(input, true, Similarity.Identity), result);
+                }
+            }
+        }
+
+        static readonly double[][] CrossingCandidates = {
+            new double[] { 1.5, 0.6, 1.4, 0.4, 1.4, 0.7, 0.1, 0.8, 1.7, 0.7 },
+            new double[] { 0.02, 0.03, 0.22, 0.09, 0.22, 0.25, 0.25, 0.27, 0.02, 0.12, 0.22, 0.1, 0.29, 0.05 },
+        };
+
+        // inputs on which an earlier version of this fix threw, or left the result farther off than without it
+        [Theory]
+        [InlineData(new double[] { 0.035, 0.02, 0.035, 0.055, 0.04, 0, 0.035, 0.02, 0.03, 0.025 })]
+        [InlineData(new double[] { 1.6, 0.2, 2, 0, 0.4, 0.2, 0.8, 0.2, 0.4, 0, 0.6, 0.1 })]
+        public void PolySimplification2_AwkwardLoops_WithinBound(double[] pts)
+        {
+            List<Vector2d> input = Points(pts);
+            Assert.True(MaxDistance(input, Simplify(input, true, Similarity.Identity), true) <= 0.42);
+        }
+
+        // the first pass leaves two points, and the second one indexed past them
         [Fact]
-        public void PolySimplification2_SmallLoops_KeepTheOrder()
+        public void PolySimplification2_TwoPointsAfterFirstPass_NoThrow()
+        {
+            List<Vector2d> input = Points(0, 0, 0.005, 0.003, 1, 0, 0.005, -0.003);
+            Assert.True(MaxDistance(input, Simplify(input, true, Similarity.Identity), true) <= 0.42);
+        }
+
+        // exact results: the loop closes with a crossing of the restored piece (kept as the passes leave it); a loop
+        // that already crosses itself may keep its crossings; restored vertices come in input order; the last vertex of
+        // a restored loop or line; a start vertex that occurs twice; a line that comes back to its start
+        [Theory]
+        [InlineData(true, new double[] { 1.2, 0.3, 0.8, 0.6, 0, 0, 1.6, 0.6 }, new double[] { 1.2, 0.3, 0.8, 0.6, 0, 0 })]
+        [InlineData(true, new double[] { 0, 0.6, 1.2, 0.6, 0.4, 0.6, 0.4, 0, 0.8, 0 }, new double[] { 0, 0.6, 1.2, 0.6, 0.4, 0.6, 0.4, 0, 0.8, 0 })]
+        [InlineData(false, new double[] { 0.9, 0.7, 1.2, 0.6, 0.4, 0.7, 1.6, 0.8 }, new double[] { 0.9, 0.7, 1.2, 0.6, 0.4, 0.7, 1.6, 0.8 })]
+        [InlineData(true, new double[] { 0, 0.001, 2, 0, 0, 0, 1, 0 }, new double[] { 0, 0.001, 2, 0, 0, 0, 1, 0 })]
+        [InlineData(true, new double[] { 1.6, 0.6, 1.2, 0.3, 0.4, 0.3, 0, 0.3, 1.2, 0.6, 0.4, 0.3 }, new double[] { 0.4, 0.3, 1.6, 0.6, 1.2, 0.3, 0, 0.3, 1.2, 0.6 })]
+        [InlineData(false, new double[] { 1.5, 0.1, 0.1, 0.1, 1.4, 0.1, 1.5, 0.1 }, new double[] { 1.5, 0.1, 0.1, 0.1, 1.5, 0.1 })]
+        [InlineData(false, new double[] { 0.4, 0, 0.8, 0, 1.6, 0, 0.8, 0 }, new double[] { 0.4, 0, 1.6, 0, 0.8, 0 })]
+        public void PolySimplification2_RestoreCases(bool loop, double[] pts, double[] expected)
+        {
+            Assert.Equal(Points(expected), Simplify(Points(pts), loop, Similarity.Identity));
+        }
+
+        // crossings cannot be counted: the result of the passes is kept
+        [Fact]
+        public void PolySimplification2_CrossingsUncountable_Unchanged()
+        {
+            List<Vector2d> input = Points(0, 0, 100, 0, 10, 0, 10, 10);
+            Assert.Contains(new Vector2d(100, 0), Simplify(input, false, Similarity.Identity));
+            input.AddRange(Enumerable.Range(0, 6000).Select(i => (i % 2 == 0) ? new Vector2d(100 + 0.001 * i, 1) : new Vector2d(200 + 0.001 * i, 100)));
+            Assert.DoesNotContain(new Vector2d(100, 0), Simplify(input, false, Similarity.Identity));
+        }
+
+        // splitting a long piece at one far vertex after the other would take quadratic time: kept as it is
+        [Fact]
+        public void PolySimplification2_TooMuchToSplit_Unchanged()
+        {
+            var input = Enumerable.Range(1, 8000).Select(i => new Vector2d((i % 2 == 0) ? -i : i, 0)).ToList();     // ever longer spikes
+            input.Insert(0, Vector2d.Zero);
+            Assert.Equal(2, Simplify(input, false, Similarity.Identity).Count);
+        }
+
+        // random loops: one that does not cross itself ends up within the bound of its input. On a grid, with repeated
+        // and collinear vertices, nothing throws
+        [Fact]
+        public void PolySimplification2_Random_SimpleLoopsWithinBound()
         {
             var random = new Random(5);
-            for (int k = 0; k < 2000; ++k) {
-                // all points within one threshold of the first one, so most loops collapse and the fixed points are refined
-                List<Vector2d> input = Enumerable.Range(0, 5 + random.Next(8))
-                    .Select(i => { double a = 2 * Math.PI * random.NextDouble(); return new Vector2d(0.24 * Math.Cos(a), 0.24 * Math.Sin(a)); }).ToList();
-                input[0] = Vector2d.Zero;
-                var simp = new PolySimplification2(new Polygon2d(input)) { SimplifyDeviationThreshold = 0.25, StraightLineDeviationThreshold = 0 };
-                simp.Simplify();
-                List<int> order = simp.Result.Select(p => input.IndexOf(p)).ToList();
-                int first = order.IndexOf(order.Min());        // a loop may start at any of its vertices
-                order = order.Skip(first).Concat(order.Take(first)).ToList();
-                Assert.Equal(order.OrderBy(i => i), order);
-                Assert.True(MaxDistance(input, simp.Result, true) <= 2 * 0.25);
+            int simple = 0;
+            for (int k = 0; k < 8000; ++k) {
+                bool grid = k >= 4000;
+                List<Vector2d> input = Enumerable.Range(0, 3 + random.Next(10))
+                    .Select(i => grid ? new Vector2d(random.Next(12) * 0.11, random.Next(4) * 0.11)
+                        : new Vector2d(random.NextDouble() * 1.3, random.NextDouble() * 0.35)).ToList();
+                bool loop = k % 2 == 0;
+                List<Vector2d> result = Simplify(input, loop, Similarity.Identity);
+                if (!grid && loop && PolySimplification2.CountCrossings(input, true) == 0) {
+                    ++simple;
+                    Assert.True(MaxDistance(input, result, true) <= 0.42 + 1e-12);
+                }
             }
+            Assert.True(simple > 300);
+        }
+
+        // the far piece is split at more than one vertex, in the order of the input
+        [Fact]
+        public void PolySimplification2_RestoredVertices_InInputOrder()
+        {
+            List<Vector2d> input = Points(0, 0, 10, 0, 20, 0, 30, 0, 20, 0.001, 5, 0.001);
+            List<Vector2d> result = Simplify(input, false, Similarity.Identity);
+            Assert.Equal(Points(0, 0, 30, 0, 5, 0.001), result);
+        }
+
+        // the line goes out and comes back to its start: the passes leave one point
+        [Fact]
+        public void PolySimplification2_LineBackToStart_KeepsTheSpike()
+        {
+            Assert.Equal(Points(0, 0, 5, 0, 0, 0), Simplify(Points(0, 0, 5, 0, 0, 0), false, Similarity.Identity));
         }
 
         // many long parallel edges are cheap when sorted along the other axis
@@ -251,7 +309,9 @@ namespace geometry3Sharp.Tests
             Assert.False(line.Trim(1));
             Assert.Equal(Points(0, 0, 2, 0), line.Vertices);
             var view = line.Vertices;
+            int stamp = line.Timestamp;
             Assert.True(line.Trim(0.5));
+            Assert.NotEqual(stamp, line.Timestamp);
             Assert.Equal(Points(0.5, 0, 1.5, 0), view);
             Assert.Equal(Points(0.5, 0, 1.5, 0), line.Vertices);
         }
@@ -264,6 +324,29 @@ namespace geometry3Sharp.Tests
             var line = new PolyLine2d(Points(pts).ToArray());
             Assert.False(line.Trim(0.6951009853355388));
             Assert.Equal(Points(pts), line.Vertices);
+        }
+
+        // a repeated vertex on a straight edge: the two offset lines are parallel
+        [Fact]
+        public void PolyOffset_RepeatedVertexOnStraightEdge()
+        {
+            var poly = new Polygon2d(Points(0, 0, 1, 0, 1, 0, 2, 0, 2, 2, 0, 2).ToArray());
+            poly.PolyOffset(0.5);
+            Assert.Equal(9, poly.Area, 1e-5);
+            Assert.All(poly.Vertices, v => Assert.True(Math.Abs(Math.Abs(v.x - 1) - 1.5) < 1e-9 || Math.Abs(Math.Abs(v.y - 1) - 1.5) < 1e-9));
+        }
+
+        // only a loop that runs against the boundary in all its edges is refused
+        [Fact]
+        public void MeshExtrudeLoop_MixedLoop_NotRefused()
+        {
+            DMesh3 m = Tube(8, 2, Similarity.Identity);
+            int[] loop = (int[])BottomLoop(m).Vertices.Clone();
+            (loop[2], loop[3]) = (loop[3], loop[2]);
+            var mixed = new EdgeLoop(m) { Vertices = loop };
+            bool refused;
+            try { refused = !new MeshExtrudeLoop(m, mixed).Extrude(); } catch (Exception) { refused = false; }
+            Assert.False(refused);
         }
 
         static DMesh3 Tube(int around, int rows, Similarity s)

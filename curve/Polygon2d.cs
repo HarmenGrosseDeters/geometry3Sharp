@@ -563,15 +563,20 @@ namespace g3
             // [TODO] possibly can do with half as many normalizes if we do w/ sequential edges,
             //  rather than centering on each v?
             Vector2d[] newv = new Vector2d[vertices.Count];
+            // the nearest neighbours that differ from each vertex (a repeated vertex gives no edge direction), in two
+            // rounds so that a run of equal vertices across the start is complete
+            int N = vertices.Count;
+            Vector2d[] nexts = vertices.ToArray(), prevs = vertices.ToArray();
+            for (int i = 2 * N - 1; i >= 0; --i) {
+                int k = i % N, j = (k + 1) % N;
+                nexts[k] = (vertices[j] != vertices[k]) ? vertices[j] : nexts[j];
+            }
+            for (int i = 0; i < 2 * N; ++i) {
+                int k = i % N, j = (k + N - 1) % N;
+                prevs[k] = (vertices[j] != vertices[k]) ? vertices[j] : prevs[j];
+            }
             for ( int k = 0; k < vertices.Count; ++k ) {
-                Vector2d v = vertices[k];
-                // the nearest neighbours that differ from v: a repeated vertex gives no edge direction
-                int N = vertices.Count;
-                Vector2d next = v, prev = v;
-                for (int j = 1; j < N && next == v; ++j)
-                    next = vertices[(k + j) % N];
-                for (int j = 1; j < N && prev == v; ++j)
-                    prev = vertices[(k + N - j) % N];
+                Vector2d v = vertices[k], next = nexts[k], prev = prevs[k];
                 Vector2d dn = (next - v).Normalized;
                 Vector2d dp = (prev - v).Normalized;
                 Line2d ln = new Line2d(v + dist * dn.Perp, dn);
