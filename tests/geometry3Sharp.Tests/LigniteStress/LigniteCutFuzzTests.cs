@@ -33,20 +33,15 @@ namespace geometry3Sharp.Tests
         {
             var w = World();
             int n = cls == CutClass.Huge ? Math.Min(3, CutsPerClass) : CutsPerClass;
-            int bad = 0, refused = 0, exact = 0, knownFallbacks = 0;
+            int bad = 0, refused = 0, exact = 0;
             foreach (var c in LigniteCutFuzz.Sequence(cls, Seed, n, w)) {
                 var verdict = LigniteCutOracle.Run(w.Store, w.FA.Apply(c));
                 if (verdict.Record != null && verdict.Record.Refused) ++refused; else if (verdict.Record != null && verdict.Record.UsedMode == DigMode.ExactBoolean) ++exact;
                 if (!verdict.Ok) {
-                    // known finding (issue 3000 part 2, filed as its own issue): a cutter face on or within 1e-6 m of a chunk seam plane makes the exact path fall back to the grid
-                    // (seam mismatch or crossings the rounding repair cannot remove). The class is counted and printed, every other violation fails.
-                    bool onlyKnown = cls == CutClass.Seam && verdict.Record != null && verdict.Record.FellBack && verdict.Violations.Count == 1
-                        && (verdict.Record.Reason.Contains("seam mismatch") || verdict.Record.Reason.Contains("crossing pairs after the rounding"));
-                    if (onlyKnown) { ++knownFallbacks; _out.WriteLine("known fall-back: " + verdict); continue; }
                     ++bad; _out.WriteLine(verdict.ToString());
                 }
             }
-            _out.WriteLine($"{cls}: {n} cuts, {exact} exact, {refused} refused, {bad} with violations ({knownFallbacks} of them known fall-backs); seed {Seed}");
+            _out.WriteLine($"{cls}: {n} cuts, {exact} exact, {refused} refused, {bad} with violations; seed {Seed}");
             Assert.Equal(0, bad);
         }
 
@@ -70,6 +65,31 @@ namespace geometry3Sharp.Tests
             Assert.Equal(DigMode.ExactBoolean, rec.UsedMode);
             Assert.True(rec.OneSidedWalls >= 3, "the cut leaves one-sided walls on the seam planes");
             Assert.Null(LigniteCutOracle.CheckIndependent(s, (x, y) => before.CellHeight(x, y), cs, rec.ExactRemovedM3));
+        }
+
+        // #3003, #2904: the first cut lays a wall open in the seam plane, the second takes a part of that wall and of the ground on both sides of the seam. Rule (2c) accepts it; without the
+        // rule it fell back to the grid. The surface of the ground is closed but for the wall that the two cuts laid open
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void ACutThroughAWallThatAnEarlierCutLaidOpen_IsExact(bool rule)
+        {
+            var w = World();
+            w.Store.EnsureExactWorld().AcceptCutOpenWallForTests = rule;
+            var first = SeamFaceCut(w, 0.0);
+            var second = w.FA.Apply(new LigniteCut("seam-again", 20 * 16 + 2.75, 22 * 16 + 0.25, 0.3, 0.7, 0.8, 2, 11, LigniteCutFuzz.GroundAt(w, 20 * 16 + 0.75, 22 * 16 + 0.5) - 3, 9, 1.0));
+            var cutters = new DMesh3();
+            var verdict = LigniteCutOracle.Run(w.Store, first);
+            Assert.True(verdict.Ok, verdict.ToString());
+            new MeshEditor(cutters).AppendMesh(LigniteSurfaceClosure.CutterOf(w.Store, verdict.Record));
+            verdict = LigniteCutOracle.Run(w.Store, second);
+            Assert.False(verdict.Record.Refused, verdict.ToString());
+            Assert.Equal(!rule, verdict.Record.FellBack);
+            if (!rule) { Assert.Contains("seam mismatch", verdict.Record.Reason); return; }
+            Assert.True(verdict.Ok, verdict.ToString());
+            Assert.Equal(DigMode.ExactBoolean, verdict.Record.UsedMode);
+            new MeshEditor(cutters).AppendMesh(LigniteSurfaceClosure.CutterOf(w.Store, verdict.Record));
+            Assert.Null(LigniteSurfaceClosure.Check(w.Store, LigniteCutOracle.RegionOf(w.Store, second), cutters));
         }
 
         // CONSTRUCTED STATE, not reachable by real cuts: the speculative context's overlay holds lower ground along the cutter's in-plane face than the chunks that were built before it. The
@@ -142,16 +162,39 @@ namespace geometry3Sharp.Tests
             Assert.Contains("seam mismatch", verdict.Record.Reason);
         }
 
-        // the near-plane class (cutter face 1e-9 m inside the chunk below the plane) cuts the larger side's wall as well, so it is NOT a one-sided wall: still a fall-back (its own open defect, #3003)
+        // a cutter face beside the seam plane by less than the seam snap (1e-6 m), on either side, is put on the plane: the cut of the plane itself, bit for bit (#3003). Before that the
+        // snap pressed a pocket or a sheet of that thickness onto the seam: crossings or a seam mismatch, and the cut fell back to the grid
         [Theory]
         [InlineData(-1e-12)]
+        [InlineData(1e-12)]
         [InlineData(-1e-9)]
-        public void CutterFaceJustInsideTheChunk_StillFallsBack_OpenDefect(double offset)
+        [InlineData(1e-9)]
+        [InlineData(-9.5e-7)]
+        [InlineData(9.5e-7)]
+        public void CutterFaceBesideTheSeamPlane_WithinTheSnap_IsTheCutOnThePlane(double offset)
         {
-            var w = World();
+            LignitePatchWorld w = World(), on = World();
             var verdict = LigniteCutOracle.Run(w.Store, SeamFaceCut(w, offset));
-            Assert.True(verdict.Record.FellBack, "the near-plane class appears fixed: " + verdict);
-            Assert.Contains("seam mismatch", verdict.Record.Reason);
+            var reference = LigniteCutOracle.Run(on.Store, SeamFaceCut(on, 0.0));
+            Assert.False(verdict.Record.FellBack, verdict.Record.Reason);
+            Assert.Equal(DigMode.ExactBoolean, verdict.Record.UsedMode);
+            Assert.Equal(reference.Record.Py, verdict.Record.Py);
+            Assert.Equal(reference.Record.OneSidedWalls, verdict.Record.OneSidedWalls);
+            Assert.Equal(reference.Record.TrisAfter, verdict.Record.TrisAfter);
+            Assert.Equal(BitConverter.DoubleToInt64Bits(reference.Record.ExactRemovedM3), BitConverter.DoubleToInt64Bits(verdict.Record.ExactRemovedM3));
+            Assert.Equal(on.Store.ExactWorld.TotalTriangles, w.Store.ExactWorld.TotalTriangles);
+        }
+
+        [Fact]
+        public void SeamCoordinate_MovesOnlyWithinTheSnap()
+        {
+            double plane = 22 * ExactDigWorld.ChunkCells + 0.5;
+            foreach (double d in new[] { 0.0, 1e-12, 1e-9, 9.9e-7 })
+                foreach (double p in new[] { plane + d, plane - d }) Assert.Equal(plane, ExactDigWorld.SeamCoordinate(p));
+            Assert.Equal(0.5, ExactDigWorld.SeamCoordinate(0.5 - 1e-9));
+            foreach (double p in new[] { plane + 1.1e-6, plane - 1.1e-6, plane + 1, plane + ExactDigWorld.ChunkCells / 2.0, -0.25, 1e300 })
+                Assert.Equal(BitConverter.DoubleToInt64Bits(p), BitConverter.DoubleToInt64Bits(ExactDigWorld.SeamCoordinate(p)));
+            Assert.True(double.IsNaN(ExactDigWorld.SeamCoordinate(double.NaN)));
         }
 
         // the independent check (no use of the cut's own Boolean): ground before minus ground after, by SurveyReconciliation's Booleans and its prism reference
