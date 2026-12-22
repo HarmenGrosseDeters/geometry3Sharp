@@ -93,6 +93,8 @@ namespace gs
         public double VolumeBefore = double.NaN, VolumeAfter = double.NaN, AreaBefore = double.NaN, AreaAfter = double.NaN;
         /// <summary> with RepairOnRefusal: MeshRobustRepair.ResultVolumeIoU, the volume that the input's winding number solid and the repaired copy share relative to their union (an estimate); NaN for a repair by InputRepair and where the input encloses no volume </summary>
         public double VolumeIoU = double.NaN;
+        /// <summary> with RepairOnRefusal: the input is an open tool of a Difference that may be a cutting surface (OpenShare above RepairOnRefusalMarkOpenShare) and was closed into a solid because the run with it as it is was refused </summary>
+        public bool ClosedSurface;
     }
 
     /// <summary>

@@ -19,16 +19,24 @@ namespace gs
         ///
         /// Why not the repair first: a repair can change a solid that the boolean takes as it is, and on real files that order gave more wrong solids (#1786).
         ///
-        /// An open tool of a Difference that is a surface and not a solid with holes (OpenShare above RepairOnRefusalMaxOpenShare) is not repaired: the closed
-        /// copy would be a solid that the caller did not mean (#1211). It stays the cutting surface that the pipeline takes it for, next to the repaired first input
+        /// An open tool of a Difference may be a cutting surface, and its closed copy a solid that the caller did not mean (#1211). OpenShare decides: up to
+        /// RepairOnRefusalMarkOpenShare it is repaired as a solid with holes; above RepairOnRefusalMaxOpenShare it stays the cutting surface that the pipeline takes it for, next to
+        /// the repaired first input; between them it stays that too, but if that run is refused as well, it is closed into a solid and the result is always marked
+        /// (SolidBooleanInputRepair.ClosedSurface, Report.RepairVolumeNotConfirmed). Give a cutting surface the role Sheet
         /// </summary>
         public bool RepairOnRefusal = false;
 
         /// <summary>
-        /// RepairOnRefusal: an open tool of a Difference whose OpenShare is above this is taken as a cutting surface and not repaired.
-        /// The default lies between a box without one of its six faces (0.2) and an open half sphere (0.5) or a U-shaped sheet (0.33 and more). In [0, 1]; 1 or more: never refused
+        /// RepairOnRefusal: an open tool of a Difference whose OpenShare is above this is taken as a cutting surface and never closed.
+        /// The default lies below an open half sphere (0.5), a U-shaped sheet and a flat one (1); six open web models that are meant as solids have 0.27 to 0.42 (#1786). 1 or more: never refused
         /// </summary>
-        public double RepairOnRefusalMaxOpenShare = 0.25;
+        public double RepairOnRefusalMaxOpenShare = 0.45;
+
+        /// <summary>
+        /// RepairOnRefusal: an open tool of a Difference whose OpenShare is above this (and not above RepairOnRefusalMaxOpenShare) is tried as a cutting surface first, and a
+        /// result with its closed copy is marked. The default lies above a box without one of its six faces (0.2)
+        /// </summary>
+        public double RepairOnRefusalMarkOpenShare = 0.25;
 
         /// <summary>
         /// RepairOnRefusal: Report.RepairVolumeNotConfirmed is set where a repaired copy shares less than this of its volume with its input (SolidBooleanInputRepair.VolumeIoU).
@@ -186,8 +194,11 @@ namespace gs
 
             List<DMesh3> given = Inputs;
             var repairs = new List<SolidBooleanInputRepair>();
+            var surfaces = new List<int>();
             string refused;
-            List<DMesh3> copies = repairAll(given, repairs, out refused);
+            List<DMesh3> copies = repairSolids(given, repairs, surfaces, out refused);
+            if (copies != null && repairs.Count == 0)
+                copies = closeSurfaces(given, copies, repairs, surfaces, out refused);
             long repairMs = clock.ElapsedMilliseconds;
             if (Cancellation.IsCancellationRequested) {
                 s.Change = "cancelled";
@@ -201,32 +212,30 @@ namespace gs
                 return false;
             }
 
-            bool done;
-            refusalRepaired = new bool[given.Count];
-            foreach (SolidBooleanInputRepair r in repairs)
-                refusalRepaired[r.Index] = true;
-            Inputs = copies;
-            conflictLeft = false;
-            solidsRoute = false;
-            try {
-                done = computeRoute0(total);
-                if (!done)
-                    done = conflictRetry(total);
-            } finally {
-                Inputs = given;
-                refusalRepaired = null;
+            bool destroyed, done = runWithCopies(given, copies, repairs, firstStatus, total, out destroyed);
+            string before = "";
+            if (!done && Status == PipelineStatus.OpenInput && surfaces.Count > 0) {
+                // the open tools are no cutting surfaces for the pipeline either: close them too
+                before = "the run with repaired copies of the inputs (" + repairsText(repairs) + ") failed (" + Status + ": " + Error + "); ";
+                clock.Restart();
+                List<DMesh3> closed = closeSurfaces(given, copies, repairs, surfaces, out refused);
+                repairMs += clock.ElapsedMilliseconds;
+                if (closed != null) {
+                    addStageTimes(firstReport, Report);
+                    done = runWithCopies(given, closed, repairs, firstStatus, total, out destroyed);
+                } else if (Cancellation.IsCancellationRequested)
+                    fail(PipelineStatus.Cancelled, "cancelled", total);
+                else
+                    before += refused + "; ";
             }
-            // (as in the other retries: the first run had a boolean result that its rounding left unclean, so an empty one lost its solid. After any other refusal
-            // there was none, and an empty Intersection or Difference can be right)
-            bool destroyed = done && firstStatus == PipelineStatus.BooleanFailed && DestroyedByRetry(given[0], Result);
             if ((done && !destroyed) || Status == PipelineStatus.Cancelled) {
-                s.Change = "the run is done again with repaired copies of the inputs: " + repairsText(repairs);
+                s.Change = before + "the run is done again with repaired copies of the inputs: " + repairsText(repairs);
                 firstRoute.AddRange(route);
                 route = firstRoute;
                 Report.Route = route;
                 Report.RepairedInputs.InsertRange(0, repairs);
                 // (also where it is NaN)
-                Report.RepairVolumeNotConfirmed = done && !repairs.TrueForAll(r => r.VolumeIoU >= RepairOnRefusalMinVolumeIoU);
+                Report.RepairVolumeNotConfirmed = done && !repairs.TrueForAll(r => !r.ClosedSurface && r.VolumeIoU >= RepairOnRefusalMinVolumeIoU);
                 Report.InputTriangles = firstReport.InputTriangles;
                 Report.InputClosed = firstReport.InputClosed;
                 Report.RepairMilliseconds += repairMs;
@@ -235,7 +244,7 @@ namespace gs
                 sheetExtMs += firstExtMs;
                 return done;
             }
-            s.Change = "the run was done again with repaired copies of the inputs (" + repairsText(repairs) + ")" + (destroyed
+            s.Change = before + "the run was done again with repaired copies of the inputs (" + repairsText(repairs) + ")" + (destroyed
                 ? "; its result is empty although the first input is not, so it is rejected and the first refusal is the result"
                 : "; it failed too (" + Status + ": " + Error + "), so the first refusal is the result");
             Result = null;
@@ -255,11 +264,35 @@ namespace gs
             return false;
         }
 
-        // the inputs with every solid repaired on a copy, in repairs what each repair did; null if one is refused or none changes anything (why in refused)
-        List<DMesh3> repairAll(List<DMesh3> given, List<SolidBooleanInputRepair> repairs, out string refused)
+        // the route with the copies in place of the inputs. destroyed: it gave an empty result that is not taken (as in the other retries: the first run had a boolean
+        // result that its rounding left unclean, so an empty one lost its solid. After any other refusal there was none, and an empty Intersection or Difference can be right)
+        bool runWithCopies(List<DMesh3> given, List<DMesh3> copies, List<SolidBooleanInputRepair> repairs, PipelineStatus firstStatus, Stopwatch total, out bool destroyed)
+        {
+            bool done;
+            refusalRepaired = new bool[given.Count];
+            foreach (SolidBooleanInputRepair r in repairs)
+                refusalRepaired[r.Index] = true;
+            Inputs = copies;
+            conflictLeft = false;
+            solidsRoute = false;
+            try {
+                done = computeRoute0(total);
+                if (!done)
+                    done = conflictRetry(total);
+            } finally {
+                Inputs = given;
+                refusalRepaired = null;
+            }
+            destroyed = done && firstStatus == PipelineStatus.BooleanFailed && DestroyedByRetry(given[0], Result);
+            return done;
+        }
+
+        // the inputs with every solid repaired on a copy, in repairs what each repair did, in surfaces the open tools of a Difference that may be cutting surfaces (OpenShare
+        // between the two limits) and are left as they are; null if a repair is refused or nothing is left to repair (why in refused)
+        List<DMesh3> repairSolids(List<DMesh3> given, List<SolidBooleanInputRepair> repairs, List<int> surfaces, out string refused)
         {
             refused = null;
-            string surfaces = "";
+            string kept = "";
             var copies = new List<DMesh3>(given);
             for (int i = 0; i < given.Count; ++i) {
                 if (statedSheet(i))
@@ -267,35 +300,70 @@ namespace gs
                 if (Operation == ExactMeshBoolean.Operations.Difference && i > 0 && !ExactMeshBoolean.IsWindingClosed(given[i])) {
                     double open = OpenShare(given[i]);
                     if (open > RepairOnRefusalMaxOpenShare) {
-                        surfaces += "; input " + i + " is a tool of the Difference and looks like a cutting surface, not like a solid with holes (caps over its boundary would have "
+                        kept += "; input " + i + " is a tool of the Difference and looks like a cutting surface, not like a solid with holes (caps over its boundary would have "
                             + open.ToString("G3", CultureInfo.InvariantCulture) + " of its area, RepairOnRefusalMaxOpenShare is " + RepairOnRefusalMaxOpenShare.ToString("G3", CultureInfo.InvariantCulture) + "): it is not repaired";
                         continue;
                     }
+                    if (open > RepairOnRefusalMarkOpenShare) {
+                        surfaces.Add(i);
+                        continue;
+                    }
                 }
-                var clock = Stopwatch.StartNew();
-                var robust = new MeshRobustRepair(new DMesh3(given[i])) { MeasureResultVolumeIoU = true, CancelF = () => Cancellation.IsCancellationRequested };
-                RobustRepairSetupForTests?.Invoke(robust);
-                bool ok = robust.Apply();
-                if (Cancellation.IsCancellationRequested)
-                    return null;
-                if (!ok || robust.Mesh.TriangleCount == 0) {
-                    refused = "MeshRobustRepair refused input " + i + " (" + (robust.ResultReason != "" ? robust.ResultReason : "no triangles left") + ")" + surfaces;
+                if (!repairInput(given, copies, repairs, i, false, out refused)) {
+                    refused += kept;
                     return null;
                 }
-                if (robust.ResultPath == MeshRobustRepair.ResultPaths.PassThrough)
-                    continue;
-                var r = new SolidBooleanInputRepair { Index = i, Method = "MeshRobustRepair", RepairPath = robust.ResultPath, VolumeIoU = robust.ResultVolumeIoU, TrianglesBefore = given[i].TriangleCount, TrianglesAfter = robust.Mesh.TriangleCount };
-                MeasureInput(given[i], out r.VolumeBefore, out r.AreaBefore);
-                MeasureInput(robust.Mesh, out r.VolumeAfter, out r.AreaAfter);
-                r.Milliseconds = clock.ElapsedMilliseconds;
-                repairs.Add(r);
-                copies[i] = robust.Mesh;
             }
-            if (repairs.Count == 0) {
-                refused = "the repair finds nothing to repair in the inputs" + surfaces;
+            if (repairs.Count == 0 && surfaces.Count == 0) {
+                refused = "the repair finds nothing to repair in the inputs" + kept;
                 return null;
             }
             return copies;
+        }
+
+        // the copies with the surfaces closed too; null if a repair is refused or changes none of them
+        List<DMesh3> closeSurfaces(List<DMesh3> given, List<DMesh3> copies, List<SolidBooleanInputRepair> repairs, List<int> surfaces, out string refused)
+        {
+            refused = null;
+            var closed = new List<DMesh3>(copies);
+            int n = repairs.Count;
+            foreach (int i in surfaces)
+                if (!repairInput(given, closed, repairs, i, true, out refused)) {
+                    repairs.RemoveRange(n, repairs.Count - n);
+                    return null;
+                }
+            surfaces.Clear();
+            if (repairs.Count == n) {
+                refused = "the repair finds nothing to repair in the inputs";
+                return null;
+            }
+            repairs.Sort((x, y) => x.Index.CompareTo(y.Index));
+            return closed;
+        }
+
+        // input i repaired into copies[i], with an entry in repairs if the repair changed it; false if the repair is refused or cancelled
+        bool repairInput(List<DMesh3> given, List<DMesh3> copies, List<SolidBooleanInputRepair> repairs, int i, bool surface, out string refused)
+        {
+            refused = null;
+            var clock = Stopwatch.StartNew();
+            var robust = new MeshRobustRepair(new DMesh3(given[i])) { MeasureResultVolumeIoU = true, CancelF = () => Cancellation.IsCancellationRequested };
+            RobustRepairSetupForTests?.Invoke(robust);
+            bool ok = robust.Apply();
+            if (Cancellation.IsCancellationRequested)
+                return false;
+            if (!ok || robust.Mesh.TriangleCount == 0) {
+                refused = "MeshRobustRepair refused input " + i + " (" + (robust.ResultReason != "" ? robust.ResultReason : "no triangles left") + ")";
+                return false;
+            }
+            if (robust.ResultPath == MeshRobustRepair.ResultPaths.PassThrough)
+                return true;
+            var r = new SolidBooleanInputRepair { Index = i, Method = "MeshRobustRepair", RepairPath = robust.ResultPath, VolumeIoU = robust.ResultVolumeIoU, ClosedSurface = surface, TrianglesBefore = given[i].TriangleCount, TrianglesAfter = robust.Mesh.TriangleCount };
+            MeasureInput(given[i], out r.VolumeBefore, out r.AreaBefore);
+            MeasureInput(robust.Mesh, out r.VolumeAfter, out r.AreaAfter);
+            r.Milliseconds = clock.ElapsedMilliseconds;
+            repairs.Add(r);
+            copies[i] = robust.Mesh;
+            return true;
         }
 
         static string repairsText(List<SolidBooleanInputRepair> repairs)
@@ -303,7 +371,8 @@ namespace gs
             var parts = new List<string>();
             foreach (SolidBooleanInputRepair r in repairs)
                 parts.Add("input " + r.Index + " by " + r.RepairPath + ", " + r.TrianglesBefore + " -> " + r.TrianglesAfter + " triangles, volume "
-                    + r.VolumeBefore.ToString("G6", CultureInfo.InvariantCulture) + " -> " + r.VolumeAfter.ToString("G6", CultureInfo.InvariantCulture) + ", volume IoU " + r.VolumeIoU.ToString("G4", CultureInfo.InvariantCulture));
+                    + r.VolumeBefore.ToString("G6", CultureInfo.InvariantCulture) + " -> " + r.VolumeAfter.ToString("G6", CultureInfo.InvariantCulture) + ", volume IoU " + r.VolumeIoU.ToString("G4", CultureInfo.InvariantCulture)
+                    + (r.ClosedSurface ? ", an open tool that may be a cutting surface, closed into a solid" : ""));
             return string.Join("; ", parts);
         }
     }

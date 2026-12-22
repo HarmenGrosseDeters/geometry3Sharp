@@ -459,6 +459,10 @@ namespace gs
                 invalidOptionTag = "RepairOnRefusalMaxOpenShare";
                 return fail(PipelineStatus.InvalidInput, "RepairOnRefusalMaxOpenShare must not be negative or NaN", total);
             }
+            if (!(RepairOnRefusalMarkOpenShare >= 0)) {
+                invalidOptionTag = "RepairOnRefusalMarkOpenShare";
+                return fail(PipelineStatus.InvalidInput, "RepairOnRefusalMarkOpenShare must not be negative or NaN", total);
+            }
             if (ThinInputs < ThinInputModes.Keep || ThinInputs > ThinInputModes.Refuse) {
                 invalidOptionTag = "ThinInputs";
                 return fail(PipelineStatus.InvalidInput, "ThinInputs is not a defined value", total);

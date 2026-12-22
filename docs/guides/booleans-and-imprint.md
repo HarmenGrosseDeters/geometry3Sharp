@@ -677,7 +677,10 @@ if (pipeline.Compute() && pipeline.Report.RepairedInputs.Count > 0)
 - **What it reports:** the step `RepairOnRefusal` in `Report.Route` holds the first refusal and what was done; `Report.RepairedInputs` holds the stage that gave each copy (`RepairPath`) and its volume, area and triangle count before and after. `Solidify` and `AlphaWrap` remesh the whole surface.
 - **Check `Report.RepairVolumeNotConfirmed`:** it is set when a repaired copy shares less than `RepairOnRefusalMinVolumeIoU` (0.99) of its volume with its input (`VolumeIoU` per input), or when that cannot be measured. The repair may have lost a thin wall or filled a gap, so look at the result. It is a mark, not a refusal, and it can also mark a right result.
 - **If the repair does not help,** `Status` and `Error` are those of the first refusal, and the route step says why.
-- **Cutting surfaces are not repaired.** Closing an open tool of a Difference can make a solid that nobody meant. A tool whose `OpenShare` (caps over its boundary relative to its area) is above `RepairOnRefusalMaxOpenShare` (0.25) stays a sheet, and so does one with the role `Sheet`. A box without one face has 0.2, an open half sphere 0.5.
+- **Open tools of a Difference:** closing one can make a solid that nobody meant, so its `OpenShare` (caps over its boundary relative to its area) decides. A box without one face has 0.2, an open half sphere 0.5, a flat sheet 1.
+  - Up to `RepairOnRefusalMarkOpenShare` (0.25) it is repaired like the other inputs.
+  - Up to `RepairOnRefusalMaxOpenShare` (0.45) it is tried as a cutting surface first. If that is refused, it is closed, `ClosedSurface` is set for it, and the result is always marked with `RepairVolumeNotConfirmed`.
+  - Above that, or with the role `Sheet`, it is never closed.
 - **It is a guess about the input.** The share of a deep open channel can be below the limit. State the role `Sheet` where you know it, or add `Verification = NoInventedSurface`, which compares the result with the inputs as given.
 
 ### The Grid Step (`AutomaticSteps`)
