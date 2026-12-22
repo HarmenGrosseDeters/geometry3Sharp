@@ -528,6 +528,12 @@ namespace g3
             if (ContinuousPathCcdOptions != null)
                 sweep.Options = ContinuousPathCcdOptions;
             MeshSweepStatus st = sweep.Compute();
+            // the conservative sweep may report a contact of a near-touching pair (slivers) at time 0 of any motion (#2708): certify
+            // it exactly. NoCollision of the first sweep is a proof; IterationLimit stays a contact; exactness needs MinSeparation == 0.
+            if (st == MeshSweepStatus.Collision && sweep.Options.MinSeparation == 0) {
+                sweep.ExactCertification = true;
+                st = sweep.Compute();
+            }
             contactTime = (st == MeshSweepStatus.NoCollision) ? double.PositiveInfinity : sweep.EarliestTimeOfImpact;
             return st;
         }

@@ -2246,6 +2246,36 @@ namespace geometry3Sharp.Tests
         }
 
         /// <summary>
+        /// Merge candidates (act 1) that only the merge band of a node can deliver: the query's disk is larger than every indexed one, so
+        /// Rule 3a cannot subsume. A query without an inner interval merges with windows that have one (the band of all near windows, not
+        /// of those without inner intervals), and a disk radius up to 1e-11 of the scale is "near" (#2946, mutants R2 and R3)
+        /// </summary>
+        [Theory]
+        [InlineData(0.2, 0.8, 0.0, 1e-13)]       // indexed windows with an inner interval, query without one
+        [InlineData(1.0, 0.0, 1e-11, 1.1e-11)]   // radii between 1e-12 and 1e-11 of the scale (1 + |Cy| = 2)
+        public void BvhQuery_NearWindows_AreMergeCandidates(double i0, double i1, double r, double queryR)
+        {
+            var rows = BvhRows(70, i => new double[] { 1, 1.0, 2.0, 0.0, -1.0, r, 0.0, 1.0, i0, i1, 0 });
+            var q = new double[] { 1, 1.0, 2.0, 0.0, -1.0, queryR, 0.0, 1.0, 1.0, 0.0, 0 };
+            var hits = ExactMeshGeodesicDistance.HitsForTests(rows, q, 0.0, 1.0, true, out int nodes);
+            Assert.True(nodes > 0);
+            for (int i = 0; i < 65; ++i) Assert.True(BvhHitsActs(hits, i).Any(a => (a & 1) != 0), $"window {i}: no merge candidate");
+        }
+
+        /// <summary> Rule 3b candidates (act 8) with an infinite SigHi, on the query or on every indexed window (#2946, mutants N1 and N3) </summary>
+        [Theory]
+        [InlineData(1.0, 2.0, 1.0, double.PositiveInfinity)]
+        [InlineData(5.0, double.PositiveInfinity, 3.0, 4.0)]
+        public void BvhQuery_InfiniteSigHi_KeepsSupersedeCandidates(double sigLo, double sigHi, double querySigLo, double querySigHi)
+        {
+            var rows = BvhRows(70, i => new double[] { 1, sigLo, sigHi, 0.0, -1.0, 0.25, 0.0, 1.0, 1.0, 0.0, 0 });
+            var q = new double[] { 1, querySigLo, querySigHi, 0.0, -1.0, 0.25, 0.0, 1.0, 1.0, 0.0, 0 };
+            var hits = ExactMeshGeodesicDistance.HitsForTests(rows, q, 0.0, 1.0, true, out int nodes);
+            Assert.True(nodes > 0);
+            for (int i = 0; i < 65; ++i) Assert.True(BvhHitsActs(hits, i).Any(a => (a & 8) != 0), $"window {i}: no Rule 3b candidate");
+        }
+
+        /// <summary>
         /// Random mixed windows (inner intervals, infinite SigHi, tiny radii, spread SigHi): every node, inner ones included, equals its
         /// recomputation from the raw windows. Kills a MergeNode that takes a bound from one child only (InMinSigHi, MaxSigLo, near bands).
         /// </summary>

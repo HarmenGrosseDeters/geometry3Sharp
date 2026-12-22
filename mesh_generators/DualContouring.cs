@@ -126,6 +126,11 @@ namespace g3
         /// <summary> sparse mode: field value at grid node (i,j,k). Called once per node. Must be thread-safe if ParallelCompute. </summary>
         public Func<Vector3i, double> NodeValueF = null;
         /// <summary>
+        /// (internal) NodeValueF is a thread-safe lookup of values the caller already holds: the unrefined sparse grid calls
+        /// it each time and keeps no second copy (the inserts of millions of nodes contended on one dictionary, #3201)
+        /// </summary>
+        internal bool NodeValuesAreStored = false;
+        /// <summary>
         /// Optional unpropagated field value for coarse sparse nodes when NodeValueF may return canonical
         /// sign sentinels (WindingNumberOctree open propagation); identical to NodeValueF when null.
         /// </summary>
@@ -466,7 +471,7 @@ namespace g3
                 }
             };
             if (ParallelCompute)
-                gParallel.ForEach(Interval1i.Range(NC), compute_hermite);
+                gParallel.ForIndex(NC, compute_hermite);
             else
                 for (int ci = 0; ci < NC; ++ci) compute_hermite(ci);
             phase("hermite");
@@ -1043,6 +1048,8 @@ namespace g3
         {
             if (sparse == false)
                 return grid_value(n.x + NI * (n.y + NJ * n.z));
+            if (NodeValuesAreStored && F == 1)
+                return store_value(NodeValueF(n));
             long key = node_key(n);
             double value;
             if (sparseValues.TryGetValue(key, out value) == false) {
@@ -1830,7 +1837,7 @@ namespace g3
                     }
                 };
                 if (ParallelCompute)
-                    gParallel.ForEach(Interval1i.Range(batch.Count), eval_corners);
+                    gParallel.ForIndex(batch.Count, eval_corners);
                 else
                     for (int idx = 0; idx < batch.Count; ++idx) eval_corners(idx);
 
@@ -1917,7 +1924,7 @@ namespace g3
                     }
                 };
                 if (ParallelCompute)
-                    gParallel.ForEach(Interval1i.Range(list.Count), test);
+                    gParallel.ForIndex(list.Count, test);
                 else
                     for (int i = 0; i < list.Count; ++i) test(i);
             }
@@ -2204,12 +2211,13 @@ namespace g3
         public bool SelfIntersectionFree;
         /// <summary> rounds of the self-intersection resolve (each moves the vertices of the intersecting pairs) </summary>
         internal int MaxResolveRounds = 10;
+        /// <summary> (tests) the last resolve built a tree of its mesh </summary>
+        internal bool ResolveBuiltTree;
 
         // returns the time spent in the diagnostics (ms)
         long resolve_self_intersections(Func<int, Vector3d> fallback, Func<int, Vector3d> lastResort)
         {
             long diagnosticMs = 0;
-            var tree = new DMeshAABBTree3(Mesh, true);
             // only triangles the envelope criterion does not cover can intersect (a covered triangle lies in the
             // envelope of its grid edge, and the envelopes of different edges are disjoint): check those against all
             HashSet<int> candidates = new HashSet<int>();
@@ -2217,6 +2225,10 @@ namespace g3
                 if (coveredTriangles.Contains(t) == false)
                     candidates.Add(t);
             CheckedTriangles = candidates.Count;
+            // nothing to check (every triangle is covered): no tree is needed. It is built serially and cost about a fifth
+            // of a MeshOffset run with millions of triangles (#3201)
+            var tree = (candidates.Count > 0 || Diagnostics != null) ? new DMeshAABBTree3(Mesh, true) : null;
+            ResolveBuiltTree = tree != null;
             var moves = new Dictionary<int, int>();
             for (int round = 0; round < MaxResolveRounds; ++round) {
                 var moving = new HashSet<int>();
@@ -2224,7 +2236,7 @@ namespace g3
                 object lockObj = new object();
                 int[] cand = new int[candidates.Count];
                 candidates.CopyTo(cand);
-                gParallel.ForEach(Interval1i.Range(cand.Length), (k) => {
+                gParallel.ForIndex(cand.Length, (k) => {
                     int ta = cand[k];
                     Index3i ia = Mesh.GetTriangle(ta);
                     Triangle3d A = new Triangle3d(Mesh.GetVertex(ia.a), Mesh.GetVertex(ia.b), Mesh.GetVertex(ia.c));

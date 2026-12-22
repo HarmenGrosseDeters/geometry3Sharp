@@ -36,21 +36,22 @@ namespace geometry3Sharp.Tests
             return peak;
         }
 
-        [Theory]
-        [InlineData(5, 0.33)]
-        [InlineData(6, 0.33)]
-        [InlineData(8, 0.33)]
-        [InlineData(10, 0.2)]
-        [InlineData(11, 0.2)]
-        [InlineData(13, 0.2)]
-        public void JitteredBox_NoDegenerateTriangleAtAnyPass(int n, double tf)
+        // one case per grid size and seed, so that no single test carries all six seeds (#1928)
+        public static TheoryData<int, double, int> JitteredBoxCases()
         {
-            int total = 0;
-            for (int seed = 1; seed <= 6; ++seed) {
-                DMesh3 input = Input(n, 0.2, 1000 * n + seed);
-                total += Run(input, tf / (n - 1), 0.2, out DMesh3 _);
-            }
-            Assert.Equal(0, total);
+            var data = new TheoryData<int, double, int>();
+            foreach (var (n, tf) in new[] { (5, 0.33), (6, 0.33), (8, 0.33), (10, 0.2), (11, 0.2), (13, 0.2) })
+                for (int seed = 1; seed <= 6; ++seed)
+                    data.Add(n, tf, seed);
+            return data;
+        }
+
+        [Theory]
+        [MemberData(nameof(JitteredBoxCases))]
+        public void JitteredBox_NoDegenerateTriangleAtAnyPass(int n, double tf, int seed)
+        {
+            DMesh3 input = Input(n, 0.2, 1000 * n + seed);
+            Assert.Equal(0, Run(input, tf / (n - 1), 0.2, out DMesh3 _));
         }
 
         [Fact]
