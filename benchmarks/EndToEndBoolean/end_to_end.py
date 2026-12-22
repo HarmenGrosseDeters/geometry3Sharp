@@ -16,7 +16,8 @@ TOOL = os.environ.get("E2E_TOOL", os.path.join(HERE, "bin/Release/net10.0/EndToE
 SEED = 20261222
 POSES = ["random", "flush", "near"]
 OPS = ["Union", "Intersection", "Difference"]
-OURS = ["exact", "pipeline", "pipeline_repair", "repair"]
+OURS = ["exact", "pipeline", "pipeline_repair", "repair", "repair_raw"]      # (repair_raw: with MeshRobustRepair.RawInputReference)
+ONLY = [x for x in os.environ.get("E2E_PATHS", "").split(",") if x]             # only these paths (empty: all)
 WRONG = 0.01          # share of the judged volume (of A u B) on the wrong side: a wrong solid
 POINTS = 20000
 
@@ -177,10 +178,11 @@ def case(A, B, pose, q, t, timeout, fix):
         row["prepare"] = json.loads(p.stdout.strip().splitlines()[-1])
         if "read" in row["prepare"]: return row
         truth = Truth(read_off(os.path.join(work, "A.off")), read_off(os.path.join(work, "B.off"))); row["truth"] = truth.info
-        paths = {x: ours(work, x, timeout) for x in OURS}
-        paths["manifold"] = manifold(work, "manifold", "%s.off", timeout)
-        if fix: paths["meshfix_manifold"] = meshfix(work, fix, timeout)
-        if os.path.exists(os.path.join(work, "A_repaired.off")): paths["repair_manifold"] = manifold(work, "repair_manifold", "%s_repaired.off", timeout)
+        paths = {x: ours(work, x, timeout) for x in OURS if not ONLY or x in ONLY}
+        if not ONLY: paths["manifold"] = manifold(work, "manifold", "%s.off", timeout)
+        if fix and not ONLY: paths["meshfix_manifold"] = meshfix(work, fix, timeout)
+        if ONLY: pass
+        elif os.path.exists(os.path.join(work, "A_repaired.off")): paths["repair_manifold"] = manifold(work, "repair_manifold", "%s_repaired.off", timeout)
         else: paths["repair_manifold"] = {o: {"status": paths["repair"].get(o, {}).get("status", "refused"), "why": "repair"} for o in OPS}
         files = [os.path.join(work, f"{x}_{o}.off") for x in paths for o in OPS if os.path.exists(os.path.join(work, f"{x}_{o}.off"))]
         chk = {}

@@ -114,10 +114,10 @@ static class Program
         DMesh3 A = StandardMeshReader.ReadMesh(Path.Combine(dir, "A.off")), B = StandardMeshReader.ReadMesh(Path.Combine(dir, "B.off"));
         var row = new Dictionary<string, object> { ["path"] = path };
         var sw = Stopwatch.StartNew();
-        if (path == "repair") {
+        if (path == "repair" || path == "repair_raw") {
             DMesh3[] r = new DMesh3[2];
             for (int i = 0; i < 2; ++i) {
-                var rep = new MeshRobustRepair(new DMesh3(i == 0 ? A : B));
+                var rep = new MeshRobustRepair(new DMesh3(i == 0 ? A : B)) { RawInputReference = path == "repair_raw" };
                 bool ok = false;
                 try { ok = rep.Apply(); } catch (Exception e) { row["exception"] = e.GetType().Name; }
                 row["repair_" + "AB"[i]] = ok ? rep.ResultPath.ToString() : "refused: " + rep.ResultReason;
@@ -130,7 +130,8 @@ static class Program
                 return 0;
             }
             A = r[0]; B = r[1];
-            WriteOff(A, Path.Combine(dir, "A_repaired.off")); WriteOff(B, Path.Combine(dir, "B_repaired.off"));   // (for the path repair_manifold)
+            if (path == "repair") WriteOff(A, Path.Combine(dir, "A_repaired.off"));
+            if (path == "repair") WriteOff(B, Path.Combine(dir, "B_repaired.off"));   // (for the path repair_manifold)
             sw.Restart();
         }
         foreach (var op in Ops) {

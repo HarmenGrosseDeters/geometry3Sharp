@@ -28,6 +28,9 @@ on:
       trace_ids:
         description: 'Model ids (a,b,c): trace the repair of these models instead of the pairs (use pairs 1, shards 1)'
         default: ''
+      paths:
+        description: 'Only these paths with commas, eg repair,repair_raw (empty: all, with the black boxes)'
+        default: ''
       timeout_s:
         description: 'Timeout per path and pair in seconds'
         default: '120'
@@ -141,6 +144,7 @@ jobs:
       - name: Run (every row is printed to the log)
         if: inputs.trace_ids == ''
         env:
+          E2E_PATHS: ${{ inputs.paths }}
           TIMEOUT_S: ${{ inputs.timeout_s }}
           SHARD: ${{ matrix.shard }}
         run: python3 benchmarks/EndToEndBoolean/end_to_end.py run "$RUNNER_TEMP/data" cases.jsonl "rows-$SHARD.jsonl" --timeout "$TIMEOUT_S" --meshfix "$MESHFIX_BIN"
