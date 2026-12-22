@@ -1544,7 +1544,7 @@ namespace LigniteDesktop
                             zmin = Math.Min(zmin, za); zmax = Math.Max(zmax, za);
                             if (q > 0) { var b = Vector2.Lerp(Pos, st.Pivot, (float)(q - 1) / nn); gmax = Math.Max(gmax, Math.Atan(Math.Abs(za - store.SampleHeight(b.X, b.Y)) / Math.Max(1e-6, dist / nn)) * 180.0 / Math.PI); }
                         }
-                        directFail = FormattableString.Invariant($"no path within the grade limit; stand z {Z:F1}, pivot ground {zp:F1}, line ground {zmin:F1}..{zmax:F1}, steepest 2 m step {gmax:F1} deg");
+                        directFail = FormattableString.Invariant($"no path within the grade limit; pivot ground {zp - Z:+0.0;-0.0} m, line ground {zmin - Z:+0.0;-0.0}..{zmax - Z:+0.0;-0.0} m from the stand, steepest 2 m step {gmax:F1} deg");
                         return (null, 0.0);
                     }
                     using (SimPerfCensus.Measure("GradeStand"))
