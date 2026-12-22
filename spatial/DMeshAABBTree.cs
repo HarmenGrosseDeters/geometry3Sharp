@@ -138,6 +138,8 @@ namespace g3
             mesh_timestamp = mesh.ShapeTimestamp;
             exact_winding_cache_timestamp = -1;
             exact_winding_cache = null;
+            fast_winding_cache_timestamp = -1;          // (a rebuild renumbers the boxes: the caches per box are stale)
+            fast_winding_bound_cache_timestamp = -1;
             box_eps = ComputeBoxPadding(mesh.TriangleCount == 0 ? Vector3d.Zero : box_centers[root_index],
                                         mesh.TriangleCount == 0 ? Vector3d.Zero : box_extents[root_index]);
         }
@@ -2851,7 +2853,8 @@ namespace g3
         double fast_winding_number_with_bound_core(Vector3d p, double iso, out double certifiedWinding, out double bound, out int splitRounds)
         {
             splitRounds = 0;
-            if (fast_winding_flat == null || fast_winding_bound_cache == null
+            // (flat arrays with padded boxes, built below FWNBeta sqrt 3 and kept after a change of FWNBeta: no bound, FastWindingNumber's value)
+            if (fast_winding_flat == null || fast_winding_flat_padded || fast_winding_bound_cache == null
                 || !(FWNBeta >= 2.0) || double.IsInfinity(FWNBeta) || FWNApproxOrder != 2
                 || box_centers.size == 0 || root_index < 0) {
                 double wf = FastWindingNumber(p);

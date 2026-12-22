@@ -207,7 +207,7 @@ namespace geometry3Sharp.Tests
             var corners = new System.Collections.Generic.List<Vector3d>();
             var boxes = new DMeshAABBTree3(m, true);
             boxes.DoTraversal(new DMeshAABBTree3.TreeTraversal() {
-                NextBoxF = (box, depth) => {
+                NextBoxDF = (box, depth) => {
                     for (int k = 0; k < 8; ++k) {
                         Vector3d c = box.Corner(k), o = c - box.Center;
                         corners.Add(c);
@@ -230,6 +230,38 @@ namespace geometry3Sharp.Tests
                     }
                 }
             }
+        }
+
+        // (#2429) the bound traversal reads the same flat arrays: with boxes padded at build (beta below sqrt 3) it gives the value of
+        // FastWindingNumber and no bound
+        [Fact]
+        public void BoundAfterBetaRaised_ValueOfFastWindingNumber_NoBound()
+        {
+            DMesh3 m = Stack(3, 4);
+            var tree = new DMeshAABBTree3(m, true) { FWNBeta = 1.0 };
+            tree.FastWindingNumber(Vector3d.Zero);
+            tree.FWNBeta = 2.0;
+            tree.EnsureFastWindingBoundCache();
+            foreach (Vector3d p in Points(m, 200)) {
+                double v = tree.FastWindingNumberWithBound(p, 0.5, out double certified, out double bound);
+                Assert.True(Same(v, tree.FastWindingNumber(p)) && Same(v, certified), $"at {p}");
+                Assert.Equal(double.PositiveInfinity, bound);
+            }
+        }
+
+        [Fact]
+        public void BuildAgain_WindingCacheIsRebuilt()
+        {
+            DMesh3 m = Stack();
+            var tree = new DMeshAABBTree3(m, true);
+            Vector3d[] pts = Points(m, 300);
+            tree.FastWindingNumber(pts[0]);
+            tree.TopDownLeafMaxTriCount = 10;
+            tree.Build();
+            var fresh = new DMeshAABBTree3(m, false) { TopDownLeafMaxTriCount = 10 };
+            fresh.Build();
+            foreach (Vector3d p in pts)
+                Assert.True(Same(fresh.FastWindingNumber(p), tree.FastWindingNumber(p)), $"at {p}");
         }
 
         [Fact]
