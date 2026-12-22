@@ -17,6 +17,11 @@ Checks:
    PlanInsert's walk reads only cells it adds to Plan.Reads. Reported as `assumptions`.
    Modeling boundary: AssignInsertIds runs serially before Phase 4 and assigns disjoint NewIds
    per insertion; this model verifies disjointness over pre-existing cell IDs.
+   A gate postponed by the narrow-passage guard is a REQUEUE gate of this model (kept, writes nothing); the guard's own queries
+   read the input only, and alpha_at the cells g.C and g.N, so the evaluation read set is unchanged.
+   The guard's anchor array is per cell like label: a carving writes anchor[g.C] with label[g.C], an evaluation reads anchor[g.N].
+   Narrow-passage queue keys (postponed_key_obligations): the key -1 / Phi is below every ordinary key and keeps the order of Phi,
+   and a round popped in heap order never holds an ordinary and a postponed gate (mutant: without the put-back it can).
 3. Binary64 guard replays: the constants FastFacetMin/FastFacetMax/FastW2Min are read from the C# source; each replay
    shows a witness at which the unscaled expression overflows/underflows AND the code's fast-path guard (mirrored from
    the pinned FacetCircumcenter / SafeHypot spans) rejects it. They do not execute the scaled arithmetic (the C# tests do).
@@ -34,11 +39,16 @@ WRAP_ANCHORS = [
     ('static bool bit_is_set(ulong[] bits, int c)', '// body(k) for k in [0, count):',
      '750b634f361fe681950532a8887f5e9b2d353a3edac7ef30ee1b61cd43789ee6'),
     ('for (int k = 0; k < window && gates.Count > 0; ++k)', 'if (roundGates.Count == 0)',
-     'a724dbcbc3a4002bca1332d02d8889ae9c442ec4587352a869933a4c179cd8ab'),
+     '324fed6884294c8fd98c1284a18282c95697b9f203b4c8cf70c1c3d3ef0833c0'),
+    # (the postponed key: computed and recognized in the serial loop and in evaluate)
+    ('// (traversable: only such gates are queued.', '// (rejected: too close to a vertex',
+     '6e668297f6b8b5612103d41939d9e364a302b8ce5f856a64e0686b7cfe343f2c'),
+    ('void evaluate(RoundGate g, uint walkSeed)', '// (tests) called by the narrow-passage guard',
+     'cdd16e21a91aa08289ce4f262fa70b12e0a6f6bf4c110660a46ee581cae27e08'),
     ('ulong[] markBits = roundMarkBits;', "// (the evaluation's wall time,",
-     '536fd2eca3f260441c2ad774f06fc6c1da8a456067e8bf67629cab05a6cdb6a0'),
+     'c708d47be14471be9451c7fdc25143d4d1755cab7e82b77df6afe2845d202bc4'),
     ('void apply_gate(RoundGate g)', '// the gates the serial loop pushes',
-     'dc031b18b52838b20f7608e2a96f6e4023d32534b2b07b49d5c509e7d9dda94e'),
+     '51caed368b9d8e1df092b713d03f7fee188a3a1bf69a5d2c4224ac0efd441cef'),
     ('const double MinNormal', 'static int Pow2Exp(', 'd4a45623489d5f8023ebfefc22836d75b01eb9932da20c65f8ee5ff21b309aeb'),
     ('static double SafeHypot(', '// Circumcenter offset x = fc - a', 'c74373d4420dafc23c340073c452382a2292a50789bc4a13912af0c28445f2de'),
     ('static bool FacetCircumcenter(', 'static double SafePlaneSignedOffset(', 'cf3682d23d9731c72360bb05b9566e7b504f56a4345c45d4ea0c8661d6e1d9da'),
@@ -285,6 +295,33 @@ def round_disjointness_obligations(timeout_ms):
     ]
 
 
+def postponed_key_obligations(timeout_ms):
+    """The keys of gates postponed by GuardNarrowPassages, over the reals: ordinary Phi > alpha > 0, postponed -1 / Phi."""
+    phi1, phi2, alpha, first, later = z3.Reals('phi1 phi2 alpha first later')
+    kept = z3.Bool('kept')
+    traversable = [alpha > 0, phi1 > alpha, phi2 > alpha]
+    # the pop: `first` is the key of roundGates[0], `later` of a gate popped after it (max-heap); it stays in the round unless
+    # `!(key > 0) && roundGates.Count > 0 && roundGates[0].Key > 0` puts it back and ends the pop
+    # (0 stands for -0.0, the key of a postponed gate with an infinite Phi)
+    pop = [later <= first]
+    put_back = z3.And(z3.Not(later > 0), first > 0)
+    mixed = z3.And(kept, (first > 0) != (later > 0))
+    return [
+        check_expr('postponed_key_can_reach_an_ordinary_key', traversable, -1 / phi1 >= phi2, 'unsat', timeout_ms, 'QF_NRA'),
+        check_expr('postponed_keys_can_lose_the_order_of_phi', traversable + [phi1 > phi2], -1 / phi1 <= -1 / phi2,
+                   'unsat', timeout_ms, 'QF_NRA'),
+        check_expr('mutant_postponed_key_inverse_phi_loses_the_order', traversable + [phi1 > phi2], 1 / phi1 <= 1 / phi2,
+                   'sat', timeout_ms, 'QF_NRA'),
+        check_expr('round_can_mix_ordinary_and_postponed_gates', pop + [kept == z3.Not(put_back)], mixed,
+                   'unsat', timeout_ms, 'QF_LRA'),
+        check_expr('round_of_postponed_gates_reachable', pop + [kept == z3.Not(put_back)], z3.And(kept, z3.Not(first > 0), z3.Not(later > 0)),
+                   'sat', timeout_ms, 'QF_LRA'),
+        check_expr('mutant_drop_put_back_allows_a_mixed_round', pop + [kept], mixed, 'sat', timeout_ms, 'QF_LRA'),
+        check_expr('mutant_put_back_by_negative_key_misses_minus_zero', pop + [kept == z3.Not(z3.And(later < 0, first > 0))], mixed,
+                   'sat', timeout_ms, 'QF_LRA'),
+    ]
+
+
 def _source_constants():
     text = read_source(WRAP_SOURCE)
     return {name: float(re.search(r'const double ' + name + r' = ([0-9.e+-]+);', text).group(1))
@@ -344,7 +381,13 @@ def replay_fp():
     r_sub = math.sqrt(1.499) * 2.0**-537
     r_sub2 = z3.fpMul(rnd, fp(r_sub), fp(r_sub))
 
+    # 7. An infinite Phi: its postponed key -1 / Phi is -0.0, which is not < 0. The code tests !(key > 0), and -1 / Phi == key still holds.
+    key_inf = z3.fpDiv(rnd, fp(-1.0), fp(math.inf))
+
     checks = {
+        'postponed_key_of_an_infinite_radius_is_minus_zero_and_not_ordinary':
+            true(z3.fpIsNegative(key_inf)) and true(z3.fpIsZero(key_inf)) and not true(z3.fpGT(key_inf, fp(0.0)))
+            and not true(z3.fpLT(key_inf, fp(0.0))) and same(z3.fpDiv(rnd, fp(-1.0), fp(math.inf)), 0.0),
         'degree5_numerator_overflows_at_2p210_outside_fast_range':
             same(num_big, math.inf) and s_big > c['FastFacetMax'] and not true(facet_fast_path(s_big, w2_big)),
         'degree5_numerator_underflows_at_2m220_outside_fast_range':
@@ -389,9 +432,11 @@ RESCALING_CONTROLS = [('lemmaA_term1', 'lemma_A_term1_x'),
 
 ASSUMPTIONS = [
     'eval_reads2: the evaluation of a gate (evaluate, facet_empty_ball, dual_edge) reads only {g.C, g.N} U Plan.Reads, and '
-    'PlanInsert\'s walk adds every cell it reads to Plan.Reads; these spans are not pinned or modelled.',
+    'PlanInsert\'s walk adds every cell it reads to Plan.Reads; evaluate is pinned, the others are not, and none is modelled.',
     'Pow2Exp, ScaleVec, SafeLength, SafePlaneSignedOffset are not modelled and not pinned: scaling by a power of two is exact '
     'unless the result is subnormal; the C# tests check the extreme-scale results.',
+    'The postponed keys are modelled over the reals: -1 / Phi rounded to binary64 is monotone, but two gates with nearly equal Phi can '
+    'get the same key; their order is then that of the ties of the queue.',
     'Pinned but unmodelled code (the round-loop spans, ApplyInsert, EmptyBallRadius outside its branches, the rest of '
     'FacetCircumcenter) is pinned for drift detection only: a change forces a review, nothing is proved about it.',
     'Lemmas A and B hold over the reals and without premises on the code (polynomial/rational identities); they justify the '
@@ -414,7 +459,7 @@ def run(timeout_ms=8000):
     rows = (empty_ball_obligations(timeout_ms) + rescaling_obligations(timeout_ms)
             + mutated_controls(empty_ball_obligations, EMPTY_BALL_CONTROLS, timeout_ms)
             + mutated_controls(rescaling_obligations, RESCALING_CONTROLS, timeout_ms)
-            + round_disjointness_obligations(timeout_ms))
+            + round_disjointness_obligations(timeout_ms) + postponed_key_obligations(timeout_ms))
     replays, witnesses = replay_fp()
     result = report(rows, replays=replays, witnesses=witnesses, assumptions=ASSUMPTIONS)
     result['passed'] &= all(replays.values())

@@ -56,7 +56,7 @@ done since and what is open.
   head). The merge gate is the commit status `full-ci` (green only from a full run on the PR's final head; `docs.yml` posts it
   for a PR of Markdown that no test reads). Master: no run per merge; a scheduled run every 2 hours tests master's head when
   anything but such Markdown changed since the last tested head
-  (`tools/master_batch.py`), `workflow_dispatch` and tags run everything. `FULL_TIER` in `ci.yml` is the switch for the Slow tier:
+  (`tools/master_batch.py`), `workflow_dispatch` (without `batch`) and tags run everything. `FULL_TIER` in `ci.yml` is the switch for the Slow tier:
   true for every run of the full stage (the draft conditions of `isolated`, `time-rule` and the Windows jobs stay as a second
   guard). PR runs cancel on a new push. Master and manual runs: one concurrency group per ref without cancel-in-progress (they queue).
 - The full run lists the slowest tests and the untagged tests of 5 s or more in its step summary

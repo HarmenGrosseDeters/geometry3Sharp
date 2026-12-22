@@ -94,6 +94,7 @@ namespace g3.Examples
             public int OriginOutsideCount;
             public int UtmCenterOnOutsideCount;
             public double MaxUtmVsOriginVertexDrift;
+            public double MaxUtmCenterOffVsOriginVertexDrift;
         }
 
         /// <summary> Generates deterministic Fibonacci samples on an ellipsoid with axes (a, b, c). </summary>
@@ -347,6 +348,13 @@ namespace g3.Examples
             MeshTransforms.Translate(utmOnBack, -utmShift);
             double maxDrift = MaxNearestVertexDistance(originMesh, utmOnBack);
 
+            double maxDriftCenterOff = double.PositiveInfinity;
+            if (utmOffMesh != null) {
+                DMesh3 utmOffBack = new DMesh3(utmOffMesh);
+                MeshTransforms.Translate(utmOffBack, -utmShift);
+                maxDriftCenterOff = MaxNearestVertexDistance(originMesh, utmOffBack);
+            }
+
             double oVol = MeshMeasurements.VolumeArea(originMesh, originMesh.TriangleIndices(), originMesh.GetVertex).x;
             double uVol = MeshMeasurements.VolumeArea(utmOnMesh, utmOnMesh.TriangleIndices(), utmOnMesh.GetVertex).x;
 
@@ -368,7 +376,8 @@ namespace g3.Examples
                 UtmCenterOnCleanReason = MeshRobustRepair.NotCleanReason(utmOnMesh, checkSelfIntersections: true),
                 OriginOutsideCount = originOutside,
                 UtmCenterOnOutsideCount = utmOnOutside,
-                MaxUtmVsOriginVertexDrift = maxDrift
+                MaxUtmVsOriginVertexDrift = maxDrift,
+                MaxUtmCenterOffVsOriginVertexDrift = maxDriftCenterOff
             };
         }
 

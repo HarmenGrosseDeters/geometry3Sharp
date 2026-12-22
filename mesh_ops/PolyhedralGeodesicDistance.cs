@@ -39,8 +39,8 @@ namespace g3
         /// as far as coverage holds, as for an Ok run (known gap: a covering candidate rejected after a lower value, #2244). It also keeps a reached value at most 16 Eps of the extent above the straight distance to the nearest
         /// source (the chord rule of A.11, #2208, for up to 64 sources): the straight distance is a lower bound of the geodesic, so that value has its
         /// upper bound without coverage. On the flat thin strips of limit (2), where the keep test holds almost nowhere (the windows' error bounds grow to
-        /// the strip's length), this keeps every reached vertex; on curved ones only those the straight distance reaches. Next to slivers a distance can also lie below the straight distance, within the error bound xi of the window that sets it
-        /// (measured: 0.4 % at a vertex two 1e-7 edges from the source of a MarchingCubes torus, #1850). Ok guarantees a distance for every vertex of the sources' components when MaxDistance is infinite.</para>
+        /// the strip's length), this keeps every reached vertex; on curved ones only those the straight distance reaches. Next to slivers a window's value can lie below the straight distance, within its error
+        /// bound xi (measured: 0.4 % on a MarchingCubes torus, #1850); with up to 64 sources such a value is raised to the straight distance to the nearest one (#3320). Ok guarantees a distance for every vertex of the sources' components when MaxDistance is infinite.</para>
     /// <para><b>Paths.</b> <see cref="TracePath(int)"/> returns the shortest path from the nearest source to a vertex (or, with a barycentric point, to a point in a triangle) as a polyline on the
     /// surface, by backtracing through the unfolded origin images (GEODESICS.md A.8); its length equals the distance of the run to 1e-14 relative on the tested families (measured at most 6.0e-15, growing with the number of triangles crossed).</para>
     /// <para>Memory: a window is a 72-byte struct; a run holds at most about 128 bytes x (MaxWindows + 2 x the largest vertex
@@ -66,6 +66,9 @@ namespace g3
         /// <summary> optional, polled between steps; returning true ends Compute with Cancelled and NaN arrays </summary>
         public Func<bool> CancelRequested;
         public PolyhedralGeodesicStatus Status { get; private set; }
+        /// <summary> after Ok or PartiallyReached: the largest error bound of a reported distance (GEODESICS.md A.7), NaN otherwise. Small on meshes without
+        /// slivers; next to slivers a distance can lie that far below the true one </summary>
+        public double MaxErrorBound { get; private set; } = double.NaN;
         /// <summary> per vertex id: the distance to the nearest source; NaN for unused ids, unreached vertices, every vertex unless Status is Ok, PartiallyReached or WindowLimit, and at WindowLimit every vertex where the keep test of GEODESICS.md A.11 fails </summary>
         public double[] Distance { get; private set; }
         /// <summary> per vertex id: the source that realises Distance (the lowest id at an exact tie), -1 where Distance is NaN </summary>
@@ -176,7 +179,7 @@ namespace g3
             Status = PolyhedralGeodesicStatus.NotComputed;
             Distance = new double[n]; NearestSource = new int[n];
             for (int v = 0; v < n; ++v) { Distance[v] = double.NaN; NearestSource[v] = -1; }
-            Windows = 0; Merges = 0; UnreachedVertices = 0; FastClassifiedCount = 0; WindowVisits = 0;
+            Windows = 0; Merges = 0; UnreachedVertices = 0; FastClassifiedCount = 0; WindowVisits = 0; MaxErrorBound = double.NaN;
             StopKey = StopMaxXi = StopWindowsXi = StopXiSeen = StopChordSlack = double.NaN; ReachedAtStop = XiAtStop = CovAtStop = ChordAtStop = null;
             try {
                 Status = Run(sourceVertices);
@@ -239,6 +242,17 @@ namespace g3
                     kind[v] = (byte)oracle.VertexKind(v); flat[v] = false;
                 }
             }
+            // the vertices of a triangle with a height below the arithmetic's resolution pass distances on themselves (pseudo-sources, #3306):
+            // an origin that close to a vertex looks "on the line" of edges through it, and rule 4 drops the whole fan behind that vertex.
+            // Every emission is a path on the surface, so this only adds cover
+            double thin = DropHeight * cEps;
+            hasThin = false;
+            foreach (int t in Mesh.TriangleIndices()) {
+                Index3i tri = Mesh.GetTriangle(t);
+                Vector3d a = InFrame(Mesh.GetVertex(tri.a)), b = InFrame(Mesh.GetVertex(tri.b)), c = InFrame(Mesh.GetVertex(tri.c));
+                double longest = Math.Max(Len(tri.a, tri.b), Math.Max(Len(tri.b, tri.c), Len(tri.c, tri.a)));
+                if ((b - a).Cross(c - a).Length <= thin * longest) { hasThin = true; for (int k = 0; k < 3; ++k) { kind[tri[k]] = 1; flat[tri[k]] = false; } }
+            }
             head = new int[2 * me]; for (int i = 0; i < head.Length; ++i) head[i] = -1;
             ungrouped = new byte[head.Length];
             blockRoots = new int[head.Length];
@@ -286,8 +300,15 @@ namespace g3
             // (only after a complete run: the early returns above, WindowLimit and Cancelled, leave dead windows linked, which
             // nothing reads: WindowLimit's kept distances are read before it returns, and TracePath needs Ok)
             CompactWindowLists();
+            double worst = 0;
             for (int v = 0; v < n; ++v)
-                if (Mesh.IsVertex(v) && dist[v] <= maxDistU && dist[v] < double.PositiveInfinity) { Distance[v] = Up(dist[v]); NearestSource[v] = root[v]; }
+                if (Mesh.IsVertex(v) && dist[v] <= maxDistU && dist[v] < double.PositiveInfinity) worst = Math.Max(worst, Math.Max(xiV[v], cov[v]));
+            // next to triangles below the resolution a distance can be far too short (within its own bound): such a mesh is answered only where the
+            // bound shows every distance within BoundLimit of the extent (#3306)
+            if (hasThin && worst > BoundLimit * extent) return PolyhedralGeodesicStatus.DegenerateTriangles;
+            MaxErrorBound = Up(worst);
+            for (int v = 0; v < n; ++v)
+                if (Mesh.IsVertex(v) && dist[v] <= maxDistU && dist[v] < double.PositiveInfinity) Report(v);
             if (double.IsPositiveInfinity(MaxDistance)) {
                 // Ok guarantees a distance for every vertex of the sources' components: a breadth-first walk over the edges from the sources
                 var seen = new bool[n]; var queue = new Queue<int>();
@@ -301,6 +322,20 @@ namespace g3
                 if (unreached > 0) { UnreachedVertices = unreached; return PolyhedralGeodesicStatus.PartiallyReached; }
             }
             return PolyhedralGeodesicStatus.Ok;
+        }
+
+        // no path is shorter than the straight line to the nearest source: a window's value next to slivers can be, by its error (#3320). A
+        // value more than 64 cEps below that line is raised to it (smaller shortfalls are rounding and keep their bits); where the line is beyond
+        // MaxDistance, so is the vertex. Up to ChordSourceLimit sources, as the chord rule. NearestSource stays the source the value came from
+        void Report(int v)
+        {
+            double d = dist[v];
+            if (sources.Length <= ChordSourceLimit) {
+                double L = ChordLower(v);
+                if (L - d > 64 * cEps) d = L;
+            }
+            if (!(d <= maxDistU)) return;
+            Distance[v] = Up(d); NearestSource[v] = root[v];
         }
 
         // whether a candidate d with error xi can cover a vertex whose value is distV with error xiVv (A.11 point 7): by R the true distance is at most
@@ -333,11 +368,17 @@ namespace g3
                 double L = reached && chord && (RecordStopState || (candidate && !keep)) ? ChordLower(v) : double.NaN;
                 if (RecordStopState) { ReachedAtStop[v] = reached ? Up(dist[v]) : double.NaN; XiAtStop[v] = reached ? Up(xiV[v]) : double.NaN; CovAtStop[v] = reached ? Up(cov[v]) : double.NaN; ChordAtStop[v] = Up(L); }
                 if (candidate && !keep && chord) keep = IsChordFinal(dist[v], L, cEps);
-                if (keep) { Distance[v] = Up(dist[v]); NearestSource[v] = root[v]; }
+                // the keep test says no later window lowers d, not that d is accurate: a value past narrow triangles carries a large bound of its
+                // own and can be far too short (#3336). It is kept only within BoundLimit, or where it is the straight line's lower bound
+                if (keep && Math.Max(xiV[v], cov[v]) > BoundLimit * extent) keep = chord && IsOnChord(dist[v], double.IsNaN(L) ? ChordLower(v) : L, cEps);
+                // a value below the straight line by more than its own bound proves that bound false (the chord rules accept any value not above the line)
+                if (keep && chord && (double.IsNaN(L) ? L = ChordLower(v) : L) - dist[v] > Math.Max(xiV[v], cov[v]) + 64 * cEps) keep = false;
+                if (keep) Report(v);
             }
         }
 
         int[] sources;
+        bool hasThin;       // a triangle of this run has a height below the arithmetic's resolution (#3306)
         // the chord rule tests every source: a run with more sources keeps by the keep test alone (the cost is one pass over the reached vertices per source)
         internal const int ChordSourceLimit = 64;
 
@@ -356,6 +397,9 @@ namespace g3
         }
         // the chord test: d <= L + cEps, with the sum rounded down, so the exact d is at most cEps above the exact chord's lower bound L
         internal static bool IsChordFinal(double d, double L, double cEps) => d <= (ExactInterval.Of(L) + ExactInterval.Of(cEps)).Lo;
+
+        // d is the straight line's lower bound L, within the rounding that Report leaves and IsChordFinal accepts
+        static bool IsOnChord(double d, double L, double cEps) => L - d <= 64 * cEps && IsChordFinal(d, L, cEps);
 
         /// <summary> for the tests, with RecordStopState after WindowLimit (else NaN or null): the stop's K and X and every reached vertex's distance, xi and chord bound (NaN beyond ChordSourceLimit sources), final or not (all scaled back like Distance) </summary>
         internal bool RecordStopState { get; set; }
@@ -1297,6 +1341,13 @@ namespace g3
         // the slack (in cEps) in every emission's window Xi and edge steps: it covers the pins (PinSlack) and the fans dropped onto a pseudo-source
         // (CoveredByEnd). 1024 cEps is about 2e-12 of the extent; with 64 the position error of long unfoldings rarely allowed the drop (#3249)
         internal const double DropSlack = 1024;
+
+        // a triangle whose smallest height is at most this many cEps is below the propagation's resolution (#3306)
+        internal const double DropHeight = 1024;
+
+        // the largest error bound, relative to the extent, a mesh with such triangles is answered with (measured: every wrong value had one above
+        // 1e-2, real models 1e-5 or less)
+        internal const double BoundLimit = 1e-4;
 
         // the wedge behind the pin vertex p (-1: no pin) is covered by p's pseudo-source, see MakeChild (kind 1: a saddle, a boundary vertex or
         // a source, convex or not: Compute sets kind 1 for every source; only with MaxDistance infinite: with a finite one the pin vertex may lie beyond it and never emit)

@@ -435,7 +435,7 @@ Q6 guard & retry ladder (ComputeCore, after first ComputeStages): # mesh_ops/Qua
   openOf(r) = memoized OpenReason(r):
     BoundaryVertices > 0 -> open; else ToDMesh3 -> skipped > 0 or BoundaryEdges > 0 -> open
   1. RefinedCopy retry (closed: NoFaces or open; open: NoFaces or leastCompCov < 0.9):
-       fine = RefinedCopy(caller, 0.5 * s)                        # midpoint splits, budget 4*T+250000, needle cap
+       fine = RefinedCopy(caller, 0.5 * s)                        # midpoint splits, budget 4*T+250000, needle cap, stop at a standstill (#3342)
        run clone on fine; keep if closed (or higher coverage on open)
   2. QuadHoleFill.TryClose (closed & open != null & PureQuadStatus != Success):  # mesh_ops/QuadHoleFill.cs
        extract boundary hole cycles (splitting figure-8 revisits) # mesh_ops/QuadHoleFill.cs

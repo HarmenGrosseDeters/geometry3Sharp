@@ -898,7 +898,9 @@ namespace gs
             if (crease) { chords.Add(new KeyValuePair<Vector3d, Vector3d>(a, m)); chords.Add(new KeyValuePair<Vector3d, Vector3d>(m, b)); }
             if (!accept(ids, tris, removed, chords)) return false;
             DMesh3.EdgeSplitInfo info;
-            if (Mesh.SplitEdge(eid, out info) != MeshResult.Ok) return false;      // (DMesh3 refuses before it changes anything)
+            Index2i ev = Mesh.GetEdgeV(eid);
+            double at = CutParameters.OnEdge(Mesh.GetVertex(ev.a), Mesh.GetVertex(ev.b), m);     // (for the vertex attributes)
+            if (Mesh.SplitEdge(eid, out info, at) != MeshResult.Ok) return false;      // (DMesh3 refuses before it changes anything)
             Mesh.SetVertex(info.vNew, m);
             if (crease) {
                 creases.Remove(key(va, vb));
