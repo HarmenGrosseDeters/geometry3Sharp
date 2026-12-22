@@ -11,18 +11,27 @@ name: Real-data module checks on Thingi10K
 on:
   workflow_dispatch:
     inputs:
+      question:
+        description: 'Required: the question, the decision it changes and the stop rule (or the issue number with the preregistration). docs/qa/benchmark-rules.md'
+        default: ''
+      full_reason:
+        description: 'Required above 8 models or for the whole list: why a pilot of 5 models cannot settle the question. docs/qa/benchmark-rules.md'
+        default: ''
+      queue_override:
+        description: 'Reason to dispatch while other measurement runs are queued or running (limit: 1 other run of this workflow; above a pilot also 5 of all measurement runs)'
+        default: ''
       ref:
         description: 'Ref of the library, the benchmark and the scripts'
         default: 'master'
       modules:
-        description: 'Comma list of geodesic, arap, biharmonic, holefill, tpms, remesh, contour, slice2d, alphawrap_frame'
+        description: 'Comma list of geodesic, arap, biharmonic, holefill, tpms, remesh, contour, slice2d, alphawrap_frame, sweep'
         default: 'geodesic,arap,biharmonic,holefill,tpms'
       count:
         description: 'Models of the clean list in the seeded order (0: all up to max_tris)'
-        default: '0'
+        default: '5'
       shards:
         description: 'Number of shards (1 to 64); the cases go round robin over them'
-        default: '64'
+        default: '2'
       max_tris:
         description: 'Only models with at most this many triangles (12 to 1000000; every module also has its own cap)'
         default: '60000'
@@ -54,7 +63,28 @@ jobs:
     timeout-minutes: 5
     outputs:
       shards: ${{ steps.m.outputs.shards }}
+    permissions:
+      contents: read
+      actions: read          # the queue check of the dispatch guard
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: tools/dispatch_guard.py
+          path: guard
+          persist-credentials: false
+      - name: Dispatch guard (question, pilot first, shards, queue; docs/qa/benchmark-rules.md)
+        env:
+          G_WORKFLOW: real-data-modules-thingi
+          G_MODELS: ${{ inputs.count }}
+          G_SHARDS: ${{ inputs.shards }}
+          G_QUESTION: ${{ inputs.question }}
+          G_FULL_REASON: ${{ inputs.full_reason }}
+          G_QUEUE_OVERRIDE: ${{ inputs.queue_override }}
+          GH_TOKEN: ${{ github.token }}
+          G_MODULES: ${{ inputs.modules }}
+          G_IDS: ${{ inputs.ids }}
+        run: python3 -I guard/tools/dispatch_guard.py
       - id: m
         env:
           MODULES: ${{ inputs.modules }}
@@ -74,8 +104,8 @@ jobs:
           num("COUNT", 0, 5000); num("SHARDS", 1, 64); num("MAX_TRIS", 12, 1000000); num("TIMEOUT_S", 30, 900); num("BUDGET_S", 5, 300)
           if not re.fullmatch(r"([0-9]{1,8}(,[0-9]{1,8}){0,199})?", e["IDS"]):
               sys.exit("ids must be a comma list of model ids (at most 200)")
-          if not re.fullmatch(r"(geodesic|arap|biharmonic|holefill|tpms|remesh|contour|slice2d|alphawrap_frame)(,(geodesic|arap|biharmonic|holefill|tpms|remesh|contour|slice2d|alphawrap_frame)){0,7}", e["MODULES"]):
-              sys.exit("modules must be a comma list of geodesic, arap, biharmonic, holefill, tpms, remesh, contour, slice2d, alphawrap_frame")
+          if not re.fullmatch(r"(geodesic|arap|biharmonic|holefill|tpms|remesh|contour|slice2d|alphawrap_frame|sweep)(,(geodesic|arap|biharmonic|holefill|tpms|remesh|contour|slice2d|alphawrap_frame|sweep)){0,7}", e["MODULES"]):
+              sys.exit("modules must be a comma list of geodesic, arap, biharmonic, holefill, tpms, remesh, contour, slice2d, alphawrap_frame, sweep")
           with open(e["GITHUB_OUTPUT"], "a") as f:
               f.write("shards=" + json.dumps(list(range(int(e["SHARDS"])))) + "\n")
           PY
@@ -106,13 +136,20 @@ jobs:
           SHARD: ${{ matrix.shard }}
           SHARDS: ${{ inputs.shards }}
           MODULES: ${{ inputs.modules }}
-          COUNT: ${{ inputs.count }}
+          COUNT: ${{ inputs.ids != '' && '0' || inputs.count }}   # ids: exactly these models, the count does not cap them
           MAX_TRIS: ${{ inputs.max_tris }}
           IDS: ${{ inputs.ids }}
         run: |
           S=benchmarks/RealDataModulesThingi/thingi_modules.py
           python3 -I $S plan cases.jsonl --modules "$MODULES" --count "$COUNT" --max-tris "$MAX_TRIS" --shard "$SHARD" --shards "$SHARDS" --ids "$IDS"
           python3 -I $S fetch "$RUNNER_TEMP/data" cases.jsonl
+      - name: Sweep canary (unit cube swept by 2 units must have volume 3, verdict ok)
+        if: contains(inputs.modules, 'sweep') && matrix.shard == 0
+        run: |
+          git rev-parse HEAD
+          dotnet benchmarks/RealDataModulesThingi/bin/Release/net10.0/RealDataModulesThingi.dll canary-cube sweep 60 | tee canary.json
+          grep -q '"vol_out":3,' canary.json && grep -q '"verdict":"ok"' canary.json
+
       - name: Run the cases (every row is printed to the log)
         env:
           TIMEOUT_S: ${{ inputs.timeout_s }}

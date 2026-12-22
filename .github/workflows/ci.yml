@@ -4,7 +4,7 @@ on:
   # Two stages on a pull request (owner 2026-11-23, runner load; docs/QA.md "Test tiers", docs/qa/ci-and-gates.md "Two-stage PR CI"):
   # every event of a ready PR runs the job `quick` (the builds and the net10.0 tests of the changed areas, a signal); the full
   # matrix (linux, netstandard with net48, windows-net10, determinism, new-tests-on-base with `bugfix`) runs only while the PR has the label `full-ci` (set by the
-  # coordinator, like `bugfix`): the labeled event starts it on the current head, and every later push runs it on the new head.
+  # coordinator, like `bugfix`): the labeled event starts it on the current head; a later push removes the label (job `scope`).
   # The merge gate is the commit status `full-ci` (job full-ci-status): green only from a full run on the PR's head.
   # Master (owner 2026-11-23): no run per merge. A run every 2 hours (schedule) tests master's head if anything the library tests
   # read changed since the last tested head (tools/master_batch.py); a red batch is narrowed down with tools/master_bisect.py.
@@ -64,6 +64,7 @@ jobs:
       contents: read
       actions: read          # master_batch.py reads the earlier master runs and their jobs
       statuses: write        # the status full-ci goes to pending when the full stage starts on a PR (step below)
+      pull-requests: write   # a push removes the label full-ci (step `full`), so the full matrix is requested again by setting it
     outputs:
       # (a scheduled run takes the suites from master_batch.py: a batch of tool or benchmark changes runs the full stage with
       # the library suites skipped, like a tools-only PR)
@@ -96,6 +97,8 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           FULL_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+          ACTION: ${{ github.event.action }}
+          PR: ${{ github.event.pull_request.number }}
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
@@ -104,6 +107,14 @@ jobs:
         run: |
           case "$EVENT" in
             pull_request)
+              # (owner 2026-12-21) a push does not restart the full matrix: it removes the label, and setting it again (a `labeled`
+              # event) asks for a full run on the new head. The new head has no full-ci status until then.
+              if [ "$ACTION" = synchronize ] && [ "$FULL_LABEL" = true ]; then
+                gh api -X DELETE "repos/$REPO/issues/$PR/labels/full-ci" > /dev/null \
+                  || echo "::warning::the label full-ci could not be removed (a fork PR has a read-only token): remove it and set it again to run the full matrix"
+                printf '### Full matrix not restarted\nThis push removed the label `full-ci`; set it again to run the full matrix on this head.\n' >> "$GITHUB_STEP_SUMMARY"
+                FULL_LABEL=false
+              fi
               echo "full=$FULL_LABEL" | tee -a "$GITHUB_OUTPUT"
               if [ "$FULL_LABEL" != true ]; then
                 printf '### PR CI: quick stage\nThe full matrix runs with the label `full-ci` (the merge gate, commit status `full-ci`).\n' >> "$GITHUB_STEP_SUMMARY"
@@ -293,7 +304,7 @@ jobs:
         run: |
           dotnet build tools/MeshFuzzPilot -c Release
           MESH_FUZZ_DLL="$PWD/tools/MeshFuzzPilot/bin/Release/net10.0/MeshFuzzPilot.dll" DOTNET_HOST_PATH="$(command -v dotnet)" python3 -m unittest discover -s tools/MeshFuzzPilot -p 'test_*.py' -v
-      - name: Test the CI scripts (tools/ci_scope.py, tools/master_batch.py, tools/master_bisect.py, tools/trx_durations.py, tools/changed_line_coverage.py, tools/runtime_watch.py, tools/schedule_guard.py, tools/blame_summary.py, tools/gate_check.py, tools/review_triggers.py, tools/check_docs.py)
+      - name: Test the CI scripts (tools/ci_scope.py, tools/master_batch.py, tools/master_bisect.py, tools/trx_durations.py, tools/changed_line_coverage.py, tools/runtime_watch.py, tools/schedule_guard.py, tools/blame_summary.py, tools/gate_check.py, tools/review_triggers.py, tools/check_docs.py, the dispatch guard)
         if: matrix.shard == 'a'
         run: |
           python3 -m unittest discover -s tools -p 'test_ci_scope.py' -v
@@ -306,6 +317,7 @@ jobs:
           python3 -m unittest discover -s tools -p 'test_gate_check.py' -v
           python3 -m unittest discover -s tools -p 'test_review_triggers.py' -v
           python3 -m unittest discover -s tools -p 'test_check_docs.py' -v
+          python3 -m unittest discover -s tools -p 'test_dispatch_guard.py' -v
           python3 tools/check_docs.py
       - uses: actions/upload-artifact@v4
         if: always() && matrix.shard == 'a'
@@ -759,7 +771,7 @@ jobs:
             fi
           fi
           if [ "$FULL" != true ]; then
-            state=pending; desc="label full-ci not set: the full matrix has not run on this head"
+            state=pending; desc="label full-ci not set (a push removes it): the full matrix has not run on this head"
           elif [ "$LINUX" = success ] && [ "$NETSTANDARD" = success ] && [ "$WINDOWS_NET10" = success ] && new_tests_ok && ok "$ISOLATED" && ok "$TIME_RULE" && ok "$DETERMINISM" && ok "$LINUX_TOOLS"; then
             state=success; desc="full matrix passed on this head"
             [ "$EVENT" = workflow_dispatch ] && desc="manual full run passed on this head (no PR: new-tests-on-base and determinism not run)"
