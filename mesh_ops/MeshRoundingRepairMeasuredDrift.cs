@@ -25,6 +25,37 @@ namespace g3
         // the components (componentOf) that remove_tiny_components has taken a part of: their surface at the start is not the one to
         // measure against any more, so they are left out
         readonly HashSet<int> removedFrom = new HashSet<int>();
+        [ThreadStatic] internal static bool MeasureAfterRemovalOnThisThread;
+
+        // DIAGNOSTIC BRANCH ONLY (never merged): the shape of each degenerate triangle left, in units of its bound; no coordinates
+        internal List<string> DescribeLeft()
+        {
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            string f(double x) { return x.ToString("G4", inv); }
+            var lines = new List<string>();
+            lines.Add(string.Format(inv, "deg={0} int={1} rounds={2} stopped={3} removals={4} removed_components={5} joint={6} limit={7} parts={8}",
+                RemainingDegenerate, RemainingIntersections, MeasuredDriftRounds, MeasuredDriftStopped, VertexRemovals, RemovedComponents, JointMoves, EvaluationLimitReached, MeasuredDriftParts));
+            foreach (int t in degenerate_triangles()) {
+                Index3i tv = Mesh.GetTriangle(t);
+                double L = maxLength_of(tv.a);
+                var s = new System.Text.StringBuilder("tri comp_removed_from=" + removedFrom.Contains(componentOf[tv.a]) + " area_over_eps=" + f(Mesh.GetTriArea(t) / areaEps_of(tv.a)));
+                for (int k = 0; k < 3; ++k) {
+                    int v = tv[k], a = tv[(k + 1) % 3], b = tv[(k + 2) % 3], e = Mesh.FindEdge(v, a);
+                    Vector3d p = pos(v);
+                    int bad = 0;
+                    foreach (int x in Mesh.VtxTrianglesItr(v))
+                        if (is_bad(x)) bad++;
+                    Index2i et = Mesh.GetEdgeT(e);
+                    double toSegment = Math.Sqrt(new Segment3d(pos(a), pos(b)).DistanceSquared(p));
+                    s.Append(string.Format(inv, " | v{0} val={1} fixed={2} room={3} bad={4} to_opposite={5} edge={6} fold={7}", k, Mesh.GetVtxEdgeCount(v), is_fixed(v),
+                        f(room_at(v) / L), bad, f(toSegment / L), f(p.Distance(pos(a)) / L), f(Vector3d.AngleD(Mesh.GetTriNormal(et.a), Mesh.GetTriNormal(et.b)))));
+                }
+                lines.Add(s.ToString());
+            }
+            if (Diagnostics != null)
+                lines.AddRange(Diagnostics.Lines());
+            return lines;
+        }
 
         // the rounds of the stage; it ends earlier when a round leaves as many defects as it found
         const int MaxMeasuredRounds = 4;
@@ -107,7 +138,7 @@ namespace g3
             foreach (KeyValuePair<int, int> c in count)
                 if (c.Value > MaxMeasuredDefects)
                     MeasuredDriftStopped = true;
-                else if (removedFrom.Contains(c.Key) == false)
+                else if (removedFrom.Contains(c.Key) == false || MeasureAfterRemovalOnThisThread)
                     surfaces[c.Key] = new Surface();
             if (surfaces.Count == 0)
                 return false;

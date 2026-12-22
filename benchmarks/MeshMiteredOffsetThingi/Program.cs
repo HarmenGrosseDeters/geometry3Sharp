@@ -111,10 +111,12 @@ static class Program
                     var below = NotchDiagnostics(lastVerify.Value.inp, lastVerify.Value.r, lastVerify.Value.dw, 0.9);
                     if (below.Count > 0) row["below"] = below;
                 }
+                if ((op.Error ?? "").Contains("RoundingNotClean") || Array.IndexOf(args, "--arms") >= 0) row["left"] = Arms(mesh, mode, d, miter, canonical);
                 Emit(row, "refused");
                 return 0;
             }
             DMesh3 res = op.Result;
+            if (Array.IndexOf(args, "--arms") >= 0) row["left"] = Arms(mesh, mode, d, miter, canonical);      // (exercises the diagnostics on a passing case)
             row["res_tris"] = res.TriangleCount;
             // the same checks as the oracle tests (AssertCleanSolid)
             string notClean = !res.IsClosed() ? "not closed"
@@ -151,6 +153,31 @@ static class Program
     // 1 - dist/d, the kind of input feature the vertex is nearest to (F face interior, E edge, V vertex) with its dihedral angles (convex
     // or concave, degrees), the number of input triangles within 1.5 d and of distinct normal directions among them (5 degrees). Used to find
     // the corner type of a notch and to build a procedural repro; no coordinate, id of the model only in the row.
+    // DIAGNOSTIC BRANCH ONLY: a refused case once more per arm, with what each repair leaves
+    static List<string> Arms(DMesh3 mesh, MeshMiteredOffset.OffsetModes mode, double d, double miter, bool canonical)
+    {
+        var all = new List<string>();
+        foreach (string arm in new[] { "both", "measured only", "removal only", "neither", "both, removed shells measured too" }) {
+            MeshRoundingRepair.NoMeasuredDriftOnThisThread = arm == "removal only" || arm == "neither";
+            MeshRoundingRepair.NoCornerRemovalOnThisThread = arm == "measured only" || arm == "neither";
+            MeshRoundingRepair.MeasureAfterRemovalOnThisThread = arm.Contains("too");
+            MeshRoundingRepair.DiagnosticsOnThisThread = true;
+            var booleans = new List<ExactMeshBoolean>();
+            var op = new MeshMiteredOffset { Mesh = new DMesh3(mesh), Mode = mode, Distance = d, MiterLimit = miter, SafeRounding = true, SimplifyFlatRegions = true };
+            op.BooleanCreatedHook = booleans.Add;
+            MiteredOffsetHooks.SetCanonicalInputOrder(op, canonical);
+            var sw = Stopwatch.StartNew();
+            op.Compute();
+            all.Add("arm [" + arm + "] " + op.Status + " ms=" + sw.ElapsedMilliseconds + " " + Head(op.Error ?? "", 130));
+            for (int k = 0; k < booleans.Count; ++k)
+                if (booleans[k].Rounding != null && booleans[k].Rounding.Mesh != null)
+                    foreach (string line in booleans[k].Rounding.DescribeLeft())
+                        all.Add("  boolean " + k + ": " + line);
+        }
+        MeshRoundingRepair.NoMeasuredDriftOnThisThread = MeshRoundingRepair.NoCornerRemovalOnThisThread = MeshRoundingRepair.MeasureAfterRemovalOnThisThread = MeshRoundingRepair.DiagnosticsOnThisThread = false;
+        return all;
+    }
+
     static List<string> NotchDiagnostics(DMesh3 input, DMesh3 result, double d, double below = 0.98)
     {
         var tree = new DMeshAABBTree3(input, autoBuild: true);
