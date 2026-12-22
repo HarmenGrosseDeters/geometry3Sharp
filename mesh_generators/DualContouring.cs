@@ -479,7 +479,8 @@ namespace g3
 
             // gather crossings per cell, by local cube edge (each crossing edge touches 4 cells). Fine
             // crossings inside a face of a coarse cell are kept in a separate list of that cell.
-            Dictionary<long, CellCrossings> cellCrossings = new Dictionary<long, CellCrossings>(EdgeKeyComparer.Instance);
+            // (about as many cells as crossings)
+            Dictionary<long, CellCrossings> cellCrossings = new Dictionary<long, CellCrossings>(Math.Min(NC, 1 << 23), EdgeKeyComparer.Instance);
             TransitionErrors = 0;
             CellCrossings[] quadrants = new CellCrossings[4 * NC];      // the cell of crossing ci in quadrant q, at 4 ci + q
             for (int ci = 0; ci < NC; ++ci) {
@@ -527,11 +528,13 @@ namespace g3
             int[][][] cellGroupCrossings = RecordVertexCrossings ? new int[cellList.Length][][] : null;
             bool[][] cellGroupFeature = new bool[cellList.Length][];
             int transitionErrors = 0;
-            Action<int, SymmetricEigenSolver> place_vertices = (idx, qefSolver) => {
+            Action<int, CellScratch> place_vertices = (idx, scratch) => {
+                SymmetricEigenSolver qefSolver = scratch.Solver;
                 CellCrossings cc = cellCrossings[cellList[idx]];
-                int[] groups, parent;
-                List<int> keys;
-                int nGroups = cell_patches(cc.Cell, cc.Edges, out groups, out parent, out keys);
+                int[] groups;
+                int[] parent = scratch.Parent;
+                List<int> keys = scratch.Keys, edges = scratch.Edges;
+                int nGroups = cell_patches(cc.Cell, cc.Edges, scratch, out groups);
                 int[] faceGroups = null;
                 if (cc.FaceCrossings != null) {
                     faceGroups = new int[cc.FaceCrossings.Count];
@@ -552,7 +555,6 @@ namespace g3
                 double csize = h * cell_size(cc.Cell);
                 Vector3d[] pos = new Vector3d[nGroups], mass = new Vector3d[nGroups], plane = new Vector3d[nGroups], centroid = new Vector3d[nGroups], edgeCentroid = new Vector3d[nGroups];
                 bool[] feature = new bool[nGroups];
-                List<int> edges = new List<int>(12);
                 for (int g = 0; g < nGroups; ++g) {
                     edges.Clear();
                     for (int le = 0; le < 12; ++le)
@@ -607,10 +609,10 @@ namespace g3
                 cellGroupFeature[idx] = feature;
             };
             if (ParallelCompute)
-                gParallel.ForRange(cellList.Length, () => new SymmetricEigenSolver(3, 64), place_vertices);
+                gParallel.ForRange(cellList.Length, () => new CellScratch(), place_vertices);
             else {
-                var qefSolver = new SymmetricEigenSolver(3, 64);   // (one solver for all cells: Solve resets its state)
-                for (int idx = 0; idx < cellList.Length; ++idx) place_vertices(idx, qefSolver);
+                var scratch = new CellScratch();   // (one for all cells: each cell resets what it reads)
+                for (int idx = 0; idx < cellList.Length; ++idx) place_vertices(idx, scratch);
             }
             TransitionErrors += transitionErrors;
             phase("vertices");
@@ -2073,10 +2075,12 @@ namespace g3
         // is the standard face rule and only depends on the face, so neighbouring cells agree. A patch is
         // a pair (inside component, outside component), keys[g] = root(inside) * 8 + root(outside). Returns
         // the patch count; groups[le] is the patch of local edge le, or -1 if it has no crossing.
-        int cell_patches(Cell cell, int[] edgeCrossing, out int[] groups, out int[] parent, out List<int> keys)
+        int cell_patches(Cell cell, int[] edgeCrossing, CellScratch scratch, out int[] groups)
         {
-            bool[] inside = new bool[8];
-            parent = new int[8];
+            bool[] inside = scratch.Inside;
+            int[] parent = scratch.Parent;
+            List<int> keys = scratch.Keys;
+            keys.Clear();
             int s = cell_size(cell);
             for (int lc = 0; lc < 8; ++lc) {
                 inside[lc] = is_inside(node_value(cell.Min + s * local_offset(lc)));
@@ -2095,7 +2099,6 @@ namespace g3
                 }
             }
             groups = new int[12];
-            keys = new List<int>(4);
             for (int le = 0; le < 12; ++le) {
                 groups[le] = -1;
                 if (edgeCrossing[le] < 0)
@@ -2112,6 +2115,15 @@ namespace g3
             }
             return keys.Count;
         }
+        // the buffers one thread reuses from cell to cell (they held a fifth of the allocations of a large contour, #3201)
+        sealed class CellScratch
+        {
+            public readonly SymmetricEigenSolver Solver = new SymmetricEigenSolver(3, 64);      // (Solve resets its state)
+            public readonly bool[] Inside = new bool[8];
+            public readonly int[] Parent = new int[8];
+            public readonly List<int> Keys = new List<int>(4), Edges = new List<int>(12);
+        }
+
         static int find(int[] parent, int i) {
             while (parent[i] != i)
                 i = parent[i] = parent[parent[i]];
