@@ -1840,7 +1840,7 @@ left on gamma, so xi_c comes from the chain that reached v (Gemini cross-review 
    (1 - Eps)^3 (1 + 8 Eps) >= 1 + 4.9 Eps is below K, which (3) and (4) need with (1 + Eps)^4. In unit scale X >= 64 cEps >= 2^-44 once a
    window exists and distances stay below 2^31, so no subnormal or overflow enters.
 7. *Why both xi sets enter X.* The frontier window's own xi bounds (3). In (4) the candidate that covered q is a window, a terminal window on a
-   boundary edge (which no window list holds), or the step along an edge from a pseudo-source (`Emit`'s edges, xi = xiV of the emitter + cEps);
+   boundary edge (which no window list holds), or the step along an edge from a pseudo-source (`Emit`'s edges, xi = max(xiV, cov) of the emitter + DropSlack cEps);
    it may have been rejected (a lower value was there first) or replaced in `xiV[q]` since, while dist[q] is bounded only by it. So X takes every
    window's xi and the running maximum over every candidate that can cover (review of #1966 and Gemini 2.2). Neither term dominates the other: next
    to a sliver ring of 1e-3 around the source (12 x 12 fan) the running maximum exceeds every window's xi at early stops, and on grids the windows'
