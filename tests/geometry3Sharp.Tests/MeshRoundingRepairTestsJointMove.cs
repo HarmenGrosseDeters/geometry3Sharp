@@ -19,9 +19,9 @@ namespace geometry3Sharp.Tests
     /// </summary>
     public class MeshRoundingRepairTestsJointMove : IDisposable
     {
-        // (a test whose counts or start state are those of the joint stage switches the removal of corners of valence 3 after it off, #2979)
         static void JointStageAlone() { MeshRoundingRepair.NoCornerRemovalOnThisThread = true; }
-        public void Dispose() { MeshRoundingRepair.NoCornerRemovalOnThisThread = false; }
+        public MeshRoundingRepairTestsJointMove() { MeshRoundingRepair.NoMeasuredDriftOnThisThread = true; }
+        public void Dispose() { MeshRoundingRepair.NoMeasuredDriftOnThisThread = MeshRoundingRepair.NoCornerRemovalOnThisThread = false; }
 
         const ExactMeshBoolean.Operations Difference = ExactMeshBoolean.Operations.Difference;
 

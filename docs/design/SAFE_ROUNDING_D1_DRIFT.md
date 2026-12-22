@@ -678,3 +678,68 @@ the stage's own limit). `RemoveTinyComponents` runs before the stage and not aga
 
 The triangle left in the noisy block is another case: 0.3 % of the bound is free at its corners, the carried drift has used up the rest (#2641).
 251 windows of the same terrain of 200 to 350 m and 197 blocks with 100 m cells have no refusal with or without the edit.
+## 9. Measured drift where defects are left (#2641)
+
+**The problem.** The reference rule bounds how far a triangle's corners are from their anchors, and a generic edit adds its bound to what was
+carried. Both are bounds of the distance between the surfaces, not the distance itself. A vertex that slides along a flat crease, or inside a flat
+region, has moved by the length of the slide while the surface is where it was. In a mitered offset the pieces at a corner put many points within
+ulps of one crease; removing them uses 0.97 to 0.9999 of the bound at the corner, and the one needle that is left needs a contraction of 1e-7 that
+the bound refuses.
+
+**The stage** (`measured_stage` in `MeshRoundingRepairMeasuredDrift.cs`). It runs last in `Apply`, only where a degenerate triangle or an
+intersecting pair is left, at most four times, and ends when a round leaves as many defects as it found. Each round, per
+component with at most 64 triangles that have a defect (a component that a shell was removed from is left out, below):
+
+1. The region: the triangles R at the vertices within 4 bounds of a defect's corner whose bound is not 0, and the ghosts G at these vertices.
+2. S0 is the surface at the start (the snapshot of the first edit), S the surface now, both of this component. For every t in R:
+   c(t) = the smaller of its old bound and the measured sup over t of the distance to S0.
+3. For every part of S0 whose box meets the box of a replaced record (its anchors' triangle widened by its carried bound): the measured sup of its
+   distance to S; the triangle of S it is close to gets c = max(c, that distance). A triangle outside R that is hit gets max(its own bound, that
+   distance) and its corners now as anchors.
+4. If every c is at most the bound: the triangles get their corners now as anchors and c as carried bound, and G is dropped. Else nothing changes.
+5. The passes, the position search and the joint search run again.
+
+**Why the invariant holds.** It has two halves (section 3): (I1) every point of the anchors' triangle of T is within c(T) of S0; (I2) every point of
+S0 is within c of the anchors' triangle of some triangle or ghost.
+
+- (I1) for a replaced triangle: its anchors' triangle is itself, and c(T) is at least the sup of its distance to S0, from step 2 (the old bound is
+  such a value too: carried bound plus the largest distance of a corner from its anchor). Step 3 only raises c.
+- (I2): let p be a point of S0 and r a record that vouched for it. If r is not replaced, nothing changes. If r is a triangle outside R that got new
+  anchors in step 3, p is within its old bound of the triangle now, and c is at least that. If r is in R or G, p is within the carried bound of the
+  anchors' triangle of r, so p lies in the widened box, its part was measured, and the near triangle's c is at least the distance of p from it.
+- A later edit starts from the invariant, so the induction of section 3 goes on, and the Hausdorff distance between the result and S0 is at most
+  the bound, as before. The bound is not changed and no threshold is loosened.
+
+**The measurement.** The distance from a convex set is a convex function, so over a triangle it is largest at a corner: the largest distance of the
+three corners of a part from *one* triangle of the other surface bounds the distance of every point of the part. The part with the largest value is
+split until it is at most a quarter of the bound, or close to the largest distance found at a corner of a part (where the surface did move, no
+split gets below that; the flat triangles next to such a corner then get up to a quarter more than the corner's distance, never more than
+the bound), or the parts run out (4096 per triangle, 65536 per round); what is left unsplit keeps its larger
+value, so the result is an upper bound at any time. The split is on an edge of which one end is within the target of the near triangle, at the last
+point within it (a bisection), so that a part is cut along the sides of the triangles it overlaps; at every third depth, and where there is no such
+edge, in the middle of the longest edge. With halving alone the refused cube-sphere needs about 100,000 parts, with this rule 200 to 300.
+
+**What it does not promise.** A vertex can now travel farther than the bound along the surface (at most one bound per round and record); the
+Hausdorff distance is what is bounded, as the class comment has always said. S0 is measured within the component, so a surface that moved onto
+another component does not count as close. A component is what hangs together by its vertices, so a tiny shell that
+shares a vertex with a solid belongs to it; once that shell is removed, the surface at the start is not the one to measure against, and
+the component is left out. A point that moved from one sheet of a wall thinner than the bound to the other does.
+
+**Measured** (offsets outward by 0.005 of the diagonal, miter limit 4, input order shuffled):
+
+| | orders | refused before | refused now |
+|---|---|---|---|
+| cube-sphere, 10 vertices per edge, noise 1e-3 | 40 | 9 | 0 |
+| pillow, 9 per edge, bend 0.1 | 40 | 4 | 0 |
+| rounded box, 12 per edge, noise 1e-3 | 10 | 3 | 0 |
+
+**Prior art.** Klein, Liebich and Strasser 1996 track the Hausdorff distance to the original mesh in a decimation (section 8); the certificate by
+convexity over a triangle and subdivision is the usual one for one-sided distances of meshes. Here it is only the fallback, so its cost falls on
+results with defects left: refusals, and results that a caller accepts with them.
+
+**Limits and cost.** The stage has a budget of its own (evaluations, pair tests, parts), so it does not set `EvaluationLimitReached`; where one of
+its limits ends it or leaves a component out, `RepairDiagnostics.MeasuredDriftStopped` says so. It is skipped where the repair has reached
+`EvaluationLimitReached`. A round passes over the mesh once for all components (boxes of 110
+triangles that each keep a defect, 400 evaluations per defect: 1000 boxes 6.3 s, 5.0 s without the stage; 2000 boxes 11.6 s and 8.3 s). The identity "a result without a defect before this stage is the same with
+it" holds for one `Apply`: with retry orders set (`RoundingRetryOrders`), a result that only a retry made clean can now be clean at once, and
+is then another one.

@@ -20,9 +20,8 @@ namespace geometry3Sharp.Tests
     /// </summary>
     public class MeshRoundingRepairDiagnosticsTests : IDisposable
     {
-        // (the JointStage_ tests look at the joint stage: they switch the removal of corners after it off, #2979)
-        static void JointStageAlone() { MeshRoundingRepair.NoCornerRemovalOnThisThread = true; }
-        public void Dispose() { MeshRoundingRepair.NoCornerRemovalOnThisThread = false; }
+        static void JointStageAlone() { MeshRoundingRepair.NoMeasuredDriftOnThisThread = MeshRoundingRepair.NoCornerRemovalOnThisThread = true; }
+        public void Dispose() { MeshRoundingRepair.NoMeasuredDriftOnThisThread = MeshRoundingRepair.NoCornerRemovalOnThisThread = false; }
 
         // the inputs: name, mesh, settings of the repair (all with SharedPositionsTouch)
         static readonly Dictionary<string, Func<(DMesh3 mesh, Action<MeshRoundingRepair> setup)>> Inputs = new Dictionary<string, Func<(DMesh3, Action<MeshRoundingRepair>)>> {
