@@ -31,7 +31,7 @@ namespace geometry3Sharp.Tests
             LastStats = () => {
                 var a = last?.Arrangement;
                 if (a == null) return "";
-                var l = new System.Collections.Generic.List<string> { "cover_lines=" + a.CoverLines, "dropped=" + a.CoverLinesDropped, "cut=" + a.CoverLinesCut, "filtered=" + a.CoverFilterDropped, "culled=" + a.CoverCulled, "covers=" + a.CoverComponents, "notpos=" + a.CoversNotPositive, "near=" + a.CoversNearNegative, "mbn=" + a.CoversMayBeNegative, "ipairs=" + a.IntersectingPairs, "used=" + op.UsedCoveredLines, "k3=" + op.BoxOverlapsCubed.ToString("F0", System.Globalization.CultureInfo.InvariantCulture), "cells=" + a.CoverCells, "cell_dropped=" + a.CoverCellPairsDropped, "facets=" + a.UsedCoverFacets };
+                var l = new System.Collections.Generic.List<string> { "cover_lines=" + a.CoverLines, "dropped=" + a.CoverLinesDropped, "cut=" + a.CoverLinesCut, "filtered=" + a.CoverFilterDropped, "culled=" + a.CoverCulled, "covers=" + a.CoverComponents, "notpos=" + a.CoversNotPositive, "near=" + a.CoversNearNegative, "mbn=" + a.CoversMayBeNegative, "ipairs=" + a.IntersectingPairs, "used=" + op.UsedCoveredLines, "k3=" + op.BoxOverlapsCubed.ToString("F0", System.Globalization.CultureInfo.InvariantCulture), "crossings=" + op.Crossings.ToString("F2", System.Globalization.CultureInfo.InvariantCulture), "cells=" + a.CoverCells, "cell_dropped=" + a.CoverCellPairsDropped, "facets=" + a.UsedCoverFacets };
                 foreach (var k in last.PhaseMilliseconds) { long ms = k.Key.EndsWith("_us") ? k.Value / 1000 : k.Value; if (ms >= 200) l.Add(k.Key.Replace("_us", "") + "=" + ms); }
                 return string.Join(" ", l);
             };
