@@ -234,7 +234,7 @@ namespace geometry3Sharp.Tests
         }
 
         // the frames of Similarity.All() by index, in three rows (#698: Cluster's base and 8 frames in one row took up to 9.4 s alone and
-        // 19.5 s in the full run; its "rotated, scale 1e-3, utm" frame alone takes about 4.5 s); each row runs the base, and the rows
+        // 19.5 s in the full run; its "rotated, scale 1e-3, utm" frame: see ClusterFarFrame); each row runs the base, and the rows
         // together are all the frames (FrameRows_AreAllTheFramesOnce)
         static readonly int[][] FrameRows = { new[] { 7 }, new[] { 0, 1, 2, 5 }, new[] { 3, 4, 6 } };
 
@@ -259,8 +259,8 @@ namespace geometry3Sharp.Tests
         }
 
         // Cluster's far frame: the Boolean takes about 1 s there, with the check about 18 s (it scans every triangle per
-        // query; 12.7 s alone in CI, #1928). The check runs in that frame on a cluster of 7 instead of 9 (still left
-        // unclean, so the repair's retries run), the full input runs there without it; the check on the full input is the
+        // query; 12.7 s alone in CI, #1928). The check runs in that frame on a cluster of 7 instead of 9, seed 2 (still
+        // left unclean, so the repair's retries run; seed 1 comes out clean at 7), the full input runs there without it; the check on the full input is the
         // Nightly test below
         static void ClusterFarFrame(IEnumerable<Similarity> frames)
         {
@@ -268,6 +268,7 @@ namespace geometry3Sharp.Tests
             Run(a, b, op, check: true);
             DMesh3 small = SafeRoundingDegenerateInputTests.Make(Family.Cluster, 36, 2, 7);
             foreach (Similarity sim in frames) {
+                Assert.False(sim.IsExact, $"{sim}: an exact frame needs the bit comparison of SameUnderSimilarities");
                 ExactMeshBoolean full = Run(Invariance.Transformed(a, sim), Invariance.Transformed(b, sim), op);
                 Assert.True(full.Result.IsClosed() && Invariance.AllFinite(full.Result), $"full {sim}");
                 ExactMeshBoolean bs = Run(Invariance.Transformed(small, sim), new DMesh3(), op, check: true);
