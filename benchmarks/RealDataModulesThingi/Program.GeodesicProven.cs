@@ -1,0 +1,83 @@
+// The second attempt of PolyhedralGeodesicDistance on real meshes (#3387, #3424): the model as it is and as marching cubes output (64 cells), up to three seeded sources each.
+// Per source: the first run alone (status, time), then the second attempt whatever the first said (proven, time, bound). Where both answer, the first is compared with the proven distances.
+// Rows hold counts, times and ratios only.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
+using g3;
+using gs;
+
+static partial class Program
+{
+    static void GeodesicProven(DMesh3 mesh, ulong seed)
+    {
+        GeodesicCanary();
+        var rng = new Rng(seed);
+        GeodesicVariant("raw", mesh, rng);
+        double cell = mesh.CachedBounds.MaxDim / 64;
+        var sd = new MeshSignedDistanceGrid(mesh, cell); sd.Compute();
+        var mc = new MarchingCubes { Implicit = new DenseGridTrilinearImplicit(sd.Grid, sd.GridOrigin, sd.CellSize), Bounds = mesh.CachedBounds, CubeSize = cell };
+        mc.Bounds.Expand(3 * cell); mc.Generate();
+        if (mc.Mesh.TriangleCount > 0) GeodesicVariant("mc", mc.Mesh, rng); else row["mc_empty"] = true;
+    }
+
+    static PolyhedralGeodesicDistance Second(DMesh3 m) => new PolyhedralGeodesicDistance(m) { MaxWindows = 1, WorkFollowsMaxWindows = false, CancelRequested = Deadline(120) };
+
+    // a cube with a known distance (corner to corner: the square root of 5), and a planted error the comparison has to see
+    static void GeodesicCanary()
+    {
+        var gen = new GridBox3Generator { Box = new Box3d(new Vector3d(0.5, 0.5, 0.5), 0.5 * Vector3d.One), EdgeVertices = 5, NoSharedVertices = false }; gen.Generate();
+        DMesh3 m = gen.MakeDMesh();
+        int a = m.VertexIndices().First(v => m.GetVertex(v).Length < 1e-9), b = m.VertexIndices().First(v => (m.GetVertex(v) - Vector3d.One).Length < 1e-9);
+        var g = Second(m); g.Compute(new[] { a });
+        var first = new PolyhedralGeodesicDistance(m) { SecondAttempt = false }; first.Compute(new[] { a });
+        double off = Disagreement(m, first, g), root = Math.Sqrt(5);
+        first.Distance[b] += 1e-6; double planted = Disagreement(m, first, g);
+        bool ok = g.Proven && g.Distance[b] >= root - 1e-14 && g.Distance[b] - g.MaxErrorBound <= root + 1e-14 && off == 0 && planted > 1e-7;
+        row["canary"] = ok ? "ok" : "failed";
+        if (!ok) Defect("canary", 1);
+    }
+
+    // by how much (of the extent) a distance of the first run lies outside the bounds of the proven one and its own; > 0: too long, < 0: too short
+    static double Disagreement(DMesh3 m, PolyhedralGeodesicDistance first, PolyhedralGeodesicDistance proven)
+    {
+        double worst = 0;
+        foreach (int v in m.VertexIndices()) {
+            double high = first.Distance[v] - first.MaxErrorBound - proven.Distance[v], low = proven.Distance[v] - proven.MaxErrorBound - first.Distance[v] - first.MaxErrorBound;
+            if (high > Math.Abs(worst)) worst = high; else if (low > Math.Abs(worst)) worst = -low;
+        }
+        return worst / m.CachedBounds.MaxDim;
+    }
+
+    static void GeodesicVariant(string name, DMesh3 whole, Rng rng)
+    {
+        var cc = new MeshConnectedComponents(whole); cc.FindConnectedT();
+        DMesh3 m = Compact(new DSubmesh3(whole, cc.Components[cc.LargestByCount].Indices).SubMesh);
+        double extent = m.CachedBounds.MaxDim, height = double.MaxValue;
+        foreach (int t in m.TriangleIndices()) {
+            Index3i tv = m.GetTriangle(t); Vector3d a = m.GetVertex(tv.a), b = m.GetVertex(tv.b), c = m.GetVertex(tv.c);
+            double side = Math.Max((b - a).Length, Math.Max((c - b).Length, (a - c).Length)); height = Math.Min(height, side > 0 ? (b - a).Cross(c - a).Length / side : 0);
+        }
+        row[name + "_verts"] = m.VertexCount; row[name + "_min_height_over_extent"] = height / extent;
+        var total = Stopwatch.StartNew();
+        for (int k = 0; k < 3 && total.Elapsed.TotalSeconds < 45; ++k) {
+            string key = $"{name}{k}_"; int s = rng.Below(m.MaxVertexID);
+            var w = Stopwatch.StartNew();
+            var first = new PolyhedralGeodesicDistance(m) { SecondAttempt = false, CancelRequested = Deadline(budgetS) }; PolyhedralGeodesicStatus st = first.Compute(new[] { s });
+            row[key + "first"] = st.ToString(); row[key + "first_ms"] = w.ElapsedMilliseconds; row[key + "first_bound"] = first.MaxErrorBound / extent;
+            w.Restart(); var g = Second(m); PolyhedralGeodesicStatus st2 = g.Compute(new[] { s });
+            row[key + "second"] = g.Proven ? "proven" : st2.ToString(); row[key + "second_ms"] = w.ElapsedMilliseconds; row[key + "work"] = g.SecondWork; row[key + "bound"] = g.MaxErrorBound / extent;
+            if (!g.Proven) continue;
+            double[] edges = Dijkstra(m, s); Vector3d ps = m.GetVertex(s);
+            foreach (int v in m.VertexIndices()) {
+                double line = (m.GetVertex(v) - ps).Length, d = g.Distance[v];
+                if (!(d >= line * (1 - 1e-12) - 1e-14 * extent && d - g.MaxErrorBound <= edges[v] + 1e-12 * extent)) Defect(name + "_proven_outside_line_and_edges", Math.Max(line - d, d - edges[v]) / extent);
+            }
+            if (st != PolyhedralGeodesicStatus.Ok) continue;
+            double off = Disagreement(m, first, g); row[key + "disagree"] = off;
+            row[key + "diff"] = m.VertexIndices().Max(v => Math.Abs(first.Distance[v] - g.Distance[v])) / extent;      // (without regard to the bounds)
+            if (Math.Abs(off) > 1e-12) Defect(name + "_first_run_wrong", Math.Abs(off));
+        }
+    }
+}

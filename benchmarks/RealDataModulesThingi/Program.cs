@@ -45,7 +45,7 @@ static partial class Program
         ulong seed = SeedOf(id, module);
         try {
             switch (module) {
-                case "geodesic": Geodesic(mesh, diag, seed); break;
+                case "geodesic": GeodesicProven(mesh, seed); break;      // (measurement branch of #3387 / #3424: instead of the other oracles)
                 case "arap": if (Environment.GetEnvironmentVariable("ARAP_SI") == "1") ArapSi(mesh, diag, seed); else Deform(mesh, diag, seed, true); break;   // ARAP_SI=1: introduced-self-intersection measurement (opt-in; ARAP_GUARD_PROBE=1 adds the guard probe to the default path)
                 case "biharmonic": Deform(mesh, diag, seed, false); break;
                 case "holefill": HoleFill(mesh, diag, seed); break;
