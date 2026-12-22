@@ -36,6 +36,7 @@ static class PlaneCutThingi
         var watch = Stopwatch.StartNew();
         var judge = new Judge(mesh);
         var row = new Dictionary<string, object> { ["verdict"] = "ok", ["tris"] = mesh.TriangleCount, ["defects"] = MeshRobustRepair.DescribeDefects(judge.Input), ["solid"] = judge.IsSolid };
+        if (judge.Redrawn > 0) { row["points_redrawn"] = judge.Redrawn; row["points_unused"] = judge.Unused; }
         var cells = new SortedDictionary<string, int>(StringComparer.Ordinal);
         var bad = new List<string>();
         var times = new Dictionary<string, List<double>> { ["plain"] = new(), ["solid"] = new() };
@@ -84,6 +85,7 @@ static class PlaneCutThingi
         readonly Vector3d[] points;
         const int PartPoints = 8, MaxParts = 200;      // per component, the smallest ones
         readonly bool[] inside;
+        public readonly int Redrawn, Unused;      // points on the surface: replaced by another, and left out
         public readonly Defects Input;
         // closed and consistently oriented, so that there is a right answer
         public bool IsSolid => (Input & (Defects.NotClosed | Defects.InconsistentOrientation | Defects.InsideOutComponents)) == 0;
@@ -103,22 +105,23 @@ static class PlaneCutThingi
             parts.FindConnectedT();
             int[][] small = parts.Count < 2 ? new int[0][] : parts.Components.Select(c => c.Indices).OrderBy(Extent).Take(MaxParts).ToArray();
             points = new Vector3d[Points + PartPoints * small.Length];
-            for (int i = Points; i < points.Length; ++i) {
+            inside = new bool[points.Length];
+            Vector3d PartPoint(int i)
+            {
                 // a lost small part changes the volume by less than the tolerance: points beside its own surface, at a distance of its own size
                 int[] part = small[(i - Points) / PartPoints];
                 int t = part[random.Next(part.Length)];
-                points[i] = input.GetTriCentroid(t) + (i % 4 == 0 ? 0.05 : -0.05) * Extent(part) * input.GetTriNormal(t);
+                return input.GetTriCentroid(t) + (i % 4 == 0 ? 0.05 : -0.05) * Extent(part) * input.GetTriNormal(t);
             }
-            for (int i = 0; i < Points; ++i) {
-                if (i % 2 == 0) {
-                    points[i] = b.Min + new Vector3d(random.NextDouble() * b.Width, random.NextDouble() * b.Height, random.NextDouble() * b.Depth);
-                    continue;
-                }
+            Vector3d Point(int i)
+            {
+                if (i % 2 == 0)
+                    return b.Min + new Vector3d(random.NextDouble() * b.Width, random.NextDouble() * b.Height, random.NextDouble() * b.Depth);
                 int t = tris[random.Next(tris.Length)];
                 double u = random.NextDouble(), v = random.NextDouble();
                 if (u + v > 1) { u = 1 - u; v = 1 - v; }
                 Vector3d a = input.GetTriVertex(t, 0);
-                points[i] = a + u * (input.GetTriVertex(t, 1) - a) + v * (input.GetTriVertex(t, 2) - a) + (i % 4 == 1 ? 1e-4 : -1e-4) * diagonal * input.GetTriNormal(t);
+                return a + u * (input.GetTriVertex(t, 1) - a) + v * (input.GetTriVertex(t, 2) - a) + (i % 4 == 1 ? 1e-4 : -1e-4) * diagonal * input.GetTriNormal(t);
             }
             double Extent(int[] part)
             {
@@ -126,7 +129,31 @@ static class PlaneCutThingi
                 foreach (int t in part) box.Contain(input.GetTriBounds(t));
                 return box.DiagonalLength;
             }
-            inside = points.Select(p => Winding(input, p) > 0.5).ToArray();
+            for (int i = Points; i < points.Length; ++i) points[i] = PartPoint(i);
+            for (int i = 0; i < Points; ++i) points[i] = Point(i);
+            // on the surface "inside" has no answer (a triangle without area has no normal, so its point stays on it): such a point is drawn again
+            for (int i = 0; i < points.Length; ++i) {
+                for (int tries = 0; OnSurface(points[i], i < Points ? double.MaxValue : Extent(small[(i - Points) / PartPoints])); ++tries) {
+                    if (tries == 100) { ++Unused; points[i] = new Vector3d(double.NaN); break; }      // (a part without any area)
+                    ++Redrawn;
+                    points[i] = i < Points ? Point(i) : PartPoint(i);
+                }
+                inside[i] = Winding(input, points[i]) > 0.5;
+            }
+        }
+
+        // closer to a triangle than the rounding of the coordinates and of the exact boolean may matter
+        bool OnSurface(Vector3d p, double part)
+        {
+            double near = Math.Min(1e-9 * diagonal, 0.01 * part);      // (the point of a tiny part is 0.05 of its size away)
+            foreach (int t in mesh.TriangleIndices()) {
+                Vector3d a = mesh.GetTriVertex(t, 0), b = mesh.GetTriVertex(t, 1), c = mesh.GetTriVertex(t, 2);
+                if (Math.Min(a.x, Math.Min(b.x, c.x)) > p.x + near || Math.Max(a.x, Math.Max(b.x, c.x)) < p.x - near
+                    || Math.Min(a.y, Math.Min(b.y, c.y)) > p.y + near || Math.Max(a.y, Math.Max(b.y, c.y)) < p.y - near
+                    || Math.Min(a.z, Math.Min(b.z, c.z)) > p.z + near || Math.Max(a.z, Math.Max(b.z, c.z)) < p.z - near) continue;
+                if (new DistPoint3Triangle3(p, new Triangle3d(a, b, c)).GetSquared() <= near * near) return true;
+            }
+            return false;
         }
 
         // "" if the mesh is the part of the solid on the side n points away from
@@ -259,6 +286,27 @@ static class PlaneCutThingi
         return new TrivialBox3Generator { Box = new Box3d(new Vector3d((a + b) / 2, (a + b) / 2, (a + b) / 2), new Vector3d((b - a) / 2, (b - a) / 2, (b - a) / 2)), NoSharedVertices = false }.Generate().MakeDMesh();
     }
 
+    // every edge split on one side only, the gap closed by a triangle without area
+    static DMesh3 WithFlatTriangles(DMesh3 m)
+    {
+        var r = new DMesh3();
+        foreach (int v in m.VertexIndices()) r.AppendVertex(m.GetVertex(v));
+        var middle = new Dictionary<int, int>();
+        foreach (int e in m.EdgeIndices()) middle[e] = r.AppendVertex(0.5 * (m.GetVertex(m.GetEdgeV(e).a) + m.GetVertex(m.GetEdgeV(e).b)));
+        foreach (int t in m.TriangleIndices()) {
+            Index3i v = m.GetTriangle(t), e = m.GetTriEdges(t);
+            var ring = new List<int>();
+            for (int j = 0; j < 3; ++j) {
+                ring.Add(v[j]);
+                if (m.GetEdgeT(e[j]).a == t) ring.Add(middle[e[j]]);      // (this side has the point)
+                else r.AppendTriangle(v[j], middle[e[j]], v[(j + 1) % 3]);
+            }
+            int center = r.AppendVertex(m.GetTriCentroid(t));
+            for (int j = 0; j < ring.Count; ++j) r.AppendTriangle(center, ring[j], ring[(j + 1) % ring.Count]);
+        }
+        return r;
+    }
+
     static int Canary()
     {
         int failures = 0;
@@ -280,11 +328,24 @@ static class PlaneCutThingi
         MeshEditor.Append(two, Box(20, 20.001));
         Vector3d below = new Vector3d(5, 5, 2);
         Check("a lost part of 1e-4 of the size is found", new Judge(two).Half(Plain(large, below, -z), below, -z) != "" && new Judge(two).Half(Plain(two, below, -z), below, -z) == "");
+        DMesh3 tiny = Box(0, 10);
+        MeshEditor.Append(tiny, Box(20, 20 + 1e-7));
+        Check("a lost part of 1e-8 of the size is found", new Judge(tiny).Half(Plain(large, below, -z), below, -z) != "");
         DMesh3 nested = Box(0, 3);
         MeshEditor.Append(nested, Box(1, 2));
         Vector3d middle = new Vector3d(1.5, 1.4, 1.5);
-        Check("the overlapping caps of nested shells are found (known defect of the plain cut)", new Judge(nested).Half(Plain(nested, middle, z), middle, z) != "");
-        foreach (var (name, solid) in new[] { ("hollow", hollow), ("nested", nested) }) {
+        var caps = new DMesh3(nested);
+        var capped = new MeshPlaneCut(caps, middle, z);
+        capped.Cut();
+        capped.FillHoles();
+        Check("the overlapping caps of nested shells are found", new Judge(nested).Half(caps, middle, z) != "");
+        Check("and MeshPlaneCut reports them", capped.CapNotClean && Plain(nested, middle, z) == null);
+        // a box with a triangle without area at every edge: points on them are no evidence
+        DMesh3 flat = WithFlatTriangles(Box(0, 3));
+        var flatJudge = new Judge(flat);
+        Check("points on triangles without area are drawn again", flatJudge.IsSolid && flatJudge.Redrawn > 0 && flatJudge.Unused == 0);
+        Check("and a missing half of that box is still found", flatJudge.Half(new DMesh3(), o, z) != "");
+        foreach (var (name, solid) in new[] { ("hollow", hollow), ("nested", nested), ("with triangles without area", flat) }) {
             var row = Measure(solid, 40, 60);
             Check("SolidPlaneCut on 40 planes: " + name + " " + string.Join("; ", (List<string>)row["bad"]), ((List<string>)row["bad"]).Count == 0 && (int)row["cuts"] == 40);
         }
