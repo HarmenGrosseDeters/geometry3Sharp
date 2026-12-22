@@ -2869,6 +2869,13 @@ namespace g3
             // (cancelled: Compute stops after this phase, with no intersections)
             if (Cancellation.IsCancellationRequested)
                 return;
+            CoversDoNotPay = has_covers && covers_pay(pairs) == false;
+            if (CoversDoNotPay)
+                return;
+            if (has_covers) {
+                cull_core(pairs);
+                clock.Lap("intersections.core");
+            }
             // planes of the triangles involved (computed once, before the parallel use)
             if (KeepCandidatePairs) {
                 NeededExtraList = new List<int>();
@@ -2885,9 +2892,6 @@ namespace g3
             if (extraPoints != null)
                 foreach (Index2i ep in extraPoints)
                     needed[ep.a] = true;
-            CoversDoNotPay = has_covers && covers_pay(pairs) == false;
-            if (CoversDoNotPay)
-                return;
             // (the cover triangles are in no pair, their planes are compared with those of the others; a degenerate one has none)
             for (int ti = coverFirst; ti >= 0 && ti < Triangles.Count; ++ti)
                 needed[ti] = triDegenerate[ti] == false;

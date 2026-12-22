@@ -223,6 +223,17 @@ namespace gs
         internal double BoxOverlapsCubed, Crossings, DeepOverlapsCubed, DeepCrossings;
         internal bool UsedCoveredLines;
 
+        /// <summary>
+        /// where the covered lines are left out, also what is nearer to the input than this part of the distance, in cells of Distance / CoreCells (up to / MinCoreCells where the pairs of triangles are few): the offset polyhedra cover it (where they leave a
+        /// gap the result is not closed, and the boolean runs again without). 0: off
+        /// </summary>
+        internal double CoreFraction = 0.992;
+        internal const double CoreCells = 8, MinCoreCells = 3;
+        internal double CoreCellsPerPair = DistanceCore.CellsPerPair;
+        /// <summary> of the last Compute: ExactMeshBoolean.CoreCulled and CoreFellBack </summary>
+        internal int CoreCulled;
+        internal bool CoreFellBack;
+
         const int MaxOverlapPairs = 20000000;
         internal static double box_overlaps_cubed(DMesh3 polyhedra, out double deep)
         {
@@ -671,6 +682,8 @@ namespace gs
         internal bool ForceNotSliversForTests;
         /// <summary> (tests) a mesh in the work frame that Compute adds to the polyhedra of the booleans, eg a thin solid that the rounding removes (#2642) </summary>
         internal DMesh3 ExtraComponentForTests;
+        /// <summary> (tests) called with the mesh of all offset polyhedra before they are joined; may change it </summary>
+        internal Action<DMesh3> PolyhedraHook;
         /// <summary> (tests) the thickness bounds that the booleans of Compute were given, in order, or null </summary>
         internal List<double> AcceptThinSeenForTests;
         /// <summary>
@@ -713,6 +726,8 @@ namespace gs
             UsedConvexInset = false;
             UsedCellGraph = false;
             UsedCoveredLines = false;
+            CoreCulled = 0;
+            CoreFellBack = false;
             BoxOverlapsCubed = Crossings = DeepOverlapsCubed = DeepCrossings = 0;
             BooleanPatches = 0;
             BooleanPieces = 0;
@@ -1566,6 +1581,7 @@ namespace gs
             }
 
             PolyhedraCount = polyCount;
+            PolyhedraHook?.Invoke(combined);
             if (ExtraComponentForTests != null)
                 MeshEditor.Append(combined, ExtraComponentForTests);
             if (combined.TriangleCount == 0) {
@@ -1769,10 +1785,15 @@ namespace gs
                     booleanOp.CoverMinCrossings = MinCrossings;
                     booleanOp.CoverMaxCrossings = MaxCrossings;
                     booleanOp.CoversMayBeNegative = nonPositivePolyhedron;
+                    // (at an open rim the offset ends flat, nearer than the distance)
+                    if (CoreFraction > 0 && hasOpenOrOddEdge == false)
+                        booleanOp.CoverCore = (pairs) => DistanceCore.Create(workMesh, CoreFraction * dWork, dWork / CoreCells, dWork / MinCoreCells, CoreCellsPerPair * pairs);
                 }
             }
             PiecesStageHook?.Invoke(workMesh, combined);
             bool booleanOk = booleanOp.Compute();
+            CoreCulled = booleanOp.CoreCulled;
+            CoreFellBack = booleanOp.CoreFellBack;
             if (trackProv) {
                 ArrangementProvenanceHook(new ArrangementProvenanceSnapshot {
                     Boolean = booleanOp,

@@ -1078,6 +1078,14 @@ namespace g3
         /// guarantees it (each is part of the operands, and no operand has a negative winding number there). Null (default), or an input that is not closed: the arrangement is complete.
         /// </summary>
         internal DMesh3 CoverMesh;
+        /// <summary>
+        /// ExactMeshArrangement.CoverCore, used with CoverMesh only: a part of space in which no point of the result's boundary is expected. If the result, before its rounding, is not closed,
+        /// or empty, that was wrong, and Compute starts again without (CoreFellBack)
+        /// </summary>
+        internal Func<int, Func<Vector3d, Vector3d, int>> CoverCore;
+        /// <summary> of the last Compute: ExactMeshArrangement.UsedCore and CoreCulled, of the run whose result it returned, and whether a run before it was given up </summary>
+        internal bool UsedCore, CoreFellBack;
+        internal int CoreCulled;
         /// <summary> (tests) ExactMeshArrangement.CoverFacets and CoverCellDepth: without the outer planes of the covers, without the open cells </summary>
         internal bool CoverFacets = true;
         internal int CoverCellDepth = ExactMeshArrangement.DefaultCoverCellDepth;
@@ -1104,10 +1112,23 @@ namespace g3
             }
         }
 
+        // the same boolean as with CoverCore null, bit for bit
+        bool compute_without_core()
+        {
+            Func<int, Func<Vector3d, Vector3d, int>> core = CoverCore;
+            CoverCore = null;
+            try {
+                return Compute();
+            } finally {
+                CoverCore = core;
+                CoreFellBack = true;
+            }
+        }
+
         ExactMeshArrangement new_arrangement(List<DMesh3> inputs)
         {
             return new ExactMeshArrangement(inputs) {
-                CoverMesh = CoverMesh, CoversMayBeNegative = CoversMayBeNegative, CoverFacets = CoverFacets, CoverCellDepth = CoverCellDepth, CoverMinCrossings = CoverMinCrossings, CoverMaxCrossings = CoverMaxCrossings,
+                CoverMesh = CoverMesh, CoverCore = CoverMesh != null && SkipMeshOutput == false ? CoverCore : null, CoversMayBeNegative = CoversMayBeNegative, CoverFacets = CoverFacets, CoverCellDepth = CoverCellDepth, CoverMinCrossings = CoverMinCrossings, CoverMaxCrossings = CoverMaxCrossings,
                 SkipSelfPairs = skip_self_pairs_of(inputs), SelfIntersections = true, DisableFilters = DisableFilters, CandidateBatchSize = CandidateBatchSize,
                 FixedWidthPoints = FixedWidthPoints, MaxPieces = MaxPieces, Cancellation = Cancellation, LocalFilters = LocalTriangulationFilters,
                 HashSalt = ArrangementHashSalt, SingleShard = ArrangementSingleShard, PreDecideCoplanar = ArrangementPreDecideCoplanar,
@@ -1171,6 +1192,8 @@ namespace g3
             ArrangementPreDecidedPairs = ArrangementUsedPrecomputedSelfPairs = 0;
             UsedCellGraph = UsedCovers = false;
             CoverCrossings = CoverDeepCrossings = 0;
+            CoreCulled = 0;
+            UsedCore = CoreFellBack = false;
             CellGraphPatches = CellGraphCells = CellGraphAnchorRays = CellGraphChainReused = CellGraphFastCase1 = CellGraphFastCase2 = CellGraphRadialFallbacks = 0;
             fullVertexCopies = null;
             SplitBowtieVertices = 0;
@@ -1357,6 +1380,8 @@ namespace g3
             if (CoverMesh != null) {
                 CoverCrossings = arr.CoverCrossings;
                 CoverDeepCrossings = arr.CoverDeepCrossings;
+                CoreCulled = arr.CoreCulled;
+                UsedCore = arr.UsedCore;
             }
             if (arr.CoversDoNotPay) {
                 return compute_with_all_lines();        // (nothing is cut yet)
@@ -1501,6 +1526,8 @@ namespace g3
             }
             currentPrepared = prepared;
             Result = assemble(keep, flip);
+            if (UsedCore && Result.IsClosed() == false && Cancellation.IsCancellationRequested == false)
+                return compute_without_core();
             if (RecordCertificate)
                 CertificateAssembled = new DMesh3(Result, false, MeshComponents.None);
             clock.Lap("assembly");

@@ -83,7 +83,7 @@ namespace geometry3Sharp.Tests
         }
 
         // the same solid, both clean; a line that was left out in a flat face can leave out or keep a vertex there
-        static void AssertSameSolid(DMesh3 expected, DMesh3 actual, string what, double tolerance = 1e-12)
+        internal static void AssertSameSolid(DMesh3 expected, DMesh3 actual, string what, double tolerance = 1e-12)
         {
             Assert.True(MeshRobustRepair.NotCleanReason(actual) == MeshRobustRepair.NotCleanReason(expected), what + ": " + MeshRobustRepair.NotCleanReason(actual));
             Assert.True(Math.Abs(Invariance.Volume(expected) - Invariance.Volume(actual)) <= tolerance * Invariance.Volume(expected), what);
@@ -403,7 +403,7 @@ namespace geometry3Sharp.Tests
         // ---------------------------------------------------------------- the offset
 
         // a solid of revolution about z: a profile (radius, height) that begins and ends on the axis
-        static DMesh3 Revolved(int n, params (double r, double z)[] profile)
+        internal static DMesh3 Revolved(int n, params (double r, double z)[] profile)
         {
             var m = new DMesh3();
             var ring = new int[profile.Length][];
@@ -422,7 +422,7 @@ namespace geometry3Sharp.Tests
         }
 
         // a thin pin on a plate (Inward: the pin is thinner than the distance) and a blind bore (Outward: it closes)
-        static DMesh3 Part(string name)
+        internal static DMesh3 Part(string name)
         {
             DMesh3 m = name.StartsWith("pin")
                 ? Revolved(7, (0, -0.4), (1, -0.4), (1, 0), (0.02, 0), (0.02, 1.5), (0, 1.5))
