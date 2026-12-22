@@ -263,6 +263,30 @@ namespace geometry3Sharp.Tests
             Assert.False(retries(lo - 1));
         }
 
+        // the retry grid runs on the sparse grid where the dense one fits too (#3113: most of its nodes are far from the offset); where the
+        // sparse band is over MaxStoredNodes it stays dense; the mesh is the same bit for bit, in every 2^k frame
+        [Fact]
+        public void RetryAtSuggestedCell_RunsSparse_SameMeshAsDense()
+        {
+            foreach (Similarity s in Similarity.All()) {
+                if (!s.IsExact) continue;
+                var sparse = new MeshOffset(Invariance.Transformed(Box(), s), -0.245 * s.Scale) { MaxCellRefinements = 0 };
+                var dense = new MeshOffset(Invariance.Transformed(Box(), s), -0.245 * s.Scale) { MaxCellRefinements = 0, MaxStoredNodes = 1 };
+                Assert.True(sparse.Compute(), s.Name);
+                Assert.True(dense.Compute(), s.Name);
+                Assert.True(sparse.RetriedAtSuggestedCell && dense.RetriedAtSuggestedCell, s.Name);
+                Assert.True(sparse.UsedSparseGrid, s.Name);
+                Assert.False(dense.UsedSparseGrid, s.Name);
+                Assert.Equal(dense.BandCertified, sparse.BandCertified);
+                Assert.Equal(dense.Result.VertexCount, sparse.Result.VertexCount);
+                Assert.Equal(dense.Result.TriangleCount, sparse.Result.TriangleCount);
+                foreach (int v in dense.Result.VertexIndices())
+                    Assert.Equal(dense.Result.GetVertex(v), sparse.Result.GetVertex(v));
+                foreach (int t in dense.Result.TriangleIndices())
+                    Assert.Equal(dense.Result.GetTriangle(t), sparse.Result.GetTriangle(t));
+            }
+        }
+
         // one retry only: a retry grid that cannot decide either is NotResolved, with the suggestion a quarter of the retry's cell (-0.26 is Empty one halving later)
         [Fact]
         public void RetryAtSuggestedCell_RunsOnce()
