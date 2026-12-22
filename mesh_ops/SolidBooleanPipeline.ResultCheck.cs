@@ -54,14 +54,22 @@ namespace gs
             }
 
             /// <summary> null if it was cancelled or if the inputs have no triangle </summary>
+            /// <summary> the parts of the inputs as given that the result lost: a solid that is missing, or a hollow space that is filled, however small it is (see LostPartsOf) </summary>
+            public int LostParts;
+
             public static ResultCheck Run(List<DMesh3> given, ExactMeshBoolean.Operations op, DMesh3 result, double maxShare, CancellationToken cancel, bool serial = false)
             {
                 var check = new ResultCheck();
                 var inputs = new List<Func<Vector3d, bool>>();
+                var read = new List<DMesh3>();
+                var windings = new List<Func<Vector3d, double>>();
                 var boxes = new List<AxisAlignedBox3d>();
                 for (int i = 0; i < given.Count; ++i) {
                     DMesh3 m = Reading(given[i]);
-                    inputs.Add(Inside(m));
+                    Func<Vector3d, double> w = Winding(m);
+                    read.Add(m);
+                    windings.Add(w);
+                    inputs.Add(p => Math.Abs(w(p)) >= 0.5);
                     // (a tool of a Difference has no part of the solid outside the first input)
                     if (op != ExactMeshBoolean.Operations.Difference || i == 0)
                         AddBoxes(m, boxes);
@@ -82,17 +90,7 @@ namespace gs
                 if (boxes.Count == 0)
                     return check;
                 Func<Vector3d, bool> resultInside = Inside(result);
-                Func<Vector3d, bool> expected = p => {
-                    bool first = inputs[0](p);
-                    if (op == ExactMeshBoolean.Operations.Union) {
-                        for (int i = 1; i < inputs.Count && !first; ++i)
-                            first = inputs[i](p);
-                        return first;
-                    }
-                    for (int i = 1; i < inputs.Count && first; ++i)
-                        first = inputs[i](p) == (op == ExactMeshBoolean.Operations.Intersection);
-                    return first;
-                };
+                Func<Vector3d, bool> expected = p => Expected(inputs, op, p);
                 var region = new MeshRepairMetrics.SampleRegion(boxes, true);
                 var rnd = new Random(1);
                 for (int done = 0, count = FirstSamples; done < MaxSamples; done += count, count = done) {
@@ -114,18 +112,132 @@ namespace gs
                     if (check.Solid + check.Wrong > 0 && (check.Upper() <= maxShare || check.Lower() > maxShare))
                         break;
                 }
-                return check;
+                check.LostParts = LostPartsOf(read, windings, inputs, op, resultInside, cancel, serial);
+                return check.LostParts < 0 ? null : check;
+            }
+
+            static bool Expected(List<Func<Vector3d, bool>> inputs, ExactMeshBoolean.Operations op, Vector3d p)
+            {
+                bool first = inputs[0](p);
+                if (op == ExactMeshBoolean.Operations.Union) {
+                    for (int i = 1; i < inputs.Count && !first; ++i)
+                        first = inputs[i](p);
+                    return first;
+                }
+                for (int i = 1; i < inputs.Count && first; ++i)
+                    first = inputs[i](p) == (op == ExactMeshBoolean.Operations.Intersection);
+                return first;
+            }
+
+            // The share of the whole solid does not show a small part that is gone or a small hollow space that is filled, and a cut opens it. So every part of the inputs is looked at by itself:
+            // of the points where the part decides whether the operation gives solid (with it and without it the answer differs), more than half are wrong in the result. A part inside other
+            // solid material, or cut away, decides nothing. Dust, a part of which the rounding may move all vertices to one point, is left out. Returns -1 if it was cancelled
+            internal const int PartSamples = 64, PartSampleBudget = 1 << 18;
+            static int LostPartsOf(List<DMesh3> read, List<Func<Vector3d, double>> windings, List<Func<Vector3d, bool>> inputs, ExactMeshBoolean.Operations op, Func<Vector3d, bool> resultInside,
+                CancellationToken cancel, bool serial)
+            {
+                var parts = new List<(int input, Group group)>();
+                double dust = 2 * PartDust * ExtentOf(read);
+                for (int i = 0; i < read.Count; ++i)
+                    foreach (Group g in Groups(read[i], true))
+                        if (g.Box.DiagonalLength > dust)
+                            parts.Add((i, g));
+                if (parts.Count == 0)
+                    return 0;
+                int samples = Math.Max(8, Math.Min(PartSamples, PartSampleBudget / parts.Count));
+                var lost = new bool[parts.Count];
+                gParallel.BlockStartEnd(0, parts.Count - 1, (start, end) => {
+                    for (int k = start; k <= end && !cancel.IsCancellationRequested; ++k)
+                        lost[k] = IsLost(read[parts[k].input], parts[k].input, parts[k].group, k, samples, windings, inputs, op, resultInside);
+                }, 1, serial);
+                if (cancel.IsCancellationRequested)
+                    return -1;
+                // (a group whose own parts are lost is not counted once more)
+                var seen = new HashSet<List<int>>();
+                int count = 0;
+                for (int pass = 0; pass < 2; ++pass)
+                    for (int k = 0; k < lost.Length; ++k)
+                        if (lost[k] && pass == (parts[k].group.Parts.Count == 1 ? 0 : 1) && !parts[k].group.Parts.Exists(p => seen.Contains(p))) {
+                            count++;
+                            seen.UnionWith(parts[k].group.Parts);
+                        }
+                return count;
+            }
+
+            // (a part's diagonal that is dust, as a share of the inputs' extent: the default bound of the rounding)
+            const double PartDust = 1e-5;
+
+            static bool IsLost(DMesh3 m, int input, Group g, int seed, int samples, List<Func<Vector3d, double>> windings, List<Func<Vector3d, bool>> inputs, ExactMeshBoolean.Operations op,
+                Func<Vector3d, bool> resultInside)
+            {
+                var tris = new List<int>();
+                foreach (List<int> p in g.Parts)
+                    tris.AddRange(p);
+                var rnd = new Random(seed);
+                var pts = new Vector3d[samples];
+                var bad = new bool[samples];
+                bool any = false;
+                for (int k = 0; k < samples; ++k) {
+                    // (half of them between two points of its surface: a thin part across its box gets points inside too)
+                    if ((k & 1) == 0) {
+                        Vector3d a = surfacePoint(m, tris, rnd), b = surfacePoint(m, tris, rnd);
+                        pts[k] = a + rnd.NextDouble() * (b - a);
+                    } else {
+                        Vector3d d = g.Box.Diagonal;
+                        pts[k] = g.Box.Min + new Vector3d(d.x * rnd.NextDouble(), d.y * rnd.NextDouble(), d.z * rnd.NextDouble());
+                    }
+                    bad[k] = Expected(inputs, op, pts[k]) != resultInside(pts[k]);
+                    any |= bad[k];
+                }
+                if (!any)
+                    return false;
+                Func<Vector3d, double> own = Winding(tris.Count == m.TriangleCount ? m : new DSubmesh3(m, tris).SubMesh);
+                var without = new List<Func<Vector3d, bool>>(inputs);
+                without[input] = p => Math.Abs(windings[input](p) - own(p)) >= 0.5;
+                int body = 0, decides = 0, wrong = 0;
+                // (in it: where its winding number is close to a whole number. Near an opening, and at an open sheet, nobody can say)
+                Func<double, bool> inside = w => Math.Abs(w) >= 0.5 && Math.Abs(w - Math.Round(w)) <= 0.15;
+                for (int k = 0; k < samples; ++k) {
+                    if (!inside(own(pts[k])))
+                        continue;
+                    body++;
+                    if (Expected(inputs, op, pts[k]) != Expected(without, op, pts[k])) {
+                        decides++;
+                        wrong += bad[k] ? 1 : 0;
+                    }
+                }
+                // (one point alone: a part that is almost hidden, whose visible rest is as small as a repair may move a surface)
+                // (and where open sheets meet or bend, a wedge between them looks like a body; the solid of a group whose parts are open by themselves fills more of it)
+                return wrong >= 2 && 2 * wrong > decides && (g.Parts.Count == 1 ? 16 : 4) * body >= samples;
+            }
+
+            static Vector3d surfacePoint(DMesh3 m, List<int> tris, Random rnd)
+            {
+                Index3i v = m.GetTriangle(tris[rnd.Next(tris.Count)]);
+                double a = rnd.NextDouble(), b = rnd.NextDouble();
+                if (a + b > 1) {
+                    a = 1 - a;
+                    b = 1 - b;
+                }
+                Vector3d o = m.GetVertex(v.a);
+                return o + a * (m.GetVertex(v.b) - o) + b * (m.GetVertex(v.c) - o);
             }
 
             // inside: a winding number that is not 0 (rounded), so an inside-out part counts as the solid it encloses, and a cavity inside a part with the other orientation is outside
             static Func<Vector3d, bool> Inside(DMesh3 m)
             {
+                Func<Vector3d, double> w = Winding(m);
+                return p => Math.Abs(w(p)) >= 0.5;
+            }
+
+            static Func<Vector3d, double> Winding(DMesh3 m)
+            {
                 if (m.TriangleCount == 0)
-                    return p => false;
+                    return p => 0;
                 var tree = new DMeshAABBTree3(m, true);
                 // (the sum over the open boundaries of the boxes, not the approximation of FastWindingNumber: it is exact and took a fifth of the time on real files)
                 tree.WindingNumber(Vector3d.Zero);          // (builds its cache, before the parallel queries)
-                return p => Math.Abs(tree.WindingNumber(p)) >= 0.5;
+                return p => tree.WindingNumber(p);
             }
 
             // the boxes that the samples come from: one for each part, so that a small part far from the others gets its points too. The parts are taken by position. Parts
@@ -134,10 +246,17 @@ namespace gs
             // the faces of one solid may not touch
             internal static void AddBoxes(DMesh3 m, List<AxisAlignedBox3d> boxes)
             {
+                foreach (Group g in Groups(m, false))
+                    boxes.Add(g.Box);
+            }
+
+            // singles: with the open parts of a group by themselves too (a leaf that is almost closed, among hundreds that meet)
+            internal static List<Group> Groups(DMesh3 m, bool singles)
+            {
                 int[] vid = Weld(m);
-                var open = new List<Group>();
+                List<Group> open = new List<Group>(), groups = new List<Group>();
                 foreach (List<int> part in Parts(m, vid)) {
-                    var g = new Group { Box = AxisAlignedBox3d.Empty, Triangles = part.Count };
+                    var g = new Group { Box = AxisAlignedBox3d.Empty, Triangles = part.Count, Parts = new List<List<int>> { part } };
                     var odd = new HashSet<Index2i>();
                     foreach (int t in part) {
                         g.Box.Contain(m.GetTriBounds(t));
@@ -155,17 +274,23 @@ namespace gs
                     if (odd.Count > 0)
                         open.Add(g);
                     else if (g.Triangles >= 4)
-                        boxes.Add(g.Box);
+                        groups.Add(g);
                 }
+                if (singles)
+                    foreach (Group g in open)
+                        if (g.Triangles >= 4)
+                            groups.Add(new Group { Box = g.Box, Triangles = g.Triangles, Parts = g.Parts });
                 foreach (Group g in Merged(open, MaxBoxTests))
-                    if (g.Triangles >= 4)
-                        boxes.Add(g.Box);
+                    if (g.Triangles >= 4 && !(singles && g.Parts.Count == 1))
+                        groups.Add(g);
+                return groups;
             }
 
             internal sealed class Group
             {
                 public AxisAlignedBox3d Box, Reach;      // (Reach: meets others; Box: gets the samples)
                 public int Triangles;
+                public List<List<int>> Parts = new List<List<int>>();
             }
 
             // the boxes that meet joined into one. After maxTests tests the rest is taken as one group
@@ -189,7 +314,7 @@ namespace gs
                 var done = new List<Group>();
                 var active = new List<Group>();
                 foreach (Group next in order) {
-                    var g = new Group { Box = next.Box, Reach = next.Reach, Triangles = next.Triangles };
+                    var g = new Group { Box = next.Box, Reach = next.Reach, Triangles = next.Triangles, Parts = new List<List<int>>(next.Parts) };
                     int kept = 0;
                     for (int i = 0; i < active.Count; ++i) {
                         Group h = active[i];
@@ -197,6 +322,7 @@ namespace gs
                             g.Box.Contain(h.Box);
                             g.Reach.Contain(h.Reach);
                             g.Triangles += h.Triangles;
+                            g.Parts.AddRange(h.Parts);
                         } else if (h.Reach.Max.x < next.Reach.Min.x)
                             done.Add(h);
                         else

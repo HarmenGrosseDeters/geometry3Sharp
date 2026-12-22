@@ -389,13 +389,14 @@ namespace gs
             // (null where it was cancelled: the result was there first, so it stays, marked)
             ResultCheck check = sheets ? null : ResultCheck.Run(given, Operation, Result, RepairOnRefusalMaxResultError, Cancellation);
             Report.RepairResultError = check != null ? check.Share : double.NaN;
+            Report.RepairLostParts = check != null ? check.LostParts : 0;
             // (no error seen, but too few points in the solid to exclude one: the volumes of the repaired copies decide, as for a surface)
             bool decides = check != null && check.Decides(RepairOnRefusalMaxResultError);
             sheets |= check != null && !decides;
             bool differs = decides ? check.Exceeds(RepairOnRefusalMaxResultError) : !sheets || !repairs.TrueForAll(r => r.VolumeIoU >= RepairOnRefusalMinVolumeIoU);
             // (an input that encloses nothing, VolumeIoU NaN, has no solid that the result could be compared with)
             // (a tool closed although it may be a cutting surface, ClosedSurface, is open by more than that too)
-            return Report.RepairVolumeNotConfirmed |= differs || !repairs.TrueForAll(r => r.OpenShare <= RepairOnRefusalMarkOpenShare && !double.IsNaN(r.VolumeIoU));
+            return Report.RepairVolumeNotConfirmed |= differs || Report.RepairLostParts > 0 || !repairs.TrueForAll(r => r.OpenShare <= RepairOnRefusalMarkOpenShare && !double.IsNaN(r.VolumeIoU));
         }
 
         // the route with the copies in place of the inputs. destroyed: it gave an empty result that is not taken (as in the other retries: the first run had a boolean

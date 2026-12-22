@@ -1,0 +1,209 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using g3;
+using gs;
+using Xunit;
+using Check = gs.SolidBooleanPipeline.ResultCheck;
+using Ops = g3.ExactMeshBoolean.Operations;
+
+namespace geometry3Sharp.Tests
+{
+    /// <summary>
+    /// Hollow spaces and small parts that a repair fills or loses (#1786): a cut opens them, and the share of the whole solid does not show them
+    /// </summary>
+    public class SolidBooleanPipelineLostPartsTests
+    {
+        const double Cut = 5.03;
+
+        static DMesh3 Box(double a, double b) => Box(new Vector3d(a, a, a), new Vector3d(b, b, b));
+        static DMesh3 Box(Vector3d min, Vector3d max)
+        {
+            DMesh3 m = new TrivialBox3Generator { Box = new Box3d(new AxisAlignedBox3d(min, max)), NoSharedVertices = false }.Generate().MakeDMesh();
+            if (Invariance.Volume(m) < 0)
+                m.ReverseOrientation();
+            return m;
+        }
+        static DMesh3 Hollow(double a, double b) { DMesh3 m = Box(a, b); m.ReverseOrientation(); return m; }
+        static DMesh3 Open(DMesh3 m) { m.RemoveTriangle(3); return m; }
+        static DMesh3 Tool() => Box(new Vector3d(Cut, -20, -20), new Vector3d(30, 30, 30));
+        static DMesh3 Join(params DMesh3[] parts)
+        {
+            var m = new DMesh3();
+            foreach (DMesh3 p in parts)
+                MeshEditor.Append(m, p);
+            return m;
+        }
+        static DMesh3 Soup(DMesh3 m)
+        {
+            var s = new DMesh3();
+            foreach (int t in m.TriangleIndices()) {
+                Index3i v = m.GetTriangle(t);
+                s.AppendTriangle(s.AppendVertex(m.GetVertex(v.a)), s.AppendVertex(m.GetVertex(v.b)), s.AppendVertex(m.GetVertex(v.c)));
+            }
+            return s;
+        }
+        static DMesh3 Exact(DMesh3 a, DMesh3 b, Ops op)
+        {
+            var e = new ExactMeshBoolean(new DMesh3(a), new DMesh3(b), op);
+            Assert.True(e.Compute(), e.Error);
+            return e.Result;
+        }
+        // the check of the operation on given and tool, where the repair made repaired of given
+        static Check Run(DMesh3 given, DMesh3 repaired, Ops op, DMesh3 tool = null, bool serial = false)
+            => Check.Run(new List<DMesh3> { given, tool ?? Tool() }, op, Exact(repaired, tool ?? Tool(), op), 0.01, CancellationToken.None, serial);
+
+        // a hollow space of 6.4 %, 0.7 % and 0.0002 % of the body, cut open, in a file as a repair gets it
+        [Theory]
+        [InlineData(3, 7, "")] [InlineData(4.1, 6, "")] [InlineData(4.95, 5.08, "")] [InlineData(4.1, 6, "soup")] [InlineData(4.95, 5.08, "soup")] [InlineData(4.1, 6, "outer hole")]
+        [InlineData(4.1, 6, "inner hole")] [InlineData(4.95, 5.08, "inner hole")]
+        public void AFilledHollowSpace_IsSeen_AKeptOneIsNoFault(double a, double b, string kind)
+        {
+            DMesh3 kept = Join(Box(0, 10), Hollow(a, b)), filled = Box(0, 10);
+            DMesh3 given = kind == "outer hole" ? Join(Open(Box(0, 10)), Hollow(a, b)) : kind == "inner hole" ? Join(Box(0, 10), Open(Hollow(a, b))) : kind == "soup" ? Soup(kept) : kept;
+            foreach (Ops op in new[] { Ops.Union, Ops.Intersection, Ops.Difference }) {
+                Assert.Equal(0, Run(given, kept, op).LostParts);
+                Assert.Equal(1, Run(given, filled, op).LostParts);
+            }
+        }
+
+        // a small solid beside a large one, and one that the operation does not show: inside other material, or cut away
+        [Fact]
+        public void ALostSolid_IsSeen_WhereItDecides()
+        {
+            DMesh3 big = Box(0, 10), beside = Box(-1, -0.9), within = Box(2, 2.1), away = Box(new Vector3d(11, 0, 0), new Vector3d(11.1, .1, .1));
+            foreach (Ops op in new[] { Ops.Union, Ops.Difference }) {
+                Assert.Equal(1, Run(Join(big, beside), big, op).LostParts);
+                Assert.Equal(0, Run(Join(big, beside), Join(big, beside), op).LostParts);
+                Assert.Equal(0, Run(Join(big, within), big, op).LostParts);
+                Assert.Equal(0, Run(Join(big, away), big, op).LostParts);
+            }
+            Assert.Equal(2, Run(Join(big, beside, away, Box(-3, -2.9)), big, Ops.Union).LostParts);
+            // of the second input
+            Assert.Equal(1, Check.Run(new List<DMesh3> { big, Join(Tool(), Box(2, 2.1)) }, Ops.Difference, Exact(big, Tool(), Ops.Difference), 0.01, CancellationToken.None).LostParts);
+            // a hollow space that the other input fills
+            Assert.Equal(0, Run(Join(big, Hollow(7, 8)), big, Ops.Union).LostParts);
+        }
+
+        // open parts whose boxes meet share one group: one of them is seen by itself, the group is not counted again
+        [Fact]
+        public void OneOpenPartOfMany_IsSeen()
+        {
+            var parts = new List<DMesh3>();
+            for (int i = 0; i < 12; ++i)
+                parts.Add(Box(new Vector3d(-2 + .001 * i, i, 0), new Vector3d(-1, i + .995, .3)));
+            DMesh3 all = Join(parts.ToArray()), given = Join(parts.Select(p => Open(new DMesh3(p))).ToArray());
+            Assert.Single(Check.Groups(given, false));
+            Assert.Equal(0, Run(given, all, Ops.Union).LostParts);
+            Assert.Equal(1, Run(given, Join(parts.Skip(1).ToArray()), Ops.Union).LostParts);
+            Assert.Equal(3, Run(given, Join(parts.Skip(3).ToArray()), Ops.Union).LostParts);
+            Assert.Equal(12, Run(Join(Box(20, 21), given), Box(20, 21), Ops.Union).LostParts);
+        }
+
+        // most of it is gone, or some of it; and of a part that is hidden up to 1 % nothing is said
+        [Fact]
+        public void APart_IsLost_WhereMostOfWhatShowsIsMissing()
+        {
+            Func<double, DMesh3> beside = z => Box(new Vector3d(-2, 0, 0), new Vector3d(-1, 1, z));
+            Assert.Equal(1, Run(Join(Box(0, 10), beside(1)), Join(Box(0, 10), beside(0.3)), Ops.Union).LostParts);
+            Assert.Equal(0, Run(Join(Box(0, 10), beside(1)), Join(Box(0, 10), beside(0.7)), Ops.Union).LostParts);
+            foreach (double shows in new[] { 0.01, 0.2 })
+                Assert.Equal(shows > 0.1 ? 1 : 0, Run(Join(Box(0, 10), Box(new Vector3d(-shows, 1, 1), new Vector3d(1 - shows, 2, 2))), Box(0, 10), Ops.Union).LostParts);
+        }
+
+        // open sheets beside a body, alone or crossing each other, enclose nothing: no part is lost with them
+        [Fact]
+        public void OpenSheets_AreNoLostPart()
+        {
+            Func<Vector3d, Vector3d, Vector3d, DMesh3> sheet = (o, u, v) => {
+                var m = new DMesh3();
+                for (int i = 0; i < 9; ++i)
+                    m.AppendVertex(o + (i % 3) * .5 * u + (i / 3) * .5 * v);
+                foreach (int i in new[] { 0, 1, 3, 4 }) {
+                    m.AppendTriangle(i, i + 1, i + 4);
+                    m.AppendTriangle(i, i + 4, i + 3);
+                }
+                return m;
+            };
+            DMesh3 flat = sheet(new Vector3d(-3, 1, 1), new Vector3d(1, .3, 0), new Vector3d(.1, 1, .4)), other = sheet(new Vector3d(-2.6, 1, .7), new Vector3d(.1, .2, 1), new Vector3d(.1, 1, .4));
+            Assert.Equal(0, Run(Join(Box(0, 10), flat), Box(0, 10), Ops.Union).LostParts);
+            Assert.Equal(0, Run(Join(Box(0, 10), flat, other), Box(0, 10), Ops.Union).LostParts);
+        }
+
+        // a solid whose faces do not touch is a part only as a group
+        [Fact]
+        public void LooseFaces_AreOnePart()
+        {
+            DMesh3 box = Box(-3, -2.5), faces = new DMesh3();
+            foreach (int t in box.TriangleIndices()) {
+                Vector3d n = 0.01 * box.GetTriNormal(t);
+                Index3i v = box.GetTriangle(t);
+                faces.AppendTriangle(faces.AppendVertex(box.GetVertex(v.a) + n), faces.AppendVertex(box.GetVertex(v.b) + n), faces.AppendVertex(box.GetVertex(v.c) + n));
+            }
+            Assert.Equal(1, Run(Join(Box(0, 10), faces), Box(0, 10), Ops.Union).LostParts);
+            Assert.Equal(0, Run(Join(Box(0, 10), faces), Join(Box(0, 10), box), Ops.Union).LostParts);
+        }
+
+        // a thin bar across its box gets points too, and dust is no part
+        [Fact]
+        public void AThinBarAcrossItsBox_IsSeen_DustIsNot()
+        {
+            DMesh3 bar = Box(new Vector3d(0, 0, 0), new Vector3d(5, .002, .002));
+            MeshTransforms.Rotate(bar, Vector3d.Zero, Quaterniond.AxisAngleD(new Vector3d(1, -2, 1).Normalized, 50));
+            MeshTransforms.Translate(bar, new Vector3d(-8, 12, 12));
+            Assert.Equal(1, Run(Join(Box(0, 10), bar), Box(0, 10), Ops.Union).LostParts);
+            // (the inputs' box has a diagonal of 77.9)
+            foreach (double share in new[] { 0.9e-5, 1.1e-5 }) {
+                double s = 2 * share * 77.94 / Math.Sqrt(3) / 1.02;
+                Assert.Equal(share > 1e-5 ? 1 : 0, Run(Join(Box(0, 10), Box(-1, -1 + s)), Box(0, 10), Ops.Union).LostParts);
+            }
+        }
+
+        [Fact]
+        public void TheCount_IsTheSame_InAllFrames_SerialAndRepeated()
+        {
+            DMesh3 given = Join(Box(0, 10), Open(Hollow(4.1, 6)), Box(-1, -0.9), Hollow(2, 3)), repaired = Join(Box(0, 10), Hollow(2, 3));
+            foreach (Similarity s in Similarity.All()) {
+                DMesh3 g = Invariance.Transformed(given, s), t = Invariance.Transformed(Tool(), s), result = Invariance.Transformed(Exact(repaired, Tool(), Ops.Difference), s);
+                foreach (bool serial in new[] { false, true, false })
+                    Assert.Equal(2, Check.Run(new List<DMesh3> { g, t }, Ops.Difference, result, 0.01, CancellationToken.None, serial).LostParts);
+            }
+        }
+
+        // the pipeline: a repair that fills the hollow space gives a marked result, one that keeps it an unmarked one
+        [Theory]
+        [InlineData(4.1, 6, true)] [InlineData(4.95, 5.08, true)] [InlineData(4.1, 6, false)] [InlineData(4.95, 5.08, false)]
+        public void Pipeline_MarksAFilledHollowSpace(double a, double b, bool fill)
+        {
+            DMesh3 given = Join(Open(Box(0, 10)), Hollow(a, b)), made = fill ? Box(0, 10) : Join(Box(0, 10), Hollow(a, b));
+            int nt = given.TriangleCount;
+            var p = new SolidBooleanPipeline(given, Tool(), Ops.Difference) { RepairOnRefusal = true, RobustRepairSetupForTests = r => {
+                r.PassThroughCleanParts = false;
+                r.MinVolumeIoU = 0;
+                if (r.Mesh.TriangleCount == nt)
+                    r.RepairF = m => new DMesh3(made);
+            } };
+            for (int run = 0; run < 2; ++run) {
+                Assert.True(p.Compute(), p.Error);
+                Assert.Equal(fill ? 1 : 0, p.Report.RepairLostParts);
+                Assert.Equal(fill, p.Report.RepairVolumeNotConfirmed);
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(p.Result));
+            }
+        }
+
+        // the whole way with the real repair: the cut opens the hollow space, or the result says that it does not
+        [Theory]
+        [InlineData(3, 7, "outer")] [InlineData(4.1, 6, "outer")] [InlineData(4.95, 5.08, "outer")] [InlineData(3, 7, "inner")] [InlineData(4.1, 6, "inner")] [InlineData(4.95, 5.08, "inner")]
+        public void Pipeline_OpensTheHollowSpace_OrMarks(double a, double b, string hole)
+        {
+            DMesh3 outer = Box(0, 10), inner = Hollow(a, b);
+            var p = new SolidBooleanPipeline(Join(hole == "outer" ? Open(outer) : outer, hole == "inner" ? Open(inner) : inner), Tool(), Ops.Difference) { RepairOnRefusal = true };
+            Assert.True(p.Compute(), p.Error);
+            double want = 100 * Cut - (b - a) * (b - a) * (Cut - a), v = Invariance.Volume(p.Result);
+            Assert.True(p.Report.RepairVolumeNotConfirmed || Math.Abs(v - want) < 1e-9 * want, "volume " + v + " instead of " + want);
+            if (hole == "outer")
+                Assert.False(p.Report.RepairVolumeNotConfirmed);
+        }
+    }
+}
