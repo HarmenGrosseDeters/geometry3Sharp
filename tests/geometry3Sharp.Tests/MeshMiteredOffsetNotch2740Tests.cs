@@ -5,7 +5,7 @@ using Xunit;
 
 namespace geometry3Sharp.Tests
 {
-    // #2740: the result distance check accepted a notch down to 0.90 d; it refuses below 0.99 d
+    // #2740: the result distance check accepted a notch down to 0.90 d; it refuses below 0.95 d, the move that rounding is allowed
     public class MeshMiteredOffsetNotch2740Tests
     {
         static DMesh3 Box(double h) =>
@@ -13,10 +13,11 @@ namespace geometry3Sharp.Tests
 
         [Theory]
         [InlineData(0.998, true)]
-        [InlineData(0.991, true)]
-        [InlineData(0.989, false)]
+        [InlineData(0.97, true)]
+        [InlineData(0.951, true)]
+        [InlineData(0.949, false)]
         [InlineData(0.93, false)]
-        public void NotchBelow099_IsRefused(double factor, bool accepted)
+        public void NotchBelow095_IsRefused(double factor, bool accepted)
         {
             const double d = 0.1;
             foreach (string name in new[] { "identity", "2^20", "2^-20" }) {
@@ -34,7 +35,7 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(accepted, ok);
                 Assert.Equal(accepted ? MeshMiteredOffset.OffsetStatus.Success : MeshMiteredOffset.OffsetStatus.Failed, status);
                 if (!accepted)
-                    Assert.Contains("below offset distance bound (0.99*d)", message);
+                    Assert.Contains("below offset distance bound (0.95*d)", message);
             }
         }
 

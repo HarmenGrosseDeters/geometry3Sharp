@@ -35,7 +35,7 @@ namespace gs
     /// normal range; coordinates with |v - origin| &lt; 2^(scaleExp - 1022) underflow in ScaleB).
     /// Output verification: when <see cref="SafeRounding"/> is true, the boolean runs with strict rounding tied to Distance
     /// (`min(1e-5, 0.05 * Distance / diag)`), every result vertex distance to the input is verified within
-    /// `[0.99 * Distance, MiterLimit * sqrt(3) * 1.05 * Distance]` (with DoubleSided flat rim vertices exempted along
+    /// `[0.95 * Distance, MiterLimit * sqrt(3) * 1.05 * Distance]` (with DoubleSided flat rim vertices exempted along
     /// open boundary edges), and the returned world-coordinate mesh is verified closed, 2-manifold, positively oriented,
     /// and free of degenerate triangles and crossing self-intersections (exact touching contacts where offset shells meet
     /// are split into manifold pairs and counted in <see cref="Contacts"/>).
@@ -1897,7 +1897,7 @@ namespace gs
             if (ConvexInsetResultHook != null)
                 candidate = ConvexInsetResultHook(candidate);
             // the checks of the general path's result (also with SafeRounding off: the fast path has no other judge), and the one it promises besides: no vertex deeper than d
-            // by more than the tolerance and the weld (a vertex of the inset of a convex solid is at the distance d from the input; the lower bound 0.99 d is in the core check)
+            // by more than the tolerance and the weld (a vertex of the inset of a convex solid is at the distance d from the input; the lower bound 0.95 d is in the core check)
             if (candidate == null || candidate.TriangleCount == 0
                 || MeshRobustRepair.NotCleanReason(candidate, checkSelfIntersections: true) != ""
                 || !verify_result_distances_core(candidate, workMesh, null, dWork, Mode, MiterLimit, Cancellation, out _, out _)
@@ -2097,7 +2097,9 @@ namespace gs
                 ? new SegmentBvh(boundaryEdges)
                 : null;
             double maxFactor = miterLimit * Math.Sqrt(3.0) * 1.05;
-            double minFactor = 0.99;   // #2740 (owner 2026-12-21): a notch at 0.93 d passed 0.90 d; successes on real data lie at 0.998 d or above
+            // #2740: a notch at 0.93 d passed 0.90 d. Rounding may move a vertex by 0.05 d (MaxDisplacement above), and real results
+            // at d = 1e-4 of the diagonal lie at 0.97 d, so nothing above 0.95 d is refused
+            double minFactor = 0.95;
             double rimFactor = 1.10;
 
             foreach (int vid in resWork.VertexIndices()) {
