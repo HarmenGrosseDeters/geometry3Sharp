@@ -267,6 +267,26 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void Book_APlaneThatRisesAlongTheOtherWedgeIsTaperedAndStopsThere()
+        {
+            // (#2363) the plane splits the cap at vertex 5 and falls away along wedge 1, so it rises along wedge 2: lifted clear of the cap at vertex 6, not passed on to wedge 3
+            var plane = (new Vector3d(0.6, 0.8, 0), Vector3d.Zero, 0.05, 1);
+            foreach (bool swapped in new[] { false, true }) {
+                var w1 = Wedge(4, 5, new Vector3d(-1, 0, 0), Vector3d.Zero, plane);
+                var w2 = swapped ? Wedge(6, 5, new Vector3d(1, 0, 0), Vector3d.Zero) : Wedge(5, 6, Vector3d.Zero, new Vector3d(1, 0, 0));
+                var w3 = Wedge(6, 7, new Vector3d(1, 0, 0), new Vector3d(2, 0, 0));
+                Book((4, 5, w1), (5, 6, w2), (6, 7, w3));
+                Assert.Null(w1.Tapers);
+                Assert.Single(w2.Extra);
+                Assert.Null(w3.Extra);
+                Assert.True(MeshMiteredOffset.WedgeClipPlan.TryGetTaper(w2.Tapers, plane, out var taper));
+                Assert.Equal(!swapped, taper.nearA);
+                double top = Cap(new Vector3d(1, 0, 0)).Max(q => plane.Item1.Dot(q) - plane.Item3);
+                Assert.Equal(top + 0.0005, taper.farLift, 1e-12);
+            }
+        }
+
+        [Fact]
         public void Book_TheTwoWedgesClipTheirPlanesInOneCanonicalOrder()
         {
             var other = (Vector3d.AxisY, Vector3d.Zero, 0.02, 3);

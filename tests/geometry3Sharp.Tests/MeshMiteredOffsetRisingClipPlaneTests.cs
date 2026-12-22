@@ -1,0 +1,131 @@
+// Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using g3;
+using gs;
+using Xunit;
+
+namespace geometry3Sharp.Tests
+{
+    /// <summary>
+    /// (#2363) A box with a pyramid on its top face whose base corner A touches a box edge. Each half of the edge has a face of the pyramid at A as clip plane of its miter wedge, and the two
+    /// halves share their end cap at A, so each took over the plane of the other (#2579). There the plane rises along the edge: it cut the miter lower and lower and at last the edge itself.
+    /// Failed, "result vertex distance (0*d) is below offset distance bound (0.9*d)"; the real models 560534 and 1120764 refused in the same way. Public API only (runs against the base library too).
+    /// </summary>
+    public class MeshMiteredOffsetRisingClipPlaneTests
+    {
+        const MeshMiteredOffset.OffsetModes Outward = MeshMiteredOffset.OffsetModes.Outward;
+
+        // the box is x -4..0, y -3..3, z -3..0; the pyramid of height h has the base A (0, 0), (-1, w), (-2, 0), (-1, -w); turned by a random rotation (seed 0: not turned)
+        static DMesh3 BoxWithBoss(double h, double w, int seed)
+        {
+            var p = new Dictionary<string, Vector3d> {
+                ["A"] = new Vector3d(0, 0, 0), ["T1"] = new Vector3d(0, -3, 0), ["T2"] = new Vector3d(0, 3, 0), ["T3"] = new Vector3d(-4, 3, 0), ["T4"] = new Vector3d(-4, -3, 0),
+                ["b1"] = new Vector3d(0, -3, -3), ["b2"] = new Vector3d(0, 3, -3), ["b3"] = new Vector3d(-4, 3, -3), ["b4"] = new Vector3d(-4, -3, -3),
+                ["B"] = new Vector3d(-1, w, 0), ["C"] = new Vector3d(-1, -w, 0), ["E"] = new Vector3d(-2, 0, 0), ["P"] = new Vector3d(-1, 0, h) };
+            const string faces = "A T2 B,B T2 T3,B T3 E,E T3 T4,E T4 C,C T4 T1,C T1 A,A B P,B E P,E C P,C A P,A T1 b1,A b1 b2,A b2 T2,T2 b2 b3,T2 b3 T3,T3 b3 b4,T3 b4 T4,T4 b4 b1,T4 b1 T1,b1 b4 b3,b1 b3 b2";
+            var rng = new Random(seed);
+            Quaterniond q = seed == 0 ? Quaterniond.Identity
+                : new Quaterniond(new Vector3d(rng.NextDouble() - .5, rng.NextDouble() - .5, rng.NextDouble() - .5).Normalized, 360.0 * rng.NextDouble());
+            var m = new DMesh3();
+            var id = new Dictionary<string, int>();
+            foreach (var kv in p) id[kv.Key] = m.AppendVertex(q * kv.Value);
+            foreach (string f in faces.Split(',')) { string[] t = f.Split(' '); m.AppendTriangle(id[t[0]], id[t[1]], id[t[2]]); }
+            return m;
+        }
+
+        static MeshMiteredOffset Run(DMesh3 m, MeshMiteredOffset.OffsetModes mode, double d, double miterLimit = 4.0)
+        {
+            var op = new MeshMiteredOffset { Mesh = new DMesh3(m), Mode = mode, Distance = d, MiterLimit = miterLimit };
+            op.Compute();
+            return op;
+        }
+
+        static void AssertGoodOffset(MeshMiteredOffset op, DMesh3 input, string label)
+        {
+            Assert.True(op.Status == MeshMiteredOffset.OffsetStatus.Success, label + ": " + op.Status + " " + op.Error);
+            Assert.True(op.Result.IsClosed(), label);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(op.Result, checkSelfIntersections: true));
+            var tree = new DMeshAABBTree3(input, true);
+            foreach (int v in op.Result.VertexIndices()) {
+                tree.FindNearestTriangleByClosestPoint(op.Result.GetVertex(v), out double dist);
+                Assert.True(dist >= 0.998 * op.Distance, label + ": vertex at " + dist / op.Distance + " d");
+            }
+            MiteredOffsetOracle.ContainmentReport rep = MiteredOffsetOracle.CheckSampledContainment(input, op.Result, op.Mode, op.Distance, op.MiterLimit);
+            Assert.True(rep.Passed, label + ": " + rep.FailureSummary);
+        }
+
+        public static IEnumerable<object[]> Cases()
+        {
+            foreach (double h in new[] { 0.5, 1.0 })
+                foreach (double w in new[] { 0.6, 1.0, 1.5 })
+                    foreach (int seed in new[] { 0, 1, 2, 3 })
+                        yield return new object[] { h, w, seed };
+        }
+
+        [Theory]
+        [MemberData(nameof(Cases))]
+        public void Outward_BossThatTouchesABoxEdge(double h, double w, int seed)
+        {
+            DMesh3 m = BoxWithBoss(h, w, seed);
+            Assert.True(m.IsClosed() && Invariance.Volume(m) > 72);
+            foreach (double d in new[] { 0.03, 0.2 })
+                AssertGoodOffset(Run(m, Outward, d), m, $"h {h} w {w} seed {seed} d {d}");
+        }
+
+        // the same shape as a cavity: its edges are the ones the Inward offset builds wedges on
+        [Theory]
+        [MemberData(nameof(Cases))]
+        public void Inward_CavityWithBoss(double h, double w, int seed)
+        {
+            DMesh3 m = BoxWithBoss(h, w, seed);
+            m.ReverseOrientation();
+            DMesh3 box = new TrivialBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(10, 10, 10)) }.Generate().MakeDMesh();
+            if (Invariance.Volume(box) < 0) box.ReverseOrientation();
+            MeshEditor.Append(m, box);
+            AssertGoodOffset(Run(m, MeshMiteredOffset.OffsetModes.Inward, 0.05), m, $"cavity h {h} w {w} seed {seed}");
+        }
+
+        // the cut of the miter is local: at the ends of the box edge the corners (d, +-(3 + d), d) are there, sqrt(3) d from the box
+        [Theory]
+        [InlineData(0.03)]
+        [InlineData(0.1)]
+        public void Outward_TheMiterIsWholeAtTheEndsOfTheEdge(double d)
+        {
+            MeshMiteredOffset op = Run(BoxWithBoss(1.0, 1.0, 0), Outward, d);
+            Assert.True(op.Status == MeshMiteredOffset.OffsetStatus.Success, op.Error);
+            foreach (int s in new[] { -1, 1 }) {
+                var corner = new Vector3d(d, s * (3 + d), d);
+                Assert.True(op.Result.VertexIndices().Min(v => op.Result.GetVertex(v).Distance(corner)) < 1e-4 * d);
+            }
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void Outward_SameInEveryFrame(string name)
+        {
+            Similarity s = Similarity.ByName(name);
+            foreach (int seed in new[] { 0, 1 }) {
+                const double d = 0.05;
+                DMesh3 m = BoxWithBoss(1.0, 1.0, seed), t = Invariance.Transformed(m, s);
+                MeshMiteredOffset a = Run(m, Outward, d), b = Run(t, Outward, d * s.Scale);
+                AssertGoodOffset(b, t, name);
+                DMesh3 back = Invariance.MappedBack(b.Result, s);
+                if (s.IsExact)
+                    Assert.Equal("", Invariance.Difference(a.Result, back) ?? "");
+                Assert.Equal(Invariance.Volume(a.Result), Invariance.Volume(back), 1e-5 * Invariance.Volume(a.Result));
+            }
+        }
+
+        [Fact]
+        public void Reuse_SameResultTwice()
+        {
+            var op = new MeshMiteredOffset { Mesh = BoxWithBoss(1.0, 1.0, 1), Mode = Outward, Distance = 0.05 };
+            Assert.True(op.Compute(), op.Error);
+            DMesh3 first = op.Result;
+            Assert.True(op.Compute(), op.Error);
+            Assert.Equal("", Invariance.Difference(first, op.Result) ?? "");
+        }
+    }
+}
