@@ -152,6 +152,9 @@ namespace geometry3Sharp.Tests
         [InlineData(-632000.1, -5712000.7, 0.3, -0.11)]
         [InlineData(5712000.7, 0.1, -0.11, 0.3)]
         [InlineData(-5712000.7, -0.1, -0.11, 0.3)]
+        [InlineData(0, 0, 0, 1)]
+        [InlineData(0, 3, 0, 1)]
+        [InlineData(3, 0, 1, 0)]
         public void EpsilonZero_PointsOnALine_AreOneDimensional(double x, double y, double dx, double dy)
         {
             // points on a line, each rounded: the distance to the line through the extreme two is a few ulps, not zero
@@ -161,6 +164,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1, new ConvexHull2(points, 0, QueryNumberType.QT_DOUBLE).Dimension);
             Box2d box = new ContMinBox2(points, 0, QueryNumberType.QT_DOUBLE, false).MinBox;
             Assert.Equal(0.0, box.Extent.y);
+            Assert.True(box.Extent.x > 0);
             double rounding = 4 * MathUtil.Epsilon * Math.Max(1, Math.Max(Math.Abs(x), Math.Abs(y)));
             foreach (Vector2d p in points) {
                 Assert.True(Math.Abs((p - box.Center).Dot(box.AxisX)) <= box.Extent.x + rounding);

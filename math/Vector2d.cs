@@ -439,7 +439,8 @@ namespace g3
                 double maxAbsY = Math.Max(Math.Abs(info.mMin.y), Math.Abs(info.mMax.y));
                 threshold = 8 * MathUtil.Epsilon * (Math.Abs(info.mDirection1.x) * maxAbsX + Math.Abs(info.mDirection1.y) * maxAbsY);
             }
-            if (maxDistance < threshold) {
+            // (<= for epsilon 0: on an axis the coordinates do not round, and the threshold is 0 itself)
+            if ((epsilon == 0) ? maxDistance <= threshold : maxDistance < threshold) {
                 info.mDimension = 1;
                 info.mExtreme[2] = info.mExtreme[1];
                 return;
