@@ -28,8 +28,10 @@ namespace g3
         {
             public readonly List<int> Covers = new List<int>();         // the covers that can have a part of the cell, a stack over the levels
             public readonly List<ulong> Ends = new List<ulong>();       // and for each of them the planes at which the triangle ends (planes_at_end)
+            public readonly List<ulong> Ask = new List<ulong>();        // and the planes that do not have the whole cell behind them (bit k as in Ends): the halves ask only these
             public readonly List<double> Open = new List<double>();
             public double Err;
+            public int Depth;
             public int[] KeptT = new int[64], KeptU = new int[64];
             public AxisAlignedBox3d[] BoxT = new AxisAlignedBox3d[64], BoxU = new AxisAlignedBox3d[64];
         }
@@ -38,8 +40,9 @@ namespace g3
         List<int>[] planeFacets;                // per input triangle that stands for a plane (CanonicalPlane): the entries of coverTris in that plane
         List<int>[] facetRim;                   // per entry of coverTris the edges of its facet that are not flat (4 * triangle + 1 + edge)
 
-        // the open cells of all triangles that are asked for (after prepare_covers)
-        void find_open_cells()
+        // the open cells of all triangles that are in a pair (after prepare_covers). A cell costs about as much as a fifth of a pair, so a triangle in n pairs is halved
+        // only until there are 4 n to 8 n cells: many cells of a triangle in two or three pairs cost more than these pairs
+        void find_open_cells(List<long> pairs)
         {
             openCells = new OpenCells[coverFirst];
             CoverCells = CoverCellPairsDropped = 0;
@@ -69,20 +72,35 @@ namespace g3
                     }
                 });
             }
+            var count = new int[Triangles.Count];
+            foreach (long pr in pairs) {
+                ++count[(int)(pr >> 32)];
+                ++count[(int)(pr & 0xFFFFFFFF)];
+            }
             gParallel.ForRange(coverFirst, (ti) => {
-                if (triDegenerate[ti] == false && Culled[ti] == false && Cancellation.IsCancellationRequested == false)
-                    open_cells_of(ti);
+                if (count[ti] > 0 && triDegenerate[ti] == false && Culled[ti] == false && Cancellation.IsCancellationRequested == false)
+                    open_cells_of(ti, cell_depth(count[ti]));
             });
             foreach (OpenCells t in openCells)
                 if (t != null)
                     CoverCells += t.Corners.Length / 9;
         }
 
+        // the largest d up to CoverCellDepth with 2^d <= 8 n
+        int cell_depth(int n)
+        {
+            int d = 3;
+            for (; d < CoverCellDepth && n > 1; n >>= 1)
+                ++d;
+            return Math.Min(d, CoverCellDepth);
+        }
+
         // the open cells of triangle ti. What a facet of a lower component covers is not open: no line of a triangle in another plane is needed there (on_facet); the lines of
         // triangles in the same plane do not ask the cells
-        void open_cells_of(int ti)
+        void open_cells_of(int ti, int depth)
         {
             CellScratch s = cellScratch ?? (cellScratch = new CellScratch());
+            s.Depth = depth;
             Index3i t = triCorners[ti];
             Vector3d a = approx[t.a], b = approx[t.b], c = approx[t.c];
             double size = 0, err = 0;
@@ -95,10 +113,18 @@ namespace g3
             }
             // (each halving rounds a corner once, by at most U |x|, and averages the errors before it)
             s.Err = err + (CoverCellDepth + 2) * 2 * U * size;
-            s.Covers.Clear(); s.Open.Clear(); s.Ends.Clear();
+            s.Covers.Clear(); s.Open.Clear(); s.Ends.Clear(); s.Ask.Clear();
             coverTree.Query(box, s.Covers);
-            for (int i = 0; i < s.Covers.Count; ++i)
-                s.Ends.Add(UsedCoverFacets ? planes_at_end(ti, s.Covers[i], a, b, c, s.Err) : 0);
+            int near = 0;
+            for (int i = 0; i < s.Covers.Count; ++i) {
+                int cover = s.Covers[i];
+                ulong ends, ask;
+                if (planes_at_end(ti, cover, a, b, c, s.Err, out ends, out ask)) {
+                    s.Covers[near++] = cover;
+                    s.Ends.Add(ends); s.Ask.Add(ask);
+                }
+            }
+            s.Covers.RemoveRange(near, s.Covers.Count - near);
             int component = UsedCoverFacets ? triComponent[ti] : -1;
             List<int> facets = component > 0 ? planeFacets[CanonicalPlane(4 * ti) >> 2] : null;
             if (facets != null)
@@ -107,7 +133,7 @@ namespace g3
                         break;
                     if (same_side(coverTris[k], ti)) {
                         s.Covers.Add(~k);
-                        s.Ends.Add(0);
+                        s.Ends.Add(0); s.Ask.Add(0);
                     }
                 }
             if (s.Covers.Count == 0 || split_cell(s, a, b, c, 0, s.Covers.Count, 0) == false)
@@ -126,19 +152,20 @@ namespace g3
             List<int> covers = s.Covers;
             int top = covers.Count;
             for (int i = from; i < to; ++i) {
-                int state = covers[i] < 0 ? cell_in_facet(~covers[i], a, b, c, s.Err) : cell_in_cover(covers[i], s.Ends[i], a, b, c, s.Err);
+                ulong ask = s.Ask[i];
+                int state = covers[i] < 0 ? cell_in_facet(~covers[i], a, b, c, s.Err) : cell_in_cover(covers[i], s.Ends[i], ref ask, a, b, c, s.Err);
                 if (state > 0) {
-                    covers.RemoveRange(top, covers.Count - top); s.Ends.RemoveRange(top, s.Ends.Count - top);
+                    covers.RemoveRange(top, covers.Count - top); s.Ends.RemoveRange(top, s.Ends.Count - top); s.Ask.RemoveRange(top, s.Ask.Count - top);
                     return true;
                 }
                 if (state == 0) {
                     covers.Add(covers[i]);
-                    s.Ends.Add(s.Ends[i]);
+                    s.Ends.Add(s.Ends[i]); s.Ask.Add(ask);
                 }
             }
             int end = covers.Count, cells = s.Open.Count;
             bool any = false;
-            if (end > top && depth < CoverCellDepth) {
+            if (end > top && depth < s.Depth) {
                 double ab = (a - b).LengthSquared, bc = (b - c).LengthSquared, ca = (c - a).LengthSquared;
                 if (bc >= ab && bc >= ca) { Vector3d w = a; a = b; b = c; c = w; }
                 else if (ca >= ab) { Vector3d w = c; c = b; b = a; a = w; }
@@ -146,7 +173,7 @@ namespace g3
                 bool one = split_cell(s, a, m, c, top, end, depth + 1), two = split_cell(s, m, b, c, top, end, depth + 1);
                 any = one || two;
             }
-            covers.RemoveRange(top, covers.Count - top); s.Ends.RemoveRange(top, s.Ends.Count - top);
+            covers.RemoveRange(top, covers.Count - top); s.Ends.RemoveRange(top, s.Ends.Count - top); s.Ask.RemoveRange(top, s.Ask.Count - top);
             if (any == false) {
                 // (the cells of the halves are one)
                 s.Open.RemoveRange(cells, s.Open.Count - cells);
@@ -169,34 +196,52 @@ namespace g3
 
         static void add_corner(List<double> to, Vector3d x) { to.Add(x.x); to.Add(x.y); to.Add(x.z); }
 
-        // the planes of component c (bit k: entry coverStart[c] + k) that have a corner of triangle ti on them or too near to say, and none in front: exact. The triangle ends
-        // at the plane, so what it has on the facet there is covered for every line (on_facet)
-        ulong planes_at_end(int ti, int c, Vector3d a, Vector3d b, Vector3d d, double err)
+        // false: no part of triangle ti is certainly strictly inside component c or on a facet of it (as cell_in_cover -1). ends: the planes of c (bit k: entry coverStart[c] + k)
+        // that have a corner of the triangle on them or too near to say, and none in front: exact. The triangle ends at the plane, so what it has on the facet there is covered for
+        // every line (on_facet)
+        [MethodImpl(JitHints.Optimize)]
+        bool planes_at_end(int ti, int c, Vector3d a, Vector3d b, Vector3d d, double err, out ulong ends, out ulong ask)
         {
-            ulong ends = 0;
-            int first = coverStart[c], n = Math.Min(64, coverStart[c + 1] - first);
+            ends = ask = 0;
+            int first = coverStart[c], n = coverStart[c + 1] - first;
+            ulong near = 0;
             for (int k = 0; k < n; ++k) {
                 int o = 4 * (first + k);
                 double e0, e1, e2, v0 = plane_value(coverApprox, o, a, err, out e0), v1 = plane_value(coverApprox, o, b, err, out e1), v2 = plane_value(coverApprox, o, d, err, out e2);
-                if (v0 > e0 || v1 > e1 || v2 > e2 || (v0 < -e0 && v1 < -e1 && v2 < -e2))
-                    continue;
-                if (coverPlane[first + k] != CanonicalPlane(4 * ti) && side_of(ti, coverTris[first + k]) < 0)
-                    ends |= 1UL << k;
-            }
-            return ends;
-        }
-
-        // 1: the cell is certainly strictly inside component c, or on a facet of it at which the triangle ends; -1: no part of it is certainly inside; 0: a part can be
-        [MethodImpl(JitHints.Optimize)]
-        int cell_in_cover(int c, ulong ends, Vector3d x0, Vector3d x1, Vector3d x2, double err)
-        {
-            int result = 1;
-            for (int k = coverStart[c]; k < coverStart[c + 1]; ++k) {
-                double e0, e1, e2, v0 = plane_value(coverApprox, 4 * k, x0, err, out e0), v1 = plane_value(coverApprox, 4 * k, x1, err, out e1), v2 = plane_value(coverApprox, 4 * k, x2, err, out e2);
                 bool in0 = v0 < -e0, in1 = v1 < -e1, in2 = v2 < -e2;
                 if (in0 && in1 && in2)
                     continue;
+                bool front = v0 > e0 || v1 > e1 || v2 > e2;
+                if ((in0 || in1 || in2) == false && (front || k >= 64 || UsedCoverFacets == false))
+                    return false;
+                if (k < 64)
+                    ask |= 1UL << k;
+                if (front == false && k < 64)
+                    near |= 1UL << k;
+            }
+            if (UsedCoverFacets)
+                for (int k = 0; near != 0; ++k, near >>= 1)
+                    if ((near & 1) != 0 && coverPlane[first + k] != CanonicalPlane(4 * ti) && side_of(ti, coverTris[first + k]) < 0)
+                        ends |= 1UL << k;
+            return true;
+        }
+
+        // 1: the cell is certainly strictly inside component c, or on a facet of it at which the triangle ends; -1: no part of it is certainly inside; 0: a part can be.
+        // ask: the planes that a cell around this one was not certainly behind; those that this one is behind are taken out
+        [MethodImpl(JitHints.Optimize)]
+        int cell_in_cover(int c, ulong ends, ref ulong ask, Vector3d x0, Vector3d x1, Vector3d x2, double err)
+        {
+            int result = 1;
+            for (int k = coverStart[c]; k < coverStart[c + 1]; ++k) {
                 int i = k - coverStart[c];
+                if (i < 64 && (ask & (1UL << i)) == 0)
+                    continue;
+                double e0, e1, e2, v0 = plane_value(coverApprox, 4 * k, x0, err, out e0), v1 = plane_value(coverApprox, 4 * k, x1, err, out e1), v2 = plane_value(coverApprox, 4 * k, x2, err, out e2);
+                bool in0 = v0 < -e0, in1 = v1 < -e1, in2 = v2 < -e2;
+                if (in0 && in1 && in2) {
+                    if (i < 64) ask &= ~(1UL << i);
+                    continue;
+                }
                 if (i < 64 && (ends & (1UL << i)) != 0) {
                     if (result > 0 && cell_in_facet(k, x0, x1, x2, err) < 1)
                         result = 0;

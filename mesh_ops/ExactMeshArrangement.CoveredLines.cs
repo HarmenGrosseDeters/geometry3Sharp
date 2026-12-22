@@ -485,7 +485,8 @@ namespace g3
         }
 
         // the exact point of an end of the line at hand, not stored for others (publish_exact would serialize the threads on its lock, for points of which most
-        // are left out)
+        // are left out). Computed also if another thread has stored it: that one is reduced, its double words differ in the last bits, and with them which of two covers that end
+        // at the same place is taken (choose_covers), so the number of pieces depended on the threads
         void load_end(int id, ref FourWords loaded)
         {
             if (loaded != null)
@@ -499,7 +500,7 @@ namespace g3
                 for (int c = 0; c < s.LastOut.Length; ++c) s.LastOut[c] = coverStart[c];
             }
             if (s.Recent[at] == null || s.RecentId[at] != id) {
-                s.Recent[at] = new FourWords(keys[id].Kind == PointKind.Input || System.Threading.Volatile.Read(ref exactRef.Ref(id)) != 0 ? Exact(id) : compute_exact(keys[id], false));
+                s.Recent[at] = new FourWords(keys[id].Kind == PointKind.Input ? Exact(id) : compute_exact(keys[id], false));
                 set_local(s.Recent[at]);
                 s.RecentId[at] = id;
             }

@@ -2902,7 +2902,7 @@ namespace g3
             planeRep = rep;
             if (has_covers) {
                 prepare_covers();
-                find_open_cells();
+                find_open_cells(pairs);
             }
             if (RegionClipping) {
                 build_regions(needed);
