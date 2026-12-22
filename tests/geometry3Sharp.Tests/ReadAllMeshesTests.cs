@@ -53,12 +53,12 @@ namespace geometry3Sharp.Tests
         }
 
         [Theory]
-        [InlineData("obj")]
-        [InlineData("ply")]
-        [InlineData("3mf")]
-        [InlineData("glb")]
-        [InlineData("g3mesh")]
-        public void TwoMeshesWrittenTogether_AreAllRead(string format)
+        [InlineData("obj", 1)]
+        [InlineData("ply", 1)]
+        [InlineData("3mf", 2)]
+        [InlineData("glb", 2)]
+        [InlineData("g3mesh", 2)]
+        public void TwoMeshesWrittenTogether_AreAllRead(string format, int expectedMeshes)
         {
             DMesh3 box = new TrivialBox3Generator { Box = new Box3d(Vector3d.Zero, Vector3d.One) }.Generate().MakeDMesh();
             DMesh3 moved = new DMesh3(box);
@@ -68,8 +68,8 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(IOCode.Ok, StandardMeshWriter.WriteMeshes(path, new() { box, moved }, WriteOptions.Defaults).code);
                 int meshes = StandardMeshReader.ReadMeshes(path).Count;
                 DMesh3 all = StandardMeshReader.ReadMergedMesh(path);
-                // (formats that hold one mesh per file give one, with both boxes)
-                Assert.True(meshes >= 1);
+                // (formats whose writer joins the meshes give one, with both boxes)
+                Assert.Equal(expectedMeshes, meshes);
                 Assert.Equal(2 * box.TriangleCount, all.TriangleCount);
                 Assert.Equal(6.0, all.GetBounds().Max.x, 5);
             } finally {
@@ -86,6 +86,26 @@ namespace geometry3Sharp.Tests
             Assert.Equal(one.VertexIndices().Select(one.GetVertex), all.VertexIndices().Select(all.GetVertex));
             Assert.Null(StandardMeshReader.ReadMergedMesh(Bytes("x"), "nosuchformat"));
             Assert.Null(StandardMeshReader.ReadMeshes("/nonexistent/none.stl"));
+        }
+
+        // group ids of the parts are renumbered, so large ones do not wrap and a triangle without a group stays without
+        [Fact]
+        public void LargeAndMissingGroups_AreRenumbered()
+        {
+            DMesh3 box = new TrivialBox3Generator { Box = new Box3d(Vector3d.Zero, Vector3d.One) }.Generate().MakeDMesh();
+            var part = new DMesh3(box, true);
+            part.EnableTriangleGroups();
+            foreach (int tid in part.TriangleIndices())
+                part.SetTriangleGroup(tid, tid == 0 ? DMesh3.InvalidID : 2000000000);
+            string path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".g3mesh");
+            try {
+                Assert.Equal(IOCode.Ok, StandardMeshWriter.WriteMeshes(path, new() { part, part }, WriteOptions.Defaults).code);
+                DMesh3 all = StandardMeshReader.ReadMergedMesh(path);
+                var groups = all.TriangleIndices().Select(all.GetTriangleGroup).Distinct().OrderBy(g => g).ToArray();
+                Assert.Equal(new[] { DMesh3.InvalidID, 0, 1 }, groups);
+            } finally {
+                File.Delete(path);
+            }
         }
 
         // vertex attributes and groups of the parts survive

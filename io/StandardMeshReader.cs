@@ -309,7 +309,7 @@ namespace g3
 
 
         /// <summary>
-        /// All meshes of the file, in file order, with default options (eg one per 3MF build item, glTF primitive or STL solid).
+        /// All meshes of the file, in file order, with default options (eg one per 3MF build item, glTF node with a mesh or STL solid).
         /// Returns null if the read failed (use <see cref="ReadFile(string, ReadOptions, IMeshBuilder)"/> to get the error code).
         /// </summary>
         static public List<DMesh3> ReadMeshes(string sFilename)
@@ -329,9 +329,10 @@ namespace g3
 
         /// <summary>
         /// Everything in the file as one mesh, with default options. A file with one mesh gives the same mesh as
-        /// <see cref="ReadMesh(string)"/>. Several meshes are appended in file order without welding; the triangle groups of each
-        /// part are moved past those of the parts before it (a part without groups becomes one group), so the parts stay
-        /// apart. Vertex normals, colors and UVs are kept where any part has them; metadata of the parts is not.
+        /// <see cref="ReadMesh(string)"/>. Several meshes are appended in file order without welding; the triangle groups are
+        /// renumbered from 0 so that no two parts share one (a part without groups becomes one group, a triangle without a group
+        /// stays without). Vertex normals, colors and UVs are kept where any part has them (the vertices of the other parts get
+        /// the normal (0,1,0), white and UV (0,0)); materials and metadata of the parts are not kept.
         /// Returns null if the read failed or the file holds no mesh.
         /// </summary>
         static public DMesh3 ReadMergedMesh(string sFilename)
@@ -358,15 +359,19 @@ namespace g3
                 uvs |= part.HasVertexUVs;
             }
             DMesh3 merged = new DMesh3(normals, colors, uvs, true);
+            int nextGroup = 0;
             foreach (DMesh3 part in parts) {
+                var groups = new Dictionary<int, int>();
                 int[] map = new int[part.MaxVertexID];
                 foreach (int vid in part.VertexIndices())
                     map[vid] = merged.AppendVertex(part.GetVertexAll(vid));
-                int firstGroup = merged.MaxGroupID;
                 foreach (int tid in part.TriangleIndices()) {
                     Index3i t = part.GetTriangle(tid);
-                    int gid = part.HasTriangleGroups ? Math.Max(0, part.GetTriangleGroup(tid)) : 0;
-                    merged.AppendTriangle(new Index3i(map[t.a], map[t.b], map[t.c]), firstGroup + gid);
+                    int gid = part.HasTriangleGroups ? part.GetTriangleGroup(tid) : 0;
+                    int newId = DMesh3.InvalidID;
+                    if (gid >= 0 && !groups.TryGetValue(gid, out newId))
+                        groups.Add(gid, newId = nextGroup++);
+                    merged.AppendTriangle(new Index3i(map[t.a], map[t.b], map[t.c]), newId);
                 }
             }
             return merged;
