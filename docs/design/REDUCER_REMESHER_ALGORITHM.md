@@ -247,6 +247,7 @@ for each edge e in prime-modulo order (ProcessEdge):
         split unless PreventCoincidentSplits or has_flat_neighbour or split_creates_intersection_counted;
         then update_after_split, check_split_vertex, check_split_vertex_band
 ```
+`SeparateSweeps` (opt-in, #2229) runs this loop three times per pass, with splits only, collapses only and flips only, and refuses a collapse that leaves an edge above the local maximum (`collapse_creates_long_edge`). In the single walk such a collapse cuts across thin walls and is split again later, which is where most crossings and the triangle surplus of long thin inputs (#3204) come from: on 10 hard models 3411 crossing pairs after the first run, 59 with both rules, 4650 with the order alone, 3881 with the collapse rule alone `[issue #2229, comment 7960884810]`.
 
 **Names**: `Remesher.BasicRemeshPass`, `ProcessEdge`, `start_edges`, `next_edge`, `local_edge_lengths`, `collapse_creates_flat`, `collapse_creates_flip_or_invalid`, `collapse_turns_from_ring`, `collapse_creates_feature_fold`, `collapse_leaves_band`, `flip_inverts_normals`, `flip_turns_from_ring`, `flip_creates_degenerate`, `flip_removes_degenerate`, `flip_improves_poor`, `flip_creates_feature_fold`, `flip_creates_intersection`, `flip_leaves_band`, `has_flat_neighbour`, `split_creates_intersection_counted`, `update_after_split`, `check_split_vertex`, `check_split_vertex_band`, `ApplySafePreset`, `DegenerateFlipQuality`, `MinTriangleQuality`, `PreventCoincidentSplits`.
 
