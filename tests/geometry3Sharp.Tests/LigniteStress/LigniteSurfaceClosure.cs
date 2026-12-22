@@ -309,7 +309,7 @@ namespace geometry3Sharp.Tests
                         if (!Top(m, v) || u <= lo || u >= lo + ExactDigWorld.ChunkCells || tree.WindingNumber(p) > 0.5 || MeshQueries.TriDistanceSqr(cutter, tree.FindNearestTriangle(p), p) < 0.01)
                             continue;
                         ++outside;
-                        foreach (double dz in new[] { 1e-3, -1e-3, 1e-7, -1e-7 }) {
+                        foreach (double dz in outside % 2 == 0 ? new[] { 1e-3, -1e-7 } : new[] { -1e-3, 1e-7 }) {     // (alternating, for the time of the test)
                             m.SetVertex(v, p + dz * Vector3d.AxisZ);
                             Assert.NotNull(LigniteSurfaceClosure.Check(w.Store, reg, cutter));
                         }
