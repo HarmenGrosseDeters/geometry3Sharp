@@ -94,7 +94,7 @@ namespace geometry3Sharp.Tests
         [Theory]
         [InlineData(1, false)] [InlineData(4, false)] [InlineData(8, false)] [InlineData(14, false)] [InlineData(34, false)]        // no new vertices
         [InlineData(10, true)] [InlineData(13, true)] [InlineData(16, true)] [InlineData(20, true)] [InlineData(38, true)]          // given up
-        [InlineData(11, true)] [InlineData(33, true)] [InlineData(50, true)] [InlineData(208, true)]                                // given up, and a triangle of both fills has the same id
+        [InlineData(11, true)] [InlineData(33, true)] [InlineData(50, true)] [InlineData(208, true)] [InlineData(1198, true)] [InlineData(2314, true)]                                // given up, and a triangle of both fills has the same id
         public void WhereItMakesNoFill_NothingChanges(int seed, bool newVertices)
         {
             DMesh3 a = UnevenBox(seed, out EdgeLoop la), b = UnevenBox(seed, out EdgeLoop lb);
@@ -204,6 +204,35 @@ namespace geometry3Sharp.Tests
             f.Mesh = c; f.FillLoop = lc; f.TargetEdgeLength = SmoothedHoleFillLiepaStartBaseTests.MeanEdge(lc);
             Assert.True(f.Apply());
             Assert.False(f.RefinedAndFaired);
+        }
+
+        // a fill with flat triangles is replaced by one without: the count is that of the new one
+        [Theory]
+        [InlineData(21)] [InlineData(207)] [InlineData(470)]
+        public void TheFlatTriangles_AreCountedInTheNewFill(int seed)
+        {
+            DMesh3 a = UnevenBox(seed, out EdgeLoop la), b = UnevenBox(seed, out EdgeLoop lb);
+            SmoothedHoleFill off = Fill(a, la, false), on = Fill(b, lb);
+            off.mendSlivers = on.mendSlivers = false;
+            Assert.True(off.Apply() && on.Apply() && on.RefinedAndFaired);
+            Assert.True(off.FlatTriangleCount > 0);
+            Assert.Equal(0, on.FlatTriangleCount);
+        }
+
+        // intersections that the input has next to the hole are not the fill's
+        [Fact]
+        public void AnInputThatCrossesItself_NextToTheHole_IsStillFaired()
+        {
+            DMesh3 m = Ellipsoid(Vector3d.AxisX, 0.45, out EdgeLoop l);
+            Vector3d p = m.GetVertex(l.Vertices[0]), c = new Vector3d(p.x, 1.12 * p.y, 1.12 * p.z);
+            const double r = 0.7;
+            int a = m.AppendVertex(c + new Vector3d(r, 0, 0)), b = m.AppendVertex(c + new Vector3d(-r, r, 0)), d = m.AppendVertex(c + new Vector3d(-r, -r, r)), e = m.AppendVertex(c + new Vector3d(-r, -r, -r));
+            m.AppendTriangle(a, b, d); m.AppendTriangle(a, d, e); m.AppendTriangle(a, e, b); m.AppendTriangle(b, e, d);
+            int before = MeshRepairMetrics.SelfIntersections(m);
+            Assert.True(before > 0);
+            SmoothedHoleFill f = Fill(m, l);
+            Assert.True(f.Apply() && f.RefinedAndFaired);
+            Assert.Equal(before, MeshRepairMetrics.SelfIntersections(m));
         }
 
         // --- the refinement and fairing itself (HoleFillFairing)
