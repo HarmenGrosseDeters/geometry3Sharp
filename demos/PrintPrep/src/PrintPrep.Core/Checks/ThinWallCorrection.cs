@@ -1,6 +1,6 @@
 using System.Diagnostics;
 using g3;
-using PrintPrep.Core.Pipeline;
+using gs;
 
 namespace PrintPrep.Core.Checks;
 
@@ -14,6 +14,7 @@ public static class ThinWallCorrection
 {
     private const int Rounds = 4;
     public const double BudgetSeconds = 60.0;
+    private const int MaxPairs = 100000;
     /// <summary>The walls are aimed a little above the limit: a face takes the mean of its samples.</summary>
     private const double Aim = 1.05;
 
@@ -44,15 +45,31 @@ public static class ThinWallCorrection
             DMesh3 grown = Grow(mesh, wall * Aim);
             if (!Oracles.MeshCleanlinessOracle.Check(grown).Clean)
             {
-                // walls that grew into each other: the repair unites them
-                RepairResult repaired = RepairPipeline.Repair(grown, cancel);
-                if (repaired.Mesh == null || !Oracles.MeshCleanlinessOracle.Check(repaired.Mesh).Clean) return null;
-                grown = repaired.Mesh;
+                if (United(grown, cancel) is not { } united) return null;
+                grown = united;
             }
             mesh = grown;
             moved = true;
         }
         return moved ? mesh : null;
+    }
+
+    // Walls that grew into each other: the surface of what they fill together (winding number above 0). The repair alone reads a grown hollow
+    // part as nested solids; after the union it only clears what rounding left. Its fallbacks replace the surface, so their result is not taken.
+    private static DMesh3? United(DMesh3 mesh, Func<bool> cancel)
+    {
+        if (MeshRepairMetrics.SelfIntersectionsAtMost(mesh, MaxPairs) > MaxPairs) return null;
+        using var stop = new CancellationTokenSource();
+        using var watch = new Timer(_ => { if (cancel()) stop.Cancel(); }, null, 500, 500);
+        var union = new ExactMeshBoolean(mesh, new DMesh3(), ExactMeshBoolean.Operations.Union) { Cancellation = stop.Token };
+        if (!union.Compute() || union.Result.TriangleCount == 0) return null;
+        if (Oracles.MeshCleanlinessOracle.Check(union.Result).Clean) return union.Result;
+        var repair = new MeshRobustRepair(union.Result)
+        {
+            AlphaWrapFallback = false, CancelF = cancel
+        };
+        bool exact = repair.Apply() && repair.ResultPath is not (MeshRobustRepair.ResultPaths.Solidify or MeshRobustRepair.ResultPaths.AlphaWrap);
+        return exact && Oracles.MeshCleanlinessOracle.Check(repair.Mesh).Clean ? repair.Mesh : null;
     }
 
     private static DMesh3 Grow(DMesh3 mesh, double wall)
