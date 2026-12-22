@@ -85,6 +85,85 @@ namespace geometry3Sharp.Tests
             Assert.Equal(QuadRemeshStatus.Success, Run(m, 0.25, QuadResultCheckMode.Refuse, double.PositiveInfinity).Status);
         }
 
+        static QuadRemesher Retry(DMesh3 m, double edge, double maxDistance = 1, QuadResultCheckMode mode = QuadResultCheckMode.Refuse)
+        {
+            var qr = new QuadRemesher(m) { TargetEdgeLength = edge, ResultCheck = mode, MaxResultDistance = maxDistance, RetryNotClean = true };
+            qr.Compute();
+            return qr;
+        }
+
+        // the first try has a folded face; the result of the second is that of a run at the finer edge, judged against the edge asked for
+        [Fact]
+        public void RetryNotClean_TakesTheFirstCleanFinerRun()
+        {
+            DMesh3 m = Plate();
+            double edge = Folding(m);
+            foreach (QuadResultCheckMode mode in new[] { QuadResultCheckMode.Report, QuadResultCheckMode.Refuse }) {
+                QuadRemesher q = Retry(m, edge, 1, mode);
+                Assert.True(q.Status == QuadRemeshStatus.Success && q.FoldedFaces == 0 && q.NotCleanReason == null && q.Error == null, q.Status + " " + q.Error);
+                Assert.True(q.FinerScale == 0.85 && q.TargetEdgeLength == edge && ReferenceEquals(q.Mesh, m) && q.RetryNotClean && q.ResultCheck == mode);
+                Assert.True(q.Result.ToDMesh3(out _).IsClosed());
+                QuadRemesher direct = Run(m, 0.85 * edge, QuadResultCheckMode.Report);
+                Assert.Equal(direct.Result.FaceCount, q.Result.FaceCount);
+                Assert.Equal(0.85 * direct.ResultDistance, q.ResultDistance, 2);   // (in units of the edge asked for)
+                Assert.Equal(QuadRemeshStatus.Success, q.Compute());   // (the same again on one instance)
+                Assert.True(q.FinerScale == 0.85 && q.FoldedFaces == 0 && q.Result.FaceCount == direct.Result.FaceCount);
+            }
+        }
+
+        [Fact]
+        public void RetryNotClean_GoesOnToTheSecondScale()
+        {
+            DMesh3 m = Sphere();
+            double a = Run(m, 0.3, QuadResultCheckMode.Report).ResultDistance, b = 0.85 * Run(m, 0.255, QuadResultCheckMode.Report).ResultDistance, c = 0.75 * Run(m, 0.225, QuadResultCheckMode.Report).ResultDistance;
+            Assert.True(c < Math.Min(a, b), a + " " + b + " " + c);
+            QuadRemesher q = Retry(m, 0.3, 0.5 * (c + Math.Min(a, b)));
+            Assert.True(q.Success && q.FinerScale == 0.75, q.Status + " " + q.FinerScale);
+        }
+
+        [Fact]
+        public void RetryNotClean_KeepsTheFirstResult_WhenNoRunIsClean_OrTheFirstIs()
+        {
+            DMesh3 m = Plate();
+            QuadRemesher first = Run(m, Folding(m), QuadResultCheckMode.Refuse, 1e-9), q = Retry(m, Folding(m), 1e-9);
+            Assert.Equal(QuadRemeshStatus.NotClean, q.Status);
+            Assert.True(q.FinerScale == 1 && q.Error == first.Error && q.FoldedFaces == first.FoldedFaces && q.ResultDistance == first.ResultDistance);
+            AssertSameFaces(first.Result, q.Result);
+            QuadRemesher clean = Retry(Sphere(), 0.25);
+            Assert.True(clean.Success && clean.FinerScale == 1);
+            AssertSameFaces(Run(Sphere(), 0.25, QuadResultCheckMode.Off).Result, clean.Result);
+            QuadRemesher off = Retry(m, Folding(m), 1, QuadResultCheckMode.Off);   // (without the check there is no second try)
+            Assert.Equal(1.0, off.FinerScale);
+            AssertSameFaces(first.Result, off.Result);
+        }
+
+        [Fact]
+        public void RetryNotClean_IsForClosedInputsOnly()
+        {
+            DMesh3 m = Plate();
+            m.RemoveTriangle(m.TriangleIndices().First());
+            QuadRemesher q = Retry(m, Folding(m), 1e-9);
+            Assert.True(q.Status == QuadRemeshStatus.NotClean && q.FinerScale == 1, q.Status + " " + q.FinerScale);
+        }
+
+        [Fact]
+        public void RetryNotClean_IsInvariant()
+        {
+            DMesh3 m = Plate();
+            double edge = Folding(m);
+            QuadRemesher reference = Retry(m, edge);
+            foreach (Similarity s in Similarity.All()) {
+                QuadRemesher q = Retry(Invariance.Transformed(m, s), s.ApplyLength(edge));
+                if (s.IsExact) {
+                    Assert.True(q.Status == reference.Status && q.FinerScale == reference.FinerScale && q.ResultDistance == reference.ResultDistance, s + ": " + q.Error);
+                    Assert.Equal(reference.Result.VertexCount, q.Result.VertexCount);
+                    for (int v = 0; v < q.Result.VertexCount; ++v) Assert.Equal(reference.Result.GetVertex(v), s.Inverse(q.Result.GetVertex(v)));
+                }
+                Assert.Equal(q.NotCleanReason == null, q.Success);   // (a rotation can change the faces)
+                Assert.True(!q.Success || q.FoldedFaces == 0 && q.ResultDistance <= 1);
+            }
+        }
+
         [Fact]
         public void InvalidLimit_IsRefused_OnlyWithTheCheck()
         {

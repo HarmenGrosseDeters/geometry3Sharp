@@ -226,7 +226,7 @@ namespace gs
         /// (docs/perf/QUAD_REFERENCE_THINGI10K.md). Costs up to two more runs of a refused input. Not used with a supplied Field or Frames.
         /// </summary>
         public bool RetryFinerScales = false;
-        /// <summary> of the last Compute(): the factor of the target edge of the run that made the result (1: as asked; 0.85 or 0.7: a finer run of RetryFinerScales); with <see cref="AdaptedEdgeLength"/> above 0 it is relative to that edge, not to TargetEdgeLength </summary>
+        /// <summary> of the last Compute(): the factor of the target edge of the run that made the result (1: as asked; 0.85 or 0.7: a finer run of RetryFinerScales, 0.85 or 0.75: one of RetryNotClean); with <see cref="AdaptedEdgeLength"/> above 0 it is relative to that edge, not to TargetEdgeLength </summary>
         public double FinerScale { get; private set; } = 1;
 
         /// <summary>
@@ -346,6 +346,12 @@ namespace gs
         public QuadResultCheckMode ResultCheck = QuadResultCheckMode.Off;
         /// <summary> the largest two-sided Hausdorff distance to the input of a clean result, in units of TargetEdgeLength (used with ResultCheck only) </summary>
         public double MaxResultDistance = 1.0;
+        /// <summary>
+        /// Opt-in, off by default, used with ResultCheck Report or Refuse only (#2535; not with a given Field or Frames): a closed input whose result is not clean is run again at 0.85 and then 0.75 times the target edge; the first clean
+        /// result (against TargetEdgeLength as asked) is taken, with <see cref="FinerScale"/> its factor and about 1.4 or 1.8 times the faces. If neither is clean the first result stays, bit for bit; a clean
+        /// first result starts no run. Of 201 unclean results on 850 Thingi10K models (edge 0.04 of the diagonal) 83 become clean. Costs up to two more runs and checks
+        /// </summary>
+        public bool RetryNotClean = false;
         /// <summary> of the last Compute() with ResultCheck: the number of folded faces of Result (PolyRemeshCheck.FoldedFaces); -1 if not checked (Off, or no result to check, or the check could not run: NotCleanReason) </summary>
         public int FoldedFaces { get; private set; } = -1;
         /// <summary> of the last Compute() with ResultCheck: a certified upper bound of the two-sided Hausdorff distance between Result (as triangles) and Mesh, in units of TargetEdgeLength; NaN if not checked </summary>
@@ -361,6 +367,13 @@ namespace gs
         QuadRemeshStatus CheckResult()
         {
             if (ResultCheck == QuadResultCheckMode.Off || Status != QuadRemeshStatus.Success) return Status;
+            MeasureResult();
+            if (RetryNotClean && NotCleanReason != null && ClosedOutputGuard && Field == null && Frames == null && Mesh.IsClosed()) TryCleanRun();
+            return ResultCheck == QuadResultCheckMode.Refuse && NotCleanReason != null ? Fail(QuadRemeshStatus.NotClean, "the result is not clean (" + NotCleanReason + "); Result is that mesh") : Status;
+        }
+
+        void MeasureResult()
+        {
             DPolyMesh result = Result;
             Status = QuadRemeshStatus.NotComputed; Result = null;   // (left if the check throws)
             var check = new PolyRemeshCheck(Mesh, result, TargetEdgeLength);
@@ -368,7 +381,25 @@ namespace gs
             Result = result; Status = QuadRemeshStatus.Success;
             if (ran) { FoldedFaces = check.FoldedFaces; ResultDistance = check.Hausdorff; }
             NotCleanReason = CleanRefusal(ran ? check : null, MaxResultDistance);
-            return ResultCheck == QuadResultCheckMode.Refuse && NotCleanReason != null ? Fail(QuadRemeshStatus.NotClean, "the result is not clean (" + NotCleanReason + "); Result is that mesh") : Status;
+        }
+
+        // the finer runs of RetryNotClean, judged against the edge that was asked for; nothing changes unless one is clean
+        void TryCleanRun()
+        {
+            foreach (double scale in new[] { 0.85, 0.75 }) {
+                if (AdaptedEdgeLength == 0 && scale >= FinerScale) continue;   // (RetryFinerScales already ran it)
+                var second = (QuadRemesher)MemberwiseClone();
+                second.TargetEdgeLength = TargetEdgeLength * scale;
+                second.RetryFinerScales = second.RetryAdaptedEdge = second.RetryAlignCreases = false;   // (their edges are other ones)
+                second.ComputeCore();
+                if (second.Status != QuadRemeshStatus.Success) continue;
+                second.TargetEdgeLength = TargetEdgeLength;
+                second.MeasureResult();
+                if (second.NotCleanReason != null) continue;
+                Adopt(second, Mesh, 0);
+                FinerScale = scale;
+                return;
+            }
         }
 
         /// <summary> why a checked result is not clean, null if it is; check null: it could not run </summary>
