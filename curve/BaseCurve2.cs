@@ -86,7 +86,10 @@ namespace g3
             Vector2d der2 = GetSecondDerivative(t);
             double speedSqr = der1.LengthSquared;
 
-            if (speedSqr >= MathUtil.ZeroTolerance) {
+            // A small speed is a cusp if it is also small against the second derivative (else it is a small curve),
+            // or if it is rounding noise of the coordinates (or would underflow below).
+            if (speedSqr >= MathUtil.ZeroTolerance || (speedSqr > MathUtil.ZeroTolerance * der2.LengthSquared
+                    && speedSqr > 1e-24 * coordinate_size_sqr(t) && speedSqr > 1e-150)) {
                 double numer = der1.DotPerp(der2);
                 double denom = Math.Pow(speedSqr, (double)1.5);
                 return numer/denom;
@@ -94,6 +97,13 @@ namespace g3
                 // Curvature is indeterminate, just return 0.
                 return (double)0;
             }
+        }
+
+        // largest squared coordinate size at t and along the interval (a stationary point can lie at the origin)
+        double coordinate_size_sqr(double t)
+        {
+            double atEnds = Math.Max(GetPosition(mTMin).LengthSquared, GetPosition(mTMax).LengthSquared);
+            return Math.Max(GetPosition(t).LengthSquared, atEnds);
         }
 
         // Inverse mapping of s = Length(t) given by t = Length^{-1}(s).
@@ -115,7 +125,11 @@ namespace g3
             // this problem by using a hybrid of Newton's method and bisection.
 
             // Initial guess for Newton's method.
-            double ratio = length / GetTotalLength();
+            double total = GetTotalLength();
+            // 'tolerance' is a length: on a curve shorter than 0.01 it would accept a far too coarse (or the first) guess
+            if (total < 0.01)
+                tolerance = Math.Min(tolerance, total * 1e-4);
+            double ratio = length / total;
             double oneMinusRatio = 1 - ratio;
             double t = oneMinusRatio * mTMin + ratio * mTMax;
 

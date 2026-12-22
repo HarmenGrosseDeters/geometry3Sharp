@@ -61,7 +61,7 @@ namespace gs
     /// Features of the offset surface narrower than about a cell (RelativeCellSize * |Distance|) can be lost or merged, as in any
     /// grid contouring; an inset deeper than half the thickness of a part removes it. Status Empty means that nothing is left: it is proven
     /// from the distances at the grid nodes (an inset removes the part if no node of the input is as far from its surface as the inset less
-    /// 0.866 cells). If a part thinner than about a cell may be left between the nodes (#1597) and nothing was found, the cell is
+    /// 0.866 cells), or by a search on cubes for the deepest point of the input (MeshOffsetEmptyProof.cs, #3201). If a part thinner than about a cell may be left between the nodes (#1597), nothing was found and that search has no proof either, the cell is
     /// halved up to MaxCellRefinements times (default 2, within MaxGridNodes and MaxRefinementNodes for the dense grid, which bound the work; a halving beyond them runs on the sparse grid only where the retry below does not run (#2625): the case returned Empty before, and nothing else runs more than
     /// the first grid; only the all-empty case is refined: a thin part lost next to a thick one found stays Success), where the retry below runs instead of a sparse halving, that halving is tried first for an emptiness proof alone (no mesh is taken from it; #3147); and if it is still not decided, one grid at a quarter of the last cell runs if it fits MaxGridNodes (RetryAtSuggestedCell; MaxRefinementNodes does not apply to it, so up to MaxGridNodes nodes, about 1.1 GB at the default); only if that cannot decide either, or does not fit, the status is NotResolved with a SuggestedCellSize, which does not prove that the part is gone.
     /// Usage: set the fields, call Compute(), read Result and the reports. Compute() can be called again after changes.
@@ -88,7 +88,7 @@ namespace gs
             InvalidParameters,
             /// <summary> the dense grid would have more than MaxGridNodes nodes and the sparse band (narrow-band grid, #2624) more than MaxStoredNodes (or an axis has more than 2^21 cells, or a pruning level is too large) </summary>
             GridTooLarge,
-            /// <summary> nothing is left: the inset is beyond the thickness of the part (proven from the distances at the grid nodes, see NotResolved for the case that is not) </summary>
+            /// <summary> nothing is left: the inset is beyond the thickness of the part (proven from the distances at the grid nodes or by a search on cubes, see NotResolved for the case that is not) </summary>
             Empty,
             /// <summary> the contour is not closed and manifold (left-out polygons, NonManifoldTriangles) or not finite; Result kept for diagnostics </summary>
             Failed,
@@ -387,7 +387,7 @@ namespace gs
         {
             ResultStatus = Status.Failed;   // until a check below says otherwise (also if a call throws)
             Result = null; SelfIntersectionFree = false; BandCertified = false; BandDeviation = double.PositiveInfinity;
-            UsedSparseGrid = false; SparseStoredNodes = 0; UncertifiedTriangles = 0; UsedCellSize = 0; SuggestedCellSize = 0; RefinementLimited = false; RetriedAtSuggestedCell = false; EarlyRefusedVolThickness = false; VolumetricThickness = 0; NonManifoldTriangles = 0; RefinedCells = 0; RefineFlaggedCells = 0; RefineRounds = 0; RefineRejectReason = ""; RefineFineCells = 0; FinerCellUsed = false; PhaseMilliseconds = new Dictionary<string, long>();
+            UsedSparseGrid = false; SparseStoredNodes = 0; UncertifiedTriangles = 0; UsedCellSize = 0; SuggestedCellSize = 0; RefinementLimited = false; RetriedAtSuggestedCell = false; EmptyByCubes = false; EmptyProofEvaluations = 0; EarlyRefusedVolThickness = false; VolumetricThickness = 0; NonManifoldTriangles = 0; RefinedCells = 0; RefineFlaggedCells = 0; RefineRounds = 0; RefineRejectReason = ""; RefineFineCells = 0; FinerCellUsed = false; PhaseMilliseconds = new Dictionary<string, long>();
             var timer = System.Diagnostics.Stopwatch.StartNew();
             Action<string> phase = (name) => { long before; PhaseMilliseconds.TryGetValue(name, out before); PhaseMilliseconds[name] = before + timer.ElapsedMilliseconds; timer.Restart(); };
 
@@ -504,7 +504,7 @@ namespace gs
             int refinements = 0, nonManifold = 0;
             bool retry, selfFree = false, retriedAtSuggested = false;
             // the next grid runs on the sparse grid (the dense one would not fit), with at most sparseLimit stored nodes; hPrev, lastIsRetry: for a refinement that does not fit
-            bool nextSparse = false, lastIsRetry = false, laterGrid = false;
+            bool nextSparse = false, lastIsRetry = false, laterGrid = false, denseRetryOnly = false;
             long retryCap = MaxStoredNodesForRetry > 0 ? MaxStoredNodesForRetry : MaxStoredNodes;      // the cap of the retry at the suggested cell (a negative value acts as 0)
             long sparseLimit = MaxStoredNodes;
             double hPrev = h;
@@ -521,7 +521,7 @@ namespace gs
             double emptyDenseCount = 0; bool emptyUseSparse = false; long emptyStored = 0;     // the grid that found nothing, for the decision on the next one
             // is the inset proven to leave nothing on the sparse grid of cell hh (every cell pruned, or NodesExcludeAPart on its nodes)? The proof
             // only: no mesh is taken from this grid, so whatever it cannot prove goes on as without it (#3147)
-            bool proofCancelled = false;
+            bool proofCancelled = false, cubesTried = false;
             Func<double, long, bool> SparseProvesEmpty = (hh, storedLimit) => {
                 double mg = Math.Max(d, 0) + 2 * hh;
                 Vector3d o = s * box0.Min - refPt - mg * Vector3d.One - hh * GridShifts[gridAttempt];
@@ -540,6 +540,18 @@ namespace gs
             };
             // after a grid that found nothing and cannot be excluded as empty: another grid (true; h, retry state and nextSparse set), or the final status (false, set by fail)
             Func<bool, bool> decide = (allowHalving) => {
+                // first the search on cubes: where it proves that nothing is left, no finer grid is needed for it (#3201)
+                if (d < 0 && allowHalving && !cubesTried && !SkipCubeProofForTests) {
+                    cubesTried = true;
+                    bool empty = no_point_deeper_than(tree, mesh.CachedBounds, ad, CancelF, (long)Math.Min(EmptyProofMaxEvaluations, 2 * emptyDenseCount), UseParallel, ref EmptyProofEvaluations);
+                    phase("emptycubes");
+                    if (CancelF()) { fail(Status.Cancelled); return false; }
+                    if (empty) {
+                        EmptyByCubes = true;
+                        fail(Status.Empty);
+                        return false;
+                    }
+                }
                 // the next grid: dense where it fits the limits, else the sparse grid (stored nodes about 4 times as many per halving) within the refinement limits
                 bool denseNextFits = emptyDenseCount * 8 <= MaxGridNodes && emptyDenseCount * 8 <= (1 << 28) && emptyDenseCount * 8 <= MaxRefinementNodes;
                 long halvingLimit = Math.Min(MaxStoredNodes, MaxRefinementNodes);
@@ -610,6 +622,11 @@ namespace gs
                 // the dense grid where it fits; else the sparse grid (stored nodes within MaxGridNodes, MeshOffsetSparse.cs)
                 bool denseFits = nxd * nyd * nzd <= MaxGridNodes && nxd * nyd * nzd <= (1 << 28) && Math.Max(nxd, Math.Max(nyd, nzd)) <= int.MaxValue;
                 bool useSparse = !denseFits || ForceSparseForTests || nextSparse;
+                // the retry grid (64 times the nodes, a thin part to be found in it) runs on the sparse grid also where the dense one fits: the same
+                // mesh, and the distances and signs of the nodes away from the offset are not computed (#3113); dense where the band is too large, and
+                // again dense where nothing is found, so that the verdict (from the distances at all nodes) stays that of the dense grid
+                bool preferSparse = lastIsRetry && !denseRetryOnly && !useSparse && Math.Max(nxd, Math.Max(nyd, nzd)) <= SparseMaxAxis;
+                useSparse |= preferSparse;
                 double denseCount = nxd * nyd * nzd;
                 UsedSparseGrid = useSparse; SparseStoredNodes = 0;
                 if (useSparse && !(Math.Max(nxd, Math.Max(nyd, nzd)) <= SparseMaxAxis))
@@ -624,9 +641,16 @@ namespace gs
                 double maxU = 0;
                 List<Vector3i> cells;
                 Func<Vector3i, double> nodeValue;
+                SparseBand band = null;
                 if (useSparse) {
-                    SparseBand band = build_sparse_band(tree, d, h, origin, nx, ny, nz, cap, limitForThisGrid);
+                    band = build_sparse_band(tree, d, h, origin, nx, ny, nz, cap, limitForThisGrid);
                     if (band.Cancelled || CancelF()) return fail(Status.Cancelled);
+                    if (band.TooLarge && preferSparse) {
+                        band = null; useSparse = false; UsedSparseGrid = false;
+                        nodeCount = (long)nx * ny * nz;
+                    }
+                }
+                if (useSparse) {
                     if (band.TooLarge) { if (!laterGrid) return fail(Status.GridTooLarge); if (laterTooLarge()) { retry = true; continue; } return false; }
                     SparseStoredNodes = band.Stored;
                     cells = band.Cells; nodeValue = band.Value; maxU = band.NothingKept ? 0 : band.MaxInsideU;      // every cell pruned: nothing is left (0 satisfies the bound below); an Empty proof from the stored nodes holds for |d| > 0.8661 h only, at least as strong as the dense proof (MaxInsideU is a maximum over a subset of the dense nodes)
@@ -735,6 +759,7 @@ namespace gs
                 if (cells.Count == 0 || result == null || result.TriangleCount == 0) {
                     // nothing at this grid: provably nothing if the inset is deeper than the nodes can see, otherwise a part thinner than the grid
                     // may be left between the nodes (#1597): refine, or report that it is not resolved
+                    if (preferSparse && useSparse) { denseRetryOnly = true; retry = true; continue; }
                     if (!(d < 0 && !NodesExcludeAPart(maxU, ad, h)))
                         return fail(Status.Empty);
                     emptyDenseCount = denseCount; emptyUseSparse = useSparse; emptyStored = SparseStoredNodes;

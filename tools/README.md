@@ -28,10 +28,11 @@ This directory contains the user-facing CLI/MCP server, build-time Roslyn analyz
 
 ## CI & QA Scripts (`tools/*.py`)
 
-Each script has matching unit tests (`tools/test_*.py`) run in CI.
+Each script has matching unit tests (`tools/test_*.py`) run in CI (`test_local_bench.py` is run by hand).
 
 | Script | Purpose |
 |---|---|
+| `local_bench.py` | Runs a real-data measurement on your own Linux / WSL machine with the workflow's scripts | [LOCAL_BENCH.md](LOCAL_BENCH.md) |
 | `ci_scope.py` | Determines from changed files whether a PR must run library suites, `g3cli`, or Windows benchmark checks |
 | `gate_check.py` / `gate_files.txt` | The list of gate/rule files; `review_triggers.py` names checklist class 13 for a diff that changes one (QA.md 2.8a) |
 | `review_triggers.py` | Matches a git diff against fault-class triggers in [docs/REVIEW_CHECKLIST.md](../docs/REVIEW_CHECKLIST.md) |

@@ -27,9 +27,9 @@ namespace geometry3Sharp.Tests
             return m;
         }
 
-        static MeshMiteredOffset Run(DMesh3 m, double d)
+        static MeshMiteredOffset Run(DMesh3 m, double d, bool noBladeJoins = false)
         {
-            var op = new MeshMiteredOffset { Mesh = m, Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = d };
+            var op = new MeshMiteredOffset { Mesh = m, Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = d, NoBladeJoinsForTests = noBladeJoins };
             op.Compute();
             return op;
         }
@@ -112,14 +112,14 @@ namespace geometry3Sharp.Tests
             return m;
         }
 
-        // a thin blade stays refused after the collapse run, with the refusal of the first run
+        // a thin blade without the joins of #2062 stays refused after the collapse run, with the refusal of the first run
         [Fact]
         public void CollapseRunThatRefuses_KeepsTheFirstError()
         {
-            var plain = Run(Blade(0), 0.05);
+            var plain = Run(Blade(0), 0.05, noBladeJoins: true);
             Assert.Equal(MeshMiteredOffset.OffsetStatus.Failed, plain.Status);
             Assert.Equal(0, plain.NeedleRuns);
-            var op = Run(Blade(1e-9), 0.05);
+            var op = Run(Blade(1e-9), 0.05, noBladeJoins: true);
             Assert.Equal(MeshMiteredOffset.OffsetStatus.Failed, op.Status);
             Assert.Equal(1, op.NeedleRuns);
             Assert.Equal(plain.Error, op.Error);
@@ -237,8 +237,8 @@ namespace geometry3Sharp.Tests
             var raw = new MeshMiteredOffset { Mesh = m, Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = 0.03, SafeRounding = false };
             raw.Compute();
             Assert.Equal(0, raw.NeedleRuns);
-            Assert.Equal(1, Run(Blade(1e-9), 0.05).NeedleRuns);
-            Assert.Equal(0, Run(Blade(1e-6), 0.05).NeedleRuns);
+            Assert.Equal(1, Run(Blade(1e-9), 0.05, noBladeJoins: true).NeedleRuns);
+            Assert.Equal(0, Run(Blade(1e-6), 0.05, noBladeJoins: true).NeedleRuns);
         }
 
         static MeshMiteredOffset RefusedSplitBox(double split, MeshMiteredOffset.OffsetModes mode, double d)

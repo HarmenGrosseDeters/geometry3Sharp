@@ -108,6 +108,12 @@ namespace geometry3Sharp.Tests
                     continue;       // (added after the hashes were taken, #1805: empty, as in every fixture here, it is the run before it)
                 if (f.Name == "RepairVolumeNotConfirmed" && false.Equals(f.GetValue(p.Report)))
                     continue;       // (#1786, likewise; the fields of SolidBooleanInputRepair in Flat)
+                if (f.Name == "InputDegenerateKept" && 0.Equals(f.GetValue(p.Report)))
+                    continue;       // (#1786, likewise)
+                if (f.Name == "RepairLostParts" && 0.Equals(f.GetValue(p.Report)))
+                    continue;       // (#1786, likewise)
+                if (f.Name == "RepairResultError" && double.NaN.Equals(f.GetValue(p.Report)))
+                    continue;       // (#1786, likewise)
                 str(f.Name); str(Flat(f.GetValue(p.Report)));
             }
             if (p.Result != null) {

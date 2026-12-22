@@ -1,0 +1,39 @@
+# PlaneCutThingi
+
+Plane cuts of random Thingi10K files as they are in the file, defective ones included ([#3366](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/3366)): `MeshPlaneCut` + `FillHoles` and `SolidPlaneCut` on the same planes.
+Nothing of the data is committed; the models are fetched at run time into a directory outside the repository, and the rows hold ids, sizes, counts, verdicts and times only.
+
+**Planes.** A tenth of each kind. Ordinary: `random`, `axis`. Difficult: through a vertex (`vertex`, `axisvertex`, `3vertices`), along an `edge`, in a `face`, 1e-15 to 1e-5 diagonals beside a face or vertex (`nearface`, `nearaxis`), and tilted by 1e-3 to 1e-12 against an axis (`tilt`).
+
+**Judge.** Separate from the report of the operation. A half is right when all of these hold:
+
+- It has none of the defects of `MeshRobustRepair.FindDefects`; pairs of triangles that only touch are allowed.
+- Its volume is that of the input clipped at the plane, within 1e-6 of the cubed diagonal. The volume is taken from a point in the plane, so the cut face adds nothing.
+- 8 points per component (up to the 200 smallest), at 0.05 of its size from its surface, find a lost part that is too small for the volume.
+- 64 points, half of them 1e-4 diagonals from the surface, are inside or outside as they should be, by a direct sum of solid angles.
+- For `SolidPlaneCut`, both halves together have the volume of the whole.
+
+For an input with crossing or nested shells the solid is where the winding number is positive (`ExactMeshBoolean.Resolve`). For an input that is no solid (open, badly oriented, inside-out) the only right answer is to refuse.
+
+**Weak point of the judge.** `FindDefects` and `Resolve` are library code. The volume of clean inputs and the points are not.
+
+```
+dotnet build benchmarks/PlaneCutThingi/PlaneCutThingi.csproj -c Release
+dotnet benchmarks/PlaneCutThingi/bin/Release/net10.0/PlaneCutThingi.dll canary      # planted errors and known answers, exit 1 on a miss
+S=benchmarks/PlaneCutThingi/plane_cut.py
+python3 $S plan ~/plane-data cases.jsonl --count 10 --planes 20
+python3 $S fetch ~/plane-data cases.jsonl
+python3 $S run cases.jsonl ~/plane-data rows.jsonl
+python3 $S summary rows.jsonl                                 # or a job log with "row| " lines
+python3 benchmarks/PlaneCutThingi/test_plane_cut.py           # the summary, no network
+```
+
+On your own machine, Windows included, one command does all steps (build, canary, models, cuts, summary). The folder must be outside the repository; the same command continues after a break.
+
+```
+python benchmarks/PlaneCutThingi/plane_cut.py local C:\g3-planecut-data --count 300 --jobs 4
+```
+
+It needs git, Python 3.8 or newer and the .NET 10 SDK. The result file holds the commit, ids, numbers and verdicts: no meshes, paths, user or machine names. Verdicts count; times on a laptop do not.
+
+On GitHub: `plane-cut-thingi.yml` (manual only). The models `SolidPlaneCut` was developed on are left out of the sample.

@@ -1,6 +1,7 @@
 using System.Globalization;
 using g3;
 using PrintPrep.Core.Checks;
+using PrintPrep.Core.Oracles;
 
 namespace PrintPrep.Core.Pipeline;
 
@@ -31,7 +32,7 @@ public static class PartPreparation
         PrintableCheck.Result? asIs = null;
         if (repaired != null)
         {
-            part = SizeCorrection.Scaled(repaired, size / extent);
+            part = SizeCorrection.Clean(SizeCorrection.Scaled(repaired, size / extent));
             asIs = Judge(file, part);
             if (asIs.Printable) return Done(part, "Printable without a correction.");
             problem = Explain(asIs.Reason);
@@ -40,7 +41,7 @@ public static class PartPreparation
                 if (sizeMm == 0 || Extent(thick) <= sizeMm + SizeSlackMm) return Done(thick, Thickened(t.By));
                 // the part grew beyond the size: once more from a part that is smaller by as much
                 double less = (2 * sizeMm - Extent(thick)) / sizeMm;
-                DMesh3 smallerFile = SizeCorrection.Scaled(file, less), smaller = SizeCorrection.Scaled(part, less);
+                DMesh3 smallerFile = SizeCorrection.Scaled(file, less), smaller = SizeCorrection.Clean(SizeCorrection.Scaled(part, less));
                 if (Thicken(smallerFile, smaller, Judge(smallerFile, smaller)) is { Part: { } fits } f && Extent(fits) <= sizeMm + SizeSlackMm)
                     return Done(fits, Thickened(f.By));
             }
@@ -56,24 +57,24 @@ public static class PartPreparation
         // the skin counts as part of a size that was asked for
         DMesh3 inside = sizeMm == 0 ? file : SizeCorrection.Scaled(file, (sizeMm - 2 * WrapCorrection.DistanceMm) / Extent(file));
         // (a closer skin, for walls that need less, would miss the size)
-        if (Wrap(inside, sizeMm == 0 ? asIs?.ThinWallMm ?? double.NaN : double.NaN) is { } skin && (sizeMm == 0 || Extent(skin) <= sizeMm + SizeSlackMm)) return Done(skin, Wrapped);
+        if (Wrap(inside, sizeMm == 0 ? asIs?.ThinWallMm ?? double.NaN : double.NaN) is { Part: { } skin } w && (sizeMm == 0 || Extent(skin) <= sizeMm + SizeSlackMm)) return Done(skin, Wrapped(w));
 
         // at a larger size
         SizeCorrection.Result? larger = part == null ? null : SizeCorrection.Try(file, part, asIs!);
         if (sizeMm != 0)
             return new Result(false, null, size, problem + (larger is { Printable: true } ? $" It is printable at {Text(larger.NeededSizeMm)} mm." : ""));
         string scaledUp = $"Scaled up from {Text(size)} mm";
-        if (larger is { Printable: true })
-            return Done(SizeCorrection.Scaled(part!, larger.NeededSizeMm / size), $"{scaledUp}, because the walls are too thin at that size.");
+        if (larger is { Part: { } big })
+            return Done(big, $"{scaledUp}, because the walls are too thin at that size.");
         if (part != null && size < SizeCorrection.MaxSizeMm)
         {
             double scale = SizeCorrection.MaxSizeMm / size;
-            DMesh3 file200 = SizeCorrection.Scaled(file, scale), part200 = SizeCorrection.Scaled(part, scale);
+            DMesh3 file200 = SizeCorrection.Scaled(file, scale), part200 = SizeCorrection.Clean(SizeCorrection.Scaled(part, scale));
             if (Thicken(file200, part200, Judge(file200, part200)) is { Part: { } both } b)
                 return Done(both, $"{scaledUp}. {Thickened(b.By)}");
         }
-        if (size < WrapCorrection.SmallMm && Wrap(SizeCorrection.Scaled(file, WrapCorrection.SmallMm / size)) is { } large)
-            return Done(large, $"{scaledUp}. {Wrapped}");
+        if (size < WrapCorrection.SmallMm && Wrap(SizeCorrection.Scaled(file, WrapCorrection.SmallMm / size)) is { Part: { } large } l)
+            return Done(large, $"{scaledUp}. {Wrapped(l)}");
         return new Result(false, null, size, problem);
     }
 
@@ -83,17 +84,21 @@ public static class PartPreparation
     private static double Extent(DMesh3 mesh) => mesh.GetBounds().MaxDim;
     private static PrintableCheck.Result Judge(DMesh3 file, DMesh3 part) => PrintableCheck.Judge(file, part, mmPerUnit: 1);
     private static ThinWallCorrection.Result? Thicken(DMesh3 file, DMesh3 part, PrintableCheck.Result asIs) => ThinWallCorrection.Try(file, part, asIs, mmPerUnit: 1);
-    private static DMesh3? Wrap(DMesh3 file, double thinWallMm = double.NaN) => WrapCorrection.Try(file, thinWallMm, mmPerUnit: 1).Part;
+    private static WrapCorrection.Result Wrap(DMesh3 file, double thinWallMm = double.NaN) => WrapCorrection.Try(file, thinWallMm, mmPerUnit: 1);
 
-    private static string Wrapped => $"The model got a closed skin {Text(WrapCorrection.DistanceMm)} mm outside its surface, because it has open surfaces, thin walls or parts that the repair cannot keep.";
+    private static string Wrapped(WrapCorrection.Result w) => $"The model got a closed skin {Text(WrapCorrection.DistanceMm)} mm outside its surface, because it has open surfaces, thin walls or parts that the repair cannot keep."
+        + (w.Reason == "" ? "" : " What was hidden inside is gone: hollow spaces and inner surfaces are filled.");
 
-    // centred over the origin, lowest point at z = 0
-    private static Result Done(DMesh3 part, string message)
+    // centred over the origin, lowest point at z = 0. repair: SizeCorrection.Clean, or a stand-in for the tests
+    internal static Result Done(DMesh3 part, string message, Func<DMesh3, DMesh3>? repair = null)
     {
         AxisAlignedBox3d b = part.GetBounds();
         var placed = new DMesh3(part);
         MeshTransforms.Translate(placed, new Vector3d(-b.Center.x, -b.Center.y, -b.Min.z));
-        return new Result(true, placed, b.MaxDim, message);
+        DMesh3 clean = (repair ?? SizeCorrection.Clean)(placed);
+        if (!MeshCleanlinessOracle.Check(clean).Clean || clean != placed && !Judge(placed, clean).Printable)   // (against what was judged before it was moved)
+            return new Result(false, null, b.MaxDim, "The part is printable, but not any more after it was moved onto the bed.");
+        return new Result(true, clean, b.MaxDim, message);
     }
 
     private static string Thickened(string by) => by == "faces"

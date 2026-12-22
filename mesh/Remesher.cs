@@ -63,6 +63,15 @@ namespace g3 {
         /// </remarks>
         public bool PreventNormalFlips = false;
 
+        /// <summary>
+        /// Area floor, relative to the squared diagonal of the bounds of the mesh at the start of each pass (default 0 = off; 1e-12 is the "degenerate
+        /// triangles" threshold of MeshRobustRepair.NotCleanReason). An edge flip that would make a triangle below the floor
+        /// and smaller than the smaller triangle of the pair it replaces is refused, and so is a collapse (with PreventNormalFlips or
+        /// MinTriangleQuality) by the same rule as Reducer.MinCollapseTriangleAreaRelative. A quality ratio is scale free and does not see a
+        /// small well-shaped triangle in a cluster of nearly coincident vertices; the area does (#2229).
+        /// </summary>
+        public double MinTriangleAreaRelative = 0;
+
 		/// <summary> edges shorter than this are collapsed. Usually set with SetTargetEdgeLength() </summary>
 		public double MinEdgeLength = 0.001f;
 		/// <summary> edges longer than this are split. Usually set with SetTargetEdgeLength() </summary>
@@ -156,7 +165,8 @@ namespace g3 {
         /// MinTriangleQuality until no triangle at a reverted vertex flips; the first round in parallel when the pass
         /// is, each round as a set, so the result does not depend on the thread timing). The inline projection of a
         /// collapse or smoothing move is part of the checked position. Triangles kept in a hash grid that is rebuilt
-        /// when the mesh was changed outside the remesher. A mesh without self-intersections stays without them;
+        /// when the mesh was changed outside the remesher. A vertex whose projection (AfterRefinement) is refused goes back to its position
+        /// before the smoothing, so thin double sheets do not drift inwards. A mesh without self-intersections stays without them;
         /// intersections the mesh already has are not removed, and the operations and moves near them are blocked.
         /// Not guarded: EnableSmoothInPlace, and in RegionRemesher the rest of the base mesh (only the region is
         /// checked). The first round of the move check finds candidates with DMeshAABBTree3, whose boxes are padded

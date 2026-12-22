@@ -993,6 +993,8 @@ RULE_METHODS = [
 MERGE_METHODS = [
     ('bool try_merge_zero_length(', """bool try_merge_zero_length(int a, int b)
         {
+            if (hard_fixed(a) && hard_fixed(b) == false)
+                return false;
             if (LockedEdges != null || RuleLockedEdges != null) {
                 foreach (int x in Mesh.VtxVerticesItr(a))
                     if ((LockedEdges != null && LockedEdges.Contains(LockedKey(a, x))) || (RuleLockedEdges != null && RuleLockedEdges.Contains(LockedKey(a, x))))
@@ -1003,11 +1005,13 @@ MERGE_METHODS = [
             var taSet = new HashSet<int>(ta);
             foreach (int t in ta) removed.Add(t);
             var candidates = new List<Index3i>();
-            foreach (int t in ta) {
-                Index3i tv = Mesh.GetTriangle(t);
+            var candidateFrom = new List<int>();
+            for (int j = 0; j < ta.Count; ++j) {
+                Index3i tv = Mesh.GetTriangle(ta[j]);
                 var n = new Index3i(tv.a == a ? b : tv.a, tv.b == a ? b : tv.b, tv.c == a ? b : tv.c);
                 if (n.a == n.b || n.b == n.c || n.c == n.a) continue;
                 candidates.Add(n);
+                candidateFrom.Add(j);
             }
             var dead = new bool[candidates.Count];
             var existingDead = new HashSet<int>();
@@ -1035,7 +1039,7 @@ MERGE_METHODS = [
             }
             foreach (int t in existingDead) removed.Add(t);
             for (int i = 0; i < candidates.Count; ++i)
-                if (dead[i] == false) { added.Add(candidates[i]); addedFrom.Add(-1); }
+                if (dead[i] == false) { added.Add(candidates[i]); addedFrom.Add(candidateFrom[i]); }
             if (added.Count == 0) return false;
             {
                 var next = new Dictionary<int, int>();
@@ -1049,6 +1053,7 @@ MERGE_METHODS = [
                 }
                 foreach (int t in Mesh.VtxTrianglesItr(b))
                     if (taSet.Contains(t) == false && existingDead.Contains(t) == false) Link(Mesh.GetTriangle(t));
+                if (links == 0 && existingDead.Count > 0) return false;
                 foreach (Index3i t in added) Link(t);
                 if (ok) {
                     int start = -1;
@@ -1378,8 +1383,12 @@ def source_contract():
         if norm(bound) not in norm(_method(text, edit)):
             raise ValueError(edit + ' charges another bound of its step; prove it and review drift_reference.py')
     # the merge is called only for two vertices at the same position (then every added triangle is where the one it renames was)
+    # (in try_collapse, and for the third corners of a folded pair in try_remove_folded_pair, #2904)
+    folded = norm(_method(text, 'bool try_remove_folded_pair('))
     if (norm('IsZeroLengthContraction(Mesh.GetVertex(a), Mesh.GetVertex(b), p) && try_merge_zero_length(a, b)') not in collapse
-            or text.count('try_merge_zero_length(') != 2
+            or text.count('try_merge_zero_length(') != 4
+            or norm('if (d < 0 || c == d || Mesh.GetVertex(c) != Mesh.GetVertex(d))') not in folded
+            or norm('return try_merge_zero_length(c, d) || try_merge_zero_length(d, c);') not in folded
             or 'return p == pb && pa == p;' not in _method(text, 'static bool IsZeroLengthContraction(')):
         raise ValueError('try_merge_zero_length is not limited to a zero-length edge; review drift_reference.py')
     # the partner lists (a cache of intersecting pairs, updated at a commit) hold none of the drift records and write no mesh

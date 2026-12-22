@@ -308,6 +308,47 @@ namespace geometry3Sharp.Tests
             Assert.True(MiteredOffsetOracle.CheckSampledContainment(m, op.Result, op.Mode, d, 1.2).Passed);
         }
 
+        static DMesh3 Tetrahedron(params Vector3d[] v)
+        {
+            var m = new DMesh3();
+            foreach (Vector3d p in v) m.AppendVertex(p);
+            foreach (var t in new[] { new Index3i(0, 1, 2), new Index3i(3, 1, 0), new Index3i(1, 3, 2), new Index3i(2, 3, 0) })
+                m.AppendTriangle(t);
+            return m;
+        }
+
+        // A flat tetrahedron whose vertex at the origin lies a little off the straight edge across: the planes across meet the faces at a flat angle, so the tip of the cut-back corner still
+        // reached the box (11 d) and the vertex stayed exposed (0 d). Reduced from a fuzz case of 400 triangles.
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void Outward_FlatTipBeyondTheBoxEndsAtTheNaturalMiter(string name)
+        {
+            const double d = 1.0;
+            Similarity s = Similarity.ByName(name);
+            DMesh3 m = Tetrahedron(new Vector3d(-1.2392, -1.9869, -0.0009), Vector3d.Zero, new Vector3d(0.5059, 0.8048, 0.0004), new Vector3d(-0.3625, 1.6219, 0.0004));
+            DMesh3 t = Invariance.Transformed(m, s);
+            MeshMiteredOffset one = Run(m, MeshMiteredOffset.OffsetModes.Outward, d), op = Run(t, MeshMiteredOffset.OffsetModes.Outward, d * s.Scale);
+            Assert.True(one.Status == MeshMiteredOffset.OffsetStatus.Success && op.Status == one.Status, name + " " + one.Error + " " + op.Error);
+            Assert.Equal(1, op.CutBackCornerCount);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(op.Result, checkSelfIntersections: true));
+            Assert.True(MiteredOffsetOracle.CheckSampledContainment(t, op.Result, op.Mode, d * s.Scale, 4.0).Passed);
+            if (s.IsExact)
+                Assert.Equal("", Invariance.Difference(one.Result, Invariance.MappedBack(op.Result, s)) ?? "");
+        }
+
+        // At a knife edge (the face normals have no strict cone) the same cut would leave a gap of 0.90 to 0.95 d. The tip is cut at the miter limit there (#2062) and has no gap.
+        [Theory]
+        [InlineData(4.946257, -4.7e-5, -5.21578, -1.06e-4, 7.7e-5, 0.101337, 0.116103, 7.7e-5, 1.5)]
+        [InlineData(5.27289, 3.61e-4, -7.310908, -8e-6, -4.85e-4, -0.054832, 0.128878, 9.3e-5, 2.0)]
+        public void Outward_KnifeEdgeTipIsCutAtTheMiterLimit(double x0, double z0, double x1, double y1, double z1, double x3, double y3, double z3, double miterLimit)
+        {
+            DMesh3 m = Tetrahedron(new Vector3d(x0, 0, z0), new Vector3d(x1, y1, z1), Vector3d.Zero, new Vector3d(x3, y3, z3));
+            MeshMiteredOffset op = Run(m, MeshMiteredOffset.OffsetModes.Outward, 1.0, miterLimit);
+            Assert.True(op.Status == MeshMiteredOffset.OffsetStatus.Success, op.Error);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(op.Result, checkSelfIntersections: true));
+            MeshMiteredOffsetThinBladeTests.AssertNoNotch(op.Result, m, 1.0, "knife edge");
+        }
+
         // Only the rim of the corner's own fan counts: a loose flap that touches the solid in the exposed vertex does not take its corner away.
         [Fact]
         public void DoubleSided_FlapAtTheVertexKeepsItsCorner()

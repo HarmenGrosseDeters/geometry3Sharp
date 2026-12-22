@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using gs;
 using g3;
 using Xunit;
@@ -36,6 +38,9 @@ namespace geometry3Sharp.Tests
             var m = new DMesh3(input);
             var st = GuardedRemesh.Run(m, Make(input, 0.8), Passes, 0);
             Assert.Equal(GuardedRemeshStatus.GuardedRerun, st);
+            // the kept remesher (the source of the report's counters) is the one of the rerun
+            GuardedRemesh.run_kept(new DMesh3(input), Make(input, 0.8), Passes, 0, 0, out long _, out Remesher rerun);
+            Assert.True(rerun.PreventSelfIntersections);
             Assert.Equal(0, MeshRepairMetrics.SelfIntersections(m));
             Assert.Equal("", Invariance.Difference(Plain(input, 0.8, true), m));
         }
@@ -116,6 +121,252 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", Invariance.Difference(a, b));
         }
 
+        // a folding tube and, far from it, a box that remeshes without crossings
+        static DMesh3 TubeAndBox(int slices, double wall)
+        {
+            DMesh3 m = RemesherSafePresetTests.Tube(slices, 4, 1, wall, 3);
+            var gen = new GridBox3Generator { Box = new Box3d(new Vector3d(10, 0, 0), new Vector3d(2, 2, 2)), EdgeVertices = 10 };
+            gen.Generate();
+            new MeshEditor(m).AppendMesh(gen.MakeDMesh());
+            return m;
+        }
+
+        static long FullWork(DMesh3 input, double edge)
+        {
+            Assert.Equal(GuardedRemeshStatus.GuardedRerun, GuardedRemesh.Run(new DMesh3(input), Make(input, edge), Passes, 0, 0, out long work));
+            return work;
+        }
+
+        // Guide claim: remeshing-and-deformation#remesher
+        [Theory]
+        [InlineData(12, 0.05, 1.0)]
+        [InlineData(24, 0.1, 0.8)]
+        public void BudgetStop_IsFollowedByARegionRerun_WithoutCrossings(int slices, double wall, double edge)
+        {
+            DMesh3 input = TubeAndBox(slices, wall);
+            Assert.True(MeshRepairMetrics.HasSelfIntersections(Plain(input, edge, false)));
+            long work = FullWork(input, edge);
+            var m = new DMesh3(input);
+            Assert.Equal(GuardedRemeshStatus.GuardedRegionRerun, GuardedRemesh.Run(m, Make(input, edge), Passes, 0, work - 1, out long used));
+            Assert.True(used > work - 1);       // (the work of the stopped rerun; the region reruns are not in it)
+            Assert.True(used < work + work / 20);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(m, true));
+            var again = new DMesh3(input);
+            GuardedRemesh.Run(again, Make(input, edge), Passes, 0, work - 1, out long _);
+            Assert.Equal("", Invariance.Difference(m, again));
+        }
+
+        [Fact]
+        public void RegionRerun_InvarianceOverSimilarities()
+        {
+            DMesh3 input = TubeAndBox(12, 0.05);
+            long budget = FullWork(input, 1.0) - 1;
+            var m0 = new DMesh3(input);
+            Assert.Equal(GuardedRemeshStatus.GuardedRegionRerun, GuardedRemesh.Run(m0, Make(input, 1.0), Passes, 0, budget, out long _));
+            foreach (Similarity s in Similarity.All()) {
+                DMesh3 inp = Invariance.Transformed(input, s);
+                var m = new DMesh3(inp);
+                var st = GuardedRemesh.Run(m, Make(inp, s.ApplyLength(1.0)), Passes, 0, budget, out long _);
+                if (s.IsExact) {
+                    Assert.Equal(GuardedRemeshStatus.GuardedRegionRerun, st);
+                    Assert.Equal("", Invariance.Difference(m0, Invariance.MappedBack(m, s)));
+                }
+                Assert.True(Invariance.AllFinite(m), s.Name);
+            }
+        }
+
+        [Fact]
+        public void GuardBoxes_OverEverything_GiveTheGuardedResult_AndNone_GiveNoGuardAgainstTheMesh()
+        {
+            DMesh3 input = FoldedTube();
+            var everywhere = new DMesh3(input);
+            var r = Make(input, 0.8)(everywhere);
+            r.PreventSelfIntersections = true;
+            r.GuardBoxes = new List<AxisAlignedBox3d> { new AxisAlignedBox3d(Vector3d.Zero, 100) };
+            Passes(r);
+            Assert.Equal("", Invariance.Difference(Plain(input, 0.8, true), everywhere));
+            var nowhere = new DMesh3(input);
+            var r2 = Make(input, 0.8)(nowhere);
+            r2.PreventSelfIntersections = true;
+            r2.GuardBoxes = new List<AxisAlignedBox3d>();
+            Passes(r2);
+            Assert.True(MeshRepairMetrics.HasSelfIntersections(nowhere));
+        }
+
+        [Fact]
+        public void RegionRerun_ThatLeavesACrossing_IsNotKept_AndIsFollowedByAnotherRound()
+        {
+            DMesh3 input = FoldedTube();
+            DMesh3 plain = Plain(input, 0.8, false);
+            int rounds = 0, unguardedRounds = 1;
+            var boxes = new List<int>();
+            Action<Remesher> run = r => {
+                boxes.Add(r.GuardBoxes.Count);
+                if (++rounds <= unguardedRounds) r.PreventSelfIntersections = false;      // (this round leaves the crossings)
+                Passes(r);
+            };
+            var m = new DMesh3(plain);
+            Remesher last = null;
+            Assert.True(GuardedRemesh.RegionRerun(m, input, Make(input, 0.8), run, long.MaxValue, Edge, ref last));
+            Assert.NotNull(last.GuardBoxes);       // (the kept remesher is the region rerun's)
+            Assert.Equal(2, rounds);
+            Assert.False(MeshRepairMetrics.HasSelfIntersections(m));
+            // never clean: every round is used, and the mesh stays as it was
+            rounds = 0; unguardedRounds = int.MaxValue;
+            var kept = new DMesh3(plain);
+            Assert.False(GuardedRemesh.RegionRerun(kept, input, Make(input, 0.8), run, long.MaxValue, Edge, ref last));
+            Assert.Equal(4, rounds);
+            // each round adds the pairs the last one left to the region of the earlier ones
+            int pairs = MeshRepairMetrics.SelfIntersections(plain);
+            Assert.Equal(new[] { pairs, 2 * pairs, pairs, 2 * pairs, 3 * pairs, 4 * pairs }, boxes);
+            Assert.Equal("", Invariance.Difference(plain, kept));
+        }
+
+        // MaxEdgeLength of SetTargetEdgeLength(0.8)
+        const double Edge = 1.33 * 0.8;
+
+        // (a region run that leaves no crossing but is no good: a hole, or the whole mesh moved away)
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void RegionRerun_ResultThatIsUncleanOrFarFromTheInput_IsNotKept(bool hole)
+        {
+            Remesher unused = null;
+            DMesh3 input = FoldedTube();
+            DMesh3 plain = Plain(input, 0.8, false);
+            DMesh3 clean = null;
+            Action<Remesher> run = r => {
+                Passes(r);
+                clean = new DMesh3(r.Mesh);
+                if (hole)
+                    r.Mesh.RemoveTriangle(r.Mesh.TriangleIndices().First());
+                else
+                    MeshTransforms.Translate(r.Mesh, new Vector3d(3 * Edge, 0, 0));
+            };
+            var m = new DMesh3(plain);
+            Assert.False(GuardedRemesh.RegionRerun(m, input, Make(input, 0.8), run, long.MaxValue, Edge, ref unused));
+            Assert.False(MeshRepairMetrics.HasSelfIntersections(clean));
+            Assert.Equal("", Invariance.Difference(plain, m));
+        }
+
+        // an open input: its result is open too and is kept; a further defect of the result is not hidden by that one
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void RegionRerun_OpenInput_IsKept_UnlessTheResultHasAnotherDefect(bool secondDefect)
+        {
+            Remesher unused = null;
+            DMesh3 input = FoldedTube();
+            input.RemoveTriangle(input.TriangleIndices().First());
+            DMesh3 plain = Plain(input, 0.8, false);
+            Assert.True(MeshRepairMetrics.HasSelfIntersections(plain));
+            Action<Remesher> run = r => {
+                Passes(r);
+                if (secondDefect)
+                    r.Mesh.ReverseTriOrientation(r.Mesh.TriangleIndices().First());
+            };
+            var m = new DMesh3(plain);
+            Assert.Equal(!secondDefect, GuardedRemesh.RegionRerun(m, input, Make(input, 0.8), run, long.MaxValue, Edge, ref unused));
+            Assert.False(m.IsClosed());
+            Assert.Equal(secondDefect, Invariance.Difference(plain, m) == "");
+        }
+
+        [Fact]
+        public void RegionRerun_RoundsShareTheBudget()
+        {
+            Remesher unused = null;
+            DMesh3 input = FoldedTube();
+            DMesh3 plain = Plain(input, 0.8, false);
+            var works = new List<long>();
+            int round = 0;
+            Action<Remesher> run = r => {
+                if (++round == 1) r.PreventSelfIntersections = false;   // (the first round leaves the crossings, at no work)
+                Passes(r);
+                works.Add(r.GuardWork);
+            };
+            Action<Remesher> twoGuarded = r => {
+                Passes(r);
+                works.Add(r.GuardWork);
+                if (++round == 1) r.Mesh.Copy(plain);       // (a guarded round that leaves the crossings)
+            };
+            Assert.True(GuardedRemesh.RegionRerun(new DMesh3(plain), input, Make(input, 0.8), twoGuarded, long.MaxValue, Edge, ref unused));
+            Assert.Equal(2, works.Count);
+            long budget = works[0] + works[1] - 1;
+            Assert.True(budget > works[1]);
+            long first = works[0], second = works[1];
+            works.Clear(); round = 0;
+            Assert.False(GuardedRemesh.RegionRerun(new DMesh3(plain), input, Make(input, 0.8), twoGuarded, budget, Edge, ref unused));
+            // a budget that the first round nearly uses up: the second is stopped early, not only judged after its end
+            works.Clear(); round = 0;
+            budget = first + second / 10;
+            Assert.False(GuardedRemesh.RegionRerun(new DMesh3(plain), input, Make(input, 0.8), twoGuarded, budget, Edge, ref unused));
+            Assert.True(works[1] < second / 2);
+        }
+
+        [Fact]
+        public void RegionRerun_IsNotTriedForTooManyCrossingPairs()
+        {
+            Remesher unused = null;
+            DMesh3 crossing = Sheets(60);
+            Assert.True(MeshRepairMetrics.SelfIntersections(crossing) > 2000);
+            int runs = 0;
+            Assert.False(GuardedRemesh.RegionRerun(crossing, FoldedTube(), Make(FoldedTube(), 0.8), r => runs++, long.MaxValue, Edge, ref unused));
+            Assert.Equal(0, runs);
+        }
+
+        // two grids of n x n squares that cross everywhere
+        static DMesh3 Sheets(int n)
+        {
+            var a = new GridBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(1, 1, 1e-3)), EdgeVertices = n };
+            a.Generate();
+            DMesh3 m = a.MakeDMesh();
+            DMesh3 b = a.MakeDMesh();
+            MeshTransforms.Rotate(b, Vector3d.Zero, new Quaternionf(Vector3f.AxisX, 0.05f));
+            new MeshEditor(m).AppendMesh(b);
+            return m;
+        }
+
+        // run sets the edge length (as the doc of Run says it may): the region must have the same size in every frame
+        [Fact]
+        public void RegionRerun_EdgeLengthSetByRun_InvarianceOverExactSimilarities()
+        {
+            DMesh3 input = TubeAndBox(12, 0.05);
+            GuardedRemeshStatus Late(DMesh3 inp, double scale, long budget, out DMesh3 m, out long work)
+            {
+                m = new DMesh3(inp);
+                Func<DMesh3, Remesher> make = x => {
+                    var r = new Remesher(x) { MinTriangleQuality = 0.2 };
+                    RemesherSafePresetTests.Setup(r, inp, 1.0 * scale, false, false);
+                    r.MinEdgeLength = 0; r.MaxEdgeLength = 0.1;
+                    return r;
+                };
+                return GuardedRemesh.Run(m, make, r => { r.SetTargetEdgeLength(1.0 * scale); Passes(r); }, 0, budget, out work);
+            }
+            Late(input, 1, 0, out _, out long full);
+            Assert.Equal(GuardedRemeshStatus.GuardedRegionRerun, Late(input, 1, full - 1, out DMesh3 m0, out _));
+            foreach (Similarity s in Similarity.All()) {
+                if (!s.IsExact)
+                    continue;
+                Assert.Equal(GuardedRemeshStatus.GuardedRegionRerun, Late(Invariance.Transformed(input, s), s.ApplyLength(1), full - 1, out DMesh3 m, out _));
+                Assert.Equal("", Invariance.Difference(m0, Invariance.MappedBack(m, s)));
+            }
+        }
+
+        [Fact]
+        public void CrossingBoxes_CoverBothTrianglesOfAPair_Expanded()
+        {
+            var m = new DMesh3();
+            foreach (var p in new[] { new Vector3d(0, 0, 0), new Vector3d(1, 0, 0), new Vector3d(0, 1, 0),
+                                      new Vector3d(0, 0, 5), new Vector3d(2, 0, 5), new Vector3d(0, 3, 6) })
+                m.AppendVertex(p);
+            int a = m.AppendTriangle(0, 1, 2), b = m.AppendTriangle(3, 4, 5);
+            var boxes = new List<AxisAlignedBox3d>();
+            GuardedRemesh.AddCrossingBoxes(boxes, m, new List<Index2i> { new Index2i(a, b) }, 0.5);
+            AxisAlignedBox3d box = Assert.Single(boxes);
+            Assert.Equal(new Vector3d(-0.5, -0.5, -0.5), box.Min);
+            Assert.Equal(new Vector3d(2.5, 3.5, 6.5), box.Max);
+        }
+
         static Func<DMesh3, Remesher> MakeP(DMesh3 input, double edge, bool parallel) => m => {
             var r = new Remesher(m) { MinTriangleQuality = 0.2 };
             RemesherSafePresetTests.Setup(r, input, edge, false, parallel);
@@ -145,14 +396,20 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void GuardWork_IsTheSame_SerialAndParallel_RepeatedAndOverSimilarities()
         {
+            // (the pin must see the same input bits on every platform: the tube's Math.Cos / Math.Sin values are snapped to a 2^-20 grid;
+            // one ulp in them changes the count by several percent)
             DMesh3 input = FoldedTube();
+            foreach (int v in input.VertexIndices()) {
+                Vector3d p = input.GetVertex(v);
+                input.SetVertex(v, new Vector3d(Math.Round(p.x * 1048576) / 1048576, Math.Round(p.y * 1048576) / 1048576, p.z));
+            }
             Func<DMesh3, double, bool, long> work = (inp, e, par) => {
                 var m = new DMesh3(inp);
                 GuardedRemesh.Run(m, MakeP(inp, e, par), Passes, 0, 0, out long w);
                 return w;
             };
             long w0 = work(input, 0.8, false);
-            Assert.Equal(47729L, w0);       // (pinned: the exact pair tests of the edge operations of the guarded rerun; a change of the count is a change of the budget scale)
+            Assert.Equal(16213L, w0);       // (pinned: the exact pair tests of the edge operations of the guarded rerun; a change of the count is a change of the budget scale. 39171 before #3329 on this input: the folded tube drifted and its edge operations met more neighbours)
             Assert.Equal(w0, work(input, 0.8, false));
             Assert.Equal(w0, work(input, 0.8, true));
             foreach (Similarity s in Similarity.All())

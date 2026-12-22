@@ -101,6 +101,11 @@ namespace g3
     /// section 9.2): on a thin sheet every single move that removes it makes a crossing with the next triangle, so the vertex moves together
     /// with a corner of that crossing, as one edit of the same rule.
     ///
+    /// Where defects are left even then, the drift around them is measured (MeshRoundingRepairMeasuredDrift.cs, measured_stage): the carried bounds
+    /// add up displacements, and a vertex that slid along a flat crease has used up its bound although the surface has not moved. The distance
+    /// between the surface and the one at the start, both ways, replaces them, and the passes and searches run again within the same bound (not the
+    /// conflict search, which has run before). A result without a defect before is the same with it, bit for bit.
+    ///
     /// Usage: construct with the mesh (modified in place), optionally set FixedVertexF to the vertices whose
     /// position should be kept where possible (eg input vertices), call Apply(). Apply() returns IsClean:
     /// RemainingDegenerate is counted again at the end, RemainingIntersections too if there were any (no
@@ -176,7 +181,7 @@ namespace g3
         /// and never removed (in no edit: a contraction keeps it at its position, a strip zip, a vertex removal and the separation
         /// of false contacts leave it alone), also where the coordinates are coarse. Tiny components are not removed: set
         /// RemoveTinyComponents to false with it (Apply does not remove any while FixedVertexF would lose a vertex). Without it
-        /// FixedVertexF is a preference. (AllowZeroVolumePocketRemoval merges the end a of a zero-length edge into its twin b at the same position: a fixed vertex a vanishes, its position stays, and a vertex that only the removed fold used vanishes with it; an edge of LockedEdges or RuleLockedEdges at a or in a removed back-to-back pair refuses the merge.) More defects can remain than without it (counted as usual).
+        /// FixedVertexF is a preference. (AllowZeroVolumePocketRemoval merges the end a of a zero-length edge into its twin b at the same position, a fixed a only into a fixed b: a vanishes, its position stays, and a vertex that only the removed fold used vanishes with it; an edge of LockedEdges or RuleLockedEdges at a or in a removed back-to-back pair refuses the merge.) More defects can remain than without it (counted as usual).
         /// </summary>
         public bool FixedHard = false;
         /// <summary>
@@ -205,10 +210,12 @@ namespace g3
         /// fold that the merge creates) are removed together, like the plain contraction when its neighbourhood is valid (#2904). Only where the
         /// result keeps every edge of the touched triangles two-sided with one triangle per direction; no point moves and the volume is unchanged. The
         /// area of a removed fold is covered by nothing else: its distance to what stays counts as drift (MaxDrift), and a fold larger than the
-        /// drift bound (MaxDisplacement times the diagonal) stays (#3250). The link of b must stay one cycle (an input vertex on the rim or a bowtie, or a merge that would split the link, is refused), and where the merge is refused the plain contraction runs as without the option. A LockedEdgeF edge at a moves to b without the rule-lock check of the plain path (LockedEdgeF(a, x) does not imply LockedEdgeF(b, x)). Default false: output as before, bit for bit.
+        /// drift bound (MaxDisplacement times the diagonal) stays (#3250). The link of b must stay one cycle (an input vertex on the rim or a bowtie, or a merge that would split the link, is refused), and where the merge is refused the plain contraction runs as without the option. A LockedEdgeF edge at a moves to b without the rule-lock check of the plain path (LockedEdgeF(a, x) does not imply LockedEdgeF(b, x)).
+        /// The same merge removes a folded pair: two crossing triangles that share an edge and whose third corners are two vertices at exactly the same position,
+        /// not joined by an edge (the same triangle in both directions; on a fixed seam no move or contraction opens it, #2904). Default false: output as before, bit for bit.
         /// </summary>
         public bool AllowZeroVolumePocketRemoval = false;
-        /// <summary> zero-length edges merged under AllowZeroVolumePocketRemoval </summary>
+        /// <summary> zero-length edges and folded pairs merged under AllowZeroVolumePocketRemoval </summary>
         public int ZeroLengthEdgesMerged;
         /// <summary>
         /// Refuses a single edit (collapse, flip, zip, move, zero-length merge) that would add a strictly down-facing triangle (the exact xy-orientation
@@ -467,12 +474,18 @@ namespace g3
         /// <summary>
         /// true where nothing but removed components that their coordinates resolve (RemovedResolvable) blocks the repair and each of them was no
         /// thicker than maxThickness and MaxLength (RemovedComponentInfo.MeasuredThickness: 2 |V| / A before the edits, positive area, and measured); volume: the summed |volume| of those (#2642,
-        /// ExactMeshBoolean.AcceptThinRemovedThickness)
+        /// ExactMeshBoolean.AcceptThinRemovedThickness).
         /// </summary>
         internal bool OnlyThinRemovedBlocks(double maxThickness, out double volume)
         {
+            return OnlyResiduesBlock(maxThickness, 0, out volume);
+        }
+
+        // OnlyThinRemovedBlocks with acceptedDegenerate degenerate triangles left that the caller accepts (DegenerateLeftFromInputs); with any, no removed component is needed
+        internal bool OnlyResiduesBlock(double maxThickness, int acceptedDegenerate, out double volume)
+        {
             volume = 0;
-            if (RemovedResolvable == 0 || RemainingIntersections != 0 || RemainingDegenerate != 0 || RemainingFalseContacts != 0
+            if ((RemovedResolvable == 0 && acceptedDegenerate == 0) || RemainingIntersections != 0 || RemainingDegenerate != acceptedDegenerate || RemainingFalseContacts != 0
                 || ScaleDisparity != 0 || ScaleNotFinite || OutsideRange)
                 return false;
             foreach (RemovedComponentInfo info in RemovedComponentInfos) {
@@ -484,6 +497,62 @@ namespace g3
                 volume += Math.Abs(info.MeasuredVolume);
             }
             return true;
+        }
+
+        // the triangles of Mesh that RemainingDegenerate counts
+        List<int> degenerateLeft;
+        /// <summary>
+        /// how many of the degenerate triangles left (RemainingDegenerate) are triangles of an input as it was given: the same three corners, bit for bit, in any
+        /// order, and not degenerate for that input alone (area above DegenerateArea times the square of the diagonal of its box). The test of a result
+        /// grows with the size of the result, so a tiny triangle of one input can be below it next to a larger other input, although nothing changed it
+        /// (#1786, ExactMeshBoolean.AcceptInputDegenerates)
+        /// </summary>
+        internal int DegenerateLeftFromInputs(List<DMesh3> inputs)
+        {
+            if (RemainingDegenerate == 0 || degenerateLeft == null)
+                return 0;
+            var left = new Dictionary<(Vector3d, Vector3d, Vector3d), int>();
+            foreach (int t in degenerateLeft) {
+                var k = corners_key(Mesh, t);
+                left.TryGetValue(k, out int n);
+                left[k] = n + 1;
+            }
+            int found = 0;
+            foreach (DMesh3 m in inputs) {
+                var box = AxisAlignedBox3d.Empty;
+                foreach (int t in m.TriangleIndices()) {
+                    Index3i tv = m.GetTriangle(t);
+                    box.Contain(m.GetVertex(tv.a)); box.Contain(m.GetVertex(tv.b)); box.Contain(m.GetVertex(tv.c));
+                }
+                double diag = box.DiagonalLength, limit = DegenerateArea * diag * diag;
+                foreach (int t in m.TriangleIndices()) {
+                    var k = corners_key(m, t);
+                    if (left.TryGetValue(k, out int n) && area_of(m, t) > limit) {
+                        found += n;
+                        left.Remove(k);
+                    }
+                }
+            }
+            return found;
+        }
+
+        // the corners of a triangle in the order of their coordinates (-0 counts as 0)
+        internal static (Vector3d, Vector3d, Vector3d) corners_key(DMesh3 mesh, int t)
+        {
+            Index3i tv = mesh.GetTriangle(t);
+            var zero = new Vector3d(0.0, 0.0, 0.0);
+            Vector3d a = mesh.GetVertex(tv.a) + zero, b = mesh.GetVertex(tv.b) + zero, c = mesh.GetVertex(tv.c) + zero;
+            if (b.CompareTo(a) < 0) { Vector3d s = a; a = b; b = s; }
+            if (c.CompareTo(b) < 0) { Vector3d s = b; b = c; c = s; }
+            if (b.CompareTo(a) < 0) { Vector3d s = a; a = b; b = s; }
+            return (a, b, c);
+        }
+
+        static double area_of(DMesh3 mesh, int t)
+        {
+            Index3i tv = mesh.GetTriangle(t);
+            Vector3d a = mesh.GetVertex(tv.a);
+            return 0.5 * (mesh.GetVertex(tv.b) - a).Cross(mesh.GetVertex(tv.c) - a).Length;
         }
         /// <summary>
         /// (diagnostics, #2642) the text with every removed component that counts in RemovedResolvable, one entry each (at most 8): reason, whether it was measured before
@@ -758,8 +827,9 @@ namespace g3
         internal int GhostsMade, GhostsLost;
         // for tests: edits that Apply makes in this order instead of the repair, each checked by the drift bound only
         // (not by the defects), then it returns; ScriptAccepted says which were applied. Kind: Collapse (A into B, B
-        // kept at P), Move (A to P), MovePair (A to P and B to Q), Flip (the edge A-B), RemoveVertex (A, of valence 3)
-        internal enum ScriptKind { Collapse, Move, Flip, RemoveVertex, MovePair }
+        // kept at P), Move (A to P), MovePair (A to P and B to Q), Flip (the edge A-B), RemoveVertex (A, of valence 3), Measure (no
+        // edit: the records around A replaced by measured ones, measure_component)
+        internal enum ScriptKind { Collapse, Move, Flip, RemoveVertex, MovePair, Measure }
         internal struct ScriptEdit
         {
             public ScriptKind Kind;
@@ -1134,6 +1204,12 @@ namespace g3
             JointProbes = 0;
             PositionSearchProposals = 0;
             MaxDrift = 0;
+            MeasuredDriftRounds = 0;
+            MeasuredDriftParts = 0;
+            MeasuredDriftScanned = 0;
+            MeasuredDriftStopped = false;
+            removedFrom.Clear();
+            keepSnapshot = false;
             refAnchor = new Vector3d[3 * Mesh.MaxTriangleID];
             refCarry = new double[Mesh.MaxTriangleID];
             for_triangles(Mesh, (t) => {
@@ -1327,7 +1403,10 @@ namespace g3
             checkedThreads.Clear();
             if (Script != null) {
                 // (the defects are not counted: the result is not claimed clean)
+                keepSnapshot = NoMeasuredDriftOnThisThread == false;
                 run_script();
+                keepSnapshot = false;
+                drop_snapshot();
                 return false;
             }
 
@@ -1349,6 +1428,8 @@ namespace g3
             // edit can follow (a defect, or coarse coordinates: remove_contact_vertices)
             if (RemoveTinyComponents && FixedHard == false && (pairs.Count > 0 || bad.Count > 0 || InitialFalseContacts > 0 || anyCoarse))
                 measure_due();
+            // (the mesh at the start, for the measured drift: taken with the first edit, like the measurement's)
+            keepSnapshot = NoMeasuredDriftOnThisThread == false && (pairs.Count > 0 || bad.Count > 0);
             // (#2478, lever 1 variant 1A): if every component is already a closed sub-resolution shell that remove_tiny_components
             // is guaranteed to remove with Resolvable == false regardless of any edits, go straight to the removal without burning
             // repair_passes / position_search effort on doomed components (skip when MaxPasses == 0: no passes run anyway)
@@ -1416,6 +1497,10 @@ namespace g3
             if (ConflictSearch && NoConflictSearchOnThisThread == false && MaxPasses > 0 && stopped == false
                 && (pairs.Count > 0 || (InitialFalseContacts > 0 && false_contacts().Count > 0)))
                 conflict_stage(ref pairs, ref bad);
+            // what is left even then, once more with the drift around it measured instead of carried
+            if (NoMeasuredDriftOnThisThread == false && MaxPasses > 0 && SearchWithoutPasses == false)
+                measured_stage(ref pairs, ref bad);
+            keepSnapshot = false;
             // (a measurement never asked for: dropped with its copy; with CheckOnThisThread taken now and compared)
             if (check)
                 measure_now();
@@ -1423,6 +1508,7 @@ namespace g3
             drop_snapshot();
             RemainingIntersections = pairs.Count;
             RemainingDegenerate = bad.Count;
+            degenerateLeft = bad;
             List<List<int>> contactsLeft = PointIdF != null && atPosition != null ? false_contacts() : null;
             RemainingFalseContacts = contactsLeft != null ? contactsLeft.Count : 0;
             int at = FirstDefectTriangle(bad, pairs);
@@ -5293,6 +5379,7 @@ namespace g3
                     case ScriptKind.Collapse: ok = try_collapse(e.A, e.B, e.P); break;
                     case ScriptKind.Move: ok = try_move(e.A, e.P); break;
                     case ScriptKind.MovePair: ok = try_move_pair(e.A, e.P, e.B, e.Q); break;
+                    case ScriptKind.Measure: ok = measure_at(e.A); break;
                     case ScriptKind.Flip: ok = try_flip(Mesh.FindEdge(e.A, e.B)); break;
                     default: ok = try_remove_vertex(e.A); break;
                 }
@@ -5614,6 +5701,9 @@ namespace g3
         // (AllowZeroVolumePocketRemoval) merge the end a of the zero-length edge a-b into b; see the option
         bool try_merge_zero_length(int a, int b)
         {
+            // (FixedHard holds vertex ids: a free b in the place of a fixed a could be moved by a later edit)
+            if (hard_fixed(a) && hard_fixed(b) == false)
+                return false;
             if (LockedEdges != null || RuleLockedEdges != null) {
                 foreach (int x in Mesh.VtxVerticesItr(a))
                     if ((LockedEdges != null && LockedEdges.Contains(LockedKey(a, x))) || (RuleLockedEdges != null && RuleLockedEdges.Contains(LockedKey(a, x))))
@@ -5624,11 +5714,13 @@ namespace g3
             var taSet = new HashSet<int>(ta);
             foreach (int t in ta) removed.Add(t);
             var candidates = new List<Index3i>();
-            foreach (int t in ta) {
-                Index3i tv = Mesh.GetTriangle(t);
+            var candidateFrom = new List<int>();   // (index in removed: a renamed triangle is compared with itself; the sum of the star's normals says nothing on a thin sheet, #2904)
+            for (int j = 0; j < ta.Count; ++j) {
+                Index3i tv = Mesh.GetTriangle(ta[j]);
                 var n = new Index3i(tv.a == a ? b : tv.a, tv.b == a ? b : tv.b, tv.c == a ? b : tv.c);
                 if (n.a == n.b || n.b == n.c || n.c == n.a) continue;   // (the two triangles of the edge)
                 candidates.Add(n);
+                candidateFrom.Add(j);
             }
             // (a coincident pair: a candidate (b, x, y) and a triangle at b on the same three vertices; they share the edge x-y, found by its edge, so their
             // orientations are opposite whenever the mesh is a valid one; two candidates cannot share three vertices, they come from the distinct triangles of one star)
@@ -5659,7 +5751,7 @@ namespace g3
             }
             foreach (int t in existingDead) removed.Add(t);
             for (int i = 0; i < candidates.Count; ++i)
-                if (dead[i] == false) { added.Add(candidates[i]); addedFrom.Add(-1); }
+                if (dead[i] == false) { added.Add(candidates[i]); addedFrom.Add(candidateFrom[i]); }
             // (the edges x-y of the candidates keep their triangle on the other side with the same direction; only the edges b-x are new: the link check below covers them)
             // (nothing added: the star of b would vanish, with a closed component of its own at times: not a merge)
             if (added.Count == 0) return false;
@@ -5676,6 +5768,8 @@ namespace g3
                 }
                 foreach (int t in Mesh.VtxTrianglesItr(b))
                     if (taSet.Contains(t) == false && existingDead.Contains(t) == false) Link(Mesh.GetTriangle(t));
+                // (nor may all of the other triangles at b go in pairs: then they are a closed fan of its own, a pillow that hangs on a, and the merge would delete it)
+                if (links == 0 && existingDead.Count > 0) return false;
                 foreach (Index3i t in added) Link(t);
                 if (ok) {
                     int start = -1;
@@ -5747,6 +5841,27 @@ namespace g3
             commit_drift();
             ZeroLengthEdgesMerged++;
             return true;
+        }
+
+        // (AllowZeroVolumePocketRemoval) ta and tb share an edge and their third corners c, d are two vertices at exactly the same position: the
+        // same triangle twice, once in each direction, a fold that encloses nothing (#2904: a fold on a seam, whose vertices are fixed, so that no
+        // move or contraction opens it). Both are removed and c is merged into d, or d into c (a fixed one is kept first); no point moves. The
+        // merge is the one of a zero-length edge, with its checks: the triangles around the kept vertex close one cycle, and improves
+        bool try_remove_folded_pair(int ta, int tb)
+        {
+            if (stopped)
+                return false;
+            Index3i a = Mesh.GetTriangle(ta), b = Mesh.GetTriangle(tb);
+            for (int k = 0; k < 3; ++k) {
+                if (across(ta, a[k], a[(k + 1) % 3]) != tb)
+                    continue;
+                int c = a[(k + 2) % 3], d = IndexUtil.find_tri_other_vtx(a[k], a[(k + 1) % 3], b.array);
+                if (d < 0 || c == d || Mesh.GetVertex(c) != Mesh.GetVertex(d))
+                    continue;
+                if (is_fixed(c) && is_fixed(d) == false) { int x = c; c = d; d = x; }
+                return try_merge_zero_length(c, d) || try_merge_zero_length(d, c);
+            }
+            return false;
         }
 
         internal static bool IsZeroLengthContraction(Vector3d pa, Vector3d pb, Vector3d p) { return p == pb && pa == p; }
@@ -7525,6 +7640,8 @@ namespace g3
         [MethodImpl(JitHints.Optimize)]
         void fix_intersection(int ta, int tb)
         {
+            if (AllowZeroVolumePocketRemoval && try_remove_folded_pair(ta, tb))
+                return;
             if (collapse_any(ta, tb))
                 return;
             Index3i a = Mesh.GetTriangle(ta), b = Mesh.GetTriangle(tb);
@@ -7833,7 +7950,9 @@ namespace g3
         // positions per vertex id): a copy of the DMesh3 (thousands of blocks) cost as much in collections as the measurement it
         // saves. The measurement (the connected components and four sums per triangle, on one thread) is saved where the
         // removal never asks: a mesh whose edited components are neither tiny nor thin, as the large results of a boolean
-        bool measureDue, snapshotTaken;
+        // (keepSnapshot: the record is taken and kept to the end of the edits for the measured drift, measured_stage, also where no
+        // measurement is due)
+        bool measureDue, snapshotTaken, keepSnapshot;
         // (the record: per triangle id its corners, -1 for no triangle; per vertex id its position and whether it is a vertex)
         int[] snapTriangles;
         double[] snapPositions;
@@ -7938,7 +8057,7 @@ namespace g3
         // blocks of ids, each id its own slots)
         void snapshot_before_edit()
         {
-            if (measureDue == false || snapshotTaken)
+            if ((measureDue == false && keepSnapshot == false) || snapshotTaken)
                 return;
             snapshotTaken = true;
             int nt = Mesh.MaxTriangleID, nv = Mesh.MaxVertexID;
@@ -8009,7 +8128,8 @@ namespace g3
                 measure_components_before(this, Mesh, Mesh.MaxVertexID, out beforeOfVertex, out befores);
             MeasuredBefore = befores.Count;
             measureDue = false;
-            drop_snapshot();
+            if (keepSnapshot == false)
+                drop_snapshot();
             if (checkBefores != null) {
                 bool same = checkBefores.Count == befores.Count && checkBeforeOfVertex.Length == beforeOfVertex.Length;
                 for (int i = 0; same && i < befores.Count; ++i) {
@@ -8443,6 +8563,7 @@ namespace g3
                 }
             }
             for (int i = 0; i < remove.Count; ++i) {
+                removedFrom.Add(componentOf[Mesh.GetTriangle(remove[i][0]).a]);
                 foreach (int t in remove[i])
                     remove_triangle(t, true);
                 count += remove[i].Length;

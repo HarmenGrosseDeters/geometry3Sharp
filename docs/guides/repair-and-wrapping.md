@@ -110,6 +110,11 @@ When repair ends in the alpha wrap, `AlphaWrapSharpFeatures = true` (off by defa
 ### Multi-Part Scenes, Clusters & Diagnostics
 
 - **Small inputs (`SmallInputWrapTriangles = 64`):** Inputs below 64 triangles derive wrap `Alpha` from `max(diag / WrapRelativeAlpha, medianEdge / SmallInputWrapEdgeDivisor)` to avoid huge wraps on simple shapes. Set `0` to always use `diag / WrapRelativeAlpha`.
+- **Input as given (`AcceptInputAsGiven`, on by default):** the volume checks compare a result with the library's reading of the input (welded, re-oriented, copies of triangles dropped). Where every exact attempt is refused only for that, the first that passes the same checks against the input as given is accepted before `Solidify` and the wrap. Its closed parts are oriented by the input as given as well, which keeps a cavity that the library's reading would fill.
+  - A result the reading accepts comes first and is the same with the option off.
+  - It stays refused if it lacks a connected part, fills a cavity of the reading, or lacks a part that is inside out in the input.
+  - `AcceptedAsGiven` marks such a result. `RepairVolumeIoU` is then the IoU with the input as given; `ResultVolumeIoU` stays the one with the reading, so it can be low.
+  - An outward shell inside another one is solid in both readings: a cavity whose wall has the wrong orientation is filled. `false`: only the reading counts.
 - **Raw input reference (`RawInputReference`, off by default):** the volume checks judge the result against the input itself (its oriented copy, flat open sheets left out), not against the library's reading of it (welded within a hundredth of the shortest edge, nested shells merged by the nonzero rule). Where the reading drops duplicate or collapsing triangles that the exact result keeps, the default check can refuse an exact result as lost volume: on 154 Thingi10K fallbacks to `Solidify`, 64 then end as a clean `ExactResolve` (#2919).
   - Each attempt is judged against its own input copy: the repaired rest of a pass-through of clean parts against the rest, not the whole input.
   - An unwelded soup is judged by its own winding number, which cancels at flipped faces (#1548): the option suits welded inputs. `ResultVolumeIoU` is still measured against the welded solid.
@@ -145,6 +150,16 @@ Because `MeshRobustRepair` outputs a clean solid, it intentionally drops interio
 - **Interpreting & cost:** A large `LostArea` alone does not imply damage (an interior wall removed by design reads as lost area); combine `LostOutsideShare`, `LostTriangleIds`, and `ResultVolumeIoU`. Off by default because it adds an input copy, AABB tree, and batch queries (~14–110% overhead in `benchmarks/LostAreaBenchmark`; slow on non-closed results because winding cannot shortcut).
 - **Example:** [MeshRepairExample.cs](../examples/MeshRepairExample.cs) (`LostAreaShare`).
 
+### Known losses of a result (`ResultLosses`, `MarkLostSurface`)
+
+`ResultLosses` is a set of flags that says what the result in `Mesh` is known to have lost of the input. It is set after a successful `Apply()` and after a false one that leaves a result; the reason of a false `Apply()` stays in `ResultReason`.
+
+- **`OuterSurface`** (only with `MarkLostSurface = true`, off by default): more than 1 % of the input's area (`LostSurfaceMarkShare`) lies outside the result's solid and farther from it than 0.1 % of the diagonal of the input's largest part (`LostSurfaceMarkTolerance`). `LostSurfaceShare` is the measured share, `NaN` if not measured. The typical case is a thin wall that the grid of the solidify fallback does not resolve.
+- **Difference to `MeasureLostArea`:** the derived tolerance there is two grid cells after a solidify, so a thin wall next to kept surface reads as present. The mark uses one tolerance for every path. The two switches do not affect each other.
+- **What it does not say:** which result would be right. A fin or an open sheet that no solid can keep is marked as well. Dropped interior walls, filled hollows and added volume are not seen.
+- **Cost:** a copy of the input and one lost-area report. `Mesh`, `ResultReason` and the other outputs are bit for bit the same with and without it. A cancel during the report makes `Apply()` false.
+- **Example:** [MeshRepairExample.cs](../examples/MeshRepairExample.cs) (`RepairAndCheckWalls`).
+
 ---
 
 ## Hole Filling
@@ -172,6 +187,11 @@ Bulk use: the check of `MinimalHoleFill` scans the mesh once per hole, `O(M)` pe
 `MeshAutoRepair` with `HoleFillMode.Liepa` does change: `LiepaHoleFill` there now avoids the surround and checks its fill.
 
 `SmoothedHoleFill` (it adds vertices) stays the closest to a removed curved surface: median deviation 0.39 % of the diagonal against 0.68 % for `LiepaHoleFill` and 0.66 % for `MinimalHoleFill`. Choose `LiepaHoleFill` when the loop vertices must stay the only vertices.
+
+`SmoothedHoleFill.RefineAndFair` (opt-in, with `ConstrainToHoleInterior`) replaces a remeshed inner fill by the `LiepaHoleFill` triangulation, refined to the edge length of the loop and faired to continue the mesh tangentially. If that is not possible, or the inner fill has no new vertices, the fill is the same as without it, bit for bit (the next hole filled in the same mesh can then differ, because free ids are reused in another order); `RefinedAndFaired` tells which one was made. `TargetEdgeLength` does not act on it.
+
+- What it gains: on 57 holes of 160 random 3D-print models (52 of 200 triangles, 5 of 2,000) it was closer to the removed surface than the remeshed fill on 39 and farther on 9; the median distance fell from 1.4 % to 0.6 % of the hole's diameter.
+- What it does not: about one hole in six gets worse, and nothing measured on the real models tells beforehand which. On generated shapes the gain is on curved surfaces, while across sharp edges it is about even; on plain ellipsoids the remeshed fill can be closer. For holes of about 2,000 triangles 5 cases are too few for a claim.
 
 `gs.BiharmonicHoleFill` preserves existing vertex normals and attributes (setting unit normals on new interior vertices when `HasVertexNormals` is enabled) and falls back to C^0 continuity at loop vertices that also lie on another open boundary. On failure, all added triangles and vertices are removed cleanly (allocation counters such as `MaxVertexID`/`MaxTriangleID`/`Timestamp` may still advance).
 
