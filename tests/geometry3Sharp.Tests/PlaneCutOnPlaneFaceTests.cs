@@ -51,6 +51,66 @@ namespace geometry3Sharp.Tests
             Assert.InRange(Volume(mesh), scaled * (1 - 1e-6), scaled * (1 + 1e-6));
         }
 
+        // a U-shaped prism with three points within 2e-7 of one of its edges, close together: the triangulation of the
+        // section left a triangle below the degenerate area (#3325)
+        static DMesh3 NoisyUPrism(Similarity s)
+        {
+            double[] xy = {
+                0, 0, 0.8229151039421863, 4.639799718111659E-08, 0.8229380886109539, 5.523927447164398E-08,
+                0.8229539398251075, 6.204339687807643E-08, 3, 0, 3.0000001593867247, 0.7248938692093891,
+                2.999999921555118, 0.7248950235327124, 3.0000001344815588, 0.724942736257465, 3, 2, 2, 2, 2, 0.5,
+                1.7085217739825518, 0.4999998587777792, 1, 0.5, 1.000000195101562, 0.9947667288781896,
+                0.9999999948893717, 0.994768972471789, 1, 2, 0.2045028971314211, 2.0000000975109087, 0, 2,
+                3.8014839514165554E-08, 0.27121105322713523 };
+            int n = xy.Length / 2;
+            var input = new ConstrainedMesh2Input();
+            var ring = new int[n];
+            for (int i = 0; i < n; ++i) {
+                ring[i] = i;
+                input.Points.Add(new Vector2d(xy[2 * i], xy[2 * i + 1]));
+            }
+            input.Rings.Add(new Mesh2Ring(ring, hole: false));
+            var cdt = new ConstrainedDelaunayMesh2() { ResolveCrossings = false }.Compute(input);
+            var vertex = new int[n];
+            for (int i = 0; i < n; ++i)
+                vertex[cdt.Mesh.InputToVertex[i]] = i;
+            var mesh = new DMesh3();
+            for (int z = 0; z <= 1; ++z)
+                foreach (Vector2d p in input.Points)
+                    mesh.AppendVertex(s.Apply(new Vector3d(p.x, p.y, z)));
+            foreach (Index3i t in cdt.Mesh.Triangles) {
+                int a = vertex[t.a], b = vertex[t.b], c = vertex[t.c];
+                Vector2d u = input.Points[b] - input.Points[a], v = input.Points[c] - input.Points[a];
+                if (u.x * v.y - u.y * v.x < 0)
+                    (b, c) = (c, b);
+                mesh.AppendTriangle(a, c, b);
+                mesh.AppendTriangle(a + n, b + n, c + n);
+            }
+            for (int i = 0; i < n; ++i) {
+                int j = (i + 1) % n;
+                mesh.AppendTriangle(i, j, j + n);
+                mesh.AppendTriangle(i, j + n, i + n);
+            }
+            return mesh;
+        }
+
+        [Theory]
+        [MemberData(nameof(Frames))]
+        public void SectionWithNearlyCollinearPoints_HasNoDegenerateTriangle(Similarity s)
+        {
+            DMesh3 input = NoisyUPrism(Similarity.Identity);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(input));
+            double half = 0.5 * Volume(input) * s.Scale * s.Scale * s.Scale;
+            foreach (int side in new[] { 1, -1 }) {
+                DMesh3 mesh = NoisyUPrism(s);
+                var cut = new MeshPlaneCut(mesh, s.Apply(new Vector3d(0, 0, 0.5)), side * s.ApplyDirection(Vector3d.AxisZ));
+                Assert.True(cut.Cut());
+                Assert.True(cut.FillHoles());
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(mesh));
+                Assert.InRange(Volume(mesh), half * (1 - 1e-6), half * (1 + 1e-6));
+            }
+        }
+
         public static IEnumerable<object[]> Frames()
         {
             foreach (Similarity s in Similarity.All())

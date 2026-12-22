@@ -387,6 +387,61 @@ namespace g3
 		} // FillHoles
 
 
+		// (#3325) Points of a loop that lie on one line up to their rounding (a straight CAD edge) give the triangulation in
+		// the plane a triangle below the degenerate area of NotCleanReason (1e-12 of the squared diagonal). Its longest edge is
+		// flipped where the neighbour across it is in the fill too, the two new triangles keep the fill's orientation and the
+		// smaller of them is larger than the sliver. The vertices and the covered region stay the same, a fill without slivers
+		// too. It ends: each flip raises the smaller area of its pair.
+		void flip_slivers(List<int> tids)
+		{
+			AxisAlignedBox3d bounds = AxisAlignedBox3d.Empty;
+			foreach (int vid in Mesh.VertexIndices())
+				bounds.Contain(Mesh.GetVertex(vid));
+			double diag = relative_to_diagonal(bounds, 1);
+			if (!(diag > 0 && diag <= double.MaxValue))
+				return;
+			// twice the area vector in units of the diagonal
+			Vector3d AreaVector(int a, int b, int c)
+			{
+				Vector3d o = Mesh.GetVertex(a), u = Mesh.GetVertex(b) - o, v = Mesh.GetVertex(c) - o;
+				return new Vector3d(u.x / diag, u.y / diag, u.z / diag).Cross(new Vector3d(v.x / diag, v.y / diag, v.z / diag));
+			}
+			Vector3d normal = Vector3d.Zero;
+			foreach (int tid in tids) {
+				Index3i t = Mesh.GetTriangle(tid);
+				normal += AreaVector(t.a, t.b, t.c);
+			}
+			var fill = new HashSet<int>(tids);
+			bool flipped = true;
+			while (flipped) {
+				flipped = false;
+				foreach (int tid in tids) {
+					Index3i t = Mesh.GetTriangle(tid);
+					double area = AreaVector(t.a, t.b, t.c).Length;
+					if (area >= 2e-12)
+						continue;
+					int longest = 0;
+					double max = -1;
+					for (int j = 0; j < 3; ++j) {
+						double len = (Mesh.GetVertex(t[j]) - Mesh.GetVertex(t[(j + 1) % 3])).MaxAbs;
+						if (len > max) { max = len; longest = j; }
+					}
+					int a = t[longest], b = t[(longest + 1) % 3], c = t[(longest + 2) % 3];
+					int eid = Mesh.FindEdge(a, b);
+					Index2i et = Mesh.GetEdgeT(eid);
+					int other = (et.a == tid) ? et.b : et.a;
+					if (other == DMesh3.InvalidID || !fill.Contains(other))
+						continue;
+					int d = IndexUtil.find_tri_other_vtx(a, b, Mesh.GetTriangle(other).array);
+					Vector3d n0 = AreaVector(a, d, c), n1 = AreaVector(d, b, c);
+					if (n0.Dot(normal) > 0 && n1.Dot(normal) > 0 && Math.Min(n0.Length, n1.Length) > area
+							&& Mesh.FlipEdge(eid, out _) == MeshResult.Ok)
+						flipped = true;
+				}
+			}
+		}
+
+
 		// the loops in plane coordinates, scaled by one power of two to about 1, so that 2^k sizes are treated alike
 		Polygon2d[] project_loops()
 		{
@@ -566,6 +621,7 @@ namespace g3
 					foreach (int tid in tids)
 						Mesh.SetTriangleGroup(tid, gid);
 				}
+				flip_slivers(tids);
 				return tids.ToArray();
 			}
 			foreach (int tid in tids)
