@@ -43,6 +43,10 @@ namespace gs
         /// </summary>
         public bool OnlyUniquePairs = false;
 
+		// also weld where neighbour triangles run opposite to each other (see DMesh3.MergeEdges); MeshAutoRepair sets it,
+		// it re-orients the mesh afterwards
+		internal bool AllowFlippedNeighbours;
+
 		public MergeCoincidentEdges(DMesh3 mesh)
 		{
 			Mesh = mesh;
@@ -283,7 +287,7 @@ namespace gs
 				if (Mesh.IsEdge(eb) == false || Mesh.IsBoundaryEdge(eb) == false)
 					continue;
 				DMesh3.MergeEdgesInfo info;
-				if (Mesh.MergeEdges(ea, eb, out info) == MeshResult.Ok) {
+				if (Mesh.MergeEdges(ea, eb, out info, AllowFlippedNeighbours) == MeshResult.Ok) {
 					equivSets[ea] = null;
 					equivSets[eb] = null;
 					remaining.Remove(ea);
@@ -320,7 +324,7 @@ namespace gs
 						continue;
 
 					DMesh3.MergeEdgesInfo info;
-					if (Mesh.MergeEdges(e.eid, other_eid, out info) != MeshResult.Ok) {
+					if (Mesh.MergeEdges(e.eid, other_eid, out info, AllowFlippedNeighbours) != MeshResult.Ok) {
 						equiv.RemoveAt(i);
 						i--;
 						if (equivSets[other_eid] != null)
