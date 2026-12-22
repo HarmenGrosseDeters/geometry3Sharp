@@ -344,6 +344,11 @@ The job `linux` was the critical path of the full matrix: 35 min median and 46 m
 
 **Update 2026-12-14 (owner, CI time analysis).** The benchmark, predicate-compiler, error-bound-audit, 2D-mesher-gate and benchmark-analysis steps (5.7 min) are the job `linux-tools`, in parallel with the three test legs; `full-ci-status` needs it and `tools/master_batch.py` counts it (`NEWER`). Leg b is tests only, and the `Quad` test families moved from shard c to shard b (estimated legs 12.1 / 11.7 / 12.3 min instead of 12.1 / 14.5 / 14.4; re-measure with `tools/trx_durations.py --by-class`).
 
+**Update 2026-12-22 (owner).** Leg c's test step had grown to 21.7 min against 9.9 (a) and 12.5 (b) (medians of 19 full-ci runs).
+`Lignite` moved from c to a, and `MeshMitered`, `MeshRobust`, `Remesher` and `Reducer` from c to b: estimated test steps 11.6 / 16.4 /
+16.5 min, so the three jobs end together and a full-ci run is about 5 min shorter. Runs of the same code differ by up to 1.4x, so
+judge the balance from the medians of several runs. To undo: remove the five substrings in `tools/ci_scope.py`.
+
 ## 2.19 CI audit: cuts by value (owner 2026-12-08)
 
 A 30-day audit of what the CI jobs cost and caught (owner approval 2026-12-08 in the coordinator session; implemented in one PR, one
