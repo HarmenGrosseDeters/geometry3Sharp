@@ -160,5 +160,38 @@ namespace geometry3Sharp.Tests
             // a segment of length 0 is its point
             Assert.Equal(p.DistanceSquared(a), Segment2d.FastDistanceSquared(ref a, ref a, ref p));
         }
+
+        static Vector3d[] Ring(int n, double r)
+        {
+            var v = new Vector3d[n];
+            for (int i = 0; i < n; ++i)
+                v[i] = new Vector3d(r * Math.Cos(2 * Math.PI * i / n), r * Math.Sin(2 * Math.PI * i / n), 0);
+            return v;
+        }
+
+        [Fact]
+        public void SplitCollapseResample_SmallClosedLoop_StaysALoop()
+        {
+            var ring = Ring(8, 0.01);
+            var res = new CurveResampler().SplitCollapseResample(new DCurve3(ring, true), 10, 1);
+            Assert.Equal(new[] { ring[0], ring[2], ring[4] }, res);
+        }
+
+        [Fact]
+        public void ResampleSharpTurns_FlatThreshold_KeepsEndAndLoop()
+        {
+            var a = Vector3d.Zero;
+            var b = new Vector3d(1, 0, 0);
+            var c = new Vector3d(2, 0, 0);
+            var open = new DCurve3(new[] { a, b, c }, false).ResampleSharpTurns(90, 170);
+            Assert.Equal(new[] { a, c }, open.Vertices);
+
+            var ring = Ring(64, 1);
+            var loop = new DCurve3(ring, true).ResampleSharpTurns(90, 170);
+            Assert.True(loop.Closed);
+            Assert.Equal(3, loop.VertexCount);
+            // three well spread vertices of the unit circle, not a sliver
+            Assert.True((loop[1] - loop[0]).Cross(loop[2] - loop[0]).Length > 1.9);
+        }
     }
 }

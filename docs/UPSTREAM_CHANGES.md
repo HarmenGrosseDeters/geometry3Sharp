@@ -230,6 +230,8 @@ This fork maintains public API compatibility with upstream `geometry3Sharp 1.0.3
 | `BaseCurve2.GetTime` / `SampleArcLength`, `GetCurvature` (`BezierCurve2`, `NURBSCurve2`) on small curves | Absolute tolerance `1e-6`: on a curve of length `1e-6` the point was off by up to 40 % of the length; curvature `0` for speeds below `1e-4` | Curves shorter than `0.01` use a relative tolerance; a speed below `1e-4` is a cusp only if it is also small against the second derivative |
 | `BiArcFit2` (arcs shorter than about `1e-4`) | The arc kept the wrong direction, so the curves did not reach the end points or each other | Turned towards the point; other fits unchanged |
 | `CurveResampler.SplitCollapseResample` (open curve) | A short last edge dropped the end point | The end point is kept |
+| `CurveResampler.SplitCollapseResample` (closed curve) | A loop shorter than about 3 min-edge lengths became one vertex or a back-and-forth segment | Three well spread input vertices are returned |
+| `DCurve3.ResampleSharpTurns` with `flat_thresh` below 180 | An open curve lost its end; a finely sampled loop became one vertex | The end is kept; a loop keeps at least three vertices |
 | `Segment2d`/`Segment2f.FastDistanceSquared` | Segments shorter than about `3e-7` (float `3e-4`) were treated as their first point | Only a segment of length 0 is |
 | `Polygon2d.SignedArea` (and `Area`, `IsClockwise`, `PlanarComplex`) | Absolute shoelace terms cancelled far from origin | Summed relative to first vertex (translation-invariant; minor last-bit differences on ordinary inputs) |
 | `GeneralPolygon2d.Contains(Polygon2d)` | Accepted polygons overlapping a hole | Rejects polygons overlapping holes |
