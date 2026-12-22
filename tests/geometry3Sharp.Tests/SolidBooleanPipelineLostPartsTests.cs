@@ -181,12 +181,14 @@ namespace geometry3Sharp.Tests
             foreach (double x in new[] { 0, 5, 0.01, 0, 0.5 })
                 boxes.Add(new AxisAlignedBox3d(x, 0, 0, x + 1, 1, x == 5 ? 2 : 1));
             boxes.Add(new AxisAlignedBox3d(0, 0, 0, 1, 1, 1.5));
+            boxes.Add(new AxisAlignedBox3d(0.05, 0, 0, 1.05, 1, 1));      // (3 % of the diagonal away: no copy)
             List<int>[] twins = Check.Twins(boxes, 100);
             Assert.Equal(new[] { 2, 3 }, twins[0].OrderBy(k => k));
             Assert.Equal(new[] { 0, 3 }, twins[2].OrderBy(k => k));
             Assert.Null(twins[1]);
             Assert.Null(twins[4]);
             Assert.Null(twins[5]);
+            Assert.Null(twins[6]);
             Assert.All(Check.Twins(boxes, 0), Assert.Null);
             twins = Check.Twins(Enumerable.Repeat(boxes[0], 40).ToList(), 1000);
             Assert.All(twins, t => Assert.Equal(Check.MaxTwins, t.Count));
