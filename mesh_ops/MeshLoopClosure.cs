@@ -216,7 +216,7 @@ namespace g3
                         nearest = Math.Min(nearest, Math.Abs((Mesh.GetVertex(tv[j]) - origin).Dot(n)));
                 }
             }
-            return nearest <= 0.25 * depth + eps && !any_crossing(changed, eps);
+            return nearest <= 0.25 * depth + eps && !any_crossing(changed, eps, false);
         }
 
         static (Vector3d, Vector3d) edge_key(DMesh3 mesh, int eid)
@@ -229,8 +229,9 @@ namespace g3
 
 
 
-        // true when one of the triangles is degenerate or crosses a triangle of the mesh that shares no vertex with it
-        bool any_crossing(List<int> triangles, double eps)
+        // true when one of the triangles is degenerate or crosses another triangle of the mesh. Triangles that share a
+        // vertex are compared only with 'neighbours' set (they touch at it, so it is moved a little into each of them)
+        bool any_crossing(List<int> triangles, double eps, bool neighbours)
         {
             if (triangles.Count == 0)
                 return false;
@@ -244,15 +245,20 @@ namespace g3
                 AxisAlignedBox3d box = Mesh.GetTriBounds(tid);
                 bool crosses = false;
                 tree.DoTraversal(new DMeshAABBTree3.TreeTraversal() {
-                    NextBoxDF = (b, depth) => !crosses && b.Intersects(box),
+                    NextBoxDF = (b, depth) => !crosses && touch(b, box),
                     NextTriangleF = (other) => {
-                        Index3i ov = Mesh.GetTriangle(other);
-                        if (crosses || ov.a == tv.a || ov.a == tv.b || ov.a == tv.c || ov.b == tv.a || ov.b == tv.b
-                            || ov.b == tv.c || ov.c == tv.a || ov.c == tv.b || ov.c == tv.c || !box.Intersects(Mesh.GetTriBounds(other)))
+                        if (crosses || other == tid || !touch(box, Mesh.GetTriBounds(other)))
                             return;
-                        Triangle3d o = new Triangle3d();
-                        Mesh.GetTriVertices(other, ref o.V0, ref o.V1, ref o.V2);
-                        crosses = new IntrTriangle3Triangle3(t, o).Test();
+                        Index3i ov = Mesh.GetTriangle(other);
+                        int shared = 0;
+                        for (int j = 0; j < 3; ++j) {
+                            if (ov.a == tv[j] || ov.b == tv[j] || ov.c == tv[j])
+                                ++shared;
+                        }
+                        if (shared == 0 || (neighbours && shared < 3))
+                            crosses = cross(tid, other);
+                        else if (shared == 3)
+                            crosses = true;
                     }
                 });
                 if (crosses)
@@ -261,11 +267,41 @@ namespace g3
             return false;
         }
 
+        // boxes that overlap or touch: AxisAlignedBox3d.Intersects is strict, so two flat boxes in one plane never do
+        static bool touch(AxisAlignedBox3d a, AxisAlignedBox3d b)
+        {
+            return a.Min.x <= b.Max.x && b.Min.x <= a.Max.x && a.Min.y <= b.Max.y && b.Min.y <= a.Max.y
+                && a.Min.z <= b.Max.z && b.Min.z <= a.Max.z;
+        }
+
+        bool cross(int ta, int tb)
+        {
+            Index3i a = Mesh.GetTriangle(ta), b = Mesh.GetTriangle(tb);
+            return new IntrTriangle3Triangle3(apart(a, b), apart(b, a)).Test();     // an exact test
+        }
+
+        // the triangle t, with the vertices it shares with o pulled a little towards its centre
+        Triangle3d apart(Index3i t, Index3i o)
+        {
+            Vector3d centre = Vector3d.Zero;
+            for (int j = 0; j < 3; ++j)
+                centre += (Mesh.GetVertex(t[j]) - Mesh.GetVertex(t.a)) / 3;
+            centre += Mesh.GetVertex(t.a);
+            Triangle3d result = new Triangle3d();
+            for (int j = 0; j < 3; ++j) {
+                Vector3d v = Mesh.GetVertex(t[j]);
+                if (t[j] == o.a || t[j] == o.b || t[j] == o.c)
+                    v += (centre - v) * 1e-4;
+                result[j] = v;
+            }
+            return result;
+        }
 
 
 
-        // extrude the loop straight to the plane and cap it with a fan. Returns false, with the mesh unchanged, unless
-        // the plane is beyond the whole mesh, the fan is not folded and no wall crosses or folds onto the mesh
+        // extrude the loop straight to the plane and cap it with a constrained triangulation of the outline there. Returns
+        // false, with the mesh unchanged, unless the plane is beyond the whole mesh, the outline does not cross itself and
+        // no wall crosses or folds onto the mesh
         internal bool CloseStraight()
         {
             int[] loop = InitialBorderLoop.Vertices;
@@ -280,11 +316,12 @@ namespace g3
                     return false;
             }
 
-            // a triangle at the loop that lies in the plane of its wall and reaches toward the plane is covered by it
+            // the loop has to run as the mesh orients its boundary, else the closure comes out inside out. A triangle at
+            // the loop that lies in the plane of its wall and reaches toward the plane is covered by it
             for (int i = 0; i < loop.Length; ++i) {
                 int a = loop[i], b = loop[(i + 1) % loop.Length];
                 int eid = Mesh.FindEdge(a, b);
-                if (eid == DMesh3.InvalidID || !Mesh.IsBoundaryEdge(eid))
+                if (eid == DMesh3.InvalidID || !Mesh.IsBoundaryEdge(eid) || Mesh.GetOrientedBoundaryEdgeV(eid).a != a)
                     return false;
                 Vector3d pa = Mesh.GetVertex(a), pb = Mesh.GetVertex(b);
                 Vector3d c = Mesh.GetVertex(IndexUtil.find_tri_other_vtx(a, b, Mesh.GetTriangle(Mesh.GetEdgeT(eid).a)));
@@ -297,16 +334,68 @@ namespace g3
             DMesh3 before = new DMesh3(Mesh);
             MeshExtrudeLoop extrude = new MeshExtrudeLoop(Mesh, InitialBorderLoop);
             extrude.PositionF = (v, nv, i) => project_to_plane(v);
-            SimpleHoleFiller filler = null;
-            bool ok = extrude.Extrude((ExtrudeGroup == -1) ? Mesh.AllocateTriangleGroup() : ExtrudeGroup);
+            int[] cap = null;
+            int extrude_group = (ExtrudeGroup == -1) ? Mesh.AllocateTriangleGroup() : ExtrudeGroup;
+            bool ok = extrude.Extrude(extrude_group);
             if (ok) {
-                filler = new SimpleHoleFiller(Mesh, extrude.NewLoop);
-                ok = filler.Fill((FillGroup == -1) ? Mesh.AllocateTriangleGroup() : FillGroup)
-                    && is_clean(extrude.NewTriangles, filler.NewTriangles, n, eps);
+                cap = fill_outline(extrude.NewLoop.Vertices, n);
+                ok = cap != null && is_clean(extrude.NewTriangles, cap, n, eps);
             }
-            if (!ok)
+            if (ok)
+                FaceGroupUtil.SetGroupToGroup(Mesh, extrude_group, 0);     // as the remeshed closure does
+            else
                 Mesh.Copy(before);
             return ok;
+        }
+
+
+
+        // triangles between the vertices of the new loop, which lies in the plane with normal n, oriented to match the
+        // walls. Returns null when the outline cannot be triangulated as given (it crosses or touches itself)
+        int[] fill_outline(int[] vertices, Vector3d n)
+        {
+            Vector3d u = Vector3d.Zero, v = Vector3d.Zero;
+            Vector3d.MakePerpVectors(ref n, out u, out v);
+            Vector3d first = Mesh.GetVertex(vertices[0]);
+            var input = new ConstrainedMesh2Input();
+            int[] ring = new int[vertices.Length];
+            for (int i = 0; i < vertices.Length; ++i) {
+                Vector3d d = Mesh.GetVertex(vertices[i]) - first;
+                Vector2d p = new Vector2d(d.Dot(u), d.Dot(v));
+                if (!(Math.Abs(p.x) <= DelaunayMesh2.CoordinateLimit && Math.Abs(p.y) <= DelaunayMesh2.CoordinateLimit))
+                    return null;
+                ring[i] = i;
+                input.Points.Add(p);
+            }
+            input.Rings.Add(new Mesh2Ring(ring, hole: false));
+            ConstrainedTriangulation2Result cdt = new ConstrainedDelaunayMesh2() { ResolveCrossings = false }.Compute(input);
+            if (cdt.Status != Triangulation2Status.Success || cdt.Mesh.Vertices.Count != vertices.Length)
+                return null;
+            int[] vertex = new int[vertices.Length];
+            for (int i = 0; i < vertex.Length; ++i)
+                vertex[cdt.Mesh.InputToVertex[i]] = vertices[i];
+
+            // the walls traverse the first edge of the new loop one way, so the cap has to traverse it the other way
+            bool along = Mesh.GetOrientedBoundaryEdgeV(Mesh.FindEdge(vertices[0], vertices[1])).a == vertices[0];
+            bool flip = false;
+            foreach (Index3i t in cdt.Mesh.Triangles) {
+                Index3i tri = new Index3i(vertex[t.a], vertex[t.b], vertex[t.c]);
+                if (IndexUtil.find_tri_ordered_edge(vertices[0], vertices[1], ref tri) != DMesh3.InvalidID)
+                    flip = along;
+                else if (IndexUtil.find_tri_ordered_edge(vertices[1], vertices[0], ref tri) != DMesh3.InvalidID)
+                    flip = !along;
+            }
+
+            int group = (FillGroup == -1) ? Mesh.AllocateTriangleGroup() : FillGroup;
+            List<int> added = new List<int>(cdt.Mesh.Triangles.Count);
+            foreach (Index3i t in cdt.Mesh.Triangles) {
+                int a = vertex[t.a], b = vertex[t.b], c = vertex[t.c];
+                int tid = Mesh.AppendTriangle(flip ? new Index3i(a, c, b) : new Index3i(a, b, c), group);
+                if (tid < 0)
+                    return null;
+                added.Add(tid);
+            }
+            return added.ToArray();
         }
 
 
@@ -324,7 +413,7 @@ namespace g3
             }
 
             // only walls can cross: the cap lies in the plane, and the rest of the mesh is strictly on one side of it
-            return !any_crossing(new List<int>(walls), eps);
+            return !any_crossing(new List<int>(walls), eps, true);
         }
 
 

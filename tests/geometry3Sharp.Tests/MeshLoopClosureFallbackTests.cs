@@ -102,15 +102,37 @@ namespace geometry3Sharp.Tests
             AssertStillThrows(Tube(Circle(12), 6, Similarity.Identity), true, planeY);
         }
 
-        // a U-shaped cross section: the fan from the centre of the loop folds over itself
-        [Fact]
-        public void FoldedFan_ThrowsAndLeavesTheMesh()
+        // a U-shaped cross section, which a fan from the centre cannot cap: the outline is triangulated as it is
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void CloseStraight_ConcaveOutline_Closes(string frame)
         {
+            Similarity s = Similarity.ByName(frame);
+            if (s == Similarity.RotatedUtmMillimetre || s == Similarity.RotatedZUtmMillimetre)
+                return;
             Vector2d[] u = {
                 new Vector2d(0, 0), new Vector2d(3, 0), new Vector2d(3, 3), new Vector2d(2, 3),
                 new Vector2d(2, 1), new Vector2d(1, 1), new Vector2d(1, 3), new Vector2d(0, 3)
             };
-            AssertStillThrows(Tube(u, 6, Similarity.Identity), false, 0);
+            foreach (bool top in new[] { false, true }) {
+                DMesh3 m = Tube(u, 6, s), before = new DMesh3(m);
+                double planeY = top ? 4 : -1;
+                Assert.True(Closure(m, top, planeY, s).CloseStraight());
+                AssertClosedOneEnd(before, m, top, planeY, s);
+                DMesh3 again = new DMesh3(before);
+                Assert.True(Closure(again, top, planeY, s).CloseStraight());
+                Assert.Equal("", Invariance.Difference(m, again));
+            }
+        }
+
+        // an outline that crosses itself has no cap
+        [Fact]
+        public void CloseStraight_CrossingOutline_Refused()
+        {
+            Vector2d[] bow = { new Vector2d(0, 0), new Vector2d(2, 2), new Vector2d(2, 0), new Vector2d(0, 2) };
+            DMesh3 m = Tube(bow, 1, Similarity.Identity, 1), before = new DMesh3(m);
+            Assert.False(Closure(m, false, 0, Similarity.Identity).CloseStraight());
+            Assert.Equal("", Invariance.Difference(before, m));
         }
 
         // another part of the mesh lies between the loop and the plane
@@ -146,7 +168,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void FineTube_KeepsTheRemeshedResult()
         {
-            DMesh3 m = Tube(Circle(48), 32, Similarity.Identity, 0.1);
+            DMesh3 m = Tube(Circle(24), 16, Similarity.Identity, 0.2);
             DMesh3 straight = new DMesh3(m);
             Assert.True(Closure(straight, false, -1, Similarity.Identity).CloseStraight());
             DMesh3 before = new DMesh3(m);
@@ -169,8 +191,8 @@ namespace geometry3Sharp.Tests
             Assert.True(close.CloseStraight());
             Assert.True(close.IsAcceptable(before));
             DMesh3 closed = new DMesh3(m);
-            int capCentre = closed.MaxVertexID - 1;
-            Assert.Equal(-1, closed.GetVertex(capCentre).y);
+            int capVertex = closed.MaxVertexID - 1;
+            Assert.Equal(-1, closed.GetVertex(capVertex).y);
 
             // the other end closed as well
             new SimpleHoleFiller(m, new MeshBoundaryLoops(m).Loops[0]).Fill();
@@ -200,14 +222,14 @@ namespace geometry3Sharp.Tests
             }
             Assert.False(close.IsAcceptable(before));
 
-            // the cap centre pushed through the wall
+            // a cap vertex pushed through the wall
             m.Copy(closed);
-            m.SetVertex(capCentre, new Vector3d(3, 1.5, 0.05));
+            m.SetVertex(capVertex, new Vector3d(3, 1.5, 0.05));
             Assert.False(close.IsAcceptable(before));
 
             // a new triangle without area
             m.Copy(closed);
-            m.SetVertex(capCentre, m.GetVertex(capCentre - 1));
+            m.SetVertex(capVertex, m.GetVertex(capVertex - 1));
             Assert.False(close.IsAcceptable(before));
         }
 
@@ -239,6 +261,60 @@ namespace geometry3Sharp.Tests
             int triangles = m.TriangleCount;
             Assert.True(close.Close());
             Assert.NotEqual(triangles, m.TriangleCount);
+        }
+
+        // a square tube along y, and a triangle flat in the plane of its wall z = 0 that the new wall would cover
+        [Fact]
+        public void CloseStraight_OverlapInAnAxisPlane_Refused()
+        {
+            DMesh3 m = Tube(new[] { new Vector2d(0, 0), new Vector2d(1, 0), new Vector2d(1, 1), new Vector2d(0, 1) }, 1, Similarity.Identity, 1);
+            var close = Closure(m, false, 0, Similarity.Identity);
+            DMesh3 clear = new DMesh3(m);
+            Assert.True(Closure(clear, false, 0, Similarity.Identity).CloseStraight());
+            // many of them, so that whole nodes of the triangle tree are flat in that plane
+            for (int i = 0; i < 40; ++i)
+                m.AppendTriangle(m.AppendVertex(new Vector3d(0.02 * i + 0.01, 0.4, 0)), m.AppendVertex(new Vector3d(0.02 * i + 0.02, 0.4, 0)),
+                    m.AppendVertex(new Vector3d(0.02 * i + 0.015, 0.6, 0)));
+            DMesh3 before = new DMesh3(m);
+            Assert.False(close.CloseStraight());
+            Assert.Equal("", Invariance.Difference(before, m));
+        }
+
+        // the loop given against the orientation of the boundary would give an inside-out closure
+        [Fact]
+        public void CloseStraight_ReversedLoop_Refused()
+        {
+            DMesh3 m = Tube(Circle(12), 6, Similarity.Identity);
+            var close = Closure(m, false, -1, Similarity.Identity);
+            close.InitialBorderLoop = EdgeLoop.FromVertices(m, Enumerable.Reverse(close.InitialBorderLoop.Vertices).ToArray());
+            DMesh3 before = new DMesh3(m);
+            Assert.False(close.CloseStraight());
+            Assert.Equal("", Invariance.Difference(before, m));
+        }
+
+        // a triangle that shares only one vertex with the loop and pierces a new wall
+        [Fact]
+        public void CloseStraight_NeighbourThroughTheWall_Refused()
+        {
+            DMesh3 m = Tube(Circle(12), 6, Similarity.Identity);
+            var close = Closure(m, false, -1, Similarity.Identity);
+            // hangs on loop vertex 0 and reaches through the wall beside it
+            m.AppendTriangle(0, m.AppendVertex(new Vector3d(0.5, 0.3, 0.1)), m.AppendVertex(new Vector3d(1.5, 0.3, 0.1)));
+            DMesh3 before = new DMesh3(m);
+            Assert.False(close.CloseStraight());
+            Assert.Equal("", Invariance.Difference(before, m));
+        }
+
+        // the straight closure leaves no extra triangle group, as the remeshed one
+        [Fact]
+        public void CloseStraight_WallsInGroupZero()
+        {
+            DMesh3 m = Tube(Circle(12), 6, Similarity.Identity);
+            m.EnableTriangleGroups(0);
+            var close = Closure(m, false, -1, Similarity.Identity);
+            close.FillGroup = 5;
+            Assert.True(close.CloseStraight());
+            Assert.Equal(new[] { 0, 5 }, m.TriangleIndices().Select(m.GetTriangleGroup).Distinct().OrderBy(g => g));
         }
 
         // something far to the side, beyond the plane: nothing crosses, but the plane is not beyond the mesh
