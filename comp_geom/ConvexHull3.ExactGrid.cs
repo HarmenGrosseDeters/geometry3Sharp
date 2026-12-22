@@ -307,17 +307,21 @@ namespace g3
                 return 3;
             }
 
-            public int PickFarthestPoint(int fa, int fb, int fc, List<int> outside)
+            public void MakePlane(int a, int b, int c, out FacePlane plane) { plane = default(FacePlane); }
+
+            public int Side(ref FacePlane plane, int a, int b, int c, int p) => Orient3d(a, b, c, p);
+
+            public int PickFarthestPoint(ref FacePlane plane, int fa, int fb, int fc, int head, int[] next)
             {
                 ExactInt3 a = pts[fa].Int;
                 ExactInt3 b = pts[fb].Int;
                 ExactInt3 c = pts[fc].Int;
                 int apex = -1;
                 BigInteger maxDist = -BigInteger.One;
-                for (int k = 0; k < outside.Count; ++k) {
-                    if ((k & 255) == 0)
+                int k = 0;
+                for (int pi = head; pi >= 0; pi = next[pi]) {
+                    if ((k++ & 255) == 0)
                         ct.ThrowIfCancellationRequested();
-                    int pi = outside[k];
                     orient3dCalls++;
                     if (maxOrient3dCalls > 0 && orient3dCalls > maxOrient3dCalls)
                         throw new BudgetExceededException("Orient3d call count exceeded MaxOrient3dCalls " + maxOrient3dCalls);
