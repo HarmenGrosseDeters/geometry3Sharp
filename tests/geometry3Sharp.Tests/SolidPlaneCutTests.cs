@@ -185,7 +185,9 @@ namespace geometry3Sharp.Tests
             // (MeshPlaneCut takes vertices as on the plane up to a distance that grows with the origin: it returned the whole box for both halves)
             DMesh3 box = Box(0, 0, 0, 1, 1, 1);
             foreach (bool exact in new[] { false, true }) {
-                AssertVolumes(0.25, 0.75, Cut(box, new Vector3d(far, -far, 0.25), Vector3d.AxisZ, exact));
+                SolidPlaneCut cut = Cut(box, new Vector3d(far, -far, 0.25), Vector3d.AxisZ, exact);
+                AssertVolumes(0.25, 0.75, cut);
+                Assert.Equal(exact, cut.IsExact);
                 Assert.Equal(HalfKind.Empty, Cut(box, new Vector3d(0, 0, -far), Vector3d.AxisZ, exact).KeptKind);
             }
             // a tilted plane: the distance of the box from it is lost in the rounding of a very large far
@@ -199,8 +201,11 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void SolidFarFromTheOrigin_IsRight_UntilItsCoordinatesAreTooCoarse()
         {
-            foreach (double at in new[] { 1e6, 1e9, 1e12 })
-                AssertVolumes(0.5, 0.5, Cut(Box(at, at, at, at + 1, at + 1, at + 1), new Vector3d(at, at, at + 0.5), Vector3d.AxisZ));
+            foreach (double at in new[] { 1e6, 1e9, 1e12 }) {
+                SolidPlaneCut cut = Cut(Box(at, at, at, at + 1, at + 1, at + 1), new Vector3d(at, at, at + 0.5), Vector3d.AxisZ);
+                AssertVolumes(0.5, 0.5, cut);
+                Assert.Equal(at > 1e7, cut.IsExact);      // (at 1e9 MeshPlaneCut takes vertices up to 3.6e-6 beside the plane as on it)
+            }
             foreach (double at in new[] { 1e13, 1e15 })
                 AssertRefused(CutStatus.Failed, Box(at, at, at, at + 1, at + 1, at + 1), new Vector3d(at, at, at + 0.5), Vector3d.AxisZ);
         }
@@ -217,6 +222,8 @@ namespace geometry3Sharp.Tests
                     Assert.InRange(Volume(cut.Removed), 0.499 * t, 0.501 * t);
                 }
             }
+            // the rounding of the exact result moves its surface by more than 1 % of the thickness
+            AssertRefused(CutStatus.Failed, Box(0, 0, 0, 1, 1, 1e-7), new Vector3d(0, 1, 0), new Vector3d(0.01, 0.02, 1).Normalized);
             // (the exact way gave halves several times as thick as the plate at 1e-12)
             foreach (double t in new[] { 1e-9, 1e-12 })
                 AssertRefused(CutStatus.Failed, Box(0, 0, 0, 1, 1, t), new Vector3d(0.5, 0.5, t / 2), Vector3d.AxisZ);
@@ -235,8 +242,17 @@ namespace geometry3Sharp.Tests
             Refused(Join(Box(0, 0, 0, 1, 1, 1), Inward(Box(3, 0, 3, 4, 1, 4))), 2);
             // in the bounds of the other one, but not in its solid part
             Refused(Join(Boolean(Box(0, 0, 0, 5, 5, 5), Box(1, 1, 1, 4, 4, 9), ExactMeshBoolean.Operations.Difference), Inward(Box(2, 2, 3, 3, 3, 4))), 0.5);
-            // a hollow that breaks through the surface is one with it
-            AssertVolumes(13, 12, Cut(Join(Box(0, 0, 0, 3, 3, 3), Inward(Box(1, 1, 1, 2, 2, 4))), new Vector3d(0, 0, 1.5), Vector3d.AxisZ));
+            // a hollow that breaks through the surface has corners in the solid part and corners outside
+            DMesh3 outer = Box(0, 0, 0, 3, 3, 3);
+            foreach (Vector3d shift in new[] { Vector3d.AxisX, Vector3d.AxisY, Vector3d.AxisZ, -Vector3d.AxisX, -Vector3d.AxisY, -Vector3d.AxisZ }) {
+                DMesh3 hollow = Inward(Box(1, 1, 1, 2, 2, 2));
+                foreach (int vid in hollow.VertexIndices())
+                    if ((hollow.GetVertex(vid) - new Vector3d(1.5, 1.5, 1.5)).Dot(shift) > 0)
+                        hollow.SetVertex(vid, hollow.GetVertex(vid) + 2 * shift);
+                var cut = new SolidPlaneCut(Join(outer, hollow), new Vector3d(1.5, 1.5, 1.5), shift) { ComputeRemoved = false };
+                Assert.True(cut.Compute(), cut.Error);
+                Assert.Equal(13, Volume(cut.Kept), 6);
+            }
         }
 
         // a clean half with a wrong volume is rare (ThinPlate_IsRightOrRefused has one), so the check is also tested on its own
@@ -255,6 +271,18 @@ namespace geometry3Sharp.Tests
             Assert.False(cut.has_volume_of_side(filled, Vector3d.AxisZ, body.CachedBounds));
             Assert.False(cut.has_volume_of_side(half, -Vector3d.AxisZ, body.CachedBounds));
             Assert.False(cut.has_volume_of_side(new DMesh3(), Vector3d.AxisZ, body.CachedBounds));
+        }
+
+        [Fact]
+        public void BoundsCheck_FindsAMovedExactHalf()
+        {
+            DMesh3 plate = Box(0, 0, 0, 1, 1, 1e-6);
+            var cut = new SolidPlaneCut(plate, new Vector3d(0, 0, 5e-7), Vector3d.AxisZ);
+            bool InBounds(double z0, double z1) => cut.is_in_bounds(Box(0, 0, z0, 1, 1, z1), Vector3d.AxisZ, plate.CachedBounds);
+            Assert.True(InBounds(0, 5e-7));
+            Assert.True(InBounds(-1e-9, 5.01e-7));
+            Assert.False(InBounds(-3e-8, 5e-7));       // out of the bounds
+            Assert.False(InBounds(0, 5.3e-7));         // over the plane
         }
 
         [Fact]

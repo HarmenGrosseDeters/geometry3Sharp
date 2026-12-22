@@ -378,7 +378,7 @@ namespace gs
         }
 
         // no vertex of an exact half lies out of the bounds or over the plane by more than the rounding may move it, or by much of the thickness
-        bool is_in_bounds(DMesh3 half, Vector3d n, AxisAlignedBox3d bounds)
+        internal bool is_in_bounds(DMesh3 half, Vector3d n, AxisAlignedBox3d bounds)
         {
             double move = Math.Min(MaxExactMove * bounds.DiagonalLength, 1e-2 * mean_thickness(bounds)) + 4 * coordinate_rounding(bounds);
             AxisAlignedBox3d around = bounds;
