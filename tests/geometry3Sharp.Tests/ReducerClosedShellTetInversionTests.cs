@@ -152,7 +152,7 @@ namespace geometry3Sharp.Tests
             // PreventFoldOver = true, PreventSelfIntersections = false -> refused (stays 6 tris, vol > 0)
             DMesh3 mFold = NonConvexInvertingBipyramid();
             Assert.True(mFold.IsClosed() && SignedVolume(mFold) > 0);
-            var rFold = new Reducer(mFold) { PreventFoldOver = true, PreventSelfIntersections = false, MinCollapseTriangleQuality = 0 };
+            var rFold = new Reducer(mFold) { PreventFoldOver = true, PreventSelfIntersections = false, MinCollapseTriangleQuality = 0, MinComponentVolumeRelative = 0 };
             rFold.SetExternalConstraints(FixAllExcept(mFold, 1));
             rFold.ReduceToTriangleCount(4);
             Assert.Equal(6, mFold.TriangleCount);
@@ -160,7 +160,7 @@ namespace geometry3Sharp.Tests
 
             // PreventFoldOver = false, PreventSelfIntersections = true -> refused (stays 6 tris, vol > 0)
             DMesh3 mSi = NonConvexInvertingBipyramid();
-            var rSi = new Reducer(mSi) { PreventFoldOver = false, PreventSelfIntersections = true, MinCollapseTriangleQuality = 0 };
+            var rSi = new Reducer(mSi) { PreventFoldOver = false, PreventSelfIntersections = true, MinCollapseTriangleQuality = 0, MinComponentVolumeRelative = 0 };
             rSi.SetExternalConstraints(FixAllExcept(mSi, 1));
             rSi.ReduceToTriangleCount(4);
             Assert.Equal(6, mSi.TriangleCount);
@@ -168,7 +168,7 @@ namespace geometry3Sharp.Tests
 
             // FusedFoldCheck = false path still enforces the guard
             DMesh3 mUnfused = NonConvexInvertingBipyramid();
-            var rUnfused = new Reducer(mUnfused) { PreventFoldOver = true, PreventSelfIntersections = false, MinCollapseTriangleQuality = 0, FusedFoldCheck = false };
+            var rUnfused = new Reducer(mUnfused) { PreventFoldOver = true, PreventSelfIntersections = false, MinCollapseTriangleQuality = 0, MinComponentVolumeRelative = 0, FusedFoldCheck = false };
             rUnfused.SetExternalConstraints(FixAllExcept(mUnfused, 1));
             rUnfused.ReduceToTriangleCount(4);
             Assert.Equal(6, mUnfused.TriangleCount);
@@ -176,7 +176,7 @@ namespace geometry3Sharp.Tests
 
             // Both off -> upstream 1.0.324 behavior (proves the fixture collapses to an inverted closed 4-tri tet without the guard)
             DMesh3 mOff = NonConvexInvertingBipyramid();
-            var rOff = new Reducer(mOff) { PreventFoldOver = false, PreventSelfIntersections = false, MinCollapseTriangleQuality = 0 };
+            var rOff = new Reducer(mOff) { PreventFoldOver = false, PreventSelfIntersections = false, MinCollapseTriangleQuality = 0, MinComponentVolumeRelative = 0 };
             rOff.SetExternalConstraints(FixAllExcept(mOff, 1));
             rOff.ReduceToTriangleCount(4);
             Assert.Equal(4, mOff.TriangleCount);
@@ -194,7 +194,7 @@ namespace geometry3Sharp.Tests
             double volBefore = SignedVolume(m);
             Assert.True(flip ? volBefore < 0 : volBefore > 0);
 
-            var r = new Reducer(m) { PreventFoldOver = true, PreventSelfIntersections = true, MinCollapseTriangleQuality = 0 };
+            var r = new Reducer(m) { PreventFoldOver = true, PreventSelfIntersections = true, MinCollapseTriangleQuality = 0, MinComponentVolumeRelative = 0 };
             r.SetExternalConstraints(FixAllExcept(m, 0));
             r.ReduceToTriangleCount(4);
             Assert.Equal(4, m.TriangleCount);
@@ -222,7 +222,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(3, m.GetVtxEdgeCount(1));
             Assert.True(SignedVolume(m) > 0);
 
-            var r = new Reducer(m) { PreventFoldOver = true, PreventSelfIntersections = false, MinCollapseTriangleQuality = 0 };
+            var r = new Reducer(m) { PreventFoldOver = true, PreventSelfIntersections = false, MinCollapseTriangleQuality = 0, MinComponentVolumeRelative = 0 };
             r.SetExternalConstraints(FixAllExcept(m, 0));
             r.ReduceToTriangleCount(4);
             Assert.Equal(6, m.TriangleCount);
@@ -245,13 +245,13 @@ namespace geometry3Sharp.Tests
             Assert.True(naiveDet > 0, $"expected naive double det > 0, got {naiveDet}");
 
             DMesh3 mGuard = Bipyramid(p3, p4, pC, pD, pE);
-            var rGuard = new Reducer(mGuard) { PreventFoldOver = true, PreventSelfIntersections = false, MinCollapseTriangleQuality = 0 };
+            var rGuard = new Reducer(mGuard) { PreventFoldOver = true, PreventSelfIntersections = false, MinCollapseTriangleQuality = 0, MinComponentVolumeRelative = 0 };
             rGuard.SetExternalConstraints(FixAllExcept(mGuard, 1));
             rGuard.ReduceToTriangleCount(4);
             Assert.Equal(6, mGuard.TriangleCount);
 
             DMesh3 mOff = Bipyramid(p3, p4, pC, pD, pE);
-            var rOff = new Reducer(mOff) { PreventFoldOver = false, PreventSelfIntersections = false, MinCollapseTriangleQuality = 0 };
+            var rOff = new Reducer(mOff) { PreventFoldOver = false, PreventSelfIntersections = false, MinCollapseTriangleQuality = 0, MinComponentVolumeRelative = 0 };
             rOff.SetExternalConstraints(FixAllExcept(mOff, 1));
             rOff.ReduceToTriangleCount(4);
             Assert.Equal(4, mOff.TriangleCount);
@@ -263,14 +263,14 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 mGuard = NonConvexInvertingBipyramid(flip: true);
             Assert.True(SignedVolume(mGuard) < 0);
-            var rGuard = new Reducer(mGuard) { PreventFoldOver = true, PreventSelfIntersections = false, MinCollapseTriangleQuality = 0 };
+            var rGuard = new Reducer(mGuard) { PreventFoldOver = true, PreventSelfIntersections = false, MinCollapseTriangleQuality = 0, MinComponentVolumeRelative = 0 };
             rGuard.SetExternalConstraints(FixAllExcept(mGuard, 1));
             rGuard.ReduceToTriangleCount(4);
             Assert.Equal(6, mGuard.TriangleCount);
             Assert.True(SignedVolume(mGuard) < 0);
 
             DMesh3 mOff = NonConvexInvertingBipyramid(flip: true);
-            var rOff = new Reducer(mOff) { PreventFoldOver = false, PreventSelfIntersections = false, MinCollapseTriangleQuality = 0 };
+            var rOff = new Reducer(mOff) { PreventFoldOver = false, PreventSelfIntersections = false, MinCollapseTriangleQuality = 0, MinComponentVolumeRelative = 0 };
             rOff.SetExternalConstraints(FixAllExcept(mOff, 1));
             rOff.ReduceToTriangleCount(4);
             Assert.Equal(4, mOff.TriangleCount);
@@ -289,7 +289,7 @@ namespace geometry3Sharp.Tests
                 pD: new Vector3d(1, 0, 0),
                 pE: new Vector3d(0, 1, 0));
             Assert.True(SignedVolume(mGuard) > 0);
-            var rGuard = new Reducer(mGuard) { PreventFoldOver = true, MinCollapseTriangleQuality = 0 };
+            var rGuard = new Reducer(mGuard) { PreventFoldOver = true, MinCollapseTriangleQuality = 0, MinComponentVolumeRelative = 0 };
             rGuard.SetExternalConstraints(FixAllExcept(mGuard, 1));
             rGuard.ReduceToTriangleCount(4);
             Assert.Equal(6, mGuard.TriangleCount);
@@ -316,7 +316,7 @@ namespace geometry3Sharp.Tests
                 pE: new Vector3d(0, 1, 0));
             Assert.True(m.IsClosed());
             Assert.Equal(0.0, SignedVolume(m));
-            var r = new Reducer(m) { PreventFoldOver = preventFold, PreventSelfIntersections = preventSI, MinCollapseTriangleQuality = 0 };
+            var r = new Reducer(m) { PreventFoldOver = preventFold, PreventSelfIntersections = preventSI, MinCollapseTriangleQuality = 0, MinComponentVolumeRelative = 0 };
             r.SetExternalConstraints(FixAllExcept(m, 0));
             r.ReduceToTriangleCount(4);
             Assert.Equal(4, m.TriangleCount);
@@ -356,7 +356,7 @@ namespace geometry3Sharp.Tests
 
             int targetEdge = m.FindEdge(0, 1);
             Assert.NotEqual(DMesh3.InvalidID, targetEdge);
-            var r = new DirectCollapseReducer(m) { PreventFoldOver = true, PreventSelfIntersections = false, MinCollapseTriangleQuality = 0 };
+            var r = new DirectCollapseReducer(m) { PreventFoldOver = true, PreventSelfIntersections = false, MinCollapseTriangleQuality = 0, MinComponentVolumeRelative = 0 };
             string res = r.TryCollapse(targetEdge, m.GetVertex(0));
             Assert.Equal("Ok_Collapsed", res);
             Assert.Equal(6, m.TriangleCount);
@@ -381,7 +381,7 @@ namespace geometry3Sharp.Tests
             int boxBefore = box.TriangleCount;
             MeshEditor.Append(m, box);
 
-            var r = new Reducer(m) { PreventFoldOver = true, PreventSelfIntersections = false, MinCollapseTriangleQuality = 0 };
+            var r = new Reducer(m) { PreventFoldOver = true, PreventSelfIntersections = false, MinCollapseTriangleQuality = 0, MinComponentVolumeRelative = 0 };
             r.SetExternalConstraints(cons);
             r.ReduceToTriangleCount(8);
             var mcc = new MeshConnectedComponents(m);
@@ -423,7 +423,7 @@ namespace geometry3Sharp.Tests
         {
             // Fresh instance baseline
             DMesh3 mFresh = NonConvexInvertingBipyramid();
-            var rFresh = new Reducer(mFresh) { PreventFoldOver = true, PreventSelfIntersections = false, MinCollapseTriangleQuality = 0 };
+            var rFresh = new Reducer(mFresh) { PreventFoldOver = true, PreventSelfIntersections = false, MinCollapseTriangleQuality = 0, MinComponentVolumeRelative = 0 };
             rFresh.SetExternalConstraints(FixAllExcept(mFresh, 1));
             rFresh.ReduceToTriangleCount(4);
             Assert.Equal(6, mFresh.TriangleCount);
@@ -441,7 +441,7 @@ namespace geometry3Sharp.Tests
 
             // Reuse same Reducer instance while toggling PreventFoldOver: refused -> allowed (inverted)
             DMesh3 mToggle = NonConvexInvertingBipyramid();
-            var rt = new Reducer(mToggle) { PreventFoldOver = true, PreventSelfIntersections = false, MinCollapseTriangleQuality = 0 };
+            var rt = new Reducer(mToggle) { PreventFoldOver = true, PreventSelfIntersections = false, MinCollapseTriangleQuality = 0, MinComponentVolumeRelative = 0 };
             rt.SetExternalConstraints(FixAllExcept(mToggle, 1));
             rt.ReduceToTriangleCount(4);
             Assert.Equal(hRefused, HashMesh(mToggle));

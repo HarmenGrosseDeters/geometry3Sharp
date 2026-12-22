@@ -44,6 +44,8 @@ setup (SDK install): [docs/QA.md#5-local-setup](docs/QA.md#5-local-setup).
 Binding for every session: [AGENT_WORKFLOW.md](docs/AGENT_WORKFLOW.md) section 8 (budget rules, messaging, runner
 sessions).
 
+Benchmarks and real-data runs follow docs/qa/benchmark-rules.md; the dispatch guard enforces pilot first.
+
 ## Before every push
 
 Docs-only changes (only `*.md` files) run `python3 tools/check_docs.py` locally and trigger the fast `.github/workflows/docs.yml` check in CI; the full library CI (`.github/workflows/ci.yml`) skips them. Exceptions: `docs/design/FIXED_WIDTH_EXACT_POINTS.md`, whose bound table

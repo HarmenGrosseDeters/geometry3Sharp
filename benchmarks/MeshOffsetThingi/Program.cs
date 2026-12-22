@@ -6,7 +6,7 @@
 //   --band-tol F  (a test hook) BandTolerance = F * |Distance| instead of half a cell: F small makes a case band-uncertified, for the diag_* fields
 //
 // verdict:
-//   ok            Success, closed, finite, MeshRobustRepair.NotCleanReason empty (no degenerate triangle), SelfIntersectionFree and BandCertified
+//   ok            Success, closed, finite, MeshRobustRepair.NotCleanReason empty (no degenerate triangle; self-intersection pass skipped above 1M tris, logged as not_clean_check=skipped_size), SelfIntersectionFree and BandCertified
 //   empty         Status Empty: an inset that consumed the solid (a correct answer)
 //   defect        Success, but one of the guarantees is not met: "defects" lists them (not-closed, non-finite, not-clean, intersecting, band-uncertified)
 //   refused-input InvalidInput, NotClosed or InsideOut: the documented refusals of the input (winding number outside {0, 1}, open, inside out)
@@ -32,8 +32,9 @@ using gs;
 static class Program
 {
     static readonly CultureInfo ci = CultureInfo.InvariantCulture;
+    const int NotCleanSelfIntMaxTris = 1_000_000;   // #3193: above 1M tris skip NotCleanReason's self-intersection pass and trust MeshOffset.SelfIntersectionFree
     static double bandTolOverD = 0;
-    static bool optRefine, optFallback, optCoarser, optRepairFirst;      // (--refine, --fallback, --coarser, --repair-first)
+    static bool optRefine, optFallback, optCoarser, optRepairFirst, optLfs;      // (--refine, --fallback, --coarser, --repair-first, --lfs)
     static string dumpPath;                  // (--dump <file>: the Success result as a G3M1 file for the shared checker, benchmarks/OffsetBlackbox)
 
     static int Main(string[] args)
@@ -42,6 +43,10 @@ static class Program
         CultureInfo.CurrentCulture = ci;
         if (args.Length == 2 && args[0] == "--selfint")
             return SelfIntersectionCheck(args[1]);
+        if (args.Length > 0 && args[0] == "--notclean-selftest")
+            return RunNotCleanSelfTest();
+        if (args.Length > 0 && args[0] == "--lfs-canary")
+            return RunLfsCanaries();
         if (args.Length > 0 && args[0] == "--canary") {
             optRefine = Array.IndexOf(args, "--refine") >= 0;
             optFallback = Array.IndexOf(args, "--fallback") >= 0;
@@ -49,7 +54,7 @@ static class Program
             return RunCanaries();
         }
         if (args.Length < 3) {
-            Console.Error.WriteLine("usage: MeshOffsetThingi <mesh> <Outward|Inward> <fraction> [--no-ref] [--ref-budget S] [--dump f] [--refine] [--fallback] [--coarser] [--repair-first]  |  --canary [--refine] [--fallback] [--coarser]  |  --selfint <file.g3m1>");
+            Console.Error.WriteLine("usage: MeshOffsetThingi <mesh> <Outward|Inward> <fraction> [--no-ref] [--ref-budget S] [--dump f] [--refine] [--fallback] [--coarser] [--repair-first] [--lfs]  |  --canary [--refine] [--fallback] [--coarser]  |  --lfs-canary  |  --notclean-selftest  |  --selfint <file.g3m1>");
             return 1;
         }
         string id = Path.GetFileNameWithoutExtension(args[0]);
@@ -64,6 +69,7 @@ static class Program
         if (bi >= 0 && bi + 1 < args.Length) refBudget = double.Parse(args[bi + 1], ci);
         optRefine = Array.IndexOf(args, "--refine") >= 0; optFallback = Array.IndexOf(args, "--fallback") >= 0;
         optCoarser = Array.IndexOf(args, "--coarser") >= 0; optRepairFirst = Array.IndexOf(args, "--repair-first") >= 0;
+        optLfs = Array.IndexOf(args, "--lfs") >= 0;
         int di = Array.IndexOf(args, "--dump");
         if (di >= 0 && di + 1 < args.Length) dumpPath = args[di + 1];
         var row = new Dictionary<string, object> { ["id"] = id, ["mode"] = args[1], ["fraction"] = frac };
@@ -86,6 +92,8 @@ static class Program
                 mesh = repair.Mesh;
             } catch (Exception e) {
                 row["error"] = Head(e.GetType().Name + ": " + e.Message);
+                string inner = InnerSummary(e);
+                if (inner != null) row["inner"] = inner;
                 Emit(row, "repair-failed");
                 return 0;
             }
@@ -100,6 +108,11 @@ static class Program
             MeshOffset op = RunOffset(mesh, outward ? d : -d, row, "");
             string v = (string)row["verdict_raw"];
             row.Remove("verdict_raw");
+            if (optLfs) {
+                double usedCell = op.UsedCellSize > 0 ? op.UsedCellSize : 0.25 * d;
+                double bandTol = op.BandTolerance > 0 ? op.BandTolerance : 0.5 * usedCell;
+                ComputeLfs(mesh, usedCell, d, bandTol, row);
+            }
             if (Array.IndexOf(args, "--mc-probe") >= 0 && !outward) MultiCrossingProbe(mesh, op.UsedCellSize > 0 ? op.UsedCellSize : d, d, row);   // (a test hook: the probe on any Inward case)
             if (v == "refused-input" && !optRepairFirst) {
                 // second column: repair, then offset
@@ -122,6 +135,8 @@ static class Program
                 } catch (Exception e) {
                     row["rep_verdict"] = "error";
                     row["rep_error"] = Head(e.GetType().Name + ": " + e.Message);
+                    string inner = InnerSummary(e);
+                    if (inner != null) row["rep_inner"] = inner;
                 }
             }
             if (wantRef && v == "ok" && op?.Result != null)
@@ -130,6 +145,8 @@ static class Program
         }
         catch (Exception e) {
             row["error"] = Head(e.GetType().Name + ": " + e.Message);
+            string inner = InnerSummary(e);
+            if (inner != null) row["inner"] = inner;
             Emit(row, "error");
         }
         // an abandoned reference computation (budget) must not keep the process alive
@@ -172,7 +189,8 @@ static class Program
             row[p + "uncertified_tris"] = op.UncertifiedTriangles;
             bool closed = res.IsClosed();
             bool finite = AllFinite(res);
-            string notClean = !closed || !finite ? "" : MeshRobustRepair.NotCleanReason(res, checkSelfIntersections: true);
+            var (notClean, notCleanCheck) = CheckNotClean(res, closed, finite);
+            row[p + "not_clean_check"] = notCleanCheck;
             row[p + "degenerate_tris"] = CountDegenerate(res);
             var defects = new List<string>();
             if (!closed) defects.Add("not-closed");
@@ -421,6 +439,112 @@ static class Program
         return true;
     }
 
+    static string NotCleanCheckMode(int triCount, bool closed, bool finite)
+    {
+        if (!closed || !finite) return "skipped_open_or_nonfinite";
+        return triCount <= NotCleanSelfIntMaxTris ? "full" : "skipped_size";
+    }
+
+    static (string reason, string checkMode) CheckNotClean(DMesh3 res, bool closed, bool finite)
+    {
+        string mode = NotCleanCheckMode(res.TriangleCount, closed, finite);
+        if (mode == "skipped_open_or_nonfinite") return ("", mode);
+        string reason = MeshRobustRepair.NotCleanReason(res, checkSelfIntersections: mode == "full");
+        return (reason, mode);
+    }
+
+    static int RunNotCleanSelfTest()
+    {
+        bool allPass = true;
+        void Record(string name, int tris, string mode, string reason, int degen, bool ok, Dictionary<string, object> extra = null)
+        {
+            var row = new Dictionary<string, object> {
+                ["selftest"] = true, ["id"] = name, ["tris"] = tris,
+                ["not_clean_check"] = mode, ["not_clean"] = reason, ["degenerate_tris"] = degen,
+                ["pass"] = ok
+            };
+            if (extra != null) foreach (var kv in extra) row[kv.Key] = kv.Value;
+            if (!ok) allPass = false;
+            Emit(row, ok ? "ok" : "fail");
+        }
+
+        // Exact threshold boundary (kills <= -> < and shifted threshold constants).
+        bool bAtCap = NotCleanCheckMode(1_000_000, true, true) == "full";
+        bool bAboveCap = NotCleanCheckMode(1_000_001, true, true) == "skipped_size";
+        bool bNonFinite = NotCleanCheckMode(12, true, false) == "skipped_open_or_nonfinite";
+        bool bOpen = NotCleanCheckMode(12, false, true) == "skipped_open_or_nonfinite";
+        Record("threshold-boundary", 1_000_000, "full/skipped_size", "", 0, bAtCap && bAboveCap && bNonFinite && bOpen,
+            new Dictionary<string, object> { ["at_cap"] = bAtCap, ["above_cap"] = bAboveCap, ["non_finite"] = bNonFinite, ["open"] = bOpen });
+
+        DMesh3 cube = MakeBox(0, 0, 0, 100, 100, 100);
+        bool cClosed = cube.IsClosed(), cFinite = AllFinite(cube);
+        var (cReason, cMode) = CheckNotClean(cube, cClosed, cFinite);
+        int cDegen = CountDegenerate(cube);
+        Record("cube-below-cap", cube.TriangleCount, cMode, cReason, cDegen,
+            cClosed && cFinite && cMode == "full" && string.IsNullOrEmpty(cReason) && cDegen == 0);
+
+        // Closed self-intersecting two-box mesh below cap (kills disabling checkSelfIntersections when mode == "full").
+        DMesh3 overlap = MakeBox(0, 0, 0, 10, 10, 10);
+        MeshEditor.Append(overlap, MakeBox(5, 5, 5, 15, 15, 15));
+        bool xClosed = overlap.IsClosed(), xFinite = AllFinite(overlap);
+        var (xReason, xMode) = CheckNotClean(overlap, xClosed, xFinite);
+        int xDegen = CountDegenerate(overlap);
+        Record("overlap-below-cap", overlap.TriangleCount, xMode, xReason, xDegen,
+            xClosed && xFinite && xMode == "full" && xReason == "self-intersections" && xDegen == 0);
+
+        DMesh3 openCube = MakeBox(0, 0, 0, 100, 100, 100);
+        openCube.RemoveTriangle(0);
+        bool oClosed = openCube.IsClosed(), oFinite = AllFinite(openCube);
+        var (oReason, oMode) = CheckNotClean(openCube, oClosed, oFinite);
+        int oDegen = CountDegenerate(openCube);
+        Record("open-cube", openCube.TriangleCount, oMode, oReason, oDegen,
+            !oClosed && oFinite && oMode == "skipped_open_or_nonfinite" && string.IsNullOrEmpty(oReason) && oDegen == 0);
+
+        var sw = Stopwatch.StartNew();
+        DMesh3 torus = MakeTorus(100.0, 20.0, 708, 708);   // 708 * 708 * 2 = 1,002,528 tris (> 1,000,000)
+        bool tClosed = torus.IsClosed(), tFinite = AllFinite(torus);
+        var (tReason, tMode) = CheckNotClean(torus, tClosed, tFinite);
+        int tDegen = CountDegenerate(torus);
+        var lfsRow = new Dictionary<string, object>();
+        ComputeLfs(torus, 1.0, 4.0, 0.5, lfsRow);
+        bool lfsOk = !lfsRow.ContainsKey("lfs_error") && lfsRow.TryGetValue("lfs_vol_thickness", out object vt) && vt is double v && double.IsFinite(v);
+        lfsRow["ms"] = sw.ElapsedMilliseconds;
+        lfsRow["lfs_ok"] = lfsOk;
+        Record("torus-above-cap", torus.TriangleCount, tMode, tReason, tDegen,
+            torus.TriangleCount > NotCleanSelfIntMaxTris && tClosed && tFinite && tMode == "skipped_size" && string.IsNullOrEmpty(tReason) && tDegen == 0 && lfsOk,
+            lfsRow);
+
+        return allPass ? 0 : 1;
+    }
+
+    static DMesh3 MakeTorus(double majorR, double minorR, int nu, int nv)
+    {
+        var m = new DMesh3(false, false, false, false);
+        var vids = new int[nu * nv];
+        for (int i = 0; i < nu; i++) {
+            double u = 2.0 * Math.PI * i / nu;
+            double cu = Math.Cos(u), su = Math.Sin(u);
+            for (int j = 0; j < nv; j++) {
+                double v = 2.0 * Math.PI * j / nv;
+                double r = majorR + minorR * Math.Cos(v);
+                vids[i * nv + j] = m.AppendVertex(new Vector3d(r * cu, r * su, minorR * Math.Sin(v)));
+            }
+        }
+        for (int i = 0; i < nu; i++) {
+            int i1 = (i + 1) % nu;
+            for (int j = 0; j < nv; j++) {
+                int j1 = (j + 1) % nv;
+                int a = vids[i * nv + j];
+                int b = vids[i1 * nv + j];
+                int c = vids[i1 * nv + j1];
+                int d = vids[i * nv + j1];
+                m.AppendTriangle(a, b, c);
+                m.AppendTriangle(a, c, d);
+            }
+        }
+        return m;
+    }
+
     // MeshMiteredOffset of the same case within a budget; the Hausdorff distance between both results where it succeeded
     static void Reference(DMesh3 mesh, DMesh3 result, bool outward, double d, double budgetS, Dictionary<string, object> row)
     {
@@ -448,12 +572,36 @@ static class Program
         row["hd_converged"] = hd.Converged;
     }
 
-    static string Head(string s)
+    static string Head(string s, int max = 160)
     {
         if (string.IsNullOrEmpty(s)) return "";
         int nl = s.IndexOfAny(new[] { '\r', '\n' });
         if (nl >= 0) s = s.Substring(0, nl);
-        return s.Length > 160 ? s.Substring(0, 160) : s;
+        return s.Length > max ? s.Substring(0, max) : s;
+    }
+
+    static string InnerSummary(Exception e, int maxParts = 3)
+    {
+        if (e == null || e.InnerException == null) return null;
+        var parts = new List<string>();
+        var queue = new Queue<Exception>();
+        if (e is AggregateException root) {
+            foreach (Exception inner in root.Flatten().InnerExceptions)
+                queue.Enqueue(inner);
+        } else {
+            queue.Enqueue(e.InnerException);
+        }
+        while (queue.Count > 0 && parts.Count < maxParts) {
+            Exception cur = queue.Dequeue();
+            if (cur is AggregateException agg) {
+                foreach (Exception inner in agg.Flatten().InnerExceptions)
+                    queue.Enqueue(inner);
+                continue;
+            }
+            parts.Add(Head(cur.GetType().Name + ": " + cur.Message, 120));
+            if (cur.InnerException != null) queue.Enqueue(cur.InnerException);
+        }
+        return parts.Count > 0 ? Head(string.Join(" | ", parts), 360) : null;
     }
 
     // G3M1: 4 bytes "G3M1", int64 vertex count, int64 triangle count, float64 x y z per vertex, int32 a b c per triangle (compacted indices), little endian
@@ -511,6 +659,8 @@ static class Program
                 row.Remove("verdict_raw");
             } catch (Exception e) {
                 row["error"] = Head(e.GetType().Name + ": " + e.Message);
+                string inner = InnerSummary(e);
+                if (inner != null) row["inner"] = inner;
                 v = "error";
             }
             long ms = row.TryGetValue("ms", out object mv) ? (long)mv : long.MaxValue;
@@ -520,6 +670,253 @@ static class Program
             Emit(row, v);
         }
         return allPass ? 0 : 1;
+    }
+
+    // K4 Step 0 (#3134): coordinate-free local feature size (LFS) estimate and ratios against cell / |d| / band tolerance.
+    // Never changes the offset verdict; catches and logs any error under lfs_error.
+    static void ComputeLfs(DMesh3 mesh, double usedCell, double absD, double bandTol, Dictionary<string, object> row)
+    {
+        var sw = Stopwatch.StartNew();
+        try {
+            double diag = mesh.CachedBounds.DiagonalLength;
+            Vector3d center = mesh.CachedBounds.Center;
+            // 1. Volumetric thickness: 2 * |V| / A (same definition as AlphaWrapEstimate), centered for numerical stability.
+            double vol6 = 0, area = 0;
+            foreach (int t in mesh.TriangleIndices()) {
+                Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+                mesh.GetTriVertices(t, ref a, ref b, ref c);
+                Vector3d ac = a - center, bc = b - center, cc = c - center;
+                vol6 += ac.Dot(bc.Cross(cc));
+                area += 0.5 * (b - a).Cross(c - a).Length;
+            }
+            double volThick = area > 0 ? (2.0 * Math.Abs(vol6) / 6.0) / area : double.NaN;
+            row["lfs_vol_thickness"] = volThick;
+
+            // 2. Edge lengths.
+            var edges = new List<double>(mesh.EdgeCount);
+            foreach (int eid in mesh.EdgeIndices()) {
+                Index2i ev = mesh.GetEdgeV(eid);
+                double len = mesh.GetVertex(ev.a).Distance(mesh.GetVertex(ev.b));
+                if (len > 0 && double.IsFinite(len)) edges.Add(len);
+            }
+            edges.Sort();
+            double edgeMin = edges.Count > 0 ? edges[0] : double.NaN;
+            double edgeP05 = Quantile(edges, 0.05);
+            double edgeP50 = Quantile(edges, 0.50);
+            row["lfs_edge_min"] = edgeMin;
+            row["lfs_edge_p05"] = edgeP05;
+            row["lfs_edge_p50"] = edgeP50;
+
+            // 3. Convex dihedral half-angles (skips flat creases < 1 deg exterior normal turn so tessellation flats do not hide creases).
+            var convexHalfDeg = new List<double>();
+            int openEdges = 0;
+            foreach (int eid in mesh.EdgeIndices()) {
+                Index2i et = mesh.GetEdgeT(eid);
+                if (et.b == DMesh3.InvalidID) { openEdges++; continue; }
+                Vector3d n1 = mesh.GetTriNormal(et.a), n2 = mesh.GetTriNormal(et.b);
+                if (!(n1.LengthSquared >= 1e-24) || !(n2.LengthSquared >= 1e-24)) continue;
+                double dot = Math.Max(-1.0, Math.Min(1.0, n1.Dot(n2)));
+                double extDeg = Math.Acos(dot) * 180.0 / Math.PI;
+                if (!(extDeg >= 1.0)) continue;
+                Index2i ov = mesh.GetEdgeOpposingV(eid);
+                Vector3d p0 = mesh.GetVertex(mesh.GetEdgeV(eid).a);
+                bool convex = (mesh.GetVertex(ov.b) - p0).Dot(n1) < 0;
+                if (!convex) continue;
+                double halfDeg = Math.Max(0.0, 0.5 * (180.0 - extDeg));
+                convexHalfDeg.Add(halfDeg);
+            }
+            convexHalfDeg.Sort();
+            row["lfs_open_edges"] = openEdges;
+            row["lfs_convex_crease_count"] = convexHalfDeg.Count;
+            double minHalfDeg = convexHalfDeg.Count > 0 ? convexHalfDeg[0] : double.NaN;
+            double p05HalfDeg = Quantile(convexHalfDeg, 0.05);
+            row["lfs_min_convex_half_angle_deg"] = minHalfDeg;
+            row["lfs_p05_convex_half_angle_deg"] = p05HalfDeg;
+
+            // 4. Connected components (edge-connected shells via iterative DFS) and smallest component diagonal.
+            var visited = new bool[mesh.MaxTriangleID];
+            var stack = new Stack<int>();
+            int compCount = 0;
+            double minCompDiag = double.PositiveInfinity;
+            foreach (int seed in mesh.TriangleIndices()) {
+                if (visited[seed]) continue;
+                compCount++;
+                visited[seed] = true;
+                stack.Push(seed);
+                AxisAlignedBox3d cb = AxisAlignedBox3d.Empty;
+                while (stack.Count > 0) {
+                    int t = stack.Pop();
+                    Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+                    mesh.GetTriVertices(t, ref a, ref b, ref c);
+                    cb.Contain(a); cb.Contain(b); cb.Contain(c);
+                    Index3i nbrs = mesh.GetTriNeighbourTris(t);
+                    if (nbrs.a != DMesh3.InvalidID && !visited[nbrs.a]) { visited[nbrs.a] = true; stack.Push(nbrs.a); }
+                    if (nbrs.b != DMesh3.InvalidID && !visited[nbrs.b]) { visited[nbrs.b] = true; stack.Push(nbrs.b); }
+                    if (nbrs.c != DMesh3.InvalidID && !visited[nbrs.c]) { visited[nbrs.c] = true; stack.Push(nbrs.c); }
+                }
+                double cd = cb.DiagonalLength;
+                if (double.IsFinite(cd) && cd < minCompDiag) minCompDiag = cd;
+            }
+            bool validCompDiag = compCount > 0 && double.IsFinite(minCompDiag);
+            row["lfs_comp_count"] = compCount;
+            row["lfs_min_comp_diag"] = validCompDiag ? minCompDiag : double.NaN;
+            row["lfs_min_comp_diag_over_diag"] = (validCompDiag && diag > 0) ? minCompDiag / diag : double.NaN;
+
+            // 5. Inscribed-sphere wall thickness (<= 20k tris, 10 s cap so LFS never dominates shard wall time).
+            double wallMin = double.NaN, wallP05 = double.NaN, wallP50 = double.NaN;
+            if (mesh.TriangleCount > 20000) {
+                row["lfs_wall_skipped"] = true;
+            } else {
+                var wsw = Stopwatch.StartNew();
+                bool timedOut = false;
+                var wt = new MeshWallThickness(mesh) {
+                    Method = MeshWallThickness.Methods.InscribedSphere,
+                    ComputeVertices = false,
+                    ComputeTriangles = true,
+                    MaxBallIterations = 100,
+                    SeparationAngle = 30.0,
+                    CancelF = () => { if (wsw.Elapsed.TotalSeconds > 10.0) { Volatile.Write(ref timedOut, true); return true; } return false; }
+                };
+                bool wtOk = wt.Compute();
+                bool cancelled = Volatile.Read(ref timedOut) || !wtOk;
+                row["lfs_wall_ms"] = wsw.ElapsedMilliseconds;
+                row["lfs_wall_cancelled"] = cancelled;
+                var vals = new List<double>();
+                int nanCount = 0;
+                if (wt.TriangleThickness != null) {
+                    foreach (int t in mesh.TriangleIndices()) {
+                        double v = wt.TriangleThickness[t];
+                        if (v > 0 && double.IsFinite(v)) vals.Add(v);
+                        else nanCount++;
+                    }
+                }
+                row["lfs_wall_samples"] = vals.Count;
+                row["lfs_wall_nan"] = nanCount;
+                // Do not publish partial thread-schedule-dependent stats when cancelled.
+                if (!cancelled && vals.Count > 0) {
+                    vals.Sort();
+                    wallMin = vals[0];
+                    wallP05 = Quantile(vals, 0.05);
+                    wallP50 = Quantile(vals, 0.50);
+                }
+                row["lfs_wall_min"] = wallMin;
+                row["lfs_wall_p05"] = wallP05;
+                row["lfs_wall_p50"] = wallP50;
+            }
+
+            // 6. Scale-vs-LFS ratios (higher = scale coarser than feature; for min_comp_diag_over_diag lower = more disparity).
+            if (usedCell > 0) {
+                row["cell_over_lfs_wall_min"] = wallMin > 0 ? usedCell / wallMin : double.NaN;
+                row["cell_over_lfs_wall_p05"] = wallP05 > 0 ? usedCell / wallP05 : double.NaN;
+                row["cell_over_lfs_wall_p50"] = wallP50 > 0 ? usedCell / wallP50 : double.NaN;
+                row["cell_over_lfs_edge_p05"] = edgeP05 > 0 ? usedCell / edgeP05 : double.NaN;
+            }
+            if (absD > 0) {
+                row["d_over_lfs_wall_p50"] = wallP50 > 0 ? absD / wallP50 : double.NaN;
+                row["d_over_lfs_vol"] = volThick > 0 ? absD / volThick : double.NaN;
+                if (usedCell > 0 && minHalfDeg > 1e-4)
+                    row["lfs_acute_tip_over_d"] = usedCell / (2.0 * Math.Tan(minHalfDeg * Math.PI / 180.0)) / absD;
+                else
+                    row["lfs_acute_tip_over_d"] = double.NaN;
+            }
+            if (bandTol > 0)
+                row["tol_over_lfs_wall_min"] = wallMin > 0 ? bandTol / wallMin : double.NaN;
+        } catch (Exception e) {
+            row["lfs_error"] = Head(e.GetType().Name + ": " + e.Message);
+            string inner = InnerSummary(e);
+            if (inner != null) row["lfs_inner"] = inner;
+        }
+        row["lfs_ms"] = sw.ElapsedMilliseconds;
+    }
+
+    static double Quantile(List<double> sorted, double q)
+    {
+        if (sorted == null || sorted.Count == 0) return double.NaN;
+        double pos = q * (sorted.Count - 1);
+        int i = (int)pos;
+        double f = pos - i;
+        return i + 1 < sorted.Count ? sorted[i] * (1.0 - f) + sorted[i + 1] * f : sorted[i];
+    }
+
+    // Known-answer procedural canaries for K4 Step 0 (--lfs-canary).
+    static int RunLfsCanaries()
+    {
+        bool allPass = true;
+        bool Check(string name, DMesh3 mesh, Func<Dictionary<string, object>, (bool ok, string detail)> pred)
+        {
+            double diag = mesh.CachedBounds.DiagonalLength;
+            double d = 0.02 * diag;
+            double cell = 0.25 * d;
+            var row = new Dictionary<string, object> {
+                ["lfs_canary"] = true, ["id"] = name, ["tris"] = mesh.TriangleCount
+            };
+            ComputeLfs(mesh, cell, d, 0.5 * cell, row);
+            var (ok, detail) = pred(row);
+            bool clean = ok && !row.ContainsKey("lfs_error") && row.TryGetValue("lfs_wall_cancelled", out object wc) && wc is false;
+            row["canary_pass"] = clean;
+            row["check"] = detail;
+            if (!clean) allPass = false;
+            Emit(row, clean ? "ok" : "fail");
+            return clean;
+        }
+        bool DIn(Dictionary<string, object> r, string k, double lo, double hi)
+            => r.TryGetValue(k, out object v) && v is double x && double.IsFinite(x) && x >= lo && x <= hi;
+        bool IEq(Dictionary<string, object> r, string k, int want)
+            => r.TryGetValue(k, out object v) && v is int x && x == want;
+
+        Check("lfs-cube-100", MakeBox(0, 0, 0, 100, 100, 100), r => (
+            IEq(r, "lfs_comp_count", 1) && IEq(r, "lfs_open_edges", 0) &&
+            DIn(r, "lfs_vol_thickness", 33.0, 33.7) &&
+            DIn(r, "lfs_min_convex_half_angle_deg", 44.5, 45.5) &&
+            DIn(r, "lfs_wall_p50", 65.0, 68.0),   // 12-tri cube: triangle centroids sit L/3 from adjacent face -> inscribed sphere diameter 2L/3 = 66.67
+            "comp=1 open=0 vol~33.33 half~45 wall_p50~66.67"));
+
+        Check("lfs-thin-slab-2", MakeBox(0, 0, 0, 100, 100, 2), r => (
+            IEq(r, "lfs_comp_count", 1) && IEq(r, "lfs_open_edges", 0) &&
+            DIn(r, "lfs_wall_min", 1.25, 1.45) &&  // 12-tri slab: side-face centroids sit t/3 from top/bottom -> inscribed sphere diameter 2t/3 = 1.333
+            DIn(r, "lfs_vol_thickness", 1.8, 2.05),
+            "comp=1 open=0 wall_min~1.333 vol~1.92"));
+
+        Check("lfs-two-part-disparity", MakeTwoPartBox(), r => (
+            IEq(r, "lfs_comp_count", 2) && IEq(r, "lfs_open_edges", 0) &&
+            DIn(r, "lfs_min_comp_diag_over_diag", 0.008, 0.012),
+            "comp=2 open=0 min_comp_diag_over_diag~0.0099"));
+
+        Check("lfs-acute-wedge-30deg", MakeWedge(100, 15.0, 50), r => (
+            IEq(r, "lfs_comp_count", 1) && IEq(r, "lfs_open_edges", 0) &&
+            DIn(r, "lfs_min_convex_half_angle_deg", 14.5, 15.5),
+            "comp=1 open=0 min_convex_half_angle_deg~15"));
+
+        return allPass ? 0 : 1;
+    }
+
+    static DMesh3 MakeTwoPartBox()
+    {
+        DMesh3 m = MakeBox(0, 0, 0, 100, 100, 100);
+        DMesh3 small = MakeBox(200, 200, 200, 202, 202, 202);
+        MeshEditor.Append(m, small);
+        return m;
+    }
+
+    static DMesh3 MakeWedge(double length, double halfAngleDeg, double height)
+    {
+        double h = length * Math.Tan(halfAngleDeg * Math.PI / 180.0);
+        var m = new DMesh3(false, false, false, false);
+        int a0 = m.AppendVertex(new Vector3d(0, 0, 0));
+        int b0 = m.AppendVertex(new Vector3d(length, -h, 0));
+        int c0 = m.AppendVertex(new Vector3d(length, h, 0));
+        int a1 = m.AppendVertex(new Vector3d(0, 0, height));
+        int b1 = m.AppendVertex(new Vector3d(length, -h, height));
+        int c1 = m.AppendVertex(new Vector3d(length, h, height));
+        int[][] tris = {
+            new[] { a0, c0, b0 }, // -Z
+            new[] { a1, b1, c1 }, // +Z
+            new[] { a0, b0, b1 }, new[] { a0, b1, a1 }, // AB
+            new[] { b0, c0, c1 }, new[] { b0, c1, b1 }, // BC
+            new[] { c0, a0, a1 }, new[] { c0, a1, c1 }, // CA
+        };
+        foreach (var t in tris) m.AppendTriangle(t[0], t[1], t[2]);
+        return m;
     }
 
     static DMesh3 MakeBox(double x0, double y0, double z0, double x1, double y1, double z1)

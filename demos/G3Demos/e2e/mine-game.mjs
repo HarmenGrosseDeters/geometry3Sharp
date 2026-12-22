@@ -61,10 +61,28 @@ await page.selectOption('#mine-mode', 'dump');
 await click(0.5, 0.5, 'dump with an empty haul', false);
 try { await page.waitForFunction(() => /refused/.test(document.querySelector('#dig-headline').textContent), null, { timeout: 30000 }); }
 catch { problems.push('a dump with an empty haul was not refused'); }
+// the heap volume comes from the app (the refusal above names it); the haul comes from the status table. A dump needs the haul to cover one heap, so the cuts below
+// continue at more places until it does (nothing is hard-coded: the scenario's units and heap size may change)
+const heapM3 = Number(((await page.textContent('#dig-headline')).match(/heap needs ([\d,]+) m3/) || [])[1]?.replace(/,/g, ''));
+if (!(heapM3 > 0)) problems.push('the refusal did not name the heap volume: ' + (await page.textContent('#dig-headline')).trim());
+const haulNow = async () => Number(((await page.textContent('#dig-status')).replace(/\s+/g, ' ').match(/haul \(not yet dumped\)\s*([\d,]+) m3/) || [])[1]?.replace(/,/g, ''));
+const spots = [[0.45, 0.5], [0.55, 0.5], [0.5, 0.45], [0.42, 0.58], [0.58, 0.42], [0.4, 0.4], [0.6, 0.6], [0.35, 0.5], [0.65, 0.5], [0.5, 0.35], [0.5, 0.65], [0.3, 0.3]];
+async function gatherHaul(label) {
+    await page.selectOption('#mine-mode', 'cut');
+    let haul = await haulNow();
+    for (const [fx, fy] of spots) {
+        if (haul > heapM3) break;
+        await click(fx, fy, `cut at ${fx}, ${fy} for the haul (${label})`);
+        haul = await haulNow();
+    }
+    console.log(`haul ${haul} m3, one heap ${heapM3} m3 (${label})`);
+    if (!(haul > heapM3)) problems.push(`the haul (${haul} m3) does not cover one heap (${heapM3} m3) (${label})`);
+}
 await page.selectOption('#mine-mode', 'cut');
 await page.fill('#mine-shear', '0.5');
 await page.dispatchEvent('#mine-shear', 'change');
 for (const [fx, fy] of [[0.5, 0.55], [0.45, 0.5], [0.55, 0.6]]) await click(fx, fy, `cut at ${fx},${fy}`);
+await gatherHaul('before the dump');
 await page.selectOption('#mine-mode', 'dump');
 await click(0.3, 0.7, 'dump');
 console.log((await page.textContent('#dig-headline')).trim());
@@ -101,6 +119,7 @@ if (shot) await page.screenshot({ path: shot.replace(/\.png$/, '-plan.png') });
 await page.selectOption('#mine-plan-outline', 'rectangle');
 await page.selectOption('#mine-mode', 'cut');
 await click(0.5, 0.55, 'cut in the planned pit');
+await gatherHaul('planned pit');
 // spreader: the conveyor feeds heaps on the dump field until the haul is used up; the balance still closes and nothing fails
 const dumpsBefore = Number(await page.getAttribute('#dig-headline', 'data-dumps'));
 await page.click('#mine-spreader');
@@ -159,10 +178,24 @@ async function markAt(fx, fy, label) {
     await click(fx, fy, label, false);
     return true;
 }
-const okFirst = await markAt(0.47, 0.5, 'first path point');
+// the click points come from the pit's geometry: scan the screen, keep the picks on the last floor (z 3.5), and mark two points a quarter of its width either side of its centre
+const floor = await page.evaluate(async () => {
+    const m = await import('./js/dig.js');
+    const pts = [];
+    for (let j = 1; j < 100; ++j) for (let i = 1; i < 100; ++i) {
+        const p = m.pickInfo(i / 100, j / 100);
+        if (p && Math.abs(p[2] - 3.5) < 0.2) pts.push([i / 100, j / 100, p[0], p[1]]);
+    }
+    return pts;
+});
+if (floor.length < 20) problems.push(`the last floor is hardly visible from above (${floor.length} picks)`);
+const fxs = floor.map(q => q[0]), fys = floor.map(q => q[1]);
+const midX = (Math.min(...fxs) + Math.max(...fxs)) / 2, midY = (Math.min(...fys) + Math.max(...fys)) / 2, quarter = (Math.max(...fxs) - Math.min(...fxs)) / 4;
+console.log(`last floor: ${floor.length} picks, screen centre ${midX.toFixed(2)}, ${midY.toFixed(2)}, half distance of the two marks ${quarter.toFixed(3)}`);
+const okFirst = await markAt(midX - quarter, midY, 'first path point');
 try { await page.waitForFunction(() => /1 point marked/.test(document.querySelector('#mine-path-info')?.textContent || ''), null, { timeout: 60000 }); }
 catch { problems.push('the first path point was not taken: ' + (await page.textContent('#mine-path-info'))); }
-await markAt(0.53, 0.5, 'second path point');
+await markAt(midX + quarter, midY, 'second path point');
 try { await page.waitForFunction(() => /passes/.test(document.querySelector('#mine-path-info')?.textContent || ''), null, { timeout: 120000 }); }
 catch { problems.push('no route was planned: ' + (await page.textContent('#mine-path-info'))); }
 const cutsBeforePath = Number(await page.getAttribute('#dig-headline', 'data-cuts'));

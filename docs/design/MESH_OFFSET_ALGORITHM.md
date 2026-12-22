@@ -97,6 +97,8 @@ prepare(mesh, d):
 
 Key details. The sign of `sd` comes from the ray-crossing parity of `DMeshAABBTree3.IsInside`, which is the solid only where the winding number is 0 or 1, hence the overlap check. The check is exact (integer winding). `OverlapsItself` runs `ExactMeshBoolean`; if that throws `InvalidOperationException` it returns false, so the input then proceeds without the proof that the winding is in {0, 1}. Inputs with self-intersections that are only contacts are accepted; others must be repaired first (`MeshRobustRepair`, `ExactMeshBoolean.Resolve`) or wrapped (`MeshAlphaWrap`).
 
+Early refusal (opt-in, `EarlyRefusalVolThicknessFactor > 0`, default 0; `d < 0` only, #3207): after the overlap check, `t = 2*|V|/A` of the copy (centred volume and area, `VolumetricThickness` in input units); if `|d| >= factor * t` the status is `NotResolved` with `EarlyRefusedVolThickness = true` and `SuggestedCellSize = 0`, before the tree and the grid are built. It is a heuristic, not an emptiness proof (#3134).
+
 **Names**: `MeshOffset.Compute`, `compute_attempts`, `compute_once`, `OverlapsItself`, `RecentreExtents`, `Pow2`, `Exponent`, `MeshOffset.Status`.
 
 **Known failure modes**
@@ -153,6 +155,17 @@ decide():   # a grid found nothing and cannot be excluded as empty
 ```
 
 Only the all-empty case is refined: a thin part lost next to a thick one found stays `Success` with the thin part missing (one-sided limit, section 0.2).
+
+**The grid shifts** (`MeshOffset.GridShifts`, one per attempt of M6; attempt `a` uses `GridShifts[a]`, in cells):
+
+| attempt | shift (x, y, z) |
+|---|---|
+| 0 | 0.1371, 0.2713, 0.3891 |
+| 1 | 0.2893, 0.4417, 0.1259 |
+| 2 | 0.4631, 0.0873, 0.3347 |
+| 3 | 0.0911, 0.3769, 0.4723 |
+
+The origin of the grid is `box.Min - margin - h * shift`, `margin = max(d, 0) + 2h`. The rule behind the values is only that they are odd fractions of a cell (all below half a cell), so that faces at round coordinates (CAD data) do not land on grid nodes and each attempt gets another grid and contour. Shift 0 is the one `WindingContouring` uses; the code records no further derivation of the other three.
 
 **Names**: `GridFits`, `decide`, `laterTooLarge`, `NodesExcludeAPart`, `GridShifts`, `MaxGridNodes` (default 64M, also 2^28 hard), `MaxCellRefinements`, `MaxRefinementNodes`, `RetryAtSuggestedCell`, `SuggestedCellSize`, `RefinementLimited`.
 
@@ -249,6 +262,25 @@ DualContouring.Generate():                                      # sparse mode, C
 
 The hot spots on large results: S1 is half serial (the corner evaluation of a front is parallel when `ParallelCompute` is set; the per-cell edge loop and the hash sets are serial), S3 is parallel, S4 is mostly serial (vertex append, polygon assembly, tree build) with a parallel traversal in the resolve (always `gParallel`, independent of `ParallelCompute`; degenerate triangles are skipped). The probe reading (run 49678809570): contour phase 1.7 to 1.8 of 4 cores (run 49693376282 gives the wall-time split); see [MESH_OFFSET_SERIAL_STAGES.md](MESH_OFFSET_SERIAL_STAGES.md).
 
+**The Hermite point of a crossing edge** (`MeshOffset.hermite`; `a` is the corner with `F > 0`, `b` the one with `F < 0`):
+
+```
+side = sign(d)                                       # the side of the surface is the same along the whole edge
+field(x) = d - side * u(x)                           # u = unsigned distance to the input (uncapped nearest-triangle query)
+t = 0.5;  t0 = 0, t1 = 1;  f0 = field(a), f1 = field(b)
+if f0 > 0 and f1 < 0:                                # else t stays 0.5 (the edge midpoint)
+  for it = 0 .. 39:
+     t = t0 + (t1 - t0) * f0 / (f0 - f1)             # midpoint of [t0, t1] if f0 == f1 or t is not strictly inside
+     ft = field(lerp(a, b, t))
+     stop if ft == 0 or (t1 - t0) * |b - a| <= 1e-9 * |b - a|        # the bracket BEFORE this step's update
+     move t0 (ft > 0) or t1 (else) to t, with its value; Illinois: if the same end moved last time, halve the other end's value
+     stop if |ft| <= 1e-12 * |d|
+point = lerp(a, b, t)
+normal = side * (point - nearest point of the input) / length      # no nearest triangle or zero length: return false, DualContouring takes a finite-difference gradient
+```
+
+On a true return `DualContouring` uses the returned point as the Hermite point of the edge.
+
 **Names**: `DualContouring.Generate`, `run_sparse_flood_fill`, `finish_sparse_crossings`, `quadrant_cell`, `solve_qef`, `cell_patches`, `resolve_self_intersections`, `QEFCellMargin`, `QEFEigenTolerance` (pinned to `LegacyQEFEigenTolerance` here), `ParallelCompute`, `Simplify` (pinned false), `AreaFloor`, `ResolveSelfIntersections`, `SetRefinement`, `HiddenGapF` / `HiddenWallF` (not used by `MeshOffset`), `FieldImplicit`, `hermite`.
 
 **Known failure modes**
@@ -291,6 +323,40 @@ band_deviation(mesh, tree, result, d, tol, depth):
 ```
 
 On real data each output triangle costs exactly 5 evaluations at first sight (the top always fails the first level and splits once into 4); one nearest-triangle query per evaluation; the queries are about a third of the phase CPU, the rest is interval arithmetic (#2724 probes). The phase runs at 3.9 of 4 cores (run 49678809570, core counts) [run].
+
+**The bound of one (sub-)triangle** (`triangle_deviation`; the corners are barycentric triples `l0, l1, l2` of `(v0, v1, v2)`, exact dyadic numbers):
+
+```
+c = mean of the three corners as rounded points           # interval midpoints if that is not finite
+r = max over l_i of bary_radius_upper(c, l_i)             # a proven upper bound of |c - corner|; every point of the sub-triangle is within r of c
+[sLo, sHi] = signed_distance_bounds(c):
+    uHi = certified upper bound of the distance from c to its nearest triangle (CTB-2)
+    uLo = min over the triangles whose box lower bound (MO-1) is <= uLo^2 of a support lower bound w.(c - x)/|w|, x the corners
+    if not uLo > 0: [sLo, sHi] = [-uHi, uHi], sign unknown
+    else sign = exact crossing parity at c (or the sign a parent's ball witness gives);  [-uHi, -uLo] inside, [uLo, uHi] outside
+dev    = max( up(sHi + r - d), up(d - sLo + r) )          # outward-rounded interval sums; NaN counts as infinity
+centre = max( up(sHi - d),     up(d - sLo) )              # the same without the radius
+stop if dev <= tol or depth == 0 or tighten == 0 or (tighten == -2 and not centre <= tol)     # return dev; fails if dev > tol
+else recurse on the 4 children (midpoints (l0+l1)/2 etc., 3 corner and 1 middle), depth - 1, passing the ball (c, uLo, sign) as witness
+```
+
+`bary_radius_upper` returns `LengthUpper(c, v)` (CTB-1) at an original corner; else `sqrt(|c - q|^2) * (1 + 1e-15) + 5e-16 * e`, `q` the rounded point and `e` the sum of the absolute values of its nine products, where `1e-140 < e < 1e140` and `|c - q|^2 < 1e290`; else the interval box of the exact point.
+
+**The first pass** runs every result triangle with `depth = MaxBandSplitDepth` and `tighten = -2`. A triangle fails (is "uncertified") if it does not reach `dev <= tol` everywhere. If none fails, `BandDeviation` is the largest `dev`.
+
+**Extra certification depth** (opt-in `ExtraCertifyDepth`, default 0; `extra = min(ExtraCertifyDepth, 12 - MaxBandSplitDepth)`, none if `MaxBandSplitDepth >= 12`): only if at most `64 + tris/50` triangles fail. Serially, in the order of `dev` descending (ties by index), a failing triangle is run again, its depth-0 leaves with `centre <= tol` are collected (any other failing leaf, or more than 8192, drops the triangle) and each is split `extra` more levels. All leaves within `tol` certifies the triangle; for a triangle that was not dropped and whose leaves were all done within the budget, the smaller (tighter) upper bound is kept. One `band_deviation` call spends at most 524,288 evaluations here; cancel stops it.
+
+**The lazy tightening** of the reported number (only the failing triangles):
+
+```
+order = failing triangles by dev descending (ties: index);  cap = 64 + tris / 50
+if count > cap and dev[order[cap]] >= dev[order[0]]: cap = 0          # the cap cannot lower the maximum
+for batches of order (size max(8, 4 * processors), 1 if serial):
+   stop if dev[next] <= tight;  at cap: unprocessed = dev[next], stop
+   t = triangle_deviation(tighten = -1)        # where centre > tol: up to 3 more levels (TightenDepth), never beyond MaxBandSplitDepth; min(own dev, children's max)
+   tight = max(tight, min(t, dev))
+BandDeviation = max(largest dev of the passing triangles, tight, unprocessed);  if it is <= tol: a few ulps above tol
+```
 
 **Names**: `CertifyBand` (public static), `band_deviation`, `triangle_deviation`, `BandQueryState`, `BandTolerance`, `MaxBandSplitDepth`, `BandCertified`, `BandDeviation`, `UncertifiedTriangles`.
 

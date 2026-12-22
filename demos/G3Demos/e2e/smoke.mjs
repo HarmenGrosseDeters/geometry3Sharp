@@ -58,7 +58,7 @@ async function waitDone(label) {
     }
 }
 
-const allTabs = ['boolean', 'repair', 'remesh', 'wrap', 'contour', 'quad', 'geodesic', 'tet', 'analysis', 'uv', 'mesh2d', 'terrain', 'deform', 'tolerance-band', 'terrain-offset', 'certified-remesh'];
+const allTabs = ['boolean', 'repair', 'remesh', 'wrap', 'contour', 'quad', 'geodesic', 'tet', 'analysis', 'uv', 'mesh2d', 'terrain', 'deform', 'tolerance-band', 'terrain-offset', 'certified-remesh', 'sweep', 'decomp', 'cutoffset', 'hex', 'holefill'];
 
 await page.goto(`http://localhost:${port}/`);
 await waitDone('boolean (initial)');
@@ -76,7 +76,7 @@ for (const tab of allTabs) {
     await page.waitForTimeout(100);
     await waitDone(tab + ' (run)');
     const elapsed = Date.now() - started;
-    if (['tolerance-band', 'terrain-offset', 'certified-remesh'].includes(tab) && elapsed > 5000)
+    if (['tolerance-band', 'terrain-offset', 'certified-remesh', 'sweep', 'decomp', 'cutoffset', 'hex', 'holefill'].includes(tab) && elapsed > 5000)
         problems.push(`${tab}: operation took ${elapsed} ms (limit 5000 ms)`);
     await page.waitForTimeout(300);
     const headline = await page.textContent('#headline');
@@ -91,7 +91,12 @@ for (const tab of allTabs) {
 for (const [tab, input, value] of [
     ['tolerance-band', 'tolerance-band-value', '0.04'],
     ['terrain-offset', 'terrain-offset-value', '0.25'],
-    ['certified-remesh', 'certified-remesh-value', '0.25']
+    ['certified-remesh', 'certified-remesh-value', '0.25'],
+    ['sweep', 'sweep-value', '0.12'],
+    ['decomp', 'decomp-value', '0.12'],
+    ['cutoffset', 'cutoffset-value', '0.4'],
+    ['hex', 'hex-value', '0.5'],
+    ['holefill', 'holefill-value', '0.15']
 ]) {
     if (await page.locator(`#tab-${tab}`).count() !== 1) continue;
     await page.click(`#tab-${tab}`);
@@ -108,11 +113,30 @@ for (const [tab, input, value] of [
     }
 }
 
+// The hex grids and the hole-fill surfaces (with every filler on the first surface) run: no bad result, 5 s limit.
+for (const [tab, selects] of [['hex', [0]], ['holefill', [0, 1]]]) {
+    if (await page.locator(`#tab-${tab}`).count() !== 1) continue;
+    await page.click(`#tab-${tab}`);
+    await waitDone(tab + ' (scenes prep)');
+    for (const si of selects) {
+        const sel = page.locator('aside.params select').nth(si);
+        for (const v of await sel.locator('option').evaluateAll(o => o.map(x => x.value))) {
+            const t0 = Date.now();
+            await sel.selectOption(v);
+            await page.waitForTimeout(100);
+            await waitDone(`${tab} ${v}`);
+            const cls = (await page.getAttribute('#headline', 'class')) || '';
+            if (cls.includes('bad')) problems.push(`${tab} ${v}: bad result: ${(await page.textContent('#headline'))?.trim()}`);
+            if (Date.now() - t0 > 5000) problems.push(`${tab} ${v}: took ${Date.now() - t0} ms (limit 5000 ms)`);
+        }
+    }
+}
+
 // Every scene of the three newer tabs runs (no bad result, 5 s limit); the limit scene of the remesher may be uncertified (warn, not bad).
 const cubeObj = Buffer.from(
     'v -1 -1 -1\nv 1 -1 -1\nv 1 1 -1\nv -1 1 -1\nv -1 -1 1\nv 1 -1 1\nv 1 1 1\nv -1 1 1\n' +
     'f 1 3 2\nf 1 4 3\nf 5 6 7\nf 5 7 8\nf 1 2 6\nf 1 6 5\nf 2 3 7\nf 2 7 6\nf 3 4 8\nf 3 8 7\nf 4 1 5\nf 4 5 8\n', 'utf8');
-for (const tab of ['tolerance-band', 'terrain-offset', 'certified-remesh']) {
+for (const tab of ['tolerance-band', 'terrain-offset', 'certified-remesh', 'sweep', 'decomp', 'cutoffset']) {
     if (await page.locator(`#tab-${tab}`).count() !== 1) continue;
     await page.click(`#tab-${tab}`);
     await waitDone(tab + ' (scenes prep)');

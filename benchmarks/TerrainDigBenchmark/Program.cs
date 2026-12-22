@@ -3,6 +3,7 @@
 // opengeodata.nrw.de, licence dl-de/zero-2-0, cached in the local app data; nothing is committed). The committed cut list holds cut parameters only.
 //
 //   dotnet run -c Release --project benchmarks/TerrainDigBenchmark -- slab [--n 70 --reps 12]      (known-gain case of the self-join skip: a 20k-triangle slab minus a 12-triangle cutter)
+//   dotnet run -c Release --project benchmarks/TerrainDigBenchmark -- ego [--frames 800] [--max-ms 5.0]  (EgoKinematicsEngine step-time guard on an immutable snapshot)
 //   dotnet run -c Release --project benchmarks/TerrainDigBenchmark -- replay benchmarks/TerrainDigBenchmark/cuts-hambach-6h.csv [--chunk 16] [--out dir] [--limit n] [--certify-chunks]
 //   dotnet run -c Release --project benchmarks/TerrainDigBenchmark -- record [--hours 6] [--out dir] [--ui] [--km n] [--frame-dt s] [--time-scale x] [--hourly] [--machines] [--trace] [--serial|--parallel] [--reactive]      (auto mode, UI defaults: writes a new cut list)
 //     --ui: as the demo runs Auto Mode (10 km region, frame step 1/60 s x time scale 40); --hourly: progress every simulated hour; --spec n: excavator preset (0 = Bagger 288, 1 = 289, 2 = 290); --terraces n; --top-down (default bottom-to-top); invariants I1-I10 are checked every 12 simulated hours; --machines: with machine states
@@ -26,10 +27,18 @@ static class Program
 
     static int Main(string[] args)
     {
-        if (args.Length == 0) { Console.Error.WriteLine("usage: selftest | replay <cuts.csv> [--chunk n] [--out dir] [--limit n] [--grid] | record [--hours h] [--out dir] [--ui] [--km n] [--frame-dt s] [--time-scale x] [--hourly] [--machines] [--trace [--trace-min m]] [--reactive] [--bottom-up] [--serial|--parallel]"); return 2; }
+        if (args.Length == 0) { Console.Error.WriteLine("usage: selftest | ego [--frames n] [--max-ms x] | slab [--n n --reps r] | replay <cuts.csv> [--chunk n] [--out dir] [--limit n] [--grid] | record [--hours h] [--out dir] [--ui] [--km n] [--frame-dt s] [--time-scale x] [--hourly] [--machines] [--trace [--trace-min m]] [--reactive] [--bottom-up] [--serial|--parallel]"); return 2; }
         if (args[0] == "selftest") return SelfTest.Run();
         if (args[0] == "slab") return SlabKnownGain.Run(args.Length > 2 && args[1] == "--n" ? int.Parse(args[2], Inv) : 70, args.Length > 4 && args[3] == "--reps" ? int.Parse(args[4], Inv) : 12);   // known-gain case of the self-join skip (issue 2751, 1a)
         string Opt(string name, string def) { int i = Array.IndexOf(args, name); return i >= 0 && i + 1 < args.Length ? args[i + 1] : def; }
+        if (args[0] == "ego") {
+            if (!int.TryParse(Opt("--frames", "800"), NumberStyles.Integer, Inv, out int frames)
+                || !double.TryParse(Opt("--max-ms", "5.0"), NumberStyles.Float, Inv, out double maxMs)) {
+                Console.Error.WriteLine("ego: invalid --frames or --max-ms value.");
+                return 2;
+            }
+            return EgoBench.Run(frames, maxMs);
+        }
         string outDir = Opt("--out", "terrain-dig-out");
         ExactDigWorld.ChunkCells = int.Parse(Opt("--chunk", ExactDigWorld.ChunkCells.ToString(Inv)), Inv);
         if (ExactDigWorld.ChunkCells < 2 || ExactDigWorld.ChunkCells > 1024) { Console.Error.WriteLine("--chunk must be 2..1024"); return 2; }
@@ -111,7 +120,7 @@ static class Program
                 PlannedBlocks = Array.IndexOf(args, "--reactive") < 0 };   // UI defaults; --reactive: the per-strip pullback instead of planned blocks
             int nExc = int.Parse(Opt("--excavators", "3"), Inv);
             int nSp = int.Parse(Opt("--spreaders", "3"), Inv);   // fleet B+C default (concept doc 9.12)
-            var net = new ConveyorNetwork { TakeoverWhenFull = Array.IndexOf(args, "--no-takeover") < 0 }; var coord = new AutoMineCoordinator { ParallelExcavatorCuts = parallelCuts, ThrottleExcavatorsToBelt = Array.IndexOf(args, "--no-throttle") < 0, ExcavatorWheelFeed = Array.IndexOf(args, "--no-wheel-feed") < 0, CitedSpreaderClass = Array.IndexOf(args, "--legacy-capacity") < 0, SpreaderSlewingBlocks = Array.IndexOf(args, "--old-advance") < 0, DeepCutFromFlatTop = Array.IndexOf(args, "--no-deep-top") < 0, MeasuredStripCapacity = Array.IndexOf(args, "--old-strip-capacity") < 0, LevelSpreaderTrack = Array.IndexOf(args, "--old-dump-layout") < 0 };   // --old-dump-layout: the layout before the dump plan's level-track rule (concept doc 9.2)   // --old-strip-capacity: planned dump-bench move at 0.9 x the 25 m x 60 m model strip (before doc 9.13i)   // --no-deep-top: a raised flat-top stand cuts high only (before doc 9.13h)   // --old-advance: spreaders advance after every half slew (before R4)   // --legacy-capacity: spreaders and their belts at the excavator's 10,000 loose m3/h (before B+C)
+            var net = new ConveyorNetwork { TakeoverWhenFull = Array.IndexOf(args, "--no-takeover") < 0 }; var coord = new AutoMineCoordinator { ParallelExcavatorCuts = parallelCuts, ThrottleExcavatorsToBelt = Array.IndexOf(args, "--no-throttle") < 0, ExcavatorWheelFeed = Array.IndexOf(args, "--no-wheel-feed") < 0, CitedSpreaderClass = Array.IndexOf(args, "--legacy-capacity") < 0, SpreaderSlewingBlocks = Array.IndexOf(args, "--old-advance") < 0, DeepCutFromFlatTop = Array.IndexOf(args, "--no-deep-top") < 0, MeasuredStripCapacity = Array.IndexOf(args, "--old-strip-capacity") < 0, LevelSpreaderTrack = Array.IndexOf(args, "--old-dump-layout") < 0, BoundShiftEarthwork = Array.IndexOf(args, "--no-shift-bound") < 0, ShiftGradeToChord = Array.IndexOf(args, "--old-shift-grading") < 0, ForceShiftEveryHours = double.Parse(Opt("--force-shift-h", "NaN"), Inv) };   // --no-shift-bound: dump bench moves up to 400,000 m3 of dozer work (before doc 9.14)   // --force-shift-h H: canary, every spreader tries a bench move H hours after its last one   // --old-dump-layout: the layout before the dump plan's level-track rule (concept doc 9.2)   // --old-strip-capacity: planned dump-bench move at 0.9 x the 25 m x 60 m model strip (before doc 9.13i)   // --no-deep-top: a raised flat-top stand cuts high only (before doc 9.13h)   // --old-advance: spreaders advance after every half slew (before R4)   // --legacy-capacity: spreaders and their belts at the excavator's 10,000 loose m3/h (before B+C)
             coord.Flow.Seed = ulong.Parse(Opt("--seed", "1"), Inv);   // breakdown draws   // --no-wheel-feed: a cut goes onto the face belt as one packet (before R2b)   // --no-throttle: excavators dig at full rate until the interlock stops them   // --no-takeover: the distributor holds a packet whose class spreader is full
             TerrainPlanner.StraightLineFirst = Array.IndexOf(args, "--old-route-search") < 0;   // --old-route-search: crawler routes from the grid search only (before doc 9.13c)
             Console.WriteLine(coord.BuildAndStart(store, net, nExc, nSp, opts));
@@ -217,6 +226,7 @@ static class Program
                 Console.WriteLine(feed);
                 File.AppendAllText(Path.Combine(outDir, "anomaly-report.md"), feed + "\n");
                 File.AppendAllText(Path.Combine(outDir, "anomaly-report.md"), "\n" + thr + "\n");
+                Console.WriteLine(FormattableString.Invariant($"dump bench moves (bound {(coord.BoundShiftEarthwork ? SpreaderAgent.ShiftEarthworkBoundM3 : 400_000.0):F0} m3): ") + string.Join(", ", coord.Spreaders.Select(x => FormattableString.Invariant($"{x.id} moves {coord.GetSpreaderShiftCount(x.id)}, dozer hold {x.agent.TotalDozerHoldHours:F1} h, refused by bound {x.agent.ShiftsRefusedByBound} (last {x.agent.LastRefusedShiftEarthworkM3:F0} m3), unusable after grading {x.agent.ShiftsUnusableAfterGrading}"))));
                 Console.WriteLine(FormattableString.Invariant($"takeover routing {(net.TakeoverWhenFull ? "on" : "off")}: {net.TakeoverBankM3:F0} bank m3 sent to another spreader than its class's"));
                 var an = AnomalyDetectors.Run(trace);
                 Console.WriteLine($"trace: {an.Count} anomalies ({an.Count(a => a.Severity == "critical")} critical): " + string.Join(", ", an.GroupBy(a => a.Detector).Select(g => $"{g.Key} {g.Count()}")));

@@ -29,7 +29,13 @@ namespace LigniteDesktop
     {
         public const double SwellFactor = 1.25;
         public const double BoomLengthM = 100.0;
-        public const double BridgeLengthM = 45.0;
+        /// <summary> Physical receiving bridge length from tripper car (BSW) to spreader crawler (#3146 Phase 2: 124.6-142.0 m across 2023/2025). </summary>
+        public const double BridgeLengthM = 130.0;
+        /// <summary> Pivot-dependent perpendicular offset of the spreader crawler track from the dump bench rail (#3146 Phase 2: 8-75 m range). </summary>
+        public const double BridgePerpOffsetM = 45.0;
+        /// <summary> Along-rail projection of the <see cref="BridgeLengthM"/> receiving bridge at <see cref="BridgePerpOffsetM"/> perpendicular offset. </summary>
+        public static readonly double BridgeAlongOffsetM =
+            Math.Sqrt(Math.Max(0.0, BridgeLengthM * BridgeLengthM - BridgePerpOffsetM * BridgePerpOffsetM));
         public const double CrestSetbackM = 28.0;
         /// <summary> Maximum traversable terrain slope for a 5,000 t crawler-mounted spreader (degrees). </summary>
         public const double MaxCrawlerSlopeDeg = 7.0;
@@ -271,7 +277,7 @@ namespace LigniteDesktop
             Vector2 leftNormal = new Vector2(-dir.Y, dir.X);
             Vector2 shift = leftNormal * lateralShiftM;
             float sideSign = DumpToRight ? -1f : 1f;
-            Vector2 crawlerOffset = leftNormal * (sideSign * (float)BridgeLengthM);
+            Vector2 crawlerOffset = leftNormal * (sideSign * (float)BridgePerpOffsetM);
             double maxTan = Math.Tan((MaxCrawlerSlopeDeg + 0.5) * Math.PI / 180.0);
             const int probes = 9;
             for (int i = 0; i < probes; ++i) {
@@ -319,7 +325,7 @@ namespace LigniteDesktop
             dir = Vector2.Normalize(dir);
             Vector2 leftNormal = new Vector2(-dir.Y, dir.X);
             Vector2 shift = leftNormal * lateralShiftM;
-            Vector2 crawlerOffset = leftNormal * ((DumpToRight ? -1f : 1f) * (float)BridgeLengthM);
+            Vector2 crawlerOffset = leftNormal * ((DumpToRight ? -1f : 1f) * (float)BridgePerpOffsetM);
             double maxTan = Math.Tan((MaxCrawlerSlopeDeg + 0.5) * Math.PI / 180.0);
             const int probes = 13;
             // the spreader does not need the whole bench level: it needs a usable stretch (slope within the crawler limit on the belt line and the crawler path) that holds its present position
@@ -397,7 +403,7 @@ namespace LigniteDesktop
             dir = Vector2.Normalize(dir);
             Vector2 leftNormal = new Vector2(-dir.Y, dir.X);
             Vector2 shift = leftNormal * lateralShiftM;
-            Vector2 crawlerOffset = leftNormal * ((DumpToRight ? -1f : 1f) * (float)BridgeLengthM);
+            Vector2 crawlerOffset = leftNormal * ((DumpToRight ? -1f : 1f) * (float)BridgePerpOffsetM);
             var belt = new List<Vector2>(); var crawler = new List<Vector2>();
             const int n = 13;
             if (ProfileGradedMoves) {
@@ -409,14 +415,18 @@ namespace LigniteDesktop
                     belt.Add(pb); crawler.Add(pc);
                 }
                 if (_dryRunPause > 0) { --_dryRunPause; return false; }
+                // graded to the same contract the move is judged by (grade limit AND roughness against the chord), on a copy first: the real ground is
+                // graded only when the graded track is usable and its price within the bound, never graded for a move that is then refused (doc 9.14)
+                double bandB = GradeToChord ? 0.4 * SelfBuiltFlatnessM : double.NaN, bandC = GradeToChord ? 0.4 * 1.5 * SelfBuiltFlatnessM : double.NaN;   // the check measures against the chord of any usable sub-stretch: 0.4 of the flatness each side keeps it within 0.8 of the flatness
                 var dryP = store.Clone();
-                TerrainPlanner.GradeProfileLine(dryP, belt, MaxCrawlerSlopeDeg, 8.0, "dumpshift", out double pcb, out double pfb);
-                TerrainPlanner.GradeProfileLine(dryP, crawler, MaxCrawlerSlopeDeg, 12.0, "dumpshift", out double pcc, out double pfc);
+                TerrainPlanner.GradeProfileLine(dryP, belt, MaxCrawlerSlopeDeg, 8.0, "dumpshift", bandB, out double pcb, out double pfb);
+                TerrainPlanner.GradeProfileLine(dryP, crawler, MaxCrawlerSlopeDeg, 12.0, "dumpshift", bandC, out double pcc, out double pfc);
                 double priceP = pcb + pfb + pcc + pfc;
-                if (priceP > MaxShiftEarthworkM3) { _dryRunPause = 600; return false; }
+                if (!(priceP <= MaxShiftEarthworkM3)) { _dryRunPause = 600; ShiftsRefusedByBound++; LastRefusedShiftEarthworkM3 = priceP; return false; }
+                if (GradeToChord && !IsSelfBuiltTrackReady(dryP, dumpBench, lateralShiftM)) { _dryRunPause = 600; ShiftsUnusableAfterGrading++; return false; }
                 LastShiftEarthworkM3 = priceP;
-                touchedTiles.AddRange(TerrainPlanner.GradeProfileLine(store, belt, MaxCrawlerSlopeDeg, 8.0, "dumpshift", out _, out _));
-                touchedTiles.AddRange(TerrainPlanner.GradeProfileLine(store, crawler, MaxCrawlerSlopeDeg, 12.0, "dumpshift", out _, out _));
+                touchedTiles.AddRange(TerrainPlanner.GradeProfileLine(store, belt, MaxCrawlerSlopeDeg, 8.0, "dumpshift", bandB, out _, out _));
+                touchedTiles.AddRange(TerrainPlanner.GradeProfileLine(store, crawler, MaxCrawlerSlopeDeg, 12.0, "dumpshift", bandC, out _, out _));
                 return true;
             }
             double est = 0.0, w = store.WidthMetres, h = store.HeightMetres;
@@ -430,7 +440,7 @@ namespace LigniteDesktop
                     est += dz * (2.0 * 12.0 + dz * TerrainPlanner.EarthworkBatterHperV) * (dumpBench.LengthM / (n - 1));
                 }
             }
-            if (est > MaxShiftEarthworkM3) return false;
+            if (!(est <= MaxShiftEarthworkM3)) { ShiftsRefusedByBound++; LastRefusedShiftEarthworkM3 = est; return false; }   // same counters as the graded path (counted per attempt: this old path has no dry-run pause)
             var zs = Enumerable.Repeat(BenchPlanumZ, n).ToList();
             if (_dryRunPause > 0) { --_dryRunPause; return false; }   // a refused dry run is not repeated every step (about an hour of 6 s steps)
             {
@@ -438,7 +448,7 @@ namespace LigniteDesktop
                 var dry = store.Clone();
                 dry.GradeCorridor(belt, zs, 8.0, TerrainPlanner.EarthworkTanBatter, TerrainPlanner.EarthworkTanBatter, out double cb, out double fb);
                 dry.GradeCorridor(crawler, zs, 12.0, TerrainPlanner.EarthworkTanBatter, TerrainPlanner.EarthworkTanBatter, out double cc, out double fc);
-                if (cb + fb + cc + fc > MaxShiftEarthworkM3) { _dryRunPause = 600; return false; }
+                if (cb + fb + cc + fc > MaxShiftEarthworkM3) { _dryRunPause = 600; ShiftsRefusedByBound++; LastRefusedShiftEarthworkM3 = cb + fb + cc + fc; return false; }
                 LastShiftEarthworkM3 = cb + fb + cc + fc;
             }
             store.EarthworkTag = "dumpshift";
@@ -451,6 +461,16 @@ namespace LigniteDesktop
         public double MaxPlanumDeviationM { get; set; } = 20.0;
         /// <summary> Most earthwork (m3, estimated) one dump bench move may do (named parameter, ASSUMED: no public figure). Bounds the dozer work per move; with 20 m deviation and no bound the moves booked more fill than the mine excavated. </summary>
         public double MaxShiftEarthworkM3 { get; set; } = 400_000.0;
+        /// <summary> Dump bench moves refused because their priced earthwork was above <see cref="MaxShiftEarthworkM3"/>, and the price of the last one (m3, cut + fill). </summary>
+        public int ShiftsRefusedByBound { get; private set; }
+        /// <summary> Dump bench moves refused because the track graded on a copy of the ground was still not usable (the real ground is left as it is). </summary>
+        public int ShiftsUnusableAfterGrading { get; private set; }
+        /// <summary> Doc 9.14: dozers grade a moved track to the roughness contract it is judged by and grade the real ground only for a usable move. False: grade to the grade limit only, on the real ground, even when the move is then refused (before 9.14). </summary>
+        public bool GradeToChord { get; set; } = true;
+        public double LastRefusedShiftEarthworkM3 { get; private set; }
+        /// <summary> R3 (concept doc 9.14): a dump bench move may need at most this many hours of the dump bench crew's dozer work (ASSUMED one 8 h shift; no public figure); <see cref="ShiftEarthworkBoundM3"/> turns it into m3. </summary>
+        public const double MaxShiftDozerHours = 8.0;
+        public static double ShiftEarthworkBoundM3 => MaxShiftDozerHours * DumpBenchEarthworkRateM3PerHour;
 
         /// <summary> I2b: a move that would make the bridge between the BSW and the spreader steeper than the belt limit (plus tolerance) is refused, unless the bridge is already steeper than the new one would be. </summary>
         internal static bool BridgeMoveAllowed(double candSpZ, double candBswZ, double spZ, double bswZ)
@@ -478,7 +498,7 @@ namespace LigniteDesktop
             double W = store.WidthMetres, H = store.HeightMetres;
             Vector2 Bsw(double d) { Vector2 p = a + dir * (float)Math.Clamp(d, 0.0, len); return new Vector2(Math.Clamp(p.X, 20f, (float)W - 20f), Math.Clamp(p.Y, 20f, (float)H - 20f)); }
             double Zb(double d) { Vector2 p = Bsw(d); return store.SampleHeight(p.X, p.Y); }
-            double Zs(double d) { Vector2 p = Bsw(d) + n * (float)BridgeLengthM; return store.SampleHeight(Math.Clamp(p.X, CrestSetbackM, W - CrestSetbackM), Math.Clamp(p.Y, CrestSetbackM, H - CrestSetbackM)); }
+            double Zs(double d) { Vector2 p = Bsw(d) + n * (float)BridgePerpOffsetM; return store.SampleHeight(Math.Clamp(p.X, CrestSetbackM, W - CrestSetbackM), Math.Clamp(p.Y, CrestSetbackM, H - CrestSetbackM)); }
             var zs = new double[9];
             for (int i = 0; i < 9; ++i) zs[i] = Zb(len * i / 8.0);
             Array.Sort(zs);
@@ -527,10 +547,10 @@ namespace LigniteDesktop
             double by = Math.Clamp(candBsw.Y, 20.0, store.HeightMetres - 20.0);
             double candBswZ = store.SampleHeight(bx, by);
 
-            // the spreader's own crawler path (allows Tiefschuettung edge offset without stalling)
+            // the spreader's own crawler path at perpendicular offset BridgePerpOffsetM (consistent with DumpRoomM3, MaxBridgeInclineTan, and shift tracks)
             float sideSign = DumpToRight ? -1f : 1f;
             float dumpNormal = BswHeading + sideSign * MathF.PI * 0.5f;
-            Vector2 candSp = candBsw + new Vector2(MathF.Cos(dumpNormal), MathF.Sin(dumpNormal)) * (float)BridgeLengthM;
+            Vector2 candSp = candBsw + new Vector2(MathF.Cos(dumpNormal), MathF.Sin(dumpNormal)) * (float)BridgePerpOffsetM;
             double sx = Math.Clamp(candSp.X, 20.0, store.WidthMetres - 20.0);
             double sy = Math.Clamp(candSp.Y, 20.0, store.HeightMetres - 20.0);
             double candSpZ = store.SampleHeight(sx, sy);
@@ -547,10 +567,12 @@ namespace LigniteDesktop
             Vector2 dir = ahead - behind;
             BswHeading = dir.LengthSquared() > 1e-4f ? MathF.Atan2(dir.Y, dir.X) : 0f;
 
-            // Spreader stands offset from the BSW rail by BridgeLengthM on the dump side
+            // Live crawler simulation keeps the spreader perpendicular at BridgePerpOffsetM = 45 m
+            // (matching DumpRoomM3, MaxBridgeInclineTan, RefreshBenchPlanum, and shift tracks; avoids bench-end overhang).
+            // Physical BridgeLengthM = 130 m governs bridge incline limits and the initial pivot-angled network layouts.
             float sideSign = DumpToRight ? -1f : 1f;
             float dumpNormal = BswHeading + sideSign * MathF.PI * 0.5f;
-            Pos = BswPos + new Vector2(MathF.Cos(dumpNormal), MathF.Sin(dumpNormal)) * (float)BridgeLengthM;
+            Pos = BswPos + new Vector2(MathF.Cos(dumpNormal), MathF.Sin(dumpNormal)) * (float)BridgePerpOffsetM;
             Yaw = dumpNormal;
 
             if (store != null) {
