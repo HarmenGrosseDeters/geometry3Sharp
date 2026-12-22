@@ -178,7 +178,7 @@ namespace geometry3Sharp.Tests
                 var m = new DMesh3(input);
                 Remesher r = Checked(m, input, edge, true);
                 r.CheckedPasses = false;
-                var region = new Remesher.GuardRegion(m.CachedBounds, 0.1 * edge);
+                var region = new Remesher.GuardRegion();
                 for (int k = 0; k < 4; ++k)
                     region.Add(new AxisAlignedBox3d(new Vector3d(2 * random.NextDouble() - 1, 2 * random.NextDouble() - 1, 3 * random.NextDouble()), 0.1 + 0.2 * random.NextDouble()));
                 r.guardRegion = region;
@@ -218,47 +218,249 @@ namespace geometry3Sharp.Tests
             Assert.Equal(3, Inside(Join(Sphere(Vector3d.Zero, 3), Sphere(Vector3d.Zero, 2, 5, true), Sphere(Vector3d.Zero, 1, 4))));
         }
 
-        // the region: every box that meets one of its boxes meets it, a box farther than a cell from all of them does not
+        // the region: a box meets it exactly if it meets one of its boxes, also for boxes as large as all of them together
         [Fact]
-        public void GuardRegion_IsASupersetOfItsBoxes_ByLessThanACell()
+        public void GuardRegion_IsTheUnionOfItsBoxes()
         {
             var random = new Random(7);
             Vector3d point(double size) => size * new Vector3d(random.NextDouble() - 0.5, random.NextDouble() - 0.5, random.NextDouble() - 0.5);
-            var bounds = new AxisAlignedBox3d(Vector3d.Zero, 5);
-            var region = new Remesher.GuardRegion(bounds, 0.25);
-            Assert.False(region.Meets(bounds));
+            var region = new Remesher.GuardRegion();
+            Assert.True(region.IsEmpty);
+            Assert.False(region.Meets(new AxisAlignedBox3d(Vector3d.Zero, 5)));
             var boxes = new List<AxisAlignedBox3d>();
-            for (int i = 0; i < 12; ++i) {
-                boxes.Add(new AxisAlignedBox3d(point(8), 0.8 * random.NextDouble()));
-                region.Add(boxes[i]);
-            }
             int met = 0, missed = 0;
-            for (int i = 0; i < 20000; ++i) {
-                var q = new AxisAlignedBox3d(point(12), 0.2 * random.NextDouble());
-                AxisAlignedBox3d wide = q;
-                wide.Expand(0.2501);
-                bool any = boxes.Any(b => b.Intersects(q)), near = boxes.Any(b => b.Intersects(wide));
-                bool meets = region.Meets(q);
-                if (any) { met++; Assert.True(meets); }
-                if (!near) { missed++; Assert.False(meets); }
+            for (int round = 0; round < 6; ++round) {
+                for (int i = 0; i < 10; ++i) {
+                    boxes.Add(new AxisAlignedBox3d(point(8), 0.4 * random.NextDouble()));
+                    region.Add(boxes[boxes.Count - 1]);
+                }
+                for (int i = 0; i < 3000; ++i) {
+                    var q = new AxisAlignedBox3d(point(12), (i % 10 == 0 ? 3 : 0.2) * random.NextDouble());
+                    bool any = boxes.Any(b => b.Min.x <= q.Max.x && b.Max.x >= q.Min.x && b.Min.y <= q.Max.y && b.Max.y >= q.Min.y && b.Min.z <= q.Max.z && b.Max.z >= q.Min.z);
+                    Assert.Equal(any, region.Meets(q));
+                    if (any) met++; else missed++;
+                }
             }
-            Assert.True(met > 50 && missed > 1000);
+            Assert.True(met > 500 && missed > 5000, $"{met} {missed}");
+            // closed: a flat box on the face of one of them
+            AxisAlignedBox3d f = boxes[0];
+            Assert.True(region.Meets(new AxisAlignedBox3d(new Vector3d(f.Max.x, f.Min.y, f.Min.z), new Vector3d(f.Max.x, f.Max.y, f.Max.z))));
         }
 
         [Fact]
-        public void GuardRegion_BoxesBeyondItsRange_MeetEverything()
+        public void GuardRegion_BoxThatIsNotFinite_MeetsEverything()
         {
-            var bounds = new AxisAlignedBox3d(Vector3d.Zero, 1);
-            var region = new Remesher.GuardRegion(bounds, 1e-9);        // (cells of 2 / 512, not of the edge length)
-            region.Add(new AxisAlignedBox3d(new Vector3d(0.5, 0.5, 0.5), 0.1));
-            Assert.False(region.Meets(new AxisAlignedBox3d(new Vector3d(-0.5, 0, 0), 0.1)));
-            region.Add(new AxisAlignedBox3d(new Vector3d(1e12, 0, 0), 0.1));
-            Assert.True(region.Meets(new AxisAlignedBox3d(new Vector3d(-0.5, 0, 0), 0.1)));
             foreach (double bad in new[] { double.NaN, double.PositiveInfinity }) {
-                var other = new Remesher.GuardRegion(bounds, 1);
-                other.Add(new AxisAlignedBox3d(Vector3d.Zero, new Vector3d(bad, 1, 1)));
-                Assert.True(other.Meets(new AxisAlignedBox3d(new Vector3d(-0.5, 0, 0), 0.1)));
+                var region = new Remesher.GuardRegion();
+                region.Add(new AxisAlignedBox3d(new Vector3d(5, 5, 5), new Vector3d(bad, 6, 6)));
+                Assert.True(region.Meets(new AxisAlignedBox3d(new Vector3d(-0.5, 0, 0), 0.1)));
             }
+        }
+
+        // coarse triangles that are not parallel to an axis: their boxes are as large as the mesh. The cost of the region must not grow with
+        // the volume of the boxes in edge lengths (as cells of a grid: 0.6 to 7 s and up to 900 MB for one of them)
+        [Fact]
+        public void CoarseRotatedFaces_CostNoMoreThanTheGuardEverywhere()
+        {
+            double edge = 2.0 / 120;
+            DMesh3 input = CubeShell(edge / 16);
+            double[] ms = new double[2];
+            foreach (bool on in new[] { false, true }) {
+                var m = new DMesh3(input);
+                var r = new Remesher(m) { SmoothSpeedT = 0.5, PreventSelfIntersections = true, CheckedPasses = on };
+                r.SetTargetEdgeLength(edge);
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                for (int pass = 0; pass < 4; ++pass) r.BasicRemeshPass();
+                ms[on ? 1 : 0] = sw.Elapsed.TotalMilliseconds;
+                if (on) {
+                    Assert.True(r.PassesRepeated > 0);
+                    Assert.False(MeshRepairMetrics.HasSelfIntersections(m));
+                }
+            }
+            Assert.True(ms[1] < 10 * ms[0] + 1000, $"{ms[1]} ms, with the guard everywhere {ms[0]} ms");       // (with the grid of cells: 45 s)
+        }
+
+        // a cube of side 2 and the same one smaller by the wall and reversed inside it, 24 triangles, turned by 40 degrees about (1, 2, 3)
+        static DMesh3 CubeShell(double wall)
+        {
+            DMesh3 cube(double half) { var gen = new TrivialBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(half, half, half)) }; gen.Generate(); return gen.MakeDMesh(); }
+            DMesh3 inner = cube(1 - wall);
+            inner.ReverseOrientation();
+            DMesh3 m = Join(cube(1), inner);
+            MeshTransforms.Rotate(m, Vector3d.Zero, new Quaterniond(new Vector3d(1, 2, 3).Normalized, 40));
+            Assert.True(m.IsClosed());
+            return m;
+        }
+
+        // the inner part touches the outer one at a vertex they share: that vertex is on both and decides nothing
+        static DMesh3 TouchingParts()
+        {
+            DMesh3 outer = Sphere(Vector3d.Zero, 3, 12), inner = Sphere(Vector3d.Zero, 1.2, 10);
+            var m = new DMesh3();
+            foreach (int v in outer.VertexIndices()) m.AppendVertex(outer.GetVertex(v));
+            Vector3d pole = outer.GetVertex(outer.VertexIndices().OrderByDescending(v => outer.GetVertex(v).x).First());
+            int shared = outer.VertexIndices().OrderByDescending(v => outer.GetVertex(v).x).First();
+            int tip = inner.VertexIndices().OrderByDescending(v => inner.GetVertex(v).Dot(pole)).First();
+            var map = inner.VertexIndices().ToDictionary(v => v, v => v == tip ? shared : m.AppendVertex(inner.GetVertex(v)));
+            // (the triangles at the shared vertex first)
+            foreach (int t in inner.TriangleIndices().OrderBy(t => inner.GetTriangle(t).a == tip ? 0 : 1)) {
+                Index3i q = inner.GetTriangle(t);
+                m.AppendTriangle(map[q.a], map[q.b], map[q.c]);
+            }
+            foreach (int t in outer.TriangleIndices()) m.AppendTriangle(outer.GetTriangle(t));
+            Assert.Equal(outer.TriangleCount + inner.TriangleCount, m.TriangleCount);
+            return m;
+        }
+
+        [Fact]
+        public void PartsThatShareAVertex_AreRemeshed()
+        {
+            DMesh3 touching = TouchingParts(), tube = RemesherSafePresetTests.Tube(16, 4, 1, 0.05, 3);
+            Assert.False(MeshRepairMetrics.HasSelfIntersections(touching));
+            Assert.Equal(1, Inside(touching));
+            MeshTransforms.Translate(tube, new Vector3d(10, 0, 0));
+            DMesh3 input = Join(touching, tube), m = new DMesh3(input);
+            Remesher r = Checked(m, input, 0.8, true);
+            RemesherSafePresetTests.Run(r, false);
+            Assert.True(r.PassesRepeated > 0);
+            Assert.Equal(0, r.InvertingPassesRejected);
+            Assert.True(2 * m.TriangleCount < input.TriangleCount, $"{input.TriangleCount} to {m.TriangleCount}");
+            Assert.False(MeshRepairMetrics.HasSelfIntersections(m));
+        }
+
+        // every vertex of the inner part is one of the outer part too: the middle of a triangle decides
+        [Fact]
+        public void ShellNesting_AllVerticesShared()
+        {
+            var m = new DMesh3();
+            double[][] p = { new double[] { 0, 0, 0 }, new double[] { 1, 0, 0 }, new double[] { 0, 1, 0 }, new double[] { 0, 0, 1 }, new double[] { -9, -9, -9 }, new double[] { 9, -9, -9 }, new double[] { 0, 9, -9 }, new double[] { 0, 0, 9 } };
+            foreach (double[] q in p) m.AppendVertex(new Vector3d(q));
+            void tet(int a, int b, int c, int d) { m.AppendTriangle(a, c, b); m.AppendTriangle(a, b, d); m.AppendTriangle(b, c, d); m.AppendTriangle(c, a, d); }
+            tet(0, 1, 2, 3);
+            // the outer one: the large tetrahedron, joined to each of the four vertices by a thin cone from one of its faces
+            int[][] faces = { new[] { 4, 6, 5 }, new[] { 4, 5, 7 }, new[] { 5, 6, 7 }, new[] { 6, 4, 7 } };
+            int[] tipOf = { 0, 3, 1, 2 };
+            for (int f = 0; f < 4; ++f) {
+                Vector3d a = m.GetVertex(faces[f][0]), b = m.GetVertex(faces[f][1]), c = m.GetVertex(faces[f][2]), mid = (a + b + c) / 3;
+                int[] ring = faces[f].Select(v => m.AppendVertex(mid + 0.5 * (m.GetVertex(v) - mid))).ToArray();
+                for (int k = 0; k < 3; ++k) {
+                    int l = (k + 1) % 3;
+                    m.AppendTriangle(faces[f][k], faces[f][l], ring[l]); m.AppendTriangle(faces[f][k], ring[l], ring[k]);
+                    m.AppendTriangle(ring[k], ring[l], tipOf[f]);
+                }
+            }
+            Assert.Equal(2, Parts(m));
+            Assert.False(MeshRepairMetrics.HasSelfIntersections(m));
+            foreach (DMesh3 r in Turned(m)) Assert.Equal(1, Inside(r));
+        }
+
+        // (at a shared vertex the ray starts on one or the other side of it, depending on the direction)
+        static IEnumerable<DMesh3> Turned(DMesh3 m)
+        {
+            var random = new Random(11);
+            for (int k = 0; k < 40; ++k) {
+                var r = new DMesh3(m);
+                MeshTransforms.Rotate(r, Vector3d.Zero, new Quaterniond(new Vector3d(random.NextDouble() - 0.5, random.NextDouble() - 0.5, random.NextDouble() - 0.5).Normalized, 360 * random.NextDouble()));
+                yield return r;
+            }
+        }
+
+        [Fact]
+        public void ShellNesting_SharedVertex_DecidesNothing()
+        {
+            DMesh3 input = TouchingParts(), swapped = new DMesh3();
+            foreach (int v in input.VertexIndices()) swapped.AppendVertex(input.GetVertex(v));
+            int inner = Sphere(Vector3d.Zero, 1.2, 10).TriangleCount;       // (now the outer part first, and the inner one again from the shared vertex)
+            foreach (int t in input.TriangleIndices().OrderBy(t => t < inner ? 1 : 0)) swapped.AppendTriangle(input.GetTriangle(t));
+            foreach (DMesh3 m in Turned(input).Concat(Turned(swapped))) Assert.Equal(1, Inside(m));
+        }
+
+        // a triangle of zero area along the ray counts for nothing: a box behind another one, with such a triangle on the edge the ray runs into
+        [Fact]
+        public void ShellNesting_NeedleAlongTheRay()
+        {
+            DMesh3 box(double x) { var gen = new TrivialBox3Generator { Box = new Box3d(new Vector3d(x, 0, 0), new Vector3d(0.5, 0.5, 0.5)) }; gen.Generate(); return gen.MakeDMesh(); }
+            DMesh3 near = box(-1), far = box(1);
+            int e = far.EdgeIndices().First(i => { Vector3d d = far.GetVertex(far.GetEdgeV(i).a) - far.GetVertex(far.GetEdgeV(i).b); return d.y == 0 && d.z == 0; });
+            Index2i ev = far.GetEdgeV(e), et = far.GetEdgeT(e);
+            int other = far.GetEdgeOpposingV(e).a;
+            Index3i old = far.GetTriangle(et.a);
+            // [a b other] becomes [a m other], [m b other], and the needle [a b m]
+            far.RemoveTriangle(et.a, false);
+            int mid = far.AppendVertex(0.5 * (far.GetVertex(ev.a) + far.GetVertex(ev.b)));
+            int a = old.a == other ? old.b : old.b == other ? old.c : old.a, b = old.a == other ? old.c : old.b == other ? old.a : old.b;
+            Assert.True(far.AppendTriangle(a, mid, other) >= 0 && far.AppendTriangle(mid, b, other) >= 0 && far.AppendTriangle(a, b, mid) >= 0);
+            Assert.True(far.IsClosed());
+            Vector3d line = far.GetVertex(ev.a);
+            // (the first triangle of the near box starts on the line of the needle)
+            var turned = new DMesh3();
+            foreach (int v in near.VertexIndices()) turned.AppendVertex(near.GetVertex(v));
+            int start = near.TriangleIndices().First(t => near.GetTriangle(t).array.Any(v => near.GetVertex(v).y == line.y && near.GetVertex(v).z == line.z));
+            Index3i first = near.GetTriangle(start);
+            while (!(near.GetVertex(first.a).y == line.y && near.GetVertex(first.a).z == line.z)) first = new Index3i(first.b, first.c, first.a);
+            turned.AppendTriangle(first);
+            foreach (int t in near.TriangleIndices().Where(t => t != start)) turned.AppendTriangle(near.GetTriangle(t));
+            Assert.Equal(near.TriangleCount, turned.TriangleCount);
+            Assert.Equal(2, Inside(Join(turned, far, Sphere(Vector3d.Zero, 5))));
+        }
+
+        // rays of ShellNesting through edges and vertices, on grids of boxes: against the boxes themselves
+        [Fact]
+        public void ShellNesting_RaysThroughEdgesAndVertices()
+        {
+            var random = new Random(5);
+            for (int trial = 0; trial < 60; ++trial) {
+                var boxes = new List<AxisAlignedBox3d>();
+                while (boxes.Count < 8) {
+                    var lo = new Vector3d(random.Next(9), random.Next(9), random.Next(9));
+                    var box = new AxisAlignedBox3d(lo, lo + new Vector3d(2 * random.Next(1, 5), 2 * random.Next(1, 5), 2 * random.Next(1, 5)));
+                    // apart, or strictly inside one another
+                    bool within(AxisAlignedBox3d i, AxisAlignedBox3d o) => i.Min.x > o.Min.x && i.Min.y > o.Min.y && i.Min.z > o.Min.z && i.Max.x < o.Max.x && i.Max.y < o.Max.y && i.Max.z < o.Max.z;
+                    bool apart(AxisAlignedBox3d i, AxisAlignedBox3d o) => i.Min.x > o.Max.x || i.Min.y > o.Max.y || i.Min.z > o.Max.z || i.Max.x < o.Min.x || i.Max.y < o.Min.y || i.Max.z < o.Min.z;
+                    if (boxes.All(o => within(box, o) || within(o, box) || apart(box, o)))
+                        boxes.Add(box);
+                }
+                DMesh3 m = Join(boxes.Select((b, i) => {
+                    var gen = new GridBox3Generator { Box = new Box3d(b), EdgeVertices = 3 };
+                    gen.Generate();
+                    DMesh3 x = gen.MakeDMesh();
+                    if (i % 2 == 1) x.ReverseOrientation();
+                    return x;
+                }).ToArray());
+                int expected = boxes.Sum(i => boxes.Count(o => i.Min.x > o.Min.x && i.Min.y > o.Min.y && i.Min.z > o.Min.z && i.Max.x < o.Max.x && i.Max.y < o.Max.y && i.Max.z < o.Max.z));
+                Assert.Equal(expected, Inside(m));
+            }
+        }
+
+        // many cavities: one traversal per part, not one loop over the outer part for each (1000 cavities, 208000 triangles: 11 s so)
+        [Fact]
+        public void ShellNesting_ManyCavities_CostsAboutACrossingTest()
+        {
+            var parts = new List<DMesh3> { Sphere(Vector3d.Zero, 20, 100) };
+            for (int i = 0; i < 1000; ++i)
+                parts.Add(Sphere(new Vector3d(2 * (i % 10) - 9, 2 * (i / 10 % 10) - 9, 2 * (i / 100) - 9), 0.6, 5, true));
+            DMesh3 m = Join(parts.ToArray());
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            ShellNesting nesting = ShellNesting.Of(m);
+            Assert.True(nesting.SameAs(ShellNesting.Of(m), null));
+            double ms = sw.Elapsed.TotalMilliseconds;
+            Assert.Equal(1000, nesting.PairCount);
+            Assert.True(ms < 3000, $"{ms} ms for {m.TriangleCount} triangles");
+        }
+
+        // the caller moves the part out of the hollow between two passes: the next pass compares with that, not with the state after the pass before
+        [Fact]
+        public void PartMovedByTheCallerBetweenPasses_IsTheNewState()
+        {
+            DMesh3 m = Join(Sphere(Vector3d.Zero, 3), Sphere(Vector3d.Zero, 0.5, 4));
+            int[] inner = m.VertexIndices().Where(v => m.GetVertex(v).Length < 1).ToArray();
+            Remesher r = Mover(m, v => v + new Vector3d(0, 1, 0));
+            r.BasicRemeshPass();
+            foreach (int v in inner) m.SetVertex(v, m.GetVertex(v) + new Vector3d(10, 0, 0));
+            double y = m.GetVertex(inner[0]).y;
+            r.BasicRemeshPass();
+            Assert.Equal(0, r.PassesRepeated + r.InvertingPassesRejected);
+            Assert.Equal(y + 1, m.GetVertex(inner[0]).y, 12);
         }
 
         // two open sheets at a distance of 1/16 of the edge length, a folded tube wall beside a far box, a small cavity in a ball
