@@ -140,7 +140,7 @@ static class Program
                 var rep = new MeshRobustRepair(new DMesh3(i == 0 ? A : B)) { RawInputReference = path == "repair_raw", MeasureResultVolumeIoU = true };
                 bool ok = false;
                 try { ok = rep.Apply(); } catch (Exception e) { row["exception"] = e.GetType().Name; }
-                row["repair_" + "AB"[i]] = ok ? rep.ResultPath.ToString() : "refused: " + rep.ResultReason;
+                row["repair_" + "AB"[i]] = ok ? rep.ResultPath + (rep.AcceptedAsGiven ? " as given" : "") : "refused: " + rep.ResultReason;
                 if (ok) r[i] = rep.Mesh;
                 if (ok && !double.IsNaN(rep.ResultVolumeIoU)) row["iou_" + "AB"[i]] = Math.Round(rep.ResultVolumeIoU, 5);      // (what the repair itself could say about its result)
             }
