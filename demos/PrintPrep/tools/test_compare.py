@@ -88,6 +88,10 @@ class Report(unittest.TestCase):
         self.assertIn("not_clean (self-intersections) 1", text)
         self.assertIn("0 of 1 right", text)
 
+    def test_meshfix_counts_with_its_best_way(self):
+        rows = [{"set": "a", "model": "1", "tool": t, "reason": r} for t, r in (("meshfix", "not_clean"), ("meshfix from file", "too_thin"), ("meshlab", ""))]
+        self.assertEqual([r["reason"] for r in c.best_meshfix(rows)], ["not_clean", "too_thin", "", "too_thin"])
+
     def test_a_wrong_canary_fails(self):
         self.assertEqual(self.report("")[0], 1)
 

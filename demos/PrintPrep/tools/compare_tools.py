@@ -245,7 +245,7 @@ def slicer(source, folder, timeout):
                "--display-pixels-x", "480", "--display-pixels-y", "480", "--bed-shape", f"0x0,{side:g}x0,{side:g}x{side:g},0x{side:g}",
                "--max-print-height", "400", "--layer-height", f"{layer:g}", "--initial-layer-height", f"{layer:g}", "--supports-enable=0", "--pad-enable=0",
                "--elefant-foot-compensation", "0", "--faded-layers", "3", "-o", out, stl]
-    done = timed(command, timeout)
+    done = timed(command, timeout, folder)
     if not done["ok"] or not os.path.exists(out):
         return {**done, "ok": False, "reason": done.get("reason") or "no layers"}
     with zipfile.ZipFile(out) as z:
@@ -259,10 +259,11 @@ def slicer(source, folder, timeout):
 
 # --- the run --------------------------------------------------------------------------------------------------------------------------------
 
-def timed(command, timeout):
+def timed(command, timeout, folder):
+    """In `folder`: fTetWild leaves files where it runs."""
     before, start = resource.getrusage(resource.RUSAGE_CHILDREN), time.perf_counter()
     try:
-        p = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
+        p = subprocess.run(command, capture_output=True, text=True, timeout=timeout, cwd=folder)
     except subprocess.TimeoutExpired:
         return {"ok": False, "reason": "timeout", "wall": timeout}
     after = resource.getrusage(resource.RUSAGE_CHILDREN)
@@ -298,6 +299,7 @@ def run(a):
     for part in a.sets.split(";"):
         name, _, ids = part.partition("=")
         cases += [(name, i, i) for i in ids.replace(" ", "").split(",") if i]
+    a.cli, a.meshes = os.path.abspath(a.cli), os.path.abspath(a.meshes)
     here = [sys.executable, os.path.abspath(__file__), "tool"]
     with open(a.out, "w") as out:
         for group, model, file_id in cases:
@@ -317,14 +319,14 @@ def run(a):
                 if name == SLICER:
                     row = slicer(source, folder, a.timeout)
                 else:
-                    row = timed([a.cli, "compare", "run", OURS[name], source, result] if name in OURS else [*here, name, source, result], a.timeout)
+                    row = timed([a.cli, "compare", "run", OURS[name], source, result] if name in OURS else [*here, name, source, result], a.timeout, folder)
                     message = row.pop("note", "")
                     if name == "printprep prepare":
                         # judged inside, at the size and place it was brought to
                         row["reason"] = row.get("reason") or ("" if row["ok"] else "refused")
                         row["scaled"] = "Scaled up" in message
                     elif row["ok"] and (written := next((p for p in (result, result + ".stl") if os.path.exists(p)), None)):
-                        judged = timed([a.cli, "compare", "judge", source, written], 900)
+                        judged = timed([a.cli, "compare", "judge", source, written], 900, folder)
                         row.update({k: judged[k] for k in ("Reason", "NotClean", "Triangles", "Kept", "KeptFine", "VisibleKept", "NearInput", "ThinArea") if k in judged})
                         row["reason"] = row.pop("Reason", "not judged")
                     else:
@@ -336,9 +338,20 @@ def run(a):
             shutil.rmtree(folder)
 
 
+def best_meshfix(rows):
+    """One more row per file: the best of the ways MeshFix was called, so that no call of ours counts against it."""
+    order = ["", "hidden_lost", "too_thin", "large_cap", "shape_added", "detail_lost", "shape_lost"]
+    out = []
+    for group, model in dict.fromkeys((r["set"], r["model"]) for r in rows):
+        ways = [r for r in rows if (r["set"], r["model"]) == (group, model) and r["tool"].startswith("meshfix")]
+        if ways:
+            out.append({**min(ways, key=lambda r: order.index(r["reason"]) if r["reason"] in order else len(order)), "tool": "MeshFix, best of its ways"})
+    return rows + out
+
+
 def report(path):
     with open(path) as file:
-        rows = [json.loads(line) for line in file]
+        rows = best_meshfix([json.loads(line) for line in file])
     print("Counts per tool. *Right shape*: closed, clean, and nothing lost or added (thin walls or surface hidden inside may be left). *Printable*: also thick enough, "
           "surface hidden inside does not count. A *large cap* closes an open file with much surface that is not in it: right for a missing side, wrong for a sheet.\n")
     for group in dict.fromkeys(r["set"] for r in rows):
