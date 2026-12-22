@@ -46,6 +46,10 @@ namespace geometry3Sharp.Tests
             Assert.False(op.Compute());
             Assert.Equal(MeshMiteredOffset.OffsetStatus.BudgetExceeded, op.Status);
             Assert.EndsWith(MeshMiteredOffset.RoundedOffsetAdvice, op.Error);
+            // (MeshOffset refuses open sheets: no advice for DoubleSided)
+            op.Mode = MeshMiteredOffset.OffsetModes.DoubleSided;
+            Assert.False(op.Compute());
+            Assert.DoesNotContain("MeshOffset", op.Error);
         }
     }
 }

@@ -61,7 +61,7 @@ per-face cell of a smooth closed `DoubleSided` region whose walls cancel exactly
   neighbouring pieces meet only up to the rounding of the input. Everything in P1 and P2 exists to make neighbours agree
   bit for bit (one plane per patch, one function per plane point, identical triangulation of shared walls), and the exact
   cancellation of bit-identical opposite triangles (P3) removes the shared walls before the boolean sees them.
-- **Safety net.** Rounding is verified and repaired (P4), the result must keep every vertex between `0.9 d` and about
+- **Safety net.** Rounding is verified and repaired (P4), the result must keep every vertex between `0.99 d` and about
   `1.05 sqrt(3) MiterLimit d` from the input (P5), and the whole result must be a clean solid. Otherwise the call refuses.
 
 ### 0.3 The output specification
@@ -77,7 +77,7 @@ For a closed, positively oriented input `M` with the offset distance `d > 0`:
 What the output guarantees when `Status = Success` and `SafeRounding` is on: closed, 2-manifold except counted exact
 contacts, positively oriented, no crossing self-intersection, no degenerate triangle (area below `1e-12` of the squared diagonal).
 `MeshRobustRepair.NotCleanReason` is empty except for exact touching contacts, which are counted in `Contacts` and accepted
-(`is_pure_contacts_only`). Every vertex lies between `0.9 d` and the upper bound from the nearest input point.
+(`is_pure_contacts_only`). Every vertex lies between `0.99 d` and the upper bound from the nearest input point.
 
 What it does not guarantee: the triangulation (it depends on the input order and on the frame, see P0 and #2764); the exact
 distance of every vertex (only the window); that the surface is the exact offset where the repair moved a vertex (at most
@@ -348,7 +348,7 @@ if refused with RoundingNotClean and d < SmallOffsetLimit (1e-4 of the diagonal)
 
 - The repair is chaotic in its edit order; the leftover is 1 to 5 degenerate triangles at distance `d` at convex or flat input edges ([run] #2363 comment 7725700669: all 7 cases analysed end in that leftover; none of the 22 refusals involved the fast path). A bound factor above 1 on the drift bound rescued 4 to 5 of 14 refusals but created 1 to 4 new ones at 1.01 to 1.1 and none at 1.5 (not monotone, [run] #2641 comment 7783461052): the repair is not a function of the bound alone.
 - The retry (opt-in): [run] 26 of 40 qualifying refusals rescued, 0 bad, 1708 earlier successes with identical triangle counts (step-0 probe, #2641 comment 7795004681; not a mesh hash); library control, retry on (run 49976069007) against off (50017544890), #2641 comment 7807338616: non-budget flips 24 to 11, non-budget refusals 88 to 62, 26 control refusals became successes, none the other way; one rescued case took 2.34 times the time (waived by the owner; #2641 comments 7800995619, 7803040630). Every boolean keeps a copy of its mesh from before the repair while `RepairRetryOrders > 0`.
-- Classes outside the retry: more than 5 degenerate triangles left; a vertex below `0.9 d` (P5); pair-test budget stops (the 12 merged-front prism pairs need 5.0 to 8.1 million tests, [run] #2763 and PR 2891).
+- Classes outside the retry: more than 5 degenerate triangles left; a vertex below `0.99 d` (P5); pair-test budget stops (the 12 merged-front prism pairs need 5.0 to 8.1 million tests, [run] #2763 and PR 2891).
 
 **Decisions and dropped ideas**
 
@@ -370,7 +370,7 @@ if refused with RoundingNotClean and d < SmallOffsetLimit (1e-4 of the diagonal)
 ```
 verify_result_distances(result, input): for every vertex, dist = distance to the input surface; slack = 64 ulp of the coordinate scale
     dist > MiterLimit sqrt(3) 1.05 d + slack          -> Failed (too far)
-    dist < 0.90 d - slack                              -> Failed (too near), unless DoubleSided and the vertex is within 1.10 d + slack of a boundary edge (segment BVH)
+    dist < 0.99 d - slack                              -> Failed (too near), unless DoubleSided and the vertex is within 1.10 d + slack of a boundary edge (segment BVH)
     a failure after thin_rim_corner_lost is reported as ThinBladeRefusal
 try_simplify_coplanar_faces (if SimplifyFlatRegions): CoplanarSimplifier on a work budget; the candidate is checked (closed, clean when SafeRounding, volume, distance window);
     a localized self-intersection locks the pairs' vertices and retries up to 2 times, bailing out above FinalCheckPairCap pairs; else the unsimplified result stays
@@ -382,12 +382,12 @@ compute_once, before P6: an empty result is Empty for Inward, Failed for Outward
 
 **Invariants after the phase**
 
-- Distance window (`verify_result_distances`): every vertex lies between `0.90 d` and `MiterLimit * sqrt(3) * 1.05 * d` from the input surface (`DoubleSided`: a vertex within `1.10 d` of any open boundary edge is exempt from the lower bound only, via a segment BVH of the boundary edges). A `0.90` to `1.0 d` notch passes silently; a `0.99 d` bound is an owner decision ([run] #2740 comment 7783594891: 3285 successes had minimum `0.998 d`).
+- Distance window (`verify_result_distances`): every vertex lies between `0.99 d` and `MiterLimit * sqrt(3) * 1.05 * d` from the input surface (`DoubleSided`: a vertex within `1.10 d` of any open boundary edge is exempt from the lower bound only, via a segment BVH of the boundary edges). The bound was `0.90 d` until #2740 (owner 2026-12-21): a `0.93 d` notch passed.
 - Simplification (`try_simplify_coplanar_faces`, `CoplanarSimplifier`, #2080): flat patches get one fixed plane from their largest non-sliver triangle; redundant interior and straight-crease vertices are removed with exact 2D `Orient2d` and `InCircle`; seams, boundary edges, non-manifold edges and contacts are locked. The candidate must be closed, clean, volume-consistent and inside the window; localized self-intersections lock the offending 1-rings and retry up to two times (#2345, #2416), else roll back to the unsimplified result.
 
 **Failure modes**
 
-- A result vertex far below `0.9 d`: a membrane or notch left by P2 (`0 d` at an input crease, #2579; `0.5 d` knife edges, #2363 cause 3; thin blades, #2062; `0.03 d` on the terrain block, #2979). With a lost thin-blade rim corner the message is replaced by `ThinBladeRefusal`.
+- A result vertex far below `0.99 d`: a membrane or notch left by P2 (`0 d` at an input crease, #2579; `0.5 d` knife edges, #2363 cause 3; thin blades, #2062; `0.03 d` on the terrain block, #2979). With a lost thin-blade rim corner the message is replaced by `ThinBladeRefusal`.
 - Before #2416 (merged 2026-12-08), sub-ulp origin shifts flipped whether a few localized triangles crossed a fold in the simplifier's candidate, and the triangle count changed up to 4.7 times on one case (#2345, [doc] strategy note).
 
 **Decisions and dropped ideas**

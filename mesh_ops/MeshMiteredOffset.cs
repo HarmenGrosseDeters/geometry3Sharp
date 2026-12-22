@@ -344,8 +344,9 @@ namespace gs
             Result = null;
             Status = status;
             Error = error ?? "";
-            // a valid request the operation cannot do: name the other offset (advice only, nothing switches to it)
-            if (status == OffsetStatus.Failed || status == OffsetStatus.BudgetExceeded)
+            // a valid request the operation cannot do: name the other offset (advice only, nothing switches to it; not for DoubleSided,
+            // whose open sheets MeshOffset refuses)
+            if ((status == OffsetStatus.Failed || status == OffsetStatus.BudgetExceeded) && Mode != OffsetModes.DoubleSided)
                 Error += RoundedOffsetAdvice;
             return status;
         }

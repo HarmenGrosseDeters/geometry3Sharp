@@ -165,7 +165,7 @@ namespace geometry3Sharp.Tests
             var refused = new MeshMiteredOffset { Mesh = thin, Mode = mode, Distance = 0.05, ConvexInsetEnabled = false };
             Assert.False(refused.Compute());
             Assert.Equal(MeshMiteredOffset.OffsetStatus.Failed, refused.Status);
-            Assert.Equal(ThinBladeRefusalText + MeshMiteredOffset.RoundedOffsetAdvice, refused.Error);
+            Assert.Equal(ThinBladeRefusalText + (mode == MeshMiteredOffset.OffsetModes.DoubleSided ? "" : MeshMiteredOffset.RoundedOffsetAdvice), refused.Error);
         }
 
         // a wedge prism whose straight tip has an extra vertex in its middle (a subdivided knife edge, common in CAD tessellation): the tip edge from (0,0,0) to (0,0,1) with a vertex at
