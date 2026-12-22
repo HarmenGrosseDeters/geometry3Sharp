@@ -80,9 +80,8 @@ namespace gs
                 bool insert = false;
                 int which = 0;
                 long t0 = Stopwatch.GetTimestamp();
-                double tPassage = passage_entry(c, i, from, to);
-                bool crossing = false;
-                if (tPassage == -1) steinerPoint = Vector3d.Zero;   // (the edge keeps alpha from the input: it cannot reach the offset surface)
+                bool open = keeps_alpha(c, i, from, to), crossing = false;
+                if (open) steinerPoint = Vector3d.Zero;     // (alpha > 2 * offset: the edge cannot reach the offset surface)
                 else crossing = rule_intersection(from, to, out steinerPoint);
                 long t1 = Stopwatch.GetTimestamp();
                 ticksIntersection += t1 - t0;
@@ -97,7 +96,7 @@ namespace gs
                         rejected++; rejected2++;
                         continue;       // keep the cell: the facet stays on the result
                     }
-                } else if (narrow_passage(c, i, from, to, tPassage, out steinerPoint)) {
+                } else if (!open && narrow_passage(c, i, from, to, out steinerPoint)) {
                     // (a gap: only when no other gate is left)
                     if (key > 0) { postponedGates++; gates.Push(-1 / key, c, i, stampC); continue; }
                     insert = true; which = RulePassage;
@@ -549,11 +548,9 @@ namespace gs
                 dual_edge(c, i, out from, out to);
             }
             long t0 = Stopwatch.GetTimestamp();
-            double tPassage = passage_entry(c, i, from, to);
-            bool crossing = false;
+            bool open = keeps_alpha(c, i, from, to), crossing = false;
             Vector3d p = Vector3d.Zero;
-            if (tPassage != -1)     // (-1: the edge keeps alpha from the input: it cannot reach the offset surface)
-                crossing = rule_intersection(from, to, out p);
+            if (!open) crossing = rule_intersection(from, to, out p);       // (open: as in the serial loop)
             long t1 = Stopwatch.GetTimestamp();
             g.TicksIntersection = t1 - t0;
             bool touching = !crossing && cell_touches_input(c, g);
@@ -564,7 +561,7 @@ namespace gs
                 g.Which = 2;
                 if (!rule_projection(c, i, to, out p, g)) { g.Kind = GateRejected; return; }
                 g.Kind = GateInsert;
-            } else if (narrow_passage(c, i, from, to, tPassage, out p)) {
+            } else if (!open && narrow_passage(c, i, from, to, out p)) {
                 // (a gap: only when no other gate is left)
                 if (g.Key > 0) { g.Kind = GateRequeue; g.NewKey = -1 / g.Key; return; }
                 g.Kind = GateInsert; g.Which = RulePassage;
@@ -583,17 +580,14 @@ namespace gs
         // RoundGate.Which / the `which` of insert_steiner: 1 and 2 are the paper's rules, 3 the pinch points, 4 the quality points
         const int RulePassage = 5;
 
-        const double NoPassageTest = -2;
-
-        // the first parameter of the dual edge from -> to at most alpha from the input, -1: none, NoPassageTest: the guard does not apply.
-        // Asked before rule 1: most carved gates keep alpha from the input, and then need no query for the offset surface (alpha > 2 * offset)
-        double passage_entry(int c, int i, Vector3d from, Vector3d to)
+        // the guard applies and the whole dual edge from -> to keeps alpha from the input. Most carved gates do; the query replaces that of rule 1
+        bool keeps_alpha(int c, int i, Vector3d from, Vector3d to)
         {
-            if (!GuardNarrowPassages) return NoPassageTest;
+            if (!GuardNarrowPassages) return false;
             double r = alpha_at(c, i);
-            if (!(r > 2 * offset)) return NoPassageTest;
-            double t = oracle.FirstEntry(from, to, r, true);
-            return t >= 0 ? t : -1;
+            if (!(r > 2 * offset) || oracle.ComesWithin(from, to, r)) return false;
+            PassageTestF?.Invoke(from, to, false, Vector3d.Zero);
+            return true;
         }
 
         // Phi(f) is the clearance against the vertices inserted so far, not against the input: a gate can be larger than alpha
@@ -603,14 +597,20 @@ namespace gs
         // that ends with alpha of clearance again has passed a gap narrower than the ball: a leak, unless the space behind it is
         // open to the ball anyway. So it is postponed until no other gate is left (key -1 / Phi, below all others). What is still
         // a gate then is stopped: the point p of the offset surface at the first place m of the edge at most alpha from the input is
-        // inserted (t: its parameter). p is at most alpha - offset from m, and the ball around m through the facet is empty and larger
+        // inserted. p is at most alpha - offset from m, and the ball around m through the facet is empty and larger
         // than alpha: p lies at least offset inside it, so the facet is destroyed, and the separation min(offset, alpha - offset)
         // and the termination (the paper's Lemma 2) hold. docs/design/ALPHA_WRAP_PAPER_NOTES.md section 9.
-        bool narrow_passage(int c, int i, Vector3d from, Vector3d to, double t, out Vector3d p)
+        bool narrow_passage(int c, int i, Vector3d from, Vector3d to, out Vector3d p)
         {
             p = Vector3d.Zero;
-            if (t == NoPassageTest) return false;
-            bool stop = t >= 0 && oracle.Distance(to) >= alpha_at(c, i) && project_to_offset(c, i, from + t * (to - from), out p);
+            if (!GuardNarrowPassages) return false;
+            double r = alpha_at(c, i);
+            if (!(r > 2 * offset)) return false;
+            bool stop = false;
+            if (!oracle.IsCloserThan(to, r)) {
+                double t = oracle.FirstEntry(from, to, r, true);
+                stop = t >= 0 && project_to_offset(c, i, from + t * (to - from), out p);
+            }
             PassageTestF?.Invoke(from, to, stop, p);
             return stop;
         }

@@ -458,6 +458,26 @@ namespace gs
             return Math.Sqrt(DistanceSquared(p, out q));
         }
 
+        /// <summary> DistanceSquared(p) &lt; r * r, without searching the closest point: the first primitive closer than r ends the query </summary>
+        internal bool IsCloserThan(Vector3d p, double r)
+        {
+            return kind.Length > 0 && closer_rec(0, p, r * r);
+        }
+
+        bool closer_rec(int node, Vector3d p, double r2)
+        {
+            if (nd[node].Count > 0) {
+                int end = nd[node].Start + nd[node].Count;
+                for (int k = nd[node].Start; k < end; ++k)
+                    if (closest_on_primitive(order[k], p).DistanceSquared(p) < r2) return true;
+                return false;
+            }
+            int c0 = nd[node].Start, c1 = c0 + 1;
+            double d0 = box_dist_sqr(c0, p), d1 = box_dist_sqr(c1, p);
+            if (d1 < d0) { int t = c0; c0 = c1; c1 = t; double td = d0; d0 = d1; d1 = td; }
+            return (d0 < r2 && closer_rec(c0, p, r2)) || (d1 < r2 && closer_rec(c1, p, r2));
+        }
+
         void closest_rec(int node, Vector3d p, ref double best, ref Vector3d closest)
         {
             if (nd[node].Count > 0) {
@@ -1002,6 +1022,27 @@ namespace gs
         }
 
         /// <summary>
+        /// Does the segment a, b come within r of the input? FirstEntry(a, b, r) &gt;= 0, but the first primitive found ends the query.
+        /// (True for a segment that touches at its end up to the rounding of the box tests, where FirstEntry can still say no; false is exact)
+        /// </summary>
+        internal bool ComesWithin(Vector3d a, Vector3d b, double r)
+        {
+            if (kind.Length == 0)
+                return false;
+            Vector3d d = b - a;
+            if (!can_use_fast_entry(a, b, d, r, out double qMax, out double discBand, out double globalProjBand))
+                return FirstEntry(a, b, r) >= 0;
+            SegFast sg = new SegFast(a, d, r, r + BoxSlackFactor * qMax + discBand + globalProjBand, r - BoxInnerSlackFactor * qMax,
+                r + SlabSlackFactor * qMax + discBand + globalProjBand, qMax);
+            sg.Rounded = sg.Any = true;
+            if (box_entry_fast(0, ref sg, 1) < 0)
+                return false;
+            double best = 2;
+            entry_rec_fast(0, ref sg, ref best);
+            return best <= 1;
+        }
+
+        /// <summary>
         /// (tests) the entry of a + t (b - a), t in [0, tmax], into the offset volume of primitive i alone: once: as FirstEntry
         /// tests it (each vertex ball once), otherwise by the three edge capsules and the slab (as before lever 1)
         /// </summary>
@@ -1030,7 +1071,7 @@ namespace gs
             public Vector3d A, D;
             public double Ix, Iy, Iz, R, RFast, RInner, SlabMargin, QMax;
             public int WinNode;
-            public bool Rounded;
+            public bool Rounded, Any;       // (Any: stop at the first hit)
             public SegFast(Vector3d a, Vector3d d, double r, double rFast, double rInner, double slabMargin, double qMax)
             {
                 A = a; D = d;
@@ -1041,7 +1082,7 @@ namespace gs
                 SlabMargin = slabMargin;
                 QMax = qMax;
                 WinNode = -1;
-                Rounded = false;
+                Rounded = Any = false;
             }
         }
 
@@ -1074,6 +1115,7 @@ namespace gs
             else { t0 = box_entry_fast(c0, ref sg, tmax); t1 = box_entry_fast(c1, ref sg, tmax); }
             if (t1 >= 0 && (t0 < 0 || t1 < t0)) { int tc = c0; c0 = c1; c1 = tc; double tt = t0; t0 = t1; t1 = tt; }
             if (t0 >= 0 && t0 <= best) entry_rec_fast(c0, ref sg, ref best);
+            if (sg.Any && best <= 1) return;
             if (t1 >= 0 && t1 <= best) entry_rec_fast(c1, ref sg, ref best);
         }
 
