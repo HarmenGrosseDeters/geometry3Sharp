@@ -38,7 +38,7 @@ namespace g3.Examples
         }
 
         /// <summary>
-        /// Remeshes with the check of the result on: a mesh with folded faces, or farther from the input than MaxResultDistance target edges, has the status NotClean instead of Success.
+        /// Remeshes with the strict check of the result: not only a mesh with folded faces (the default), also one farther from the input than MaxResultDistance target edges has the status NotClean instead of Success.
         /// </summary>
         public static QuadRemesher Checked(DMesh3 mesh, double edgeLength)
         {

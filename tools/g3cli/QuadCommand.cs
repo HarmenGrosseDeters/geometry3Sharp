@@ -111,6 +111,9 @@ namespace g3cli
                 if (fellBack)
                     warnings.Add("pure_quads fell back to the quad-dominant mesh: " + pureStatus + " (the file has triangles, pentagons or hexagons; see pure_quad_status)");
 
+                if (qr.NotCleanReason != null)
+                    warnings.Add("the result is not clean: " + qr.NotCleanReason + " (try a smaller edge_length)");
+
                 PolyMeshMetrics pm = PolyMeshMetrics.Compute(result);
                 JsonObject deviation = null;
                 if (args.Bool("deviation")) {
@@ -163,6 +166,10 @@ namespace g3cli
                 o["pure_quads_fell_back"] = fellBack;
                 o["used_edge_length"] = Val(edge);
                 o["edge_length_defaulted"] = defaulted;
+                o["finer_scale"] = Val(qr.FinerScale);
+                o["folded_faces"] = qr.FoldedFaces;
+                o["result_distance_edges"] = Val(qr.ResultDistance);
+                o["not_clean_reason"] = qr.NotCleanReason;
                 int nonQuads = pm.Faces - pm.Quads;
                 o["faces"] = new JsonObject() {
                     ["total"] = pm.Faces, ["quads"] = pm.Quads, ["non_quads"] = nonQuads, ["quad_fraction"] = Val(pm.QuadFraction),

@@ -59,9 +59,11 @@
 
 ### 0.3 The output specification
 
-[code (read)] `QuadRemesher.Compute()` returns a `QuadRemeshStatus` (`Success`, `InvalidInput`, `FieldFailed`, `PositionFieldFailed`, `NoFaces`, `NotComputed`; `mesh_ops/QuadRemesher.cs`) without modifying the caller's `DMesh3` (`mesh_ops/QuadRemesher.cs`). On `Success`, `Result` is a `DPolyMesh` (`mesh/SimpleQuadMesh.cs`) with face sides in `[3, MaxFaceSides]` (default `MaxFaceSides = 6`, `mesh_ops/QuadRemesher.cs`).
+[code (read)] `QuadRemesher.Compute()` returns a `QuadRemeshStatus` (`Success`, `InvalidInput`, `FieldFailed`, `PositionFieldFailed`, `NoFaces`, `NotClean`, `NotComputed`; `mesh_ops/QuadRemesher.cs`) without modifying the caller's `DMesh3` (`mesh_ops/QuadRemesher.cs`). On `Success`, `Result` is a `DPolyMesh` (`mesh/SimpleQuadMesh.cs`) with face sides in `[3, MaxFaceSides]` (default `MaxFaceSides = 6`, `mesh_ops/QuadRemesher.cs`).
 
 [code (read)] When `ClosedOutputGuard` is true (default, `mesh_ops/QuadRemesher.cs`), `Success` on a closed input guarantees two properties checked before return (`mesh_ops/QuadRemesher.cs`): `OpenReason(Result) == null` (zero polygon boundary vertices AND zero skipped faces and zero boundary edges after `DPolyMesh.ToDMesh3`), and area coverage `>= MinOpenCoverage` (`0.5`, `mesh_ops/QuadRemesher.cs`). On an open input, `Success` guarantees total area coverage `>= MinOpenCoverage` (`mesh_ops/QuadRemesher.cs`).
+
+[code (read)] The result is then checked (`CheckResult`, `mesh_ops/QuadRemesher.cs`; `PolyRemeshCheck`): by default (`ResultCheck = RefuseFolded`, `RetryNotClean`) a closed input whose result is folded or farther than `MaxResultDistance` is run again at 0.85 and 0.75 of the edge (`TryCleanRun`), and `Success` on a closed input also means no folded face found. The distance is reported, not refused.
 
 [code (read)] When `PureQuads` is true (`mesh_ops/QuadRemesher.cs`), `PureQuadStatus` reports `Success` only if every face is a quad, the polygon mesh is closed and manifold (`PolyMeshMetrics.IsManifold && QuadFraction == 1 && BoundaryVertices == 0`), all vertices are finite, `InvertedTriangles == 0`, and `FlippedQuads == 0` (`mesh_ops/QuadFlowRepair.cs`). Otherwise `Result` stays the Q4 quad-dominant mesh and `PureQuadStatus` names the first failed check of the first attempt (`mesh_ops/QuadRemesher.cs`).
 
