@@ -80,16 +80,32 @@ namespace g3
 
         /// <summary>
         /// Exact hull volume rounded once to nearest IEEE-754 double via <see cref="ExactPoint3.ToDouble"/>. Computed on first access
-        /// (or by <see cref="ComputeExactVolume"/>) from <see cref="HullVertices"/> and <see cref="HullTriangles"/>, so do not change these arrays
-        /// before: it takes longer than the hull itself.
+        /// (as <see cref="ComputeExactVolume"/>), outside <see cref="Cancellation"/>: it can take longer than <see cref="Compute()"/>.
         /// </summary>
-        public double Volume {
-            get {
-                ensureExactVolume();
-                return volume;
-            }
+        public double Volume => exactVolume()?.Value ?? 0.0;
+
+        // the hull as computed (the public arrays belong to the caller) and, once asked for, its volume
+        Vector3d[] volumeVertices;
+        Index3i[] volumeTriangles;
+        volatile ExactVolume volume;   // immutable, published whole
+
+        sealed class ExactVolume
+        {
+            public BigInteger Numerator, Denominator;
+            public double Value;
         }
-        double volume;
+
+        ExactVolume exactVolume()
+        {
+            ExactVolume v = volume;
+            if (v == null && Status == HullStatus.Success) {
+                v = new ExactVolume();
+                computeExactVolume(volumeVertices, volumeTriangles, out v.Numerator, out v.Denominator);
+                v.Value = ExactPoint3.ToDouble(v.Numerator, v.Denominator, 0);
+                volume = v;
+            }
+            return v;
+        }
 
         /// <summary>The hull volume summed in double precision, for callers that build many hulls and only compare them.</summary>
         internal double FastVolume()
@@ -145,22 +161,6 @@ namespace g3
         static readonly int[] EmptyInts = new int[0];
         static readonly Index3i[] EmptyTris = new Index3i[0];
         static readonly int[][] EmptyFacets = new int[0][];
-
-        BigInteger exactVolNum = BigInteger.Zero;
-        BigInteger exactVolDen = BigInteger.One;
-        bool hasExactVolume;                        // written and read under volumeLock
-        readonly object volumeLock = new object();
-
-        void ensureExactVolume()
-        {
-            lock (volumeLock) {
-                if (hasExactVolume || Status != HullStatus.Success)
-                    return;
-                computeExactVolume(HullVertices, HullTriangles, out exactVolNum, out exactVolDen);
-                volume = ExactPoint3.ToDouble(exactVolNum, exactVolDen, 0);
-                hasExactVolume = true;
-            }
-        }
 
         /// <summary>Construct a 3D convex hull builder for a list of 3D points.</summary>
         public ConvexHull3(IReadOnlyList<Vector3d> points)
@@ -247,6 +247,9 @@ namespace g3
                     HullTriangles = raw.Triangles;
                     HullFacets = raw.Facets;
 
+                    volumeVertices = (Vector3d[])hullVerts.Clone();
+                    volumeTriangles = (Index3i[])raw.Triangles.Clone();
+
                     if (BuildMesh)
                         Result = buildMeshFromArrays(hullVerts, raw.Triangles);
 
@@ -282,14 +285,14 @@ namespace g3
         /// </summary>
         public bool ComputeExactVolume(out BigInteger numerator, out BigInteger denominator)
         {
-            ensureExactVolume();
-            if (Status != HullStatus.Success) {
+            ExactVolume v = exactVolume();
+            if (v == null) {
                 numerator = BigInteger.Zero;
                 denominator = BigInteger.One;
                 return false;
             }
-            numerator = exactVolNum;
-            denominator = exactVolDen;
+            numerator = v.Numerator;
+            denominator = v.Denominator;
             return true;
         }
 
@@ -690,14 +693,13 @@ namespace g3
             HullVertexIndices = EmptyInts;
             HullTriangles = EmptyTris;
             HullFacets = EmptyFacets;
-            volume = 0.0;
             surfaceArea = 0.0;
             hasSurfaceArea = false;
             Orient3dCalls = 0;
             BigIntFallbackCalls = 0;
-            exactVolNum = BigInteger.Zero;
-            exactVolDen = BigInteger.One;
-            hasExactVolume = false;
+            volumeVertices = null;
+            volumeTriangles = null;
+            volume = null;
         }
 
         bool fail(HullStatus status, string message)

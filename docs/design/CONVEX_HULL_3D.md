@@ -33,7 +33,7 @@ All types live in namespace `g3` (`comp_geom/ConvexHull3.cs` and `comp_geom/Conv
 | `Compute()` / static `Compute(...)` | Instance returns `bool` and resets all output fields on reuse; statics return `DMesh3` or throw |
 | `HullVertices`, `HullVertexIndices` | Lexicographically sorted unique vertices (`-0.0` normalized to `+0.0`) and smallest original index / `vid`; with `MergeCoplanarFaces = false`, may include non-extreme coplanar boundary/edge vertices |
 | `HullTriangles`, `HullFacets` | Canonical outward-oriented triangles and CCW polygonal facets (3-tuples when merge is false) |
-| `Volume`, `SurfaceArea`, `ComputeExactVolume` | Correctly rounded volume (`ExactPoint3.ToDouble`), double surface area, and reduced `BigInteger` rational volume |
+| `Volume`, `SurfaceArea`, `ComputeExactVolume` | Correctly rounded volume (`ExactPoint3.ToDouble`), double surface area, and reduced `BigInteger` rational volume; all three are computed on first access |
 | `PointLocation(Vector3d)` | Exact `-1` (inside), `0` (boundary), or `+1` (outside) via `ExactPredicates.Orient3d` |
 | `SupportIndex(Vector3d)`, `Support(Vector3d)` | Index into `HullVertices` (smallest index on ties) and vertex maximizing `dir.Dot(v)` |
 | `IsClosedMeshConvex(DMesh3, ...)` | Exact check for closed, outward-oriented, manifold, positive-volume, convex polyhedral boundary |
@@ -91,7 +91,7 @@ over `where TKernel : struct, IHullKernel`:
   sums 10, together `46 u m1 m2 E` up to second-order terms. The sign is taken where the value exceeds
   `64 u m1 m2 E`; elsewhere, and where `m1 m2 E <= 1e-280` (underflow), `ExactPredicates.Orient3d` decides.
   The combinatorial result is therefore the exact one, and the call counts stay the same under `2^k`.
-- **Exact volume:** `Volume` is computed on first access. `ComputeExactVolume` maps surviving hull vertices onto their common `2^eMin` integer
+- **Exact volume:** (on first access, from a copy of the hull as computed, outside `Cancellation`) `ComputeExactVolume` maps surviving hull vertices onto their common `2^eMin` integer
   grid (shifted by `HullVertices[0]`), sums exact `ExactPoint3.Det3` signed volumes, scales by
   `2^(3 * eMin) / 6`, reduces by gcd, and rounds once to `double` via `ExactPoint3.ToDouble`.
 - **Exact-grid core (`ConvexHull3.ExactGrid.cs`):** `ComputeExactGrid` accepts `ExactInt3`
