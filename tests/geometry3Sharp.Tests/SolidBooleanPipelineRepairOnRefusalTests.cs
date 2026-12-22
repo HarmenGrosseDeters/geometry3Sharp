@@ -246,6 +246,30 @@ namespace geometry3Sharp.Tests
             Assert.False(u.Report.RepairedInputs.Single().ClosedSurface);
         }
 
+        // several tools: the entries are in the order of the inputs, and a refused repair of one open tool leaves no entry of the others
+        [Fact]
+        public void SeveralOpenTools_AreClosedTogether_OrNotAtAll()
+        {
+            DMesh3 far = VeryOpenTool(), hole = Defective(Tool(), "missing");
+            MeshTransforms.Translate(far, new Vector3d(0, 0, -3.75));     // through the bottom of the workpiece
+            foreach (int refuse in new[] { 0, 3 }) {
+                int n = 0;
+                var p = new SolidBooleanPipeline(Workpiece(), hole, Ops.Difference) { RepairOnRefusal = true };
+                p.Inputs = refuse == 0 ? new List<DMesh3> { Workpiece(), far, hole } : new List<DMesh3> { Defective(Workpiece(), "missing"), VeryOpenTool(), far };
+                p.RobustRepairSetupForTests = r => { if (++n == refuse) { r.RepairF = m => m; r.ExactResolve = false; r.SolidifyResolution = 0; r.AlphaWrapFallback = false; } };
+                Assert.Equal(refuse == 0, p.Compute());
+                string change = p.Report.Route.First(s => s.Name == "RepairOnRefusal").Change;
+                if (refuse == 0) {
+                    Assert.Equal(new[] { 1, 2 }, p.Report.RepairedInputs.Select(r => r.Index));
+                    Assert.Equal(new[] { true, false }, p.Report.RepairedInputs.Select(r => r.ClosedSurface));
+                    Assert.Equal("", MeshRobustRepair.NotCleanReason(p.Result));
+                } else {
+                    Assert.Contains("refused input 2", change);
+                    Assert.DoesNotContain("input 1 by", change);
+                }
+            }
+        }
+
         // a repair of the open tool that is refused: the first refusal stands, and no entry of it is left
         [Fact]
         public void AVeryOpenTool_WhoseRepairIsRefused_LeavesTheFirstRefusal()
