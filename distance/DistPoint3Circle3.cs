@@ -52,9 +52,9 @@ namespace g3
             if (DistanceSquared >= 0)
                 return DistanceSquared;
 
-            // (the normal of a Frame3f circle is unit only to float precision: without the division, a point on the axis kept a
-            // residual along the normal, and its "closest point" lay off the circle)
-            // Projection of P-C onto plane is Q-C = P-C - Dot(N,P-C)*N.
+            // Projection of P-C onto plane is Q-C = P-C - (Dot(N,P-C)/Dot(N,N))*N. (The normal of a Frame3f circle is unit
+            // only to float precision: without the division, a point on the axis kept a part along the normal, and its
+            // "closest point" lay off the circle.)
             Vector3d PmC = point - circle.Center;
             Vector3d QmC = PmC - (circle.Normal.Dot(PmC) / circle.Normal.LengthSquared) * circle.Normal;
             double lengthQmC = QmC.Length;

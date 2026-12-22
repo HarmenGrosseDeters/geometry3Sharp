@@ -112,6 +112,11 @@ namespace g3
                 s1 = (double)0;
                 s0 = -b0;
                 sqrDist = b0 * s0 + c;
+                // far from the line's origin the two terms cancel: the cross product does not
+                if (c > NearParallelDistance.CancelFactor * sqrDist) {
+                    double cross = diff.Cross(line.Direction);
+                    sqrDist = cross * cross;
+                }
             }
 
             LineParameter = s0;
