@@ -108,10 +108,11 @@ namespace geometry3Sharp.Tests
             Assert.True(p.Report.RepairVolumeNotConfirmed);
             Assert.Contains("volume IoU 0.8", p.Report.Route.Last(x => x.Name == "RepairOnRefusal").Change);
             // the limit is the caller's
-            p.RepairOnRefusalMinVolumeIoU = 0.8;
+            Assert.InRange(p.Report.RepairResultError, 0.02, 0.035);       // 2 of 72
+            p.RepairOnRefusalMaxResultError = 0.1;
             Assert.True(p.Compute());
             Assert.False(p.Report.RepairVolumeNotConfirmed);
-            p.RepairOnRefusalMinVolumeIoU = 0.99;
+            p.RepairOnRefusalMaxResultError = 0.01;
             Assert.True(p.Compute());
             Assert.True(p.Report.RepairVolumeNotConfirmed);
             // and the mark is gone with a run that needs no repair
@@ -155,7 +156,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(6.0 / 14.0, r.OpenShare, 12);
             Assert.False(r.ClosedSurface);
             Assert.True(p.Report.RepairVolumeNotConfirmed);
-            p.RepairOnRefusalMinVolumeIoU = 0;
+            p.RepairOnRefusalMaxResultError = 1;
             Assert.True(p.Compute());
             Assert.True(p.Report.RepairVolumeNotConfirmed);       // (by the openness alone)
             p.RepairOnRefusalMarkOpenShare = 0.5;
@@ -637,6 +638,16 @@ namespace geometry3Sharp.Tests
             };
             Assert.True(stated.Compute(), stated.Status + " " + stated.BooleanStatus + " " + stated.Error);
             Assert.Equal(0, Assert.Single(stated.Report.RepairedInputs).Index);
+            Assert.True(double.IsNaN(stated.Report.RepairResultError));
+            Assert.False(stated.Report.RepairVolumeNotConfirmed);
+            // no solid to compare the result with: the volume that the repaired copy keeps decides (7/8 here)
+            stated.RobustRepairSetupForTests = r => { r.RepairF = m => Box(0, 0, 0, 4, 4, 3.5); r.MinVolumeIoU = 0; r.PassThroughCleanParts = false; };
+            Assert.True(stated.Compute(), stated.Error);
+            Assert.InRange(stated.Report.RepairedInputs[0].VolumeIoU, 0.86, 0.89);
+            Assert.True(stated.Report.RepairVolumeNotConfirmed);
+            stated.RepairOnRefusalMinVolumeIoU = 0.8;
+            Assert.True(stated.Compute(), stated.Error);
+            Assert.False(stated.Report.RepairVolumeNotConfirmed);
         }
 
         [Fact]
@@ -673,10 +684,10 @@ namespace geometry3Sharp.Tests
             int booleans = 0;
             var on = new SolidBooleanPipeline(inputs, Ops.Difference) { AutomaticSteps = SolidBooleanPipeline.AutomaticStepModes.None, RepairOnRefusal = true, ConfigureBoolean = b => booleans++ };
             Assert.False(on.Compute());
-            Assert.Equal(2, booleans);      // (the run and the last run of the conflict search)
+            Assert.Equal(3, booleans);      // (the run, the last run of the conflict search and the step Residue)
             Assert.Equal(off.Error, on.Error);
-            Assert.StartsWith("BooleanFailed: RoundingNotClean", on.Report.Route.Last().Reason);
-            Assert.Contains("nothing to repair", on.Report.Route.Last().Change);
+            Assert.StartsWith("BooleanFailed: RoundingNotClean", on.Report.Route.Last(x => x.Name == "RepairOnRefusal").Reason);
+            Assert.Contains("nothing to repair", on.Report.Route.Last(x => x.Name == "RepairOnRefusal").Change);
             // a repair that leaves nothing of the first input's solid (here: a repair of the test puts a box around everything in the tool's place) is no answer to a rounding refusal
             AxisAlignedBox3d all = inputs[0].GetBounds();
             all.Contain(inputs[1].GetBounds());
@@ -694,7 +705,7 @@ namespace geometry3Sharp.Tests
             Assert.Null(on.Result);
             Assert.Equal(off.Status, on.Status);
             Assert.Equal(off.Error, on.Error);
-            Assert.Contains("its result is empty although the first input is not", on.Report.Route.Last().Change);
+            Assert.Contains("its result is empty although the first input is not", on.Report.Route.Last(x => x.Name == "RepairOnRefusal").Change);
         }
 
         [Fact]
@@ -791,6 +802,74 @@ namespace geometry3Sharp.Tests
             var q = new SolidBooleanPipeline(a, b, Ops.Union) { RepairOnRefusal = true };
             Assert.True(q.Compute());
             AssertSameMesh(first, q.Result);
+        }
+
+        // a Success with a defect in its result (#1786, pair 307). The defect is made by the reduction, which runs only on the fine meshes: the "repair" of the test gives the same boxes coarse
+        static SolidBooleanPipeline NotClean(Func<DMesh3, DMesh3> repair)
+        {
+            Func<double, double, double, double, double, double, DMesh3> grid = (x0, y0, z0, x1, y1, z1) => new GridBox3Generator { Box = new Box3d(new AxisAlignedBox3d(new Vector3d(x0, y0, z0), new Vector3d(x1, y1, z1))), EdgeVertices = 9, NoSharedVertices = false }.Generate().MakeDMesh();
+            return new SolidBooleanPipeline(new List<DMesh3> { grid(-2, -.3, -.3, 2, .3, .3), grid(-.3, -2, -.3, .3, 2, .3), grid(-.3, -.3, -2, .3, .3, 2), grid(1.4, 1.4, -.3, 2, 2, .3) }, Ops.Union) {
+                TargetTriangleCount = 80, PreventSelfIntersections = false, MinTriangleQuality = 0,
+                RobustRepairSetupForTests = r => { r.PassThroughCleanParts = false; r.MinVolumeIoU = 0; if (r.Mesh.TriangleCount > 12) r.RepairF = repair; }
+            };
+        }
+
+        static DMesh3 Coarse(DMesh3 m, double shift = 0)
+        {
+            AxisAlignedBox3d b = m.CachedBounds;
+            return Box(b.Min.x, b.Min.y, b.Min.z, b.Max.x + shift, b.Max.y, b.Max.z);
+        }
+
+        [Fact]
+        public void AResultThatIsNotClean_IsReplacedByACleanOne()
+        {
+            var p = NotClean(m => Coarse(m));
+            Assert.True(p.Compute(), p.Error);
+            Assert.Equal(SolidBooleanResultKind.SolidNotClean, p.Report.ResultKind);
+            string why = p.Report.NotCleanReason;
+            p.RepairOnRefusal = true;
+            for (int run = 0; run < 2; ++run) {
+                Assert.True(p.Compute(), p.Error);
+                Assert.Equal(SolidBooleanResultKind.Solid, p.Report.ResultKind);
+                AssertSolid(p, 3 * 4 * .36 - 2 * .216 + .216, 1e-9);
+                Assert.Equal(4, p.Report.RepairedInputs.Count);
+                Assert.False(p.Report.RepairVolumeNotConfirmed);
+                Assert.Equal("the result is not clean: " + why, p.Report.Route.Single(s => s.Name == "RepairOnRefusal").Reason);
+            }
+        }
+
+        // no better result: the first one stays, bit for bit, with its report
+        [Theory]
+        [InlineData("same", "not clean either")] [InlineData("other solid", "may differ")] [InlineData("no repair", "nothing to repair")]
+        public void AResultThatIsNotClean_StaysWhereTheRepairDoesNotHelp(string repair, string said)
+        {
+            var off = NotClean(null);
+            Assert.True(off.Compute(), off.Error);
+            var p = NotClean(m => repair == "same" ? new DMesh3(m) : Coarse(m, 0.5));
+            if (repair == "no repair")
+                p.RobustRepairSetupForTests = null;         // (the inputs are clean)
+            p.RepairOnRefusal = true;
+            Assert.True(p.Compute(), p.Error);
+            Assert.Equal(PS.Success, p.Status);
+            AssertSameMesh(off.Result, p.Result);
+            Assert.Equal(off.Report.NotCleanReason, p.Report.NotCleanReason);
+            Assert.Equal(SolidBooleanResultKind.SolidNotClean, p.Report.ResultKind);
+            Assert.Empty(p.Report.RepairedInputs);
+            Assert.False(p.Report.RepairVolumeNotConfirmed);
+            Assert.Contains(said, p.Report.Route.Single(s => s.Name == "RepairOnRefusal").Change);
+            Assert.Contains("the first result stays", p.Report.Route.Single(s => s.Name == "RepairOnRefusal").Change);
+        }
+
+        [Fact]
+        public void AResultThatIsNotClean_ACancelInTheRepair_IsCancelled()
+        {
+            var cancel = new CancellationTokenSource();
+            var p = NotClean(m => { cancel.Cancel(); return Coarse(m); });
+            p.RepairOnRefusal = true;
+            p.Cancellation = cancel.Token;
+            Assert.False(p.Compute());
+            Assert.Equal(PS.Cancelled, p.Status);
+            Assert.Null(p.Result);
         }
 
         // the first input counts like the others
