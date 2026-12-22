@@ -51,6 +51,10 @@ class Tests(unittest.TestCase):
             self.assertEqual([c["set"] for c in cases], ["canary", "canary", "web", "web"])
             ls.plan(p, "thingi", 3, 1, 200000, 0, 1)
             self.assertEqual(len(open(p).readlines()), 5)
+            ls.plan(p, "both", 3, 1201, 200000, 0, 1)
+            cases = [json.loads(l) for l in open(p)]
+            self.assertEqual([c["set"] for c in cases], ["canary", "canary"] + ["thingi", "web"] * 3)
+            self.assertEqual([c["id"] for c in cases[:2]], ls.CANARIES)
             with open(p, "w") as f:
                 for r in canaries() + [row(), row("b", **{"def": arm(vis_lost=0.2, marked=True)}), {"case": "c", "set": "web", "verdict": "timeout"}]:
                     f.write(json.dumps(r) + "\n")

@@ -1,9 +1,10 @@
 # The lost-surface mark on real files (#3248), measured by Program.cs (LostSurfaceRun). The models are fetched into a
 # directory outside the repository and never committed; the rows hold ids, shares, counts and times only, and are also printed as "row| <json>".
 #
-#   python3 -I lost_surface.py plan <cases.jsonl> --set thingi|web [--count N] [--first ROW] [--max-tris T] [--shard I --shards K]
+#   python3 -I lost_surface.py plan <cases.jsonl> --set thingi|web|both [--count N] [--first ROW] [--max-tris T] [--shard I --shards K]
 #           thingi: the self-intersecting models of Thingi10K up to T triangles, in the order of thingi_fidelity.py (seed 20261211)
 #           web: demos/PrintPrep/data/web_random_order.csv from row ROW on (1-based, default 1201: no earlier test of #3248 has read those rows)
+#           both: N of each, alternating (the list of the registered check of the mark)
 #           both canaries come first in every shard
 #   python3 -I lost_surface.py fetch <dir> <cases.jsonl>
 #   python3 -I lost_surface.py run <cases.jsonl> <dir> <out.jsonl> [--timeout S] [--tool LostSurfaceRun.dll]     one process per case, resumes
@@ -22,18 +23,24 @@ ARMS = ["def", "grid"]
 
 
 def plan(out, which, count, first, max_tris, shard, shards):
-    if which == "thingi":
-        tris = {k: n for k, n, _ in tp.read_selfint()}
-        pool = [{"case": k, "set": which, "id": k} for k in tf.seeded([k for k in tris if tris[k] <= max_tris], tf.SEED)[:count]]
+    if which == "both":
+        pool = [c for pair in zip(models("thingi", count, first, max_tris), models("web", count, first, max_tris)) for c in pair]
     else:
-        with open(WEB_LIST, encoding="utf-8") as f:
-            rows = list(csv.DictReader(f))
-        pool = [{"case": r["file_id"][:8], "set": which, "id": r["file_id"], "path": r["path"]} for r in rows[first - 1:first - 1 + count]]
-    cases = [{"case": c, "set": "canary"} for c in CANARIES] + pool[shard::shards]
+        pool = models(which, count, first, max_tris)
+    cases = [{"case": c, "set": "canary", "id": c} for c in CANARIES] + pool[shard::shards]
     with open(out, "w") as f:
         for c in cases:
             f.write(json.dumps(c) + "\n")
     print(len(cases) - len(CANARIES), "models and", len(CANARIES), "canaries")
+
+
+def models(which, count, first, max_tris):
+    if which == "thingi":
+        tris = {k: n for k, n, _ in tp.read_selfint()}
+        return [{"case": k, "set": which, "id": k} for k in tf.seeded([k for k in tris if tris[k] <= max_tris], tf.SEED)[:count]]
+    with open(WEB_LIST, encoding="utf-8") as f:
+        rows = list(csv.DictReader(f))
+    return [{"case": r["file_id"][:8], "set": which, "id": r["file_id"], "path": r["path"]} for r in rows[first - 1:first - 1 + count]]
 
 
 def web_file(d, c):
@@ -86,7 +93,7 @@ def run(cases, d, out, timeout, tool):
         except subprocess.TimeoutExpired as e:
             err = e.stderr.decode("utf-8", "replace") if isinstance(e.stderr, bytes) else (e.stderr or "")
             r = {"verdict": "timeout", "timeout_s": timeout, "arms_done": err.count("arm_done")}
-        r.update({"case": c["case"], "set": c["set"], "wall_s": round(time.time() - t0, 1)})
+        r.update({"case": c["case"], "id": c["id"], "set": c["set"], "wall_s": round(time.time() - t0, 1)})
         with open(out, "a") as f:
             f.write(json.dumps(r) + "\n")
         print("row| " + json.dumps(r), flush=True)
@@ -127,6 +134,9 @@ def summary(paths):
     rows = tf.load_rows(paths)
     ok = canaries_ok(rows)
     print("Canaries:", "as expected" if ok else "**WRONG OR MISSING, the run is invalid**")
+    # (the registered bar: false marks of the default repair among the first 60 right results in the order of the list, both sets together)
+    first = [r["def"]["marked"] for r in rows if r["set"] != "canary" and r["verdict"] == "done" and judged(r, "def")][:60]
+    print(f"Default repair, first {len(first)} right results: {sum(first)} marked, at most {upper(sum(first), len(first)):.1%} (95 %)")
     for which in ("thingi", "web"):
         rs = [r for r in rows if r["set"] == which]
         if not rs:
@@ -145,9 +155,6 @@ def summary(paths):
                 open_ = [a for g, a in j if g is None and a["apply"]]
                 m = lambda l: sum(a["marked"] for a in l)
                 print(f"| {'closed' if closed else 'open'} | {arm} | {len(right)} | {m(right)} | {upper(m(right), len(right)):.1%} | {len(wrong)} | {m(wrong)} | {len(open_)} | {m(open_)} | {sum(not a['apply'] for _, a in j)} |")
-        # (the registered bar: false marks of the default repair among the first 60 right results in the order of the list)
-        first = [r["def"]["marked"] for r in done if judged(r, "def")][:60]
-        print(f"\nDefault repair, first {len(first)} right results: {sum(first)} marked, at most {upper(sum(first), len(first)):.1%} (95 %)")
         for arm in ARMS:
             for r in done:
                 if judged(r, arm) and r[arm]["marked"]:
@@ -160,7 +167,7 @@ def summary(paths):
 def main():
     ap = argparse.ArgumentParser()
     sp = ap.add_subparsers(dest="cmd", required=True)
-    p = sp.add_parser("plan"); p.add_argument("out"); p.add_argument("--set", required=True, choices=("thingi", "web")); p.add_argument("--count", type=int, default=5)
+    p = sp.add_parser("plan"); p.add_argument("out"); p.add_argument("--set", required=True, choices=("thingi", "web", "both")); p.add_argument("--count", type=int, default=5)
     p.add_argument("--first", type=int, default=1201); p.add_argument("--max-tris", type=int, default=200000); p.add_argument("--shard", type=int, default=0); p.add_argument("--shards", type=int, default=1)
     p = sp.add_parser("fetch"); p.add_argument("dir"); p.add_argument("cases")
     p = sp.add_parser("run"); p.add_argument("cases"); p.add_argument("dir"); p.add_argument("out"); p.add_argument("--timeout", type=int, default=600)
