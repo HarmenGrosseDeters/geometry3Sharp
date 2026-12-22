@@ -58,7 +58,8 @@ static class Program
         return 0;
     }
 
-    // fill: MeshAutoRepair (welds coincident edges, drops non-manifold parts, fills holes with Liepa); open sheets stay open.
+    // fill: MeshAutoRepair (welds coincident edges, drops non-manifold parts, fills holes with Liepa). On an open terrain sheet it
+    // closes the outline with a second layer over the whole area: a filled open surface is not the measured one.
     // repair: fill, then MeshRobustRepair if the mesh is still not clean; that step solidifies, so it loses data on open sheets.
     static DMesh3 Repair(DMesh3 mesh, bool robustToo, out string status)
     {

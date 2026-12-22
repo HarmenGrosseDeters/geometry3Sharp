@@ -141,10 +141,17 @@ static class Co3Ne
         readonly List<int[]> tris = new List<int[]>();
         readonly List<int> parent = new List<int>();
         readonly List<bool> flip = new List<bool>();        // relative to parent: orientation by union-find with parity
-        readonly Dictionary<long, List<int>> edges = new Dictionary<long, List<int>>();
+        readonly Dictionary<long, List<int>> edges = new Dictionary<long, List<int>>(new EdgeKeys());
         readonly List<int>[] around;
 
         public Extraction(Vector3d[] points) { p = points; around = new List<int>[points.Length]; for (int i = 0; i < points.Length; ++i) around[i] = new List<int>(); }
+
+        // the default hash of a long is (high half) xor (low half): with point ids in scan order neighbouring edges collide in masses
+        sealed class EdgeKeys : IEqualityComparer<long>
+        {
+            public bool Equals(long x, long y) => x == y;
+            public int GetHashCode(long k) => (int)(((ulong)k * 0x9E3779B97F4A7C15UL) >> 32);
+        }
 
         static long Key(int a, int b) => a < b ? ((long)a << 32) | (uint)b : ((long)b << 32) | (uint)a;
         static bool Has(int[] t, int a, int b) => (t[0] == a && t[1] == b) || (t[1] == a && t[2] == b) || (t[2] == a && t[0] == b);
@@ -180,7 +187,7 @@ static class Co3Ne
 
         public void AddGood(List<(int, int, int)> good)
         {
-            var count = new Dictionary<long, int>();
+            var count = new Dictionary<long, int>(new EdgeKeys());
             foreach (var (a, b, c) in good)
                 foreach (long key in new[] { Key(a, b), Key(b, c), Key(c, a) })
                     count[key] = count.GetValueOrDefault(key) + 1;

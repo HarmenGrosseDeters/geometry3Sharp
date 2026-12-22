@@ -91,6 +91,9 @@ def judge(out_obj,P,truth=None,held=None,seed=7):
     rng=np.random.default_rng(seed)
     r=dict(tris=len(F),s=s); r.update(topology(F))
     Q=sample(V,F,100000,rng); osc=scene(V,F)
+    T3=V[F]; area=np.linalg.norm(np.cross(T3[:,1]-T3[:,0],T3[:,2]-T3[:,0]),axis=1)
+    longest=np.linalg.norm(T3-np.roll(T3,1,axis=1),axis=2).max(1)
+    r['long_area']=float(area[longest>10*s].sum()/area.sum())      # area of triangles with an edge above 10 spacings
     if truth is not None:
         TV,TF,lab=truth
         d,_=closest(scene(TV,TF),Q); r.update(acc_mean=d.mean()/s,acc_p99=np.percentile(d,99)/s,acc_max=d.max()/s)
