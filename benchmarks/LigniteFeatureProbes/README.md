@@ -107,6 +107,9 @@ explain only part of it (345 ms); the rest is not explained.
 | `round` (`MeshOffset`, 1 m) | 70 | 70 | 0 | 0 | |
 | `deform`, ARAP and biharmonic | 350 | 348 | 0 | 2 | the 2 end with `MaxIterations`; crossings in 21 results, the ARAP check for them agrees with the exact one |
 
+`geodesic`, `hole`, `round` and `deform` ran again after the third review of PR #3368 made their judges stricter: the counts are the same. A
+`geodesic` path row holds 12 paths.
+
 **Remesher, long thin triangles.** On a generated block with walls of 1 x 60 m triangles and 0.7 m edges, the default 10 passes stop at 253,418
 triangles; 60,000 are needed, and 20 passes give 67,166. Alone, the slowest guarded case takes 80 s.
 
