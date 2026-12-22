@@ -1,0 +1,202 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using g3;
+using Xunit;
+
+namespace geometry3Sharp.Tests
+{
+    /// <summary>
+    /// Regressions of 2D polygon operations and boundary loop operations: PolySimplification2 cutting off spikes and
+    /// corners of small loops, minimal box / hull with epsilon 0, the area of a mirrored GeneralPolygon2d, PolyOffset
+    /// with a repeated vertex, PolyLine2d.Trim changing the input on refusal, MeshExtrudeLoop on a reversed loop and
+    /// MeshLoopClosure on a coarse boundary.
+    /// </summary>
+    public class PolygonLoopFixesTests
+    {
+        static List<Vector2d> Points(params double[] c) => new Polygon2d(c).Vertices.ToList();
+
+        static double MaxDistance(IEnumerable<Vector2d> points, IList<Vector2d> line, bool loop)
+        {
+            int n = line.Count;
+            return points.Max(p => Math.Sqrt(Enumerable.Range(0, loop ? n : n - 1)
+                .Min(i => new Segment2d(line[i], line[(i + 1) % n]).DistanceSquared(p))));
+        }
+
+        static List<Vector2d> Simplify(IEnumerable<Vector2d> input, bool loop, Similarity s)
+        {
+            var moved = input.Select(s.Apply2d).ToArray();
+            PolySimplification2 simp = loop ? new PolySimplification2(new Polygon2d(moved)) : new PolySimplification2(new PolyLine2d(moved));
+            simp.StraightLineDeviationThreshold = s.ApplyLength(0.01);
+            simp.SimplifyDeviationThreshold = s.ApplyLength(0.2);
+            simp.PreserveStraightSegLen = s.ApplyLength(2);
+            simp.Simplify();
+            return simp.Result.Select(s.Inverse2d).ToList();
+        }
+
+        // spikes along a line, a spike at the start vertex, and two small loops of real mesh slices where the fixed
+        // three points of the tiny case missed a corner by 0.5 to 1.2
+        static readonly (double[] pts, bool loop)[] SimplifyCases = {
+            (new double[] { 0, 0, 100, 0, 10, 0, 10, 10 }, true),
+            (new double[] { 0, 0, 100, 0, 10, 0, 10, 10 }, false),
+            (new double[] { 0, 0, 1, 0, 0.5, 0 }, false),
+            (new double[] { 10, 0, 0, 0, 20, 0, 20, 10 }, false),     // spike behind the start of the segment
+            (new double[] { 100, 0, 10, 0, 10, 10, 0, 10, 0, 0, 10, 0 }, true),
+            (new double[] { 0, 0, 0.1, -0.05, 0.2, -0.06, 1.2, 0, 0.1, 0.05 }, true),
+            (new double[] { 0, 0, 0.6, -0.1, 1.2, 0, 0.6, 0.6, 0.1, 0.05 }, true),
+        };
+
+        public static IEnumerable<object[]> SimplifyFrames() =>
+            from i in Enumerable.Range(0, SimplifyCases.Length) from s in Similarity.All2D() select new object[] { i, s.Name };
+
+        [Theory]
+        [MemberData(nameof(SimplifyFrames))]
+        public void PolySimplification2_KeepsSpikesAndCorners(int index, string frame)
+        {
+            Similarity s = Similarity.ByName(frame);
+            (double[] pts, bool loop) = SimplifyCases[index];
+            List<Vector2d> input = Points(pts);
+            List<Vector2d> result = Simplify(input, loop, s);
+            Assert.True(MaxDistance(input, result, loop) <= 0.42, $"deviation {MaxDistance(input, result, loop)}");
+            if (s.IsExact)
+                Assert.Equal(Simplify(input, loop, Similarity.Identity), result);
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names2D), MemberType = typeof(Similarity))]
+        public void MinimalBoundingBox_EpsilonZero_ContainsThePoints(string frame)
+        {
+            Similarity s = Similarity.ByName(frame);
+            var points = Points(0, 0, 4, 0, 5, 3, 1, 2).Select(s.Apply2d).ToArray();
+            var poly = new Polygon2d(points);
+            Box2d box = poly.MinimalBoundingBox(0);
+            Box2d usual = poly.MinimalBoundingBox(1e-12 * s.Scale);
+            Assert.True(box.Area > 0);
+            Assert.Equal(usual.Area, box.Area, 1e-9 * usual.Area);
+            Assert.All(points, p => {
+                Assert.True(Math.Abs((p - box.Center).Dot(box.AxisX)) <= box.Extent.x * (1 + 1e-6));
+                Assert.True(Math.Abs((p - box.Center).Dot(box.AxisY)) <= box.Extent.y * (1 + 1e-6));
+            });
+        }
+
+        [Fact]
+        public void ConvexHull2_EpsilonZero_PointAndLine()
+        {
+            var point = new ConvexHull2(Points(1, 1, 1, 1, 1, 1), 0, QueryNumberType.QT_DOUBLE);
+            var line = new ConvexHull2(Points(0, 0, 1, 1, 3, 3, 2, 2), 0, QueryNumberType.QT_DOUBLE);
+            var triangle = new ConvexHull2(Points(0, 0, 1, 0, 0, 1), 0, QueryNumberType.QT_DOUBLE);
+            Assert.Equal(0, point.Dimension);
+            Assert.Equal(1, line.Dimension);
+            Assert.Equal(2, triangle.Dimension);
+            Assert.Equal(3, triangle.NumSimplices);
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names2D), MemberType = typeof(Similarity))]
+        public void GeneralPolygon2d_Area_AfterMirrorAndReverse(string frame)
+        {
+            Similarity s = Similarity.ByName(frame);
+            var outer = new Polygon2d(Points(0, 0, 4, 0, 4, 4, 0, 4).Select(s.Apply2d).ToArray());
+            var hole = new Polygon2d(Points(1, 1, 1, 2, 2, 2, 2, 1).Select(s.Apply2d).ToArray());
+            var solid = new GeneralPolygon2d(outer);
+            solid.AddHole(hole);
+            double area = 15 * s.Scale * s.Scale, tol = 1e-6 * area;
+            Assert.Equal(area, solid.Area, tol);
+
+            solid.Transform(p => new Vector2d(-p.x, p.y));
+            Assert.Equal(area, solid.Area, tol);
+            // the orientation check of AddHole sees the mirrored outer polygon
+            var second = new Polygon2d(Points(2.5, 2.5, 2.5, 3, 3, 3, 3, 2.5).Select(s.Apply2d).Select(p => new Vector2d(-p.x, p.y)).ToArray());
+            solid.AddHole(second);
+            Assert.Equal(area - 0.25 * s.Scale * s.Scale, solid.Area, tol);
+
+            solid.Outer.Reverse();
+            foreach (var h in solid.Holes)
+                h.Reverse();
+            Assert.Equal(area - 0.25 * s.Scale * s.Scale, solid.Area, tol);
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names2D), MemberType = typeof(Similarity))]
+        public void PolyOffset_RepeatedVertex_SameAsWithoutIt(string frame)
+        {
+            Similarity s = Similarity.ByName(frame);
+            // repeated in the middle, three times in a row, and across the start
+            var poly = new Polygon2d(Points(0, 0, 0, 0, 2, 0, 2, 0, 2, 0, 2, 2, 0, 2, 0, 0).Select(s.Apply2d).ToArray());
+            poly.PolyOffset(s.ApplyLength(0.5));
+            Assert.Equal(9 * s.Scale * s.Scale, poly.Area, 1e-5 * s.Scale * s.Scale);
+            // every copy of a vertex moves to the offset corner, not onto one of its two edges
+            var corners = Points(-0.5, -0.5, 2.5, -0.5, 2.5, 2.5, -0.5, 2.5).Select(s.Apply2d).ToArray();
+            Assert.All(poly.Vertices, v => Assert.Contains(corners, c => c.Distance(v) < 1e-5 * s.Scale));
+        }
+
+        [Fact]
+        public void PolyLine2d_Trim_Refusal_LeavesTheLine()
+        {
+            var line = new PolyLine2d(Points(0, 0, 2, 0).ToArray());
+            Assert.False(line.Trim(1));
+            Assert.Equal(Points(0, 0, 2, 0), line.Vertices);
+            Assert.True(line.Trim(0.5));
+            Assert.Equal(Points(0.5, 0, 1.5, 0), line.Vertices);
+        }
+
+        // trimming the end succeeds and the start then refuses, by rounding, at one ulp below half the length
+        [Fact]
+        public void PolyLine2d_Trim_RoundingRefusal_LeavesTheLine()
+        {
+            double[] pts = { 0.1, 0.3, 0.4, 0.8, 0.5, 0.1, 0.5, 0.2 };
+            var line = new PolyLine2d(Points(pts).ToArray());
+            Assert.False(line.Trim(0.6951009853355388));
+            Assert.Equal(Points(pts), line.Vertices);
+        }
+
+        static DMesh3 Tube(int around, int rows, Similarity s)
+        {
+            var m = new DMesh3();
+            for (int y = 0; y <= rows; ++y)
+                for (int i = 0; i < around; ++i) {
+                    double a = 2 * Math.PI * i / around;
+                    m.AppendVertex(s.Apply(new Vector3d(Math.Cos(a), y * 0.3 + 1, Math.Sin(a))));
+                }
+            for (int y = 0; y < rows; ++y)
+                for (int i = 0; i < around; ++i) {
+                    int a = y * around + i, b = y * around + (i + 1) % around;
+                    m.AppendTriangle(a, a + around, b + around);
+                    m.AppendTriangle(a, b + around, b);
+                }
+            return m;
+        }
+
+        static EdgeLoop BottomLoop(DMesh3 m) => new MeshBoundaryLoops(m).Loops.OrderBy(l => l.Vertices.Min()).First();
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void MeshExtrudeLoop_ReversedLoop_RefusedAndUnchanged(string frame)
+        {
+            Similarity s = Similarity.ByName(frame);
+            DMesh3 m = Tube(8, 2, s);
+            var reversed = EdgeLoop.FromVertices(m, Enumerable.Reverse(BottomLoop(m).Vertices).ToArray());
+            DMesh3 before = new DMesh3(m);
+            Assert.False(new MeshExtrudeLoop(m, reversed).Extrude());
+            Assert.Equal("", Invariance.Difference(before, m));
+            Assert.True(new MeshExtrudeLoop(m, BottomLoop(m)).Extrude());
+            ResultChecks.AssertValid(m, s.Name);
+        }
+
+        // the remesh of the boundary neighbourhood replaced every tagged edge (12 and 16 around), which threw
+        [Theory]
+        [InlineData(12)]
+        [InlineData(16)]
+        public void MeshLoopClosure_CoarseBoundary_ClosesThatBoundary(int around)
+        {
+            DMesh3 m = Tube(around, 6, Similarity.Identity);
+            var close = new MeshLoopClosure(m, BottomLoop(m)) { FlatClosePlane = new Frame3f(Vector3f.Zero) };
+            Assert.True(close.Close());
+            ResultChecks.AssertValid(m, "closure");
+            var loops = new MeshBoundaryLoops(m);
+            Assert.Equal(1, loops.Count);
+            Assert.All(loops[0].Vertices, v => Assert.True(m.GetVertex(v).y > 2.5));    // only the top is open
+            Assert.True(m.GetBounds().Min.y < 0.5);      // extruded down to the plane y = 0 (then smoothed)
+        }
+    }
+}

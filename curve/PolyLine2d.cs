@@ -237,10 +237,15 @@ namespace g3
         /// </summary>
         public bool Trim(double each_end_dist)
         {
-            if (ArcLength < 2 * each_end_dist)
+            if (ArcLength <= 2 * each_end_dist)
                 return false;
-            return (TrimEnd(each_end_dist) == false) 
-                ? false : TrimStart(each_end_dist);
+            // trim a copy, so a refusal (rounding at almost the full length) leaves the polyline as it was
+            PolyLine2d trimmed = new PolyLine2d(this);
+            if (trimmed.TrimEnd(each_end_dist) == false || trimmed.TrimStart(each_end_dist) == false)
+                return false;
+            vertices = trimmed.vertices;
+            Timestamp++;
+            return true;
         }
 
 

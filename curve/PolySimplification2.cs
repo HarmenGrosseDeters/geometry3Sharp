@@ -156,11 +156,12 @@ namespace g3
 
                 Vector2d dir = input[i1] - input[last_i];
                 Line2d accum_line = new Line2d(input[last_i], dir.Normalized);
+                Segment2d accum_seg = new Segment2d(input[last_i], input[i1]);
 
                 // find deviation of vertices between last_i and next
                 double max_dev_sqr = 0;
                 for (int k = last_i + 1; k <= cur_i; k++) {
-                    double distSqr = accum_line.DistanceSquared(input[k]);
+                    double distSqr = deviation_sqr(accum_line, accum_seg, input[k], offset_threshold);
                     if (distSqr > max_dev_sqr)
                         max_dev_sqr = distSqr;
                 }
@@ -187,7 +188,10 @@ namespace g3
                 Line2d last_line = Line2d.FromPoints(input[last_i], input[cur_i % N]);
                 bool collinear_startv = last_line.DistanceSquared(result[0]) < thresh_sqr;
                 bool collinear_starts = last_line.DistanceSquared(result[1]) < thresh_sqr;
-                if (collinear_startv && collinear_starts && result.Count > 3) {
+                // merging drops the start vertex, so it has to lie on the merged segment, not only on its line
+                bool start_on_merged = collinear_starts
+                    && new Segment2d(input[last_i], result[1]).DistanceSquared(result[0]) < thresh_sqr;
+                if (collinear_startv && start_on_merged && result.Count > 3) {
                     // last seg is collinear w/ start seg, merge them
                     result[0] = input[last_i];
                     result.RemoveAt(result.Count - 1);
@@ -218,16 +222,50 @@ namespace g3
 
 
 
+        // Squared distance of p to the accumulated segment. Up to twice the threshold beyond its ends this is the distance to
+        // the line, which keeps the results of ordinary input. Farther out it is the distance to the segment: a spike
+        // along the line has zero distance to the line and would be cut off.
+        static double deviation_sqr(Line2d line, Segment2d seg, Vector2d p, double threshold)
+        {
+            double along = (p - seg.Center).Dot(seg.Direction);
+            if (Math.Abs(along) - seg.Extent > 2 * threshold)
+                return seg.DistanceSquared(p);
+            return line.DistanceSquared(p);
+        }
+
+
+
         List<Vector2d> handle_tiny_case(List<Vector2d> result, List<Vector2d> input, bool[] keep_segments, double offset_threshold)
         {
             int N = input.Count;
             if (N == 3)
                 return input;       // not much we can really do here...
 
+            List<int> keep = new List<int>() { 0, N / 3, N - N / 3 };
+
+            // three points at fixed indices can miss a corner by far more than the threshold: add the farthest
+            // vertex until all are within it
+            while (keep.Count < N) {
+                int far_i = -1, far_at = 0;
+                double far_sqr = offset_threshold * offset_threshold;
+                for (int j = 0; j < keep.Count; ++j) {
+                    int end = (j + 1 < keep.Count) ? keep[j + 1] : N;
+                    Segment2d seg = new Segment2d(input[keep[j]], input[end % N]);
+                    for (int i = keep[j] + 1; i < end; ++i) {
+                        double d = seg.DistanceSquared(input[i]);
+                        if (d > far_sqr) {
+                            far_sqr = d; far_i = i; far_at = j + 1;
+                        }
+                    }
+                }
+                if (far_i < 0)
+                    break;
+                keep.Insert(far_at, far_i);
+            }
+
             result.Clear();
-            result.Add(input[0]);
-            result.Add(input[N/3]);
-            result.Add(input[N-N/3]);
+            foreach (int i in keep)
+                result.Add(input[i]);
             return result;
         }
 

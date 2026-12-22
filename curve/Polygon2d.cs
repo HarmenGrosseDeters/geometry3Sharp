@@ -155,8 +155,13 @@ namespace g3
         {
             Vector2d next = vertices[(i + 1) % vertices.Count];
             Vector2d prev = vertices[i == 0 ? vertices.Count - 1 : i - 1];
-            next -= vertices[i]; next.Normalize();
-            prev -= vertices[i]; prev.Normalize();
+            return face_avg_normal(prev, vertices[i], next);
+        }
+
+        static Vector2d face_avg_normal(Vector2d prev, Vector2d v, Vector2d next)
+        {
+            next -= v; next.Normalize();
+            prev -= v; prev.Normalize();
 
             Vector2d n = (next.Perp - prev.Perp);
             double len = n.Normalize();
@@ -560,8 +565,13 @@ namespace g3
             Vector2d[] newv = new Vector2d[vertices.Count];
             for ( int k = 0; k < vertices.Count; ++k ) {
                 Vector2d v = vertices[k];
-                Vector2d next = vertices[(k + 1) % vertices.Count];
-                Vector2d prev = vertices[k == 0 ? vertices.Count - 1 : k - 1];
+                // the nearest neighbours that differ from v: a repeated vertex gives no edge direction
+                int N = vertices.Count;
+                Vector2d next = v, prev = v;
+                for (int j = 1; j < N && next == v; ++j)
+                    next = vertices[(k + j) % N];
+                for (int j = 1; j < N && prev == v; ++j)
+                    prev = vertices[(k + N - j) % N];
                 Vector2d dn = (next - v).Normalized;
                 Vector2d dp = (prev - v).Normalized;
                 Line2d ln = new Line2d(v + dist * dn.Perp, dn);
@@ -569,7 +579,7 @@ namespace g3
 
                 newv[k] = ln.IntersectionPoint(ref lp);
                 if (newv[k] == Vector2d.MaxValue) {
-                    newv[k] = vertices[k] + dist * GetNormal_FaceAvg(k);
+                    newv[k] = v + dist * face_avg_normal(prev, v, next);
                 }
             }
             for (int k = 0; k < vertices.Count; ++k)
