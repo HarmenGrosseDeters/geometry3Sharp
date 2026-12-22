@@ -26,6 +26,11 @@ namespace g3
         // than a grid. A grid at the assembly ceiling has 108 million values; lattices that ran out of memory had 590 million.
         const long DefaultScaledFactorCeiling = 150_000_000;
         internal long ScaledFactorCeiling = DefaultScaledFactorCeiling;
+        // 32 bytes per factor value: above the 22 measured on lattices. The count is a lower bound when the analysis stopped early.
+        internal static long EstimateBytes(long contributions, long factorValues)
+        {
+            return Math.Max(contributions * EstimatedBytesPerContribution, factorValues * 32);
+        }
         // For the tests: the value that counts as "default" and is the least and the greatest scaled assembly bound.
         internal long DefaultAssemblyFloor = DefaultMaxMatrixContributions;
         internal long ScaledAssemblyCeiling = DefaultAssemblyCeiling;
@@ -41,7 +46,7 @@ namespace g3
             public Status Status;
             /// <summary>When a size bound refused the input before solving (<see cref="Status.ResourceLimit"/>): the value of <see cref="Settings.MaxMatrixContributions"/> that lifts it (the solve can still fail later); 0 otherwise.</summary>
             public long RequiredMatrixContributions;
-            /// <summary>When a size bound refused the input before solving: a rough estimate of the peak memory in bytes that solving it would need; 0 otherwise. For a refusal during assembly the estimate assumes a grid-like surface and can be 3 times too low for surfaces with many handles.</summary>
+            /// <summary>When a size bound refused the input before solving: a rough estimate of the peak memory in bytes that solving it would need; 0 otherwise. For a refusal during assembly the estimate assumes a grid-like surface and can be 3 times too low for surfaces with many handles. A refusal for the factor's size stops counting early, so the estimate is then a lower bound.</summary>
             public long EstimatedMemoryBytes;
             /// <summary>The deformed copy of the input mesh; null unless <see cref="Status"/> is Success.</summary>
             public DMesh3 Mesh;
@@ -2246,7 +2251,7 @@ namespace g3
                 if (chol.FactorTooLarge) {
                     result.Status = Status.ResourceLimit;
                     result.RequiredMatrixContributions = contributions;
-                    result.EstimatedMemoryBytes = Math.Max(contributions * EstimatedBytesPerContribution, chol.FactorValueCount * 32);
+                    result.EstimatedMemoryBytes = EstimateBytes(contributions, chol.FactorValueCount);
                     return result;
                 }
                 bool fastSolutionFinite = true;
