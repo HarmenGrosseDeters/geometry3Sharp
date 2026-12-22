@@ -26,13 +26,15 @@ namespace g3
     {
         // below this the plain join is fast anyway
         internal const int MinTriangles = 1024;
-        // the triangles looked at to decide and to choose the frame
-        internal const int SampleSize = 8192;
-        // world boxes with less than this many times the area of their triangles are tight enough
-        internal const double FatFrom = 8;
-        // the boxes in the frame must have at most this share of the area of the world boxes
-        internal const double MaxShare = 0.5;
-        // cells per half axis of the cube map of the normals
+        // the triangles looked at to choose the frame
+        const int FrameSample = 8192;
+        // the triangles whose box pairs are counted to decide: the cost of the join, estimated
+        const int PairSample = 512;
+        // world boxes with fewer overlapping pairs per triangle (not counting neighbours) are good enough; and the least number of
+        // pairs in the sample that says anything
+        internal const double PairsFrom = 16;
+        const int LeastPairs = 32;
+        // cells per half axis of the cube map of the directions
         const int Cells = 32;
         internal const double Gamma = 16 * 1.1102230246251565e-16;
         internal const double Tiny = 2 * TriangleSeparatingAxes.Tiny;
@@ -96,76 +98,111 @@ namespace g3
             hi = Math.Max(p0, Math.Max(p1, p2)) + m;
         }
 
-        // The direction with the most triangle area (the caps of a cylinder, the largest faces of a machined part) is the third
-        // axis, the direction with the most area among those nearly perpendicular to it gives the first. Only speed depends on
-        // the choice. From a sample of the triangles at a fixed stride, serial: the same on every run and thread count.
+        // Only speed depends on the choice. It is made on samples, serial: the same on every run and thread count. The world boxes stay
+        // where few of the sampled ones overlap. The third axis is the direction with the most triangle area (the caps of a cylinder,
+        // the largest faces of a machined part). The first is that of the long edges of the triangles that face the third axis (strips);
+        // a thin triangle of a side face, along or across the third axis, is thin in this frame whatever the first axis is. The frame
+        // is used if it saves a quarter of the overlapping pairs of the world boxes.
         [MethodImpl(JitHints.Optimize)]
         static bool choose_frame(IList<AxisAlignedBox3d> boxes, OutlierBoxPartition.GetTriangleDelegate getTri, bool force, out Matrix3d frame)
         {
             frame = Matrix3d.Identity;
-            int count = boxes.Count, stride = Math.Max(1, count / SampleSize);
+            int count = boxes.Count, n = Math.Min(PairSample, Math.Max(2, count / 4));
+            var corners = new Vector3d[3 * n];
+            var sample = new AxisAlignedBox3d[n];
+            for (int k = 0; k < n; ++k) {
+                int i = sample_index(k, n, count);
+                getTri(i, out corners[3 * k], out corners[3 * k + 1], out corners[3 * k + 2]);
+                sample[k] = boxes[i];
+            }
+            long world = overlapping(sample, corners);
+            if (force == false && (world < LeastPairs || world < PairsFrom * n * n / count))
+                return false;
+
             double ext = 0;
-            for (int i = 0; i < count; i += stride)
-                ext = Math.Max(ext, boxes[i].MaxDim);
+            int m = Math.Min(FrameSample, count);
+            for (int k = 0; k < m; ++k)
+                ext = Math.Max(ext, boxes[sample_index(k, m, count)].MaxDim);
             double inv = 1 / ext;
             if (!(ext > 0 && ext < double.PositiveInfinity && inv < double.PositiveInfinity))
                 return false;
-            const int Side = 2 * Cells + 1;
-            var cells = new Vector3d[3 * Side * Side];
-            double worldArea = 0, triArea = 0;
-            for (int i = 0; i < count; i += stride) {
+            // (scaled first: the squares below neither overflow nor underflow)
+            var normals = new Vector3d[m];
+            var edges = new Vector3d[m];
+            for (int k = 0; k < m; ++k) {
                 Vector3d v0, v1, v2;
-                getTri(i, out v0, out v1, out v2);
-                // (scaled first: the squares below neither overflow nor underflow)
-                Vector3d n = ((v1 - v0) * inv).Cross((v2 - v0) * inv);
-                worldArea += half_area(boxes[i], inv);
-                double x = Math.Abs(n.x), y = Math.Abs(n.y), z = Math.Abs(n.z), max = Math.Max(x, Math.Max(y, z));
-                if (!(max > 0 && max < double.PositiveInfinity))
-                    continue;
-                triArea += n.Length;
-                int face = x == max ? 0 : (y == max ? 1 : 2);
-                double d = face == 0 ? n.x : (face == 1 ? n.y : n.z);
-                if (d < 0) { n = -n; d = -d; }
-                double s = face == 0 ? n.y : n.x, t = face == 2 ? n.y : n.z;
-                int cs = (int)Math.Round(s / d * Cells) + Cells, ct = (int)Math.Round(t / d * Cells) + Cells;
-                cells[(face * Side + cs) * Side + ct] += n;
+                getTri(sample_index(k, m, count), out v0, out v1, out v2);
+                Vector3d a = (v1 - v0) * inv, b = (v2 - v0) * inv, c = b - a;
+                normals[k] = a.Cross(b);
+                double la = a.LengthSquared, lb = b.LengthSquared, lc = c.LengthSquared;
+                edges[k] = la >= lb && la >= lc ? a : (lb >= lc ? b : c);
             }
-            if (force == false && !(worldArea > FatFrom * triArea))
-                return false;
-            Vector3d az = Vector3d.Zero;
-            foreach (Vector3d c in cells)
-                if (c.LengthSquared > az.LengthSquared)
-                    az = c;
+            Vector3d az = main_direction(normals);
             if (!(az.Normalize() > 0))
                 return false;
-            Vector3d ax = Vector3d.Zero;
-            foreach (Vector3d c in cells)
-                if (c.LengthSquared > ax.LengthSquared && Math.Abs(c.Dot(az)) < 0.1 * c.Length)
-                    ax = c;
+            for (int k = 0; k < m; ++k)
+                if (!(Math.Abs(normals[k].Dot(az)) > 0.99 * normals[k].Length))
+                    edges[k] = Vector3d.Zero;
+            Vector3d ax = main_direction(edges);
             ax -= ax.Dot(az) * az;
             if (!(ax.Normalize() > 0)) {
                 ax = Math.Abs(az.x) < 0.7 ? new Vector3d(0, az.z, -az.y) : new Vector3d(-az.z, 0, az.x);
                 ax.Normalize();
             }
             frame = new Matrix3d(ax, az.Cross(ax), az, true);
-            if (force)
-                return true;
-            double frameArea = 0;
-            for (int i = 0; i < count; i += stride) {
-                Vector3d v0, v1, v2;
-                getTri(i, out v0, out v1, out v2);
-                AxisAlignedBox3d b;
-                if (Box(ref frame, v0, v1, v2, out b) == false)
+            for (int i = 0; i < n; ++i)
+                if (Box(ref frame, corners[3 * i], corners[3 * i + 1], corners[3 * i + 2], out sample[i]) == false)
                     return false;
-                frameArea += half_area(b, inv);
-            }
-            return frameArea < MaxShare * worldArea;
+            return force || overlapping(sample, corners) <= world - world / 4;
         }
 
-        static double half_area(AxisAlignedBox3d b, double inv)
+        // the k-th of n samples from count: one of each of n equal ranges, at a place in it that changes from range to range, so that a
+        // mesh whose triangles repeat in a pattern (cap, wall, cap, wall) is not sampled at one kind of them
+        internal static int sample_index(int k, int n, int count)
         {
-            double x = (b.Max.x - b.Min.x) * inv, y = (b.Max.y - b.Min.y) * inv, z = (b.Max.z - b.Min.z) * inv;
-            return x * y + y * z + z * x;
+            long from = (long)k * count / n, to = (long)(k + 1) * count / n;
+            return (int)(from + (k * 40503L & 0xFFFF) % (to - from));
+        }
+
+        // the pairs of overlapping boxes whose triangles have no corner in common (neighbours overlap in every frame, and the pairs of
+        // a vertex star are not left to the boxes)
+        [MethodImpl(JitHints.Optimize)]
+        static long overlapping(AxisAlignedBox3d[] b, Vector3d[] corners)
+        {
+            long pairs = 0;
+            for (int i = 0; i < b.Length; ++i)
+                for (int j = i + 1; j < b.Length; ++j) {
+                    if (b[i].Min.x > b[j].Max.x || b[j].Min.x > b[i].Max.x || b[i].Min.y > b[j].Max.y || b[j].Min.y > b[i].Max.y
+                        || b[i].Min.z > b[j].Max.z || b[j].Min.z > b[i].Max.z)
+                        continue;
+                    bool shared = false;
+                    for (int k = 0; k < 9 && shared == false; ++k)
+                        shared = corners[3 * i + k / 3] == corners[3 * j + k % 3];
+                    if (shared == false)
+                        pairs++;
+                }
+            return pairs;
+        }
+
+        // the direction (up to its sign) with the largest sum of the given vectors: the fullest cell of a cube map of their directions
+        static Vector3d main_direction(Vector3d[] vectors)
+        {
+            const int Side = 2 * Cells + 1;
+            var cells = new Vector3d[3 * Side * Side];
+            foreach (Vector3d v in vectors) {
+                double x = Math.Abs(v.x), y = Math.Abs(v.y), z = Math.Abs(v.z);
+                if (!(x + y + z > 0 && x + y + z < double.PositiveInfinity))
+                    continue;
+                int face = x >= y && x >= z ? 0 : (y >= z ? 1 : 2);
+                double d = face == 0 ? v.x : (face == 1 ? v.y : v.z), s = face == 0 ? v.y : v.x, t = face == 2 ? v.y : v.z;
+                int cs = (int)Math.Round(s / d * Cells) + Cells, ct = (int)Math.Round(t / d * Cells) + Cells;
+                cells[(face * Side + cs) * Side + ct] += d < 0 ? -v : v;
+            }
+            Vector3d best = Vector3d.Zero;
+            foreach (Vector3d c in cells)
+                if (c.LengthSquared > best.LengthSquared)
+                    best = c;
+            return best;
         }
     }
 }

@@ -1160,23 +1160,26 @@ F:g3.ExactMeshAlignedBoxes.DisableOnThisThread ; [body:898173d6febd4304] thread-
 F:g3.ExactMeshAlignedBoxes.ForceOnThisThread ; [body:c9f3a2aaa13516ed] thread-local test hook (false in production)
 F:g3.ExactMeshAlignedBoxes.MinTriangles ; [body:29871753065f19d0] constant 1024; decides speed only
 M:g3.ExactMeshAlignedBoxes.Box(g3.Matrix3d@,g3.Vector3d,g3.Vector3d,g3.Vector3d,g3.AxisAlignedBox3d@) ; [body:6dbe54acbd770bb4] padded interval of the corners on each of three axes; IEEE 754 binary64 + - * only; false where a value is not finite
-M:g3.ExactMeshAlignedBoxes.choose_frame(System.Collections.Generic.IList{g3.AxisAlignedBox3d},g3.OutlierBoxPartition.GetTriangleDelegate,System.Boolean,g3.Matrix3d@) ; [body:b038156af40b0f77] serial, from a fixed-stride sample; decides speed only, any frame gives the same pairs
+M:g3.ExactMeshAlignedBoxes.choose_frame(System.Collections.Generic.IList{g3.AxisAlignedBox3d},g3.OutlierBoxPartition.GetTriangleDelegate,System.Boolean,g3.Matrix3d@) ; [body:f9ef108030169c8f] serial, from fixed samples; decides speed only, any frame gives the same pairs
 F:g3.Matrix3d.Row0 ; [body:7a735cdf6b233015] field of a value type
 F:g3.Matrix3d.Row1 ; [body:7a76dcdf6b263f6c] field of a value type
 F:g3.Matrix3d.Row2 ; [body:7a7a54df6b29412b] field of a value type
 M:g3.ExactMeshAlignedBoxes.interval(g3.Vector3d,g3.Vector3d,g3.Vector3d,g3.Vector3d,System.Double@,System.Double@) ; [body:fde486e5ed3a2c03] rounded projections with the margin Gamma s + Tiny; IEEE 754 binary64 + - * only, Math.Min / Max of finite values (a sign of zero does not change a comparison)
-F:g3.ExactMeshAlignedBoxes.Cells ; [body:f61fceaab9c87dc1] constant 32; decides speed only
-F:g3.ExactMeshAlignedBoxes.FatFrom ; [body:876049980b42ecf1] constant 8; decides speed only
-F:g3.ExactMeshAlignedBoxes.MaxShare ; [body:de446145c0d38060] constant 0.5; decides speed only
-F:g3.ExactMeshAlignedBoxes.SampleSize ; [body:e7984ddd50bb23a3] constant 8192; decides speed only
+F:g3.ExactMeshAlignedBoxes.FrameSample ; [body:07e243c84d410d34] constant 8192; decides speed only
+F:g3.ExactMeshAlignedBoxes.LeastPairs ; [body:a6a45b90ce301d38] constant 32; decides speed only
+F:g3.ExactMeshAlignedBoxes.PairSample ; [body:bc4475890769c0eb] constant 512; decides speed only
+F:g3.ExactMeshAlignedBoxes.PairsFrom ; [body:32e942c2bf766c5e] constant 16; decides speed only
 F:g3.Matrix3d.Identity ; [body:6a8af754d18faf4f] constant matrix
-M:g3.ExactMeshAlignedBoxes.half_area(g3.AxisAlignedBox3d,System.Double) ; [body:f749429deb15e39b] half the surface area of a box, scaled; decides speed only
+M:g3.ExactMeshAlignedBoxes.main_direction(g3.Vector3d[]) ; [body:57bfdb9c40bf7d9c] serial sum of vectors in the order of the sample into cells of a cube map; decides speed only
+M:g3.ExactMeshAlignedBoxes.overlapping(g3.AxisAlignedBox3d[],g3.Vector3d[]) ; [body:b74b7c29f033bb65] count of box pairs by comparisons of doubles, serial; decides speed only
+M:g3.ExactMeshAlignedBoxes.sample_index(System.Int32,System.Int32,System.Int32) ; [body:4e8dfacb6ef684a4] integer arithmetic; decides speed only
 M:g3.Matrix3d.#ctor(g3.Vector3d,g3.Vector3d,g3.Vector3d,System.Boolean) ; [body:8fe0d0ec32b72f0a] stores its arguments
 M:g3.Vector3d.Normalize(System.Double) ; [body:2a825fd5fa4e9545] IEEE 754 binary64 with the correctly rounded Math.Sqrt; used for the choice of the frame, which decides speed only
 P:g3.AxisAlignedBox3d.MaxDim ; [body:f03ce7758fd425b0] largest extent, IEEE 754 binary64; decides speed only
 F:g3.ExactMeshAlignedBoxes.Gamma ; [body:bdaac59f5bc95a13] constant 16 * 2^-53
 F:g3.ExactMeshAlignedBoxes.Tiny ; [body:fbd819cf8f30546d] constant 2^-1071
 M:g3.Matrix3d.#ctor(System.Boolean) ; [body:71e657b164c0e4b8] stores its arguments
+F:g3.ExactMeshAlignedBoxes.Cells ; [body:f61fceaab9c87dc1] constant 32; decides speed only
 F:g3.MathUtil.Epsilon ; [body:bd357e3a354d74f5] constant
 P:g3.AxisAlignedBox3d.Depth ; [body:595449bb29bfd923] extent, one subtraction
 P:g3.AxisAlignedBox3d.Height ; [body:1808dc202ed3215f] extent, one subtraction

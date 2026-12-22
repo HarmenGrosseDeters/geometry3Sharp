@@ -63,17 +63,18 @@ With the stars gone, a fan-capped cylinder that is tilted against the axes is st
 
 - **Same pairs.** The frame is three fixed double vectors. The map to its coordinates is linear, so a common point of two triangles stays common, and boxes that contain the exact image of the corners overlap. The candidates are a superset of the meeting pairs, and the exact pair test decides them as before. The frame need not be orthonormal, and how it is chosen affects speed only.
 - **Margin.** The coordinate and the magnitude s are those of `TriangleSeparatingAxes` (error at most 8 u s + Tiny). The box adds twice that, 16 u s + 2 Tiny, which also covers the rounding of its ends. A value that is not finite gives no boxes: the world boxes are used.
-- **Choice.** A sample of at most about 16 000 triangles at a fixed stride: the direction with the most triangle area, then the one with the most area perpendicular to it. The boxes are used from 1024 triangles up, where the world boxes have over 8 times the area of the triangles and the frame at least halves it.
+- **Choice.** From 1024 triangles up. The cost of the join is estimated by counting the overlapping boxes in a sample of 512 triangles, without the pairs that share a corner. World boxes with fewer than about 16 such pairs per triangle stay. The third axis is the direction with the most triangle area, the first that of the long edges of the triangles facing it. The frame is used if it saves a quarter of the sampled pairs. (The area of the boxes is no measure: in a flat disc the box of a cap triangle stays large in every frame, and is flat only in that of the disc.)
 - **Not used** with the partition of outliers (`OutlierBoxPartition`), whose trees and axes are those of the world boxes, nor in the rounding's search without hubs.
 
-Measured (cylinder tilted by 37 degrees, 128k triangles, 4 cores; results bit-identical):
+Measured (128k triangles, tilted by 37 degrees, 4 cores; results bit-identical):
 
-| step | before | after |
+| case | before | after |
 |---|---|---|
-| `ExactMeshBoolean` | 18.5 s | 1.5 s |
-| `NotCleanReason` of the cylinder | 13.7 s | 0.27 s |
-| `SolidBooleanPipeline` | 20 s | 6.1 s |
+| `ExactMeshBoolean`, tall fan-capped cylinder minus a box | 19.3 s | 1.6 s |
+| `NotCleanReason` of that cylinder | 15.4 s | 0.42 s |
+| `SolidBooleanPipeline`, the same boolean | 23.7 s | 7.4 s |
+| self-intersection pairs, flat cylinder (`SelfIntersectionBenchmark`) | 9.2 s, 260 M box pairs | 0.08 s, 0.6 M |
 
-What is left of the pipeline is another quadratic step, 4.4 s in `DMesh3.CompactCopy`, whose edge search scans the list of the hub.
+Spheres of 84k to 1.6M triangles take the same time as before. What is left of the pipeline is another quadratic step, `DMesh3.CompactCopy`, whose edge search scans the list of the hub.
 
-Limits: one frame fits one direction. Two cylinders with different tilts in one mesh keep a quadratic part (32k triangles: 23.6 s to 13.9 s), and so do caps in a zigzag in general position. Tests: `AlignedBoxesTests`, `TiltedFanSelfJoinTests`.
+Limits: one frame fits one direction. The union of two cylinders with different tilts is as slow as before (64k triangles: 24 s, half of it rounding). Where the outlier partition is active it decides, so the zigzag cylinder of the benchmark, whose partition activates, does not gain (3 s), while a tall one takes 0.03 s. Tests: `AlignedBoxesTests`, `TiltedFanSelfJoinTests`.

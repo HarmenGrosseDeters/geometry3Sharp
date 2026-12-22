@@ -216,7 +216,7 @@ namespace geometry3Sharp.Tests
             long before = ExactMeshAlignedBoxes.Activations;
             MeshRepairMetrics.HasSelfIntersections(sphere);
             MeshRepairMetrics.HasSelfIntersections(TiltedFanSelfJoinTests.Cylinder(100, 37));       // (under MinTriangles)
-            // a tilted plate of 1 x 3 triangles: a frame more than halves the boxes, but they are not fat (5 times the triangles)
+            // a tilted plate of 1 x 3 triangles: a frame makes the boxes smaller, but few of them overlap
             var plate = new DMesh3();
             var q = new Quaterniond(new Vector3d(1, 2, 3).Normalized, 37);
             for (int i = 0; i <= 40; ++i)
@@ -228,16 +228,13 @@ namespace geometry3Sharp.Tests
                     plate.AppendTriangle(v, v + 41, v + 42);
                     plate.AppendTriangle(v, v + 42, v + 1);
                 }
-            // (a rim along one side, which gives the frame its second axis)
-            for (int j = 0; j < 40; ++j)
-                plate.AppendTriangle(j, j + 1, plate.AppendVertex(q * new Vector3d(0, 3 * j, -1)));
             Assert.False(Used(plate));
-            // needles in all directions: fat boxes in every frame
+            // needles in all directions, dense: many overlaps in every frame
             var needles = new DMesh3();
             var random = new Random(1);
             for (int i = 0; i < 1500; ++i) {
                 Func<double, Vector3d> next = f => f * new Vector3d(random.NextDouble() - 0.5, random.NextDouble() - 0.5, random.NextDouble() - 0.5);
-                Vector3d p = next(1000), d = next(10);
+                Vector3d p = next(5), d = next(10);
                 needles.AppendTriangle(needles.AppendVertex(p), needles.AppendVertex(p + d), needles.AppendVertex(p + d + next(0.1)));
             }
             Assert.False(Used(needles));
@@ -264,6 +261,22 @@ namespace geometry3Sharp.Tests
             foreach (Vector3d p in corners) {
                 BigInteger x = Dot(r, p);
                 Assert.True((Exact(lo) << 1074) <= x && x <= (Exact(hi) << 1074), $"{r} . {p} is not in [{lo:R}, {hi:R}]");
+            }
+        }
+
+        [Fact]
+        public void Sample_SeesEveryKindOfARepeatingPattern()
+        {
+            // 8192 triangles in the order wall, wall, cap, cap: every 16th alone would be the first kind only
+            foreach (int count in new[] { 8192, 8191, 600, 512 }) {
+                var kinds = new int[4];
+                for (int k = 0, last = -1; k < 512; ++k) {
+                    int i = ExactMeshAlignedBoxes.sample_index(k, 512, count);
+                    Assert.True(i > last && i < count);
+                    kinds[i % 4]++;
+                    last = i;
+                }
+                Assert.True(kinds.Min() > 90, string.Join(" ", kinds));
             }
         }
 

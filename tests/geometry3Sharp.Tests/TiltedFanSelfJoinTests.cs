@@ -10,16 +10,16 @@ namespace geometry3Sharp.Tests
     // compiles against the base branch's library.)
     public class TiltedFanSelfJoinTests
     {
-        internal static DMesh3 Cylinder(int slices, double degrees)
+        internal static DMesh3 Cylinder(int slices, double degrees, double height = 50)
         {
             var m = new DMesh3();
             var q = new Quaterniond(new Vector3d(1, 2, 3).Normalized, degrees);
             for (int k = 0; k < 2; ++k)
                 for (int i = 0; i < slices; ++i) {
                     double a = 2 * Math.PI * i / slices;
-                    m.AppendVertex(q * new Vector3d(10 * Math.Cos(a), 10 * Math.Sin(a), 50 * k));
+                    m.AppendVertex(q * new Vector3d(10 * Math.Cos(a), 10 * Math.Sin(a), height * k));
                 }
-            int c0 = m.AppendVertex(Vector3d.Zero), c1 = m.AppendVertex(q * new Vector3d(0, 0, 50));
+            int c0 = m.AppendVertex(Vector3d.Zero), c1 = m.AppendVertex(q * new Vector3d(0, 0, height));
             for (int i = 0; i < slices; ++i) {
                 int j = (i + 1) % slices;
                 m.AppendTriangle(i, j, slices + j);
@@ -48,6 +48,17 @@ namespace geometry3Sharp.Tests
         }
 
         [Theory]
+        [InlineData(0.5)]       // (a disc: the box of a cap triangle is large in every frame, flat only in that of the cap)
+        [InlineData(2)]
+        [InlineData(20)]
+        [InlineData(500)]
+        public void AnyHeight_WorkGrowsWithTheSizeNotItsSquare(double height)
+        {
+            long w1 = Work(Cylinder(1000, 37, height)), w2 = Work(Cylinder(2000, 37, height));
+            Assert.True(w2 < 2.8 * w1 && w2 < 100L * 8000, $"{w1} -> {w2}");
+        }
+
+        [Theory]
         [InlineData(0.65)]
         [InlineData(20)]
         [InlineData(45)]
@@ -65,6 +76,27 @@ namespace geometry3Sharp.Tests
         public void TiltedBarOfStrips_CostsLikeTheUprightBar()
         {
             long upright = Work(Bar(500, 0)), tilted = Work(Bar(500, 37));
+            Assert.True(tilted < 2 * upright, $"{upright} upright, {tilted} tilted");
+        }
+
+        // a plate of parallel strips: no side faces, so only the edges of the strips give the second axis
+        [Fact]
+        public void TiltedPlateOfStrips_CostsLikeTheUprightPlate()
+        {
+            Func<double, DMesh3> plate = degrees => {
+                var m = new DMesh3();
+                var q = new Quaterniond(new Vector3d(1, 2, 3).Normalized, degrees);
+                for (int i = 0; i <= 1500; ++i) {
+                    m.AppendVertex(q * new Vector3d(0, 0.01 * i, 0));
+                    m.AppendVertex(q * new Vector3d(100, 0.01 * i, 0));
+                }
+                for (int i = 0; i < 3000; i += 2) {
+                    m.AppendTriangle(i, i + 1, i + 3);
+                    m.AppendTriangle(i, i + 3, i + 2);
+                }
+                return m;
+            };
+            long upright = Work(plate(0)), tilted = Work(plate(37));
             Assert.True(tilted < 2 * upright, $"{upright} upright, {tilted} tilted");
         }
 
