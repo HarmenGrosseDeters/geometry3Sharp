@@ -254,6 +254,21 @@ namespace geometry3Sharp.Tests
         }
 
         [Theory]
+        [InlineData(0.1)]
+        [InlineData(0.3)]
+        public void WallThatLeansOverAThinBase_IsClean(double lean)
+        {
+            // a block (0.6 edges high) on a slab of 0.2: over the leaning wall the result has two more sheets, the block's top and its wall, than the input anywhere near
+            DPolyMesh Block(int n, double over)
+            {
+                var profile = new[] { new Vector2d(0, 0), new Vector2d(10, 0), new Vector2d(10, 0.2), new Vector2d(5, 0.2), new Vector2d(5 + over, 0.8), new Vector2d(4.9, 0.8), new Vector2d(0, 0.8) };
+                return Prism(profile, n);
+            }
+            QuadJudge j = Judge(Block(5, 0).ToDMesh3(out _), Block(10, lean));
+            Assert.True(j.TriClosed && j.OrientationOk && j.Clean, "folded " + j.FoldedFaces + " h " + j.Hausdorff + " " + string.Join("; ", j.LayeredNotes));
+        }
+
+        [Theory]
         [InlineData(0.4)]
         [InlineData(0.7)]
         public void Step_WithAnOverhangInTheResult_IsClean(double over)
@@ -313,6 +328,18 @@ namespace geometry3Sharp.Tests
             Assert.All(j.LayeredNotes, x => Assert.Contains("/1+1 ", x));   // the plate is one sheet each way, however oblique the line and fine the mesh
         }
 
+        /// <summary> the profile (x, z) extruded over y = 0 to 10 in rows steps, with triangulated ends </summary>
+        static DPolyMesh Prism(Vector2d[] profile, int rows)
+        {
+            int k = profile.Length;
+            var r = new DPolyMesh();
+            for (int row = 0; row <= rows; ++row) foreach (Vector2d q in profile) r.AppendVertex(new Vector3d(q.x, row * 10.0 / rows, q.y));
+            for (int row = 0; row < rows; ++row)
+                for (int i = 0; i < k; ++i) r.AppendFace(new[] { row * k + i, row * k + (i + 1) % k, (row + 1) * k + (i + 1) % k, (row + 1) * k + i }, 0);
+            foreach (Index3i t in EarClip(profile)) { r.AppendFace(new[] { t.a, t.c, t.b }, 0); r.AppendFace(new[] { rows * k + t.a, rows * k + t.b, rows * k + t.c }, 0); }
+            return r;
+        }
+
         // a simple polygon, either orientation
         static List<Index3i> EarClip(Vector2d[] p)
         {
@@ -339,12 +366,7 @@ namespace geometry3Sharp.Tests
         {
             double[] x = { 0, 1, 2, 3, 4, 5, 6, 6.1, 5, 3.9, 4, 5, 6, 7, 8, 9, 10 }, z = { top, top, top, low, low, low, low, mid, mid, mid, high, high, high, high, top, top, top };
             var profile = x.Zip(z, (a, b) => new Vector2d(a, b)).Concat(Enumerable.Range(0, 11).Select(i => new Vector2d(10 - i, 0))).ToArray();
-            int k = profile.Length;
-            var r = new DPolyMesh();
-            for (int row = 0; row <= 10; ++row) foreach (Vector2d q in profile) r.AppendVertex(new Vector3d(q.x, row, q.y));
-            for (int row = 0; row < 10; ++row)
-                for (int i = 0; i < k; ++i) r.AppendFace(new[] { row * k + i, row * k + (i + 1) % k, (row + 1) * k + (i + 1) % k, (row + 1) * k + i }, 0);
-            foreach (Index3i t in EarClip(profile)) { r.AppendFace(new[] { t.a, t.c, t.b }, 0); r.AppendFace(new[] { 10 * k + t.a, 10 * k + t.b, 10 * k + t.c }, 0); }
+            DPolyMesh r = Prism(profile, 10);
             QuadJudge j = Judge(Plate(top), r);
             Assert.True(j.TriClosed && j.OrientationOk && j.SelfIntersections == 0 && j.Hausdorff < 1, "closed " + j.TriClosed + " orient " + j.OrientationOk + " h " + j.Hausdorff + " si " + j.SelfIntersections);
             Assert.True(j.LayeredTriangles > 0 && !j.Clean, "layered " + j.LayeredTriangles);
