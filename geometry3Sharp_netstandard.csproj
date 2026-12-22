@@ -146,7 +146,7 @@
   <ItemGroup>
     <None Include="README.md" Pack="true" PackagePath="\" />
     <None Include="LICENSE" Pack="true" PackagePath="\" />
-    <!-- the MIT notices of the vendored math/CoreMath -->
+    <!-- the notices of vendored and ported third-party code -->
     <None Include="THIRD-PARTY-NOTICES.txt" Pack="true" PackagePath="\" />
   </ItemGroup>
 
