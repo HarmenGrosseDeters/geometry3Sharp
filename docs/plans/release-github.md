@@ -16,7 +16,7 @@ of the library (the tags are the five old `nuget-*` ones and a pre-release that 
 | G5 | Support table in the README | the README lists every class in the same tone; a user cannot see what is robust (section 2) | this thread, after the owner agrees to section 2 |
 | G6 | Release notes | `docs/UPSTREAM_CHANGES.md` covers changed behaviour; new operations and known limits need one page | this thread |
 | G7 | A green nightly run | the four runs of 2026-12-19 to 2026-12-21 all failed; the open nightly issues are both about MiteredOffset (#2363, #3194) | MiteredOffset threads; the causes of the last four are not checked here |
-| G8 | One recommended call | the README example is the exact boolean, which is right only for valid input; it should show the pipeline once S6 is met | boolean thread |
+| G8 | One recommended call | the README example is the exact boolean, which is right only for valid input; it should show the pipeline once E1 to E6 and S6 of the [week plan](week-2026-12-21.md) (13.2) are met | boolean thread |
 | G9 | The Clipper2 addon | decide whether `geometry3Sharp.Clipper2` is part of the first release; it packs and carries its notices already | owner |
 
 ## 2. Supported, usable, experimental (proposal)
@@ -24,7 +24,7 @@ of the library (the tags are the five old `nuget-*` ones and a pre-release that 
 | Group | Modules | Promise |
 |---|---|---|
 | Supported | reading and writing files, exact boolean, `SolidBooleanPipeline`, `MeshRobustRepair`, alpha wrap, 2D triangulation and polygons, winding numbers | defects with a wrong result are fixed first; API stays compatible |
-| Usable with stated limits | hole filling, `MeshOffset`, `Remesher`, `Reducer`, deformation, tetrahedra, TPMS lattices, geodesics, UV atlas, plane cut, terrain, convex decomposition, sweep along a line, Minkowski sum | the README names the measured limit; bug fixes only |
+| Usable with stated limits | hole filling, `MeshOffset`, `Remesher`, `Reducer`, deformation, tetrahedra, TPMS lattices, geodesics, UV atlas, plane cut, terrain, convex decomposition, sweep along a line, Minkowski sum | the README names the measured limit. Work beyond bug fixes only on the groups marked "now" in [feature-groups.md](feature-groups.md) |
 | Experimental | `MeshMiteredOffset` until its packages are done, `QuadRemesher`, hex untangler, point cloud to surface, rotational sweep, and every module without a real-data rate | new classes may change or go in any version; classes of upstream 1.0.324 keep their API (enforced by `dotnet pack`) |
 
 The rates are in the assessment of 2026-12-22 (project files) and partly on #1786 or in the module's guide. File reading, 2D triangulation and winding numbers have no rate of their own on real data yet; they need one before the table goes into the README. A module moves up only with a number on real data. "Supported" is a promise about defects, not a claim that nothing fails.

@@ -43,7 +43,8 @@ Decided by the owner on 2026-12-22. The list covers all 28 module groups of the 
 1. Boolean, pipeline and repair, with PrintPrep as the test that finds their defects (week plan 13.1).
 2. The groups with one open point: their pull requests finish, then they move to "leave".
 3. Tet meshing: the experiments of #3297, with runs behind those of the first point.
-4. Quads after the approved pull requests.
+4. Remesher and Reducer in their own thread, beside the points above; their runs on real models go behind those of the first point.
+5. Quads: the approved default change, then nothing more until the core is done.
 
 ## Weak points
 
