@@ -169,7 +169,8 @@ namespace geometry3Sharp.Tests
         [Theory]
         [InlineData(2.0, 0)]
         [InlineData(2.0, 1)]
-        [InlineData(1.0, 1)]        // (below sqrt 3: the padded box test, the reference traversal)
+        [InlineData(1.5, 0)]        // (below sqrt 3: the padded box test, #2429; the beta of the dual contouring of the solidify)
+        [InlineData(1.0, 1)]
         [InlineData(1e10, 1)]       // (no expansion at all: every triangle summed exactly)
         public void LargeLeaves_PartialGroupFallback_EqualsReferencePath(double beta, int huge)
         {
@@ -192,6 +193,42 @@ namespace geometry3Sharp.Tests
                 tree.FastWindingForceScalar = true;
                 double r = tree.FastWindingNumber(p);
                 Assert.True(Same(v, r), $"beta {beta}, huge {huge}, at {p}: {v:R} vs reference path {r:R}");
+            }
+        }
+
+        // (#2429) below sqrt 3 the boxes are padded: a query on a face of a box, one step outside it, is inside the padded box only, so the
+        // flat traversal must pad as the reference path does. Beta also changes after the cache is built, across sqrt 3 both ways
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void BoxCorners_FlatPathEqualsReferencePath_AlsoAfterBetaChanges(string name)
+        {
+            Similarity s = Similarity.ByName(name);
+            DMesh3 m = Invariance.Transformed(Stack(3, 4), s);
+            var corners = new System.Collections.Generic.List<Vector3d>();
+            var boxes = new DMeshAABBTree3(m, true);
+            boxes.DoTraversal(new DMeshAABBTree3.TreeTraversal() {
+                NextBoxF = (box, depth) => {
+                    for (int k = 0; k < 8; ++k) {
+                        Vector3d c = box.Corner(k), o = c - box.Center;
+                        corners.Add(c);
+                        corners.Add(new Vector3d(o.x > 0 ? Math.BitIncrement(c.x) : Math.BitDecrement(c.x), c.y, c.z));
+                    }
+                    return true;
+                }
+            });
+            foreach (double atBuild in new[] { 1.0, 1.5, 2.0 }) {
+                var tree = new DMeshAABBTree3(m, true) { FWNBeta = atBuild };
+                tree.FastWindingNumber(Vector3d.Zero);
+                foreach (double beta in new[] { atBuild, 1.5, 2.0 }) {
+                    tree.FWNBeta = beta;
+                    foreach (Vector3d p in corners) {
+                        tree.FastWindingForceScalar = false;
+                        double v = tree.FastWindingNumber(p);
+                        tree.FastWindingForceScalar = true;
+                        double r = tree.FastWindingNumber(p);
+                        Assert.True(Same(v, r), $"{name}, beta {atBuild} then {beta}, at {p}: {v:R} vs reference path {r:R}");
+                    }
+                }
             }
         }
 
