@@ -386,6 +386,10 @@ static partial class Program
             var d = new BiharmonicMeshDeformer(mesh);
             var r = d.Compute(h);
             row["ms_biharmonic"] = sw.ElapsedMilliseconds;
+            if (!row.ContainsKey("peak_mb_first")) row["peak_mb_first"] = System.Diagnostics.Process.GetCurrentProcess().PeakWorkingSet64 >> 20;
+            row["peak_mb"] = System.Diagnostics.Process.GetCurrentProcess().PeakWorkingSet64 >> 20;
+            var lim = (string)typeof(BiharmonicMeshDeformer).GetField("DiagLimit", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static).GetValue(null);
+            if (lim != "") row["bh_limit"] = lim;
             lastBiharmonicPath = d.LastSolvePath.ToString();
             return (r.Status.ToString(), r.Mesh, double.NaN, r.Iterations);
         }

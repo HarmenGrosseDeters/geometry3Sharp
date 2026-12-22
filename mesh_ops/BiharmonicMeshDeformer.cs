@@ -42,6 +42,7 @@ namespace g3
         internal const long QrWorkPerContribution = 40;
         internal SolvePath LastSolvePath { get; private set; }
         internal long LastQrWork { get; private set; }
+        internal static string DiagLimit = "";
 
         public BiharmonicMeshDeformer(DMesh3 mesh) { Mesh = mesh; }
 
@@ -1782,9 +1783,9 @@ namespace g3
                         int j = wCols[0]; double wj = wVals[0];
                         if (rCols[j] == null) {
                             qrWork += wLen;
-                            if (qrWork > maxQrWork) return QrOutcome.ResourceLimit;
+                            if (qrWork > maxQrWork) { DiagLimit = $"qr-work {qrWork}>{maxQrWork} rnnz={curRNnz}"; return QrOutcome.ResourceLimit; }
                             curRNnz += wLen;
-                            if (curRNnz > maxRNnz) return QrOutcome.ResourceLimit;
+                            if (curRNnz > maxRNnz) { DiagLimit = $"qr-fill {curRNnz}>{maxRNnz} work={qrWork}"; return QrOutcome.ResourceLimit; }
                             var dstC = new int[wLen]; var dstV = new double[wLen];
                             Array.Copy(wCols, 0, dstC, 0, wLen);
                             Array.Copy(wVals, 0, dstV, 0, wLen);
@@ -1795,7 +1796,7 @@ namespace g3
                         int[] rjC = rCols[j]; double[] rjV = rVals[j];
                         int rjLen = rLen[j];
                         qrWork += rjLen + wLen;
-                        if (qrWork > maxQrWork) return QrOutcome.ResourceLimit;
+                        if (qrWork > maxQrWork) { DiagLimit = $"qr-work {qrWork}>{maxQrWork} rnnz={curRNnz}"; return QrOutcome.ResourceLimit; }
                         double rjj = rjV[0];
                         double cRot, sRot, rho;
                         if (wj == 0.0) {
@@ -1850,7 +1851,7 @@ namespace g3
                             nWCols[nwLen] = cw; nWVals[nwLen++] = cRot * wv;
                         }
                         curRNnz += nrLen - rjLen;
-                        if (curRNnz > maxRNnz) return QrOutcome.ResourceLimit;
+                        if (curRNnz > maxRNnz) { DiagLimit = $"qr-fill {curRNnz}>{maxRNnz} work={qrWork}"; return QrOutcome.ResourceLimit; }
                         if (nrLen <= rjC.Length) {
                             Array.Copy(nRCols, 0, rjC, 0, nrLen);
                             Array.Copy(nRVals, 0, rjV, 0, nrLen);
@@ -2117,7 +2118,7 @@ namespace g3
                 long nf = free[i] >= 0 ? 1 : 0;
                 foreach (int neighbor in Mesh.VtxVerticesItr(ids[i])) if (free[lookup[neighbor]] >= 0) ++nf;
                 long add = nf * (nf + 1) / 2;
-                if (add > Options.MaxMatrixContributions - contributions) { result.Status = Status.ResourceLimit; return result; }
+                if (add > Options.MaxMatrixContributions - contributions) { DiagLimit = "assembly"; result.Status = Status.ResourceLimit; return result; }
                 contributions += add;
             }
             var rows = new Dictionary<int, double>[n]; var mass = new double[n];
