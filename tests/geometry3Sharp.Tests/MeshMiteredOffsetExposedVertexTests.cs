@@ -230,6 +230,50 @@ namespace geometry3Sharp.Tests
             Assert.True(max <= 1.02, "largest distance " + max + " d");
         }
 
+        // A strip below a finely stepped round rim (steps much shorter than d, vertices off the circle by 1e-3 d). Noise makes the rim reflex, no rim plane holds the corner of a rim vertex, and
+        // it stood out 4 d past the sheet (as on the real model 238416). A rim vertex needs no such corner.
+        static DMesh3 RimStrip()
+        {
+            var m = new DMesh3();
+            foreach (var v in new[] { new Vector3d(1.902267, 0.093449, 9.8E-05), new Vector3d(1.901341, 0.0924, -5.762892), new Vector3d(1.898482, 0.145659, 0.000129), new Vector3d(1.89849, 0.144955, -5.763113), new Vector3d(1.896328, 0.16617, 0.000127), new Vector3d(1.8972, 0.166967, -5.763275) })
+                m.AppendVertex(v);
+            foreach (var t in new[] { new Index3i(1, 3, 0), new Index3i(3, 2, 0), new Index3i(3, 5, 4), new Index3i(3, 4, 2) })
+                m.AppendTriangle(t);
+            return m;
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void DoubleSided_RimVertexGetsNoCutBackCorner(string name)
+        {
+            Similarity s = Similarity.ByName(name);
+            DMesh3 m = RimStrip(), t = Invariance.Transformed(m, s);
+            MeshMiteredOffset a = Run(m, MeshMiteredOffset.OffsetModes.DoubleSided, 1.0), b = Run(t, MeshMiteredOffset.OffsetModes.DoubleSided, s.Scale);
+            Assert.True(a.Status == MeshMiteredOffset.OffsetStatus.Success && b.Status == a.Status, name + " " + a.Error + " " + b.Error);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(b.Result, checkSelfIntersections: true));
+            Assert.True(MiteredOffsetOracle.CheckSampledContainment(t, b.Result, b.Mode, s.Scale, 4.0).Passed);
+            Assert.Equal(0, a.CutBackCornerCount);
+            DMesh3 back = Invariance.MappedBack(b.Result, s);
+            if (s.IsExact)
+                Assert.Equal("", Invariance.Difference(a.Result, back) ?? "");
+            double max = LargestDistance(m, back, 1.0);
+            Assert.True(max <= 1.01, "largest distance " + max + " d");
+        }
+
+        // Only the rim of the corner's own fan counts: a loose flap that touches the solid in the exposed vertex does not take its corner away.
+        [Fact]
+        public void DoubleSided_FlapAtTheVertexKeepsItsCorner()
+        {
+            const double d = 0.05;
+            DMesh3 m = Shape(0);
+            int a = m.AppendVertex(new Vector3d(0.3, 0.2, 2)), b = m.AppendVertex(new Vector3d(-0.3, 0.2, 2));
+            m.AppendTriangle(0, a, b);
+            MeshMiteredOffset op = Run(m, MeshMiteredOffset.OffsetModes.DoubleSided, d);
+            Assert.True(op.Status == MeshMiteredOffset.OffsetStatus.Success, op.Error);
+            Assert.True(op.CutBackCornerCount >= 1);
+            Assert.True(MiteredOffsetOracle.CheckSampledContainment(m, op.Result, op.Mode, d, 4.0).Passed);
+        }
+
         static DMesh3 WallSolid(int solid)
         {
             return solid == 0

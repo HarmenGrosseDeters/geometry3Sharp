@@ -4408,6 +4408,10 @@ namespace gs
             if (used.Count < 4)
                 return false;
             if (reaches_box(poly, used, boundLimit)) {
+                // (DoubleSided: a vertex on the rim of an open sheet needs no corner, the sheet ends flush there. It gets here where no rim plane holds the corner, eg at a rim that is reflex by
+                // noise, and would stand out past the sheet. Outward and Inward take closed solids only)
+                if (shellReach > 0.0 && bndAtV != null && bndAtV.Exists(be => umbSet.Contains(be.tri)))
+                    return false;
                 // (#2363) Two kinds of vertex let the polyhedron grow to the box:
                 //   - the face normals of the umbrella lie nearly on one great circle (a vertex of a finely faceted cylinder, or of a crease that bends slightly), or a shifted
                 //     patch plane meets a nearly parallel one: the common point of three planes lies far out along an edge, and the edge planes were relaxed to reach it;
