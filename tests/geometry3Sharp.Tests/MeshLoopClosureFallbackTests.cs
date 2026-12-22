@@ -473,7 +473,7 @@ namespace geometry3Sharp.Tests
         [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
         public void DistantPlane_ClosedStraight(string frame)
         {
-            if (frame.Contains("utm"))
+            if (frame == "rotated, scale 1e-3, utm")
                 return;     // the float plane origin is rounded by more than the tube is long
             Similarity s = Similarity.ByName(frame);
             DMesh3 m = Tube(Circle(64), 16, s, 0.1875);
@@ -482,6 +482,19 @@ namespace geometry3Sharp.Tests
             var close = Closure(m, false, -95, s);
             Assert.True(close.Close());
             Assert.Equal("", Invariance.Difference(straight, m));
+        }
+
+        // a long wall the straight closure refuses (something lies beyond the plane) is still closed by the remesh
+        [Fact]
+        public void DistantPlane_StraightRefused_StillRemeshed()
+        {
+            DMesh3 m = Tube(Circle(16), 2, Similarity.Identity);
+            var close = Closure(m, false, -30, Similarity.Identity);
+            close.TargetEdgeLen = 0.05;     // the wall is 620 of these
+            m.AppendTriangle(m.AppendVertex(new Vector3d(10, -40, 0)), m.AppendVertex(new Vector3d(11, -40, 0)), m.AppendVertex(new Vector3d(10, -40, 1)));
+            int before = m.TriangleCount;
+            close.Close();
+            Assert.True(m.TriangleCount > before);
         }
     }
 }
