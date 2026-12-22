@@ -209,8 +209,10 @@ namespace geometry3Sharp.Tests
         }
 
         // every triangle with its own corners, each moved by about 1e-9 of the size: the repair welds them, so no triangle keeps its exact position
-        [Fact]
-        public void AFileWithRoundingCracks_KeepsItsHollowSpace()
+        [Theory]
+        [InlineData(1e-8)]
+        [InlineData(1e-7)]
+        public void AFileWithRoundingCracks_KeepsItsHollowSpace(double shift)
         {
             DMesh3 whole = Join(Box(0, 10), Hollow(4, 6)), cracked = new DMesh3();
             var r = new Random(1);
@@ -218,7 +220,7 @@ namespace geometry3Sharp.Tests
                 Index3i c = whole.GetTriangle(t);
                 var v = new int[3];
                 for (int k = 0; k < 3; ++k)
-                    v[k] = cracked.AppendVertex(whole.GetVertex(c[k]) + 1e-8 * new Vector3d(r.NextDouble() - 0.5, r.NextDouble() - 0.5, r.NextDouble() - 0.5));
+                    v[k] = cracked.AppendVertex(whole.GetVertex(c[k]) + shift * new Vector3d(r.NextDouble() - 0.5, r.NextDouble() - 0.5, r.NextDouble() - 0.5));
                 cracked.AppendTriangle(v[0], v[1], v[2]);
             }
             Assert.Equal(Side(0, 10) - Side(4, 6), Volume(cracked), 4);
@@ -276,6 +278,25 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(0, p.Report.RepairedInputs.Single().UnclearHollowSpaces);
                 Assert.False(p.Report.RepairVolumeNotConfirmed);
             }
+        }
+
+        // the insert has the walls of the hollow space; the triangle that it lost is there in the wall of the space, the other way round
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void AnInsertThatFillsAHollowSpace_AndLostATriangle_StaysSolid(bool twoBodies)
+        {
+            DMesh3 around = twoBodies ? Join(Box(0, 10), Box(1, 9)) : Box(0, 10);
+            Assert.Equal(Side(0, 10), Volume(Join(around, Hollow(4, 6), Open(Box(4, 6)))), 6);
+        }
+
+        // two hollow spaces that cross: the closed file is refused (InsideOutInput), so the open one may not come out with both filled
+        [Fact]
+        public void TwoHollowSpacesThatCross_AreNotFilledSilently()
+        {
+            DMesh3 spaces = Join(Reversed(Box(new Vector3d(3, 4, 4), new Vector3d(7, 6, 6))), Reversed(Box(new Vector3d(4, 3, 4.3), new Vector3d(6, 7, 6.3))));
+            var p = new SolidBooleanPipeline(Join(Open(Box(0, 10)), spaces), Tool(), Ops.Difference) { InputRepair = Modes.AutoRepair };
+            Assert.True(p.Compute() == false || p.Report.RepairVolumeNotConfirmed || Invariance.Volume(p.Result) < Side(0, 10) - 1, "filled, volume " + (p.Result == null ? 0 : Invariance.Volume(p.Result)));
         }
     }
 }

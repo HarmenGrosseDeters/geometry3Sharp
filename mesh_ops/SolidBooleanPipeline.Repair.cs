@@ -159,13 +159,7 @@ namespace gs
             parts.FindConnectedT();
             if (parts.Count < 2)
                 return 0;
-            var kept = new Dictionary<(Vector3d, Vector3d, Vector3d), int>();
-            foreach (int t in given.TriangleIndices()) {
-                Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
-                given.GetTriVertices(t, ref a, ref b, ref c);
-                kept.TryGetValue(FromTheLeast(a, b, c), out int n);
-                kept[FromTheLeast(a, b, c)] = n + 1;
-            }
+            Dictionary<(Vector3d, Vector3d, Vector3d), int> kept = trianglesByPosition(given), now = trianglesByPosition(repaired);
             int count = parts.Count;
             var way = new double[count];
             var hollow = new bool[count];       // may be a hollow space: it is a component of the input and encloses something
@@ -199,8 +193,12 @@ namespace gs
                         against += cos < -0.9 ? size : 0;
                         continue;
                     }
-                    way[k] += Math.Sign(same - turned) * size;
                     found += size;
+                    // (more triangles in this place than the input has: the repair made one of them, eg the lid of an insert that lies in the wall of the hollow space around it. It says nothing about the direction)
+                    now.TryGetValue(FromTheLeast(a, b, c), out int sameNow);
+                    now.TryGetValue(FromTheLeast(a, c, b), out int turnedNow);
+                    if (sameNow + turnedNow <= same + turned)
+                        way[k] += Math.Sign(same - turned) * size;
                 }
                 way[k] += moved - against;
                 found += moved + against;
@@ -220,7 +218,7 @@ namespace gs
                         continue;
                     if (trees[j] == null)
                         trees[j] = new DMeshAABBTree3(new DSubmesh3(repaired, parts[j].Indices).SubMesh, true);
-                    around += Math.Sign(way[j]) * timesAround(trees[j], repaired, parts[k].Indices);
+                    around += Math.Sign(way[j]) * timesAround(trees[j], repaired, parts[k].Indices, way[j] > 0 == way[k] > 0);
                 }
                 if (Math.Abs(around + Math.Sign(way[k])) >= Math.Abs(around))
                     continue;
@@ -241,8 +239,21 @@ namespace gs
         // how far the repair may move a triangle that counts as kept, relative to the diagonal of the input: not less than the widest of WeldDistances (a weld moves a corner by at most half of the 2 x that it joins)
         internal const double KeptDistance = 1e-6;
 
-        // how often a closed component goes around most of the area of some triangles, read at up to 64 of them. Those that lie on it do not count
-        static int timesAround(DMeshAABBTree3 closed, DMesh3 mesh, int[] triangles)
+        static Dictionary<(Vector3d, Vector3d, Vector3d), int> trianglesByPosition(DMesh3 mesh)
+        {
+            var count = new Dictionary<(Vector3d, Vector3d, Vector3d), int>();
+            foreach (int t in mesh.TriangleIndices()) {
+                Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+                mesh.GetTriVertices(t, ref a, ref b, ref c);
+                count.TryGetValue(FromTheLeast(a, b, c), out int n);
+                count[FromTheLeast(a, b, c)] = n + 1;
+            }
+            return count;
+        }
+
+        // how often a closed component goes around most of the area of some triangles, read at up to 64 of them. Those that lie on it do not count. Two that run the same way (alike) and cross are not
+        // in each other: of two crossing hollow spaces each would be in the other one, and neither in the solid around them
+        static int timesAround(DMeshAABBTree3 closed, DMesh3 mesh, int[] triangles, bool alike)
         {
             var areas = new Dictionary<int, double>();
             double all = 0;
@@ -257,6 +268,8 @@ namespace gs
                 areas[here] = sum + area;
                 all += area;
             }
+            if (alike && areas.Count > 1)
+                return 0;
             foreach (var x in areas)
                 if (x.Value > 0.5 * all)
                     return x.Key;
