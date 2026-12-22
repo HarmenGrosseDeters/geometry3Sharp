@@ -49,6 +49,36 @@ class PrintableSectionTests(unittest.TestCase):
         self.assertFalse(census.printable_at(row(3, thin_area_solid_100mm=0.06), "thin_area_solid_100mm"))
         self.assertFalse(census.printable_at(row(4, False, "repair:failed", thin_area_solid_100mm=None), "thin_area_solid_100mm"))
 
+    def test_scaled_parts_are_a_number_of_their_own(self):
+        rows = [row(1), row(2, False, "too_thin", printable_scaled=True), row(3, False, "too_thin", printable_scaled=False), row(4, False, "shape_lost")]
+        text = census.printable_section(rows, ["5"])
+        self.assertIn("**A, printable as a solid part: 1 / 5", text)
+        self.assertIn("at most 200 mm: 2 / 5", text)
+        self.assertNotIn("C2", text)
+        rows += [row(6, False, "too_thin", printable_scaled=False, printable_thickened=True), row(7, False, "too_thin", printable_scaled_thickened=True)]
+        text = census.printable_section(rows, ["5"])
+        self.assertIn("no scaling: 2 / 7", text)
+        self.assertIn("scaling or thickening: 4 / 7", text)
+        self.assertNotIn("C3", text)
+        rows += [row(8, False, "shape_lost", printable_wrapped=True), row(9, False, "shape_lost", printable_wrapped=False, printable_scaled_wrapped=True),
+                 row(10, False, "shape_lost", printable_wrapped=False, not_printable_wrapped_reason="shape_lost", wrapped_visible_kept=True),
+                 row(11, False, "too_thin", printable_scaled=True, printable_wrapped=False, not_printable_wrapped_reason="shape_lost", wrapped_visible_kept=True)]
+        text = census.printable_section(rows, ["5"])
+        self.assertIn("also at 100 mm): 3 / 11", text)
+        self.assertIn("or the skin: 7 / 11", text)
+        self.assertIn("**A, printable as a solid part: 1 / 11", text)
+        self.assertIn("scaling or thickening: 5 / 11", text)
+        self.assertIn("not judged): 1\n", text)
+        self.assertNotIn("C1", census.printable_section([row(1)], []))
+
+    def test_web_files_that_are_no_solids_are_counted_apart(self):
+        web = lambda i, ok, share: row(i, ok, "" if ok else "too_thin", stratum="web-by", solid_share=share)
+        text = census.printable_section([web(1, True, 1.0), web(2, False, 0.5), web(3, True, 0.49), web(4, False, 0.0), web(5, False, None)], ["6"])
+        self.assertIn("solid part: 2 / 6", text)            # the main number keeps every file
+        self.assertIn("bounds a solid): 1 / 4", text)       # unread and missing files stay in
+        self.assertIn("(open sheets): 1 / 2", text)
+        self.assertNotIn("open sheets", census.printable_section([row(1, solid_share=0.1, stratum="random")], []))
+
     def test_wilson_interval(self):
         lo, hi = census.wilson(540, 600)     # 90 %: the published value is 0.8734 to 0.9216
         self.assertAlmostEqual(lo, 0.8734, 3)
@@ -57,6 +87,32 @@ class PrintableSectionTests(unittest.TestCase):
     def test_thin_limit_is_the_one_of_the_check(self):
         with open(os.path.join(HERE, "../src/PrintPrep.Core/Checks/PrintableCheck.cs"), encoding="utf-8") as f:
             self.assertIn("MaxThinArea = %s;" % census.MAX_THIN_AREA, f.read())
+        with open(os.path.join(HERE, "../src/PrintPrep.Core/Checks/VisibleSurface.cs"), encoding="utf-8") as f:
+            self.assertIn("MinSolid = %s;" % census.MIN_SOLID, f.read())
+
+
+class WebSampleTests(unittest.TestCase):
+    GOOD = {"license": "by", "faceCount": 12}
+
+    def test_only_open_licenses_and_still_models(self):
+        uid = "0123456789abcdef" * 2
+        self.assertTrue(fetch.web_eligible(uid, self.GOOD))
+        self.assertTrue(fetch.web_eligible(uid, {**self.GOOD, "license": "cc0"}))
+        for change in ({"license": "by-nc"}, {"license": None}, {"isAgeRestricted": True}, {"animationCount": 1}, {"faceCount": 0}, {"faceCount": 1_000_001}):
+            self.assertFalse(fetch.web_eligible(uid, {**self.GOOD, **change}), change)
+        self.assertFalse(fetch.web_eligible("../" + uid, self.GOOD))
+
+    def test_the_committed_list(self):
+        with open(os.path.join(HERE, "../data/web_random_order.csv"), encoding="utf-8") as f:
+            rows = list(csv.DictReader(f))
+        self.assertEqual(2000, len({r["file_id"] for r in rows}))
+        for r in rows:
+            self.assertRegex(r["path"], r"^glbs/000-\d{3}/%s\.glb$" % r["file_id"])
+            self.assertIn(r["stratum"], ("web-by", "web-cc0"))
+
+    def test_each_list_has_its_source(self):
+        self.assertTrue(fetch.model_url("glbs/000-001/a.glb").startswith(fetch.WEB_BASE + "/glbs/"))
+        self.assertTrue(fetch.model_url("raw_meshes/1.stl").startswith(fetch.BASE + "/resolve/main/raw_meshes/"))
 
 
 class SampleTests(unittest.TestCase):
