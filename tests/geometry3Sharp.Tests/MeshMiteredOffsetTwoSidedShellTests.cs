@@ -182,6 +182,36 @@ namespace geometry3Sharp.Tests
             Assert.True(rep.Passed, rep.FailureSummary);
         }
 
+        // The cuts must not take volume that belongs to the shell. 1: the caps of a small MiterLimit reach beyond the natural miter, a cut there would take 1.8 d^3, all of it part of Outward minus Inward
+        // of the solid with this corner. 2: a tip above the surface that is longer than the ridge miter but on the right side of every face (0.4 d^3, part of that shell too). 3: a valley of the corner has a longer miter
+        // than its ridges and must not let the tip below the sheet grow (2.38 d)
+        [Theory]
+        [InlineData(1, 0.139, 1.5, 849.38, 1.535)]
+        [InlineData(2, 0.066, 4, 1771.26, 1.311)]
+        [InlineData(3, 0.18, 1.5, 180.35, 1.232)]
+        public void OpenSheet_TheCutsKeepWhatBelongsToTheShell(int which, double d, double miterLimit, double volume, double maxDistance)
+        {
+            double[] xyz = which switch {
+                1 => new[] { 0, 0, 0, 2.97523, 0, -0.00025, 1.39472, 1.64714, -1.21537, -0.39545, 1.6289, -1.20141, -2.63352, -1E-05, 4E-05, 0, 0, 0 },
+                2 => new[] { 0, 0, 0, 1.69378, 0, -0.00074, 0.84216, 0.47659, -0.11584, 0.39883, 0.64237, -0.15509, 0.70813, 1.89805, -0.46152, -0.48282, 1.68517, -0.40751, -0.976, 1.05548, -0.25479, -1.70324, 0.65523, -0.15938, -2.16095, -0.00102, -0.00145, 0, 0, 0 },
+                _ => new[] { 0, 0, 0, 2.08014, 0, 0.00186, 1.37447, 1.25101, 0.12137, 0.23317, 0.73596, -0.1495, -0.56342, 1.43595, -0.09884, -0.66995, 0.39637, -0.19579, -0.81043, 0.00018, 0.00097, 0, 0, 0 } };
+            DMesh3 m = Star(xyz, closed: false);
+            MeshMiteredOffset op = Run(m, DoubleSided, d, miterLimit);
+            Assert.Equal(volume, Invariance.Volume(op.Result) / (d * d * d), 0.05);
+            Assert.Equal(maxDistance, MaxDistance(op, m), 0.005);
+        }
+
+        // three faces of a cube around a corner: the shell is known exactly, 11^3 - 9^3 = 602 d^3, and its outer corner is the natural miter sqrt(3) d
+        [Fact]
+        public void OpenSheet_CubeCornerIsExact()
+        {
+            const double d = 0.1;
+            DMesh3 m = Star(new double[] { 0, 0, 0, -1, 0, 0, -1, -1, 0, 0, -1, 0, 0, -1, -1, 0, 0, -1, -1, 0, -1, 0, 0, 0 }, closed: false);
+            MeshMiteredOffset op = Run(m, DoubleSided, d, 4);
+            Assert.Equal(602, Invariance.Volume(op.Result) / (d * d * d), 1e-3);
+            Assert.Equal(Math.Sqrt(3), MaxDistance(op, m), 1e-6);
+        }
+
         // sheets whose tip cut leaves a degenerate triangle in the rounding: master gave a Success with spikes of 2.91 d and 2.01 d, one cut distance alone gives a refusal. The run with the cut a
         // little farther out succeeds; where no tip is cut, or the first run succeeds, there is no such run
         [Fact]
