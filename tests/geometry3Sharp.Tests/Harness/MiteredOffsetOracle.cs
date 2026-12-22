@@ -10,8 +10,8 @@ namespace geometry3Sharp.Tests
     /// <summary>
     /// Independent correctness oracle for <see cref="MeshMiteredOffset"/> (Step 0 of MITERED_OFFSET_STRATEGY.md):
     /// (1) sampled containment via <see cref="DMeshAABBTree3.FastWindingNumber"/> and AABB closest-point distance
-    ///     (catches 0.90-0.98*d notches, face-interior dips whose vertices all stay >= d, and miter-envelope bulges
-    ///     that the internal 0.90*d vertex-only check can miss);
+    ///     (catches 0.95-0.98*d notches, face-interior dips whose vertices all stay >= d, and miter-envelope bulges
+    ///     that the internal 0.95*d vertex-only check can miss);
     /// (2) exact convex reference via <see cref="MeshMiteredOffset.ConvexPolyhedron"/> half-space clipping
     ///     for rotated boxes, cylinders, and convex prisms (volume, surface area, two-sided surface distance,
     ///     and zero off-plane facet check in centered coordinates).
@@ -236,7 +236,7 @@ namespace geometry3Sharp.Tests
             }
 
             // 2. Normal-offset probe rays from input triangles: directly probes the thin shell near d
-            //    (0.50*d and (1 - innerMargin - 0.005)*d) where 0.90-0.98*d notches hide.
+            //    (0.50*d and (1 - innerMargin - 0.005)*d) where 0.95-0.98*d notches hide.
             double[] innerFracs = { 0.50, Math.Max(0.0, 1.0 - innerMarginFraction - 0.005) };
             int inTriStep = Math.Max(1, input.TriangleCount / 250);
             int inIdx = 0;

@@ -598,7 +598,8 @@ repeat <= 4 passes while an edit is accepted:
                         # AcceptNeutralContractionsInStage) a contraction that keeps the counts
 separate false contacts (move one vertex off); coarse components: remove valence-3 vertices
 position search: move a corner of a remaining defect to one of 26 directions x room/2^j, j = 7..0 (first accepted)
-remove tiny or thin closed components (rules below); joint move of two corners as the last resort
+remove tiny or thin closed components (rules below); joint move of two corners as the last resort for a degenerate triangle
+conflict stage (RoundingConflictSearch; in SolidBooleanPipeline only in a last run after its steps failed), for a crossing or false contact: move a corner u together with a corner of the crossing that the move of u alone would make
 clean = nothing left of the three defect kinds and no resolvable component removed
 ```
 
@@ -616,7 +617,7 @@ defects left are counted.
 Degenerate cases: a degenerate triangle in the neck of a handle narrower than the bound is left (no topology change is allowed
 to close a handle); a fixed (input) vertex may move within the bound only where no other edit helps; an empty exact result is clean.
 
-**Names**: `MeshRoundingRepair.Apply`, `apply`, `repair_passes`, `fix_degenerate`, `fix_intersection`, `improves`, `improves_core`, `proposed_drift`, `try_collapse`, `try_flip`, `try_zip`, `try_strip`, `try_move`, `try_move_pair`, `try_slide`, `try_remove_vertex`, `separate_false_contacts`, `position_search`, `remove_tiny_components`, `component_scales`; options `ExactMeshBoolean.SafeRounding`, `StrictRounding`, `RoundingMaxDisplacement`, `RoundingMaxPairTests`, `RoundingRetryOrders`; `MeshRobustRepair.NotCleanReason`, `NotCleanReasons`; `ExactPoint3.ToDouble`.
+**Names**: `MeshRoundingRepair.Apply`, `apply`, `repair_passes`, `fix_degenerate`, `fix_intersection`, `improves`, `improves_core`, `proposed_drift`, `try_collapse`, `try_flip`, `try_zip`, `try_strip`, `try_move`, `try_move_pair`, `search_conflicts`, `try_slide`, `try_remove_vertex`, `separate_false_contacts`, `position_search`, `remove_tiny_components`, `component_scales`; options `ExactMeshBoolean.SafeRounding`, `StrictRounding`, `RoundingMaxDisplacement`, `RoundingMaxPairTests`, `RoundingRetryOrders`; `MeshRobustRepair.NotCleanReason`, `NotCleanReasons`; `ExactPoint3.ToDouble`.
 
 **Further details**
 
@@ -628,7 +629,7 @@ to close a handle); a fixed (input) vertex may move within the bound only where 
 
 - #2757 (closed): ABC model 00001240 against its mirror (7,300 triangles), difference: 4 degenerate triangles left, `max_drift` = cap 2.58e-7. With the cap x2: 2 left; x10: 0 left and clean (`max_drift` 1.85e-6); x100: 0 degenerate but not clean (`NotCleanReason` self-intersections, comment 7688244514). Of 1800 results in the sweep this was the only row with degenerate triangles left (run 49209632720). Recommended outcome: a documented limit (the issue is closed).
 - #1047 (open): Thingi10K 42327 with its rotated copy leaves hundreds of intersections (336, 465, 1,830 for difference, intersection, union); the union closure at 4 ulps is 43 % of the mesh, a sheet-like case. 107554 and 1087141 end with local clusters. The earlier "rare" census (0 of 40) is invalid (see the decisions below); the valid census is running (comment 7814385489).
-- #2978 (open): difference of nearly coplanar heightfield solids on real terrain: 6 of 209 chunk results not clean. Four reproduce locally; two of them in a second boolean (intersection with an axis-aligned slab) after a clean first difference, with 2 remaining intersections; constructed points 1e-9 to 6e-8 m apart. No procedural repro; flat procedural ground gives 0 failures in 2,986.
+- #2978 (open, 2 of 6 left): difference of nearly coplanar heightfield solids on real terrain: 6 of 209 chunk results were not clean. Four were crossings on a thin sheet that no single move removes; the conflict stage repairs them ([SAFE_ROUNDING.md](SAFE_ROUNDING.md) section 9.2). Left: a zero-length edge in the neck of a handle, and a volume change of 6.0e-4 m3 by a contraction within the bound.
 - #2979 (open): MeshMiteredOffset on terrain blocks at L = 1500 refuses with `RoundingNotClean`, 1 degenerate triangle; the smallest rejected edit needed 2.09e-5 against the bound 2.08e-5. The retry with another edit order (`RoundingRetryOrders` 3) makes it succeed in 56 s against 32 s.
 - #1630, #2380: the union of the 2-ulp cap pair was unclean from n = 2400 on because the pair-test budget was reached; after the budget law (#2402) and the pair-test levers it finishes clean up to 15,360 slices (comments of 2026-12-14); the remaining quadratic hub-walk time is parked for lack of real-data hubs. #2478 (closed): ulp-shift differences of one ABC model took 25 to 26 s with the rounding at its budget and the result emptied.
 - #1465 (closed, limit documented): a degenerate triangle with edges of 1e-8 in the neck of a genus-1 handle that no edit removes.

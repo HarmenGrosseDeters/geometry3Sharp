@@ -6,17 +6,28 @@ Print preparation on `geometry3Sharp`: repair a model, hollow it, cut drain hole
 
 ## What "printable" means
 
-Two numbers per run, registered on #3248 before the first run (`Checks/PrintableCheck.cs`):
+The numbers of a run, registered on #3248 before the first run (`Checks/PrintableCheck.cs`):
 
 - **A, printable as a solid part, the 90 % goal** (`printable` in the row): the repaired model is clean, keeps the shape and is thick enough.
   - Shape: 99.9 % of the input's outer surface within 1 % of the diagonal and 99 % within one nozzle width (0.4 mm); 95 % of the result near the input.
   - Thickness: at most 5 % of the area has less than 0.4 mm of material behind it.
   - Size: file units are read as mm if the largest extent is between 5 and 300 mm, else the part is taken as 100 mm large.
+- **C1, printable after scaling** (`printable_scaled`, `needed_size_mm`): a part whose only fault is thin walls is scaled up to the smallest size at which
+  it prints, at most 200 mm, and judged anew with the same limits (`Checks/SizeCorrection.cs`). Never mixed with A.
+- **C2 and C, printable after thickening** (`printable_thickened`, `printable_scaled_thickened`): only the faces with less than 0.4 mm behind them move outward, by
+  half of what is missing; where they fold into each other, the whole part is offset by that way instead (`thickened_by`,
+  `Checks/ThinWallCorrection.cs`). The result is judged against the input as it is. C2 is at the file's size; C counts scaling, thickening, or both.
+- **C3, printable with a closed skin** (`printable_wrapped`, `printable_scaled_wrapped`): `MeshAlphaWrap` around the file as it was read, 0.21 mm outside it, so an
+  open surface becomes a wall of 0.42 mm (`Checks/WrapCorrection.cs`). A part below 100 mm that this does not help is tried at 100 mm too. `wrapped_visible_kept`
+  tells whether all that is visible of the file is still there: a cross-check, no part of the verdict.
 - **B, the whole chain:** `overall` is `Pass`. `Pass:ReducedWall` (a thinner wall than asked for) is counted beside it.
 
 The report also gives three stricter readings of A: without models that have a thin feature (a wire, leg or wall patch below 0.4 mm that reaches more than
 2 mm, or 3 sample distances on a large part, from thick material; the 5 % of area can hide one), without models that have a part off the bed, and with the
 shape tolerance taken from the smaller of the input's and the result's diagonal. Narrow gaps that would fuse are not measured.
+
+Web models are often no solids at all (open sheets). For them the report gives A also over the files where at least half of the visible surface has inside on
+one side and outside on the other (`solid_share`, `Checks/VisibleSurface.cs`).
 
 Files without a triangle and flat files are left out and counted. `Unusable` means valid geometry that is no use as a part: a cavity without a drain hole,
 no place for a hole, or a loose piece that a step added. The thresholds are not loosened to raise the rate.
@@ -35,6 +46,8 @@ See [PREREGISTRATION.md](PREREGISTRATION.md) for the locked checks, tolerances, 
 - `PREREGISTRATION.md` and `preregistration.json` — locked tolerances and sampling plan.
 - `SOURCES.md` — dependencies and clean-room references.
 - `data/random_order.csv` — one random order of all 10,000 files; its first N are a random sample (for rates).
+- `data/web_random_order.csv` — 2,000 web models in random order (IDs only): Objaverse 1.0 (Allen Institute for AI, ODC-By; Sketchfab files), CC BY and CC0 objects
+  without animation and age restriction, at most 1,000,000 faces, all 160 parts of the collection. Each ID is the model's page: `https://sketchfab.com/3d-models/<ID>`.
 - `data/sample_50.csv` and `data/sample_500.csv` — reproducible stratified Thingi10K ID/path/stratum lists (no mesh files).
 - `tools/fetch_thingi10k.py` — local or sharded Thingi10K fetcher (writes meshes outside git).
 - `tools/summarize_run.py`, `tools/summarize_stage2.py`, `tools/census_stage3.py` — checks tables, the two rates with their 95 % interval, and the failures by cause.
