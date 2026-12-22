@@ -1,15 +1,9 @@
 name: Repair fidelity on Thingi10K
 
-# MeshRobustRepair on the self-intersecting Thingi10K models (benchmarks/BooleanComparison/thingi-pairs/selfint_models.csv, 4476 up to 1M triangles):
-# is the clean result still the right solid? Per model (benchmarks/RepairFidelityThingi): the net volume change and the volume IoU against the winding
-# number solid of the input (also against the solid of its outer faces only, which leaves out interior walls a repair drops on purpose), the certified
-# Hausdorff bound result -> input, the sampled largest distance input (outer surface) -> result, and the chamfer distance. The summary gives the outlier
-# rates per measure and the worst cases (model id, triangles, value; no geometry). Every row is printed to the job log as "row| <json>".
-# With the input meshfix=true MeshFix (GPL; owner OK 2026-12-11 as a black box on the runners: built and run only, its code is never read or ported) runs on every model too and its result gets the same measures; the summary compares both. Manual only (workflow_dispatch, no other trigger): the models are
-# fetched from huggingface at run time, which a PR-tier test never does; no model is committed and no row holds a mesh. GitHub-hosted runners only,
-# With the input ftetwild=true fTetWild (MPL-2.0, envelope-based tetrahedral meshing; owner OK 2026-12-15, #2900) runs as a second black box: built once from the pinned upstream commit, run on every model, the surface of its
-# tetrahedralization measured the same way; a procedural icosphere canary must pass first. No code of it is read or ported.
-# read-only token, no secrets. The library, the benchmark and the scripts all come from `ref`.
+# ON THIS BRANCH ONLY (not for master): the run of #3248, does MeshRobustRepair keep the hollow spaces that a file stores? benchmarks/HollowThingi.
+# It takes the file name of the fidelity run because a workflow can only be dispatched if its file is on the default branch. Several library versions
+# (arms) run on the same models of the self-intersecting list, in its seeded order, so the sample is fixed by count and max_tris. Two canary models run
+# besides the sample. Manual only; the models are fetched at run time, no model is committed and no row holds a mesh. GitHub-hosted runners only.
 on:
   workflow_dispatch:
     inputs:
@@ -17,44 +11,29 @@ on:
         description: 'Required: the question, the decision it changes and the stop rule (or the issue number with the preregistration). docs/qa/benchmark-rules.md'
         default: ''
       full_reason:
-        description: 'Required above 8 models or for the whole list: why a pilot of 5 models cannot settle the question. docs/qa/benchmark-rules.md'
+        description: 'Required above 8 models: why a pilot cannot settle the question. docs/qa/benchmark-rules.md'
         default: ''
       queue_override:
-        description: 'Reason to dispatch while other measurement runs are queued or running (limit: 1 other run of this workflow; above a pilot also 5 of all measurement runs)'
+        description: 'Reason to dispatch while other measurement runs are queued or running'
         default: ''
       ref:
-        description: 'Ref of the library, the benchmark and the scripts'
-        default: 'master'
+        description: 'Ref of the benchmark and the scripts'
+        default: 'claude/project-thread-ywhzc8'
+      arms:
+        description: 'Library versions: name=ref, comma separated; ref+resolve switches ResolveOpenInputs on. One arm is named master'
+        default: 'master=master'
       count:
-        description: 'Models of the self-intersecting list in the seeded order (0: all up to max_tris; 4476 at 1M triangles)'
+        description: 'Models of the self-intersecting list in the seeded order (0: none besides the canaries)'
         default: '5'
       shards:
-        description: 'Number of shards (1 to 64); the models go round robin over them in the seeded order'
+        description: 'Number of shards (1 to 8)'
         default: '1'
       max_tris:
-        description: 'Only models with at most this many triangles (12 to 1000000)'
-        default: '1000000'
-      rounding:
-        description: 'MeshRobustRepair.SafeRounding (the default of the library is on)'
-        default: 'on'
-      ids:
-        description: 'Only these models (comma list of ids of selfint_models.csv, in this order; empty: the sample of count and max_tris)'
-        default: ''
-      meshfix:
-        description: 'Also run MeshFix (Attene; GPL, owner OK 2026-12-11: a black box, built and run on the runner only, its code is never read or ported) on every model and measure its result the same way (true or false)'
-        default: 'false'
-      ftetwild:
-        description: 'Also run fTetWild (MPL-2.0; owner OK 2026-12-15, #2900: a black box, built from a pinned upstream commit and run on the runner only, its code is never read or ported) on every model and measure the surface of its tetrahedralization the same way (true or false)'
-        default: 'false'
-      probe:
-        description: 'Probe the orientation steps of the repair stage on the input instead of running the repair (true or false)'
-        default: 'false'
+        description: 'Only models with at most this many triangles'
+        default: '500000'
       timeout_s:
-        description: 'Timeout per case in seconds (30 to 900; the repair and the measures)'
-        default: '300'
-      budget_s:
-        description: 'Seconds per sampled measure inside a case (5 to 300); a measure over it is left out of the rates'
-        default: '60'
+        description: 'Seconds per repair (the process gets twice this plus 60 for the judge)'
+        default: '120'
 
 permissions:
   contents: read
@@ -62,10 +41,6 @@ permissions:
 env:
   DOTNET_NOLOGO: true
   DOTNET_CLI_TELEMETRY_OPTOUT: true
-
-concurrency:
-  group: repair-fidelity-thingi-${{ inputs.ids == '' && 'all' || 'ids' }}-${{ github.run_id }}   # (per run: a pending run is never replaced by a newer dispatch; owner 2026-12-13)
-  cancel-in-progress: false
 
 jobs:
   plan:
@@ -93,79 +68,31 @@ jobs:
           G_FULL_REASON: ${{ inputs.full_reason }}
           G_QUEUE_OVERRIDE: ${{ inputs.queue_override }}
           GH_TOKEN: ${{ github.token }}
-          G_IDS: ${{ inputs.ids }}
         run: python3 -I guard/tools/dispatch_guard.py
       - id: m
         env:
           COUNT: ${{ inputs.count }}
           SHARDS: ${{ inputs.shards }}
           MAX_TRIS: ${{ inputs.max_tris }}
-          ROUNDING: ${{ inputs.rounding }}
-          IDS: ${{ inputs.ids }}
-          MESHFIX: ${{ inputs.meshfix }}
-          FTETWILD: ${{ inputs.ftetwild }}
-          PROBE: ${{ inputs.probe }}
           TIMEOUT_S: ${{ inputs.timeout_s }}
-          BUDGET_S: ${{ inputs.budget_s }}
         run: |
           python3 - <<'PY'
           import json, os, re, sys
           e = os.environ
-          def num(name, lo, hi):
+          for name, lo, hi in (("COUNT", 0, 5000), ("SHARDS", 1, 8), ("MAX_TRIS", 12, 1000000), ("TIMEOUT_S", 30, 900)):
               if not re.fullmatch(r"[0-9]{1,7}", e[name]) or not lo <= int(e[name]) <= hi:
                   sys.exit(f"{name.lower()} must be {lo} to {hi}")
-          num("COUNT", 0, 5000); num("SHARDS", 1, 64); num("MAX_TRIS", 12, 1000000); num("TIMEOUT_S", 30, 900); num("BUDGET_S", 5, 300)
-          if not re.fullmatch(r"([0-9]{1,8}(,[0-9]{1,8}){0,199})?", e["IDS"]):
-              sys.exit("ids must be a comma list of model ids (at most 200)")
-          if e["ROUNDING"] not in ("on", "off"):
-              sys.exit("rounding must be on or off")
-          for name in ("MESHFIX", "FTETWILD", "PROBE"):
-              if e[name] not in ("true", "false"):
-                  sys.exit(f"{name.lower()} must be true or false")
           with open(e["GITHUB_OUTPUT"], "a") as f:
               f.write("shards=" + json.dumps(list(range(int(e["SHARDS"])))) + "\n")
           PY
 
-  build-ftetwild:
-    needs: plan
-    if: ${{ inputs.ftetwild == 'true' && github.repository == 'harmengrossedeters/geometry3Sharp' }}
-    runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
-    timeout-minutes: 60
-    steps:
-      - name: 'Build fTetWild (a black box: the pinned commit is built as it is and run; nothing of it is read, copied or ported)'
-        run: |
-          sudo apt-get update -q && sudo apt-get install -y -q libgmp-dev build-essential
-          # (the dependencies of fTetWild use FetchContent_Populate, which CMake 3.30 and later refuse by policy: an older CMake builds them as they are)
-          python3 -m pip install --user -q "cmake==3.28.3"
-          export PATH="$HOME/.local/bin:$PATH"
-          cmake --version
-          git clone -q https://github.com/wildmeshing/fTetWild "$RUNNER_TEMP/ftetwild"
-          git -C "$RUNNER_TEMP/ftetwild" checkout -q 8118f810478e0e65a7bf2d8cecdc5e203a876e97   # pinned (upstream HEAD of 2026-12-16; this commit was checked out and built in the test runs of this workflow, 49689269651 and later). Only fTetWild itself is pinned: its FetchContent dependencies (libigl, geogram, TBB, ...) are fetched at their upstream versions, so a rebuild can differ; the commit and the canary are logged for that
-          mkdir -p "$GITHUB_WORKSPACE/ftw"
-          git -C "$RUNNER_TEMP/ftetwild" rev-parse HEAD | sed 's/^/ftetwild /' > "$GITHUB_WORKSPACE/ftw/ftetwild_sha.txt"
-          cd "$RUNNER_TEMP/ftetwild"
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5
-          cmake --build build -j "$(nproc)"
-          # (the exact name of the binary, as tet-compare.yml)
-          BIN="$(find build -type f -perm -u+x -name FloatTetwild_bin | head -1)"
-          [ -n "$BIN" ] || { echo "fTetWild binary not found after the build"; find build -maxdepth 2 -type f -perm -u+x | head -20; exit 1; }
-          cp "$BIN" "$GITHUB_WORKSPACE/ftw/ftetwild_bin"
-          find build -name "libtbb*.so*" -exec cp -P {} "$GITHUB_WORKSPACE/ftw/" \;   # (its tbb is built next to it, not installed)
-          ldd "$GITHUB_WORKSPACE/ftw/ftetwild_bin" | head -20
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ftetwild-bin
-          path: ftw/
-
   measure:
-    # (a failed fTetWild build skips this job, and the report job then fails on its empty download: read the build job first)
-    needs: [plan, build-ftetwild]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.build-ftetwild.result == 'success' || needs.build-ftetwild.result == 'skipped') }}
+    needs: plan
     runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
     timeout-minutes: 345
     strategy:
       fail-fast: false
-      max-parallel: 8   # (owner 2026-12-16: one run must not take the whole runner pool; was 20)
+      max-parallel: 8
       matrix:
         shard: ${{ fromJSON(needs.plan.outputs.shards) }}
     steps:
@@ -176,61 +103,33 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
-      - name: Build the benchmark
+      - name: Build the judge against each arm and check it on the planted cases
+        env:
+          ARMS: ${{ inputs.arms }}
         run: |
-          dotnet build benchmarks/RepairFidelityThingi/RepairFidelityThingi.csproj -c Release
-          { git rev-parse HEAD; nproc; dotnet --version; } > lib_sha.txt
-      - name: 'Build MeshFix (a black box: the pinned commit is built as it is and run; nothing of it is read, copied or ported)'
-        if: ${{ inputs.meshfix == 'true' }}
-        run: |
-          git clone -q https://github.com/MarcoAttene/MeshFix-V2.1 "$RUNNER_TEMP/meshfix"
-          git -C "$RUNNER_TEMP/meshfix" checkout -q ac8c0c990555f26cdad31bf712286b85b20af384   # pinned
-          git -C "$RUNNER_TEMP/meshfix" rev-parse HEAD | sed 's/^/meshfix /' >> lib_sha.txt
-          cd "$RUNNER_TEMP/meshfix"
-          if [ -f CMakeLists.txt ]; then
-            cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5 && cmake --build build -j "$(nproc)"
-          else
-            make -j "$(nproc)"
-          fi
-          BIN="$(find . -type f -perm -u+x \( -iname 'meshfix' -o -iname 'MeshFix' \) | head -1)"
-          [ -n "$BIN" ] || { echo "MeshFix binary not found after the build"; ls; exit 1; }
-          echo "MESHFIX_BIN=$RUNNER_TEMP/meshfix/${BIN#./}" >> "$GITHUB_ENV"
-      - uses: actions/download-artifact@v4
-        if: ${{ inputs.ftetwild == 'true' }}
-        with:
-          name: ftetwild-bin
-          path: ftw
-      - name: 'fTetWild: the binary and its canary (a procedural icosphere: the run is invalid if the surface is not closed or the volume is off by more than 2 % from the volume of the input)'
-        if: ${{ inputs.ftetwild == 'true' }}
-        run: |
-          sudo apt-get update -q && sudo apt-get install -y -q libgmp10
-          chmod +x ftw/ftetwild_bin
-          export LD_LIBRARY_PATH="$PWD/ftw"
-          cat ftw/ftetwild_sha.txt >> lib_sha.txt
-          python3 -I benchmarks/RepairFidelityThingi/thingi_fidelity.py ftetwild-canary "$PWD/ftw/ftetwild_bin" "$RUNNER_TEMP/ftw_canary"
-          echo "FTETWILD_BIN=$PWD/ftw/ftetwild_bin" >> "$GITHUB_ENV"
-          echo "LD_LIBRARY_PATH=$PWD/ftw" >> "$GITHUB_ENV"
+          sh benchmarks/HollowThingi/run_arms.sh "$RUNNER_TEMP/arms" "$ARMS"
+          for dll in "$RUNNER_TEMP"/arms/bin-*/HollowThingi.dll; do dotnet "$dll" plant; done
+          { git rev-parse HEAD; cat "$RUNNER_TEMP/arms/refs.txt"; nproc; dotnet --version; } | tee lib_sha.txt
       - name: Plan and fetch the shard's models (huggingface, outside the repository, never committed)
         env:
           SHARD: ${{ matrix.shard }}
           SHARDS: ${{ inputs.shards }}
-          COUNT: ${{ inputs.ids != '' && '0' || inputs.count }}   # ids: exactly these models, the count does not cap them
+          COUNT: ${{ inputs.count }}
           MAX_TRIS: ${{ inputs.max_tris }}
-          ROUNDING: ${{ inputs.rounding }}
-          IDS: ${{ inputs.ids }}
         run: |
           S=benchmarks/RepairFidelityThingi/thingi_fidelity.py
-          python3 -I $S plan cases.jsonl --count "$COUNT" --max-tris "$MAX_TRIS" --mode "$ROUNDING" --shard "$SHARD" --shards "$SHARDS" --ids "$IDS"
+          : > cases.jsonl
+          if [ "$SHARD" = 0 ]; then python3 -I $S plan cases.jsonl --ids 196125,96453; fi
+          if [ "$COUNT" != 0 ]; then
+            python3 -I $S plan sample.jsonl --count "$COUNT" --max-tris "$MAX_TRIS" --shard "$SHARD" --shards "$SHARDS"
+            grep -v -E '"id": "(196125|96453)"' sample.jsonl >> cases.jsonl || true
+          fi
           python3 -I $S fetch "$RUNNER_TEMP/data" cases.jsonl
       - name: Run the cases (every row is printed to the log)
         env:
           TIMEOUT_S: ${{ inputs.timeout_s }}
-          BUDGET_S: ${{ inputs.budget_s }}
-          PROBE: ${{ inputs.probe }}
-          MESHFIX: ${{ inputs.meshfix }}
-          FTETWILD: ${{ inputs.ftetwild }}
         run: |
-          python3 -I benchmarks/RepairFidelityThingi/thingi_fidelity.py run cases.jsonl "$RUNNER_TEMP/data" "rows-${{ matrix.shard }}.jsonl" --timeout "$TIMEOUT_S" --budget "$BUDGET_S" $([ "$PROBE" = "true" ] && echo --probe) $([ "$MESHFIX" = "true" ] && echo --meshfix "$MESHFIX_BIN") $([ "$FTETWILD" = "true" ] && echo --ftetwild "$FTETWILD_BIN")
+          python3 -I benchmarks/HollowThingi/hollow_thingi.py run cases.jsonl "$RUNNER_TEMP/data" "rows-${{ matrix.shard }}.jsonl" $(cat "$RUNNER_TEMP/arms/args") --timeout "$TIMEOUT_S"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -241,7 +140,7 @@ jobs:
 
   report:
     needs: [plan, measure]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && github.repository == 'harmengrossedeters/geometry3Sharp' }}
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -257,7 +156,7 @@ jobs:
       - name: Summary (also in this log)
         run: |
           set -o pipefail
-          python3 -I benchmarks/RepairFidelityThingi/thingi_fidelity.py summary art/rows-*.jsonl | tee report.md | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 -I benchmarks/HollowThingi/hollow_thingi.py summary art/rows-*.jsonl | tee report.md | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: report
