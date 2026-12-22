@@ -15,6 +15,7 @@ This guide covers isotropic triangle remeshing (`Remesher`, `RemesherPro`), cert
 | Surface smoothing | `g3.MeshIterativeSmooth`, `g3.LaplacianMeshSmoother` | In-place | [SmoothingExample.cs](../examples/SmoothingExample.cs) |
 | Handle-based deformation | `g3.ArapMeshDeformer`, `g3.BiharmonicMeshDeformer`, `g3.LaplacianMeshDeformer` | New (`ArapMeshDeformer`, `BiharmonicMeshDeformer`: `Compute(...).Mesh`) / in-place (`LaplacianMeshDeformer.SolveAndUpdateMesh`) | [DeformationExample.cs](../examples/DeformationExample.cs) |
 | Plane cut & cap | `g3.MeshPlaneCut` | In-place | [PlaneCutExample.cs](../examples/PlaneCutExample.cs) |
+| Plane cut of a solid into two closed solids | `gs.SolidPlaneCut` | New meshes | [SolidPlaneCutExample.cs](../examples/SolidPlaneCutExample.cs) |
 
 ---
 
@@ -252,6 +253,8 @@ bool inside = envelope.Status == EnvelopeStatus.Ready
 
 Both `ArapMeshDeformer` and `BiharmonicMeshDeformer` report an explicit `Status` and a `Residual` in their `ResultInfo` (ARAP: the largest normalized vertex motion of the last iteration, a stopping heuristic; biharmonic: the largest free-vertex gradient over an absolute contribution bound, a backward-error check). For ill-conditioned sliver meshes, `BiharmonicMeshDeformer` escalates from normal equations to an un-squared Schur / sparse QR solve gated by forward-error checks, or returns `LinearSolveFailed` cleanly instead of silent inaccuracy.
 
+An ARAP `Success` means that a stopping rule was met. `ResultInfo.StoppedOnEnergy` is true when it was the energy rule (`EnergyTolerance`, on by default), which is weaker than the motion rule: on hard motions the surface can still be several edge lengths away from where a solve with `EnergyTolerance = 0` ends. Check `Converged` and `StoppedOnEnergy` where the pose matters.
+
 `ArapMeshDeformer` has no contact term: a deformation of a few edge lengths often makes the surface cross itself, also when the solve converged (about half of the one-step motions on a Thingi10K sample; [measurement](../research/ARAP_CLEARANCE_GUARD_SPIKE_2026-12.md)). `Options.CheckSelfIntersections = true` runs the exact check on the returned mesh and reports `ResultInfo.SelfIntersections` (`Clean`, `Intersects`, or `InputIntersects` when the input already intersects); the cost is about 2 % of a solve and the default (off) changes nothing.
 
 `Options.BacktrackToClean = true` goes one step further: if the result intersects and the input does not, the handle displacement is scaled by a fraction found by `BacktrackSteps` bisections (default 6) and the clean solve replaces the result. `ResultInfo.HandleFraction` is that fraction (below 1 the handles are NOT at the requested positions and `Success` means converged at the scaled handles; 0 means a copy of the input). Intersection is not monotone in the fraction, so it is a clean fraction, not the largest one.
@@ -276,7 +279,22 @@ The mesh a backtrack returns is certified clean, not always the converged ARAP p
 - **Input / mutability:** Modifies `DMesh3` in place, removing the positive half-space (`planeNormal` side) and returning `CutLoops` and `CutSpans`.
 - **Guarantees & limits:** Uses a scale-relative collapse tolerance (`RelativeDegenerateEdgeTol = 1e-6 * diagonal` when `DegenerateEdgeTol` is at its default) and avoids overflow up to `2^1020`, keeping cuts scale-invariant. `FillHoles()` optionally caps the closed `CutLoops` (see Caps); open `CutSpans` are not filled.
 - **Caps (`FillHoles`):** A loop gets a `SimpleHoleFiller` cap (one triangle for 3 vertices, else a fan around a new centroid vertex) where the fan cannot cross itself. Nested loops (torus, tube) and loops that are not star-shaped are triangulated in the plane, without new vertices; a section that crosses itself still gets fans.
+- **Bad caps:** `FillHoles()` returns `false` and sets `CapNotClean` when a cap is degenerate or crosses the mesh or another cap (e.g. nested shells that face the same way). The caps stay in the mesh. Caps that only touch other parts do not count.
+- **Not checked:** the rest of the result. A plane nearly in a face, through the corner of a hole, or through crossing shells can give a mesh that is not clean although `Cut()` and `FillHoles()` return `true`. For solids use `SolidPlaneCut`, or check with `MeshRobustRepair.NotCleanReason`.
 - **Example:** [PlaneCutExample.cs](../examples/PlaneCutExample.cs)
+
+### Cutting a solid (`SolidPlaneCut`)
+
+- **Namespace & class:** `gs.SolidPlaneCut`
+- **Input / mutability:** A closed, consistently oriented mesh, not changed. `PlaneNormal` may have any length and points to the side of `Removed`.
+- **Output:** `Kept` and `Removed`, both new compact meshes; `ComputeRemoved = false` leaves out the second. `KeptKind` / `RemovedKind` say `Empty`, `Solid`, or `SolidWithContacts` (the half touches itself in the plane, at points or along edges).
+- **Guarantees:** `Compute()` returns `true` only when each half passed the checks of `MeshRobustRepair.NotCleanReason` (closed, manifold, no degenerate triangles, no crossings), contacts of the exact half excepted. Hollow spaces stay hollow.
+- **Method:** The halves of `MeshPlaneCut` are checked, their volume too. If one fails, both come from the exact boolean against a half space (`IsExact`). Then shells that cross, or lie inside each other facing the same way, become one solid.
+- **Limits:** Parts thinner than about 1e-6 of the diagonal beside larger ones (a plane just beside a face) may be dropped or deformed, and such a cut can also be refused. The exact way needs coordinates between about 2^-200 and 2^200.
+- **Too thin or too far:** `Failed` also for a solid with a mean thickness (twice the volume over the area) below 1e-8 of the diagonal, or below a thousand roundings of its coordinates. `InvalidInput` also for a `PlaneOrigin` so far away that its rounding leaves the plane open; give a point near the mesh.
+- **Refusals:** `Status` and `Error` say why: `InvalidInput`, `OpenInput`, `InconsistentOrientation` (also an inside-out component that is no hollow; a hollow that breaks through the surface may count as one), or `Failed`. Repair the mesh first with `MeshRobustRepair`.
+- **Attributes:** With triangle groups the cut faces of both halves get `CutGroupID`; all other triangles keep their group. Vertex normals, colors and UVs are kept only while `IsExact` is `false`.
+- **Example:** [SolidPlaneCutExample.cs](../examples/SolidPlaneCutExample.cs)
 
 ---
 

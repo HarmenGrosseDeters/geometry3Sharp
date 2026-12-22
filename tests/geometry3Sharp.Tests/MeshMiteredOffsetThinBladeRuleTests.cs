@@ -6,8 +6,8 @@ using gs;
 using Xunit;
 namespace geometry3Sharp.Tests
 {
-    // (#2062) The rule that classifies a lost rim corner (thin_rim_corner_lost) and its helpers, on synthetic data: every condition and both sides of every threshold pinned. These tests use
-    // internal members of the library (the rule, the face counts, ThinBladeRefusal), so they are in a file of their own: the behaviour tests of the thin blade
+    // (#2062) The rule that finds a missing rim corner (thin_rim_corner_lost) and its helpers, on synthetic data: every condition and both sides of every threshold pinned. These tests use
+    // internal members of the library (the rule, the face counts), so they are in a file of their own: the behaviour tests of the thin blade
     // (MeshMiteredOffsetThinBladeTests) use only the public API and run against the library of the base branch.
     public class MeshMiteredOffsetThinBladeRuleTests
     {
@@ -15,11 +15,10 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void TheConstantsOfTheBehaviourTests_AreTheLibrarys()
         {
-            Assert.Equal(MeshMiteredOffset.ThinBladeRefusal, MeshMiteredOffsetThinBladeTests.ThinBladeRefusalText);
             Assert.Equal(MeshMiteredOffset.CoplanarDotThreshold, MeshMiteredOffsetThinBladeTests.CoplanarDotThresholdValue);
         }
 
-        // ---- the refusal rule itself, on synthetic data (thin_rim_corner_lost): every condition and both sides of every threshold pinned ----
+        // ---- the rule itself (since the blade joins only the octree drop asks it), on synthetic data (thin_rim_corner_lost): every condition and both sides of every threshold pinned ----
 
         // vertex 0 at the origin; face 0 (top, normal +z) and face 1 (bottom, normal (s, 0, -1) normalized: |n0 + n1| about s); edges from vertex 0 to the vertices given, each between
         // faces 0 and 1; faces 2 and 3 are another pair (a second umbrella of the vertex when umbSet leaves them out)
