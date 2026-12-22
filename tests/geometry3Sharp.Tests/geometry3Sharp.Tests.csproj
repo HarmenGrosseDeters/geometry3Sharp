@@ -86,6 +86,7 @@
     <Compile Include="..\..\benchmarks\Meshing2Benchmark\MeshCommand.cs" Link="Meshing2\Candidates\MeshCommand.cs" />
     <Compile Include="..\..\tools\g3cli\TrianglePolyFormat.cs" Link="Meshing2\Candidates\TrianglePolyFormat.cs" />
     <!-- the reader fuzz targets and the mutations their replay test uses (tools/ReaderFuzzPilot, docs/QA.md 2.4) -->
+    <Compile Include="..\..\tools\QuadJudge\QuadJudge.cs" Link="QuadJudge\QuadJudge.cs" />
     <Compile Include="..\..\tools\ReaderFuzzPilot\FuzzTarget.cs" Link="ReaderFuzz\FuzzTarget.cs" />
     <Compile Include="..\..\tools\ReaderFuzzPilot\ReaderTargets.cs" Link="ReaderFuzz\ReaderTargets.cs" />
     <Compile Include="..\..\tools\ReaderFuzzPilot\ReplayMutations.cs" Link="ReaderFuzz\ReplayMutations.cs" />

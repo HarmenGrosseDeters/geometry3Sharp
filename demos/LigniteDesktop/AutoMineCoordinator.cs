@@ -1544,7 +1544,7 @@ namespace LigniteDesktop
                             zmin = Math.Min(zmin, za); zmax = Math.Max(zmax, za);
                             if (q > 0) { var b = Vector2.Lerp(Pos, st.Pivot, (float)(q - 1) / nn); gmax = Math.Max(gmax, Math.Atan(Math.Abs(za - store.SampleHeight(b.X, b.Y)) / Math.Max(1e-6, dist / nn)) * 180.0 / Math.PI); }
                         }
-                        directFail = FormattableString.Invariant($"no path within the grade limit; stand z {Z:F1}, pivot ground {zp:F1}, line ground {zmin:F1}..{zmax:F1}, steepest 2 m step {gmax:F1} deg");
+                        directFail = FormattableString.Invariant($"no path within the grade limit; pivot ground {zp - Z:+0.0;-0.0} m, line ground {zmin - Z:+0.0;-0.0}..{zmax - Z:+0.0;-0.0} m from the stand, steepest 2 m step {gmax:F1} deg");
                         return (null, 0.0);
                     }
                     using (SimPerfCensus.Measure("GradeStand"))
@@ -2047,6 +2047,18 @@ namespace LigniteDesktop
 
         /// <summary> most excavators one auto run plans: Hambach works with 7-8 bucket-wheel excavators (the demo used to stop at 4) </summary>
         public const int MaxExcavators = 8;
+        /// <summary>
+        /// Excavators of a default run (app, MCP tools, recorder). The planner gives them target heights from the top down and only the fourth
+        /// goes to the pit floor, where the assumed seam is: with fewer a run moves overburden only.
+        /// </summary>
+        public const int DefaultExcavators = 4;
+        /// <summary> height (m) the planner looks for when it places excavator <paramref name="i"/>: upper overburden, middle, lower overburden, pit floor, then the same again </summary>
+        internal static float TargetBenchZ(int i, double zRef, float pitFloorZ) => (i % 4) switch {
+            0 => (float)(zRef - 35.0),
+            1 => (float)(zRef - 110.0),
+            2 => (float)(zRef - 190.0),
+            _ => pitFloorZ + 30f
+        };
         /// <summary> most spreaders one auto run plans: Hambach has 6 </summary>
         public const int MaxSpreaders = 6;
         public bool IsActive { get; private set; }
@@ -2761,12 +2773,6 @@ namespace LigniteDesktop
             filteredBenches.Sort((a, b) => b.slopeDeg.CompareTo(a.slopeDeg));
 
             var chosenBenches = new List<(List<Vector2> line, float z, bool faceRight)>();
-            float[] targetBands = {
-                (float)(store.ZRef - 35.0),
-                (float)(store.ZRef - 110.0),
-                (float)(store.ZRef - 190.0),
-                minZ + 30f
-            };
             float minExcSep = MathF.Min(650f, MathF.Max(180f, pitMask.PitRadiusM * 0.9f));
             float minBenchDumpSep = MathF.Min(700f, MathF.Max(220f, pitMask.PitRadiusM * 1.15f));
 
@@ -2794,7 +2800,7 @@ namespace LigniteDesktop
                 }
             } else {
                 for (int i = 0; i < excavatorCount; ++i) {
-                    float targetZ = targetBands[i % targetBands.Length];
+                    float targetZ = TargetBenchZ(i, store.ZRef, minZ);
                     Vector2 seed = filteredBenches.Count > 0
                         ? pitFloor + miningDir * MathF.Min(300f, pitMask.PitRadiusM * 0.7f) + lateralPivotDir * (200f * (i - 0.5f))
                         : new Vector2((float)store.WidthMetres * (0.28f + 0.14f * i), (float)store.HeightMetres * 0.5f);

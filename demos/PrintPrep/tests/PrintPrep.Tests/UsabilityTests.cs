@@ -223,6 +223,8 @@ public sealed class UsabilityTests
         Assert.Equal(leftOut, rec.LeftOut);
         Assert.False(rec.Printable);
         Assert.Equal("load", rec.EarliestFailureStage);
+        Assert.False(string.IsNullOrWhiteSpace(rec.ExceptionMessage));   // the row says why
+        Assert.DoesNotContain(Path.GetTempPath(), rec.ExceptionMessage);
     }
 
     [Fact]
@@ -236,6 +238,62 @@ public sealed class UsabilityTests
         LoadResult r = InTempFile("two.stl", Solid(0) + Solid(5), RepairPipeline.LoadMesh);
         Assert.Equal(8, r.InputTriangles);
         Assert.Equal(6.0, r.Mesh!.GetBounds().Width);
+
+        // two solids and one of them once more: 12 faces in the file, 8 different ones
+        ReadCheckRow c = InTempFile("three.stl", Solid(0) + Solid(5) + Solid(5), f => ReadCheck.Run("m", f));
+        Assert.Equal((3, 4, 12), (c.Meshes, c.FirstMeshTriangles, c.Triangles));
+        Assert.Equal((3, 12, 8), (c.FileSolids, c.FileFaces, c.FileFacesDistinct));
+        Assert.Equal(c.Area * 2 / 3, c.FileArea, 9);
+    }
+
+    [Theory]
+    [InlineData("a.obj", "v 12.75 7.5\n", "FileParsingError: line 1")]
+    [InlineData("b.obj", "v 0 0 0\nv 12.75 7.5 1.2.3\n", "FileParsingError: line 2")]
+    [InlineData("c.off", "OFF\n3 1 0\n12.75 7.5\n", "FileParsingError")]
+    [InlineData("d.stl", "solid s\nfacet normal 0 0 1\nouter loop\nvertex 12.75 7.5\n", "FileParsingError: line 4")]
+    [InlineData("e.obj", "v 0 0 0\nv 12.75 1e999 0\nv 0 1 0\nf 1 2 3\n", "FileParsingError")]
+    [InlineData("f.stl", "solid 12.75\nvertex 0 0 0\nendsolid\n", "FileParsingError")]   // the reader names the solid
+    [InlineData("g.ply", "ply\nformat 12.75 1.0\nend_header\n", "FormatNotSupportedError")]
+    public void Load_TheReasonHoldsNothingOfTheFile(string name, string text, string reason)
+    {
+        Assert.Equal(reason, InTempFile(name, text, f => Stage2Runner.RunFile("m", "s", f, Config)).ExceptionMessage);
+        Assert.Equal(reason, InTempFile(name, text, f => ReadCheck.Run("m", f)).Error);
+    }
+
+    [Fact]
+    public void ReadCheck_AFileItCannotCountIsNotAFileWithoutFaces()
+    {
+        ReadCheckRow r = InTempFile("tail.stl", null, f =>
+        {
+            Assert.Equal(IOCode.Ok, StandardMeshWriter.WriteFile(f, [new WriteMesh(Box(0, 0, 0, 1, 2, 3))], new WriteOptions { bWriteBinary = true }).code);
+            using (FileStream s = File.OpenWrite(f)) { s.Seek(0, SeekOrigin.End); s.Write(new byte[7]); }
+            return ReadCheck.Run("m", f);
+        });
+        Assert.Equal(-1, r.FileFaces);
+        ReadCheckRow missing = InTempFile("missing.stl", null, f => ReadCheck.Run("m", f));
+        Assert.Equal((-1, 0), (missing.FileFaces, missing.Triangles));
+        Assert.DoesNotContain(Path.GetTempPath(), missing.Error);
+    }
+
+    [Fact]
+    public void ReadCheck_CountsBinaryStlAndObj()
+    {
+        DMesh3 box = Box(0, 0, 0, 1, 2, 3);
+        ReadCheckRow Of(string name, bool binary) => InTempFile(name, null, f =>
+        {
+            Assert.Equal(IOCode.Ok, StandardMeshWriter.WriteFile(f, [new WriteMesh(box)], new WriteOptions { bWriteBinary = binary }).code);
+            return ReadCheck.Run("m", f);
+        });
+        foreach (ReadCheckRow r in new[] { Of("b.stl", true), Of("a.stl", false), Of("a.obj", false) })
+        {
+            Assert.Equal((12, 12, 12, 1), (r.Triangles, r.FileFaces, r.FileFacesDistinct, r.Meshes));
+            Assert.Equal(22.0, r.FileArea, 6);
+            Assert.Equal(22.0, r.Area, 6);
+        }
+        // OBJ: a group and a material per part, a quad, a relative index
+        const string obj = "v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\ng one\nusemtl a\nf 1 2 3 4\ng two\nusemtl b\nv 0 0 5\nf 1//1 2//1 -1//1\n";
+        ReadCheckRow o = InTempFile("p.obj", obj, f => ReadCheck.Run("m", f));
+        Assert.Equal((3, 3, 3), (o.Triangles, o.FileFaces, o.FileFacesDistinct));
     }
 
     [Theory]

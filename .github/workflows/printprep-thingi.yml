@@ -21,12 +21,13 @@ on:
         description: 'Ref of the repository to check out and run'
         default: 'master'
       mode:
-        description: 'solid: repair and the printable verdict; stage2: also hollow, drain holes, toolpaths; stage1: repair, hollow, slices'
+        description: 'solid: repair and the printable verdict; stage2: also hollow, drain holes, toolpaths; stage1: repair, hollow, slices; read: only count what the reader returns against the file'
         type: choice
         options:
           - solid
           - stage2
           - stage1
+          - read
         default: 'stage2'
       count:
         description: 'Number of models of the sample (1 to 10000)'
@@ -179,6 +180,8 @@ jobs:
               --meshes "$RUNNER_TEMP/meshes" \
               --out "$RUNNER_TEMP/rows-$SHARD.jsonl" \
               --resume
+          elif [ "$MODE" = "read" ]; then
+            "$BIN" read-check --sample "$RUNNER_TEMP/shard.csv" --meshes "$RUNNER_TEMP/meshes" --out "$RUNNER_TEMP/rows-$SHARD.jsonl"
           else
             SOLID=(); if [ "$MODE" = solid ]; then SOLID=(--solid-only); fi
             "$BIN" run-stage2 "${SOLID[@]}" \
@@ -225,6 +228,8 @@ jobs:
           python3 demos/PrintPrep/tools/fetch_thingi10k.py --sample-csv "demos/PrintPrep/data/$SAMPLE" --first "$FIRST" --count "$COUNT" --ids "$IDS" --write-shard-csv "$PWD/sample_target.csv" --list-only
           if [ "$MODE" = "stage1" ]; then
             python3 demos/PrintPrep/tools/summarize_run.py --jsonl merged.jsonl --sample sample_target.csv --allow-partial | tee report.md | tee -a "$GITHUB_STEP_SUMMARY"
+          elif [ "$MODE" = "read" ]; then
+            echo "$(wc -l < merged.jsonl) files read, $(($(wc -l < sample_target.csv) - 1)) in the sample" | tee report.md | tee -a "$GITHUB_STEP_SUMMARY"
           else
             python3 demos/PrintPrep/tools/census_stage3.py --jsonl merged.jsonl --sample sample_target.csv --allow-partial | tee report.md | tee -a "$GITHUB_STEP_SUMMARY"
           fi
