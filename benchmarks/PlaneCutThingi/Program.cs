@@ -133,7 +133,7 @@ static class PlaneCutThingi
             for (int i = 0; i < Points; ++i) points[i] = Point(i);
             // on the surface "inside" has no answer (a triangle without area has no normal, so its point stays on it): such a point is drawn again
             for (int i = 0; i < points.Length; ++i) {
-                for (int tries = 0; OnSurface(points[i]); ++tries) {
+                for (int tries = 0; OnSurface(points[i], i < Points ? double.MaxValue : Extent(small[(i - Points) / PartPoints])); ++tries) {
                     if (tries == 100) { ++Unused; points[i] = new Vector3d(double.NaN); break; }      // (a part without any area)
                     ++Redrawn;
                     points[i] = i < Points ? Point(i) : PartPoint(i);
@@ -143,9 +143,9 @@ static class PlaneCutThingi
         }
 
         // closer to a triangle than the rounding of the coordinates and of the exact boolean may matter
-        bool OnSurface(Vector3d p)
+        bool OnSurface(Vector3d p, double part)
         {
-            double near = 1e-9 * diagonal;
+            double near = Math.Min(1e-9 * diagonal, 0.01 * part);      // (the point of a tiny part is 0.05 of its size away)
             foreach (int t in mesh.TriangleIndices()) {
                 Vector3d a = mesh.GetTriVertex(t, 0), b = mesh.GetTriVertex(t, 1), c = mesh.GetTriVertex(t, 2);
                 if (Math.Min(a.x, Math.Min(b.x, c.x)) > p.x + near || Math.Max(a.x, Math.Max(b.x, c.x)) < p.x - near
@@ -328,6 +328,9 @@ static class PlaneCutThingi
         MeshEditor.Append(two, Box(20, 20.001));
         Vector3d below = new Vector3d(5, 5, 2);
         Check("a lost part of 1e-4 of the size is found", new Judge(two).Half(Plain(large, below, -z), below, -z) != "" && new Judge(two).Half(Plain(two, below, -z), below, -z) == "");
+        DMesh3 tiny = Box(0, 10);
+        MeshEditor.Append(tiny, Box(20, 20 + 1e-7));
+        Check("a lost part of 1e-8 of the size is found", new Judge(tiny).Half(Plain(large, below, -z), below, -z) != "");
         DMesh3 nested = Box(0, 3);
         MeshEditor.Append(nested, Box(1, 2));
         Vector3d middle = new Vector3d(1.5, 1.4, 1.5);
