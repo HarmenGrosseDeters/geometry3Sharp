@@ -352,11 +352,14 @@ point. A way it returns has been checked segment by segment.
 - *Limits.* Between α and α + δ the vertices decide, as before. A space behind a gap where the center keeps α nowhere (thinner than
   2α) is not covered; 300 sampled blocks of that kind showed no jump with or without the guard.
 
-**Measured** (Thingi10K, runs 50941177759 and 50946156112). Raw triangles over five adjacent α: 101952 from 34,478–63,570 to
-20,468–20,558, 163739 from 40,206–40,524 to 18,326–18,644. On 8 ordinary models at three settings (24 wraps): 6 bit-identical, triangles
-0.999 to 1.016 times (median 1.000), mean distance within 0.001 α, median time 1.07 times (up to 1.4 times, about 30 ms, on wraps of about 2,000
-triangles). 540 sampled blocks: 20 entered without the guard, none with it.
+**Measured** (Thingi10K, run 51006817982, pre-registered on #2965). Raw triangles over five adjacent α in the repair: 101952 from 34,478–63,570 to
+20,394–20,556, 163739 from 40,206–40,524 to 18,296–18,626. On 149 other models at three settings and five adjacent α (2,235 wraps): 2,078
+bit-identical (111 models in every wrap), the others 0.990 to 1.004 times the triangles and 1.000 to 1.004 times the volume. No model changes its
+shape between adjacent α more than without the guard. One (77168, 6.4 %) does so with and without it: an opening of just α to α + δ. Time in alternating order:
+1.08 times (median), 1.10 times in the sum. 540 sampled blocks: 20 entered without the guard, none with it (first version of the rule, below).
 
 **Rules tried and dropped.** A clearance of α − δ, only where the edge ends that far from the input (101952 still jumps 1.96 times);
 α − δ on the whole edge (2.16 times); α on the whole edge, dead ends included: no jump, but every wrap changes (+2.4 % triangles
 in the median, up to +28 %), because the ball also stops before concave corners.
+R3 without the search of a way: the leaks are gone, but the guard also stopped the ball in openings of 1.0 to 1.1 α where it fits. One of 150
+random models (376260) then changed its volume by 5.6 % between adjacent α, which it does not without the guard, and few wraps stayed bit-identical.

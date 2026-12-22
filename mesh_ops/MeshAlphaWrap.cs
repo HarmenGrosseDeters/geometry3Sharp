@@ -296,9 +296,10 @@ namespace gs
         /// vertex marks yet into a space the ball does not reach: up to 2.4 times the triangles, switching with the last bit of Alpha or a
         /// translation of the input. With the guard a space where the center of the ball keeps Alpha from the input is entered only on a way that
         /// keeps Alpha too. A facet behind which no such way is found waits until no other is left (Counts["gates_postponed"]), and
-        /// then gets a point of the offset surface instead (Counts["steiner_passage"]). Where the ball fits, the wrap is that without the guard. An opening whose center line keeps more than
-        /// Alpha + Offset is always entered; between Alpha and Alpha + Offset it depends on the vertices. The last step into a concave corner is carved
-        /// as before. False gives the wraps of before bit for bit. No effect where Alpha is at most 2 * Offset.
+        /// then gets a point of the offset surface instead (Counts["steiner_passage"]). Without such a facet the wrap is bit for bit that
+        /// without the guard. An opening whose center line keeps more than Alpha + Offset is always entered; between Alpha and
+        /// Alpha + Offset it depends on the vertices. The last step into a concave corner is carved as before. False gives the wraps of
+        /// before bit for bit. No effect where Alpha is at most 2 * Offset.
         /// </summary>
         public bool GuardNarrowPassages = true;
 

@@ -225,7 +225,7 @@ else
 The wrap enters an opening only if a ball of radius `Alpha` fits through it. Without this guard the carving can slip through a narrower gap that carries no wrap vertex yet, and the size of the wrap can jump by up to 2.4 times with the last bit of `Alpha`.
 
 - **What is entered:** a space with room for the ball is never entered through an opening whose centre line keeps less than `Alpha` from the input, and always through one that keeps more than `Alpha + Offset`. In between it depends on the wrap's vertices. For a hole of width `w` that is `w < 2 * Alpha` and `w > 2 * (Alpha + Offset)`.
-- **Other wraps:** where the ball fits, the guard changes nothing, and most wraps are bit-identical to those without it.
+- **Other wraps:** most are bit-identical to those without the guard (2,078 of 2,235 on 149 Thingi10K models), the others differ by about 1 % at most. It costs about 8 % more time.
 - **Limit:** a space behind a narrow gap that is itself thinner than `2 * Alpha` is not guarded.
 - **Counts:** `Counts["steiner_passage"]` is the number of points that closed a gap, `0` on most models.
 - **Off:** `GuardNarrowPassages = false` (`MeshRobustRepair.WrapGuardNarrowPassages = false`). It has no effect where `Alpha` is at most `2 * Offset`.
