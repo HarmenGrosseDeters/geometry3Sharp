@@ -191,6 +191,13 @@ namespace geometry3Sharp.Tests
                     for (int i = 0; i + 1 < way.Count; ++i) Assert.True(oracle.FirstEntryBruteForce(way[i], way[i + 1], r * (1 - 1e-12)) < 0, "a segment comes too close");
                 }
             }
+            // an end that is not finite is no way (the oracle finds nothing near such a segment)
+            var one = new AlphaWrapOracle(new List<Vector3d>(), new List<Vector3d> { Vector3d.Zero });
+            foreach (double bad in new[] { double.NaN, double.PositiveInfinity, double.NegativeInfinity })
+                foreach (Vector3d end in new[] { new Vector3d(bad, 0, 0), new Vector3d(5, 5, bad) }) {
+                    Assert.False(MeshAlphaWrap.WayAround(one, end, new Vector3d(5, 0, 0), 1, 4, null));
+                    Assert.False(MeshAlphaWrap.WayAround(one, new Vector3d(5, 0, 0), end, 1, 4, null));
+                }
             Assert.True(found > 100 && split > 50 && refused > 100, found + " " + split + " " + refused);
         }
 
@@ -253,6 +260,28 @@ namespace geometry3Sharp.Tests
             AlphaWrapTests.CheckWrap(serial, pts);
         }
 
+        // the option can change between two runs of one instance: each run gives the wrap of a new instance
+        [Theory]
+        [InlineData(0)]
+        [InlineData(256)]
+        public void TheOptionChangesOnAReusedInstance(int roundWindow)
+        {
+            List<Vector3d> small = Block(5, 24), large = Block(5, 36);
+            string New(List<Vector3d> pts, bool guard)
+            {
+                var n = new MeshAlphaWrap(pts) { Alpha = Alpha, Offset = Offset, RoundWindow = roundWindow, GuardNarrowPassages = guard };
+                Assert.True(n.Compute(), n.Error);
+                return AlphaWrapManifoldStepTests.Hash(n.Result);
+            }
+            var w = new MeshAlphaWrap(small) { Alpha = Alpha, Offset = Offset, RoundWindow = roundWindow };
+            foreach (var (pts, guard) in new[] { (small, false), (small, true), (large, false), (large, true), (small, true) }) {
+                w.Points = pts; w.GuardNarrowPassages = guard;
+                Assert.True(w.Compute(), w.Error);
+                Assert.Equal(New(pts, guard), AlphaWrapManifoldStepTests.Hash(w.Result));
+            }
+            Assert.True(Count(w, "steiner_passage") > 0);
+        }
+
         // the points of the guard keep the separation of the other rules (the angle bound of the class doc)
         [Theory]
         [InlineData(2)]
@@ -305,12 +334,15 @@ namespace geometry3Sharp.Tests
         // whole dual edge does. Otherwise the point belongs to the first point m of the edge at alpha (or to its start if that is closer): at
         // most alpha - offset from m, so at least the offset inside the empty ball around m
         [Theory]
-        [InlineData("soup 5", 20.0)]
-        [InlineData("soup 17", 20.0)]
-        [InlineData("tunnels 19.8", 0)]
-        [InlineData("tunnels 21.2", 0)]
-        [InlineData("block", 0.0)]
-        public void EveryDecision_KeepsTheRuleAndTheSeparation(string input, double relAlpha)
+        [InlineData("soup 5", 20.0, false)]
+        [InlineData("soup 5", 20.0, true)]
+        [InlineData("soup 17", 20.0, false)]
+        [InlineData("tunnels 19.8", 0, false)]
+        [InlineData("tunnels 21.2", 0, false)]
+        [InlineData("tunnels 21.2", 0, true)]
+        [InlineData("block", 0.0, false)]
+        [InlineData("block", 0.0, true)]
+        public void EveryDecision_KeepsTheRuleAndTheSeparation(string input, double relAlpha, bool serialLoop)
         {
             // (the test measures in the frame of the input)
             MeshAlphaWrap w;
@@ -333,6 +365,7 @@ namespace geometry3Sharp.Tests
                 var tree = new DMeshAABBTree3(soup, true);
                 distance = x => { tree.FindNearestTriangle(x, out double d2); return Math.Sqrt(d2); };
             }
+            if (serialLoop) w.RoundWindow = 0;
             var decisions = new List<(Vector3d from, Vector3d to, bool stop, Vector3d p)>();
             // a way found by the guard: it starts where the ball has been (a center that kept alpha, or outside), it keeps alpha, and it
             // ends in the center of the next decision

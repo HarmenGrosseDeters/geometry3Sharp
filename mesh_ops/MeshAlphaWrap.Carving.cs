@@ -533,6 +533,8 @@ namespace gs
                 return false;
             if (g.Kind == GateRequeue && BitConverter.DoubleToInt64Bits(r.NewKey) != BitConverter.DoubleToInt64Bits(g.NewKey))
                 return false;
+            if (g.Kind == GateCarve && GuardNarrowPassages && r.P != g.P)     // (the anchor)
+                return false;
             if (g.Kind != GateInsert)
                 return true;
             if (r.P != g.P || r.Plan.Result != g.Plan.Result || r.Plan.Cells.Count != g.Plan.Cells.Count)
@@ -665,9 +667,11 @@ namespace gs
             return true;
         }
 
-        // a polyline of up to 2^depth segments from a to b that keeps r from the input. Reads only the input
+        // a polyline of up to 2^depth segments from a to b that keeps r from the input. Reads only the input. False for an end that is not finite
+        // (the queries of the oracle find nothing near such a segment)
         internal static bool WayAround(AlphaWrapOracle oracle, Vector3d a, Vector3d b, double r, int depth, List<Vector3d> way)
         {
+            if (!a.IsFinite || !b.IsFinite) return false;
             double t0 = oracle.FirstEntry(a, b, r, true);
             if (t0 < 0) { way?.Add(b); return true; }
             double t1 = oracle.FirstEntry(b, a, r, true);

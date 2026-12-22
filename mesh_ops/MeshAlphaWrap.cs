@@ -470,7 +470,9 @@ namespace gs
         /// (an alpha ball passes a facet if Phi(f) is larger than alpha) uses the value at the centroid of the facet, clamped to
         /// [AlphaFieldFloorOffsets * offset, alpha]: the field can only make the wrap finer than the (used) uniform alpha, never coarser, and
         /// not finer than 3 offsets, which keeps the Steiner separation of the class doc (min(offset, alpha - offset), with the floor value
-        /// as alpha) and with it the termination. NaN counts as "no value here" (the uniform alpha). Nothing else of the wrap reads alpha, so
+        /// as alpha) and with it the termination. NaN counts as "no value here" (the uniform alpha). GuardNarrowPassages measures with the same value
+        /// (each gate and each way with the alpha of its own facet, so where the field grows along the way of the ball, an earlier part of that way
+        /// may keep only the smaller alpha). Nothing else of the wrap reads alpha, so
         /// the guarantees that do not depend on it stay as they are: the input is strictly inside (rules 1 and 2 decide on every carving, whatever the
         /// alpha), closed, consistently oriented, 2-manifold, no self-intersections. What changes is the detail: where the field is below the
         /// uniform alpha, cavities and gaps wider than about 2 * the local alpha are entered; the circumradius and angle bounds of the class doc

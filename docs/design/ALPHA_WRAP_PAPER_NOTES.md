@@ -346,6 +346,7 @@ point. A way it returns has been checked segment by segment.
 - *Enclosure.* Unchanged: R3 only inserts points, and a cell that touches the input is still never carved (R2).
 - *No leak.* A carved cell whose circumcenter keeps α was reached over a dual edge that keeps α, or over a checked way from the anchor.
   The anchor is such a circumcenter itself, or outside the box. By induction the wrap enters no space where the center keeps α except on a way that keeps α.
+  This holds for a uniform α. With `AlphaField` every edge and way is checked with the α of its own facet, so a way may have kept only a smaller α before.
 - *Always entered above α + δ.* The vertices are at distance δ from the input, so a ball of radius α whose center keeps
   more than α + δ stays empty whatever is inserted. Every facet its center crosses has Φ(f) > α (the barycentric
   identity of [PASSAGE_WRAP.md](PASSAGE_WRAP.md)), so it is a gate until it is carved.
