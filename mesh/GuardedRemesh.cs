@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using gs;
 
 namespace g3
@@ -14,8 +15,10 @@ namespace g3
         TooLargeForRerun,
         /// <summary> the input already had self-intersections: a guard cannot remove them, so the unguarded result is kept </summary>
         InputIntersecting,
-        /// <summary> the unguarded result has a crossing, but the guarded rerun used more than maxRerunWork exact pair tests (Remesher.GuardWork) and was stopped: the unguarded result is kept (it has self-intersections) </summary>
-        RerunBudgetExceeded
+        /// <summary> the unguarded result has a crossing, the guarded rerun used more than maxRerunWork exact pair tests (Remesher.GuardWork) and was stopped, and the region reruns found no result without crossings: the unguarded result is kept (it has self-intersections) </summary>
+        RerunBudgetExceeded,
+        /// <summary> the guarded rerun exceeded the budget, a rerun with the guard only near the crossings of the unguarded result gave a result without self-intersections: that result is kept </summary>
+        GuardedRegionRerun
     }
 
     /// <summary>
@@ -26,7 +29,10 @@ namespace g3
     /// Thingi10K models most results are clean without it only in 57 % (default recipe, creases 30 degrees, projection), on ABC
     /// models in 99 %. The result of a rerun is the result PreventSelfIntersections gives: bit-identical to a Remesher with the guard on.
     /// The rerun is stopped at a work budget (DefaultMaxRerunWork: exact pair tests, the same on every run; 40 of 3129 Thingi10K models took more
-    /// than 20 s with the guard always on, 2 with the budget) and the unguarded result is kept; a size limit (maxRerunTriangles) is optional.
+    /// than 20 s with the guard always on, 2 with the budget); a size limit (maxRerunTriangles) is optional.
+    /// A rerun that the budget stopped is followed by up to MaxRegionRounds region reruns: the guard only tests against the mesh near the crossing
+    /// pairs seen so far (those of the unguarded result, then also those each region rerun left), which is a fraction of the work. A region rerun is
+    /// kept only if it has no self-intersection, tested exactly; its result is not the one PreventSelfIntersections gives. Else the unguarded result is kept.
     /// </summary>
     public static class GuardedRemesh
     {
@@ -39,12 +45,19 @@ namespace g3
         /// </summary>
         public const long DefaultMaxRerunWork = 19416710;
 
+        /// <summary> region reruns after a rerun that exceeded the budget (each one adds the crossings it left to the region) </summary>
+        const int MaxRegionRounds = 4;
+
+        /// <summary> no region rerun for more crossing pairs than this: the region would be most of the mesh, and every query walks the boxes </summary>
+        const int MaxRegionPairs = 2000;
+
         /// <summary>
         /// Runs <paramref name="run"/> on a Remesher that <paramref name="make"/> builds for <paramref name="mesh"/> (in place, as
         /// the Remesher itself does), then, if needed, again on a copy of the input with the guard. make must create the remesher
         /// with its settings and constraints (projection target, MeshConstraintUtil, ...) for the mesh it gets, and must not set
         /// PreventSelfIntersections (Run sets it: false for the first run, true for the rerun); run does the passes
-        /// (SetTargetEdgeLength, BasicRemeshPass calls, ...). Both are called once or twice, with a mesh equal to the input each time.
+        /// (SetTargetEdgeLength, BasicRemeshPass calls, ...). Both are called once or twice, after a budget stop up to MaxRegionRounds more
+        /// times, with a mesh equal to the input each time.
         /// With a rerun, the contents of <paramref name="mesh"/> are replaced by the guarded result.
         /// </summary>
         /// <param name="maxRerunTriangles">no rerun if the unguarded result has more triangles than this (0 or less: no size limit; the work budget DefaultMaxRerunWork applies unless the overload with maxRerunWork is used)</param>
@@ -57,7 +70,8 @@ namespace g3
         /// As above, with a work budget for the rerun: it is stopped as soon as Remesher.GuardWork (the exact triangle pair tests of its edge operations, the
         /// same on every run) exceeds <paramref name="maxRerunWork"/> (0 or less: no budget), the result of the first run is kept and the status is
         /// RerunBudgetExceeded. The stop is at an edge, so the result depends on the work and not on the clock. <paramref name="rerunWork"/> is the
-        /// GuardWork of the rerun (0 if there was none). The rerun's own Progress (set by make) is replaced while a budget is given.
+        /// GuardWork of the rerun (0 if there was none; the region reruns are not in it, they share a second budget of
+        /// <paramref name="maxRerunWork"/>). The rerun's own Progress (set by make) is replaced while a budget is given.
         /// </summary>
         public static GuardedRemeshStatus Run(DMesh3 mesh, Func<DMesh3, Remesher> make, Action<Remesher> run, int maxRerunTriangles, long maxRerunWork, out long rerunWork)
         {
@@ -82,10 +96,53 @@ namespace g3
                 r2.Progress = new ProgressCancel(() => r2.GuardWork > maxRerunWork);
             run(r2);
             rerunWork = r2.GuardWork;
-            if (maxRerunWork > 0 && r2.GuardWork > maxRerunWork)
+            if (maxRerunWork > 0 && r2.GuardWork > maxRerunWork) {
+                if (RegionRerun(mesh, original, make, run, maxRerunWork))
+                    return GuardedRemeshStatus.GuardedRegionRerun;
                 return GuardedRemeshStatus.RerunBudgetExceeded;
+            }
             mesh.Copy(again);
             return GuardedRemeshStatus.GuardedRerun;
+        }
+
+        // one box per crossing pair: the bounds of both triangles, expanded
+        internal static void AddCrossingBoxes(List<AxisAlignedBox3d> boxes, DMesh3 mesh, List<Index2i> pairs, double expand)
+        {
+            foreach (Index2i pair in pairs) {
+                AxisAlignedBox3d box = mesh.GetTriBounds(pair.a);
+                box.Contain(mesh.GetTriBounds(pair.b));
+                box.Expand(expand);
+                boxes.Add(box);
+            }
+        }
+
+        // mesh: the unguarded result (with crossings), replaced only by a result without any
+        internal static bool RegionRerun(DMesh3 mesh, DMesh3 original, Func<DMesh3, Remesher> make, Action<Remesher> run, long maxWork)
+        {
+            var boxes = new List<AxisAlignedBox3d>();
+            DMesh3 crossing = mesh;
+            long used = 0;
+            for (int round = 0; round < MaxRegionRounds; ++round) {
+                List<Index2i> pairs = MeshRepairMetrics.SelfIntersectionPairsAtMost(crossing, MaxRegionPairs - boxes.Count);
+                if (pairs.Count == 0 || boxes.Count + pairs.Count > MaxRegionPairs)
+                    break;
+                DMesh3 next = new DMesh3(original);
+                Remesher r = make(next);
+                r.PreventSelfIntersections = true;
+                AddCrossingBoxes(boxes, crossing, pairs, r.MaxEdgeLength);
+                r.GuardBoxes = boxes;
+                r.Progress = new ProgressCancel(() => used + r.GuardWork > maxWork);
+                run(r);
+                used += r.GuardWork;
+                if (used > maxWork)
+                    break;
+                if (!MeshRepairMetrics.HasSelfIntersections(next)) {
+                    mesh.Copy(next);
+                    return true;
+                }
+                crossing = next;
+            }
+            return false;
         }
     }
 }
