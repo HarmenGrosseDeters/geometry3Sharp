@@ -95,7 +95,7 @@ static class Program
             var arms = new Dictionary<string, DMesh3>();
             var hashes = new Dictionary<string, string>();
             foreach (string arm in new[] { "off", "on" }) {
-                var r = new MeshRobustRepair(new DMesh3(mesh)) { SafeRounding = rounding, RawInputReference = arm == "on" };
+                var r = new MeshRobustRepair(new DMesh3(mesh)) { SafeRounding = rounding, RawInputReferenceAlso = arm == "on" };
                 var t = Stopwatch.StartNew();
                 bool rok = r.Apply();
                 row[arm + "_ms"] = t.ElapsedMilliseconds;

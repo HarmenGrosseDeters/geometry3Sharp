@@ -134,6 +134,8 @@ namespace gs
         /// exact result keeps the input's surface. Only with MinVolumeIoU &gt; 0.
         /// </summary>
         public bool RawInputReference = false;
+        // PROBE (never merged): a result that fails the volume checks against the normal reading passes if it passes them against the input as given
+        public bool RawInputReferenceAlso = false;
         /// <summary>
         /// also a result that lost a connected component of the input (MeshRepairMetrics.LostComponents: a part too small
         /// for the volume IoU, eg a screw of an assembly) is treated like one whose volume differs ("parts of the input lost").
@@ -1875,7 +1877,7 @@ namespace gs
             // (RawInputReference: the checks against this attempt's reference judge against this attempt's own input copy; a pass-through of parts
             // repairs another mesh, the repaired rest, which is judged against its own copy, not the whole input)
             rawReferenceSolid = null;
-            rawReferenceMesh = RawInputReference && MinVolumeIoU > 0 ? input : null;
+            rawReferenceMesh = (RawInputReference || RawInputReferenceAlso) && MinVolumeIoU > 0 ? input : null;
             rawReferenceFor = reference;
             bool disparity = global_scale_share(input) > 0;
             // far parts for the repair stage and the first resolve: few closed components (a cracked or unwelded surface, a soup, has many
@@ -2602,6 +2604,20 @@ namespace gs
                 return "";      // (no volume checks at all)
             // (the input's solid once per Apply(), the result's once for both checks)
             input_solid(input);
+            if (RawInputReferenceAlso && rawReferenceMesh != null && ReferenceEquals(input, rawReferenceFor)) {
+                string normal = volume_check_against(inputSolid, res, out iou);
+                if (normal == "")
+                    return "";
+                if (rawReferenceSolid == null) {
+                    DMesh3 rawFlat2 = WithoutFlatSheets(rawReferenceMesh);
+                    rawReferenceSolid = applyCache != null ? new MeshRepairMetrics.SolidReference(rawFlat2, applyCache.GetOrientedCopy) : new MeshRepairMetrics.SolidReference(rawFlat2);
+                }
+                double rawIou;
+                if (volume_check_against(rawReferenceSolid, res, out rawIou) != "")
+                    return normal;
+                iou = rawIou;
+                return "";
+            }
             if (rawReferenceMesh != null && ReferenceEquals(input, rawReferenceFor)) {
                 if (rawReferenceSolid == null) {
                     DMesh3 rawFlat = WithoutFlatSheets(rawReferenceMesh);
@@ -2617,6 +2633,16 @@ namespace gs
             if (MinVolumeIoU > 0 && MeshRepairMetrics.VolumeIoUAtLeast(inputSolid, resultSolid, MinVolumeIoU, out iou, stats: stats, useCells: SampleCellsInVolumeCheck, childBudget: SampleCellsChildBudget) == false)
                 return VolumeDiffers;
             if (CheckLostComponents && MeshRepairMetrics.LostComponents(inputSolid, resultSolid.Inside) > 0)
+                return PartsLost;
+            return "";
+        }
+        string volume_check_against(MeshRepairMetrics.SolidReference reference, DMesh3 res, out double iou)
+        {
+            iou = double.NaN;
+            var resultSolid = unoriented_solid(res);
+            if (MeshRepairMetrics.VolumeIoUAtLeast(reference, resultSolid, MinVolumeIoU, out iou, useCells: SampleCellsInVolumeCheck, childBudget: SampleCellsChildBudget) == false)
+                return VolumeDiffers;
+            if (CheckLostComponents && MeshRepairMetrics.LostComponents(reference, resultSolid.Inside) > 0)
                 return PartsLost;
             return "";
         }
