@@ -346,7 +346,7 @@ def cmd_run(args):
         if "retries" in tools:
             if not judge:
                 raise RuntimeError("the tool 'retries' needs QUAD_JUDGE_DLL")
-            if rows.get("ours", {}).get("q_status") == "Success":
+            if False:
                 rows["retries"] = dict(rows["ours"], same_as_default=True)
             else:
                 rows["retries"] = run_judge("retries", mesh, edge, timeout)

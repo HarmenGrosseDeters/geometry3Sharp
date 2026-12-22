@@ -47,7 +47,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: quad-reference
+  group: quad-reference-pure
   cancel-in-progress: false
 
 jobs:
