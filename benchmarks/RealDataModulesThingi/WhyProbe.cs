@@ -145,7 +145,7 @@ static class RefusalProbe
     public static SmoothedHoleFill Fill(DMesh3 punched, double edge, bool constrained, bool start, bool keep, out DMesh3 c, out bool ok, List<string> log)
     {
         c = new DMesh3(punched);
-        var fill = new SmoothedHoleFill(c, new MeshBoundaryLoops(c).Loops[0]) { TargetEdgeLength = edge, ConstrainToHoleInterior = constrained, startFromLiepa = start, keepLiepa = keep && start };
+        var fill = new SmoothedHoleFill(c, new MeshBoundaryLoops(c).Loops[0]) { TargetEdgeLength = edge, ConstrainToHoleInterior = constrained, startFromLiepa = start };
         if (log != null) SmoothedHoleFill.ProbeAttempt = (i, n, sound, m, tris) => log.Add($"{(i >= 2 * n ? "liepa kept" : i >= n ? "liepa start " + (i - n) : "fan start " + i)}: {(sound ? "sound" : "refused")} {Reason(m, tris)}");
         try { ok = fill.Apply(); } finally { SmoothedHoleFill.ProbeAttempt = null; }
         return fill;
@@ -154,7 +154,7 @@ static class RefusalProbe
     public static void Run(DMesh3 mesh, DMesh3 punched, double d3, double edge, string key, IDictionary<string, object> row)
     {
         double v0 = WhyProbe.Vol(mesh);
-        foreach (var (name, constrained, start, keep) in new[] { ("inner_old", true, false, false), ("inner_new", true, true, false), ("inner_new_keep", true, true, true), ("default_old", false, false, false), ("default_new", false, true, true) }) {
+        foreach (var (name, constrained, start, keep) in new[] { ("inner_old", true, false, false), ("inner_new", true, true, true), ("default_old", false, false, false), ("default_new", false, true, true) }) {
             var log = new List<string>(); string k = key + "_" + name;
             var sw = System.Diagnostics.Stopwatch.StartNew();
             Fill(punched, edge, constrained, start, keep, out _, out _, null); double ms = sw.Elapsed.TotalMilliseconds;
