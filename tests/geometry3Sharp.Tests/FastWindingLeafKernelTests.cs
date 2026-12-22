@@ -196,6 +196,14 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // the neighbouring double above or below (Math.BitIncrement / BitDecrement are missing on net48)
+        static double NextDouble(double v, bool up)
+        {
+            if (v == 0)
+                return up ? double.Epsilon : -double.Epsilon;
+            return BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(v) + ((v > 0) == up ? 1 : -1));
+        }
+
         // (#2429) below sqrt 3 the boxes are padded: a query on a face of a box, one step outside it, is inside the padded box only, so the
         // flat traversal must pad as the reference path does. Beta also changes after the cache is built, across sqrt 3 both ways
         [Theory]
@@ -211,7 +219,7 @@ namespace geometry3Sharp.Tests
                     for (int k = 0; k < 8; ++k) {
                         Vector3d c = box.Corner(k), o = c - box.Center;
                         corners.Add(c);
-                        corners.Add(new Vector3d(o.x > 0 ? Math.BitIncrement(c.x) : Math.BitDecrement(c.x), c.y, c.z));
+                        corners.Add(new Vector3d(NextDouble(c.x, o.x > 0), c.y, c.z));
                     }
                     return true;
                 }
