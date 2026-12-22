@@ -302,8 +302,11 @@ namespace g3
                     Index2i et = Mesh.GetEdgeT(eid);
                     spatial_remove_triangles(et.a, et.b);
 
+                    // split where the corner is, so that the new vertex has the attributes of that point
+                    Vector2d pa = PointF(ev.a), pb = PointF(ev.b);
+                    double t = CutParameters.OnEdge(new Vector3d(pa.x, pa.y, 0), new Vector3d(pb.x, pb.y, 0), new Vector3d(vInsert.x, vInsert.y, 0));
                     DMesh3.EdgeSplitInfo split_info;
-                    MeshResult splitResult = Mesh.SplitEdge(eid, out split_info);
+                    MeshResult splitResult = Mesh.SplitEdge(eid, out split_info, t);
                     if (splitResult != MeshResult.Ok)
                         throw new Exception("MeshInsertUVPolyCurve.insert_corner_from_bary: edge split failed in case sum==2 - " + splitResult.ToString());
                     SetPointF(split_info.vNew, vInsert);

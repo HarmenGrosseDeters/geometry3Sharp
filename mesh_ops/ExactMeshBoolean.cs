@@ -1073,15 +1073,47 @@ namespace g3
             return skip;
         }
 
+        /// <summary>
+        /// ExactMeshArrangement.CoverMesh (docs/design/MITERED_COVERED_CUT_LINES.md): closed polyhedra strictly inside which no point is on the result's boundary; the caller
+        /// guarantees it (each is part of the operands, and no operand has a negative winding number there). Null (default), or an input that is not closed: the arrangement is complete.
+        /// </summary>
+        internal DMesh3 CoverMesh;
+        /// <summary> (tests) ExactMeshArrangement.CoverFacets and CoverCellDepth: without the outer planes of the covers, without the open cells </summary>
+        internal bool CoverFacets = true;
+        internal int CoverCellDepth = ExactMeshArrangement.DefaultCoverCellDepth;
+        /// <summary> ExactMeshArrangement.CoverMinCrossings, CoverMaxCrossings </summary>
+        internal double CoverMinCrossings, CoverMaxCrossings = double.MaxValue;
+        /// <summary> of the last Compute with a CoverMesh: ExactMeshArrangement.CoverCrossings, CoverDeepCrossings, and whether the covers were used or all lines cut </summary>
+        internal double CoverCrossings, CoverDeepCrossings;
+        internal bool UsedCovers;
+        /// <summary> ExactMeshArrangement.CoversMayBeNegative </summary>
+        internal bool CoversMayBeNegative;
+
+        // the same boolean as with CoverMesh null, bit for bit
+        bool compute_with_all_lines()
+        {
+            DMesh3 covers = CoverMesh;
+            double crossings = CoverCrossings, deepCrossings = CoverDeepCrossings;
+            CoverMesh = null;
+            try {
+                return Compute();
+            } finally {
+                CoverMesh = covers;
+                CoverCrossings = crossings;
+                CoverDeepCrossings = deepCrossings;
+            }
+        }
+
         ExactMeshArrangement new_arrangement(List<DMesh3> inputs)
         {
             return new ExactMeshArrangement(inputs) {
+                CoverMesh = CoverMesh, CoversMayBeNegative = CoversMayBeNegative, CoverFacets = CoverFacets, CoverCellDepth = CoverCellDepth, CoverMinCrossings = CoverMinCrossings, CoverMaxCrossings = CoverMaxCrossings,
                 SkipSelfPairs = skip_self_pairs_of(inputs), SelfIntersections = true, DisableFilters = DisableFilters, CandidateBatchSize = CandidateBatchSize,
                 FixedWidthPoints = FixedWidthPoints, MaxPieces = MaxPieces, Cancellation = Cancellation, LocalFilters = LocalTriangulationFilters,
                 HashSalt = ArrangementHashSalt, SingleShard = ArrangementSingleShard, PreDecideCoplanar = ArrangementPreDecideCoplanar,
-                LinearCoplanarPairs = ArrangementLinearCoplanarPairs, LinearProxyCostRatio = ArrangementLinearProxyCostRatio,
+                LinearCoplanarPairs = ArrangementLinearCoplanarPairs && CoverMesh == null, LinearProxyCostRatio = ArrangementLinearProxyCostRatio,
                 ParallelProxySelfJoin = ArrangementParallelProxySelfJoin,
-                RecordEdgeLines = CoplanarWalk, EdgeLinesMinCoplanar = CoplanarWalkMinCoplanar, RegionClipping = RegionClipping,
+                RecordEdgeLines = CoplanarWalk && CoverMesh == null, EdgeLinesMinCoplanar = CoplanarWalkMinCoplanar, RegionClipping = RegionClipping,
                 PreserveTriangleGroups = PreserveTriangleGroups };
         }
 
@@ -1137,7 +1169,8 @@ namespace g3
             SimplifyParallelComponents = 0;
             SimplifyKernelFallbacks = SimplifyRemoveDegreeSum = SimplifyDelaunayScans = 0;
             ArrangementPreDecidedPairs = ArrangementUsedPrecomputedSelfPairs = 0;
-            UsedCellGraph = false;
+            UsedCellGraph = UsedCovers = false;
+            CoverCrossings = CoverDeepCrossings = 0;
             CellGraphPatches = CellGraphCells = CellGraphAnchorRays = CellGraphChainReused = CellGraphFastCase1 = CellGraphFastCase2 = CellGraphRadialFallbacks = 0;
             fullVertexCopies = null;
             SplitBowtieVertices = 0;
@@ -1280,6 +1313,10 @@ namespace g3
                 return refuse_sheet(SheetRefusal.WorkpieceNotClosed, "the first mesh (the workpiece of a sheet) must be closed (every edge used equally often in both directions)");
             if (AllowOpenMeshes == false && any_generalized())
                 return fail(BooleanStatus.OpenInput, open_input_error());
+            // (the paths of open inputs, eg CrossingGrid and TouchesMesh, take the recorded lines as every contact of two meshes)
+            for (int m = 0; m < inputs.Count; ++m)
+                if (CoverMesh != null && ExactWinding[m] == false)
+                    return compute_with_all_lines();
 
             inputClock.Lap("input");
             if (Cancellation.IsCancellationRequested)
@@ -1317,6 +1354,14 @@ namespace g3
                 }
             }
             arr.Compute();
+            if (CoverMesh != null) {
+                CoverCrossings = arr.CoverCrossings;
+                CoverDeepCrossings = arr.CoverDeepCrossings;
+            }
+            if (arr.CoversDoNotPay) {
+                return compute_with_all_lines();        // (nothing is cut yet)
+            }
+            UsedCovers = CoverMesh != null;
             ArrangementPreDecidedPairs = arr.PreDecidedPairs;
             ArrangementUsedPrecomputedSelfPairs = arr.UsedPrecomputedSelfPairs;
             IntersectingPairs = arr.IntersectingPairs - arr.SelfIntersectingPairs;
