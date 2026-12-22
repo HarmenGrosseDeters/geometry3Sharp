@@ -1309,9 +1309,10 @@ namespace gs
                         }
                     }
                 }
-                if (wedgePass == 0)
+                if (wedgePass == 0) {
                     wedgeBook.Propagate();
                     taperedWedges = wedgeBook.HasTapers;
+                }
             }
             if (trackProv) {
                 wedgePolyCount = polyCount - prismPolyCount;
