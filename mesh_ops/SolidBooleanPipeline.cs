@@ -356,8 +356,16 @@ namespace gs
         public List<int> InputsUsedUnsnapped = new List<int>();
         /// <summary> the inputs that were repaired, with the method (empty if none) </summary>
         public List<SolidBooleanInputRepair> RepairedInputs = new List<SolidBooleanInputRepair>();
-        /// <summary> with RepairOnRefusal: the result was made from a repaired copy whose VolumeIoU is below SolidBooleanPipeline.RepairOnRefusalMinVolumeIoU or could not be measured: the repair may have changed the solid (eg lost a thin wall), look at the result. Not a refusal </summary>
+        /// <summary>
+        /// with RepairOnRefusal: the result was made from repaired copies and differs from the operation on the inputs as given (RepairResultError, SolidBooleanPipeline.RepairOnRefusalMaxResultError),
+        /// or an input was open so wide that nobody can know the missing part (RepairOnRefusalMarkOpenShare): look at the result. Not a refusal
+        /// </summary>
         public bool RepairVolumeNotConfirmed;
+        /// <summary>
+        /// with RepairOnRefusal, for a result made from repaired copies: the share of the solid that the operation on the inputs as given should have and that is on the wrong side
+        /// in the result (missing and added), estimated by sample points; the inputs are read by their winding number. NaN where it was not measured (no repair, or a cutting surface among the inputs)
+        /// </summary>
+        public double RepairResultError = double.NaN;
         /// <summary>
         /// the route of the inputs that are not closed, as the steps taken in their order, each with its reason and what it changed (see
         /// SolidBooleanRouteStep), and the Grid step of AutomaticSteps; empty when no input was tried as a sheet, repaired or refused as open

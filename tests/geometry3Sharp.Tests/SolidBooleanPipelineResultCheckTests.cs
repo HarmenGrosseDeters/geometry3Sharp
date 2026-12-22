@@ -1,0 +1,268 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using g3;
+using gs;
+using Xunit;
+using Check = gs.SolidBooleanPipeline.ResultCheck;
+using Ops = g3.ExactMeshBoolean.Operations;
+
+namespace geometry3Sharp.Tests
+{
+    /// <summary> SolidBooleanPipeline.ResultCheck (#1786): the result of RepairOnRefusal against the inputs as given, and the mark that it decides </summary>
+    public class SolidBooleanPipelineResultCheckTests
+    {
+        static DMesh3 Box(double x0, double y0, double z0, double x1, double y1, double z1)
+            => new TrivialBox3Generator { Box = new Box3d(new AxisAlignedBox3d(new Vector3d(x0, y0, z0), new Vector3d(x1, y1, z1))) }.Generate().MakeDMesh();
+
+        static DMesh3 Join(params DMesh3[] parts)
+        {
+            var m = new DMesh3();
+            foreach (DMesh3 p in parts) MeshEditor.Append(m, p);
+            return m;
+        }
+
+        static DMesh3 Reversed(DMesh3 m) { m.ReverseOrientation(); return m; }
+        static DMesh3 WithoutTriangle(DMesh3 m) { m.RemoveTriangle(0); return m; }
+        static DMesh3 WithAFlip(DMesh3 m) { m.ReverseTriOrientation(0); return m; }
+
+        // the workpiece [0, 4]^3 and the tool [1, 3] x [1, 3] x [2, 6]: union 72, intersection 8, difference 56
+        static DMesh3 Workpiece() => Box(0, 0, 0, 4, 4, 4);
+        static DMesh3 Tool() => Box(1, 1, 2, 3, 3, 6);
+
+        static DMesh3 Exact(DMesh3 a, DMesh3 b, Ops op)
+        {
+            var e = new ExactMeshBoolean(a, b, op);
+            Assert.True(e.Compute());
+            return e.Result;
+        }
+
+        static Check Run(DMesh3 a, DMesh3 b, Ops op, DMesh3 result, bool serial = false, double max = 0.01)
+            => Check.Run(new List<DMesh3> { a, b }, op, result, max, CancellationToken.None, serial);
+
+        // the right result, also of inputs with a hole, a flip or the wrong side out: no point differs
+        [Theory]
+        [InlineData(Ops.Union)] [InlineData(Ops.Intersection)] [InlineData(Ops.Difference)]
+        public void ARightResult_HasNoError(Ops op)
+        {
+            DMesh3 right = Exact(Workpiece(), Tool(), op);
+            foreach (DMesh3 a in new[] { Workpiece(), WithAFlip(Workpiece()), Reversed(Workpiece()) })
+                foreach (DMesh3 b in new[] { Tool(), WithAFlip(Tool()), Reversed(Tool()) }) {
+                    Check c = Run(a, b, op, right);
+                    Assert.Equal(0, c.Wrong);
+                    Assert.Equal(0.0, c.Share);
+                    Assert.True(c.Solid > 1000, c.Solid.ToString());
+                    Assert.False(c.Exceeds(0.01));
+                    Assert.False(c.Exceeds(0));
+                }
+        }
+
+        // known errors: the share is that of the solid that the operation should give, not of the inputs
+        [Theory]
+        [InlineData(Ops.Union, 5.5, 2.0 / 72)] [InlineData(Ops.Difference, 5.5, 0.0)] [InlineData(Ops.Intersection, 5.5, 0.0)]
+        [InlineData(Ops.Union, 6.5, 2.0 / 72)] [InlineData(Ops.Union, 5.75, 1.0 / 72)]
+        public void AToolThatTheRepairChanged_GivesTheKnownError(Ops op, double top, double share)
+        {
+            Check c = Run(Workpiece(), Tool(), op, Exact(Workpiece(), Box(1, 1, 2, 3, 3, top), op));
+            Assert.InRange(c.Share, share * 0.8, share * 1.2);
+            Assert.Equal(share > 0.01, c.Exceeds(0.01));
+            Assert.False(c.Exceeds(0.05));
+        }
+
+        // a loss of 0.4 % of an input that is half of the Intersection
+        [Fact]
+        public void ASmallLoss_IsLargeForASmallResult()
+        {
+            DMesh3 tool = Box(0, 0, 0, 1, 1, 0.5);
+            DMesh3 lost = Exact(Workpiece(), Box(-1, -1, -1, 0.5, 1, 0.5), Ops.Difference);     // 64 - 0.25
+            Check inter = Run(Workpiece(), tool, Ops.Intersection, Exact(lost, tool, Ops.Intersection));
+            Assert.InRange(inter.Share, 0.45, 0.55);
+            Assert.True(inter.Exceeds(0.01));
+            Check union = Run(Workpiece(), Box(5, 0, 0, 6, 1, 1), Ops.Union, Exact(lost, Box(5, 0, 0, 6, 1, 1), Ops.Union));
+            Assert.InRange(union.Share, 0.002, 0.006);
+            Assert.False(union.Exceeds(0.01));
+        }
+
+        // a tool of 1e-6 of the workpiece: the points are drawn where both inputs are, so a small Intersection gets as many as a large one
+        [Fact]
+        public void ASmallIntersection_GetsEnoughPoints()
+        {
+            DMesh3 big = Box(0, 0, 0, 100, 100, 100), tool = Box(50, 50, 50, 51, 51, 51);
+            Check c = Run(big, tool, Ops.Intersection, Box(50, 50, 50, 51, 51, 50.95));
+            Assert.True(c.Solid > 1000, c.Solid.ToString());
+            Assert.InRange(c.Share, 0.035, 0.065);
+        }
+
+        [Theory]
+        [InlineData(Ops.Union, true)] [InlineData(Ops.Intersection, true)] [InlineData(Ops.Difference, true)]
+        [InlineData(Ops.Union, false)] [InlineData(Ops.Intersection, false)] [InlineData(Ops.Difference, false)]
+        public void AnEmptyResult_IsRightOnlyWhereTheOperationGivesNothing(Ops op, bool apart)
+        {
+            DMesh3 tool = apart ? Box(10, 0, 0, 11, 1, 1) : Tool();
+            Check c = Run(Workpiece(), tool, op, new DMesh3());
+            bool right = op == Ops.Intersection && apart;
+            Assert.Equal(right ? 0.0 : 1.0, c.Share);
+            Assert.Equal(!right, c.Exceeds(0.01));
+            // a solid where nothing should be
+            if (right) {
+                c = Run(Workpiece(), tool, op, Box(2, 2, 2, 3, 3, 3));
+                Assert.Equal(0, c.Solid);
+                Assert.Equal(1.0, c.Share);
+                Assert.True(c.Exceeds(0.5));
+            }
+            c = Run(Tool(), Workpiece(), Ops.Difference, new DMesh3());         // (4 x 2 x 2 above the workpiece)
+            Assert.Equal(1.0, c.Share);
+        }
+
+        // several tools: Intersection is in all, Difference in none, Union in any
+        [Theory]
+        [InlineData(Ops.Union, 66.0)] [InlineData(Ops.Intersection, 2.0)] [InlineData(Ops.Difference, 58.0)]
+        public void ThreeInputs(Ops op, double volume)
+        {
+            // [0, 4]^3 with [1, 2] x [1, 3] x [2, 4] and [1, 3] x [1, 2] x [2, 5]: the tools have 4 each inside and 2 in common, the last one 2 above
+            var given = new List<DMesh3> { Workpiece(), Box(1, 1, 2, 2, 3, 4), Box(1, 1, 2, 3, 2, 5) };
+            DMesh3 right = op == Ops.Union ? Exact(given[0], given[2], op) : op == Ops.Intersection ? Box(1, 1, 2, 2, 2, 4) : Exact(Exact(given[0], given[1], op), given[2], op);
+            Assert.Equal(volume, MeshMeasurements.VolumeArea(right, right.TriangleIndices(), right.GetVertex).x, 9);
+            Assert.Equal(0, Check.Run(given, op, right, 0.01, CancellationToken.None).Wrong);
+            DMesh3 two = op == Ops.Union ? given[0] : Exact(given[0], given[1], op);          // (the last tool forgotten)
+            Assert.True(Check.Run(given, op, two, 0.01, CancellationToken.None).Exceeds(0.01));
+        }
+
+        // parts of one file with their own orientation: the file as given has the solid of each, also where one part has a flip and is oriented alone
+        [Fact]
+        public void Parts_WithDifferentOrientation_AreAllSolid()
+        {
+            DMesh3 file = Join(Workpiece(), Reversed(Box(10, 0, 0, 14, 4, 4)), WithAFlip(Box(20, 0, 0, 24, 4, 4)), Reversed(WithAFlip(Box(30, 0, 0, 34, 4, 4))));
+            DMesh3 tool = Box(-1, -1, 3, 40, 5, 5);
+            DMesh3 right = Exact(Join(Workpiece(), Box(10, 0, 0, 14, 4, 4), Box(20, 0, 0, 24, 4, 4), Box(30, 0, 0, 34, 4, 4)), tool, Ops.Difference);
+            Assert.Equal(0, Run(file, tool, Ops.Difference, right).Wrong);
+            foreach (int lost in new[] { 0, 1, 2, 3 }) {
+                DMesh3 without = Join(Enumerable.Range(0, 4).Where(i => i != lost).Select(i => Box(10 * i, 0, 0, 10 * i + 4, 4, 4)).ToArray());
+                Assert.InRange(Run(file, tool, Ops.Difference, Exact(without, tool, Ops.Difference)).Share, 0.22, 0.28);
+            }
+        }
+
+        // a cavity is the other orientation inside a part. It stays one when another part of the file needs to be oriented, and it is one as triangle soup too
+        [Fact]
+        public void ACavity_StaysACavity()
+        {
+            DMesh3 hollow = Join(Workpiece(), Reversed(Box(1, 1, 1, 3, 3, 3))), far = Box(10, 0, 0, 11, 1, 1);
+            foreach (DMesh3 file in new[] { hollow, Join(hollow, WithAFlip(Box(20, 0, 0, 21, 1, 1))) }) {
+                var soup = new DMesh3();
+                foreach (int t in file.TriangleIndices()) {
+                    Index3i f = file.GetTriangle(t);
+                    soup.AppendTriangle(soup.AppendVertex(file.GetVertex(f.a)), soup.AppendVertex(file.GetVertex(f.b)), soup.AppendVertex(file.GetVertex(f.c)));
+                }
+                bool second = file.TriangleCount > hollow.TriangleCount;
+                DMesh3 right = second ? Join(hollow, Box(20, 0, 0, 21, 1, 1), far) : Join(hollow, far), filled = second ? Join(Workpiece(), Box(20, 0, 0, 21, 1, 1), far) : Join(Workpiece(), far);
+                foreach (DMesh3 m in new[] { file, soup }) {
+                    Assert.Equal(0, Run(m, far, Ops.Union, right).Wrong);
+                    Assert.InRange(Run(m, far, Ops.Union, filled).Share, 0.12, 0.17);       // 8 of 57 or 58
+                }
+            }
+        }
+
+        [Fact]
+        public void Reading_LeavesAConsistentMesh_AndOrientsOnlyThePartThatContradictsItself()
+        {
+            DMesh3 good = Join(Workpiece(), Reversed(Box(10, 0, 0, 14, 4, 4)));
+            Assert.Same(good, Check.Reading(good));
+            DMesh3 bad = Join(good, WithAFlip(Box(20, 0, 0, 24, 4, 4)));
+            DMesh3 before = new DMesh3(bad), read = Check.Reading(bad);
+            Assert.Equal(before.TriangleIndices().Select(before.GetTriangle), bad.TriangleIndices().Select(bad.GetTriangle));
+            Assert.Equal(bad.TriangleCount, read.TriangleCount);
+            Assert.Equal(0, MeshRepairMetrics.InconsistentlyOrientedEdges(read));
+            Assert.Equal(64.0, MeshMeasurements.VolumeArea(read, read.TriangleIndices(), read.GetVertex).x, 9);      // 64 - 64 + 64
+            Assert.Equal(0, Check.Reading(new DMesh3()).TriangleCount);
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void Invariant(string frame)
+        {
+            Similarity s = Similarity.ByName(frame);
+            foreach (Ops op in new[] { Ops.Union, Ops.Intersection, Ops.Difference }) {
+                DMesh3 a = WithAFlip(Workpiece()), b = Tool(), result = Exact(Workpiece(), Box(1, 1, 2.1, 3, 3, 5.5), op);
+                Check c0 = Run(a, b, op, result), c = Run(Invariance.Transformed(a, s), Invariance.Transformed(b, s), op, Invariance.Transformed(result, s));
+                double share = op == Ops.Union ? 2.0 / 72 : op == Ops.Intersection ? 0.05 : 0.4 / 56;
+                Assert.InRange(c.Share, share * 0.75, share * 1.25);
+                Assert.Equal(c0.Exceeds(0.01), c.Exceeds(0.01));
+                if (s == Similarity.Pow2Small || s == Similarity.Pow2Large)
+                    Assert.Equal((c0.Solid, c0.Wrong), (c.Solid, c.Wrong));
+            }
+        }
+
+        [Fact]
+        public void Parallel_EqualsSerial_AndRepeatedRuns()
+        {
+            DMesh3 a = WithAFlip(Workpiece()), b = Tool(), result = Exact(Workpiece(), Box(1, 1, 2, 3, 3, 5.7), Ops.Union);
+            Check first = Run(a, b, Ops.Union, result, true);
+            Assert.True(first.Solid > Check.FirstSamples);      // (near the limit: several rounds)
+            for (int i = 0; i < 3; ++i) {
+                Check c = Run(a, b, Ops.Union, result);
+                Assert.Equal((first.Solid, first.Wrong), (c.Solid, c.Wrong));
+            }
+        }
+
+        [Fact]
+        public void ACancelledCheck_GivesNothing()
+        {
+            var cancel = new CancellationTokenSource();
+            cancel.Cancel();
+            Assert.Null(Check.Run(new List<DMesh3> { Workpiece(), Tool() }, Ops.Union, Workpiece(), 0.01, cancel.Token));
+        }
+
+        // few points in the solid: an error that was seen is not excluded, no error is
+        [Theory]
+        [InlineData(100, 0, false)] [InlineData(100, 1, true)] [InlineData(0, 0, false)] [InlineData(0, 1, true)]
+        [InlineData(10000, 60, false)] [InlineData(10000, 90, true)] [InlineData(10000, 200, true)]
+        public void Exceeds_NeedsAnErrorThatWasSeen(int solid, int wrong, bool exceeds)
+        {
+            Assert.Equal(exceeds, new Check { Solid = solid, Wrong = wrong }.Exceeds(0.01));
+        }
+
+        // the pipeline: a repair that loses a corner (0.25 of 64, its own volume IoU is 0.996) which is half of the Intersection
+        [Theory]
+        [InlineData(Ops.Intersection, true)] [InlineData(Ops.Union, false)]
+        public void Pipeline_MarksByTheResult_NotByTheVolumeOfTheRepair(Ops op, bool marked)
+        {
+            DMesh3 lost = Exact(Workpiece(), Box(-1, -1, -1, 0.5, 1, 0.5), Ops.Difference);
+            var p = new SolidBooleanPipeline(WithoutTriangle(Workpiece()), Box(0, 0, 0, 1, 1, 0.5), op) {
+                RepairOnRefusal = true, RobustRepairSetupForTests = r => { if (r.Mesh.TriangleCount == 11) { r.RepairF = m => new DMesh3(lost); r.PassThroughCleanParts = false; } }
+            };
+            // (Union: the tool fills the corner again)
+            Assert.True(p.Compute(), p.Error);
+            Assert.InRange(p.Report.RepairedInputs[0].VolumeIoU, 0.99, 0.9999);
+            Assert.Equal(marked, p.Report.RepairVolumeNotConfirmed);
+            Assert.InRange(p.Report.RepairResultError, marked ? 0.4 : 0, marked ? 0.6 : 0.005);
+        }
+
+        [Fact]
+        public void Pipeline_ACancelDuringTheCheck_KeepsTheResult_Marked()
+        {
+            var cancel = new CancellationTokenSource();
+            var p = new SolidBooleanPipeline(Workpiece(), WithoutTriangle(Tool()), Ops.Union) { RepairOnRefusal = true, Cancellation = cancel.Token, BeforeResultCheckForTests = cancel.Cancel };
+            Assert.True(p.Compute(), p.Error);
+            Assert.True(double.IsNaN(p.Report.RepairResultError));
+            Assert.True(p.Report.RepairVolumeNotConfirmed);
+        }
+
+        // a repair that changes the tool only where the Difference does not see it
+        [Fact]
+        public void Pipeline_DoesNotMarkAChangeThatTheResultDoesNotHave()
+        {
+            var p = new SolidBooleanPipeline(Workpiece(), WithoutTriangle(Tool()), Ops.Difference) {
+                RepairOnRefusal = true, RobustRepairSetupForTests = r => { if (r.Mesh.TriangleCount == 11) { r.RepairF = m => Box(1, 1, 2, 3, 3, 5); r.MinVolumeIoU = 0; r.PassThroughCleanParts = false; } }
+            };
+            Assert.True(p.Compute(), p.Error);
+            Assert.InRange(p.Report.RepairedInputs[0].VolumeIoU, 0.7, 0.8);
+            Assert.Equal(0.0, p.Report.RepairResultError);
+            Assert.False(p.Report.RepairVolumeNotConfirmed);
+            // no repair, no number
+            p = new SolidBooleanPipeline(Workpiece(), Tool(), Ops.Difference) { RepairOnRefusal = true };
+            Assert.True(p.Compute());
+            Assert.True(double.IsNaN(p.Report.RepairResultError));
+        }
+    }
+}

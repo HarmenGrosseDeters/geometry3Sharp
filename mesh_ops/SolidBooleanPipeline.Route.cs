@@ -38,6 +38,8 @@ namespace gs
                 result = conflictRetry(total);
             if (!result)
                 result = repairRetry(total);
+            else if (RepairOnRefusal && KindOf(Status, Result, Report, ThinInputs, Operation) == SolidBooleanResultKind.SolidNotClean)
+                result = repairedRun(total, true) || Status == PipelineStatus.Success;
             // (the helper ran in the run that is not the result too, eg before the fallback)
             Report.SheetExtensionMilliseconds = sheetExtMs;
             return result;

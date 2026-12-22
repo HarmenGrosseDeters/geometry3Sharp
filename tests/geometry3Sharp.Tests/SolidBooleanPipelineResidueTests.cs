@@ -115,6 +115,35 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(ExactMeshBoolean.BooleanStatus.RoundingNotClean, p.BooleanStatus);
         }
 
+        // the inputs need the repair AND its run ends with the splinter: the step comes after the repair too (the inputs as given stay refused for the flip)
+        [Fact]
+        public void ALostSplinter_AfterARepairOfTheInput_IsAccepted()
+        {
+            DMesh3 flipped = Workpiece();
+            flipped.ReverseTriOrientation(0);
+            var p = new SolidBooleanPipeline(flipped, CornerSlab(Tip), Ops.Difference) { RepairOnRefusal = true };
+            Assert.True(p.Compute(), p.Error);
+            Assert.Equal(new[] { "RepairOnRefusal", "Residue" }, Names(p).Where(n => n == "RepairOnRefusal" || n == "Residue"));
+            Assert.Equal(0, p.Report.RepairedInputs[0].Index);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(p.Result));
+            Assert.InRange(Volume(p.Result), 64 - 8.0 / 6 - 1e-4, 64 - 8.0 / 6 + 1e-4);
+            Assert.False(p.Report.RepairVolumeNotConfirmed);
+        }
+
+        // the limit of the thickness decides, and it is a tenth of what the rounding may move a vertex
+        [Fact]
+        public void TheThicknessLimit_Decides()
+        {
+            Assert.Equal(1e-6, SolidBooleanPipeline.ResidueThickness);
+            var op = new ExactMeshBoolean(Workpiece(), CornerSlab(Tip), Ops.Difference) { StrictRounding = true };
+            Assert.False(op.Compute());
+            double t = op.Rounding.RemovedComponentInfos.Single(r => r.Resolvable).MeasuredThickness;
+            Assert.True(t > 0);
+            Assert.True(op.Rounding.OnlyResiduesBlock(t, 0, out double volume));
+            Assert.True(volume > 0 && volume < 1e-15);
+            Assert.False(op.Rounding.OnlyResiduesBlock(t * 0.999, 0, out _));
+        }
+
         [Fact]
         public void LosesASolidOf_LooksForWholeComponents()
         {
