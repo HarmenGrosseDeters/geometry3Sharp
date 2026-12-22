@@ -34,7 +34,7 @@ namespace gs
         SolidBooleanInputRepair repair(int i, DMesh3 input, out DMesh3 repaired)
         {
             repaired = null;
-            robustRefusal = filledRefusal = null;
+            robustRefusal = null;
             var clock = Stopwatch.StartNew();
             if (InputRepair == InputRepairModes.ThickenOpenSheet) {
                 MeshMiteredOffset.SplitClosedAndOpenComponents(input, out DMesh3 closedPart, out DMesh3 openPart);
@@ -90,11 +90,9 @@ namespace gs
                 auto.Apply();
             if (SkipAutoRepairForTests == false && ExactMeshBoolean.IsWindingClosed(auto.Mesh) && auto.Mesh.TriangleCount > 0) {
                 repaired = auto.Mesh;
-                TurnCavitiesBack(input, repaired, out int filled);
-                if (filled == 0)
-                    return new SolidBooleanInputRepair { Index = i, Method = "MeshAutoRepair", TrianglesBefore = input.TriangleCount, TrianglesAfter = repaired.TriangleCount, Milliseconds = clock.ElapsedMilliseconds };
-                filledRefusal = "MeshAutoRepair filled " + filled + " component(s) that run against the solid around them in the input and may be hollow spaces";
-                repaired = null;
+                TurnCavitiesBack(input, repaired, out int unclear);
+                Report.RepairVolumeNotConfirmed |= unclear > 0;
+                return new SolidBooleanInputRepair { Index = i, Method = "MeshAutoRepair", UnclearHollowSpaces = unclear, TrianglesBefore = input.TriangleCount, TrianglesAfter = repaired.TriangleCount, Milliseconds = clock.ElapsedMilliseconds };
             }
             if (InputRepair != InputRepairModes.AutoRepairThenRobust)
                 return null;
@@ -174,9 +172,9 @@ namespace gs
                     found += size;
                 }
                 way[k] += moved - against;
-                found += way[k] > 0 ? moved : against;      // (what the repair fills across a sliver lies near the other side of it)
+                found += moved + against;
                 double round = volume / (area * Math.Sqrt(area));       // 0.4 for a cube, 1e-6 for the slivers that the repair makes of loose triangles, rounding errors for a flat piece stored two-sided
-                bool encloses = round > 1e-10 && Math.Abs(way[k]) > 0.01 * area;
+                bool encloses = round > 1e-10 && Math.Abs(way[k]) > 0.01 * area;       // (what the repair fills across a thin sliver lies near its other side: both ways)
                 hollow[k] = encloses && (found > 0.75 * area || found > 0.5 * area && round > 0.01);
                 unclear[k] = encloses && !hollow[k] && round > 1e-4;
             }
@@ -240,8 +238,6 @@ namespace gs
 
         // why MeshRobustRepair or MeshMiteredOffset was refused by the last repair(), else null
         string robustRefusal;
-        // why the copy of MeshAutoRepair was not used although it is closed
-        string filledRefusal;
         // tests: skip MeshAutoRepair so that an input reaches MeshRobustRepair (MeshAutoRepair closes nearly every open surface)
         internal bool SkipAutoRepairForTests;
         // tests: settings of the MeshRobustRepair of the repair (a cheaper grid and wrap than the defaults)
@@ -251,8 +247,6 @@ namespace gs
 
         string refusalSuffix()
         {
-            if (robustRefusal == null && filledRefusal != null)
-                return ": " + filledRefusal;
             if (robustRefusal == null)
                 return "";
             if (InputRepair == InputRepairModes.ThickenOpenSheet)

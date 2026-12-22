@@ -97,6 +97,8 @@ namespace gs
         public bool ClosedSurface;
         /// <summary> with RepairOnRefusal: SolidBooleanPipeline.OpenShare of the input (NaN for a repair by InputRepair). VolumeIoU compares the copy with what the winding number makes of the open input, so it does not show a large missing part; this does </summary>
         public double OpenShare = double.NaN;
+        /// <summary> (run branch: as in PR 3404) </summary>
+        public int UnclearHollowSpaces;
         /// <summary> with RepairOnRefusal: the copy was taken from RepairOnRefusalCache, no repair ran </summary>
         public bool Reused;
     }
