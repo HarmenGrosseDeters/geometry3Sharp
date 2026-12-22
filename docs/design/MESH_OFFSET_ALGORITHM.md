@@ -29,6 +29,8 @@ Conventions. `d` is the signed `Distance` (positive: offset, negative: inset). `
    |
  M5a RefineUncertified    (opt-in) local finer cells, inside one attempt, before the way back
    |
+ M5d missing surface      (opt-in) points of the offset surface against the result (`CheckMissingSurface`), finer cells around those far from it (`RefineMissingSurface`), inside one attempt
+   |
  M6 way back              translate and unscale; if the way back broke self-intersection freedom or left a degenerate triangle, repeat M0 to M6 (`compute_once`) with another grid shift
    |
  M5c AllowCoarserCell    (opt-in) after M6, only after GridTooLarge: a new MeshOffset at cell |d|/2; kept if Success
@@ -40,7 +42,7 @@ Conventions. `d` is the signed `Distance` (positive: offset, negative: inset). `
 ### 0.2 The central idea
 
 - **Contour a distance field, certify the band.** The offset surface is the level set `d = sd`. The field is evaluated at grid nodes from nearest-triangle distance queries (doubles, with the exact ray-parity sign), the surface is extracted by dual contouring, and the result is then checked against the exact field, not against the grid.
-- **One side is proven, the other measured.** The band certificate proves that every point of the result is within `BandDeviation` of the true offset distance. It does not prove that every point of the true offset surface is near the result (a lost thin part or acute tip is invisible to it), nor the topology. A stage that would prove the topology (A2) was probed and shelved (section 8).
+- **One side is proven, the other measured.** The band certificate proves that every point of the result is within `BandDeviation` of the true offset distance. It does not prove that every point of the true offset surface is near the result (a lost thin part or acute tip is invisible to it; `CheckMissingSurface` samples that direction, without a proof), nor the topology. A stage that would prove the topology (A2) was probed and shelved (section 8).
 - **Scale free and position free.** The input is processed as a copy scaled by a power of two and, far from the origin, translated, so that an input scaled by a power of two gives the scaled result bit for bit (`Similarity.All()` tests); a moved input gives the same result up to the way-back rounding (M6) when it is recentred, or up to the shifted grid rounding within 16 extents of the origin.
 - **Failure is a status, not a guess.** A grid that is too large, a part that may be lost between nodes, or an invalid input gives a status; `Result` is null for the refusals and for `GridTooLarge`, `Empty` and `NotResolved`, while `Failed` may keep a result for diagnostics. `Success` always carries a closed manifold mesh whose quality is reported by flags.
 
@@ -422,6 +424,19 @@ RefineUncertified (up to 3 rounds, F = 2, 4, 8):
 FallbackToFinerCell:
   after M6, if uncertified: run a new MeshOffset on a copy with half the requested cell (`CellSize` or `RelativeCellSize` halved, so it restarts from the requested cell, not from a cell M1 halved) and BandTolerance = the requested `BandTolerance`, else half `UsedCellSize` of the first run (which is half a cell of the first run's final grid, not necessarily of the requested cell if M1 halved it), same limits, `RefineUncertified` and `FallbackToFinerCell` not forwarded
   keep it only if Success, certified, closed, manifold, not worse in self-intersection freedom
+```
+
+```
+CheckMissingSurface / RefineMissingSurface (MeshOffsetMissing.cs, after RefineUncertified, before the way back):
+  points = y = p + d n for the centres p of a grid of patches of at most a cell on every input triangle, kept if no triangle is nearer to y than |d| (y is on the offset surface)
+           and none nearer to p + (d +- step) n than |d| + step / 2, step = 0.02 h (a part with some depth lies behind y: a wall of exactly 2 |d| leaves a sheet without volume)
+  missing = points farther than the band tolerance from the result
+  for F = 2, 4, 8 (from the factor of RefineUncertified on) while points are missing:
+    region = the coarse cells of the missing points, of earlier kept rounds and of the last round's uncertified triangles; grown through every coarse face that the fine
+             surface crosses unseen (corners of one sign with a fine sign change, or a face edge with two), so that the coarse side of a transition holds the same surface
+    fine cells by Lipschitz pruning of each region cell (|sd(centre)| against |d|); more than MaxStoredNodes evaluations: stop, the result so far stays
+    contour, accept if as clean as before, band bound <= max(tolerance, bound before), and fewer points missing
+  no attempt of M6 free with the finer cells: the first grid without them, if that is free
 ```
 
 **Names**: `refine_uncertified`, `RefineUncertified`, `RefineRounds`, `RefineRejectReason`, `finer_cell_fallback`, `FallbackToFinerCell`, `FinerCellTried`, `FinerCellUsed`, `FinerCellStatus`, `AllowCoarserCell`, `CoarserCellUsed`, `CoarserCellTried`, `CoarserCellStatus`, `coarser_cell_retry`, `Snapshot` (the results of one attempt; `compute_attempts` restores the first attempt's snapshot when no later attempt is free of self-intersection; `finer_cell_fallback` copies the state into it on acceptance; carries the grid fields since PR 2995).

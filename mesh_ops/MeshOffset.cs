@@ -237,7 +237,7 @@ namespace gs
         public int RefineFlaggedCells;
         /// <summary> with RefineUncertified: the rounds kept in the result (0, 1: half the cell, 2: a quarter, 3: an eighth, around the cells still uncertified) </summary>
         public int RefineRounds;
-        /// <summary> with RefineUncertified: why the last round's result was not kept (empty if it was kept or no round ran): "not closed or non-manifold", "self-intersecting", "degenerate triangle", "bound not lower" </summary>
+        /// <summary> with RefineUncertified: why the last round's result was not kept (empty if it was kept or no round ran): "not closed or non-manifold", "self-intersecting", "degenerate triangle", "bound not lower"; with RefineMissingSurface also "node limit", "not less missing" </summary>
         public string RefineRejectReason = "";
         /// <summary> the cell size used, in mesh units </summary>
         public double UsedCellSize;
@@ -271,7 +271,7 @@ namespace gs
 
         /// <summary> (tests) true: the first attempt counts as having broken on the way back and no later attempt is free and refined, so the first attempt's result is restored (Snapshot) </summary>
         internal bool ForceRetryForTests;
-        bool suppressRefine;
+        bool suppressRefine, suppressMissing;
 
         /// <summary> (tests) fine cells (sign change on a fine cell) of the last refinement round tried, by RefineUncertified </summary>
         internal int RefineFineCells;
@@ -299,7 +299,7 @@ namespace gs
                 CellSize = 0, RelativeCellSize = 0.5, BandTolerance = BandTolerance, MaxBandSplitDepth = MaxBandSplitDepth, ExtraCertifyDepth = ExtraCertifyDepth,
                 MaxGridNodes = MaxGridNodes, MaxStoredNodes = MaxStoredNodes, MaxStoredNodesForRetry = MaxStoredNodesForRetry, MaxCellRefinements = MaxCellRefinements,
                 MaxRefinementNodes = MaxRefinementNodes, RetryAtSuggestedCell = RetryAtSuggestedCell, UseParallel = UseParallel, CancelF = CancelF,
-                RefineUncertified = RefineUncertified };
+                RefineUncertified = RefineUncertified, CheckMissingSurface = CheckMissingSurface, RefineMissingSurface = RefineMissingSurface };
             CoarserCellTried = true;
             bool okc = o.Compute();
             CoarserCellStatus = o.ResultStatus;
@@ -322,7 +322,7 @@ namespace gs
             var o = new MeshOffset(new DMesh3(Mesh), Distance) {
                 CellSize = CellSize > 0 ? 0.5 * CellSize : 0, RelativeCellSize = 0.5 * RelativeCellSize, BandTolerance = tol, MaxBandSplitDepth = MaxBandSplitDepth, ExtraCertifyDepth = ExtraCertifyDepth,
                 MaxGridNodes = MaxGridNodes, MaxStoredNodes = MaxStoredNodes, MaxStoredNodesForRetry = MaxStoredNodesForRetry, MaxCellRefinements = MaxCellRefinements,
-                MaxRefinementNodes = MaxRefinementNodes, RetryAtSuggestedCell = RetryAtSuggestedCell, UseParallel = UseParallel, CancelF = CancelF };
+                MaxRefinementNodes = MaxRefinementNodes, RetryAtSuggestedCell = RetryAtSuggestedCell, UseParallel = UseParallel, CancelF = CancelF, CheckMissingSurface = CheckMissingSurface, RefineMissingSurface = RefineMissingSurface };
             FinerCellTried = true;
             bool okf = o.Compute();
             FinerCellStatus = o.ResultStatus;
@@ -330,6 +330,7 @@ namespace gs
             // self-intersects where the first is free is conceivable in a far frame), so no test covers them without a hook)
             if (!okf || o.ResultStatus != Status.Success || o.Result == null || !o.BandCertified || o.NonManifoldTriangles != 0 || !o.Result.IsClosed()) return;
             if (SelfIntersectionFree && !o.SelfIntersectionFree) return;
+            if (MissingPoints == 0 && o.MissingPoints > 0) return;      // (both 0 without CheckMissingSurface)
             long firstMs = 0; foreach (var kv in PhaseMilliseconds) firstMs += kv.Value;
             new Snapshot(o).Restore(this);
             PhaseMilliseconds["first"] = firstMs;
@@ -358,6 +359,13 @@ namespace gs
                 } else if (ok && SelfIntersectionFree)
                     return true;
                 if (attempt + 1 >= Math.Min(MaxAttempts, GridShifts.Length)) {
+                    if (first.RefinedMissing) {
+                        // no attempt is free with the finer cells of RefineMissingSurface: the first grid without them, if that is free
+                        gridAttempt = 0; suppressMissing = true;
+                        bool plain = compute_once() && SelfIntersectionFree;
+                        suppressMissing = false;
+                        if (plain) return true;
+                    }
                     first.Restore(this);
                     return true;
                 }
@@ -367,18 +375,21 @@ namespace gs
         // the results of an attempt
         sealed class Snapshot
         {
-            Status status; DMesh3 result; bool selfFree, bandCertified; double bandDeviation; int uncertified, nonManifold, refinedCells, flaggedCells, rounds; double usedCell, suggestedCell; bool limited, retried, usedSparse; long storedNodes; int fineCells; string rejectReason;
+            Status status; DMesh3 result; bool selfFree, bandCertified; double bandDeviation; int uncertified, nonManifold, refinedCells, flaggedCells, rounds; double usedCell, suggestedCell; bool limited, retried, usedSparse; long storedNodes; int fineCells, pointsChecked, missingPoints, missingFactor; double missingDistance; string rejectReason;
             Dictionary<string, long> phases;
+            public bool RefinedMissing { get { return missingFactor > 1; } }
             public Snapshot(MeshOffset o)
             {
                 status = o.ResultStatus; result = o.Result; selfFree = o.SelfIntersectionFree; bandCertified = o.BandCertified; bandDeviation = o.BandDeviation;
                 uncertified = o.UncertifiedTriangles; nonManifold = o.NonManifoldTriangles; usedCell = o.UsedCellSize; suggestedCell = o.SuggestedCellSize; limited = o.RefinementLimited; retried = o.RetriedAtSuggestedCell; refinedCells = o.RefinedCells; flaggedCells = o.RefineFlaggedCells; rounds = o.RefineRounds; rejectReason = o.RefineRejectReason; usedSparse = o.UsedSparseGrid; storedNodes = o.SparseStoredNodes; fineCells = o.RefineFineCells;
+                pointsChecked = o.OffsetPointsChecked; missingPoints = o.MissingPoints; missingDistance = o.MissingDistance; missingFactor = o.MissingRefineFactor;
                 phases = new Dictionary<string, long>(o.PhaseMilliseconds);
             }
             public void Restore(MeshOffset o)
             {
                 o.ResultStatus = status; o.Result = result; o.SelfIntersectionFree = selfFree; o.BandCertified = bandCertified; o.BandDeviation = bandDeviation;
                 o.UncertifiedTriangles = uncertified; o.NonManifoldTriangles = nonManifold; o.UsedCellSize = usedCell; o.SuggestedCellSize = suggestedCell; o.RefinementLimited = limited; o.RetriedAtSuggestedCell = retried; o.RefinedCells = refinedCells; o.RefineFlaggedCells = flaggedCells; o.RefineRounds = rounds; o.RefineRejectReason = rejectReason; o.UsedSparseGrid = usedSparse; o.SparseStoredNodes = storedNodes; o.RefineFineCells = fineCells;
+                o.OffsetPointsChecked = pointsChecked; o.MissingPoints = missingPoints; o.MissingDistance = missingDistance; o.MissingRefineFactor = missingFactor;
                 o.PhaseMilliseconds = phases;
             }
         }
@@ -387,7 +398,7 @@ namespace gs
         {
             ResultStatus = Status.Failed;   // until a check below says otherwise (also if a call throws)
             Result = null; SelfIntersectionFree = false; BandCertified = false; BandDeviation = double.PositiveInfinity;
-            UsedSparseGrid = false; SparseStoredNodes = 0; UncertifiedTriangles = 0; UsedCellSize = 0; SuggestedCellSize = 0; RefinementLimited = false; RetriedAtSuggestedCell = false; EmptyByCubes = false; EmptyProofEvaluations = 0; EarlyRefusedVolThickness = false; VolumetricThickness = 0; NonManifoldTriangles = 0; RefinedCells = 0; RefineFlaggedCells = 0; RefineRounds = 0; RefineRejectReason = ""; RefineFineCells = 0; FinerCellUsed = false; PhaseMilliseconds = new Dictionary<string, long>();
+            UsedSparseGrid = false; SparseStoredNodes = 0; UncertifiedTriangles = 0; UsedCellSize = 0; SuggestedCellSize = 0; RefinementLimited = false; RetriedAtSuggestedCell = false; EmptyByCubes = false; EmptyProofEvaluations = 0; EarlyRefusedVolThickness = false; OffsetPointsChecked = 0; MissingPoints = 0; MissingDistance = 0; MissingRefineFactor = 1; VolumetricThickness = 0; NonManifoldTriangles = 0; RefinedCells = 0; RefineFlaggedCells = 0; RefineRounds = 0; RefineRejectReason = ""; RefineFineCells = 0; FinerCellUsed = false; PhaseMilliseconds = new Dictionary<string, long>();
             var timer = System.Diagnostics.Stopwatch.StartNew();
             Action<string> phase = (name) => { long before; PhaseMilliseconds.TryGetValue(name, out before); PhaseMilliseconds[name] = before + timer.ElapsedMilliseconds; timer.Restart(); };
 
@@ -777,9 +788,9 @@ namespace gs
             double dev = band_deviation(mesh, tree, result, d, tol, MaxBandSplitDepth, UseParallel, out unc, badTriangles,
                 ExtraCertifyDepth, CancelF);
             phase("band");
+            List<Vector3i> region = null;
             if (badTriangles != null && unc > 0 && dev > tol && dcLast != null && NonManifoldTriangles == 0 && !CancelF()) {
                 // up to three rounds: half the cell around the uncertified triangles, then a quarter and an eighth of it around those still uncertified (and the cells of the earlier rounds)
-                List<Vector3i> region = null;
                 for (int round = 0; round < 3 && unc > 0 && dev > tol && badTriangles.Count > 0 && !CancelF(); ++round) {
                     var nextBad = new List<int>();
                     DMesh3 refined = refine_uncertified(dcLast, cellsLast, nodeValueLast, originLast, hLast, tree, mesh, result, badTriangles, d, tol, selfFree,
@@ -788,6 +799,29 @@ namespace gs
                     result = refined; selfFree = SelfIntersectionFree; badTriangles = nextBad; RefineRounds = round + 1;
                 }
                 phase("refine");
+            }
+
+            if (CheckMissingSurface || RefineMissingSurface) {
+                List<Vector3d> points = offset_points(mesh, tree, d, h, UseParallel, CancelF);
+                double largest;
+                List<Vector3d> missing = missing_points(result, points, tol, UseParallel, CancelF, out largest);
+                phase("missing");
+                if (RefineMissingSurface && !suppressRefine && !suppressMissing && dcLast != null && NonManifoldTriangles == 0) {
+                    var badCells = new List<Vector3i>();
+                    for (int F = Math.Max(2, 1 << RefineRounds); F <= 8 && missing.Count > 0 && !CancelF(); F *= 2) {
+                        List<Vector3i> region2 = region; double dev2 = dev, largest2; int unc2 = unc;
+                        DMesh3 refined = refine_missing(dcLast, nodeValueLast, originLast, hLast, tree, mesh, result, missing, badCells, d, tol, F, ref region2, ref dev2, ref unc2);
+                        if (refined == null) { if (RefineRejectReason == "node limit") break; continue; }
+                        List<Vector3d> left = missing_points(refined, points, tol, UseParallel, CancelF, out largest2);
+                        if (CancelF()) break;
+                        if (left.Count >= missing.Count) { RefineRejectReason = "not less missing"; continue; }
+                        result = refined; missing = left; largest = largest2; region = region2; dev = dev2; unc = unc2;
+                        SelfIntersectionFree = dcLast.SelfIntersectionFree; MissingRefineFactor = F; RefineRejectReason = "";
+                    }
+                    phase("refinemissing");
+                }
+                if (CancelF()) return fail(Status.Cancelled);
+                OffsetPointsChecked = points.Count; MissingPoints = missing.Count; MissingDistance = largest * sInv;
             }
 
             if (recentred) {
@@ -834,8 +868,6 @@ namespace gs
         DMesh3 refine_uncertified(DualContouring dc, List<Vector3i> cells, Func<Vector3i, double> nodeValue, Vector3d origin, double h, DMeshAABBTree3 tree,
             DMesh3 input, DMesh3 first, List<int> bad, double d, double tol, bool firstSelfFree, int F, ref List<Vector3i> priorRegion, ref double dev, ref int unc, List<int> newBad)
         {
-            int log2F = F == 2 ? 1 : F == 4 ? 2 : 3;
-            double ad = Math.Abs(d);
             var candidate = new HashSet<long>(EdgeKeyComparer.Instance);
             foreach (Vector3i c in cells) candidate.Add(pack(c.x, c.y, c.z));
             // the cells of the vertices of the uncertified triangles and their neighbours (a vertex lies in its cell, up to the rounding of the division)
@@ -861,25 +893,7 @@ namespace gs
             region.Sort((a, b) => a.z != b.z ? a.z.CompareTo(b.z) : (a.y != b.y ? a.y.CompareTo(b.y) : a.x.CompareTo(b.x)));      // a fixed order
             RefineFlaggedCells = region.Count;
             if (region.Count == 0) return null;
-            // the field at a fine node: that of the coarse grid at its own nodes, else the formula of the dense path (a node within 1.5 fine cells of the input needs
-            // no side: F = d - sd has the sign of d for either, as |d| > 1.5 h)
-            double hf = h / F, cap = ad + 2 * h, reach = 1.5 * hf;
-            var cache = new System.Collections.Concurrent.ConcurrentDictionary<long, double>(EdgeKeyComparer.Instance);
-            Func<Vector3i, double> fine = (Vector3i n) => {
-                if (((n.x | n.y | n.z) & (F - 1)) == 0) return nodeValue(new Vector3i(n.x >> log2F, n.y >> log2F, n.z >> log2F));
-                long key = pack(n.x + (1 << 19), n.y + (1 << 19), n.z + (1 << 19));
-                double val;
-                bool cached = n.x >= -(1 << 19) && n.y >= -(1 << 19) && n.z >= -(1 << 19) && n.x < (1 << 20) && n.y < (1 << 20) && n.z < (1 << 20);
-                if (cached && cache.TryGetValue(key, out val)) return val;
-                var q = new Vector3d(origin.x + hf * n.x, origin.y + hf * n.y, origin.z + hf * n.z);
-                double dsq;
-                int t = tree.FindNearestTriangle(q, out dsq, cap);
-                double u = (t == DMesh3.InvalidID) ? cap : Math.Min(Math.Sqrt(dsq), cap);
-                bool inside = u > reach && tree.IsInside(q);
-                val = d - (inside ? -u : u);
-                if (cached) cache[key] = val;
-                return val;
-            };
+            Func<Vector3i, double> fine = fine_node_value(tree, nodeValue, origin, h, d, F);
             var fineCells = new List<Vector3i>();
             foreach (Vector3i c in region)
                 for (int o = 0; o < F * F * F; ++o) {
@@ -896,10 +910,9 @@ namespace gs
             dc.SetRefinement(F, region, fineCells, fine);
             dc.Generate();
             DMesh3 second = dc.Mesh;
-            if (CancelF() || second == null || second.TriangleCount == 0 || dc.NonManifoldTriangles != 0) { RefineRejectReason = "not closed or non-manifold"; return null; }
-            if (!second.IsClosed() || second.VertexIndices().Any(v => second.IsBowtieVertex(v))) { RefineRejectReason = "not closed or non-manifold"; return null; }
-            if (firstSelfFree && !dc.SelfIntersectionFree) { RefineRejectReason = "self-intersecting"; return null; }
-            if (!MeshRobustRepair.HasDegenerateTriangles(first) && MeshRobustRepair.HasDegenerateTriangles(second)) { RefineRejectReason = "degenerate triangle"; return null; }
+            if (CancelF()) { RefineRejectReason = "not closed or non-manifold"; return null; }
+            string reject = refined_reject_reason(dc, first, second, firstSelfFree);
+            if (reject != "") { RefineRejectReason = reject; return null; }
             int unc2;
             double dev2 = band_deviation(input, tree, second, d, tol, MaxBandSplitDepth, UseParallel, out unc2, newBad,
                 ExtraCertifyDepth, CancelF);
@@ -907,6 +920,40 @@ namespace gs
             dev = dev2; unc = unc2;
             RefineRejectReason = ""; priorRegion = region; RefinedCells = region.Count; NonManifoldTriangles = 0; SelfIntersectionFree = dc.SelfIntersectionFree;
             return second;
+        }
+
+        static Func<Vector3i, double> fine_node_value(DMeshAABBTree3 tree, Func<Vector3i, double> nodeValue, Vector3d origin, double h, double d, int F)
+        {
+            // the field at a fine node: that of the coarse grid at its own nodes, else the formula of the dense path (a node within 1.5 fine cells of the input needs
+            // no side: F = d - sd has the sign of d for either, as |d| > 1.5 h)
+            int log2F = F == 2 ? 1 : F == 4 ? 2 : 3;
+            double ad = Math.Abs(d), hf = h / F, cap = ad + 2 * h, reach = 1.5 * hf;
+            var cache = new System.Collections.Concurrent.ConcurrentDictionary<long, double>(EdgeKeyComparer.Instance);
+            return (Vector3i n) => {
+                if (((n.x | n.y | n.z) & (F - 1)) == 0) return nodeValue(new Vector3i(n.x >> log2F, n.y >> log2F, n.z >> log2F));
+                long key = pack(n.x + (1 << 19), n.y + (1 << 19), n.z + (1 << 19));
+                double val;
+                bool cached = n.x >= -(1 << 19) && n.y >= -(1 << 19) && n.z >= -(1 << 19) && n.x < (1 << 20) && n.y < (1 << 20) && n.z < (1 << 20);
+                if (cached && cache.TryGetValue(key, out val)) return val;
+                var q = new Vector3d(origin.x + hf * n.x, origin.y + hf * n.y, origin.z + hf * n.z);
+                double dsq;
+                int t = tree.FindNearestTriangle(q, out dsq, cap);
+                double u = (t == DMesh3.InvalidID) ? cap : Math.Min(Math.Sqrt(dsq), cap);
+                bool inside = u > reach && tree.IsInside(q);
+                val = d - (inside ? -u : u);
+                if (cached) cache[key] = val;
+                return val;
+            };
+        }
+
+        // why the refined contour second is less clean than the mesh first it would replace ("": it is not)
+        static string refined_reject_reason(DualContouring dc, DMesh3 first, DMesh3 second, bool firstSelfFree)
+        {
+            if (second == null || second.TriangleCount == 0 || dc.NonManifoldTriangles != 0) return "not closed or non-manifold";
+            if (!second.IsClosed() || second.VertexIndices().Any(v => second.IsBowtieVertex(v))) return "not closed or non-manifold";
+            if (firstSelfFree && !dc.SelfIntersectionFree) return "self-intersecting";
+            if (!MeshRobustRepair.HasDegenerateTriangles(first) && MeshRobustRepair.HasDegenerateTriangles(second)) return "degenerate triangle";
+            return "";
         }
 
         /// <summary> (internal) the nodes prove that no part is left: the largest distance from the input among the nodes not known to be outside is below |d| less sqrt(3) / 2 h (u is 1-Lipschitz, a part left has a node of its cell within that of its deepest point) </summary>
