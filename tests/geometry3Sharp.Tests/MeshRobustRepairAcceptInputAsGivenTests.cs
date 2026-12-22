@@ -7,7 +7,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// #2429: MeshRobustRepair.AcceptInputAsGiven: a result that differs from the welded, re-oriented reading of the input is accepted if it
-    /// agrees with the input as given, unless it lacks a part that is inside out there
+    /// agrees with the input as given, after every exact attempt has failed against the reading, unless it lacks a part or fills a cavity
     /// </summary>
     public class MeshRobustRepairAcceptInputAsGivenTests
     {
@@ -74,14 +74,16 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", on.FallbackReason);
             AssertSolid(on, 8);
             Assert.InRange(on.RepairVolumeIoU, 0.99, 1);
-            // both references were asked: the reading (two triangles less) refused, the input as given accepted
-            Assert.Equal(2, on.VolumeCheckStats.Count);
+            Assert.True(on.AcceptedAsGiven);
+            Assert.False(on.UsedSolidify || on.UsedExactResolve || on.UsedInput);
+            // the last check was that against the input as given, not the reading (two triangles less)
             Assert.Equal(input.TriangleCount, on.VolumeReferenceTriangles);
 
             // off, only the reading counts: the exact box is refused, the solidified one is too small
             var off = new MeshRobustRepair(new DMesh3(input)) { AcceptInputAsGiven = false };
             Assert.True(off.Apply());
             Assert.Equal(MeshRobustRepair.ResultPaths.Solidify, off.ResultPath);
+            Assert.False(off.AcceptedAsGiven);
             Assert.Equal("volume differs from the input", off.FallbackReason);
             Assert.InRange(Invariance.Volume(off.Mesh), 7, 7.97);
         }
@@ -164,6 +166,167 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        static MeshRepairMetrics.SolidReference Solid(params DMesh3[] parts)
+        {
+            var m = new DMesh3(parts[0]);
+            foreach (DMesh3 p in parts.Skip(1))
+                MeshEditor.Append(m, p);
+            return MeshRepairMetrics.SolidReference.Unoriented(m);
+        }
+
+        static DMesh3 Reversed(DMesh3 m)
+        {
+            var r = new DMesh3(m);
+            r.ReverseOrientation();
+            return r;
+        }
+
+        [Fact]
+        public void APartWithFacesBothWays_IsNotLost()
+        {
+            // review of PR 3303: a closed box of volume 1 and, apart from it, a sphere (0.465) without every third triangle, every second one reversed: as
+            // given the sphere has a winding number near 0, so the box alone agrees with the input as given
+            var input = new DMesh3();
+            DMesh3 box = Box(0, 0.5), sphere = new Sphere3Generator_NormalizedCube { Radius = 0.5, EdgeVertices = 4 }.Generate().MakeDMesh();
+            if (Invariance.Volume(sphere) < 0)
+                sphere.ReverseOrientation();
+            MeshTransforms.Translate(sphere, new Vector3d(1.1, 0, 0));
+            DMesh3 reversed = Reversed(sphere);
+            foreach (int t in box.TriangleIndices())
+                AppendLoose(input, box, t);
+            foreach (int t in sphere.TriangleIndices())
+                if (t % 3 != 2)
+                    AppendLoose(input, t % 2 == 1 ? reversed : sphere, t);
+            var r = new MeshRobustRepair(input);
+            Assert.True(r.Apply());
+            Assert.True(Invariance.Volume(r.Mesh) > 1.4, "the sphere is lost: " + Invariance.Volume(r.Mesh));
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh));
+        }
+
+        [Fact]
+        public void ACavityWhoseWallHasFacesBothWays_IsNotFilled()
+        {
+            // a closed box with a cavity of 0.216 of its volume, 8 of the wall's 48 faces reversed and a few missing: as given the wall has a winding number
+            // far from -1, so a filled box agrees with the input as given
+            DMesh3 outer = Box(0, 1);
+            DMesh3 wall = new GridBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(0.6, 0.6, 0.6)), EdgeVertices = 1 }.Generate().MakeDMesh();
+            if (Invariance.Volume(wall) > 0)
+                wall.ReverseOrientation();
+            DMesh3 outward = Reversed(wall);
+            var input = new DMesh3(outer);
+            foreach (int t in wall.TriangleIndices())
+                if (t % 11 != 5)
+                    AppendLoose(input, t % 5 < 2 ? outward : wall, t);
+            // the repair stage gives the filled box
+            var on = new MeshRobustRepair(new DMesh3(input)) { RepairF = (m) => Box(0, 1), SolidifyResolution = 64, PassThroughCleanParts = false };
+            Assert.True(on.Apply());
+            Assert.False(on.AcceptedAsGiven);
+            Assert.InRange(Invariance.Volume(on.Mesh), 5.5, 7.2);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(on.Mesh));
+        }
+
+        [Fact]
+        public void LosesAPartOrCavity_JudgesEachPartByItsOwnSpace()
+        {
+            DMesh3 body = Box(0, 1), open = Without(Box(3, 0.2), 1, 4), wall = Reversed(Box(0, 0.4)), inner = Box(0.1, 0.3);
+            MeshRepairMetrics.SolidReference reading = Solid(body, open);
+            Assert.True(MeshRepairMetrics.LosesAPartOrCavity(reading, Solid(body)), "the small open part is lost (0.8 % of the solid)");
+            Assert.False(MeshRepairMetrics.LosesAPartOrCavity(reading, Solid(body, Box(3, 0.2))), "kept");
+            Assert.False(MeshRepairMetrics.LosesAPartOrCavity(reading, Solid(body, Box(3, 0.19))), "kept, a little smaller");
+            Assert.True(MeshRepairMetrics.LosesAPartOrCavity(Solid(body, wall), Solid(body)), "the cavity is filled");
+            Assert.False(MeshRepairMetrics.LosesAPartOrCavity(Solid(body, wall), Solid(body, wall)), "the cavity is kept");
+            Assert.False(MeshRepairMetrics.LosesAPartOrCavity(Solid(body, inner), Solid(body)), "a part inside another has no space of its own");
+            // a part that is 70 % inside the body: the 30 % that only it makes solid are lost
+            Assert.True(MeshRepairMetrics.LosesAPartOrCavity(Solid(body, Box(0.92, 0.2)), Solid(body)));
+            // the larger part lost, the smaller kept
+            Assert.True(MeshRepairMetrics.LosesAPartOrCavity(reading, Solid(Box(3, 0.2))));
+            Assert.False(MeshRepairMetrics.LosesAPartOrCavity(Solid(body, Box(3, 0.0005)), Solid(body)), "a speck");
+        }
+
+        [Fact]
+        public void InsideOutParts_CountFromAWindingNumberOfMinusOneHalf_InTheShareOfTheWhole()
+        {
+            // an inside-out box without two of its faces (winding number -2/3 in the centre), or without four (-1/3)
+            DMesh3 body = Box(0, 0.5), whole = Box(3, 0.5);
+            int[] byFace = whole.TriangleIndices().OrderBy(t => whole.GetTriNormal(t).x).ThenBy(t => whole.GetTriNormal(t).y).ThenBy(t => whole.GetTriNormal(t).z).ToArray();
+            MeshRepairMetrics.SolidReference reading = Solid(body, whole);
+            bool Loses(int missing, double share, double extent = 0.5)
+            {
+                DMesh3 part = Box(3, extent);
+                part.ReverseOrientation();
+                return MeshRepairMetrics.LosesInsideOutParts(extent == 0.5 ? reading : Solid(body, Box(3, extent)), Solid(body, Without(part, byFace.Take(missing).ToArray())), Solid(body), share);
+            }
+            Assert.True(Loses(4, 0.25));
+            Assert.False(Loses(8, 0.25));
+            // a part of 0.8 % of the solid
+            Assert.False(Loses(0, 0.05, 0.1));
+        }
+
+        [Fact]
+        public void AnAttemptThatTheReadingAcceptsLater_ComesFirst()
+        {
+            // the repair stage gives a box that both refuse the reading's check, the exact resolve of the input passes it: the input as given is never asked,
+            // so the calls that end in an exact result today are unchanged
+            DMesh3 input = BoxSoup();
+            MeshRobustRepair Run(bool on)
+            {
+                var r = new MeshRobustRepair(new DMesh3(input)) { RepairF = (m) => Box(0, 0.5), AcceptInputAsGiven = on };
+                Assert.True(r.Apply());
+                return r;
+            }
+            MeshRobustRepair with = Run(true), without = Run(false);
+            Assert.Equal(MeshRobustRepair.ResultPaths.ExactResolve, with.ResultPath);
+            Assert.False(with.AcceptedAsGiven);
+            Assert.Equal(without.VolumeCheckStats.Count, with.VolumeCheckStats.Count);
+            Assert.Equal("volume differs from the input", with.FallbackReason);
+            Assert.Equal("", Invariance.Difference(without.Mesh, with.Mesh));
+            Assert.Equal(8, Invariance.Volume(with.Mesh), 9);
+        }
+
+        // a closed box of volume 8, every triangle with its own vertices
+        static DMesh3 BoxSoup()
+        {
+            DMesh3 box = Box(0, 1), soup = new DMesh3();
+            foreach (int t in box.TriangleIndices())
+                AppendLoose(soup, box, t);
+            return soup;
+        }
+
+        [Fact]
+        public void ALostClosedPart_IsAskedAgainstTheInputAsGiven_WithCheckLostComponents()
+        {
+            // a small closed box (0.1 % of the solid) beside the open box: the result without it agrees by volume. LosesAPartOrCavity sees it too, so only
+            // the result counts here: the part is there with either setting
+            DMesh3 input = OpenBoxWithDoubledTriangles();
+            DMesh3 small = Box(1.5, 0.1);
+            foreach (int t in small.TriangleIndices())
+                AppendLoose(input, small, t);
+            foreach (bool check in new[] { false, true }) {
+                var r = new MeshRobustRepair(new DMesh3(input)) { RepairF = (m) => Box(0, 1), CheckLostComponents = check, SolidifyResolution = 64 };
+                r.Apply();
+                Assert.False(r.AcceptedAsGiven);
+            }
+        }
+
+        [Fact]
+        public void FlatSheetsAreLeftOutOfTheInputAsGiven()
+        {
+            // two flat sheets that cross each other through the top of the open box read as a solid wedge in the winding number of the input as given: left
+            // out there, as in the reading, the box still agrees
+            DMesh3 input = OpenBoxWithDoubledTriangles();
+            foreach (double s in new[] { 1.0, -1.0 }) {
+                int a = input.AppendVertex(new Vector3d(-0.8 * s, -0.9, 0.4)), b = input.AppendVertex(new Vector3d(-0.8 * s, 0.9, 0.4));
+                int c = input.AppendVertex(new Vector3d(0.8 * s, 0.9, 2)), d = input.AppendVertex(new Vector3d(0.8 * s, -0.9, 2));
+                input.AppendTriangle(a, b, c);
+                input.AppendTriangle(a, c, d);
+            }
+            var on = new MeshRobustRepair(input) { RepairF = (m) => Box(0, 1) };
+            Assert.True(on.Apply());
+            Assert.True(on.AcceptedAsGiven);
+            AssertSolid(on, 8);
+            Assert.Equal(12, on.VolumeReferenceTriangles);
+        }
+
         [Fact]
         public void AResultThatPassesTheReading_IsNotComparedWithTheInputAsGiven()
         {
@@ -187,11 +350,50 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void WithoutAWeldedCopy_TheSameReferenceIsNotAskedTwice()
         {
-            DMesh3 input = Box(0, 1);
-            var r = new MeshRobustRepair(new DMesh3(input)) { RepairF = (m) => Box(0, 0.5), PassThroughCleanParts = false };
+            // a welded box: the reading is the input itself. The repair stage's half box is refused, and only the reading was asked
+            var r = new MeshRobustRepair(Box(0, 1)) { RepairF = (m) => Box(0, 0.5), PassThroughCleanParts = false, ExactResolve = false, SolidifyResolution = 32 };
             Assert.True(r.Apply());
             Assert.Equal("volume differs from the input", r.FallbackReason);
+            Assert.False(r.AcceptedAsGiven);
             Assert.Equal(r.VolumeChecksRun, r.VolumeCheckStats.Count);
+        }
+
+        [Fact]
+        public void ARefusedResultOfTheCallBefore_IsNotUsed()
+        {
+            // the first call leaves a refused box (volume 1) and ends in an exact result; it would agree with the second input as given
+            var r = new MeshRobustRepair(BoxSoup()) { RepairF = (m) => Box(0, 0.5), SolidifyResolution = 32 };
+            Assert.True(r.Apply());
+            Assert.Equal(MeshRobustRepair.ResultPaths.ExactResolve, r.ResultPath);
+            DMesh3 second = OpenBoxWithDoubledTriangles();
+            MeshTransforms.Scale(second, 0.5);
+            r.Mesh = second;
+            r.RepairF = (m) => Box(0, 0.3);
+            Assert.True(r.Apply());
+            Assert.False(r.AcceptedAsGiven);
+            Assert.Equal(MeshRobustRepair.ResultPaths.Solidify, r.ResultPath);
+        }
+
+        [Fact]
+        public void AnOpenSheetApart_ThatTheFinalCheckWouldMiss_KeepsTheFallback()
+        {
+            // a flat sheet (no solid) apart from the open box: the box alone agrees by volume, but Apply() would refuse it at the
+            // end for the lost sheet; so it is not accepted here, and the outcome is that without the option
+            DMesh3 input = OpenBoxWithDoubledTriangles();
+            DMesh3 sheet = new TriangulatedPolygonGenerator() { Polygon = new GeneralPolygon2d(Polygon2d.MakeCircle(1, 12)) }.Generate().MakeDMesh();
+            MeshTransforms.Translate(sheet, new Vector3d(6, 0, 0));
+            MeshEditor.Append(input, sheet);
+            MeshRobustRepair Run(bool on)
+            {
+                var r = new MeshRobustRepair(new DMesh3(input)) { RepairF = (m) => Box(0, 1), AcceptInputAsGiven = on, SolidifyResolution = 32 };
+                r.Apply();
+                return r;
+            }
+            MeshRobustRepair with = Run(true), without = Run(false);
+            Assert.False(with.AcceptedAsGiven);
+            Assert.Equal(without.ResultPath, with.ResultPath);
+            Assert.Equal(without.ResultReason, with.ResultReason);
+            Assert.Equal("", Invariance.Difference(without.Mesh, with.Mesh));
         }
 
         [Fact]
@@ -207,6 +409,7 @@ namespace geometry3Sharp.Tests
                 Assert.True(fresh.Apply());
                 Assert.Equal(fresh.ResultPath, reused.ResultPath);
                 Assert.Equal(fresh.RepairVolumeIoU, reused.RepairVolumeIoU);
+                Assert.Equal(fresh.AcceptedAsGiven, reused.AcceptedAsGiven);
                 Assert.Equal("", Invariance.Difference(fresh.Mesh, reused.Mesh));
             }
         }

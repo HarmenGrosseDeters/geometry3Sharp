@@ -529,11 +529,12 @@ namespace geometry3Sharp.Tests
                 foreach (int hubDeg in new[] { 10000, 8 }) {
                     MeshRepairMetrics.HubDegree = hubDeg;
                     try {
-                        OutlierBoxPartition.DisableOnThisThread = true;
+                        // (the reference is the plain join over the world boxes: without the aligned boxes of #2230 step 2 too)
+                        OutlierBoxPartition.DisableOnThisThread = ExactMeshAlignedBoxes.DisableOnThisThread = true;
                         List<Index2i> refGate = MeshRepairMetrics.SelfIntersectionPairsAtMost(ms, int.MaxValue);
                         long refWork = MeshRepairMetrics.LastJoinWork;
 
-                        OutlierBoxPartition.DisableOnThisThread = false;
+                        OutlierBoxPartition.DisableOnThisThread = ExactMeshAlignedBoxes.DisableOnThisThread = false;
                         long actBefore = OutlierBoxPartition.LastActivations;
                         List<Index2i> gotGate = MeshRepairMetrics.SelfIntersectionPairsAtMost(ms, int.MaxValue);
                         long gotWork = MeshRepairMetrics.LastJoinWork;
@@ -560,7 +561,7 @@ namespace geometry3Sharp.Tests
                         }
                     } finally {
                         MeshRepairMetrics.HubDegree = 0;
-                        OutlierBoxPartition.DisableOnThisThread = false;
+                        OutlierBoxPartition.DisableOnThisThread = ExactMeshAlignedBoxes.DisableOnThisThread = false;
                     }
                 }
             }

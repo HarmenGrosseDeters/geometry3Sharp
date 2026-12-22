@@ -219,7 +219,8 @@ namespace gs
                     return pairs;
                 OutlierBoxPartition part = OutlierBoxPartition.TryBuild(tids.Count, boxes, getTri);
                 if (part == null) {
-                    var tree = new TriangleBoxTree(boxes);
+                    // (#2230 step 2) long thin triangles tilted against the axes: boxes in a frame aligned to them, the same pairs
+                    var tree = new TriangleBoxTree(ExactMeshAlignedBoxes.TryBuild(boxes, getTri) ?? boxes);
                     List<Index2i> tasks = tree.SelfPairTasks(256);
                     found = new List<Index2i>[tasks.Count];
                     gParallel.ForRange(tasks.Count, () => 0, (k, unused) => {
@@ -388,13 +389,23 @@ namespace gs
                 if (cancel.IsCancellationRequested)
                     return new List<Index2i>[0];
                 partN = OutlierBoxPartition.TryBuild(withoutHub.Count, nb, getNoHubTri);
-                if (partN == null) {
-                    treeN = new TriangleBoxTree(nb);
-                } else {
+                if (partN != null) {
                     if (cancel.IsCancellationRequested)
                         return new List<Index2i>[0];
                     ooCandsN = partN.CollectOutlierOutlierCandidates(getNoHubTri, out long ooWorkN);
                     System.Threading.Interlocked.Add(ref work, ooWorkN);
+                }
+            }
+            // (#2230 step 2) as in ExactMeshArrangement.self_pairs_hubs: without the partition, every box in a frame aligned to the triangles
+            if (partN == null) {
+                boxes = ExactMeshAlignedBoxes.TryBuild(boxes, (int idx, out Vector3d v0, out Vector3d v1, out Vector3d v2) => {
+                    Index3i tv = mesh.GetTriangle(tids[idx]);
+                    v0 = mesh.GetVertex(tv.a); v1 = mesh.GetVertex(tv.b); v2 = mesh.GetVertex(tv.c);
+                }) ?? boxes;
+                if (withoutHub.Count > 0) {
+                    var nb = new List<AxisAlignedBox3d>(withoutHub.Count);
+                    foreach (int i in withoutHub) nb.Add(boxes[i]);
+                    treeN = new TriangleBoxTree(nb);
                 }
             }
             var treeG = new TriangleBoxTree[nh];
@@ -883,6 +894,66 @@ namespace gs
                 return w > 0.5 || (w < -0.5 && reading.Inside(p));
             };
             return missing_share(solid, sample_region(asGiven.Mesh, null), result.Inside, samples, seed, false, maxShare, z) > maxShare;
+        }
+
+        /// <summary>
+        /// Does result lack most of a connected part of the reading, an open one included, or fill most of a cavity whose wall is such a part? The space that only this part makes solid (winding number of
+        /// the part alone above 0.5, of the reading above 0.5, of the others below 0.5) is sampled in the part's box until 64 of at most 2048 points lie in it; the
+        /// part is lost if fewer than half of them lie in the result. For the wall of a cavity (winding number of the part alone below -0.5) it is the space that
+        /// is empty in the reading, solid without the wall, and lost if more than half of it is solid in the result. Parts with fewer than 8 such points (sheets, walls thin against their box, parts inside others) and parts below MinComponentDiagonal of the largest are not
+        /// judged; at most maxParts, the largest boxes first. Deterministic (seed). Unlike LostComponents, which leaves open parts out.
+        /// </summary>
+        internal static bool LosesAPartOrCavity(SolidReference reading, SolidReference result, int maxParts = 1000, int seed = 1)
+        {
+            DMesh3 mesh = reading.Mesh;
+            if (mesh.TriangleCount == 0 || reading.Tree == null)
+                return false;
+            var comps = new MeshConnectedComponents(mesh);
+            comps.FindConnectedT();
+            var parts = new List<KeyValuePair<double, int[]>>();
+            foreach (var comp in comps.Components) {
+                AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
+                foreach (int t in comp.Indices)
+                    box.Contain(mesh.GetTriBounds(t));
+                parts.Add(new KeyValuePair<double, int[]>(MeshRobustRepairLostParts.diagonal(box), comp.Indices));
+            }
+            double min = MinComponentDiagonal * parts.Max(p => p.Key);
+            parts = parts.Where(p => p.Key > 0 && p.Key >= min).OrderByDescending(p => p.Key).Take(maxParts).ToList();
+            var lost = new bool[parts.Count];
+            gParallel.ForEach(Interval1i.Range(parts.Count), (k) => {
+                var part = new DMesh3();
+                var map = new Dictionary<int, int>();
+                Func<int, int> vertex = (v) => {
+                    int m;
+                    if (map.TryGetValue(v, out m) == false)
+                        map[v] = m = part.AppendVertex(mesh.GetVertex(v));
+                    return m;
+                };
+                foreach (int t in parts[k].Value) {
+                    Index3i tri = mesh.GetTriangle(t);
+                    part.AppendTriangle(vertex(tri.a), vertex(tri.b), vertex(tri.c));
+                }
+                DMeshAABBTree3 own;
+                winding_inside(part, out own);
+                AxisAlignedBox3d box = TriangleBounds(part);
+                var rnd = new Random(seed + 7919 * k);
+                int inside = 0, covered = 0;
+                for (int tries = 0; tries < 2048 && inside < 64; ++tries) {
+                    var p = box.Min + new Vector3d(rnd.NextDouble() * box.Width, rnd.NextDouble() * box.Height, rnd.NextDouble() * box.Depth);
+                    double w = own.FastWindingNumber(p);
+                    if (!(Math.Abs(w) > 0.5))
+                        continue;
+                    double all = reading.Tree.FastWindingNumber(p);
+                    bool solid = all > 0.5;
+                    if (solid != w > 0.5 || solid == all - w > 0.5)
+                        continue;
+                    inside++;
+                    if (result.Inside(p) == solid)
+                        covered++;
+                }
+                lost[k] = inside >= 8 && 2 * covered < inside;
+            });
+            return lost.Any(l => l);
         }
 
         /// <summary>

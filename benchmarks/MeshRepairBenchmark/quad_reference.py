@@ -2,20 +2,26 @@
 """Reference comparison of QuadRemesher with Instant Meshes (BSD-3) and QuadriFlow (MIT) on Thingi10K, run by quad-reference.yml, and with
 QuadWild (GPL-3, the Bi-MDF fork cgg-bern/quadwild-bimdf, run as a black box on runners only) by quad-quadwild.yml.
 
-  quad_reference.py run IDS OUTDIR [--tools ours,instant,quadriflow,quadwild] [--edge 0.04] [--timeout 600] [--deadline-min 0] [--ext .stl]
+  quad_reference.py run IDS OUTDIR [--tools ours,retries,instant,quadriflow,quadriflow-sat,quadwild] [--edge 0.04] [--timeout 600] [--deadline-min 0] [--ext .stl]
       per model and tool one row in OUTDIR/raw/<tool>.jsonl: the external tools run as black boxes on the runner (paths in
       INSTANT_MESHES and QUADRIFLOW), get the input as OBJ (BENCH_REPAIR=quadprep) and a target of area / edge^2 quads with edge =
       EDGE x bounding box diagonal (the target the library's QuadRemesher gets); their output is judged by the same code as ours
       (BENCH_REPAIR=quadeval: closed, manifold, the input's Euler characteristic = success).
+      With QUAD_JUDGE_DLL (tools/QuadJudge) every closed result is also judged for folds, two-sided distance and face count (clean, at_density);
+      `ours` is then the default QuadRemesher and `retries` the one with all its opt-in retries (only run where the default is refused: a
+      result that closes without them is the same bit for bit).
   quad_reference.py canary DIR [--edge 0.1] [--timeout 300]   QuadWild on a procedural sphere and box written to DIR; exit 1 if a
       result is missing, empty or not closed (a broken build must not give a silent 0 %)
   quad_reference.py merge OUT SHARD_DIR...   concatenate the raw rows of the shards
-  quad_reference.py report OUT [LIST]        markdown table by tool, size class and genus (to stdout)
+  quad_reference.py report OUT               markdown table by tool, size class and genus (to stdout)
 No mesh is committed; the models are fetched by fetch_data.py --ids.
 """
 import glob, json, math, os, resource, shutil, statistics, subprocess, sys, tempfile, time
 
 MEM_LIMIT = 6 << 30   # bytes per tool process: a huge input must fail one row, not take the runner down (shard 0 of run 48773770566 died on a 939k triangle model)
+
+
+JUDGE_TIMEOUT = 600   # seconds
 
 
 def limit_memory():
@@ -55,8 +61,8 @@ def tool_cmd(tool, src, dst, faces, edge):
         # -d: deterministic, -f: target face count, -o: batch mode (no GUI). The pinned build writes about 4.05 times the quads it is asked for
         # (200 -> 808, 800 -> 3314, 3200 -> 13028 on a sphere, measured), so it gets a quarter of the target; the report shows faces / target
         return [os.environ["INSTANT_MESHES"], src, "-o", dst, "-f", str(max(2, int(round(faces / 4.0)))), "-d"]
-    if tool == "quadriflow":
-        return [os.environ["QUADRIFLOW"], "-i", src, "-o", dst, "-f", str(faces)]
+    if tool in ("quadriflow", "quadriflow-sat"):   # -sat: its README's flip removal, "guarantee a watertight result mesh"; needs minisat on the PATH
+        return [os.environ["QUADRIFLOW"]] + (["-sat"] if tool == "quadriflow-sat" else []) + ["-i", src, "-o", dst, "-f", str(faces)]
     raise ValueError("unknown tool " + tool)
 
 
@@ -98,8 +104,8 @@ def run_quadwild(src, dst, faces, timeout):
     `quadwild <mesh> 2 <prep_config>` (remesh, field, tracing; writes <mesh>_rem_p0.obj) and then
     `quad_from_patches <mesh>_rem_p0.obj 123 <main_config>` (quantization with the Bi-MDF flow solver, no Gurobi; writes *quadrangulation_smooth.obj).
     Density: QuadWild has no face-count input, only scaleFact (larger = larger quads), so the driver calibrates: pass 1 with scaleFact 1 gives F1
-    faces; quad area scales with scaleFact^2, so pass 2 reruns quad_from_patches (same patches) with scaleFact = sqrt(F1 / target). The rows log
-    both (qw_faces_pass1, qw_scale); the report's faces / target column shows the density reached. Returns (rc, extra row fields)."""
+    faces, then a search in log space reruns quad_from_patches (same patches) until the face count is within a factor 1.5 of the target. The rows log
+    qw_faces_pass1, qw_scale and qw_tries; the report's faces / target column shows the density reached. Returns (rc, extra row fields)."""
     qw = os.environ["QUADWILD_DIR"]
     binq, binp = os.path.join(qw, "build", "Build", "bin", "quadwild"), os.path.join(qw, "build", "Build", "bin", "quad_from_patches")
     t_end = time.monotonic() + timeout
@@ -116,7 +122,10 @@ def run_quadwild(src, dst, faces, timeout):
             if left <= 1:
                 return "timeout"
             try:
-                return subprocess.run(cmd, cwd=qw, capture_output=True, text=True, timeout=left, preexec_fn=limit_memory).returncode   # cwd: the configs name files relative to the checkout
+                r = subprocess.run(cmd, cwd=qw, capture_output=True, text=True, timeout=left, preexec_fn=limit_memory)   # cwd: the configs name files relative to the checkout
+                if r.returncode != 0:
+                    extra["qw_err_" + os.path.basename(cmd[0])] = (r.stderr[-300:] + " | " + r.stdout[-300:]).replace("\n", " / ")
+                return r.returncode
             except subprocess.TimeoutExpired:
                 return "timeout"
 
@@ -135,14 +144,45 @@ def run_quadwild(src, dst, faces, timeout):
             out = sorted(glob.glob(os.path.join(tmp, "*quadrangulation_smooth.obj")))
             return r, (out[0] if out else None)
 
-        rc, out = quads(1.0)
-        f1 = len(obj_faces(out) or []) if out else 0
-        extra["qw_faces_pass1"] = f1
-        if out and f1 > 0 and faces > 0:
-            scale = math.sqrt(f1 / float(faces))
-            extra["qw_scale"] = round(scale, 4)
-            if abs(scale - 1.0) > 0.05:
-                rc, out = quads(scale)
+        # scaleFact is not a quad-area power law on this fork (a sphere gave 24 faces at 1 and 248152 at 0.48), so search the scale in log space:
+        # start at 1, then bracket and bisect (at most 7 runs, or the timeout) until the face count is within a factor 1.5 of the target
+        tries = []   # (scale, rc, out, faces)
+
+        def probe(sc):
+            r, o = quads(sc)
+            if o:   # quads() clears the previous outputs, so keep this one under a name its glob does not match
+                keep = os.path.join(tmp, "keep%d.obj" % len(tries))
+                shutil.copyfile(o, keep)
+                o = keep
+            n = len(obj_faces(o) or []) if o else 0
+            tries.append((sc, r, o, n))
+            return n
+
+        def err(t):
+            return abs(math.log(t[3] / float(faces))) if t[3] > 0 and faces > 0 else 1e9
+
+        n = probe(1.0)
+        extra["qw_faces_pass1"] = n
+        lo, hi = None, None   # lo: a scale that gave too many faces or failed (too fine); hi: one that gave too few (too coarse); lo < hi
+        sc = 1.0
+        for _ in range(6):
+            if faces <= 0 or (n > 0 and faces / 1.5 <= n <= faces * 1.5):
+                break
+            if n == 0 or n > faces:
+                lo = sc
+            else:
+                hi = sc
+            sc = math.sqrt(lo * hi) if lo and hi else (lo * 2.0 if lo else hi * 0.5)
+            if t_end - time.monotonic() <= 1:
+                break
+            n = probe(sc)
+        good = [t for t in tries if t[2]]
+        out, rc = (None, tries[-1][1])
+        if good:
+            best = min(good, key=err)
+            rc, out = best[1], best[2]
+            extra["qw_scale"] = round(best[0], 4)
+            extra["qw_tries"] = len(tries)
         if not out:
             return rc if rc != 0 else "no_output", extra
         shutil.copyfile(out, dst)
@@ -251,33 +291,28 @@ def cmd_canary(args):
         sys.exit(1)
 
 
-def run_tmesh_eval(dll, mode, mesh, edge, timeout):
-    env = dict(os.environ, DOTNET_GCHeapHardLimit=format(MEM_LIMIT, "x"))
-    check_scale = os.environ.get("TMESH_CHECK_SCALE", "1")
-    tool = "tmesh" if mode == "tmesh" else "ours"
-    mid = os.path.splitext(os.path.basename(mesh))[0]
+def run_judge(mode, mesh, edge, timeout, output=None):
+    """The JSON row of tools/QuadJudge (mode default, retries or external). timeout is for the remeshing alone, as for the external tools; the judge stops itself after JUDGE_TIMEOUT, counted from its own start, so every tool gets the same.
+    The tool prints the row once before it judges, so a result whose judging fails still counts as closed (judge_status tells)."""
     t0 = time.monotonic()
+    cmd = ["dotnet", os.environ["QUAD_JUDGE_DLL"], mode, mesh, str(edge)] + ([output] if output else [])
     try:
-        cp = subprocess.run(
-            ["dotnet", dll, mode, mesh, str(edge), check_scale],
-            env=env, capture_output=True, text=True, timeout=timeout
-        )
-        lines = [x for x in cp.stdout.splitlines() if x.strip().startswith("{")]
-        if cp.returncode == 0 and lines:
-            try:
-                row = json.loads(lines[-1])
-                if isinstance(row, dict):
-                    row.setdefault("id", mid)
-                    return row
-                return {"id": mid, "file": os.path.basename(mesh), "tool": tool, "q_status": "BadOutput", "oracle_ok": False, "q_error": ("JSON root is " + type(row).__name__)[:180], "t_total_ms": int((time.monotonic() - t0) * 1000)}
-            except (ValueError, TypeError) as exc:
-                return {"id": mid, "file": os.path.basename(mesh), "tool": tool, "q_status": "BadOutput", "oracle_ok": False, "q_error": ("JSONDecodeError: " + str(exc))[:180], "t_total_ms": int((time.monotonic() - t0) * 1000)}
-        err = (cp.stderr or cp.stdout or f"returncode={cp.returncode}")[:180]
-        if cp.returncode != 0:
-            err = f"rc={cp.returncode}: " + err[:170]
-        return {"id": mid, "file": os.path.basename(mesh), "tool": tool, "q_status": "NoOutput" if cp.returncode == 0 else "EvalError", "oracle_ok": False, "q_error": err, "t_total_ms": int((time.monotonic() - t0) * 1000)}
-    except subprocess.TimeoutExpired:
-        return {"id": mid, "file": os.path.basename(mesh), "tool": tool, "q_status": "Timeout", "oracle_ok": False, "t_total_ms": timeout * 1000}
+        cp = subprocess.run(cmd, env=dict(os.environ, DOTNET_GCHeapHardLimit=format(MEM_LIMIT, "x"), QUAD_JUDGE_TIMEOUT_S=str(JUDGE_TIMEOUT)),
+                            capture_output=True, text=True, timeout=(0 if output else timeout) + JUDGE_TIMEOUT + 60)
+        stdout, err, status = cp.stdout, "rc=%s: %s" % (cp.returncode, (cp.stderr or cp.stdout)[-160:]), "JudgeError"
+    except subprocess.TimeoutExpired as exc:
+        stdout, err, status = exc.stdout or "", "", "Timeout"
+        stdout = stdout.decode(errors="replace") if isinstance(stdout, bytes) else stdout
+    try:
+        lines = [x for x in stdout.splitlines() if x.startswith("{") and x.endswith("}")]
+        if lines:
+            row = json.loads(lines[-1])
+            if row.get("t_total_ms", 0) > timeout * 1000:
+                row.update(q_status="Timeout", clean=False)
+            return row
+    except ValueError as exc:
+        err, status = str(exc)[:160], "JudgeError"
+    return {"q_status": status, "q_error": err, "clean": False, "t_total_ms": int((time.monotonic() - t0) * 1000)}
 
 
 def cmd_run(args):
@@ -290,25 +325,32 @@ def cmd_run(args):
     os.makedirs(os.path.join(out, "raw"), exist_ok=True)
     start = time.monotonic()
     meshes = os.path.join(HERE, "data", "ids", "meshes")
+    late = False
     for mid in [x.strip() for x in open(ids_file) if x.strip()]:
-        if deadline and time.monotonic() - start > deadline:
+        late = late or bool(deadline and time.monotonic() - start > deadline)
+        if late:   # a row all the same, so that the report shows how many are missing
             print("deadline reached before", mid, flush=True)
-            break
+            for tool in tools:
+                with open(os.path.join(out, "raw", tool + ".jsonl"), "a") as w:
+                    w.write(json.dumps({"tool": tool, "file": mid + ext_in, "q_status": "NotRun", "clean": False}) + "\n")
+            continue
         mesh = os.path.join(meshes, mid + ext_in)
         if not os.path.exists(mesh):
             continue
         rows = {}
-        tmesh_dll = os.environ.get("TMESH_EVAL_DLL", "")
+        judge = bool(os.environ.get("QUAD_JUDGE_DLL"))
+        if judge and ours_env():
+            raise RuntimeError("cases/quad_ours_env.txt is not read with QUAD_JUDGE_DLL: the judge runs the default options or all retries")
         if "ours" in tools:
-            if tmesh_dll and os.environ.get("TMESH_EVAL_STRICT") == "1":
-                rows["ours"] = run_tmesh_eval(tmesh_dll, "baseline", mesh, edge, timeout)
+            rows["ours"] = run_judge("default", mesh, edge, timeout) if judge else bench(mesh, dict(ours_env(), BENCH_REPAIR="quad", BENCH_QUAD_EDGE=str(edge)), timeout)
+        if "retries" in tools:
+            if not judge:
+                raise RuntimeError("the tool 'retries' needs QUAD_JUDGE_DLL")
+            if rows.get("ours", {}).get("q_status") == "Success":
+                rows["retries"] = dict(rows["ours"], same_as_default=True)
             else:
-                rows["ours"] = bench(mesh, dict(ours_env(), BENCH_REPAIR="quad", BENCH_QUAD_EDGE=str(edge)), timeout)
-        if "tmesh" in tools:
-            if not tmesh_dll:
-                raise RuntimeError("TMESH_EVAL_DLL must be set when running tool 'tmesh'")
-            rows["tmesh"] = run_tmesh_eval(tmesh_dll, "tmesh", mesh, edge, timeout)
-        ext = [t for t in tools if t not in ("ours", "tmesh")]
+                rows["retries"] = run_judge("retries", mesh, edge, timeout)
+        ext = [t for t in tools if t not in ("ours", "retries")]
         with tempfile.TemporaryDirectory() as tmp:
             src, dst = os.path.join(tmp, "in.obj"), os.path.join(tmp, "out.obj")
             prep = bench(mesh, {"BENCH_REPAIR": "quadprep", "BENCH_QUAD_OBJ": src}, timeout) if ext else {}
@@ -335,9 +377,12 @@ def cmd_run(args):
                 row["t_total_ms"] = int((time.monotonic() - t0) * 1000)
                 ev = bench(mesh, {"BENCH_REPAIR": "quadeval", "BENCH_QUAD_OBJ": dst}, timeout)
                 row.update({k: v for k, v in ev.items() if k not in ("file", "mode", "status", "load_ms")})
+                if judge and row.get("q_status") == "Success":
+                    jr = run_judge("external", mesh, edge, timeout, dst)
+                    row.update({k: v for k, v in jr.items() if k not in ("id", "tool", "q_status", "t_total_ms", "target_faces")}, judge_status=jr.get("judge_status", jr.get("q_status")))
                 rows[tool] = row
         for tool, row in rows.items():
-            row.setdefault("tool", tool)
+            row["tool"] = tool
             row["file"] = mid + ext_in
             with open(os.path.join(out, "raw", tool + ".jsonl"), "a") as w:
                 w.write(json.dumps(row) + "\n")
@@ -366,7 +411,7 @@ def load(out):
 
 
 def size_class(t):
-    return "<2k" if t < 2000 else "2-10k" if t < 10000 else "10-40k" if t < 40000 else "40-100k" if t < 100000 else ">100k"
+    return "?" if not t else "<2k" if t < 2000 else "2-10k" if t < 10000 else "10-40k" if t < 40000 else "40-100k" if t < 100000 else ">100k"
 
 
 def genus_class(e):
@@ -402,83 +447,53 @@ def table(rows, key):
     return "\n".join(out)
 
 
+def not_clean_reasons(r):
+    """Why a closed result is not clean (every reason that applies)."""
+    if r.get("judge_status") not in (None, "Success") or "topo_ok" not in r:
+        return ["not judged"]
+    out = [name for key, name in (("fold_crossed", "crossed face"), ("fold_against", "against the input"), ("fold_layers", "layered")) if r.get(key)]
+    out += ["degenerate face"] if r.get("degenerate") else []
+    out += ["inside out"] if not r.get("orient_ok", True) else []
+    out += ["topology"] if not (r["topo_ok"] and r.get("tri_closed") and r.get("manifold")) else []
+    out += ["distance"] if not (_is_num(r.get("h")) and r["h"] <= 1) else []
+    return out
+
+
+def clean_table(data):
+    out = ["| tool | models | closed | closed, at density | clean | clean, at density | clean, at density, no self-intersection | folded | too far | folded or too far | median distance of the clean (edges) |", "|---|---|---|---|---|---|---|---|---|---|---|"]
+    for tool, rows in data.items():
+        ok = [r for r in rows if r.get("q_status") == "Success"]
+        clean = [r for r in ok if r.get("clean")]
+        fold, far = [r for r in ok if r.get("folded")], [r for r in ok if _is_num(r.get("h")) and r["h"] > 1]
+        either = {id(r) for r in fold + far}
+        pct = lambda x: "%d (%.1f %%)" % (len(x), 100.0 * len(x) / len(rows))
+        out.append("| %s | %d | %s | %s | %s | %s | %s | %d | %d | %d | %s |" % (tool, len(rows), pct(ok), pct([r for r in ok if r.get("at_density")]), pct(clean),
+                   pct([r for r in clean if r.get("at_density")]), pct([r for r in clean if r.get("at_density") and r.get("self_int") == 0]), len(fold), len(far), len(either), med([r.get("h") for r in clean])))
+    return "\n".join(out)
+
+
 def cmd_report(args):
     data = load(args[0])
-    list_path = args[1] if len(args) > 1 else os.path.join(HERE, "cases", "quad_thingi_list850.txt")
-    if os.path.exists(list_path):
-        with open(list_path) as fh:
-            ordered_ids = [l.strip() for l in fh if l.strip()]
-    else:
-        ordered_ids = []
-    tuning_ids = set(ordered_ids[:50])
-    preview_rest_ids = set(ordered_ids[50:120])
-    heldout_ids = set(ordered_ids[120:])
-    heldout_label = "held-out(120:%d)" % len(ordered_ids) if len(ordered_ids) > 120 else "held-out(120:)"
     print("# QuadRemesher against " + ", ".join(t for t in data if t != "ours") + "\n")
-    print("Success = closed, manifold, the input's Euler characteristic (the same judge for every tool).\n")
+    print("Success = closed, manifold, the input's Euler characteristic (external tools: quadeval; ours: QuadRemesher's own status, which checks the same).\n")
+    if any("clean" in r for rows in data.values() for r in rows):
+        print("Clean = closed manifold of the input's topology, no folded or degenerate face, not inside out, certified two-sided distance at most one target edge (tools/QuadJudge). "
+              "At density = within a factor 2 of area / edge^2 faces.\n\n" + clean_table(data) + "\n")
+        for tool, rows in data.items():
+            count = {}
+            for r in rows:
+                if r.get("q_status") == "Success" and not r.get("clean"):
+                    for k in not_clean_reasons(r):
+                        count[k] = count.get(k, 0) + 1
+            inj, found = sum(r.get("inj") or 0 for r in rows), sum(r.get("inj_found") or 0 for r in rows)
+            print("- %s, closed but not clean: %s; folds put into its clean results on purpose: %d of %d found" % (
+                tool, ", ".join("%s %d" % kv for kv in sorted(count.items(), key=lambda kv: -kv[1])) or "none", found, inj))
+        print()
     for tool, rows in data.items():
         for r in rows:
             r["_size"] = size_class(r.get("in_tris", r.get("before_tris", 0)) or 0)
             r["_genus"] = genus_class(r.get("in_euler"))
-            mid = r.get("id") or os.path.splitext(r.get("file", ""))[0]
-            r["_split"] = (
-                "tuning(0:50)" if mid in tuning_ids
-                else "preview(50:120)" if mid in preview_rest_ids
-                else heldout_label if mid in heldout_ids
-                else "other"
-            )
         print("## %s\n\n%s\n\n%s\n\n%s\n" % (tool, table(rows, lambda r: "all"), table(rows, lambda r: r["_size"]), table(rows, lambda r: "genus " + r["_genus"])))
-        if any("oracle_ok" in r for r in rows):
-            print("### %s — validity, quality (faces/target <= 1.5 & Hausdorff <= 0.5 s), and split\n" % tool)
-            for label, sub in [
-                ("all", rows),
-                ("tuning(0:50)", [r for r in rows if r["_split"] == "tuning(0:50)"]),
-                ("preview(50:120)", [r for r in rows if r["_split"] == "preview(50:120)"]),
-                (heldout_label, [r for r in rows if r["_split"] == heldout_label]),
-                ("other", [r for r in rows if r["_split"] == "other"]),
-            ]:
-                if not sub:
-                    continue
-                n = len(sub)
-                ok = [r for r in sub if r.get("oracle_ok")]
-                qok = [
-                    r for r in ok
-                    if _is_num(r.get("faces")) and _is_num(r.get("target_faces")) and r["target_faces"] > 0
-                    and (r["faces"] / r["target_faces"]) <= 1.5
-                    and _is_num(r.get("hausdorff_max_s"))
-                    and 0 <= r["hausdorff_max_s"] <= 0.5
-                ]
-                succ = [r for r in sub if r.get("q_status") == "Success"]
-                uv_all = [r for r in sub if (r.get("uv_folded_pre_round") or 0) > 0]
-                uv_fail = [r for r in sub if not r.get("oracle_ok") and (r.get("uv_folded_pre_round") or 0) > 0]
-                sc = [r for r in ok if "scale_2k_exact" in r]
-                sc_ok = sum(1 for r in sc if r["scale_2k_exact"])
-                hd = [r.get("hausdorff_max_s") for r in ok]
-                ft = [r["faces"] / r["target_faces"] for r in ok if _is_num(r.get("faces")) and _is_num(r.get("target_faces")) and r["target_faces"] > 0]
-                ir = [r["irregular"] / r["verts"] for r in ok if _is_num(r.get("irregular")) and _is_num(r.get("verts")) and r["verts"] > 0]
-                ex_uv = [r.get("id") or os.path.splitext(r.get("file", ""))[0] for r in uv_fail[:10]]
-                print("- **%s** (N=%d): Status==Success `%d/%d (%.1f %%)`, validity `oracle_ok` `%d/%d (%.1f %%)`, quality (`f/t<=1.5 & H<=0.5s`) `%d/%d (%.1f %%)`, `2^k` bit-identical `%d/%d`, Hausdorff max/s median `%s`, faces/target median `%s`, irregular/v median `%s`, UV fold-over pre-round `%d/%d` (failures: `%d/%d`, ex `%s`)" % (
-                    label, n, len(succ), n, 100.0 * len(succ) / n, len(ok), n, 100.0 * len(ok) / n, len(qok), n, 100.0 * len(qok) / n, sc_ok, len(sc),
-                    med(hd, min_val=0), med(ft), med(ir), len(uv_all), n, len(uv_fail), max(0, n - len(ok)), ex_uv))
-            reasons = {}
-            for r in rows:
-                if r.get("oracle_ok"):
-                    continue
-                st = r.get("q_status", "Unknown")
-                if st in ("Timeout", "NoOutput", "BadOutput", "EvalError", "Exception"):
-                    k = st
-                elif r.get("tmesh_reason"):
-                    k = r["tmesh_reason"].split(":")[0]
-                else:
-                    k = st
-                if k == "Success":
-                    k = "Success_Failed_Strict_Oracle"
-                reasons.setdefault(k, []).append(r.get("id") or os.path.splitext(r.get("file", ""))[0])
-            if reasons:
-                print("\nFailure classes (%s):" % tool)
-                for k, ids_list in sorted(reasons.items(), key=lambda kv: -len(kv[1])):
-                    print("- `%s`: %d (examples: %s)" % (k, len(ids_list), ids_list[:6]))
-            print()
 
 
 if __name__ == "__main__":
