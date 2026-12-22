@@ -490,9 +490,14 @@ namespace g3
             int side = near_side(k, loaded);
             if (side != Unknown)
                 return side;
-            if (corner_in_plane(id, k) || OnPlaneByConstruction(id, CanonicalPlane(4 * coverTris[k])))
+            if (on_plane_by_construction(id, k))
                 return 0;
             return FourWords.Side(coverWords[k], loaded, DisableFilters == false);
+        }
+
+        bool on_plane_by_construction(int id, int k)
+        {
+            return corner_in_plane(id, k) || OnPlaneByConstruction(id, CanonicalPlane(4 * coverTris[k]));
         }
 
         // the point id is a corner of a triangle of the component in the cover plane k: at a corner of the input the planes of all polyhedra around it pass through one point
@@ -1011,6 +1016,8 @@ namespace g3
             double e = approxErr[id];
             foreach (CoverAtPoint p in loaded.Covers) {
                 component = p.Component;
+                if (p.Side.Length > 0 && p.Side[0] == 1 && convex[component])
+                    continue;               // (found outside by an earlier line)
                 for (int i = 0; i < p.Near.Length; ++i) {
                     int k = p.Near[i], side = p.Side[i];
                     if (side != 0 && side != Unknown)
@@ -1026,17 +1033,37 @@ namespace g3
                         // (and a corner of the triangle is on two of its edges: on_facet_triangle)
                         if (has_corner(u, id) || certainly_outside(a, e, f))
                             continue;
+                        if (side == Unknown && i > 0 && p.Side[0] == Unknown && convex[component]) {
+                            p.Side[0] = (sbyte)end_side(id, p.Near[0], ref loaded);
+                            if (p.Side[0] == 1)
+                                break;
+                        }
                         if (side == Unknown)
                             side = end_side(id, k, ref loaded);
                         if (side == 0 && on_facet_triangle(id, u, ref loaded) && on_facet(component, u, x, y))
                             return true;
                     }
                     p.Side[i] = (sbyte)side;
+                    if ((side == 1 || p.Side[0] == 1) && convex[component])
+                        break;              // (outside)
                 }
                 if (p.Strict)
                     return true;
             }
             return false;
+        }
+
+        // the plane that has the point farthest in front, by the approximate values, comes first: along a slightly bent face hundreds of planes pass by the point within the last
+        // digit, and one exact sign in front of a plane of a convex component says that the point is outside. (Only an order: every sign that decides is exact)
+        void foremost_first(List<int> near, FourWords p)
+        {
+            int best = 0;
+            double most = double.NegativeInfinity;
+            for (int i = 0; i < near.Count; ++i) {
+                double err, v = local_value(near[i], p, out err);
+                if (v > most) { most = v; best = i; }
+            }
+            if (best > 0) { int k = near[0]; near[0] = near[best]; near[best] = k; }
         }
 
         // the components that can have the point id strictly inside or on a facet, in the order of the tree, up to the first that has it strictly inside: the same for all
@@ -1065,15 +1092,21 @@ namespace g3
                 }
                 if (outside || (strict == false && s.Near.Count == 0))
                     continue;
+                foremost_first(s.Near, loaded);
                 var sides = new sbyte[s.Near.Count];
-                for (int i = 0; i < sides.Length; ++i) {
+                for (int i = 0; i < sides.Length; ++i) {        // (what the construction says costs no arithmetic)
                     int k = s.Near[i];
-                    sides[i] = Unknown;
-                    if (strict) {
-                        sides[i] = (sbyte)(coverPlane[k] == planeX || coverPlane[k] == planeY ? 0 : end_side(id, k, ref loaded));
-                        strict = sides[i] < 0;
-                    }
+                    bool on = coverPlane[k] == planeX || coverPlane[k] == planeY || on_plane_by_construction(id, k);
+                    sides[i] = (sbyte)(on ? 0 : Unknown);
+                    strict &= on == false;
                 }
+                for (int i = 0; i < sides.Length && strict; ++i) {
+                    sides[i] = (sbyte)end_side(id, s.Near[i], ref loaded);
+                    strict = sides[i] < 0;
+                    outside = sides[i] == 1 && convex[c];
+                }
+                if (outside)
+                    continue;
                 at.Add(new CoverAtPoint() { Component = c, Strict = strict, Near = s.Near.ToArray(), Side = sides });
                 if (strict)
                     break;
