@@ -67,9 +67,9 @@ def step(cmd, cwd=None):
         sys.exit("FAILED: " + " ".join(cmd) + "\n" + (p.stdout + p.stderr)[-3000:])
     return p.stdout.strip()
 
-def run_parallel(cases, d, out, timeout, tool, jobs):
+def run_parallel(cases, d, out, timeout, tool, jobs, measure_case=None):
     """every case without an answer, jobs at a time; then those over the time limit or budget once more, alone (the load of the others must not decide).
-    A case that failed or timed out is tried again at the next start; the last row of a case counts."""
+    A case that failed or timed out is tried again at the next start; the last row of a case counts. measure_case: instead of measure (LostSurfaceRun)"""
     lock, stop = threading.Lock(), threading.Event()
     def rows():
         return {r["case"]: r for r in tw.load_rows([out])} if os.path.exists(out) else {}
@@ -80,7 +80,7 @@ def run_parallel(cases, d, out, timeout, tool, jobs):
     def one(c):
         if stop.is_set():
             return
-        r = measure(c, d, timeout, tool)
+        r = (measure_case or measure)(c, d, timeout, tool)
         r["alone"] = workers == 1
         with lock:
             if stop.is_set():       # (Ctrl+C also ends the process of the case)
