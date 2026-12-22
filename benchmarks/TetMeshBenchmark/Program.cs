@@ -25,6 +25,8 @@ static class Program
     static int Main(string[] args)
     {
         string mode = args.Length > 0 ? args[0] : "wrap";
+        if (mode == "fidelity") return FidelityProbe.Run(args);
+        if (mode == "fidelityheader") { Console.WriteLine(FidelityProbe.Header); return 0; }
         if (mode == "feature") { FeatureProbe.Run(args.Length > 1 ? double.Parse(args[1], Inv) : 40, args.Length > 2 ? double.Parse(args[2], Inv) : 600); return 0; }
         if (mode == "featurefiles") { FeatureProbe.RunFiles(System.IO.Directory.GetFiles(args[1], "*.stl").OrderBy(x => x), 40, 600); return 0; }
         if (mode == "surfprobe") return SurfaceProbe.Run(args);   // surfprobe [relativeAlpha] [surfaceMinAngle] [improve 0|1] [slide] [inputs] [relH] [follow 0|1]: the bad tets at the surface (SurfaceProbe.cs)

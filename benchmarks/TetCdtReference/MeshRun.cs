@@ -76,6 +76,7 @@ namespace TetCdtReference
             catch (DeadlineExceeded) { Emit(Row("TIMEOUT_VERIFY", raw.Count, tris.Count, segs.Count, seg.Steiner, cr.Present, cr.Recovered, cr.Failed.Count, "", "deadline in the verification", segMs, cavMs, bits)); return 0; }
             string status = cr.Failed.Count > 0 ? "FAIL_FACETS" : bad.Count > 0 ? "VERIFY_FAIL" : "OK";
             string why = cr.Failed.Count > 0 ? string.Join(" | ", cr.FailReasons.GroupBy(x => x).Select(g => g.Key + " x" + g.Count())) : string.Join(" | ", bad.Take(3));
+            if (status == "OK" && Environment.GetEnvironmentVariable("G3_QUALITY") != null) Console.Error.WriteLine(CdtQuality.Row(id, cr.Points, tris, cr.Cells));
             Emit(Row(status, raw.Count, tris.Count, segs.Count, seg.Steiner, cr.Present, cr.Recovered, cr.Failed.Count, bad.Count == 0 ? "ok" : "bad", why, segMs, cavMs, bits));
             return 0;
         }

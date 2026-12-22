@@ -560,3 +560,10 @@ Full 540-row Thingi10K re-measurement (`compare/thingi-sample-ids.txt` [500] + `
 | `75915.stl` | subset40 | `45 → 45` | 5.7692° → 5.7692° | 6,022 → 6,022 | 1991.4 | 2031.3 | +2.0% | yes | `0/0/0` |
 
 
+
+## Is more exact tet research worth it? (#2736)
+
+`fidelity <mesh> <id> <relativeAlpha> <relativeOffset>` prints one row for `MeshTetrahedralization` on a mesh: status, tets, time, volume drift,
+vertex and whole-surface distances relative to the bounding-box diagonal, smallest dihedral angle. `compare/run_fidelity.sh` runs it at four
+offsets (600, 2400, 10000, 40000) next to the exact CDT reference (`G3_QUALITY=1` adds the smallest dihedral angle of its cells inside the
+solid); `compare/summarize_fidelity.py` applies the bar of the pre-registration on #2736. The ids are in `compare/fidelity-ids-*.txt`.
