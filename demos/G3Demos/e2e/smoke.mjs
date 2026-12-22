@@ -200,7 +200,10 @@ for (const tab of ['tolerance-band', 'terrain-offset', 'certified-remesh', 'swee
     await page.click('#tab-cutoffset');
     await waitDone('cutoffset (torus upload)');
     await page.setInputFiles('#mesh-upload', torus);
-    await page.waitForFunction(() => document.querySelector('#headline')?.textContent.includes('both halves closed and clean'), null, { timeout: 15000 })
+    // two loops per half tell this result from the cached one of the cube upload
+    await page.waitForFunction(() => document.querySelector('#headline')?.dataset.state === 'done'
+            && document.querySelector('#status')?.textContent.includes('cut loops (lower / upper)2 / 2')
+            && document.querySelector('#headline').textContent.includes('both halves closed and clean'), null, { timeout: 30000 })
         .catch(async () => problems.push('cutoffset: the cut of a torus is not clean: ' + await page.textContent('#headline')));
     await page.click('#tab-decomp');
     await waitDone('decomp (large upload)');
