@@ -174,9 +174,13 @@ namespace geometry3Sharp.Tests
             Assert.True(calls > 50 && m.CheckValidity(eFailMode: FailMode.ReturnOnly));
             r.Progress = null;
             r.SeparateSweeps = false;
-            r.EnableSplits = false; r.EnableCollapses = false;
-            r.BasicRemeshPass();
-            Assert.True(r.ModifiedEdgesLastPass > 0);       // (flips)
+            r.EnableCollapses = false;
+            foreach (bool splits in new[] { true, false }) {
+                r.EnableSplits = splits; r.EnableFlips = !splits;
+                r.SetTargetEdgeLength(0.05);
+                r.BasicRemeshPass();
+                Assert.True(r.ModifiedEdgesLastPass > 0);
+            }
         }
 
         [Fact]
