@@ -66,6 +66,59 @@ static class SurfaceRouteProbe
         return 0;
     }
 
+    // tetfile <tets> <mesh> <id>: the exact CDT's inside cells (TetCdtReference, G3_EXPORT) rounded to doubles, improved with the boundary faces
+    // kept (TetMeshImprover: flips, smoothing, splits, contractions). The same columns as `surface`; steiner is 0 here.
+    public static int RunTetFile(string[] args)
+    {
+        var inv = CultureInfo.InvariantCulture;
+        string F(double x) => x.ToString("G6", inv);
+        string id = args[3];
+        DMesh3 input = Weld(StandardMeshReader.ReadMesh(args[2]));
+        double diag = input.CachedBounds.DiagonalLength;
+        var m = new TetMesh3();
+        foreach (string line in System.IO.File.ReadLines(args[1])) {
+            string[] w = line.Split(' ');
+            if (w[0] == "v") m.Vertices.Add(new Vector3d(double.Parse(w[1], inv), double.Parse(w[2], inv), double.Parse(w[3], inv)));
+            else m.Tets.Add(new Index4i(int.Parse(w[1]), int.Parse(w[2]), int.Parse(w[3]), int.Parse(w[4])));
+        }
+        // the reference writes its scaled integer coordinates: one power of two back to the input's units
+        var box = AxisAlignedBox3d.Empty;
+        foreach (Vector3d v in m.Vertices) box.Contain(v);
+        double unit = Math.Pow(2, Math.Round(Math.Log2(diag / box.DiagonalLength)));
+        for (int i = 0; i < m.Vertices.Count; ++i) m.Vertices[i] *= unit;
+        var faces = new Dictionary<(int, int, int), (int count, Index3i face)>();
+        int flat = 0;
+        foreach (Index4i t in m.Tets) {
+            if (ExactPredicates.Orient3d(m.Vertices[t.a], m.Vertices[t.b], m.Vertices[t.c], m.Vertices[t.d]) <= 0) ++flat;
+            var q = new[] { t.a, t.b, t.c, t.d };
+            for (int i = 0; i < 4; ++i) {
+                var f = new Index3i(q[Delaunay3.FacetIndices[i, 0]], q[Delaunay3.FacetIndices[i, 1]], q[Delaunay3.FacetIndices[i, 2]]);
+                var s = new[] { f.a, f.b, f.c }; Array.Sort(s);
+                var key = (s[0], s[1], s[2]);
+                faces[key] = faces.TryGetValue(key, out var old) ? (old.count + 1, old.face) : (1, f);
+            }
+        }
+        if (flat > 0) { Console.WriteLine(string.Join(",", id, "CDT", 0, "NOT_POSITIVE_AFTER_ROUNDING", input.TriangleCount, 0, 0, 0, m.Tets.Count, "", "", "", "", "", "", flat + " tets")); return 0; }
+        foreach (var f in faces.Values) if (f.count == 1) m.BoundaryTriangles.Add(f.face);
+        var sw = Stopwatch.StartNew();
+        var before = TetMeshQuality.Measure(m);
+        var imp = new TetMeshImprover(m) { TargetDegrees = 10, Contraction = true, Insertion = true, MaxPasses = 50, RescuePasses = 150, RescueCompoundPasses = 4, RescueCompoundMaxBadTets = 4 };
+        imp.Run();
+        TetMesh3 tets = imp.Result();
+        double secs = sw.Elapsed.TotalSeconds;
+        var fid = TetMeshFidelity.Measure(tets, input);
+        DMesh3 boundary = tets.ToSurfaceMesh();
+        double Dist(DMesh3 a, DMesh3 b)
+        {
+            var d = new MeshDeviation(a, b) { Sign = MeshDeviation.Signs.Unsigned, ComputeCertifiedBound = true, CertifiedTolerance = 1e-4 * diag };
+            return d.Compute() ? d.HausdorffUpperBound / diag : double.NaN;
+        }
+        var after = TetMeshQuality.Measure(tets);
+        Console.WriteLine(string.Join(",", id, "CDT", 0, "Done", input.TriangleCount, boundary.TriangleCount, 0, 0, tets.Tets.Count, F(secs), F(fid.VolumeDrift), F(Dist(boundary, input)), F(Dist(input, boundary)),
+            F(after.MinDihedral.Worst), F(after.MinDihedral.Worst1Percent), "before: " + m.Tets.Count + " tets p1 " + F(before.MinDihedral.Worst1Percent)));
+        return 0;
+    }
+
     // split edges longer than h at their midpoint, longest first; the geometry is unchanged (up to the rounding of the midpoint)
     static void Split(DMesh3 m, double h)
     {
