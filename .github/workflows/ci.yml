@@ -514,7 +514,7 @@ jobs:
           done
           iso=(); slow=()
           if [ -f alone/test-results/alone.trx ]; then iso=(alone/test-results/alone.trx)
-          else note "alone.trx is missing (the job isolated timed out, crashed or had nothing to run): the Slow tests and the backlog are judged on their full-run times."; fi
+          else note "alone.trx is missing (the job isolated timed out, crashed or had nothing to run): its tests are run alone in this job instead; one without a passed result stays on its full-run time."; fi
           if [ -f flagged-results/flagged.trx ]; then iso+=(flagged-results/flagged.trx); fi
           if [ ${#iso[@]} -gt 0 ]; then iso=(--isolated "${iso[@]}"); fi
           if [ -f alone/slow-tests.txt ]; then slow=(--slow-list alone/slow-tests.txt)

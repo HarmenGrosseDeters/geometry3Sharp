@@ -40,7 +40,7 @@ done since and what is open.
   test showed up in repeated runs, after the `BitArray` races were fixed (ThreadingFixesTests).
 
 **Test tiers (2026-11-09).** A full run of the suite (8133 tests) took 21-23 min on 4 cores, and PR CI 25-35 min.
-- A test that takes 5 s or more (alone: CI re-runs the tests tagged Slow and the backlog alone and judges those on that time; every other test on its full-run time, see "Judged alone" below) carries `[Trait("Category", "Slow")]`. A long test is split into
+- A test that takes 5 s or more (judged on its time alone: CI runs it again on its own, see "Judged alone" below) carries `[Trait("Category", "Slow")]`. A long test is split into
   test classes that xUnit runs in parallel (it runs the classes in parallel, but the tests of one class one after
   another), each class checking a share of the rows, with a test that the shares are exactly the old set
   (`RowGroups_PartitionTheCoveredRows`, `TagCheckRows_PartitionTheCoveredM3Rows`, `QueryMeshes_AreCoveredByTheOracleTests`).
