@@ -51,14 +51,15 @@ namespace gs
 
         /// <summary>
         /// true if a triangle pair with a triangle for which isFill is true intersects (as HasSelfIntersections decides); stops at the first
-        /// such pair, and pairs of two other triangles are not tested exactly (hole fill check, #2657)
+        /// such pair, and pairs of two other triangles are not tested exactly (hole fill check, #2657). Of the pairs that intersect only those
+        /// count for which alsoIf (if given) is true; it is called from several threads
         /// </summary>
-        internal static bool HasIntersectionWith(DMesh3 mesh, Func<int, bool> isFill)
+        internal static bool HasIntersectionWith(DMesh3 mesh, Func<int, bool> isFill, Func<int, int, bool> alsoIf = null)
         {
             Func<int, int, bool> pairOf = (ta, tb) => {
                 if (!isFill(ta) && !isFill(tb)) return false;
                 Triangle3d A = triangle(mesh, ta), B = triangle(mesh, tb);
-                return Remesher.pair_intersects(mesh.GetTriangle(ta), ref A, mesh.GetTriangle(tb), ref B);
+                return Remesher.pair_intersects(mesh.GetTriangle(ta), ref A, mesh.GetTriangle(tb), ref B) && (alsoIf == null || alsoIf(ta, tb));
             };
             return self_intersection_pairs(mesh, 1, pairOf).Count > 0;
         }

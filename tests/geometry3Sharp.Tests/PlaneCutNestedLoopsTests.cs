@@ -192,8 +192,10 @@ namespace geometry3Sharp.Tests
             Assert.True(mesh.AppendTriangle(diagonal.b, diagonal.a, apex1) >= 0);
             var fanned = new DMesh3(mesh);
             var fan = new SimpleHoleFiller(fanned, cut.CutLoops[0]);
-            bool fanOk = fan.Fill(fanned.AllocateTriangleGroup());
-            Assert.Equal(fanOk, cut.FillHoles());
+            Assert.True(fan.Fill(fanned.AllocateTriangleGroup()));
+            // (the fan of this loop is folded, so it is reported, #3366)
+            Assert.False(cut.FillHoles());
+            Assert.True(cut.CapNotClean);
             Assert.Equal(fanned.TriangleCount, mesh.TriangleCount);
             Assert.Equal(fanned.VertexCount, mesh.VertexCount);
             Assert.Equal(loop.Length, cut.LoopFillTriangles[0].Length);
@@ -262,7 +264,8 @@ namespace geometry3Sharp.Tests
             DMesh3 mesh = new Sphere3Generator_NormalizedCube { Radius = 2 }.Generate().MakeDMesh();
             MeshEditor.Append(mesh, new Sphere3Generator_NormalizedCube { Radius = 1 }.Generate().MakeDMesh());
             MeshPlaneCut cut = CutAt(mesh, new Vector3d(0, 0, 0.3), Vector3d.AxisZ);
-            Assert.True(cut.FillHoles());
+            Assert.False(cut.FillHoles());      // (one cap lies on the other, #3366)
+            Assert.True(cut.CapNotClean);
             Assert.All(cut.LoopFillTriangles, t => Assert.NotEmpty(t));
         }
     }

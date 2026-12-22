@@ -274,7 +274,8 @@ The mesh a backtrack returns is certified clean, not always the converged ARAP p
 - **Input / mutability:** Modifies `DMesh3` in place, removing the positive half-space (`planeNormal` side) and returning `CutLoops` and `CutSpans`.
 - **Guarantees & limits:** Uses a scale-relative collapse tolerance (`RelativeDegenerateEdgeTol = 1e-6 * diagonal` when `DegenerateEdgeTol` is at its default) and avoids overflow up to `2^1020`, keeping cuts scale-invariant. `FillHoles()` optionally caps the closed `CutLoops` (see Caps); open `CutSpans` are not filled.
 - **Caps (`FillHoles`):** A loop gets a `SimpleHoleFiller` cap (one triangle for 3 vertices, else a fan around a new centroid vertex) where the fan cannot cross itself. Nested loops (torus, tube) and loops that are not star-shaped are triangulated in the plane, without new vertices; a section that crosses itself still gets fans.
-- **Not checked:** `Cut()` and `FillHoles()` do not test the result. A plane nearly in a face, through the corner of a hole, or through crossing or nested shells can give a mesh that crosses itself although both return `true`. For solids use `SolidPlaneCut`.
+- **Bad caps:** `FillHoles()` returns `false` and sets `CapNotClean` when a cap is degenerate or crosses the mesh or another cap (e.g. nested shells that face the same way). The caps stay in the mesh. Caps that only touch other parts do not count.
+- **Not checked:** the rest of the result. A plane nearly in a face, through the corner of a hole, or through crossing shells can give a mesh that is not clean although `Cut()` and `FillHoles()` return `true`. For solids use `SolidPlaneCut`, or check with `MeshRobustRepair.NotCleanReason`.
 - **Example:** [PlaneCutExample.cs](../examples/PlaneCutExample.cs)
 
 ### Cutting a solid (`SolidPlaneCut`)
