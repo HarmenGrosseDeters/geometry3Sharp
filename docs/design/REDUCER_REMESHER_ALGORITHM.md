@@ -27,7 +27,7 @@ Remesher.BasicRemeshPass (repeated by the caller; the library has no pass count)
 | Order | priority queue by quadric error | edges in prime-modulo order, vertices in index order |
 | Quality checks | flip, fold, reference turn, optional `MinCollapseTriangleQuality` (default 0, off) | `MinTriangleQuality` (default 0.2) and `PreventNormalFlips`, valence rule |
 | SI protection | `PreventSelfIntersections` (grid, exact) | `PreventSelfIntersections` (grid, exact), or `GuardedRemesh` |
-| Defaults | no SI guard | `MinTriangleQuality` 0.2 (#2671), no SI guard; `g3cli remesh` runs 15 passes (#2892) |
+| Defaults | no SI guard | `MinTriangleQuality` 0.2 (#2671), no SI guard; `SeparateSweeps` on and `g3cli remesh` with 7 passes (#2229) |
 
 Central ideas. (1) Every operation is rejected by an ordered list of tests. In the Reducer the first failing test ends the attempt; in the Remesher a rejected collapse falls through to the flip and then to the split of the same edge. (2) The SI guards are local: the triangles an operation creates against the other triangles in a uniform grid; no global check runs per operation. (3) A guard that is off costs nothing, so the check-afterwards strategy of `GuardedRemesh` is the default way to get SI-free remeshes. (4) The two classes share a family of checks (flip, fold, ring turn) implemented separately.
 
@@ -247,7 +247,7 @@ for each edge e in prime-modulo order (ProcessEdge):
         split unless PreventCoincidentSplits or has_flat_neighbour or split_creates_intersection_counted;
         then update_after_split, check_split_vertex, check_split_vertex_band
 ```
-`SeparateSweeps` (opt-in, #2229) runs this loop three times per pass, with splits only, collapses only and flips only, and refuses a collapse that leaves an edge above the local maximum (`collapse_creates_long_edge`). In the single walk such a collapse cuts across thin walls and is split again later, which is where most crossings and the triangle surplus of long thin inputs (#3204) come from: on 10 hard models 3411 crossing pairs after the first run, 59 with both rules, 4650 with the order alone, 3881 with the collapse rule alone `[issue #2229, comment 7960884810]`.
+`SeparateSweeps` (#2229; the default of `Remesher`, off in `RegionRemesher`, `EdgeLoopRemesher`, `RemesherPro`, the quad mesher and the terrain safety lines) runs this loop three times per pass, with splits only, collapses only and flips only, and refuses a collapse that leaves an edge above the local maximum (`collapse_creates_long_edge`). In the single walk such a collapse cuts across thin walls and is split again later, which is where most crossings and the triangle surplus of long thin inputs (#3204) come from: on 10 hard models 3411 crossing pairs after the first run, 59 with both rules, 4650 with the order alone, 3881 with the collapse rule alone `[issue #2229, comment 7960884810]`.
 
 **Names**: `Remesher.BasicRemeshPass`, `ProcessEdge`, `start_edges`, `next_edge`, `local_edge_lengths`, `collapse_creates_flat`, `collapse_creates_flip_or_invalid`, `collapse_turns_from_ring`, `collapse_creates_feature_fold`, `collapse_leaves_band`, `flip_inverts_normals`, `flip_turns_from_ring`, `flip_creates_degenerate`, `flip_removes_degenerate`, `flip_improves_poor`, `flip_creates_feature_fold`, `flip_creates_intersection`, `flip_leaves_band`, `has_flat_neighbour`, `split_creates_intersection_counted`, `update_after_split`, `check_split_vertex`, `check_split_vertex_band`, `ApplySafePreset`, `DegenerateFlipQuality`, `MinTriangleQuality`, `PreventCoincidentSplits`.
 
@@ -259,7 +259,7 @@ for each edge e in prime-modulo order (ProcessEdge):
 The earlier statement of this project that the slivers of the 15-pass results are inherited from the input holds only for the unfinished ones at crease vertices that a collapse never reaches, and was too strong.
 
 **Decisions and dropped ideas**
-Default `MinTriangleQuality` 0.2 (#2671/#2710); the safe preset as default was held. g3cli default 15 passes (#2892): slivers below quality 0.01 on 86 small models 1445 / 1146 / 1154 / 1154 at 10 / 15 / 20 / 30 passes, time 1.0 / 1.48 / 2.44 / 3.08 times `[run 49644564855]`. `PreventTargetNormalFlips` (opt-in, on branch `claude/remesher-rim-folds` only, not on master) cut thin-cylinder rim folds from 25 / 65 / 221 to 2 / 1 / 1 at edge 0.1 / 0.05 / 0.04, but a blind counter-review showed that the fold metric is circular with the guard and the primary crossings barely moved (32 to 31 of 91) `[issue #2404 comments 7718848726, 7718952219]`.
+Default `MinTriangleQuality` 0.2 (#2671/#2710); the safe preset as default was held. The former g3cli default of 15 passes, single walk (#2892): slivers below quality 0.01 on 86 small models 1445 / 1146 / 1154 / 1154 at 10 / 15 / 20 / 30 passes, time 1.0 / 1.48 / 2.44 / 3.08 times `[run 49644564855]`. `PreventTargetNormalFlips` (opt-in, on branch `claude/remesher-rim-folds` only, not on master) cut thin-cylinder rim folds from 25 / 65 / 221 to 2 / 1 / 1 at edge 0.1 / 0.05 / 0.04, but a blind counter-review showed that the fold metric is circular with the guard and the primary crossings barely moved (32 to 31 of 91) `[issue #2404 comments 7718848726, 7718952219]`.
 
 On Thingi10K the folds fell by 15 % at 4.7 times the time `[run 49387138812]`; stopped, cause not understood.
 

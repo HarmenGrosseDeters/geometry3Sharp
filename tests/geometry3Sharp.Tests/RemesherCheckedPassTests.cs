@@ -173,7 +173,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 m = Join(Sphere(Vector3d.Zero, 1, 24), Sphere(Vector3d.Zero, 3, 3));
             int dense = Sphere(Vector3d.Zero, 1, 24).VertexCount;
-            var r = new Remesher(m) { PreventSelfIntersections = true, CheckedPasses = true, EnableSmoothing = false };
+            var r = new Remesher(m) { PreventSelfIntersections = true, CheckedPasses = true, EnableSmoothing = false, SeparateSweeps = false };     // (one walk: splits right after collapses reuse their ids)
             r.SetTargetEdgeLength(0.5);
             r.BasicRemeshPass();
             int outer = m.VertexIndices().Count(v => m.GetVertex(v).Length > 1.5);
@@ -504,7 +504,7 @@ namespace geometry3Sharp.Tests
 
         static Remesher Checked(DMesh3 m, DMesh3 input, double edge, bool on, bool parallel = false)
         {
-            var r = new Remesher(m) { MinTriangleQuality = 0.2 };
+            var r = new Remesher(m) { MinTriangleQuality = 0.2, SeparateSweeps = false };       // (the old order makes the crossings these cases need)
             RemesherSafePresetTests.Setup(r, input, edge, false, parallel);
             r.PreventSelfIntersections = r.CheckedPasses = on;
             return r;

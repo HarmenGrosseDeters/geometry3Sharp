@@ -43,12 +43,13 @@ namespace g3 {
 		public bool EnableSplits = true;
 		/// <summary>
 		/// Each pass does all splits, then all collapses, then all flips, each over all edges, as Botsch and Kobbelt's remeshing does, and a
-		/// collapse that would leave an edge longer than MaxEdgeLength is refused. Default false: one walk over the edges that does the first
-		/// of collapse, flip and split that applies to each, without that limit. A collapse to a long edge cuts across thin walls and bends, and
-		/// is split again later: with this option the result has fewer self-intersections, lies closer to the input and has fewer edges that are
-		/// too short after the same number of passes (issue #2229). Used by BasicRemeshPass, not by the passes of RemesherPro.
+		/// collapse that would leave an edge longer than MaxEdgeLength is refused. The default since #2229 (before: false). False: one walk over the
+		/// edges that does the first of collapse, flip and split that applies to each, without that limit. A collapse to a long edge cuts across
+		/// thin walls and bends, and is split again later: with separate sweeps the result has fewer self-intersections, lies closer to the input
+		/// and has fewer edges that are too short after the same number of passes, and needs fewer passes. RegionRemesher, EdgeLoopRemesher and
+		/// RemesherPro (whose own passes keep their queue) start with false: they were not measured with it.
 		/// </summary>
-		public bool SeparateSweeps = false;
+		public bool SeparateSweeps = true;
 		/// <summary> run a smoothing pass after the edge operations of each pass </summary>
 		public bool EnableSmoothing = true;
 
