@@ -63,6 +63,7 @@ namespace g3 {
         Stopwatch AllOpsW, SmoothW, ProjectW, FlipW, SplitW, CollapseW;
 
         protected virtual void begin_pass() {
+            MinCollapseTriangleArea = min_area_from_bounds(MinTriangleAreaRelative);
             if ( ENABLE_PROFILING ) {
                 COUNT_SPLITS = COUNT_COLLAPSES = COUNT_FLIPS = 0;
                 AllOpsW = new Stopwatch();

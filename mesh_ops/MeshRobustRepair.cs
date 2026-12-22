@@ -1614,6 +1614,7 @@ namespace gs
         bool apply_checked_whole_once()
         {
             bool ok;
+            sceneLimits = false;
             lostPartCheckedInput = null;
             lostPartCheckedMesh = null;
             lostPartCheckedStamp = 0;
@@ -1747,7 +1748,8 @@ namespace gs
         }
 
         // this instance takes the outputs and state of a retry that passed (every field of the copy but the ones that belong to the run as a whole)
-        void adopt_retry(MeshRobustRepair c)
+        // phasePrefix: before the names of the retry's phases
+        void adopt_retry(MeshRobustRepair c, string phasePrefix)
         {
             var phases = PhaseMilliseconds;
             var timer = phase_timer;
@@ -1759,7 +1761,7 @@ namespace gs
             long work = RetryCountedWork;
             long prior = retryPriorWork;
             foreach (var kv in c.PhaseMilliseconds)
-                add_phase("retry" + c.wrapAlphaScale + "_" + kv.Key, kv.Value);
+                add_phase(phasePrefix + kv.Key, kv.Value);
             c.PhaseMilliseconds = phases;
             c.phase_timer = timer;
             c.applyCache = cache;
@@ -1798,7 +1800,7 @@ namespace gs
                 if (passed) {
                     c.WrapAlphaEscalation = factor;
                     c.ResultReason = "";
-                    adopt_retry(c);
+                    adopt_retry(c, "retry" + factor + "_");
                     return true;
                 }
                 // (a retry that is kept counts as the result; a carried one did not run the solidify again: its nodes are counted once, with the first attempt)
@@ -1940,6 +1942,28 @@ namespace gs
             return false;
         }
 
+        // the limits of apply_core relative to the diagonal of the scene, as for one part (partShare stays 1)
+        bool sceneLimits;
+        // No exact result with the limits relative to the largest part: all stages again from the same input with the limits relative to the scene, before the
+        // approximate stages (a crack that only the longer lengths close would otherwise go to them, or be refused). So a result that is not exact is
+        // the one of the scene's limits. On a copy, as the retries of the wrap; true if it succeeded, its outputs are taken over either way
+        bool apply_core_with_scene_limits(DMesh3 input)
+        {
+            MeshRobustRepair c = retry_instance(input, coreInputWasGiven, 1);
+            c.sceneLimits = true;
+            bool ok = c.apply_core();
+            // (the phases of the attempt before become "partlimits_" + name; the pre_ steps before the stages stay)
+            foreach (string name in new List<string>(PhaseMilliseconds.Keys)) {
+                if (name.StartsWith("pre_", StringComparison.Ordinal) || name.StartsWith("attempt1_", StringComparison.Ordinal))
+                    continue;
+                add_phase("partlimits_" + name, PhaseMilliseconds[name]);
+                PhaseMilliseconds.Remove(name);
+            }
+            adopt_retry(c, "");
+            phase_timer.Restart();     // (the time of the copy is in its phases)
+            return ok;
+        }
+
         bool apply_core()
         {
             DMesh3 input = new DMesh3(Mesh);
@@ -1968,7 +1992,8 @@ namespace gs
             double wholeDiagonal = MeshRepairMetrics.TriangleBounds(input).DiagonalLength, partDiagonal = MeshRepairMetrics.LargestPartDiagonal(input);
             // (beyond MinPartShare the degenerate area of NotCleanReason, relative to all triangles, covers the triangles of the parts themselves: no repair of
             // them can be clean, and the retry relative to the largest component, ScaleDisparity and the lost part checks decide as before)
-            partShare = partDiagonal < wholeDiagonal && partDiagonal >= MinPartShare * wholeDiagonal ? partDiagonal / wholeDiagonal : 1;
+            // (sceneLimits: every length relative to the scene, the last attempt)
+            partShare = sceneLimits == false && partDiagonal < wholeDiagonal && partDiagonal >= MinPartShare * wholeDiagonal ? partDiagonal / wholeDiagonal : 1;
             if (MinVolumeIoU > 0)
                 wrapGuardInput = reference;
             end_phase("pre_core");
@@ -1999,7 +2024,7 @@ namespace gs
                         repair.RelativeMinEdgeLength *= largest / all;
                     }
                 } else if (partShare < 1) {
-                    repair.RelativeRepairTolerance *= partShare;
+                    // (not the merge distance: it closes the cracks of a part, and 1e-8 of the scene moves no wall by more than that)
                     repair.RelativeMinEdgeLength *= partShare;
                     repair.CleanupDisplacementDiagonal = partDiagonal;
                 }
@@ -2120,6 +2145,8 @@ namespace gs
                     ResultReason = "";
                     return true;
                 }
+                if (partShare < 1)
+                    return apply_core_with_scene_limits(input);
                 // resolved, and clean but for the degenerate area of NotCleanReason, which components far apart make
                 // too large: not repaired (NotCleanReason rejects it), but the resolved mesh is returned, not the
                 // solidify's or the wrap's, which cannot keep the parts at that scale
@@ -2138,6 +2165,8 @@ namespace gs
                 TopologyChanged = false;
                 GenusBefore = GenusAfter = double.NaN;
             }
+            if (partShare < 1 && CancelF() == false)
+                return apply_core_with_scene_limits(input);
             if (accept_as_given(input, reference))
                 return true;
             if (CancelF())

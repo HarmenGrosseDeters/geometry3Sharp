@@ -51,14 +51,15 @@ namespace gs
 
         /// <summary>
         /// true if a triangle pair with a triangle for which isFill is true intersects (as HasSelfIntersections decides); stops at the first
-        /// such pair, and pairs of two other triangles are not tested exactly (hole fill check, #2657)
+        /// such pair, and pairs of two other triangles are not tested exactly (hole fill check, #2657). Of the pairs that intersect only those
+        /// count for which alsoIf (if given) is true; it is called from several threads
         /// </summary>
-        internal static bool HasIntersectionWith(DMesh3 mesh, Func<int, bool> isFill)
+        internal static bool HasIntersectionWith(DMesh3 mesh, Func<int, bool> isFill, Func<int, int, bool> alsoIf = null)
         {
             Func<int, int, bool> pairOf = (ta, tb) => {
                 if (!isFill(ta) && !isFill(tb)) return false;
                 Triangle3d A = triangle(mesh, ta), B = triangle(mesh, tb);
-                return Remesher.pair_intersects(mesh.GetTriangle(ta), ref A, mesh.GetTriangle(tb), ref B);
+                return Remesher.pair_intersects(mesh.GetTriangle(ta), ref A, mesh.GetTriangle(tb), ref B) && (alsoIf == null || alsoIf(ta, tb));
             };
             return self_intersection_pairs(mesh, 1, pairOf).Count > 0;
         }
@@ -2042,7 +2043,7 @@ namespace gs
         // the diagonal of the largest part of a scene: a part is a group of components whose boxes, padded by 1e-3 of their own diagonals, meet (the
         // grouping of MeshRobustRepairLostParts and of the per-cluster repair), so a cracked surface or loose triangles that share corners are one part.
         // The scale of lengths by which a repair may move or remove surface: unlike the diagonal of all triangles it does not grow with the empty
-        // space between parts. One part: exactly the diagonal of TriangleBounds
+        // space between parts. One part, or more than MaxPartPairs pairs to look at: exactly the diagonal of TriangleBounds
         internal static double LargestPartDiagonal(DMesh3 mesh)
         {
             int[] componentOf;
@@ -2052,7 +2053,7 @@ namespace gs
             int count = 0;
             int[] partOf = boxes.Count > MinPiecesToJoin ? parts_of_joined_pieces(mesh, boxes, componentOf, out count) : null;
             if (partOf == null)
-                partOf = MeshRobustRepairSolidifyGuard.group(boxes, MeshRobustRepairLostParts.BoxPadding, out count);
+                partOf = MeshRobustRepairSolidifyGuard.group(boxes, MeshRobustRepairLostParts.BoxPadding, out count, MaxPartPairs);
             if (count < 2)
                 return TriangleBounds(mesh).DiagonalLength;
             var parts = new AxisAlignedBox3d[count];
@@ -2064,6 +2065,8 @@ namespace gs
         }
 
         internal const int MinPiecesToJoin = 64, MaxJoinedPieces = 256;
+        // pairs of boxes the sweep looks at (about 1.5 s); beyond it the parts are not told apart
+        internal const long MaxPartPairs = 100000000;
 
         // The grouping of LargestPartDiagonal for many components, eg loose triangles, where the sweep over all their boxes is quadratic: components with a
         // vertex at the same position meet, so they are joined by position first. If the boxes of what remains do not meet each other, no two of their

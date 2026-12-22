@@ -180,13 +180,15 @@ namespace geometry3Sharp.Tests
                 Mode = MeshMiteredOffset.OffsetModes.DoubleSided,
                 Distance = d,
                 BisectorCapsEnabled = true,
-                BisectorCapsSkipYieldGate = skipYieldGate
+                BisectorCapsSkipYieldGate = skipYieldGate,
+                LeaveOutCoveredLines = false      // (the pieces of the complete arrangement are compared)
             };
             var off = new MeshMiteredOffset {
                 Mesh = new DMesh3(input),
                 Mode = MeshMiteredOffset.OffsetModes.DoubleSided,
                 Distance = d,
-                BisectorCapsEnabled = false
+                BisectorCapsEnabled = false,
+                LeaveOutCoveredLines = false
             };
             Assert.True(on.Compute(), $"{name} ON: {on.Status} {on.Error}");
             Assert.True(off.Compute(), $"{name} OFF: {off.Status} {off.Error}");

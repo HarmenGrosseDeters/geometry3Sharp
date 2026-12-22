@@ -207,11 +207,11 @@ public sealed class UsabilityTests
     public void SizeCorrection_ScalesAThinPartToTheSmallestSizeThatWorks()
     {
         DMesh3 plate = Box(0, 0, 0, 50, 50, 0.23);   // 0.4 / 0.23 * 50 = 86.96
-        Assert.Equal(new SizeCorrection.Result(true, "", 87), Try(plate, plate));
+        Assert.Equal(new SizeCorrection.Result(true, "", 87), Try(plate, plate)! with { Part = null });
         // in other units (0.05 units are read as 100 mm): 100 * 0.4 / 0.46 is less than 100, so nothing to do; half as thick needs twice the size
         DMesh3 small = Box(0, 0, 0, 0.05, 0.05, 0.00023), thinner = Box(0, 0, 0, 0.05, 0.05, 0.000115);
         Assert.Null(Try(small, small));
-        Assert.Equal(new SizeCorrection.Result(true, "", 174), Try(thinner, thinner));
+        Assert.Equal(new SizeCorrection.Result(true, "", 174), Try(thinner, thinner)! with { Part = null });
         // more than 200 mm needed: not corrected, the size is still told
         DMesh3 foil = Box(0, 0, 0, 50, 50, 0.0801);
         Assert.Equal(new SizeCorrection.Result(false, "too_thin", 250), Try(foil, foil));
@@ -222,7 +222,7 @@ public sealed class UsabilityTests
     {
         // 3 % of the area is 0.1 mm thick and may stay thin, the 12 % with 0.3 mm decide: 60 * 0.4 / 0.3 = 80 mm
         DMesh3 mixed = Append(Append(Box(0, 0, 0, 30, 30, 30), Box(40, 0, 0, 60, 20, 0.3)), Box(40, 25, 0, 50, 35, 0.1));
-        Assert.Equal(new SizeCorrection.Result(true, "", 81), Try(mixed, mixed));
+        Assert.Equal(new SizeCorrection.Result(true, "", 81), Try(mixed, mixed)! with { Part = null });
         // the shape limit is 0.4 mm of the scaled part: a side moved by 0.3 mm is kept at 50 mm, and moves 0.52 mm at 87 mm
         DMesh3 wall = Append(Box(0, 0, 0, 50, 50, 0.23), Box(0, 0, 5, 50, 50, 5.23));
         DMesh3 moved = Append(Box(0, 0, 0, 50, 50, 0.23), Box(0, 0, 5.3, 50, 50, 5.53));
@@ -283,6 +283,62 @@ public sealed class UsabilityTests
         PrintableCheck.Result r = Judge(part, thick);
         Assert.Equal(("", 1, 1), (r.Reason, r.Parts, r.Voids));
         Assert.Null(ThinWallCorrection.Thicken(part, 0.4, () => true));
+    }
+
+    [Fact]
+    public void ThinWallCorrection_StopsWhenTheShapeIsGone()
+    {
+        // walls of 0.02 mm at 6 mm have to grow by three times the way the shape may change by; at 60 mm the same way is allowed
+        static DMesh3 Comb(double size)
+        {
+            DMesh3 comb = Box(0, 0, 0, size, size, 0.02);
+            for (int i = 1; i <= 4; i++) comb = Append(comb, Box(0, 0, i * size / 5, size, size, i * size / 5 + 0.02));
+            return comb;
+        }
+        DMesh3 small = Comb(6), large = Comb(60);
+        DMesh3 smallGrown = ThinWallCorrection.Thicken(small, 0.4, () => false)!, largeGrown = ThinWallCorrection.Thicken(large, 0.4, () => false)!;
+        Assert.True(ThinWallCorrection.ShapeIsGone(small, small, smallGrown, 1));
+        Assert.False(ThinWallCorrection.ShapeIsGone(large, large, largeGrown, 1));
+
+        // less than 95 % of the input's surface, as the check itself measures it: a cube of 40 mm and a second part that is gone
+        static DMesh3 WithCube(double size) => Append(Box(0, 0, 0, 40, 40, 40), Box(60, 0, 0, 60 + size, size, size));
+        DMesh3 cube = Box(0, 0, 0, 40, 40, 40);
+        Assert.False(ThinWallCorrection.ShapeIsGone(WithCube(6), WithCube(6), cube, 1));     // 2 % of the surface
+        Assert.True(ThinWallCorrection.ShapeIsGone(WithCube(14), WithCube(14), cube, 1));    // 11 %
+        Assert.False(ThinWallCorrection.ShapeIsGone(WithCube(6), WithCube(14), cube, 1));   // only the first, cheap question says so
+
+        // the correction asks it: 9 mm, half of it 0.02 mm thick, which later rounds would only resolve into another shape
+        DMesh3 step = Box(0, 0, 0, 9, 9, 1);
+        foreach (int v in step.VertexIndices())
+        {
+            Vector3d p = step.GetVertex(v);
+            if (p.z > 0.5) step.SetVertex(v, new Vector3d(p.x, p.y, p.x < 4.5 ? 0.02 : 0.45));
+        }
+        Assert.Equal("not_resolved", ThinWallCorrection.Try(step, step, Judge(step, step), ["faces"])!.Reason);
+
+        // asked before each further round, and the answer ends it
+        DMesh3 plate = Box(0, 0, 0, 40, 40, 0.1);
+        int asked = 0;
+        Assert.NotNull(ThinWallCorrection.Thicken(plate, 0.4, () => false, _ => { asked++; return true; }));    // one round is enough: not asked
+        Assert.Equal(0, asked);
+        DMesh3 needsMore = NeedsTwoRounds();
+        Assert.NotNull(ThinWallCorrection.Thicken(needsMore, 0.4, () => false, _ => { asked++; return false; }));
+        Assert.InRange(asked, 1, 3);
+        asked = 0;
+        Assert.Null(ThinWallCorrection.Thicken(needsMore, 0.4, () => false, _ => { asked++; return true; }));
+        Assert.Equal(1, asked);
+    }
+
+    // a wedge with a thin edge, in few faces: a face takes the mean of its samples, so the first round leaves a part of it thin
+    private static DMesh3 NeedsTwoRounds()
+    {
+        DMesh3 m = Box(0, 0, 0, 40, 40, 1);
+        foreach (int v in m.VertexIndices())
+        {
+            Vector3d p = m.GetVertex(v);
+            if (p.z > 0.5) m.SetVertex(v, new Vector3d(p.x, p.y, p.x < 20 ? 0.02 : 0.6));
+        }
+        return m;
     }
 
     [Fact]
@@ -510,6 +566,18 @@ public sealed class UsabilityTests
         double[] both = VisibleSurface.Kept(well, body, [25, 0.1], strict: true);   // (what only the smaller tolerance misses is looked at too)
         Assert.Equal(1.0, both[0]);
         Assert.InRange(area - both[1] * area, 440, 500);
+    }
+
+    [Fact]
+    public void WrapCorrection_ReadsTheUnitFromTheFile()
+    {
+        // 299.9 units are mm; a skin of 300.3 alone would be read as an unlikely size, so as 100 mm
+        Assert.Equal(1.0, WrapCorrection.Unit(Box(0, 0, 0, 299.9, 40, 40), 0));
+        Assert.Equal(100 / 300.3, WrapCorrection.Unit(Box(0, 0, 0, 300.3, 40, 40), 0), 9);
+        Assert.Equal(25.4, WrapCorrection.Unit(Box(0, 0, 0, 2, 1, 1), 25.4));
+        // walls of 0.7 mm at the file's size; read as 100 mm they would have 0.23 mm and be too thin
+        WrapCorrection.Result r = WrapCorrection.Try(Box(0, 0, 0, 299.9, 3, 0.3));
+        Assert.Equal("", r.Reason);
     }
 
     [Fact]

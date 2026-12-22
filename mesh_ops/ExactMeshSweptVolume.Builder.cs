@@ -413,6 +413,7 @@ namespace g3
             string prepErr;
             if (!prepare_work_tool(ref workVerts, ref trisOrig, out toolWasResolved, out prepStatus, out prepErr))
                 return fail(prepStatus, prepErr);
+            untwist_poses(ref workVerts, trisOrig, ref workPath);
 
             DMesh3 res;
             bool booleanRoundingClean;
@@ -613,6 +614,7 @@ namespace g3
 
             Vector3d[] pathArr = dedupWaypoints.ToArray();
             int segCount = pathArr.Length - 1;
+            untwist_poses(ref worldVerts, trisOrig, ref pathArr);
             DMesh3 cycle;
             if (segCount == 0) {
                 if (MaxCycleEntries > 0 && trisOrig.Count > MaxCycleEntries) {
@@ -745,31 +747,20 @@ namespace g3
                 error = "sweep 2-cycle exceeded MaxCycleEntries (" + maxEntries + ")";
                 return null;
             }
-            var p0 = new Vector3d[nv];
-            var p1 = new Vector3d[nv];
-            Vector3d startOffset = path[segStart];
-            for (int i = 0; i < nv; ++i)
-                p0[i] = canon_pos(verts[i] + startOffset);
-
             bool trackGroups = TrackSegmentGroups;
             long capHint = maxEntries > 0 ? Math.Min(maxEntries, 1000000L) : 1000000L;
             int estVerts = (int)Math.Min((long)nv * ((long)steps + 1), capHint);
-            int estBalance = (int)Math.Min((long)nt * 4, capHint);
-            int estEntries = (int)Math.Min((long)nt * ((long)steps * 4 + 1), capHint);
+            int estBalance = (int)Math.Min((long)nt * 2, capHint);
+            int estEntries = (int)Math.Min((long)nt * ((long)steps + 1), capHint);
             var posMap = new Dictionary<ExactPosKey, int>(estVerts);
             var balance = new Dictionary<OrientedTriKey, int>(estBalance);
             var entries = new List<CycleTriEntry>(estEntries);
             int nextPosId = 0;
-            bool budgetExceeded = false;
+            // (MaxCycleEntries counts the start and the two ends and three walls of every front triangle, emitted or not)
+            long rawEntries = 0;
 
             void EmitTri(Vector3d va, Vector3d vb, Vector3d vc, int gid)
             {
-                if (budgetExceeded)
-                    return;
-                if (maxEntries > 0 && entries.Count >= maxEntries) {
-                    budgetExceeded = true;
-                    return;
-                }
                 var ka = new ExactPosKey(va);
                 int pa;
                 if (!posMap.TryGetValue(ka, out pa)) { pa = nextPosId++; posMap[ka] = pa; }
@@ -798,25 +789,43 @@ namespace g3
                 balance[key] = cur + sign;
             }
 
-            void EmitTet(Vector3d p, Vector3d q, Vector3d r, Vector3d s, int gid)
+            bool OverBudget(out SweepStatus st, out string err)
             {
-                // Precondition: ExactPredicates.Orient3d(p, q, r, s) > 0 (normal of (p,q,r) points toward s).
-                EmitTri(p, r, q, gid);
-                EmitTri(p, q, s, gid);
-                EmitTri(q, r, s, gid);
-                EmitTri(r, p, s, gid);
+                bool over = maxEntries > 0 && rawEntries > maxEntries;
+                st = over ? SweepStatus.BudgetExceeded : SweepStatus.Success;
+                err = over ? "sweep 2-cycle exceeded MaxCycleEntries (" + maxEntries + ")" : null;
+                return over;
             }
 
-            // Base solid M_{segStart}
+            // The undirected edges of the tool: side j of triangle t runs along edge edgeOf[3 t + j], from the smaller to the larger vertex or back.
+            var edgeOf = new int[3 * nt];
+            var edgeIds = new Dictionary<long, int>(3 * nt / 2 + 1, EdgeKeyComparer.Instance);
+            for (int h = 0; h < edgeOf.Length; ++h) {
+                int a = tris[h / 3][h % 3], b = tris[h / 3][(h + 1) % 3];
+                long key = ((long)Math.Min(a, b) << 32) | (uint)Math.Max(a, b);
+                if (edgeIds.TryGetValue(key, out edgeOf[h]) == false)
+                    edgeIds[key] = edgeOf[h] = edgeIds.Count;
+            }
+            var contour = new int[edgeIds.Count];       // per edge: the front triangles that run it upwards minus those that run it downwards
+
+            Vector3d[] Pose(int k, Vector3d[] into)
+            {
+                for (int i = 0; i < nv; ++i)
+                    into[i] = canon_pos(verts[i] + path[k]);
+                return into;
+            }
+
+            // The tool's boundary at the start, then for each segment the change of the boundary of the swept solid: the front triangles leave the
+            // start and arrive at the end, and walls stand on the contour, the edges between a front triangle and another one. What a segment adds
+            // at its end and the next one takes away again is not emitted.
+            Vector3d[] p0 = Pose(segStart, new Vector3d[nv]), p1 = Pose(segStart + 1, new Vector3d[nv]), p2 = new Vector3d[nv];
+            bool[] before = null, front = front_triangles(tris, p0, p1);
             int baseGroup = trackGroups ? segStart : 0;
             for (int ti = 0; ti < nt; ++ti) {
                 Index3i f = tris[ti];
-                EmitTri(p0[f.a], p0[f.b], p0[f.c], baseGroup);
-                if (budgetExceeded) {
-                    status = SweepStatus.BudgetExceeded;
-                    error = "sweep 2-cycle exceeded MaxCycleEntries (" + maxEntries + ")";
-                    return null;
-                }
+                rawEntries++;
+                if (front[ti] == false)
+                    EmitTri(p0[f.a], p0[f.b], p0[f.c], baseGroup);
             }
 
             for (int r = 0; r < steps; ++r) {
@@ -825,81 +834,50 @@ namespace g3
                     error = "cancelled";
                     return null;
                 }
-                Vector3d nextOffset = path[segStart + r + 1];
-                for (int i = 0; i < nv; ++i)
-                    p1[i] = canon_pos(verts[i] + nextOffset);
                 int gid = trackGroups ? (segStart + r + 1) : 0;
+                bool[] next = r + 1 < steps ? front_triangles(tris, p1, Pose(segStart + r + 2, p2)) : null;
+
+                for (int h = 0; h < edgeOf.Length; ++h)
+                    if (front[h / 3])
+                        contour[edgeOf[h]] += tris[h / 3][h % 3] < tris[h / 3][(h + 1) % 3] ? 1 : -1;
 
                 for (int ti = 0; ti < nt; ++ti) {
-                    Index3i f = tris[ti];
-                    int a = f.a, b = f.b, c = f.c;
-                    // Sort vertex indices canonically to u < v < w so shared edge walls pick identical diagonals.
-                    int u = a, v = b, w = c;
-                    if (u > v) { int tmp = u; u = v; v = tmp; }
-                    if (v > w) { int tmp = v; v = w; w = tmp; }
-                    if (u > v) { int tmp = u; u = v; v = tmp; }
-                    bool even = (a == u && b == v) || (b == u && c == v) || (c == u && a == v);
-
-                    Vector3d u0 = p0[u], v0 = p0[v], w0 = p0[w];
-                    Vector3d u1 = p1[u], v1 = p1[v], w1 = p1[w];
-
-                    if (even) {
-                        int s1 = ExactPredicates.Orient3d(u0, v0, w0, w1);
-                        int s2 = ExactPredicates.Orient3d(u0, v0, w1, v1);
-                        int s3 = ExactPredicates.Orient3d(u0, v1, w1, u1);
-                        if (s1 > 0 && s2 > 0 && s3 > 0) {
-                            // Bottom -f0 and top +f1
-                            EmitTri(u0, w0, v0, gid);
-                            EmitTri(u1, v1, w1, gid);
-                            // Side (u, v) diagonal (u0, v1)
-                            EmitTri(u0, v0, v1, gid);
-                            EmitTri(u0, v1, u1, gid);
-                            // Side (v, w) diagonal (v0, w1)
-                            EmitTri(v0, w0, w1, gid);
-                            EmitTri(v0, w1, v1, gid);
-                            // Side (w, u) diagonal (u0, w1)
-                            EmitTri(w0, u0, w1, gid);
-                            EmitTri(u0, u1, w1, gid);
+                    if (front[ti] == false)
+                        continue;
+                    // (the triangle from its smallest vertex on)
+                    int j0 = tris[ti].a < tris[ti].b ? (tris[ti].a < tris[ti].c ? 0 : 2) : (tris[ti].b < tris[ti].c ? 1 : 2);
+                    int a = tris[ti][j0], b = tris[ti][(j0 + 1) % 3], c = tris[ti][(j0 + 2) % 3];
+                    rawEntries += 8;
+                    if (r > 0 && before[ti] == false)
+                        EmitTri(p0[a], p0[c], p0[b], gid);
+                    if (next == null || next[ti] == false)
+                        EmitTri(p1[a], p1[b], p1[c], gid);
+                    for (int j = j0; j < j0 + 3; ++j) {
+                        int x = tris[ti][j % 3], y = tris[ti][(j + 1) % 3], e = edgeOf[3 * ti + j % 3], sign = x < y ? 1 : -1;
+                        if (contour[e] * sign <= 0)
+                            continue;
+                        contour[e] -= sign;
+                        // (the diagonal runs from the smaller vertex at the start to the larger one at the end)
+                        if (x < y) {
+                            EmitTri(p0[x], p0[y], p1[y], gid);
+                            EmitTri(p0[x], p1[y], p1[x], gid);
                         } else {
-                            // 1-ULP grazing shear fallback: emit only strictly positive tetrahedra.
-                            if (s1 > 0) EmitTet(u0, v0, w0, w1, gid);
-                            if (s2 > 0) EmitTet(u0, v0, w1, v1, gid);
-                            if (s3 > 0) EmitTet(u0, v1, w1, u1, gid);
-                        }
-                    } else {
-                        int s1 = ExactPredicates.Orient3d(u0, w0, v0, w1);
-                        int s2 = ExactPredicates.Orient3d(u0, w1, v0, v1);
-                        int s3 = ExactPredicates.Orient3d(u0, w1, v1, u1);
-                        if (s1 > 0 && s2 > 0 && s3 > 0) {
-                            // Bottom -f0 and top +f1
-                            EmitTri(u0, v0, w0, gid);
-                            EmitTri(u1, w1, v1, gid);
-                            // Side (u, w) diagonal (u0, w1)
-                            EmitTri(u0, w0, w1, gid);
-                            EmitTri(u0, w1, u1, gid);
-                            // Side (w, v) diagonal (v0, w1)
-                            EmitTri(w0, v0, w1, gid);
-                            EmitTri(v0, v1, w1, gid);
-                            // Side (v, u) diagonal (u0, v1)
-                            EmitTri(v0, u0, v1, gid);
-                            EmitTri(u0, u1, v1, gid);
-                        } else {
-                            // 1-ULP grazing shear fallback: emit only strictly positive tetrahedra.
-                            if (s1 > 0) EmitTet(u0, w0, v0, w1, gid);
-                            if (s2 > 0) EmitTet(u0, w1, v0, v1, gid);
-                            if (s3 > 0) EmitTet(u0, w1, v1, u1, gid);
+                            EmitTri(p0[x], p0[y], p1[x], gid);
+                            EmitTri(p0[y], p1[y], p1[x], gid);
                         }
                     }
-                    if (budgetExceeded) {
-                        status = SweepStatus.BudgetExceeded;
-                        error = "sweep 2-cycle exceeded MaxCycleEntries (" + maxEntries + ")";
+                    if (OverBudget(out status, out error))
                         return null;
-                    }
                 }
                 Vector3d[] swap = p0;
                 p0 = p1;
-                p1 = swap;
+                p1 = p2;
+                p2 = swap;
+                before = front;
+                front = next;
             }
+            if (OverBudget(out status, out error))
+                return null;
 
             var outMesh = new DMesh3();
             if (trackGroups)
@@ -919,8 +897,81 @@ namespace g3
                     kept++;
                 }
             }
-            cancelledPairs = (entries.Count - kept) / 2;
+            cancelledPairs = (int)Math.Min(int.MaxValue, (rawEntries - kept) / 2);
             return outMesh;
+        }
+
+        // The triangles that face the way from pose p to pose q: moved along, they enclose a slab with an inside. (The poses are translations of each
+        // other or at least not twisted, untwist_poses: one orientation decides.)
+        static bool[] front_triangles(List<Index3i> tris, Vector3d[] p, Vector3d[] q)
+        {
+            var front = new bool[tris.Count];
+            for (int i = 0; i < front.Length; ++i) {
+                Index3i t = tris[i];
+                front[i] = ExactPredicates.Orient3d(p[t.a], p[t.b], p[t.c], q[Math.Max(t.a, Math.Max(t.b, t.c))]) > 0;
+            }
+            return front;
+        }
+
+        // Did the rounding of the poses turn the ends and the walls of the slab of a triangle to different sides?
+        static bool is_twisted(Index3i t, Vector3d[] p, Vector3d[] q)
+        {
+            // (from the smallest vertex a on; the walls are cut from the smaller vertex at the start to the larger one at the end)
+            int a = t.a, b = t.b, c = t.c;
+            if (b < a && b < c) { a = t.b; b = t.c; c = t.a; }
+            else if (c < a && c < b) { a = t.c; b = t.a; c = t.b; }
+            int most = Math.Max(b, c), mid = Math.Min(b, c);
+            bool start = ExactPredicates.Orient3d(p[a], p[b], p[c], q[most]) > 0, end = ExactPredicates.Orient3d(q[a], q[c], q[b], p[a]) > 0;
+            bool wall = (b < c ? ExactPredicates.Orient3d(p[a], p[mid], q[most], q[mid]) : ExactPredicates.Orient3d(p[a], q[most], p[mid], q[mid])) > 0;
+            return start != end || start != wall;
+        }
+
+        // A pose v + p is rounded, so the poses of a triangle almost parallel to the way can be twisted by an ulp: then no choice of front triangles gives
+        // a boundary without folds. In that case the tool and the way are rounded to a grid, per axis, on which every v + p is a double: all poses are then
+        // exact translations of each other. The grid is the last bit of the largest pose; a pose moves by up to one step of it.
+        void untwist_poses(ref Vector3d[] verts, List<Index3i> tris, ref Vector3d[] path)
+        {
+            bool twisted = false;
+            var p = new Vector3d[verts.Length];
+            var q = new Vector3d[verts.Length];
+            for (int k = 0; k + 1 < path.Length && twisted == false && is_cancelled() == false; ++k) {
+                for (int i = 0; i < verts.Length; ++i) {
+                    p[i] = canon_pos(verts[i] + path[k]);
+                    q[i] = canon_pos(verts[i] + path[k + 1]);
+                }
+                for (int i = 0; i < tris.Count && twisted == false; ++i)
+                    twisted = is_twisted(tris[i], p, q);
+            }
+            if (twisted == false)
+                return;
+            verts = (Vector3d[])verts.Clone();
+            path = (Vector3d[])path.Clone();
+            for (int c = 0; c < 3; ++c) {
+                double mostVert = 0, mostPath = 0;
+                foreach (Vector3d v in verts) mostVert = Math.Max(mostVert, Math.Abs(v[c]));
+                foreach (Vector3d w in path) mostPath = Math.Max(mostPath, Math.Abs(w[c]));
+                double most = mostVert + mostPath;
+                if (most == 0)
+                    continue;
+                // (most < 2^e, and a sum of two multiples of 2^(e - 53) that is at most 2^e is a double)
+                int bit = exponent_above(most) - 53;
+                for (int i = 0; i < verts.Length; ++i) verts[i][c] = to_grid(verts[i][c], bit);
+                for (int i = 0; i < path.Length; ++i) path[i][c] = to_grid(path[i][c], bit);
+            }
+        }
+
+        // the nearest multiple of 2^bit (ties to even)
+        static double to_grid(double x, int bit)
+        {
+            if (bit < -1074)
+                return x;           // (every double is one)
+            return ExactPoint3.ScaleB(Math.Round(ExactPoint3.ScaleB(x, -bit)), bit);
+        }
+
+        // e with x < 2^e, for x > 0
+        static int exponent_above(double x)
+        {
+            return (int)((BitConverter.DoubleToInt64Bits(x) >> 52) & 0x7FF) - 1022;
         }
 
         struct CycleTriEntry
