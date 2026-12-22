@@ -351,6 +351,10 @@ static partial class Program
                 if (msValue >= 100.0)
                     parts.Add(i + "/" + kv.Key + "=" + msValue.ToString("F0", System.Globalization.CultureInfo.InvariantCulture));
             }
+        for (int i = 0; i < booleans.Count; ++i)
+            foreach (var kv in booleans[i].Counts)
+                if (kv.Value >= 100)
+                    parts.Add(i + "#" + kv.Key + "=" + kv.Value);
         return "calls=" + booleans.Count + " " + string.Join(" ", parts);
     }
 

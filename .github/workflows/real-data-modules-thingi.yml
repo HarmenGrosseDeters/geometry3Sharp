@@ -15,7 +15,7 @@ on:
         description: 'Ref of the library, the benchmark and the scripts'
         default: 'master'
       modules:
-        description: 'Comma list of geodesic, arap, biharmonic, holefill, tpms, remesh, contour, slice2d, alphawrap_frame, sweep'
+        description: 'Comma list of geodesic, arap, biharmonic, holefill, tpms, remesh, contour, slice2d, alphawrap_frame, sweep, convex'
         default: 'geodesic,arap,biharmonic,holefill,tpms'
       count:
         description: 'Models of the clean list in the seeded order (0: all up to max_tris)'
@@ -74,8 +74,8 @@ jobs:
           num("COUNT", 0, 5000); num("SHARDS", 1, 64); num("MAX_TRIS", 12, 1000000); num("TIMEOUT_S", 30, 900); num("BUDGET_S", 5, 300)
           if not re.fullmatch(r"([0-9]{1,8}(,[0-9]{1,8}){0,199})?", e["IDS"]):
               sys.exit("ids must be a comma list of model ids (at most 200)")
-          if not re.fullmatch(r"(geodesic|arap|biharmonic|holefill|tpms|remesh|contour|slice2d|alphawrap_frame|sweep)(,(geodesic|arap|biharmonic|holefill|tpms|remesh|contour|slice2d|alphawrap_frame|sweep)){0,7}", e["MODULES"]):
-              sys.exit("modules must be a comma list of geodesic, arap, biharmonic, holefill, tpms, remesh, contour, slice2d, alphawrap_frame, sweep")
+          if not re.fullmatch(r"(geodesic|arap|biharmonic|holefill|tpms|remesh|contour|slice2d|alphawrap_frame|sweep|convex)(,(geodesic|arap|biharmonic|holefill|tpms|remesh|contour|slice2d|alphawrap_frame|sweep|convex)){0,7}", e["MODULES"]):
+              sys.exit("modules must be a comma list of geodesic, arap, biharmonic, holefill, tpms, remesh, contour, slice2d, alphawrap_frame, sweep, convex")
           with open(e["GITHUB_OUTPUT"], "a") as f:
               f.write("shards=" + json.dumps(list(range(int(e["SHARDS"])))) + "\n")
           PY
@@ -119,6 +119,12 @@ jobs:
           git rev-parse HEAD
           dotnet benchmarks/RealDataModulesThingi/bin/Release/net10.0/RealDataModulesThingi.dll canary-cube sweep 60 | tee canary.json
           grep -q '"vol_out":3,' canary.json && grep -q '"verdict":"ok"' canary.json
+      - name: Convex canary (an L-shaped prism gives two hulls)
+        if: contains(inputs.modules, 'convex') && matrix.shard == 0
+        run: |
+          git rev-parse HEAD
+          dotnet benchmarks/RealDataModulesThingi/bin/Release/net10.0/RealDataModulesThingi.dll canary-lbracket convex 60 | tee canary.json
+          grep -q '"hulls":2,' canary.json && grep -q '"convex_status":"Success"' canary.json
 
       - name: Run the cases (every row is printed to the log)
         env:

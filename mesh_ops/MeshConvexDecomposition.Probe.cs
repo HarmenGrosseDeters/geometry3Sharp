@@ -777,6 +777,9 @@ namespace gs
         /// is a lower bound strictly greater than <paramref name="maxCutoff"/> and <see cref="ProbeConcavityResult.BoundaryHausdorff"/>
         /// is a partial lower bound (possibly <c>0.0</c>), not the full distance.
         /// </summary>
+        // measurement branch only (not for master)
+        internal static Action<IReadOnlyList<Vector3d>, long> ProbeHullHook;
+
         internal static ProbeConcavityResult ComputeProbeConcavity(
             ProbePiece piece,
             double volumeWeight,
@@ -795,7 +798,10 @@ namespace gs
                         hullInput = pruned;
                 }
                 hull = new ConvexHull3(hullInput) { BuildMesh = false, MergeCoplanarFaces = true };
-                if (!hull.Compute())
+                long hookStart = System.Diagnostics.Stopwatch.GetTimestamp();
+                bool hullOk = hull.Compute();
+                ProbeHullHook?.Invoke(hullInput, System.Diagnostics.Stopwatch.GetTimestamp() - hookStart);
+                if (!hullOk)
                     return new ProbeConcavityResult(
                         double.PositiveInfinity, double.PositiveInfinity, double.PositiveInfinity,
                         piece.Volume, piece.Volume);
