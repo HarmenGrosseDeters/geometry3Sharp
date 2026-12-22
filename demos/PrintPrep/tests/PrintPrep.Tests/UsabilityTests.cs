@@ -269,6 +269,20 @@ public sealed class UsabilityTests
         Assert.True(PrintableCheck.Thickness(plate, [0.4]).Shares[0] > 0.99);
     }
 
+    [Fact]
+    public void FarDebris_WidensTheRegisteredToleranceOnly()
+    {
+        // a cube without its lid and a tiny triangle 3000 mm away: 1 % of that diagonal is 30 mm, enough to call the new lid "near the input"
+        DMesh3 cube = Box(0, 0, 0, 40, 40, 40), open = new DMesh3(cube);
+        foreach (int t in open.TriangleIndices().Where(t => open.GetTriNormal(t).z > 0.9).ToArray()) open.RemoveTriangle(t);
+        Assert.Equal("large_cap", Judge(open, cube).Reason);
+        int a = open.AppendVertex(new Vector3d(3000, 0, 0)), b = open.AppendVertex(new Vector3d(3000.01, 0, 0)), c = open.AppendVertex(new Vector3d(3000, 0.01, 0));
+        open.AppendTriangle(a, b, c);
+        PrintableCheck.Result r = Judge(open, cube);
+        Assert.Equal((true, false), (r.Printable, r.ShapeKeptAtResultSize));
+        Assert.True(Judge(cube, cube).ShapeKeptAtResultSize);
+    }
+
     private static T InTempFile<T>(string name, string? text, Func<string, T> use)
     {
         string dir = Directory.CreateTempSubdirectory("printprep").FullName;

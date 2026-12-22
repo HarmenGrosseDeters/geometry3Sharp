@@ -32,7 +32,7 @@ class PrintableSectionTests(unittest.TestCase):
 
     def test_stricter_readings_only_take_models_away(self):
         text = census.printable_section([row(1, thin_feature=True), row(2, thin_feature=False, parts_off_bed=1), row(3, False, "load", thin_feature=False)], [])
-        self.assertIn("more than 2 mm from thick material): 1 / 3", text)
+        self.assertIn("on a large part, from thick material): 1 / 3", text)
         self.assertIn("(they need supports): 1 / 3", text)
         self.assertIn("solid part: 2 / 3", text)
 

@@ -33,7 +33,8 @@ public static class PrintableCheck
 
     public sealed record Result(
         bool Printable, string Reason, double InputKept, double InputKeptFine, double InputMaxDistance, double ResultNearInput, bool OpenInput,
-        double ThinArea, double ThinArea100, double ThinArea200, double SizeMm, bool Rescaled, int Parts, int PartsOffBed, int Voids, double Seconds, double ThinReachMm, bool ThinFeature);
+        double ThinArea, double ThinArea100, double ThinArea200, double SizeMm, bool Rescaled, int Parts, int PartsOffBed, int Voids, double Seconds, double ThinReachMm, bool ThinFeature,
+        double InputDiagonal, double ResultDiagonal, bool ShapeKeptAtResultSize);
 
     /// <summary>Why a file does not count ("empty", "flat"), or "" if it does.</summary>
     public static string LeftOut(DMesh3 input)
@@ -55,10 +56,12 @@ public static class PrintableCheck
         // the bed is the lowest point of the file; a part that starts higher than a layer needs supports
         int offBed = shells.Count(c => c.volume > 0 && c.tris.Min(t => repaired.GetTriBounds(t).Min.z) > b.Min.z + 0.2 * extent / sizeMm);
         double kept = double.NaN, keptFine = double.NaN, maxDistance = double.NaN, near = double.NaN, thin = double.NaN, thin100 = double.NaN, thin200 = double.NaN, reachMm = double.NaN;
-        bool thinFeature = false;
+        bool thinFeature = false, atResultSize = false;
+        double inputDiagonal = input.GetBounds().DiagonalLength;
         Result Done(string reason) =>
             new(reason == "", reason, kept, keptFine, maxDistance, near, open, thin, thin100, thin200, sizeMm, rescaled,
-                shells.Count(c => c.volume > 0), offBed, shells.Count(c => c.volume < 0), sw.Elapsed.TotalSeconds, reachMm, thinFeature);
+                shells.Count(c => c.volume > 0), offBed, shells.Count(c => c.volume < 0), sw.Elapsed.TotalSeconds, reachMm, thinFeature,
+                inputDiagonal, b.DiagonalLength, atResultSize);
 
         CleanlinessCheckResult clean = MeshCleanlinessOracle.Check(repaired);
         if (!clean.Clean) return Done("not_clean");
@@ -72,15 +75,19 @@ public static class PrintableCheck
         // the outer surface needs a reference whose parts are oriented outward (as in benchmarks/RepairFidelityThingi)
         var reference = new DMesh3(input);
         new MeshRepairOrientation(reference).OrientComponents();
-        double size = MeshFidelityMetrics.SizeOf(reference, out _), diag = input.GetBounds().DiagonalLength;
+        double size = MeshFidelityMetrics.SizeOf(reference, out _), diag = inputDiagonal;
+        // the second reading: debris far from the part, which the repair drops, makes the input's diagonal and with it the tolerance large
+        double smaller = Math.Min(diag, b.DiagonalLength);
         var f = new MeshFidelityMetrics(reference, repaired)
         {
-            RelativeThresholds = [ShapeTolerance * diag / size, Math.Min(ShapeTolerance * diag, nozzle) / size],
+            RelativeThresholds = [ShapeTolerance * diag / size, Math.Min(ShapeTolerance * diag, nozzle) / size,
+                ShapeTolerance * smaller / size, Math.Min(ShapeTolerance * smaller, nozzle) / size],
             SurfaceSamples = 20000, EdgeSamples = 1, VolumeSamples = 0, Curvature = false,
             CancelF = () => sw.Elapsed.TotalSeconds > budgetSeconds
         };
         if (!f.Compute()) return Done("shape_not_measured");
         (kept, keptFine, near) = (f.OuterRecall[0], f.OuterRecall[1], f.Precision[0]);
+        atResultSize = f.OuterRecall[2] >= MinInputKept && f.OuterRecall[3] >= MinInputKeptFine && f.Precision[2] >= MinResultNearInput;
         maxDistance = f.OuterMaxDistanceReferenceToMesh * size / diag;
 
         // an input without any outer surface (every sheet doubled) has nothing that could be compared: not proven, so not printable

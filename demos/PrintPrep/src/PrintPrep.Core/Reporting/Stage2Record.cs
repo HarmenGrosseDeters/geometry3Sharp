@@ -213,6 +213,16 @@ public sealed class Stage2Record
     [JsonPropertyName("thin_area_solid_200mm")]
     public double? ThinAreaSolid200 { get; set; }
 
+    [JsonPropertyName("input_diagonal")]
+    public double? InputDiagonal { get; set; }
+
+    [JsonPropertyName("result_diagonal")]
+    public double? ResultDiagonal { get; set; }
+
+    // the shape limits hold also with 1 % of the smaller of the two diagonals
+    [JsonPropertyName("shape_kept_at_result_size")]
+    public bool ShapeKeptAtResultSize { get; set; }
+
     // a second, stricter reading (#3248, amendment 3): printable, and no thin wire, leg or wall patch that the 5 % of area lets through
     [JsonPropertyName("thin_reach_mm")]
     public double? ThinReachMm { get; set; }

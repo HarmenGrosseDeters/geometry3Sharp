@@ -65,8 +65,10 @@ def printable_section(records, missing):
     solid_only = bool(counted) and all(r.get("overall") in ("Skip", "Fail", "Timeout", "Exception") and r.get("cavities") is None for r in counted)
     out = ["## Printable", "",
            f"- **A, printable as a solid part: {rate(len(a), n)}**",
-           *([f"- A without any thin feature (wire, leg or wall patch below 0.4 mm that reaches more than 2 mm from thick material): {rate(sum(1 for r in a if not r['thin_feature']), n)}"]
+           *([f"- A without any thin feature (wire, leg or wall patch below 0.4 mm that reaches more than 2 mm, or 3 sample distances on a large part, from thick material): {rate(sum(1 for r in a if not r['thin_feature']), n)}"]
              if any("thin_feature" in r for r in counted) else []),
+           *([f"- A with the shape tolerance from the smaller of the input's and the result's diagonal (debris far away widens the input's): {rate(sum(1 for r in a if r['shape_kept_at_result_size']), n)}"]
+             if any("shape_kept_at_result_size" in r for r in counted) else []),
            f"- A without models that have a part off the bed (they need supports): {rate(sum(1 for r in a if not r.get('parts_off_bed')), n)}",
            *([] if solid_only else [f"- B, whole chain `Pass` (hollow, drain holes, toolpaths): {rate(b['Pass'], n)}; `Pass:ReducedWall` beside it: {b['Pass:ReducedWall']}"]),
            f"- Left out: {len(left)} (" + (", ".join(f"{k} {v}" for k, v in sorted(Counter(r["left_out"] for r in left).items())) or "none") + ("; IDs " + ", ".join(r["model_id"] for r in left[:20]) if left else "") + f"); A over all files: {rate(len(a), n + len(left))}",
