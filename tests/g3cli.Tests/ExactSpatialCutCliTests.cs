@@ -67,6 +67,21 @@ namespace g3cli.Tests
         }
 
         [Fact]
+        public void PlaneCut_CapsOnEachOther_AreAWarning()
+        {
+            // inside-out shells, one in the other: their caps overlap
+            string input = m.Path_("pc_caps.obj");
+            DMesh3 body = StandardMeshReader.ReadMesh(WriteBox("pc_caps_outer.obj", new Vector3d(0, 0, 0), new Vector3d(3, 3, 3)));
+            MeshEditor.Append(body, StandardMeshReader.ReadMesh(WriteBox("pc_caps_inner.obj", new Vector3d(1, 1, 1), new Vector3d(2, 2, 2))));
+            body.ReverseOrientation();
+            StandardMeshWriter.WriteMesh(input, body, WriteOptions.Defaults);
+            var (exit, r) = Run("plane_cut", input, m.Path_("pc_caps_out.obj"), "--origin", "0,0,1.5", "--normal", "0,0,1");
+            Assert.Equal(0, exit);
+            Assert.False(B(r["holes_filled"]));
+            Assert.Contains(r["warnings"].AsArray(), w => S(w).Contains("a cap is degenerate or crosses"));
+        }
+
+        [Fact]
         public void Partition_TwoOverlappingBoxes_ExportsMaterialMeshes()
         {
             string a = WriteBox("pt_a.obj", new Vector3d(0, 0, 0), new Vector3d(2, 2, 2));

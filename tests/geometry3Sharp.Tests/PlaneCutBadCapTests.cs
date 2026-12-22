@@ -1,0 +1,138 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using g3;
+using gs;
+using Xunit;
+
+namespace geometry3Sharp.Tests
+{
+    // #3366: FillHoles returned true with a cap that crosses the mesh or another cap
+    public class PlaneCutBadCapTests
+    {
+        static DMesh3 Box(double x0, double y0, double z0, double x1, double y1, double z1, bool inward = false)
+        {
+            var min = new Vector3d(x0, y0, z0);
+            var max = new Vector3d(x1, y1, z1);
+            DMesh3 mesh = new TrivialBox3Generator() { Box = new Box3d(0.5 * (min + max), 0.5 * (max - min)), NoSharedVertices = false }.Generate().MakeDMesh();
+            if (inward)
+                mesh.ReverseOrientation();
+            return mesh;
+        }
+
+        static DMesh3 Join(params DMesh3[] parts)
+        {
+            var mesh = new DMesh3();
+            foreach (DMesh3 part in parts)
+                MeshEditor.Append(mesh, part);
+            return mesh;
+        }
+
+        static bool Fill(DMesh3 mesh, Vector3d origin, Vector3d normal, out MeshPlaneCut cut)
+        {
+            cut = new MeshPlaneCut(mesh, origin, normal);
+            Assert.True(cut.Cut());
+            Assert.False(cut.CutLoopsFailed);
+            return cut.FillHoles();
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void CapsOfNestedShellsThatFaceTheSameWay_AreReported(string frame)
+        {
+            Similarity s = Similarity.ByName(frame);
+            foreach (double up in new[] { 1.0, -1.0 }) {
+                DMesh3 mesh = Invariance.Transformed(Join(Box(0, 0, 0, 3, 3, 3), Box(1, 1, 1, 2, 2, 2)), s);
+                Assert.False(Fill(mesh, s.Apply(new Vector3d(0, 0, 1.4)), up * s.ApplyDirection(Vector3d.AxisZ), out MeshPlaneCut cut));
+                Assert.True(cut.CapNotClean);
+                // the caps are there, only reported
+                Assert.True(mesh.IsClosed());
+                Assert.All(cut.LoopFillTriangles, t => Assert.NotEmpty(t));
+                // (at UTM coordinates the caps are a rounding apart, and the triangles do not cross)
+                if (s.IsExact)
+                    Assert.Equal("self-intersections", MeshRobustRepair.NotCleanReason(mesh));
+            }
+        }
+
+        [Fact]
+        public void CapThatCrossesAWall_IsReported()
+        {
+            // two boxes that cross each other in the plane
+            DMesh3 mesh = Join(Box(0, 0, 0, 2, 2, 2), Box(1, 1, 0.5, 3, 3, 2.5));
+            Assert.False(Fill(mesh, new Vector3d(0, 0, 1), Vector3d.AxisZ, out MeshPlaneCut cut));
+            Assert.True(cut.CapNotClean);
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void RightCaps_AreNotReported(string frame)
+        {
+            Similarity s = Similarity.ByName(frame);
+            var solids = new Dictionary<string, DMesh3>() {
+                { "box", Box(0, 0, 0, 3, 3, 3) },
+                { "hollow", Join(Box(0, 0, 0, 3, 3, 3), Box(1, 1, 1, 2, 2, 2, inward: true)) },
+                { "solid in a hollow", Join(Box(0, 0, 0, 5, 5, 5), Box(1, 1, 1, 4, 4, 4, inward: true), Box(2, 1.2, 1.2, 3, 2.8, 2.8)) },
+                { "two parts", Join(Box(0, 0, 0, 1, 1, 3), Box(2, 0, 0, 3, 1, 3)) }
+            };
+            foreach (var solid in solids) {
+                foreach (Vector3d normal in new[] { Vector3d.AxisZ, -Vector3d.AxisZ, new Vector3d(1, 2, 3).Normalized }) {
+                    DMesh3 mesh = Invariance.Transformed(solid.Value, s);
+                    Assert.True(Fill(mesh, s.Apply(new Vector3d(1.5, 1.5, 1.4)), s.ApplyDirection(normal), out MeshPlaneCut cut), solid.Key);
+                    Assert.False(cut.CapNotClean);
+                    Assert.Equal("", MeshRobustRepair.NotCleanReason(mesh));
+                }
+            }
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void PartsThatOnlyTouch_AreNotReported(string frame)
+        {
+            // side by side, of equal and of different size, and in a corner: the caps touch along an edge without sharing vertices
+            Similarity s = Similarity.ByName(frame);
+            DMesh3[] others = { Box(1, 0, 0, 2, 1, 2), Box(1, 0.2, 0, 1.3, 0.7, 2), Box(1, -1, 0, 4, 3, 2), Box(1, 1, 0, 2, 2, 2) };
+            foreach (DMesh3 other in others) {
+                foreach (Vector3d normal in new[] { Vector3d.AxisZ, new Vector3d(0.1, 0.2, 1).Normalized }) {
+                    DMesh3 mesh = Invariance.Transformed(Join(Box(0, 0, 0, 1, 1, 2), other), s);
+                    Assert.True(Fill(mesh, s.Apply(new Vector3d(0, 0, 0.7)), s.ApplyDirection(normal), out MeshPlaneCut cut));
+                    Assert.False(cut.CapNotClean);
+                }
+            }
+        }
+
+        [Fact]
+        public void DefectAwayFromTheCap_IsNotReported()
+        {
+            // two boxes that cross below the plane; the plane meets the first alone
+            DMesh3 mesh = Join(Box(0, 0, 0, 2, 2, 4), Box(1, 1, 0, 3, 3, 1));
+            Assert.True(Fill(mesh, new Vector3d(0, 0, 2), Vector3d.AxisZ, out MeshPlaneCut cut));
+            Assert.False(cut.CapNotClean);
+            Assert.Equal("self-intersections", MeshRobustRepair.NotCleanReason(mesh));
+        }
+
+        [Fact]
+        public void DegenerateCap_IsReported()
+        {
+            // a needle of width 1e-7 beside a box of size 1: its cap is below the degenerate area
+            DMesh3 mesh = Join(Box(0, 0, 0, 1, 1, 1), Box(2, 0, 0, 2 + 1e-7, 1e-7, 1));
+            var cut = new MeshPlaneCut(mesh, new Vector3d(0, 0, 0.5), Vector3d.AxisZ) { CollapseDegenerateEdgesOnCut = false };
+            Assert.True(cut.Cut());
+            Assert.False(cut.FillHoles());
+            Assert.True(cut.CapNotClean);
+        }
+
+        [Fact]
+        public void SecondCutOnOneInstance_IsCheckedAnew()
+        {
+            var cut = new MeshPlaneCut(Join(Box(1, 1, 1, 2, 2, 2), Box(0, 0, 0, 3, 3, 3)), new Vector3d(0, 0, 1.4), Vector3d.AxisZ);
+            Assert.True(cut.Cut());
+            Assert.False(cut.FillHoles());
+            // below the inner shell: one loop
+            cut.Mesh = Join(Box(0, 0, 0, 3, 3, 3), Box(1, 1, 1, 2, 2, 2));
+            cut.PlaneOrigin = new Vector3d(0, 0, 0.5);
+            Assert.True(cut.Cut());
+            Assert.True(cut.FillHoles());
+            Assert.False(cut.CapNotClean);
+        }
+    }
+}

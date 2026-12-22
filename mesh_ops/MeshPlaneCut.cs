@@ -79,6 +79,13 @@ namespace g3
 		public List<int[]> LoopFillTriangles;
 
 		/// <summary>
+		/// after FillHoles(): a triangle of a cap is degenerate (as in MeshRobustRepair.NotCleanReason) or crosses another triangle of Mesh, eg the
+		/// caps of nested shells that face the same way. FillHoles() then returns false; the caps stay in Mesh. Only the caps are checked, not the
+		/// rest of the cut mesh: use MeshRobustRepair.NotCleanReason for that
+		/// </summary>
+		public bool CapNotClean { get; private set; }
+
+		/// <summary>
 		/// Cut mesh with the plane through origin with the given normal (any direction; the side the normal
 		/// points to is removed). Call Cut() to run.
 		/// </summary>
@@ -464,7 +471,7 @@ namespace g3
 		/// holes are filled together. The triangles of such a fill are in the LoopFillTriangles entry of the outer loop (the
 		/// holes' entries are empty). Where it fails (eg a section that crosses itself), and for nested loops of equal
 		/// orientation, the loops get fans. CutSpans are not filled. Returns false if any loop could not be filled (see
-		/// LoopFillTriangles).
+		/// LoopFillTriangles), or if a cap is degenerate or crosses the mesh or another cap (see CapNotClean).
 		/// </summary>
 		public bool FillHoles(int constantGroupID = -1)
 		{
@@ -475,6 +482,10 @@ namespace g3
 			List<int>[] groups = find_planar_groups(polys);
 			var planar = new int[n][];
 			var tried = new bool[n];
+
+			CapNotClean = false;
+			for (int i = 0; i < n && !CapNotClean; ++i)
+				CapNotClean = overlapping != null && overlapping[i] >= 0 && reaches_into(polys[i], polys[overlapping[i]]);
 
 			fill_diagonal = double.NaN;
 			if (groups != null) {
@@ -511,9 +522,103 @@ namespace g3
 				}
 			}
 
-			return bAllOk;
+			CapNotClean = CapNotClean || has_bad_cap();
+			return bAllOk && !CapNotClean;
 
 		} // FillHoles
+
+
+		// by loop, a loop around it with the same orientation (-1: none), set by find_planar_groups(): their caps lie on each other, up to rounding,
+		// which can leave a gap between them that no crossing test sees
+		int[] overlapping;
+
+		// in units of about the size of the section (reaches_into) or of a triangle (has_bad_cap): less than this is a touch
+		const double TouchTol = 1e-6;
+
+		// a corner or the middle of an edge of poly is inside outer, not only at its boundary
+		static bool reaches_into(Polygon2d poly, Polygon2d outer)
+		{
+			for (int i = 0; i < 2 * poly.VertexCount; ++i) {
+				Vector2d a = poly[i / 2], p = i % 2 == 0 ? a : 0.5 * (a + poly[(i / 2 + 1) % poly.VertexCount]);
+				if (!outer.Contains(p))
+					continue;
+				double min = double.MaxValue;
+				for (int j = 0; j < outer.VertexCount; ++j)
+					min = Math.Min(min, new Segment2d(outer[j], outer[(j + 1) % outer.VertexCount]).DistanceSquared(p));
+				if (min > TouchTol * TouchTol)
+					return true;
+			}
+			return false;
+		}
+
+		// a cap triangle below the degenerate area, or that crosses another triangle. Parts that touch do not count, eg two boxes side by side: a pair
+		// must also intersect with the cap triangle shrunk by TouchTol. Only triangles that reach the caps' range of distances from the plane can cross
+		// a cap, so the others are left out
+		bool has_bad_cap()
+		{
+			var cap = new HashSet<int>();
+			foreach (int[] tids in LoopFillTriangles)
+				if (tids != null)
+					cap.UnionWith(tids);
+			if (cap.Count == 0)
+				return false;
+			AxisAlignedBox3d bounds = gs.MeshRepairMetrics.TriangleBounds(Mesh);
+			double diag = relative_to_diagonal(bounds, 1);
+			if (!(diag > 0 && diag <= double.MaxValue))
+				return false;
+			Vector3d normal = PlaneNormal.Normalized;
+			double Height(int vid) => (Mesh.GetVertex(vid) - PlaneOrigin).Dot(normal);
+			Interval1d range = Interval1d.Empty;
+			foreach (int tid in cap) {
+				Index3i t = Mesh.GetTriangle(tid);
+				if (!(scaled_area_vector(t.a, t.b, t.c, diag).Length >= SliverArea))      // (also a corner that is not finite)
+					return true;
+				for (int j = 0; j < 3; ++j)
+					range.Contain(Height(t[j]));
+			}
+			double margin = 32 * MathUtil.Epsilon * Math.Max(PlaneOrigin.MaxAbs, Math.Max(bounds.Min.MaxAbs, bounds.Max.MaxAbs));
+
+			var near = new DMesh3();
+			var vertex = new Dictionary<int, int>();
+			var nearCap = new HashSet<int>();
+			foreach (int tid in Mesh.TriangleIndices()) {
+				Index3i t = Mesh.GetTriangle(tid);
+				double a = Height(t.a), b = Height(t.b), c = Height(t.c);
+				if (double.IsNaN(a + b + c) || double.IsInfinity(a + b + c))      // (the exact tests need finite corners)
+					continue;
+				if (Math.Min(a, Math.Min(b, c)) > range.b + margin || Math.Max(a, Math.Max(b, c)) < range.a - margin)
+					continue;
+				for (int j = 0; j < 3; ++j) {
+					if (!vertex.TryGetValue(t[j], out int v))
+						vertex.Add(t[j], v = near.AppendVertex(Mesh.GetVertex(t[j])));
+					t[j] = v;
+				}
+				int added = near.AppendTriangle(t);
+				if (cap.Contains(tid))
+					nearCap.Add(added);
+			}
+			Triangle3d Corners(int tid, bool shrink)
+			{
+				var t = new Triangle3d();
+				near.GetTriVertices(tid, ref t.V0, ref t.V1, ref t.V2);
+				if (shrink) {
+					Vector3d u = t.V1 - t.V0, v = t.V2 - t.V0, o = t.V0;
+					t.V0 = o + TouchTol * (u + v);
+					t.V1 = o + (1 - 2 * TouchTol) * u + TouchTol * v;
+					t.V2 = o + TouchTol * u + (1 - 2 * TouchTol) * v;
+				}
+				return t;
+			}
+			foreach (Index2i pair in gs.MeshRepairMetrics.SelfIntersectionPairs(near)) {
+				bool capA = nearCap.Contains(pair.a), capB = nearCap.Contains(pair.b);
+				if (!capA && !capB)
+					continue;
+				Triangle3d a = Corners(pair.a, capA), b = Corners(pair.b, capB);
+				if (ExactTriangleIntersection.Intersects(ref a, ref b))
+					return true;
+			}
+			return false;
+		}
 
 
 		// the diagonal of the mesh bounds, set by FillHoles() before the planar fills
@@ -637,10 +742,19 @@ namespace g3
 				}
 			}
 			// a solid with a hole has loops of opposite orientation; equal ones are overlapping or nested shells, left as fans
+			overlapping = null;
 			for (int i = 0; i < n; ++i) {
-				if (parent[i] >= 0 && (area[i] > 0) == (area[parent[i]] > 0))
-					return null;
+				if (parent[i] >= 0 && (area[i] > 0) == (area[parent[i]] > 0)) {
+					if (overlapping == null) {
+						overlapping = new int[n];
+						for (int j = 0; j < n; ++j)
+							overlapping[j] = -1;
+					}
+					overlapping[i] = parent[i];
+				}
 			}
+			if (overlapping != null)
+				return null;
 
 			var holes = new List<int>[n];
 			for (int i = 0; i < n; ++i) {

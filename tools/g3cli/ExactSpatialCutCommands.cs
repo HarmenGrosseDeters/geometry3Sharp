@@ -119,7 +119,8 @@ namespace g3cli
                 if (args.Bool("fill_holes")) {
                     filled = cut.FillHoles();
                     if (!filled)
-                        warnings.Add("plane_cut: FillHoles did not close all cut loops");
+                        warnings.Add(cut.CapNotClean ? "plane_cut: a cap is degenerate or crosses the mesh (the shells of the input cross, or lie inside each other facing the same way)"
+                            : "plane_cut: FillHoles did not close all cut loops");
                 }
                 if (mesh.TriangleCount == 0)
                     throw new CommandException(ResultCodes.EmptyMesh, "plane_cut removed all triangles");
