@@ -176,8 +176,8 @@ namespace g3
             ulong ends = 0;
             int first = coverStart[c], n = Math.Min(64, coverStart[c + 1] - first);
             for (int k = 0; k < n; ++k) {
-                double[] pa = Triangles[coverTris[first + k]].PlaneApprox;
-                double e0, e1, e2, v0 = plane_value(pa, 0, a, err, out e0), v1 = plane_value(pa, 0, b, err, out e1), v2 = plane_value(pa, 0, d, err, out e2);
+                int o = 4 * (first + k);
+                double e0, e1, e2, v0 = plane_value(coverApprox, o, a, err, out e0), v1 = plane_value(coverApprox, o, b, err, out e1), v2 = plane_value(coverApprox, o, d, err, out e2);
                 if (v0 > e0 || v1 > e1 || v2 > e2 || (v0 < -e0 && v1 < -e1 && v2 < -e2))
                     continue;
                 if (coverPlane[first + k] != CanonicalPlane(4 * ti) && side_of(ti, coverTris[first + k]) < 0)
@@ -192,8 +192,7 @@ namespace g3
         {
             int result = 1;
             for (int k = coverStart[c]; k < coverStart[c + 1]; ++k) {
-                double[] pa = Triangles[coverTris[k]].PlaneApprox;
-                double e0, e1, e2, v0 = plane_value(pa, 0, x0, err, out e0), v1 = plane_value(pa, 0, x1, err, out e1), v2 = plane_value(pa, 0, x2, err, out e2);
+                double e0, e1, e2, v0 = plane_value(coverApprox, 4 * k, x0, err, out e0), v1 = plane_value(coverApprox, 4 * k, x1, err, out e1), v2 = plane_value(coverApprox, 4 * k, x2, err, out e2);
                 bool in0 = v0 < -e0, in1 = v1 < -e1, in2 = v2 < -e2;
                 if (in0 && in1 && in2)
                     continue;

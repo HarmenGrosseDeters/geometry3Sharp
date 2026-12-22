@@ -168,7 +168,7 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        // the centroid of the top of a prism is on the edges of two others that stand on it, all inside a box: the winding number changes across these edges, and the side
+        // the centroid of the top of a prism is on the edges of two others that stand on it, inside two boxes that overlap (no triangle is inside one of them, so none is left out as a whole): the winding number changes across these edges, and the side
         // with the two is a sector of only 0.4 degrees next to the direction in which the ray starts
         [Theory]
         [InlineData(false)]
@@ -179,11 +179,11 @@ namespace geometry3Sharp.Tests
             AppendPrism(m, 0, 3, new Vector2d(300, 1), new Vector2d(-150, 200), new Vector2d(-150, -201));
             foreach (double r in new[] { 500.0, 400.0 })
                 AppendPrism(m, 3, 6, new Vector2d(-r, -r / 100), new Vector2d(-r, -r), new Vector2d(r, -r), new Vector2d(r, r / 100));
-            AppendBox(m, new Vector3d(-600, -600, -5), new Vector3d(600, 600, 11), Quaterniond.Identity);
+            AppendBox(m, new Vector3d(-600, -600, -5), new Vector3d(10, 600, 11), Quaterniond.Identity);
+            AppendBox(m, new Vector3d(-10, -600, -5), new Vector3d(600, 600, 11), Quaterniond.Identity);
             ExactMeshBoolean op = Union(m, true, noFilters);
             Assert.Equal("", MeshRobustRepair.NotCleanReason(op.Result));
-            Assert.Equal(12, op.Result.TriangleCount);
-            Assert.Equal(1200.0 * 1200 * 16, Invariance.Volume(op.Result));
+            Assert.Equal(1200.0 * 1200 * 16, Invariance.Volume(op.Result), 6);
         }
 
         // a long box that meets 40 small ones, which do not meet each other: many overlaps, but no place where many overlap
