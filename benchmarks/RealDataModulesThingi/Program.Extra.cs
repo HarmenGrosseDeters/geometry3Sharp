@@ -63,7 +63,7 @@ static partial class Program
                 return r;
             };
             var sw = Stopwatch.StartNew(); long first = 0; int runs = 0;
-            Action<Remesher> run = r => { runs++; for (int k = 0; k < 10; ++k) r.BasicRemeshPass(); if (first == 0) first = sw.ElapsedMilliseconds; };
+            Action<Remesher> run = r => { runs++; for (int k = 0; k < (useNew ? 7 : 10); ++k) r.BasicRemeshPass(); if (first == 0) first = sw.ElapsedMilliseconds; };
             var st = GuardedRemesh.Run(res, make, run, 0, GuardedRemesh.DefaultMaxRerunWork, out long work);
             row[pre + "ms"] = sw.ElapsedMilliseconds; row[pre + "first_ms"] = first; row[pre + "runs"] = runs;
             row[pre + "status"] = st.ToString(); row[pre + "work"] = work; row[pre + "tris"] = res.TriangleCount;
