@@ -18,8 +18,9 @@ setup (SDK install): [docs/QA.md#5-local-setup](docs/QA.md#5-local-setup).
   a reuse test (compute twice on one instance) if it has `Compute()`, and a determinism test (parallel equals
   serial, repeated runs) if it has a parallel path. Tests of a success path check the result (closed,
   manifold, finite, eg `MeshRobustRepair.NotCleanReason`), not only the status.
-- Test time (owner 2026-11-09): a test takes at most 5 s (the master batch and manual runs re-run the tests tagged `Slow` and those on `SLOW_BACKLOG.txt` alone and judge them
-  on that time, not each PR; every other test is judged on its duration in the full CI run's trx, linux net10.0; owner 2026-11-12). A test or a library operation on one input above 20 s in
+- Test time (owner 2026-11-09): a test takes at most 5 s, judged on the time it takes alone, linux net10.0 (owner 2026-12-22; the master
+  batch and manual runs, not each PR, re-run alone the tests tagged `Slow`, those on `SLOW_BACKLOG.txt` and every other test of 5 s or
+  more in the full CI run). A test or a library operation on one input above 20 s in
   any run, the full run included, is a potential defect and gets an issue with a diagnosis.
   20 s is the alarm, not the target: a speed result reports time, expected time and their factor
   ([docs/qa/benchmark-rules.md](docs/qa/benchmark-rules.md), "How fast should it be").
@@ -132,7 +133,7 @@ the library suites; `tools/master_batch.py`; a red batch: `tools/master_bisect.p
 tools, benchmarks or docs the tests do not read skips the library suites (`tools/ci_scope.py`). net48 on a PR (owner 2026-12-03,
 cost audit, [ci-and-gates.md](docs/qa/ci-and-gates.md) 2.16) is one job `netstandard`: the net48 build of the test project, the
 net48 tests of the changed areas (the `--quick` selection) and a fixed platform set (formatting, locale, libm, casts,
-determinism; `tools/ci_scope.py --net48 pr`); the full net48 suite (shards `netstandard` / `netstandard-b`) runs on master (the
+determinism; `tools/ci_scope.py --net48 pr`); the full net48 suite (shards `netstandard` / `netstandard-b` / `netstandard-c`) runs on master (the
 batched runs), manual runs and tags only, so a net48-only failure can first show on master. Locally:
 `dotnet test ... --filter "Category!=Slow"` for the quick set.
 

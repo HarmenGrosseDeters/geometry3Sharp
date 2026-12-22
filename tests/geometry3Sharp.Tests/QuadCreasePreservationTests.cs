@@ -295,7 +295,7 @@ namespace geometry3Sharp.Tests
             double s = TargetOf(name);
 
             // Baseline without PreserveCreases bevels sharp features (fails the <= 0.1 s feature Hausdorff gate)
-            var off = new QuadRemesher(m) { TargetEdgeLength = s };
+            var off = new QuadRemesher(m) { ResultCheck = QuadResultCheckMode.Off, TargetEdgeLength = s };
             Assert.False(off.PreserveCreases);
             Assert.Equal(QuadRemeshStatus.Success, off.Compute());
             MeasureFeatures(m, off.Result, s, 30, out double covOff, out _, out double hausOff);
@@ -307,7 +307,7 @@ namespace geometry3Sharp.Tests
         // PreserveCreases = true meets all Stage 4 gates
         static void AssertStage4Gates(DMesh3 m, string name, double s)
         {
-            var on = new QuadRemesher(m) { TargetEdgeLength = s, PreserveCreases = true };
+            var on = new QuadRemesher(m) { ResultCheck = QuadResultCheckMode.Off, TargetEdgeLength = s, PreserveCreases = true };
             Assert.Equal(QuadRemeshStatus.Success, on.Compute());
             PolyMeshMetrics metrics = CheckResult(on.Result, name + " PreserveCreases");
             Assert.True(metrics.QuadFraction >= 0.85, name + " quads " + metrics.QuadFraction);
@@ -476,7 +476,7 @@ namespace geometry3Sharp.Tests
         public void SkippedFins_AreFewOnTheFixtures(string name, int passes, int minSkipped, int maxSkipped)
         {
             DMesh3 m = Shape(name, passes);
-            var on = new QuadRemesher(m) { TargetEdgeLength = TargetOf(name), PreserveCreases = true };
+            var on = new QuadRemesher(m) { ResultCheck = QuadResultCheckMode.Off, TargetEdgeLength = TargetOf(name), PreserveCreases = true };
             Assert.Equal(QuadRemeshStatus.Success, on.Compute());
             MeasureFeatures(m, on.Result, TargetOf(name), 30, out _, out _, out _, out int skipped);
             Assert.InRange(skipped, minSkipped, maxSkipped);
@@ -496,7 +496,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 m = Shape(name, passes);
             double s = TargetOf(name);
-            var on = new QuadRemesher(m) { TargetEdgeLength = s, PreserveCreases = true };
+            var on = new QuadRemesher(m) { ResultCheck = QuadResultCheckMode.Off, TargetEdgeLength = s, PreserveCreases = true };
             Assert.Equal(QuadRemeshStatus.Success, on.Compute());
             MeasureFeatures(m, on.Result, s, 30, out double cov0, out double ang0, out double haus0, out int skipped0, null, skipFins: false);
             Assert.Equal(0, skipped0);
@@ -504,6 +504,27 @@ namespace geometry3Sharp.Tests
             MeasureFeatures(m, on.Result, s, 30, out double cov, out double ang, out double haus, out int skipped);
             Assert.True(skipped > 0 && skipped <= MaxSkippedFins, "skipped " + skipped);
             Assert.True(cov > 0.95 && ang <= 10.0 && haus <= 0.1, name + "/" + passes + ": cov " + cov + " ang " + ang + " haus " + haus);
+        }
+
+        // the check finds one degenerate face there: by default the finer run at 0.85, clean but farther from the input and without the gate, is passed over for the nearer one at 0.75
+        // (with Refuse the first result would be refused, so there the run at 0.85 is taken)
+        [Theory]
+        [InlineData(QuadResultCheckMode.RefuseFolded)]
+        [InlineData(QuadResultCheckMode.Refuse)]
+        public void Check_TakesAFartherRun_ForADegenerateFace_OnlyIfItIsRefused(QuadResultCheckMode check)
+        {
+            DMesh3 m = Shape("gear", 50);
+            double s = TargetOf("gear");
+            QuadRemesher Run(QuadResultCheckMode mode, bool retry) { var q = new QuadRemesher(m) { TargetEdgeLength = s, PreserveCreases = true, ResultCheck = mode, RetryNotClean = retry }; q.Compute(); return q; }
+            QuadRemesher first = Run(QuadResultCheckMode.RefuseFolded, false), q2 = Run(check, true);
+            Assert.True(first.Success && first.NotCleanReason == "1 degenerate faces", first.Status + " " + first.NotCleanReason);   // (reported, not refused)
+            if (check == QuadResultCheckMode.Refuse) {
+                Assert.True(q2.Success && q2.FinerScale == 0.85 && q2.ResultDistance > first.ResultDistance, q2.FinerScale + " " + q2.ResultDistance);
+                return;
+            }
+            Assert.True(q2.Success && q2.FinerScale == 0.75 && q2.NotCleanReason == null && q2.ResultDistance < first.ResultDistance, q2.FinerScale + " " + q2.ResultDistance);
+            MeasureFeatures(m, q2.Result, s, 30, out double cov, out double ang, out double haus, out _);
+            Assert.True(cov > 0.95 && ang <= 10.0 && haus <= 0.1, "cov " + cov + " ang " + ang + " haus " + haus + " d " + q2.ResultDistance + " first " + first.ResultDistance);
         }
 
         // a real lost crease still fails the gate: the baseline without PreserveCreases bevels every crease of a fixture that has a fin
@@ -515,7 +536,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 m = Shape(name, passes);
             double s = TargetOf(name);
-            var off = new QuadRemesher(m) { TargetEdgeLength = s };
+            var off = new QuadRemesher(m) { ResultCheck = QuadResultCheckMode.Off, TargetEdgeLength = s };
             Assert.Equal(QuadRemeshStatus.Success, off.Compute());
             MeasureFeatures(m, off.Result, s, 30, out double cov, out double ang, out double haus, out int skipped);
             Assert.True(skipped > 0, "the fixture has a fin");
@@ -574,7 +595,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 m = Shape(name, passes);
             double s = TargetOf(name);
-            var on = new QuadRemesher(m) { TargetEdgeLength = s, PreserveCreases = true };
+            var on = new QuadRemesher(m) { ResultCheck = QuadResultCheckMode.Off, TargetEdgeLength = s, PreserveCreases = true };
             Assert.Equal(QuadRemeshStatus.Success, on.Compute());
             MeasureFeatures(m, on.Result, s, 30, out double cov0, out double ang0, out double haus0, out _);
             Assert.True(cov0 > 0.95 && ang0 <= 10.0 && haus0 <= 0.1, "the result passes before the cut");
@@ -611,7 +632,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 box = Shape("sharp-box");
             double s = TargetOf("sharp-box");
-            var qr = new QuadRemesher(box) { TargetEdgeLength = s, PreserveCreases = true };
+            var qr = new QuadRemesher(box) { ResultCheck = QuadResultCheckMode.Off, TargetEdgeLength = s, PreserveCreases = true };
             Assert.Equal(QuadRemeshStatus.Success, qr.Compute());
             CheckResult(qr.Result, "sharp-box corners");
 
@@ -654,7 +675,7 @@ namespace geometry3Sharp.Tests
             for (int k = 0; k < 15; ++k) rem.BasicRemeshPass();
             prism = new DMesh3(prism, true);
 
-            var qr = new QuadRemesher(prism) { TargetEdgeLength = s, PreserveCreases = true };
+            var qr = new QuadRemesher(prism) { ResultCheck = QuadResultCheckMode.Off, TargetEdgeLength = s, PreserveCreases = true };
             Assert.Equal(QuadRemeshStatus.Success, qr.Compute());
             PolyMeshMetrics metrics = CheckResult(qr.Result, "120-deg triangular prism");
             Assert.True(metrics.QuadFraction >= 0.85, "prism quads " + metrics.QuadFraction);
@@ -676,7 +697,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 m = Shape("open-bent");
             double s = TargetOf("open-bent");
-            var qr = new QuadRemesher(m) { TargetEdgeLength = s, PreserveCreases = true };
+            var qr = new QuadRemesher(m) { ResultCheck = QuadResultCheckMode.Off, TargetEdgeLength = s, PreserveCreases = true };
             Assert.Equal(QuadRemeshStatus.Success, qr.Compute());
             PolyMeshMetrics metrics = CheckResult(qr.Result, "open-bent");
             Assert.True(metrics.QuadFraction >= 0.90, "quads " + metrics.QuadFraction);
@@ -851,7 +872,7 @@ namespace geometry3Sharp.Tests
             var dirBefore = new Vector3d[box.MaxVertexID];
             foreach (int v in box.VertexIndices()) dirBefore[v] = cf.VertexDirection(v, 0);
 
-            var qr = new QuadRemesher(box) { Field = cf, TargetEdgeLength = s, PreserveCreases = true, CreaseAngleDegrees = 30 };
+            var qr = new QuadRemesher(box) { ResultCheck = QuadResultCheckMode.Off, Field = cf, TargetEdgeLength = s, PreserveCreases = true, CreaseAngleDegrees = 30 };
             Assert.Equal(QuadRemeshStatus.Success, qr.Compute());
             CheckResult(qr.Result, "explicit Field + PreserveCreases");
             MeasureFeatures(box, qr.Result, s, 30, out double cov, out double ang95, out double haus);
@@ -867,16 +888,16 @@ namespace geometry3Sharp.Tests
         {
             // On a smooth closed sphere with no creases > 30 deg, PreserveCreases = true is bit-identical to false
             DMesh3 sphere = CrossFieldShapes.UnitSphere();
-            var offSphere = new QuadRemesher(sphere) { TargetEdgeLength = 0.2, PreserveCreases = false };
-            var onSphere = new QuadRemesher(sphere) { TargetEdgeLength = 0.2, PreserveCreases = true };
+            var offSphere = new QuadRemesher(sphere) { ResultCheck = QuadResultCheckMode.Off, TargetEdgeLength = 0.2, PreserveCreases = false };
+            var onSphere = new QuadRemesher(sphere) { ResultCheck = QuadResultCheckMode.Off, TargetEdgeLength = 0.2, PreserveCreases = true };
             Assert.Equal(QuadRemeshStatus.Success, offSphere.Compute());
             Assert.Equal(QuadRemeshStatus.Success, onSphere.Compute());
             AssertSame(offSphere.Result, onSphere.Result);
 
             // On a 90-deg sharp box with CreaseAngleDegrees = 100 (above every dihedral), no creases are constrained
             DMesh3 box = CrossFieldShapes.SharpBox();
-            var offBox = new QuadRemesher(box) { TargetEdgeLength = 0.25, PreserveCreases = false };
-            var highAngleBox = new QuadRemesher(box) { TargetEdgeLength = 0.25, PreserveCreases = true, CreaseAngleDegrees = 100 };
+            var offBox = new QuadRemesher(box) { ResultCheck = QuadResultCheckMode.Off, TargetEdgeLength = 0.25, PreserveCreases = false };
+            var highAngleBox = new QuadRemesher(box) { ResultCheck = QuadResultCheckMode.Off, TargetEdgeLength = 0.25, PreserveCreases = true, CreaseAngleDegrees = 100 };
             Assert.Equal(QuadRemeshStatus.Success, offBox.Compute());
             Assert.Equal(QuadRemeshStatus.Success, highAngleBox.Compute());
             AssertSame(offBox.Result, highAngleBox.Result);
@@ -891,11 +912,11 @@ namespace geometry3Sharp.Tests
             foreach (double bad in new[] { -1.0, 181.0, double.NaN, double.PositiveInfinity, double.NegativeInfinity }) {
                 var pf = new PositionField(box, cf) { TargetEdgeLength = 0.25, PreserveCreases = true, CreaseAngleDegrees = bad };
                 Assert.Equal(PositionFieldStatus.InvalidInput, pf.Compute());
-                var qr = new QuadRemesher(box) { Field = cf, TargetEdgeLength = 0.25, PreserveCreases = true, CreaseAngleDegrees = bad };
+                var qr = new QuadRemesher(box) { ResultCheck = QuadResultCheckMode.Off, Field = cf, TargetEdgeLength = 0.25, PreserveCreases = true, CreaseAngleDegrees = bad };
                 Assert.Equal(QuadRemeshStatus.InvalidInput, qr.Compute());
                 Assert.Null(qr.Result);
                 // Also validated even when PreserveCreases is false
-                var qrOff = new QuadRemesher(box) { Field = cf, TargetEdgeLength = 0.25, PreserveCreases = false, CreaseAngleDegrees = bad };
+                var qrOff = new QuadRemesher(box) { ResultCheck = QuadResultCheckMode.Off, Field = cf, TargetEdgeLength = 0.25, PreserveCreases = false, CreaseAngleDegrees = bad };
                 Assert.Equal(QuadRemeshStatus.InvalidInput, qrOff.Compute());
             }
         }
@@ -920,7 +941,7 @@ namespace geometry3Sharp.Tests
             for (int k = 0; k < 12; ++k) rem.BasicRemeshPass();
             dome = new DMesh3(dome, true);
 
-            var qr = new QuadRemesher(dome) { TargetEdgeLength = s, PreserveCreases = true, SizeAdaptation = mode };
+            var qr = new QuadRemesher(dome) { ResultCheck = QuadResultCheckMode.Off, TargetEdgeLength = s, PreserveCreases = true, SizeAdaptation = mode };
             Assert.Equal(QuadRemeshStatus.Success, qr.Compute());
             Assert.True(qr.SizeAdaptationApplied, mode + ": expected SizeAdaptationApplied on curved capped dome");
             PolyMeshMetrics metrics = CheckResult(qr.Result, "capped-dome " + mode + " + PreserveCreases");
@@ -936,14 +957,14 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 box = Shape("sharp-box");
             double s = TargetOf("sharp-box");
-            var serial = new QuadRemesher(box) { TargetEdgeLength = s, PreserveCreases = true, Parallel = false, ChunkSize = 8 };
-            var parallel = new QuadRemesher(box) { TargetEdgeLength = s, PreserveCreases = true, Parallel = true, ChunkSize = 8 };
+            var serial = new QuadRemesher(box) { ResultCheck = QuadResultCheckMode.Off, TargetEdgeLength = s, PreserveCreases = true, Parallel = false, ChunkSize = 8 };
+            var parallel = new QuadRemesher(box) { ResultCheck = QuadResultCheckMode.Off, TargetEdgeLength = s, PreserveCreases = true, Parallel = true, ChunkSize = 8 };
             Assert.Equal(QuadRemeshStatus.Success, serial.Compute());
             Assert.Equal(QuadRemeshStatus.Success, parallel.Compute());
             AssertSame(serial.Result, parallel.Result);
 
             // Reuse one instance across PreserveCreases = true -> true -> false -> true
-            var qr = new QuadRemesher(box) { TargetEdgeLength = s, PreserveCreases = true };
+            var qr = new QuadRemesher(box) { ResultCheck = QuadResultCheckMode.Off, TargetEdgeLength = s, PreserveCreases = true };
             Assert.Equal(QuadRemeshStatus.Success, qr.Compute());
             DPolyMesh first = qr.Result;
             AssertSame(serial.Result, first);
@@ -953,7 +974,7 @@ namespace geometry3Sharp.Tests
 
             qr.PreserveCreases = false;
             Assert.Equal(QuadRemeshStatus.Success, qr.Compute());
-            var freshOff = new QuadRemesher(box) { TargetEdgeLength = s, PreserveCreases = false };
+            var freshOff = new QuadRemesher(box) { ResultCheck = QuadResultCheckMode.Off, TargetEdgeLength = s, PreserveCreases = false };
             Assert.Equal(QuadRemeshStatus.Success, freshOff.Compute());
             AssertSame(freshOff.Result, qr.Result);
 
@@ -970,11 +991,11 @@ namespace geometry3Sharp.Tests
             Similarity sim = Similarity.ByName(name);
             DMesh3 baseBox = CrossFieldShapes.SharpBox();
             double s = 0.25;
-            var baseQr = new QuadRemesher(baseBox) { TargetEdgeLength = s, PreserveCreases = true };
+            var baseQr = new QuadRemesher(baseBox) { ResultCheck = QuadResultCheckMode.Off, TargetEdgeLength = s, PreserveCreases = true };
             Assert.Equal(QuadRemeshStatus.Success, baseQr.Compute());
 
             DMesh3 t = Invariance.Transformed(baseBox, sim);
-            var qr = new QuadRemesher(t) { TargetEdgeLength = sim.Scale * s, PreserveCreases = true };
+            var qr = new QuadRemesher(t) { ResultCheck = QuadResultCheckMode.Off, TargetEdgeLength = sim.Scale * s, PreserveCreases = true };
             Assert.Equal(QuadRemeshStatus.Success, qr.Compute());
             if (sim.IsExact) {
                 AssertSame(baseQr.Result, qr.Result, sim.Scale);
@@ -996,10 +1017,10 @@ namespace geometry3Sharp.Tests
             Similarity sim = Similarity.ByName(name);
             DMesh3 baseMesh = Shape("sharp-cylinder", 24);
             double s = TargetOf("sharp-cylinder");
-            var baseQr = new QuadRemesher(baseMesh) { TargetEdgeLength = s, PreserveCreases = true };
+            var baseQr = new QuadRemesher(baseMesh) { ResultCheck = QuadResultCheckMode.Off, TargetEdgeLength = s, PreserveCreases = true };
             Assert.Equal(QuadRemeshStatus.Success, baseQr.Compute());
             DMesh3 t = Invariance.Transformed(baseMesh, sim);
-            var qr = new QuadRemesher(t) { TargetEdgeLength = sim.Scale * s, PreserveCreases = true };
+            var qr = new QuadRemesher(t) { ResultCheck = QuadResultCheckMode.Off, TargetEdgeLength = sim.Scale * s, PreserveCreases = true };
             Assert.Equal(QuadRemeshStatus.Success, qr.Compute());
             if (sim.IsExact) {
                 AssertSame(baseQr.Result, qr.Result, sim.Scale);
@@ -1018,7 +1039,7 @@ namespace geometry3Sharp.Tests
         public void PreserveCreases_CreaseRepair_DoesNotOpenAHoleInAClosedInput()
         {
             DMesh3 m = Shape("l-profile", 10);
-            var qr = new QuadRemesher(m) { TargetEdgeLength = TargetOf("l-profile"), PreserveCreases = true };
+            var qr = new QuadRemesher(m) { ResultCheck = QuadResultCheckMode.Off, TargetEdgeLength = TargetOf("l-profile"), PreserveCreases = true };
             Assert.Equal(QuadRemeshStatus.Success, qr.Compute());
             Assert.Equal(0, qr.DroppedFaces);
             PolyMeshMetrics metrics = CheckResult(qr.Result, "l-profile/10");
@@ -1030,7 +1051,7 @@ namespace geometry3Sharp.Tests
         public void PreserveCreases_CreaseRepair_ReuseGivesTheSameResult()
         {
             DMesh3 m = Shape("sharp-cylinder", 24);
-            var qr = new QuadRemesher(m) { TargetEdgeLength = TargetOf("sharp-cylinder"), PreserveCreases = true };
+            var qr = new QuadRemesher(m) { ResultCheck = QuadResultCheckMode.Off, TargetEdgeLength = TargetOf("sharp-cylinder"), PreserveCreases = true };
             Assert.Equal(QuadRemeshStatus.Success, qr.Compute());
             DPolyMesh first = qr.Result;
             Assert.Equal(QuadRemeshStatus.Success, qr.Compute());
@@ -1044,7 +1065,7 @@ namespace geometry3Sharp.Tests
             // before this check the combination ran the pure-quad repair, reported Success and lost the creases (sharp box: feature coverage 100 % -> about 41 %)
             DMesh3 box = Shape("sharp-box");
             double s = TargetOf("sharp-box");
-            var qr = new QuadRemesher(box) { TargetEdgeLength = s, PreserveCreases = true, PureQuads = true };
+            var qr = new QuadRemesher(box) { ResultCheck = QuadResultCheckMode.Off, TargetEdgeLength = s, PreserveCreases = true, PureQuads = true };
             Assert.Equal(QuadRemeshStatus.InvalidInput, qr.Compute());
             Assert.Null(qr.Result);
             Assert.Contains("PreserveCreases", qr.Error);
@@ -1064,14 +1085,14 @@ namespace geometry3Sharp.Tests
             // PreserveCreases without AlignCreases: the computed field aligns creases anyway, so the result is the one with AlignCreases = true
             DMesh3 box = Shape("sharp-box");
             double s = TargetOf("sharp-box");
-            var a = new QuadRemesher(box) { TargetEdgeLength = s, PreserveCreases = true, AlignCreases = false };
-            var b = new QuadRemesher(box) { TargetEdgeLength = s, PreserveCreases = true, AlignCreases = true };
+            var a = new QuadRemesher(box) { ResultCheck = QuadResultCheckMode.Off, TargetEdgeLength = s, PreserveCreases = true, AlignCreases = false };
+            var b = new QuadRemesher(box) { ResultCheck = QuadResultCheckMode.Off, TargetEdgeLength = s, PreserveCreases = true, AlignCreases = true };
             Assert.Equal(QuadRemeshStatus.Success, a.Compute());
             Assert.Equal(QuadRemeshStatus.Success, b.Compute());
             AssertSame(a.Result, b.Result);
             // and the one crease angle is the field's and the lattice constraints' alike: an angle above every dihedral gives the plain result
-            var plain = new QuadRemesher(box) { TargetEdgeLength = s };
-            var high = new QuadRemesher(box) { TargetEdgeLength = s, PreserveCreases = true, CreaseAngleDegrees = 100 };
+            var plain = new QuadRemesher(box) { ResultCheck = QuadResultCheckMode.Off, TargetEdgeLength = s };
+            var high = new QuadRemesher(box) { ResultCheck = QuadResultCheckMode.Off, TargetEdgeLength = s, PreserveCreases = true, CreaseAngleDegrees = 100 };
             Assert.Equal(QuadRemeshStatus.Success, plain.Compute());
             Assert.Equal(QuadRemeshStatus.Success, high.Compute());
             AssertSame(plain.Result, high.Result);
@@ -1097,8 +1118,8 @@ namespace geometry3Sharp.Tests
                     m.AppendTriangle(ids[i, j], ids[i + 1, j], ids[i + 1, j + 1]);
                     m.AppendTriangle(ids[i, j], ids[i + 1, j + 1], ids[i, j + 1]);
                 }
-            var sharp = new QuadRemesher(m) { TargetEdgeLength = 0.15, PreserveCreases = true, CreaseAngleDegrees = 45, CornerAngleDegrees = 30 };
-            var smooth = new QuadRemesher(m) { TargetEdgeLength = 0.15, PreserveCreases = true, CreaseAngleDegrees = 45, CornerAngleDegrees = 100 };
+            var sharp = new QuadRemesher(m) { ResultCheck = QuadResultCheckMode.Off, TargetEdgeLength = 0.15, PreserveCreases = true, CreaseAngleDegrees = 45, CornerAngleDegrees = 30 };
+            var smooth = new QuadRemesher(m) { ResultCheck = QuadResultCheckMode.Off, TargetEdgeLength = 0.15, PreserveCreases = true, CreaseAngleDegrees = 45, CornerAngleDegrees = 100 };
             Assert.Equal(QuadRemeshStatus.Success, sharp.Compute());
             Assert.Equal(QuadRemeshStatus.Success, smooth.Compute());
             Assert.Equal(PositionFieldStatus.Success, sharp.Positions.Status);

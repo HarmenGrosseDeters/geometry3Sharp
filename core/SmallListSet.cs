@@ -372,10 +372,10 @@ namespace g3
 
 
         /// <summary>
-        /// the first value v of the list at list_index (in the order of ValueItr) with values[4 * v + 1] == key, or
+        /// the first value v of the list at list_index (in the order of ValueItr) with values[4 * v + slot] == key, or
         /// invalidValue; without allocating an iterator (DMesh3.FindEdge: the edge to a vertex)
         /// </summary>
-        internal int FindByKey(int list_index, DVector<int> values, int key, int invalidValue)
+        internal int FindByKey(int list_index, DVector<int> values, int key, int invalidValue, int slot = 1)
         {
             int block_ptr = list_heads[list_index];
             if (block_ptr != Null) {
@@ -383,7 +383,7 @@ namespace g3
                 int iEnd = block_ptr + Math.Min(N, BLOCKSIZE);
                 for (int i = block_ptr + 1; i <= iEnd; ++i) {
                     int val = block_store[i];
-                    if (values[4 * val + 1] == key)
+                    if (values[4 * val + slot] == key)
                         return val;
                 }
                 if (N >= BLOCKSIZE) {
@@ -391,7 +391,7 @@ namespace g3
                     int cur_ptr = block_store[block_ptr + BLOCK_LIST_OFFSET];
                     while (cur_ptr != Null) {
                         int val = linked_store[cur_ptr];
-                        if (values[4 * val + 1] == key)
+                        if (values[4 * val + slot] == key)
                             return val;
                         cur_ptr = linked_store[cur_ptr + 1];
                     }
