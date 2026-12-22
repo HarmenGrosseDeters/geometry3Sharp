@@ -41,9 +41,9 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        static DMesh3 Sphere(Vector3d center, double radius)
+        static DMesh3 Sphere(Vector3d center, double radius, int edgeVertices = 6)
         {
-            DMesh3 m = DegenerateFamilies.Sphere(6);
+            DMesh3 m = DegenerateFamilies.Sphere(edgeVertices);
             foreach (int vid in m.VertexIndices().ToArray())
                 m.SetVertex(vid, center + radius * m.GetVertex(vid));
             return m;
@@ -89,14 +89,17 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        [Fact]
-        public void MeshBoolean_NewVerticesHaveTheAttributesOfTheirPosition()
+        [Theory]
+        [InlineData(0.93, 0.21, 0.13, 6)]
+        // the cuts leave seam vertices that only one side has, which MeshBoolean adds by splitting a boundary edge of the other
+        [InlineData(0.10126645355544353, 0.6424555553321054, 0.028636812711431092, 4)]
+        public void MeshBoolean_NewVerticesHaveTheAttributesOfTheirPosition(double x, double y, double z, int toolVertices)
         {
             foreach (Similarity sim in Similarity.All()) {
                 var boolean = new MeshBoolean {
                     VertexSnapTol = sim.ApplyLength(1e-5),
                     Target = Attributed(Sphere(Vector3d.Zero, 1), sim),
-                    Tool = Attributed(Sphere(new Vector3d(0.93, 0.21, 0.13), 0.7), sim)
+                    Tool = Attributed(Sphere(new Vector3d(x, y, z), 0.7, toolVertices), sim)
                 };
                 Assert.True(boolean.Compute());
                 AssertAttributesFit(boolean.Result, sim);
