@@ -48,7 +48,7 @@ See [PREREGISTRATION.md](PREREGISTRATION.md) for the locked checks, tolerances, 
 - `tools/fetch_thingi10k.py` — local or sharded Thingi10K fetcher (writes meshes outside git).
 - `tools/summarize_run.py`, `tools/summarize_stage2.py`, `tools/census_stage3.py` — checks tables, the two rates with their 95 % interval, and the failures by cause.
 - `src/PrintPrep.Core` — pipeline wrappers, independent exact oracles, canaries, and reporting types.
-- `src/PrintPrep.Cli` — headless CLI (`canary`, `smoke`, `run-stage1`, `run-stage2`).
+- `src/PrintPrep.Cli` — headless CLI (`prepare`, `canary`, `smoke`, `run-stage1`, `run-stage2`).
 - `tests/PrintPrep.Tests` — xUnit canary, oracle mutation, Stage 1, and Stage 2 tests.
 
 ## Run Locally
@@ -57,6 +57,16 @@ See [PREREGISTRATION.md](PREREGISTRATION.md) for the locked checks, tolerances, 
 dotnet test demos/PrintPrep/tests/PrintPrep.Tests -c Release
 dotnet run --project demos/PrintPrep/src/PrintPrep.Cli -c Release -- canary
 ```
+
+## Prepare a Model
+
+```bash
+dotnet run --project demos/PrintPrep/src/PrintPrep.Cli -c Release -- prepare model.stl --out part.3mf --size 80
+```
+
+Reads STL, OBJ, 3MF, PLY, OFF and glTF, repairs the model and writes one part in mm that stands on the bed. `--size` is the largest extent in mm (5 to 300). Without it the
+file's size counts, read as mm. Walls below 0.4 mm are thickened at that size. Without `--size` a part is also scaled up, at most to 200 mm, if that is what it takes.
+A model that does not pass the check is not written, and the message says why.
 
 ## Run a Sweep on GitHub Actions
 
