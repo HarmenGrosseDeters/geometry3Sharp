@@ -135,9 +135,9 @@ The default mesher fills an alpha wrap, a surface near the input. `KeepInputSurf
 - **Hollow solids** are meshed with the space inside empty, unlike the default mesher, which refuses them.
 - **Guarantee:** every result passes `TetMeshQuality.NotValidReason`. The mesher never falls back to the wrap: if it cannot keep the surface, `Status` is `WorkLimitReached` or `SurfaceNotKept` and `Result` is null.
 - **Angles are not guaranteed:** the improvement stops once at most 1 % of the tets are below 5°. Check `Targets`. A sharp edge or a thin wall of the input limits what is possible, and long thin parts are the usual reason for a miss.
-- **Changed triangles:** triangles inside a flat face may be cut differently, and points are added on edges and faces. All input vertices stay.
+- **Changed triangles:** triangles inside a flat face may be cut differently (the volume of a part changes by at most 0.001 % by that), and points are added on edges and faces. All input vertices stay.
 - **Other options:** wrap, size and crease options are not used; the options of the improvement (`Improve`, `SliverDihedralDegrees`, `ImprovePasses`, `MaxImproveVisitsPerVertex`, ...) are. `CancelF` works in every stage.
-- **Time:** seconds for most small CAD parts, up to a few minutes for a part near 400 vertices. The work is limited by counts, not by a clock, so a result is the same on every machine.
+- **Time:** seconds for most small CAD parts, up to a few minutes for a part near 400 vertices. With a higher `KeepSurfaceMaxVertices` the number of split points the edges need decides, not the size: some larger parts work in minutes, others end with `WorkLimitReached`. The work is limited by counts, not by a clock, so a result is the same on every machine.
 
 ### Limit: enclosed cavities are refused (#2081)
 

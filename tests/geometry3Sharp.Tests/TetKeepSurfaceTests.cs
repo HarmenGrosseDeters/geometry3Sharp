@@ -347,6 +347,61 @@ namespace geometry3Sharp.Tests
             Broken("volumes", () => cells.Add((int[])cells[7].Clone()));
         }
 
+        [Fact]
+        public void VerifySeesAFaceInTheWrongNumberOfCellsAndATriangleThatIsNotThere()
+        {
+            // a cell twice in place of another one of the same volume: positive, and the volumes add up
+            ExactMeshTetCdt c = Cdt(Shape("box")); List<int[]> cells = c.CellsForTest; var pts = c.Points.ToList();
+            double V(int[] t) { if (t.Any(v => v < TetCdtDelaunay.Far)) return -1; Vector3d[] p = t.Select(v => pts[v - TetCdtDelaunay.Far].ToVector3d(0)).ToArray(); return (p[1] - p[0]).Dot((p[2] - p[0]).Cross(p[3] - p[0])); }
+            int i = -1, j = -1;
+            for (int x = 0; x < cells.Count && i < 0; ++x) for (int y = 0; y < cells.Count; ++y) if (x != y && V(cells[x]) > 0 && V(cells[x]) == V(cells[y])) { i = x; j = y; break; }
+            Assert.True(i >= 0); cells[i] = (int[])cells[j].Clone(); Assert.Contains("a face is in", c.Verify());
+            // the Delaunay tetrahedralization before the facets are recovered: every edge is there, a triangle is not
+            var rnd = new Random(1); DMesh3 m = Welded(new Sphere3Generator_NormalizedCube { Radius = 1, EdgeVertices = 4 }.Generate().MakeDMesh());
+            foreach (int v in m.VertexIndices().ToArray()) m.SetVertex(v, m.GetVertex(v) * (0.5 + rnd.NextDouble()));
+            c = Cdt(m); Assert.True(c.FacetsRecovered > 0); Assert.Null(c.Verify());
+            List<int[]> before = new TetCdtDelaunay(c.Points.Select(x => new TetCdtPoint(x)).ToList(), false).Cells; c.CellsForTest.Clear(); c.CellsForTest.AddRange(before);
+            Assert.Contains("not covered", c.Verify());
+        }
+
+        // a plate about as thin as the flatness tolerance (1e-6 of the diagonal), its sides sloping out: the recut may not flip across its edges, which takes a third of it away
+        static DMesh3 ThinPlate(double thickness, double slope)
+        {
+            double[] x = { 1, -0.3, -0.2, 1, -1, -0.1, 0.1, -1 }; var v = new List<Vector3d>();
+            for (int k = 0; k < 2; ++k) for (int i = 0; i < 4; ++i) v.Add(new Vector3d(x[2 * i], x[2 * i + 1], 0) * (1 + slope * k * thickness) + new Vector3d(0, 0, k * thickness));
+            return Mesh(v, new[] { 0, 2, 1, 4, 5, 6, 0, 3, 2, 4, 6, 7, 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7 });
+        }
+        [Theory, InlineData(1e-6, 10), InlineData(2e-6, 10), InlineData(1e-6, -1), InlineData(5e-7, 1), InlineData(1e-7, 1)]
+        public void AThinPlateKeepsItsVolume(double thickness, double slope)
+        {
+            DMesh3 m = ThinPlate(thickness, slope); MeshTetrahedralization tm = Run(m, t => t.Improve = false);
+            Assert.Equal(MeshTetrahedralization.TetStatus.Success, tm.Status); Assert.InRange(Volume(tm.Result) / SignedVolume(m), 1 - 1e-5, 1 + 1e-5);
+        }
+        [Fact]
+        public void AThinPlateBesideALargePart_KeepsItsVolume()
+        {
+            // the volume that flips may change is that of the part, not of the whole
+            DMesh3 plate = ThinPlate(1e-6, 10), m = Both(plate, Box(3, 0, 0, 4, 1, 1)); MeshTetrahedralization tm = Run(m, t => t.Improve = false);
+            Assert.Equal(MeshTetrahedralization.TetStatus.Success, tm.Status);
+            double got = tm.Result.Tets.Where(t => tm.Result.Vertices[t.a].x < 2).Sum(t => { Vector3d a = tm.Result.Vertices[t.a]; return (tm.Result.Vertices[t.b] - a).Dot((tm.Result.Vertices[t.c] - a).Cross(tm.Result.Vertices[t.d] - a)) / 6; });
+            Assert.InRange(got / SignedVolume(plate), 1 - 1e-5, 1 + 1e-5);
+        }
+
+        [Theory, InlineData(0.05, false), InlineData(0.12, true)]
+        public void ARetryCountsOnlyIfItReachesTheTarget(double angle, bool kept)
+        {
+            // blades at 1.4 and 7 degrees: the narrow ones stay below 5 degrees with needles split too, then the first mesh counts
+            MeshTetrahedralization tm = Run(Fan(angle, 1.3, 0.5, 2)); AssertKept(tm); Assert.Equal(1, tm.Counts["keep_surface_retry"]);
+            Assert.Equal(kept, tm.Counts.ContainsKey("keep_surface_retry_kept")); Assert.Equal(kept, tm.Counts["surface_splits"] > 0); Assert.Equal(kept, TetMeshQuality.Measure(tm.Result).MinDihedral.Worst1Percent >= 5);
+        }
+
+        [Fact]
+        public void TheImproverAddsNoMorePointsThanItsLimit()
+        {
+            MeshTetrahedralization free = Run(Shape("slot")), few = Run(Shape("slot"), t => { t.KeepSurfaceMinGrowth = 3; t.KeepSurfaceGrowth = 0; });
+            AssertKept(few); Assert.Equal(1, few.Counts["improve_growth_limit_reached"]); Assert.DoesNotContain("improve_growth_limit_reached", free.Counts.Keys); Assert.True(few.Result.Vertices.Count < free.Result.Vertices.Count);
+        }
+
         // one cell of the filling of a hole: the corner (0,0,0), (12,0,0), (0,12,0), (0,0,12) on its first face, against another face of the hole's border.
         // Real models need this (Thingi10K 500088 has no filling without the test of the faces); no small closed shape is known that does.
         [Theory]
@@ -457,9 +512,37 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void ARetryThatEndsBelowTheTargetIsNotKept()
+        {
+            // a target that no mesh reaches: the second mesh, with its needles split, exists, and still the first one counts
+            void set(MeshTetrahedralization t) { t.KeepSurfacePercentileDegrees = 65; t.KeepSurfaceMinGrowth = 50; t.KeepSurfaceGrowth = 0; }
+            DMesh3 m = Fan(0.12, 1.3, 0.5, 2); MeshTetrahedralization tm = Run(m, set); AssertKept(tm);
+            Assert.Equal(1, tm.Counts["keep_surface_retry"]); Assert.False(tm.Counts.ContainsKey("keep_surface_retry_kept")); Assert.Equal(0, tm.Counts["surface_splits"]);
+        }
+
+        [Fact]
+        public void TheFlipsOfAPartShareItsVolumeLimit()
+        {
+            // a cone over a slanted grid cut along the long diagonals, every cell with one lifted corner: 16 flips that change the volume by h / 6 each
+            const int n = 4; const double h = 1e-3; var v = new List<Vector3d>(); var t = new List<Index3i>();
+            for (int y = 0; y <= n; ++y) for (int x = 0; x <= n; ++x) v.Add(new Vector3d(x + 0.4 * y, y, x % 2 == 1 && y % 2 == 1 ? h : 0));
+            for (int y = 0; y < n; ++y) for (int x = 0; x < n; ++x) { int a = y * (n + 1) + x; t.Add(new Index3i(a, a + 1, a + n + 2)); t.Add(new Index3i(a, a + n + 2, a + n + 1)); }
+            var ring = Enumerable.Range(0, n).Concat(Enumerable.Range(0, n).Select(y => y * (n + 1) + n)).Concat(Enumerable.Range(0, n).Select(x => v.Count - 1 - x)).Concat(Enumerable.Range(0, n).Select(y => (n - y) * (n + 1))).ToArray();
+            for (int i = 0; i < ring.Length; ++i) t.Add(new Index3i(ring[(i + 1) % ring.Length], ring[i], v.Count)); v.Add(new Vector3d(n / 2, n / 2, -3));
+            double volume = t.Sum(x => v[x.a].Dot(v[x.b].Cross(v[x.c]))) / 6; Assert.InRange(volume, 15.9, 16.1);
+            foreach (var (limit, flips) in new[] { (1.0, 16), (3.5 * h / 6 / volume, 3), (0.5 * h / 6 / volume, 0) }) { var r = new TetSurfaceRecut(v, t, 0.01, limit); r.Flip(); Assert.Equal(flips, r.Flips); }
+            // far from the origin the volume of a part is as exact
+            var far = new TetSurfaceRecut(v.Select(p => p + new Vector3d(1 << 20, 1 << 21, 1 << 22)), t, 0.01, 3.5 * h / 6 / volume); far.Flip(); Assert.Equal(3, far.Flips);
+            // split points belong to the part of their edge: a tiny tet that comes first changes nothing
+            var tiny = new[] { new Vector3d(0, 0, 50), new Vector3d(1e-3, 0, 50), new Vector3d(0, 1e-3, 50), new Vector3d(0, 0, 50.001) }; var faces = new[] { new Index3i(0, 2, 1), new Index3i(0, 1, 3), new Index3i(1, 2, 3), new Index3i(0, 3, 2) };
+            var two = new TetSurfaceRecut(tiny.Concat(v.Select(p => new Vector3d(9 * p.x, p.y, p.z))), faces.Concat(t.Select(x => new Index3i(x.a + 4, x.b + 4, x.c + 4))), 0.01, 1); two.Flip(); Assert.True(two.SplitNeedles(4, 500));
+            Assert.True(two.Splits > 0); Assert.Equal(two.Vertices.Count, two.part.Count); Assert.Single(two.part.Take(4).Distinct()); Assert.Single(two.part.Skip(4).Distinct()); Assert.NotEqual(two.part[0], two.part[4]);
+        }
+
+        [Fact]
         public void ARecutThatMakesFacesCrossIsDropped()
         {
-            // two wavy faces 1e-8 apart, the waves 1e-6 high and cut the same way: Delaunay flips differ where the upper grid is moved sideways
+            // the limit of the volume usually prevents this, so it is lifted here: two wavy faces 1e-8 apart, the waves 1e-6 high and cut the same way: Delaunay flips differ where the upper grid is moved sideways
             const int n = 6; var v = new List<Vector3d>(); var t = new List<int>();
             for (int k = 0; k < 2; ++k) for (int y = 0; y <= n; ++y) for (int x = 0; x <= n; ++x) {
                 bool edge = x == 0 || y == 0 || x == n || y == n; int i = y * (n + 1) + x;
@@ -470,7 +553,7 @@ namespace geometry3Sharp.Tests
             var ring = Enumerable.Range(0, n).Concat(Enumerable.Range(0, n).Select(y => y * (n + 1) + n)).Concat(Enumerable.Range(0, n).Select(x => up - 1 - x)).Concat(Enumerable.Range(0, n).Select(y => (n - y) * (n + 1))).ToArray();
             for (int i = 0; i < ring.Length; ++i) { int a = ring[i], b = ring[(i + 1) % ring.Length]; t.AddRange(new[] { a, b, up + b, a, up + b, up + a }); }
             DMesh3 m = Mesh(v, t); Assert.True(m.IsClosed());
-            MeshTetrahedralization tm = Run(m, x => x.Improve = false);
+            MeshTetrahedralization tm = Run(m, x => { x.Improve = false; x.KeepSurfaceMaxVolumeChange = 1; });
             Assert.True(tm.Counts.ContainsKey("surface_recut_dropped"), tm.Status + " " + tm.Error + " " + string.Join(" ", tm.Counts));
             Assert.Null(TetMeshQuality.NotValidReason(tm.Result)); Assert.Equal(Math.Abs(SignedVolume(m)), Volume(tm.Result), 14);
         }
