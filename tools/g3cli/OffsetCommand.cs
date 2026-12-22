@@ -213,7 +213,10 @@ namespace g3cli
                 if (!args.Bool("refine_uncertified")) options.Add("refine_uncertified");
                 if (!args.Bool("fallback_to_finer_cell")) options.Add("fallback_to_finer_cell");
                 warnings.Add($"the band is not certified within half a cell: {o.UncertifiedTriangles} triangles exceed it, the proven bound is band_deviation"
-                    + (options.Count > 0 ? $"; {string.Join(" and ", options)} certify most such results (slower)" : ""));
+                    + (options.Count == 2 ? $"; {options[0]} and {options[1]} certify most such results (slower)"
+                        : options.Count == 1 ? $"; {options[0]} certifies most such results (slower)" : "")
+                    + (o.FinerCellTried && o.FinerCellStatus == gs.MeshOffset.Status.GridTooLarge
+                        ? "; the finer grid of fallback_to_finer_cell did not fit the node limits (max_cells; at most 10 million stored nodes)" : ""));
             }
             if (!o.SelfIntersectionFree)
                 warnings.Add("the result has self-intersections that the repair could not remove");
