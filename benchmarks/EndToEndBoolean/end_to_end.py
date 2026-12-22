@@ -230,6 +230,25 @@ class Truth:
         U = V[np.unique(F)] if len(F) else V[:0]
         return int((~np.any([np.all((U >= lo) & (U <= hi), axis=1) for lo, hi in self.boxes], axis=0)).sum())
 
+class ByVolume:
+    """run branch only, beside the judge, which it does not change: the same rule, but the points are uniform in the box where the solid of the operation can be, so the share is a share
+    of its volume. The judge takes half of its points from each file's box, so an error in the smaller file weighs more there"""
+    def __init__(self, A, B, points=200000):
+        import numpy as np
+        M = [(V, F[:, ::-1] if file_volume(V, F) < 0 else F) for V, F in (A, B)]; box = [(V[np.unique(F)].min(0), V[np.unique(F)].max(0)) for V, F in M]
+        rng = np.random.default_rng(7); self.op = {}; (la, ha), (lb, hb) = box
+        for op, lo, hi in (("Union", np.minimum(la, lb), np.maximum(ha, hb)), ("Intersection", np.maximum(la, lb), np.minimum(ha, hb)), ("Difference", la, ha)):
+            if not (hi > lo).all(): continue
+            P = rng.uniform(lo, hi, (points, 3)); k = [solid_number(V, F, P)[0] for V, F in M]; r = [np.round(x) for x in k]
+            sure = (abs(k[0] - r[0]) <= 0.15) & (r[0] >= 0) & (abs(k[1] - r[1]) <= 0.15) & (r[1] >= 0); a, b = r[0] >= 1, r[1] >= 1
+            self.op[op] = P, sure, {"Union": a | b, "Intersection": a & b, "Difference": a & ~b}[op]
+    def count(self, op, V, F):
+        """judged points in the solid, judged points on the wrong side, points on the wrong side that are not judged, all points in the box"""
+        import numpy as np
+        if op not in self.op: return None
+        P, sure, own = self.op[op]; bad = np.round(winding(V, F, P)) != own
+        return [int((own & sure).sum()), int((bad & sure).sum()), int((bad & ~sure).sum()), len(P)]
+
 # ---- the paths
 
 def ours(work, path, timeout, tool=None):
@@ -300,10 +319,13 @@ def measure(work, truth, paths, timeout):
             q = subprocess.run(["dotnet", TOOL, "check"] + files, capture_output=True, text=True, timeout=2 * timeout)
             chk = {j["file"]: j for j in map(json.loads, q.stdout.strip().splitlines())}
         except subprocess.TimeoutExpired: pass
+    try: dense = ByVolume(read_off(os.path.join(work, "A.off")), read_off(os.path.join(work, "B.off"))) if files else None
+    except Exception as e: dense = None; print("by volume: not measured", repr(e)[:200])
     for f in files:
         n = os.path.basename(f)[:-4]; x, o = n.rsplit("_", 1)
         r = paths[x][o]; V, F = read_off(f); r["tris"] = len(F)
         r["bad"] = truth.wrong(o, V, F); r["wrong"] = round(r["bad"] / max(truth.size, 1), 5); r["outside"] = truth.outside(V, F)
+        if dense: r["by_volume"] = dense.count(o, V, F)
         if n in chk: r["defects"] = chk[n]["defects"]
         if "crossing" in chk.get(n, {}): r["crossing"] = chk[n]["crossing"]
 
