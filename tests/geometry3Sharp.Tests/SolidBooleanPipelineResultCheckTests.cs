@@ -115,6 +115,83 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1.0, c.Share);
         }
 
+        // no point in the solid that should be there: not measured, and not "no error"
+        [Fact]
+        public void ASolidTooThinForTheSamples_IsNotMeasured()
+        {
+            DMesh3 bar = Box(0, 0, 0, 4, .002, .002), quarter = Box(0, 0, 0, 1, .002, .002);
+            foreach (DMesh3 m in new[] { bar, quarter })
+                MeshTransforms.Rotate(m, Vector3d.Zero, Quaterniond.AxisAngleD(new Vector3d(1, -2, 1).Normalized, 50));
+            Check c = Run(bar, Box(10, 0, 0, 11, 1, 1), Ops.Difference, quarter);
+            Assert.Equal((0, 0), (c.Solid, c.Wrong));
+            Assert.True(double.IsNaN(c.Share));
+            Assert.False(c.Exceeds(0.01));
+        }
+
+        // nothing measured in the pipeline: the volume of the repair decides. The tool lies in a corner of the box of the sphere and outside the sphere, so the Intersection is empty
+        [Theory]
+        [InlineData(true)] [InlineData(false)]
+        public void Pipeline_NothingMeasured_TheVolumeOfTheRepairDecides(bool right)
+        {
+            var p = new SolidBooleanPipeline(WithAFlip(Sphere(8, 0)), Box(.25, .25, .25, .35, .35, .35), Ops.Intersection) { RepairOnRefusal = true,
+                RobustRepairSetupForTests = r => { r.PassThroughCleanParts = false; r.MinVolumeIoU = 0; if (r.Mesh.TriangleCount > 12) r.RepairF = m => right ? Sphere(8, 0) : Box(-.2, -.2, -.2, .2, .2, .2); } };
+            Assert.True(p.Compute(), p.Error);
+            Assert.Equal(0, p.Result.TriangleCount);
+            Assert.True(double.IsNaN(p.Report.RepairResultError));
+            Assert.Equal(!right, p.Report.RepairVolumeNotConfirmed);
+        }
+
+        // the triangles of a file without shared vertices (jitter: and with corners that do not match)
+        static DMesh3 Soup(DMesh3 m, double jitter = 0)
+        {
+            var soup = new DMesh3();
+            var rnd = new Random(3);
+            Func<int, int> add = v => soup.AppendVertex(m.GetVertex(v) + jitter * new Vector3d(rnd.NextDouble(), rnd.NextDouble(), rnd.NextDouble()));
+            foreach (int t in m.TriangleIndices()) {
+                Index3i v = m.GetTriangle(t);
+                soup.AppendTriangle(add(v.a), add(v.b), add(v.c));
+            }
+            return soup;
+        }
+
+        static DMesh3 Sphere(int n, double x)
+        {
+            DMesh3 s = new Sphere3Generator_NormalizedCube { Radius = .3, EdgeVertices = n, NoSharedVertices = false }.Generate().MakeDMesh();
+            if (Invariance.Volume(s) < 0)
+                s.ReverseOrientation();
+            MeshTransforms.Translate(s, new Vector3d(x, 0, 0));
+            return s;
+        }
+
+        // the inside of a part gets its points however the file stores the triangles
+        [Theory]
+        [InlineData(8, "soup")] [InlineData(32, "soup")] [InlineData(8, "cracks")] [InlineData(32, "cracks")] [InlineData(32, "welded")]
+        public void ALostPart_IsSeen_AlsoInASoup(int n, string kind)
+        {
+            DMesh3 body = Box(-.5, -.5, -.5, .5, .5, .5), full = Join(body, Sphere(n, 2)), tool = Box(-.2, -.2, .5, .2, .2, 1.5);
+            double lost = Invariance.Volume(Sphere(n, 2)), share = lost / (1 + lost + .16);
+            DMesh3 a = kind == "welded" ? full : Soup(full, kind == "soup" ? 0 : 1e-9);
+            Check c = Run(a, tool, Ops.Union, Exact(body, tool, Ops.Union), max: 0);     // (max 0: all samples)
+            Assert.InRange(c.Share, share * 0.8, share * 1.2);
+            if (kind == "soup") {
+                Check w = Run(full, tool, Ops.Union, Exact(body, tool, Ops.Union), max: 0);
+                Assert.Equal((w.Solid, w.Wrong), (c.Solid, c.Wrong));
+            }
+            Assert.True(Run(a, tool, Ops.Union, Exact(body, tool, Ops.Union)).Exceeds(0.01));
+        }
+
+        [Fact]
+        public void Pipeline_ASoupThatLosesAPart_IsMarked()
+        {
+            DMesh3 body = Box(-.5, -.5, -.5, .5, .5, .5), full = Join(body, Sphere(32, 2));
+            full.RemoveTriangle(0);
+            var p = new SolidBooleanPipeline(Soup(full), Box(-.2, -.2, .5, .2, .2, 1.5), Ops.Union) { RepairOnRefusal = true,
+                RobustRepairSetupForTests = r => { if (r.Mesh.TriangleCount > 12) { r.RepairF = m => new DMesh3(body); r.MinVolumeIoU = 0; r.PassThroughCleanParts = false; } } };
+            Assert.True(p.Compute(), p.Error);
+            Assert.True(p.Report.RepairVolumeNotConfirmed);
+            Assert.InRange(p.Report.RepairResultError, 0.05, 0.12);
+        }
+
         // several tools: Intersection is in all, Difference in none, Union in any
         [Theory]
         [InlineData(Ops.Union, 66.0)] [InlineData(Ops.Intersection, 2.0)] [InlineData(Ops.Difference, 58.0)]
@@ -175,6 +252,16 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, MeshRepairMetrics.InconsistentlyOrientedEdges(read));
             Assert.Equal(64.0, MeshMeasurements.VolumeArea(read, read.TriangleIndices(), read.GetVertex).x, 9);      // 64 - 64 + 64
             Assert.Equal(0, Check.Reading(new DMesh3()).TriangleCount);
+            // an edge with three triangles says nothing about the orientation of any of them: a fin at the edge of a box, in both orientations, first or last in the file
+            foreach (bool turned in new[] { false, true })
+                foreach (bool first in new[] { false, true }) {
+                    DMesh3 fin = new DMesh3();
+                    fin.AppendTriangle(fin.AppendVertex(new Vector3d(0, 0, 0)), fin.AppendVertex(new Vector3d(4, 0, 0)), fin.AppendVertex(new Vector3d(2, -3, -3)));
+                    if (turned)
+                        fin.ReverseOrientation();
+                    DMesh3 m = first ? Join(fin, Workpiece()) : Join(Workpiece(), fin);
+                    Assert.Same(m, Check.Reading(m));
+                }
         }
 
         [Theory]

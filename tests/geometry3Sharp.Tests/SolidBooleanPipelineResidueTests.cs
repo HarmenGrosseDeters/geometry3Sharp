@@ -182,6 +182,69 @@ namespace geometry3Sharp.Tests
             MeshEditor.Append(withTip, tip);
             Assert.True(SolidBooleanPipeline.LosesASolidOf(new List<DMesh3> { Workpiece(), withTip }, op.Rounding));
             Assert.False(SolidBooleanPipeline.LosesASolidOf(new List<DMesh3> { withTip }, null));
+            // a part a little larger than the piece: the rounding may have moved the piece by up to its bound
+            MeshRoundingRepair.RemovedComponentInfo info = op.Rounding.RemovedComponentInfos.Single(r => r.Resolvable);
+            info.Bounds = new AxisAlignedBox3d(new Vector3d(5, 5, 5), new Vector3d(6, 6, 6));
+            info.MeasuredVolume = info.Volume = 0;
+            Func<double, bool> loses = by => SolidBooleanPipeline.LosesASolidOf(new List<DMesh3> { Box(5 - by, 5, 5, 6, 6, 6) }, op.Rounding);
+            Assert.True(op.Rounding.MaxLength > 0);
+            Assert.True(loses(0));
+            Assert.True(loses(0.9 * op.Rounding.MaxLength));
+            Assert.False(loses(1.1 * op.Rounding.MaxLength));
+        }
+
+        // a thin part of an input that the tool cuts in two is lost in two pieces, each smaller than the part (also where the file stores loose triangles, or is refused for a flip first)
+        [Theory]
+        [InlineData(1.0, "")] [InlineData(0.1, "")] [InlineData(0.001, "")] [InlineData(1.0, "soup")] [InlineData(0.1, "flip")]
+        public void AThinPartOfAnInput_CutInTwo_IsNotGivenUp(double length, string kind)
+        {
+            double e = 4e-6;
+            DMesh3 a = Box(0, 0, 0, 4, 4, 4);
+            MeshEditor.Append(a, Box(1, 1, 5, 1 + length, 1 + e, 5 + e));
+            var p = new SolidBooleanPipeline(a, Box(1 + .45 * length, 0, 4.5, 1 + .55 * length, 2, 6), Ops.Difference) { RepairOnRefusal = true };
+            if (kind == "flip")
+                a.ReverseTriOrientation(0);
+            if (kind == "soup") {
+                var soup = new DMesh3();
+                foreach (int t in a.TriangleIndices()) {
+                    Index3i v = a.GetTriangle(t);
+                    soup.AppendTriangle(soup.AppendVertex(a.GetVertex(v.a)), soup.AppendVertex(a.GetVertex(v.b)), soup.AppendVertex(a.GetVertex(v.c)));
+                }
+                p.Inputs[0] = soup;
+            }
+            Assert.True(!p.Compute() || p.Result.CachedBounds.Max.z > 4.5, "the bar is lost: " + string.Join(",", Names(p)));
+        }
+
+        // the step changes the boolean of the call and not the parts of a batched union, and it does not lower a limit that the caller has set
+        [Fact]
+        public void TheLimits_AreSetForTheCallOnly()
+        {
+            var meshes = new List<DMesh3> { Workpiece(), CornerSlab(Tip) };
+            var active = new List<int> { 0, 1 };
+            var p = new SolidBooleanPipeline(meshes, Ops.Difference) { residueRun = true };
+            ExactMeshBoolean op = p.runBoolean(meshes, active);
+            Assert.True(op.AcceptInputDegenerates);
+            Assert.InRange(op.AcceptThinRemovedThickness, 6e-6, 2e-5);
+            op = p.runBoolean(meshes, active, batchLeaf: true);
+            Assert.False(op.AcceptInputDegenerates);
+            Assert.Equal(0, op.AcceptThinRemovedThickness);
+            p.ConfigureBoolean = o => o.AcceptThinRemovedThickness = 0.5;
+            Assert.Equal(0.5, p.runBoolean(meshes, active).AcceptThinRemovedThickness);
+        }
+
+        [Fact]
+        public void CornersKey_DoesNotDependOnTheOrder()
+        {
+            var v = new[] { new Vector3d(1, 0, 0), new Vector3d(0, 1, 0), new Vector3d(0, 0, 1) };
+            var keys = new HashSet<(Vector3d, Vector3d, Vector3d)>();
+            for (int a = 0; a < 3; ++a)
+                for (int b = 0; b < 3; ++b)
+                    if (a != b) {
+                        var m = new DMesh3();
+                        m.AppendTriangle(m.AppendVertex(v[a]), m.AppendVertex(v[b]), m.AppendVertex(v[3 - a - b]));
+                        keys.Add(MeshRoundingRepair.corners_key(m, 0));
+                    }
+            Assert.Single(keys);
         }
 
         // a unit box beside the workpiece with a vertex next to a corner on one edge: two triangles of about the given area. The unit box alone has the limit 3e-12, the union 1e-10

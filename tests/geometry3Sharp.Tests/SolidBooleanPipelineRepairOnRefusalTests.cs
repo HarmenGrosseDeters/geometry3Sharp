@@ -628,6 +628,9 @@ namespace geometry3Sharp.Tests
                 Assert.True(p.Compute(), p.Status + " " + p.BooleanStatus + " " + p.Error);
                 AssertSolid(p, 32, 1e-12);
                 Assert.Equal(0, Assert.Single(p.Report.RepairedInputs).Index);
+                // (no point is inside a surface, so the result is not compared with the inputs)
+                Assert.True(double.IsNaN(p.Report.RepairResultError));
+                Assert.False(p.Report.RepairVolumeNotConfirmed);
             }
             // a stated sheet that looks like a solid with a hole (a box without one triangle of its top, 0.05 of its area): the caller's word counts
             DMesh3 box = Box(-1, -1, 2, 5, 5, 9);
@@ -844,14 +847,19 @@ namespace geometry3Sharp.Tests
         public void AResultThatIsNotClean_StaysWhereTheRepairDoesNotHelp(string repair, string said)
         {
             var off = NotClean(null);
+            off.TrackFaceProvenance = true;
             Assert.True(off.Compute(), off.Error);
             var p = NotClean(m => repair == "same" ? new DMesh3(m) : Coarse(m, 0.5));
+            p.TrackFaceProvenance = true;
             if (repair == "no repair")
                 p.RobustRepairSetupForTests = null;         // (the inputs are clean)
             p.RepairOnRefusal = true;
             Assert.True(p.Compute(), p.Error);
             Assert.Equal(PS.Success, p.Status);
             AssertSameMesh(off.Result, p.Result);
+            // (none after a reduction. The second run has one, because it reduces nothing: it belongs to another mesh)
+            Assert.Null(off.ResultProvenance);
+            Assert.Null(p.ResultProvenance);
             Assert.Equal(off.Report.NotCleanReason, p.Report.NotCleanReason);
             Assert.Equal(SolidBooleanResultKind.SolidNotClean, p.Report.ResultKind);
             Assert.Empty(p.Report.RepairedInputs);

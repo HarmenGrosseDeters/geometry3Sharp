@@ -206,6 +206,8 @@ namespace geometry3Sharp.Tests
                 Assert.True(last.Rounding.RemainingIntersections > 0);
                 Assert.Equal(limit ? 1 : repair ? 3 : 2, booleans);
                 Assert.Equal(!limit, p.Report.Route.Any(s => s.Name == "ConflictSearch"));
+                // (the last run, with or without the step Residue, has the search: a crossing is left)
+                Assert.Equal(limit ? false : (bool?)null, last.RoundingConflictSearch);
             }
         }
 

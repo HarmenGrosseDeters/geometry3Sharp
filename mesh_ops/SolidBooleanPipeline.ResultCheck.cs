@@ -15,8 +15,13 @@ namespace gs
         {
             /// <summary> the points in the solid that the operation should give, and the points where the result differs from it (missing and added) </summary>
             public int Solid, Wrong;
-            /// <summary> Wrong / Solid; 0 if no point differs, 1 if points differ and none is in the solid that should be </summary>
-            public double Share { get { return Wrong == 0 ? 0 : Solid == 0 ? 1 : (double)Wrong / Solid; } }
+            /// <summary> the operation gives nothing because the boxes of the inputs have no common volume: no point is needed to know that </summary>
+            public bool NothingByBoxes;
+            /// <summary>
+            /// Wrong / Solid; 1 if points differ and none is in the solid that should be. NaN (not measured) if no point is in either: the solid is empty or too thin for
+            /// the samples, and the two cannot be told apart
+            /// </summary>
+            public double Share { get { return Solid > 0 ? (double)Wrong / Solid : Wrong > 0 ? 1 : NothingByBoxes ? 0 : double.NaN; } }
 
             // the samples of the first round (each further round doubles their number) and the most in all; the limit of the interval of the share (Wilson, 3 sigma)
             internal const int FirstSamples = 4096, MaxSamples = 1 << 16;
@@ -42,6 +47,7 @@ namespace gs
             /// <summary> null if it was cancelled or if the inputs have no triangle </summary>
             public static ResultCheck Run(List<DMesh3> given, ExactMeshBoolean.Operations op, DMesh3 result, double maxShare, CancellationToken cancel, bool serial = false)
             {
+                var check = new ResultCheck();
                 var inputs = new List<Func<Vector3d, bool>>();
                 var boxes = new List<AxisAlignedBox3d>();
                 for (int i = 0; i < given.Count; ++i) {
@@ -59,10 +65,11 @@ namespace gs
                     boxes.Clear();
                     if (common.Volume > 0)
                         boxes.Add(common);
+                    else
+                        check.NothingByBoxes = true;
                 }
                 if (result.TriangleCount > 0)
                     AddBoxes(result, boxes);
-                var check = new ResultCheck();
                 if (boxes.Count == 0)
                     return check;
                 Func<Vector3d, bool> resultInside = Inside(result);
@@ -94,7 +101,8 @@ namespace gs
                         check.Solid += c & 1;
                         check.Wrong += c == 1 || c == 2 ? 1 : 0;
                     }
-                    if (check.Upper() <= maxShare || check.Lower() > maxShare)
+                    // (no point in the solid yet says nothing, unless the result has points there: then all of it is wrong)
+                    if (check.Solid + check.Wrong > 0 && (check.Upper() <= maxShare || check.Lower() > maxShare))
                         break;
                 }
                 return check;
@@ -111,15 +119,130 @@ namespace gs
                 return p => Math.Abs(tree.WindingNumber(p)) >= 0.5;
             }
 
+            // the boxes that the samples come from: one for each part, so that a small part far from the others gets its points too. The parts are taken by position. Parts
+            // that are open by themselves (the pieces of a surface whose corners do not match) enclose something only together: those whose boxes meet share one box
             static void AddBoxes(DMesh3 m, List<AxisAlignedBox3d> boxes)
             {
-                foreach (List<int> comp in MeshRoundingRepair.connected_components(m)) {
+                int[] vid = Weld(m);
+                var open = new List<AxisAlignedBox3d>();
+                foreach (List<int> part in Parts(m, vid)) {
                     var box = AxisAlignedBox3d.Empty;
-                    foreach (int t in comp)
+                    var odd = new HashSet<Index2i>();
+                    foreach (int t in part) {
                         box.Contain(m.GetTriBounds(t));
+                        for (int e = 0; e < 3; ++e) {
+                            Index2i k = edgeOf(m, vid, 3 * t + e);
+                            if (k.a != k.b && !odd.Remove(k))
+                                odd.Add(k);
+                        }
+                    }
                     box.Expand(0.01 * box.DiagonalLength);
-                    boxes.Add(box);
+                    (odd.Count == 0 ? boxes : open).Add(box);
                 }
+                boxes.AddRange(Merged(open));
+            }
+
+            // the boxes that meet joined into one, group by group; more than MaxOpenParts are taken as one group
+            internal const int MaxOpenParts = 2048;
+            static List<AxisAlignedBox3d> Merged(List<AxisAlignedBox3d> boxes)
+            {
+                var root = new int[boxes.Count];
+                bool all = boxes.Count > MaxOpenParts;
+                for (int i = 0; i < root.Length; ++i)
+                    root[i] = all ? 0 : i;
+                for (int i = 0; i < root.Length && !all; ++i)
+                    for (int j = 0; j < i; ++j)
+                        if (boxes[i].Intersects(boxes[j]))
+                            root[find(root, i)] = find(root, j);
+                var merged = new Dictionary<int, int>();
+                var result = new List<AxisAlignedBox3d>();
+                for (int i = 0; i < root.Length; ++i) {
+                    int r = find(root, i), at;
+                    if (!merged.TryGetValue(r, out at)) {
+                        merged[r] = result.Count;
+                        result.Add(boxes[i]);
+                    } else {
+                        AxisAlignedBox3d b = result[at];
+                        b.Contain(boxes[i]);
+                        result[at] = b;
+                    }
+                }
+                return result;
+            }
+
+            static int find(int[] root, int i)
+            {
+                while (root[i] != i)
+                    i = root[i] = root[root[i]];
+                return i;
+            }
+
+            // for every vertex the number of its position (-0 is 0)
+            static int[] Weld(DMesh3 m)
+            {
+                var id = new Dictionary<Vector3d, int>();
+                var vid = new int[m.MaxVertexID];
+                var zero = new Vector3d(0.0, 0.0, 0.0);
+                foreach (int v in m.VertexIndices()) {
+                    Vector3d p = m.GetVertex(v) + zero;
+                    int k;
+                    if (!id.TryGetValue(p, out k))
+                        id[p] = k = id.Count;
+                    vid[v] = k;
+                }
+                return vid;
+            }
+
+            // the triangles connected over common edges, by position (so a triangle soup has the parts of the same mesh with shared vertices), in the order of their first triangle
+            static List<List<int>> Parts(DMesh3 m, int[] vid)
+            {
+                var root = new int[m.MaxTriangleID];
+                for (int t = 0; t < root.Length; ++t)
+                    root[t] = t;
+                var first = new Dictionary<Index2i, int>();
+                foreach (int t in m.TriangleIndices())
+                    for (int e = 0; e < 3; ++e) {
+                        Index2i k = edgeOf(m, vid, 3 * t + e);
+                        int u;
+                        if (k.a == k.b)
+                            continue;
+                        if (!first.TryGetValue(k, out u))
+                            first[k] = t;
+                        else
+                            root[find(root, t)] = find(root, u);
+                    }
+                var at = new Dictionary<int, int>();
+                var parts = new List<List<int>>();
+                foreach (int t in m.TriangleIndices()) {
+                    int r = find(root, t), p;
+                    if (!at.TryGetValue(r, out p)) {
+                        at[r] = p = parts.Count;
+                        parts.Add(new List<int>());
+                    }
+                    parts[p].Add(t);
+                }
+                return parts;
+            }
+
+            /// <summary> the parts of a mesh by position, oriented as Reading does: the box and the volume (without sign) of each </summary>
+            internal static List<(AxisAlignedBox3d box, double volume, int triangles)> PartsOf(DMesh3 mesh)
+            {
+                DMesh3 m = Reading(mesh);
+                var result = new List<(AxisAlignedBox3d, double, int)>();
+                foreach (List<int> part in Parts(m, Weld(m))) {
+                    var box = AxisAlignedBox3d.Empty;
+                    foreach (int t in part)
+                        box.Contain(m.GetTriBounds(t));
+                    // (from the centre of the part, not from the origin: a small part far away, or one with a hole)
+                    Vector3d c = box.Center;
+                    double volume = 0;
+                    foreach (int t in part) {
+                        Index3i v = m.GetTriangle(t);
+                        volume += (m.GetVertex(v.a) - c).Dot((m.GetVertex(v.b) - c).Cross(m.GetVertex(v.c) - c)) / 6;
+                    }
+                    result.Add((box, Math.Abs(volume), part.Count));
+                }
+                return result;
             }
 
             /// <summary>
@@ -129,16 +252,7 @@ namespace gs
             /// </summary>
             internal static DMesh3 Reading(DMesh3 m)
             {
-                var id = new Dictionary<Vector3d, int>();
-                var vid = new int[m.MaxVertexID];
-                var zero = new Vector3d(0.0, 0.0, 0.0);
-                foreach (int v in m.VertexIndices()) {
-                    Vector3d p = m.GetVertex(v) + zero;     // (-0 is 0)
-                    int k;
-                    if (!id.TryGetValue(p, out k))
-                        id[p] = k = id.Count;
-                    vid[v] = k;
-                }
+                int[] vid = Weld(m);
                 // the sides (triangle * 3 + corner) at an edge; -1: more than two
                 var at = new Dictionary<Index2i, Index2i>();
                 foreach (int t in m.TriangleIndices())
