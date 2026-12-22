@@ -22,6 +22,10 @@ on:
       count:
         description: 'Models of each of the two lists (1 to 400); 60 is the registered check'
         default: '4'
+      trial:
+        description: 'Try the steps: files outside the registered list (at most 7 of each)'
+        type: boolean
+        default: true
       shards:
         description: 'Number of shards (1 to 16)'
         default: '1'
@@ -119,9 +123,10 @@ jobs:
           SHARDS: ${{ inputs.shards }}
           COUNT: ${{ inputs.count }}
           MAX_TRIS: ${{ inputs.max_tris }}
+          TRIAL: ${{ inputs.trial && '--trial' || '' }}
         run: |
           S=benchmarks/LostSurfaceRun/lost_surface.py
-          python3 -I $S plan cases.jsonl --set both --count "$COUNT" --max-tris "$MAX_TRIS" --shard "$SHARD" --shards "$SHARDS"
+          python3 -I $S plan cases.jsonl --set both --count "$COUNT" --max-tris "$MAX_TRIS" --shard "$SHARD" --shards "$SHARDS" $TRIAL
           python3 -I $S fetch "$RUNNER_TEMP/data" cases.jsonl
       - name: Run the cases
         env:

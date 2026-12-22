@@ -34,7 +34,8 @@ python benchmarks/LostSurfaceRun/lost_surface.py local C:\g3-lost-surface
 
 It builds, runs the canaries (and stops if one is wrong), downloads the 120 files from huggingface.co (60 Thingi10K, 60 web, a fixed list; files that a trial has read are left
 out), runs each in its own process and prints the summary and the path of the result file. It chooses the number of files at a time: one for each 4 threads and 3 GB of free
-memory, with 4 threads and 2 GB left free (`--jobs` overrides it). The same command goes on after a break. A file over the limit of 600 s runs once more alone.
+memory, with 4 threads and 2 GB left free (`--jobs` overrides it). The same command goes on after a break.
+`--trial` first runs the steps on 4 files that are not in the list (a minute or two). A file over the limit of 600 s runs once more alone.
 
 The result file holds the commit, ids, counts, shares, times and verdicts: no path, user or machine name and no mesh. Delete the folder afterwards: the models have their own
 licences and are never committed or passed on. Do not change the code, the limits or the timeout, and do not judge results by eye.

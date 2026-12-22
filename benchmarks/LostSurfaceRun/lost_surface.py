@@ -9,7 +9,7 @@
 #   python3 -I lost_surface.py fetch <dir> <cases.jsonl>
 #   python3 -I lost_surface.py run <cases.jsonl> <dir> <out.jsonl> [--timeout S] [--tool LostSurfaceRun.dll]     one process per case, resumes
 #   python3 -I lost_surface.py summary <file>...     rows files or logs with "row| " lines; exit code 1 if a canary is missing or wrong
-#   python3 -I lost_surface.py local <dir> [--count N] [--jobs J] [--timeout S]     all of it on your own machine (Windows too), jobs from its free memory and cores
+#   python3 -I lost_surface.py local <dir> [--count N] [--jobs J] [--timeout S] [--trial]     all of it on your own machine (Windows too), jobs from its free memory and cores
 import argparse, csv, json, math, os, re, shutil, statistics, subprocess, sys, time, urllib.error, urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -24,17 +24,18 @@ WEB_LIST = os.path.join(ROOT, "demos", "PrintPrep", "data", "web_random_order.cs
 CANARIES = ["canary-wall", "canary-soup", "canary-tube"]
 ARMS = ["def", "grid"]
 TOOL = os.path.join(HERE, "bin", "Release", "net10.0", "LostSurfaceRun.dll")
-# files of the lists that a trial has read: left out, the next of the list take their place
-USED = {"68381", "265204", "73134", "44061", "42323", "56103", "08b49a46", "fab4d4d4", "8c660600", "cdbbb772", "b6bdb5ef", "35c7df10"}
+# files of the lists that a trial has read: left out, the next of the list take their place. A new trial (--trial) reads only these
+USED = {"68381", "265204", "73134", "44061", "42323", "56103", "81109", "42892", "08b49a46", "fab4d4d4", "8c660600", "cdbbb772", "b6bdb5ef", "35c7df10",
+        "62259723", "96d007a2"}
 GONE = 0.01     # nothing is gone: at most this share of the visible surface, and no closed part
 LOST = 0.02     # a clear loss: twice the share of the mark, which is of all surface at fixed samples (the judge: of the visible one at random points)
 
 
-def plan(out, which, count, first, max_tris, shard, shards):
+def plan(out, which, count, first, max_tris, shard, shards, trial=False):
     if which == "both":
-        pool = [c for pair in zip(models("thingi", count, first, max_tris), models("web", count, first, max_tris)) for c in pair]
+        pool = [c for pair in zip(models("thingi", count, first, max_tris, trial), models("web", count, first, max_tris, trial)) for c in pair]
     else:
-        pool = models(which, count, first, max_tris)
+        pool = models(which, count, first, max_tris, trial)
     for n, c in enumerate(pool):     # (the place in the whole list: the registered count goes by it, also where the list ran in parts)
         c["n"] = n
     cases = [{"case": c, "set": "canary", "id": c, "n": -1} for c in CANARIES] + pool[shard::shards]
@@ -44,13 +45,13 @@ def plan(out, which, count, first, max_tris, shard, shards):
     print(len(cases) - len(CANARIES), "models and", len(CANARIES), "canaries")
 
 
-def models(which, count, first, max_tris):
+def models(which, count, first, max_tris, trial=False):
     if which == "thingi":
         tris = {k: n for k, n, _ in tp.read_selfint()}
-        return [{"case": k, "set": which, "id": k} for k in tf.seeded([k for k in tris if tris[k] <= max_tris], tf.SEED) if k not in USED][:count]
+        return [{"case": k, "set": which, "id": k} for k in tf.seeded([k for k in tris if tris[k] <= max_tris], tf.SEED) if (k in USED) == trial][:count]
     with open(WEB_LIST, encoding="utf-8") as f:
         rows = list(csv.DictReader(f))
-    return [{"case": r["file_id"][:8], "set": which, "id": r["file_id"], "path": r["path"]} for r in rows[first - 1:] if r["file_id"][:8] not in USED][:count]
+    return [{"case": r["file_id"][:8], "set": which, "id": r["file_id"], "path": r["path"]} for r in rows[first - 1:] if (r["file_id"][:8] in USED) == trial][:count]
 
 
 def web_file(d, c):
@@ -137,7 +138,7 @@ def jobs_for(cores, free_gb):
     return max(1, min((cores - 4) // 4, int((free_gb - 2) / 3)))
 
 
-def local(d, count, timeout, jobs):
+def local(d, count, timeout, jobs, trial):
     for tool in ("git", "dotnet"):
         if not shutil.which(tool):
             sys.exit(f"{tool} is not installed or not on the PATH")
@@ -162,9 +163,9 @@ def local(d, count, timeout, jobs):
     pc.step(["dotnet", "build", os.path.join(HERE, "LostSurfaceRun.csproj"), "-c", "Release"], HERE)
     if jobs > 1:
         os.environ["DOTNET_PROCESSOR_COUNT"] = "4"
-    data, name = os.path.join(d, "data"), f"lost-surface-{commit[:8]}-{count}-{timeout}s"
+    data, name = os.path.join(d, "data"), f"lost-surface-{commit[:8]}-{'trial' if trial else count}-{timeout}s"
     cases, rows = (os.path.join(d, f"{name}-{x}.jsonl") for x in ("cases", "rows"))
-    plan(cases, "both", count, 1201, 200000, 0, 1)
+    plan(cases, "both", 2 if trial else count, 1201, 200000, 0, 1, trial)
     todo = tf.load_cases(cases)
     canaries = [c for c in todo if c["set"] == "canary"]
     got = pc.run_parallel(canaries, data, rows, timeout, TOOL, 1, measure)
@@ -178,7 +179,7 @@ def local(d, count, timeout, jobs):
     got = pc.run_parallel(todo, data, rows, timeout, TOOL, jobs, measure)
     result = os.path.join(d, name + "-result.jsonl")
     with open(result, "w") as f:
-        f.write(json.dumps({"run": "lost-surface", "commit": commit, "count": count, "timeout_s": timeout, "jobs": jobs, "cores": cores, "system": "Windows" if os.name == "nt" else "Linux or macOS"}) + "\n")
+        f.write(json.dumps({"run": "lost-surface", "commit": commit, "count": "trial" if trial else count, "timeout_s": timeout, "jobs": jobs, "cores": cores, "system": "Windows" if os.name == "nt" else "Linux or macOS"}) + "\n")
         f.writelines(json.dumps(got[c["case"]]) + "\n" for c in todo if c["case"] in got)
     ok = summary([result])
     print("\nRESULT FILE (ids, numbers and verdicts only): " + result)
@@ -292,17 +293,17 @@ def main():
     ap = argparse.ArgumentParser()
     sp = ap.add_subparsers(dest="cmd", required=True)
     p = sp.add_parser("plan"); p.add_argument("out"); p.add_argument("--set", required=True, choices=("thingi", "web", "both")); p.add_argument("--count", type=int, default=5)
-    p.add_argument("--first", type=int, default=1201); p.add_argument("--max-tris", type=int, default=200000); p.add_argument("--shard", type=int, default=0); p.add_argument("--shards", type=int, default=1)
+    p.add_argument("--first", type=int, default=1201); p.add_argument("--max-tris", type=int, default=200000); p.add_argument("--shard", type=int, default=0); p.add_argument("--shards", type=int, default=1); p.add_argument("--trial", action="store_true")
     p = sp.add_parser("fetch"); p.add_argument("dir"); p.add_argument("cases")
     p = sp.add_parser("run"); p.add_argument("cases"); p.add_argument("dir"); p.add_argument("out"); p.add_argument("--timeout", type=int, default=600)
     p.add_argument("--tool", default=TOOL)
     p = sp.add_parser("summary"); p.add_argument("paths", nargs="+")
-    p = sp.add_parser("local"); p.add_argument("dir"); p.add_argument("--count", type=int, default=60); p.add_argument("--jobs", type=int); p.add_argument("--timeout", type=int, default=600)
+    p = sp.add_parser("local"); p.add_argument("dir"); p.add_argument("--count", type=int, default=60); p.add_argument("--jobs", type=int); p.add_argument("--trial", action="store_true"); p.add_argument("--timeout", type=int, default=600)
     a = ap.parse_args()
-    if a.cmd == "plan": plan(a.out, a.set, a.count, a.first, a.max_tris, a.shard, a.shards)
+    if a.cmd == "plan": plan(a.out, a.set, a.count, a.first, a.max_tris, a.shard, a.shards, a.trial)
     elif a.cmd == "fetch": fetch(a.dir, a.cases)
     elif a.cmd == "run": run(a.cases, a.dir, a.out, a.timeout, a.tool)
-    elif not (local(a.dir, a.count, a.timeout, a.jobs) if a.cmd == "local" else summary(a.paths)): sys.exit(1)
+    elif not (local(a.dir, a.count, a.timeout, a.jobs, a.trial) if a.cmd == "local" else summary(a.paths)): sys.exit(1)
 
 
 if __name__ == "__main__":

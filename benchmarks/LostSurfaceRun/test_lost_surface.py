@@ -92,7 +92,13 @@ class Tests(unittest.TestCase):
             cases = [json.loads(l) for l in open(p)][len(ls.CANARIES):]
         self.assertEqual((len(cases), len({c["id"] for c in cases})), (120, 120))
         self.assertFalse(ls.USED & {c["case"] for c in cases})
-        self.assertEqual(len(ls.USED), 12)
+        self.assertEqual(len(ls.USED), 16)
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "t.jsonl")
+            ls.plan(p, "both", 2, 1201, 200000, 0, 1, True)
+            trial = [json.loads(l)["case"] for l in open(p)][len(ls.CANARIES):]
+        self.assertEqual(len(trial), 4)
+        self.assertLessEqual(set(trial), ls.USED)
 
     def test_jobs(self):
         self.assertEqual([ls.jobs_for(c, m) for c, m in ((28, 40), (28, 9), (28, 0), (4, 16), (12, 64), (64, 25))], [6, 2, 1, 1, 2, 7])
