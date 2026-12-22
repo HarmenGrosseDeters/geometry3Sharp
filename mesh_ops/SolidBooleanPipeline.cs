@@ -371,7 +371,7 @@ namespace gs
         public double RepairResultError = double.NaN;
         /// <summary>
         /// with RepairOnRefusal, for a result made from repaired copies: how many parts of the inputs as given (connected surfaces) the result lost although the operation should show them: more
-        /// than a quarter of what shows of a solid is missing, or of a hollow space is filled, however small the part is. Found by sample points in each part. Above 0 the result is marked (RepairVolumeNotConfirmed)
+        /// than a quarter of what shows of a solid is missing, or of a hollow space is filled, however small the part is. Found by sample points in each part (for a loss near a quarter the count can depend on the order of the triangles). Above 0 the result is marked (RepairVolumeNotConfirmed)
         /// </summary>
         public int RepairLostParts;
         /// <summary>

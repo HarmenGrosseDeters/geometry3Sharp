@@ -106,6 +106,19 @@ namespace geometry3Sharp.Tests
             Assert.Equal(12, Run(Join(Box(20, 21), given), Box(20, 21), Ops.Union).LostParts);
         }
 
+        // a separate box with 30 % cut off, in many places
+        [Fact]
+        public void AThirdOfAPart_IsSeen()
+        {
+            var parts = new List<DMesh3> { Box(0, 10) };
+            var cut = new List<DMesh3> { Box(0, 10) };
+            for (int i = 0; i < 12; ++i) {
+                parts.Add(Box(new Vector3d(-2, 1.5 * i, 0), new Vector3d(-1, 1.5 * i + 1, 1)));
+                cut.Add(Box(new Vector3d(-2, 1.5 * i, 0), new Vector3d(-1, 1.5 * i + 1, .65)));
+            }
+            Assert.Equal(12, Run(Join(parts.ToArray()), Join(cut.ToArray()), Ops.Union).LostParts);
+        }
+
         // more than a quarter of it is gone, or less; and of a part that is hidden up to 1 % nothing is said, of one that shows a little more it is
         [Fact]
         public void APart_IsLost_WhereAQuarterOfWhatShowsIsMissing()
@@ -137,6 +150,66 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, Run(Join(parts.ToArray()), Join(parts.ToArray()), Ops.Union).LostParts);
         }
 
+        // a solid that is there twice, in both inputs or in one with a small offset: one copy alone changes nothing, but both are gone
+        [Fact]
+        public void ASolidThatIsThereTwice_IsSeen()
+        {
+            DMesh3 big = Box(0, 10), small = Box(-3, -2.4), tool = Join(Tool(), small);
+            foreach (bool copies in new[] { false, true }) {
+                DMesh3 given = Join(big, small), file = copies ? Join(given, Box(-3.002, -2.398)) : given;
+                Assert.Equal(copies ? 3 : 2, Check.Run(new List<DMesh3> { file, tool }, Ops.Union, Exact(big, Tool(), Ops.Union), 0.01, CancellationToken.None).LostParts);
+                Assert.Equal(0, Check.Run(new List<DMesh3> { file, tool }, Ops.Union, Exact(given, Tool(), Ops.Union), 0.01, CancellationToken.None).LostParts);
+            }
+            Assert.Equal(2, Run(Join(big, small, Box(-3.002, -2.398)), big, Ops.Union).LostParts);
+            // open, as a group of loose faces, in both inputs
+            DMesh3 loose = Loose(small);
+            Assert.True(Check.Run(new List<DMesh3> { Join(big, loose), Join(Tool(), loose) }, Ops.Union, Exact(big, Tool(), Ops.Union), 0.01, CancellationToken.None).LostParts > 0);
+            // an open one with a loose sheet in it: by itself, and as a group with the sheet that has the same box
+            DMesh3 sheet = new DMesh3();
+            sheet.AppendTriangle(sheet.AppendVertex(new Vector3d(-2.8, -2.8, -2.8)), sheet.AppendVertex(new Vector3d(-2.6, -2.8, -2.8)), sheet.AppendVertex(new Vector3d(-2.8, -2.6, -2.7)));
+            Assert.Equal(1, Run(Join(big, Open(new DMesh3(small)), sheet), big, Ops.Union).LostParts);
+            // the wall of a hollow space close under the surface has nearly the same box, but it is no copy
+            DMesh3 can = Join(Box(-4, -2), Hollow(-3.99, -2.01));
+            Assert.True(Run(Join(big, can), Join(big, Box(-4, -2)), Ops.Union).LostParts > 0);
+            Assert.Equal(0, Run(Join(big, can), Join(big, can), Ops.Union).LostParts);
+        }
+
+        [Fact]
+        public void Twins_AreFoundByTheirBoxes()
+        {
+            var boxes = new List<AxisAlignedBox3d>();
+            foreach (double x in new[] { 0, 5, 0.01, 0, 0.5 })
+                boxes.Add(new AxisAlignedBox3d(x, 0, 0, x + 1, 1, x == 5 ? 2 : 1));
+            boxes.Add(new AxisAlignedBox3d(0, 0, 0, 1, 1, 1.5));
+            List<int>[] twins = Check.Twins(boxes, 100);
+            Assert.Equal(new[] { 2, 3 }, twins[0].OrderBy(k => k));
+            Assert.Equal(new[] { 0, 3 }, twins[2].OrderBy(k => k));
+            Assert.Null(twins[1]);
+            Assert.Null(twins[4]);
+            Assert.Null(twins[5]);
+            Assert.All(Check.Twins(boxes, 0), Assert.Null);
+            twins = Check.Twins(Enumerable.Repeat(boxes[0], 40).ToList(), 1000);
+            Assert.All(twins, t => Assert.Equal(Check.MaxTwins, t.Count));
+        }
+
+        // a closed part encloses little of its box where its wall is thin; an open one may be a sheet, so it has to fill some of it
+        [Theory]
+        [InlineData(0.1, false)] [InlineData(0.03, false)] [InlineData(0.02, false)] [InlineData(0.1, true)]
+        public void ACupWithAThinWall_IsSeen(double wall, bool open)
+        {
+            Func<double, DMesh3> ball = radius => {
+                DMesh3 b = new Sphere3Generator_NormalizedCube { Radius = radius, EdgeVertices = 10, NoSharedVertices = false }.Generate().MakeDMesh();
+                if (Invariance.Volume(b) < 0)
+                    b.ReverseOrientation();
+                MeshTransforms.Translate(b, new Vector3d(-4, 0, 0));
+                return b;
+            };
+            DMesh3 cup = Exact(ball(2), Exact(ball(2 - wall), Box(new Vector3d(-9, -9, 0), new Vector3d(0, 9, 9)), Ops.Union), Ops.Difference);
+            DMesh3 file = open ? Open(new DMesh3(cup)) : cup;
+            Assert.Equal(1, Run(Join(Box(0, 10), file), Box(0, 10), Ops.Union).LostParts);
+            Assert.Equal(0, Run(Join(Box(0, 10), file), Join(Box(0, 10), cup), Ops.Union).LostParts);
+        }
+
         // open sheets beside a body, alone or crossing each other, enclose nothing: no part is lost with them
         [Fact]
         public void OpenSheets_AreNoLostPart()
@@ -156,16 +229,22 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, Run(Join(Box(0, 10), flat, other), Box(0, 10), Ops.Union).LostParts);
         }
 
-        // a solid whose faces do not touch is a part only as a group
-        [Fact]
-        public void LooseFaces_AreOnePart()
+        static DMesh3 Loose(DMesh3 box)
         {
-            DMesh3 box = Box(-3, -2.5), faces = new DMesh3();
+            var faces = new DMesh3();
             foreach (int t in box.TriangleIndices()) {
                 Vector3d n = 0.01 * box.GetTriNormal(t);
                 Index3i v = box.GetTriangle(t);
                 faces.AppendTriangle(faces.AppendVertex(box.GetVertex(v.a) + n), faces.AppendVertex(box.GetVertex(v.b) + n), faces.AppendVertex(box.GetVertex(v.c) + n));
             }
+            return faces;
+        }
+
+        // a solid whose faces do not touch is a part only as a group
+        [Fact]
+        public void LooseFaces_AreOnePart()
+        {
+            DMesh3 box = Box(-3, -2.5), faces = Loose(box);
             Assert.Equal(1, Run(Join(Box(0, 10), faces), Box(0, 10), Ops.Union).LostParts);
             Assert.Equal(0, Run(Join(Box(0, 10), faces), Join(Box(0, 10), box), Ops.Union).LostParts);
         }
