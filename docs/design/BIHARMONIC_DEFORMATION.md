@@ -71,7 +71,7 @@ was read.
 - Limits: `MaxMatrixContributions` (default `10^7` uncompressed outer-product entries) bounds assembly, `SparseQR`
   structural fill (`2 * MaxMatrixContributions`), and Class B Givens merge work (`|r_j| + |w|` structural entries, cap
   `4e8` returning `Status.ResourceLimit` in ~5.3–5.6 s standalone / ~6.2 s test on 101k severe slivers, #2787).
-  `LastQrWork` and status are exact across renumberings, `Similarity.All()`, 90° rotations, mirrors, and `x/y` swaps when
+  Once `SparseQR` is entered (the route to it can differ between frames, #2829), `LastQrWork` and status are exact across renumberings, `Similarity.All()`, 90° rotations, mirrors, and `x/y` swaps when
   1-WL yields singletons or orbits (on contrived 1-WL-equitable non-vertex-transitive graphs, ties fall back to
   `canonRank` while staying renumbering- and `2^k`-invariant).
 - Determinism (no libm/FMA): `SparseCholesky` uses deterministic `gParallel.ForRange` and `Array.Sort`, `CholeskyAnalysis`
