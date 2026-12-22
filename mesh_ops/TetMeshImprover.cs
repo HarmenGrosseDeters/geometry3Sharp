@@ -67,7 +67,7 @@ namespace gs
         /// </summary>
         internal double StopAtFirstPercentile = 0;
         bool growthOff;
-        internal static long[] Census = new long[6];   // tried / kept: boundary edge, boundary face, interior
+        internal readonly long[] Census = new long[6];   // tried / kept: boundary edge, boundary face, interior
 
         internal TetMeshImprover(TetMesh3 m)
         {

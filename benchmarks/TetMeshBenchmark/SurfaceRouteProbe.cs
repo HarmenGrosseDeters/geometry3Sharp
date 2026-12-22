@@ -116,7 +116,7 @@ static class SurfaceRouteProbe
         }
         var after = TetMeshQuality.Measure(tets);
         Classify(tets, id);
-        Console.Error.WriteLine("census," + id + "," + string.Join(",", TetMeshImprover.Census) + ",conforming," + Conforming(tets));
+        Console.Error.WriteLine("census," + id + "," + string.Join(",", imp.Census) + ",conforming," + Conforming(tets));
         Console.WriteLine(string.Join(",", id, "CDT", 0, "Done", input.TriangleCount, boundary.TriangleCount, 0, 0, tets.Tets.Count, F(secs), F(fid.VolumeDrift), F(Dist(boundary, input)), F(Dist(input, boundary)),
             F(after.MinDihedral.Worst), F(after.MinDihedral.Worst1Percent), "before: " + m.Tets.Count + " tets p1 " + F(before.MinDihedral.Worst1Percent)));
         return 0;
