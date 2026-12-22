@@ -174,9 +174,9 @@ namespace gs
                     found += size;
                 }
                 way[k] += moved - against;
-                found += way[k] > 0 ? moved : against;      // (what the repair fills across a sliver lies near the other side of it)
+                found += moved + against;
                 double round = volume / (area * Math.Sqrt(area));       // 0.4 for a cube, 1e-6 for the slivers that the repair makes of loose triangles, rounding errors for a flat piece stored two-sided
-                bool encloses = round > 1e-10 && Math.Abs(way[k]) > 0.01 * area;
+                bool encloses = round > 1e-10 && Math.Abs(way[k]) > 0.01 * area;       // (what the repair fills across a thin sliver lies near its other side: both ways)
                 hollow[k] = encloses && (found > 0.75 * area || found > 0.5 * area && round > 0.01);
                 unclear[k] = encloses && !hollow[k] && round > 1e-4;
             }

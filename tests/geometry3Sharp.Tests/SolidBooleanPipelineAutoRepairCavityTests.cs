@@ -127,6 +127,11 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(top == 12 ? 1 : 0, SolidBooleanPipeline.TurnCavitiesBack(Join(Box(0, 10), Reversed(new DMesh3(bar)), beside), outward, out left));
                 Assert.Equal(0, left);
             }
+            // (by area: most triangles of this one are outside)
+            DMesh3 drill = Box(new Vector3d(1, 1, 5), new Vector3d(2, 2, 12));
+            for (int i = 0; i < 12; ++i)
+                drill.PokeTriangle(drill.TriangleIndices().First(t => drill.GetTriCentroid(t).z == 12), out _);
+            Assert.Equal(1, SolidBooleanPipeline.TurnCavitiesBack(Join(Box(0, 10), Reversed(new DMesh3(drill))), Join(Box(0, 10), drill), out _));
             // the same body twice, once turned inward (a surface stored two-sided): nothing would be left of it
             outward = Join(Box(0, 10), Box(0, 10));
             Assert.Equal(0, SolidBooleanPipeline.TurnCavitiesBack(Join(Box(0, 10), Hollow(0, 10)), outward, out _));
@@ -147,20 +152,22 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(kept > 6 ? 0 : 1, left);
             }
             // two loose triangles that the repair closed to a sliver: no hollow space; with all four it is one, however thin
-            foreach (int kept in new[] { 2, 4 }) {
-                var sliver = new DMesh3();
-                foreach (Vector3d v in new[] { new Vector3d(4, 4, 5), new Vector3d(6, 4, 5), new Vector3d(6, 6, 5.00001), new Vector3d(4, 6, 5) })
-                    sliver.AppendVertex(v);
-                foreach (Index3i t in new[] { new Index3i(0, 2, 1), new Index3i(0, 3, 2), new Index3i(1, 2, 3), new Index3i(0, 1, 3) })
-                    sliver.AppendTriangle(t);
-                if (Invariance.Volume(sliver) < 0)
-                    sliver.ReverseOrientation();
-                DMesh3 file = Reversed(new DMesh3(sliver));
-                for (int t = kept; t < 4; ++t)
-                    file.RemoveTriangle(t);
-                Assert.Equal(kept == 4 ? 1 : 0, SolidBooleanPipeline.TurnCavitiesBack(Join(Box(0, 10), new DMesh3(file, true)), Join(Box(0, 10), sliver), out left));
-                Assert.Equal(0, left);
-            }
+            foreach (double height in new[] { 1e-7, 1e-5, 1e-4 })
+                foreach (int[] kept in new[] { new[] { 0, 1 }, new[] { 2, 3 }, new[] { 0, 1, 2, 3 } }) {
+                    var sliver = new DMesh3();
+                    foreach (Vector3d v in new[] { new Vector3d(4, 4, 5), new Vector3d(6, 4, 5), new Vector3d(6, 6, 5 + height), new Vector3d(4, 6, 5) })
+                        sliver.AppendVertex(v);
+                    foreach (Index3i t in new[] { new Index3i(0, 2, 1), new Index3i(0, 3, 2), new Index3i(1, 2, 3), new Index3i(0, 1, 3) })
+                        sliver.AppendTriangle(t);
+                    if (Invariance.Volume(sliver) < 0)
+                        sliver.ReverseOrientation();
+                    DMesh3 file = Reversed(new DMesh3(sliver));
+                    for (int t = 0; t < 4; ++t)
+                        if (!kept.Contains(t))
+                            file.RemoveTriangle(t);
+                    Assert.Equal(kept.Length == 4 ? 1 : 0, SolidBooleanPipeline.TurnCavitiesBack(Join(Box(0, 10), new DMesh3(file, true)), Join(Box(0, 10), sliver), out left));
+                    Assert.Equal(0, left);
+                }
             // a flat piece stored two-sided: closed, no volume but rounding errors
             for (int i = 0; i < 40; ++i) {
                 var flat = new DMesh3();
