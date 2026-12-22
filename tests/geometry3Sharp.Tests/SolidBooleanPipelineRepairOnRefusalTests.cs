@@ -88,9 +88,36 @@ namespace geometry3Sharp.Tests
             SolidBooleanPipeline.MeasureInput(inputs[which], out double volume, out double area);
             Assert.Equal(volume, r.VolumeBefore);
             Assert.Equal(area, r.AreaBefore);
+            Assert.InRange(r.VolumeIoU, 0.99, 1.0);
+            Assert.False(on.Report.RepairVolumeNotConfirmed);
             SolidBooleanRouteStep s = on.Report.Route.Last(x => x.Name == "RepairOnRefusal");
             Assert.StartsWith(off.Status + ": ", s.Reason);
             Assert.Contains("input " + which + " by " + r.RepairPath, s.Change);
+        }
+
+        [Fact]
+        public void ARepairThatLosesVolume_MarksTheResult()
+        {
+            // the repair of the test gives a tool that is 0.5 shorter: 14 of 16
+            Action<MeshRobustRepair> loses = r => { r.RepairF = m => Box(1, 1, 2, 3, 3, 5.5); r.MinVolumeIoU = 0; r.PassThroughCleanParts = false; };
+            DMesh3 tool = Defective(Tool(), "missing");
+            var p = new SolidBooleanPipeline(Workpiece(), tool, Ops.Union) { RepairOnRefusal = true, RobustRepairSetupForTests = r => { if (r.Mesh.TriangleCount == 11) loses(r); } };
+            Assert.True(p.Compute(), p.Error);
+            AssertSolid(p, 70, 1e-12);          // (marked, not refused)
+            Assert.Equal(0.875, Assert.Single(p.Report.RepairedInputs).VolumeIoU, 2);
+            Assert.True(p.Report.RepairVolumeNotConfirmed);
+            Assert.Contains("volume IoU 0.8", p.Report.Route.Last(x => x.Name == "RepairOnRefusal").Change);
+            // the limit is the caller's
+            p.RepairOnRefusalMinVolumeIoU = 0.8;
+            Assert.True(p.Compute());
+            Assert.False(p.Report.RepairVolumeNotConfirmed);
+            p.RepairOnRefusalMinVolumeIoU = 0.99;
+            Assert.True(p.Compute());
+            Assert.True(p.Report.RepairVolumeNotConfirmed);
+            // and the mark is gone with a run that needs no repair
+            p.Inputs[1] = Tool();
+            Assert.True(p.Compute());
+            Assert.False(p.Report.RepairVolumeNotConfirmed);
         }
 
         [Fact]
@@ -224,12 +251,14 @@ namespace geometry3Sharp.Tests
                 soup.AppendTriangle(soup.AppendVertex(a), soup.AppendVertex(b), soup.AppendVertex(c));
             }
             Assert.Equal(0, S(soup));
-            // two missing triangles that share only a vertex: two caps of their own area. Removing the triangles of a face at a corner with those of the opposite corner
-            DMesh3 tetra = new DMesh3();
-            int o = tetra.AppendVertex(Vector3d.Zero), x = tetra.AppendVertex(new Vector3d(1, 0, 0)), y = tetra.AppendVertex(new Vector3d(0, 1, 0)), u = tetra.AppendVertex(new Vector3d(-1, 0, 0)), v = tetra.AppendVertex(new Vector3d(0, -1, 0));
-            tetra.AppendTriangle(o, x, y);
-            tetra.AppendTriangle(o, u, v);
-            Assert.Equal(1, S(tetra), 12);
+            // two boundary loops that share a vertex: a cap each (the walk along the first one enters the second one at that vertex)
+            var bow = new DMesh3();
+            int x = bow.AppendVertex(new Vector3d(1, 0, 0)), y = bow.AppendVertex(new Vector3d(1, 1, 0)), z = bow.AppendVertex(new Vector3d(0, 1, 0)), o = bow.AppendVertex(Vector3d.Zero);
+            int u = bow.AppendVertex(new Vector3d(-1, 0, 0)), v = bow.AppendVertex(new Vector3d(0, -1, 0));
+            bow.AppendTriangle(x, y, z);
+            bow.AppendTriangle(o, u, v);
+            bow.AppendTriangle(x, z, o);
+            Assert.Equal(1, S(bow), 12);
         }
 
         [Fact]
@@ -300,6 +329,15 @@ namespace geometry3Sharp.Tests
                 AssertSolid(p, 32, 1e-12);
                 Assert.Equal(0, Assert.Single(p.Report.RepairedInputs).Index);
             }
+            // a stated sheet that looks like a solid with a hole (a box without one triangle of its top, 0.05 of its area): the caller's word counts
+            DMesh3 box = Box(-1, -1, 2, 5, 5, 9);
+            box.RemoveTriangle(box.TriangleIndices().First(t => box.GetTriCentroid(t).z == 9));
+            Assert.True(SolidBooleanPipeline.OpenShare(box) < 0.1);
+            var stated = new SolidBooleanPipeline(Defective(Workpiece(), "missing"), box, Ops.Difference) {
+                InputRoles = new List<ExactMeshBoolean.InputRole> { ExactMeshBoolean.InputRole.Solid, ExactMeshBoolean.InputRole.Sheet }, RepairOnRefusal = true
+            };
+            Assert.True(stated.Compute(), stated.Status + " " + stated.BooleanStatus + " " + stated.Error);
+            Assert.Equal(0, Assert.Single(stated.Report.RepairedInputs).Index);
         }
 
         [Fact]
@@ -380,6 +418,31 @@ namespace geometry3Sharp.Tests
             Assert.Empty(on.Report.RepairedInputs);
             Assert.Equal(off.Report.InputClosed, on.Report.InputClosed);
             Assert.Equal(off.Report.Remediations.Select(r => r.ActionId), on.Report.Remediations.Select(r => r.ActionId));
+        }
+
+        [Fact]
+        public void ARunThatFailsAgain_LeavesTheAdviceOfTheFirstRoundingRefusal()
+        {
+            // (the place and the counts of the first rounding are in the advice; the run with the repaired inputs stops at its budget, before any rounding)
+            SolidBooleanPipeline Pipe() => new SolidBooleanPipeline(SolidBooleanPipelineInputGridTests.Fragment(), Ops.Difference) { AutomaticSteps = SolidBooleanPipeline.AutomaticStepModes.None };
+            string Text(SolidBooleanPipeline p) => string.Join("\n", p.Report.Remediations.Select(r => r.ActionId + " " + r.TargetInput + " " + r.Risk + " " + r.HasWitnessPoint + r.WitnessPoint + string.Join(",", r.ParameterDelta) + string.Join(",", r.Metrics)));
+            SolidBooleanPipeline off = Pipe(), on = Pipe();
+            Assert.False(off.Compute());
+            Assert.Equal(PS.BooleanFailed, off.Status);
+            bool repaired = false;
+            on.RepairOnRefusal = true;
+            on.RobustRepairSetupForTests = r => {      // (the inputs are clean: a repair of the test changes them)
+                repaired = true;
+                r.PassThroughCleanParts = false;
+                r.RepairF = m => new DMesh3(m);
+                r.MinVolumeIoU = 0;
+            };
+            on.ConfigureBoolean = b => { if (repaired) b.MaxPieces = 1; };
+            Assert.False(on.Compute());
+            Assert.True(repaired);
+            Assert.Contains("it failed too (BooleanFailed: BudgetExceeded", on.Report.Route.Last().Change);
+            Assert.Equal(off.Error, on.Error);
+            Assert.Equal(Text(off), Text(on));
         }
 
         [Fact]
