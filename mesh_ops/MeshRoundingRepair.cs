@@ -167,6 +167,12 @@ namespace g3
         /// </summary>
         public double DegenerateArea = 1e-12;
         /// <summary>
+        /// above 0: DegenerateArea is relative to this diagonal instead of that of the mesh as it is when Apply starts (the mesh is a part of something larger, and is judged as that)
+        /// </summary>
+        internal double DegenerateAreaDiagonal = 0;
+        // DegenerateArea with that in it, for the diagonals of component_scales
+        double relativeDegenerateArea = 1e-12;
+        /// <summary>
         /// longest edge contracted and farthest vertex move, relative to the diagonal of the largest connected component
         /// (see DegenerateArea); also the bound on how far the surface moves in all edits together (see the class comment,
         /// MaxDrift)
@@ -1090,7 +1096,13 @@ namespace g3
             // (about the centre of the box of the triangles at the start: the sum over the triangles cancels far from the origin
             // otherwise, and the difference of the two volumes is what the caller reads; with coordinates that are not finite the
             // volumes are not either. The volume after is that of the mesh as Apply leaves it, also where a check throws)
-            Vector3d centre = triangle_bounds().Center;
+            AxisAlignedBox3d bounds = triangle_bounds();
+            Vector3d centre = bounds.Center;
+            relativeDegenerateArea = DegenerateArea;
+            if (DegenerateAreaDiagonal > 0 && bounds.DiagonalLength > 0) {
+                double sizes = DegenerateAreaDiagonal / bounds.DiagonalLength;
+                relativeDegenerateArea *= sizes * sizes;
+            }
             VolumeBefore = signed_volume(centre);
             ComponentsBefore = null;
             ComponentOfVertexBefore = null;
@@ -1676,8 +1688,8 @@ namespace g3
             for (int c = 0; c < boxes.Count; ++c) {
                 AxisAlignedBox3d bounds = boxes[c];
                 double diag = size;
-                areaEpsC[c] = DegenerateArea * areaSize * areaSize;
-                sizeAreaC[c] = DegenerateArea * diag * diag;
+                areaEpsC[c] = relativeDegenerateArea * areaSize * areaSize;
+                sizeAreaC[c] = relativeDegenerateArea * diag * diag;
                 // (ulp of the largest absolute coordinate, a power of two: 2^k scales keep the same result, bit for bit;
                 // a bound that is not finite has no ulp term)
                 double largest = Math.Max(bounds.Min.MaxAbs, bounds.Max.MaxAbs);
@@ -5714,11 +5726,13 @@ namespace g3
             var taSet = new HashSet<int>(ta);
             foreach (int t in ta) removed.Add(t);
             var candidates = new List<Index3i>();
-            foreach (int t in ta) {
-                Index3i tv = Mesh.GetTriangle(t);
+            var candidateFrom = new List<int>();   // (index in removed: a renamed triangle is compared with itself; the sum of the star's normals says nothing on a thin sheet, #2904)
+            for (int j = 0; j < ta.Count; ++j) {
+                Index3i tv = Mesh.GetTriangle(ta[j]);
                 var n = new Index3i(tv.a == a ? b : tv.a, tv.b == a ? b : tv.b, tv.c == a ? b : tv.c);
                 if (n.a == n.b || n.b == n.c || n.c == n.a) continue;   // (the two triangles of the edge)
                 candidates.Add(n);
+                candidateFrom.Add(j);
             }
             // (a coincident pair: a candidate (b, x, y) and a triangle at b on the same three vertices; they share the edge x-y, found by its edge, so their
             // orientations are opposite whenever the mesh is a valid one; two candidates cannot share three vertices, they come from the distinct triangles of one star)
@@ -5749,7 +5763,7 @@ namespace g3
             }
             foreach (int t in existingDead) removed.Add(t);
             for (int i = 0; i < candidates.Count; ++i)
-                if (dead[i] == false) { added.Add(candidates[i]); addedFrom.Add(-1); }
+                if (dead[i] == false) { added.Add(candidates[i]); addedFrom.Add(candidateFrom[i]); }
             // (the edges x-y of the candidates keep their triangle on the other side with the same direction; only the edges b-x are new: the link check below covers them)
             // (nothing added: the star of b would vanish, with a closed component of its own at times: not a merge)
             if (added.Count == 0) return false;
@@ -5766,6 +5780,8 @@ namespace g3
                 }
                 foreach (int t in Mesh.VtxTrianglesItr(b))
                     if (taSet.Contains(t) == false && existingDead.Contains(t) == false) Link(Mesh.GetTriangle(t));
+                // (nor may all of the other triangles at b go in pairs: then they are a closed fan of its own, a pillow that hangs on a, and the merge would delete it)
+                if (links == 0 && existingDead.Count > 0) return false;
                 foreach (Index3i t in added) Link(t);
                 if (ok) {
                     int start = -1;

@@ -559,6 +559,8 @@ namespace g3
         /// It sets the repair's degenerate area only; whether an input is thin or tiny (KeepWhenEmptied) is judged at 1e-12.
         /// </summary>
         internal double RoundingDegenerateArea = 1e-12;
+        /// <summary> above 0: RoundingDegenerateArea is relative to this diagonal, not to that of the result (which is judged as a part of something larger) </summary>
+        internal double RoundingDegenerateDiagonal = 0;
         /// <summary>
         /// SafeRounding's effort budget (MeshRoundingRepair.MaxPairTests): no edit is evaluated once the effort of its
         /// evaluations exceeds it (the exact triangle pair tests made plus the box neighbours enumerated divided by 16, #2380; grown with the initial defects by up to 4 times, RoundingPairTestsDefectScale / RoundingPairTestsMaxGrowth, and added per part of the mesh that holds defects, #2763: MeshRoundingRepair.PairTestsMaxParts, PairTestsPartTriangles). Past it, the repair stops editing (Rounding.EvaluationLimitReached) and the result is valid with the
@@ -1552,7 +1554,7 @@ namespace g3
                     // of them are exact triangles of the arrangement)
                     ExactVertexF = (v) => v < fixedV.Length && fixedV[v],
                     UlpFactor = StrictRounding ? 0 : RoundingUlpFactor, AbsoluteTolerance = StrictRounding ? 0 : RoundingAbsoluteTolerance,
-                    MaxDisplacement = RoundingMaxDisplacement, DegenerateArea = RoundingDegenerateArea, MaxPairTests = RoundingMaxPairTests, PairTestsDefectScale = RoundingPairTestsDefectScale, PairTestsMaxGrowth = RoundingPairTestsMaxGrowth,
+                    MaxDisplacement = RoundingMaxDisplacement, DegenerateArea = RoundingDegenerateArea, DegenerateAreaDiagonal = RoundingDegenerateDiagonal, MaxPairTests = RoundingMaxPairTests, PairTestsDefectScale = RoundingPairTestsDefectScale, PairTestsMaxGrowth = RoundingPairTestsMaxGrowth,
                     // (#985: where an exact input is itself thin or tiny, a result of thin pieces only is that input's
                     // shape, not slivers of nearly coincident surfaces: it is kept, and counted. Whether an input is tiny is
                     // judged at the clean check's 1e-12, not at RoundingDegenerateArea (#2145): a property of the input)

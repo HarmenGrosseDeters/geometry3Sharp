@@ -394,6 +394,44 @@ namespace geometry3Sharp.Tests
             Assert.Equal((first.Error, first.PolyhedraCount, first.Contacts, first.RoundingClean), (all.Error, all.PolyhedraCount, all.Contacts, all.RoundingClean));
         }
 
+        // The inner surface is much smaller than the solid, and with it the area below which the boolean's rounding takes a triangle for degenerate. The shell is judged as a whole: a sliver that the
+        // boolean of the inner surface left was refused only in the final check, and the last run gave the plain union, with its tips
+        [Theory]
+        [InlineData(1.2, new[] { 0, 0, 0, 5.51, 0, 0, 5.64, 6.63, -0, -11.52, 18.5, -0.01, -3.62, 0.02, 0, -2.33, -3.22, -0, 3.37, -8.14, -0, -0.54, 1.57, -3.58 },
+            new[] { 1, 0, 2, 2, 7, 1, 2, 0, 3, 3, 7, 2, 3, 0, 4, 4, 7, 3, 4, 0, 5, 5, 7, 4, 5, 0, 6, 6, 7, 5, 6, 0, 1, 1, 7, 6 })]
+        [InlineData(4.0, new[] { 0, 0, 0, 1.898, 0, 0, 10.495, 12.016, -0.002, -1.693, 6.684, -0, -15.44, 0, 0, -2.814, -0.937, -0, -0.436, -4.443, -0, 1.753, -1.972, -0, 0.238, -0.728, -2.701 },
+            new[] { 0, 1, 2, 8, 2, 1, 0, 2, 3, 8, 3, 2, 0, 3, 4, 8, 4, 3, 0, 4, 5, 8, 5, 4, 0, 5, 6, 8, 6, 5, 0, 6, 7, 8, 7, 6, 0, 7, 1, 8, 1, 7 })]
+        public void CoveredCutLines_ASliverOfTheSmallInnerSurface_DoesNotCostTheExactShell(double miterLimit, double[] xyz, int[] triangles)
+        {
+            DMesh3 m = Triangles(xyz, triangles);
+            var all = new MeshMiteredOffset { Mesh = new DMesh3(m), Mode = DoubleSided, Distance = 1, MiterLimit = miterLimit, LeaveOutCoveredLines = false };
+            var left = new MeshMiteredOffset { Mesh = new DMesh3(m), Mode = DoubleSided, Distance = 1, MiterLimit = miterLimit, MinBoxOverlaps = 0, MinCrossings = 0 };
+            foreach (MeshMiteredOffset op in new[] { all, left }) {
+                Assert.True(op.Compute() && op.Status == MeshMiteredOffset.OffsetStatus.Success, op.Status + " " + op.Error);
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(op.Result, checkSelfIntersections: true));
+                Assert.Equal(0, op.PlainUnionRuns);
+            }
+            Assert.True(left.UsedCoveredLines);
+            Assert.Equal(Invariance.Volume(all.Result), Invariance.Volume(left.Result), 1e-3);
+        }
+
+        // the distance check refuses the shell: where its two surfaces were computed apart, the last run follows, else the refusal has nothing to do with them and stands
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void CoveredCutLines_RefusedByTheDistanceCheck_HasALastRun(bool covers)
+        {
+            int calls = 0;
+            var op = new MeshMiteredOffset { Mesh = Star(TipA, closed: true), Mode = DoubleSided, Distance = 0.051, MiterLimit = 10, LeaveOutCoveredLines = covers, MinBoxOverlaps = 0, MinCrossings = 0 };
+            op.VerifyHook = (res, input, dw) => {
+                if (calls++ == 0)
+                    res.SetVertex(res.VertexIndices().First(), input.GetVertex(input.VertexIndices().First()) + 0.25 * dw * Vector3d.AxisZ);
+            };
+            Assert.Equal(covers, op.Compute());
+            Assert.Equal((covers ? 1 : 0, covers ? 2 : 1), (op.PlainUnionRuns, calls));
+            Assert.Equal(covers ? MeshMiteredOffset.OffsetStatus.Success : MeshMiteredOffset.OffsetStatus.Failed, op.Status);
+        }
+
         // the final check finds a defect in both runs of the exact shell, with the joins at blades and without, and in the last run with them: the last run without them still gives its result
         [Fact]
         public void ADefectInTheFinalCheck_TheLastRunAlsoGoesWithoutBladeJoins()
