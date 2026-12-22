@@ -657,6 +657,8 @@ namespace g3
                 SafeRounding = forceSafeRounding || SafeRounding,
                 StrictRounding = StrictRounding,
                 RoundingMaxDisplacement = RoundingMaxDisplacement,
+                // (an intermediate union that is not clean is continued from its exact vertices: a clean one would take another path)
+                RoundingConflictSearch = false,
                 MaxPieces = maxPieces,
                 EnableEarlyPieceBudgetCheck = maxPieces > 0,
                 Cancellation = Cancellation,

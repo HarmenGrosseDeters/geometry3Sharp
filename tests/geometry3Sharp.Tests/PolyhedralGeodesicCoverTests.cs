@@ -51,7 +51,7 @@ namespace geometry3Sharp.Tests
 
         static List<(int Vertex, double Sigma, double Xi, double XiV, double EdgeXi, double WindowXi)> Emissions(DMesh3 m, int[] src, out PolyhedralGeodesicDistance g)
         {
-            g = new PolyhedralGeodesicDistance(m) { EmissionLog = new List<(int, double, double, double, double, double)>() };
+            g = new PolyhedralGeodesicDistance(m) { EmissionLog = new List<(int, double, double, double, double, double)>(), EdgeSlack = 1 };
             Assert.Equal(PolyhedralGeodesicStatus.Ok, g.Compute(src));
             return g.EmissionLog;
         }
@@ -172,7 +172,7 @@ namespace geometry3Sharp.Tests
             var (m, src, _) = Stage(3.981809787024346E-07, 1e-3, 0.5);
             var a = Emissions(m, src, out var ga);
             DMesh3 mb = Invariance.Transformed(m, s);
-            var gb = new PolyhedralGeodesicDistance(mb) { EmissionLog = new List<(int, double, double, double, double, double)>() };
+            var gb = new PolyhedralGeodesicDistance(mb) { EmissionLog = new List<(int, double, double, double, double, double)>(), EdgeSlack = 1 };
             Assert.Equal(PolyhedralGeodesicStatus.Ok, gb.Compute(src));
             if (!s.IsExact) return;
             Assert.Equal(a.Count, gb.EmissionLog.Count);

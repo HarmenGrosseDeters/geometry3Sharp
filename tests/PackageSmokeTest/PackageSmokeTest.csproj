@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    Consumes the packed geometry3Sharp.nupkg, to check the package itself (assets, docs, readme).
+    Consumes the packed geometry3Sharp.Robust nupkg, to check the package itself (assets, docs, readme).
     dotnet pack ../../geometry3Sharp_netstandard.csproj -c Release -o ../../artifacts
     dotnet run -c Release -p:G3PackageVersion=<version> -p:G3PackageSource=../../artifacts (pass the .nupkg path as program argument to check its contents)
   -->
@@ -16,7 +16,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="geometry3Sharp" Version="[$(G3PackageVersion)]" />
+    <PackageReference Include="geometry3Sharp.Robust" Version="[$(G3PackageVersion)]" />
   </ItemGroup>
 
 </Project>

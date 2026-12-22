@@ -691,7 +691,8 @@ namespace gs
                         // Remove shared internal cut caps via ExactMeshBoolean.Union before concavity evaluation.
                         var u = new ExactMeshBoolean(leaves[i].Part, leaves[j].Part, ExactMeshBoolean.Operations.Union) {
                             SafeRounding = true,
-                            StrictRounding = true
+                            StrictRounding = true,
+                            RoundingConflictSearch = false     // (a refused pair is skipped: the hulls stay as before)
                         };
                         if (!u.Compute() || !u.RoundingClean || u.Result == null ||
                             !string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(u.Result, checkSelfIntersections: true))) {

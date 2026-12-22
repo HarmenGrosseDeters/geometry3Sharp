@@ -72,12 +72,13 @@ namespace gs
         {
             if (mesh.TriangleCount == 0)
                 return true;
-            double largest = Math.Max(LargestUsedCoordinate(new[] { mesh }), LargestUsedCoordinate(Inputs));
-            // (the references are the inputs as passed: Inputs is never changed by the run, the repair and the snap work on copies. With SheetExtension the
+            // (the references are the inputs as passed. The repair and the snap work on copies; the run of RepairOnRefusal has its copies in Inputs, so its given meshes are asked. With SheetExtension the
             // extended sheets are references too: the strip is a surface that the caller's sheet was continued by, not one that a repair made up)
-            IList<DMesh3> references = Inputs;
+            List<DMesh3> passed = refusalGiven ?? Inputs;
+            double largest = Math.Max(LargestUsedCoordinate(new[] { mesh }), LargestUsedCoordinate(passed));
+            IList<DMesh3> references = passed;
             if (extended != null && extended.Count > 0) {
-                var all = new List<DMesh3>(Inputs);
+                var all = new List<DMesh3>(passed);
                 all.AddRange(extended.Values);
                 references = all;
                 largest = Math.Max(largest, LargestUsedCoordinate(extended.Values));

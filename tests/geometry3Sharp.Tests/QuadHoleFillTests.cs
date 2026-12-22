@@ -204,7 +204,7 @@ namespace geometry3Sharp.Tests
             DMesh3 m = QuadBooleanScenarioShapes.Shape("plate");
             if (seed > 0) m = QuadBooleanScenarioShapes.RandomTieFlips(m, seed);
             new Reducer(m) { MinCollapseTriangleAreaRelative = 0 }.ReduceToTriangleCount(m.TriangleCount / 3);
-            return new QuadRemesher(new DMesh3(m, true)) { TargetEdgeLength = QuadBooleanScenarioShapes.TargetOf("plate"), HoleFallback = fallback, RemeshRetry = false };
+            return new QuadRemesher(new DMesh3(m, true)) { ResultCheck = QuadResultCheckMode.Off, TargetEdgeLength = QuadBooleanScenarioShapes.TargetOf("plate"), HoleFallback = fallback, RemeshRetry = false };
         }
 
         // a result that closes without the fallback is the same bit for bit with it (the fallback runs only at the refusal): the plate seeds
@@ -283,7 +283,7 @@ namespace geometry3Sharp.Tests
             DMesh3 m = QuadBooleanScenarioShapes.Box(Vector3d.Zero, Vector3d.One, 11);
             var cf = new CrossField(m);
             Assert.Equal(CrossFieldStatus.Success, cf.Compute());
-            var qr = new QuadRemesher(m) { Field = cf, TargetEdgeLength = 0.1 };
+            var qr = new QuadRemesher(m) { ResultCheck = QuadResultCheckMode.Off, Field = cf, TargetEdgeLength = 0.1 };
             qr.Compute();
             QuadBooleanScenarioShapes.AssertClosed(qr, 2, "box-ev11 with a given field");
             Assert.True(qr.FallbackFaces > 0);
@@ -399,7 +399,7 @@ namespace geometry3Sharp.Tests
         static string WhyOf(string chain, double relativeTarget)
         {
             DMesh3 m = PipelineFuzzer.BuildInput(PipelineChain.Parse(chain));
-            var off = new QuadRemesher(m) { TargetEdgeLength = relativeTarget * m.GetBounds().MaxDim, PreserveCreases = true, HoleFallback = false };
+            var off = new QuadRemesher(m) { ResultCheck = QuadResultCheckMode.Off, TargetEdgeLength = relativeTarget * m.GetBounds().MaxDim, PreserveCreases = true, HoleFallback = false };
             off.Compute();
             Assert.Equal(QuadRemeshStatus.NoFaces, off.Status);
             Assert.Null(QuadHoleFill.TryClose(off.Result, m, off.MaxFaceSides, out int added, out string why));

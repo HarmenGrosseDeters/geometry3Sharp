@@ -35,7 +35,7 @@ namespace gs
     /// normal range; coordinates with |v - origin| &lt; 2^(scaleExp - 1022) underflow in ScaleB).
     /// Output verification: when <see cref="SafeRounding"/> is true, the boolean runs with strict rounding tied to Distance
     /// (`min(1e-5, 0.05 * Distance / diag)`), every result vertex distance to the input is verified within
-    /// `[0.90 * Distance, MiterLimit * sqrt(3) * 1.05 * Distance]` (with DoubleSided flat rim vertices exempted along
+    /// `[0.95 * Distance, MiterLimit * sqrt(3) * 1.05 * Distance]` (with DoubleSided flat rim vertices exempted along
     /// open boundary edges), and the returned world-coordinate mesh is verified closed, 2-manifold, positively oriented,
     /// and free of degenerate triangles and crossing self-intersections (exact touching contacts where offset shells meet
     /// are split into manifold pairs and counted in <see cref="Contacts"/>).
@@ -283,6 +283,8 @@ namespace gs
         public int PolyhedraCount { get; private set; }
         /// <summary> Number of world-coordinate positions with duplicated vertices in <see cref="Result"/> (exact touching contacts). </summary>
         public int Contacts { get; private set; }
+        /// <summary> (#2363) Number of clipped corners in the last Compute() that had grown to the clipping box and were cut back by tighter edge planes. </summary>
+        internal int CutBackCornerCount { get; private set; }
         /// <summary> True when <see cref="SafeRounding"/> verified the result free of rounding defects. </summary>
         public bool RoundingClean { get; private set; }
 
@@ -337,11 +339,17 @@ namespace gs
             return Cancellation.IsCancellationRequested;
         }
 
+        internal const string RoundedOffsetAdvice = " (gs.MeshOffset is an alternative: it rounds the edges instead of mitering them)";
+
         OffsetStatus fail(OffsetStatus status, string error)
         {
             Result = null;
             Status = status;
             Error = error ?? "";
+            // a valid request the operation cannot do: name the other offset (advice only, nothing switches to it; not for DoubleSided,
+            // whose open sheets MeshOffset refuses)
+            if ((status == OffsetStatus.Failed || status == OffsetStatus.BudgetExceeded) && Mode != OffsetModes.DoubleSided)
+                Error += RoundedOffsetAdvice;
             return status;
         }
 
@@ -362,6 +370,55 @@ namespace gs
 
         bool compute_runs()
         {
+            // The runs of compute_runs0 are the runs of before #2978, without the rounding's conflict search; where they all refuse and a crossing or a
+            // contact made by the rounding was left, once more with it (#3194). So every result they give is unchanged
+            conflictRun = false;
+            ConflictRuns = 0;
+            if (compute_runs0())
+                return true;
+            if (!refusedByConflict || Status == OffsetStatus.Cancelled || !SafeRounding || SkipConflictRun)
+                return false;
+            string refusal = Error;
+            OffsetStatus refused = Status;
+            int refusedPolyhedra = PolyhedraCount, refusedContacts = Contacts;
+            bool refusedClean = RoundingClean;
+            conflictRun = true;
+            ConflictRuns = 1;
+            acceptThinRun = false;
+            ConflictRunSetupForTests?.Invoke();
+            try {
+                if (compute_once() && Status == OffsetStatus.Success)
+                    return true;
+            } finally {
+                conflictRun = false;
+            }
+            if (Status == OffsetStatus.Cancelled)
+                return false;
+            // (the refusal of the runs before stands, also where this run gives an empty Inward result)
+            // (not through fail(): the text has the advice of RoundedOffsetAdvice already)
+            Result = null;
+            Status = refused;
+            Error = refusal;
+            PolyhedraCount = refusedPolyhedra;
+            Contacts = refusedContacts;
+            RoundingClean = refusedClean;
+            return false;
+        }
+
+        // true in the last run of Compute (#2978, #3194): the offset's booleans use ExactMeshBoolean.RoundingConflictSearch
+        bool conflictRun;
+        // a boolean of the runs before was refused with a crossing or a contact made by the rounding left: what that run can change
+        bool refusedByConflict;
+        /// <summary> 1 when Compute ran its last run with the conflict search (#2978), else 0 </summary>
+        internal int ConflictRuns;
+        /// <summary> no such run: a caller that answers a refusal with another method keeps its results as they were </summary>
+        internal bool SkipConflictRun;
+        // for tests (#2978): called before that run
+        internal Action ConflictRunSetupForTests;
+
+        bool compute_runs0()
+        {
+            refusedByConflict = false;
             // #2145: the default run first; only if one of the offset's three booleans refuses with RoundingNotClean (the rounding of its
             // d-sized pieces) at d < 1e-4 of the input's diagonal, once more with the small-offset degenerate area (rounding_degenerate_area).
             // Every result the default run gives is unchanged; only those refusals change. (A refusal of the default run at the final check
@@ -393,7 +450,7 @@ namespace gs
             // so every result of the runs before is unchanged; if this run refuses too, the refusal before it stands.
             string firstError = Error;
             int firstPolyhedra = PolyhedraCount, firstContacts = Contacts;
-            bool firstClean = RoundingClean;
+            bool firstClean = RoundingClean, firstConflict = refusedByConflict, firstSmall = smallOffsetFallback;
             needleRun = true;
             NeedleRuns = 1;
             bool collapsedOk = compute_with_fallbacks(compute_once);
@@ -407,6 +464,9 @@ namespace gs
                 PolyhedraCount = firstPolyhedra;
                 Contacts = firstContacts;
                 RoundingClean = firstClean;
+                // (the run with the conflict search is on the input itself: what its own runs left decides, #2978)
+                refusedByConflict = firstConflict;
+                smallOffsetFallback = firstSmall;
             }
             return false;
         }
@@ -589,6 +649,7 @@ namespace gs
             BisectorCapVertexCount = 0;
             BisectorNonPositiveCells = 0;
             ConvexC1CornerCount = 0;
+            CutBackCornerCount = 0;
             ConvexC1FallbackCount = 0;
             OctreeDroppedPrisms = 0;
             OctreeDroppedWedges = 0;
@@ -846,6 +907,7 @@ namespace gs
             refWorkMesh = null;
             refBoundaryEdges = null;
             ConvexC1CornerCount = 0;
+            CutBackCornerCount = 0;
             ConvexC1FallbackCount = 0;
             OctreeDroppedPrisms = 0;
             OctreeDroppedWedges = 0;
@@ -1323,6 +1385,7 @@ namespace gs
                 ? compute_c1_non_planar_patch_verts(nv, workVerts, tris, faceNormal, patchId, patchFaces, convexNoiseWork)
                 : null;
 
+            int cutBackCorners = 0;
             thinRimCornerLost = false;
             // 3. Per-(vertex, umbrella) mitered convex corner polyhedra: strictly convex interior Tier-1 vertices use
             //    C1 Voronoi-cone cells with exact W(e) end-cap matching (unsnapSlab == 0), failing closed to legacy;
@@ -1362,7 +1425,7 @@ namespace gs
                             }
                         } else if (emit_vertex_corner_clipped(combined, v, umb, umbSet, workVerts, tris, faceNormal, patchId, +1.0,
                             posExtraPlanes, bndAtV, dWork, MiterLimit, ref nonPositivePolyhedron, combinedKinds, pplanes,
-                            certifiedOctree, out droppedCorner)) {
+                            certifiedOctree, out droppedCorner, edgeInc, ref cutBackCorners, shell: Mode == OffsetModes.DoubleSided)) {
                             if (droppedCorner) {
                                 OctreeDroppedCorners++;
                             } else {
@@ -1391,7 +1454,7 @@ namespace gs
                             }
                         } else if (emit_vertex_corner_clipped(combined, v, umb, umbSet, workVerts, tris, faceNormal, patchId, -1.0,
                             negExtraPlanes, bndAtV, dWork, MiterLimit, ref nonPositivePolyhedron, combinedKinds, pplanes,
-                            certifiedOctree, out droppedCorner)) {
+                            certifiedOctree, out droppedCorner, edgeInc, ref cutBackCorners, shell: Mode == OffsetModes.DoubleSided)) {
                             if (droppedCorner) {
                                 OctreeDroppedCorners++;
                             } else {
@@ -1405,6 +1468,7 @@ namespace gs
                     }
                 }
             }
+            CutBackCornerCount = cutBackCorners;
             if (trackProv) {
                 cornerPolyCount = polyCount - prismPolyCount - wedgePolyCount;
                 fill_kinds_to(combinedKinds, combined.MaxTriangleID, (byte)OffsetPrimitiveKind.CornerOuter);
@@ -1482,7 +1546,7 @@ namespace gs
                         SafeRounding = SafeRounding,
                         StrictRounding = SafeRounding,
                         AcceptThinRemovedThickness = accept_thin_bound(dWork),
-                        RoundingMaxDisplacement = roundingMaxDisp, RoundingRetryOrders = RepairRetryOrders,
+                        RoundingMaxDisplacement = roundingMaxDisp, RoundingRetryOrders = RepairRetryOrders, RoundingConflictSearch = conflictRun,
                         RoundingDegenerateArea = roundingDegArea,
                         AllowOpenMeshes = false,
                         CountInsideOutCells = true,
@@ -1542,7 +1606,7 @@ namespace gs
                             SafeRounding = SafeRounding,
                             StrictRounding = SafeRounding,
                         AcceptThinRemovedThickness = accept_thin_bound(dWork),
-                            RoundingMaxDisplacement = roundingMaxDisp, RoundingRetryOrders = RepairRetryOrders,
+                            RoundingMaxDisplacement = roundingMaxDisp, RoundingRetryOrders = RepairRetryOrders, RoundingConflictSearch = conflictRun,
                             RoundingDegenerateArea = roundingDegArea,
                             AllowOpenMeshes = false,
                             CountInsideOutCells = false,
@@ -1558,7 +1622,7 @@ namespace gs
                             SafeRounding = SafeRounding,
                             StrictRounding = SafeRounding,
                         AcceptThinRemovedThickness = accept_thin_bound(dWork),
-                            RoundingMaxDisplacement = roundingMaxDisp, RoundingRetryOrders = RepairRetryOrders,
+                            RoundingMaxDisplacement = roundingMaxDisp, RoundingRetryOrders = RepairRetryOrders, RoundingConflictSearch = conflictRun,
                             RoundingDegenerateArea = roundingDegArea,
                             AllowOpenMeshes = false,
                             CountInsideOutCells = true,
@@ -1579,7 +1643,7 @@ namespace gs
                     SafeRounding = SafeRounding,
                     StrictRounding = SafeRounding,
                         AcceptThinRemovedThickness = accept_thin_bound(dWork),
-                    RoundingMaxDisplacement = roundingMaxDisp, RoundingRetryOrders = RepairRetryOrders,
+                    RoundingMaxDisplacement = roundingMaxDisp, RoundingRetryOrders = RepairRetryOrders, RoundingConflictSearch = conflictRun,
                     RoundingDegenerateArea = roundingDegArea,
                     AllowOpenMeshes = false,
                     CountInsideOutCells = true,
@@ -1598,7 +1662,7 @@ namespace gs
                     SafeRounding = SafeRounding,
                     StrictRounding = SafeRounding,
                         AcceptThinRemovedThickness = accept_thin_bound(dWork),
-                    RoundingMaxDisplacement = roundingMaxDisp, RoundingRetryOrders = RepairRetryOrders,
+                    RoundingMaxDisplacement = roundingMaxDisp, RoundingRetryOrders = RepairRetryOrders, RoundingConflictSearch = conflictRun,
                     RoundingDegenerateArea = roundingDegArea,
                     AllowOpenMeshes = false,
                     MaxPieces = MaxPieces,
@@ -1663,6 +1727,7 @@ namespace gs
             if (!booleanOk) {
                 refusedForDegenerate = booleanOp.Status == ExactMeshBoolean.BooleanStatus.RoundingNotClean;
                 refusedBySlivers = refusedForDegenerate && RefusedBySlivers(booleanOp, AcceptThinFraction * dWork);
+                refusedByConflict |= refusedForDegenerate && booleanOp.Rounding != null && (booleanOp.Rounding.RemainingIntersections > 0 || booleanOp.Rounding.RemainingFalseContacts > 0);
                 fail(OffsetStatus.Failed, "exact boolean failed (" + booleanOp.Status + "): " + booleanOp.Error);
                 return false;
             }
@@ -1719,7 +1784,7 @@ namespace gs
                 SafeRounding = SafeRounding,
                 StrictRounding = SafeRounding,
                 AcceptThinRemovedThickness = 0,     // (the self-union rewrites the input: nothing may be dropped from it, #2642)
-                RoundingMaxDisplacement = roundingMaxDisp, RoundingRetryOrders = RepairRetryOrders,
+                RoundingMaxDisplacement = roundingMaxDisp, RoundingRetryOrders = RepairRetryOrders, RoundingConflictSearch = conflictRun,
                 AllowOpenMeshes = false,
                 CountInsideOutCells = true,
                 Cancellation = Cancellation
@@ -1893,12 +1958,12 @@ namespace gs
         // input from a generator is not exactly convex: the cone of #1806 (float radii) has quads that are planar only up to 1e-14, a rotated or UTM-shifted box up to the
         // ulp of its coordinates, and an exact test would send every such input to the general path. A solid convex within tau has reflex edges of depth at most tau; the
         // general path would add wedges of that size to an otherwise identical shell, so the inset differs by O(tau), far below the 5 % of d that the rounding repair may move
-        // vertices and the 10 % of d of the distance check that every fast result passes. The test costs faces times vertices exact predicates, bounded by
+        // vertices and the 5 % of d of the distance check that every fast result passes. The test costs faces times vertices exact predicates, bounded by
         // ConvexInsetCheckBudget (about 4 million, 0.2 s); a larger solid takes the general path. Coplanar neighbouring faces are allowed.
         //
         // Soundness of the tolerance, in one place: the general path's shell for such an input is the fast path's plus wedges at the reflex edges (depth <= tau = 1e-3 d), so
         // the exact insets differ by O(tau); the welds move a vertex by at most 1e-3 d; both are far below the 5 % of d that the rounding repair of the general path may
-        // move vertices and the 10 % of d of the distance window that the fast result must pass as well. A nearly convex input can therefore get another triangulation
+        // move vertices and the 5 % of d of the distance window that the fast result must pass as well. A nearly convex input can therefore get another triangulation
         // than the general path would give (one fan per plane against the arrangement's), the same solid within those bounds.
         //
         // The result is the polytope clipped from a box by the shifted planes (one per patch of coplanar faces), emitted as fans. It goes through the checks of the
@@ -1994,7 +2059,7 @@ namespace gs
             if (ConvexInsetResultHook != null)
                 candidate = ConvexInsetResultHook(candidate);
             // the checks of the general path's result (also with SafeRounding off: the fast path has no other judge), and the one it promises besides: no vertex deeper than d
-            // by more than the tolerance and the weld (a vertex of the inset of a convex solid is at the distance d from the input; the lower bound 0.9 d is in the core check)
+            // by more than the tolerance and the weld (a vertex of the inset of a convex solid is at the distance d from the input; the lower bound 0.95 d is in the core check)
             if (candidate == null || candidate.TriangleCount == 0
                 || MeshRobustRepair.NotCleanReason(candidate, checkSelfIntersections: true) != ""
                 || !verify_result_distances_core(candidate, workMesh, null, dWork, Mode, MiterLimit, Cancellation, out _, out _)
@@ -2199,7 +2264,10 @@ namespace gs
                 ? new SegmentBvh(boundaryEdges)
                 : null;
             double maxFactor = miterLimit * Math.Sqrt(3.0) * maxSlack;
-            double minFactor = 0.90;
+            // #2740: a notch at 0.93 d passed 0.90 d. One rounding repair may move a vertex by 0.05 d (MaxDisplacement), and real
+            // results at d = 1e-4 of the diagonal lie at 0.97 d, so 0.99 d refused them. A vertex that two repairs in a row moved
+            // below 0.95 d is refused
+            double minFactor = 0.95;
             double rimFactor = 1.10;
 
             foreach (int vid in resWork.VertexIndices()) {
@@ -2954,7 +3022,7 @@ namespace gs
             return u < v ? ((long)u << 32) | (uint)v : ((long)v << 32) | (uint)u;
         }
 
-        static void add_edge_inc(Dictionary<long, List<HalfEdgeInc>> edgeInc, int u, int v, int opp, int tri)
+        internal static void add_edge_inc(Dictionary<long, List<HalfEdgeInc>> edgeInc, int u, int v, int opp, int tri)
         {
             long key = edge_key(u, v);
             if (!edgeInc.TryGetValue(key, out var list)) {
@@ -4155,7 +4223,7 @@ namespace gs
             Vector3d[] workVerts, List<Index3i> tris, Vector3d[] faceNormals, int[] patchId, double side,
             List<(Vector3d n, double rhs)> extraPlanes, List<(int tri, int otherVert, int oppVert)> bndAtV,
             double d, double miterLimit, ref bool nonPositivePolyhedron, List<byte> outTriKinds, PatchPlanes pp,
-            CertifiedOctree dropOctree, out bool droppedByOctree)
+            CertifiedOctree dropOctree, out bool droppedByOctree, Dictionary<long, List<HalfEdgeInc>> edgeInc, ref int cutBackCorners, bool shell = false)
         {
             droppedByOctree = false;
             // 1. Collect deduplicated face normals and extra bevel/partner planes for this umbrella.
@@ -4381,8 +4449,11 @@ namespace gs
                         double proj = edgePlanes[e].dir.Dot(p);
                         if (proj > edgePlanes[e].rhs) {
                             double relaxed = Math.Min(edgePlanes[e].maxLenNorm, proj + 0.02);
-                            if (relaxed > edgePlanes[e].rhs)
+                            if (relaxed > edgePlanes[e].rhs) {
+                                if (ReferenceEquals(edgePlanes, rawEdgePlanes))
+                                    edgePlanes = new List<(Vector3d dir, double rhs, double maxLenNorm)>(rawEdgePlanes);
                                 edgePlanes[e] = (edgePlanes[e].dir, relaxed, edgePlanes[e].maxLenNorm);
+                            }
                         }
                     }
                 }
@@ -4398,10 +4469,69 @@ namespace gs
             var used = poly.CollectUsedVertexIndices();
             if (used.Count < 4)
                 return false;
-            for (int i = 0; i < used.Count; ++i) {
-                Vector3d p = poly.Verts[used[i]];
-                if (Math.Abs(p.x) >= boundLimit || Math.Abs(p.y) >= boundLimit || Math.Abs(p.z) >= boundLimit)
+            if (reaches_box(poly, used, boundLimit)) {
+                // (DoubleSided: a vertex on the rim of an open sheet needs no corner, the sheet ends flush there. It gets here where no rim plane holds the corner, eg at a rim that is reflex by
+                // noise, and would stand out past the sheet. Outward and Inward take closed solids only)
+                if (shell && bndAtV != null && bndAtV.Exists(be => umbSet.Contains(be.tri)))
                     return false;
+                // (#2363) Two kinds of vertex let the polyhedron grow to the box:
+                //   - the face normals of the umbrella lie nearly on one great circle (a vertex of a finely faceted cylinder, or of a crease that bends slightly), or a shifted
+                //     patch plane meets a nearly parallel one: the common point of three planes lies far out along an edge, and the edge planes were relaxed to reach it;
+                //   - two edges of the vertex are nearly opposite (a vertex a little off a straight ridge): the overlap margin of their edge planes opens a long flat tip between them.
+                // Without a corner the vertex stays exposed: a gap down to the input surface. Coverage does not need the relaxation (part 2 of the argument above holds at the unrelaxed
+                // rhs), so the corner is cut back with the unrelaxed edge planes. A tip that is still longer than the miter limit is cut by the offset plane of the face across the ridge,
+                // where the offset ends. Smaller overlap margins also shorten the tip, but a margin below the rounding noise of the patch planes leaves gaps (0.6 to 0.98 d in a sweep).
+                for (int i = 0; i < rawEdgePlanes.Count; ++i) {
+                    if (!clip_corner(rawEdgePlanes[i].dir, rawEdgePlanes[i].rhs, clipEps, slabKind))
+                        return false;
+                }
+                used = poly.CollectUsedVertexIndices();
+                if (max_reach(poly, used) > miterLimit * (1.0 + 1e-5)) {
+                    for (int i = 0; i < umbrella.Count; ++i) {
+                        if (ridge_plane_across(v, tris[umbrella[i]], umbrella[i], edgeInc, workVerts, faceNormals, side, d, out Vector3d n, out double rhs)
+                            && !clip_corner(n, rhs, clipEps, outerKind))
+                            return false;
+                    }
+                    used = poly.CollectUsedVertexIndices();
+                }
+                if (shell) {
+                    // (DoubleSided: the corner ends flush with the rim across, a tip would stand out past the edge of an open sheet. The planes see only the faces next to the umbrella: a tip along
+                    // a nearly flat strip runs on past them. What is longer than the natural miter of the corner is such a tip and is cut there. A corner that is
+                    // unbounded without that cut stays rejected, except at a reflex rim, where no plane holds it)
+                    bool atReflexRim = false;
+                    for (int i = 0; i < umbrella.Count; ++i) {
+                        if (rim_plane_across(v, tris[umbrella[i]], umbrella, tris, edgeInc, workVerts, faceNormals[umbrella[i]], d, out Vector3d n, out double rhs, out bool reflex)
+                            && !clip_corner(n, rhs, clipEps, outerKind))
+                            return false;
+                        atReflexRim |= reflex;
+                    }
+                    if (!atReflexRim && reaches_box(poly, poly.CollectUsedVertexIndices(), boundLimit))
+                        return false;
+                    if (!cut_tips(poly, Math.Min(natural_miter(normals), miterLimit), clip_corner, clipEps, outerKind))
+                        return false;
+                    used = poly.CollectUsedVertexIndices();
+                }
+                else if (hasBackStop && used.Count >= 4 && reaches_box(poly, used, boundLimit)) {
+                    // (Outward, Inward: a convex vertex a little off a straight ridge between faces that belong to larger patches. The planes across the ridge meet the patch planes at a flat
+                    // angle, so the tip still reaches the box. It ends at the natural miter as above. Only where the face
+                    // normals have a strict cone: at a saddle the corner stays rejected, and at a knife edge (#2062) the cut would leave a gap)
+                    if (!cut_tips(poly, Math.Min(natural_miter(normals), miterLimit), clip_corner, clipEps, outerKind))
+                        return false;
+                    used = poly.CollectUsedVertexIndices();
+                }
+                if (used.Count < 4 || reaches_box(poly, used, boundLimit))
+                    return false;
+                if (shell) {
+                    // (DoubleSided: a tip that runs through the wall of a face across (a valley from this side) would come out on its other side; it ends at the offset plane there. After the
+                    // box check: these planes must not bound a corner that is unbounded without them)
+                    for (int i = 0; i < umbrella.Count; ++i) {
+                        if (wall_plane_across(v, tris[umbrella[i]], umbrella[i], edgeInc, workVerts, faceNormals, side, d, out Vector3d n, out double rhs)
+                            && !clip_corner(n, rhs, clipEps, outerKind))
+                            return false;
+                    }
+                    used = poly.CollectUsedVertexIndices();
+                }
+                cutBackCorners++;
             }
 
             // 6. Final symmetric bevel clamp for corners that did not already receive a bevel cap in Step 3:
@@ -4435,6 +4565,149 @@ namespace gs
             }
             return poly.EmitScaled(dst, vPos, d, ref nonPositivePolyhedron, minVol6: 1e-12, outTriKinds: outTriKinds,
                 dropOctree: dropOctree, droppedByOctree: out droppedByOctree);
+        }
+
+        /// <summary>
+        /// (#2363) The offset plane (in units of d, relative to v) of the face across the edge opposite to v in the triangle f, if that edge is a manifold edge and v lies on the inner side of
+        /// the face (a ridge as seen from the offset side): the offset of the solid near v ends there. Cutting a corner with it cannot open a gap: v lies on or below the face, so every
+        /// point within 1 of v satisfies the plane.
+        /// </summary>
+        internal static bool ridge_plane_across(int v, Index3i f, int tri, Dictionary<long, List<HalfEdgeInc>> edgeInc, Vector3d[] workVerts, Vector3d[] faceNormals, double side, double d,
+            out Vector3d n, out double rhs)
+        {
+            n = Vector3d.Zero;
+            rhs = 0;
+            int a = f.a == v ? f.b : f.a, b = f.c == v ? f.b : f.c;
+            Vector3d da = workVerts[a] - workVerts[v], db = workVerts[b] - workVerts[v];
+            if (!edgeInc.TryGetValue(edge_key(a, b), out var inc) || inc.Count != 2)
+                return false;
+            n = side * faceNormals[inc[0].tri == tri ? inc[1].tri : inc[0].tri];
+            double height = Math.Max(n.Dot(da), n.Dot(db)) / d;
+            rhs = 1.0 + height;
+            return height >= 0 && n.LengthSquared > 0.5;
+        }
+
+        /// <summary>
+        /// (#2363) The flush rim plane (in units of d, relative to v) of the triangle f if its edge opposite to v is a boundary edge: normal to the edge in the plane of the face, away from v.
+        /// None if a vertex of the umbrella lies beyond it (a reflex rim: the plane would cut into the sheet's own offset there).
+        /// </summary>
+        internal static bool rim_plane_across(int v, Index3i f, List<int> umbrella, List<Index3i> tris, Dictionary<long, List<HalfEdgeInc>> edgeInc, Vector3d[] workVerts, Vector3d faceNormal, double d,
+            out Vector3d n, out double rhs, out bool reflex)
+        {
+            n = Vector3d.Zero;
+            rhs = 0;
+            reflex = false;
+            int a = f.a == v ? f.b : f.a, b = f.c == v ? f.b : f.c;
+            if (!edgeInc.TryGetValue(edge_key(a, b), out var inc) || inc.Count != 1)
+                return false;
+            Vector3d da = workVerts[a] - workVerts[v], db = workVerts[b] - workVerts[v];
+            if (!safe_normalize(db - da, out Vector3d along, out _) || !safe_normalize(faceNormal.Cross(along), out n, out _))
+                return false;
+            if (n.Dot(da) + n.Dot(db) < 0)
+                n = -n;
+            double far = Math.Max(n.Dot(da), n.Dot(db));
+            rhs = far / d;
+            if (!(rhs >= 0))
+                return false;
+            for (int i = 0; i < umbrella.Count; ++i) {
+                for (int k = 0; k < 3; ++k) {
+                    Vector3d w = workVerts[tris[umbrella[i]][k]] - workVerts[v];
+                    if (n.Dot(w) - far > 1e-6 * w.Length) {
+                        reflex = true;
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// (#2363) The counterpart of <see cref="ridge_plane_across"/> for a valley (v lies above the face across, as seen from this side): the offset plane of that face on its other side, in
+        /// units of d, relative to v. Every point within 1 of v satisfies it.
+        /// </summary>
+        internal static bool wall_plane_across(int v, Index3i f, int tri, Dictionary<long, List<HalfEdgeInc>> edgeInc, Vector3d[] workVerts, Vector3d[] faceNormals, double side, double d,
+            out Vector3d n, out double rhs)
+        {
+            n = Vector3d.Zero;
+            rhs = 0;
+            int a = f.a == v ? f.b : f.a, b = f.c == v ? f.b : f.c;
+            Vector3d da = workVerts[a] - workVerts[v], db = workVerts[b] - workVerts[v];
+            if (!edgeInc.TryGetValue(edge_key(a, b), out var inc) || inc.Count != 2)
+                return false;
+            n = -side * faceNormals[inc[0].tri == tri ? inc[1].tri : inc[0].tri];
+            double depth = Math.Max(n.Dot(da), n.Dot(db)) / d;
+            rhs = 1.0 + depth;
+            return depth > 0 && n.LengthSquared > 0.5;
+        }
+
+        /// <summary>
+        /// (#2363) The natural miter length of a corner in units of d: 1 / cos of the smallest cone around the (unit) face normals, eg sqrt(2) at a right-angled edge and sqrt(3) at a cube corner.
+        /// The common point of three planes with nearly coplanar normals lies much farther out, but no face needs it. 1 if no open half space holds all normals (a saddle has no miter).
+        /// The smallest cone is found like a smallest enclosing circle: it is held by two or three of the normals.
+        /// </summary>
+        internal static double natural_miter(List<Vector3d> normals)
+        {
+            const double inside = 1e-12;
+            Vector3d axis = normals[0];
+            double cos = 1.0;
+            void hold(Vector3d a) { if (safe_normalize(a, out Vector3d u, out _)) axis = u; }
+            for (int i = 1; i < normals.Count; ++i) {
+                if (axis.Dot(normals[i]) >= cos - inside) continue;
+                axis = normals[i];
+                cos = 1.0;
+                for (int j = 0; j < i; ++j) {
+                    if (axis.Dot(normals[j]) >= cos - inside) continue;
+                    hold(normals[i] + normals[j]);
+                    cos = axis.Dot(normals[i]);
+                    for (int k = 0; k < j; ++k) {
+                        if (axis.Dot(normals[k]) >= cos - inside) continue;
+                        Vector3d a = (normals[j] - normals[i]).Cross(normals[k] - normals[i]);
+                        hold(a.Dot(normals[i]) < 0 ? -a : a);
+                        cos = axis.Dot(normals[i]);
+                    }
+                }
+            }
+            for (int i = 0; i < normals.Count; ++i)
+                cos = Math.Min(cos, axis.Dot(normals[i]));
+            return cos > 0 ? 1.0 / cos : 1.0;
+        }
+
+        delegate bool ClipCorner(Vector3d n, double rhs, double eps, byte kind);
+
+        /// <summary> cuts the corner's vertices that lie farther than <paramref name="reach"/> (&gt;= 1) from v, the farthest first, each with the plane at that distance across its direction: the ball of radius 1 around v is kept </summary>
+        static bool cut_tips(ConvexPolyhedron poly, double reach, ClipCorner clip, double eps, byte kind)
+        {
+            const int MaxTipCuts = 40;
+            for (int k = 0; k < MaxTipCuts; ++k) {
+                var used = poly.CollectUsedVertexIndices();
+                Vector3d tip = Vector3d.Zero;
+                for (int i = 0; i < used.Count; ++i)
+                    if (poly.Verts[used[i]].LengthSquared > tip.LengthSquared) tip = poly.Verts[used[i]];
+                double len = tip.Length;
+                if (!(len > reach * 1.005))
+                    return true;
+                if (!clip(tip / len, reach, eps, kind))
+                    return false;
+            }
+            return true;
+        }
+
+        static double max_reach(ConvexPolyhedron poly, List<int> used)
+        {
+            double max = 0;
+            for (int i = 0; i < used.Count; ++i)
+                max = Math.Max(max, poly.Verts[used[i]].Length);
+            return max;
+        }
+
+        static bool reaches_box(ConvexPolyhedron poly, List<int> used, double boundLimit)
+        {
+            for (int i = 0; i < used.Count; ++i) {
+                Vector3d p = poly.Verts[used[i]];
+                if (Math.Abs(p.x) >= boundLimit || Math.Abs(p.y) >= boundLimit || Math.Abs(p.z) >= boundLimit)
+                    return true;
+            }
+            return false;
         }
 
         static void add_unique_dir(List<Vector3d> dirs, Vector3d u)
