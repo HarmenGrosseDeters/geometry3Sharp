@@ -11,7 +11,8 @@ sealed class DistanceOracle
     {
         bool finite = true; foreach (int v in m.VertexIndices()) { var q = m.GetVertex(v); if (!double.IsFinite(q.x + q.y + q.z)) finite = false; }
         if (!finite || m.TriangleCount == 0) { _p = new double[0]; return; }
-        _cell = cell; var b = m.GetBounds(); _o = b.Min; _reach = (int)(b.DiagonalLength / cell) + 2; var p = new List<double>(); int t = 0;
+        _cell = cell; var b = m.GetBounds(); _o = b.Min - 0.37 * cell * Vector3d.One;       // (shifted, so that points on the grid lines of the meshes do not lie on the borders of the cells)
+        _reach = (int)(b.DiagonalLength / cell) + 2; var p = new List<double>(); int t = 0;
         foreach (int id in m.TriangleIndices()) {
             var v = m.GetTriangle(id); Vector3d lo = new Vector3d(double.MaxValue, double.MaxValue, double.MaxValue), hi = -lo;
             for (int k = 0; k < 3; ++k) { var q = m.GetVertex(v[k]); p.Add(q.x); p.Add(q.y); p.Add(q.z); for (int c = 0; c < 3; ++c) { lo[c] = Math.Min(lo[c], q[c]); hi[c] = Math.Max(hi[c], q[c]); } }
@@ -27,9 +28,11 @@ sealed class DistanceOracle
     public double Distance(Vector3d q)
     {
         if (!double.IsFinite(q.x + q.y + q.z) || _p.Length == 0) return double.PositiveInfinity;      // nothing to measure against counts as infinitely far, never as near
-        var (a, b, c) = Key(q); double best = double.MaxValue;
+        var (a, b, c) = Key(q); double best = double.MaxValue, rim = _cell;
+        for (int k = 0; k < 3; ++k) { double x = (q[k] - _o[k]) / _cell; x -= Math.Floor(x); rim = Math.Min(rim, Math.Min(x, 1 - x) * _cell); }       // to the next cell: everything nearer than rim + (r - 1) cells has been seen before ring r
+        rim = Math.Max(0, rim - 1e-9);
         for (int r = 0; r <= 4 * _reach; ++r) {
-            if (best <= (double)(r - 1) * _cell * (r - 1) * _cell && r > 0) break;
+            if (r > 0 && best <= (rim + (r - 1) * _cell) * (rim + (r - 1) * _cell)) break;
             for (int i = -r; i <= r; ++i) for (int j = -r; j <= r; ++j) for (int k = -r; k <= r; k += (Math.Abs(i) == r || Math.Abs(j) == r) ? 1 : Math.Max(1, 2 * r))
                 if (_bins.TryGetValue((a + i, b + j, c + k), out var l)) foreach (int t in l) best = Math.Min(best, Dist2(q, t));
         }
