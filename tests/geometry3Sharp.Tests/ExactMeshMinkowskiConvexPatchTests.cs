@@ -75,7 +75,7 @@ namespace geometry3Sharp.Tests
         public static IEnumerable<object[]> Solids()
         {
             foreach (string name in new[] { "slot", "tunnel", "cavity", "cavity with island", "star", "wheel", "bumpy 4", "bumpy 5", "bumpy 6",
-                                            "box in an inverted box", "overlapping boxes" })
+                                            "box in an inverted box", "box in two inverted boxes", "box through an inverted box", "overlapping boxes" })
                 yield return new object[] { name };
         }
 
@@ -93,6 +93,12 @@ namespace geometry3Sharp.Tests
                 case "bumpy 6": return Bumpy(6, 0.05, 6);
                 // (winding number 0 inside the small box: its six faces have a convex hull that is not solid)
                 case "box in an inverted box": return Append(Append(Box(0, 0, 0, 6, 6, 6), Box(8, 0, 0, 12, 4, 4, inverted: true)), Box(9, 1, 1, 11, 3, 3));
+                // (winding number -1 inside the small box)
+                case "box in two inverted boxes": return Append(Append(Append(Box(0, 0, 0, 12, 12, 12), Box(14, 0, 0, 20, 6, 6, inverted: true)),
+                    Box(15, 1, 1, 19, 5, 5, inverted: true)), Box(16, 2, 2, 18, 4, 4));
+                // (the large faces of the inverted box are pieces already when the box that they cut is joined; its center is solid)
+                case "box through an inverted box": return Append(Append(Box(0, 0, 0, 12, 12, 12), Box(14, 0, 0, 22, 8, 8, inverted: true)),
+                    Box(20, 2, 2, 26, 4, 4));
                 case "overlapping boxes": return Append(Box(0, 0, 0, 4, 4, 4), Box(2, 2, 2, 6, 6, 6));
                 default: throw new ArgumentException(name);
             }
@@ -226,10 +232,89 @@ namespace geometry3Sharp.Tests
             Assert.True(Pieces(Append(ConvexHull3.Compute(Bumpy(16, 0, 1)), box), Tool()) > 2);
         }
 
-        // the number of pieces; the budget of one piece stops the sum before the union
+        [Fact]
+        public void Join_EndsWhereTheSumIsRefused()
+        {
+            DMesh3 solid = Bumpy(6, 0.1, 11);
+            Assert.Equal(44L, Pieces(solid, Tool()));
+            var op = new ExactMeshMinkowskiSum(solid, Tool()) { MaxPatchHulls = 5 };
+            Assert.False(op.Compute());
+            Assert.Equal(ExactMeshMinkowskiSum.MinkowskiStatus.BudgetExceeded, op.Status);
+            Assert.Equal(6L, op.Counts["patch_count"]);
+            op.MaxPatchHulls = 43;
+            Assert.False(op.Compute());
+            op.MaxPatchHulls = 44;
+            Assert.True(op.Compute(), op.Error);
+            Assert.Equal(44L, op.Counts["patch_count"]);
+        }
+
+        // two bumpy balls over each other, turned; seed 307: the joined pieces leave a defect of the rounding, the single patches do not
+        static void RoundingCase(int seed, out DMesh3 solid, out DMesh3 tool)
+        {
+            var rnd = new Random(seed);
+            solid = Bumpy(3 + rnd.Next(3), new[] { 0.3, 0.6, 0.05 }[rnd.Next(3)], seed);
+            MeshEditor.Append(solid, Bumpy(3, 0.3, seed + 7));
+            var axis = new Vector3d(rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5, rnd.NextDouble() - 0.5).Normalized;
+            MeshTransforms.Rotate(solid, Vector3d.Zero, Quaterniond.AxisAngleD(axis, 360 * rnd.NextDouble()));
+            double h = new[] { 0.02, 0.1, 0.4 }[rnd.Next(3)];
+            tool = Box(-h, -h, -h, h, h, h);
+        }
+
+        [Fact]
+        public void RoundingDefect_IsRetriedWithSinglePatches()
+        {
+            RoundingCase(307, out DMesh3 solid, out DMesh3 tool);
+            var tree = ExactMeshMinkowskiSum.UnionModes.Auto;
+            var op = Run(solid, tool, true, tree);
+            Assert.Equal(1L, op.Counts["single_patch_retry"]);
+            var single = new ExactMeshMinkowskiSum(solid, tool) { JoinConvexPatches = false, TreeGroupSize = 8 };
+            Assert.True(single.Compute(), single.Error);
+            AssertSame(single, op, 1);
+            Assert.Equal(single.RoundedVolume, op.RoundedVolume);
+            Assert.Equal(single.ExactVolume, op.ExactVolume);
+            Assert.Equal(single.MaxRoundingDrift, op.MaxRoundingDrift);
+            Assert.Equal(single.ResultExactVertices.Length, op.ResultExactVertices.Length);
+            Assert.DoesNotContain("single_patch_retry", single.Counts.Keys);
+
+            // strict: a success as well; again on the same instance: the same
+            op.StrictRounding = true;
+            Assert.True(op.Compute(), op.Error);
+            Assert.Equal(ExactMeshMinkowskiSum.MinkowskiStatus.Success, op.Status);
+            AssertSame(single, op, 1);
+
+            foreach (Similarity s in Similarity.All().Where(x => x.IsExact)) {
+                var scaled = Run(Transformed(solid, s), Transformed(tool, s), true, tree);
+                Assert.Equal(1L, scaled.Counts["single_patch_retry"]);
+                AssertSame(single, scaled, s.Scale);
+            }
+        }
+
+        [Fact]
+        public void RoundingDefect_KeepsTheFirstResult_IfTheRetryIsNotCleanEither()
+        {
+            RoundingCase(337, out DMesh3 solid, out DMesh3 tool);
+            // (the repair may not move anything, and both have a defect)
+            var op = new ExactMeshMinkowskiSum(solid, tool) { RoundingMaxDisplacement = 1e-300 };
+            Assert.True(op.Compute(), op.Error);
+            Assert.False(op.RoundingClean);
+            Assert.Equal(0L, op.Counts["single_patch_retry"]);
+            Assert.True(op.Counts["patch_count"] < op.Counts["coplanar_patch_count"]);
+            Assert.NotNull(op.Result);
+            op.StrictRounding = true;
+            Assert.False(op.Compute());
+            Assert.Equal(ExactMeshMinkowskiSum.MinkowskiStatus.RoundingNotClean, op.Status);
+            Assert.Null(op.Result);
+
+            // without the rounding repair nothing is retried
+            op = new ExactMeshMinkowskiSum(solid, tool) { SafeRounding = false };
+            Assert.True(op.Compute(), op.Error);
+            Assert.DoesNotContain("single_patch_retry", op.Counts.Keys);
+        }
+
+        // the number of pieces; the budget of vertex sums stops the sum before the union
         static long Pieces(DMesh3 solid, DMesh3 tool)
         {
-            var op = new ExactMeshMinkowskiSum(solid, tool) { MaxPatchHulls = 1 };
+            var op = new ExactMeshMinkowskiSum(solid, tool) { MaxConvexPointPairs = 1 };
             Assert.False(op.Compute());
             Assert.Equal(ExactMeshMinkowskiSum.MinkowskiStatus.BudgetExceeded, op.Status);
             return op.Counts["patch_count"];
@@ -316,6 +401,31 @@ namespace geometry3Sharp.Tests
             ConvexHull3.ExactGridHull moved = ConvexHull3.ComputeExactGrid(points.Select((p) => p + shift).ToList());
             Assert.Equal(h.BigIntCalls, moved.BigIntCalls);
             Assert.Equal(h.Triangles, moved.Triangles);
+        }
+
+        [Fact]
+        public void ExactGridHull_ChoosesTheSameThirdStartPoint_NearALine()
+        {
+            // Points within a few units of a line: the squared distances from the line lie below the rounding of the filter, so the
+            // farthest point has to be found exactly. Multiplied by a wide factor the numbers round differently, but the course of the
+            // hull must stay the same.
+            var rnd = new Random(8);
+            foreach (int bits in new[] { 54, 60, 75, 160 }) {
+                BigInteger factor = (BigInteger.One << bits) / 3;
+                for (int it = 0; it < 40; ++it) {
+                    var points = new List<ConvexHull3.ExactInt3>();
+                    BigInteger x = (long)rnd.Next() << 18, y = (long)rnd.Next() << 18, z = (long)rnd.Next() << 18;
+                    for (int i = 0; i < 24; ++i) {
+                        int k = rnd.Next(-9, 10);
+                        points.Add(new ConvexHull3.ExactInt3(k * x + rnd.Next(-2, 3), k * y + rnd.Next(-2, 3), k * z + rnd.Next(-2, 3)));
+                    }
+                    ConvexHull3.ExactGridHull small = ConvexHull3.ComputeExactGrid(points);
+                    ConvexHull3.ExactGridHull wide = ConvexHull3.ComputeExactGrid(
+                        points.Select((p) => new ConvexHull3.ExactInt3(p.X * factor, p.Y * factor, p.Z * factor)).ToList());
+                    Assert.Equal(small.Triangles, wide.Triangles);
+                    Assert.Equal(small.Orient3dCalls, wide.Orient3dCalls);
+                }
+            }
         }
 
         [Fact]

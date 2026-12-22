@@ -77,7 +77,7 @@ namespace g3
                 return fail(MinkowskiStatus.InvalidInput, "general operand produced no non-degenerate boundary patches");
             if (JoinConvexPatches) {
                 try {
-                    patches = new ConvexPatchJoiner(patches, genOp.LocalVertices, genGrid, convexHull.LocalVertices.Length, Cancellation).Join();
+                    patches = new ConvexPatchJoiner(patches, genOp.LocalVertices, genGrid, convexHull.LocalVertices.Length, Cancellation).Join(MaxPatchHulls);
                 } catch (OperationCanceledException) {
                     return fail(MinkowskiStatus.Cancelled, "cancelled while joining convex patches");
                 }
@@ -85,7 +85,7 @@ namespace g3
             Counts["patch_count"] = patches.Count;
             if (patches.Count > MaxPatchHulls)
                 return fail(MinkowskiStatus.BudgetExceeded,
-                    "convex patch count " + patches.Count + " exceeds MaxPatchHulls " + MaxPatchHulls);
+                    "convex patch count " + patches.Count + (JoinConvexPatches ? " or more" : "") + " exceeds MaxPatchHulls " + MaxPatchHulls);
 
             // Check total vertex-sum pairs across all patches before building hulls.
             long totalPairs = 0;

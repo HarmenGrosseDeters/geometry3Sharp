@@ -120,6 +120,10 @@ Every plane is verified against all vertices with `ExactPredicates.Orient3d` on 
 
 **Bounds.** A cluster has at most 512 patches, and its vertex count times that of the tool is limited to `2^16`: the growth compares each patch with all vertices of its cluster, and one hull is built from all vertex sums.
 
+**Rounding.** The joined pieces give the same solid with other vertices and faces, so now and then its rounding leaves a defect where that of the single patches leaves none (8 of 1,091 random solids; the other way round 13). If the result is not `RoundingClean`, the sum is therefore computed once more with single patches and groups of 8, and that result is taken if it is clean. So no case that is clean with single patches is lost. `Counts["single_patch_retry"]` is 1 if the second result was taken and 0 if not; without a retry it is absent. Each try has the full `MaxArrangementPieces`. With `SafeRounding = false` nothing is retried.
+
+**Refusals.** The number of pieces only grows, so the joining ends as soon as it has more than `MaxPatchHulls`; `Counts["patch_count"]` is then the limit plus one.
+
 **Dropping contained pieces gains nothing.** `conv(P) ⊕ C ⊂ conv(Q) ⊕ C` holds only if `conv(P) ⊂ conv(Q)` (cancellation law for convex bodies). By (1) the triangles of `P` do not enter the open hull of `Q`, so this happens only for coplanar leftovers.
 
 ---

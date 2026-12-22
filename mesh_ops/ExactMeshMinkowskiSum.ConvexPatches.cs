@@ -1,6 +1,7 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Numerics;
 using ExactInt3 = g3.ConvexHull3.ExactInt3;
 
@@ -14,6 +15,48 @@ namespace g3
         /// measurements.
         /// </summary>
         internal bool JoinConvexPatches = true;
+
+        const int SinglePatchGroupSize = 8;
+
+        /// <summary>
+        /// The rounding of the sum left defects. The same solid from one hull per coplanar patch has other vertices and faces before the
+        /// rounding, and may round cleanly: it is computed once and taken if it is clean. ok: what the first try returns.
+        /// </summary>
+        bool retry_with_single_patches(bool ok)
+        {
+            if (JoinConvexPatches == false || SafeRounding == false) return ok;
+            var sw = Stopwatch.StartNew();
+            var other = new ExactMeshMinkowskiSum(MeshA, MeshB) {
+                JoinConvexPatches = false, TreeGroupSize = Math.Max(TreeGroupSize, SinglePatchGroupSize), SafeRounding = SafeRounding, StrictRounding = StrictRounding,
+                RoundingMaxDisplacement = RoundingMaxDisplacement, UnionMode = UnionMode, SingleArrangementPatchLimit = SingleArrangementPatchLimit,
+                MaxConvexPointPairs = MaxConvexPointPairs, MaxPatchHulls = MaxPatchHulls, MaxArrangementPieces = MaxArrangementPieces, Cancellation = Cancellation
+            };
+            bool clean = other.Compute() && other.RoundingClean;
+            if (other.Status == MinkowskiStatus.Cancelled)
+                return fail(MinkowskiStatus.Cancelled, other.Error);
+            if (clean) {
+                take(other);
+                ok = true;
+            }
+            Counts["single_patch_retry"] = clean ? 1 : 0;
+            PhaseMilliseconds["single_patch_retry"] = sw.ElapsedMilliseconds;
+            return ok;
+        }
+
+        // the results of another instance with the same operands
+        void take(ExactMeshMinkowskiSum o)
+        {
+            Result = o.Result; Status = o.Status; Error = o.Error; ExecutionPath = o.ExecutionPath; RoundingClean = o.RoundingClean;
+            ExactInputsToUnion = o.ExactInputsToUnion; HasSingleExactVolume = o.HasSingleExactVolume;
+            MaxInputSumRoundingError = o.MaxInputSumRoundingError; MaxRoundingDrift = o.MaxRoundingDrift;
+            ExactVolumeNumerator = o.ExactVolumeNumerator; ExactVolumeDenominator = o.ExactVolumeDenominator; ExactVolume = o.ExactVolume;
+            RoundedVolumeNumerator = o.RoundedVolumeNumerator; RoundedVolumeDenominator = o.RoundedVolumeDenominator; RoundedVolume = o.RoundedVolume;
+            RoundingVolumeDifference = o.RoundingVolumeDifference; RoundingVolumeRelativeDifference = o.RoundingVolumeRelativeDifference;
+            ResultExactVertices = o.ResultExactVertices; PreRoundingTopology = o.PreRoundingTopology;
+            ExactVolumeRational = o.ExactVolumeRational; RoundedVolumeRational = o.RoundedVolumeRational;
+            Counts = o.Counts; PhaseMilliseconds = o.PhaseMilliseconds;
+            ExactOrient3dCalls = o.ExactOrient3dCalls; BigIntOrient3dCalls = o.BigIntOrient3dCalls;
+        }
 
         /// <summary>
         /// Joins the coplanar patches of a closed operand G to clusters P whose convex hull lies in the solid of G. Then
@@ -104,8 +147,11 @@ namespace g3
                 outsideX = bounds.Max.x + bounds.Width;
             }
 
-            /// <summary> the clusters in the order in which they are grown; a patch that joins no other one is returned as it is </summary>
-            public List<CoplanarPatch> Join()
+            /// <summary>
+            /// the clusters in the order in which they are grown; a patch that joins no other one is returned as it is. More than max of
+            /// them are refused, so the work ends there (max + 1 clusters)
+            /// </summary>
+            public List<CoplanarPatch> Join(int max)
             {
                 int n = patches.Count;
                 var order = new int[n];
@@ -121,6 +167,7 @@ namespace g3
                 foreach (int seed in order) {
                     cancellation.ThrowIfCancellationRequested();
                     if (clusterOfPatch[seed] >= 0) continue;
+                    if (result.Count > max) break;
                     grow(seed, cluster);
                     ExactInt3[] points = largest_accepted_prefix(cluster);
                     int id = result.Count;

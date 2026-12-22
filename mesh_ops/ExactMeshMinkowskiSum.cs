@@ -291,6 +291,8 @@ namespace g3
 
             Counts["exact_orient3d_calls"] = ExactOrient3dCalls;
             Counts["bigint_orient3d_calls"] = BigIntOrient3dCalls;
+            if (ExecutionPath == ExecutionPaths.BoundaryPatchSweep && RoundingClean == false && (ok || Status == MinkowskiStatus.RoundingNotClean))
+                ok = retry_with_single_patches(ok);
             PhaseMilliseconds["total"] = swTotal.ElapsedMilliseconds;
             return ok;
         }

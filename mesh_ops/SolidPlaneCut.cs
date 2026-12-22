@@ -18,7 +18,7 @@ namespace gs
     ///
     /// Parts thinner than about 1e-6 of the diagonal of the bounds beside larger ones may be dropped or deformed (the plane beside a face). Refused are an
     /// input that is not closed, inconsistently oriented or has an inside-out component (also a hollow that breaks through the surface may count as one; repair it first, <see cref="MeshRobustRepair"/>,
-    /// or use MeshPlaneCut, which cuts surfaces without a check), a solid with a mean thickness (twice the volume over the area) below 1e-8 of the diagonal or
+    /// or use MeshPlaneCut, which cuts surfaces and checks only its caps), a solid with a mean thickness (twice the volume over the area) below 1e-8 of the diagonal or
     /// a thousand roundings of its coordinates, and a PlaneOrigin so far away that its rounding leaves the plane open. The exact way needs coordinates
     /// between about 2^-200 and 2^200.
     /// </summary>

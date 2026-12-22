@@ -445,7 +445,7 @@ namespace g3
 
 
         /// <summary>
-        /// Remove 'fin' triangles that have only one connected triangle.
+        /// Remove 'fin' triangles that have at most one connected triangle (so also lone triangles).
         /// Removing one fin can create another, by default will keep iterating
         /// until all fins removed (in a not very efficient way!).
         /// Pass bRepeatToConvergence=false to only do one pass.
@@ -894,7 +894,8 @@ namespace g3
 
         /// <summary>
         /// Append all vertices and triangles of appendMesh (with its vertex attributes) as a separate part, not
-        /// welded. Triangles get appendGID if it is &gt;= 0, otherwise their own group. Always returns true.
+        /// welded. Triangles get appendGID if it is &gt;= 0, otherwise their own group; groups (like the vertex
+        /// attributes) are stored only if Mesh has them. Always returns true.
         /// </summary>
         public bool AppendMesh(IMesh appendMesh, int appendGID = -1)
         {
@@ -925,17 +926,19 @@ namespace g3
 
             return true;
         }
-        /// <summary> new mesh containing all the given meshes (not welded), each as a new triangle group </summary>
+        /// <summary> new mesh containing all the given meshes (not welded), the i-th as triangle group i.
+        /// Vertex colors and UVs are not kept. </summary>
         public static DMesh3 Combine(params IMesh[] appendMeshes )
         {
-            DMesh3 m = new DMesh3();
+            DMesh3 m = new DMesh3(bWantTriGroups: true);
             MeshEditor editor = new MeshEditor(m);
             foreach ( var mesh in appendMeshes ) {
                 editor.AppendMesh(mesh, m.AllocateTriangleGroup());
             }
             return m;
         }
-        /// <summary> append a copy of append to appendTo (not welded), as a new triangle group </summary>
+        /// <summary> append a copy of append to appendTo (not welded), as a new triangle group if appendTo has
+        /// triangle groups (it does not get them otherwise) </summary>
         public static void Append(DMesh3 appendTo, DMesh3 append)
         {
             MeshEditor editor = new MeshEditor(appendTo);
@@ -1125,7 +1128,10 @@ namespace g3
 
 
         /// <summary>
-        /// Remove any connected components with volume &lt; min_volume area lt; min_area
+        /// Remove the connected components whose volume is below min_volume or whose area is below min_area, and
+        /// return how many. The volume counts without its sign, so an inside-out part (eg the inner wall of a
+        /// hollow) is judged by its size. An open component has no volume: the value computed for it can depend on
+        /// where it lies. A mesh of a single component is left as it is.
         /// </summary>
         public int RemoveSmallComponents(double min_volume, double min_area)
         {
@@ -1136,7 +1142,7 @@ namespace g3
             int nRemoved = 0;
             foreach (var comp in C.Components) {
                 Vector2d vol_area = MeshMeasurements.VolumeArea(Mesh, comp.Indices, Mesh.GetVertex);
-                if (vol_area.x < min_volume || vol_area.y < min_area) {
+                if (Math.Abs(vol_area.x) < min_volume || vol_area.y < min_area) {
                     MeshEditor.RemoveTriangles(Mesh, comp.Indices);
                     nRemoved++;
                 }
