@@ -673,7 +673,8 @@ the stage's own limit). `RemoveTinyComponents` runs before the stage and not aga
 | terrain block, outward 2 m | before | now |
 |---|---|---|
 | 1500 m | refused, 1 degenerate | clean |
-| 1500 m with noise of 0.3 m | not run | clean |
+| 1500 m with noise of 0.3 m | refused, 3 degenerate | refused, 1 degenerate |
 | 1800 m | refused, 1 degenerate | clean |
 
+The triangle left in the noisy block is another case: 0.3 % of the bound is free at its corners, the carried drift has used up the rest (#2641).
 251 windows of the same terrain of 200 to 350 m and 197 blocks with 100 m cells have no refusal with or without the edit.
