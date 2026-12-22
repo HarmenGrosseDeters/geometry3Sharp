@@ -25,6 +25,12 @@ class Summary(unittest.TestCase):
         self.assertIn("4 drawn again, 0 left out, in 2 models", text)
 
 class Local(unittest.TestCase):
+    def test_the_jobs_follow_the_cores_and_the_free_memory(self):
+        for cores, free, jobs in ((28, 64e9, 13), (28, 13e9, 8), (4, 14e9, 1), (8, 1e9, 1), (2, 64e9, 1), (28, None, 4), (None, 64e9, 1)):
+            self.assertEqual(pc.default_jobs(cores, free), jobs, (cores, free))
+        free = pc.free_memory()
+        self.assertTrue(free is None or 1e6 < free < 1e14, free)
+
     def test_a_failed_case_is_tried_again_and_its_last_row_counts(self):
         tries, running, most = {}, set(), []
         def measure(c, d, timeout, tool):

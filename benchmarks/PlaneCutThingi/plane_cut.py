@@ -81,7 +81,7 @@ def run_parallel(cases, d, out, timeout, tool, jobs):
         if stop.is_set():
             return
         r = measure(c, d, timeout, tool)
-        r["alone"] = workers == 1
+        r["alone"], r["jobs"] = workers == 1, workers
         with lock:
             if stop.is_set():       # (Ctrl+C also ends the process of the case)
                 return
@@ -110,6 +110,27 @@ def stay_awake():
         import ctypes
         ctypes.windll.kernel32.SetThreadExecutionState(0x80000001)      # ES_CONTINUOUS | ES_SYSTEM_REQUIRED
 
+CORES_PER_JOB, MEMORY_PER_JOB = 2, 1.5e9      # (measured: a cut uses about two cores, a model of 92,000 triangles up to 0.73 GB)
+
+def free_memory():
+    """bytes that programs can still take, or None if the system does not tell"""
+    try:
+        if os.name == "nt":
+            import ctypes
+            class Status(ctypes.Structure):
+                _fields_ = [("length", ctypes.c_ulong), ("load", ctypes.c_ulong)] + [(n, ctypes.c_ulonglong) for n in ("total", "free", "total_page", "free_page", "total_virtual", "free_virtual", "extended")]
+            s = Status(); s.length = ctypes.sizeof(s)
+            return s.free if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(s)) else None
+        with open("/proc/meminfo") as f:
+            return next(int(l.split()[1]) * 1024 for l in f if l.startswith("MemAvailable:"))
+    except (OSError, StopIteration, ValueError, AttributeError):
+        return None
+
+def default_jobs(cores, free):
+    """models at a time: as many as the cores and the free memory carry, one job's cores left for the person; 4 at most if the memory is unknown"""
+    by_cores = ((cores or 4) - CORES_PER_JOB) // CORES_PER_JOB
+    return max(1, min(by_cores, 4 if free is None else int(free // MEMORY_PER_JOB)))
+
 def local(d, count, max_tris, planes, timeout, jobs):
     if not (1 <= count <= 3000 and 10 <= planes <= 200 and timeout >= 30 and jobs >= 1 and max_tris >= 12):
         sys.exit("count is 1 to 3000, planes 10 to 200, timeout at least 30, jobs at least 1, max-tris at least 12")
@@ -130,7 +151,7 @@ def local(d, count, max_tris, planes, timeout, jobs):
     commit = step(["git", "rev-parse", "HEAD"], HERE)
     if step(["git", "status", "--porcelain", "--untracked-files=no"], HERE):
         sys.exit("the checkout has changes: the result must belong to a commit")
-    print("commit", commit, "- building ...", flush=True)
+    print("commit", commit, "-", jobs, "models at a time - building ...", flush=True)
     step(["dotnet", "build", os.path.join(HERE, "PlaneCutThingi.csproj"), "-c", "Release"], HERE)
     checks = step(["dotnet", TOOL, "canary"])
     print(checks + "\nfetching the models ...", flush=True)
@@ -187,7 +208,7 @@ def main():
     p = sp.add_parser("run"); p.add_argument("cases"); p.add_argument("dir"); p.add_argument("out"); p.add_argument("--timeout", type=int, default=240); p.add_argument("--tool", default=TOOL)
     p = sp.add_parser("summary"); p.add_argument("paths", nargs="+")
     p = sp.add_parser("local"); p.add_argument("dir")
-    for name, default in (("count", 5), ("max-tris", 100000), ("planes", 20), ("timeout", 240), ("jobs", max(1, min(4, (os.cpu_count() or 4) // 4)))):
+    for name, default in (("count", 5), ("max-tris", 100000), ("planes", 20), ("timeout", 240), ("jobs", default_jobs(os.cpu_count(), free_memory()))):
         p.add_argument("--" + name, type=int, default=default)
     a = ap.parse_args()
     if a.cmd == "plan":
