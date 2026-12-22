@@ -59,6 +59,13 @@ namespace LigniteDesktop
             return (a * (1 - tx) + b * tx) * (1 - ty) + (c * (1 - tx) + d * tx) * ty;
         }
 
+        /// <summary> <see cref="Sample"/> at a UTM 32N position (metres): NaN outside the raster or next to a void. </summary>
+        public double SampleUtm(double easting, double northing)
+        {
+            Utm32ToLonLat(easting, northing, out double lon, out double lat);
+            return Sample(lon, lat);
+        }
+
         static bool IsValid(double v) => !double.IsNaN(v) && v > -1000.0;
 
         // ---- UTM zone 32 (ETRS89 / WGS84, central meridian 9 deg E) -----------------------------------------------------
@@ -232,6 +239,9 @@ namespace LigniteDesktop
     /// <summary> Terrain change between the older Copernicus surface model and a DGM1 store, on a 30 m grid, with the pre-registered cut/fill threshold. </summary>
     public sealed class EpochDifference
     {
+        /// <summary> Default change threshold against GLO-30: about twice its stated height error (docs/design/LIGNITE_TIME_MODEL_VALIDATION.md, 6.3). </summary>
+        public const double DefaultThresholdM = 8.0;
+
         public double ThresholdM;
         public double CellM;
         public int Cells, ValidCells, CutCells, FillCells;
@@ -239,7 +249,7 @@ namespace LigniteDesktop
         public double MedianDiffM, P05DiffM, P95DiffM;
 
         /// <summary> Difference d = new - old over a window of the store given in store metres (x0..x1, y0..y1), cells of <paramref name="cellM"/>. A cell counts as cut if d &lt; -T, fill if d &gt; +T. </summary>
-        public static EpochDifference Compute(DgmTileStore store, CopernicusDem old, double x0, double y0, double x1, double y1, double cellM = 30.0, double thresholdM = 8.0)
+        public static EpochDifference Compute(DgmTileStore store, CopernicusDem old, double x0, double y0, double x1, double y1, double cellM = 30.0, double thresholdM = DefaultThresholdM)
         {
             var r = new EpochDifference { ThresholdM = thresholdM, CellM = cellM };
             var diffs = new List<double>();
@@ -266,7 +276,7 @@ namespace LigniteDesktop
     /// <summary> The comparison with its credit, as one JSON text for the MCP tool and reports. Every output carries the notice, the disclaimer and the non-certified label. </summary>
     public static class EpochComparison
     {
-        public static async Task<string> RunJsonAsync(DgmTileStore store, double thresholdM = 8.0, double cellM = 30.0, double intervalYears = 10.4)
+        public static async Task<string> RunJsonAsync(DgmTileStore store, double thresholdM = EpochDifference.DefaultThresholdM, double cellM = 30.0, double intervalYears = 10.4)
         {
             if (store == null || store.Tiles == null) throw new InvalidOperationException("terrain not loaded");
             if (!(thresholdM > 0) || !(cellM >= 5) || !(intervalYears > 0)) throw new ArgumentException("thresholdM > 0, cellM >= 5, intervalYears > 0 required");

@@ -43,6 +43,23 @@ namespace g3
 
 
         /// <summary>
+        /// ForEach(Interval1i.Range(count), body), with the same exceptions (an AggregateException), but the indices are taken
+        /// in chunks: enumerating the range takes a lock for every item, which contends with millions of cheap items
+        /// </summary>
+        internal static void ForIndex(int count, Action<int> body)
+        {
+#if G3_USING_UNITY && (NET_2_0 || NET_2_0_SUBSET)
+            ForEach(Interval1i.Range(count), body);
+#else
+            if (SerialOnThisThread)
+                ForEach(Interval1i.Range(count), body);
+            else
+                caller_first_range(0, count, body);
+#endif
+        }
+
+
+        /// <summary>
         /// for tests: ForRange, ForEach (and so BlockStartEnd, Evaluate) run their items one after the other on the
         /// calling thread (parallel == serial checks)
         /// </summary>

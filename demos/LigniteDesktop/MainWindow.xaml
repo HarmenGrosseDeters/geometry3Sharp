@@ -155,7 +155,7 @@
                         <TextBlock x:Name="HeaderSubtitleText" Text="DirectX 11 Real-Time Sim · Synthetic Geology · Conveyor Net" FontSize="12" Foreground="#38BDF8" />
                         <TextBlock x:Name="McpStatusText" Text="MCP: starting..." FontSize="12" Foreground="#94A3B8" />
                         <TextBlock x:Name="DataCreditText" TextWrapping="Wrap" FontSize="10" Foreground="#64748B"
-                                   Text="Terrain: NRW DGM1 (Geobasis NRW, dl-de/zero-2-0). Subsurface coal seam, partings, dip, and fault are synthetic geology; planner comparison against 2025 (E2) is not a real-world mine-plan benchmark. Epoch comparison (MCP compare_terrain_epoch): Produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved. The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30. Not endorsed by the provider or any Copernicus body. Simulation output is illustrative and not certified." />
+                                   Text="Terrain: NRW DGM1 (Geobasis NRW, dl-de/zero-2-0). Subsurface coal seam, partings, dip, and fault are synthetic geology; planner comparison against 2025 (E2) is not a real-world mine-plan benchmark. Epoch comparison (MCP compare_terrain_epoch, evaluate_earthworks_slice): Produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved. The organisations in charge of the Copernicus programme by law or by delegation do not incur any liability for any use of the Copernicus WorldDEM-30. Not endorsed by the provider or any Copernicus body. Simulation output is illustrative and not certified." />
                     </StackPanel>
                 </Border>
 
@@ -261,8 +261,8 @@
                 </Expander>
                 <Expander x:Name="AutoExpander" Header="Auto &amp; Semi-Auto Operation (Multi-Bagger &amp; Spreaders)" IsExpanded="True">
                     <StackPanel>
-                        <TextBlock x:Name="AutoExcCountText" Text="Excavators: 3" />
-                        <Slider x:Name="AutoExcCountSlider" Minimum="1" Maximum="4" Value="3" IsSnapToTickEnabled="True" TickFrequency="1" ValueChanged="SliderLabel_ValueChanged" />
+                        <TextBlock x:Name="AutoExcCountText" Text="Excavators: 4" />
+                        <Slider x:Name="AutoExcCountSlider" Minimum="1" Maximum="4" Value="4" IsSnapToTickEnabled="True" TickFrequency="1" ValueChanged="SliderLabel_ValueChanged" />
                         <TextBlock x:Name="AutoSpreaderCountText" Text="Spreaders: 3" />
                         <Slider x:Name="AutoSpreaderCountSlider" Minimum="1" Maximum="3" Value="3" IsSnapToTickEnabled="True" TickFrequency="1" ValueChanged="SliderLabel_ValueChanged" />
                         <TextBlock x:Name="VolumeAlphaLabelText" Text="Planned zone opacity: 10%" />

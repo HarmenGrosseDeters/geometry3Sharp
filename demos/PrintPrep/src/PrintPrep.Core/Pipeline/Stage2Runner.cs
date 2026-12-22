@@ -16,7 +16,9 @@ public static class Stage2Runner
         string stratum,
         string meshPath,
         PreregistrationConfig config,
-        int maxToolpathLayers = 24)
+        int maxToolpathLayers = 24,
+        FixturePlacementMode placement = FixturePlacementMode.OnMaterial,
+        bool solidOnly = false)
     {
         var rec = new Stage2Record
         {
@@ -32,12 +34,16 @@ public static class Stage2Runner
         {
             rec.Overall = CheckStatus.Fail;
             rec.EarliestFailureStage = "load";
+            // a file without triangles does not count; one the reader refuses does
+            if (load.Error == RepairPipeline.EmptyMesh) rec.LeftOut = "empty";
+            rec.NotPrintableReason = "load";
             rec.FailureSignature = "load:failed";
+            rec.ExceptionMessage = load.Error;
             rec.TotalSeconds = totalSw.Elapsed.TotalSeconds;
             return rec;
         }
 
-        return RunMeshCore(rec, load.Mesh, config, maxToolpathLayers, totalSw);
+        return RunAndJudge(rec, load.Mesh, config, maxToolpathLayers, placement, solidOnly, totalSw);
     }
 
     public static Stage2Record RunMesh(
@@ -45,7 +51,9 @@ public static class Stage2Runner
         string stratum,
         DMesh3 inputMesh,
         PreregistrationConfig config,
-        int maxToolpathLayers = 24)
+        int maxToolpathLayers = 24,
+        FixturePlacementMode placement = FixturePlacementMode.OnMaterial,
+        bool solidOnly = false)
     {
         var rec = new Stage2Record
         {
@@ -54,7 +62,70 @@ public static class Stage2Runner
             RunId = config.RunId,
             ManifestSha256 = config.Sha256Hex
         };
-        return RunMeshCore(rec, inputMesh, config, maxToolpathLayers, Stopwatch.StartNew());
+        return RunAndJudge(rec, inputMesh, config, maxToolpathLayers, placement, solidOnly, Stopwatch.StartNew());
+    }
+
+    /// <summary>The chain (with solidOnly just its repair), then the solid's own verdict: a failure after the repair does not decide whether the solid is printable.</summary>
+    private static Stage2Record RunAndJudge(
+        Stage2Record rec,
+        DMesh3 inputMesh,
+        PreregistrationConfig config,
+        int maxToolpathLayers,
+        FixturePlacementMode placement,
+        bool solidOnly,
+        Stopwatch totalSw)
+    {
+        rec.InputTriangles = inputMesh.TriangleCount;
+        rec.LeftOut = PrintableCheck.LeftOut(inputMesh);
+        DMesh3? repaired = null;
+        try
+        {
+            RunMeshCore(rec, inputMesh, config, maxToolpathLayers, placement, solidOnly, totalSw, ref repaired);
+        }
+        catch (Exception e)
+        {
+            rec.ExceptionMessage = Short($"{e.Message} | {e.StackTrace?.Split('\n')[0].Trim().Split(" in ")[0]}");
+            Finish(rec, CheckStatus.Exception, "chain", $"chain:exception:{e.GetType().Name}", totalSw);
+        }
+        if (repaired == null)
+        {
+            rec.NotPrintableReason = rec.FailureSignature ?? "repair";
+            return rec;
+        }
+        PrintableCheck.Result r;
+        try
+        {
+            r = PrintableCheck.Judge(inputMesh, repaired);
+        }
+        catch (Exception e)
+        {
+            rec.ExceptionMessage = Short(e.Message);
+            rec.NotPrintableReason = $"measure:exception:{e.GetType().Name}";
+            return rec;
+        }
+        rec.Printable = r.Printable;
+        rec.NotPrintableReason = r.Reason;
+        rec.InputOpen = r.OpenInput;
+        static double? Known(double v) => double.IsNaN(v) ? null : v;
+        rec.InputSurfaceKept = Known(r.InputKept);
+        rec.InputSurfaceKeptFine = Known(r.InputKeptFine);
+        rec.InputMaxDistance = Known(r.InputMaxDistance);
+        rec.ResultNearInput = Known(r.ResultNearInput);
+        rec.ThinAreaSolid = Known(r.ThinArea);
+        rec.ThinAreaSolid100 = Known(r.ThinArea100);
+        rec.ThinAreaSolid200 = Known(r.ThinArea200);
+        rec.ThinReachMm = Known(r.ThinReachMm);
+        rec.ThinFeature = r.ThinFeature;
+        rec.InputDiagonal = r.InputDiagonal;
+        rec.ResultDiagonal = r.ResultDiagonal;
+        rec.ShapeKeptAtResultSize = r.ShapeKeptAtResultSize;
+        rec.Parts = r.Parts;
+        rec.PartsOffBed = r.PartsOffBed;
+        rec.SizeMm = r.SizeMm;
+        rec.Rescaled = r.Rescaled;
+        rec.VoidsInSolid = r.Voids;
+        rec.MeasureSeconds = r.Seconds;
+        return rec;
     }
 
     private static Stage2Record RunMeshCore(
@@ -62,7 +133,10 @@ public static class Stage2Runner
         DMesh3 inputMesh,
         PreregistrationConfig config,
         int maxToolpathLayers,
-        Stopwatch totalSw)
+        FixturePlacementMode placement,
+        bool solidOnly,
+        Stopwatch totalSw,
+        ref DMesh3? repaired)
     {
         double perfSec = config.Parameters.SingleOpPerfFlagSeconds;
         double timeoutSec = config.Parameters.PerModelTimeoutSeconds;
@@ -70,6 +144,11 @@ public static class Stage2Runner
 
         // Upstream: Repair
         RepairResult repair = RepairPipeline.Repair(inputMesh, TimedOut);
+        rec.RepairSeconds = repair.ElapsedSeconds;
+        rec.RepairPath = repair.ResultPath.ToString();
+        rec.RepairReason = Short(repair.ResultReason);
+        rec.RepairNotClean = Short(repair.NotCleanReason);
+        rec.ExceptionMessage = repair.ExceptionMessage == null ? null : Short(repair.ExceptionMessage);
         CheckPerf(rec, "repair", repair.ElapsedSeconds, perfSec);
         if (repair.Cancelled || TimedOut())
             return Finish(rec, CheckStatus.Timeout, "repair", "repair:timeout", totalSw);
@@ -81,6 +160,8 @@ public static class Stage2Runner
             return Finish(rec, CheckStatus.Fail, "repair", "repair:failed", totalSw);
         }
         rec.RepairStatus = CheckStatus.Pass;
+        repaired = repair.Mesh;
+        if (solidOnly) return Finish(rec, CheckStatus.Skip, null, null, totalSw);
 
         AxisAlignedBox3d bounds = repair.Mesh.CachedBounds;
         double diag = bounds.DiagonalLength;
@@ -139,54 +220,58 @@ public static class Stage2Runner
         }
 
         // Stage 2a: Drain holes (Exact Boolean Difference)
-        BooleanStageResult drain = ModifyPipeline.ApplyDrainHoles(current, wallT, TimedOut);
-        rec.DrainSeconds = drain.ElapsedSeconds;
-        rec.DrainNotClean = drain.NotCleanReason;
-        rec.DrainVolBracketOk = drain.Mesh != null ? drain.ExactVolumeBracketHolds : null;
-        CheckPerf(rec, "drain", drain.ElapsedSeconds, perfSec);
+        // Without a reachable floor there is nothing to cut: the solid goes on undrilled and the record says so.
+        (int piecesOuter, int voidsOuter) = FixturePlacement.CountShells(repair.Mesh, diag);
+        (int piecesHollow, int voidsHollow) = FixturePlacement.CountShells(current, diag);
+        rec.Cavities = voidsHollow - voidsOuter;
+        rec.LoosePiecesHollow = piecesHollow - piecesOuter;
+        DMesh3 cutters;
+        if (placement == FixturePlacementMode.OnMaterial)
+        {
+            DrainPlan plan = FixturePlacement.PlanDrainHoles(repair.Mesh, offset.Result, wallT);
+            cutters = ModifyPipeline.BuildDrainHoles(plan.Holes);
+            rec.DrainHoles = plan.Holes.Count;
+            if (plan.CavitiesWithoutHole > 0) rec.UsabilityIssues.Add("no_hole_position");
+        }
+        else
+        {
+            cutters = ModifyPipeline.BuildDrainHolePair(current, wallT);
+        }
 
-        if (drain.ExceptionMessage != null)
+        int piecesDrained = piecesHollow, voidsDrained = voidsHollow;
+        if (cutters.TriangleCount > 0)
         {
-            rec.DrainStatus = CheckStatus.Exception;
-            return Finish(rec, CheckStatus.Exception, "drain", $"drain:exception:{FirstWord(drain.ExceptionMessage)}", totalSw);
-        }
-        if (drain.Status == SolidBooleanPipeline.PipelineStatus.Cancelled || TimedOut())
-        {
-            rec.DrainStatus = CheckStatus.Timeout;
-            return Finish(rec, CheckStatus.Timeout, "drain", "drain:timeout", totalSw);
-        }
-        if (!drain.Ok || drain.Mesh == null)
-        {
-            rec.DrainStatus = CheckStatus.Fail;
-            return Finish(rec, CheckStatus.Fail, "drain", $"drain:not_clean:{FirstWord(drain.NotCleanReason)}", totalSw);
-        }
-        rec.DrainStatus = CheckStatus.Pass;
-        current = drain.Mesh;
+            BooleanStageResult drain = ModifyPipeline.ApplyDrainHoles(current, cutters, TimedOut);
+            rec.DrainSeconds = drain.ElapsedSeconds;
+            rec.DrainNotClean = drain.NotCleanReason;
+            rec.DrainVolBracketOk = drain.Mesh != null ? drain.ExactVolumeBracketHolds : null;
+            CheckPerf(rec, "drain", drain.ElapsedSeconds, perfSec);
 
-        // Stage 2b: Embossed text (procedural PolygonFont2d + Exact Boolean Union)
-        BooleanStageResult text = ModifyPipeline.ApplyEmbossedText(current, "PP", wallT, TimedOut);
-        rec.TextSeconds = text.ElapsedSeconds;
-        rec.TextNotClean = text.NotCleanReason;
-        rec.TextVolBracketOk = text.Mesh != null ? text.ExactVolumeBracketHolds : null;
-        CheckPerf(rec, "text", text.ElapsedSeconds, perfSec);
+            if (drain.ExceptionMessage != null)
+            {
+                rec.DrainStatus = CheckStatus.Exception;
+                return Finish(rec, CheckStatus.Exception, "drain", $"drain:exception:{FirstWord(drain.ExceptionMessage)}", totalSw);
+            }
+            if (drain.Status == SolidBooleanPipeline.PipelineStatus.Cancelled || TimedOut())
+            {
+                rec.DrainStatus = CheckStatus.Timeout;
+                return Finish(rec, CheckStatus.Timeout, "drain", "drain:timeout", totalSw);
+            }
+            if (!drain.Ok || drain.Mesh == null)
+            {
+                rec.DrainStatus = CheckStatus.Fail;
+                return Finish(rec, CheckStatus.Fail, "drain", $"drain:not_clean:{FirstWord(drain.NotCleanReason)}", totalSw);
+            }
+            rec.DrainStatus = CheckStatus.Pass;
+            current = drain.Mesh;
+            (piecesDrained, voidsDrained) = FixturePlacement.CountShells(current, diag);
+        }
+        rec.LoosePiecesDrain = piecesDrained - piecesHollow;
+        rec.SealedCavities = Math.Max(0, voidsDrained - voidsOuter);
 
-        if (text.ExceptionMessage != null)
-        {
-            rec.TextStatus = CheckStatus.Exception;
-            return Finish(rec, CheckStatus.Exception, "text", $"text:exception:{FirstWord(text.ExceptionMessage)}", totalSw);
-        }
-        if (text.Status == SolidBooleanPipeline.PipelineStatus.Cancelled || TimedOut())
-        {
-            rec.TextStatus = CheckStatus.Timeout;
-            return Finish(rec, CheckStatus.Timeout, "text", "text:timeout", totalSw);
-        }
-        if (!text.Ok || text.Mesh == null)
-        {
-            rec.TextStatus = CheckStatus.Fail;
-            return Finish(rec, CheckStatus.Fail, "text", $"text:not_clean:{FirstWord(text.NotCleanReason)}", totalSw);
-        }
-        rec.TextStatus = CheckStatus.Pass;
-        current = text.Mesh;
+        if (rec.SealedCavities > 0) rec.UsabilityIssues.Add("sealed_cavity");
+        if (rec.LoosePiecesHollow > 0) rec.UsabilityIssues.Add("loose_piece_hollow");
+        if (rec.LoosePiecesDrain > 0) rec.UsabilityIssues.Add("loose_piece_drain");
 
         // Stage 2c: Reducer (PreventSelfIntersections = true)
         SimplifyStageResult reduce = ModifyPipeline.ApplyReduce(current, 0.75);
@@ -275,7 +360,11 @@ public static class Stage2Runner
         OverhangReport overhang = PrintabilityChecks.ComputeOverhangMap(current, config.Parameters.OverhangMaxDeg);
         rec.OverhangFraction = overhang.OverhangFraction;
 
-        ThinWallReport wall = PrintabilityChecks.ComputeThinWallsMedialAxis(current, wallT, TimedOut);
+        // the offset promises the wall up to its band deviation, so only a triangle below that is thin
+        double wallTolerance = double.IsFinite(offset.BandDeviation) ? Math.Clamp(offset.BandDeviation, 0.0, 0.5 * wallT) : 0.0;
+        ThinWallReport wall = PrintabilityChecks.ComputeThinWallsMedialAxis(current, wallT - wallTolerance, TimedOut);
+        rec.WallToleranceOverWall = wallTolerance / wallT;
+        rec.WallThinAreaFraction = wall.Ok ? wall.ThinAreaFraction : null;
         rec.WallCheckSeconds = wall.ElapsedSeconds;
         rec.WallCheckStatus = ClassifyWallCheck(wall.Ok, TimedOut());
         rec.WallMinInscribed = double.IsFinite(wall.MinThickness) ? wall.MinThickness : null;
@@ -296,6 +385,9 @@ public static class Stage2Runner
             return Finish(rec, CheckStatus.Timeout, "wall_check", "wall_check:timeout", totalSw);
         if (rec.WallCheckStatus != CheckStatus.Pass)
             return Finish(rec, CheckStatus.Fail, "wall_check", "wall_check:failed", totalSw);
+
+        if (rec.UsabilityIssues.Count > 0)
+            return Finish(rec, CheckStatus.Unusable, "usability", $"usability:{rec.UsabilityIssues[0]}", totalSw);
 
         if (rec.HollowStatus == CheckStatus.Uncertified)
             return Finish(rec, CheckStatus.Uncertified, "hollow", "hollow:c2_band_uncertified", totalSw);
@@ -368,6 +460,8 @@ public static class Stage2Runner
         rec.TotalSeconds = sw.Elapsed.TotalSeconds;
         return rec;
     }
+
+    private static string Short(string s) => s.Length <= 300 ? s : s[..300];
 
     private static string FirstWord(string s)
     {

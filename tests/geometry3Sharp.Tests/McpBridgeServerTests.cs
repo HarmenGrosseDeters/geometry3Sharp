@@ -417,6 +417,16 @@ namespace geometry3Sharp.Tests
             Assert.False(McpHandlerArgs.TryValidateToolArgs("start_auto_mode", polyMissingY, out _));
         }
 
+        /// <summary> The slider of the app cannot read the constant (int to double in XAML): the window and the coordinator must agree on the default fleet. </summary>
+        [Fact]
+        public void TheExcavatorSliderStartsAtTheDefaultFleet()
+        {
+            string xaml = System.IO.File.ReadAllText(System.IO.Path.Combine(ExactCodeAnalyzerTests.RepoRoot(), "demos", "LigniteDesktop", "MainWindow.xaml"));
+            var slider = System.Text.RegularExpressions.Regex.Match(xaml, "x:Name=\"AutoExcCountSlider\"[^>]* Value=\"(\\d+)\"");
+            Assert.True(slider.Success);
+            Assert.Equal(AutoMineCoordinator.DefaultExcavators, int.Parse(slider.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture));
+        }
+
         [Fact]
         public void ValidateToolArgs_AcceptsParsedJsonIntegersForDoubleAndFloatParams()
         {

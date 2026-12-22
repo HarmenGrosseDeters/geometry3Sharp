@@ -23,6 +23,19 @@ namespace geometry3Sharp.Tests
 
         static DgmTileStore Store(double shift = 0) => DgmTileStore.CreateFlatForTest(-300 + shift, 150 + shift, Flat + shift, tiles: 1, digMode: DigMode.ExactBoolean);
 
+        // the log of a run on real terrain gives the heights of the bands relative to a height of the block (issue 2904); by default they are absolute, as in the UI
+        [Fact]
+        public void Summary_GivesTheBandsRelativeToTheReference()
+        {
+            var r = new SurveyReport();
+            r.Bands.Add(new SurveyBand { Name = "low", ZLo = double.NegativeInfinity, ZHi = 113.5 });
+            r.Bands.Add(new SurveyBand { Name = "high", ZLo = 113.5, ZHi = 119.5 });
+            Assert.Contains("high: z 113.5..119.5:", r.Summary());
+            string relative = r.Summary(100);
+            Assert.Contains("high: z 13.5..19.5:", relative);
+            Assert.DoesNotContain("113.5", relative);
+        }
+
         [Fact]
         public void Canary_PlanBelowGround_IsUnderExcavationOfKnownVolume()
         {
@@ -282,6 +295,64 @@ namespace geometry3Sharp.Tests
             var gap = new[] { ("lower", double.NegativeInfinity, 1.2), ("upper", 1.5, double.PositiveInfinity) };
             why = SurveyReconciliation.Difference(plan, mined, gap, null, x0, x0 + 10, y0, y0 + 10, -10.0, out _, new double[2], ref contacts);
             Assert.Contains("bands add up", why);
+        }
+
+        // a 20 x 20 m block, 10 m high, whose top rises to a peak of 0.5 m; the tip is a thin triangle (edges 3.9e-4, 3.3e-4 and 6.7e-5 m, height about 3e-7 m, the edges steep), as where two terrain
+        // surfaces nearly meet. Its area is below the degenerate limit of the rounding repair, its shortest edge below the default bound (1e-5 of the diagonal, 3e-4 m)
+        static DMesh3 BlockWithThinTip()
+        {
+            DMesh3 m = Box(0, 20, 0, 20, 0, 10);
+            int top = m.TriangleIndices().First(t => { Index3i f = m.GetTriangle(t); return m.GetVertex(f.a).z == 10 && m.GetVertex(f.b).z == 10 && m.GetVertex(f.c).z == 10; });
+            Index3i o = m.GetTriangle(top);
+            Vector3d c = (m.GetVertex(o.a) + m.GetVertex(o.b) + m.GetVertex(o.c)) / 3 + new Vector3d(0, 0, 0.5);
+            int p = m.AppendVertex(c), q = m.AppendVertex(c + new Vector3d(2e-4, 0, -3.4e-4)), r = m.AppendVertex(c + new Vector3d(1.66e-4, 4e-7, -2.82e-4));
+            // (the corner of the outer triangle nearest in direction to each corner of the tip: any choice that keeps the order is a closed, simple surface)
+            int[] outer = { o.a, o.b, o.c }, tip = { p, q, r };
+            m.RemoveTriangle(top, false);
+            m.AppendTriangle(p, q, r);
+            for (int i = 0; i < 3; ++i) {
+                int j = (i + 1) % 3;
+                m.AppendTriangle(outer[i], outer[j], tip[i]);
+                m.AppendTriangle(outer[j], tip[j], tip[i]);
+            }
+            return m;
+        }
+
+        [Fact]
+        public void Difference_GivesEveryBooleanTheSurveyBound()
+        {
+            // (configure sees each boolean after its bound is set: the difference and the slab of each of the two bands)
+            DMesh3 plan = BlockWithThinTip(), mined = Box(0, 20, 0, 20, 0, 9.5);
+            var seen = new System.Collections.Generic.List<double>();
+            int contacts = 0;
+            var bands = new[] { ("low", double.NegativeInfinity, 10.0), ("high", 10.0, double.PositiveInfinity) };
+            Assert.Equal("", SurveyReconciliation.Difference(plan, mined, bands, b => seen.Add(b.RoundingMaxDisplacement), 0, 20, 0, 20, -10.0, out _, new double[2], ref contacts));
+            Assert.Equal(new[] { 1e-6, 1e-6, 1e-6 }, seen.ToArray());
+        }
+
+        [Fact]
+        public void Difference_ThinTriangle_KeepsTheVolumeIdentity()
+        {
+            // #2978, chunk (126,232): with the library's default bound the rounding repair contracts the short edge and moves the volume by more than the identity allows
+            DMesh3 plan = BlockWithThinTip(), mined = Box(0, 20, 0, 20, 0, 9.5);
+            Assert.True(plan.IsClosed());
+            Assert.Equal(0, gs.MeshRepairMetrics.SelfIntersections(plan));
+            double vPlan = SurveyReconciliation.Volume(plan, 0, 0), vMined = SurveyReconciliation.Volume(mined, 0, 0);
+            var all = new[] { ("all", double.NegativeInfinity, double.PositiveInfinity) };
+            string Balance(double bound)
+            {
+                int contacts = 0;
+                Action<ExactMeshBoolean> configure = null;
+                if (bound > 0) configure = b => b.RoundingMaxDisplacement = bound;
+                Assert.Equal("", SurveyReconciliation.Difference(plan, mined, all, configure, 0, 20, 0, 20, -10.0, out double over, new double[1], ref contacts));
+                Assert.Equal("", SurveyReconciliation.Difference(mined, plan, all, configure, 0, 20, 0, 20, -10.0, out double under, new double[1], ref contacts));
+                return SurveyReconciliation.IdentityBreak(vPlan, vMined, over, under);
+            }
+            Assert.Contains("volume identity broken", Balance(1e-5));   // (the library's default, the bound of the survey before)
+            Assert.Equal("", Balance(0));
+            // the lower side is pinned as a number: on the terrain list a tenth of it leaves a needle that the repair cannot remove (one chunk more fails); 3,693 random tips
+            // of this block gave no such case, so there is no procedural one
+            Assert.Equal(1e-6, SurveyReconciliation.RoundingDisplacement);
         }
 
         [Fact]
