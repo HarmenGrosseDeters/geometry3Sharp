@@ -114,9 +114,41 @@ static class SurfaceRouteProbe
             return d.Compute() ? d.HausdorffUpperBound / diag : double.NaN;
         }
         var after = TetMeshQuality.Measure(tets);
+        Classify(tets, id);
         Console.WriteLine(string.Join(",", id, "CDT", 0, "Done", input.TriangleCount, boundary.TriangleCount, 0, 0, tets.Tets.Count, F(secs), F(fid.VolumeDrift), F(Dist(boundary, input)), F(Dist(input, boundary)),
             F(after.MinDihedral.Worst), F(after.MinDihedral.Worst1Percent), "before: " + m.Tets.Count + " tets p1 " + F(before.MinDihedral.Worst1Percent)));
         return 0;
+    }
+
+    // the dihedral angles below 5 degrees of the result, by what the kept surface decides: between two boundary faces of one tet (the
+    // surface's own angle there, no point inside can change it), else a tet with all four vertices on the boundary, else one with an inner vertex
+    static void Classify(TetMesh3 m, string id)
+    {
+        var bf = new HashSet<(int, int, int)>();
+        var bv = new HashSet<int>();
+        (int, int, int) Key(int a, int b, int c) { var s = new[] { a, b, c }; Array.Sort(s); return (s[0], s[1], s[2]); }
+        foreach (Index3i f in m.BoundaryTriangles) { bf.Add(Key(f.a, f.b, f.c)); bv.Add(f.a); bv.Add(f.b); bv.Add(f.c); }
+        int bad = 0, surfaceAngle = 0, allBoundary = 0, inner = 0;
+        foreach (Index4i t in m.Tets) {
+            var q = new[] { t.a, t.b, t.c, t.d };
+            var n = new Vector3d[4];
+            var onSurface = new bool[4];
+            for (int i = 0; i < 4; ++i) {
+                int a = q[Delaunay3.FacetIndices[i, 0]], b = q[Delaunay3.FacetIndices[i, 1]], c = q[Delaunay3.FacetIndices[i, 2]];
+                n[i] = (m.Vertices[b] - m.Vertices[a]).Cross(m.Vertices[c] - m.Vertices[a]);
+                onSurface[i] = bf.Contains(Key(a, b, c));
+            }
+            bool below = false, fixedBySurface = false;
+            for (int i = 0; i < 4; ++i)
+                for (int j = i + 1; j < 4; ++j) {
+                    double angle = 180 - n[i].Normalized.AngleD(n[j].Normalized);
+                    if (angle < 5) { below = true; if (onSurface[i] && onSurface[j]) fixedBySurface = true; }
+                }
+            if (!below) continue;
+            ++bad;
+            if (fixedBySurface) ++surfaceAngle; else if (bv.Contains(t.a) && bv.Contains(t.b) && bv.Contains(t.c) && bv.Contains(t.d)) ++allBoundary; else ++inner;
+        }
+        Console.Error.WriteLine("bad," + id + "," + m.Tets.Count + "," + bad + "," + surfaceAngle + "," + allBoundary + "," + inner + "," + (m.Vertices.Count - bv.Count));
     }
 
     // split edges longer than h at their midpoint, longest first; the geometry is unchanged (up to the rounding of the midpoint)
