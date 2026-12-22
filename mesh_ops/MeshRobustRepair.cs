@@ -650,7 +650,7 @@ namespace gs
         /// <summary>
         /// if true, an input that is inside out as a whole (its signed volume with every open boundary loop capped is negative: WindingContouring.OrientedCopy's
         /// rule, the same in every frame; a tie does not count) is reversed before any other stage, so that every shell is judged as in its mirror. Default false (#2609,
-        /// #2628): the nonzero rule then reads the shells as given, and an outward cavity that dents the wall of an inside-out body is reversed with the body, so the
+        /// #2628): the nonzero rule then reads the shells as given, and an outward cavity that touches the wall of an inside-out body is reversed with the body, so the
         /// scene differs from its mirror; with the option it is the repair of the mirror, a hollow body stays hollow. The result is outward. A failed Apply() that
         /// leaves the input in Mesh leaves it as given. See InputReversedAsAWhole
         /// </summary>
@@ -899,8 +899,6 @@ namespace gs
             lostFarRejected = false;
             reset_outputs();
             ComponentsFlippedByNesting = 0;
-            HollowSpacesFilled = UnclearShellsFilled = 0;
-            HollowSpacesPutBack = false;
             ResultVolumeIoU = double.NaN;
             reset_lost_area();
             ResultPath = ResultPaths.None;
@@ -1055,9 +1053,6 @@ namespace gs
             givenStamp = Mesh.ShapeTimestamp;
             DMesh3 givenSolid = MeasureResultVolumeIoU ? (givenWelded != null ? oriented_copy(givenWelded) : givenInput) : null;
             end_phase("pre_reference");
-            // (HollowSpacesFilled: a copy, apply_checked() may change the input in place; null without a shell that may lie inside another, the common case)
-            DMesh3 hollowGiven = MeshRobustRepairHollows.HasInnerShell(givenWelded ?? Mesh) ? new DMesh3(Mesh) : null;
-            DMesh3 hollowReading = hollowGiven == null ? null : givenWelded ?? hollowGiven;
             DMesh3 nestedReading, nestedUnion;
             int nested, nestedOutward;
             MeshPostRepairCleanup.NestingReadingsOutwardCached(givenWelded ?? Mesh, out nestedReading, out nestedUnion, out nested, out nestedOutward, applyCache?.Inverted);
@@ -1071,13 +1066,6 @@ namespace gs
             if (ok == false && parts != null)
                 skipped = "not reached";
             LostPartCheckSkipped = skipped;
-            // (#3248) the walls of the hollow spaces that the result fills are put back, before the check for lost parts, which asks for pieces of them too
-            if (ok && hollowReading != null && NoHollowsPutBack == false && CancelF() == false) {
-                DMesh3 withWalls = MeshRobustRepairHollows.WithWalls(hollowReading, hollowGiven, Mesh, CheckSelfIntersections, CancelF);
-                HollowSpacesPutBack = withWalls != null;
-                Mesh = withWalls ?? Mesh;
-                end_phase("hollows");
-            }
             MeshRobustRepairLostParts.Part lost = ok ? MeshRobustRepairLostParts.FirstLost(parts, Mesh) : null;
             if (ok && parts != null)
                 end_phase("lost_parts");
@@ -1090,17 +1078,6 @@ namespace gs
                 // (a stage flag: the pass-through of every part sets none)
                 ResultPath = UsedAlphaWrap ? ResultPaths.AlphaWrap : UsedSolidify ? ResultPaths.Solidify : UsedExactResolve ? ResultPaths.ExactResolve
                     : ok && PassedThroughTriangles > 0 && wholePassedThrough ? ResultPaths.PassThrough : ResultPaths.Repair;
-            }
-            // (what could not be put back is refused, owner 2026-12-22)
-            if (hollowReading != null && ResultPath != ResultPaths.None && Mesh.TriangleCount > 0 && CancelF() == false) {
-                MeshRobustRepairHollows.Count(hollowReading, hollowGiven, Mesh, out int hollows, out int unclear);
-                HollowSpacesFilled = hollows;
-                UnclearShellsFilled = unclear;
-                if (hollows > 0 && RefuseFilledHollows) {
-                    ResultReason = ResultReason == "" ? HollowFilled : HollowFilled + "; " + ResultReason;
-                    ok = false;
-                }
-                end_phase("hollows_check");
             }
             if (ok && givenInput != null && MeasureResultVolumeIoU) {
                 ResultVolumeIoU = final_volume_iou(givenSolid, Mesh);
@@ -1965,8 +1942,7 @@ namespace gs
             // outward shell inside another, and the nonzero rule merges those: the orientation evidence is the input's. A result whose components do not
             // follow the input's solid is oriented by it (only for an input with an inward closed component next to another part, whatever encloses
             // it, an open body too; and only if a component is reversed by it)
-            if (result != null && result.TriangleCount > 0 && reference.TriangleCount > 0
-                && has_inward_closed_part((givenFor == Mesh && givenStamp == Mesh.ShapeTimestamp ? givenWelded : null) ?? input)) {
+            if (result != null && result.TriangleCount > 0 && reference.TriangleCount > 0 && has_inward_closed_part((givenFor == Mesh && givenStamp == Mesh.ShapeTimestamp ? givenWelded : null) ?? input)) {
                 DMesh3 byInput = oriented_by_reference_cached(result, reference, out int reversedByInput);
                 if (reversedByInput > 0)
                     result = byInput;
@@ -2592,28 +2568,6 @@ namespace gs
         /// reports the count. An inward shell inside an inward one (the same orientation) merges and is never refused
         /// </summary>
         public int ComponentsFlippedByNesting { get; private set; }
-        /// <summary>
-        /// Apply() is false (ResultReason HollowFilled) if its result fills a hollow space of the input: a shell inside the solid that runs against it, closed or with
-        /// holes. The wall of such a space is put back first, as the input has it (HollowSpacesPutBack); refused is only what cannot be, eg a wall that crosses the
-        /// result of a coarse fallback. There is no lower limit for the size. false: reported only (HollowSpacesFilled), eg where only the outside counts
-        /// </summary>
-        public bool RefuseFilledHollows = true;
-        /// <summary> (tests, benchmarks: an A/B in one build) the walls are not put back </summary>
-        internal bool NoHollowsPutBack;
-        /// <summary> ResultReason of an Apply() that is false because its result, left in Mesh, fills a hollow space of the input (RefuseFilledHollows) </summary>
-        public const string HollowFilled = "a hollow space of the input is filled";
-        /// <summary> walls of hollow spaces of the input that the last Apply()'s repair had filled were put back into its result </summary>
-        public bool HollowSpacesPutBack { get; private set; }
-        /// <summary>
-        /// the number of hollow spaces of the last Apply()'s input that the result in Mesh fills (#3248), also for a false Apply() that leaves one
-        /// </summary>
-        public int HollowSpacesFilled { get; private set; }
-        /// <summary>
-        /// the number of shells inside the solid of the last Apply()'s input that run the same way as it and that the result fills: the wall of a hollow space with the
-        /// wrong orientation, or a body inside another; the input does not say which, and the repair takes it for solid (#2609). Unlike ComponentsFlippedByNesting it
-        /// also sees shells and bodies with holes, and looks at the result. Only reported
-        /// </summary>
-        public int UnclearShellsFilled { get; private set; }
 
         /// <summary>
         /// ResultReason of an Apply() that is false because the input has an outward shell inside an outward one (#2609) whose volume is more than half

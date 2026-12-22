@@ -67,7 +67,7 @@ namespace g3
         public long MaxPieces = 0;
 
         /// <summary>
-        /// Optional upper bound on raw triangle entries emitted into a single sweep 2-cycle before cancellation
+        /// Optional upper bound on raw triangle entries of a single sweep 2-cycle before cancellation: one per tool triangle, eight per front triangle and segment
         /// (0 = unlimited). When exceeded, <see cref="Compute"/>, <see cref="BuildExactSweepCycle"/>, and
         /// <see cref="ToExactMesh"/> fail with <see cref="SweepStatus.BudgetExceeded"/> without allocating further cycle storage.
         /// </summary>

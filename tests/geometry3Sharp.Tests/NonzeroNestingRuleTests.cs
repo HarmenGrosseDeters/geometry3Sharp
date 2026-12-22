@@ -393,11 +393,9 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", MeshRobustRepair.NotCleanReason(a.Mesh));
             Assert.Equal("", MeshRobustRepair.NotCleanReason(b.Mesh));
             Assert.True(va < 1000 - 4, $"the cavity is kept: volume {va}");
-            // (the body is reversed and the cavity that touches its wall keeps its orientation, so it merges into the body. A cavity that lies in the body, up to its wall, is
-            // then cut out again (HollowSpacesPutBack): 992. One that dents the wall is not: 1002.4, by the part of the cavity outside the body, where its own volume would
-            // give 994.4)
-            Assert.Equal(x == 4.0 ? 992.0 : 1002.4, vb, 6);
-            Assert.Equal(x == 4.0, b.HollowSpacesPutBack);
+            // (the body is reversed and the cavity that touches its wall keeps its orientation, so it merges into the body: 1000 at the wall, 1002.4 where it dents it,
+            // by the part of the cavity outside the body; the cavity's own volume would give 992 and 994.4)
+            Assert.Equal(x == 4.0 ? 1000.0 : 1002.4, vb, 6);
         }
 
         [Fact]
