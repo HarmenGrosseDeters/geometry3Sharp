@@ -1,0 +1,65 @@
+# Tet meshes that keep the input surface (`MeshTetrahedralization.KeepInputSurface`)
+
+Issue #3297. Owner decision 2026-12-22: build it into the library as an option, off by default. Evidence: run 51099472586 (57 of 76 Thingi10K
+models with at most 400 vertices reach a 1st percentile of the smallest dihedral angle of 5° with at least 10x fewer tets than the wrap at
+400:10000; [method study](TET_CDT_DESIGN.md), results and counter-review on the issue).
+
+## 1. What the option does
+
+Today's mesher fills an alpha wrap, a surface near the input. With `KeepInputSurface = true` the tets fill the input itself:
+
+1. **Check the input** (exact): closed, consistently oriented, no degenerate triangle, no crossing or touching faces, at most `KeepSurfaceMaxVertices` vertices.
+2. **Recut flat faces**: Delaunay flips of edges whose two triangles are flat within 1e-6 of the diagonal. If faces cross afterwards, the recut is dropped.
+3. **Constrained Delaunay tetrahedralization** (exact rational points): segments recovered by splitting, facets by cavities, then an exact check of the whole result (`Verify`).
+4. **Inside cells**: a walk over the cells that counts input triangles crossed with their orientation (winding number), exact; hollow spaces stay empty.
+5. **Round to doubles**; every tet must stay exactly positive.
+6. **Improve** with `TetMeshImprover`: points on the boundary do not leave the surface; no more points once at most 1 % of the tets are below 5°.
+7. **Retry once** with needle triangles of the surface split (edge ratio 4, at most 500 splits) if step 6 misses 5°. The retry counts only if it reaches 5°.
+8. **Check the output**: `TetMeshQuality.NotValidReason` must be null.
+
+## 2. API (additive)
+
+| Member | Default | Meaning |
+|---|---|---|
+| `KeepInputSurface` | `false` | the route above instead of the alpha wrap; the wrap options (`RelativeAlpha`, `RelativeOffset`, size and crease options) are not used |
+| `KeepSurfaceMaxVertices` | `400` | larger inputs are refused; only this size is tested on real models, and the cost grows steeply |
+| `TetStatus.InputNotSupported` | | step 1 refuses; `Error` says why |
+| `TetStatus.WorkLimitReached` | | the split cap (20,000 segment splits) was reached; counted work, not time, so the result does not depend on the machine |
+| `TetStatus.SurfaceNotKept` | | a facet could not be recovered, or rounding or the final check failed; never a silent fallback to the wrap |
+
+`Targets` and `Fidelity` report angles and distances as today: a mesh that misses 5° is a `Success` with `Targets` telling so. `CancelF` works in every stage.
+
+## 3. Reuse and independence
+
+- **From the library:** `ExactPoint3` (exact conversion and correctly rounded output), `ExactPredicates` (final checks), `TetMeshImprover`, `TetMeshQuality`, `TetMeshFidelity`.
+- **`Delaunay3` is not reused:** it stores doubles, and the split points are rational (TET_CDT_DESIGN.md section 4). Extending it is the speed step, not this one.
+- **New code** in `mesh_ops/ExactMeshTetCdt*.cs`: covered by the exact-code analyzers and the hand-mutant review through its name.
+- **`benchmarks/TetCdtReference` stays as it is** and is the oracle: the library must give the same cells on the same input.
+
+Changes against the reference, each because the library must give the same bits on every platform:
+
+| Reference | Library |
+|---|---|
+| shell radius by `Math.Log2`, `Math.Pow` | exact comparison of the squared length with powers of two |
+| flatness flips by `Math.Atan2` | sign of the cotangent sum, basic arithmetic only |
+| inside test by solid angles in doubles | exact winding number by walking the cells |
+| time limits | counted work and `CancelF` |
+
+## 4. Tests and acceptance (registered on #3297 before the code)
+
+- Procedural: box, L-shape, prism with sharp angles, hollow box, two separate solids, slab of 1/1000, shapes with needle triangles; each checked for validity, exact volume and boundary on the input planes.
+- `Similarity.All()` (2^k scales bit for bit), reuse, repeated runs; refusals for every reason in step 1; cancel in every stage.
+- Same cells as the reference on procedural shapes and on the 76 models.
+- Hand mutants of every exact decision, each with the input that kills it.
+- Real data: the 76 models through the public API. Open inputs are refused now, so 37825 and 100033, which passed the study, count as failures. **Accepted at 54 or more; expected 55.** Any other model that passed in run 51099472586 and does not now is a defect to explain.
+
+## 5. Limits
+
+- Small inputs only; no parallel path.
+- Self-crossing and open inputs are refused, not repaired. `MeshRobustRepair` first is the user's choice.
+- Some tets below 5° remain on most models (40 of 57 in the study).
+- Speed: BigInteger points with double filters. The next step after acceptance is a kernel on `Delaunay3` with implicit points (TET_CDT_DESIGN.md section 4).
+
+## 6. Prior art
+
+TetGen (H. Si, 2015) and the CDT of Diazzi et al. (2023) keep the input surface; fTetWild (Hu et al., 2020) moves it within an envelope. Papers only; none of their code is read. Improvement: Klingner and Shewchuk (2007).
