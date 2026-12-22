@@ -138,7 +138,10 @@ namespace g3
                 Lower[vb] = Math.Min(Lower[vb], fb.Lo); highest[vb] = Math.Max(highest[vb], fb.Hi);
             }
             double atSource = 0;
-            foreach (int s in sources) if (highest[s] > atSource) atSource = highest[s];
+            foreach (int s in sources) {
+                if (highest[s] > atSource) atSource = highest[s];
+                if (double.IsPositiveInfinity(Lower[s])) Lower[s] = 0;          // (a source without edges)
+            }
             slack = ExactInterval.Up(slack + atSource);
             for (int v = 0; v < nv; ++v) if (highest[v] > Lower[v]) slack = ExactInterval.Up(slack + ExactInterval.Up(highest[v] - Lower[v]));
 

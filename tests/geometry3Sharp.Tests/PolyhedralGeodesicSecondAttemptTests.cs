@@ -341,6 +341,25 @@ namespace geometry3Sharp.Tests
             Assert.True(positive > 500, $"{positive}");
             Assert.True(loosest < 0.03, $"{loosest}");      // (the samples are 1/60 of an interval apart)
         }
+
+        // the review's case: the largest violation is inside an edge although the origin is less than twice as far from it as the other point
+        [Fact]
+        public void TriangleSlack_InnerMaximum_OfACloseOrigin()
+        {
+            var p = new[] { new Vector3d(0, 0, 0), new Vector3d(1, 0, 0), new Vector3d(-0.38, 1.38, 0) };
+            var m = new DMesh3(); foreach (Vector3d q in p) m.AppendVertex(q); m.AppendTriangle(0, 1, 2);
+            var frame = new PolyhedralGeodesicFrame(m, p.Select(q => q.x).ToArray(), p.Select(q => q.y).ToArray(), p.Select(q => q.z).ToArray(), new bool[3], new[] { 0 });
+            var c = new PolyhedralGeodesicCheck(frame, 1e4) { Offset = new[] { 0, 1, 2, 3 }, L = new double[3], A = new double[3], B = new double[3], S = new[] { -0.47, 1.22, 0.55 }, H = new[] { 0.79, 0.97, 0.07 }, D = new[] { 0.08, 0.09, 0.09 }, From = new sbyte[3] };
+            for (int e = 0; e < 3; ++e) { Index2i ev = m.GetEdgeV(e); c.L[e] = c.B[e] = (p[ev.b] - p[ev.a]).Length; }
+            c.Run(new[] { 0 }, long.MaxValue, null);
+            double worst = 0; const int N = 200;
+            for (int ei = 0; ei < 3; ++ei) for (int a = 0; a <= N; ++a) {
+                double x = c.L[ei] * a / N, fx = c.D[ei] + Math.Sqrt((x - c.S[ei]) * (x - c.S[ei]) + c.H[ei] * c.H[ei]); Vector3d px = At(m, p, ei, (double)a / N);
+                for (int ej = 0; ej < 3; ++ej) if (ej != ei) for (int b = 0; b <= N; ++b) { double y = c.L[ej] * b / N; worst = Math.Max(worst, fx - c.D[ej] - Math.Sqrt((y - c.S[ej]) * (y - c.S[ej]) + c.H[ej] * c.H[ej]) - (px - At(m, p, ej, (double)b / N)).Length); }
+            }
+            Assert.InRange(c.LargestTriangleSlack, worst - 1e-14, worst + 0.01);
+        }
+
         static Vector3d At(DMesh3 m, Vector3d[] p, int e, double t) { Index2i ev = m.GetEdgeV(e); return p[ev.a] + t * (p[ev.b] - p[ev.a]); }
 
         // ------------------------------------------------------------------ curved surfaces, several sources, limits
@@ -413,6 +432,8 @@ namespace geometry3Sharp.Tests
             var c = Forced(m); int polls = 0; c.CancelRequested = () => ++polls > 2;
             Assert.Equal(PolyhedralGeodesicStatus.Cancelled, c.Compute(new[] { 0 }));
             Assert.All(c.Distance, d => Assert.True(double.IsNaN(d))); Assert.False(c.Proven);
+            c = Forced(m); bool once = false; c.BeforeCheck = _ => once = true; c.CancelRequested = () => { bool now = once; once = false; return now; };     // (true once only, in the check)
+            Assert.Equal(PolyhedralGeodesicStatus.Cancelled, c.Compute(new[] { 0 }));
         }
 
         // MaxWindows bounds the second attempt too: 32 steps for each window
@@ -422,6 +443,100 @@ namespace geometry3Sharp.Tests
             var g = new PolyhedralGeodesicDistance(Waves(14)) { MaxWindows = 100 };
             Assert.Equal(Stopped, g.Compute(new[] { 0 }));
             Assert.InRange(g.SecondWork, 3200, 4000);
+        }
+
+        // an exact pin of the work counter (a change of what is counted has to be seen, since the limits are in these steps), and other vertex numbers cost about the same
+        [Fact]
+        public void Work_IsPinned_AndDoesNotDependOnTheNumbering()
+        {
+            DMesh3 m = Waves(14); var g = Forced(m); Assert.Equal(Ok, g.Compute(new[] { 0 }));
+            Assert.Equal(42190, g.SecondWork);
+            var r = new Random(3); int[] to = m.VertexIndices().OrderBy(v => r.Next()).ToArray(), at = new int[to.Length]; var q = new DMesh3();
+            for (int k = 0; k < to.Length; ++k) { at[to[k]] = k; q.AppendVertex(m.GetVertex(to[k])); }
+            foreach (int t in m.TriangleIndices().OrderBy(t => r.Next())) { Index3i tv = m.GetTriangle(t); q.AppendTriangle(at[tv.a], at[tv.b], at[tv.c]); }
+            var h = Forced(q); Assert.Equal(Ok, h.Compute(new[] { at[0] }));
+            Assert.InRange((double)h.SecondWork / g.SecondWork, 0.9, 1.1);
+            foreach (int v in m.VertexIndices()) Assert.InRange(h.Distance[at[v]] - g.Distance[v], -1e-10, 1e-10);
+        }
+
+        [Fact]
+        public void MeshAboveTheVertexLimit_IsNotTriedAgain()
+        {
+            DMesh3 m = Waves(8); var g = Forced(m); g.SecondMostVertices = m.VertexCount - 1;
+            Assert.Equal(Stopped, g.Compute(new[] { 0 })); Assert.Equal(0, g.SecondWork);
+            g.SecondMostVertices = m.VertexCount; Assert.Equal(Ok, g.Compute(new[] { 0 }));
+        }
+
+        // the result holds nothing of the first run: eg no values beyond MaxDistance
+        [Fact]
+        public void ProvenResult_ReplacesThatOfTheFirstRun()
+        {
+            DMesh3 m = Waves(14);
+            var g = new PolyhedralGeodesicDistance(m) { MaxWindows = 300, WorkFollowsMaxWindows = false, SecondAttempt = false };
+            Assert.Equal(Stopped, g.Compute(new[] { 0 }));
+            var planted = 0; g.SecondAttempt = true; g.MaxDistance = 0.5; g.MaxWindows = 1; g.BeforeCheck = c => { foreach (int v in m.VertexIndices()) if (double.IsNaN(g.Distance[v])) { g.Distance[v] = 0.25; g.NearestSource[v] = 7; ++planted; } };
+            Assert.Equal(Ok, g.Compute(new[] { 0 })); Assert.True(g.Proven); Assert.True(planted > 0);
+            Assert.Equal(0, g.UnreachedVertices);
+            var full = Forced(m); full.Compute(new[] { 0 });
+            foreach (int v in m.VertexIndices()) { Assert.Equal(full.Distance[v] <= 0.5 ? full.Distance[v] : double.NaN, g.Distance[v]); Assert.Equal(full.Distance[v] <= 0.5 ? 0 : -1, g.NearestSource[v]); }
+        }
+
+        // moved vertices between two runs on one instance: nothing of the first mesh is used, a triangle that lost its area is refused
+        [Fact]
+        public void MeshChangedBetweenTwoRuns_IsReadAgain()
+        {
+            DMesh3 m = Sheet(new[] { 0.0, 1, 1 + 1e-13, 2, 3 }, new[] { 0.0, 1, 2 }, 0, out _); var g = Forced(m);
+            Assert.Equal(Ok, g.Compute(new[] { 0 })); Assert.True(g.Proven);
+            for (int j = 0; j < 3; ++j) { m.SetVertex(5 * j + 4, m.GetVertex(5 * j + 4) + new Vector3d(7, 0, 0)); m.SetVertex(5 * j + 2, m.GetVertex(5 * j + 1)); }
+            Assert.Equal(Refused, g.Compute(new[] { 0 })); Assert.False(g.Proven);
+            for (int j = 0; j < 3; ++j) m.SetVertex(5 * j + 2, m.GetVertex(5 * j + 1) + new Vector3d(0.5, 0, 0));
+            Assert.Equal(Ok, g.Compute(new[] { 0 })); Assert.InRange(g.Distance[4], 10, 10 + 1e-12);
+        }
+
+        [Fact]
+        public void SourceWithoutEdges_DoesNotPreventAnAnswer()
+        {
+            DMesh3 m = Sheet(new[] { 0.0, 0.41, 0.41 + 5e-15, 1.46 }, new[] { 0.0, 0.4, 0.89 }, 0, out Vector2d[] flat); int lonely = m.AppendVertex(new Vector3d(0, 0, 1));
+            var g = Forced(m); Assert.Equal(Ok, g.Compute(new[] { 0, lonely })); Assert.True(g.Proven);
+            Assert.Equal(0, g.Distance[lonely]); Assert.Equal(lonely, g.NearestSource[lonely]);
+            foreach (int v in m.VertexIndices()) if (v != lonely) Assert.InRange(g.Distance[v], flat[v].Length - 1e-15, flat[v].Length + 1e-12);
+        }
+
+        // at the ends of the range: Distance is not below the distance and Distance - MaxErrorBound not above it, in exact whole multiples of 2^-1074, where the result is subnormal too
+        [Theory]
+        [InlineData(-43, false)]
+        [InlineData(-30, true)]
+        public void SmallestScales_KeepTheBounds(int gap, bool forced)
+        {
+            double[] xs = { 0, 0.71, 0.71 + ExactPoint3.ScaleB(1, gap), 1.02, 1.37 }, ys = { 0, 1, 1 + ExactPoint3.ScaleB(1, gap - 1), 1.75, 2.52 }; int proven = 0, subnormal = 0;
+            foreach (int e in new[] { -1000, -1015, -1025, -1028, -1030, -1040 }) {
+                if (!forced && e < -1031) continue;         // (the narrow columns coincide)
+                DMesh3 m = Sheet(xs.Select(x => ExactPoint3.ScaleB(x, e)).ToArray(), ys.Select(y => ExactPoint3.ScaleB(y, e)).ToArray(), 0, out _);
+                foreach (int s in m.VertexIndices()) {
+                    var g = forced ? Forced(m) : new PolyhedralGeodesicDistance(m); g.Compute(new[] { s });
+                    if (!g.Proven) continue;
+                    ++proven; BigInteger bound = Steps(g.MaxErrorBound);
+                    foreach (int v in m.VertexIndices()) {
+                        Vector3d p = m.GetVertex(s), q = m.GetVertex(v); BigInteger dx = Steps(p.x) - Steps(q.x), dy = Steps(p.y) - Steps(q.y), square = dx * dx + dy * dy, high = Steps(g.Distance[v]), low = high - bound;
+                        Assert.True(high * high >= square, $"2^{e} source {s} vertex {v}: {g.Distance[v]:R} is below the distance");
+                        Assert.True(low <= 0 || low * low <= square, $"2^{e} source {s} vertex {v}: {g.Distance[v]:R} minus {g.MaxErrorBound:R} is above the distance");
+                        if (g.Distance[v] > 0 && g.Distance[v] < 2.2250738585072014E-308) ++subnormal;
+                    }
+                }
+            }
+            Assert.True(proven > 30 && subnormal > 100, $"{proven} {subnormal}");
+        }
+        static BigInteger Steps(double x) { long b = BitConverter.DoubleToInt64Bits(Math.Abs(x)); int e = (int)(b >> 52); BigInteger f = b & 0xFFFFFFFFFFFFFL; if (e == 0) e = 1; else f += 1L << 52; return (x < 0 ? -f : f) << (e - 1); }
+
+        // the mesh fits into the range of double, the distance along it does not
+        [Fact]
+        public void DistanceBeyondTheLargestDouble_IsNotProven()
+        {
+            var m = new DMesh3(); double s = ExactPoint3.ScaleB(1, 1021);
+            for (int i = 0; i < 9; ++i) for (int j = 0; j < 2; ++j) m.AppendVertex(new Vector3d(i % 2 * 1.5 * s, j * s, i * 0.1 * s));
+            for (int i = 0; i < 8; ++i) { int a = 2 * i; m.AppendTriangle(a, a + 2, a + 3); m.AppendTriangle(a, a + 3, a + 1); }
+            var g = Forced(m); g.Compute(new[] { 0 });
+            Assert.False(g.Proven); Assert.All(g.Distance, d => Assert.False(double.IsInfinity(d)));
         }
 
         // a triangle without area is refused before any run, as without the second attempt

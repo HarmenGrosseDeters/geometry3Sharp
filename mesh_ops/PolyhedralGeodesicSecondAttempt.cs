@@ -9,7 +9,7 @@ namespace g3
         /// <summary>
         /// Where a run would end with DegenerateTriangles (narrow triangles, not those without area), WindowLimit or PartiallyReached, compute the distances a second time in about 106 bits and
         /// prove them (#3387): two bounds of every distance, with outward rounding, that do not depend on how it was computed. If they are within
-        /// <see cref="ProvenTolerance"/> of the extent at every vertex the result is Ok and <see cref="Proven"/> is true; otherwise it is that of the first run. On by default. A run
+        /// <see cref="ProvenTolerance"/> of the extent at every vertex the result is Ok and <see cref="Proven"/> is true; otherwise it is that of the first run. On by default, not tried above a million vertices; it needs about 8 kB of memory per vertex. A run
         /// that is Ok without it is not repeated and keeps its bits. The second attempt has a work limit (about 20 seconds, 44 measured on 490 000 vertices; less in proportion where <see cref="MaxWindows"/> is set).
         /// </summary>
         public bool SecondAttempt = true;
@@ -28,6 +28,7 @@ namespace g3
         internal long SecondWorkPerVertex { get; set; } = 8000;
         internal long SecondWorkLeast { get; set; } = 1000000;
         internal long SecondWorkMost { get; set; } = 200000000;
+        internal int SecondMostVertices { get; set; } = 1000000;                // (fewer than 200 steps per vertex are left there: the least a real mesh needed was 212; and about 8 kB of memory per vertex)
         internal bool WorkFollowsMaxWindows { get; set; } = true;               // (for the tests)
         internal PolyhedralGeodesicCheck LastCheck { get; private set; }        // (for the tests)
         internal Action<PolyhedralGeodesicCheck> BeforeCheck { get; set; }      // (for the tests: changes the candidate)
@@ -37,6 +38,9 @@ namespace g3
         {
             if (kind == null || flat == null) return status;                    // ended before the vertices were classified
             int n = Mesh.MaxVertexID;
+            if (Mesh.VertexCount > SecondMostVertices) return status;
+            bool stopped = false;                                               // (a callback that says true only once counts too)
+            Func<bool> cancel = CancelRequested == null ? null : () => stopped = stopped || CancelRequested();
             var turns = new bool[n];
             // (a turn at a convex vertex only adds paths: where the double angle sum did not decide, one is allowed)
             foreach (int v in Mesh.VertexIndices()) turns[v] = kind[v] == 1 || flat[v] || !TryFastAngleSumKind(v, Mesh.GetVtxTriangleCount(v), out _);
@@ -44,34 +48,47 @@ namespace g3
             long limit = Math.Min(SecondWorkMost, Math.Max(SecondWorkLeast, SecondWorkPerVertex * Mesh.VertexCount));
             if (MaxWindows > 0 && WorkFollowsMaxWindows) limit = Math.Min(limit, MaxWindows > limit / 32 ? limit : 32 * MaxWindows);
             var mmp = new PolyhedralGeodesicMmp(frame);
-            bool ran = mmp.Run(sources, limit, CancelRequested);
+            bool ran = mmp.Run(sources, limit, cancel);
             SecondWork = mmp.Work;
             var check = new PolyhedralGeodesicCheck(frame, extent);
             if (ran && check.Take(mmp)) {
                 BeforeCheck?.Invoke(check);
                 LastCheck = check;
-                bool bounded = check.Run(sources, limit - mmp.Work, CancelRequested);
+                bool bounded = check.Run(sources, limit - mmp.Work, cancel);
                 SecondWork += check.Work;
                 if (bounded && Accept(check, frame)) return PolyhedralGeodesicStatus.Ok;
             }
-            if (CancelRequested != null && CancelRequested()) { ClearResults(); return PolyhedralGeodesicStatus.Cancelled; }
+            if (cancel != null && cancel()) { ClearResults(); return PolyhedralGeodesicStatus.Cancelled; }
             return status;
+        }
+
+        // u in units of the mesh, not below it: exact except where the result is subnormal, there the next double up if it was rounded down (rounded: any inexact result)
+        double UpOutward(double u, ref bool rounded)
+        {
+            double x = Up(u), back = Down(x);
+            if (back != u) { rounded = true; if (back < u) x = ExactInterval.Up(x); }
+            return x;
         }
 
         bool Accept(PolyhedralGeodesicCheck check, PolyhedralGeodesicFrame frame)
         {
-            double worst = 0;
+            double worst = 0; bool rounded = false;
+            var result = new double[Distance.Length];
             foreach (int v in Mesh.VertexIndices()) {
                 if (!frame.InPart[v]) continue;
                 double gap = ExactInterval.Up(check.Upper[v] - check.Lower[v]);
                 // (NaN and infinity too; a lower bound above the upper one would be a defect of the check)
                 if (!(gap <= ProvenTolerance * extent) || check.Lower[v] > check.Upper[v]) return false;
                 worst = Math.Max(worst, gap);
+                result[v] = UpOutward(check.Upper[v], ref rounded);
+                if (double.IsInfinity(result[v])) return false;                 // (a path longer than the largest double)
             }
+            double bound = UpOutward(worst, ref rounded);
+            if (rounded) bound = ExactInterval.Up(bound);                       // (a distance rounded up is farther from the lower bound by at most one subnormal step)
             ClearResults();
             foreach (int v in Mesh.VertexIndices())
-                if (frame.InPart[v] && check.Upper[v] <= maxDistU) { Distance[v] = Up(check.Upper[v]); NearestSource[v] = check.Source[v]; }
-            MaxErrorBound = Up(worst); Proven = true; vrec = null;              // (no records of how the distances arose: TracePath says NotComputed)
+                if (frame.InPart[v] && check.Upper[v] <= maxDistU) { Distance[v] = result[v]; NearestSource[v] = check.Source[v]; }
+            MaxErrorBound = bound; Proven = true; vrec = null;                  // (no records of how the distances arose: TracePath says NotComputed)
             return true;
         }
 

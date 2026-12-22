@@ -1971,7 +1971,7 @@ d(v) >= f(v) - (sum of w_T + V + Z), f(v) the smallest value at v.
 
 *Proof.* Take a shortest path from a source to v. If it meets a triangle T more than once, replace the part between the first and the last point in T by the straight segment, which lies in T
 and is not longer. The number of triangles the path meets more than once falls, since the new segment lies in T and meets another triangle only in a common vertex or a common edge, on which the
-path then stays. So some shortest path meets every triangle in at most one segment and passes every vertex and every point of an edge at most once. Cut it at the edges and vertices. A piece inside T
+path then stays. (Two triangles on the same three vertices share all their edges; there the path between two points of the edges is a segment in one of them.) So some shortest path meets every triangle in at most one segment and passes every vertex and every point of an edge at most once. Cut it at the edges and vertices. A piece inside T
 between points x and y of two different edges: f(y) <= f(x) + |x - y| + w_T for each value f has at x and y. A piece along an edge runs from one end to the other; the first end is also a point of
 the triangle's other edge there, so the same holds with that edge's value. Each T is used once. An interior point of an edge needs nothing more: the bound for the piece that arrives holds for both values of f there.
 At a vertex the path may change the edge on which f is read: at most the spread there. It starts with at most Z. Adding up, f(v) <= length + the three sums. Several sources: the same for the source the path starts at.
@@ -1990,11 +1990,11 @@ used where rounding hides whether it is on the part: the value at an end plus H_
 by squares before any root is taken; each comparison has one rounding on one side and four on the other, which the factor 1 -+ 2^-50 covers. w_T starts at 4e-15 of the extent.
 
 **Upper bound.** The length of a path from v to a source, or to a vertex that has one already, by points that lie exactly on edges (a + t (b - a), t = x / L in interval arithmetic); the sum of the upper ends of the segment lengths. The
-path is found in plain double arithmetic and may be any path. `Distance` is this number, so it is never below the true distance.
+path is found in plain double arithmetic and may be any path. `Distance` is this number, so it is never below the true distance. Back in units of the mesh it is rounded up where the result is subnormal (`MaxErrorBound` one step more), and refused where it is infinite.
 
 **Result.** `Ok` with `Proven` if upper minus lower is at most 1e-6 of the extent at every vertex of the sources' components; `MaxErrorBound` is the largest difference.
 
-**Limits.** The work is counted (comparisons of intervals, pairs of intervals): at most 8000 per vertex and 2e8, and 32 for each window of an explicit `MaxWindows`. NaN, infinite or uncovered candidates are refused before any bound.
+**Limits.** The work is counted (comparisons of intervals, pairs of intervals): at most 8000 per vertex and 2e8, and 32 for each window of an explicit `MaxWindows`. Above 10^6 vertices (less than 200 steps per vertex; the least a real mesh needed was 212) nothing is tried; the attempt needs about 8 kB per vertex. NaN, infinite or uncovered candidates are refused before any bound.
 
 **Measured** (2026-12-22). Generated sheets with gaps of 1e-12 to 1e-3, bent and flat, 100,000 runs with known distances: of 14,396 refused runs 14,377 are answered, of 1,774 stopped ones 1,770; no distance outside its bounds; the
 83,830 `Ok` runs are unchanged. 7 Thingi10K models, raw and as marching cubes output (514 to 27,082 vertices): the second attempt, forced on all 14 meshes, proves all of them within 2e-8 of the extent, in at most 13 s. Attempts that pass the limit took 19 s on 90,000 vertices and 19 to 44 s on 490,000 (one core).
