@@ -550,6 +550,37 @@ namespace geometry3Sharp.Tests
             factor.Options.MaxMatrixContributions = required;
             Assert.Equal(BiharmonicMeshDeformer.Status.Success, factor.Compute(handles).Status);
         }
+        // #2787: the factor bound refuses during the symbolic analysis, before the pattern or the values are stored
+        [Fact]
+        public void CholeskyFactorBound_StopsTheAnalysisEarly_AndIsExactAtTheEdge()
+        {
+            const int n = 30;
+            Func<long, SparseCholesky> grid = limit => {
+                var chol = new SparseCholesky(n * n) { MaxFactorValues = limit };
+                for (int j = 0; j < n; ++j)
+                    for (int i = 0; i < n; ++i) {
+                        int v = j * n + i; chol.Add(v, v, 5);
+                        if (i > 0) chol.Add(v, v - 1, -1);
+                        if (j > 0) chol.Add(v, v - n, -1);
+                    }
+                return chol;
+            };
+            var full = grid(long.MaxValue);
+            Assert.True(full.Factorize());
+            long values = full.FactorValueCount;
+            Assert.True(grid(values).Factorize());
+            var over = grid(values - 1);
+            Assert.False(over.Factorize());
+            Assert.True(over.FactorTooLarge);
+            Assert.False(over.FactorAllocated);
+            var early = grid(1000);
+            Assert.False(early.Factorize());
+            Assert.True(early.FactorTooLarge);
+            Assert.InRange(early.FactorValueCount, 1001, 2000);      // (stopped there, not after counting all)
+            Assert.False(early.Factorize());
+            Assert.Equal(3200, BiharmonicMeshDeformer.EstimateBytes(10, 100));
+            Assert.Equal(3000, BiharmonicMeshDeformer.EstimateBytes(10, 50));
+        }
         [Fact]
         public void ScaledAssemblyLimit_StillBoundsADenseStar()
         {
