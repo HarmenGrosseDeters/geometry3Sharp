@@ -219,7 +219,8 @@ namespace gs
                     return pairs;
                 OutlierBoxPartition part = OutlierBoxPartition.TryBuild(tids.Count, boxes, getTri);
                 if (part == null) {
-                    var tree = new TriangleBoxTree(boxes);
+                    // (#2230 step 2) long thin triangles tilted against the axes: boxes in a frame aligned to them, the same pairs
+                    var tree = new TriangleBoxTree(ExactMeshAlignedBoxes.TryBuild(boxes, getTri) ?? boxes);
                     List<Index2i> tasks = tree.SelfPairTasks(256);
                     found = new List<Index2i>[tasks.Count];
                     gParallel.ForRange(tasks.Count, () => 0, (k, unused) => {
@@ -388,13 +389,23 @@ namespace gs
                 if (cancel.IsCancellationRequested)
                     return new List<Index2i>[0];
                 partN = OutlierBoxPartition.TryBuild(withoutHub.Count, nb, getNoHubTri);
-                if (partN == null) {
-                    treeN = new TriangleBoxTree(nb);
-                } else {
+                if (partN != null) {
                     if (cancel.IsCancellationRequested)
                         return new List<Index2i>[0];
                     ooCandsN = partN.CollectOutlierOutlierCandidates(getNoHubTri, out long ooWorkN);
                     System.Threading.Interlocked.Add(ref work, ooWorkN);
+                }
+            }
+            // (#2230 step 2) as in ExactMeshArrangement.self_pairs_hubs: without the partition, every box in a frame aligned to the triangles
+            if (partN == null) {
+                boxes = ExactMeshAlignedBoxes.TryBuild(boxes, (int idx, out Vector3d v0, out Vector3d v1, out Vector3d v2) => {
+                    Index3i tv = mesh.GetTriangle(tids[idx]);
+                    v0 = mesh.GetVertex(tv.a); v1 = mesh.GetVertex(tv.b); v2 = mesh.GetVertex(tv.c);
+                }) ?? boxes;
+                if (withoutHub.Count > 0) {
+                    var nb = new List<AxisAlignedBox3d>(withoutHub.Count);
+                    foreach (int i in withoutHub) nb.Add(boxes[i]);
+                    treeN = new TriangleBoxTree(nb);
                 }
             }
             var treeG = new TriangleBoxTree[nh];
