@@ -381,6 +381,7 @@ namespace gs
             conflictRun = true;
             ConflictRuns = 1;
             acceptThinRun = false;
+            ConflictRunSetupForTests?.Invoke();
             try {
                 if (compute_once() && Status == OffsetStatus.Success)
                     return true;
@@ -402,6 +403,8 @@ namespace gs
         internal int ConflictRuns;
         /// <summary> no such run: a caller that answers a refusal with another method keeps its results as they were </summary>
         internal bool SkipConflictRun;
+        // for tests (#2978): called before that run
+        internal Action ConflictRunSetupForTests;
 
         bool compute_runs0()
         {

@@ -587,6 +587,10 @@ namespace g3
         // for tests (#2641): >= 0 sets MaxPasses of the first repair (a handicap, so that the first run ends with defects and the retry runs)
         internal int FirstRepairMaxPassesForTests = -1, RetryMaxPassesForTests = -1, RetryRunsForTests;
         internal double FirstRepairMaxDisplacementForTests = -1, RetryMaxDisplacementForTests = -1;
+        // for tests (#2978): the orders of the retries as they ran, negative for a run with the conflict search; and the orders (bits 1..3) whose run without it counts as
+        // one that left a crossing
+        internal readonly List<int> RetryOrdersForTests = new List<int>();
+        internal int RetryCrossingLeftForTests = 0;
         /// <summary> its ceiling, as a factor of RoundingMaxPairTests (MeshRoundingRepair.PairTestsMaxGrowth) </summary>
         public double RoundingPairTestsMaxGrowth = 4;
         /// <summary>
@@ -1084,7 +1088,7 @@ namespace g3
                 && r.ScaleDisparity == 0 && r.ScaleNotFinite == false && r.OutsideRange == false;
         }
 
-        internal static MeshRoundingRepair retry_repair(DMesh3 mesh, MeshRoundingRepair like, int variant)
+        internal static MeshRoundingRepair retry_repair(DMesh3 mesh, MeshRoundingRepair like, int variant, bool conflictSearch)
         {
             return new MeshRoundingRepair(mesh) {
                 SharedPositionsTouch = like.SharedPositionsTouch, FixedVertexF = like.FixedVertexF, FixedWhereCoarse = like.FixedWhereCoarse,
@@ -1092,7 +1096,7 @@ namespace g3
                 UlpFactor = like.UlpFactor, AbsoluteTolerance = like.AbsoluteTolerance,
                 MaxDisplacement = like.MaxDisplacement, DegenerateArea = like.DegenerateArea, MaxPairTests = like.MaxPairTests,
                 PairTestsDefectScale = like.PairTestsDefectScale, PairTestsMaxGrowth = like.PairTestsMaxGrowth,
-                KeepWhenEmptied = like.KeepWhenEmptied, ConflictSearch = like.ConflictSearch, OrderVariant = variant
+                KeepWhenEmptied = like.KeepWhenEmptied, ConflictSearch = conflictSearch, OrderVariant = variant
             };
         }
 
@@ -1113,6 +1117,7 @@ namespace g3
             Error = null;
             Status = BooleanStatus.NotComputed;
             RetryRunsForTests = 0;
+            RetryOrdersForTests.Clear();
             Rounding = null;
             roundingAcceptedThin = false;
             AcceptedRemovedVolume = 0;
@@ -1496,21 +1501,31 @@ namespace g3
                 if (FirstRepairMaxDisplacementForTests >= 0)
                     Rounding.MaxDisplacement = FirstRepairMaxDisplacementForTests;
                 Rounding.Apply();
-                for (int variant = 1; variant <= Math.Min(3, RoundingRetryOrders) && beforeRepair != null
-                        && retry_eligible(Rounding)
-                        && Cancellation.IsCancellationRequested == false; ++variant) {
+                // (the orders run without the conflict search first, #2978: a call that one of them answers keeps its result. Only if all of them fail, those that left a crossing
+                // or a contact, the only runs that the search can change, run once more with it)
+                int orders = beforeRepair != null ? Math.Min(3, RoundingRetryOrders) : 0;
+                bool search = Rounding.ConflictSearch;
+                var conflictLeft = new bool[orders + 1];
+                for (int run = 1; run <= (search ? 2 * orders : orders) && retry_eligible(Rounding) && Cancellation.IsCancellationRequested == false; ++run) {
+                    bool again = run > orders;
+                    int variant = again ? run - orders : run;
+                    if (again && conflictLeft[variant] == false)
+                        continue;
                     DMesh3 keepFailed = Result;
                     MeshRoundingRepair failed = Rounding;
                     Result = new DMesh3(beforeRepair, false, MeshComponents.VertexNormals);
-                    Rounding = retry_repair(Result, failed, variant);
+                    Rounding = retry_repair(Result, failed, variant, again);
                     ++RetryRunsForTests;
                     if (RetryMaxPassesForTests >= 0)
                         Rounding.MaxPasses = RetryMaxPassesForTests;
                     if (RetryMaxDisplacementForTests >= 0)
                         Rounding.MaxDisplacement = RetryMaxDisplacementForTests;
+                    RetryOrdersForTests.Add(again ? -variant : variant);
                     Rounding.Apply();
-                    if (Rounding.IsClean == false) {
+                    bool left = again == false && ((RetryCrossingLeftForTests >> variant) & 1) != 0;
+                    if (Rounding.IsClean == false || left) {
                         // (not better: the first run's result and diagnosis stay)
+                        conflictLeft[variant] = left || Rounding.RemainingIntersections > 0 || Rounding.RemainingFalseContacts > 0;
                         Result = keepFailed;
                         Rounding = failed;
                     } else {

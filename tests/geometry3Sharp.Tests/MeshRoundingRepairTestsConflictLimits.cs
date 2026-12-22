@@ -248,6 +248,52 @@ namespace geometry3Sharp.Tests
             // (the report is the one of the first run: every field but the times)
             foreach (System.Reflection.FieldInfo f in typeof(SolidBooleanReport).GetFields().Where(f => f.FieldType.IsValueType && f.Name.EndsWith("Milliseconds") == false))
                 Assert.True(Equals(f.GetValue(off.Report), f.GetValue(p.Report)), f.Name);
+            // (and the advice, with the counts and the place of the first rounding)
+            Func<SolidBooleanPipeline, string> advice = q => string.Join("\n", q.Report.Remediations.Select(r => r.ActionId + " " + r.TargetInput + " " + r.HasWitnessPoint + " " + r.WitnessPoint + " "
+                + string.Join(",", r.Metrics.Where(m => m.Key.EndsWith("ms") == false)) + " " + string.Join(",", r.ParameterDelta)));
+            Assert.Contains("[remaining_intersections, 2]", advice(off));
+            Assert.Equal(advice(off), advice(p));
+        }
+
+        [Fact]
+        public void Pipeline_AfterTheFallback_TheLastRunUsesTheInputsAsSolidsToo()
+        {
+            // the tool: a small box without one triangle in the middle of the input. The sheet role refuses it, the Fallback closes it, the rounding leaves the crossings, and the
+            // last run must not try the sheet role again
+            DMesh3 input = Input();
+            AxisAlignedBox3d b = input.GetBounds();
+            double h = 0.02 * b.MaxDim;
+            DMesh3 tool = new TrivialBox3Generator { Box = new Box3d(b.Center, new Vector3d(h, h, h)) }.Generate().MakeDMesh();
+            tool.RemoveTriangle(0);
+            var p = new SolidBooleanPipeline(input, tool, ExactMeshBoolean.Operations.Difference) {
+                AutomaticSteps = SolidBooleanPipeline.AutomaticStepModes.None, InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepair
+            };
+            Assert.True(p.Compute(), p.Error);
+            Assert.Equal(new[] { "SheetRole", "Fallback", "InputRepair", "ConflictSearch", "InputRepair" }, p.Report.Route.Select(s => s.Name));
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(p.Result, false));
+            Assert.True(p.Result.IsClosed());
+        }
+
+        [Fact]
+        public void Pipeline_TheOffsetOfAnOpenSheet_HasTheStageInTheLastRunOnly()
+        {
+            // the offset that thickens an open sheet answers a refusal in the pipeline's first run without its own last run (MeshMiteredOffset.SkipConflictRun)
+            DMesh3 input = Input();
+            AxisAlignedBox3d b = input.GetBounds();
+            double h = 0.02 * b.MaxDim;
+            var sheet = new DMesh3();
+            foreach (var (x, y) in new[] { (-h, -h), (h, -h), (h, h), (-h, h) })
+                sheet.AppendVertex(b.Center + new Vector3d(x, y, 0));
+            sheet.AppendTriangle(0, 1, 2);
+            sheet.AppendTriangle(0, 2, 3);
+            var skipped = new List<bool>();
+            var p = new SolidBooleanPipeline(input, sheet, ExactMeshBoolean.Operations.Union) {
+                AutomaticSteps = SolidBooleanPipeline.AutomaticStepModes.None, InputRepair = SolidBooleanPipeline.InputRepairModes.ThickenOpenSheet, OpenSheetHalfThickness = h / 4,
+                SheetOffsetSetupForTests = m => skipped.Add(m.SkipConflictRun)
+            };
+            Assert.True(p.Compute(), p.Error);
+            Assert.Contains(p.Report.Route, s => s.Name == "ConflictSearch");
+            Assert.Equal(new[] { true, false }, skipped);
         }
 
 #if NET    // (ExactCodeAnalyzerTests.RepoRoot is in the net10.0 project only)
@@ -344,6 +390,14 @@ namespace geometry3Sharp.Tests
             Assert.Equal(MeshMiteredOffset.OffsetStatus.Failed, skipped.Status);
             Assert.Equal(0, skipped.ConflictRuns);
             Assert.Contains("1 contacts made by the rounding left", skipped.Error);
+            // where that run fails in another way (here: at a budget of one piece), the refusal of the runs before is the one reported
+            op.ConflictRunSetupForTests = () => op.MaxPieces = 1;
+            Assert.False(op.Compute());
+            Assert.Equal(1, op.ConflictRuns);
+            Assert.Null(op.Result);
+            Assert.Equal(skipped.Status, op.Status);
+            Assert.Equal(skipped.Error, op.Error);
+            op.MaxPieces = skipped.MaxPieces;
             // an offset that succeeds has no such run
             op.Mesh = DegenerateFamilies.Sphere(4);
             op.Distance = 0.01;
