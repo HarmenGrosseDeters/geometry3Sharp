@@ -47,7 +47,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: quad-reference-options
+  group: quad-reference-alts
   cancel-in-progress: false
 
 jobs:
@@ -93,7 +93,7 @@ jobs:
         run: |
           [[ "$REF" =~ ^[A-Za-z0-9_][A-Za-z0-9._/-]*$ ]] && [[ "$REF" != *..* ]] || { echo "ref has invalid characters"; exit 1; }
           [[ "$SHARDS" =~ ^[0-9]+$ ]] && [ "$SHARDS" -ge 1 ] && [ "$SHARDS" -le 32 ] || { echo "shards must be 1 to 32"; exit 1; }
-          [[ "$TOOLS" =~ ^(ours|retries|creases|instant|quadriflow(-[a-z]+)*)(,(ours|retries|creases|instant|quadriflow(-[a-z]+)*))*$ ]] || { echo "tools: ours, retries, instant, quadriflow, quadriflow-sat"; exit 1; }
+          [[ "$TOOLS" =~ ^(ours|retries|creases|alts|instant|quadriflow(-[a-z]+)*)(,(ours|retries|creases|alts|instant|quadriflow(-[a-z]+)*))*$ ]] || { echo "tools: ours, retries, instant, quadriflow, quadriflow-sat"; exit 1; }
           [[ "$RANGE" =~ ^[0-9]*:[0-9]*$ ]] || { echo "mesh_range must be first:last"; exit 1; }
           [[ "$IDS" =~ ^([0-9]+( [0-9]+){0,99})?$ ]] || { echo "ids must be at most 100 numbers separated by single spaces"; exit 1; }
           [[ "$EDGE" =~ ^0\.0*[1-9][0-9]*$ ]] || { echo "edge must be a positive decimal below 1"; exit 1; }

@@ -358,7 +358,9 @@ def cmd_run(args):
                 rows["retries"] = run_judge("retries", mesh, edge, timeout)
         if "creases" in tools:
             rows["creases"] = run_judge("creases", mesh, edge, timeout)
-        ext = [t for t in tools if t not in ("ours", "retries", "creases")]
+        if "alts" in tools:
+            rows["alts"] = run_judge("alts", mesh, edge, timeout)
+        ext = [t for t in tools if t not in ("ours", "retries", "creases", "alts")]
         with tempfile.TemporaryDirectory() as tmp:
             src, dst = os.path.join(tmp, "in.obj"), os.path.join(tmp, "out.obj")
             prep = bench(mesh, {"BENCH_REPAIR": "quadprep", "BENCH_QUAD_OBJ": src}, timeout) if ext else {}

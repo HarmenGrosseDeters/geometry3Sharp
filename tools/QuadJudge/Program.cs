@@ -20,7 +20,7 @@ namespace QuadJudging
             string mode = args.Length > 0 ? args[0] : "";
             if (mode == "canary") return Canary();
             bool external = mode == "external";
-            if ((!external && mode != "default" && mode != "retries" && mode != "creases") || args.Length != (external ? 4 : 3)
+            if ((!external && mode != "default" && mode != "retries" && mode != "creases" && mode != "alts") || args.Length != (external ? 4 : 3)
                 || !double.TryParse(args[2], NumberStyles.Float, CultureInfo.InvariantCulture, out double rel) || !(rel > 0 && rel < 1)) {
                 Console.Error.WriteLine(Usage);
                 return 2;
@@ -28,6 +28,7 @@ namespace QuadJudging
             var row = new Dictionary<string, object> { ["id"] = Path.GetFileNameWithoutExtension(args[1]), ["tool"] = mode, ["clean"] = false };
             try {
                 Run(mode, args, rel, row);
+                if (mode == "alts" && Equals(row["q_status"], "Success")) Alternatives(args[1], rel, row);
             } catch (Exception ex) {
                 row["q_status"] = "Exception";
                 row["q_error"] = ex.GetType().Name + ": " + ex.Message;
@@ -77,6 +78,7 @@ namespace QuadJudging
                 row["q_finer"] = qr.FinerScale; row["q_adapted"] = qr.AdaptedEdgeLength / edge; row["q_rung"] = qr.AlignCreasesRung;
                 result = qr.Result;
             }
+            last = result;
             if (!success) return;   // a refusal is not judged
 
             // the row without a verdict first: if the judge fails or runs out of time, the result still counts as closed and as not judged
@@ -94,6 +96,80 @@ namespace QuadJudging
                 row["clean"] = false;
             }
         }
+
+        /// <summary> why the default result is far off, and what other settings give on the same input (each judged against the edge that was asked for) </summary>
+        static void Alternatives(string file, double rel, Dictionary<string, object> row)
+        {
+            DMesh3 mesh = StandardMeshReader.ReadMesh(file);
+            double edge = rel * mesh.GetBounds().DiagonalLength;
+            Missing(mesh, last, edge, row);
+            Console.WriteLine(JsonSerializer.Serialize(row));
+            var wt = new MeshWallThickness(mesh) { Method = MeshWallThickness.Methods.InscribedSphere, ComputeVertices = false };
+            double adapted = 0;
+            if (wt.Compute()) {
+                var th = new List<(double T, double A)>(); double total = 0;
+                foreach (int t in mesh.TriangleIndices()) { double w = wt.TriangleThickness[t], a = mesh.GetTriArea(t); if (w > 0 && !double.IsInfinity(w)) { th.Add((w, a)); total += a; } }
+                th.Sort(); double sum = 0;
+                foreach (var x in th) { sum += x.A; if (sum >= 0.05 * total) { adapted = Math.Min(edge, Math.Max(2 * x.T, 0.01 * edge / rel)); break; } }
+            }
+            var alts = new Dictionary<string, object>(); row["alts"] = alts;
+            void Try(string name, Action<QuadRemesher> set)
+            {
+                var qr = new QuadRemesher(mesh) { TargetEdgeLength = edge };
+                set(qr);
+                var sw = Stopwatch.StartNew();
+                bool ok = qr.Compute() == QuadRemeshStatus.Success;
+                long ms = sw.ElapsedMilliseconds;
+                var j = new QuadJudge();
+                if (ok) j.Compute(mesh, qr.Result, edge);
+                alts[name] = new Dictionary<string, object> { ["ok"] = ok, ["clean"] = j.Clean, ["at_density"] = j.AtDensity, ["faces"] = ok ? qr.Result.FaceCount : 0, ["folded"] = ok ? j.FoldedFaces : -1, ["h"] = Number(j.Hausdorff), ["ms"] = ms };
+                Console.WriteLine(JsonSerializer.Serialize(row));
+            }
+            Try("f85", q => q.TargetEdgeLength *= 0.85);
+            Try("f75", q => q.TargetEdgeLength *= 0.75);
+            Try("align60", q => { q.AlignCreases = true; q.CreaseAngleDegrees = 60; });
+            Try("align45", q => { q.AlignCreases = true; q.CreaseAngleDegrees = 45; });
+            Try("creases", q => q.PreserveCreases = true);
+            Try("creases75", q => { q.PreserveCreases = true; q.TargetEdgeLength *= 0.75; });
+            if (adapted > 0 && adapted < 0.97 * edge) Try("adapted", q => q.TargetEdgeLength = adapted);
+        }
+
+        /// <summary> the parts of the input farther than one edge from the result: how large, how thin, how near to a sharp edge, next to the same measures of the whole input </summary>
+        static void Missing(DMesh3 mesh, DPolyMesh result, double edge, Dictionary<string, object> row)
+        {
+            var outTree = new DMeshAABBTree3(result.ToDMesh3(out _), true);
+            var wt = new MeshWallThickness(mesh) { Method = MeshWallThickness.Methods.InscribedSphere };
+            var sharp = new List<Segment3d>();
+            foreach (int e in mesh.EdgeIndices()) {
+                Index4i ei = mesh.GetEdge(e);
+                if (ei.d >= 0 && mesh.GetTriNormal(ei.c).Dot(mesh.GetTriNormal(ei.d)) < Math.Cos(30 * MathUtil.Deg2Rad)) sharp.Add(new Segment3d(mesh.GetVertex(ei.a), mesh.GetVertex(ei.b)));
+            }
+            bool NearSharp(Vector3d p) { foreach (Segment3d x in sharp) if (x.DistanceSquared(p) < 0.25 * edge * edge) return true; return false; }
+            double all = 0, far = 0, farSharp = 0, sub = 0, subThin = 0, subSharp = 0; int count = 0;
+            var farTh = new List<double>();
+            foreach (int t in mesh.TriangleIndices()) {
+                Vector3d a = mesh.GetTriVertex(t, 0), b = mesh.GetTriVertex(t, 1), c = mesh.GetTriVertex(t, 2), n = mesh.GetTriNormal(t);
+                double longest = Math.Max(a.Distance(b), Math.Max(b.Distance(c), c.Distance(a))), area = mesh.GetTriArea(t);
+                int k = Math.Min(200, Math.Max(1, (int)Math.Ceiling(longest / (0.25 * edge))));
+                double w = area / (k * k) / (edge * edge);
+                for (int i = 0; i < k; ++i) for (int j = 0; j < k - i; ++j) for (int up = 0; up < (j < k - i - 1 ? 2 : 1); ++up) {
+                    double u = (i + (up == 0 ? 1 : 2) / 3.0) / k, v = (j + (up == 0 ? 1 : 2) / 3.0) / k;
+                    Vector3d p = a + u * (b - a) + v * (c - a);
+                    all += w;
+                    bool isFar = outTree.FindNearestTriangle(p, edge) < 0;
+                    if (isFar) { far += w; if (farTh.Count < 4000) farTh.Add(wt.ThicknessAt(p, n) / edge); if (NearSharp(p)) farSharp += w; }
+                    if (count++ % 16 == 0) { sub += w; if (wt.ThicknessAt(p, n) < edge) subThin += w; if (NearSharp(p)) subSharp += w; }
+                }
+            }
+            farTh.Sort();
+            row["miss_area"] = Number(far); row["miss_share"] = Number(far / all);
+            row["miss_thin"] = farTh.Count == 0 ? null : Number(farTh.FindAll(x => x < 1).Count / (double)farTh.Count);
+            row["miss_th_med"] = farTh.Count == 0 ? null : Number(farTh[farTh.Count / 2]);
+            row["miss_sharp"] = far > 0 ? Number(farSharp / far) : null;
+            row["all_thin"] = Number(subThin / sub); row["all_sharp"] = Number(subSharp / sub);
+        }
+
+        static DPolyMesh last;
 
         static void Judge(DMesh3 mesh, DPolyMesh result, double edge, Dictionary<string, object> row)
         {
