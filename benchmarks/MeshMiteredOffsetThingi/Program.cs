@@ -137,6 +137,31 @@ static class Program
                 Emit(row, "oracle-fail");
                 return 0;
             }
+            // DIAGNOSTIC (never merge)
+            {
+                var facts = new System.Collections.Generic.List<string>();
+                string Far(string arm, (DMesh3 r, DMesh3 inp, double dw) lv) {
+                    var t = new DMeshAABBTree3(lv.inp, autoBuild: true);
+                    double best = -1; Vector3d at = Vector3d.Zero; int over = 0;
+                    foreach (int vid in lv.r.VertexIndices()) { t.FindNearestTriangle(lv.r.GetVertex(vid), out double q); q = Math.Sqrt(q) / lv.dw; if (q > 1.45) over++; if (q > best) { best = q; at = lv.r.GetVertex(vid); } }
+                    string s = $"{arm}: farthest vertex {best:F4} d, {over} vertices beyond 1.45 d, distance to the cut-back corners in d:";
+                    foreach (var c in MiteredOffsetHooks.TipLog) s += $" {at.Distance(c.v) / lv.dw:F2}";
+                    return s;
+                }
+                facts.Add(Far("head", lastVerify.Value));
+                foreach (var c in MiteredOffsetHooks.TipLog) facts.Add(c.facts);
+                MiteredOffsetHooks.TipLog.Clear();
+                MiteredOffsetHooks.SetCutTipsAlways(true);
+                (DMesh3 r, DMesh3 inp, double dw)? lv2 = null;
+                var op2 = new MeshMiteredOffset { Mesh = new DMesh3(mesh), Mode = mode, Distance = d, MiterLimit = miter, SafeRounding = true, SimplifyFlatRegions = true };
+                MiteredOffsetHooks.SetCanonicalInputOrder(op2, canonical);
+                MiteredOffsetHooks.SetVerifyHook(op2, (r, inp, dw) => { lv2 = (r, inp, dw); });
+                op2.Compute();
+                facts.Add("arm cut: " + op2.Status + " " + Head(op2.Error ?? "") + " cut_back=" + MiteredOffsetHooks.CutBackCornerCount(op2));
+                if (lv2 != null) facts.Add(Far("arm cut", lv2.Value));
+                foreach (var c in MiteredOffsetHooks.TipLog) facts.Add("arm cut " + c.facts.Substring(0, Math.Min(c.facts.Length, 260)));
+                row["corner_facts"] = facts;
+            }
             Emit(row, "ok");
         }
         catch (Exception e) {

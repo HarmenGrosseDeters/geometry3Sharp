@@ -4412,6 +4412,7 @@ namespace gs
                 // noise, and would stand out past the sheet. Outward and Inward take closed solids only)
                 if (shellReach > 0.0 && bndAtV != null && bndAtV.Exists(be => umbSet.Contains(be.tri)))
                     return false;
+                string stages = "";
                 // (#2363) Two kinds of vertex let the polyhedron grow to the box:
                 //   - the face normals of the umbrella lie nearly on one great circle (a vertex of a finely faceted cylinder, or of a crease that bends slightly), or a shifted
                 //     patch plane meets a nearly parallel one: the common point of three planes lies far out along an edge, and the edge planes were relaxed to reach it;
@@ -4424,6 +4425,7 @@ namespace gs
                         return false;
                 }
                 used = poly.CollectUsedVertexIndices();
+                stages += "edges " + max_reach(poly, used).ToString("F3", System.Globalization.CultureInfo.InvariantCulture);
                 if (max_reach(poly, used) > miterLimit * (1.0 + 1e-5)) {
                     for (int i = 0; i < umbrella.Count; ++i) {
                         if (ridge_plane_across(v, tris[umbrella[i]], umbrella[i], edgeInc, workVerts, faceNormals, side, d, out Vector3d n, out double rhs)
@@ -4432,6 +4434,7 @@ namespace gs
                     }
                     used = poly.CollectUsedVertexIndices();
                 }
+                stages += " ridge " + max_reach(poly, used).ToString("F3", System.Globalization.CultureInfo.InvariantCulture);
                 if (shellReach > 0.0) {
                     // (DoubleSided: the corner ends flush with the rim across, a tip would stand out past the edge of an open sheet. No plane holds a tip at a reflex rim: there it is cut at the
                     // reach of the wedges)
@@ -4442,9 +4445,12 @@ namespace gs
                             return false;
                         atReflexRim |= reflex;
                     }
-                    if (atReflexRim && !cut_tips(poly, shellReach, clip_corner, clipEps, outerKind))
+                    if (CutTipsAlways) {
+                        if (!cut_tips(poly, Math.Max(shellReach, Math.Min(natural_miter(normals), miterLimit)), clip_corner, clipEps, outerKind)) return false;
+                    } else if (atReflexRim && !cut_tips(poly, shellReach, clip_corner, clipEps, outerKind))
                         return false;
                     used = poly.CollectUsedVertexIndices();
+                    stages += (atReflexRim ? " reflexrim " : " rim ") + max_reach(poly, used).ToString("F3", System.Globalization.CultureInfo.InvariantCulture);
                 }
                 if (used.Count < 4 || reaches_box(poly, used, boundLimit))
                     return false;
@@ -4458,6 +4464,8 @@ namespace gs
                     }
                     used = poly.CollectUsedVertexIndices();
                 }
+                stages += " wall " + max_reach(poly, used).ToString("F3", System.Globalization.CultureInfo.InvariantCulture);
+                lock (TipLog) TipLog.Add((vPos, TipFacts(v, umbrella, tris, edgeInc, workVerts, faceNormals, side, d, normals, planes.Count, hasBackStop, shellReach, stages, poly, used)));
                 cutBackCorners++;
             }
 
@@ -4579,6 +4587,97 @@ namespace gs
                     max = Math.Max(max, e.profileWorkOffsets[k].Length / d);
             }
             return max;
+        }
+
+        /// <summary>
+        /// (#2363) The natural miter length of a corner in units of d: 1 / cos of the smallest cone around the (unit) face normals, eg sqrt(2) at a right-angled edge and sqrt(3) at a cube corner.
+        /// The common point of three planes with nearly coplanar normals lies much farther out, but no face needs it. 1 if no open half space holds all normals (a saddle has no miter).
+        /// The smallest cone is found like a smallest enclosing circle: it is held by two or three of the normals.
+        /// </summary>
+        internal static double natural_miter(List<Vector3d> normals)
+        {
+            const double inside = 1e-12;
+            Vector3d axis = normals[0];
+            double cos = 1.0;
+            void hold(Vector3d a) { if (safe_normalize(a, out Vector3d u, out _)) axis = u; }
+            for (int i = 1; i < normals.Count; ++i) {
+                if (axis.Dot(normals[i]) >= cos - inside) continue;
+                axis = normals[i];
+                cos = 1.0;
+                for (int j = 0; j < i; ++j) {
+                    if (axis.Dot(normals[j]) >= cos - inside) continue;
+                    hold(normals[i] + normals[j]);
+                    cos = axis.Dot(normals[i]);
+                    for (int k = 0; k < j; ++k) {
+                        if (axis.Dot(normals[k]) >= cos - inside) continue;
+                        Vector3d a = (normals[j] - normals[i]).Cross(normals[k] - normals[i]);
+                        hold(a.Dot(normals[i]) < 0 ? -a : a);
+                        cos = axis.Dot(normals[i]);
+                    }
+                }
+            }
+            for (int i = 0; i < normals.Count; ++i)
+                cos = Math.Min(cos, axis.Dot(normals[i]));
+            return cos > 0 ? 1.0 / cos : 1.0;
+        }
+
+        // DIAGNOSTIC (never merge)
+        internal static readonly List<(Vector3d v, string facts)> TipLog = new List<(Vector3d, string)>();
+        internal static bool CutTipsAlways = false;
+
+        static string TipFacts(int v, List<int> umbrella, List<Index3i> tris, Dictionary<long, List<HalfEdgeInc>> edgeInc, Vector3d[] workVerts, Vector3d[] faceNormals, double side, double d,
+            List<Vector3d> normals, int planeCount, bool backStop, double shellReach, string stages, ConvexPolyhedron poly, List<int> used)
+        {
+            var ci = System.Globalization.CultureInfo.InvariantCulture;
+            string F(double x) => x.ToString("G4", ci);
+            Vector3d tip = Vector3d.Zero;
+            foreach (int i in used) if (poly.Verts[i].LengthSquared > tip.LengthSquared) tip = poly.Verts[i];
+            var sb = new System.Text.StringBuilder();
+            sb.Append($"side={side} normals={normals.Count} planes={planeCount} backstop={backStop} wedge_reach={F(shellReach)} natural={F(natural_miter(normals))} reach: {stages} tip_cos_normals=");
+            var dots = new List<double>();
+            foreach (Vector3d n in normals) dots.Add(n.Dot(tip));
+            dots.Sort(); dots.Reverse();
+            for (int i = 0; i < Math.Min(5, dots.Count); ++i) sb.Append(F(dots[i]) + ",");
+            // the ring: per triangle its angle to the first normal, per edge length in d, dihedral (+ convex from this side), number of faces, the tip's component along it; faces across
+            sb.Append(" ring:");
+            var seen = new HashSet<int>();
+            foreach (int t in umbrella) {
+                Index3i f = tris[t];
+                int x = f.a == v ? f.b : f.a, y = f.c == v ? f.b : f.c;
+                string across = edgeInc.TryGetValue(edge_key(x, y), out var ia) ? ia.Count.ToString() : "?";
+                if (ia != null && ia.Count == 2) {
+                    int o = ia[0].tri == t ? ia[1].tri : ia[0].tri;
+                    double h = side * faceNormals[o].Dot((workVerts[x] + workVerts[y]) * 0.5 - workVerts[v]) / d;
+                    across += (h > 1e-9 ? "+" : h < -1e-9 ? "-" : "0") + F(Vector3d.AngleD(faceNormals[o], faceNormals[t]));
+                }
+                sb.Append(" [across " + across);
+                foreach (int w in new[] { x, y }) {
+                    if (!seen.Add(w)) continue;
+                    Vector3d dir = workVerts[w] - workVerts[v];
+                    double len = dir.Normalize();
+                    string dih = "";
+                    if (edgeInc.TryGetValue(edge_key(v, w), out var ie)) {
+                        dih = "n" + ie.Count;
+                        if (ie.Count == 2) {
+                            int o = ie[0].tri == t ? ie[1].tri : ie[0].tri;
+                            Index3i g = tris[o];
+                            int far = g.a != v && g.a != w ? g.a : g.b != v && g.b != w ? g.b : g.c;
+                            double h = side * faceNormals[t].Dot(workVerts[far] - workVerts[v]);
+                            dih = (h < 0 ? "+" : "-") + F(Vector3d.AngleD(faceNormals[o], faceNormals[t]));
+                        }
+                    }
+                    sb.Append($"; e {F(len / d)} {dih} tip.e={F(dir.Dot(tip))}");
+                }
+                sb.Append("]");
+            }
+            double best = double.MaxValue;
+            Vector3d q = workVerts[v] + d * tip;
+            for (int i = 0; i < tris.Count; ++i) {
+                var tri = new Triangle3d(workVerts[tris[i].a], workVerts[tris[i].b], workVerts[tris[i].c]);
+                best = Math.Min(best, new DistPoint3Triangle3(q, tri).GetSquared());
+            }
+            sb.Append(" tip_dist=" + F(Math.Sqrt(best) / d));
+            return sb.ToString();
         }
 
         delegate bool ClipCorner(Vector3d n, double rhs, double eps, byte kind);

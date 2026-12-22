@@ -16,6 +16,10 @@ namespace geometry3Sharp.Tests
         /// <summary> the number of corners the last Compute() cut back by tighter edge planes (#2363) </summary>
         public static int CutBackCornerCount(MeshMiteredOffset op) { return op.CutBackCornerCount; }
 
+        // DIAGNOSTIC (never merge)
+        public static System.Collections.Generic.List<(Vector3d v, string facts)> TipLog => MeshMiteredOffset.TipLog;
+        public static void SetCutTipsAlways(bool b) { MeshMiteredOffset.CutTipsAlways = b; }
+
         /// <summary> sets the #2363 probe switches (process-wide, default off; for one-case-per-process tools): the wedge apex shift for a wedge with one shifted face, and the corner polyhedron clipped in the absolute frame </summary>
         public static void SetProbeSwitches(bool wedgeApexShift, bool cornerAbsoluteFrame)
         {
