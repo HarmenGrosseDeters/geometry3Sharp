@@ -157,6 +157,8 @@ namespace geometry3Sharp.Tests
         [InlineData(-1, 1, 0, 2, 0.5)]         // one corner on the plane
         public void PlaneCut_TwoTrianglePieceAcrossThePlane_IsClipped(double x0, double x1, double x2, int triangles, double kept)
         {
+            DMesh3 identity = SphereAndPiece(Similarity.Identity, x0, x1, x2);
+            Assert.True(CutAtX0(identity, Similarity.Identity).Cut());
             foreach (Similarity sim in Similarity.All()) {
                 DMesh3 alone = SphereAndPiece(sim, x0, x1, x2, false);
                 MeshPlaneCut reference = CutAtX0(alone, sim);
@@ -166,6 +168,11 @@ namespace geometry3Sharp.Tests
                 MeshPlaneCut cut = CutAtX0(m, sim);
                 Assert.True(cut.Cut());
                 Assert.True(Valid(m), sim.Name);
+                if (sim.IsExact) {
+                    // a power of two scales bit for bit
+                    Assert.Equal(Triangles(identity), Triangles(m));
+                    Assert.Equal(identity.VertexIndices().Select(i => sim.Apply(identity.GetVertex(i))), m.VertexIndices().Select(i => m.GetVertex(i)));
+                }
                 Assert.Equal(reference.CutLoops.Count, cut.CutLoops.Count);
                 Assert.Equal(reference.CutLoops[0].VertexCount, cut.CutLoops[0].VertexCount);
                 Assert.Empty(cut.CutSpans);
