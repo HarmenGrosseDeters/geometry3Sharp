@@ -98,13 +98,74 @@ namespace geometry3Sharp.Tests
             Assert.False(cut.CapNotClean);
         }
 
-        [Fact]
-        public void CapThatCrossesAWall_IsReported()
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void CapsOfTwoBoxes_AreReportedExactlyWhereTheyOverlap(string frame)
         {
-            // two boxes that cross each other in the plane
-            DMesh3 mesh = Join(Box(0, 0, 0, 2, 2, 2), Box(1, 1, 0.5, 3, 3, 2.5));
-            Assert.False(Fill(mesh, new Vector3d(0, 0, 1), Vector3d.AxisZ, out MeshPlaneCut cut));
-            Assert.True(cut.CapNotClean);
+            // every kind of position of two intervals in x, some in y: apart, side by side, partly over each other, nested, equal
+            Similarity s = Similarity.ByName(frame);
+            int overlaps = 0, others = 0;
+            foreach (int x0 in new[] { -2, -1, 0, 1, 3, 4 }) {
+                foreach (int width in new[] { 1, 2, 5 }) {
+                    foreach (int y0 in new[] { -1, 0, 1, 4 }) {
+                        DMesh3 a = Box(0, 0, 0, 4, 4, 2), b = Box(x0, y0, -1, x0 + width, y0 + 1, 2);
+                        bool overlap = x0 < 4 && x0 + width > 0 && y0 < 4 && y0 + 1 > 0;
+                        foreach (bool tilted in new[] { false, true }) {
+                            Vector3d normal = tilted ? new Vector3d(0.01, 0.02, 1).Normalized : Vector3d.AxisZ;
+                            DMesh3 mesh = Invariance.Transformed(Join(a, b), s);
+                            bool ok = Fill(mesh, s.Apply(new Vector3d(0, 0, 1)), s.ApplyDirection(normal), out MeshPlaneCut cut);
+                            Assert.True(ok == !overlap, $"x {x0} width {width} y {y0} tilted {tilted}: {ok}");
+                            Assert.Equal(overlap, cut.CapNotClean);
+                        }
+                        if (overlap) ++overlaps; else ++others;
+                    }
+                }
+            }
+            Assert.True(overlaps > 15 && others > 15);
+        }
+
+        [Fact]
+        public void SmallTurnedParts_FarFromTheOrigin_AreReportedOnlyWhereTheyOverlap()
+        {
+            // parts of 0.4 mm to 40 mm at map coordinates in m: corners are rounded by up to 1e-9 m, so boxes side by side lie a little in each other
+            var toMap = new Vector3d(632000.123, 5712000.456, 312.7);
+            foreach (double size in new[] { 1e-4, 1e-3, 1e-2 }) {
+                for (int turn = 0; turn < 12; ++turn) {
+                    var frame = new Quaterniond(new Vector3d(1, 2, 3 + turn).Normalized, 37 + 29 * turn);
+                    foreach (double x0 in new[] { 4, 3.9 }) {
+                        DMesh3 mesh = Join(Box(0, 0, 0, 4, 4, 2), Box(x0, 1, -1, 6, 3, 2));
+                        Vector3d Map(Vector3d p) => frame * (size * p) + toMap;
+                        foreach (int vid in mesh.VertexIndices())
+                            mesh.SetVertex(vid, Map(mesh.GetVertex(vid)));
+                        bool ok = Fill(mesh, Map(new Vector3d(0, 0, 1)), frame * Vector3d.AxisZ, out MeshPlaneCut cut);
+                        Assert.True(cut.CapNotClean == (x0 < 4) && ok == (x0 == 4), $"size {size} turn {turn} x {x0}: {ok}");
+                    }
+                }
+            }
+        }
+
+        [Fact]
+        public void SmallOverlap_IsReported()
+        {
+            foreach (double depth in new[] { 1e-2, 1e-3, 1e-4 }) {
+                DMesh3 mesh = Join(Box(0, 0, 0, 3, 3, 2), Box(3 - depth, 3 - depth, -1, 5, 5, 2));
+                Assert.False(Fill(mesh, new Vector3d(0, 0, 1), Vector3d.AxisZ, out MeshPlaneCut cut));
+                Assert.True(cut.CapNotClean);
+            }
+        }
+
+        [Fact]
+        public void PartThatIsNotCut_AndCrossesTheCap_IsReported()
+        {
+            DMesh3 cutPart = Box(0, 0, 0, 2, 2, 2), blade = Box(0.9, 0.9, 0.5, 1.2, 1.2, 1.5), apart = Box(5, 0, 0, 6, 1, 2);
+            foreach (DMesh3 other in new[] { blade, apart }) {
+                DMesh3 mesh = Join(cutPart, other);
+                var cut = new MeshPlaneCut(mesh, new Vector3d(0, 0, 1), Vector3d.AxisZ) { CutFaceSet = new MeshFaceSelection(mesh) };
+                cut.CutFaceSet.Select(Enumerable.Range(0, cutPart.TriangleCount));
+                Assert.True(cut.Cut());
+                Assert.Equal(other == apart, cut.FillHoles());
+                Assert.Equal(other == blade, cut.CapNotClean);
+            }
         }
 
         [Theory]
