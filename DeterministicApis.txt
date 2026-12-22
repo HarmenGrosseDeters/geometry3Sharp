@@ -421,7 +421,7 @@ F:g3.Mesh2Region.Seed ; [body:01cf9be0039fbfc7] a field: storage
 F:g3.Mesh2Region.Label ; [body:b8d9786ba248d190] a field: storage
 F:g3.Mesh2Region.MaxArea ; [body:6427d068b864cbca] a field: storage
 M:g3.Mesh2Region.ByRing(System.Int32[],System.Int32,System.Nullable{System.Double}) ; [body:b2a230edf3e30c0a] a region with the three values
-M:g3.gParallel.ForRange(System.Int32,System.Action{System.Int32}) ; [sites][form][body:5236f510e51d0143] runs body(i) once for every i in [0, count), on any thread in any order (caller first, caller_first_range, #1502; serially in a test order under SerialOnThisThread); a body exception is rethrown as it is. A caller is registered with the argument form of its body (P1 to P5) and the tests that attack it
+M:g3.gParallel.ForRange(System.Int32,System.Action{System.Int32}) ; [sites][form][body:429cd6170f7670d4] runs body(i) once for every i in [0, count), on any thread in any order (caller first, caller_first_range, #1502; serially in a test order under SerialOnThisThread); a body exception is rethrown as it is. A caller is registered with the argument form of its body (P1 to P5) and the tests that attack it
 // ---- stage 1: members of ExactMeshArrangement (a stage 2 file) that the scope calls ----
 
 M:g3.AxisAlignedBox3d.#ctor(System.Boolean) ; [body:140fb276f2d143aa] the inverted box Empty: Min = double.MaxValue, Max = double.MinValue per axis
@@ -660,6 +660,7 @@ F:g3.MeshRoundingRepair.RemovedResolvable ; [assumed] obligation of stage 2b/3: 
 F:g3.MeshRoundingRepair.ScaleNotFinite ; [assumed] obligation of stage 2b/3: floating-point rounding stage (MeshRoundingRepair, named assumption of the owner): output of the repair, whether a diagonal overflows (read by IsClean)
 F:g3.MeshRoundingRepair.SharedPositionsTouch ; [assumed] obligation of stage 2b/3: floating-point rounding stage (MeshRoundingRepair, named assumption of the owner): input of the repair, a flag (a field, storage)
 F:g3.MeshRoundingRepair.SmallestRejectedDrift ; [assumed] obligation of stage 2b/3: floating-point rounding stage (MeshRoundingRepair, named assumption of the owner): output of the repair, the smallest drift a rejected edit needed (diagnostic message)
+F:g3.MeshRoundingRepair.ConflictSearch ; [assumed] obligation of stage 2b/3: floating-point rounding stage (MeshRoundingRepair, named assumption of the owner): input of the repair, a flag (a field, storage)
 F:g3.MeshRoundingRepair.UlpFactor ; [assumed] obligation of stage 2b/3: floating-point rounding stage (MeshRoundingRepair, named assumption of the owner): input of the repair, the ulp term of its bound (a field, storage)
 F:g3.MeshRoundingRepair.VertexRemovals ; [assumed] obligation of stage 2b/3: floating-point rounding stage (MeshRoundingRepair, named assumption of the owner): output of the repair, a count of removed vertices (a statistic)
 M:g3.MeshRoundingRepair.WithRemovedResolvable(System.String) ; [assumed] obligation of stage 2b/3: floating-point rounding stage (MeshRoundingRepair, named assumption of the owner): output of the repair, the reason, measured flag, thickness and triangle count of each removed component that its coordinates resolve, invariant culture (diagnostic message appended where AcceptThinRemovedThickness is set, no result: outside the claim, section 2; #2642)

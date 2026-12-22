@@ -484,27 +484,11 @@ namespace geometry3Sharp.Tests
         /// (step, failure kind, and coordinate-frame precondition) of an already-filed library issue so the nightly stays focused on new
         /// findings while those issues are open. Remove an entry as soon as its issue is fixed.
         /// </summary>
-        public static readonly PipelineKnownFinding[] KnownFindings = {
-            new PipelineKnownFinding {
-                Issue = "#2134",
-                StepName = "Geodesic",
-                Kind = "time",
-                RequiresFar = true,
-                RequiresRefusedDetail = true,
-                Description = "PolyhedralGeodesicDistance >20 s before WindowLimit at UTM/far coordinates"
-            },
-            new PipelineKnownFinding {
-                Issue = "#2135",
-                StepName = "RobustRepair",
-                Kind = "time",
-                RequiresFarOrRotated = true,
-                RequiresRefusedDetail = false,
-                Description = "MeshRobustRepair >20 s on rotated/UTM mesh via wrap fallback"
-            },
-        };
+        public static readonly PipelineKnownFinding[] KnownFindings = Array.Empty<PipelineKnownFinding>();
 
         /// <summary> Returns the matching open-issue ratchet entry for a failure, or null if the failure is new. </summary>
-        public static PipelineKnownFinding MatchKnownFinding(PipelineChain chain, PipelineFailure failure)
+        public static PipelineKnownFinding MatchKnownFinding(PipelineChain chain, PipelineFailure failure,
+            IReadOnlyList<PipelineKnownFinding> findings = null)
         {
             if (chain == null || failure == null) return null;
             bool hasFar = failure.Frame != null && failure.Frame.IndexOf("utm", StringComparison.OrdinalIgnoreCase) >= 0;
@@ -523,7 +507,7 @@ namespace geometry3Sharp.Tests
                 }
             }
             bool isRefused = failure.Detail != null && failure.Detail.IndexOf("(refused)", StringComparison.Ordinal) >= 0;
-            foreach (PipelineKnownFinding k in KnownFindings) {
+            foreach (PipelineKnownFinding k in findings ?? KnownFindings) {
                 if (k.StepName != failure.StepName || k.Kind != failure.Kind) continue;
                 if (k.RequiresFar && !hasFar) continue;
                 if (k.RequiresFarOrRotated && !(hasFar || hasRotated)) continue;
