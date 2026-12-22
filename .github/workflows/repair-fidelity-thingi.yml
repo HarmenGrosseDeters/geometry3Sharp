@@ -34,6 +34,11 @@ on:
       max_tris:
         description: 'Only models with at most this many triangles'
         default: '500000'
+      repair_all:
+        description: 'Repair also the models without an inner shell, to count new refusals (true or false)'
+        type: choice
+        options: ['false', 'true']
+        default: 'false'
       timeout_s:
         description: 'Seconds per repair (the process gets twice this plus 60 for the judge)'
         default: '120'
@@ -136,8 +141,9 @@ jobs:
       - name: Run the cases (every row is printed to the log)
         env:
           TIMEOUT_S: ${{ inputs.timeout_s }}
+          REPAIR_ALL: ${{ inputs.repair_all }}
         run: |
-          python3 -I benchmarks/HollowThingi/hollow_thingi.py run cases.jsonl "$RUNNER_TEMP/data" "rows-${{ matrix.shard }}.jsonl" $(cat "$RUNNER_TEMP/arms/args") --timeout "$TIMEOUT_S"
+          python3 -I benchmarks/HollowThingi/hollow_thingi.py run cases.jsonl "$RUNNER_TEMP/data" "rows-${{ matrix.shard }}.jsonl" $(cat "$RUNNER_TEMP/arms/args") --timeout "$TIMEOUT_S" $([ "$REPAIR_ALL" = true ] && echo --repair-all)
       - uses: actions/upload-artifact@v4
         if: always()
         with:
