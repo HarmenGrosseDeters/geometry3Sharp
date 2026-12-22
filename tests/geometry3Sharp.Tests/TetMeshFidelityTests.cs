@@ -433,6 +433,49 @@ namespace geometry3Sharp.Tests
             Assert.True(tm.Fidelity.ExcessVolume < 0.05); Assert.InRange(tm.Fidelity.MissingVolume, 0.07, 0.11); Assert.Equal(MeshTetrahedralization.TetStatus.InputNotFollowed, tm.Status); Assert.Contains("opening", tm.Error);
         }
 
+        // (second review) a square bar once around a circle that overlaps itself by one segment: the solid is seg / (seg + 1) of the signed volume
+        static DMesh3 Bar(int seg)
+        {
+            var m = new DMesh3(); int n = seg + 1;
+            for (int i = 0; i <= n; ++i) {
+                double a = 2 * Math.PI * i / seg;
+                foreach (var (r, z) in new[] { (0.7, -0.3), (1.3, -0.3), (1.3, 0.3), (0.7, 0.3) }) m.AppendVertex(new Vector3d(r * Math.Cos(a), r * Math.Sin(a), z));
+            }
+            for (int i = 0; i < n; ++i) for (int k = 0; k < 4; ++k) { int a = 4 * i + k, b = 4 * i + (k + 1) % 4; m.AppendTriangle(a, a + 4, b); m.AppendTriangle(b, a + 4, b + 4); }
+            m.AppendTriangle(0, 1, 2); m.AppendTriangle(0, 2, 3); int e = 4 * n; m.AppendTriangle(e, e + 2, e + 1); m.AppendTriangle(e, e + 3, e + 2);
+            return m;
+        }
+
+        [Theory, InlineData(50, 400), InlineData(50, 230), InlineData(36, 210)]
+        public void APartThatCrossesItselfALittle_IsNotMeasuredByTheSignedVolume(int seg, double offset)
+        {
+            DMesh3 m = Bar(seg); double solid = Math.Abs(TetMeshFidelity.SignedVolume(m)) * seg / (seg + 1);
+            MeshTetrahedralization t = Run(m, 0.05, x => { x.RelativeOffset = offset; x.FidelityRetries = 0; x.Improve = false; });
+            double real = (Math.Abs(TetMeshFidelity.SignedVolume(t.Result.ToSurfaceMesh())) - solid) / solid;
+            Assert.True(real > 0.055); Assert.InRange(t.Fidelity.VolumeError, real - 0.012, real + 0.012); Assert.Equal(MeshTetrahedralization.TetStatus.InputNotFollowed, t.Status);
+        }
+
+        // (second review) a closed cube of 2 and many open boxes of 0.5 far apart; the tets are the cube alone, so all the boxes are missing
+        [Theory, InlineData(12, 50, false), InlineData(17, 50, false), InlineData(25, 50, false), InlineData(17, 2000, false), InlineData(1100, 3, true)]
+        public void ManyOpenPartsFarApart_AreMeasuredOneByOne(int count, double spacing, bool cannotTell)
+        {
+            DMesh3 m = Box(new Vector3d(1, 1, 1)), box = OpenBox(0.6); MeshTransforms.Scale(box, 0.25);
+            if (count > 100) { box = Box(new Vector3d(0.25, 0.25, 0.25)); box.RemoveTriangle(3); }
+            for (int i = 1; i <= count; ++i) { var b = new DMesh3(box); MeshTransforms.Translate(b, new Vector3d(spacing * (i % 5), spacing * (i / 5), 3)); MeshEditor.Append(m, b); }
+            TetMesh3 cube = BoxTets(1, 1, 1); TetMeshFidelity f = TetMeshFidelity.Measure(cube, m); f.Judge(cube, m);
+            if (cannotTell) { Assert.True(double.IsNaN(f.MissingVolume)); Assert.True(double.IsNaN(f.VolumeError)); return; }
+            double real = count * 0.125 / (8 + count * 0.125); Assert.InRange(f.MissingVolume, 0.93 * real, 1.02 * real);
+        }
+
+        [Fact]
+        public void AnOpenPartThatFillsNearlyNothingOfItsBox_CannotBeMeasured_AndIsNoSuccess()
+        {
+            // a bar of 0.02 along the diagonal of a box of 100: about 1 of 200,000 points of the box would be in it
+            DMesh3 m = Box(new Vector3d(0.01, 0.01, 86)); m.RemoveTriangle(3); MeshTransforms.Rotate(m, Vector3d.Zero, new Quaterniond(Vector3d.AxisZ, new Vector3d(1, 1, 1).Normalized));
+            MeshTetrahedralization tm = Run(m, 0.05, t => { t.RelativeAlpha = 1000; t.RelativeOffset = 60000; t.FidelityRetries = 0; t.Improve = false; });
+            Assert.True(double.IsNaN(tm.Fidelity.VolumeError)); Assert.Equal(MeshTetrahedralization.TetStatus.InputNotFollowed, tm.Status); Assert.Contains("cannot be measured", tm.Error);
+        }
+
         [Fact]
         public void AFinerTryKeepsTheSmallestSizeInside()
         {

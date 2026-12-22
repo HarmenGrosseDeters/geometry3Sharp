@@ -582,7 +582,7 @@ namespace gs
         {
             string percent(double x) { return (100 * x).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + " %"; }
             var misses = new List<string>(); double diagonal = Mesh.GetBounds().DiagonalLength;
-            if (LimitOn(MaxVolumeError) && !(f.VolumeError <= MaxVolumeError)) misses.Add("the volume is off by " + percent(f.VolumeError) + " (MaxVolumeError = " + percent(MaxVolumeError) + ")");
+            if (LimitOn(MaxVolumeError) && !(f.VolumeError <= MaxVolumeError)) misses.Add((double.IsNaN(f.VolumeError) ? "the volume error cannot be measured" : "the volume is off by " + percent(f.VolumeError)) + " (MaxVolumeError = " + percent(MaxVolumeError) + ")");
             if (LimitOn(MaxRelativeDistance) && !(f.SurfaceDistance <= MaxRelativeDistance * diagonal))
                 misses.Add("the surfaces are up to " + percent(f.SurfaceDistance / diagonal) + " of the diagonal apart (MaxRelativeDistance = " + percent(MaxRelativeDistance) + ")");
             if (RequireSameTopology && f.Topology == TetMeshFidelity.TopologyResult.Different) misses.Add("a hole of the input is filled, parts are joined or a narrow gap is bridged in places (RequireSameTopology)");
@@ -621,7 +621,7 @@ namespace gs
                     if (Status == TetStatus.Cancelled) { best.Restore(this); Status = TetStatus.Cancelled; Counts["fidelity_retries"] = ran; return false; }
                     if (finerTryStopped != null) break;
                     if (!ok || Result == null) continue;                // (the finer wrap or refinement did not finish: the results before count)
-                    Fidelity = TetMeshFidelity.Measure(Result, Mesh);
+                    Fidelity = TetMeshFidelity.Measure(Result, Mesh); Fidelity.InputCrosses = best.Fidelity.InputCrosses;
                     Judge();
                     List<string> now = Misses(Fidelity);
                     // the best try misses the fewest limits, then has the smallest volume error; the first of equals (fewer tets)
