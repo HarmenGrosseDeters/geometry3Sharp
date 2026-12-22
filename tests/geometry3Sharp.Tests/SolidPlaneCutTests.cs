@@ -370,6 +370,129 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // a box of size 4 x 3 x 2, its top a grid of n x n squares; the inner corners of the top are raised by roof
+        static DMesh3 GridTop(int n, double roof = 0)
+        {
+            var mesh = new DMesh3();
+            var top = new int[n + 1, n + 1];
+            var rim = new List<int>();
+            for (int i = 0; i <= n; ++i)
+                for (int j = 0; j <= n; ++j)
+                    top[i, j] = mesh.AppendVertex(new Vector3d(4.0 * i / n, 3.0 * j / n, 2 + (i > 0 && j > 0 && i < n && j < n ? roof : 0)));
+            for (int i = 0; i < n; ++i)
+                for (int j = 0; j < n; ++j) {
+                    mesh.AppendTriangle(top[i, j], top[i + 1, j], top[i + 1, j + 1]);
+                    mesh.AppendTriangle(top[i, j], top[i + 1, j + 1], top[i, j + 1]);
+                }
+            for (int i = 0; i < n; ++i) rim.Add(top[i, 0]);
+            for (int j = 0; j < n; ++j) rim.Add(top[n, j]);
+            for (int i = n; i > 0; --i) rim.Add(top[i, n]);
+            for (int j = n; j > 0; --j) rim.Add(top[0, j]);
+            int[] foot = rim.Select(v => mesh.AppendVertex(new Vector3d(mesh.GetVertex(v).x, mesh.GetVertex(v).y, 0))).ToArray();
+            int middle = mesh.AppendVertex(new Vector3d(2, 1.5, 0));
+            for (int i = 0; i < foot.Length; ++i) {
+                int j = (i + 1) % foot.Length;
+                mesh.AppendTriangle(foot[i], foot[j], rim[j]);
+                mesh.AppendTriangle(foot[i], rim[j], rim[i]);
+                mesh.AppendTriangle(middle, foot[j], foot[i]);
+            }
+            Assert.True(mesh.IsClosed());
+            Assert.InRange(Volume(mesh), 23.9, 24.1);
+            return mesh;
+        }
+
+        static SolidPlaneCut WithoutShortcut(SolidPlaneCut cut)
+        {
+            var other = new SolidPlaneCut(cut.Mesh, cut.PlaneOrigin, cut.PlaneNormal) { ComputeRemoved = cut.ComputeRemoved, SkipVanishing = true };
+            other.Compute();
+            return other;
+        }
+
+        // a plane 1e-14 to 1e-11 diagonals beside a face: the layer beyond it counts as empty, on either side of the plane, and the other half is the same
+        [Theory]
+        [InlineData(1, 1e-12)]
+        [InlineData(1, 1e-13)]
+        [InlineData(8, 1e-13)]
+        [InlineData(8, 1e-11)]
+        public void LayerThinnerThanItsWallsCanBe_IsEmpty(int n, double depth)
+        {
+            DMesh3 body = GridTop(n);
+            var origin = new Vector3d(1, 1, 2 - depth * 5.4);
+            SolidPlaneCut above = Cut(body, origin, Vector3d.AxisZ), below = Cut(body, origin, -Vector3d.AxisZ);
+            Assert.True(above.IsExact && below.IsExact && above.UsedVanishing && below.UsedVanishing);
+            Assert.Equal(HalfKind.Empty, above.RemovedKind);
+            Assert.Equal(HalfKind.Empty, below.KeptKind);
+            AssertVolumes(24, 0, above);
+            AssertVolumes(0, 24, below);
+            SolidPlaneCut other = WithoutShortcut(above);
+            Assert.True(above.Kept.IsSameMesh(other.Kept, true));
+            Assert.True(below.Removed.IsSameMesh(WithoutShortcut(below).Removed, true));
+        }
+
+        [Fact]
+        public void LayerThatIsNotThinOrHasNoWalls_IsComputed()
+        {
+            // deeper; deeper with a small top, whose walls are degenerate all the same; a flat roof without walls, the plane through its rim; and a plate of its own, all of it beyond the plane
+            double size = GridTop(1).CachedBounds.DiagonalLength;
+            DMesh3 plate = Join(GridTop(1), Box(1, 1, 2 + 0.6e-10 * size, 2, 2, 2 + 0.9e-10 * size));
+            DMesh3 small = GridTop(1);
+            foreach (int vid in small.VertexIndices().ToArray())
+                if (small.GetVertex(vid).z > 1)
+                    small.SetVertex(vid, new Vector3d(5e-4 * small.GetVertex(vid).x, 5e-4 * small.GetVertex(vid).y, 2));
+            var cases = new[] { (GridTop(4), 2 - 1e-8 * size), (small, 2 - 1e-9 * size), (GridTop(4, 1e-11 * size), 2.0), (plate, 2 - 1e-12 * size) };
+            foreach (var (mesh, z) in cases) {
+                var cut = new SolidPlaneCut(mesh, new Vector3d(1, 1, z), Vector3d.AxisZ) { SkipFastPath = true };
+                bool ok = cut.Compute();
+                var other = new SolidPlaneCut(mesh, new Vector3d(1, 1, z), Vector3d.AxisZ) { SkipFastPath = true, SkipVanishing = true };
+                Assert.Equal(other.Compute(), ok);
+                Assert.False(cut.UsedVanishing);
+                Assert.Equal(other.Status, cut.Status);
+                Assert.Equal(other.RemovedKind, cut.RemovedKind);
+                if (ok)
+                    Assert.True(cut.Removed.IsSameMesh(other.Removed, true));
+            }
+            // (the first is a solid, so the comparison is not of empty halves alone)
+            Assert.Equal(HalfKind.Solid, Cut(cases[0].Item1, new Vector3d(1, 1, cases[0].Item2), Vector3d.AxisZ).RemovedKind);
+        }
+
+        [Fact]
+        public void LayerThatCountsAsEmpty_StillNeedsARightMesh()
+        {
+            DMesh3 wrong = Join(GridTop(1), Inward(Box(6, 0, 0, 7, 1, 1)));
+            foreach (int side in new[] { 1, -1 }) {
+                foreach (bool both in new[] { true, false }) {
+                    var cut = new SolidPlaneCut(wrong, new Vector3d(1, 1, 2 - 1e-12), side * Vector3d.AxisZ) { ComputeRemoved = both };
+                    Assert.False(cut.Compute());
+                    Assert.Equal(CutStatus.InconsistentOrientation, cut.Status);
+                }
+            }
+            // the groups of an empty half are those of a computed one
+            DMesh3 body = GridTop(1);
+            body.EnableTriangleGroups();
+            SolidPlaneCut grouped = Cut(body, new Vector3d(1, 1, 2 - 1e-12), Vector3d.AxisZ);
+            Assert.Equal(HalfKind.Empty, grouped.RemovedKind);
+            Assert.True(grouped.Removed.HasTriangleGroups);
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void LayerThatCountsAsEmpty_InEveryFrame(string frame)
+        {
+            Similarity s = Similarity.ByName(frame);
+            DMesh3 body = GridTop(3), moved = Invariance.Transformed(body, s);
+            var origin = new Vector3d(1, 1, 2 - 2e-11);
+            SolidPlaneCut a = Cut(body, origin, Vector3d.AxisZ), b = Cut(moved, s.Apply(origin), s.ApplyDirection(Vector3d.AxisZ));
+            Assert.Equal(HalfKind.Empty, a.RemovedKind);
+            double scale = s.Scale * s.Scale * s.Scale;
+            AssertVolumes(24 * scale, 0, b);
+            if (!s.IsExact)
+                return;
+            Assert.Equal(HalfKind.Empty, b.RemovedKind);
+            Assert.Equal(a.Kept.Triangles(), b.Kept.Triangles());
+            foreach (int vid in a.Kept.VertexIndices())
+                Assert.Equal(s.Scale * a.Kept.GetVertex(vid), b.Kept.GetVertex(vid));
+        }
+
         // planes of the difficult kinds (through a vertex, along an edge, in a face, beside a face, nearly along an axis)
         static List<KeyValuePair<Vector3d, Vector3d>> DifficultPlanes(DMesh3 mesh, int count, int seed)
         {
