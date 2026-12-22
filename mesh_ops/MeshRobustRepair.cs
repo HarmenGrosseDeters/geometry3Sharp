@@ -1104,6 +1104,8 @@ namespace gs
                 DMesh3 withWalls = MeshRobustRepairHollows.WithWalls(hollowReading, hollowGiven, Mesh, CheckSelfIntersections, CancelF);
                 HollowSpacesPutBack = withWalls != null;
                 Mesh = withWalls ?? Mesh;
+                // (a cancel during the step is a cancel: false, as in every stage; the result stays in Mesh)
+                ok = CancelF() == false;
                 end_phase("hollows");
             }
             MeshRobustRepairLostParts.Part lost = ok ? MeshRobustRepairLostParts.FirstLost(parts, Mesh) : null;
@@ -1119,10 +1121,8 @@ namespace gs
                 ResultPath = UsedAlphaWrap ? ResultPaths.AlphaWrap : UsedSolidify ? ResultPaths.Solidify : UsedExactResolve ? ResultPaths.ExactResolve
                     : ok && PassedThroughTriangles > 0 && wholePassedThrough ? ResultPaths.PassThrough : ResultPaths.Repair;
             }
-            // (what could not be put back is refused, owner 2026-12-22; a cancel since then is a cancel: false, as in every stage, the result stays in Mesh)
-            if (ok && hollowReading != null && CancelF())
-                ok = false;
-            else if (hollowReading != null && ResultPath != ResultPaths.None && Mesh.TriangleCount > 0) {
+            // (what could not be put back is refused, owner 2026-12-22)
+            if (hollowReading != null && ResultPath != ResultPaths.None && Mesh.TriangleCount > 0) {
                 MeshRobustRepairHollows.Count(hollowReading, hollowGiven, Mesh, out int hollows, out int unclear);
                 HollowSpacesFilled = hollows;
                 UnclearShellsFilled = unclear;
