@@ -571,6 +571,19 @@ a vertex of valence 3 instead of the weld.
     budget), the effort-limit tests of the partner lists, star filter and added pairs (filter on: no earlier stop, no more
     defects). `BooleanComparison budget-stops` at 7680 slices and 5M: without O3c a stop with defects, with it clean, the
     same evaluation count.
+  - *The last blockers first* (#3384). The position and joint searches propose hundreds of moves of the same one or two
+    vertices, and mostly the same pairs of triangles refuse them. The last 16 pairs that made a refusal on the count are kept
+    (a new triangle by its index in the edit, with a triangle of the mesh or another new one). An evaluation tests them first,
+    and is refused if enough of them intersect: oldI + 1, or oldI where a tie is refused. The full count would find the same
+    intersections, so the decision is the same. A kept pair is only a guess what to test first, so no edit invalidates it.
+    The check mode counts in full after such a refusal and throws if it would accept; it charges what
+    the refusal alone does, so a checked run stops where the run stops.
+    They are tested only after two refusals on the count in a row: where most edits are accepted they would cost up to 9 % more
+    exact tests for nothing (now below 1 %).
+  - *Its effort.* Such a refusal counts the fewest tests with which the full count could refuse; other evaluations count
+    nothing for the kept pairs (at most 16 tests each, and the evaluations are bounded). No evaluation counts more than
+    before, so a run on the pair-test budget stops no earlier, and every other run is the same bit for bit. Tests:
+    `MeshRoundingRepairBlockersTests`.
 - **The drift bound is a documented limit** (RC4b, owner 2026-11-17): where the smallest edit that would repair a defect
   needs more than `MaxLength`, or the edits have used the drift up to it, the defect stays, counted, and the result is
   not clean (abc-chained ucd p0007 and iud p0020: the next edit 1.04 to 1.12 times the bound). The bound is kept.
