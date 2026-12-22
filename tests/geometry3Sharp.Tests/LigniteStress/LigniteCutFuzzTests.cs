@@ -33,20 +33,15 @@ namespace geometry3Sharp.Tests
         {
             var w = World();
             int n = cls == CutClass.Huge ? Math.Min(3, CutsPerClass) : CutsPerClass;
-            int bad = 0, refused = 0, exact = 0, knownFallbacks = 0;
+            int bad = 0, refused = 0, exact = 0;
             foreach (var c in LigniteCutFuzz.Sequence(cls, Seed, n, w)) {
                 var verdict = LigniteCutOracle.Run(w.Store, w.FA.Apply(c));
                 if (verdict.Record != null && verdict.Record.Refused) ++refused; else if (verdict.Record != null && verdict.Record.UsedMode == DigMode.ExactBoolean) ++exact;
                 if (!verdict.Ok) {
-                    // known finding (issue 3000 part 2, filed as its own issue): a cutter face on or within 1e-6 m of a chunk seam plane makes the exact path fall back to the grid
-                    // (seam mismatch or crossings the rounding repair cannot remove). The class is counted and printed, every other violation fails.
-                    bool onlyKnown = cls == CutClass.Seam && verdict.Record != null && verdict.Record.FellBack && verdict.Violations.Count == 1
-                        && (verdict.Record.Reason.Contains("seam mismatch") || verdict.Record.Reason.Contains("crossing pairs after the rounding"));
-                    if (onlyKnown) { ++knownFallbacks; _out.WriteLine("known fall-back: " + verdict); continue; }
                     ++bad; _out.WriteLine(verdict.ToString());
                 }
             }
-            _out.WriteLine($"{cls}: {n} cuts, {exact} exact, {refused} refused, {bad} with violations ({knownFallbacks} of them known fall-backs); seed {Seed}");
+            _out.WriteLine($"{cls}: {n} cuts, {exact} exact, {refused} refused, {bad} with violations; seed {Seed}");
             Assert.Equal(0, bad);
         }
 
@@ -70,6 +65,31 @@ namespace geometry3Sharp.Tests
             Assert.Equal(DigMode.ExactBoolean, rec.UsedMode);
             Assert.True(rec.OneSidedWalls >= 3, "the cut leaves one-sided walls on the seam planes");
             Assert.Null(LigniteCutOracle.CheckIndependent(s, (x, y) => before.CellHeight(x, y), cs, rec.ExactRemovedM3));
+        }
+
+        // #3003, #2904: the first cut lays a wall open in the seam plane, the second takes a part of that wall and of the ground on both sides of the seam. Rule (2c) accepts it; without the
+        // rule it fell back to the grid. The surface of the ground is closed but for the wall that the two cuts laid open
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void ACutThroughAWallThatAnEarlierCutLaidOpen_IsExact(bool rule)
+        {
+            var w = World();
+            w.Store.EnsureExactWorld().AcceptCutOpenWallForTests = rule;
+            var first = SeamFaceCut(w, 0.0);
+            var second = w.FA.Apply(new LigniteCut("seam-again", 20 * 16 + 2.75, 22 * 16 + 0.25, 0.3, 0.7, 0.8, 2, 11, LigniteCutFuzz.GroundAt(w, 20 * 16 + 0.75, 22 * 16 + 0.5) - 3, 9, 1.0));
+            var cutters = new DMesh3();
+            var verdict = LigniteCutOracle.Run(w.Store, first);
+            Assert.True(verdict.Ok, verdict.ToString());
+            new MeshEditor(cutters).AppendMesh(LigniteSurfaceClosure.CutterOf(w.Store, verdict.Record));
+            verdict = LigniteCutOracle.Run(w.Store, second);
+            Assert.False(verdict.Record.Refused, verdict.ToString());
+            Assert.Equal(!rule, verdict.Record.FellBack);
+            if (!rule) { Assert.Contains("seam mismatch", verdict.Record.Reason); return; }
+            Assert.True(verdict.Ok, verdict.ToString());
+            Assert.Equal(DigMode.ExactBoolean, verdict.Record.UsedMode);
+            new MeshEditor(cutters).AppendMesh(LigniteSurfaceClosure.CutterOf(w.Store, verdict.Record));
+            Assert.Null(LigniteSurfaceClosure.Check(w.Store, LigniteCutOracle.RegionOf(w.Store, second), cutters));
         }
 
         // CONSTRUCTED STATE, not reachable by real cuts: the speculative context's overlay holds lower ground along the cutter's in-plane face than the chunks that were built before it. The
