@@ -165,11 +165,18 @@ namespace geometry3Sharp.Tests
                 Vector3d c = mid;
                 int ax = r.Next(3);
                 int ulps = 1 + r.Next(4);
-                for (int j = 0; j < ulps; ++j) c[ax] = Math.BitIncrement(c[ax]);   // one to four ulps off the line
+                for (int j = 0; j < ulps; ++j) c[ax] = BitIncrement(c[ax]);   // one to four ulps off the line
                 if (i % 4 == 3) c = mid + 1e-11 * RandUnit(r);                     // needle, ratio > 2^31
                 m.AppendTriangle(m.AppendVertex(a), m.AppendVertex(b), m.AppendVertex(c));
             }
             Check(m, 23, 4000, "subulp/needles");
+        }
+
+        static double BitIncrement(double x)     // (Math.BitIncrement is not in .NET Framework 4.8)
+        {
+            if (x == 0) return double.Epsilon;
+            long b = BitConverter.DoubleToInt64Bits(x);
+            return BitConverter.Int64BitsToDouble(x > 0 ? b + 1 : b - 1);
         }
 
         static DMesh3 Solve(DMesh3 input, bool? split)
@@ -356,7 +363,7 @@ namespace geometry3Sharp.Tests
             int bad = 0, n = 0, hits = 0;
             foreach (bool rev in new[] { false, true }) {
                 int[] order = m.TriangleIndices().ToArray();
-                if (rev) order = order.Reverse().ToArray();
+                if (rev) order = Enumerable.Reverse(order).ToArray();
                 var tree = new OrientationRayTree(m, order);
                 foreach (int v in m.VertexIndices()) {
                     for (int k = 0; k < 2; ++k) {

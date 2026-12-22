@@ -215,7 +215,7 @@ namespace geometry3Sharp.Tests
         public void FindNearestHit_RaysStartingOnACoplanarCopy_TieAtParameterZero_GoToTheLowestPosition()
         {
             DMesh3 mesh = WithCopies(Tube(1, true, false));
-            int[] order = Tris(mesh).Reverse().ToArray();       // the copies (high ids) come first in this order
+            int[] order = Enumerable.Reverse(Tris(mesh)).ToArray();       // the copies (high ids) come first in this order
             var tree = new OrientationRayTree(mesh, order);
             int n = 0;
             for (int t = 0; t < mesh.MaxTriangleID; t += 37) {
