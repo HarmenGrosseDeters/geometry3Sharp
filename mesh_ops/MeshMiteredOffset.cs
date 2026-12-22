@@ -1685,6 +1685,7 @@ namespace gs
                 cancelledPairs += cancelledInner;
                 if (trackProv) { provMesh0Kinds = xKinds.ToArray(); provMesh1Kinds = yKinds.ToArray(); }
                 booleanOp = track_boolean(new ExactMeshBoolean(outer, inner, ExactMeshBoolean.Operations.Difference) {
+                    CullOutsideA = false,   // (a culled triangle switches the cell graph off, which costs far more here: 101954 took 1.5 times as long)
                     SafeRounding = SafeRounding,
                     StrictRounding = SafeRounding,
                     AcceptThinRemovedThickness = accept_thin_bound(dWork),

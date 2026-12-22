@@ -36,8 +36,12 @@ namespace geometry3Sharp.Tests
         // 1.96 d (1.89 d), 0.30 d^3 too much; the bevel caps of MiterLimit 1.5 must stay whole
         static readonly double[] Ridge = { 0, 0, 0, 0.769, 0, 0.003, 1.208, 1.58, -0.027, -1.006, 1.742, -0.025, -1.315, 0, -0.008, -0.41, -0.679, -1.317, 0.438, -1.601, -3.104, 0.001, -0.01, -2.228 };
 
+        // a corner that is cut back at the box (#2363): the planes that bound such a corner at an open sheet would take 0.013 d^3 away here
+        static readonly double[] CutBack = { 0, 0, 0, 0.7092, 0, 0.0033, 2.0309, 1.1289, -0.6512, 0.9923, 1.1856, -0.6842, 0.1284, 1.0764, -0.6254, -0.3168, 1.2765, -0.7443, -0.9524, 1.4618, -0.8443,
+            -0.9234, 0.561, -0.3253, -1.7781, -0.0166, 0.0032, -0.1466, 0.0827, -2.396 };
+
         static (double[] xyz, double d, double miterLimit) Case(string name) => name switch {
-            "tipA" => (TipA, 0.051, 10), "tipB" => (TipB, 0.045, 4), "saddle" => (Saddle, 0.012, 4), "ridge" => (Ridge, 0.018, 1.5), _ => throw new ArgumentException(name) };
+            "tipA" => (TipA, 0.051, 10), "tipB" => (TipB, 0.045, 4), "saddle" => (Saddle, 0.012, 4), "ridge" => (Ridge, 0.018, 1.5), "cutBack" => (CutBack, 0.012, 4), _ => throw new ArgumentException(name) };
 
         static MeshMiteredOffset Run(DMesh3 m, MeshMiteredOffset.OffsetModes mode, double d, double miterLimit)
         {
@@ -58,7 +62,7 @@ namespace geometry3Sharp.Tests
         {
             MeshMiteredOffset shell = Run(m, DoubleSided, d, miterLimit), outward = Run(m, Outward, d, miterLimit), inward = Run(m, Inward, d, miterLimit);
             double d3 = d * d * d, excess = Invariance.Volume(shell.Result) - (Invariance.Volume(outward.Result) - Invariance.Volume(inward.Result));
-            Assert.InRange(excess / d3, -0.01, 0.01);
+            Assert.InRange(excess / d3, -0.005, 0.005);
             Assert.InRange(MaxDistance(shell, m), 1.0, Math.Max(MaxDistance(outward, m), MaxDistance(inward, m)) + 1e-3);
             MiteredOffsetOracle.ContainmentReport rep = MiteredOffsetOracle.CheckSampledContainment(m, shell.Result, DoubleSided, d, miterLimit);
             Assert.True(rep.Passed, rep.FailureSummary);
@@ -69,6 +73,7 @@ namespace geometry3Sharp.Tests
         [InlineData("tipB")]
         [InlineData("saddle")]
         [InlineData("ridge")]
+        [InlineData("cutBack")]
         public void ClosedSolid_TheShellIsOutwardMinusInward(string name)
         {
             var (xyz, d, miterLimit) = Case(name);
