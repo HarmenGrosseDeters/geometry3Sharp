@@ -66,10 +66,11 @@ class PrintableSectionTests(unittest.TestCase):
         rows.append(row(12, False, "shape_lost", printable_wrapped=False, wrapped_visible_kept=False, scaled_wrapped_visible_kept=True, scaled_wrapped_visible_kept_strict=True))
         text = census.printable_section(rows, ["5"])
         self.assertIn("also at 100 mm): 3 / 12", text)
-        self.assertIn("or the skin: 7 / 12", text)
+        self.assertIn("(looked at from 2,048 directions): 8 / 12", text)
+        self.assertIn("comparison with older numbers: 7 / 12", text)
         self.assertIn("**A, printable as a solid part: 1 / 12", text)
         self.assertIn("scaling or thickening: 5 / 12", text)
-        self.assertIn("seen from 64 directions: 2; from 2,048 directions: 1\n", text)
+        self.assertIn("if 64 directions decided what is hidden: 1\n", text)
         self.assertNotIn("C1", census.printable_section([row(1)], []))
 
     def test_web_files_that_are_no_solids_are_counted_apart(self):

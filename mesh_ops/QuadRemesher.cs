@@ -808,11 +808,15 @@ namespace gs
             return least == double.MaxValue ? 0 : least;
         }
 
+        // the rounds of RefinedCopy without the longest edge's squared length halving after which the copy is given up (copies that finish have at most 7 in about 10,000 random ones, 4 in 900 of the tests, 0 on 10 Thingi10K models)
+        internal const int MaxStalledRounds = 32;
+
         /// <summary>
         /// A copy of the mesh whose edges are at most maxEdge long, by midpoint splits (the longest edge first, ties by edge id), or null if
         /// no edge is longer than maxEdge or the copy would exceed its size budget (4 times the input's triangles plus 250000; checked before
         /// the splits with an estimate of 8 triangles per maxEdge^2 of area, and during them, where the limit is 4 times the larger of that estimate and the input's triangles plus 4 per maxEdge of edge length, plus 1000: #2227). Midpoints are exact under power of two scalings, and the order of the splits depends on the lengths and ids only,
-        /// so the copy is deterministic and the same at every 2^k scale up to the scaling. Vertex ids of the input are kept.
+        /// so the copy is deterministic and the same at every 2^k scale up to the scaling. Vertex ids of the input are kept. Edges whose triangles are all degenerate stay. Null too if
+        /// the splits only give new edges as long (MaxStalledRounds, #3342): such a copy would grow over its size budget.
         /// </summary>
         internal static DMesh3 RefinedCopy(DMesh3 mesh, double maxEdge, out int splits)
         {
@@ -848,6 +852,7 @@ namespace gs
             var m = new DMesh3(mesh);
             var failed = new HashSet<int>();
             var longEdges = new List<KeyValuePair<double, int>>();
+            double longest = double.MaxValue; int stalled = 0;
             while (true) {
                 longEdges.Clear();
                 foreach (int e in m.EdgeIndices()) {
@@ -856,6 +861,10 @@ namespace gs
                 }
                 if (longEdges.Count == 0) break;
                 longEdges.Sort((x, y) => x.Key != y.Key ? y.Key.CompareTo(x.Key) : x.Value.CompareTo(y.Value));
+                // (#3342: next to an edge that stays as it is, the split of an edge gives another one of its length, without end: 4 edges in each of
+                // 6500 rounds and 11 s up to the cap, where the copy is given up. A round splits every long edge, so otherwise the longest one halves within a few)
+                if (longEdges[0].Key < 0.5 * longest) { longest = longEdges[0].Key; stalled = 0; }
+                else if (++stalled >= MaxStalledRounds) { splits = 0; return null; }
                 foreach (var kv in longEdges) {
                     int e = kv.Value;
                     if (!m.IsEdge(e) || !(EdgeLengthSquared(m, e) > max2)) continue;

@@ -84,8 +84,9 @@ MeshFix (Attene, GPL) is used as a black box only, for the comparison of `benchm
 | Part | Source |
 |---|---|
 | Triangulation of a boundary loop by dynamic programming over the sub-polygons V[i..j], O(n^3) | G. Barequet, M. Sharir, *Filling Gaps in the Boundary of a Polyhedron*, Computer Aided Geometric Design 12(2), 1995 |
-| Weight: the largest dihedral angle (inside the fill and against the mesh across the loop edges) first, then the area | P. Liepa, *Filling Holes in Meshes*, Eurographics Symposium on Geometry Processing 2003, section 3. Its refinement and fairing steps are not implemented |
+| Weight: the largest dihedral angle (inside the fill and against the mesh across the loop edges) first, then the area | P. Liepa, *Filling Holes in Meshes*, Eurographics Symposium on Geometry Processing 2003, section 3. Its refinement and fairing steps are not part of `LiepaHoleFill` (see `SmoothedHoleFill.RefineAndFair` below) |
 | Tie break by the worst triangle shape, the relative thinness skip, the exact soundness check reused from `SmoothedHoleFill` | own choices, see the class comment |
+| `SmoothedHoleFill.RefineAndFair`: refining the triangulation to the density around the hole and fairing it afterwards | The idea is Liepa's (2003; its abstract and the survey T. Ju, *Fixing Geometric Errors on Polygonal Models*, JCST 24(1), 2009 were read, not its sections on these steps). The fairing is the biharmonic solve of `BiharmonicHoleFill`; the split rule and the way back to the triangulation are own choices |
 
 ## Alpha wrapping (`MeshAlphaWrap`, `Delaunay3`, `ExactPredicates.InSphere`)
 

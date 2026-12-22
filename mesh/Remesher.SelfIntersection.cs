@@ -75,11 +75,29 @@ namespace g3 {
             update_triangle_grid_around(vKeep);
         }
 
+        /// <summary>
+        /// (GuardedRemesh region rerun) not null: PreventSelfIntersections looks for a crossing with the other triangles of the mesh only where the
+        /// bounds of the new or moved triangle meet one of these boxes. New triangles of one operation are still tested against each other. The result
+        /// is then not guaranteed free of self-intersections: the caller checks it.
+        /// </summary>
+        internal List<AxisAlignedBox3d> GuardBoxes;
+
+        bool meets_guard_boxes(AxisAlignedBox3d box)
+        {
+            foreach (AxisAlignedBox3d g in GuardBoxes)
+                if (box.Min.x <= g.Max.x && box.Max.x >= g.Min.x && box.Min.y <= g.Max.y && box.Max.y >= g.Min.y
+                    && box.Min.z <= g.Max.z && box.Max.z >= g.Min.z)
+                    return true;
+            return false;
+        }
+
         // triangle A (vertex ids ia) intersects a triangle of the grid that is not in exclude (beyond shared vertices
         // or edges). Calls hit for each one if given, else stops at the first; skips the triangles for which skip is true
         bool intersects_grid(Index3i ia, ref Triangle3d A, HashSet<int> exclude, Action<int> hit = null, Func<int, bool> skip = null)
         {
             AxisAlignedBox3d box = new AxisAlignedBox3d(A.V0); box.Contain(A.V1); box.Contain(A.V2);
+            if (GuardBoxes != null && !meets_guard_boxes(box))
+                return false;
             bool found = false;
             Triangle3d tri = A;
             triangleGrid.Query(box, (tc) => {

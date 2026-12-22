@@ -374,6 +374,10 @@ namespace g3
         }
 
 
+        /// <summary>
+        /// Signed angle in degrees from vFrom to vTo, both projected into the plane. Projected directions closer than
+        /// about 0.06 degrees to parallel or antiparallel give exactly 0 or 180.
+        /// </summary>
         public static float PlaneAngleSignedD(Vector3f vFrom, Vector3f vTo, int nPlaneNormalIdx = 1)
         {
             vFrom[nPlaneNormalIdx] = vTo[nPlaneNormalIdx] = 0.0f;
@@ -387,6 +391,10 @@ namespace g3
             float fAngle = fSign * Vector3f.AngleD(vFrom, vTo);
             return fAngle;
         }
+        /// <summary>
+        /// Signed angle in degrees from vFrom to vTo, both projected into the plane. Projected directions closer than
+        /// about 0.006 degrees to parallel or antiparallel give exactly 0 or 180.
+        /// </summary>
         public static double PlaneAngleSignedD(Vector3d vFrom, Vector3d vTo, int nPlaneNormalIdx = 1)
         {
             vFrom[nPlaneNormalIdx] = vTo[nPlaneNormalIdx] = 0.0;
@@ -401,6 +409,10 @@ namespace g3
             return fAngle;
         }
 
+        /// <summary>
+        /// Signed angle in degrees from vFrom to vTo, both projected into the plane. Projected directions closer than
+        /// about 0.06 degrees to parallel or antiparallel give exactly 0 or 180.
+        /// </summary>
         public static float PlaneAngleSignedD(Vector3f vFrom, Vector3f vTo, Vector3f planeN)
         {
             vFrom = vFrom - Vector3f.Dot(vFrom, planeN) * planeN;
@@ -415,6 +427,10 @@ namespace g3
             float fAngle = fSign * Vector3f.AngleD(vFrom, vTo);
             return fAngle;
         }
+        /// <summary>
+        /// Signed angle in degrees from vFrom to vTo, both projected into the plane. Projected directions closer than
+        /// about 0.006 degrees to parallel or antiparallel give exactly 0 or 180.
+        /// </summary>
         public static double PlaneAngleSignedD(Vector3d vFrom, Vector3d vTo, Vector3d planeN)
         {
             vFrom = vFrom - Vector3d.Dot(vFrom, planeN) * planeN;
@@ -634,7 +650,8 @@ namespace g3
 			double lensqr1 = v1.LengthSquared;
 			double lensqr2 = v2.LengthSquared;
 			double d = MathUtil.Clamp(lensqr1 * lensqr2 - fDot*fDot, 0.0f, Double.MaxValue);
-			if ( d < MathUtil.ZeroTolerance )
+			// relative to the lengths for short vectors (the cotangent does not depend on them), so that short edges do not give 0
+			if ( d < MathUtil.ZeroTolerance * Math.Min(1.0, lensqr1 * lensqr2) || d == 0 )
 				return 0;
 			else
 				return fDot / Math.Sqrt( d );
