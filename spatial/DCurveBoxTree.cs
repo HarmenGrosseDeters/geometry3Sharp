@@ -247,14 +247,14 @@ namespace g3
             int prev_count = layer_counts[prev_layer];
             int prev_start = iLayerStart - prev_count;
             int prev_a = prev_start + 2 * bi;
-            bool intersects = IntrRay3Box3.Intersects(ref ray, ref boxes[prev_a], radius);
+            bool intersects = may_hit(ref ray, ref boxes[prev_a], radius);
             if (intersects) {
                 find_closest_ray_intersction(ref ray, radius, ref nearestSegment, ref nearest_ray_t, 2 * bi, prev_start, prev_layer);
             }
             if ((2 * bi + 1) >= prev_count)
                 return;
             int prev_b = prev_a + 1;
-            bool intersects2 = IntrRay3Box3.Intersects(ref ray, ref boxes[prev_b], radius);
+            bool intersects2 = may_hit(ref ray, ref boxes[prev_b], radius);
             if (intersects2) {
                 find_closest_ray_intersction(ref ray, radius, ref nearestSegment, ref nearest_ray_t, 2 * bi + 1, prev_start, prev_layer);
             }
@@ -263,6 +263,15 @@ namespace g3
 
 
 
+
+
+        // Pruning must not be stricter than the segment test: a ray that touches the curve (distance equals radius,
+        // eg radius 0 at a vertex) can miss the flat or thin box by rounding, so the box test gets the rounding error of its terms.
+        static bool may_hit(ref Ray3d ray, ref Box3d box, double radius)
+        {
+            double scale = ray.Origin.Abs.MaxAbs + box.Center.Abs.MaxAbs + box.Extent.MaxAbs;
+            return IntrRay3Box3.Intersects(ref ray, ref box, radius + 64 * MathUtil.Epsilon * scale);
+        }
 
 
         // build tree of boxes as sequential array
