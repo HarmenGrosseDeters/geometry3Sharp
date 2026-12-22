@@ -267,16 +267,53 @@ namespace g3
             return true;
         }
 
-        // (CoverMesh) the centroid p of a piece of t, in the closed coplanar triangle ui, is on an edge of ui that the arrangement had to insert into t: it is
-        // inside the piece, so that part of the edge was left out, and the point is strictly inside a cover: the piece is not on the result's boundary
+        // (CoverMesh) per piece the edges of coplanar triangles that run through its centroid: they were left out of the piece, so the result does not change across them,
+        // but the winding number does. Null: none
+        List<Index2i>[] leftOutEdges;
+
+        // (CoverMesh) the centroid p of piece i, of triangle t, is in the closed coplanar triangle ui: whether a point next to p is in ui. The next point lies from p towards
+        // the piece's corner A and, much closer, towards B. The rays of the piece start on the same side of the edges that decide (front_crossings), so the winding numbers
+        // in front of the piece and behind it are those of one place
         [MethodImpl(JitHints.Optimize)]
-        bool on_left_out_edge(ExactMeshArrangement.InputTriangle t, int ui, ref ExactMeshArrangement.CentroidQuery p)
+        bool on_left_out_edge(int i, ExactMeshArrangement.OutputTriangle ot, ExactMeshArrangement.InputTriangle t, int ui, ref ExactMeshArrangement.CentroidQuery p)
         {
             Index3i c = arr.Triangles[ui].Corners;
-            for (int k = 0; k < 3; ++k)
-                if (arr.is_ghost_edge(ui, k) == false && arr.OrientCentroid(t, c[k], c[(k + 1) % 3], ref p) == 0)
-                    return true;
-            return false;
+            int s = 0;
+            bool inside = true;
+            for (int k = 0; k < 3; ++k) {
+                int a = c[k], b = c[(k + 1) % 3];
+                if (arr.is_ghost_edge(ui, k) || arr.OrientCentroid(t, a, b, ref p) != 0)
+                    continue;
+                if (s == 0) s = arr.Orient(t, c[0], c[1], c[2]);
+                int side = arr.Orient(t, a, b, ot.A);
+                if (side == 0) side = arr.Orient(t, a, b, ot.B);
+                inside &= side * s > 0;
+                (leftOutEdges[i] ?? (leftOutEdges[i] = new List<Index2i>())).Add(new Index2i(a, b));
+            }
+            return inside;
+        }
+
+        // the side of the point x (a corner, or a far point with W = 1) to the plane through the edge e and the normal of src
+        static int side_of_edge(ExactMeshArrangement.InputTriangle src, ExactPoint3 a, ExactPoint3 b, ExactPoint3 x)
+        {
+            BigInteger ex = b.X * a.W - a.X * b.W, ey = b.Y * a.W - a.Y * b.W, ez = b.Z * a.W - a.Z * b.W;
+            BigInteger rx = x.X * a.W - a.X * x.W, ry = x.Y * a.W - a.Y * x.W, rz = x.Z * a.W - a.Z * x.W;
+            BigInteger d = src.NX * (ey * rz - ez * ry) + src.NY * (ez * rx - ex * rz) + src.NZ * (ex * ry - ey * rx);
+            return d.Sign * a.W.Sign * b.W.Sign * a.W.Sign * x.W.Sign;
+        }
+
+        // the ray of piece i to the far point r starts, seen from the front, on the side of its left out edges that on_left_out_edge took
+        bool starts_beside_edges(int i, ExactMeshArrangement.InputTriangle src, ExactPoint3 r)
+        {
+            ExactMeshArrangement.OutputTriangle ot = arr.Output[i];
+            foreach (Index2i e in leftOutEdges[i]) {
+                ExactPoint3 a = arr.Exact(e.a), b = arr.Exact(e.b);
+                int side = side_of_edge(src, a, b, arr.Exact(ot.A));
+                if (side == 0) side = side_of_edge(src, a, b, arr.Exact(ot.B));
+                if (side_of_edge(src, a, b, r) != side)
+                    return false;
+            }
+            return true;
         }
 
         /// <summary>
@@ -356,6 +393,8 @@ namespace g3
                         frontSign = front.Sign;
                     }
                     if (frontSign <= 0)
+                        continue;
+                    if (i >= 0 && leftOutEdges != null && leftOutEdges[i] != null && starts_beside_edges(i, src, Rp) == false)
                         continue;
                 }
                 if (far == null)

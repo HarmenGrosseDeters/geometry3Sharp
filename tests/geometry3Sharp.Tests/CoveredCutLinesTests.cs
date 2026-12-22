@@ -27,13 +27,13 @@ namespace geometry3Sharp.Tests
 
         // kind 0: boxes with small integer corners (faces in one plane, edges and corners that touch); 1: the same turned together (planes that are equal only up
         // to rounding); 2: boxes turned at random; 3: a stack of boxes with one top plane
-        static DMesh3 Boxes(int kind, int seed, int count)
+        static DMesh3 Boxes(int kind, int seed, int count, int spread = 5)
         {
             var rnd = new Random(seed);
             var m = new DMesh3();
             var turned = new Quaterniond(new Vector3d(1, 2, 3).Normalized, 37.0);
             for (int i = 0; i < count; ++i) {
-                var min = new Vector3d(rnd.Next(5), rnd.Next(5), kind == 3 ? 0 : rnd.Next(5));
+                var min = new Vector3d(rnd.Next(spread), rnd.Next(spread), kind == 3 ? 0 : rnd.Next(spread));
                 var size = new Vector3d(1 + rnd.Next(4), 1 + rnd.Next(4), kind == 3 ? 3 : 1 + rnd.Next(4));
                 Quaterniond q = kind == 0 || kind == 3 ? Quaterniond.Identity : kind == 1 ? turned
                     : new Quaterniond(new Vector3d(rnd.NextDouble() + 0.1, rnd.NextDouble(), rnd.NextDouble()).Normalized, 360 * rnd.NextDouble());
@@ -42,9 +42,9 @@ namespace geometry3Sharp.Tests
             return m;
         }
 
-        static ExactMeshBoolean Union(DMesh3 m, bool covers, bool noFilters = false)
+        static ExactMeshBoolean Union(DMesh3 m, bool covers, bool noFilters = false, bool mayBeNegative = false)
         {
-            var op = new ExactMeshBoolean(m, new DMesh3(), ExactMeshBoolean.Operations.Union) { CoverMesh = covers ? m : null, DisableFilters = noFilters };
+            var op = new ExactMeshBoolean(m, new DMesh3(), ExactMeshBoolean.Operations.Union) { CoverMesh = covers ? m : null, CoversMayBeNegative = mayBeNegative, DisableFilters = noFilters };
             Assert.True(op.Compute(), op.Error);
             return op;
         }
@@ -92,6 +92,28 @@ namespace geometry3Sharp.Tests
             DMesh3 r = Union(m, true).Result;
             Assert.Equal("", MeshRobustRepair.NotCleanReason(r));
             Assert.Equal(27.0, Invariance.Volume(r), 12);
+        }
+
+        // one reversed box (winding number -1 inside): where it overlaps one other box the sum is 0, although that box covers; only boxes away from it may cover
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1)]
+        [InlineData(2)]
+        public void Union_WithANegativeComponent_CoversOnlyAwayFromIt(int kind)
+        {
+            int used = 0, near = 0;
+            for (int seed = 0; seed < 12; ++seed) {
+                DMesh3 m = Boxes(kind, seed, 12, spread: 9), reversed = Boxes(kind, 100 + seed, 1, spread: 9);
+                reversed.ReverseOrientation();
+                MeshEditor.Append(m, reversed);
+                ExactMeshBoolean complete = Union(m, false), covered = Union(m, true, mayBeNegative: true);
+                AssertSame(complete.Result, covered.Result, $"kind {kind} seed {seed}");
+                Assert.Equal(1, covered.Arrangement.CoversNotPositive);
+                Assert.Equal(13, covered.Arrangement.CoverComponents + 1 + covered.Arrangement.CoversNearNegative);
+                used += covered.Arrangement.CoverComponents;
+                near += covered.Arrangement.CoversNearNegative;
+            }
+            Assert.True(used > 0 && near > 0, $"{used} covers, {near} near the reversed box");
         }
 
         [Theory]

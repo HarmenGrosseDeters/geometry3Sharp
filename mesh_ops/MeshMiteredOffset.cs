@@ -196,8 +196,54 @@ namespace gs
         internal bool OutwardPreCheckFellBack;
         internal bool OutwardDirectPreCheckExit;
         internal bool NonPositivePolyhedronFallback;
-        /// <summary> prototype (#2363, docs/design/MITERED_COVERED_CUT_LINES.md): leave out the parts of the cut lines strictly inside an offset polyhedron </summary>
-        internal bool LeaveOutCoveredLines;
+        /// <summary> (tests) leave out the parts of the cut lines strictly inside an offset polyhedron (#2363, docs/design/MITERED_COVERED_CUT_LINES.md). The result is the same
+        /// without it; the pieces and the memory then grow with the third power of the number of polyhedra that overlap. The cell graph runs only without it. </summary>
+        internal bool LeaveOutCoveredLines = true;
+        /// <summary>
+        /// LeaveOutCoveredLines only where many polyhedra overlap: k planes that meet pairwise in a region cut it into about k^3 pieces, so the measure is the mean of k^3 over the
+        /// polyhedra, k the other polyhedra whose boxes meet a polyhedron's box. Below MinBoxOverlaps^3 finding the covered parts costs more than it saves (an offset by a small
+        /// distance has k about 15 to 25, from the polyhedra of the edges and vertices around); 0: always
+        /// </summary>
+        internal int MinBoxOverlaps = 30;
+        /// <summary> of the last Compute: the mean of k^3 (MinBoxOverlaps), and whether the covered parts were left out </summary>
+        internal double BoxOverlapsCubed;
+        internal bool UsedCoveredLines;
+
+        static double box_overlaps_cubed(DMesh3 polyhedra)
+        {
+            var root = new int[polyhedra.MaxVertexID];
+            for (int i = 0; i < root.Length; ++i) root[i] = i;
+            foreach (Index3i t in polyhedra.Triangles())
+                for (int k = 1; k < 3; ++k) {
+                    int a = ExactMeshArrangement.find_root(root, t[0]), b = ExactMeshArrangement.find_root(root, t[k]);
+                    if (a != b) root[Math.Max(a, b)] = Math.Min(a, b);
+                }
+            var index = new int[root.Length];
+            var boxes = new List<AxisAlignedBox3d>();
+            foreach (int v in polyhedra.VertexIndices()) {
+                int r = ExactMeshArrangement.find_root(root, v);        // (the smallest id: seen first)
+                if (r == v) {
+                    index[v] = boxes.Count;
+                    boxes.Add(AxisAlignedBox3d.Empty);
+                }
+                AxisAlignedBox3d box = boxes[index[r]];
+                box.Contain(polyhedra.GetVertex(v));
+                boxes[index[r]] = box;
+            }
+            if (boxes.Count == 0)
+                return 0;
+            var tree = new TriangleBoxTree(boxes);
+            var hits = new List<int>();
+            double sum = 0;
+            foreach (AxisAlignedBox3d box in boxes) {
+                hits.Clear();
+                tree.Query(box, hits);
+                double k = hits.Count - 1;
+                sum += k * k * k;
+            }
+            return sum / boxes.Count;
+        }
+
         /// <summary> (tests) called right after the Outward workMesh pre-check Compute() (eg to inject InsideOutUndecided &gt; 0). </summary>
         internal Action<ExactMeshBoolean> OutwardPreCheckHook;
 
@@ -1355,7 +1401,8 @@ namespace gs
             //      (skipping output assembly/rounding): refuse InsideOut directly, jump straight to self-overlap
             //      resolution on WindingOutsideZeroOne (avoiding a wasted two-mesh union), or if clean cancel across
             //      workMesh + combined into a single unwelded 2-cycle (keeping an empty second operand so nm = 2 keeps
-            //      the cell graph active). Any other pre-check failure (e.g. BudgetExceeded) falls back unchanged.
+            //      the cell graph active). A pre-check above MaxPieces refuses the offset (the boolean below
+            //      contains the input too); any other pre-check failure falls back unchanged.
             //    - Inward: keep workMesh as operand 0 of Difference(workMesh, cancelled) and cancel only within combined.
             //    - DoubleSided: cancel within combined alone (shared walls and opposite +/-n prism bottoms).
             bool usedSingleMeshOutward = false;
@@ -1389,6 +1436,11 @@ namespace gs
                     OutwardPreCheckHook?.Invoke(pre);
                     if (!preOk && pre.Status == ExactMeshBoolean.BooleanStatus.Cancelled) {
                         fail(OffsetStatus.Cancelled, "cancelled during input winding pre-check");
+                        return false;
+                    }
+                    if (!preOk && pre.Status == ExactMeshBoolean.BooleanStatus.BudgetExceeded) {
+                        OutwardPreCheckFellBack = true;
+                        fail_budget(pre);
                         return false;
                     }
                     bool workInsideOut = (pre.InsideOutCellsOfInput != null && pre.InsideOutCellsOfInput[0] > 0) || pre.InsideOutUndecided > 0;
@@ -1491,7 +1543,9 @@ namespace gs
             }
 
             CancelledTrianglePairs = cancelledPairs;
-            if (LeaveOutCoveredLines) {
+            BoxOverlapsCubed = LeaveOutCoveredLines ? box_overlaps_cubed(combined) : 0;
+            UsedCoveredLines = LeaveOutCoveredLines && BoxOverlapsCubed >= (double)MinBoxOverlaps * MinBoxOverlaps * MinBoxOverlaps;
+            if (UsedCoveredLines) {
                 bool inputChecked = true;
                 if (Mode == OffsetModes.Inward || (Mode == OffsetModes.Outward && usedSingleMeshOutward == false)) {
                     // (Outward in one mesh: checked above.) The boolean below no longer sees every cell of the input, so its winding numbers are checked alone
@@ -1499,6 +1553,10 @@ namespace gs
                     inputChecked = pre.Compute();
                     if (inputChecked == false && pre.Status == ExactMeshBoolean.BooleanStatus.Cancelled) {
                         fail(OffsetStatus.Cancelled, "cancelled during input winding pre-check");
+                        return false;
+                    }
+                    if (inputChecked == false && pre.Status == ExactMeshBoolean.BooleanStatus.BudgetExceeded) {
+                        fail_budget(pre);
                         return false;
                     }
                     if (inputChecked && (pre.InsideOutCellsOfInput[0] > 0 || pre.InsideOutUndecided > 0)) {
@@ -1540,9 +1598,7 @@ namespace gs
                 return false;
             }
             if (!booleanOk && booleanOp.Status == ExactMeshBoolean.BooleanStatus.BudgetExceeded) {
-                fail(OffsetStatus.BudgetExceeded, "the exact boolean of the offset polyhedra would have "
-                    + (booleanOp.Counts.TryGetValue("predicted_pieces", out long predicted) ? predicted.ToString(System.Globalization.CultureInfo.InvariantCulture) : "more")
-                    + " pieces, more than MaxPieces = " + MaxPieces.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                fail_budget(booleanOp);
                 return false;
             }
 
@@ -1589,6 +1645,14 @@ namespace gs
                 }
             }
             return true;
+        }
+
+        // the boolean of the offset polyhedra, or the check of the input alone, has more pieces than MaxPieces
+        void fail_budget(ExactMeshBoolean op)
+        {
+            fail(OffsetStatus.BudgetExceeded, "the exact boolean of the offset polyhedra would have "
+                + (op.Counts.TryGetValue("predicted_pieces", out long predicted) ? predicted.ToString(System.Globalization.CultureInfo.InvariantCulture) : "more")
+                + " pieces, more than MaxPieces = " + MaxPieces.ToString(System.Globalization.CultureInfo.InvariantCulture));
         }
 
         // the classification of the closed input alone: inside-out cells and winding numbers outside 0 and 1, no output
