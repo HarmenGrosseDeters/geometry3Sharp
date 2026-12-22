@@ -38,6 +38,7 @@ public static class Stage2Runner
             if (load.Error == RepairPipeline.EmptyMesh) rec.LeftOut = "empty";
             rec.NotPrintableReason = "load";
             rec.FailureSignature = "load:failed";
+            rec.ExceptionMessage = load.Error;
             rec.TotalSeconds = totalSw.Elapsed.TotalSeconds;
             return rec;
         }

@@ -24,13 +24,14 @@ return command switch
     "smoke" => RunProceduralSmoke(cfg, GetArg(args, "--out")),
     "run-stage1" => RunStage1(cfg, args),
     "run-stage2" => RunStage2(cfg, args),
+    "read-check" => RunReadCheck(args),
     "inscribed-canary" => RunInscribedCanary(cfg, args),
     _ => UnknownCommand(command)
 };
 
 static int UnknownCommand(string command)
 {
-    Console.Error.WriteLine($"Unknown command '{command}'. Supported: canary, smoke, run-stage1, run-stage2, inscribed-canary");
+    Console.Error.WriteLine($"Unknown command '{command}'. Supported: canary, smoke, run-stage1, run-stage2, read-check, inscribed-canary");
     return 2;
 }
 
@@ -233,6 +234,23 @@ static int RunStage2(PreregistrationConfig cfg, string[] args)
     }
 
     Console.WriteLine($"Done. Processed {processed} new models into {outPath}.");
+    return 0;
+}
+
+// one row per file: what the reader returned beside the faces written in the file (#3248)
+static int RunReadCheck(string[] args)
+{
+    string? sampleCsv = GetArg(args, "--sample"), meshesDir = GetArg(args, "--meshes"), outPath = GetArg(args, "--out");
+    if (string.IsNullOrEmpty(sampleCsv) || string.IsNullOrEmpty(meshesDir) || string.IsNullOrEmpty(outPath))
+    {
+        Console.Error.WriteLine("Usage: read-check --sample <sample.csv> --meshes <dir> --out <results.jsonl>");
+        return 2;
+    }
+    string[][] rows = File.ReadLines(sampleCsv).Skip(1).Select(l => l.Split(',')).Where(p => p.Length >= 3).ToArray();
+    var json = new System.Text.Json.JsonSerializerOptions { NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.AllowNamedFloatingPointLiterals };
+    File.WriteAllLines(outPath, rows.AsParallel().AsOrdered()
+        .Select(p => System.Text.Json.JsonSerializer.Serialize(ReadCheck.Run(p[0].Trim(), Path.Combine(meshesDir, Path.GetFileName(p[1].Trim()))), json)));
+    Console.WriteLine($"Checked {rows.Length} files.");
     return 0;
 }
 
