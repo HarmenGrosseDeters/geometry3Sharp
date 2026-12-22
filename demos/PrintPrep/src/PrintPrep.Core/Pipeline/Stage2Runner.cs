@@ -155,6 +155,7 @@ public static class Stage2Runner
             rec.PrintableWrapped = wrapped.Part != null;
             rec.NotPrintableWrappedReason = wrapped.Reason;
             rec.WrappedVisibleKept = wrapped.VisibleKept;
+            rec.WrappedVisibleKeptStrict = wrapped.VisibleKeptStrict;
             rec.WrapSeconds = sw.Elapsed.TotalSeconds;
             double extent = input.GetBounds().MaxDim;
             if (wrapped.Part == null && PrintableCheck.ReadSizeMm(extent) < WrapCorrection.SmallMm)
@@ -163,6 +164,7 @@ public static class Stage2Runner
                 rec.PrintableScaledWrapped = larger.Part != null;
                 rec.NotPrintableScaledWrappedReason = larger.Reason;
                 rec.ScaledWrappedVisibleKept = larger.VisibleKept;
+                rec.ScaledWrappedVisibleKeptStrict = larger.VisibleKeptStrict;
             }
             rec.WrapSeconds = sw.Elapsed.TotalSeconds;
         }, reason =>

@@ -26,7 +26,7 @@ public static class ThinWallCorrection
     /// the walls are the only thing that is wrong. Where the grown faces fold into each other (a mesh finer than the way they go), the whole part is
     /// offset instead, by what the 5 % thinnest walls miss.
     /// </summary>
-    public static Result? Try(DMesh3 input, DMesh3 part, PrintableCheck.Result asIs, string[]? ways = null)
+    public static Result? Try(DMesh3 input, DMesh3 part, PrintableCheck.Result asIs, string[]? ways = null, double mmPerUnit = 0)
     {
         if (asIs.Reason != "too_thin") return null;
         double unit = part.GetBounds().MaxDim / asIs.SizeMm, wall = PrintableCheck.MinWallMm * unit;
@@ -42,7 +42,7 @@ public static class ThinWallCorrection
                 if (why != "") reason = why;
                 continue;
             }
-            reason = PrintableCheck.Judge(input, thick).Reason;
+            reason = PrintableCheck.Judge(input, thick, mmPerUnit: mmPerUnit).Reason;
             if (reason == "") return new Result(thick, "", by);
         }
         return new Result(null, reason, "");

@@ -31,7 +31,7 @@ setup (SDK install): [docs/QA.md#5-local-setup](docs/QA.md#5-local-setup).
   on demand; PR and master CI exclude it): only for a check whose run is the check and takes more than 10 s, with the
   reason in the test (eg the exact reference path of the 2D mesher oracle); it must still finish in the job's time budget.
 - A new reader or input format is added to `ReaderFuzzTests`.
-- Licenses: implement from papers; port only from MIT / Apache / BSD sources, never from GPL code (CGAL,
+- Licenses: implement from papers; port only from MIT / Apache / BSD / zlib sources, never from GPL code (CGAL,
   parts of TetWild). List the sources in `docs/SOURCES.md`.
 - Do not commit mesh files (Thingi10K and other test meshes have their own licenses); generate test meshes
   procedurally.
@@ -129,7 +129,7 @@ new-tests-on-base, determinism) runs only while the PR has the label `full-ci`, 
 `bugfix`, best after it: setting `bugfix` later re-runs the full matrix, `bugfix` without `full-ci` and other labels start nothing). The merge rule: the
 commit status `full-ci` green on the final head (it covers all of these; for a PR of Markdown that no test reads `docs.yml`
 posts it); in a merge train (`tools/merge_train.py`, [docs/qa/ci-and-gates.md](docs/qa/ci-and-gates.md) 2.20): green on the batch head that contains the PR's final head. Master runs batched every 2 hours (skipped when only Markdown that no test reads changed, tools-only batches without
-the library suites; `tools/master_batch.py`; a red batch: `tools/master_bisect.py`), manual runs and tags run everything; a PR that changes only
+the library suites; `tools/master_batch.py`; a red batch: `tools/master_bisect.py`), manual runs (without batch) and tags run everything; a PR that changes only
 tools, benchmarks or docs the tests do not read skips the library suites (`tools/ci_scope.py`). net48 on a PR (owner 2026-12-03,
 cost audit, [ci-and-gates.md](docs/qa/ci-and-gates.md) 2.16) is one job `netstandard`: the net48 build of the test project, the
 net48 tests of the changed areas (the `--quick` selection) and a fixed platform set (formatting, locale, libm, casts,

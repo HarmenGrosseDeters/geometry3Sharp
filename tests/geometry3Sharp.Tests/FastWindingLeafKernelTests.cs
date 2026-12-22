@@ -169,7 +169,8 @@ namespace geometry3Sharp.Tests
         [Theory]
         [InlineData(2.0, 0)]
         [InlineData(2.0, 1)]
-        [InlineData(1.0, 1)]        // (below sqrt 3: the padded box test, the reference traversal)
+        [InlineData(1.5, 0)]        // (below sqrt 3: the padded box test, #2429; the beta of the dual contouring of the solidify)
+        [InlineData(1.0, 1)]
         [InlineData(1e10, 1)]       // (no expansion at all: every triangle summed exactly)
         public void LargeLeaves_PartialGroupFallback_EqualsReferencePath(double beta, int huge)
         {
@@ -192,6 +193,102 @@ namespace geometry3Sharp.Tests
                 tree.FastWindingForceScalar = true;
                 double r = tree.FastWindingNumber(p);
                 Assert.True(Same(v, r), $"beta {beta}, huge {huge}, at {p}: {v:R} vs reference path {r:R}");
+            }
+        }
+
+        // the neighbouring double above or below (Math.BitIncrement / BitDecrement are missing on net48)
+        static double NextDouble(double v, bool up)
+        {
+            if (v == 0)
+                return up ? double.Epsilon : -double.Epsilon;
+            return BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(v) + ((v > 0) == up ? 1 : -1));
+        }
+
+        // (#2429) below sqrt 3 the boxes are padded: a query on a face of a box, one step outside it, is inside the padded box only, so the
+        // flat traversal must pad as the reference path does. Beta also changes after the cache is built, across sqrt 3 both ways
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void BoxCorners_FlatPathEqualsReferencePath_AlsoAfterBetaChanges(string name)
+        {
+            Similarity s = Similarity.ByName(name);
+            DMesh3 m = Invariance.Transformed(Stack(3, 4), s);
+            var corners = new System.Collections.Generic.List<Vector3d>();
+            var boxes = new DMeshAABBTree3(m, true);
+            boxes.DoTraversal(new DMeshAABBTree3.TreeTraversal() {
+                NextBoxDF = (box, depth) => {
+                    for (int k = 0; k < 8; ++k) {
+                        Vector3d c = box.Corner(k), o = c - box.Center;
+                        corners.Add(c);
+                        corners.Add(new Vector3d(NextDouble(c.x, o.x > 0), c.y, c.z));
+                    }
+                    return true;
+                }
+            });
+            foreach (double atBuild in new[] { 1.0, 1.5, 2.0 }) {
+                var tree = new DMeshAABBTree3(m, true) { FWNBeta = atBuild };
+                tree.FastWindingNumber(Vector3d.Zero);
+                foreach (double beta in new[] { atBuild, 1.5, 2.0 }) {
+                    tree.FWNBeta = beta;
+                    foreach (Vector3d p in corners) {
+                        tree.FastWindingForceScalar = false;
+                        double v = tree.FastWindingNumber(p);
+                        tree.FastWindingForceScalar = true;
+                        double r = tree.FastWindingNumber(p);
+                        Assert.True(Same(v, r), $"{name}, beta {atBuild} then {beta}, at {p}: {v:R} vs reference path {r:R}");
+                    }
+                }
+            }
+        }
+
+        // (#2429) the bound traversal reads the same flat arrays: with boxes padded at build (beta below sqrt 3) it gives the value of
+        // FastWindingNumber and no bound
+        [Fact]
+        public void BoundAfterBetaRaised_ValueOfFastWindingNumber_NoBound()
+        {
+            DMesh3 m = Stack(3, 4);
+            var tree = new DMeshAABBTree3(m, true) { FWNBeta = 1.0 };
+            tree.FastWindingNumber(Vector3d.Zero);
+            tree.FWNBeta = 2.0;
+            tree.EnsureFastWindingBoundCache();
+            foreach (Vector3d p in Points(m, 200)) {
+                double v = tree.FastWindingNumberWithBound(p, 0.5, out double certified, out double bound);
+                Assert.True(Same(v, tree.FastWindingNumber(p)) && Same(v, certified), $"at {p}");
+                Assert.Equal(double.PositiveInfinity, bound);
+            }
+        }
+
+        [Fact]
+        public void BuildAgain_WindingCacheIsRebuilt()
+        {
+            DMesh3 m = Stack();
+            var tree = new DMeshAABBTree3(m, true);
+            Vector3d[] pts = Points(m, 300);
+            tree.FastWindingNumber(pts[0]);
+            tree.TopDownLeafMaxTriCount = 10;
+            tree.Build();
+            var fresh = new DMeshAABBTree3(m, false) { TopDownLeafMaxTriCount = 10 };
+            fresh.Build();
+            foreach (Vector3d p in pts)
+                Assert.True(Same(fresh.FastWindingNumber(p), tree.FastWindingNumber(p)), $"at {p}");
+        }
+
+        [Fact]
+        public void BuildAgain_BoundCacheIsRebuilt()
+        {
+            DMesh3 m = Stack();
+            var tree = new DMeshAABBTree3(m, true);
+            tree.EnsureFastWindingBoundCache();
+            tree.TopDownLeafMaxTriCount = 10;
+            tree.Build();
+            tree.EnsureFastWindingBoundCache();
+            var fresh = new DMeshAABBTree3(m, false) { TopDownLeafMaxTriCount = 10 };
+            fresh.Build();
+            fresh.EnsureFastWindingBoundCache();
+            foreach (Vector3d p in Points(m, 300)) {
+                double a = fresh.FastWindingNumberWithBound(p, 0.5, out double ca, out double ba);
+                double b = tree.FastWindingNumberWithBound(p, 0.5, out double cb, out double bb);
+                Assert.True(ba < double.PositiveInfinity, $"no bound at {p}");
+                Assert.True(Same(a, b) && Same(ca, cb) && Same(ba, bb), $"at {p}: bound {bb:R} vs fresh {ba:R}");
             }
         }
 

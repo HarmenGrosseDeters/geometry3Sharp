@@ -33,7 +33,7 @@ The rates are in the assessment of 2026-12-22 (project files) and partly on #178
 
 - NuGet: the ID `geometry3sharp` belongs to upstream, so it needs another ID or the upstream owner.
 - A fresh random sample for every later version, so that the numbers in the README stay true.
-- An import check for glTF and 3MF. So far only the 3D-print files were compared with another reader.
+- An import check for 3MF on a larger real sample. glb files are checked against a second reader (`end_to_end.py import`); for 3MF only single files were.
 
 ## 4. How a release would be made
 
