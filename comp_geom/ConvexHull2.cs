@@ -146,8 +146,14 @@ namespace g3
             int orientation = 0;
             if (queryType == QueryNumberType.QT_DOUBLE) {
                 orientation = ExactPredicates.Orient2d(work[i0], work[i1], work[i2]);
+                // the third extreme point is chosen by a rounded distance: it can be on the line while another point is not
+                for (int i = 0; orientation == 0 && i < mNumVertices; ++i) {
+                    orientation = ExactPredicates.Orient2d(work[i0], work[i1], work[i]);
+                    if (orientation != 0)
+                        i2 = i;
+                }
                 if (orientation == 0) {
-                    // the extreme points are exactly on one line
+                    // every point is exactly on the line of the first two
                     mDimension = 1;
                     mLineOrigin = mVertices[i0];
                     mLineDirection = info.mDirection0;
