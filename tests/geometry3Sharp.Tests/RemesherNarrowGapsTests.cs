@@ -1,0 +1,138 @@
+using System;
+using System.Linq;
+using gs;
+using g3;
+using Xunit;
+
+namespace geometry3Sharp.Tests
+{
+    /// <summary> Remesher.KeepNarrowGaps (#2229): smoothing in the tangent plane, collapses that do not bend the surface </summary>
+    public class RemesherNarrowGapsTests
+    {
+        static DMesh3 Sphere(double radius, bool cavity)
+        {
+            DMesh3 m = new Sphere3Generator_NormalizedCube() { Radius = radius, EdgeVertices = 10 }.Generate().MakeDMesh();
+            if (cavity) m.ReverseOrientation();
+            return m;
+        }
+
+        // a ball of radius 2 with a hollow of radius 1 and in it, at a distance of gap, a ball
+        static DMesh3 BallInHollow(double gap)
+        {
+            DMesh3 m = Sphere(2, false);
+            var edit = new MeshEditor(m);
+            edit.AppendMesh(Sphere(1, true)); edit.AppendMesh(Sphere(1 - gap, false));
+            return m;
+        }
+
+        static DMesh3 GridBox() => new GridBox3Generator() { Box = new Box3d(Vector3d.Zero, new Vector3d(1, 0.7, 0.5)) /* half sizes: volume 2.8 */, EdgeVertices = 9, NoSharedVertices = false }.Generate().MakeDMesh();
+
+        static DMesh3 Run(DMesh3 input, double edge, bool keep, int passes = 7, bool parallel = false, Action<Remesher> set = null)
+        {
+            var m = new DMesh3(input);
+            var r = new Remesher(m) { KeepNarrowGaps = keep, SmoothSpeedT = 0.5, EnableParallelSmooth = parallel, EnableParallelProjection = parallel };
+            r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
+            r.SetTargetEdgeLength(edge);
+            set?.Invoke(r);
+            for (int k = 0; k < passes; ++k) r.BasicRemeshPass();
+            return m;
+        }
+
+        static double Volume(DMesh3 m) => MeshMeasurements.VolumeArea(m, m.TriangleIndices(), m.GetVertex).x;
+
+        // of 2000 points in the middle of the gap, those that lie inside the result
+        static int Filled(DMesh3 m, double gap)
+        {
+            var tree = new DMeshAABBTree3(m, true);
+            tree.FastWindingNumber(Vector3d.Zero);
+            int filled = 0;
+            for (int k = 0; k < 2000; ++k) {
+                double z = 1 - (2 * k + 1) / 2000.0, a = k * 2.399963229728653, s = Math.Sqrt(1 - z * z);
+                if (tree.FastWindingNumber((1 - gap / 2) * new Vector3d(s * Math.Cos(a), s * Math.Sin(a), z)) > 0.5) filled++;
+            }
+            return filled;
+        }
+
+        // Guide claim: remeshing-and-deformation#remesher
+        [Fact]
+        public void DefaultIsOff() => Assert.False(new Remesher(new DMesh3()).KeepNarrowGaps);
+
+        // Guide claim: remeshing-and-deformation#remesher
+        [Theory]
+        [InlineData(0.05, 0.4)]
+        [InlineData(0.03, 0.3)]
+        public void NarrowGap_StaysOpen(double gap, double edge)
+        {
+            DMesh3 input = BallInHollow(gap), without = Run(input, edge, false), with = Run(input, edge, true);
+            Assert.Equal(0, Filled(input, gap));
+            int a = Filled(without, gap), b = Filled(with, gap);
+            Assert.True(b < 0.5 * a, $"{b} filled points, {a} without; {with.TriangleCount} triangles, {without.TriangleCount} without");
+            Assert.True(with.IsClosed() && with.Vertices().All(p => p.IsFinite));
+            Assert.Equal(new Index2i(2, 1), Remesher.ClosedComponentSigns(with));
+        }
+
+        // a box without constraints, projection and the quality guard (which refuses turns above 70 degrees): only KeepNarrowGaps protects its edges
+        [Fact]
+        public void Collapses_DoNotCutTheEdgesOfABox()
+        {
+            void OnlyCollapses(Remesher r) { r.MinTriangleQuality = 0; r.EnableFlips = r.EnableSplits = r.EnableSmoothing = false; r.SetProjectionTarget(null); }
+            DMesh3 input = GridBox(), without = Run(input, 0.4, false, 3, false, OnlyCollapses), with = Run(input, 0.4, true, 3, false, OnlyCollapses);
+            Assert.True(Volume(without) < 0.95 * 2.8);
+            Assert.Equal(2.8, Volume(with), 12);
+            Assert.True(with.TriangleCount < 0.5 * input.TriangleCount, $"{with.TriangleCount} of {input.TriangleCount}");
+            Assert.True(with.IsClosed() && with.CheckValidity(eFailMode: FailMode.ReturnOnly));
+            foreach (Vector3d p in with.Vertices())         // (a collapse keeps one of the two vertices)
+                Assert.Contains(input.Vertices(), q => q == p);
+        }
+
+        [Theory]
+        [InlineData(Remesher.SmoothTypes.Uniform)]
+        [InlineData(Remesher.SmoothTypes.Cotan)]
+        [InlineData(Remesher.SmoothTypes.MeanValue)]
+        public void Smoothing_StaysInTheTangentPlane(Remesher.SmoothTypes type)
+        {
+            void OnlySmoothing(Remesher r) { r.EnableFlips = r.EnableSplits = r.EnableCollapses = false; r.SmoothType = type; r.SetProjectionTarget(null); }
+            DMesh3 input = Sphere(1, false), without = Run(input, 0.4, false, 1, false, OnlySmoothing), with = Run(input, 0.4, true, 1, false, OnlySmoothing);
+            double moved = 0;
+            foreach (int v in input.VertexIndices()) {
+                Vector3d p = input.GetVertex(v), n = MeshNormals.QuickCompute(input, v), move = without.GetVertex(v) - p;
+                Assert.True((with.GetVertex(v) - (p + move - n.Dot(move) * n)).Length < 1e-14);
+                moved = Math.Max(moved, (with.GetVertex(v) - p).Length);
+            }
+            Assert.True(moved > 1e-4);
+            Assert.True(1 - Volume(with) / Volume(input) < 0.2 * (1 - Volume(without) / Volume(input)));
+        }
+
+        [Fact]
+        public void CustomSmoothF_IsUsedAsItIs()
+        {
+            void Shift(Remesher r) { r.EnableFlips = r.EnableSplits = r.EnableCollapses = false; r.SetProjectionTarget(null); r.CustomSmoothF = (m, v, t) => 0.5 * m.GetVertex(v); r.MinTriangleQuality = 0; r.PreventNormalFlips = false; }
+            Assert.Equal(Volume(Sphere(1, false)) / 8, Volume(Run(Sphere(1, false), 0.4, true, 1, false, Shift)), 12);
+        }
+
+        [Fact]
+        public void ParallelEqualsSerial_RepeatedRuns()
+        {
+            DMesh3 input = BallInHollow(0.05), a = Run(input, 0.3, true);
+            Assert.Equal("", Invariance.Difference(a, Run(input, 0.3, true)));
+            Assert.Equal("", Invariance.Difference(a, Run(input, 0.3, true, parallel: true)));
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void SameResultUnderSimilarity(string name)
+        {
+            Similarity s = Similarity.ByName(name);
+            DMesh3 input = BallInHollow(0.05), a = Run(input, 0.3, true);
+            DMesh3 b = Invariance.MappedBack(Run(Invariance.Transformed(input, s), s.ApplyLength(0.3), true), s);
+            if (s.IsExact) {
+                Assert.Equal("", Invariance.Difference(a, b));
+                return;
+            }
+            Assert.True(b.IsClosed() && Invariance.AllFinite(b));
+            Assert.InRange(b.TriangleCount, 0.95 * a.TriangleCount, 1.05 * a.TriangleCount);
+            Assert.InRange(Volume(b), 0.99 * Volume(a), 1.01 * Volume(a));
+            Assert.True(Filled(b, 0.05) <= Filled(Run(input, 0.3, false), 0.05), s.Name);
+        }
+    }
+}

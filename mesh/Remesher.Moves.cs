@@ -132,15 +132,7 @@ namespace g3 {
 
 
 		protected virtual void FullSmoothPass_InPlace(bool bParallel) {
-            Func<DMesh3, int, double, Vector3d> smoothFunc = MeshUtil.UniformSmooth;
-            if (CustomSmoothF != null) {
-                smoothFunc = CustomSmoothF;
-            } else {
-                if (SmoothType == SmoothTypes.MeanValue)
-                    smoothFunc = MeshUtil.MeanValueSmooth;
-                else if (SmoothType == SmoothTypes.Cotan)
-                    smoothFunc = MeshUtil.CotanSmooth;
-            }
+            Func<DMesh3, int, double, Vector3d> smoothFunc = smoothing_function();
 
             Action<int> smooth = (vID) => {
                 bool bModified = false;
@@ -164,15 +156,7 @@ namespace g3 {
         {
             InitializeVertexBufferForPass();
 
-            Func<DMesh3, int, double, Vector3d> smoothFunc = MeshUtil.UniformSmooth;
-            if (CustomSmoothF != null) {
-                smoothFunc = CustomSmoothF;
-            } else {
-                if (SmoothType == SmoothTypes.MeanValue)
-                    smoothFunc = MeshUtil.MeanValueSmooth;
-                else if (SmoothType == SmoothTypes.Cotan)
-                    smoothFunc = MeshUtil.CotanSmooth;
-            }
+            Func<DMesh3, int, double, Vector3d> smoothFunc = smoothing_function();
 
             Action<int> smooth = (vID) => {
                 bool bModified = false;
