@@ -29,7 +29,8 @@ class Local(unittest.TestCase):
         for cores, free, jobs in ((28, 64e9, 13), (28, 13e9, 8), (4, 14e9, 1), (8, 1e9, 1), (2, 64e9, 1), (28, None, 4), (None, 64e9, 1)):
             self.assertEqual(pc.default_jobs(cores, free), jobs, (cores, free))
         free = pc.free_memory()
-        self.assertTrue(free is None or 1e6 < free < 1e14, free)
+        if sys.platform in ("linux", "win32"):      # (the others do not tell)
+            self.assertTrue(free is not None and 1e6 < free < 1e14, free)
 
     def test_a_failed_case_is_tried_again_and_its_last_row_counts(self):
         tries, running, most = {}, set(), []
