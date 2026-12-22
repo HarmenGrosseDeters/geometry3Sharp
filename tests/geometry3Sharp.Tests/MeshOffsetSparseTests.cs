@@ -806,5 +806,24 @@ namespace geometry3Sharp.Tests
                 }
             }
         }
+
+        // insets just inside the largest inscribed radius: a part is left, so the proof grid must not call them Empty (the margin of
+        // the proof, and the recentred frame of an input far from the origin)
+        [Fact]
+        public void EmptyProof_JustInsideTheRadius_IsNotEmpty()
+        {
+            var o = new MeshOffset(CurvedSolids.Sphere(0.5, Vector3d.Zero, 7), -0.4879010187764191) { RelativeCellSize = 0.387, MaxRefinementNodes = 7841 };
+            o.Compute();
+            Assert.NotEqual(MeshOffset.Status.Empty, o.ResultStatus);
+        }
+
+        [Fact]
+        public void EmptyProof_FarFromTheOrigin_KeepsAPartThatIsLeft()
+        {
+            DMesh3 m = DegenerateFamilies.Box(new Vector3d(500000.25, 5700000.5, 100), new Vector3d(500001.25, 5700001.2, 100.5));
+            var o = new MeshOffset(m, -0.235) { RelativeCellSize = 0.25, MaxRefinementNodes = 20000 };
+            Assert.True(o.Compute(), o.ResultStatus.ToString());
+            Assert.True(o.Result.IsClosed() && o.Result.TriangleCount > 0);
+        }
     }
 }
