@@ -357,7 +357,7 @@ namespace gs
         /// <summary> the inputs that were repaired, with the method (empty if none) </summary>
         public List<SolidBooleanInputRepair> RepairedInputs = new List<SolidBooleanInputRepair>();
         /// <summary>
-        /// with RepairOnRefusal: the result was made from repaired copies and differs from the operation on the inputs as given (RepairResultError, SolidBooleanPipeline.RepairOnRefusalMaxResultError),
+        /// with RepairOnRefusal: the result was made from repaired copies and differs from the operation on the inputs as given (RepairResultError, SolidBooleanPipeline.RepairOnRefusalMaxResultError) or lost a part of them (RepairLostParts),
         /// or an input was open so wide that nobody can know the missing part (RepairOnRefusalMarkOpenShare), or the step
         /// Residue lost a part of an input so small that the rounding may move all its vertices to one point (RoundingRemoved, also without a repair): look at the result. Not a refusal
         /// </summary>

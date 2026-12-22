@@ -152,9 +152,15 @@ namespace gs
                 }, 1, serial);
                 if (cancel.IsCancellationRequested)
                     return -1;
+                // (a group whose own parts are lost is not counted once more)
+                var seen = new HashSet<List<int>>();
                 int count = 0;
-                foreach (bool b in lost)
-                    count += b ? 1 : 0;
+                for (int pass = 0; pass < 2; ++pass)
+                    for (int k = 0; k < lost.Length; ++k)
+                        if (lost[k] && pass == (parts[k].group.Parts.Count == 1 ? 0 : 1) && !parts[k].group.Parts.Exists(p => seen.Contains(p))) {
+                            count++;
+                            seen.UnionWith(parts[k].group.Parts);
+                        }
                 return count;
             }
 
@@ -188,14 +194,21 @@ namespace gs
                 Func<Vector3d, double> own = Winding(tris.Count == m.TriangleCount ? m : new DSubmesh3(m, tris).SubMesh);
                 var without = new List<Func<Vector3d, bool>>(inputs);
                 without[input] = p => Math.Abs(windings[input](p) - own(p)) >= 0.5;
-                int decides = 0, wrong = 0;
-                Func<double, bool> inside = w => Math.Abs(w) >= 0.5 && (!g.Single || Math.Abs(w - Math.Round(w)) <= 0.15);
-                for (int k = 0; k < samples; ++k)
-                    if (inside(own(pts[k])) && Expected(inputs, op, pts[k]) != Expected(without, op, pts[k])) {
+                int body = 0, decides = 0, wrong = 0;
+                // (in it: where its winding number is close to a whole number. Near an opening, and at an open sheet, nobody can say)
+                Func<double, bool> inside = w => Math.Abs(w) >= 0.5 && Math.Abs(w - Math.Round(w)) <= 0.15;
+                for (int k = 0; k < samples; ++k) {
+                    if (!inside(own(pts[k])))
+                        continue;
+                    body++;
+                    if (Expected(inputs, op, pts[k]) != Expected(without, op, pts[k])) {
                         decides++;
                         wrong += bad[k] ? 1 : 0;
                     }
-                return wrong >= 2 && 2 * wrong > decides;
+                }
+                // (one point alone: a part that is almost hidden, whose visible rest is as small as a repair may move a surface)
+                // (and where open sheets meet or bend, a wedge between them looks like a body; the solid of a group whose parts are open by themselves fills more of it)
+                return wrong >= 2 && 2 * wrong > decides && (g.Parts.Count == 1 ? 16 : 4) * body >= samples;
             }
 
             static Vector3d surfacePoint(DMesh3 m, List<int> tris, Random rnd)
@@ -266,7 +279,7 @@ namespace gs
                 if (singles)
                     foreach (Group g in open)
                         if (g.Triangles >= 4)
-                            groups.Add(new Group { Box = g.Box, Triangles = g.Triangles, Parts = g.Parts, Single = true });
+                            groups.Add(new Group { Box = g.Box, Triangles = g.Triangles, Parts = g.Parts });
                 foreach (Group g in Merged(open, MaxBoxTests))
                     if (g.Triangles >= 4 && !(singles && g.Parts.Count == 1))
                         groups.Add(g);
@@ -278,7 +291,6 @@ namespace gs
                 public AxisAlignedBox3d Box, Reach;      // (Reach: meets others; Box: gets the samples)
                 public int Triangles;
                 public List<List<int>> Parts = new List<List<int>>();
-                public bool Single;                      // (one open part: only points where its winding number is close to a whole number are in it)
             }
 
             // the boxes that meet joined into one. After maxTests tests the rest is taken as one group
