@@ -1,0 +1,366 @@
+#!/usr/bin/env python3
+"""Compares PrintPrep with other tools on the same files, with the same judge (#3248).
+
+  compare_tools.py run --cli <PrintPrep.Cli> --meshes <dir> --sets random=ID,ID;hard=ID,ID --out rows.jsonl [--tools a,b] [--timeout 300]
+  compare_tools.py report rows.jsonl
+  compare_tools.py tool <name> <input.obj> <result.obj>      (one tool on one file, used by `run` in a process of its own)
+
+GPL and AGPL tools (MeshFix, MeshLab, PrusaSlicer) are black boxes: installed as packages on a GitHub runner, run through their documented
+interface, never read. One tool runs at a time. Rows hold numbers and ids, never coordinates or messages of a tool.
+"""
+import argparse
+import json
+import os
+import re
+import resource
+import shutil
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+import zipfile
+
+OURS = {"printprep repair": "repair", "printprep wrap": "wrap", "printprep prepare": "prepare"}
+# what the two test cubes have to give, or the run is invalid: the repair closes the missing side, which the judge calls a large cap
+CANARY = {("broken cube", "printprep repair"): "large_cap"}
+OTHERS = ["meshfix", "meshfix all parts", "meshlab", "cgal wrap (meshlab)", "ftetwild", "trimesh"]
+SLICER = "prusaslicer"
+WALL_MM = 0.4
+WRAP_MM = (0.25, 0.21)     # alpha and offset: the same as PrintPrep's first skin
+
+
+# --- meshes ---------------------------------------------------------------------------------------------------------------------------------
+
+def read_obj(path):
+    import numpy as np
+    v, f = [], []
+    with open(path) as file:
+        for line in file:
+            p = line.split()
+            if p and p[0] == "v":
+                v.append([float(x) for x in p[1:4]])
+            elif p and p[0] == "f":
+                f.append([int(x.split("/")[0]) - 1 for x in p[1:4]])
+    return np.array(v, float).reshape(-1, 3), np.array(f, np.int32).reshape(-1, 3)
+
+
+def write_obj(path, v, f):
+    with open(path, "w") as file:
+        file.writelines("v %r %r %r\n" % tuple(map(float, p)) for p in v)
+        file.writelines("f %d %d %d\n" % (a + 1, b + 1, c + 1) for a, b, c in f)
+
+
+def write_stl(path, v, f):
+    import numpy as np
+    t = v[f]
+    n = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0])
+    length = np.linalg.norm(n, axis=1, keepdims=True)
+    rows = np.zeros(len(f), dtype=[("n", "<f4", 3), ("t", "<f4", (3, 3)), ("a", "<u2")])
+    rows["n"], rows["t"] = n / np.where(length > 0, length, 1), t
+    with open(path, "wb") as file:
+        file.write(b"\0" * 80 + np.uint32(len(f)).tobytes() + rows.tobytes())
+
+
+def mm_per_unit(v):
+    """As PrintableCheck.ReadSizeMm: an extent of 5 to 300 is mm, anything else is read as 100 mm."""
+    extent = float((v.max(0) - v.min(0)).max())
+    return 1.0 if 5 <= extent <= 300 else 100.0 / extent
+
+
+def boundary_of_tets(v, t):
+    """The surface of a tetrahedral mesh: the faces that only one tetrahedron has, turned outward."""
+    import numpy as np
+    t = np.asarray(t, np.int64)
+    volume = np.einsum("ij,ij->i", np.cross(v[t[:, 1]] - v[t[:, 0]], v[t[:, 2]] - v[t[:, 0]]), v[t[:, 3]] - v[t[:, 0]])
+    t = np.where(volume[:, None] < 0, t[:, [0, 2, 1, 3]], t)
+    faces = np.concatenate([t[:, [0, 2, 1]], t[:, [0, 1, 3]], t[:, [1, 2, 3]], t[:, [0, 3, 2]]])
+    _, first, count = np.unique(np.sort(faces, axis=1), axis=0, return_index=True, return_counts=True)
+    surface = faces[first[count == 1]]
+    used, index = np.unique(surface, return_inverse=True)
+    return v[used], index.reshape(-1, 3)
+
+
+# --- the tools ------------------------------------------------------------------------------------------------------------------------------
+
+def tool(name, source, target):
+    """Runs one tool; prints its own time without starting Python, reading and writing."""
+    v, f = read_obj(source)
+    if name.startswith("meshfix"):
+        import pymeshfix
+        start = time.perf_counter()
+        rv, rf = pymeshfix.clean_from_arrays(v, f, remove_smallest_components=name == "meshfix")
+    elif name in ("meshlab", "cgal wrap (meshlab)"):
+        import pymeshlab
+        ms = pymeshlab.MeshSet(verbose=False)
+        ms.add_mesh(pymeshlab.Mesh(v, f))
+        start = time.perf_counter()
+        if name == "meshlab":
+            for step, options in (("meshing_remove_duplicate_vertices", {}), ("meshing_remove_duplicate_faces", {}), ("meshing_remove_null_faces", {}),
+                                  ("meshing_repair_non_manifold_edges", {}), ("meshing_repair_non_manifold_vertices", {}),
+                                  ("meshing_close_holes", {"maxholesize": 1000000}), ("meshing_re_orient_faces_coherently", {})):
+                ms.apply_filter(step, **options)
+        else:
+            diagonal, unit = float(((v.max(0) - v.min(0)) ** 2).sum() ** 0.5), 1 / mm_per_unit(v)
+            ms.apply_filter("generate_alpha_wrap", alpha_fraction=WRAP_MM[0] * unit / diagonal, offset_fraction=WRAP_MM[1] * unit / diagonal)
+        rv, rf = ms.current_mesh().vertex_matrix(), ms.current_mesh().face_matrix()
+    elif name == "ftetwild":
+        import pytetwild
+        start = time.perf_counter()
+        rv, rf = boundary_of_tets(*pytetwild.tetrahedralize(v, f, quiet=True)[:2])
+    elif name == "trimesh":
+        import trimesh
+        start = time.perf_counter()
+        m = trimesh.Trimesh(v, f, process=True, validate=True)
+        trimesh.repair.fix_winding(m)
+        trimesh.repair.fill_holes(m)
+        trimesh.repair.fix_normals(m)
+        rv, rf = m.vertices, m.faces
+    else:
+        sys.exit(f"unknown tool {name}")
+    seconds = time.perf_counter() - start
+    if len(rf):
+        write_obj(target, rv, rf)
+    print("ROW " + json.dumps({"ok": len(rf) > 0, "seconds": seconds}))
+
+
+# --- the slicer -----------------------------------------------------------------------------------------------------------------------------
+
+def inside_rows(v, f, z, xs, ys):
+    """Which points (xs, ys) at height z are inside: winding number not 0, counted along x. Second result: rows where the file is open."""
+    import numpy as np
+    t = v[f]
+    up = t[:, :, 2] > z
+    cut = up.any(1) & ~up.all(1)
+    t, up = t[cut], up[cut]
+    winding = np.zeros((len(ys), len(xs)), np.int32)
+    ends = []
+    for tri, u in zip(t, up):
+        down_up = [None, None]
+        for i in range(3):
+            a, b = i, (i + 1) % 3
+            if u[a] != u[b]:
+                s = (z - tri[a, 2]) / (tri[b, 2] - tri[a, 2])
+                down_up[int(u[b])] = tri[a, :2] + s * (tri[b, :2] - tri[a, :2])
+        ends.append((*down_up[0], *down_up[1]))
+    total = np.zeros(len(ys), np.int32)
+    for x0, y0, x1, y1 in ends:
+        sign = 1 if y1 > y0 else -1
+        lo, hi = np.searchsorted(ys, (min(y0, y1), max(y0, y1)), side="left")
+        for j in range(lo, hi):
+            x = x0 + (ys[j] - y0) / (y1 - y0) * (x1 - x0)
+            winding[j, np.searchsorted(xs, x):] += sign
+            total[j] += sign
+    return winding != 0, total != 0
+
+
+def near_edge(mask, cells):
+    """Cells within `cells` of a change between inside and outside."""
+    import numpy as np
+    big = small = mask
+    for _ in range(cells):
+        p = np.pad(big, 1)
+        big = p[1:-1, 1:-1] | p[:-2, 1:-1] | p[2:, 1:-1] | p[1:-1, :-2] | p[1:-1, 2:]
+        p = np.pad(small, 1)
+        small = p[1:-1, 1:-1] & p[:-2, 1:-1] & p[2:, 1:-1] & p[1:-1, :-2] & p[1:-1, 2:]
+    return big & ~small
+
+
+def compare_layers(v, f, images, layer_mm, pixel_mm):
+    """Shares of the solid's volume that the layers miss and add, away from the outline by 2 pixels, and the worst layer. The best of the 8 orientations."""
+    import numpy as np
+    low, high = v.min(0), v.max(0)
+    turned = {k: [0.0] * 5 for k in range(8)}      # missing, extra, solid, worst layer, not decided because the file is open
+    boxes = [np.nonzero(m) for m in images]
+    filled = [b for b in boxes if len(b[0])]
+    if not filled:
+        return None
+    r0, r1 = min(b[0].min() for b in filled), max(b[0].max() for b in filled)
+    c0, c1 = min(b[1].min() for b in filled), max(b[1].max() for b in filled)
+    half = int(max(r1 - r0, c1 - c0) / 2 + 6)
+    mid_r, mid_c = (r0 + r1 + 1) // 2, (c0 + c1 + 1) // 2
+    off_r, off_c = (r0 + r1 + 1) / 2 - mid_r, (c0 + c1 + 1) / 2 - mid_c
+    centre = (low + high) / 2
+    grid = (np.arange(-half, half) + 0.5) * pixel_mm
+    for i, image in enumerate(images):
+        z = low[2] + (i + 0.5) * layer_mm
+        if z >= high[2]:
+            continue
+        crop = np.pad(image, half)[mid_r:mid_r + 2 * half, mid_c:mid_c + 2 * half]
+        for k in range(8):
+            m = np.rot90(crop, k % 4)
+            shift = [(off_r, off_c), (-off_c, off_r), (-off_r, -off_c), (off_c, -off_r)][k % 4]
+            if k >= 4:
+                m, shift = m[:, ::-1], (shift[0], -shift[1])
+            want, opened = inside_rows(v, f, z, centre[0] + grid - shift[1] * pixel_mm, centre[1] + grid - shift[0] * pixel_mm)
+            use = ~near_edge(want, 2) & ~opened[:, None]
+            missing, extra = (want & ~m & use).sum(), (m & ~want & use).sum()
+            t = turned[k]
+            t[0] += missing
+            t[1] += extra
+            t[2] += want.sum()
+            t[3] = max(t[3], (missing + extra) / max(want.sum(), 1))
+            t[4] += (want & opened[:, None]).sum()
+    best = min(turned.values(), key=lambda t: t[0] + t[1])
+    if not best[2]:
+        return None
+    return {"missing": float(best[0] / best[2]), "extra": float(best[1] / best[2]), "worst_layer": float(best[3]), "open": float(best[4] / best[2]), "layers": len(images)}
+
+
+def slicer(source, folder, timeout):
+    """PrusaSlicer's layers as pictures (its export for resin printers): they show which areas it takes for solid."""
+    import numpy as np
+    from PIL import Image
+    v, f = read_obj(source)
+    v = v * mm_per_unit(v)
+    extent = v.max(0) - v.min(0)
+    pixel = max(0.05, float(max(extent[:2])) / 400)
+    side = pixel * 480
+    layer = round(max(0.05, float(extent[2]) / 40), 4)
+    stl, out = os.path.join(folder, "in.stl"), os.path.join(folder, "out.sl1")
+    write_stl(stl, v, f)
+    command = ["prusa-slicer", "--export-sla", "--printer-technology", "SLA", "--display-width", f"{side:g}", "--display-height", f"{side:g}",
+               "--display-pixels-x", "480", "--display-pixels-y", "480", "--bed-shape", f"0x0,{side:g}x0,{side:g}x{side:g},0x{side:g}",
+               "--max-print-height", "400", "--layer-height", f"{layer:g}", "--initial-layer-height", f"{layer:g}", "--supports-enable=0", "--pad-enable=0",
+               "--elefant-foot-compensation", "0", "--faded-layers", "3", "-o", out, stl]
+    done = timed(command, timeout)
+    if not done["ok"] or not os.path.exists(out):
+        return {**done, "ok": False, "reason": done.get("reason") or "no layers"}
+    with zipfile.ZipFile(out) as z:
+        names = sorted(n for n in z.namelist() if n.endswith(".png") and "/" not in n)
+        images = [np.array(Image.open(z.open(n)).convert("L")) > 127 for n in names]
+    found = compare_layers(v, f, images, layer, pixel)
+    row = {**done, **(found or {})}
+    row["reason"] = "nothing sliced" if not found else "open file" if found["open"] > 0.01 else "missing" if found["missing"] > 0.01 else "extra" if found["extra"] > 0.01 else ""
+    return row
+
+
+# --- the run --------------------------------------------------------------------------------------------------------------------------------
+
+def timed(command, timeout):
+    before, start = resource.getrusage(resource.RUSAGE_CHILDREN), time.perf_counter()
+    try:
+        p = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "reason": "timeout", "wall": timeout}
+    after = resource.getrusage(resource.RUSAGE_CHILDREN)
+    row = {"ok": p.returncode == 0, "wall": time.perf_counter() - start, "cpu": after.ru_utime - before.ru_utime + after.ru_stime - before.ru_stime}
+    if p.returncode != 0:
+        row["reason"] = f"exit {p.returncode}"
+        last = re.findall(r"^(\w*(?:Error|Exception))\b", p.stderr, re.M)
+        if last:
+            row["reason"] += " " + last[-1]     # the kind of error, never its text
+    for line in p.stdout.splitlines():
+        if line.startswith(("ROW ", "{")):
+            row.update(json.loads(line.removeprefix("ROW ")))
+    row.setdefault("seconds", row["wall"])
+    return row
+
+
+def cube(path, broken):
+    """A cube of 20 mm; broken: one side is missing and a bar crosses it."""
+    import numpy as np
+    def box(lo, hi):
+        v = np.array([[(lo, hi)[(i >> a) & 1][a] for a in range(3)] for i in range(8)], float)
+        return v, np.array([[0, 2, 1], [1, 2, 3], [4, 5, 6], [5, 7, 6], [0, 1, 4], [1, 5, 4], [2, 6, 3], [3, 6, 7], [0, 4, 2], [2, 4, 6], [1, 3, 5], [3, 7, 5]])
+    v, f = box((0, 0, 0), (20, 20, 20))
+    if broken:
+        w, g = box((-5, 8, 8), (25, 12, 12))
+        v, f = np.concatenate([v, w]), np.concatenate([f[2:], g + 8])
+    write_obj(path, v, f)
+
+
+def run(a):
+    tools = a.tools.split(",") if a.tools else [*OURS, *OTHERS, SLICER]
+    cases = [("canary", "cube", None), ("canary", "broken cube", None)]
+    for part in a.sets.split(";"):
+        name, _, ids = part.partition("=")
+        cases += [(name, i, i) for i in ids.replace(" ", "").split(",") if i]
+    here = [sys.executable, os.path.abspath(__file__), "tool"]
+    with open(a.out, "w") as out:
+        for group, model, file_id in cases:
+            folder = tempfile.mkdtemp()
+            source, result = os.path.join(folder, "in.obj"), os.path.join(folder, "out.obj")
+            if file_id is None:
+                cube(source, model.startswith("broken"))
+            else:
+                mesh = next(os.path.join(a.meshes, n) for n in sorted(os.listdir(a.meshes)) if n.split(".")[0] == file_id)
+                subprocess.run([a.cli, "compare", "input", mesh, source], check=True, capture_output=True)
+            with open(source) as s:
+                triangles = sum(line.startswith("f ") for line in s)
+            for name in tools:
+                if os.path.exists(result):
+                    os.remove(result)
+                if name == SLICER:
+                    row = slicer(source, folder, a.timeout)
+                else:
+                    row = timed([a.cli, "compare", "run", OURS[name], source, result] if name in OURS else [*here, name, source, result], a.timeout)
+                    message = row.pop("note", "")
+                    if name == "printprep prepare":
+                        # judged inside, at the size and place it was brought to
+                        row["reason"] = row.get("reason") or ("" if row["ok"] else "refused")
+                        row["scaled"] = "Scaled up" in message
+                    elif row["ok"] and os.path.exists(result):
+                        judged = timed([a.cli, "compare", "judge", source, result], 900)
+                        row.update({k: judged[k] for k in ("Reason", "NotClean", "Triangles", "Kept", "KeptFine", "VisibleKept", "NearInput", "ThinArea") if k in judged})
+                        row["reason"] = row.pop("Reason", "not judged")
+                    else:
+                        row["reason"] = row.get("reason") or "no result"
+                row = {"set": group, "model": model, "triangles": triangles, "tool": name, **row}
+                out.write(json.dumps(row) + "\n")
+                out.flush()
+                print(group, model, name, row["reason"] or "printable", f"{row['seconds']:.2f} s" if "seconds" in row else "", flush=True)
+            shutil.rmtree(folder)
+
+
+def report(path):
+    with open(path) as file:
+        rows = [json.loads(line) for line in file]
+    print("Counts per tool. *Right shape*: closed, clean, and nothing lost or added (thin walls or surface hidden inside may be left). *Printable*: also thick enough, "
+          "surface hidden inside does not count. A *large cap* closes an open file with much surface that is not in it: right for a missing side, wrong for a sheet.\n")
+    for group in dict.fromkeys(r["set"] for r in rows):
+        mine = [r for r in rows if r["set"] == group]
+        print(f"### {group}: {len({r['model'] for r in mine})} files\n\n| tool | clean | right shape | closed with a large cap | printable | median s | slowest s | why not |\n|---|---:|---:|---:|---:|---:|---:|---|")
+        for name in dict.fromkeys(r["tool"] for r in mine if r["tool"] != SLICER):
+            t = [r for r in mine if r["tool"] == name]
+            bad = ("not_clean", "no result", "refused", "timeout", "not judged", "exit")
+            clean = [r for r in t if not r["reason"].startswith(bad)]
+            shape = [r for r in clean if r["reason"] in ("", "too_thin", "hidden_lost")]
+            capped = sum(r["reason"] == "large_cap" for r in clean)
+            why = {}
+            for r in t:
+                if r["reason"]:
+                    key = r["reason"] + (f" ({r['NotClean']})" if r.get("NotClean") else "")
+                    why[key] = why.get(key, 0) + 1
+            seconds = [r.get("seconds_warm", r.get("seconds", r["wall"])) for r in t]
+            print(f"| {name} | {len(clean)} | {len(shape)} | {capped} | {sum(r['reason'] in ('', 'hidden_lost') for r in t)} | {statistics.median(seconds):.2f} | {max(seconds):.1f} | "
+                  + ", ".join(f"{k} {n}" for k, n in sorted(why.items())) + " |")
+        s = [r for r in mine if r["tool"] == SLICER]
+        if s:
+            print(f"\n{SLICER}, layers against the solid (another kind of success: it repairs nothing and says nothing about thin walls): "
+                  f"{sum(r['reason'] == '' for r in s)} of {len(s)} right; median {statistics.median(r['wall'] for r in s):.1f} s, slowest {max(r['wall'] for r in s):.1f} s. "
+                  + "; ".join(f"{r['model']}: {r['reason']}" + (f" (missing {r['missing']:.1%}, extra {r['extra']:.1%}, open {r['open']:.1%})" if "missing" in r else "") for r in s if r["reason"]))
+        print()
+    canary = {(r["model"], r["tool"]): r["reason"] for r in rows if r["set"] == "canary"}
+    wrong = [k for k, v in canary.items() if (k[0] == "cube" or k[1] in OURS) and v != CANARY.get(k, "")]
+    print("Canaries: " + ("right" if canary and not wrong else f"WRONG {wrong}"))
+    return 0 if canary and not wrong else 1
+
+
+def main():
+    if len(sys.argv) == 5 and sys.argv[1] == "tool":
+        return tool(*sys.argv[2:])
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="command", required=True)
+    r = sub.add_parser("run")
+    for name in ("--cli", "--meshes", "--sets", "--out"):
+        r.add_argument(name, required=True)
+    r.add_argument("--tools", default="")
+    r.add_argument("--timeout", type=float, default=300)
+    sub.add_parser("report").add_argument("rows")
+    a = p.parse_args()
+    return run(a) if a.command == "run" else report(a.rows)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

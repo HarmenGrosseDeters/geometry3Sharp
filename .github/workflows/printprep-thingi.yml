@@ -22,13 +22,14 @@ on:
         description: 'Ref of the repository to check out and run'
         default: 'master'
       mode:
-        description: 'solid: repair and the printable verdict; stage2: also hollow, drain holes, toolpaths; stage1: repair, hollow, slices; read: only count what the reader returns against the file'
+        description: 'compare: other tools on the same files (input sets); solid: repair and the printable verdict; stage2: also hollow, drain holes, toolpaths; stage1: repair, hollow, slices; read: only count what the reader returns against the file'
         type: choice
         options:
           - solid
           - stage2
           - stage1
           - read
+          - compare
         default: 'stage2'
       count:
         description: 'Number of models of the sample (1 to 10000)'
@@ -46,6 +47,9 @@ on:
         default: '0'
       ids:
         description: 'Only these file IDs of the sample (comma separated; replaces count and first)'
+        default: ''
+      sets:
+        description: 'compare only: named groups of file IDs, e.g. random=1,2;hard=3,4 (the same IDs also in ids)'
         default: ''
       placement:
         description: 'Drain holes: on-material, or bounding-box-centre (the known-bad placement before #3248, comparison only)'
@@ -108,6 +112,8 @@ jobs:
           IDS: ${{ inputs.ids }}
           SHARDS: ${{ inputs.shards }}
           MAX_LAYERS: ${{ inputs.max_layers }}
+          MODE: ${{ inputs.mode }}
+          SETS: ${{ inputs.sets }}
         run: |
           python3 - <<'PY'
           import json, os, re, sys
@@ -119,6 +125,12 @@ jobs:
                   sys.exit(f"{name.lower()} must be {lo} to {hi}")
           if not re.fullmatch(r"[0-9a-f, ]{0,20000}", e["IDS"]):
               sys.exit("ids must be file IDs separated by commas")
+          if e["MODE"] == "compare":
+              if not re.fullmatch(r"[a-z]+=[0-9a-f,]+(;[a-z]+=[0-9a-f,]+)*", e["SETS"]):
+                  sys.exit("sets must be name=ID,ID;name=ID")
+              ids = [i for part in e["SETS"].split(";") for i in part.partition("=")[2].split(",")]
+              if set(ids) != set(e["IDS"].replace(" ", "").split(",")):
+                  sys.exit("ids must name the same files as sets")
           check_int("COUNT", 1, 10000)
           check_int("FIRST", 0, 9999)
           check_int("SHARDS", 1, 16)
@@ -129,6 +141,7 @@ jobs:
 
   measure:
     needs: plan
+    if: inputs.mode != 'compare'
     runs-on: ubuntu-latest
     timeout-minutes: 120
     strategy:
@@ -202,9 +215,61 @@ jobs:
             ${{ runner.temp }}/rows-${{ matrix.shard }}.jsonl
             ${{ runner.temp }}/env.txt
 
+  # Other tools on the same files, one after the other on one runner, judged by PrintPrep's judge (demos/PrintPrep/tools/compare_tools.py).
+  # MeshFix, MeshLab with CGAL's alpha wrap, and PrusaSlicer are GPL / AGPL: installed as packages and run as black boxes, never read, nothing of
+  # them or of their meshes is kept. fTetWild is MPL-2.0, trimesh MIT.
+  compare:
+    needs: plan
+    if: inputs.mode == 'compare'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install the tools (packages only)
+        run: |
+          python3 -m pip install -q numpy pillow scipy networkx pymeshfix pymeshlab pytetwild trimesh
+          sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends prusa-slicer libopengl0 libgl1 > /dev/null
+          dotnet build demos/PrintPrep/src/PrintPrep.Cli/PrintPrep.Cli.csproj -c Release
+          { git rev-parse HEAD; nproc; grep -m1 'model name' /proc/cpuinfo; dotnet --version
+            python3 -m pip list --format=freeze | grep -iE '^(numpy|pymeshfix|pymeshlab|pytetwild|trimesh)=='; dpkg-query -W prusa-slicer; } | tee "$RUNNER_TEMP/env.txt"
+      - name: Fetch the meshes (Hugging Face, outside repository, never uploaded)
+        env:
+          IDS: ${{ inputs.ids }}
+          SAMPLE: ${{ inputs.sample }}
+        run: |
+          python3 demos/PrintPrep/tools/fetch_thingi10k.py --sample-csv "demos/PrintPrep/data/$SAMPLE" --ids "$IDS" --count 100000 \
+            --out-dir "$RUNNER_TEMP/meshes" --write-shard-csv "$RUNNER_TEMP/shard.csv"
+      - name: Run every tool on every file
+        env:
+          SETS: ${{ inputs.sets }}
+        run: |
+          python3 demos/PrintPrep/tools/compare_tools.py run --cli demos/PrintPrep/src/PrintPrep.Cli/bin/Release/net10.0/PrintPrep.Cli \
+            --meshes "$RUNNER_TEMP/meshes" --sets "$SETS" --out "$RUNNER_TEMP/compare.jsonl"
+      - name: Report (fails if a canary is wrong)
+        run: |
+          set -o pipefail
+          python3 demos/PrintPrep/tools/compare_tools.py report "$RUNNER_TEMP/compare.jsonl" | tee "$RUNNER_TEMP/compare.md" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: printprep-compare
+          path: |
+            ${{ runner.temp }}/compare.jsonl
+            ${{ runner.temp }}/compare.md
+            ${{ runner.temp }}/env.txt
+
   report:
     needs: [plan, measure]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && github.repository == 'harmengrossedeters/geometry3Sharp' }}
+    if: ${{ inputs.mode != 'compare' && !cancelled() && needs.plan.result == 'success' && github.repository == 'harmengrossedeters/geometry3Sharp' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
