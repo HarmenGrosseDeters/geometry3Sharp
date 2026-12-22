@@ -115,9 +115,9 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
-      - uses: actions/checkout@v4      # (run branch: the same library without PR 3303, for the paths *_old)
+      - uses: actions/checkout@v4      # (run branch: PR 3404 alone, for the paths *_old)
         with:
-          ref: 67822725cb34592abe43f0434542e85a55fd6da6
+          ref: b83f6a3c5af3880c248dc37c68892bc59ca2656d
           path: old
           persist-credentials: false
       - name: The other build outside of this checkout
