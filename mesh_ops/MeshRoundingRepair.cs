@@ -1099,7 +1099,7 @@ namespace g3
         bool apply()
         {
             ZeroAreaLockedFlips = 0; ZeroLengthEdgesMerged = 0; FoldEditsRejected = 0;
-            Collapses = Flips = Moves = Zips = StripZips = VertexRemovals = RemovedComponents = RemovedTriangles = KeptWhenEmptied = 0;
+            Collapses = Flips = Moves = Zips = StripZips = FlipChains = VertexRemovals = RemovedComponents = RemovedTriangles = KeptWhenEmptied = 0;
             EarlyRemovedAllDoomed = false;
             LastFullSearchHubs = LastFullSearchStarsAllPairs = 0;
             FastFlaggedInvertedCalls = 0;
@@ -1402,6 +1402,9 @@ namespace g3
                 // checked in commit_drift)
                 joint_stage(ref pairs, ref bad);
             }
+            // and by chains of flips (#2641): a cap whose flip gives another cap goes on to the next edge
+            if (NoFlipChainsOnThisThread == false && MaxPasses > 0 && SearchWithoutPasses == false && bad.Count > 0)
+                chain_stage(ref pairs, ref bad);
             // and by the removal of a corner of valence 3, where its three triangles are nearly one (#2979): no contraction of the needle is within
             // the bound if all its edges are longer, but the surface hardly moves
             if (NoCornerRemovalOnThisThread == false && MaxPasses > 0 && SearchWithoutPasses == false && bad.Count > 0)
@@ -5918,6 +5921,37 @@ namespace g3
             return true;
         }
 
+        // takes the triangles of removed out and puts those of added in: their ids, or null (and the mesh as it was) if one cannot be added
+        List<int> replace_triangles()
+        {
+            var old = new List<Index3i>();
+            var references = save_references(removed);
+            foreach (int t in removed) {
+                old.Add(Mesh.GetTriangle(t));
+                remove_triangle(t);
+            }
+            var tids = new List<int>();
+            foreach (Index3i t in added) {
+                int tid = Mesh.AppendTriangle(t.a, t.b, t.c);
+                if (tid < 0) {
+                    // (not expected: the checks above keep the mesh manifold) undone, the old triangles with their
+                    // references
+                    foreach (int u in tids)
+                        remove_triangle(u);
+                    for (int j = 0; j < old.Count; ++j) {
+                        int back = Mesh.AppendTriangle(old[j].a, old[j].b, old[j].c);
+                        mark_dirty(back);
+                        if (back >= 0)
+                            restore_reference(back, references[j]);
+                    }
+                    return null;
+                }
+                tids.Add(tid);
+                mark_dirty(tid);
+            }
+            return tids;
+        }
+
         // the triangle across edge (u, v) from t, or -1
         int across(int t, int u, int v)
         {
@@ -5983,31 +6017,9 @@ namespace g3
             double surface = 2 * Math.Max(segment_distance(pos(c), pa, pos(b)), segment_distance(pos(d), pa, pos(b)));
             if (improves(0, surface, true) == false)
                 return false;
-            var old = new List<Index3i>();
-            var references = save_references(removed);
-            foreach (int t in removed) {
-                old.Add(Mesh.GetTriangle(t));
-                remove_triangle(t);
-            }
-            var tids = new List<int>();
-            foreach (Index3i t in added) {
-                int tid = Mesh.AppendTriangle(t.a, t.b, t.c);
-                if (tid < 0) {
-                    // (not expected: the checks above keep the mesh manifold) undone, the old triangles with their
-                    // references
-                    foreach (int u in tids)
-                        remove_triangle(u);
-                    for (int j = 0; j < old.Count; ++j) {
-                        int back = Mesh.AppendTriangle(old[j].a, old[j].b, old[j].c);
-                        mark_dirty(back);
-                        if (back >= 0)
-                            restore_reference(back, references[j]);
-                    }
-                    return false;
-                }
-                tids.Add(tid);
-                mark_dirty(tid);
-            }
+            List<int> tids = replace_triangles();
+            if (tids == null)
+                return false;
             touched.Add(c); touched.Add(d);
             addedIds.AddRange(tids);
             commit_drift();
