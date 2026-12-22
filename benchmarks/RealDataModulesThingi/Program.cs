@@ -386,6 +386,7 @@ static partial class Program
             var d = new BiharmonicMeshDeformer(mesh);
             var r = d.Compute(h);
             row["ms_biharmonic"] = sw.ElapsedMilliseconds;
+            row["bh_size"] = (string)typeof(BiharmonicMeshDeformer).GetField("DiagSize", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static).GetValue(null);
             lastBiharmonicPath = d.LastSolvePath.ToString();
             return (r.Status.ToString(), r.Mesh, double.NaN, r.Iterations);
         }

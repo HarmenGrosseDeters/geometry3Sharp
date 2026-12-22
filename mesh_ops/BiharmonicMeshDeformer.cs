@@ -66,6 +66,7 @@ namespace g3
         internal const long QrWorkPerContribution = 40;
         internal SolvePath LastSolvePath { get; private set; }
         internal long LastQrWork { get; private set; }
+        internal static string DiagSize = "";      // lab
 
         public BiharmonicMeshDeformer(DMesh3 mesh) { Mesh = mesh; }
 
@@ -2248,6 +2249,7 @@ namespace g3
                 // an input admitted only by the scaled assembly bound also has its factor bounded
                 if (contributions > Options.MaxMatrixContributions) chol.MaxFactorValues = ScaledFactorCeiling;
                 bool cholFactorized = !qOverflow && chol.Factorize();
+                DiagSize = $"contributions={contributions} factor={chol.FactorValueCount} nnzL={chol.FactorNonZeros}";
                 if (chol.FactorTooLarge) {
                     result.Status = Status.ResourceLimit;
                     result.RequiredMatrixContributions = contributions;
