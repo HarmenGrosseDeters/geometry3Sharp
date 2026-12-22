@@ -316,13 +316,14 @@ One pass of `CheckedPasses` (`Remesher.CheckedPass.cs`; a subclass has the guard
 S = copy of mesh and constraints;  region = empty
 for attempt = 0, 1, ...:
     run the pass: attempt 0 without the guard, 1 to 5 with the guard for triangles that meet region, 6 with the guard everywhere
+    if the pass turned a part inside out (M4 undid it): attempt 6 next
     P = crossing pairs of the whole mesh (exact)
     if P is empty: if no closed part is on another side of another one: keep the pass, else attempt 6;  after attempt 6 with P not empty or a part on another side: keep S
     region += boxes of the pairs in P, expanded by attempt / 2 + 3 / 4 edge lengths;  restore S
 ```
 What the test at the end of a pass does not see: it finds every crossing that is left, but not a passage that leaves none. The guard everywhere has the same limit, because it tests the end positions of the moves. Of these passages two are found: a closed part that turned inside out (M4), and one that is now on another side of a closed part (`ShellNesting`). Not found are two parts beside each other that swap places, an open sheet that passes completely through something, and a strand whose middle passes another strand while its ends stay, so linked rings can come apart. In 64 tries with hooked bars the last one did not happen (review of #3391).
 
-`ShellNesting` takes one point of each closed part and counts the signed crossings of one ray per part, with exact signs, in a box tree of the whole mesh. The point must not be on another part: parts can touch at a shared vertex, so a vertex of its own is used, or else the middle of a triangle. `GuardRegion` is a tree over the boxes, so a box as large as the mesh costs no more than a small one. The region starts empty in each pass: kept over the passes it was slower, because the crossings appear at new places.
+`ShellNesting` finds the pairs of closed parts whose boxes lie in each other (a sweep along the axis with the fewest overlaps), then takes one point of the inner part and counts the signed crossings of a ray with the outer one, with exact signs, in a box tree of that part. So parts in a row or a plate cost no rays, and one shell around them costs one short query per part. The point must not be on another part: parts can touch at a shared vertex, so a vertex of its own is used, or else the middle of a triangle. `GuardRegion` is a tree over the boxes, so a box as large as the mesh costs no more than a small one. The region starts empty in each pass: kept over the passes it was slower, because the crossings appear at new places.
 
 `GuardWork` counts every `pair_intersects` call (float filter and exact test) in edge operations, not in M2 and M3. On `RerunBudgetExceeded` the intersecting `r` stays in the mesh `[code]`.
 

@@ -462,6 +462,76 @@ namespace geometry3Sharp.Tests
             Assert.True(ms < 3000, $"{ms} ms for {m.TriangleCount} triangles");
         }
 
+        // in the box of the tube, but in its hole: the ray crosses the wall inwards and outwards
+        [Fact]
+        public void ShellNesting_PartInTheHoleOfATube_IsNotInside()
+        {
+            DMesh3 tube = RemesherSafePresetTests.Tube(16, 4, 1, 0.2, 3);
+            Assert.Equal(0, ShellNesting.Of(Join(tube, Sphere(new Vector3d(0, 0, 1.4), 0.3))).PairCount);
+            Assert.Equal(1, ShellNesting.Of(Join(tube, Sphere(new Vector3d(0.9, 0, 1.4), 0.03))).PairCount);
+            Assert.Equal(1, ShellNesting.Of(Join(tube, Sphere(new Vector3d(-0.9, 0, 1.4), 0.03), Sphere(new Vector3d(0, 0, 1.4), 0.3))).PairCount);
+        }
+
+        // an inner part that touches three faces of the outer one: both boxes start at the same place on every axis, in either order of the parts
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void ShellNesting_BoxesThatStartAtTheSamePlace(bool innerFirst)
+        {
+            DMesh3 outer = new GridBox3Generator { Box = new Box3d(new Vector3d(2, 2, 2), new Vector3d(2, 2, 2)), EdgeVertices = 3, NoSharedVertices = false }.Generate().MakeDMesh();
+            var inner = new DMesh3();
+            int a = inner.AppendVertex(new Vector3d(1, 1.25, 1.5)), b = inner.AppendVertex(new Vector3d(0, 1, 1)), c = inner.AppendVertex(new Vector3d(1, 0, 1)), d = inner.AppendVertex(new Vector3d(1, 1, 0));
+            inner.AppendTriangle(a, c, b); inner.AppendTriangle(a, b, d); inner.AppendTriangle(b, c, d); inner.AppendTriangle(c, a, d);
+            DMesh3 m = innerFirst ? Join(inner, outer) : Join(outer, inner);
+            Assert.Equal(1, ShellNesting.Of(m).PairCount);
+        }
+
+        // no part lies in another one, or each only in its own: rays and box pairs must not go through all parts of the row, plate or grid
+        [Theory]
+        [InlineData("row x", false)]
+        [InlineData("row y", false)]
+        [InlineData("plate", false)]
+        [InlineData("row x", true)]
+        [InlineData("row x in one shell", false)]
+        public void ShellNesting_ManySeparateParts_CostsAboutACrossingTest(string name, bool nested)
+        {
+            const int n = 3000;
+            var parts = new List<DMesh3>();
+            if (name.EndsWith("shell")) {
+                DMesh3 shell = Sphere(Vector3d.Zero, 1);
+                foreach (int v in shell.VertexIndices().ToArray()) { Vector3d q = shell.GetVertex(v); shell.SetVertex(v, new Vector3d((q.x + 0.5) * 3 * n, 4 * q.y, 4 * q.z)); }
+                parts.Add(shell);
+            }
+            for (int i = 0; i < n; ++i) {
+                Vector3d c = name == "plate" ? new Vector3d(3 * (i % 60), 3 * (i / 60), 0) : name == "row y" ? new Vector3d(0, 3 * i, 0) : new Vector3d(3 * i, 0, 0);
+                parts.Add(Sphere(c, 1, 3));
+                if (nested) parts.Add(Sphere(c, 0.3, 3));
+            }
+            DMesh3 m = Join(parts.ToArray());
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            ShellNesting nesting = ShellNesting.Of(m);
+            double ms = sw.Elapsed.TotalMilliseconds;
+            Assert.Equal(nested || name.EndsWith("shell") ? n : 0, nesting.PairCount);
+            Assert.True(ms < 1500, $"{ms} ms for {m.TriangleCount} triangles");
+        }
+
+        // a pass that turns a thin part inside out is undone and leaves no crossing: that is no finished pass, or all later ones do nothing either
+        [Fact]
+        public void PassUndoneAsInverting_IsRepeatedWithTheGuard()
+        {
+            DMesh3 input = RemesherSafePresetTests.Tube(16, 4, 1, 0.03, 3), m = new DMesh3(input);
+            Remesher used = null;
+            GuardedRemeshStatus status = GuardedRemesh.Run(m, c => {
+                used = new Remesher(c) { SmoothSpeedT = 0.5 };
+                used.SetProjectionTarget(MeshProjectionTarget.Auto(input));
+                used.SetTargetEdgeLength(0.8);
+                return used;
+            }, r => { for (int k = 0; k < 20; ++k) r.BasicRemeshPass(); });
+            Assert.Equal(GuardedRemeshStatus.GuardedRerun, status);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(m));
+            Assert.True(used.InvertingPassesRejected == 0 && used.PassesFullyGuarded > 0, $"{used.InvertingPassesRejected} undone, {used.PassesFullyGuarded} guarded");
+        }
+
         // the caller moves the part out of the hollow between two passes: the next pass compares with that, not with the state after the pass before
         [Fact]
         public void PartMovedByTheCallerBetweenPasses_IsTheNewState()
