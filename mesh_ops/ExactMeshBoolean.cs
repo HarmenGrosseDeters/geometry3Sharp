@@ -739,6 +739,8 @@ namespace g3
         // -1 for a mesh with exact winding numbers, -2 for an open mesh with AntipodalMaxTriangles triangles or more (not
         // counted: it goes to fast winding numbers whatever its boundary)
         internal int[] OpenBoundarySegments;
+        static double CensusDist(DMeshAABBTree3 t, Vector3d v) { int id = t.FindNearestTriangle(v); return MeshQueries.TriangleDistance(t.Mesh, id, v).DistanceSquared is double q ? Math.Sqrt(q) : 0; }
+        public static string Census = ""; public static DMesh3 CensusMesh; public static double CensusD; // (probe only)
         // for tests and benchmarks: keep, per arrangement piece (Arrangement.Output), the thresholded winding numbers of the
         // open meshes in front of it (pairs mesh, value; null for a piece that is not a representative), in
         // OpenWindingPerPiece after Compute
@@ -1400,6 +1402,30 @@ namespace g3
             bool[] keep, flip;
             windingSides = windingExactSides = 0;
             classify(out keep, out flip);
+            if (Environment.GetEnvironmentVariable("CENSUS") != null || Environment.GetEnvironmentVariable("ORA2W") != null) { // (probe only) census
+                int T = arr.CoverFirstP < 0 ? arr.Triangles.Count : arr.CoverFirstP; var pc = new int[T]; var kc = new int[T];
+                for (int i = 0; i < arr.Output.Count; ++i) { int q = arr.Output[i].Source; pc[q]++; if (keep[i]) kc[q]++; }
+                string wf = Environment.GetEnvironmentVariable("ORA2W"); if (wf != null) { var ub = new byte[T]; for (int t = 0; t < T; ++t) ub[t] = (byte)(kc[t] > 0 ? 1 : 0); System.IO.File.WriteAllBytes(wf, ub); }
+                if (Environment.GetEnvironmentVariable("CENSUS") == "1") {
+                var tree = new DMeshAABBTree3(CensusMesh, true); double dd = CensusD;
+                Func<Vector3d, double> dist = v => CensusDist(tree, v) / dd;
+                var hv = new double[T, 4];
+                gParallel.ForRange(T, t => { var U = arr.Triangles[t]; Vector3d a = arr.PointToVector(U.Corners[0]), b = arr.PointToVector(U.Corners[1]), c = arr.PointToVector(U.Corners[2]);
+                    hv[t, 0] = dist(a); hv[t, 1] = dist(b); hv[t, 2] = dist(c); hv[t, 3] = dist((a + b + c) / 3); });
+                // classes of hosts: outer (all corners at least 0.99 d from the input), wall (else)
+                var nm = new[] { "outer", "wall" }; var cs = new long[2, 12];
+                for (int t = 0; t < T; ++t) {
+                    int k = hv[t, 0] >= 0.99 && hv[t, 1] >= 0.99 && hv[t, 2] >= 0.99 ? 0 : 1; if (hv[t,0] > 0.5 && hv[t,1] > 0.5 && hv[t,2] > 0.5) k = hv[t, 3] > 0.5 ? 0 : k;
+                    cs[k, 0]++; if (pc[t] == 0) cs[k, 1]++; else if (kc[t] == 0) { cs[k, 2]++; cs[k, 3] += pc[t]; } else { cs[k, 4]++; cs[k, 5] += kc[t]; cs[k, 6] += pc[t] - kc[t]; }
+                }
+                long[] h = new long[12]; var lk = new object();
+                gParallel.ForRange(arr.Output.Count, i => { if (keep[i]) return; var o = arr.Output[i]; Vector3d a = arr.PointToVector(o.A), b = arr.PointToVector(o.B), c = arr.PointToVector(o.C);
+                    double m = Math.Max(Math.Max(dist(a), dist(b)), Math.Max(dist(c), dist((a + b + c) / 3))); int z = m < 0.5 ? 0 : m < 0.8 ? 1 : m < 0.9 ? 2 : m < 0.95 ? 3 : m < 0.99 ? 4 : m < 0.999 ? 5 : m < 1 - 1e-6 ? 6 : m < 1 + 1e-6 ? 7 : 8; System.Threading.Interlocked.Increment(ref h[z]); });
+                Census = "";
+                for (int k = 0; k < 2; ++k) Census += $" [{nm[k]}: hosts={cs[k,0]} noPiece={cs[k,1]} lostHosts={cs[k,2]} theirPieces={cs[k,3]} usefulHosts={cs[k,4]} kept={cs[k,5]} lostOnThem={cs[k,6]}]";
+                Census += " lost pieces by max distance/d <.5 <.8 <.9 <.95 <.99 <.999 <1 =1 >1: " + string.Join(",", h);
+                }
+            }
             if (SheetReason != SheetRefusal.None) {
                 Result = null;
                 return fail(BooleanStatus.SheetRefused, SheetError);

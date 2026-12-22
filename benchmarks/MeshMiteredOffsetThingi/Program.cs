@@ -89,6 +89,8 @@ static class Program
         double d = frac * diag;
         row["tris"] = mesh.TriangleCount;
         row["distance"] = d;
+        string pilot = Environment.GetEnvironmentVariable("PILOT");     // eg "0,32,32,0": the smallest core cell is d / that, 0: no core
+        if (pilot != null) { Pilot(mesh, mode, d, miter, pilot, id + " " + mode + " " + frac.ToString(ci)); return 0; }
         Func<(long pieces, long crossings)> stats = null;
         try {
             var sw = Stopwatch.StartNew();
@@ -200,6 +202,33 @@ static class Program
     // 1 - dist/d, the kind of input feature the vertex is nearest to (F face interior, E edge, V vertex) with its dihedral angles (convex
     // or concave, degrees), the number of input triangles within 1.5 d and of distinct normal directions among them (5 degrees). Used to find
     // the corner type of a notch and to build a procedural repro; no coordinate, id of the model only in the row.
+    static void Pilot(DMesh3 mesh, MeshMiteredOffset.OffsetModes mode, double d, double miter, string order, string what)
+    {
+        DMesh3 warm = MakeWaveSheet(8, 8);
+        foreach (int k in new[] { 0, 32 }) PilotRun(warm, mode, 0.05 * warm.CachedBounds.DiagonalLength, miter, k);
+        DMesh3 first = null;
+        foreach (string t in order.Split(',')) {
+            int k = int.Parse(t); GC.Collect();
+            var r = PilotRun(mesh, mode, d, miter, k); DMesh3 m = r.op.Result; string same = "-";
+            if (first == null) first = m;
+            else if (m != null) {
+                double far = 0; foreach (var (x, y) in new[] { (first, m), (m, first) }) { var tr = new DMeshAABBTree3(y, true); foreach (Vector3d v in x.Vertices()) { int q = tr.FindNearestTriangle(v); far = Math.Max(far, Math.Sqrt(MeshQueries.TriangleDistance(y, q, v).DistanceSquared)); } }
+                Vector2d v0 = MeshMeasurements.VolumeArea(first, first.TriangleIndices(), first.GetVertex), v1 = MeshMeasurements.VolumeArea(m, m.TriangleIndices(), m.GetVertex);
+                same = string.Format(ci, "far {0:E1} dvol {1:E1} clean '{2}'", far, Math.Abs(v0.x / v1.x - 1), gs.MeshRobustRepair.NotCleanReason(m));
+            }
+            ulong h = 14695981039346656037; if (m != null) foreach (int v in m.VertexIndices()) { Vector3d p = m.GetVertex(v); foreach (double c in new[] { p.x, p.y, p.z }) h = (h ^ (ulong)BitConverter.DoubleToInt64Bits(c)) * 1099511628211; }
+            Console.WriteLine(string.Format(ci, "{0} core {1,3} ms {2,6} {3} pieces {4} tris {5} nodes {6} areacells {10:F0} hash {7:X} {8} {9}", what, k, r.ms, r.op.Status, r.pieces, m == null ? 0 : m.TriangleCount, r.nodes, h, same, r.op.Error, MiteredOffsetHooks.CoreAreaCells));
+        }
+    }
+    static (MeshMiteredOffset op, long ms, long pieces, long nodes) PilotRun(DMesh3 mesh, MeshMiteredOffset.OffsetModes mode, double d, double miter, int k)
+    {
+        MiteredOffsetHooks.SetCore(k == 0 ? 0 : 0.992, k == 0 ? 0 : 1.0 / k);
+        var op = new MeshMiteredOffset { Mesh = new DMesh3(mesh), Mode = mode, Distance = d, MiterLimit = miter, SafeRounding = true, SimplifyFlatRegions = true };
+        MiteredOffsetHooks.SetCanonicalInputOrder(op, true); MiteredOffsetHooks.SetLeaveOutCoveredLines(op, true);
+        var st = MiteredOffsetHooks.TrackArrangement(op); var sw = Stopwatch.StartNew(); op.Compute();
+        return (op, sw.ElapsedMilliseconds, st().pieces, MiteredOffsetHooks.CoreNodes);
+    }
+
     static List<string> NotchDiagnostics(DMesh3 input, DMesh3 result, double d, double below = 0.98)
     {
         var tree = new DMeshAABBTree3(input, autoBuild: true);

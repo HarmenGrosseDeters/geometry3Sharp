@@ -137,7 +137,7 @@ namespace g3
                         s.Ends.Add(0); s.Ask.Add(0);
                     }
                 }
-            if (s.Covers.Count == 0 || split_cell(s, a, b, c, 0, s.Covers.Count, 0) == false)
+            if ((s.Covers.Count == 0 && Ora == 0) || split_cell(s, a, b, c, 0, s.Covers.Count, 0) == false)
                 return;
             var cells = new OpenCells() { Corners = s.Open.ToArray(), Err = s.Err, Box = AxisAlignedBox3d.Empty };
             for (int i = 0; i < cells.Corners.Length; i += 3)
@@ -148,8 +148,9 @@ namespace g3
 
         // adds the open cells of a-b-c to s.Open; false: nothing of it is covered (then it is one cell). The covers to ask are s.Covers[from..to)
         [MethodImpl(JitHints.Optimize)]
-        bool split_cell(CellScratch s, Vector3d a, Vector3d b, Vector3d c, int from, int to, int depth)
+        bool split_cell(CellScratch s, Vector3d a, Vector3d b, Vector3d c, int from, int to, int depth, int ora = 0)
         {
+            if (Ora > 0 && ora >= 0) { ora = ora_cell(a, b, c); if (ora > 0) return true; }
             List<int> covers = s.Covers;
             int top = covers.Count;
             for (int i = from; i < to; ++i) {
@@ -166,12 +167,12 @@ namespace g3
             }
             int end = covers.Count, cells = s.Open.Count;
             bool any = false;
-            if (end > top && depth < s.Depth) {
+            if ((end > top || (Ora > 0 && ora == 0)) && depth < s.Depth) {
                 double ab = (a - b).LengthSquared, bc = (b - c).LengthSquared, ca = (c - a).LengthSquared;
                 if (bc >= ab && bc >= ca) { Vector3d w = a; a = b; b = c; c = w; }
                 else if (ca >= ab) { Vector3d w = c; c = b; b = a; a = w; }
                 Vector3d m = 0.5 * (a + b);
-                bool one = split_cell(s, a, m, c, top, end, depth + 1), two = split_cell(s, m, b, c, top, end, depth + 1);
+                bool one = split_cell(s, a, m, c, top, end, depth + 1, ora), two = split_cell(s, m, b, c, top, end, depth + 1, ora);
                 any = one || two;
             }
             covers.RemoveRange(top, covers.Count - top); s.Ends.RemoveRange(top, s.Ends.Count - top); s.Ask.RemoveRange(top, s.Ask.Count - top);

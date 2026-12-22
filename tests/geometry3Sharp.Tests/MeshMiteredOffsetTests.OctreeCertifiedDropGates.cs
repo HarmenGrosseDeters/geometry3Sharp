@@ -17,7 +17,7 @@ namespace geometry3Sharp.Tests
         static DMesh3 Box(double lo, double hi) =>
             QuadBooleanScenarioShapes.Box(new Vector3d(lo, lo, lo), new Vector3d(hi, hi, hi), 1);
 
-        static DMesh3 BlockWithCavity(double cavityRadius = 0.06, int edgeVertices = 2)
+        internal static DMesh3 BlockWithCavity(double cavityRadius = 0.06, int edgeVertices = 2)
         {
             DMesh3 outer = Box(-0.5, 0.5);
             DMesh3 cav = new Sphere3Generator_NormalizedCube { Radius = cavityRadius, EdgeVertices = edgeVertices }.Generate().MakeDMesh();

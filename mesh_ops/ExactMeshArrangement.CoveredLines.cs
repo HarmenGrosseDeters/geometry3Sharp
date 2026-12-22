@@ -30,6 +30,7 @@ namespace g3
         internal int CoverCulled;
 
         int[] coverVertexPoints;
+        internal int CoverFirstP { get { return coverFirst; } }
         int coverFirst = -1;                    // the first cover triangle in Triangles (-1: none)
         List<int> coverTris;                    // the cover triangles, component after component: one for each of the component's planes
         FourWords[] coverWords;                 // their exact planes, loaded once
@@ -61,7 +62,7 @@ namespace g3
 
         // (probe only) timers in ticks and counts
         static readonly List<long[]> AllDB = new List<long[]>(); [ThreadStatic] static long[] tdb; internal static long[] DB { get { var d = new long[64]; lock (AllDB) foreach (var t in AllDB) for (int i = 0; i < 64; ++i) d[i] += t[i]; return d; } } static void add(int i, long v) { if (tdb == null) { tdb = new long[128]; lock (AllDB) AllDB.Add(tdb); } tdb[i] += v; }
-        public static string Timers() { long[] DB = ExactMeshArrangement.DB; double f = 1000.0 / System.Diagnostics.Stopwatch.Frequency; return string.Format(System.Globalization.CultureInfo.InvariantCulture, "point_ms={0:F0} n={1} comps={2} planes={3} near={4} load_ms={5:F0} n={6} side_n={7} line_ms={8:F0} n={9} meet_ms={10:F0} n={11} dropped={12} tests={13} strict_ms={14:F0} facet_ms={15:F0} filter_ms={16:F0} n={17} minmax_ms={18:F0} n={19} linecomps={20} gc={21} hist={22}", DB[0]*f, DB[1], DB[2], DB[3], DB[4], DB[5]*f, DB[6], DB[7], DB[8]*f, DB[9], DB[10]*f, DB[11], DB[12], DB[13], DB[14]*f, DB[15]*f, DB[16]*f, DB[17], DB[18]*f, DB[19], DB[20], GC.CollectionCount(0)+"/"+GC.CollectionCount(1)+"/"+GC.CollectionCount(2), string.Join(",", new ArraySegment<long>(DB, 32, 20))); }
+        public static string Timers() { long[] DB = ExactMeshArrangement.DB; double f = 1000.0 / System.Diagnostics.Stopwatch.Frequency; return string.Format(System.Globalization.CultureInfo.InvariantCulture, "point_ms={0:F0} n={1} comps={2} planes={3} near={4} load_ms={5:F0} n={6} side_n={7} line_ms={8:F0} n={9} meet_ms={10:F0} n={11} dropped={12} tests={13} strict_ms={14:F0} facet_ms={15:F0} filter_ms={16:F0} n={17} minmax_ms={18:F0} n={19} linecomps={20} ora_n={23} ora_ms={24:F0} gc={21} hist={22}", DB[0]*f, DB[1], DB[2], DB[3], DB[4], DB[5]*f, DB[6], DB[7], DB[8]*f, DB[9], DB[10]*f, DB[11], DB[12], DB[13], DB[14]*f, DB[15]*f, DB[16]*f, DB[17], DB[18]*f, DB[19], DB[20], GC.CollectionCount(0)+"/"+GC.CollectionCount(1)+"/"+GC.CollectionCount(2), string.Join(",", new ArraySegment<long>(DB, 32, 20)), DB[51], DB[52]*f); }
         sealed class CoverScratch
         {
             public readonly List<int> Hits = new List<int>(), PointHits = new List<int>(), Near = new List<int>();
@@ -444,18 +445,92 @@ namespace g3
             }
             CoverCrossings = sum / Math.Max(1, pairs.Count);
             CoverDeepCrossings = deep;
-            return CoverCrossings >= CoverMinCrossings || deep >= CoverMaxCrossings;
+            return coreCulled > 0 || CoverCrossings >= CoverMinCrossings || deep >= CoverMaxCrossings;
         }
 
         // the triangles with all three corners certainly strictly inside one cover (a kernel is convex, so the whole triangle is): no part of them is on the result's
         // boundary, and the lines in which they cut other triangles are covered too, so they are in no pair and give no piece. In doubles with their error bounds;
         // a triangle that is missed only stays
+        // (probe only, no proof) everything nearer than Ora * d to the input counts as covered: the upper limit of what an inner cover can save
+        internal static double Ora = double.Parse(Environment.GetEnvironmentVariable("ORA") ?? "0", System.Globalization.CultureInfo.InvariantCulture);
+        static DMeshAABBTree3 oraTree; static DMesh3 oraMesh;
+        internal static long OraTicks, OraCalls;
+        double ora_dist(Vector3d x)
+        {
+            Vector3d v = new Vector3d(ExactPoint3.ScaleB(x.x + centerD[0], ScaleExp), ExactPoint3.ScaleB(x.y + centerD[1], ScaleExp), ExactPoint3.ScaleB(x.z + centerD[2], ScaleExp));
+            int id = oraTree.FindNearestTriangle(v, 1.5 * ExactMeshBoolean.CensusD);
+            return id < 0 ? double.MaxValue : Math.Sqrt(MeshQueries.TriangleDistance(oraMesh, id, v).DistanceSquared) / ExactMeshBoolean.CensusD;
+        }
+        internal static double CoreMin = double.Parse(Environment.GetEnvironmentVariable("COREMIN") ?? "0", System.Globalization.CultureInfo.InvariantCulture);
+        internal static long CoreNodes;
+        sealed class CoreNode { public Vector3d C; public double H; public int State; public CoreNode[] Kids; }     // state 1 inside, 2 not, 3 mixed
+        static CoreNode coreRoot; static bool coreOff; internal static double CoreAreaCells; static List<Segment3d> coreRim;
+        static int core_state(CoreNode n)
+        {
+            double D = ExactMeshBoolean.CensusD, r = 1.7320508075688776 * n.H;
+            int id = oraTree.FindNearestTriangle(n.C, Ora * D + r);
+            double dist = id < 0 ? double.MaxValue : Math.Sqrt(MeshQueries.TriangleDistance(oraMesh, id, n.C).DistanceSquared);
+            System.Threading.Interlocked.Increment(ref CoreNodes);
+            if (dist + r < Ora * D && coreRim != null)
+                foreach (Segment3d e in coreRim) if (Math.Sqrt(e.DistanceSquared(n.C)) < Ora * D + r) return 2 * n.H <= CoreMin * D ? 2 : 3;      // (the polyhedra do not reach around a rim)
+            return dist + r < Ora * D ? 1 : dist - r >= Ora * D || 2 * n.H <= CoreMin * D ? 2 : 3;
+        }
+        static int core_query(CoreNode n, in Vector3d lo, in Vector3d hi)
+        {
+            if (lo.x > n.C.x + n.H || lo.y > n.C.y + n.H || lo.z > n.C.z + n.H || hi.x < n.C.x - n.H || hi.y < n.C.y - n.H || hi.z < n.C.z - n.H) return 0;
+            int st = System.Threading.Volatile.Read(ref n.State);
+            if (coreOff) return 2;
+            if (st == 0) { st = core_state(n); System.Threading.Volatile.Write(ref n.State, st); }
+            if (st < 3) return st;
+            CoreNode[] kids = System.Threading.Volatile.Read(ref n.Kids);
+            if (kids == null) {
+                kids = new CoreNode[8]; double h = 0.5 * n.H;
+                for (int i = 0; i < 8; ++i) kids[i] = new CoreNode() { H = h, C = n.C + new Vector3d((i & 1) != 0 ? h : -h, (i & 2) != 0 ? h : -h, (i & 4) != 0 ? h : -h) };
+                kids = System.Threading.Interlocked.CompareExchange(ref n.Kids, kids, null) ?? kids;
+            }
+            int m = 0;
+            for (int i = 0; i < 8 && m != 3; ++i) m |= core_query(kids[i], lo, hi);
+            return m;
+        }
+        internal int ora_cell(Vector3d a, Vector3d b, Vector3d c)      // 1 inside, 0 mixed, -1 outside
+        {
+            if (CoreMin > 0) {
+                double sc = ExactPoint3.ScaleB(1, ScaleExp);
+                var o = new Vector3d(centerD[0], centerD[1], centerD[2]);
+                Vector3d lo = sc * (new Vector3d(Math.Min(a.x, Math.Min(b.x, c.x)), Math.Min(a.y, Math.Min(b.y, c.y)), Math.Min(a.z, Math.Min(b.z, c.z))) + o), hi = sc * (new Vector3d(Math.Max(a.x, Math.Max(b.x, c.x)), Math.Max(a.y, Math.Max(b.y, c.y)), Math.Max(a.z, Math.Max(b.z, c.z))) + o), w = 1e-12 * (coreRoot.H + coreRoot.C.Length) * Vector3d.One;
+                lo -= w; hi += w;
+                int q = core_query(coreRoot, lo, hi);
+                return q == 1 ? 1 : q == 3 ? 0 : -1;
+            }
+            Vector3d m = (a + b + c) / 3;
+            double r = Math.Sqrt(Math.Max((a - m).LengthSquared, Math.Max((b - m).LengthSquared, (c - m).LengthSquared))) * ExactPoint3.ScaleB(1, ScaleExp) / ExactMeshBoolean.CensusD;
+            double d = ora_dist(m);
+            return d + r < Ora ? 1 : d - r >= Ora ? -1 : 0;
+        }
+        bool ora_all(Vector3d a, Vector3d b, Vector3d c, int depth)
+        {
+            int st = ora_cell(a, b, c);
+            if (st != 0) return st > 0;
+            if (depth >= 8) return false;
+            double ab = (a - b).LengthSquared, bc = (b - c).LengthSquared, ca = (c - a).LengthSquared;
+            if (bc >= ab && bc >= ca) { Vector3d w = a; a = b; b = c; c = w; } else if (ca >= ab) { Vector3d w = c; c = b; b = a; a = w; }
+            Vector3d m = 0.5 * (a + b);
+            return ora_all(a, m, c, depth + 1) && ora_all(m, b, c, depth + 1);
+        }
+        static void ora_init() { if (Ora > 0 && oraMesh != ExactMeshBoolean.CensusMesh) { oraMesh = ExactMeshBoolean.CensusMesh; oraTree = new DMeshAABBTree3(oraMesh, true); coreRim = null; foreach (int e in oraMesh.BoundaryEdgeIndices()) { Index2i ev = oraMesh.GetEdgeV(e); (coreRim ?? (coreRim = new List<Segment3d>())).Add(new Segment3d(oraMesh.GetVertex(ev.a), oraMesh.GetVertex(ev.b))); } var bb = oraMesh.CachedBounds; coreRoot = new CoreNode() { C = bb.Center, H = 0.5 * Math.Max(bb.Width, Math.Max(bb.Height, bb.Depth)) + 2 * ExactMeshBoolean.CensusD }; CoreNodes = 0; double area = 0; foreach (int t in oraMesh.TriangleIndices()) area += oraMesh.GetTriArea(t); double hc = CoreMin * ExactMeshBoolean.CensusD; CoreAreaCells = area / (hc * hc); coreOff = CoreMin > 0 && CoreAreaCells > 1e6; } }
+        int coreCulled;
         void cull_covered()
         {
+            coreCulled = 0;
+            ora_init();
+            string uf = Environment.GetEnvironmentVariable("ORA2R"); byte[] useful = uf == null ? null : System.IO.File.ReadAllBytes(uf);
+            if (useful != null && useful.Length != coverFirst) throw new Exception("ORA2 " + useful.Length + " " + coverFirst);
             gParallel.ForRange(coverFirst, (ti) => {
                 if (triDegenerate[ti] || Culled[ti])
                     return;
                 Index3i t = triCorners[ti];
+                if (Ora > 0 && ora_all(approx[t.a], approx[t.b], approx[t.c], 0)) { Culled[ti] = true; System.Threading.Interlocked.Increment(ref coreCulled); return; }
+                if (useful != null && useful[ti] == 0) { Culled[ti] = true; return; }
                 double[] q = (coverScratch ?? (coverScratch = new CoverScratch())).Points;
                 AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
                 for (int k = 0; k < 3; ++k) {

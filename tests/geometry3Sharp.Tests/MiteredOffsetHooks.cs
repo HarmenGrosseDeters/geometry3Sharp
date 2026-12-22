@@ -7,6 +7,10 @@ namespace geometry3Sharp.Tests
     /// <summary> Public access to the internal diagnostic hooks of <see cref="MeshMiteredOffset"/> for tools that reference the test project (benchmarks/MeshMiteredOffsetThingi). </summary>
     public static class MiteredOffsetHooks
     {
+        public static void SetCore(double fraction, double min) { ExactMeshArrangement.Ora = fraction; ExactMeshArrangement.CoreMin = min; }
+        public static long CoreNodes { get { return ExactMeshArrangement.CoreNodes; } }
+        public static double CoreAreaCells { get { return ExactMeshArrangement.CoreAreaCells; } }
+
         /// <summary> sets <c>VerifyHook</c>: called with the boolean's result, the input and the distance (work frame) just before the result distances are verified </summary>
         public static void SetVerifyHook(MeshMiteredOffset op, Action<DMesh3, DMesh3, double> hook) { op.VerifyHook = hook; }
 
@@ -33,7 +37,7 @@ namespace geometry3Sharp.Tests
                 if (a == null) return "";
                 var l = new System.Collections.Generic.List<string> { "cover_lines=" + a.CoverLines, "dropped=" + a.CoverLinesDropped, "cut=" + a.CoverLinesCut, "filtered=" + a.CoverFilterDropped, "culled=" + a.CoverCulled, "covers=" + a.CoverComponents, "notpos=" + a.CoversNotPositive, "near=" + a.CoversNearNegative, "mbn=" + a.CoversMayBeNegative, "ipairs=" + a.IntersectingPairs, "used=" + op.UsedCoveredLines, "k3=" + op.BoxOverlapsCubed.ToString("F0", System.Globalization.CultureInfo.InvariantCulture), "crossings=" + op.Crossings.ToString("F2", System.Globalization.CultureInfo.InvariantCulture), "deep_h3=" + op.DeepOverlapsCubed.ToString("E2", System.Globalization.CultureInfo.InvariantCulture), "deep_crossings=" + op.DeepCrossings.ToString("E2", System.Globalization.CultureInfo.InvariantCulture), "cells=" + a.CoverCells, "cell_dropped=" + a.CoverCellPairsDropped, "facets=" + a.UsedCoverFacets };
                 foreach (var k in last.PhaseMilliseconds) { long ms = k.Key.EndsWith("_us") ? k.Value / 1000 : k.Value; if (ms >= 200) l.Add(k.Key.Replace("_us", "") + "=" + ms); }
-                return string.Join(" ", l);
+                l.Add(ExactMeshBoolean.Census); return string.Join(" ", l);
             };
             return () => last?.Arrangement == null ? (0, 0) : (last.Arrangement.PredictedPieces, last.Arrangement.SegmentCrossings);
         }

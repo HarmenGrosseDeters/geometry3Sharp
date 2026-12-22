@@ -1569,6 +1569,7 @@ namespace gs
 
             PolyhedraCount = polyCount;
             PolyhedraBuiltHook?.Invoke(workMesh, combined, dWork);
+            ExactMeshBoolean.CensusMesh = workMesh; ExactMeshBoolean.CensusD = dWork;
             if (ExtraComponentForTests != null)
                 MeshEditor.Append(combined, ExtraComponentForTests);
             if (combined.TriangleCount == 0) {
