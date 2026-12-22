@@ -74,7 +74,10 @@ namespace gs
         /// </summary>
         public bool FallBackToConstrained = true;
 
-        /// <summary> true if the last Apply() made the constrained fill because the unconstrained one failed </summary>
+        /// <summary>
+        /// true if the last Apply() made the constrained fill because the unconstrained one failed, or because a triangle it added or moved is flat or intersects the
+        /// mesh, or its remeshed region vanished (where the constrained fill is not possible either, the unconstrained one is kept as it was in these cases)
+        /// </summary>
         public bool ConstrainedFallbackUsed { get; private set; }
 
         /// <summary> output: the volume guard replaced the unconstrained fill by the constrained one </summary>
@@ -209,6 +212,8 @@ namespace gs
                         if (!double.IsNaN(change)) VolumeChange = change;
                         if (!double.IsNaN(change) && change < -VolumeGuard && snapshot.Covers(FillTriangles))
                             VolumeGuardRetried = guard_refill(useLoop, snapshot);
+                        else if (FallBackToConstrained && OffsetDistance <= 0 && snapshot.Covers(FillTriangles) && !whole_fill_is_sound(snapshot))
+                            ConstrainedFallbackUsed = guard_refill(useLoop, snapshot);
                     }
                     FlatTriangleCount = CountSlivers(Mesh, FillTriangles);
                     return true;
@@ -238,6 +243,18 @@ namespace gs
             FillTriangles = new int[0];
             FillVertices = new int[0];
             return false;
+        }
+
+        // FillTriangles are the triangles of the last remeshing. The region is trimmed before it (LocalOptimize), so on a thin part it can miss triangles that the first
+        // remeshing made, or be empty, and the check of FillTriangles says nothing about those (#2749: 59 of 1,060 procedural fills had no FillTriangles, 38 of them
+        // crossed themselves or were inside out). Judged here: everything the fill added or moved
+        bool whole_fill_is_sound(RegionSnapshot snapshot)
+        {
+            if (FillTriangles.Length == 0) return false;
+            List<int> changed = snapshot.Changed();
+            if (CountSlivers(Mesh, changed.ToArray()) > 0) return false;
+            HashSet<int> judged = new HashSet<int>(FillTriangles);
+            return changed.TrueForAll(judged.Contains) || !FillIntersectsMesh(Mesh, changed);
         }
 
         // The unconstrained fill lost volume: undo it and try the constrained fill. If that one is declined, the unconstrained fill is put back from a record of it,
@@ -522,6 +539,19 @@ namespace gs
                 // (these are the triangles that have to go again)
                 filled.AddOurs(triangles.Keys);
                 return filled;
+            }
+
+            /// <summary> the triangles that the fill added, and the recorded ones with a vertex that it moved (ascending) </summary>
+            public List<int> Changed()
+            {
+                HashSet<int> changed = new HashSet<int>();
+                foreach (int tid in ours) if (mesh.IsTriangle(tid)) changed.Add(tid);
+                foreach (KeyValuePair<int, NewVertexInfo> kv in vertices)
+                    if (mesh.IsVertex(kv.Key) && mesh.GetVertex(kv.Key) != kv.Value.v)
+                        foreach (int tid in mesh.VtxTrianglesItr(kv.Key)) changed.Add(tid);
+                List<int> sorted = new List<int>(changed);
+                sorted.Sort();
+                return sorted;
             }
 
             /// <summary> true if Restore() would find everything the fill changed recorded (nothing is changed) </summary>
