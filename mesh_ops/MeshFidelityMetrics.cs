@@ -536,6 +536,9 @@ namespace gs
         /// <summary> distance, in winding number units, of a stored winding number to a decision boundary below which a face is judged again (OuterFaceIncremental). 0.2: see benchmarks/MeshRepairBenchmark/README.md for the measurements behind it </summary>
         public double OuterFaceIncrementalMargin = 0.2;
 
+        // faces per chunk of the three outer-face loops (first round, incremental update, judging again); internal so that tests can poll between chunks on small meshes
+        internal int JudgeChunk = 4096, UpdateChunk = 16384, RedoChunk = 4096;
+
         // body over 0 .. n-1 in parallel blocks, in chunks of chunk items with CancelF asked on the calling thread before each but the first (one chunk
         // of heavy winding numbers bounds how late a cancel is seen, #2818). False if cancelled; the items of the later chunks are then not done
         bool for_cancellable(int n, int chunk, bool serial, Action<int, int> body, int block = 256)
@@ -608,7 +611,7 @@ namespace gs
                     outer[i] = o; twin[i] = flat; mean[i] = m;
                 };
                 if (OuterFaceIncremental == false || OuterFaceRounds == 1 || lastRemoved == null) {
-                    cancelledInRound = !for_cancellable(cand.Length, 4096, serial, (start, end) => {
+                    cancelledInRound = !for_cancellable(cand.Length, JudgeChunk, serial, (start, end) => {
                         for (int i = start; i <= end; ++i)
                             judge(i);
                     });
@@ -623,7 +626,7 @@ namespace gs
                     var goneTree = new DMeshAABBTree3(gone, true);
                     goneTree.FastWindingNumber(Vector3d.Zero);
                     bool[] redo = new bool[cand.Length];
-                    cancelledInRound = !for_cancellable(cand.Length, 16384, serial, (start, end) => {
+                    cancelledInRound = !for_cancellable(cand.Length, UpdateChunk, serial, (start, end) => {
                         Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
                         for (int i = start; i <= end; ++i) {
                             int tid = cand[i];
@@ -673,7 +676,7 @@ namespace gs
                         }
                         OuterFaceRedoFaces += list.Count;
                         int[] items = list.ToArray();
-                        if (!for_cancellable(items.Length, 4096, serial, (start, end) => {
+                        if (!for_cancellable(items.Length, RedoChunk, serial, (start, end) => {
                             for (int q = start; q <= end; ++q)
                                 judge(items[q]);
                         }, 64)) {

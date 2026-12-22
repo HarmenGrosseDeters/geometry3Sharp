@@ -1030,14 +1030,44 @@ namespace geometry3Sharp.Tests
             Assert.False(f.OuterFacesConverged);
         }
 
+        // the polls inside the outer-face classification of StackedLayers (132 faces) with the given chunk sizes; a single true at poll cancelAt
+        static MeshFidelityMetrics ChunkRun(int judge, int update, int redo, int cancelAt, out int polls)
+        {
+            DMesh3 reference = StackedLayers(out DMesh3 box);
+            int n = 0;
+            MeshFidelityMetrics f = null;
+            f = new MeshFidelityMetrics(reference, box) { SurfaceSamples = 100, EdgeSamples = 100, VolumeSamples = 100, Curvature = false,
+                JudgeChunk = judge, UpdateChunk = update, RedoChunk = redo,
+                CancelF = () => f.OuterFaceRounds >= 1 && f.OuterFaceRemovedIds == null && ++n == cancelAt };
+            f.Compute();
+            polls = n;
+            return f;
+        }
+
+        [Theory]
+        [InlineData(16, int.MaxValue, int.MaxValue)]        // first round
+        [InlineData(int.MaxValue, 16, int.MaxValue)]        // incremental update
+        [InlineData(int.MaxValue, int.MaxValue, 16)]        // judging again
+        public void OuterFaces_CancelBetweenTheChunksOfEachLoop_LeavesTheClassificationUnfinished(int judge, int update, int redo)
+        {
+            // #2818: each chunked loop polls between its chunks, and a single true at any poll of the classification stops it (not converged)
+            ChunkRun(int.MaxValue, int.MaxValue, int.MaxValue, 0, out int whole);
+            MeshFidelityMetrics full = ChunkRun(judge, update, redo, 0, out int polls);
+            Assert.True(full.OuterFacesConverged);
+            Assert.True(polls > whole, $"{polls} polls in chunks, {whole} in one piece");
+            for (int at = 1; at <= polls; ++at)
+                Assert.False(ChunkRun(judge, update, redo, at, out _).OuterFacesConverged, $"cancel at poll {at} of {polls}");
+        }
+
         [Fact]
         public void ChunkedLoops_ParallelEqualsSerial()
         {
-            // the first outer-face round and the volume sampling run in chunks (#2818): the same result in parallel and in series, on two chunks and more
-            DMesh3 reference = Sphere(1.0, 40);
-            MeshEditor.Append(reference, Sphere(0.5, 40));
+            // the outer-face loops and the volume sampling run in chunks (#2818): the same result in parallel and in series, on two chunks and more
+            DMesh3 reference = Sphere(1.0, 16);
+            MeshEditor.Append(reference, Sphere(0.5, 16));
             Func<bool, MeshFidelityMetrics> run = (parallel) => {
-                var f = new MeshFidelityMetrics(reference, Sphere(1.0, 20)) { SurfaceSamples = 100, EdgeSamples = 100, VolumeSamples = 20000, Curvature = false, Parallel = parallel };
+                var f = new MeshFidelityMetrics(reference, Sphere(1.0, 10)) { SurfaceSamples = 100, EdgeSamples = 100, VolumeSamples = 20000, Curvature = false, Parallel = parallel,
+                    JudgeChunk = 256, UpdateChunk = 256, RedoChunk = 256 };
                 Assert.True(f.Compute());
                 return f;
             };
