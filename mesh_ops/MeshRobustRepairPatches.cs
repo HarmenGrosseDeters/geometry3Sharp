@@ -58,12 +58,15 @@ namespace gs
 
             var patch = new int[tris.Count];
             var stack = new Stack<int>();
-            for (int round = 0; round < MaxRounds; ++round) {
+            var members = new List<List<int>>();
+            var areas = new List<double>();
+            var share = new List<Dictionary<int, int>>();      // (edge: the patch's own surplus there, for the edges that do not hold it together)
+            Action find = () => {
+                members.Clear();
+                areas.Clear();
+                share.Clear();
                 for (int t = 0; t < patch.Length; ++t)
                     patch[t] = -1;
-                var members = new List<List<int>>();
-                var areas = new List<double>();
-                var share = new List<Dictionary<int, int>>();      // (edge: the patch's own surplus there, for the edges that do not hold it together)
                 for (int first = 0; first < tris.Count; ++first) {
                     if (patch[first] >= 0)
                         continue;
@@ -95,29 +98,93 @@ namespace gs
                     areas.Add(sum);
                     share.Add(border);
                 }
-                var order = new int[members.Count];
-                for (int p = 0; p < order.Length; ++p)
-                    order[p] = p;
-                Array.Sort(order, (p, q) => areas[p] != areas[q] ? areas[p].CompareTo(areas[q]) : p.CompareTo(q));
-                bool any = false;
-                foreach (int p in order) {
-                    double saved = 0;
-                    foreach (var s in share[p])
-                        saved += length[s.Key] * (Math.Abs(surplus[s.Key]) - Math.Abs(surplus[s.Key] - 2 * s.Value));
-                    if (saved <= 1e-9 * total || areas[p] > AreaPerBorder * saved * saved)
-                        continue;
-                    foreach (var s in share[p])
-                        surplus[s.Key] -= 2 * s.Value;
-                    foreach (int t in members[p])
-                        turned[t] = !turned[t];
-                    any = true;
+            };
+            Action<int> turn = (p) => {
+                foreach (var s in share[p])
+                    surplus[s.Key] -= 2 * s.Value;
+                foreach (int t in members[p])
+                    turned[t] = !turned[t];
+            };
+            Action shorten = () => {
+                for (int round = 0; round < MaxRounds; ++round) {
+                    find();
+                    var order = new int[members.Count];
+                    for (int p = 0; p < order.Length; ++p)
+                        order[p] = p;
+                    Array.Sort(order, (p, q) => areas[p] != areas[q] ? areas[p].CompareTo(areas[q]) : p.CompareTo(q));
+                    bool any = false;
+                    foreach (int p in order) {
+                        double saved = 0;
+                        foreach (var s in share[p])
+                            saved += length[s.Key] * (Math.Abs(surplus[s.Key]) - Math.Abs(surplus[s.Key] - 2 * s.Value));
+                        if (saved <= 1e-9 * total || areas[p] > AreaPerBorder * saved * saved)
+                            continue;
+                        turn(p);
+                        any = true;
+                    }
+                    if (any == false)
+                        return;
                 }
-                if (any == false)
-                    break;
+            };
+            shorten();
+
+            // turning either side of a seam closes it equally well, so the border does not say which of them is inside out. Nothing in a solid has the winding number -1: the
+            // patches with -1 in front of them are turned together, and the border is made short again. It stays if it is no longer than before
+            find();
+            List<int> insideOut = inside_out(mesh, tris, turned, members, share, area);
+            if (insideOut.Count > 0) {
+                double before = border(surplus, length);
+                var turnedBefore = (bool[])turned.Clone();
+                foreach (int p in insideOut)
+                    turn(p);
+                shorten();
+                if (border(surplus, length) > before + 1e-9 * total)
+                    turned = turnedBefore;
             }
             for (int t = 0; t < tris.Count; ++t)
                 if (turned[t])
                     tris[t] = new Index3i(tris[t].a, tris[t].c, tris[t].b);
+        }
+
+        static double border(int[] surplus, double[] length)
+        {
+            double sum = 0;
+            for (int e = 0; e < surplus.Length; ++e)
+                sum += Math.Abs(surplus[e]) * length[e];
+            return sum;
+        }
+
+        // the patches that are inside out: the surface as it is oriented now has the winding number -1 in front of most of the patch and 0 behind it. The wall of a hollow space is none,
+        // it has 0 in front and the solid behind it. Only patches that meet others: whole components are oriented later, by their volume and nesting
+        static List<int> inside_out(DMesh3 mesh, List<Index3i> tris, bool[] turned, List<List<int>> members, List<Dictionary<int, int>> share, double[] area)
+        {
+            const int Samples = 64;
+            var found = new List<int>();
+            var m = new DMesh3(false, false, false);
+            for (int t = 0; t < tris.Count; ++t) {
+                Index3i q = turned[t] ? new Index3i(tris[t].a, tris[t].c, tris[t].b) : tris[t];
+                m.AppendTriangle(m.AppendVertex(mesh.GetVertex(q.a)), m.AppendVertex(mesh.GetVertex(q.b)), m.AppendVertex(mesh.GetVertex(q.c)));
+            }
+            var tree = new DMeshAABBTree3(m, true);
+            double off = 1e-5 * m.CachedBounds.DiagonalLength;
+            for (int p = 0; p < members.Count; ++p) {
+                if (share[p].Count == 0)
+                    continue;
+                double inside = 0, all = 0;
+                int n = Math.Min(Samples, members[p].Count);
+                for (int i = 0; i < n; ++i) {
+                    int t = members[p][(int)((long)i * members[p].Count / n)];
+                    Vector3d normal = m.GetTriNormal(t), c = m.GetTriCentroid(t);
+                    if (normal.LengthSquared < 0.5)
+                        continue;
+                    all += area[t];
+                    if (tree.FastWindingNumber(c + off * normal) < -0.5 && Math.Abs(tree.FastWindingNumber(c - off * normal)) < 0.5)
+                        inside += area[t];
+                }
+                if (inside > 0.5 * all)
+                    found.Add(p);
+            }
+            return found;
         }
 
         /// <summary> edge j of t, the smaller vertex first </summary>

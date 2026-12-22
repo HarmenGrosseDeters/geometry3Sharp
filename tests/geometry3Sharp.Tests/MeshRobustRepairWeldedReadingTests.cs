@@ -244,6 +244,38 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // an open box, stored inside out, that shares a face with a closed one: turning it costs no border and saves none, but as it is it has the winding number -1 inside.
+        // (with a face of many triangles, stored twice, it is not found)
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void AnOpenBoxInsideOut_BesideAClosedOne_IsTurned(bool reversed)
+        {
+            foreach (int hole in new[] { -1, 0, 1 })
+                for (int seed = 0; seed < 6; ++seed) {
+                    DMesh3 open = Box(new Vector3d(4, 0, 0), 2, 1), input = Box(Vector3d.Zero, 2, 1);
+                    if (reversed) open.ReverseOrientation();
+                    int[] far = open.TriangleIndices().Where(t => open.GetTriCentroid(t).x > 5.99).ToArray();
+                    if (hole >= 0) open.RemoveTriangle(far[hole]);
+                    DMesh3 r = MeshRobustRepair.OrientedReference(Soup(Joined(new DMesh3(open, true), input), t => false, false, seed));
+                    var tree = new DMeshAABBTree3(r, true);
+                    Assert.InRange(tree.WindingNumber(new Vector3d(0.1, 0.2, 0.3)), 0.9, 1.1);
+                    Assert.InRange(tree.WindingNumber(new Vector3d(4.1, 0.2, 0.3)), 0.8, 1.1);
+                }
+        }
+
+        // the wall of a hollow space has the solid behind it: it is not inside out, also where it touches the outside along an edge
+        [Fact]
+        public void AHollowSpaceThatMeetsTheFace_IsNotTurned()
+        {
+            DMesh3 wall = Box(new Vector3d(1, 1, 0), 1, 3);
+            wall.ReverseOrientation();
+            DMesh3 r = MeshRobustRepair.OrientedReference(Soup(Joined(Box(Vector3d.Zero, 2, 3), wall), t => false, false, 3));
+            var tree = new DMeshAABBTree3(r, true);
+            Assert.InRange(tree.WindingNumber(new Vector3d(1.1, 0.9, 0.2)), -0.1, 0.1);
+            Assert.InRange(tree.WindingNumber(new Vector3d(-1.1, -0.9, 0.2)), 0.9, 1.1);
+        }
+
         // two rectangles of width 1 that disagree along their common edge: the smaller one turns, unless it is large for that edge
         [Theory]
         [InlineData(0.5, 9, 0)]

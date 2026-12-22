@@ -11,8 +11,12 @@ namespace geometry3Sharp.Tests
     /// for bit wherever both run (forced here with MeshOffset.ForceSparseForTests), in every similarity frame, serial and parallel, and it
     /// is bounded by MaxStoredNodes (the dense limit MaxGridNodes only chooses the path).
     /// </summary>
-    public class MeshOffsetSparseTests
+    public class MeshOffsetSparseTests : IDisposable
     {
+        // (tests of what the grids decide switch off the proof on cubes, which would give Empty before them: MeshOffsetEmptyProofTests)
+        static void GridsAlone() { MeshOffset.SkipCubeProofForTests = true; }
+        public void Dispose() { MeshOffset.SkipCubeProofForTests = false; }
+
         static DMesh3 Box() => DegenerateFamilies.Box(new Vector3d(0, 0, 0), new Vector3d(1, 0.7, 0.5));
 
         static DMesh3 Hollow()
@@ -707,6 +711,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void RetryOverTheDenseLimit_RunsOnTheSparseGrid()
         {
+            GridsAlone();
             DMesh3 m = Box();
             double d = -0.2525;
             MeshOffset retry = Run(m, d, 0.25, false, true, o => { o.MaxCellRefinements = 0; o.MaxGridNodes = 50000; });
@@ -727,6 +732,7 @@ namespace geometry3Sharp.Tests
         [InlineData(true)]
         public void EmptyProvenAtHalfTheCell_RunsNoRetry(bool parallel)
         {
+            GridsAlone();
             var o = new MeshOffset(Box(), -0.28) { RelativeCellSize = 0.25, MaxRefinementNodes = 20000, UseParallel = parallel };
             for (int twice = 0; twice < 2; ++twice) {
                 Assert.False(o.Compute());
@@ -743,6 +749,7 @@ namespace geometry3Sharp.Tests
         [InlineData(-0.255, false)]
         public void NotProvenAtHalfTheCell_TheRetryRunsAsBefore(double d, bool found)
         {
+            GridsAlone();
             var o = new MeshOffset(Box(), d) { RelativeCellSize = 0.25, MaxRefinementNodes = 20000 };
             Assert.Equal(found, o.Compute());
             Assert.Equal(found ? MeshOffset.Status.Success : MeshOffset.Status.NotResolved, o.ResultStatus);
@@ -758,6 +765,7 @@ namespace geometry3Sharp.Tests
         [InlineData(-0.28, 20000, 0, MeshOffset.Status.Empty)]
         public void NoProofWithinTheLimits_TheRetryRuns(double d, int maxRefinementNodes, int maxCellRefinements, MeshOffset.Status expected)
         {
+            GridsAlone();
             var o = new MeshOffset(Box(), d) { RelativeCellSize = 0.25, MaxRefinementNodes = maxRefinementNodes, MaxCellRefinements = maxCellRefinements };
             o.Compute();
             Assert.Equal(expected, o.ResultStatus);
@@ -768,6 +776,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void EmptyProof_CancelledOnce_IsCancelled()
         {
+            GridsAlone();
             int calls = 0;
             var o = new MeshOffset(Box(), -0.28) { RelativeCellSize = 0.25, MaxRefinementNodes = 20000, UseParallel = false };
             o.CancelF = () => { ++calls; return false; };
