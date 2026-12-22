@@ -354,7 +354,7 @@ namespace g3
         public static void GetInformation(IList<Vector2d> points, double epsilon, out Information info) {
             info = new Information();
             int numPoints = points.Count;
-            if (numPoints == 0 || points == null || epsilon <= 0) {
+            if (numPoints == 0 || points == null || epsilon < 0) {
                 System.Diagnostics.Debug.Assert(false);
                 return;
             }
@@ -402,7 +402,7 @@ namespace g3
             info.mOrigin = points[info.mExtreme[0]];
 
             // Test whether the point set is (nearly) a point.
-            if (info.mMaxRange < epsilon) {
+            if (info.mMaxRange <= 0 || info.mMaxRange < epsilon) {
                 info.mDimension = 0;
                 info.mDirection0 = Vector2d.Zero;
                 info.mDirection1 = Vector2d.Zero;
@@ -430,7 +430,10 @@ namespace g3
                 }
             }
 
-            if (maxDistance < epsilon * info.mMaxRange) {
+            // (epsilon 0 asks for exact collinearity; points on one line still miss it by the rounding of the direction, and a
+            // hull of such a set as two-dimensional is wrong, so a few ulps of the range count as zero)
+            double tolerance = (epsilon > 0) ? epsilon : 16 * MathUtil.Epsilon;
+            if (maxDistance < tolerance * info.mMaxRange) {
                 info.mDimension = 1;
                 info.mExtreme[2] = info.mExtreme[1];
                 return;
