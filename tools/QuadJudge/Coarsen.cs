@@ -14,7 +14,7 @@ namespace QuadJudging
     sealed class QuadCoarsen
     {
         static double E(string n, double d) => double.TryParse(Environment.GetEnvironmentVariable(n), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double x) ? x : d;
-        public double Tol = E("TOL", 0.2), Weak = E("WEAK", 1), MaxDistance = 0.7, MinFacing = 0.3, MinFold = -0.3, MinWarp = E("WARP", 0);
+        public double Tol = E("TOL", 0.2), Weak = E("WEAK", 1), Valence = E("VAL", 0.15), Polish = E("POLISH", 15), MaxDistance = 0.7, MinFacing = 0.3, MinFold = -0.3, MinWarp = E("WARP", 0);
         public int Collapses, RefusedTopology, RefusedShape, RefusedDistance, RefusedTurn, RefusedFold, Rotations, RingsGone, AfterRings; public static bool Verbose;
 
         /// <summary> places (with a radius) where the fine mesh stays, because a face folded there in an earlier attempt </summary>
@@ -59,6 +59,16 @@ namespace QuadJudging
             public double xx, xy, xz, yy, yz, zz, x, y, z, c, w;
             public void Add(Vector3d n, double d, double a) { xx += a * n.x * n.x; xy += a * n.x * n.y; xz += a * n.x * n.z; yy += a * n.y * n.y; yz += a * n.y * n.z; zz += a * n.z * n.z; x += a * d * n.x; y += a * d * n.y; z += a * d * n.z; c += a * d * d; w += a; }
             public void Add(in Quadric q) { xx += q.xx; xy += q.xy; xz += q.xz; yy += q.yy; yz += q.yz; zz += q.zz; x += q.x; y += q.y; z += q.z; c += q.c; w += q.w; }
+            /// <summary> the point nearest to the planes (on a sharp edge: on it), pulled a little to near </summary>
+            public Vector3d Best(Vector3d near)
+            {
+                double l = 0.01 * w, a = xx + l, b = yy + l, d = zz + l;
+                double p = l * near.x - x, q = l * near.y - y, r = l * near.z - z;
+                double c0 = b * d - yz * yz, c1 = xz * yz - xy * d, c2 = xy * yz - xz * b, det = a * c0 + xy * c1 + xz * c2;
+                if (!(Math.Abs(det) > 0)) return near;
+                double c3 = a * d - xz * xz, c4 = xy * xz - a * yz, c5 = a * b - xy * xy;
+                return new Vector3d((c0 * p + c1 * q + c2 * r) / det, (c1 * p + c3 * q + c4 * r) / det, (c2 * p + c4 * q + c5 * r) / det);
+            }
             public double At(Vector3d p) => Math.Max(0, xx * p.x * p.x + yy * p.y * p.y + zz * p.z * p.z + 2 * (xy * p.x * p.y + xz * p.x * p.z + yz * p.y * p.z + x * p.x + y * p.y + z * p.z) + c) / Math.Max(w, 1e-300);
         }
 
@@ -90,6 +100,7 @@ namespace QuadJudging
         }
 
         public int FaceCount => alive;
+        Vector3d OnInput(Vector3d p) => p.IsFinite ? MeshQueries.TriangleDistance(input, tree.FindNearestTriangle(p), p).TriangleClosest : p;
         int AddVertex(Vector3d p) { pos.Add(p); vf.Add(new HashSet<int>()); quadric.Add(default); stamp.Add(0); return pos.Count - 1; }
         void AddFace(int[] g) { face.Add(g); samples.Add(new List<(Vector3d P, Vector3d N)>()); foreach (int v in g) vf[v].Add(face.Count - 1); alive++; }
 
@@ -237,7 +248,7 @@ namespace QuadJudging
             Quadric sum = quadric[a]; sum.Add(quadric[c]);
             Vector3d mid = 0.5 * (pos[a] + pos[c]), best = mid; double least = double.MaxValue;
             int near = tree.FindNearestTriangle(mid);
-            foreach (Vector3d p in new[] { MeshQueries.TriangleDistance(input, near, mid).TriangleClosest, pos[a], pos[c] }) { double e = sum.At(p) + (p == pos[a] || p == pos[c] ? 1e-4 * edge * edge : 0); if (e < least) { least = e; best = p; } }
+            foreach (Vector3d p in new[] { OnInput(sum.Best(mid)), MeshQueries.TriangleDistance(input, near, mid).TriangleClosest, pos[a], pos[c] }) { double e = sum.At(p) + (p == pos[a] || p == pos[c] ? 1e-4 * edge * edge : 0); if (e < least) { least = e; best = p; } }
 
             if (least > Tolerance(best)) { RefusedShape++; return false; }
             var old = new HashSet<int>(vf[a]); old.UnionWith(vf[c]);
@@ -316,7 +327,7 @@ namespace QuadJudging
                 Quadric q = quadric[a]; q.Add(quadric[b]);
                 Vector3d mid = 0.5 * (pos[a] + pos[b]), best = pos[a]; double least = double.MaxValue;
                 Vector3d near = MeshQueries.TriangleDistance(input, tree.FindNearestTriangle(mid), mid).TriangleClosest;
-                foreach (Vector3d p in new[] { near, pos[a], pos[b] }) { double e = q.At(p) + (p == pos[a] || p == pos[b] ? 1e-4 * edge * edge : 0); if (e < least) { least = e; best = p; } }
+                foreach (Vector3d p in new[] { OnInput(q.Best(mid)), near, pos[a], pos[b] }) { double e = q.At(p) + (p == pos[a] || p == pos[b] ? 1e-4 * edge * edge : 0); if (e < least) { least = e; best = p; } }
                 if (least > Tolerance(best)) return false;
                 to[b] = a; moved[a] = best; sums[a] = q;
             }
@@ -375,6 +386,38 @@ namespace QuadJudging
             Replace(old, old.Select(f => (int[])face[f].Clone()).ToList(), new Dictionary<int, Vector3d> { [v] = p });
         }
 
+        double Crooked(int[] g, Dictionary<int, Vector3d> moved)
+        {
+            double sum = 0;
+            for (int i = 0; i < 4; ++i) {
+                Vector3d p = At(g[i], moved), u = (At(g[(i + 1) % 4], moved) - p).Normalized, w = (At(g[(i + 3) % 4], moved) - p).Normalized;
+                double c = u.Dot(w); sum += c * c / Math.Max(0.02, 1 - c * c);
+            }
+            return sum;
+        }
+
+        // moves a vertex on the input to where the corners around it are nearest to right angles, not away from the edges and planes it stands for
+        bool Better(int v)
+        {
+            var old = new HashSet<int>(vf[v]);
+            double now = old.Sum(f => Crooked(face[f], Still)), least = now * 0.98; Vector3d best = pos[v];
+            double reach = 0; foreach (int x in Neighbours(v)) reach = Math.Max(reach, pos[x].Distance(pos[v]));
+            Vector3d mean = Vector3d.Zero; int k = 0; foreach (int x in Neighbours(v)) { mean += pos[x]; k++; }
+            var tries = new List<Vector3d> { quadric[v].Best(mean / k), mean / k, 0.5 * (mean / k + pos[v]) };
+            foreach (double s in new[] { 0.25, 0.08 }) for (int a = 0; a < 3; ++a) foreach (int sign in new[] { 1, -1 }) { Vector3d d = Vector3d.Zero; d[a] = sign * s * reach; tries.Add(pos[v] + d); }
+            foreach (int x in Neighbours(v)) tries.Add(pos[v] + 0.2 * (pos[x] - pos[v]));
+            double keep = Math.Max(quadric[v].At(pos[v]), 1e-4 * edge * edge), bound = Math.Min(Tolerance(pos[v]), 4 * keep + 1e-3 * edge * edge);
+            foreach (Vector3d t in tries) {
+                Vector3d p = MeshQueries.TriangleDistance(input, tree.FindNearestTriangle(t), t).TriangleClosest;
+                if (quadric[v].At(p) > bound) continue;
+                var m = new Dictionary<int, Vector3d> { [v] = p };
+                double e = old.Sum(f => Crooked(face[f], m));
+                if (e < least) { least = e; best = p; }
+            }
+            if (best == pos[v]) return false;
+            return Replace(old, old.Select(f => (int[])face[f].Clone()).ToList(), new Dictionary<int, Vector3d> { [v] = best });
+        }
+
         public void Run(int target)
         {
             Rings(target); AfterRings = alive;
@@ -389,7 +432,10 @@ namespace QuadJudging
                         Quadric s = quadric[g[c]]; s.Add(quadric[g[c + 2]]);
                         Vector3d m = 0.5 * (pos[g[c]] + pos[g[c + 2]]);
                         double err = Math.Min(s.At(m), Math.Min(s.At(pos[g[c]]), s.At(pos[g[c + 2]])));
-                        heap.Enqueue((f, c, stamp[g[c]] + stamp[g[c + 2]]), pos[g[c]].DistanceSquared(pos[g[c + 2]]) + 20 * err);
+                        int va = vf[g[c]].Count, vc = vf[g[c + 2]].Count, vb = vf[g[c + 1]].Count, vd = vf[g[(c + 3) % 4]].Count;
+                        double Sq(int v) => (v - 4.0) * (v - 4);
+                        double worse = Sq(va + vc - 2) + Sq(vb - 1) + Sq(vd - 1) - Sq(va) - Sq(vc) - Sq(vb) - Sq(vd);
+                        heap.Enqueue((f, c, stamp[g[c]] + stamp[g[c + 2]]), (pos[g[c]].DistanceSquared(pos[g[c + 2]]) + 20 * err) * Math.Exp(Valence * worse));
                     }
                 }
                 for (int f = 0; f < face.Count; ++f) Push(f);
@@ -401,6 +447,12 @@ namespace QuadJudging
                     foreach (int f in touched.SelectMany(v => vf[v]).Distinct().ToList()) Push(f);
                 }
                 if (start - alive < 0.01 * start) break;
+            }
+            for (int i = 0; i < Polish; ++i) {
+                for (int f = 0, n = face.Count; f < n; ++f) Rotate(f);
+                int moved = 0;
+                for (int v = 0; v < pos.Count; ++v) if (vf[v].Count > 0 && Better(v)) moved++;
+                if (moved < 0.005 * alive) break;
             }
         }
 

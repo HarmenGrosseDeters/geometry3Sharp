@@ -107,7 +107,7 @@ namespace QuadJudging
                     var sw = Stopwatch.StartNew(); QuadCoarsen c = QuadCoarsen.Checked(m, qr.Result, edge, (int)Math.Ceiling(j.TargetFaces), 8, out int split);
                     var k = new QuadJudge(); k.Compute(m, c.Result(), edge);
                     row["fine"] = fine; row["faces"] = qr.Result.FaceCount + " > (attempts " + split + ") " + c.FaceCount + " of " + Math.Round(j.TargetFaces); row["clean"] = k.Clean; row["at_density"] = k.AtDensity; row["folded"] = k.FoldedFaces + " c" + k.CrossedFaces + " a" + k.AgainstInput + " l" + k.LayeredTriangles + " deg" + k.DegenerateFaces; row["h"] = Number(k.Hausdorff); row["fine_h"] = Number(j.Hausdorff);
-                    row["refused"] = c.RefusedTopology + " " + c.RefusedShape + " " + c.RefusedDistance + " " + c.RefusedTurn + " rings " + c.RingsGone; row["ms"] = sw.ElapsedMilliseconds; row["irregular"] = k.Metrics?.IrregularVertices;
+                    row["refused"] = c.RefusedTopology + " " + c.RefusedShape + " " + c.RefusedDistance + " " + c.RefusedTurn + " rings " + c.RingsGone; row["ms"] = sw.ElapsedMilliseconds; row["irregular"] = k.Metrics?.IrregularVertices; if (k.Metrics != null) { row["corner"] = Math.Round(PolyMeshMetrics.Percentile(k.Metrics.CornerDeviations, 0.95), 1); row["corner50"] = Math.Round(PolyMeshMetrics.Percentile(k.Metrics.CornerDeviations, 0.5), 1); }
                     break;
                 }
                 bool good = row.TryGetValue("clean", out object cl) && (bool)cl && (bool)row["at_density"];
