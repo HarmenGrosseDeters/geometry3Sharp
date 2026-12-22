@@ -3760,7 +3760,7 @@ namespace gs
         /// (#2363) the lift of a tapered clip plane at every vertex of a wedge: zero on the shared cap, <c>farLift</c> on the other, linear between. The points of a cap get its value exactly
         /// (they lie in the cap plane only up to rounding), so the cut of the shared cap has the bits of the unlifted plane.
         /// </summary>
-        static double[] taper_lifts(ConvexPolyhedron poly, (bool nearA, double farLift) taper, Vector3d pa, Vector3d pb, double d)
+        internal static double[] taper_lifts(ConvexPolyhedron poly, (bool nearA, double farLift) taper, Vector3d pa, Vector3d pb, double d)
         {
             Vector3d near = taper.nearA ? pa : pb, edge = (taper.nearA ? pb : pa) - near;
             double len = edge.Length, tol = Math.Min(1e-3 * d, 0.25 * len);
