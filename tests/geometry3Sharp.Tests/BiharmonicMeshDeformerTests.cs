@@ -496,6 +496,107 @@ namespace geometry3Sharp.Tests
             var result = solver.Compute(new Dictionary<int, Vector3d> { [1] = mesh.GetVertex(1) });
             Assert.Equal(BiharmonicMeshDeformer.Status.ResourceLimit, result.Status); Assert.Null(result.Mesh);
         }
+        // #2787: the default assembly bound grows with the input. The floor is lowered so that a small grid stands for a mesh
+        // with more than 10,000,000 contributions.
+        [Fact]
+        public void DefaultAssemblyLimit_GrowsWithTheInput_AndKeepsTheResultBitForBit()
+        {
+            var mesh = Grid(12); var handles = new Dictionary<int, Vector3d> { [0] = mesh.GetVertex(0), [1] = mesh.GetVertex(1) };
+            int last = mesh.MaxVertexID - 1; handles[last] = mesh.GetVertex(last) + new Vector3d(0, 0, 1);
+            var expected = new BiharmonicMeshDeformer(mesh).Compute(handles);
+            Assert.Equal(BiharmonicMeshDeformer.Status.Success, expected.Status);
+            var scaled = new BiharmonicMeshDeformer(mesh) { DefaultAssemblyFloor = 100 };
+            scaled.Options.MaxMatrixContributions = 100;
+            var result = scaled.Compute(handles);
+            Assert.Equal(BiharmonicMeshDeformer.Status.Success, result.Status);
+            foreach (int v in mesh.VertexIndices()) {
+                Vector3d a = expected.Mesh.GetVertex(v), b = result.Mesh.GetVertex(v);
+                Assert.Equal(BitConverter.DoubleToInt64Bits(a.x), BitConverter.DoubleToInt64Bits(b.x));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(a.y), BitConverter.DoubleToInt64Bits(b.y));
+                Assert.Equal(BitConverter.DoubleToInt64Bits(a.z), BitConverter.DoubleToInt64Bits(b.z));
+            }
+            Assert.Equal(0, result.RequiredMatrixContributions);
+            // a limit the caller chose is not raised, and the refusal says what would admit the input
+            scaled.Options.MaxMatrixContributions = 101;
+            var refused = scaled.Compute(handles);
+            Assert.Equal(BiharmonicMeshDeformer.Status.ResourceLimit, refused.Status);
+            long required = refused.RequiredMatrixContributions;
+            Assert.True(required > 101);
+            Assert.Equal(300 * required, refused.EstimatedMemoryBytes);
+            var exact = new BiharmonicMeshDeformer(mesh); exact.Options.MaxMatrixContributions = required;
+            Assert.Equal(BiharmonicMeshDeformer.Status.Success, exact.Compute(handles).Status);
+            exact.Options.MaxMatrixContributions = required - 1;
+            Assert.Equal(BiharmonicMeshDeformer.Status.ResourceLimit, exact.Compute(handles).Status);
+            // the scaled bound stops at its ceiling
+            var capped = new BiharmonicMeshDeformer(mesh) { DefaultAssemblyFloor = 100, ScaledAssemblyCeiling = required - 1 };
+            capped.Options.MaxMatrixContributions = 100;
+            Assert.Equal(BiharmonicMeshDeformer.Status.ResourceLimit, capped.Compute(handles).Status);
+            capped.ScaledAssemblyCeiling = required;
+            Assert.Equal(BiharmonicMeshDeformer.Status.Success, capped.Compute(handles).Status);
+            // the ceiling never lowers the bound below the option's default
+            var floored = new BiharmonicMeshDeformer(mesh) { DefaultAssemblyFloor = required, ScaledAssemblyCeiling = required - 1 };
+            floored.Options.MaxMatrixContributions = required;
+            Assert.Equal(BiharmonicMeshDeformer.Status.Success, floored.Compute(handles).Status);
+            Assert.Equal(15_000_000, new BiharmonicMeshDeformer(mesh).ScaledAssemblyCeiling);
+            // an input admitted only by the scaled bound also has its factor bounded; a limit the caller set does not
+            Assert.Equal(150_000_000, new BiharmonicMeshDeformer(mesh).ScaledFactorCeiling);
+            var factor = new BiharmonicMeshDeformer(mesh) { DefaultAssemblyFloor = 100, ScaledFactorCeiling = 10 };
+            factor.Options.MaxMatrixContributions = 100;
+            var tooLarge = factor.Compute(handles);
+            Assert.Equal(BiharmonicMeshDeformer.Status.ResourceLimit, tooLarge.Status);
+            Assert.Null(tooLarge.Mesh);
+            Assert.Equal(required, tooLarge.RequiredMatrixContributions);
+            Assert.True(tooLarge.EstimatedMemoryBytes >= 300 * required);
+            factor.Options.MaxMatrixContributions = required;
+            Assert.Equal(BiharmonicMeshDeformer.Status.Success, factor.Compute(handles).Status);
+        }
+        // #2787: the factor bound refuses during the symbolic analysis, before the pattern or the values are stored
+        [Fact]
+        public void CholeskyFactorBound_StopsTheAnalysisEarly_AndIsExactAtTheEdge()
+        {
+            const int n = 30;
+            Func<long, SparseCholesky> grid = limit => {
+                var chol = new SparseCholesky(n * n) { MaxFactorValues = limit };
+                for (int j = 0; j < n; ++j)
+                    for (int i = 0; i < n; ++i) {
+                        int v = j * n + i; chol.Add(v, v, 5);
+                        if (i > 0) chol.Add(v, v - 1, -1);
+                        if (j > 0) chol.Add(v, v - n, -1);
+                    }
+                return chol;
+            };
+            var full = grid(long.MaxValue);
+            Assert.True(full.Factorize());
+            long values = full.FactorValueCount;
+            Assert.True(grid(values).Factorize());
+            var over = grid(values - 1);
+            Assert.False(over.Factorize());
+            Assert.True(over.FactorTooLarge);
+            Assert.False(over.FactorAllocated);
+            var early = grid(1000);
+            Assert.False(early.Factorize());
+            Assert.True(early.FactorTooLarge);
+            Assert.InRange(early.FactorValueCount, 1001, 2000);      // (stopped there, not after counting all)
+            Assert.False(early.Factorize());
+            Assert.Equal(3200, BiharmonicMeshDeformer.EstimateBytes(10, 100));
+            Assert.Equal(3000, BiharmonicMeshDeformer.EstimateBytes(10, 50));
+        }
+        [Fact]
+        public void ScaledAssemblyLimit_StillBoundsADenseStar()
+        {
+            var mesh = new DMesh3(MeshComponents.None); mesh.AppendVertex(Vector3d.Zero);
+            const int count = 300;
+            for (int i = 0; i < count; ++i) {
+                double a = 2 * Math.PI * i / count;
+                mesh.AppendVertex(new Vector3d(Math.Cos(a), Math.Sin(a), 0));
+            }
+            for (int i = 0; i < count; ++i) mesh.AppendTriangle(0, i + 1, (i + 1) % count + 1);
+            var solver = new BiharmonicMeshDeformer(mesh) { DefaultAssemblyFloor = 100 };
+            solver.Options.MaxMatrixContributions = 100;
+            // the centre row alone has 300 * 301 / 2 = 45150 contributions, more than 64 * 301
+            var result = solver.Compute(new Dictionary<int, Vector3d> { [1] = mesh.GetVertex(1) });
+            Assert.Equal(BiharmonicMeshDeformer.Status.ResourceLimit, result.Status);
+        }
         [Fact]
         public void PartialRigidRotation_IsNotAssumedToBeEnergyMinimum()
         {

@@ -2193,6 +2193,16 @@ namespace g3
             return pairs;
         }
 
+        // the boxes of the triangles in a frame aligned to them (ExactMeshAlignedBoxes), or null where the given ones do
+        AxisAlignedBox3d[] aligned_boxes(int[] tris, AxisAlignedBox3d[] triBoxes)
+        {
+            List<AxisAlignedBox3d> aligned = ExactMeshAlignedBoxes.TryBuild(triBoxes, (int idx, out Vector3d v0, out Vector3d v1, out Vector3d v2) => {
+                Triangle3d t = triangle(Mesh.GetTriangle(tris[idx]));
+                v0 = t.V0; v1 = t.V1; v2 = t.V2;
+            });
+            return aligned == null ? null : aligned.ToArray();
+        }
+
         // (#2359 Stage 1) partitioned full pair search for meshes with long rotated strips: disjoint (N,N), (O,N), (O,O)
         // when skip == false, or non-exact queries against NormTree (with QueryAgainstAxes for outliers) + OutTree when
         // skip == true. Produces the exact same sorted pair list as the unpartitioned search; near() is untouched.
@@ -2608,8 +2618,18 @@ namespace g3
                     if (partN != null && skip == false)
                         ooCandsN = partN.CollectOutlierOutlierCandidates(getNoHubTri, out _, filterAxes: !check);
                 }
-                if (partN == null)
+            }
+            // (#2230 step 2) as in ExactMeshArrangement.self_pairs_hubs: without the partition, every box in a frame aligned to the
+            // triangles, the same pairs
+            if (partN == null) {
+                if (useTighterBv)
+                    triBoxes = aligned_boxes(tris, triBoxes) ?? triBoxes;
+                if (withoutHub.Count > 0) {
+                    var nb = new List<AxisAlignedBox3d>(withoutHub.Count);
+                    for (int wi = 0; wi < withoutHub.Count; ++wi)
+                        nb.Add(triBoxes[withoutHub[wi]]);
                     treeN = new TriangleBoxTree(nb);
+                }
             }
 
             var treeG = new TriangleBoxTree[nh];
