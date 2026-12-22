@@ -166,6 +166,60 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // a throw in a run of the second try leaves no result, like a throw in the first run (#1786)
+        [Fact]
+        public void RetryNotClean_ThatThrows_LeavesNoResult()
+        {
+            DMesh3 m = Plate();
+            int calls = 0, throwAt = int.MaxValue;
+            double edge = Folding(m);
+            var q = new QuadRemesher(m) { TargetEdgeLength = edge, ResultCheck = QuadResultCheckMode.Refuse, MaxResultDistance = 1e-9, Parallel = false, SizeFunction = p => ++calls >= throwAt ? throw new InvalidOperationException("size") : edge };
+            Assert.Equal(QuadRemeshStatus.NotClean, q.Compute());
+            throwAt = calls + 1; calls = 0;
+            q.RetryNotClean = true;
+            Assert.ThrowsAny<Exception>(() => q.Compute());
+            Assert.True(q.Status == QuadRemeshStatus.NotComputed && q.Result == null && !q.Success, q.Status.ToString());
+        }
+
+        [Fact]
+        public void RetryNotClean_ScalesTheSizeFunction_AndGivesItBack()
+        {
+            DMesh3 m = new Sphere3Generator_NormalizedCube { Radius = 10, EdgeVertices = 16 }.Generate().MakeDMesh();   // (longest edge in [1, 2): no unit scaling, so nothing else gives the function back)
+            Func<Vector3d, double> size = p => 3;
+            QuadRemesher Sized(double edge, double max, bool retry) { var q = new QuadRemesher(m) { TargetEdgeLength = edge, SizeFunction = size, ResultCheck = QuadResultCheckMode.Report, MaxResultDistance = max, RetryNotClean = retry }; q.Compute(); return q; }
+            QuadRemesher first = Sized(3, 1, false);
+            QuadRemesher q2 = Sized(3, 0.8 * first.ResultDistance, true);
+            Assert.True(q2.Success && q2.NotCleanReason == null && q2.FinerScale < 1, q2.NotCleanReason);
+            Assert.True(q2.Result.FaceCount > 1.2 * first.Result.FaceCount, first.Result.FaceCount + " " + q2.Result.FaceCount);
+            Assert.Same(size, q2.SizeFunction);
+        }
+
+        // a pure-quad result that is too far away is not replaced by a clean one with other faces
+        [Fact]
+        public void RetryNotClean_DoesNotGiveUpPureQuads()
+        {
+            DMesh3 m = Plate();
+            double edge = 0.06 * m.CachedBounds.DiagonalLength;
+            QuadRemesher Pure(double e, bool retry) { var q = new QuadRemesher(m) { TargetEdgeLength = e, PureQuads = true, ResultCheck = QuadResultCheckMode.Report, RetryNotClean = retry }; q.Compute(); return q; }
+            QuadRemesher first = Pure(edge, false), finer = Pure(0.75 * edge, false), q2 = Pure(edge, true);
+            Assert.True(first.PureQuadStatus == PureQuadStatus.Success && first.NotCleanReason != null, first.PureQuadStatus + " " + first.NotCleanReason);
+            Assert.True(finer.PureQuadStatus != PureQuadStatus.Success && finer.NotCleanReason == null, finer.PureQuadStatus + " " + finer.NotCleanReason);
+            Assert.True(q2.PureQuadStatus == PureQuadStatus.Success && q2.FinerScale == 1 && q2.NotCleanReason == first.NotCleanReason, q2.PureQuadStatus + " " + q2.FinerScale);
+            AssertSameFaces(first.Result, q2.Result);
+        }
+
+        // the field belongs to the given edge: no second try
+        [Fact]
+        public void RetryNotClean_IsNotForASuppliedField()
+        {
+            DMesh3 m = Sphere();
+            var field = new CrossField(m); field.Compute();
+            QuadRemesher Given(double max) { var q = new QuadRemesher(m) { TargetEdgeLength = 0.3, Field = field, ResultCheck = QuadResultCheckMode.Report, MaxResultDistance = max, RetryNotClean = true }; q.Compute(); return q; }
+            QuadRemesher first = Given(1);
+            Assert.True(first.Success, first.Error);
+            Assert.Equal(1.0, Given(0.8 * first.ResultDistance).FinerScale);
+        }
+
         [Fact]
         public void InvalidLimit_IsRefused_OnlyWithTheCheck()
         {
