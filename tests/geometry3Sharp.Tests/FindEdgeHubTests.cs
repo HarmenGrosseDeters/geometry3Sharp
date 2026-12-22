@@ -53,6 +53,10 @@ namespace geometry3Sharp.Tests
             DMesh3 m = Fan(n, hubAt);
             Assert.True(m.CheckValidity());
             CheckAllPairs(m);
+            // an id past the end has no edge, also far past the lists of the other vertices
+            foreach (int past in new[] { m.MaxVertexID, 2048, 1000000 })
+                for (int v = 0; v < m.MaxVertexID; ++v)
+                    Assert.Equal(DMesh3.InvalidID, m.FindEdge(v, past));
             // (after operators, which free and reuse edge ids)
             var random = new Random(n + hubAt);
             for (int k = 0; k < 60; ++k) {
