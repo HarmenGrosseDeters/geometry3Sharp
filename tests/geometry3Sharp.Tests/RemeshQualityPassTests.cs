@@ -1288,5 +1288,49 @@ namespace geometry3Sharp.Tests
                 Assert.True(r.Worst1PercentAfter > r.Worst1PercentBefore + 3, $"{s.Name}: {r.Worst1PercentBefore} -> {r.Worst1PercentAfter}");
             }
         }
+
+        /// <summary>A small bumpy jittered grid: its one-ring area-weighted normals have length near 1e-16, below the absolute
+        /// cutoff of <c>Vector3d.Normalize()</c> (2.2e-16), and above it at larger scales.</summary>
+        internal static DMesh3 TinyBumpyGrid(double h)
+        {
+            const int n = 8;
+            var rng = new Random(5);
+            var m = new DMesh3();
+            for (int j = 0; j <= n; j++)
+                for (int i = 0; i <= n; i++) {
+                    bool edge = i == 0 || j == 0 || i == n || j == n;
+                    double jx = edge ? 0 : (rng.NextDouble() - 0.5) * 0.9, jy = edge ? 0 : (rng.NextDouble() - 0.5) * 0.9;
+                    m.AppendVertex(new Vector3d((i + jx) * h, (j + jy) * h, 0.3 * h * Math.Sin(0.9 * i + 1.3 * j)));
+                }
+            int id(int i, int j) => j * (n + 1) + i;
+            for (int j = 0; j < n; j++)
+                for (int i = 0; i < n; i++) {
+                    m.AppendTriangle(id(i, j), id(i + 1, j), id(i + 1, j + 1));
+                    m.AppendTriangle(id(i, j), id(i + 1, j + 1), id(i, j + 1));
+                }
+            return m;
+        }
+
+        /// <summary>The vertex move's tangent plane normal is normalised without an absolute cutoff: a mesh of size 4e-8 gives
+        /// the same result, bit for bit, as the same mesh 1024 times larger (seed 1037255 of the pipeline fuzzer).</summary>
+        [Fact]
+        public void Moves_TinyMesh_PowerOfTwoScales_SameBits()
+        {
+            const double h = 4e-9;
+            DMesh3 input = TinyBumpyGrid(h);
+            DMesh3 first = null;
+            foreach (double scale in new[] { 1.0, Math.Pow(2, 10), Math.Pow(2, -10) }) {
+                DMesh3 start = new DMesh3(input);
+                foreach (int v in start.VertexIndices()) start.SetVertex(v, start.GetVertex(v) * scale);
+                DMesh3 m = new DMesh3(start);
+                var r = new RemeshQualityPass(m, start) { MaxDeviation = 0.05 * h * scale }.Compute();
+                Assert.Equal(RemeshQualityStatus.Improved, r.Status);
+                Assert.True(r.Relocations > 0);
+                Assert.True(m.CheckValidity(true, FailMode.ReturnOnly));
+                foreach (int v in m.VertexIndices()) m.SetVertex(v, m.GetVertex(v) / scale);
+                if (first == null) first = m;
+                else Assert.Equal("", Invariance.Difference(first, m));
+            }
+        }
     }
 }
