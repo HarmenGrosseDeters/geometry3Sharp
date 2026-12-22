@@ -834,6 +834,8 @@ namespace g3
         /// Returns pairs of intersecting triangles, which could intersect in either point or segment,
         /// in result.Points and result.Segments (points are in the coordinates of this tree).
         /// Currently *does not* return coplanar intersections. Both trees must be built and current with their meshes.
+        /// A contact with a degenerate triangle (collinear or coincident corners) has no points and is not returned either,
+        /// although TestIntersection() returns true for it.
         /// </summary>
         public virtual IntersectionsQueryResult FindAllIntersections(DMeshAABBTree3 otherTree, Func<Vector3d, Vector3d> TransformF = null)
         {
@@ -887,8 +889,9 @@ namespace g3
 
                         // [RMS] Test() is much faster than Find() so it makes sense to call it first, as most
                         // triangles will not intersect (right?)
+                        // (Quantity 0: a contact with a degenerate triangle, for which Find() has no points)
                         if (intr.Test()) {
-                            if ( intr.Find() ) { 
+                            if ( intr.Find() && intr.Quantity > 0 ) { 
                                 if (intr.Quantity == 1) {
                                     result.Points.Add(new PointIntersection() 
                                             { t0 = ti, t1 = tj, point = intr.Points[0] });
