@@ -143,6 +143,7 @@ namespace gs
         const double FastScaleLo = SafeScaleLo;
         const double FastScaleHi = SafeScaleHi;
         const double BoxSlackFactor = 32 * MathUtil.Epsilon;
+        const double CornerSlackFactor = 64 * MathUtil.Epsilon;
         const double BoxInnerSlackFactor = 16 * MathUtil.Epsilon;
         const double SlabSlackFactor = 256 * MathUtil.Epsilon;
         const double DiscBandSqHalfFactor = 512 * MathUtil.Epsilon;
@@ -455,6 +456,26 @@ namespace gs
         {
             Vector3d q;
             return Math.Sqrt(DistanceSquared(p, out q));
+        }
+
+        /// <summary> DistanceSquared(p) &lt; r * r, without searching the closest point: the first primitive closer than r ends the query </summary>
+        internal bool IsCloserThan(Vector3d p, double r)
+        {
+            return kind.Length > 0 && closer_rec(0, p, r * r);
+        }
+
+        bool closer_rec(int node, Vector3d p, double r2)
+        {
+            if (nd[node].Count > 0) {
+                int end = nd[node].Start + nd[node].Count;
+                for (int k = nd[node].Start; k < end; ++k)
+                    if (closest_on_primitive(order[k], p).DistanceSquared(p) < r2) return true;
+                return false;
+            }
+            int c0 = nd[node].Start, c1 = c0 + 1;
+            double d0 = box_dist_sqr(c0, p), d1 = box_dist_sqr(c1, p);
+            if (d1 < d0) { int t = c0; c0 = c1; c1 = t; double td = d0; d0 = d1; d1 = td; }
+            return (d0 < r2 && closer_rec(c0, p, r2)) || (d1 < r2 && closer_rec(c1, p, r2));
         }
 
         void closest_rec(int node, Vector3d p, ref double best, ref Vector3d closest)
@@ -954,6 +975,16 @@ namespace gs
         /// </summary>
         public double FirstEntry(Vector3d a, Vector3d b, double r)
         {
+            return FirstEntry(a, b, r, false);
+        }
+
+        /// <summary>
+        /// As FirstEntry(a, b, r), bit for bit. rounded: a node's box is tested against the segment by the Euclidean distance, not by the box
+        /// grown by r along the axes, which also holds everything next to its corners and edges. Worth its cost where r is large
+        /// against the primitives (a segment that passes a finely meshed surface at a distance a little above r).
+        /// </summary>
+        internal double FirstEntry(Vector3d a, Vector3d b, double r, bool rounded)
+        {
             if (kind.Length == 0)
                 return -1;
             Vector3d d = b - a;
@@ -964,6 +995,7 @@ namespace gs
                 double rInner = r - BoxInnerSlackFactor * qMax;
                 double slabMargin = r + SlabSlackFactor * qMax + discBand + globalProjBand;
                 SegFast sg = new SegFast(a, d, r, rFast, rInner, slabMargin, qMax);
+                sg.Rounded = rounded;
                 if (box_entry_fast(0, ref sg, 1) < 0)
                     return -1;
                 entry_rec_fast(0, ref sg, ref best);
@@ -987,6 +1019,27 @@ namespace gs
                 entry_rec(0, ref sg, r, ref best);
             }
             return best <= 1 ? best : -1;
+        }
+
+        /// <summary>
+        /// Does the segment a, b come within r of the input? FirstEntry(a, b, r) &gt;= 0, but the first primitive found ends the query.
+        /// (True for a segment that touches at its end up to the rounding of the box tests, where FirstEntry can still say no; false is exact)
+        /// </summary>
+        internal bool ComesWithin(Vector3d a, Vector3d b, double r)
+        {
+            if (kind.Length == 0)
+                return false;
+            Vector3d d = b - a;
+            if (!can_use_fast_entry(a, b, d, r, out double qMax, out double discBand, out double globalProjBand))
+                return FirstEntry(a, b, r) >= 0;
+            SegFast sg = new SegFast(a, d, r, r + BoxSlackFactor * qMax + discBand + globalProjBand, r - BoxInnerSlackFactor * qMax,
+                r + SlabSlackFactor * qMax + discBand + globalProjBand, qMax);
+            sg.Rounded = sg.Any = true;
+            if (box_entry_fast(0, ref sg, 1) < 0)
+                return false;
+            double best = 2;
+            entry_rec_fast(0, ref sg, ref best);
+            return best <= 1;
         }
 
         /// <summary>
@@ -1018,6 +1071,7 @@ namespace gs
             public Vector3d A, D;
             public double Ix, Iy, Iz, R, RFast, RInner, SlabMargin, QMax;
             public int WinNode;
+            public bool Rounded, Any;       // (Any: stop at the first hit)
             public SegFast(Vector3d a, Vector3d d, double r, double rFast, double rInner, double slabMargin, double qMax)
             {
                 A = a; D = d;
@@ -1028,6 +1082,7 @@ namespace gs
                 SlabMargin = slabMargin;
                 QMax = qMax;
                 WinNode = -1;
+                Rounded = Any = false;
             }
         }
 
@@ -1055,9 +1110,12 @@ namespace gs
                 return;
             }
             int c0 = nd[node].Start, c1 = c0 + 1;
-            double t0 = box_entry_fast(c0, ref sg, tmax), t1 = box_entry_fast(c1, ref sg, tmax);
+            double t0, t1;
+            if (sg.Rounded) { t0 = box_entry_rounded(c0, ref sg, tmax); t1 = box_entry_rounded(c1, ref sg, tmax); }
+            else { t0 = box_entry_fast(c0, ref sg, tmax); t1 = box_entry_fast(c1, ref sg, tmax); }
             if (t1 >= 0 && (t0 < 0 || t1 < t0)) { int tc = c0; c0 = c1; c1 = tc; double tt = t0; t0 = t1; t1 = tt; }
             if (t0 >= 0 && t0 <= best) entry_rec_fast(c0, ref sg, ref best);
+            if (sg.Any && best <= 1) return;
             if (t1 >= 0 && t1 <= best) entry_rec_fast(c1, ref sg, ref best);
         }
 
@@ -1107,6 +1165,32 @@ namespace gs
             if (!clip_fast(mn.y - r, mx.y + r, sg.A.y, sg.D.y, sg.Iy, ref t0, ref t1)) return -1;
             if (!clip_fast(mn.z - r, mx.z + r, sg.A.z, sg.D.z, sg.Iz, ref t0, ref t1)) return -1;
             return t0;
+        }
+
+        // box_entry_fast, and a node farther than its r from the part of the segment inside the grown box is left out: the gap between the
+        // node's box and the bounding box of that part is a lower bound of their distance. A hit on a primitive of the node lies in that
+        // part and within r of the box (see RFast), so no hit is lost. CornerSlackFactor covers the rounding of the part's two ends (a few eps * QMax)
+        double box_entry_rounded(int node, ref SegFast sg, double tmax)
+        {
+            double t0 = 0, t1 = tmax;
+            Vector3d mn = nd[node].Min, mx = nd[node].Max;
+            double r = sg.RFast + node_slab_proj_extra(node, sg.QMax);
+            if (!clip_fast(mn.x - r, mx.x + r, sg.A.x, sg.D.x, sg.Ix, ref t0, ref t1)) return -1;
+            if (!clip_fast(mn.y - r, mx.y + r, sg.A.y, sg.D.y, sg.Iy, ref t0, ref t1)) return -1;
+            if (!clip_fast(mn.z - r, mx.z + r, sg.A.z, sg.D.z, sg.Iz, ref t0, ref t1)) return -1;
+            double gx = gap(mn.x, mx.x, sg.A.x + t0 * sg.D.x, sg.A.x + t1 * sg.D.x);
+            double gy = gap(mn.y, mx.y, sg.A.y + t0 * sg.D.y, sg.A.y + t1 * sg.D.y);
+            double gz = gap(mn.z, mx.z, sg.A.z + t0 * sg.D.z, sg.A.z + t1 * sg.D.z);
+            double rc = r + CornerSlackFactor * sg.QMax;
+            return gx * gx + gy * gy + gz * gz > rc * rc ? -1 : t0;
+        }
+
+        // the distance between [mn, mx] and the interval of u and v, 0 if they meet
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        static double gap(double mn, double mx, double u, double v)
+        {
+            double lo = u < v ? u : v, hi = u < v ? v : u;
+            return mn > hi ? mn - hi : lo > mx ? lo - mx : 0;
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

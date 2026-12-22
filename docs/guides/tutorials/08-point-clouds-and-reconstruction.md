@@ -141,7 +141,7 @@ DMesh3 utmOffMesh = wrapUtmCenterOff.Compute() ? wrapUtmCenterOff.Result : null;
 |---|---|---|---|---|
 | Origin (`CenterInput = true`) | `234` | `16.4845` | `0` | Reference |
 | UTM + `(632000, 5712000, 96)` (`CenterInput = true`) | `234` | `16.4845` | `0` | `3.096e-10` |
-| UTM + `(632000, 5712000, 96)` (`CenterInput = false`) | `236` | `—` | `—` | Frame-dependent triangle count |
+| UTM + `(632000, 5712000, 96)` (`CenterInput = false`) | `234` | `—` | `—` | `3.024e-10` here; not guaranteed without centering |
 
 ![PointCloudSurface reconstruction, alpha-wrap gap bridge, ClothSimulationFilter ground separation, and UTM-centered MeshAlphaWrap](assets/t08-point-clouds-and-reconstruction.png)
 
