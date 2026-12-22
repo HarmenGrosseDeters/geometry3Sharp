@@ -43,6 +43,9 @@ namespace g3
         }
 
 
+        // a wall longer than this many target edge lengths is closed straight if that is clean, without remeshing
+        const double LongWall = 512;
+
         public void Close_Flat()
         {
             double minlen, maxlen, avglen;
@@ -51,6 +54,14 @@ namespace g3
 
             // massage around boundary loop
             List<int> refinedBorderEdges;
+            // the remesh below halves the edges of the wall over and over: time and the triangle count in between grow
+            // much faster than its length (minutes for a distant plane)
+            double length = 0;
+            foreach (int vid in InitialBorderLoop.Vertices)
+                length = Math.Max(length, Mesh.GetVertex(vid).Distance(project_to_plane(Mesh.GetVertex(vid))));
+            if (length > LongWall * target_edge_len && CloseStraight())
+                return;
+
             DMesh3 before = new DMesh3(Mesh);
             cleanup_boundary(Mesh, InitialBorderLoop, avglen, out refinedBorderEdges, 3);
 

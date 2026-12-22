@@ -467,5 +467,21 @@ namespace geometry3Sharp.Tests
             Assert.True(close.CloseStraight());
             Assert.True(close.IsAcceptable(before));
         }
+
+        // a plane far from the loop: the remesh of the long wall took minutes, the wall is closed straight
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void DistantPlane_ClosedStraight(string frame)
+        {
+            if (frame.Contains("utm"))
+                return;     // the float plane origin is rounded by more than the tube is long
+            Similarity s = Similarity.ByName(frame);
+            DMesh3 m = Tube(Circle(64), 16, s, 0.1875);
+            DMesh3 straight = new DMesh3(m);
+            Assert.True(Closure(straight, false, -95, s).CloseStraight());
+            var close = Closure(m, false, -95, s);
+            Assert.True(close.Close());
+            Assert.Equal("", Invariance.Difference(straight, m));
+        }
     }
 }
