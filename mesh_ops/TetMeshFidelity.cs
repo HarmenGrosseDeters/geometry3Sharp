@@ -44,7 +44,7 @@ namespace gs
             /// <summary> Judge did not run, or the input's solid has no topology to compare: open, not consistently oriented, a vertex or edge used twice, faces that cross, more than 64 parts </summary>
             NotComparable = 0,
             Same = 1,
-            /// <summary> the boundary of the tets has another number of shells or another Euler number: a through hole filled, or parts joined (shells inside a part are not counted) </summary>
+            /// <summary> the boundary of the tets has another number of shells or another Euler number: a through hole filled, parts joined, or a narrow gap bridged in places, which adds holes (shells inside a part are not counted) </summary>
             Different = 2
         }
         /// <summary> are the through holes and the separate parts of the input still there; set by Judge </summary>
@@ -165,6 +165,20 @@ namespace gs
             var v = new HashSet<int>();
             foreach (int t in triangles) { Index3i i = m.GetTriangle(t); v.Add(i.a); v.Add(i.b); v.Add(i.c); }
             return v.Count - triangles.Length / 2;       // (3 edges for every 2 triangles)
+        }
+
+        /// <summary> the volume of the tets that is inside the input, from the excess (outside over inside) </summary>
+        internal static double VolumeInside(TetMesh3 m, double excess)
+        {
+            double six = 0; foreach (Index4i t in m.Tets) six += volume6(m, t);
+            return six / 6 / (1 + excess);
+        }
+        /// <summary> the signed volume a closed mesh encloses, relative to one of its vertices (coordinates far from the origin cancel) </summary>
+        internal static double SignedVolume(DMesh3 m)
+        {
+            double six = 0; Vector3d o = Vector3d.Zero, p = o, q = o, r = o; bool first = true;
+            foreach (int t in m.TriangleIndices()) { m.GetTriVertices(t, ref p, ref q, ref r); if (first) { o = p; first = false; } six += (p - o).Dot((q - o).Cross(r - o)); }
+            return six / 6;
         }
 
         static double volume6(TetMesh3 m, Index4i t)

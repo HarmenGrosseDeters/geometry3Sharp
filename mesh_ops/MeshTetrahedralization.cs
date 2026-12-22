@@ -585,8 +585,18 @@ namespace gs
             if (LimitOn(MaxVolumeError) && !(f.VolumeError <= MaxVolumeError)) misses.Add("the volume is off by " + percent(f.VolumeError) + " (MaxVolumeError = " + percent(MaxVolumeError) + ")");
             if (LimitOn(MaxRelativeDistance) && !(f.SurfaceDistance <= MaxRelativeDistance * diagonal))
                 misses.Add("the surfaces are up to " + percent(f.SurfaceDistance / diagonal) + " of the diagonal apart (MaxRelativeDistance = " + percent(MaxRelativeDistance) + ")");
-            if (RequireSameTopology && f.Topology == TetMeshFidelity.TopologyResult.Different) misses.Add("a hole of the input is filled or parts are joined (RequireSameTopology)");
+            if (RequireSameTopology && f.Topology == TetMeshFidelity.TopologyResult.Different) misses.Add("a hole of the input is filled, parts are joined or a narrow gap is bridged in places (RequireSameTopology)");
             return misses;
+        }
+
+        // a finer wrap that is not worth meshing (null = it is): what stops it, in words. Both are known before the tets, which cost up to ten times the wrap
+        Func<DMesh3, string> stopFinerTry; string finerTryStopped;
+        internal int MaxFinerWrapTriangles = 400000;        // (the largest of 100 random models had below 330,000)
+        string StopFinerTry(DMesh3 wrapped, double inside)
+        {
+            // it encloses less than the part of the first tets that is inside the input: it went through an opening of the input and is a thin shell along the surface
+            if (Math.Abs(TetMeshFidelity.SignedVolume(wrapped)) < 0.9 * inside) return "a finer wrap goes through an opening of the input and follows its surface from both sides (close the opening first, eg with MeshRobustRepair)";
+            return wrapped.TriangleCount > MaxFinerWrapTriangles ? "a finer wrap was not tried, it has " + wrapped.TriangleCount + " triangles" : null;
         }
 
         // the limits on a result with Success: finer tries, the status
@@ -596,6 +606,9 @@ namespace gs
             // (an input that encloses nothing, eg a sheet, has no volume a finer wrap could match)
             int tries = TargetTetCount > 0 || Fidelity.ExcessVolume > 50 ? 0 : Math.Min(2, FidelityRetries), ran = 0;
             var best = new Attempt(this); List<string> misses = Misses(Fidelity);
+            // (ExcessVolume is the volume outside the input over the volume inside)
+            double inside = Fidelity.ExcessVolume >= 0 ? TetMeshFidelity.VolumeInside(Result, Fidelity.ExcessVolume) : 0;
+            finerTryStopped = null; stopFinerTry = w => StopFinerTry(w, inside);
             try {
                 while (misses.Count > 0 && ran < tries) {
                     ++ran;
@@ -603,6 +616,7 @@ namespace gs
                     Fidelity = null;
                     bool ok = ComputeCanonical();
                     if (Status == TetStatus.Cancelled) { Result = null; Targets = null; return false; }
+                    if (finerTryStopped != null) break;
                     if (!ok || Result == null) continue;                // (the finer wrap or refinement did not finish: the results before count)
                     Fidelity = TetMeshFidelity.Measure(Result, Mesh);
                     Judge();
@@ -611,12 +625,12 @@ namespace gs
                     if (now.Count < misses.Count || (now.Count == misses.Count && Fidelity.VolumeError < best.Fidelity.VolumeError)) { best = new Attempt(this); misses = now; }
                 }
             }
-            finally { RelativeAlpha = alpha; RelativeOffset = offset; }
+            finally { RelativeAlpha = alpha; RelativeOffset = offset; stopFinerTry = null; }
             best.Restore(this);
             if (ran > 0) Counts["fidelity_retries"] = ran;
             if (misses.Count == 0) return true;
             Status = TetStatus.InputNotFollowed;
-            Error = "the tets do not follow the input: " + string.Join("; ", misses) + "; a finer wrap (RelativeAlpha, RelativeOffset) follows it more closely";
+            Error = "the tets do not follow the input: " + string.Join("; ", misses) + "; " + (finerTryStopped ?? "a finer wrap (RelativeAlpha, RelativeOffset) follows it more closely");
             return false;
         }
 
@@ -978,6 +992,7 @@ namespace gs
             WrapStatus = wrap.Status;
             UsedAlpha = wrap.UsedAlpha; UsedOffset = wrap.UsedOffset;
             UsedFloor = MinFeatureFactor * Math.Min(UsedOffset, UsedAlpha - UsedOffset);
+            if (stopFinerTry != null && (finerTryStopped = stopFinerTry(wrap.Result)) != null) { Status = TetStatus.WrapFailed; return false; }     // (FollowInput keeps the try before)
             Delaunay3 dt = null;
             bool creaseOn = CreaseAngleDegrees > 0 && !double.IsInfinity(CreaseAngleDegrees) && Mesh != null && Mesh.TriangleCount > 0;
             if (creaseOn) {

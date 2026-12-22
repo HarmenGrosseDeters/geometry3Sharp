@@ -232,7 +232,7 @@ namespace g3cli
                 if (fid.SurfaceDistance > 0.02 * diagonal)
                     warnings.Add(FormattableString.Invariant($"the tets do not follow the input everywhere: the surfaces are up to {100 * fid.SurfaceDistance / diagonal:0.#} % of the diagonal apart, eg a filled pocket"));
                 if (fid.Topology == TetMeshFidelity.TopologyResult.Different)
-                    warnings.Add("a through hole of the input is filled or separate parts are joined");
+                    warnings.Add("a through hole of the input is filled, separate parts are joined or a narrow gap is bridged in places");
                 o["fidelity"]["volume_error"] = Val(fid.VolumeError);
                 o["fidelity"]["surface_distance"] = Val(fid.SurfaceDistance);
                 o["fidelity"]["topology"] = ToSnake(fid.Topology.ToString());
