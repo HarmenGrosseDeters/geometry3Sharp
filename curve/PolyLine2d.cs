@@ -247,6 +247,12 @@ namespace g3
 
         // Polyline simplification (converted from Polyogon2d.simplifyDP)
         // code adapted from: http://softsurfer.com/Archive/algorithm_0205/algorithm_0205.htm
+        // Copyright 2002, softSurfer (www.softsurfer.com)
+        // This code may be freely used and modified for any purpose
+        // providing that this copyright notice is included with it.
+        // SoftSurfer makes no warranty for this code, and cannot be held
+        // liable for any real or imagined damage resulting from its use.
+        // Users of this code must verify correctness for their application.
         // simplifyDP():
         //  This is the Douglas-Peucker recursive simplification routine
         //  It just marks vertices that are part of the simplified polyline

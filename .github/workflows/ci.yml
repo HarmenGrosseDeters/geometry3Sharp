@@ -11,8 +11,8 @@ on:
   # Tags and workflow_dispatch run the full matrix as before. CI audit 2026-12-08 (docs/qa/ci-and-gates.md 2.19): the jobs isolated and
   # time-rule (the 5 s / 10 s rule judged alone) run on master batches, workflow_dispatch and tags only, not on a PR; the steps that had no
   # failure in 30 days run on a PR only when their area changed (tools/ci_scope.py path_gates); new-tests-on-base runs on a PR with the label
-  # `bugfix`; the tier rule is a step of the leg `linux`. The jobs net11 (the suite on .NET 11, #2261) and the net48 shard b run on master,
-  # tags and workflow_dispatch only. The net48 job runs the whole net48 suite (shards a/b) on master, tags and
+  # `bugfix`; the tier rule is a step of the leg `linux`. The jobs net11 (the suite on .NET 11, #2261) and the net48 shards b and c run on master,
+  # tags and workflow_dispatch only. The net48 job runs the whole net48 suite (shards a/b/c) on master, tags and
   # workflow_dispatch only; on a PR it runs the build, the changed areas and a platform set (owner 2026-12-03, job netstandard).
   # docs-only changes skip CI (CLAUDE.md, "Before every push"), except the design docs that a test checks: the bound
   # table (GeneratedPredicatesTests) and the stage 0 ledger of the determinism proof (DeterminismScopeAnalyzerTests). Branches other
@@ -444,7 +444,9 @@ jobs:
             slow-tests.txt
           if-no-files-found: ignore
 
-  # The rule itself (CLAUDE.md, "Test time"): judged on the time alone from the job isolated; a test above 20 s in the full run
+  # The rule itself (CLAUDE.md, "Test time"): every test is judged on its time alone (owner 2026-12-22, #1928): the tests tagged
+  # Slow and the backlog from the job isolated, and every other test of 5 s or more in the full run from a re-run alone in this
+  # job, which only now knows them. A test above 20 s in the full run
   # is listed as a potential defect (an issue with a diagnosis, owner 2026-11-12). Fails for a test of more than 10 s
   # alone, and for one of 5 s or more alone without the trait Slow, unless its method is on
   # tests/geometry3Sharp.Tests/SLOW_BACKLOG.txt; that list may only shrink (a PR may not add to the base branch's list).
@@ -452,7 +454,7 @@ jobs:
     needs: [scope, linux, isolated]
     if: always() && needs.scope.outputs.full == 'true' && needs.scope.outputs.library == 'true' && github.event_name != 'pull_request' && needs.linux.result != 'skipped' && needs.isolated.result != 'skipped'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 60
     env:
       # RATCHET_ENFORCE=0: report mode (violations go to the step summary and as warnings, the job passes) until the backlog is
       # remade from the isolated times (SLOW_BACKLOG.txt) and this job has been green on master; then it is set to 1.
@@ -473,6 +475,32 @@ jobs:
         with:
           name: isolated-results
           path: alone
+      # the tests of 5 s or more in the full run that the job isolated did not run: their full-run time is mostly contention
+      - name: Which tests are still to run alone
+        id: flagged
+        run: |
+          : > flagged.txt
+          if ls full/*.trx > /dev/null 2>&1; then
+            iso=(); if [ -f alone/test-results/alone.trx ]; then iso=(--isolated alone/test-results/alone.trx); fi
+            python3 tools/trx_durations.py full/*.trx "${iso[@]}" --threshold 5 --flag-filter flagged.txt
+          fi
+          if [ -s flagged.txt ]; then echo "run=true" >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/setup-dotnet@v4
+        if: steps.flagged.outputs.run == 'true'
+        with:
+          dotnet-version: 10.0.x
+      # (a failure here does not end the job: a test without a passed result alone stays judged on its full-run time, and the report lists it)
+      - name: Run them alone (one test class at a time)
+        if: steps.flagged.outputs.run == 'true'
+        continue-on-error: true
+        timeout-minutes: 45
+        run: dotnet test tests/geometry3Sharp.Tests -c Release -f net10.0 --filter "Category!=Nightly&($(cat flagged.txt))" --logger "trx;LogFileName=flagged.trx" --results-directory flagged-results -- xUnit.ParallelizeTestCollections=false
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.flagged.outputs.run == 'true'
+        with:
+          name: flagged-alone-results
+          path: flagged-results/flagged.trx
+          if-no-files-found: ignore
       - name: Judge
         run: |
           note() { printf '### Test time rule\n%s\n' "$1" >> "$GITHUB_STEP_SUMMARY"; echo "::warning::$1"; }
@@ -485,8 +513,10 @@ jobs:
             fi
           done
           iso=(); slow=()
-          if [ -f alone/test-results/alone.trx ]; then iso=(--isolated alone/test-results/alone.trx)
-          else note "alone.trx is missing (the job isolated timed out, crashed or had nothing to run): the tests are judged on their full-run times."; fi
+          if [ -f alone/test-results/alone.trx ]; then iso=(alone/test-results/alone.trx)
+          else note "alone.trx is missing (the job isolated timed out, crashed or had nothing to run): its tests are run alone in this job instead; one without a passed result stays on its full-run time."; fi
+          if [ -f flagged-results/flagged.trx ]; then iso+=(flagged-results/flagged.trx); fi
+          if [ ${#iso[@]} -gt 0 ]; then iso=(--isolated "${iso[@]}"); fi
           if [ -f alone/slow-tests.txt ]; then slow=(--slow-list alone/slow-tests.txt)
           else note "slow-tests.txt is missing: the Slow tags are not known, untagged tests of 5 s or more are reported without them."; fi
           base=()
@@ -506,9 +536,10 @@ jobs:
   #   bit patterns, determinism), plus the Clipper2 and benchmark steps of shard a. One job, since the selection is a few minutes of
   #   tests: a second Windows job would cost its setup and build again for nothing. The check name `netstandard` (and the result
   #   that full-ci-status reads) stays.
-  # - master (schedule batch), workflow_dispatch and tags: the full net48 suite exactly as before, in two shards with complementary
-  #   filters (tools/ci_scope.py NET48_SHARD_A: shard a is those classes, shard b everything else; test_ci_scope.py checks that b is
-  #   the exact complement), check names `netstandard` and `netstandard-b` (tools/master_batch.py REQUIRED).
+  # - master (schedule batch), workflow_dispatch and tags: the full net48 suite in three shards with complementary
+  #   filters (tools/ci_scope.py NET48_SHARD_A / NET48_SHARD_B: shards a and b are those classes, shard c everything else;
+  #   test_ci_scope.py checks that every test is in exactly one), check names `netstandard`, `netstandard-b` and `netstandard-c`
+  #   (tools/master_batch.py REQUIRED).
   netstandard:
     name: ${{ matrix.name }}
     needs: scope
@@ -520,7 +551,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"name":"netstandard","shard":"pr"}]' || '[{"name":"netstandard","shard":"a"},{"name":"netstandard-b","shard":"b"}]') }}
+        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"name":"netstandard","shard":"pr"}]' || '[{"name":"netstandard","shard":"a"},{"name":"netstandard-b","shard":"b"},{"name":"netstandard-c","shard":"c"}]') }}
+    # (2026-12-22, owner OK: three shards; the former shard b reached the 60-minute job timeout in 3 of 6 master batches.)
     # (the shard filters of the full suite were the matrix's `filter` entries here until 2026-12-03; they are NET48_SHARD_A in
     # tools/ci_scope.py now, unchanged, so that the PR leg and the shards come from one place.)
     # (2026-11-29, summed net48 durations of the scheduled master run 46288027154: a 5023 s (4666 tests), b 10609 s (18888 tests); the test
@@ -542,15 +574,15 @@ jobs:
     # of a branch, and keeps the shards complementary. A PR that changes only
     # tools, benchmarks or docs the tests do not read skips the library tests; the job still starts, as the check names
     # are fixed, and runs the PowerShell regression of shard a when benchmarks/MeshRepairBenchmark changed. The Clipper2 and benchmark steps
-    # run in shard a and in the PR leg: `matrix.shard != 'b'`.)
+    # run in shard a and in the PR leg: `matrix.shard != 'b' && matrix.shard != 'c'`.)
     steps:
       - uses: actions/checkout@v4
-        if: needs.scope.outputs.library == 'true' || matrix.shard == 'pr' || (matrix.shard != 'b' && needs.scope.outputs.ps1 == 'true')
+        if: needs.scope.outputs.library == 'true' || matrix.shard == 'pr' || (matrix.shard != 'b' && matrix.shard != 'c' && needs.scope.outputs.ps1 == 'true')
         with:
           # (the PR leg diffs the merge commit against its first parent, the base, like the job quick)
           fetch-depth: 2
       - uses: actions/setup-dotnet@v4
-        if: needs.scope.outputs.library == 'true' || matrix.shard == 'pr' || (matrix.shard != 'b' && needs.scope.outputs.ps1 == 'true')
+        if: needs.scope.outputs.library == 'true' || matrix.shard == 'pr' || (matrix.shard != 'b' && matrix.shard != 'c' && needs.scope.outputs.ps1 == 'true')
         with:
           dotnet-version: 10.0.x
       # A net48 shard hung until the 60-minute timeout without a trx or a name (#824). --blame-hang kills the test host after 10 minutes
@@ -558,7 +590,7 @@ jobs:
       # dump into test-results/, which the artifact step below uploads; the Blame summary step names the tests that did not complete.
       # No ProcDump is installed: vstest takes the dump of the .NET Framework test host by itself (probe on windows-latest, 2026-11-13).
       # No test of the suite runs near 10 minutes (CLAUDE.md: 5 s, 10 s with the Slow tag), so a healthy run is unchanged.
-      # The filter of the leg (tools/ci_scope.py --net48): shard a or b of the full suite, or on a PR the platform set plus the
+      # The filter of the leg (tools/ci_scope.py --net48): shard a, b or c of the full suite, or on a PR the platform set plus the
       # --quick selection of the changed paths. Without Nightly; outside the full tier also without Slow.
       - name: Which tests
         if: needs.scope.outputs.library == 'true'
@@ -595,7 +627,7 @@ jobs:
         shell: bash
         run: dotnet test tests/geometry3Sharp.Tests -c Release -f net48 --blame --blame-hang --blame-hang-timeout 10m --blame-hang-dump-type mini --filter "$(cat filter.txt)${{ env.FULL_TIER != 'true' && '&Category!=Slow' || '' }}" --logger "trx;LogFileName=net48-${{ matrix.shard }}.trx" --results-directory test-results
       - name: Test the Clipper2 package (net48 / netstandard2.0)
-        if: needs.scope.outputs.library == 'true' && matrix.shard != 'b'
+        if: needs.scope.outputs.library == 'true' && matrix.shard != 'b' && matrix.shard != 'c'
         run: dotnet test tests/geometry3Sharp.Clipper2.Tests -c Release -f net48 --blame --blame-hang --blame-hang-timeout 10m --blame-hang-dump-type mini --logger "trx;LogFileName=clipper2-net48.trx" --results-directory test-results
       - name: Blame summary (the tests that did not complete)
         if: (failure() || cancelled()) && needs.scope.outputs.library == 'true'
@@ -604,20 +636,20 @@ jobs:
       # A PR that changes only a benchmark script (ps1 without library) runs no net48 test build, which is what builds the netstandard2.0
       # library the two checks below read: build it here (a PR with a new thread_scaling.ps1 failed 'Build the netstandard2.0 library')
       - name: Build the netstandard2.0 library (ps1-only changes)
-        if: matrix.shard != 'b' && needs.scope.outputs.library != 'true' && needs.scope.outputs.ps1 == 'true'
+        if: matrix.shard != 'b' && matrix.shard != 'c' && needs.scope.outputs.library != 'true' && needs.scope.outputs.ps1 == 'true'
         run: dotnet build geometry3Sharp_netstandard.csproj -c Release -f netstandard2.0
       - name: Benchmark reporting regression (MeshRepairBenchmark)
-        if: matrix.shard != 'b' && (needs.scope.outputs.library == 'true' || needs.scope.outputs.ps1 == 'true')
+        if: matrix.shard != 'b' && matrix.shard != 'c' && (needs.scope.outputs.library == 'true' || needs.scope.outputs.ps1 == 'true')
         shell: powershell
         run: benchmarks/MeshRepairBenchmark/test_validity_reporting.ps1
       # net48 / net10.0 benchmark comparison (benchmarks/net48-compare, #929): the build of the three benchmarks for both runtimes and a smoke run
       # of tiny procedural cases (no data, one round, no timing judged); it fails if a result hash differs between the runtimes.
       - name: net48 benchmark build and smoke run (Windows PowerShell)
-        if: matrix.shard != 'b' && (needs.scope.outputs.library == 'true' || needs.scope.outputs.ps1 == 'true')
+        if: matrix.shard != 'b' && matrix.shard != 'c' && (needs.scope.outputs.library == 'true' || needs.scope.outputs.ps1 == 'true')
         shell: powershell
         run: benchmarks/net48-compare/run.ps1 -Smoke -OutDir smoke-results
       - name: net48 benchmark smoke run (PowerShell 7)
-        if: matrix.shard != 'b' && (needs.scope.outputs.library == 'true' || needs.scope.outputs.ps1 == 'true')
+        if: matrix.shard != 'b' && matrix.shard != 'c' && (needs.scope.outputs.library == 'true' || needs.scope.outputs.ps1 == 'true')
         shell: pwsh
         run: benchmarks/net48-compare/run.ps1 -Smoke -NoBuild -OutDir smoke-results-pwsh
       - uses: actions/upload-artifact@v4

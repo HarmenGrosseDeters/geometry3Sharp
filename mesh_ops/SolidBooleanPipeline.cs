@@ -98,6 +98,8 @@ namespace gs
     /// those of that run, or, where it failed too, those of the run that goes on without the grid). "SheetExtension" (with SheetExtension on: the sheet role
     /// refused a sheet with RimInsideWorkpiece and the rim of that sheet was continued up to the workpiece's surface by MeshSheetExtension, or the extension
     /// was tried and refused; Reason says which sheet and why it refused, Change what the extension did, or the helper's refusal and that the run goes on without it).
+    /// "ConflictSearch" (the run failed with RoundingNotClean after all these steps and the rounding left a crossing or a contact: it is done once more with
+    /// ExactMeshBoolean.RoundingConflictSearch, #2978; Change says whether it failed too).
     /// </summary>
     public sealed class SolidBooleanRouteStep
     {
@@ -1284,6 +1286,7 @@ namespace gs
             lastRoundingRemainingIntersections = r.RemainingIntersections;
             lastRoundingRemainingDegenerate = r.RemainingDegenerate;
             lastRoundingRemainingFalseContacts = r.RemainingFalseContacts;
+            conflictLeft |= r.RemainingIntersections > 0 || r.RemainingFalseContacts > 0;
             lastRoundingHasDefectAt = IsFiniteVec(r.RemainingDefectAt) && (r.RemainingIntersections > 0 || r.RemainingDegenerate > 0 || r.RemainingFalseContacts > 0);
             lastRoundingDefectAt = lastRoundingHasDefectAt ? r.RemainingDefectAt : Vector3d.Zero;
         }

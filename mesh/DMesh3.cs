@@ -2070,7 +2070,7 @@ namespace g3
             int vO = Math.Max(vA, vB);
             int vI = Math.Min(vA, vB);
             // The list of a vertex of high degree is long: search the shorter one. An edge of vO whose smaller vertex is vI is the
-            // edge (vI, vO), and there is at most one, so both searches find the same edge.
+            // edge (vI, vO), and a valid mesh has at most one, so both searches find the same edge.
             int n = vertex_edges.Count(vI);
             if (n > LongEdgeList && vO < vertex_edges.Size && vertex_edges.Count(vO) < n)
                 return vertex_edges.FindByKey(vO, edges, vI, InvalidID, 0);

@@ -15,64 +15,77 @@ import quad_reference as qr  # noqa: E402
 
 
 class TestQuadReference(unittest.TestCase):
-    def test_run_tmesh_eval_nonzero_exit_with_json_is_error(self):
-        fake = mock.Mock(returncode=1, stdout='{"oracle_ok": true, "q_status": "Success"}\n', stderr="boom")
-        with mock.patch.object(qr.subprocess, "run", return_value=fake):
-            row = qr.run_tmesh_eval("fake.dll", "tmesh", "/tmp/123.stl", 0.04, 10)
-        self.assertEqual(row["q_status"], "EvalError")
-        self.assertFalse(row["oracle_ok"])
-        self.assertEqual(row["id"], "123")
-        self.assertIn("rc=1", row["q_error"])
+    def judge(self, **proc):
+        with mock.patch.dict(os.environ, {"QUAD_JUDGE_DLL": "fake.dll"}), mock.patch.object(qr.subprocess, "run", return_value=mock.Mock(**proc)):
+            return qr.run_judge("default", "/tmp/123.stl", 0.04, 10)
 
-    def test_run_tmesh_eval_bad_json_line_does_not_crash(self):
-        fake = mock.Mock(returncode=0, stdout="{not valid json\n", stderr="")
-        with mock.patch.object(qr.subprocess, "run", return_value=fake):
-            row = qr.run_tmesh_eval("fake.dll", "tmesh", "/tmp/456.stl", 0.04, 10)
-        self.assertEqual(row["q_status"], "BadOutput")
-        self.assertFalse(row["oracle_ok"])
-        self.assertEqual(row["id"], "456")
+    def test_run_judge_without_a_row_is_an_error(self):
+        for out in ("", "{not valid json}\n", "Usage\n"):
+            row = self.judge(returncode=1, stdout=out, stderr="boom")
+            self.assertEqual((row["q_status"], row["clean"]), ("JudgeError", False))
+        self.assertTrue(self.judge(returncode=0, stdout='log\n{"clean": true}\n', stderr="")["clean"])
+
+    def test_run_judge_a_killed_judge_keeps_the_closed_result(self):
+        first = b'{"q_status": "Success", "t_total_ms": 5, "judge_status": "NotFinished", "clean": false}\n{"q_sta'
+        with mock.patch.dict(os.environ, {"QUAD_JUDGE_DLL": "fake.dll"}), mock.patch.object(qr.subprocess, "run", side_effect=qr.subprocess.TimeoutExpired("x", 1, output=first)) as run:
+            row = qr.run_judge("default", "/tmp/123.stl", 0.04, 10)
+            self.assertEqual(run.call_args.kwargs["timeout"], 10 + qr.JUDGE_TIMEOUT + 60)   # the judge stops itself after JUDGE_TIMEOUT
+        self.assertEqual(run.call_args.kwargs["env"]["QUAD_JUDGE_TIMEOUT_S"], str(qr.JUDGE_TIMEOUT))
+        self.assertEqual((row["q_status"], row["judge_status"], row["clean"]), ("Success", "NotFinished", False))
+        self.assertEqual(qr.not_clean_reasons(row), ["not judged"])
+        with mock.patch.dict(os.environ, {"QUAD_JUDGE_DLL": "fake.dll"}), mock.patch.object(qr.subprocess, "run", side_effect=qr.subprocess.TimeoutExpired("x", 1)):
+            self.assertEqual(qr.run_judge("default", "/tmp/123.stl", 0.04, 10)["q_status"], "Timeout")
+
+    def test_run_judge_a_remeshing_over_the_timeout_is_a_timeout(self):
+        row = self.judge(returncode=0, stdout='{"clean": true, "q_status": "Success", "t_total_ms": 10001}\n', stderr="")
+        self.assertEqual((row["q_status"], row["clean"]), ("Timeout", False))
+
+    def test_a_model_after_the_deadline_gets_a_row(self):
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()):
+            with open(os.path.join(tmp, "ids"), "w") as fh:
+                fh.write("1\n2\n")
+            qr.cmd_run([os.path.join(tmp, "ids"), os.path.join(tmp, "out"), "--tools", "ours,quadriflow", "--deadline-min", "1e-12"])
+            data = qr.load(os.path.join(tmp, "out"))
+        self.assertEqual({t: [(r["file"], r["q_status"]) for r in rows] for t, rows in data.items()}, {t: [("1.stl", "NotRun"), ("2.stl", "NotRun")] for t in ("ours", "quadriflow")})
+
+    def test_retries_run_only_where_the_default_is_refused(self):
+        def fake(mode, mesh, edge, timeout, output=None):
+            calls.append((mode, os.path.basename(mesh)))
+            return {"q_status": "Success" if mode == "retries" or "1.stl" in mesh else "NoFaces", "clean": True, "tool": mode}
+        calls = []
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(qr, "HERE", tmp), mock.patch.object(qr, "run_judge", fake), \
+                mock.patch.dict(os.environ, {"QUAD_JUDGE_DLL": "fake.dll"}), contextlib.redirect_stdout(io.StringIO()):
+            os.makedirs(os.path.join(tmp, "data", "ids", "meshes"))
+            for i in "12":
+                open(os.path.join(tmp, "data", "ids", "meshes", i + ".stl"), "w").close()
+            with open(os.path.join(tmp, "ids"), "w") as fh:
+                fh.write("1\n2\n")
+            qr.cmd_run([os.path.join(tmp, "ids"), os.path.join(tmp, "out"), "--tools", "ours,retries"])
+            data = qr.load(os.path.join(tmp, "out"))
+        self.assertEqual(calls, [("default", "1.stl"), ("default", "2.stl"), ("retries", "2.stl")])
+        self.assertEqual([r.get("same_as_default", False) for r in data["retries"]], [True, False])
+        self.assertEqual([r["tool"] for r in data["retries"]], ["retries", "retries"])
 
     def test_med_filters_bool_nan_and_sentinels(self):
         self.assertEqual(qr.med([-1, None, True, False, float("nan"), 2.0, 4.0], min_val=0), "3")
         self.assertEqual(qr.med([-1, None, True], min_val=0), "-")
 
-    def test_report_splits_boundaries_quality_and_other(self):
-        ids = [f"m{i}" for i in range(150)]
-        rows = [
-            # idx 49 -> tuning(0:50), quality boundary PASS (f/t=1.5, H=0.5)
-            {"id": "m49", "file": "m49.stl", "q_status": "Success", "oracle_ok": True, "faces": 150, "target_faces": 100, "hausdorff_max_s": 0.5, "in_tris": 100, "in_euler": 2, "quads": 150, "verts": 152, "irregular": 8, "aspect_p95": 1.2, "corner_p95": 5.0, "t_total_ms": 1000},
-            # idx 50 -> preview(50:120), quality FAIL (f/t=1.51)
-            {"id": "m50", "file": "m50.stl", "q_status": "Success", "oracle_ok": True, "faces": 151, "target_faces": 100, "hausdorff_max_s": 0.4, "in_tris": 100, "in_euler": 2, "quads": 151, "verts": 153, "irregular": 8, "aspect_p95": -1, "corner_p95": -1, "t_total_ms": 1000},
-            # idx 119 -> preview(50:120), quality FAIL (H=0.51)
-            {"id": "m119", "file": "m119.stl", "q_status": "Success", "oracle_ok": True, "faces": 100, "target_faces": 100, "hausdorff_max_s": 0.51, "in_tris": 100, "in_euler": 2, "quads": 100, "verts": 102, "irregular": 8, "t_total_ms": 1000},
-            # idx 120 -> held-out(120:150), Success_Failed_Strict_Oracle
-            {"id": "m120", "file": "m120.stl", "q_status": "Success", "oracle_ok": False, "faces": 100, "target_faces": 100, "hausdorff_max_s": -1, "in_tris": 100, "in_euler": 2, "uv_folded_pre_round": 3, "t_total_ms": 1000},
-            # unlisted -> other, Timeout with stale tmesh_reason must group under Timeout
-            {"id": "extra", "file": "extra.stl", "q_status": "Timeout", "oracle_ok": False, "tmesh_reason": "flipped_quads:foo", "in_tris": 100, "in_euler": 2, "t_total_ms": 1000},
-            # bool rejected in quality check
-            {"id": "m121", "file": "m121.stl", "q_status": "Success", "oracle_ok": True, "faces": 100, "target_faces": 100, "hausdorff_max_s": True, "in_tris": 100, "in_euler": 2, "t_total_ms": 1000},
-        ]
+    def test_report_counts_clean_folded_and_far(self):
+        good = {"q_status": "Success", "clean": True, "at_density": True, "topo_ok": True, "tri_closed": True, "manifold": True, "h": 0.5, "folded": 0, "faces": 100, "target_faces": 100, "inj": 20, "inj_found": 19, "self_int": 1}
+        rows = [good, dict(good, at_density=False, h=0.7), dict(good, clean=False, folded=2, fold_layers=3, inj=None, inj_found=None),
+                dict(good, clean=False, h=1.5, folded=1, fold_crossed=1, inj=None, inj_found=None), dict(good, clean=False, h=1.01, inj=None, inj_found=None),
+                dict(good, clean=False, h=None, topo_ok=False, inj=None, inj_found=None), {"q_status": "Success", "clean": False, "judge_status": "Timeout"}, {"q_status": "NoFaces", "clean": False}]
         with tempfile.TemporaryDirectory() as tmp:
-            raw_dir = os.path.join(tmp, "raw")
-            os.makedirs(raw_dir)
-            with open(os.path.join(raw_dir, "tmesh.jsonl"), "w") as fh:
-                for r in rows:
-                    fh.write(json.dumps(r) + "\n")
-            list_path = os.path.join(tmp, "ids.txt")
-            with open(list_path, "w") as fh:
-                fh.write("\n".join(ids) + "\n")
+            os.makedirs(os.path.join(tmp, "raw"))
+            with open(os.path.join(tmp, "raw", "ours.jsonl"), "w") as fh:
+                fh.write("".join(json.dumps(r) + "\n" for r in rows))
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
-                qr.cmd_report([tmp, list_path])
+                qr.cmd_report([tmp])
         out = buf.getvalue()
-        self.assertIn("**all** (N=6): Status==Success `5/6 (83.3 %)`, validity `oracle_ok` `4/6 (66.7 %)`, quality (`f/t<=1.5 & H<=0.5s`) `1/6 (16.7 %)`", out)
-        self.assertIn("**tuning(0:50)** (N=1):", out)
-        self.assertIn("**preview(50:120)** (N=2):", out)
-        self.assertIn("**held-out(120:150)** (N=2):", out)
-        self.assertIn("**other** (N=1):", out)
-        self.assertIn("| all | 6 | 5 (83.3 %) | 1 | 1 | 0.0526 | 5 | 1.2 | 1 |", out)
-        self.assertIn("`Success_Failed_Strict_Oracle`: 1 (examples: ['m120'])", out)
-        self.assertIn("`Timeout`: 1 (examples: ['extra'])", out)
+        self.assertIn("| ours | 8 | 7 (87.5 %) | 5 (62.5 %) | 2 (25.0 %) | 1 (12.5 %) | 0 (0.0 %) | 2 | 2 | 3 | 0.6 |", out)
+        for part in ("distance 3", "crossed face 1", "layered 1", "topology 1", "not judged 1", "38 of 40 found"):
+            self.assertIn(part, out)
 
 
 if __name__ == "__main__":
