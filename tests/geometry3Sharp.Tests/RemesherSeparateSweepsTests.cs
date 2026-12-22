@@ -129,6 +129,112 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // the local maximum counts where TargetEdgeLengthF asks for shorter edges than MaxEdgeLength
+        [Fact]
+        public void Collapses_LeaveNoEdgeLongerThanTheLocalSplitLength()
+        {
+            var gen = new Sphere3Generator_NormalizedCube { Radius = 1, EdgeVertices = 24 };
+            DMesh3 m = gen.Generate().MakeDMesh();
+            var r = new Remesher(m) { EnableSplits = false, EnableFlips = false, EnableSmoothing = false };
+            r.SetTargetEdgeLength(0.6);
+            r.TargetEdgeLengthF = v => v.z > 0 ? 0.15 : 0.6;
+            double ratio = r.MaxEdgeLength / 0.6;
+            for (int k = 0; k < 6; ++k) r.BasicRemeshPass();
+            double fine = 0, coarse = 0;
+            foreach (int e in m.EdgeIndices()) {
+                Index2i v = m.GetEdgeV(e); Vector3d a = m.GetVertex(v.a), b = m.GetVertex(v.b);
+                if (Math.Min(a.z, b.z) > 0.2) fine = Math.Max(fine, a.Distance(b));
+                if (Math.Max(a.z, b.z) < -0.2) coarse = Math.Max(coarse, a.Distance(b));
+            }
+            Assert.True(fine <= 0.15 * ratio * (1 + 1e-9), $"{fine}");
+            Assert.True(coarse > 0.4, $"{coarse}");
+        }
+
+        // a flat unit square: a fan from its middle to a border of 2 uneven edges per side
+        static DMesh3 CoarseSquare(int seed)
+        {
+            var rnd = new Random(seed);
+            var m = new DMesh3();
+            foreach (var (x, y, dx, dy) in new[] { (0, 0, 1, 0), (1, 0, 0, 1), (1, 1, -1, 0), (0, 1, 0, -1) }) {
+                double t = 0.5 + 0.25 * (rnd.NextDouble() - 0.5);
+                m.AppendVertex(new Vector3d(x, y, 0)); m.AppendVertex(new Vector3d(x + t * dx, y + t * dy, 0));
+            }
+            int c = m.AppendVertex(new Vector3d(0.5, 0.5, 0));
+            for (int k = 0; k < 8; ++k) m.AppendTriangle(c, k, (k + 1) % 8);
+            return m;
+        }
+
+        static DMesh3 RemeshFixedBorder(DMesh3 input, double edge, bool sweeps, int passes, bool parallel = false)
+        {
+            var m = new DMesh3(input);
+            var r = new Remesher(m) { SeparateSweeps = sweeps, SmoothSpeedT = 0.5, EnableParallelSmooth = parallel, EnableParallelProjection = parallel };
+            MeshConstraintUtil.FixAllBoundaryEdges(r);
+            r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
+            r.SetTargetEdgeLength(edge);
+            for (int k = 0; k < passes; ++k) r.BasicRemeshPass();
+            return m;
+        }
+
+        static double Quality(DMesh3 m, int t)
+        {
+            Vector3d a = m.GetTriVertex(t, 0), b = m.GetTriVertex(t, 1), c = m.GetTriVertex(t, 2);
+            return MeshRefinerBase.TriangleQuality(ref a, ref b, ref c);
+        }
+
+        static int TurnedDown(DMesh3 m) => m.TriangleIndices().Count(t => !((m.GetTriVertex(t, 1) - m.GetTriVertex(t, 0)).Cross(m.GetTriVertex(t, 2) - m.GetTriVertex(t, 0)).z > 0));
+
+        // Guide claim: remeshing-and-deformation#remesher
+        // Edges beside a long fixed border edge were split again and again, each time at half the distance to it, down to flat triangles that turned over
+        [Fact]
+        public void CoarseFixedBorder_LeavesNoFlatTriangles()
+        {
+            int flatBefore = 0;
+            for (int seed = 0; seed < 12; ++seed) {
+                DMesh3 input = CoarseSquare(seed), m = RemeshFixedBorder(input, 0.05, true, 14);
+                double q = m.TriangleIndices().Min(t => Quality(m, t));
+                Assert.True(q > 1e-6 && TurnedDown(m) == 0, $"seed {seed}: quality {q:E1}, {TurnedDown(m)} turned over");
+                Assert.False(MeshRepairMetrics.HasSelfIntersections(m));
+                Assert.Equal(1, MeshMeasurements.VolumeArea(m, m.TriangleIndices(), m.GetVertex).y, 9);
+                Assert.True(m.TriangleCount > 500);
+                if (seed >= 6) continue;
+                DMesh3 old = RemeshFixedBorder(input, 0.035, false, 20);
+                if (old.TriangleIndices().Min(t => Quality(old, t)) < 1e-6) flatBefore++;
+            }
+            Assert.True(flatBefore >= 4, $"{flatBefore}");       // (the known gain)
+        }
+
+        // Guide claim: remeshing-and-deformation#remesher
+        // an input that has such flat triangles: they stay flat, but do not turn over
+        [Fact]
+        public void FlatTrianglesAtAFixedBorder_DoNotTurnOver()
+        {
+            int flat = 0, crossedBefore = 0;
+            for (int seed = 0; seed < 24; ++seed) {
+                DMesh3 input = new DMesh3(RemeshFixedBorder(CoarseSquare(seed), 0.035, false, 20), true);
+                if (TurnedDown(input) > 0) continue;
+                if (input.TriangleIndices().Min(t => Quality(input, t)) < 1e-6) flat++;
+                DMesh3 m = RemeshFixedBorder(input, 0.05, true, 7);
+                Assert.False(MeshRepairMetrics.HasSelfIntersections(m), $"seed {seed}");
+                if (MeshRepairMetrics.HasSelfIntersections(RemeshFixedBorder(input, 0.05, false, 10))) crossedBefore++;
+            }
+            Assert.True(flat > 5 && crossedBefore > 0, $"{flat} flat, {crossedBefore} crossed with the old order");
+        }
+
+        [Fact]
+        public void CoarseFixedBorder_ParallelEqualsSerial_RepeatedRuns_AndSimilarities()
+        {
+            DMesh3 input = CoarseSquare(3), a = RemeshFixedBorder(input, 0.05, true, 7);
+            Assert.Equal("", Invariance.Difference(a, RemeshFixedBorder(input, 0.05, true, 7)));
+            Assert.Equal("", Invariance.Difference(a, RemeshFixedBorder(input, 0.05, true, 7, parallel: true)));
+            foreach (Similarity s in Similarity.All()) {
+                DMesh3 b = Invariance.MappedBack(RemeshFixedBorder(Invariance.Transformed(input, s), s.ApplyLength(0.05), true, 7), s);
+                if (s.IsExact)
+                    Assert.Equal("", Invariance.Difference(a, b));
+                else
+                    Assert.True(b.TriangleIndices().Min(t => Quality(b, t)) > 1e-6 && !MeshRepairMetrics.HasSelfIntersections(b), s.Name);
+            }
+        }
+
         // with one kind of operation there is one sweep that does something: the single walk, bit for bit
         [Theory]
         [InlineData(true)]

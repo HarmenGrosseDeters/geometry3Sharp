@@ -45,7 +45,8 @@ namespace g3 {
             return qNew < MinTriangleQuality && qNew < qOld;
         }
 
-        // moving vID to newPos turns one of its flat triangles into one facing against ring
+        // moving vID to newPos turns one of its flat triangles into one facing against ring. With SeparateSweeps also if it stays flat but faced the way of
+        // ring before (#3395: beside a long fixed edge such triangles turned over and overlapped the next ones)
         bool folds_flat_triangle(int vID, Vector3d newPos, ref Vector3d ring)
         {
             foreach (int tid in mesh.VtxTrianglesItr(vID)) {
@@ -53,8 +54,9 @@ namespace g3 {
                 Vector3d a = mesh.GetVertex(t.a), b = mesh.GetVertex(t.b), c = mesh.GetVertex(t.c);
                 if (TriangleQuality(ref a, ref b, ref c) >= DegenerateFlipQuality)
                     continue;
+                bool faced = SeparateSweeps && (b - a).Cross(c - a).Dot(ring) > 0;
                 if (t.a == vID) a = newPos; else if (t.b == vID) b = newPos; else c = newPos;
-                if (TriangleQuality(ref a, ref b, ref c) < DegenerateFlipQuality)
+                if (!faced && TriangleQuality(ref a, ref b, ref c) < DegenerateFlipQuality)
                     continue;       // still flat: not worse
                 if (!((b - a).Cross(c - a).Dot(ring) > 0))
                     return true;
@@ -217,9 +219,12 @@ namespace g3 {
                     Vector3d na = vModifiedV[t.a] ? vBufferV[t.a] : a, nb = vModifiedV[t.b] ? vBufferV[t.b] : b, nc = vModifiedV[t.c] ? vBufferV[t.c] : c;
                     Vector3d n0 = (b - a).Cross(c - a);
                     if (TriangleQuality(ref a, ref b, ref c) < DegenerateFlipQuality) {
-                        // flat before: if it does not stay flat, it must face the way its (not flat) neighbours did
-                        if (TriangleQuality(ref na, ref nb, ref nc) < DegenerateFlipQuality)
+                        // flat before: if it does not stay flat, it must face the way its (not flat) neighbours did; with SeparateSweeps also if it
+                        // stays flat, but faced that way before (see folds_flat_triangle)
+                        bool staysFlat = TriangleQuality(ref na, ref nb, ref nc) < DegenerateFlipQuality;
+                        if (staysFlat && !SeparateSweeps)
                             continue;
+                        Vector3d own = n0;
                         n0 = Vector3d.Zero;
                         Index3i nbrs = mesh.GetTriNeighbourTris(tid);
                         for (int k = 0; k < 3; ++k) {
@@ -229,6 +234,8 @@ namespace g3 {
                             if (TriangleQuality(ref p, ref q, ref r) >= DegenerateFlipQuality)
                                 n0 += (q - p).Cross(r - p);
                         }
+                        if (staysFlat && !(own.Dot(n0) > 0))
+                            continue;
                     }
                     // (only a flip is reverted here: a sliver that the moves together leave, each passed alone, is a known gap of issue #2303,
                     // rare: 7.4e-5 of the moves of a procedural case, 0 of 3000 random trials; reverting it as well made 1043471 worse, see the issue)
