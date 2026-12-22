@@ -750,5 +750,61 @@ namespace geometry3Sharp.Tests
             Assert.True(o.RetriedAtSuggestedCell);
             Assert.Equal(0.25 * 0.25 * -d, o.UsedCellSize, 12);
         }
+
+        // a proof grid over its limit, or no halving allowed: no proof, the retry decides (a grid that is too large has no
+        // distances and must not count as empty)
+        [Theory]
+        [InlineData(-0.235, 200, 2, MeshOffset.Status.Success)]
+        [InlineData(-0.28, 8, 2, MeshOffset.Status.Empty)]
+        [InlineData(-0.28, 20000, 0, MeshOffset.Status.Empty)]
+        public void NoProofWithinTheLimits_TheRetryRuns(double d, int maxRefinementNodes, int maxCellRefinements, MeshOffset.Status expected)
+        {
+            var o = new MeshOffset(Box(), d) { RelativeCellSize = 0.25, MaxRefinementNodes = maxRefinementNodes, MaxCellRefinements = maxCellRefinements };
+            o.Compute();
+            Assert.Equal(expected, o.ResultStatus);
+            Assert.True(o.RetriedAtSuggestedCell);
+        }
+
+        // a cancel request that is seen once only (also one seen by the proof grid alone) ends in Cancelled
+        [Fact]
+        public void EmptyProof_CancelledOnce_IsCancelled()
+        {
+            int calls = 0;
+            var o = new MeshOffset(Box(), -0.28) { RelativeCellSize = 0.25, MaxRefinementNodes = 20000, UseParallel = false };
+            o.CancelF = () => { ++calls; return false; };
+            o.Compute();
+            int total = calls;
+            Assert.True(total > 3);
+            for (int at = 1; at <= total; ++at) {
+                int n = 0;
+                o.CancelF = () => ++n == at;
+                Assert.False(o.Compute());
+                Assert.True(o.ResultStatus == MeshOffset.Status.Cancelled, "cancel at call " + at + " of " + total + ": " + o.ResultStatus);
+            }
+        }
+
+        [Fact]
+        public void EmptyProof_Similarities_AndSerialEqualsParallel()
+        {
+            DMesh3 m = Box();
+            const double d = -0.28;
+            var r0 = new MeshOffset(m, d) { RelativeCellSize = 0.25, MaxRefinementNodes = 20000 };
+            r0.Compute();
+            foreach (Similarity sim in Similarity.All()) {
+                DMesh3 t = Invariance.Transformed(m, sim);
+                var par = new MeshOffset(t, sim.ApplyLength(d)) { RelativeCellSize = 0.25, MaxRefinementNodes = 20000 };
+                var ser = new MeshOffset(t, sim.ApplyLength(d)) { RelativeCellSize = 0.25, MaxRefinementNodes = 20000, UseParallel = false };
+                par.Compute(); ser.Compute();
+                Assert.Equal(MeshOffset.Status.Empty, par.ResultStatus);
+                Assert.Equal(par.ResultStatus, ser.ResultStatus);
+                Assert.Equal(par.UsedCellSize, ser.UsedCellSize);
+                Assert.Equal(par.SparseStoredNodes, ser.SparseStoredNodes);
+                if (sim.IsExact) {
+                    Assert.Equal(r0.RetriedAtSuggestedCell, par.RetriedAtSuggestedCell);
+                    Assert.Equal(r0.UsedCellSize, par.UsedCellSize / sim.Scale);
+                    Assert.Equal(r0.SparseStoredNodes, par.SparseStoredNodes);
+                }
+            }
+        }
     }
 }

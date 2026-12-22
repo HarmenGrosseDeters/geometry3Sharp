@@ -521,6 +521,7 @@ namespace gs
             double emptyDenseCount = 0; bool emptyUseSparse = false; long emptyStored = 0;     // the grid that found nothing, for the decision on the next one
             // is the inset proven to leave nothing on the sparse grid of cell hh (every cell pruned, or NodesExcludeAPart on its nodes)? The proof
             // only: no mesh is taken from this grid, so whatever it cannot prove goes on as without it (#3147)
+            bool proofCancelled = false;
             Func<double, long, bool> SparseProvesEmpty = (hh, storedLimit) => {
                 double mg = Math.Max(d, 0) + 2 * hh;
                 Vector3d o = s * box0.Min - refPt - mg * Vector3d.One - hh * GridShifts[gridAttempt];
@@ -529,6 +530,9 @@ namespace gs
                 if (!(Math.Max(a, Math.Max(b, c)) <= SparseMaxAxis))
                     return false;
                 SparseBand band = build_sparse_band(tree, d, hh, o, (int)a, (int)b, (int)c, ad + 2 * hh, storedLimit);
+                phase("emptyproof");
+                proofCancelled = band.Cancelled;
+                // (a grid that was cancelled or is too large has no distances: it proves nothing)
                 if (band.Cancelled || band.TooLarge || !NodesExcludeAPart(band.NothingKept ? 0 : band.MaxInsideU, ad, hh))
                     return false;
                 UsedSparseGrid = true; SparseStoredNodes = band.Stored;
@@ -561,7 +565,7 @@ namespace gs
                         fail(Status.Empty);
                         return false;
                     }
-                    if (CancelF()) { fail(Status.Cancelled); return false; }
+                    if (proofCancelled || CancelF()) { fail(Status.Cancelled); return false; }
                 }
                 bool retryDense = GridFits(0.25 * h);
                 if (RetryAtSuggestedCell && !retriedAtSuggested && (retryDense || !(emptyUseSparse && emptyStored * 4 > retryCap))) {
