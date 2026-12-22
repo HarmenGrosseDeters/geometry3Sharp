@@ -23,6 +23,18 @@ function Step($name, [scriptblock]$body) {
   [void]$steps.Add(("| {0} | {1} | {2:n0} |" -f $name, $r, ((Get-Date) - $t).TotalMinutes))
 }
 
+# failed tests run once more, one after the other, as CI judges slow tests; the first result stays in the summary
+function Repeat-Failed($n, $proj, $tfm) {
+  $p = "$res\$n.trx"
+  if (-not (Test-Path $p)) { return }
+  $x = [xml](Get-Content -Raw -Encoding UTF8 $p)
+  $names = @($x.TestRun.Results.UnitTestResult | Where-Object { $_.outcome -ne 'Passed' -and $_.outcome -ne 'NotExecuted' } | ForEach-Object { ($_.testName -split '\(')[0] } | Sort-Object -Unique)
+  if ($names.Count -eq 0) { return }
+  if ($names.Count -gt 20) { [void]$steps.Add("| $n-alone | not run ($($names.Count) failed tests) | 0 |"); return }
+  $f = ($names | ForEach-Object { "FullyQualifiedName=$_" }) -join '|'
+  Step "$n-alone" { dotnet test $proj -c Release -f $tfm --no-build --blame-hang --blame-hang-timeout 10m --filter $f --logger "trx;LogFileName=$n-alone.trx" --results-directory $res '--' xUnit.ParallelizeTestCollections=false }
+}
+
 git diff --name-only --no-renames $base HEAD | Set-Content -Encoding ascii "$work\changed.txt"
 function Get-Filter($scopeArgs, $in) {
   $lines = Get-Content $in | python tools/ci_scope.py @scopeArgs --summary "$work\scope.md"
@@ -35,6 +47,7 @@ foreach ($s in 'a', 'b', 'c') {
   $f = Get-Filter @('--net48', $s) "$work\empty.txt"
   if (-not $f) { Step "net48-$s" { cmd /c exit 1 }; continue }
   Step "net48-$s" { dotnet test tests/geometry3Sharp.Tests -c Release -f net48 --blame --blame-hang --blame-hang-timeout 10m --blame-hang-dump-type mini --filter $f --logger "trx;LogFileName=net48-$s.trx" --results-directory $res }
+  Repeat-Failed "net48-$s" tests/geometry3Sharp.Tests net48
 }
 Step 'clipper2-net48' { dotnet test tests/geometry3Sharp.Clipper2.Tests -c Release -f net48 --blame --blame-hang --blame-hang-timeout 10m --blame-hang-dump-type mini --logger "trx;LogFileName=clipper2-net48.trx" --results-directory $res }
 Step 'bench-reporting' { powershell -NoProfile -ExecutionPolicy Bypass -File benchmarks/MeshRepairBenchmark/test_validity_reporting.ps1 }
@@ -47,6 +60,7 @@ if (Get-Command pwsh -ErrorAction SilentlyContinue) {
 Step 'build-net10' { dotnet build tests/geometry3Sharp.Tests -c Release -f net10.0 }
 $f = Get-Filter @('--platform') "$work\changed.txt"
 Step 'windows-net10' { dotnet test tests/geometry3Sharp.Tests -c Release -f net10.0 --no-build --blame-hang --blame-hang-timeout 10m --filter $f --logger "trx;LogFileName=windows-net10.trx" --results-directory $res }
+Repeat-Failed 'windows-net10' tests/geometry3Sharp.Tests net10.0
 
 # determinism, job windows
 $traces = "$res\traces"; $B = 'tools/DeterminismHarness/bin/Release'
@@ -79,7 +93,12 @@ foreach ($n in 'net48-a', 'net48-b', 'net48-c', 'clipper2-net48', 'windows-net10
   $md += "| $n | $($c.total) | $($c.passed) | $($c.failed) | $([int]$c.total - [int]$c.executed) | $($x.TestRun.ResultSummary.outcome) |"
   $bad += $x.TestRun.Results.UnitTestResult | Where-Object { $_.outcome -ne 'Passed' -and $_.outcome -ne 'NotExecuted' } | ForEach-Object { "- ${n}: $($_.outcome): $($_.testName)" }
 }
-$md += @("", "Failures by name:", "") + $(if ($bad) { $bad } else { 'none in the result files' })
+foreach ($a in @(Get-ChildItem "$res\*-alone.trx" -ErrorAction SilentlyContinue)) {
+  $x = [xml](Get-Content -Raw -Encoding UTF8 $a.FullName)
+  $md += @("", "Repeated alone, $($a.BaseName):")
+  $md += $x.TestRun.Results.UnitTestResult | ForEach-Object { "- $($_.outcome), $($_.duration): $($_.testName)" }
+}
+$md += @("", "Failures of the first run by name:", "") + $(if ($bad) { $bad } else { 'none in the result files' })
 $md += @("", "Hang or crash (from the logs):", "")
 $hang = Get-ChildItem "$res\*.log" | Select-String -Pattern 'Test Run Aborted|test host process crashed|inactivity time|active test run was aborted' | ForEach-Object { "- $($_.Filename): $($_.Line.Trim())" }
 $md += $(if ($hang) { $hang } else { 'none' })
@@ -92,9 +111,9 @@ function Scrub($text) {
 }
 $out = "$src\laptop-ci"; New-Item -ItemType Directory -Force $out | Out-Null
 Set-Content -Encoding UTF8 "$out\summary.md" (Scrub ($md -join "`n"))
-if (Test-Path $traces) {
-  Copy-Item -Recurse $traces "$out\traces"
-  Get-ChildItem -Recurse -File "$out\traces" | ForEach-Object { $t = [IO.File]::ReadAllText($_.FullName); $u = Scrub $t; if ($u -cne $t) { [IO.File]::WriteAllText($_.FullName, $u) } }
+foreach ($d in @(Get-ChildItem -Directory $traces -ErrorAction SilentlyContinue)) {
+  New-Item -ItemType Directory -Force "$out\traces\$($d.Name)" | Out-Null
+  Set-Content -Encoding ascii "$out\traces\$($d.Name)\summary.txt" (Scrub ([IO.File]::ReadAllText("$($d.FullName)\summary.txt")))
 }
 $branch = 'runs/laptop-ci-' + (Get-Date -Format 'yyyy-MM-dd')
 if (git ls-remote --heads origin $branch) { $branch += '-' + (Get-Date -Format 'HHmm') }
