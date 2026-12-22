@@ -1,0 +1,164 @@
+using System;
+using System.Linq;
+using g3;
+using Xunit;
+
+namespace geometry3Sharp.Tests
+{
+    /// <summary> Wrong results found by probing curves and core math (antiparallel rotations, short curves). </summary>
+    public class CurvesMathBugTests
+    {
+        // vectors that are opposite, or close to it, with different lengths (equal lengths normalize to exact negations)
+        static (Vector3d, Vector3d)[] NearOpposite()
+        {
+            var r = new Random(11);
+            double U() => 2 * r.NextDouble() - 1;
+            var list = new System.Collections.Generic.List<(Vector3d, Vector3d)> {
+                (new Vector3d(1, 1, 1), new Vector3d(-3, -3, -3)),
+            };
+            for (int i = 0; i < 2000; ++i) {
+                var a = new Vector3d(U(), U(), U());
+                var b = -a * (0.1 + 3 * r.NextDouble());
+                if (i % 2 == 1)
+                    b += new Vector3d(U(), U(), U()) * Math.Pow(10, -r.Next(1, 17));
+                list.Add((a, b));
+            }
+            return list.ToArray();
+        }
+
+        [Fact]
+        public void Quaterniond_FromTo_OppositeVectors_MapsFromOntoTo()
+        {
+            foreach (var (a, b) in NearOpposite()) {
+                var q = Quaterniond.FromTo(a, b);
+                Assert.True((q * a.Normalized - b.Normalized).Length < 1e-9, $"{a} -> {b}: {q * a.Normalized}");
+                Assert.True(Math.Abs(q.Length - 1) < 1e-12);
+            }
+        }
+
+        [Fact]
+        public void Quaternionf_FromTo_OppositeVectors_MapsFromOntoTo()
+        {
+            foreach (var (ad, bd) in NearOpposite()) {
+                Vector3f a = (Vector3f)ad, b = (Vector3f)bd;
+                var q = Quaternionf.FromTo(a, b);
+                Assert.True((q * a.Normalized - b.Normalized).Length < 1e-4f, $"{a} -> {b}: {q * a.Normalized}");
+                Assert.True(Math.Abs(q.Length - 1) < 1e-5f);
+            }
+        }
+
+        [Fact]
+        public void Quaterniond_FromTo_PowerOfTwoScales_BitIdentical()
+        {
+            foreach (var (a, b) in NearOpposite().Take(200)) {
+                var q = Quaterniond.FromTo(a, b);
+                foreach (double s in new[] { 1.0 / 1024, 1024.0 }) {
+                    var p = Quaterniond.FromTo(a * s, b * s);
+                    Assert.True(p.x == q.x && p.y == q.y && p.z == q.z && p.w == q.w);
+                }
+            }
+        }
+
+        [Fact]
+        public void Frame3f_AlignAxis_ToOppositeDirection_Aligns()
+        {
+            var r = new Random(5);
+            for (int i = 0; i < 500; ++i) {
+                var axis = new Vector3d(r.NextDouble() - 0.5, r.NextDouble() - 0.5, r.NextDouble() - 0.5).Normalized;
+                var f = new Frame3f(Vector3f.Zero, (Quaternionf)new Quaterniond(axis, 360 * r.NextDouble()));
+                Vector3f target = f.Z * -(float)(0.1 + 3 * r.NextDouble());
+                f.AlignAxis(2, target);
+                Assert.True((f.Z - target.Normalized).Length < 1e-4f);
+            }
+        }
+
+        [Theory]
+        [InlineData(1.0)]
+        [InlineData(0.001)]
+        [InlineData(1e-7)]
+        public void VectorCot_ShortVectors_IsTheCotangent(double s)
+        {
+            Assert.Equal(1.0, MathUtil.VectorCot(new Vector3d(s, 0, 0), new Vector3d(s, s, 0)), 9);
+            Assert.Equal(0.0, MathUtil.VectorCot(new Vector3d(s, 0, 0), new Vector3d(2 * s, 0, 0)));
+            Assert.Equal(0.0, MathUtil.VectorCot(Vector3d.Zero, new Vector3d(s, 0, 0)));
+        }
+
+        static BezierCurve2 Bezier(double s)
+        {
+            return new BezierCurve2(3, new[] {
+                new Vector2d(0, 0) * s, new Vector2d(3, 0.1) * s, new Vector2d(3.1, 0.2) * s, new Vector2d(3.2, 2) * s });
+        }
+
+        [Theory]
+        [InlineData(1e-3)]
+        [InlineData(1e-6)]
+        [InlineData(1e-9)]
+        public void BaseCurve2_SampleArcLength_ShortCurve_IsAtThatLength(double s)
+        {
+            var curve = Bezier(s);
+            double total = curve.ArcLength;
+            foreach (double f in new[] { 0.1, 0.37, 0.5, 0.9 }) {
+                double t = curve.GetTime(f * total);
+                Assert.True(Math.Abs(curve.GetLength(0, t) / total - f) < 2e-4, $"{f}: {curve.GetLength(0, t) / total}");
+            }
+        }
+
+        [Fact]
+        public void BaseCurve2_GetCurvature_ShortCurve_IsScaledCurvature()
+        {
+            double s = Math.Pow(2, -20);
+            Assert.Equal(Bezier(1).GetCurvature(0.3) / s, Bezier(s).GetCurvature(0.3), 0);
+            // a real cusp stays 0
+            var cusp = new BezierCurve2(3, new[] { Vector2d.Zero, Vector2d.Zero, Vector2d.AxisX, Vector2d.One });
+            Assert.Equal(0.0, cusp.GetCurvature(0));
+            // and so does a speed that is nothing against the second derivative
+            var nearCusp = new BezierCurve2(3, new[] { Vector2d.Zero, new Vector2d(1e-9, 0), Vector2d.One, Vector2d.AxisX });
+            Assert.Equal(0.0, nearCusp.GetCurvature(0));
+        }
+
+        [Theory]
+        // a fit whose second arc is shorter than the old absolute tolerance, so it was not turned around
+        [InlineData(-0.0036795360379291396, 0.0024352307954967167, 0.11124236787136103, 0.9937933062716677,
+            -0.004589858918725447, 0.008380560790365824, 0.4391576708469141, -0.898410006698675)]
+        [InlineData(-0.000930235828706173, -0.0022611359284544063, -0.9736480313476211, -0.22805593842937338,
+            -0.0008460902100643564, -0.008694627992200957, -0.9797907456740617, 0.2000252351366346)]
+        [InlineData(-0.0007687790029536836, 0.0008246091901439285, -0.06859734521370835, 0.9976444277545138,
+            -0.0007895964569363727, -0.0009958610711599985, -0.2913255228931947, -0.9566239803135852)]
+        public void BiArcFit2_ShortArc_CurvesConnectTheEnds(double x1, double y1, double tx1, double ty1,
+            double x2, double y2, double tx2, double ty2)
+        {
+            Vector2d p1 = new Vector2d(x1, y1), p2 = new Vector2d(x2, y2);
+            var fit = new BiArcFit2(p1, new Vector2d(tx1, ty1), p2, new Vector2d(tx2, ty2));
+            double tol = 1e-9 * p1.Distance(p2);
+            Assert.True(fit.Curve1.SampleT(0).Distance(p1) < tol);
+            Assert.True(fit.Curve2.SampleT(1).Distance(p2) < tol);
+            Assert.True(fit.Curve1.SampleT(1).Distance(fit.Curve2.SampleT(0)) < tol);
+        }
+
+        [Fact]
+        public void SplitCollapseResample_OpenCurve_KeepsItsEnd()
+        {
+            var a = Vector3d.Zero;
+            var b = new Vector3d(1, 0, 0);
+            var end = new Vector3d(1.01, 0, 0);
+            var res = new CurveResampler().SplitCollapseResample(new DCurve3(new[] { a, b, end }, false), 10, 0.1);
+            Assert.Equal(new[] { a, end }, res);
+
+            var shortEnd = new Vector3d(0.03, 0, 0);
+            res = new CurveResampler().SplitCollapseResample(
+                new DCurve3(new[] { a, new Vector3d(0.01, 0, 0), shortEnd }, false), 10, 0.1);
+            Assert.Equal(new[] { a, shortEnd }, res);
+        }
+
+        [Fact]
+        public void Segment2_FastDistanceSquared_ShortSegment_MeasuresToTheSegment()
+        {
+            Vector2f af = new Vector2f(0, 0), bf = new Vector2f(2e-4f, 0), pf = new Vector2f(2e-4f, 1e-5f);
+            Assert.True(Math.Abs(Segment2f.FastDistanceSquared(ref af, ref bf, ref pf) - 1e-10f) < 1e-14f);
+            Vector2d a = new Vector2d(0, 0), b = new Vector2d(2e-7, 0), p = new Vector2d(2e-7, 1e-8);
+            Assert.True(Math.Abs(Segment2d.FastDistanceSquared(ref a, ref b, ref p) - 1e-16) < 1e-24);
+            // a segment of length 0 is its point
+            Assert.Equal(p.DistanceSquared(a), Segment2d.FastDistanceSquared(ref a, ref a, ref p));
+        }
+    }
+}

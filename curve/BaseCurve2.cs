@@ -86,7 +86,8 @@ namespace g3
             Vector2d der2 = GetSecondDerivative(t);
             double speedSqr = der1.LengthSquared;
 
-            if (speedSqr >= MathUtil.ZeroTolerance) {
+            // a small speed is a cusp only if it is also small against the second derivative (else a small curve)
+            if (speedSqr >= MathUtil.ZeroTolerance || speedSqr > MathUtil.ZeroTolerance * der2.LengthSquared) {
                 double numer = der1.DotPerp(der2);
                 double denom = Math.Pow(speedSqr, (double)1.5);
                 return numer/denom;
@@ -115,7 +116,11 @@ namespace g3
             // this problem by using a hybrid of Newton's method and bisection.
 
             // Initial guess for Newton's method.
-            double ratio = length / GetTotalLength();
+            double total = GetTotalLength();
+            // 'tolerance' is a length: on a curve shorter than 0.01 it would accept a far too coarse (or the first) guess
+            if (total < 0.01)
+                tolerance = Math.Min(tolerance, total * 1e-4);
+            double ratio = length / total;
             double oneMinusRatio = 1 - ratio;
             double t = oneMinusRatio * mTMin + ratio * mTMax;
 
