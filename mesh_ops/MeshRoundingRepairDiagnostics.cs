@@ -209,6 +209,8 @@ namespace g3
             diag.Diagonal = largestDiagonal;
             diag.EvaluationLimitReached = EvaluationLimitReached;
             diag.StoppedByPairTests = StoppedByPairTests;
+            diag.MeasuredDriftRounds = MeasuredDriftRounds;
+            diag.MeasuredDriftStopped = MeasuredDriftStopped;
             foreach (int t in bad) {
                 var e = new RepairDiagnostics.Entry { Kind = RepairDiagnostics.DefectKind.Degenerate, T0 = t };
                 RepairDiagnostics.DefectRecord rec = null;
@@ -306,6 +308,10 @@ namespace g3
         public double Diagonal = double.NaN;
         /// <summary> the repair's EvaluationLimitReached and StoppedByPairTests </summary>
         public bool EvaluationLimitReached, StoppedByPairTests;
+        /// <summary> the rounds of the stage that measures the drift around the defects left, and whether it ended for its own limits (its
+        /// evaluations, its pair tests, the parts of a measurement, the defects of a component); these do not set EvaluationLimitReached </summary>
+        public int MeasuredDriftRounds;
+        public bool MeasuredDriftStopped;
         /// <summary> the times the joint stage left degenerate triangles of a round unsearched because its own budget was spent (a summary: the
         /// triangles it left are those with DefectRecord.UnsearchedRounds) </summary>
         public long JointBudgetStops;
@@ -376,6 +382,7 @@ namespace g3
                 sb.Append(')');
             }
             sb.Append(" limit_reached=").Append(EvaluationLimitReached ? 1 : 0).Append(" by_pair_tests=").Append(StoppedByPairTests ? 1 : 0)
+                .Append(" measured_rounds=").Append(MeasuredDriftRounds).Append(" measured_stopped=").Append(MeasuredDriftStopped ? 1 : 0)
                 .Append(" joint_budget_stops=").Append(JointBudgetStops).Append(" diagonal=").Append(Diagonal.ToString("R", inv));
             var edges = new List<double>();
             var rooms = new List<double>();
