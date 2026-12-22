@@ -29,7 +29,6 @@ namespace g3
     {
         List<Vector2d> Vertices;
         bool IsLoop;
-        bool spike_rule_used;       // a decision of the last pass depended on distances to segments instead of lines
 
         /// <summary>
         /// A series of points that deviates less than this distance from
@@ -88,10 +87,7 @@ namespace g3
 
         public void Simplify()
         {
-            spike_rule_used = false;
-            Result = simplify_pass(SimplifyDeviationThreshold, true);
-            if (spike_rule_used)
-                Result = without_new_crossings(Result);
+            Result = without_new_crossings(simplify_pass(SimplifyDeviationThreshold, true));
         }
 
 
@@ -111,48 +107,63 @@ namespace g3
 
 
         // Keeping a spike can make a result cross itself where cutting it off did not. Where the result has more
-        // crossings than with the spikes cut off, smaller deviation thresholds are tried: they keep more vertices,
-        // and stay within the given one. If none of them helps, the result stays as it is.
+        // crossings than with the spikes cut off (keepSpikes false, which is the upstream rule), smaller deviation
+        // thresholds are tried: they keep more vertices, and stay within the given one. If none of them helps, the
+        // result with the spikes cut off is returned, so keeping spikes never adds a crossing.
         List<Vector2d> without_new_crossings(List<Vector2d> result)
         {
             int count = CountCrossings(result, IsLoop);
-            if (count == 0)
+            if (count <= 0)
                 return result;
-            int allowed = CountCrossings(simplify_pass(SimplifyDeviationThreshold, false), IsLoop);
-            if (count <= allowed)
+            List<Vector2d> cut = simplify_pass(SimplifyDeviationThreshold, false);
+            int allowed = CountCrossings(cut, IsLoop);
+            if (allowed < 0 || count <= allowed)
                 return result;
             double threshold = SimplifyDeviationThreshold;
             for (int i = 0; i < 8; ++i) {
                 threshold *= 0.8;
                 List<Vector2d> finer = simplify_pass(threshold, true);
-                if (CountCrossings(finer, IsLoop) <= allowed)
+                int finer_count = CountCrossings(finer, IsLoop);
+                if (finer_count >= 0 && finer_count <= allowed)
                     return finer;
             }
-            return result;
+            return cut;
         }
 
 
 
-        // the number of edge pairs that cross properly (touching and collinear overlap do not count). Edges sorted by their
-        // smallest x, so that only edges with overlapping x ranges are compared.
+        // the number of edge pairs that cross properly (touching and collinear overlap do not count), or -1 when
+        // counting would take too many comparisons (long edges that all overlap, in both directions). Edges are
+        // sorted by their smallest coordinate along the axis where their extents are shorter in total, so that only
+        // edges with overlapping ranges are compared.
         internal static int CountCrossings(List<Vector2d> points, bool isLoop)
         {
             int N = points.Count;
             int NE = isLoop ? N : N - 1;
             if (NE < 3)
                 return 0;
-            double[] minx = new double[NE];
+            double extent_x = 0, extent_y = 0;
+            for (int i = 0; i < NE; ++i) {
+                Vector2d d = points[(i + 1) % N] - points[i];
+                extent_x += Math.Abs(d.x);
+                extent_y += Math.Abs(d.y);
+            }
+            int axis = (extent_x <= extent_y) ? 0 : 1;
+            double[] min = new double[NE];
             int[] order = new int[NE];
             for (int i = 0; i < NE; ++i) {
-                minx[i] = Math.Min(points[i].x, points[(i + 1) % N].x);
+                min[i] = Math.Min(points[i][axis], points[(i + 1) % N][axis]);
                 order[i] = i;
             }
-            Array.Sort(minx, order);
+            Array.Sort(min, order);
+            long budget = 4000000 + 64L * NE;
             int count = 0;
             for (int i = 0; i < NE; ++i) {
                 Vector2d a = points[order[i]], b = points[(order[i] + 1) % N];
-                double maxx = Math.Max(a.x, b.x);
-                for (int j = i + 1; j < NE && minx[j] < maxx; ++j) {
+                double max = Math.Max(a[axis], b[axis]);
+                for (int j = i + 1; j < NE && min[j] < max; ++j) {
+                    if (--budget < 0)
+                        return -1;
                     Vector2d c = points[order[j]], d = points[(order[j] + 1) % N];
                     if (opposite_sides(a, b, c, d) && opposite_sides(c, d, a, b))
                         count++;
@@ -235,13 +246,9 @@ namespace g3
                 // find deviation of vertices between last_i and next
                 double max_dev_sqr = 0;
                 for (int k = last_i + 1; k <= cur_i; k++) {
-                    double distSqr = accum_line.DistanceSquared(input[k]);
-                    if (keepSpikes) {
-                        double spikeSqr = deviation_sqr(accum_line, accum_seg, input[k], offset_threshold);
-                        if (spikeSqr > thresh_sqr && distSqr <= thresh_sqr)
-                            spike_rule_used = true;
-                        distSqr = spikeSqr;
-                    }
+                    double distSqr = keepSpikes
+                        ? deviation_sqr(accum_line, accum_seg, input[k], offset_threshold)
+                        : accum_line.DistanceSquared(input[k]);
                     if (distSqr > max_dev_sqr)
                         max_dev_sqr = distSqr;
                 }
@@ -270,10 +277,8 @@ namespace g3
                 bool collinear_starts = last_line.DistanceSquared(result[1]) < thresh_sqr;
                 // merging drops the start vertex, so it has to lie on the merged segment, not only on its line
                 bool merge = collinear_startv && collinear_starts && result.Count > 3;
-                if (merge && keepSpikes && new Segment2d(input[last_i], result[1]).DistanceSquared(result[0]) >= thresh_sqr) {
+                if (merge && keepSpikes && new Segment2d(input[last_i], result[1]).DistanceSquared(result[0]) >= thresh_sqr)
                     merge = false;
-                    spike_rule_used = true;
-                }
                 if (merge) {
                     // last seg is collinear w/ start seg, merge them
                     result[0] = input[last_i];
@@ -324,27 +329,33 @@ namespace g3
             if (N == 3)
                 return input;       // not much we can really do here...
 
+            // three points at fixed indices can miss a corner by far more than the threshold: split each of the three
+            // spans at its farthest vertex until all vertices are within it (Douglas-Peucker)
             List<int> keep = new List<int>() { 0, N / 3, N - N / 3 };
-
-            // three points at fixed indices can miss a corner by far more than the threshold: add the farthest
-            // vertex until all are within it
-            while (keepSpikes && keep.Count < N) {
-                int far_i = -1, far_at = 0;
-                double far_sqr = offset_threshold * offset_threshold;
-                for (int j = 0; j < keep.Count; ++j) {
-                    int end = (j + 1 < keep.Count) ? keep[j + 1] : N;
-                    Segment2d seg = new Segment2d(input[keep[j]], input[end % N]);
-                    for (int i = keep[j] + 1; i < end; ++i) {
+            if (keepSpikes) {
+                Stack<Index2i> spans = new Stack<Index2i>();
+                spans.Push(new Index2i(0, N / 3));
+                spans.Push(new Index2i(N / 3, N - N / 3));
+                spans.Push(new Index2i(N - N / 3, N));
+                while (spans.Count > 0) {
+                    Index2i span = spans.Pop();
+                    Segment2d seg = new Segment2d(input[span.a], input[span.b % N]);
+                    int far_i = -1;
+                    double far_sqr = offset_threshold * offset_threshold;
+                    for (int i = span.a + 1; i < span.b; ++i) {
                         double d = seg.DistanceSquared(input[i]);
                         if (d > far_sqr) {
-                            far_sqr = d; far_i = i; far_at = j + 1;
+                            far_sqr = d;
+                            far_i = i;
                         }
                     }
+                    if (far_i >= 0) {
+                        keep.Add(far_i);
+                        spans.Push(new Index2i(span.a, far_i));
+                        spans.Push(new Index2i(far_i, span.b));
+                    }
                 }
-                if (far_i < 0)
-                    break;
-                keep.Insert(far_at, far_i);
-                spike_rule_used = true;
+                keep.Sort();
             }
 
             result.Clear();

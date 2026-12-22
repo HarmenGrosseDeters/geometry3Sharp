@@ -243,7 +243,8 @@ namespace g3
             PolyLine2d trimmed = new PolyLine2d(this);
             if (trimmed.TrimEnd(each_end_dist) == false || trimmed.TrimStart(each_end_dist) == false)
                 return false;
-            vertices = trimmed.vertices;
+            vertices.Clear();      // in place: the Vertices view stays valid
+            vertices.AddRange(trimmed.vertices);
             Timestamp++;
             return true;
         }

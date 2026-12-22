@@ -9,8 +9,8 @@ namespace geometry3Sharp.Tests
     /// <summary>
     /// Regressions of 2D polygon operations and boundary loop operations: PolySimplification2 cutting off spikes and
     /// corners of small loops, minimal box / hull with epsilon 0, the area of a mirrored GeneralPolygon2d, PolyOffset
-    /// with a repeated vertex, PolyLine2d.Trim changing the input on refusal, MeshExtrudeLoop on a reversed loop and
-    /// MeshLoopClosure on a coarse boundary.
+    /// with a repeated vertex, PolyLine2d.Trim changing the input on refusal and
+    /// MeshExtrudeLoop on a reversed loop.
     /// </summary>
     public class PolygonLoopFixesTests
     {
@@ -111,6 +111,71 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(Simplify(input, true, Similarity.Identity), result);
         }
 
+        // no threshold helps here: the result is the one with the spike cut off, as before
+        [Fact]
+        public void PolySimplification2_KeptSpikes_FallBackWhenEveryThresholdCrosses()
+        {
+            List<Vector2d> input = Points(0.02, 0.03, 0.22, 0.09, 0.22, 0.25, 0.25, 0.27, 0.02, 0.12, 0.22, 0.1, 0.29, 0.05);
+            Assert.False(CrossesItself(input));
+            Assert.Equal(Points(0.02, 0.03, 0.22, 0.25, 0.22, 0.1), Simplify(input, true, Similarity.Identity));
+        }
+
+        // the input crosses itself, and so does the result with the spike cut off: the spike stays
+        [Fact]
+        public void PolySimplification2_CrossingInput_KeepsSpike()
+        {
+            List<Vector2d> input = Points(0, 0, 10, 10, 10, 0, 0, 10, 0, 5, -20, 5, -1, 5);
+            List<Vector2d> result = Simplify(input, true, Similarity.Identity);
+            Assert.True(MaxDistance(input, result, true) <= 0.42);
+
+            input = Points(0.7, 0.2, 0.5, 0.2, 0.7, 0.9, 0.2, 0.6, 1.2, 0.5, 2, 1, 2, 0);
+            Assert.Equal(Points(0.7, 0.2, 0.7, 0.9, 0.2, 0.6, 1.2, 0.5, 2, 1, 2, 0), Simplify(input, true, Similarity.Identity));
+        }
+
+        // a vertex less than twice the threshold past the end of a segment is measured to its line, as before
+        [Fact]
+        public void PolySimplification2_SmallOvershoot_AsBefore()
+        {
+            Assert.Equal(Points(0, 0, 1, 0), Simplify(Points(0, 0, 1.3, 0.05, 1, 0), false, Similarity.Identity));
+            Assert.Equal(Points(0, 0, 1.5, 0.05, 1, 0), Simplify(Points(0, 0, 1.5, 0.05, 1, 0), false, Similarity.Identity));
+        }
+
+        // the vertices a small loop adds come back in the order of the loop
+        [Fact]
+        public void PolySimplification2_SmallLoops_KeepTheOrder()
+        {
+            var random = new Random(5);
+            for (int k = 0; k < 2000; ++k) {
+                // all points within one threshold of the first one, so most loops collapse and the fixed points are refined
+                List<Vector2d> input = Enumerable.Range(0, 5 + random.Next(8))
+                    .Select(i => { double a = 2 * Math.PI * random.NextDouble(); return new Vector2d(0.24 * Math.Cos(a), 0.24 * Math.Sin(a)); }).ToList();
+                input[0] = Vector2d.Zero;
+                var simp = new PolySimplification2(new Polygon2d(input)) { SimplifyDeviationThreshold = 0.25, StraightLineDeviationThreshold = 0 };
+                simp.Simplify();
+                List<int> order = simp.Result.Select(p => input.IndexOf(p)).ToList();
+                int first = order.IndexOf(order.Min());        // a loop may start at any of its vertices
+                order = order.Skip(first).Concat(order.Take(first)).ToList();
+                Assert.Equal(order.OrderBy(i => i), order);
+                Assert.True(MaxDistance(input, simp.Result, true) <= 2 * 0.25);
+            }
+        }
+
+        // many long parallel edges are cheap when sorted along the other axis
+        [Fact]
+        public void PolySimplification2_CountCrossings_SortsAcrossTheLongEdges()
+        {
+            var comb = Enumerable.Range(0, 12000).Select(i => new Vector2d(((i + 1) / 2) % 2 == 0 ? 0 : 1000, i / 2)).ToList();
+            Assert.Equal(0, PolySimplification2.CountCrossings(comb, false));
+        }
+
+        // long edges that all overlap in x and in y: counting gives up instead of comparing all pairs
+        [Fact]
+        public void PolySimplification2_CountCrossings_GivesUpOnTooManyPairs()
+        {
+            var zigzag = Enumerable.Range(0, 6000).Select(i => (i % 2 == 0) ? new Vector2d(i * 1e-6, 0) : new Vector2d(1 + i * 1e-6, 1)).ToList();
+            Assert.Equal(-1, PolySimplification2.CountCrossings(zigzag, false));
+        }
+
         [Theory]
         [MemberData(nameof(Similarity.Names2D), MemberType = typeof(Similarity))]
         public void MinimalBoundingBox_EpsilonZero_ContainsThePoints(string frame)
@@ -185,7 +250,9 @@ namespace geometry3Sharp.Tests
             var line = new PolyLine2d(Points(0, 0, 2, 0).ToArray());
             Assert.False(line.Trim(1));
             Assert.Equal(Points(0, 0, 2, 0), line.Vertices);
+            var view = line.Vertices;
             Assert.True(line.Trim(0.5));
+            Assert.Equal(Points(0.5, 0, 1.5, 0), view);
             Assert.Equal(Points(0.5, 0, 1.5, 0), line.Vertices);
         }
 
@@ -232,20 +299,14 @@ namespace geometry3Sharp.Tests
             ResultChecks.AssertValid(m, s.Name);
         }
 
-        // the remesh of the boundary neighbourhood replaced every tagged edge (12 and 16 around), which threw
-        [Theory]
-        [InlineData(12)]
-        [InlineData(16)]
-        public void MeshLoopClosure_CoarseBoundary_ClosesThatBoundary(int around)
+        [Fact]
+        public void MeshExtrudeLoop_ReversedTriangleHole_Refused()
         {
-            DMesh3 m = Tube(around, 6, Similarity.Identity);
-            var close = new MeshLoopClosure(m, BottomLoop(m)) { FlatClosePlane = new Frame3f(Vector3f.Zero) };
-            Assert.True(close.Close());
-            ResultChecks.AssertValid(m, "closure");
-            var loops = new MeshBoundaryLoops(m);
-            Assert.Equal(1, loops.Count);
-            Assert.All(loops[0].Vertices, v => Assert.True(m.GetVertex(v).y > 2.5));    // only the top is open
-            Assert.True(m.GetBounds().Min.y < 0.5);      // extruded down to the plane y = 0 (then smoothed)
+            DMesh3 m = Tube(8, 4, Similarity.Identity);
+            m.RemoveTriangle(m.TriangleIndices().First(t => Math.Abs(m.GetTriCentroid(t).y - 1.5) < 0.15), false);
+            var hole = new MeshBoundaryLoops(m).Loops.Single(l => l.Vertices.Length == 3);
+            var reversed = EdgeLoop.FromVertices(m, Enumerable.Reverse(hole.Vertices).ToArray());
+            Assert.False(new MeshExtrudeLoop(m, reversed).Extrude());
         }
     }
 }

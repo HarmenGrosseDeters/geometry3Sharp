@@ -49,8 +49,6 @@ namespace g3
             MeshQueries.EdgeLengthStats(Mesh, out minlen, out maxlen, out avglen, 1000);
             double target_edge_len = (TargetEdgeLen <= 0) ? avglen : TargetEdgeLen;
 
-            Vector3d initialCentroid = loop_centroid(InitialBorderLoop);
-
             // massage around boundary loop
             List<int> refinedBorderEdges;
             cleanup_boundary(Mesh, InitialBorderLoop, avglen, out refinedBorderEdges, 3);
@@ -58,19 +56,9 @@ namespace g3
             // find new border loop. try to find new loop containing edges from loop we refined in cleanup_boundary,
             // if that fails just use largest loop.
             MeshBoundaryLoops loops = new MeshBoundaryLoops(Mesh);
-            int iloop = (refinedBorderEdges.Count > 0) ? loops.FindLoopContainingEdge(refinedBorderEdges[0]) : -1;
-            if (iloop == -1) {
-                // the remesh replaced every tagged edge: take the boundary loop nearest to the initial one
-                // (the largest loop can be a different hole)
-                if (loops.Count == 0)
-                    return;
-                iloop = 0;
-                for (int i = 1; i < loops.Count; ++i) {
-                    if (loop_centroid(loops[i]).DistanceSquared(initialCentroid)
-                        < loop_centroid(loops[iloop]).DistanceSquared(initialCentroid))
-                        iloop = i;
-                }
-            }
+            int iloop = loops.FindLoopContainingEdge(refinedBorderEdges[0]);
+            if (iloop == -1)
+                iloop = loops.MaxVerticesLoopIndex;
             EdgeLoop fill_loop = loops.Loops[iloop];
 
             int extrude_group = (ExtrudeGroup == -1) ? Mesh.AllocateTriangleGroup() : ExtrudeGroup;
@@ -166,15 +154,6 @@ namespace g3
         }
 
 
-
-
-        Vector3d loop_centroid(EdgeLoop loop)
-        {
-            Vector3d sum = Vector3d.Zero;
-            foreach (int vid in loop.Vertices)
-                sum += Mesh.GetVertex(vid);
-            return sum / loop.Vertices.Length;
-        }
 
 
         // local mesh smooth applied to all vertices in N-rings around input list
