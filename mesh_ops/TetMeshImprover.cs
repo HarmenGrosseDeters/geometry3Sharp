@@ -61,6 +61,12 @@ namespace gs
         /// (in place) or at its barycenter, with a cavity grown while the worst new tet improves
         /// </summary>
         internal bool InPlaneInsertion = false;
+        /// <summary>
+        /// (#3297 prototype) once at most 1 % of the tets are below this smallest dihedral angle, no more points are added; flips, moves and
+        /// contractions, which do not add tets for good, go on. 0 = off
+        /// </summary>
+        internal double StopAtFirstPercentile = 0;
+        bool growthOff;
         internal static long[] Census = new long[6];   // tried / kept: boundary edge, boundary face, interior
 
         internal TetMeshImprover(TetMesh3 m)
@@ -262,7 +268,7 @@ namespace gs
             Counts.Clear();
             foreach (string k in new[] { "edge_removals", "face_removals", "smooth_moves", "boundary_moves", "boundary_refused_input", "boundary_refused_self", "passes", "contractions", "insertions", "split_refused_input" })
                 Counts[k] = 0;
-            visits = 0; visitCapSpent = false;
+            visits = 0; visitCapSpent = false; growthOff = false;
         }
 
         /// <summary> improves the mesh; Counts and the visit budget (MaxVisits) are those of this Run (a second Run continues on the improved mesh) </summary>
@@ -775,6 +781,11 @@ namespace gs
                 for (int id = 0; id < tets.Count; ++id)
                     if (alive[id]) { nAlive++; double q = scan_quality(id); if (q < TargetDegrees) bad.Add((q, id)); }
                 bad.Sort();
+                if (StopAtFirstPercentile > 0) {
+                    int below = 0;
+                    while (below < bad.Count && bad[below].q < StopAtFirstPercentile) ++below;
+                    if (below <= (nAlive - 1) / 100) { growthOff = true; Counts["target_reached"] = 1; }
+                }
                 if (stall != null && stall.Observe(bad.Count, bad.Count > 0 ? bad[0].q : double.MaxValue)) {
                     Counts["stall_stop"] = (Counts.TryGetValue("stall_stop", out long ss) ? ss : 0) + 1;
                     break;          // (the pass that judges is counted in Counts["passes"], and does not run its operations)
@@ -1003,7 +1014,7 @@ namespace gs
             for (int i = 0; i < 4; ++i)
                 if (alive[id] && tets[id] == t && try_face_removal(id, i)) return;
             if (Contraction && alive[id] && tets[id] == t && try_contract_tet(id)) return;
-            if (Insertion && alive[id] && tets[id] == t && try_split_tet(id)) return;
+            if (Insertion && !growthOff && alive[id] && tets[id] == t && try_split_tet(id)) return;
             for (int i = 0; i < 4; ++i)
                 if (alive[id] && tets[id] == t && !boundaryVertex[t[i]] && try_smooth(t[i])) return;
             if (InputTree != null && BoundarySlideLimit > 0)

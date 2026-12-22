@@ -46,6 +46,8 @@ namespace TetCdtReference
             int before = tris.Count;
             tris = tris.Where(t => t.Item1 != t.Item2 && t.Item2 != t.Item3 && t.Item1 != t.Item3).ToList();
             dropped = before - tris.Count;   // triangles with a repeated vertex after welding, reported in the row
+            string flip = Environment.GetEnvironmentVariable("G3_FLIP");   // flat within this share of the diagonal: planar Delaunay flips (#3297)
+            if (flip != null) { int nf = FlatFlips.Run(raw, tris, double.Parse(flip, System.Globalization.CultureInfo.InvariantCulture)); Console.Error.WriteLine("flips," + id + "," + nf); }
             var segSet = new HashSet<(int, int)>();
             foreach (var (a, b, c) in tris) foreach (var (u, v) in new[] { (a, b), (b, c), (c, a) }) segSet.Add(u < v ? (u, v) : (v, u));
             var segs = segSet.OrderBy(x => x).ToList();
