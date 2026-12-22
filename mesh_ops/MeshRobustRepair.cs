@@ -869,6 +869,7 @@ namespace gs
         // the state and outputs an Apply() starts from (also an instance that repairs a cluster)
         void reset_apply_state()
         {
+            RepeatedTrianglesDropped = 0;
             CurvedSheetsCapped = CurvedSheetCapsRefused = 0;
             rawReferenceMesh = rawReferenceFor = null;
             lostPartInput = null;
@@ -1017,6 +1018,8 @@ namespace gs
             end_phase("pre_input");
             // (#2011) the qualifying curved open sheets capped first; the lost-area report compares with the input as given
             DMesh3 lostAreaInput = MeasureLostArea ? new DMesh3(Mesh) : null;
+            // (a triangle stored twice takes the edges of its real neighbours when the input is welded)
+            RepeatedTrianglesDropped = MeshRobustRepairRepeats.Drop(Mesh);
             // (not with RepairF or ConfigureRepair: the caller's repair stage, or its settings, own the hole filling)
             int refusedCaps = 0;
             CurvedSheetsCapped = RepairF == null && ConfigureRepair == null ? CapCurvedSheets(Mesh, out refusedCaps) : 0;
@@ -2515,24 +2518,75 @@ namespace gs
             }
             if (welded == false && conflict == false)
                 return null;
-            var m = new DMesh3(false, false, false);
-            var newId = new int[maxV];
-            foreach (int vid in input.VertexIndices())
-                if (rep[vid] == vid)
-                    newId[vid] = m.AppendVertex(input.GetVertex(vid));
-            foreach (int vid in input.VertexIndices())
-                newId[vid] = newId[rep[vid]];
+            var tris = new List<Index3i>(input.TriangleCount);
             foreach (int tid in input.TriangleIndices()) {
                 Index3i t = input.GetTriangle(tid);
-                int a = newId[t.a], b = newId[t.b], c = newId[t.c];
-                if (a != b && b != c && a != c)
-                    m.AppendTriangle(a, b, c);      // (a triangle that would make an edge of three triangles is left out)
+                t = new Index3i(rep[t.a], rep[t.b], rep[t.c]);
+                if (t.a != t.b && t.b != t.c && t.a != t.c)
+                    tris.Add(t);
+            }
+            DMesh3 m = welded_copy(input, rep, tris, null);
+            if (m == null) {
+                // an edge of three or more triangles (eg solids that touch along a face or an edge): how many each edge has decides which of them share it.
+                // (a copy of an earlier triangle, eg a rounding apart before the weld, adds nothing)
+                var seen = new HashSet<Index3i>();
+                tris.RemoveAll(t => seen.Add(t.a < t.b && t.a < t.c ? t : t.b < t.c ? new Index3i(t.b, t.c, t.a) : new Index3i(t.c, t.a, t.b)) == false);
+                var count = new Dictionary<Index2i, int>();
+                foreach (Index3i t in tris)
+                    for (int j = 0; j < 3; ++j) {
+                        var e = new Index2i(Math.Min(t[j], t[(j + 1) % 3]), Math.Max(t[j], t[(j + 1) % 3]));
+                        count.TryGetValue(e, out int n);
+                        count[e] = n + 1;
+                    }
+                m = welded_copy(input, rep, tris, count);
             }
             if (m.TriangleCount == 0)
                 return null;
             new MeshRepairOrientation(m).OrientComponents();
             return m;
         }
+
+        // the mesh of tris, triangles of representatives (rep) of the input's vertices, for WeldedOriented. Without edgeCount: null if an edge would get
+        // three triangles. With it (the triangles per edge) every triangle is kept: at an edge of three or more only two that agree in orientation share
+        // it, and a triangle that cannot be attached keeps corners of its own. Left out, the solid would have a hole there
+        static DMesh3 welded_copy(DMesh3 input, int[] rep, List<Index3i> tris, Dictionary<Index2i, int> edgeCount)
+        {
+            var m = new DMesh3(false, false, false);
+            var newId = new int[input.MaxVertexID];
+            foreach (int vid in input.VertexIndices())
+                if (rep[vid] == vid)
+                    newId[vid] = m.AppendVertex(input.GetVertex(vid));
+            foreach (Index3i t in tris) {
+                int a = newId[t.a], b = newId[t.b], c = newId[t.c];
+                bool attach = edgeCount == null
+                    || (may_share(m, a, b, t.a, t.b, edgeCount) && may_share(m, b, c, t.b, t.c, edgeCount) && may_share(m, c, a, t.c, t.a, edgeCount));
+                if (attach && m.AppendTriangle(a, b, c) >= 0)
+                    continue;
+                if (edgeCount == null)
+                    return null;
+                m.AppendTriangle(m.AppendVertex(m.GetVertex(a)), m.AppendVertex(m.GetVertex(b)), m.AppendVertex(m.GetVertex(c)));
+            }
+            return m;
+        }
+
+        // may a new triangle that runs from a to b share this edge: not where the edge has three or more triangles and the one there runs the same way
+        static bool may_share(DMesh3 m, int a, int b, int ra, int rb, Dictionary<Index2i, int> edgeCount)
+        {
+            if (edgeCount[new Index2i(Math.Min(ra, rb), Math.Max(ra, rb))] <= 2)
+                return true;
+            int eid = m.FindEdge(a, b);
+            if (eid == DMesh3.InvalidID)
+                return true;
+            Index3i other = m.GetTriangle(m.GetEdgeT(eid).a);
+            return IndexUtil.find_tri_ordered_edge(a, b, ref other) == DMesh3.InvalidID;
+        }
+
+        /// <summary>
+        /// the triangles the last Apply() dropped from its input before it read it, because the file stores them more than once (the same three corner
+        /// positions, bit for bit). Copies that face the same way are dropped to one; copies that face opposite ways only where the closed surface
+        /// around them needs exactly one (a sheet without thickness and the face where two solids touch stay)
+        /// </summary>
+        public int RepeatedTrianglesDropped { get; private set; }
 
         /// <summary>
         /// the number of closed components of the last Apply()'s input that the nonzero rule (#2609, MeshPostRepairCleanup.OrientationFlips: the solid is
