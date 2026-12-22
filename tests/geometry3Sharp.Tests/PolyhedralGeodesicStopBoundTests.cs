@@ -82,10 +82,10 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void KeptSet_IsTheKeepTestWithinTheBoundOrOnTheLine()
         {
-            int onLine = 0, tooShort = 0, above = 0, covAlone = 0, justWithin = 0, justBeyond = 0;
+            int onLine = 0, tooShort = 0, above = 0, covAlone = 0, justWithin = 0, justBeyond = 0, underLine = 0;
             for (int seed = 0; seed < 400; ++seed) {
                 var r = new Random(seed);
-                double[] Steps(int n) { var x = new double[n]; int gap = r.Next(1, n); double w = Math.Pow(10, -5 - 9 * r.NextDouble()); for (int i = 1; i < n; ++i) x[i] = x[i - 1] + (i == gap ? w : 0.3 + r.NextDouble()); return x; }
+                double[] Steps(int n) { var x = new double[n]; int gap = r.Next(1, n), gap2 = r.Next(1, n); double w = Math.Pow(10, -3 - 11 * r.NextDouble()); for (int i = 1; i < n; ++i) x[i] = x[i - 1] + (i == gap || i == gap2 ? w * (1 + 3 * r.NextDouble()) : 0.3 + r.NextDouble()); return x; }
                 DMesh3 m = Grid(Steps(r.Next(4, 9)), Steps(r.Next(4, 9)), seed % 3 > 0);
                 int src = r.Next(m.VertexCount);
                 foreach (int per in new[] { 6, 16 }) {
@@ -100,6 +100,7 @@ namespace geometry3Sharp.Tests
                         bool falseBound = L - d > Math.Max(xi, cov) + 64 * slack;      // (below the line by more than the bound: the bound is false)
                         Assert.Equal((final || notAbove) && (within || (notAbove && notBelow)) && !falseBound, !double.IsNaN(g.Distance[v]));
                         if (falseBound || (!final && !notAbove)) continue;
+                        if (within && (final || notAbove) && !falseBound && !notBelow) ++underLine;
                         if (within) { if (Math.Max(xi, cov) > 1e-2 * limit) ++justWithin; continue; }
                         if (notAbove && notBelow) { ++onLine; continue; }
                         if (notAbove) ++tooShort; else ++above;
@@ -111,7 +112,7 @@ namespace geometry3Sharp.Tests
                     Assert.Equal(g.Distance, plain.Distance);
                 }
             }
-            Assert.True(onLine >= 50 && tooShort >= 5 && above >= 5 && covAlone >= 1 && justWithin >= 10 && justBeyond >= 5, $"on the line {onLine}, too short {tooShort}, above {above}, cov alone {covAlone}, just within {justWithin}, just beyond {justBeyond}");
+            Assert.True(onLine >= 50 && tooShort >= 5 && above >= 5 && covAlone >= 1 && justWithin >= 10 && justBeyond >= 5 && underLine >= 1, $"on the line {onLine}, too short {tooShort}, above {above}, cov alone {covAlone}, just within {justWithin}, just beyond {justBeyond}, under the line within the bound {underLine}");
         }
 
         public static System.Collections.Generic.IEnumerable<object[]> Frames() => Similarity.Names();
