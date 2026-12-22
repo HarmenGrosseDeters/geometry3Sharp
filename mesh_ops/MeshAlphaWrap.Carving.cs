@@ -27,12 +27,12 @@ namespace gs
             split_phase(null);
             rule1 = rule2 = rulePassage = carved = rejected = rejected1 = rejected2 = popped = 0;
             insertions = 0;
-            staleGates = requeuedGates = 0;
+            staleGates = requeuedGates = postponedGates = 0;
             steiner = 0;
         }
 
         // gates whose Phi(f) changed after they were queued (see refine_and_carve): dropped, queued again
-        long staleGates, requeuedGates;
+        long staleGates, requeuedGates, postponedGates;
 
         // rounds: the main carving (most of the wrap's time); the carving after the pinch and quality points stays serial
         WrapStatus refine_and_carve(bool rounds = false)
@@ -71,7 +71,7 @@ namespace gs
                 if (TraverseByEmptyBall) {
                     double r = facet_empty_ball(c, i, out from, out to);
                     if (!(r > alpha_at(c, i))) { staleGates++; continue; }
-                    if (r != key) { requeuedGates++; gates.Push(r, c, i, stampC); continue; }
+                    if (r != key && -1 / r != key) { requeuedGates++; gates.Push(r, c, i, stampC); continue; }
                 } else {
                     dual_edge(c, i, out from, out to);
                 }
@@ -98,6 +98,8 @@ namespace gs
                         continue;       // keep the cell: the facet stays on the result
                     }
                 } else if (narrow_passage(c, i, from, to, tPassage, out steinerPoint)) {
+                    // (a gap: only when no other gate is left)
+                    if (key > 0) { postponedGates++; gates.Push(-1 / key, c, i, stampC); continue; }
                     insert = true; which = RulePassage;
                 }
                 if (insert) {
@@ -116,7 +118,7 @@ namespace gs
                 }
                 // carve
                 labelsManifold = false;
-                label[c] = Outside; set_travel(c, passageTravel);
+                label[c] = Outside;
                 carved++;
                 changedSinceTrial?.Add(c);
                 touched?.Add(c);
@@ -134,6 +136,7 @@ namespace gs
             Counts["steiner_points"] = steiner;
             if (staleGates > 0) Counts["gates_stale"] = staleGates;
             if (requeuedGates > 0) Counts["gates_requeued"] = requeuedGates;
+            if (postponedGates > 0) Counts["gates_postponed"] = postponedGates;
             Counts["steiner_intersection"] = rule1;
             Counts["steiner_projection"] = rule2;
             // points of the narrow-passage guard (GuardNarrowPassages), 0 where the carving met no gap narrower than the ball
@@ -173,8 +176,7 @@ namespace gs
         /// <summary> one gate of a round: its evaluation (read only), then what the round did with it </summary>
         internal sealed class RoundGate
         {
-            public double Key;
-            public double Travel; public int C, I, Stamp, N;
+            public double Key; public int C, I, Stamp, N;
             public int Kind, Which;
             public double NewKey;
             public Vector3d P;
@@ -278,6 +280,11 @@ namespace gs
                 for (int k = 0; k < window && gates.Count > 0; ++k) {
                     gates.Pop(out double key, out int c, out int i, out int stampC);
                     ++popped;
+                    if (key < 0 && roundGates.Count > 0 && roundGates[0].Key > 0) {
+                        --popped;
+                        gates.Push(key, c, i, stampC);      // (a postponed gate waits until no other gate is left)
+                        break;
+                    }
                     if (!dt.IsCell(c) || dt.CellStamp(c) != stampC || label[c] != Inside)
                         continue;
                     int n = dt.Neighbour(c, i);
@@ -334,7 +341,7 @@ namespace gs
                     }
                     if (g.Fallback) projectionFallbacks++;
                     if (g.Kind == GateDrop) { staleGates++; continue; }
-                    if (g.Kind == GateRequeue) { requeuedGates++; roundKept.Add(g); continue; }
+                    if (g.Kind == GateRequeue) { if (g.NewKey < 0) postponedGates++; else requeuedGates++; roundKept.Add(g); continue; }
                     if (g.Kind == GateRejected) { rejected++; rejected2++; continue; }
                     if (g.Kind == GateInsert) {
                         // (as the serial loop: the limit is checked when the rule decides to insert, before the triangulation
@@ -537,7 +544,7 @@ namespace gs
             if (TraverseByEmptyBall) {
                 double r = facet_empty_ball(c, i, out from, out to);
                 if (!(r > alpha_at(c, i))) { g.Kind = GateDrop; return; }
-                if (r != g.Key) { g.Kind = GateRequeue; g.NewKey = r; return; }
+                if (r != g.Key && -1 / r != g.Key) { g.Kind = GateRequeue; g.NewKey = r; return; }
             } else {
                 dual_edge(c, i, out from, out to);
             }
@@ -558,17 +565,19 @@ namespace gs
                 if (!rule_projection(c, i, to, out p, g)) { g.Kind = GateRejected; return; }
                 g.Kind = GateInsert;
             } else if (narrow_passage(c, i, from, to, tPassage, out p)) {
+                // (a gap: only when no other gate is left)
+                if (g.Key > 0) { g.Kind = GateRequeue; g.NewKey = -1 / g.Key; return; }
                 g.Kind = GateInsert; g.Which = RulePassage;
             } else {
-                g.Kind = GateCarve; g.Travel = passageTravel;
+                g.Kind = GateCarve;
                 return;
             }
             g.P = p;
             dt.PlanInsert(p, c, roundMinSeparation, g.Plan, walkSeed);
         }
 
-        // (tests) called by the narrow-passage guard, from several threads if MaxThreads is not 1: the dual edge, whether a point is
-        // inserted (false: the gate is carved), the point
+        // (tests) called by the narrow-passage guard, from several threads if MaxThreads is not 1: the dual edge, whether it is
+        // stopped (false: the gate is carved), the point to insert (nothing is inserted while the gate is postponed)
         internal Action<Vector3d, Vector3d, bool, Vector3d> PassageTestF;
 
         // RoundGate.Which / the `which` of insert_steiner: 1 and 2 are the paper's rules, 3 the pinch points, 4 the quality points
@@ -590,34 +599,21 @@ namespace gs
         // Phi(f) is the clearance against the vertices inserted so far, not against the input: a gate can be larger than alpha
         // while the center of the ball, on its way along the dual edge from -> to, comes closer than alpha to the input (the
         // edge misses the thin offset surface, so rule 1 does not see it, and the cell slips between the input elements, so
-        // rule 2 does not either). So a gate is carved only if the whole edge keeps alpha from the input; otherwise the point
-        // of the offset surface at the first place m that is closer is inserted. An edge that ends in the gap counts too: the
-        // next edge would go on from there. The point p is at most alpha - offset from m, and the ball around m through the
-        // facet is empty and larger than alpha: p lies at least offset inside it, so the facet is destroyed, and the
-        // separation min(offset, alpha - offset) and the termination (the paper's Lemma 2) hold. A passage whose center line
-        // keeps more than alpha + offset from the input is still carved to the end (its balls stay empty whatever is
-        // inserted, the vertices are at the offset from the input). docs/design/ALPHA_WRAP_PAPER_NOTES.md section 9.
+        // rule 2 does not either). A way that ends there is a dead end (the last step into every concave corner) and is carved. A way
+        // that ends with alpha of clearance again has passed a gap narrower than the ball: a leak, unless the space behind it is
+        // open to the ball anyway. So it is postponed until no other gate is left (key -1 / Phi, below all others). What is still
+        // a gate then is stopped: the point p of the offset surface at the first place m of the edge at most alpha from the input is
+        // inserted (t: its parameter). p is at most alpha - offset from m, and the ball around m through the facet is empty and larger
+        // than alpha: p lies at least offset inside it, so the facet is destroyed, and the separation min(offset, alpha - offset)
+        // and the termination (the paper's Lemma 2) hold. docs/design/ALPHA_WRAP_PAPER_NOTES.md section 9.
         bool narrow_passage(int c, int i, Vector3d from, Vector3d to, double t, out Vector3d p)
         {
             p = Vector3d.Zero;
-            passageTravel = 0;
             if (t == NoPassageTest) return false;
-            if (PMode != 3 && t >= 0) {
-                if (oracle.Distance(to) < alpha_at(c, i)) {
-                    int n = dt.Neighbour(c, i);
-                    double tr = (1 - t) * (to - from).Length + (t == 0 && n >= 0 && n < travel.Length ? travel[n] : 0);
-                    if (PMode == 4 || tr <= PLimit * alpha_at(c, i)) { passageTravel = tr; return false; }
-                }
-            }
-            bool insert = t >= 0 && project_to_offset(c, i, from + t * (to - from), out p);
-            PassageTestF?.Invoke(from, to, insert, p);
-            return insert;
+            bool stop = t >= 0 && oracle.Distance(to) >= alpha_at(c, i) && project_to_offset(c, i, from + t * (to - from), out p);
+            PassageTestF?.Invoke(from, to, stop, p);
+            return stop;
         }
-
-        public static int PMode = 3; public static double PLimit = 1;
-        double[] travel = new double[0];
-        [ThreadStatic] static double passageTravel;
-        void set_travel(int c, double v) { if (travel.Length <= c) lock (dt) { if (travel.Length <= c) Array.Resize(ref travel, Math.Max(label.Length, c + 1)); } travel[c] = v; }
 
         // the writes of a kept gate (disjoint from those of the other kept gates of its round)
         void apply_gate(RoundGate g)
@@ -626,7 +622,7 @@ namespace gs
                 dt.ApplyInsert(g.Plan);
                 foreach (int nc in g.Plan.NewIds) label[nc] = Inside;
             } else if (g.Kind == GateCarve) {
-                label[g.C] = Outside; travel[g.C] = g.Travel;
+                label[g.C] = Outside;
             }
         }
 

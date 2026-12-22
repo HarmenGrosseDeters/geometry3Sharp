@@ -100,16 +100,16 @@ static class Program
             foreach (var (nm, ra, ro) in new[] { ("def", 20.0, 600.0), ("a100", 100.0, 1000.0), ("a300", 300.0, 3000.0) }) {
             // rep 0, 1 warm up; 2..5 are timed in the order mild, off, off, mild; 6 is the result of off, mild and full
             for (int rep = 0; rep < 7; ++rep) {
-                foreach (int guard in rep < 2 ? new[] { 0, 5 } : rep == 6 ? new[] { 0, 5, 3 } : new[] { rep == 2 || rep == 5 ? 5 : 0 }) {
+                foreach (int guard in rep < 2 ? new[] { 0, 5 } : rep == 6 ? new[] { 0, 5 } : new[] { rep == 2 || rep == 5 ? 5 : 0 }) {
                 string k = nm + (guard == 0 ? "_off_" : guard == 5 ? "_mild_" : "_full_") + "r" + rep + "_";
-                MeshAlphaWrap.PMode = guard; MeshAlphaWrap.PLimit = 1;
+                
                 var w = new MeshAlphaWrap(mesh) { RelativeAlpha = ra, RelativeOffset = ro, GuardNarrowPassages = guard != 0 };
                 GC.Collect(); GC.WaitForPendingFinalizers();
                 var sww = Stopwatch.StartNew(); bool okw = w.Compute(); double wms = sww.Elapsed.TotalMilliseconds;
                 if (rep >= 2 && rep < 6) row[k + "ms"] = Math.Round(wms, 1);
                 if (rep < 6) continue;
                 w.Counts.TryGetValue("steiner_passage", out long sp);
-                row[k + "ok"] = okw; row[k + "hits"] = sp;
+                row[k + "ok"] = okw; row[k + "hits"] = sp; w.Counts.TryGetValue("gates_postponed", out long gp); row[k + "postponed"] = gp;
                 DMesh3 wr = w.Result; if (wr == null) continue;
                 row[k + "raw"] = wr.TriangleCount; row[k + "hash"] = HashMesh(wr);
                 w.Counts.TryGetValue("pocket_cells", out long pk); row[k + "pocket"] = pk;
@@ -135,10 +135,10 @@ static class Program
             if (k0 == 1.0) { cells.Add(1.0); cells.Add(1.0); }   // (twice: the first pair is the warm-up of the times)
             else foreach (int n in new[] { -3, -2, 0, 1, 2 }) cells.Add(BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(k0) + n));
             for (int ci = 0; ci < cells.Count; ++ci)
-            foreach (int guard in new[] { 0, 3, 4, 5 }) {
+            foreach (int guard in new[] { 0, 5 }) {
                 string k = "s" + ci + (guard == 3 ? "full_" : guard == 4 ? "exit_" : guard == 5 ? "mild_" : "off_");
                 double kk = cells[ci];
-                MeshAlphaWrap.PMode = guard; MeshAlphaWrap.PLimit = 1;
+                
                 var rp = new MeshRobustRepair(new DMesh3(mesh)) { SafeRounding = rounding, WrapGuardNarrowPassages = guard != 0, WrapRelativeAlpha = 300 / kk, WrapRelativeOffset = 3000 / kk };
                 var swc = Stopwatch.StartNew();
                 bool okc = rp.Apply();
