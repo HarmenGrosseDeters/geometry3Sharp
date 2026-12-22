@@ -2247,7 +2247,7 @@ namespace LigniteDesktop
 
                 case "start_auto_mode": {
                     if (_store == null) return new McpToolResult { Text = "Terrain not loaded yet.", IsError = true };
-                    int nExc = Math.Clamp(args["excavators"]?.GetValue<int>() ?? 3, 1, 4);
+                    int nExc = Math.Clamp(args["excavators"]?.GetValue<int>() ?? AutoMineCoordinator.DefaultExcavators, 1, 4);
                     int nSp = Math.Clamp(args["spreaders"]?.GetValue<int>() ?? 3, 1, 3);
                     if (!McpArgValidation.TryGetOptionalPolygon(args, "excZone", out List<Vector2> ez, out string ezErr))
                         return new McpToolResult { Text = ezErr, IsError = true };
@@ -2304,7 +2304,7 @@ namespace LigniteDesktop
 
                 case "optimize_mining_plan": {
                     if (_store == null) return new McpToolResult { Text = "Terrain not loaded yet.", IsError = true };
-                    int nExc = Math.Clamp(args["excavators"]?.GetValue<int>() ?? 3, 1, 4);
+                    int nExc = Math.Clamp(args["excavators"]?.GetValue<int>() ?? AutoMineCoordinator.DefaultExcavators, 1, 4);
                     int nSp = Math.Clamp(args["spreaders"]?.GetValue<int>() ?? 3, 1, 3);
                     int rollouts = Math.Clamp(args["rollouts"]?.GetValue<int>() ?? 80, 10, 300);
                     bool apply = args["apply"]?.GetValue<bool>() ?? true;
@@ -2389,14 +2389,14 @@ namespace LigniteDesktop
             using (AcquireSimExclusive()) {
                 if (!_auto.IsActive) {
                     if (!_auto.HasMachines) {
-                        int nExc = (int)(AutoExcCountSlider?.Value ?? 3);
+                        int nExc = (int)(AutoExcCountSlider?.Value ?? AutoMineCoordinator.DefaultExcavators);
                         int nSp = (int)(AutoSpreaderCountSlider?.Value ?? 2);
                         _simWorker?.ClearError();
                         _auto.BuildAndStart(_store, _conveyor, nExc, nSp, ReadOptions());
                     } else {
                         // Resume coordinator if parked with machines
                         _simWorker?.ClearError();
-                        int nExc = (int)(AutoExcCountSlider?.Value ?? 3);
+                        int nExc = (int)(AutoExcCountSlider?.Value ?? AutoMineCoordinator.DefaultExcavators);
                         int nSp = (int)(AutoSpreaderCountSlider?.Value ?? 2);
                         _auto.BuildAndStart(_store, _conveyor, nExc, nSp, ReadOptions());
                     }

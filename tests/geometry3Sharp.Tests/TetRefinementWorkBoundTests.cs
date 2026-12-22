@@ -108,7 +108,6 @@ namespace geometry3Sharp.Tests
         {
             foreach (var p in Pinned.Where(x => x.shape == shape)) {
                 var tm = Make(shape, p.alpha, p.rho);
-                tm.WrapGuardNarrowPassages = false;       // (pinned before the guard of the wrap)
                 Assert.True(Go(tm));
                 Assert.False(tm.Counts.ContainsKey("work_limit_reached"));
                 Assert.DoesNotContain(tm.Counts.Keys, k => k.StartsWith("size_", StringComparison.Ordinal));      // P3: no size set, no size key

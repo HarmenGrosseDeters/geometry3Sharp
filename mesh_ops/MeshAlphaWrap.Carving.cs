@@ -385,7 +385,7 @@ namespace gs
                         roundKept.Add(g);
                         continue;
                     }
-                    // carve: writes label[c] only (n is read: it can be the outside cell of other gates of the round)
+                    // carve: writes label[c] and anchor[c] only (n is read: it can be the outside cell of other gates of the round)
                     bit_set(markBits, dirtyMarkWords, g.C);
                     anyMarked = true;
                     if (g.N >= 0) {
@@ -638,7 +638,8 @@ namespace gs
             return stop;
         }
 
-        const int PassageWayDepth = 4, PassageWaySteps = 12;
+        internal const int PassageWayDepth = 4;
+        const int PassageWaySteps = 12;
 
         // (tests) called for every way found by the guard: its points, from the anchor to the center of the cell
         internal Action<List<Vector3d>> PassageWayF;
@@ -659,13 +660,13 @@ namespace gs
         bool finds_way(Vector3d a, Vector3d to, double r)
         {
             List<Vector3d> way = PassageWayF == null ? null : new List<Vector3d> { a };
-            if (!way_around(a, to, r, PassageWayDepth, way)) return false;
+            if (!WayAround(oracle, a, to, r, PassageWayDepth, way)) return false;
             PassageWayF?.Invoke(way);
             return true;
         }
 
         // a polyline of up to 2^depth segments from a to b that keeps r from the input. Reads only the input
-        bool way_around(Vector3d a, Vector3d b, double r, int depth, List<Vector3d> way)
+        internal static bool WayAround(AlphaWrapOracle oracle, Vector3d a, Vector3d b, double r, int depth, List<Vector3d> way)
         {
             double t0 = oracle.FirstEntry(a, b, r, true);
             if (t0 < 0) { way?.Add(b); return true; }
@@ -675,7 +676,7 @@ namespace gs
             Vector3d dir = AlphaWrapOracle.Unit(b - a), start = a + 0.5 * (t0 + (1 - t1)) * (b - a), m = start;
             for (int k = 0; k < PassageWaySteps; ++k) {
                 double d = Math.Sqrt(oracle.DistanceSquared(m, out Vector3d q));
-                if (d > r) return way_around(a, m, r, depth - 1, way) && way_around(m, b, r, depth - 1, way);
+                if (d > r) return WayAround(oracle, a, m, r, depth - 1, way) && WayAround(oracle, m, b, r, depth - 1, way);
                 Vector3d away = (m - q) - (m - q).Dot(dir) * dir;
                 double across = away.Length;
                 if (!(across > 0.1 * d)) return false;

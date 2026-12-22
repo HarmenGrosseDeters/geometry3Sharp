@@ -132,7 +132,7 @@ namespace geometry3Sharp.Tests
             var loops = new MeshBoundaryLoops(m, true);
             Assert.Equal(2, loops.Count);
 
-            var f0 = new SmoothedHoleFill(m, loops[0]) { ConstrainToHoleInterior = false, TargetEdgeLength = 0.5 };
+            var f0 = new SmoothedHoleFill(m, loops[0]) { ConstrainToHoleInterior = false, TargetEdgeLength = 0.5, VolumeGuard = 0 };
             Assert.True(f0.Apply());
             var snapshotBeforeSecond = new DMesh3(m);
 
@@ -170,7 +170,7 @@ namespace geometry3Sharp.Tests
             int failedCount = 0;
             foreach (EdgeLoop loop in loops) {
                 var before = new DMesh3(m);
-                var fill = new SmoothedHoleFill(m, loop) { ConstrainToHoleInterior = false, TargetEdgeLength = 0.25 };
+                var fill = new SmoothedHoleFill(m, loop) { ConstrainToHoleInterior = false, TargetEdgeLength = 0.25, VolumeGuard = 0 };   // the failing path of the unconstrained fill (the guard changes which fills fail)
                 bool ok = fill.Apply();
                 Assert.NotNull(fill.FillTriangles);
                 Assert.NotNull(fill.FillVertices);

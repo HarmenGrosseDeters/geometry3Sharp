@@ -319,16 +319,24 @@ of 0.89 to 1.00 α (runs 50919086136 and 50922054044, pre-registered on #2965). 
 bounds the facets of the result, not the way the ball took.
 
 **Rule R3** (`GuardNarrowPassages`, default on, our addition). It looks at a gate where neither R1 nor R2 applies. If its dual edge
-comes within α of the input and its inner end k_cn keeps α, the ball would come out behind a gap:
+comes within α of the input and its inner end k_cn keeps α, the ball seems to come out behind a gap:
 
-1. The gate is postponed: it goes back into the queue below all others (key −1/Φ). If the space behind the gap is open to the
+1. The guard searches a way for the ball: a polyline that keeps α from the input, from the *anchor* of the outside cell to k_cn. The anchor
+   is the last place on the way into that cell where the center kept α. If there is a way, the ball fits and the gate is carved. In an opening of
+   α to α + δ the dual edges run beside the middle, often in several short steps, and come closer than α to a wall although the ball fits.
+2. Else the gate is postponed: it goes back into the queue below all others (key −1/Φ). If the space behind the gap is open to the
    ball on another way, that way carves the cell first.
-2. If it is still a gate when only postponed gates are left, the cell is not carved. With m the first point of the edge at a distance of at
+3. If it is still a gate when only postponed gates are left, the cell is not carved. With m the first point of the edge at a distance of at
    most α, the projection p of m onto I_δ is inserted.
 
 In the parallel rounds a postponed gate never shares a round with an ordinary one ([ALPHA_WRAP_ROUNDS.md](ALPHA_WRAP_ROUNDS.md) section 1).
 
-A gate whose inner end is within α is a dead end (the last step into every concave corner) and is carved as in the paper.
+A gate whose inner end is within α is a dead end (the last step into every concave corner) and is carved as in the paper. Its cell
+inherits the anchor.
+
+*The search.* A segment that keeps α is a way. Else the middle of its part within α is pushed away from the nearest input place, across the
+segment (at most 12 steps, less than α in all), and both halves are searched (depth 4). It is a heuristic: a missed way costs an unneeded wait or
+point. A way it returns has been checked segment by segment.
 
 - *Separation and termination.* The ball around m through the facet's vertices is empty and larger than α. With
   d = dist(m, I) <= α, p is |d − δ| from m. For d >= δ that is at most α − δ, so p lies more than δ inside the ball; for d < δ it
@@ -336,8 +344,8 @@ A gate whose inner end is within α is a dead end (the last step into every conc
   empty, so m leaves the dual edge (the inside cell is replaced, or the facet stays with a shorter edge). Lemma 2's packing argument holds
   unchanged. A gate is postponed at most once per key. The rule is off where α <= 2δ.
 - *Enclosure.* Unchanged: R3 only inserts points, and a cell that touches the input is still never carved (R2).
-- *No leak.* A carved cell whose circumcenter keeps α was reached over a dual edge that keeps α, so from a cell whose
-  circumcenter does too. By induction the wrap enters no space where the center keeps α except on a way that keeps α.
+- *No leak.* A carved cell whose circumcenter keeps α was reached over a dual edge that keeps α, or over a checked way from the anchor.
+  The anchor is such a circumcenter itself, or outside the box. By induction the wrap enters no space where the center keeps α except on a way that keeps α.
 - *Always entered above α + δ.* The vertices are at distance δ from the input, so a ball of radius α whose center keeps
   more than α + δ stays empty whatever is inserted. Every facet its center crosses has Φ(f) > α (the barycentric
   identity of [PASSAGE_WRAP.md](PASSAGE_WRAP.md)), so it is a gate until it is carved.

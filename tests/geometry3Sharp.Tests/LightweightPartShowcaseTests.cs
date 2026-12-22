@@ -132,9 +132,9 @@ namespace geometry3Sharp.Tests
 
             Assert.Equal(MeshTetrahedralization.TetStatus.Success, tets.Status);
             Assert.Equal(0, tets.InvertedTetCount);
-            Assert.Equal(2833, tets.VertexCount);
-            Assert.Equal(9837, tets.TetCount);
-            Assert.InRange(tets.MinDihedralDeg, 9.995, 10.005);
+            Assert.Equal(2868, tets.VertexCount);
+            Assert.Equal(10063, tets.TetCount);
+            Assert.InRange(tets.MinDihedralDeg, 10.045, 10.055);
             Assert.Contains("$MeshFormat", tets.Msh41Text);
             Assert.Contains("4.1 0 8", tets.Msh41Text);
 
@@ -714,9 +714,9 @@ namespace geometry3Sharp.Tests
             var tets = fixture.Tets;
             Assert.Equal(MeshTetrahedralization.TetStatus.Success, tets.Status);
             Assert.Equal(0, tets.InvertedTetCount);
-            Assert.Equal(2833, tets.VertexCount);
-            Assert.Equal(9837, tets.TetCount);
-            Assert.InRange(tets.MinDihedralDeg, 9.995, 10.005);
+            Assert.Equal(2868, tets.VertexCount);
+            Assert.Equal(10063, tets.TetCount);
+            Assert.InRange(tets.MinDihedralDeg, 10.045, 10.055);
             Assert.Contains("$MeshFormat", tets.Msh41Text);
         }
 

@@ -41,6 +41,7 @@ namespace geometry3Sharp.Tests
             switch (extension) {
                 case "obj": return new OBJFormatReader();
                 case "obj-groups-mtl": return new OBJFormatReader();
+                case "obj-continued": return new OBJFormatReader();    // every v* and f line continued with a \ after its first number
                 case "off": return new OFFFormatReader();
                 case "stl": return new STLFormatReader();
                 case "ply": return new PLYFormatReader();
@@ -130,6 +131,9 @@ namespace geometry3Sharp.Tests
         {
             if (extension == "font")
                 return WriteFont();
+            if (extension.EndsWith("obj-continued"))
+                return Encoding.UTF8.GetBytes(System.Text.RegularExpressions.Regex.Replace(
+                    Encoding.UTF8.GetString(Write(extension.Replace("-continued", ""), binary)), @"(?m)^((?:v\w?|f) \S+) ", "$1 \\\n"));
             if (extension == "obj-groups-mtl")
                 return WriteObjGroupsMtl();
             if (IsPoly(extension))
@@ -169,6 +173,7 @@ namespace geometry3Sharp.Tests
             yield return new object[] { "gltf", false };
             yield return new object[] { "obj", false };
             yield return new object[] { "obj-groups-mtl", false };
+            yield return new object[] { "obj-continued", false };
             yield return new object[] { "off", false };
             yield return new object[] { "ply", false };
             yield return new object[] { "ply", true };
@@ -177,6 +182,7 @@ namespace geometry3Sharp.Tests
             yield return new object[] { "xyz", false };
             yield return new object[] { "xyz-points", false };
             yield return new object[] { "poly-obj", false };
+            yield return new object[] { "poly-obj-continued", false };
             yield return new object[] { "poly-ply", false };
             yield return new object[] { "poly-ply", true };
         }
@@ -277,7 +283,7 @@ namespace geometry3Sharp.Tests
                     System.Threading.Thread.CurrentThread.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
                     if (extension == "font")
                         PolygonFont2d.ReadFont(new MemoryStream(data, false));      // (no IOReadResult: it returns or throws)
-                    else if (extension == "poly-obj")
+                    else if (extension.StartsWith("poly-obj"))
                         result = PolyMeshIO.ReadOBJ(new StreamReader(new MemoryStream(data, false), Encoding.UTF8), ReadOptions.Defaults, out poly);
                     else if (extension == "poly-ply")
                         result = PolyMeshIO.ReadPLY(new BinaryReader(new MemoryStream(data, false)), ReadOptions.Defaults, out poly);

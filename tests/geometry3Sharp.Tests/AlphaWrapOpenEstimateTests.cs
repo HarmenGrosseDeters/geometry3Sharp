@@ -219,11 +219,11 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Default_BitIdentical_OpenAndClosed()
         {
-            var open = new MeshAlphaWrap(TwoOpenSpheres(5)) { RelativeAlpha = 30, RelativeOffset = 300, GuardNarrowPassages = false };   // (pinned before the guard; no budget: the open area is not computed)
+            var open = new MeshAlphaWrap(TwoOpenSpheres(5)) { RelativeAlpha = 30, RelativeOffset = 300 };   // (no budget: the open area is not computed)
             Assert.True(open.Compute(), open.Error);
             Assert.Equal(1.0, open.AlphaCoarsening);
             output.WriteLine($"open {open.Result.TriangleCount} {AlphaWrapManifoldStepTests.Hash(open.Result)}");
-            var closed = new MeshAlphaWrap(Soup(new[] { Sphere(Vector3d.Zero, 5), Sphere(new Vector3d(1.2, 0, 0.3), 5) })) { RelativeAlpha = 30, RelativeOffset = 300, GuardNarrowPassages = false };
+            var closed = new MeshAlphaWrap(Soup(new[] { Sphere(Vector3d.Zero, 5), Sphere(new Vector3d(1.2, 0, 0.3), 5) })) { RelativeAlpha = 30, RelativeOffset = 300 };
             Assert.True(closed.Compute(), closed.Error);
             output.WriteLine($"closed {closed.Result.TriangleCount} {AlphaWrapManifoldStepTests.Hash(closed.Result)}");
             Assert.Equal(5616, open.Result.TriangleCount);

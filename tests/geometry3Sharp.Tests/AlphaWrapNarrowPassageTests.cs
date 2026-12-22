@@ -160,6 +160,40 @@ namespace geometry3Sharp.Tests
                 }
         }
 
+        // the search on its own, between random places among random points and triangles: a way it returns starts and ends where it was asked and keeps
+        // r on every segment (by brute force over the primitives), also where the last allowed split is not enough; the 2^k scales agree
+        [Fact]
+        public void WayAround_EveryWayKeepsTheDistance()
+        {
+            var rnd = new Random(7);
+            int found = 0, split = 0, refused = 0;
+            for (int trial = 0; trial < 60; ++trial) {
+                Vector3d Next() => new Vector3d(rnd.NextDouble(), rnd.NextDouble(), rnd.NextDouble()) * 10;
+                List<Vector3d> points = Enumerable.Range(0, 40).Select(_ => Next()).ToList(), tris = new List<Vector3d>();
+                for (int k = 0; k < 6; ++k) { Vector3d o = Next(); tris.Add(o); tris.Add(o + 0.1 * Next()); tris.Add(o + 0.1 * Next()); }
+                const double s = 1024;
+                var oracle = new AlphaWrapOracle(tris, points);
+                var scaled = new AlphaWrapOracle(tris.Select(p => s * p).ToList(), points.Select(p => s * p).ToList());
+                for (int k = 0; k < 60; ++k) {
+                    Vector3d a = Next(), b = Next();
+                    double r = 0.6 + 0.8 * rnd.NextDouble();
+                    if (oracle.IsCloserThan(a, r) || oracle.IsCloserThan(b, r)) continue;
+                    int depth = k % (MeshAlphaWrap.PassageWayDepth + 1);
+                    List<Vector3d> way = new List<Vector3d> { a }, big = new List<Vector3d> { s * a };
+                    bool ok = MeshAlphaWrap.WayAround(oracle, a, b, r, depth, way);
+                    Assert.Equal(ok, MeshAlphaWrap.WayAround(scaled, s * a, s * b, s * r, depth, big));
+                    if (!ok) { refused++; continue; }
+                    found++;
+                    if (way.Count > 2) split++;
+                    Assert.Equal(b, way[way.Count - 1]);
+                    Assert.True(way.Count <= 1 + (1 << depth));
+                    Assert.Equal(way.Select(p => s * p), big);
+                    for (int i = 0; i + 1 < way.Count; ++i) Assert.True(oracle.FirstEntryBruteForce(way[i], way[i + 1], r * (1 - 1e-12)) < 0, "a segment comes too close");
+                }
+            }
+            Assert.True(found > 100 && split > 50 && refused > 100, found + " " + split + " " + refused);
+        }
+
         // the guard measures with the local alpha of AlphaField: with a field of 6 the hole of 15 is entered (7.5 > 6 + 1), that of 11.4 is not
         [Theory]
         [InlineData(15.0, true)]

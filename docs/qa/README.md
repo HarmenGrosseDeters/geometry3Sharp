@@ -9,7 +9,7 @@ This directory organizes the QA strategy, test tiers, verification gates, fuzzin
 | [mutation-and-coverage.md](mutation-and-coverage.md) | Retirement record of Stryker mutation testing (2026-12-07) and the changed-line coverage gate |
 | [fuzzing-and-corpora.md](fuzzing-and-corpora.md) | Fuzzing, regression corpora, failure minimization, reference parts, pipeline fuzzer (#1786), robustness sweep, external issue cases |
 | [ci-and-gates.md](ci-and-gates.md) | API compatibility, gate files (review class 13), two-stage PR CI and batched master CI, scheduled runs, Windows `net48` hang diagnosis, performance & runtime watch |
-| [benchmark-rules.md](benchmark-rules.md) | Rules for benchmarks and real-data runs: question first, pilot before the full set, same inputs, queue limit, time without result; enforced by `tools/dispatch_guard.py` |
+| [benchmark-rules.md](benchmark-rules.md) | Rules for benchmarks and real-data runs: question first, pilot before the full set, same inputs, queue limit, time without result; enforced by `tools/dispatch_guard.py`. How fast an operation should be: expected time, factor, reference tools per module |
 | [local-setup.md](local-setup.md) | Local .NET SDK installation and verification commands |
 | [test-gap-audit.md](test-gap-audit.md) | Test-gap audit of 2026-11-25: gaps, weak tests and edge cases of the exact Boolean, repair, predicates, remeshing and 2D meshing, with hand mutations and a ranked top 15 |
 | [silent-success-audit.md](silent-success-audit.md) | Audit of success / clean statuses against their checks (2026-11-25): inventory, risk classes, probes, issues #1566, #1567, #1569 |
@@ -40,7 +40,7 @@ done since and what is open.
   test showed up in repeated runs, after the `BitArray` races were fixed (ThreadingFixesTests).
 
 **Test tiers (2026-11-09).** A full run of the suite (8133 tests) took 21-23 min on 4 cores, and PR CI 25-35 min.
-- A test that takes 5 s or more (alone: CI re-runs the tests tagged Slow and the backlog alone and judges those on that time; every other test on its full-run time, see "Judged alone" below) carries `[Trait("Category", "Slow")]`. A long test is split into
+- A test that takes 5 s or more (judged on its time alone: CI runs it again on its own, see "Judged alone" below) carries `[Trait("Category", "Slow")]`. A long test is split into
   test classes that xUnit runs in parallel (it runs the classes in parallel, but the tests of one class one after
   another), each class checking a share of the rows, with a test that the shares are exactly the old set
   (`RowGroups_PartitionTheCoveredRows`, `TagCheckRows_PartitionTheCoveredM3Rows`, `QueryMeshes_AreCoveredByTheOracleTests`).
@@ -70,7 +70,7 @@ done since and what is open.
   and F-38/d of `ExtremeScales`). Also three K checks that are runs by nature, each with a reduced variant in the PR tier
   (`Solidify_IsDeterministic_Reduced`, `InsertionOrder_Reduced_DoesNotChangeTheResult`, `RemesherPro_FullRemesh_Reduced_...`). The (retired) Stryker filters named classes of the exact arithmetic and did not
   contain these; a class that gets Nightly tests and is in a filter needs `&Category!=Nightly` there.
-- The test time rule of CLAUDE.md (5 s, up to 10 s with `Slow` and a reason, nothing above) is a ratchet over the full run: the tests tagged `Slow` and those on the backlog are judged on their time alone (the master batch and manual runs re-run them, below; not each PR since 2026-12-08), every other test on its full-run time:
+- The test time rule of CLAUDE.md (5 s, up to 10 s with `Slow` and a reason, nothing above) is a ratchet over the full run, judged on the time each test takes alone (owner 2026-12-22, #1928; the master batch and manual runs, below; not each PR since 2026-12-08):
   `tools/trx_durations.py --backlog tests/geometry3Sharp.Tests/SLOW_BACKLOG.txt` fails for a test above 10 s, and for one of
   5 s or more without `Slow`, unless its method (`Class.Method`) is on that list. The list was made from a full run with
   every method that has a row of 4 s or more (a margin: the CI runner is not that machine) and may only shrink: the run
@@ -92,10 +92,11 @@ done since and what is open.
   (498 test rows, all rows of a flagged theory) took 15 min alone, against 15.5 min for the full run; 129 tests of 5 s or more
   in the full run were 50 alone. Rows of methods below the threshold in the full run are not re-run. In CI the job `isolated` (parallel to `linux`) runs the tests tagged
   `Slow` and the methods of `SLOW_BACKLOG.txt` alone, one class after the other (`--rerun-filter`: the candidates are known before the
-  full run), and the job `time-rule` judges the full run's trx with `--isolated`, with the "Potential defects" section in its step
+  full run). The job `time-rule` then runs alone every other test of 5 s or more in the full run (`--flag-filter` with
+  `--isolated`, owner 2026-12-22) and judges the full run's trx with both results, with the "Potential defects" section in its step
   summary. It runs in report mode (`RATCHET_ENFORCE: '0'` in the job) until the backlog is remade from isolated times and the job has
-  been green on master. A test above the rule that is neither tagged Slow nor on the backlog has no result alone: it stays judged
-  on its full-run time, and the report lists it.
+  been green on master. A test without a passed result alone (the run failed or was cut off) stays
+  judged on its full-run time, and the report lists it.
   **Above 20 s (owner 2026-11-12).** A test above 20 s in any run, the full parallel run included, is a potential defect
   (starvation, a hang, a pathological input or algorithm), whatever its time alone: it gets an issue with the full-run and
   isolated times and a diagnosis, not only a backlog line. The report lists them in a separate "Potential defects" section
@@ -117,7 +118,9 @@ done since and what is open.
   | Thingi10K 55928 with its rotated, shifted copy | `ExactMeshBoolean` union and difference | 312 s (`50d04c0e`, 20.7 us per piece) | 15.1M | an open, self-intersecting model; about 67 s of the time is a floor that output-identical levers cannot remove ([EXACT_BOOLEAN_TAIL_55928.md](../design/EXACT_BOOLEAN_TAIL_55928.md), [#2409](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2409)) | `tools/runtime-watch/cases.json` (`boolean-thingi-55928-union`, `-difference`), `benchmarks/ExtremeBooleans`, `benchmarks/SolidBooleanAudit/ENDPOINT_BUDGET.md` |
 | Thingi10K 90151 | `MeshRobustRepair.Apply` (default, `SafeRounding`) | 42.6 s on a hosted 2-core runner (`815c142e`; repair stage 4.9 s, exact volume check 19-20 s) | 424k input triangles | an open (0.067 % open edges), self-intersecting thin-walled model: the volume check of the open input needs about 97k winding-number samples (the IoU 0.993 is near the 0.99 threshold) and every sample is expensive; the certified-cell lever measured no gain ([#2431](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2431), owner 2026-12-15) | `benchmarks/RepairFidelityThingi` via `repair-fidelity-thingi.yml` (manual) |
 
-  A new entry is an owner decision with the measurement (time, pieces, floor) and the levers tried.
+  A new entry is an owner decision with the measurement (time, pieces, floor) and the levers tried. It also states the
+  expected time of [benchmark-rules.md](benchmark-rules.md#how-fast-should-it-be-time-against-expected-time), which can be lower than a floor that
+  only output-identical changes leave (as for 55928).
 - A PR that changes only `tools/`, `benchmarks/` or `docs/` files that the library build and the test projects do not read
   (`tools/ci_scope.py`, which lists the ones they read; `test_ci_scope.py` checks that against the `.csproj` includes)
   skips the library suites (net10.0, net48, Clipper2). The library build, the API validation (pack), the smoke tests,
