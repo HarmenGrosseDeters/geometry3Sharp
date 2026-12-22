@@ -19,7 +19,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Default_RelativeAlpha_IsTheValueOfTheRunnerSample()
         {
-            var tm = new MeshTetrahedralization(new DMesh3());
+            var tm = new MeshTetrahedralization(new DMesh3()) { MaxVolumeError = 0 };
             Assert.Equal(P1Alpha, tm.RelativeAlpha);
             Assert.Equal(600, tm.RelativeOffset);
         }
@@ -28,10 +28,10 @@ namespace geometry3Sharp.Tests
         public void Default_EveryMaxThreads_GivesTheSameTets()
         {
             DMesh3 input = TetMeshingStage2Tests.Input("torus thin");
-            var serial = new MeshTetrahedralization(input) { MaxThreads = 1 };
+            var serial = new MeshTetrahedralization(input) { MaxVolumeError = 0, MaxThreads = 1 };
             Assert.True(serial.Compute());
             foreach (int threads in new[] { 0, 2, 4 }) {
-                var tm = new MeshTetrahedralization(input) { MaxThreads = threads };
+                var tm = new MeshTetrahedralization(input) { MaxVolumeError = 0, MaxThreads = threads };
                 Assert.True(tm.Compute());
                 Assert.Equal(serial.Result.Vertices, tm.Result.Vertices);
                 Assert.Equal(serial.Result.Tets, tm.Result.Tets);
@@ -47,7 +47,7 @@ namespace geometry3Sharp.Tests
             Similarity s = Similarity.ByName(simName);
             DMesh3 input = TetMeshingStage2Tests.Input("torus thin");
             MeshTetrahedralization a = Reference.Value;
-            var b = new MeshTetrahedralization(Invariance.Transformed(input, s)); Assert.True(b.Compute());
+            var b = new MeshTetrahedralization(Invariance.Transformed(input, s)) { MaxVolumeError = 0 }; Assert.True(b.Compute());
             TetMeshingStage2Tests.Invariants(b);
             Assert.True(a.Counts["improve_edge_removals"] > 0 && a.Counts["improve_boundary_moves"] > 0);   // stage 2 does work here
             if (s.IsExact) {
@@ -62,7 +62,7 @@ namespace geometry3Sharp.Tests
 
         // the untransformed run, shared by the cases (deterministic, so computing it once is the same as each time)
         static readonly System.Lazy<MeshTetrahedralization> Reference = new System.Lazy<MeshTetrahedralization>(() => {
-            var tm = new MeshTetrahedralization(TetMeshingStage2Tests.Input("torus thin")); Assert.True(tm.Compute()); return tm;
+            var tm = new MeshTetrahedralization(TetMeshingStage2Tests.Input("torus thin")) { MaxVolumeError = 0 }; Assert.True(tm.Compute()); return tm;
         });
     }
 }

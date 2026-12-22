@@ -63,7 +63,7 @@ static class CurvatureProbe
     {
         MeshTetrahedralization RunOne(double factor)
         {
-            var tm = new MeshTetrahedralization(mesh) { RelativeAlpha = ra, RelativeOffset = 600, CurvatureSizingFactor = factor };
+            var tm = new MeshTetrahedralization(mesh) { MaxVolumeError = 0, RelativeAlpha = ra, RelativeOffset = 600, CurvatureSizingFactor = factor };
             tm.Compute();
             return tm;
         }

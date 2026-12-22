@@ -145,7 +145,7 @@ namespace geometry3Sharp.Tests
         }
 
         // Procedural torus where standard rescue leaves a bad tet below 22 deg and compound rescue resolves it.
-        static MeshTetrahedralization MakeTorusJob(DMesh3 input, int compoundPasses) => new MeshTetrahedralization(input) {
+        static MeshTetrahedralization MakeTorusJob(DMesh3 input, int compoundPasses) => new MeshTetrahedralization(input) { MaxVolumeError = 0,
             RelativeAlpha = 12,
             RelativeOffset = 200,
             SliverDihedralDegrees = 22,
@@ -253,14 +253,14 @@ namespace geometry3Sharp.Tests
         public void DefaultAndOffValues_OnAlreadyPassingMeshes_AreBitIdenticalWithZeroCompoundWork(string shape)
         {
             DMesh3 input = TetMeshingStage2Tests.Input(shape);
-            var def = new MeshTetrahedralization(input);
+            var def = new MeshTetrahedralization(input) { MaxVolumeError = 0 };
             Assert.Equal(4, def.RescueCompoundPasses);
             Assert.Equal(4, def.RescueCompoundMaxBadTets);
             Assert.True(def.Compute());
 
-            var zero = new MeshTetrahedralization(input) { RescueCompoundPasses = 0 };
-            var neg = new MeshTetrahedralization(input) { RescueCompoundPasses = -3 };
-            var uncapped = new MeshTetrahedralization(input) { RescueCompoundPasses = 4, RescueCompoundMaxBadTets = 0 };
+            var zero = new MeshTetrahedralization(input) { MaxVolumeError = 0, RescueCompoundPasses = 0 };
+            var neg = new MeshTetrahedralization(input) { MaxVolumeError = 0, RescueCompoundPasses = -3 };
+            var uncapped = new MeshTetrahedralization(input) { MaxVolumeError = 0, RescueCompoundPasses = 4, RescueCompoundMaxBadTets = 0 };
             Assert.True(zero.Compute());
             Assert.True(neg.Compute());
             Assert.True(uncapped.Compute());
@@ -352,7 +352,7 @@ namespace geometry3Sharp.Tests
 
             // Side 1 (<= 4 bad tets after standard rescue): default RescueCompoundPasses = 4 and RescueCompoundMaxBadTets = 4
             // run compound rescue and resolve the stalled tet past 22 deg.
-            var lowOff = new MeshTetrahedralization(input) {
+            var lowOff = new MeshTetrahedralization(input) { MaxVolumeError = 0,
                 RelativeAlpha = 12, RelativeOffset = 200, SliverDihedralDegrees = 22,
                 ImprovePasses = 5, RescuePasses = 5, RescueCompoundPasses = 0
             };
@@ -360,7 +360,7 @@ namespace geometry3Sharp.Tests
             int lowBad = CountBadTets(lowOff.Result, 22.0);
             Assert.InRange(lowBad, 1, 4);
 
-            var lowDef = new MeshTetrahedralization(input) {
+            var lowDef = new MeshTetrahedralization(input) { MaxVolumeError = 0,
                 RelativeAlpha = 12, RelativeOffset = 200, SliverDihedralDegrees = 22,
                 ImprovePasses = 5, RescuePasses = 5
             };
@@ -374,7 +374,7 @@ namespace geometry3Sharp.Tests
             // Side 2 (> 4 bad tets after standard rescue): with ImprovePasses = 0, RescuePasses = 0, many tets stay below
             // 22 deg; default RescueCompoundMaxBadTets = 4 skips compound rescue bit-for-bit (zero compound work), while
             // opt-in RescueCompoundMaxBadTets = 0 / -1 runs compound rescue.
-            var highOff = new MeshTetrahedralization(input) {
+            var highOff = new MeshTetrahedralization(input) { MaxVolumeError = 0,
                 RelativeAlpha = 12, RelativeOffset = 200, SliverDihedralDegrees = 22,
                 ImprovePasses = 0, RescuePasses = 0, RescueCompoundPasses = 0
             };
@@ -382,7 +382,7 @@ namespace geometry3Sharp.Tests
             int highBad = CountBadTets(highOff.Result, 22.0);
             Assert.True(highBad > 4, "expected > 4 bad tets, got " + highBad);
 
-            var highDef = new MeshTetrahedralization(input) {
+            var highDef = new MeshTetrahedralization(input) { MaxVolumeError = 0,
                 RelativeAlpha = 12, RelativeOffset = 200, SliverDihedralDegrees = 22,
                 ImprovePasses = 0, RescuePasses = 0
             };
@@ -392,7 +392,7 @@ namespace geometry3Sharp.Tests
             AssertBitIdentical(highOff.Result, highDef.Result);
             Assert.Equal(highOff.Counts, highDef.Counts);
 
-            var highOptIn0 = new MeshTetrahedralization(input) {
+            var highOptIn0 = new MeshTetrahedralization(input) { MaxVolumeError = 0,
                 RelativeAlpha = 12, RelativeOffset = 200, SliverDihedralDegrees = 22,
                 ImprovePasses = 0, RescuePasses = 0, RescueCompoundPasses = 1, RescueCompoundMaxBadTets = 0
             };
@@ -401,7 +401,7 @@ namespace geometry3Sharp.Tests
             Assert.True(highOptIn0.Counts["improve_rescue_compound_passes"] > 0);
             Assert.True(highOptIn0.Counts["improve_rescue_compound_attempts"] > 0);
 
-            var highOptInNeg = new MeshTetrahedralization(input) {
+            var highOptInNeg = new MeshTetrahedralization(input) { MaxVolumeError = 0,
                 RelativeAlpha = 12, RelativeOffset = 200, SliverDihedralDegrees = 22,
                 ImprovePasses = 0, RescuePasses = 0, RescueCompoundPasses = 1, RescueCompoundMaxBadTets = -1
             };

@@ -65,24 +65,24 @@ namespace geometry3Sharp.Tests
         [InlineData("box")]
         public void Rescue_LeavesAMeshThatReachedTheTarget_BitForBit(string name)
         {
-            var a = new MeshTetrahedralization(TetMeshingStage2Tests.Input(name)) { RescuePasses = 0 }; Assert.True(a.Compute());
-            var b = new MeshTetrahedralization(TetMeshingStage2Tests.Input(name)); Assert.True(b.Compute());
+            var a = new MeshTetrahedralization(TetMeshingStage2Tests.Input(name)) { MaxVolumeError = 0, RescuePasses = 0 }; Assert.True(a.Compute());
+            var b = new MeshTetrahedralization(TetMeshingStage2Tests.Input(name)) { MaxVolumeError = 0 }; Assert.True(b.Compute());
             Assert.True(TetMeshQuality.Measure(b.Result).MinDihedral.Worst >= 10);
             Assert.Equal(a.Result.Vertices, b.Result.Vertices); Assert.Equal(a.Result.Tets, b.Result.Tets);
             Assert.False(b.Counts.ContainsKey("improve_rescue_passes"));
         }
 
         // a short main phase, so that the rescue phase has bad tets to work on
-        static MeshTetrahedralization Short(DMesh3 input, int rescue) => new MeshTetrahedralization(input) {
+        static MeshTetrahedralization Short(DMesh3 input, int rescue) => new MeshTetrahedralization(input) { MaxVolumeError = 0,
             RelativeAlpha = 12, RelativeOffset = 200, SplitEdges = false, ContractEdges = false, ImprovePasses = 3, RescuePasses = rescue };
 
         [Fact]
         public void RescuePasses_IsOnByDefault()
         {
             // owner decision 2026-11-18 (#1072): the rescue phase is part of the default path
-            Assert.Equal(150, new MeshTetrahedralization(TetMeshingStage2Tests.Input("sphere")).RescuePasses);
+            Assert.Equal(150, new MeshTetrahedralization(TetMeshingStage2Tests.Input("sphere")) { MaxVolumeError = 0 }.RescuePasses);
             DMesh3 input = TetMeshingStage2Tests.Torus(48, 12, 1, 0.15);
-            var d = new MeshTetrahedralization(input) { RelativeAlpha = 12, RelativeOffset = 200, SplitEdges = false, ContractEdges = false, ImprovePasses = 3 };
+            var d = new MeshTetrahedralization(input) { MaxVolumeError = 0, RelativeAlpha = 12, RelativeOffset = 200, SplitEdges = false, ContractEdges = false, ImprovePasses = 3 };
             Assert.True(d.Compute());
             Assert.True(d.Counts["improve_rescue_passes"] > 0);
             var e = Short(input, 150); Assert.True(e.Compute());
