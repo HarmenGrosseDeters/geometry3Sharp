@@ -106,6 +106,69 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        /// <summary> the flat mesh with UVs equal to x, y </summary>
+        static DMesh3 FlatWithUv(Vector2d[] corners, params Index3i[] triangles)
+        {
+            var m = new DMesh3();
+            m.EnableVertexUVs(Vector2f.Zero);
+            foreach (Vector2d p in corners)
+                m.SetVertexUV(m.AppendVertex(new Vector3d(p.x, p.y, 0)), (Vector2f)p);
+            foreach (Index3i t in triangles)
+                m.AppendTriangle(t);
+            return m;
+        }
+
+        static void AssertUvIsPosition(DMesh3 m)
+        {
+            foreach (int vid in m.VertexIndices())
+                Assert.True(m.GetVertexUV(vid).Distance((Vector2f)m.GetVertex(vid).xy) < 1e-5f, "at " + m.GetVertex(vid));
+        }
+
+        [Fact]
+        public void InsertUVPolyCurve_CornersOnEdgesHaveTheAttributesOfTheirPosition()
+        {
+            DMesh3 m = FlatWithUv(new[] { new Vector2d(0, 0), new Vector2d(4, 0), new Vector2d(4, 4), new Vector2d(0, 4) },
+                new Index3i(0, 1, 2), new Index3i(0, 2, 3));
+            var insert = new MeshInsertUVPolyCurve(m, new PolyLine2d(new[] { new Vector2d(1, 0), new Vector2d(4, 3) }));
+            Assert.True(insert.Apply());
+            Assert.True(m.VertexCount > 4);
+            AssertUvIsPosition(m);
+        }
+
+        [Fact]
+        public void InsertUVPolyCurve_WithItsOwnCoordinates_CornerOnAnEdgeIsOnTheEdge()
+        {
+            // the curve lives in the UVs of a tilted triangle: the corner on an edge is at that place of the 3D edge too
+            var m = new DMesh3();
+            m.EnableVertexUVs(Vector2f.Zero);
+            foreach (Vector3d p in new[] { new Vector3d(0, 0, 0), new Vector3d(4, 0, 8), new Vector3d(0, 4, 0) })
+                m.SetVertexUV(m.AppendVertex(p), new Vector2f((float)p.x, (float)p.y));
+            m.AppendTriangle(0, 1, 2);
+            var insert = new MeshInsertUVPolyCurve(m, new PolyLine2d(new[] { new Vector2d(1, 0), new Vector2d(1, 3) })) {
+                PointF = vid => (Vector2d)m.GetVertexUV(vid),
+                SetPointF = (vid, p) => m.SetVertexUV(vid, (Vector2f)p)
+            };
+            Assert.True(insert.Apply());
+            foreach (int vid in m.VertexIndices()) {
+                Vector3d p = m.GetVertex(vid);
+                Assert.True(m.GetVertexUV(vid).Distance((Vector2f)p.xy) < 1e-5f && Math.Abs(p.z - 2 * p.x) < 1e-5, "at " + p);
+            }
+        }
+
+        [Fact]
+        public void RemeshQualityPass_InsertedVertexHasTheAttributesOfItsPosition()
+        {
+            DMesh3 m = FlatWithUv(new[] { new Vector2d(0, 0), new Vector2d(4, 0), new Vector2d(1.145, 0.183), new Vector2d(1.868, -2.515) },
+                new Index3i(0, 1, 2), new Index3i(1, 0, 3));
+            var pass = new RemeshQualityPass(m, new DMesh3(m)) {
+                MaxDeviation = 0.5, MaxTriangleGrowth = 10, MaxPasses = 1,
+                EnableFlips = false, EnableCollapses = false, EnableRelocation = false
+            };
+            pass.Compute();
+            Assert.True(m.VertexCount > 4);
+            AssertUvIsPosition(m);
+        }
+
         [Theory]
         [InlineData(1.0)]
         [InlineData(1e-200)]
