@@ -1268,6 +1268,35 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void PosesThatAreNotTwisted_StayTheRoundedSums_AndWallsKeepTheirDiagonal()
+        {
+            // Without a twisted triangle the poses are v + p as rounded, not those of the grid (0.1 and 1/3 are no multiples of its step at 1e6), and
+            // the diagonal of a wall runs from the smaller vertex (here in the order of x) at the start to the larger one at the end: is_twisted looks at these walls.
+            var tool = new DMesh3();
+            foreach (Vector3d v in new[] { new Vector3d(0.1, 0.1, 0.1), new Vector3d(0.2, 0.4, 1.7), new Vector3d(0.3, 1.3, 0.2), new Vector3d(1.1, 0.2, 1.0 / 3.0) })
+                tool.AppendVertex(v);
+            foreach (Index3i t in new[] { new Index3i(0, 2, 3), new Index3i(0, 1, 2), new Index3i(0, 3, 1), new Index3i(1, 3, 2) })
+                tool.AppendTriangle(t);
+            var path = new[] { Vector3d.Zero, new Vector3d(1e6, 0.7e6, 0.3e6) };
+            DMesh3 cycle = new ExactMeshSweptVolume(tool, path).BuildExactSweepCycle(out SweepStatus status, out string error);
+            Assert.True(status == SweepStatus.Success, error);
+
+            Vector3d[] start = tool.Vertices().Select(v => v + path[0]).ToArray(), end = tool.Vertices().Select(v => v + path[1]).ToArray();
+            Assert.All(cycle.Vertices(), x => Assert.True(start.Contains(x) || end.Contains(x), "not a rounded sum: " + x));
+            var diagonals = new HashSet<(int, int)>();
+            foreach (int e in cycle.EdgeIndices()) {
+                Vector3d a = cycle.GetEdgePoint(e, 0), b = cycle.GetEdgePoint(e, 1);
+                if (Array.IndexOf(start, a) < 0) (a, b) = (b, a);
+                int i = Array.IndexOf(start, a), j = Array.IndexOf(end, b);
+                if (i < 0 || j < 0 || i == j)
+                    continue;
+                Assert.True(i < j, "diagonal from " + i + " to " + j);
+                diagonals.Add((i, j));
+            }
+            Assert.InRange(diagonals.Count, 3, 4);        // (one per edge of the contour)
+        }
+
+        [Fact]
         public void PathsAlmostInAFacePlane_StayClean()
         {
             // Ways inside the plane of a face of a tilted box, up to rounding: its slab is twisted in most of these cases.

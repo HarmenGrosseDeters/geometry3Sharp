@@ -18,8 +18,12 @@ namespace geometry3Sharp.Tests
     /// causes of inputs whose reason is known: a bound of 0 (no candidate in the bound, a), a sliver that needs a joint move (b), an
     /// effort limit (d), a fix that a later edit undid (c)
     /// </summary>
-    public class MeshRoundingRepairDiagnosticsTests
+    public class MeshRoundingRepairDiagnosticsTests : IDisposable
     {
+        // (the JointStage_ tests look at the joint stage's one run: they switch the measured drift after it off, #2641)
+        static void JointStageAlone() { MeshRoundingRepair.NoMeasuredDriftOnThisThread = true; }
+        public void Dispose() { MeshRoundingRepair.NoMeasuredDriftOnThisThread = false; }
+
         // the inputs: name, mesh, settings of the repair (all with SharedPositionsTouch)
         static readonly Dictionary<string, Func<(DMesh3 mesh, Action<MeshRoundingRepair> setup)>> Inputs = new Dictionary<string, Func<(DMesh3, Action<MeshRoundingRepair>)>> {
             ["cluster one round"] = () => (Raw(SafeRoundingDegenerateInputTests.Make(Family.Cluster, 20, 3, 8)), r => r.MaxSearchRounds = 1),
@@ -282,6 +286,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void JointStage_BudgetEndsTheRound_OnlyTheUnsearchedAreLimit()
         {
+            JointStageAlone();
             // cluster k36 with the first rounds of the stage only (skip mask 6: no extension; MeshRoundingRepairTestsJointMove Cluster_...): 9
             // degenerate triangles no pair repairs. The stage's budget (1 024 evaluations per triangle) is spent inside the search of the
             // second: it has the limit, the 7 after it are left unsearched in round 0 (the limit, though their records have no limit and
@@ -316,6 +321,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void JointStage_BudgetEndsAfterMoves_TheTrianglesLeftAreUnsearched()
         {
+            JointStageAlone();
             // the state the repair leaves without the stage of a wave plate (MeshRoundingRepairTestsJointMove ExtensionCounts, 4 joint moves),
             // repaired alone with the first round only and 2 evaluations per triangle: the round makes moves, its budget is then spent, and
             // the stage ends before the round 0 that would follow the moves; the triangle left is unsearched there
@@ -342,6 +348,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void JointStage_CapEndsTheExtension_ItsRoundsLeftUnsearched_ProbesRejected()
         {
+            JointStageAlone();
             // cluster k36 with the cap of the extension divided to 1 (MeshRoundingRepairTestsJointMove Cap_...): the stage ends after the
             // first search of the extension that made no move, whose probes failed. The triangles after it in that round, and all of them in
             // the next round, are left unsearched there: the limit, also for the one searched in round 0 to its end
