@@ -203,6 +203,31 @@ namespace g3
         }
 
         /// <summary>
+        /// The whole v / vn / vt / f line of an OBJ file: a \ at its end continues it on the next line, whose comment is cut off.
+        /// Only for these lines: a comment or a material name may end in a \ of its own (a Windows folder).
+        /// </summary>
+        internal static string JoinOBJContinuations(TextReader reader, string line, ref int nLines)
+        {
+            int last = line.Length - 1;
+            while (last >= 0 && char.IsWhiteSpace(line[last]))
+                last--;
+            if (last < 0 || line[last] != '\\' || line.IndexOf('#') >= 0)
+                return line;
+            string end = line.TrimEnd();
+            var joined = new StringBuilder();
+            while (end.EndsWith("\\", StringComparison.Ordinal)) {
+                joined.Append(end, 0, end.Length - 1).Append(' ');
+                string next = reader.ReadLine();
+                if (next == null)
+                    return joined.ToString();
+                nLines++;
+                int comment = next.IndexOf('#');
+                end = (comment >= 0 ? next.Substring(0, comment) : next).TrimEnd();
+            }
+            return joined.Append(end).ToString();
+        }
+
+        /// <summary>
         /// The text of a double that reads back to the same value under a correctly rounded parser, in invariant culture: the
         /// shortest such digit string (<see cref="ShortestDecimal"/>), the same on every framework and in the layout of .NET Core
         /// 3.0 and later "R" ("0.1", "1E-05", "1.5E+20", "-0" for a negative zero). Not a number is "NaN", "Infinity",
@@ -470,10 +495,15 @@ namespace g3
 			char[] ws = null;
 			string line;
 			while ((line = reader.ReadLine()) != null) {
-				lineNo++;
+				int firstLine = ++lineNo;
 				string[] tokens = line.Split(ws, StringSplitOptions.RemoveEmptyEntries);
 				if (tokens.Length == 0) continue;
 				string key = tokens[0];
+				if (key[0] == 'v' || key == "f") {
+					string whole = MeshIOUtil.JoinOBJContinuations(reader, line, ref lineNo);
+					if (whole != (object)line)
+						tokens = whole.Split(ws, StringSplitOptions.RemoveEmptyEntries);
+				}
 				if (key == "v") {
 					double x, y, z;
 					if (tokens.Length >= 4 && MeshIOUtil.TryParseDouble(tokens[1], out x) && MeshIOUtil.TryParseDouble(tokens[2], out y) && MeshIOUtil.TryParseDouble(tokens[3], out z)) {
@@ -481,7 +511,7 @@ namespace g3
 							return ReadOptions.NonFinitePosition(x, y, z);
 						xyz.Add(x); xyz.Add(y); xyz.Add(z);
 					} else if (warnings != null)
-						warnings("[PolyMeshIO] OBJ line " + lineNo + ": vertex skipped", null);
+						warnings("[PolyMeshIO] OBJ line " + firstLine + ": vertex skipped", null);
 				} else if (key == "f") {
 					face.Clear();
 					bool ok = tokens.Length >= 4;
