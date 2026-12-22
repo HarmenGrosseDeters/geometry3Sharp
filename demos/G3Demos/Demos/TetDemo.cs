@@ -87,7 +87,7 @@ namespace G3Demos.Demos
                 if (tet.Error != null)
                     g.Add("Error", tet.Error, RowState.Bad);
                 if (tet.Status == MeshTetrahedralization.TetStatus.PointLimitReached)
-                    g.Add("Option", "the cap MaxSteinerPoints (library default 2,000,000) was reached: use a larger TargetEdgeLength; Result is still a valid tet mesh", RowState.Warn);
+                    g.Add("Option", "refinement stopped at a limit (the point cap MaxSteinerPoints, default 2,000,000, or the refinement work bound): use a larger TargetEdgeLength; Result is still a valid tet mesh", RowState.Warn);
             }
             g.Add("time", $"{ms} ms");
             res.Groups.Add(g);
