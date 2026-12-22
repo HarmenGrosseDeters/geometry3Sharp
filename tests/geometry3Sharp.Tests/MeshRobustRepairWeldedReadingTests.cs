@@ -91,6 +91,15 @@ namespace geometry3Sharp.Tests
             Assert.Equal(16, r.RepeatedTrianglesDropped);
             Assert.Equal(MeshRobustRepair.ResultPaths.PassThrough, r.ResultPath);
             Assert.Equal(48, r.Mesh.TriangleCount);
+
+            // three copies: two loose ones that face both ways, then the box's own
+            input = new DMesh3();
+            Add(input, box, 5, !reversed);
+            Add(input, box, 5, reversed);
+            MeshEditor.Append(input, box);
+            r = Repaired(input, 64);
+            Assert.Equal(2, r.RepeatedTrianglesDropped);
+            Assert.Equal(MeshRobustRepair.ResultPaths.PassThrough, r.ResultPath);
         }
 
         [Fact]
@@ -106,9 +115,15 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void ASheetWithoutThickness_AndTheFaceBetweenTwoSolids_AreNoCopies()
         {
-            DMesh3 a = Box(Vector3d.Zero, 2, 2), b = Box(new Vector3d(4, 0, 0), 2, 2);
+            DMesh3 a = Box(Vector3d.Zero, 2, 2), b = Box(Vector3d.Zero, 2, 2);
+            foreach (int v in b.VertexIndices()) {
+                Vector3d p = b.GetVertex(v);
+                b.SetVertex(v, new Vector3d(4 - p.x, p.y, p.z));      // (the mirror: the triangles of the common face are the same)
+            }
+            b.ReverseOrientation();
             DMesh3 touching = Soup(Joined(a, b), t => false, false);
             Assert.Equal(0, MeshRobustRepairRepeats.Drop(touching));
+            Repaired(touching, 128);
             DMesh3 sheet = new TrivialRectGenerator() { Width = 3, Height = 2 }.Generate().MakeDMesh();
             DMesh3 both = Soup(sheet, t => true, true);
             Assert.Equal(0, MeshRobustRepairRepeats.Drop(both));
@@ -125,6 +140,9 @@ namespace geometry3Sharp.Tests
             foreach (double z in new[] { 0.0, -0.0 })
                 m.AppendTriangle(m.AppendVertex(new Vector3d(0, 0, z)), m.AppendVertex(new Vector3d(1, 0, z)), m.AppendVertex(new Vector3d(0, 1, z)));
             Assert.Equal(1, MeshRobustRepairRepeats.Drop(m));
+            for (int i = 0; i < 2; ++i)      // (without area: not looked at)
+                m.AppendTriangle(m.AppendVertex(Vector3d.Zero), m.AppendVertex(Vector3d.Zero), m.AppendVertex(new Vector3d(0, 1, 0)));
+            Assert.Equal(0, MeshRobustRepairRepeats.Drop(m));
             DMesh3 box = Box(Vector3d.Zero, 2, 2);
             int stamp = box.ShapeTimestamp;
             Assert.Equal(0, MeshRobustRepairRepeats.Drop(box));
@@ -163,6 +181,49 @@ namespace geometry3Sharp.Tests
             r = MeshRobustRepair.OrientedReference(soup);
             Assert.Equal(48, r.TriangleCount);
             Assert.True(r.IsClosed());
+        }
+
+        // solids that touch, their triangles in 40 orders: the winding number is 1 in both and 0 beside them, also with a triangle the wrong way round elsewhere
+        [Theory]
+        [InlineData(false, -1)]
+        [InlineData(true, -1)]
+        [InlineData(false, 0)]
+        [InlineData(true, 0)]
+        public void TheWeldedCopyOfTouchingSolids_IsTheSolid_InEveryOrder(bool alongAnEdge, int reversed)
+        {
+            DMesh3 both = Joined(Box(Vector3d.Zero, 2, 2), Box(new Vector3d(4, alongAnEdge ? 4 : 0, 0), 2, 2));
+            if (reversed >= 0) {
+                // (the one farthest from the other box)
+                int far = both.TriangleIndices().OrderBy(t => both.GetTriCentroid(t).x).First();
+                both.ReverseTriOrientation(far);
+            }
+            for (int seed = 1; seed <= 40; ++seed) {
+                DMesh3 r = MeshRobustRepair.OrientedReference(Soup(both, t => false, false, seed));
+                Assert.Equal(96, r.TriangleCount);
+                Assert.Equal(128, Invariance.Volume(r), 9);
+                var tree = new DMeshAABBTree3(r, true);
+                Assert.Equal(1, tree.WindingNumber(new Vector3d(0.3, 0.2, 0.1)), 9);
+                Assert.Equal(1, tree.WindingNumber(new Vector3d(4.3, alongAnEdge ? 4.2 : 0.2, 0.1)), 9);
+                Assert.Equal(0, tree.WindingNumber(new Vector3d(4.3, 5 - (alongAnEdge ? 4.8 : 0), 0.1)), 9);
+            }
+        }
+
+        // three triangles at an edge: two of them share it only if they agree, so no triangle is turned
+        [Fact]
+        public void ThreeTrianglesAtAnEdge_NoneIsTurned()
+        {
+            DMesh3 both = Joined(Box(Vector3d.Zero, 2, 2), Box(new Vector3d(4, 0, 0), 2, 2));
+            // (a wall triangle of the first box at the common face)
+            both.RemoveTriangle(both.TriangleIndices().First(t => {
+                Vector3d n = both.GetTriNormal(t), c = both.GetTriCentroid(t);
+                return Math.Abs(n.y) > 0.9 && c.x > 0 && c.x < 2 && Enumerable.Range(0, 3).Count(j => both.GetTriVertex(t, j).x == 2) == 2;
+            }));
+            double volume = Invariance.Volume(both);
+            for (int seed = 1; seed <= 40; ++seed) {
+                DMesh3 r = MeshRobustRepair.OrientedReference(Soup(both, t => false, false, seed));
+                Assert.Equal(95, r.TriangleCount);
+                Assert.Equal(volume, Invariance.Volume(r), 9);
+            }
         }
 
         // every frame: the same path, count and volume; the 2^k scales bit for bit; and a second Apply() of one instance
