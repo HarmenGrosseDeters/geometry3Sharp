@@ -139,7 +139,7 @@ namespace gs
                 var parts = new List<(int input, Group group)>();
                 double dust = 2 * PartDust * ExtentOf(read);
                 for (int i = 0; i < read.Count; ++i)
-                    foreach (Group g in Groups(read[i]))
+                    foreach (Group g in Groups(read[i], true))
                         if (g.Box.DiagonalLength > dust)
                             parts.Add((i, g));
                 if (parts.Count == 0)
@@ -189,8 +189,9 @@ namespace gs
                 var without = new List<Func<Vector3d, bool>>(inputs);
                 without[input] = p => Math.Abs(windings[input](p) - own(p)) >= 0.5;
                 int decides = 0, wrong = 0;
+                Func<double, bool> inside = w => Math.Abs(w) >= 0.5 && (!g.Single || Math.Abs(w - Math.Round(w)) <= 0.15);
                 for (int k = 0; k < samples; ++k)
-                    if (Math.Abs(own(pts[k])) >= 0.5 && Expected(inputs, op, pts[k]) != Expected(without, op, pts[k])) {
+                    if (inside(own(pts[k])) && Expected(inputs, op, pts[k]) != Expected(without, op, pts[k])) {
                         decides++;
                         wrong += bad[k] ? 1 : 0;
                     }
@@ -232,11 +233,12 @@ namespace gs
             // the faces of one solid may not touch
             internal static void AddBoxes(DMesh3 m, List<AxisAlignedBox3d> boxes)
             {
-                foreach (Group g in Groups(m))
+                foreach (Group g in Groups(m, false))
                     boxes.Add(g.Box);
             }
 
-            internal static List<Group> Groups(DMesh3 m)
+            // singles: with the open parts of a group by themselves too (a leaf that is almost closed, among hundreds that meet)
+            internal static List<Group> Groups(DMesh3 m, bool singles)
             {
                 int[] vid = Weld(m);
                 List<Group> open = new List<Group>(), groups = new List<Group>();
@@ -261,8 +263,12 @@ namespace gs
                     else if (g.Triangles >= 4)
                         groups.Add(g);
                 }
+                if (singles)
+                    foreach (Group g in open)
+                        if (g.Triangles >= 4)
+                            groups.Add(new Group { Box = g.Box, Triangles = g.Triangles, Parts = g.Parts, Single = true });
                 foreach (Group g in Merged(open, MaxBoxTests))
-                    if (g.Triangles >= 4)
+                    if (g.Triangles >= 4 && !(singles && g.Parts.Count == 1))
                         groups.Add(g);
                 return groups;
             }
@@ -272,6 +278,7 @@ namespace gs
                 public AxisAlignedBox3d Box, Reach;      // (Reach: meets others; Box: gets the samples)
                 public int Triangles;
                 public List<List<int>> Parts = new List<List<int>>();
+                public bool Single;                      // (one open part: only points where its winding number is close to a whole number are in it)
             }
 
             // the boxes that meet joined into one. After maxTests tests the rest is taken as one group
