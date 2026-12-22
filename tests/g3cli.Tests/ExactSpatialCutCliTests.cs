@@ -85,6 +85,11 @@ namespace g3cli.Tests
             Assert.Empty(r["warnings"].AsArray());
             Assert.Equal("", gs.MeshRobustRepair.NotCleanReason(StandardMeshReader.ReadMesh(output)));
 
+            // a slab of slivers without the edge collapse: the checked cut needs no exact boolean
+            string box = WriteBox("pc_slab.obj", min, new Vector3d(1, 1, 1));
+            (exit, r) = Run("plane_cut", box, output, "--origin", "0,0,0.000000001", "--normal", "0,0,1", "--collapse-degenerate", "false");
+            Assert.False(B(r["exact_cut"]));
+
             // vertex colors are lost there: a warning says so
             var colored = new DMesh3(body);
             colored.EnableVertexColors(new Vector3f(1, 0, 0));

@@ -286,7 +286,7 @@ The mesh a backtrack returns is certified clean, not always the converged ARAP p
 - **Method:** The halves of `MeshPlaneCut` are checked, their volume too. If one fails, both come from the exact boolean against a half space (`IsExact`). Then shells that cross, or lie inside each other facing the same way, become one solid.
 - **Limits:** Parts thinner than about 1e-6 of the diagonal beside larger ones (a plane just beside a face) may be dropped or deformed, and such a cut can also be refused. The exact way needs coordinates between about 2^-200 and 2^200.
 - **Too thin or too far:** `Failed` also for a solid with a mean thickness (twice the volume over the area) below 1e-8 of the diagonal, or below a thousand roundings of its coordinates. `InvalidInput` also for a `PlaneOrigin` so far away that its rounding leaves the plane open; give a point near the mesh.
-- **Refusals:** `Status` and `Error` say why: `InvalidInput`, `OpenInput`, `InconsistentOrientation` (also an inside-out component that is no hollow), or `Failed`. Repair the mesh first with `MeshRobustRepair`.
+- **Refusals:** `Status` and `Error` say why: `InvalidInput`, `OpenInput`, `InconsistentOrientation` (also an inside-out component that is no hollow; a hollow that breaks through the surface may count as one), or `Failed`. Repair the mesh first with `MeshRobustRepair`.
 - **Attributes:** With triangle groups the cut faces of both halves get `CutGroupID`; all other triangles keep their group. Vertex normals, colors and UVs are kept only while `IsExact` is `false`.
 - **Example:** [SolidPlaneCutExample.cs](../examples/SolidPlaneCutExample.cs)
 

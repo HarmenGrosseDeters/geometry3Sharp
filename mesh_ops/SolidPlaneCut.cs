@@ -17,7 +17,7 @@ namespace gs
     /// Triangle groups are kept (see CutGroupID). Vertex normals, colors and UVs are kept only while IsExact is false.
     ///
     /// Parts thinner than about 1e-6 of the diagonal of the bounds beside larger ones may be dropped or deformed (the plane beside a face). Refused are an
-    /// input that is not closed, inconsistently oriented or has an inside-out component outside the others (repair it first, <see cref="MeshRobustRepair"/>,
+    /// input that is not closed, inconsistently oriented or has an inside-out component (also a hollow that breaks through the surface may count as one; repair it first, <see cref="MeshRobustRepair"/>,
     /// or use MeshPlaneCut, which cuts surfaces without a check), a solid with a mean thickness (twice the volume over the area) below 1e-8 of the diagonal or
     /// a thousand roundings of its coordinates, and a PlaneOrigin so far away that its rounding leaves the plane open. The exact way needs coordinates
     /// between about 2^-200 and 2^200.
@@ -61,7 +61,7 @@ namespace gs
         public Vector3d PlaneOrigin;
         /// <summary> plane normal, of any length: Removed is on the side it points to </summary>
         public Vector3d PlaneNormal;
-        /// <summary> also compute Removed (default true). If one half fails, both are null </summary>
+        /// <summary> also compute Removed (default true). If one half fails, both are null. false: crossing shells on the removed side alone are not noticed </summary>
         public bool ComputeRemoved = true;
 
         // Outputs
@@ -139,15 +139,16 @@ namespace gs
 
             if (!set_origin(n, bounds))
                 return fail(CutStatus.InvalidInput, "the plane origin is too far from the mesh to place the plane: give a point of the plane near the mesh");
-            if (has_inside_out_component(bounds))
-                return fail(CutStatus.InconsistentOrientation, "a component is inside-out");
             double rounding = coordinate_rounding(bounds), thickness = mean_thickness(bounds);
-            if (!(thickness >= MinThickness * bounds.DiagonalLength && rounding <= 1e-3 * thickness))
+            // a component that faces the wrong way for its nesting: only the exact way decides then. It sees the whole mesh, also for one half, and refuses
+            // it if it is inside-out (the volumes may cancel, so the thickness says nothing)
+            bool misoriented = MeshPostRepairCleanup.OrientationFlips(Mesh, null).Count > 0;
+            if (!misoriented && !(thickness >= MinThickness * bounds.DiagonalLength && rounding <= 1e-3 * thickness))
                 return fail(CutStatus.Failed, "the solid is too thin for its size, or for its distance from the origin of the coordinates");
 
             DMesh3 kept = null, removed = null;
             // (MeshPlaneCut takes every vertex within 16 roundings as on the plane)
-            if (!SkipFastPath && 16 * rounding <= MaxFastMove * bounds.DiagonalLength) {
+            if (!SkipFastPath && 16 * rounding <= MaxFastMove * bounds.DiagonalLength && !misoriented) {
                 kept = fast_half(n, bounds);
                 if (kept != null && ComputeRemoved)
                     removed = fast_half(-n, bounds);
@@ -255,52 +256,6 @@ namespace gs
             Vector3d p = (mesh.GetVertex(t.a) - c) / d, q = (mesh.GetVertex(t.b) - c) / d, r = (mesh.GetVertex(t.c) - c) / d;
             volume += p.Dot(q.Cross(r));
             area += (q - p).Cross(r - p).Length;
-        }
-
-        // a component that faces inward and does not lie in a solid part (as a hollow does), so it bounds nothing. One that faces outward inside another is allowed
-        bool has_inside_out_component(AxisAlignedBox3d bounds)
-        {
-            var components = new MeshConnectedComponents(Mesh);
-            components.FindConnectedT();
-            double d = bounds.DiagonalLength;
-            var others = new List<int>();
-            var inward = new List<int>();
-            for (int i = 0; i < components.Count; ++i) {
-                int[] tris = components[i].Indices;
-                Vector3d c = Mesh.GetTriVertex(tris[0], 0);
-                double volume = 0, area = 0;
-                foreach (int tid in tris)
-                    add_triangle(Mesh, tid, c, d, ref volume, ref area);
-                // (a sheet without volume faces no way)
-                (volume < -1e-9 * area ? inward : others).Add(i);
-            }
-            if (inward.Count == 0)
-                return false;
-            var boxes = new AxisAlignedBox3d[components.Count];
-            foreach (int i in others) {
-                boxes[i] = AxisAlignedBox3d.Empty;
-                foreach (int tid in components[i].Indices)
-                    boxes[i].Contain(Mesh.GetTriBounds(tid));
-            }
-            foreach (int i in inward) {
-                // some of its corners, as it may cross the surface around it
-                int[] tris = components[i].Indices;
-                bool inside = false;
-                for (int k = 0; k < 8 && !inside; ++k) {
-                    Vector3d p = Mesh.GetTriVertex(tris[(int)((long)k * tris.Length / 8)], k % 3);
-                    double winding = 0;
-                    foreach (int j in others) {
-                        if (!boxes[j].Contains(p))
-                            continue;
-                        foreach (int tid in components[j].Indices)
-                            winding += Mesh.GetTriSolidAngle(tid, ref p) / (4 * Math.PI);
-                    }
-                    inside = winding > 0.25;
-                }
-                if (!inside)
-                    return true;
-            }
-            return false;
         }
 
         // the checked result of MeshPlaneCut, or null

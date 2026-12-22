@@ -232,27 +232,46 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void InsideOutComponent_IsRefused_AlsoWhereTheOtherHalfIsNotComputed()
         {
-            void Refused(DMesh3 mesh, double z)
+            void Refused(double z, params DMesh3[] parts)
             {
-                var cut = new SolidPlaneCut(mesh, new Vector3d(0, 0, z), Vector3d.AxisZ) { ComputeRemoved = false };
-                Assert.False(cut.Compute());
-                Assert.Equal(CutStatus.InconsistentOrientation, cut.Status);
+                foreach (bool both in new[] { false, true }) {
+                    var cut = new SolidPlaneCut(Join(parts), new Vector3d(0, 0, z), Vector3d.AxisZ) { ComputeRemoved = both };
+                    Assert.False(cut.Compute());
+                    Assert.Equal(CutStatus.InconsistentOrientation, cut.Status);
+                }
             }
-            Refused(Inward(Box(0, 0, 0, 1, 1, 1)), -1);
-            Refused(Join(Box(0, 0, 0, 1, 1, 1), Inward(Box(3, 0, 3, 4, 1, 4))), 2);
-            // in the bounds of the other one, but not in its solid part
-            Refused(Join(Boolean(Box(0, 0, 0, 5, 5, 5), Box(1, 1, 1, 4, 4, 9), ExactMeshBoolean.Operations.Difference), Inward(Box(2, 2, 3, 3, 3, 4))), 0.5);
-            // a hollow that breaks through the surface has corners in the solid part and corners outside
-            DMesh3 outer = Box(0, 0, 0, 3, 3, 3);
+            Refused(-1, Inward(Box(0, 0, 0, 1, 1, 1)));
+            Refused(2, Box(0, 0, 0, 1, 1, 1), Inward(Box(3, 0, 3, 4, 1, 4)));
+            Refused(0.1, Box(0, 0, 0, 1, 1, 1), Inward(Box(1, 0, 0.25, 2, 1, 0.75)));                                       // touches a side
+            Refused(1, Box(0, 0, 0, 2, 2, 4), Inward(Box(1, 1, 2, 3, 3, 5)));                                               // crosses
+            Refused(0.5, Box(0, 0, 0, 5, 5, 5), Inward(Box(1, 1, 1, 4, 4, 4)), Inward(Box(2, 2, 2, 3, 3, 3)));      // in a hollow
+            AssertVolumes(49.5, 49.5, Cut(Join(Box(0, 0, 0, 5, 5, 5), Inward(Box(1, 1, 1, 4, 4, 4)), Box(2, 2, 2, 3, 3, 3)), new Vector3d(0, 0, 2.5), Vector3d.AxisZ));
+        }
+
+        [Fact]
+        public void HollowThatBreaksThroughTheSurface_IsRightOrRefused()
+        {
+            int right = 0;
             foreach (Vector3d shift in new[] { Vector3d.AxisX, Vector3d.AxisY, Vector3d.AxisZ, -Vector3d.AxisX, -Vector3d.AxisY, -Vector3d.AxisZ }) {
                 DMesh3 hollow = Inward(Box(1, 1, 1, 2, 2, 2));
+                Vector3d center = new Vector3d(1.5, 1.5, 1.5);
                 foreach (int vid in hollow.VertexIndices())
-                    if ((hollow.GetVertex(vid) - new Vector3d(1.5, 1.5, 1.5)).Dot(shift) > 0)
+                    if ((hollow.GetVertex(vid) - center).Dot(shift) > 0)
                         hollow.SetVertex(vid, hollow.GetVertex(vid) + 2 * shift);
-                var cut = new SolidPlaneCut(Join(outer, hollow), new Vector3d(1.5, 1.5, 1.5), shift) { ComputeRemoved = false };
-                Assert.True(cut.Compute(), cut.Error);
-                Assert.Equal(13, Volume(cut.Kept), 6);
+                DMesh3 body = Join(Box(0, 0, 0, 3, 3, 3), hollow);
+                foreach (bool computeRemoved in new[] { false, true }) {      // (the kept half alone does not meet the crossing)
+                    var cut = new SolidPlaneCut(body, center, shift) { ComputeRemoved = computeRemoved };
+                    if (!cut.Compute()) {
+                        Assert.Equal(CutStatus.InconsistentOrientation, cut.Status);
+                        continue;
+                    }
+                    ++right;
+                    Assert.Equal(13, Volume(cut.Kept), 6);
+                    if (computeRemoved)
+                        AssertVolumes(13, 12, cut);
+                }
             }
+            Assert.InRange(right, 4, 12);
         }
 
         // a clean half with a wrong volume is rare (ThinPlate_IsRightOrRefused has one), so the check is also tested on its own
