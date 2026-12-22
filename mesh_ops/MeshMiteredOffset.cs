@@ -368,6 +368,44 @@ namespace gs
             // is not a trigger: its boolean passed the same 1e-12, and the cleanup reverts a result its check rejects; none was found.)
             // The d bound changes no result: from SmallOffsetLimit on, rounding_degenerate_area is the default 1e-12, so a second run
             // would repeat the first and its refusal. It is kept because it saves that run.
+            // The runs of compute_runs0 are the runs of before #2978, without the rounding's conflict search; where they all refuse and a crossing or a
+            // contact made by the rounding was left, once more with it (#3194). So every result they give is unchanged
+            conflictRun = false;
+            ConflictRuns = 0;
+            if (compute_runs0())
+                return true;
+            if (!refusedByConflict || Status == OffsetStatus.Cancelled || !SafeRounding || SkipConflictRun)
+                return false;
+            string refusal = Error;
+            OffsetStatus refused = Status;
+            conflictRun = true;
+            ConflictRuns = 1;
+            acceptThinRun = false;
+            try {
+                if (compute_once() && Status == OffsetStatus.Success)
+                    return true;
+            } finally {
+                conflictRun = false;
+            }
+            if (Status == OffsetStatus.Cancelled)
+                return false;
+            // (the refusal of the runs before stands, also where this run gives an empty Inward result)
+            fail(refused, refusal);
+            return false;
+        }
+
+        // true in the last run of Compute (#2978, #3194): the offset's booleans use ExactMeshBoolean.RoundingConflictSearch
+        bool conflictRun;
+        // a boolean of the runs before was refused with a crossing or a contact made by the rounding left: what that run can change
+        bool refusedByConflict;
+        /// <summary> 1 when Compute ran its last run with the conflict search (#2978), else 0 </summary>
+        internal int ConflictRuns;
+        /// <summary> no such run: a caller that answers a refusal with another method keeps its results as they were </summary>
+        internal bool SkipConflictRun;
+
+        bool compute_runs0()
+        {
+            refusedByConflict = false;
             smallOffsetFallback = false;
             SmallOffsetFallbackRuns = 0;
             acceptThinRun = false;
@@ -1379,7 +1417,7 @@ namespace gs
                         SafeRounding = SafeRounding,
                         StrictRounding = SafeRounding,
                         AcceptThinRemovedThickness = accept_thin_bound(dWork),
-                        RoundingMaxDisplacement = roundingMaxDisp, RoundingRetryOrders = RepairRetryOrders,
+                        RoundingMaxDisplacement = roundingMaxDisp, RoundingRetryOrders = RepairRetryOrders, RoundingConflictSearch = conflictRun,
                         RoundingDegenerateArea = roundingDegArea,
                         AllowOpenMeshes = false,
                         CountInsideOutCells = true,
@@ -1439,7 +1477,7 @@ namespace gs
                             SafeRounding = SafeRounding,
                             StrictRounding = SafeRounding,
                         AcceptThinRemovedThickness = accept_thin_bound(dWork),
-                            RoundingMaxDisplacement = roundingMaxDisp, RoundingRetryOrders = RepairRetryOrders,
+                            RoundingMaxDisplacement = roundingMaxDisp, RoundingRetryOrders = RepairRetryOrders, RoundingConflictSearch = conflictRun,
                             RoundingDegenerateArea = roundingDegArea,
                             AllowOpenMeshes = false,
                             CountInsideOutCells = false,
@@ -1455,7 +1493,7 @@ namespace gs
                             SafeRounding = SafeRounding,
                             StrictRounding = SafeRounding,
                         AcceptThinRemovedThickness = accept_thin_bound(dWork),
-                            RoundingMaxDisplacement = roundingMaxDisp, RoundingRetryOrders = RepairRetryOrders,
+                            RoundingMaxDisplacement = roundingMaxDisp, RoundingRetryOrders = RepairRetryOrders, RoundingConflictSearch = conflictRun,
                             RoundingDegenerateArea = roundingDegArea,
                             AllowOpenMeshes = false,
                             CountInsideOutCells = true,
@@ -1476,7 +1514,7 @@ namespace gs
                     SafeRounding = SafeRounding,
                     StrictRounding = SafeRounding,
                         AcceptThinRemovedThickness = accept_thin_bound(dWork),
-                    RoundingMaxDisplacement = roundingMaxDisp, RoundingRetryOrders = RepairRetryOrders,
+                    RoundingMaxDisplacement = roundingMaxDisp, RoundingRetryOrders = RepairRetryOrders, RoundingConflictSearch = conflictRun,
                     RoundingDegenerateArea = roundingDegArea,
                     AllowOpenMeshes = false,
                     CountInsideOutCells = true,
@@ -1495,7 +1533,7 @@ namespace gs
                     SafeRounding = SafeRounding,
                     StrictRounding = SafeRounding,
                         AcceptThinRemovedThickness = accept_thin_bound(dWork),
-                    RoundingMaxDisplacement = roundingMaxDisp, RoundingRetryOrders = RepairRetryOrders,
+                    RoundingMaxDisplacement = roundingMaxDisp, RoundingRetryOrders = RepairRetryOrders, RoundingConflictSearch = conflictRun,
                     RoundingDegenerateArea = roundingDegArea,
                     AllowOpenMeshes = false,
                     MaxPieces = MaxPieces,
@@ -1560,6 +1598,7 @@ namespace gs
             if (!booleanOk) {
                 refusedForDegenerate = booleanOp.Status == ExactMeshBoolean.BooleanStatus.RoundingNotClean;
                 refusedBySlivers = refusedForDegenerate && RefusedBySlivers(booleanOp, AcceptThinFraction * dWork);
+                refusedByConflict |= refusedForDegenerate && booleanOp.Rounding != null && (booleanOp.Rounding.RemainingIntersections > 0 || booleanOp.Rounding.RemainingFalseContacts > 0);
                 fail(OffsetStatus.Failed, "exact boolean failed (" + booleanOp.Status + "): " + booleanOp.Error);
                 return false;
             }
@@ -1616,7 +1655,7 @@ namespace gs
                 SafeRounding = SafeRounding,
                 StrictRounding = SafeRounding,
                 AcceptThinRemovedThickness = 0,     // (the self-union rewrites the input: nothing may be dropped from it, #2642)
-                RoundingMaxDisplacement = roundingMaxDisp, RoundingRetryOrders = RepairRetryOrders,
+                RoundingMaxDisplacement = roundingMaxDisp, RoundingRetryOrders = RepairRetryOrders, RoundingConflictSearch = conflictRun,
                 AllowOpenMeshes = false,
                 CountInsideOutCells = true,
                 Cancellation = Cancellation

@@ -72,6 +72,7 @@ namespace gs
                     Distance = halfThick,
                     MiterLimit = OpenSheetMiterLimit,
                     SafeRounding = true,
+                    SkipConflictRun = !conflictRun,
                     Cancellation = Cancellation
                 };
                 if (!miter.Compute() || miter.Result == null || miter.Result.TriangleCount == 0 || !ExactMeshBoolean.IsWindingClosed(miter.Result)) {

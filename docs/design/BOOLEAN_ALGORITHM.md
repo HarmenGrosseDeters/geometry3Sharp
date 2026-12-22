@@ -599,7 +599,7 @@ repeat <= 4 passes while an edit is accepted:
 separate false contacts (move one vertex off); coarse components: remove valence-3 vertices
 position search: move a corner of a remaining defect to one of 26 directions x room/2^j, j = 7..0 (first accepted)
 remove tiny or thin closed components (rules below); joint move of two corners as the last resort for a degenerate triangle
-conflict stage, the last resort for a crossing or false contact: move a corner u together with a corner of the crossing that the move of u alone would make
+conflict stage (RoundingConflictSearch; in SolidBooleanPipeline only in a last run after its steps failed), for a crossing or false contact: move a corner u together with a corner of the crossing that the move of u alone would make
 clean = nothing left of the three defect kinds and no resolvable component removed
 ```
 

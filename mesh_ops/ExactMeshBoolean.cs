@@ -576,6 +576,14 @@ namespace g3
         /// at most MaxLength times its area. A different order is still deterministic and 2^k scale invariant
         /// </summary>
         public int RoundingRetryOrders = 0;
+        /// <summary>
+        /// SafeRounding's last resort for a crossing, or a contact the rounding made, that is left after everything else (MeshRoundingRepair.ConflictSearch,
+        /// #2978: thin sheets of nearly coplanar inputs). It runs only where the result would not be rounding clean, so a clean result is the same with
+        /// and without it, bit for bit. null (the default): on with StrictRounding, where a result that is not clean is a failure, and off without it, so
+        /// that no result of a successful Compute depends on it; set it to true to have it there too. Operations of the library that answer a boolean that is
+        /// not clean with a step of their own (a grid, another run, another method) set it to false for that boolean, so that their results stay the same
+        /// </summary>
+        public bool? RoundingConflictSearch = null;
         // for tests (#2641): >= 0 sets MaxPasses of the first repair (a handicap, so that the first run ends with defects and the retry runs)
         internal int FirstRepairMaxPassesForTests = -1, RetryMaxPassesForTests = -1, RetryRunsForTests;
         internal double FirstRepairMaxDisplacementForTests = -1, RetryMaxDisplacementForTests = -1;
@@ -1084,7 +1092,7 @@ namespace g3
                 UlpFactor = like.UlpFactor, AbsoluteTolerance = like.AbsoluteTolerance,
                 MaxDisplacement = like.MaxDisplacement, DegenerateArea = like.DegenerateArea, MaxPairTests = like.MaxPairTests,
                 PairTestsDefectScale = like.PairTestsDefectScale, PairTestsMaxGrowth = like.PairTestsMaxGrowth,
-                KeepWhenEmptied = like.KeepWhenEmptied, OrderVariant = variant
+                KeepWhenEmptied = like.KeepWhenEmptied, ConflictSearch = like.ConflictSearch, OrderVariant = variant
             };
         }
 
@@ -1472,7 +1480,7 @@ namespace g3
                 DMesh3 beforeRepair = RoundingRetryOrders > 0 ? new DMesh3(Result, false, MeshComponents.VertexNormals) : null;
                 Rounding = new MeshRoundingRepair(Result) {
                     SharedPositionsTouch = true, FixedVertexF = (v) => v < fixedV.Length && fixedV[v], FixedWhereCoarse = false,
-                    PointIdF = (v) => v < pointId.Length ? pointId[v] : -1,
+                    PointIdF = (v) => v < pointId.Length ? pointId[v] : -1, ConflictSearch = RoundingConflictSearch ?? StrictRounding,
                     // (the input points are doubles, so the rounding leaves them where they are: the triangles with three
                     // of them are exact triangles of the arrangement)
                     ExactVertexF = (v) => v < fixedV.Length && fixedV[v],

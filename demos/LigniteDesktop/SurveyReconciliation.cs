@@ -189,7 +189,7 @@ namespace LigniteDesktop
             int x0, int x1, int y0, int y1, double zMin, out double volume, double[] perBand, ref int contacts)
         {
             volume = 0;
-            var op = new ExactMeshBoolean(a, new DMesh3(b), ExactMeshBoolean.Operations.Difference);
+            var op = new ExactMeshBoolean(a, new DMesh3(b), ExactMeshBoolean.Operations.Difference) { RoundingConflictSearch = true };     // (a result that is not clean fails the chunk, #2978)
             configure?.Invoke(op);
             if (!op.Compute() || op.Result == null) return $"boolean {op.Status}: {op.Error}";
             DMesh3 res = op.Result;
@@ -205,7 +205,7 @@ namespace LigniteDesktop
             for (int k = 0; k < bands.Count; ++k) {
                 var (name, lo, hi) = bands[k];
                 DMesh3 slab = Slab(x0 - 1.0, x1 + 2.0, y0 - 1.0, y1 + 2.0, Math.Max(lo, zMin - 10.0), Math.Min(hi, 1e5));
-                var iop = new ExactMeshBoolean(res, slab, ExactMeshBoolean.Operations.Intersection);
+                var iop = new ExactMeshBoolean(res, slab, ExactMeshBoolean.Operations.Intersection) { RoundingConflictSearch = true };
                 configure?.Invoke(iop);
                 if (!iop.Compute() || iop.Result == null) return $"slab {name}: boolean {iop.Status}: {iop.Error}";
                 if (iop.Result.TriangleCount == 0) continue;

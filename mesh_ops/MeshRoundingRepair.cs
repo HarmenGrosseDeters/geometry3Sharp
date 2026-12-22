@@ -6880,7 +6880,8 @@ namespace g3
         internal const int JointLevelSpread = 3;
 
         // the evaluation count and the pair test count at which the joint stage ends (set by joint_stage)
-        long jointEvaluationsEnd, jointPairTestsEnd;
+        // (no end before the first stage that sets one)
+        long jointEvaluationsEnd, jointPairTestsEnd = long.MaxValue;
 
         bool joint_stage_over()
         {
@@ -7178,14 +7179,15 @@ namespace g3
 
         /// <summary>
         /// the last resort for a crossing that is left after everything else (#2978: thin sheets of nearly coplanar inputs): a corner u of
-        /// the crossing moves together with a corner w of a crossing that the move of u alone would make instead; true by default. A result
-        /// that has no crossing left without it is the same with it, bit for bit
+        /// the crossing moves together with a corner w of a crossing that the move of u alone would make instead. A result that has no crossing
+        /// and no contact left without it is the same with it, bit for bit. False by default (output as before); ExactMeshBoolean sets it from
+        /// its RoundingConflictSearch
         /// </summary>
-        public bool ConflictSearch = true;
+        public bool ConflictSearch = false;
 
         // the evaluations of the stage: per crossing it starts with, and for all searches that make no move (as JointExtensionWastedProposals)
         internal int ConflictEvaluationsPerDefect = 16384;
-        internal const long ConflictWastedProposals = 32 * 4096;
+        internal long ConflictWastedProposals = 32 * 4096;
 
         // the evaluation counts at which the search of the current crossing and the whole stage end
         long conflictEvaluationsEnd;
@@ -7201,8 +7203,6 @@ namespace g3
         {
             long wasted = 0;
             jointPairTestsEnd = pairBudget - (pairBudget >> 4);
-            for (int i = 0; i < pairFailed.Length; ++i)
-                pairFailed[i].Clear();
             var insideOut = new Dictionary<int, bool>();
             bool any = true;
             while (any && stopped == false) {
@@ -7300,7 +7300,9 @@ namespace g3
                     continue;
                 }
                 Vector3d cu = Mesh.GetVertex(u);
-                star_crossings(u, cu, int.MaxValue, before);
+                // (the crossings at u now; the budget ended within the scan: the count would be incomplete)
+                if (star_crossings(u, cu, int.MaxValue, before) == false)
+                    return false;
                 kept.Clear();
                 count.Clear();
                 for (int j = SearchSizes - 1; j >= 0; --j)
@@ -7332,7 +7334,8 @@ namespace g3
                     }
                 var partnersOfU = new List<int>();
                 foreach (int v in count.Keys)
-                    if (v != u && conflict_movable(v))
+                    // (a pair of two components is refused by try_move_pair: not proposed)
+                    if (v != u && componentOf[v] == componentOf[u] && conflict_movable(v))
                         partnersOfU.Add(v);
                 partnersOfU.Sort((x, y) => count[x] != count[y] ? count[y].CompareTo(count[x]) : conflict_order(x, y));
                 foreach (int w in partnersOfU) {
@@ -7360,7 +7363,9 @@ namespace g3
         }
 
         // the crossings of the triangles at u, with u at p (keys LockedKey of the two triangle ids); false, with the set incomplete, if there are more
-        // than most, or if a triangle at u is degenerate there that is not degenerate now
+        // than most, if a triangle at u is degenerate there that is not degenerate now, or if the stage's pair tests end within the scan. Every pair of
+        // two triangles at u is a test, k (k - 1) / 2 of them for k triangles, so the budget is asked for each test; the neighbours are charged as
+        // improves charges them
         [MethodImpl(JitHints.Optimize)]
         internal bool star_crossings(int u, Vector3d p, int most, HashSet<long> result)
         {
@@ -7383,6 +7388,7 @@ namespace g3
                 if (ExactTriangleIntersection.IsDegenerate(ref T))
                     continue;
                 near(box(t), scratch);
+                enumeratedNeighbours += scratch.Count;
                 // (the triangles at u are listed by their boxes in the mesh, not at p: each pair of them is added here, once)
                 scratch.RemoveAll(inStar.Contains);
                 scratch.AddRange(star.GetRange(i + 1, star.Count - i - 1));
@@ -7391,6 +7397,10 @@ namespace g3
                     Triangle3d C = triangle(c);
                     if (ExactTriangleIntersection.IsDegenerate(ref C))
                         continue;
+                    if (pairTests >= jointPairTestsEnd) {
+                        ok = false;
+                        break;
+                    }
                     ExactPairTests++;
                     if (intersects(t, ref T, c, ref C) == false)
                         continue;
