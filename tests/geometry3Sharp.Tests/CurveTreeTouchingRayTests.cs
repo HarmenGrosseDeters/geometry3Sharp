@@ -126,6 +126,32 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void PointAndRayDistanceEqualTheSegmentsUnderSimilarities()
+        {
+            foreach (Similarity similarity in Similarity.All()) {
+                var random = new Random(5);
+                Vector3d Point() => similarity.Apply(new Vector3d(random.NextDouble(), random.NextDouble(), random.NextDouble()));
+                for (int round = 0; round < 500; ++round) {
+                    var vertices = new Vector3d[3 + random.Next(6)];
+                    for (int i = 0; i < vertices.Length; ++i)
+                        vertices[i] = Point();
+                    var curve = new DCurve3(vertices, false);
+                    var tree = new DCurve3BoxTree(curve);
+                    Vector3d query = Point();
+                    var ray = new Ray3d(query, similarity.ApplyDirection(new Vector3d(random.NextDouble() - .5, random.NextDouble() - .5, random.NextDouble() - .5).Normalized));
+                    double point = double.MaxValue, line = double.MaxValue;
+                    for (int i = 0; i < curve.SegmentCount; ++i) {
+                        Segment3d segment = curve.GetSegment(i);
+                        point = Math.Min(point, segment.DistanceSquared(query));
+                        line = Math.Min(line, Math.Sqrt(DistRay3Segment3.SquaredDistance(ref ray, ref segment, out _, out _)));
+                    }
+                    Assert.True(point == tree.DistanceSquared(query), $"point, {similarity} round {round}");
+                    Assert.True(line * line == tree.SquaredDistance(ray, out _, out _, out _), $"ray, {similarity} round {round}");
+                }
+            }
+        }
+
+        [Fact]
         public void TouchingRaysAreFoundUnderSimilarities()
         {
             foreach (Similarity similarity in Similarity.All()) {
