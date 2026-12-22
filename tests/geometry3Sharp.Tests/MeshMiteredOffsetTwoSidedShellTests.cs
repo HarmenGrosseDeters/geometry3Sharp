@@ -355,7 +355,7 @@ namespace geometry3Sharp.Tests
             (DMesh3 m, double miterLimit) = which switch {
                 "solid" => (Triangles(new[] { 1.7932, 0, -0.0003, -2.6205, -0.011, 0.0004, 0, 0, 0, -3.6949, 9.7653, -0.0004 }, new[] { 0, 1, 2, 3, 1, 0, 1, 3, 2, 2, 3, 0 }), 4.0),
                 "fan" => (Triangles(new[] { 0, 0, 0, 18.0543, 0, 0, -3.0293, 0, -0.0001, 16.2422, 0.3668, -0.8575, -3.1443, 0.3668, -0.8575, 19.0272, -0.3668, -0.8575, -2.2724, -0.3668, -0.8575 }, fan), 10.0),
-                _ => (Triangles(new[] { 0, 0, 0, 13.2757, 0, 0, -16.3339, -0.001, -0.0099, 14.6677, 30.0168, -40.813, -17.4467, 30.0168, -40.813, 8.3354, -30.0168, -40.813, -17.1653, -30.0168, -40.813 }, fan), 4.0) };
+                _ => (Triangles(new[] { 0, 0, 0, 12.0397, 0, 0, -1.0044, 0, -0.0001, 12.0649, 1.4894, -3.6658, -1.1751, 1.4894, -3.6658, 10.4952, -1.4894, -3.6658, -0.8024, -1.4894, -3.6658 }, fan), 4.0) };
             // each part alone has a finer rounding and needs no further run
             DMesh3 alone = m, sheet = WithFarSheet(new DMesh3());
             MeshMiteredOffset a = Run(alone, DoubleSided, 1, miterLimit), b = Run(sheet, DoubleSided, 1, miterLimit);
@@ -394,12 +394,35 @@ namespace geometry3Sharp.Tests
             Assert.Equal((first.Error, first.PolyhedraCount, first.Contacts, first.RoundingClean), (all.Error, all.PolyhedraCount, all.Contacts, all.RoundingClean));
         }
 
+        // the final check finds a defect in both runs of the exact shell, with the joins at blades and without, and in the last run with them: the last run without them still gives its result
+        [Fact]
+        public void ADefectInTheFinalCheck_TheLastRunAlsoGoesWithoutBladeJoins()
+        {
+            DMesh3 m = MeshMiteredOffsetBladeJoinTests.Knife(5, out double d, out double miterLimit);
+            MeshMiteredOffset WithDefects(int defects)
+            {
+                int calls = 0;
+                var op = new MeshMiteredOffset { Mesh = new DMesh3(m), Mode = DoubleSided, Distance = d, MiterLimit = miterLimit };
+                op.VerifyHook = (res, input, dw) => {
+                    if (calls++ < defects)
+                        res.RemoveTriangle(res.TriangleIndices().First(), true, false);      // (a hole)
+                };
+                op.Compute();
+                Assert.Equal(defects + (op.Status == MeshMiteredOffset.OffsetStatus.Success ? 1 : 0), calls);
+                return op;
+            }
+            for (int defects = 0; defects < 5; ++defects) {
+                MeshMiteredOffset op = WithDefects(defects);
+                Assert.Equal(defects < 4 ? MeshMiteredOffset.OffsetStatus.Success : MeshMiteredOffset.OffsetStatus.Failed, op.Status);
+                Assert.Equal((defects < 2 ? 0 : 1, Math.Min(defects, 3) % 2), (op.PlainUnionRuns, op.RunsWithoutBladeJoins));
+            }
+        }
+
         // a refusal that has nothing to do with the exact shell costs no further run
         [Fact]
         public void ARefusedSolid_HasNoLastRun()
         {
-            DMesh3 blade = Triangles(new[] { 9.048, 0, 0, -9.865, -0.023, 0, 0, 0, 0, 1.48, 0.1, 0 }, new[] { 1, 0, 2, 1, 3, 0, 3, 1, 2, 3, 2, 0 });
-            var op = new MeshMiteredOffset { Mesh = WithFarSheet(blade), Mode = DoubleSided, Distance = 1 };
+            var op = new MeshMiteredOffset { Mesh = Star(TipA, closed: true), Mode = DoubleSided, Distance = 0.051, ForceRefusedRunsForTests = 100 };
             Assert.False(op.Compute());
             Assert.Equal((MeshMiteredOffset.OffsetStatus.Failed, 0, 0), (op.Status, op.SheetTipRuns, op.PlainUnionRuns));
         }
@@ -437,6 +460,83 @@ namespace geometry3Sharp.Tests
             Assert.Equal(sum / (d * d * d), Invariance.Volume(both.Result) / (d * d * d), 5e-3);
             Assert.Equal(most, MaxDistance(both, all), 1e-3);
         }
+        // Where many polyhedra overlap the parts of the cut lines inside them are left out (docs/design/MITERED_COVERED_CUT_LINES.md). That holds for one union of all polyhedra. Here the tip of an outer
+        // corner that runs through the surface covers a part of the inner surface, so the two surfaces are computed apart: the same shell as with every line
+        [Theory]
+        [InlineData("tipA")]
+        [InlineData("tipB")]
+        [InlineData("saddle")]
+        [InlineData("ridge")]
+        [InlineData("solid and sheet")]
+        [InlineData("tipA, inside out, and sheet")]
+        [InlineData("tipB, inside out, and sheet")]
+        [InlineData("saddle, inside out, and sheet")]
+        [InlineData("ridge, inside out, and sheet")]
+        [InlineData("sheet through a box")]
+        [InlineData("cavity")]
+        [InlineData("tipA, hollow")]
+        [InlineData("saddle, hollow")]
+        [InlineData("nothing left inside")]
+        public void CoveredCutLines_TheSameShellAsWithEveryLine(string name)
+        {
+            double d = 0.1, miterLimit = 4;
+            DMesh3 m;
+            DMesh3 Box(double h) => new TrivialBox3Generator { Box = new Box3d(Vector3d.Zero, h * Vector3d.One) }.Generate().MakeDMesh();
+            if (name == "solid and sheet") {
+                m = WithFarSheet(Star(TipA, closed: true), 0.01);
+                (d, miterLimit) = (0.051, 10);
+            } else if (name.EndsWith(", inside out, and sheet")) {      // (the far sheet makes the outer surface much larger than the inner one: one tolerance for both)
+                double[] xyz;
+                (xyz, d, miterLimit) = Case(name.Substring(0, name.IndexOf(',')));
+                m = Star(xyz, closed: true);
+                m.ReverseOrientation();
+                m = WithFarSheet(m, 0.01);
+            } else if (name == "sheet through a box") {
+                m = Box(1);
+                if (Invariance.Volume(m) < 0) m.ReverseOrientation();
+                MeshEditor.Append(m, Triangles(new[] { -0.5, 0, -1.5, 0.5, 0, -1.5, 0.5, 0.1, 1.5, -0.5, 0.1, 1.5 }, new[] { 0, 1, 2, 0, 2, 3 }));
+            } else if (name == "cavity") {
+                m = Box(1);
+                if (Invariance.Volume(m) < 0) m.ReverseOrientation();
+                DMesh3 hole = Box(0.5);
+                if (Invariance.Volume(hole) > 0) hole.ReverseOrientation();
+                MeshEditor.Append(m, hole);
+            } else if (name.EndsWith(", hollow")) {      // (the two sides change places: here a corner outside covers a part of the inner surface)
+                double[] xyz;
+                (xyz, d, miterLimit) = Case(name.Substring(0, name.IndexOf(',')));
+                DMesh3 hole = Star(xyz, closed: true);
+                hole.ReverseOrientation();
+                m = Box(2 * hole.CachedBounds.MaxDim);
+                if (Invariance.Volume(m) < 0) m.ReverseOrientation();
+                MeshEditor.Append(m, hole);
+            } else if (name == "nothing left inside")
+                m = Box(0.09);
+            else {
+                double[] xyz;
+                (xyz, d, miterLimit) = Case(name);
+                m = Star(xyz, closed: true);
+            }
+            var all = new MeshMiteredOffset { Mesh = new DMesh3(m), Mode = DoubleSided, Distance = d, MiterLimit = miterLimit, LeaveOutCoveredLines = false };
+            var left = new MeshMiteredOffset { Mesh = new DMesh3(m), Mode = DoubleSided, Distance = d, MiterLimit = miterLimit, MinBoxOverlaps = 0, MinCrossings = 0 };
+            foreach (MeshMiteredOffset op in new[] { all, left }) {
+                Assert.True(op.Compute() && op.Status == MeshMiteredOffset.OffsetStatus.Success, op.Status + " " + op.Error);
+                Assert.True(op.Result.IsClosed());
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(op.Result, checkSelfIntersections: true));
+                Assert.Equal(0, op.PlainUnionRuns);
+            }
+            Assert.False(all.UsedCoveredLines);
+            Assert.True(left.UsedCoveredLines);
+            Assert.Equal(Invariance.Volume(all.Result) / (d * d * d), Invariance.Volume(left.Result) / (d * d * d), 1e-3);
+            Assert.Equal(MaxDistance(all, m), MaxDistance(left, m), 1e-4);
+            DMeshAABBTree3 a = new DMeshAABBTree3(all.Result, true), b = new DMeshAABBTree3(left.Result, true);
+            var rnd = new Random(7);
+            AxisAlignedBox3d box = all.Result.CachedBounds;
+            for (int i = 0; i < 400; ++i) {
+                Vector3d p = box.Min + new Vector3d(rnd.NextDouble(), rnd.NextDouble(), rnd.NextDouble()) * box.Diagonal;
+                Assert.Equal(a.WindingNumber(p), b.WindingNumber(p), 1e-6);
+            }
+        }
+
         // a sheet folded over at a knife edge: the bevelled miter of the fold stands 4.11 d out along the whole edge and at the vertex on it. It is right and must not be cut
         [Fact]
         public void OpenSheet_TheMiterOfAFoldStays()
