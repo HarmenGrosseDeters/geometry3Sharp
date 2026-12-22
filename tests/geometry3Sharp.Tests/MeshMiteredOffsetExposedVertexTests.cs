@@ -336,14 +336,17 @@ namespace geometry3Sharp.Tests
                 Assert.Equal("", Invariance.Difference(one.Result, Invariance.MappedBack(op.Result, s)) ?? "");
         }
 
-        // At a knife edge (the face normals have no strict cone) the same cut would leave a gap of 0.90 to 0.95 d: such a blade stays refused (#2062).
+        // At a knife edge (the face normals have no strict cone) the same cut would leave a gap of 0.90 to 0.95 d. The tip is cut at the miter limit there (#2062) and has no gap.
         [Theory]
         [InlineData(4.946257, -4.7e-5, -5.21578, -1.06e-4, 7.7e-5, 0.101337, 0.116103, 7.7e-5, 1.5)]
         [InlineData(5.27289, 3.61e-4, -7.310908, -8e-6, -4.85e-4, -0.054832, 0.128878, 9.3e-5, 2.0)]
-        public void Outward_KnifeEdgeTipStaysRefused(double x0, double z0, double x1, double y1, double z1, double x3, double y3, double z3, double miterLimit)
+        public void Outward_KnifeEdgeTipIsCutAtTheMiterLimit(double x0, double z0, double x1, double y1, double z1, double x3, double y3, double z3, double miterLimit)
         {
             DMesh3 m = Tetrahedron(new Vector3d(x0, 0, z0), new Vector3d(x1, y1, z1), Vector3d.Zero, new Vector3d(x3, y3, z3));
-            Assert.Equal(MeshMiteredOffset.OffsetStatus.Failed, Run(m, MeshMiteredOffset.OffsetModes.Outward, 1.0, miterLimit).Status);
+            MeshMiteredOffset op = Run(m, MeshMiteredOffset.OffsetModes.Outward, 1.0, miterLimit);
+            Assert.True(op.Status == MeshMiteredOffset.OffsetStatus.Success, op.Error);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(op.Result, checkSelfIntersections: true));
+            MeshMiteredOffsetThinBladeTests.AssertNoNotch(op.Result, m, 1.0, "knife edge");
         }
 
         // Only the rim of the corner's own fan counts: a loose flap that touches the solid in the exposed vertex does not take its corner away.
