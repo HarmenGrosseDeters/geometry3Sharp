@@ -3,6 +3,7 @@
 #   python3 end_to_end.py fetch <data dir> <cases.jsonl>
 #   python3 end_to_end.py run <data dir> <cases.jsonl> <rows.jsonl> [--timeout S] [--meshfix BIN]
 #   python3 end_to_end.py canary                       procedural cases with a known answer; exit 1 if the judge or a path is wrong
+#   python3 end_to_end.py trace <data dir> <id,id,...>  why a repair is wrong: the models alone, two judges, the repair in several settings
 #   python3 end_to_end.py summary <rows or logs>...
 # Nothing of the data is part of the repository; rows hold ids, counts, verdicts and times only.
 import argparse, csv, json, math, os, shutil, subprocess, sys, tempfile, time
@@ -227,6 +228,34 @@ def run(d, cases, out, timeout, fix):
                 r.update({k: c[k] for k in ("pair", "a", "b", "faces", "classes")}); r["case_s"] = round(time.time() - t0, 1)
                 s = json.dumps(r); w.write(s + "\n"); w.flush(); print("row| " + s, flush=True)
 
+def parity(V, F, P, seed=3):
+    """inside by the parity of the crossings of a ray (the majority of three directions): needs no orientation, so it judges files with flipped triangles"""
+    import numpy as np
+    T = V[F]; rng = np.random.default_rng(seed); votes = np.zeros(len(P), int)
+    for _ in range(3):
+        d = rng.normal(size=3); d /= np.linalg.norm(d); e1, e2 = T[:, 1] - T[:, 0], T[:, 2] - T[:, 0]; h = np.cross(d, e2); a = (e1 * h).sum(1); a = np.where(a == 0, np.inf, a)
+        for i, p in enumerate(P):
+            s = p - T[:, 0]; u = (s * h).sum(1) / a; q = np.cross(s, e1); v = (q @ d) / a; t = (e2 * q).sum(1) / a
+            votes[i] += int(((u >= 0) & (v >= 0) & (u + v <= 1) & (t > 0)).sum()) & 1
+    return votes >= 2
+
+def trace(d, ids, points=4000):
+    """models alone: the winding numbers of the file, the solid by winding and by parity, and what the repair in some settings makes of them"""
+    import numpy as np
+    files = tp.file_list(d)
+    for k in ids:
+        f = os.path.join(d, "meshes", os.path.basename(files[k])); tp.fetch_file(f"{tp.BASE}/resolve/main/{files[k]}", f)
+        w = tempfile.mkdtemp(prefix="trace"); print("trace|", k, flush=True)
+        q = subprocess.run(["dotnet", TOOL, "trace", f, w], capture_output=True, text=True); print(q.stdout, q.stderr[-500:])
+        V, F = read_off(os.path.join(w, "in.off")); lo, hi = V.min(0), V.max(0); P = np.random.default_rng(1).uniform(lo, hi, (points, 3))
+        g = winding(V, F, P); par = parity(V, F, P); r = np.round(g)
+        print("winding histogram", dict(Counter(np.round(g, 1).tolist()).most_common(12)), "solid by winding", round(float((r >= 1).mean()), 4), "by |winding|", round(float((abs(r) >= 1).mean()), 4), "by parity", round(float(par.mean()), 4))
+        for n in ("default", "raw_reference", "check_inside_out", "no_pass_through", "no_exact"):
+            if os.path.exists(os.path.join(w, n + ".off")):
+                x = np.round(winding(*read_off(os.path.join(w, n + ".off")), P)) >= 1
+                print(n, "solid", round(float(x.mean()), 4), "differs from winding", round(float((x != (r >= 1)).mean()), 4), "from parity", round(float((x != par).mean()), 4))
+        shutil.rmtree(w, ignore_errors=True)
+
 # ---- canary: cases with a known answer
 
 def box(lo, hi):
@@ -336,5 +365,6 @@ if __name__ == "__main__":
     elif a.cmd == "fetch": fetch(*a.args)
     elif a.cmd == "run": run(a.args[0], a.args[1], a.args[2], a.timeout, a.meshfix)
     elif a.cmd == "canary": sys.exit(canary(a.meshfix or None))
+    elif a.cmd == "trace": trace(a.args[0], a.args[1].split(","))
     elif a.cmd == "summary": summary(a.args)
     else: sys.exit("unknown command")

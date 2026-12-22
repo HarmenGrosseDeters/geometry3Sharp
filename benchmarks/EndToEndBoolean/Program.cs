@@ -20,9 +20,40 @@ static class Program
         switch (a[0]) {
             case "prepare": return Prepare(a);
             case "run": return Run(a[1], a[2]);
+            case "trace": return Trace(a[1], a[2]);
             case "check": foreach (string f in a.Skip(1)) Check(f); return 0;
         }
         return 2;
+    }
+
+    // one model alone (centred, the longest side 1), its components, and MeshRobustRepair in some settings with everything it reports: why a result is wrong
+    static int Trace(string file, string dir)
+    {
+        DMesh3 m = StandardMeshReader.ReadMesh(file);
+        AxisAlignedBox3d b = m.GetBounds();
+        double s = 1.0 / b.MaxDim;
+        foreach (int v in m.VertexIndices()) m.SetVertex(v, (m.GetVertex(v) - b.Center) * s);
+        WriteOff(m, Path.Combine(dir, "in.off"));
+        var parts = MeshConnectedComponents.Separate(m);
+        Console.WriteLine(JsonSerializer.Serialize(new Dictionary<string, object> { ["trace"] = "input", ["tris"] = m.TriangleCount, ["defects"] = MeshRobustRepair.NotCleanReasons(m),
+            ["parts"] = parts.Select(c => new { t = c.TriangleCount, closed = c.IsClosed(), vol = Math.Round(MeshMeasurements.VolumeArea(c, c.TriangleIndices(), c.GetVertex).x, 5) }).Take(40) }));
+        foreach (string name in new[] { "default", "raw_reference", "check_inside_out", "no_pass_through", "no_exact" }) {
+            var r = new MeshRobustRepair(new DMesh3(m)) { MeasureResultVolumeIoU = true };
+            if (name == "raw_reference") r.RawInputReference = true;
+            if (name == "check_inside_out") r.CheckInsideOut = true;
+            if (name == "no_pass_through") r.PassThroughCleanParts = false;
+            if (name == "no_exact") r.ExactResolve = false;
+            var o = new Dictionary<string, object> { ["trace"] = name, ["ok"] = r.Apply() };
+            foreach (var p in typeof(MeshRobustRepair).GetProperties()) if (p.PropertyType.IsPrimitive || p.PropertyType == typeof(string) || p.PropertyType.IsEnum) o[p.Name] = "" + p.GetValue(r);
+            foreach (var f in typeof(MeshRobustRepair).GetFields()) if (!f.IsStatic && (f.FieldType == typeof(string) || f.Name.Contains("IoU") || f.Name.StartsWith("Used"))) o[f.Name] = "" + f.GetValue(r);
+            if (r.Mesh != null) {
+                o["tris"] = r.Mesh.TriangleCount;
+                o["vol"] = Math.Round(MeshMeasurements.VolumeArea(r.Mesh, r.Mesh.TriangleIndices(), r.Mesh.GetVertex).x, 5);
+                WriteOff(r.Mesh, Path.Combine(dir, name + ".off"));
+            }
+            Console.WriteLine(JsonSerializer.Serialize(o));
+        }
+        return 0;
     }
 
     static double D(string s) { return double.Parse(s, System.Globalization.CultureInfo.InvariantCulture); }

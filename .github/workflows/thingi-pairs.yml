@@ -25,6 +25,9 @@ on:
       shards:
         description: 'Number of shards (1 to 16)'
         default: '1'
+      trace_ids:
+        description: 'Model ids (a,b,c): trace the repair of these models instead of the pairs (use pairs 1, shards 1)'
+        default: ''
       timeout_s:
         description: 'Timeout per path and pair in seconds'
         default: '120'
@@ -117,7 +120,16 @@ jobs:
           echo "MESHFIX_BIN=$RUNNER_TEMP/meshfix/${BIN#./}" >> "$GITHUB_ENV"
       - name: Canary (procedural cases with a known answer; the run is invalid if it fails)
         run: python3 benchmarks/EndToEndBoolean/end_to_end.py canary --meshfix "$MESHFIX_BIN"
+      - name: Trace single models
+        if: inputs.trace_ids != ''
+        env:
+          IDS: ${{ inputs.trace_ids }}
+        run: |
+          [[ "$IDS" =~ ^[0-9]+(,[0-9]+)*$ ]] || { echo "trace_ids must be ids with commas"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/data/meshes"
+          python3 benchmarks/EndToEndBoolean/end_to_end.py trace "$RUNNER_TEMP/data" "$IDS"
       - name: Pairs and models of the shard (huggingface, outside the repository)
+        if: inputs.trace_ids == ''
         env:
           PAIRS: ${{ inputs.pairs }}
           SHARDS: ${{ inputs.shards }}
@@ -127,12 +139,13 @@ jobs:
           python3 benchmarks/EndToEndBoolean/end_to_end.py plan "$RUNNER_TEMP/data" cases.jsonl --pairs "$PAIRS" --shard "$SHARD" --shards "$SHARDS"
           python3 benchmarks/EndToEndBoolean/end_to_end.py fetch "$RUNNER_TEMP/data" cases.jsonl
       - name: Run (every row is printed to the log)
+        if: inputs.trace_ids == ''
         env:
           TIMEOUT_S: ${{ inputs.timeout_s }}
           SHARD: ${{ matrix.shard }}
         run: python3 benchmarks/EndToEndBoolean/end_to_end.py run "$RUNNER_TEMP/data" cases.jsonl "rows-$SHARD.jsonl" --timeout "$TIMEOUT_S" --meshfix "$MESHFIX_BIN"
       - name: Summary of the shard
-        if: always()
+        if: always() && inputs.trace_ids == ''
         env:
           SHARD: ${{ matrix.shard }}
         run: python3 benchmarks/EndToEndBoolean/end_to_end.py summary "rows-$SHARD.jsonl" | tee -a "$GITHUB_STEP_SUMMARY"
