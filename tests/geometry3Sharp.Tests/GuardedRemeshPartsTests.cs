@@ -261,6 +261,100 @@ namespace geometry3Sharp.Tests
             Assert.InRange(boxTriangles(on), boxTriangles(off) - 10, boxTriangles(off) + 10);
         }
 
+        // a split beside a shared vertex: the new vertex is of the part of the other end
+        [Fact]
+        public void SplitOfAnEdgeAtASharedVertex_GivesThePartOfTheOtherEnd()
+        {
+            var m = new DMesh3();
+            int shared = m.AppendVertex(Vector3d.Zero);
+            for (int side = -1; side <= 1; side += 2) {
+                int a = m.AppendVertex(new Vector3d(side, 0, 0)), b = m.AppendVertex(new Vector3d(side, 1, 0)), c = m.AppendVertex(new Vector3d(side, 0, 1));
+                m.AppendTriangle(shared, a, b); m.AppendTriangle(shared, b, c); m.AppendTriangle(shared, c, a); m.AppendTriangle(a, c, b);
+            }
+            var r = new Remesher(m) { EnableCollapses = false, EnableFlips = false, EnableSmoothing = false, PartEdgeLength = new[] { 0.3, 0.3 } };
+            r.PartOfVertex = new[] { -1, 0, 0, 0, 1, 1, 1 };
+            r.SetTargetEdgeLength(0.3);
+            for (int k = 0; k < 3; ++k) r.BasicRemeshPass();
+            Assert.True(m.VertexCount > 30);
+            foreach (int v in m.VertexIndices())
+                Assert.Equal(v == shared ? -1 : m.GetVertex(v).x < 0 ? 0 : 1, r.PartOfVertex[v]);
+        }
+
+        // every vertex of the tetrahedron in the middle is shared with the one on that corner: nothing of the result can be told to be it, so it is not checked
+        [Fact]
+        public void PartWithoutAVertexOfItsOwn_IsNotReported()
+        {
+            var m = new DMesh3();
+            Vector3d[] p = { new Vector3d(1, 1, 1), new Vector3d(-1, -1, 1), new Vector3d(-1, 1, -1), new Vector3d(1, -1, -1) };
+            foreach (Vector3d q in p) m.AppendVertex(q);
+            void tet(int a, int b, int c, int d) { m.AppendTriangle(a, c, b); m.AppendTriangle(a, b, d); m.AppendTriangle(b, c, d); m.AppendTriangle(c, a, d); }
+            tet(0, 1, 2, 3);
+            for (int k = 0; k < 4; ++k) {
+                var n = Enumerable.Range(0, 4).Select(j => j == k ? k : m.AppendVertex(2 * p[k] - p[j])).ToArray();
+                tet(n[1], n[0], n[2], n[3]);
+            }
+            Assert.True(m.IsClosed());
+            Remesh(m, 0.8, true, out GuardedRemeshReport report);
+            Assert.Equal(0, report.CollapsedParts);
+            Assert.Equal(0, report.PartRedoRounds);
+        }
+
+        // a sheet with two sides is closed and has no volume: what is computed is rounding noise, whose sign and size depend on the rotation. It is no part that
+        // can lose half its volume
+        [Theory]
+        [InlineData(0, 0)]
+        [InlineData(17, 0)]
+        [InlineData(33, 0)]
+        [InlineData(71, 0)]
+        [InlineData(33, 1e9)]         // (measured from the origin, the noise is above the threshold there)
+        public void SheetWithTwoSides_IsNoPart_InAnyRotation(double degrees, double offset)
+        {
+            DMesh3 input = new GridBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(1, 1, 1)), EdgeVertices = 6 }.Generate().MakeDMesh();
+            new MergeCoincidentEdges(input).Apply();
+            DMesh3 sheet = Ball(1, 12);
+            var turn = new Quaterniond(new Vector3d(1, 2, 3).Normalized, degrees);
+            foreach (int v in sheet.VertexIndices()) {
+                Vector3d q = sheet.GetVertex(v);
+                sheet.SetVertex(v, turn * new Vector3d(q.x, q.y, 0) + new Vector3d(5, 1, 2));
+            }
+            new MeshEditor(input).AppendMesh(sheet);
+            MeshTransforms.Translate(input, new Vector3d(offset, -offset, offset));
+            DMesh3 off = Remesh(input, 0.4, false, out _), on = Remesh(input, 0.4, true, out GuardedRemeshReport report);
+            Assert.Equal(0, report.CollapsedParts);
+            Assert.Equal(0, report.PartRedoRounds);
+            Assert.Equal("", Invariance.Difference(off, on));
+        }
+
+        // the first finer run separates two parts that crossed and is taken; the next one, in which they cross again, is not (compared with the result that is
+        // kept, not with the first one)
+        [Fact]
+        public void CrossingThatAFinerRunRemoved_DoesNotComeBack()
+        {
+            DMesh3 input = BoxAndBall(), second = Ball(BallRadius, 6);
+            MeshTransforms.Translate(second, new Vector3d(-3, 0, 0));
+            new MeshEditor(input).AppendMesh(second);
+            foreach (double x in new[] { 0, 1.4 }) {
+                DMesh3 b = Ball(1, 6);
+                MeshTransforms.Translate(b, new Vector3d(x, 0, 9));
+                new MeshEditor(input).AppendMesh(b);
+            }
+            Assert.True(MeshRepairMetrics.SelfIntersections(input) > 0);
+            int runs = 0;
+            DMesh3 on = RunWithHook(input, (r, k) => {
+                runs = k;
+                if (k > 1) return;
+                foreach (int v in r.Mesh.VertexIndices()) {
+                    Vector3d q = r.Mesh.GetVertex(v);
+                    if (q.z > 5 && r.PartOfVertex[v] == 4) r.Mesh.SetVertex(v, q + new Vector3d(0.6, 0, 0));
+                    if (q.x < -2) r.Mesh.SetVertex(v, new Vector3d(-3, 0, 0) + 0.5 * (q - new Vector3d(-3, 0, 0)));     // (still collapsed, so there is a next round)
+                }
+            }, out GuardedRemeshReport report);
+            Assert.True(runs > 1);
+            Assert.Equal(1, report.PartRedoRounds);
+            Assert.Equal(1, report.CollapsedParts);
+            Assert.Equal(0, MeshRepairMetrics.SelfIntersections(on));
+        }
+
         // two small balls collapse, a large one does not; the finer run keeps both but shrinks the large one below half its volume,
         // by less than the distance that alone would make it a worse result
         [Fact]

@@ -105,6 +105,9 @@ namespace g3
             readonly int[] partOfVertex;
             readonly List<double> volume = new List<double>(), radius = new List<double>(), finest = new List<double>();
 
+            // false: all its vertices belong to other parts too, so nothing of a result can be told to be this part (not checked)
+            readonly bool[] hasVertices;
+
             public ClosedParts(DMesh3 input)
             {
                 partOfVertex = new int[input.MaxVertexID];
@@ -115,8 +118,11 @@ namespace g3
                 components.FindConnectedT();
                 foreach (MeshConnectedComponents.Component c in components.Components) {
                     int part = volume.Count;
-                    Vector2d va = MeshMeasurements.VolumeArea(input, c.Indices, input.GetVertex);
-                    if (!(closed(input, c.Indices) && Math.Abs(va.x) > 0 && va.y > 0))
+                    // (measured from a vertex of the part: far from the origin the rounding would grow with the distance. A part without volume, eg a sheet
+                    // with two sides, has only rounding noise left, whose sign and size depend on the rotation: the threshold of ComponentSigns)
+                    Vector3d origin = input.GetVertex(input.GetTriangle(c.Indices[0]).a);
+                    Vector2d va = MeshMeasurements.VolumeArea(input, c.Indices, v => input.GetVertex(v) - origin);
+                    if (!(closed(input, c.Indices) && Math.Abs(va.x) > 1e-9 * va.y * Math.Sqrt(va.y)))
                         part = Several;
                     foreach (int t in c.Indices) {
                         Index3i v = input.GetTriangle(t);
@@ -130,8 +136,11 @@ namespace g3
                     // (an equilateral triangle of edge length e has the area sqrt(3) / 4 e^2)
                     finest.Add(Math.Sqrt(4 / Math.Sqrt(3) * va.y / Math.Max(MinPartTriangles, (double)MaxPartGrowth * c.Indices.Length)));
                 }
-                for (int i = 0; i < partOfVertex.Length; ++i)
+                hasVertices = new bool[volume.Count];
+                for (int i = 0; i < partOfVertex.Length; ++i) {
                     partOfVertex[i] = Math.Max(partOfVertex[i], None);
+                    if (partOfVertex[i] >= 0) hasVertices[partOfVertex[i]] = true;
+                }
             }
 
             public int Count => volume.Count;
@@ -178,7 +187,7 @@ namespace g3
                         kept[part] += MeshMeasurements.VolumeArea(result, c.Indices, result.GetVertex).x;
                 }
                 for (int i = 0; i < Count; ++i)
-                    if (!(kept[i] / volume[i] >= MinPartVolumeShare))
+                    if (hasVertices[i] && !(kept[i] / volume[i] >= MinPartVolumeShare))
                         bad.Add(i);
                 return bad;
             }
