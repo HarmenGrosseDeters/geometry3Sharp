@@ -152,7 +152,7 @@ namespace geometry3Sharp.Tests
                 return w;
             };
             long w0 = work(input, 0.8, false);
-            Assert.Equal(47729L, w0);       // (pinned: the exact pair tests of the edge operations of the guarded rerun; a change of the count is a change of the budget scale)
+            Assert.Equal(16056L, w0);       // (pinned: the exact pair tests of the edge operations of the guarded rerun; a change of the count is a change of the budget scale. 47729 before #3329: the folded tube drifted and its edge operations met more neighbours)
             Assert.Equal(w0, work(input, 0.8, false));
             Assert.Equal(w0, work(input, 0.8, true));
             foreach (Similarity s in Similarity.All())
