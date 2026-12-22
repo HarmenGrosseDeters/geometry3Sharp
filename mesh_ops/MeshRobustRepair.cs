@@ -3692,7 +3692,7 @@ namespace gs
             // the other, and that rule fills both; a flat part encloses nothing by it either)
             int thin = 0;
             double thinArea = 0;
-            if (nonzero == false && cells == false)
+            if (nonzero == false)
                 m = DropThinComponents(m, out thin, out thinArea, ZeroVolumeUlpsLog, ZeroVolumeProvenance ? () => provenance_positions(input) : (Func<HashSet<Vector3d>>)null);
             bool closed = cells || ExactMeshBoolean.IsWindingClosed(m);
             add_phase("exact.closed", timer.ElapsedMilliseconds); timer.Restart();

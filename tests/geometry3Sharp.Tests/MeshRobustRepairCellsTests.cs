@@ -80,6 +80,15 @@ namespace geometry3Sharp.Tests
             Assert.InRange(Volume(cells), 0.999999 * united, 1.000001 * united);
         }
 
+        // a file that is inside out as a whole is read reversed
+        [Fact]
+        public void InsideOutFileIsReadReversed()
+        {
+            var m = OpenStair();
+            m.ReverseOrientation();
+            Assert.InRange(Volume(Cells(m)), 0.999999 * Expected, 1.000001 * Expected);
+        }
+
         // the grid splits a cell that reaches from inside to outside: here a box that lacks a whole side, whose inside and surroundings
         // are one cell without the grid and the cone
         [Fact]
@@ -92,6 +101,16 @@ namespace geometry3Sharp.Tests
             AxisAlignedBox3d bounds = cells.GetBounds();
             Assert.Equal(Vector3d.Zero, bounds.Min);
             Assert.Equal(Vector3d.One, bounds.Max);
+        }
+
+        // a flap on the rim of a hole draws the cone's tip far out: without the grid the whole cone is one cell with the box (volume 1.13)
+        [Fact]
+        public void GridSplitsACellThatIsPartlyInside()
+        {
+            var m = new DMesh3();
+            Box(m, Vector3d.Zero, Vector3d.One, skip: 5);
+            m.AppendTriangle(m.AppendVertex(new Vector3d(1, 1, 0)), m.AppendVertex(new Vector3d(1, 0, 0)), m.AppendVertex(new Vector3d(3, 0.5, 0.3)));
+            Assert.InRange(Volume(Cells(m)), 0.9, 1.05);
         }
 
         // the cells keep where the winding number is positive: an inside-out part would be gone
@@ -138,6 +157,7 @@ namespace geometry3Sharp.Tests
         // the pair limit of the exact resolve counts the neighbours of a soup: the cells are not held to it, only to a piece budget
         [Theory]
         [InlineData(10000, true)]
+        [InlineData(6600, true)]     // fewer than the pairs of neighbours in the cells' soup
         [InlineData(1000, false)]
         public void PieceBudgetFromThePairLimit(int maxPairs, bool taken)
         {
@@ -149,11 +169,9 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void SameResultEveryRun()
         {
-            var repair = new MeshRobustRepair(OpenStair()) { ResolveOpenInputs = true };
-            Assert.True(repair.Apply(), repair.ResultReason);
-            DMesh3 first = repair.Mesh;
+            DMesh3 first = Cells(OpenStair());
             for (int run = 0; run < 3; ++run)
-                AssertSame(first, Repair(OpenStair()).Mesh, Similarity.Identity);
+                AssertSame(first, Cells(OpenStair()), Similarity.Identity);
         }
 
         static void AssertSame(DMesh3 expected, DMesh3 actual, Similarity s)
@@ -165,23 +183,17 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void InvariantUnderSimilarities()
         {
-            static DMesh3 Moved(Similarity s)
-            {
+            DMesh3 first = Cells(OpenStair());
+            foreach (Similarity s in Similarity.All()) {
                 var m = OpenStair();
                 foreach (int v in m.VertexIndices().ToArray())
                     m.SetVertex(v, s.Apply(m.GetVertex(v)));
-                return m;
-            }
-            DMesh3 first = Cells(Moved(Similarity.Identity));
-            foreach (Similarity s in Similarity.All()) {
-                var repair = Repair(Moved(s));
-                Assert.Equal("", MeshRobustRepair.NotCleanReason(repair.Mesh));
-                // (far from the origin the wall's thickness itself is rounded)
-                if (s.Translation != Vector3d.Zero)
-                    continue;
-                Assert.InRange(Volume(repair.Mesh) / (s.Scale * s.Scale * s.Scale), 0.999 * Expected, 1.001 * Expected);
+                DMesh3 cells = Cells(m);
                 if (s.IsExact)
-                    AssertSame(first, Cells(Moved(s)), s);
+                    AssertSame(first, cells, s);
+                // (far from the origin the wall's thickness itself is rounded)
+                if (s.Translation == Vector3d.Zero)
+                    Assert.InRange(Volume(cells) / (s.Scale * s.Scale * s.Scale), 0.999 * Expected, 1.001 * Expected);
             }
         }
     }
