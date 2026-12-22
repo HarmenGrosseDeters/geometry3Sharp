@@ -231,6 +231,13 @@ namespace geometry3Sharp.Tests
             m.Copy(closed);
             m.SetVertex(capVertex, m.GetVertex(capVertex - 1));
             Assert.False(close.IsAcceptable(before));
+
+            // a new two-sided triangle: closed, so only the overlap tells
+            m.Copy(closed);
+            int a = m.AppendVertex(new Vector3d(5, 0, 0)), b = m.AppendVertex(new Vector3d(6, 0, 0)), c = m.AppendVertex(new Vector3d(5, 0, 1));
+            m.AppendTriangle(a, b, c);
+            m.AppendTriangle(a, c, b);
+            Assert.False(close.IsAcceptable(before));
         }
 
         // two triangles that cross each other far from the loop were there before: they do not count against the result
@@ -354,6 +361,79 @@ namespace geometry3Sharp.Tests
             Vector3d v = m.GetVertex(5 * 12);
             m.SetVertex(5 * 12, new Vector3d(v.x, 3.1, v.z));
             AssertStillThrows(m, true, 4);
+        }
+
+        // a vertex of the outline lies on another of its edges: a cap would leave that edge open
+        [Fact]
+        public void CloseStraight_OutlineTouchingItself_Refused()
+        {
+            var section = new[] { new Vector2d(3, 0), new Vector2d(-1.5, 1.5), new Vector2d(-3, 0),
+                new Vector2d(-0.75, -0.75), new Vector2d(-0.75, 1.25), new Vector2d(2, -2) };
+            for (int degrees = 0; degrees < 360; degrees += 2) {
+                var q = new Quaterniond(Vector3d.AxisY, degrees);
+                DMesh3 m = Tube(section, 6, Similarity.Identity);
+                foreach (int vid in m.VertexIndices())
+                    m.SetVertex(vid, q * m.GetVertex(vid));
+                var top = Closure(m, true, 3.8, Similarity.Identity);
+                if (top.CloseStraight())
+                    Assert.Equal(1, new MeshBoundaryLoops(m).Count);
+            }
+        }
+
+        [Theory]
+        [InlineData(-60)]
+        [InlineData(60)]
+        public void CloseStraight_TinyAndHugeScales(int k)
+        {
+            DMesh3 m = Tube(Circle(6), 6, Similarity.Identity);
+            // the top loop turned by half a step, so that no triangle below it lies in the plane of a new wall, and every
+            // other vertex lower than the ring below it
+            for (int i = 6 * 6; i < 7 * 6; ++i) {
+                Vector3d v = new Quaterniond(Vector3d.AxisY, 30) * m.GetVertex(i);
+                m.SetVertex(i, i % 2 == 0 ? v * new Vector3d(1.2, 1, 1.2) - new Vector3d(0, 0.35, 0) : v);
+            }
+            DMesh3 scaled = new DMesh3(m);
+            double f = Math.Pow(2, k);
+            foreach (int vid in m.VertexIndices())
+                scaled.SetVertex(vid, m.GetVertex(vid) * f);
+            Assert.True(Closure(m, true, 3, Similarity.Identity).CloseStraight());
+            var loop = new MeshBoundaryLoops(scaled).Loops.OrderBy(l => scaled.GetVertex(l.Vertices[0]).y).Last();
+            var close = new MeshLoopClosure(scaled, loop) { FlatClosePlane = new Frame3f(new Vector3f(0, (float)(3 * f), 0), Vector3f.AxisY, 1) };
+            Assert.True(close.CloseStraight());
+            Assert.Equal(m.TriangleCount, scaled.TriangleCount);
+            foreach (int vid in m.VertexIndices())
+                Assert.Equal(m.GetVertex(vid) * f, scaled.GetVertex(vid));
+        }
+
+        [Fact]
+        public void CloseStraight_NaNPlane_Refused()
+        {
+            DMesh3 m = Tube(Circle(12), 6, Similarity.Identity);
+            var close = Closure(m, false, double.NaN, Similarity.Identity);
+            DMesh3 before = new DMesh3(m);
+            Assert.False(close.CloseStraight());
+            Assert.Equal("", Invariance.Difference(before, m));
+        }
+
+        // the same fold, turned: rounding takes the two triangles out of one plane, so the overlap test alone misses it
+        [Fact]
+        public void CloseStraight_TurnedFold_Refused()
+        {
+            var random = new Random(1);
+            for (int k = 0; k < 100; ++k) {
+                var q = new Quaterniond(new Vector3d(random.NextDouble() - .5, random.NextDouble() - .5, random.NextDouble() - .5).Normalized,
+                    random.NextDouble() * 360);
+                DMesh3 m = Tube(Circle(12), 6, Similarity.Identity);
+                Vector3d v = m.GetVertex(5 * 12);
+                m.SetVertex(5 * 12, new Vector3d(v.x, 3.5, v.z));
+                foreach (int vid in m.VertexIndices())
+                    m.SetVertex(vid, q * m.GetVertex(vid));
+                var top = new MeshBoundaryLoops(m).Loops.Single(l => l.Vertices.Contains(6 * 12));
+                var close = new MeshLoopClosure(m, top) {
+                    FlatClosePlane = new Frame3f((Vector3f)(q * new Vector3d(0, 5, 0)), (Vector3f)(q * Vector3d.AxisY), 1)
+                };
+                Assert.False(close.CloseStraight());
+            }
         }
     }
 }

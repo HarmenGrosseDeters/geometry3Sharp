@@ -309,7 +309,7 @@ namespace g3
             n.Normalize();
             Vector3d origin = (Vector3d)FlatClosePlane.Origin;
 
-            double side = Math.Sign((Mesh.GetVertex(loop[0]) - origin).Dot(n));
+            double side = (Mesh.GetVertex(loop[0]) - origin).Dot(n) > 0 ? 1 : -1;     // NaN is refused below
             double eps = 1e-6 * Mesh.GetBounds().DiagonalLength;
             foreach (int vid in Mesh.VertexIndices()) {
                 if (!(side * (Mesh.GetVertex(vid) - origin).Dot(n) > eps))
@@ -327,7 +327,7 @@ namespace g3
                 Vector3d c = Mesh.GetVertex(IndexUtil.find_tri_other_vtx(a, b, Mesh.GetTriangle(Mesh.GetEdgeT(eid).a)));
                 Vector3d wall = (pb - pa).Cross(n);
                 double height = Math.Max(side * (pa - origin).Dot(n), side * (pb - origin).Dot(n));
-                if (!(wall.Length > eps) || (Math.Abs((c - pa).Dot(wall.Normalized)) <= eps && side * (c - origin).Dot(n) < height))
+                if (Math.Abs((c - pa).Dot(wall)) <= eps * wall.Length && side * (c - origin).Dot(n) < height)
                     return false;
             }
 
@@ -351,7 +351,8 @@ namespace g3
 
 
         // triangles between the vertices of the new loop, which lies in the plane with normal n, oriented to match the
-        // walls. Returns null when the outline cannot be triangulated as given (it crosses or touches itself)
+        // walls. Returns null when the outline cannot be triangulated as given (it crosses or touches itself, or an edge of
+        // the loop would stay open)
         int[] fill_outline(int[] vertices, Vector3d n)
         {
             Vector3d u = Vector3d.Zero, v = Vector3d.Zero;
@@ -395,6 +396,11 @@ namespace g3
                     return null;
                 added.Add(tid);
             }
+            // a vertex on another edge of the outline splits that edge, which the cap then leaves open
+            for (int i = 0; i < vertices.Length; ++i) {
+                if (Mesh.IsBoundaryEdge(Mesh.FindEdge(vertices[i], vertices[(i + 1) % vertices.Length])))
+                    return null;
+            }
             return added.ToArray();
         }
 
@@ -402,14 +408,12 @@ namespace g3
 
         bool is_clean(int[] walls, int[] cap, Vector3d n, double eps)
         {
-            double orientation = 0;
             foreach (int tid in cap) {
                 Triangle3d t = new Triangle3d();
                 Mesh.GetTriVertices(tid, ref t.V0, ref t.V1, ref t.V2);
                 double a = (t.V1 - t.V0).Cross(t.V2 - t.V0).Dot(n);
-                if (!(Math.Abs(a) > eps * eps) || a * orientation < 0)
+                if (!(Math.Abs(a) > eps * eps))
                     return false;
-                orientation = a;
             }
 
             // only walls can cross: the cap lies in the plane, and the rest of the mesh is strictly on one side of it
