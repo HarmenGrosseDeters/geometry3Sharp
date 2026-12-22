@@ -46,7 +46,7 @@ jobs:
           G_FULL_REASON: ${{ inputs.full_reason }}
           G_MODELS: '100'
           G_SHARDS: '2'
-          G_SEC_PER_CASE: '20'
+          G_SEC_PER_CASE: '30'
           GH_TOKEN: ${{ github.token }}
         run: python3 -I tools/dispatch_guard.py
 
@@ -71,10 +71,11 @@ jobs:
           dotnet build benchmarks/TetMeshBenchmark -c Release
           mkdir -p out
           TB=benchmarks/TetMeshBenchmark/bin/Release/net10.0/TetMeshBenchmark.dll
-          { dotnet $TB honest slab; dotnet $TB honest cube; } | tee out/canary-${{ matrix.shard }}.csv
+          { dotnet $TB honest slab; dotnet $TB honest cube; dotnet $TB honest slab slabdefault default; } | tee out/canary-${{ matrix.shard }}.csv
           python3 -I - <<'PY'
-          a, b = [l.split(',') for l in open('out/canary-${{ matrix.shard }}.csv').read().split()]
+          a, b, c = [l.split(',') for l in open('out/canary-${{ matrix.shard }}.csv').read().split()]
           assert abs(float(a[8]) - 0.40776) < 1e-3 and abs(float(a[10]) - 0.408) < 0.05 and float(b[8]) < 0.05, (a, b)
+          assert a[18] == 'Same' and b[18] == 'Same' and float(c[16]) <= 0.05 and c[20] in '12' and c[1] == 'Success', (a, b, c)
           PY
       - name: Run
         run: |
@@ -84,7 +85,7 @@ jobs:
             k=$idx; idx=$((idx + 1)); [ $((k % 2)) -eq ${{ matrix.shard }} ] || continue
             f="$RUNNER_TEMP/$id.stl"
             curl -fsS -L --retry 4 --retry-all-errors -m 600 -o "$f" "https://huggingface.co/datasets/Thingi10K/Thingi10K/resolve/main/raw_meshes/$id.stl" || { echo "-,$id,MISSING_MESH" | tee -a out/rows.csv; continue; }
-            for a in "40 600" "100 2400" "200 5000"; do
+            for a in "40 600" "100 2400" "200 5000" "default"; do
               set -- $a
               row=$(timeout -k 5 120 dotnet $TB honest "$f" "$id" $1 $2 2>/dev/null | grep "^$id," | tail -n 1)
               echo "$1:$2,${row:-$id,NO_ROW}" | tee -a out/rows.csv
