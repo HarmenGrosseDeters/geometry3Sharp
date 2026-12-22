@@ -251,7 +251,7 @@ namespace g3
                 Index3i tri = Mesh.GetTriangle(t);
                 Vector3d a = InFrame(Mesh.GetVertex(tri.a)), b = InFrame(Mesh.GetVertex(tri.b)), c = InFrame(Mesh.GetVertex(tri.c));
                 double longest = Math.Max(Len(tri.a, tri.b), Math.Max(Len(tri.b, tri.c), Len(tri.c, tri.a)));
-                if ((b - a).Cross(c - a).Length <= thin * longest) { hasThin = true; for (int k = 0; k < 2; ++k) { kind[tri[k]] = 1; flat[tri[k]] = false; } }
+                if ((b - a).Cross(c - a).Length <= thin * longest) { hasThin = true; for (int k = 0; k < 3; ++k) { kind[tri[k]] = 1; flat[tri[k]] = false; } }
             }
             head = new int[2 * me]; for (int i = 0; i < head.Length; ++i) head[i] = -1;
             ungrouped = new byte[head.Length];
