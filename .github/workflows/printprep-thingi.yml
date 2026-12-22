@@ -236,11 +236,13 @@ jobs:
           python-version: '3.12'
       - name: Install the tools (packages only)
         run: |
-          python3 -m pip install -q numpy pillow scipy networkx pymeshfix pymeshlab pytetwild trimesh
+          python3 -m pip install -q numpy pillow scipy networkx pymeshfix pymeshlab pytetwild pyvista trimesh
           sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends prusa-slicer libopengl0 libgl1 > /dev/null
           dotnet build demos/PrintPrep/src/PrintPrep.Cli/PrintPrep.Cli.csproj -c Release
           { git rev-parse HEAD; nproc; grep -m1 'model name' /proc/cpuinfo; dotnet --version
             python3 -m pip list --format=freeze | grep -iE '^(numpy|pymeshfix|pymeshlab|pytetwild|trimesh)=='; dpkg-query -W prusa-slicer; } | tee "$RUNNER_TEMP/env.txt"
+      - name: Options of the wrap filter (its documentation, for the log)
+        run: python3 -c "import pymeshlab; pymeshlab.print_filter_parameter_list('generate_alpha_wrap'); pymeshlab.print_filter_parameter_list('meshing_close_holes')" || true
       - name: Fetch the meshes (Hugging Face, outside repository, never uploaded)
         env:
           IDS: ${{ inputs.ids }}

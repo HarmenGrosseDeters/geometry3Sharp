@@ -24,7 +24,7 @@ import zipfile
 OURS = {"printprep repair": "repair", "printprep wrap": "wrap", "printprep prepare": "prepare"}
 # what the two test cubes have to give, or the run is invalid: the repair closes the missing side, which the judge calls a large cap
 CANARY = {("broken cube", "printprep repair"): "large_cap"}
-OTHERS = ["meshfix", "meshfix all parts", "meshlab", "cgal wrap (meshlab)", "ftetwild", "trimesh"]
+OTHERS = ["meshfix", "meshfix all parts", "meshfix from file", "meshlab", "cgal wrap (meshlab)", "ftetwild", "trimesh"]
 SLICER = "prusaslicer"
 WALL_MM = 0.4
 WRAP_MM = (0.25, 0.21)     # alpha and offset: the same as PrintPrep's first skin
@@ -81,6 +81,19 @@ def boundary_of_tets(v, t):
     return v[used], index.reshape(-1, 3)
 
 
+def wrap(pymeshlab, ms, alpha, offset):
+    """CGAL's alpha wrap; alpha and offset are shares of the diagonal. The names of the options differ between the releases."""
+    share, percent = float, lambda x: pymeshlab.PercentageValue(100 * x)
+    for names in (("alpha_fraction", "offset_fraction"), ("alpha", "offset")):
+        for value in (percent, share):
+            try:
+                ms.apply_filter("generate_alpha_wrap", **dict(zip(names, (value(alpha), value(offset)))))
+                return
+            except pymeshlab.PyMeshLabException:
+                pass
+    raise ValueError("no known options")
+
+
 # --- the tools ------------------------------------------------------------------------------------------------------------------------------
 
 def tool(name, source, target):
@@ -88,6 +101,14 @@ def tool(name, source, target):
     v, f = read_obj(source)
     if name.startswith("meshfix"):
         import pymeshfix
+        if name == "meshfix from file":     # the cross-check of the call with arrays: the same file as MeshFix reads it itself
+            stl = target + ".in.stl"
+            write_stl(stl, v, f)
+            start = time.perf_counter()
+            pymeshfix.clean_from_file(stl, target + ".stl")
+            seconds = time.perf_counter() - start
+            print("ROW " + json.dumps({"ok": os.path.exists(target + ".stl"), "seconds": seconds}))
+            return
         start = time.perf_counter()
         rv, rf = pymeshfix.clean_from_arrays(v, f, remove_smallest_components=name == "meshfix")
     elif name in ("meshlab", "cgal wrap (meshlab)"):
@@ -102,7 +123,8 @@ def tool(name, source, target):
                 ms.apply_filter(step, **options)
         else:
             diagonal, unit = float(((v.max(0) - v.min(0)) ** 2).sum() ** 0.5), 1 / mm_per_unit(v)
-            ms.apply_filter("generate_alpha_wrap", alpha_fraction=WRAP_MM[0] * unit / diagonal, offset_fraction=WRAP_MM[1] * unit / diagonal)
+            alpha, offset = (w * unit / diagonal for w in WRAP_MM)
+            wrap(pymeshlab, ms, alpha, offset)
         rv, rf = ms.current_mesh().vertex_matrix(), ms.current_mesh().face_matrix()
     elif name == "ftetwild":
         import pytetwild
@@ -289,8 +311,9 @@ def run(a):
             with open(source) as s:
                 triangles = sum(line.startswith("f ") for line in s)
             for name in tools:
-                if os.path.exists(result):
-                    os.remove(result)
+                for old in (result, result + ".stl"):
+                    if os.path.exists(old):
+                        os.remove(old)
                 if name == SLICER:
                     row = slicer(source, folder, a.timeout)
                 else:
@@ -300,8 +323,8 @@ def run(a):
                         # judged inside, at the size and place it was brought to
                         row["reason"] = row.get("reason") or ("" if row["ok"] else "refused")
                         row["scaled"] = "Scaled up" in message
-                    elif row["ok"] and os.path.exists(result):
-                        judged = timed([a.cli, "compare", "judge", source, result], 900)
+                    elif row["ok"] and (written := next((p for p in (result, result + ".stl") if os.path.exists(p)), None)):
+                        judged = timed([a.cli, "compare", "judge", source, written], 900)
                         row.update({k: judged[k] for k in ("Reason", "NotClean", "Triangles", "Kept", "KeptFine", "VisibleKept", "NearInput", "ThinArea") if k in judged})
                         row["reason"] = row.pop("Reason", "not judged")
                     else:
