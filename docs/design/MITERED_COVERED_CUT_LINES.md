@@ -87,8 +87,10 @@ A tolerance is not allowed at these places. Faces that are coplanar only up to r
 
 ## 6. What the code does
 
-- **Switch.** One boolean, no second attempt. The covers are used where the mean of `h^3` over the polyhedra is at least `25^3` (`MeshMiteredOffset.MinBoxOverlaps`). For one polyhedron, `h` is the largest number so that `h` others meet it (by their boxes) and meet at least `h` others themselves. It is known before the arrangement is built, and `2^k` frames give the same number.
-  Below the limit the complete arrangement runs as before, bit for bit. The first design counted the crossings of a first run and started again; that costs the memory of the first run.
+- **Switch.** One boolean, no second attempt. The covers are used where two counts are large enough. The first is the mean of `h^3` over the polyhedra: at least `25^3` (`MeshMiteredOffset.MinBoxOverlaps`). For one polyhedron, `h` is the largest number so that `h` others meet it (by their boxes) and meet at least `h` others themselves. It is known before the arrangement is built, and `2^k` frames give the same number.
+  Below the limit the complete arrangement runs as before, bit for bit.
+- **Second count.** Boxes overlap far more often than triangles meet on narrow triangles around an axis. So the arrangement counts the pairs `m` of each triangle and adds `m (m - 1) / 2`, the most crossings that `m` lines can have. This sum per pair has to be at least 10 (`MinCrossings`). A pair costs the same whether its line is covered or not; the saving comes from the pieces, so from the crossings.
+  Modelled parts with 4 to 7 crossings per pair gain nothing or lose up to a factor of 2, those with 54 and 92 win by a factor of 3 to 5. Below the limit all lines are cut: only the triangles inside one cover stay out. The first design counted the crossings of a first run and started again; that costs the memory of the first run.
 - **Which polyhedra cover.** Those that are closed by their vertex ids. A cell of the bisector caps is built from parts with their own vertices; each part is open, and its planes alone bound a larger region.
 - **A polyhedron not shown positive** (the `nonPositivePolyhedron` flag): only polyhedra that are star-shaped from their vertex centroid cover, and only if their box meets the box of no other polyhedron that is not. Outside that box the winding number of the other one is 0.
 - **`M` is not used as a cover.** Its parts inside the polyhedra are left out like all others.

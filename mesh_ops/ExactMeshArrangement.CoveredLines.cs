@@ -75,6 +75,15 @@ namespace g3
             public int[] LastOut = new int[0];
         }
 
+        // a component that can have a point: strictly inside all its planes (exact), or on one of the planes Near that pass by the point. Side: the exact side to these, where known
+        internal struct CoverAtPoint
+        {
+            public int Component;
+            public bool Strict;
+            public int[] Near;
+            public sbyte[] Side;
+        }
+
         // four integers, a plane (A, B, C, D) or a point (X, Y, Z, W), for the signs of A X + B Y + C Z - D W: first as double words with a certified error, and as limbs
         // where these cannot decide. Many planes pass nearer to a point than its approximation can tell (the outer planes of the pieces along a flat or
         // slightly bent face), so the signs after the first filter are the main cost here (#2363)
@@ -83,6 +92,7 @@ namespace g3
             public readonly ExactPoint3 Point;      // (of a point)
             public Vector3d Hi, Lo;                 // (of a point: its input coordinates as double words, and a bound of their errors; near_side)
             public double Err;
+            public List<CoverAtPoint> Covers;       // (of a point: covers_at_point, when first needed)
             readonly BigInteger v0, v1, v2, v3;
             readonly DoubleWord w0, w1, w2, w3;
             PreparedLimbs limbs;        // (when first needed: whoever stores it, the same value)
@@ -395,6 +405,31 @@ namespace g3
                 facetOrder[next[coverEntry[u - coverFirst]]++] = u;
             facetApprox = new double[12 * facetOrder.Length];
             gParallel.ForRange(facetOrder.Length, (f) => Array.Copy(Triangles[facetOrder[f]].PlaneApprox, 4, facetApprox, 12 * f, 12));
+        }
+
+        /// <summary>
+        /// The covers are asked only where a pair of triangles brings at least this many crossings of cut lines (0: always). A pair costs the same whether its line is covered or not;
+        /// what the covers save are the pieces, and these come from the crossings. Many narrow triangles around an axis are in many pairs with boxes that overlap, but few of their
+        /// lines cross
+        /// </summary>
+        internal double CoverMinCrossings;
+        /// <summary> of the last Compute with covers: the crossings per pair (covers_pay), and whether the covers were asked </summary>
+        internal double CoverCrossings;
+        internal bool UsedCovers { get { return has_covers; } }
+
+        // m lines in a triangle cross in at most m (m - 1) / 2 points. The sum of these over all triangles, per pair
+        bool covers_pay(List<long> pairs)
+        {
+            var count = new int[Triangles.Count];
+            foreach (long pr in pairs) {
+                ++count[(int)(pr >> 32)];
+                ++count[(int)(pr & 0xFFFFFFFF)];
+            }
+            double sum = 0;
+            foreach (int m in count)
+                sum += 0.5 * m * (m - 1.0);
+            CoverCrossings = sum / Math.Max(1, pairs.Count);
+            return CoverCrossings >= CoverMinCrossings;
         }
 
         // the triangles with all three corners certainly strictly inside one cover (a kernel is convex, so the whole triangle is): no part of them is on the result's
@@ -939,21 +974,54 @@ namespace g3
         bool covered_point(int id, int x, int y, out int component)
         {
             component = -1;
-            CoverScratch s = coverScratch ?? (coverScratch = new CoverScratch());
-            AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
-            contain_point(ref box, id);
             FourWords loaded = null;
-            s.PointHits.Clear();
-            coverTree.Query(box, s.PointHits);
-            // (first the planes of the component, most are far; the facets only of those that pass near the point. The planes of x and y have it: no exact sign for these)
-            int planeX = CanonicalPlane(4 * (x < 0 ? ~x : x)), planeY = CanonicalPlane(4 * y);
-            if (s.PointHits.Count == 0)
-                return false;
             load_end(id, ref loaded);
+            int planeX = CanonicalPlane(4 * (x < 0 ? ~x : x)), planeY = CanonicalPlane(4 * y);
+            if (loaded.Covers == null)
+                loaded.Covers = covers_at_point(id, planeX, planeY, ref loaded);
             Vector3d a = approx[id];
             double e = approxErr[id];
+            foreach (CoverAtPoint p in loaded.Covers) {
+                component = p.Component;
+                for (int i = 0; i < p.Near.Length; ++i) {
+                    int k = p.Near[i], side = p.Side[i];
+                    if (side != 0 && side != Unknown)
+                        continue;
+                    bool inX = coverPlane[k] == planeX, inY = coverPlane[k] == planeY;
+                    if (inX && inY && component >= triComponent[y])
+                        continue;           // (on_facet)
+                    if (inX || inY)
+                        side = 0;
+                    for (int f = planeStart[k]; f < planeStart[k + 1] && (side == 0 || side == Unknown); ++f) {
+                        int u = facetOrder[f];
+                        // (the exact side only where it matters: for a facet triangle that can have the point)
+                        if (certainly_outside(a, e, f))
+                            continue;
+                        if (side == Unknown)
+                            side = end_side(id, k, ref loaded);
+                        if (side == 0 && on_facet_triangle(id, u, ref loaded) && on_facet(component, u, x, y))
+                            return true;
+                    }
+                    p.Side[i] = (sbyte)side;
+                }
+                if (p.Strict)
+                    return true;
+            }
+            return false;
+        }
+
+        // the components that can have the point id strictly inside or on a facet, in the order of the tree, up to the first that has it strictly inside: the same for all
+        // triangles that meet there, so it is found once for the lines that share the point. planeX, planeY: two planes that have the point
+        [MethodImpl(JitHints.Optimize)]
+        List<CoverAtPoint> covers_at_point(int id, int planeX, int planeY, ref FourWords loaded)
+        {
+            var at = new List<CoverAtPoint>();
+            CoverScratch s = coverScratch;
+            AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
+            contain_point(ref box, id);
+            s.PointHits.Clear();
+            coverTree.Query(box, s.PointHits);
             foreach (int c in s.PointHits) {
-                component = c;
                 bool strict = true, outside = convex[c] && near_side(s.LastOut[c], loaded) == 1;
                 s.Near.Clear();
                 for (int k = coverStart[c]; k < coverStart[c + 1] && outside == false; ++k) {
@@ -966,29 +1034,22 @@ namespace g3
                     else if (side == Unknown)
                         s.Near.Add(k);
                 }
-                if (outside)
+                if (outside || (strict == false && s.Near.Count == 0))
                     continue;
-                foreach (int k in s.Near) {
-                    // (the exact side only where it matters: for a facet triangle that can have the point, or if the point can be strictly inside)
-                    bool inX = coverPlane[k] == planeX, inY = coverPlane[k] == planeY;
-                    int side = inX || inY ? 0 : Unknown;
-                    if (inX == false || inY == false || c < triComponent[y])       // (on_facet)
-                        for (int f = planeStart[k]; f < planeStart[k + 1] && (side == 0 || side == Unknown); ++f) {
-                            int u = facetOrder[f];
-                            if (certainly_outside(a, e, f))
-                                continue;
-                            if (side == Unknown)
-                                side = end_side(id, k, ref loaded);
-                            if (side == 0 && on_facet_triangle(id, u, ref loaded) && on_facet(c, u, x, y))
-                                return true;
-                        }
-                    if (strict)
-                        strict = (side == Unknown ? end_side(id, k, ref loaded) : side) < 0;
+                var sides = new sbyte[s.Near.Count];
+                for (int i = 0; i < sides.Length; ++i) {
+                    int k = s.Near[i];
+                    sides[i] = Unknown;
+                    if (strict) {
+                        sides[i] = (sbyte)(coverPlane[k] == planeX || coverPlane[k] == planeY ? 0 : end_side(id, k, ref loaded));
+                        strict = sides[i] < 0;
+                    }
                 }
+                at.Add(new CoverAtPoint() { Component = c, Strict = strict, Near = s.Near.ToArray(), Side = sides });
                 if (strict)
-                    return true;
+                    break;
             }
-            return false;
+            return at;
         }
 
         // the point id, in the plane of the triangle u of a facet, is inside u or on an edge of it with another triangle of the facet behind. Exact

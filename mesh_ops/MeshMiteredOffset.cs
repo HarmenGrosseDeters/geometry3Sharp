@@ -207,8 +207,13 @@ namespace gs
         /// the polyhedra of the edges and vertices around); 0: always
         /// </summary>
         internal int MinBoxOverlaps = 25;
-        /// <summary> of the last Compute: the mean of h^3 (MinBoxOverlaps), and whether the covered parts were left out </summary>
-        internal double BoxOverlapsCubed;
+        /// <summary>
+        /// and only where the cut lines cross often enough (ExactMeshArrangement.CoverMinCrossings), as counted before the arrangement is built. On modelled parts the covers gain nothing up to
+        /// 7 crossings per pair, and win by a factor of 3 to 5 at 54 and 92. Below the limit all lines are cut; 0: always leave out
+        /// </summary>
+        internal double MinCrossings = 10;
+        /// <summary> of the last Compute: the mean of h^3 (MinBoxOverlaps), the crossings per pair (MinCrossings, where h^3 is enough), and whether the covered parts were left out </summary>
+        internal double BoxOverlapsCubed, Crossings;
         internal bool UsedCoveredLines;
 
         const int MaxOverlapPairs = 20000000;
@@ -1682,6 +1687,7 @@ namespace gs
                 }
                 if (inputChecked) {
                     booleanOp.CoverMesh = combined;
+                    booleanOp.CoverMinCrossings = MinCrossings;
                     booleanOp.CoversMayBeNegative = nonPositivePolyhedron;
                 }
             }
@@ -1702,6 +1708,8 @@ namespace gs
                     CornerTriCounts = cornerTriCounts
                 });
             }
+            Crossings = booleanOp.Arrangement?.CoverCrossings ?? 0;
+            UsedCoveredLines = booleanOp.Arrangement?.UsedCovers ?? false;
             UsedCellGraph = booleanOp.UsedCellGraph;
             BooleanPatches = booleanOp.Patches;
             BooleanPieces = booleanOp.Counts.TryGetValue("pieces", out long bp) ? bp : 0;

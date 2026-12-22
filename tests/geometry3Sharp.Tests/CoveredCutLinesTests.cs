@@ -277,7 +277,7 @@ namespace geometry3Sharp.Tests
                 }
             MeshMiteredOffset first = null;
             for (int run = 0; run < 7; ++run) {
-                var op = new MeshMiteredOffset { Mesh = new DMesh3(m), Mode = MeshMiteredOffset.OffsetModes.DoubleSided, Distance = 0.05, MinBoxOverlaps = 0 };
+                var op = new MeshMiteredOffset { Mesh = new DMesh3(m), Mode = MeshMiteredOffset.OffsetModes.DoubleSided, Distance = 0.05, MinBoxOverlaps = 0, MinCrossings = 0 };
                 Assert.True(op.Compute(), op.Error);
                 first = first ?? op;
                 Assert.Equal(first.BooleanPieces, op.BooleanPieces);
@@ -434,7 +434,7 @@ namespace geometry3Sharp.Tests
 
         static MeshMiteredOffset Offset(DMesh3 m, MeshMiteredOffset.OffsetModes mode, double d, bool covers)
         {
-            var op = new MeshMiteredOffset { Mesh = m, Mode = mode, Distance = d, LeaveOutCoveredLines = covers, MinBoxOverlaps = 0 };
+            var op = new MeshMiteredOffset { Mesh = m, Mode = mode, Distance = d, LeaveOutCoveredLines = covers, MinBoxOverlaps = 0, MinCrossings = 0 };
             op.Compute();
             return op;
         }
@@ -468,6 +468,7 @@ namespace geometry3Sharp.Tests
                 Assert.Equal("", MeshRobustRepair.NotCleanReason(op.Result));
                 if (s.IsExact && s.Scale != 1 && s.IsRotated == false && s.Translation == Vector3d.Zero) {
                     Assert.Equal("", Invariance.Difference(reference.Result, Invariance.MappedBack(op.Result, s)));
+                    Assert.Equal(reference.Crossings, op.Crossings);
                     ++exact;
                 } else
                     Assert.InRange(Invariance.Volume(Invariance.MappedBack(op.Result, s)), volume * (1 - 1e-4), volume * (1 + 1e-4));
@@ -488,7 +489,7 @@ namespace geometry3Sharp.Tests
             // compared before the repair for the rounding, which moves other vertices (by up to 1e-7) in the mesh of either path
             var results = new List<DMesh3>();
             foreach (bool covers in new[] { false, true }) {
-                var op = new MeshMiteredOffset { Mesh = union.Result, Mode = MeshMiteredOffset.OffsetModes.DoubleSided, Distance = 0.02, SafeRounding = false, LeaveOutCoveredLines = covers, MinBoxOverlaps = 0 };
+                var op = new MeshMiteredOffset { Mesh = union.Result, Mode = MeshMiteredOffset.OffsetModes.DoubleSided, Distance = 0.02, SafeRounding = false, LeaveOutCoveredLines = covers, MinBoxOverlaps = 0, MinCrossings = 0 };
                 Assert.True(op.Compute(), op.Error);
                 Assert.True(op.BisectorCapVertexCount > 0);
                 results.Add(op.Result);
@@ -530,13 +531,31 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", Invariance.Difference(Offset(sphere, MeshMiteredOffset.OffsetModes.Outward, 0.02, false).Result, op.Result));
             op = new MeshMiteredOffset { Mesh = Part("bore"), Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = 0.15 };
             Assert.True(op.Compute(), op.Error);
-            Assert.True(op.UsedCoveredLines, $"{op.BoxOverlapsCubed}");
+            Assert.True(op.UsedCoveredLines, $"{op.BoxOverlapsCubed}, {op.Crossings}");
+        }
+
+        // narrow triangles around an axis: many pairs whose boxes overlap, but few of their lines cross. All lines are cut then, from the same pairs
+        [Fact]
+        public void Offset_CoversOnlyWhereTheLinesCrossOften()
+        {
+            DMesh3 cone = Revolved(20, (0, -0.4), (1.4, -0.4), (1.4, 0), (1, 0), (0.05, 2), (0, 2));
+            MeshMiteredOffset complete = Offset(cone, MeshMiteredOffset.OffsetModes.Outward, 0.1, false), covered = Offset(cone, MeshMiteredOffset.OffsetModes.Outward, 0.1, true);
+            Assert.True(covered.UsedCoveredLines);
+            Assert.True(covered.BooleanPieces < complete.BooleanPieces);
+            var op = new MeshMiteredOffset { Mesh = cone, Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = 0.1, MinBoxOverlaps = 0 };
+            for (int run = 0; run < 2; ++run) {
+                Assert.True(op.Compute(), op.Error);
+                Assert.InRange(op.Crossings, 1, 9);
+                Assert.False(op.UsedCoveredLines);
+                Assert.True(op.BooleanPieces > covered.BooleanPieces);
+                AssertSame(complete.Result, op.Result, "cone");
+            }
         }
 
         [Fact]
         public void Offset_ComputeTwice_AndWithTheOtherSetting_OnOneInstance()
         {
-            var op = new MeshMiteredOffset { Mesh = Part("pin"), Mode = MeshMiteredOffset.OffsetModes.Inward, Distance = 0.05, LeaveOutCoveredLines = true, MinBoxOverlaps = 0 };
+            var op = new MeshMiteredOffset { Mesh = Part("pin"), Mode = MeshMiteredOffset.OffsetModes.Inward, Distance = 0.05, LeaveOutCoveredLines = true, MinBoxOverlaps = 0, MinCrossings = 0 };
             Assert.True(op.Compute(), op.Error);
             var first = new DMesh3(op.Result);
             long pieces = op.BooleanPieces;
