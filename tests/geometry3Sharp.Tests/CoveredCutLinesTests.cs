@@ -213,6 +213,51 @@ namespace geometry3Sharp.Tests
             AssertSameSolid(complete.Result, op.Result, "two boxes");
         }
 
+        // a polyhedron that is not convex: a point in front of one of its planes can still be on its top. The box in the L's leg has its top in the L's top, whose outline is left out there
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Union_BoxInTheLegOfAnL_TheTopIsStillOneFace(bool noFilters)
+        {
+            var m = new DMesh3();
+            AppendPrism(m, 0, 2, new Vector2d(1, 1), new Vector2d(1, 4), new Vector2d(0, 4), new Vector2d(0, 0), new Vector2d(4, 0), new Vector2d(4, 1));
+            AppendBox(m, new Vector3d(2, 0.25, 1), new Vector3d(3, 0.75, 2), Quaterniond.Identity);
+            ExactMeshBoolean complete = Union(m, false, noFilters), covered = Union(m, true, noFilters);
+            AssertSameSolid(complete.Result, covered.Result, "L");
+            Assert.Equal(36, covered.Counts["pieces"]);
+        }
+
+        // the double words of an integer: the bound of the bits that are left out, and with it the sign of a plane at a point that is next to it
+        [Fact]
+        public void FourWords_TheErrorIsBelowTheBound_TheSignIsExact()
+        {
+            var rnd = new Random(5);
+            System.Numerics.BigInteger Number(int bits)
+            {
+                var b = new byte[bits / 8 + 2];
+                rnd.NextBytes(b);
+                b[b.Length - 1] = 0;
+                return (new System.Numerics.BigInteger(b) >> 8) * (rnd.Next(2) == 0 ? 1 : -1);
+            }
+            int inexact = 0;
+            for (int i = 0; i < 3000; ++i) {
+                System.Numerics.BigInteger v = Number(8 + rnd.Next(500));
+                DoubleWord w = ExactMeshArrangement.FourWords.Word(v, 0);
+                // (Hi and Lo are integers here; Err is 2^-104 of Hi or 0)
+                System.Numerics.BigInteger rest = System.Numerics.BigInteger.Abs(v - new System.Numerics.BigInteger(w.Hi) - new System.Numerics.BigInteger(w.Lo));
+                Assert.True(rest <= new System.Numerics.BigInteger(w.Err), $"{v}");
+                if (rest.IsZero == false) ++inexact;
+
+                System.Numerics.BigInteger a = Number(200), b = Number(200), c = Number(200), x = Number(200), y = Number(200), z = Number(200);
+                int side = rnd.Next(-1, 2);
+                var plane = new ExactMeshArrangement.FourWords(a, b, c, a * x + b * y + c * z - side);
+                var point = new ExactMeshArrangement.FourWords(x, y, z, System.Numerics.BigInteger.One);
+                Assert.Equal(side, ExactMeshArrangement.FourWords.Side(plane, point, true));
+                Assert.Equal(side, ExactMeshArrangement.FourWords.Side(plane, point, false));
+            }
+            Assert.True(inexact > 1000, $"{inexact}");
+        }
+
         // the centroid of the top of a prism is on the edges of two others that stand on it, inside two boxes that overlap (no triangle is inside one of them, so none is left out as a whole): the winding number changes across these edges, and the side
         // with the two is a sector of only 0.4 degrees next to the direction in which the ray starts
         [Theory]
