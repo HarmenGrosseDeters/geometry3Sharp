@@ -90,7 +90,8 @@ static class Program
             return 0;
         }
         try {
-            var repair = new MeshRobustRepair(new DMesh3(mesh)) { SafeRounding = rounding };
+            // PROBE (never merged): both opt-in reports on; no fidelity measures
+            var repair = new MeshRobustRepair(new DMesh3(mesh)) { SafeRounding = rounding, MeasureResultVolumeIoU = true, MeasureLostArea = true };
             var sw = Stopwatch.StartNew();
             bool ok = repair.Apply();
             row["apply_ms"] = sw.ElapsedMilliseconds;
@@ -123,7 +124,13 @@ static class Program
             string notClean = result == null || result.TriangleCount == 0 ? "empty" : MeshRobustRepair.NotCleanReason(result, true);
             if (!string.IsNullOrEmpty(notClean)) row["not_clean"] = Head(notClean);
             if (!ok || result == null || result.TriangleCount == 0) { Emit(row, ok ? "not clean" : "failed"); return 0; }
-            Measure(row, mesh, result, diag, budget);
+            row["result_iou"] = repair.ResultVolumeIoU; row["repair_iou"] = repair.RepairVolumeIoU;
+            row["lost_share"] = repair.LostAreaShare; row["lost_outside_share"] = repair.LostOutsideShare; row["lost_max_distance"] = repair.LostAreaMaxDistance;
+            long total = 0;
+            foreach (var kv in repair.PhaseMilliseconds) if (kv.Key.IndexOf('.') < 0) total += kv.Value;
+            row["phases_ms"] = total;
+            row["result_iou_ms"] = repair.PhaseMilliseconds.TryGetValue("result_iou", out long iouMs) ? iouMs : 0;
+            row["lost_area_ms"] = repair.PhaseMilliseconds.TryGetValue("lost_area", out long lostMs) ? lostMs : 0;
             Emit(row, string.IsNullOrEmpty(notClean) ? "clean" : "not clean");
         } catch (Exception e) {
             row["error"] = Head(e.GetType().Name + ": " + e.Message);
