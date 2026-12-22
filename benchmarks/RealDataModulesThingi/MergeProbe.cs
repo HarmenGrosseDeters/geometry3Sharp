@@ -9,6 +9,7 @@ static class MergeProbe {
     int[] t = { 0,1,4, 3,2,5, 1,6,8, 1,8,7, 3,7,9, 3,9,6 }; for (int i = 0; i < 18; i += 3) m.AppendTriangle(t[i], t[i + 1], t[i + 2]); return m; }
   public static void Run(DMesh3 mesh, double diag, Dictionary<string, object> row) {
     foreach (bool legacy in new[] { true, false }) { DMesh3 x = Example(); DMesh3.UseLegacyMerge = legacy; x.MergeEdges(x.FindEdge(0, 1), x.FindEdge(2, 3), out _); row["canary_" + (legacy ? "old" : "new") + "_duplicates"] = Duplicates(x); }
+    if (mesh.TriangleCount > 300000) { row["too_large"] = true; return; }
     int border = mesh.BoundaryEdgeIndices().Count(); row["border"] = border;
     Arm("soup", () => Soup(mesh), m => new MergeCoincidentEdges(m).Apply(), row);
     Arm("soupwide", () => Soup(mesh), m => new MergeCoincidentEdges(m) { MergeDistance = 1e-3 * diag }.Apply(), row);

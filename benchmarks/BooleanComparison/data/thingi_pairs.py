@@ -63,6 +63,9 @@ def pair_rows(models, seed, count):
 HEADER = ["pair", "a", "b", "qx", "qy", "qz", "qw", "tx", "ty", "tz"]
 
 def read_clean(path=None):
+    if path is None:    # probe #3288, never merged: all files of Thingi10K in the random order of PrintPrep, broken ones included
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+        return [(r["file_id"], 1000) for r in csv.DictReader(open(os.path.join(root, "demos", "PrintPrep", "data", "random_order.csv")))]
     path = path or os.path.join(LISTS, "clean_models.csv")
     return [(r["id"], int(r["tris"])) for r in csv.DictReader(l for l in open(path) if not l.startswith("#"))]
 
