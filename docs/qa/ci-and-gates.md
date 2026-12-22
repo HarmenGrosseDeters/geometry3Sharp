@@ -352,7 +352,7 @@ removes, and what stays as the gate:
 | Item | Change | Audit fact |
 |---|---|---|
 | 1 | `isolated` and `time-rule` run on master batches, `workflow_dispatch` and tags, not on a PR | `isolated` was 27 % of the PR Linux minutes with no real catch in 30 days; `time-rule` ran with `RATCHET_ENFORCE=0` (report mode) |
-| 2 | Path gates on a PR (`tools/ci_scope.py` `path_gates`): benchmark analysis (`benchmarks/**`, `tools/FPTaylorPilot/**`), reader and mesh fuzz-harness tests, Clipper2 test, pack and smoke, the 2D mesher acceptance gates (its sources, the exact predicates, `benchmarks/Meshing2Benchmark/**`) | 0 failures in 30 days each |
+| 2 | Path gates on a PR (`tools/ci_scope.py` `path_gates`): benchmark analysis (`benchmarks/**`, `tools/FPTaylorPilot/**`), reader and mesh fuzz-harness tests, Clipper2 test, pack and smoke, the 2D mesher acceptance gates (its sources, the exact predicates, `benchmarks/Meshing2Benchmark/**`); the print preparation demo (`demos/PrintPrep/**` and the operations it chains, owner 2026-12-21: built in every full run) | 0 failures in 30 days each (the demo is new) |
 | 3 | `new-tests-on-base` runs only with the label `bugfix` | 23 failures in 30 days, all the `bugfix` rule itself |
 | 4 | The tier rule is a step of leg `linux` (a), not a job | 0 failures in 30 days; its own runner paid the checkout, setup and build again |
 | 5 | `runtime-watch.yml` weekly (Mondays 01:17 UTC) | the daily output was comments on the tracking issue #1462 |

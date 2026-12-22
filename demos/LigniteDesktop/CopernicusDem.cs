@@ -59,6 +59,13 @@ namespace LigniteDesktop
             return (a * (1 - tx) + b * tx) * (1 - ty) + (c * (1 - tx) + d * tx) * ty;
         }
 
+        /// <summary> <see cref="Sample"/> at a UTM 32N position (metres): NaN outside the raster or next to a void. </summary>
+        public double SampleUtm(double easting, double northing)
+        {
+            Utm32ToLonLat(easting, northing, out double lon, out double lat);
+            return Sample(lon, lat);
+        }
+
         static bool IsValid(double v) => !double.IsNaN(v) && v > -1000.0;
 
         // ---- UTM zone 32 (ETRS89 / WGS84, central meridian 9 deg E) -----------------------------------------------------
