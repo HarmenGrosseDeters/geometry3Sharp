@@ -60,8 +60,8 @@ namespace g3
         bool has_covers { get { return coverTris != null; } }
 
         // (probe only) timers in ticks and counts
-        internal static long[] DB = new long[32]; static void add(int i, long v) { System.Threading.Interlocked.Add(ref DB[i], v); }
-        public static string Timers() { double f = 1000.0 / System.Diagnostics.Stopwatch.Frequency; return string.Format(System.Globalization.CultureInfo.InvariantCulture, "point_ms={0:F0} n={1} comps={2} planes={3} near={4} load_ms={5:F0} n={6} side_n={7} line_ms={8:F0} n={9} meet_ms={10:F0} n={11} dropped={12} tests={13} strict_ms={14:F0} facet_ms={15:F0} filter_ms={16:F0} n={17} minmax_ms={18:F0} n={19} linecomps={20} gc={21}", DB[0]*f, DB[1], DB[2], DB[3], DB[4], DB[5]*f, DB[6], DB[7], DB[8]*f, DB[9], DB[10]*f, DB[11], DB[12], DB[13], DB[14]*f, DB[15]*f, DB[16]*f, DB[17], DB[18]*f, DB[19], DB[20], GC.CollectionCount(0)+"/"+GC.CollectionCount(1)+"/"+GC.CollectionCount(2)); }
+        static readonly List<long[]> AllDB = new List<long[]>(); [ThreadStatic] static long[] tdb; internal static long[] DB { get { var d = new long[64]; lock (AllDB) foreach (var t in AllDB) for (int i = 0; i < 64; ++i) d[i] += t[i]; return d; } } static void add(int i, long v) { if (tdb == null) { tdb = new long[128]; lock (AllDB) AllDB.Add(tdb); } tdb[i] += v; }
+        public static string Timers() { long[] DB = ExactMeshArrangement.DB; double f = 1000.0 / System.Diagnostics.Stopwatch.Frequency; return string.Format(System.Globalization.CultureInfo.InvariantCulture, "point_ms={0:F0} n={1} comps={2} planes={3} near={4} load_ms={5:F0} n={6} side_n={7} line_ms={8:F0} n={9} meet_ms={10:F0} n={11} dropped={12} tests={13} strict_ms={14:F0} facet_ms={15:F0} filter_ms={16:F0} n={17} minmax_ms={18:F0} n={19} linecomps={20} gc={21} hist={22}", DB[0]*f, DB[1], DB[2], DB[3], DB[4], DB[5]*f, DB[6], DB[7], DB[8]*f, DB[9], DB[10]*f, DB[11], DB[12], DB[13], DB[14]*f, DB[15]*f, DB[16]*f, DB[17], DB[18]*f, DB[19], DB[20], GC.CollectionCount(0)+"/"+GC.CollectionCount(1)+"/"+GC.CollectionCount(2), string.Join(",", new ArraySegment<long>(DB, 32, 20))); }
         sealed class CoverScratch
         {
             public readonly List<int> Hits = new List<int>(), PointHits = new List<int>(), Near = new List<int>();
@@ -495,8 +495,8 @@ namespace g3
                 return side;
             if (corner_in_plane(id, k) || OnPlaneByConstruction(id, CanonicalPlane(4 * coverTris[k])))
                 return 0;
-            add(7, 1);
-            return FourWords.Side(coverWords[k], loaded, DisableFilters == false);
+            int res = FourWords.Side(coverWords[k], loaded, DisableFilters == false); add(7, 1); add(32 + 2 * (int)keys[id].Kind + (res == 0 ? 1 : 0), 1);
+            return res;
         }
 
         // the point id is a corner of a triangle of the component in the cover plane k: at a corner of the input the planes of all polyhedra around it pass through one point
