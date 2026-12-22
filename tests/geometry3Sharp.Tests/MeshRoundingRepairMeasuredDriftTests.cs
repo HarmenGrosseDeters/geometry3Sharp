@@ -746,5 +746,56 @@ namespace geometry3Sharp.Tests
             Assert.InRange(far, sampled - 1e-15, limit);
             Assert.False(surface.Stopped);
         }
+
+        // a noisy thin sheet, repaired with the conflict search on
+        static MeshRoundingRepair NoisySheet(int seed)
+        {
+            var rng = new Random(seed);
+            DMesh3 m = new GridBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(1, 1, 0.003)), EdgeVertices = 5 }.Generate().MakeDMesh();
+            foreach (int v in m.VertexIndices().ToList())
+                if (rng.Next(3) == 0)
+                    m.SetVertex(v, m.GetVertex(v) + 0.003 * new Vector3d(2 * rng.NextDouble() - 1, 2 * rng.NextDouble() - 1, 2 * rng.NextDouble() - 1));
+            return new MeshRoundingRepair(m) { SharedPositionsTouch = true, UlpFactor = 0, RemoveTinyComponents = false, MaxDisplacement = 1e-3, ConflictSearch = true };
+        }
+
+        // the conflict stage removes a part of the crossings and the measured stage the rest; neither does it alone
+        [Theory]
+        [InlineData(620, 3, 5)]
+        [InlineData(1944, 3, 5)]
+        [InlineData(2668, 3, 5)]
+        public void ConflictStageThenMeasured_BothNeeded(int seed, int withoutMeasured, int withoutConflict)
+        {
+            MeshRoundingRepair r = NoisySheet(seed), a = NoisySheet(seed), b = NoisySheet(seed);
+            var start = new DMesh3(r.Mesh);
+            Exec(false, () => a.Apply());
+            Assert.Equal(withoutMeasured, a.RemainingIntersections);
+            Assert.Equal(1, a.ConflictMoves);
+            b.ConflictSearch = false;
+            b.Apply();
+            Assert.Equal(withoutConflict, b.RemainingIntersections);
+
+            Assert.True(r.Apply());
+            Assert.Equal(1, r.ConflictMoves);
+            Assert.Equal(1, r.MeasuredDriftRounds);
+            Assert.True(r.MaxDrift <= r.MaxLength && r.Mesh.IsClosed());
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh));
+            (double anchors, double back) = Excess(r, start);
+            Assert.True(anchors <= 1e-12 && back <= 1e-12, $"excess {anchors:R}, {back:R}");
+        }
+
+        // what the conflict stage makes clean, the measured stage leaves alone
+        [Theory]
+        [InlineData(164)]
+        [InlineData(612)]
+        [InlineData(747)]
+        public void CleanByTheConflictStage_SameBits(int seed)
+        {
+            MeshRoundingRepair r = NoisySheet(seed), a = NoisySheet(seed);
+            Exec(false, () => Assert.True(a.Apply()));
+            Assert.Equal(1, a.ConflictMoves);
+            Assert.True(r.Apply());
+            Assert.Equal(0, r.MeasuredDriftRounds);
+            Assert.Equal("", Invariance.Difference(a.Mesh, r.Mesh));
+        }
     }
 }

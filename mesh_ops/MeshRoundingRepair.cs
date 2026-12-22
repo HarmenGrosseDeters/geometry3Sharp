@@ -103,8 +103,8 @@ namespace g3
     ///
     /// Where defects are left even then, the drift around them is measured (MeshRoundingRepairMeasuredDrift.cs, measured_stage): the carried bounds
     /// add up displacements, and a vertex that slid along a flat crease has used up its bound although the surface has not moved. The distance
-    /// between the surface and the one at the start, both ways, replaces them, and the passes and searches run again within the same bound. A result
-    /// without a defect before is the same with it, bit for bit.
+    /// between the surface and the one at the start, both ways, replaces them, and the passes and searches run again within the same bound (not the
+    /// conflict search, which has run before). A result without a defect before is the same with it, bit for bit.
     ///
     /// Usage: construct with the mesh (modified in place), optionally set FixedVertexF to the vertices whose
     /// position should be kept where possible (eg input vertices), call Apply(). Apply() returns IsClean:

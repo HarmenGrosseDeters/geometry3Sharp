@@ -712,5 +712,10 @@ results with defects left: refusals, and results that a caller accepts with them
 its limits ends it or leaves a component out, `RepairDiagnostics.MeasuredDriftStopped` says so. It is skipped where the repair has reached
 `EvaluationLimitReached`. A round passes over the mesh once for all components (boxes of 110
 triangles that each keep a defect, 400 evaluations per defect: 1000 boxes 6.3 s, 5.0 s without the stage; 2000 boxes 11.6 s and 8.3 s). The identity "a result without a defect before this stage is the same with
-it" holds for one `Apply`: with retry orders set (`RoundingRetryOrders`), a result that only a retry made clean can now be clean at once, and
-is then another one.
+it" holds for one `Apply`. A caller that runs a fallback after an unclean `Apply` can now have a clean result at once, which is then another one:
+the retry orders (`RoundingRetryOrders`), the second run with the conflict search in `MeshMiteredOffset` and in the solid boolean pipeline, and other fallbacks
+of that kind.
+
+**With the conflict search** (`ConflictSearch`, section 9.2 of [SAFE_ROUNDING.md](SAFE_ROUNDING.md)). The conflict stage runs first, with the carried bounds, and this stage takes what it leaves. Its rounds repeat the passes and
+the searches for degenerate triangles, not the conflict search. Some defects need both. The conflict search is on only where the caller asks for it, because it can change a call that succeeds by another way; this stage is on everywhere, since it
+changes nothing in an `Apply` that ends clean before it.
