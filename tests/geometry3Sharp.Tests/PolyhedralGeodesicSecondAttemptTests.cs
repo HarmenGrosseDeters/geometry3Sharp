@@ -526,6 +526,19 @@ namespace geometry3Sharp.Tests
             }
             Assert.True(proven > 30 && subnormal > 100, $"{proven} {subnormal}");
         }
+
+        // the squared distance is k^2 - 1 in steps of 2^-1074: rounding it up moves it by nearly a whole step, which MaxErrorBound has to cover (the review's case)
+        [Theory]
+        [InlineData(10000)]
+        [InlineData(100000)]
+        public void SmallestScales_DistanceJustBelowAWholeStep(long n)
+        {
+            long x = 2 * n * n, y = 2 * n; double at(long c) => ExactPoint3.ScaleB(c, -1074);
+            DMesh3 m = Sheet(new[] { 0, at(x / 2), at(x) }, new[] { 0, at(y) }, 0, out _); var g = Forced(m);
+            Assert.Equal(Ok, g.Compute(new[] { 0 })); Assert.True(g.Proven);
+            BigInteger square = new BigInteger(x) * x + new BigInteger(y) * y, high = Steps(g.Distance[5]), low = high - Steps(g.MaxErrorBound);
+            Assert.True(high * high >= square); Assert.True(low * low <= square, $"{g.Distance[5]:R} minus {g.MaxErrorBound:R} is above the distance");
+        }
         static BigInteger Steps(double x) { long b = BitConverter.DoubleToInt64Bits(Math.Abs(x)); int e = (int)(b >> 52); BigInteger f = b & 0xFFFFFFFFFFFFFL; if (e == 0) e = 1; else f += 1L << 52; return (x < 0 ? -f : f) << (e - 1); }
 
         // the mesh fits into the range of double, the distance along it does not
