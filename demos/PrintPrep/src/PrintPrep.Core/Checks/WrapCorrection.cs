@@ -27,16 +27,16 @@ public static class WrapCorrection
 
     /// <summary>
     /// The wrapped input, judged against the input with the unchanged limits. thinWallMm: the thickness of the repaired part's thin walls, where known:
-    /// a wrap closer to the input then does as well and rounds less.
+    /// a wrap closer to the input then does as well and rounds less. strict: false leaves out the strict reading, which takes up to a minute.
     /// </summary>
-    public static Result Try(DMesh3 input, double thinWallMm = double.NaN, double budgetSeconds = BudgetSeconds) =>
-        Try(input, thinWallMm, budgetSeconds, skin => PrintableCheck.Judge(input, skin), (skin, tolerances) => VisibleSurface.Kept(input, skin, tolerances, strict: true));
+    public static Result Try(DMesh3 input, double thinWallMm = double.NaN, double budgetSeconds = BudgetSeconds, double mmPerUnit = 0, bool strict = true) =>
+        Try(input, thinWallMm, budgetSeconds, mmPerUnit, skin => PrintableCheck.Judge(input, skin, mmPerUnit: mmPerUnit), strict ? (skin, tolerances) => VisibleSurface.Kept(input, skin, tolerances, strict: true) : null);
 
-    /// <summary>With the two measures given: judge(skin), and seen(skin, tolerances) for the strict reading.</summary>
-    internal static Result Try(DMesh3 input, double thinWallMm, double budgetSeconds, Func<DMesh3, PrintableCheck.Result> judge, Func<DMesh3, double[], double[]> seen)
+    /// <summary>With the two measures given: judge(skin), and seen(skin, tolerances) for the strict reading (null: not taken).</summary>
+    internal static Result Try(DMesh3 input, double thinWallMm, double budgetSeconds, double mmPerUnit, Func<DMesh3, PrintableCheck.Result> judge, Func<DMesh3, double[], double[]>? seen)
     {
         var sw = Stopwatch.StartNew();
-        double extent = input.GetBounds().MaxDim, unit = extent / PrintableCheck.ReadSizeMm(extent);
+        double extent = input.GetBounds().MaxDim, unit = mmPerUnit > 0 ? 1 / mmPerUnit : extent / PrintableCheck.ReadSizeMm(extent);
         List<(double Distance, double Detail)> ways = [.. DetailMm.Select(d => (DistanceMm, d))];
         if (thinWallMm > 0 && thinWallMm < PrintableCheck.MinWallMm) ways.Add((DistanceMm - 0.5 * thinWallMm, DetailMm[^1]));
         string reason = "";
@@ -60,7 +60,7 @@ public static class WrapCorrection
         }
         // (after the last skin: the strict reading takes up to a minute, which is not the skins' time)
         bool strict = false;
-        try { strict = whole != null && Strict(whole, diagonal, unit, seen); }
+        try { strict = seen != null && whole != null && Strict(whole, diagonal, unit, seen); }
         catch (Exception) { }
         return new Result(reason == "" ? skin : null, reason, whole != null, strict);
     }

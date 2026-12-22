@@ -347,7 +347,8 @@ public sealed class UsabilityTests
         DMesh3 body = Box(0, 0, 0, 20, 20, 20);
         for (int i = 0; i < count; ++i)
             body = Bool(body, Box(5 + 6 * i, 10, 5, 5 + 6 * i + width, 10 + width, 30), ExactMeshBoolean.Operations.Difference);
-        WrapCorrection.Result r = WrapCorrection.Try(body);
+        WrapCorrection.Result r = WrapCorrection.Try(body), without = WrapCorrection.Try(body, strict: false);
+        Assert.Equal((true, false), (without.VisibleKept, without.VisibleKeptStrict));
         Assert.Equal((true, "shape_lost", true, strict), (r.Part == null, r.Reason, r.VisibleKept, r.VisibleKeptStrict));
     }
 
@@ -391,7 +392,7 @@ public sealed class UsabilityTests
         {
             var skins = new System.Collections.Generic.List<DMesh3>();
             DMesh3 looked = null;
-            WrapCorrection.Result r = WrapCorrection.Try(cube, double.NaN, 60, skin =>
+            WrapCorrection.Result r = WrapCorrection.Try(cube, double.NaN, 60, 0, skin =>
             {
                 skins.Add(skin);
                 return verdicts[skins.Count - 1];
