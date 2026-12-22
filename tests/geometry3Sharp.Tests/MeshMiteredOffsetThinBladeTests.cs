@@ -52,7 +52,7 @@ namespace geometry3Sharp.Tests
         static void AssertRefused(MeshMiteredOffset op, string label)
         {
             Assert.Equal(MeshMiteredOffset.OffsetStatus.Failed, op.Status);
-            Assert.Equal(ThinBladeRefusalText, op.Error);
+            Assert.Equal(ThinBladeRefusalText + MeshMiteredOffset.RoundedOffsetAdvice, op.Error);
             Assert.True(op.Result == null, label);
         }
 
@@ -134,13 +134,13 @@ namespace geometry3Sharp.Tests
         {
             var op = new MeshMiteredOffset { Mesh = Blade(1e-7), Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = 0.05 };
             Assert.False(op.Compute());
-            Assert.Equal(ThinBladeRefusalText, op.Error);
+            Assert.Equal(ThinBladeRefusalText + MeshMiteredOffset.RoundedOffsetAdvice, op.Error);
             op.Mesh = Blade(1e-3);
             Assert.True(op.Compute(), op.Error);
             Assert.Equal(MeshMiteredOffset.OffsetStatus.Success, op.Status);
             op.Mesh = Blade(1e-7);
             Assert.False(op.Compute());
-            Assert.Equal(ThinBladeRefusalText, op.Error);
+            Assert.Equal(ThinBladeRefusalText + MeshMiteredOffset.RoundedOffsetAdvice, op.Error);
         }
 
         // the same blade as a cavity of a solid (a box with the reversed blade inside it): the Inward and the DoubleSided offset meet the thin tip on their negative side (isNegSide)
@@ -165,7 +165,7 @@ namespace geometry3Sharp.Tests
             var refused = new MeshMiteredOffset { Mesh = thin, Mode = mode, Distance = 0.05, ConvexInsetEnabled = false };
             Assert.False(refused.Compute());
             Assert.Equal(MeshMiteredOffset.OffsetStatus.Failed, refused.Status);
-            Assert.Equal(ThinBladeRefusalText, refused.Error);
+            Assert.Equal(ThinBladeRefusalText + MeshMiteredOffset.RoundedOffsetAdvice, refused.Error);
         }
 
         // a wedge prism whose straight tip has an extra vertex in its middle (a subdivided knife edge, common in CAD tessellation): the tip edge from (0,0,0) to (0,0,1) with a vertex at
@@ -298,7 +298,7 @@ namespace geometry3Sharp.Tests
                     {
                         Assert.Equal(MeshMiteredOffset.OffsetStatus.Failed, op.Status);
                         Assert.False(op.Error.StartsWith("result vertex distance"), $"alpha {alpha} rotation {rotation}: {op.Error}");
-                        Assert.Equal(ThinBladeRefusalText, op.Error);
+                        Assert.Equal(ThinBladeRefusalText + MeshMiteredOffset.RoundedOffsetAdvice, op.Error);
                         ++refused;
                     }
                 }
@@ -317,7 +317,7 @@ namespace geometry3Sharp.Tests
             var op = new MeshMiteredOffset { Mesh = wedge, Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = 0.05 };
             op.Compute();
             if (op.Status == MeshMiteredOffset.OffsetStatus.Success) AssertCleanOffset(op, wedge, 0.05, "kink " + kink);
-            else Assert.Equal(ThinBladeRefusalText, op.Error);
+            else Assert.Equal(ThinBladeRefusalText + MeshMiteredOffset.RoundedOffsetAdvice, op.Error);
         }
 
         // invariance over Similarity.All() for the bent tip: the 2^k scalings give the scaled result bit for bit, every other frame a clean offset; and the reuse of one instance
@@ -339,13 +339,13 @@ namespace geometry3Sharp.Tests
             }
             var instance = new MeshMiteredOffset { Mesh = Blade(1e-7), Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = 0.05 };
             Assert.False(instance.Compute());
-            Assert.Equal(ThinBladeRefusalText, instance.Error);
+            Assert.Equal(ThinBladeRefusalText + MeshMiteredOffset.RoundedOffsetAdvice, instance.Error);
             instance.Mesh = wedge;
             Assert.True(instance.Compute(), instance.Error);
             AssertCleanOffset(instance, wedge, 0.05, "reused");
             instance.Mesh = Blade(1e-7);
             Assert.False(instance.Compute());
-            Assert.Equal(ThinBladeRefusalText, instance.Error);
+            Assert.Equal(ThinBladeRefusalText + MeshMiteredOffset.RoundedOffsetAdvice, instance.Error);
         }
 
     }
