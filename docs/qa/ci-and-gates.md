@@ -217,7 +217,7 @@ full stage covers it), not `new-tests-on-base`, `determinism` (all in `full-ci` 
 date" stays off (it would re-run the full stage after every merge to master).
 
 **Batched master CI**: no run per merge. `ci.yml` runs on master every 2 hours (`schedule`, `41 */2 * * *` UTC) and on
-`workflow_dispatch`; tags run as before. The scheduled run asks `tools/master_batch.py` first. It finds the last master run that
+`workflow_dispatch` (see "Starting the batch"); tags run as before. The scheduled run asks `tools/master_batch.py` first. It finds the last master run that
 tested its head among the last 30 completed master runs (events schedule, workflow_dispatch, push: a fork PR from a branch named
 master does not count): every full-stage job ran to a result, success or failure (`linux`, `linux-b`, `linux-c`, `linux-tools`, `netstandard`, `netstandard-b`, `netstandard-c`, and
 `tier-rule` where an older run has it; `isolated` and `time-rule` may also be skipped; none cancelled or timed out). It skips when
@@ -228,6 +228,16 @@ matrix, and so does a run that finds no tested run or whose diff fails. A red ru
 needs "Re-run failed jobs" or a dispatch. When the last tested head was red, the next batch runs every suite, also for a batch of
 tool changes only, so a red library state cannot turn green without the library tests. The nightly, coverage and runtime-watch
 workflows are unchanged.
+
+**Starting the batch** (owner 2026-12-22). GitHub drops most scheduled runs of this repository (1 to 4 created a day instead of
+12), so a scheduled task starts `ci.yml` on master every 3 hours with `batch: true`
+(`gh workflow run ci.yml --ref master -f batch=true`). A batch dispatch decides like the scheduled run and posts no status; the
+cron line stays as fallback. Master runs queue, and the later one skips a head that was already tested. A dispatch without
+`batch` runs everything.
+
+**Cancelling** (owner 2026-12-22). A new push cancels the PR's run under way, and so does closing or merging the PR (the `closed`
+event: all jobs skipped). A new push never cancels a master run under way. GitHub keeps only the newest waiting run of
+a branch, though, so a batch dispatch can replace a manual full run that is still waiting on master.
 
 **A red batch** (several merges in one run): `tools/master_bisect.py --good <last green head> --bad <red head> --list` lists the
 merges; `--filter "<the failing tests from the run's log>"` bisects them locally over the first-parent history (`git bisect
@@ -379,7 +389,7 @@ Unchanged: the golden-row reason check, the CI-script tests, the error bound aud
 are judged on the master batch; the first run that fails there is bisected with `tools/master_bisect.py` (2.14). A test above the
 rule can now reach master and is found there.
 
-**`workflow_dispatch` status (item 8).** The run posts `full-ci` on the branch head (a branch without a PR, a draft PR), so a manual
+**`workflow_dispatch` status (item 8).** The run (without `batch`) posts `full-ci` on the branch head (a branch without a PR, a draft PR), so a manual
 run is a gate like a PR run. It posts nothing when the head has an open ready PR (that PR's run is the gate: a dispatch has no base,
 so it cannot run `new-tests-on-base` or the determinism comparison, and it must not turn a red PR status green). A dispatch tests
 the branch head, not the merge with the base.
