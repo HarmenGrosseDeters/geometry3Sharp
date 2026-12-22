@@ -249,6 +249,46 @@ class ByVolume:
         P, sure, own = self.op[op]; bad = np.round(winding(V, F, P)) != own
         return [int((own & sure).sum()), int((bad & sure).sum()), int((bad & ~sure).sum()), len(P)]
 
+class ByPart:
+    """run branch only, beside the judge: every part of the files (triangles connected over edges, by position) by itself. A part decides at a point inside it if the operation gives another
+    answer without the part; it is lost if most of the judged points where it decides are wrong in the result. A hollow space is a part that takes solid away. Counted: parts that decide, lost,
+    hollow spaces that decide, lost (filled)"""
+    def __init__(self, A, B, points=200, most=400):
+        import numpy as np
+        M = [(V, F[:, ::-1] if file_volume(V, F) < 0 else F) for V, F in (A, B)]; rng = np.random.default_rng(11); self.parts = []; P, own, src = [], [], []
+        ext = max(np.linalg.norm(V.max(0) - V.min(0)) for V, F in M)
+        for i, (V, F) in enumerate(M):
+            _, w = np.unique(V + 0.0, axis=0, return_inverse=True); w = np.asarray(w).ravel(); G = w[F]
+            E = np.sort(np.stack([G[:, [0, 1]], G[:, [1, 2]], G[:, [2, 0]]], 1).reshape(-1, 2), axis=1); _, e = np.unique(E, axis=0, return_inverse=True); e = np.asarray(e).ravel()
+            root = np.arange(len(F))
+            def find(x):
+                while root[x] != x: root[x] = root[root[x]]; x = root[x]
+                return x
+            first = {}
+            for k, x in enumerate(e):
+                t = k // 3
+                if x in first: root[find(t)] = find(first[x])
+                else: first[x] = t
+            lab = np.array([find(t) for t in range(len(F))]); ids, n = np.unique(lab, return_counts=True)
+            for q in ids[np.argsort(-n)][:most]:
+                S = F[lab == q]; U = V[S].reshape(-1, 3); lo, hi = U.min(0), U.max(0)
+                if len(S) < 4 or np.linalg.norm(hi - lo) <= 2e-5 * ext: continue
+                p = rng.uniform(lo, hi, (points, 3)); T = V[S[rng.integers(len(S), size=(points, 2))]]; r = rng.dirichlet((1, 1, 1), (points, 2)); c = np.einsum("nkij,nki->nkj", T, r); t = rng.uniform(size=(points, 1))
+                p = np.vstack([p, c[:, 0] + t * (c[:, 1] - c[:, 0])]); P.append(p); own.append(solid_number(V, S, p)[0]); src.append(i)
+        self.P = np.vstack(P) if P else np.zeros((0, 3)); self.own, self.src, self.n = own, src, 2 * points
+        self.w = [solid_number(V, F, self.P)[0] if len(self.P) else np.zeros(0) for V, F in M]
+    def count(self, op, V, F):
+        import numpy as np
+        if not len(self.P): return [0, 0, 0, 0]
+        R = np.round(winding(V, F, self.P)) != 0; f = {"Union": lambda a, b: a | b, "Intersection": lambda a, b: a & b, "Difference": lambda a, b: a & ~b}[op]; out = [0, 0, 0, 0]
+        for k, (o, i) in enumerate(zip(self.own, self.src)):
+            s = slice(k * self.n, (k + 1) * self.n); w = [x[s] for x in self.w]; r = [np.round(x) for x in w]; sure = np.all([(abs(x - y) <= 0.15) & (y >= 0) for x, y in zip(w, r)], axis=0) & (abs(o - np.round(o)) <= 0.15) & (np.round(o) != 0)
+            a = [y >= 1 for y in r]; b = list(a); b[i] = np.round(w[i] - o) >= 1; want = f(*a); d = sure & (want != f(*b))
+            if d.sum() < 5: continue
+            lost = (R[s] != want)[d].mean() > 0.5; hollow = (a[i] < b[i])[d].mean() > 0.5
+            out[0] += 1; out[1] += bool(lost); out[2] += bool(hollow); out[3] += bool(hollow and lost)
+        return out
+
 # ---- the paths
 
 def ours(work, path, timeout, tool=None):
@@ -320,12 +360,17 @@ def measure(work, truth, paths, timeout):
             chk = {j["file"]: j for j in map(json.loads, q.stdout.strip().splitlines())}
         except subprocess.TimeoutExpired: pass
     try: dense = ByVolume(read_off(os.path.join(work, "A.off")), read_off(os.path.join(work, "B.off"))) if files else None
+    except FileNotFoundError: dense = None
     except Exception as e: dense = None; print("by volume: not measured", repr(e)[:200])
+    try: part = ByPart(read_off(os.path.join(work, "A.off")), read_off(os.path.join(work, "B.off"))) if files else None
+    except FileNotFoundError: part = None
+    except Exception as e: part = None; print("by part: not measured", repr(e)[:200])
     for f in files:
         n = os.path.basename(f)[:-4]; x, o = n.rsplit("_", 1)
         r = paths[x][o]; V, F = read_off(f); r["tris"] = len(F)
         r["bad"] = truth.wrong(o, V, F); r["wrong"] = round(r["bad"] / max(truth.size, 1), 5); r["outside"] = truth.outside(V, F)
         if dense: r["by_volume"] = dense.count(o, V, F)
+        if part: r["by_part"] = part.count(o, V, F)
         if n in chk: r["defects"] = chk[n]["defects"]
         if "crossing" in chk.get(n, {}): r["crossing"] = chk[n]["crossing"]
 
