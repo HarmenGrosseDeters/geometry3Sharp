@@ -214,8 +214,8 @@ namespace gs
 
             bool destroyed, done = runWithCopies(given, copies, repairs, firstStatus, total, out destroyed);
             string before = "";
-            if (!done && Status == PipelineStatus.OpenInput && surfaces.Count > 0) {
-                // the open tools are no cutting surfaces for the pipeline either: close them too
+            if (!done && surfaces.Count > 0 && (Status == PipelineStatus.OpenInput || Status == PipelineStatus.InconsistentOrientation)) {
+                // the open tools are no cutting surfaces for the pipeline either (open, or not oriented consistently): close them too
                 before = "the run with repaired copies of the inputs (" + repairsText(repairs) + ") failed (" + Status + ": " + Error + "); ";
                 clock.Restart();
                 List<DMesh3> closed = closeSurfaces(given, copies, repairs, surfaces, out refused);

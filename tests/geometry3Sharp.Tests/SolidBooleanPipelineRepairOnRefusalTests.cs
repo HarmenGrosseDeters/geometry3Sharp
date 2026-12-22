@@ -246,6 +246,31 @@ namespace geometry3Sharp.Tests
             Assert.False(u.Report.RepairedInputs.Single().ClosedSurface);
         }
 
+        // a second, closed piece with a flipped triangle: the run with the tool as a surface is refused for its orientation, not as an open input
+        [Fact]
+        public void AVeryOpenTool_WithAFlippedTriangleInAClosedPiece_IsClosedToo()
+        {
+            DMesh3 piece = Box(1, 1, 1, 2, 2, 2), flipped = VeryOpenTool();
+            int first = piece.TriangleIndices().First();
+            var at = piece.VertexIndices().ToDictionary(v => v, v => flipped.AppendVertex(piece.GetVertex(v)));
+            foreach (int t in piece.TriangleIndices()) {
+                Index3i f = piece.GetTriangle(t);
+                Assert.True(flipped.AppendTriangle(at[t == first ? f.b : f.a], at[t == first ? f.a : f.b], at[f.c]) >= 0);
+            }
+            Assert.InRange(SolidBooleanPipeline.OpenShare(flipped), 0.26, 0.44);
+            var p = new SolidBooleanPipeline(Workpiece(), flipped, Ops.Difference);
+            Assert.False(p.Compute());
+            Assert.Equal(PS.InconsistentOrientation, p.Status);
+            foreach (bool openFirst in new[] { false, true }) {
+                p = new SolidBooleanPipeline(openFirst ? Defective(Workpiece(), "missing") : Workpiece(), flipped, Ops.Difference) { RepairOnRefusal = true };
+                Assert.True(p.Compute(), p.Error + p.Report.Route.Last().Change);
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(p.Result));
+                Assert.InRange(Volume(p.Result), 58.8, 59.2);      // 64 - 2 * 2 * 1 - 1
+                Assert.True(p.Report.RepairVolumeNotConfirmed);
+                Assert.True(p.Report.RepairedInputs.Last().ClosedSurface);
+            }
+        }
+
         // several tools: the entries are in the order of the inputs, and a refused repair of one open tool leaves no entry of the others
         [Fact]
         public void SeveralOpenTools_AreClosedTogether_OrNotAtAll()
