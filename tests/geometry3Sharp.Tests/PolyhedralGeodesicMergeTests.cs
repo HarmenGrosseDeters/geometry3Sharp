@@ -44,6 +44,10 @@ namespace geometry3Sharp.Tests
             var (m, src) = FuzzerMesh();
             var g = new PolyhedralGeodesicDistance(m) { MaxWindows = 135_000 };
             Assert.Equal(PolyhedralGeodesicStatus.Ok, g.Compute(new[] { src }));
+            // the reference drops nothing (finite MaxDistance)
+            var reference = new PolyhedralGeodesicDistance(m) { MaxDistance = 1e9, MaxWindows = 1_000_000 };
+            Assert.Equal(PolyhedralGeodesicStatus.Ok, reference.Compute(new[] { src }));
+            foreach (int v in m.VertexIndices()) Assert.True(Math.Abs(g.Distance[v] - reference.Distance[v]) <= 1e-8 * m.CachedBounds.MaxDim, $"vertex {v}");
         }
 
         // the collapsed window is dropped only where q's own windows cover its fan: the origin beyond q on the edge's line, q a pseudo-source

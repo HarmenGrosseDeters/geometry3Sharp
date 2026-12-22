@@ -82,8 +82,12 @@ namespace g3
         /// <summary> merges of windows in the last Compute (diagnostics) </summary>
         internal long Merges { get; private set; }
         /// <summary> for the tests: when set before Compute, each emission's vertex, distance, the bound it carries (#2228: max(xiV, cov)), R's xiV, and the
-        /// bound its edge steps and its windows carry less their own slack (cEps, PinSlack cEps), scaled back like Distance </summary>
+        /// bound its edge steps and its windows carry less their own slack (DropSlack cEps each), scaled back like Distance </summary>
         internal List<(int Vertex, double Sigma, double Xi, double XiV, double EdgeXi, double WindowXi)> EmissionLog { get; set; }
+
+        // the slack (in cEps) of an emission's edge steps, part of q's cover of a dropped fan (GEODESICS.md A.7 rule 4''). The tests of the
+        // overshoot bound (#2228) set 1: with equal slack on edges and windows their candidates no longer differ
+        internal double EdgeSlack { get; set; } = DropSlack;
         /// <summary> vertices classified on the fast double angle-sum path in the last Compute (diagnostics/tests) </summary>
         internal int FastClassifiedCount { get; private set; }
 
@@ -486,7 +490,7 @@ namespace g3
         {
             double sl = dist[v]; emitted[v] = sl;
             // the bound the emission carries: R's undercut xiV and C's overshoot cov (#2228)
-            double xe = Math.Max(xiV[v], cov[v]), xEdge = xe + cEps, winCarried = double.PositiveInfinity;
+            double xe = Math.Max(xiV[v], cov[v]), xEdge = xe + EdgeSlack * cEps, winCarried = double.PositiveInfinity;
             foreach (int nb in Mesh.VtxVerticesItr(v)) SetDist(nb, sl + Len(v, nb), root[v], xEdge, 2, -1, -1, v);
             foreach (int t in Mesh.VtxTrianglesItr(v)) {
                 Index3i tri = Mesh.GetTriangle(t);
@@ -501,7 +505,7 @@ namespace g3
                 if (EmissionLog != null) winCarried = Math.Min(winCarried, w.Xi - pe - DropSlack * cEps);
                 Add(ref w);
             }
-            EmissionLog?.Add((v, Up(sl), Up(xe), Up(xiV[v]), Up(xEdge - cEps), Up(winCarried)));
+            EmissionLog?.Add((v, Up(sl), Up(xe), Up(xiV[v]), Up(xEdge - EdgeSlack * cEps), Up(winCarried)));
         }
 
         // ---- the indexed heap
@@ -1010,7 +1014,7 @@ namespace g3
             // projects outside the edge, onto the side of its end vertex q, and q is a pseudo-source (saddle, boundary or source).
             // Every dropped ray crosses the edge at some X_u; the path q -> X_u (along the edge) -> on along the ray is at most
             // g(u) = |Sq| + u - |S X_u| <= h longer (g grows with u towards |Sq| - d <= h, d = the projection's distance from q), so q's
-            // windows cover the dropped fan within h + 2 Pc (the positions), which the slack PinSlack cEps of every emission covers.
+            // windows cover the dropped fan within h + 2 Pc (the positions), which the slack DropSlack cEps of every emission (at least PinSlack) covers.
             bool collapse = h <= tolS;
             if (!collapse && h <= w.Xi + 8 * cEps && h + 2 * Pc <= PinSlack * cEps && double.IsPositiveInfinity(maxDistU)) {
                 int q = csx <= 0 ? edgeA[e2] : (csx >= len ? edgeB[e2] : -1);
@@ -1059,7 +1063,7 @@ namespace g3
             // nearer end. At an end pinned at a vertex p (snapped to the split vertex, or an emission window's edge vertex), the wedge between
             // the stored and the true end ray behind p (angle <= 2 Pc / (R - Pc), the siblings' origins rounded apart) is covered without it
             // (#1792, derivation in GEODESICS.md A.7 rule 2 (d)): by p's pseudo-source if p is a saddle, a boundary vertex or a source
-            // (kind 1; its windows' Xi carry PinSlack cEps, at least the distance excess 4 Pc of a path through p inside the wedge). Then that
+            // (kind 1; its windows' Xi carry DropSlack cEps, at least the distance excess 4 Pc of a path through p inside the wedge). Then that
             // end adds no angle term, and the child's Xi carries the excess 4 Pc of a path through p. Every other vertex (convex, flat, nearly
             // flat) keeps the term: a convex vertex's wedge would need the other side's rays to reach across it, which nothing guarantees.
             double Rt0 = Hyp(t0 - sx, sy), Rt1 = Hyp(t1 - sx, sy);
@@ -1290,7 +1294,7 @@ namespace g3
         // the largest position error (in cEps) at which a pin may drop its angle term: the slack every pseudo-source window carries
         internal const double PinSlack = 64;
 
-        // the slack (in cEps) in every emission window's Xi: it covers the pins (PinSlack) and the fans dropped onto a pseudo-source
+        // the slack (in cEps) in every emission's window Xi and edge steps: it covers the pins (PinSlack) and the fans dropped onto a pseudo-source
         // (CoveredByEnd). 1024 cEps is about 2e-12 of the extent; with 64 the position error of long unfoldings rarely allowed the drop (#3249)
         internal const double DropSlack = 1024;
 

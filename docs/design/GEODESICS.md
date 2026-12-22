@@ -1286,8 +1286,11 @@ which was the intent of rule 4, with the right quantity. Collapse also when h <=
 - The path q -> X_u (along the edge) -> x (along the ray) is a surface path from q. Its excess over the straight |S* x| is
   g(u) = |S* q| + u - |S* X_u| = sqrt(d^2 + h*^2) + u - sqrt((d + u)^2 + h*^2).
 - g(0) = 0 and g'(u) = 1 - (d + u) / sqrt((d + u)^2 + h*^2) >= 0, so g grows towards its limit sqrt(d^2 + h*^2) - d <= h*.
-- So q's windows, which exist because q is a pseudo-source, reach every point of the dropped fan within h* + |S - S*| <= h + 2 P_c of its distance. They start from q's recorded distance, at most sigma + |S q| because w reaches q (with + xi there, the slack PinSlack cEps would not cover the fan).
-- Every emission window carries PinSlack cEps (64 cEps) in its xi, which covers this.
+- So q's windows, which exist because q is a pseudo-source, reach every point of the dropped fan within h* + |S - S*| <= h + 2 P_c of its distance. They start from q's recorded distance, at most sigma + |S q| because w reaches q (with + xi there, the slack of one emission would not cover the fan).
+- Every emission carries at least PinSlack cEps (64 cEps) in its xi (DropSlack since rule 4''), which covers this.
+- The hand-off cannot go round in a circle (two pseudo-sources closer than the slack collapse onto each other): q's path runs along e2 and then
+  the dropped ray, so for a target it crosses only edges that the dropped window's chain crosses after e2. Each hand-off shortens the remaining
+  edge sequence, so the induction ends.
 
 *Realisability.* Unchanged: rule 4' collapses in a subset of the cases rule 4 did.
 
@@ -1297,8 +1300,13 @@ which was the intent of rule 4, with the right quantity. Collapse also when h <=
   within h + 2 P_c of its distance, and q's distance is already recorded from w (w reaches q, checked as for the collapse).
 - The collapsed window adds nothing q's own emission does not: its rays run from q along the edge, and q's emission records the far vertex at
   d(q) + len.
-- So every emission window now carries DropSlack cEps = 1024 cEps in its xi (64 before, PinSlack, which the pins of (d) below still require
-  and which this includes). That is about 2e-12 of the extent.
+- So every emission, its windows and its edge steps, now carries DropSlack cEps = 1024 cEps in its xi (before: PinSlack = 64 cEps in the windows,
+  1 cEps in the edge steps; the pins of (d) below still require PinSlack, which this includes). That is about 2e-12 of the extent. The edge steps
+  get it too because they are part of q's cover of the fan. It applies with a finite MaxDistance as well, where nothing is dropped.
+- The known gap #2244 reaches further: the stored collapsed window carried w.Xi along the edge itself, now only q's emission covers that ray. Where
+  w's candidate at q is the covering one but is rejected after a lower value, cov[q] does not hold w.Xi. Distances do not get longer by this (q's
+  value is the lower one); only the claimed bound is affected.
+- The circle argument of rule 4' holds unchanged.
 - With 64 cEps the drop rarely applied: the position error P_c of the dropped children was mostly between 64 and 1024 cEps.
 - Why it matters: the collapsed window is at most 1e-9 of the extent wide, its descendants are as narrow, carry distinct origins on one line
   and neither merge nor prune each other. On the #3218 mesh split 4x, 433,000 of 1,318,000 windows were such descendants and one new window
@@ -1545,7 +1553,7 @@ overshoot.
   t = Up(fl(c - drop)) >= c - drop >= the exact c - (distOld - d). A bound rounded with a relative factor or a cEps term is not enough when the
   values are more than 2x apart: GX's counter-examples (c = 3, distOld = 4, d = 1 + 2^-52; c = 999 and 999 - 2^-45, distOld = 1000, d = 1 + 2^-44)
   are unit tests of `CoverAfterAccept`. The first value (distOld = +inf) gives cov = xi.
-- *Emit.* The emission carries xe = max(xiV[q], cov[q]): its windows have Xi = xe + pe + PinSlack cEps, and its edge steps xi = xe + cEps. R needs
+- *Emit.* The emission carries xe = max(xiV[q], cov[q]): its windows have Xi = xe + pe + DropSlack cEps, and its edge steps xi = xe + DropSlack cEps (A.7 rule 4''). R needs
   xiV (the undercut), C needs cov (the overshoot), and one Xi serves both.
 - *Cost.* Every pinned window and merge count is unchanged except two: the far-translated planes 65 and 1038 at a finite MaxDistance (1e9, rule 4'
   off) gain 3 and 1 windows (6248 -> 6251, 8976 -> 8977). There the accept rule carries the larger bound at a few emissions where master's xiV was
@@ -1789,7 +1797,7 @@ tested families it is, bit for bit (below).
 
 *Known gap: A.7's C does not hold in one case yet (#2244).* The proof uses C as A.7 states it. #2228 made `Emit` carry the overshoot bound of
 the accepted values (A.7, amendment of 2026-12-06), which closes the case of the Gemini cross-review of #2219 where a lower, non-covering value
-replaces the covering one. It leaves open the case where the covering candidate arrives after a lower value and is rejected (#2244). There an
+replaces the covering one (rule 4'' of A.7 adds to the rays that rest on it). It leaves open the case where the covering candidate arrives after a lower value and is rejected (#2244). There an
 emitted window can overshoot d by more than its Xi, and the overshoot can grow along a chain of pseudo-sources. So where that case occurs, the upper
 bound dist[v] <= d(v) + xi_c does not hold, neither for an `Ok` run nor for a kept value. What holds without C is R, the lower bound; the upper bound
 and the frontier argument (3, 4) both rest on C. Measured, every kept value on the tested families is the complete run's, bit for bit (below).
