@@ -45,6 +45,15 @@ namespace geometry3Sharp.Tests
         static bool Agree(ExactDigWorld world, DigCutRecord rec, DMesh3 a, DMesh3 b, DMesh3 preA, DMesh3 preB, List<(bool, double, int)> accepted = null) =>
             world.SeamsAgreeWorld(a, b, preA, preB, true, V, 6, 0, 1000, rec, accepted, out _);
 
+        // the text of a seam mismatch goes into the log of a runner, which holds no coordinates: areas and distances only
+        [Fact]
+        public void TheTextOfASeamMismatch_HoldsNoCoordinates()
+        {
+            DMesh3 Box(double x0, double x1, double y1) => new TrivialBox3Generator { Box = new Box3d(new AxisAlignedBox3d(new Vector3d(x0, 7145.25, 0), new Vector3d(x1, y1, 2))) }.Generate().MakeDMesh();
+            Assert.False(ExactDigWorld.SeamsAgree(Box(16.5, 20, 7149.25), Box(12, 16.5, 7149.75), true, 16.5, out string detail));
+            Assert.Equal("seam area 8 vs 9 m2 a vertex only on the first side, 0.5 m from the nearest of the other a vertex only on the second side, 0.5 m from the nearest of the other", detail);
+        }
+
         [Fact]
         public void OneSidedWall_IsAccepted_WhenEveryConditionHolds()
         {
