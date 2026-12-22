@@ -4511,6 +4511,14 @@ namespace gs
                         return false;
                     used = poly.CollectUsedVertexIndices();
                 }
+                else if (hasBackStop && used.Count >= 4 && reaches_box(poly, used, boundLimit)) {
+                    // (Outward, Inward: a convex vertex a little off a straight ridge between faces that belong to larger patches. The planes across the ridge meet the patch planes at a flat
+                    // angle, so the tip still reaches the box. It ends at the natural miter as above. Only where the face
+                    // normals have a strict cone: at a saddle the corner stays rejected, and at a knife edge (#2062) the cut would leave a gap)
+                    if (!cut_tips(poly, Math.Min(natural_miter(normals), miterLimit), clip_corner, clipEps, outerKind))
+                        return false;
+                    used = poly.CollectUsedVertexIndices();
+                }
                 if (used.Count < 4 || reaches_box(poly, used, boundLimit))
                     return false;
                 if (shell) {
