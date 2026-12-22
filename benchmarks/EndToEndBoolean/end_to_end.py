@@ -144,9 +144,24 @@ def parity(V, F, P, seed=3):
             votes[ids] += (hit & (z > q[:, 2:])).sum(1) & 1
     return votes >= 2
 
+def stacked(V, F, edge, tri):
+    """the triangles that lie on another one with the same edge (same side of the edge, same plane within 0.1 degrees) and face the same way: a sheet that is there
+    several times. edge, tri: for the sides 01, 12, 20 of the triangles in turn, the number of the edge and of the triangle"""
+    import numpy as np
+    T = V[F]; n = np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0]); size = np.linalg.norm(n, axis=1)
+    n = n / np.where(size == 0, 1, size)[:, None]; k = np.arange(len(tri)) % 3; a, b, c = (T[tri, (k + i) % 3] for i in range(3)); e = b - a
+    side = np.cross(n[tri], e); side /= np.maximum(np.linalg.norm(side, axis=1), 1e-300)[:, None]      # in the triangle, across the edge, to its third corner
+    s = np.argsort(edge, kind="stable"); x = edge[s]; out = np.zeros(len(F), bool); i = np.arange(len(s)); step = 1; near = np.cos(np.radians(0.1))
+    while True:
+        i = i[i + step < len(s)]; i = i[x[i] == x[i + step]]
+        if len(i) == 0: return out
+        p, q = s[i], s[i + step]; hit = ((side[p] * side[q]).sum(1) > near) & ((n[tri[p]] * n[tri[q]]).sum(1) > near)
+        out[tri[p[hit]]] = True; out[tri[q[hit]]] = True; step += 1
+
 def mixed_parts(V, F):
     """the closed parts whose triangles are not oriented alike, as masks of triangles, and the mask of all of them. Corners at the same position are one vertex,
-    a triangle with two equal corners is in no part. Closed: every edge has an even number of triangles; mixed: they do not run through some edge equally often in both directions"""
+    a triangle with two equal corners is in no part. Closed: every edge has an even number of triangles; mixed: they do not run through some edge equally often in both directions.
+    A part with a sheet that is there several times (see stacked) is not one of them: parity would cancel the sheet"""
     import numpy as np
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
@@ -157,10 +172,21 @@ def mixed_parts(V, F):
     a, b = W.ravel(), W[:, [1, 2, 0]].ravel(); edge = np.unique(np.minimum(a, b) * (int(W.max()) + 1) + np.maximum(a, b), return_inverse=True)[1].ravel(); tri = np.repeat(np.arange(len(W)), 3); m = edge.max() + 1
     odd = np.bincount(edge) % 2 == 1; skew = np.bincount(edge, np.where(a < b, 1, -1)) != 0
     part = connected_components(coo_matrix((np.ones(len(tri)), (tri, len(W) + edge)), shape=(len(W) + m,) * 2), directed=False)[1]; n = part.max() + 1
-    pick = np.flatnonzero((np.bincount(part[len(W):], skew, n) > 0) & (np.bincount(part[len(W):], odd, n) == 0)); out = []
+    pick = (np.bincount(part[len(W):], skew, n) > 0) & (np.bincount(part[len(W):], odd, n) == 0); out = []
+    if not pick.any(): return [], none
+    pick = np.flatnonzero(pick & (np.bincount(part[:len(W)], stacked(V, F[keep], edge, tri), n) == 0))
     for x in pick:
         s = none.copy(); s[keep[part[:len(W)] == x]] = True; out.append(s)
     return out, np.any(out, axis=0) if out else none
+
+def own_volume(V, F):
+    """the volume measured from the mean of the corners of these triangles: with flipped triangles it depends on that point, so it must not depend on the rest of the file"""
+    import numpy as np
+    return volume(V[F].reshape(-1, 3), np.arange(3 * len(F)).reshape(-1, 3))
+
+def file_volume(V, F):
+    parts, rest = mixed_parts(V, F)
+    return volume(V, F) if not parts else volume(V, F[~rest]) + sum(own_volume(V, F[s]) for s in parts)
 
 def solid_number(V, F, P):
     """the winding number at the points, where a closed part with mixed orientation counts by ray parity: 0 or 1, with the sign of its volume; and how many such parts there are"""
@@ -168,7 +194,7 @@ def solid_number(V, F, P):
     parts, rest = mixed_parts(V, F); w = winding(V, F[~rest], P) if parts else winding(V, F, P)
     for s in parts:
         U = V[F[s]].reshape(-1, 3); near = np.flatnonzero(((P >= U.min(0)) & (P <= U.max(0))).all(1))
-        w[near] += np.where(parity(V, F[s], P[near]), -1.0 if volume(V, F[s]) < 0 else 1.0, 0.0)
+        w[near] += np.where(parity(V, F[s], P[near]), -1.0 if own_volume(V, F[s]) < 0 else 1.0, 0.0)
     return w, len(parts)
 
 class Truth:
@@ -184,7 +210,7 @@ class Truth:
             P.append(rng.uniform(lo - e, hi + e, (points // 2, 3)))
         self.P = np.vstack(P); inside, sure = [], []
         for n, (V, F) in zip("AB", (A, B)):
-            if volume(V, F) < 0: F = F[:, ::-1]; self.info["reversed_" + n] = True
+            if file_volume(V, F) < 0: F = F[:, ::-1]; self.info["reversed_" + n] = True
             w, k = solid_number(V, F, self.P); r = np.round(w)
             if k: self.info["mixed_" + n] = k
             sure.append((abs(w - r) <= 0.15) & (r >= 0)); inside.append(r >= 1)
@@ -413,6 +439,10 @@ def canary_judge(d, join, cube):
     half = (cube[0], cube[1][::2])
     turn = lambda m, *k: (m[0], [t[::-1] if i in k else t for i, t in enumerate(m[1])])      # closed, some triangles flipped: the solid is that of m
     side = box((2, 0, 0), (3, 1, 1)); mix = turn(cube, 0, 5, 9); hollow = join(mix, flip(small)); soup = ([mix[0][i] for f in mix[1] for i in f], [[3 * i, 3 * i + 1, 3 * i + 2] for i in range(12)]); holed = (cube[0], turn(cube, 0, 5, 9)[1][:-1])
+    lid = cube[1][:-2]; other = [t for a, b in zip(lid[::2], lid[1::2]) for t in ([a[0], a[1], b[2]], [a[1], a[2], b[2]])]      # a cube without its lid, and the same cut along the other diagonals
+    away = box((6, 0, 0), (7, 1, 1)); cave = join(cube, turn(flip(small), 0, 1), away)      # measured from the middle of the file the volume of the cavity has the wrong sign
+    pull = join(cube, turn(away, 2, 3)); lap = join(mix, turn(box((0.5, 0, 0), (1.5, 1, 1)), 1, 6))      # the same for a whole file; two parts that overlap
+    c = 0.5 ** 0.5; over = join(cube, ([[c * (x - y), c * (x + y), z] for x, y, z in cube[0]], cube[1])); inner = box((0.2, 0.6, 0.25), (0.3, 0.75, 0.75))      # one part, oriented alike, that overlaps itself: 2 is inside
     plants = [      # A, B, operation, the result, its own flag, the verdict
         (cube, small, "Union", cube, True, "right"), (cube, small, "Union", cube, False, "right"), (cube, small, "Intersection", small, True, "right"),
         (cube, small, "Difference", join(cube, flip(small)), True, "right"), (cube, small, "Difference", cube, True, "silent: wrong solid"),
@@ -429,7 +459,12 @@ def canary_judge(d, join, cube):
         (hollow, side, "Union", join(cube, flip(small), side), True, "right"), (hollow, side, "Union", join(cube, side), True, "silent: wrong solid"),
         (join(cube, turn(small, *range(3, 12))), side, "Union", join(cube, flip(small), side), True, "right"), (holed, small, "Union", cube, True, "not judged"),
         (soup, small, "Union", cube, True, "right"), ((mix[0], mix[1] + [[0, 0, 1]]), small, "Union", cube, True, "right"), (turn(edge, 0, 5, 9, 14), small, "Union", edge, True, "right"),
-        (join(mix, turn(side, 1, 2, 7)), small, "Union", join(cube, side), True, "right"), (join(cube, box((0, 0, 0), (0.5, 0.6, 1))), small, "Union", cube, True, "right")]
+        (join(mix, turn(side, 1, 2, 7)), small, "Union", join(cube, side), True, "right"), (join(cube, box((0, 0, 0), (0.5, 0.6, 1))), small, "Union", cube, True, "right"),
+        ((cube[0], lid * 2), small, "Union", small, True, "not judged"), ((cube[0], lid + other), small, "Union", small, True, "not judged"), ((cube[0], lid + [t[::-1] for t in lid]), small, "Union", small, True, "right"),
+        (cave, away, "Union", join(cube, flip(small), away), True, "right"), (cave, away, "Union", join(cube, away), True, "silent: wrong solid"),
+        (pull, small, "Union", join(cube, away), True, "right"), ((mix[0], mix[1] + [[0, 1, 7], [7, 1, 0]]), small, "Union", cube, True, "right"),
+        ((mix[0], mix[1] + [[0, 1, 7], [7, 1, 0]] * 2), small, "Union", cube, True, "not judged"),
+        (lap, small, "Union", box((0, 0, 0), (1.5, 1, 1)), True, "right"), (over, inner, "Intersection", inner, True, "right")]
     bad = []
     for i, (A, B, op, m, clean, want) in enumerate(plants):
         T = Truth(*(tuple(map(np.array, x)) for x in (A, B))); p = {"plant": {op: {"status": "ok", "clean": clean}}}; f = os.path.join(d, f"plant_{op}.off")
