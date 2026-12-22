@@ -164,6 +164,12 @@ static class SurfaceRouteProbe
                 }
             if (!below) continue;
             ++bad;
+            if (Environment.GetEnvironmentVariable("G3_BAD") != null) {
+                var all = new List<double>(); int nf = 0; double lo = double.MaxValue, hi = 0;
+                for (int i = 0; i < 4; ++i) { if (onSurface[i]) ++nf; for (int j = i + 1; j < 4; ++j) { all.Add(180 - n[i].Normalized.AngleD(n[j].Normalized)); double l = m.Vertices[q[i]].Distance(m.Vertices[q[j]]); lo = Math.Min(lo, l); hi = Math.Max(hi, l); } }
+                all.Sort();
+                Console.Error.WriteLine("badtet," + id + ",faces " + nf + ",edge ratio " + (hi / lo).ToString("F1") + ",angles " + string.Join(" ", all.ConvertAll(x => x.ToString("F1"))));
+            }
             if (fixedBySurface) ++surfaceAngle; else if (bv.Contains(t.a) && bv.Contains(t.b) && bv.Contains(t.c) && bv.Contains(t.d)) ++allBoundary; else ++inner;
         }
         Console.Error.WriteLine("bad," + id + "," + m.Tets.Count + "," + bad + "," + surfaceAngle + "," + allBoundary + "," + inner + "," + (m.Vertices.Count - bv.Count));
