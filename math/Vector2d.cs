@@ -432,12 +432,12 @@ namespace g3
 
             // (epsilon 0 asks for exact collinearity; points on one line still miss it by the rounding of their coordinates
             // and of the direction, and a hull of such a set as two-dimensional is wrong, so a few units of the largest
-            // coordinate count as zero; the range is at most twice that coordinate)
+            // coordinates, each weighted by how far its axis points across the line, count as zero)
             double threshold = epsilon * info.mMaxRange;
             if (epsilon == 0) {
-                double maxAbs = Math.Max(Math.Max(Math.Abs(info.mMin.x), Math.Abs(info.mMax.x)),
-                    Math.Max(Math.Abs(info.mMin.y), Math.Abs(info.mMax.y)));
-                threshold = 8 * MathUtil.Epsilon * maxAbs;
+                double maxAbsX = Math.Max(Math.Abs(info.mMin.x), Math.Abs(info.mMax.x));
+                double maxAbsY = Math.Max(Math.Abs(info.mMin.y), Math.Abs(info.mMax.y));
+                threshold = 8 * MathUtil.Epsilon * (Math.Abs(info.mDirection1.x) * maxAbsX + Math.Abs(info.mDirection1.y) * maxAbsY);
             }
             if (maxDistance < threshold) {
                 info.mDimension = 1;

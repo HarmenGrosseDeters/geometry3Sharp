@@ -147,18 +147,21 @@ namespace geometry3Sharp.Tests
         }
 
         [Theory]
-        [InlineData(0.1, 0.7)]
-        [InlineData(632000.1, 5712000.7)]
-        public void EpsilonZero_PointsOnALine_AreOneDimensional(double x, double y)
+        [InlineData(0.1, 0.7, 0.3, -0.11)]
+        [InlineData(632000.1, 5712000.7, 0.3, -0.11)]
+        [InlineData(-632000.1, -5712000.7, 0.3, -0.11)]
+        [InlineData(5712000.7, 0.1, -0.11, 0.3)]
+        [InlineData(-5712000.7, -0.1, -0.11, 0.3)]
+        public void EpsilonZero_PointsOnALine_AreOneDimensional(double x, double y, double dx, double dy)
         {
             // points on a line, each rounded: the distance to the line through the extreme two is a few ulps, not zero
             var origin = new Vector2d(x, y);
-            var direction = new Vector2d(0.3, -0.11);
+            var direction = new Vector2d(dx, dy);
             var points = Enumerable.Range(0, 9).Select(i => origin + (i * 0.1) * direction).ToArray();
             Assert.Equal(1, new ConvexHull2(points, 0, QueryNumberType.QT_DOUBLE).Dimension);
             Box2d box = new ContMinBox2(points, 0, QueryNumberType.QT_DOUBLE, false).MinBox;
             Assert.Equal(0.0, box.Extent.y);
-            double rounding = 4 * MathUtil.Epsilon * Math.Max(1, y);
+            double rounding = 4 * MathUtil.Epsilon * Math.Max(1, Math.Max(Math.Abs(x), Math.Abs(y)));
             foreach (Vector2d p in points) {
                 Assert.True(Math.Abs((p - box.Center).Dot(box.AxisX)) <= box.Extent.x + rounding);
                 Assert.True(Math.Abs((p - box.Center).Dot(box.AxisY)) <= rounding);
@@ -170,6 +173,16 @@ namespace geometry3Sharp.Tests
         {
             var points = new[] { new Vector2d(632000, 5712000), new Vector2d(632000.001, 5712000), new Vector2d(632000, 5712000.001) };
             Assert.Equal(2, new ConvexHull2(points, 0, QueryNumberType.QT_DOUBLE).Dimension);
+        }
+
+        [Fact]
+        public void EpsilonZero_ThinTriangleAlongAFarAxis_StaysTwoDimensional()
+        {
+            // the large x coordinates say nothing about the rounding across the line, which runs along x
+            var points = new[] { new Vector2d(1e9, 0), new Vector2d(1e9 + 100, 0), new Vector2d(1e9 + 50, 1e-6) };
+            Assert.Equal(2, new ConvexHull2(points, 0, QueryNumberType.QT_DOUBLE).Dimension);
+            var swapped = points.Select(p => new Vector2d(p.y, p.x)).ToArray();
+            Assert.Equal(2, new ConvexHull2(swapped, 0, QueryNumberType.QT_DOUBLE).Dimension);
         }
 
         [Fact]
