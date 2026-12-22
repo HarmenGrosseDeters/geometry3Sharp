@@ -365,7 +365,45 @@ public sealed class UsabilityTests
         Assert.True(WrapCorrection.FinerMayHelp(lost with { VisibleKeptFine = 0.98 }));
         Assert.False(WrapCorrection.FinerMayHelp(lost));
         Assert.False(WrapCorrection.FinerMayHelp(lost with { VisibleKept = 0.9, VisibleKeptFine = 0.9 }));
-        Assert.False(WrapCorrection.FinerMayHelp(good with { Reason = "too_thin", VisibleKeptFine = 0.98 }));
+        Assert.False(WrapCorrection.FinerMayHelp(good with { Reason = "too_thin" }));
+        Assert.True(WrapCorrection.FinerMayHelp(good with { Reason = "too_thin", VisibleKeptFine = 0.98 }));
+    }
+
+    [Fact]
+    public void WrapCorrection_WhichSkinsRunAndWhichOneCounts()
+    {
+        DMesh3 cube = Box(0, 0, 0, 5, 5, 5);
+        PrintableCheck.Result good = Judge(cube, cube), hidden = good with { Reason = "shape_lost" }, fine = hidden with { VisibleKeptFine = 0.98 },
+            coarse = hidden with { VisibleKept = 0.9, VisibleKeptFine = 0.9 }, detail = good with { Reason = "detail_lost" };
+
+        // (the skins that ran, the reason, printable, normal, strict)
+        Assert.Equal((1, "", true, true, true), Run([good]));
+        Assert.Equal((2, "", true, true, true), Run([fine, good]));             // only visible fine detail is missing: a finer skin
+        Assert.Equal((2, "", true, true, true), Run([detail, good]));
+        Assert.Equal((1, "shape_lost", false, true, true), Run([hidden, good]));   // what is hidden, or lost at large, stays so
+        Assert.Equal((1, "shape_lost", false, false, false), Run([coarse, good]));
+        Assert.Equal((2, "shape_lost", false, true, true), Run([detail, coarse]));  // the first skin kept all that is visible: it counts, and is the one looked at
+        Assert.Equal((1, "", true, true, false), Run([good], strictFine: 0.98));    // both limits of the strict reading
+        Assert.Equal((1, "", true, true, false), Run([good], strictCoarse: 0.99));
+        Assert.Equal((1, "", true, true, false), Run([good], strictFine: double.NaN));
+
+        (int, string, bool, bool, bool) Run(PrintableCheck.Result[] verdicts, double strictCoarse = 1, double strictFine = 1)
+        {
+            var skins = new System.Collections.Generic.List<DMesh3>();
+            DMesh3 looked = null;
+            WrapCorrection.Result r = WrapCorrection.Try(cube, double.NaN, 60, skin =>
+            {
+                skins.Add(skin);
+                return verdicts[skins.Count - 1];
+            }, (skin, _) =>
+            {
+                looked = skin;
+                return [strictCoarse, strictFine];
+            });
+            if (r.VisibleKept) Assert.Same(skins[System.Array.FindLastIndex(verdicts, skins.Count - 1, v => WrapCorrection.KeepsTheVisible(v))], looked);
+            else Assert.Null(looked);
+            return (skins.Count, r.Reason, r.Part != null, r.VisibleKept, r.VisibleKeptStrict);
+        }
     }
 
     [Fact]

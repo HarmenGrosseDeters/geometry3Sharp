@@ -29,7 +29,11 @@ public static class WrapCorrection
     /// The wrapped input, judged against the input with the unchanged limits. thinWallMm: the thickness of the repaired part's thin walls, where known:
     /// a wrap closer to the input then does as well and rounds less.
     /// </summary>
-    public static Result Try(DMesh3 input, double thinWallMm = double.NaN, double budgetSeconds = BudgetSeconds)
+    public static Result Try(DMesh3 input, double thinWallMm = double.NaN, double budgetSeconds = BudgetSeconds) =>
+        Try(input, thinWallMm, budgetSeconds, skin => PrintableCheck.Judge(input, skin), (skin, tolerances) => VisibleSurface.Kept(input, skin, tolerances, strict: true));
+
+    /// <summary>With the two measures given: judge(skin), and seen(skin, tolerances) for the strict reading.</summary>
+    internal static Result Try(DMesh3 input, double thinWallMm, double budgetSeconds, Func<DMesh3, PrintableCheck.Result> judge, Func<DMesh3, double[], double[]> seen)
     {
         var sw = Stopwatch.StartNew();
         double extent = input.GetBounds().MaxDim, unit = extent / PrintableCheck.ReadSizeMm(extent);
@@ -49,14 +53,14 @@ public static class WrapCorrection
                 if (reason == "") reason = "wrap:" + wrap.Status;
                 break;
             }
-            PrintableCheck.Result r = PrintableCheck.Judge(input, wrap.Result);
+            PrintableCheck.Result r = judge(wrap.Result);
             (reason, skin, diagonal) = (r.Reason, wrap.Result, r.InputDiagonal);
             if (KeepsTheVisible(r)) whole = skin;
             if (reason == "" || !FinerMayHelp(r)) break;
         }
         // (after the last skin: the strict reading takes up to a minute, which is not the skins' time)
         bool strict = false;
-        try { strict = whole != null && Strict(input, whole, diagonal, unit); }
+        try { strict = whole != null && Strict(whole, diagonal, unit, seen); }
         catch (Exception) { }
         return new Result(reason == "" ? skin : null, reason, whole != null, strict);
     }
@@ -69,12 +73,12 @@ public static class WrapCorrection
 
     /// <summary>Only fine detail is missing, by the verdict's measure or of what is visible. A coarse loss stays with a finer skin.</summary>
     public static bool FinerMayHelp(PrintableCheck.Result r) =>
-        r.Reason == "detail_lost" || (r.Reason == "shape_lost" && r.VisibleKept >= PrintableCheck.MinInputKept && r.VisibleKeptFine < PrintableCheck.MinInputKeptFine);
+        r.Reason == "detail_lost" || (r.VisibleKept >= PrintableCheck.MinInputKept && r.VisibleKeptFine < PrintableCheck.MinInputKeptFine);
 
-    private static bool Strict(DMesh3 input, DMesh3 skin, double diagonal, double unit)
+    private static bool Strict(DMesh3 skin, double diagonal, double unit, Func<DMesh3, double[], double[]> seen)
     {
         double tolerance = PrintableCheck.ShapeTolerance * diagonal;
-        double[] kept = VisibleSurface.Kept(input, skin, [tolerance, Math.Min(tolerance, PrintableCheck.MinWallMm * unit)], strict: true);
+        double[] kept = seen(skin, [tolerance, Math.Min(tolerance, PrintableCheck.MinWallMm * unit)]);
         return Enough(kept[0], kept[1]);
     }
 }
