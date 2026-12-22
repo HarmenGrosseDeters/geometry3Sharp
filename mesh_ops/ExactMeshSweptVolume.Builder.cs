@@ -23,6 +23,7 @@ namespace g3
             LastPlaneNet = null;
             netCycle = null;
             netAdded = null;
+            netWeights = null;
         }
 
         bool fail(SweepStatus status, string error)
@@ -650,9 +651,10 @@ namespace g3
             return cycle;
         }
 
-        // the last cycle whose flat planes were replaced (ExactMeshPlaneNet), and which of its vertices that made
+        // the last cycle whose flat planes were replaced (ExactMeshPlaneNet), which of its vertices that made, and how often its triangles count
         DMesh3 netCycle;
         bool[] netAdded;
+        int[] netWeights;
 
         ExactMeshBoolean run_union_boolean(DMesh3 meshA, DMesh3 meshB, bool preserveGroups)
         {
@@ -662,6 +664,7 @@ namespace g3
             }
             var op = track_boolean(new ExactMeshBoolean(meshA, meshB, ExactMeshBoolean.Operations.Union) {
                 AddedVertices = meshA == netCycle ? netAdded : null,
+                TriangleWeights = meshA == netCycle ? netWeights : null,
                 SafeRounding = SafeRounding,
                 StrictRounding = SafeRounding,
                 SimplifyFlatRegions = SimplifyFlatRegions,
@@ -740,7 +743,8 @@ namespace g3
                     fail(SweepStatus.Cancelled, "cancelled");
                     return null;
                 }
-                LastPlaneNet = net; netCycle = cycle; netAdded = net.AddedVertices;
+                if (LastPlaneNet != null) net.AddCounts(LastPlaneNet);      // (the batches before)
+                LastPlaneNet = net; netCycle = cycle; netAdded = net.AddedVertices; netWeights = net.Weights;
             }
             return cycle;
         }

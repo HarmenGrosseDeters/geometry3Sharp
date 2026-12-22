@@ -15,6 +15,9 @@ namespace g3
     /// edges inside the plane, and each input edge is joined to its rounded chain by slivers of the plane. That the boundaries are equal is
     /// checked with integers (<see cref="net"/>); a plane that fails the check, or gains nothing, keeps its triangles.
     ///
+    /// A triangle that the chain covers n times is in the result once, with the weight n (<see cref="Weights"/>). As n copies the net could be more work
+    /// than the triangles it replaces: the cells of deep stacks of oblique edges are small, and every copy is cut and compared with the others.
+    ///
     /// In a plane along an axis that is normal to none (the wall of a prism that moves along the prism) a rounded crossing leaves the plane. There the
     /// net has only the vertices that are given, which is enough for walls between the same two lines along the axis: their edges along the axis meet
     /// at vertices and parallel edges do not cross. If edges cross elsewhere, the plane keeps its triangles.
@@ -23,11 +26,26 @@ namespace g3
     {
         /// <summary> planes with fewer triangles are left alone </summary>
         public int MinTriangles = 16;
+        /// <summary>
+        /// a plane keeps its triangles if more than one in so many triangles of its net is a sliver with an area (0: no limit). Such slivers come from rounded crossings:
+        /// the straight edges of the walls miss the rounded edges of the net by almost nothing and cut the triangles and slivers there into tiny pieces, which costs
+        /// more than the net saves. Measured: up to 9 % slivers the net was faster, from 14 % on slower
+        /// </summary>
+        public int MinTrianglesPerSliver = 10;
         public CancellationToken Cancellation = default(CancellationToken);
 
         /// <summary> per vertex of the result: it is at none of the input's vertices (null if no plane was replaced) </summary>
         public bool[] AddedVertices;
-        public int Planes, PlanesReplaced, PlanesFailed, TrianglesBefore, TrianglesAfter, Slivers;
+        /// <summary> per triangle of the result, how often it counts (null if no plane was replaced): the result is closed with these numbers </summary>
+        public int[] Weights;
+        public int Planes, PlanesReplaced, PlanesFailed, PlanesTooOblique, TrianglesBefore, TrianglesAfter, Slivers;
+
+        /// <summary> adds the counts of another net (the batches of one sweep) </summary>
+        public void AddCounts(ExactMeshPlaneNet o)
+        {
+            Planes += o.Planes; PlanesReplaced += o.PlanesReplaced; PlanesFailed += o.PlanesFailed; PlanesTooOblique += o.PlanesTooOblique;
+            TrianglesBefore += o.TrianglesBefore; TrianglesAfter += o.TrianglesAfter; Slivers += o.Slivers;
+        }
 
         readonly List<Vector3d> pos = new List<Vector3d>();
         readonly Dictionary<Vector3d, int> index = new Dictionary<Vector3d, int>();
@@ -82,7 +100,7 @@ namespace g3
                 if (p >= 0) planes[p].Add(i);
             }
             var gone = new bool[tris.Count];
-            var added = new List<Index3i>();
+            var added = new List<(Index3i t, int often)>();
             for (int p = 0; p < planes.Count; ++p) {
                 if (planes[p].Count < MinTriangles) continue;
                 Cancellation.ThrowIfCancellationRequested();
@@ -92,7 +110,7 @@ namespace g3
                 slanted = axes[p] >= 3;
                 axis = slanted ? (axes[p] + 2) % 3 : axes[p];
                 ax = (axis + 1) % 3; ay = (axis + 2) % 3;
-                List<Index3i> r = net(chain);
+                List<(Index3i t, int often)> r = net(chain);
                 if (r == null) continue;
                 PlanesReplaced++;
                 TrianglesBefore += chain.Count; TrianglesAfter += r.Count;
@@ -103,11 +121,15 @@ namespace g3
             var result = new DMesh3();
             for (int i = 0; i < tris.Count; ++i)
                 if (gone[i] == false) append(result, tris[i]);
-            foreach (Index3i t in added) append(result, t);
+            foreach (var t in added) append(result, t.t);
             AddedVertices = new bool[result.MaxVertexID];
-            int n = 3 * (result.TriangleCount - added.Count);
-            foreach (Index3i t in added)
-                for (int k = 0; k < 3; ++k) AddedVertices[n++] = t[k] >= given;
+            Weights = new int[result.MaxTriangleID];
+            int kept = result.TriangleCount - added.Count;
+            for (int i = 0; i < kept; ++i) Weights[i] = 1;
+            for (int i = 0; i < added.Count; ++i) {
+                Weights[kept + i] = added[i].often;
+                for (int k = 0; k < 3; ++k) AddedVertices[3 * (kept + i) + k] = added[i].t[k] >= given;
+            }
             return result;
         }
 
@@ -145,7 +167,7 @@ namespace g3
         }
 
         // the net triangulation of a plane's chain, or null
-        List<Index3i> net(List<Index3i> chain)
+        List<(Index3i t, int often)> net(List<Index3i> chain)
         {
             // the boundary of the chain: how often its edges are run from the smaller to the larger vertex, minus the other way
             var keys = new List<(int a, int b)>();
@@ -169,7 +191,7 @@ namespace g3
                 }
                 input.Segments.Add(new Mesh2Segment(vertex[k.a], vertex[k.b], edges.Count));
             }
-            var result = new List<Index3i>();
+            var result = new List<(Index3i t, int often)>();
             if (edges.Count == 0) return result;
             if (edges.Count < 3) return failed();
             ConstrainedTriangulation2Result cdt = new ConstrainedDelaunayMesh2().Compute(input, Cancellation);
@@ -205,9 +227,13 @@ namespace g3
                     if (pieces.TryGetValue(i + 1, out l) == false || walk(l, from, to, at, path, jumpKeys, jump, e.n) == false) return failed();
                 }
                 if (at[to] != e.b) path.Add(e.b);
-                slivers(path, 0, path.Count - 1, e.n, result);
+                add_slivers(path, 0, path.Count - 1, e.n, result);
             }
-            Slivers += result.Count;
+            int slivers = result.Count, withArea = 0;
+            foreach (var s in result) {
+                Vector2d a = uv(s.t.a), b = uv(s.t.b), c = uv(s.t.c);
+                if (AdaptivePredicates.Orient2d(a.x, a.y, b.x, b.y, c.x, c.y) != 0) withArea++;
+            }
             // how often the chains cover each triangle: 0 outside, and across an edge it changes by what runs along the edge
             int nt = mesh.Triangles.Count;
             var cover = new int[nt];
@@ -248,16 +274,22 @@ namespace g3
             for (int t = 0; t < nt; ++t) {
                 int n = cover[t];
                 Index3i v = mesh.Triangles[t], w = new Index3i(at[v.a], at[v.b], at[v.c]);
-                for (int k = Math.Abs(n); k > 0; --k) result.Add(n > 0 ? w : new Index3i(w.a, w.c, w.b));
+                if (n != 0) result.Add((n > 0 ? w : new Index3i(w.a, w.c, w.b), Math.Abs(n)));
                 after += area(w) * Math.Abs(n);
                 layers = Math.Max(layers, Math.Abs(n));
             }
             // (one layer that covers as much as before: the triangles did not overlap)
-            return layers > 1 || after < before * (1 - 1e-6) ? result : null;
+            if (layers <= 1 && after >= before * (1 - 1e-6)) return null;
+            if ((long)MinTrianglesPerSliver * withArea > result.Count) {
+                PlanesTooOblique++;
+                return null;
+            }
+            Slivers += slivers;
+            return result;
         }
 
         // (the plane keeps its triangles)
-        List<Index3i> failed()
+        List<(Index3i t, int often)> failed()
         {
             PlanesFailed++;
             return null;
@@ -308,17 +340,17 @@ namespace g3
             return steps == l.Count;
         }
 
-        // the straight edge path[i] -> path[j] is the chain path[i], ..., path[j] plus the boundary of these triangles (n times; halves, so that
+        // the straight edge path[i] -> path[j] is the chain path[i], ..., path[j] plus the boundary of these triangles (which count n times; halves, so that
         // few of them are long)
-        void slivers(List<int> path, int i, int j, int n, List<Index3i> result)
+        void add_slivers(List<int> path, int i, int j, int n, List<(Index3i t, int often)> result)
         {
             if (j - i < 2 || n == 0) return;
             int m = (i + j) / 2;
             var t = new Index3i(path[i], path[j], path[m]);
             if (t.a != t.b && t.b != t.c && t.c != t.a)
-                for (int k = Math.Abs(n); k > 0; --k) result.Add(n > 0 ? t : new Index3i(t.a, t.c, t.b));
-            slivers(path, i, m, n, result);
-            slivers(path, m, j, n, result);
+                result.Add((n > 0 ? t : new Index3i(t.a, t.c, t.b), Math.Abs(n)));
+            add_slivers(path, i, m, n, result);
+            add_slivers(path, m, j, n, result);
         }
     }
 }
