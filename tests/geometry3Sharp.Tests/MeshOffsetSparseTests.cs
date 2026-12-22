@@ -11,8 +11,12 @@ namespace geometry3Sharp.Tests
     /// for bit wherever both run (forced here with MeshOffset.ForceSparseForTests), in every similarity frame, serial and parallel, and it
     /// is bounded by MaxStoredNodes (the dense limit MaxGridNodes only chooses the path).
     /// </summary>
-    public class MeshOffsetSparseTests
+    public class MeshOffsetSparseTests : IDisposable
     {
+        // these tests are about what the grids decide; the proof on cubes before them would answer most of the empty cases (MeshOffsetEmptyProofTests)
+        public MeshOffsetSparseTests() { MeshOffset.SkipCubeProofForTests = true; }
+        public void Dispose() { MeshOffset.SkipCubeProofForTests = false; }
+
         static DMesh3 Box() => DegenerateFamilies.Box(new Vector3d(0, 0, 0), new Vector3d(1, 0.7, 0.5));
 
         static DMesh3 Hollow()

@@ -10,8 +10,12 @@ namespace geometry3Sharp.Tests
     /// The statuses of an inset that may leave a part thinner than the grid (#1597): NotResolved, SuggestedCellSize, MaxCellRefinements.
     /// (New members: the regressions that compile against the library before the change are in MeshOffsetThinPartRegressionTests.)
     /// </summary>
-    public class MeshOffsetNotResolvedTests
+    public class MeshOffsetNotResolvedTests : IDisposable
     {
+        // these tests are about what the grids decide; the proof on cubes before them would answer most of the empty cases (MeshOffsetEmptyProofTests)
+        public MeshOffsetNotResolvedTests() { MeshOffset.SkipCubeProofForTests = true; }
+        public void Dispose() { MeshOffset.SkipCubeProofForTests = false; }
+
         static DMesh3 Box() => new TrivialBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(0.5, 0.35, 0.25)) }.Generate().MakeDMesh();
         static double Volume(DMesh3 m) => MeshMeasurements.VolumeArea(m, m.TriangleIndices(), m.GetVertex).x;
 
