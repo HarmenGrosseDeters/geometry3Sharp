@@ -1,5 +1,8 @@
 # Plan: a third `net48` test shard in CI
 
+**Done 2026-12-22** (owner): the full net48 suite runs in three shards, because shard b reached the 60-minute job timeout
+([ci-and-gates.md](../qa/ci-and-gates.md) 2.16). The rest of this page is the plan as parked.
+
 - **Board row:** OPEN_TOPICS.md §4 "Parked or on hold by owner decision", row "Platform/QA/CI: a third net48 test shard"
 - **Kind:** parked (trigger: `net48` shard `b` remains the CI critical path AND Windows runner queue wait is short)
 - **Tier:** S/M (CI workflow split — touches `.github/workflows/ci.yml` and `tools/ci_scope.py`, both gate files -> review class 13)

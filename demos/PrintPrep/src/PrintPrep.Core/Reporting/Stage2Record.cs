@@ -219,6 +219,68 @@ public sealed class Stage2Record
     [JsonPropertyName("result_diagonal")]
     public double? ResultDiagonal { get; set; }
 
+    // a too thin part scaled up to the needed size, at most 200 mm (SizeCorrection); absent for every other verdict
+    [JsonPropertyName("printable_scaled")]
+    public bool? PrintableScaled { get; set; }
+
+    [JsonPropertyName("not_printable_scaled_reason")]
+    public string? NotPrintableScaledReason { get; set; }
+
+    [JsonPropertyName("needed_size_mm")]
+    public double? NeededSizeMm { get; set; }
+
+    // a too thin part with its thin walls thickened (ThinWallCorrection): at the file's size, and at 200 mm if neither scaling nor that was enough
+    [JsonPropertyName("printable_thickened")]
+    public bool? PrintableThickened { get; set; }
+
+    [JsonPropertyName("not_printable_thickened_reason")]
+    public string? NotPrintableThickenedReason { get; set; }
+
+    // "faces": only the thin walls moved; "offset": the whole part
+    [JsonPropertyName("thickened_by")]
+    public string? ThickenedBy { get; set; }
+
+    [JsonPropertyName("printable_scaled_thickened")]
+    public bool? PrintableScaledThickened { get; set; }
+
+    [JsonPropertyName("not_printable_scaled_thickened_reason")]
+    public string? NotPrintableScaledThickenedReason { get; set; }
+
+    // the input wrapped half a wall outside it (WrapCorrection); absent for a printable part
+    [JsonPropertyName("printable_wrapped")]
+    public bool? PrintableWrapped { get; set; }
+
+    [JsonPropertyName("not_printable_wrapped_reason")]
+    public string? NotPrintableWrappedReason { get; set; }
+
+    // whether the wrap keeps what is visible of the input: a cross-check, no part of the verdict
+    [JsonPropertyName("wrapped_visible_kept")]
+    public bool? WrappedVisibleKept { get; set; }
+
+    // the same at 100 mm, for a smaller part that the wrap could not help at its own size
+    [JsonPropertyName("printable_scaled_wrapped")]
+    public bool? PrintableScaledWrapped { get; set; }
+
+    [JsonPropertyName("not_printable_scaled_wrapped_reason")]
+    public string? NotPrintableScaledWrappedReason { get; set; }
+
+    [JsonPropertyName("scaled_wrapped_visible_kept")]
+    public bool? ScaledWrappedVisibleKept { get; set; }
+
+    [JsonPropertyName("wrap_seconds")]
+    public double? WrapSeconds { get; set; }
+
+    // share of the input's visible surface that bounds a solid; below 0.5 the file is no solid (web models count those apart)
+    [JsonPropertyName("solid_share")]
+    public double? SolidShare { get; set; }
+
+    // the shape limits' shares, measured on what is visible from outside instead of by winding numbers: a cross-check, no part of the verdict
+    [JsonPropertyName("visible_surface_kept")]
+    public double? VisibleSurfaceKept { get; set; }
+
+    [JsonPropertyName("visible_surface_kept_fine")]
+    public double? VisibleSurfaceKeptFine { get; set; }
+
     // the shape limits hold also with 1 % of the smaller of the two diagonals
     [JsonPropertyName("shape_kept_at_result_size")]
     public bool ShapeKeptAtResultSize { get; set; }

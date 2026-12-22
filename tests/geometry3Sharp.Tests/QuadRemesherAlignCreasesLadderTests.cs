@@ -37,8 +37,8 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 m = Box(100, 100, 100, 16);
             double edge = 0.1 * m.GetBounds().DiagonalLength;
-            var off = new QuadRemesher(new DMesh3(m)) { TargetEdgeLength = edge };
-            var on = new QuadRemesher(new DMesh3(m)) { TargetEdgeLength = edge, RetryAlignCreases = true, FeaturePreservingRemeshedCopy = true };
+            var off = new QuadRemesher(new DMesh3(m)) { ResultCheck = QuadResultCheckMode.Off, TargetEdgeLength = edge };
+            var on = new QuadRemesher(new DMesh3(m)) { ResultCheck = QuadResultCheckMode.Off, TargetEdgeLength = edge, RetryAlignCreases = true, FeaturePreservingRemeshedCopy = true };
             off.Compute(); on.Compute();
             Assert.Equal(QuadRemeshStatus.Success, off.Status);
             Assert.Equal(off.Status, on.Status);
@@ -85,8 +85,8 @@ namespace geometry3Sharp.Tests
                 DMesh3 m = Box(100, 100, 100, 8);
                 foreach (int v in m.VertexIndices()) m.SetVertex(v, sim.Apply(m.GetVertex(v)));
                 double edge = 0.1 * m.GetBounds().DiagonalLength;
-                var off = new QuadRemesher(new DMesh3(m)) { TargetEdgeLength = edge };
-                var on = new QuadRemesher(new DMesh3(m)) { TargetEdgeLength = edge, RetryAlignCreases = true, FeaturePreservingRemeshedCopy = true };
+                var off = new QuadRemesher(new DMesh3(m)) { ResultCheck = QuadResultCheckMode.Off, TargetEdgeLength = edge };
+                var on = new QuadRemesher(new DMesh3(m)) { ResultCheck = QuadResultCheckMode.Off, TargetEdgeLength = edge, RetryAlignCreases = true, FeaturePreservingRemeshedCopy = true };
                 off.Compute(); on.Compute();
                 Assert.True(off.Status == on.Status, sim.Name);
                 if (off.Status == QuadRemeshStatus.Success)
@@ -100,7 +100,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 m = Box(100, 100, 100, 8);
             double edge = 0.1 * m.GetBounds().DiagonalLength;
-            QuadRemesher Make() => new QuadRemesher(new DMesh3(m)) { TargetEdgeLength = edge, RetryAlignCreases = true, FeaturePreservingRemeshedCopy = true };
+            QuadRemesher Make() => new QuadRemesher(new DMesh3(m)) { ResultCheck = QuadResultCheckMode.Off, TargetEdgeLength = edge, RetryAlignCreases = true, FeaturePreservingRemeshedCopy = true };
             var a = Make(); a.Compute(); var h1 = QuadBooleanScenarioShapes.Hash(a.Result);
             a.Compute(); Assert.Equal(h1, QuadBooleanScenarioShapes.Hash(a.Result));
             var b = Make(); b.Compute(); Assert.Equal(h1, QuadBooleanScenarioShapes.Hash(b.Result));
@@ -112,7 +112,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 m = Box(100, 100, 100, 8);
             double edge = 0.1 * m.GetBounds().DiagonalLength;
-            var q = new QuadRemesher(m) { TargetEdgeLength = edge };
+            var q = new QuadRemesher(m) { ResultCheck = QuadResultCheckMode.Off, TargetEdgeLength = edge };
             Assert.Equal(-1.0, q.ResultDeviation(out double r0)); Assert.Equal(-1.0, r0);
             q.Compute();
             Assert.Equal(QuadRemeshStatus.Success, q.Status);
@@ -138,7 +138,7 @@ namespace geometry3Sharp.Tests
         static QuadRemesher Good(DMesh3 m, double edge) => QuadRemesherAdaptedEdgeTests.Run(new DMesh3(m), edge, adapted: true);
 
         static QuadRemesher Ladder(DMesh3 m, double edge, Action<QuadRemesher, double> probe, bool on = true) =>
-            new QuadRemesher(new DMesh3(m)) { TargetEdgeLength = edge, RetryAlignCreases = on, AlignCreasesRunProbe = probe };
+            new QuadRemesher(new DMesh3(m)) { ResultCheck = QuadResultCheckMode.Off, TargetEdgeLength = edge, RetryAlignCreases = on, AlignCreasesRunProbe = probe };
 
         // the first rung that closes is the result: the probe gives rung 60 a closed result of the right topology and coverage
         [Fact]
@@ -286,7 +286,7 @@ namespace geometry3Sharp.Tests
         [InlineData(false, false, -1.0)]
         public void RemeshedCopyFeatureAngle_FollowsTheOptions(bool align, bool preserve, double expected)
         {
-            var q = new QuadRemesher(SlabIn()) { AlignCreases = align, CreaseAngleDegrees = 60, FeaturePreservingRemeshedCopy = preserve };
+            var q = new QuadRemesher(SlabIn()) { ResultCheck = QuadResultCheckMode.Off, AlignCreases = align, CreaseAngleDegrees = 60, FeaturePreservingRemeshedCopy = preserve };
             Assert.Equal(expected, q.RemeshedCopyFeatureAngle);
         }
 
@@ -296,7 +296,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 m = SlabIn();
             var angles = new List<double>();
-            var q = new QuadRemesher(new DMesh3(m)) { TargetEdgeLength = SlabEdge(m), FeaturePreservingRemeshedCopy = true, RemeshedCopyAngleProbe = a => angles.Add(a) };
+            var q = new QuadRemesher(new DMesh3(m)) { ResultCheck = QuadResultCheckMode.Off, TargetEdgeLength = SlabEdge(m), FeaturePreservingRemeshedCopy = true, RemeshedCopyAngleProbe = a => angles.Add(a) };
             q.Compute();
             Assert.NotEmpty(angles);
             Assert.All(angles, a => Assert.Equal(-1.0, a));

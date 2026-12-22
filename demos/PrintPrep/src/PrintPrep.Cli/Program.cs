@@ -224,7 +224,8 @@ static int RunStage2(PreregistrationConfig cfg, string[] args)
             meshPath = Path.Combine(meshesDir, relPath);
 
         bool perModel = PeakMemory.Reset();
-        Stage2Record rec = Stage2Runner.RunFile(id, stratum, meshPath, cfg, maxLayers, placement, solidOnly);
+        Stage2Record rec = Stage2Runner.RunFile(id, stratum, meshPath, cfg, maxLayers, placement, solidOnly,
+            judged => Stage2JsonlStore.AppendRecord(outPath, judged));   // (a second row follows with the corrections; the report takes the last one)
         rec.PeakMemoryMb = perModel ? PeakMemory.Megabytes() : null;
         Stage2JsonlStore.AppendRecord(outPath, rec);
         processed++;
