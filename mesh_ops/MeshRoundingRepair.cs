@@ -101,6 +101,11 @@ namespace g3
     /// section 9.2): on a thin sheet every single move that removes it makes a crossing with the next triangle, so the vertex moves together
     /// with a corner of that crossing, as one edit of the same rule.
     ///
+    /// Where defects are left even then, the drift around them is measured (MeshRoundingRepairMeasuredDrift.cs, measured_stage): the carried bounds
+    /// add up displacements, and a vertex that slid along a flat crease has used up its bound although the surface has not moved. The distance
+    /// between the surface and the one at the start, both ways, replaces them, and the passes and searches run again within the same bound (not the
+    /// conflict search, which has run before). A result without a defect before is the same with it, bit for bit.
+    ///
     /// Usage: construct with the mesh (modified in place), optionally set FixedVertexF to the vertices whose
     /// position should be kept where possible (eg input vertices), call Apply(). Apply() returns IsClean:
     /// RemainingDegenerate is counted again at the end, RemainingIntersections too if there were any (no
@@ -822,8 +827,9 @@ namespace g3
         internal int GhostsMade, GhostsLost;
         // for tests: edits that Apply makes in this order instead of the repair, each checked by the drift bound only
         // (not by the defects), then it returns; ScriptAccepted says which were applied. Kind: Collapse (A into B, B
-        // kept at P), Move (A to P), MovePair (A to P and B to Q), Flip (the edge A-B), RemoveVertex (A, of valence 3)
-        internal enum ScriptKind { Collapse, Move, Flip, RemoveVertex, MovePair }
+        // kept at P), Move (A to P), MovePair (A to P and B to Q), Flip (the edge A-B), RemoveVertex (A, of valence 3), Measure (no
+        // edit: the records around A replaced by measured ones, measure_component)
+        internal enum ScriptKind { Collapse, Move, Flip, RemoveVertex, MovePair, Measure }
         internal struct ScriptEdit
         {
             public ScriptKind Kind;
@@ -1199,6 +1205,12 @@ namespace g3
             JointProbes = 0;
             PositionSearchProposals = 0;
             MaxDrift = 0;
+            MeasuredDriftRounds = 0;
+            MeasuredDriftParts = 0;
+            MeasuredDriftScanned = 0;
+            MeasuredDriftStopped = false;
+            removedFrom.Clear();
+            keepSnapshot = false;
             refAnchor = new Vector3d[3 * Mesh.MaxTriangleID];
             refCarry = new double[Mesh.MaxTriangleID];
             for_triangles(Mesh, (t) => {
@@ -1392,7 +1404,10 @@ namespace g3
             checkedThreads.Clear();
             if (Script != null) {
                 // (the defects are not counted: the result is not claimed clean)
+                keepSnapshot = NoMeasuredDriftOnThisThread == false;
                 run_script();
+                keepSnapshot = false;
+                drop_snapshot();
                 return false;
             }
 
@@ -1414,6 +1429,8 @@ namespace g3
             // edit can follow (a defect, or coarse coordinates: remove_contact_vertices)
             if (RemoveTinyComponents && FixedHard == false && (pairs.Count > 0 || bad.Count > 0 || InitialFalseContacts > 0 || anyCoarse))
                 measure_due();
+            // (the mesh at the start, for the measured drift: taken with the first edit, like the measurement's)
+            keepSnapshot = NoMeasuredDriftOnThisThread == false && (pairs.Count > 0 || bad.Count > 0);
             // (#2478, lever 1 variant 1A): if every component is already a closed sub-resolution shell that remove_tiny_components
             // is guaranteed to remove with Resolvable == false regardless of any edits, go straight to the removal without burning
             // repair_passes / position_search effort on doomed components (skip when MaxPasses == 0: no passes run anyway)
@@ -1481,8 +1498,12 @@ namespace g3
             if (ConflictSearch && NoConflictSearchOnThisThread == false && MaxPasses > 0 && stopped == false
                 && (pairs.Count > 0 || (InitialFalseContacts > 0 && false_contacts().Count > 0)))
                 conflict_stage(ref pairs, ref bad);
+            // what is left even then, once more with the drift around it measured instead of carried
+            if (NoMeasuredDriftOnThisThread == false && MaxPasses > 0 && SearchWithoutPasses == false)
+                measured_stage(ref pairs, ref bad);
+            keepSnapshot = false;
             // edges where the solid touches itself with the sheets crossed in the edge: only in a result that is clean otherwise
-            if (PointIdF != null && atPosition != null && pairs.Count == 0 && bad.Count == 0 && stopped == false && false_contacts().Count == 0)
+            if (PointIdF != null && atPosition != null && pairs.Count == 0 && bad.Count == 0 && false_contacts().Count == 0)
                 contact_order_stage();
             // (a measurement never asked for: dropped with its copy; with CheckOnThisThread taken now and compared)
             if (check)
@@ -5362,6 +5383,7 @@ namespace g3
                     case ScriptKind.Collapse: ok = try_collapse(e.A, e.B, e.P); break;
                     case ScriptKind.Move: ok = try_move(e.A, e.P); break;
                     case ScriptKind.MovePair: ok = try_move_pair(e.A, e.P, e.B, e.Q); break;
+                    case ScriptKind.Measure: ok = measure_at(e.A); break;
                     case ScriptKind.Flip: ok = try_flip(Mesh.FindEdge(e.A, e.B)); break;
                     default: ok = try_remove_vertex(e.A); break;
                 }
@@ -5696,11 +5718,13 @@ namespace g3
             var taSet = new HashSet<int>(ta);
             foreach (int t in ta) removed.Add(t);
             var candidates = new List<Index3i>();
-            foreach (int t in ta) {
-                Index3i tv = Mesh.GetTriangle(t);
+            var candidateFrom = new List<int>();   // (index in removed: a renamed triangle is compared with itself; the sum of the star's normals says nothing on a thin sheet, #2904)
+            for (int j = 0; j < ta.Count; ++j) {
+                Index3i tv = Mesh.GetTriangle(ta[j]);
                 var n = new Index3i(tv.a == a ? b : tv.a, tv.b == a ? b : tv.b, tv.c == a ? b : tv.c);
                 if (n.a == n.b || n.b == n.c || n.c == n.a) continue;   // (the two triangles of the edge)
                 candidates.Add(n);
+                candidateFrom.Add(j);
             }
             // (a coincident pair: a candidate (b, x, y) and a triangle at b on the same three vertices; they share the edge x-y, found by its edge, so their
             // orientations are opposite whenever the mesh is a valid one; two candidates cannot share three vertices, they come from the distinct triangles of one star)
@@ -5731,7 +5755,7 @@ namespace g3
             }
             foreach (int t in existingDead) removed.Add(t);
             for (int i = 0; i < candidates.Count; ++i)
-                if (dead[i] == false) { added.Add(candidates[i]); addedFrom.Add(-1); }
+                if (dead[i] == false) { added.Add(candidates[i]); addedFrom.Add(candidateFrom[i]); }
             // (the edges x-y of the candidates keep their triangle on the other side with the same direction; only the edges b-x are new: the link check below covers them)
             // (nothing added: the star of b would vanish, with a closed component of its own at times: not a merge)
             if (added.Count == 0) return false;
@@ -5748,6 +5772,8 @@ namespace g3
                 }
                 foreach (int t in Mesh.VtxTrianglesItr(b))
                     if (taSet.Contains(t) == false && existingDead.Contains(t) == false) Link(Mesh.GetTriangle(t));
+                // (nor may all of the other triangles at b go in pairs: then they are a closed fan of its own, a pillow that hangs on a, and the merge would delete it)
+                if (links == 0 && existingDead.Count > 0) return false;
                 foreach (Index3i t in added) Link(t);
                 if (ok) {
                     int start = -1;
@@ -7928,7 +7954,9 @@ namespace g3
         // positions per vertex id): a copy of the DMesh3 (thousands of blocks) cost as much in collections as the measurement it
         // saves. The measurement (the connected components and four sums per triangle, on one thread) is saved where the
         // removal never asks: a mesh whose edited components are neither tiny nor thin, as the large results of a boolean
-        bool measureDue, snapshotTaken;
+        // (keepSnapshot: the record is taken and kept to the end of the edits for the measured drift, measured_stage, also where no
+        // measurement is due)
+        bool measureDue, snapshotTaken, keepSnapshot;
         // (the record: per triangle id its corners, -1 for no triangle; per vertex id its position and whether it is a vertex)
         int[] snapTriangles;
         double[] snapPositions;
@@ -8033,7 +8061,7 @@ namespace g3
         // blocks of ids, each id its own slots)
         void snapshot_before_edit()
         {
-            if (measureDue == false || snapshotTaken)
+            if ((measureDue == false && keepSnapshot == false) || snapshotTaken)
                 return;
             snapshotTaken = true;
             int nt = Mesh.MaxTriangleID, nv = Mesh.MaxVertexID;
@@ -8104,7 +8132,8 @@ namespace g3
                 measure_components_before(this, Mesh, Mesh.MaxVertexID, out beforeOfVertex, out befores);
             MeasuredBefore = befores.Count;
             measureDue = false;
-            drop_snapshot();
+            if (keepSnapshot == false)
+                drop_snapshot();
             if (checkBefores != null) {
                 bool same = checkBefores.Count == befores.Count && checkBeforeOfVertex.Length == beforeOfVertex.Length;
                 for (int i = 0; same && i < befores.Count; ++i) {
@@ -8538,6 +8567,7 @@ namespace g3
                 }
             }
             for (int i = 0; i < remove.Count; ++i) {
+                removedFrom.Add(componentOf[Mesh.GetTriangle(remove[i][0]).a]);
                 foreach (int t in remove[i])
                     remove_triangle(t, true);
                 count += remove[i].Length;
