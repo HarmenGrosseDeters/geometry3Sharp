@@ -31,6 +31,12 @@ on:
       paths:
         description: 'Only these paths with commas, eg repair,repair_raw (empty: all, with the black boxes)'
         default: ''
+      only:
+        description: 'Only these pair numbers (a,b,c) of the seeded order; pairs must reach them (empty: all)'
+        default: ''
+      source:
+        description: 'thingi10k, objaverse (web models, CC-BY and CC0 only, up to 50000 faces) or gso (Google Scanned Objects)'
+        default: 'thingi10k'
       timeout_s:
         description: 'Timeout per path and pair in seconds'
         default: '120'
@@ -64,6 +70,7 @@ jobs:
           PAIRS: ${{ inputs.pairs }}
           SHARDS: ${{ inputs.shards }}
           TIMEOUT_S: ${{ inputs.timeout_s }}
+          SOURCE: ${{ inputs.source }}
         run: |
           python3 - <<'PY'
           import json, os, re, sys
@@ -71,6 +78,8 @@ jobs:
           for name, lo, hi in (("PAIRS", 1, 1000), ("SHARDS", 1, 16), ("TIMEOUT_S", 10, 600)):
               if not re.fullmatch(r"[0-9]{1,4}", e[name]) or not lo <= int(e[name]) <= hi:
                   sys.exit(f"{name.lower()} must be {lo} to {hi}")
+          if e["SOURCE"] not in ("thingi10k", "objaverse", "gso"):
+              sys.exit("source must be thingi10k, objaverse or gso")
           with open(e["GITHUB_OUTPUT"], "a") as f:
               f.write("shards=" + json.dumps(list(range(int(e["SHARDS"])))) + "\n")
           with open(e["GITHUB_ENV"], "a") as f:
@@ -137,9 +146,13 @@ jobs:
           PAIRS: ${{ inputs.pairs }}
           SHARDS: ${{ inputs.shards }}
           SHARD: ${{ matrix.shard }}
+          SOURCE: ${{ inputs.source }}
+          ONLY: ${{ inputs.only }}
         run: |
-          mkdir -p "$RUNNER_TEMP/data"
-          python3 benchmarks/EndToEndBoolean/end_to_end.py plan "$RUNNER_TEMP/data" cases.jsonl --pairs "$PAIRS" --shard "$SHARD" --shards "$SHARDS"
+          [[ "$ONLY" =~ ^([0-9]+(,[0-9]+)*)?$ ]] || { echo "only must be pair numbers with commas"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/data/meshes"
+          MAX=200000; [ "$SOURCE" = objaverse ] && MAX=50000
+          python3 benchmarks/EndToEndBoolean/end_to_end.py plan "$RUNNER_TEMP/data" cases.jsonl --pairs "$PAIRS" --shard "$SHARD" --shards "$SHARDS" --source "$SOURCE" --max-tris "$MAX" --only "$ONLY"
           python3 benchmarks/EndToEndBoolean/end_to_end.py fetch "$RUNNER_TEMP/data" cases.jsonl
       - name: Run (every row is printed to the log)
         if: inputs.trace_ids == ''

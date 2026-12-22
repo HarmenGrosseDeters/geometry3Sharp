@@ -1,5 +1,5 @@
 // End-to-end boolean on models as they are in the file (open, self-intersecting, inside-out, ...): import, repair, boolean. README.md.
-//   EndToEndBoolean prepare <A> <B> <outdir> <pose> qx qy qz qw tx ty tz    reads both files with StandardMeshReader, writes A.off / B.off as every path gets them
+//   EndToEndBoolean prepare <A> <B> <outdir> <pose> qx qy qz qw tx ty tz    reads both files (all their meshes), writes A.off / B.off as every path gets them
 //   EndToEndBoolean run <outdir> <path>                                    path: exact | pipeline | pipeline_repair | repair; writes <path>_<op>.off and prints a json row
 //   EndToEndBoolean check <mesh.off>...                                    one json line per mesh: every failed check of MeshRobustRepair
 using System;
@@ -29,13 +29,13 @@ static class Program
     // one model alone (centred, the longest side 1), its components, and MeshRobustRepair in some settings with everything it reports: why a result is wrong
     static int Trace(string file, string dir)
     {
-        DMesh3 m = StandardMeshReader.ReadMesh(file);
+        DMesh3 m = ReadAll(file, out int meshes);
         AxisAlignedBox3d b = m.GetBounds();
         double s = 1.0 / b.MaxDim;
         foreach (int v in m.VertexIndices()) m.SetVertex(v, (m.GetVertex(v) - b.Center) * s);
         WriteOff(m, Path.Combine(dir, "in.off"));
         var parts = MeshConnectedComponents.Separate(m);
-        Console.WriteLine(JsonSerializer.Serialize(new Dictionary<string, object> { ["trace"] = "input", ["tris"] = m.TriangleCount, ["defects"] = MeshRobustRepair.NotCleanReasons(m),
+        Console.WriteLine(JsonSerializer.Serialize(new Dictionary<string, object> { ["trace"] = "input", ["meshes"] = meshes, ["tris"] = m.TriangleCount, ["defects"] = MeshRobustRepair.NotCleanReasons(m),
             ["parts"] = parts.Select(c => new { t = c.TriangleCount, closed = c.IsClosed(), vol = Math.Round(MeshMeasurements.VolumeArea(c, c.TriangleIndices(), c.GetVertex).x, 5) }).Take(40) }));
         foreach (string name in new[] { "default", "raw_reference", "check_inside_out", "no_pass_through", "no_exact" }) {
             var r = new MeshRobustRepair(new DMesh3(m)) { MeasureResultVolumeIoU = true };
@@ -56,6 +56,19 @@ static class Program
         return 0;
     }
 
+    // every mesh of the file in one (StandardMeshReader.ReadMesh returns only the first: of a glb with 41 parts that is one part)
+    static DMesh3 ReadAll(string file, out int meshes)
+    {
+        var builder = new DMesh3Builder();
+        meshes = 0;
+        if (StandardMeshReader.ReadFile(file, ReadOptions.Defaults, builder).code != IOCode.Ok) return null;
+        meshes = builder.Meshes.Count;
+        if (meshes == 1) return builder.Meshes[0];
+        var all = new DMesh3();
+        foreach (DMesh3 m in builder.Meshes) MeshEditor.Append(all, m);
+        return all;
+    }
+
     static double D(string s) { return double.Parse(s, System.Globalization.CultureInfo.InvariantCulture); }
 
     // both models centred, the longest side 1 (the protocol of BooleanComparison's thingi-pairs), then B is posed:
@@ -68,7 +81,7 @@ static class Program
         var info = new Dictionary<string, object>();
         DMesh3[] m = new DMesh3[2];
         for (int i = 0; i < 2; ++i) {
-            try { m[i] = StandardMeshReader.ReadMesh(a[1 + i]); } catch (Exception e) { info["read_error"] = e.GetType().Name; }
+            try { m[i] = ReadAll(a[1 + i], out int meshes); info["meshes_" + "AB"[i]] = meshes; } catch (Exception e) { info["read_error"] = e.GetType().Name; }
             if (m[i] == null || m[i].TriangleCount == 0) {
                 info["read"] = i == 0 ? "A" : "B";
                 Console.WriteLine(JsonSerializer.Serialize(info));

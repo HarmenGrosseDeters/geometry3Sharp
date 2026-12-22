@@ -1,5 +1,5 @@
 # End-to-end booleans on random Thingi10K models as they are in the file, judged without any code of the library. README.md.
-#   python3 end_to_end.py plan <data dir> <cases.jsonl> --pairs N [--shard I --shards K] [--max-tris T]
+#   python3 end_to_end.py plan <data dir> <cases.jsonl> --pairs N [--shard I --shards K] [--max-tris T] [--source thingi10k|objaverse|gso] [--only a,b,c]
 #   python3 end_to_end.py fetch <data dir> <cases.jsonl>
 #   python3 end_to_end.py run <data dir> <cases.jsonl> <rows.jsonl> [--timeout S] [--meshfix BIN]
 #   python3 end_to_end.py canary                       procedural cases with a known answer; exit 1 if the judge or a path is wrong
@@ -20,6 +20,7 @@ OURS = ["exact", "pipeline", "pipeline_repair", "repair", "repair_raw"]      # (
 ONLY = [x for x in os.environ.get("E2E_PATHS", "").split(",") if x]             # only these paths (empty: all)
 WRONG = 0.01          # share of the judged volume (of A u B) on the wrong side: a wrong solid
 POINTS = 20000
+META_SHARD = "000-077"      # of Objaverse; not the shard of the weekly repair sample (000-000)
 
 def metadata(d):
     fs = {}
@@ -39,9 +40,11 @@ def classes(k, g, s):
     if q["Closed"] == "TRUE" and q["PWN"] != "TRUE": out.append("orientation")
     return out
 
-def plan(d, out, pairs, shard, shards, max_tris):
-    files = tp.file_list(d); g, s = metadata(d)
-    ids = sorted(files, key=int); rng = tp.SplitMix64(SEED); rows = []; skipped = 0; n = 0
+def plan(d, out, pairs, shard, shards, max_tris, source="thingi10k", only=()):
+    files, g, s = {}, {}, {}
+    if source == "thingi10k": files = tp.file_list(d); g, s = metadata(d); ids = sorted(files, key=int)
+    else: files = web_models(source, max_tris); ids = sorted(files)
+    rng = tp.SplitMix64(SEED); rows = []; skipped = 0; n = 0
     while n < pairs:
         pick = []
         while len(pick) < 2:
@@ -53,14 +56,38 @@ def plan(d, out, pairs, shard, shards, max_tris):
         q = [math.sqrt(1 - u[0]) * math.sin(2 * math.pi * u[1]), math.sqrt(1 - u[0]) * math.cos(2 * math.pi * u[1]),
              math.sqrt(u[0]) * math.sin(2 * math.pi * u[2]), math.sqrt(u[0]) * math.cos(2 * math.pi * u[2])]
         t = [0.6 * (x - 0.5) for x in u[3:]]
-        if n % shards == shard:
+        if (len(only) == 0 and n % shards == shard) or (n in only and only.index(n) % shards == shard):
             rows.append({"pair": n, "a": pick[0], "b": pick[1], "q": q, "t": t, "faces": [int(g[k]["num_faces"]) if k in g else -1 for k in pick],
-                         "classes": [classes(k, g, s) for k in pick]})
+                         "classes": [classes(k, g, s) for k in pick]} if source == "thingi10k" else
+                        {"pair": n, "a": pick[0], "b": pick[1], "q": q, "t": t, "faces": [-1, -1], "classes": [[], []], "source": source, "get": [files[k] for k in pick]})
         n += 1
     open(out, "w").write("".join(json.dumps(r) + "\n" for r in rows))
     print(len(rows), "pairs of", len(ids), "files;", skipped, "draws skipped above", max_tris, "triangles, of", skipped + 2 * pairs)
 
+def web_models(source, max_tris):
+    """the other two sources, through benchmarks/RealDataModulesThingi/scanned_sets.py: id -> what to download. Their metadata does not say what is defective: the
+    column "defects_A/B" of the prepare step does. Only CC-BY and CC0 objects of Objaverse; Google Scanned Objects are CC-BY"""
+    ss = scanned_sets()
+    if source == "gso": return {ss.safe_id(n): n for n in ss.gso_names()}
+    meta, paths = ss.read_json(f"{ss.HF}/metadata/{META_SHARD}.json.gz"), ss.read_json(f"{ss.HF}/object-paths.json.gz")
+    return {k: v[0] for k, v in ss.select_objaverse(meta, paths, 100, max_tris).items()}
+
+def scanned_sets():
+    sys.path.insert(0, os.path.join(os.path.dirname(HERE), "RealDataModulesThingi"))
+    import scanned_sets as ss
+    return ss
+
+def fetch_web(d, rows):
+    ss = scanned_sets(); todo = {r[k]: (r["source"], r["get"][i]) for r in rows for i, k in enumerate("ab")}
+    for k, (source, x) in sorted(todo.items()):
+        if source == "objaverse": ss.download(f"{ss.HF}/{x}", os.path.join(d, "meshes", k + ".glb")); continue
+        z = os.path.join(d, "zips", k + ".zip"); ss.download(f"{ss.FUEL}/{ss.urllib.parse.quote(x, safe='')}.zip", z)
+        with ss.zipfile.ZipFile(z) as f: ss.extract_model(f, os.path.join(d, "meshes", k + ".obj"))
+        os.remove(z)
+    print(len(todo), "models")
+
 def fetch(d, cases):
+    if any("get" in r for r in load(cases)): return fetch_web(d, load(cases))
     files = tp.file_list(d); ids = sorted({r[k] for r in load(cases) for k in ("a", "b")})
     with tp.ThreadPoolExecutor(4) as ex:
         list(ex.map(lambda k: tp.fetch_file(f"{tp.BASE}/resolve/main/{files[k]}", os.path.join(d, "meshes", os.path.basename(files[k]))), ids))
@@ -227,7 +254,7 @@ def run(d, cases, out, timeout, fix):
                 t0 = time.time()
                 try: r = case(names[c["a"]], names[c["b"]], pose, c["q"], c["t"], timeout, fix)
                 except Exception as e: r = {"pose": pose, "error": repr(e)[:300]}
-                r.update({k: c[k] for k in ("pair", "a", "b", "faces", "classes")}); r["case_s"] = round(time.time() - t0, 1)
+                r.update({k: c[k] for k in ("pair", "a", "b", "faces", "classes", "source") if k in c}); r["case_s"] = round(time.time() - t0, 1)
                 s = json.dumps(r); w.write(s + "\n"); w.flush(); print("row| " + s, flush=True)
 
 def parity(V, F, P, seed=3):
@@ -330,7 +357,7 @@ def rows_of(files):
 def summary(files):
     rows = rows_of(files)
     print(len(rows), "rows,", len({r["pair"] for r in rows}), "pairs; errors:", Counter(r["error"][:60] for r in rows if "error" in r), "; unreadable:", sum("read" in r.get("prepare", {}) for r in rows if isinstance(r.get("prepare"), dict)))
-    bad = lambda r: any(r["classes"])
+    bad = lambda r: any(r["classes"]) if "source" not in r else any(r["prepare"].get(k) for k in ("defects_A", "defects_B"))
     groups = {"all": lambda r: True, "both files clean": lambda r: not bad(r), "at least one defective": bad,
               "at least one open": lambda r: any("open" in c for c in r["classes"]),
               "self-intersecting, none open": lambda r: any("self-intersecting" in c for c in r["classes"]) and not any("open" in c for c in r["classes"])}
@@ -362,8 +389,10 @@ if __name__ == "__main__":
     q = argparse.ArgumentParser(); q.add_argument("cmd"); q.add_argument("args", nargs="*")
     q.add_argument("--pairs", type=int, default=5); q.add_argument("--shard", type=int, default=0); q.add_argument("--shards", type=int, default=1)
     q.add_argument("--max-tris", type=int, default=200000); q.add_argument("--timeout", type=int, default=120); q.add_argument("--meshfix", default="")
+    q.add_argument("--only", default="", help="only these pair numbers (a,b,c) of the seeded order; --pairs must reach them")
+    q.add_argument("--source", choices=["thingi10k", "objaverse", "gso"], default="thingi10k")
     a = q.parse_args()
-    if a.cmd == "plan": plan(a.args[0], a.args[1], a.pairs, a.shard, a.shards, a.max_tris)
+    if a.cmd == "plan": plan(a.args[0], a.args[1], a.pairs, a.shard, a.shards, a.max_tris, a.source, [int(x) for x in a.only.split(",") if x])
     elif a.cmd == "fetch": fetch(*a.args)
     elif a.cmd == "run": run(a.args[0], a.args[1], a.args[2], a.timeout, a.meshfix)
     elif a.cmd == "canary": sys.exit(canary(a.meshfix or None))
