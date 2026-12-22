@@ -158,6 +158,7 @@ jobs:
         if: inputs.trace_ids == ''
         env:
           E2E_PATHS: ${{ inputs.paths }}
+          E2E_POSES: ${{ inputs.source == 'objaverse' && 'random' || '' }}
           TIMEOUT_S: ${{ inputs.timeout_s }}
           SHARD: ${{ matrix.shard }}
         run: python3 benchmarks/EndToEndBoolean/end_to_end.py run "$RUNNER_TEMP/data" cases.jsonl "rows-$SHARD.jsonl" --timeout "$TIMEOUT_S" --meshfix "$MESHFIX_BIN"
