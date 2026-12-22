@@ -67,5 +67,101 @@ namespace geometry3Sharp.Tests
             }
             Assert.True(right >= leastRight, right + " of 20 right");
         }
+
+        [Fact]
+        public void ABallWithCracks_IsTheSameInEveryFrame_AndTwice()
+        {
+            DMesh3 file = Cracked(Ball(), 1e-6, 1), first = null;
+            foreach (Similarity s in Similarity.All()) {
+                DMesh3 a = Invariance.Transformed(file, s), before = new DMesh3(a);
+                var p = new SolidBooleanPipeline(a, Invariance.Transformed(Far(), s), Ops.Union) { InputRepair = Modes.AutoRepair };
+                int triangles = 0;
+                for (int run = 0; run < 2; ++run) {
+                    Assert.True(p.Compute(), p.Error);
+                    Assert.Equal("", MeshRobustRepair.NotCleanReason(p.Result));
+                    Assert.False(p.Report.RepairVolumeNotConfirmed);
+                    Assert.True(run == 0 || triangles == p.Result.TriangleCount);
+                    triangles = p.Result.TriangleCount;
+                }
+                first = first ?? p.Result;
+                Assert.Equal(first.TriangleCount, triangles);
+                Assert.True(before.IsSameMesh(a, true));
+            }
+        }
+
+        // cracks wider than every weld: no copy is the solid. AutoRepair says why, AutoRepairThenRobust goes on
+        [Fact]
+        public void WhereEveryCopyLostTheSolid_ItIsRefusedWithTheReason()
+        {
+            bool said = false;
+            for (int seed = 0; seed < 20 && !said; ++seed) {
+                DMesh3 file = Cracked(Ball(), 6e-5, seed);
+                var p = new SolidBooleanPipeline(file, Far(), Ops.Union) { InputRepair = Modes.AutoRepair };
+                Assert.False(p.Compute());
+                Assert.Equal(SolidBooleanPipeline.PipelineStatus.OpenInput, p.Status);
+                Assert.Empty(p.Report.RepairedInputs);
+                said = p.Error.Contains("another solid than the input");
+                if (said) {
+                    p.InputRepair = Modes.AutoRepairThenRobust;
+                    Assert.True(p.Compute(), p.Error);
+                    Assert.Equal("MeshRobustRepair", p.Report.RepairedInputs.Single().Method);
+                    Assert.True(Math.Abs(Invariance.Volume(p.Result) - 1 - Invariance.Volume(Ball())) < 0.01 * Invariance.Volume(Ball()));
+                }
+            }
+            Assert.True(said);
+        }
+
+        // what the check says: a part that is gone, one that was added, one that ran the other way in the file, and nothing where the file is not clear
+        [Fact]
+        public void TheCheck_CountsWhatIsClearlyWrong()
+        {
+            DMesh3 two = Ball(), inside = Ball(), far = Far();
+            MeshEditor.Append(two, far);
+            Func<DMesh3, DMesh3, SolidBooleanPipeline.ResultCheck> run = (file, copy) => SolidBooleanPipeline.ResultCheck.Run(new List<DMesh3> { file }, Ops.Union, copy, 0.01, default);
+            Assert.False(run(two, two).ClearlyExceeds(0.01));
+            Assert.Equal(0, run(two, two).ClearWrong);
+            SolidBooleanPipeline.ResultCheck gone = run(two, far), added = run(far, two);
+            Assert.True(gone.ClearlyExceeds(0.01) && added.ClearlyExceeds(0.01));
+            Assert.Equal(0, gone.ClearInsideOut);
+            Assert.Equal(1, gone.LostParts);
+            inside.ReverseOrientation();
+            MeshEditor.Append(inside, far);
+            SolidBooleanPipeline.ResultCheck turned = run(inside, far);
+            Assert.True(turned.ClearlyExceeds(0.01));
+            Assert.Equal(turned.ClearWrong, turned.ClearInsideOut);
+            // half a ball without its lid, closed by one that bulges: a guess, but not clearly wrong
+            DMesh3 cup = Ball();
+            foreach (int t in cup.TriangleIndices().Where(t => cup.GetTriCentroid(t).z > 0).ToArray())
+                cup.RemoveTriangle(t);
+            DMesh3 lid = Ball();
+            foreach (int v in lid.VertexIndices()) {
+                Vector3d x = lid.GetVertex(v);
+                lid.SetVertex(v, new Vector3d(x.x, x.y, x.z > 0 ? 0.2 * x.z : x.z));
+            }
+            SolidBooleanPipeline.ResultCheck closed = run(new DMesh3(cup, true), lid);
+            Assert.True(closed.Exceeds(0.01));
+            Assert.False(closed.ClearlyExceeds(0.01));
+        }
+
+        // the wall of a hollow space is known by its triangles, which a wider weld moves farther
+        [Fact]
+        public void AHollowBallWithCracks_StaysHollow()
+        {
+            DMesh3 hollow = Ball(), wall = Ball();
+            MeshTransforms.Scale(wall, 0.5);
+            wall.ReverseOrientation();
+            MeshEditor.Append(hollow, wall);
+            double volume = Invariance.Volume(hollow);
+            int right = 0;
+            foreach (double size in new[] { 1e-7, 1e-6, 3e-6, 1e-5, 2e-5, 3e-5 })
+                for (int seed = 0; seed < 4; ++seed) {
+                    var p = new SolidBooleanPipeline(Cracked(hollow, size, seed), Far(), Ops.Union) { InputRepair = Modes.AutoRepair };
+                    if (!p.Compute())
+                        continue;
+                    Assert.True(Math.Abs(Invariance.Volume(p.Result) - 1 - volume) < 1e-3 * volume, "cracks " + size + ", seed " + seed + ": volume " + Invariance.Volume(p.Result));
+                    right++;
+                }
+            Assert.True(right >= 12, right + " of 24 right");
+        }
     }
 }

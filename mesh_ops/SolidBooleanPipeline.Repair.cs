@@ -97,7 +97,7 @@ namespace gs
                 auto.Apply();
                 if (auto.Mesh.TriangleCount == 0 || !ExactMeshBoolean.IsWindingClosed(auto.Mesh))
                     continue;
-                TurnCavitiesBack(input, auto.Mesh, 4 * WeldDistances[k], out int filled);
+                TurnCavitiesBack(input, auto.Mesh, out int filled);
                 ResultCheck check = ResultCheck.Run(new List<DMesh3> { input }, ExactMeshBoolean.Operations.Union, auto.Mesh, RepairOnRefusalMaxResultError, Cancellation);
                 if (check == null)
                     return null;
@@ -152,8 +152,7 @@ namespace gs
         /// more than 3/4 of its area is kept, or more than half and it is no sliver. Returns the number of components turned; left: those that run against the solid around them in the input, enclose
         /// something, and stay outward although they may be hollow spaces
         /// </summary>
-        internal static int TurnCavitiesBack(DMesh3 given, DMesh3 repaired, out int left) { return TurnCavitiesBack(given, repaired, KeptDistance, out left); }
-        internal static int TurnCavitiesBack(DMesh3 given, DMesh3 repaired, double keptDistance, out int left)
+        internal static int TurnCavitiesBack(DMesh3 given, DMesh3 repaired, out int left)
         {
             left = 0;
             var parts = new MeshConnectedComponents(repaired);
@@ -172,7 +171,7 @@ namespace gs
             var hollow = new bool[count];       // may be a hollow space: it is a component of the input and encloses something
             var unclear = new bool[count];      // too little of it is kept to say so
             var box = new AxisAlignedBox3d[count];
-            double near = Math.Max(KeptDistance, keptDistance) * MeshRepairMetrics.TriangleBounds(given).DiagonalLength;
+            double near = KeptDistance * MeshRepairMetrics.TriangleBounds(given).DiagonalLength;
             DMeshAABBTree3 givenTree = null;
             for (int k = 0; k < count; ++k) {
                 box[k] = AxisAlignedBox3d.Empty;
@@ -239,7 +238,7 @@ namespace gs
         // the weld distances of MeshAutoRepair that are tried, relative to the diagonal of the input; the first is its default
         static readonly double[] WeldDistances = { 1e-8, 1e-7, 1e-6 };
 
-        // how far the repair may move a triangle that counts as kept, relative to the diagonal of the input: above its weld distance
+        // how far the repair may move a triangle that counts as kept, relative to the diagonal of the input: not less than the widest of WeldDistances (a weld moves a corner by at most half of the 2 x that it joins)
         internal const double KeptDistance = 1e-6;
 
         // how often a closed component goes around most of the area of some triangles, read at up to 64 of them. Those that lie on it do not count
