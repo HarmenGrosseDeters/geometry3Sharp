@@ -468,6 +468,17 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void ALargeOpenPartAmongManyTinyOnes_IsMeasured()
+        {
+            // more open parts than are sampled: the largest come first, the tiny ones left over have next to no volume
+            DMesh3 m = Box(new Vector3d(1, 1, 1)), tiny = Box(new Vector3d(0.01, 0.01, 0.01)), open = OpenBox(0.3); tiny.RemoveTriangle(3);
+            for (int i = 0; i < 1050; ++i) { var b = new DMesh3(tiny); MeshTransforms.Translate(b, new Vector3d(0.1 * (i % 40), 0.1 * (i / 40), 5)); MeshEditor.Append(m, b); }
+            MeshTransforms.Translate(open, new Vector3d(6, 0, 0)); MeshEditor.Append(m, open);
+            TetMesh3 cube = BoxTets(1, 1, 1); TetMeshFidelity f = TetMeshFidelity.Measure(cube, m); f.Judge(cube, m);
+            Assert.InRange(f.MissingVolume, 0.48, 0.51);
+        }
+
+        [Fact]
         public void AnOpenPartThatFillsNearlyNothingOfItsBox_CannotBeMeasured_AndIsNoSuccess()
         {
             // a bar of 0.02 along the diagonal of a box of 100: about 1 of 200,000 points of the box would be in it

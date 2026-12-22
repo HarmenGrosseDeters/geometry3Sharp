@@ -277,7 +277,7 @@ static class Program
         var o2 = M("ExactMeshArrangement", "orient2d_approx");
         var ic = M("ExactMeshArrangement", "incircle_approx");
         var al = M("ExactMeshArrangement", "along_approx");
-        var pv = M("ExactMeshArrangement", "plane_value");
+        var pv = M("ExactMeshArrangement", "plane_value", 5);       // (the filter; the exact value of the same name has 2 parameters)
         var ok = M("ExactMeshArrangement", "order_key");
         foreach (var range in new[] { (-10, 40), (-299, -270), (-520, -500), (60, 70) }) {
             long w = 0, cnt = 0;

@@ -7,7 +7,8 @@ namespace g3
 	public class GeneralPolygon2d : IDuplicatable<GeneralPolygon2d>
 	{
 		Polygon2d outer;
-		bool bOuterIsCW;
+		// computed on use: the caller can reverse or mirror the outer polygon at any time
+		bool bOuterIsCW { get { return outer.IsClockwise; } }
 
 		List<Polygon2d> holes = new List<Polygon2d>();
 
@@ -21,7 +22,6 @@ namespace g3
 		public GeneralPolygon2d(GeneralPolygon2d copy)
 		{
 			outer = new Polygon2d(copy.outer);
-			bOuterIsCW = copy.bOuterIsCW;
 			holes = new List<Polygon2d>();
 			foreach (var hole in copy.holes)
 				holes.Add(new Polygon2d(hole));
@@ -34,10 +34,7 @@ namespace g3
 
 		public Polygon2d Outer {
 			get { return outer; }
-			set { 
-				outer = value;
-				bOuterIsCW = outer.IsClockwise;
-			}
+			set { outer = value; }
 		}
 
 
@@ -160,7 +157,6 @@ namespace g3
         public void Reverse()
         {
             Outer.Reverse();
-            bOuterIsCW = Outer.IsClockwise;
             foreach (var h in Holes)
                 h.Reverse();
         }
