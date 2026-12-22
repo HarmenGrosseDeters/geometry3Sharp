@@ -125,6 +125,17 @@ static class Program
                 // the reverse: how much of each result is further than 1 % of the diagonal from the input (caps)
                 row["min_added"] = FarShare(r.Mesh, diag, 6000)(mesh, 1); row["liepa_added"] = FarShare(l.Mesh, diag, 6000)(mesh, 1);
             }
+            // the same repair with the negative winding space kept as solid (the nonzero rule in the resolve)
+            
+            var z = new MeshRobustRepair(new DMesh3(mesh)) { SafeRounding = rounding, ReadInsideOutOpenParts = true, MinVolumeIoU = 0, MeasureLostArea = true, ProbeNonzeroResolve = true };
+            row["nz_ok"] = z.Apply(); row["nz_path"] = z.ResultPath.ToString(); row["nz_tris"] = z.Mesh.TriangleCount; row["nz_ms"] = z.PhaseMilliseconds.TryGetValue("exact", out var zms) ? zms : 0;
+            row["nz_lost"] = z.LostAreaShare; row["nz_lost_outside"] = z.LostOutsideShare;
+            if (z.Mesh.TriangleCount > 0) {
+                row["nz_far"] = far(z.Mesh, 1); row["nz_not_clean"] = Head(MeshRobustRepair.NotCleanReason(z.Mesh, true));
+                // the reverse: how much of each result is further than 1 % of the diagonal from the input (caps)
+                row["nz_added"] = FarShare(z.Mesh, diag, 6000)(mesh, 1);
+            }
+            row["nz_neg_share"] = z.ProbeNegativeVolume / Math.Max(1e-300, z.ProbeNegativeVolume + z.ProbePositiveVolume); row["ms_exact"] = r.PhaseMilliseconds.TryGetValue("exact", out var ems) ? ems : 0;
             Emit(row, "stages");
             return 0;
         } catch (Exception e) {

@@ -3453,6 +3453,7 @@ namespace gs
         // degenerate area of NotCleanReason kept as scaleOnly)
         // PROBE (#3248): the mesh given to the exact resolve, before and after the orientation and the thin component removal
         internal Action<DMesh3, DMesh3> ProbeResolveInput;
+        internal bool ProbeNonzeroResolve; internal double ProbeNegativeVolume, ProbePositiveVolume;
         DMesh3 resolve_exactly(DMesh3 from, DMesh3 input, bool orientByInput, bool largestScale = false)
         {
             var timer = Stopwatch.StartNew();
@@ -3469,6 +3470,17 @@ namespace gs
             // closed components of numerically zero volume (#1983, the rule of #1067), eg an open sheet that the repair stage capped with a
             // flat fill: exactly flat in one frame, a sub-ulp sliver in a rotated one, so its fate depended on the frame
             m = DropThinComponents(m, out int thin, out double thinArea, ZeroVolumeUlpsLog, ZeroVolumeProvenance ? () => provenance_positions(input) : (Func<HashSet<Vector3d>>)null);
+            if (ProbeNonzeroResolve && ExactMeshBoolean.IsWindingClosed(m)) {
+                // the space where the winding number is negative (a part that crosses itself, or closed inside out) added as solid: resolved from the reversed mesh
+                var reversed = new DMesh3(m); reversed.ReverseOrientation();
+                DMesh3 one(DMesh3 x) { var b = new ExactMeshBoolean(x, new DMesh3(), ExactMeshBoolean.Operations.Union) { SafeRounding = SafeRounding, AllowOpenMeshes = true }; return b.Compute() ? b.Result : null; }
+                DMesh3 negative = one(reversed);
+                if (negative != null && negative.TriangleCount > 0) {
+                    ProbeNegativeVolume = MeshMeasurements.VolumeArea(negative, negative.TriangleIndices(), negative.GetVertex).x;
+                    DMesh3 positive = one(m);
+                    if (positive != null) { ProbePositiveVolume = positive.TriangleCount == 0 ? 0 : MeshMeasurements.VolumeArea(positive, positive.TriangleIndices(), positive.GetVertex).x; MeshEditor.Append(positive, negative); m = new DMesh3(positive, true); }
+                }
+            }
             ProbeResolveInput?.Invoke(from, m);
             bool closed = ExactMeshBoolean.IsWindingClosed(m);
             add_phase("exact.closed", timer.ElapsedMilliseconds); timer.Restart();
