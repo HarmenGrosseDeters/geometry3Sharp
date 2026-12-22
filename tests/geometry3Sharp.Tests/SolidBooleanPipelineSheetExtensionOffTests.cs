@@ -131,6 +131,7 @@ namespace geometry3Sharp.Tests
                 case "RepairPath": return MeshRobustRepair.ResultPaths.None.Equals(value);
                 case "VolumeBefore": case "VolumeAfter": case "AreaBefore": case "AreaAfter": case "VolumeIoU": case "OpenShare": return double.NaN.Equals(value);
                 case "ClosedSurface": case "Reused": return false.Equals(value);
+                case "UnclearHollowSpaces": return 0.Equals(value);
                 default: return false;
             }
         }

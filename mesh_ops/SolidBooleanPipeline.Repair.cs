@@ -88,6 +88,7 @@ namespace gs
             }
             // (cracks wider than the weld distance are closed only in part, and the repair then throws away what it left loose (#3414): a wider weld is tried where the copy is open or lost the solid)
             DMesh3 passed = null;       // the first copy that passes; one of a wider weld that intersects itself (cracks welded in part) only if no later one is better
+            int unclear = 0;
             bool marked = false;
             for (int k = 0; k < WeldDistances.Length && !SkipAutoRepairForTests && !Cancellation.IsCancellationRequested; ++k) {
                 var auto = new MeshAutoRepair(new DMesh3(input));
@@ -97,15 +98,11 @@ namespace gs
                 if (auto.Mesh.TriangleCount == 0 || !ExactMeshBoolean.IsWindingClosed(auto.Mesh))
                     continue;
                 TurnCavitiesBack(input, auto.Mesh, 4 * WeldDistances[k], out int filled);
-                if (filled > 0) {
-                    copyRefusal = "MeshAutoRepair filled " + filled + " component(s) that run against the solid around them in the input and may be hollow spaces";
-                    break;
-                }
                 ResultCheck check = ResultCheck.Run(new List<DMesh3> { input }, ExactMeshBoolean.Operations.Union, auto.Mesh, RepairOnRefusalMaxResultError, Cancellation);
                 if (check == null)
                     return null;
                 if (check.ClearlyExceeds(RepairOnRefusalMaxResultError)) {
-                    copyRefusal = "the closed copy of MeshAutoRepair is another solid than the input: " + (100.0 * check.ClearWrong / Math.Max(1, check.ClearSolid)).ToString("G3", CultureInfo.InvariantCulture)
+                    copyRefusal = "every closed copy of MeshAutoRepair is another solid than the input: " + (100.0 * check.ClearWrong / Math.Max(1, check.ClearSolid)).ToString("G3", CultureInfo.InvariantCulture)
                         + " % of it is missing or added";
                     continue;
                 }
@@ -114,7 +111,8 @@ namespace gs
                     return null;
                 if (passed == null || pairs == 0) {
                     passed = auto.Mesh;
-                    marked = check.Exceeds(RepairOnRefusalMaxResultError) || check.LostParts > 0;
+                    unclear = filled;
+                    marked = filled > 0 || check.Exceeds(RepairOnRefusalMaxResultError) || check.LostParts > 0;
                 }
                 if (pairs == 0)
                     break;
@@ -125,7 +123,7 @@ namespace gs
                 copyRefusal = null;
                 Report.RepairVolumeNotConfirmed |= marked;
                 repaired = passed;
-                return new SolidBooleanInputRepair { Index = i, Method = "MeshAutoRepair", TrianglesBefore = input.TriangleCount, TrianglesAfter = repaired.TriangleCount, Milliseconds = clock.ElapsedMilliseconds };
+                return new SolidBooleanInputRepair { Index = i, Method = "MeshAutoRepair", UnclearHollowSpaces = unclear, TrianglesBefore = input.TriangleCount, TrianglesAfter = repaired.TriangleCount, Milliseconds = clock.ElapsedMilliseconds };
             }
             if (InputRepair != InputRepairModes.AutoRepairThenRobust)
                 return null;

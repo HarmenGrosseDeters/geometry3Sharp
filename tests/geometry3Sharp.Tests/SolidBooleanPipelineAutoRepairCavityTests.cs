@@ -255,7 +255,7 @@ namespace geometry3Sharp.Tests
             Assert.True(Math.Abs(open - closed) < 1e-6, what + ": " + open + " instead of " + closed);
         }
 
-        // half of the wall is gone: nobody can say what it was. AutoRepair refuses and says why, AutoRepairThenRobust goes on to the next repair
+        // half of the wall is gone: nobody can say what it was. It is filled, and the report says so
         [Fact]
         public void AWallOfWhichHalfIsGone_IsNotFilledSilently()
         {
@@ -265,15 +265,17 @@ namespace geometry3Sharp.Tests
                 wall.AppendVertex(v);
             wall.AppendTriangle(0, 2, 1);
             wall.AppendTriangle(0, 1, 3);
-            var p = new SolidBooleanPipeline(Join(Box(0, 10), wall), Tool(), Ops.Difference) { InputRepair = Modes.AutoRepair };
-            Assert.False(p.Compute());
-            Assert.Equal(SolidBooleanPipeline.PipelineStatus.OpenInput, p.Status);
-            Assert.Contains("may be hollow spaces", p.Error);
-            p.InputRepair = Modes.AutoRepairThenRobust;
-            if (p.Compute())
-                Assert.Equal("MeshRobustRepair", p.Report.RepairedInputs.Single().Method);
-            else
-                Assert.Contains("MeshRobustRepair", p.Error);
+            foreach (Modes mode in new[] { Modes.AutoRepair, Modes.AutoRepairThenRobust }) {
+                var p = new SolidBooleanPipeline(Join(Box(0, 10), wall), Tool(), Ops.Difference) { InputRepair = mode };
+                Assert.True(p.Compute(), p.Error);
+                Assert.Equal(1, p.Report.RepairedInputs.Single().UnclearHollowSpaces);
+                Assert.True(p.Report.RepairVolumeNotConfirmed);
+                Assert.Contains("may be hollow spaces", p.Report.Route.Single(r => r.Name == "InputRepair").Change);
+                p = new SolidBooleanPipeline(Join(Box(0, 10), Open(Hollow(4, 6))), Tool(), Ops.Difference) { InputRepair = mode };
+                Assert.True(p.Compute(), p.Error);
+                Assert.Equal(0, p.Report.RepairedInputs.Single().UnclearHollowSpaces);
+                Assert.False(p.Report.RepairVolumeNotConfirmed);
+            }
         }
     }
 }
