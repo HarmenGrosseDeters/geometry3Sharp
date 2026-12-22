@@ -1043,6 +1043,20 @@ namespace LigniteDesktop
             return p;
         }
 
+        /// <summary> the pivot of a cut beside a seam plane by less than the seam snap is put on it (<see cref="SeamCoordinate"/>, #3003); G3_DIG_NOPIVOT switches it off for an A/B run </summary>
+        static readonly bool PivotOnSeam = Environment.GetEnvironmentVariable("G3_DIG_NOPIVOT") == null;
+
+        /// <summary>
+        /// The coordinate (x or y) of a cut's pivot, or that of the chunk seam plane if it lies within <see cref="SeamTwinDistance"/> of one. A flat side of the cutter that is parallel to a
+        /// seam and beside it by less than that leaves a pocket or a sheet of ground thinner than the snap of the seam vertices, and the snap presses it onto the seam as a second layer of
+        /// wall: crossings, or walls that disagree (#3003). On the plane the cut is moved by at most the snap distance, and both chunks see the same face.
+        /// </summary>
+        internal static double SeamCoordinate(double p)
+        {
+            double plane = Math.Round((p - 0.5) / ChunkCells) * ChunkCells + 0.5;
+            return Math.Abs(p - plane) <= SeamTwinDistance ? plane : p;
+        }
+
         PreparedExactCut PrepareCutCore(
             ParallelCutContext ctx,
             double px, double py, double axis, double lo, double hi, double rIn, double rOut, double floorZ, double window, double tanBatter,
@@ -1055,6 +1069,7 @@ namespace LigniteDesktop
             double lap = 0;
             void Lap(string k) { double t = sw.Elapsed.TotalMilliseconds; AddPhase(ph, k, t - lap); lap = t; }
 
+            if (PivotOnSeam) { rec.Px = px = SeamCoordinate(px); rec.Py = py = SeamCoordinate(py); }
             DMesh3 cutter = BuildCutter(px, py, axis, lo, hi, rIn, rOut, floorZ, window, tanBatter, _store.ZMin);
             if (cutter == null) { rec.Reason = "empty cutter"; prep.NeedsGridFallback = true; return prep; }
             if (SignedVolume(cutter) < 0) cutter.ReverseOrientation();

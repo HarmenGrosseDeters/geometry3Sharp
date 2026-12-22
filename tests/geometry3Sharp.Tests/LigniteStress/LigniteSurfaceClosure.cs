@@ -13,7 +13,7 @@ namespace geometry3Sharp.Tests
     /// </summary>
     public static class LigniteSurfaceClosure
     {
-        struct Tri { public Vector3d A, B, C; }
+        internal struct Tri { public Vector3d A, B, C; }
 
         static List<Tri> Wall(DMesh3 m, bool xAxis, double v)
         {
@@ -38,11 +38,60 @@ namespace geometry3Sharp.Tests
             return !(neg && pos);
         }
 
+        static List<Vector2d> Polygon(Tri t, bool xAxis, double u0)
+        {
+            var l = new List<Vector2d>();
+            foreach (var p in new[] { t.A, t.B, t.C }) { var (u, z) = P(p, xAxis); l.Add(new Vector2d(u - u0, z)); }
+            if (Area(l) < 0) l.Reverse();
+            return l;
+        }
+
+        static double Area(List<Vector2d> p)
+        {
+            double s = 0;
+            for (int i = 0; i < p.Count; ++i) { var a = p[i]; var b = p[(i + 1) % p.Count]; s += a.x * b.y - b.x * a.y; }
+            return 0.5 * s;
+        }
+
+        static List<Vector2d> ClipLeftOf(List<Vector2d> p, Vector2d a, Vector2d b)
+        {
+            double Side(Vector2d q) => (b.x - a.x) * (q.y - a.y) - (b.y - a.y) * (q.x - a.x);
+            var r = new List<Vector2d>();
+            for (int i = 0; i < p.Count; ++i) {
+                var c = p[i]; var d = p[(i + 1) % p.Count]; double sc = Side(c), sd = Side(d);
+                if (sc >= 0) r.Add(c);
+                if (sc > 0 && sd < 0 || sc < 0 && sd > 0) r.Add(c + (d - c) * (sc / (sc - sd)));
+            }
+            return r;
+        }
+
+        /// <summary>
+        /// Area of every triangle of <paramref name="large"/> that <paramref name="small"/> covers (both walls lie in one plane; the triangles of one wall do not overlap).
+        /// </summary>
+        internal static double[] CoveredArea(List<Tri> large, List<Tri> small, bool xAxis)
+        {
+            double u0 = large.Count > 0 ? P(large[0].A, xAxis).Item1 : 0;
+            var sp = small.Select(t => Polygon(t, xAxis, u0)).ToList();
+            return large.Select(t => {
+                double sum = 0;
+                foreach (var q in sp) {
+                    var p = Polygon(t, xAxis, u0);
+                    for (int i = 0; i < 3 && p.Count > 0; ++i) p = ClipLeftOf(p, q[i], q[(i + 1) % 3]);
+                    if (p.Count > 2) sum += Area(p);
+                }
+                return sum;
+            }).ToArray();
+        }
+
         /// <returns>null when closed, else a description</returns>
         public static string Check(DgmTileStore store, (int cx0, int cy0, int cx1, int cy1) reg)
         {
             var w = store.EnsureExactWorld();
             var drop = new Dictionary<(int, int), HashSet<(Vector3d, Vector3d, Vector3d)>>();
+            // Seam planes where a triangle of the larger wall lies only partly inside the smaller one. Cancelling whole triangles leaves open edges in that plane although the
+            // surface is closed. There the surface is closed when both chunks are closed (checked below for every chunk) and the smaller wall lies completely inside the larger
+            // one (checked by area), so open edges with both ends in such a plane are no finding.
+            var partial = new HashSet<(bool, double)>();
             HashSet<(Vector3d, Vector3d, Vector3d)> D(int cx, int cy) { if (!drop.TryGetValue((cx, cy), out var s)) drop[(cx, cy)] = s = new HashSet<(Vector3d, Vector3d, Vector3d)>(); return s; }
             for (int cy = reg.cy0; cy <= reg.cy1; ++cy)
                 for (int cx = reg.cx0; cx <= reg.cx1; ++cx)
@@ -61,6 +110,10 @@ namespace geometry3Sharp.Tests
                         bool aLarger = Area(wa) > Area(wb);
                         var (large, small, lc, sc) = aLarger ? (wa, wb, (cx, cy), (bx, by)) : (wb, wa, (bx, by), (cx, cy));
                         foreach (var t in small) D(sc.Item1, sc.Item2).Add((t.A, t.B, t.C));
+                        double[] covered = CoveredArea(large, small, xAxis);
+                        if (Math.Abs(covered.Sum() - Area(small)) > 1e-8) return $"the smaller wall of a one-sided seam is not inside the larger one: {Area(small) - covered.Sum():E1} m2 outside";
+                        for (int i = 0; i < large.Count; ++i)
+                            if (covered[i] > 1e-8 && covered[i] < Area(new List<Tri> { large[i] }) - 1e-8) partial.Add((xAxis, v));
                         foreach (var t in large) {
                             var g = (t.A + t.B + t.C) / 3.0; var (u, z) = P(g, xAxis);
                             if (small.Any(s => Inside(s, xAxis, u, z))) D(lc.Item1, lc.Item2).Add((t.A, t.B, t.C));
@@ -70,14 +123,18 @@ namespace geometry3Sharp.Tests
             // Exact-coordinate vertex weld (matching the contract above): welding within 1e-6 m falsely merges distinct
             // seam-plane and ~2^-30 m-offset cut-wall vertices, producing spurious non-manifold edges (#3041).
             var ids = new Dictionary<Vector3d, int>(); int nextId = 0;
+            var points = new List<Vector3d>();
             int K(Vector3d p) {
-                if (!ids.TryGetValue(p, out int id)) ids[p] = id = nextId++;
+                if (!ids.TryGetValue(p, out int id)) { ids[p] = id = nextId++; points.Add(p); }
                 return id;
             }
+            bool InPartialPlane((int, int) e) => partial.Any(s => { var (a, b) = (points[e.Item1], points[e.Item2]); return s.Item1 ? a.x == s.Item2 && b.x == s.Item2 : a.y == s.Item2 && b.y == s.Item2; });
             int tris = 0;
             for (int cy = reg.cy0; cy <= reg.cy1; ++cy)
                 for (int cx = reg.cx0; cx <= reg.cx1; ++cx) {
-                    DMesh3 m = w.ChunkMesh(cx, cy); drop.TryGetValue((cx, cy), out var dr);
+                    DMesh3 m = w.ChunkMesh(cx, cy);
+                    if (partial.Count > 0 && !m.IsClosed()) return $"chunk {cx},{cy} is not closed";
+                    drop.TryGetValue((cx, cy), out var dr);
                     foreach (int t in m.TriangleIndices()) {
                         var tri = m.GetTriangle(t); var a = m.GetVertex(tri.a); var b = m.GetVertex(tri.b); var c = m.GetVertex(tri.c);
                         if (dr != null && dr.Contains((a, b, c))) continue;
@@ -88,7 +145,7 @@ namespace geometry3Sharp.Tests
             int open = 0, nonManifold = 0; var samples = new List<string>();
             foreach (var kv in dir) {
                 if (kv.Value > 1) ++nonManifold;
-                if (!dir.ContainsKey((kv.Key.Item2, kv.Key.Item1))) { ++open; if (samples.Count < 3) samples.Add($"{kv.Key.Item1}->{kv.Key.Item2}"); }
+                if (!dir.ContainsKey((kv.Key.Item2, kv.Key.Item1)) && !InPartialPlane(kv.Key)) { ++open; if (samples.Count < 3) samples.Add($"{kv.Key.Item1}->{kv.Key.Item2}"); }
             }
             return open == 0 && nonManifold == 0 ? null : $"{open} directed edges without a reverse [{string.Join(" ; ", samples)}], {nonManifold} edges used more than once, {tris} triangles";
         }
@@ -125,6 +182,19 @@ namespace geometry3Sharp.Tests
             Assert.Contains("directed edges without a reverse", r);
         }
 
+        // The check of a one-sided seam: a smaller wall inside the larger one is covered completely, also where the triangles of the two walls do not match; a wall that sticks out is not.
+        [Fact]
+        public void CoveredArea_FindsAWallThatSticksOut()
+        {
+            List<LigniteSurfaceClosure.Tri> Rect(double y0, double z0, double y1, double z1) => new List<LigniteSurfaceClosure.Tri> {
+                new LigniteSurfaceClosure.Tri { A = new Vector3d(0.5, y0, z0), B = new Vector3d(0.5, y1, z0), C = new Vector3d(0.5, y1, z1) },
+                new LigniteSurfaceClosure.Tri { A = new Vector3d(0.5, y0, z0), B = new Vector3d(0.5, y1, z1), C = new Vector3d(0.5, y0, z1) } };
+            var large = Rect(0, 0, 16, 40);
+            Assert.Equal(16 * 30.0, LigniteSurfaceClosure.CoveredArea(large, Rect(0, 0, 16, 30), true).Sum(), 9);
+            Assert.All(LigniteSurfaceClosure.CoveredArea(large, Rect(0, 0, 16, 30), true), a => Assert.InRange(a, 1.0, 319.0));
+            Assert.Equal(15 * 30.0, LigniteSurfaceClosure.CoveredArea(large, Rect(1, 0, 17, 30), true).Sum(), 9);
+        }
+
         // Fixed (#3041): the 56 open edges and 5-10 non-manifold edges previously reported on Seam 20261001 cuts were false
         // positives caused by LigniteSurfaceClosure.Wall using a 1e-6 band and Check welding within 1e-6 m (conflating
         // exposed cut walls 9.31e-10 m inside the neighbour chunk with the exact seam plane). With exact plane matching
@@ -151,6 +221,11 @@ namespace geometry3Sharp.Tests
             string r = LigniteSurfaceClosure.Check(w.Store, LigniteCutOracle.RegionOf(w.Store, cs));
             _out.WriteLine($"{cls} {seed} #{index}: {r ?? "closed"}");
             Assert.Null(r);
+            // canary on the same world: a hole in the middle chunk is found, also where the walls of a seam overlap only partly
+            var (cx0, cy0, cx1, cy1) = LigniteCutOracle.RegionOf(w.Store, cs);
+            var m = w.Store.EnsureExactWorld().ChunkMesh((cx0 + cx1) / 2, (cy0 + cy1) / 2);
+            m.RemoveTriangle(m.TriangleIndices().First());
+            Assert.NotNull(LigniteSurfaceClosure.Check(w.Store, (cx0, cy0, cx1, cy1)));
         }
     }
 }

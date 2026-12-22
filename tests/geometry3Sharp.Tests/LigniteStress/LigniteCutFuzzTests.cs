@@ -142,16 +142,39 @@ namespace geometry3Sharp.Tests
             Assert.Contains("seam mismatch", verdict.Record.Reason);
         }
 
-        // the near-plane class (cutter face 1e-9 m inside the chunk below the plane) cuts the larger side's wall as well, so it is NOT a one-sided wall: still a fall-back (its own open defect, #3003)
+        // a cutter face beside the seam plane by less than the seam snap (1e-6 m), on either side, is put on the plane: the cut of the plane itself, bit for bit (#3003). Before that the
+        // snap pressed a pocket or a sheet of that thickness onto the seam: crossings or a seam mismatch, and the cut fell back to the grid
         [Theory]
         [InlineData(-1e-12)]
+        [InlineData(1e-12)]
         [InlineData(-1e-9)]
-        public void CutterFaceJustInsideTheChunk_StillFallsBack_OpenDefect(double offset)
+        [InlineData(1e-9)]
+        [InlineData(-9.5e-7)]
+        [InlineData(9.5e-7)]
+        public void CutterFaceBesideTheSeamPlane_WithinTheSnap_IsTheCutOnThePlane(double offset)
         {
-            var w = World();
+            LignitePatchWorld w = World(), on = World();
             var verdict = LigniteCutOracle.Run(w.Store, SeamFaceCut(w, offset));
-            Assert.True(verdict.Record.FellBack, "the near-plane class appears fixed: " + verdict);
-            Assert.Contains("seam mismatch", verdict.Record.Reason);
+            var reference = LigniteCutOracle.Run(on.Store, SeamFaceCut(on, 0.0));
+            Assert.False(verdict.Record.FellBack, verdict.Record.Reason);
+            Assert.Equal(DigMode.ExactBoolean, verdict.Record.UsedMode);
+            Assert.Equal(reference.Record.Py, verdict.Record.Py);
+            Assert.Equal(reference.Record.OneSidedWalls, verdict.Record.OneSidedWalls);
+            Assert.Equal(reference.Record.TrisAfter, verdict.Record.TrisAfter);
+            Assert.Equal(BitConverter.DoubleToInt64Bits(reference.Record.ExactRemovedM3), BitConverter.DoubleToInt64Bits(verdict.Record.ExactRemovedM3));
+            Assert.Equal(on.Store.ExactWorld.TotalTriangles, w.Store.ExactWorld.TotalTriangles);
+        }
+
+        [Fact]
+        public void SeamCoordinate_MovesOnlyWithinTheSnap()
+        {
+            double plane = 22 * ExactDigWorld.ChunkCells + 0.5;
+            foreach (double d in new[] { 0.0, 1e-12, 1e-9, 9.9e-7 })
+                foreach (double p in new[] { plane + d, plane - d }) Assert.Equal(plane, ExactDigWorld.SeamCoordinate(p));
+            Assert.Equal(0.5, ExactDigWorld.SeamCoordinate(0.5 - 1e-9));
+            foreach (double p in new[] { plane + 1.1e-6, plane - 1.1e-6, plane + 1, plane + ExactDigWorld.ChunkCells / 2.0, -0.25, 1e300 })
+                Assert.Equal(BitConverter.DoubleToInt64Bits(p), BitConverter.DoubleToInt64Bits(ExactDigWorld.SeamCoordinate(p)));
+            Assert.True(double.IsNaN(ExactDigWorld.SeamCoordinate(double.NaN)));
         }
 
         // the independent check (no use of the cut's own Boolean): ground before minus ground after, by SurveyReconciliation's Booleans and its prism reference
