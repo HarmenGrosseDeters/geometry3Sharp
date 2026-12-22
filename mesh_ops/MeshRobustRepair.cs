@@ -1030,7 +1030,7 @@ namespace gs
             // (#2011) the qualifying curved open sheets capped first; the lost-area report compares with the input as given
             DMesh3 lostAreaInput = MeasureLostArea ? new DMesh3(Mesh) : null;
             // (a triangle stored twice takes the edges of its real neighbours when the input is welded)
-            RepeatedTrianglesDropped = MeshRobustRepairRepeats.Drop(Mesh);
+            RepeatedTrianglesDropped = OldWeld ? 0 : MeshRobustRepairRepeats.Drop(Mesh);
             // (not with RepairF or ConfigureRepair: the caller's repair stage, or its settings, own the hole filling)
             int refusedCaps = 0;
             CurvedSheetsCapped = RepairF == null && ConfigureRepair == null ? CapCurvedSheets(Mesh, out refusedCaps) : 0;
@@ -2549,7 +2549,9 @@ namespace gs
                     tris.Add(t);
             }
             DMesh3 m = welded_copy(input, rep, tris, null);
-            if (m == null) {
+            if (m == null && OldWeld) {
+                m = welded_copy(input, rep, tris, new Dictionary<Index2i, int>());
+            } else if (m == null) {
                 // an edge of three or more triangles (eg solids that touch along a face or an edge): how many each edge has decides which of them share it.
                 // (a copy of an earlier triangle, eg a rounding apart before the weld, adds nothing)
                 var seen = new HashSet<Index3i>();
@@ -2572,6 +2574,7 @@ namespace gs
         // the mesh of tris, triangles of representatives (rep) of the input's vertices, for WeldedOriented. Without edgeCount: null if an edge would get
         // three triangles. With it (the triangles per edge) every triangle is kept: at an edge of three or more only two that agree in orientation share
         // it, and a triangle that cannot be attached keeps corners of its own. Left out, the solid would have a hole there
+        public static bool OldWeld;   // PROBE
         static DMesh3 welded_copy(DMesh3 input, int[] rep, List<Index3i> tris, Dictionary<Index2i, int> edgeCount)
         {
             var m = new DMesh3(false, false, false);
@@ -2581,6 +2584,7 @@ namespace gs
                     newId[vid] = m.AppendVertex(input.GetVertex(vid));
             foreach (Index3i t in tris) {
                 int a = newId[t.a], b = newId[t.b], c = newId[t.c];
+                if (OldWeld && edgeCount != null) { m.AppendTriangle(a, b, c); continue; }
                 bool attach = edgeCount == null
                     || (may_share(m, a, b, t.a, t.b, edgeCount) && may_share(m, b, c, t.b, t.c, edgeCount) && may_share(m, c, a, t.c, t.a, edgeCount));
                 if (attach && m.AppendTriangle(a, b, c) >= 0)
