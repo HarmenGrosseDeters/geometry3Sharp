@@ -66,7 +66,7 @@ namespace geometry3Sharp.Tests
 
     /// <summary>
     /// MeshMiteredOffset by 1% to 6% of the extent: Outward or Inward on a clean closed solid, DoubleSided on an open mesh (producing a closed
-    /// solid). Documented refusals (Inward Empty, BudgetExceeded, uncancelled slivers/degenerates, distance below world
+    /// solid). Documented refusals (Inward Empty, BudgetExceeded, ThinBladeRefusal #2062, uncancelled slivers/degenerates, distance below world
     /// fp resolution) are no-ops; any other failure or non-closed Success is a finding.
     /// </summary>
     public sealed class MiteredOffsetStep : PipelineStep
@@ -109,6 +109,7 @@ namespace geometry3Sharp.Tests
                 case MeshMiteredOffset.OffsetStatus.BudgetExceeded:
                     return FuzzStepResult.Skip();
                 case MeshMiteredOffset.OffsetStatus.Failed:
+                    if (o.Error == MeshMiteredOffset.ThinBladeRefusal) return FuzzStepResult.Skip();
                     return FuzzStepResult.Fail(mode + ": Failed: " + o.Error);
                 case MeshMiteredOffset.OffsetStatus.InvalidInput:
                     if (o.Error != null && (o.Error.Contains("sliver") || (!closed && o.Error.Contains("degenerate"))))
