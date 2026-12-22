@@ -2059,6 +2059,9 @@ namespace g3
 
 
 
+        // vertices with more edges than this are searched from the other end if that has fewer
+        const int LongEdgeList = 16;
+
         int find_edge(int vA, int vB)
         {
             // [RMS] edge vertices must be sorted (min,max),
@@ -2066,8 +2069,13 @@ namespace g3
             //   commented out code is robust to incorrect ordering, but slower.
             int vO = Math.Max(vA, vB);
             int vI = Math.Min(vA, vB);
+            // The list of a vertex of high degree is long: search the shorter one. An edge of vO whose smaller vertex is vI is the
+            // edge (vI, vO), and there is at most one, so both searches find the same edge.
+            int n = vertex_edges.Count(vI);
+            if (n > LongEdgeList && vO < vertex_edges.Size && vertex_edges.Count(vO) < n)
+                return vertex_edges.FindByKey(vO, edges, vI, InvalidID, 0);
             // (the first edge of vI with edges[4 eid + 1] == vO, as foreach over ValueItr(vI), without its iterator)
-            return vertex_edges.FindByKey(vI, edges, vO, InvalidID);
+            return vertex_edges.FindByKey(vI, edges, vO, InvalidID, 1);
 
             // this is slower, likely because it creates new func<> every time. can we do w/o that?
             //return vertex_edges.Find(vI, (eid) => { return edges[4 * eid + 1] == vO; }, InvalidID);
