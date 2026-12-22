@@ -348,6 +348,119 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // a box whose top has one more vertex, w beside its diagonal: a triangle of height about w. Its normal is known only to about 1e-15 / w, and splitting patches
+        // does not make that error smaller: the splitting has to end all the same (#2623)
+        [Theory]
+        [InlineData(1e-13)]
+        [InlineData(5e-13)]
+        [InlineData(1.2e-12)]
+        [InlineData(1e-11)]
+        [InlineData(1e-10)]
+        [InlineData(1e-9)]
+        [InlineData(1e-6)]
+        public void VeryThinTriangle_IsCovered(double w)
+        {
+            Func<double, DMesh3> boxTo = (zTop) => {
+                var v = new List<Vector3d>();
+                for (int i = 0; i < 8; ++i) v.Add(new Vector3d((i & 1) != 0 ? 1 : 0, (i & 2) != 0 ? 1 : 0, (i & 4) != 0 ? zTop : 0));
+                v.Add(new Vector3d(0.5 + w, 0.5 - w, zTop));
+                var m = DMesh3Builder.Build<Vector3d, Index3i, Vector3d>(v, new[] {
+                    new Index3i(0, 3, 1), new Index3i(0, 2, 3), new Index3i(0, 1, 5), new Index3i(0, 5, 4), new Index3i(2, 7, 3), new Index3i(2, 6, 7),
+                    new Index3i(0, 4, 6), new Index3i(0, 6, 2), new Index3i(1, 3, 7), new Index3i(1, 7, 5),
+                    new Index3i(4, 7, 6), new Index3i(4, 5, 8), new Index3i(5, 7, 8), new Index3i(7, 4, 8) });
+                Assert.True(m.IsClosed());
+                return m;
+            };
+            foreach (double d in new[] { -0.1, 0.1 }) {
+                MeshOffset o = Run(boxTo(1), d, true, false);
+                Assert.True(o.SurfaceComplete);
+                Assert.True(o.BandCertified);
+            }
+            // and with missing surface: a plate that keeps a sheet of 0.14 d, beside a box
+            DMesh3 plate = boxTo(0.107);
+            MeshEditor.Append(plate, Box(1.5, 0, 0, 1.8, 0.3, 0.3));
+            MeshOffset sheet = Run(plate, -0.05, true, false);
+            Assert.False(sheet.SurfaceComplete);
+            Assert.False(sheet.BandCertified);
+            Assert.True(sheet.MissingBound > 0.3);
+            Assert.True(sheet.MissingPoints > 0);
+        }
+
+        // the number of patches grows with 1 / tolerance^2: each block has a limit, and what it does not prove enters the bound
+        [Fact]
+        public void TinyTolerance_StopsAtTheLimit_WithAValidBound()
+        {
+            const double S = 0.625;
+            DMesh3 m = Box(0, 0, 0, S, S, S);
+            MeshOffset o = Run(m, -Ad, true, false, set: x => x.BandTolerance = 1e-4 * Ad);
+            Assert.False(o.SurfaceComplete);
+            Assert.False(o.BandCertified);
+            Assert.InRange(o.OffsetPointsChecked, 1000000, 8000000);
+            Assert.InRange(o.OpenPatches, 1, 100000);
+            var rt = new DMeshAABBTree3(o.Result, true);
+            foreach (Vector3d corner in new[] { new Vector3d(Ad, Ad, Ad), new Vector3d(S - Ad, S - Ad, S - Ad), new Vector3d(Ad, 0.5 * S, S - Ad) }) {
+                rt.FindNearestTriangle(corner, out double sq);
+                Assert.True(Math.Sqrt(sq) <= o.MissingBound);
+            }
+            Assert.True(o.MissingBound < 0.2 * H);
+            Assert.Equal(o.OffsetPointsChecked, Run(m, -Ad, true, false, parallel: false, set: x => x.BandTolerance = 1e-4 * Ad).OffsetPointsChecked);
+        }
+
+        [Fact]
+        public void Cancel_InsideABlock_IsCancelled()
+        {
+            DMesh3 m = Box(0, 0, 0, 1, 1, 1), own = Run(m, -Ad, true, false).Result;
+            int asked = 0;
+            MeshOffset.Cover cover = MeshOffset.cover_offset(m, new DMeshAABBTree3(m, true), own, -Ad, H, 1e-4 * Ad, false, () => ++asked > 3, block: 1e9);      // (one block)
+            Assert.Equal(4, asked);
+            Assert.Equal(double.PositiveInfinity, cover.Bound);
+        }
+
+        // prisms along z with a convex edge at the origin, one sharper than 90 degrees and one almost flat: a hole in the result around the middle of its arc
+        [Theory]
+        [InlineData("acute", 1.02)]
+        [InlineData("acute", 1.3)]
+        [InlineData("shallow", 1.02)]
+        [InlineData("shallow", 1.3)]
+        public void HoleAtAnAcuteOrShallowEdge_IsSeen(string edge, double size)
+        {
+            const double D = 0.1, h = D / 4, tol = 0.5 * h;
+            double c = Math.Cos(20 * MathUtil.Deg2Rad), s = Math.Sin(20 * MathUtil.Deg2Rad), t = Math.Tan(0.075);
+            var section = edge == "acute" ? new[] { new Vector2d(0, 0), new Vector2d(c, -s), new Vector2d(c, s) }
+                                          : new[] { new Vector2d(0, 0), new Vector2d(1, t), new Vector2d(1, 1), new Vector2d(-1, 1), new Vector2d(-1, t) };
+            Vector3d y = new Vector3d(0, 0, 0.5) + D * (edge == "acute" ? new Vector3d(-1, 0, 0) : new Vector3d(0, -1, 0));
+            int k = section.Length;
+            var v = section.Select(q => new Vector3d(q.x, q.y, 0)).Concat(section.Select(q => new Vector3d(q.x, q.y, 1))).ToList();
+            var f = new List<Index3i>();
+            for (int i = 0; i < k; ++i) {
+                int j = (i + 1) % k;
+                f.Add(new Index3i(i, j, j + k)); f.Add(new Index3i(i, j + k, i + k));
+                if (i > 0 && j > 0) { f.Add(new Index3i(0, j, i)); f.Add(new Index3i(k, i + k, j + k)); }
+            }
+            DMesh3 m = DMesh3Builder.Build<Vector3d, Index3i, Vector3d>(v, f), fine = new DMesh3(Run(m, D, true, false).Result);
+            Assert.True(m.IsClosed() && Invariance.Volume(m) > 0);
+            // (small triangles near y, so that the hole has the size asked for)
+            for (int round = 0; round < 6; ++round)
+                foreach (int e in fine.EdgeIndices().ToList())
+                    if (fine.IsEdge(e) && fine.GetEdgePoint(e, 0.5).Distance(y) < 4 * tol && fine.GetVertex(fine.GetEdgeV(e).a).Distance(fine.GetVertex(fine.GetEdgeV(e).b)) > 0.03 * tol)
+                        fine.SplitEdge(e, out DMesh3.EdgeSplitInfo _);
+            foreach (int tid in fine.TriangleIndices().ToList())
+                if (Enumerable.Range(0, 3).Any(i => fine.GetVertex(fine.GetTriangle(tid)[i]).Distance(y) < size * tol)) fine.RemoveTriangle(tid, true, false);
+            new DMeshAABBTree3(fine, true).FindNearestTriangle(y, out double sq);
+            Assert.InRange(Math.Sqrt(sq), 1.01 * tol, 2 * tol);
+            MeshOffset.Cover cover = MeshOffset.cover_offset(m, new DMeshAABBTree3(m, true), fine, D, h, tol, true, () => false);
+            Assert.True(cover.Bound >= Math.Sqrt(sq), $"{Math.Sqrt(sq)} > {cover.Bound}");
+        }
+
+        // the documented limit is about 0.02 cells: a sheet of 0.031 is still found, up to its far end
+        [Fact]
+        public void SheetJustAboveTheDepthLimit_IsReported()
+        {
+            MeshOffset o = Run(BlockWithPlate(0.031), -Ad, true, false);
+            Assert.False(o.SurfaceComplete);
+            Assert.True(o.MissingDistance > 1.5);
+        }
+
         // the blocks of the parallel loop share out the patches and lose none: the same number for blocks of every size
         [Fact]
         public void Blocks_HoldEveryPatchOnce()

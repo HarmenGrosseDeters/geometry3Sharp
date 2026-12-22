@@ -44,6 +44,11 @@ namespace gs
         // the smallest patch (in cells), below half that depth so that a sheet without volume is proven empty; and that of a patch nearer to the result than the
         // tolerance, which smaller ones can still prove
         const double MissingMinRadius = 1.0 / 128, NearMinRadius = MissingMinRadius / 8;
+        // the share: patches of a block for each of its first ones (of half a cell; about one is usual), and the smallest radius (in cells) once it is used up
+        const int PatchesPerFirst = 1024;
+        const double CappedMinRadius = 1.0 / 16;
+        // open patches of a block that are all kept; of further ones those a quarter of a cell from the last (they only choose the cells of RefineMissingSurface)
+        const int KeptOpen = 4096;
 
         // The cover of the offset surface. Every point y of it has a nearest input point p at |d|, inside a face, inside an edge or at a vertex, and y - p is
         // normal to the input there. So the shifted faces, the arcs swept along the edges and the parts of the spheres at the vertices hold all of it. Each is cut
@@ -51,7 +56,8 @@ namespace gs
         //   - is covered, if the result is within tol - r of the centre,
         //   - holds no point of the offset surface (with a part of depth behind it), if the input is too near at the centre, by more than r,
         //   - is missing, if its centre is a point of the offset surface farther than tol from the result,
-        // and is split otherwise, down to a radius of MissingMinRadius cells, or NearMinRadius (open: neither proven near nor known to be missing).
+        // and is split otherwise, down to a radius of MissingMinRadius cells, or NearMinRadius (open: neither proven near nor known to be missing). The number of patches
+        // grows with 1 / tol^2: a block that has used its share splits only down to CappedMinRadius from there on, and what is not proven then stays open, within the bound.
         internal sealed class Cover
         {
             public List<Vector3d> Missing = new List<Vector3d>();
@@ -75,18 +81,25 @@ namespace gs
             public double Largest, Bound;
             public readonly List<Vector3d> Open = new List<Vector3d>();
             public long Patches;
+            public bool Cancelled;
+            readonly long limit;
+            readonly Func<bool> cancelF;
 
-            public PatchSearch(DMeshAABBTree3 input, DMeshAABBTree3 result, double d, double h, double tol)
+            public PatchSearch(DMeshAABBTree3 input, DMeshAABBTree3 result, double d, double h, double tol, long limit, Func<bool> cancelF)
             {
+                this.limit = limit; this.cancelF = cancelF;
                 this.input = input; this.result = result; this.d = d; this.h = h; this.tol = tol;
                 ad = Math.Abs(d); step = MissingMinDepth * h; slack = 1e-11 * (1 + ad); side = d < 0; Bound = tol;
             }
 
-            // the ball of radius r at y = p + ad n; onPatch: p is a point of the element; sided: the ball lies in one tested before. true: split
-            bool open(Vector3d p, Vector3d n, double r, bool onPatch, ref bool sided)
+            // the ball of radius size + error at y = p + ad n; onPatch: p is a point of the element; sided: the ball lies in one tested before. true: split
+            // (splitting makes only size smaller: the stops are for size, the bounds for the whole radius)
+            bool open(Vector3d p, Vector3d n, double size, double error, bool onPatch, ref bool sided)
             {
-                ++Patches;
-                r += slack;
+                if (Cancelled) return false;
+                if ((++Patches & 1023) == 0 && cancelF()) { Cancelled = true; return false; }
+                bool capped = Patches > limit;
+                double r = size + error + slack;
                 Vector3d y = p + ad * n;
                 if (r < tol && result.FindNearestTriangle(y, tol - r) != DMesh3.InvalidID) return false;
                 double deep = ad + 0.5 * step, r2 = r * (1 + step / ad);
@@ -98,25 +111,26 @@ namespace gs
                     if (input.IsInside(y) != side) return false;
                     sided = true;
                 }
-                bool last = r <= Math.Min(MissingMinRadius * h, tol / 16);
+                bool last = size <= (capped ? CappedMinRadius * h : Math.Min(MissingMinRadius * h, tol / 16));
                 bool known = onPatch && sided && input.FindNearestTriangle(y, ad * (1 - 1e-9)) == DMesh3.InvalidID && input.FindNearestTriangle(y2, deep) == DMesh3.InvalidID;
                 // (small and beside a larger gap: what it is changes neither the bound nor the answer)
-                bool settled = !known && !last && r <= h / 16 && Largest > 0;
+                bool settled = !known && !last && size <= h / 16 && Largest > 0;
                 if (!known && !last && !settled) return true;
                 double sq;
                 result.FindNearestTriangle(y, out sq);
                 double away = Math.Sqrt(sq);
                 if (settled && away + r > Largest) return true;
                 // (nearer than the tolerance, but not by r: smaller patches can still prove it)
-                if (last && away < tol && r > NearMinRadius * h) return true;
+                if (last && !capped && away < tol && size > NearMinRadius * h) return true;
                 if (known && away > tol * (1 + 1e-9)) {
                     // (the rest of a large patch may be farther or nearer: it is split down to half a cell first, so that a missing part has about one point per cell)
-                    if (r > 0.75 * h) return true;
+                    if (size > 0.75 * h) return true;
                     Missing.Add(y); Largest = Math.Max(Largest, away); Bound = Math.Max(Bound, away + r);
                     return false;
                 }
                 if (!last && !settled) return true;
-                Open.Add(y); Bound = Math.Max(Bound, away + r);
+                if (Open.Count < KeptOpen || y.DistanceSquared(Open[Open.Count - 1]) > 0.0625 * h * h) Open.Add(y);
+                Bound = Math.Max(Bound, away + r);
                 return false;
             }
 
@@ -131,7 +145,7 @@ namespace gs
                 double x = 0.5 * (x0 + x1), y = 0.5 * (y0 + y1), wx = y / height;
                 bool on = x >= wx * foot && x <= lab - wx * (lab - foot);
                 double dx = x1 - x0, dy = y1 - y0;
-                if (!open(a + x * u + y * v, n, 0.5 * Math.Sqrt(dx * dx + dy * dy) + error, on, ref sided)) return;
+                if (!open(a + x * u + y * v, n, 0.5 * Math.Sqrt(dx * dx + dy * dy), error, on, ref sided)) return;
                 if (dx >= 2 * dy) { Face(a, u, v, n, lab, foot, height, x0, x, y0, y1, error, sided); Face(a, u, v, n, lab, foot, height, x, x1, y0, y1, error, sided); return; }
                 if (dy >= 2 * dx) { Face(a, u, v, n, lab, foot, height, x0, x1, y0, y, error, sided); Face(a, u, v, n, lab, foot, height, x0, x1, y, y1, error, sided); return; }
                 Face(a, u, v, n, lab, foot, height, x0, x, y0, y, error, sided); Face(a, u, v, n, lab, foot, height, x, x1, y0, y, error, sided);
@@ -142,7 +156,7 @@ namespace gs
             public void Edge(Vector3d a, Vector3d e, Vector3d n, Vector3d b, double s0, double s1, double t0, double t1, double error, bool sided = false)
             {
                 double s = 0.5 * (s0 + s1), t = 0.5 * (t0 + t1), ds = s1 - s0, dt = ad * (t1 - t0);
-                if (!open(a + s * e, Math.Cos(t) * n + Math.Sin(t) * b, 0.5 * Math.Sqrt(ds * ds + dt * dt) + error, true, ref sided)) return;
+                if (!open(a + s * e, Math.Cos(t) * n + Math.Sin(t) * b, 0.5 * Math.Sqrt(ds * ds + dt * dt), error, true, ref sided)) return;
                 if (ds >= dt) { Edge(a, e, n, b, s0, s, t0, t1, error, sided); Edge(a, e, n, b, s, s1, t0, t1, error, sided); }
                 else { Edge(a, e, n, b, s0, s1, t0, t, error, sided); Edge(a, e, n, b, s0, s1, t, t1, error, sided); }
             }
@@ -159,15 +173,16 @@ namespace gs
                     if (along > 0) on = false;
                 }
                 if (ad * radius <= 1.5 * tol || ad * radius <= h) {
-                    if (!open(c, m, ad * radius, on, ref sided)) return;
+                    if (!open(c, m, ad * radius, 0, on, ref sided)) return;
                 }
                 Vector3d pq = (p + q).Normalized, qr = (q + r).Normalized, rp = (r + p).Normalized;
                 Vertex(c, spokes, p, pq, rp, sided); Vertex(c, spokes, pq, q, qr, sided); Vertex(c, spokes, rp, qr, r, sided); Vertex(c, spokes, pq, qr, rp, sided);
             }
         }
 
-        // the unit normal of a triangle with the bound of its rounding error; false: too thin for a normal
-        static bool unit_normal(DMesh3 mesh, int tid, out Vector3d n, out double error)
+        // the unit normal of a triangle with the bound of its rounding error; false: too thin for a normal that is good enough at the distance ad with cells of size h
+        // (a needle: every point of it is within width of its longest side, which sweeps a full circle)
+        static bool unit_normal(DMesh3 mesh, int tid, double ad, double h, out Vector3d n, out double error, out double width)
         {
             Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
             mesh.GetTriVertices(tid, ref a, ref b, ref c);
@@ -175,10 +190,16 @@ namespace gs
             n = ab.Cross(ac);
             double len = n.Length, size = ab.Length * ac.Length;
             error = len > 0 ? 1e-15 * size / len : 1;       // (the cross product is off by a few 2^-53 of |ab| |ac|; the differences by one rounding each)
-            if (!(error < 1e-3)) { error = 1; return false; }
+            double longest = Math.Max(Math.Max(ab.Length, ac.Length), (c - b).Length);
+            width = longest > 0 ? (len + 1e-15 * size) / longest : 0;
+            if (!(error < 1e-3) || face_error(error, ad, longest) > NeedleError * h) { error = 1; return false; }
             n = n / len;
             return true;
         }
+
+        // the error of a point at the distance ad over a triangle, from that of its normal; also the gap of a flat edge to the next face (cover_edge)
+        static double face_error(double error, double ad, double longest) { return 3 * error * (ad + 2 * longest) + 1e-15 * longest + 1e-14 * ad; }
+        const double NeedleError = 1.0 / 2048;      // (in cells: small against the smallest patch)
 
         internal static Cover cover_offset(DMesh3 input, DMeshAABBTree3 tree, DMesh3 result, double d, double h, double tol, bool parallel, Func<bool> cancelF, double block = 512)
         {
@@ -207,16 +228,17 @@ namespace gs
             int blocks = starts.Count;
             starts.Add(items.Count);
             var done = new PatchSearch[blocks];
+            long limit = (long)(PatchesPerFirst * Math.Max(block, 512));
             Action<int> one = (blk) => {
                 if (cancelF()) return;
-                var s = new PatchSearch(tree, resultTree, d, h, tol);
+                var s = new PatchSearch(tree, resultTree, d, h, tol, limit, cancelF);
                 for (int k = starts[blk]; k < starts[blk + 1]; ++k) {
                     PatchRows w = items[k];
                     if (w.Element < nt) cover_face(input, tids[w.Element], sign, ad, h, w.From, w.To, s);
                     else if (w.Element < nt + ne) cover_edge(input, eids[w.Element - nt], sign, ad, h, w.From, w.To, s);
                     else cover_vertex(input, vids[w.Element - nt - ne], s);
                 }
-                done[blk] = s;
+                if (!s.Cancelled) done[blk] = s;
             };
             if (parallel) gParallel.ForEach(Interval1i.Range(blocks), one);
             else for (int i = 0; i < blocks; ++i) one(i);
@@ -248,8 +270,8 @@ namespace gs
 
         static void cover_face(DMesh3 input, int tid, double sign, double ad, double h, double from, double to, PatchSearch search)
         {
-            Vector3d n; double error;
-            if (!unit_normal(input, tid, out n, out error)) return;        // (a needle: every point of it is next to its edges, which sweep a full circle below)
+            Vector3d n; double error, width;
+            if (!unit_normal(input, tid, ad, h, out n, out error, out width)) return;        // (a needle: its longest side does it)
             Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
             input.GetTriVertices(tid, ref a, ref b, ref c);
             double lab = (b - a).Length, lbc = (c - b).Length, lca = (a - c).Length;
@@ -259,7 +281,7 @@ namespace gs
             if (v.Dot(c - a) < 0) v = -v;
             double foot = (c - a).Dot(u), height = (c - a).Dot(v), side = 0.5 * h;
             if (!(height > 0)) return;
-            double err = 3 * error * (ad + 2 * lab) + 1e-15 * lab + 1e-14 * ad;      // (also the gap of a flat edge to the next face, cover_edge)
+            double err = face_error(error, ad, lab);
             double rows, cols;
             face_rows(input, tid, h, out rows, out cols);
             for (double r = from; r < to; ++r) {
@@ -277,10 +299,12 @@ namespace gs
             double len = e.Length;
             if (!(len > 0)) return;
             e = e / len;
-            Vector3d n0, n1; double e0, e1, t0 = 0, t1;
+            Vector3d n0, n1; double e0, e1, w0, w1, t0 = 0, t1;
             bool two = et.b != DMesh3.InvalidID;
-            bool ok = unit_normal(input, et.a, out n0, out e0);
-            ok = unit_normal(input, two ? et.b : et.a, out n1, out e1) && ok && two;
+            bool ok = unit_normal(input, et.a, ad, h, out n0, out e0, out w0);
+            bool ok1 = unit_normal(input, two ? et.b : et.a, ad, h, out n1, out e1, out w1);
+            double needle = Math.Max(ok ? 0 : w0, ok1 ? 0 : w1);
+            ok = ok && ok1 && two;
             Vector3d c;
             double err;
             if (ok) {
@@ -299,7 +323,7 @@ namespace gs
             } else {
                 // no usable normal: the full circle
                 Vector3d.MakePerpVectors(ref e, out n0, out c);
-                t1 = 2 * Math.PI; err = 0;
+                t1 = 2 * Math.PI; err = needle;
             }
             double rows, cols, arcs = Math.Max(1, Math.Ceiling(ad * (t1 - t0) / (0.5 * h)));
             edge_rows(input, eid, h, out rows, out cols);
