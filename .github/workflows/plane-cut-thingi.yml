@@ -97,7 +97,7 @@ jobs:
               f.write("shards=" + json.dumps(list(range(int(e["SHARDS"])))) + "\n")
           PY
 
-  windows:      # the command people run on their own Windows machine: stopped once, then continued
+  windows:      # the command people run on their own Windows machine: once, and again with every row there
     needs: plan
     if: ${{ inputs.windows_check }}
     runs-on: windows-latest   # GitHub-hosted only, never self-hosted
@@ -110,7 +110,7 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
-      - name: Local run, twice
+      - name: Local run, then the same command again
         shell: pwsh
         env:
           COUNT: ${{ inputs.count }}
@@ -118,11 +118,10 @@ jobs:
         run: |
           if ([int]$env:COUNT -gt 8) { Write-Error "at most 8 models"; exit 1 }
           $dir = "$env:RUNNER_TEMP\plane cut data"
-          foreach ($count in 2, $env:COUNT) {
-            python benchmarks/PlaneCutThingi/plane_cut.py local $dir --count $count --jobs 2 --timeout $env:TIMEOUT_S
+          foreach ($i in 1, 2) {
+            python benchmarks/PlaneCutThingi/plane_cut.py local $dir --count $env:COUNT --jobs 2 --timeout $env:TIMEOUT_S
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
-          python benchmarks/PlaneCutThingi/plane_cut.py local $dir --count $env:COUNT --jobs 2 --timeout $env:TIMEOUT_S
           Copy-Item "$dir\*-result.jsonl" .
           Get-Content *-result.jsonl
           python benchmarks/PlaneCutThingi/test_plane_cut.py

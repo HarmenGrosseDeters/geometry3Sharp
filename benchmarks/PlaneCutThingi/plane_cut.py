@@ -68,18 +68,20 @@ def step(cmd, cwd=None):
     return p.stdout.strip()
 
 def run_parallel(cases, d, out, timeout, tool, jobs):
-    """every case without an answer, jobs at a time; then those over the time limit once more, alone (the load of the others must not decide). A case
-    that failed or ran out of time is tried again at the next start; the last row of a case counts."""
+    """every case without an answer, jobs at a time; then those over the time limit or budget once more, alone (the load of the others must not decide).
+    A case that failed or timed out is tried again at the next start; the last row of a case counts."""
     lock, stop = threading.Lock(), threading.Event()
     def rows():
         return {r["case"]: r for r in tw.load_rows([out])} if os.path.exists(out) else {}
     whole = list(rows().values())       # (a line cut off by a break would take the next row with it)
-    with open(out, "w") as f:
+    with open(out + ".new", "w") as f:
         f.writelines(json.dumps(r) + "\n" for r in whole)
+    os.replace(out + ".new", out)
     def one(c):
         if stop.is_set():
             return
         r = measure(c, d, timeout, tool)
+        r["alone"] = workers == 1
         with lock:
             if stop.is_set():       # (Ctrl+C also ends the process of the case)
                 return
@@ -87,7 +89,7 @@ def run_parallel(cases, d, out, timeout, tool, jobs):
             count[0] += 1
             left = (time.time() - start) / count[0] * (len(todo) - count[0])
             print(f"[{count[0]}/{len(todo)}] {r['id']}: {r['verdict']}, {r['wall_s']:.0f} s; about {left / 60:.0f} min left", flush=True)
-    for workers, again in ((jobs, lambda r: r is None or r["verdict"] in ("timeout", "process failed")), (1, lambda r: r is None or r["verdict"] == "timeout")):
+    for workers, again in ((jobs, lambda r: r is None or r["verdict"] in ("timeout", "process failed")), (1, lambda r: r is None or not r.get("alone") and (r["verdict"] == "timeout" or r.get("truncated")))):
         have = rows()
         todo = [c for c in cases if again(have.get(c["case"]))]
         start, count = time.time(), [0]
@@ -109,6 +111,8 @@ def stay_awake():
         ctypes.windll.kernel32.SetThreadExecutionState(0x80000001)      # ES_CONTINUOUS | ES_SYSTEM_REQUIRED
 
 def local(d, count, max_tris, planes, timeout, jobs):
+    if not (1 <= count <= 3000 and 10 <= planes <= 200 and timeout >= 30 and jobs >= 1 and max_tris >= 12):
+        sys.exit("count is 1 to 3000, planes 10 to 200, timeout at least 30, jobs at least 1, max-tris at least 12")
     if sys.version_info < (3, 8):
         sys.exit("Python 3.8 or newer is needed")
     for tool in ("git", "dotnet"):
@@ -130,7 +134,7 @@ def local(d, count, max_tris, planes, timeout, jobs):
     step(["dotnet", "build", os.path.join(HERE, "PlaneCutThingi.csproj"), "-c", "Release"], HERE)
     checks = step(["dotnet", TOOL, "canary"])
     print(checks + "\nfetching the models ...", flush=True)
-    data, name = os.path.join(d, "data"), f"plane-cut-{commit[:8]}-{count}x{planes}"
+    data, name = os.path.join(d, "data"), f"plane-cut-{commit[:8]}-{count}x{planes}-{max_tris}-{timeout}s"
     os.makedirs(data, exist_ok=True)
     cases = os.path.join(d, name + "-cases.jsonl")
     plan(data, cases, count, max_tris, planes, 0, 1)
@@ -138,7 +142,7 @@ def local(d, count, max_tris, planes, timeout, jobs):
     todo = tw.load_cases(cases)
     got = run_parallel(todo, data, os.path.join(d, name + "-rows.jsonl"), timeout, TOOL, jobs)
     result = os.path.join(d, name + "-result.jsonl")
-    head = {"run": "plane-cut", "commit": commit, "canary": checks.splitlines()[-1] if checks else "", "count": count, "planes": planes, "max_tris": max_tris, "timeout_s": timeout,
+    head = {"run": "plane-cut", "commit": commit, "canary": f"passed, {len(checks.splitlines())} checks", "count": count, "planes": planes, "max_tris": max_tris, "timeout_s": timeout,
             "jobs": jobs, "cores": os.cpu_count(), "system": "Windows" if os.name == "nt" else "Linux or macOS"}
     with open(result, "w") as f:
         f.writelines(json.dumps(r) + "\n" for r in [head] + [got[c["case"]] for c in todo if c["case"] in got])
