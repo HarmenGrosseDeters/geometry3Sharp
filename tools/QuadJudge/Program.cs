@@ -67,7 +67,7 @@ namespace QuadJudging
                 row["q_status"] = success ? "Success" : "ReadFailed";
             } else {
                 var qr = new QuadRemesher(mesh) { TargetEdgeLength = edge };
-                if (mode == "retries") qr.RetryFinerScales = qr.RetryAdaptedEdge = qr.RetryAlignCreases = qr.FeaturePreservingRemeshedCopy = true;   // the ladder of run 49402455027
+                if (mode == "retries") { qr.ResultCheck = QuadResultCheckMode.Report; qr.RetryNotClean = true; }   // the ladder of run 49402455027
                 var sw = Stopwatch.StartNew();
                 success = qr.Compute() == QuadRemeshStatus.Success;
                 row["t_total_ms"] = sw.ElapsedMilliseconds;
