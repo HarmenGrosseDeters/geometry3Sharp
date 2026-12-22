@@ -266,13 +266,19 @@ namespace gs
                 if (change[q]) band.Cells.Add(new Vector3i(unpackI(cellKeys[q]), unpackJ(cellKeys[q]), unpackL(cellKeys[q])));
 
             // the value at any node: stored, else computed by the same formula (the contouring asks for a few nodes beyond the cells)
+            var beyond = new System.Collections.Concurrent.ConcurrentDictionary<long, double>(EdgeKeyComparer.Instance);      // (the nodes computed on request)
             band.Value = (Vector3i nd) => {
                 if (nd.x < 0 || nd.y < 0 || nd.z < 0 || nd.x >= nx || nd.y >= ny || nd.z >= nz) return -cap;
-                int s = map.Find(pack(nd.x, nd.y, nd.z));
+                long key = pack(nd.x, nd.y, nd.z);
+                int s = map.Find(key);
                 if (s >= 0) return f[s];
+                double value;
+                if (beyond.TryGetValue(key, out value)) return value;
                 double uu = uAt(nd.x, nd.y, nd.z);
                 sbyte sd = (uu > reach) ? (inside(nd.x, nd.y, nd.z) ? (sbyte)-1 : (sbyte)1) : nearSide(nd.x, nd.y, nd.z);
-                return d - (sd < 0 ? -uu : uu);
+                value = d - (sd < 0 ? -uu : uu);
+                beyond[key] = value;
+                return value;
             };
             return band;
         }
