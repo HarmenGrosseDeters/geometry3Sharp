@@ -4,7 +4,7 @@ One line per item: id, owner, raised, status. The daily retro reads this first a
 | id | item | owner | raised | status |
 |---|---|---|---|---|
 | R1218-1 | #2764: canonical order gives numbering independence only; ask Harmen whether it is worth the 4/320 refusals (post "bit identical over N orders; frame flips 59 vs 49; 4/320 refusals") | ops (post), Harmen (decide) | 2026-12-18 | closed 2026-12-20: Harmen keeps canonical order; 4/320 refusals get an issue |
-| R1218-2 | #2988 allocation guard "least of 5" is weaker than the PR text; add a test or reword | test/CI hygiene thread | 2026-12-18 | open |
+| R1218-2 | #2988 allocation guard "least of 5" is weaker than the PR text; add a test or reword | test/CI hygiene thread | 2026-12-18 | done 2026-12-22 (#3247) |
 | R1218-3 | #3012 Track 3 stop: report the n = 10 interval; try one noisy scan set or word the stop "no gain on smooth photogrammetry scans" | medial-axis (track 3) thread | 2026-12-18 | open |
 | R1218-4 | `20s-rule` label on the trackers that folded 13 not_planned issues, table row per folded defect, spot-check 3 | ops | 2026-12-18 | open |
 | R1218-5 | #2751 comment: classification of the 17 non-bit-identical AlphaWrap frame cases and the cause of 113863 | repair thread | 2026-12-18 | open |
@@ -15,3 +15,6 @@ One line per item: id, owner, raised, status. The daily retro reads this first a
 | R1219-4 | #1047 P1: pre-register `clean` mode and the same bar on two more models (118230, 107554) before any promotion | boolean / P1 lane | 2026-12-19 | open |
 | R1219-5 | #3008: PR body links the run id of the runner A/B on both refs | G1 lane (SnapRounding2) | 2026-12-19 | open (timing numbers were removed from the docs) |
 | R1219-6 | script or test that greps each constant named in an algorithm document against the source line it cites (check_docs name check of #3033 is a start) | test/CI hygiene thread | 2026-12-19 | open |
+| R1222-1 | HANDOVER entry for the night of 12-22 (merges, merge-owner changes, decisions, held PRs); entry per merge batch | ops | 2026-12-22 | open |
+| R1222-2 | list results that used ResultVolumeIoU / MeshFidelityMetrics on open multi-part inputs; inside-out open part as canary | repair / assessment thread | 2026-12-22 | open |
+| R1222-3 | owner-facing results carry head SHA, real sample n and counter-review state, else 'preliminary' | coordinator | 2026-12-22 | open |
