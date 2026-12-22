@@ -369,15 +369,17 @@ namespace geometry3Sharp.Tests
         {
             var section = new[] { new Vector2d(3, 0), new Vector2d(-1.5, 1.5), new Vector2d(-3, 0),
                 new Vector2d(-0.75, -0.75), new Vector2d(-0.75, 1.25), new Vector2d(2, -2) };
-            for (int degrees = 0; degrees < 360; degrees += 2) {
-                var q = new Quaterniond(Vector3d.AxisY, degrees);
-                DMesh3 m = Tube(section, 6, Similarity.Identity);
-                foreach (int vid in m.VertexIndices())
-                    m.SetVertex(vid, q * m.GetVertex(vid));
-                var top = Closure(m, true, 3.8, Similarity.Identity);
-                if (top.CloseStraight())
-                    Assert.Equal(1, new MeshBoundaryLoops(m).Count);
-            }
+            // shifted by one, the touched edge is the one that closes the loop
+            foreach (Vector2d[] outline in new[] { section, section.Skip(1).Append(section[0]).ToArray() })
+                for (int degrees = 0; degrees < 360; degrees += 2) {
+                    var q = new Quaterniond(Vector3d.AxisY, degrees);
+                    DMesh3 m = Tube(outline, 6, Similarity.Identity);
+                    foreach (int vid in m.VertexIndices())
+                        m.SetVertex(vid, q * m.GetVertex(vid));
+                    var top = Closure(m, true, 3.8, Similarity.Identity);
+                    if (top.CloseStraight())
+                        Assert.Equal(1, new MeshBoundaryLoops(m).Count);
+                }
         }
 
         [Theory]
