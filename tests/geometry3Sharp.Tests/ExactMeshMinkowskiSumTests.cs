@@ -1091,8 +1091,8 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(BitConverter.DoubleToInt64Bits(a.z), BitConverter.DoubleToInt64Bits(b.z));
             }
 
-            // Class 7: mid-run cancellation during Sphere3Generator_NormalizedCube (takes >1 s) and recovery on reuse.
-            DMesh3 sph = new Sphere3Generator_NormalizedCube { Radius = 5, EdgeVertices = 6 }.Generate().MakeDMesh();
+            // Class 7: mid-run cancellation during Sphere3Generator_NormalizedCube (far more than 10 ms of work) and recovery on reuse.
+            DMesh3 sph = new Sphere3Generator_NormalizedCube { Radius = 5, EdgeVertices = 40 }.Generate().MakeDMesh();
             if (MeshMeasurements.VolumeArea(sph, sph.TriangleIndices(), sph.GetVertex).x < 0) sph.ReverseOrientation();
             DMesh3 unitCube = MakeBox(Vector3d.Zero, new Vector3d(1, 1, 1));
             using (var cts = new CancellationTokenSource()) {
