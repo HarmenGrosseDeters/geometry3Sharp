@@ -262,6 +262,19 @@ public sealed class UsabilityTests
     }
 
     [Fact]
+    public void ThinWallCorrection_KeepsTheCavityOfNestedThinShells()
+    {
+        // two boxes with walls of 0.1 mm, one 0.1 mm inside the other: they grow into one wall around the cavity
+        static DMesh3 Shell(double a) => Append(Box(a, a, a, 40 - a, 40 - a, 40 - a), Reversed(Box(a + 0.1, a + 0.1, a + 0.1, 39.9 - a, 39.9 - a, 39.9 - a)));
+        static DMesh3 Reversed(DMesh3 m) { m.ReverseOrientation(); return m; }
+
+        DMesh3 part = Append(Shell(0), Shell(0.2)), thick = ThinWallCorrection.Thicken(part, 0.4, () => false)!;
+        PrintableCheck.Result r = Judge(part, thick);
+        Assert.Equal(("", 1, 1), (r.Reason, r.Parts, r.Voids));
+        Assert.Null(ThinWallCorrection.Thicken(part, 0.4, () => true));
+    }
+
+    [Fact]
     public void ThinWallCorrection_UnitesWallsThatGrowIntoEachOther()
     {
         DMesh3 pair = Append(Box(0, 0, 0, 40, 40, 0.1), Box(0, 0, 0.2, 40, 40, 0.3));
