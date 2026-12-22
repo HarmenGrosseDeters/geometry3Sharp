@@ -286,43 +286,17 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        // a box that is reduced or split at random, with a hole of 20 triangles: larger flat triangles in the input than PunchedBox has
-        static DMesh3 UnevenBox(int seed, out EdgeLoop loop)
-        {
-            var q = new Random(seed);
-            double sx = Math.Pow(10, q.NextDouble() * 2 - 1), sy = Math.Pow(10, q.NextDouble() * 2 - 1);
-            var g = new GridBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(sx, sy, 0.4)), EdgeVertices = 3 + q.Next(8) }; g.Generate();
-            DMesh3 m = g.MakeDMesh();
-            new MergeCoincidentEdges(m).Apply();
-            if (seed % 3 == 1) new Reducer(m).ReduceToTriangleCount(Math.Max(30, m.TriangleCount / (2 + q.Next(6))));
-            if (seed % 3 == 2) {
-                List<int> edges = m.EdgeIndices().ToList();
-                for (int i = 0, n = edges.Count / 2; i < n; ++i) {
-                    int e = edges[q.Next(edges.Count)];
-                    if (m.IsEdge(e)) m.SplitEdge(e, out _, 0.1 + 0.8 * q.NextDouble());
-                }
-            }
-            Assert.True(m.IsClosed());
-            int[] all = m.TriangleIndices().ToArray();
-            var hole = new List<int> { all[q.Next(all.Length)] };
-            for (int i = 0; i < hole.Count && hole.Count < 20; ++i)
-                foreach (int nb in m.TriTrianglesItr(hole[i])) if (hole.Count < 20 && !hole.Contains(nb)) hole.Add(nb);
-            foreach (int t in hole) m.RemoveTriangle(t, true, false);
-            loop = new MeshBoundaryLoops(m).Loops.Single();
-            return m;
-        }
-
         // 2600 to 4132: stacked slivers; 3729: the fill is sound only with a short step; 23590: no triangle can be mended with the long step
         [Theory]
         [InlineData(2600)] [InlineData(3460)] [InlineData(3499)] [InlineData(4132)] [InlineData(3729)] [InlineData(23590)]
         public void ConstrainedFill_OfAnUnevenHole_HasNoFlatTriangle(int seed)
         {
-            DMesh3 old = UnevenBox(seed, out EdgeLoop l0);
+            DMesh3 old = SmoothedHoleFillUnevenHoleTests.UnevenBox(seed, out EdgeLoop l0);
             var f0 = Constrained(old, l0, false);
             bool filled = f0.Apply();
             Assert.Equal(seed != 3729 && seed != 23590, filled);     // (their flat triangle touches the input: declined without the change)
             Assert.True(!filled || f0.FlatTriangleCount > 0, "the fixture must show the triangle");
-            DMesh3 m = UnevenBox(seed, out EdgeLoop l);
+            DMesh3 m = SmoothedHoleFillUnevenHoleTests.UnevenBox(seed, out EdgeLoop l);
             var input = new DMesh3(m);
             var f = Constrained(m, l, true);
             Assert.True(f.Apply());

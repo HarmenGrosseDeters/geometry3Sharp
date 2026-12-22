@@ -15,15 +15,39 @@ namespace g3
     {
         public enum Status { Success, InvalidInput, UnanchoredComponent, DegenerateTriangle, NumericalRange, LinearSolveFailed, NonFiniteResult, ResourceLimit }
 
+        const long DefaultMaxMatrixContributions = 10_000_000;
+        // A regular vertex (valence 6) adds 28 contributions, so 64 per vertex leaves room for irregular meshes while dense stars stay bounded.
+        const long DefaultContributionsPerVertex = 64;
+        // Nothing after assembly bounds memory or time, so the scaled default stops here (about 535,000 regular vertices, about 4.5 GB peak).
+        const long DefaultAssemblyCeiling = 15_000_000;
+        // Peak bytes per contribution measured on large grids (260 to 290), rounded up.
+        const long EstimatedBytesPerContribution = 300;
+        // The factor's size depends on the topology, not only on the contributions: a strut lattice fills in several times more
+        // than a grid. A grid at the assembly ceiling has 108 million values; lattices that ran out of memory had 590 million.
+        const long DefaultScaledFactorCeiling = 150_000_000;
+        internal long ScaledFactorCeiling = DefaultScaledFactorCeiling;
+        // 32 bytes per factor value: above the 22 measured on lattices. The count is a lower bound when the analysis stopped early.
+        internal static long EstimateBytes(long contributions, long factorValues)
+        {
+            return Math.Max(contributions * EstimatedBytesPerContribution, factorValues * 32);
+        }
+        // For the tests: the value that counts as "default" and is the least and the greatest scaled assembly bound.
+        internal long DefaultAssemblyFloor = DefaultMaxMatrixContributions;
+        internal long ScaledAssemblyCeiling = DefaultAssemblyCeiling;
+
         public class Settings {
             /// <summary>Largest accepted stationarity residual of the free rows (see <see cref="ResultInfo.Residual"/>) and tolerance for the fast-path forward-error estimates (floored at 1e-14, or 1e-15 for residual escalation) and escalated solver checks.</summary>
             public double RelativeTolerance = 1e-8;
-            /// <summary>Upper bound on assembled triangular outer-product contributions, before duplicate entries are compressed; also derives the fill and Givens work limits of the escalated sparse-QR fallback.</summary>
-            public long MaxMatrixContributions = 10000000;
+            /// <summary>Upper bound on assembled triangular outer-product contributions, before duplicate entries are compressed; also derives the fill and Givens work limits of the escalated sparse-QR fallback. While the value is 10,000,000 (the default, also when set explicitly), the assembly bound is 64 per vertex of <see cref="Mesh"/> when that is more, up to 15,000,000; any other value bounds assembly exactly. The sparse-QR limits always derive from this value alone. An input admitted only by this growth is also refused when its Cholesky factor would exceed 150,000,000 values. Peak memory is roughly 300 bytes per contribution on grid-like surfaces and up to 900 on surfaces with many handles.</summary>
+            public long MaxMatrixContributions = DefaultMaxMatrixContributions;
         }
 
         public class ResultInfo {
             public Status Status;
+            /// <summary>When a size bound refused the input before solving (<see cref="Status.ResourceLimit"/>): the value of <see cref="Settings.MaxMatrixContributions"/> that lifts it (the solve can still fail later); 0 otherwise.</summary>
+            public long RequiredMatrixContributions;
+            /// <summary>When a size bound refused the input before solving: a rough estimate of the peak memory in bytes that solving it would need; 0 otherwise. For a refusal during assembly the estimate assumes a grid-like surface and can be 3 times too low for surfaces with many handles. A refusal for the factor's size stops counting early, so the estimate is then a lower bound.</summary>
+            public long EstimatedMemoryBytes;
             /// <summary>The deformed copy of the input mesh; null unless <see cref="Status"/> is Success.</summary>
             public DMesh3 Mesh;
             /// <summary>Number of linear solves: 1 for a solved system, 0 when every vertex is a handle.</summary>
@@ -2112,13 +2136,19 @@ namespace g3
             for (int i = 0; i < n; ++i) free[i] = fixedV[i] ? -1 : count++;
             // Every Laplacian row contains at most the vertex and its topological
             // neighbors. Reject excessive assembly before evaluating its weights.
-            long contributions = 0;
+            long contributions = 0, assemblyCap = Options.MaxMatrixContributions;
+            if (assemblyCap == DefaultAssemblyFloor) assemblyCap = Math.Max(assemblyCap, Math.Min(DefaultContributionsPerVertex * n, ScaledAssemblyCeiling));
             for (int i = 0; i < n; ++i) if (active[i]) {
                 long nf = free[i] >= 0 ? 1 : 0;
                 foreach (int neighbor in Mesh.VtxVerticesItr(ids[i])) if (free[lookup[neighbor]] >= 0) ++nf;
                 long add = nf * (nf + 1) / 2;
-                if (add > Options.MaxMatrixContributions - contributions) { result.Status = Status.ResourceLimit; return result; }
                 contributions += add;
+            }
+            if (contributions > assemblyCap) {
+                result.Status = Status.ResourceLimit;
+                result.RequiredMatrixContributions = contributions;
+                result.EstimatedMemoryBytes = contributions * EstimatedBytesPerContribution;
+                return result;
             }
             var rows = new Dictionary<int, double>[n]; var mass = new double[n];
             for (int i = 0; i < n; ++i) rows[i] = new Dictionary<int, double>();
@@ -2215,7 +2245,15 @@ namespace g3
                 for (int c = 0; c < activeComponents.Count; ++c)
                     if (motionScale[activeComponents[c].Root] > 0) { anyMoving = true; break; }
 
+                // an input admitted only by the scaled assembly bound also has its factor bounded
+                if (contributions > Options.MaxMatrixContributions) chol.MaxFactorValues = ScaledFactorCeiling;
                 bool cholFactorized = !qOverflow && chol.Factorize();
+                if (chol.FactorTooLarge) {
+                    result.Status = Status.ResourceLimit;
+                    result.RequiredMatrixContributions = contributions;
+                    result.EstimatedMemoryBytes = EstimateBytes(contributions, chol.FactorValueCount);
+                    return result;
+                }
                 bool fastSolutionFinite = true;
                 double[] solOnes = null;
                 bool needEscalate = !cholFactorized;

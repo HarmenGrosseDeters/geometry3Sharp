@@ -168,11 +168,20 @@ namespace gs
                         lengths.Add(retry);
                 }
             }
-            for (int attempt = 0; attempt < lengths.Count; ++attempt) {
+            // the same lengths again from the triangulation of LiepaHoleFill, then that triangulation as it is (#2749)
+            int attempts = !guarded ? 1 : lengths.Count * (startFromLiepa ? 2 : 1) + (startFromLiepa && keepLiepa ? 1 : 0);
+            for (int attempt = 0; attempt < attempts; ++attempt) {
                 ++AttemptCount;
                 FillTriangles = new int[0];
                 FillVertices = new int[0];
-                int fill_result = fill_once(useLoop, lengths[attempt]);
+                bool fromLiepa = attempt >= lengths.Count;
+                int fill_result;
+                if (attempt == 2 * lengths.Count)
+                    fill_result = fill_liepa(useLoop, true) ? 1 : 0;
+                else
+                    fill_result = fill_once(useLoop, lengths[attempt % lengths.Count], fromLiepa);
+                if (fill_result == 0 && fromLiepa)
+                    break;      // (no such triangulation, for no length: the hole is open again)
                 if (fill_result == 0) {
                     if (snapshot != null)
                         RestoreIncomplete = !snapshot.Restore(useLoop, FillTriangles);
@@ -619,28 +628,55 @@ namespace gs
         }
 
 
+        // The fan of the first attempts joins every edge of the loop with the mean of its vertices: on a hole across an edge or a corner of the part that point can lie
+        // off the surface, and the fan crosses itself or the mesh (#2749). The triangulation of LiepaHoleFill has the smallest largest dihedral angle and avoids the mesh.
+        // It is tried when no attempt from the fan is sound
+        internal bool startFromLiepa = true;
+        // keep that triangulation itself, without vertices inside the hole, when no remeshed fill is sound
+        internal bool keepLiepa;
+
+        // check: judge it as LiepaHoleFill does; false: the start of the remeshing, which is judged at its end
+        bool fill_liepa(EdgeLoop useLoop, bool check)
+        {
+            LiepaHoleFill liepa = new LiepaHoleFill(Mesh, useLoop) { CheckFill = check };
+            if (liepa.Apply() == false)
+                return false;
+            FillTriangles = liepa.FillTriangles;
+            FillVertices = new int[0];
+            return true;
+        }
+
+
         // 1: filled, 0: the initial fill failed, -1: filled, the hole had three vertices or fewer
-        int fill_once(EdgeLoop useLoop, double targetEdgeLength)
+        int fill_once(EdgeLoop useLoop, double targetEdgeLength, bool fromLiepa = false)
         {
             for (int i = 0; i < useLoop.Vertices.Length; ++i)
                 if (Mesh.IsVertex(useLoop.Vertices[i]) == false)
                     return 0;
 
             // step 1: do stupid hole fill
-            SimpleHoleFiller filler = new SimpleHoleFiller(Mesh, useLoop);
-            if (filler.Fill() == false)
-                return 0;
+            int[] first;
+            if (fromLiepa) {
+                if (fill_liepa(useLoop, false) == false)
+                    return 0;
+                first = FillTriangles;
+            } else {
+                SimpleHoleFiller filler = new SimpleHoleFiller(Mesh, useLoop);
+                if (filler.Fill() == false)
+                    return 0;
+                first = filler.NewTriangles;
+            }
 
             if (useLoop.Vertices.Length <= 3 ) {
-                FillTriangles = filler.NewTriangles;
+                FillTriangles = first;
                 FillVertices = new int[0];
                 return -1;
             }
 
-            guard_begin(useLoop, filler.NewTriangles);
+            guard_begin(useLoop, first);
             MeshFaceSelection tris = new MeshFaceSelection(Mesh);
-            tris.Select(filler.NewTriangles);
-            if (activeSnapshot != null) { activeSnapshot.AddOurs(filler.NewTriangles); activeSnapshot.Ensure(filler.NewTriangles, SnapshotRings); }
+            tris.Select(first);
+            if (activeSnapshot != null) { activeSnapshot.AddOurs(first); activeSnapshot.Ensure(first, SnapshotRings); }
 
             // extrude initial fill surface (this is used in socketgen for example)
             if (OffsetDistance > 0) {
@@ -766,7 +802,8 @@ namespace gs
                 OffsetDirection = OffsetDirection, OffsetDistance = OffsetDistance, TargetEdgeLength = TargetEdgeLength, SmoothAlpha = SmoothAlpha,
                 InitialRemeshPasses = InitialRemeshPasses, RemeshBeforeSmooth = RemeshBeforeSmooth, RemeshAfterSmooth = RemeshAfterSmooth,
                 ConfigureRemesherF = ConfigureRemesherF, EnableLaplacianSmooth = EnableLaplacianSmooth, SmoothSolveIterations = SmoothSolveIterations,
-                ConstrainToHoleInterior = true, VolumeGuard = 0, FallBackToConstrained = false, declineSlivers = true, mendSlivers = mendSlivers
+                ConstrainToHoleInterior = true, VolumeGuard = 0, FallBackToConstrained = false, declineSlivers = true, mendSlivers = mendSlivers,
+                startFromLiepa = startFromLiepa, keepLiepa = startFromLiepa
             };
         }
 

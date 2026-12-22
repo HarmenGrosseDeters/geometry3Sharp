@@ -232,7 +232,7 @@ Architecture specifications, algorithm design notes, error-bound derivations, an
 | [RESEARCH_GATES_2026_11_03.md](RESEARCH_GATES_2026_11_03.md) | Historical effort gates for research items 1–3 |
 | [SLOW_TESTS_TRIAGE.md](SLOW_TESTS_TRIAGE.md) | Historical triage of slow tests (> 5 s) |
 | [TEST_IMPACT_ANALYSIS.md](TEST_IMPACT_ANALYSIS.md) | Historical PR CI test-impact study |
-| [SELF_JOIN_STARS.md](SELF_JOIN_STARS.md) | Self-intersection join of vertex stars (`MeshRepairMetrics`, #2230): hubs, the star test and why it has no false negative, measurements |
+| [SELF_JOIN_STARS.md](SELF_JOIN_STARS.md) | Self-intersection join of vertex stars (`MeshRepairMetrics`, #2230): hubs, the star test and why it has no false negative, boxes aligned to the mesh for tilted long thin triangles, measurements |
 | [LIGNITE_EXACT_DIG.md](LIGNITE_EXACT_DIG.md) | Exact Boolean digging in the lignite demo: chunk solids as the truth, why seams stay identical (no per-chunk repair of seam vertices, resync after grid edits), column booking, cost by chunk size (#2838) |
 | [LIGNITE_SURVEY_RECONCILIATION.md](LIGNITE_SURVEY_RECONCILIATION.md) | Survey reconciliation of the lignite demo: as-mined chunk solids against planned strips by exact Boolean, over/under-excavation per bench, checks, real-data result (#2958) |
 | [LIGNITE_CUT_AND_FLOW_CONCEPT.md](LIGNITE_CUT_AND_FLOW_CONCEPT.md) | Concept for the owner: undercuts and full belts in the lignite demo prevented by construction (planned cut blocks with a column cutter, flow-rate network with backpressure, dump plan with reserved room); three options, prior art, pre-registered checks (`NON-CERTIFIED`) |

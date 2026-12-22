@@ -286,7 +286,7 @@ P3), parallel loops, the proxy path for big coplanar planes.
 **Known failure modes**
 
 - No wrong intersection is known. The failures are cost.
-- #2230 (closed): box-tree self-joins are quadratic on fan-capped cylinders (128k triangles: pipeline 194 s). Levers #2245, #2400, #2419, #2448, #2461, #2490 merged; #2767 fixed the hub fallback: 128k triangles 65 s to 3.4 s (comment 7686182812, procedural data only).
+- #2230 (reopened 2026-12-22): box-tree self-joins are quadratic on fan-capped cylinders (128k triangles: pipeline 194 s). Levers #2245, #2400, #2419, #2448, #2461, #2490 merged; #2767 fixed the hub fallback: 128k triangles 65 s to 3.4 s, measured at 0.65 degrees; at a real 37 degree tilt 20 s, so it is open again; boxes aligned to the mesh ([SELF_JOIN_STARS.md](SELF_JOIN_STARS.md) section 9) bring the boolean from 19.3 to 1.6 s and the pipeline to 7.4 s (comment 7686182812, procedural data only).
 - #1630 (open): the union of a capped cylinder with its 2-ulp shift. The two cap fans overlay into `O(n^2)` pieces in the exact arrangement; after region clipping the intersecting coplanar pairs still grow x3.9 per doubling (roadmap). The 294 ms of an early run (n = 1920) is obsolete: the pieces are linear now.
 - Thingi10K 55928 (#2409): 524,505 intersecting pairs, intersections 2.2 s of 412 s. Pair finding is not the bottleneck there.
 

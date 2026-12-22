@@ -19,8 +19,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 SEED = 20261212
 DEFAULT_MODULES = ("geodesic", "arap", "biharmonic", "holefill", "tpms")   # (the default of plan; the second set is asked for by name)
-MODULES = DEFAULT_MODULES + ("remesh", "remesh_ext", "reduce_ext", "contour", "slice2d", "repair", "alphawrap_frame", "sweep")   # (repair: the scanned-sets workflow, scanned_sets.py)
-MODULE_CAP = {"geodesic": 200000, "arap": 60000, "biharmonic": 60000, "holefill": 100000, "tpms": 30000, "remesh": 150000, "remesh_ext": 150000, "reduce_ext": 150000, "contour": 60000, "slice2d": 200000, "repair": 200000, "alphawrap_frame": 20000, "sweep": 15000}
+MODULES = DEFAULT_MODULES + ("remesh", "remesh_ext", "reduce_ext", "contour", "slice2d", "repair", "alphawrap_frame", "sweep", "convex")   # (repair: the scanned-sets workflow, scanned_sets.py)
+MODULE_CAP = {"geodesic": 200000, "arap": 60000, "biharmonic": 60000, "holefill": 100000, "tpms": 30000, "remesh": 150000, "remesh_ext": 150000, "reduce_ext": 150000, "contour": 60000, "slice2d": 200000, "repair": 200000, "alphawrap_frame": 20000, "sweep": 15000, "convex": 15000}
 DEFAULT_MAX_TRIS = 60000
 
 def seeded(ids, seed):
@@ -160,6 +160,7 @@ METRICS = {
     "repair": [r"apply_s", r"tris_out", r"boundary_edges_in"],
     "slice2d": [r"clipper_inclusion_exclusion_err", r"clipper_ms", r"cdt\w*_ms", r"convexpart_\w*ms", r"points"],
     "alphawrap_frame": [r"hd_over_alpha", r"hd_control_over_alpha", r"hd_loss_ratio", r"tris_ratio", r"wrap_p_ms", r"wrap_c_ms"],
+    "convex": [r"convex_ms", r"hulls"],
     "sweep": [r"sweep_ms", r"tris_out", r"vol_ratio", r"cancelled_pairs", r"contacts"],
 }
 
