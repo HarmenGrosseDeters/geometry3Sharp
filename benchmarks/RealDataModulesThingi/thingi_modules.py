@@ -99,7 +99,7 @@ def load_rows(paths):
 def case_env(module):
     """the remesh module is a timing measurement: without tiered compilation the first run of a process is not slower than the later ones (it ran the first mode at tier 0, run 49140476691)"""
     env = dict(os.environ)
-    if module in ("remesh", "remesh_ext", "reduce_ext"):
+    if module in ("remesh", "gaps", "remesh_ext", "reduce_ext"):
         env["DOTNET_TieredCompilation"] = "0"
     return env
 

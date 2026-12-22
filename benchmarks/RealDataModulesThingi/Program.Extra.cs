@@ -33,25 +33,8 @@ static partial class Program
         string depthsIn = Depths(mesh, out double[] volIn); row["depths"] = depthsIn;
         var tree = new DMeshAABBTree3(mesh, true);
         // sample points in the middle of thin gaps (outside) and thin walls (inside): from a surface point along the normal to the next sheet within one target edge
-        var rng = new Rng(seed);
-        var tris = mesh.TriangleIndices().ToArray(); var cum = new double[tris.Length]; double area = 0;
-        for (int i = 0; i < tris.Length; ++i) { area += mesh.GetTriArea(tris[i]); cum[i] = area; }
         var points = new List<Vector3d>(); var isWall = new List<bool>();
-        for (int s = 0; s < 20000; ++s) {
-            int k = Array.BinarySearch(cum, rng.Uniform() * area); if (k < 0) k = Math.Min(~k, tris.Length - 1);
-            double u = Math.Sqrt(rng.Uniform()), v = rng.Uniform();
-            Vector3d p = mesh.GetTriBaryPoint(tris[k], 1 - u, u * (1 - v), u * v), nn = mesh.GetTriNormal(tris[k]);
-            bool wall = (s & 1) == 0;
-            Vector3d d = wall ? -nn : nn;
-            var ray = new Ray3d(p + 1e-6 * diag * d, d);
-            int hit = tree.FindNearestHitTriangle(ray, target);
-            if (hit == DMesh3.InvalidID) continue;
-            double h = MeshQueries.TriangleIntersection(mesh, hit, ray).RayParameter;
-            if (h < 1e-4 * target) continue;
-            Vector3d m = ray.Origin + 0.5 * h * d;
-            if ((Math.Abs(tree.FastWindingNumber(m)) > 0.5) != wall) continue;
-            points.Add(m); isWall.Add(wall);
-        }
+        Samples(mesh, tree, diag, target, seed, points, isWall);
         row["walls"] = isWall.Count(w => w); row["gaps"] = isWall.Count(w => !w);
         string dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "rmref_" + Guid.NewGuid().ToString("N"));
         System.IO.Directory.CreateDirectory(dir);
@@ -119,6 +102,28 @@ static partial class Program
             row[pre + "angle_med"] = angles[angles.Length / 2]; row[pre + "angle_p01"] = angles[angles.Length / 100];
         }
         } finally { System.IO.Directory.Delete(dir, true); }
+    }
+
+    static void Samples(DMesh3 mesh, DMeshAABBTree3 tree, double diag, double target, ulong seed, List<Vector3d> points, List<bool> isWall)
+    {
+        var rng = new Rng(seed);
+        var tris = mesh.TriangleIndices().ToArray(); var cum = new double[tris.Length]; double area = 0;
+        for (int i = 0; i < tris.Length; ++i) { area += mesh.GetTriArea(tris[i]); cum[i] = area; }
+        for (int s = 0; s < 20000; ++s) {
+            int k = Array.BinarySearch(cum, rng.Uniform() * area); if (k < 0) k = Math.Min(~k, tris.Length - 1);
+            double u = Math.Sqrt(rng.Uniform()), v = rng.Uniform();
+            Vector3d p = mesh.GetTriBaryPoint(tris[k], 1 - u, u * (1 - v), u * v), nn = mesh.GetTriNormal(tris[k]);
+            bool wall = (s & 1) == 0;
+            Vector3d d = wall ? -nn : nn;
+            var ray = new Ray3d(p + 1e-6 * diag * d, d);
+            int hit = tree.FindNearestHitTriangle(ray, target);
+            if (hit == DMesh3.InvalidID) continue;
+            double h = MeshQueries.TriangleIntersection(mesh, hit, ray).RayParameter;
+            if (h < 1e-4 * target) continue;
+            Vector3d m = ray.Origin + 0.5 * h * d;
+            if ((Math.Abs(tree.FastWindingNumber(m)) > 0.5) != wall) continue;
+            points.Add(m); isWall.Add(wall);
+        }
     }
 
     static Func<DMesh3, Remesher> Recipe(DMesh3 input, double target) => m => {

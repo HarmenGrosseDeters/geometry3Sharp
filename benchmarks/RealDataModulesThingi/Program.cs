@@ -42,7 +42,7 @@ static partial class Program
         row["tris_in"] = mesh.TriangleCount; row["verts_in"] = mesh.VertexCount; row["diag"] = diag;
         var cc = new MeshConnectedComponents(mesh); cc.FindConnectedT();
         row["parts_in"] = cc.Components.Count;
-        ulong seed = SeedOf(id, module);
+        ulong seed = SeedOf(id, module == "gaps" ? "remesh" : module);
         try {
             switch (module) {
                 case "geodesic": Geodesic(mesh, diag, seed); break;
@@ -50,6 +50,7 @@ static partial class Program
                 case "biharmonic": Deform(mesh, diag, seed, false); break;
                 case "holefill": HoleFill(mesh, diag, seed); break;
                 case "tpms": Tpms(mesh, diag, seed); break;
+                case "gaps": Gaps(mesh, diag, seed); break;
                 case "remesh": Remesh(mesh, diag, seed); break;
                 case "remesh_ext": RemeshExt(mesh, diag, seed); break;
                 case "reduce_ext": ReduceExt(mesh, diag, seed); break;

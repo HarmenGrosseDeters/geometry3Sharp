@@ -126,6 +126,11 @@ namespace g3 {
                     vNewPos = vA;
                 } else
                     vNewPos = get_projected_collapse_position(iKeep, vNewPos);
+                if (GapCollapse != 0 && collapse_to != a && collapse_to != b && target != null) {        // MEASUREMENT BRANCH ONLY
+                    if (GapCollapse == 1) vNewPos = target.Project(vNewPos, iKeep);
+                    else if (GapCollapse == 2) vNewPos = mesh.GetVertex(iKeep);
+                }
+                if (GapTurn > -1 && (gap_turns(a, b, vNewPos) || gap_turns(b, a, vNewPos))) goto abort_collapse;
 
                 if (SeparateSweeps && collapse_creates_long_edge(a, b, ref vNewPos, maxEdgeLen))
                     goto abort_collapse;
