@@ -1383,7 +1383,7 @@ namespace gs
                     }
                 Lap();
                 var op = new ExactMeshBoolean(meshes, ExactMeshBoolean.Operations.Difference) {
-                    AllowOpenMeshes = true, Roles = roles, SheetUncutSide = O.UncutSide
+                    AllowOpenMeshes = true, Roles = roles, SheetUncutSide = O.UncutSide, RoundingConflictSearch = false     // (a check of the strip: decided as before)
                 };
                 op.Compute();
                 Rep.CutMs += Lap();

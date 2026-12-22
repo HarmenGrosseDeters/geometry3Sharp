@@ -87,6 +87,10 @@ namespace gs
         public long Milliseconds;
         /// <summary> MeshRobustRepair.ResultReason of the repair that was used ("" for every clean repair, and always empty for "MeshAutoRepair" and "MeshMiteredOffset"; an unclean MeshRobustRepair returns Apply() false and is refused with Status OpenInput) </summary>
         public string ResultReason = "";
+        /// <summary> with RepairOnRefusal: the stage of MeshRobustRepair that gave the copy (Solidify and AlphaWrap remesh the whole surface); None for a repair by InputRepair </summary>
+        public MeshRobustRepair.ResultPaths RepairPath = MeshRobustRepair.ResultPaths.None;
+        /// <summary> with RepairOnRefusal: the volume enclosed by the triangles (signed; of an open input that of the cone over them) and their area, of the input and of its repaired copy; NaN for a repair by InputRepair </summary>
+        public double VolumeBefore = double.NaN, VolumeAfter = double.NaN, AreaBefore = double.NaN, AreaAfter = double.NaN;
     }
 
     /// <summary>
@@ -98,6 +102,10 @@ namespace gs
     /// those of that run, or, where it failed too, those of the run that goes on without the grid). "SheetExtension" (with SheetExtension on: the sheet role
     /// refused a sheet with RimInsideWorkpiece and the rim of that sheet was continued up to the workpiece's surface by MeshSheetExtension, or the extension
     /// was tried and refused; Reason says which sheet and why it refused, Change what the extension did, or the helper's refusal and that the run goes on without it).
+    /// "ConflictSearch" (the run failed with RoundingNotClean after all these steps and the rounding left a crossing or a contact: it is done once more with
+    /// ExactMeshBoolean.RoundingConflictSearch, #2978; Change says whether it failed too).
+    /// "RepairOnRefusal" (with the option of that name: the run refused after all other steps and is done once more with repaired copies of the inputs, or no
+    /// repair was possible; the steps after it are those of that run).
     /// </summary>
     public sealed class SolidBooleanRouteStep
     {
@@ -1284,6 +1292,7 @@ namespace gs
             lastRoundingRemainingIntersections = r.RemainingIntersections;
             lastRoundingRemainingDegenerate = r.RemainingDegenerate;
             lastRoundingRemainingFalseContacts = r.RemainingFalseContacts;
+            conflictLeft |= r.RemainingIntersections > 0 || r.RemainingFalseContacts > 0;
             lastRoundingHasDefectAt = IsFiniteVec(r.RemainingDefectAt) && (r.RemainingIntersections > 0 || r.RemainingDegenerate > 0 || r.RemainingFalseContacts > 0);
             lastRoundingDefectAt = lastRoundingHasDefectAt ? r.RemainingDefectAt : Vector3d.Zero;
         }

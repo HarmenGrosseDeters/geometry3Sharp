@@ -1,0 +1,359 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using g3;
+using gs;
+using Xunit;
+using Ops = g3.ExactMeshBoolean.Operations;
+using PS = gs.SolidBooleanPipeline.PipelineStatus;
+
+namespace geometry3Sharp.Tests
+{
+    /// <summary> SolidBooleanPipeline.RepairOnRefusal (#1786): the raw input first, the repair of the inputs only where that refuses </summary>
+    public class SolidBooleanPipelineRepairOnRefusalTests
+    {
+        static DMesh3 Box(double x0, double y0, double z0, double x1, double y1, double z1)
+            => new TrivialBox3Generator { Box = new Box3d(new AxisAlignedBox3d(new Vector3d(x0, y0, z0), new Vector3d(x1, y1, z1))) }.Generate().MakeDMesh();
+
+        // the workpiece [0, 4]^3 and the tool [1, 3] x [1, 3] x [2, 6]: union 64 + 8, intersection 8, difference 56
+        static DMesh3 Workpiece() => Box(0, 0, 0, 4, 4, 4);
+        static DMesh3 Tool() => Box(1, 1, 2, 3, 3, 6);
+        static double Expected(Ops op) => op == Ops.Union ? 72 : op == Ops.Intersection ? 8 : 56;
+
+        static DMesh3 Defective(DMesh3 m, string defect)
+        {
+            switch (defect) {
+                case "missing": m.RemoveTriangle(0); break;
+                case "flipped": m.ReverseTriOrientation(0); break;
+                case "inside-out": m.ReverseOrientation(); break;
+                default: throw new ArgumentException(defect);
+            }
+            return m;
+        }
+
+        static double Volume(DMesh3 m) => MeshMeasurements.VolumeArea(m, m.TriangleIndices(), m.GetVertex).x;
+        static string Names(SolidBooleanPipeline p) => string.Join(",", p.Report.Route.Select(s => s.Name));
+
+        static void AssertSolid(SolidBooleanPipeline p, double volume, double tolerance)
+        {
+            Assert.True(p.Status == PS.Success, p.Status + ": " + p.Error);
+            Assert.True(Invariance.AllFinite(p.Result));
+            Assert.True(p.Result.IsClosed());
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(p.Result));
+            Assert.True(Math.Abs(Volume(p.Result) - volume) <= tolerance, "volume " + Volume(p.Result) + ", expected " + volume);
+        }
+
+        static void AssertSameMesh(DMesh3 a, DMesh3 b)
+        {
+            Assert.Equal(a.VertexCount, b.VertexCount);
+            Assert.Equal(a.TriangleCount, b.TriangleCount);
+            Assert.Equal(a.VertexIndices().Select(a.GetVertex), b.VertexIndices().Select(b.GetVertex));
+            Assert.Equal(a.TriangleIndices().Select(a.GetTriangle), b.TriangleIndices().Select(b.GetTriangle));
+        }
+
+        [Theory]
+        [InlineData("missing", Ops.Union, 1)] [InlineData("missing", Ops.Intersection, 1)] [InlineData("missing", Ops.Difference, 1)] [InlineData("missing", Ops.Difference, 0)]
+        [InlineData("flipped", Ops.Union, 1)] [InlineData("flipped", Ops.Intersection, 0)] [InlineData("flipped", Ops.Difference, 1)]
+        [InlineData("inside-out", Ops.Union, 1)] [InlineData("inside-out", Ops.Intersection, 0)] [InlineData("inside-out", Ops.Difference, 1)]
+        public void ADefectiveSolid_IsRefusedWithoutTheOption_AndRightWithIt(string defect, Ops op, int which)
+        {
+            var inputs = new List<DMesh3> { Workpiece(), Tool() };
+            Defective(inputs[which], defect);
+            var before = inputs.Select(m => new DMesh3(m)).ToList();
+            var off = new SolidBooleanPipeline(inputs, op);
+            Assert.False(off.Compute());
+            var on = new SolidBooleanPipeline(inputs, op) { RepairOnRefusal = true };
+            List<DMesh3> list = on.Inputs;
+            Assert.True(on.Compute(), on.Status + ": " + on.Error + " " + string.Join(" | ", on.Report.Route.Select(s => s.Name + " " + s.Change)));
+            AssertSolid(on, Expected(op), 1e-12);
+            Assert.True(on.Report.Clean);
+            // the inputs are the caller's, unchanged, and the report describes them as given
+            Assert.Same(list, on.Inputs);
+            for (int i = 0; i < 2; ++i) {
+                Assert.Same(inputs[i], on.Inputs[i]);
+                AssertSameMesh(before[i], inputs[i]);
+            }
+            Assert.Equal(inputs.Select(m => m.TriangleCount), on.Report.InputTriangles);
+            Assert.Equal(off.Report.InputClosed, on.Report.InputClosed);
+            // which path, and what the repair changed
+            SolidBooleanInputRepair r = Assert.Single(on.Report.RepairedInputs);
+            Assert.Equal(which, r.Index);
+            Assert.NotEqual(MeshRobustRepair.ResultPaths.None, r.RepairPath);
+            Assert.NotEqual(MeshRobustRepair.ResultPaths.PassThrough, r.RepairPath);
+            Assert.Equal(inputs[which].TriangleCount, r.TrianglesBefore);
+            Assert.Equal(12, r.TrianglesAfter);
+            Assert.Equal(which == 0 ? 64 : 16, r.VolumeAfter, 12);
+            Assert.Equal(which == 0 ? 96 : 40, r.AreaAfter, 12);
+            SolidBooleanPipeline.MeasureInput(inputs[which], out double volume, out double area);
+            Assert.Equal(volume, r.VolumeBefore);
+            Assert.Equal(area, r.AreaBefore);
+            SolidBooleanRouteStep s = on.Report.Route.Last(x => x.Name == "RepairOnRefusal");
+            Assert.StartsWith(off.Status + ": ", s.Reason);
+            Assert.Contains("input " + which + " by " + r.RepairPath, s.Change);
+        }
+
+        [Fact]
+        public void ARunThatSucceeds_IsNotTouched()
+        {
+            // (a self-intersecting input: the boolean takes it, a repair would resolve it first)
+            DMesh3 two = Workpiece();
+            MeshEditor.Append(two, Box(3, 3, 3, 5, 5, 5));
+            foreach (Ops op in new[] { Ops.Union, Ops.Intersection, Ops.Difference }) {
+                var off = new SolidBooleanPipeline(two, Tool(), op);
+                var on = new SolidBooleanPipeline(two, Tool(), op) { RepairOnRefusal = true, RobustRepairSetupForTests = r => throw new InvalidOperationException("repaired") };
+                Assert.True(off.Compute());
+                Assert.True(on.Compute());
+                AssertSameMesh(off.Result, on.Result);
+                Assert.Equal(Names(off), Names(on));
+                Assert.Empty(on.Report.RepairedInputs);
+            }
+        }
+
+        // ---- open cutting surfaces: a closed copy would be a solid that nobody meant
+
+        // the surface over [1, 3]^2 with height f, n x n quads
+        static DMesh3 Graph(int n, Func<double, double, double> f)
+        {
+            var m = new DMesh3();
+            for (int j = 0; j <= n; ++j)
+                for (int i = 0; i <= n; ++i) {
+                    double x = 1 + 2.0 * i / n, y = 1 + 2.0 * j / n;
+                    m.AppendVertex(new Vector3d(x, y, f(x, y)));
+                }
+            for (int j = 0; j < n; ++j)
+                for (int i = 0; i < n; ++i) {
+                    int a = j * (n + 1) + i;
+                    m.AppendTriangle(a, a + 1, a + n + 2);
+                    m.AppendTriangle(a, a + n + 2, a + n + 1);
+                }
+            return m;
+        }
+
+        static DMesh3 Sheet(string kind)
+        {
+            switch (kind) {
+                case "flat": return Graph(1, (x, y) => 2);
+                case "wavy": return Graph(12, (x, y) => 2 + 0.3 * Math.Sin(4 * x) * Math.Cos(3 * y));
+                case "half sphere": return Graph(16, (x, y) => 1 + Math.Sqrt(Math.Max(0, 1 - Math.Pow(Math.Max(Math.Abs(x - 2), Math.Abs(y - 2)), 2))));
+                case "U": {
+                    // a channel along y: two walls and a floor, open at the top and at both ends
+                    DMesh3 m = Box(1, 1, 1, 2, 3, 2);
+                    foreach (int t in m.TriangleIndices().ToArray()) {
+                        Vector3d n = m.GetTriNormal(t);
+                        if (n.z > 0.5 || Math.Abs(n.y) > 0.5)
+                            m.RemoveTriangle(t);
+                    }
+                    return m;
+                }
+            }
+            throw new ArgumentException(kind);
+        }
+
+        [Theory]
+        [InlineData("flat")] [InlineData("wavy")] [InlineData("half sphere")] [InlineData("U")]
+        public void AnOpenCuttingSurface_StaysRefused(string kind)
+        {
+            foreach (bool reversed in new[] { false, true }) {
+                DMesh3 sheet = Sheet(kind);
+                if (reversed)
+                    sheet.ReverseOrientation();
+                Assert.False(sheet.IsClosed());
+                var off = new SolidBooleanPipeline(Workpiece(), sheet, Ops.Difference);
+                var on = new SolidBooleanPipeline(Workpiece(), sheet, Ops.Difference) { RepairOnRefusal = true };
+                Assert.False(off.Compute());
+                Assert.False(on.Compute());
+                Assert.Null(on.Result);
+                Assert.Equal(off.Status, on.Status);
+                Assert.Equal(off.Error, on.Error);
+                Assert.Equal(Names(off) + ",RepairOnRefusal", Names(on));
+                Assert.Contains("looks like a cutting surface", on.Report.Route.Last().Change);
+                Assert.Empty(on.Report.RepairedInputs);
+            }
+        }
+
+        [Fact]
+        public void TheLimitOfTheOpenShare_IsTheCallers()
+        {
+            // the half sphere, with the guard off: the closed copy is a solid that the caller did not state, which is why the guard exists
+            var p = new SolidBooleanPipeline(Workpiece(), Sheet("half sphere"), Ops.Difference) { RepairOnRefusal = true, RepairOnRefusalMaxOpenShare = 1 };
+            Assert.True(p.Compute(), p.Error);
+            Assert.True(Volume(p.Result) < 63);
+            // and with a limit of 0 a tool with one missing triangle is refused too
+            p = new SolidBooleanPipeline(Workpiece(), Defective(Tool(), "missing"), Ops.Difference) { RepairOnRefusal = true, RepairOnRefusalMaxOpenShare = 0 };
+            Assert.False(p.Compute());
+            Assert.Contains("looks like a cutting surface", p.Report.Route.Last().Change);
+            // the first input and the operands of the other operations are solids by their role
+            p = new SolidBooleanPipeline(Defective(Workpiece(), "missing"), Tool(), Ops.Difference) { RepairOnRefusal = true, RepairOnRefusalMaxOpenShare = 0 };
+            Assert.True(p.Compute());
+            p = new SolidBooleanPipeline(Workpiece(), Defective(Tool(), "missing"), Ops.Union) { RepairOnRefusal = true, RepairOnRefusalMaxOpenShare = 0 };
+            Assert.True(p.Compute());
+            foreach (double bad in new[] { -0.1, double.NaN }) {
+                p = new SolidBooleanPipeline(Workpiece(), Tool(), Ops.Union) { RepairOnRefusalMaxOpenShare = bad };
+                Assert.False(p.Compute());
+                Assert.Equal(PS.InvalidInput, p.Status);
+            }
+        }
+
+        [Fact]
+        public void OpenShare_OfKnownShapes()
+        {
+            double S(DMesh3 m) => SolidBooleanPipeline.OpenShare(m);
+            Assert.Equal(0, S(new DMesh3()));
+            Assert.Equal(0, S(Workpiece()));
+            Assert.Equal(1, S(Sheet("flat")), 12);
+            // a cube without one face, and without two opposite faces (two loops)
+            DMesh3 cube = Workpiece();
+            foreach (int t in cube.TriangleIndices().ToArray())
+                if (cube.GetTriNormal(t).z > 0.5)
+                    cube.RemoveTriangle(t);
+            Assert.Equal(0.2, S(cube), 12);
+            foreach (int t in cube.TriangleIndices().ToArray())
+                if (cube.GetTriNormal(t).z < -0.5)
+                    cube.RemoveTriangle(t);
+            Assert.Equal(0.5, S(cube), 12);
+            Assert.True(S(Sheet("U")) > 0.33);
+            Assert.True(S(Sheet("half sphere")) > 0.4);
+            // flipped triangles, split vertices and duplicated pairs of triangles do not open a mesh
+            Assert.Equal(0, S(Defective(Workpiece(), "flipped")));
+            var soup = new DMesh3();
+            DMesh3 box = Workpiece();
+            foreach (int t in box.TriangleIndices()) {
+                Vector3d a = Vector3d.Zero, b = a, c = a;
+                box.GetTriVertices(t, ref a, ref b, ref c);
+                soup.AppendTriangle(soup.AppendVertex(a), soup.AppendVertex(b), soup.AppendVertex(c));
+            }
+            Assert.Equal(0, S(soup));
+            // two missing triangles that share only a vertex: two caps of their own area. Removing the triangles of a face at a corner with those of the opposite corner
+            DMesh3 tetra = new DMesh3();
+            int o = tetra.AppendVertex(Vector3d.Zero), x = tetra.AppendVertex(new Vector3d(1, 0, 0)), y = tetra.AppendVertex(new Vector3d(0, 1, 0)), u = tetra.AppendVertex(new Vector3d(-1, 0, 0)), v = tetra.AppendVertex(new Vector3d(0, -1, 0));
+            tetra.AppendTriangle(o, x, y);
+            tetra.AppendTriangle(o, u, v);
+            Assert.Equal(1, S(tetra), 12);
+        }
+
+        [Fact]
+        public void OpenShare_IsTheSameInEveryFrame()
+        {
+            DMesh3 m = Sheet("half sphere");
+            double s0 = SolidBooleanPipeline.OpenShare(m);
+            foreach (Similarity s in Similarity.All()) {
+                double si = SolidBooleanPipeline.OpenShare(Invariance.Transformed(m, s));
+                if (s == Similarity.Pow2Small || s == Similarity.Pow2Large)
+                    Assert.Equal(s0, si);
+                else
+                    Assert.Equal(s0, si, 6);
+            }
+        }
+
+        // ---- the first refusal stays the result
+
+        [Fact]
+        public void ARefusedRepair_LeavesTheFirstRefusal()
+        {
+            // (a repair that is told to do nothing cannot close the tool)
+            Action<MeshRobustRepair> noRepair = r => { r.RepairF = m => m; r.ExactResolve = false; r.SolidifyResolution = 0; r.AlphaWrapFallback = false; };
+            foreach (Ops op in new[] { Ops.Union, Ops.Difference }) {
+                DMesh3 tool = Defective(Tool(), "missing");
+                var off = new SolidBooleanPipeline(Workpiece(), tool, op);
+                var on = new SolidBooleanPipeline(Workpiece(), tool, op) { RepairOnRefusal = true, RobustRepairSetupForTests = noRepair };
+                Assert.False(off.Compute());
+                Assert.False(on.Compute());
+                Assert.Null(on.Result);
+                Assert.Equal(off.Status, on.Status);
+                Assert.Equal(off.Error, on.Error);
+                Assert.Equal(off.BooleanStatus, on.BooleanStatus);
+                Assert.Equal(off.SheetReason, on.SheetReason);
+                Assert.Contains("MeshRobustRepair refused input 1", on.Report.Route.Last().Change);
+                Assert.Equal(off.Report.Remediations.Select(r => r.ActionId), on.Report.Remediations.Select(r => r.ActionId));
+            }
+        }
+
+        [Fact]
+        public void AStatedSheet_AndInvalidInputs_AreNotRepaired()
+        {
+            Action<MeshRobustRepair> never = r => throw new InvalidOperationException("repaired");
+            var roles = new List<ExactMeshBoolean.InputRole> { ExactMeshBoolean.InputRole.Solid, ExactMeshBoolean.InputRole.Sheet };
+            var p = new SolidBooleanPipeline(Workpiece(), Sheet("half sphere"), Ops.Difference) { InputRoles = roles, RepairOnRefusal = true, RobustRepairSetupForTests = never };
+            Assert.False(p.Compute());
+            Assert.DoesNotContain("RepairOnRefusal", Names(p));
+            DMesh3 nan = Tool();
+            nan.SetVertex(0, new Vector3d(double.NaN, 0, 0));
+            p = new SolidBooleanPipeline(Workpiece(), nan, Ops.Union) { RepairOnRefusal = true, RobustRepairSetupForTests = never };
+            Assert.False(p.Compute());
+            Assert.Equal(PS.InvalidInput, p.Status);
+        }
+
+        [Fact]
+        public void ACancelInTheRepair_IsCancelled()
+        {
+            var source = new CancellationTokenSource();
+            DMesh3 tool = Defective(Tool(), "missing");
+            var p = new SolidBooleanPipeline(Workpiece(), tool, Ops.Union) { RepairOnRefusal = true, Cancellation = source.Token, RobustRepairSetupForTests = r => source.Cancel() };
+            List<DMesh3> inputs = p.Inputs;
+            Assert.False(p.Compute());
+            Assert.Equal(PS.Cancelled, p.Status);
+            Assert.Null(p.Result);
+            Assert.Same(inputs, p.Inputs);
+        }
+
+        [Fact]
+        public void AnEmptyIntersectionOfRepairedInputs_IsAResult()
+        {
+            // (the solids are apart: the first run refused the open one, no solid was lost)
+            var p = new SolidBooleanPipeline(Workpiece(), Defective(Box(8, 8, 8, 9, 9, 9), "missing"), Ops.Intersection) { RepairOnRefusal = true };
+            Assert.True(p.Compute(), p.Error);
+            Assert.Equal(0, p.Result.TriangleCount);
+            Assert.Equal(SolidBooleanResultKind.EmptyExact, p.Report.ResultKind);
+        }
+
+        [Fact]
+        public void TheProvenanceOfARepairedInput_IsNone()
+        {
+            var p = new SolidBooleanPipeline(Workpiece(), Defective(Tool(), "missing"), Ops.Union) { RepairOnRefusal = true, TrackFaceProvenance = true };
+            Assert.True(p.Compute());
+            Assert.Equal(p.Result.MaxTriangleID, p.ResultProvenance.Length);
+            Assert.Contains(p.ResultProvenance, x => x.IsValid && x.MeshIndex == 0);
+            Assert.DoesNotContain(p.ResultProvenance, x => x.IsValid && x.MeshIndex == 1);
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void Invariant(string frame)
+        {
+            Similarity s = Similarity.ByName(frame);
+            DMesh3 a = Workpiece(), b = Defective(Tool(), "missing");
+            var p0 = new SolidBooleanPipeline(a, b, Ops.Difference) { RepairOnRefusal = true };
+            Assert.True(p0.Compute());
+            var p = new SolidBooleanPipeline(Invariance.Transformed(a, s), Invariance.Transformed(b, s), Ops.Difference) { RepairOnRefusal = true };
+            Assert.True(p.Compute(), p.Error);
+            double k = Math.Pow(s.Scale, 3);
+            AssertSolid(p, 56 * k, 1e-4 * k);
+            Assert.Equal(Names(p0), Names(p));
+            if (s == Similarity.Pow2Small || s == Similarity.Pow2Large)
+                AssertSameMesh(Invariance.Transformed(p0.Result, s), p.Result);
+        }
+
+        [Fact]
+        public void ComputeTwice_AndOnTwoInstances_GivesTheSame()
+        {
+            DMesh3 a = Defective(Workpiece(), "flipped"), b = Defective(Tool(), "missing");
+            var p = new SolidBooleanPipeline(a, b, Ops.Union) { RepairOnRefusal = true };
+            Assert.True(p.Compute());
+            DMesh3 first = p.Result;
+            string route = Names(p);
+            Assert.Equal(2, p.Report.RepairedInputs.Count);
+            Assert.True(p.Compute());
+            AssertSameMesh(first, p.Result);
+            Assert.Equal(route, Names(p));
+            Assert.Equal(2, p.Report.RepairedInputs.Count);
+            p.RepairOnRefusal = false;
+            Assert.False(p.Compute());
+            Assert.Null(p.Result);
+            Assert.Empty(p.Report.RepairedInputs);
+            var q = new SolidBooleanPipeline(a, b, Ops.Union) { RepairOnRefusal = true };
+            Assert.True(q.Compute());
+            AssertSameMesh(first, q.Result);
+        }
+    }
+}

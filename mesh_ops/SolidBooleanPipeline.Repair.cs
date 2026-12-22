@@ -72,6 +72,7 @@ namespace gs
                     Distance = halfThick,
                     MiterLimit = OpenSheetMiterLimit,
                     SafeRounding = true,
+                    SkipConflictRun = !conflictRun,
                     Cancellation = Cancellation
                 };
                 if (!miter.Compute() || miter.Result == null || miter.Result.TriangleCount == 0 || !ExactMeshBoolean.IsWindingClosed(miter.Result)) {
@@ -453,6 +454,10 @@ namespace gs
             if (!(SeparateSelfContacts >= 0) || double.IsInfinity(SeparateSelfContacts)) {
                 invalidOptionTag = "SeparateSelfContacts";
                 return fail(PipelineStatus.InvalidInput, "SeparateSelfContacts must be finite and not negative", total);
+            }
+            if (!(RepairOnRefusalMaxOpenShare >= 0)) {
+                invalidOptionTag = "RepairOnRefusalMaxOpenShare";
+                return fail(PipelineStatus.InvalidInput, "RepairOnRefusalMaxOpenShare must not be negative or NaN", total);
             }
             if (ThinInputs < ThinInputModes.Keep || ThinInputs > ThinInputModes.Refuse) {
                 invalidOptionTag = "ThinInputs";
