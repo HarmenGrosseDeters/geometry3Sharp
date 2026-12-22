@@ -710,3 +710,29 @@ its limits ends it or leaves a component out, `RepairDiagnostics.MeasuredDriftSt
 triangles that each keep a defect, 400 evaluations per defect: 1000 boxes 6.3 s, 5.0 s without the stage; 2000 boxes 11.6 s and 8.3 s). The identity "a result without a defect before this stage is the same with
 it" holds for one `Apply`: with retry orders set (`RoundingRetryOrders`), a result that only a retry made clean can now be clean at once, and
 is then another one.
+
+## 10. A needle with a corner of valence 3 (#2979)
+
+**The problem.** The offset of a nearly flat terrain block (25 m cells, 1500 m, outward 2 m) was refused with one degenerate triangle left. Its
+corners are 0.04, 1.87 and 1.91 bounds apart, and at the far one, u, only three triangles meet, all in one plane: u lies 4e-8 bounds from the triangle
+of its three neighbours. The contraction of u is a displacement of 1.87 bounds, above the bound; the contraction of the short edge turns
+triangles over at the crease beside it. Measuring the drift (section 9) does not help, because it is the edit itself that is too long.
+
+**The edit.** `try_remove_vertex` replaces the three triangles at u by the triangle of its neighbours. It was there for vertices that the
+rounding put onto one position in coarse coordinates, and was never tried for a needle. Now it is, for every corner of a degenerate triangle that is
+left after the joint search and before the drift is measured (`remove_degenerate_corners`). So a result that is clean without it is the same bit for bit (one
+`Apply`, as in section 9).
+
+**The bound.** Unchanged, section 3 (generic edit): with u moved to its nearest point q of (a, b, c) the three triangles tile (a, b, c), so old and new are
+within |u - q| of each other in both directions. The edit is accepted by `improves` like every other: within the bound, no new defect.
+A hard-fixed vertex and one at a locked edge stay.
+
+**Measured.**
+
+| terrain block, outward 2 m | before | now |
+|---|---|---|
+| 1500 m | refused, 1 degenerate | clean |
+| 1500 m with noise of 0.3 m | not run | clean |
+| 1800 m | refused, 1 degenerate | clean |
+
+251 windows of the same terrain of 200 to 350 m and 197 blocks with 100 m cells have no refusal with or without the edit.

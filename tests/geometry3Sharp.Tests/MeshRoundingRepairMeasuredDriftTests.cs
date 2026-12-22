@@ -498,27 +498,33 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Limits_TheStageHasItsOwn_AndReportsThemApart()
         {
-            Case cluster = Case.OfCluster(36);
-            MeshRoundingRepair without = cluster.Repair(), with = cluster.Repair(), little = cluster.Repair();
-            Exec(false, () => without.Apply());
-            Assert.True(without.MaxEvaluations - without.Evaluations < 1024);
-            with.CollectDiagnostics = little.CollectDiagnostics = true;
-            with.Apply();
-            little.MeasuredEffortDivisor = 100;
-            little.Apply();
-            foreach (MeshRoundingRepair r in new[] { with, little }) {
-                Assert.Equal(1, r.MeasuredDriftRounds);
-                Assert.False(r.EvaluationLimitReached);
-                Assert.False(r.StoppedByPairTests);
-                Assert.Equal(without.RemainingDegenerate, r.RemainingDegenerate);
-                Assert.Equal(without.RemainingIntersections, r.RemainingIntersections);
-                Assert.Equal(without.MaxEvaluations, r.MaxEvaluations);
+            // (without the removal of corners of valence 3, #2979, which repairs most of these defects)
+            MeshRoundingRepair.NoCornerRemovalOnThisThread = true;
+            try {
+                Case cluster = Case.OfCluster(36);
+                MeshRoundingRepair without = cluster.Repair(), with = cluster.Repair(), little = cluster.Repair();
+                Exec(false, () => without.Apply());
+                Assert.True(without.MaxEvaluations - without.Evaluations < 1024);
+                with.CollectDiagnostics = little.CollectDiagnostics = true;
+                with.Apply();
+                little.MeasuredEffortDivisor = 100;
+                little.Apply();
+                foreach (MeshRoundingRepair r in new[] { with, little }) {
+                    Assert.Equal(1, r.MeasuredDriftRounds);
+                    Assert.False(r.EvaluationLimitReached);
+                    Assert.False(r.StoppedByPairTests);
+                    Assert.Equal(without.RemainingDegenerate, r.RemainingDegenerate);
+                    Assert.Equal(without.RemainingIntersections, r.RemainingIntersections);
+                    Assert.Equal(without.MaxEvaluations, r.MaxEvaluations);
+                }
+                Assert.False(with.MeasuredDriftStopped);
+                Assert.True(with.Evaluations > with.MaxEvaluations + 1024, $"{with.Evaluations} of {with.MaxEvaluations}");
+                Assert.True(little.MeasuredDriftStopped);
+                Assert.Contains("measured_rounds=1 measured_stopped=0", with.Diagnostics.Summary());
+                Assert.Contains("measured_rounds=1 measured_stopped=1", little.Diagnostics.Summary());
+            } finally {
+                MeshRoundingRepair.NoCornerRemovalOnThisThread = false;
             }
-            Assert.False(with.MeasuredDriftStopped);
-            Assert.True(with.Evaluations > with.MaxEvaluations + 1024, $"{with.Evaluations} of {with.MaxEvaluations}");
-            Assert.True(little.MeasuredDriftStopped);
-            Assert.Contains("measured_rounds=1 measured_stopped=0", with.Diagnostics.Summary());
-            Assert.Contains("measured_rounds=1 measured_stopped=1", little.Diagnostics.Summary());
         }
 
         // cluster k30 with a pair budget that the repair nearly uses up (88 %): the stage's own pair tests come after it

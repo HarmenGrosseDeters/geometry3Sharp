@@ -21,8 +21,8 @@ namespace geometry3Sharp.Tests
     public class MeshRoundingRepairDiagnosticsTests : IDisposable
     {
         // (the JointStage_ tests look at the joint stage's one run: they switch the measured drift after it off, #2641)
-        static void JointStageAlone() { MeshRoundingRepair.NoMeasuredDriftOnThisThread = true; }
-        public void Dispose() { MeshRoundingRepair.NoMeasuredDriftOnThisThread = false; }
+        static void JointStageAlone() { MeshRoundingRepair.NoMeasuredDriftOnThisThread = true; MeshRoundingRepair.NoCornerRemovalOnThisThread = true; }
+        public void Dispose() { MeshRoundingRepair.NoMeasuredDriftOnThisThread = false; MeshRoundingRepair.NoCornerRemovalOnThisThread = false; }
 
         // the inputs: name, mesh, settings of the repair (all with SharedPositionsTouch)
         static readonly Dictionary<string, Func<(DMesh3 mesh, Action<MeshRoundingRepair> setup)>> Inputs = new Dictionary<string, Func<(DMesh3, Action<MeshRoundingRepair>)>> {

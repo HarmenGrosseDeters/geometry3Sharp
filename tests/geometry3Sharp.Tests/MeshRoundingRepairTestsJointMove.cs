@@ -20,8 +20,8 @@ namespace geometry3Sharp.Tests
     public class MeshRoundingRepairTestsJointMove : IDisposable
     {
         // (the joint stage alone: the counts and budgets are those of its one run, without the measured drift after it, #2641)
-        public MeshRoundingRepairTestsJointMove() { MeshRoundingRepair.NoMeasuredDriftOnThisThread = true; }
-        public void Dispose() { MeshRoundingRepair.NoMeasuredDriftOnThisThread = false; }
+        public MeshRoundingRepairTestsJointMove() { MeshRoundingRepair.NoMeasuredDriftOnThisThread = true; MeshRoundingRepair.NoCornerRemovalOnThisThread = true; }
+        public void Dispose() { MeshRoundingRepair.NoMeasuredDriftOnThisThread = false; MeshRoundingRepair.NoCornerRemovalOnThisThread = false; }
 
         const ExactMeshBoolean.Operations Difference = ExactMeshBoolean.Operations.Difference;
 
