@@ -316,7 +316,7 @@ S = copy of mesh and constraints;  region = empty
 for attempt = 0, 1, ...:
     run the pass: attempt 0 without the guard, 1 to 5 with the guard for triangles that meet region, 6 with the guard everywhere
     P = crossing pairs of the whole mesh (exact)
-    if P is empty: if no closed part is on another side of another one: keep the pass, else attempt 6; after attempt 6: keep S
+    if P is empty: if no closed part is on another side of another one: keep the pass, else attempt 6;  after attempt 6 with P not empty or a part on another side: keep S
     region += boxes of the pairs in P, expanded by attempt / 2 + 3 / 4 edge lengths;  restore S
 ```
 What the test at the end of a pass does not see: it finds every crossing that is left, but not a passage that leaves none. The guard everywhere has the same limit, because it tests the end positions of the moves. Of these passages two are found: a closed part that turned inside out (M4), and one that is now on another side of a closed part (`ShellNesting`). Not found are two parts beside each other that swap places, an open sheet that passes completely through something, and a strand whose middle passes another strand while its ends stay, so linked rings can come apart. In 64 tries with hooked bars the last one did not happen (review of #3391).
