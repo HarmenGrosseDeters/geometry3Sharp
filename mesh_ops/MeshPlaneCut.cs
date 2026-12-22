@@ -9,7 +9,7 @@ namespace g3
 	/// Cut the Mesh with the Plane, in place. The *positive* side, ie (p-o).n &gt; 0, is removed.
     /// If possible, Cut() returns the boundary loop(s) along the cut in CutLoops, and open boundary
 	/// pieces in CutSpans (this happens if the cut intersects holes in the mesh; FoundOpenSpans is set).
-	/// Also FillHoles() for a topological fill of the closed loops. Or use CutLoops and fill yourself.
+	/// Also FillHoles() to fill the closed loops (fans, or a planar triangulation where a fan would cross itself). Or use CutLoops and fill yourself.
 	///
 	/// Cut() returns true (it throws if an edge split fails); check CutLoopsFailed for the loop extraction.
 	/// Vertices within 16 * MathUtil.Epsilon times the largest coordinate (of the mesh bounds and the plane origin)
@@ -309,19 +309,27 @@ namespace g3
 
 
 		/// <summary>
-		/// A quick-and-dirty hole filling: each loop in CutLoops is filled with SimpleHoleFiller (one triangle for
-		/// 3-vertex loops, otherwise a fan around a new centroid vertex), with a new triangle group per loop unless constantGroupID &gt;= 0. Open CutSpans
-		/// are not filled. Returns false if any loop could not be filled (see LoopFillTriangles).
-		/// If you want something better, process the returned CutLoops yourself. Call after Cut().
+		/// Fill the closed loops in CutLoops. A loop gets a fan to its centroid where the fan cannot cross itself. The others are
+		/// triangulated in the plane (ConstrainedDelaunayMesh2, no new vertices): a loop that is not star-shaped seen from its
+		/// centroid, and nested loops of alternating orientation (a cut through a torus or a tube), where the outer loop and its
+		/// holes are filled together. The triangles of such a fill are in the LoopFillTriangles entry of the outer loop (the
+		/// holes' entries are empty). Where it fails (eg a section that crosses itself), and for nested loops of equal
+		/// orientation, the loops get fans. CutSpans are not filled. Returns false if any loop could not be filled (see
+		/// LoopFillTriangles).
 		/// </summary>
 		public bool FillHoles(int constantGroupID = -1)
 		{
 			bool bAllOk = true;
 
 			LoopFillTriangles = new List<int[]>(CutLoops.Count);
+			int[][] planar = fill_planar_loops(constantGroupID);
 
-			foreach ( EdgeLoop loop in CutLoops) {
-				SimpleHoleFiller filler = new SimpleHoleFiller(Mesh, loop);
+			for ( int i = 0; i < CutLoops.Count; ++i ) {
+				if ( planar != null && planar[i] != null ) {
+					LoopFillTriangles.Add(planar[i]);
+					continue;
+				}
+				SimpleHoleFiller filler = new SimpleHoleFiller(Mesh, CutLoops[i]);
 				int gid = (constantGroupID >= 0) ? constantGroupID : Mesh.AllocateTriangleGroup();
 				if ( filler.Fill(gid) ) {
 					LoopFillTriangles.Add(filler.NewTriangles);
@@ -334,6 +342,183 @@ namespace g3
 			return bAllOk;
 
 		} // FillHoles
+
+
+		// fills the loops a fan would get wrong. Returns the new triangles by loop (null: not filled here), or null if there is no
+		// such loop to look at
+		int[][] fill_planar_loops(int constantGroupID)
+		{
+			int n = CutLoops.Count;
+			Vector3d normal = PlaneNormal.Normalized, axisX = Vector3d.Zero, axisY = Vector3d.Zero;
+			Vector3d.ComputeOrthogonalComplement(1, normal, ref axisX, ref axisY);
+			var polys = new Polygon2d[n];
+			var area = new double[n];
+			var bounds = new AxisAlignedBox2d[n];
+			for (int i = 0; i < n; ++i) {
+				var poly = new Polygon2d();
+				foreach (int vid in CutLoops[i].Vertices) {
+					Vector3d d = Mesh.GetVertex(vid) - PlaneOrigin;
+					poly.AppendVertex(new Vector2d(axisX.Dot(d), axisY.Dot(d)));
+				}
+				polys[i] = poly;
+				area[i] = poly.SignedArea;
+				bounds[i] = poly.Bounds;
+			}
+
+			// the parent of a loop is the smallest loop around it (cut loops do not cross, so one vertex decides)
+			var parent = new int[n];
+			var depth = new int[n];
+			for (int i = 0; i < n; ++i) {
+				parent[i] = -1;
+				Vector2d v = polys[i][0];
+				for (int j = 0; j < n; ++j) {
+					if (i == j || Math.Abs(area[j]) <= Math.Abs(area[i]) || !bounds[j].Contains(bounds[i]) || !polys[j].Contains(v))
+						continue;
+					depth[i]++;
+					if (parent[i] < 0 || Math.Abs(area[j]) < Math.Abs(area[parent[i]]))
+						parent[i] = j;
+				}
+			}
+			// a solid with a hole has loops of opposite orientation; equal ones are overlapping or nested shells, left as fans
+			for (int i = 0; i < n; ++i) {
+				if (parent[i] >= 0 && (area[i] > 0) == (area[parent[i]] > 0))
+					return null;
+			}
+
+			int[][] result = null;
+			for (int outer = 0; outer < n; ++outer) {
+				if (depth[outer] % 2 != 0)
+					continue;
+				var group = new List<int>() { outer };
+				for (int i = 0; i < n; ++i) {
+					if (parent[i] == outer)
+						group.Add(i);
+				}
+				if (group.Count == 1 && is_fan_safe(polys[outer], area[outer]))
+					continue;
+				int[] tids = fill_group(group, polys, constantGroupID);
+				if (tids == null)
+					continue;
+				result = result ?? new int[n][];
+				result[outer] = tids;
+				foreach (int i in group) {
+					if (i != outer)
+						result[i] = new int[0];
+				}
+			}
+			return result;
+		}
+
+
+		// no triangle of the fan to the centroid turns against the loop (a triangle without area does not)
+		static bool is_fan_safe(Polygon2d poly, double area)
+		{
+			int n = poly.VertexCount;
+			Vector2d center = Vector2d.Zero;
+			for (int i = 0; i < n; ++i)
+				center += poly[i];
+			center /= n;
+			double tolerance = 1e-12 * Math.Abs(area);
+			for (int i = 0; i < n; ++i) {
+				Vector2d a = poly[i] - center, b = poly[(i + 1) % n] - center;
+				double turn = a.x * b.y - a.y * b.x;
+				if (area > 0 ? turn < -tolerance : turn > tolerance)
+					return false;
+			}
+			return true;
+		}
+
+
+		// the constrained triangulation of the group's first loop without the others. Returns the added triangles, or null and
+		// leaves Mesh as it was
+		int[] fill_group(List<int> group, Polygon2d[] polys, int constantGroupID)
+		{
+			var input = new ConstrainedMesh2Input();
+			var vids = new List<int>();
+			for (int k = 0; k < group.Count; ++k) {
+				int i = group[k];
+				var ring = new int[polys[i].VertexCount];
+				for (int j = 0; j < ring.Length; ++j) {
+					ring[j] = input.Points.Count;
+					input.Points.Add(polys[i][j]);
+					vids.Add(CutLoops[i].Vertices[j]);
+				}
+				input.Rings.Add(new Mesh2Ring(ring, hole: k > 0));
+			}
+			foreach (Vector2d p in input.Points) {
+				if (!(Math.Abs(p.x) <= DelaunayMesh2.CoordinateLimit && Math.Abs(p.y) <= DelaunayMesh2.CoordinateLimit))
+					return null;
+			}
+
+			ConstrainedTriangulation2Result cdt = new ConstrainedDelaunayMesh2() { ResolveCrossings = false }.Compute(input);
+			if (cdt.Status != Triangulation2Status.Success || cdt.Mesh.Vertices.Count != input.Points.Count || cdt.Mesh.Triangles.Count == 0)
+				return null;
+			var vertex = new int[input.Points.Count];
+			for (int i = 0; i < vertex.Length; ++i)
+				vertex[i] = DMesh3.InvalidID;
+			for (int i = 0; i < vertex.Length; ++i) {
+				int v = cdt.Mesh.InputToVertex[i];
+				if (v < 0 || vertex[v] != DMesh3.InvalidID)
+					return null;
+				vertex[v] = vids[i];
+			}
+			var triangles = new List<Index3i>(cdt.Mesh.Triangles.Count);
+			foreach (Index3i t in cdt.Mesh.Triangles)
+				triangles.Add(new Index3i(vertex[t.a], vertex[t.b], vertex[t.c]));
+
+			// orient against the mesh: an edge of the loop is traversed the other way than by its triangle
+			bool flip = false, found = false;
+			foreach (Index3i t in triangles) {
+				for (int j = 0; j < 3 && !found; ++j) {
+					int eid = Mesh.FindEdge(t[j], t[(j + 1) % 3]);
+					if (eid != DMesh3.InvalidID && Mesh.IsBoundaryEdge(eid)) {
+						flip = Mesh.GetOrientedBoundaryEdgeV(eid).a == t[j];
+						found = true;
+					}
+				}
+				if (found)
+					break;
+			}
+
+			int gid = (constantGroupID >= 0) ? constantGroupID : Mesh.AllocateTriangleGroup();
+			var tids = new List<int>(triangles.Count);
+			foreach (Index3i t in triangles) {
+				int tid = Mesh.AppendTriangle(flip ? new Index3i(t.a, t.c, t.b) : t, gid);
+				if (tid < 0)
+					break;
+				tids.Add(tid);
+			}
+			if (tids.Count == triangles.Count && closes_loops(Mesh, group, tids))
+				return tids.ToArray();
+			foreach (int tid in tids)
+				Mesh.RemoveTriangle(tid, false);
+			return null;
+		}
+
+
+		// every edge of the loops has its second triangle, and no added triangle turns against a neighbour
+		bool closes_loops(DMesh3 mesh, List<int> group, List<int> added)
+		{
+			foreach (int i in group) {
+				foreach (int eid in CutLoops[i].Edges) {
+					if (mesh.IsBoundaryEdge(eid))
+						return false;
+				}
+			}
+			foreach (int tid in added) {
+				Index3i tri = mesh.GetTriangle(tid), edges = mesh.GetTriEdges(tid);
+				for (int j = 0; j < 3; ++j) {
+					Index2i et = mesh.GetEdgeT(edges[j]);
+					int other = et.a == tid ? et.b : et.a;
+					if (other == DMesh3.InvalidID)
+						return false;
+					Index3i o = mesh.GetTriangle(other);
+					if (IndexUtil.find_tri_ordered_edge(tri[j], tri[(j + 1) % 3], ref o) != DMesh3.InvalidID)
+						return false;
+				}
+			}
+			return true;
+		}
 
 
 
