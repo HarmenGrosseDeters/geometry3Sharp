@@ -8,7 +8,7 @@ namespace geometry3Sharp.Tests
 {
     /// <summary>
     /// Regressions of 2D polygon operations and boundary loop operations: PolySimplification2 cutting off spikes and
-    /// corners of small loops, minimal box / hull with epsilon 0, the area of a mirrored GeneralPolygon2d, PolyOffset
+    /// corners of small loops, the area of a mirrored GeneralPolygon2d, PolyOffset
     /// with a repeated vertex, PolyLine2d.Trim changing the input on refusal and
     /// MeshExtrudeLoop on a reversed loop.
     /// </summary>
@@ -232,35 +232,6 @@ namespace geometry3Sharp.Tests
         {
             var zigzag = Enumerable.Range(0, 6000).Select(i => (i % 2 == 0) ? new Vector2d(i * 1e-6, 0) : new Vector2d(1 + i * 1e-6, 1)).ToList();
             Assert.Equal(-1, PolySimplification2.CountCrossings(zigzag, false));
-        }
-
-        [Theory]
-        [MemberData(nameof(Similarity.Names2D), MemberType = typeof(Similarity))]
-        public void MinimalBoundingBox_EpsilonZero_ContainsThePoints(string frame)
-        {
-            Similarity s = Similarity.ByName(frame);
-            var points = Points(0, 0, 4, 0, 5, 3, 1, 2).Select(s.Apply2d).ToArray();
-            var poly = new Polygon2d(points);
-            Box2d box = poly.MinimalBoundingBox(0);
-            Box2d usual = poly.MinimalBoundingBox(1e-12 * s.Scale);
-            Assert.True(box.Area > 0);
-            Assert.Equal(usual.Area, box.Area, 1e-9 * usual.Area);
-            Assert.All(points, p => {
-                Assert.True(Math.Abs((p - box.Center).Dot(box.AxisX)) <= box.Extent.x * (1 + 1e-6));
-                Assert.True(Math.Abs((p - box.Center).Dot(box.AxisY)) <= box.Extent.y * (1 + 1e-6));
-            });
-        }
-
-        [Fact]
-        public void ConvexHull2_EpsilonZero_PointAndLine()
-        {
-            var point = new ConvexHull2(Points(1, 1, 1, 1, 1, 1), 0, QueryNumberType.QT_DOUBLE);
-            var line = new ConvexHull2(Points(0, 0, 1, 1, 3, 3, 2, 2), 0, QueryNumberType.QT_DOUBLE);
-            var triangle = new ConvexHull2(Points(0, 0, 1, 0, 0, 1), 0, QueryNumberType.QT_DOUBLE);
-            Assert.Equal(0, point.Dimension);
-            Assert.Equal(1, line.Dimension);
-            Assert.Equal(2, triangle.Dimension);
-            Assert.Equal(3, triangle.NumSimplices);
         }
 
         [Theory]

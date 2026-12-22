@@ -123,7 +123,43 @@ namespace g3
                 prev = next;
             }
 
+            // an open curve keeps its end: a collapsed tail replaces the last interior vertex by the end
+            if (curve.Closed == false && vNew[vNew.Count - 1] != prev) {
+                if (vNew.Count > 1 && vNew[vNew.Count - 1].DistanceSquared(prev) < fMinSqr
+                        && vNew[vNew.Count - 2].DistanceSquared(prev) <= fMaxSqr)
+                    vNew[vNew.Count - 1] = prev;
+                else
+                    vNew.Add(prev);
+            }
+
+            // a loop shorter than about 3 min-edges collapses to a point or a back-and-forth segment
+            if (curve.Closed && vNew.Count < 3 && N >= 3)
+                return SpanningTriangle(curve);
+
             return vNew;
+        }
+
+
+        /// <summary>
+        /// Three vertices of a curve with at least three, in curve order: the first, the farthest from it,
+        /// and the farthest from the line through those two
+        /// </summary>
+        internal static List<Vector3d> SpanningTriangle(ISampledCurve3d curve)
+        {
+            int N = curve.VertexCount;
+            Vector3d a = curve.GetVertex(0);
+            int ib = 1;
+            for (int i = 2; i < N; ++i) {
+                if (curve.GetVertex(i).DistanceSquared(a) > curve.GetVertex(ib).DistanceSquared(a))
+                    ib = i;
+            }
+            Vector3d ab = curve.GetVertex(ib) - a;
+            int ic = (ib == 1) ? 2 : 1;
+            for (int i = 1; i < N; ++i) {
+                if (i != ib && (curve.GetVertex(i) - a).Cross(ab).LengthSquared > (curve.GetVertex(ic) - a).Cross(ab).LengthSquared)
+                    ic = i;
+            }
+            return new List<Vector3d>() { a, curve.GetVertex(Math.Min(ib, ic)), curve.GetVertex(Math.Max(ib, ic)) };
         }
 
 

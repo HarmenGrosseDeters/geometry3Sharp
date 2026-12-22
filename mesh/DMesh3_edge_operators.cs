@@ -306,6 +306,10 @@ namespace g3
 			Index3i T0tv = GetTriangle(t0);
 			int[] T0tv_array = T0tv.array;
 			int c = IndexUtil.orient_tri_edge_and_find_other_vtx(ref a, ref b, T0tv_array);
+            // the two triangles of a closed two-triangle piece have the same third vertex: the split would need two edges
+            // between it and the new vertex, so refuse
+            if (IsBoundaryEdge(eab) == false && IndexUtil.find_tri_other_vtx(a, b, GetTriangle(edges[eab_i + 3]).array) == c)
+                return MeshResult.Failed_InvalidNeighbourhood;
             if (vertices_refcount.rawRefCount(c) > 32764)
                 return MeshResult.Failed_HitValenceLimit;
             if (a != edges[eab_i])
@@ -490,7 +494,9 @@ namespace g3
 				return MeshResult.Failed_BrokenTopology;
 			}
 
-			int flipped = find_edge(c,d);
+			// c == d: a closed two-triangle piece, the flipped edge would join a vertex with itself (find_edge(c,c) finds
+			// some edge of c or none, depending on the vertex ids)
+			int flipped = (c == d) ? eab : find_edge(c,d);
 			if ( flipped != InvalidID )
 				return MeshResult.Failed_FlippedEdgeExists;
 
@@ -840,6 +846,16 @@ namespace g3
 		/// </summary>
 		public MeshResult MergeEdges(int eKeep, int eDiscard, out MergeEdgesInfo merge_info) 
 		{
+			return MergeEdges(eKeep, eDiscard, out merge_info, false);
+		}
+
+		/// <summary>
+		/// MergeEdges, with allowFlippedNeighbours: also merge further edge pairs at the two ends whose triangles run the same
+		/// way, which leaves the mesh inconsistently oriented. Only for a caller that re-orients the mesh afterwards
+		/// (<see cref="gs.MeshAutoRepair"/>).
+		/// </summary>
+		internal MeshResult MergeEdges(int eKeep, int eDiscard, out MergeEdgesInfo merge_info, bool allowFlippedNeighbours)
+		{
 			merge_info = new MergeEdgesInfo();
 			if (IsEdge(eKeep) == false || IsEdge(eDiscard) == false)
 				return MeshResult.Failed_NotAnEdge;
@@ -902,6 +918,8 @@ namespace g3
                         ec = find_edge(c, cnbr);
                         if (IsBoundaryEdge(ea) == false || IsBoundaryEdge(ec) == false)
                             return MeshResult.Failed_InvalidNeighbourhood;
+                        if (allowFlippedNeighbours == false && same_direction(ea, a, ec, c))
+                            return MeshResult.Failed_SameOrientation;
                         pairs_a++;
                     }
                 }
@@ -913,6 +931,8 @@ namespace g3
                         ed = find_edge(d, dnbr);
                         if (IsBoundaryEdge(eb) == false || IsBoundaryEdge(ed) == false)
                             return MeshResult.Failed_InvalidNeighbourhood;
+                        if (allowFlippedNeighbours == false && same_direction(eb, b, ed, d))
+                            return MeshResult.Failed_SameOrientation;
                         pairs_b++;
                     }
                 }
@@ -1044,6 +1064,21 @@ namespace g3
 
 
 
+
+
+
+        // MergeEdges: boundary edges e1 = (v1,w) and e2 = (v2,w) become one edge when v1 and v2 are merged. Their triangles
+        // must run through it in opposite directions.
+        bool same_direction(int e1, int v1, int e2, int v2)
+        {
+            return leaves_vertex(e1, v1) == leaves_vertex(e2, v2);
+        }
+        // true if the triangle of boundary edge eid runs from v along that edge
+        bool leaves_vertex(int eid, int v)
+        {
+            Index3i tri = GetTriangle(edges[4 * eid + 2]);
+            return IndexUtil.find_tri_ordered_edge(v, edge_other_v(eid, v), tri.array) != InvalidID;
+        }
 
 
 

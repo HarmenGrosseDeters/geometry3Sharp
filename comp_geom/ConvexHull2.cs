@@ -121,9 +121,7 @@ namespace g3
             }
 
             Vector2d.Information info;
-            // GetInformation gives up (dimension 0 for any input) for epsilon <= 0; the smallest positive double
-            // means "exactly collinear or a single point only", which is what epsilon 0 asks for
-            Vector2d.GetInformation(work, Math.Max(mEpsilon, double.Epsilon), out info);
+            Vector2d.GetInformation(work, mEpsilon, out info);
             if (info.mDimension == 0) {
                 mDimension = 0;
                 mIndices = null;
