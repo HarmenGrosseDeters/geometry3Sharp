@@ -302,6 +302,15 @@ namespace geometry3Sharp.Tests
                 AssertSolid(p, 32, 1e-12);
                 Assert.Equal(0, Assert.Single(p.Report.RepairedInputs).Index);
             }
+            // a stated sheet that looks like a solid with a hole (a box without one triangle of its top, 0.05 of its area): the caller's word counts
+            DMesh3 box = Box(-1, -1, 2, 5, 5, 9);
+            box.RemoveTriangle(box.TriangleIndices().First(t => box.GetTriCentroid(t).z == 9));
+            Assert.True(SolidBooleanPipeline.OpenShare(box) < 0.1);
+            var stated = new SolidBooleanPipeline(Defective(Workpiece(), "missing"), box, Ops.Difference) {
+                InputRoles = new List<ExactMeshBoolean.InputRole> { ExactMeshBoolean.InputRole.Solid, ExactMeshBoolean.InputRole.Sheet }, RepairOnRefusal = true
+            };
+            Assert.True(stated.Compute(), stated.Status + " " + stated.BooleanStatus + " " + stated.Error);
+            Assert.Equal(0, Assert.Single(stated.Report.RepairedInputs).Index);
         }
 
         [Fact]
@@ -382,6 +391,31 @@ namespace geometry3Sharp.Tests
             Assert.Empty(on.Report.RepairedInputs);
             Assert.Equal(off.Report.InputClosed, on.Report.InputClosed);
             Assert.Equal(off.Report.Remediations.Select(r => r.ActionId), on.Report.Remediations.Select(r => r.ActionId));
+        }
+
+        [Fact]
+        public void ARunThatFailsAgain_LeavesTheAdviceOfTheFirstRoundingRefusal()
+        {
+            // (the place and the counts of the first rounding are in the advice; the run with the repaired inputs stops at its budget, before any rounding)
+            SolidBooleanPipeline Pipe() => new SolidBooleanPipeline(SolidBooleanPipelineInputGridTests.Fragment(), Ops.Difference) { AutomaticSteps = SolidBooleanPipeline.AutomaticStepModes.None };
+            string Text(SolidBooleanPipeline p) => string.Join("\n", p.Report.Remediations.Select(r => r.ActionId + " " + r.TargetInput + " " + r.Risk + " " + r.HasWitnessPoint + r.WitnessPoint + string.Join(",", r.ParameterDelta) + string.Join(",", r.Metrics)));
+            SolidBooleanPipeline off = Pipe(), on = Pipe();
+            Assert.False(off.Compute());
+            Assert.Equal(PS.BooleanFailed, off.Status);
+            bool repaired = false;
+            on.RepairOnRefusal = true;
+            on.RobustRepairSetupForTests = r => {      // (the inputs are clean: a repair of the test changes them)
+                repaired = true;
+                r.PassThroughCleanParts = false;
+                r.RepairF = m => new DMesh3(m);
+                r.MinVolumeIoU = 0;
+            };
+            on.ConfigureBoolean = b => { if (repaired) b.MaxPieces = 1; };
+            Assert.False(on.Compute());
+            Assert.True(repaired);
+            Assert.Contains("it failed too (BooleanFailed: BudgetExceeded", on.Report.Route.Last().Change);
+            Assert.Equal(off.Error, on.Error);
+            Assert.Equal(Text(off), Text(on));
         }
 
         [Fact]
