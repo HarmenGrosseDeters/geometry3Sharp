@@ -1326,7 +1326,8 @@ refused (`DegenerateTriangles`): every wrong value measured had a bound above 1e
 *Bound at `WindowLimit` (#3336, #3306).* The keep test says that no later window lowers a value, not that the value is accurate: past narrow triangles it
 can carry a large `xi` or `cov` and be far too short (0.06 of the extent on bent sheets; the straight-line floor hides it only on flat ones). On every mesh a
 value is therefore kept only if `max(xi, cov)` is at most 1e-4 of the extent, or if it equals the straight line's lower bound (within 64 and 16 `cEps`),
-where it is right whatever the bound. Complete runs are not filtered (except on thin meshes, #3306). The extra emissions on thin meshes need windows, so some
+where it is right whatever the bound. A value below the line by more than its own bound (plus 64 `cEps`) proves that
+bound false and is not kept either. Complete runs are not filtered (except on thin meshes, #3306). The extra emissions on thin meshes need windows, so some
 runs that were `Ok` end `WindowLimit` at the same budget.
 
 *(d) Vertex pins (rule 2, addition).* At a clip end pinned at a vertex p, rule 2 (c)'s angle term `4 cEps / R` is dropped when the wedge it covers is covered otherwise. The pinned ends are:

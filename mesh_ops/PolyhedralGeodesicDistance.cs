@@ -371,6 +371,8 @@ namespace g3
                 // the keep test says no later window lowers d, not that d is accurate: a value past narrow triangles carries a large bound of its
                 // own and can be far too short (#3336). It is kept only within BoundLimit, or where it is the straight line's lower bound
                 if (keep && Math.Max(xiV[v], cov[v]) > BoundLimit * extent) keep = chord && IsOnChord(dist[v], double.IsNaN(L) ? ChordLower(v) : L, cEps);
+                // a value below the straight line by more than its own bound proves that bound false (the chord rules accept any value not above the line)
+                if (keep && chord && (double.IsNaN(L) ? L = ChordLower(v) : L) - dist[v] > Math.Max(xiV[v], cov[v]) + 64 * cEps) keep = false;
                 if (keep) Report(v);
             }
         }

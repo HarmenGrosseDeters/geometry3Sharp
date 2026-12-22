@@ -5,84 +5,147 @@ using Xunit;
 
 namespace geometry3Sharp.Tests
 {
-    /// <summary> a run stopped at WindowLimit keeps no value that is off next to narrow triangles (#3336): the sheets are bent, so the
-    /// straight line is shorter than the distance and its floor does not repair a too short value </summary>
+    /// <summary>
+    /// The keep test of GEODESICS.md A.11 (#1966) at its boundary, and why each of its terms is needed: (d + xi + X) (1 + 8 Eps) &lt; K.
+    /// The runs here turn the chord rule (#2208) off, so the keep test alone decides; PolyhedralGeodesicChordBoundTests has the two together.
+    /// </summary>
     public class PolyhedralGeodesicWindowLimitBoundTests
     {
-        // the grid xs x ys, bent along its columns (each column direction 0.4 rad on from the one before): isometric to the flat grid
-        static DMesh3 Grid(double[] xs, double[] ys, bool bent)
-        {
-            var m = new DMesh3();
-            foreach (double y in ys) {
-                double px = 0, pz = 0, prev = xs[0];
-                for (int k = 0; k < xs.Length; ++k) {
-                    double th = bent ? 0.4 * k : 0;
-                    px += (xs[k] - prev) * Math.Cos(th); pz += (xs[k] - prev) * Math.Sin(th); prev = xs[k];
-                    m.AppendVertex(new Vector3d(px, y, pz));
-                }
-            }
-            for (int j = 0; j < ys.Length - 1; ++j)
-                for (int i = 0; i < xs.Length - 1; ++i) {
-                    int a = j * xs.Length + i, b = a + 1, c = a + xs.Length, d = c + 1;
-                    m.AppendTriangle(a, b, d); m.AppendTriangle(a, d, c);
-                }
-            return m;
-        }
+        const double Eps = 1.1102230246251565E-16;   // 2^-53
 
-        static readonly double[] Xs = { 0, 0.607271012248132, 1.6192950680010463, 2.502703505476333, 2.502703509476333, 3.5061568648070525 };
-        static readonly double[] Ys = { 0, 1.191620849674391, 2.219184928303205, 2.2191852283032047, 2.556081344886299, 3.718339807988812, 4.075037761041956, 4.075037861041956 };
-
-        // vertex 31 was kept as 2.5606 instead of 2.9207
+        // each term decides a case at the boundary: without X, without xi, without the factor, or with <= the test would keep it
         [Fact]
-        public void BentSheet_EveryKeptValueIsRight()
+        public void IsFinalAtStop_EveryTermDecidesACase()
         {
-            DMesh3 m = Grid(Xs, Ys, true), flat = Grid(Xs, Ys, false);
-            var g = new PolyhedralGeodesicDistance(m) { MaxWindows = 640 };
-            Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, g.Compute(new[] { 47 }));
-            int kept = 0;
-            foreach (int v in m.VertexIndices()) {
-                if (double.IsNaN(g.Distance[v])) continue;
-                ++kept;
-                double d = (flat.GetVertex(v) - flat.GetVertex(47)).Length;
-                Assert.True(Math.Abs(g.Distance[v] - d) <= 1e-6, $"vertex {v}: {g.Distance[v]} instead of {d}");
-            }
-            Assert.True(kept >= 10, $"kept {kept}");
+            Assert.True(PolyhedralGeodesicDistance.IsFinalAtStop(1, 0, 0, 1.5));
+            Assert.False(PolyhedralGeodesicDistance.IsFinalAtStop(1, 0, 0.5, 1.25));                 // X
+            Assert.False(PolyhedralGeodesicDistance.IsFinalAtStop(1, 0.5, 0, 1.25));                 // xi
+            Assert.False(PolyhedralGeodesicDistance.IsFinalAtStop(1, 0, 0, 1 + 4 * Eps));            // the factor: a key 4 Eps above the exact minimum
+            Assert.False(PolyhedralGeodesicDistance.IsFinalAtStop(1, 0, 0, 1 + 8 * Eps));            // strict: K equal to the bound
+            Assert.True(PolyhedralGeodesicDistance.IsFinalAtStop(1, 0, 0, 1 + 16 * Eps));
+            Assert.False(PolyhedralGeodesicDistance.IsFinalAtStop(double.PositiveInfinity, 0, 0, double.PositiveInfinity));
+            Assert.Equal(1 + 8 * Eps, PolyhedralGeodesicDistance.KeepFactor);
         }
 
-        // on a flat thin strip some straight-line values carry a large bound: they are right and stay (the chord rule of A.11)
+        // SetDist's covering filter (A.11 point 7): each term decides a case (the xiV term between distV and distV + xiVv, the factor within 4 Eps)
         [Fact]
-        public void ThinStrip_StraightValuesStay()
+        public void MayCover_EveryTermDecidesACase()
         {
-            var xs = Enumerable.Range(0, 201).Select(i => i / 200.0).ToArray();
-            DMesh3 m = Grid(xs, new[] { 0, 1e-9, 2e-9 }, false);
-            var g = new PolyhedralGeodesicDistance(m) { MaxWindows = 4 * m.VertexCount };
-            Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, g.Compute(new[] { 0 }));
-            int kept = 0;
-            foreach (int v in m.VertexIndices()) {
-                if (double.IsNaN(g.Distance[v])) continue;
-                ++kept;
-                Assert.True(Math.Abs(g.Distance[v] - (m.GetVertex(v) - m.GetVertex(0)).Length) <= 1e-9);
-            }
-            Assert.True(kept >= 36, $"kept {kept}");
+            Assert.True(PolyhedralGeodesicDistance.MayCover(2, 0.75, 1, 0.5));                      // d - xi = 1.25 in (distV, distV + xiVv]: without xiVv, false
+            Assert.True(PolyhedralGeodesicDistance.MayCover(1 + 2 * Eps, 0, 1, 0));                  // d - xi = 1 + 2 Eps, within the factor: without it, false
+            Assert.False(PolyhedralGeodesicDistance.MayCover(1 + 8 * Eps, 0, 1, 0));                 // beyond the factor
+            Assert.False(PolyhedralGeodesicDistance.MayCover(3, 0.5, 1, 0.5));                       // clearly outside
+            Assert.True(PolyhedralGeodesicDistance.MayCover(5, 0, double.PositiveInfinity, 0));     // an unreached vertex: every candidate may cover
         }
 
-        public static System.Collections.Generic.IEnumerable<object[]> Frames() => Similarity.Names();
+        // the test hooks agree with Distance: a vertex is kept exactly where the keep test holds on the stop's state
+        [Fact]
+        public void KeptSet_IsTheKeepTestOnTheStopsState()
+        {
+            DMesh3 m = PolyhedralGeodesicWindowLimitTests.Family("saddle");
+            var g = new PolyhedralGeodesicDistance(m) { RecordStopState = true, MaxWindows = 20000, ChordRule = false };
+            Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, g.Compute(new[] { PolyhedralGeodesicWindowLimitTests.Centre }));
+            Assert.True(g.StopKey > 0 && g.StopMaxXi >= 0 && g.StopMaxXi < 1e-6, $"K {g.StopKey}, X {g.StopMaxXi}");
+            int kept = 0, reached = 0;
+            foreach (int v in m.VertexIndices()) {
+                if (double.IsNaN(g.ReachedAtStop[v])) { Assert.True(double.IsNaN(g.Distance[v])); continue; }
+                ++reached;
+                Assert.True(g.XiAtStop[v] <= g.StopMaxXi, $"vertex {v}: xi {g.XiAtStop[v]} above X {g.StopMaxXi}");
+                bool keep = PolyhedralGeodesicDistance.IsFinalAtStop(g.ReachedAtStop[v], g.XiAtStop[v], g.StopMaxXi, g.StopKey);
+                Assert.Equal(keep, !double.IsNaN(g.Distance[v]));
+                if (keep) { ++kept; Assert.Equal(g.ReachedAtStop[v], g.Distance[v]); }
+            }
+            Assert.True(kept > 0 && kept < reached, $"{kept} of {reached}");
+        }
 
+        // X takes the windows' xi too: at a stop right after the source's emission no vertex has more than cEps (the edges from the source),
+        // while each emission window carries PinSlack cEps (GEODESICS.md A.7 (d))
+        [Fact]
+        public void StopMaxXi_IncludesTheWindowsXi()
+        {
+            DMesh3 m = PolyhedralGeodesicWindowLimitTests.Family("saddle");      // extent 1, so cEps = 16 Eps
+            var g = new PolyhedralGeodesicDistance(m) { RecordStopState = true, MaxWindows = 1, EdgeSlack = 1 };
+            Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, g.Compute(new[] { PolyhedralGeodesicWindowLimitTests.Centre }));
+            double cEps = 16 * Eps;
+            Assert.True(m.VertexIndices().All(v => double.IsNaN(g.XiAtStop[v]) || g.XiAtStop[v] <= cEps));
+            Assert.True(g.StopMaxXi >= PolyhedralGeodesicDistance.PinSlack * cEps, $"X {g.StopMaxXi}");
+        }
+
+        // an emission's edge steps carry the slack of its windows: they are part of the cover of a dropped fan (A.7 rule 4'')
+        [Fact]
+        public void EdgeSteps_CarryTheDropSlack()
+        {
+            DMesh3 m = PolyhedralGeodesicWindowLimitTests.Family("saddle");
+            var g = new PolyhedralGeodesicDistance(m) { RecordStopState = true, MaxWindows = 1 };
+            Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, g.Compute(new[] { PolyhedralGeodesicWindowLimitTests.Centre }));
+            var reached = m.VertexIndices().Where(v => v != PolyhedralGeodesicWindowLimitTests.Centre && !double.IsNaN(g.XiAtStop[v])).ToList();
+            Assert.NotEmpty(reached);
+            Assert.All(reached, v => Assert.True(g.XiAtStop[v] >= PolyhedralGeodesicDistance.DropSlack * 16 * Eps, $"vertex {v}: {g.XiAtStop[v]}"));
+        }
+
+        // X is the windows' largest xi and the running maximum of every xi SetDist was offered by a candidate that can cover (A.11 point 7). Next to a sliver ring (1e-3 around the
+        // source of a 12 x 12 fan) the running maximum exceeds every window's xi at early stops, so neither term is dominated there
+        [Fact]
+        public void StopMaxXi_TakesTheRunningMaximumOfTheAcceptedXi()
+        {
+            DMesh3 m = PolyhedralGeodesicSliverTests.Fan(12, 1e-3, 0); int src = 6 * 13 + 6;
+            int above = 0;
+            for (long budget = 1; budget <= 40; ++budget) {
+                var g = new PolyhedralGeodesicDistance(m) { RecordStopState = true, MaxWindows = budget };
+                Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, g.Compute(new[] { src }));
+                Assert.Equal(Math.Max(g.StopWindowsXi, g.StopXiSeen), g.StopMaxXi);
+                foreach (int v in m.VertexIndices()) if (!double.IsNaN(g.XiAtStop[v])) Assert.True(g.XiAtStop[v] <= g.StopXiSeen, $"budget {budget}, vertex {v}");
+                if (g.StopXiSeen > g.StopWindowsXi) ++above;
+            }
+            Assert.True(above >= 3, $"the accepted xi exceeded the windows' at {above} budgets (measured 5 of 40)");
+        }
+
+        // the vertex's own xi decides: next to a sliver ring (1e-7 around the source) the stop at 89 windows has reached vertices with
+        // dist + X < K <= dist + xi + X, which a test without xi would keep
+        [Fact]
+        public void SliverFan_HasReachedVerticesInTheXiGap_AndDoesNotKeepThem()
+        {
+            DMesh3 m = PolyhedralGeodesicSliverTests.Fan(12, 1e-7, 0); int src = 6 * 13 + 6;
+            var g = new PolyhedralGeodesicDistance(m) { RecordStopState = true, MaxWindows = 89, ChordRule = false };
+            Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, g.Compute(new[] { src }));
+            int gap = 0, kept = 0;
+            foreach (int v in m.VertexIndices()) {
+                if (double.IsNaN(g.ReachedAtStop[v])) continue;
+                bool keep = PolyhedralGeodesicDistance.IsFinalAtStop(g.ReachedAtStop[v], g.XiAtStop[v], g.StopMaxXi, g.StopKey);
+                Assert.Equal(keep, !double.IsNaN(g.Distance[v]));
+                if (keep) ++kept;
+                else if (PolyhedralGeodesicDistance.IsFinalAtStop(g.ReachedAtStop[v], 0, g.StopMaxXi, g.StopKey)) ++gap;
+            }
+            Assert.True(gap >= 1 && kept >= 1, $"{gap} in the gap, {kept} kept (measured 2 and more)");
+        }
+
+        // without the comparison with K (keep every reached vertex, the looser rule) a kept value would be wrong: the stop has reached
+        // vertices whose values later fall by up to about 6e-3. Dropping one of the terms X, xi or the factor, or < to <=, keeps nothing more
+        // on these runs (measured at every budget of 1 to 99 %: X is below 2e-8 against gaps of the order of an edge, and X >= xi); only
+        // IsFinalAtStop_EveryTermDecidesACase, at the boundary, tells those rules apart
         [Theory]
-        [MemberData(nameof(Frames))]
-        public void BentSheet_IsInvariant_AndReuseGivesTheSameBits(string name)
+        [InlineData("plane")]
+        [InlineData("saddle")]
+        [InlineData("terrain")]
+        public void KeepingEveryReachedVertex_WouldKeepWrongValues(string family)
         {
-            Similarity s = Similarity.ByName(name);
-            DMesh3 m = Grid(Xs, Ys, true);
-            var a = new PolyhedralGeodesicDistance(m) { MaxWindows = 640 };
-            a.Compute(new[] { 47 });
-            double[] first = (double[])a.Distance.Clone();
-            a.Compute(new[] { 47 });
-            Assert.Equal(first, a.Distance);
-            if (!s.IsExact) return;
-            var b = new PolyhedralGeodesicDistance(Invariance.Transformed(m, s)) { MaxWindows = 640 };
-            b.Compute(new[] { 47 });
-            foreach (int v in m.VertexIndices()) Assert.Equal(first[v] * s.Scale, b.Distance[v]);
+            DMesh3 m = PolyhedralGeodesicWindowLimitTests.Family(family); int c = PolyhedralGeodesicWindowLimitTests.Centre;
+            var full = new PolyhedralGeodesicDistance(m); Assert.Equal(PolyhedralGeodesicStatus.Ok, full.Compute(new[] { c }));
+            double worstReached = 0, worstKept = 0;
+            foreach (int pct in new[] { 10, 30, 60 }) {
+                var g = new PolyhedralGeodesicDistance(m) { RecordStopState = true, MaxWindows = full.Windows * pct / 100, ChordRule = false };
+                Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, g.Compute(new[] { c }));
+                foreach (int v in m.VertexIndices()) {
+                    if (double.IsNaN(g.ReachedAtStop[v])) continue;
+                    double over = g.ReachedAtStop[v] - full.Distance[v];
+                    Assert.True(over >= 0, $"{family} {pct} %: vertex {v} below the complete run");
+                    worstReached = Math.Max(worstReached, over);
+                    if (!double.IsNaN(g.Distance[v])) worstKept = Math.Max(worstKept, over);
+                    if (!double.IsNaN(g.Distance[v])) Assert.True(g.ReachedAtStop[v] < g.StopKey);
+                }
+            }
+            Assert.Equal(0, worstKept);
+            Assert.True(worstReached > (family == "plane" ? 0 : 1e-3), $"{family}: reached values at most {worstReached:G3} above the complete run");
         }
     }
 }
