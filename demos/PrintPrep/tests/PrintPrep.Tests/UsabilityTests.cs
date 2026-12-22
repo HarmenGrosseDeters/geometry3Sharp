@@ -247,11 +247,13 @@ public sealed class UsabilityTests
     }
 
     [Theory]
-    [InlineData("a.obj", "v 12.75 7.5\n", "FileParsingError: OBJ line 1: a vertex needs 3 coordinates")]
-    [InlineData("b.obj", "v 0 0 0\nv 12.75 7.5 1.2.3\n", "FileParsingError: OBJ line 2: cannot read the line")]
-    [InlineData("c.off", "OFF\n3 1 0\n12.75 7.5\n", "FileParsingError: found invalid OFF vertex line")]
-    [InlineData("d.stl", "solid s\nfacet normal 0 0 1\nouter loop\nvertex 12.75 7.5\n", "FileParsingError: ASCII STL line 4: a vertex needs three numbers")]
-    [InlineData("e.obj", "v 0 0 0\nv 12.75 1e999 0\nv 0 1 0\nf 1 2 3\n", "FileParsingError: non-finite vertex coordinate")]
+    [InlineData("a.obj", "v 12.75 7.5\n", "FileParsingError: line 1")]
+    [InlineData("b.obj", "v 0 0 0\nv 12.75 7.5 1.2.3\n", "FileParsingError: line 2")]
+    [InlineData("c.off", "OFF\n3 1 0\n12.75 7.5\n", "FileParsingError")]
+    [InlineData("d.stl", "solid s\nfacet normal 0 0 1\nouter loop\nvertex 12.75 7.5\n", "FileParsingError: line 4")]
+    [InlineData("e.obj", "v 0 0 0\nv 12.75 1e999 0\nv 0 1 0\nf 1 2 3\n", "FileParsingError")]
+    [InlineData("f.stl", "solid 12.75\nvertex 0 0 0\nendsolid\n", "FileParsingError")]   // the reader names the solid
+    [InlineData("g.ply", "ply\nformat 12.75 1.0\nend_header\n", "FormatNotSupportedError")]
     public void Load_TheReasonHoldsNothingOfTheFile(string name, string text, string reason)
     {
         Assert.Equal(reason, InTempFile(name, text, f => Stage2Runner.RunFile("m", "s", f, Config)).ExceptionMessage);

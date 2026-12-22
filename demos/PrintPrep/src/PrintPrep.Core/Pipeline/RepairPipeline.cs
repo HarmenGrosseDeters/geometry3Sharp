@@ -41,7 +41,7 @@ public static class RepairPipeline
             var builder = new DMesh3Builder();
             IOReadResult read = StandardMeshReader.ReadFile(path, ReadOptions.Defaults, builder);
             if (read.code != IOCode.Ok && read.code != IOCode.GarbageDataError)
-                return new LoadResult(false, null, $"{read.code}: {Reason(read.message)}", 0, 0, sw.Elapsed.TotalSeconds);
+                return new LoadResult(false, null, Reason(read), 0, 0, sw.Elapsed.TotalSeconds);
             DMesh3 mesh = builder.Meshes.Count > 0 ? builder.Meshes[0] : new DMesh3();
             // an ASCII STL gives one mesh per solid: the model is all of them
             int meshes = builder.Meshes.Count(m => m.TriangleCount > 0), first = mesh.TriangleCount;
@@ -59,11 +59,14 @@ public static class RepairPipeline
     }
 
     /// <summary>
-    /// The reader's message up to the first quoted piece of the file or of its path. The readers append the bad line after a
-    /// colon or in brackets; result rows are uploaded and must not hold geometry.
+    /// The error code and, where the reader names it, the line number. Never the reader's words: they can quote the file (a bad
+    /// line, a solid's name, a header word) or its path, and result rows are uploaded.
     /// </summary>
-    internal static string Reason(string message) =>
-        Regex.Match(message, """^(?:[\w ]*line \d+: )?[^:('"/\\]*""").Value.TrimEnd();
+    internal static string Reason(IOReadResult read)
+    {
+        Match line = Regex.Match(read.message ?? "", @"^(?:OBJ|OFF|ASCII STL) (line \d+):");
+        return line.Success ? $"{read.code}: {line.Groups[1].Value}" : read.code.ToString();
+    }
 
     public static RepairResult Repair(DMesh3 input, Func<bool>? cancelF = null)
     {
