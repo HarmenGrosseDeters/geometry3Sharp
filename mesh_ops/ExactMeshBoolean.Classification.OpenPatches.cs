@@ -603,8 +603,6 @@ namespace g3
         {
             if (r1FallbackNoCull || CullOpenRegions == false || WindingPredicate is not null || sheet != null)
                 return false;
-            if (CoverMesh != null)
-                return false;       // (the lines that covers leave out are no touches: TouchesMesh would miss them)
             if (inputs.Count < 2 || inputs.Count > 64)
                 return false;
             if (Operation != Operations.Union && Operation != Operations.Difference && Operation != Operations.Intersection)

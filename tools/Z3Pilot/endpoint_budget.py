@@ -24,6 +24,8 @@ ANCHORS = [
 COVERED_SOURCE = 'mesh_ops/ExactMeshArrangement.CoveredLines.cs'
 # where the premise lo <= part_begin <= part_end <= hi is made
 COVERED_ANCHORS = [
+    ('bool facet_interval(', '// the corners of triangle ti, turned so that', '212d53fc431dc281622601111c8775cc6634f4d199009cfdde8af00cb0e7c261'),
+    ('bool cover_interval(', '// a few of the intervals with the same union', 'e07fcb33d419623f8e3224577e67aa3642a5c1701c5927e1dd5d7db5104ec876'),
     ('void uncovered_parts(int lo, int hi', '// two covers that touch at the point where one ends', '1e89904a6d03749d875a0fcddf91852d81b2bc6b15b54161b7901d0db92a355e'),
     ('Segment[] parts_of_edge(int ui, int k, int ti)', 'if (any == false)', '7c2b574cd37fe4f725c2a045f9a1bc8acb989ec7762b75fa47ab18b4f3022abe'),
     ('if (any == false)', 't.Segments = kept;', '9e6ab2aece8776b17cdf592d2abe7a699a154d81326c5521fc91f7cda43740aa'),

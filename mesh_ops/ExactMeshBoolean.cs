@@ -1075,7 +1075,7 @@ namespace g3
 
         /// <summary>
         /// ExactMeshArrangement.CoverMesh (docs/design/MITERED_COVERED_CUT_LINES.md): closed polyhedra strictly inside which no point is on the result's boundary; the caller
-        /// guarantees it (each is part of the operands, and no operand has a negative winding number there). Null (default): the arrangement is complete.
+        /// guarantees it (each is part of the operands, and no operand has a negative winding number there). Null (default), or an input that is not closed: the arrangement is complete.
         /// </summary>
         internal DMesh3 CoverMesh;
         /// <summary> (tests) ExactMeshArrangement.CoverFacets and CoverCellDepth: without the outer planes of the covers, without the open cells </summary>
@@ -1088,6 +1088,21 @@ namespace g3
         internal bool UsedCovers;
         /// <summary> ExactMeshArrangement.CoversMayBeNegative </summary>
         internal bool CoversMayBeNegative;
+
+        // the same boolean as with CoverMesh null, bit for bit
+        bool compute_with_all_lines()
+        {
+            DMesh3 covers = CoverMesh;
+            double crossings = CoverCrossings, deepCrossings = CoverDeepCrossings;
+            CoverMesh = null;
+            try {
+                return Compute();
+            } finally {
+                CoverMesh = covers;
+                CoverCrossings = crossings;
+                CoverDeepCrossings = deepCrossings;
+            }
+        }
 
         ExactMeshArrangement new_arrangement(List<DMesh3> inputs)
         {
@@ -1298,6 +1313,10 @@ namespace g3
                 return refuse_sheet(SheetRefusal.WorkpieceNotClosed, "the first mesh (the workpiece of a sheet) must be closed (every edge used equally often in both directions)");
             if (AllowOpenMeshes == false && any_generalized())
                 return fail(BooleanStatus.OpenInput, open_input_error());
+            // (the paths of open inputs, eg CrossingGrid and TouchesMesh, take the recorded lines as every contact of two meshes)
+            for (int m = 0; m < inputs.Count; ++m)
+                if (CoverMesh != null && ExactWinding[m] == false)
+                    return compute_with_all_lines();
 
             inputClock.Lap("input");
             if (Cancellation.IsCancellationRequested)
@@ -1340,17 +1359,7 @@ namespace g3
                 CoverDeepCrossings = arr.CoverDeepCrossings;
             }
             if (arr.CoversDoNotPay) {
-                // (nothing is cut yet: the same boolean as with CoverMesh null from here on, bit for bit)
-                DMesh3 covers = CoverMesh;
-                double crossings = CoverCrossings, deepCrossings = CoverDeepCrossings;
-                CoverMesh = null;
-                try {
-                    return Compute();
-                } finally {
-                    CoverMesh = covers;
-                    CoverCrossings = crossings;
-                    CoverDeepCrossings = deepCrossings;
-                }
+                return compute_with_all_lines();        // (nothing is cut yet)
             }
             UsedCovers = CoverMesh != null;
             ArrangementPreDecidedPairs = arr.PreDecidedPairs;

@@ -70,28 +70,32 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        // covers leave out cut lines and record no touches: a region that crosses the other mesh must not be culled as one that never meets it
-        [Fact]
-        public void WithCovers_ARegionThatCrossesTheOtherMesh_IsKept()
+        // covers leave out cut lines and record no touches there, but the early cull and the carried winding numbers of open meshes need every contact: with an
+        // open input every line is cut (kind 0: a cover away from both meshes, nothing is left out; 1: covers on the lines where the meshes cross)
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1)]
+        public void WithCovers_AnOpenInput_EveryLineIsCut(int kind)
         {
             DMesh3 b = OpenBox(new Vector3d(0, 0, 0), new Vector3d(4, 4, 4), 4, openTop: true);
             DMesh3 a = OpenBox(new Vector3d(1.5, 1.5, 1.5), new Vector3d(5.0, 5.0, 5.0), 3, openTop: false);
             MeshEditor.Append(a, ExactMeshBooleanTestsOpenRegionCull.DenseOpenCrossedPatch(new Vector3d(-0.31, 0.4, 0.5), 0.9, 0.9, 10, 10, 0.15));
+            var covers = new DMesh3();
+            foreach (Vector3d c in kind == 0 ? new[] { new Vector3d(20, 20, 20) } : new[] { new Vector3d(4, 2.7, 1.6), new Vector3d(2.7, 4, 1.4), new Vector3d(4, 4, 3.1) }) {
+                DMesh3 box = new TrivialBox3Generator() { Box = new Box3d(c, new Vector3d(0.6, 0.7, 0.8)) }.Generate().MakeDMesh();
+                Assert.True(new MergeCoincidentEdges(box).Apply());
+                MeshEditor.Append(covers, box);
+            }
             foreach (Ops op in new[] { Ops.Union, Ops.Difference, Ops.Intersection }) {
                 ExactMeshBoolean all = NewOp(a, b, op), covered = NewOp(a, b, op);
-                covered.CoverMesh = OpenRegionCover();
+                covered.CoverMesh = covers;
                 Assert.True(all.Compute(), all.Error);
                 Assert.True(covered.Compute(), covered.Error);
-                Assert.True(covered.UsedCovers, $"{op}: covers not used");
                 Assert.Equal("", Invariance.Difference(all.Result, covered.Result));
+                Assert.Equal(all.OpenRegionCulled, covered.OpenRegionCulled);
+                Assert.False(covered.UsedCovers);
+                Assert.Same(covers, covered.CoverMesh);
             }
-        }
-
-        // a closed box away from both meshes: nothing is left out, but the code with covers runs
-        static DMesh3 OpenRegionCover()
-        {
-            DMesh3 box = new TrivialBox3Generator() { Box = new Box3d(new Vector3d(20, 20, 20), new Vector3d(1, 1, 1)) }.Generate().MakeDMesh();
-            return new MergeCoincidentEdges(box).Apply() ? box : null;
         }
 
         [Fact]
