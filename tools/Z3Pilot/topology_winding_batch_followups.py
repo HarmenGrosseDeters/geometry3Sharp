@@ -31,7 +31,7 @@ ANCHORS = [
     ('mesh/DMesh3.cs', 'internal bool vertex_refs_fit(', 'public virtual void BeginUnsafeVerticesInsert',
      '4cecbeda8ed248a0a4c3c795c4190bc89a05fd769b5d579049ce9771511c5219'),
     ('mesh/DMesh3_edge_operators.cs', 'public MeshResult FlipEdge(int eab', 'void debug_fail(',
-     'd596df0daf8e10416e85a63d7f6d291818b9468baeca729b0beec3526d75f8c5'),
+     'daf54f480c8302452324ba1f515ab2a98895e21e51d47662fb7bc759d802486a'),
     ('mesh_ops/ExactMeshArrangement.cs', 'void cull(List<AxisAlignedBox3d>[]', 'internal int CullTests',
      '349c16fc1e938b6a926d050701596313f688e7c7a9c69897d2035c294b8cfc4c'),
     ('mesh_ops/ExactMeshArrangement.cs', 'static bool overlaps(double[] b, int i', '[ThreadStatic] static int[] queryStack',

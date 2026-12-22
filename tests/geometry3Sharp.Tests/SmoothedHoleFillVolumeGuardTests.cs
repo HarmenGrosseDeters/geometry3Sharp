@@ -159,7 +159,7 @@ namespace geometry3Sharp.Tests
 
         // split all triangles that touch the region from outside, returns the number of new triangle ids
         // (all of them: the first new triangles can take ids that the fill freed, and those are recorded and can be undone)
-        static int PokeAround(DMesh3 m, int[] tris)
+        internal static int PokeAround(DMesh3 m, int[] tris)
         {
             var region = new HashSet<int>(tris);
             var outside = tris.SelectMany(t => { Index3i tv = m.GetTriangle(t); return new[] { tv.a, tv.b, tv.c }; }).Distinct()
