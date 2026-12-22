@@ -468,20 +468,59 @@ namespace geometry3Sharp.Tests
             Assert.True(close.IsAcceptable(before));
         }
 
-        // a plane far from the loop: the remesh of the long wall took minutes, the wall is closed straight
+        // a plane far from the loop: the remesh of the large wall took minutes, it is built straight in rows
         [Theory]
         [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
-        public void DistantPlane_ClosedStraight(string frame)
+        public void DistantPlane_BuiltInRows(string frame)
         {
             if (frame == "rotated, scale 1e-3, utm")
                 return;     // the float plane origin is rounded by more than the tube is long
             Similarity s = Similarity.ByName(frame);
             DMesh3 m = Tube(Circle(64), 16, s, 0.1875);
-            DMesh3 straight = new DMesh3(m);
-            Assert.True(Closure(straight, false, -95, s).CloseStraight());
-            var close = Closure(m, false, -95, s);
-            Assert.True(close.Close());
-            Assert.Equal("", Invariance.Difference(straight, m));
+            DMesh3 before = new DMesh3(m);
+            Assert.True(Closure(m, false, -95, s).Close());
+            ResultChecks.AssertValid(m, s.Name);
+            Assert.Equal(1, new MeshBoundaryLoops(m).Count);
+            Assert.InRange(m.TriangleCount, 30000, 50000);
+            double longest = 0;
+            foreach (int eid in m.EdgeIndices()) {
+                Index2i e = m.GetEdgeV(eid);
+                longest = Math.Max(longest, s.Inverse(m.GetVertex(e.a)).Distance(s.Inverse(m.GetVertex(e.b))));
+            }
+            Assert.True(longest < 2.5, $"longest edge {longest}");     // the plane is 96 away; the cap spans 2
+            foreach (int vid in m.VertexIndices()) {
+                Vector3d v = s.Inverse(m.GetVertex(vid));
+                if (!before.IsVertex(vid) && v.y > -94.9)     // a wall vertex, on the prism
+                    Assert.InRange(Math.Sqrt(v.x * v.x + v.z * v.z), 0.998, 1.001);
+            }
+        }
+
+        [Theory]
+        [InlineData(-10)]
+        [InlineData(10)]
+        public void DistantPlane_BuiltInRows_ScalesExactly(int exponent)
+        {
+            double f = Math.Pow(2, exponent);
+            DMesh3 m = Tube(Circle(64), 16, Similarity.Identity, 0.1875);
+            DMesh3 scaled = new DMesh3(m);
+            foreach (int vid in scaled.VertexIndices())
+                scaled.SetVertex(vid, scaled.GetVertex(vid) * f);
+            Assert.True(Closure(m, false, -95, Similarity.Identity).Close());
+            var loops = new MeshBoundaryLoops(scaled).Loops.OrderBy(l => scaled.GetVertex(l.Vertices[0]).y).ToList();
+            var plane = new Frame3f(new Vector3f(0, (float)(-95 * f), 0), Vector3f.AxisY, 1);
+            Assert.True(new MeshLoopClosure(scaled, loops[0]) { FlatClosePlane = plane }.Close());
+            Assert.Equal(m.TriangleCount, scaled.TriangleCount);
+            foreach (int vid in m.VertexIndices())
+                Assert.Equal(m.GetVertex(vid) * f, scaled.GetVertex(vid));
+        }
+
+        // above the triangle limit the wall stays in one row
+        [Fact]
+        public void VeryDistantPlane_OneRow()
+        {
+            DMesh3 m = Tube(Circle(64), 16, Similarity.Identity, 0.1875);
+            Assert.True(Closure(m, false, -10000, Similarity.Identity).Close());
+            Assert.InRange(m.TriangleCount, 2000, 6000);
         }
 
         // a long wall the straight closure refuses (something lies beyond the plane) is still closed by the remesh
