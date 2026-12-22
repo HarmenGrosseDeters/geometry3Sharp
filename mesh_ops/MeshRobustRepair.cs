@@ -1055,7 +1055,8 @@ namespace gs
             DMesh3 givenSolid = MeasureResultVolumeIoU ? (givenWelded != null ? oriented_copy(givenWelded) : givenInput) : null;
             end_phase("pre_reference");
             // (HollowSpacesFilled: a copy, apply_checked() may change the input in place; null without a shell that may lie inside another, the common case)
-            DMesh3 hollowReading = MeshRobustRepairHollows.HasInnerShell(givenWelded ?? Mesh) ? givenWelded ?? new DMesh3(Mesh) : null;
+            DMesh3 hollowGiven = MeshRobustRepairHollows.HasInnerShell(givenWelded ?? Mesh) ? new DMesh3(Mesh) : null;
+            DMesh3 hollowReading = hollowGiven == null ? null : givenWelded ?? hollowGiven;
             DMesh3 nestedReading, nestedUnion;
             int nested, nestedOutward;
             MeshPostRepairCleanup.NestingReadingsOutwardCached(givenWelded ?? Mesh, out nestedReading, out nestedUnion, out nested, out nestedOutward, applyCache?.Inverted);
@@ -1103,8 +1104,8 @@ namespace gs
                 }
                 end_phase("nesting");
             }
-            if (ok && hollowReading != null && CancelF() == false) {
-                MeshRobustRepairHollows.Count(hollowReading, Mesh, out int hollows, out int unclear);
+            if (hollowReading != null && Mesh.TriangleCount > 0 && CancelF() == false) {
+                MeshRobustRepairHollows.Count(hollowReading, hollowGiven, Mesh, out int hollows, out int unclear);
                 HollowSpacesFilled = hollows;
                 UnclearShellsFilled = unclear;
                 end_phase("hollows");
