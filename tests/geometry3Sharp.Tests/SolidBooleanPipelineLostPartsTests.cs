@@ -82,6 +82,11 @@ namespace geometry3Sharp.Tests
             Assert.Equal(2, Run(Join(big, beside, away, Box(-3, -2.9)), big, Ops.Union).LostParts);
             // of the second input
             Assert.Equal(1, Check.Run(new List<DMesh3> { big, Join(Tool(), Box(2, 2.1)) }, Ops.Difference, Exact(big, Tool(), Ops.Difference), 0.01, CancellationToken.None).LostParts);
+            DMesh3 tool = Tool(), more = Join(tool, Box(-1, -0.9));
+            Assert.Equal(1, Check.Run(new List<DMesh3> { big, more }, Ops.Union, Exact(big, tool, Ops.Union), 0.01, CancellationToken.None).LostParts);
+            Assert.Equal(0, Check.Run(new List<DMesh3> { big, more }, Ops.Union, Exact(big, more, Ops.Union), 0.01, CancellationToken.None).LostParts);
+            // nine tenths of it are in the other input: what shows decides
+            Assert.Equal(1, Run(Join(big, Box(new Vector3d(20, 28, 20), new Vector3d(21, 30.2, 21))), big, Ops.Union).LostParts);
             // a hollow space that the other input fills
             Assert.Equal(0, Run(Join(big, Hollow(7, 8)), big, Ops.Union).LostParts);
         }
@@ -119,6 +124,17 @@ namespace geometry3Sharp.Tests
             DMesh3 inward = Hollow(-1, -0.5);
             Assert.Equal(1, Run(Join(Box(0, 10), inward), Box(0, 10), Ops.Union).LostParts);
             Assert.Equal(0, Run(Join(Box(0, 10), inward), Join(Box(0, 10), Box(-1, -0.5)), Ops.Union).LostParts);
+        }
+
+        // twelve parts of which 3.5 % show: two of 64 points on average, too few for one alone
+        [Fact]
+        public void APartThatHardlyShows_GetsMorePoints()
+        {
+            var parts = new List<DMesh3> { Box(0, 10) };
+            for (int i = 0; i < 12; ++i)
+                parts.Add(Box(new Vector3d(-.035, .5 + .7 * i, 1), new Vector3d(.965, 1 + .7 * i, 2)));
+            Assert.Equal(12, Run(Join(parts.ToArray()), Box(0, 10), Ops.Union).LostParts);
+            Assert.Equal(0, Run(Join(parts.ToArray()), Join(parts.ToArray()), Ops.Union).LostParts);
         }
 
         // open sheets beside a body, alone or crossing each other, enclose nothing: no part is lost with them

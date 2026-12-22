@@ -141,16 +141,17 @@ namespace gs
             // near an open boundary, and at an open sheet, nobody can say whether a point is inside
             static bool Clear(double w) { return Math.Abs(w - Math.Round(w)) <= 0.15; }
 
-            static bool Expected(List<Func<Vector3d, bool>> inputs, ExactMeshBoolean.Operations op, Vector3d p)
+            // known: an input whose answer is given instead of asked
+            static bool Expected(List<Func<Vector3d, bool>> inputs, ExactMeshBoolean.Operations op, Vector3d p, int known = -1, bool value = false)
             {
-                bool first = inputs[0](p);
+                bool first = known == 0 ? value : inputs[0](p);
                 if (op == ExactMeshBoolean.Operations.Union) {
                     for (int i = 1; i < inputs.Count && !first; ++i)
-                        first = inputs[i](p);
+                        first = i == known ? value : inputs[i](p);
                     return first;
                 }
                 for (int i = 1; i < inputs.Count && first; ++i)
-                    first = inputs[i](p) == (op == ExactMeshBoolean.Operations.Intersection);
+                    first = (i == known ? value : inputs[i](p)) == (op == ExactMeshBoolean.Operations.Intersection);
                 return first;
             }
 
@@ -199,48 +200,41 @@ namespace gs
                 foreach (List<int> p in g.Parts)
                     tris.AddRange(p);
                 var rnd = new Random(seed);
-                Func<Vector3d, double> own = null;
-                List<Func<Vector3d, bool>> without = null;
-                int body = 0, decides = 0, wrong = 0;
-                // (points in which the result is right are kept until one is wrong: nearly all parts need no more than that. Then more points, for a part of which little shows)
-                var pts = new List<Vector3d>();
-                for (int k = 0, last = samples; k < last; ++k) {
-                    Vector3d q;
+                Func<Vector3d, double> own = tris.Count == m.TriangleCount ? windings[input] : Winding(new DSubmesh3(m, tris).SubMesh);
+                double least = g.Parts.Count == 1 ? 1.0 / 16 : 1.0 / 4;
+                int seen = 0, body = 0, decides = 0, wrong = 0;
+                // (more points where one is wrong: a part of which little shows. Stopped as soon as the answer is clear, because the winding number of a file with many open edges takes long)
+                for (; seen < (wrong > 0 ? MoreSamples : 1) * samples; ++seen) {
+                    if (wrong > 0 && seen % 16 == 0 && Bound(seen, body, -1) > least && Bound(body, decides, -1) > LeastShown && Bound(decides, wrong, -1) > LostShare)
+                        return true;
+                    Vector3d p;
                     // (half of them between two points of its surface: a thin part across its box gets points inside too)
-                    if ((k & 1) == 0) {
+                    if ((seen & 1) == 0) {
                         Vector3d a = surfacePoint(m, tris, rnd), b = surfacePoint(m, tris, rnd);
-                        q = a + rnd.NextDouble() * (b - a);
+                        p = a + rnd.NextDouble() * (b - a);
                     } else {
                         Vector3d d = g.Box.Diagonal;
-                        q = g.Box.Min + new Vector3d(d.x * rnd.NextDouble(), d.y * rnd.NextDouble(), d.z * rnd.NextDouble());
+                        p = g.Box.Min + new Vector3d(d.x * rnd.NextDouble(), d.y * rnd.NextDouble(), d.z * rnd.NextDouble());
                     }
-                    pts.Add(q);
-                    if (own == null) {
-                        if (Expected(inputs, op, q) == resultInside(q))
-                            continue;
-                        own = Winding(tris.Count == m.TriangleCount ? m : new DSubmesh3(m, tris).SubMesh);
-                        without = new List<Func<Vector3d, bool>>(inputs);
-                        without[input] = p => Math.Abs(windings[input](p) - own(p)) >= 0.5;
-                        last = MoreSamples * samples;
-                    }
-                    foreach (Vector3d p in pts) {
-                        // (in it: where its winding number is clear and not 0)
-                        double w = own(p);
-                        if (Math.Abs(w) < 0.5 || !Clear(w))
-                            continue;
-                        body++;
-                        if (Expected(inputs, op, p) != Expected(without, op, p)) {
-                            decides++;
-                            wrong += Expected(inputs, op, p) != resultInside(p) ? 1 : 0;
-                        }
-                    }
-                    pts.Clear();
+                    // (in it: where its winding number is clear and not 0)
+                    double part = own(p);
+                    if (Math.Abs(part) < 0.5 || !Clear(part))
+                        continue;
+                    body++;
+                    double all = windings[input](p);
+                    bool with = Math.Abs(all) >= 0.5;
+                    if (with == Math.Abs(all - part) >= 0.5 || Expected(inputs, op, p, input, with) == Expected(inputs, op, p, input, !with))
+                        continue;
+                    decides++;
+                    wrong += Expected(inputs, op, p, input, with) != resultInside(p) ? 1 : 0;
                 }
-                // (a part of which less than a fiftieth shows is as good as hidden: a repair may move a surface by as much)
+                // (a part of which almost nothing shows is as good as hidden: a repair may move a surface by as much)
                 // (and where open sheets meet or bend, a wedge between them looks like a body; the solid of a group whose parts are open by themselves fills more of it)
-                return wrong >= 2 && 4 * wrong > decides && 50 * decides >= body && (g.Parts.Count == 1 ? 16 : 4) * body >= MoreSamples * samples;
+                return wrong > LostShare * decides && decides >= LeastShown * body && body >= least * seen;
             }
 
+            // the share of what shows of a part that must be missing, and the share of the part that must show
+            const double LostShare = 0.25, LeastShown = 0.02;
             internal const int MoreSamples = 8;
 
             static Vector3d surfacePoint(DMesh3 m, List<int> tris, Random rnd)
