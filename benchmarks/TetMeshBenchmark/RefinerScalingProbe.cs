@@ -70,7 +70,7 @@ static class RefinerScalingProbe
     static ulong RunOne(string tag, DMesh3 mesh, double ra, bool fastRefiner, int maxThreads)
     {
         double diag = mesh.CachedBounds.DiagonalLength;
-        var tet = new MeshTetrahedralization(mesh) { MaxVolumeError = 0,
+        var tet = new MeshTetrahedralization(mesh) { MaxVolumeError = 0, RequireSameTopology = false,
             RelativeAlpha = ra,
             RelativeOffset = 15.0 * ra,
             MaxSurfaceDeviation = diag / (3.75 * ra),
@@ -120,7 +120,7 @@ static class RefinerScalingProbe
         Console.WriteLine("ProcessorCount=" + Environment.ProcessorCount);
         // JIT + WorkerTeam warmup on the exact LocalDev1 path so the first timed row has no cold-start bias
         double warmDiag = lshape.CachedBounds.DiagonalLength;
-        new MeshTetrahedralization(lshape) { MaxVolumeError = 0,
+        new MeshTetrahedralization(lshape) { MaxVolumeError = 0, RequireSameTopology = false,
             RelativeAlpha = 40,
             RelativeOffset = 600,
             MaxSurfaceDeviation = warmDiag / (3.75 * 40),

@@ -94,7 +94,7 @@ static class SurfaceProbe
     internal static Row Probe(string name, DMesh3 input, double ra, double surfAngle, bool improve, double slide, double relH = 0, bool follow = false)
     {
         var sw = Stopwatch.StartNew();
-        var tm = new MeshTetrahedralization(input) { MaxVolumeError = 0, RelativeAlpha = ra, SurfaceMinAngleDegrees = surfAngle, Improve = improve, BoundarySlideFactor = slide, MaxThreads = 1 };
+        var tm = new MeshTetrahedralization(input) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = ra, SurfaceMinAngleDegrees = surfAngle, Improve = improve, BoundarySlideFactor = slide, MaxThreads = 1 };
         if (relH > 0) tm.TargetEdgeLength = input.CachedBounds.DiagonalLength / relH;
         tm.BoundaryFollowsSize = follow;
         tm.Compute();

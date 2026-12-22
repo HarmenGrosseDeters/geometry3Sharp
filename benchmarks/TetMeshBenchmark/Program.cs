@@ -94,7 +94,7 @@ static class Program
                 }
                 double wrapS = sw.Elapsed.TotalSeconds;
                 sw.Restart();
-                var tm = new MeshTetrahedralization(kv.Value) { MaxVolumeError = 0, RelativeAlpha = ra, RelativeOffset = ro };
+                var tm = new MeshTetrahedralization(kv.Value) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = ra, RelativeOffset = ro };
                 if (args.Length > 4) tm.MaxSteinerPoints = int.Parse(args[4], Inv);
                 if (args.Length > 5) tm.SurfaceMinAngleDegrees = double.Parse(args[5], Inv);
                 // A/B switches of stage 2 (TET_MESHING.md section 16), from the environment: G3_TET_DIAG=1 (diagnosis lines on stderr),
@@ -131,7 +131,7 @@ static class Program
                 double alpha = kv.Value.GetBounds().DiagonalLength / ra;
                 foreach (var (option, value) in new[] { ("none", 0.0), ("h_over_alpha", 1.0), ("h_over_alpha", 0.7), ("h_over_alpha", 0.5), ("h_over_alpha", 0.35), ("h_over_alpha", 0.25),
                                                        ("grading", 2.0), ("grading", 1.0), ("grading", 0.5), ("grading", 0.25) }) {
-                    var tm = new MeshTetrahedralization(kv.Value) { MaxVolumeError = 0, RelativeAlpha = ra, RelativeOffset = ro };
+                    var tm = new MeshTetrahedralization(kv.Value) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = ra, RelativeOffset = ro };
                     double h = 0;
                     if (option == "h_over_alpha") { h = value * alpha; tm.TargetEdgeLength = h; }
                     if (option == "grading") tm.GradingFactor = value;

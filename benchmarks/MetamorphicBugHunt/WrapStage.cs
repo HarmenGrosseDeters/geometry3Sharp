@@ -115,7 +115,7 @@ namespace MetamorphicBugHunt
             string tag = n + " tet";
             MeshTetrahedralization Run(DMesh3 m, string name, int threads = 0)
             {
-                var t = new MeshTetrahedralization(new DMesh3(m)) { MaxVolumeError = 0, MaxThreads = threads };
+                var t = new MeshTetrahedralization(new DMesh3(m)) { MaxVolumeError = 0, RequireSameTopology = false, MaxThreads = threads };
                 bool ok;
                 try { ok = Program.Timed(() => t.Compute(), out long ms); if (ms >= Program.SlowMs) Program.Report(S, name, "", ms); }
                 catch (Exception ex) { Program.Report(S, name, "threw " + ex.GetType().Name + ": " + ex.Message); return null; }

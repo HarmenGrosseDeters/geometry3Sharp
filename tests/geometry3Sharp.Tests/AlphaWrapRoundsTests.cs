@@ -441,7 +441,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(Environment.ProcessorCount, own.UsedThreads);
             Assert.Equal(1, pooled.UsedThreads);
             Assert.Equal(Fingerprint(own), Fingerprint(pooled));
-            var tm = new MeshTetrahedralization(AlphaWrapTests.Ellipsoid(2, 0.5, 0.6)) { MaxVolumeError = 0, MaxThreads = 3, RelativeAlpha = 12, RelativeOffset = 200 };
+            var tm = new MeshTetrahedralization(AlphaWrapTests.Ellipsoid(2, 0.5, 0.6)) { MaxVolumeError = 0, RequireSameTopology = false, MaxThreads = 3, RelativeAlpha = 12, RelativeOffset = 200 };
             tm.Compute();
             Assert.Equal(3, tm.Wrap.UsedThreads);
         }

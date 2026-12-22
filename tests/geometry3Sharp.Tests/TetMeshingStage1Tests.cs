@@ -40,7 +40,7 @@ namespace geometry3Sharp.Tests
 
         public static IEnumerable<object[]> Inputs() => new[] { "sphere", "box", "two spheres" }.Select(n => new object[] { n });
 
-        static MeshTetrahedralization Make(DMesh3 m) => new MeshTetrahedralization(m) { MaxVolumeError = 0, RelativeAlpha = 12, RelativeOffset = 200, Improve = false };
+        static MeshTetrahedralization Make(DMesh3 m) => new MeshTetrahedralization(m) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = 12, RelativeOffset = 200, Improve = false };
 
         // bad by the refiner's own criteria: radius-edge above rho or smallest dihedral below the sliver bound, or degenerate
         static int Bad(TetMesh3 t, double rho, double sliver)
@@ -104,14 +104,14 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Peeling_LiftsTheBoxToTenDegrees()
         {
-            var box = new MeshTetrahedralization(Box()) { MaxVolumeError = 0, RelativeAlpha = MechanismAlpha, Improve = false };
+            var box = new MeshTetrahedralization(Box()) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = MechanismAlpha, Improve = false };
             Assert.True(box.Compute());
             Assert.True(box.Counts["peeled"] > 0);
             // (a measured value of the box wrap: 10.0 degrees with the serial carving, 9.28 with the round-based carving of
             // Alpha Wrap 3.0 lever (B), #774, whose box wrap differs; >= 10 is stage 2's target, TET_MESHING.md T4)
             Assert.True(TetMeshQuality.Measure(box.Result).MinDihedral.Worst >= 9.0, TetMeshQuality.Measure(box.Result).MinDihedral.Worst.ToString());
             BoundaryFromWrapAroundInput(box, box.Result);
-            var plain = new MeshTetrahedralization(Box()) { MaxVolumeError = 0, RelativeAlpha = MechanismAlpha, Improve = false, PeelBoundarySlivers = false };
+            var plain = new MeshTetrahedralization(Box()) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = MechanismAlpha, Improve = false, PeelBoundarySlivers = false };
             Assert.True(plain.Compute());
             Assert.True(TetMeshQuality.Measure(plain.Result).MinDihedral.Worst < 5);
         }
@@ -136,7 +136,7 @@ namespace geometry3Sharp.Tests
         public void Peeling_NeverExposesTheInput()
         {
             // a thin torus at the default offset: many boundary slivers would cut the input if peeled (measured: 157 refused)
-            var tm = new MeshTetrahedralization(Torus(64, 16, 1, 0.1)) { MaxVolumeError = 0, Improve = false };
+            var tm = new MeshTetrahedralization(Torus(64, 16, 1, 0.1)) { MaxVolumeError = 0, RequireSameTopology = false, Improve = false };
             Assert.True(tm.Compute());
             Assert.True(tm.Counts["peel_refused_input"] > 20 && tm.Counts["peeled"] > 10, tm.Counts["peel_refused_input"] + " / " + tm.Counts["peeled"]);
             Assert.Null(TetOracle.Check(tm.Result, null));
@@ -178,7 +178,7 @@ namespace geometry3Sharp.Tests
             var a = Sphere(1, 12); var b = Sphere(1, 12);
             foreach (int v in b.VertexIndices()) b.SetVertex(v, b.GetVertex(v) + new Vector3d(1.2, 0.3, 0));
             new MeshEditor(a).AppendMesh(b);
-            var tm = new MeshTetrahedralization(a) { MaxVolumeError = 0, RelativeAlpha = MechanismAlpha, Improve = false };
+            var tm = new MeshTetrahedralization(a) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = MechanismAlpha, Improve = false };
             Assert.True(tm.Compute());
             Assert.True(tm.Counts["peeled_in_sweep"] > 0, tm.Counts["peeled_in_sweep"] + " of " + tm.Counts["peeled"]);
             NothingPeelableLeft(tm);
@@ -241,7 +241,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Sphere_EveryTetMeetsRadiusEdge2AndDihedral10()
         {
-            var tm = new MeshTetrahedralization(Sphere(1, 16)) { MaxVolumeError = 0, Improve = false };
+            var tm = new MeshTetrahedralization(Sphere(1, 16)) { MaxVolumeError = 0, RequireSameTopology = false, Improve = false };
             Assert.True(tm.Compute());
             Assert.Equal(0, tm.Counts["unrefined_bad_tets"]);
             TetQualityStatistics q = TetMeshQuality.Measure(tm.Result);
@@ -253,7 +253,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void WithoutTheSliverStep_SliversRemain()
         {
-            var plain = new MeshTetrahedralization(Sphere(1, 16)) { MaxVolumeError = 0, Improve = false, SliverDihedralDegrees = 0 };
+            var plain = new MeshTetrahedralization(Sphere(1, 16)) { MaxVolumeError = 0, RequireSameTopology = false, Improve = false, SliverDihedralDegrees = 0 };
             Assert.True(plain.Compute());
             Assert.Null(TetMeshQuality.NotValidReason(plain.Result));
             Assert.True(TetMeshQuality.Measure(plain.Result).MinDihedral.Worst < 5);   // radius-edge alone leaves slivers
@@ -301,7 +301,7 @@ namespace geometry3Sharp.Tests
             Assert.False(cancel.Compute());
             Assert.Equal(MeshTetrahedralization.TetStatus.Cancelled, cancel.Status);
             Assert.Null(cancel.Result);
-            var empty = new MeshTetrahedralization(new DMesh3()) { MaxVolumeError = 0, Improve = false };
+            var empty = new MeshTetrahedralization(new DMesh3()) { MaxVolumeError = 0, RequireSameTopology = false, Improve = false };
             Assert.False(empty.Compute());
             Assert.Equal(MeshTetrahedralization.TetStatus.WrapFailed, empty.Status);
         }

@@ -16,7 +16,7 @@ namespace geometry3Sharp.Tests
     {
         static MeshTetrahedralization Stage1(DMesh3 input, double floor, double alpha, double offset)
         {
-            var tm = new MeshTetrahedralization(input) { MaxVolumeError = 0, Improve = false, RelativeAlpha = alpha, RelativeOffset = offset, SliverDihedralDegrees = floor };
+            var tm = new MeshTetrahedralization(input) { MaxVolumeError = 0, RequireSameTopology = false, Improve = false, RelativeAlpha = alpha, RelativeOffset = offset, SliverDihedralDegrees = floor };
             Assert.True(tm.Compute());
             return tm;
         }
@@ -144,8 +144,8 @@ namespace geometry3Sharp.Tests
         {
             Similarity s = Similarity.ByName(simName);
             DMesh3 input = TetMeshingStage2Tests.Torus(48, 12, 1, 0.15);
-            var a = new MeshTetrahedralization(input) { MaxVolumeError = 0, RelativeAlpha = 12, RelativeOffset = 200, SliverDihedralDegrees = 20 }; Assert.True(a.Compute());
-            var b = new MeshTetrahedralization(Invariance.Transformed(input, s)) { MaxVolumeError = 0, RelativeAlpha = 12, RelativeOffset = 200, SliverDihedralDegrees = 20 }; Assert.True(b.Compute());
+            var a = new MeshTetrahedralization(input) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = 12, RelativeOffset = 200, SliverDihedralDegrees = 20 }; Assert.True(a.Compute());
+            var b = new MeshTetrahedralization(Invariance.Transformed(input, s)) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = 12, RelativeOffset = 200, SliverDihedralDegrees = 20 }; Assert.True(b.Compute());
             TetMeshingStage2Tests.Invariants(b);
             if (s.IsExact) {
                 Assert.Equal(a.Result.Tets, b.Result.Tets);

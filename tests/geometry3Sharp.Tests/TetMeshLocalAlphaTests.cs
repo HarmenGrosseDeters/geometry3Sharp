@@ -33,9 +33,9 @@ namespace geometry3Sharp.Tests
 
         // the options of the tests: a coarse base alpha keeps the runs short (the comb's gaps are bridged at it)
         const double BaseAlpha = 20;
-        static MeshTetrahedralization Uniform(DMesh3 m, double alpha = BaseAlpha) => new MeshTetrahedralization(m) { MaxVolumeError = 0, RelativeAlpha = alpha };
+        static MeshTetrahedralization Uniform(DMesh3 m, double alpha = BaseAlpha) => new MeshTetrahedralization(m) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = alpha };
         static MeshTetrahedralization Local(DMesh3 m, double devFraction = 150, int passes = 1) =>
-            new MeshTetrahedralization(m) { MaxVolumeError = 0, RelativeAlpha = BaseAlpha, MaxSurfaceDeviation = m.CachedBounds.DiagonalLength / devFraction, LocalAlphaPasses = passes };
+            new MeshTetrahedralization(m) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = BaseAlpha, MaxSurfaceDeviation = m.CachedBounds.DiagonalLength / devFraction, LocalAlphaPasses = passes };
 
         // the largest distance of area-weighted input samples to the boundary of a result
         static double MaxDeviation(MeshTetrahedralization tm)
@@ -53,8 +53,8 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Default_IsOff_AndSwitchedOffValuesGiveTheDefaultResult()
         {
-            Assert.Equal(0.0, new MeshTetrahedralization(new DMesh3()) { MaxVolumeError = 0 }.MaxSurfaceDeviation);
-            Assert.Equal(1, new MeshTetrahedralization(new DMesh3()) { MaxVolumeError = 0 }.LocalAlphaPasses);
+            Assert.Equal(0.0, new MeshTetrahedralization(new DMesh3()) { MaxVolumeError = 0, RequireSameTopology = false }.MaxSurfaceDeviation);
+            Assert.Equal(1, new MeshTetrahedralization(new DMesh3()) { MaxVolumeError = 0, RequireSameTopology = false }.LocalAlphaPasses);
             Assert.Null(new MeshAlphaWrap(new DMesh3()).AlphaField);
             DMesh3 input = Comb();
             var def = Uniform(input); Run(def);
@@ -65,7 +65,7 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(def.Result.BoundaryTriangles, tm.Result.BoundaryTriangles);
                 Assert.Equal(def.Counts, tm.Counts);
             }
-            Assert.Equal(new MeshTetrahedralization(input) { MaxVolumeError = 0 }.SurfaceMinAngleDegrees, def.Wrap.RefineMinAngleDegrees);   // the default keeps its surface refinement
+            Assert.Equal(new MeshTetrahedralization(input) { MaxVolumeError = 0, RequireSameTopology = false }.SurfaceMinAngleDegrees, def.Wrap.RefineMinAngleDegrees);   // the default keeps its surface refinement
             Assert.False(def.Counts.ContainsKey("local_alpha_passes"));
             Assert.False(def.Counts.ContainsKey("local_alpha_fine_samples"));
         }
@@ -199,7 +199,7 @@ namespace geometry3Sharp.Tests
             // the tolerance is not below the distance of the uniform wrap (about 1 offset): no sample is farther, no field, the second wrap is not run
             foreach (string name in new[] { "sphere", "box" }) {
                 DMesh3 input = TetMeshingStage2Tests.Input(name);
-                var tm = new MeshTetrahedralization(input) { MaxVolumeError = 0, RelativeAlpha = 12, MaxSurfaceDeviation = input.CachedBounds.DiagonalLength / 100 }; Run(tm);
+                var tm = new MeshTetrahedralization(input) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = 12, MaxSurfaceDeviation = input.CachedBounds.DiagonalLength / 100 }; Run(tm);
                 Assert.Equal(0, tm.Counts["local_alpha_fine_samples"]);
                 Assert.Equal(0, tm.Counts["local_alpha_passes"]);               // no refined wrap ran
                 Assert.Null(tm.Wrap.AlphaField);                                // the wrap of the tets is the uniform one
@@ -228,8 +228,8 @@ namespace geometry3Sharp.Tests
         public void ToleranceBelowTwoOffsets_IsRaisedToTwoOffsets()
         {
             DMesh3 input = Comb();
-            var tiny = new MeshTetrahedralization(input) { MaxVolumeError = 0, RelativeAlpha = BaseAlpha, MaxSurfaceDeviation = 1e-9 }; Run(tiny);
-            var two = new MeshTetrahedralization(input) { MaxVolumeError = 0, RelativeAlpha = BaseAlpha, MaxSurfaceDeviation = 2 * input.CachedBounds.DiagonalLength / 600 }; Run(two);
+            var tiny = new MeshTetrahedralization(input) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = BaseAlpha, MaxSurfaceDeviation = 1e-9 }; Run(tiny);
+            var two = new MeshTetrahedralization(input) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = BaseAlpha, MaxSurfaceDeviation = 2 * input.CachedBounds.DiagonalLength / 600 }; Run(two);
             Assert.Equal(two.Result.Tets, tiny.Result.Tets);
             Assert.Equal(two.Counts, tiny.Counts);
         }
@@ -287,7 +287,7 @@ namespace geometry3Sharp.Tests
             DMesh3 input = Comb();
             var a = Ref150.Value;
             DMesh3 moved = Invariance.Transformed(input, s);
-            var b = new MeshTetrahedralization(moved) { MaxVolumeError = 0, RelativeAlpha = BaseAlpha, MaxSurfaceDeviation = s.ApplyLength(a.MaxSurfaceDeviation) };
+            var b = new MeshTetrahedralization(moved) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = BaseAlpha, MaxSurfaceDeviation = s.ApplyLength(a.MaxSurfaceDeviation) };
             if (!s.IsExact) {
                 // the relative alpha and offset are fractions of the bounding box diagonal, which a rotation changes: give the moved input the same absolute alpha and offset
                 double ratio = moved.CachedBounds.DiagonalLength / (s.Scale * input.CachedBounds.DiagonalLength);

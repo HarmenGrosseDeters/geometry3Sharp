@@ -38,7 +38,7 @@ namespace gs
     /// filled; such an input is refused with TetStatus.CavityInput (Error names the components) unless FillEnclosedCavities is true. Meshing the
     /// cavity as a hole is a roadmap item (docs/roadmap/alpha-wrap-and-repair.md).
     ///
-    /// Success says that the tets are valid and, by default, that their volume is within 5 % of the input's: Fidelity gives the volume drift and the distances of a result, and
+    /// Success says that the tets are valid and, by default, that their volume is within 5 % of the input's and its through holes and parts are there: Fidelity gives the volume drift and the distances of a result, and
     /// MaxVolumeError, MaxRelativeDistance and RequireSameTopology set limits (#2964).
     ///
     /// Deterministic (bit-identical across MaxThreads); relative parameters only, so scaling the input by 2^k gives the scaled result bit for bit.
@@ -328,7 +328,7 @@ namespace gs
 
         /// <summary>
         /// the largest volume error of a Success as a fraction of the input's volume (default 0.05 = 5 %, owner 2026-12-22, #2964); 0, a negative value, NaN or infinity = no limit
-        /// (the first try as it is, and Success then says nothing about the input). The tets fill the alpha wrap, which fills everything narrower than alpha and adds an offset on
+        /// (with RequireSameTopology = false too: the first try as it is, and Success then says nothing about the input). The tets fill the alpha wrap, which fills everything narrower than alpha and adds an offset on
         /// every side: at the default alpha most CAD parts are above 5 %. Above the limit Compute() tries again with a finer wrap (FidelityRetries) and, if no
         /// try is below it, returns false with InputNotFollowed and the try with the smallest error in Result. The error is TetMeshFidelity.VolumeError.
         /// </summary>
@@ -339,10 +339,10 @@ namespace gs
         /// </summary>
         public double MaxRelativeDistance = 0;
         /// <summary>
-        /// a Success has the through holes and the separate parts of the input (TetMeshFidelity.Topology is not Different; default false: not checked). An input where that cannot be
+        /// a Success has the through holes and the separate parts of the input (TetMeshFidelity.Topology is not Different; default true, owner 2026-12-22, #2964; with false it is not checked). An input where that cannot be
         /// compared passes. Finer tries and status as for MaxVolumeError
         /// </summary>
-        public bool RequireSameTopology = false;
+        public bool RequireSameTopology = true;
         /// <summary>
         /// the finer tries if the result misses MaxVolumeError, MaxRelativeDistance or RequireSameTopology, 0 to 2 (default 2): RelativeAlpha times 2.5 and RelativeOffset times 4, then times 5 and 25/3 (from the
         /// defaults 100 / 2400 and 200 / 5000), about 6 and 23 times the tets. Counts["fidelity_retries"] says how many ran; the options themselves are not changed.
@@ -585,8 +585,20 @@ namespace gs
             if (LimitOn(MaxVolumeError) && !(f.VolumeError <= MaxVolumeError)) misses.Add("the volume is off by " + percent(f.VolumeError) + " (MaxVolumeError = " + percent(MaxVolumeError) + ")");
             if (LimitOn(MaxRelativeDistance) && !(f.SurfaceDistance <= MaxRelativeDistance * diagonal))
                 misses.Add("the surfaces are up to " + percent(f.SurfaceDistance / diagonal) + " of the diagonal apart (MaxRelativeDistance = " + percent(MaxRelativeDistance) + ")");
-            if (RequireSameTopology && f.Topology == TetMeshFidelity.TopologyResult.Different) misses.Add("a hole of the input is filled or parts are joined (RequireSameTopology)");
+            if (RequireSameTopology && f.Topology == TetMeshFidelity.TopologyResult.Different) misses.Add("a hole of the input is filled, parts are joined or a narrow gap is bridged in places (RequireSameTopology)");
             return misses;
+        }
+
+        // a finer wrap that is not worth meshing (null = it is): what stops it, in words. Both are known before the tets, which cost up to ten times the wrap
+        Func<DMesh3, string> stopFinerTry; string finerTryStopped; double firstAlpha;
+        internal int MaxFinerWrapTriangles = 400000;        // (the largest of 100 random models had below 330,000)
+        internal int MaxFinerPoints = 400000;               // (points of the refinement: about 2.4 million tets, four times the largest of the 100)
+        internal bool StopAtOpenings = true;                // (tests: off, the tries are meshed and judged)
+        string StopFinerTry(DMesh3 wrapped, double solid)
+        {
+            // it encloses too little for the limit: it went through an opening of the input and is a thin shell along the surface (a guard for the time, Judge decides)
+            if (StopAtOpenings && Math.Abs(TetMeshFidelity.SignedVolume(wrapped)) < (1 - (LimitOn(MaxVolumeError) ? Math.Min(MaxVolumeError, 0.5) : 0.05)) * solid) return "a finer wrap goes through an opening of the input and follows its surface from both sides (close the opening first, eg with MeshRobustRepair)";
+            return wrapped.TriangleCount > MaxFinerWrapTriangles ? "a finer wrap was not tried, it has " + wrapped.TriangleCount + " triangles" : null;
         }
 
         // the limits on a result with Success: finer tries, the status
@@ -596,29 +608,36 @@ namespace gs
             // (an input that encloses nothing, eg a sheet, has no volume a finer wrap could match)
             int tries = TargetTetCount > 0 || Fidelity.ExcessVolume > 50 ? 0 : Math.Min(2, FidelityRetries), ran = 0;
             var best = new Attempt(this); List<string> misses = Misses(Fidelity);
+            double solid = Fidelity.SampledInputVolume;             // (NaN for a closed input: no wrap enters it)
+            finerTryStopped = null; firstAlpha = UsedAlpha;
             try {
                 while (misses.Count > 0 && ran < tries) {
                     ++ran;
                     RelativeAlpha = alpha * (ran == 1 ? 2.5 : 5); RelativeOffset = offset * (ran == 1 ? 4 : 25.0 / 3);
                     Fidelity = null;
+                    // (asked for the first wrap of the try only: with a local alpha a second one follows, and the result of the first counts then)
+                    bool asked = false; stopFinerTry = w => { if (asked) return null; asked = true; return StopFinerTry(w, solid); };
                     bool ok = ComputeCanonical();
-                    if (Status == TetStatus.Cancelled) { Result = null; Targets = null; return false; }
+                    if (Status == TetStatus.Cancelled) { best.Restore(this); Status = TetStatus.Cancelled; Counts["fidelity_retries"] = ran; return false; }
+                    if (finerTryStopped != null) break;
                     if (!ok || Result == null) continue;                // (the finer wrap or refinement did not finish: the results before count)
                     Fidelity = TetMeshFidelity.Measure(Result, Mesh);
                     Judge();
                     List<string> now = Misses(Fidelity);
                     // the best try misses the fewest limits, then has the smallest volume error; the first of equals (fewer tets)
-                    if (now.Count < misses.Count || (now.Count == misses.Count && Fidelity.VolumeError < best.Fidelity.VolumeError)) { best = new Attempt(this); misses = now; }
+                    if (Better(now.Count, Fidelity.VolumeError, misses.Count, best.Fidelity.VolumeError)) { best = new Attempt(this); misses = now; }
                 }
             }
-            finally { RelativeAlpha = alpha; RelativeOffset = offset; }
+            finally { RelativeAlpha = alpha; RelativeOffset = offset; stopFinerTry = null; firstAlpha = 0; }
             best.Restore(this);
             if (ran > 0) Counts["fidelity_retries"] = ran;
             if (misses.Count == 0) return true;
             Status = TetStatus.InputNotFollowed;
-            Error = "the tets do not follow the input: " + string.Join("; ", misses) + "; a finer wrap (RelativeAlpha, RelativeOffset) follows it more closely";
+            Error = "the tets do not follow the input: " + string.Join("; ", misses) + "; " + (finerTryStopped ?? "a finer wrap (RelativeAlpha, RelativeOffset) follows it more closely");
             return false;
         }
+
+        internal static bool Better(int misses, double error, int bestMisses, double bestError) { return misses < bestMisses || (misses == bestMisses && error < bestError); }
 
         // everything a finished run leaves, to keep the best of several
         sealed class Attempt
@@ -978,6 +997,7 @@ namespace gs
             WrapStatus = wrap.Status;
             UsedAlpha = wrap.UsedAlpha; UsedOffset = wrap.UsedOffset;
             UsedFloor = MinFeatureFactor * Math.Min(UsedOffset, UsedAlpha - UsedOffset);
+            if (stopFinerTry != null && (finerTryStopped = stopFinerTry(wrap.Result)) != null) { Status = TetStatus.WrapFailed; return false; }     // (FollowInput keeps the try before)
             Delaunay3 dt = null;
             bool creaseOn = CreaseAngleDegrees > 0 && !double.IsInfinity(CreaseAngleDegrees) && Mesh != null && Mesh.TriangleCount > 0;
             if (creaseOn) {
@@ -995,14 +1015,15 @@ namespace gs
             bool sizeBound = MaxCircumradius > 0 && !double.IsInfinity(MaxCircumradius);
             double effMaxCircumradius = sizeBound && targetSizeScale != 1.0 ? targetSizeScale * MaxCircumradius : MaxCircumradius;
             double workLimit = MaxTrialInsertionsPerWrapVertex > 0 && !sizeBound ? MaxTrialInsertionsPerWrapVertex * dt.VertexCount + 2000 : double.PositiveInfinity;
-            var r = new Refiner(dt, UsedFloor, MaxRadiusEdgeRatio, effMaxCircumradius, SliverDihedralDegrees, MaxSteinerPoints, CancelF) {
+            var r = new Refiner(dt, UsedFloor, MaxRadiusEdgeRatio, effMaxCircumradius, SliverDihedralDegrees, firstAlpha > 0 ? Math.Min(MaxSteinerPoints, MaxFinerPoints) : MaxSteinerPoints, CancelF) {
                 TrialLimit = workLimit,
                 Input = PeelBoundarySlivers ? Mesh : null,
                 UseFastPreview = UseFastRefiner,
                 MaxThreads = MaxThreads };
             if (BuildSizeField(wrap, out SizeField field)) {
                 r.SizeAt = field;
-                r.MinSize = (MinSizeFactor > 0 ? MinSizeFactor : 0.25) * UsedAlpha;
+                // (a finer try keeps the smallest size of the first: it is about the surface, and the tets inside grow with the third power)
+                r.MinSize = (MinSizeFactor > 0 ? MinSizeFactor : 0.25) * Math.Max(UsedAlpha, firstAlpha);
                 if (workLimit < double.PositiveInfinity) r.TrialsPerSizeSplit = MaxTrialInsertionsPerWrapVertex;   // a point inserted for the size counts like a wrap vertex
             }
             TetStatus st = r.Run();

@@ -80,7 +80,7 @@ namespace MetamorphicBugHunt
                     Program.Report(S, c + " | the gap mesh is the same clean solid", !g.IsCompact && Checks.Solid(g) == "" && Checks.Volume(g) == Checks.Volume(m) ? "" : "the helper is wrong");
                     var wa = new MeshAlphaWrap(new DMesh3(m)); wa.Compute(); var wb = new MeshAlphaWrap(g); wb.Compute();
                     Program.Report(S, c + " | MeshAlphaWrap", wa.Status == MeshAlphaWrap.WrapStatus.Success && wa.Status == wb.Status ? BooleanStage.SameBits(wa.Result, wb.Result, 1) : $"{wa.Status} vs {wb.Status}");
-                    var ta = new MeshTetrahedralization(new DMesh3(m)) { MaxVolumeError = 0, RelativeAlpha = 20 }; ta.Compute(); var tb = new MeshTetrahedralization(g) { MaxVolumeError = 0, RelativeAlpha = 20 }; tb.Compute();
+                    var ta = new MeshTetrahedralization(new DMesh3(m)) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = 20 }; ta.Compute(); var tb = new MeshTetrahedralization(g) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = 20 }; tb.Compute();
                     Program.Report(S, c + " | MeshTetrahedralization", ta.Status == tb.Status && tb.Result != null && ta.Result.Tets.Count == tb.Result.Tets.Count && ta.Result.Vertices.SequenceEqual(tb.Result.Vertices) ? "" : $"{ta.Status} vs {tb.Status}, or other tets");
                     var qa = new QuadRemesher(new DMesh3(m)) { TargetEdgeLength = 0.25 }; qa.Compute(); var qb = new QuadRemesher(g) { TargetEdgeLength = 0.25 }; qb.Compute();
                     // (the tube of 80 triangles is too coarse for the remesher: NoFaces for both, nothing to compare)
@@ -140,8 +140,8 @@ namespace MetamorphicBugHunt
             DMesh3 sphere = Shapes.Sphere(new Vector3d(0.1, 0.2, 0.3), 1, 6), fine = Shapes.Sphere(Vector3d.Zero, 1, 12), tube = Wrap2Stage.Tube(10, 1, 0.5, 0.4);
             var w0 = new MeshAlphaWrap(new DMesh3(sphere)); w0.Compute();
             yield return ("MeshAlphaWrap", s => { var w = new MeshAlphaWrap(Shapes.Map(sphere, p => p * s)); w.Compute(); return w.Status != MeshAlphaWrap.WrapStatus.Success ? "status " + w.Status : BooleanStage.SameBits(w0.Result, w.Result, s) == "" ? "exact" : "another result"; }, "status");
-            var t0 = new MeshTetrahedralization(new DMesh3(sphere)) { MaxVolumeError = 0, RelativeAlpha = 20 }; t0.Compute();
-            yield return ("MeshTetrahedralization", s => { var t = new MeshTetrahedralization(Shapes.Map(sphere, p => p * s)) { MaxVolumeError = 0, RelativeAlpha = 20 }; t.Compute(); return t.Status != MeshTetrahedralization.TetStatus.Success ? "status " + t.Status : t.Result.Vertices.Select(p => p / s).SequenceEqual(t0.Result.Vertices) ? "exact" : "another result"; }, "status");
+            var t0 = new MeshTetrahedralization(new DMesh3(sphere)) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = 20 }; t0.Compute();
+            yield return ("MeshTetrahedralization", s => { var t = new MeshTetrahedralization(Shapes.Map(sphere, p => p * s)) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = 20 }; t.Compute(); return t.Status != MeshTetrahedralization.TetStatus.Success ? "status " + t.Status : t.Result.Vertices.Select(p => p / s).SequenceEqual(t0.Result.Vertices) ? "exact" : "another result"; }, "status");
             var pw0 = new PassageWrap(new DMesh3(tube)); pw0.Pins.Add(new PassagePin(new[] { new Vector3d(0, 0, -0.8), new Vector3d(0, 0, 0.8) }, 0.2)); pw0.Compute();
             yield return ("PassageWrap", s => { var p = new PassageWrap(Shapes.Map(tube, q => q * s)); p.Pins.Add(new PassagePin(new[] { new Vector3d(0, 0, -0.8) * s, new Vector3d(0, 0, 0.8) * s }, 0.2 * s)); p.Compute(); return p.Status != PassageWrap.PassageStatus.Success ? "status " + p.Status : BooleanStage.SameBits(pw0.Result, p.Result, s) == "" ? "exact" : "another result"; }, "status");
             var q0 = new QuadRemesher(new DMesh3(fine)) { TargetEdgeLength = 0.2 }; q0.Compute();

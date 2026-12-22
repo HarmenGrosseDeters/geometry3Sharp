@@ -325,7 +325,7 @@ static class Stuffing
             if (Environment.GetEnvironmentVariable("G3_STUFF_OURS") != "0")
                 foreach (double crease in new[] { 0.0, 30 }) {
                     var sw = Stopwatch.StartNew();
-                    var tm = new MeshTetrahedralization(input) { MaxVolumeError = 0, CreaseAngleDegrees = crease };
+                    var tm = new MeshTetrahedralization(input) { MaxVolumeError = 0, RequireSameTopology = false, CreaseAngleDegrees = crease };
                     tm.Compute();
                     if (tm.Result == null) { Console.WriteLine("ours,crease=" + crease.ToString(Inv) + "," + kv.Key + "," + tm.Status); continue; }
                     row("ours", "crease=" + crease.ToString(Inv), tm.Result, sw.Elapsed.TotalSeconds,
