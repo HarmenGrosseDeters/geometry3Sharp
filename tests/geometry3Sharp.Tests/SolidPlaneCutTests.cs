@@ -208,6 +208,11 @@ namespace geometry3Sharp.Tests
             }
             foreach (double at in new[] { 1e13, 1e15 })
                 AssertRefused(CutStatus.Failed, Box(at, at, at, at + 1, at + 1, at + 1), new Vector3d(at, at, at + 0.5), Vector3d.AxisZ);
+            // the same for a solid with a component that the orientation rule flags: a hollow where two plates overlap
+            DMesh3 Plates(double at) => Join(Box(at, at, at, at + 4, at + 4, at + 0.01), Box(at + 1, at + 1, at, at + 5, at + 5, at + 0.01),
+                Inward(Box(at + 2, at + 2, at + 0.0025, at + 3, at + 3, at + 0.005)));
+            AssertVolumes(0.115, 0.115, Cut(Plates(0), new Vector3d(2.5, 0, 0), Vector3d.AxisX));
+            AssertRefused(CutStatus.Failed, Plates(1e13), new Vector3d(1e13 + 2.5, 1e13, 1e13), Vector3d.AxisX);
         }
 
         [Fact]
@@ -267,6 +272,7 @@ namespace geometry3Sharp.Tests
                     }
                     ++right;
                     Assert.Equal(13, Volume(cut.Kept), 6);
+                    CheckHalf(cut.Kept, cut.KeptKind, center, shift, body);
                     if (computeRemoved)
                         AssertVolumes(13, 12, cut);
                 }

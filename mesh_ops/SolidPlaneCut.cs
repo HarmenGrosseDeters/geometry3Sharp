@@ -141,10 +141,15 @@ namespace gs
                 return fail(CutStatus.InvalidInput, "the plane origin is too far from the mesh to place the plane: give a point of the plane near the mesh");
             double rounding = coordinate_rounding(bounds), thickness = mean_thickness(bounds);
             // a component that faces the wrong way for its nesting: only the exact way decides then. It sees the whole mesh, also for one half, and refuses
-            // it if it is inside-out (the volumes may cancel, so the thickness says nothing)
+            // it if it is inside-out
             bool misoriented = MeshPostRepairCleanup.OrientationFlips(Mesh, null).Count > 0;
-            if (!misoriented && !(thickness >= MinThickness * bounds.DiagonalLength && rounding <= 1e-3 * thickness))
+            if (!(thickness >= MinThickness * bounds.DiagonalLength && rounding <= 1e-3 * thickness)) {
+                // (the volumes of an inside-out mesh may cancel: then that is the reason)
+                HalfKind kind;
+                if (misoriented && exact_half(n, bounds, out kind) == null && Status == CutStatus.InconsistentOrientation)
+                    return false;
                 return fail(CutStatus.Failed, "the solid is too thin for its size, or for its distance from the origin of the coordinates");
+            }
 
             DMesh3 kept = null, removed = null;
             // (MeshPlaneCut takes every vertex within 16 roundings as on the plane)
