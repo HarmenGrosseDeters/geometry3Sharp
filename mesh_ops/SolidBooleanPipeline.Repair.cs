@@ -115,7 +115,7 @@ namespace gs
         /// <summary>
         /// MeshAutoRepair orients every component outward, so the wall of a hollow space becomes a second solid inside the first and the space is filled (nonzero rule). This turns components back
         /// so that the winding number is the absolute value of the one of the input as given: the same solid by the nonzero rule, and never negative. Which way a component runs in the input is
-        /// taken from its triangles that the repair kept, by position and area; one without such triangles stays outward and does not count for those inside it. Only components that enclose
+        /// taken from its triangles that the repair kept, by position and area; one without such triangles stays outward and does not count for those inside it. A component is turned only if more than 3/4 of its area is kept. Only components that enclose
         /// another one count for it, not those that cross it. Returns the number of components turned
         /// </summary>
         internal static int TurnCavitiesBack(DMesh3 given, DMesh3 repaired)
@@ -133,9 +133,12 @@ namespace gs
             }
             int count = parts.Count;
             var way = new double[count];
+            var may = new bool[count];      // a hollow space of the input: a component that encloses something, mostly kept (the repair also closes loose triangles to slivers, and a flat piece stored two-sided is closed: none of these)
             var box = new AxisAlignedBox3d[count];
             for (int k = 0; k < count; ++k) {
                 box[k] = AxisAlignedBox3d.Empty;
+                double area = 0, volume = 0;
+                Vector3d origin = repaired.GetTriCentroid(parts[k].Indices[0]);
                 foreach (int t in parts[k].Indices) {
                     Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
                     repaired.GetTriVertices(t, ref a, ref b, ref c);
@@ -145,7 +148,10 @@ namespace gs
                     kept.TryGetValue(FromTheLeast(a, b, c), out int same);
                     kept.TryGetValue(FromTheLeast(a, c, b), out int turned);
                     way[k] += Math.Sign(same - turned) * repaired.GetTriArea(t);
+                    area += repaired.GetTriArea(t);
+                    volume += (a - origin).Dot((b - origin).Cross(c - origin));
                 }
+                may[k] = Math.Abs(way[k]) > 0.75 * area && volume > 1e-10 * area * Math.Sqrt(area);
             }
             if (Array.TrueForAll(way, w => w >= 0) || Array.TrueForAll(way, w => w <= 0))
                 return 0;
@@ -153,14 +159,14 @@ namespace gs
             var turn = new List<int>();
             for (int k = 0; k < count; ++k) {
                 int around = 0;     // the winding number of the input in front of component k
-                for (int j = 0; j < count && way[k] != 0; ++j) {
+                for (int j = 0; j < count && may[k]; ++j) {
                     if (j == k || way[j] == 0 || !box[j].Contains(box[k]))
                         continue;
                     if (trees[j] == null)
                         trees[j] = new DMeshAABBTree3(new DSubmesh3(repaired, parts[j].Indices).SubMesh, true);
                     around += Math.Sign(way[j]) * timesAround(trees[j], repaired, parts[k].Indices);
                 }
-                if (Math.Abs(around + Math.Sign(way[k])) < Math.Abs(around))
+                if (may[k] && Math.Abs(around + Math.Sign(way[k])) < Math.Abs(around))
                     turn.Add(k);
             }
             foreach (int k in turn)
