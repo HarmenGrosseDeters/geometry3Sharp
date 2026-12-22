@@ -98,6 +98,11 @@ def summary(rows):
             slow = [k for (k, n), r in by.items() if n == arm and by.get((k, "master"), {}).get("ok") and "error" in r and k not in CANARIES]
             more = [k for (k, n), r in by.items() if n == arm and r.get("ok") and len(filled(r)) > len(filled(by.get((k, "master"), {}))) and by.get((k, "master"), {}).get("ok")]
             out.append(f"success on master, not here: {len(lost)} {sorted(lost, key=int)[:30]}")
+            for k in sorted(lost, key=int):
+                r = by[(k, arm)]
+                out.append(f"  {k}: {r.get('reason', '')}")
+                out += [f"    {s['cls']}: thickness {s['thickRel']:.2g} of the model, filled {s['filled']}, crosses {s['crossings']} other triangles of the file"
+                        for s in r.get("shells", []) if s["cls"] in STORED_HOLLOW and s.get("thickRel") is not None]
             out.append(f"success on master, no answer here (timeout or error): {len(slow)} {sorted(slow, key=int)[:30]}")
             other = [k for (k, n), r in by.items() if n == arm and "result" in r and "result" in by.get((k, "master"), {}) and r["result"] != by[(k, "master")]["result"] and k not in CANARIES]
             outside = [k for k in other if not any(s["cls"] in STORED_HOLLOW for s in by[(k, "master")].get("shells", []))]

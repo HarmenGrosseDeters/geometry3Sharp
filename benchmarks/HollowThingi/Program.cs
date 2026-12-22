@@ -115,15 +115,46 @@ static class J {
     // why a shell is not judged: it has no volume (doubled triangles), its inside is not what its class says in the file
     // (eg another part fills it), or no sample point was found
     public static string Unjudged(Shell s) => Math.Abs(s.Volume) <= 1e-12*Math.Pow(s.Box.DiagonalLength, 3) ? "flat" : s.Rejected > 0 ? "filled-by-another-part" : "no-point";
+    // the average thickness of the space a shell bounds (2 volume / area): a gap at rounding level has almost none
+    static double Thickness(Shell s, List<Vector3d[]> soup) {
+        double area = s.Tris.Sum(i => (soup[i][1]-soup[i][0]).Cross(soup[i][2]-soup[i][0]).Length/2);
+        return area > 0 ? 2*Math.Abs(s.Volume)/area : 0;
+    }
+    // how many triangles of the rest of the file an edge of the shell passes through, or whose edge passes through the shell (inner points
+    // only, so surfaces that touch at an edge or corner do not count); -1: too large to test
+    static int Crossings(Shell s, List<Vector3d[]> soup) {
+        if ((long)s.Tris.Count*soup.Count > 400000000L) return -1;
+        var own = new HashSet<int>(s.Tris);
+        Func<Vector3d[],AxisAlignedBox3d> box = t => { var b = new AxisAlignedBox3d(t[0]); b.Contain(t[1]); b.Contain(t[2]); return b; };
+        var st = s.Tris.Select(i=>(t: soup[i], b: box(soup[i]))).ToList();
+        int n = 0;
+        for (int i=0;i<soup.Count;i++) {
+            if (own.Contains(i)) continue;
+            var o = soup[i]; var b = box(o);
+            if (b.Intersects(s.Box) && st.Any(x => x.b.Intersects(b) && (Pierces(x.t,o) || Pierces(o,x.t)))) n++;
+        }
+        return n;
+    }
+    static bool Pierces(Vector3d[] a, Vector3d[] t) {
+        for (int j=0;j<3;j++) {
+            Vector3d o=a[j], d=a[(j+1)%3]-o, e1=t[1]-t[0], e2=t[2]-t[0], p=d.Cross(e2); double det=e1.Dot(p); if (det==0) continue;
+            Vector3d v=o-t[0]; double u=v.Dot(p)/det; Vector3d q=v.Cross(e1); double w=d.Dot(q)/det, h=e2.Dot(q)/det;
+            const double e=1e-9; if (u>e && w>e && u+w<1-e && h>e && h<1-e) return true;
+        }
+        return false;
+    }
     // per judged shell (MinPoints or more): is more than half of its points solid in the result? A result means its nonzero winding number
-    public static List<object> Judge(List<Shell> inner, DMesh3 res, double diagonal) {
+    public static List<object> Judge(List<Shell> inner, DMesh3 res, double diagonal, List<Vector3d[]> file = null, bool ok = true) {
         var soup = Soup(res);
         var rows = new List<object>();
         foreach (var s in inner) {
             if (s.Points.Count < MinPoints) continue;
             int solid = s.Points.Count(p=>Math.Abs(Winding(p,soup))>0.5);
             rows.Add(new { cls = s.Class, points = s.Points.Count, solid, filled = solid > s.Points.Count/2,
-                boxRel = s.Box.DiagonalLength/diagonal, volRel = Math.Abs(s.Volume/s.Parent.Volume), tris = s.Tris.Count });
+                boxRel = s.Box.DiagonalLength/diagonal, volRel = Math.Abs(s.Volume/s.Parent.Volume), tris = s.Tris.Count,
+                thickRel = file == null ? (double?)null : Thickness(s, file)/diagonal,
+                // (only where the case has to be explained: filled, or the call refused)
+                crossings = file != null && (!ok || solid > s.Points.Count/2) ? Crossings(s, file) : (int?)null });
         }
         return rows;
     }
@@ -153,7 +184,7 @@ class Program {
         foreach (var n in new[]{"HollowSpacesFilled","UnclearShellsFilled"}) { var v = Get(r, n); if (v != null) row[n] = v; }
         if (r.Mesh != null) { row["result"] = Digest(r.Mesh); row["volume"] = MeshMeasurements.VolumeArea(r.Mesh, r.Mesh.TriangleIndices(), r.Mesh.GetVertex).x; }
         if (r.ResultPath != MeshRobustRepair.ResultPaths.None && r.Mesh != null && r.Mesh.TriangleCount > 0)
-            row["shells"] = J.Judge(inner, r.Mesh, m.GetBounds().DiagonalLength);
+            row["shells"] = J.Judge(inner, r.Mesh, m.GetBounds().DiagonalLength, J.Soup(J.Weld(m)), (bool)row["ok"]);
         return row;
     }
     // a digest of the result (coordinates bit for bit and triangles in order): does an arm change a result at all?
