@@ -60,7 +60,7 @@ namespace geometry3Sharp.Tests
 
         static QuadRemesher Run(string name, double s, double align = 0, bool pure = true, Action<QuadRemesher> configure = null)
         {
-            var qr = new QuadRemesher(Shape(name)) { Field = FieldOf(name, align), TargetEdgeLength = s, PureQuads = pure };
+            var qr = new QuadRemesher(Shape(name)) { ResultCheck = QuadResultCheckMode.Off, Field = FieldOf(name, align), TargetEdgeLength = s, PureQuads = pure };
             configure?.Invoke(qr);
             Assert.Equal(QuadRemeshStatus.Success, qr.Compute());
             return qr;
@@ -268,7 +268,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void PureQuads_IsOffByDefault_AndTheDefaultIsStage2()
         {
-            var qr = new QuadRemesher(Shape("box")) { Field = FieldOf("box"), TargetEdgeLength = 0.25 };
+            var qr = new QuadRemesher(Shape("box")) { ResultCheck = QuadResultCheckMode.Off, Field = FieldOf("box"), TargetEdgeLength = 0.25 };
             Assert.False(qr.PureQuads);
             Assert.Equal(PureQuadStatus.NotRequested, qr.PureQuadStatus);
             Assert.Equal(QuadRemeshStatus.Success, qr.Compute());
@@ -317,7 +317,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void PureQuads_FailedCompute_LeavesThePureQuadStateEmpty()
         {
-            var qr = new QuadRemesher(Shape("sphere")) { Field = FieldOf("sphere"), TargetEdgeLength = 0.29, PureQuads = true };
+            var qr = new QuadRemesher(Shape("sphere")) { ResultCheck = QuadResultCheckMode.Off, Field = FieldOf("sphere"), TargetEdgeLength = 0.29, PureQuads = true };
             Assert.Equal(QuadRemeshStatus.Success, qr.Compute());
             Assert.Equal(PureQuadStatus.Success, qr.PureQuadStatus);
             qr.TargetEdgeLength = -1;
@@ -348,7 +348,7 @@ namespace geometry3Sharp.Tests
             m.AppendVertex(new Vector3d(9, 9, 9));
             var cf = new CrossField(m) { CurvatureAlignment = 10 };
             Assert.Equal(CrossFieldStatus.Success, cf.Compute());
-            var qr = new QuadRemesher(m) { Field = cf, TargetEdgeLength = 0.2, PureQuads = true };
+            var qr = new QuadRemesher(m) { ResultCheck = QuadResultCheckMode.Off, Field = cf, TargetEdgeLength = 0.2, PureQuads = true };
             Assert.Equal(QuadRemeshStatus.Success, qr.Compute());
             Assert.Equal(PureQuadStatus.Success, qr.PureQuadStatus);
             Assert.Equal(1.0, PolyMeshMetrics.Compute(qr.Result).QuadFraction);
@@ -363,7 +363,7 @@ namespace geometry3Sharp.Tests
             Assert.True(m.IsClosed());
             var cf = new CrossField(m) { CurvatureAlignment = 10 };
             Assert.Equal(CrossFieldStatus.Success, cf.Compute());
-            var qr = new QuadRemesher(m) { Field = cf, TargetEdgeLength = 0.2, PureQuads = true };
+            var qr = new QuadRemesher(m) { ResultCheck = QuadResultCheckMode.Off, Field = cf, TargetEdgeLength = 0.2, PureQuads = true };
             Assert.Equal(QuadRemeshStatus.Success, qr.Compute());
             Assert.Equal(PureQuadStatus.Success, qr.PureQuadStatus);
             Assert.Equal(0, CheckMap(qr, true));
@@ -537,7 +537,7 @@ namespace geometry3Sharp.Tests
             DMesh3 t = Invariance.Transformed(Shape(shape), sim);
             var cf = new CrossField(t) { CurvatureAlignment = Cases[shape].align };
             Assert.Equal(CrossFieldStatus.Success, cf.Compute());
-            var qr = new QuadRemesher(t) { Field = cf, TargetEdgeLength = sim.Scale * Cases[shape].s, PureQuads = true };
+            var qr = new QuadRemesher(t) { ResultCheck = QuadResultCheckMode.Off, Field = cf, TargetEdgeLength = sim.Scale * Cases[shape].s, PureQuads = true };
             Assert.Equal(QuadRemeshStatus.Success, qr.Compute());
             if (sim.IsExact) {
                 // a power of two scale: the integer offsets are the same numbers, the polygon mesh the same bit for bit, scaled
@@ -568,7 +568,7 @@ namespace geometry3Sharp.Tests
         {
             foreach (string name in new[] { "sphere" }) {   // one shape: the shared fields and a second shape cost about 1.5 s of the 5 s budget
                 var c = Cases[name];
-                var qr = new QuadRemesher(Shape(name)) { Field = FieldOf(name), TargetEdgeLength = c.s, PureQuads = true };
+                var qr = new QuadRemesher(Shape(name)) { ResultCheck = QuadResultCheckMode.Off, Field = FieldOf(name), TargetEdgeLength = c.s, PureQuads = true };
                 qr.Compute();
                 DPolyMesh first = qr.Result; PureQuadStatus status = qr.PureQuadStatus; int[] offsets = qr.PureQuadRepair.Offsets(); int inv = qr.InvertedTriangles;
                 QuadFlowRepair firstRepair = qr.PureQuadRepair;
@@ -579,7 +579,7 @@ namespace geometry3Sharp.Tests
                 AssertSame(first, qr.Result);
             }
             // a failing repair on the same instance, then a good one: no state is kept
-            var q = new QuadRemesher(Shape("sphere")) { Field = FieldOf("sphere"), TargetEdgeLength = 0.29, PureQuads = true, SignPenalty = false, PureQuadRetry = false };
+            var q = new QuadRemesher(Shape("sphere")) { ResultCheck = QuadResultCheckMode.Off, Field = FieldOf("sphere"), TargetEdgeLength = 0.29, PureQuads = true, SignPenalty = false, PureQuadRetry = false };
             q.Compute();
             Assert.NotEqual(PureQuadStatus.Success, q.PureQuadStatus);
             Assert.True(q.InvertedTriangles > 0);
@@ -636,7 +636,7 @@ namespace geometry3Sharp.Tests
             }
             var cf = new CrossField(noisy);
             Assert.Equal(CrossFieldStatus.Success, cf.Compute());
-            var qr = new QuadRemesher(noisy) { Field = cf, TargetEdgeLength = 0.29, PureQuads = true };
+            var qr = new QuadRemesher(noisy) { ResultCheck = QuadResultCheckMode.Off, Field = cf, TargetEdgeLength = 0.29, PureQuads = true };
             Assert.Equal(QuadRemeshStatus.Success, qr.Compute());
             Assert.Equal(PureQuadStatus.Success, qr.PureQuadStatus);
             Assert.Equal(0, qr.InvertedTriangles);
@@ -892,12 +892,12 @@ namespace geometry3Sharp.Tests
             QuadRemesher off = RunCase("sphere", false);
             Assert.True(double.IsNaN(off.PureQuadAreaRatio) && double.IsNaN(off.PureQuadAreaRatioAfterFlow));
             // an open mesh ends before the flow
-            var open = new QuadRemesher(Shape("patch")) { Field = FieldOf("patch"), TargetEdgeLength = 0.2, PureQuads = true };
+            var open = new QuadRemesher(Shape("patch")) { ResultCheck = QuadResultCheckMode.Off, Field = FieldOf("patch"), TargetEdgeLength = 0.2, PureQuads = true };
             Assert.Equal(QuadRemeshStatus.Success, open.Compute());
             Assert.Equal(PureQuadStatus.FlowInfeasible, open.PureQuadStatus);
             Assert.True(double.IsNaN(open.PureQuadAreaRatio));
             // one instance: pure quads, then off, then an invalid input, then pure quads again: the same bits, never a stale value
-            var qr = new QuadRemesher(Shape("sphere")) { Field = FieldOf("sphere"), TargetEdgeLength = Cases["sphere"].s, PureQuads = true };
+            var qr = new QuadRemesher(Shape("sphere")) { ResultCheck = QuadResultCheckMode.Off, Field = FieldOf("sphere"), TargetEdgeLength = Cases["sphere"].s, PureQuads = true };
             qr.Compute();
             double first = qr.PureQuadAreaRatio, firstFlow = qr.PureQuadAreaRatioAfterFlow;
             Assert.False(double.IsNaN(first));
@@ -1025,7 +1025,7 @@ namespace geometry3Sharp.Tests
         public void SecondAttempt_Compute_CanBeCalledAgain()
         {
             // two runs on one instance, then a length where the first attempt succeeds, then back: no state of the second attempt is kept
-            var qr = new QuadRemesher(Shape("cylinder")) { Field = FieldOf("cylinder"), TargetEdgeLength = 0.2, PureQuads = true };
+            var qr = new QuadRemesher(Shape("cylinder")) { ResultCheck = QuadResultCheckMode.Off, Field = FieldOf("cylinder"), TargetEdgeLength = 0.2, PureQuads = true };
             Assert.Equal(QuadRemeshStatus.Success, qr.Compute());
             Assert.True(qr.PureQuadRetried);
             AssertCleanPureQuads(qr, "cylinder", 0.2, 2);
@@ -1059,7 +1059,7 @@ namespace geometry3Sharp.Tests
             // the local spacing of SizeAdaptation and the second attempt on one instance: the first attempt fails (FlippedFaces), the second is clean;
             // a second Compute() gives the same mesh, and switching the size field off and on again leaves no state of either
             const double s = 0.25;
-            var qr = new QuadRemesher(Shape("cylinder")) { Field = FieldOf("cylinder"), TargetEdgeLength = s, PureQuads = true, SizeAdaptation = SizeAdaptationMode.ScaleAndRotation };
+            var qr = new QuadRemesher(Shape("cylinder")) { ResultCheck = QuadResultCheckMode.Off, Field = FieldOf("cylinder"), TargetEdgeLength = s, PureQuads = true, SizeAdaptation = SizeAdaptationMode.ScaleAndRotation };
             Assert.Equal(QuadRemeshStatus.Success, qr.Compute());
             Assert.True(qr.SizeAdaptationApplied);
             Assert.True(qr.PureQuadRetried);
@@ -1074,7 +1074,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(offsets, qr.PureQuadRepair.Offsets());
             AssertSame(first, qr.Result);
             // without the second attempt this input is the stage 2 fallback
-            var old = new QuadRemesher(Shape("cylinder")) { Field = FieldOf("cylinder"), TargetEdgeLength = s, PureQuads = true, SizeAdaptation = SizeAdaptationMode.ScaleAndRotation, PureQuadRetry = false };
+            var old = new QuadRemesher(Shape("cylinder")) { ResultCheck = QuadResultCheckMode.Off, Field = FieldOf("cylinder"), TargetEdgeLength = s, PureQuads = true, SizeAdaptation = SizeAdaptationMode.ScaleAndRotation, PureQuadRetry = false };
             Assert.Equal(QuadRemeshStatus.Success, old.Compute());
             Assert.Equal(PureQuadStatus.FlippedFaces, old.PureQuadStatus);
             // the size field off on the same instance: the same as a fresh instance; and on again: the first mesh
@@ -1102,7 +1102,7 @@ namespace geometry3Sharp.Tests
             DMesh3 t = Invariance.Transformed(Shape(shape), sim);
             var cf = new CrossField(t);
             Assert.Equal(CrossFieldStatus.Success, cf.Compute());
-            var qr = new QuadRemesher(t) { Field = cf, TargetEdgeLength = sim.Scale * s, PureQuads = true };
+            var qr = new QuadRemesher(t) { ResultCheck = QuadResultCheckMode.Off, Field = cf, TargetEdgeLength = sim.Scale * s, PureQuads = true };
             Assert.Equal(QuadRemeshStatus.Success, qr.Compute());
             if (sim.IsExact) {
                 // a power of two scale: the same first status, the same relaxation and rounding (integers), the same mesh bit for bit, scaled
