@@ -170,8 +170,16 @@ namespace g3
         /// above 0: DegenerateArea is relative to this diagonal instead of that of the mesh as it is when Apply starts (the mesh is a part of something larger, and is judged as that)
         /// </summary>
         internal double DegenerateAreaDiagonal = 0;
-        // DegenerateArea with that in it, for the diagonals of component_scales
+        // DegenerateArea with that in it, for the diagonals of component_scales; set at the start of apply
         double relativeDegenerateArea = 1e-12;
+        double relative_degenerate_area()
+        {
+            double diagonal = DegenerateAreaDiagonal > 0 ? triangle_bounds().DiagonalLength : 0;
+            if (!(diagonal > 0))
+                return DegenerateArea;
+            double sizes = DegenerateAreaDiagonal / diagonal;
+            return DegenerateArea * (sizes * sizes);
+        }
         /// <summary>
         /// longest edge contracted and farthest vertex move, relative to the diagonal of the largest connected component
         /// (see DegenerateArea); also the bound on how far the surface moves in all edits together (see the class comment,
@@ -1096,13 +1104,7 @@ namespace g3
             // (about the centre of the box of the triangles at the start: the sum over the triangles cancels far from the origin
             // otherwise, and the difference of the two volumes is what the caller reads; with coordinates that are not finite the
             // volumes are not either. The volume after is that of the mesh as Apply leaves it, also where a check throws)
-            AxisAlignedBox3d bounds = triangle_bounds();
-            Vector3d centre = bounds.Center;
-            relativeDegenerateArea = DegenerateArea;
-            if (DegenerateAreaDiagonal > 0 && bounds.DiagonalLength > 0) {
-                double sizes = DegenerateAreaDiagonal / bounds.DiagonalLength;
-                relativeDegenerateArea *= sizes * sizes;
-            }
+            Vector3d centre = triangle_bounds().Center;
             VolumeBefore = signed_volume(centre);
             ComponentsBefore = null;
             ComponentOfVertexBefore = null;
@@ -1194,6 +1196,7 @@ namespace g3
             FastFlaggedInvertedCalls = 0;
             RemovedComponentInfos = new List<RemovedComponentInfo>();
             RemovedResolvable = 0;
+            relativeDegenerateArea = relative_degenerate_area();
             MeasuredBefore = -1;
             beforeOfVertex = null;
             befores = null;
