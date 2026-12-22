@@ -206,6 +206,23 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void GetCurvature_StationaryPointAtTheOrigin_IsZero()
+        {
+            // the straight line (t - c)^3 v: both derivatives vanish at t = c, where the curve is at the origin
+            double c = 0.8907294880555615, d = 1 - c;
+            var v = new Vector2d(0.09288776, -2.44787782);
+            var curve = new BezierCurve2(3, new[] { -c * c * c * v, c * c * d * v, -c * d * d * v, d * d * d * v });
+            Assert.Equal(0, curve.GetCurvature(c));
+        }
+
+        [Fact]
+        public void ResampleSharpTurns_ClosedSquare_TreatsTheFirstCornerLikeTheOthers()
+        {
+            var v = new[] { Vector3d.Zero, new Vector3d(1, 0, 0), new Vector3d(1, 1, 0), new Vector3d(0, 1, 0) };
+            Assert.Equal(12, new DCurve3(v, true).ResampleSharpTurns().VertexCount);
+        }
+
+        [Fact]
         public void GetCurvature_UnderflowingSpeed_IsFinite()
         {
             var curve = new BezierCurve2(2, new[] { Vector2d.Zero, new Vector2d(1e-110, 0), new Vector2d(2e-110, 0) });
