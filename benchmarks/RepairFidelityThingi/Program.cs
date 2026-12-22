@@ -131,6 +131,7 @@ static class Program
             row["phases_ms"] = total;
             row["result_iou_ms"] = repair.PhaseMilliseconds.TryGetValue("result_iou", out long iouMs) ? iouMs : 0;
             row["lost_area_ms"] = repair.PhaseMilliseconds.TryGetValue("lost_area", out long lostMs) ? lostMs : 0;
+            Measure(row, mesh, result, diag, budget);
             Emit(row, string.IsNullOrEmpty(notClean) ? "clean" : "not clean");
         } catch (Exception e) {
             row["error"] = Head(e.GetType().Name + ": " + e.Message);
