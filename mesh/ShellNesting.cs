@@ -49,27 +49,59 @@ namespace g3
                     }
                 }
             }
-            if (any_contained(bounds, mesh.TriangleCount)) {
-                var rays = new RayCrossings(mesh, shells);
-                for (int a = 0; a < shells.Count; ++a)
-                    foreach (int b in rays.Around(result.point_of(mesh, a, shells[a]), a))
-                        result.inside.Add(new Index2i(a, b));
+            foreach (KeyValuePair<int, List<int>> outer in boxes_inside(bounds)) {
+                var shell = new RayCrossings(mesh, shells[outer.Key]);
+                foreach (int a in outer.Value)
+                    if (shell.Winding(result.point_of(mesh, a, shells[a])) != 0)
+                        result.inside.Add(new Index2i(a, outer.Key));
             }
             for (int v = 0; v < result.partOfVertex.Length; ++v)
                 result.partOfVertex[v] = Math.Max(result.partOfVertex[v], -1);
             return result;
         }
 
-        // some box lies in another one (else no part is inside another). With many parts true without a look: the pairs would cost more than the rays
-        static bool any_contained(AxisAlignedBox3d[] bounds, int triangles)
+        // per box that has others in it: those (only they can be inside that part). A sweep along the axis where the fewest boxes overlap, so parts in a
+        // row, a plate or a grid cost far less than all pairs
+        static SortedDictionary<int, List<int>> boxes_inside(AxisAlignedBox3d[] bounds)
         {
-            if ((long)bounds.Length * bounds.Length > triangles)
-                return true;
-            for (int a = 0; a < bounds.Length; ++a)
-                for (int b = 0; b < bounds.Length; ++b)
-                    if (a != b && contains(ref bounds[b], ref bounds[a]))
-                        return true;
-            return false;
+            int n = bounds.Length, axis = 0;
+            long fewest = long.MaxValue;
+            int[] order = null;
+            for (int k = 0; k < 3; ++k) {
+                var starts = new double[n]; var ends = new double[n]; var ids = new int[n];
+                for (int i = 0; i < n; ++i) { starts[i] = bounds[i].Min[k]; ends[i] = bounds[i].Max[k]; ids[i] = i; }
+                Array.Sort(starts, ids);
+                Array.Sort(ends);
+                long overlaps = 0;
+                for (int i = 0, ended = 0; i < n; ++i) {
+                    while (ended < n && ends[ended] < starts[i]) ended++;
+                    overlaps += i - ended;
+                }
+                if (overlaps < fewest) { fewest = overlaps; axis = k; order = ids; }
+            }
+            var found = new SortedDictionary<int, List<int>>();
+            void add(int outer, int inner) {
+                if (contains(ref bounds[outer], ref bounds[inner]) == false) return;
+                if (found.TryGetValue(outer, out List<int> list) == false)
+                    found[outer] = list = new List<int>();
+                list.Add(inner);
+            }
+            var open = new List<int>();
+            foreach (int i in order) {
+                double start = bounds[i].Min[axis];
+                int kept = 0;
+                for (int k = 0; k < open.Count; ++k) {
+                    int o = open[k];
+                    if (bounds[o].Max[axis] >= start) {
+                        open[kept++] = o;
+                        add(o, i);
+                        add(i, o);      // (boxes that start at the same place)
+                    }
+                }
+                open.RemoveRange(kept, open.Count - kept);
+                open.Add(i);
+            }
+            return found;
         }
 
         // a point of component a that is on no other one. Without crossings any of them decides, but parts can touch at a vertex id they share, where the
@@ -86,63 +118,52 @@ namespace g3
         }
 
         /// <summary>
-        /// The components with a nonzero winding number around a point: the signed crossings of the ray from it in +x, counted per component in one
-        /// traversal of a box tree of the whole mesh, so the cost does not grow with the size of the components. The signs are exact; a ray
-        /// through an edge or a vertex counts as the one from a point moved by (0, e, e^2) with e > 0 as small as needed.
+        /// The winding number of one component around points: the signed crossings of the ray from the point in +x, from a box tree of the component. The
+        /// signs are exact; a ray through an edge or a vertex counts as the one from a point moved by (0, e, e^2) with e > 0 as small as needed.
         /// </summary>
         sealed class RayCrossings
         {
-            readonly DMesh3 mesh;
-            readonly int[] partOfTriangle;
+            readonly DMesh3 shell;
             readonly DMeshAABBTree3 tree;
             readonly DMeshAABBTree3.TreeTraversal traversal;
-            readonly Dictionary<int, int> winding = new Dictionary<int, int>();
             Vector3d p;
-            int self;
+            int winding;
 
-            public RayCrossings(DMesh3 mesh, List<int[]> shells)
+            public RayCrossings(DMesh3 mesh, int[] triangles)
             {
-                this.mesh = mesh;
-                partOfTriangle = new int[mesh.MaxTriangleID];
-                for (int t = 0; t < partOfTriangle.Length; ++t)
-                    partOfTriangle[t] = -1;
-                for (int i = 0; i < shells.Count; ++i)
-                    foreach (int t in shells[i])
-                        partOfTriangle[t] = i;
-                tree = new DMeshAABBTree3(mesh, true);
+                shell = new DMesh3();
+                var ids = new Dictionary<int, int>();
+                int id(int v) { if (ids.TryGetValue(v, out int w) == false) ids[v] = w = shell.AppendVertex(mesh.GetVertex(v)); return w; }
+                foreach (int t in triangles) {
+                    Index3i v = mesh.GetTriangle(t);
+                    shell.AppendTriangle(id(v.a), id(v.b), id(v.c));
+                }
+                tree = new DMeshAABBTree3(shell, true);
                 traversal = new DMeshAABBTree3.TreeTraversal {
                     NextBoxDF = (b, depth) => b.Max.x >= p.x && b.Min.y <= p.y && b.Max.y >= p.y && b.Min.z <= p.z && b.Max.z >= p.z,
                     NextTriangleF = count
                 };
             }
 
-            /// <summary> the components other than self around q (a point on none of them) </summary>
-            public IEnumerable<int> Around(Vector3d q, int self)
+            /// <summary> the winding number of the component around q (a point that is not on it) </summary>
+            public int Winding(Vector3d q)
             {
                 p = q;
-                this.self = self;
-                winding.Clear();
+                winding = 0;
                 tree.DoTraversal(traversal);
-                foreach (KeyValuePair<int, int> w in winding)
-                    if (w.Value != 0)
-                        yield return w.Key;
+                return winding;
             }
 
             void count(int t)
             {
-                int part = partOfTriangle[t];
-                if (part < 0 || part == self)
-                    return;
                 Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
-                mesh.GetTriVertices(t, ref a, ref b, ref c);
+                shell.GetTriVertices(t, ref a, ref b, ref c);
                 int s = side(ref a, ref b);
                 if (side(ref b, ref c) != s || side(ref c, ref a) != s)
                     return;
                 // (seen from +x the triangle turns by s, so its normal points to s x)
-                if (s * ExactPredicates.Orient3d(a, b, c, p) >= 0)
-                    return;
-                winding.TryGetValue(part, out int w);
-                winding[part] = w + s;
+                if (s * ExactPredicates.Orient3d(a, b, c, p) < 0)
+                    winding += s;
             }
 
             // the side of the edge u v in the yz plane on which the moved p lies (0 only for u and v at the same point there)

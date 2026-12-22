@@ -101,7 +101,7 @@ namespace geometry3Sharp.Tests
             foreach (int vid in input.VertexIndices().ToList())
                 input.SetVertex(vid, input.GetVertex(vid) * (1 + 0.6 * (random.NextDouble() - 0.5)));
             var mesh = new DMesh3(input);
-            var r = new Remesher(mesh) { SmoothSpeedT = 0.5 };
+            var r = new Remesher(mesh) { SmoothSpeedT = 0.5, SeparateSweeps = false };     // (the pinned number is from the old order)
             r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
             r.SetTargetEdgeLength(0.25);
             for (int k = 0; k < 12; ++k)

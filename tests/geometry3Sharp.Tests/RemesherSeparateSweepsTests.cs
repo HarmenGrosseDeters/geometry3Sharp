@@ -57,9 +57,16 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void DefaultIsOff()
+        public void DefaultIsOn_ExceptInTheUnmeasuredSubclasses()
         {
-            Assert.False(new Remesher(new DMesh3()).SeparateSweeps);
+            Assert.True(new Remesher(new DMesh3()).SeparateSweeps);
+            DMesh3 tube = Tube();
+            int[] region = tube.TriangleIndices().Take(20).ToArray();
+            Assert.False(new RemesherPro(tube).SeparateSweeps);
+            Assert.False(new RegionRemesher(tube, region).SeparateSweeps);
+            Assert.False(new RegionRemesher(tube, (System.Collections.Generic.IEnumerable<int>)region).SeparateSweeps);
+            tube.RemoveTriangle(0);
+            Assert.False(new EdgeLoopRemesher(tube, new MeshBoundaryLoops(tube).Loops[0]).SeparateSweeps);
         }
 
         // Guide claim: remeshing-and-deformation#remesher
