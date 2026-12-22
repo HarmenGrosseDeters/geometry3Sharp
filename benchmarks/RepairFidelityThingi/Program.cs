@@ -96,12 +96,8 @@ static class Program
             var inTree = new DMeshAABBTree3(mesh, true);
             string pid = row["id"].ToString();
             bool leaky = pid == "101952" || pid == "163739";
-            if (pid == "smoke") { BandProbe.SelfTest(row); Emit(row, "selftest"); return 0; }
-            // the setting of the model that jumped, only
             // how often does the size jump today: 3 settings, alpha and offset times (1 + e), off and guarded; counts and hashes only
-            foreach (var (nm, ra, ro) in new[] { ("a20", 20.0, 600.0), ("a100", 100.0, 1000.0), ("a300", 300.0, 3000.0) }) {
-                if (leaky || nm != (pid == "376260" ? "a100" : "a20")) continue;
-                var sets = new[] { new List<DMesh3>(), new List<DMesh3>() }; double ua = 0, uo = 0;
+            foreach (var (nm, ra, ro) in new[] { ("a20", 20.0, 600.0), ("a100", 100.0, 1000.0), ("a300", 300.0, 3000.0) })
                 foreach (int guard in new[] { 0, 1 }) {
                     int ei = 0;
                     foreach (double e in new[] { 0, 4.5e-16, 1e-9, 1e-6, 1e-3 }) {
@@ -114,15 +110,9 @@ static class Program
                         row[k + "tris"] = w.Result.TriangleCount; row[k + "hash"] = HashMesh(w.Result);
                         Shape(row, k, w.Result, inTree, w.UsedAlpha);
                         w.Counts.TryGetValue("pocket_cells", out long pk); row[k + "pocket"] = pk;
-                        w.Counts.TryGetValue("steiner_passage", out long sp); row[k + "hits"] = sp;
-                        sets[guard].Add(w.Result); ua = w.UsedAlpha; uo = w.UsedOffset;
+                        w.Counts.TryGetValue("steiner_passage", out long sp); row[k + "hits"] = sp; w.Counts.TryGetValue("gates_postponed", out long gp); row[k + "postponed"] = gp;
                     }
                 }
-                BandProbe.Run(row, "band_on_", inTree, sets[1], ua, uo);
-                
-                BandProbe.Run(row, "band_guard_", inTree, new List<DMesh3> { sets[0][0], sets[1][0] }, ua, uo);
-            }
-            var cw = new[] { new List<DMesh3>(), new List<DMesh3>() }; double ca = 0, co = 0; DMeshAABBTree3 canTree = null;
             if (!leaky) { Emit(row, "wrapprobe"); return 0; }
 #pragma warning disable CS0162
             string mid = row["id"].ToString();
@@ -145,7 +135,6 @@ static class Program
                 DMesh3 rm = rp.Mesh;
                 row[k + "tris_out"] = rm?.TriangleCount ?? 0;
                 row[k + "hash"] = rm == null ? "" : HashMesh(rm);
-                if (rp.AlphaWrap?.Result != null) { cw[guard == 0 ? 0 : 1].Add(rp.AlphaWrap.Result); canTree = new DMeshAABBTree3(rp.AlphaWrap.Mesh, true); ca = rp.AlphaWrap.UsedAlpha; co = rp.AlphaWrap.UsedOffset; }
                 if (rp.AlphaWrap != null) {
                     row[k + "raw"] = rp.AlphaWrapTriangles;
                     if (rp.AlphaWrap.Result != null) Shape(row, k + "wrap_", rp.AlphaWrap.Result, inTree, rp.AlphaWrap.UsedAlpha);
@@ -174,8 +163,6 @@ static class Program
                     row[k + "not_clean"] = Head(MeshRobustRepair.NotCleanReason(rm, true));
                 }
             }
-            
-            BandProbe.Run(row, "band_off_", canTree, cw[0], ca, co);
             Emit(row, "guardprobe");
         } catch (Exception e) {
             row["error"] = Head(e.GetType().Name + ": " + e.Message);
