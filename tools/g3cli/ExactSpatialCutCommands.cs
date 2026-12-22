@@ -120,13 +120,15 @@ namespace g3cli
                 if (args.Bool("fill_holes")) {
                     filled = cut.FillHoles();
                     if (!filled)
-                        warnings.Add(cut.CapNotClean ? "plane_cut: a cap is degenerate or crosses the mesh (the shells of the input cross, or lie inside each other facing the same way)"
+                        warnings.Add(cut.CapNotClean ? "plane_cut: a cap is degenerate or crosses the mesh (eg shells of the input that cross, or lie inside each other facing the same way)"
                             : "plane_cut: FillHoles did not close all cut loops");
                 }
                 // a closed input whose half is not a clean solid is cut again with the checked cut (a clean half stays as it is)
                 bool exact = false;
                 if (args.Bool("fill_holes") && input.IsClosed() && mesh.TriangleCount > 0) {
                     string reason = MeshRobustRepair.NotCleanReason(mesh);
+                    if (reason == "" && cut.CapNotClean)
+                        reason = "a cap lies on another cap";
                     if (reason != "") {
                         var solid = new SolidPlaneCut(input, cut.PlaneOrigin, normal) { ComputeRemoved = false };
                         if (solid.Compute()) {

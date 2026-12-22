@@ -1,3 +1,4 @@
+using System.Linq;
 using System;
 using System.IO;
 using System.Text.Json.Nodes;
@@ -99,6 +100,21 @@ namespace g3cli.Tests
             Assert.Equal(13.5, D(r["mesh"]["volume"]), 6);
             Assert.Empty(r["warnings"].AsArray());
             Assert.Equal("", gs.MeshRobustRepair.NotCleanReason(StandardMeshReader.ReadMesh(output)));
+
+            // at map coordinates the two caps can be a rounding apart: then the half passes NotCleanReason, but not the check of the caps
+            var map = new Vector3d(632000.123, 5712000.456, 312.7);
+            string Vec(Vector3d v) => string.Join(",", new[] { v.x, v.y, v.z }.Select(c => c.ToString("R", System.Globalization.CultureInfo.InvariantCulture)));
+            foreach (int turn in new[] { 8, 10, 17, 18, 28 }) {
+                var frame = new Quaterniond(new Vector3d(1, 0.3, 0).Normalized, turn);
+                var moved = new DMesh3(body);
+                MeshTransforms.Rotate(moved, Vector3d.Zero, frame);
+                MeshTransforms.Translate(moved, map);
+                string far = m.Path_("pc_far.obj");
+                StandardMeshWriter.WriteMesh(far, moved, new WriteOptions() { RealPrecisionDigits = 17 });
+                (exit, r) = Run("plane_cut", far, output, "--origin", Vec(frame * new Vector3d(0, 0, 1.4) + map), "--normal=" + Vec(frame * Vector3d.AxisZ));
+                Assert.True(B(r["exact_cut"]));
+                Assert.True(B(r["holes_filled"]));
+            }
 
             // a slab of slivers without the edge collapse: the checked cut needs no exact boolean
             string box = WriteBox("pc_slab.obj", min, new Vector3d(1, 1, 1));
