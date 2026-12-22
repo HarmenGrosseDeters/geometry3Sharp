@@ -38,6 +38,16 @@ namespace g3.Examples
         }
 
         /// <summary>
+        /// Remeshes with the check of the result on: a mesh with folded faces, or farther from the input than MaxResultDistance target edges, has the status NotClean instead of Success.
+        /// </summary>
+        public static QuadRemesher Checked(DMesh3 mesh, double edgeLength)
+        {
+            var qr = new QuadRemesher(mesh) { TargetEdgeLength = edgeLength, ResultCheck = QuadResultCheckMode.Refuse, MaxResultDistance = 0.5 };
+            qr.Compute();   // (qr.FoldedFaces and qr.ResultDistance are the measures, qr.Error the reason)
+            return qr;
+        }
+
+        /// <summary>
         /// Quad-remeshes a Boolean result: a box with a through hole (ExactMeshBoolean Difference of a box and a cylinder). The raw result has
         /// long cap fans and slivers, edges well above TargetEdgeLength; the remesher refines a copy of a closed input like this when its first run
         /// leaves a hole, so Success means a closed quad mesh here. A closed input whose result still has a hole reports NoFaces (Result is then
