@@ -148,6 +148,7 @@ static class Program
             if (path == "repair") WriteOff(B, Path.Combine(dir, "B_repaired.off"));   // (for the path repair_manifold)
             sw.Restart();
         }
+        var repaired = new SolidBooleanRepairCache();
         foreach (var op in Ops) {
             var o = new Dictionary<string, object>();
             row[op.ToString()] = o;
@@ -161,6 +162,7 @@ static class Program
                         p.Orientation = ExactMeshBoolean.OrientationModes.ByNesting;
                     }
                     p.RepairOnRefusal = path == "pipeline_refusal";
+                    p.RepairOnRefusalCache = repaired;     // (the three operations repair each input once)
                     ok = p.Compute(); result = p.Result; status = p.Status + " " + p.Report.ResultKind;
                     o["clean"] = p.Report.Clean || p.Report.OnlyContacts || p.Report.ResultKind == SolidBooleanResultKind.EmptyExact;
                     if (path == "pipeline_refusal") {
