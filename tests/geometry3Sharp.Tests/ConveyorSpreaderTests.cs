@@ -843,6 +843,18 @@ namespace geometry3Sharp.Tests
             Assert.All(coord.Excavators, e => Assert.Same(G3Demos.Demos.ExcavatorSpec.Bagger293, e.Spec));
         }
 
+        /// <summary> A default run must reach coal: the assumed seam lies at the pit floor, and only the fourth target height is there (with three excavators a 24 h run on the real block delivered none). </summary>
+        [Fact]
+        public void TheDefaultFleetHasATargetHeightAtThePitFloor()
+        {
+            double zRef = 92.0; float pitFloorZ = -325f;   // the Hambach block
+            double seamRoofZ = zRef - DgmTileStore.SeamRoofDepthM;
+            bool InSeam(int i) => AutoMineCoordinator.TargetBenchZ(i, zRef, pitFloorZ) < seamRoofZ;
+            Assert.Contains(Enumerable.Range(0, AutoMineCoordinator.DefaultExcavators), InSeam);
+            Assert.DoesNotContain(Enumerable.Range(0, 3), InSeam);
+            Assert.InRange(AutoMineCoordinator.DefaultExcavators, 1, 4);   // the slider of the app ends at 4
+        }
+
         [Fact]
         public void GeologySurfaces_FollowTheHorizonAndStayOrdered()
         {

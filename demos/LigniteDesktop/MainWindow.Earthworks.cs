@@ -45,16 +45,14 @@ namespace LigniteDesktop
             var copy = CloneLiveStore();
             if (copy == null) return new McpToolResult { Text = "Terrain snapshot failed.", IsError = true };
 
-            Func<double, double, double> epochE2 = null;
-            string e2Name = "none";
+            Func<double, double, double> older = null;   // Copernicus was flown before the loaded survey, so it is the start epoch E0
             if (useCop) {
                 try {
                     CopernicusDem.Utm32ToLonLat(copy.OriginEasting + copy.WidthMetres * 0.5, copy.OriginNorthing + copy.HeightMetres * 0.5, out double lon, out double lat);
                     var dem = await CopernicusDem.DownloadAsync(lon, lat);
                     if (dem == null)
                         return new McpToolResult { Text = "Failed to load comparison epoch: Copernicus DEM download returned null.", IsError = true };
-                    epochE2 = (x, y) => dem.SampleUtm(copy.OriginEasting + x, copy.OriginNorthing + y);
-                    e2Name = "Copernicus_GLO30";
+                    older = (x, y) => dem.SampleUtm(copy.OriginEasting + x, copy.OriginNorthing + y);
                 } catch (Exception ex) {
                     return new McpToolResult { Text = "Failed to load comparison epoch: " + ex.Message, IsError = true };
                 }
@@ -65,7 +63,7 @@ namespace LigniteDesktop
 
             var opts = new EarthworksSliceOptions {
                 EpochE0Name = "LoadedTerrain_E0",
-                EpochE2Name = e2Name,
+                EpochE2Name = "none",
                 CellM = cellM,
                 BenchHeightM = benchH,
                 BenchCount = benchCount,
@@ -83,9 +81,13 @@ namespace LigniteDesktop
 
             EarthworksSliceReport rep;
             try {
-                rep = await Task.Run(() => EarthworksSliceRunner.Evaluate(
-                    (x, y) => copy.SampleHeight(x, y),
-                    0.0, 0.0, copy.WidthMetres, copy.HeightMetres, opts, epochE2));
+                rep = await Task.Run(() => older != null
+                    ? EarthworksSliceRunner.EvaluateSinceCopernicus(
+                        (x, y) => copy.SampleHeight(x, y), older,
+                        0.0, 0.0, copy.WidthMetres, copy.HeightMetres, opts)
+                    : EarthworksSliceRunner.Evaluate(
+                        (x, y) => copy.SampleHeight(x, y),
+                        0.0, 0.0, copy.WidthMetres, copy.HeightMetres, opts));
             } catch (Exception ex) when (ex is ArgumentException || ex is InvalidOperationException) {
                 return new McpToolResult { Text = ex.Message, IsError = true };
             }
@@ -121,6 +123,7 @@ namespace LigniteDesktop
                     nonCertified = rep.NonCertified,
                     syntheticGeology = rep.SyntheticGeology,
                     disclaimer = rep.Disclaimer,
+                    credit = rep.DataCredit,
                     summary = rep.Summary(),
                     rep.Nx,
                     rep.Ny,
@@ -169,9 +172,9 @@ namespace LigniteDesktop
                     || !Enum.IsDefined(typeof(EarthworksOverlayMode), mode))
                     return new McpToolResult { Text = $"Invalid overlayMode '{modeStr}'. Allowed: ChangeClass, SignedDelta, PlannedVsActual.", IsError = true };
                 _earthworksOverlayMode = mode;
-                if (_lastEarthworksSlice?.RadarResult != null && _lastEarthworksSlice.E0Grid != null) {
+                if (_lastEarthworksSlice?.RadarResult != null && _lastEarthworksSlice.DrapeGrid != null) {
                     var rep = _lastEarthworksSlice;
-                    var radarOv = EarthworksSliceRunner.BuildRadarOverlay(rep.RadarResult, rep.PlannedCutFill, rep.E0Grid, mode, rep.OverlayLiftM);
+                    var radarOv = EarthworksSliceRunner.BuildRadarOverlay(rep.RadarResult, rep.PlannedCutFill, rep.DrapeGrid, mode, rep.OverlayLiftM);
                     Viewport.SetRadarOverlay(radarOv);
                 }
             }
