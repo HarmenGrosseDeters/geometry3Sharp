@@ -81,7 +81,7 @@ namespace g3
         // four integers, a plane (A, B, C, D) or a point (X, Y, Z, W), for the signs of A X + B Y + C Z - D W: first as double words with a certified error, and as limbs
         // where these cannot decide. Many planes pass nearer to a point than its approximation can tell (the outer planes of the pieces along a flat or
         // slightly bent face), so the signs after the first filter are the main cost here (#2363)
-        sealed class FourWords
+        internal sealed class FourWords
         {
             public readonly ExactPoint3 Point;      // (of a point)
             public Vector3d Hi, Lo;                 // (of a point: its input coordinates as double words, and a bound of their errors; near_side)
