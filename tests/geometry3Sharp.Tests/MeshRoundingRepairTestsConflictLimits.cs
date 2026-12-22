@@ -381,6 +381,23 @@ namespace geometry3Sharp.Tests
             return op;
         }
 
+        // an input with an edge below the resolution also gets the run with such edges collapsed (#2363); where it refuses too (this edge), the last run still follows
+        [Fact]
+        public void MiteredOffset_TheStageRunsAfterTheCollapseRun()
+        {
+            MeshMiteredOffset op = Offset(false);
+            var m = new DMesh3(op.Mesh);
+            Assert.Equal(MeshResult.Ok, m.SplitEdge(7, out _, 1e-9));
+            op.Mesh = m;
+            bool cleanBefore = true;
+            op.ConflictRunSetupForTests = () => cleanBefore = op.RoundingClean;
+            Assert.True(op.Compute(), op.Error);
+            Assert.Equal(1, op.NeedleRuns);
+            Assert.Equal(1, op.ConflictRuns);
+            Assert.False(cleanBefore);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(op.Result));
+        }
+
         [Fact]
         public void MiteredOffset_TheStageIsALastRunOfItsOwn()
         {
