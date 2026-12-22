@@ -45,6 +45,8 @@ namespace g3cli
             c.Params.Add(new Param("root_steps", ParamType.Integer, "lerp_steps and bisection: number of steps, 1..64 (library default 5)"));
             c.Params.Add(new Param("max_cells", ParamType.Integer, "refuse a grid with more cells than this, counted for the marching cubes grid and the signed distance grid, which is wider by 4 times the band of the distance (default 16 million cells, 64 MB of float samples), at most 400 million; with method mesh_offset: refuse more grid nodes than this " +
                 "(about 17 bytes each: 16 million nodes are about 270 MB; MeshOffset's own limit of 2^28 nodes applies above)"));
+            c.Params.Add(new Param("refine_uncertified", ParamType.Boolean, "method mesh_offset: contour the cells around uncertified triangles again at finer cells (MeshOffset.RefineUncertified); changes only results that are not certified") { Default = false });
+            c.Params.Add(new Param("fallback_to_finer_cell", ParamType.Boolean, "method mesh_offset: compute a result that is still not certified once more at half the cell (MeshOffset.FallbackToFinerCell, up to 8 times the grid nodes, within max_cells)") { Default = false });
             c.Params.Add(new Param("parallel", ParamType.Boolean, "use all cores (the result does not depend on it)") { Default = true });
             c.Params.Add(SelfIntersections());
             c.Params.Add(Binary());
@@ -63,6 +65,8 @@ namespace g3cli
                 bool meshOffset = args.String("method") == "mesh_offset";
                 if (meshOffset && (rootMode != "single_lerp" || args.Has("root_steps")))
                     throw new CommandException(ResultCodes.InvalidArguments, "root_mode and root_steps are options of method sdf_mc (mesh_offset places its vertices by dual contouring)");
+                if (!meshOffset && (args.Bool("refine_uncertified") || args.Bool("fallback_to_finer_cell")))
+                    throw new CommandException(ResultCodes.InvalidArguments, "refine_uncertified and fallback_to_finer_cell are options of method mesh_offset");
                 if (args.Has("root_steps")) {
                     if (rootMode != "lerp_steps" && rootMode != "bisection")
                         throw new CommandException(ResultCodes.InvalidArguments, "'root_steps' is an option of root_mode lerp_steps and bisection");
@@ -162,7 +166,8 @@ namespace g3cli
                 throw new CommandException(ResultCodes.InvalidArguments,
                     $"method mesh_offset needs a cell of at most half of |distance| (cell {cell:G4}, distance {distance:G4}): use a smaller cell_size or relative_cell_size");
             long maxNodes = Math.Min(maxCells, 1L << 28);   // MeshOffset refuses grids above 2^28 nodes whatever MaxGridNodes says
-            var o = new gs.MeshOffset(input, distance) { CellSize = cell, MaxGridNodes = maxNodes, UseParallel = args.Bool("parallel") };
+            var o = new gs.MeshOffset(input, distance) { CellSize = cell, MaxGridNodes = maxNodes, UseParallel = args.Bool("parallel"),
+                RefineUncertified = args.Bool("refine_uncertified"), FallbackToFinerCell = args.Bool("fallback_to_finer_cell") };
             o.MaxStoredNodes = Math.Min(o.MaxStoredNodes, maxNodes);   // the sparse grid (where the dense one exceeds the limit) is bounded by the same --max-cells
             try {
                 o.Compute();
@@ -202,7 +207,14 @@ namespace g3cli
             if (!bandFinite)
                 warnings.Add("the band bound is not finite (a triangle bound was not finite): enclosure_claim none");
             else if (!o.BandCertified)
-                warnings.Add($"the band is not certified within half a cell: {o.UncertifiedTriangles} triangles exceed it, the proven bound is band_deviation");
+            {
+                // name the options that certify most of these results, as long as one is off
+                var options = new List<string>();
+                if (!args.Bool("refine_uncertified")) options.Add("refine_uncertified");
+                if (!args.Bool("fallback_to_finer_cell")) options.Add("fallback_to_finer_cell");
+                warnings.Add($"the band is not certified within half a cell: {o.UncertifiedTriangles} triangles exceed it, the proven bound is band_deviation"
+                    + (options.Count > 0 ? $"; {string.Join(" and ", options)} certify most such results (slower)" : ""));
+            }
             if (!o.SelfIntersectionFree)
                 warnings.Add("the result has self-intersections that the repair could not remove");
             MeshFiles.Write(args.String("output"), o.Result, args.Bool("binary"), warnings: warnings);

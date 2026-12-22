@@ -188,7 +188,7 @@ namespace gs
         public Status ResultStatus;
         /// <summary> no two triangles of Result intersect except in shared vertices and edges (decided exactly) </summary>
         public bool SelfIntersectionFree;
-        /// <summary> BandDeviation &lt;= BandTolerance </summary>
+        /// <summary> BandDeviation &lt;= BandTolerance. If false on a Success, turn on RefineUncertified and FallbackToFinerCell (both off by default): together they certify most such results </summary>
         public bool BandCertified;
         /// <summary> proven: |sd(x) - Distance| &lt;= BandDeviation for every point x of Result, in mesh units </summary>
         public double BandDeviation = double.PositiveInfinity;

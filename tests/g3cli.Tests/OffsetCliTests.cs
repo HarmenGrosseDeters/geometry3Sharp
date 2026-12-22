@@ -380,5 +380,52 @@ namespace g3cli.Tests
             Assert.Contains("try cell_size", S(r2["message"]));
             Assert.Contains("raise max_cells", S(r2["message"]));   // the grid limit stopped the refinement, not the count
         }
+
+        // an inward offset of a star prism with sharp tips is not certified by default: the warning names the two options, and they certify it
+        [Fact]
+        public void MeshOffset_Uncertified_NamesTheOptions_AndTheyCertify()
+        {
+            string star = m.Path_("off_star.obj");
+            var mesh = new DMesh3();
+            var lo = new int[10];
+            var hi = new int[10];
+            for (int i = 0; i < 10; ++i) {
+                double radius = (i % 2 == 0) ? 1 : 0.2, angle = Math.PI * i / 5;
+                lo[i] = mesh.AppendVertex(new Vector3d(radius * Math.Cos(angle), radius * Math.Sin(angle), 0));
+                hi[i] = mesh.AppendVertex(new Vector3d(radius * Math.Cos(angle), radius * Math.Sin(angle), 0.6));
+            }
+            int bottom = mesh.AppendVertex(new Vector3d(0, 0, 0)), top = mesh.AppendVertex(new Vector3d(0, 0, 0.6));
+            for (int i = 0; i < 10; ++i) {
+                int j = (i + 1) % 10;
+                mesh.AppendTriangle(lo[i], lo[j], hi[j]);
+                mesh.AppendTriangle(lo[i], hi[j], hi[i]);
+                mesh.AppendTriangle(bottom, lo[j], lo[i]);
+                mesh.AppendTriangle(top, hi[i], hi[j]);
+            }
+            Assert.True(StandardMeshWriter.WriteMesh(star, mesh, WriteOptions.Defaults).code == IOCode.Ok);
+
+            var (exit, r) = Run("offset", star, m.Path_("off_star_out.obj"), "--distance=-0.08", "--method", "mesh_offset", "--compact");
+            Assert.Equal(0, exit);
+            Assert.False(r["band_certified"].GetValue<bool>());
+            string warnings = r["warnings"].ToJsonString();
+            Assert.Contains("refine_uncertified and fallback_to_finer_cell", warnings);
+
+            var (e2, on) = Run("offset", star, m.Path_("off_star_on.obj"), "--distance=-0.08", "--method", "mesh_offset", "--refine-uncertified", "--fallback-to-finer-cell", "--compact");
+            Assert.Equal(0, e2);
+            Assert.True(on["band_certified"].GetValue<bool>());
+            Assert.DoesNotContain("refine_uncertified", on["warnings"].ToJsonString());
+            Assert.Equal(0, on["uncertified_triangles"].GetValue<int>());
+        }
+
+        [Theory]
+        [InlineData("--refine-uncertified")]
+        [InlineData("--fallback-to-finer-cell")]
+        public void CertificationOptions_NeedMeshOffset(string option)
+        {
+            string output = m.Path_("off_never.obj");
+            var (exit, r) = Run("offset", m.Cube, output, "--distance", "0.2", option, "--compact");
+            AssertError(exit, r, "invalid_arguments");
+            Assert.False(File.Exists(output));
+        }
     }
 }
