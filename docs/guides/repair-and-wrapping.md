@@ -110,7 +110,7 @@ When repair ends in the alpha wrap, `AlphaWrapSharpFeatures = true` (off by defa
 ### Multi-Part Scenes, Clusters & Diagnostics
 
 - **Small inputs (`SmallInputWrapTriangles = 64`):** Inputs below 64 triangles derive wrap `Alpha` from `max(diag / WrapRelativeAlpha, medianEdge / SmallInputWrapEdgeDivisor)` to avoid huge wraps on simple shapes. Set `0` to always use `diag / WrapRelativeAlpha`.
-- **Input as given (`AcceptInputAsGiven`, on by default):** the volume checks compare a result with the library's reading of the input (welded, re-oriented, copies of triangles dropped). Where every exact attempt is refused only for that, the first that passes the same checks against the input as given is accepted before `Solidify` and the wrap.
+- **Input as given (`AcceptInputAsGiven`, on by default):** the volume checks compare a result with the library's reading of the input (welded, re-oriented, copies of triangles dropped). Where every exact attempt is refused only for that, the first that passes the same checks against the input as given is accepted before `Solidify` and the wrap. Its closed parts are oriented by the input as given as well, which keeps a cavity that the library's reading would fill.
   - A result the reading accepts comes first and is the same with the option off.
   - It stays refused if it lacks a connected part, fills a cavity of the reading, or lacks a part that is inside out in the input.
   - `AcceptedAsGiven` marks such a result. `RepairVolumeIoU` is then the IoU with the input as given; `ResultVolumeIoU` stays the one with the reading, so it can be low.
