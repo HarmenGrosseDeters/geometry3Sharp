@@ -1,7 +1,7 @@
 # Ported Code Named in Source Comments
 
 Ports that came with upstream geometry3Sharp 1.0.324, found on 2026-12-22 by a search of the library sources for "ported",
-"adapted", "based on", URLs, copyright lines and names of known libraries. New ports are recorded in the domain catalogs.
+"adapted", "based on", URLs, copyright and licence texts and names of known libraries, over all compiled files. New ports are recorded in the domain catalogs.
 
 ## Notice in the package and in the source file
 
@@ -29,10 +29,14 @@ The notices are in [THIRD-PARTY-NOTICES.txt](../../THIRD-PARTY-NOTICES.txt), whi
 | `Vector3d.MakePerpVectors` | T. Duff et al., *Building an Orthonormal Basis, Revisited*, JCGT 2017 |
 | `EllipseArc2d.SampleT` | the polar form of an ellipse, as used in netDxf (MIT today, https://github.com/haplokuon/netDxf) |
 
-## Open
+| `edgeTable` and `triTable` of `MarchingCubes`, `MarchingCubesPro` | P. Bourke, [Polygonising a scalar field](https://paulbourke.net/geometry/polygonise/), tables by C. G. Bloyd (`marchingsource.cpp`: "This code is public domain") |
 
-| Code | Source | Question |
+## Replaced on 2026-12-22
+
+The terms of these pieces were unclear or not compatible, so they were written again or removed (owner's decision).
+
+| Code | Was | Now |
 |---|---|---|
-| `MeshICP.update_transformation` (`mesh_ops/MeshICP.cs`) | its comments quote lines of `ICP.h` of Sparse ICP, https://github.com/opengp/sparseicp, and say the code was ported from them | MPL-2.0; to be rewritten from the published method (K. S. Arun et al. 1987) or marked as MPL |
-| `MeshRepairMetrics.erfc` | the fit of W. H. Press et al., *Numerical Recipes*, 6.2 | the book's code is not under a free licence; to be replaced |
-| `gParallel.for_each` | Microsoft download 19222, *Patterns for Parallel Programming* | no terms found; only called in Unity builds for .NET 2.0, so it can be removed |
+| `MeshICP.update_transformation` | ported from `ICP.h` of Sparse ICP (MPL-2.0) | `mesh_ops/RigidAlignment.cs`, written from B. K. P. Horn, *Closed-form solution of absolute orientation using unit quaternions*, JOSA A 4(4), 1987, by an author who had seen neither the old method nor Sparse ICP |
+| `MeshRepairMetrics.erfc` | the fit of *Numerical Recipes*, 6.2 | the series 7.1.6 and the continued fraction 7.1.14 of M. Abramowitz and I. A. Stegun, *Handbook of Mathematical Functions* |
+| `gParallel.for_each` | Microsoft download 19222, *Patterns for Parallel Programming*, no terms found | removed; Unity builds for .NET 2.0, its only callers, run serially |
