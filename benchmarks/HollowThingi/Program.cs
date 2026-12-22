@@ -139,7 +139,8 @@ class Program {
             ["inner"] = inner.GroupBy(s=>s.Class).ToDictionary(g=>g.Key, g=>g.Count()),
             ["unjudged"] = inner.Where(s=>s.Points.Count<J.MinPoints).GroupBy(J.Unjudged).ToDictionary(g=>g.Key, g=>g.Count()),
         };
-        if (inner.All(s=>s.Points.Count<J.MinPoints)) return row;
+        // (HOLLOW_REPAIR_ALL: also files without a judged inner shell, to see refusals that a hollow rule causes where there is no hollow)
+        if (inner.All(s=>s.Points.Count<J.MinPoints) && Environment.GetEnvironmentVariable("HOLLOW_REPAIR_ALL") != "1") return row;
         var clock = Stopwatch.StartNew();
         var r = new MeshRobustRepair(new DMesh3(m)) { CancelF = ()=>clock.Elapsed.TotalSeconds>timeout };
         // an arm with the opt-in of PR 3339
@@ -150,9 +151,17 @@ class Program {
         row["reason"] = r.ResultReason;
         row["flipped"] = r.ComponentsFlippedByNesting;
         foreach (var n in new[]{"HollowSpacesFilled","UnclearShellsFilled"}) { var v = Get(r, n); if (v != null) row[n] = v; }
+        if (r.Mesh != null) { row["result"] = Digest(r.Mesh); row["volume"] = MeshMeasurements.VolumeArea(r.Mesh, r.Mesh.TriangleIndices(), r.Mesh.GetVertex).x; }
         if (r.ResultPath != MeshRobustRepair.ResultPaths.None && r.Mesh != null && r.Mesh.TriangleCount > 0)
             row["shells"] = J.Judge(inner, r.Mesh, m.GetBounds().DiagonalLength);
         return row;
+    }
+    // a digest of the result (coordinates bit for bit and triangles in order): does an arm change a result at all?
+    static string Digest(DMesh3 m) {
+        using var h = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
+        foreach (int v in m.VertexIndices()) { var p = m.GetVertex(v); foreach (double x in new[]{p.x,p.y,p.z}) h.AppendData(BitConverter.GetBytes(x)); }
+        foreach (int t in m.TriangleIndices()) { var q = m.GetTriangle(t); foreach (int x in new[]{q.a,q.b,q.c}) h.AppendData(BitConverter.GetBytes(x)); }
+        return Convert.ToHexString(h.GetHashAndReset()).Substring(0, 16);
     }
     static object Get(object o, string name) => o.GetType().GetProperty(name)?.GetValue(o) ?? o.GetType().GetField(name)?.GetValue(o);
     static void Set(object o, string name, object value) {

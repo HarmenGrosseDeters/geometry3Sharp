@@ -36,7 +36,7 @@ def run(a):
         for name, dll in arms:
             if (c["id"], name) in done:
                 continue
-            env = dict(os.environ, HOLLOW_RESOLVE_OPEN="1" if name in a.resolve_open else "0")
+            env = dict(os.environ, HOLLOW_RESOLVE_OPEN="1" if name in a.resolve_open else "0", HOLLOW_REPAIR_ALL="1" if a.repair_all else "0")
             t0 = time.time()
             try:
                 p = subprocess.run(["dotnet", dll, tf.mesh_path(a.data, c["id"]), str(a.timeout)], capture_output=True, text=True, timeout=2 * a.timeout + 60, env=env)
@@ -99,6 +99,9 @@ def summary(rows):
             more = [k for (k, n), r in by.items() if n == arm and r.get("ok") and len(filled(r)) > len(filled(by.get((k, "master"), {}))) and by.get((k, "master"), {}).get("ok")]
             out.append(f"success on master, not here: {len(lost)} {sorted(lost, key=int)[:30]}")
             out.append(f"success on master, no answer here (timeout or error): {len(slow)} {sorted(slow, key=int)[:30]}")
+            other = [k for (k, n), r in by.items() if n == arm and "result" in r and "result" in by.get((k, "master"), {}) and r["result"] != by[(k, "master")]["result"] and k not in CANARIES]
+            outside = [k for k in other if not any(s["cls"] in STORED_HOLLOW for s in by[(k, "master")].get("shells", []))]
+            out.append(f"result mesh differs from master: {len(other)} {sorted(other, key=int)[:40]}; of these without a stored hollow: {len(outside)} {sorted(outside, key=int)[:40]}")
             out.append(f"fills more than master: {len(more)} {sorted(more, key=int)[:30]}")
     return "\n".join(out)
 
@@ -107,6 +110,7 @@ def main():
     sp = ap.add_subparsers(dest="cmd", required=True)
     p = sp.add_parser("run"); p.add_argument("cases"); p.add_argument("data"); p.add_argument("out")
     p.add_argument("--arm", action="append", required=True); p.add_argument("--resolve-open", action="append", default=[]); p.add_argument("--timeout", type=int, default=120)
+    p.add_argument("--repair-all", action="store_true", help="repair also the models without a judged inner shell (for the count of new refusals)")
     p = sp.add_parser("summary"); p.add_argument("paths", nargs="+")
     a = ap.parse_args()
     if a.cmd == "run":
