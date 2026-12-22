@@ -2593,7 +2593,13 @@ namespace gs
             LostPartCallsRun++;
             input_solid(input);
             var resultSolid = unoriented_solid(res);
-            return MeshRepairMetrics.LostComponents(inputSolid, resultSolid.Inside, relativeToLargest: true) > 0;
+            if (MeshRepairMetrics.LostComponents(inputSolid, resultSolid.Inside, relativeToLargest: true) == 0)
+                return false;
+            // where triangles of the input disagree in orientation, its winding number cancels inside the solid: the cavity of a body half inside out reads as a solid
+            // of its own, which no right result has. A part is lost only if the reading with one orientation per component (#3132) says so too
+            DMesh3 withoutFlat = WithoutFlatSheets(input);
+            return MeshRepairMetrics.InconsistentlyOrientedEdges(withoutFlat) == 0
+                || MeshRepairMetrics.LostComponents(new MeshRepairMetrics.SolidReference(withoutFlat), resultSolid.Inside, relativeToLargest: true) > 0;
         }
 
         // "" if the solid of res agrees with the input's (IoU at least MinVolumeIoU, no component lost), otherwise why not

@@ -1,0 +1,95 @@
+using System;
+using System.Linq;
+using g3;
+using gs;
+using Xunit;
+
+namespace geometry3Sharp.Tests
+{
+    /// <summary>
+    /// The final lost-part check of MeshRobustRepair on an input whose triangles disagree in orientation (Thingi10K 901213): its winding number cancels inside the
+    /// solid, so a cavity read as a solid part that the exact result had lost
+    /// </summary>
+    public class MeshRobustRepairLostPartReadingTests
+    {
+        static DMesh3 Box(double cx, double cz, double half, bool outward)
+        {
+            DMesh3 m = new TrivialBox3Generator() { Box = new Box3d(new Vector3d(cx, 0, cz), new Vector3d(half, half, half)) }.Generate().MakeDMesh();
+            if (outward == false) m.ReverseOrientation();
+            return m;
+        }
+
+        // a box of edge 10 whose sides with a normal along z point inwards, with a triangle far below the degenerate area of the whole (what makes Apply() run the
+        // check), a cavity of edge 2 and a box of edge 2 across a side
+        static DMesh3 Hollow(double cavityZ, bool reversed)
+        {
+            DMesh3 m = new GridBox3Generator() { Box = new Box3d(Vector3d.Zero, new Vector3d(5, 5, 5)), EdgeVertices = 6, NoSharedVertices = false }.Generate().MakeDMesh();
+            if (Invariance.Volume(m) < 0) m.ReverseOrientation();
+            if (reversed)
+                foreach (int t in m.TriangleIndices().ToArray())
+                    if (Math.Abs(m.GetTriNormal(t).z) > 0.5) m.ReverseTriOrientation(t);
+            Index3i tri = m.GetTriangle(0);
+            Vector3d a = m.GetVertex(tri.a), b = m.GetVertex(tri.b), c = m.GetVertex(tri.c);
+            int v = m.AppendVertex(0.5 * (a + b) + 1e-13 * (c - a));
+            m.RemoveTriangle(0, false, false);
+            m.AppendTriangle(tri.a, tri.b, v);
+            m.AppendTriangle(tri.b, tri.c, v);
+            m.AppendTriangle(tri.c, tri.a, v);
+            MeshEditor.Append(m, Box(0, cavityZ, 1, false));
+            MeshEditor.Append(m, Box(5, 0, 1, true));
+            return m;
+        }
+
+        [Theory]
+        [InlineData(0.0)]
+        [InlineData(2.5)]
+        public void ACavityOfABodyWithMixedOrientation_IsNoLostPart(double cavityZ)
+        {
+            Assert.True(MeshRepairMetrics.InconsistentlyOrientedEdges(Hollow(cavityZ, true)) > 0);
+            var r = new MeshRobustRepair(Hollow(cavityZ, true));
+            for (int run = 0; run < 2; ++run) {
+                r.Mesh = Hollow(cavityZ, true);
+                Assert.True(r.Apply(), r.ResultReason);
+                Assert.Equal(MeshRobustRepair.ResultPaths.ExactResolve, r.ResultPath);
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh));
+                Assert.Equal(1000 + 4 - 8, Invariance.Volume(r.Mesh), 6);
+            }
+        }
+
+        [Fact]
+        public void InEveryFrame_TheSameResult()
+        {
+            DMesh3 first = null;
+            foreach (Similarity sim in Similarity.All()) {
+                var r = new MeshRobustRepair(Invariance.Transformed(Hollow(2.5, true), sim));
+                Assert.True(r.Apply(), sim.Name + ": " + r.ResultReason);
+                DMesh3 back = Invariance.MappedBack(r.Mesh, sim);
+                Assert.InRange(Invariance.Volume(back), 995.9, 996.1);
+                if (sim.IsExact) {
+                    first = first ?? back;
+                    Assert.Equal("", Invariance.Difference(first, back));
+                }
+            }
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void APartThatIsReallyLost_IsStillRefused(bool reversed)
+        {
+            // the result without the part across the side
+            DMesh3 input = Hollow(2.5, reversed);
+            MeshEditor.Append(input, Box(20, 0, 1, true));
+            var r = new MeshRobustRepair(input) {
+                NoLostPartCheck = true, NoClusterRepair = true,
+                AfterApplyCoreTestHook = (m) => {
+                    double x = 0.7 * m.GetBounds().Max.x;       // (the working frame is scaled)
+                    foreach (int t in m.TriangleIndices().ToArray())
+                        if (m.GetTriCentroid(t).x > x) m.RemoveTriangle(t);
+                }
+            };
+            Assert.False(r.Apply());
+            Assert.Contains("is lost", r.ResultReason);
+        }
+    }
+}
