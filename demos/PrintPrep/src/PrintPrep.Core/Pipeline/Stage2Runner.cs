@@ -152,19 +152,13 @@ public static class Stage2Runner
         {
             var sw = Stopwatch.StartNew();
             WrapCorrection.Result wrapped = WrapCorrection.Try(input, r?.ThinWallMm ?? double.NaN);
-            rec.PrintableWrapped = wrapped.Reason == "";   // (hidden surface: in the _strict fields)
-            rec.NotPrintableWrappedReason = wrapped.Reason;
-            rec.WrappedVisibleKept = wrapped.VisibleKept;
-            rec.WrappedVisibleKeptStrict = wrapped.VisibleKeptStrict;
+            FillSkin(rec, wrapped, scaled: false);
             rec.WrapSeconds = sw.Elapsed.TotalSeconds;
             double extent = input.GetBounds().MaxDim;
             if (wrapped.Reason != "" && PrintableCheck.ReadSizeMm(extent) < WrapCorrection.SmallMm)
             {
                 WrapCorrection.Result larger = WrapCorrection.Try(SizeCorrection.Scaled(input, WrapCorrection.SmallMm / extent));
-                rec.PrintableScaledWrapped = larger.Reason == "";
-                rec.NotPrintableScaledWrappedReason = larger.Reason;
-                rec.ScaledWrappedVisibleKept = larger.VisibleKept;
-                rec.ScaledWrappedVisibleKeptStrict = larger.VisibleKeptStrict;
+                FillSkin(rec, larger, scaled: true);
             }
             rec.WrapSeconds = sw.Elapsed.TotalSeconds;
         }, reason =>
@@ -172,6 +166,17 @@ public static class Stage2Runner
             if (rec.PrintableWrapped == null) (rec.PrintableWrapped, rec.NotPrintableWrappedReason) = (false, reason);
             else (rec.PrintableScaledWrapped, rec.NotPrintableScaledWrappedReason) = (false, reason);
         });
+    }
+
+    // printable: by the verdict alone; a skin that lacks only hidden surface is told by the strict field, so that the report can give both rates
+    internal static void FillSkin(Stage2Record rec, WrapCorrection.Result skin, bool scaled)
+    {
+        if (scaled)
+            (rec.PrintableScaledWrapped, rec.NotPrintableScaledWrappedReason, rec.ScaledWrappedVisibleKept, rec.ScaledWrappedVisibleKeptStrict)
+                = (skin.Reason == "", skin.Reason, skin.VisibleKept, skin.VisibleKeptStrict);
+        else
+            (rec.PrintableWrapped, rec.NotPrintableWrappedReason, rec.WrappedVisibleKept, rec.WrappedVisibleKeptStrict)
+                = (skin.Reason == "", skin.Reason, skin.VisibleKept, skin.VisibleKeptStrict);
     }
 
     private static void Guarded(Action correction, Action<string> failed)
