@@ -28,7 +28,6 @@ The notices are in [THIRD-PARTY-NOTICES.txt](../../THIRD-PARTY-NOTICES.txt), whi
 | `comp_geom/SphericalFibonacciPointSet.cs` | B. Keinert et al., *Spherical Fibonacci Mapping*, ACM TOG 2015 (the listing in the paper) |
 | `Vector3d.MakePerpVectors` | T. Duff et al., *Building an Orthonormal Basis, Revisited*, JCGT 2017 |
 | `EllipseArc2d.SampleT` | the polar form of an ellipse, as used in netDxf (MIT today, https://github.com/haplokuon/netDxf) |
-
 | `edgeTable` and `triTable` of `MarchingCubes`, `MarchingCubesPro` | P. Bourke, [Polygonising a scalar field](https://paulbourke.net/geometry/polygonise/), tables by C. G. Bloyd (`marchingsource.cpp`: "This code is public domain") |
 
 ## Replaced on 2026-12-22

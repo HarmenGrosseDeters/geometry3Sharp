@@ -1356,15 +1356,15 @@ namespace gs
         }
 
         /// <summary>
-        /// erfc(x) for x >= 0, relative error below 2e-13 up to x = 26. Below 2: 1 - erf(x) with the series erf(x) = 2 / sqrt(pi) exp(-x^2) sum 2^n x^(2n+1) / (2n+1)!!
-        /// (Abramowitz and Stegun, 7.1.6). From 2 on: Laplace's continued fraction sqrt(pi) exp(x^2) erfc(x) = 1/(x + (1/2)/(x + 1/(x + (3/2)/(x + ...)))) (7.1.14),
+        /// erfc(x) for x >= 0, relative error below 1e-13 up to x = 26 (compared with 30 digits). Below 1.5: 1 - erf(x) with the series erf(x) = 2 / sqrt(pi) exp(-x^2) sum 2^n x^(2n+1) / (2n+1)!!
+        /// (Abramowitz and Stegun, 7.1.6). From 1.5 on, where that difference starts to cancel: Laplace's continued fraction sqrt(pi) exp(x^2) erfc(x) = 1/(x + (1/2)/(x + 1/(x + (3/2)/(x + ...)))) (7.1.14),
         /// evaluated from the inside. CoreMath.Exp: the same bits on every platform
         /// </summary>
         internal static double erfc(double x)
         {
             const double InvSqrtPi = 0.56418958354775628695;
             double e = CoreMath.Exp(-x * x) * InvSqrtPi;
-            if (x < 2) {
+            if (x < 1.5) {
                 double term = x, sum = x;
                 for (int n = 1; term > 1e-17 * sum; ++n) {
                     term *= 2 * x * x / (2 * n + 1);
