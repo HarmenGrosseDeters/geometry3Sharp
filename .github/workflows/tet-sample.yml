@@ -79,8 +79,8 @@ jobs:
       - name: Canary with point insertion (slotted block through the exact route)
         run: |
           python3 -I benchmarks/TetMeshBenchmark/compare/slot_stl.py "$RUNNER_TEMP/slot.stl"
-          G3_EXPORT="$RUNNER_TEMP/slot.tets" dotnet benchmarks/TetCdtReference/bin/Release/net10.0/TetCdtReference.dll mesh "$RUNNER_TEMP/slot.stl" 1 400 20000 > /dev/null
-          G3_INSERT=1 dotnet benchmarks/TetMeshBenchmark/bin/Release/net10.0/TetMeshBenchmark.dll tetfile "$RUNNER_TEMP/slot.tets" "$RUNNER_TEMP/slot.stl" 1 2>"$RUNNER_TEMP/slot.err" | tee out/slot-${{ matrix.shard }}.csv
+          G3_FLIP=1e-6 G3_EXPORT="$RUNNER_TEMP/slot.tets" dotnet benchmarks/TetCdtReference/bin/Release/net10.0/TetCdtReference.dll mesh "$RUNNER_TEMP/slot.stl" 1 400 20000 > /dev/null
+          G3_INSERT=1 G3_STOP=5 dotnet benchmarks/TetMeshBenchmark/bin/Release/net10.0/TetMeshBenchmark.dll tetfile "$RUNNER_TEMP/slot.tets" "$RUNNER_TEMP/slot.stl" 1 2>"$RUNNER_TEMP/slot.err" | tee out/slot-${{ matrix.shard }}.csv
           cat "$RUNNER_TEMP/slot.err"
           grep -q '^census,1,.*,conforming,True' "$RUNNER_TEMP/slot.err"
           python3 -I - <<'PY'
@@ -97,9 +97,9 @@ jobs:
             k=$idx; idx=$((idx + 1)); [ $((k % 4)) -eq ${{ matrix.shard }} ] || continue
             f="$RUNNER_TEMP/meshes/$id.stl"
             curl -fsS -L --retry 4 --retry-all-errors -m 600 -o "$f" "https://huggingface.co/datasets/Thingi10K/Thingi10K/resolve/main/raw_meshes/$id.stl" || { echo "$id,CDT,0,MISSING_MESH" >> out/surface-${{ matrix.shard }}.csv; continue; }
-            G3_EXPORT="$RUNNER_TEMP/$id.tets" G3_DEADLINE_S=540 timeout -k 30 600 dotnet $REF mesh "$f" "$id" 400 20000 2>>"$RUNNER_TEMP/run.err" | grep "^$id," | tee -a out/cdt-${{ matrix.shard }}.csv
+            G3_FLIP=1e-6 G3_EXPORT="$RUNNER_TEMP/$id.tets" G3_DEADLINE_S=540 timeout -k 30 600 dotnet $REF mesh "$f" "$id" 400 20000 2>>"$RUNNER_TEMP/run.err" | grep "^$id," | tee -a out/cdt-${{ matrix.shard }}.csv
             if [ -s "$RUNNER_TEMP/$id.tets" ]; then
-              line=$(G3_INSERT=1 timeout -k 30 900 dotnet $TB tetfile "$RUNNER_TEMP/$id.tets" "$f" "$id" 2>>"$RUNNER_TEMP/run.err" | grep "^$id," | tail -n 1)
+              line=$(G3_INSERT=1 G3_STOP=5 timeout -k 30 900 dotnet $TB tetfile "$RUNNER_TEMP/$id.tets" "$f" "$id" 2>>"$RUNNER_TEMP/run.err" | grep "^$id," | tail -n 1)
               grep -E "^(census|bad),$id," "$RUNNER_TEMP/run.err" >> out/census-${{ matrix.shard }}.csv || true
               echo "${line:-$id,CDT,0,NO_ROW}" | tee -a out/surface-${{ matrix.shard }}.csv
             else echo "$id,CDT,0,NO_EXPORT" | tee -a out/surface-${{ matrix.shard }}.csv; fi
