@@ -60,7 +60,7 @@ static class FairProbe {
   // sharp share: length of input edges of more than 30 degrees at the loop's outer triangles, over all their edges
   double sh=0,tot=0; var se=new HashSet<int>(); foreach(int v in l.Vertices) foreach(int ed in p.VtxEdgesItr(v)) if(se.Add(ed)&&!p.IsBoundaryEdge(ed)){ var et=p.GetEdgeT(ed); double len=p.GetEdgePoint(ed,0).Distance(p.GetEdgePoint(ed,1)); tot+=len; if(Vector3d.AngleD(p.GetTriNormal(et.a),p.GetTriNormal(et.b))>30) sh+=len; }
   var inner=new DMesh3(p); var fi=new SmoothedHoleFill(inner,new MeshBoundaryLoops(inner).Loops[0]){TargetEdgeLength=e,ConstrainToHoleInterior=true}; bool iok=fi.Apply(); bool kept=iok&&fi.FillVertices.Length==0;
-  var T=new DMesh3(p); var lf=new LiepaHoleFill(T,new MeshBoundaryLoops(T).Loops[0]); if(!lf.Apply()){row[key+"_f_liepa"]=false; return;}
+  var T=new DMesh3(p); var lf=new LiepaHoleFill(T,new MeshBoundaryLoops(T).Loops[0]); bool lok=lf.Apply(); var inTris=iok&&!kept?fi.FillTriangles:null;
   var orig=new DMeshAABBTree3(mesh,true);
   double[] M(DMesh3 m,int[] ft){ var rng=new Random(1); double[] ca=new double[ft.Length]; double s=0; for(int i=0;i<ft.Length;++i){s+=m.GetTriArea(ft[i]);ca[i]=s;} var fs=new HashSet<int>(ft); var ftree=new DMeshAABBTree3(m,true);
      double[] cr=new double[set.Count]; double s2=0; for(int i=0;i<set.Count;++i){s2+=mesh.GetTriArea(set[i]);cr[i]=s2;} double mean=0,max=0,nd=0; int N=400;
@@ -71,6 +71,8 @@ static class FairProbe {
      double inA=0; foreach(int t in ft) foreach(int nb in m.TriTrianglesItr(t)) if(nb>=0) inA=Math.Max(inA,Vector3d.AngleD(m.GetTriNormal(t),m.GetTriNormal(nb)));
      return new[]{mean/(2*N)/D,max/D,nd/N,inA}; }
   string F(double[] a)=>$"mean {a[0]:F4} max {a[1]:F3} nrm {a[2]:F1} dih {a[3]:F0}";
+  row[key+"_f_kept"]=kept; row[key+"_f_inner"]=iok; row[key+"_f_innerWhy"]=iok?"":"no inner fill"; row[key+"_f_loop"]=l.Vertices.Length; row[key+"_f_inClean"]=iok?MeshRobustRepair.NotCleanReason(inner,true):"-"; if(inTris!=null) row[key+"_f_IN"]=M(inner,inTris);
+  if(!lok){row[key+"_f_liepa"]=false; return;}
   var a0=M(T,lf.FillTriangles); 
   var B=new DMesh3(p); var bf=new BiharmonicHoleFill(B,new MeshBoundaryLoops(B).Loops[0]){MaxFillTriangles=200000}; bool bok=bf.Apply(); double[] ab=bok?M(B,bf.FillTriangles):null;
   var C=new DMesh3(T); var sw=Stopwatch.StartNew(); var o=Fair.Run(C,lf.FillTriangles,l.Vertices,e); double ms=sw.Elapsed.TotalMilliseconds; double[] ac=o.ok?M(C,o.tris):null;
