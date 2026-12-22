@@ -14,9 +14,10 @@ start from filtered clean models (`BooleanComparison`, `thingi-pairs`) or stop a
   `manifold` (with its `merge()`), `meshfix_manifold` (MeshFix, then Manifold) and `repair_manifold` (our repair, then Manifold). `E2E_PATHS=repair,pipeline` runs only these, `E2E_POSES=random` only this pose.
 - **Judge:** libigl's fast winding number of `A.off` and `B.off` says at 20,000 random points what the two solids are (nonzero rule; a mesh of negative volume is reversed first). The library reads, scales and
   poses the files that the judge gets, so a part that the reader drops would be missing for the judge too; `end_to_end.py import` compares the reader with libigl's.
-- **Closed parts with mixed orientation** (registered on #1786, comment 7940785341, before the code): in such a part some triangles are flipped, so its winding number means nothing. A part (triangles connected over edges, corners at the same
-  position are one vertex) whose edges all have an even number of triangles, and which has an edge that does not cancel, is judged by the parity of ray crossings (majority of three directions) with the sign of its volume. Parts with holes keep the winding number.
-  Where such a part overlaps itself, parity says outside for the doubly covered region.
+- **Closed parts with mixed orientation** (registered on #1786, comments 7940785341 and 7945820750, each before its code): in such a part some triangles are flipped, so its winding number means nothing. A part (triangles connected over edges, corners at the same
+  position are one vertex) whose edges all have an even number of triangles, and which has an edge that does not cancel, is judged by the parity of ray crossings (majority of three directions) with the sign of its volume, measured from its own corners. Parts with holes keep the winding number, and so does
+  a part with a sheet that is there several times (two triangles with a common edge that lie on each other and face the same way), because parity would cancel the sheet.
+  Limits: where such a part overlaps itself without repeated triangles, parity says outside for the doubly covered region; a cavity in which about half of the area is flipped can get the wrong sign.
 - **Not judged:** points where the winding number of a file is not near an integer, or is negative. A pair is judged only if at least 80 % of the points and at least 200 points of A ∪ B are (in every pose); the others have their own column and are never right.
 - **Wrong solid:** at least 5 points, and more than 1 % of the solid the operation should give, are on the wrong side, or a vertex lies outside both sample boxes. The summary also counts at 0.5 % and 0.2 %.
 - **Validity** (closed, manifold, no self-intersection) is checked with `MeshRobustRepair.NotCleanReasons`, for all tools alike; tiny triangles alone do
@@ -25,7 +26,7 @@ start from filtered clean models (`BooleanComparison`, `thingi-pairs`) or stop a
   is a failure of every path and stays in the denominator. A result that is right by both judges although the path calls it not clean (`RoundingClean` false) counts as `right`; the summary counts these on their own, because a caller who checks the
   flag throws them away.
 - **Pairs:** the first table of `summary` counts pairs whose operations are right in every pose, for each path and for "pipeline, then repair" (the pipeline's answer, and the repaired one where it refuses; not a path of the library).
-- **Canary:** results planted with a known verdict go through the same code (37 of them, and the counting of the summary). 23 of 23 hand mutants of the judge fail it, among them all of the review of #3265, and 13 of 14 of the parity rule (the last, one ray instead of the majority, changes nothing on closed parts).
+- **Canary:** results planted with a known verdict go through the same code (47 of them, and the counting of the summary). 23 of 23 hand mutants of the judge fail it, among them all of the review of #3265, and 13 of 14 of the parity rule (the last, one ray instead of the majority, changes nothing on closed parts). Its amendment: 13 of 13.
 - **Older rows** hold no size of the solid of each operation. `E2E_PATHS=truth` computes only that, and `summary old.jsonl truth.jsonl` judges the old rows again; it stops if the truth is not the same.
 
 ```
@@ -44,7 +45,8 @@ validity check is the library's own.
 ## Results 2026-12-22 (#1786)
 
 Counted with the judge above. The first counts of the day used an older judge that could call small wrong solids and unjudged pairs right; the rows were judged again (truth run 50990945833, comments 7939901409 and 7940226556 on #1786).
-The parity rule came after that. The truth of every published pair was computed again with it (runs 51010564877, 51010578255 and 51015798224), and the 9 3D-print and 5 web pairs whose truth changes were run again (51016522483, 51019396463, library at 9aef0763); every result that can be compared is the same mesh as before.
+The parity rule and its amendment came after that. The truth of every published pair was computed again with them (runs 51027358259, 51027362455 and 51031258795), and the 8 3D-print and 4 web pairs that can be judged and whose truth changes were run again (51016522483, 51019396463, library at 9aef0763); every result that can be compared is the same mesh as before.
+Without the amendment (comment 7945356367) web pair 173 counted as wrong; that was an error of the judge.
 A pair is right when all its operations are. "Not flagged" leaves out the pairs with a result that the path itself calls not clean although neither judge finds a defect.
 
 **3D-print files** (Thingi10K, three poses, 9 operations; runs 50933438804 and 50934148126, 9 multi-part pairs from 50941272613; pairs 240 to 359 from run 50967854445):
@@ -75,17 +77,17 @@ Manifold documents that its input must not intersect itself, and MeshFix keeps o
 
 | Path | Pairs 0 to 99 (56 judged) | Pairs 100 to 199 (49 judged) |
 |---|---|---|
-| `pipeline`, then `repair` | 39 | 33 |
-| repair on refusal (PR #3268) | 35 | 31 |
-| `repair` | 38 | 32 |
+| `pipeline`, then `repair` | 39 | 34 |
+| repair on refusal (PR #3268) | 35 | 32 |
+| `repair` | 38 | 33 |
 | `pipeline` | 6 | 7 |
 
-Both samples, "pipeline, then repair": 72 of 105 = 69 % (69 not flagged, 67 at 0.5 %, 64 at 0.2 %). After `repair`, 59 of 315 operations are silently wrong. Pair 94 became right, 173 wrong (1.4 % of the difference, marked by the mode of PR #3268), and 53 can be judged and fails (no answer in 120 s). Most of these files are many thin open parts; `Solidify` loses walls thinner than its grid.
+Both samples, "pipeline, then repair": 73 of 105 = 70 % (70 not flagged, 67 at 0.5 %, 64 at 0.2 %). After `repair`, 58 of 315 operations are silently wrong. The parity rule made pair 94 right, and 53 can be judged now and fails (no answer in 120 s). Most of these files are many thin open parts; `Solidify` loses walls thinner than its grid.
 
-**The repair's own measure** (`ResultVolumeIoU`, in the rows as `iou_A` / `iou_B`) is below 0.99 for 27 of the 30 web pairs with a silent error and for 12 of 70 right ones; on the 3D-print pairs (pose `random`) for 2 of 3 and for 5 of 234. It misses web pairs 48, 161 and 172 and
+**The repair's own measure** (`ResultVolumeIoU`, in the rows as `iou_A` / `iou_B`) is below 0.99 for 26 of the 29 web pairs with a silent error and for 13 of 71 right ones; on the 3D-print pairs (pose `random`) for 2 of 3 and for 5 of 234. It misses web pairs 48, 161 and 172 and
 3D-print pair 171, which is right by ray parity. One wrong model (745208a7) has 1.0.
 
-**Scanned objects** (60 pairs of Google Scanned Objects, pose `random`, run 50958467673): `pipeline` and `repair` 60 of 60 right at every limit, all judged, no silent error (recounted with runs 50990949331 and 51015798224). These scans are closed
+**Scanned objects** (60 pairs of Google Scanned Objects, pose `random`, run 50958467673): `pipeline` and `repair` 60 of 60 right at every limit, all judged, no silent error (recounted with runs 50990949331 and 51031258795). These scans are closed
 apart from texture seams, so they are easier than raw scans with holes.
 
 **Weakest point:** some errors rest on few points (5 to 17 on the wrong side), so a pair near 1 % can fall either way; the counts at 0.5 % and 0.2 % show how much that matters.
