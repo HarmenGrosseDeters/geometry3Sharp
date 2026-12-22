@@ -12,7 +12,7 @@ namespace geometry3Sharp.Tests
     public class SmoothedHoleFillFlatTriangleTests
     {
         static SmoothedHoleFill Constrained(DMesh3 m, EdgeLoop l, bool mend, double scale = 1)
-            => new SmoothedHoleFill(m, l) { TargetEdgeLength = SmoothedHoleFillVolumeGuardTests.MeanEdge(l), ConstrainToHoleInterior = true, mendSlivers = mend };
+            => new SmoothedHoleFill(m, l) { TargetEdgeLength = SmoothedHoleFillVolumeGuardTests.MeanEdge(l), ConstrainToHoleInterior = true, mendSlivers = mend, startFromLiepa = false };   // (the attempts from the fan only)
 
         // the first two need a flip, the others a move
         [Theory]

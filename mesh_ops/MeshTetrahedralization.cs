@@ -51,6 +51,8 @@ namespace gs
         /// Thingi10K sample: every tet >= 10 degrees on 494 instead of 461 meshes, the input-to-boundary distance 0.77x, 1.3x the time, 1.7x the
         /// tets). Larger values follow the input more closely at more tets (17.2). </summary>
         public double RelativeAlpha = 40, RelativeOffset = 600;
+        /// <summary> the wrap does not enter a space through a gap of the input narrower than its ball (MeshAlphaWrap.GuardNarrowPassages; default true, false: the wraps of before) </summary>
+        public bool WrapGuardNarrowPassages = true;
         /// <summary>
         /// Surface fidelity target, absolute, in the input's units (docs/design/TET_MESHING.md section 17.13); 0, a negative value, NaN or infinity = off
         /// (the default: the uniform alpha, the output as before bit for bit). With a value above 0 the wrap is refined only where the input is farther
@@ -367,7 +369,7 @@ namespace gs
         MeshAlphaWrap MakeWrap(Func<Vector3d, double> alphaField, double surfaceAngle)
         {
             double ra = targetAlphaOverride > 0 ? targetAlphaOverride : RelativeAlpha;
-            return new MeshAlphaWrap(Mesh) { RelativeAlpha = ra, RelativeOffset = RelativeOffset, CancelF = CancelF, MaxThreads = MaxThreads,
+            return new MeshAlphaWrap(Mesh) { RelativeAlpha = ra, RelativeOffset = RelativeOffset, CancelF = CancelF, MaxThreads = MaxThreads, GuardNarrowPassages = WrapGuardNarrowPassages,
                 RefineMinAngleDegrees = surfaceAngle, AlphaField = alphaField, CenterInput = false };
         }
 
