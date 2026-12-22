@@ -33,6 +33,8 @@ namespace g3
         int coverFirst = -1;                    // the first cover triangle in Triangles (-1: none)
         List<int> coverTris;                    // the cover triangles, component after component: one for each of the component's planes
         FourWords[] coverWords;                 // their exact planes, loaded once
+        bool[] convex;                          // per component: no part of it is in front of one of its planes, so what is outside a plane is on no facet either
+        double[] coverLocal;                    // per plane A, B, C and a corner of its triangle (near_side)
         double[] coverApprox;                   // their approximations, four doubles each, one after the other: every near component is asked for each point and line
         int[] facetOrder;                   // the triangles of the components by plane: those in the plane of coverTris[k] are the entries planeStart[k] .. planeStart[k + 1]
         int[] planeStart;
@@ -68,6 +70,9 @@ namespace g3
             public readonly FourWords[] Recent = new FourWords[256];
             public readonly int[] RecentId = new int[256];
             public object RecentOf;
+            // per component the plane that was found to have the last line in front of it: tried first, the lines of a triangle are near each other (it only says earlier what
+            // the loop over the planes says)
+            public int[] LastOut = new int[0];
         }
 
         // four integers, a plane (A, B, C, D) or a point (X, Y, Z, W), for the signs of A X + B Y + C Z - D W: first as double words with a certified error, and as limbs
@@ -76,6 +81,8 @@ namespace g3
         sealed class FourWords
         {
             public readonly ExactPoint3 Point;      // (of a point)
+            public Vector3d Hi, Lo;                 // (of a point: its input coordinates as double words, and a bound of their errors; near_side)
+            public double Err;
             readonly BigInteger v0, v1, v2, v3;
             readonly DoubleWord w0, w1, w2, w3;
             PreparedLimbs limbs;        // (when first needed: whoever stores it, the same value)
@@ -87,19 +94,27 @@ namespace g3
                 v0 = a; v1 = b; v2 = c; v3 = d;
                 // one power of two for the four values (it changes no sign), so that a product of two sums of products stays in the range of DoubleWord (2^480)
                 long bits = Math.Max(Math.Max(ExactPoint3.BitLength(a), ExactPoint3.BitLength(b)), Math.Max(ExactPoint3.BitLength(c), ExactPoint3.BitLength(d)));
-                int down = (int)Math.Max(0, bits - Bits);
-                w0 = word(a, down); w1 = word(b, down); w2 = word(c, down); w3 = word(d, down);
+                int scale = (int)Math.Min(0, Bits - bits);
+                w0 = Word(a, scale); w1 = Word(b, scale); w2 = Word(c, scale); w3 = Word(d, scale);
             }
 
             const int Bits = 116;
 
-            // v 2^-down: the floor is off by less than 1, and the second double by at most 2^-53 of itself
-            static DoubleWord word(BigInteger v, int down)
+            // v 2^scale. Each value keeps its own leading bits: D is far larger than A, B and C (by the size of the coordinates). The first two doubles of the leading 120 bits
+            // leave at most 2^-53 of the second one, and the bits behind the 120 less than 2^-119 of v: together below 2^-104 of v
+            public static DoubleWord Word(BigInteger v, int scale)
             {
-                v >>= down;
+                int behind = (int)Math.Max(0, ExactPoint3.BitLength(v) - 120);
+                v >>= behind;
                 double hi = ExactPoint3.ToDoubleNearest(v), lo = ExactPoint3.ToDoubleNearest(v - new BigInteger(hi));
-                return new DoubleWord(hi, lo, (down > 0 ? 1 : 0) + Math.Abs(lo) * DoubleWord.U * 2);
+                hi = ExactPoint3.ScaleB(hi, behind + scale);
+                if (hi != 0 && Math.Abs(hi) < Smallest)
+                    return DoubleWord.Invalid;
+                return new DoubleWord(hi, ExactPoint3.ScaleB(lo, behind + scale), Math.Abs(hi) * Rest);
             }
+
+            const double Smallest = 1.0842021724855044e-19 * 1.0842021724855044e-19 * 1.0842021724855044e-19 * 1.0842021724855044e-19;     // 2^-252: far inside the range rule of DoubleWord
+            const double Rest = 4.930380657631324e-32;          // 2^-104
 
             // A X + B Y + C Z - D W, up to the powers of two of the plane and of the point
             [MethodImpl(JitHints.Optimize)]
@@ -226,7 +241,14 @@ namespace g3
             coverWords = new FourWords[coverTris.Count];
             coverPlane = new int[coverTris.Count];
             coverApprox = new double[4 * coverTris.Count];
-            gParallel.ForRange(coverTris.Count, (k) => Array.Copy(Triangles[coverTris[k]].PlaneApprox, 0, coverApprox, 4 * k, 4));
+            coverLocal = new double[6 * coverTris.Count];
+            gParallel.ForRange(coverTris.Count, (k) => {
+                InputTriangle t = Triangles[coverTris[k]];
+                Array.Copy(t.PlaneApprox, 0, coverApprox, 4 * k, 4);
+                Array.Copy(t.PlaneApprox, 0, coverLocal, 6 * k, 3);
+                Vector3d v = t.V0;
+                coverLocal[6 * k + 3] = v.x; coverLocal[6 * k + 4] = v.y; coverLocal[6 * k + 5] = v.z;
+            });
             CoverComponents = boxes.Count;
             UsedCoverFacets = CoverFacets;
             if (CoverFacets) {
@@ -343,6 +365,14 @@ namespace g3
                 coverEntry[coverTris[k] - coverFirst] = k;
             if (UsedCoverFacets == false)
                 return;
+            convex = new bool[facetStart.Count - 1];
+            gParallel.ForRange(convex.Length, (c) => {
+                bool all = true;
+                for (int k = coverStart[c]; k < coverStart[c + 1] && all; ++k)
+                    for (int f = facetStart[c]; f < facetStart[c + 1] && all; ++f)
+                        all = side_of(facetTris[f], coverTris[k]) <= 0;
+                convex[c] = all;
+            });
             facetEdges = new FourWords[3 * (Triangles.Count - coverFirst)];
             facetOrder = new int[facetTris.Count];
             planeStart = new int[coverTris.Count + 1];
@@ -410,10 +440,48 @@ namespace g3
         [MethodImpl(JitHints.Optimize)]
         int end_side(int id, int k, ref FourWords loaded)
         {
+            load_end(id, ref loaded);
+            int side = near_side(k, loaded);
+            if (side != Unknown)
+                return side;
             if (OnPlaneByConstruction(id, CanonicalPlane(4 * coverTris[k])))
                 return 0;
-            load_end(id, ref loaded);
             return FourWords.Side(coverWords[k], loaded, DisableFilters == false);
+        }
+
+        // the side of the point to the cover plane k where doubles can tell, else Unknown. The plane is taken through a corner of its triangle, which is exact in doubles, and the
+        // point as a double word: the error is relative to the distance from that corner and not to the coordinates, so that planes which really pass by the point are all that is left.
+        // With u = 2^-53, d = (Hi - corner) + Lo has at most 2 u |d| + u |Lo| and the error Err, each coefficient u, the products u and the two sums 2 u: below 8 u of the
+        // sum of the absolute terms, and the rest (Lo is at most u |Hi|, so u |Lo| is below 2^-105 |Hi|) is in the bound Err
+        [MethodImpl(JitHints.Optimize)]
+        int near_side(int k, FourWords p)
+        {
+            if (DisableFilters)
+                return Unknown;
+            double err, v = local_value(k, p, out err);
+            return v > err ? 1 : v < -err ? -1 : Unknown;
+        }
+
+        [MethodImpl(JitHints.Optimize)]
+        double local_value(int k, FourWords p, out double err)
+        {
+            int o = 6 * k;
+            double[] q = coverLocal;
+            double a = q[o] * ((p.Hi.x - q[o + 3]) + p.Lo.x), b = q[o + 1] * ((p.Hi.y - q[o + 4]) + p.Lo.y), c = q[o + 2] * ((p.Hi.z - q[o + 5]) + p.Lo.z);
+            err = 1.01 * (8 * U * (Math.Abs(a) + Math.Abs(b) + Math.Abs(c)) + (Math.Abs(q[o]) + Math.Abs(q[o + 1]) + Math.Abs(q[o + 2])) * p.Err);
+            return a + b + c;
+        }
+
+        // the input coordinates of the exact point x as double words
+        void set_local(FourWords p)
+        {
+            ExactPoint3 x = p.Point;
+            DoubleWord w = FourWords.Word(x.W, 0), dx = DoubleWord.Div(FourWords.Word(x.X + Center[0] * x.W, 0), w), dy = DoubleWord.Div(FourWords.Word(x.Y + Center[1] * x.W, 0), w),
+                dz = DoubleWord.Div(FourWords.Word(x.Z + Center[2] * x.W, 0), w);
+            p.Hi = new Vector3d(ExactPoint3.ScaleB(dx.Hi, ScaleExp), ExactPoint3.ScaleB(dy.Hi, ScaleExp), ExactPoint3.ScaleB(dz.Hi, ScaleExp));
+            p.Lo = new Vector3d(ExactPoint3.ScaleB(dx.Lo, ScaleExp), ExactPoint3.ScaleB(dy.Lo, ScaleExp), ExactPoint3.ScaleB(dz.Lo, ScaleExp));
+            // (an underflow of a scaled value is below the smallest normal double)
+            p.Err = ExactPoint3.ScaleB(dx.Err + dy.Err + dz.Err, ScaleExp) + 4.930380657631324e-32 * (Math.Abs(p.Hi.x) + Math.Abs(p.Hi.y) + Math.Abs(p.Hi.z)) + 1e-300;
         }
 
         // the exact point of an end of the line at hand, not stored for others (publish_exact would serialize the threads on its lock, for points of which most
@@ -427,9 +495,12 @@ namespace g3
             if (s.RecentOf != recentKey) {
                 Array.Clear(s.Recent, 0, s.Recent.Length);
                 s.RecentOf = recentKey;
+                s.LastOut = new int[coverStart.Count - 1];
+                for (int c = 0; c < s.LastOut.Length; ++c) s.LastOut[c] = coverStart[c];
             }
             if (s.Recent[at] == null || s.RecentId[at] != id) {
                 s.Recent[at] = new FourWords(keys[id].Kind == PointKind.Input || System.Threading.Volatile.Read(ref exactRef.Ref(id)) != 0 ? Exact(id) : compute_exact(keys[id], false));
+                set_local(s.Recent[at]);
                 s.RecentId[at] = id;
             }
             loaded = s.Recent[at];
@@ -545,10 +616,14 @@ namespace g3
             covers_near(lo, hi, s.Hits);
             System.Threading.Interlocked.Increment(ref CoverLines);
             int planeX = CanonicalPlane(4 * (x < 0 ? ~x : x)), planeY = CanonicalPlane(4 * y);
-            foreach (int c in s.Hits) {
+            for (int i = 0; i < s.Hits.Count; ++i) {
                 CoverInterval v;
-                if (cover_interval(s, c, lo, hi, planeX, planeY, out v) == false)
+                bool outside;
+                if (cover_interval(s, s.Hits[i], lo, hi, planeX, planeY, out v, out outside) == false) {
+                    if (outside && UsedCoverFacets && convex[s.Hits[i]])
+                        s.Hits[i] = -1;         // (on none of its facets)
                     continue;
+                }
                 if (v.A < 0 && v.B < 0) {
                     System.Threading.Interlocked.Increment(ref CoverLinesDropped);
                     return;
@@ -561,16 +636,16 @@ namespace g3
                 Vector3d a = approx[lo], b = approx[hi];
                 double ea = approxErr[lo], eb = approxErr[hi];
                 foreach (int c in s.Hits) {
-                    if (planeX == planeY && c >= triComponent[y])
+                    if (c < 0 || (planeX == planeY && c >= triComponent[y]))
                         continue;           // (on_facet)
                     for (int k = coverStart[c]; k < coverStart[c + 1]; ++k) {
                         bool inPlane = coverPlane[k] == planeX || coverPlane[k] == planeY;
                         if (inPlane == false) {
-                            double e0, e1, v0 = plane_value(coverApprox, 4 * k, a, ea, out e0);
-                            if (v0 > e0 || v0 < -e0)
+                            load_end(lo, ref s.Lo);
+                            if (near_side(k, s.Lo) != Unknown)
                                 continue;
-                            double v1 = plane_value(coverApprox, 4 * k, b, eb, out e1);
-                            if (v1 > e1 || v1 < -e1)
+                            load_end(hi, ref s.Hi);
+                            if (near_side(k, s.Hi) != Unknown)
                                 continue;
                         }
                         for (int f = planeStart[k]; f < planeStart[k + 1]; ++f) {
@@ -871,19 +946,27 @@ namespace g3
             coverTree.Query(box, s.PointHits);
             // (first the planes of the component, most are far; the facets only of those that pass near the point. The planes of x and y have it: no exact sign for these)
             int planeX = CanonicalPlane(4 * (x < 0 ? ~x : x)), planeY = CanonicalPlane(4 * y);
+            if (s.PointHits.Count == 0)
+                return false;
+            load_end(id, ref loaded);
             Vector3d a = approx[id];
             double e = approxErr[id];
             foreach (int c in s.PointHits) {
                 component = c;
-                bool strict = true;
+                bool strict = true, outside = convex[c] && near_side(s.LastOut[c], loaded) == 1;
                 s.Near.Clear();
-                for (int k = coverStart[c]; k < coverStart[c + 1]; ++k) {
-                    double err, v = plane_value(coverApprox, 4 * k, a, e, out err);
-                    if (v > err)
-                        strict = false;     // (a facet can still have the point: the component need not be convex)
-                    else if (!(v < -err))
+                for (int k = coverStart[c]; k < coverStart[c + 1] && outside == false; ++k) {
+                    int side = near_side(k, loaded);
+                    if (side == 1) {
+                        strict = false;     // (a facet can still have the point if the component is not convex)
+                        outside = convex[c];
+                        s.LastOut[c] = k;
+                    }
+                    else if (side == Unknown)
                         s.Near.Add(k);
                 }
+                if (outside)
+                    continue;
                 foreach (int k in s.Near) {
                     // (the exact side only where it matters: for a facet triangle that can have the point, or if the point can be strictly inside)
                     bool inX = coverPlane[k] == planeX, inY = coverPlane[k] == planeY;
@@ -1030,13 +1113,20 @@ namespace g3
             return t;
         }
 
-        // the part of lo-hi strictly inside component c; false: none
+        // the part of lo-hi strictly inside component c; false: none (outside: and the line is certainly outside the kernel, not even on its boundary)
         [MethodImpl(JitHints.Optimize)]
-        bool cover_interval(CoverScratch s, int c, int lo, int hi, int planeX, int planeY, out CoverInterval v)
+        bool cover_interval(CoverScratch s, int c, int lo, int hi, int planeX, int planeY, out CoverInterval v, out bool outside)
         {
+            outside = false;
             v = new CoverInterval() { Component = c, A = -1, B = -1, TA = double.NegativeInfinity, TB = double.PositiveInfinity };
             Vector3d a = approx[lo], b = approx[hi];
             double ea = approxErr[lo], eb = approxErr[hi];
+            load_end(lo, ref s.Lo);
+            load_end(hi, ref s.Hi);
+            if (near_side(s.LastOut[c], s.Lo) == 1 && near_side(s.LastOut[c], s.Hi) == 1) {
+                outside = true;
+                return false;
+            }
             // first in doubles: a plane with both ends certainly in front, or an exit certainly before an entry
             int first = coverStart[c], n = coverStart[c + 1] - first;
             // (a plane that contains the line has no part of it behind)
@@ -1047,23 +1137,29 @@ namespace g3
             sbyte[] side0 = s.S0, side1 = s.S1;
             double enter = double.NegativeInfinity, leave = double.PositiveInfinity;
             for (int i = 0; i < n; ++i) {
-                double e0, e1, v0 = plane_value(coverApprox, 4 * (first + i), a, ea, out e0), v1 = plane_value(coverApprox, 4 * (first + i), b, eb, out e1);
+                double e0, e1, v0 = local_value(first + i, s.Lo, out e0), v1 = local_value(first + i, s.Hi, out e1);
                 int s0 = Unknown, s1 = Unknown;
                 if (DisableFilters == false) {
                     s0 = v0 > e0 ? 1 : v0 < -e0 ? -1 : Unknown;
                     s1 = v1 > e1 ? 1 : v1 < -e1 ? -1 : Unknown;
                 }
                 // (one end in front and the other within the error of the plane: at most a sliver at that end could be covered, not worth an exact sign)
-                if (s0 + s1 >= 2 && s0 + s1 != 2 * Unknown)
+                if (s0 + s1 >= 2 && s0 + s1 != 2 * Unknown) {
+                    outside = s0 == 1 && s1 == 1;
+                    if (outside)
+                        s.LastOut[c] = first + i;
                     return false;
+                }
                 side0[i] = (sbyte)s0; side1[i] = (sbyte)s1;
                 if (s0 * s1 == -1) {
                     double t, dt;
                     crossing(v0, e0, v1, e1, out t, out dt);
                     if (s0 < 0) leave = MathUtil.MinExact(leave, t + dt);
                     else enter = MathUtil.MaxExact(enter, t - dt);
-                    if (enter > leave)
+                    if (enter > leave) {
+                        outside = true;
                         return false;
+                    }
                 }
             }
             // (the planes that pass near both ends first: they decide most of what is left)
@@ -1087,7 +1183,7 @@ namespace g3
                 double t, dt;
                 if (s0 == 0) { t = 0; dt = 0; } else if (s1 == 0) { t = 1; dt = 0; } else {
                     double e0, e1;
-                    double v0 = plane_value(coverApprox, 4 * (first + i), a, ea, out e0), v1 = plane_value(coverApprox, 4 * (first + i), b, eb, out e1);
+                    double v0 = local_value(first + i, s.Lo, out e0), v1 = local_value(first + i, s.Hi, out e1);
                     crossing(v0, e0, v1, e1, out t, out dt);
                 }
                 if (s0 < 0) {
