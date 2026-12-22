@@ -1428,10 +1428,6 @@ namespace geometry3Sharp.Tests
         {
             // (the budget is the general path's: the exactly convex cone takes the convex fast path since #1806, switched off here)
             var op = new MeshMiteredOffset { Mesh = NeedleCone(32), Mode = MeshMiteredOffset.OffsetModes.Inward, Distance = 0.05, MaxPieces = 5000, ConvexInsetEnabled = false };
-            // without the faces deep inside the offset (DistanceCore) the budget is enough
-            Assert.True(op.Compute(), op.Error);
-            Assert.InRange(op.BooleanPieces, 1, 5000);
-            op.CoreFraction = 0;
             Assert.False(op.Compute());
             Assert.Equal(MeshMiteredOffset.OffsetStatus.BudgetExceeded, op.Status);
             Assert.Null(op.Result);

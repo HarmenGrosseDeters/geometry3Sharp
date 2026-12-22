@@ -175,32 +175,40 @@ But almost every point nearer to the input than `d` lies in the offset. `Distanc
 1. A triangle that lies in the core, in halves of halves down to the depth of the open cells, is taken out with its pairs.
 2. The open cells of the other triangles leave out what lies in the core, as they do for a kernel.
 
-**What it rests on.** The proof of section 4 needs one property of the set that is left out: no point of the result's boundary is in it. For a kernel that is proven. For the core it is only expected: a gap between the polyhedra, from a rounded plane or a polyhedron that is not built, would have boundary in it. So the result is checked. Let `R` be the true boundary, a closed surface, and `P` the pieces of it that the core takes.
+**What it rests on.** The proof of section 4 needs one property of the set that is left out: no point of the result's boundary is in it. For a kernel that is proven. For the core it is only expected, and it holds if the polyhedra leave no gap there. Three checks stand behind that, none of them a proof:
 
-- `P` empty: the result is `R`.
-- `P` not closed: `R - P` has an open edge or is empty. `ExactMeshBoolean` checks that on the assembled mesh, before the rounding, which could zip a narrow gap shut. It then starts again without the core, bit for bit the path of section 6.
-- `P` closed: whole shells of `R` lie in the core. If they enclose voids, the voids are filled: each of their points is nearer than `d` and belongs to the offset. Without the core such a void is kept, and the distance check of the offset refuses the result.
-  `P` cannot be a shell that separates the input from the space farther than `d`: take a point beyond `d` and the nearest point `y` of the input. The segment between them is covered up to `d` by the polyhedra at `y`, since a mitered polyhedron contains the round one, and `P` would have to cross it nearer than 0.992 `d`. If those polyhedra are missing altogether, the checks of the offset after the boolean, which do not know the core, refuse as before.
+1. *Before:* a point at `d / 2` over every face, and every edge and vertex that is not flat, of the input, on the side of the offset, is in a polyhedron (or in the input for `Outward`, outside it for `Inward`). All these points are nearer than `d`. If one is open, a polyhedron is missing, and there is no core.
+   Without this check a shell of the input that got no polyhedra at all would vanish: its faces lie in the core, the result is closed without them, and the distance check after the boolean only measures the vertices that are there.
+2. *After:* the assembled mesh is closed and not empty. `ExactMeshBoolean` looks at it before the rounding, which could zip a narrow gap shut, and otherwise starts again without the core, bit for bit the path of section 6.
+3. The checks of the offset on the vertices of the result, as without the core.
+
+**What can still differ from the path without the core.** Both need a gap in the core that the first check does not see, so one much smaller than `d` or between its points, from rounded planes for example:
+
+- A void that lies in the core as a whole is filled. Its points are nearer than `d` and belong to the offset; without the core the distance check refuses such a result.
+- A crease of the boundary inside the core is not cut, and a face that reaches out of the core on both sides closes over it. The result is closed and lacks the notch, or a lump of about its size. The review of the change found two such cases of 756, with several polyhedra taken away at once and before the first check existed; other vertices refused both.
 
 **Where it is off.**
 
 - The input has an open or odd edge: a sheet ends flat at its rim, so points beyond the rim are nearer than `d` and outside.
-- Few pairs. The cost of the octree grows with the surface area over the cell size squared, not with the depth of the overlap. At most two cells over the surface per pair: larger cells than `d / 8` where that is not enough, none above `d / 3`, and never more than a million (memory). A needle cone with a small distance took 1.9 times as long without that limit.
+- Few pairs, or too much memory. The nodes of the octree are counted where the surface at the distance is, down to cells of about `d`, and predicted from there: at most 25 per pair and 3 million, with cells of `d / 8` or `d / 4`, or no core. The area of the input does not bound them: around a wire far thinner than `d` the surface is a tube. A needle cone with a small distance took 1.9 times as long without the limit per pair.
+- `d` below 1e-5 of the input's size: the nearest triangle is found with an error of up to about 1.5e-8 of the size, and 0.8 % of `d` must stay far above it.
 
-**Doubles suffice.** The core is a guess that is checked, and 0.8 % of `d` is far above the error of a distance. The state of a cell depends on the cell alone, so the answers do not depend on the threads.
+An empty result costs a second run, since it looks like a core that took everything.
 
-**Measured** (cloud machine, 4 cores, one run each, registered on #2363; preliminary until the runner set of 15 models):
+**Doubles suffice** for the core, with that margin. The state of a cell depends on the cell alone and the cell size on the mesh and the limits, so the answers do not depend on the threads.
+
+**Measured** (cloud machine, 4 cores, after a warm-up, one run each unless stated, registered on #2363; preliminary until the runner set of 15 models):
 
 | model | mode, distance | without (s) | with (s) | factor | pieces without | pieces with |
 |---|---|---:|---:|---:|---:|---:|
-| 129920 | `Outward` 0.05 | 7.8 | 4.0 | 2.0 | 120,738 | 78,955 |
-| 560534 | `Outward` 0.05 | 34.1 | 19.6 | 1.7 | 489,733 | 285,569 |
-| 560534 | `Inward` 0.02 | 17.7 | 7.5 | 2.4 | 363,993 | 125,406 |
-| 472093 | `Outward` 0.05 | 93.8 | 47.7 | 2.0 | 1,452,914 | 553,295 |
-| 314587 | `Outward` 0.02 | 32.8 | 29.1 | 1.1 | 488,780 | 456,591 |
-| 1559370 | `Outward` 0.02 | 126.9 | 47.4 | 2.7 | 511,796 | 447,213 |
+| 129920 | `Outward` 0.05 | 6.9 | 5.0 | 1.4 | 120,738 | 79,704 |
+| 560534 | `Outward` 0.05 | 39.4 | 24.1 | 1.6 | 489,733 | 288,429 |
+| 560534 | `Inward` 0.02 | 16.8 | 7.7 | 2.2 | 363,993 | 127,200 |
+| 472093 | `Outward` 0.05 | 111.1 | 55.1 | 2.0 | 1,452,914 | 555,292 |
+| 314587 | `Outward` 0.02 (mean of 2) | 34.4 | 34.1 | 1.0 | 488,780 | 456,665 |
+| 1559370 | `Outward` 0.02 | 134.2 | 55.7 | 2.4 | 511,796 | 447,460 |
 
-Every mesh is the same bit for bit with and without the core, and the core was never given up. 314587 gains little: only 4 % of its triangles lie in the core (24 to 32 % in the first four rows, 17 % for 1559370).
+Every mesh is the same bit for bit with and without the core, and the core was never given up. 314587 gains nothing: only 4 % of its triangles lie in the core (23 to 32 % in the first four rows, 17 % for 1559370).
 
 ## 8. Prior art and patents
 

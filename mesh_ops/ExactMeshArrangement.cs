@@ -2875,6 +2875,8 @@ namespace g3
             if (has_covers) {
                 cull_core(pairs);
                 clock.Lap("intersections.core");
+                if (Cancellation.IsCancellationRequested)
+                    return;
             }
             // planes of the triangles involved (computed once, before the parallel use)
             if (KeepCandidatePairs) {

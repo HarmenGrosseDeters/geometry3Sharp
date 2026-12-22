@@ -60,7 +60,7 @@ namespace g3
                 return;
             var inCore = new bool[coverFirst];
             gParallel.ForRange(coverFirst, (ti) => {
-                if (triDegenerate[ti] || Culled[ti])
+                if (triDegenerate[ti] || Culled[ti] || Cancellation.IsCancellationRequested)
                     return;
                 Index3i t = triCorners[ti];
                 inCore[ti] = all_in_core(approx[t.a], approx[t.b], approx[t.c], MathUtil.MaxExact(approxErr[t.a], MathUtil.MaxExact(approxErr[t.b], approxErr[t.c])), 0);
