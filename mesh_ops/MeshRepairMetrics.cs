@@ -1956,6 +1956,28 @@ namespace gs
             return LargestDiagonal(ComponentBoxes(mesh, out componentOf));
         }
 
+        // the diagonal of the largest part of a scene: a part is a group of components whose boxes, padded by 1e-3 of their own diagonals, meet (the
+        // grouping of MeshRobustRepairLostParts and of the per-cluster repair), so a cracked surface or loose triangles that share corners are one part.
+        // The scale of lengths by which a repair may move or remove surface: unlike the diagonal of all triangles it does not grow with the empty
+        // space between parts. One part: exactly the diagonal of TriangleBounds
+        internal static double LargestPartDiagonal(DMesh3 mesh)
+        {
+            int[] componentOf;
+            List<AxisAlignedBox3d> boxes = ComponentBoxes(mesh, out componentOf);
+            if (boxes.Count < 2)
+                return TriangleBounds(mesh).DiagonalLength;
+            int count;
+            int[] partOf = MeshRobustRepairSolidifyGuard.group(boxes, MeshRobustRepairLostParts.BoxPadding, out count);
+            if (count < 2)
+                return TriangleBounds(mesh).DiagonalLength;
+            var parts = new AxisAlignedBox3d[count];
+            for (int i = 0; i < count; ++i)
+                parts[i] = AxisAlignedBox3d.Empty;
+            for (int i = 0; i < boxes.Count; ++i)
+                parts[partOf[i]].Contain(boxes[i]);
+            return LargestDiagonal(new List<AxisAlignedBox3d>(parts));
+        }
+
         // uniform random points in a union of boxes: a box picked by volume, a point in it, kept if no earlier box
         // contains it (so every point of the union has the same density); one box: a point in it, as before
         internal sealed class SampleRegion

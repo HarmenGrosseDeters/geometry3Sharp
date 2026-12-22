@@ -93,6 +93,60 @@ namespace geometry3Sharp.Tests
             Assert.True(r.LostOutsideShare < MeshRobustRepair.LostSurfaceMarkShare, "the report at its derived tolerance does not see it");
         }
 
+        [Theory]
+        [InlineData(60)]
+        [InlineData(600)]
+        public void ThinPlateLost_IsMarked_AlsoWithAPartFarAway(double distance)
+        {
+            // the diagonal of the scene would give a limit of 0.06 or 0.6: the lost plate is 0.044 above the box
+            DMesh3 m = BoxWithThinPlate();
+            MeshEditor.Append(m, Box(new Vector3d(distance, 0.5, 0.5), new Vector3d(.5, .5, .5)));
+            DMesh3 lost = Box(new Vector3d(0.5, 0.5, 0.5), new Vector3d(.5, .5, .5));
+            MeshEditor.Append(lost, Box(new Vector3d(distance, 0.5, 0.5), new Vector3d(.5, .5, .5)));
+            var r = Run(m, c => { GridOnly(c); c.RepairF = x => lost; });
+            Assert.Equal(MeshRobustRepair.ResultPaths.Repair, r.ResultPath);
+            Assert.Equal(MeshRobustRepair.Losses.OuterSurface, r.ResultLosses);
+            Assert.Equal(2.016 / 14.016, r.LostSurfaceShare, 6);
+            // the same file as loose triangles: its parts, not its triangles, give the limit
+            var soup = new DMesh3();
+            foreach (int t in m.TriangleIndices()) {
+                Vector3d a = Vector3d.Zero, b = a, c = a;
+                m.GetTriVertices(t, ref a, ref b, ref c);
+                soup.AppendTriangle(soup.AppendVertex(a), soup.AppendVertex(b), soup.AppendVertex(c));
+            }
+            Assert.Equal(r.LostSurfaceShare, Run(soup, c => { GridOnly(c); c.RepairF = x => lost; }).LostSurfaceShare, 12);
+        }
+
+        [Fact]
+        public void LooseTriangles_AreOnePart_NotMeasuredByTheirOwnSize()
+        {
+            // the surface lies 0.002 outside the result: within 0.1 % of the sphere's diagonal (3.46), not of a triangle's (at most 0.3)
+            DMesh3 ball = Sphere(1, 12), soup = new DMesh3(), result = Sphere(0.998, 12), box = Box(new Vector3d(60, 0, 0), new Vector3d(.5, .5, .5));
+            foreach (int t in ball.TriangleIndices()) {
+                Vector3d a = Vector3d.Zero, b = a, c = a;
+                ball.GetTriVertices(t, ref a, ref b, ref c);
+                soup.AppendTriangle(soup.AppendVertex(a), soup.AppendVertex(b), soup.AppendVertex(c));
+            }
+            MeshEditor.Append(soup, box);
+            MeshEditor.Append(result, box);
+            var r = Run(soup, c => { GridOnly(c); c.RepairF = x => result; });
+            Assert.Equal(0.0, r.LostSurfaceShare);
+            Assert.Equal(MeshRobustRepair.Losses.None, r.ResultLosses);
+        }
+
+        [Fact]
+        public void TheLimit_FollowsTheInput_NotTheResult()
+        {
+            // a rod of 0.5 % of the area makes the input 21 long and is lost; the top of the box is 0.01 lower: within 0.1 % of the input's
+            // diagonal, not of the result's
+            DMesh3 m = Box(new Vector3d(0.5, 0.5, 0.5), new Vector3d(.5, .5, .5));
+            MeshEditor.Append(m, Box(new Vector3d(11, 0.5, 0.5), new Vector3d(10, 2e-4, 2e-4)));
+            DMesh3 result = Box(new Vector3d(0.5, 0.5, 0.495), new Vector3d(.5, .5, .495));
+            var r = Run(m, c => { GridOnly(c); c.RepairF = x => result; });
+            Assert.InRange(r.LostSurfaceShare, 0.004, 0.006);
+            Assert.Equal(MeshRobustRepair.Losses.None, r.ResultLosses);
+        }
+
         [Fact]
         public void ThinPlateKept_IsNotMarked()
         {
