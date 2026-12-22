@@ -2938,13 +2938,16 @@ namespace g3
         internal List<int> genPatches;
         Dictionary<EdgeKey, int> builtCrossingIndex;
         // built on the first use: only face vertices (and the certificate) ask for a crossing by its edge
+        // (the certificate asks from parallel loops: the table is filled before it is published)
         Dictionary<EdgeKey, int> crossingIndex {
             get {
-                if (builtCrossingIndex == null) {
-                    builtCrossingIndex = new Dictionary<EdgeKey, int>(crossings.Count);
-                    for (int c = 0; c < crossings.Count; ++c) builtCrossingIndex[edge_key(crossings[c])] = c;
+                Dictionary<EdgeKey, int> index = System.Threading.Volatile.Read(ref builtCrossingIndex);
+                if (index == null) {
+                    index = new Dictionary<EdgeKey, int>(crossings.Count);
+                    for (int c = 0; c < crossings.Count; ++c) index[edge_key(crossings[c])] = c;
+                    index = System.Threading.Interlocked.CompareExchange(ref builtCrossingIndex, index, null) ?? index;
                 }
-                return builtCrossingIndex;
+                return index;
             }
         }
         Vector3d[] genPoints, genNormals;
