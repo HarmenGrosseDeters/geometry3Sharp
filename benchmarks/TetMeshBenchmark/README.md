@@ -567,3 +567,6 @@ Full 540-row Thingi10K re-measurement (`compare/thingi-sample-ids.txt` [500] + `
 vertex and whole-surface distances relative to the bounding-box diagonal, smallest dihedral angle. `compare/run_fidelity.sh` runs it at four
 offsets (600, 2400, 10000, 40000) next to the exact CDT reference (`G3_QUALITY=1` adds the smallest dihedral angle of its cells inside the
 solid); `compare/summarize_fidelity.py` applies the bar of the pre-registration on #2736. The ids are in `compare/fidelity-ids-*.txt`.
+`SETTINGS` changes the list (`alpha[d<x>]:offset`, `d<x>` = `MaxSurfaceDeviation` diagonal / x), `SKIP_CDT=1` leaves out the reference.
+Pilot on 5 models (runs 50957854699, 50960823749): the bar is met by 0 of 5 at the default, 1 of 5 on the offset ladder, 5 of 5 at 400 : 10000
+(0.22 to 1.43 million tets); the exact CDT's cells are unusable without quality refinement. Details on #2736.
