@@ -325,7 +325,9 @@ not depend on the implementer's own tests. Order of priority:
     triangulation-independent comparisons and orientation-preserving transformations, without changes to
     `ExactMesh*`. `ExactBooleanFuzzTests` (2026-11-22, [research note](../research/EXACT_BOOLEAN_FUZZ_2026-11.md)) checks the
     set identities exactly on near-degenerate generated solids (an exact surface fingerprint, no tolerance): a seeded smoke
-    per family in the PR tier, the campaign in the Nightly tier. Other modules: terrain: never steeper, cut + fill consistent; 2D meshing: input segments are
+    per family in the PR tier, the campaign in the Nightly tier. `ExactBooleanManySolidsTests` (2026-12-22) has a known true
+    boundary instead (`Harness/ConvexCellOracle.cs`, rational numbers): two to five solids in one Boolean, any rule, and chains
+    whose rounded results are the next inputs. Other modules: terrain: never steeper, cut + fill consistent; 2D meshing: input segments are
     unions of output edges.
     Symmetry and cost relations (S1, C1, C2 of [METAMORPHIC_RELATIONS.md](../design/METAMORPHIC_RELATIONS.md)):
     `SymmetryInvarianceTests` maps the input by one of the 48 symmetries of the cube (`Harness/Symmetry.cs`; exact, 24 are
