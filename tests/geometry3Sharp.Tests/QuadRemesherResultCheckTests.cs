@@ -408,15 +408,18 @@ namespace geometry3Sharp.Tests
             DMesh3 m = Sphere();
             DPolyMesh good = Run(m, 0.25, QuadResultCheckMode.Off).Result;
             string Why(DMesh3 input, DPolyMesh r) { var c = new PolyRemeshCheck(input, r, 0.25); return QuadRemesher.CleanRefusal(c.Compute() ? c : null, 1); }
+            bool Folded(DPolyMesh r) { var c = new PolyRemeshCheck(m, r, 0.25); Assert.True(c.Compute()); return QuadRemesher.IsFolded(c); }
             Assert.Null(Why(m, good));
             Assert.Equal("the check could not run", Why(m, null));
             var flipped = new DPolyMesh(); var degenerate = new DPolyMesh();
             for (int v = 0; v < good.VertexCount; ++v) { flipped.AppendVertex(good.GetVertex(v)); degenerate.AppendVertex(good.GetVertex(v)); }
             for (int f = 0; f < good.FaceCount; ++f) { flipped.AppendFace(Enumerable.Reverse(good.GetFace(f)).ToArray(), 0); degenerate.AppendFace(good.GetFace(f), 0); }
             Assert.Contains("inside out", Why(m, flipped));
+            Assert.True(Folded(flipped) && !Folded(good) && QuadRemesher.IsFolded(new PolyRemeshCheck(m, good, 0.25) { InsideOut = true }));
             int a = good.GetFace(0)[0], b = good.GetFace(0)[1];
             degenerate.AppendFace(new[] { a, b, degenerate.AppendVertex(0.5 * (good.GetVertex(a) + good.GetVertex(b))) }, 0);   // (no area)
             Assert.Contains("1 degenerate faces", Why(m, degenerate));
+            Assert.False(Folded(degenerate));
         }
 
         [Fact]

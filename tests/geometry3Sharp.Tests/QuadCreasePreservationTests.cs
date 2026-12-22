@@ -506,6 +506,27 @@ namespace geometry3Sharp.Tests
             Assert.True(cov > 0.95 && ang <= 10.0 && haus <= 0.1, name + "/" + passes + ": cov " + cov + " ang " + ang + " haus " + haus);
         }
 
+        // the check finds one degenerate face there: by default the finer run at 0.85, clean but farther from the input and without the gate, is passed over for the nearer one at 0.75
+        // (with Refuse the first result would be refused, so there the run at 0.85 is taken)
+        [Theory]
+        [InlineData(QuadResultCheckMode.RefuseFolded)]
+        [InlineData(QuadResultCheckMode.Refuse)]
+        public void Check_TakesAFartherRun_ForADegenerateFace_OnlyIfItIsRefused(QuadResultCheckMode check)
+        {
+            DMesh3 m = Shape("gear", 50);
+            double s = TargetOf("gear");
+            QuadRemesher Run(QuadResultCheckMode mode, bool retry) { var q = new QuadRemesher(m) { TargetEdgeLength = s, PreserveCreases = true, ResultCheck = mode, RetryNotClean = retry }; q.Compute(); return q; }
+            QuadRemesher first = Run(QuadResultCheckMode.RefuseFolded, false), q2 = Run(check, true);
+            Assert.True(first.Success && first.NotCleanReason == "1 degenerate faces", first.Status + " " + first.NotCleanReason);   // (reported, not refused)
+            if (check == QuadResultCheckMode.Refuse) {
+                Assert.True(q2.Success && q2.FinerScale == 0.85 && q2.ResultDistance > first.ResultDistance, q2.FinerScale + " " + q2.ResultDistance);
+                return;
+            }
+            Assert.True(q2.Success && q2.FinerScale == 0.75 && q2.NotCleanReason == null && q2.ResultDistance < first.ResultDistance, q2.FinerScale + " " + q2.ResultDistance);
+            MeasureFeatures(m, q2.Result, s, 30, out double cov, out double ang, out double haus, out _);
+            Assert.True(cov > 0.95 && ang <= 10.0 && haus <= 0.1, "cov " + cov + " ang " + ang + " haus " + haus + " d " + q2.ResultDistance + " first " + first.ResultDistance);
+        }
+
         // a real lost crease still fails the gate: the baseline without PreserveCreases bevels every crease of a fixture that has a fin
         [Theory]
         [InlineData("gear", 20)]

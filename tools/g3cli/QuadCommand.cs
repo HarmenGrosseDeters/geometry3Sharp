@@ -34,8 +34,9 @@ namespace g3cli
                     "(pure_quad_status success), otherwise the file has the quad-dominant mesh and pure_quad_status names the first failed check " +
                     "(orientation_folds, flipped_faces, not_manifold, flow_infeasible (also any open mesh), budget_exceeded), with 'pure_quads_fell_back' true and a warning: never silent, and not an error. " +
                     "Result: quad_status, pure_quad_status, size_adaptation / size_adaptation_applied (with curl_before, curl_after, min_spacing, max_spacing), the face mix (quads, non-quads, triangles, pentagons, hexagons, larger), irregular vertices, closed / manifold flags, " +
-                    "corner angle and aspect statistics of the quads (median, p95, p99, max), the stage timings and the pure-quad counters. " +
-                    "Failures of the remeshing (field_failed, position_field_failed, no_faces) end with operation_failed and quad_status; nothing is written then. " +
+                    "corner angle and aspect statistics of the quads (median, p95, p99, max), the stage timings and the pure-quad counters; " +
+                    "finer_scale (below 1: a finer run was taken because the first result was not clean), folded_faces, result_distance_edges (to the input, in edge lengths) and not_clean_reason (null if clean, else also a warning). " +
+                    "Failures of the remeshing (field_failed, position_field_failed, no_faces, not_clean: folded faces also in the finer runs) end with operation_failed and quad_status; nothing is written then. " +
                     "The vertices of the quad-dominant mesh lie on the tangent planes of the input, not on its surface (a successful pure_quads result is projected onto the input; 'deviation' reports the Hausdorff distance).",
             };
             c.Params.Add(Input());
