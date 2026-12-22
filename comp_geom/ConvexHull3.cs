@@ -78,8 +78,34 @@ namespace g3
         /// <summary>Canonical outward-oriented CCW polygonal facets (or 3-vertex triangles when <see cref="MergeCoplanarFaces"/> is false) indexed into <see cref="HullVertices"/>.</summary>
         public int[][] HullFacets { get; private set; } = EmptyFacets;
 
-        /// <summary>Exact hull volume rounded once to nearest IEEE-754 double via <see cref="ExactPoint3.ToDouble"/>.</summary>
-        public double Volume { get; private set; }
+        /// <summary>
+        /// Exact hull volume rounded once to nearest IEEE-754 double via <see cref="ExactPoint3.ToDouble"/>. Computed on first access
+        /// (as <see cref="ComputeExactVolume"/>), outside <see cref="Cancellation"/>: for large hulls it adds a third to a half of the time of <see cref="Compute()"/>.
+        /// </summary>
+        public double Volume => exactVolume()?.Value ?? 0.0;
+
+        // the hull as computed (the public arrays belong to the caller) and, once asked for, its volume
+        Vector3d[] volumeVertices;
+        Index3i[] volumeTriangles;
+        volatile ExactVolume volume;   // immutable, published whole
+
+        sealed class ExactVolume
+        {
+            public BigInteger Numerator, Denominator;
+            public double Value;
+        }
+
+        ExactVolume exactVolume()
+        {
+            ExactVolume v = volume;
+            if (v == null && Status == HullStatus.Success) {
+                v = new ExactVolume();
+                computeExactVolume(volumeVertices, volumeTriangles, out v.Numerator, out v.Denominator);
+                v.Value = ExactPoint3.ToDouble(v.Numerator, v.Denominator, 0);
+                volume = v;
+            }
+            return v;
+        }
 
         /// <summary>
         /// Surface area summed over <see cref="HullTriangles"/> in double precision. Computed on first access:
@@ -107,10 +133,6 @@ namespace g3
         static readonly int[] EmptyInts = new int[0];
         static readonly Index3i[] EmptyTris = new Index3i[0];
         static readonly int[][] EmptyFacets = new int[0][];
-
-        BigInteger exactVolNum = BigInteger.Zero;
-        BigInteger exactVolDen = BigInteger.One;
-        bool hasExactVolume;
 
         /// <summary>Construct a 3D convex hull builder for a list of 3D points.</summary>
         public ConvexHull3(IReadOnlyList<Vector3d> points)
@@ -197,9 +219,8 @@ namespace g3
                     HullTriangles = raw.Triangles;
                     HullFacets = raw.Facets;
 
-                    computeExactVolume(hullVerts, raw.Triangles, out exactVolNum, out exactVolDen);
-                    hasExactVolume = true;
-                    Volume = ExactPoint3.ToDouble(exactVolNum, exactVolDen, 0);
+                    volumeVertices = (Vector3d[])hullVerts.Clone();
+                    volumeTriangles = (Index3i[])raw.Triangles.Clone();
 
                     if (BuildMesh)
                         Result = buildMeshFromArrays(hullVerts, raw.Triangles);
@@ -236,13 +257,14 @@ namespace g3
         /// </summary>
         public bool ComputeExactVolume(out BigInteger numerator, out BigInteger denominator)
         {
-            if (Status != HullStatus.Success || !hasExactVolume) {
+            ExactVolume v = exactVolume();
+            if (v == null) {
                 numerator = BigInteger.Zero;
                 denominator = BigInteger.One;
                 return false;
             }
-            numerator = exactVolNum;
-            denominator = exactVolDen;
+            numerator = v.Numerator;
+            denominator = v.Denominator;
             return true;
         }
 
@@ -643,14 +665,13 @@ namespace g3
             HullVertexIndices = EmptyInts;
             HullTriangles = EmptyTris;
             HullFacets = EmptyFacets;
-            Volume = 0.0;
             surfaceArea = 0.0;
             hasSurfaceArea = false;
             Orient3dCalls = 0;
             BigIntFallbackCalls = 0;
-            exactVolNum = BigInteger.Zero;
-            exactVolDen = BigInteger.One;
-            hasExactVolume = false;
+            volumeVertices = null;
+            volumeTriangles = null;
+            volume = null;
         }
 
         bool fail(HullStatus status, string message)
@@ -1276,7 +1297,7 @@ namespace g3
             public int TwinEdge0, TwinEdge1, TwinEdge2;
             public bool Alive = true;
             public int VisibleStamp;    // apex step (1-based) that found this face visible; 0 = none
-            public List<int> Outside = new List<int>();
+            public List<int> Outside;    // conflict list; lists of dead faces are reused
 
             public int Vert(int e) => e == 0 ? A : (e == 1 ? B : C);
             public int Twin(int e) => e == 0 ? Twin0 : (e == 1 ? Twin1 : Twin2);
@@ -1315,10 +1336,10 @@ namespace g3
             }
 
             var faces = new List<HullFace>(n * 2);
-            HullFace f0 = new HullFace { Id = 0, A = i0, B = i1, C = i2 };
-            HullFace f1 = new HullFace { Id = 1, A = i0, B = i3, C = i1 };
-            HullFace f2 = new HullFace { Id = 2, A = i1, B = i3, C = i2 };
-            HullFace f3 = new HullFace { Id = 3, A = i2, B = i3, C = i0 };
+            HullFace f0 = new HullFace { Id = 0, A = i0, B = i1, C = i2, Outside = new List<int>() };
+            HullFace f1 = new HullFace { Id = 1, A = i0, B = i3, C = i1, Outside = new List<int>() };
+            HullFace f2 = new HullFace { Id = 2, A = i1, B = i3, C = i2, Outside = new List<int>() };
+            HullFace f3 = new HullFace { Id = 3, A = i2, B = i3, C = i0, Outside = new List<int>() };
             f0.SetTwin(0, 1, 2); f1.SetTwin(2, 0, 0);
             f0.SetTwin(1, 2, 2); f2.SetTwin(2, 0, 1);
             f0.SetTwin(2, 3, 2); f3.SetTwin(2, 0, 2);
@@ -1350,6 +1371,10 @@ namespace g3
             var visibleList = new List<int>();
             var horizonEdges = new List<(int u, int v, int twinFace, int twinEdge)>();
             var orphanPts = new List<int>();
+            var spareLists = new Stack<List<int>>();
+            var orderedHorizon = new List<(int u, int v, int twinFace, int twinEdge)>();
+            var nextEdgeMap = new Dictionary<int, int>();
+            int edgeMapPeak = 0;   // largest horizon since the map was made: what its Clear costs
             // Per-step marks are stamps, not sets: clearing a set costs its capacity on every step.
             var orphanStamp = new int[n];
             int step = 0;
@@ -1405,7 +1430,14 @@ namespace g3
                 if (horizonEdges.Count < 3)
                     throw new InvalidOperationException("ConvexHull3: horizon loop has fewer than 3 edges");
 
-                var nextEdgeMap = new Dictionary<int, int>(horizonEdges.Count);
+                // (a new map after a much larger horizon: Clear costs the capacity)
+                if (edgeMapPeak > 64 && edgeMapPeak > 8 * horizonEdges.Count) {
+                    nextEdgeMap = new Dictionary<int, int>();
+                    edgeMapPeak = 0;
+                } else {
+                    nextEdgeMap.Clear();
+                }
+                edgeMapPeak = Math.Max(edgeMapPeak, horizonEdges.Count);
                 for (int k = 0; k < horizonEdges.Count; ++k) {
                     int u = horizonEdges[k].u;
                     if (nextEdgeMap.ContainsKey(u))
@@ -1420,11 +1452,11 @@ namespace g3
                 }
 
                 int m = horizonEdges.Count;
-                var orderedHorizon = new (int u, int v, int twinFace, int twinEdge)[m];
+                orderedHorizon.Clear();
                 int curEdgeIdx = startIdx;
                 for (int k = 0; k < m; ++k) {
                     var he = horizonEdges[curEdgeIdx];
-                    orderedHorizon[k] = he;
+                    orderedHorizon.Add(he);
                     if (!nextEdgeMap.TryGetValue(he.v, out curEdgeIdx))
                         throw new InvalidOperationException("ConvexHull3: broken horizon loop");
                 }
@@ -1443,25 +1475,25 @@ namespace g3
                         }
                     }
                     f.Outside.Clear();
+                    spareLists.Push(f.Outside);
+                    f.Outside = null;
                 }
                 orphanPts.Sort();
 
                 int baseFaceId = faces.Count;
-                var newFaces = new HullFace[m];
                 for (int k = 0; k < m; ++k) {
                     var he = orderedHorizon[k];
                     int fid = baseFaceId + k;
-                    var nf = new HullFace { Id = fid, A = he.u, B = he.v, C = apex };
+                    var nf = new HullFace { Id = fid, A = he.u, B = he.v, C = apex, Outside = spareLists.Count > 0 ? spareLists.Pop() : new List<int>() };
                     nf.SetTwin(0, he.twinFace, he.twinEdge);
                     faces[he.twinFace].SetTwin(he.twinEdge, fid, 0);
-                    newFaces[k] = nf;
                     faces.Add(nf);
                 }
                 for (int k = 0; k < m; ++k) {
                     int prev = (k + m - 1) % m;
                     int next = (k + 1) % m;
-                    newFaces[k].SetTwin(1, newFaces[next].Id, 2);
-                    newFaces[k].SetTwin(2, newFaces[prev].Id, 1);
+                    faces[baseFaceId + k].SetTwin(1, baseFaceId + next, 2);
+                    faces[baseFaceId + k].SetTwin(2, baseFaceId + prev, 1);
                 }
 
                 for (int j = 0; j < orphanPts.Count; ++j) {
@@ -1469,7 +1501,7 @@ namespace g3
                         ct.ThrowIfCancellationRequested();
                     int pi = orphanPts[j];
                     for (int k = 0; k < m; ++k) {
-                        HullFace nf = newFaces[k];
+                        HullFace nf = faces[baseFaceId + k];
                         if (kernel.Orient3d(nf.A, nf.B, nf.C, pi) > 0) {
                             nf.Outside.Add(pi);
                             break;
@@ -1477,8 +1509,8 @@ namespace g3
                     }
                 }
                 for (int k = 0; k < m; ++k) {
-                    if (newFaces[k].Outside.Count > 0)
-                        activeWithOutside.Enqueue(newFaces[k].Id);
+                    if (faces[baseFaceId + k].Outside.Count > 0)
+                        activeWithOutside.Enqueue(baseFaceId + k);
                 }
             }
 

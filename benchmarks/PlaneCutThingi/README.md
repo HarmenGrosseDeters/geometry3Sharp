@@ -28,4 +28,12 @@ python3 $S summary rows.jsonl                                 # or a job log wit
 python3 benchmarks/PlaneCutThingi/test_plane_cut.py           # the summary, no network
 ```
 
+On your own machine, Windows included, one command does all steps (build, canary, models, cuts, summary). The folder must be outside the repository; the same command continues after a break.
+
+```
+python benchmarks/PlaneCutThingi/plane_cut.py local C:\g3-planecut-data --count 300 --jobs 4
+```
+
+It needs git, Python 3.8 or newer and the .NET 10 SDK. The result file holds the commit, ids, numbers and verdicts: no meshes, paths, user or machine names. Verdicts count; times on a laptop do not.
+
 On GitHub: `plane-cut-thingi.yml` (manual only). The models `SolidPlaneCut` was developed on are left out of the sample.
