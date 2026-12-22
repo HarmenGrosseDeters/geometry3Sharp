@@ -36,6 +36,19 @@ public sealed class Stage2Record
     [JsonPropertyName("repair_status")]
     public string RepairStatus { get; set; } = CheckStatus.Skip;
 
+    // how the repair went (MeshRobustRepair ResultPath, ResultReason, NotCleanReason), cut to 300 characters
+    [JsonPropertyName("repair_path")]
+    public string RepairPath { get; set; } = "";
+
+    [JsonPropertyName("repair_reason")]
+    public string RepairReason { get; set; } = "";
+
+    [JsonPropertyName("repair_not_clean")]
+    public string RepairNotClean { get; set; } = "";
+
+    [JsonPropertyName("exception_message")]
+    public string? ExceptionMessage { get; set; }
+
     [JsonPropertyName("hollow_status")]
     public string HollowStatus { get; set; } = CheckStatus.Skip;
 
@@ -80,19 +93,6 @@ public sealed class Stage2Record
 
     [JsonPropertyName("drain_seconds")]
     public double DrainSeconds { get; set; }
-
-    // Stage 2b: Embossed text (procedural PolygonFont2d + SolidBooleanPipeline Union)
-    [JsonPropertyName("text_status")]
-    public string TextStatus { get; set; } = CheckStatus.Skip;
-
-    [JsonPropertyName("text_not_clean")]
-    public string TextNotClean { get; set; } = "";
-
-    [JsonPropertyName("text_vol_bracket_ok")]
-    public bool? TextVolBracketOk { get; set; }
-
-    [JsonPropertyName("text_seconds")]
-    public double TextSeconds { get; set; }
 
     // Stage 2c: Reducer (PreventSelfIntersections = true)
     [JsonPropertyName("reduce_status")]
@@ -147,6 +147,112 @@ public sealed class Stage2Record
 
     [JsonPropertyName("wall_check_seconds")]
     public double WallCheckSeconds { get; set; }
+
+    // Triangles count from the wall minus this (the offset's own band deviation)
+    [JsonPropertyName("wall_tolerance_over_wall")]
+    public double? WallToleranceOverWall { get; set; }
+
+    [JsonPropertyName("wall_thin_area_fraction")]
+    public double? WallThinAreaFraction { get; set; }
+
+    // Usability (#3248): shells counted by the sign of their volume, see FixturePlacement.CountShells
+    [JsonPropertyName("cavities")]
+    public int? Cavities { get; set; }
+
+    [JsonPropertyName("drain_holes")]
+    public int? DrainHoles { get; set; }
+
+    [JsonPropertyName("sealed_cavities")]
+    public int? SealedCavities { get; set; }
+
+    [JsonPropertyName("loose_pieces_hollow")]
+    public int? LoosePiecesHollow { get; set; }
+
+    [JsonPropertyName("loose_pieces_drain")]
+    public int? LoosePiecesDrain { get; set; }
+
+    [JsonPropertyName("usability_issues")]
+    public List<string> UsabilityIssues { get; set; } = [];
+
+    // Printable as a solid part (PrintableCheck, #3248); left_out: "empty" or "flat" files do not count
+    [JsonPropertyName("left_out")]
+    public string LeftOut { get; set; } = "";
+
+    [JsonPropertyName("printable")]
+    public bool Printable { get; set; }
+
+    [JsonPropertyName("not_printable_reason")]
+    public string NotPrintableReason { get; set; } = "";
+
+    [JsonPropertyName("input_triangles")]
+    public int InputTriangles { get; set; }
+
+    [JsonPropertyName("input_open")]
+    public bool? InputOpen { get; set; }
+
+    [JsonPropertyName("input_surface_kept")]
+    public double? InputSurfaceKept { get; set; }
+
+    [JsonPropertyName("input_surface_kept_fine")]
+    public double? InputSurfaceKeptFine { get; set; }
+
+    // largest distance of a sample of the input's outer surface to the result, over the diagonal
+    [JsonPropertyName("input_max_distance")]
+    public double? InputMaxDistance { get; set; }
+
+    [JsonPropertyName("result_near_input")]
+    public double? ResultNearInput { get; set; }
+
+    [JsonPropertyName("thin_area_solid")]
+    public double? ThinAreaSolid { get; set; }
+
+    // the same with every part scaled to 100 mm and to 200 mm: how much the verdict depends on the unit
+    [JsonPropertyName("thin_area_solid_100mm")]
+    public double? ThinAreaSolid100 { get; set; }
+
+    [JsonPropertyName("thin_area_solid_200mm")]
+    public double? ThinAreaSolid200 { get; set; }
+
+    [JsonPropertyName("input_diagonal")]
+    public double? InputDiagonal { get; set; }
+
+    [JsonPropertyName("result_diagonal")]
+    public double? ResultDiagonal { get; set; }
+
+    // the shape limits hold also with 1 % of the smaller of the two diagonals
+    [JsonPropertyName("shape_kept_at_result_size")]
+    public bool ShapeKeptAtResultSize { get; set; }
+
+    // a second, stricter reading (#3248, amendment 3): printable, and no thin wire, leg or wall patch that the 5 % of area lets through
+    [JsonPropertyName("thin_reach_mm")]
+    public double? ThinReachMm { get; set; }
+
+    [JsonPropertyName("thin_feature")]
+    public bool ThinFeature { get; set; }
+
+    [JsonPropertyName("parts")]
+    public int? Parts { get; set; }
+
+    [JsonPropertyName("parts_off_bed")]
+    public int? PartsOffBed { get; set; }
+
+    [JsonPropertyName("size_mm")]
+    public double? SizeMm { get; set; }
+
+    [JsonPropertyName("rescaled")]
+    public bool? Rescaled { get; set; }
+
+    [JsonPropertyName("voids_in_solid")]
+    public int? VoidsInSolid { get; set; }
+
+    [JsonPropertyName("repair_seconds")]
+    public double RepairSeconds { get; set; }
+
+    [JsonPropertyName("measure_seconds")]
+    public double MeasureSeconds { get; set; }
+
+    [JsonPropertyName("peak_memory_mb")]
+    public double? PeakMemoryMb { get; set; }
 
     [JsonPropertyName("c7_runtime")]
     public string C7Runtime { get; set; } = CheckStatus.Pass;

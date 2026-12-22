@@ -8,13 +8,14 @@
 
 - **Namespace & classes:** `g3.StandardMeshReader`, `g3.StandardMeshWriter`, `ReadOptions`, `WriteOptions`
 - **Error handling:** `WriteMesh` returns `IOWriteResult` (`IOCode` + message) without throwing; `StandardMeshReader.ReadMesh` returns `null` on read failure (and throws if a file reads cleanly but contains no mesh).
+- **Files with several meshes** (glTF nodes with a mesh, 3MF build items, STL solids): `ReadMesh` returns the first one only and says nothing about the rest. `ReadMergedMesh` returns all of them as one mesh (parts not welded, triangle groups kept apart); `ReadMeshes` returns a list, one per part.
 - **Non-finite coordinates:** by default (`ReadOptions.AllowNonFiniteCoordinates = false`), NaN or infinite vertex coordinates (including text values overflowing `double`) fail with `IOCode.FileParsingError` on every .NET runtime. Set `AllowNonFiniteCoordinates = true` to accept them.
 - **Example:** [MeshIOExample.cs](../examples/MeshIOExample.cs)
 
 ```csharp
 using g3;
 
-DMesh3 mesh = StandardMeshReader.ReadMesh("scan.glb");
+DMesh3 mesh = StandardMeshReader.ReadMergedMesh("scan.glb");
 if (mesh != null) {
     IOWriteResult res = StandardMeshWriter.WriteMesh("scan.3mf", mesh, WriteOptions.Defaults);
     if (res.code != IOCode.Ok)

@@ -387,6 +387,7 @@ Demo only (`demos/LigniteDesktop/`); nothing is committed, external datasets are
 | Triplanar mapping with a second, larger scale against repetition | Ben Golus, *Normal Mapping for a Triplanar Shader*, 2017; implemented in the demo HLSL |
 | NRW 3D laser-scan tiles (`3dm_l_las` LAZ) for Scan to surface | Geobasis NRW, OpenGeodata.NRW (<https://www.opengeodata.nrw.de/produkte/geobasis/hm/3dm_l_las/>), *Datenlizenz Deutschland Zero 2.0* (`dl-de/zero-2-0`) |
 | Public NRW groundwater monitoring stations and 2020–2029 water levels (OpenHygrisC) | LANUV / LANUK NRW, OpenGeodata.NRW (<https://www.opengeodata.nrw.de/produkte/umwelt_klima/wasser/grundwasser/hygrisc/>), *Datenlizenz Deutschland Zero 2.0* (`dl-de/zero-2-0`) |
+| Older surface of the block: Copernicus DEM GLO-30 (flights 2011 to 2015) | Copernicus WorldDEM-30 licence (<https://documentation.dataspace.copernicus.eu/APIs/SentinelHub/Data/DEM/resources/license/License-COPDEM-30.pdf>): credit, disclaimer and no-endorsement line with every result, passed on to recipients (Article 6); see [the demo README](../../demos/LigniteDesktop/README.md#data-and-licences) |
 | Hambach quarry outer boundary polygon (relation 2606647) | OpenStreetMap contributors via Overpass API, ODbL 1.0 (<https://www.openstreetmap.org/copyright>); cached at run time |
 
 ---
