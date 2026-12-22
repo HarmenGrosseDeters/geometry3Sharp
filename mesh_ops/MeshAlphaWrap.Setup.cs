@@ -172,6 +172,7 @@ namespace gs
             if (label.Length < dt.MaxCellID) {
                 int n = Math.Max(dt.MaxCellID, 2 * label.Length);
                 Array.Resize(ref label, n);
+                if (GuardNarrowPassages) Array.Resize(ref anchor, n);
                 Array.Resize(ref centerCache, n); Array.Resize(ref centerStamp, n);
                 Array.Resize(ref touchStamp, n);
             }
