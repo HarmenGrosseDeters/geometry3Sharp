@@ -1,0 +1,107 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using g3;
+
+namespace gs
+{
+    /// <summary>
+    /// The nonzero rule of <see cref="MeshRobustRepair.ResolveOpenInputs"/>, for each connected part on its own (#3248): a part that crosses itself, eg a figure eight, runs the
+    /// other way round in one lobe, and both lobes are solid. The sum of all parts cannot tell that: where two cavities overlap it is negative too, and empty. So each part has a
+    /// sign, +1 for a body and -1 for the wall of a cavity, and counts with its sign times the absolute value of its own winding number; solid is where the sum is positive.
+    /// The sign is where the part lies: a part inside the solid of the others that runs against it somewhere is a cavity. The parts whose own winding number has the other sign
+    /// than theirs at a sampled point are kept here, all others count as they are. Deterministic (fixed seed per part, no sum across threads).
+    /// </summary>
+    internal sealed class MeshRobustRepairPartSigns
+    {
+        internal const int MaxParts = 1000;
+        const int Points = 64, MinPoints = 8, Tries = 2048;
+        // (winding numbers of an open mesh between these do not decide, as in MeshRepairMetrics)
+        const double Outside = 0.25, Inside = 0.75;
+
+        internal sealed class Part
+        {
+            public int[] Triangles;
+            public int Sign;                // 0: not known, the part is too thin or too open for a decided point
+            public bool RunsBothWays;       // its winding number has the other sign than Sign somewhere
+            public DMeshAABBTree3 Tree;
+            public AxisAlignedBox3d Box;
+        }
+
+        readonly Part[] turned;
+        readonly Dictionary<int, Part> byTriangle = new Dictionary<int, Part>();
+
+        internal MeshRobustRepairPartSigns(DMesh3 mesh, DMeshAABBTree3 tree)
+        {
+            turned = Judge(mesh, tree).Where(p => p.RunsBothWays).ToArray();
+            foreach (Part p in turned)
+                byTriangle[p.Triangles[0]] = p;
+        }
+
+        /// <summary> the winding number of the whole at p with each part counted by its sign; all: the plain one </summary>
+        internal double Winding(Vector3d p, double all)
+        {
+            foreach (Part part in turned) {
+                double w = part.Tree.FastWindingNumber(p);
+                all += part.Sign * Math.Abs(w) - w;
+            }
+            return all;
+        }
+        /// <summary> what the connected part that starts with this triangle adds to Winding, for its own winding number w </summary>
+        internal double Counted(int firstTriangle, double w)
+        {
+            return byTriangle.TryGetValue(firstTriangle, out Part p) ? p.Sign * Math.Abs(w) : w;
+        }
+
+        /// <summary> the signs of the connected parts of mesh, the largest boxes first, at most MaxParts and none below MinComponentDiagonal of the largest; tree: winding numbers of mesh </summary>
+        internal static List<Part> Judge(DMesh3 mesh, DMeshAABBTree3 tree)
+        {
+            var comps = new MeshConnectedComponents(mesh);
+            comps.FindConnectedT();
+            var parts = new List<Part>();
+            foreach (var comp in comps.Components) {
+                var box = AxisAlignedBox3d.Empty;
+                foreach (int t in comp.Indices)
+                    box.Contain(mesh.GetTriBounds(t));
+                parts.Add(new Part { Triangles = comp.Indices, Box = box });
+            }
+            if (parts.Count == 0)
+                return parts;
+            double min = MeshRepairMetrics.MinComponentDiagonal * parts.Max(p => MeshRobustRepairLostParts.diagonal(p.Box));
+            parts = parts.Where(p => p.Box.Volume > 0 && MeshRobustRepairLostParts.diagonal(p.Box) >= min)
+                .OrderByDescending(p => MeshRobustRepairLostParts.diagonal(p.Box)).Take(MaxParts).ToList();
+            tree.FastWindingNumber(Vector3d.Zero);      // (built before the parallel queries, as those of the parts)
+            gParallel.ForEach(Interval1i.Range(parts.Count), (k) => {
+                parts[k].Tree = new DMeshAABBTree3(new DSubmesh3(mesh, parts[k].Triangles).SubMesh, true);
+                parts[k].Tree.FastWindingNumber(Vector3d.Zero);
+            });
+            gParallel.ForEach(Interval1i.Range(parts.Count), (k) => {
+                Part part = parts[k];
+                var rnd = new Random(1 + 7919 * k);
+                int within = 0, apart = 0, positive = 0, negative = 0;
+                for (int i = 0; i < Tries && positive + negative < Points; ++i) {
+                    var p = part.Box.Min + new Vector3d(rnd.NextDouble() * part.Box.Width, rnd.NextDouble() * part.Box.Height, rnd.NextDouble() * part.Box.Depth);
+                    double w = part.Tree.FastWindingNumber(p);
+                    if (Math.Abs(w) < Inside)
+                        continue;
+                    if (w > 0) ++positive; else ++negative;
+                    // the others without those that are negative here: another cavity does not take away the solid that this one lies in
+                    double others = tree.FastWindingNumber(p) - w;
+                    foreach (Part o in parts)
+                        if (o != part && o.Box.Contains(p)) {
+                            double v = o.Tree.FastWindingNumber(p);
+                            if (v <= -0.5)
+                                others -= v;
+                        }
+                    if (others >= Inside) ++within;
+                    else if (others <= Outside) ++apart;
+                }
+                if (positive + negative < MinPoints)
+                    return;
+                part.Sign = within > apart && negative > 0 ? -1 : 1;
+                part.RunsBothWays = part.Sign > 0 ? negative > 0 : positive > 0;
+            });
+            return parts;
+        }
+    }
+}

@@ -503,5 +503,230 @@ namespace geometry3Sharp.Tests
             Assert.False(with.ResolvedOpenInput);
             Assert.Equal("", Invariance.Difference(without.Mesh, with.Mesh));
         }
+
+        static DMesh3 Bar(double x, double y, double z, double hx, double hy, double hz, bool inward)
+        {
+            DMesh3 m = new TrivialBox3Generator() { Box = new Box3d(new Vector3d(x, y, z), new Vector3d(hx, hy, hz)) }.Generate().MakeDMesh();
+            return inward ? Reversed(m) : m;
+        }
+
+        // a box of volume 8 with reversed boxes that overlap each other or its faces: where two overlap the sum of the winding numbers is -1, and the space is empty
+        static DMesh3 BoxWith(string cavities, bool open, out double volume)
+        {
+            DMesh3 box = Box(0, 1);
+            if (open)
+                box.RemoveTriangle(0);
+            DMesh3 a = Bar(0, 0, 0, 0.4, 0.4, 0.4, true);
+            switch (cavities) {
+                case "twice": volume = 8 - (2 * 0.512 - 0.75 * 0.77 * 0.78); return Joined(box, a, Bar(0.05, 0.03, 0.02, 0.4, 0.4, 0.4, true));
+                case "crossing": volume = 8 - (2 * 0.512 - 0.5 * 0.7 * 0.8); return Joined(box, a, Bar(0.3, 0.1, 0, 0.4, 0.4, 0.4, true));
+                case "drill": volume = 8 - 0.6 * 0.6 * 2; return Joined(box, Bar(0, 0, 0, 0.3, 0.3, 1.5, true));
+                default: volume = 8 - 0.4 * 0.4 * 0.6; return Joined(box, Bar(0, 0, 0.8, 0.2, 0.2, 0.4, true));
+            }
+        }
+
+        [Theory]
+        [InlineData("twice", false)]
+        [InlineData("crossing", false)]
+        [InlineData("crossing", true)]
+        [InlineData("drill", false)]
+        [InlineData("out of a face", false)]
+        public void CavitiesThatOverlap_StayEmpty(string cavities, bool open)
+        {
+            DMesh3 input = BoxWith(cavities, open, out double volume);
+            MeshRobustRepair without = new MeshRobustRepair(new DMesh3(input)), with = new MeshRobustRepair(new DMesh3(input)) { ResolveOpenInputs = true };
+            Assert.True(without.Apply() && with.Apply());
+            AssertClean(with);
+            Assert.Equal(volume, Invariance.Volume(with.Mesh), 9);
+            Assert.False(with.ResolvedOpenInput);
+            Assert.Equal("", Invariance.Difference(without.Mesh, with.Mesh));
+            // the check of the result: the right one passes, one with the overlap filled does not
+            string Check(DMesh3 result) => new MeshRobustRepair(new DMesh3(input)).open_volume_check(input, result, out _);
+            Assert.Equal("", Check(with.Mesh));
+            if (cavities == "crossing")
+                Assert.NotEqual("", Check(Joined(with.Mesh, Bar(0.15, 0.05, 0, 0.24, 0.34, 0.39, false))));
+        }
+
+        [Fact]
+        public void ACavityThatCrossesItself_IsEmptyInBothLobes_ABodyBesideIsKept()
+        {
+            // (the sum of the winding numbers is 0 in one lobe and 2 in the other)
+            DMesh3 eight = FigureEight();
+            MeshTransforms.Scale(eight, 0.3);
+            Assert.True(new MeshAutoRepair(eight).Apply());
+            DMesh3 turned = Reversed(new DMesh3(eight));
+            foreach (DMesh3 wall in new[] { eight, turned }) {
+                DMesh3 input = Joined(Box(0, 1), wall, Box(4, 0.5));
+                var tree = new DMeshAABBTree3(input, true);
+                var signs = MeshRobustRepairPartSigns.Judge(input, tree);
+                Assert.Equal(new[] { 1, 1, -1 }, System.Linq.Enumerable.Select(signs, x => x.Sign));
+                Assert.Equal(new[] { false, false, true }, System.Linq.Enumerable.Select(signs, x => x.RunsBothWays));
+                MeshRepairMetrics.SolidReference solid = Solid(input).Nonzero();
+                foreach (double x in new[] { -0.4, 0.4 }) {
+                    Assert.False(solid.Inside(new Vector3d(x, 0.45, 0.01)));
+                    Assert.False(solid.Inside(new Vector3d(4, 0.9, x)));
+                }
+                Assert.True(solid.Inside(new Vector3d(0, -0.5, 0)) && solid.Inside(new Vector3d(4, 0, 0)));
+            }
+        }
+
+        [Fact]
+        public void ASecondResolveThatKeepsTooLittleMore_LeavesResultAndOutputsAsTheyWere()
+        {
+            // the figure eight is about a third of the lost surface, two double sheets are the rest, which no resolve keeps
+            DMesh3 sheet = Sheet(4, 4, (s) => new Vector2d(24 + 6 * s, 5), 6), both = Joined(sheet, Reversed(new DMesh3(sheet)));
+            Assert.True(new MergeCoincidentEdges(both).Apply());
+            DMesh3 input = Joined(BoxAndFigureEight(1.2), both);
+            MeshRobustRepair Run(bool on, DMesh3 m)
+            {
+                var r = new MeshRobustRepair(new DMesh3(m)) { ResolveOpenInputs = on, PassThroughCleanParts = false, MeasureLostArea = true };
+                Assert.True(r.Apply(), r.ResultReason);
+                AssertClean(r);
+                return r;
+            }
+            MeshRobustRepair with = Run(true, input), without = Run(false, input), alone = Run(false, BoxAndFigureEight(1.2));
+            Assert.InRange(1 - alone.LostOutsideArea / without.LostOutsideArea, 0.5, 0.9);
+            Assert.False(with.ResolvedOpenInput);
+            Assert.Equal("", Invariance.Difference(without.Mesh, with.Mesh));
+            Assert.True(without.ThinComponentsRemoved > 0 && without.ThinComponentsArea > 0);
+            Assert.Equal(without.ThinComponentsRemoved, with.ThinComponentsRemoved);
+            Assert.Equal(without.ThinComponentsArea, with.ThinComponentsArea);
+            Assert.Equal(without.TopologyChanged, with.TopologyChanged);
+            Assert.False(double.IsNaN(without.GenusBefore) || double.IsNaN(without.GenusAfter));
+            Assert.Equal(without.GenusBefore, with.GenusBefore);
+            Assert.Equal(without.GenusAfter, with.GenusAfter);
+        }
+
+        // a closed ring whose section crosses itself twice: the two outer lobes have winding number 1, the one between them -1
+        static DMesh3 RingOfThreeLobes(double cx, double radius)
+        {
+            const int n = 24, k = 16;
+            var m = new DMesh3();
+            for (int a = 0; a < k; ++a)
+                for (int i = 0; i < n; ++i) {
+                    double t = 2 * Math.PI * (i + 0.5) / n, u = 2 * Math.PI * a / k, r = radius + 3 * Math.Cos(t) * Math.Abs(Math.Cos(t));
+                    m.AppendVertex(new Vector3d(cx + r * Math.Cos(u), r * Math.Sin(u), 1.5 * Math.Sin(3 * t)));
+                }
+            for (int a = 0; a < k; ++a)
+                for (int i = 0; i < n; ++i) {
+                    int p = a * n + i, q = a * n + (i + 1) % n, r = ((a + 1) % k) * n + i, w = ((a + 1) % k) * n + (i + 1) % n;
+                    m.AppendTriangle(p, q, w);
+                    m.AppendTriangle(p, w, r);
+                }
+            return Invariance.Volume(m) < 0 ? Reversed(m) : m;
+        }
+
+        [Fact]
+        public void ASecondResolveThatIsRefused_LeavesTopologyAndSeparationAsTheyWere()
+        {
+            // the first resolve keeps two rings of the three, drops the double sheet and separates two boxes that touch at a corner; the second would keep all three rings, which is not enough
+            DMesh3 sheet = Sheet(4, 4, (s) => new Vector2d(60 + 12 * s, 5), 12), both = Joined(sheet, Reversed(new DMesh3(sheet)));
+            Assert.True(new MergeCoincidentEdges(both).Apply());
+            DMesh3 input = Joined(Box(13.9, 12), RingOfThreeLobes(40, 6), both, Bar(80, 0, 0, 1, 1, 1, false), Bar(82, 2, 2, 1, 1, 1, false));
+            MeshRobustRepair Run(bool on)
+            {
+                var r = new MeshRobustRepair(new DMesh3(input)) { ResolveOpenInputs = on, PassThroughCleanParts = false };
+                r.Apply();
+                return r;
+            }
+            MeshRobustRepair with = Run(true), without = Run(false);
+            Assert.True(with.ExactResolveRoundsUsed > without.ExactResolveRoundsUsed, "resolved again");
+            Assert.False(with.ResolvedOpenInput);
+            Assert.True(without.TopologyChanged);
+            Assert.Equal(2, without.GenusAfter);
+            Assert.NotNull(without.SeparatedRounding);
+            Assert.Equal(without.TopologyChanged, with.TopologyChanged);
+            Assert.Equal(without.GenusBefore, with.GenusBefore);
+            Assert.Equal(without.GenusAfter, with.GenusAfter);
+            // (that of the first resolve, without the third ring)
+            Assert.Equal(Invariance.Volume(without.SeparatedRounding.Mesh), Invariance.Volume(with.SeparatedRounding.Mesh));
+            Assert.Equal("", Invariance.Difference(without.Mesh, with.Mesh));
+        }
+
+        [Fact]
+        public void AFarPartOfWhichHalfIsLost_RefusesTheSecondResolve()
+        {
+            // far apart, with a tiny triangle: Apply() asks the check for lost far parts at its end. The repair stage leaves about half of the small box, which the
+            // checks of the volume accept
+            DMesh3 part = Bar(20000, 0, 0, 0.2, 0.2, 0.2, false);
+            Index3i tri = part.GetTriangle(0);
+            Vector3d a = part.GetVertex(tri.a), b = part.GetVertex(tri.b), c = part.GetVertex(tri.c);
+            Assert.Equal(MeshResult.Ok, part.PokeTriangle(0, out DMesh3.PokeTriangleInfo poke));
+            part.SetVertex(poke.new_vid, a + 5e-4 * (b - a).Normalized + 1e-3 * (c - a).Normalized);
+            DMesh3 input = Joined(FigureEight(), part);
+            foreach (double kept in new[] { 0.53, 1.0 }) {
+                var r = new MeshRobustRepair(new DMesh3(input)) { ResolveOpenInputs = true, NoClusterRepair = true, SolidifyResolution = 16, WrapRelativeAlpha = 10 };
+                r.RepairF = (m) => {
+                    DMesh3 eight = FigureEight();
+                    new MeshAutoRepair(eight).Apply();
+                    DMesh3 repaired = Joined(eight, Bar(20000, 0.2 - 0.2 * kept, 0, 0.2, 0.2 * kept, 0.2, false));
+                    MeshTransforms.Scale(repaired, m.CachedBounds.Width / input.CachedBounds.Width);
+                    return repaired;
+                };
+                Assert.Equal(kept == 1, r.Apply());
+                Assert.Equal(kept == 1, r.ResolvedOpenInput);
+                Assert.True(r.LostPartCallsRun > 0);
+                // (refused here, not by Apply() at its end: the fallbacks had their turn)
+                Assert.Equal(kept == 1, r.Solidify == null);
+            }
+        }
+
+        [Fact]
+        public void ALossBelowTheLimit_IsLeftAlone()
+        {
+            DMesh3 small = FigureEight();
+            MeshTransforms.Scale(small, 0.2);
+            MeshTransforms.Translate(small, new Vector3d(1.6, 0, 0));
+            DMesh3 input = Joined(Box(13.9, 12), small);
+            var without = new MeshRobustRepair(new DMesh3(input)) { PassThroughCleanParts = false, MeasureLostArea = true };
+            var with = new MeshRobustRepair(new DMesh3(input)) { PassThroughCleanParts = false, ResolveOpenInputs = true };
+            Assert.True(without.Apply() && with.Apply());
+            Assert.InRange(without.LostOutsideShare, 1e-5, MeshRobustRepair.OpenLostShare);
+            Assert.False(with.ResolvedOpenInput);
+            Assert.Equal("", Invariance.Difference(without.Mesh, with.Mesh));
+        }
+
+        [Fact]
+        public void WithTheInputAsGiven_TheReadingOfTheLibraryDoesNotCount()
+        {
+            // the figure eight as loose triangles: as given it has no part that runs both ways, so a result with both lobes does not agree with it; the library's reading welds it
+            DMesh3 eight = FigureEight(), loose = new DMesh3();
+            foreach (int t in eight.TriangleIndices()) {
+                Index3i tri = eight.GetTriangle(t);
+                int a = loose.AppendVertex(eight.GetVertex(tri.a)), b = loose.AppendVertex(eight.GetVertex(tri.b)), c = loose.AppendVertex(eight.GetVertex(tri.c));
+                loose.AppendTriangle(a, b, c);
+            }
+            foreach (bool asGiven in new[] { false, true }) {
+                var r = new MeshRobustRepair(new DMesh3(loose)) { ResolveOpenInputs = true, RawInputReference = asGiven, SolidifyResolution = 16, WrapRelativeAlpha = 10 };
+                r.Apply();
+                Assert.Equal(asGiven == false, r.ResolvedOpenInput);
+            }
+        }
+
+        [Fact]
+        public void BesideAPartThatIsKept_CavitiesStayEmpty()
+        {
+            // the scene of a lost figure eight, and in the box two cavities that overlap and one that crosses itself: the resolve that replaces the first one leaves all of them empty
+            DMesh3 cavity = FigureEight();
+            Assert.True(new MeshAutoRepair(cavity).Apply());
+            MeshTransforms.Translate(cavity, new Vector3d(14, 4, 0));
+            foreach (bool turned in new[] { false, true }) {
+                DMesh3 input = Joined(BoxAndFigureEight(1.2), Bar(14, -5, 0, 0.5, 0.5, 0.5, true), Bar(14.8, -5, 0.1, 0.5, 0.5, 0.5, true), turned ? Reversed(new DMesh3(cavity)) : cavity);
+                var r = new MeshRobustRepair(input) { ResolveOpenInputs = true, PassThroughCleanParts = false };
+                Assert.True(r.Apply(), r.ResultReason);
+                Assert.True(r.ResolvedOpenInput);
+                AssertClean(r);
+                double empty = 2 - 0.2 * 1 * 0.9 + 2 * LobeVolume();
+                Assert.InRange((Invariance.Volume(r.Mesh) - 24.0 * 24 * 24 + empty) / LobeVolume() / 2.44, 0.9, 1.05);
+            }
+        }
+
+        [Fact]
+        public void ABodyModelledInsideAnother_IsNoCavity()
+        {
+            DMesh3 input = Joined(Box(0, 1), Box(0, 0.3));
+            Assert.All(MeshRobustRepairPartSigns.Judge(input, new DMeshAABBTree3(input, true)), p => Assert.True(p.Sign == 1 && p.RunsBothWays == false));
+            Assert.True(Solid(input).Nonzero().Inside(new Vector3d(0.01, 0.02, 0.03)));
+        }
     }
 }
