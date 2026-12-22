@@ -109,7 +109,7 @@ static class Program
                 row[arm + "_not_clean"] = res == null || res.TriangleCount == 0 ? "empty" : Head(MeshRobustRepair.NotCleanReason(res, true));
                 hashes[arm] = rok + " " + r.ResultPath + " " + Hash(res);
                 arms[arm] = res;
-                if (res != null && res.TriangleCount > 0) Stray(row, arm, res);
+                if (res != null && res.TriangleCount > 0) { Stray(row, arm, res); Sides(row, arm, mesh, res); }
                 Console.Error.WriteLine("apply_done " + arm + " ms=" + t.ElapsedMilliseconds);
             }
             bool same = hashes["off"] == hashes["on"];
@@ -129,6 +129,37 @@ static class Program
             Emit(row, "exception");
             return 0;
         }
+    }
+
+    // where the result lacks surface of the input: is the input as given solid on both sides there (parts that overlap), or empty on one? And random points of the box: solid by
+    // the input as given (|w| >= 3/4) but not in the result, empty (<= 1/4) but solid in the result, as shares of the input's solid. Points between do not decide
+    static void Sides(Dictionary<string, object> row, string arm, DMesh3 m, DMesh3 res)
+    {
+        var g = new DMeshAABBTree3(m, true); g.FastWindingNumber(Vector3d.Zero);
+        var tree = new DMeshAABBTree3(res, true); tree.FastWindingNumber(Vector3d.Zero);
+        var ids = m.TriangleIndices().ToArray(); var cum = new double[ids.Length]; double tot = 0;
+        for (int i = 0; i < ids.Length; ++i) cum[i] = tot += m.GetTriArea(ids[i]);
+        AxisAlignedBox3d box = MeshRepairMetrics.TriangleBounds(m);
+        double diag = box.DiagonalLength; const int N = 20000; var rnd = new Random(3);
+        double outside = 0, both = 0, empty = 0, open = 0, filled = 0, missing = 0, solid = 0;
+        for (int i = 0; i < N; ++i) {
+            int q = Array.BinarySearch(cum, rnd.NextDouble() * tot); if (q < 0) q = ~q;
+            int t = ids[Math.Min(q, ids.Length - 1)];
+            double u = Math.Sqrt(rnd.NextDouble()), v = rnd.NextDouble();
+            Vector3d p = m.GetTriBaryPoint(t, 1 - u, u * (1 - v), u * v), n = m.GetTriNormal(t);
+            tree.FindNearestTriangle(p, out double dsq);
+            if (Math.Sqrt(dsq) < 1e-5 * diag) continue;
+            if (tree.FastWindingNumber(p) <= 0.5) { ++outside; continue; }
+            double a = Math.Abs(g.FastWindingNumber(p + 1e-4 * diag * n)), b = Math.Abs(g.FastWindingNumber(p - 1e-4 * diag * n));
+            if (Math.Min(a, b) >= 0.75) ++both; else if (Math.Min(a, b) <= 0.25) ++empty; else ++open;
+        }
+        for (int i = 0; i < 3 * N; ++i) {
+            Vector3d p = box.Min + new Vector3d(rnd.NextDouble() * box.Width, rnd.NextDouble() * box.Height, rnd.NextDouble() * box.Depth);
+            double w = Math.Abs(g.FastWindingNumber(p)); bool inside = tree.FastWindingNumber(p) > 0.5;
+            if (w >= 0.75) { ++solid; if (!inside) ++missing; }
+            if (w <= 0.25 && inside) ++filled;
+        }
+        row[arm + "_side"] = new double[] { outside / N, both / N, empty / N, open / N, filled / Math.Max(solid, 1), missing / Math.Max(solid, 1), solid / (3 * N) };
     }
 
     static string Hash(DMesh3 m)
