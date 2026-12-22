@@ -236,3 +236,27 @@ dotnet test tests/geometry3Sharp.Tests -c Release -f net10.0 --filter "FullyQual
 ```
 
 The second prints one line per family: the seeds, the Boolean runs, the relations and the counts of the documented exceptions.
+
+## 9. Addendum 2026-12-22: several solids at once, chains, and a judge with the true boundary
+
+The identities of section 2 compare results of the library with each other. `ExactBooleanManySolidsTests` compares with the true
+boundary of the result, computed in rational numbers from convex pieces (`Harness/ConvexCellOracle.cs`; it uses neither the
+arrangement nor the classification). Registered on #1786 before the runs.
+
+| Family | Cases | What it aims at |
+|---|---|---|
+| `touch` | 5,000 | 2 to 5 lattice solids that share faces, edges and vertices |
+| `pencil` | 5,000 | 3 to 5 solids with edges on one line |
+| `near` | 2,500 | the same solids some units in the last place apart |
+| `size` | 3,000 | solids 10 to 10^6 times smaller at the faces, edges and corners of large ones |
+| chains | 3,000 (13,800 steps) | 3 to 10 operations; the rounded result is the next input |
+
+- **Exact result.** No wrong one. No refusal and no exception; the results at 2^10 and 2^-12 are the same bit for bit.
+- **The judge sees faults.** Every region decided the other way on purpose is found (`AWrongRegion_IsSeen`), and so are six faults planted in
+  the library (coplanar faces, a stack of three coplanar faces, a coplanar piece kept twice, two in the order around an edge, an
+  error bound 1000 times too small).
+- **Rounded result: one new class, #3379.** Where solids touch along an edge, the rounding can turn two nearly coplanar triangles past each
+  other. The parts then overlap by a hair and `RoundingClean` is true, because the sheets meet in the edge only: 17 of
+  50,867 results, at most 5e-7 in volume. `Harness/ContactEdgeOrder.cs` finds it; the tests count it.
+- **Observation O1** (section 7) came up twice, in `near` and in a chain.
+- **Limits.** Generated solids of up to some hundred triangles; round shapes and real models are not part of these tests.

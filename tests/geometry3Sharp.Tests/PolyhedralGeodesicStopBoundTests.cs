@@ -33,12 +33,13 @@ namespace geometry3Sharp.Tests
         static readonly double[] Xs = { 0, 0.607271012248132, 1.6192950680010463, 2.502703505476333, 2.502703509476333, 3.5061568648070525 };
         static readonly double[] Ys = { 0, 1.191620849674391, 2.219184928303205, 2.2191852283032047, 2.556081344886299, 3.718339807988812, 4.075037761041956, 4.075037861041956 };
 
-        // vertex 31 was kept as 2.5606 instead of 2.9207
+        // (at 640 windows vertex 31 was kept as 2.5606 instead of 2.9207; since #3357 this run is Ok from about 300 on and no wrong value is left to
+        // drop here: ValueWithAFalseBound_IsNotKept and KeptSet_... hold the rule)
         [Fact]
         public void BentSheet_EveryKeptValueIsRight()
         {
             DMesh3 m = Grid(Xs, Ys, true), flat = Grid(Xs, Ys, false);
-            var g = new PolyhedralGeodesicDistance(m) { MaxWindows = 640 };
+            var g = new PolyhedralGeodesicDistance(m) { MaxWindows = 200 };
             Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, g.Compute(new[] { 47 }));
             int kept = 0;
             foreach (int v in m.VertexIndices()) {
@@ -61,12 +62,12 @@ namespace geometry3Sharp.Tests
             Assert.True(double.IsNaN(g.Distance[23]), $"{g.Distance[23]}");
         }
 
-        // on a flat thin strip some straight-line values carry a large bound: they are right and stay (the chord rule of A.11)
+        // on a flat thin strip the straight-line values are right and stay (the chord rule of A.11)
         [Fact]
         public void ThinStrip_StraightValuesStay()
         {
             var xs = Enumerable.Range(0, 201).Select(i => i / 200.0).ToArray();
-            DMesh3 m = Grid(xs, new[] { 0, 1e-9, 2e-9 }, false);
+            DMesh3 m = Grid(xs, new[] { 0, 1e-8, 2e-8 }, false);
             var g = new PolyhedralGeodesicDistance(m) { MaxWindows = 4 * m.VertexCount };
             Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, g.Compute(new[] { 0 }));
             int kept = 0;
@@ -75,7 +76,7 @@ namespace geometry3Sharp.Tests
                 ++kept;
                 Assert.True(Math.Abs(g.Distance[v] - (m.GetVertex(v) - m.GetVertex(0)).Length) <= 1e-9);
             }
-            Assert.True(kept >= 36, $"kept {kept}");
+            Assert.True(kept >= 40, $"kept {kept}");
         }
 
         // the rule, value by value, on bent and flat sheets with random narrow columns and rows; each part of it decides some value
@@ -123,13 +124,13 @@ namespace geometry3Sharp.Tests
         {
             Similarity s = Similarity.ByName(name);
             DMesh3 m = Grid(Xs, Ys, true);
-            var a = new PolyhedralGeodesicDistance(m) { MaxWindows = 640 };
+            var a = new PolyhedralGeodesicDistance(m) { MaxWindows = 200 };
             a.Compute(new[] { 47 });
             double[] first = (double[])a.Distance.Clone();
             a.Compute(new[] { 47 });
             Assert.Equal(first, a.Distance);
             if (!s.IsExact) return;
-            var b = new PolyhedralGeodesicDistance(Invariance.Transformed(m, s)) { MaxWindows = 640 };
+            var b = new PolyhedralGeodesicDistance(Invariance.Transformed(m, s)) { MaxWindows = 200 };
             b.Compute(new[] { 47 });
             foreach (int v in m.VertexIndices()) Assert.Equal(first[v] * s.Scale, b.Distance[v]);
         }
