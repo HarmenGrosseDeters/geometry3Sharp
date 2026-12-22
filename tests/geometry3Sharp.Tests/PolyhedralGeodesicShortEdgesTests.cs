@@ -216,5 +216,16 @@ namespace geometry3Sharp.Tests
             Assert.Equal(a.TriangleIndices().Select(a.GetTriangle), b.TriangleIndices().Select(b.GetTriangle));
             if (s.IsExact) Assert.Equal(sa * s.Scale, sb);
         }
+
+        // a unit factor 2^-exponent overflows for subnormal edges; ScaleB does not
+        [Fact]
+        public void SubnormalMesh_IsMerged()
+        {
+            double unit = Math.Pow(2, -1040);
+            DMesh3 m = Grid(new[] { 0.0, 8 * unit, 9 * unit, 17 * unit }, new[] { 0.0, 8 * unit, 9 * unit, 17 * unit });
+            DMesh3 b = PolyhedralGeodesicDistance.MergeShortEdges(m, 2 * unit, out _, out double shift);
+            Assert.True(b.TriangleCount < m.TriangleCount, $"{b.TriangleCount}");
+            Assert.True(shift > 0 && shift <= 2 * unit, $"{shift}");
+        }
     }
 }
