@@ -22,10 +22,10 @@ Decided by the owner on 2026-12-22. The list covers all 28 module groups of the 
 | Exact geodesics | now, one point | 15 to 26 s on nearly flat regions | #3249 is closed | "Fix slow geodesics and deformation solves", #3249 |
 | Terrain | now, with the boolean | the same 6 of 209 cuts; no success rate for slopes and basins | #2978 is closed; later one run for slopes and basins | #2978 |
 | Readers and writers | now, small | reading whole files is fixed (PR #3275); glTF and 3MF never compared with another reader | one import check for glTF and 3MF without a lost triangle | "Assess the whole library against its goals" |
+| Remesher | now (moved up by the owner, 2026-12-22) | 57 % of 3,129 models clean by default, 97.5 % guarded | the thread registers a stronger one before it starts; at least: the guide shows the guarded mode first | "Make Remesher and Reducer results clean" |
+| Reducer | now (moved up by the owner, 2026-12-22) | 8 and 3 of 86 models not clean at two ratios, even guarded | the thread registers a stronger one before it starts; at least: the guide names the guarded mode as the safe one | "Make Remesher and Reducer results clean" |
 | Convex decomposition | later | 35 of 100 models above 20 s | the time is explained or fixed; PR #3270 finishes now | #3130 |
 | Plane cut with caps | later | ring-shaped cuts are fixed (#3245); never measured on real parts | one run on real sections | no owner yet |
-| Remesher | later | 57 % of 3,129 models clean by default, 97.5 % guarded | the guide shows the guarded mode first | no owner yet; docs only |
-| Reducer | later | 8 and 3 of 86 models not clean at two ratios, even guarded | the guide names the guarded mode as the safe one | no owner yet; docs only |
 | Sweep along a line, Minkowski sum | later | small samples: 25 of 25 and 23 of 26 | 100 random models each, once | #3128 (rotation stays an experiment) |
 | Spatial queries, convex hull, collision | later | no rate of their own | one comparison with brute force on real models | no owner yet |
 | 2D triangulation and polygons | leave | none known: 0 defects in 20,796 calls | done | bug fixes only |
@@ -49,4 +49,4 @@ Decided by the owner on 2026-12-22. The list covers all 28 module groups of the 
 
 - **Most rates come from different dates and samples.** Accepted: each is good enough to rank the groups, none is quoted as a comparison. The sources are in the evidence file of the assessment (project files).
 - **"Leave" can hide a defect nobody has measured.** Open for the experiments: closing it needs one real-data run per module, which only pays off with a user. Until then they stay out of the supported list.
-- **Four "later" groups have no owner.** Accepted: they start when a group in "now" is finished, so that the number of parallel threads does not grow.
+- **Two "later" groups have no owner.** Accepted: they start when a group in "now" is finished, so that the number of parallel threads does not grow.
