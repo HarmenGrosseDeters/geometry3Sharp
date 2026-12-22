@@ -359,14 +359,15 @@ namespace gs
         /// </summary>
         public bool Compute()
         {
-            // #2062: with the joins at blades first; where that is refused and such a join was built, once more without them, as before #2062. So every
-            // success of the runs without them stays one, and the refusal of the first runs stands where both refuse
+            // #2062: with the joins at blades first; where that is refused (also for its number of pieces, the joins add some) and such a join was built, once
+            // more without them, as before #2062. So every success of the runs without them stays one, and the refusal of the first runs stands where both refuse
             bladeJoinsOff = false;
             bladeJoinsUsed = false;
             RunsWithoutBladeJoins = 0;
             bool ok = compute_runs();
-            if (!ok && bladeJoinsUsed && Status == OffsetStatus.Failed) {
+            if (!ok && bladeJoinsUsed && (Status == OffsetStatus.Failed || Status == OffsetStatus.BudgetExceeded)) {
                 string refusal = Error;
+                OffsetStatus refused = Status;
                 int refusedPolyhedra = PolyhedraCount, refusedContacts = Contacts;
                 bool refusedClean = RoundingClean;
                 bladeJoinsOff = true;
@@ -379,7 +380,7 @@ namespace gs
                 if (!ok && Status != OffsetStatus.Cancelled) {
                     // (not through fail(): the text has the advice of RoundedOffsetAdvice already)
                     Result = null;
-                    Status = OffsetStatus.Failed;
+                    Status = refused;
                     Error = refusal;
                     PolyhedraCount = refusedPolyhedra;
                     Contacts = refusedContacts;
@@ -3406,9 +3407,8 @@ namespace gs
                 return false;
             if (Math.Abs(sum.Dot(edge)) <= BladeTilt * sumLen)
                 return false;
-            // (the same bits whichever of the two normals the caller lists first, #2051)
-            bool swapped = n2.x < n1.x || (n2.x == n1.x && (n2.y < n1.y || (n2.y == n1.y && n2.z < n1.z)));
-            if (!safe_normalize((swapped ? n2 - n1 : n1 - n2).Cross(edge), out rim, out _))
+            // (the same bits whichever of the two normals the caller lists first, #2051: the order changes the sign only, and the face decides it)
+            if (!safe_normalize((n1 - n2).Cross(edge), out rim, out _))
                 return false;
             if (rim.Dot(pc0 - pa) > 0)
                 rim = -rim;
@@ -4665,8 +4665,9 @@ namespace gs
                     // unbounded without that cut stays rejected, except at a reflex rim, where no plane holds it)
                     bool atReflexRim = false;
                     for (int i = 0; i < umbrella.Count; ++i) {
+                        // (#2062: at a blade no plane may be nearer than d to the vertex. The rim plane is that of the whole line of the rim edge, and beside the edge nothing else covers what it cuts)
                         if (rim_plane_across(v, tris[umbrella[i]], umbrella, tris, edgeInc, workVerts, faceNormals[umbrella[i]], d, out Vector3d n, out double rhs, out bool reflex)
-                            && !clip_corner(n, rhs, clipEps, outerKind))
+                            && !clip_corner(n, blade ? Math.Max(rhs, 1.0) : rhs, clipEps, outerKind))
                             return false;
                         atReflexRim |= reflex;
                     }
@@ -4674,6 +4675,15 @@ namespace gs
                         return false;
                     if (!atReflexRim && reaches_box(poly, poly.CollectUsedVertexIndices(), boundLimit))
                         return false;
+                    if (!cut_tips(poly, Math.Min(natural_miter(normals), miterLimit), clip_corner, clipEps, outerKind))
+                        return false;
+                    used = poly.CollectUsedVertexIndices();
+                }
+                else if (!blade && hasBackStop && used.Count >= 4 && reaches_box(poly, used, boundLimit)) {
+                    // (Outward, Inward: a convex vertex a little off a straight ridge between faces that belong to larger patches. The planes across the ridge meet the patch planes at a flat
+                    // angle, so the tip still reaches the box. It ends at the natural miter as above. Only where the face
+                    // normals have a strict cone: at a saddle the corner stays rejected, and at a blade (#2062) the
+                    // cut would leave a gap: the one at the miter limit below is for it)
                     if (!cut_tips(poly, Math.Min(natural_miter(normals), miterLimit), clip_corner, clipEps, outerKind))
                         return false;
                     used = poly.CollectUsedVertexIndices();

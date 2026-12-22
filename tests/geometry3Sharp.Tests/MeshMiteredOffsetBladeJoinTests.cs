@@ -224,6 +224,80 @@ namespace geometry3Sharp.Tests
             Assert.Equal(MeshMiteredOffset.OffsetStatus.Failed, Run(m, d, limit, joins: false, mode: MeshMiteredOffset.OffsetModes.DoubleSided).Status);
         }
 
+        // Open sheets folded flat at an inner vertex: the rim edge across can be nearer than d to that vertex, and the flush plane of its line would cut a gap into
+        // the corner beside the edge, 2 d away from the rim (0.94, 0.33 and 0.37 d). Points at the rim itself are exempt: the sheet ends flush there.
+        [Theory]
+        [InlineData(0.08588851063051749, 4, "0 0 0  0.10768494106578874 0.07117207104486072 1.737835251122045E-08  0.47142838107807966 0.019460763604077624 1.2549067334660792E-07  0.4362798360364052 -0.031178587176961318 8.643487771514413E-08  0.6178162345049785 -0.01131439558732228 -7.054738857973268E-08  0.7023215606308862 0.0008249748762292684 -1.3196065692231032E-07  0.7118723243960156 0.05070016129993124 -1.0152958155220226E-07", "0 1 2  0 2 3  0 3 4  0 4 5  0 5 6  0 6 1")]
+        [InlineData(0.034247550029910416, 4, "5.809464769349184 5.424215875297886 -3.977332466271395  5.958923790519538 5.546496444868895 -4.052080014529259  5.843793222329187 5.438549405193869 -3.998525370161098  5.83913338368591 5.433875730798251 -3.996446919701602  5.859180656755583 5.449024796927939 -4.006839571154484", "0 1 2  0 2 3  0 3 4  0 4 1")]
+        [InlineData(0.10404241940131963, 4.5, "0 0 0  0.8137919846457988 0.05560135448617751 1.553496348020915E-08  0.5822355549306787 0.0025407018556339897 3.567230173334722E-08  0.7277117879691166 -0.11226363279291826 1.7725039317760857E-08  0.10549932590847265 -0.025968499462369704 -2.391020540202444E-08  0.1623605814618634 0.004958681005549925 -2.8891008142836185E-08  0.4439307238730908 0.0019371809302363714 2.7198666581929353E-08", "6 1 2  6 2 3  0 3 4  0 4 5  0 5 1  6 0 1  6 3 0")]
+        [InlineData(0.11971150822081378, 4.5, "0 0 0  0.6353499175242138 0.18316287975609633 1.4868635476430623E-07  0.9177542707959844 -0.009006605803890294 1.3992388133572516E-07  0.4099659507710516 -0.014877609003843243 -2.1256001165602418E-08  0.440334935022558 0.010860953403605836 -1.8445361591494521E-07", "0 1 2  0 2 3  0 3 4  0 4 1", 0.21982)]
+        public void DoubleSided_FlatFoldNearARim_HasNoGap(double d, double limit, string vertices, string triangles, double volume = 0)
+        {
+            double[] c = vertices.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries).Select(t => double.Parse(t, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+            int[] f = triangles.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries).Select(int.Parse).ToArray();
+            var m = new DMesh3();
+            for (int i = 0; i < c.Length; i += 3) m.AppendVertex(new Vector3d(c[i], c[i + 1], c[i + 2]));
+            for (int i = 0; i < f.Length; i += 3) m.AppendTriangle(f[i], f[i + 1], f[i + 2]);
+
+            var op = Run(m, d, limit, mode: MeshMiteredOffset.OffsetModes.DoubleSided);
+            Assert.True(op.Status == MeshMiteredOffset.OffsetStatus.Success, op.Error);
+            Assert.True(op.BladeJoinsUsed && op.RunsWithoutBladeJoins == 0);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(op.Result, checkSelfIntersections: true));
+            var rim = m.BoundaryEdgeIndices().Select(e => new Segment3d(m.GetVertex(m.GetEdgeV(e).a), m.GetVertex(m.GetEdgeV(e).b))).ToList();
+            var tree = new DMeshAABBTree3(m, true);
+            const int n = 9;
+            foreach (int t in op.Result.TriangleIndices())
+                for (int i = 0; i <= n; ++i)
+                    for (int j = 0; i + j <= n; ++j)
+                    {
+                        Vector3d p = op.Result.GetTriBaryPoint(t, i / (double)n, j / (double)n, (n - i - j) / (double)n);
+                        tree.FindNearestTriangleByClosestPoint(p, out double dist);
+                        // (the miter limit bounds the cut planes; where two of them meet the corner is up to sqrt(2) farther)
+                        Assert.True(dist <= Math.Sqrt(2) * Math.Sqrt(limit * limit + 1) * d, "a point at " + dist / d + " d");
+                        if (dist < 0.999 * d)
+                            Assert.True(rim.Any(s => s.DistanceSquared(p) < 1.21 * d * d), "a point at " + dist / d + " d");
+                    }
+            // the other side of the rule: the corner still ends at the rim plane, or at d from the vertex where that is nearer (without any rim plane at a blade the last sheet has 0.257)
+            if (volume > 0)
+                Assert.InRange(Math.Abs(Invariance.Volume(op.Result)), 0.999 * volume, 1.001 * volume);
+            foreach (double scale in new[] { Math.Pow(2, -30), 1024.0 })
+            {
+                var scaled = new DMesh3(m);
+                MeshTransforms.Scale(scaled, scale);
+                var big = Run(scaled, d * scale, limit, mode: MeshMiteredOffset.OffsetModes.DoubleSided);
+                Assert.Equal(MeshMiteredOffset.OffsetStatus.Success, big.Status);
+                MeshTransforms.Scale(big.Result, 1 / scale);
+                Assert.Equal("", Invariance.Difference(op.Result, big.Result));
+            }
+        }
+
+        // the joins add pieces: with a limit on their number that the offset without them keeps, that offset is the result
+        [Fact]
+        public void PieceLimit_ASuccessWithoutTheJoinsStaysOne()
+        {
+            int tried = 0;
+            for (int seed = 0; seed < 60 && tried < 2; ++seed)
+            {
+                DMesh3 m = Knife(seed, out double d, out double limit);
+                var without = Run(m, d, limit, joins: false);
+                var with = Run(m, d, limit);
+                if (without.Status != MeshMiteredOffset.OffsetStatus.Success || with.BooleanPieces <= without.BooleanPieces)
+                    continue;
+                ++tried;
+                var op = new MeshMiteredOffset { Mesh = new DMesh3(m), Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = d, MiterLimit = limit, MaxPieces = without.BooleanPieces };
+                op.Compute();
+                Assert.True(op.Status == MeshMiteredOffset.OffsetStatus.Success, op.Error);
+                Assert.Equal(1, op.RunsWithoutBladeJoins);
+                Assert.Equal("", Invariance.Difference(without.Result, op.Result));
+
+                // refused by both: the status and the number of pieces of the first run
+                op.MaxPieces = 1;
+                op.Compute();
+                Assert.Equal(MeshMiteredOffset.OffsetStatus.BudgetExceeded, op.Status);
+            }
+            Assert.Equal(2, tried);
+        }
+
         // an open sheet folded back along an edge: the ends of the fold lie on the open rim, where the sheet ends flush, so the rule for blades leaves them alone
         [Fact]
         public void DoubleSided_FoldOfAnOpenSheet_IsUnchangedAtTheRim()
@@ -297,6 +371,23 @@ namespace geometry3Sharp.Tests
             Assert.Null(both.Result);
             Assert.DoesNotContain("(0.5*d)", both.Error);      // (0.25 d in the first run, 0.5 d in the second)
             Assert.StartsWith("result vertex distance", both.Error);
+            Assert.Equal(Run(m, d, limit).PolyhedraCount, both.PolyhedraCount);
+            Assert.NotEqual(without.PolyhedraCount, both.PolyhedraCount);
+
+            // cancelled during the second run: that is the status, not the refusal of the first
+            int runs = 0;
+            using var source = new System.Threading.CancellationTokenSource();
+            var cancelled = new MeshMiteredOffset { Mesh = new DMesh3(m), Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = d, MiterLimit = limit };
+            cancelled.Cancellation = source.Token;
+            cancelled.VerifyHook = (res, input, dw) => {
+                if (++runs == 1)
+                    res.SetVertex(res.VertexIndices().First(), input.GetVertex(input.VertexIndices().First()) + 0.25 * dw * Vector3d.AxisZ);
+                else
+                    source.Cancel();
+            };
+            cancelled.Compute();
+            Assert.Equal(1, cancelled.RunsWithoutBladeJoins);
+            Assert.Equal(MeshMiteredOffset.OffsetStatus.Cancelled, cancelled.Status);
 
             DMesh3 box = new TrivialBox3Generator { Box = new Box3d(Vector3d.Zero, Vector3d.One) }.Generate().MakeDMesh();
             Assert.Equal(0, Broken(box, 0.1, 4, c => true).RunsWithoutBladeJoins);

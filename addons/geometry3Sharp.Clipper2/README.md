@@ -29,7 +29,7 @@ if (!free.Ok)
 
 ## Vendored Engine & Dependencies
 
-`AngusJohnson/Clipper2` was archived on 2026-10-28 (C++ development continues at [PolyClipping/Clipper2](https://github.com/PolyClipping/Clipper2)). To stay independent of the frozen C# NuGet package and carry targeted robustness fixes (hole-touching-outer-ring cleanup, nested-hole recovery, C++ intersection-rounding ports, and order-independent `EndType.Joined` polyline offsets), `geometry3Sharp.Clipper2` vendors the Clipper2 2.0.0 C# sources internally (`Clipper2Lib/`) and depends only on `geometry3Sharp`.
+`AngusJohnson/Clipper2` was archived on 2026-10-28 (C++ development continues at [PolyClipping/Clipper2](https://github.com/PolyClipping/Clipper2)). To stay independent of the frozen C# NuGet package and carry targeted robustness fixes (hole-touching-outer-ring cleanup, nested-hole recovery, C++ intersection-rounding ports, and order-independent `EndType.Joined` polyline offsets), `geometry3Sharp.Clipper2` vendors the Clipper2 2.0.0 C# sources internally (`Clipper2Lib/`) and depends only on `geometry3Sharp.Robust`, the package of this fork.
 
 ## Breaking Changes in 2.0
 

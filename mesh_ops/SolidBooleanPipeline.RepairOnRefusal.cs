@@ -10,12 +10,15 @@ namespace gs
     {
         /// <summary>
         /// Opt-in for inputs that are meant to be solids but may be defective (holes, self-intersections, flipped or duplicated triangles). The run is the
-        /// one without the option, and its result is returned bit for bit where it has one. Only a run that refuses for a reason that a repair can answer
+        /// one without the option, and its result is returned bit for bit where it has one that is a clean solid or has only contacts. Only a run that refuses for a reason that a repair can answer
         /// (OpenInput, InconsistentOrientation, InsideOutInput, or BooleanFailed with RoundingNotClean or with an open first input under a sheet) is done once more
-        /// with every solid input repaired by MeshRobustRepair on a copy. If a repair refuses, if no repair changes an input, or if that run fails too, the first refusal is
-        /// the result. The step RepairOnRefusal of Report.Route says why it was taken and how it ended, Report.RepairedInputs which stage of the
+        /// with every solid input repaired by MeshRobustRepair on a copy. If a repair refuses, if no repair changes an input, or if that run fails too, the inputs as given are run
+        /// a last time (step Residue, only after RoundingNotClean), and then the first refusal is the result. The step RepairOnRefusal of Report.Route says why it was taken and how it ended, Report.RepairedInputs which stage of the
         /// repair gave each input and what it changed (RepairPath, triangles, volume, area, VolumeIoU); Report.RepairVolumeNotConfirmed marks a result whose repair may have changed the solid. Not answered: a cancelled run, a spent budget, invalid or
         /// thin inputs, a failed Verification, and a sheet that refuses for another reason. A stated sheet is never repaired.
+        ///
+        /// A run that succeeds with a defect in its result (Report.ResultKind SolidNotClean) is done once more in the same way; the new result is taken only if it has no defect and
+        /// Report.RepairVolumeNotConfirmed is not set for it, else the first one stays.
         ///
         /// Why not the repair first: a repair can change a solid that the boolean takes as it is, and on real files that order gave more wrong solids (#1786).
         ///
@@ -39,8 +42,15 @@ namespace gs
         public double RepairOnRefusalMarkOpenShare = 0.25;
 
         /// <summary>
-        /// RepairOnRefusal: Report.RepairVolumeNotConfirmed is set where a repaired copy shares less than this of its volume with its input (SolidBooleanInputRepair.VolumeIoU).
-        /// The default is that of MeshRobustRepair.MinVolumeIoU. It marks a result and refuses none. The other mark is RepairOnRefusalMarkOpenShare
+        /// RepairOnRefusal: Report.RepairVolumeNotConfirmed is set where the result differs from the operation on the inputs as given by more than this share of the solid that the
+        /// operation should give (Report.RepairResultError, estimated by sample points), or where it differs and this cannot be excluded. It marks a result and refuses none.
+        /// The other mark is RepairOnRefusalMarkOpenShare
+        /// </summary>
+        public double RepairOnRefusalMaxResultError = 0.01;
+
+        /// <summary>
+        /// RepairOnRefusal with a cutting surface among the inputs, where there is no solid to compare the result with: Report.RepairVolumeNotConfirmed is set where a repaired copy shares
+        /// less than this of its volume with its input (SolidBooleanInputRepair.VolumeIoU). The default is that of MeshRobustRepair.MinVolumeIoU
         /// </summary>
         public double RepairOnRefusalMinVolumeIoU = 0.99;
 
@@ -187,6 +197,90 @@ namespace gs
         {
             if (!RepairOnRefusal || !repairCanAnswer())
                 return false;
+            if (repairedRun(total, false))
+                return true;
+            return residueRetry(total);
+        }
+
+        // the thickest piece of the exact result that the last run of RepairOnRefusal gives up, relative to the diagonal of the box of the inputs: a tenth of the rounding's own
+        // displacement bound (ExactMeshBoolean.RoundingMaxDisplacement, 1e-5). The pieces met on real files are 1e-8 to 1e-7 thick and at most 1e-16 of the volume (#1786)
+        internal const double ResidueThickness = 1e-6;
+        // the last run of RepairOnRefusal is under way: its boolean accepts what no edit of the rounding can clean (see runBoolean)
+        internal bool residueRun;
+
+        // The Residue step (#1786): the last run of RepairOnRefusal, on the inputs of the run before, where that one ended with RoundingNotClean. It accepts two residues of the rounding
+        // that no edit can clean, and nothing else: pieces of the exact result thinner than ResidueThickness that the rounding removed (Report.RoundingRemoved) and that are no whole component of an input, and triangles of an
+        // input, unchanged, that are degenerate only next to the larger result (Report.InputDegenerateKept)
+        bool residueRetry(Stopwatch total)
+        {
+            // (a crossing or a contact that is left blocks in this step too, unless the conflict search may still remove it)
+            if (!conflictLeft && (lastRoundingRemainingIntersections > 0 || lastRoundingRemainingFalseContacts > 0))
+                return false;
+            residueRun = true;
+            conflictRun = conflictLeft;
+            try {
+                return lastRun(total, "Residue", "the run is done again and accepts pieces thinner than " + ResidueThickness.ToString("G1", CultureInfo.InvariantCulture)
+                    + " of the diagonal that the rounding removed, and tiny triangles of an input that are unchanged");
+            } finally {
+                residueRun = false;
+                conflictRun = false;
+            }
+        }
+
+        // whether the removed pieces that count (RemovedComponentInfo.Resolvable) are a part of an input and not splinters that the boolean made: the box of a part (by position) lies in
+        // the box of a piece, or the pieces in the box of a part have together more than MaxLostShare of its volume (a thin part that the tool cut into several pieces). Boxes up to the
+        // rounding's displacement bound. A small part of a large scene is no residue
+        internal const double MaxLostShare = 0.01;
+        // dust: such a part, but so small that the rounding may move all its vertices to one point (each up to MaxLength). No refusal of the whole result for that (real files have such parts, #1786 web pair 112),
+        // but the result is marked
+        internal static bool LosesASolidOf(List<DMesh3> meshes, MeshRoundingRepair r, out bool dust)
+        {
+            dust = false;
+            if (r == null || r.RemovedResolvable == 0)
+                return false;
+            foreach (DMesh3 m in meshes)
+                foreach (var part in ResultCheck.PartsOf(m)) {
+                    if (!isLost(part.box, part.volume, part.triangles, r))
+                        continue;
+                    if (part.box.DiagonalLength > 2 * r.MaxLength)
+                        return true;
+                    dust = true;
+                }
+            return false;
+        }
+
+        static bool isLost(AxisAlignedBox3d box, double volume, int triangles, MeshRoundingRepair r)
+        {
+            AxisAlignedBox3d around = box;
+            around.Expand(r.MaxLength);
+            double lost = 0;
+            foreach (MeshRoundingRepair.RemovedComponentInfo info in r.RemovedComponentInfos) {
+                if (!info.Resolvable)
+                    continue;
+                AxisAlignedBox3d piece = info.Bounds;
+                piece.Expand(r.MaxLength);
+                if (piece.Contains(box))
+                    return true;
+                if (around.Contains(info.Bounds))
+                    lost += Math.Abs(info.MeasuredBefore ? info.MeasuredVolume : info.Volume);
+            }
+            // (a loose triangle or two enclose nothing)
+            return lost > MaxLostShare * volume && triangles >= 4;
+        }
+
+        // the diagonal of the box of the meshes
+        static double ExtentOf(List<DMesh3> meshes)
+        {
+            var box = AxisAlignedBox3d.Empty;
+            foreach (DMesh3 m in meshes)
+                box.Contain(MeshRepairMetrics.TriangleBounds(m));
+            return box.DiagonalLength;
+        }
+
+        // The run with repaired copies of the inputs, after a run that was refused, or (notClean) after one whose result has a defect (SolidNotClean: a component that the rounding turned
+        // inside out, #1786 pair 307). That result stays unless the new one is a clean solid or has only contacts, and the check against the inputs as given does not mark it
+        bool repairedRun(Stopwatch total, bool notClean)
+        {
             var clock = Stopwatch.StartNew();
             SolidBooleanReport firstReport = Report;
             PipelineStatus firstStatus = Status;
@@ -197,7 +291,10 @@ namespace gs
             List<SolidBooleanRouteStep> firstRoute = route;
             List<SolidBooleanSheetExtension> firstExt = sheetExt;
             long firstExtMs = sheetExtMs;
-            var s = new SolidBooleanRouteStep { Name = "RepairOnRefusal", Reason = firstStatus + ": " + firstError };
+            DMesh3 firstResult = Result;
+            TriangleProvenance[] firstProvenance = ResultProvenance;
+            string kept = notClean ? "the first result stays" : "the first refusal is the result";
+            var s = new SolidBooleanRouteStep { Name = "RepairOnRefusal", Reason = notClean ? "the result is not clean: " + firstReport.NotCleanReason : firstStatus + ": " + firstError };
             firstRoute.Add(s);
 
             List<DMesh3> given = Inputs;
@@ -214,7 +311,7 @@ namespace gs
                 return false;
             }
             if (copies == null) {
-                s.Change = refused + ", so the first refusal is the result";
+                s.Change = refused + ", so " + kept;
                 firstReport.RepairMilliseconds += repairMs;
                 firstReport.TotalMilliseconds = total.ElapsedMilliseconds;
                 return false;
@@ -236,14 +333,22 @@ namespace gs
                 else
                     before += refused + "; ";
             }
-            if ((done && !destroyed) || Status == PipelineStatus.Cancelled) {
+            string rejected = destroyed ? "its result is empty although the first input is not" : null;
+            // (SheetRole of the run that gave the result: a first run that took an open tool for a cutting surface does not count)
+            bool marked = done && !destroyed && markRepaired(given, repairs, route.Exists(r => r.Name == "SheetRole"));
+            if (notClean && done && !destroyed) {
+                SolidBooleanResultKind kind = KindOf(Status, Result, Report, ThinInputs, Operation);
+                if (kind != SolidBooleanResultKind.Solid && kind != SolidBooleanResultKind.SolidWithContacts)
+                    rejected = "its result is not clean either (" + Report.NotCleanReason + ")";
+                else if (marked)
+                    rejected = "its result may differ from the operation on the inputs as given";
+            }
+            if ((done && rejected == null) || Status == PipelineStatus.Cancelled) {
                 s.Change = before + "the run is done again with repaired copies of the inputs: " + repairsText(repairs);
                 firstRoute.AddRange(route);
                 route = firstRoute;
                 Report.Route = route;
                 Report.RepairedInputs.InsertRange(0, repairs);
-                // (also where it is NaN)
-                Report.RepairVolumeNotConfirmed = done && !repairs.TrueForAll(r => !r.ClosedSurface && r.OpenShare <= RepairOnRefusalMarkOpenShare && r.VolumeIoU >= RepairOnRefusalMinVolumeIoU);
                 Report.InputTriangles = firstReport.InputTriangles;
                 Report.InputClosed = firstReport.InputClosed;
                 Report.RepairMilliseconds += repairMs;
@@ -252,11 +357,11 @@ namespace gs
                 sheetExtMs += firstExtMs;
                 return done;
             }
-            s.Change = before + "the run was done again with repaired copies of the inputs (" + repairsText(repairs) + ")" + (destroyed
-                ? "; its result is empty although the first input is not, so it is rejected and the first refusal is the result"
-                : "; it failed too (" + Status + ": " + Error + "), so the first refusal is the result");
-            Result = null;
-            ResultProvenance = null;
+            s.Change = before + "the run was done again with repaired copies of the inputs (" + repairsText(repairs) + "); " + (rejected != null
+                ? rejected + ", so it is rejected and " + kept
+                : "it failed too (" + Status + ": " + Error + "), so " + kept);
+            Result = firstResult;
+            ResultProvenance = firstProvenance;
             addStageTimes(firstReport, Report);
             firstReport.RepairMilliseconds += repairMs;
             firstReport.TotalMilliseconds = total.ElapsedMilliseconds;
@@ -270,6 +375,27 @@ namespace gs
             SheetReason = firstSheet;
             restoreRemediationContext(firstDiag);
             return false;
+        }
+
+        internal Action BeforeResultCheckForTests;
+
+        // sets Report.RepairVolumeNotConfirmed (returned) and RepairResultError of a result with repaired copies
+        bool markRepaired(List<DMesh3> given, List<SolidBooleanInputRepair> repairs, bool sheets)
+        {
+            // (a cutting surface has no solid that a point can be in: there the volumes of the repaired copies decide, also where one is NaN)
+            for (int i = 0; i < given.Count; ++i)
+                sheets |= statedSheet(i);
+            BeforeResultCheckForTests?.Invoke();
+            // (null where it was cancelled: the result was there first, so it stays, marked)
+            ResultCheck check = sheets ? null : ResultCheck.Run(given, Operation, Result, RepairOnRefusalMaxResultError, Cancellation);
+            Report.RepairResultError = check != null ? check.Share : double.NaN;
+            // (no error seen, but too few points in the solid to exclude one: the volumes of the repaired copies decide, as for a surface)
+            bool decides = check != null && check.Decides(RepairOnRefusalMaxResultError);
+            sheets |= check != null && !decides;
+            bool differs = decides ? check.Exceeds(RepairOnRefusalMaxResultError) : !sheets || !repairs.TrueForAll(r => r.VolumeIoU >= RepairOnRefusalMinVolumeIoU);
+            // (an input that encloses nothing, VolumeIoU NaN, has no solid that the result could be compared with)
+            // (a tool closed although it may be a cutting surface, ClosedSurface, is open by more than that too)
+            return Report.RepairVolumeNotConfirmed |= differs || !repairs.TrueForAll(r => r.OpenShare <= RepairOnRefusalMarkOpenShare && !double.IsNaN(r.VolumeIoU));
         }
 
         // the route with the copies in place of the inputs. destroyed: it gave an empty result that is not taken (as in the other retries: the first run had a boolean
@@ -288,12 +414,14 @@ namespace gs
                 done = computeRoute0(total);
                 if (!done)
                     done = conflictRetry(total);
+                if (!done)
+                    done = residueRetry(total);
             } finally {
                 Inputs = given;
                 refusalGiven = null;
                 refusalRepaired = null;
             }
-            destroyed = done && firstStatus == PipelineStatus.BooleanFailed && DestroyedByRetry(given[0], Result);
+            destroyed = done && (firstStatus == PipelineStatus.BooleanFailed || firstStatus == PipelineStatus.Success) && DestroyedByRetry(given[0], Result);
             return done;
         }
 
