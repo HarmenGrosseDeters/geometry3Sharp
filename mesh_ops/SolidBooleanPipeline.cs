@@ -370,6 +370,11 @@ namespace gs
         /// </summary>
         public double RepairResultError = double.NaN;
         /// <summary>
+        /// with RepairOnRefusal, for a result made from repaired copies: how many parts of the inputs as given (connected surfaces) the result lost although the operation should show them: a solid
+        /// that is missing, or a hollow space that is filled, however small it is. Found by sample points in each part. Above 0 the result is marked (RepairVolumeNotConfirmed)
+        /// </summary>
+        public int RepairLostParts;
+        /// <summary>
         /// the route of the inputs that are not closed, as the steps taken in their order, each with its reason and what it changed (see
         /// SolidBooleanRouteStep), and the Grid step of AutomaticSteps; empty when no input was tried as a sheet, repaired or refused as open
         /// and no Grid step ran
