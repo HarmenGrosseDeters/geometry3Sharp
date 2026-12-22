@@ -576,6 +576,19 @@ namespace geometry3Sharp.Tests
             double alone = MeshMiteredOffset.box_overlaps_cubed(m, out double deepAlone);
             Assert.Equal(60.0 * 60 * 60 * 61, deepAlone);
             Assert.Equal(60.0 * 60 * 60, alone);
+            // (the triangles of two crossing boxes are in a few pairs only: they are no deep place)
+            double deepCrossings = 0;
+            foreach (int crossing in new[] { 0, 4 }) {
+                for (int i = 0; i < crossing; ++i) {
+                    AppendBox(m, new Vector3d(-20 - 3 * i, 0, 0), new Vector3d(-18 - 3 * i, 1, 1), Quaterniond.Identity);
+                    AppendBox(m, new Vector3d(-19.5 - 3 * i, 0.25, -1), new Vector3d(-18.5 - 3 * i, 0.75, 2), Quaterniond.Identity);
+                }
+                var count = new ExactMeshBoolean(m, new DMesh3(), ExactMeshBoolean.Operations.Union) { CoverMesh = m };
+                Assert.True(count.Compute(), count.Error);
+                if (crossing == 0)
+                    deepCrossings = count.CoverDeepCrossings;
+                Assert.Equal(deepCrossings, count.CoverDeepCrossings);
+            }
             for (int i = 0; i < 300; ++i)
                 AppendBox(m, new Vector3d(20 + 3 * i, 0, 0), new Vector3d(22 + 3 * i, 1, 1), Quaterniond.Identity);
             Assert.InRange(MeshMiteredOffset.box_overlaps_cubed(m, out double deep), 1, alone / 5);
@@ -587,6 +600,11 @@ namespace geometry3Sharp.Tests
                 Assert.InRange(op.CoverDeepCrossings, 1e3, 1e9);
                 Assert.Equal(max == 1e3, op.UsedCovers);
                 results.Add(op.Result);
+                op.CoverMaxCrossings = 1e3;     // (the restart without covers gives them back)
+                Assert.True(op.Compute(), op.Error);
+                Assert.True(op.UsedCovers);
+                if (max == 1e3)
+                    Assert.Equal("", Invariance.Difference(results[results.Count - 1], op.Result));
             }
             AssertSameSolid(results[0], results[1], "deep place");
         }

@@ -156,6 +156,10 @@ Real data, both paths one after the other on the same runner (run 50983028852, 4
 
 The limit of 25 crossings per pair comes from this table: the last two rows take the path with all lines.
 
+Full set with the limits of section 6 (run 50989457589, 15 models, both paths on the same runner; results and rules on #2363): 23 cases run out of memory with all lines. All 23 finish with covers, 18 succeed (5.6 to 86 s) and 5 are refused by the rounding check (1482990 three times, 314587 and 79861 `Outward` 0.05). No case that succeeded before fails.
+
+Time against the achievable time (`docs/qa/benchmark-rules.md`): input plus output triangles times 55 us (one winding number near the surface 41 us, two nearest triangles 6 us, one exact union 6 us) gives 0.1 to 3.4 s for the 35 cases that succeed with covers. The measured time is 8 to 76 times that, 26 times in the median. The covers solve the memory, not the time: about half of it (32 to 74 %) is the pairs of triangles and the search for the uncovered parts of their lines.
+
 The largest of all 21 counted cases has 1.50 million pieces. The limit set before the run was 4 million. The count says nothing yet about finishing or about refusals.
 
 ## 8. Prior art and patents
@@ -178,5 +182,7 @@ The largest of all 21 counted cases has 1.50 million pieces. The limit set befor
 ## 10. Weak points
 
 - **Refusals after finishing (open, measured in 9.6).** The rounding repair gets the same solid as today's path would give. Cases that finish can still be refused for one degenerate triangle. That is the separate refusals package.
-- **Time of the covers (measured).** The search along a line costs about 0.1 to 0.2 ms of one core on a finely divided part, where about 100 polyhedra are near each line and 60 exact signs are needed per point. The limit of section 6 keeps the known case that loses (55448, `Outward` 0.02) on the other path; near the limit a loss of up to a factor of 2 stays possible. The time is still far above what the size of the result would need.
+- **Time of the covers (open, #2363).** The search along a line costs about 0.1 to 0.2 ms of one core on a finely divided part, where about 100 polyhedra are near each line. One known case loses: 314587 `Outward` 0.02 takes 27.8 s instead of 17.3 s (1.6 times, run 51002176823), with the same solid.
+  It needs 54 million exact signs for points where three planes meet; the planes pass by within the last digit of a double, almost never through the point. The next step is a tighter error of such points. The limits are not moved for this case.
+  The plane farthest in front by the doubles is asked first, because one exact sign in front of a plane of a convex polyhedron shows that the point is outside; that took the case from 1.9 to 1.6 times.
 - **Pairs (accepted).** `k^2` pairs stay. The list needs 8 bytes per pair, at most 370 MB in the pilot.
