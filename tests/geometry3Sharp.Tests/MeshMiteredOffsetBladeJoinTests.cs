@@ -524,5 +524,22 @@ namespace geometry3Sharp.Tests
                 Assert.False(MeshMiteredOffset.back_stop_cuts_vertex_cone(Edges(dirs), axis.Normalized, 0.01), "case " + k);
             }
         }
+
+        // a tip that is cut at a blade ends at MiterLimit; cut at the natural miter of the corner (nearer) it covers d as well, but 34 of 256 d^3 are missing
+        [Fact]
+        public void BladeTip_IsCutAtTheMiterLimit()
+        {
+            var m = new DMesh3();
+            foreach (Vector3d v in new[] { new Vector3d(3, 0, 0), new Vector3d(-3, 0.05, 0), Vector3d.Zero, new Vector3d(0.5, 4, 0.001) })
+                m.AppendVertex(v);
+            foreach (Index3i t in new[] { new Index3i(0, 1, 2), new Index3i(3, 1, 0), new Index3i(1, 3, 2), new Index3i(2, 3, 0) })
+                m.AppendTriangle(t);
+            if (Invariance.Volume(m) < 0)
+                m.ReverseOrientation();
+            MeshMiteredOffset op = Run(m, 1, 4);
+            Assert.True(op.Status == MeshMiteredOffset.OffsetStatus.Success, op.Error);
+            Assert.True(op.BladeJoinsUsed);
+            Assert.InRange(Invariance.Volume(op.Result), 256.30, 256.32);
+        }
     }
 }
