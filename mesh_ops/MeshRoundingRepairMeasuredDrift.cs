@@ -67,50 +67,63 @@ namespace g3
                     star.Add((is_bad(s) ? "bad:" : "") + f(Vector3d.AngleD(Mesh.GetTriNormal(s), Mesh.GetTriNormal(n))) + "deg/" + f(Mesh.GetTriArea(s) / eps));
                 lines.Add("  star of " + (x == v ? "v" : "d") + " (angle to the triangle across / area): " + string.Join(" ", star));
             }
-            // chains of flips
+            // chains of flips (the triangles followed by their vertices: a flip and its undo may swap the ids of the two)
             var m = new DMesh3(Mesh);
-            bool bad(DMesh3 mm, int x) { Index3i q = mm.GetTriangle(x); return 0.5 * (mm.GetVertex(q.b) - mm.GetVertex(q.a)).Cross(mm.GetVertex(q.c) - mm.GetVertex(q.a)).Length <= eps; }
+            bool bad(DMesh3 mm, Index3i q)
+            {
+                var T = new Triangle3d(mm.GetVertex(q.a), mm.GetVertex(q.b), mm.GetVertex(q.c));
+                return 0.5 * (T.V1 - T.V0).Cross(T.V2 - T.V0).Length < eps || ExactTriangleIntersection.IsDegenerate(ref T);
+            }
             int start = degenerate_triangles().Count, tried = 0, found = 0;
             var results = new List<(int, int, double, int, string)>();
             var path = new List<string>();
-            var touchedT = new List<int>();
-            void go(int depth, double moved)
+            var seen = new HashSet<string>();
+            void go(int depth, double moved, List<Index3i> region, int badBefore)
             {
                 var edges = new SortedSet<int>();
-                foreach (int x in touchedT) {
+                foreach (Index3i q in region) {
+                    int x = m.FindTriangle(q.a, q.b, q.c);
+                    if (x < 0) { lines.Add("  (lost a triangle)"); return; }
                     Index3i te = m.GetTriEdges(x);
                     for (int k = 0; k < 3; ++k) edges.Add(te[k]);
                 }
                 foreach (int e in edges) {
-                    if (m.IsBoundaryEdge(e)) continue;
+                    if (tried >= 40000 || m.IsBoundaryEdge(e)) continue;
                     Index2i ev = m.GetEdgeV(e), eo = m.GetEdgeOpposingV(e), es = m.GetEdgeT(e);
                     if (m.FindEdge(eo.a, eo.b) >= 0) continue;
                     double move = 2 * segments_distance(m.GetVertex(ev.a), m.GetVertex(ev.b), m.GetVertex(eo.a), m.GetVertex(eo.b));
                     if (moved + move > L) continue;
                     tried++;
+                    Index3i o0 = m.GetTriangle(es.a), o1 = m.GetTriangle(es.b);
                     if (m.FlipEdge(e, out DMesh3.EdgeFlipInfo info) != MeshResult.Ok) continue;
-                    int c0 = touchedT.Count;
-                    touchedT.Add(es.a); touchedT.Add(es.b);
+                    Index3i n0 = m.GetTriangle(es.a), n1 = m.GetTriangle(es.b);
+                    int badNow = badBefore - (bad(m, o0) ? 1 : 0) - (bad(m, o1) ? 1 : 0) + (bad(m, n0) ? 1 : 0) + (bad(m, n1) ? 1 : 0);
+                    var next = new List<Index3i>();
+                    bool same(Index3i p, Index3i q) { var A3 = new[] { p.a, p.b, p.c }; var B3 = new[] { q.a, q.b, q.c }; Array.Sort(A3); Array.Sort(B3); return A3[0] == B3[0] && A3[1] == B3[1] && A3[2] == B3[2]; }
+                    foreach (Index3i q in region)
+                        if (same(q, o0) == false && same(q, o1) == false) next.Add(q);
+                    next.Add(n0); next.Add(n1);
                     path.Add(f(move / L));
-                    int badNow = 0;
-                    foreach (int x in new HashSet<int>(touchedT)) if (bad(m, x)) badNow++;
-                    if (badNow == 0) {
+                    if (badNow < start) {
+                        var names = new List<string>();
+                        foreach (Index3i q in next) { var A3 = new[] { q.a, q.b, q.c }; Array.Sort(A3); names.Add(A3[0] + "." + A3[1] + "." + A3[2]); }
+                        names.Sort(StringComparer.Ordinal);
                         found++;
-                        if (results.Count < 12) {
-                            var check = new MeshRoundingRepair(new DMesh3(m)) { SharedPositionsTouch = SharedPositionsTouch, MaxDisplacement = MaxDisplacement, MaxPasses = 0, MaxPairTests = MaxPairTests };
+                        if (seen.Add(string.Join(" ", names)) && results.Count < 16) {
+                            var check = new MeshRoundingRepair(new DMesh3(m)) { SharedPositionsTouch = SharedPositionsTouch, MaxDisplacement = MaxDisplacement, DegenerateArea = DegenerateArea, FixedVertexF = FixedVertexF,
+                                PointIdF = PointIdF, ExactVertexF = ExactVertexF, FixedWhereCoarse = FixedWhereCoarse, UlpFactor = UlpFactor, MaxPasses = 0, MaxPairTests = MaxPairTests };
                             check.Apply();
-                            results.Add((check.InitialIntersections, check.InitialDegenerate, moved + move, depth, string.Join(",", path)));
+                            double turn = 0;
+                            foreach (Index3i q in new[] { n0, n1 }) { int x = m.FindTriangle(q.a, q.b, q.c); turn = Math.Max(turn, Vector3d.AngleD(m.GetTriNormal(x), Mesh.GetTriNormal(n))); }
+                            results.Add((check.InitialIntersections, check.InitialDegenerate, moved + move, depth, string.Join(",", path) + " expected_deg=" + badNow + " turn=" + f(turn)));
                         }
-                    } else if (depth < 3)
-                        go(depth + 1, moved + move);
+                    } else if (depth < 4 && badNow <= start + 1)
+                        go(depth + 1, moved + move, next, badNow);
                     path.RemoveAt(path.Count - 1);
-                    touchedT.RemoveRange(c0, touchedT.Count - c0);
-                    Index2i back = m.GetEdgeV(e);
                     if (m.FlipEdge(e, out info) != MeshResult.Ok) { m = new DMesh3(Mesh); lines.Add("  (undo failed)"); return; }
                 }
             }
-            touchedT.Add(t);
-            go(1, 0);
+            go(1, 0, new List<Index3i> { Mesh.GetTriangle(t) }, start);
             lines.Add("  flip chains: tried=" + tried + " without a degenerate triangle=" + found + " (degenerate at the start " + start + ")");
             foreach (var r in results)
                 lines.Add(string.Format(inv, "    flips={0} moves={1} total={2} then intersections={3} degenerate={4}", r.Item4, r.Item5, f(r.Item3 / L), r.Item1, r.Item2));

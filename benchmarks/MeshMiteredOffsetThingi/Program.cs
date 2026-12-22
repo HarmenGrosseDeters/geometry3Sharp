@@ -157,7 +157,7 @@ static class Program
     static List<string> Arms(DMesh3 mesh, MeshMiteredOffset.OffsetModes mode, double d, double miter, bool canonical)
     {
         var all = new List<string>();
-        foreach (string arm in new[] { "both", "measured only", "removal only", "neither", "both, removed shells measured too" }) {
+        foreach (string arm in new[] { "both", "neither" }) {
             MeshRoundingRepair.NoMeasuredDriftOnThisThread = arm == "removal only" || arm == "neither";
             MeshRoundingRepair.NoCornerRemovalOnThisThread = arm == "measured only" || arm == "neither";
             MeshRoundingRepair.MeasureAfterRemovalOnThisThread = arm.Contains("too");
