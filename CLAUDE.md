@@ -133,7 +133,7 @@ the library suites; `tools/master_batch.py`; a red batch: `tools/master_bisect.p
 tools, benchmarks or docs the tests do not read skips the library suites (`tools/ci_scope.py`). net48 on a PR (owner 2026-12-03,
 cost audit, [ci-and-gates.md](docs/qa/ci-and-gates.md) 2.16) is one job `netstandard`: the net48 build of the test project, the
 net48 tests of the changed areas (the `--quick` selection) and a fixed platform set (formatting, locale, libm, casts,
-determinism; `tools/ci_scope.py --net48 pr`); the full net48 suite (shards `netstandard` / `netstandard-b`) runs on master (the
+determinism; `tools/ci_scope.py --net48 pr`); the full net48 suite (shards `netstandard` / `netstandard-b` / `netstandard-c`) runs on master (the
 batched runs), manual runs and tags only, so a net48-only failure can first show on master. Locally:
 `dotnet test ... --filter "Category!=Slow"` for the quick set.
 

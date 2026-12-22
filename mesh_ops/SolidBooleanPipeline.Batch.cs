@@ -26,6 +26,9 @@ namespace gs
             }
             if (ConfigureBoolean != null)
                 ConfigureBoolean(op);
+            // (only in the last run of the route, see conflictRetry; off there too if ConfigureBoolean set it off)
+            if (!conflictRun)
+                op.RoundingConflictSearch = false;
             if (batchLeaf) {
                 // Re-apply pipeline-owned per-leaf arrays after ConfigureBoolean so caller arrays sized for Inputs do not clobber or crash a leaf subset.
                 op.GroupOffsets = activeOffsets;
@@ -470,6 +473,9 @@ namespace gs
             op.GroupOffsets = mergeOffsets;
             if (ConfigureBoolean != null)
                 ConfigureBoolean(op);
+            // (only in the last run of the route, see conflictRetry; off there too if ConfigureBoolean set it off)
+            if (!conflictRun)
+                op.RoundingConflictSearch = false;
             // Re-apply pipeline-owned per-input merge settings so a ConfigureBoolean callback written for single-pass
             // inputs cannot apply full-input-length per-input arrays to a 2-input subtree merge.
             op.GroupOffsets = mergeOffsets;

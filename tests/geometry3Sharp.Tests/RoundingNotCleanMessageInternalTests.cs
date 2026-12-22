@@ -44,7 +44,8 @@ namespace geometry3Sharp.Tests
         public void RemainingDefect_TextIsAsBefore()
         {
             var (name, mesh) = SafeRoundingBoundTests.UtmCases().First(c => c.name == "Cluster k30 count 4 seed 0");
-            var op = new ExactMeshBoolean(new DMesh3(mesh), new DMesh3(), Ops.Union) { StrictRounding = true };
+            // (RoundingConflictSearch repairs this case since #2978: off, for a defect to report)
+            var op = new ExactMeshBoolean(new DMesh3(mesh), new DMesh3(), Ops.Union) { StrictRounding = true, RoundingConflictSearch = false };
             Assert.False(op.Compute(), name);
             MeshRoundingRepair r = op.Rounding;
             Assert.True(r.RemainingIntersections + r.RemainingDegenerate > 0, op.Error);

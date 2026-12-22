@@ -185,7 +185,7 @@ public static class ModifyPipeline
                 0,
                 false,
                 sw.Elapsed.TotalSeconds,
-                $"{ex.GetType().Name}: {ex.Message}");
+                $"{ex.GetType().Name}");
         }
     }
 
@@ -227,7 +227,7 @@ public static class ModifyPipeline
                 false,
                 "",
                 sw.Elapsed.TotalSeconds,
-                $"{ex.GetType().Name}: {ex.Message}");
+                $"{ex.GetType().Name}");
         }
     }
 }

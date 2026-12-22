@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fetch and deterministically stratify Thingi10K subsets for PrintPrep.
+"""Fetch and deterministically stratify Thingi10K subsets for PrintPrep, and draw the random list of web models (Objaverse).
 
 Writes ID/path/stratum CSVs only; downloaded meshes stay under the git-ignored
 data/meshes directory and are never committed.
@@ -7,15 +7,20 @@ data/meshes directory and are never committed.
 
 import argparse
 import csv
+import gzip
 import json
 import os
 import random
 import re
+import tempfile
 import time
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
 BASE = "https://huggingface.co/datasets/Thingi10K/Thingi10K"
+# Objaverse 1.0 (Sketchfab models as glb), revision of 2026-10-08. Every object has its own license: only CC BY ("by") and CC0 are listed.
+WEB_BASE = "https://huggingface.co/datasets/allenai/objaverse/resolve/556637099bf4fa79ea7b239d0d9c328b8a2e9ac8"
+WEB_MAX_FACES = 1_000_000
 DEFECT_COLS = [
     "Closed",
     "Edge manifold",
@@ -161,6 +166,34 @@ def build_random_sample(files, seed: int, count: int):
     return [(k, files[k], "random") for k in order[:count]]
 
 
+def web_eligible(uid: str, m: dict) -> bool:
+    """License by or cc0, not age restricted, not animated (its rest pose is not the model), 1 to WEB_MAX_FACES faces by Sketchfab's count."""
+    return bool(re.fullmatch(r"[0-9a-f]{32}", uid) and m.get("license") in ("by", "cc0") and not m.get("isAgeRestricted")
+                and not m.get("animationCount") and 1 <= (m.get("faceCount") or 0) <= WEB_MAX_FACES)
+
+
+def build_web_sample(seed: int, count: int):
+    """`count` web models drawn from all 160 metadata shards, every eligible one equally likely; a longer list starts with the shorter one."""
+    def shard(i):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "m.json.gz")
+            fetch(f"{WEB_BASE}/metadata/000-{i:03d}.json.gz", path)
+            with gzip.open(path) as f:
+                meta = json.load(f)
+        return len(meta), [(uid, f"glbs/000-{i:03d}/{uid}.glb", "web-" + m["license"]) for uid, m in meta.items() if web_eligible(uid, m)]
+
+    with ThreadPoolExecutor(4) as ex:
+        shards = list(ex.map(shard, range(160)))
+    rows = sorted(r for _, s in shards for r in s)
+    print(f"{len(rows)} of {sum(n for n, _ in shards)} web models are eligible.")
+    random.Random(seed).shuffle(rows)
+    return rows[:count]
+
+
+def model_url(path: str) -> str:
+    return f"{WEB_BASE}/{path}" if path.startswith("glbs/") else f"{BASE}/resolve/main/{path}"
+
+
 def select(rows, first: int, count: int, shard: int, shards: int, ids=()):
     """Rows first..first+count-1 (count 0: to the end), or the rows of `ids`; every `shards`-th of them."""
     if ids:
@@ -190,6 +223,7 @@ def main() -> int:
     parser.add_argument("--ids", default="", help="Only these file IDs of the sample (comma or space separated).")
     parser.add_argument("--list-only", action="store_true", help="With --sample-csv: write the selection and stop.")
     parser.add_argument("--random-order", action="store_true", help="Write data/random_order.csv (every file, seed 20261222) and stop.")
+    parser.add_argument("--web-order", action="store_true", help="Write data/web_random_order.csv (2000 web models, seed 20261222) and stop.")
     parser.add_argument("--metadata-only", action="store_true", help="Write sample CSVs without downloading meshes.")
     parser.add_argument("--sample-csv", help="Existing sample CSV (skips Hugging Face metadata fetch).")
     parser.add_argument("--shard", type=int, default=0, help="Zero-based shard index.")
@@ -201,6 +235,10 @@ def main() -> int:
 
     data_dir = os.path.join(root, "data")
     meshes_dir = args.out_dir or os.path.join(data_dir, "meshes")
+
+    if args.web_order:
+        write_csv(os.path.join(data_dir, "web_random_order.csv"), build_web_sample(20261222, 2000))
+        return 0
 
     if args.random_order:
         _, _, files = load_metadata(data_dir)
@@ -232,7 +270,7 @@ def main() -> int:
     def dl(row):
         _, rpath, _ = row
         dst = os.path.join(meshes_dir, os.path.basename(rpath))
-        fetch(f"{BASE}/resolve/main/{rpath}", dst)
+        fetch(model_url(rpath), dst)
 
     with ThreadPoolExecutor(args.workers) as ex:
         list(ex.map(dl, target))

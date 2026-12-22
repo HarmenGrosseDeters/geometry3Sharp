@@ -111,7 +111,8 @@ namespace g3
                 size = MathUtil.MaxExact(size, MathUtil.MaxExact(Math.Abs(x.x), MathUtil.MaxExact(Math.Abs(x.y), Math.Abs(x.z))));
                 err = MathUtil.MaxExact(err, approxErr[t[k]]);
             }
-            // (each halving rounds a corner once, by at most U |x|, and averages the errors before it)
+            // (each halving rounds a corner once, by at most U |x|, and averages the errors before it. No input is known that needs this term: the bound of plane_value hides these
+            // few half ulps in practice, but nothing proves that it always does)
             s.Err = err + (CoverCellDepth + 2) * 2 * U * size;
             s.Covers.Clear(); s.Open.Clear(); s.Ends.Clear(); s.Ask.Clear();
             coverTree.Query(box, s.Covers);

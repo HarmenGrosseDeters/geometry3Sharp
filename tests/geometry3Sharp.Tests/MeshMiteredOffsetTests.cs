@@ -2725,14 +2725,14 @@ namespace geometry3Sharp.Tests
         public void SmallDistance_RotatedCube_NeverExceedsOffsetDistanceBound()
         {
             // B2 + M2: At tiny d, SafeRounding's displacement bound is tied to d and post-verification
-            // rejects any vertex outside [0.90*d, MiterLimit*sqrt(3)*1.05*d].
+            // rejects any vertex outside [0.95*d, MiterLimit*sqrt(3)*1.05*d].
             Quaterniond rot1 = Quaterniond.AxisAngleD(new Vector3d(1, 2, 3).Normalized, 37.0);
             DMesh3 rotCube = Box(Vector3d.Zero, Vector3d.One);
             MeshTransforms.Rotate(rotCube, Vector3d.Zero, rot1);
 
             // 1. Rotated unit cube at d = 1e-11:
             //    SafeRounding = true fails closed (kills M2: StrictRounding = SafeRounding must reject unclean tiny-d rounding);
-            //    SafeRounding = false succeeds cleanly within exact miter bound [0.90*d, sqrt(3)*1.06*d].
+            //    SafeRounding = false succeeds cleanly within exact miter bound [0.95*d, sqrt(3)*1.06*d].
             double dTiny = 1e-11;
             var opTinySafe = new MeshMiteredOffset { Mesh = rotCube, Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = dTiny, SafeRounding = true };
             Assert.False(opTinySafe.Compute(), "expected strict SafeRounding to refuse d=1e-11 on rotated cube rather than spiking");
@@ -2747,7 +2747,7 @@ namespace geometry3Sharp.Tests
             Assert.True(maxExact <= Math.Sqrt(3.0) * 1.06 * dTiny, $"exact maxD={maxExact:E3}");
 
             // 2. Rotated unit cube at d = 1e-7: must either fail closed or stay within bound (never spike);
-            //    at d = 1e-4 (above sqrt(1e-12) corner-facet area floor): SafeRounding = true succeeds cleanly within [0.90*d, sqrt(3)*1.06*d].
+            //    at d = 1e-4 (above sqrt(1e-12) corner-facet area floor): SafeRounding = true succeeds cleanly within [0.95*d, sqrt(3)*1.06*d].
             double dMid = 1e-7;
             var opMid = new MeshMiteredOffset { Mesh = rotCube, Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = dMid, SafeRounding = true };
             if (opMid.Compute()) {
