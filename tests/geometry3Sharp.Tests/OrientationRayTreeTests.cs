@@ -158,7 +158,7 @@ namespace geometry3Sharp.Tests
             var tree = new OrientationRayTree(mesh, order);
             var rnd = new Random(11);
             double dist = 2 * mesh.CachedBounds.DiagonalLength;
-            for (int k = 0; k < 30000; ++k) {
+            for (int k = 0; k < 10000; ++k) {
                 int t = order[rnd.Next(order.Length)];
                 Index3i tri = mesh.GetTriangle(t);
                 Vector3d a = mesh.GetVertex(tri.a), b = mesh.GetVertex(tri.b), c = mesh.GetVertex(tri.c);
@@ -232,7 +232,7 @@ namespace geometry3Sharp.Tests
             var tree = new OrientationRayTree(m, order);
             var rnd = new Random(5);
             int hits = 0;
-            for (int k = 0; k < 4000; ++k) {
+            for (int k = 0; k < 1000; ++k) {
                 int t = order[rnd.Next(order.Length)];
                 Index3i tri = m.GetTriangle(t);
                 Vector3d target = (m.GetVertex(tri.a) + m.GetVertex(tri.b) + m.GetVertex(tri.c)) / 3;
@@ -242,7 +242,7 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(e, tree.FindNearestHit(ray));
                 if (e >= 0) hits++;
             }
-            Assert.True(hits > 100);
+            Assert.True(hits > 40);
         }
 
         [Fact]

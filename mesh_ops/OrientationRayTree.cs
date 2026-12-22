@@ -6,25 +6,30 @@ namespace gs
 {
     /// <summary>
     /// The ray tree of MeshRepairOrientation.ComputeStatistics for meshes with long oblique triangles (#2359, #2431): the nearest triangle hit
-    /// by a ray, the same answer as DMeshAABBTree3.FindNearestHitTriangle (the triangle with the smallest ray parameter, ties to the lowest
-    /// position), with long triangles whose axis-aligned box is much larger than the triangle held as several boxes (early split clipping,
+    /// by a ray (the triangle with the smallest computed ray parameter, ties to the lowest position: the answer of a loop over all triangles, and
+    /// of DMeshAABBTree3.FindNearestHitTriangle), with long triangles whose axis-aligned box is much larger than the triangle held as several boxes (early split clipping,
     /// Ernst and Greiner 2007: each piece is the box of the part of the triangle in one slab of its longest box axis). A ray that crosses
     /// the big box of such a triangle but not the triangle used to descend into all its neighbours' boxes (on the rotated 718k-triangle
     /// models of #2359 1.5 % of the triangles took 99 % of the leaf tests of the rays: 505 per ray against 10.6).
     ///
-    /// Same answer, by construction: a box only decides which triangles are tested, never the answer. Every entry box is the box of a
-    /// part of its triangle, computed from points of the triangle with rounding errors of a few units in the last place of the
-    /// coordinates, and padded by the padding of DMeshAABBTree3 (2^-40 of the size of the triangle or of its distance from the origin, thousands
-    /// of units in the last place), so the union of the entry boxes of a triangle contains the triangle; the ray test is the same
-    /// conservative IntrExactBox3.RayAabbMay as the tree's, and the triangle test and the tie rule are those of the tree's. A hit
-    /// that the legacy tree finds is therefore found here, and nothing else is accepted.
+    /// The answer does not depend on the tree. (1) Every entry box is the box of a part of its triangle, computed from points of the triangle
+    /// with rounding errors of a few units in the last place of the coordinates, and padded as in DMeshAABBTree3 (2^-40 of the size of the
+    /// triangle or of its distance from the origin, thousands of units in the last place), so the entry boxes of a triangle cover it: the exact
+    /// hit point lies in one of them. (2) The box test (IntrExactBox3.RayAabbMay) never misses such a box and gives a lower bound of its entry
+    /// parameter, so of the exact parameter t of the hit. (3) The computed parameter of a hit can be below t, by at most 2^-23 (sqrt(3) q + t)
+    /// (IntrRay3Triangle3: 2^-23 (|O - V0| + t |D|) in max norms along a unit direction, whose max norm is at least 1 / sqrt(3)), q the largest
+    /// coordinate distance of the ray's origin to the box of all triangles. So a node whose entry is more than 2^-22 (q + nearest) behind the
+    /// nearest hit so far holds no triangle with a computed parameter up to that one, and only such nodes are skipped (Margin). The plain
+    /// tree skips at a fixed 1e-6 behind the nearest hit; its boxes of whole triangles start much earlier than a piece, which hides the error of (3).
     /// </summary>
     internal sealed class OrientationRayTree
     {
         const int LeafSize = 4;
-        const int MaxMidpointDepth = 48;     // (deeper nodes are split at the median: the stack of the query holds 128, and the depth of a median split is log2 of the entries)
+        const int MaxMidpointDepth = 48;     // (deeper nodes are split at the median: the stack of the query holds StackSize, and the depth of a median split is log2 of the entries)
         const double SplitRatio = 16;       // box area over triangle area above which a triangle is split
         const int MaxPieces = 24;
+        const int StackSize = 128;
+        const double Margin = 1.0 / (1 << 22);   // (see the class comment)
 
         readonly DMesh3 mesh;
         readonly int[] order;               // order[position] = triangle id; ties go to the lowest position
@@ -34,7 +39,10 @@ namespace gs
         int nodeCount;
         /// <summary> boxes (entries) in the tree, and triangles that were split into pieces </summary>
         internal int EntryCount, SplitTriangles;
-        /// <summary> triangle tests of all queries so far (a count for tests; not exact when queries run in parallel) </summary>
+        /// <summary> the largest number of nodes on a path from the root </summary>
+        internal int Depth;
+        /// <summary> tests: count the triangle tests of the queries in LeafTests (not exact when queries run in parallel) </summary>
+        internal bool CountLeafTests;
         internal long LeafTests;
 
         /// <summary>
@@ -80,6 +88,25 @@ namespace gs
             return false;
         }
 
+        /// <summary> tests: the smallest entry parameter of the ray into the boxes of the triangle at this position, infinite for none. Needs keepEntryBoxes. </summary>
+        internal double EntryParameter(int pos, Ray3d ray)
+        {
+            double first = double.PositiveInfinity;
+            foreach (int i in entriesOfPos[pos]) {
+                var bx = new AxisAlignedBox3d(entryBoxKept[6 * i], entryBoxKept[6 * i + 1], entryBoxKept[6 * i + 2], entryBoxKept[6 * i + 3], entryBoxKept[6 * i + 4], entryBoxKept[6 * i + 5]);
+                if (IntrExactBox3.RayAabbMay(ref ray.Origin, ref ray.Direction, ref bx, 0, out double t)) first = Math.Min(first, t);
+            }
+            return first;
+        }
+
+        /// <summary> tests: leaves without an entry </summary>
+        internal int EmptyLeaves()
+        {
+            int n = 0;
+            for (int i = 0; i < nodeCount; ++i) if (nodeA[i] < 0 && nodeB[i] == 0) ++n;
+            return n;
+        }
+
         void build()
         {
             int n = order.Length;
@@ -96,9 +123,10 @@ namespace gs
                 double mxx = Math.Max(a.x, Math.Max(b.x, c.x)), mxy = Math.Max(a.y, Math.Max(b.y, c.y)), mxz = Math.Max(a.z, Math.Max(b.z, c.z));
                 double ex = mxx - mnx, ey = mxy - mny, ez = mxz - mnz;
                 // (padding from the triangle's own coordinates, as DMeshAABBTree3 pads by its own size and distance from the origin: one far triangle elsewhere must not fatten every box)
-                double pad = DMeshAABBTree3.ComputeBoxPadding(new Vector3d(0.5 * (mnx + mxx), 0.5 * (mny + mxy), 0.5 * (mnz + mxz)), new Vector3d(0.5 * ex, 0.5 * ey, 0.5 * ez));
+                double pad = DMeshAABBTree3.ComputeBoxPadding(new Vector3d(0.5 * mnx + 0.5 * mxx, 0.5 * mny + 0.5 * mxy, 0.5 * mnz + 0.5 * mxz), new Vector3d(0.5 * ex, 0.5 * ey, 0.5 * ez));
                 int pieces = 1;
                 double area = mesh.GetTriArea(t);
+                // (not where an extent overflows: then the area is not finite either)
                 if (area > 0 && 2 * (ex * ey + ex * ez + ey * ez) > SplitRatio * area) {
                     double longest = Math.Max(ex, Math.Max(ey, ez));
                     double longestEdge = Math.Max((a - b).Length, Math.Max((b - c).Length, (c - a).Length));
@@ -121,11 +149,9 @@ namespace gs
                             Vector3d u = e == 0 ? a : e == 1 ? b : c, v = e == 0 ? b : e == 1 ? c : a;
                             if (u[ax] >= plo && u[ax] <= phi) { contain(pmin, pmax, u); ++found; }
                             double ua = u[ax], va = v[ax];
-                            if (ua != va) {
-                                for (int w = 0; w < 2; ++w) {
-                                    double p = w == 0 ? plo : phi;
-                                    if ((ua - p) * (va - p) < 0) { double s = (p - ua) / (va - ua); contain(pmin, pmax, u + s * (v - u)); ++found; }
-                                }
+                            for (int w = 0; w < 2; ++w) {
+                                double p = w == 0 ? plo : phi;
+                                if ((ua < p && va > p) || (ua > p && va < p)) { double s = (p - ua) / (va - ua); contain(pmin, pmax, u + s * (v - u)); ++found; }
                             }
                         }
                         if (found == 0) { pmin[0] = mnx; pmin[1] = mny; pmin[2] = mnz; pmax[0] = mxx; pmax[1] = mxy; pmax[2] = mxz; }
@@ -137,11 +163,12 @@ namespace gs
             int m = cnt;
             EntryCount = m;
             if (m == 0) { nodeCount = 0; return; }
-            // the tree: every node is split at the median of the centres of its entry boxes on the longest axis of those centres (as the plain tree does), so
-            // that a far outlier cannot spoil the order of the others (a Morton order over the bounds did: 248 s instead of 1 s with one triangle at 1e12, review of #3184)
+            // the tree: every node is split on the longest axis of the centres of its entry boxes, at their midpoint, or at their median where the midpoint leaves
+            // less than an eighth on one side, so that a far outlier cannot spoil the order of the others (a Morton order over the bounds did: 248 s instead of 1 s
+            // with one triangle at 1e12, review of #3184). (Halved before they are added: a sum of two finite faces can overflow)
             var cen = new double[3 * m];
             for (int i = 0; i < m; ++i) {
-                cen[3 * i] = 0.5 * (box[6 * i] + box[6 * i + 3]); cen[3 * i + 1] = 0.5 * (box[6 * i + 1] + box[6 * i + 4]); cen[3 * i + 2] = 0.5 * (box[6 * i + 2] + box[6 * i + 5]);
+                cen[3 * i] = 0.5 * box[6 * i] + 0.5 * box[6 * i + 3]; cen[3 * i + 1] = 0.5 * box[6 * i + 1] + 0.5 * box[6 * i + 4]; cen[3 * i + 2] = 0.5 * box[6 * i + 2] + 0.5 * box[6 * i + 5];
             }
             var perm = new int[m];
             for (int i = 0; i < m; ++i) perm[i] = i;
@@ -178,6 +205,7 @@ namespace gs
         int build_node(int start, int end, int[] perm, double[] cen, double[] boxArr, int depth)
         {
             int node = nodeCount++;
+            if (depth >= Depth) Depth = depth + 1;
             if (node == nodeA.Length) { int g = 2 * nodeA.Length; Array.Resize(ref nodeA, g); Array.Resize(ref nodeB, g); Array.Resize(ref nodeBox, 6 * g); }
             if (end - start <= LeafSize) {
                 double mnx = double.MaxValue, mny = double.MaxValue, mnz = double.MaxValue, mxx = -double.MaxValue, mxy = -double.MaxValue, mxz = -double.MaxValue;
@@ -202,9 +230,9 @@ namespace gs
             for (int ax = 1; ax < 3; ++ax) if (cmax[ax] - cmin[ax] > best) { best = cmax[ax] - cmin[ax]; axis = ax; }
             int mid;
             double span = cmax[axis] - cmin[axis];
+            double cut = 0.5 * cmin[axis] + 0.5 * cmax[axis];
             if (depth < MaxMidpointDepth && span > 0) {
                 // the midpoint of the centres on the longest axis (one pass, as the plain tree's default); a side that stays empty (or tiny: a far outlier) falls back to the median
-                double cut = 0.5 * (cmin[axis] + cmax[axis]);
                 int i = start, j = end - 1;
                 while (i <= j) {
                     while (i <= j && cen[3 * perm[i] + axis] < cut) ++i;
@@ -212,7 +240,8 @@ namespace gs
                     if (i < j) { int t = perm[i]; perm[i] = perm[j]; perm[j] = t; ++i; --j; }
                 }
                 mid = i;
-                if (mid - start < (end - start) / 8 || end - mid < (end - start) / 8) { mid = start + (end - start) / 2; select(perm, cen, axis, start, end, mid); }
+                int least = Math.Max(1, (end - start) / 8);
+                if (mid - start < least || end - mid < least) { mid = start + (end - start) / 2; select(perm, cen, axis, start, end, mid); }
             } else {
                 mid = start + (end - start) / 2;
                 select(perm, cen, axis, start, end, mid);
@@ -238,14 +267,26 @@ namespace gs
             return IntrExactBox3.RayAabbMay(ref ray.Origin, ref ray.Direction, ref bx, 0, out double t) ? t : double.PositiveInfinity;
         }
 
+        /// <summary> a node whose entry is behind this holds no triangle with a computed parameter up to nearest (see the class comment); finite </summary>
+        internal static double SkipLimit(double nearest, double q) { return Math.Min(double.MaxValue, nearest + Margin * (q + nearest) + double.Epsilon); }
+
+        /// <summary> the largest coordinate distance of the point to the box of all triangles </summary>
+        internal double Reach(Vector3d o)
+        {
+            double q = 0;
+            for (int k = 0; k < 3; ++k) q = Math.Max(q, Math.Max(Math.Abs(o[k] - nodeBox[k]), Math.Abs(nodeBox[k + 3] - o[k])));
+            return q;
+        }
+
         /// <summary> the position (in the order given to the constructor) of the nearest triangle hit by the ray, -1 for none; ties to the lowest position. The direction must be normalized. </summary>
         internal int FindNearestHit(Ray3d ray)
         {
             if (nodeCount == 0) return -1;
             double nearest = double.MaxValue; int best = -1;
-            double e = MathUtil.ZeroTolerancef;
+            // (a node is skipped if its entry is behind limit; the entry of a box that the ray misses is infinite, so always)
+            double limit = double.MaxValue, q = Reach(ray.Origin);
             Vector3d lineDirection = ExactRayTriangle.LineDirection(ray.Origin, ray.Direction);
-            int[] stackNode = tsNode ?? (tsNode = new int[128]); double[] stackT = tsT ?? (tsT = new double[128]);
+            int[] stackNode = tsNode ?? (tsNode = new int[StackSize]); double[] stackT = tsT ?? (tsT = new double[StackSize]);
             int sp = 0;
             double t0 = box_t(0, ref ray);
             if (t0 == double.PositiveInfinity) return -1;
@@ -255,7 +296,7 @@ namespace gs
             while (sp > 0) {
                 --sp;
                 int node = stackNode[sp]; double nt = stackT[sp];
-                if (!(nt <= nearest + e)) continue;
+                if (!(nt <= limit)) continue;
                 int a = nodeA[node];
                 if (a < 0) {
                     int start = -a - 1, count = nodeB[node];
@@ -264,7 +305,7 @@ namespace gs
                         ++tested;
                         mesh.GetTriVertices(order[pos], ref v0, ref v1, ref v2);
                         if (IntrRay3Triangle3.Intersects(ref ray, ref lineDirection, ref v0, ref v1, ref v2, out double rayt)) {
-                            if (rayt < nearest || (rayt == nearest && pos < best)) { nearest = rayt; best = pos; }
+                            if (rayt < nearest || (rayt == nearest && pos < best)) { nearest = rayt; best = pos; limit = SkipLimit(nearest, q); }
                         }
                     }
                 } else {
@@ -272,15 +313,15 @@ namespace gs
                     double tl = box_t(l, ref ray), tr = box_t(r, ref ray);
                     // (nearer child on top of the stack)
                     if (tl < tr) {
-                        if (tr <= nearest + e) { stackNode[sp] = r; stackT[sp] = tr; sp++; }
-                        if (tl <= nearest + e) { stackNode[sp] = l; stackT[sp] = tl; sp++; }
+                        if (tr <= limit) { stackNode[sp] = r; stackT[sp] = tr; sp++; }
+                        if (tl <= limit) { stackNode[sp] = l; stackT[sp] = tl; sp++; }
                     } else {
-                        if (tl <= nearest + e) { stackNode[sp] = l; stackT[sp] = tl; sp++; }
-                        if (tr <= nearest + e) { stackNode[sp] = r; stackT[sp] = tr; sp++; }
+                        if (tl <= limit) { stackNode[sp] = l; stackT[sp] = tl; sp++; }
+                        if (tr <= limit) { stackNode[sp] = r; stackT[sp] = tr; sp++; }
                     }
                 }
             }
-            LeafTests += tested;
+            if (CountLeafTests) LeafTests += tested;
             return best;
         }
     }
