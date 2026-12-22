@@ -119,6 +119,32 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void Guard_FillReachedBeyondTheRecord_IsKept()
+        {
+            // a ConfigureRemesherF that splits triangles outside the region it is given: the fill cannot be undone completely, so the guard must not try
+            // (a partial undo leaves a mesh that is neither the input nor a fill)
+            DMesh3 m = Lossy();
+            int newIds = 0;
+            var f2 = Fill(m, f => f.ConfigureRemesherF = (r, first) => {
+                if (first) return;
+                var region = new HashSet<int>(((RegionRemesher)r).CurrentBaseTriangles);
+                // (all of them: the first new triangles can take ids that the fill freed, and those are recorded and can be undone)
+                var outside = region.SelectMany(t => { Index3i tv = m.GetTriangle(t); return new[] { tv.a, tv.b, tv.c }; }).Distinct()
+                    .SelectMany(v => m.VtxTrianglesItr(v)).Where(t => !region.Contains(t)).Distinct().OrderBy(t => t).ToList();
+                int max = m.MaxTriangleID;
+                foreach (int nt in outside) Assert.Equal(MeshResult.Ok, m.PokeTriangle(nt, out _));
+                newIds += m.MaxTriangleID - max;
+            });
+            Assert.True(f2.Apply());
+            Assert.True(newIds > 0);
+            Assert.True(f2.VolumeChange < -0.03, "the guard must have a reason to retry: " + f2.VolumeChange);
+            Assert.False(f2.VolumeGuardRetried);
+            Assert.False(f2.RestoreIncomplete);
+            AssertClosedManifold(m);
+            foreach (int t in f2.FillTriangles) Assert.True(m.IsTriangle(t));
+        }
+
+        [Fact]
         public void Guard_BelowThreshold_DoesNotRetry()
         {
             // a hole in a flat grid: nothing to lose
@@ -217,7 +243,7 @@ namespace geometry3Sharp.Tests
                 if (m.GetTriCentroid(t).Distance(c) < radius) m.RemoveTriangle(t, true, false);
             var loops = new MeshBoundaryLoops(m);
             if (!check) { loop = null; return m; }
-            Assert.True(loops.Count == 1, $"loops {loops.Count} v={string.Join(',', loops.Select(l => l.VertexCount))}");
+            Assert.True(loops.Count == 1, $"loops {loops.Count} v={string.Join(",", loops.Select(l => l.VertexCount))}");
             loop = loops[0];
             return m;
         }
