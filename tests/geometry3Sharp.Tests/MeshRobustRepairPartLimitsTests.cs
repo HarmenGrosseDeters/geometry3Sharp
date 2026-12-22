@@ -169,6 +169,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 plain = Scene(0.0005, 600, true, 11);
             var r = Run(SceneWithSmallBall(0.0005, 11));
+            Assert.InRange(r.PartShare, 0.001, 0.02);       // the raised limit was for one attempt only
             r.Mesh.Copy(plain);
             Assert.True(r.Apply());
             Assert.Equal("", Invariance.Difference(Run(plain).Mesh, r.Mesh));

@@ -1825,6 +1825,8 @@ namespace gs
         // the diagonal of the largest part (MeshRepairMetrics.LargestPartDiagonal) relative to that of all triangles, of the last attempt's input
         double partShare = 1;
         internal const double MinPartShare = 1e-4;
+        /// <summary> (tests) partShare of the last Apply(); NaN while the exact step runs with the limits of the scene </summary>
+        internal double PartShare { get { return partShareRaised ? double.NaN : partShare; } }
         /// <summary> (tests) the last Apply() treated the input as having far parts (relative cleanups and tolerances) </summary>
         internal bool FarPartsHandled { get { return farParts; } }
         const int MaxFarParts = 64;
