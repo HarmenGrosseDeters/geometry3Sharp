@@ -199,6 +199,72 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        static DMesh3 FlatTool() => Box(1, 1, 3, 3, 3, 4.5);
+
+        // the flat tool without its top and without one triangle of its bottom: a share between the two limits (caps of 6 for 14 of area)
+        static DMesh3 VeryOpenTool()
+        {
+            DMesh3 m = FlatTool();
+            foreach (int t in m.TriangleIndices().ToArray())
+                if (m.GetTriNormal(t).z > 0.5)
+                    m.RemoveTriangle(t);
+            m.RemoveTriangle(m.TriangleIndices().First(t => m.GetTriNormal(t).z < -0.5));
+            return m;
+        }
+
+        [Fact]
+        public void AVeryOpenTool_IsClosedOnlyAfterTheRefusalAsASurface_AndMarked()
+        {
+            Assert.Equal(6.0 / 14.0, SolidBooleanPipeline.OpenShare(VeryOpenTool()), 12);
+            foreach (bool openFirst in new[] { false, true }) {
+                DMesh3 a = openFirst ? Defective(Workpiece(), "missing") : Workpiece();
+                var p = new SolidBooleanPipeline(a, VeryOpenTool(), Ops.Difference) { RepairOnRefusal = true };
+                Assert.True(p.Compute(), p.Error);
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(p.Result));
+                var right = new SolidBooleanPipeline(Workpiece(), FlatTool(), Ops.Difference);
+                Assert.True(right.Compute(), right.Error);
+                Assert.InRange(Volume(p.Result) / Volume(right.Result), 0.99, 1.01);
+                Assert.True(p.Report.RepairVolumeNotConfirmed);
+                Assert.Equal(openFirst ? new[] { 0, 1 } : new[] { 1 }, p.Report.RepairedInputs.Select(r => r.Index));
+                Assert.True(p.Report.RepairedInputs.Last().ClosedSurface);
+                if (openFirst) Assert.False(p.Report.RepairedInputs[0].ClosedSurface);
+                string change = p.Report.Route.First(s => s.Name == "RepairOnRefusal").Change;
+                Assert.Contains("may be a cutting surface, closed into a solid", change);
+                Assert.Equal(openFirst, change.Contains("failed (OpenInput"));
+                // not marked for the openness where the caller sets the limit higher, and refused where it is not to be closed
+                p.RepairOnRefusalMarkOpenShare = 0.45;
+                Assert.True(p.Compute(), p.Error);
+                Assert.DoesNotContain(p.Report.RepairedInputs, r => r.ClosedSurface);
+                Assert.Equal(p.Report.RepairedInputs.Any(r => !(r.VolumeIoU >= 0.99)), p.Report.RepairVolumeNotConfirmed);
+                p.RepairOnRefusalMarkOpenShare = p.RepairOnRefusalMaxOpenShare = 0.25;
+                Assert.False(p.Compute());
+                Assert.Equal(PS.OpenInput, p.Status);
+            }
+            // the other operations have no cutting surfaces
+            var u = new SolidBooleanPipeline(Workpiece(), VeryOpenTool(), Ops.Union) { RepairOnRefusal = true };
+            Assert.True(u.Compute(), u.Error);
+            Assert.False(u.Report.RepairedInputs.Single().ClosedSurface);
+        }
+
+        // a repair of the open tool that is refused: the first refusal stands, and no entry of it is left
+        [Fact]
+        public void AVeryOpenTool_WhoseRepairIsRefused_LeavesTheFirstRefusal()
+        {
+            var off = new SolidBooleanPipeline(Defective(Workpiece(), "missing"), VeryOpenTool(), Ops.Difference);
+            Assert.False(off.Compute());
+            int n = 0;
+            var p = new SolidBooleanPipeline(Defective(Workpiece(), "missing"), VeryOpenTool(), Ops.Difference) { RepairOnRefusal = true };
+            p.RobustRepairSetupForTests = r => { if (++n == 2) { r.RepairF = m => m; r.ExactResolve = false; r.SolidifyResolution = 0; r.AlphaWrapFallback = false; } };
+            Assert.False(p.Compute());
+            Assert.Equal(2, n);
+            Assert.Null(p.Result);
+            Assert.Equal(off.Status, p.Status);
+            Assert.Equal(off.Error, p.Error);
+            Assert.Empty(p.Report.RepairedInputs);
+            Assert.False(p.Report.RepairVolumeNotConfirmed);
+            Assert.Contains("refused input 1", p.Report.Route.Last(s => s.Name == "RepairOnRefusal").Change);
+        }
+
         [Fact]
         public void TheLimitOfTheOpenShare_IsTheCallers()
         {
@@ -217,6 +283,9 @@ namespace geometry3Sharp.Tests
             Assert.True(p.Compute());
             foreach (double bad in new[] { -0.1, double.NaN }) {
                 p = new SolidBooleanPipeline(Workpiece(), Tool(), Ops.Union) { RepairOnRefusalMaxOpenShare = bad };
+                Assert.False(p.Compute());
+                Assert.Equal(PS.InvalidInput, p.Status);
+                p = new SolidBooleanPipeline(Workpiece(), Tool(), Ops.Union) { RepairOnRefusalMarkOpenShare = bad };
                 Assert.False(p.Compute());
                 Assert.Equal(PS.InvalidInput, p.Status);
             }
