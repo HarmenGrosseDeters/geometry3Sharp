@@ -237,6 +237,8 @@ namespace geometry3Sharp.Tests
             Assert.True(untouched.ResultCheck == QuadResultCheckMode.RefuseFolded && untouched.RetryNotClean && untouched.MaxResultDistance == 1);
             QuadRemesher q = Default(m, Folding(m));
             Assert.True(q.Success && q.FinerScale == 0.85 && q.FoldedFaces == 0 && q.NotCleanReason == null, q.Status + " " + q.Error);
+            QuadRemesher report = Default(m, Folding(m), x => x.ResultCheck = QuadResultCheckMode.Report);   // (Report keeps the second try, too)
+            AssertSameFaces(q.Result, report.Result);
             var again = new PolyRemeshCheck(m, q.Result, Folding(m));
             Assert.True(again.Compute() && again.FoldedFaces == 0 && again.Hausdorff <= 1 && !again.InsideOut);
             Assert.True(q.Result.ToDMesh3(out _).IsClosed());
