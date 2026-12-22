@@ -865,6 +865,27 @@ namespace gs
         }
 
         /// <summary>
+        /// Does result lack more than maxShare of the solid of asGiven, if the space inside its inside-out parts (winding number below -0.5) counts as
+        /// solid where reading (the same input, re-oriented) is solid? The winding number of the input as given has such an open part as empty, so a
+        /// result without it agrees with asGiven alone. A cavity is not solid in reading and does not count.
+        /// </summary>
+        internal static bool LosesInsideOutParts(SolidReference reading, SolidReference asGiven, SolidReference result, double maxShare,
+            int samples = 100000, int seed = 1, double z = 4)
+        {
+            DMeshAABBTree3 tree = asGiven.Tree;
+            if (tree == null)
+                return false;
+            double scale = normalizing_scale(asGiven.Mesh, result.Mesh);
+            if (scale != 1)
+                return LosesInsideOutParts(reading.Scaled(scale), asGiven.Scaled(scale), result.Scaled(scale), maxShare, samples, seed, z);
+            Func<Vector3d, bool> solid = (p) => {
+                double w = tree.FastWindingNumber(p);
+                return w > 0.5 || (w < -0.5 && reading.Inside(p));
+            };
+            return missing_share(solid, sample_region(asGiven.Mesh, null), result.Inside, samples, seed, false, maxShare, z) > maxShare;
+        }
+
+        /// <summary>
         /// Is VolumeIoU(input, result) at least minIoU? Samples are classified in rounds (samples / 32, then
         /// doubling), and after each round the share of the union that is in only one of the solids gets a
         /// confidence interval (Wilson score, z standard deviations); the answer is given as soon as the interval

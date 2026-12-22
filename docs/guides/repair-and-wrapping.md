@@ -110,6 +110,10 @@ When repair ends in the alpha wrap, `AlphaWrapSharpFeatures = true` (off by defa
 ### Multi-Part Scenes, Clusters & Diagnostics
 
 - **Small inputs (`SmallInputWrapTriangles = 64`):** Inputs below 64 triangles derive wrap `Alpha` from `max(diag / WrapRelativeAlpha, medianEdge / SmallInputWrapEdgeDivisor)` to avoid huge wraps on simple shapes. Set `0` to always use `diag / WrapRelativeAlpha`.
+- **Input as given (`AcceptInputAsGiven`, on by default):** the volume checks compare a result with the library's reading of the input (welded, re-oriented, copies of triangles dropped). A result they refuse is accepted if it passes the same checks against the input as given.
+  - A result that lacks a part which is inside out in the input (an open part with reversed faces, no solid as given) stays refused.
+  - `RepairVolumeIoU` is then the IoU with the input as given; `ResultVolumeIoU` stays the one with the reading, so a low value there marks such a result.
+  - An outward shell inside another one is solid in both readings: a cavity whose wall has the wrong orientation is filled. `false`: only the reading counts.
 - **Raw input reference (`RawInputReference`, off by default):** the volume checks judge the result against the input itself (its oriented copy, flat open sheets left out), not against the library's reading of it (welded within a hundredth of the shortest edge, nested shells merged by the nonzero rule). Where the reading drops duplicate or collapsing triangles that the exact result keeps, the default check can refuse an exact result as lost volume: on 154 Thingi10K fallbacks to `Solidify`, 64 then end as a clean `ExactResolve` (#2919).
   - Each attempt is judged against its own input copy: the repaired rest of a pass-through of clean parts against the rest, not the whole input.
   - An unwelded soup is judged by its own winding number, which cancels at flipped faces (#1548): the option suits welded inputs. `ResultVolumeIoU` is still measured against the welded solid.

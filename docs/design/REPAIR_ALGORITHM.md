@@ -54,7 +54,7 @@ volume IoU at least `MinVolumeIoU`)? Lost parts are a separate check (R7), and `
 R7 (the final checks) and R2 (the cluster split, section 8) are cross-cutting; they are explained after the rungs.
 `ResultPath` records the last rung that produced the result: `PassThrough`, `Repair`, `ExactResolve`, `Solidify`, `AlphaWrap`.
 
-**`volume_check`** (`MinVolumeIoU` 0.99, 0 or less turns every volume check off): the input's solid is `WithoutFlatSheets` (open components of numerically zero capped volume are dropped, but only where they also cross the solid of the others and fewer than half of their boundary vertices lie on another component; not if all components are flat) or, with `RawInputReference`, the raw copy. `VolumeIoUAtLeast` draws up to 100,000 samples (seed 1, z = 4) in rounds from 3125 doubling, and stops as soon as the Wilson interval (or the Bonferroni one over the certified sample cells, where both meshes are winding-closed) lies fully above or below the bound; else `both / (both + onlyOne) >= MinVolumeIoU`. A NaN IoU rejects if the input has a solid, else it accepts where the missing share of the closed parts is at most `1 - MinVolumeIoU`.
+**`volume_check`** (`MinVolumeIoU` 0.99, 0 or less turns every volume check off): the input's solid is `WithoutFlatSheets` (open components of numerically zero capped volume are dropped, but only where they also cross the solid of the others and fewer than half of their boundary vertices lie on another component; not if all components are flat) or, with `RawInputReference`, the raw copy. A result refused against the reading is checked once more against the raw copy (`AcceptInputAsGiven`, on by default) and passes if it agrees there and `LosesInsideOutParts` finds no more than `1 - MinVolumeIoU` of the solid missing when parts with a winding number below -0.5 that are solid in the reading count as solid. `VolumeIoUAtLeast` draws up to 100,000 samples (seed 1, z = 4) in rounds from 3125 doubling, and stops as soon as the Wilson interval (or the Bonferroni one over the certified sample cells, where both meshes are winding-closed) lies fully above or below the bound; else `both / (both + onlyOne) >= MinVolumeIoU`. A NaN IoU rejects if the input has a solid, else it accepts where the missing share of the closed parts is at most `1 - MinVolumeIoU`.
 
 ### 0.2 What is exact and what is not
 
@@ -132,7 +132,7 @@ read(input):
 **Decisions and dropped ideas**
 
 - Nonzero rule as default after the nesting classification of the corpus (16 of 17 inward cases are true designed cavities, #2609 comment 7631373140).
-- A raw input reference (`RawInputReference`, off by default) judges the result against the input itself, not against the library's reading of it; it is not default because an unwelded soup cancels by its own winding number (#1548).
+- A raw input reference (`RawInputReference`, off by default) judges the result against the input itself, not against the library's reading of it; it is not default because an unwelded soup cancels by its own winding number (#1548) and results that only the reading accepts would be refused (#2429). `AcceptInputAsGiven` (on by default) asks it only where the reading refuses, so no result accepted by the reading is lost.
 
 ---
 
@@ -257,7 +257,7 @@ resolve_exactly(from, input, orientByInput, largestScale):
 
 - Time (issue headlines, possibly stale): #2431 reports overall `Apply()` times of 21-45 s on 0.4-1M triangle inputs (33-55 s with SafeRounding off); the later #2870 cut `ms_repair` (R3, not R4) of 90151 from 15.8 to 4.9 s. #2359 reported 2-2.3 h on rotated 719k-triangle inputs; it did not reproduce after 2026-12-07 (82-110 s on four models, #2359 comment 7661386710; the earlier 289-599 s are in comments 7492699768 and 7523686478).
 - Far results on open inputs: the resolve adds only hole caps, but a closed result must cap them, which reads as a large Hausdorff distance (#2602, closed; documented in the guide).
-- Volume checks that refuse an exact result because the reading of the input drops duplicate or collapsing triangles that the exact result keeps (154 Thingi10K fallbacks to Solidify at the time, of which 64 became clean `ExactResolve` results with `RawInputReference`, an opt-in; #2919, #2930).
+- Volume checks that refuse an exact result because the reading of the input drops duplicate or collapsing triangles that the exact result keeps (154 Thingi10K fallbacks to Solidify at the time, of which 64 became clean `ExactResolve` results with `RawInputReference`, an opt-in; #2919, #2930). `AcceptInputAsGiven`, on by default, accepts them where they agree with the input as given (#2429).
 - 170991: the resolve is rejected on this model with "volume differs from the input; input: not closed (winding number)" (see R6 and #3019).
 
 **Decisions and dropped ideas**: `SafeRounding` over strict rounding as default; `StrictRounding` refuses a result with any rounding defect. A frame-invariant exact path is part of #2221 (step 0 done, baseline and upper bounds).
