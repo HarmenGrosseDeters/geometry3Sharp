@@ -85,7 +85,7 @@ namespace geometry3Sharp.Tests
         }
 
         // no HermiteF: the crossings are interpolated between the node values, so their rounding to float is visible
-        static DualContouring Contour(bool stored, bool parallel, Func<Vector3i, bool> candidate = null)
+        static DualContouring Contour(bool stored, bool parallel, Func<Vector3i, bool> candidate = null, bool shuffled = false)
         {
             const int N = 24;
             double h = 2.6 / N;
@@ -96,6 +96,14 @@ namespace geometry3Sharp.Tests
                     for (int i = 0; i < N; ++i)
                         if (candidate == null || candidate(new Vector3i(i, j, k)))
                             cells.Add(new Vector3i(i, j, k));
+            if (shuffled) {
+                var rnd = new Random(7);
+                cells.AddRange(cells.GetRange(0, cells.Count / 3));
+                for (int i = cells.Count - 1; i > 0; --i) {
+                    int j = rnd.Next(i + 1);
+                    Vector3i t = cells[i]; cells[i] = cells[j]; cells[j] = t;
+                }
+            }
             var dc = new DualContouring() {
                 Implicit = new Ball(), IsoValue = 0, CellSize = h, Simplify = false, ParallelCompute = parallel, ExactHermite = false,
                 Bounds = new AxisAlignedBox3d(origin, -origin), CandidateCells = cells,
@@ -128,6 +136,58 @@ namespace geometry3Sharp.Tests
             Assert.True(direct.TriangleCount > 1000);
             Assert.True(direct.IsClosed());
             Assert.Equal("", Invariance.Difference(cached, direct));
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void StoredNodeValues_CandidatesInAnyOrderWithRepeats_GiveTheSameMesh(bool parallel)
+        {
+            DMesh3 cached = Contour(false, parallel).Mesh, direct = Contour(true, parallel, null, true).Mesh;
+            Assert.Equal("", Invariance.Difference(cached, direct));
+        }
+
+        // cells past 2^20 along z: the keys of the cells do not read back there, and the far cube was dropped from a Success
+        [Fact]
+        public void SparseGrid_PastTheKeyRange_KeepsBothParts()
+        {
+            DMesh3 m = DegenerateFamilies.Box(Vector3d.Zero, Vector3d.One), far = new DMesh3(m);
+            MeshTransforms.Translate(far, new Vector3d(0, 0, 26500));
+            MeshEditor.Append(m, far);
+            var offset = new MeshOffset(m, 0.1);
+            Assert.True(offset.Compute());
+            var one = new MeshOffset(DegenerateFamilies.Box(Vector3d.Zero, Vector3d.One), 0.1);
+            Assert.True(one.Compute());
+            DMesh3 result = offset.Result;
+            Assert.True(result.CachedBounds.Max.z > 26500);
+            Assert.InRange(result.TriangleCount, 2 * one.Result.TriangleCount - 100, 2 * one.Result.TriangleCount + 100);
+        }
+
+        [Fact]
+        public void Unite_FromSeveralThreads_GivesOneSetRootedAtTheSmallestRank()
+        {
+            // groups of a hub (the largest rank) and one leaf per thread; the threads run over the groups side by side, so
+            // their links of the same hub collide
+            const int groups = 200000, threads = 4, size = threads + 1;
+            int[] parent = new int[groups * size], rank = new int[groups * size];
+            for (int round = 0; round < 5; ++round) {
+                for (int s = 0; s < parent.Length; ++s) { parent[s] = s; rank[s] = s % size == 0 ? int.MaxValue - s : s; }
+                var start = new System.Threading.Barrier(threads);
+                var run = new System.Threading.Thread[threads];
+                for (int t = 0; t < threads; ++t) {
+                    int leaf = t + 1;
+                    run[t] = new System.Threading.Thread(() => {
+                        start.SignalAndWait();
+                        for (int g = 0; g < groups; ++g) MeshOffset.unite(parent, rank, g * size, g * size + leaf);
+                    });
+                    run[t].Start();
+                }
+                foreach (var t in run) t.Join();
+                int wrong = 0;
+                for (int s = 0; s < parent.Length; ++s)
+                    if (MeshOffset.root_of(parent, s) != s - s % size + 1) ++wrong;
+                Assert.True(wrong == 0, "round " + round + ": " + wrong + " nodes in another set");
+            }
         }
 
         [Fact]

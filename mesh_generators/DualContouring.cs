@@ -516,8 +516,10 @@ namespace g3
             long[] cellList = new long[cellCrossings.Count];
             cellCrossings.Keys.CopyTo(cellList, 0);
             Array.Sort(cellList);       // deterministic vertex order
-            lastCellKeys = cellList;
-            lastCellCrossings = cellCrossings;
+            // (the cells only: the crossings per cell are not kept alive after Generate)
+            Cell[] keptCells = new Cell[cellList.Length];
+            for (int idx = 0; idx < cellList.Length; ++idx) keptCells[idx] = cellCrossings[cellList[idx]].Cell;
+            lastCellList = keptCells;
             int[][] cellEdgeGroup = new int[cellList.Length][];
             int[][] cellFaceGroup = new int[cellList.Length][];
             Vector3d[][] cellGroupPos = new Vector3d[cellList.Length][];
@@ -1615,9 +1617,14 @@ namespace g3
         {
             var keys = new List<long>();
             var set = new HashSet<long>(EdgeKeyComparer.Instance);
-            foreach (Vector3i c in CandidateCells)
+            foreach (Vector3i c in CandidateCells) {
+                // node_of reads a key back only inside the range of the keys (MeshOffset's sparse grid can be larger):
+                // there the search runs, which keeps each cell as it is
+                if (Math.Min(c.x, Math.Min(c.y, c.z)) <= -KeyBias || Math.Max(c.x, Math.Max(c.y, c.z)) >= KeyBias - 1)
+                    return false;
                 if (set.Add(node_key(c)))
                     keys.Add(node_key(c));
+            }
             keys.Sort();
             int n = keys.Count;
             byte[] own = new byte[n];       // bit a: the edge along axis a from the origin corner crosses
@@ -2751,16 +2758,12 @@ namespace g3
         /// <summary> the cells of the last Generate (min node in fine units, size in nodes), sorted </summary>
         internal List<KeyValuePair<Vector3i, int>> ContourCells()
         {
-            var keys = new List<long>(lastCellKeys);
-            var list = new List<KeyValuePair<Vector3i, int>>(keys.Count);
-            foreach (long k in keys) {
-                Cell c = lastCellCrossings[k].Cell;
+            var list = new List<KeyValuePair<Vector3i, int>>(lastCellList.Length);
+            foreach (Cell c in lastCellList)
                 list.Add(new KeyValuePair<Vector3i, int>(c.Min, cell_size(c)));
-            }
             return list;
         }
-        long[] lastCellKeys = new long[0];
-        Dictionary<long, CellCrossings> lastCellCrossings;
+        Cell[] lastCellList = new Cell[0];
 
         /// <summary> (tests) the cell vertices (one per patch) of the last Generate's mesh, per cell (min node, size in nodes) </summary>
         internal Dictionary<(Vector3i, int), int> CellVertexCountsForTests()

@@ -201,7 +201,7 @@ namespace gs
         }
 
         // lock-free union of the far nodes: the root of a set is its node of the smallest rank, whatever the order of the unions
-        static int root_of(int[] parent, int s)
+        internal static int root_of(int[] parent, int s)
         {
             while (true) {
                 int p = System.Threading.Volatile.Read(ref parent[s]);
@@ -212,7 +212,7 @@ namespace gs
             }
         }
 
-        static void unite(int[] parent, int[] rank, int a, int b)
+        internal static void unite(int[] parent, int[] rank, int a, int b)
         {
             while (true) {
                 a = root_of(parent, a);
