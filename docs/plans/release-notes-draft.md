@@ -11,8 +11,9 @@ A maintained fork of [gradientspace/geometry3Sharp](https://github.com/gradients
 against upstream `1.0.324` keeps compiling: the public API is checked against that package when this one is built. The
 exceptions: `Util.ParseInt` returns `int` instead of `float`, the fields `DMeshAABBTree3.box_centers`, `box_extents` and
 `Remesher.vModifiedV` (all `protected`) have other types, and there is no .NET Framework 4.5 build (`netstandard2.0` needs
-4.6.1 or later). Some behaviour changed, mostly bug fixes: read [Changes for users of 1.0.324](../UPSTREAM_CHANGES.md)
-before you upgrade.
+4.6.1 or later). Some behaviour changed, mostly bug fixes: read [Changes for users of 1.0.324](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/master/docs/UPSTREAM_CHANGES.md)
+before you upgrade. Remove a reference to upstream's
+`geometry3Sharp` package first: both contain `geometry3Sharp.dll`.
 
 ### New since 1.0.324
 
@@ -26,7 +27,7 @@ before you upgrade.
 
 ### What you can rely on
 
-See [What is supported](../../README.md#what-is-supported).
+See [What is supported](https://github.com/HarmenGrosseDeters/geometry3Sharp/blob/master/README.md#what-is-supported).
 
 ### Known limits
 
@@ -43,7 +44,8 @@ See [What is supported](../../README.md#what-is-supported).
 
 ### Licence
 
-Boost Software License 1.0, with vendored code under MIT and Zlib terms (`THIRD-PARTY-NOTICES.txt`, included in the package).
+Boost Software License 1.0, with vendored code under MIT and Zlib terms (`THIRD-PARTY-NOTICES.txt`, included in the package). The Clipper2
+add-on also contains code under BSD-2-Clause terms.
 
 ### Files
 
