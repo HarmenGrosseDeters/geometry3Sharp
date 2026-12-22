@@ -9,9 +9,17 @@ import thingi_fidelity
 FAKE = r'''
 import json, os, subprocess, sys, time
 rows, mode = sys.argv[1], sys.argv[2]
-if os.path.exists(rows): sys.exit(0)
+if os.path.exists(rows) and len(sys.argv) < 4 and open(rows).read(): sys.exit(0)
 if mode == "sleep": time.sleep(60)
 if mode == "child": subprocess.run([sys.executable, "-c", "x = bytearray(300 * 1024 * 1024); import time; time.sleep(60)"])
+if len(sys.argv) > 3:       # like the hollow script: one row per arm, only the missing ones
+    have = [json.loads(l)["arm"] for l in open(rows)] if os.path.exists(rows) else []
+    for arm in sys.argv[3].split(","):
+        if arm not in have:
+            late = mode == "slow_under_load" and arm == "new" and not os.path.exists(rows + ".seen")
+            if late: open(rows + ".seen", "w").close()
+            open(rows, "a").write(json.dumps({"arm": arm, "error": "timeout"} if late else {"arm": arm, "run": time.time()}) + "\n")
+    sys.exit(0)
 alone = os.path.exists(rows + ".seen")
 open(rows + ".seen", "w").close()
 verdict = "timeout" if mode == "slow_under_load" and not alone else "clean"
@@ -69,6 +77,41 @@ class LocalBenchTest(unittest.TestCase):
             self.assertLess(time.time() - start, 5)
             self.assertEqual(os.listdir(os.path.join(work, "cases")).count("a.done"), 0)
             self.assertEqual(self.run_cases(work, {"a": "ok", "b": "ok"})[0], {})
+
+    def test_added_arm_reuses_the_finished_rows_also_when_it_times_out(self):
+        with tempfile.TemporaryDirectory() as work:
+            class Arms(FakeRun):
+                def command(self, a, src, work, case, data, rows):
+                    return super().command(a, src, work, case, data, rows) + [",".join(x.split("=")[0] for x in a.arms.split(","))]
+
+            def go(arms):
+                with open(os.path.join(work, "fake.py"), "w") as f:
+                    f.write(FAKE)
+                pool = lb.Pool(2, 2 * lb.GB, 30, dict(os.environ))
+                args = type("A", (), {"arms": arms})()
+                cases = {"a": {"case": "a", "mode": "slow_under_load"}}
+                self.assertEqual(lb.run_cases(pool, Arms(), args, None, work, cases, None, progress=lambda *_, **__: None), {})
+                return {r["arm"]: r for r in lb.json_lines(os.path.join(work, "cases", "a.rows"))}
+
+            first = go("master=1")["master"]
+            lb.new_arms(work, "master=1", "master=1,new=2")
+            rows = go("master=1,new=2")
+            self.assertEqual(rows["master"], first)        # not computed again
+            self.assertIn("run", rows["new"])              # its timeout under load ran again alone
+            lb.new_arms(work, "master=1,new=2", "master=1,new=3")
+            self.assertEqual(list(go("master=1,new=3")), ["master", "new"])
+            self.assertNotEqual(go("master=1,new=3")["new"], rows["new"])
+
+    def test_wrong_canary_stops_and_is_computed_again(self):
+        with tempfile.TemporaryDirectory() as work:
+            os.mkdir(os.path.join(work, "cases"))
+            for ext, text in (("rows", '{"id": "196125", "verdict": "failed"}\n'), ("done", "ok")):
+                with open(os.path.join(work, "cases", "196125-on." + ext), "w") as f:
+                    f.write(text)
+            with self.assertRaises(SystemExit) as stop:
+                lb.check_canary(lb.RUNS["repair-fidelity"], None, work, {"196125-on": {"id": "196125"}})
+            self.assertIn("canary wrong", str(stop.exception))
+            self.assertEqual(os.listdir(os.path.join(work, "cases")), [])
 
     def test_scrub(self):
         out = lb.scrub('{"error": "at /home/someone/x/y.cs", "r": "a/b </tmp/q> 1/2", "w": "/mnt/c/Users/Me Too"}')

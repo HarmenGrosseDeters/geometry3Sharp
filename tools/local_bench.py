@@ -153,6 +153,17 @@ def cpu_name():
         return platform.machine()
 
 
+def install_hint():
+    """the command that installs the .NET 10 SDK here (Ubuntu 22.04 has it only in the backports archive)"""
+    cmd = "sudo apt-get update && sudo apt-get install -y dotnet-sdk-10.0"
+    release = read("/etc/os-release") or ""
+    if re.search(r'^ID=ubuntu$', release, re.M) and re.search(r'^VERSION_ID="22\.04"', release, re.M):
+        cmd = "sudo apt-get update && sudo apt-get install -y software-properties-common && sudo add-apt-repository -y ppa:dotnet/backports && " + cmd
+    elif not re.search(r'^ID=ubuntu$', release, re.M):
+        cmd += "   (other than Ubuntu: docs/qa/local-setup.md)"
+    return cmd
+
+
 def check_machine(work):
     """the list of what is missing; prints what it found"""
     missing = []
@@ -162,7 +173,7 @@ def check_machine(work):
         missing.append("git:  sudo apt-get install -y git")
     sdks = subprocess.run(["dotnet", "--list-sdks"], capture_output=True, text=True).stdout if shutil.which("dotnet") else ""
     if not re.search(r"^10\.", sdks, re.M):
-        missing.append(".NET 10 SDK:  sudo apt-get update && sudo apt-get install -y dotnet-sdk-10.0   (or docs/qa/local-setup.md)")
+        missing.append(".NET 10 SDK:  " + install_hint())
     if sys.version_info < (3, 8):
         missing.append("Python 3.8 or newer")
     free = shutil.disk_usage(work).free
@@ -253,13 +264,14 @@ class Pool:
             ex.shutdown(wait=True)
 
 
-def timed_out(rows):
-    return any(r.get("verdict") == "timeout" or r.get("error") == "timeout" for r in rows)
+def timed_out(row):
+    return row.get("verdict") == "timeout" or row.get("error") == "timeout"
 
 
 def run_cases(pool, run, a, src, work, cases, data, progress=print):
     """every case once in parallel; then the cases that hit the time or memory limit again, one at a time (so that the load of the
-    others does not decide a verdict). Returns {case: why} of the cases that gave no full answer. Markers in <work>/cases resume it."""
+    others does not decide a verdict). Rows with an answer are never computed again. Returns {case: why} of the cases that gave no
+    full answer. Markers in <work>/cases resume it."""
     d = f"{work}/cases"
     os.makedirs(d, exist_ok=True)
 
@@ -273,31 +285,61 @@ def run_cases(pool, run, a, src, work, cases, data, progress=print):
 
     start, count = time.time(), [0]
 
-    def phase(keys, jobs, mark):
+    def phase(keys, jobs, alone):
         def done(k, why):
             if why == "stopped":
                 return
             with open(f"{d}/{k}.done", "w") as f:
-                f.write(mark + why)
+                f.write(why)
+            if alone:       # which rows had their second try
+                with open(f"{d}/{k}.alone", "a") as f:
+                    f.write("".join(r.get("arm", "-") + "\n" for r in json_lines(f"{d}/{k}.rows")) + ("" if why == "ok" else f"{why}:{a_arms}\n"))
             count[0] += 1
             eta = (time.time() - start) / count[0] * (len(keys) - count[0])
             walls = sum(r.get("wall_s", 0) for r in json_lines(f"{d}/{k}.rows"))
-            progress(f"[{count[0]}/{len(keys)}] {k}: {why}, {walls:.0f} s; about {eta / 60:.0f} min left" + (" (alone)" if mark else ""), flush=True)
+            progress(f"[{count[0]}/{len(keys)}] {k}: {why}, {walls:.0f} s; about {eta / 60:.0f} min left" + (" (alone)" if alone else ""), flush=True)
         pool.jobs, count[0] = jobs, 0
         pool.map(keys, make, done)
 
+    def retry(k):
+        tried = (read(f"{d}/{k}.alone") or "").split("\n")
+        if status(k) in ("memory", "time") and f"{status(k)}:{a_arms}" not in tried:
+            return True
+        return any(timed_out(r) and r.get("arm", "-") not in tried for r in json_lines(f"{d}/{k}.rows"))
+
+    a_arms = getattr(a, "arms", "")
     jobs = pool.jobs
-    phase([k for k in cases if status(k) is None], jobs, "")
-    again = [k for k in cases if not status(k).startswith("alone:") and (status(k) in ("memory", "time") or timed_out(json_lines(f"{d}/{k}.rows")))]
+    phase([k for k in cases if status(k) is None], jobs, False)
+    again = [k for k in cases if retry(k)]
     if again and jobs > 1:
         for k in again:
+            keep = [r for r in json_lines(f"{d}/{k}.rows") if not timed_out(r)]
             if os.path.exists(f"{d}/{k}.rows"):
-                os.remove(f"{d}/{k}.rows")
+                with open(f"{d}/{k}.rows", "w") as f:
+                    f.writelines(json.dumps(r) + "\n" for r in keep)
             os.remove(f"{d}/{k}.done")
         progress(f"{len(again)} cases hit a limit under load: running them again, one at a time", flush=True)
         start = time.time()
-        phase(again, 1, "alone:")
-    return {k: status(k).replace("alone:", "") for k in cases if not status(k).endswith("ok")}
+        phase(again, 1, True)
+    pool.jobs = jobs
+    return {k: status(k) for k in cases if status(k) != "ok"}
+
+
+def new_arms(work, before, now):
+    """other library versions: every case runs again (the script computes only the missing rows); the rows of a version whose
+    commit changed under the same name are dropped"""
+    old, new = (dict(x.split("=", 1) for x in s.split(",")) for s in (before, now))
+    changed = {n for n in old if old[n] != new.get(n)}
+    d = f"{work}/cases"
+    for n in os.listdir(d) if os.path.isdir(d) else []:
+        if n.endswith(".done"):
+            os.remove(f"{d}/{n}")
+        elif n.endswith(".rows") and changed:
+            keep = [r for r in json_lines(f"{d}/{n}") if r.get("arm") not in changed]
+            with open(f"{d}/{n}", "w") as f:
+                f.writelines(json.dumps(r) + "\n" for r in keep)
+        elif n.endswith(".alone") and changed:
+            os.remove(f"{d}/{n}")
 
 
 def scrub(text):
@@ -314,6 +356,19 @@ def write_result(path, header, rows, summary):
     lines = ["run| " + json.dumps(header)] + [json.dumps(r) for r in rows] + ["# " + l for l in summary.splitlines()]
     with open(path, "w") as f:
         f.write(scrub("\n".join(lines)) + "\n")
+
+
+def check_canary(run, a, work, cases):
+    """the canary cases run first: a wrong one stops the run before anything else is computed"""
+    rows = [r for k in cases for r in json_lines(f"{work}/cases/{k}.rows")]
+    canary = run.canary(a, rows, "")
+    if canary != "ok":
+        for k in cases:       # so that the next call computes them again
+            for ext in ("rows", "done", "alone"):
+                if os.path.exists(f"{work}/cases/{k}.{ext}"):
+                    os.remove(f"{work}/cases/{k}.{ext}")
+        sys.exit(f"STOPPED, canary wrong: {canary}\nThe other models were not run. Please send this message and the *.log files in {work}/cases/")
+    print("canary: ok, running the models", flush=True)
 
 
 def main(argv=None):
@@ -363,10 +418,11 @@ def main(argv=None):
         sh(["git", "worktree", "prune"], REPO)
         sh(["git", "worktree", "add", "-q", "--detach", src, a.ref], REPO)
         open(f"{work}/checked-out", "w").close()
-    if a.arms and read(f"{work}/arms.given") != a.arms:   # other library versions: build again; the script adds the missing rows
-        for f in [f"{work}/built"] + [f"{work}/cases/{n}" for n in (os.listdir(f"{work}/cases") if os.path.isdir(f"{work}/cases") else []) if n.endswith(".done")]:
-            if os.path.exists(f):
-                os.remove(f)
+    before = read(f"{work}/arms.given")
+    if a.arms and before and before != a.arms:
+        new_arms(work, before, a.arms)
+        if os.path.exists(f"{work}/built"):
+            os.remove(f"{work}/built")
     if not os.path.exists(f"{work}/built"):
         print("building (a few minutes the first time) ...", flush=True)
         run.build(a, src, work)
@@ -381,6 +437,9 @@ def main(argv=None):
     env = dict(os.environ, DOTNET_PROCESSOR_COUNT=str(CORES_PER_JOB))
     pool = Pool(jobs, mem * GB, run.limit(a), env)
     os.nice(10)
+    first = {k: c for k, c in cases.items() if c["id"] in run.canaries}
+    run_cases(pool, run, a, src, work, first, data)
+    check_canary(run, a, work, first)
     no_answer = run_cases(pool, run, a, src, work, cases, data)
 
     all_rows = [r for k in cases for r in json_lines(f"{work}/cases/{k}.rows")]

@@ -8,9 +8,13 @@ workflow, so the rows have the same form, and the script's `summary` reads the r
 In the WSL terminal (not on a Windows drive: builds there are slow):
 
 ```
+sudo apt-get update && sudo apt-get install -y git python3 dotnet-sdk-10.0
 git clone https://github.com/HarmenGrosseDeters/geometry3Sharp.git ~/geometry3Sharp
-sudo apt-get update && sudo apt-get install -y git dotnet-sdk-10.0
 ```
+
+`dotnet-sdk-10.0` is in the standard sources of Ubuntu 24.04. On 22.04 run this first:
+`sudo apt-get install -y software-properties-common && sudo add-apt-repository -y ppa:dotnet/backports`
+([Microsoft's table](https://learn.microsoft.com/en-us/dotnet/core/install/linux-ubuntu-decision)). `--check` prints the command for your system.
 
 ## A run
 
@@ -21,6 +25,8 @@ cd ~/geometry3Sharp && git pull -q && python3 tools/local_bench.py <run> --ref <
 ```
 
 - Runs: `repair-fidelity` (`repair-fidelity-thingi.yml`), `hollow` (several library versions, `--arms name=commit,...`).
+- The canary models run first; if one is wrong, the run stops there.
+- A later library version: the same command with one more `--arms` entry (same `--ref`, `--count`). Finished rows are kept.
 - `--check` only checks the machine and says what is missing and how many models run at a time.
 - Ctrl+C stops; the same command continues. Keep the laptop on mains power and switch off standby.
 - At the end it prints the path of one result file in `~/g3bench/`. Upload that file. `rm -rf ~/g3bench` frees the rest.
