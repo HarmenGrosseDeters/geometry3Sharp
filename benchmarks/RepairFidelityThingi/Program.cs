@@ -94,20 +94,22 @@ static class Program
             var aTree = new DMeshAABBTree3(mesh, true);
             // the wrap itself on the raw input: three settings, off and on, twice (r0 warms up)
             var inTree = new DMeshAABBTree3(mesh, true);
-            foreach (var (nm, ra, ro) in new[] { ("def", 20.0, 600.0), ("a100", 100.0, 1000.0), ("a300", 300.0, 3000.0) })
+            string pid = row["id"].ToString();
+            bool leaky = pid == "101952" || pid == "163739";
+            if (!leaky)
+            foreach (var (nm, ra, ro) in new[] { ("def", 20.0, 600.0), ("a100", 100.0, 1000.0), ("a300", 300.0, 3000.0) }) {
+            // rep 0, 1 warm up; 2..5 are timed in the order mild, off, off, mild; 6 is the result of off, mild and full
             for (int rep = 0; rep < 7; ++rep) {
-                // rep 0, 1 warm up; 2..5 are timed in the order on, off, off, on without the reach report; 6 is the reach report of both
-                foreach (int guard in rep < 2 ? new[] { 0, 3 } : rep == 6 ? new[] { 0, 3 } : new[] { rep == 2 || rep == 5 ? 3 : 0 }) {
-                string k = nm + (guard == 0 ? "_off_" : "_on_") + "r" + rep + "_";
-                MeshAlphaWrap.Guard = guard; MeshAlphaWrap.GuardHits = 0; MeshAlphaWrap.Reach = rep == 6; MeshAlphaWrap.ReachText = null;
-                // (off counts only in this probe: Guard = -1 skips the clearance query, as master does)
-                if (guard == 0 && rep < 6) MeshAlphaWrap.Guard = -1;
-                var w = new MeshAlphaWrap(mesh) { RelativeAlpha = ra, RelativeOffset = ro };
+                foreach (int guard in rep < 2 ? new[] { 0, 5 } : rep == 6 ? new[] { 0, 5, 3 } : new[] { rep == 2 || rep == 5 ? 5 : 0 }) {
+                string k = nm + (guard == 0 ? "_off_" : guard == 5 ? "_mild_" : "_full_") + "r" + rep + "_";
+                MeshAlphaWrap.PMode = guard; MeshAlphaWrap.PLimit = 1;
+                var w = new MeshAlphaWrap(mesh) { RelativeAlpha = ra, RelativeOffset = ro, GuardNarrowPassages = guard != 0 };
                 GC.Collect(); GC.WaitForPendingFinalizers();
                 var sww = Stopwatch.StartNew(); bool okw = w.Compute(); double wms = sww.Elapsed.TotalMilliseconds;
                 if (rep >= 2 && rep < 6) row[k + "ms"] = Math.Round(wms, 1);
                 if (rep < 6) continue;
-                row[k + "ok"] = okw; row[k + "hits"] = MeshAlphaWrap.GuardHits; row[k + "reach"] = MeshAlphaWrap.ReachText;
+                w.Counts.TryGetValue("steiner_passage", out long sp);
+                row[k + "ok"] = okw; row[k + "hits"] = sp;
                 DMesh3 wr = w.Result; if (wr == null) continue;
                 row[k + "raw"] = wr.TriangleCount; row[k + "hash"] = HashMesh(wr);
                 w.Counts.TryGetValue("pocket_cells", out long pk); row[k + "pocket"] = pk;
@@ -124,8 +126,8 @@ static class Program
                 row[k + "outside"] = outN;
                 }
             }
-            Emit(row, "wrapprobe");
-            return 0;
+            }
+            if (!leaky) { Emit(row, "wrapprobe"); return 0; }
 #pragma warning disable CS0162
             string mid = row["id"].ToString();
             double k0 = mid == "101952" ? 3.4409918649477604 : mid == "163739" ? 2.8441340341205374 : mid == "37402" ? 3.249011859822186 : 1.0;
@@ -133,18 +135,15 @@ static class Program
             if (k0 == 1.0) { cells.Add(1.0); cells.Add(1.0); }   // (twice: the first pair is the warm-up of the times)
             else foreach (int n in new[] { -3, -2, 0, 1, 2 }) cells.Add(BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(k0) + n));
             for (int ci = 0; ci < cells.Count; ++ci)
-            foreach (int guard in k0 == 1.0 ? new[] { 0, 3 } : new[] { 0, 2, 3 }) {
-                string k = "s" + ci + (guard == 3 ? "alpha_" : guard == 2 ? "strict_" : guard == 1 ? "on_" : "off_");
+            foreach (int guard in new[] { 0, 3, 4, 5 }) {
+                string k = "s" + ci + (guard == 3 ? "full_" : guard == 4 ? "exit_" : guard == 5 ? "mild_" : "off_");
                 double kk = cells[ci];
-                MeshAlphaWrap.Guard = guard; MeshAlphaWrap.GuardHits = 0; MeshAlphaWrap.Reach = k0 != 1.0; MeshAlphaWrap.ReachText = null;
-                var rp = new MeshRobustRepair(new DMesh3(mesh)) { SafeRounding = rounding, WrapRelativeAlpha = 300 / kk, WrapRelativeOffset = 3000 / kk };
+                MeshAlphaWrap.PMode = guard; MeshAlphaWrap.PLimit = 1;
+                var rp = new MeshRobustRepair(new DMesh3(mesh)) { SafeRounding = rounding, WrapGuardNarrowPassages = guard != 0, WrapRelativeAlpha = 300 / kk, WrapRelativeOffset = 3000 / kk };
                 var swc = Stopwatch.StartNew();
                 bool okc = rp.Apply();
                 row[k + "ms"] = swc.ElapsedMilliseconds;
                 row[k + "ok"] = okc;
-                row[k + "hits"] = MeshAlphaWrap.GuardHits;
-                if (MeshAlphaWrap.EntryTrace != null) row[k + "entries"] = string.Join(" | ", MeshAlphaWrap.EntryTrace);
-                if (MeshAlphaWrap.ReachText != null) row[k + "reach"] = MeshAlphaWrap.ReachText;
                 row[k + "path"] = rp.ResultPath.ToString();
                 row[k + "iou"] = rp.RepairVolumeIoU;
                 DMesh3 rm = rp.Mesh;
@@ -152,7 +151,7 @@ static class Program
                 row[k + "hash"] = rm == null ? "" : HashMesh(rm);
                 if (rp.AlphaWrap != null) {
                     row[k + "raw"] = rp.AlphaWrapTriangles;
-                    foreach (string cn in new[] { "pocket_cells", "carved_cells", "steiner_points", "rejected_points" })
+                    foreach (string cn in new[] { "pocket_cells", "carved_cells", "steiner_points", "rejected_points", "steiner_passage" })
                         if (rp.AlphaWrap.Counts.TryGetValue(cn, out long cv)) row[k + cn] = cv;
                     foreach (string pn in new[] { "wrap.carve", "wrap.intersection", "wrap.insert" })
                         if (rp.AlphaWrap.PhaseMilliseconds.TryGetValue(pn, out long pv)) row[k + pn] = pv;

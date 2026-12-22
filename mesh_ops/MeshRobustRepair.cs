@@ -239,6 +239,8 @@ namespace gs
         public double WrapMaxAlphaCoarsening = 0;
         /// <summary> alpha wrap fallback: correct the budget with the real count of the first wrap (MeshAlphaWrap.TwoPassBudget; false = off, the default; needs WrapMaxEstimatedTriangles) </summary>
         public bool WrapTwoPassBudget = false;
+        /// <summary> alpha wrap fallback: do not carve through gaps of the input narrower than the alpha ball (MeshAlphaWrap.GuardNarrowPassages; default true, false: the wraps of before) </summary>
+        public bool WrapGuardNarrowPassages = true;
         /// <summary> threads of the alpha wrap's carving and sharp-feature pass (MeshAlphaWrap.MaxThreads: 0 = all cores, 1 = one thread); the result is the same for every value </summary>
         public int WrapMaxThreads = 0;
         /// <summary>
@@ -2149,7 +2151,8 @@ namespace gs
                     wrapFrom = filledCopy;
             }
             AlphaWrap = new MeshAlphaWrap(wrapFrom) { RelativeAlpha = relativeAlpha, RelativeOffset = relativeOffset, Alpha = smallAlpha, Offset = smallOffset, CancelF = CancelF,
-                MaxEstimatedTriangles = WrapMaxEstimatedTriangles, MaxAlphaCoarsening = WrapMaxAlphaCoarsening, TwoPassBudget = WrapTwoPassBudget, MaxThreads = WrapMaxThreads };
+                MaxEstimatedTriangles = WrapMaxEstimatedTriangles, MaxAlphaCoarsening = WrapMaxAlphaCoarsening, TwoPassBudget = WrapTwoPassBudget, GuardNarrowPassages = WrapGuardNarrowPassages,
+                MaxThreads = WrapMaxThreads };
             int pointCap = wrap_point_cap();
             AlphaWrap.MaxSteinerPoints = Math.Min(AlphaWrap.MaxSteinerPoints, MaxWrapSteinerPointsForTests);
             bool capped = pointCap < AlphaWrap.MaxSteinerPoints;

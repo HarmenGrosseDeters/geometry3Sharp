@@ -21,7 +21,8 @@ namespace gs
     ///   1. the Voronoi edge dual to the facet crosses the offset surface (the points at distance Offset from
     ///      the input): its first crossing, coming from outside, is inserted as a Steiner point;
     ///   2. the cell intersects the input: the projection of its circumcenter onto the offset surface is
-    ///      inserted.
+    ///      inserted;
+    ///   3. (not in the paper) the ball would pass a gap of the input narrower than itself on the way: see GuardNarrowPassages.
     /// The result is the boundary between the outside and the remaining cells, made manifold by moving
     /// outside cells around non-manifold edges and vertices to the inside.
     ///
@@ -288,6 +289,17 @@ namespace gs
         internal int RoundWindow = 256;
         /// <summary> (tests) a round takes at most the queue's size divided by this (at least 1, at most RoundWindow) gates </summary>
         internal int RoundQueueDivisor = 64;
+
+        /// <summary>
+        /// Do not carve through a gap of the input that is narrower than the alpha ball (default true; #2965, #3027). The paper's test
+        /// measures the ball against the vertices inserted so far, not against the input, so the carving can slip through a gap that no
+        /// vertex marks yet into a space the ball does not reach: up to 2.4 times the triangles, switching with the last bit of Alpha or a
+        /// translation of the input. With the guard the center of the ball has to keep Alpha from the input on its whole way through a
+        /// facet, otherwise a point of the offset surface is inserted (Counts["steiner_passage"]). An opening whose center line keeps
+        /// less than Alpha from the input is never entered, one that keeps more than Alpha + Offset always is; in between it depends on the vertices.
+        /// Ordinary wraps change too (a few percent more triangles), false gives the wraps of before bit for bit. No effect where Alpha is at most 2 * Offset.
+        /// </summary>
+        public bool GuardNarrowPassages = true;
 
         /// <summary>
         /// (tests) gates by the paper's Phi(f) (Definition 2: the smallest empty ball through the facet's vertices, along

@@ -174,6 +174,7 @@ namespace gs
                 Array.Resize(ref label, n);
                 Array.Resize(ref centerCache, n); Array.Resize(ref centerStamp, n);
                 Array.Resize(ref touchStamp, n);
+                Array.Resize(ref travel, n);
             }
         }
 
