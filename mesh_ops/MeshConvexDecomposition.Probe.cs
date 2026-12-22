@@ -1,5 +1,7 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
+using System.Threading;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using g3;
 
@@ -777,6 +779,76 @@ namespace gs
         /// is a lower bound strictly greater than <paramref name="maxCutoff"/> and <see cref="ProbeConcavityResult.BoundaryHausdorff"/>
         /// is a partial lower bound (possibly <c>0.0</c>), not the full distance.
         /// </summary>
+        static ConvexHull3 NewProbeHull(IReadOnlyList<Vector3d> points)
+        {
+            var hull = new ConvexHull3(points) { BuildMesh = false, MergeCoplanarFaces = true };
+            hull.Compute();
+            return hull;
+        }
+
+        /// <summary>
+        /// The hulls of the probe point sets of one decomposition (#3130): the plane search cuts the same piece by the same
+        /// plane again, and about a quarter of its hulls repeat an earlier one. A hit needs the same coordinates in the same
+        /// order, so the hull is the one a new computation would give.
+        /// </summary>
+        internal sealed class ProbeHullCache
+        {
+            internal const int MaxPoints = 1 << 21;
+
+            readonly struct Entry
+            {
+                public readonly Vector3d[] Points;
+                public readonly ConvexHull3 Hull;
+                public Entry(Vector3d[] points, ConvexHull3 hull) { Points = points; Hull = hull; }
+            }
+
+            [LongKeyDefaultHash("the keys are FNV-1a hashes of coordinates, not pair keys")]
+            readonly ConcurrentDictionary<ulong, Entry> entries = new ConcurrentDictionary<ulong, Entry>();
+            int storedPoints;
+            long hits;
+
+            public long Hits => Interlocked.Read(ref hits);
+
+            public ConvexHull3 Compute(IReadOnlyList<Vector3d> points)
+            {
+                ulong key = 1469598103934665603UL;
+                for (int i = 0; i < points.Count; ++i) {
+                    Vector3d p = points[i];
+                    key = (key ^ (ulong)BitConverter.DoubleToInt64Bits(p.x)) * 1099511628211UL;
+                    key = (key ^ (ulong)BitConverter.DoubleToInt64Bits(p.y)) * 1099511628211UL;
+                    key = (key ^ (ulong)BitConverter.DoubleToInt64Bits(p.z)) * 1099511628211UL;
+                }
+                if (entries.TryGetValue(key, out Entry entry) && SamePoints(entry.Points, points)) {
+                    Interlocked.Increment(ref hits);
+                    return entry.Hull;
+                }
+                ConvexHull3 hull = NewProbeHull(points);
+                // (bounded memory: what does not fit is computed again)
+                if (Volatile.Read(ref storedPoints) < MaxPoints) {
+                    var copy = new Vector3d[points.Count];
+                    for (int i = 0; i < copy.Length; ++i)
+                        copy[i] = points[i];
+                    if (entries.TryAdd(key, new Entry(copy, hull)))
+                        Interlocked.Add(ref storedPoints, copy.Length);
+                }
+                return hull;
+            }
+
+            static bool SamePoints(Vector3d[] a, IReadOnlyList<Vector3d> b)
+            {
+                if (a.Length != b.Count)
+                    return false;
+                for (int i = 0; i < a.Length; ++i) {
+                    Vector3d p = a[i], q = b[i];
+                    if (BitConverter.DoubleToInt64Bits(p.x) != BitConverter.DoubleToInt64Bits(q.x)
+                        || BitConverter.DoubleToInt64Bits(p.y) != BitConverter.DoubleToInt64Bits(q.y)
+                        || BitConverter.DoubleToInt64Bits(p.z) != BitConverter.DoubleToInt64Bits(q.z))
+                        return false;
+                }
+                return true;
+            }
+        }
+
         internal static ProbeConcavityResult ComputeProbeConcavity(
             ProbePiece piece,
             double volumeWeight,
@@ -784,7 +856,8 @@ namespace gs
             bool computeHb = true,
             bool computeDir2 = true,
             ConvexHull3 hullOverride = null,
-            double maxCutoff = double.PositiveInfinity)
+            double maxCutoff = double.PositiveInfinity,
+            ProbeHullCache hullCache = null)
         {
             ConvexHull3 hull = hullOverride;
             if (hull == null) {
@@ -794,8 +867,8 @@ namespace gs
                     if (pruned != null)
                         hullInput = pruned;
                 }
-                hull = new ConvexHull3(hullInput) { BuildMesh = false, MergeCoplanarFaces = true };
-                if (!hull.Compute())
+                hull = hullCache != null ? hullCache.Compute(hullInput) : NewProbeHull(hullInput);
+                if (hull.Status != ConvexHull3.HullStatus.Success)
                     return new ProbeConcavityResult(
                         double.PositiveInfinity, double.PositiveInfinity, double.PositiveInfinity,
                         piece.Volume, piece.Volume);

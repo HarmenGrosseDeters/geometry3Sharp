@@ -170,8 +170,8 @@ namespace gs
                     scores[i] = double.PositiveInfinity;
                     return;
                 }
-                double cNeg = ComputeProbeConcavity(neg, VolumeWeight, sampleN, computeHb: true).Concavity;
-                double cPos = ComputeProbeConcavity(pos, VolumeWeight, sampleN, computeHb: true).Concavity;
+                double cNeg = ComputeProbeConcavity(neg, VolumeWeight, sampleN, computeHb: true, hullCache: probeHulls).Concavity;
+                double cPos = ComputeProbeConcavity(pos, VolumeWeight, sampleN, computeHb: true, hullCache: probeHulls).Concavity;
                 // Secondary balance term breaks exact ties deterministically (CoACD / V-HACD)
                 double balance = Math.Abs(neg.Volume - pos.Volume) / Math.Max(1e-18, neg.Volume + pos.Volume);
                 scores[i] = Math.Max(cNeg, cPos) + 1e-4 * tauWork * balance;
@@ -251,7 +251,7 @@ namespace gs
                 var cs = new double[parts.Count];
                 double mx = 0.0;
                 for (int pi = 0; pi < parts.Count; ++pi) {
-                    double c = ComputeProbeConcavity(parts[pi], VolumeWeight, rolloutSamples, computeHb: true, computeDir2: false).Concavity;
+                    double c = ComputeProbeConcavity(parts[pi], VolumeWeight, rolloutSamples, computeHb: true, computeDir2: false, hullCache: probeHulls).Concavity;
                     cs[pi] = c;
                     if (c > mx) mx = c;
                 }
@@ -389,7 +389,7 @@ namespace gs
                                 continue;
                             splitConcs = new double[splitParts.Count];
                             for (int pi = 0; pi < splitParts.Count; ++pi)
-                                splitConcs[pi] = ComputeProbeConcavity(splitParts[pi], VolumeWeight, rolloutSamples, computeHb: true, computeDir2: false).Concavity;
+                                splitConcs[pi] = ComputeProbeConcavity(splitParts[pi], VolumeWeight, rolloutSamples, computeHb: true, computeDir2: false, hullCache: probeHulls).Concavity;
                         }
 
                         var childPieces = new List<ProbePiece>(cur.Pieces.Count - 1 + splitParts.Count);
@@ -592,7 +592,7 @@ namespace gs
                     bool pruned = false;
                     for (int pi = 0; pi < sp.Count; ++pi) {
                         double c = ComputeProbeConcavity(
-                            sp[pi], VolumeWeight, sampleN, computeHb: true, computeDir2: false, maxCutoff: bestMax).Concavity;
+                            sp[pi], VolumeWeight, sampleN, computeHb: true, computeDir2: false, maxCutoff: bestMax, hullCache: probeHulls).Concavity;
                         sc[pi] = c;
                         if (c > mx) mx = c;
                         if (mx >= bestMax) {
@@ -626,7 +626,7 @@ namespace gs
             if (worst <= tauWork) {
                 worst = 0.0;
                 for (int i = 0; i < pieces.Count; ++i) {
-                    double fullC = ComputeProbeConcavity(pieces[i], VolumeWeight, sampleN, computeHb: true, computeDir2: true).Concavity;
+                    double fullC = ComputeProbeConcavity(pieces[i], VolumeWeight, sampleN, computeHb: true, computeDir2: true, hullCache: probeHulls).Concavity;
                     if (fullC > worst) worst = fullC;
                 }
             }
@@ -674,8 +674,8 @@ namespace gs
         {
             if (!SplitProbe(probe, normal, offset, out ProbePiece neg, out ProbePiece pos))
                 return double.PositiveInfinity;
-            double cn = ComputeProbeConcavity(neg, VolumeWeight, sampleN, computeHb: true, computeDir2: false).Concavity;
-            double cpv = ComputeProbeConcavity(pos, VolumeWeight, sampleN, computeHb: true, computeDir2: false).Concavity;
+            double cn = ComputeProbeConcavity(neg, VolumeWeight, sampleN, computeHb: true, computeDir2: false, hullCache: probeHulls).Concavity;
+            double cpv = ComputeProbeConcavity(pos, VolumeWeight, sampleN, computeHb: true, computeDir2: false, hullCache: probeHulls).Concavity;
             double balance = Math.Abs(neg.Volume - pos.Volume) / Math.Max(1e-18, neg.Volume + pos.Volume);
             return Math.Max(cn, cpv) + 1e-4 * tauWork * balance;
         }

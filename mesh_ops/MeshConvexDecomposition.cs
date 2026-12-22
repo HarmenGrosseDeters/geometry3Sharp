@@ -289,6 +289,19 @@ namespace gs
         public bool Compute()
         {
             ResetState();
+            probeHulls = new ProbeHullCache();
+            try {
+                return compute_pieces();
+            } finally {
+                probeHulls = null;
+            }
+        }
+
+        // the probe hulls of the running Compute(), for the plane search (#3130)
+        ProbeHullCache probeHulls;
+
+        bool compute_pieces()
+        {
             var swTotal = Stopwatch.StartNew();
 
             if (!ValidateOptions(out string optErr))
