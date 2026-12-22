@@ -220,6 +220,17 @@ else
     Console.WriteLine($"{wrap.Status}: {wrap.Error}");
 ```
 
+### Narrow gaps (`GuardNarrowPassages`, default `true`)
+
+The wrap enters an opening only if a ball of radius `Alpha` fits through it. Without this guard the carving can slip through a narrower gap that carries no wrap vertex yet, and the size of the wrap can jump by up to 2.4 times with the last bit of `Alpha`.
+
+- **What is entered:** a space with room for the ball is never entered through an opening whose centre line keeps less than `Alpha` from the input, and always through one that keeps more than `Alpha + Offset`. In between it depends on the wrap's vertices. For a hole of width `w` that is `w < 2 * Alpha` and `w > 2 * (Alpha + Offset)`.
+- **Other wraps:** most are bit-identical to those without the guard (2,078 of 2,235 on 149 Thingi10K models), the others differ by about 1 % at most. It costs about 8 % more time.
+- **Limit:** a space behind a narrow gap that is itself thinner than `2 * Alpha` is not guarded.
+- **Counts:** `Counts["steiner_passage"]` is the number of points that closed a gap, `0` on most models.
+- **Off:** `GuardNarrowPassages = false` (`MeshRobustRepair.WrapGuardNarrowPassages = false`). It has no effect where `Alpha` is at most `2 * Offset`.
+- **Why it holds:** [ALPHA_WRAP_PAPER_NOTES.md](../design/ALPHA_WRAP_PAPER_NOTES.md) section 9.
+
 ### Position independence (`CenterInput`, default `true`)
 
 The Steiner points of the wrap are computed in doubles, so a model at map coordinates (UTM, 350000 m) gave another wrap than the same model near the origin. With `CenterInput = true` the wrap moves its input by the multiple of a power-of-two lattice (at least the bounding box diagonal) nearest to the centre of its bounding box, wraps, and moves `Result` back; a translate by a lattice multiple gives the same wrap in the centred frame. In the world frames the two results are identical up to one ulp at a few vertices: the move back rounds in each frame (on 93 Thingi10K models at an offset of 350000 m: 76 bit-identical, 17 with 1 to 3 vertices one ulp apart, run 49926621328).
