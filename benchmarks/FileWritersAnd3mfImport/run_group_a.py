@@ -18,15 +18,13 @@ import json
 import math
 import os
 import re
-import shutil
 import struct
 import subprocess
 import sys
 import tempfile
 import time
-import urllib.request
 import zipfile
-from collections import Counter, defaultdict
+from collections import Counter
 
 try:
     import numpy as np
@@ -46,6 +44,7 @@ TOOL = os.environ.get(
 SEED_WRITERS = 2026122201
 SEED_3MF = 2026122202
 MAX_TRIS_WRITERS = 200000
+MAX_XML_BYTES = 128 * 1024 * 1024
 
 FORMATS = ("obj", "stl_ascii", "stl_bin", "off", "ply_ascii", "ply_bin", "3mf", "gltf", "glb")
 DOUBLE_FORMATS = ("obj", "off", "stl_ascii", "ply_ascii", "ply_bin", "3mf")
@@ -76,7 +75,7 @@ THREEMF_GITHUB_SOURCES = [
     ("akshaymaloo/filament", "ce94909c05094d685e7641a88cba50a50dee4520", "MIT", r"\.3mf$", "real_slicer_cad"),
 ]
 THREEMF_HF_SOURCES = [
-    ("luotao969/ai3dmesh-3d-printable-stl-3mf-samples", "main", "CC-BY-4.0", "midnight-wave-filament-painting.3mf", "real_slicer_cad"),
+    ("luotao969/ai3dmesh-3d-printable-stl-3mf-samples", "986a831fe08de4ba71357f21296a1ebaaa0478f4", "CC-BY-4.0", "midnight-wave-filament-painting.3mf", "real_slicer_cad"),
 ]
 NEG_3MF_RE = re.compile(r"(negative|mustfail|invalid|malformed|corrupt|not_unique|fail|fuzz/corpus)", re.I)
 
@@ -93,7 +92,7 @@ UNIT_TO_MM = {
 def sanitize_text(s):
     if not s:
         return ""
-    s = re.sub(r"(/[^\s\"':;]+)+", "<path>", str(s))
+    s = re.sub(r"(?<![A-Za-z0-9_])/(?:[^\s\"':;/]+/)+[^\s\"':;/]+", "<path>", str(s))
     s = re.sub(r"[A-Za-z]:\\[^\s\"':;]+", "<path>", s)
     return s[:240]
 
@@ -143,14 +142,32 @@ def read_raw_bin(path):
         if len(header) != 12 or header[:4] != b"G3RF":
             raise ValueError("invalid raw bin header")
         nv, nt = struct.unpack("<ii", header[4:])
-        vb = f.read(nv * 3 * 8)
-        fb = f.read(nt * 3 * 4)
+        if nv < 0 or nt < 0:
+            raise ValueError(f"negative raw bin counts: nv={nv}, nt={nt}")
+        v_len = nv * 3 * 8
+        f_len = nt * 3 * 4
+        vb = f.read(v_len)
+        fb = f.read(f_len)
+        extra = f.read(1)
+        if len(vb) != v_len or len(fb) != f_len or extra:
+            raise ValueError(f"raw bin payload length mismatch: nv={nv}, nt={nt}")
     V = np.frombuffer(vb, dtype="<f8").reshape(nv, 3).astype(np.float64, copy=True)
     F = np.frombuffer(fb, dtype="<i4").reshape(nt, 3).astype(np.int64, copy=True)
+    if nt > 0 and (int(F.min()) < 0 or int(F.max()) >= nv):
+        raise ValueError("raw bin face index out of range")
     return V, F
 
 
 # ---- Pure-numpy independent geometry & topology metrics (zero library code)
+
+def _mat_is_mirroring(R):
+    """Scale-invariant negative-determinant check (avoids underflow/overflow on tiny or huge scales)."""
+    row_scales = np.max(np.abs(R), axis=1)
+    if not np.all(row_scales > 0.0) or not np.all(np.isfinite(row_scales)):
+        return False
+    Rn = R / row_scales[:, None]
+    return float(np.linalg.det(Rn)) < 0.0
+
 
 def tri_areas_and_degen(T):
     if len(T) == 0:
@@ -179,10 +196,17 @@ def signed_volume_tris(T):
 
 
 def topology_closedness(T):
-    """Exact-coordinate welded topology check: (non_degen_tris, boundary_edges, nonmanifold_edges, closed_manifold)."""
+    """Exact-coordinate welded topology check: (non_degen_tris, boundary_edges, nonmanifold_edges, mod2_closed).
+    Filters degenerate/collinear zero-area triangles consistently with tri_areas_and_degen.
+    boundary_edges counts edges with incidence == 1; nonmanifold_edges counts edges with incidence > 2;
+    mod2_closed is True iff non_degen_tris > 0 and no edge has odd incidence."""
     if len(T) == 0:
         return 0, 0, 0, False
-    pts = (T.reshape(-1, 3) + 0.0)
+    _, degen = tri_areas_and_degen(T)
+    T_valid = T[~degen]
+    if len(T_valid) == 0:
+        return 0, 0, 0, False
+    pts = (T_valid.reshape(-1, 3) + 0.0)
     _, inv = np.unique(pts, axis=0, return_inverse=True)
     W = inv.reshape(-1, 3)
     valid = (W[:, 0] != W[:, 1]) & (W[:, 1] != W[:, 2]) & (W[:, 2] != W[:, 0])
@@ -196,55 +220,48 @@ def topology_closedness(T):
     n_verts = int(W.max()) + 1
     keys = lo.astype(np.int64) * n_verts + hi.astype(np.int64)
     _, counts = np.unique(keys, return_counts=True)
-    boundary_edges = int(np.sum((counts % 2) == 1))
+    boundary_edges = int(np.sum(counts == 1))
     nonmanifold_edges = int(np.sum(counts > 2))
-    return len(W), boundary_edges, nonmanifold_edges, (boundary_edges == 0)
+    odd_edges = int(np.sum((counts % 2) == 1))
+    return len(W), boundary_edges, nonmanifold_edges, (odd_edges == 0)
 
 
 # ---- Independent mesh readers (trimesh MIT, lib3mf BSD-2-Clause)
+
+def _extract_trimesh_scene(scene):
+    import trimesh
+
+    V_list, F_list = [], []
+    offset = 0
+    for node in scene.graph.nodes_geometry:
+        M, gname = scene.graph[node]
+        g = scene.geometry[gname]
+        if not isinstance(g, trimesh.Trimesh) or len(g.faces) == 0:
+            continue
+        M = np.asarray(M, dtype=np.float64)
+        gv = np.asarray(g.vertices, dtype=np.float64)
+        gf = np.asarray(g.faces, dtype=np.int64)
+        vt = gv @ M[:3, :3].T + M[:3, 3]
+        if _mat_is_mirroring(M[:3, :3]):
+            gf = gf[:, [0, 2, 1]]
+        V_list.append(vt)
+        F_list.append(gf + offset)
+        offset += len(vt)
+    if not F_list:
+        return np.zeros((0, 3), dtype=np.float64), np.zeros((0, 3), dtype=np.int64)
+    return np.concatenate(V_list, axis=0), np.concatenate(F_list, axis=0)
+
 
 def load_with_trimesh(path, fmt):
     import trimesh
 
     if fmt in ("3mf", "gltf", "glb"):
         scene = trimesh.load(path, force="scene", process=False)
-        V_list, F_list = [], []
-        offset = 0
-        for node in scene.graph.nodes_geometry:
-            M, gname = scene.graph[node]
-            g = scene.geometry[gname]
-            if not isinstance(g, trimesh.Trimesh) or len(g.faces) == 0:
-                continue
-            M = np.asarray(M, dtype=np.float64)
-            gv = np.asarray(g.vertices, dtype=np.float64)
-            gf = np.asarray(g.faces, dtype=np.int64)
-            vt = gv @ M[:3, :3].T + M[:3, 3]
-            if np.linalg.det(M[:3, :3]) < 0.0:
-                gf = gf[:, [0, 2, 1]]
-            V_list.append(vt)
-            F_list.append(gf + offset)
-            offset += len(vt)
-        if not F_list:
-            return np.zeros((0, 3), dtype=np.float64), np.zeros((0, 3), dtype=np.int64)
-        return np.concatenate(V_list, axis=0), np.concatenate(F_list, axis=0)
+        return _extract_trimesh_scene(scene)
 
     obj = trimesh.load(path, force="mesh", process=False)
     if isinstance(obj, trimesh.Scene):
-        V_list, F_list = [], []
-        offset = 0
-        for node in obj.graph.nodes_geometry:
-            M, gname = obj.graph[node]
-            g = obj.geometry[gname]
-            if not isinstance(g, trimesh.Trimesh) or len(g.faces) == 0:
-                continue
-            gv = np.asarray(g.vertices, dtype=np.float64)
-            gf = np.asarray(g.faces, dtype=np.int64)
-            V_list.append(gv)
-            F_list.append(gf + offset)
-            offset += len(gv)
-        if not F_list:
-            return np.zeros((0, 3), dtype=np.float64), np.zeros((0, 3), dtype=np.int64)
-        return np.concatenate(V_list, axis=0), np.concatenate(F_list, axis=0)
+        return _extract_trimesh_scene(obj)
     if not isinstance(obj, trimesh.Trimesh):
         return np.zeros((0, 3), dtype=np.float64), np.zeros((0, 3), dtype=np.int64)
     return np.asarray(obj.vertices, dtype=np.float64), np.asarray(obj.faces, dtype=np.int64)
@@ -316,12 +333,7 @@ def load_3mf_with_lib3mf(path):
             Tvec = M_parent[3, :3]
             Vt = (V @ R + Tvec) * scale_mm
             # 3MF Core Spec §3.3: negative-determinant transform turns triangles to keep outward winding
-            row_scales = np.max(np.abs(R), axis=1)
-            is_mirror = False
-            if np.all(row_scales > 0.0):
-                Rn = R / row_scales[:, None]
-                is_mirror = float(np.linalg.det(Rn)) < 0.0
-            if is_mirror:
+            if _mat_is_mirroring(R):
                 meta["has_mirror"] = True
                 F = F[:, [0, 2, 1]]
             tris_acc.append(Vt[F])
@@ -379,14 +391,36 @@ def _min_cyclic_excess(T_out, T_ref, tol):
     return best_excess, best_abs
 
 
-def _multiset_match_oriented(T_out, T_ref, tol):
-    """Fallback when triangles are reordered: greedily pair each output triangle to an unused
-    reference triangle within per-coordinate tol (preserving orientation up to cyclic shift)."""
-    from scipy.spatial import cKDTree
+def _canonical_cyclic_rows(T):
+    """For each triangle in T (nt, 3, 3), pick the lexicographically smallest cyclic shift (as (nt, 9) float64)."""
+    T0 = T + 0.0  # normalize -0.0 to +0.0 for exact comparison
+    r0 = T0.reshape(-1, 9)
+    r1 = T0[:, [1, 2, 0], :].reshape(-1, 9)
+    r2 = T0[:, [2, 0, 1], :].reshape(-1, 9)
 
+    def _less(a, b):
+        # Vectorized lexicographic comparison on 9 columns
+        eq = np.ones(len(a), dtype=bool)
+        lt = np.zeros(len(a), dtype=bool)
+        for col in range(9):
+            c_lt = eq & (a[:, col] < b[:, col])
+            c_gt = eq & (a[:, col] > b[:, col])
+            lt |= c_lt
+            eq &= ~(c_lt | c_gt)
+        return lt
+
+    best = np.where(_less(r1, r0)[:, None], r1, r0)
+    best = np.where(_less(r2, best)[:, None], r2, best)
+    return best
+
+
+def _multiset_match_oriented(T_out, T_ref, tol):
+    """Fallback when triangles are reordered: match each output triangle to an unused
+    reference triangle within per-coordinate tol (preserving orientation up to cyclic shift).
+    Returns (ok, status, max_abs, perm_out_to_ref) where perm_out_to_ref[i] = j."""
     nt = len(T_ref)
     if nt == 0:
-        return True, 0, 0.0
+        return True, "ok", 0.0, np.zeros(0, dtype=np.int64)
     eps64 = float(np.finfo(np.float64).eps)
     # Necessary condition: per-axis bounding boxes must match within the maximum axis tolerance.
     max_tol_axis = np.max(tol, axis=(0, 1))
@@ -397,68 +431,100 @@ def _multiset_match_oriented(T_out, T_ref, tol):
     margin_min = max_tol_axis * (1.0 + 1e-12) + 8.0 * eps64 * np.maximum(np.abs(ref_min), np.abs(out_min))
     margin_max = max_tol_axis * (1.0 + 1e-12) + 8.0 * eps64 * np.maximum(np.abs(ref_max), np.abs(out_max))
     if np.any(np.abs(out_min - ref_min) > margin_min) or np.any(np.abs(out_max - ref_max) > margin_max):
-        return False, 1, float("inf")
+        return False, "bbox_mismatch", float("inf"), None
+
+    # Exact O(nt log nt) canonical-sort fast path when tol == 0 everywhere (e.g. stl_bin)
+    max_tol_global = float(np.max(max_tol_axis))
+    if max_tol_global == 0.0:
+        c_out_rows = _canonical_cyclic_rows(T_out)
+        c_ref_rows = _canonical_cyclic_rows(T_ref)
+        ord_out = np.lexsort(c_out_rows.T[::-1])
+        ord_ref = np.lexsort(c_ref_rows.T[::-1])
+        if not np.array_equal(c_out_rows[ord_out], c_ref_rows[ord_ref]):
+            return False, "unmatched", float("inf"), None
+        perm = np.empty(nt, dtype=np.int64)
+        perm[ord_out] = ord_ref
+        return True, "ok", 0.0, perm
+
+    from scipy.spatial import cKDTree
 
     c_ref = T_ref.mean(axis=1)
     c_out = T_out.mean(axis=1)
-    max_tol_global = float(np.max(max_tol_axis))
     # Radius bound on centroid difference: <= max_coord_tol * sqrt(3) + float64 rounding of mean
     tree = cKDTree(c_ref)
     used = np.zeros(nt, dtype=bool)
+    perm_out_to_ref = np.full(nt, -1, dtype=np.int64)
     max_abs = 0.0
+    max_checks = max(200000, 64 * nt)
+    checks = 0
     for i in range(nt):
         scale_i = max(float(np.abs(T_out[i]).max()), 1e-300)
         r = max_tol_global * 1.75 + 64.0 * eps64 * scale_i
         cand = tree.query_ball_point(c_out[i], r)
-        found = False
+        best_j = -1
+        best_err = float("inf")
         for j in cand:
+            checks += 1
+            if checks > max_checks:
+                return False, "multiset_budget_exceeded", max_abs, None
             if used[j]:
                 continue
             t_j = tol[j]
             for perm in ((0, 1, 2), (1, 2, 0), (2, 0, 1)):
                 diff = np.abs(T_out[i, perm, :] - T_ref[j])
                 if np.all(diff <= t_j):
-                    used[j] = True
-                    max_abs = max(max_abs, float(diff.max()))
-                    found = True
+                    err = float(diff.max())
+                    if err < best_err:
+                        best_err = err
+                        best_j = j
                     break
-            if found:
-                break
-        if not found:
-            return False, 1, max_abs
-    return True, 0, max_abs
+        if best_j < 0:
+            return False, "unmatched", max_abs, None
+        used[best_j] = True
+        perm_out_to_ref[i] = best_j
+        max_abs = max(max_abs, best_err)
+    return True, "ok", max_abs, perm_out_to_ref
 
 
-def compare_triangle_arrays(T_out, T_ref, tol, check_multiset=True):
+def compare_triangle_arrays(T_out, T_ref, tol, check_multiset=True, return_perm=False):
     """Compare oriented triangle arrays T_out and T_ref (shape (nt, 3, 3)) within per-coordinate tol.
-    Returns (ok, reason, bad_count, max_abs_err)."""
+    Returns (ok, reason, bad_count, max_abs_err) or with return_perm=True appends perm_out_to_ref."""
+    def _ret(ok, reason, bad_count, max_abs_err, perm=None):
+        if return_perm:
+            return ok, reason, bad_count, max_abs_err, perm
+        return ok, reason, bad_count, max_abs_err
+
     if len(T_out) != len(T_ref):
-        return False, f"tri_count_mismatch:{len(T_out)}!={len(T_ref)}", abs(len(T_out) - len(T_ref)), float("inf")
+        return _ret(False, f"tri_count_mismatch:{len(T_out)}!={len(T_ref)}", abs(len(T_out) - len(T_ref)), float("inf"))
     if len(T_ref) == 0:
-        return True, "ok", 0, 0.0
+        return _ret(True, "ok", 0, 0.0)
     if not np.isfinite(T_out).all():
-        return False, "non_finite_output", int(np.sum(~np.isfinite(T_out).all(axis=(1, 2)))), float("inf")
+        return _ret(False, "non_finite_output", int(np.sum(~np.isfinite(T_out).all(axis=(1, 2)))), float("inf"))
+    if not np.isfinite(tol).all():
+        return _ret(False, "non_finite_tolerance", len(T_ref), float("inf"))
 
     excess, abs_err = _min_cyclic_excess(T_out, T_ref, tol)
     bad_mask = excess > 0.0
     if not np.any(bad_mask):
-        return True, "ok", 0, float(abs_err.max())
+        return _ret(True, "ok", 0, float(abs_err.max()))
 
     # Check if purely flipped orientation on the mismatched triangles
     T_out_flip = T_out[bad_mask][:, [0, 2, 1], :]
     flip_excess, _ = _min_cyclic_excess(T_out_flip, T_ref[bad_mask], tol[bad_mask])
     if np.all(flip_excess == 0.0):
-        return False, "flipped_orientation", int(np.sum(bad_mask)), float(abs_err.max())
+        return _ret(False, "flipped_orientation", int(np.sum(bad_mask)), float(abs_err.max()))
 
     # Try exact oriented multiset match if triangles may have been reordered
     if check_multiset:
-        ok_ms, _, ms_abs = _multiset_match_oriented(T_out, T_ref, tol)
+        ok_ms, ms_status, ms_abs, perm = _multiset_match_oriented(T_out, T_ref, tol)
         if ok_ms:
-            return True, "ok_reordered", 0, ms_abs
+            return _ret(True, "ok_reordered", 0, ms_abs, perm)
+        if ms_status == "multiset_budget_exceeded":
+            return _ret(False, "multiset_budget_exceeded", int(np.sum(bad_mask)), float(abs_err.max()))
         # Check if reordered with flipped orientation
-        ok_flip, _, _ = _multiset_match_oriented(T_out[:, [0, 2, 1], :], T_ref, tol)
+        ok_flip, _, _, _ = _multiset_match_oriented(T_out[:, [0, 2, 1], :], T_ref, tol)
         if ok_flip:
-            return False, "flipped_orientation", int(np.sum(bad_mask)), float(abs_err.max())
+            return _ret(False, "flipped_orientation", int(np.sum(bad_mask)), float(abs_err.max()))
 
     # Distinguish precision error vs missing/different triangles:
     # Check if vertices match with a looser tolerance (1e-2 * diag) on 1-to-1 order
@@ -466,18 +532,22 @@ def compare_triangle_arrays(T_out, T_ref, tol, check_multiset=True):
     loose = np.full_like(tol, max(1e-2 * diag, 1e-300))
     loose_ex, _ = _min_cyclic_excess(T_out[bad_mask], T_ref[bad_mask], loose[bad_mask])
     if np.all(loose_ex == 0.0):
-        return False, "position_precision_exceeded", int(np.sum(bad_mask)), float(abs_err.max())
+        return _ret(False, "position_precision_exceeded", int(np.sum(bad_mask)), float(abs_err.max()))
 
-    return False, "triangle_mismatch", int(np.sum(bad_mask)), float(abs_err.max())
+    return _ret(False, "triangle_mismatch", int(np.sum(bad_mask)), float(abs_err.max()))
 
 
 def format_reference_and_tol(fmt, V_in, F_in):
-    """Compute (T_in, T_ref, T_quant, tol, diag) where T_quant is the best precision the format can store."""
+    """Compute (T_in, T_ref, T_quant, tol, diag) where T_quant is the best precision the format can store.
+    Bounds and diagonal are computed over triangle-referenced vertices T_in so unused vertices cannot loosen tol."""
     T_in = V_in[F_in] if len(F_in) > 0 else np.zeros((0, 3, 3), dtype=np.float64)
     if len(V_in) == 0 or len(F_in) == 0:
         return T_in, T_in, T_in, np.zeros_like(T_in), 0.0
 
-    diag = float(np.linalg.norm(V_in.max(axis=0) - V_in.min(axis=0)))
+    pts = T_in.reshape(-1, 3)
+    pmin = pts.min(axis=0)
+    pmax = pts.max(axis=0)
+    diag = float(np.linalg.norm(pmax - pmin))
     eps64 = np.finfo(np.float64).eps
 
     if fmt in DOUBLE_FORMATS:
@@ -491,10 +561,13 @@ def format_reference_and_tol(fmt, V_in, F_in):
         return T_in, T_f32, T_f32, tol, diag
 
     if fmt in GLTF_FORMATS:
-        origin = 0.5 * (V_in.min(axis=0) + V_in.max(axis=0))
+        origin = 0.5 * (pmin + pmax)
         T_local = T_in - origin
+        f32_max = float(np.finfo(np.float32).max)
+        if not math.isfinite(diag) or diag > f32_max or float(np.max(np.abs(T_local))) > f32_max:
+            return T_in, T_in, T_in, np.full_like(T_in, np.nan), diag
         T_gltf = T_local.astype(np.float32).astype(np.float64) + origin
-        local_mag = np.maximum(np.abs(T_local), np.float32(max(diag, 1e-37))).astype(np.float32)
+        local_mag = np.maximum(np.abs(T_local), max(diag, 1e-37)).astype(np.float32)
         f32_ulp = np.spacing(local_mag).astype(np.float64)
         tol = 2.0 * f32_ulp + 16.0 * eps64 * np.maximum(np.abs(T_in), max(diag, 1e-300))
         return T_in, T_in, T_gltf, tol, diag
@@ -523,9 +596,15 @@ def judge_written_file(fmt, V_in, F_in, written_path, in_topo=None):
         try:
             ref3 = load_3mf_with_lib3mf(written_path)
             n_tri_l3 = sum(len(p) for p in ref3["parts"])
-            lib3mf_ok = (n_tri_l3 == len(F_in))
+            unit_ok = (ref3["unit"] == "millimeter")
+            lib3mf_ok = (n_tri_l3 == len(F_in)) and unit_ok
             if not lib3mf_ok:
-                lib3mf_err = f"lib3mf_tris:{n_tri_l3}!={len(F_in)}"
+                errs = []
+                if n_tri_l3 != len(F_in):
+                    errs.append(f"lib3mf_tris:{n_tri_l3}!={len(F_in)}")
+                if not unit_ok:
+                    errs.append(f"lib3mf_unit:{ref3['unit']}!=millimeter")
+                lib3mf_err = "; ".join(errs)
         except Exception as e:
             lib3mf_ok = False
             lib3mf_err = sanitize_text(f"{type(e).__name__}:{e}")
@@ -533,16 +612,23 @@ def judge_written_file(fmt, V_in, F_in, written_path, in_topo=None):
     T_in, T_ref, T_quant, tol, diag = format_reference_and_tol(fmt, V_in, F_in)
     T_out = V_out[F_out] if len(F_out) > 0 else np.zeros((0, 3, 3), dtype=np.float64)
 
-    ok, reason, bad_count, max_abs_err = compare_triangle_arrays(T_out, T_ref, tol)
+    ok, reason, bad_count, max_abs_err, perm = compare_triangle_arrays(T_out, T_ref, tol, return_perm=True)
 
     if ok and fmt == "3mf" and lib3mf_ok is False:
         ok = False
         reason = "lib3mf_conformance_failed"
 
+    # Align T_out to T_in order when multiset matching found a valid reordering
+    if perm is not None and len(perm) == len(T_in):
+        T_out_aligned = np.empty_like(T_out)
+        T_out_aligned[perm] = T_out
+    else:
+        T_out_aligned = T_out
+
     # Compute raw error vs unrounded T_in
-    if len(T_out) == len(T_in) and len(T_in) > 0 and np.isfinite(T_out).all():
+    if len(T_out_aligned) == len(T_in) and len(T_in) > 0 and np.isfinite(T_out_aligned).all():
         # Best cyclic abs error vs T_in
-        _, raw_abs_arr = _min_cyclic_excess(T_out, T_in, np.zeros_like(T_in))
+        _, raw_abs_arr = _min_cyclic_excess(T_out_aligned, T_in, np.zeros_like(T_in))
         raw_max_abs = float(raw_abs_arr.max())
         denom = float(max(diag, float(np.max(np.abs(T_in))), 1e-300))
         max_rel_err = raw_max_abs / denom
@@ -557,26 +643,28 @@ def judge_written_file(fmt, V_in, F_in, written_path, in_topo=None):
     else:
         in_degen, in_bnd, in_nm, in_closed = in_topo
 
-    _, out_degen = tri_areas_and_degen(T_out)
-    out_valid_tris, out_bnd, out_nm, out_closed = topology_closedness(T_out)
+    _, out_degen = tri_areas_and_degen(T_out_aligned)
+    out_valid_tris, out_bnd, out_nm, out_closed = topology_closedness(T_out_aligned)
 
     if T_quant is T_in:
         quant_collapsed = 0
         quant_opened = False
+        quant_nonmanifold = False
     else:
         _, q_degen = tri_areas_and_degen(T_quant)
-        _, _, _, q_closed = topology_closedness(T_quant)
+        _, _, q_nm, q_closed = topology_closedness(T_quant)
         quant_collapsed = int(np.sum((~in_degen) & q_degen))
         quant_opened = bool(in_closed and (not q_closed))
+        quant_nonmanifold = bool(in_closed and in_nm == 0 and q_nm > 0)
 
-    if len(T_out) == len(T_in):
+    if len(T_out_aligned) == len(T_in):
         new_collapsed = int(np.sum((~in_degen) & out_degen))
     else:
         new_collapsed = max(0, int(np.sum(out_degen)) - int(np.sum(in_degen)))
     surface_opened = bool(in_closed and (not out_closed))
     surface_nonmanifold = bool(in_closed and in_nm == 0 and out_nm > 0)
 
-    # Collapse or surface opening beyond what the format itself requires is a writer precision defect
+    # Collapse, surface opening, or non-manifold pinching beyond what the format requires is a writer precision defect
     if ok and new_collapsed > quant_collapsed:
         ok = False
         reason = "writer_precision_collapse"
@@ -585,6 +673,10 @@ def judge_written_file(fmt, V_in, F_in, written_path, in_topo=None):
         ok = False
         reason = "writer_precision_opened"
         bad_count = max(1, int(out_bnd))
+    elif ok and surface_nonmanifold and not quant_nonmanifold:
+        ok = False
+        reason = "writer_precision_nonmanifold"
+        bad_count = max(1, int(out_nm))
 
     res = {
         "verdict": "right" if ok else "wrong",
@@ -610,29 +702,74 @@ def judge_written_file(fmt, V_in, F_in, written_path, in_topo=None):
     return res
 
 
-def _count_3mf_build_items_xml(path_3mf):
-    """Independent XML build-item counter (stdlib zipfile + ElementTree) for trimesh fallback."""
+def _read_zip_bounded(z, name, max_bytes=MAX_XML_BYTES):
+    info = z.getinfo(name)
+    if info.file_size > max_bytes:
+        raise ValueError(f"zip entry exceeds {max_bytes} bytes")
+    return z.read(name)
+
+
+def _inspect_3mf_xml(path_3mf):
+    """Independent XML inspector (stdlib zipfile + ElementTree) for trimesh fallback.
+    Returns (unit, n_build_items, has_external_paths). Matches 3MF 1.0 and 0.93 namespaces."""
     import xml.etree.ElementTree as ET
 
-    core_ns = "http://schemas.microsoft.com/3dmanufacturing/core/2015/02"
     rels_ns = "http://schemas.openxmlformats.org/package/2006/relationships"
     start_type = "http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"
+    core_ns_set = {
+        "http://schemas.microsoft.com/3dmanufacturing/core/2015/02",
+        "http://schemas.microsoft.com/3dmanufacturing/2013/01",
+    }
     with zipfile.ZipFile(path_3mf, "r") as z:
+        names = set(z.namelist())
         start_part = None
-        if "_rels/.rels" in z.namelist():
-            root = ET.fromstring(z.read("_rels/.rels"))
+        if "_rels/.rels" in names:
+            root = ET.fromstring(_read_zip_bounded(z, "_rels/.rels"))
             for rel in root.iter(f"{{{rels_ns}}}Relationship"):
                 if rel.attrib.get("Type") == start_type:
                     start_part = rel.attrib.get("Target", "").lstrip("/")
                     break
-        if not start_part and "3D/3dmodel.model" in z.namelist():
+        if not start_part and "3D/3dmodel.model" in names:
             start_part = "3D/3dmodel.model"
-        if not start_part or start_part not in z.namelist():
-            return None, None
-        mroot = ET.fromstring(z.read(start_part))
+        if not start_part or start_part not in names:
+            return None, None, False
+        mroot = ET.fromstring(_read_zip_bounded(z, start_part))
         unit = mroot.attrib.get("unit", "millimeter")
-        items = list(mroot.iter(f"{{{core_ns}}}item"))
-        return unit, len(items)
+        n_items = 0
+        has_external_paths = False
+        for el in mroot.iter():
+            tag = el.tag
+            if tag.startswith("{"):
+                ns, local = tag[1:].split("}", 1)
+            else:
+                ns, local = "", tag
+            if local == "item" and (ns in core_ns_set or "3dmanufacturing" in ns):
+                n_items += 1
+            if local in ("item", "component"):
+                for k, v in el.attrib.items():
+                    if k.endswith("}path") and v:
+                        has_external_paths = True
+        return unit, n_items, has_external_paths
+
+
+def _count_3mf_build_items_xml(path_3mf):
+    """Independent XML build-item counter (stdlib zipfile + ElementTree) for trimesh fallback."""
+    unit, n_items, _ = _inspect_3mf_xml(path_3mf)
+    return unit, n_items
+
+
+def _check_volume_match(our_vol, ref_vol, diag_mm, label):
+    if not (math.isfinite(our_vol) and math.isfinite(ref_vol) and math.isfinite(diag_mm)):
+        return f"{label}_non_finite:{our_vol}!={ref_vol}"
+    if diag_mm >= 1e100:
+        return f"{label}_scale_overflow:{diag_mm:.6g}"
+    vol_floor = 1e-6 * (diag_mm ** 3)
+    if abs(ref_vol) > vol_floor and (our_vol * ref_vol < 0.0):
+        return f"{label}_sign:{our_vol:.6g}!={ref_vol:.6g}"
+    v_tol = max(1e-4 * abs(ref_vol), vol_floor)
+    if abs(our_vol - ref_vol) > v_tol:
+        return f"{label}:{our_vol:.6g}!={ref_vol:.6g}"
+    return None
 
 
 def load_3mf_with_trimesh(path_3mf):
@@ -640,7 +777,7 @@ def load_3mf_with_trimesh(path_3mf):
     import trimesh
 
     scene = trimesh.load(path_3mf, force="scene", process=False)
-    xml_unit, n_build_items = _count_3mf_build_items_xml(path_3mf)
+    xml_unit, n_build_items, has_external_paths = _inspect_3mf_xml(path_3mf)
     unit = (scene.units or xml_unit or "millimeter").lower()
     scale_mm = UNIT_TO_MM.get(unit, 1.0)
     has_mirror = False
@@ -657,11 +794,15 @@ def load_3mf_with_trimesh(path_3mf):
         gv = np.asarray(g.vertices, dtype=np.float64)
         gf = np.asarray(g.faces, dtype=np.int64)
         vt = (gv @ M[:3, :3].T + M[:3, 3]) * scale_mm
-        if np.linalg.det(M[:3, :3]) < 0.0:
+        if _mat_is_mirroring(M[:3, :3]):
             has_mirror = True
             gf = gf[:, [0, 2, 1]]
         tris_list.append(vt[gf])
     merged = np.concatenate(tris_list, axis=0) if tris_list else np.zeros((0, 3, 3), dtype=np.float64)
+    ref_incomplete = ""
+    if has_external_paths and len(merged) == 0:
+        # trimesh does not follow 3MF Production Extension p:path sub-models; never treat 0==0 as a pass
+        ref_incomplete = "trimesh_no_production_path_support"
     return {
         "unit": unit,
         "scale_mm": scale_mm,
@@ -671,6 +812,7 @@ def load_3mf_with_trimesh(path_3mf):
         "has_transform": has_transform,
         "has_components": None,
         "skipped_invalid": 0,
+        "ref_incomplete": ref_incomplete,
     }
 
 
@@ -695,6 +837,15 @@ def judge_3mf_import_case(path_3mf, our_info, our_parts):
 
     our_ok = bool(our_info.get("ok"))
 
+    if our_info.get("exception"):
+        return {
+            "verdict": "crash",
+            "reason": "reader_exception:" + our_info.get("exception", ""),
+            "ref_reader": ref_reader if (ref is not None or ref_tm is not None) else "none",
+            "ref_err": ref_err,
+            "ref_ms": ref_ms,
+        }
+
     if ref is None and ref_tm is None:
         if not our_ok:
             return {
@@ -718,6 +869,19 @@ def judge_3mf_import_case(path_3mf, our_info, our_parts):
         }
 
     if ref_reader == "trimesh_fallback":
+        if ref_tm.get("ref_incomplete"):
+            return {
+                "verdict": "ref_unsupported",
+                "reason": ref_tm["ref_incomplete"],
+                "ref_reader": ref_reader,
+                "lib3mf_err": ref_err,
+                "ref_unit": ref_tm["unit"],
+                "ref_parts": int(ref_tm["n_build_items"]),
+                "our_unit": our_info.get("unit", ""),
+                "our_parts": len(our_parts),
+                "our_tris": int(sum(len(p) for p in our_parts)),
+                "ref_ms": ref_ms,
+            }
         ref_merged = ref_tm["merged_tris"]
         ref_total_tris = int(len(ref_merged))
         ref_total_vol = float(signed_volume_tris(ref_merged))
@@ -764,11 +928,9 @@ def judge_3mf_import_case(path_3mf, our_info, our_parts):
                 max_pos_err = err_m
             if not ok_m:
                 mismatches.append(f"merged_{reason_m}({bad_m})")
-            v_tol = max(1e-4 * abs(ref_total_vol), 1e-6 * (diag_mm ** 3))
-            if abs(our_total_vol - ref_total_vol) > v_tol:
-                mismatches.append(f"total_vol:{our_total_vol:.6g}!={ref_total_vol:.6g}")
-            elif abs(ref_total_vol) > 1e-6 * (diag_mm ** 3) and (our_total_vol * ref_total_vol < 0.0):
-                mismatches.append(f"total_vol_sign:{our_total_vol:.6g}!={ref_total_vol:.6g}")
+            vol_err = _check_volume_match(our_total_vol, ref_total_vol, diag_mm, "total_vol")
+            if vol_err:
+                mismatches.append(vol_err)
         return {
             **base,
             "verdict": "right" if not mismatches else "wrong",
@@ -840,20 +1002,18 @@ def judge_3mf_import_case(path_3mf, our_info, our_parts):
                 mismatches.append(f"part{pi}_{reason_p}({bad_p})")
             v_ref = signed_volume_tris(T_ref)
             v_our = signed_volume_tris(T_our)
-            v_tol = max(1e-4 * abs(v_ref), 1e-6 * (diag_mm ** 3))
-            if abs(v_our - v_ref) > v_tol:
-                mismatches.append(f"part{pi}_vol:{v_our:.6g}!={v_ref:.6g}")
-            elif abs(v_ref) > 1e-6 * (diag_mm ** 3) and (v_our * v_ref < 0.0):
-                mismatches.append(f"part{pi}_vol_sign:{v_our:.6g}!={v_ref:.6g}")
+            vol_err = _check_volume_match(v_our, v_ref, diag_mm, f"part{pi}_vol")
+            if vol_err:
+                mismatches.append(vol_err)
 
     # Check total volume across merged mesh as well
     all_ref = np.concatenate([p for p in ref_parts if len(p) > 0], axis=0) if ref_total_tris > 0 else np.zeros((0, 3, 3))
     if len(all_ref) > 0:
         pts_all = all_ref.reshape(-1, 3)
         diag_all = float(np.linalg.norm(pts_all.max(axis=0) - pts_all.min(axis=0)))
-        v_tol_all = max(1e-4 * abs(ref_total_vol), 1e-6 * (diag_all ** 3))
-        if abs(our_total_vol - ref_total_vol) > v_tol_all:
-            mismatches.append(f"total_vol:{our_total_vol:.6g}!={ref_total_vol:.6g}")
+        vol_err_all = _check_volume_match(our_total_vol, ref_total_vol, diag_all, "total_vol")
+        if vol_err_all:
+            mismatches.append(vol_err_all)
 
     return {
         **base,
@@ -868,7 +1028,7 @@ def judge_3mf_import_case(path_3mf, our_info, our_parts):
     }
 
 
-# ---- Self-check: known-answer canaries + 10 planted errors (exit != 0 on any miss)
+# ---- Self-check: known-answer canaries + 12 planted errors (exit != 0 on any miss)
 
 def _box_mesh(lo, hi):
     x0, y0, z0 = lo
@@ -930,7 +1090,7 @@ def _write_canary_3mf(path):
 
 
 def run_selfcheck():
-    """Verify known-answer canaries and all 10 planted errors. Returns list of failures (empty = PASS)."""
+    """Verify known-answer canaries and all 12 planted errors. Returns list of failures (empty = PASS)."""
     failures = []
     if not os.path.exists(TOOL):
         return [f"C# tool not built: expected release binary"]
@@ -982,7 +1142,7 @@ def run_selfcheck():
             if j3["verdict"] != "right" or j3["ref_unit"] != "inch" or j3["ref_parts"] != 2 or abs(j3["our_vol"] - want_vol) > 1e-2:
                 failures.append(f"canary_3mf: unexpected result {j3}")
 
-        # --- 11 Planted Errors ---
+        # --- 12 Planted Errors ---
         pdir = os.path.join(work, "plants")
         os.makedirs(pdir, exist_ok=True)
         # Helper to write simple OBJ directly in Python
@@ -1085,6 +1245,22 @@ def run_selfcheck():
         if j11["verdict"] != "wrong" or j11["reason"] != "writer_precision_collapse":
             failures.append(f"plant_11_writer_fixed_collapse missed: {j11}")
 
+        # 12. plant_writer_nonmanifold_pinch (fixed decimals merge two boxes 2e-16 apart onto one 4-face edge, 0 collapses)
+        Va, Fa = _box_mesh((0.0, 0.0, 0.0), (1.0, 1.0, 1.0))
+        Vb, Fb = _box_mesh((1.0 + 2e-16, 1.0 + 2e-16, 0.0), (2.0, 2.0, 1.0))
+        V_nm = np.vstack([Va, Vb])
+        F_nm = np.vstack([Fa, Fb + len(Va)])
+        f12 = os.path.join(pdir, "p12.off")
+        with open(f12, "w") as f:
+            f.write(f"OFF\n{len(V_nm)} {len(F_nm)} 0\n")
+            for v in V_nm:
+                f.write(f"{float(v[0]):.15f} {float(v[1]):.15f} {float(v[2]):.15f}\n")
+            for t in F_nm:
+                f.write(f"3 {int(t[0])} {int(t[1])} {int(t[2])}\n")
+        j12 = judge_written_file("off", V_nm, F_nm, f12)
+        if j12["verdict"] != "wrong" or j12["reason"] != "writer_precision_nonmanifold":
+            failures.append(f"plant_12_writer_nonmanifold_pinch missed: {j12}")
+
     return failures
 
 
@@ -1144,7 +1320,10 @@ def plan_3mf(out_jsonl, n_pilot, n_main):
     pool = []
     for repo, commit, lic, pat, grp in THREEMF_GITHUB_SOURCES:
         tree_raw = subprocess.check_output(["gh", "api", f"repos/{repo}/git/trees/{commit}?recursive=1"], text=True)
-        tree = json.loads(tree_raw)["tree"]
+        tree_json = json.loads(tree_raw)
+        if tree_json.get("truncated"):
+            sys.exit(f"GitHub git tree truncated for {repo}@{commit}; cannot enumerate files safely")
+        tree = tree_json["tree"]
         for e in tree:
             if e.get("type") != "blob":
                 continue
@@ -1175,7 +1354,7 @@ def plan_3mf(out_jsonl, n_pilot, n_main):
             "commit": rev,
             "path": fname,
             "license": lic,
-            "blob_sha": hashlib.sha256(f"{ds}:{fname}".encode()).hexdigest()[:16],
+            "blob_sha": hashlib.sha256(f"{ds}:{rev}:{fname}".encode()).hexdigest()[:16],
             "size": 0,
             "source_group": grp,
             "id": f"hf:{ds}:{fname}",
@@ -1184,8 +1363,11 @@ def plan_3mf(out_jsonl, n_pilot, n_main):
     pool.sort(key=lambda x: x["id"])
     order = seeded_shuffle(pool, SEED_3MF)
     total_avail = len(order)
+    need = n_pilot + n_main
+    if total_avail < need:
+        sys.exit(f"not enough unique permissive 3MF files: have {total_avail}, need {need}")
     rows = []
-    for idx, item in enumerate(order[: n_pilot + n_main]):
+    for idx, item in enumerate(order[:need]):
         split = "pilot" if idx < n_pilot else "main"
         rows.append({"idx": idx, "split": split, **item})
 
@@ -1244,7 +1426,8 @@ def run_writers(data_dir, cases_jsonl, rows_jsonl, split="pilot", timeout_model=
     done = set()
     if os.path.exists(rows_jsonl):
         for r in _read_jsonl(rows_jsonl):
-            done.add((r["id"], r["regime"], r["split"]))
+            if r.get("status") != "missing_input":
+                done.add((r["id"], r["regime"], r["split"]))
 
     mesh_dir = os.path.join(data_dir, "meshes")
     todo = [c for c in cases if (c["id"], c["regime"], c["split"]) not in done]
@@ -1278,7 +1461,8 @@ def run_writers(data_dir, cases_jsonl, rows_jsonl, split="pilot", timeout_model=
                     lines = [l for l in p.stdout.splitlines() if l.startswith("{")]
                     if p.returncode != 0 or not lines:
                         row["status"] = "crash"
-                        row["error"] = sanitize_text(p.stderr[-240:] if p.stderr else f"rc={p.returncode}")
+                        err_src = (p.stderr or "").strip() or (p.stdout or "").strip() or f"rc={p.returncode}"
+                        row["error"] = sanitize_text(err_src[-240:])
                     else:
                         info = json.loads(lines[-1])
                         if not info.get("load_ok"):
@@ -1304,13 +1488,23 @@ def run_writers(data_dir, cases_jsonl, rows_jsonl, split="pilot", timeout_model=
                             for fmt in FORMATS:
                                 fi = info["formats"][fmt]
                                 if not fi["ok"]:
-                                    fmts_out[fmt] = {
-                                        "verdict": "refused",
-                                        "code": fi["code"],
-                                        "message": fi.get("message", ""),
-                                        "write_ms": fi["write_ms"],
-                                        "bytes": fi["bytes"],
-                                    }
+                                    if fi.get("exception"):
+                                        fmts_out[fmt] = {
+                                            "verdict": "crash",
+                                            "reason": "writer_exception:" + fi["exception"],
+                                            "code": fi["code"],
+                                            "message": fi.get("message", ""),
+                                            "write_ms": fi["write_ms"],
+                                            "bytes": fi["bytes"],
+                                        }
+                                    else:
+                                        fmts_out[fmt] = {
+                                            "verdict": "refused",
+                                            "code": fi["code"],
+                                            "message": fi.get("message", ""),
+                                            "write_ms": fi["write_ms"],
+                                            "bytes": fi["bytes"],
+                                        }
                                 else:
                                     j = judge_written_file(fmt, V_in, F_in, os.path.join(work, fi["file"]), in_topo=in_topo)
                                     j["write_ms"] = fi["write_ms"]
@@ -1341,7 +1535,8 @@ def run_3mf(data_dir, cases_jsonl, rows_jsonl, split="pilot", timeout_s=120):
     done = set()
     if os.path.exists(rows_jsonl):
         for r in _read_jsonl(rows_jsonl):
-            done.add((r["id"], r["split"]))
+            if r.get("verdict") != "missing_input":
+                done.add((r["id"], r["split"]))
 
     src_dir = os.path.join(data_dir, "3mf")
     todo = [c for c in cases if (c["id"], c["split"]) not in done]
@@ -1374,7 +1569,8 @@ def run_3mf(data_dir, cases_jsonl, rows_jsonl, split="pilot", timeout_s=120):
                     lines = [l for l in p.stdout.splitlines() if l.startswith("{")]
                     if p.returncode != 0 or not lines:
                         row["verdict"] = "crash"
-                        row["reason"] = sanitize_text(p.stderr[-240:] if p.stderr else f"rc={p.returncode}")
+                        err_src = (p.stderr or "").strip() or (p.stdout or "").strip() or f"rc={p.returncode}"
+                        row["reason"] = sanitize_text(err_src[-240:])
                     else:
                         info = json.loads(lines[-1])
                         row["read_ms"] = info.get("read_ms", 0.0)
@@ -1404,24 +1600,41 @@ def _median(xs):
     return s[m // 2] if m % 2 == 1 else 0.5 * (s[m // 2 - 1] + s[m // 2])
 
 
-def summarize_writers(rows_files, split="main"):
-    rows = []
+def _dedup_rows(rows_files, split, key_fn, allow_mixed_commits=False):
+    by_key = {}
     for path in rows_files:
         for r in _read_jsonl(path):
             if split == "all" or r["split"] == split:
-                rows.append(r)
+                by_key[key_fn(r)] = r
+    rows = list(by_key.values())
+    commits = sorted({r.get("commit", "?") for r in rows})
+    if len(commits) > 1 and not allow_mixed_commits:
+        raise ValueError(f"mixed commits in summary rows: {commits} (pass --allow-mixed-commits to override)")
+    return rows, commits
+
+
+def summarize_writers(rows_files, split="main", allow_mixed_commits=False):
+    rows, commits = _dedup_rows(
+        rows_files,
+        split,
+        key_fn=lambda r: (r["id"], r["regime"], r["split"]),
+        allow_mixed_commits=allow_mixed_commits,
+    )
 
     regimes = sorted({r["regime"] for r in rows}, key=lambda x: (0 if x == "none" else 1, x))
-    commits = sorted({r.get("commit", "?") for r in rows})
     print(f"## Writers summary (split={split}, rows={len(rows)}, commits={commits})")
     for reg in regimes:
         sub = [r for r in rows if r["regime"] == reg]
         n_total = len(sub)
         n_unreadable = sum(1 for r in sub if r["status"] == "input_unreadable")
+        n_missing = sum(1 for r in sub if r["status"] == "missing_input")
         n_timeout_m = sum(1 for r in sub if r["status"] == "timeout")
         n_crash_m = sum(1 for r in sub if r["status"] == "crash")
         n_ok_m = sum(1 for r in sub if r["status"] == "ok")
-        print(f"\n### Regime `{reg}` (models={n_total}, loaded={n_ok_m}, input_unreadable={n_unreadable}, timeout={n_timeout_m}, crash={n_crash_m})")
+        print(
+            f"\n### Regime `{reg}` (models={n_total}, loaded={n_ok_m}, input_unreadable={n_unreadable}, "
+            f"timeout={n_timeout_m}, crash={n_crash_m}, missing_input={n_missing})"
+        )
         print("| Format | Total | Right | Right % (95% Wilson) | Wrong | Refused | Timeout | Crash | Format-limit collapsed | Format-limit opened | Format-limit nonmanifold | Median write ms | Slowest write ms |")
         print("|---|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
         wrong_cases = []
@@ -1433,11 +1646,11 @@ def summarize_writers(rows_files, split="main"):
                 if r["status"] == "timeout":
                     c["timeout"] += 1
                     continue
-                if r["status"] in ("crash", "missing_input"):
+                if r["status"] == "crash":
                     c["crash"] += 1
                     continue
-                if r["status"] == "input_unreadable":
-                    c["input_unreadable"] += 1
+                if r["status"] in ("input_unreadable", "missing_input"):
+                    c[r["status"]] += 1
                     continue
                 finfo = r["formats"][fmt]
                 v = finfo["verdict"]
@@ -1452,7 +1665,7 @@ def summarize_writers(rows_files, split="main"):
                     w_ms.append(float(finfo["write_ms"]))
                 if v == "wrong":
                     wrong_cases.append((fmt, r["id"], r["regime"], r.get("tris"), finfo.get("reason"), finfo.get("max_rel_err"), finfo.get("bad_tris")))
-            denom = n_total - c["input_unreadable"]
+            denom = n_total - c["input_unreadable"] - c["missing_input"]
             lo, hi = wilson(c["right"], denom)
             pct = f"{100.0 * c['right'] / denom:.1f}% ({lo:.1f}–{hi:.1f}%)" if denom > 0 else "n/a"
             med = _median(w_ms)
@@ -1464,27 +1677,36 @@ def summarize_writers(rows_files, split="main"):
                 print("  -", w)
 
 
-def summarize_3mf(rows_files, split="main"):
-    rows = []
-    for path in rows_files:
-        for r in _read_jsonl(path):
-            if split == "all" or r["split"] == split:
-                rows.append(r)
+def summarize_3mf(rows_files, split="main", allow_mixed_commits=False):
+    rows, commits = _dedup_rows(
+        rows_files,
+        split,
+        key_fn=lambda r: (r["id"], r["split"]),
+        allow_mixed_commits=allow_mixed_commits,
+    )
 
-    commits = sorted({r.get("commit", "?") for r in rows})
     readers = Counter(r.get("ref_reader", "unknown") for r in rows)
-    print(f"## 3MF import summary (split={split}, files={len(rows)}, commits={commits}, ref_readers={dict(readers)})")
+    n_unsup = sum(1 for r in rows if r["verdict"] == "ref_unsupported")
+    n_missing = sum(1 for r in rows if r["verdict"] == "missing_input")
+    print(
+        f"## 3MF import summary (split={split}, files={len(rows)}, commits={commits}, "
+        f"ref_readers={dict(readers)}, ref_unsupported={n_unsup}, missing_input={n_missing})"
+    )
     groups = ["all"] + sorted({r.get("source_group", "unknown") for r in rows})
-    print("\n| Group | Files | Valid in ref | Right | Right % of valid (95% Wilson) | Wrong | Refused (valid) | Refused (invalid) | Timeout | Crash | Median read ms | Slowest read ms |")
-    print("|---|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|")
+    print("\n| Group | Files | Valid in ref | Right | Right % of valid (95% Wilson) | Wrong | Refused (valid) | Refused (invalid) | Ref unsupported | Missing | Timeout | Crash | Median read ms | Slowest read ms |")
+    print("|---|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
     for grp in groups:
         sub = rows if grp == "all" else [r for r in rows if r.get("source_group") == grp]
         c = Counter(r["verdict"] for r in sub)
-        valid_n = len(sub) - c["refused_invalid"]
+        valid_n = len(sub) - c["refused_invalid"] - c["ref_unsupported"] - c["missing_input"]
         lo, hi = wilson(c["right"], valid_n)
         pct = f"{100.0 * c['right'] / valid_n:.1f}% ({lo:.1f}–{hi:.1f}%)" if valid_n > 0 else "n/a"
         ms = [float(r["read_ms"]) for r in sub if "read_ms" in r]
-        print(f"| `{grp}` | {len(sub)} | {valid_n} | {c['right']} | {pct} | {c['wrong']} | {c['refused']} | {c['refused_invalid']} | {c['timeout']} | {c['crash']} | {_median(ms):.1f} | {(max(ms) if ms else 0.0):.1f} |")
+        print(
+            f"| `{grp}` | {len(sub)} | {valid_n} | {c['right']} | {pct} | {c['wrong']} | "
+            f"{c['refused']} | {c['refused_invalid']} | {c['ref_unsupported']} | {c['missing_input']} | "
+            f"{c['timeout']} | {c['crash']} | {_median(ms):.1f} | {(max(ms) if ms else 0.0):.1f} |"
+        )
 
     print("\nNon-right cases:")
     for r in rows:
@@ -1537,10 +1759,12 @@ def main():
     sw = sub.add_parser("summary-writers")
     sw.add_argument("rows", nargs="+")
     sw.add_argument("--split", default="main")
+    sw.add_argument("--allow-mixed-commits", action="store_true")
 
     s3 = sub.add_parser("summary-3mf")
     s3.add_argument("rows", nargs="+")
     s3.add_argument("--split", default="main")
+    s3.add_argument("--allow-mixed-commits", action="store_true")
 
     a = p.parse_args()
     if a.cmd == "selfcheck":
@@ -1550,7 +1774,7 @@ def main():
             for f in fails:
                 print(" -", f)
             sys.exit(1)
-        print("SELFCHECK OK: all canaries and 11 planted errors verified")
+        print("SELFCHECK OK: all canaries and 12 planted errors verified")
     elif a.cmd == "plan-writers":
         plan_writers(a.data_dir, a.out_jsonl, a.pilot, a.main, a.stress)
     elif a.cmd == "fetch-writers":
@@ -1564,9 +1788,9 @@ def main():
     elif a.cmd == "run-3mf":
         run_3mf(a.data_dir, a.cases_jsonl, a.rows_jsonl, a.split, a.timeout)
     elif a.cmd == "summary-writers":
-        summarize_writers(a.rows, a.split)
+        summarize_writers(a.rows, a.split, a.allow_mixed_commits)
     elif a.cmd == "summary-3mf":
-        summarize_3mf(a.rows, a.split)
+        summarize_3mf(a.rows, a.split, a.allow_mixed_commits)
 
 
 if __name__ == "__main__":

@@ -218,7 +218,17 @@ static class Program
         if (string.IsNullOrEmpty(regime) || regime == "none" || mesh.VertexCount == 0)
             return;
 
-        AxisAlignedBox3d box = mesh.CachedBounds;
+        AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
+        if (mesh.TriangleCount > 0) {
+            foreach (int tid in mesh.TriangleIndices()) {
+                Index3i t = mesh.GetTriangle(tid);
+                box.Contain(mesh.GetVertex(t.a));
+                box.Contain(mesh.GetVertex(t.b));
+                box.Contain(mesh.GetVertex(t.c));
+            }
+        } else {
+            box = mesh.CachedBounds;
+        }
         Vector3d center = box.Center;
         double diag = box.DiagonalLength;
 
@@ -232,7 +242,9 @@ static class Program
                 mesh.SetVertex(vid, mesh.GetVertex(vid) + shift);
         } else if (regime == "small_1e-6" || regime == "small_1e-12") {
             double target = regime == "small_1e-6" ? 1e-6 : 1e-12;
-            double scale = diag > 0.0 ? target / diag : 1.0;
+            if (!double.IsFinite(diag) || !(diag > 0.0))
+                throw new InvalidDataException("cannot rescale mesh with non-finite or zero bounding-box diagonal");
+            double scale = target / diag;
             foreach (int vid in mesh.VertexIndices())
                 mesh.SetVertex(vid, (mesh.GetVertex(vid) - center) * scale);
         } else {
@@ -269,36 +281,48 @@ static class Program
 
     static DMesh3 ReadRawBin(string path)
     {
-        var mesh = new DMesh3();
+        var builder = new DMesh3Builder();
+        builder.AppendNewMesh(false, false, false, false);
         using (var fs = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
         using (var br = new BinaryReader(fs)) {
+            if (fs.Length < 12)
+                throw new InvalidDataException("raw bin truncated in header");
             byte[] magic = br.ReadBytes(4);
             if (magic.Length != 4 || magic[0] != 'G' || magic[1] != '3' || magic[2] != 'R' || magic[3] != 'F')
                 throw new InvalidDataException("invalid raw bin magic");
             int nv = br.ReadInt32();
             int nt = br.ReadInt32();
+            if (nv < 0 || nt < 0)
+                throw new InvalidDataException("negative vertex or triangle count in raw bin");
+            long expectedBytes = 12L + 24L * nv + 12L * nt;
+            if (fs.Length != expectedBytes)
+                throw new InvalidDataException($"raw bin length mismatch: expected {expectedBytes}, got {fs.Length}");
             for (int i = 0; i < nv; ++i) {
                 double x = br.ReadDouble();
                 double y = br.ReadDouble();
                 double z = br.ReadDouble();
-                mesh.AppendVertex(new Vector3d(x, y, z));
+                builder.AppendVertex(x, y, z);
             }
             for (int i = 0; i < nt; ++i) {
                 int a = br.ReadInt32();
                 int b = br.ReadInt32();
                 int c = br.ReadInt32();
-                mesh.AppendTriangle(a, b, c);
+                if (a < 0 || a >= nv || b < 0 || b >= nv || c < 0 || c >= nv)
+                    throw new InvalidDataException($"raw bin triangle {i} index out of range");
+                int tid = builder.AppendTriangle(a, b, c);
+                if (tid < 0)
+                    throw new InvalidDataException($"raw bin triangle {i} rejected by DMesh3Builder (code {tid})");
             }
         }
-        return mesh;
+        return builder.Meshes[0];
     }
 
     static string Sanitize(string s)
     {
         if (string.IsNullOrEmpty(s))
             return "";
-        // Strip absolute Unix or Windows file paths from error messages
-        string cleaned = Regex.Replace(s, @"(/[^\s""':;]+)+", "<path>");
+        // Strip absolute Unix or Windows file paths from error messages without mangling ratios like 10/18
+        string cleaned = Regex.Replace(s, @"(?<![A-Za-z0-9_])/(?:[^\s""':;/]+/)+[^\s""':;/]+", "<path>");
         cleaned = Regex.Replace(cleaned, @"[A-Za-z]:\\[^\s""':;]+", "<path>");
         if (cleaned.Length > 240)
             cleaned = cleaned.Substring(0, 240);

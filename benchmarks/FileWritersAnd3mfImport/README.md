@@ -19,7 +19,7 @@ Independent permissive readers (installed in a local Python virtual environment)
 - **`lib3mf` 2.5.0 (BSD-2-Clause)** for 3MF Core Specification reference import and written-`.3mf` conformance checks.
 - Supporting packages: `numpy` (BSD-3-Clause), `scipy` (BSD-3-Clause), `lxml` (BSD-3-Clause), `networkx` (BSD-3-Clause).
 
-Every run starts with `run_selfcheck()` verifying **2 known-answer canaries** (a local + UTM-shifted writer box checking exact round-trip and expected `stl_bin` format-limit collapse/opening, and a 2-part inch `.3mf` with translation + mirrored component) and **11 planted errors**:
+Every run starts with `run_selfcheck()` verifying **2 known-answer canaries** (a local + UTM-shifted writer box checking exact round-trip and expected `stl_bin` format-limit collapse/opening, and a 2-part inch `.3mf` with translation + mirrored component) and **12 planted errors**:
 
 1. Missing triangle (`obj`)
 2. Flipped triangle winding (`obj`)
@@ -32,11 +32,12 @@ Every run starts with `run_selfcheck()` verifying **2 known-answer canaries** (a
 9. 3MF unflipped mirrored component winding
 10. 3MF dropped part translation
 11. Writer fixed-decimal collapse of a `1e-16` sliver in `off` (format allows scientific notation)
+12. Writer fixed-decimal non-manifold edge pinch merging two closed boxes `2e-16` apart (`off`, 0 collapsed triangles)
 
 ### Verdicts
 
-- **Writers:** `right` means identical triangle count, preserved orientation (modulo cyclic vertex shift), positions within format precision (`1e-12 * max(|x|, diag)` for double/text formats, exact `float32` for `stl_bin`, `2 ULP(float32)` relative to bounding-box center + `16 eps64` for `gltf`/`glb`), `lib3mf` conformance for `3mf`, and no triangle collapse or surface opening beyond what best-achievable format quantization (`T_quant`) causes. Collapses/openings/non-manifold edges caused solely by format quantization (`stl_bin`, `gltf`/`glb`) are counted separately as `format_limit_*`. Collapses beyond `T_quant` are `wrong` (`writer_precision_collapse`).
-- **3MF import:** `right` means `IOCode.Ok` matching the independent reader on unit, build-item part count, per-part triangle sets (within `1e-5 * max(diag, |x|)` in mm), orientation, and signed volume (within `1e-4 * |V|` and matching sign). Files rejected by both `lib3mf` and `trimesh` and also refused by `ThreeMFReader` are reported separately as `refused_invalid`.
+- **Writers:** `right` means identical triangle count, preserved orientation (modulo cyclic vertex shift), positions within format precision (`1e-12 * max(|v|, diag)` for double/text formats, exact `float32` for `stl_bin`, `2 * ULP_f32(max(|v - origin|, diag)) + 16 * eps64 * max(|v|, diag)` for `gltf`/`glb`, with `diag` and `origin` computed over triangle-referenced vertices), `lib3mf` conformance (triangle count and `millimeter` unit) for `3mf`, and no triangle collapse, surface opening, or non-manifold pinching beyond what best-achievable format quantization (`T_quant`) causes. Collapses/openings/non-manifold edges caused solely by format quantization (`stl_bin`, `gltf`/`glb`) are counted separately as `format_limit_*`. Regressions beyond `T_quant` are `wrong` (`writer_precision_collapse`, `writer_precision_opened`, `writer_precision_nonmanifold`).
+- **3MF import:** `right` means `IOCode.Ok` matching the independent reader on unit, build-item part count, triangle sets (within `1e-5 * max(diag, |v|)` in mm), orientation, and signed volume (matching sign above `1e-6 * diag^3` and within `max(1e-4 * |V|, 1e-6 * diag^3)`). Under `lib3mf` (`66/97` valid files), checks run per build item and on the merged mesh; under `trimesh_fallback` (`31/97` valid files), checks validate unit, XML build-item count, and merged triangle soup + volume (post-review hardening also marks Production `p:path` files yielding 0 triangles in `trimesh` as `ref_unsupported` to prevent silent `0 == 0` false passes). Files rejected by both `lib3mf` and `trimesh` and also refused by `ThreeMFReader` are reported separately as `refused_invalid`.
 
 ---
 
@@ -149,7 +150,7 @@ dotnet build benchmarks/FileWritersAnd3mfImport/FileWritersAnd3mfImport.csproj -
 # 2. Run unit tests (stdlib-only works; full selfcheck runs when numpy/scipy/trimesh/lib3mf/lxml/networkx are installed)
 python3 -m unittest benchmarks/FileWritersAnd3mfImport/test_run_group_a.py -v
 
-# 3. Verify canaries & 11 planted errors (using a venv with numpy, scipy, trimesh, lib3mf, lxml, networkx)
+# 3. Verify canaries & 12 planted errors (using a venv with numpy, scipy, trimesh, lib3mf, lxml, networkx)
 python benchmarks/FileWritersAnd3mfImport/run_group_a.py selfcheck
 
 # 4. Plan, fetch, run, and summarize locally (choose any out-of-repo DATA directory)
