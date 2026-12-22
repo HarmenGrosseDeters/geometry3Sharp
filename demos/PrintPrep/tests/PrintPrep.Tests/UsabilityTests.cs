@@ -286,6 +286,62 @@ public sealed class UsabilityTests
     }
 
     [Fact]
+    public void ThinWallCorrection_StopsWhenTheShapeIsGone()
+    {
+        // walls of 0.02 mm at 6 mm have to grow by three times the way the shape may change by; at 60 mm the same way is allowed
+        static DMesh3 Comb(double size)
+        {
+            DMesh3 comb = Box(0, 0, 0, size, size, 0.02);
+            for (int i = 1; i <= 4; i++) comb = Append(comb, Box(0, 0, i * size / 5, size, size, i * size / 5 + 0.02));
+            return comb;
+        }
+        DMesh3 small = Comb(6), large = Comb(60);
+        DMesh3 smallGrown = ThinWallCorrection.Thicken(small, 0.4, () => false)!, largeGrown = ThinWallCorrection.Thicken(large, 0.4, () => false)!;
+        Assert.True(ThinWallCorrection.ShapeIsGone(small, small, smallGrown, 1));
+        Assert.False(ThinWallCorrection.ShapeIsGone(large, large, largeGrown, 1));
+
+        // less than 95 % of the input's surface, as the check itself measures it: a cube of 40 mm and a second part that is gone
+        static DMesh3 WithCube(double size) => Append(Box(0, 0, 0, 40, 40, 40), Box(60, 0, 0, 60 + size, size, size));
+        DMesh3 cube = Box(0, 0, 0, 40, 40, 40);
+        Assert.False(ThinWallCorrection.ShapeIsGone(WithCube(6), WithCube(6), cube, 1));     // 2 % of the surface
+        Assert.True(ThinWallCorrection.ShapeIsGone(WithCube(14), WithCube(14), cube, 1));    // 11 %
+        Assert.False(ThinWallCorrection.ShapeIsGone(WithCube(6), WithCube(14), cube, 1));   // only the first, cheap question says so
+
+        // the correction asks it: 9 mm, half of it 0.02 mm thick, which later rounds would only resolve into another shape
+        DMesh3 step = Box(0, 0, 0, 9, 9, 1);
+        foreach (int v in step.VertexIndices())
+        {
+            Vector3d p = step.GetVertex(v);
+            if (p.z > 0.5) step.SetVertex(v, new Vector3d(p.x, p.y, p.x < 4.5 ? 0.02 : 0.45));
+        }
+        Assert.Equal("not_resolved", ThinWallCorrection.Try(step, step, Judge(step, step), ["faces"])!.Reason);
+
+        // asked before each further round, and the answer ends it
+        DMesh3 plate = Box(0, 0, 0, 40, 40, 0.1);
+        int asked = 0;
+        Assert.NotNull(ThinWallCorrection.Thicken(plate, 0.4, () => false, _ => { asked++; return true; }));    // one round is enough: not asked
+        Assert.Equal(0, asked);
+        DMesh3 needsMore = NeedsTwoRounds();
+        Assert.NotNull(ThinWallCorrection.Thicken(needsMore, 0.4, () => false, _ => { asked++; return false; }));
+        Assert.InRange(asked, 1, 3);
+        asked = 0;
+        Assert.Null(ThinWallCorrection.Thicken(needsMore, 0.4, () => false, _ => { asked++; return true; }));
+        Assert.Equal(1, asked);
+    }
+
+    // a wedge with a thin edge, in few faces: a face takes the mean of its samples, so the first round leaves a part of it thin
+    private static DMesh3 NeedsTwoRounds()
+    {
+        DMesh3 m = Box(0, 0, 0, 40, 40, 1);
+        foreach (int v in m.VertexIndices())
+        {
+            Vector3d p = m.GetVertex(v);
+            if (p.z > 0.5) m.SetVertex(v, new Vector3d(p.x, p.y, p.x < 20 ? 0.02 : 0.6));
+        }
+        return m;
+    }
+
+    [Fact]
     public void ThinWallCorrection_UnitesWallsThatGrowIntoEachOther()
     {
         DMesh3 pair = Append(Box(0, 0, 0, 40, 40, 0.1), Box(0, 0, 0.2, 40, 40, 0.3));
