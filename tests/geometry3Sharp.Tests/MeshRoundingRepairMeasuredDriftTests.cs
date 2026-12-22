@@ -639,6 +639,45 @@ namespace geometry3Sharp.Tests
             Assert.True(anchors <= 1e-12 && back <= 1e-12, $"excess {anchors:R}, {back:R}");
         }
 
+        // a flat diagonal is flipped and one of its vertices raised by 0.4 of the bound: without parts the start triangles over both keep a
+        // distance above the bound, so the measurement is refused, says so, and leaves the records as they were
+        [Theory]
+        [InlineData(0, false)]
+        [InlineData(2, false)]
+        [InlineData(1 << 16, true)]
+        public void Script_PartsRunOut_AboveTheBound_IsRefusedAndReported(int parts, bool accepted)
+        {
+            const double bound = 0.06;
+            DMesh3 start = Grid(4);
+            bool inside(int v) => start.GetVertex(v).z == 1 && Math.Abs(start.GetVertex(v).x) < 0.9 && Math.Abs(start.GetVertex(v).y) < 0.9;
+            int e = start.EdgeIndices().First(k => {
+                Index2i v = start.GetEdgeV(k);
+                Vector3d d = start.GetVertex(v.a) - start.GetVertex(v.b);
+                return inside(v.a) && inside(v.b) && d.x != 0 && d.y != 0;
+            });
+            Index2i ab = start.GetEdgeV(e), cd = start.GetEdgeOpposingV(e);
+            int c = cd.a;
+            var script = new List<Edit> {
+                new Edit { Kind = Kind.Flip, A = ab.a, B = ab.b },
+                new Edit { Kind = Kind.Move, A = c, P = start.GetVertex(c) + 0.4 * bound * Vector3d.AxisZ }
+            };
+            MeshRoundingRepair repair(List<Edit> edits)
+            {
+                var r = new MeshRoundingRepair(new DMesh3(start)) {
+                    MaxDisplacement = bound / start.CachedBounds.DiagonalLength, SharedPositionsTouch = true, RemoveTinyComponents = false, Script = edits,
+                    MeasuredPartsPerRound = parts
+                };
+                r.Apply();
+                Assert.True(r.ScriptAccepted[0] && r.ScriptAccepted[1]);
+                return r;
+            }
+            MeshRoundingRepair unmeasured = repair(script), measured = repair(script.Append(Measure(c)).ToList());
+            Assert.Equal(accepted, measured.ScriptAccepted[2]);
+            Assert.Equal(accepted == false, measured.MeasuredDriftStopped);
+            if (accepted == false)
+                Assert.Equal(unmeasured.Records(), measured.Records());
+        }
+
         // a wide spike is removed: the corners of the triangle that is left are on the surface at the start, its inside is up to 0.13 away.
         // With hardly any parts the record has to keep the large bound, not the distance found at corners
         [Theory]
