@@ -720,5 +720,35 @@ namespace geometry3Sharp.Tests
             Assert.Equal(byHand.ResultStatus, retry.ResultStatus);
             if (byHand.Result != null) Assert.Equal("", Invariance.Difference(byHand.Result, retry.Result));
         }
+
+        // where the dense retry at the suggested cell runs instead of a sparse halving, that halving is tried for the emptiness proof
+        // alone (#3147). The box is 0.5 thin: an inset of 0.28 is proven to remove it at half the cell, not at the first
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void EmptyProvenAtHalfTheCell_RunsNoRetry(bool parallel)
+        {
+            var o = new MeshOffset(Box(), -0.28) { RelativeCellSize = 0.25, MaxRefinementNodes = 20000, UseParallel = parallel };
+            for (int twice = 0; twice < 2; ++twice) {
+                Assert.False(o.Compute());
+                Assert.Equal(MeshOffset.Status.Empty, o.ResultStatus);
+                Assert.False(o.RetriedAtSuggestedCell);
+                Assert.True(o.UsedSparseGrid);
+                Assert.Equal(0.5 * 0.25 * 0.28, o.UsedCellSize, 12);
+            }
+        }
+
+        // not proven at half the cell (a part is left, or nothing is decided): the retry runs at a quarter, as without the try
+        [Theory]
+        [InlineData(-0.235, true)]
+        [InlineData(-0.255, false)]
+        public void NotProvenAtHalfTheCell_TheRetryRunsAsBefore(double d, bool found)
+        {
+            var o = new MeshOffset(Box(), d) { RelativeCellSize = 0.25, MaxRefinementNodes = 20000 };
+            Assert.Equal(found, o.Compute());
+            Assert.Equal(found ? MeshOffset.Status.Success : MeshOffset.Status.NotResolved, o.ResultStatus);
+            Assert.True(o.RetriedAtSuggestedCell);
+            Assert.Equal(0.25 * 0.25 * -d, o.UsedCellSize, 12);
+        }
     }
 }

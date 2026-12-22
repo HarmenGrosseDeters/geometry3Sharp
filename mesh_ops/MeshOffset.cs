@@ -63,7 +63,7 @@ namespace gs
     /// from the distances at the grid nodes (an inset removes the part if no node of the input is as far from its surface as the inset less
     /// 0.866 cells). If a part thinner than about a cell may be left between the nodes (#1597) and nothing was found, the cell is
     /// halved up to MaxCellRefinements times (default 2, within MaxGridNodes and MaxRefinementNodes for the dense grid, which bound the work; a halving beyond them runs on the sparse grid only where the retry below does not run (#2625): the case returned Empty before, and nothing else runs more than
-    /// the first grid; only the all-empty case is refined: a thin part lost next to a thick one found stays Success), and if it is still not decided, one grid at a quarter of the last cell runs if it fits MaxGridNodes (RetryAtSuggestedCell; MaxRefinementNodes does not apply to it, so up to MaxGridNodes nodes, about 1.1 GB at the default); only if that cannot decide either, or does not fit, the status is NotResolved with a SuggestedCellSize, which does not prove that the part is gone.
+    /// the first grid; only the all-empty case is refined: a thin part lost next to a thick one found stays Success), where the retry below runs instead of a sparse halving, that halving is tried first for an emptiness proof alone (no mesh is taken from it; #3147); and if it is still not decided, one grid at a quarter of the last cell runs if it fits MaxGridNodes (RetryAtSuggestedCell; MaxRefinementNodes does not apply to it, so up to MaxGridNodes nodes, about 1.1 GB at the default); only if that cannot decide either, or does not fit, the status is NotResolved with a SuggestedCellSize, which does not prove that the part is gone.
     /// Usage: set the fields, call Compute(), read Result and the reports. Compute() can be called again after changes.
     /// </summary>
     public partial class MeshOffset
@@ -519,6 +519,21 @@ namespace gs
             };
             bool halvingFailed = false, halvingRefused = false;     // halvingRefused: a halving was not run for the limits (RefinementLimited, also after a retry that does not fit)
             double emptyDenseCount = 0; bool emptyUseSparse = false; long emptyStored = 0;     // the grid that found nothing, for the decision on the next one
+            // is the inset proven to leave nothing on the sparse grid of cell hh (every cell pruned, or NodesExcludeAPart on its nodes)? The proof
+            // only: no mesh is taken from this grid, so whatever it cannot prove goes on as without it (#3147)
+            Func<double, long, bool> SparseProvesEmpty = (hh, storedLimit) => {
+                double mg = Math.Max(d, 0) + 2 * hh;
+                Vector3d o = s * box0.Min - refPt - mg * Vector3d.One - hh * GridShifts[gridAttempt];
+                Vector3d fr = s * box0.Max - refPt + mg * Vector3d.One;
+                double a = Math.Ceiling((fr.x - o.x) / hh) + 1, b = Math.Ceiling((fr.y - o.y) / hh) + 1, c = Math.Ceiling((fr.z - o.z) / hh) + 1;
+                if (!(Math.Max(a, Math.Max(b, c)) <= SparseMaxAxis))
+                    return false;
+                SparseBand band = build_sparse_band(tree, d, hh, o, (int)a, (int)b, (int)c, ad + 2 * hh, storedLimit);
+                if (band.Cancelled || band.TooLarge || !NodesExcludeAPart(band.NothingKept ? 0 : band.MaxInsideU, ad, hh))
+                    return false;
+                UsedSparseGrid = true; SparseStoredNodes = band.Stored;
+                return true;
+            };
             // after a grid that found nothing and cannot be excluded as empty: another grid (true; h, retry state and nextSparse set), or the final status (false, set by fail)
             Func<bool, bool> decide = (allowHalving) => {
                 // the next grid: dense where it fits the limits, else the sparse grid (stored nodes about 4 times as many per halving) within the refinement limits
@@ -536,6 +551,17 @@ namespace gs
                     UsedCellSize = h * sInv;
                     if (CancelF()) { fail(Status.Cancelled); return false; }
                     return true;
+                }
+                // where the retry runs instead of a sparse halving, that halving is tried for an emptiness proof alone: a quarter of the retry's
+                // nodes, and the meshes stay those of the retry
+                if (allowHalving && refinements < MaxCellRefinements && withinLimits && !denseNextFits && masterRetry && d < 0) {
+                    if (SparseProvesEmpty(0.5 * h, halvingLimit)) {
+                        ++refinements;
+                        UsedCellSize = 0.5 * h * sInv;
+                        fail(Status.Empty);
+                        return false;
+                    }
+                    if (CancelF()) { fail(Status.Cancelled); return false; }
                 }
                 bool retryDense = GridFits(0.25 * h);
                 if (RetryAtSuggestedCell && !retriedAtSuggested && (retryDense || !(emptyUseSparse && emptyStored * 4 > retryCap))) {
