@@ -60,7 +60,7 @@ namespace gs
         /// the wrap and 2-3 times as many bubble components appear on noisy data
         /// </summary>
         public double HoleFactor = 1.5;
-        /// <summary> components with less than this fraction of the area of the largest are removed (and reported) </summary>
+        /// <summary> components with less than this fraction of the area of the largest are removed (and reported); a surface with no point near it is not built at all, see ComponentsRemoved </summary>
         public double MinComponentAreaFraction = 0.05;
         /// <summary>
         /// stop (GridTooLarge) if the grid has more nodes. The value of every node of the grid is remembered in a dense array of 8 bytes per
@@ -87,11 +87,15 @@ namespace gs
         public PointCloudNormals NormalsStage;
         public double Spacing, UsedCubeSize;
         public long GridNodes;
-        /// <summary> evaluations of the winding number (the narrow band; marching cubes asks for a node up to 4 times, the evaluations are remembered). Approximate: two threads may evaluate the same node, so it differs a little from run to run (the mesh does not) </summary>
+        /// <summary> evaluations of the winding number (near the points and along the surface, #3412; marching cubes asks for a node up to 4 times, the evaluations are remembered). Approximate: two threads may evaluate the same node, so it differs a little from run to run (the mesh does not) </summary>
         public long BandNodes;
         /// <summary> the fraction of the points farther than CoverFactor local spacings from the result </summary>
         public double UncoveredFraction;
-        /// <summary> small components removed. A bubble of the field that no point is near is not built at all, and not counted (#3412) </summary>
+        /// <summary>
+        /// small components removed. A surface of the field that no point is near (and that does not reach the first cell layer in x) is not
+        /// built at all and not counted, whatever its size and whatever MinComponentAreaFraction; a cloud that was NotClean only because of
+        /// such a surface is a Success (#3412)
+        /// </summary>
         public int ComponentsRemoved;
         /// <summary> removed area as a fraction of the area before the cleanup </summary>
         public double RemovedAreaFraction;
@@ -351,6 +355,11 @@ namespace gs
                         for (int dx = -1; dx <= 1; ++dx)
                             visit(x + dx, y + dy, z + dz);
             }
+
+            // the first cell layer in x too: with outliers the surface can leave the grid, and then a row does not start outside
+            for (int z = 0; z < nz; ++z)
+                for (int y = 0; y < ny; ++y)
+                    visit(0, y, z);
 
             while (frontier.Count > 0) {
                 List<Vector3i> cells = frontier;

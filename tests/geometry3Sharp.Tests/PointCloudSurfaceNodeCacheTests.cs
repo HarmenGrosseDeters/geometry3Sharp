@@ -96,6 +96,27 @@ namespace geometry3Sharp.Tests
             Assert.True(near.LatticeEvaluations < near.LatticeNodes / 2);
         }
 
+        // outliers near the edge of the grid: the surface leaves the grid there, so the first node of a row can be inside. Every triangle is
+        // one of the full evaluation (what is missing are surfaces that no point is near), and most nodes are still not evaluated (#3412)
+        [Theory]
+        [InlineData(7)]
+        [InlineData(8)]
+        public void CloudWithOutliers_HasOnlyTrianglesOfTheFullEvaluation(int seed)
+        {
+            var rng = new Random(seed);
+            List<Vector3d> pts = Sphere(500);
+            for (int i = 0; i < 20; ++i)
+                pts.Add(2 * new Vector3d(2 * rng.NextDouble() - 1, 2 * rng.NextDouble() - 1, 2 * rng.NextDouble() - 1));
+            var near = new PointCloudSurface(pts) { CubeSize = 0.08, MinComponentAreaFraction = 0 };
+            near.Compute();
+            var all = new PointCloudSurface(pts) { CubeSize = 0.08, MinComponentAreaFraction = 0, DenseNodeLimit = 0 };
+            all.Compute();
+            var full = new HashSet<string>(Triangles(all.Result));
+            Assert.True(Triangles(near.Result).TrueForAll(full.Contains), "a triangle that the full evaluation does not have");
+            Assert.True(near.Result.TriangleCount > 0.9 * all.Result.TriangleCount);
+            Assert.True(near.LatticeEvaluations < near.LatticeNodes / 2, near.LatticeEvaluations + " evaluations for " + near.LatticeNodes + " nodes");
+        }
+
         static List<string> Triangles(DMesh3 m)
         {
             var list = new List<string>();
