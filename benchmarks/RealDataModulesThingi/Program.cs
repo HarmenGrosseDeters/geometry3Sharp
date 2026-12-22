@@ -114,7 +114,7 @@ static partial class Program
         // certified enclosure (ExactMeshGeodesicDistance, internal): small models only (its windows are exact and many)
         if (mesh.TriangleCount <= 20000) {
             sw.Restart();
-            var ex = new ExactMeshGeodesicDistance(mesh) { MaxWindows = 3_000_000 };
+            var ex = new ExactMeshGeodesicDistance(mesh) { MaxWindows = 20_000_000 };
             var er = ex.Compute(new[] { s });
             row["exact_ms"] = sw.ElapsedMilliseconds; row["exact_status"] = er.ToString(); row["exact_windows"] = ex.Windows;
             if (er == ExactMeshGeodesicDistance.Result.Ok) {
@@ -139,7 +139,7 @@ static partial class Program
                 if (bad > 0) Defect("exact_reach_mismatch", bad);
                 if (nonmono > 0) Defect("exact_enclosure_inconsistent", nonmono);
                 if (outsideEnc > 0) Defect("poly_outside_exact_enclosure", outsideEnc);
-                var ex2 = new ExactMeshGeodesicDistance(mesh) { MaxWindows = 3_000_000 };
+                var ex2 = new ExactMeshGeodesicDistance(mesh) { MaxWindows = 20_000_000 };
                 if (ex2.Compute(new[] { t }) == ExactMeshGeodesicDistance.Result.Ok) {
                     // symmetry: the enclosures of s -> t and t -> s both hold the one distance
                     double l1 = ex.Lower[t], u1 = ex.Upper[t], l2 = ex2.Lower[s], u2 = ex2.Upper[s];
