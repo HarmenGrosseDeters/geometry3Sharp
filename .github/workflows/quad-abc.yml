@@ -1,6 +1,6 @@
 name: QuadRemesher on ABC CAD models
 
-# QuadRemesher (tool "ours", options from cases/quad_ours_env.txt of the ref, as quad-reference.yml) on a seeded sample of ABC models (Koch et al., CVPR 2019,
+# QuadRemesher (tool "ours", options from cases/quad_ours_env.txt of the ref; no fold or distance check) on a seeded sample of ABC models (Koch et al., CVPR 2019,
 # CAD models from public Onshape documents: many creases; issue #2535, PR #2792 crease ladder). Manual only (workflow_dispatch, no schedule). Proposed
 # 2026-12-14 as an owner item (a new workflow). ABC data policy (owner 2026-11-16, as abc-chained.yml and remesh-abc.yml): run-time fetching only: the chunk is
 # downloaded on a GitHub-hosted runner, a seeded sample is extracted, welded and filtered (abc_chained.py prepare keeps the clean ones), and neither a model
