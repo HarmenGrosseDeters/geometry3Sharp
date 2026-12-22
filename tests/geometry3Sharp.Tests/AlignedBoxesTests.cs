@@ -102,6 +102,50 @@ namespace geometry3Sharp.Tests
                     Assert.Equal(With(false, () => Rounding(m, touch)), With(true, () => Rounding(m, touch)));
         }
 
+        // two crossing cylinders in one mesh: it intersects itself, and with hubs the fans of one cross those of the other
+        static DMesh3 Crossing(int slices)
+        {
+            DMesh3 m = TiltedFanSelfJoinTests.Cylinder(slices, 37), b = new DMesh3(m);
+            var q = new Quaterniond(new Vector3d(3, -1, 1).Normalized, 50);
+            foreach (int v in b.VertexIndices())
+                b.SetVertex(v, q * (b.GetVertex(v) - new Vector3d(1, 2, 3)) + new Vector3d(2, 1, 2));
+            MeshEditor.Append(m, b);
+            return m;
+        }
+
+        [Fact]
+        public void CrossingFans_SamePairsAsWorldBoxes()
+        {
+            DMesh3 m = Crossing(150);
+            List<long> pairs = With(false, () => ArrangementPairs(m));
+            Assert.True(pairs.Count > 200, $"{pairs.Count} pairs");
+            Assert.Equal(pairs, With(true, () => ArrangementPairs(m)));
+            Assert.Equal(With(false, () => MeshRepairMetrics.SelfIntersectionPairs(m)), With(true, () => MeshRepairMetrics.SelfIntersectionPairs(m)));
+            Assert.Equal(With(false, () => Rounding(m, true)), With(true, () => Rounding(m, true)));
+        }
+
+        [Theory]
+        [InlineData(50, ExactMeshBoolean.Operations.Difference)]        // (no vertex of degree 64: the plain join)
+        [InlineData(50, ExactMeshBoolean.Operations.Intersection)]
+        [InlineData(150, ExactMeshBoolean.Operations.Difference)]       // (the join with hubs)
+        [InlineData(150, ExactMeshBoolean.Operations.Intersection)]
+        public void CulledTriangles_SameResultAsWorldBoxes(int slices, ExactMeshBoolean.Operations operation)
+        {
+            // the other solid covers one end only: the triangles far from it are culled, so the boxes are of a part of the mesh
+            // (a Difference culls the triangles of the second mesh outside the first)
+            DMesh3 a = Crossing(slices), b = TiltedFanSelfJoinTests.Cylinder(40, 90, 12);
+            if (operation == ExactMeshBoolean.Operations.Difference)
+                (a, b) = (b, a);
+            Func<string> run = () => {
+                var op = new ExactMeshBoolean(new DMesh3(a), new DMesh3(b), operation);
+                op.Compute();
+                Assert.Equal(ExactMeshBoolean.BooleanStatus.Success, op.Status);
+                Assert.True(op.Arrangement.CulledCount > 0);
+                return RoundingDirtyTreeTests.Print(op.Result);
+            };
+            Assert.Equal(With(false, run), With(true, run));
+        }
+
         [Fact]
         public void ContactsThatOnlyTouch_AreFound()
         {

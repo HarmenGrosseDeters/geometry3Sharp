@@ -42,7 +42,7 @@ namespace g3
         // tests: off, and always on (also for small or tight meshes); thread-local, so parallel test classes do not interfere
         [ThreadStatic] internal static bool DisableOnThisThread;
         [ThreadStatic] internal static bool ForceOnThisThread;
-        // tests: how often TryBuild gave boxes on this thread
+        // tests and the benchmark BooleanComparison: how often TryBuild gave boxes on this thread
         [ThreadStatic] internal static long Activations;
 
         /// <summary> the boxes of the triangles in a frame aligned to them, or null where the given boxes should be used </summary>

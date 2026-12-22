@@ -1,6 +1,7 @@
 // run-labels <A> <B> <op> <out>: the boolean with PreserveTriangleGroups and TrackFaceProvenance (A is group 1, B group 2) next to the same
 // boolean without them, for the label check of #2709 (coplanar same-orientation overlap labels after SafeRounding). One JSON line:
 //   geom_identical   the grouped result equals the plain result bit for bit (informational: PreserveTriangleGroups keeps group boundaries in the planar simplification, so it is false by design on many pairs; the check is geom_hash across the two libraries)
+//   aligned_boxes    how many pair searches of the grouped boolean used boxes aligned to the mesh (#2230)
 //   geom_hash        order independent hash of the result's triangles (positions only); label_hash adds the group of each triangle
 //   area_g1/area_g2  area of the triangles per group; prov_mesh0/1 the triangles whose provenance names input A / B
 //   canary_*         the scene of #2709 (three boxes, decimal coordinates, a coplanar same-orientation overlap of boxes 2 and 3):
@@ -113,10 +114,12 @@ static class LabelRun
         }
         var plain = Program.Configure(new ExactMeshBoolean(a, b, ops[op]) { AllowOpenMeshes = true });
         bool okPlain = plain.Compute();
+        long aligned = ExactMeshAlignedBoxes.Activations;
         var sw = System.Diagnostics.Stopwatch.StartNew();
         var grouped = Program.Configure(new ExactMeshBoolean(Grouped(a, 1), Grouped(b, 2), ops[op]) { AllowOpenMeshes = true, PreserveTriangleGroups = true, TrackFaceProvenance = true });
         bool ok = grouped.Compute();
         r["ms"] = sw.ElapsedMilliseconds;
+        r["aligned_boxes"] = ExactMeshAlignedBoxes.Activations - aligned;
         r["ok"] = ok;
         r["plain_ok"] = okPlain;
         if (!ok) r["error"] = grouped.Error;
