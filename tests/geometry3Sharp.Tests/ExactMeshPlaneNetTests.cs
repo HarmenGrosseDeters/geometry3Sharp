@@ -8,7 +8,7 @@ using gs;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// <see cref="ExactMeshPlaneNet"/> (one net triangulation per axis-parallel plane of a cycle) and its use in <see cref="ExactMeshSweptVolume.MergePlanes"/>:
+    /// <see cref="ExactMeshPlaneNet"/> (one net triangulation per plane of a cycle that is normal to an axis or along one) and its use in <see cref="ExactMeshSweptVolume.MergePlanes"/>:
     /// the winding number of the cycle off the planes stays, and the sweep has the same solid with less work.
     /// </summary>
     public class ExactMeshPlaneNetTests
@@ -125,6 +125,115 @@ namespace geometry3Sharp.Tests
                 most = Math.Max(most, Math.Abs(w));
             }
             Assert.True(most > 1.5, "the case must have overlaps");
+        }
+
+        /// <summary>
+        /// stacks of pyramids over parallelograms in a slanted plane along an axis: the same, with the given vertices only.
+        /// If edges cross between the lines that hold the vertices, the plane keeps its triangles
+        /// </summary>
+        [Theory]
+        [InlineData(0, 0.5, false)]
+        [InlineData(1, 0.5, false)]
+        [InlineData(2, 0.5, false)]
+        [InlineData(0, 3.0, false)]
+        [InlineData(1, 3.0, false)]
+        [InlineData(2, 3.0, false)]
+        [InlineData(2, 0.5, true)]
+        public void Apply_SlantedPlaneAlongAnAxis(int axis, double slope, bool crossing)
+        {
+            var rand = new Random(5 + axis);
+            var cycle = new DMesh3();
+            // (h off the plane, u across the axis, v along it)
+            Func<double, double, double, Vector3d> at = (h, u, v) => {
+                Vector3d p = Vector3d.Zero;
+                p[axis] = v; p[(axis + 1) % 3] = u - slope * h; p[(axis + 2) % 3] = slope * u + h;
+                return p;
+            };
+            Action<Vector3d, Vector3d, Vector3d> add = (a, b, c) => cycle.AppendTriangle(cycle.AppendVertex(a), cycle.AppendVertex(b), cycle.AppendVertex(c));
+            for (int i = 0; i < 16; ++i) {
+                double v0 = rand.NextDouble(), v1 = v0 + 0.1 + rand.NextDouble();
+                bool turn = i % 5 == 0;
+                // (parallel cross edges, or one that crosses the others)
+                var corners = new List<Vector3d>() { at(0, 0, v0), at(0, 1, v0 + 0.25), at(0, 1, v1 + 0.25 + (crossing && i == 3 ? 3 : 0)), at(0, 0, v1) };
+                if (turn) corners.Reverse();
+                Vector3d d = at(i % 2 == 0 ? 0.5 : -0.5, 0.5, 0.5);
+                for (int k = 2; k < corners.Count; ++k) add(corners[0], corners[k - 1], corners[k]);
+                for (int k = 0; k < corners.Count; ++k) add(corners[(k + 1) % corners.Count], corners[k], d);
+            }
+            Assert.True(ExactMeshBoolean.IsWindingClosed(cycle));
+            var net = new ExactMeshPlaneNet();
+            DMesh3 r = net.Apply(cycle);
+            Assert.Equal(1, net.Planes);
+            if (crossing) {
+                Assert.Equal(1, net.PlanesFailed);
+                Assert.Same(cycle, r);
+                return;
+            }
+            Assert.Equal(1, net.PlanesReplaced);
+            Assert.Equal(0, net.PlanesFailed);
+            Assert.True(ExactMeshBoolean.IsWindingClosed(r));
+            Assert.DoesNotContain(true, net.AddedVertices);
+            var given = new HashSet<Vector3d>(cycle.Vertices());
+            Assert.All(r.Vertices(), v => Assert.Contains(v, given));
+            double most = 0;
+            foreach (Vector3d x in Probes(cycle.GetBounds(), 300)) {
+                if (Math.Abs(slope * x[(axis + 1) % 3] - x[(axis + 2) % 3]) < 1e-3) continue;
+                double w = Winding(cycle, x);
+                Assert.True(Math.Abs(Winding(r, x) - w) < 1e-6, $"{x}: {Winding(r, x)} and {w}");
+                most = Math.Max(most, Math.Abs(w));
+            }
+            Assert.True(most > 1.5, "the case must have overlaps");
+        }
+
+        /// <summary> a comb whose front and back are slanted walls along z, moved along its teeth: the nested walls of the teeth are merged </summary>
+        [Fact]
+        public void Sweep_SlantedWallsAlongTheWay_AreMerged()
+        {
+            const int teeth = 12;
+            var profile = new List<Vector2d>() { new Vector2d(0, 0) };
+            for (int i = 0; i < teeth; ++i) {
+                profile.Add(new Vector2d(1, 2 * i));
+                profile.Add(new Vector2d(1, 2 * i + 1));
+                if (i + 1 == teeth) break;
+                profile.Add(new Vector2d(0.25, 2 * i + 1));
+                profile.Add(new Vector2d(0.25, 2 * i + 2));
+            }
+            profile.Add(new Vector2d(0, 2 * teeth - 1));
+            var gpg = new TriangulatedPolygonGenerator() { Polygon = new GeneralPolygon2d(new Polygon2d(profile)) };
+            DMesh3 flat = gpg.Generate().MakeDMesh();
+            var tool = new DMesh3();
+            int n = flat.MaxVertexID;
+            foreach (double w in new[] { 0.0, 1.0 })
+                foreach (int v in flat.VertexIndices()) {
+                    Vector3d p = flat.GetVertex(v);
+                    tool.AppendVertex(new Vector3d(p.x - 0.5 * w, 0.5 * p.x + w, p.y));
+                }
+            foreach (Index3i t in flat.Triangles()) {
+                tool.AppendTriangle(t.a, t.b, t.c);
+                tool.AppendTriangle(t.a + n, t.c + n, t.b + n);
+            }
+            foreach (int e in flat.BoundaryEdgeIndices()) {
+                Index2i ev = flat.GetOrientedBoundaryEdgeV(e);
+                tool.AppendTriangle(ev.b, ev.a, ev.a + n);
+                tool.AppendTriangle(ev.b, ev.a + n, ev.b + n);
+            }
+            Assert.True(tool.IsClosed());
+            if (Volume(tool) < 0) tool.ReverseOrientation();
+            var path = new[] { Vector3d.Zero, new Vector3d(0, 0, 30), new Vector3d(1.5, 0, 30), new Vector3d(1.5, 0, 0) };
+            var ops = new List<ExactMeshBoolean>();
+            var plain = new ExactMeshSweptVolume(tool, path) { BooleanCreatedHook = b => { lock (ops) ops.Add(b); } };
+            Assert.True(plain.Compute(), plain.Error);
+            long before = ops.Sum(b => b.Counts["points"]);
+            ops.Clear();
+            var op = new ExactMeshSweptVolume(tool, path) { MergePlanes = true, BooleanCreatedHook = b => { lock (ops) ops.Add(b); } };
+            Assert.True(op.Compute(), op.Error);
+            long points = ops.Sum(b => b.Counts["points"]);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(op.Result));
+            Assert.True(2 * points < before, $"{points} points, {before} without the merge");
+            Assert.Equal(0, op.LastPlaneNet.PlanesFailed);
+            Assert.Equal(Volume(plain.Result), Volume(op.Result), 9);
+            foreach (Vector3d x in Probes(plain.Result.GetBounds(), 300))
+                Assert.True(Math.Abs(Winding(plain.Result, x) - Winding(op.Result, x)) < 1e-6, x.ToString());
         }
 
         [Fact]

@@ -90,7 +90,7 @@ namespace g3
         /// <summary> Test seam invoked with each <see cref="ExactMeshBoolean"/> instance before <c>Compute()</c> runs. </summary>
         internal Action<ExactMeshBoolean> BooleanCreatedHook;
         /// <summary>
-        /// Replace the overlapping coplanar walls and caps of a sweep along the axes by one triangulation per plane before the union (<see cref="ExactMeshPlaneNet"/>).
+        /// Replace the overlapping coplanar walls and caps of a sweep along the axes by one triangulation per plane (normal to an axis or along one) before the union (<see cref="ExactMeshPlaneNet"/>).
         /// The same solid with other triangles. Off with TrackSegmentGroups, whose groups need the walls apart
         /// </summary>
         internal bool MergePlanes = false;
