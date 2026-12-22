@@ -44,7 +44,7 @@ def run(a):
                 r = got[0] if p.returncode == 0 and got else {"error": "process failed: " + re.sub(r"/\S+", "<path>", p.stderr or "")[-200:]}
             except subprocess.TimeoutExpired:
                 r = {"error": "timeout"}
-            r.update({"id": c["id"], "arm": name, "wall_s": round(time.time() - t0, 1)})
+            r.update({"id": c["id"], "arm": name, "timeout_s": a.timeout, "wall_s": round(time.time() - t0, 1)})
             with open(a.out, "a") as f:
                 f.write(json.dumps(r) + "\n")
             print("row| " + json.dumps(r), flush=True)
@@ -55,7 +55,12 @@ def filled(row):
         return []
     return [s for s in row.get("shells", []) if s["cls"] in STORED_HOLLOW and s["filled"]]
 
+def timeouts_apart(rows):
+    """a repair stopped by its own time limit reports a refusal (ok false): it is a row without answer, not a refusal"""
+    return [dict(r, error="timeout in the repair") if r.get("ok") is False and r.get("repair_s", 0) >= r.get("timeout_s", 120) else r for r in rows]
+
 def summary(rows):
+    rows = timeouts_apart(rows)
     out = []
     arms = list(dict.fromkeys(r["arm"] for r in rows))
     by = {(r["id"], r["arm"]): r for r in rows}
@@ -71,7 +76,7 @@ def summary(rows):
         rs = [r for r in rows if r["arm"] == arm and r["id"] not in CANARIES]
         errors = [r for r in rs if "error" in r]
         with_inner = [r for r in rs if r.get("inner")]
-        judged = [r for r in rs if "ok" in r]
+        judged = [r for r in rs if "ok" in r and "error" not in r]
         out.append(f"\n## {arm}: {len(rs)} models, {len(with_inner)} with inner shells, {len(judged)} repaired and judged, {len(errors)} without answer")
         out.append(f"success {sum(r['ok'] for r in judged)}, refused {sum(not r['ok'] for r in judged)}, shells not judged {dict(sum((collections.Counter(r.get('unjudged', {})) for r in rs), collections.Counter()))}")
         shells = collections.defaultdict(lambda: [0, 0, 0, 0])
@@ -89,9 +94,11 @@ def summary(rows):
             f = filled(r)
             out.append(f"  {r['id']}: {len(f)} shell(s), largest diagonal {max(s['boxRel'] for s in f):.3g} of the model, volume {max(s['volRel'] for s in f):.3g} of the shell around it")
         if arm != "master":
-            lost = [k for (k, n), r in by.items() if n == arm and by.get((k, "master"), {}).get("ok") and not r.get("ok") and k not in CANARIES]
+            lost = [k for (k, n), r in by.items() if n == arm and by.get((k, "master"), {}).get("ok") and r.get("ok") is False and "error" not in r and k not in CANARIES]
+            slow = [k for (k, n), r in by.items() if n == arm and by.get((k, "master"), {}).get("ok") and "error" in r and k not in CANARIES]
             more = [k for (k, n), r in by.items() if n == arm and r.get("ok") and len(filled(r)) > len(filled(by.get((k, "master"), {}))) and by.get((k, "master"), {}).get("ok")]
             out.append(f"success on master, not here: {len(lost)} {sorted(lost, key=int)[:30]}")
+            out.append(f"success on master, no answer here (timeout or error): {len(slow)} {sorted(slow, key=int)[:30]}")
             out.append(f"fills more than master: {len(more)} {sorted(more, key=int)[:30]}")
     return "\n".join(out)
 
