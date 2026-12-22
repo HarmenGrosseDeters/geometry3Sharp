@@ -18,7 +18,7 @@ static partial class Program
     // most 1 % of the diagonal. The safe configuration runs twice (same bits). Time over the budget: refused (not a defect).
     static void Remesh(DMesh3 mesh, double diag, ulong seed)
     {
-        // MEASUREMENT BRANCH ONLY: GuardedRemesh with the guard of master ("old") and with checked passes ("new"), same process, order by the seed
+        // MEASUREMENT BRANCH ONLY: our remesher at its final settings, CGAL and MMG on the same machine, one judge
         if (MeshRobustRepair.NotCleanReason(mesh, true) != "") { refused = "input not clean"; skipped = true; return; }
         double target = Math.Max(MeanEdge(mesh), diag / 120);
         var comp = new MeshConnectedComponents(mesh); comp.FindConnectedT();
@@ -53,23 +53,34 @@ static partial class Program
             points.Add(m); isWall.Add(wall);
         }
         row["walls"] = isWall.Count(w => w); row["gaps"] = isWall.Count(w => !w);
-        foreach (bool useNew in (seed & 1) == 0 ? new[] { false, true } : new[] { true, false }) {
-            string pre = useNew ? "new_" : "old_";
-            var res = new DMesh3(mesh);
-            SetGroups(res);
-            var deadline = Deadline(budgetS);
-            Func<DMesh3, Remesher> make = m => {
-                var r = new Remesher(m) { SmoothSpeedT = 0.5, SeparateSweeps = useNew };
-                r.SetProjectionTarget(MeshProjectionTarget.Auto(mesh));
-                MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);
-                r.SetTargetEdgeLength(target);
-                return r;
-            };
-            var sw = Stopwatch.StartNew(); long first = 0; int runs = 0;
-            Action<Remesher> run = r => { runs++; for (int k = 0; k < (useNew ? 7 : 10); ++k) r.BasicRemeshPass(); if (first == 0) first = sw.ElapsedMilliseconds; };
-            var st = GuardedRemesh.Run(res, make, run, 0, GuardedRemesh.DefaultMaxRerunWork, out long work);
-            row[pre + "ms"] = sw.ElapsedMilliseconds; row[pre + "first_ms"] = first; row[pre + "runs"] = runs;
-            row[pre + "status"] = st.ToString(); row[pre + "work"] = work; row[pre + "tris"] = res.TriangleCount;
+        string dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "rmref_" + Guid.NewGuid().ToString("N"));
+        System.IO.Directory.CreateDirectory(dir);
+        try {
+        string python = RemeshTools();
+        ToolCanary(python, dir);
+        WarmUp();
+        string inFile = System.IO.Path.Combine(dir, "in.off");
+        WriteOff(mesh, inFile);
+        // all arms one after another in this process's time, order by the seed; ours at the final settings (checked passes, separate sweeps, 7 passes)
+        var arms = new[] { "ours_", "cgal_", "cgal7_", "mmg_" };
+        for (int arm = 0; arm < arms.Length; ++arm) {
+            string pre = arms[(arm + (int)(seed % 4)) % 4];
+            DMesh3 res;
+            if (pre == "ours_") {
+                res = new DMesh3(mesh);
+                var sw = Stopwatch.StartNew();
+                var st = GuardedRemesh.Run(res, Recipe(mesh, target), r => { for (int k = 0; k < 7; ++k) r.BasicRemeshPass(); }, 0, GuardedRemesh.DefaultMaxRerunWork, out long work);
+                row[pre + "ms"] = sw.ElapsedMilliseconds; row[pre + "status"] = st.ToString(); row[pre + "work"] = work;
+            } else {
+                string outFile = System.IO.Path.Combine(dir, pre + "out.off");
+                long ms = RunTool(python, pre == "mmg_" ? "mmg" : "cgal", inFile, outFile, target, pre == "cgal7_" ? 7 : 10, 250, out string error);
+                row[pre + "ms"] = ms; row[pre + "status"] = error;
+                if (error != "ok") { row[pre + "not_clean"] = "no result: " + error; continue; }
+                res = ReadOff(outFile, out int rejected);
+                row[pre + "rejected"] = rejected;
+                if (rejected > 0) { row[pre + "not_clean"] = "not manifold"; continue; }
+            }
+            row[pre + "tris"] = res.TriangleCount;
             row[pre + "not_clean"] = Head(MeshRobustRepair.NotCleanReason(res, true));
             var hd = new MeshHausdorffDistance(mesh, res) { Tolerance = 0.02 * target }; hd.Compute();
             row[pre + "dist"] = hd.UpperBound / target;
@@ -104,8 +115,99 @@ static partial class Program
             string depths = Depths(res, out double[] volAt);
             row[pre + "depths"] = depths; row[pre + "depth_changed"] = depths != depthsIn;
             row[pre + "depth_vol_dev"] = volAt.Length == volIn.Length ? Enumerable.Range(0, volAt.Length).Max(i => Math.Abs(volAt[i] - volIn[i]) / Math.Max(1e-300, volIn.Sum())) : 1.0;
-            row[pre + "moved_parts"] = string.Join(" ", MovedParts(mesh, tree, triPart, res));
+            var angles = res.TriangleIndices().Select(t => { Vector3d A = res.GetTriVertex(t, 0), B = res.GetTriVertex(t, 1), C = res.GetTriVertex(t, 2); return Math.Min(Vector3d.AngleD((B - A).Normalized, (C - A).Normalized), Math.Min(Vector3d.AngleD((A - B).Normalized, (C - B).Normalized), Vector3d.AngleD((A - C).Normalized, (B - C).Normalized))); }).OrderBy(g => g).ToArray();
+            row[pre + "angle_med"] = angles[angles.Length / 2]; row[pre + "angle_p01"] = angles[angles.Length / 100];
         }
+        } finally { System.IO.Directory.Delete(dir, true); }
+    }
+
+    static Func<DMesh3, Remesher> Recipe(DMesh3 input, double target) => m => {
+        var r = new Remesher(m) { SmoothSpeedT = 0.5, SeparateSweeps = true };
+        r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
+        MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);
+        r.SetTargetEdgeLength(target);
+        return r;
+    };
+
+    static DMesh3 TestBox() { var g = new GridBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(1, 2, 3)), EdgeVertices = 5 }; g.Generate(); DMesh3 b = g.MakeDMesh(); new MergeCoincidentEdges(b).Apply(); return b; }
+
+    // the tools run as compiled code from the start: our first call must not pay for the JIT
+    static void WarmUp()
+    {
+        for (int k = 0; k < 4; ++k) {
+            DMesh3 b = TestBox();
+            GuardedRemesh.Run(b, Recipe(TestBox(), 0.2), r => { if (k > 1) r.PreventSelfIntersections = true; for (int q = 0; q < 7; ++q) r.BasicRemeshPass(); }, 0, GuardedRemesh.DefaultMaxRerunWork, out long _);
+        }
+    }
+
+    // a box remeshed by each tool must come back clean, with its volume and with edges near the target: else the tool or the exchange of the files is broken
+    static void ToolCanary(string python, string dir)
+    {
+        string inFile = System.IO.Path.Combine(dir, "canary.off"), outFile = System.IO.Path.Combine(dir, "canary_out.off");
+        WriteOff(TestBox(), inFile);
+        foreach (string tool in new[] { "cgal", "mmg" }) {
+            RunTool(python, tool, inFile, outFile, 0.3, 10, 60, out string error);
+            if (error != "ok") throw new Exception($"canary: {tool} {error}");
+            DMesh3 m = ReadOff(outFile, out int rejected);
+            double v = MeshMeasurements.VolumeArea(m, m.TriangleIndices(), m.GetVertex).x, mean = MeanEdge(m);
+            if (rejected > 0 || MeshRobustRepair.NotCleanReason(m, true) != "" || Math.Abs(v - 48) > 0.01 || mean < 0.18 || mean > 0.45) throw new Exception($"canary: {tool} volume {v} mean edge {mean}");
+        }
+        row["canary_tools"] = "ok";
+    }
+
+    // REMESH_PYTHON, or a virtual environment made by the first case of the job with the pinned packages
+    static string RemeshTools()
+    {
+        string python = Environment.GetEnvironmentVariable("REMESH_PYTHON");
+        if (!string.IsNullOrEmpty(python)) return python;
+        string env = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "remesh_tools_env"), done = System.IO.Path.Combine(env, "installed");
+        python = System.IO.Path.Combine(env, "bin", "python");
+        if (!System.IO.File.Exists(done)) {
+            void sh(string exe, string args) { using var p = Process.Start(new ProcessStartInfo(exe, args) { RedirectStandardOutput = true }); p.StandardOutput.ReadToEnd(); p.WaitForExit(); if (p.ExitCode != 0) throw new Exception(exe + " " + args + " failed"); }
+            sh("python3", $"-m venv \"{env}\"");
+            sh(python, "-m pip install -q cgal==6.2.1.post202612162330 mmgpy==0.18.0 numpy");
+            System.IO.File.WriteAllText(done, "ok");
+        }
+        return python;
+    }
+
+    static long RunTool(string python, string tool, string inFile, string outFile, double target, int iterations, int timeoutS, out string error)
+    {
+        string script = System.IO.Path.Combine(AppContext.BaseDirectory, "remesh_tool.py");
+        System.IO.File.Delete(outFile);
+        var psi = new ProcessStartInfo(python, $"\"{script}\" {tool} \"{inFile}\" \"{outFile}\" {target.ToString("R", System.Globalization.CultureInfo.InvariantCulture)} {iterations}") { RedirectStandardOutput = true, RedirectStandardError = true };
+        var clock = Stopwatch.StartNew();
+        using var p = Process.Start(psi);
+        var so = new System.Text.StringBuilder();
+        p.OutputDataReceived += (o, e) => { if (e.Data != null) lock (so) so.AppendLine(e.Data); };
+        p.ErrorDataReceived += (o, e) => { };
+        p.BeginOutputReadLine(); p.BeginErrorReadLine();
+        if (!p.WaitForExit(timeoutS * 1000)) { p.Kill(true); error = "timeout"; return clock.ElapsedMilliseconds; }
+        p.WaitForExit();
+        string text; lock (so) text = so.ToString();
+        string line = text.Split('\n').FirstOrDefault(l => l.StartsWith("ms "));
+        error = p.ExitCode != 0 ? "exit " + p.ExitCode : line == null || !System.IO.File.Exists(outFile) ? "no output" : "ok";
+        return error == "ok" ? long.Parse(line.Substring(3).Trim()) : clock.ElapsedMilliseconds;
+    }
+
+    static void WriteOff(DMesh3 mesh, string file)
+    {
+        var m = new DMesh3(mesh, true); var c = System.Globalization.CultureInfo.InvariantCulture;
+        using var w = new System.IO.StreamWriter(file);
+        w.Write($"OFF\n{m.VertexCount} {m.TriangleCount} 0\n");
+        foreach (int v in m.VertexIndices()) { Vector3d p = m.GetVertex(v); w.Write(string.Format(c, "{0:R} {1:R} {2:R}\n", p.x, p.y, p.z)); }
+        foreach (int t in m.TriangleIndices()) { Index3i q = m.GetTriangle(t); w.Write($"3 {q.a} {q.b} {q.c}\n"); }
+    }
+
+    static DMesh3 ReadOff(string file, out int rejected)
+    {
+        var c = System.Globalization.CultureInfo.InvariantCulture; string[] l = System.IO.File.ReadAllLines(file);
+        var h = l[1].Split(' ').Select(int.Parse).ToArray(); var m = new DMesh3(); rejected = 0;
+        for (int i = 0; i < h[0]; ++i) { var s = l[2 + i].Split(' '); m.AppendVertex(new Vector3d(double.Parse(s[0], c), double.Parse(s[1], c), double.Parse(s[2], c))); }
+        for (int i = 0; i < h[1]; ++i) { var s = l[2 + h[0] + i].Split(' '); if (m.AppendTriangle(int.Parse(s[1]), int.Parse(s[2]), int.Parse(s[3])) < 0) rejected++; }
+        // (unused vertices are not part of the surface)
+        foreach (int v in m.VertexIndices().ToArray()) if (m.GetVtxEdgeCount(v) == 0) m.RemoveVertex(v);
+        return m;
     }
 
     // how many closed parts lie at which depth (inside how many others; by the solid angle sums of the other parts, not by the library's ShellNesting), as "count count ...", and the volume there

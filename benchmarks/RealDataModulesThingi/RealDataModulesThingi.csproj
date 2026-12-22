@@ -18,4 +18,7 @@
     <ProjectReference Include="..\..\addons\geometry3Sharp.Clipper2\geometry3Sharp.Clipper2.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <None Include="remesh_tool.py" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>
