@@ -84,6 +84,15 @@ namespace geometry3Sharp.Tests
                 return new Case { Start = new DMesh3(s.Mesh), settings = s };
             }
 
+            // the cluster of MeshRoundingRepairTestsJointMove.RunCluster
+            public static Case OfCluster(int k)
+            {
+                DMesh3 m = DegenerateFamilies.Make(DegenerateFamilies.Family.Cluster, k, 1, 8);
+                var op = new ExactMeshBoolean(m, new DMesh3(), ExactMeshBoolean.Operations.Union) { FirstRepairMaxPassesForTests = 0 };
+                op.Compute();
+                return new Case { Start = new DMesh3(op.Rounding.Mesh), settings = op.Rounding };
+            }
+
             public MeshRoundingRepair Repair(double scale = 1)
             {
                 var m = new DMesh3(Start);
@@ -237,6 +246,266 @@ namespace geometry3Sharp.Tests
             Assert.Equal(new Vector3d(0.1, 0.05, 0).Length, Run(new DMesh3(start), new List<Edit> { slide }).LargestBound(), 12);
             // (at most the target 1e-3 of the diagonal sqrt(12))
             Assert.InRange(Run(new DMesh3(start), new List<Edit> { slide, Measure(v) }).LargestBound(), 0, 1e-3 * 3.4642);
+        }
+
+        // ---- what the records vouch for, not only the largest one ----
+
+        static DMesh3 Grid(int edgeVertices) =>
+            new GridBox3Generator { Box = new Box3d(Vector3d.Zero, Vector3d.One), EdgeVertices = edgeVertices }.Generate().MakeDMesh();
+
+        static double Distance(Vector3d p, Vector3d a, Vector3d b, Vector3d c) 
+        {
+            // (from the nearest point: the root of GetSquared is only good to 1e-8)
+            var query = new DistPoint3Triangle3(p, new Triangle3d(a, b, c));
+            query.GetSquared();
+            return p.Distance(query.TriangleClosest);
+        }
+
+        static List<Vector3d> Samples(Vector3d a, Vector3d b, Vector3d c, int n)
+        {
+            var list = new List<Vector3d>();
+            for (int i = 0; i <= n; ++i)
+                for (int j = 0; j <= n - i; ++j)
+                    list.Add((i * a + j * b + (n - i - j) * c) / n);
+            return list;
+        }
+
+        // the two halves of the invariant (section 9): every point of a record's anchors is within its carried bound of the surface at the
+        // start, and every point of that surface is within the carried bound of the anchors of some record. The largest excess of each
+        static (double anchors, double start) Excess(MeshRoundingRepair r, DMesh3 start)
+        {
+            List<(Vector3d a, Vector3d b, Vector3d c)> s0 = start.TriangleIndices().Select(t => {
+                Index3i f = start.GetTriangle(t);
+                return (start.GetVertex(f.a), start.GetVertex(f.b), start.GetVertex(f.c));
+            }).ToList();
+            var records = r.Records();
+            double e1 = 0, e2 = 0;
+            foreach (var g in records)
+                foreach (Vector3d p in Samples(g.a, g.b, g.c, 3))
+                    e1 = Math.Max(e1, s0.Min(t => Distance(p, t.a, t.b, t.c)) - g.carry);
+            foreach (var t in s0)
+                foreach (Vector3d p in Samples(t.a, t.b, t.c, 5))
+                    e2 = Math.Max(e2, records.Min(g => Distance(p, g.a, g.b, g.c) - g.carry));
+            return (e1, e2);
+        }
+
+        // random moves (some in the plane of the vertex' first triangle), contractions and flips with measurements between them. The bound
+        // is a few hundredths of the box, so a measurement replaces the records of a neighbourhood only
+        [Theory]
+        [InlineData(1)]
+        [InlineData(2)]
+        [InlineData(3)]
+        [InlineData(4)]
+        [InlineData(5)]
+        [InlineData(6)]
+        public void Script_RandomEditsAndMeasurements_EveryRecordHolds(int seed)
+        {
+            DMesh3 start = Grid(5);
+            var rng = new Random(seed);
+            double bound = 0.06;
+            Vector3d random(double size) => size * new Vector3d(2 * rng.NextDouble() - 1, 2 * rng.NextDouble() - 1, 2 * rng.NextDouble() - 1);
+            if (seed % 2 == 0)
+                foreach (int v in start.VertexIndices().ToList())
+                    start.SetVertex(v, start.GetVertex(v) + random(0.03));
+            List<int> ids = start.VertexIndices().ToList();
+            var script = new List<Edit>();
+            for (int i = 0; i < 60; ++i) {
+                int v = ids[rng.Next(ids.Count)], n = start.VtxVerticesItr(v).First();
+                Vector3d p = start.GetVertex(v), q = start.GetVertex(n);
+                double kind = rng.NextDouble();
+                if (kind < 0.35)
+                    script.Add(new Edit { Kind = Kind.Move, A = v, P = p + random(0.03) });
+                else if (kind < 0.55)
+                    script.Add(new Edit { Kind = Kind.Move, A = v, P = p + 0.1 * rng.NextDouble() * (q - p) });
+                else if (kind < 0.7)
+                    script.Add(new Edit { Kind = Kind.Collapse, A = v, B = n, P = q });
+                else
+                    script.Add(Measure(v));
+            }
+            DMesh3 m = new DMesh3(start);
+            var r = new MeshRoundingRepair(m) {
+                MaxDisplacement = bound / start.CachedBounds.DiagonalLength, SharedPositionsTouch = true, RemoveTinyComponents = false,
+                Script = script, MeasuredTarget = 0.05
+            };
+            r.Apply();
+            int measured = script.Zip(r.ScriptAccepted, (e, ok) => ok && e.Kind == Kind.Measure).Count(x => x);
+            int moved = script.Zip(r.ScriptAccepted, (e, ok) => ok && e.Kind != Kind.Measure).Count(x => x);
+            Assert.True(measured >= 3 && moved >= 15, $"{measured} measurements, {moved} edits");
+            (double anchors, double back) = Excess(r, start);
+            Assert.True(anchors <= 1e-12 && back <= 1e-12, $"excess {anchors:R}, {back:R}");
+        }
+
+        // a spike of 0.2 on a flat face is removed and leaves a ghost: a measurement at a short edge next to it has to look where that
+        // ghost vouched for the spike, or nothing says any more that the spike was there
+        [Fact]
+        public void Script_RemovedSpike_StaysMeasuredWhenItsGhostIsDropped()
+        {
+            DMesh3 start = Grid(4);
+            int t = start.TriangleIndices().First(i => start.GetTriVertex(i, 0).z == 1 && start.GetTriVertex(i, 1).z == 1 && start.GetTriVertex(i, 2).z == 1);
+            Index3i f = start.GetTriangle(t);
+            Assert.Equal(MeshResult.Ok, start.PokeTriangle(t, out DMesh3.PokeTriangleInfo poke));
+            int tip = poke.new_vid;
+            start.SetVertex(tip, start.GetVertex(tip) + 0.2 * Vector3d.AxisZ);
+            Assert.Equal(MeshResult.Ok, start.SplitEdge(start.FindEdge(f.a, f.b), out DMesh3.EdgeSplitInfo split));
+            int x = split.vNew;
+            // (the split edge is a side of the spike too, so the tip has valence 4: it is contracted into the far corner)
+            start.SetVertex(x, start.GetVertex(f.a) + (start.GetVertex(f.b) - start.GetVertex(f.a)) / 32);
+            var script = new List<Edit> {
+                new Edit { Kind = Kind.Collapse, A = tip, B = f.c, P = start.GetVertex(f.c) },
+                new Edit { Kind = Kind.Collapse, A = x, B = f.a, P = start.GetVertex(f.a) },
+                Measure(f.a)
+            };
+            DMesh3 m = new DMesh3(start);
+            MeshRoundingRepair r = Run(m, script);
+            Assert.True(r.LargestBound() >= 0.2 - 1e-12, $"{r.LargestBound():R}");
+            (double anchors, double back) = Excess(r, start);
+            Assert.True(anchors <= 1e-12 && back <= 1e-12, $"excess {anchors:R}, {back:R}");
+        }
+
+        // two boxes 0.05 apart: a vertex moved by 0.045 towards the other box is close to that one, but not to where its own was
+        [Fact]
+        public void Script_AnotherComponentDoesNotCount()
+        {
+            DMesh3 start = Grid(5);
+            int v = start.VertexIndices().First(i => start.GetVertex(i).x == 1 && Math.Abs(start.GetVertex(i).y) < 0.1 && Math.Abs(start.GetVertex(i).z) < 0.1);
+            DMesh3 other = Grid(5);
+            MeshTransforms.Translate(other, 2.05, 0, 0);
+            new MeshEditor(start).AppendMesh(other);
+            var script = new List<Edit> { new Edit { Kind = Kind.Move, A = v, P = start.GetVertex(v) + 0.045 * Vector3d.AxisX }, Measure(v) };
+            double bound = Run(new DMesh3(start), script).LargestBound();
+            Assert.InRange(bound, 0.045 - 1e-12, 0.045 + 0.005);
+        }
+
+        // ---- the stage's place in Apply: its snapshot, its limits, its cost ----
+
+        // the refused case and a thin box with an edge split at its middle: far from the offset, or inside it with one vertex shared (so
+        // the box of the component, and the bound, stay)
+        static MeshRoundingRepair WithThinBox(bool shared)
+        {
+            MeshRoundingRepair r = Refused.Value.Repair();
+            DMesh3 m = r.Mesh;
+            int n = m.MaxVertexID, at = m.VertexIndices().OrderByDescending(v => m.GetVertex(v).x).First();
+            DMesh3 thin = new GridBox3Generator { Box = new Box3d(new Vector3d(5, 0, 0), new Vector3d(0.1, 0.1, 1e-13)), EdgeVertices = 2 }.Generate().MakeDMesh();
+            Assert.Equal(MeshResult.Ok, thin.SplitEdge(thin.EdgeIndices().First(), out DMesh3.EdgeSplitInfo _));
+            Vector3d outward = m.GetVertex(at);
+            int corner = thin.VertexIndices().OrderByDescending(v => thin.GetVertex(v).x * outward.x + thin.GetVertex(v).y * outward.y).First();
+            Vector3d shift = shared ? m.GetVertex(at) - thin.GetVertex(corner) : Vector3d.Zero;
+            var to = new Dictionary<int, int>();
+            foreach (int v in thin.VertexIndices())
+                to[v] = shared && v == corner ? at : m.AppendVertex(thin.GetVertex(v) + shift);
+            foreach (Index3i t in thin.Triangles())
+                Assert.True(m.AppendTriangle(to[t.a], to[t.b], to[t.c]) >= 0);
+            Func<int, bool> fixedF = r.FixedVertexF, exactF = r.ExactVertexF;
+            Func<int, int> pointF = r.PointIdF;
+            if (fixedF != null)
+                r.FixedVertexF = v => v < n && fixedF(v);
+            if (exactF != null)
+                r.ExactVertexF = v => v < n && exactF(v);
+            if (pointF != null)
+                r.PointIdF = v => v < n ? pointF(v) : -1 - v;
+            return r;
+        }
+
+        // the offset is one component (by its vertices) with the thin box then, and the surface at the start holds the box that is gone: it is
+        // not measured against
+        [Fact]
+        public void RemovedShellThatSharedAVertex_LeavesTheComponentUnmeasured()
+        {
+            MeshRoundingRepair r = WithThinBox(true);
+            bool clean = r.Apply();
+            Assert.False(clean, $"{r.RemovedComponents} {r.MeasuredDriftRounds}");
+            Assert.Equal(1, r.RemovedComponents);
+            Assert.Equal(1, r.RemainingDegenerate);
+            Assert.Equal(0, r.MeasuredDriftRounds);
+        }
+
+        // the thin box is edited and then removed before the stage, which asks for its
+        // measures at the start. That measurement must not drop the snapshot the stage needs
+        [Fact]
+        public void ComponentRemovedBeforeTheStage_TheSnapshotIsStillThere()
+        {
+            MeshRoundingRepair r = WithThinBox(false);
+            Assert.True(r.Apply());
+            Assert.Equal(1, r.RemovedComponents);
+            Assert.Equal(1, r.MeasuredBefore);
+            Assert.Equal(1, r.MeasuredDriftRounds);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh));
+        }
+
+        // cluster k36 (13 defects that no edit repairs): the repair ends at its evaluation limit by the joint stage, which does not count
+        // as reaching it. The measured stage has a budget of its own after that, and where it is used up only MeasuredDriftStopped says so
+        [Fact]
+        public void Limits_TheStageHasItsOwn_AndReportsThemApart()
+        {
+            Case cluster = Case.OfCluster(36);
+            MeshRoundingRepair without = cluster.Repair(), with = cluster.Repair(), little = cluster.Repair();
+            Exec(false, () => without.Apply());
+            Assert.True(without.MaxEvaluations - without.Evaluations < 1024);
+            with.CollectDiagnostics = little.CollectDiagnostics = true;
+            with.Apply();
+            little.MeasuredEffortDivisor = 100;
+            little.Apply();
+            foreach (MeshRoundingRepair r in new[] { with, little }) {
+                Assert.Equal(1, r.MeasuredDriftRounds);
+                Assert.False(r.EvaluationLimitReached);
+                Assert.False(r.StoppedByPairTests);
+                Assert.Equal(without.RemainingDegenerate, r.RemainingDegenerate);
+                Assert.Equal(without.RemainingIntersections, r.RemainingIntersections);
+                Assert.Equal(without.MaxEvaluations, r.MaxEvaluations);
+            }
+            Assert.False(with.MeasuredDriftStopped);
+            Assert.True(with.Evaluations > with.MaxEvaluations + 1024, $"{with.Evaluations} of {with.MaxEvaluations}");
+            Assert.True(little.MeasuredDriftStopped);
+            Assert.Contains("measured_rounds=1 measured_stopped=0", with.Diagnostics.Summary());
+            Assert.Contains("measured_rounds=1 measured_stopped=1", little.Diagnostics.Summary());
+        }
+
+        // Boxes 4 apart. A triangle at a box edge is split by a vertex at the middle of that edge: a cap that needs that vertex moved or the
+        // box edge flipped; its corners are fixed and the box edge is locked, so it stays. At a corner of it an edge of 1e-13 is contracted, so there is a
+        // record to measure
+        internal static MeshRoundingRepair BoxesWithAFixedCap(int copies)
+        {
+            var m = new DMesh3();
+            var fixedV = new HashSet<int>();
+            var locked = new HashSet<(int, int)>();
+            for (int i = 0; i < copies; ++i) {
+                int first = m.MaxVertexID;
+                DMesh3 one = Grid(4);
+                MeshTransforms.Translate(one, 4 * i, 0, 0);
+                new MeshEditor(m).AppendMesh(one);
+                int e = m.EdgeIndices().Reverse().First(k => {
+                    Index2i v = m.GetEdgeV(k);
+                    Vector3d p = m.GetVertex(v.a), q = m.GetVertex(v.b);
+                    return v.a >= first && v.b >= first && p.y == 1 && p.z == 1 && q.y == 1 && q.z == 1;
+                });
+                Index2i ab = m.GetEdgeV(e);
+                Assert.Equal(MeshResult.Ok, m.PokeTriangle(m.GetEdgeT(e).a, out DMesh3.PokeTriangleInfo poke));
+                m.SetVertex(poke.new_vid, 0.5 * (m.GetVertex(ab.a) + m.GetVertex(ab.b)));
+                locked.Add((Math.Min(ab.a, ab.b), Math.Max(ab.a, ab.b)));
+                foreach (int v in new[] { ab.a, ab.b, poke.new_vid })
+                    fixedV.Add(v);
+                int w = m.VtxVerticesItr(ab.a).First(v => fixedV.Contains(v) == false && m.GetVertex(v).x == m.GetVertex(ab.a).x);
+                Assert.Equal(MeshResult.Ok, m.SplitEdge(ab.a, w, out DMesh3.EdgeSplitInfo split));
+                m.SetVertex(split.vNew, m.GetVertex(ab.a) + 1e-13 * (m.GetVertex(w) - m.GetVertex(ab.a)));
+            }
+            return new MeshRoundingRepair(m) {
+                SharedPositionsTouch = true, MaxDisplacement = 1e-3, FixedVertexF = fixedV.Contains, FixedHard = true,
+                LockedEdgeF = (a, b) => locked.Contains((Math.Min(a, b), Math.Max(a, b)))
+            };
+        }
+
+        // each box is left with its cap: the stage passes over the mesh once per round, not once per box
+        [Theory]
+        [InlineData(1)]
+        [InlineData(20)]
+        public void ManyComponentsWithDefects_OnePassOverTheMeshPerRound(int copies)
+        {
+            MeshRoundingRepair r = BoxesWithAFixedCap(copies);
+            int size = r.Mesh.VertexCount + 2 * r.Mesh.TriangleCount;
+            r.Apply();
+            Assert.Equal(copies, r.RemainingDegenerate);
+            Assert.InRange(r.MeasuredDriftRounds, 1, 4);
+            Assert.InRange(r.MeasuredDriftScanned, 1, (long)r.MeasuredDriftRounds * size);
         }
     }
 }

@@ -14,6 +14,15 @@ namespace g3
         internal int MeasuredDriftRounds;
         /// <summary> (for tests) parts of triangles measured by the stage in the last Apply </summary>
         internal long MeasuredDriftParts;
+        /// <summary> (for tests) vertices and triangles the stage has passed over in the last Apply, per round once for all components </summary>
+        internal long MeasuredDriftScanned;
+        /// <summary> (for tests) the stage has ended for its own limits: its evaluations or pair tests, or the parts of a measurement </summary>
+        internal bool MeasuredDriftStopped;
+        /// <summary> (for tests) the stage's own evaluations and pair tests are divided by this </summary>
+        internal long MeasuredEffortDivisor = 1;
+        // the components (componentOf) that remove_tiny_components has taken a part of: their surface at the start is not the one to
+        // measure against any more, so they are left out
+        readonly HashSet<int> removedFrom = new HashSet<int>();
 
         // the rounds of the stage; it ends earlier when a round leaves as many defects as it found
         const int MaxMeasuredRounds = 4;
@@ -44,8 +53,8 @@ namespace g3
                     break;
                 MeasuredDriftRounds++;
                 // (a budget of its own, for the defects that are left)
-                maxEvaluations = evaluations + 10000 + (long)MaxEvaluationsPerDefect * defects;
-                pairBudget = pairTests + part_pair_budget(pairs, bad) / 4;
+                maxEvaluations = evaluations + (10000 + (long)MaxEvaluationsPerDefect * defects) / MeasuredEffortDivisor;
+                pairBudget = pairTests + part_pair_budget(pairs, bad) / 4 / MeasuredEffortDivisor;
                 repair_passes(ref pairs, ref bad);
                 for (int k = 0; k < MaxSearchRounds && (bad.Count > 0 || pairs.Count > 0) && stopped == false && position_search(bad, pairs) > 0; ++k) {
                     bad = degenerate_triangles();
@@ -60,6 +69,7 @@ namespace g3
             // (its limit is not the repair's: the edits before it ended by themselves, and what EvaluationLimitReached says is said of them)
             maxEvaluations = evaluationsBefore;
             pairBudget = pairsBefore;
+            MeasuredDriftStopped |= EvaluationLimitReached;
             EvaluationLimitReached = StoppedByPairTests = false;
         }
 
@@ -88,13 +98,36 @@ namespace g3
             foreach (Index2i p in pairs) {
                 add(p.a); add(p.b);
             }
+            // (one pass over the mesh for all components: a pass each would cost the number of components times the mesh)
+            var surfaces = new Dictionary<int, Surface>();
+            foreach (KeyValuePair<int, int> c in count)
+                if (c.Value <= MaxMeasuredDefects && removedFrom.Contains(c.Key) == false)
+                    surfaces[c.Key] = new Surface();
+            if (surfaces.Count == 0)
+                return false;
+            foreach (int v in Mesh.VertexIndices())
+                if (surfaces.TryGetValue(componentOf[v], out Surface s))
+                    s.Vertices.Add(v);
+            foreach (int t in Mesh.TriangleIndices())
+                if (surfaces.TryGetValue(componentOf[Mesh.GetTriangle(t).a], out Surface s))
+                    s.Now.Add(t);
+            for (int t = 0; 3 * t < snapTriangles.Length; ++t)
+                if (snapTriangles[3 * t] >= 0 && surfaces.TryGetValue(componentOf[snapTriangles[3 * t]], out Surface s))
+                    s.Start.Add(t);
+            MeasuredDriftScanned += Mesh.VertexCount + Mesh.TriangleCount + snapTriangles.Length / 3;
             bool any = false;
             long parts = MaxPartsPerRound;
             foreach (KeyValuePair<int, List<int>> c in corners)
-                if (count[c.Key] <= MaxMeasuredDefects)
-                    any |= measure_component(c.Key, c.Value, ref parts);
+                if (surfaces.TryGetValue(c.Key, out Surface s))
+                    any |= measure_component(c.Key, s, c.Value, ref parts);
             MeasuredDriftParts += MaxPartsPerRound - parts;
             return any;
+        }
+
+        // the vertices and triangles of one component now, and its triangles at the start (ids of the snapshot)
+        sealed class Surface
+        {
+            public readonly List<int> Vertices = new List<int>(), Now = new List<int>(), Start = new List<int>();
         }
 
         // The records of the triangles R and ghosts G near the defects (corners: their vertices) of component comp are replaced. With S0
@@ -106,7 +139,7 @@ namespace g3
         //     own bound, which vouches for all that its old record did).
         // So both halves of the invariant of the class comment hold with the new records, and G is no longer needed. False, with nothing
         // changed, if a measured distance is not within the bound (the parts ran out before it was measured finely enough)
-        bool measure_component(int comp, List<int> corners, ref long parts)
+        bool measure_component(int comp, Surface surface, List<int> corners, ref long parts)
         {
             double bound = maxLengthC[comp];
             if (!(bound > 0) || double.IsInfinity(bound))
@@ -117,9 +150,7 @@ namespace g3
             var ghosts = new List<Ghost>();
             var inGhosts = new HashSet<Ghost>();
             double reach2 = MeasuredReach * bound * MeasuredReach * bound;
-            foreach (int v in Mesh.VertexIndices()) {
-                if (componentOf[v] != comp)
-                    continue;
+            foreach (int v in surface.Vertices) {
                 Vector3d p = Mesh.GetVertex(v);
                 bool near = false;
                 for (int i = 0; i < corners.Count && near == false; ++i)
@@ -161,15 +192,13 @@ namespace g3
             if (lost.Count == 0)
                 return false;
             var start = new NearSurface();
-            for (int t = 0; 3 * t < snapTriangles.Length; ++t)
-                if (snapTriangles[3 * t] >= 0 && componentOf[snapTriangles[3 * t]] == comp)
-                    start.AddIfNear(around, t, snap_position(snapTriangles[3 * t]), snap_position(snapTriangles[3 * t + 1]), snap_position(snapTriangles[3 * t + 2]));
+            foreach (int t in surface.Start)
+                start.AddIfNear(around, t, snap_position(snapTriangles[3 * t]), snap_position(snapTriangles[3 * t + 1]), snap_position(snapTriangles[3 * t + 2]));
             var now = new NearSurface();
-            foreach (int t in Mesh.TriangleIndices())
-                if (componentOf[Mesh.GetTriangle(t).a] == comp) {
-                    triangle_corners(t, out Vector3d a, out Vector3d b, out Vector3d c);
-                    now.AddIfNear(around, t, a, b, c);
-                }
+            foreach (int t in surface.Now) {
+                triangle_corners(t, out Vector3d a, out Vector3d b, out Vector3d c);
+                now.AddIfNear(around, t, a, b, c);
+            }
             if (start.Count == 0 || now.Count == 0)
                 return false;
             start.Build();
@@ -184,9 +213,12 @@ namespace g3
             var close = new Dictionary<int, double>();
             for (int i = 0; i < start.Count; ++i) {
                 start.Corners(i, out Vector3d a, out Vector3d b, out Vector3d c);
-                if (lost.Meets(a, b, c) && !(now.Distance(a, b, c, target, lost, close, ref parts) <= bound))
+                if (lost.Meets(a, b, c) && !(now.Distance(a, b, c, target, lost, close, ref parts) <= bound)) {
+                    MeasuredDriftStopped = true;
                     return false;
+                }
             }
+            MeasuredDriftStopped |= start.Stopped || now.Stopped;
             foreach (KeyValuePair<int, double> e in close) {
                 if (carry.TryGetValue(e.Key, out double own) == false) {
                     triangle_corners(e.Key, out Vector3d a, out Vector3d b, out Vector3d c);
@@ -212,24 +244,30 @@ namespace g3
         // for tests (Script): the records of the whole neighbourhood of v replaced by measured ones
         bool measure_at(int v)
         {
-            long parts = MaxPartsPerRound;
-            bool ok = snapshotTaken && measure_component(componentOf[v], new List<int> { v }, ref parts);
-            MeasuredDriftParts += MaxPartsPerRound - parts;
-            return ok;
+            return measure_drift(new List<int>(Mesh.VtxTrianglesItr(v)).GetRange(0, 1), new List<Index2i>());
         }
 
         // for tests: the largest bound of a triangle or ghost now, from the records of the last Apply (MaxDrift is the largest one it ever had)
         internal double LargestBound()
         {
             double most = 0;
+            foreach (var record in Records())
+                most = Math.Max(most, record.bound);
+            return most;
+        }
+
+        // for tests: the records now, per triangle and ghost the anchors, the carried bound and the bound
+        internal List<(Vector3d a, Vector3d b, Vector3d c, double carry, double bound)> Records()
+        {
+            var list = new List<(Vector3d, Vector3d, Vector3d, double, double)>();
             foreach (int t in Mesh.TriangleIndices()) {
                 triangle_corners(t, out Vector3d a, out Vector3d b, out Vector3d c);
-                most = Math.Max(most, triangle_bound(t, a, b, c));
+                list.Add((refAnchor[3 * t], refAnchor[3 * t + 1], refAnchor[3 * t + 2], refCarry[t], triangle_bound(t, a, b, c)));
             }
             foreach (KeyValuePair<int, List<Ghost>> e in ghostsAt)
                 foreach (Ghost g in e.Value)
-                    most = Math.Max(most, ghost_bound(g, -1, -1, Vector3d.Zero));
-            return most;
+                    list.Add((g.a0, g.a1, g.a2, g.carry, ghost_bound(g, -1, -1, Vector3d.Zero)));
+            return list;
         }
 
         void triangle_corners(int t, out Vector3d a, out Vector3d b, out Vector3d c)
@@ -296,6 +334,8 @@ namespace g3
             }
 
             public int Count { get { return ids.Count; } }
+            // the parts of the round ran out with a part left that is not within the target
+            public bool Stopped;
 
             public void AddIfNear(BoxList around, int id, Vector3d a, Vector3d b, Vector3d c)
             {
@@ -341,6 +381,7 @@ namespace g3
                     }
                     parts -= 2;
                 }
+                Stopped |= parts <= 0 && heap[0].Far > target;
                 if (close != null)
                     foreach (Part p in heap)
                         if (p.Near >= 0) {

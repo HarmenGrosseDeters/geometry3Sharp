@@ -1130,6 +1130,9 @@ namespace g3
             MaxDrift = 0;
             MeasuredDriftRounds = 0;
             MeasuredDriftParts = 0;
+            MeasuredDriftScanned = 0;
+            MeasuredDriftStopped = false;
+            removedFrom.Clear();
             keepSnapshot = false;
             refAnchor = new Vector3d[3 * Mesh.MaxTriangleID];
             refCarry = new double[Mesh.MaxTriangleID];
@@ -8133,6 +8136,7 @@ namespace g3
                 }
             }
             for (int i = 0; i < remove.Count; ++i) {
+                removedFrom.Add(componentOf[Mesh.GetTriangle(remove[i][0]).a]);
                 foreach (int t in remove[i])
                     remove_triangle(t, true);
                 count += remove[i].Length;

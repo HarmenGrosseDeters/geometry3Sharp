@@ -638,7 +638,8 @@ ulps of one crease; removing them uses 0.97 to 0.9999 of the bound at the corner
 the bound refuses.
 
 **The stage** (`measured_stage` in `MeshRoundingRepairMeasuredDrift.cs`). It runs last in `Apply`, only where a degenerate triangle or an
-intersecting pair is left, at most four times, and ends when a round leaves as many defects as it found. Each round, per component:
+intersecting pair is left, at most four times, and ends when a round leaves as many defects as it found. Each round, per
+component with at most 64 defects (a component that a shell was removed from is left out, below):
 
 1. The region: the triangles R at the vertices within 4 bounds of a defect's corner whose bound is not 0, and the ghosts G at these vertices.
 2. S0 is the surface at the start (the snapshot of the first edit), S the surface now, both of this component. For every t in R:
@@ -669,7 +670,9 @@ edge, in the middle of the longest edge. With halving alone the refused cube-sph
 
 **What it does not promise.** A vertex can now travel farther than the bound along the surface (at most one bound per round and record); the
 Hausdorff distance is what is bounded, as the class comment has always said. S0 is measured within the component, so a surface that moved onto
-another component does not count as close. A point that moved from one sheet of a wall thinner than the bound to the other does.
+another component does not count as close. A component is what hangs together by its vertices, so a tiny shell that
+shares a vertex with a solid belongs to it; once that shell is removed, the surface at the start is not the one to measure against, and
+the component is left out. A point that moved from one sheet of a wall thinner than the bound to the other does.
 
 **Measured** (offsets outward by 0.005 of the diagonal, miter limit 4, input order shuffled):
 
@@ -681,4 +684,10 @@ another component does not count as close. A point that moved from one sheet of 
 
 **Prior art.** Klein, Liebich and Strasser 1996 track the Hausdorff distance to the original mesh in a decimation (section 8); the certificate by
 convexity over a triangle and subdivision is the usual one for one-sided distances of meshes. Here it is only the fallback, so its cost falls on
-results that would be refused.
+results with defects left: refusals, and results that a caller accepts with them.
+
+**Limits and cost.** The stage has a budget of its own (evaluations, pair tests, parts), so it does not set `EvaluationLimitReached`; where one of
+its limits ends it, `RepairDiagnostics.MeasuredDriftStopped` says so. A round passes over the mesh once for all components (2000 boxes that
+each keep a defect, 220,000 triangles: 4.5 s, 4.3 s without the stage). The identity "a result without a defect before this stage is the same with
+it" holds for one `Apply`: with retry orders set (`RoundingRetryOrders`), a result that only a retry made clean can now be clean at once, and
+is then another one.
