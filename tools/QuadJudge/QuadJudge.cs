@@ -20,7 +20,8 @@ namespace QuadJudging
     /// 3. <see cref="LayeredTriangles"/>: on the line through each triangle of a face along the normal of the face, within half a target edge or within one, the result has more sheets facing
     ///    one way than the input can have there. A sheet of the result lies within one edge of the input (<see cref="MaxDistance"/>), so the input is searched one edge further along the line
     ///    and one edge around it (25 lines). A pleat is three sheets where the input has one; on a thin wall both have one sheet each way, whichever side is nearer.
-    ///    <see cref="LayeredTight"/> is the same test with the input searched only half an edge further and around: it finds more pleats where sheets of the input are close, but can flag a
+    ///    Sheets of the result steeper than 60 degrees to the face are not counted: a wall that leans a little over its foot is one.
+    ///    <see cref="LayeredTight"/> counts those too and searches the input only half an edge further and around: it finds more pleats where sheets of the input are close, but can flag a
     ///    result that is only displaced, so it is reported and is not part of Clean.
     ///
     /// Not part of Clean: a result whose walls pass through each other without a fold (its sheets are as many as the input's, only in the wrong order) shows in
@@ -191,33 +192,37 @@ namespace QuadJudging
                 Vector3d p = 0.31830988 * a + 0.26794919 * b + 0.41374093 * c;   // (no round numbers: the line should not run along an edge of another sheet of a regular grid)
                 bool layered = false, tight = false;
                 foreach (double window in Windows) {
-                    int same = Sheets(tris, outTree, p, n, window * edge, 1, hits).Count, opposite = Sheets(tris, outTree, p, n, window * edge, -1, hits).Count;
-                    if (same <= 1 && opposite <= 1) continue;   // the input always counts as at least one sheet each way
+                    List<int> up = Sheets(tris, outTree, p, n, window * edge, 1, hits), down = Sheets(tris, outTree, p, n, window * edge, -1, hits);
+                    int allSame = up.Count, allOpposite = down.Count, same = up.Count(x => !Steep(tris, x, n)), opposite = down.Count(x => !Steep(tris, x, n));
+                    if (allSame <= 1 && allOpposite <= 1) continue;   // the input always counts as at least one sheet each way
                     int inSame = InputSheets(input, inTree, p, n, edge, window + MaxDistance, MaxDistance, 1, hits), inOpposite = InputSheets(input, inTree, p, n, edge, window + MaxDistance, MaxDistance, -1, hits);
                     if (same > inSame || opposite > inOpposite) {
                         if (!layered && LayeredNotes.Count < 5)
                             LayeredNotes.Add(Note(tris, outTree, p, n, window, edge, same + "+" + opposite + "/" + inSame + "+" + inOpposite, hits));
                         layered = tight = true;
                     }
-                    tight = tight || same > InputSheets(input, inTree, p, n, edge, window + 0.5, 0.5, 1, hits) || opposite > InputSheets(input, inTree, p, n, edge, window + 0.5, 0.5, -1, hits);
+                    tight = tight || allSame > InputSheets(input, inTree, p, n, edge, window + 0.5, 0.5, 1, hits) || allOpposite > InputSheets(input, inTree, p, n, edge, window + 0.5, 0.5, -1, hits);
                 }
                 if (layered) { LayeredTriangles++; LayeredIds.Add(triToFace[t]); }
                 if (tight) { LayeredTight++; LayeredTightIds.Add(triToFace[t]); }
             }
         }
 
+        /// <summary> a wall that leans by up to 30 degrees over its foot is met by the line as one more sheet, though it is only displaced: test 3 does not count it (the tight variant does) </summary>
+        static bool Steep(DMesh3 m, int t, Vector3d n) => Math.Abs(m.GetTriNormal(t).Dot(n)) <= 0.5;
+
         /// <summary> half lengths of the line of test 3 in the result, in target edges </summary>
         static readonly double[] Windows = { 0.5, 1.0 };
 
         static string Note(DMesh3 m, DMeshAABBTree3 tree, Vector3d p, Vector3d n, double window, double edge, string counts, List<int> hits)
         {
-            var at = new List<double>();
+            var at = new List<(double At, double Cos)>();
             foreach (int side in new[] { 1, -1 })
                 foreach (int t in Sheets(m, tree, p, n, window * edge, side, hits)) {
                     Vector3d tn = m.GetTriNormal(t);
-                    at.Add(tn.Dot(m.GetTriVertex(t, 0) - p) / tn.Dot(n) / edge);
+                    at.Add((tn.Dot(m.GetTriVertex(t, 0) - p) / tn.Dot(n) / edge, tn.Dot(n)));
                 }
-            return counts + " at " + string.Join(" ", at.OrderBy(x => x).Select(x => x.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)));
+            return counts + " at " + string.Join(" ", at.OrderBy(x => x.At).Select(x => string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0:0.###}({1:0.0})", x.At, x.Cos)));
         }
 
         /// <summary>
