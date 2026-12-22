@@ -72,6 +72,10 @@ So the faces stay homogeneous (Lemma 3 with this rule), and the vertices in `N` 
 
 **Ends on a facet.** A part that stays can end at a facet because `K_c` misses a sliver next to it. Its end is moved to the first crossing with another plane of `P_c`. Otherwise it would put a vertex on the triangles that go on in front of the facet.
 
+**The input's own faces.** On `Inward` the input `M` is an operand of its own, and its faces lie in the outer planes of the prisms, often with the same corners. `M` has no place in the order of the polyhedra: its triangles come before all of them, so no facet leaves anything out for them by rule 1 or 2. Rule 3 holds as it is. If the triangles of `M` are taken for those of a prism, the order is wrong and the rule cannot be used.
+
+**Flat edges.** The arrangement cuts no triangle along a flat edge of another face, but it keeps the points where this edge meets a line that stays. The other triangles of that line have the point from their own pair with the face. If a facet leaves it out there, it has to be left out here too, so the same question is asked for the same two triangles. Without this, 43 of 4,000 random sets of boxes had a crack.
+
 ## 5. Signs that are needed, all exact
 
 1. Ends of a segment against the plane of a triangle of `P_j`: the sign of an implicit point (corner, edge and plane, or three planes) against an input plane.
@@ -94,7 +98,11 @@ A tolerance is not allowed at these places. Faces that are coplanar only up to r
 - **Exact step.** For the pairs that stay, the parts of the line outside all covers are computed with exact signs. The ends of the line in a cover are compared as fractions, without making a point.
 - **Coplanar pairs** are recorded before anything is left out. Their lines are cut afterwards, when the flat edges are known; the parts of each edge are computed once per plane.
 - **Two covers that touch in one wall.** The point between them is dropped if it is strictly inside all other planes of both.
-- **Centroids.** The centroid of a piece can lie on a line that was left out. The piece is then judged by a point next to the centroid, towards one of its corners, and the rays start on the same side.
+- **Side of a point to a plane.** Up to 255 planes pass near a point along a slightly bent face, so the first filter matters. The plane is taken through a corner of its triangle, which doubles hold exactly, and the point as two doubles `Hi + Lo` with an error `Err`. With `u = 2^-53` and `d = (Hi - corner) + Lo`, the value `A dx + B dy + C dz` is wrong by at most
+  `8 u (|A dx| + |B dy| + |C dz|) + (|A| + |B| + |C|) Err`: `2 u` for `d`, `u` for the coefficient, `u` for the product and `2 u` for the two sums, rounded up. The error is relative to the distance from the corner and not to the coordinates. What this cannot decide goes to 107-bit arithmetic and then to integers.
+- **Centroids.** The centroid of a piece can lie on a line that was left out. The piece is then judged by a point next to the centroid, towards one of its corners, and the rays start on the same side. Flat edges count for this too: a centroid on the corner of a face is in only one of the face's triangles, or in none.
+- **The ray's direction** is built and not drawn at random: towards the first corner, a little towards the second and a little up. Random rays miss a narrow sector between two left-out edges (4 % hit where nine edges meet).
+  A ray in a neighbouring sector would give another winding number but the same decision: a line is only left out where the winding number is at least 1 behind it on both sides.
 - **Off with covers:** the cell graph and the linear coplanar path.
 
 ## 7. Cost
