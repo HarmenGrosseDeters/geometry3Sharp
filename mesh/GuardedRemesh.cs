@@ -37,6 +37,8 @@ namespace g3
     /// </summary>
     public static class GuardedRemesh
     {
+        /// <summary> MEASUREMENT BRANCH ONLY: the region rounds of the last run and why they ended </summary>
+        public static string RegionDiag = "";
         /// <summary>
         /// Default of the work budget of the rerun: exact triangle pair tests of its edge operations (Remesher.GuardWork), the 95th percentile of the
         /// reruns on 3129 Thingi10K models at the CLI recipe (owner 2026-12-14, issue #2664): 97.5 % of the models clean, 2 in 3129 over 20 s in the
@@ -141,12 +143,14 @@ namespace g3
         internal static bool RegionRerun(DMesh3 mesh, DMesh3 original, Func<DMesh3, Remesher> make, Action<Remesher> run, long maxWork, double maxEdge)
         {
             var boxes = new List<AxisAlignedBox3d>();
+            RegionDiag = "";
+            string end = "rounds";
             DMesh3 crossing = mesh;
             long used = 0;
             for (int round = 0; round < MaxRegionRounds; ++round) {
                 List<Index2i> pairs = MeshRepairMetrics.SelfIntersectionPairsAtMost(crossing, MaxRegionPairs - boxes.Count);
                 if (pairs.Count == 0 || boxes.Count + pairs.Count > MaxRegionPairs)
-                    break;
+                    { end = pairs.Count == 0 ? "nopairs" : "toomany"; break; }
                 DMesh3 next = new DMesh3(original);
                 Remesher r = make(next);
                 r.PreventSelfIntersections = true;
@@ -155,17 +159,20 @@ namespace g3
                 r.Progress = new ProgressCancel(() => used + r.GuardWork > maxWork);
                 run(r);
                 used += r.GuardWork;
+                RegionDiag += $"{pairs.Count}:{used} ";
                 if (used > maxWork)
-                    break;
+                    { end = "budget"; break; }
                 if (!MeshRepairMetrics.HasSelfIntersections(next)) {
                     // free of crossings is not enough: a part can have shrunk away
                     if (!region_result_is_good(next, mesh, original, maxEdge))
-                        break;
+                        { end = $"refused defects[{MeshRobustRepair.FindDefects(next, false)}] d {distance(original, next, maxEdge) / maxEdge:F2}"; break; }
+                    RegionDiag += "kept";
                     mesh.Copy(next);
                     return true;
                 }
                 crossing = next;
             }
+            RegionDiag += end;
             return false;
         }
     }

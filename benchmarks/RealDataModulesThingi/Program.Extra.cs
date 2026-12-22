@@ -48,6 +48,7 @@ static partial class Program
                 DMesh3 res = RemeshOnce(mesh, target, mode, out bool timedOut, out GuardedRemeshStatus gstatus, out long gwork);
                 if (mode != 0) row[name + "_work"] = gwork;
                 if (mode >= 2) row[name + "_status"] = gstatus.ToString();
+                if (mode == 3) row[name + "_region"] = GuardedRemesh.RegionDiag;
                 row[name + "_ms"] = sw.ElapsedMilliseconds;
                 if (timedOut) { row[name + "_timeout"] = true; refused = "remesh over the budget"; continue; }
                 row[name + "_tris"] = res.TriangleCount;
