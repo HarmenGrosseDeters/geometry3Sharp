@@ -49,6 +49,13 @@ class PrintableSectionTests(unittest.TestCase):
         self.assertFalse(census.printable_at(row(3, thin_area_solid_100mm=0.06), "thin_area_solid_100mm"))
         self.assertFalse(census.printable_at(row(4, False, "repair:failed", thin_area_solid_100mm=None), "thin_area_solid_100mm"))
 
+    def test_scaled_parts_are_a_number_of_their_own(self):
+        rows = [row(1), row(2, False, "too_thin", printable_scaled=True), row(3, False, "too_thin", printable_scaled=False), row(4, False, "shape_lost")]
+        text = census.printable_section(rows, ["5"])
+        self.assertIn("**A, printable as a solid part: 1 / 5", text)
+        self.assertIn("at most 200 mm: 2 / 5", text)
+        self.assertNotIn("C1", census.printable_section([row(1)], []))
+
     def test_web_files_that_are_no_solids_are_counted_apart(self):
         web = lambda i, ok, share: row(i, ok, "" if ok else "too_thin", stratum="web-by", solid_share=share)
         text = census.printable_section([web(1, True, 1.0), web(2, False, 0.5), web(3, True, 0.49), web(4, False, 0.0), web(5, False, None)], ["6"])

@@ -34,7 +34,7 @@ public static class PrintableCheck
     public sealed record Result(
         bool Printable, string Reason, double InputKept, double InputKeptFine, double InputMaxDistance, double ResultNearInput, bool OpenInput,
         double ThinArea, double ThinArea100, double ThinArea200, double SizeMm, bool Rescaled, int Parts, int PartsOffBed, int Voids, double Seconds, double ThinReachMm, bool ThinFeature,
-        double InputDiagonal, double ResultDiagonal, bool ShapeKeptAtResultSize, double VisibleKept, double VisibleKeptFine);
+        double InputDiagonal, double ResultDiagonal, bool ShapeKeptAtResultSize, double VisibleKept, double VisibleKeptFine, double ThinWallMm);
 
     /// <summary>Why a file does not count ("empty", "flat"), or "" if it does.</summary>
     public static string LeftOut(DMesh3 input)
@@ -56,21 +56,22 @@ public static class PrintableCheck
         // the bed is the lowest point of the file; a part that starts higher than a layer needs supports
         int offBed = shells.Count(c => c.volume > 0 && c.tris.Min(t => repaired.GetTriBounds(t).Min.z) > b.Min.z + 0.2 * extent / sizeMm);
         double kept = double.NaN, keptFine = double.NaN, maxDistance = double.NaN, near = double.NaN, thin = double.NaN, thin100 = double.NaN, thin200 = double.NaN, reachMm = double.NaN;
-        double visibleKept = double.NaN, visibleKeptFine = double.NaN;
+        double visibleKept = double.NaN, visibleKeptFine = double.NaN, thinWallMm = double.NaN;
         bool thinFeature = false, atResultSize = false;
         double inputDiagonal = input.GetBounds().DiagonalLength;
         Result Done(string reason) =>
             new(reason == "", reason, kept, keptFine, maxDistance, near, open, thin, thin100, thin200, sizeMm, rescaled,
                 shells.Count(c => c.volume > 0), offBed, shells.Count(c => c.volume < 0), sw.Elapsed.TotalSeconds, reachMm, thinFeature,
-                inputDiagonal, b.DiagonalLength, atResultSize, visibleKept, visibleKeptFine);
+                inputDiagonal, b.DiagonalLength, atResultSize, visibleKept, visibleKeptFine, thinWallMm);
 
         CleanlinessCheckResult clean = MeshCleanlinessOracle.Check(repaired);
         if (!clean.Clean) return Done("not_clean");
 
         double nozzle = MinWallMm * extent / sizeMm;
-        (double[] shares, double reach, double spacing) = Thickness(repaired, [nozzle, MinWallMm * extent / 100.0, MinWallMm * extent / 200.0]);
+        (double[] shares, double reach, double spacing, double thinWall) = Thickness(repaired, [nozzle, MinWallMm * extent / 100.0, MinWallMm * extent / 200.0]);
         (thin, thin100, thin200) = (shares[0], shares[1], shares[2]);
         reachMm = reach * sizeMm / extent;
+        thinWallMm = thinWall * sizeMm / extent;
         thinFeature = reachMm > Math.Max(MaxThinReachMm, 3 * spacing * sizeMm / extent);
 
         // the outer surface needs a reference whose parts are oriented outward (as in benchmarks/RepairFidelityThingi)
@@ -105,18 +106,20 @@ public static class PrintableCheck
     /// Shares: per limit, the share of the area with less than that much material straight behind it (area-stratified samples, one ray each).
     /// Reach: how far a sample that is thin for the first limit lies from the nearest thick one; a sharp edge gives about the length of its
     /// tip, a wire or a thin leg gives its length. Spacing: the mean distance of the samples, below which the reach says nothing.
+    /// ThinWall: MaxThinArea of the area has less material than that behind it (nothing measured beyond the largest limit).
     /// </summary>
-    public static (double[] Shares, double Reach, double Spacing) Thickness(DMesh3 solid, double[] limits)
+    public static (double[] Shares, double Reach, double Spacing, double ThinWall) Thickness(DMesh3 solid, double[] limits)
     {
         double limit = limits.Max(), least = limits.Min();
         var tree = new DMeshAABBTree3(solid, true);
         int[] tids = solid.TriangleIndices().ToArray();
         double total = tids.Sum(t => solid.GetTriArea(t));
-        if (!(total > 0)) return (limits.Select(_ => 1.0).ToArray(), 0, 0);
+        if (!(total > 0)) return (limits.Select(_ => 1.0).ToArray(), 0, 0, 0);
         var rnd = new Random(1);
         int used = 0, at = 0;
         var thin = new int[limits.Length];
         List<Vector3d> thinPoints = [], thickPoints = [];
+        var measured = new List<double>();
         double sum = solid.GetTriArea(tids[0]);
         for (int i = 0; i < ThicknessSamples; i++)
         {
@@ -135,10 +138,12 @@ public static class PrintableCheck
             // a wall thinner than the inset: the start is outside again, so the ray enters material next or meets nothing at all
             int next = hit != DMesh3.InvalidID ? hit : tree.FindNearestHitTriangle(ray);
             if (next == DMesh3.InvalidID || solid.GetTriNormal(next).Dot(ray.Direction) < 0) t = 0;
+            measured.Add(t);
             for (int k = 0; k < limits.Length; k++)
                 if (t < limits[k]) thin[k]++;
             (t < limits[0] ? thinPoints : thickPoints).Add(p);
         }
+        measured.Sort();
         double reach = 0;
         foreach (Vector3d a in thinPoints)
         {
@@ -152,6 +157,7 @@ public static class PrintableCheck
         }
         // (without any thick sample the whole part is thin)
         reach = thickPoints.Count == 0 ? solid.CachedBounds.DiagonalLength : Math.Sqrt(reach);
-        return (thin.Select(c => used > 0 ? (double)c / used : 1.0).ToArray(), reach, Math.Sqrt(total / Math.Max(1, used)));
+        return (thin.Select(c => used > 0 ? (double)c / used : 1.0).ToArray(), reach, Math.Sqrt(total / Math.Max(1, used)),
+            used > 0 ? measured[(int)(MaxThinArea * used)] : 0);
     }
 }

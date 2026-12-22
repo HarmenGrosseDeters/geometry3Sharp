@@ -6,17 +6,22 @@ Print preparation on `geometry3Sharp`: repair a model, hollow it, cut drain hole
 
 ## What "printable" means
 
-Two numbers per run, registered on #3248 before the first run (`Checks/PrintableCheck.cs`):
+The numbers of a run, registered on #3248 before the first run (`Checks/PrintableCheck.cs`):
 
 - **A, printable as a solid part, the 90 % goal** (`printable` in the row): the repaired model is clean, keeps the shape and is thick enough.
   - Shape: 99.9 % of the input's outer surface within 1 % of the diagonal and 99 % within one nozzle width (0.4 mm); 95 % of the result near the input.
   - Thickness: at most 5 % of the area has less than 0.4 mm of material behind it.
   - Size: file units are read as mm if the largest extent is between 5 and 300 mm, else the part is taken as 100 mm large.
+- **C1, printable after scaling** (`printable_scaled`, `needed_size_mm`): a part whose only fault is thin walls is scaled up to the smallest size at which
+  it prints, at most 200 mm, and judged anew with the same limits (`Checks/SizeCorrection.cs`). Never mixed with A.
 - **B, the whole chain:** `overall` is `Pass`. `Pass:ReducedWall` (a thinner wall than asked for) is counted beside it.
 
 The report also gives three stricter readings of A: without models that have a thin feature (a wire, leg or wall patch below 0.4 mm that reaches more than
 2 mm, or 3 sample distances on a large part, from thick material; the 5 % of area can hide one), without models that have a part off the bed, and with the
 shape tolerance taken from the smaller of the input's and the result's diagonal. Narrow gaps that would fuse are not measured.
+
+Web models are often no solids at all (open sheets). For them the report gives A also over the files where at least half of the visible surface has inside on
+one side and outside on the other (`solid_share`, `Checks/VisibleSurface.cs`).
 
 Files without a triangle and flat files are left out and counted. `Unusable` means valid geometry that is no use as a part: a cavity without a drain hole,
 no place for a hole, or a loose piece that a step added. The thresholds are not loosened to raise the rate.

@@ -219,6 +219,16 @@ public sealed class Stage2Record
     [JsonPropertyName("result_diagonal")]
     public double? ResultDiagonal { get; set; }
 
+    // a too thin part scaled up to the needed size, at most 200 mm (SizeCorrection); absent for every other verdict
+    [JsonPropertyName("printable_scaled")]
+    public bool? PrintableScaled { get; set; }
+
+    [JsonPropertyName("not_printable_scaled_reason")]
+    public string? NotPrintableScaledReason { get; set; }
+
+    [JsonPropertyName("needed_size_mm")]
+    public double? NeededSizeMm { get; set; }
+
     // share of the input's visible surface that bounds a solid; below 0.5 the file is no solid (web models count those apart)
     [JsonPropertyName("solid_share")]
     public double? SolidShare { get; set; }

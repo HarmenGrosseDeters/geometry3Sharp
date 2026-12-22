@@ -94,9 +94,11 @@ public static class Stage2Runner
             return rec;
         }
         PrintableCheck.Result r;
+        SizeCorrection.Result? scaled;
         try
         {
             r = PrintableCheck.Judge(inputMesh, repaired);
+            scaled = SizeCorrection.Try(inputMesh, repaired, r);
         }
         catch (Exception e)
         {
@@ -106,6 +108,9 @@ public static class Stage2Runner
         }
         rec.Printable = r.Printable;
         rec.NotPrintableReason = r.Reason;
+        rec.PrintableScaled = scaled?.Printable;
+        rec.NotPrintableScaledReason = scaled?.Reason;
+        rec.NeededSizeMm = scaled is { NeededSizeMm: < double.PositiveInfinity } ? scaled.NeededSizeMm : null;
         rec.InputOpen = r.OpenInput;
         static double? Known(double v) => double.IsNaN(v) ? null : v;
         rec.InputSurfaceKept = Known(r.InputKept);

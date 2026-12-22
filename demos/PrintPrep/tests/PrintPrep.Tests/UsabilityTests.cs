@@ -201,6 +201,38 @@ public sealed class UsabilityTests
         Assert.Equal(reverseA == reverseB ? "" : "shape_lost", right.Reason);
     }
 
+    private static SizeCorrection.Result? Try(DMesh3 input, DMesh3 part) => SizeCorrection.Try(input, part, Judge(input, part));
+
+    [Fact]
+    public void SizeCorrection_ScalesAThinPartToTheSmallestSizeThatWorks()
+    {
+        DMesh3 plate = Box(0, 0, 0, 50, 50, 0.23);   // 0.4 / 0.23 * 50 = 86.96
+        Assert.Equal(new SizeCorrection.Result(true, "", 87), Try(plate, plate));
+        // in other units (0.05 units are read as 100 mm): 100 * 0.4 / 0.46 is less than 100, so nothing to do; half as thick needs twice the size
+        DMesh3 small = Box(0, 0, 0, 0.05, 0.05, 0.00023), thinner = Box(0, 0, 0, 0.05, 0.05, 0.000115);
+        Assert.Null(Try(small, small));
+        Assert.Equal(new SizeCorrection.Result(true, "", 174), Try(thinner, thinner));
+        // more than 200 mm needed: not corrected, the size is still told
+        DMesh3 foil = Box(0, 0, 0, 50, 50, 0.0801);
+        Assert.Equal(new SizeCorrection.Result(false, "too_thin", 250), Try(foil, foil));
+    }
+
+    [Fact]
+    public void SizeCorrection_KeepsTheLimitsForTheScaledPart()
+    {
+        // 3 % of the area is 0.1 mm thick and may stay thin, the 12 % with 0.3 mm decide: 60 * 0.4 / 0.3 = 80 mm
+        DMesh3 mixed = Append(Append(Box(0, 0, 0, 30, 30, 30), Box(40, 0, 0, 60, 20, 0.3)), Box(40, 25, 0, 50, 35, 0.1));
+        Assert.Equal(new SizeCorrection.Result(true, "", 81), Try(mixed, mixed));
+        // the shape limit is 0.4 mm of the scaled part: a side moved by 0.3 mm is kept at 50 mm, and moves 0.52 mm at 87 mm
+        DMesh3 wall = Append(Box(0, 0, 0, 50, 50, 0.23), Box(0, 0, 5, 50, 50, 5.23));
+        DMesh3 moved = Append(Box(0, 0, 0, 50, 50, 0.23), Box(0, 0, 5.3, 50, 50, 5.53));
+        Assert.Equal("too_thin", Judge(wall, moved).Reason);
+        Assert.Equal(new SizeCorrection.Result(false, "detail_lost", 87), Try(wall, moved));
+        // nothing else is touched
+        Assert.Null(Try(Box(0, 0, 0, 40, 40, 40), Box(0, 0, 0, 40, 40, 40)));
+        Assert.Null(Try(Box(0, 0, 0, 50, 50, 0.23), Box(0, 0, 0, 20, 20, 0.2)));   // thin, but the shape is lost first
+    }
+
     [Fact]
     public void SolidShare_TellsSolidsFromSheets()
     {

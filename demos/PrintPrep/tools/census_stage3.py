@@ -77,6 +77,8 @@ def printable_section(records, missing):
     solid_only = bool(counted) and all(r.get("overall") in ("Skip", "Fail", "Timeout", "Exception") and r.get("cavities") is None for r in counted)
     out = ["## Printable", "",
            f"- **A, printable as a solid part: {rate(len(a), n)}**",
+           *([f"- **C1, printable after scaling thin parts up to at most 200 mm: {rate(sum(1 for r in counted if r.get('printable') or r.get('printable_scaled')), n)}**"]
+             if any(r.get("printable_scaled") is not None for r in counted) else []),
            *solids_lines(records, missing, rate),
            *([f"- A without any thin feature (wire, leg or wall patch below 0.4 mm that reaches more than 2 mm, or 3 sample distances on a large part, from thick material): {rate(sum(1 for r in a if not r['thin_feature']), n)}"]
              if any("thin_feature" in r for r in counted) else []),
