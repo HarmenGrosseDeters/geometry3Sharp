@@ -28,6 +28,8 @@ namespace gs
         const int MaxMidpointDepth = 48;     // (deeper nodes are split at the median: the stack of the query holds StackSize, and the depth of a median split is log2 of the entries)
         const double SplitRatio = 16;       // box area over triangle area above which a triangle is split
         const int MaxPieces = 24;
+        internal const int MaxExtraPerTriangle = 2;      // extra entries for the pieces, per triangle of the tree on average (1.5 % long triangles with 24 pieces are 0.35)
+        const int MinExtra = 1024;          // (a small mesh keeps all pieces: they cost nothing there)
         const int StackSize = 128;
         const double Margin = 1.0 / (1 << 22);   // (see the class comment)
 
@@ -107,35 +109,55 @@ namespace gs
             return n;
         }
 
+        // the number of pieces a triangle should have (1: its box is not much larger than the triangle), 0 for one with a non-finite vertex, which no ray hits
+        int wanted_pieces(int t)
+        {
+            Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+            mesh.GetTriVertices(t, ref a, ref b, ref c);
+            if (!(a.IsFinite && b.IsFinite && c.IsFinite)) return 0;
+            double ex = Math.Max(a.x, Math.Max(b.x, c.x)) - Math.Min(a.x, Math.Min(b.x, c.x));
+            double ey = Math.Max(a.y, Math.Max(b.y, c.y)) - Math.Min(a.y, Math.Min(b.y, c.y));
+            double ez = Math.Max(a.z, Math.Max(b.z, c.z)) - Math.Min(a.z, Math.Min(b.z, c.z));
+            double area = mesh.GetTriArea(t);
+            // (not where an extent overflows: then the area is not finite either)
+            if (!(area > 0 && 2 * (ex * ey + ex * ez + ey * ez) > SplitRatio * area)) return 1;
+            double longest = Math.Max(ex, Math.Max(ey, ez));
+            double longestEdge = Math.Max((a - b).Length, Math.Max((b - c).Length, (c - a).Length));
+            double altitude = 2 * area / longestEdge;
+            if (!(longestEdge > 0 && altitude > 0 && longest > 0)) return 1;
+            double want = Math.Ceiling(longest / (4 * altitude));
+            return want < MaxPieces ? Math.Max(1, (int)want) : MaxPieces;       // (clamped in double: the cast of a huge value differs between runtimes)
+        }
+
         void build()
         {
             int n = order.Length;
-            int[] tri = new int[n + n / 8 + 16];
-            double[] box = new double[6 * tri.Length];
+            // the pieces of every triangle (0: not in the tree). Where most triangles are long they would take 24 times the memory of a plain tree, so the extra ones
+            // have a budget and all are scaled down to it. (The answer of a query does not depend on the pieces)
+            byte[] piecesOf = new byte[n];
+            long extra = 0, budget = Math.Max(MinExtra, (long)MaxExtraPerTriangle * n);
+            for (int pos = 0; pos < n; ++pos) { piecesOf[pos] = (byte)wanted_pieces(order[pos]); if (piecesOf[pos] > 1) extra += piecesOf[pos] - 1; }
+            int size = 0;
+            for (int pos = 0; pos < n; ++pos) {
+                if (extra > budget && piecesOf[pos] > 1) piecesOf[pos] = (byte)(1 + (piecesOf[pos] - 1) * budget / extra);
+                size += piecesOf[pos];
+            }
+            int[] tri = new int[size];
+            double[] box = new double[6 * size];
             int cnt = 0;
             Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
             double[] pmin = new double[3], pmax = new double[3];
             for (int pos = 0; pos < n; ++pos) {
                 int t = order[pos];
                 mesh.GetTriVertices(t, ref a, ref b, ref c);
-                if (!(a.IsFinite && b.IsFinite && c.IsFinite)) continue;        // (no ray hits a triangle with a non-finite vertex)
+                int pieces = piecesOf[pos];
+                if (pieces == 0) continue;
                 double mnx = Math.Min(a.x, Math.Min(b.x, c.x)), mny = Math.Min(a.y, Math.Min(b.y, c.y)), mnz = Math.Min(a.z, Math.Min(b.z, c.z));
                 double mxx = Math.Max(a.x, Math.Max(b.x, c.x)), mxy = Math.Max(a.y, Math.Max(b.y, c.y)), mxz = Math.Max(a.z, Math.Max(b.z, c.z));
                 double ex = mxx - mnx, ey = mxy - mny, ez = mxz - mnz;
                 // (padding from the triangle's own coordinates, as DMeshAABBTree3 pads by its own size and distance from the origin: one far triangle elsewhere must not fatten every box)
                 double pad = DMeshAABBTree3.ComputeBoxPadding(new Vector3d(0.5 * mnx + 0.5 * mxx, 0.5 * mny + 0.5 * mxy, 0.5 * mnz + 0.5 * mxz), new Vector3d(0.5 * ex, 0.5 * ey, 0.5 * ez));
-                int pieces = 1;
-                double area = mesh.GetTriArea(t);
-                // (not where an extent overflows: then the area is not finite either)
-                if (area > 0 && 2 * (ex * ey + ex * ez + ey * ez) > SplitRatio * area) {
-                    double longest = Math.Max(ex, Math.Max(ey, ez));
-                    double longestEdge = Math.Max((a - b).Length, Math.Max((b - c).Length, (c - a).Length));
-                    double altitude = 2 * area / longestEdge;
-                    if (longestEdge > 0 && altitude > 0 && longest > 0)
-                        { double want = Math.Ceiling(longest / (4 * altitude)); pieces = want < MaxPieces ? (int)want : MaxPieces; }       // (clamped in double: the cast of a huge value differs between runtimes)
-                }
                 if (pieces < 2) {
-                    if (cnt == tri.Length) { Array.Resize(ref tri, 2 * cnt); Array.Resize(ref box, 12 * cnt); }
                     tri[cnt] = pos; box[6 * cnt] = mnx - pad; box[6 * cnt + 1] = mny - pad; box[6 * cnt + 2] = mnz - pad; box[6 * cnt + 3] = mxx + pad; box[6 * cnt + 4] = mxy + pad; box[6 * cnt + 5] = mxz + pad; ++cnt;
                 } else {
                     ++SplitTriangles;
@@ -155,8 +177,7 @@ namespace gs
                             }
                         }
                         if (found == 0) { pmin[0] = mnx; pmin[1] = mny; pmin[2] = mnz; pmax[0] = mxx; pmax[1] = mxy; pmax[2] = mxz; }
-                        if (cnt == tri.Length) { Array.Resize(ref tri, 2 * cnt); Array.Resize(ref box, 12 * cnt); }
-                        tri[cnt] = pos; box[6 * cnt] = pmin[0] - pad; box[6 * cnt + 1] = pmin[1] - pad; box[6 * cnt + 2] = pmin[2] - pad; box[6 * cnt + 3] = pmax[0] + pad; box[6 * cnt + 4] = pmax[1] + pad; box[6 * cnt + 5] = pmax[2] + pad; ++cnt;
+                            tri[cnt] = pos; box[6 * cnt] = pmin[0] - pad; box[6 * cnt + 1] = pmin[1] - pad; box[6 * cnt + 2] = pmin[2] - pad; box[6 * cnt + 3] = pmax[0] + pad; box[6 * cnt + 4] = pmax[1] + pad; box[6 * cnt + 5] = pmax[2] + pad; ++cnt;
                     }
                 }
             }

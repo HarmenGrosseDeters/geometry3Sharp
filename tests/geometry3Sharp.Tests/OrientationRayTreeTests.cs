@@ -116,6 +116,47 @@ namespace geometry3Sharp.Tests
             Assert.True(tree.SplitTriangles > 100 && tree.EntryCount > rotated.TriangleCount);
         }
 
+        // every triangle is long: the pieces would take 24 entries per triangle, 4 GB for 700,000 (#3184 review)
+        [Fact]
+        public void EntryCount_HasABudget_WhereEveryTriangleIsLong()
+        {
+            const int around = 300, along = 10;
+            var mesh = new DMesh3();
+            var rot = new Quaterniond(new Vector3d(1, 2, 3).Normalized, 40.0);
+            for (int j = 0; j <= along; ++j)
+                for (int i = 0; i < around; ++i) { double a = 2 * Math.PI * i / around; mesh.AppendVertex(rot * new Vector3d(4 * j, Math.Cos(a), Math.Sin(a))); }
+            for (int j = 0; j < along; ++j)
+                for (int i = 0; i < around; ++i) {
+                    int p = j * around + i, q = j * around + (i + 1) % around;
+                    mesh.AppendTriangle(p, p + around, q); mesh.AppendTriangle(q, p + around, q + around);
+                }
+            int far = mesh.AppendVertex(new Vector3d(double.NaN, 0, 0));
+            mesh.AppendTriangle(far, 0, 1);      // (not in the tree)
+            int[] order = Tris(mesh);
+            var tree = new OrientationRayTree(mesh, order);
+            Assert.True(tree.SplitTriangles > 0.95 * mesh.TriangleCount, "split " + tree.SplitTriangles);
+            Assert.True(tree.EntryCount <= (1 + OrientationRayTree.MaxExtraPerTriangle) * mesh.TriangleCount, "entries " + tree.EntryCount);
+            Assert.True(tree.EntryCount > 0.8 * (1 + OrientationRayTree.MaxExtraPerTriangle) * mesh.TriangleCount, "the budget is used: " + tree.EntryCount);
+            int hits = 0;
+            mesh.RemoveTriangle(mesh.TriangleCount - 1);
+            foreach (Ray3d ray in Rays(mesh, 1000)) {
+                int expected = Brute(mesh, order.Take(order.Length - 1).ToArray(), ray);
+                Assert.Equal(expected, tree.FindNearestHit(ray));
+                if (expected >= 0) hits++;
+            }
+            Assert.True(hits > 500, "hits " + hits);
+        }
+
+        // the pieces are only scaled down beyond the budget: few long triangles keep all of them
+        [Fact]
+        public void EntryCount_BelowTheBudget_KeepsAllPieces()
+        {
+            DMesh3 mesh = FatAndSmall(200, 20000);
+            var tree = new OrientationRayTree(mesh, Tris(mesh));
+            Assert.Equal(200, tree.SplitTriangles);
+            Assert.Equal(mesh.TriangleCount + 23 * 200, tree.EntryCount);
+        }
+
         [Theory]
         [InlineData(false)]
         [InlineData(true)]
