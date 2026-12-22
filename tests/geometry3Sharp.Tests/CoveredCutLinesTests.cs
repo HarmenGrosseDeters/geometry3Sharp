@@ -258,11 +258,11 @@ namespace geometry3Sharp.Tests
             Assert.True(inexact > 1000, $"{inexact}");
         }
 
-        // the number of pieces too: it depended on whether another thread had stored a point before (4 of 8 runs differed on this sheet)
+        // the number of pieces too: it depended on whether another thread had stored a point before (7 runs with that fault gave 5 different numbers on this sheet; a sheet with n = 6 does not show it)
         [Fact]
         public void Offset_WaveSheet_Repeated_SamePiecesAndMesh()
         {
-            const int n = 6;
+            const int n = 8;
             var m = new DMesh3();
             for (int i = 0; i <= n; ++i)
                 for (int j = 0; j <= n; ++j) {
@@ -276,7 +276,7 @@ namespace geometry3Sharp.Tests
                     m.AppendTriangle(v, v + n + 2, v + 1);
                 }
             MeshMiteredOffset first = null;
-            for (int run = 0; run < 5; ++run) {
+            for (int run = 0; run < 3; ++run) {
                 var op = new MeshMiteredOffset { Mesh = new DMesh3(m), Mode = MeshMiteredOffset.OffsetModes.DoubleSided, Distance = 0.05, MinBoxOverlaps = 0, MinCrossings = 0 };
                 Assert.True(op.Compute(), op.Error);
                 first = first ?? op;

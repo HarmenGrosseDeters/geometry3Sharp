@@ -140,6 +140,18 @@ namespace geometry3Sharp.Tests
             AssertSameSolid(s, c, double.NaN, "ten covers");
         }
 
+        // a cover with a triangle without an area (a vertex on an edge) has no plane there
+        [Fact]
+        public void Difference_CoverWithADegenerateTriangle_SameSolid()
+        {
+            DMesh3 s = new DMesh3(), c = new DMesh3();
+            AppendBox(s, 0, 0, 0, 4, 4, 4);
+            AppendBox(c, 1, 1, 1, 3, 3, 5);
+            // (vertex 8 on the edge 0-1 of the box, only in one of its two triangles)
+            Append(c, "0,1.5,2;2,1.5,2;0,2.5,2;2,2.5,2;0,1.5,6;2,1.5,6;0,2.5,6;2,2.5,6;1,1.5,2", "0-2-3 0-3-1 4-5-7 4-7-6 0-8-5 8-1-5 0-1-8 0-5-4 2-6-7 2-7-3 0-4-6 0-6-2 1-3-7 1-7-5");
+            AssertSameSolid(s, c, 64 - 12 - 2, "degenerate cover triangle");
+        }
+
         // the caches of the threads belong to one Compute, not to one arrangement
         [Fact]
         public void Arrangement_ComputeTwice_WithOtherCovers()
@@ -314,6 +326,7 @@ namespace geometry3Sharp.Tests
         [InlineData(new[] { 11595, 30129, 30357, 30424 })]
         [InlineData(new[] { 30027, 30309, 30351, 30405 })]
         [InlineData(new[] { 30280, 30582, 30612, 30618 })]
+        [InlineData(new[] { 10216, 10750, 10962 })]
         public void RandomParts_SameSolidAsWithAllLines(int[] seeds)
         {
             foreach (int seed in seeds) {

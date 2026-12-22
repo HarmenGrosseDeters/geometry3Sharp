@@ -2888,9 +2888,9 @@ namespace g3
             CoversDoNotPay = has_covers && covers_pay(pairs) == false;
             if (CoversDoNotPay)
                 return;
-            // (the cover triangles are in no pair, their planes are compared with those of the others)
+            // (the cover triangles are in no pair, their planes are compared with those of the others; a degenerate one has none)
             for (int ti = coverFirst; ti >= 0 && ti < Triangles.Count; ++ti)
-                needed[ti] = true;
+                needed[ti] = triDegenerate[ti] == false;
             // and the same plane for triangles in one plane: candidates by a key from the plane's double
             // approximation (normalized by its largest normal component, rounded), then compared exactly with at most
             // MaxPlaneCandidates planes of the bucket. Equal planes whose keys round apart, or that are not among those
