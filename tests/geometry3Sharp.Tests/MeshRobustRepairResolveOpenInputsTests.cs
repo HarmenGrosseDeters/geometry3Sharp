@@ -238,5 +238,48 @@ namespace geometry3Sharp.Tests
             // a sheet has no solid, so nothing agrees with it
             Assert.Equal("volume differs from the input", Check(Sheet(4, 4, (x) => new Vector2d(x, 0.3 * Math.Sin(Math.PI * x)), 1), Box(0, 0.1), out _));
         }
+
+        [Fact]
+        public void AHoleFillThatCavesIn_IsRefused_OneThatBulgesOutIsNot()
+        {
+            // a box without its lid, closed by a pyramid with the tip below or above the hole. A flat lid is the true one
+            DMesh3 box = Box(0, 1);
+            int[] lid = System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Where(box.TriangleIndices(), t => box.GetTriNormal(t).z > 0.9));
+            var open = new DMesh3(box);
+            foreach (int t in lid) open.RemoveTriangle(t);
+            open = new DMesh3(open, true);
+            DMesh3 Closed(double tip)
+            {
+                var m = new DMesh3(open);
+                int top = m.AppendVertex(new Vector3d(0, 0, 1 + tip));
+                foreach (int e in System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Where(open.EdgeIndices(), open.IsBoundaryEdge))) {
+                    Index2i ev = open.GetOrientedBoundaryEdgeV(e);
+                    m.AppendTriangle(ev.b, ev.a, top);
+                }
+                Assert.True(m.IsClosed());
+                return m;
+            }
+            // (the pyramid has 1/6 of its height as share of the volume)
+            Assert.InRange(MeshRepairMetrics.MaxCutShare, 0.02, 0.04);
+            foreach (double scale in new[] { 1.0, Math.Pow(2, 530), Math.Pow(2, -530) }) {
+                bool Cuts(double tip)
+                {
+                    DMesh3 r = Closed(tip), o = new DMesh3(open);
+                    MeshTransforms.Scale(r, scale);
+                    MeshTransforms.Scale(o, scale);
+                    return MeshRepairMetrics.CutsIntoTheSolid(Solid(o).Nonzero(), Solid(r));
+                }
+                Assert.False(Cuts(0));
+                Assert.False(Cuts(0.3));
+                Assert.False(Cuts(-0.08));
+                Assert.True(Cuts(-0.3));
+            }
+            string Check(DMesh3 result) => new MeshRobustRepair(new DMesh3(open)).open_volume_check(open, result, out _);
+            // an input without a solid decides nothing
+            Assert.True(MeshRepairMetrics.CutsIntoTheSolid(Solid(Sheet(1, 1, (x) => new Vector2d(x, 0.1 * x), 1)).Nonzero(), Solid(box)));
+            Assert.Equal("", Check(Closed(0)));
+            Assert.Equal("", Check(Closed(0.3)));
+            Assert.Equal("volume differs from the input", Check(Closed(-0.3)));
+        }
     }
 }

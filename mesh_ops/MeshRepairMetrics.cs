@@ -921,6 +921,22 @@ namespace gs
         }
 
         /// <summary>
+        /// Does result lack more than MaxCutShare of the reference's solid (winding number beyond 1/2), or has the reference none? On a flat cap of a hole the
+        /// winding number is about 1/2, and the missing cap only lowers it inside, so the solid at 1/2 lies within the true one where the hole was flat or
+        /// convex: a hole fill that lies outside it may be right, one that cuts into it caves in. Judged at all points, also where the winding number does not decide
+        /// </summary>
+        internal static bool CutsIntoTheSolid(SolidReference reference, SolidReference result, int samples = 100000, int seed = 1, double z = 4)
+        {
+            double scale = normalizing_scale(reference.Mesh, result.Mesh);
+            if (scale != 1)
+                return CutsIntoTheSolid(reference.Scaled(scale), result.Scaled(scale), samples, seed, z);
+            double missing = missing_share(reference.Inside, sample_region(reference.Mesh, null), result.Inside, samples, seed, false, MaxCutShare, z);
+            return !(missing <= MaxCutShare);
+        }
+        // on 500 random damaged shapes with a known solid every result that was worse than the fallback's by more than 1 % of volume lacked at least 4 %
+        internal const double MaxCutShare = 0.03;
+
+        /// <summary>
         /// Does result lack most of a connected part of the reading, an open one included, or fill most of a cavity whose wall is such a part? The space that only this part makes solid (winding number
         /// of the reading at least 3/4, without the part at most 1/4: between them the winding number of an open mesh does not decide) is sampled in the part's box until 64 of at most 2048 points lie in it; the
         /// part is lost if fewer than half of them lie in the result. For the wall of a cavity it is the space that
