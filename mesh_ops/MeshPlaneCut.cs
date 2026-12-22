@@ -532,12 +532,14 @@ namespace g3
 		// which can leave a gap between them that no crossing test sees
 		int[] overlapping;
 
-		// in units of about the size of the section (reaches_into) or of a triangle (has_bad_cap): less than this is a touch
+		// in units of the size of the outer loop (reaches_into) or of a triangle (has_bad_cap): less than this is a touch
 		const double TouchTol = 1e-6;
 
 		// a corner or the middle of an edge of poly is inside outer, not only at its boundary
 		static bool reaches_into(Polygon2d poly, Polygon2d outer)
 		{
+			AxisAlignedBox2d box = outer.Bounds;
+			double tolerance = TouchTol * Math.Max(box.Width, box.Height);
 			for (int i = 0; i < 2 * poly.VertexCount; ++i) {
 				Vector2d a = poly[i / 2], p = i % 2 == 0 ? a : 0.5 * (a + poly[(i / 2 + 1) % poly.VertexCount]);
 				if (!outer.Contains(p))
@@ -545,14 +547,14 @@ namespace g3
 				double min = double.MaxValue;
 				for (int j = 0; j < outer.VertexCount; ++j)
 					min = Math.Min(min, new Segment2d(outer[j], outer[(j + 1) % outer.VertexCount]).DistanceSquared(p));
-				if (min > TouchTol * TouchTol)
+				if (min > tolerance * tolerance)
 					return true;
 			}
 			return false;
 		}
 
-		// a cap triangle below the degenerate area, or that crosses another triangle. Parts that touch do not count, eg two boxes side by side: a pair
-		// must also intersect with the cap triangle shrunk by TouchTol. Only triangles that reach the caps' range of distances from the plane can cross
+		// a cap triangle below the degenerate area, or that crosses another triangle. Parts that touch do not count, eg two boxes side by side or a
+		// corner of a hollow in the plane: a pair must also intersect with both triangles shrunk by TouchTol. Only triangles that reach the caps' range of distances from the plane can cross
 		// a cap, so the others are left out
 		bool has_bad_cap()
 		{
@@ -597,23 +599,20 @@ namespace g3
 				if (cap.Contains(tid))
 					nearCap.Add(added);
 			}
-			Triangle3d Corners(int tid, bool shrink)
+			Triangle3d Shrunk(int tid)
 			{
 				var t = new Triangle3d();
 				near.GetTriVertices(tid, ref t.V0, ref t.V1, ref t.V2);
-				if (shrink) {
-					Vector3d u = t.V1 - t.V0, v = t.V2 - t.V0, o = t.V0;
-					t.V0 = o + TouchTol * (u + v);
-					t.V1 = o + (1 - 2 * TouchTol) * u + TouchTol * v;
-					t.V2 = o + TouchTol * u + (1 - 2 * TouchTol) * v;
-				}
+				Vector3d u = t.V1 - t.V0, v = t.V2 - t.V0, o = t.V0;
+				t.V0 = o + TouchTol * (u + v);
+				t.V1 = o + (1 - 2 * TouchTol) * u + TouchTol * v;
+				t.V2 = o + TouchTol * u + (1 - 2 * TouchTol) * v;
 				return t;
 			}
 			foreach (Index2i pair in gs.MeshRepairMetrics.SelfIntersectionPairs(near)) {
-				bool capA = nearCap.Contains(pair.a), capB = nearCap.Contains(pair.b);
-				if (!capA && !capB)
+				if (!nearCap.Contains(pair.a) && !nearCap.Contains(pair.b))
 					continue;
-				Triangle3d a = Corners(pair.a, capA), b = Corners(pair.b, capB);
+				Triangle3d a = Shrunk(pair.a), b = Shrunk(pair.b);
 				if (ExactTriangleIntersection.Intersects(ref a, ref b))
 					return true;
 			}

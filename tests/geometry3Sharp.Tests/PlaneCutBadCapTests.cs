@@ -55,6 +55,50 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void CapsOnEachOther_AreReported_WhereverThePlaneOriginIs()
+        {
+            // the origin (0, 0, z) far from a part at UTM coordinates, and origins far away in the plane
+            DMesh3 nested = Join(Box(0, 0, 0, 3, 3, 3), Box(1, 1, 1, 2, 2, 2));
+            foreach (double far in new[] { 0, 1e6, 1e7, 1e9 }) {
+                Assert.False(Fill(new DMesh3(nested), new Vector3d(far, 0, 1.4), Vector3d.AxisZ, out MeshPlaneCut cut));
+                Assert.True(cut.CapNotClean);
+            }
+            var random = new Random(5);
+            for (int i = 0; i < 40; ++i) {
+                var at = new Vector3d(5e5 + 2e5 * random.NextDouble(), 5.7e6 + 1e5 * random.NextDouble(), 200 * random.NextDouble());
+                Vector3d normal = new Vector3d(0.3 * random.NextDouble(), 0.3 * random.NextDouble(), 1).Normalized;
+                var mesh = new DMesh3(nested);
+                MeshTransforms.Translate(mesh, at);
+                double z = (at + new Vector3d(1.5, 1.5, 1.4)).Dot(normal) / normal.z;
+                Assert.False(Fill(mesh, new Vector3d(0, 0, z), normal, out MeshPlaneCut cut), "offset " + i);
+                Assert.True(cut.CapNotClean);
+            }
+        }
+
+        [Fact]
+        public void HollowWithACornerInThePlane_IsNotReported()
+        {
+            // the hollow touches the cap at one point
+            DMesh3 tetrahedron = new DMesh3();
+            foreach (var v in new[] { new Vector3d(1.52, 1.33, 1.5), new Vector3d(1, 1, 1), new Vector3d(2, 1, 1), new Vector3d(1.5, 2, 1) })
+                tetrahedron.AppendVertex(v);
+            tetrahedron.AppendTriangle(0, 1, 2);
+            tetrahedron.AppendTriangle(0, 2, 3);
+            tetrahedron.AppendTriangle(0, 3, 1);
+            tetrahedron.AppendTriangle(1, 3, 2);
+            if (MeshMeasurements.VolumeArea(tetrahedron, tetrahedron.TriangleIndices(), tetrahedron.GetVertex).x > 0)
+                tetrahedron.ReverseOrientation();
+            DMesh3 mesh = Join(Box(0, 0, 0, 3, 3, 3), tetrahedron);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(mesh));
+            Assert.True(Fill(mesh, new Vector3d(0, 0, 1.5), Vector3d.AxisZ, out MeshPlaneCut cut));
+            Assert.False(cut.CapNotClean);
+
+            mesh = Join(Box(0, 0, 0, 3, 3, 3), Box(1, 1, 1, 2, 2, 2, inward: true));
+            Assert.True(Fill(mesh, new Vector3d(2, 2, 2), new Vector3d(1, 1, 1).Normalized, out cut));
+            Assert.False(cut.CapNotClean);
+        }
+
+        [Fact]
         public void CapThatCrossesAWall_IsReported()
         {
             // two boxes that cross each other in the plane
