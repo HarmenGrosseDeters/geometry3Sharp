@@ -344,6 +344,26 @@ def cube(path, kind="cube"):
     write_obj(path, v, f)
 
 
+def read_by_both(cli, original, source):
+    """The file as it is and as our reader gives it, which is written to `source` for the judge. A file that only one of them reads is still run: the tools
+    that cannot read it fail on it, and it is judged against what the other one read. Points None: neither reads it. Last: which one failed, or ""."""
+    try:
+        file = read_original(original)
+        file = file if len(file[1]) else None
+    except Exception:
+        file = None
+    try:
+        subprocess.run([cli, "compare", "input", original, source], check=True, capture_output=True)
+        ours = read_obj(source)
+    except (subprocess.CalledProcessError, OSError):
+        ours = None
+    if file is None and ours is None:
+        return None, None, None, "both"
+    if ours is None:
+        write_obj(source, *file)
+    return *(file or ours), ours or file, "our reader" if ours is None else "trimesh" if file is None else ""
+
+
 def run(a):
     tools = a.tools.split(",") if a.tools else [*OURS, *OTHERS, SLICER]
     import numpy as np
@@ -361,17 +381,14 @@ def run(a):
                 cube(original, model)
             else:
                 original = next(os.path.join(a.meshes, n) for n in sorted(os.listdir(a.meshes)) if n.split(".")[0] == file_id)
-            try:
-                subprocess.run([a.cli, "compare", "input", original, source], check=True, capture_output=True)
-                points, faces = read_original(original)
-                ours = read_obj(source)
-            except Exception as e:
-                out.write(json.dumps({"set": group, "model": model, "unreadable": type(e).__name__}) + "\n")
+            points, faces, ours, unreadable = read_by_both(a.cli, original, source)
+            if points is None:      # no reader reads it
+                out.write(json.dumps({"set": group, "model": model, "unreadable": "by any reader"}) + "\n")
                 shutil.rmtree(folder)
                 continue
             triangles, closed = len(faces), is_closed(points, faces)
             # does our reader give the same faces and points as the file has? The judge takes ours, the second one the file
-            same = len(ours[1]) == len(faces) and len(ours[0]) == len(np.unique(faces))
+            same = not unreadable and len(ours[1]) == len(faces) and len(ours[0]) == len(np.unique(faces))
             judged_by_file = os.path.join(folder, "file.obj")
             write_obj(judged_by_file, points, faces)
             for name in tools:
@@ -420,7 +437,7 @@ def run(a):
                     second = timed([sys.executable, os.path.join(os.path.dirname(here[1]), "second_judge.py"), judged_by_file, written, *map(str, place or [])], 900, folder)
                     row["second"] = second.get("reason", "not judged")
                     row["second_row"] = {k: second[k] for k in ("manifold", "bad_rays", "kept", "kept_fine", "near", "thin") if k in second}
-                row = {"set": group, "model": model, "triangles": triangles, "closed": closed, "same_as_file": same, "tool": name, **row}
+                row = {"set": group, "model": model, "triangles": triangles, "closed": closed, "same_as_file": same, **({"unreadable_by": unreadable} if unreadable else {}), "tool": name, **row}
                 out.write(json.dumps(row) + "\n")
                 out.flush()
                 print(group, model, name, row["reason"] or "printable", f"{row['seconds']:.2f} s" if "seconds" in row else "", flush=True)
@@ -483,7 +500,11 @@ def report(path):
         apart = {r["model"] for r in mine if r.get("same_as_file") is False}
         print(f"\nFiles where our reader gives other faces or points than the file has: {len(apart)} of {len({r['model'] for r in mine})}. {' '.join(sorted(apart))}\n")
     if unread:
-        print(f"Not readable: {' '.join(unread)}\n")
+        print(f"Left out, because no reader reads them: {' '.join(unread)}\n")
+    for who in ("our reader", "trimesh"):
+        failed = sorted({r["model"] for r in rows if r.get("unreadable_by") == who})
+        if failed:
+            print(f"Not read by {who}, counted as a failure of the tools that use it: {' '.join(failed)}\n")
     twice = [r for r in rows if "second" in r and r["tool"] not in BEST]
     apart = [r for r in twice if (r["reason"] in ("", "hidden_lost")) != (r["second"] == "")]
     if twice:
@@ -492,6 +513,8 @@ def report(path):
     canary = {(r["model"], r["tool"]): r["reason"] for r in rows if r["set"] == "canary"}
     wrong = [k for k, v in canary.items() if (k[0] == "cube" or k[1] in OURS) and v != CANARY.get(k, "")]
     wrong += [(r["model"], r["tool"], "second judge") for r in twice if r["model"] == "cube" and r["second"] != ""]
+    # and it has to refuse the closed side of the broken cube, or it could be one that takes everything
+    wrong += [(r["model"], r["tool"], "second judge") for r in twice if (r["model"], r["tool"]) == ("broken cube", "printprep repair") and r["second"] == ""]
     print("Canaries: " + ("right" if canary and not wrong else f"WRONG {wrong}"))
     return 0 if canary and not wrong else 1
 

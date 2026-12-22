@@ -116,13 +116,15 @@ class SecondJudge(unittest.TestCase):
 
 
 class Report(unittest.TestCase):
-    def report(self, repair_of_the_broken_cube):
+    def report(self, repair_of_the_broken_cube, second=None):
         def row(group, model, tool, reason, **more):
             return {"set": group, "model": model, "tool": tool, "reason": reason, "seconds": 1.0, "wall": 2.0, **more}
         rows = [row("canary", "cube", "meshfix", ""), row("canary", "broken cube", "printprep repair", repair_of_the_broken_cube),
                 row("random", "1", "meshfix", "too_thin"), row("random", "2", "meshfix", "not_clean", NotClean="self-intersections"),
                 row("random", "3", "meshfix", "hidden_lost"), row("random", "4", "meshfix", "large_cap"),
                 row("random", "1", "prusaslicer", "missing", missing=0.2, extra=0.0, open=0.0)]
+        for r, verdict in zip(rows, second or []):
+            r.update(second=verdict, second_row={})
         with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()) as out:
             path = os.path.join(d, "r.jsonl")
             with open(path, "w") as f:
@@ -149,6 +151,28 @@ class Report(unittest.TestCase):
 
     def test_a_wrong_canary_fails(self):
         self.assertEqual(self.report("")[0], 1)
+
+    def test_the_second_judge_has_control_cases_too(self):
+        code, text = self.report("large_cap", ["", "shape_lost", "", "not_solid"])
+        self.assertEqual(code, 0)
+        self.assertIn("disagree on 1 of 4 results\n- 1 meshfix: too_thin, second judge printable", text)
+        self.assertEqual(self.report("large_cap", ["not_solid", "shape_lost"])[0], 1)      # refuses a clean cube
+        self.assertEqual(self.report("large_cap", ["", ""])[0], 1)                         # takes everything
+
+    def test_a_file_our_reader_cannot_read_is_run_and_counts_against_us(self):
+        with tempfile.TemporaryDirectory() as d:
+            model, source, cli = (os.path.join(d, n) for n in ("m.stl", "judged.obj", "cli"))
+            with open(cli, "w") as f:
+                f.write("#!/bin/sh\nexit 1\n")
+            os.chmod(cli, 0o755)
+            original, c.read_original = c.read_original, lambda path: ([[0.0, 0, 0], [1, 0, 0], [0, 1, 0]], [[0, 1, 2]])
+            try:
+                points, faces, _, who = c.read_by_both(cli, model, source)
+                self.assertEqual((len(points), len(faces), who, os.path.exists(source)), (3, 1, "our reader", True))
+                c.read_original = lambda path: 1 / 0
+                self.assertIsNone(c.read_by_both(cli, model, source)[0])
+            finally:
+                c.read_original = original
 
 
 if __name__ == "__main__":
