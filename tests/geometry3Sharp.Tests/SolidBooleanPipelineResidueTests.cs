@@ -1,0 +1,221 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using g3;
+using gs;
+using Xunit;
+using Ops = g3.ExactMeshBoolean.Operations;
+using PS = gs.SolidBooleanPipeline.PipelineStatus;
+
+namespace geometry3Sharp.Tests
+{
+    /// <summary>
+    /// #1786: the last run of RepairOnRefusal (step Residue) accepts two residues of the rounding that no edit can clean: a splinter of the exact result far thinner than the
+    /// rounding's bound, and a tiny triangle of an input that is degenerate only by the size of the result. Everything else is still refused
+    /// </summary>
+    public class SolidBooleanPipelineResidueTests
+    {
+        static DMesh3 Hexahedron(Vector3d[] v)
+        {
+            var m = new DMesh3();
+            foreach (Vector3d p in v)
+                m.AppendVertex(p);
+            int[] f = { 0, 2, 3, 0, 3, 1, 4, 5, 7, 4, 7, 6, 0, 1, 5, 0, 5, 4, 2, 6, 7, 2, 7, 3, 0, 4, 6, 0, 6, 2, 1, 3, 7, 1, 7, 5 };
+            for (int i = 0; i < f.Length; i += 3)
+                m.AppendTriangle(f[i], f[i + 1], f[i + 2]);
+            return m;
+        }
+
+        static DMesh3 Box(double x0, double y0, double z0, double x1, double y1, double z1)
+        {
+            var v = new Vector3d[8];
+            for (int i = 0; i < 8; i++)
+                v[i] = new Vector3d((i & 1) == 0 ? x0 : x1, (i & 2) == 0 ? y0 : y1, (i & 4) == 0 ? z0 : z1);
+            return Hexahedron(v);
+        }
+
+        static DMesh3 Workpiece() => Box(0, 0, 0, 4, 4, 4);
+
+        // a slab across the corner (0, 0, 0) of the workpiece, between the planes x + y + z = tip and x + y + z = 2: the Difference leaves the body and a tip with the edge tip
+        static DMesh3 CornerSlab(double tip)
+        {
+            Vector3d n = new Vector3d(1, 1, 1).Normalized, u = new Vector3d(1, -1, 0).Normalized, w = n.Cross(u);
+            var v = new Vector3d[8];
+            for (int i = 0; i < 8; i++)
+                v[i] = ((i & 1) == 0 ? -4 : 4) * u + ((i & 2) == 0 ? -4 : 4) * w + ((i & 4) == 0 ? tip : 2) / Math.Sqrt(3) * n;
+            return Hexahedron(v);
+        }
+
+        const double Tip = 5e-6;        // 7e-7 of the diagonal: its faces are below the limit of a degenerate triangle, and it is about 1e-7 thick
+
+        static double Volume(DMesh3 m) => MeshMeasurements.VolumeArea(m, m.TriangleIndices(), m.GetVertex).x;
+        static string[] Names(SolidBooleanPipeline p) => p.Report.Route.Select(s => s.Name).ToArray();
+
+        static void AssertSameMesh(DMesh3 x, DMesh3 y)
+        {
+            Assert.Equal(x.TriangleCount, y.TriangleCount);
+            Assert.Equal(x.VertexIndices().Select(x.GetVertex), y.VertexIndices().Select(y.GetVertex));
+            Assert.Equal(x.TriangleIndices().Select(x.GetTriangle), y.TriangleIndices().Select(y.GetTriangle));
+        }
+
+        [Fact]
+        public void ALostSplinter_IsAccepted_AndListed()
+        {
+            var p = new SolidBooleanPipeline(Workpiece(), CornerSlab(Tip), Ops.Difference);
+            Assert.False(p.Compute());
+            Assert.Equal(ExactMeshBoolean.BooleanStatus.RoundingNotClean, p.BooleanStatus);
+            string refusal = p.Error;
+            p.RepairOnRefusal = true;
+            Assert.True(p.Compute(), p.Error);
+            Assert.Equal("Residue", Names(p).Last());
+            Assert.Equal(refusal, p.Report.Route.Last().Reason);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(p.Result));
+            Assert.Equal(SolidBooleanResultKind.Solid, p.Report.ResultKind);
+            Assert.InRange(Volume(p.Result), 64 - 8.0 / 6 - 1e-4, 64 - 8.0 / 6 + 1e-4);
+            var lost = Assert.Single(p.Report.RoundingRemoved, r => r.Resolvable);
+            Assert.True(lost.Thickness < 1e-6 * 7, lost.Thickness.ToString());
+            Assert.Equal(0, p.Report.InputDegenerateKept);
+            Assert.False(p.Report.RepairVolumeNotConfirmed);
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void ALostSplinter_Invariant(string frame)
+        {
+            Similarity s = Similarity.ByName(frame);
+            var p0 = new SolidBooleanPipeline(Workpiece(), CornerSlab(Tip), Ops.Difference) { RepairOnRefusal = true };
+            Assert.True(p0.Compute(), p0.Error);
+            var p = new SolidBooleanPipeline(Invariance.Transformed(Workpiece(), s), Invariance.Transformed(CornerSlab(Tip), s), Ops.Difference) { RepairOnRefusal = true };
+            Assert.True(p.Compute(), p.Error);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(p.Result));
+            double k = Math.Pow(s.Scale, 3);
+            Assert.InRange(Volume(p.Result), (64 - 8.0 / 6 - 1e-4) * k, (64 - 8.0 / 6 + 1e-4) * k);
+            if (s == Similarity.Pow2Small || s == Similarity.Pow2Large) {
+                Assert.Equal(Names(p0), Names(p));
+                AssertSameMesh(Invariance.Transformed(p0.Result, s), p.Result);
+            }
+        }
+
+        // the same tip, but as a part of an input: a small part next to a large one is not a splinter of the boolean, and the result must not lose it silently
+        [Theory]
+        [InlineData(Ops.Union)]
+        [InlineData(Ops.Difference)]
+        public void AWholePartOfAnInput_IsNeverGivenUp(Ops op)
+        {
+            double e = Math.Pow(2, -10);
+            DMesh3 big = Box(0, 0, 0, 1024, 1024, 1024), cube = Box(1100, 0, 0, 1100 + e, e, e);
+            if (op == Ops.Difference)
+                MeshEditor.Append(big, cube);
+            var p = new SolidBooleanPipeline(big, op == Ops.Union ? cube : Box(-100, -100, -100, 100, 100, 100), op) { RepairOnRefusal = true };
+            // (the repair of the inputs is not the subject)
+            p.RobustRepairSetupForTests = r => r.RepairF = m => m;
+            if (p.Compute())
+                Assert.True(p.Result.VertexIndices().Any(v => p.Result.GetVertex(v).x > 1050), "the cube is lost");
+            else
+                Assert.Equal(ExactMeshBoolean.BooleanStatus.RoundingNotClean, p.BooleanStatus);
+        }
+
+        [Fact]
+        public void LosesASolidOf_LooksForWholeComponents()
+        {
+            var op = new ExactMeshBoolean(Workpiece(), CornerSlab(Tip), Ops.Difference) { StrictRounding = true };
+            Assert.False(op.Compute());
+            Assert.Equal(1, op.Rounding.RemovedResolvable);
+            Assert.False(SolidBooleanPipeline.LosesASolidOf(new List<DMesh3> { op.MeshA, op.MeshB }, op.Rounding));
+            DMesh3 tip = Box(0, 0, 0, Tip / 2, Tip / 2, Tip / 2), withTip = Workpiece();
+            MeshEditor.Append(withTip, tip);
+            Assert.True(SolidBooleanPipeline.LosesASolidOf(new List<DMesh3> { Workpiece(), withTip }, op.Rounding));
+            Assert.False(SolidBooleanPipeline.LosesASolidOf(new List<DMesh3> { withTip }, null));
+        }
+
+        // a unit box beside the workpiece with a vertex next to a corner on one edge: two triangles of about the given area. The unit box alone has the limit 3e-12, the union 1e-10
+        static DMesh3 WithTinyTriangles(double area)
+        {
+            DMesh3 m = Box(6, 0, 0, 7, 1, 1);
+            int eid = m.EdgeIndices().First(e => m.GetVertex(m.GetEdgeV(e).a).Distance(m.GetVertex(m.GetEdgeV(e).b)) == 1);
+            Index2i ev = m.GetEdgeV(eid);
+            Vector3d p = m.GetVertex(ev.a), q = m.GetVertex(ev.b);
+            Assert.Equal(MeshResult.Ok, m.SplitEdge(eid, out DMesh3.EdgeSplitInfo split));
+            m.SetVertex(split.vNew, p + 2 * area * (q - p));
+            return m;
+        }
+
+        // (a rounding without edits stands for the triangles of real files that no edit can remove)
+        static void NoEdits(ExactMeshBoolean op) { op.FirstRepairMaxPassesForTests = 0; op.RetryMaxPassesForTests = 0; }
+
+        [Fact]
+        public void ATinyTriangleOfAnInput_IsAccepted_AndCounted()
+        {
+            DMesh3 b = WithTinyTriangles(2e-11);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(b));
+            var p = new SolidBooleanPipeline(Workpiece(), b, Ops.Union) { ConfigureBoolean = NoEdits };
+            Assert.False(p.Compute());
+            Assert.Equal(ExactMeshBoolean.BooleanStatus.RoundingNotClean, p.BooleanStatus);
+            Assert.Equal(0, p.Report.InputDegenerateKept);
+            p.RepairOnRefusal = true;
+            for (int run = 0; run < 2; ++run) {
+                Assert.True(p.Compute(), p.Error);
+                Assert.Equal("Residue", Names(p).Last());
+                Assert.Equal(2, p.Report.InputDegenerateKept);
+                Assert.False(p.Report.Clean);
+                Assert.Equal("degenerate triangles", MeshRobustRepair.NotCleanReason(p.Result));
+                Assert.Equal(65, Volume(p.Result), 9);
+            }
+            p.RepairOnRefusal = false;
+            Assert.False(p.Compute());
+            Assert.Equal(0, p.Report.InputDegenerateKept);
+        }
+
+        static ExactMeshBoolean Boolean(DMesh3 a, DMesh3 b, bool accept)
+        {
+            var op = new ExactMeshBoolean(a, b, Ops.Union) { StrictRounding = true, AcceptInputDegenerates = accept };
+            NoEdits(op);
+            op.Compute();
+            return op;
+        }
+
+        [Fact]
+        public void OnlyTrianglesThatAreFineInTheirInput_AreAccepted()
+        {
+            ExactMeshBoolean op = Boolean(Workpiece(), WithTinyTriangles(2e-11), true);
+            Assert.Equal(ExactMeshBoolean.BooleanStatus.Success, op.Status);
+            Assert.Equal(2, op.AcceptedInputDegenerates);
+            Assert.False(op.RoundingClean);
+            Assert.Equal(ExactMeshBoolean.BooleanStatus.RoundingNotClean, Boolean(Workpiece(), WithTinyTriangles(2e-11), false).Status);
+            // degenerate in the input too
+            op = Boolean(Workpiece(), WithTinyTriangles(1e-12), true);
+            Assert.Equal(ExactMeshBoolean.BooleanStatus.RoundingNotClean, op.Status);
+            Assert.Equal(0, op.AcceptedInputDegenerates);
+            // one input with both kinds: the bad pair still refuses
+            DMesh3 both = WithTinyTriangles(2e-11), bad = WithTinyTriangles(1e-12);
+            MeshTransforms.Translate(bad, new Vector3d(0, 2, 0));
+            op = new ExactMeshBoolean(new List<DMesh3> { Workpiece(), both, bad }, Ops.Union) { StrictRounding = true, AcceptInputDegenerates = true };
+            NoEdits(op);
+            Assert.False(op.Compute());
+            Assert.Equal(0, op.AcceptedInputDegenerates);
+            // a triangle that the boolean cut is none of an input
+            op = Boolean(Box(5.5, -1, -1, 6.5, 2, 2), WithTinyTriangles(2e-11), true);
+            Assert.True(op.Status == ExactMeshBoolean.BooleanStatus.Success ? op.AcceptedInputDegenerates == op.Rounding.RemainingDegenerate : op.AcceptedInputDegenerates == 0);
+            // the count of a run does not stay for the next one
+            op = Boolean(Workpiece(), WithTinyTriangles(2e-11), true);
+            op.Meshes = new List<DMesh3> { Workpiece(), Box(6, 0, 0, 7, 1, 1) };
+            Assert.True(op.Compute());
+            Assert.Equal(0, op.AcceptedInputDegenerates);
+        }
+
+        // no other blemish passes with the accepted triangles
+        [Fact]
+        public void AnyOtherDefect_StillBlocks()
+        {
+            Func<MeshRoundingRepair> make = () => new MeshRoundingRepair(Workpiece()) { RemainingDegenerate = 2 };
+            Assert.True(make().OnlyResiduesBlock(1, 2, out _));
+            Assert.False(make().OnlyResiduesBlock(1, 1, out _));
+            Assert.False(make().OnlyResiduesBlock(1, 0, out _));
+            MeshRoundingRepair r = make(); r.RemainingIntersections = 1; Assert.False(r.OnlyResiduesBlock(1, 2, out _));
+            r = make(); r.RemainingFalseContacts = 1; Assert.False(r.OnlyResiduesBlock(1, 2, out _));
+            r = make(); r.ScaleDisparity = 1; Assert.False(r.OnlyResiduesBlock(1, 2, out _));
+            r = make(); r.OutsideRange = true; Assert.False(r.OnlyResiduesBlock(1, 2, out _));
+            Assert.False(new MeshRoundingRepair(Workpiece()).OnlyResiduesBlock(1, 0, out _));
+        }
+    }
+}

@@ -12,8 +12,8 @@ namespace gs
         /// Opt-in for inputs that are meant to be solids but may be defective (holes, self-intersections, flipped or duplicated triangles). The run is the
         /// one without the option, and its result is returned bit for bit where it has one. Only a run that refuses for a reason that a repair can answer
         /// (OpenInput, InconsistentOrientation, InsideOutInput, or BooleanFailed with RoundingNotClean or with an open first input under a sheet) is done once more
-        /// with every solid input repaired by MeshRobustRepair on a copy. If a repair refuses, if no repair changes an input, or if that run fails too, the first refusal is
-        /// the result. The step RepairOnRefusal of Report.Route says why it was taken and how it ended, Report.RepairedInputs which stage of the
+        /// with every solid input repaired by MeshRobustRepair on a copy. If a repair refuses, if no repair changes an input, or if that run fails too, the inputs as given are run
+        /// a last time (step Residue, only after RoundingNotClean), and then the first refusal is the result. The step RepairOnRefusal of Report.Route says why it was taken and how it ended, Report.RepairedInputs which stage of the
         /// repair gave each input and what it changed (RepairPath, triangles, volume, area, VolumeIoU); Report.RepairVolumeNotConfirmed marks a result whose repair may have changed the solid. Not answered: a cancelled run, a spent budget, invalid or
         /// thin inputs, a failed Verification, and a sheet that refuses for another reason. A stated sheet is never repaired.
         ///
@@ -187,6 +187,71 @@ namespace gs
         {
             if (!RepairOnRefusal || !repairCanAnswer())
                 return false;
+            if (repairedRun(total))
+                return true;
+            return residueRetry(total);
+        }
+
+        // the thickest piece of the exact result that the last run of RepairOnRefusal gives up, relative to the diagonal of the box of the inputs: a tenth of the rounding's own
+        // displacement bound (ExactMeshBoolean.RoundingMaxDisplacement, 1e-5). The pieces met on real files are 1e-8 to 1e-7 thick and at most 1e-16 of the volume (#1786)
+        internal const double ResidueThickness = 1e-6;
+        // the last run of RepairOnRefusal is under way: its boolean accepts what no edit of the rounding can clean (see runBoolean)
+        bool residueRun;
+
+        // The Residue step (#1786): the last run of RepairOnRefusal, on the inputs of the run before, where that one ended with RoundingNotClean. It accepts two residues of the rounding
+        // that no edit can clean, and nothing else: pieces of the exact result thinner than ResidueThickness that the rounding removed (Report.RoundingRemoved) and that are no whole component of an input, and triangles of an
+        // input, unchanged, that are degenerate only next to the larger result (Report.InputDegenerateKept)
+        bool residueRetry(Stopwatch total)
+        {
+            residueRun = true;
+            conflictRun = conflictLeft;
+            try {
+                return lastRun(total, "Residue", "the run is done again and accepts pieces thinner than " + ResidueThickness.ToString("G1", CultureInfo.InvariantCulture)
+                    + " of the diagonal that the rounding removed, and tiny triangles of an input that are unchanged");
+            } finally {
+                residueRun = false;
+                conflictRun = false;
+            }
+        }
+
+        // whether a removed piece that counts (RemovedComponentInfo.Resolvable) is a whole component of an input and not a splinter that the boolean made: the box of
+        // a component lies in the box of the piece up to the rounding's displacement bound. A small part of a large scene is no residue
+        internal static bool LosesASolidOf(List<DMesh3> meshes, MeshRoundingRepair r)
+        {
+            if (r == null || r.RemovedResolvable == 0)
+                return false;
+            var pieces = new List<AxisAlignedBox3d>();
+            foreach (MeshRoundingRepair.RemovedComponentInfo info in r.RemovedComponentInfos)
+                if (info.Resolvable) {
+                    AxisAlignedBox3d b = info.Bounds;
+                    b.Expand(r.MaxLength);
+                    pieces.Add(b);
+                }
+            foreach (DMesh3 m in meshes)
+                foreach (List<int> comp in MeshRoundingRepair.connected_components(m)) {
+                    var box = AxisAlignedBox3d.Empty;
+                    foreach (int t in comp) {
+                        Index3i tv = m.GetTriangle(t);
+                        box.Contain(m.GetVertex(tv.a)); box.Contain(m.GetVertex(tv.b)); box.Contain(m.GetVertex(tv.c));
+                    }
+                    foreach (AxisAlignedBox3d p in pieces)
+                        if (p.Contains(box))
+                            return true;
+                }
+            return false;
+        }
+
+        // the diagonal of the box of the meshes
+        static double ExtentOf(List<DMesh3> meshes)
+        {
+            var box = AxisAlignedBox3d.Empty;
+            foreach (DMesh3 m in meshes)
+                box.Contain(MeshRepairMetrics.TriangleBounds(m));
+            return box.DiagonalLength;
+        }
+
+        bool repairedRun(Stopwatch total)
+        {
             var clock = Stopwatch.StartNew();
             SolidBooleanReport firstReport = Report;
             PipelineStatus firstStatus = Status;
@@ -288,6 +353,8 @@ namespace gs
                 done = computeRoute0(total);
                 if (!done)
                     done = conflictRetry(total);
+                if (!done)
+                    done = residueRetry(total);
             } finally {
                 Inputs = given;
                 refusalGiven = null;
