@@ -60,6 +60,25 @@ namespace geometry3Sharp.Tests
                 Assert.True(MeshOffset.BandRayCastsForTests > surface.TriangleCount / 2);
         }
 
+        [Theory]
+        [InlineData(3)]
+        [InlineData(100)]
+        public void CertifyBand_NonFiniteVertex_DoesNotShareSigns(int vid)
+        {
+            // (IsClosed() is true, but no ray crosses the triangles of a NaN vertex: a shared sign certified the surface)
+            var g = new Sphere3Generator_NormalizedCube { EdgeVertices = 9 };
+            DMesh3 input = g.Generate().MakeDMesh();
+            new MergeCoincidentEdges(input).Apply();
+            Assert.True(input.IsClosed() && input.IsVertex(vid));
+            input.SetVertex(vid, new Vector3d(double.NaN, 0, 0));
+            DMesh3 surface = Sphere(1.2, 40);
+            MeshTransforms.Translate(surface, new Vector3d(-0.3, 0.2, -0.1));
+            MeshOffset.BandRayCastsForTests = 0;
+            Assert.False(MeshOffset.CertifyBand(input, surface, 0.2, 0.06, out _, out int unc, 4, false));
+            Assert.True(unc > 0);
+            Assert.True(MeshOffset.BandRayCastsForTests > surface.TriangleCount / 2);
+        }
+
         class Ball : ImplicitFunction3d
         {
             public double Value(ref Vector3d p) { return 1.0 - p.Length; }

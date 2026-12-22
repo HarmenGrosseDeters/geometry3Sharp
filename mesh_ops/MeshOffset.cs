@@ -979,7 +979,7 @@ namespace gs
             public long EvalsRemaining;
             public bool BudgetExhausted;
             // the last sign this thread proved, with its ball. The side of a point is a fact of a CLOSED input, so which centres
-            // a thread saw before cannot change a result; it only saves the ray cast (neighbouring triangles are far closer
+            // a thread saw before cannot change a result (closed and finite input); it only saves the ray cast (neighbouring triangles are far closer
             // to each other than to the input, #3201). On an open input (CertifyBand does not refuse one) the parity is not
             // constant on a ball off the mesh, so Last is not used there: the result would depend on the thread schedule
             public SignWitness Last;
@@ -1018,6 +1018,8 @@ namespace gs
         const int MaxExtraLeavesPerTri = 8192;
         const long MaxTotalExtraEvals = 524288;
 
+        static bool finite_vertex(Vector3d p) { return MathUtil.IsFinite(p.x) && MathUtil.IsFinite(p.y) && MathUtil.IsFinite(p.z); }
+
         internal static double band_deviation(DMesh3 input, DMeshAABBTree3 tree, DMesh3 surface, double d, double tol, int maxDepth, bool parallel,
             out int uncertified, List<int> badTriangles = null, int extraCertDepth = 0, Func<bool> cancelF = null)
         {
@@ -1026,7 +1028,11 @@ namespace gs
             bool[] bad = new bool[tris.Length];
             // Overflow-proof: never compute maxDepth + extraCertDepth when maxDepth >= 12 (also prevents shallower re-run).
             int extra = (maxDepth >= 12 || extraCertDepth <= 0) ? 0 : Math.Min(extraCertDepth, 12 - maxDepth);
-            bool closed = input.IsClosed();
+            // (closed and finite: a triangle with a NaN or infinite vertex is crossed by no ray, so the mesh then behaves as open)
+            bool closed = input.IsClosed() && input.TriangleIndices().All(t => {
+                Index3i v = input.GetTriangle(t);
+                return finite_vertex(input.GetVertex(v.a)) && finite_vertex(input.GetVertex(v.b)) && finite_vertex(input.GetVertex(v.c));
+            });
             Action<int, BandQueryState> one = (ti, st) => {
                 Index3i t = surface.GetTriangle(tris[ti]);
                 Vector3d v0 = surface.GetVertex(t.a), v1 = surface.GetVertex(t.b), v2 = surface.GetVertex(t.c);
