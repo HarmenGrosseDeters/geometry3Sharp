@@ -53,7 +53,15 @@ Three groups. **Supported:** a wrong result is fixed first, and the API stays co
 | 2D triangulation and polygons | 0 defects in 20,796 calls on 350 models | |
 | Winding numbers | No sign mismatch between fast and exact on 300 clean models | On self-intersecting models at most 0.02 % of points differ away from the surface; within 1e-5 of the diagonal 0.49 % (clearly wrong in 8 of 300 models) |
 
-Sources: end-to-end boolean [#1786](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/1786#issuecomment-7947384768), pipeline defaults on web models [#1786](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/1786#issuecomment-7933620778); reading [#1786](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/1786#issuecomment-7934546162) and [#3326](https://github.com/HarmenGrosseDeters/geometry3Sharp/pull/3326); exact boolean [BooleanComparison](benchmarks/BooleanComparison/README.md) (November); repair [#2430](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2430#issuecomment-7789021753); alpha wrap [upstream changes](docs/UPSTREAM_CHANGES.md); 2D [#2743](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2743); winding numbers [WindingAgreementThingi](benchmarks/WindingAgreementThingi/README.md#results).
+Sources:
+
+- end-to-end boolean [#1786](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/1786#issuecomment-7947384768), pipeline defaults on web models [#1786](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/1786#issuecomment-7933620778)
+- reading [#1786](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/1786#issuecomment-7934546162) and [#3326](https://github.com/HarmenGrosseDeters/geometry3Sharp/pull/3326)
+- exact boolean [BooleanComparison](benchmarks/BooleanComparison/README.md) (November)
+- repair [#2430](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2430#issuecomment-7789021753)
+- alpha wrap [upstream changes](docs/UPSTREAM_CHANGES.md)
+- 2D [#2743](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2743)
+- winding numbers [WindingAgreementThingi](benchmarks/WindingAgreementThingi/README.md#results)
 
 ### Usable with stated limits
 
