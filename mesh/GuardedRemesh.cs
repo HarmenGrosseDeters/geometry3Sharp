@@ -21,6 +21,17 @@ namespace g3
         GuardedRegionRerun
     }
 
+    /// <summary> Counters of the run whose result GuardedRemesh.Run kept </summary>
+    public struct GuardedRemeshReport
+    {
+        /// <summary> Remesher.SelfIntersectionsRejected of the kept run </summary>
+        public int SelfIntersectionsRejected;
+        /// <summary> Remesher.InvertingPassesRejected of the kept run </summary>
+        public int InvertingPassesRejected;
+        /// <summary> the kept run had the area floor on, because the first run left a degenerate triangle </summary>
+        public bool AreaFloorUsed;
+    }
+
     /// <summary>
     /// Remeshing with the self-intersection guard only where it is needed (issue #2664, "option C"): run the remesher without
     /// PreventSelfIntersections, test the result exactly (MeshRepairMetrics.SelfIntersections, about 6 % of the time of the run
@@ -81,11 +92,23 @@ namespace g3
         /// </summary>
         public static GuardedRemeshStatus Run(DMesh3 mesh, Func<DMesh3, Remesher> make, Action<Remesher> run, int maxRerunTriangles, long maxRerunWork, out long rerunWork)
         {
-            return Run(mesh, make, run, maxRerunTriangles, maxRerunWork, out rerunWork, out Remesher _);
+            return run_kept(mesh, make, run, maxRerunTriangles, maxRerunWork, out rerunWork, out Remesher _);
         }
 
-        /// <summary> As above; <paramref name="kept"/> is the remesher whose result mesh holds (for its counters, eg SelfIntersectionsRejected) </summary>
-        public static GuardedRemeshStatus Run(DMesh3 mesh, Func<DMesh3, Remesher> make, Action<Remesher> run, int maxRerunTriangles, long maxRerunWork, out long rerunWork, out Remesher kept)
+        /// <summary> As above; <paramref name="report"/> holds the counters of the run whose result mesh holds </summary>
+        public static GuardedRemeshStatus Run(DMesh3 mesh, Func<DMesh3, Remesher> make, Action<Remesher> run, int maxRerunTriangles, long maxRerunWork, out long rerunWork, out GuardedRemeshReport report)
+        {
+            GuardedRemeshStatus status = run_kept(mesh, make, run, maxRerunTriangles, maxRerunWork, out rerunWork, out Remesher kept);
+            report = new GuardedRemeshReport {
+                SelfIntersectionsRejected = kept.SelfIntersectionsRejected,
+                InvertingPassesRejected = kept.InvertingPassesRejected,
+                AreaFloorUsed = kept.MinTriangleAreaRelative >= DegenerateAreaRelative
+            };
+            return status;
+        }
+
+        // as Run; kept is the remesher of the run whose result mesh holds
+        internal static GuardedRemeshStatus run_kept(DMesh3 mesh, Func<DMesh3, Remesher> make, Action<Remesher> run, int maxRerunTriangles, long maxRerunWork, out long rerunWork, out Remesher kept)
         {
             rerunWork = 0;
             if (mesh == null) throw new ArgumentNullException(nameof(mesh));

@@ -106,9 +106,11 @@ namespace geometry3Sharp.Tests
         {
             Assert.True(BelowFloor(Run(0)) > 0);
             DMesh3 m = Bipyramid();
-            var st = GuardedRemesh.Run(m, Make(), Passes, 0, 0, out long _, out Remesher kept);
+            var st = GuardedRemesh.run_kept(m, Make(), Passes, 0, 0, out long _, out Remesher kept);
             Assert.Equal(GuardedRemeshStatus.Unguarded, st);
             Assert.Equal(1e-12, kept.MinTriangleAreaRelative);
+            GuardedRemesh.Run(Bipyramid(), Make(), Passes, 0, 0, out long _, out GuardedRemeshReport report);
+            Assert.True(report.AreaFloorUsed);
             Assert.Equal(0, BelowFloor(m));
             Assert.Equal("", Invariance.Difference(Run(1e-12), m));
             foreach (Similarity s in Similarity.All()) {
@@ -125,7 +127,7 @@ namespace geometry3Sharp.Tests
             DMesh3 input = Run(0);
             int runs = 0;
             var m = new DMesh3(input);
-            GuardedRemesh.Run(m, Make(), r => { runs++; }, 0, 0, out long _, out Remesher kept);
+            GuardedRemesh.run_kept(m, Make(), r => { runs++; }, 0, 0, out long _, out Remesher kept);
             Assert.Equal(1, runs);
             Assert.Equal(0, kept.MinTriangleAreaRelative);
             Assert.Equal("", Invariance.Difference(input, m));
@@ -136,7 +138,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 m = Bipyramid();
             int runs = 0;
-            GuardedRemesh.Run(m, Make(), r => {
+            GuardedRemesh.run_kept(m, Make(), r => {
                 runs++;
                 bool floored = r.MinTriangleAreaRelative > 0;
                 r.MinTriangleAreaRelative = 0;
@@ -156,7 +158,7 @@ namespace geometry3Sharp.Tests
                 Passes(r);
                 if (r.MinTriangleAreaRelative > 0) r.Mesh.SetVertex(0, new Vector3d(0, 0, -3));      // (the top apex through the bottom: crossings)
             };
-            var st = GuardedRemesh.Run(m, Make(), run, 0, 0, out long _, out Remesher kept);
+            var st = GuardedRemesh.run_kept(m, Make(), run, 0, 0, out long _, out Remesher kept);
             Assert.Equal(GuardedRemeshStatus.Unguarded, st);
             Assert.Equal(0, kept.MinTriangleAreaRelative);
             Assert.Equal("", Invariance.Difference(Run(0), m));

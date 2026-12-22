@@ -866,7 +866,7 @@ namespace g3cli
                 Action<Remesher> passes = rr => { for (int k = 0; k < iterations; ++k) rr.BasicRemeshPass(); };
                 long guardBudget = Math.Max(0, args.Integer("guard_work_budget"));
                 string guardStatus;
-                Remesher kept = null;
+                GuardedRemeshReport? report = null;
                 if (safe) {
                     passes(make(mesh));                     // the preset: the guard on in every operation
                     guardStatus = "always";
@@ -875,18 +875,20 @@ namespace g3cli
                     guardStatus = "off";
                 } else {
                     // the guard only where the result has a crossing (GuardedRemesh, #2664): a rerun of the input with PreventSelfIntersections, within a work budget
-                    var st = GuardedRemesh.Run(mesh, make, passes, 0, guardBudget, out long _, out kept);
+                    var st = GuardedRemesh.Run(mesh, make, passes, 0, guardBudget, out long _, out GuardedRemeshReport kept);
+                    report = kept;
                     guardStatus = st.ToString();
                     if (st == GuardedRemeshStatus.RerunBudgetExceeded)
                         warnings.Add("the result has self-intersections: the remesh with the self-intersection guard needed more than " + guardBudget + " exact tests and was stopped; the result is the one without the guard");
                     else if (st == GuardedRemeshStatus.InputIntersecting)
                         warnings.Add("the input has self-intersections and the result has some: the guard cannot remove those of the input");
                 }
-                Remesher r = kept ?? made[0];     // (the remesher of the mesh that was kept)
+                int invertingRejected = report?.InvertingPassesRejected ?? made[0].InvertingPassesRejected;     // (of the run whose mesh was kept)
+                int siRejected = report?.SelfIntersectionsRejected ?? made[0].SelfIntersectionsRejected;
                 if (mesh.TriangleCount == 0)
                     throw new CommandException(ResultCodes.OperationFailed, "remeshing removed all triangles");
-                if (r.InvertingPassesRejected > 0)
-                    warnings.Add($"{r.InvertingPassesRejected} of {iterations} passes were rolled back because they turned a closed part " +
+                if (invertingRejected > 0)
+                    warnings.Add($"{invertingRejected} of {iterations} passes were rolled back because they turned a closed part " +
                         "inside out (edge length far above the wall thickness?): the result is the state after the last pass that kept the orientation");
                 MeshFiles.Write(args.String("output"), mesh, args.Bool("binary"), warnings: warnings);
 
@@ -896,10 +898,10 @@ namespace g3cli
                 o["min_quality"] = minQuality;
                 o["safe"] = safe;
                 o["self_intersection_guard"] = guardStatus;
-                o["self_intersections_rejected"] = r.SelfIntersectionsRejected;
+                o["self_intersections_rejected"] = siRejected;
                 o["sharp_vertices_pinned"] = pinnedSharp;
                 o["thickness_sizing"] = thicknessSizing;
-                o["rejected_passes"] = r.InvertingPassesRejected;
+                o["rejected_passes"] = invertingRejected;
                 o["input_mesh"] = MeshReport.Metrics(input, false);
                 o["mesh"] = MeshReport.Metrics(mesh, args.Bool("self_intersections"));
                 if (args.Bool("deviation"))
