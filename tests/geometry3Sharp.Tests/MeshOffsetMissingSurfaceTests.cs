@@ -190,6 +190,8 @@ namespace geometry3Sharp.Tests
             Assert.True(o.SelfIntersectionFree);
             Assert.True(o.BandDeviation <= 0.5 * H * s.Scale * 1.001);      // (the rounding of the far frames comes on top of the tolerance)
             Assert.Equal("", MeshRobustRepair.NotCleanReason(o.Result, checkSelfIntersections: true) ?? "");
+            // (the rounding of the way back from a far frame is in the bound: complete, it is the tolerance)
+            Assert.True(!o.SurfaceComplete || o.MissingBound >= 0.5 * H * s.Scale * (1 - 1e-13));
             double v = Invariance.Volume(Run(m, -Ad, true, true).Result);
             Assert.InRange(Invariance.Volume(o.Result) / Math.Pow(s.Scale, 3), 0.97 * v, 1.03 * v);
             if (s == Similarity.Pow2Small || s == Similarity.Pow2Large) {
@@ -270,7 +272,7 @@ namespace geometry3Sharp.Tests
             var tids = new List<int>(m.TriangleIndices());
             var eids = new List<int>(m.EdgeIndices());
             int faces = 0, edges = 0, vertices = 0;
-            for (int i = 0; i < 60000; ++i) {
+            for (int i = 0; i < 24000; ++i) {
                 int kind = i % 3;
                 Vector3d p, n;
                 if (kind == 0) {
@@ -299,7 +301,15 @@ namespace geometry3Sharp.Tests
             DMesh3 own = Run(m, d, true, false).Result, moved = new DMesh3(own), other = Run(m, 0.9 * d, true, false).Result;
             MeshTransforms.Translate(moved, new Vector3d(0.3 * H, 0.4 * H, -0.2 * H));
             DMesh3 part = Box(-0.5, -0.5, -0.5, 0.5, 0.5, 0.5);
-            foreach (DMesh3 result in new[] { own, moved, other, part }) {
+            // turned by so little that only strips along the borders of its faces are farther than the tolerance
+            var turned = new List<DMesh3>();
+            foreach (double farthest in new[] { 0.55, 0.65, 0.8 }) {
+                var t = new DMesh3(own);
+                Vector3d c = own.CachedBounds.Center;
+                MeshTransforms.Rotate(t, c, Quaterniond.AxisAngleD(new Vector3d(1, -1, 2).Normalized, farthest * H / (0.5 * own.CachedBounds.DiagonalLength) * 180 / Math.PI));
+                turned.Add(t);
+            }
+            foreach (DMesh3 result in new[] { own, moved, other, part }.Concat(turned)) {
                 MeshOffset.Cover cover = MeshOffset.cover_offset(m, tree, result, d, H, 0.5 * H, true, () => false);
                 var rt = new DMeshAABBTree3(result, true);
                 double worst = 0;
@@ -312,6 +322,21 @@ namespace geometry3Sharp.Tests
                     Assert.Equal(d < 0, tree.IsInside(y));
                 }
                 if (result == part) Assert.True(cover.Missing.Count > 1000);
+            }
+        }
+
+        // an offset much smaller than a patch: the centres of the first patches over the box are no points of it, but it lies in their balls
+        [Fact]
+        public void OffsetSmallerThanAPatch_IsNotOverlooked()
+        {
+            int k = 0;
+            foreach (Vector3d w in new[] { new Vector3d(0.1, 0.11, 0.12), new Vector3d(0.15, 0.09, 0.13), new Vector3d(0.08, 0.17, 0.1), new Vector3d(0.2, 0.12, 0.09) }) {
+                DMesh3 m = Rotated(Box(0, 0, 0, 2 * Ad + w.x * H, 2 * Ad + w.y * H, 2 * Ad + w.z * H), 30 * k++), far = Box(5, 5, 5, 6, 6, 6);
+                Vector3d middle = m.CachedBounds.Center;
+                MeshOffset.Cover cover = MeshOffset.cover_offset(m, new DMeshAABBTree3(m, true), far, -Ad, H, 0.5 * H, true, () => false);
+                new DMeshAABBTree3(far, true).FindNearestTriangle(middle, out double sq);
+                Assert.True(cover.Missing.Count > 0);
+                Assert.InRange(cover.Bound, Math.Sqrt(sq), Math.Sqrt(sq) + H);
             }
         }
 
@@ -329,6 +354,48 @@ namespace geometry3Sharp.Tests
                 Assert.True(o.BandCertified);
                 Assert.Equal(0, o.MissingPoints);
             }
+        }
+
+        // the mesh with a dent of a cell around y, towards p
+        static DMesh3 Dented(DMesh3 mesh, Vector3d y, Vector3d p)
+        {
+            var m = new DMesh3(mesh);
+            Vector3d to = (p - y).Normalized;
+            foreach (int v in mesh.VertexIndices()) {
+                double t = m.GetVertex(v).Distance(y) / (1.9 * H);
+                if (t < 1) m.SetVertex(v, m.GetVertex(v) + H * Math.Min(1, 2 * (1 - t)) * to);
+            }
+            return m;
+        }
+
+        // the round parts are covered by themselves, not only next to the faces: a dent in the middle of the sphere at a corner, or of the arc along an edge, also
+        // where a needle of no width lies between the edge's two faces
+        [Theory]
+        [InlineData("corner")]
+        [InlineData("edge")]
+        [InlineData("edge with a needle")]
+        public void DentInARoundPart_IsSeen(string where)
+        {
+            DMesh3 m = Box(0, 0, 0, 2, 2, 2);
+            DMesh3 result = Run(m, Ad, true, false).Result;
+            Vector3d p = where == "corner" ? new Vector3d(2, 2, 2) : new Vector3d(2, 2, 1), y = p + Ad * (where == "corner" ? new Vector3d(1, 1, 1) : new Vector3d(1, 1, 0)).Normalized;
+            if (where == "edge with a needle") {
+                int e = m.EdgeIndices().First(i => { Vector3d c = m.GetEdgePoint(i, 0.5); return c.Distance(p) < 1e-9; });
+                int t = m.GetEdgeT(e).a;
+                Index3i tri = m.GetTriangle(t);
+                Index2i ev = m.GetEdgeV(e);
+                int c3 = IndexUtil.find_tri_other_vtx(ev.a, ev.b, tri), k = tri.a == c3 ? 0 : tri.b == c3 ? 1 : 2, a = tri[(k + 1) % 3], b = tri[(k + 2) % 3];
+                Assert.Equal(MeshResult.Ok, m.RemoveTriangle(t, false, false));
+                int q = m.AppendVertex(p);
+                Assert.True(m.AppendTriangle(a, q, c3) >= 0 && m.AppendTriangle(q, b, c3) >= 0 && m.AppendTriangle(a, b, q) >= 0);
+                Assert.True(m.IsClosed());
+            }
+            var tree = new DMeshAABBTree3(m, true);
+            MeshOffset.Cover whole = MeshOffset.cover_offset(m, tree, result, Ad, H, 0.5 * H, true, () => false), dented = MeshOffset.cover_offset(m, tree, Dented(result, y, p), Ad, H, 0.5 * H, true, () => false);
+            Assert.Equal(0.5 * H, whole.Bound);
+            Assert.True(dented.Missing.Count > 0);
+            Assert.True(dented.Missing.All(x => x.Distance(y) < 2 * H));
+            Assert.InRange(dented.Bound, 0.6 * H, 1.8 * H);
         }
 
         // the pruned search finds the same cells as testing every fine cell

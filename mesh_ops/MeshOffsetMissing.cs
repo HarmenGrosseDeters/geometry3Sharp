@@ -106,11 +106,7 @@ namespace gs
                 double sq;
                 result.FindNearestTriangle(y, out sq);
                 double away = Math.Sqrt(sq);
-                if (settled) {
-                    if (away + r > Largest) return true;
-                    Open.Add(y);
-                    return false;
-                }
+                if (settled && away + r > Largest) return true;
                 // (nearer than the tolerance, but not by r: smaller patches can still prove it)
                 if (last && away < tol && r > NearMinRadius * h) return true;
                 if (known && away > tol * (1 + 1e-9)) {
@@ -119,7 +115,7 @@ namespace gs
                     Missing.Add(y); Largest = Math.Max(Largest, away); Bound = Math.Max(Bound, away + r);
                     return false;
                 }
-                if (!last) return true;
+                if (!last && !settled) return true;
                 Open.Add(y); Bound = Math.Max(Bound, away + r);
                 return false;
             }
@@ -193,7 +189,7 @@ namespace gs
             var vids = new List<int>(input.VertexIndices());
             int nt = tids.Count, ne = eids.Count, nv = vids.Count;
             // blocks of about equal work, whatever the number of threads: elements, and of a large one some of its rows of patches
-            const double Block = 64;
+            const double Block = 512;
             var items = new List<PatchRows>();
             var starts = new List<int>();
             double load = Block;
@@ -367,7 +363,8 @@ namespace gs
                 };
                 if (UseParallel) gParallel.ForEach(Interval1i.Range(n), one);
                 else for (int i = 0; i < n; ++i) one(i);
-                if (evaluations > MaxStoredNodes) { RefineRejectReason = "node limit"; return null; }
+                // (time: the evaluations; memory: about 2 KB for each cell of the contour, against 430 bytes for a stored node of the first grid)
+                if (evaluations > 8.0 * MaxStoredNodes || fineCells.Count > MaxStoredNodes / 4) { RefineRejectReason = "node limit"; return null; }
                 for (int i = 0; i < n; ++i) {
                     if (found[i] == null) continue;
                     fineCells.AddRange(found[i]);

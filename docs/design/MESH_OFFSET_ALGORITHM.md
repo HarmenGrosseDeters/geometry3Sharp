@@ -440,7 +440,7 @@ CheckMissingSurface / RefineMissingSurface (MeshOffsetMissing.cs, after RefineUn
   for F = 2, 4, 8 (from the factor of RefineUncertified on) while MissingBound > tol:
     region = the coarse cells of the missing and open patches, of earlier kept rounds and of the last round's uncertified triangles; grown through every coarse face that the fine
              surface crosses unseen (corners of one sign with a fine sign change, or a face edge with two), so that the coarse side of a transition holds the same surface
-    fine cells by Lipschitz pruning of each region cell (|sd(centre)| against |d|); more than MaxStoredNodes evaluations: stop, the result so far stays
+    fine cells by Lipschitz pruning of each region cell (|sd(centre)| against |d|); more than 8 MaxStoredNodes evaluations or MaxStoredNodes / 4 such cells: stop, the result so far stays
     contour, accept if as clean as before, band bound <= max(tolerance, bound before), and MissingBound lower (or about the same with fewer patches left)
   no attempt of M6 free with the finer cells: the first grid without them, if that is free
 ```
