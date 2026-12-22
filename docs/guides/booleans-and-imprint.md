@@ -213,7 +213,7 @@ Limits: the facing test is necessary, not sufficient. Parts of the sheet that li
 
 ### Exact Translational Swept Volumes (`ExactMeshSweptVolume`)
 
-`ExactMeshSweptVolume` computes the exact polyhedral translational swept volume of a closed, outward-oriented tool mesh along a piecewise-linear polyline (`M ⊕ polyline`). It constructs an exact positive 2-cycle of forward-face prisms with bit-exact shared-wall and cross-step cap cancellation, then resolves it with `ExactMeshBoolean` (`w > 0`). Example: [SweptVolumeExample.cs](../examples/SweptVolumeExample.cs). Design and proof: [SWEPT_VOLUME.md](../design/SWEPT_VOLUME.md).
+`ExactMeshSweptVolume` computes the exact polyhedral translational swept volume of a closed, outward-oriented tool mesh along a piecewise-linear polyline (`M ⊕ polyline`). It builds the boundary cycle directly from the tool's front triangles and the walls on their contour, then resolves it with `ExactMeshBoolean` (`w > 0`). Example: [SweptVolumeExample.cs](../examples/SweptVolumeExample.cs). Design and proof: [SWEPT_VOLUME.md](../design/SWEPT_VOLUME.md).
 
 - **Self-intersections and internal voids:** Arbitrary overlapping passes, reversals, and closed loops resolve in the exact winding arrangement without grid aliasing, preserving both through-holes and internal cavities of hollow tools. Self-overlapping positive tools (`w >= 2`) are resolved once via `ExactMeshBoolean` before sweeping.
 - **Direct unrounded subtraction:** Call `BuildExactSweepCycle()` (or `ToExactMesh()`) to obtain the closed world-space 2-cycle and subtract it directly from a workpiece or chunk in a single `ExactMeshBoolean` (or `ExactMesh`) with one final rounding.
