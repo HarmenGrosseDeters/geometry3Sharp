@@ -7,7 +7,10 @@ to [archive](../archive/README.md) when the item is done or dropped.
 
 | Plan | Topic | Former draft PR |
 |---|---|---|
-| [week-2026-12-21.md](week-2026-12-21.md) | week plan 2026-12-21 to 2026-12-27 (draft): focus on the exact core and boolean speed, then real-data defects; review and budget caps; external-goal options | — |
+| [week-2026-12-21.md](week-2026-12-21.md) | week plan 2026-12-21 to 2026-12-27 (draft): focus on the exact core and boolean speed, then real-data defects; since 2026-12-22 core first (section 13); review and budget caps; external-goal options | — |
+| [week-2026-12-21-root-cause.md](week-2026-12-21-root-cause.md) | the same week by root cause: classes of issues with a shared proof and fix | — |
+| [release-github.md](release-github.md) | what is missing for a GitHub release; proposal for supported, usable and experimental modules | — |
+| [feature-groups.md](feature-groups.md) | all 28 module groups: improve now, later or leave (owner 2026-12-22), main defect, when it is done, owner (2026-12-22) | — |
 | [week-2026-12-15.md](week-2026-12-15.md) | week plan 2026-12-15 to 2026-12-21 from the 12 work-package plans: items with done-criterion and status, completion per package, owner decisions (replaces the draft of 2026-12-10) | — |
 | [open-work-plan-2026-12-12.md](open-work-plan-2026-12-12.md) | open work plan of 2026-12-12: all open issues and PRs ranked, week order, owner decisions | — |
 | [week-2026-12-08.md](week-2026-12-08.md) | week plan 2026-12-08 to 2026-12-13: lanes, queues, dependencies, open owner decisions | — |
