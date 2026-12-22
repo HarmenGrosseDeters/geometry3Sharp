@@ -80,7 +80,7 @@ namespace g3
 
         /// <summary>
         /// Exact hull volume rounded once to nearest IEEE-754 double via <see cref="ExactPoint3.ToDouble"/>. Computed on first access
-        /// (as <see cref="ComputeExactVolume"/>), outside <see cref="Cancellation"/>: for large hulls it adds about half the time of <see cref="Compute()"/>.
+        /// (as <see cref="ComputeExactVolume"/>), outside <see cref="Cancellation"/>: for large hulls it adds a third to a half of the time of <see cref="Compute()"/>.
         /// </summary>
         public double Volume => exactVolume()?.Value ?? 0.0;
 

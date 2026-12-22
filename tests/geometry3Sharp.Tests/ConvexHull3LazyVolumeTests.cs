@@ -82,9 +82,9 @@ namespace geometry3Sharp.Tests
         public void VolumeIsRoundedOnce()
         {
             double e = Math.Pow(2, -30);
-            var hull = new ConvexHull3(new[] { Vector3d.Zero, new Vector3d(1 + 4 * e, 0, 0), new Vector3d(0, 1 + 12 * e, 0), new Vector3d(0, 0, 1 + 28 * e) });
+            var hull = new ConvexHull3(new[] { Vector3d.Zero, new Vector3d(1 + 4 * e, 0, 0), new Vector3d(0, 1 + 12 * e, 0), new Vector3d(0, 0, 1 + 36 * e) });
             Assert.True(hull.Compute());
-            Assert.Equal(0.16666667349636563, hull.Volume);   // numerator and denominator rounded apart give ...557
+            Assert.Equal(0.16666667473812907, hull.Volume);   // numerator and denominator rounded apart give ...904
         }
 
         [Fact]
