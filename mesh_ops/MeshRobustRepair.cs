@@ -155,6 +155,18 @@ namespace gs
         public bool ResolveInputAsRead = false;
         /// <summary> true if the result of the last Apply() is the exact resolve of the input as read (ResolveInputAsRead) </summary>
         public bool UsedInputAsRead;
+        /// <summary>
+        /// Default false. Where every exact attempt is refused, the solid is read from the input's own triangles before Solidify and
+        /// AlphaWrap: they split space into cells (a cone over the open edges closes the complex), each cell is inside where the winding
+        /// number of the input is above 1/2, and the faces between inside and outside are resolved exactly. That result is accepted only if
+        /// it is clean and passes the volume check against the input; otherwise the repair goes on as without this option. UsedCells is
+        /// true if it was accepted. For models with open sheets and walls.
+        /// </summary>
+        public bool ResolveByCells = false;
+        // the parts of the input that the lost-part check of the whole Apply() looks for (null: no such check)
+        List<MeshRobustRepairLostParts.Part> givenParts;
+        /// <summary> true if the result of the last Apply() is the surface between the inside and outside cells of the input (ResolveByCells) </summary>
+        public bool UsedCells;
         /// <summary> configures the first stage (eg tolerances) </summary>
         public Action<MeshAutoRepair> ConfigureRepair = null;
         /// <summary> replaces the first stage (input -> repaired mesh); null = MeshAutoRepair </summary>
@@ -1040,6 +1052,7 @@ namespace gs
                 parts = MeshRobustRepairLostParts.Parts(Mesh, out skipped);
             bool far = parts != null && global_scale_share(Mesh) > 0;
             end_phase("pre_parts");
+            givenParts = parts;
             // (the capped input: the volume checks and ResultVolumeIoU read the solid the repair works on, its caps included)
             DMesh3 givenInput = MeasureResultVolumeIoU ? new DMesh3(Mesh) : null;
             // (the solid the volume checks used, for ResultVolumeIoU: see OrientedReference)
@@ -1078,7 +1091,7 @@ namespace gs
             }
             if (ok && givenInput != null && MeasureResultVolumeIoU) {
                 // (as read: givenSolid is the welded copy that the attempt exists to avoid)
-                ResultVolumeIoU = UsedInputAsRead ? RepairVolumeIoU : final_volume_iou(givenSolid, Mesh);
+                ResultVolumeIoU = UsedInputAsRead || UsedCells ? RepairVolumeIoU : final_volume_iou(givenSolid, Mesh);
                 end_phase("result_iou");
             }
             ComponentsFlippedByNesting = nested;
@@ -1540,13 +1553,14 @@ namespace gs
             Mesh = union;
             ClusterCount = clusters.Count;
             clusterStageTerm = stageTerm;
-            UsedExactResolve = UsedSolidify = UsedAlphaWrap = UsedInput = UsedInputAsRead = false;
+            UsedExactResolve = UsedSolidify = UsedAlphaWrap = UsedInput = UsedInputAsRead = UsedCells = false;
             foreach (MeshRobustRepair c in results) {
                 UsedExactResolve |= c.UsedExactResolve;
                 UsedSolidify |= c.UsedSolidify;
                 UsedAlphaWrap |= c.UsedAlphaWrap;
                 UsedInput |= c.UsedInput;
                 UsedInputAsRead |= c.UsedInputAsRead;
+                UsedCells |= c.UsedCells;
             }
             ResultReason = "";
             return true;
@@ -1781,7 +1795,7 @@ namespace gs
             AlphaWrap = null;
             WrapReason = "";
             UsedExactResolve = false;
-            UsedInputAsRead = false;
+            UsedInputAsRead = UsedCells = false;
             wrapWorkStopped = false;
             ExactResolveReason = "";
             scaleOnly = null;
@@ -2038,6 +2052,28 @@ namespace gs
                         ExactResolveReason = reason + "; as read: " + ExactResolveReason;
                     else {
                         UsedInputAsRead = true;
+                        fromResult = false;
+                    }
+                }
+                if (exact == null && ResolveByCells && CancelF() == false) {
+                    string reason = ExactResolveReason;
+                    DMesh3 cells = MeshRobustRepairSheetCells.Surface(input, 5L * Math.Max(ExactResolveMaxPairs, 0), CancelF);
+                    // (a refused attempt leaves nothing behind that the rest of the repair reads)
+                    DMesh3 scaleBefore = scaleOnly;
+                    double iouBefore = RepairVolumeIoU;
+                    // (no pair limit: the cells' faces do not cross, and the count of a soup is that of its neighbours)
+                    exact = cells != null ? resolve_exactly(cells, input, false, false, true, false) : null;
+                    // (the check that Apply() makes of its result: a result it would refuse is not taken here either)
+                    if (exact != null && MeshRobustRepairLostParts.FirstLost(givenParts, exact) != null) {
+                        exact = null;
+                        ExactResolveReason = PartsLost;
+                    }
+                    if (exact == null) {
+                        ExactResolveReason = reason + "; cells: " + (cells != null ? ExactResolveReason : "none");
+                        scaleOnly = scaleBefore;
+                        RepairVolumeIoU = iouBefore;
+                    } else {
+                        UsedCells = true;
                         fromResult = false;
                     }
                 }
@@ -3458,7 +3494,7 @@ namespace gs
         // the solid of the mesh with its self-intersections resolved exactly, or null (ExactResolveReason says why)
         // (largestScale: the cleanups relative to the diagonal of the largest component, and a resolve clean but for the
         // degenerate area of NotCleanReason kept as scaleOnly)
-        DMesh3 resolve_exactly(DMesh3 from, DMesh3 input, bool orientByInput, bool largestScale = false, bool asRead = false)
+        DMesh3 resolve_exactly(DMesh3 from, DMesh3 input, bool orientByInput, bool largestScale = false, bool asRead = false, bool gate = true)
         {
             var timer = Stopwatch.StartNew();
             // components far apart (farParts): the cleanups are relative to the largest component from the first attempt on (they
@@ -3484,7 +3520,7 @@ namespace gs
                 return null;
             }
             List<Index2i> gatePairs = null;
-            if (ExactResolveMaxPairs > 0) {
+            if (ExactResolveMaxPairs > 0 && gate) {
                 gatePairs = MeshRepairMetrics.SelfIntersectionPairsAtMost(m, ExactResolveMaxPairs);
                 add_phase("exact.gate", timer.ElapsedMilliseconds); timer.Restart();
                 if (gatePairs.Count > ExactResolveMaxPairs) {

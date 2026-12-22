@@ -1,0 +1,173 @@
+using System.Linq;
+using g3;
+using gs;
+using Xunit;
+
+namespace geometry3Sharp.Tests
+{
+    /// <summary>
+    /// MeshRobustRepair.ResolveByCells: thin boxes that share an edge, one of them with a face missing, and a loose sheet. The repair's
+    /// welded copy cannot hold the four triangles on the shared edge and the open input has no closed winding number, so the exact path is
+    /// refused; the faces between the inside and outside cells of the input are the two boxes.
+    /// </summary>
+    public class MeshRobustRepairCellsTests
+    {
+        const double Thickness = 0.002, Expected = 2 * 0.25 * Thickness;
+
+        static void Box(DMesh3 m, Vector3d a, Vector3d b, int skip = -1, bool insideOut = false)
+        {
+            var v = new Vector3d[8];
+            for (int i = 0; i < 8; ++i)
+                v[i] = new Vector3d((i & 1) != 0 ? b.x : a.x, (i & 2) != 0 ? b.y : a.y, (i & 4) != 0 ? b.z : a.z);
+            int[] f = { 0,2,1, 1,2,3, 4,5,6, 5,7,6, 0,1,4, 1,5,4, 2,6,3, 3,6,7, 0,4,2, 2,4,6, 1,3,5, 3,7,5 };
+            for (int k = 0; k < f.Length; k += 3) {
+                if (k / 6 == skip)
+                    continue;
+                m.AppendTriangle(m.AppendVertex(v[f[k]]), m.AppendVertex(v[f[k + (insideOut ? 2 : 1)]]), m.AppendVertex(v[f[k + (insideOut ? 1 : 2)]]));
+            }
+        }
+
+        // face 4 (x = a.x) of the first box is missing
+        static DMesh3 OpenStair()
+        {
+            var m = new DMesh3();
+            Box(m, new Vector3d(0, 0, 0), new Vector3d(0.25, 1, Thickness), skip: 4);
+            Box(m, new Vector3d(0.25, 0, Thickness), new Vector3d(0.5, 1, 2 * Thickness));
+            m.AppendTriangle(m.AppendVertex(new Vector3d(0.6, 0, 0)), m.AppendVertex(new Vector3d(0.9, 0, 0)), m.AppendVertex(new Vector3d(0.9, 0.5, 0.1)));
+            return m;
+        }
+
+        static double Volume(DMesh3 m) => MeshMeasurements.VolumeArea(m, m.TriangleIndices(), m.GetVertex).x;
+
+        static MeshRobustRepair Repair(DMesh3 m)
+        {
+            var repair = new MeshRobustRepair(m) { ResolveByCells = true, MeasureResultVolumeIoU = true };
+            Assert.True(repair.Apply(), repair.ResultReason);
+            return repair;
+        }
+
+        [Fact]
+        public void ThinOpenWallsAreRecoveredExactly()
+        {
+            var repair = Repair(OpenStair());
+            Assert.True(repair.UsedCells, $"path={repair.ResultPath} exact={repair.ExactResolveReason}");
+            Assert.Equal(MeshRobustRepair.ResultPaths.ExactResolve, repair.ResultPath);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(repair.Mesh));
+            Assert.InRange(Volume(repair.Mesh), 0.999 * Expected, 1.001 * Expected);
+            Assert.True(repair.ResultVolumeIoU > 0.99, repair.ResultVolumeIoU.ToString());
+        }
+
+        [Fact]
+        public void OffByDefault()
+        {
+            var repair = new MeshRobustRepair(OpenStair());
+            repair.Apply();
+            Assert.False(repair.UsedCells);
+            Assert.False(repair.ResultPath == MeshRobustRepair.ResultPaths.ExactResolve, repair.ExactResolveReason);
+        }
+
+        // a part that crosses the walls: the faces are split where they cross, and the result is the union
+        [Fact]
+        public void CrossingPartsAreUnited()
+        {
+            var m = OpenStair();
+            // (the centroids of its side faces lie inside the wall: unsplit, those faces would be dropped)
+            Box(m, new Vector3d(0.1, 0.2, -0.0002), new Vector3d(0.15, 0.8, 0.0022));
+            var repair = Repair(m);
+            Assert.True(repair.UsedCells, $"path={repair.ResultPath} exact={repair.ExactResolveReason}");
+            double united = Expected + 0.05 * 0.6 * 0.0004;
+            Assert.InRange(Volume(repair.Mesh), 0.999 * united, 1.001 * united);
+        }
+
+        // the cells keep where the winding number is positive: an inside-out part would be gone
+        [Theory]
+        [InlineData(0.5, 0.0, 0.004, 0.2)]     // shares an edge with the stair
+        [InlineData(0.0, 0.0, 0.3, 0.2)]       // apart from it
+        [InlineData(0.25, 1.0, 0.004, 0.002)]
+        public void NotTakenWithAnInsideOutPart(double x, double y, double z, double height)
+        {
+            var m = OpenStair();
+            Box(m, new Vector3d(x, y, z), new Vector3d(x + 0.25, y + 1, z + height), insideOut: true);
+            AssertAsWithout(m);
+        }
+
+        // a sheet far from the walls: the cells drop it, which Apply() refuses as a lost part, so they are not taken
+        [Fact]
+        public void NotTakenWhereApplyWouldRefuseThem()
+        {
+            var m = OpenStair();
+            m.AppendTriangle(m.AppendVertex(new Vector3d(1e5, 0, 0)), m.AppendVertex(new Vector3d(1e5 + 0.3, 0, 0)), m.AppendVertex(new Vector3d(1e5, 0.5, 0.1)));
+            AssertAsWithout(m);
+        }
+
+        // a small part far away: the cells are clean only relative to the largest part, which leaves nothing behind for the fallbacks
+        [Fact]
+        public void ScaleDisparityOfTheCellsLeavesNoTrace()
+        {
+            var m = OpenStair();
+            Box(m, new Vector3d(1e7, 0, 0), new Vector3d(1e7 + 0.001, 0.001, 0.001));
+            AssertAsWithout(m);
+        }
+
+        static void AssertAsWithout(DMesh3 m)
+        {
+            var plain = new MeshRobustRepair(new DMesh3(m));
+            var repair = new MeshRobustRepair(new DMesh3(m)) { ResolveByCells = true };
+            bool expected = plain.Apply(), actual = repair.Apply();
+            string state = $"{expected} {plain.ResultPath} '{plain.ResultReason}' vs {actual} {repair.ResultPath} '{repair.ResultReason}' exact='{repair.ExactResolveReason}'";
+            Assert.False(repair.UsedCells, state);
+            Assert.True(expected == actual && plain.ResultPath == repair.ResultPath && plain.ResultReason == repair.ResultReason, state);
+            Assert.Equal(plain.Mesh.TriangleCount, repair.Mesh.TriangleCount);
+        }
+
+        // the pair limit of the exact resolve counts the neighbours of a soup: the cells are not held to it, only to a piece budget
+        [Theory]
+        [InlineData(40, true)]
+        [InlineData(1, false)]
+        public void PieceBudgetFromThePairLimit(int maxPairs, bool taken)
+        {
+            var repair = new MeshRobustRepair(OpenStair()) { ResolveByCells = true, ExactResolveMaxPairs = maxPairs };
+            repair.Apply();
+            Assert.True(repair.UsedCells == taken, $"path={repair.ResultPath} exact={repair.ExactResolveReason}");
+        }
+
+        [Fact]
+        public void SameResultEveryRun()
+        {
+            var repair = new MeshRobustRepair(OpenStair()) { ResolveByCells = true };
+            Assert.True(repair.Apply(), repair.ResultReason);
+            DMesh3 first = repair.Mesh;
+            for (int run = 0; run < 3; ++run)
+                AssertSame(first, Repair(OpenStair()).Mesh, Similarity.Identity);
+        }
+
+        static void AssertSame(DMesh3 expected, DMesh3 actual, Similarity s)
+        {
+            Assert.Equal(expected.TriangleCount, actual.TriangleCount);
+            Assert.Equal(expected.VertexIndices().Select(v => expected.GetVertex(v)), actual.VertexIndices().Select(v => s.Inverse(actual.GetVertex(v))));
+        }
+
+        [Fact]
+        public void InvariantUnderSimilarities()
+        {
+            MeshRobustRepair Run(Similarity s)
+            {
+                var m = OpenStair();
+                foreach (int v in m.VertexIndices().ToArray())
+                    m.SetVertex(v, s.Apply(m.GetVertex(v)));
+                var repair = Repair(m);
+                Assert.True(repair.UsedCells, s.Name + ": " + repair.ExactResolveReason);
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(repair.Mesh));
+                return repair;
+            }
+            DMesh3 first = Run(Similarity.Identity).Mesh;
+            foreach (Similarity s in Similarity.All()) {
+                DMesh3 result = Run(s).Mesh;
+                if (s.Translation == Vector3d.Zero)
+                    Assert.InRange(Volume(result) / (s.Scale * s.Scale * s.Scale), 0.999 * Volume(first), 1.001 * Volume(first));
+                if (s.IsExact)
+                    AssertSame(first, result, s);
+            }
+        }
+    }
+}
