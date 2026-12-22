@@ -1061,7 +1061,7 @@ namespace gs
                 skipped = "not reached";
             LostPartCheckSkipped = skipped;
             // (#3248) the walls of the hollow spaces that the result fills are put back, before the check for lost parts, which asks for pieces of them too
-            if (ok && hollowReading != null && NoHollowsPutBack == false && CancelF() == false) {
+            if (ok && hollowReading != null && NoHollowsPutBack == false) {
                 DMesh3 withWalls = MeshRobustRepairHollows.WithWalls(hollowReading, hollowGiven, Mesh, CheckSelfIntersections, CancelF);
                 HollowSpacesPutBack = withWalls != null;
                 Mesh = withWalls ?? Mesh;
@@ -1080,8 +1080,10 @@ namespace gs
                 ResultPath = UsedAlphaWrap ? ResultPaths.AlphaWrap : UsedSolidify ? ResultPaths.Solidify : UsedExactResolve ? ResultPaths.ExactResolve
                     : ok && PassedThroughTriangles > 0 && wholePassedThrough ? ResultPaths.PassThrough : ResultPaths.Repair;
             }
-            // (what could not be put back is refused, owner 2026-12-22)
-            if (hollowReading != null && ResultPath != ResultPaths.None && Mesh.TriangleCount > 0 && CancelF() == false) {
+            // (what could not be put back is refused, owner 2026-12-22; a cancel since then is a cancel: false, as in every stage, the result stays in Mesh)
+            if (ok && hollowReading != null && CancelF())
+                ok = false;
+            else if (hollowReading != null && ResultPath != ResultPaths.None && Mesh.TriangleCount > 0) {
                 MeshRobustRepairHollows.Count(hollowReading, hollowGiven, Mesh, out int hollows, out int unclear);
                 HollowSpacesFilled = hollows;
                 UnclearShellsFilled = unclear;

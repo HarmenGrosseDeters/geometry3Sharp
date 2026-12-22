@@ -347,6 +347,206 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1, r.HollowSpacesFilled);
         }
 
+        // a call that failed before gets nothing back: its result stays as it is
+        [Fact]
+        public void AFailedCall_GetsNoWallsBack()
+        {
+            Func<DMesh3> filled = () => Joined(Box(0, 5, 2), Ball(1e7, 1, true));
+            var r = new MeshRobustRepair(Joined(Box(0, 5, 6), Ball(-2.5, 0.5, false), Ball(1e7, 1, true))) { RepairF = (m) => filled(), ForceLostPartForTests = (alpha) => true };
+            Assert.False(r.Apply());
+            Assert.Contains(MeshRobustRepair.LostFarPart, r.ResultReason);
+            Assert.False(r.HollowSpacesPutBack);
+            Assert.True(Solid(r.Mesh, -2.5));
+        }
+
+        static DMesh3 Reversed(DMesh3 m)
+        {
+            m.ReverseOrientation();
+            return m;
+        }
+        static bool MergeCoincidentEdges(DMesh3 m)
+        {
+            return new gs.MergeCoincidentEdges(m).Apply() && m.IsClosed();
+        }
+        static DMesh3 Bar(Vector3d center, Vector3d half)
+        {
+            return Outward(new GridBox3Generator() { Box = new Box3d(center, half), EdgeVertices = 3, NoSharedVertices = false }.Generate().MakeDMesh());
+        }
+
+        // a file with two-sided surfaces: the second shell runs against the first and lies on it, nothing is between them
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1)]
+        [InlineData(2)]
+        [InlineData(3)]
+        public void ABodyStoredWithTwoSides_IsNoHollowSpace(int which)
+        {
+            DMesh3 input = which == 0 ? Joined(Box(0, 5, 6), Reversed(Box(0, 5, 6)))
+                : which == 1 ? Joined(Box(0, 5, 6), Reversed(Box(0, 5, 4)))
+                : which == 2 ? Joined(Ball(0, 5, true), Ball(0, 5, false))
+                : Joined(Box(0, 5, 6), Box(20, 2, 3), Reversed(Box(20, 2, 3)));
+            double volume = which == 2 ? Invariance.Volume(Ball(0, 5, true)) : which == 3 ? 1064 : 1000;
+            var r = new MeshRobustRepair(new DMesh3(input));
+            Check(0, 0, r);
+            Assert.False(r.HollowSpacesPutBack);
+            AssertClean(r.Mesh);
+            Assert.Equal(volume, Invariance.Volume(r.Mesh), 6);
+            foreach (bool wrap in new[] { false, true }) {
+                r = new MeshRobustRepair(new DMesh3(input)) { ExactResolve = false, SolidifyResolution = 32, SkipSolidifyForTests = wrap, WrapRelativeAlpha = 15 };
+                r.RepairF = m => new DMesh3();      // (no result of its own: the fallbacks)
+                r.Apply();
+                Assert.Equal(0, r.HollowSpacesFilled);
+                if (r.Mesh.TriangleCount > 0)
+                    Assert.False(r.HollowSpacesPutBack);
+            }
+        }
+
+        // a thin skin around a hollow space is no body with two sides
+        [Fact]
+        public void ABodyThatIsAThinSkin_KeepsItsHollowSpace()
+        {
+            DMesh3 input = Joined(Box(0, 5, 6), Reversed(Box(0, 5 * (1 - 1e-5), 6)));
+            MeshRobustRepairHollows.Count(input, input, Box(0, 5, 2), out int filled, out _);
+            Assert.Equal(1, filled);
+            // (a dent has a part of its surface on the face: a hollow space that shares half of its wall)
+            input = Joined(Box(0, 5, 6), Reversed(Bar(new Vector3d(0, 0, 4), new Vector3d(5, 5, 1))));
+            MeshRobustRepairHollows.Count(input, input, Box(0, 5, 2), out filled, out _);
+            Assert.Equal(1, filled);
+        }
+
+        // a pillar from floor to ceiling, a rib in one wall, a pillar that also leaves the body
+        [Theory]
+        [InlineData(0, 0, 4, 790)]
+        [InlineData(0, 2.5, 1.5, 786)]
+        [InlineData(0, -2.5, 1.5, 786)]
+        [InlineData(0, 0, 7, 794)]
+        public void ASolidPartThatGoesThroughTheWall_IsKept(double x, double z, double halfLength, double volume)
+        {
+            DMesh3 input = Joined(Box(0, 5, 6), Reversed(Box(0, 3, 4)), Bar(new Vector3d(x, 0.1, z), new Vector3d(0.5, 0.5, halfLength)));
+            DMesh3 outer = halfLength > 5 ? Joined(Box(0, 5, 2)) : Box(0, 5, 2);
+            if (halfLength > 5) {
+                var union = new ExactMeshBoolean(new[] { outer, Bar(new Vector3d(x, 0.1, z), new Vector3d(0.5, 0.5, halfLength)) }, w => w[0] > 0 || w[1] > 0);
+                Assert.True(union.Compute());
+                outer = union.Result;
+            }
+            DMesh3 back = PutBack(input, outer);
+            AssertClean(back);
+            Assert.Equal(volume, Invariance.Volume(back), 9);
+            // the same with the triangles of the part in the space first in the file
+            var sorted = new DMesh3();
+            DMesh3 part = Bar(new Vector3d(x, 0.1, z), new Vector3d(0.5, 0.5, halfLength));
+            foreach (int t in part.TriangleIndices().OrderBy(t => Math.Abs(part.GetTriCentroid(t).z)).ToArray()) {
+                Index3i v = part.GetTriangle(t);
+                sorted.AppendTriangle(sorted.AppendVertex(part.GetVertex(v.a)), sorted.AppendVertex(part.GetVertex(v.b)), sorted.AppendVertex(part.GetVertex(v.c)));
+            }
+            Assert.True(MergeCoincidentEdges(sorted));
+            back = PutBack(Joined(Box(0, 5, 6), Reversed(Box(0, 3, 4)), sorted), outer);
+            AssertClean(back);
+            Assert.Equal(volume, Invariance.Volume(back), 9);
+            // two spaces, one without such a part
+            input = Joined(input, Reversed(Bar(new Vector3d(4, 0, 0), new Vector3d(0.5, 0.5, 0.5))));
+            back = PutBack(input, outer);
+            AssertClean(back);
+            Assert.Equal(volume - 1, Invariance.Volume(back), 9);
+        }
+
+        // a plate much thinner than its box, which random points miss, and a bar much longer than the space, whose triangles have their centres far outside it
+        [Fact]
+        public void AThinPlateAndALongBar_ThroughTheWall_AreKept()
+        {
+            DMesh3 plate = Bar(Vector3d.Zero, new Vector3d(3.5, 3.5, 0.0005));
+            MeshTransforms.Rotate(plate, Vector3d.Zero, new Quaterniond(new Vector3d(1, 0.3, 0), 40));
+            DMesh3 outer = Box(0, 9, 2), wall = Reversed(Ball(0, 3, true));
+            DMesh3 back = PutBack(Joined(outer, wall, plate), outer);
+            AssertClean(back);
+            double space = Invariance.Volume(Ball(0, 3, true)), full = 18 * 18 * 18 - space;
+            Assert.InRange(Invariance.Volume(back) - full, 0.02, 0.03);     // (the part of the plate in the ball: 9 pi * 0.001)
+
+            DMesh3 bar = Outward(new TrivialBox3Generator() { Box = new Box3d(Vector3d.Zero, new Vector3d(8, 0.1, 0.1)), NoSharedVertices = false }.Generate().MakeDMesh());
+            back = PutBack(Joined(outer, Reversed(Box(0, 0.5, 2)), bar), outer);
+            AssertClean(back);
+            Assert.Equal(18 * 18 * 18 - 1 + 0.04, Invariance.Volume(back), 9);
+        }
+
+        // the surface of a coarse result goes through the wall: nothing is cut, that would open the space to the outside
+        [Fact]
+        public void AWallWithAPillarThatTheResultCrosses_IsNotCut()
+        {
+            DMesh3 input = Joined(Box(0, 5, 6), Reversed(Box(0, 3, 4)), Bar(new Vector3d(0, 0.1, 0), new Vector3d(0.5, 0.5, 4)));
+            DMesh3 coarse = Bar(new Vector3d(-1.25, 0, 0), new Vector3d(3.75, 5, 5));      // (ends at x = 2.5, in the space)
+            Assert.Null(PutBack(input, coarse));
+        }
+
+        // a space with a pillar through its wall and an island whose own hollow space the result has kept
+        [Fact]
+        public void AHollowSpaceThatTheResultKept_StaysInTheIsland_AlsoBesideAPillar()
+        {
+            DMesh3 input = Joined(Box(0, 5, 6), Reversed(Box(0, 3, 4)), Ball(0, 1.5, true), Ball(0, 1, false), Bar(new Vector3d(2.4, 0, 0), new Vector3d(0.3, 0.3, 4)));
+            DMesh3 back = PutBack(input, Joined(Box(0, 5, 2), Ball(0, 1, false)));
+            AssertClean(back);
+            Assert.Equal(1000 - 216 + 0.36 * 6 + Invariance.Volume(Ball(0, 1.5, true)) - Invariance.Volume(Ball(0, 1, true)), Invariance.Volume(back), 6);
+        }
+
+        // the result has kept the space in the body of the island: it is not lost when the space around it goes back
+        [Fact]
+        public void AHollowSpaceThatTheResultKept_StaysInTheIsland()
+        {
+            DMesh3 input = Joined(Box(0, 5, 6), Ball(0.5, 3, false), Ball(0.5, 2, true), Ball(0.5, 1, false));
+            DMesh3 back = PutBack(input, Joined(Box(0, 5, 2), Ball(0.5, 1, false)));
+            AssertClean(back);
+            Assert.Equal(Invariance.Volume(input), Invariance.Volume(back), 9);
+        }
+
+        // 100 spaces and a dent in the plane of the face, which only the exact cut puts back
+        [Fact]
+        public void OneWallThatDoesNotFit_DoesNotCostTheOthers()
+        {
+            var parts = new System.Collections.Generic.List<DMesh3> { Box(0, 5, 6) };
+            for (int i = 0; i < 100; ++i)
+                parts.Add(Reversed(Bar(new Vector3d(-4 + 0.8 * (i % 10), -4 + 0.8 * (i / 10), 0), new Vector3d(0.2, 0.2, 0.2))));
+            parts.Insert(50, Reversed(Bar(new Vector3d(0, 0, 4.5), new Vector3d(1, 1, 0.5))));
+            DMesh3 input = Joined(parts.ToArray()), back = PutBack(input, Box(0, 5, 2));
+            AssertClean(back);
+            Assert.Equal(1000 - 100 * 0.064 - 4, Invariance.Volume(back), 9);
+        }
+
+        // a body in the space that cannot be closed: the space is not put back without it
+        [Fact]
+        public void ABodyInTheSpaceThatCannotBeClosed_IsNotDropped()
+        {
+            DMesh3 body = Bar(Vector3d.Zero, new Vector3d(1, 1, 1));
+            foreach (int t in body.TriangleIndices().Where(t => body.GetTriNormal(t).z > 0.9).Skip(1).ToArray())
+                body.RemoveTriangle(t);
+            DMesh3 input = Joined(Box(0, 5, 6), Reversed(Box(0, 3, 4)), new DMesh3(body, true));
+            DMesh3 back = PutBack(input, Box(0, 5, 2));
+            if (back != null)
+                Assert.True(Solid(back, 0), "the body went");
+        }
+
+        // a cancel at any poll: false, or the result without a cancel
+        [Fact]
+        public void ACancelDuringThePutBack_IsACancel()
+        {
+            // (without the refusal, which would give false too)
+            Func<MeshRobustRepair> repair = () => new MeshRobustRepair(TwoHollows()) { ExactResolve = false, SolidifyResolution = 32, RefuseFilledHollows = false };
+            int polls = 0;
+            MeshRobustRepair whole = repair();
+            whole.CancelF = () => { System.Threading.Interlocked.Increment(ref polls); return false; };
+            Assert.True(whole.Apply(), whole.ResultReason);
+            Assert.True(whole.HollowSpacesPutBack);
+            // (the count differs a little between runs, there are parallel loops: what counts is whether the cancel was seen)
+            int seen = 0;
+            for (int before = 200; before >= 0; before -= before > 20 ? 20 : 1) {
+                int n = 0, at = polls - before;
+                MeshRobustRepair r = repair();
+                r.CancelF = () => System.Threading.Interlocked.Increment(ref n) > at;
+                bool ok = r.Apply();
+                Assert.True(n <= at ? ok : ok == false, "cancelled at poll " + at + " of " + polls + ": " + ok);
+                seen += n > at ? 1 : 0;
+            }
+            Assert.True(seen > 5, seen.ToString());
+        }
+
         // a gap across the body, tilted: it fills almost nothing of its box, so points drawn in the box miss it
         [Theory]
         [InlineData(1e-3, false)]
