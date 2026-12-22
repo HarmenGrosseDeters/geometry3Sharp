@@ -934,7 +934,7 @@ namespace geometry3Sharp.Tests
             Assert.True(cut.FillHoles());
             double s = 0.2;
             DMesh3 src = new DMesh3(dome);
-            var rem = new Remesher(dome) { SmoothSpeedT = 0.5, PreventNormalFlips = true, MinTriangleQuality = 0.2 };
+            var rem = new Remesher(dome) { SeparateSweeps = false, SmoothSpeedT = 0.5, PreventNormalFlips = true, MinTriangleQuality = 0.2 };
             rem.SetProjectionTarget(MeshProjectionTarget.Auto(src));
             rem.SetTargetEdgeLength(0.5 * s);
             MeshConstraintUtil.PreserveBoundaryAndFeatures(rem, 30);
