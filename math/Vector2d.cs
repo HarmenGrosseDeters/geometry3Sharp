@@ -354,7 +354,7 @@ namespace g3
         public static void GetInformation(IList<Vector2d> points, double epsilon, out Information info) {
             info = new Information();
             int numPoints = points.Count;
-            if (numPoints == 0 || points == null || epsilon <= 0) {
+            if (numPoints == 0 || points == null || epsilon < 0) {
                 System.Diagnostics.Debug.Assert(false);
                 return;
             }
@@ -402,7 +402,7 @@ namespace g3
             info.mOrigin = points[info.mExtreme[0]];
 
             // Test whether the point set is (nearly) a point.
-            if (info.mMaxRange < epsilon) {
+            if (info.mMaxRange <= 0 || info.mMaxRange < epsilon) {
                 info.mDimension = 0;
                 info.mDirection0 = Vector2d.Zero;
                 info.mDirection1 = Vector2d.Zero;
@@ -430,7 +430,17 @@ namespace g3
                 }
             }
 
-            if (maxDistance < epsilon * info.mMaxRange) {
+            // (epsilon 0 asks for exact collinearity; points on one line still miss it by the rounding of their coordinates
+            // and of the direction, and a hull of such a set as two-dimensional is wrong, so a few units of the largest
+            // coordinates, each weighted by how far its axis points across the line, count as zero)
+            double threshold = epsilon * info.mMaxRange;
+            if (epsilon == 0) {
+                double maxAbsX = Math.Max(Math.Abs(info.mMin.x), Math.Abs(info.mMax.x));
+                double maxAbsY = Math.Max(Math.Abs(info.mMin.y), Math.Abs(info.mMax.y));
+                threshold = 8 * MathUtil.Epsilon * (Math.Abs(info.mDirection1.x) * maxAbsX + Math.Abs(info.mDirection1.y) * maxAbsY);
+            }
+            // (<= for epsilon 0: on an axis the coordinates do not round, and the threshold is 0 itself)
+            if ((epsilon == 0) ? maxDistance <= threshold : maxDistance < threshold) {
                 info.mDimension = 1;
                 info.mExtreme[2] = info.mExtreme[1];
                 return;
