@@ -45,6 +45,8 @@ So RC4 stays on the triage's own next step.
 
 **Worth a measurement, ranked by expected value for effort.** Each is tied to an open item:
 
+Row 4 (Co3Ne) was measured on 2026-12-22: [PointCloudInterpolatingBenchmark](../../benchmarks/PointCloudInterpolatingBenchmark/README.md).
+
 Rows 1-3 were measured on 2026-11-17: [GEOGRAM_MEASUREMENTS_2026-11.md](GEOGRAM_MEASUREMENTS_2026-11.md) (spectral
 conformal: go as an opt-in for discs, no-go as the P1 fix; the lfs yardstick: a metric, not a bound; true restricted
 Voronoi cells: go for RDR stage 1b).

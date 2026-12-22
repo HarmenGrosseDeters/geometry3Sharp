@@ -629,3 +629,8 @@ Implemented from published papers only; **no external code read or ported**. Reu
 | 3D regularized barrier untangling (`mesh_ops/VolumetricMeshUntangler.cs`) | V. Garanzha, I. Kaporin, L. Kudryavtseva, F. Protais, N. Ray, D. Sokolov, *Foldover-free maps in 50 lines of code*, ACM TOG 40(4), 2021 (paper only; own implementation with exact `ExactPredicates.Orient3d` certification) |
 | Hexahedral 9-subtet Scaled Jacobian & validity oracle (`mesh_ops/HexMeshQuality.cs`) | C. Stimpson, C. Ernst, P. Knupp, P. Pébay, D. Thompson, *The Verdict Geometric Quality Library*, Sandia Report SAND2007-1751, 2007 (metric definitions only; own code) |
 
+## Interpolating point cloud reconstruction (`benchmarks/PointCloudInterpolatingBenchmark`, prototype only)
+
+| Component | Source |
+|---|---|
+| Co3Ne prototype (`Co3Ne.cs`): tangent-disk Voronoi cells, triangles voted by their vertices, manifold extraction | D. Boltcheva, B. Lévy, *Surface reconstruction by computing restricted Voronoi cells in parallel*, Computer-Aided Design 90, 2017; ported in outline from geogram `src/lib/geogram/points/co3ne.cpp` (BSD-3, Inria; notice in the file) |
