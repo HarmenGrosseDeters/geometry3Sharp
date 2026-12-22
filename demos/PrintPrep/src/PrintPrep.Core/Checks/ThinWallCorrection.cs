@@ -15,8 +15,6 @@ public static class ThinWallCorrection
     private const int Rounds = 4;
     public const double BudgetSeconds = 60.0, OffsetBudgetSeconds = 120.0;
     private const int MaxPairs = 100000;
-    /// <summary>Of the offset's sparse grid; twice its default.</summary>
-    private const long MaxNodes = 20000000;
     /// <summary>The walls are aimed a little above the limit: a face takes the mean of its samples.</summary>
     private const double Aim = 1.05;
 
@@ -53,7 +51,7 @@ public static class ThinWallCorrection
     // the cell is half the distance, so a small distance on a large part can need too large a grid: then the most that any wall can miss is taken
     private static DMesh3? Offset(DMesh3 part, double distance, double most, Func<bool> cancel, out string why)
     {
-        var offset = new MeshOffset(part, distance) { RelativeCellSize = 0.5, CancelF = cancel, MaxStoredNodes = MaxNodes };
+        var offset = new MeshOffset(part, distance) { RelativeCellSize = 0.5, CancelF = cancel };
         offset.Compute();
         if (offset.ResultStatus == MeshOffset.Status.GridTooLarge)
         {

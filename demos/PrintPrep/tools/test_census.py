@@ -59,6 +59,14 @@ class PrintableSectionTests(unittest.TestCase):
         text = census.printable_section(rows, ["5"])
         self.assertIn("no scaling: 2 / 7", text)
         self.assertIn("scaling or thickening: 4 / 7", text)
+        self.assertNotIn("C3", text)
+        rows += [row(8, False, "shape_lost", printable_wrapped=True), row(9, False, "shape_lost", printable_wrapped=False, printable_scaled_wrapped=True),
+                 row(10, False, "shape_lost", printable_wrapped=False, not_printable_wrapped_reason="shape_lost", wrapped_visible_kept=True),
+                 row(11, False, "too_thin", printable_scaled=True, printable_wrapped=False, not_printable_wrapped_reason="shape_lost", wrapped_visible_kept=True)]
+        text = census.printable_section(rows, ["5"])
+        self.assertIn("also at 100 mm): 3 / 11", text)
+        self.assertIn("or the skin: 7 / 11", text)
+        self.assertIn("for outer ones): 1\n", text)
         self.assertNotIn("C1", census.printable_section([row(1)], []))
 
     def test_web_files_that_are_no_solids_are_counted_apart(self):

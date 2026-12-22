@@ -44,6 +44,9 @@ public static class PrintableCheck
         return Math.Min(b.Width, Math.Min(b.Height, b.Depth)) <= FlatExtent * b.DiagonalLength ? "flat" : "";
     }
 
+    /// <summary>The printed size of a file of this extent: its own number in mm if that is likely, else FallbackSizeMm.</summary>
+    public static double ReadSizeMm(double extent) => extent >= MinSizeMm && extent <= MaxSizeMm ? extent : FallbackSizeMm;
+
     public static Result Judge(DMesh3 input, DMesh3 repaired, double budgetSeconds = MeasureBudgetSeconds)
     {
         var sw = Stopwatch.StartNew();
@@ -51,7 +54,7 @@ public static class PrintableCheck
         AxisAlignedBox3d b = repaired.GetBounds();
         double extent = Math.Max(b.Width, Math.Max(b.Height, b.Depth));
         bool rescaled = !(extent >= MinSizeMm && extent <= MaxSizeMm);
-        double sizeMm = rescaled ? FallbackSizeMm : extent;
+        double sizeMm = ReadSizeMm(extent);
         var shells = Pipeline.FixturePlacement.SignedComponents(repaired, b.DiagonalLength);
         // the bed is the lowest point of the file; a part that starts higher than a layer needs supports
         int offBed = shells.Count(c => c.volume > 0 && c.tris.Min(t => repaired.GetTriBounds(t).Min.z) > b.Min.z + 0.2 * extent / sizeMm);
@@ -92,8 +95,13 @@ public static class PrintableCheck
         atResultSize = f.OuterRecall[2] >= MinInputKept && f.OuterRecall[3] >= MinInputKeptFine && f.Precision[2] >= MinResultNearInput;
         maxDistance = f.OuterMaxDistanceReferenceToMesh * size / diag;
 
-        double[] seen = VisibleSurface.Kept(input, repaired, [ShapeTolerance * diag, Math.Min(ShapeTolerance * diag, nozzle)]);
-        (visibleKept, visibleKeptFine) = (seen[0], seen[1]);   // a cross-check in the row, no part of the verdict
+        // a cross-check in the row, no part of the verdict: where it fails, the two numbers are missing
+        try
+        {
+            double[] seen = VisibleSurface.Kept(input, repaired, [ShapeTolerance * diag, Math.Min(ShapeTolerance * diag, nozzle)]);
+            (visibleKept, visibleKeptFine) = (seen[0], seen[1]);
+        }
+        catch (Exception) { }
 
         // an input without any outer surface (every sheet doubled) has nothing that could be compared: not proven, so not printable
         return Done(!(kept >= MinInputKept) ? "shape_lost"

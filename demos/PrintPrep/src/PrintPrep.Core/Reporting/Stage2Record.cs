@@ -246,6 +246,30 @@ public sealed class Stage2Record
     [JsonPropertyName("not_printable_scaled_thickened_reason")]
     public string? NotPrintableScaledThickenedReason { get; set; }
 
+    // the input wrapped half a wall outside it (WrapCorrection); absent for a printable part
+    [JsonPropertyName("printable_wrapped")]
+    public bool? PrintableWrapped { get; set; }
+
+    [JsonPropertyName("not_printable_wrapped_reason")]
+    public string? NotPrintableWrappedReason { get; set; }
+
+    // whether the wrap keeps what is visible of the input: a cross-check, no part of the verdict
+    [JsonPropertyName("wrapped_visible_kept")]
+    public bool? WrappedVisibleKept { get; set; }
+
+    // the same at 100 mm, for a smaller part that the wrap could not help at its own size
+    [JsonPropertyName("printable_scaled_wrapped")]
+    public bool? PrintableScaledWrapped { get; set; }
+
+    [JsonPropertyName("not_printable_scaled_wrapped_reason")]
+    public string? NotPrintableScaledWrappedReason { get; set; }
+
+    [JsonPropertyName("scaled_wrapped_visible_kept")]
+    public bool? ScaledWrappedVisibleKept { get; set; }
+
+    [JsonPropertyName("wrap_seconds")]
+    public double? WrapSeconds { get; set; }
+
     // share of the input's visible surface that bounds a solid; below 0.5 the file is no solid (web models count those apart)
     [JsonPropertyName("solid_share")]
     public double? SolidShare { get; set; }
