@@ -51,14 +51,15 @@ namespace gs
 
         /// <summary>
         /// true if a triangle pair with a triangle for which isFill is true intersects (as HasSelfIntersections decides); stops at the first
-        /// such pair, and pairs of two other triangles are not tested exactly (hole fill check, #2657)
+        /// such pair, and pairs of two other triangles are not tested exactly (hole fill check, #2657). Of the pairs that intersect only those
+        /// count for which alsoIf (if given) is true; it is called from several threads
         /// </summary>
-        internal static bool HasIntersectionWith(DMesh3 mesh, Func<int, bool> isFill)
+        internal static bool HasIntersectionWith(DMesh3 mesh, Func<int, bool> isFill, Func<int, int, bool> alsoIf = null)
         {
             Func<int, int, bool> pairOf = (ta, tb) => {
                 if (!isFill(ta) && !isFill(tb)) return false;
                 Triangle3d A = triangle(mesh, ta), B = triangle(mesh, tb);
-                return Remesher.pair_intersects(mesh.GetTriangle(ta), ref A, mesh.GetTriangle(tb), ref B);
+                return Remesher.pair_intersects(mesh.GetTriangle(ta), ref A, mesh.GetTriangle(tb), ref B) && (alsoIf == null || alsoIf(ta, tb));
             };
             return self_intersection_pairs(mesh, 1, pairOf).Count > 0;
         }
@@ -902,6 +903,42 @@ namespace gs
         const double DecidedOutside = 0.25, DecidedInside = 0.75;
 
         /// <summary>
+        /// VolumeIoUAtLeast, but the points where the winding number of the reference (nonzero rule: each part by its sign) lies between 1/4 and 3/4 count as agreeing: an
+        /// open mesh does not say there on which side of a hole's cap they are
+        /// </summary>
+        internal static bool DecidedVolumeIoUAtLeast(SolidReference reference, SolidReference result, double minIoU, out double iou)
+        {
+            DMeshAABBTree3 tree = reference.Tree;
+            if (tree == null || result.Mesh.TriangleCount == 0)
+                return VolumeIoUAtLeast(reference, result, minIoU, out iou);
+            // (scaled here: the inside test below holds for this pair at this size)
+            double scale = normalizing_scale(reference.Mesh, result.Mesh);
+            if (scale != 1)
+                return DecidedVolumeIoUAtLeast(reference.Scaled(scale), result.Scaled(scale), minIoU, out iou);
+            var decided = reference.With((p) => {
+                double w = reference.Winding(p);
+                return w >= DecidedInside || (w > DecidedOutside && result.Inside(p));
+            });
+            return VolumeIoUAtLeast(decided, result, minIoU, out iou);
+        }
+
+        /// <summary>
+        /// Does result lack more than MaxCutShare of the reference's solid (winding number beyond 1/2), or has the reference none? On a flat cap of a hole the
+        /// winding number is about 1/2, and the missing cap only lowers it inside, so the solid at 1/2 lies within the true one where the hole was flat or
+        /// convex: a hole fill that lies outside it may be right, one that cuts into it caves in. Judged at all points, also where the winding number does not decide
+        /// </summary>
+        internal static bool CutsIntoTheSolid(SolidReference reference, SolidReference result, int samples = 100000, int seed = 1, double z = 4)
+        {
+            double scale = normalizing_scale(reference.Mesh, result.Mesh);
+            if (scale != 1)
+                return CutsIntoTheSolid(reference.Scaled(scale), result.Scaled(scale), samples, seed, z);
+            double missing = missing_share(reference.Inside, sample_region(reference.Mesh, null), result.Inside, samples, seed, false, MaxCutShare, z);
+            return !(missing <= MaxCutShare);
+        }
+        // on 500 random damaged shapes with a known solid every result that was worse than the fallback's by more than 1 % of volume lacked at least 4 %
+        internal const double MaxCutShare = 0.03;
+
+        /// <summary>
         /// Does result lack most of a connected part of the reading, an open one included, or fill most of a cavity whose wall is such a part? The space that only this part makes solid (winding number
         /// of the reading at least 3/4, without the part at most 1/4: between them the winding number of an open mesh does not decide) is sampled in the part's box until 64 of at most 2048 points lie in it; the
         /// part is lost if fewer than half of them lie in the result. For the wall of a cavity it is the space that
@@ -945,8 +982,7 @@ namespace gs
                 int inside = 0, covered = 0;
                 for (int tries = 0; tries < 2048 && inside < 64; ++tries) {
                     var p = box.Min + new Vector3d(rnd.NextDouble() * box.Width, rnd.NextDouble() * box.Height, rnd.NextDouble() * box.Depth);
-                    double all = reading.Tree.FastWindingNumber(p);
-                    double without = all - own.FastWindingNumber(p);
+                    double all = reading.Winding(p), without = all - reading.Counted(parts[k].Value[0], own.FastWindingNumber(p));
                     bool solid = all >= DecidedInside && without <= DecidedOutside;
                     if (solid == false && !(all <= DecidedOutside && without >= DecidedInside))
                         continue;
@@ -1053,16 +1089,16 @@ namespace gs
         internal sealed class SolidReference
         {
             internal readonly DMesh3 Mesh;
-            internal readonly Func<Vector3d, bool> Inside;
+            internal Func<Vector3d, bool> Inside { get; private set; }
             /// <summary> the winding number tree behind Inside (null: none, eg for no triangles or a given inside test) </summary>
             internal readonly DMeshAABBTree3 Tree;
             int windingClosed = -1;
-            /// <summary> ExactMeshBoolean.IsWindingClosed(Mesh), computed once; false without a tree </summary>
+            /// <summary> ExactMeshBoolean.IsWindingClosed(Mesh), computed once; false without a tree, and with the nonzero rule (the cells take the space of positive winding number) </summary>
             internal bool WindingClosed
             {
                 get {
                     if (windingClosed < 0)
-                        windingClosed = Tree != null && Mesh.TriangleCount > 0 && ExactMeshBoolean.IsWindingClosed(Mesh) ? 1 : 0;
+                        windingClosed = signs == null && Tree != null && Mesh.TriangleCount > 0 && ExactMeshBoolean.IsWindingClosed(Mesh) ? 1 : 0;
                     return windingClosed == 1;
                 }
             }
@@ -1137,6 +1173,8 @@ namespace gs
             internal SolidReference Scaled(double scale)
             {
                 var r = Unoriented(scaled(Mesh, scale));
+                if (signs != null)
+                    r = r.Nonzero();
                 r.parent = this;
                 r.parentScale = scale;
                 r.closedOnly = closedOnly;
@@ -1158,6 +1196,44 @@ namespace gs
                     Inside = winding_inside(Mesh, out Tree);
                 else
                     Inside = (p) => false;
+            }
+
+            // the nonzero rule: the sign of each part (null: the plain winding number)
+            MeshRobustRepairPartSigns signs;
+            /// <summary>
+            /// the same mesh and tree with the nonzero rule for each connected part (MeshRobustRepairPartSigns): a region that a part encloses the other way round (one lobe of a
+            /// figure eight, an inside-out part) is solid too, and a cavity stays empty, also where it overlaps another
+            /// </summary>
+            internal SolidReference Nonzero()
+            {
+                if (Tree == null)
+                    return this;
+                var r = new SolidReference(this, null) { signs = new MeshRobustRepairPartSigns(Mesh, Tree) };
+                r.Inside = (p) => r.Winding(p) > 0.5;
+                return r;
+            }
+            /// <summary> the same mesh, tree and rule with another inside test </summary>
+            internal SolidReference With(Func<Vector3d, bool> inside)
+            {
+                return new SolidReference(this, inside);
+            }
+            /// <summary> the winding number of Mesh at p as the rule of this reference counts it </summary>
+            internal double Winding(Vector3d p)
+            {
+                double w = Tree.FastWindingNumber(p);
+                return signs == null ? w : signs.Winding(p, w);
+            }
+            /// <summary> what the connected part that starts with this triangle adds to Winding, for its own winding number w </summary>
+            internal double Counted(int firstTriangle, double w)
+            {
+                return signs == null ? w : signs.Counted(firstTriangle, w);
+            }
+            SolidReference(SolidReference of, Func<Vector3d, bool> inside)
+            {
+                Mesh = of.Mesh;
+                Tree = of.Tree;
+                Inside = inside;
+                signs = of.signs;
             }
 
             /// <summary> the solid of mesh as it is (not its oriented copy), as SolidInside sees it: for results </summary>
@@ -2037,6 +2113,28 @@ namespace gs
         {
             int[] componentOf;
             return LargestDiagonal(ComponentBoxes(mesh, out componentOf));
+        }
+
+        // the diagonal of the largest part of a scene: a part is a group of components whose boxes, padded by 1e-3 of their own diagonals, meet (the
+        // grouping of MeshRobustRepairLostParts and of the per-cluster repair), so a cracked surface or loose triangles that share corners are one part.
+        // The scale of lengths by which a repair may move or remove surface: unlike the diagonal of all triangles it does not grow with the empty
+        // space between parts. One part: exactly the diagonal of TriangleBounds
+        internal static double LargestPartDiagonal(DMesh3 mesh)
+        {
+            int[] componentOf;
+            List<AxisAlignedBox3d> boxes = ComponentBoxes(mesh, out componentOf);
+            if (boxes.Count < 2)
+                return TriangleBounds(mesh).DiagonalLength;
+            int count;
+            int[] partOf = MeshRobustRepairSolidifyGuard.group(boxes, MeshRobustRepairLostParts.BoxPadding, out count);
+            if (count < 2)
+                return TriangleBounds(mesh).DiagonalLength;
+            var parts = new AxisAlignedBox3d[count];
+            for (int i = 0; i < count; ++i)
+                parts[i] = AxisAlignedBox3d.Empty;
+            for (int i = 0; i < boxes.Count; ++i)
+                parts[partOf[i]].Contain(boxes[i]);
+            return LargestDiagonal(new List<AxisAlignedBox3d>(parts));
         }
 
         // uniform random points in a union of boxes: a box picked by volume, a point in it, kept if no earlier box
