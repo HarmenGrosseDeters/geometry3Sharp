@@ -159,13 +159,20 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void SeparationByAnEdgeOfTheHull_IsFound()
+        public void SeparatingPlanes_AreFound()
         {
             // On an irregular surface the hull of a cluster and a triangle beside it are mostly separated only by a plane through an edge
             // of the hull and a vertex of the triangle. Every kind of plane lowers the number of pieces.
             var op = Run(Bumpy(6, 0.1, 11), Tool(), join: true);
             Assert.Equal(299L, op.Counts["coplanar_patch_count"]);
             Assert.Equal(44L, op.Counts["patch_count"]);
+
+            // a ball close to the large slanted face of a tetrahedron: only the plane of that face separates them
+            var tet = new DMesh3();
+            tet.AppendVertex(new Vector3d(29, -10, -10)); tet.AppendVertex(new Vector3d(-10, 29, -10));
+            tet.AppendVertex(new Vector3d(-10, -10, 29)); tet.AppendVertex(new Vector3d(20, 20, 20));
+            tet.AppendTriangle(0, 2, 1); tet.AppendTriangle(0, 1, 3); tet.AppendTriangle(1, 2, 3); tet.AppendTriangle(2, 0, 3);
+            Assert.Equal(2L, Pieces(Append(ConvexHull3.Compute(Bumpy(6, 0, 1)), tet), Tool()));
         }
 
         [Fact]
@@ -314,10 +321,10 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void ExactGridHull_ChoosesTheSamePoints_WhenRoundingBreaksTies()
         {
-            // Small integers with many equal distances: every determinant is exact in double. Multiplied by 2^60 + 1 they round, but the
+            // Small integers with many equal distances: every determinant is exact in double. Multiplied by 2^61 / 3 they round, but the
             // choice of the start tetrahedron and of each farthest point, and with it the course of the hull, must stay the same.
             var rnd = new Random(8);
-            BigInteger factor = (BigInteger.One << 60) + 1;
+            BigInteger factor = (BigInteger.One << 61) / 3;
             for (int it = 0; it < 60; ++it) {
                 var points = new List<ConvexHull3.ExactInt3>();
                 for (int i = 0; i < 40; ++i)
