@@ -28,7 +28,8 @@ namespace g3
     /// along both sides (distinct, their third corners outside the strip) are split at the vertices of the other side,
     /// so that both share one chain (StripZips). Where the coordinates are coarse (far from the origin compared to the
     /// mesh's size, see UlpFactor), a vertex of valence 3 that the rounding put onto the position of another vertex is
-    /// removed, its three triangles replaced by the one of its neighbours (VertexRemovals), and FixedVertexF is not used if
+    /// removed, its three triangles replaced by the one of its neighbours (VertexRemovals; also, at any coordinates, a corner of valence 3 of
+    /// a degenerate triangle that nothing else repaired, #2979), and FixedVertexF is not used if
     /// FixedWhereCoarse is false (the fixed vertices carry rounding errors of the size of the bound there themselves). The
     /// contractions keep the mesh manifold (link condition, DMesh3.CollapseEdge). Edits at the boundary of open
     /// meshes stay on the boundary curve: a boundary vertex keeps its coordinates in a contraction and is
@@ -416,8 +417,9 @@ namespace g3
         /// </summary>
         public double AbsoluteTolerance = 0;
         /// <summary>
-        /// of the edits: vertices of valence 3 removed where the rounding put them onto the position of another
-        /// vertex (only with SharedPositionsTouch, and only where the ulp term of the bound is active, see UlpFactor)
+        /// of the edits: vertices of valence 3 removed, either where the rounding put them onto the position of another
+        /// vertex (only with SharedPositionsTouch, and only where the ulp term of the bound is active, see UlpFactor), or, at any coordinates,
+        /// a corner of a degenerate triangle that nothing else repaired
         /// </summary>
         public int VertexRemovals;
         /// <summary>
@@ -1244,7 +1246,7 @@ namespace g3
             OutsideRange = false;
             InitialFalseContacts = RemainingFalseContacts = 0;
             EvaluationLimitReached = false;
-            StoppedByPairTests = false;
+            StoppedByPairTests = CornerStageStopped = false;
             pairBudget = MaxPairTests;      // (until the defects are counted; also where Apply returns before)
             evaluations = maxEvaluations = 0;      // (maxEvaluations too: an early return below leaves no limit of an earlier Apply, #1489)
             reset_effort();
@@ -1501,6 +1503,10 @@ namespace g3
             if (NoMeasuredDriftOnThisThread == false && MaxPasses > 0 && SearchWithoutPasses == false)
                 measured_stage(ref pairs, ref bad);
             keepSnapshot = false;
+            // last the removal of a corner of valence 3, where its three triangles are nearly one (#2979): no contraction of the needle is within
+            // the bound if all its edges are longer, but the surface hardly moves
+            if (NoCornerRemovalOnThisThread == false && MaxPasses > 0 && SearchWithoutPasses == false && bad.Count > 0)
+                corner_stage(ref pairs, ref bad);
             // (a measurement never asked for: dropped with its copy; with CheckOnThisThread taken now and compared)
             if (check)
                 measure_now();
@@ -6607,11 +6613,65 @@ namespace g3
             return removedNow;
         }
 
+        // (for tests) the repair without remove_degenerate_corners
+        [ThreadStatic] internal static bool NoCornerRemovalOnThisThread;
+
+        // The last resort for degenerate triangles: their corners of valence 3 are removed, then the passes run again. With evaluations of its own
+        // (and pair tests, where the stages before it left fewer than a quarter of the budget of a part): the joint stage before it may use up the repair's without reaching the limit, and that is what EvaluationLimitReached is about, so it does not change here
+        // (CornerStageStopped says that this budget was used up)
+        void corner_stage(ref List<Index2i> pairs, ref List<int> bad)
+        {
+            // (a repair at its effort limit is over)
+            if (EvaluationLimitReached)
+                return;
+            long evaluationsBefore = maxEvaluations, pairsBefore = pairBudget;
+            maxEvaluations = evaluations + (10000 + (long)MaxEvaluationsPerDefect * (bad.Count + pairs.Count)) / CornerEffortDivisor;
+            pairBudget = Math.Max(pairBudget, pairTests + part_pair_budget(pairs, bad) / 4 / CornerEffortDivisor);
+            if (remove_degenerate_corners(bad) > 0) {
+                bad = degenerate_triangles();
+                pairs = intersecting_pairs();
+                repair_passes(ref pairs, ref bad);
+            }
+            maxEvaluations = evaluationsBefore;
+            pairBudget = pairsBefore;
+            CornerStageStopped = EvaluationLimitReached;
+            EvaluationLimitReached = StoppedByPairTests = false;
+        }
+        // (for tests) divides the evaluations of corner_stage; whether the last Apply used it up
+        internal int CornerEffortDivisor = 1;
+        internal bool CornerStageStopped;
+
+        // removes corners of valence 3 of the degenerate triangles, also where that leaves as many defects (three triangles become one that is
+        // still degenerate, whose own corners can then go), again until none is left. Returns how many
+        int remove_degenerate_corners(List<int> bad)
+        {
+            int removedNow = 0;
+            var work = new List<int>(bad);
+            for (bool again = true; again; ) {
+                again = false;
+                for (int i = 0; i < work.Count; ++i) {
+                    if (Mesh.IsTriangle(work[i]) == false || is_bad(work[i]) == false)
+                        continue;
+                    Index3i tv = Mesh.GetTriangle(work[i]);
+                    for (int k = 0; k < 3; ++k)
+                        if (try_remove_vertex(tv[k], true)) {
+                            work[i] = addedIds[0];
+                            removedNow++;
+                            again = true;
+                            break;
+                        }
+                }
+            }
+            return removedNow;
+        }
+
         // remove u, a vertex of valence 3 with the triangles (u, a, b), (u, b, c), (u, c, a), by the triangle (a, b, c).
         // How far the surface moves: with u moved to its nearest point q in (a, b, c), the three triangles tile (a, b, c)
-        // (q in the closed triangle), so the old and the new triangles are within dist(u, (a, b, c)) of each other
+        // (q in the closed triangle), so the old and the new triangles are within dist(u, (a, b, c)) of each other.
+        // (tie: also where it leaves as many defects as before; largestGroup: the new triangle gets the group of the largest of the three, a needle
+        // among them does not decide it, else that of the first)
         [MethodImpl(JitHints.Optimize)]
-        bool try_remove_vertex(int u)
+        bool try_remove_vertex(int u, bool largestGroup = false)
         {
             if (Mesh.GetVtxEdgeCount(u) != 3 || Mesh.IsBoundaryVertex(u) || EvaluationLimitReached)
                 return false;
@@ -6653,7 +6713,12 @@ namespace g3
             double surface = Math.Max(pos(u).Distance(dist.TriangleClosest), dist.Get());
             if (improves(0, surface, true, true) == false)
                 return false;
-            int gid = Mesh.HasTriangleGroups ? Mesh.GetTriangleGroup(fan[0]) : -1;
+            int from = fan[0];
+            if (largestGroup)
+                for (int i = 1; i < 3; ++i)
+                    if (Mesh.GetTriArea(fan[i]) > Mesh.GetTriArea(from))
+                        from = fan[i];
+            int gid = Mesh.HasTriangleGroups ? Mesh.GetTriangleGroup(from) : -1;
             var old = new Index3i[3];
             var oldGid = new int[3];
             var references = save_references(removed);
@@ -6675,7 +6740,8 @@ namespace g3
                 return false;
             }
             mark_dirty(tid);
-            position_remove(u, Mesh.GetVertex(u));
+            if (atPosition != null)
+                position_remove(u, Mesh.GetVertex(u));
             Mesh.RemoveVertex(u, false, false);
             touched.Add(a); touched.Add(b); touched.Add(c);
             addedIds.Add(tid);
