@@ -264,6 +264,27 @@ namespace geometry3Sharp.Tests
                 }
         }
 
+        // the distance at which the winding number is read follows the size of the input
+        [Theory]
+        [InlineData(-24)]
+        [InlineData(-3)]
+        [InlineData(20)]
+        public void AnOpenBoxInsideOut_IsTurnedTheSameAtEveryScale(int power)
+        {
+            DMesh3 open = Box(new Vector3d(4, 0, 0), 2, 1), box = Box(Vector3d.Zero, 2, 1);
+            open.ReverseOrientation();
+            DMesh3 input = Soup(Joined(open, box), t => false, false, 1), scaled = new DMesh3(input);
+            double f = Math.Pow(2, power);
+            MeshTransforms.Scale(scaled, f);
+            DMesh3 a = MeshRobustRepair.OrientedReference(input), b = MeshRobustRepair.OrientedReference(scaled);
+            Assert.InRange(new DMeshAABBTree3(a, true).WindingNumber(new Vector3d(4.1, 0.2, 0.3)), 0.8, 1.1);
+            Assert.Equal(a.TriangleCount, b.TriangleCount);
+            foreach (int t in a.TriangleIndices())
+                Assert.Equal(a.GetTriangle(t), b.GetTriangle(t));
+            foreach (int v in a.VertexIndices())
+                Assert.Equal(f * a.GetVertex(v), b.GetVertex(v));
+        }
+
         // the wall of a hollow space has the solid behind it: it is not inside out, also where it touches the outside along an edge
         [Fact]
         public void AHollowSpaceThatMeetsTheFace_IsNotTurned()
