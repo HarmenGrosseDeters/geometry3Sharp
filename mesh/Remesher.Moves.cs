@@ -190,6 +190,7 @@ namespace g3 {
                     smooth(vID);
             }
 
+            remember_before_smoothing();
             ApplyVertexBuffer(bParallel);
         }
 
@@ -241,6 +242,50 @@ namespace g3 {
                     changed = true;
                 }
             }
+        }
+
+        // PreventSelfIntersections: smoothing and projection are two checked passes. A smoothing step inwards was accepted and the
+        // projection back was refused next to another sheet, pass after pass, so thin double sheets shrank (issue #3329). A vertex
+        // whose projection is refused goes back to its position before the smoothing (that move is checked as any other).
+        // Null outside the span from a smoothing pass to the projection pass of the same iteration
+        private protected Dictionary<int, Vector3d> beforeSmoothing;
+
+        // called with the smoothing moves in the buffer, before they are applied
+        private protected void remember_before_smoothing()
+        {
+            if (!PreventSelfIntersections || target == null || ProjectionMode != TargetProjectionMode.AfterRefinement)
+                return;
+            beforeSmoothing = new Dictionary<int, Vector3d>();
+            foreach (int vid in mesh.VertexIndices())
+                if (vModifiedV[vid])
+                    beforeSmoothing[vid] = mesh.GetVertex(vid);
+        }
+
+        // ApplyVertexBuffer for the projection moves in the buffer, then the way back for the refused ones
+        private protected void apply_projection_buffer(bool bParallel)
+        {
+            if (beforeSmoothing == null) {
+                ApplyVertexBuffer(bParallel);
+                return;
+            }
+            // (only projections that are not rounding noise next to the smoothing step: a tangential step on a flat face
+            // projects back to itself up to the last bits, which depend on the frame)
+            var tried = new List<int>();
+            foreach (int vid in mesh.VertexIndices())
+                if (vModifiedV[vid] && beforeSmoothing.TryGetValue(vid, out Vector3d was)
+                        && (vBufferV[vid] - mesh.GetVertex(vid)).LengthSquared > 1e-12 * (mesh.GetVertex(vid) - was).LengthSquared)
+                    tried.Add(vid);
+            ApplyVertexBuffer(bParallel);
+            tried.RemoveAll(vid => vModifiedV[vid]);        // (the ones ApplyVertexBuffer reverted stay)
+            if (tried.Count > 0) {
+                InitializeVertexBufferForPass();
+                foreach (int vid in tried) {
+                    vModifiedV[vid] = true;
+                    vBufferV[vid] = beforeSmoothing[vid];
+                }
+                ApplyVertexBuffer(bParallel);
+            }
+            beforeSmoothing = null;
         }
 
         protected virtual void InitializeVertexBufferForPass()
@@ -375,7 +420,7 @@ namespace g3 {
                 else
                     foreach (int vid in project_vertices())
                         projectBuffered(vid);
-                ApplyVertexBuffer(EnableParallelProjection);
+                apply_projection_buffer(EnableParallelProjection);
                 return;
             }
             Action<int> project = (vID) => {

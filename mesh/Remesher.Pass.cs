@@ -214,6 +214,7 @@ namespace g3 {
             if (Cancelled())
                 return;
 
+            beforeSmoothing = null;
             begin_smooth();
             if (EnableSmoothing && SmoothSpeedT > 0) {
                 if (EnableSmoothInPlace && !(MaxDeviation > 0))     // (MaxDeviation: buffered, so the moves are checked)
