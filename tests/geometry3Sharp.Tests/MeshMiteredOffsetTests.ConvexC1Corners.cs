@@ -275,7 +275,8 @@ namespace geometry3Sharp.Tests
                 ("LSheet_DS", lSheet, MeshMiteredOffset.OffsetModes.DoubleSided, 0.04, 4.0, "A58F8E856E686AF9"),
                 ("CubeSphere8_DS", cs8, MeshMiteredOffset.OffsetModes.DoubleSided, 0.02, 4.0, "C01AD866762C6D30"),
                 ("Saddle4x4_DS", saddle, MeshMiteredOffset.OffsetModes.DoubleSided, 0.05, 4.0, "E9CA24E6003D6385"),
-                ("HybridBoxSphere_DS", hybridUnion.Result, MeshMiteredOffset.OffsetModes.DoubleSided, 0.02, 4.0, "76444B0A5BEB8E08"),
+                // (#2363: 76444B0A5BEB8E08 with every cut line. The meshes before the rounding repair are the same solid, CoveredCutLinesTests.Offset_DoubleSided_...; the repair moves other vertices)
+                ("HybridBoxSphere_DS", hybridUnion.Result, MeshMiteredOffset.OffsetModes.DoubleSided, 0.02, 4.0, "DA9FAE330A98C343"),
             };
 
             var mismatches = new List<string>();

@@ -42,9 +42,9 @@ namespace geometry3Sharp.Tests
             return m;
         }
 
-        static ExactMeshBoolean Union(DMesh3 m, bool covers, bool noFilters = false, bool mayBeNegative = false)
+        static ExactMeshBoolean Union(DMesh3 m, bool covers, bool noFilters = false, bool mayBeNegative = false, bool facets = true, int cells = 8)
         {
-            var op = new ExactMeshBoolean(m, new DMesh3(), ExactMeshBoolean.Operations.Union) { CoverMesh = covers ? m : null, CoversMayBeNegative = mayBeNegative, DisableFilters = noFilters };
+            var op = new ExactMeshBoolean(m, new DMesh3(), ExactMeshBoolean.Operations.Union) { CoverFacets = facets, CoverCellDepth = cells, CoverMesh = covers ? m : null, CoversMayBeNegative = mayBeNegative, DisableFilters = noFilters };
             Assert.True(op.Compute(), op.Error);
             return op;
         }
@@ -62,6 +62,16 @@ namespace geometry3Sharp.Tests
             Assert.True(Math.Abs(Invariance.Volume(expected) - Invariance.Volume(actual)) <= 1e-12 * Invariance.Volume(expected), what);
         }
 
+        // the same solid, both clean; a line that was left out in a flat face can leave out or keep a vertex there
+        static void AssertSameSolid(DMesh3 expected, DMesh3 actual, string what, double tolerance = 1e-12)
+        {
+            Assert.True(MeshRobustRepair.NotCleanReason(actual) == MeshRobustRepair.NotCleanReason(expected), what + ": " + MeshRobustRepair.NotCleanReason(actual));
+            Assert.True(Math.Abs(Invariance.Volume(expected) - Invariance.Volume(actual)) <= tolerance * Invariance.Volume(expected), what);
+            foreach (var (from, to) in new[] { (expected, actual), (actual, expected) })
+                foreach (Vector3d v in from.Vertices())
+                    Assert.True(to.TriangleIndices().Min(t => MeshQueries.TriangleDistance(to, t, v).TriangleClosest.Distance(v)) < 1e-9, $"{what}: vertex {v}");
+        }
+
         [Theory]
         [InlineData(0)]
         [InlineData(1)]
@@ -73,7 +83,8 @@ namespace geometry3Sharp.Tests
             for (int seed = 0; seed < 12; ++seed) {     // (kind 0 seed 6, kind 3 seed 8: the centre of a piece is on an edge that was left out)
                 DMesh3 m = Boxes(kind, seed, 4 + seed);
                 ExactMeshBoolean complete = Union(m, false), covered = Union(m, true);
-                AssertSame(complete.Result, covered.Result, $"kind {kind} seed {seed}");
+                if (kind == 2) AssertSame(complete.Result, covered.Result, $"kind {kind} seed {seed}");
+                else AssertSameSolid(complete.Result, covered.Result, $"kind {kind} seed {seed}");
                 all += complete.Counts["pieces"];
                 left += covered.Counts["pieces"];
             }
@@ -94,6 +105,30 @@ namespace geometry3Sharp.Tests
             Assert.Equal(27.0, Invariance.Volume(r), 12);
         }
 
+        // lines in the outer plane of a box are left out too: many boxes with one top and one bottom plane; and the open cells drop only pairs that give nothing
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1)]
+        [InlineData(3)]
+        public void Union_OuterPlanesAndOpenCells_FewerPieces_SameSolid(int kind)
+        {
+            long facetPieces = 0, pieces = 0, dropped = 0;
+            for (int seed = 30; seed < 36; ++seed) {
+                DMesh3 m = Boxes(kind, seed, 14);
+                ExactMeshBoolean covered = Union(m, true), noFacets = Union(m, true, facets: false), noCells = Union(m, true, cells: 0);
+                Assert.True(covered.Arrangement.UsedCoverFacets && noFacets.Arrangement.UsedCoverFacets == false, "outer planes");
+                AssertSameSolid(noFacets.Result, covered.Result, $"kind {kind} seed {seed}, outer planes");
+                AssertSameSolid(noCells.Result, covered.Result, $"kind {kind} seed {seed}, cells");
+                Assert.True(covered.Counts["pieces"] <= noCells.Counts["pieces"], "cells add pieces");
+                Assert.Equal(0, noCells.Arrangement.CoverCells);
+                facetPieces += covered.Counts["pieces"];
+                pieces += noFacets.Counts["pieces"];
+                dropped += covered.Arrangement.CoverCellPairsDropped;
+            }
+            Assert.True(facetPieces < (kind == 3 ? 0.6 : 1.0) * pieces, $"{facetPieces} of {pieces} pieces");
+            Assert.True(dropped > 0, "no pair dropped by the cells");
+        }
+
         // one reversed box (winding number -1 inside): where it overlaps one other box the sum is 0, although that box covers; only boxes away from it may cover
         [Theory]
         [InlineData(0)]
@@ -107,7 +142,8 @@ namespace geometry3Sharp.Tests
                 reversed.ReverseOrientation();
                 MeshEditor.Append(m, reversed);
                 ExactMeshBoolean complete = Union(m, false), covered = Union(m, true, mayBeNegative: true);
-                AssertSame(complete.Result, covered.Result, $"kind {kind} seed {seed}");
+                if (kind == 2) AssertSame(complete.Result, covered.Result, $"kind {kind} seed {seed}");
+                else AssertSameSolid(complete.Result, covered.Result, $"kind {kind} seed {seed}");
                 Assert.Equal(1, covered.Arrangement.CoversNotPositive);
                 Assert.Equal(13, covered.Arrangement.CoverComponents + 1 + covered.Arrangement.CoversNearNegative);
                 used += covered.Arrangement.CoverComponents;
@@ -185,7 +221,7 @@ namespace geometry3Sharp.Tests
 
         static MeshMiteredOffset Offset(DMesh3 m, MeshMiteredOffset.OffsetModes mode, double d, bool covers)
         {
-            var op = new MeshMiteredOffset { Mesh = m, Mode = mode, Distance = d, LeaveOutCoveredLines = covers };
+            var op = new MeshMiteredOffset { Mesh = m, Mode = mode, Distance = d, LeaveOutCoveredLines = covers, MinBoxOverlaps = 0 };
             op.Compute();
             return op;
         }
@@ -229,22 +265,65 @@ namespace geometry3Sharp.Tests
         // a smooth sphere cut by a box, on both sides of the surface: the cells of the smooth faces (bisector caps) are built from parts with their own vertices,
         // so by vertex ids they are open components, which must not cover
         [Fact]
-        public void Offset_DoubleSided_WithCellsBuiltFromParts_SameVertices()
+        public void Offset_DoubleSided_WithCellsBuiltFromParts_SameSolid()
         {
             DMesh3 sphere = new Sphere3Generator_NormalizedCube { Radius = 1.0, EdgeVertices = 6 }.Generate().MakeDMesh();
             DMesh3 box = new TrivialBox3Generator { Box = new Box3d(new Vector3d(0.95, 0, 0), new Vector3d(0.25, 0.25, 0.25)) }.Generate().MakeDMesh();
             var union = new ExactMeshBoolean(sphere, box, ExactMeshBoolean.Operations.Union);
             Assert.True(union.Compute(), union.Error);
-            MeshMiteredOffset complete = Offset(union.Result, MeshMiteredOffset.OffsetModes.DoubleSided, 0.02, false), covered = Offset(union.Result, MeshMiteredOffset.OffsetModes.DoubleSided, 0.02, true);
-            Assert.True(covered.BisectorCapVertexCount > 0);
-            Assert.True(covered.Status == MeshMiteredOffset.OffsetStatus.Success, covered.Error);
-            AssertSame(complete.Result, covered.Result, "sphere and box");
+            Assert.Equal(MeshMiteredOffset.OffsetStatus.Success, Offset(union.Result, MeshMiteredOffset.OffsetModes.DoubleSided, 0.02, true).Status);
+            // compared before the repair for the rounding, which moves other vertices (by up to 1e-7) in the mesh of either path
+            var results = new List<DMesh3>();
+            foreach (bool covers in new[] { false, true }) {
+                var op = new MeshMiteredOffset { Mesh = union.Result, Mode = MeshMiteredOffset.OffsetModes.DoubleSided, Distance = 0.02, SafeRounding = false, LeaveOutCoveredLines = covers, MinBoxOverlaps = 0 };
+                Assert.True(op.Compute(), op.Error);
+                Assert.True(op.BisectorCapVertexCount > 0);
+                results.Add(op.Result);
+            }
+            AssertSameSolid(results[0], results[1], "sphere and box");
+        }
+
+        // a plate with a hole, thicker offset than the hole is wide: the prisms and wedges around the hole overlap in the two outer planes, n deep
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Offset_OfAPlateWithAHole_PiecesGrowWithTheSlices_NotTheirCube(bool turned)
+        {
+            var pieces = new List<long>();
+            foreach (int n in new[] { 8, 16 }) {
+                DMesh3 m = Revolved(n, (0.1, 0), (0.1, -0.2), (1, -0.2), (1, 0), (0.1, 0));
+                if (turned)
+                    MeshTransforms.Rotate(m, Vector3d.Zero, new Quaterniond(new Vector3d(1, 2, 3).Normalized, 37.0));
+                Assert.True(new MergeCoincidentEdges(m).Apply() && m.IsClosed());       // (the profile is closed: its first and last ring are one)
+                MeshMiteredOffset covered = Offset(m, MeshMiteredOffset.OffsetModes.Outward, 0.15, true);
+                Assert.True(covered.Status == MeshMiteredOffset.OffsetStatus.Success, covered.Error);
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(covered.Result));
+                if (n == 8)
+                    AssertSameSolid(Offset(m, MeshMiteredOffset.OffsetModes.Outward, 0.15, false).Result, covered.Result, "plate");
+                pieces.Add(covered.BooleanPieces);
+            }
+            Assert.True(pieces[1] < 4 * pieces[0], $"{pieces[0]} and {pieces[1]} pieces");
+        }
+
+        // where few polyhedra overlap the covers cost more than they save: the old path, bit for bit
+        [Fact]
+        public void Offset_CoversOnlyWhereManyPolyhedraOverlap()
+        {
+            DMesh3 sphere = new Sphere3Generator_NormalizedCube { Radius = 1.0, EdgeVertices = 4 }.Generate().MakeDMesh();
+            var op = new MeshMiteredOffset { Mesh = sphere, Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = 0.02 };
+            Assert.True(op.Compute(), op.Error);
+            Assert.False(op.UsedCoveredLines);
+            Assert.InRange(op.BoxOverlapsCubed, 1, 25 * 25 * 25 - 1);
+            Assert.Equal("", Invariance.Difference(Offset(sphere, MeshMiteredOffset.OffsetModes.Outward, 0.02, false).Result, op.Result));
+            op = new MeshMiteredOffset { Mesh = Part("bore"), Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = 0.15 };
+            Assert.True(op.Compute(), op.Error);
+            Assert.True(op.UsedCoveredLines, $"{op.BoxOverlapsCubed}");
         }
 
         [Fact]
         public void Offset_ComputeTwice_AndWithTheOtherSetting_OnOneInstance()
         {
-            var op = new MeshMiteredOffset { Mesh = Part("pin"), Mode = MeshMiteredOffset.OffsetModes.Inward, Distance = 0.05, LeaveOutCoveredLines = true };
+            var op = new MeshMiteredOffset { Mesh = Part("pin"), Mode = MeshMiteredOffset.OffsetModes.Inward, Distance = 0.05, LeaveOutCoveredLines = true, MinBoxOverlaps = 0 };
             Assert.True(op.Compute(), op.Error);
             var first = new DMesh3(op.Result);
             long pieces = op.BooleanPieces;

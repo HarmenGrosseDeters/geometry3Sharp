@@ -196,19 +196,21 @@ namespace gs
         internal bool OutwardPreCheckFellBack;
         internal bool OutwardDirectPreCheckExit;
         internal bool NonPositivePolyhedronFallback;
-        /// <summary> (tests) leave out the parts of the cut lines strictly inside an offset polyhedron (#2363, docs/design/MITERED_COVERED_CUT_LINES.md). The result is the same
-        /// without it; the pieces and the memory then grow with the third power of the number of polyhedra that overlap. The cell graph runs only without it. </summary>
+        /// <summary> (tests) leave out the parts of the cut lines strictly inside an offset polyhedron, where many of them overlap (#2363, docs/design/MITERED_COVERED_CUT_LINES.md). The
+        /// result is the same without it; the pieces and the memory then grow with the third power of the number of polyhedra that overlap. The cell graph runs only without it. </summary>
         internal bool LeaveOutCoveredLines = true;
         /// <summary>
-        /// LeaveOutCoveredLines only where many polyhedra overlap: k planes that meet pairwise in a region cut it into about k^3 pieces, so the measure is the mean of k^3 over the
-        /// polyhedra, k the other polyhedra whose boxes meet a polyhedron's box. Below MinBoxOverlaps^3 finding the covered parts costs more than it saves (an offset by a small
-        /// distance has k about 15 to 25, from the polyhedra of the edges and vertices around); 0: always
+        /// LeaveOutCoveredLines only where many polyhedra overlap: h planes that meet pairwise in a region cut it into about h^3 pieces, so the measure is the mean of h^3 over the
+        /// polyhedra. h is the largest number so that h other polyhedra meet a polyhedron (by their boxes) and meet at least h others themselves: one large face among many small ones, which
+        /// do not meet each other, does not count. Below MinBoxOverlaps^3 finding the covered parts costs more than it saves (an offset by a small distance has h about 15 to 25, from
+        /// the polyhedra of the edges and vertices around); 0: always
         /// </summary>
-        internal int MinBoxOverlaps = 30;
-        /// <summary> of the last Compute: the mean of k^3 (MinBoxOverlaps), and whether the covered parts were left out </summary>
+        internal int MinBoxOverlaps = 25;
+        /// <summary> of the last Compute: the mean of h^3 (MinBoxOverlaps), and whether the covered parts were left out </summary>
         internal double BoxOverlapsCubed;
         internal bool UsedCoveredLines;
 
+        const int MaxOverlapPairs = 20000000;
         static double box_overlaps_cubed(DMesh3 polyhedra)
         {
             var root = new int[polyhedra.MaxVertexID];
@@ -234,12 +236,24 @@ namespace gs
                 return 0;
             var tree = new TriangleBoxTree(boxes);
             var hits = new List<int>();
+            var start = new int[boxes.Count + 1];
+            for (int i = 0; i < boxes.Count; ++i) {
+                tree.Query(boxes[i], hits);     // (appends; the box itself too)
+                start[i + 1] = hits.Count;
+                if (hits.Count > MaxOverlapPairs)
+                    return double.MaxValue;     // (many overlap for certain; the list would take the memory)
+            }
             double sum = 0;
-            foreach (AxisAlignedBox3d box in boxes) {
-                hits.Clear();
-                tree.Query(box, hits);
-                double k = hits.Count - 1;
-                sum += k * k * k;
+            var degrees = new List<int>();
+            for (int i = 0; i < boxes.Count; ++i) {
+                degrees.Clear();
+                for (int j = start[i]; j < start[i + 1]; ++j)
+                    if (hits[j] != i)
+                        degrees.Add(start[hits[j] + 1] - start[hits[j]] - 1);
+                degrees.Sort();
+                double h = 0;
+                while (h < degrees.Count && degrees[degrees.Count - 1 - (int)h] > h) h++;
+                sum += h * h * h;
             }
             return sum / boxes.Count;
         }
