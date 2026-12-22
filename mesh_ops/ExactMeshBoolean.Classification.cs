@@ -118,7 +118,7 @@ namespace g3
             bool[] representative = new bool[n];
             double[] coplanarBoxes = coplanar_boxes();
             // (#1630: the sources that are walked; their pieces are not scanned one by one)
-            List<int> walks = CoplanarWalk ? walked_sources(output) : null;
+            List<int> walks = CoplanarWalk && CoverMesh == null ? walked_sources(output) : null;     // (the walk needs every boundary of a coplanar triangle as a constraint; covers leave some out)
             bool[] walked = null;
             if (walks != null && walks.Count > 0) {
                 walked = new bool[n];
@@ -126,7 +126,7 @@ namespace g3
                     for (int i = walks[w]; i < walks[w + 1]; ++i)
                         walked[i] = true;
             }
-            gParallel.ForRange(n, (i) => { if (walked == null || walked[i] == false) representative[i] = coplanar_stack(output[i], coplanarBoxes, out stack[i]); });
+            gParallel.ForRange(n, (i) => { if (walked == null || walked[i] == false) representative[i] = coplanar_stack(i, output[i], coplanarBoxes, out stack[i]); });
             if (walked != null)
                 gParallel.ForRange(walks.Count / 2, (w) => coplanar_walk(output, walks[2 * w], walks[2 * w + 1], coplanarBoxes, representative, stack));
             arr.ReleaseEdgeLines();       // (#1630: the edge planes are read by the walk only)
@@ -209,7 +209,7 @@ namespace g3
             // returns an empty array, while patchWinding[root] is already initialized to noWinding above.)
             if (hasClosedMesh) {
                 if (nm >= CellGraphMinMeshes && firsts.Count >= CellGraphMinPatches && firsts.Count > 0
-                    && arr.CulledCount == 0 && openMeshes.Count == 0 && sheetRole == null) {
+                    && arr.CulledCount == 0 && openMeshes.Count == 0 && sheetRole == null && CoverMesh == null) {     // (the cell graph needs every wall)
                     UsedCellGraph = true;
                     classify_cell_graph(output, stack, representative, edgeKeys, edgeTri, parent, firsts, patchWinding, closedTree, noOpen, nm);
                     PatchWindingEvaluated = CellGraphAnchorRays;
@@ -581,7 +581,7 @@ namespace g3
         // (#1047: a coplanar triangle whose box misses the piece's box cannot contain the piece's centroid, which lies in
         // the piece; the exact test and the centroid only where a box meets it, the same stack in the same order)
         [MethodImpl(JitHints.Optimize)]
-        bool coplanar_stack(ExactMeshArrangement.OutputTriangle ot, double[] boxes, out List<int> stack)
+        bool coplanar_stack(int piece, ExactMeshArrangement.OutputTriangle ot, double[] boxes, out List<int> stack)
         {
             stack = null;
             var src = arr.Triangles[ot.Source];
@@ -644,6 +644,8 @@ namespace g3
                     continue;
                 ++tests;
                 if (inside_coplanar(src, arr.Triangles[ui], ref c)) {
+                    if (CoverMesh != null && on_left_out_edge(ot, src, ui, ref c) == false)
+                        continue;
                     if (stack == null)
                         stack = new List<int>() { ot.Source };
                     stack.Add(ui);
@@ -724,7 +726,7 @@ namespace g3
                         open[key] = slot;
                 }
             }
-            representative[s] = coplanar_stack(output[s], boxes, out stack[s]);
+            representative[s] = coplanar_stack(s, output[s], boxes, out stack[s]);
             var seen = new bool[count];
             var queue = new int[count];
             int head = 0, tail = 0;

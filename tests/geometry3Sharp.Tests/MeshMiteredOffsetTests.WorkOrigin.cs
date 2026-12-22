@@ -128,13 +128,8 @@ namespace geometry3Sharp.Tests
             var op = new MeshMiteredOffset { Mesh = new DMesh3(input), Mode = mode, Distance = d, MiterLimit = ml };
             op.Compute();
             Assert.NotEqual(MeshMiteredOffset.OffsetStatus.InsideOut, op.Status);
-            if (op.Status == MeshMiteredOffset.OffsetStatus.Success) {
-                AssertCleanOutwardResult(input, op, d, ml, "2214 identity");
-            } else {
-                // On non-inverting frames the remeshed cylinder's 3e-15 cap flap hits the documented #2062 thin-blade refusal.
-                Assert.Equal(MeshMiteredOffset.OffsetStatus.Failed, op.Status);
-                Assert.Equal(MeshMiteredOffsetThinBladeTests.ThinBladeRefusalText + MeshMiteredOffset.RoundedOffsetAdvice, op.Error);
-            }
+            Assert.True(op.Status == MeshMiteredOffset.OffsetStatus.Success, op.Status + " " + op.Error);
+            AssertCleanOutwardResult(input, op, d, ml, "2214 identity");
         }
 
         [Theory]
@@ -158,12 +153,8 @@ namespace geometry3Sharp.Tests
             Assert.True(op.Status != MeshMiteredOffset.OffsetStatus.InsideOut,
                 $"{s.Name}: clean positive input must not return InsideOut ({op.Error})");
 
-            if (op.Status == MeshMiteredOffset.OffsetStatus.Success) {
-                AssertCleanOutwardResult(transformed, op, ds, ml, s.Name);
-            } else {
-                Assert.Equal(MeshMiteredOffset.OffsetStatus.Failed, op.Status);
-                Assert.Equal(MeshMiteredOffsetThinBladeTests.ThinBladeRefusalText + MeshMiteredOffset.RoundedOffsetAdvice, op.Error);
-            }
+            Assert.True(op.Status == MeshMiteredOffset.OffsetStatus.Success, op.Status + " " + op.Error);
+            AssertCleanOutwardResult(transformed, op, ds, ml, s.Name);
         }
 
         [Fact]
