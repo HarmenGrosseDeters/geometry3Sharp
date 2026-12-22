@@ -590,12 +590,14 @@ namespace gs
         }
 
         // a finer wrap that is not worth meshing (null = it is): what stops it, in words. Both are known before the tets, which cost up to ten times the wrap
-        Func<DMesh3, string> stopFinerTry; string finerTryStopped;
+        Func<DMesh3, string> stopFinerTry; string finerTryStopped; double firstAlpha;
         internal int MaxFinerWrapTriangles = 400000;        // (the largest of 100 random models had below 330,000)
-        string StopFinerTry(DMesh3 wrapped, double inside)
+        internal int MaxFinerPoints = 400000;               // (points of the refinement: about 2.4 million tets, four times the largest of the 100)
+        internal bool StopAtOpenings = true;                // (tests: off, the tries are meshed and judged)
+        string StopFinerTry(DMesh3 wrapped, double solid)
         {
-            // it encloses less than the part of the first tets that is inside the input: it went through an opening of the input and is a thin shell along the surface
-            if (Math.Abs(TetMeshFidelity.SignedVolume(wrapped)) < 0.9 * inside) return "a finer wrap goes through an opening of the input and follows its surface from both sides (close the opening first, eg with MeshRobustRepair)";
+            // it encloses too little for the limit: it went through an opening of the input and is a thin shell along the surface (a guard for the time, Judge decides)
+            if (StopAtOpenings && Math.Abs(TetMeshFidelity.SignedVolume(wrapped)) < (1 - (LimitOn(MaxVolumeError) ? Math.Min(MaxVolumeError, 0.5) : 0.05)) * solid) return "a finer wrap goes through an opening of the input and follows its surface from both sides (close the opening first, eg with MeshRobustRepair)";
             return wrapped.TriangleCount > MaxFinerWrapTriangles ? "a finer wrap was not tried, it has " + wrapped.TriangleCount + " triangles" : null;
         }
 
@@ -606,26 +608,27 @@ namespace gs
             // (an input that encloses nothing, eg a sheet, has no volume a finer wrap could match)
             int tries = TargetTetCount > 0 || Fidelity.ExcessVolume > 50 ? 0 : Math.Min(2, FidelityRetries), ran = 0;
             var best = new Attempt(this); List<string> misses = Misses(Fidelity);
-            // (ExcessVolume is the volume outside the input over the volume inside)
-            double inside = Fidelity.ExcessVolume >= 0 ? TetMeshFidelity.VolumeInside(Result, Fidelity.ExcessVolume) : 0;
-            finerTryStopped = null; stopFinerTry = w => StopFinerTry(w, inside);
+            double solid = Fidelity.SampledInputVolume;             // (NaN for a closed input: no wrap enters it)
+            finerTryStopped = null; firstAlpha = UsedAlpha;
             try {
                 while (misses.Count > 0 && ran < tries) {
                     ++ran;
                     RelativeAlpha = alpha * (ran == 1 ? 2.5 : 5); RelativeOffset = offset * (ran == 1 ? 4 : 25.0 / 3);
                     Fidelity = null;
+                    // (asked for the first wrap of the try only: with a local alpha a second one follows, and the result of the first counts then)
+                    bool asked = false; stopFinerTry = w => { if (asked) return null; asked = true; return StopFinerTry(w, solid); };
                     bool ok = ComputeCanonical();
-                    if (Status == TetStatus.Cancelled) { Result = null; Targets = null; return false; }
+                    if (Status == TetStatus.Cancelled) { best.Restore(this); Status = TetStatus.Cancelled; Counts["fidelity_retries"] = ran; return false; }
                     if (finerTryStopped != null) break;
                     if (!ok || Result == null) continue;                // (the finer wrap or refinement did not finish: the results before count)
                     Fidelity = TetMeshFidelity.Measure(Result, Mesh);
                     Judge();
                     List<string> now = Misses(Fidelity);
                     // the best try misses the fewest limits, then has the smallest volume error; the first of equals (fewer tets)
-                    if (now.Count < misses.Count || (now.Count == misses.Count && Fidelity.VolumeError < best.Fidelity.VolumeError)) { best = new Attempt(this); misses = now; }
+                    if (Better(now.Count, Fidelity.VolumeError, misses.Count, best.Fidelity.VolumeError)) { best = new Attempt(this); misses = now; }
                 }
             }
-            finally { RelativeAlpha = alpha; RelativeOffset = offset; stopFinerTry = null; }
+            finally { RelativeAlpha = alpha; RelativeOffset = offset; stopFinerTry = null; firstAlpha = 0; }
             best.Restore(this);
             if (ran > 0) Counts["fidelity_retries"] = ran;
             if (misses.Count == 0) return true;
@@ -633,6 +636,8 @@ namespace gs
             Error = "the tets do not follow the input: " + string.Join("; ", misses) + "; " + (finerTryStopped ?? "a finer wrap (RelativeAlpha, RelativeOffset) follows it more closely");
             return false;
         }
+
+        internal static bool Better(int misses, double error, int bestMisses, double bestError) { return misses < bestMisses || (misses == bestMisses && error < bestError); }
 
         // everything a finished run leaves, to keep the best of several
         sealed class Attempt
@@ -1010,14 +1015,15 @@ namespace gs
             bool sizeBound = MaxCircumradius > 0 && !double.IsInfinity(MaxCircumradius);
             double effMaxCircumradius = sizeBound && targetSizeScale != 1.0 ? targetSizeScale * MaxCircumradius : MaxCircumradius;
             double workLimit = MaxTrialInsertionsPerWrapVertex > 0 && !sizeBound ? MaxTrialInsertionsPerWrapVertex * dt.VertexCount + 2000 : double.PositiveInfinity;
-            var r = new Refiner(dt, UsedFloor, MaxRadiusEdgeRatio, effMaxCircumradius, SliverDihedralDegrees, MaxSteinerPoints, CancelF) {
+            var r = new Refiner(dt, UsedFloor, MaxRadiusEdgeRatio, effMaxCircumradius, SliverDihedralDegrees, firstAlpha > 0 ? Math.Min(MaxSteinerPoints, MaxFinerPoints) : MaxSteinerPoints, CancelF) {
                 TrialLimit = workLimit,
                 Input = PeelBoundarySlivers ? Mesh : null,
                 UseFastPreview = UseFastRefiner,
                 MaxThreads = MaxThreads };
             if (BuildSizeField(wrap, out SizeField field)) {
                 r.SizeAt = field;
-                r.MinSize = (MinSizeFactor > 0 ? MinSizeFactor : 0.25) * UsedAlpha;
+                // (a finer try keeps the smallest size of the first: it is about the surface, and the tets inside grow with the third power)
+                r.MinSize = (MinSizeFactor > 0 ? MinSizeFactor : 0.25) * Math.Max(UsedAlpha, firstAlpha);
                 if (workLimit < double.PositiveInfinity) r.TrialsPerSizeSplit = MaxTrialInsertionsPerWrapVertex;   // a point inserted for the size counts like a wrap vertex
             }
             TetStatus st = r.Run();

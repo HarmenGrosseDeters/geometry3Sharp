@@ -11,7 +11,7 @@ using gs;
 /// </summary>
 static class HonestProbe
 {
-    public const string Header = "id,status,input_tris,closed,thickness,tets,time_s,measure_s,drift,shell,winding,winding_s,out_vtx_rel,in_vtx_rel,components,volume_error,surface_distance_rel,topology,judge_s,retries,wrap_tris";
+    public const string Header = "id,status,input_tris,closed,thickness,tets,time_s,measure_s,drift,shell,winding,winding_s,out_vtx_rel,in_vtx_rel,components,volume_error,surface_distance_rel,topology,judge_s,retries,wrap_tris,missing";
 
     public static int Run(string[] args)
     {
@@ -58,7 +58,7 @@ static class HonestProbe
         string Judged()
         {
             sw.Restart(); if (double.IsNaN(f.VolumeError)) f.Judge(tm.Result, input);
-            return "," + F(f.VolumeError) + "," + F(f.SurfaceDistance / diag) + "," + f.Topology + "," + F(sw.Elapsed.TotalSeconds) + "," + (tm.Counts.TryGetValue("fidelity_retries", out long n) ? n : 0) + "," + (tm.Wrap?.Result?.TriangleCount ?? 0);
+            return "," + F(f.VolumeError) + "," + F(f.SurfaceDistance / diag) + "," + f.Topology + "," + F(sw.Elapsed.TotalSeconds) + "," + (tm.Counts.TryGetValue("fidelity_retries", out long n) ? n : 0) + "," + (tm.Wrap?.Result?.TriangleCount ?? 0) + "," + F(f.MissingVolume);
         }
         Console.WriteLine(string.Join(",", head, tm.Result.Tets.Count, F(secs), F(measure), F(f.VolumeDrift), F(shell / Math.Max(tets - shell, 1e-3 * tets)) + "," + F(outside / Math.Max(tets - outside, 1e-3 * tets)) + "," + F(wind),
             F(f.MaxBoundaryVertexToInput / diag), F(f.MaxInputVertexToBoundary / diag), MeshConnectedComponents.Separate(input).Length) + Judged());

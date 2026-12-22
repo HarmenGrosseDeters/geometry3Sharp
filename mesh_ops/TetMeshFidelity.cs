@@ -23,17 +23,26 @@ namespace gs
         /// </summary>
         public double VolumeDrift { get; private set; }
         /// <summary>
-        /// the volume error for a limit (MeshTetrahedralization.MaxVolumeError), 0.05 for 5 %: |VolumeDrift| where the signed volume is the input's volume (closed,
-        /// consistently oriented, one component), else ExcessVolume. NaN until Judge ran (Compute() calls it with a limit only: it can cost a winding number tree)
+        /// the volume error for a limit (MeshTetrahedralization.MaxVolumeError), 0.05 for 5 %: the volume of the tets outside the input plus the volume of the input without
+        /// tets, over the volume of the input. |VolumeDrift| where that is the same (closed, consistently oriented, one component that does not cross itself), else from
+        /// ExcessVolume and MissingVolume. NaN until Judge ran (Compute() calls it with a limit only: it costs a winding number tree)
         /// </summary>
         public double VolumeError { get; private set; } = double.NaN;
         /// <summary>
         /// the volume of the tets outside the input over the volume inside, by the winding number of the input at VolumeSamples points spread evenly over the tets: defined
-        /// for open, overlapping and nested inputs too, but it does not see volume that is missing. Standard error about 0.004 at 0.05. An input that encloses nothing
+        /// for open, overlapping and nested inputs too, but it does not see volume that is missing (MissingVolume). Standard error about 0.004 at 0.05. An input that encloses nothing
         /// (a single sheet) gives a very large value. NaN if not measured
         /// </summary>
         public double ExcessVolume { get; private set; } = double.NaN;
         internal const int VolumeSamples = 4000;
+        /// <summary>
+        /// the share of the input's volume (winding number at least 1/2) that no tet covers: a wrap that goes through an opening leaves a thin shell of the part behind it.
+        /// Sampled in the boxes of the open parts; 0 for a closed input whose tets have no less than its signed volume (a wrap cannot enter it). NaN if not measured
+        /// </summary>
+        public double MissingVolume { get; private set; } = double.NaN;
+        internal const int MissingSamples = 100000, MissingInside = 4000;
+        // the input's volume by the samples; NaN for an input that is closed
+        internal double SampledInputVolume = double.NaN;
         /// <summary>
         /// the distance for a limit (MeshTetrahedralization.MaxRelativeDistance), in the input's units: the larger of the two vertex distances, without input vertices inside the
         /// solid (a part that lies in another one is not on its surface). NaN until Judge ran
@@ -91,15 +100,23 @@ namespace gs
             return fidelity;
         }
 
-        /// <summary> sets VolumeError (and ExcessVolume where the signed volume does not say it), SurfaceDistance and Topology; result and input as given to Measure </summary>
+        /// <summary> sets VolumeError, ExcessVolume, MissingVolume, SurfaceDistance and Topology; result and input as given to Measure </summary>
         public void Judge(TetMesh3 result, DMesh3 input)
         {
             if (result == null) throw new ArgumentNullException(nameof(result));
             if (input == null) throw new ArgumentNullException(nameof(input));
             var parts = new MeshConnectedComponents(input); parts.FindConnectedT();
-            if (!double.IsNaN(VolumeDrift) && parts.Count == 1) VolumeError = Math.Abs(VolumeDrift);
-            else VolumeError = ExcessVolume = excess_volume(result, input);
             DMesh3 boundary = result.ToSurfaceMesh();
+            ExcessVolume = excess_volume(result, input);
+            double within = VolumeInside(result, ExcessVolume), drift = Math.Abs(VolumeDrift);
+            bool closed = input.IsClosed();
+            // (a wrap covers a closed input, so there the samples are needed only for other tets, or where a part crosses itself: the signed volume is above the solid)
+            double gone = closed && !(VolumeDrift < -0.015) ? 0 : missing_volume(boundary, input, parts);
+            MissingVolume = gone > 0 ? gone / (within + gone) : gone;
+            VolumeError = ExcessVolume * (1 - MissingVolume) + MissingVolume;
+            SampledInputVolume = closed ? double.NaN : within + gone;
+            // the signed volume is exact where it is the volume of the solid; a part that crosses itself counts some of it twice or as negative, and then the samples do not agree
+            if (parts.Count == 1 && Math.Abs(drift - VolumeError) <= 0.015 + 0.1 * VolumeError) VolumeError = drift;
             if (input.TriangleCount == 0 || boundary.TriangleCount == 0) return;
             SurfaceDistance = Math.Max(MaxBoundaryVertexToInput, exposed_distance(input, boundary));
             Topology = compare_topology(input, parts, boundary);
@@ -109,7 +126,7 @@ namespace gs
         internal void JudgeAgainst(TetMesh3 result, DMesh3 solid)
         {
             TetMeshFidelity f = Measure(result, solid); f.Judge(result, solid);
-            VolumeError = f.VolumeError; ExcessVolume = f.ExcessVolume; SurfaceDistance = f.SurfaceDistance; Topology = f.Topology;
+            VolumeError = f.VolumeError; ExcessVolume = f.ExcessVolume; MissingVolume = f.MissingVolume; SampledInputVolume = f.SampledInputVolume; SurfaceDistance = f.SurfaceDistance; Topology = f.Topology;
         }
 
         // MaxInputVertexToBoundary over the vertices with the outside of the input on one side at least
@@ -208,6 +225,33 @@ namespace gs
             return outside / Math.Max(1.0, next - outside);
         }
         static double fraction(double x) { return x - Math.Floor(x); }
+
+        // low-discrepancy points in the box of every open part (one box for more than 16 parts), each until enough of them are in the solid; boxes that overlap count once
+        static double missing_volume(DMesh3 boundary, DMesh3 input, MeshConnectedComponents parts)
+        {
+            if (boundary.TriangleCount == 0 || input.TriangleCount == 0) return double.NaN;
+            var boxes = new List<AxisAlignedBox3d>(); bool all = input.IsClosed();
+            foreach (MeshConnectedComponents.Component part in parts) {
+                bool open = all; AxisAlignedBox3d b = AxisAlignedBox3d.Empty;
+                foreach (int t in part.Indices) { Index3i n = input.GetTriNeighbourTris(t); open |= n.a < 0 || n.b < 0 || n.c < 0; b.Contain(input.GetTriBounds(t)); }
+                if (open) boxes.Add(b);
+            }
+            if (boxes.Count > 16) boxes = new List<AxisAlignedBox3d> { input.GetBounds() };
+            var tree = new DMeshAABBTree3(input, autoBuild: true); var tets = new DMeshAABBTree3(boundary, autoBuild: true);
+            double missing = 0;
+            for (int k = 0; k < boxes.Count; ++k) {
+                AxisAlignedBox3d b = boxes[k]; int inside = 0, gone = 0, n = 0;
+                if (!(b.Volume > 0)) continue;
+                for (; n < MissingSamples / boxes.Count && inside < MissingInside; ++n) {
+                    var p = new Vector3d(b.Min.x + b.Width * fraction(0.5 + 0.8191725133961645 * n), b.Min.y + b.Height * fraction(0.5 + 0.6710436067037893 * n), b.Min.z + b.Depth * fraction(0.5 + 0.5497004779019703 * n));
+                    bool before = false; for (int j = 0; j < k && !before; ++j) before = boxes[j].Contains(p);
+                    if (before || Math.Abs(tree.FastWindingNumber(p)) < 0.5) continue;
+                    ++inside; if (Math.Abs(tets.FastWindingNumber(p)) < 0.5) ++gone;
+                }
+                missing += b.Volume * gone / n;
+            }
+            return missing;
+        }
 
         // the largest distance of a vertex of a triangle of from to the surface of to
         static double max_vertex_distance(DMesh3 from, DMesh3 to)
