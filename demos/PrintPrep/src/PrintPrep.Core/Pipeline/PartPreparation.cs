@@ -31,8 +31,8 @@ public static class PartPreparation
         if (asIs.Printable) return Done(part, size, "Printable without a correction.");
         if (asIs.Reason != "too_thin") return new Result(false, null, size, Explain(asIs.Reason));
 
-        if (Thickened(file, part) is { } thick)
-            return Done(thick, size, $"Walls thinner than {Text(PrintableCheck.MinWallMm)} mm were thickened.");
+        if (ThinWallCorrection.Try(file, part, asIs) is { Part: { } thick } t)
+            return Done(thick, size, Thickened(t.By));
         SizeCorrection.Result? larger = SizeCorrection.Try(file, part, asIs);
         if (sizeMm == 0 && larger is { Printable: true })
             return Done(SizeCorrection.Scaled(part, larger.NeededSizeMm / size), larger.NeededSizeMm,
@@ -40,16 +40,11 @@ public static class PartPreparation
         if (sizeMm == 0 && size < SizeCorrection.MaxSizeMm)
         {
             double scale = SizeCorrection.MaxSizeMm / size;
-            if (Thickened(SizeCorrection.Scaled(file, scale), SizeCorrection.Scaled(part, scale)) is { } both)
-                return Done(both, SizeCorrection.MaxSizeMm, $"Scaled up from {Text(size)} mm, and walls thinner than {Text(PrintableCheck.MinWallMm)} mm were thickened.");
+            DMesh3 file200 = SizeCorrection.Scaled(file, scale), part200 = SizeCorrection.Scaled(part, scale);
+            if (ThinWallCorrection.Try(file200, part200, PrintableCheck.Judge(file200, part200)) is { Part: { } both } b)
+                return Done(both, SizeCorrection.MaxSizeMm, $"Scaled up from {Text(size)} mm. {Thickened(b.By)}");
         }
         return new Result(false, null, size, Explain("too_thin") + (larger is { Printable: true } ? $" It is printable at {Text(larger.NeededSizeMm)} mm." : ""));
-    }
-
-    private static DMesh3? Thickened(DMesh3 file, DMesh3 part)
-    {
-        DMesh3? thick = ThinWallCorrection.Thicken(part, PrintableCheck.MinWallMm, () => false);
-        return thick != null && PrintableCheck.Judge(file, thick).Printable ? thick : null;
     }
 
     // centred over the origin, lowest point at z = 0
@@ -60,6 +55,10 @@ public static class PartPreparation
         MeshTransforms.Translate(placed, new Vector3d(-b.Center.x, -b.Center.y, -b.Min.z));
         return new Result(true, placed, size, message);
     }
+
+    private static string Thickened(string by) => by == "faces"
+        ? $"Walls thinner than {Text(PrintableCheck.MinWallMm)} mm were thickened."
+        : $"The whole part was grown by up to {Text(0.5 * PrintableCheck.MinWallMm)} mm, because its walls are thinner than {Text(PrintableCheck.MinWallMm)} mm.";
 
     private static string Explain(string reason) => reason switch
     {
