@@ -96,37 +96,22 @@ static class Program
             var inTree = new DMeshAABBTree3(mesh, true);
             string pid = row["id"].ToString();
             bool leaky = pid == "101952" || pid == "163739";
-            if (!leaky)
-            foreach (var (nm, ra, ro) in new[] { ("def", 20.0, 600.0), ("a100", 100.0, 1000.0), ("a300", 300.0, 3000.0) }) {
-            // rep 0, 1 warm up; 2..5 are timed in the order mild, off, off, mild; 6 is the result of off, mild and full
-            for (int rep = 0; rep < 7; ++rep) {
-                foreach (int guard in rep < 2 ? new[] { 0, 5 } : rep == 6 ? new[] { 0, 5 } : new[] { rep == 2 || rep == 5 ? 5 : 0 }) {
-                string k = nm + (guard == 0 ? "_off_" : guard == 5 ? "_mild_" : "_full_") + "r" + rep + "_";
-                
-                var w = new MeshAlphaWrap(mesh) { RelativeAlpha = ra, RelativeOffset = ro, GuardNarrowPassages = guard != 0 };
-                GC.Collect(); GC.WaitForPendingFinalizers();
-                var sww = Stopwatch.StartNew(); bool okw = w.Compute(); double wms = sww.Elapsed.TotalMilliseconds;
-                if (rep >= 2 && rep < 6) row[k + "ms"] = Math.Round(wms, 1);
-                if (rep < 6) continue;
-                w.Counts.TryGetValue("steiner_passage", out long sp);
-                row[k + "ok"] = okw; row[k + "hits"] = sp; w.Counts.TryGetValue("gates_postponed", out long gp); row[k + "postponed"] = gp;
-                DMesh3 wr = w.Result; if (wr == null) continue;
-                row[k + "raw"] = wr.TriangleCount; row[k + "hash"] = HashMesh(wr);
-                w.Counts.TryGetValue("pocket_cells", out long pk); row[k + "pocket"] = pk;
-                row[k + "clean"] = Head(MeshRobustRepair.NotCleanReason(wr, true));
-                double ar = 0, vol = 0, mx = 0, sum = 0;
-                foreach (int tid in wr.TriangleIndices()) {
-                    Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero; wr.GetTriVertices(tid, ref a, ref b, ref c);
-                    double t = Vector3d.Cross(b - a, c - a).Length * 0.5; ar += t; vol += a.Dot(b.Cross(c)) / 6;
-                    inTree.FindNearestTriangle((a + b + c) / 3, out double dsq); double d = Math.Sqrt(dsq) / w.UsedAlpha; mx = Math.Max(mx, d); sum += d * t;
+            // how often does the size jump today: 3 settings, alpha and offset times (1 + e), off and guarded; counts and hashes only
+            foreach (var (nm, ra, ro) in new[] { ("a20", 20.0, 600.0), ("a100", 100.0, 1000.0), ("a300", 300.0, 3000.0) })
+                foreach (int guard in new[] { 0, 1 }) {
+                    int ei = 0;
+                    foreach (double e in new[] { 0, 4.5e-16, 1e-9, 1e-6, 1e-3 }) {
+                        string k = nm + (guard == 0 ? "_off_" : "_on_") + "e" + ei++ + "_";
+                        var w = new MeshAlphaWrap(mesh) { RelativeAlpha = ra / (1 + e), RelativeOffset = ro / (1 + e), GuardNarrowPassages = guard != 0 };
+                        var sww = Stopwatch.StartNew(); bool okw = w.Compute();
+                        row[k + "ms"] = Math.Round(sww.Elapsed.TotalMilliseconds, 1);
+                        row[k + "ok"] = okw;
+                        if (w.Result == null) { row[k + "status"] = w.Status.ToString(); continue; }
+                        row[k + "tris"] = w.Result.TriangleCount; row[k + "hash"] = HashMesh(w.Result);
+                        w.Counts.TryGetValue("pocket_cells", out long pk); row[k + "pocket"] = pk;
+                        w.Counts.TryGetValue("steiner_passage", out long sp); row[k + "hits"] = sp;
+                    }
                 }
-                row[k + "area"] = ar; row[k + "vol"] = vol; row[k + "maxd_alpha"] = mx; row[k + "meand_alpha"] = sum / ar;
-                var wt = new DMeshAABBTree3(wr, true); int outN = 0, st = Math.Max(1, mesh.MaxVertexID / 2000);
-                for (int v = 0; v < mesh.MaxVertexID; v += st) if (mesh.IsVertex(v) && wt.WindingNumber(mesh.GetVertex(v)) < 0.5) outN++;
-                row[k + "outside"] = outN;
-                }
-            }
-            }
             if (!leaky) { Emit(row, "wrapprobe"); return 0; }
 #pragma warning disable CS0162
             string mid = row["id"].ToString();
