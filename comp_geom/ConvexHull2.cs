@@ -14,14 +14,13 @@ namespace g3
     // must delete them yourself.
     //
     // You have a choice of speed versus accuracy: QT_INT64 is the fastest, but it gives up a lot of precision,
-    // scaling the points to [0,2^{20}]^2; QT_DOUBLE uses floating-point arithmetic, which is not robust in all
-    // cases. These two are the only supported modes. The modes of the original (QT_INTEGER, scaling to
+    // scaling the points to [0,2^{20}]^2; QT_DOUBLE decides the side of a point exactly (ExactPredicates). These two are the only supported modes. The modes of the original (QT_INTEGER, scaling to
     // [0,2^{24}]^2; QT_RATIONAL, exact arithmetic; QT_FILTERED) were never ported: the constructor throws a
     // NotImplementedException for them.
 
 
     /// <summary>
-    /// Construct convex hull of a set of 2D points. Supported query types: QT_DOUBLE (floating point) and QT_INT64
+    /// Construct convex hull of a set of 2D points. Supported query types: QT_DOUBLE (exact side tests) and QT_INT64
     /// (points scaled to a 2^20 grid); QT_INTEGER, QT_RATIONAL and QT_FILTERED throw NotImplementedException.
     /// 
     /// HullIndices provides ordered indices of vertices of input points that form hull.
@@ -137,11 +136,26 @@ namespace g3
                 return;
             }
 
-            mDimension = 2;
-
             int i0 = info.mExtreme[0];
             int i1 = info.mExtreme[1];
             int i2 = info.mExtreme[2];
+
+            // QT_DOUBLE decides the sides exactly, on the points as given (up to the power of two): a determinant of the
+            // coordinates in the unit square, rounded twice, contradicted itself on collinear and repeated points, and the
+            // ring then repeated vertices and left points outside.
+            int orientation = 0;
+            if (queryType == QueryNumberType.QT_DOUBLE) {
+                orientation = ExactPredicates.Orient2d(work[i0], work[i1], work[i2]);
+                if (orientation == 0) {
+                    // the extreme points are exactly on one line
+                    mDimension = 1;
+                    mLineOrigin = mVertices[i0];
+                    mLineDirection = info.mDirection0;
+                    return;
+                }
+            }
+
+            mDimension = 2;
 
             mSVertices = new Vector2d[mNumVertices];
 
@@ -170,7 +184,7 @@ namespace g3
                 } else {  // queryType == Query::QT_double
                     // No scaling for floating point.
                     expand = (double)1;
-                    mQuery = new Query2d(mSVertices);
+                    mQuery = new Query2Exact(work);
                 }
 
                 for (int i = 0; i < mNumVertices; ++i) 
@@ -197,7 +211,8 @@ namespace g3
             Edge edge1 = null;
             Edge edge2 = null;
 
-            if (info.mExtremeCCW) {
+            bool ccw = (orientation == 0) ? info.mExtremeCCW : orientation > 0;
+            if (ccw) {
                 edge0 = new Edge(i0, i1);
                 edge1 = new Edge(i1, i2);
                 edge2 = new Edge(i2, i0);
@@ -376,6 +391,14 @@ namespace g3
 
 
 
+
+        // Query2d.ToLine (+1: right of the line v0 to v1) with the exact sign
+        sealed class Query2Exact : Query2d
+        {
+            public Query2Exact(IList<Vector2d> vertices) : base(vertices) { }
+
+            public override int ToLine(ref Vector2d test, int v0, int v1) => -ExactPredicates.Orient2d(mVertices[v0], mVertices[v1], test);
+        }
 
         /// <summary>
         /// Internal class that represents edge of hull, and neighbours
