@@ -61,8 +61,8 @@ namespace TetCdtReference
                 bool ok = true;
                 try { Facets.CheckPlc(Scale(p2, out _), Segments(t2), t2); } catch (InvalidPlc) { ok = false; }
                 catch (DeadlineExceeded) { Emit(Row("TIMEOUT_PLC", raw.Count, tris.Count, 0, 0, 0, 0, 0, "", "deadline in the PLC check", 0, 0, 0)); return 0; }
+                Console.Error.WriteLine("flips," + id + "," + ff.Flips + "," + ff.Splits + "," + (ok ? "used" : "dropped") + "," + ff.MaxHeight.ToString("E1", inv) + "," + (FlatFlips.Volume(p2, t2) / FlatFlips.Volume(raw, tris) - 1).ToString("E1", inv));
                 if (ok) { raw = p2; tris = t2; }
-                Console.Error.WriteLine("flips," + id + "," + ff.Flips + "," + ff.Splits + "," + (ok ? "used" : "dropped"));
             }
             var segs = Segments(tris);
             if (inputVerts > maxVerts) { Emit(Row("SKIP_BIG", raw.Count, tris.Count, segs.Count, 0, 0, 0, 0, "", "", 0, 0, 0)); return 0; }
@@ -99,7 +99,7 @@ namespace TetCdtReference
             return 0;
         }
 
-        static List<(int, int)> Segments(List<(int, int, int)> tris)
+        internal static List<(int, int)> Segments(List<(int, int, int)> tris)
         {
             var set = new HashSet<(int, int)>();
             foreach (var (a, b, c) in tris) foreach (var (u, v) in new[] { (a, b), (b, c), (c, a) }) set.Add(u < v ? (u, v) : (v, u));
@@ -144,7 +144,7 @@ namespace TetCdtReference
         }
 
         /// <summary>Exact integer image of the points: every coordinate m 2^e (m integer) is multiplied by 2^s, s the largest shift needed by any coordinate.</summary>
-        static List<Pt> Scale(List<double[]> v, out int maxBits)
+        internal static List<Pt> Scale(List<double[]> v, out int maxBits)
         {
             int minExp = 0; bool any = false;
             foreach (var p in v) foreach (double d in p) { if (d == 0) continue; var (m, e) = Decompose(d); if (!any || e < minExp) { minExp = e; any = true; } }

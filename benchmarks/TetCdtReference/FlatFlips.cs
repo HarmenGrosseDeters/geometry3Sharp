@@ -14,6 +14,8 @@ namespace TetCdtReference
         readonly Dictionary<(int, int), List<int>> edges = new Dictionary<(int, int), List<int>>();
         readonly Queue<(int, int)> queue = new Queue<(int, int)>(); readonly HashSet<(int, int)> queued = new HashSet<(int, int)>();
         public int Flips, Splits;
+        /// <summary>The largest height of a flipped quad (relative to the diagonal): the surface moves at most this far in one flip.</summary>
+        public double MaxHeight;
 
         public FlatFlips(List<double[]> p, List<(int, int, int)> tris, double relTol)
         {
@@ -39,6 +41,8 @@ namespace TetCdtReference
                 if (c == d || edges.TryGetValue(Key(c, d), out var cd) && cd.Count > 0) continue;
                 if (!(Dot(Normal(p[a], p[d], p[c]), n) > 0) || !(Dot(Normal(p[d], p[b], p[c]), n) > 0)) continue; // the quad is not convex
                 if (!(Angle(p[c], p[a], p[b]) + Angle(p[d], p[a], p[b]) > Math.PI + 1e-9)) continue;              // Delaunay already
+                double[] n0 = Normal(p[a], p[b], p[c]), n1 = Normal(p[b], p[a], p[d]); bool big = Len(n0) >= Len(n1);
+                MaxHeight = Math.Max(MaxHeight, Math.Abs(Dot(n, Sub(p[big ? d : c], p[a]))) / Len(n) / diag);
                 Replace(t0, (a, d, c)); Replace(t1, (d, b, c));
                 foreach (var x in new[] { Key(a, d), Key(d, b), Key(b, c), Key(c, a) }) Enqueue(x);
                 Flips++; budget--;
@@ -119,6 +123,12 @@ namespace TetCdtReference
             Enqueue(Key(a, m)); Enqueue(Key(m, b));
             Splits++; Drain();
             return true;
+        }
+
+        public static double Volume(List<double[]> p, List<(int, int, int)> tris)
+        {
+            double v = 0; foreach (var (a, b, c) in tris) v += Dot(Sub(p[a], p[0]), Cross(Sub(p[b], p[0]), Sub(p[c], p[0]))) / 6;
+            return v;
         }
 
         static (int, int) Key(int a, int b) { return a < b ? (a, b) : (b, a); }
