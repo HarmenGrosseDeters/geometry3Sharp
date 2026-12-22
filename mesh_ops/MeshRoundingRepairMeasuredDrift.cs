@@ -136,8 +136,8 @@ namespace g3
             var inv = System.Globalization.CultureInfo.InvariantCulture;
             string f(double x) { return x.ToString("G4", inv); }
             var lines = new List<string>();
-            lines.Add(string.Format(inv, "deg={0} int={1} rounds={2} stopped={3} removals={4} removed_components={5} joint={6} limit={7} parts={8}",
-                RemainingDegenerate, RemainingIntersections, MeasuredDriftRounds, MeasuredDriftStopped, VertexRemovals, RemovedComponents, JointMoves, EvaluationLimitReached, MeasuredDriftParts));
+            lines.Add(string.Format(inv, "deg={0} int={1} rounds={2} stopped={3} removals={4} removed_components={5} joint={6} limit={7} parts={8} flip_chains={9}",
+                RemainingDegenerate, RemainingIntersections, MeasuredDriftRounds, MeasuredDriftStopped, VertexRemovals, RemovedComponents, JointMoves, EvaluationLimitReached, MeasuredDriftParts, FlipChains));
             foreach (int t in degenerate_triangles()) {
                 Index3i tv = Mesh.GetTriangle(t);
                 double L = maxLength_of(tv.a);

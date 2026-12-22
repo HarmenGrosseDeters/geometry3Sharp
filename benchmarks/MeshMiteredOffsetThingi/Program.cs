@@ -157,9 +157,10 @@ static class Program
     static List<string> Arms(DMesh3 mesh, MeshMiteredOffset.OffsetModes mode, double d, double miter, bool canonical)
     {
         var all = new List<string>();
-        foreach (string arm in new[] { "both", "neither" }) {
-            MeshRoundingRepair.NoMeasuredDriftOnThisThread = arm == "removal only" || arm == "neither";
-            MeshRoundingRepair.NoCornerRemovalOnThisThread = arm == "measured only" || arm == "neither";
+        foreach (string arm in new[] { "all", "chains only", "neither" }) {
+            MeshRoundingRepair.NoMeasuredDriftOnThisThread = arm != "all";
+            MeshRoundingRepair.NoCornerRemovalOnThisThread = arm != "all";
+            MeshRoundingRepair.NoFlipChainsOnThisThread = arm == "neither";
             MeshRoundingRepair.MeasureAfterRemovalOnThisThread = arm.Contains("too");
             MeshRoundingRepair.DiagnosticsOnThisThread = true;
             var booleans = new List<ExactMeshBoolean>();
@@ -174,7 +175,7 @@ static class Program
                     foreach (string line in booleans[k].Rounding.DescribeLeft())
                         all.Add("  boolean " + k + ": " + line);
         }
-        MeshRoundingRepair.NoMeasuredDriftOnThisThread = MeshRoundingRepair.NoCornerRemovalOnThisThread = MeshRoundingRepair.MeasureAfterRemovalOnThisThread = MeshRoundingRepair.DiagnosticsOnThisThread = false;
+        MeshRoundingRepair.NoMeasuredDriftOnThisThread = MeshRoundingRepair.NoCornerRemovalOnThisThread = MeshRoundingRepair.MeasureAfterRemovalOnThisThread = MeshRoundingRepair.DiagnosticsOnThisThread = MeshRoundingRepair.NoFlipChainsOnThisThread = false;
         return all;
     }
 
