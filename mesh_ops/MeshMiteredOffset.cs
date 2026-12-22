@@ -652,6 +652,8 @@ namespace gs
             offsetRatio = double.NaN;
             UsedConvexInset = false;
             UsedCellGraph = false;
+            UsedCoveredLines = false;
+            BoxOverlapsCubed = Crossings = DeepOverlapsCubed = DeepCrossings = 0;
             BooleanPatches = 0;
             BooleanPieces = 0;
             BooleanCoplanarTests = 0;

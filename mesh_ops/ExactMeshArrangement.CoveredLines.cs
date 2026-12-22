@@ -46,7 +46,7 @@ namespace g3
         TriangleBoxTree coverTree;              // the components' boxes, in grid approximations (a filter only: a cover it misses only leaves more)
         [ThreadStatic] static int lastCover;
         [ThreadStatic] static CoverScratch coverScratch;
-        readonly object recentKey = new object();       // (the scratch of a thread outlives the arrangement; this keeps none alive)
+        object recentKey;                       // a new one per Compute (the scratch of a thread outlives the arrangement; this keeps none alive)
 
         int[] triComponent;                     // per input triangle its component (-1: none that covers)
         List<int> facetTris;                    // all triangles of the components, component after component
@@ -118,7 +118,7 @@ namespace g3
                 v >>= behind;
                 double hi = ExactPoint3.ToDoubleNearest(v), lo = ExactPoint3.ToDoubleNearest(v - new BigInteger(hi));
                 hi = ExactPoint3.ScaleB(hi, behind + scale);
-                if (hi != 0 && Math.Abs(hi) < Smallest)
+                if (v.IsZero == false && Math.Abs(hi) < Smallest)
                     return DoubleWord.Invalid;
                 return new DoubleWord(hi, ExactPoint3.ScaleB(lo, behind + scale), Math.Abs(hi) * Rest);
             }
@@ -365,6 +365,7 @@ namespace g3
         // the exact words and the key of every cover plane, and the facets by plane, before the parallel use
         void prepare_covers()
         {
+            recentKey = new object();
             gParallel.ForRange(coverTris.Count, (k) => {
                 Plane p = Triangles[coverTris[k]].P;
                 coverWords[k] = new FourWords(p.A, p.B, p.C, p.D);
@@ -519,7 +520,7 @@ namespace g3
 
         // the side of the point to the cover plane k where doubles can tell, else Unknown. The plane is taken through a corner of its triangle, which is exact in doubles, and the
         // point as a double word: the error is relative to the distance from that corner and not to the coordinates, so that planes which really pass by the point are all that is left.
-        // With u = 2^-53, d = (Hi - corner) + Lo has at most 2 u |d| + u |Lo| and the error Err, each coefficient u, the products u and the two sums 2 u: below 8 u of the
+        // With u = 2^-53, d = (Hi - corner) + Lo has at most 2 u |d| + u |Lo| and the error Err, each coefficient u, the products u and the two sums 2 u: below 8 u (the constant U below is 2 u) of the
         // sum of the absolute terms, and the rest (Lo is at most u |Hi|, so u |Lo| is below 2^-105 |Hi|) is in the bound Err
         [MethodImpl(JitHints.Optimize)]
         int near_side(int k, FourWords p)
@@ -705,10 +706,12 @@ namespace g3
                 Vector3d a = approx[lo], b = approx[hi];
                 double ea = approxErr[lo], eb = approxErr[hi];
                 foreach (int c in s.Hits) {
-                    if (c < 0 || (planeX == planeY && c >= triComponent[y]))
-                        continue;           // (on_facet)
+                    if (c < 0)
+                        continue;
                     for (int k = coverStart[c]; k < coverStart[c + 1]; ++k) {
                         bool inPlane = coverPlane[k] == planeX || coverPlane[k] == planeY;
+                        if (inPlane && planeX == planeY && c >= triComponent[y])
+                            continue;       // (on_facet: the order counts in the common plane only, as in covered_point)
                         if (inPlane == false) {
                             load_end(lo, ref s.Lo);
                             if (near_side(k, s.Lo) != Unknown)

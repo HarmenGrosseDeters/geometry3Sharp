@@ -127,8 +127,8 @@ namespace geometry3Sharp.Tests
 
         // many small sets on a small integer grid: faces in one plane, equal faces, edges and corners that touch in every way
         [Theory]
-        [InlineData(0, 72147)]
-        [InlineData(3, 64770)]
+        [InlineData(0, 72150)]
+        [InlineData(3, 64762)]
         [InlineData(4, 64848)]
         public void Union_ManySmallSetsOfBoxes_SameVolume_Clean(int kind, long expectedPieces)
         {
@@ -170,9 +170,9 @@ namespace geometry3Sharp.Tests
 
         // Inward: the polyhedra are taken from a solid that has triangles of its own in their outer planes, some of them equal to theirs
         [Theory]
-        [InlineData(0, 77662)]
-        [InlineData(3, 69945)]
-        [InlineData(4, 71437)]
+        [InlineData(0, 77664)]
+        [InlineData(3, 69915)]
+        [InlineData(4, 71445)]
         public void Difference_SolidWithTheTrianglesOfTheCovers_SameSolid_OuterPlanesUsed(int kind, long expectedPieces)
         {
             long pieces = 0, all = 0;
@@ -576,6 +576,16 @@ namespace geometry3Sharp.Tests
             double alone = MeshMiteredOffset.box_overlaps_cubed(m, out double deepAlone);
             Assert.Equal(60.0 * 60 * 60 * 61, deepAlone);
             Assert.Equal(60.0 * 60 * 60, alone);
+            // (a few boxes through the plate are no deep place, twenty are)
+            foreach (int boxes in new[] { 6, 20 }) {
+                var few = new DMesh3();
+                AppendBox(few, new Vector3d(-10, -10, -0.5), new Vector3d(10, 10, 0.5), Quaterniond.Identity);
+                for (int i = 0; i < boxes; ++i)
+                    AppendBox(few, new Vector3d(-1 + 0.03 * i, -1 - 0.02 * i, -2 + 0.01 * i), new Vector3d(1 + 0.03 * i, 1 - 0.02 * i, 2 + 0.01 * i), Quaterniond.Identity);
+                var op = new ExactMeshBoolean(few, new DMesh3(), ExactMeshBoolean.Operations.Union) { CoverMesh = few };
+                Assert.True(op.Compute(), op.Error);
+                Assert.Equal(boxes == 20, op.CoverDeepCrossings > 0);
+            }
             // (the triangles of two crossing boxes are in a few pairs only: they are no deep place)
             double deepCrossings = 0;
             foreach (int crossing in new[] { 0, 4 }) {

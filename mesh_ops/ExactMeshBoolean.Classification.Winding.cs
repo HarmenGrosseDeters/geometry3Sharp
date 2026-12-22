@@ -267,15 +267,11 @@ namespace g3
             return true;
         }
 
-        // (CoverMesh) per piece the edges of coplanar triangles that run through its centroid: they were left out of the piece, so the result does not change across them,
-        // but the winding number does. Null: none
-        List<Index2i>[] leftOutEdges;
-
         // (CoverMesh) the centroid p of piece i, of triangle t, is in the closed coplanar triangle ui: whether a point next to p is in ui. The next point lies from p towards
-        // the piece's corner A and, much closer, towards B. The rays of the piece start on the same side of the edges that decide (front_crossings), so the winding numbers
-        // in front of the piece and behind it are those of one place
+        // the piece's corner A and, much closer, towards B. The rays of the piece start on the same side of every plane through p (front_crossings), so the winding numbers
+        // in front of the piece and behind it are those of one place, although lines through p can be left out
         [MethodImpl(JitHints.Optimize)]
-        bool on_left_out_edge(int i, ExactMeshArrangement.OutputTriangle ot, ExactMeshArrangement.InputTriangle t, int ui, ref ExactMeshArrangement.CentroidQuery p)
+        bool on_left_out_edge(ExactMeshArrangement.OutputTriangle ot, ExactMeshArrangement.InputTriangle t, int ui, ref ExactMeshArrangement.CentroidQuery p)
         {
             Index3i c = arr.Triangles[ui].Corners;
             int s = 0;
@@ -288,32 +284,8 @@ namespace g3
                 int side = arr.Orient(t, a, b, ot.A);
                 if (side == 0) side = arr.Orient(t, a, b, ot.B);
                 inside &= side * s > 0;
-                (leftOutEdges[i] ?? (leftOutEdges[i] = new List<Index2i>())).Add(new Index2i(a, b));
             }
             return inside;
-        }
-
-        // the side of the point x (a corner, or a far point with W = 1) to the plane through the edge e and the normal of src
-        static int side_of_edge(ExactMeshArrangement.InputTriangle src, ExactPoint3 a, ExactPoint3 b, ExactPoint3 x)
-        {
-            BigInteger ex = b.X * a.W - a.X * b.W, ey = b.Y * a.W - a.Y * b.W, ez = b.Z * a.W - a.Z * b.W;
-            BigInteger rx = x.X * a.W - a.X * x.W, ry = x.Y * a.W - a.Y * x.W, rz = x.Z * a.W - a.Z * x.W;
-            BigInteger d = src.NX * (ey * rz - ez * ry) + src.NY * (ez * rx - ex * rz) + src.NZ * (ex * ry - ey * rx);
-            return d.Sign * a.W.Sign * b.W.Sign * a.W.Sign * x.W.Sign;
-        }
-
-        // the ray of piece i to the far point r starts, seen from the front, on the side of its left out edges that on_left_out_edge took
-        bool starts_beside_edges(int i, ExactMeshArrangement.InputTriangle src, ExactPoint3 r)
-        {
-            ExactMeshArrangement.OutputTriangle ot = arr.Output[i];
-            foreach (Index2i e in leftOutEdges[i]) {
-                ExactPoint3 a = arr.Exact(e.a), b = arr.Exact(e.b);
-                int side = side_of_edge(src, a, b, arr.Exact(ot.A));
-                if (side == 0) side = side_of_edge(src, a, b, arr.Exact(ot.B));
-                if (side_of_edge(src, a, b, r) != side)
-                    return false;
-            }
-            return true;
         }
 
         // v (or v negated, for flip) scaled by a power of two so that its largest component has the given number of bits, rounded down; zero stays zero
@@ -327,12 +299,13 @@ namespace g3
             return v;
         }
 
-        // a far point for the ray of piece i that starts beside its left out edges: random far points miss the sector between two of these edges where many of them meet at
-        // the centroid p (nine edges there: 4 % of them hit it). The direction is the one to the corner A, plus 2^-s of the one to B, plus 2^-s of the normal and of a
-        // random vector. s grows with the attempt, so the direction gets into every sector, however thin; the caller tests it exactly
+        // (CoverMesh) a far point for the ray of piece i that starts in the same sector of the planes through the centroid p as the piece itself; random far points miss it
+        // where many of them meet at p (nine edges there: 4 % of them hit it) or where two are close to the piece (an acute angle). The direction is the one to the corner
+        // A, plus 2^-s of the one to B, plus 4^-s of the normal and of a random vector: the order in which A, B and the normal decide the side. s grows with the attempt,
+        // so the direction gets into every sector, however thin; the caller tests it exactly
         ExactPoint3 far_point_beside_edges(int i, ExactMeshArrangement.InputTriangle src, ExactPoint3 p, BigInteger ext, FarRng rng, int attempt)
         {
-            int s = 2 + attempt % 200, bits = s + 64;
+            int s = 2 + attempt % 200, bits = 2 * s + 64;
             ExactMeshArrangement.OutputTriangle ot = arr.Output[i];
             ExactPoint3 a = arr.Exact(ot.A), b = arr.Exact(ot.B);
             BigInteger[] toA = with_bits(a.X * p.W - p.X * a.W, a.Y * p.W - p.Y * a.W, a.Z * p.W - p.Z * a.W, a.W.Sign * p.W.Sign < 0, bits);
@@ -340,7 +313,7 @@ namespace g3
             BigInteger[] normal = with_bits(src.NX, src.NY, src.NZ, false, bits);
             var r = new BigInteger[3];
             for (int k = 0; k < 3; ++k)
-                r[k] = p[k] / p.W + (toA[k] + ((toB[k] + normal[k] + (new BigInteger((long)rng.Next(-1000, 1001)) << (bits - 12))) >> s)) * ext;
+                r[k] = p[k] / p.W + (toA[k] + ((toB[k] + ((normal[k] + (new BigInteger((long)rng.Next(-1000, 1001)) << (bits - 12))) >> s)) >> s)) * ext;
             return ExactPoint3.FromInteger(r[0], r[1], r[2]);
         }
 
@@ -373,7 +346,7 @@ namespace g3
             int source = i >= 0 ? arr.Output[i].Source : sourceTriangle;
             bool hasSrc = source >= 0;
             ExactMeshArrangement.InputTriangle src = hasSrc ? arr.Triangles[source] : default(ExactMeshArrangement.InputTriangle);
-            bool besideEdges = i >= 0 && leftOutEdges != null && leftOutEdges[i] != null;
+            bool leftOut = i >= 0 && CoverMesh != null;       // (lines through the centroid can be missing: on_left_out_edge)
             List<int> tris = arr.MeshTriangles[mesh];
 
             BigInteger[] min, max;
@@ -409,7 +382,7 @@ namespace g3
                     rx = far.Grid[j].x; ry = far.Grid[j].y; rz = far.Grid[j].z;
                     rv = far.Input[j];
                 } else {
-                    Rp = besideEdges ? far_point_beside_edges(i, src, P, ext, rng, attempt) : far_point(min, max, ext, rng);
+                    Rp = leftOut && attempt > firstAttempt ? far_point_beside_edges(i, src, P, ext, rng, attempt) : far_point(min, max, ext, rng);
                     rx = ExactPoint3.ToDoubleNearest(Rp.X); ry = ExactPoint3.ToDoubleNearest(Rp.Y); rz = ExactPoint3.ToDoubleNearest(Rp.Z);
                     rv = Vector3d.Zero;
                 }
@@ -422,8 +395,6 @@ namespace g3
                         frontSign = front.Sign;
                     }
                     if (frontSign <= 0)
-                        continue;
-                    if (besideEdges && starts_beside_edges(i, src, Rp) == false)
                         continue;
                 }
                 if (far == null)
@@ -453,6 +424,18 @@ namespace g3
                         exactSides++;
                     }
                     // sp == 0: the point is in the plane but not in the triangle (it would be in the stack)
+                    if (sp == 0 && leftOut) {
+                        // (or it is on U, in a line that was left out: the ray must leave to the side of the point next to p that stands for the piece, on_left_out_edge)
+                        ExactMeshArrangement.OutputTriangle ot = arr.Output[i];
+                        ExactPoint3 x = arr.Exact(ot.A);
+                        int side = ExactLimbSigns.PlaneSide(U.P.A, U.P.B, U.P.C, U.P.D, x.X, x.Y, x.Z, x.W);
+                        if (side == 0) {
+                            x = arr.Exact(ot.B);
+                            side = ExactLimbSigns.PlaneSide(U.P.A, U.P.B, U.P.C, U.P.D, x.X, x.Y, x.Z, x.W);
+                        }
+                        degenerate |= side != 0 && side != sr;
+                        exactSides++;
+                    }
                     if (sp == 0 || sp == sr) return;
                     // (the corners' exact points only when a filter fails: most are integer points with double
                     // coordinates, whose doubles the arrangement keeps)
