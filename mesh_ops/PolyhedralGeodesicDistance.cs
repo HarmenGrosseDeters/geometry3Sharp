@@ -287,7 +287,7 @@ namespace g3
             // nothing reads: WindowLimit's kept distances are read before it returns, and TracePath needs Ok)
             CompactWindowLists();
             for (int v = 0; v < n; ++v)
-                if (Mesh.IsVertex(v) && dist[v] <= maxDistU && dist[v] < double.PositiveInfinity) { Distance[v] = Up(dist[v]); NearestSource[v] = root[v]; }
+                if (Mesh.IsVertex(v) && dist[v] <= maxDistU && dist[v] < double.PositiveInfinity) Report(v);
             if (double.IsPositiveInfinity(MaxDistance)) {
                 // Ok guarantees a distance for every vertex of the sources' components: a breadth-first walk over the edges from the sources
                 var seen = new bool[n]; var queue = new Queue<int>();
@@ -301,6 +301,15 @@ namespace g3
                 if (unreached > 0) { UnreachedVertices = unreached; return PolyhedralGeodesicStatus.PartiallyReached; }
             }
             return PolyhedralGeodesicStatus.Ok;
+        }
+
+        // no path is shorter than the straight line to its source: a window's value next to slivers can be, by its error (#3320)
+        void Report(int v)
+        {
+            NearestSource[v] = root[v];
+            double straight = Down(Mesh.GetVertex(v) - Mesh.GetVertex(root[v])).Length;
+            // (a shortfall of rounding size, up to 64 cEps, stays: those values are compared bit for bit with the unfolding's own)
+            Distance[v] = Up(straight - dist[v] > 64 * cEps && straight <= maxDistU ? straight : dist[v]);
         }
 
         // whether a candidate d with error xi can cover a vertex whose value is distV with error xiVv (A.11 point 7): by R the true distance is at most
@@ -333,7 +342,7 @@ namespace g3
                 double L = reached && chord && (RecordStopState || (candidate && !keep)) ? ChordLower(v) : double.NaN;
                 if (RecordStopState) { ReachedAtStop[v] = reached ? Up(dist[v]) : double.NaN; XiAtStop[v] = reached ? Up(xiV[v]) : double.NaN; CovAtStop[v] = reached ? Up(cov[v]) : double.NaN; ChordAtStop[v] = Up(L); }
                 if (candidate && !keep && chord) keep = IsChordFinal(dist[v], L, cEps);
-                if (keep) { Distance[v] = Up(dist[v]); NearestSource[v] = root[v]; }
+                if (keep) Report(v);
             }
         }
 
