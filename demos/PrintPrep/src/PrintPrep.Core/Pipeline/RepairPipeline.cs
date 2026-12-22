@@ -40,6 +40,8 @@ public static class RepairPipeline
             if (read.code != IOCode.Ok && read.code != IOCode.GarbageDataError)
                 return new LoadResult(false, null, $"{read.code}: {read.message}", 0, 0, sw.Elapsed.TotalSeconds);
             DMesh3 mesh = builder.Meshes.Count > 0 ? builder.Meshes[0] : new DMesh3();
+            // an ASCII STL gives one mesh per solid: the model is all of them
+            foreach (DMesh3 more in builder.Meshes.Skip(1)) MeshEditor.Append(mesh, more);
             sw.Stop();
             if (mesh.TriangleCount == 0)
                 return new LoadResult(false, null, EmptyMesh, 0, 0, sw.Elapsed.TotalSeconds);

@@ -30,7 +30,8 @@ def fetch(url: str, path: str) -> None:
     if os.path.exists(path):
         return
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    for attempt in range(5):
+    # (Hugging Face counts requests per 5 minutes: the waits together are longer than that)
+    for attempt in range(10):
         try:
             with urllib.request.urlopen(url, timeout=120) as r, open(path + ".part", "wb") as w:
                 while chunk := r.read(1 << 20):
@@ -38,9 +39,9 @@ def fetch(url: str, path: str) -> None:
             os.replace(path + ".part", path)
             return
         except Exception:
-            if attempt == 4:
+            if attempt == 9:
                 raise
-            time.sleep((2 ** attempt) * 5)
+            time.sleep(min(60, (2 ** attempt) * 5))
 
 
 def load_metadata(data_dir: str):

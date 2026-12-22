@@ -113,6 +113,8 @@ public static class Stage2Runner
         rec.ThinAreaSolid = Known(r.ThinArea);
         rec.ThinAreaSolid100 = Known(r.ThinArea100);
         rec.ThinAreaSolid200 = Known(r.ThinArea200);
+        rec.ThinReachMm = Known(r.ThinReachMm);
+        rec.ThinFeature = r.ThinFeature;
         rec.Parts = r.Parts;
         rec.PartsOffBed = r.PartsOffBed;
         rec.SizeMm = r.SizeMm;

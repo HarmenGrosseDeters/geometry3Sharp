@@ -225,6 +225,50 @@ public sealed class UsabilityTests
         Assert.Equal("load", rec.EarliestFailureStage);
     }
 
+    [Fact]
+    public void Load_TakesAllSolidsOfAnAsciiStl()
+    {
+        string Solid(double x) => $"solid s\n" + string.Concat(new[] { "0 0 0 0 1 0 1 0 0", "0 0 0 1 0 0 0 0 1", "0 0 0 0 0 1 0 1 0", "1 0 0 0 1 0 0 0 1" }.Select(f =>
+        {
+            double[] c = f.Split(' ').Select(double.Parse).ToArray();
+            return "facet normal 0 0 0\nouter loop\n" + string.Concat(Enumerable.Range(0, 3).Select(i => $"vertex {c[3 * i] + x} {c[3 * i + 1]} {c[3 * i + 2]}\n")) + "endloop\nendfacet\n";
+        })) + "endsolid s\n";
+        LoadResult r = InTempFile("two.stl", Solid(0) + Solid(5), RepairPipeline.LoadMesh);
+        Assert.Equal(8, r.InputTriangles);
+        Assert.Equal(6.0, r.Mesh!.GetBounds().Width);
+    }
+
+    [Theory]
+    [InlineData(0.05, true)]
+    [InlineData(2.0, false)]
+    public void ThinFeature_AWireBetweenTwoBlocks(double width, bool thin)
+    {
+        // 0.03 % of the area: the share alone lets it pass
+        DMesh3 wired = Bool(Append(Box(0, 0, 0, 40, 40, 40), Box(80, 0, 0, 120, 40, 40)), Box(39, 20, 20, 81, 20 + width, 20 + width), ExactMeshBoolean.Operations.Union);
+        PrintableCheck.Result r = Judge(wired, wired);
+        Assert.Equal((true, thin), (r.Printable, r.ThinFeature));
+        if (thin) Assert.InRange(r.ThinReachMm, 10, 28);   // the middle of a 40 mm wire
+    }
+
+    [Fact]
+    public void ThinFeature_ASharpEdgeIsNone()
+    {
+        DMesh3 cone = CanaryGenerators.CreateBox(0, 0, 0, 40, 40, 60);
+        foreach (int v in cone.VertexIndices()) { Vector3d p = cone.GetVertex(v); if (p.z > 0) cone.SetVertex(v, new Vector3d(p.x, 20 + (p.y - 20) * 0.001, p.z)); }
+        PrintableCheck.Result r = Judge(cone, cone);   // a roof that ends in a knife edge 0.04 mm wide
+        Assert.True(r.ThinArea > 0);
+        Assert.False(r.ThinFeature, $"{r.ThinReachMm}");
+    }
+
+    [Theory]
+    [InlineData(0.0001)]
+    [InlineData(0.01)]
+    public void ThinWall_BelowTheStartOfTheRayIsThin(double thickness)
+    {
+        DMesh3 plate = Box(0, 0, 0, 80, 60, thickness);
+        Assert.True(PrintableCheck.Thickness(plate, [0.4]).Shares[0] > 0.99);
+    }
+
     private static T InTempFile<T>(string name, string? text, Func<string, T> use)
     {
         string dir = Directory.CreateTempSubdirectory("printprep").FullName;

@@ -213,6 +213,13 @@ public sealed class Stage2Record
     [JsonPropertyName("thin_area_solid_200mm")]
     public double? ThinAreaSolid200 { get; set; }
 
+    // a second, stricter reading (#3248, amendment 3): printable, and no thin wire, leg or wall patch that the 5 % of area lets through
+    [JsonPropertyName("thin_reach_mm")]
+    public double? ThinReachMm { get; set; }
+
+    [JsonPropertyName("thin_feature")]
+    public bool ThinFeature { get; set; }
+
     [JsonPropertyName("parts")]
     public int? Parts { get; set; }
 

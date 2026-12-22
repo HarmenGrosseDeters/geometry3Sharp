@@ -14,6 +14,9 @@ Two numbers per run, registered on #3248 before the first run (`Checks/Printable
   - Size: file units are read as mm if the largest extent is between 5 and 300 mm, else the part is taken as 100 mm large.
 - **B, the whole chain:** `overall` is `Pass`. `Pass:ReducedWall` (a thinner wall than asked for) is counted beside it.
 
+The report also gives two stricter readings of A: without models that have a thin feature (a wire, leg or wall patch below 0.4 mm that reaches more than
+2 mm from thick material; the 5 % of area can hide one), and without models that have a part off the bed. Narrow gaps that would fuse are not measured.
+
 Files without a triangle and flat files are left out and counted. `Unusable` means valid geometry that is no use as a part: a cavity without a drain hole,
 no place for a hole, or a loose piece that a step added. The thresholds are not loosened to raise the rate.
 
