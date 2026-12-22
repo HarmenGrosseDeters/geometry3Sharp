@@ -133,10 +133,10 @@ static class Program
         DMesh3 A = StandardMeshReader.ReadMesh(Path.Combine(dir, "A.off")), B = StandardMeshReader.ReadMesh(Path.Combine(dir, "B.off"));
         var row = new Dictionary<string, object> { ["path"] = path };
         var sw = Stopwatch.StartNew();
-        if (path == "repair" || path == "repair_raw" || path == "repair_asread") {
+        if (path == "repair" || path == "repair_raw") {
             DMesh3[] r = new DMesh3[2];
             for (int i = 0; i < 2; ++i) {
-                var rep = new MeshRobustRepair(new DMesh3(i == 0 ? A : B)) { RawInputReference = path == "repair_raw", ResolveInputAsRead = path == "repair_asread", MeasureResultVolumeIoU = true };
+                var rep = new MeshRobustRepair(new DMesh3(i == 0 ? A : B)) { RawInputReference = path == "repair_raw", MeasureResultVolumeIoU = true };
                 bool ok = false;
                 try { ok = rep.Apply(); } catch (Exception e) { row["exception"] = e.GetType().Name; }
                 row["repair_" + "AB"[i]] = ok ? rep.ResultPath.ToString() : "refused: " + rep.ResultReason;

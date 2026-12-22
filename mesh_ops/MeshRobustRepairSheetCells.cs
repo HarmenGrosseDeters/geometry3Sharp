@@ -8,10 +8,14 @@ namespace gs
     /// The solid of an open or overlapping triangle soup as the boundary between the inside and the outside cells of the space that its
     /// own triangles split (after Zhou, Grinspun, Zorin, Jacobson, "Mesh arrangements for solid geometry", 2016, whose cell labelling
     /// needs a closed winding number; here a cone over the unbalanced edges closes the complex and each cell is labelled by the winding
-    /// number of the input alone). MeshRobustRepair.ResolveByCells.
+    /// number of the input alone). A grid of axis-aligned planes keeps a cell from reaching across regions that are partly inside and partly
+    /// outside, where no single label is right. MeshRobustRepair.ResolveOpenInputs.
     /// </summary>
     internal static class MeshRobustRepairSheetCells
     {
+        /// <summary> planes of the grid across the bounding box, per axis </summary>
+        const int GridPlanes = 15;
+
         /// <summary>
         /// The faces between a cell where the winding number of input is above 1/2 on most of the area and one where it is not, wound
         /// outward, as a soup (no two triangles share a vertex). A file that is inside out as a whole (negative signed volume) is read
@@ -55,8 +59,8 @@ namespace gs
                 append(file, positions[x.a], positions[x.b], positions[x.c]);
             var meshes = new List<DMesh3> { file };
             DMesh3 cones = cone_unbalanced_edges(tris, positions);
-            if (cones.TriangleCount > 0)
-                meshes.Add(cones);
+            append_grid(cones, file.GetBounds());
+            meshes.Add(cones);
 
             if (cancel())
                 return null;
@@ -124,6 +128,26 @@ namespace gs
                     append(result, a, b, c);
             }
             return result.TriangleCount > 0 ? result : null;
+        }
+
+        // GridPlanes rectangles per axis, a little larger than the box and placed unevenly in it, so that no plane falls on a face of
+        // a symmetric input
+        static void append_grid(DMesh3 mesh, AxisAlignedBox3d box)
+        {
+            double diagonal = box.DiagonalLength;
+            Vector3d lo = box.Min - 0.013 * diagonal * Vector3d.One, hi = box.Max + 0.017 * diagonal * Vector3d.One;
+            for (int axis = 0; axis < 3; ++axis) {
+                int u = (axis + 1) % 3, v = (axis + 2) % 3;
+                for (int i = 1; i <= GridPlanes; ++i) {
+                    Vector3d a = lo;
+                    a[axis] = lo[axis] + (hi[axis] - lo[axis]) * i / (GridPlanes + 1.0);
+                    Vector3d b = a, c = a, d = a;
+                    b[u] = c[u] = hi[u];
+                    c[v] = d[v] = hi[v];
+                    append(mesh, a, b, c);
+                    append(mesh, a, c, d);
+                }
+            }
         }
 
         static void append(DMesh3 mesh, Vector3d a, Vector3d b, Vector3d c)

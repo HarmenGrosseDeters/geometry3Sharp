@@ -1,4 +1,4 @@
-using System.Linq;
+﻿using System.Linq;
 using g3;
 using gs;
 using Xunit;
@@ -6,7 +6,7 @@ using Xunit;
 namespace geometry3Sharp.Tests
 {
     /// <summary>
-    /// MeshRobustRepair.ResolveByCells: thin boxes that share an edge, one of them with a face missing, and a loose sheet. The repair's
+    /// MeshRobustRepair.ResolveOpenInputs, cells: thin boxes that share an edge, one of them with a face missing, and a loose sheet. The repair's
     /// welded copy cannot hold the four triangles on the shared edge and the open input has no closed winding number, so the exact path is
     /// refused; the faces between the inside and outside cells of the input are the two boxes.
     /// </summary>
@@ -41,7 +41,7 @@ namespace geometry3Sharp.Tests
 
         static MeshRobustRepair Repair(DMesh3 m)
         {
-            var repair = new MeshRobustRepair(m) { ResolveByCells = true, MeasureResultVolumeIoU = true };
+            var repair = new MeshRobustRepair(m) { ResolveOpenInputs = true, MeasureResultVolumeIoU = true };
             Assert.True(repair.Apply(), repair.ResultReason);
             return repair;
         }
@@ -66,17 +66,32 @@ namespace geometry3Sharp.Tests
             Assert.False(repair.ResultPath == MeshRobustRepair.ResultPaths.ExactResolve, repair.ExactResolveReason);
         }
 
-        // a part that crosses the walls: the faces are split where they cross, and the result is the union
+        static DMesh3 Cells(DMesh3 m) => MeshRobustRepairSheetCells.Surface(m, 0, () => false);
+
+        // a part that crosses the walls: the faces are split where they cross, and the surface is that of the union
         [Fact]
         public void CrossingPartsAreUnited()
         {
             var m = OpenStair();
             // (the centroids of its side faces lie inside the wall: unsplit, those faces would be dropped)
             Box(m, new Vector3d(0.1, 0.2, -0.0002), new Vector3d(0.15, 0.8, 0.0022));
-            var repair = Repair(m);
-            Assert.True(repair.UsedCells, $"path={repair.ResultPath} exact={repair.ExactResolveReason}");
+            DMesh3 cells = Cells(m);
             double united = Expected + 0.05 * 0.6 * 0.0004;
-            Assert.InRange(Volume(repair.Mesh), 0.999 * united, 1.001 * united);
+            Assert.InRange(Volume(cells), 0.999999 * united, 1.000001 * united);
+        }
+
+        // the grid splits a cell that reaches from inside to outside: here a box that lacks a whole side, whose inside and surroundings
+        // are one cell without the grid and the cone
+        [Fact]
+        public void GridFacesAreOnlyKeptBetweenInsideAndOutside()
+        {
+            var m = new DMesh3();
+            Box(m, Vector3d.Zero, Vector3d.One);
+            DMesh3 cells = Cells(m);
+            Assert.InRange(Volume(cells), 0.999999, 1.000001);
+            AxisAlignedBox3d bounds = cells.GetBounds();
+            Assert.Equal(Vector3d.Zero, bounds.Min);
+            Assert.Equal(Vector3d.One, bounds.Max);
         }
 
         // the cells keep where the winding number is positive: an inside-out part would be gone
@@ -112,7 +127,7 @@ namespace geometry3Sharp.Tests
         static void AssertAsWithout(DMesh3 m)
         {
             var plain = new MeshRobustRepair(new DMesh3(m));
-            var repair = new MeshRobustRepair(new DMesh3(m)) { ResolveByCells = true };
+            var repair = new MeshRobustRepair(new DMesh3(m)) { ResolveOpenInputs = true };
             bool expected = plain.Apply(), actual = repair.Apply();
             string state = $"{expected} {plain.ResultPath} '{plain.ResultReason}' vs {actual} {repair.ResultPath} '{repair.ResultReason}' exact='{repair.ExactResolveReason}'";
             Assert.False(repair.UsedCells, state);
@@ -122,11 +137,11 @@ namespace geometry3Sharp.Tests
 
         // the pair limit of the exact resolve counts the neighbours of a soup: the cells are not held to it, only to a piece budget
         [Theory]
-        [InlineData(40, true)]
-        [InlineData(1, false)]
+        [InlineData(10000, true)]
+        [InlineData(1000, false)]
         public void PieceBudgetFromThePairLimit(int maxPairs, bool taken)
         {
-            var repair = new MeshRobustRepair(OpenStair()) { ResolveByCells = true, ExactResolveMaxPairs = maxPairs };
+            var repair = new MeshRobustRepair(OpenStair()) { ResolveOpenInputs = true, ExactResolveMaxPairs = maxPairs };
             repair.Apply();
             Assert.True(repair.UsedCells == taken, $"path={repair.ResultPath} exact={repair.ExactResolveReason}");
         }
@@ -134,7 +149,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void SameResultEveryRun()
         {
-            var repair = new MeshRobustRepair(OpenStair()) { ResolveByCells = true };
+            var repair = new MeshRobustRepair(OpenStair()) { ResolveOpenInputs = true };
             Assert.True(repair.Apply(), repair.ResultReason);
             DMesh3 first = repair.Mesh;
             for (int run = 0; run < 3; ++run)
@@ -150,23 +165,23 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void InvariantUnderSimilarities()
         {
-            MeshRobustRepair Run(Similarity s)
+            static DMesh3 Moved(Similarity s)
             {
                 var m = OpenStair();
                 foreach (int v in m.VertexIndices().ToArray())
                     m.SetVertex(v, s.Apply(m.GetVertex(v)));
-                var repair = Repair(m);
-                Assert.True(repair.UsedCells, s.Name + ": " + repair.ExactResolveReason);
-                Assert.Equal("", MeshRobustRepair.NotCleanReason(repair.Mesh));
-                return repair;
+                return m;
             }
-            DMesh3 first = Run(Similarity.Identity).Mesh;
+            DMesh3 first = Cells(Moved(Similarity.Identity));
             foreach (Similarity s in Similarity.All()) {
-                DMesh3 result = Run(s).Mesh;
-                if (s.Translation == Vector3d.Zero)
-                    Assert.InRange(Volume(result) / (s.Scale * s.Scale * s.Scale), 0.999 * Volume(first), 1.001 * Volume(first));
+                var repair = Repair(Moved(s));
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(repair.Mesh));
+                // (far from the origin the wall's thickness itself is rounded)
+                if (s.Translation != Vector3d.Zero)
+                    continue;
+                Assert.InRange(Volume(repair.Mesh) / (s.Scale * s.Scale * s.Scale), 0.999 * Expected, 1.001 * Expected);
                 if (s.IsExact)
-                    AssertSame(first, result, s);
+                    AssertSame(first, Cells(Moved(s)), s);
             }
         }
     }
