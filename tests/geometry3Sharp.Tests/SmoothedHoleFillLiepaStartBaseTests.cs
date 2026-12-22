@@ -78,5 +78,30 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", MeshRobustRepair.NotCleanReason(m, true));
             Assert.NotEmpty(f.FillTriangles);
         }
+
+        // a flat ellipsoid: the remeshed region vanishes and leaves a clean mesh without FillTriangles, off the surface (1 to 4 % of the volume was gone, less than the
+        // volume guard sees). Clean is not enough here: a fill that nobody can judge is replaced by the inner one
+        [Theory]
+        [InlineData(6, 19, 3)] [InlineData(8, 8, 3)] [InlineData(10, 23, 8)]
+        public void DefaultFill_WhoseRegionVanished_IsReplaced_AlsoWhereTheMeshIsClean(int edgeVertices, int seed, int removed)
+        {
+            var g = new Sphere3Generator_NormalizedCube { Radius = 1, EdgeVertices = edgeVertices }; g.Generate();
+            DMesh3 m = g.MakeDMesh();
+            new MergeCoincidentEdges(m).Apply();
+            foreach (int v in m.VertexIndices().ToList()) { Vector3d p = m.GetVertex(v); m.SetVertex(v, new Vector3d(p.x, p.y, p.z * 0.05)); }
+            double volume = Volume(m);
+            int[] all = m.TriangleIndices().ToArray();
+            var hole = new List<int> { all[new Random(seed).Next(all.Length)] };
+            for (int i = 0; i < hole.Count && hole.Count < removed; ++i)
+                foreach (int nb in m.TriTrianglesItr(hole[i])) if (hole.Count < removed && !hole.Contains(nb)) hole.Add(nb);
+            foreach (int t in hole) m.RemoveTriangle(t, true, false);
+            EdgeLoop loop = new MeshBoundaryLoops(m).Loops.Single();
+            var f = new SmoothedHoleFill(m, loop) { TargetEdgeLength = MeanEdge(loop) };
+            Assert.True(f.Apply());
+            Assert.NotEmpty(f.FillTriangles);
+            Assert.True(f.ConstrainedFallbackUsed);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(m, true));
+            Assert.InRange(Volume(m) / volume, 0.998, 1.002);
+        }
     }
 }

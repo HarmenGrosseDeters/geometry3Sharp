@@ -37,6 +37,9 @@ namespace geometry3Sharp.Tests
                 Assert.True(new LiepaHoleFill(q, lq).Apply());
                 Assert.Equal(Triples(q, q.TriangleIndices()), Triples(m, m.TriangleIndices()));
                 Assert.Empty(f.FillVertices);
+                int[] groups = f.FillTriangles.Select(t => m.GetTriangleGroup(t)).Distinct().ToArray();      // (one group of its own, as every fill has)
+                Assert.Single(groups);
+                Assert.DoesNotContain(old.TriangleIndices().Select(t => old.GetTriangleGroup(t)), x => x == groups[0]);
             } else
                 Assert.NotEmpty(f.FillTriangles);
         }
