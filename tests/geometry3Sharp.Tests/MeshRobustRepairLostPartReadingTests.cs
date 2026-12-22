@@ -142,5 +142,25 @@ namespace geometry3Sharp.Tests
             Assert.False(r.Apply());
             Assert.Contains("is lost", r.ResultReason);
         }
+
+        // a box in the cavity, below MinVolumeIoU of the whole: the volume does not show that it is gone
+        [Fact]
+        public void ASmallPartThatIsReallyLost_IsStillRefused()
+        {
+            DMesh3 input = Hollow(2.5, true);
+            MeshEditor.Append(input, Box(0, 2.5, 0.5, true));
+            var r = new MeshRobustRepair(input) {
+                NoLostPartCheck = true, NoClusterRepair = true,
+                AfterApplyCoreTestHook = (m) => {
+                    var parts = new MeshConnectedComponents(m);
+                    parts.FindConnectedT();
+                    Assert.Equal(3, parts.Count);      // the body, its cavity and the box in the cavity
+                    int[] last = parts.Components.OrderBy(c => c.Indices.Sum(t => m.GetTriArea(t))).First().Indices;
+                    foreach (int t in last) m.RemoveTriangle(t);
+                }
+            };
+            Assert.False(r.Apply());
+            Assert.Contains("is lost", r.ResultReason);
+        }
     }
 }
