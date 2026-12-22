@@ -1516,6 +1516,9 @@ namespace gs
             // 3. Per-(vertex, umbrella) mitered convex corner polyhedra: strictly convex interior Tier-1 vertices use
             //    C1 Voronoi-cone cells with exact W(e) end-cap matching (unsnapSlab == 0), failing closed to legacy;
             //    all other non-#2424 corners stay on emit_vertex_corner_clipped.
+            // the offset of an open sheet ends flat at the rim, so near a rim it does not contain the ball around a vertex that the cells of append_flat_vertex_cells fill
+            SegmentBvh rimBvh = boundaryEdgeSegs != null && boundaryEdgeSegs.Count > 0 ? new SegmentBvh(boundaryEdgeSegs) : null;
+            bool flatVertexCellsAllowed(int v) => FlatVertexCellsEnabled && (rimBvh == null || rimBvh.MinDistanceSquared(workVerts[v]) > FlatVertexRimClearance * FlatVertexRimClearance * dWork * dWork);
             for (int v = 0; v < nv; ++v) {
                 if (is_cancelled()) { fail(OffsetStatus.Cancelled, "cancelled"); return false; }
                 if (bisectorCaps != null && bisectorCaps.IsInteriorCoreVert[v])
@@ -1536,9 +1539,10 @@ namespace gs
                     var umbSet = new HashSet<int>(umb);
                     List<(Vector3d n, double rhs)> posExtraPlanes = null, negExtraPlanes = null;
                     int convexPos = doPos ? collect_umbrella_convex_edges(vertPosConvexEdges[v], umbSet, out posExtraPlanes) : 0;
-                    if (convexPos == 1 && FlatVertexCellsEnabled) {
-                        int cells = append_flat_vertex_cells(combined, v, umb, workVerts, tris, faceNormal, patchId, +1.0, dWork, pplanes, vertPosConvexEdges[v], cornerTriCounts, ref nonPositivePolyhedron, ref FlatVertexCellReach);
+                    if (convexPos == 1 && flatVertexCellsAllowed(v)) {
+                        int cells = append_flat_vertex_cells(combined, v, umb, workVerts, tris, faceNormal, patchId, +1.0, dWork, pplanes, vertPosConvexEdges[v], cornerTriCounts, ref FlatVertexCellReach);
                         polyCount += cells;
+                        if (trackProv) fill_kinds_to(combinedKinds, combined.MaxTriangleID, (byte)OffsetPrimitiveKind.CornerOuter);
                         FlatVertexCellCount += cells;
                     }
                     if (convexPos >= 2) {
@@ -1571,9 +1575,10 @@ namespace gs
                             thinRimCornerLost = true;
                     }
                     int convexNeg = doNeg ? collect_umbrella_convex_edges(vertNegConvexEdges[v], umbSet, out negExtraPlanes) : 0;
-                    if (convexNeg == 1 && FlatVertexCellsEnabled) {
-                        int cells = append_flat_vertex_cells(combined, v, umb, workVerts, tris, faceNormal, patchId, -1.0, dWork, pplanes, vertNegConvexEdges[v], cornerTriCounts, ref nonPositivePolyhedron, ref FlatVertexCellReach);
+                    if (convexNeg == 1 && flatVertexCellsAllowed(v)) {
+                        int cells = append_flat_vertex_cells(combined, v, umb, workVerts, tris, faceNormal, patchId, -1.0, dWork, pplanes, vertNegConvexEdges[v], cornerTriCounts, ref FlatVertexCellReach);
                         polyCount += cells;
+                        if (trackProv) fill_kinds_to(combinedKinds, combined.MaxTriangleID, (byte)OffsetPrimitiveKind.CornerOuter);
                         FlatVertexCellCount += cells;
                     }
                     if (convexNeg >= 2) {
@@ -3921,6 +3926,8 @@ namespace gs
         const double FlatVertexMismatch = 1e-12;
         // the points between the two corners of the convex edge are used up to this multiple of d from the vertex (two faces at 0.16 degrees; the hole needs nearly coplanar faces)
         const double FlatVertexReach = 1 + 1e-6;
+        // no cells at a vertex of an open sheet with a rim nearer than this multiple of d (the largest distance of a corner: d and the shift of a plane, at most 1e-3 d)
+        const double FlatVertexRimClearance = 1.002;
 
         /// <summary>
         /// (#2363) The cells that close the hole over a vertex with exactly one convex edge where nearly coplanar faces share one plane. The faces of a patch take its mean normal, so their
@@ -3928,10 +3935,11 @@ namespace gs
         /// vertex, and between its end and the prisms of the other faces a hole as deep as d and about 1e-5 d wide stays open. (With two convex edges or more the corner polyhedron fills it.)
         /// The hole lies in the cone from the vertex v over the polygon of the points v + d n of the faces around it (docs/design/MITERED_OFFSET_ALGORITHM.md, P2). The cells are the
         /// tetrahedra of v and a fan of that polygon. The corners are at d from v (a shifted plane, <see cref="PatchPlanes"/>, as far as its prisms) and the points of the wedge at most
-        /// <see cref="FlatVertexReach"/> times d, so the cells stay inside the ball around v that the offset contains anyway. Returns the number of cells
+        /// <see cref="FlatVertexReach"/> times d, so the cells stay inside the ball around v. The offset contains it, except near the rim of
+        /// an open sheet, where the caller asks for no cells. Returns the number of cells
         /// </summary>
         static int append_flat_vertex_cells(DMesh3 dst, int v, List<int> umb, Vector3d[] verts, List<Index3i> tris, Vector3d[] normal, int[] patchId, double side, double d,
-            PatchPlanes planes, List<ConvexEdgeInfo> convexEdges, List<int> triCounts, ref bool nonPositivePolyhedron, ref double reach)
+            PatchPlanes planes, List<ConvexEdgeInfo> convexEdges, List<int> triCounts, ref double reach)
         {
             // the faces in their order around v
             var byFirst = new Dictionary<int, int>(umb.Count);
@@ -4003,14 +4011,12 @@ namespace gs
                 if (o == 0)
                     continue;
                 if (o > 0) { Vector3d x = b; b = c; c = x; }
-                int first = dst.MaxTriangleID;
                 int iv = dst.AppendVertex(verts[v]), ia = dst.AppendVertex(a), ib = dst.AppendVertex(b), ic = dst.AppendVertex(c);
                 dst.AppendTriangle(ia, ib, ic);
                 dst.AppendTriangle(ib, ia, iv);
                 dst.AppendTriangle(ic, ib, iv);
                 dst.AppendTriangle(ia, ic, iv);
-                if (is_strictly_positive_polyhedron(dst, first, 0.25 * (verts[v] + a + b + c)) == false)
-                    nonPositivePolyhedron = true;
+                // (the exact test above proves the orientation; is_strictly_positive_polyhedron can fail for so thin a cell, because its rounded centroid can lie outside)
                 if (triCounts != null) triCounts.Add(4);
                 reach = Math.Max(reach, Math.Max((a - verts[v]).Length, Math.Max((b - verts[v]).Length, (c - verts[v]).Length)) / d);
                 cells++;

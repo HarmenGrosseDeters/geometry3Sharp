@@ -225,6 +225,8 @@ octree drop: buried prisms, wedges and corners were skipped where the octree pro
 - With two or more convex edges the corner polyhedron covers this. With exactly one there was no polyhedron, and a hole about `1e-5 d` wide could reach down to `v`: a clean result with a vertex at `0 d`, refused by the check of P5.
 - The cells are the tetrahedra of `v` and a fan of the polygon of the prism corners `v + d n` around `v`, bit for bit the prisms' points. Between the two corners of the convex edge they also take the points of the wedge's end, so the two share that polygon; without them a gap of an ulp stayed.
 - They are added only at a closed umbrella where some `|n . e| > 1e-12`. All their points are at most `(1 + 1e-6) d` from `v` (a shifted plane: as far as its prisms), so they stay in the ball around `v` that the offset contains anyway.
+- An open sheet (`DoubleSided`) ends flat at its rim, so near the rim the offset does not contain that ball. A vertex with a rim nearer than `1.002 d` gets no cells; a hole there is still refused.
+- The exact orientation of each cell is tested, not `is_strictly_positive_polyhedron`: the rounded centroid of so thin a cell can lie outside it.
 - Tests: `MeshMiteredOffsetNarrowFanTests`, `MeshMiteredOffsetFlatVertexCellTests`.
 
 **The wedge cross-section** (`emit_edge_wedge`; `n1`, `n2` the two face normals on the side being offset):

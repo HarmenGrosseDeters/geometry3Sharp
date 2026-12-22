@@ -24,10 +24,11 @@ namespace geometry3Sharp.Tests
 
         // a prism with a fan of large slopes as its top, each of its faces split by a spoke that is off its plane by about 1e-6: the two halves share an averaged plane, the edges at the centre
         // are sharp convex or reflex ones
-        static DMesh3 SharpFan(int seed)
+        static DMesh3 SharpFan(int seed, double spread = 0)
         {
             var r = new Random(seed * 7919 + 3);
             double noise = Math.Pow(10, -7 + 2 * r.NextDouble());
+            if (spread > 0) noise = spread;
             int k = 3 + r.Next(4);
             var p = new List<Vector3d>();
             for (int i = 0; i < k; i++)
@@ -72,6 +73,7 @@ namespace geometry3Sharp.Tests
             var on = Run(m, 0.1, mode);
             Assert.Equal(MeshMiteredOffset.OffsetStatus.Success, on.Status);
             Assert.InRange(on.FlatVertexCellCount, 1, 20);
+            Assert.Equal(off.PolyhedraCount + on.FlatVertexCellCount, on.PolyhedraCount);
             Assert.InRange(on.FlatVertexCellReach, 1 - 1e-9, MaxReach);
         }
 
@@ -94,6 +96,46 @@ namespace geometry3Sharp.Tests
                 MeshMiteredOffsetThinBladeTests.AssertNoNotch(on.Result, m, d, seed + " " + mode);
                 Assert.InRange(on.FlatVertexCellReach, 1 - 1e-9, 1 + 1e-6);
             }
+        }
+
+        // the diagnostics count a cell as a corner polyhedron of four triangles, and the triangles after it keep their kinds: the overlap slabs of the other corners are the same ones
+        [Fact]
+        public void Provenance_KindsAndCountsStayRight()
+        {
+            // (vertices and triangles in reverse, so that the centre with the cells comes before the other corners)
+            DMesh3 fan = MeshMiteredOffsetNarrowFanTests.NarrowFan(324), m = new DMesh3();
+            int last = fan.VertexCount - 1;
+            for (int v = last; v >= 0; --v) m.AppendVertex(fan.GetVertex(v));
+            foreach (Index3i t in fan.Triangles().Reverse()) m.AppendTriangle(last - t.a, last - t.b, last - t.c);
+            var slabs = new HashSet<(Vector3d, Vector3d, Vector3d)>[2];
+            var corners = new int[2];
+            int cells = 0;
+            for (int k = 0; k < 2; ++k)
+            {
+                MeshMiteredOffset.ArrangementProvenanceSnapshot snap = null;
+                var set = slabs[k] = new HashSet<(Vector3d, Vector3d, Vector3d)>();
+                var op = new MeshMiteredOffset { Mesh = new DMesh3(m), Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = 0.1, MiterLimit = 4, FlatVertexCellsEnabled = k == 1 };
+                op.ArrangementProvenanceHook = x =>
+                {
+                    snap = x;
+                    set.Clear();
+                    foreach ((DMesh3 mesh, byte[] kinds) in new[] { (x.Boolean.MeshA, x.Mesh0Kinds), (x.Boolean.MeshB, x.Mesh1Kinds) })
+                        for (int t = 0; kinds != null && t < kinds.Length; ++t)
+                            if (kinds[t] == (byte)MeshMiteredOffset.OffsetPrimitiveKind.CornerOverlapSlab)
+                            {
+                                Index3i tri = mesh.GetTriangle(t);
+                                set.Add((mesh.GetVertex(tri.a), mesh.GetVertex(tri.b), mesh.GetVertex(tri.c)));
+                            }
+                };
+                op.Compute();
+                corners[k] = snap.CornerPolyCount;
+                Assert.Equal(snap.CornerPolyCount, snap.CornerTriCounts.Count);
+                if (k == 1) cells = op.FlatVertexCellCount;
+            }
+            Assert.True(cells > 0);
+            Assert.Equal(corners[0] + cells, corners[1]);
+            Assert.NotEmpty(slabs[0]);
+            Assert.True(slabs[0].SetEquals(slabs[1]), "slab triangles " + slabs[0].Count + " and " + slabs[1].Count);
         }
 
         [Fact]
@@ -182,31 +224,50 @@ namespace geometry3Sharp.Tests
             Assert.True(withCells >= 3, "shapes with cells of planes that are not shifted: " + withCells);
         }
 
-        // a post on a plate: at the foot of the post one edge is convex and two are reflex, and every face lies in its plane, so there is no hole and no cell
+        // an open sheet ends flat at its rim: at a vertex nearer to the rim than the distance a cell would reach beyond it (0.033 d^3 here). Vertex 5 lies 1e-7 off the middle of its edge, so
+        // the two faces beside it share an averaged plane
+        [Theory]
+        [InlineData(0.1, false)]
+        [InlineData(0.04, false)]
+        [InlineData(0.02, true)]
+        public void OpenSheet_NoCellsNearTheRim(double d, bool cells)
+        {
+            var m = new DMesh3();
+            foreach (var v in new[] { new Vector3d(0, 0, 0), new Vector3d(0.921, -0.389, 1), new Vector3d(-0.012, 0.028, 0), new Vector3d(-0.028, 0.012, 0.03), new Vector3d(-0.012, -0.028, 0.03), new Vector3d(0.4545, -0.1805, 0.5000001) })
+                m.AppendVertex(v);
+            foreach (var t in new[] { new Index3i(0, 1, 5), new Index3i(0, 5, 2), new Index3i(0, 2, 3), new Index3i(0, 3, 4), new Index3i(0, 4, 1) }) m.AppendTriangle(t);
+            var on = Run(m, d, MeshMiteredOffset.OffsetModes.DoubleSided, simplify: false);
+            var off = Run(m, d, MeshMiteredOffset.OffsetModes.DoubleSided, cells: false, simplify: false);
+            Assert.Equal(MeshMiteredOffset.OffsetStatus.Success, on.Status);
+            Assert.Equal(cells, on.FlatVertexCellCount > 0);
+            Assert.True(Math.Abs(Invariance.Volume(on.Result) - Invariance.Volume(off.Result)) < 1e-6 * d * d * d, "volume " + Invariance.Volume(on.Result) + " against " + Invariance.Volume(off.Result));
+        }
+
+        // the faces of a rotated post on a plate are off their planes by rounding only (some 1e-16): the foot of the post gets no cell. A spread of 1e-8 is no rounding: it gets some
         [Fact]
-        public void FootOfAPost_GetsNoCells()
+        public void RoundingIsNoMismatch_ASmallSpreadIs()
         {
             var plate = DegenerateFamilies.Box(new Vector3d(-2, -2, -1), new Vector3d(2, 2, 0));
             var post = DegenerateFamilies.Box(new Vector3d(-0.5, -0.5, -0.5), new Vector3d(0.5, 0.5, 1));
             var union = new SolidBooleanPipeline(plate, post, ExactMeshBoolean.Operations.Union);
             Assert.True(union.Compute());
-            var op = Run(union.Result, 0.1, MeshMiteredOffset.OffsetModes.Outward);
-            Assert.Equal(MeshMiteredOffset.OffsetStatus.Success, op.Status);
-            Assert.Equal("", MeshRobustRepair.NotCleanReason(op.Result, checkSelfIntersections: true));
-            Assert.Equal(0, op.FlatVertexCellCount);
-        }
-
-        // faces that lie in their own planes leave no hole: no cells (a rotated box: the planes fit to about 1e-16)
-        [Fact]
-        public void FacesInTheirPlanes_GetNoCells()
-        {
-            foreach (DMesh3 m in new[] { Box(), Invariance.Transformed(Box(), Similarity.Rotated) })
-                foreach (var mode in new[] { MeshMiteredOffset.OffsetModes.Outward, MeshMiteredOffset.OffsetModes.Inward, MeshMiteredOffset.OffsetModes.DoubleSided })
-                {
-                    var op = Run(m, 0.05, mode);
-                    Assert.Equal(MeshMiteredOffset.OffsetStatus.Success, op.Status);
-                    Assert.Equal(0, op.FlatVertexCellCount);
-                }
+            foreach (Similarity s in Similarity.All())
+            {
+                if (s.Translation != Vector3d.Zero) continue;      // (coordinates of 1e6 round the faces by 1e-10)
+                var op = Run(Invariance.Transformed(union.Result, s), s.ApplyLength(0.1), MeshMiteredOffset.OffsetModes.Outward);
+                Assert.Equal(MeshMiteredOffset.OffsetStatus.Success, op.Status);
+                Assert.Equal(0, op.FlatVertexCellCount);
+            }
+            int withCells = 0;
+            for (int seed = 1; seed <= 10; ++seed)
+            {
+                DMesh3 m = SharpFan(seed, spread: 1e-8);
+                if (MeshRobustRepair.NotCleanReason(m, checkSelfIntersections: true) != "") continue;
+                var op = Run(m, 0.1, MeshMiteredOffset.OffsetModes.Outward);
+                Assert.Equal(MeshMiteredOffset.OffsetStatus.Success, op.Status);
+                if (op.FlatVertexCellCount > 0) ++withCells;
+            }
+            Assert.True(withCells > 0, "no fan with a spread of 1e-8 got cells");
         }
     }
 }
