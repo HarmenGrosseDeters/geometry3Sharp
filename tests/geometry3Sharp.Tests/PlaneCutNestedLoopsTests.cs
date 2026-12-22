@@ -185,7 +185,8 @@ namespace geometry3Sharp.Tests
             var loop = cut.CutLoops[0].Vertices;
             // a diagonal of the cap
             Index2i diagonal = probe.LoopFillTriangles[0].SelectMany(t => new[] { 0, 1, 2 }.Select(j => new Index2i(copy.GetTriangle(t)[j], copy.GetTriangle(t)[(j + 1) % 3])))
-                .Last(e => mesh.FindEdge(e.a, e.b) == DMesh3.InvalidID);      // (of the last triangles, so that some are added first)
+                .Last(e => mesh.FindEdge(e.a, e.b) == DMesh3.InvalidID      // (not of the first triangle, so that some are added first)
+                    && !(Has(copy.GetTriangle(probe.LoopFillTriangles[0][0]), e.a) && Has(copy.GetTriangle(probe.LoopFillTriangles[0][0]), e.b)));
             int apex0 = mesh.AppendVertex(new Vector3d(2, 2, -3)), apex1 = mesh.AppendVertex(new Vector3d(2, 2, -4));
             Assert.True(mesh.AppendTriangle(diagonal.a, diagonal.b, apex0) >= 0);
             Assert.True(mesh.AppendTriangle(diagonal.b, diagonal.a, apex1) >= 0);
@@ -214,6 +215,8 @@ namespace geometry3Sharp.Tests
             Assert.True(cut.FillHoles());
             Assert.Equal("", MeshRobustRepair.NotCleanReason(mesh, checkSelfIntersections: true));
         }
+
+        static bool Has(Index3i t, int v) => t.a == v || t.b == v || t.c == v;
 
         // many loops side by side are not compared pair by pair
         [Fact]
