@@ -86,8 +86,10 @@ namespace g3
             Vector2d der2 = GetSecondDerivative(t);
             double speedSqr = der1.LengthSquared;
 
-            // a small speed is a cusp only if it is also small against the second derivative (else a small curve)
-            if (speedSqr >= MathUtil.ZeroTolerance || speedSqr > MathUtil.ZeroTolerance * der2.LengthSquared) {
+            // A small speed is a cusp if it is also small against the second derivative (else it is a small curve),
+            // or if it is rounding noise of the coordinates (or would underflow below).
+            if (speedSqr >= MathUtil.ZeroTolerance || (speedSqr > MathUtil.ZeroTolerance * der2.LengthSquared
+                    && speedSqr > 1e-24 * GetPosition(t).LengthSquared && speedSqr > 1e-150)) {
                 double numer = der1.DotPerp(der2);
                 double denom = Math.Pow(speedSqr, (double)1.5);
                 return numer/denom;

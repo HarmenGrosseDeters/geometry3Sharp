@@ -317,7 +317,7 @@ namespace g3
                 double open_angle = Math.Abs(OpeningAngleDeg(k));
                 if (open_angle > flat_thresh && k > 0 && (Closed || k < NV - 1)) {     // an open curve keeps its end
                     // ignore skip this vertex
-                } else if (open_angle > sharp_thresh) {
+                } else if (open_angle > sharp_thresh || (!Closed && (k == 0 || k == NV - 1))) {
                     resampled.AppendVertex(vertices[k]);
                 } else {
                     Vector3d n = vertices[(k + 1) % NV];

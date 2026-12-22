@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using g3;
 using Xunit;
@@ -192,6 +193,104 @@ namespace geometry3Sharp.Tests
             Assert.Equal(3, loop.VertexCount);
             // three well spread vertices of the unit circle, not a sliver
             Assert.True((loop[1] - loop[0]).Cross(loop[2] - loop[0]).Length > 1.9);
+        }
+
+        [Theory]
+        [InlineData(1.1, 2.3, 1.1, 2.3, 1.0, 1.0)]          // a constant curve
+        [InlineData(-36, 97.8, 36.3, 30.9, 0.3, 0.7)]       // a cusp: triple control point
+        public void GetCurvature_RoundingNoiseSpeed_IsZero(double px, double py, double qx, double qy, double w1, double w2)
+        {
+            var p = new Vector2d(px, py);
+            var curve = new NURBSCurve2(4, new[] { p, p, p, new Vector2d(qx, qy) }, new[] { 1.0, w1, w2, 1.0 }, 3, false, true);
+            Assert.Equal(0, curve.GetCurvature(0));
+        }
+
+        [Fact]
+        public void GetCurvature_UnderflowingSpeed_IsFinite()
+        {
+            var curve = new BezierCurve2(2, new[] { Vector2d.Zero, new Vector2d(1e-110, 0), new Vector2d(2e-110, 0) });
+            Assert.Equal(0, curve.GetCurvature(0.5));
+        }
+
+        [Fact]
+        public void SplitCollapseResample_OpenCurve_EndStaysWithinMaxEdge()
+        {
+            var v = new[] { Vector3d.Zero, new Vector3d(1, 0, 0), new Vector3d(1.05, 0, 0) };
+            Assert.Equal(v, new CurveResampler().SplitCollapseResample(new DCurve3(v, false), 1, 0.1));
+        }
+
+        [Fact]
+        public void ResampleSharpTurns_OpenCurve_AddsNothingBeyondItsEnds()
+        {
+            var v = new[] { Vector3d.Zero, new Vector3d(1, 0, 0), new Vector3d(1, 1, 0) };
+            var res = new DCurve3(v, false).ResampleSharpTurns(180, 170);
+            Assert.Equal(v[0], res[0]);
+            Assert.Equal(v[2], res[res.VertexCount - 1]);
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void ChangedOperations3d_AreSimilarityInvariant(string name)
+        {
+            Similarity s = Similarity.ByName(name);
+
+            // nearly opposite directions of different length
+            Vector3d from = new Vector3d(1, 2, 3), to = -2.5 * from + new Vector3d(1e-9, -2e-9, 0);
+            Vector3d f = s.Scale * s.ApplyDirection(from), t = s.Scale * s.ApplyDirection(to);
+            Quaterniond q = new Quaterniond(f.Normalized, t.Normalized);
+            Assert.True((q * f.Normalized).Distance(t.Normalized) < 1e-6);
+            Vector3d c = new Vector3d(2, -1, 1);
+            Vector3d g = s.Scale * s.ApplyDirection(c);
+            Assert.True(Math.Abs(MathUtil.VectorCot(f, g) - MathUtil.VectorCot(from, c)) < 1e-12);
+
+            var open = new[] { Vector3d.Zero, new Vector3d(1, 0, 0), new Vector3d(1.01, 0.002, 0) };
+            var loop = new[] { new Vector3d(0, 0, 0), new Vector3d(0.01, 0, 0), new Vector3d(0.013, 0.007, 0),
+                new Vector3d(0.004, 0.012, 0), new Vector3d(-0.003, 0.006, 0) };
+            foreach (var (v, closed) in new[] { (open, false), (loop, true) }) {
+                var moved = new DCurve3(Array.ConvertAll(v, s.Apply), closed);
+                var expected = new CurveResampler().SplitCollapseResample(new DCurve3(v, closed), 10, 0.1);
+                var actual = new CurveResampler().SplitCollapseResample(moved, s.ApplyLength(10), s.ApplyLength(0.1));
+                AssertMapped(s, expected, actual);
+                AssertMapped(s, new DCurve3(v, closed).ResampleSharpTurns(90, 100).Vertices, moved.ResampleSharpTurns(90, 100).Vertices);
+            }
+        }
+
+        static void AssertMapped(Similarity s, IEnumerable<Vector3d> expected, IEnumerable<Vector3d> actual)
+        {
+            var e = expected.ToList();
+            var a = actual.Select(s.Inverse).ToList();
+            Assert.Equal(e.Count, a.Count);
+            for (int i = 0; i < e.Count; ++i)
+                Assert.True(e[i].Distance(a[i]) <= 8 * s.Resolution(1.1) + 1e-12, $"vertex {i}: {e[i]} vs {a[i]}");
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names2D), MemberType = typeof(Similarity))]
+        public void ChangedOperations2d_AreSimilarityInvariant(string name)
+        {
+            Similarity s = Similarity.ByName(name);
+            double rel = 1e-6 + 1000 * s.Resolution(1e-3) / 1e-3;
+
+            var v = new[] { Vector2d.Zero, new Vector2d(1e-3, 0), new Vector2d(1e-3, 1e-3) };
+            var curve = new BezierCurve2(2, v);
+            var moved = new BezierCurve2(2, Array.ConvertAll(v, s.Apply2d));
+            double length = 0.3 * curve.GetTotalLength();
+            Assert.True(Math.Abs(moved.GetTime(s.ApplyLength(length)) - curve.GetTime(length)) < rel);
+            Assert.True(Math.Abs(moved.GetCurvature(0.4) * s.Scale / curve.GetCurvature(0.4) - 1) < rel);
+
+            // a short arc
+            Vector2d p1 = new Vector2d(0, 0), p2 = new Vector2d(2e-3, 3e-4);
+            Vector2d t1 = new Vector2d(1, 0.4).Normalized, t2 = new Vector2d(1, -0.1).Normalized;
+            Vector2d m1 = s.Apply2d(p1), m2 = s.Apply2d(p2);
+            var fit = new BiArcFit2(m1, (s.Apply2d(t1) - s.Apply2d(Vector2d.Zero)).Normalized,
+                m2, (s.Apply2d(t2) - s.Apply2d(Vector2d.Zero)).Normalized);
+            double tol = rel * s.ApplyLength(2e-3);
+            Assert.True(fit.Curve1.SampleT(0).Distance(m1) < tol);
+            Assert.True(fit.Curve2.SampleT(1).Distance(m2) < tol);
+
+            Vector2d a = s.Apply2d(p1), b = s.Apply2d(new Vector2d(2e-7, 0)), p = s.Apply2d(new Vector2d(2e-7, 1e-7));
+            double d = Math.Sqrt(Segment2d.FastDistanceSquared(ref a, ref b, ref p)) / s.Scale;
+            Assert.True(Math.Abs(d - 1e-7) < 8 * s.Resolution(1e-6) + 1e-15);
         }
     }
 }

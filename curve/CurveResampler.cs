@@ -125,7 +125,8 @@ namespace g3
 
             // an open curve keeps its end: a collapsed tail replaces the last interior vertex by the end
             if (curve.Closed == false && vNew[vNew.Count - 1] != prev) {
-                if (vNew.Count > 1 && vNew[vNew.Count - 1].DistanceSquared(prev) < fMinSqr)
+                if (vNew.Count > 1 && vNew[vNew.Count - 1].DistanceSquared(prev) < fMinSqr
+                        && vNew[vNew.Count - 2].DistanceSquared(prev) <= fMaxSqr)
                     vNew[vNew.Count - 1] = prev;
                 else
                     vNew.Add(prev);
