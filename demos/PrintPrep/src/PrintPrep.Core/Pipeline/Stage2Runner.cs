@@ -95,14 +95,18 @@ public static class Stage2Runner
         }
         PrintableCheck.Result r;
         SizeCorrection.Result? scaled;
-        (bool Printable, string Reason)? thickened, both = null;
+        ThinWallCorrection.Result? thickened, both = null;
         try
         {
             r = PrintableCheck.Judge(inputMesh, repaired);
             scaled = SizeCorrection.Try(inputMesh, repaired, r);
             thickened = ThinWallCorrection.Try(inputMesh, repaired, r);
-            if (scaled is { Printable: false } && thickened is { Printable: false } && r.SizeMm < SizeCorrection.MaxSizeMm)
-                both = ThinWallCorrection.Try(inputMesh, repaired, r, SizeCorrection.MaxSizeMm);
+            if (scaled is { Printable: false } && thickened is { Part: null } && r.SizeMm < SizeCorrection.MaxSizeMm)
+            {
+                double scale = SizeCorrection.MaxSizeMm / repaired.GetBounds().MaxDim;
+                DMesh3 input200 = SizeCorrection.Scaled(inputMesh, scale), part200 = SizeCorrection.Scaled(repaired, scale);
+                both = ThinWallCorrection.Try(input200, part200, PrintableCheck.Judge(input200, part200));
+            }
         }
         catch (Exception e)
         {
@@ -114,9 +118,10 @@ public static class Stage2Runner
         rec.NotPrintableReason = r.Reason;
         rec.PrintableScaled = scaled?.Printable;
         rec.NotPrintableScaledReason = scaled?.Reason;
-        rec.PrintableThickened = thickened?.Printable;
+        rec.PrintableThickened = thickened == null ? null : thickened.Part != null;
+        rec.ThickenedBy = thickened?.By;
         rec.NotPrintableThickenedReason = thickened?.Reason;
-        rec.PrintableScaledThickened = both?.Printable;
+        rec.PrintableScaledThickened = both == null ? null : both.Part != null;
         rec.NotPrintableScaledThickenedReason = both?.Reason;
         rec.NeededSizeMm = scaled is { NeededSizeMm: < double.PositiveInfinity } ? scaled.NeededSizeMm : null;
         rec.InputOpen = r.OpenInput;
