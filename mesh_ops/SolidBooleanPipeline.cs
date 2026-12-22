@@ -113,7 +113,8 @@ namespace gs
     /// "ConflictSearch" (the run failed with RoundingNotClean after all these steps and the rounding left a crossing or a contact: it is done once more with
     /// ExactMeshBoolean.RoundingConflictSearch, #2978; Change says whether it failed too).
     /// "RepairOnRefusal" (with the option of that name: the run refused after all other steps and is done once more with repaired copies of the inputs, or no
-    /// repair was possible; the steps after it are those of that run).
+    /// repair was possible; the steps after it are those of that run), and "Residue" (with that option: a run that still ended in RoundingNotClean is done a last time and
+    /// accepts very thin pieces that the rounding removed, Report.RoundingRemoved, and tiny triangles of an input that are unchanged, Report.InputDegenerateKept).
     /// </summary>
     public sealed class SolidBooleanRouteStep
     {
@@ -355,8 +356,19 @@ namespace gs
         public List<int> InputsUsedUnsnapped = new List<int>();
         /// <summary> the inputs that were repaired, with the method (empty if none) </summary>
         public List<SolidBooleanInputRepair> RepairedInputs = new List<SolidBooleanInputRepair>();
-        /// <summary> with RepairOnRefusal: the result was made from a repaired copy whose VolumeIoU is below SolidBooleanPipeline.RepairOnRefusalMinVolumeIoU or could not be measured: the repair may have changed the solid (eg lost a thin wall), look at the result. Not a refusal </summary>
+        /// <summary>
+        /// with RepairOnRefusal: the result was made from repaired copies and differs from the operation on the inputs as given (RepairResultError, SolidBooleanPipeline.RepairOnRefusalMaxResultError),
+        /// or an input was open so wide that nobody can know the missing part (RepairOnRefusalMarkOpenShare), or the step
+        /// Residue lost a part of an input so small that the rounding may move all its vertices to one point (RoundingRemoved, also without a repair): look at the result. Not a refusal
+        /// </summary>
         public bool RepairVolumeNotConfirmed;
+        /// <summary>
+        /// with RepairOnRefusal, for a result made from repaired copies: the share of the solid that the operation on the inputs as given should have and that is on the wrong side
+        /// in the result (missing and added), estimated by sample points; the inputs are read by their winding number. NaN where it was not measured (no repair, a cutting surface among the inputs, or no
+        /// sample point in that solid or in the result: it is empty or too thin). Where no error is seen and too few points
+        /// are in that solid to exclude one, the volumes of the repaired copies decide the mark
+        /// </summary>
+        public double RepairResultError = double.NaN;
         /// <summary>
         /// the route of the inputs that are not closed, as the steps taken in their order, each with its reason and what it changed (see
         /// SolidBooleanRouteStep), and the Grid step of AutomaticSteps; empty when no input was tried as a sheet, repaired or refused as open
@@ -385,6 +397,12 @@ namespace gs
         /// MinThickness they are removed if they are thinner than it (RemovedThinSolids)
         /// </summary>
         public int ThinComponentsKept;
+        /// <summary>
+        /// with RepairOnRefusal: triangles of an input that are in the result as they were and are degenerate only by the size of the result (the limit is an area relative
+        /// to the square of its diagonal, 1e-12): no edit of the rounding could remove them, so the last run accepted them (step Residue of Route). The result is closed and has no
+        /// crossing, but Clean is false and ResultKind SolidNotClean because of them; 0 otherwise
+        /// </summary>
+        public int InputDegenerateKept;
         /// <summary>
         /// the closed components the boolean's rounding removed (ExactMeshBoolean.Rounding.RemovedComponentInfos: triangles, area, volume,
         /// thickness, reason), also where the run failed with BooleanStatus RoundingNotClean because one of them is a solid its
@@ -1302,7 +1320,8 @@ namespace gs
             lastRoundingRemainingIntersections = r.RemainingIntersections;
             lastRoundingRemainingDegenerate = r.RemainingDegenerate;
             lastRoundingRemainingFalseContacts = r.RemainingFalseContacts;
-            conflictLeft |= r.RemainingIntersections > 0 || r.RemainingFalseContacts > 0;
+            // (a repair that stopped at its effort limit never comes to the search: the run with it would be this one again, bit for bit)
+            conflictLeft |= (r.RemainingIntersections > 0 || r.RemainingFalseContacts > 0) && !r.EvaluationLimitReached;
             lastRoundingHasDefectAt = IsFiniteVec(r.RemainingDefectAt) && (r.RemainingIntersections > 0 || r.RemainingDegenerate > 0 || r.RemainingFalseContacts > 0);
             lastRoundingDefectAt = lastRoundingHasDefectAt ? r.RemainingDefectAt : Vector3d.Zero;
         }
