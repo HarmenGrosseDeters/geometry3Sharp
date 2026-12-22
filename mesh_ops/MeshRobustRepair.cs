@@ -1934,7 +1934,8 @@ namespace gs
             // outward shell inside another, and the nonzero rule merges those: the orientation evidence is the input's. A result whose components do not
             // follow the input's solid is oriented by it (only for an input with an inward closed component next to another part, whatever encloses
             // it, an open body too; and only if a component is reversed by it)
-            if (result != null && result.TriangleCount > 0 && reference.TriangleCount > 0 && has_inward_closed_part((givenFor == Mesh && givenStamp == Mesh.ShapeTimestamp ? givenWelded : null) ?? input)) {
+            if (result != null && result.TriangleCount > 0 && reference.TriangleCount > 0
+                && (has_inward_closed_part((givenFor == Mesh && givenStamp == Mesh.ShapeTimestamp ? givenWelded : null) ?? input) || fills_a_hollow(reference, result))) {
                 DMesh3 byInput = oriented_by_reference_cached(result, reference, out int reversedByInput);
                 if (reversedByInput > 0)
                     result = byInput;
@@ -3458,6 +3459,16 @@ namespace gs
         // the solid of the mesh with its self-intersections resolved exactly, or null (ExactResolveReason says why)
         // (largestScale: the cleanups relative to the diagonal of the largest component, and a resolve clean but for the
         // degenerate area of NotCleanReason kept as scaleOnly)
+        // does result fill a hollow space of the input's solid whose wall has holes (a closed wall is has_inward_closed_part)? The repair stage closes such a wall and
+        // turns it outward (#3248); below 1 % of the volume no check saw it
+        static bool fills_a_hollow(DMesh3 reference, DMesh3 result)
+        {
+            if (MeshRobustRepairHollows.HasInnerShell(reference) == false)
+                return false;
+            MeshRobustRepairHollows.Count(reference, result, out int filled, out _);
+            return filled > 0;
+        }
+
         DMesh3 resolve_exactly(DMesh3 from, DMesh3 input, bool orientByInput, bool largestScale = false)
         {
             var timer = Stopwatch.StartNew();
