@@ -67,8 +67,8 @@ namespace g3
             public readonly double[] Points = new double[20];       // covered_line_filter: four points with their error and order key
             public sbyte[] S0 = new sbyte[32], S1 = new sbyte[32];
             // the exact points asked for last, by id modulo their number: the lines of a triangle share ends
-            public readonly FourWords[] Recent = new FourWords[256];
-            public readonly int[] RecentId = new int[256];
+            public readonly FourWords[] Recent = new FourWords[1024];
+            public readonly int[] RecentId = new int[1024];
             public object RecentOf;
             // per component the plane that was found to have the last line in front of it: tried first, the lines of a triangle are near each other (it only says earlier what
             // the loop over the planes says)
@@ -416,9 +416,12 @@ namespace g3
         /// <summary> or where the triangles in at least DeepLines pairs alone bring at least this many crossings: a few deep places in a large input </summary>
         internal double CoverMaxCrossings = double.MaxValue;
         const int DeepLines = 50;
-        /// <summary> of the last Compute with covers: the crossings per pair and those in the triangles with many lines (covers_pay), and whether the covers were asked </summary>
+        /// <summary>
+        /// of the last Compute with covers: the crossings per pair and those in the triangles with many lines (covers_pay). CoversDoNotPay: they are too few, and Compute stopped before it cut
+        /// anything; the caller starts again without covers, so that everything that needs all lines is there again (ExactMeshBoolean)
+        /// </summary>
         internal double CoverCrossings, CoverDeepCrossings;
-        internal bool UsedCovers { get { return has_covers; } }
+        internal bool CoversDoNotPay;
 
         // m lines in a triangle cross in at most m (m - 1) / 2 points. The sum of these over all triangles, per pair
         bool covers_pay(List<long> pairs)
@@ -487,9 +490,26 @@ namespace g3
             int side = near_side(k, loaded);
             if (side != Unknown)
                 return side;
-            if (OnPlaneByConstruction(id, CanonicalPlane(4 * coverTris[k])))
+            if (corner_in_plane(id, k) || OnPlaneByConstruction(id, CanonicalPlane(4 * coverTris[k])))
                 return 0;
             return FourWords.Side(coverWords[k], loaded, DisableFilters == false);
+        }
+
+        // the point id is a corner of a triangle of the component in the cover plane k: at a corner of the input the planes of all polyhedra around it pass through one point
+        bool corner_in_plane(int id, int k)
+        {
+            if (UsedCoverFacets == false)
+                return has_corner(coverTris[k], id);
+            for (int f = planeStart[k]; f < planeStart[k + 1]; ++f)
+                if (has_corner(facetOrder[f], id))
+                    return true;
+            return false;
+        }
+
+        bool has_corner(int ti, int id)
+        {
+            Index3i c = triCorners[ti];
+            return c.a == id || c.b == id || c.c == id;
         }
 
         // the side of the point to the cover plane k where doubles can tell, else Unknown. The plane is taken through a corner of its triangle, which is exact in doubles, and the
@@ -1003,7 +1023,8 @@ namespace g3
                     for (int f = planeStart[k]; f < planeStart[k + 1] && (side == 0 || side == Unknown); ++f) {
                         int u = facetOrder[f];
                         // (the exact side only where it matters: for a facet triangle that can have the point)
-                        if (certainly_outside(a, e, f))
+                        // (and a corner of the triangle is on two of its edges: on_facet_triangle)
+                        if (has_corner(u, id) || certainly_outside(a, e, f))
                             continue;
                         if (side == Unknown)
                             side = end_side(id, k, ref loaded);

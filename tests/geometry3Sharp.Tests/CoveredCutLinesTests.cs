@@ -547,8 +547,8 @@ namespace geometry3Sharp.Tests
                 Assert.True(op.Compute(), op.Error);
                 Assert.InRange(op.Crossings, 3.4, 3.8);
                 Assert.False(op.UsedCoveredLines);
-                Assert.True(op.BooleanPieces > covered.BooleanPieces);
-                AssertSame(complete.Result, op.Result, "cone");
+                Assert.Equal(complete.BooleanPieces, op.BooleanPieces);
+                Assert.Equal("", Invariance.Difference(complete.Result, op.Result));
             }
         }
 
@@ -584,8 +584,8 @@ namespace geometry3Sharp.Tests
             foreach (double max in new[] { double.MaxValue, 1e3 }) {
                 var op = new ExactMeshBoolean(m, new DMesh3(), ExactMeshBoolean.Operations.Union) { CoverMesh = m, CoverMinCrossings = double.MaxValue, CoverMaxCrossings = max };
                 Assert.True(op.Compute(), op.Error);
-                Assert.InRange(op.Arrangement.CoverDeepCrossings, 1e3, 1e9);
-                Assert.Equal(max == 1e3, op.Arrangement.UsedCovers);
+                Assert.InRange(op.CoverDeepCrossings, 1e3, 1e9);
+                Assert.Equal(max == 1e3, op.UsedCovers);
                 results.Add(op.Result);
             }
             AssertSameSolid(results[0], results[1], "deep place");
