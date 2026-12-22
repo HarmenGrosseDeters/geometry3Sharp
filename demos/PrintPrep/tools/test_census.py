@@ -66,7 +66,9 @@ class PrintableSectionTests(unittest.TestCase):
         text = census.printable_section(rows, ["5"])
         self.assertIn("also at 100 mm): 3 / 11", text)
         self.assertIn("or the skin: 7 / 11", text)
-        self.assertIn("for outer ones): 1\n", text)
+        self.assertIn("**A, printable as a solid part: 1 / 11", text)
+        self.assertIn("scaling or thickening: 5 / 11", text)
+        self.assertIn("not judged): 1\n", text)
         self.assertNotIn("C1", census.printable_section([row(1)], []))
 
     def test_web_files_that_are_no_solids_are_counted_apart(self):

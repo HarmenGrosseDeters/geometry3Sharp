@@ -351,7 +351,9 @@ public sealed class UsabilityTests
     public void Corrections_FillTheirOwnFieldsOnly()
     {
         DMesh3 roof = Roof(2.0);
-        Stage2Record rec = Stage2Runner.RunMesh("roof", "unit", roof, Config, solidOnly: true);
+        var early = new List<(string?, bool?)>();
+        Stage2Record rec = Stage2Runner.RunMesh("roof", "unit", roof, Config, solidOnly: true, judged: r => early.Add((r.NotPrintableReason, r.PrintableWrapped)));
+        Assert.Equal([(rec.NotPrintableReason, null)], early);   // the verdict was there before the corrections
         Assert.Equal((false, true, (bool?)null), (rec.Printable, rec.PrintableWrapped, rec.PrintableScaled));
         Assert.NotEqual("", rec.NotPrintableReason);
         Assert.InRange(rec.SolidShare!.Value, 0.0, 0.9);
