@@ -55,6 +55,9 @@ def printable_at(r, key):
     return ok and r.get(key) is not None and r[key] <= MAX_THIN_AREA
 
 
+CORRECTED = ("printable", "printable_scaled", "printable_thickened", "printable_scaled_thickened")
+
+
 def solids_lines(records, missing, rate):
     """Web models only: files whose visible surface bounds no solid (open sheets, cards) are counted apart. An unreadable or missing one stays in."""
     if not any(str(r.get("stratum", "")).startswith("web-") for r in records):
@@ -79,6 +82,9 @@ def printable_section(records, missing):
            f"- **A, printable as a solid part: {rate(len(a), n)}**",
            *([f"- **C1, printable after scaling thin parts up to at most 200 mm: {rate(sum(1 for r in counted if r.get('printable') or r.get('printable_scaled')), n)}**"]
              if any(r.get("printable_scaled") is not None for r in counted) else []),
+           *([f"- C2, printable after thickening the thin walls at the file's size, no scaling: {rate(sum(1 for r in counted if r.get('printable') or r.get('printable_thickened')), n)}",
+              f"- **C, printable after scaling or thickening: {rate(sum(1 for r in counted if any(r.get(k) for k in CORRECTED)), n)}**"]
+             if any(r.get("printable_thickened") is not None for r in counted) else []),
            *solids_lines(records, missing, rate),
            *([f"- A without any thin feature (wire, leg or wall patch below 0.4 mm that reaches more than 2 mm, or 3 sample distances on a large part, from thick material): {rate(sum(1 for r in a if not r['thin_feature']), n)}"]
              if any("thin_feature" in r for r in counted) else []),

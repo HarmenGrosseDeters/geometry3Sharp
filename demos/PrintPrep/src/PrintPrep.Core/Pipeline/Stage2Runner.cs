@@ -95,10 +95,14 @@ public static class Stage2Runner
         }
         PrintableCheck.Result r;
         SizeCorrection.Result? scaled;
+        (bool Printable, string Reason)? thickened, both = null;
         try
         {
             r = PrintableCheck.Judge(inputMesh, repaired);
             scaled = SizeCorrection.Try(inputMesh, repaired, r);
+            thickened = ThinWallCorrection.Try(inputMesh, repaired, r);
+            if (scaled is { Printable: false } && thickened is { Printable: false } && r.SizeMm < SizeCorrection.MaxSizeMm)
+                both = ThinWallCorrection.Try(inputMesh, repaired, r, SizeCorrection.MaxSizeMm);
         }
         catch (Exception e)
         {
@@ -110,6 +114,10 @@ public static class Stage2Runner
         rec.NotPrintableReason = r.Reason;
         rec.PrintableScaled = scaled?.Printable;
         rec.NotPrintableScaledReason = scaled?.Reason;
+        rec.PrintableThickened = thickened?.Printable;
+        rec.NotPrintableThickenedReason = thickened?.Reason;
+        rec.PrintableScaledThickened = both?.Printable;
+        rec.NotPrintableScaledThickenedReason = both?.Reason;
         rec.NeededSizeMm = scaled is { NeededSizeMm: < double.PositiveInfinity } ? scaled.NeededSizeMm : null;
         rec.InputOpen = r.OpenInput;
         static double? Known(double v) => double.IsNaN(v) ? null : v;

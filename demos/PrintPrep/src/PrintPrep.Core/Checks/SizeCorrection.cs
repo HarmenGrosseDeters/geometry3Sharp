@@ -27,7 +27,7 @@ public static class SizeCorrection
         return new Result(r.Printable, r.Reason, needed);
     }
 
-    private static DMesh3 Scaled(DMesh3 mesh, double scale)
+    internal static DMesh3 Scaled(DMesh3 mesh, double scale)
     {
         var scaled = new DMesh3(mesh);
         MeshTransforms.Scale(scaled, scale);

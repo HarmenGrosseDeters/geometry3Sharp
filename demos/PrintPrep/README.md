@@ -14,6 +14,8 @@ The numbers of a run, registered on #3248 before the first run (`Checks/Printabl
   - Size: file units are read as mm if the largest extent is between 5 and 300 mm, else the part is taken as 100 mm large.
 - **C1, printable after scaling** (`printable_scaled`, `needed_size_mm`): a part whose only fault is thin walls is scaled up to the smallest size at which
   it prints, at most 200 mm, and judged anew with the same limits (`Checks/SizeCorrection.cs`). Never mixed with A.
+- **C2 and C, printable after thickening** (`printable_thickened`, `printable_scaled_thickened`): only the faces with less than 0.4 mm behind them move outward, by
+  half of what is missing (`Checks/ThinWallCorrection.cs`), and the result is judged against the input as it is. C2 is at the file's size; C counts scaling, thickening, or both.
 - **B, the whole chain:** `overall` is `Pass`. `Pass:ReducedWall` (a thinner wall than asked for) is counted beside it.
 
 The report also gives three stricter readings of A: without models that have a thin feature (a wire, leg or wall patch below 0.4 mm that reaches more than

@@ -130,14 +130,7 @@ public static class PrintableCheck
             if (!(n.LengthSquared > 0.5)) continue;
             Vector3d p = (1 - u) * solid.GetTriVertex(tids[at], 0) + u * (1 - v) * solid.GetTriVertex(tids[at], 1) + u * v * solid.GetTriVertex(tids[at], 2);
             used++;
-            // start inside by a small part of the smallest limit, so the ray does not meet its own triangle
-            double inset = least * (1.0 / 1024);
-            var ray = new Ray3d(p - inset * n, -n);
-            int hit = tree.FindNearestHitTriangle(ray, limit);
-            double t = hit == DMesh3.InvalidID ? double.MaxValue : MeshQueries.TriangleIntersection(solid, hit, ray).RayParameter + inset;
-            // a wall thinner than the inset: the start is outside again, so the ray enters material next or meets nothing at all
-            int next = hit != DMesh3.InvalidID ? hit : tree.FindNearestHitTriangle(ray);
-            if (next == DMesh3.InvalidID || solid.GetTriNormal(next).Dot(ray.Direction) < 0) t = 0;
+            double t = MaterialBehind(solid, tree, p, n, limit, least);
             measured.Add(t);
             for (int k = 0; k < limits.Length; k++)
                 if (t < limits[k]) thin[k]++;
@@ -159,5 +152,18 @@ public static class PrintableCheck
         reach = thickPoints.Count == 0 ? solid.CachedBounds.DiagonalLength : Math.Sqrt(reach);
         return (thin.Select(c => used > 0 ? (double)c / used : 1.0).ToArray(), reach, Math.Sqrt(total / Math.Max(1, used)),
             used > 0 ? measured[(int)(MaxThinArea * used)] : 0);
+    }
+
+    /// <summary>The way from the surface point p with normal n to the other side of the solid, MaxValue if it is longer than limit; least is the smallest thickness of interest.</summary>
+    public static double MaterialBehind(DMesh3 solid, DMeshAABBTree3 tree, Vector3d p, Vector3d n, double limit, double least)
+    {
+        // start inside by a small part of the smallest limit, so the ray does not meet its own triangle
+        double inset = least * (1.0 / 1024);
+        var ray = new Ray3d(p - inset * n, -n);
+        int hit = tree.FindNearestHitTriangle(ray, limit);
+        double t = hit == DMesh3.InvalidID ? double.MaxValue : MeshQueries.TriangleIntersection(solid, hit, ray).RayParameter + inset;
+        // a wall thinner than the inset: the start is outside again, so the ray enters material next or meets nothing at all
+        int next = hit != DMesh3.InvalidID ? hit : tree.FindNearestHitTriangle(ray);
+        return next == DMesh3.InvalidID || solid.GetTriNormal(next).Dot(ray.Direction) < 0 ? 0 : t;
     }
 }

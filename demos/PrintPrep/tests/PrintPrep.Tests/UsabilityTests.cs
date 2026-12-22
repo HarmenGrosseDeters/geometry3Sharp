@@ -234,6 +234,42 @@ public sealed class UsabilityTests
     }
 
     [Fact]
+    public void ThinWallCorrection_GrowsOnlyTheThinWall()
+    {
+        // a thick block with a fin of 0.2 mm on it, one body
+        DMesh3 part = Bool(Box(0, 0, 0, 40, 40, 10), Box(10, 20, 5, 30, 20.2, 40), ExactMeshBoolean.Operations.Union);
+        Assert.Equal("too_thin", Judge(part, part).Reason);
+        DMesh3 thick = ThinWallCorrection.Thicken(part, 0.4, () => false)!;
+        PrintableCheck.Result r = Judge(part, thick);
+        Assert.Equal("", r.Reason);
+        // the fin is 0.42 mm thick now, everything else is where it was
+        Assert.Equal(40 * 40 * 10 + 20 * 30 * 0.42, MeshMeasurements.VolumeArea(thick, thick.TriangleIndices(), thick.GetVertex).x, 0);
+        AxisAlignedBox3d b = thick.GetBounds();
+        Assert.True(b.Min.EpsilonEqual(Vector3d.Zero, 1e-3) && b.Max.EpsilonEqual(new Vector3d(40, 40, 40), 1e-3), b.ToString());
+    }
+
+    [Theory]
+    [InlineData(0.02)]    // file units: the block is 0.8 large and read as 100 mm
+    [InlineData(1.0)]
+    [InlineData(1.5)]
+    public void ThinWallCorrection_IsJudgedAtTheSizeOfTheFile(double scale)
+    {
+        DMesh3 plate = Box(0, 0, 0, 40 * scale, 40 * scale, 0.04 * scale);
+        PrintableCheck.Result asIs = Judge(plate, plate);
+        Assert.Equal((true, ""), ThinWallCorrection.Try(plate, plate, asIs));
+        Assert.Equal((true, ""), ThinWallCorrection.Try(plate, plate, asIs, 200));   // 0.2 mm there, still too thin
+        Assert.Null(ThinWallCorrection.Try(plate, plate, asIs with { Reason = "shape_lost" }));
+    }
+
+    [Fact]
+    public void ThinWallCorrection_UnitesWallsThatGrowIntoEachOther()
+    {
+        DMesh3 pair = Append(Box(0, 0, 0, 40, 40, 0.1), Box(0, 0, 0.2, 40, 40, 0.3));
+        DMesh3 thick = ThinWallCorrection.Thicken(pair, 0.4, () => false)!;
+        Assert.Equal(("", 1), (Judge(pair, thick).Reason, Judge(pair, thick).Parts));
+    }
+
+    [Fact]
     public void SolidShare_TellsSolidsFromSheets()
     {
         DMesh3 body = Box(0, 0, 0, 40, 40, 40), sheet = Box(0, 0, 0, 40, 40, 40);

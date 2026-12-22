@@ -229,6 +229,19 @@ public sealed class Stage2Record
     [JsonPropertyName("needed_size_mm")]
     public double? NeededSizeMm { get; set; }
 
+    // a too thin part with its thin walls thickened (ThinWallCorrection): at the file's size, and at 200 mm if neither scaling nor that was enough
+    [JsonPropertyName("printable_thickened")]
+    public bool? PrintableThickened { get; set; }
+
+    [JsonPropertyName("not_printable_thickened_reason")]
+    public string? NotPrintableThickenedReason { get; set; }
+
+    [JsonPropertyName("printable_scaled_thickened")]
+    public bool? PrintableScaledThickened { get; set; }
+
+    [JsonPropertyName("not_printable_scaled_thickened_reason")]
+    public string? NotPrintableScaledThickenedReason { get; set; }
+
     // share of the input's visible surface that bounds a solid; below 0.5 the file is no solid (web models count those apart)
     [JsonPropertyName("solid_share")]
     public double? SolidShare { get; set; }

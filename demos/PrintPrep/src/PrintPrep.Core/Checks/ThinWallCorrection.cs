@@ -1,0 +1,104 @@
+using System.Diagnostics;
+using g3;
+using PrintPrep.Core.Pipeline;
+
+namespace PrintPrep.Core.Checks;
+
+/// <summary>
+/// The second automatic correction (number C2 on #3248): thin walls are made MinWallMm thick by moving only the faces that have too little
+/// material behind them, each side by half of what is missing. So no face moves by more than half a nozzle width, and flat faces stay flat.
+/// The displacement by local thickness follows Cabiddu and Attene, "Epsilon-shapes" (Computers and Graphics 2017, arXiv 1704.08049, section 6);
+/// here it is given per face and a vertex takes the point that fits its faces best, which keeps edges sharp.
+/// </summary>
+public static class ThinWallCorrection
+{
+    private const int Rounds = 4;
+    public const double BudgetSeconds = 60.0;
+    /// <summary>The walls are aimed a little above the limit: a face takes the mean of its samples.</summary>
+    private const double Aim = 1.05;
+
+    /// <summary>Printable once its thin walls are thickened at the given size (0: the size the file is read at)? Judged against the input as it is, limits unchanged. Null unless the walls are the only thing that is wrong.</summary>
+    public static (bool Printable, string Reason)? Try(DMesh3 input, DMesh3 repaired, PrintableCheck.Result asIs, double atSizeMm = 0)
+    {
+        if (asIs.Reason != "too_thin") return null;
+        double extent = repaired.GetBounds().MaxDim, wall = PrintableCheck.MinWallMm;
+        if (atSizeMm > 0)
+            (input, repaired) = (SizeCorrection.Scaled(input, atSizeMm / extent), SizeCorrection.Scaled(repaired, atSizeMm / extent));
+        else
+            wall *= extent / asIs.SizeMm;
+        var sw = Stopwatch.StartNew();
+        DMesh3? thick = Thicken(repaired, wall, () => sw.Elapsed.TotalSeconds > BudgetSeconds);
+        if (thick == null) return (false, "not_resolved");
+        PrintableCheck.Result r = PrintableCheck.Judge(input, thick);
+        return (r.Printable, r.Reason);
+    }
+
+    /// <summary>A thickened copy of a clean solid, clean again, or null if nothing was thin or the grown walls could not be resolved.</summary>
+    public static DMesh3? Thicken(DMesh3 solid, double wall, Func<bool> cancel)
+    {
+        DMesh3 mesh = new(solid);
+        bool moved = false;
+        for (int round = 0; round < Rounds && !cancel(); round++)
+        {
+            if (PrintableCheck.Thickness(mesh, [wall]).Shares[0] <= PrintableCheck.MaxThinArea) break;
+            DMesh3 grown = Grow(mesh, wall * Aim);
+            if (!Oracles.MeshCleanlinessOracle.Check(grown).Clean)
+            {
+                // walls that grew into each other: the repair unites them
+                RepairResult repaired = RepairPipeline.Repair(grown, cancel);
+                if (repaired.Mesh == null || !Oracles.MeshCleanlinessOracle.Check(repaired.Mesh).Clean) return null;
+                grown = repaired.Mesh;
+            }
+            mesh = grown;
+            moved = true;
+        }
+        return moved ? mesh : null;
+    }
+
+    private static DMesh3 Grow(DMesh3 mesh, double wall)
+    {
+        var tree = new DMeshAABBTree3(mesh, true);
+        var missing = new double[mesh.MaxTriangleID];   // half of it is the way of the face
+        gParallel.ForEach(mesh.TriangleIndices(), t => missing[t] = Missing(mesh, tree, t, wall));
+        var grown = new DMesh3(mesh);
+        foreach (int v in mesh.VertexIndices())
+        {
+            // least squares of n . x = missing / 2 over the faces, weighted by angle; the small diagonal keeps x short where the faces leave it free
+            double xx = 1e-4, xy = 0, xz = 0, yy = 1e-4, yz = 0, zz = 1e-4, most = 0;
+            Vector3d rhs = Vector3d.Zero;
+            foreach (int t in mesh.VtxTrianglesItr(v))
+            {
+                Vector3d n = mesh.GetTriNormal(t);
+                double way = 0.5 * missing[t], w = Angle(mesh, t, v);
+                most = Math.Max(most, way);
+                xx += w * n.x * n.x; xy += w * n.x * n.y; xz += w * n.x * n.z; yy += w * n.y * n.y; yz += w * n.y * n.z; zz += w * n.z * n.z;
+                rhs += w * way * n;
+            }
+            if (most == 0) continue;
+            Vector3d x = new Matrix3d(xx, xy, xz, xy, yy, yz, xz, yz, zz).Inverse() * rhs;
+            if (x.Length > 2 * most) x *= 2 * most / x.Length;   // the tip of a needle
+            grown.SetVertex(v, mesh.GetVertex(v) + x);
+        }
+        return grown;
+    }
+
+    private static double Angle(DMesh3 mesh, int t, int v)
+    {
+        Index3i tv = mesh.GetTriangle(t);
+        int i = tv.a == v ? 0 : tv.b == v ? 1 : 2;
+        Vector3d p = mesh.GetVertex(v);
+        return Vector3d.AngleR((mesh.GetVertex(tv[(i + 1) % 3]) - p).Normalized, (mesh.GetVertex(tv[(i + 2) % 3]) - p).Normalized);
+    }
+
+    // the mean over four samples of the material that is missing behind the face
+    private static double Missing(DMesh3 mesh, DMeshAABBTree3 tree, int t, double wall)
+    {
+        Vector3d n = mesh.GetTriNormal(t);
+        if (!(n.LengthSquared > 0.5)) return 0;
+        Vector3d a = mesh.GetTriVertex(t, 0), b = mesh.GetTriVertex(t, 1), c = mesh.GetTriVertex(t, 2), m = (a + b + c) / 3;
+        double sum = 0;
+        foreach (Vector3d p in new[] { m, 0.7 * a + 0.3 * m, 0.7 * b + 0.3 * m, 0.7 * c + 0.3 * m })
+            sum += Math.Max(0, wall - PrintableCheck.MaterialBehind(mesh, tree, p, n, wall, wall));
+        return sum / 4;
+    }
+}
