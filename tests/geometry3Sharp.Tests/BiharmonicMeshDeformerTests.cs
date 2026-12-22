@@ -515,9 +515,24 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(BitConverter.DoubleToInt64Bits(a.y), BitConverter.DoubleToInt64Bits(b.y));
                 Assert.Equal(BitConverter.DoubleToInt64Bits(a.z), BitConverter.DoubleToInt64Bits(b.z));
             }
-            // a limit the caller chose is not raised
+            Assert.Equal(0, result.RequiredMatrixContributions);
+            // a limit the caller chose is not raised, and the refusal says what would admit the input
             scaled.Options.MaxMatrixContributions = 101;
-            Assert.Equal(BiharmonicMeshDeformer.Status.ResourceLimit, scaled.Compute(handles).Status);
+            var refused = scaled.Compute(handles);
+            Assert.Equal(BiharmonicMeshDeformer.Status.ResourceLimit, refused.Status);
+            long required = refused.RequiredMatrixContributions;
+            Assert.True(required > 101);
+            Assert.Equal(300 * required, refused.EstimatedMemoryBytes);
+            var exact = new BiharmonicMeshDeformer(mesh); exact.Options.MaxMatrixContributions = required;
+            Assert.Equal(BiharmonicMeshDeformer.Status.Success, exact.Compute(handles).Status);
+            exact.Options.MaxMatrixContributions = required - 1;
+            Assert.Equal(BiharmonicMeshDeformer.Status.ResourceLimit, exact.Compute(handles).Status);
+            // the scaled bound stops at its ceiling
+            var capped = new BiharmonicMeshDeformer(mesh) { DefaultAssemblyFloor = 100, ScaledAssemblyCeiling = required - 1 };
+            capped.Options.MaxMatrixContributions = 100;
+            Assert.Equal(BiharmonicMeshDeformer.Status.ResourceLimit, capped.Compute(handles).Status);
+            capped.ScaledAssemblyCeiling = required;
+            Assert.Equal(BiharmonicMeshDeformer.Status.Success, capped.Compute(handles).Status);
         }
         [Fact]
         public void ScaledAssemblyLimit_StillBoundsADenseStar()

@@ -1281,6 +1281,29 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // #2787: the assembly bound grows with the input, the sparse-QR limits do not.
+        [Fact]
+        public void SparseQR_Limits_DoNotGrowWithTheAssemblyBound()
+        {
+            const int nx = 35, ny = 4;
+            DMesh3 mesh = BuildInteriorSliverGrid(nx, 25.0, 5e-4, 100.0);
+            var handles = new Dictionary<int, Vector3d>();
+            for (int i = 0; i <= nx; ++i) {
+                int v0 = Vid(ny, i, 0), vN = Vid(ny, i, ny);
+                handles[v0] = mesh.GetVertex(v0);
+                handles[vN] = mesh.GetVertex(vN) + new Vector3d(15.0, -8.0, 20.0);
+            }
+            var reference = new BiharmonicMeshDeformer(mesh);
+            Assert.Equal(BiharmonicMeshDeformer.Status.Success, reference.Compute(handles).Status);
+            Assert.Equal(BiharmonicMeshDeformer.SolvePath.EscalatedSparseQR, reference.LastSolvePath);
+            long cap = (reference.LastQrWork - 1) / BiharmonicMeshDeformer.QrWorkPerContribution;
+            var d = new BiharmonicMeshDeformer(mesh) { DefaultAssemblyFloor = cap };
+            d.Options.MaxMatrixContributions = cap;
+            var result = d.Compute(handles);
+            Assert.Equal(BiharmonicMeshDeformer.Status.ResourceLimit, result.Status);
+            Assert.Equal(0, result.RequiredMatrixContributions);      // (assembly passed: the QR limit refused)
+        }
+
         [Fact]
         public void SparseQR_WorkBudget_FrameInvariance_CholeskyNestedDissection()
         {

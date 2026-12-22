@@ -18,18 +18,27 @@ namespace g3
         const long DefaultMaxMatrixContributions = 10_000_000;
         // A regular vertex (valence 6) adds 28 contributions, so 64 per vertex leaves room for irregular meshes while dense stars stay bounded.
         const long DefaultContributionsPerVertex = 64;
-        // For the tests: the value that counts as "default" and is the least scaled assembly bound.
+        // Nothing after assembly bounds memory or time, so the scaled default stops here (about 535,000 regular vertices, about 4.5 GB peak).
+        const long DefaultAssemblyCeiling = 15_000_000;
+        // Peak bytes per contribution measured on large grids (260 to 290), rounded up.
+        const long EstimatedBytesPerContribution = 300;
+        // For the tests: the value that counts as "default" and is the least and the greatest scaled assembly bound.
         internal long DefaultAssemblyFloor = DefaultMaxMatrixContributions;
+        internal long ScaledAssemblyCeiling = DefaultAssemblyCeiling;
 
         public class Settings {
             /// <summary>Largest accepted stationarity residual of the free rows (see <see cref="ResultInfo.Residual"/>) and tolerance for the fast-path forward-error estimates (floored at 1e-14, or 1e-15 for residual escalation) and escalated solver checks.</summary>
             public double RelativeTolerance = 1e-8;
-            /// <summary>Upper bound on assembled triangular outer-product contributions, before duplicate entries are compressed; also derives the fill and Givens work limits of the escalated sparse-QR fallback. Left at its default (10,000,000), the assembly bound grows with the input to 64 per vertex of <see cref="Mesh"/> when that is more; any other value bounds assembly exactly. The sparse-QR limits always derive from this value alone.</summary>
+            /// <summary>Upper bound on assembled triangular outer-product contributions, before duplicate entries are compressed; also derives the fill and Givens work limits of the escalated sparse-QR fallback. While the value is 10,000,000 (the default, also when set explicitly), the assembly bound is 64 per vertex of <see cref="Mesh"/> when that is more, up to 15,000,000; any other value bounds assembly exactly. The sparse-QR limits always derive from this value alone. Peak memory is roughly 300 bytes per contribution on regular meshes (see <see cref="ResultInfo.EstimatedMemoryBytes"/>).</summary>
             public long MaxMatrixContributions = DefaultMaxMatrixContributions;
         }
 
         public class ResultInfo {
             public Status Status;
+            /// <summary>When the assembly bound refused the input (<see cref="Status.ResourceLimit"/>): the value of <see cref="Settings.MaxMatrixContributions"/> that admits it; 0 otherwise.</summary>
+            public long RequiredMatrixContributions;
+            /// <summary>When the assembly bound refused the input: a rough estimate of the peak memory in bytes that solving it would need; 0 otherwise. Irregular meshes can need more.</summary>
+            public long EstimatedMemoryBytes;
             /// <summary>The deformed copy of the input mesh; null unless <see cref="Status"/> is Success.</summary>
             public DMesh3 Mesh;
             /// <summary>Number of linear solves: 1 for a solved system, 0 when every vertex is a handle.</summary>
@@ -2119,13 +2128,18 @@ namespace g3
             // Every Laplacian row contains at most the vertex and its topological
             // neighbors. Reject excessive assembly before evaluating its weights.
             long contributions = 0, assemblyCap = Options.MaxMatrixContributions;
-            if (assemblyCap == DefaultAssemblyFloor) assemblyCap = Math.Max(assemblyCap, DefaultContributionsPerVertex * n);
+            if (assemblyCap == DefaultAssemblyFloor) assemblyCap = Math.Max(assemblyCap, Math.Min(DefaultContributionsPerVertex * n, ScaledAssemblyCeiling));
             for (int i = 0; i < n; ++i) if (active[i]) {
                 long nf = free[i] >= 0 ? 1 : 0;
                 foreach (int neighbor in Mesh.VtxVerticesItr(ids[i])) if (free[lookup[neighbor]] >= 0) ++nf;
                 long add = nf * (nf + 1) / 2;
-                if (add > assemblyCap - contributions) { result.Status = Status.ResourceLimit; return result; }
                 contributions += add;
+            }
+            if (contributions > assemblyCap) {
+                result.Status = Status.ResourceLimit;
+                result.RequiredMatrixContributions = contributions;
+                result.EstimatedMemoryBytes = contributions * EstimatedBytesPerContribution;
+                return result;
             }
             var rows = new Dictionary<int, double>[n]; var mass = new double[n];
             for (int i = 0; i < n; ++i) rows[i] = new Dictionary<int, double>();
