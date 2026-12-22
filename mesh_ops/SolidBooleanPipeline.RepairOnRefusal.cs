@@ -213,6 +213,9 @@ namespace gs
         // input, unchanged, that are degenerate only next to the larger result (Report.InputDegenerateKept)
         bool residueRetry(Stopwatch total)
         {
+            // (a crossing or a contact that is left blocks in this step too, unless the conflict search may still remove it)
+            if (!conflictLeft && (lastRoundingRemainingIntersections > 0 || lastRoundingRemainingFalseContacts > 0))
+                return false;
             residueRun = true;
             conflictRun = conflictLeft;
             try {
