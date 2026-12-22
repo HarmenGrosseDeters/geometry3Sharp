@@ -241,6 +241,30 @@ namespace geometry3Sharp.Tests
             // the larger part lost, the smaller kept
             Assert.True(MeshRepairMetrics.LosesAPartOrCavity(reading, Solid(Box(3, 0.2))));
             Assert.False(MeshRepairMetrics.LosesAPartOrCavity(Solid(body, Box(3, 0.0005)), Solid(body)), "a speck");
+            Assert.True(MeshRepairMetrics.LosesAPartOrCavity(Solid(body, Box(3, 0.05)), Solid(body)), "a part of a twentieth of the body's size");
+            Assert.True(MeshRepairMetrics.LosesAPartOrCavity(reading, Solid(body, Box(3, 0.14))), "about a third of the part is left");
+            // a slab across its box fills about 2 % of it, so only some 40 of the 2048 samples lie in it
+            double c = System.Math.Sqrt(0.5);
+            DMesh3 slab = new TrivialBox3Generator() { Box = new Box3d(new Vector3d(4, 0, 0), new Vector3d(c, 0, c), Vector3d.AxisY, new Vector3d(-c, 0, c), new Vector3d(1, 1, 0.01)) }.Generate().MakeDMesh();
+            Assert.True(Invariance.Volume(slab) > 0);
+            Assert.True(MeshRepairMetrics.LosesAPartOrCavity(Solid(body, slab), Solid(body)), "a slender slab");
+            // two triangles in the body, facing inward: next to them the winding number of the pair is just below -1/2, which is no cavity (50272 and 1313550)
+            DMesh3 face = Box(0.1, 0.2);
+            DMesh3 sheet = Without(face, face.TriangleIndices().Skip(2).ToArray());
+            var turned = new DMesh3(sheet);
+            turned.ReverseOrientation();
+            Assert.False(MeshRepairMetrics.LosesAPartOrCavity(Solid(body, sheet), Solid(body)));
+            Assert.False(MeshRepairMetrics.LosesAPartOrCavity(Solid(body, turned), Solid(body)));
+            Assert.False(MeshRepairMetrics.LosesAPartOrCavity(Solid(Box(3, 1), sheet), Solid(Box(3, 1))), "the same sheet outside");
+            // a flat pyramid without its base, facing inward (winding number at most -0.63 under its tip): still no cavity
+            var tent = new DMesh3();
+            foreach (var q in new[] { new Vector3d(-0.5, -0.5, 0), new Vector3d(0.5, -0.5, 0), new Vector3d(0.5, 0.5, 0), new Vector3d(-0.5, 0.5, 0), new Vector3d(0, 0, 0.15) })
+                tent.AppendVertex(q);
+            for (int k = 0; k < 4; ++k)
+                tent.AppendTriangle((k + 1) % 4, k, 4);
+            Assert.True(Solid(tent).Tree.FastWindingNumber(new Vector3d(0, 0, 0.12)) < -0.5);
+            Assert.False(MeshRepairMetrics.LosesAPartOrCavity(Solid(body, tent), Solid(body)));
+            Assert.False(MeshRepairMetrics.LosesAPartOrCavity(Solid(Box(3, 1), turned), Solid(Box(3, 1))));
         }
 
         [Fact]
@@ -394,6 +418,54 @@ namespace geometry3Sharp.Tests
             Assert.Equal(without.ResultPath, with.ResultPath);
             Assert.Equal(without.ResultReason, with.ResultReason);
             Assert.Equal("", Invariance.Difference(without.Mesh, with.Mesh));
+        }
+
+        static void AppendSoup(DMesh3 to, DMesh3 from)
+        {
+            foreach (int t in from.TriangleIndices())
+                AppendLoose(to, from, t);
+        }
+
+        [Fact]
+        public void AnAcceptedExactResult_ReportsItsOwnResolve()
+        {
+            // the open box and a closed one that crosses it: the exact resolve is refused by the reading, then accepted; a flat sheet in the box has no volume
+            // once it is closed, is dropped before the resolve and reported
+            DMesh3 input = OpenBoxWithDoubledTriangles();
+            AppendSoup(input, Box(1.2, 0.5));
+            int v = input.AppendVertex(new Vector3d(-0.5, -0.5, 0.1));
+            input.AppendVertex(new Vector3d(0.5, -0.5, 0.1));
+            input.AppendVertex(new Vector3d(0.5, 0.5, 0.1));
+            input.AppendVertex(new Vector3d(-0.5, 0.5, 0.1));
+            input.AppendTriangle(v, v + 1, v + 2);
+            input.AppendTriangle(v, v + 2, v + 3);
+            var on = new MeshRobustRepair(new DMesh3(input)) { MeasureResultVolumeIoU = true };
+            Assert.True(on.Apply());
+            Assert.True(on.AcceptedAsGiven);
+            Assert.Equal(MeshRobustRepair.ResultPaths.ExactResolve, on.ResultPath);
+            AssertSolid(on, 8 + 0.7);
+            Assert.Equal("", on.ExactResolveReason);
+            Assert.NotNull(on.ExactResolveRounding);
+            Assert.Equal(1, on.ThinComponentsRemoved);
+            // the IoU with the reading, which is what refused it
+            Assert.InRange(on.ResultVolumeIoU, 0.9, 0.99);
+            Assert.InRange(on.RepairVolumeIoU, 0.99, 1);
+        }
+
+        [Fact]
+        public void InARepairPartByPart_OneAcceptedAsGiven_IsReported()
+        {
+            // two thin plates (MeshRobustRepairClusterRepairTests: refused as a whole, repaired one by one) and the open box
+            DMesh3 box = OpenBoxWithDoubledTriangles();
+            MeshTransforms.Translate(box, new Vector3d(100, 0, 0));
+            DMesh3 input = MeshRobustRepairFarPartSolidifyTests.PlateScene(2);
+            MeshEditor.Append(input, box);
+            foreach (bool on in new[] { true, false }) {
+                var r = new MeshRobustRepair(new DMesh3(input)) { AcceptInputAsGiven = on, ExactResolve = false, SolidifyResolution = 16 };
+                Assert.True(r.Apply(), r.ResultReason);
+                Assert.Equal(3, r.ClusterCount);
+                Assert.Equal(on, r.AcceptedAsGiven);
+            }
         }
 
         [Fact]
