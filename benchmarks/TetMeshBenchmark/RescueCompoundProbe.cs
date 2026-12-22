@@ -53,7 +53,7 @@ static class RescueCompoundProbe
     {
         MeshTetrahedralization Run(int cp)
         {
-            var tm = new MeshTetrahedralization(mesh) {
+            var tm = new MeshTetrahedralization(mesh) { MaxVolumeError = 0,
                 RelativeAlpha = ra,
                 RelativeOffset = ro,
                 SliverDihedralDegrees = floorDeg,

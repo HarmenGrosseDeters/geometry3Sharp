@@ -20,7 +20,7 @@ namespace geometry3Sharp.Tests
             public readonly DMesh3 StageOneSurface;
             public BoundaryMovesFixture()
             {
-                MovesOnly = new MeshTetrahedralization(Input("torus thin")) { SplitEdges = false, ContractEdges = false };
+                MovesOnly = new MeshTetrahedralization(Input("torus thin")) { MaxVolumeError = 0, SplitEdges = false, ContractEdges = false };
                 Assert.True(MovesOnly.Compute());
                 StageOneSurface = StageOne(MovesOnly);
             }
@@ -100,7 +100,7 @@ namespace geometry3Sharp.Tests
         // so the same surface stage 2 started from)
         internal static DMesh3 StageOne(MeshTetrahedralization tm)
         {
-            var s1 = new MeshTetrahedralization(tm.Mesh) { RelativeAlpha = tm.RelativeAlpha, RelativeOffset = tm.RelativeOffset,
+            var s1 = new MeshTetrahedralization(tm.Mesh) { MaxVolumeError = 0, RelativeAlpha = tm.RelativeAlpha, RelativeOffset = tm.RelativeOffset,
                 MaxRadiusEdgeRatio = tm.MaxRadiusEdgeRatio, MaxCircumradius = tm.MaxCircumradius, SliverDihedralDegrees = tm.SliverDihedralDegrees,
                 SurfaceMinAngleDegrees = tm.SurfaceMinAngleDegrees, PeelBoundarySlivers = tm.PeelBoundarySlivers, MinFeatureFactor = tm.MinFeatureFactor,
                 MaxSteinerPoints = tm.MaxSteinerPoints, MaxSurfaceDeviation = tm.MaxSurfaceDeviation, LocalAlphaPasses = tm.LocalAlphaPasses, CreaseAngleDegrees = tm.CreaseAngleDegrees,
@@ -123,8 +123,8 @@ namespace geometry3Sharp.Tests
         [MemberData(nameof(Inputs))]
         public void Improved_KeepsTheInvariants_AndRaisesTheWorstAngle(string name)
         {
-            var plain = new MeshTetrahedralization(Input(name)) { Improve = false }; Assert.True(plain.Compute());
-            var tm = new MeshTetrahedralization(Input(name)); Assert.True(tm.Compute(), tm.Status.ToString());
+            var plain = new MeshTetrahedralization(Input(name)) { MaxVolumeError = 0, Improve = false }; Assert.True(plain.Compute());
+            var tm = new MeshTetrahedralization(Input(name)) { MaxVolumeError = 0 }; Assert.True(tm.Compute(), tm.Status.ToString());
             Invariants(tm, plain.Result.ToSurfaceMesh());
             double before = TetMeshQuality.Measure(plain.Result).MinDihedral.Worst, after = TetMeshQuality.Measure(tm.Result).MinDihedral.Worst;
             Assert.True(after > before || before >= 10 && after >= before, after + " vs " + before);
@@ -144,7 +144,7 @@ namespace geometry3Sharp.Tests
             Assert.True(tm.Counts["improve_boundary_moves"] > 50 && tm.Counts["improve_boundary_refused_input"] >= 2,
                 tm.Counts["improve_boundary_moves"] + " / " + tm.Counts["improve_boundary_refused_input"]);
             Invariants(tm, boundaryMoves.StageOneSurface);
-            var fixedBoundary = new MeshTetrahedralization(Input("torus thin")) { BoundarySlideFactor = 0, SplitEdges = false, ContractEdges = false };
+            var fixedBoundary = new MeshTetrahedralization(Input("torus thin")) { MaxVolumeError = 0, BoundarySlideFactor = 0, SplitEdges = false, ContractEdges = false };
             Assert.True(fixedBoundary.Compute());
             Assert.Equal(0, fixedBoundary.Counts["improve_boundary_moves"]);
             Assert.True(TetMeshQuality.Measure(tm.Result).MinDihedral.Worst > TetMeshQuality.Measure(fixedBoundary.Result).MinDihedral.Worst);
@@ -154,7 +154,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void BoundaryMoves_TangentOnly_ChangesMovesAndKeepsInvariants()
         {
-            var tangent = new MeshTetrahedralization(Input("torus thin")) { BoundaryMovesTangentOnly = true, SplitEdges = false, ContractEdges = false };
+            var tangent = new MeshTetrahedralization(Input("torus thin")) { MaxVolumeError = 0, BoundaryMovesTangentOnly = true, SplitEdges = false, ContractEdges = false };
             Assert.True(tangent.Compute());
             Invariants(tangent, boundaryMoves.StageOneSurface);
             Assert.NotEqual(boundaryMoves.MovesOnly.Result.Vertices, tangent.Result.Vertices);   // the switch changes the moves
@@ -185,10 +185,10 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void ReuseAndRepeatedRuns_GiveTheSameTets()
         {
-            var a = new MeshTetrahedralization(Input("torus thin")); Assert.True(a.Compute());
+            var a = new MeshTetrahedralization(Input("torus thin")) { MaxVolumeError = 0 }; Assert.True(a.Compute());
             TetMesh3 r1 = a.Result;
             Assert.True(a.Compute());
-            var b = new MeshTetrahedralization(Input("torus thin")); Assert.True(b.Compute());
+            var b = new MeshTetrahedralization(Input("torus thin")) { MaxVolumeError = 0 }; Assert.True(b.Compute());
             Assert.True(a.Counts["improve_insertions"] > 0);            // the splits (section 16) are part of what must repeat
             foreach (TetMesh3 r in new[] { a.Result, b.Result }) {
                 Assert.Equal(r1.Vertices, r.Vertices); Assert.Equal(r1.Tets, r.Tets); Assert.Equal(r1.BoundaryTriangles, r.BoundaryTriangles);
@@ -201,8 +201,8 @@ namespace geometry3Sharp.Tests
         {
             Similarity s = Similarity.ByName(simName);
             DMesh3 input = Torus(48, 12, 1, 0.15);
-            var a = new MeshTetrahedralization(input) { RelativeAlpha = 12, RelativeOffset = 200 }; Assert.True(a.Compute());
-            var b = new MeshTetrahedralization(Invariance.Transformed(input, s)) { RelativeAlpha = 12, RelativeOffset = 200 }; Assert.True(b.Compute());
+            var a = new MeshTetrahedralization(input) { MaxVolumeError = 0, RelativeAlpha = 12, RelativeOffset = 200 }; Assert.True(a.Compute());
+            var b = new MeshTetrahedralization(Invariance.Transformed(input, s)) { MaxVolumeError = 0, RelativeAlpha = 12, RelativeOffset = 200 }; Assert.True(b.Compute());
             Invariants(b);
             Assert.True(a.Counts["improve_edge_removals"] > 0 && a.Counts["improve_boundary_moves"] > 0,
                 a.Counts["improve_edge_removals"] + " / " + a.Counts["improve_smooth_moves"] + " / " + a.Counts["improve_boundary_moves"]);   // stage 2 does work here
@@ -347,7 +347,7 @@ namespace geometry3Sharp.Tests
         {
             // random moves of boundary vertices of a refined sphere (input far away): the improver's grid-based exact test must
             // say "allowed" exactly when the moved boundary has no self-intersection (brute force over all boundary pairs)
-            var tm = new MeshTetrahedralization(Sphere(1, 6)) { Improve = false, RelativeAlpha = 6, RelativeOffset = 60 };
+            var tm = new MeshTetrahedralization(Sphere(1, 6)) { MaxVolumeError = 0, Improve = false, RelativeAlpha = 6, RelativeOffset = 60 };
             Assert.True(tm.Compute());
             TetMesh3 t = tm.Result;
             var far = new DMesh3(); far.AppendVertex(new Vector3d(50, 50, 50)); far.AppendVertex(new Vector3d(51, 50, 50)); far.AppendVertex(new Vector3d(50, 51, 50));
@@ -381,7 +381,7 @@ namespace geometry3Sharp.Tests
         {
             // the improver itself, many passes, a small cap: no boundary vertex ever gets farther than the cap from its first
             // position (a per-move cap would let repeated moves add up)
-            var tm = new MeshTetrahedralization(Input("torus thin")) { Improve = false };
+            var tm = new MeshTetrahedralization(Input("torus thin")) { MaxVolumeError = 0, Improve = false };
             Assert.True(tm.Compute());
             double cap = 0.05 * tm.UsedOffset;
             var imp = new TetMeshImprover(tm.Result) { InputTree = new DMeshAABBTree3(tm.Mesh, true), BoundarySlideLimit = cap, MaxPasses = 30 };

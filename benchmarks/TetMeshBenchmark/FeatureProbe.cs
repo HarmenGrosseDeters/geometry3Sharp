@@ -255,7 +255,7 @@ static class FeatureProbe
             DMesh3 input = kv.Value;
             var samples = CreaseSamples(input, 30);
             var sw = Stopwatch.StartNew();
-            var tm = new MeshTetrahedralization(input) { RelativeAlpha = ra, RelativeOffset = ro };
+            var tm = new MeshTetrahedralization(input) { MaxVolumeError = 0, RelativeAlpha = ra, RelativeOffset = ro };
             tm.Compute();
             double tR = sw.Elapsed.TotalSeconds;
             double offset = tm.UsedOffset;
@@ -292,7 +292,7 @@ static class FeatureProbe
             // the library path: MeshTetrahedralization with CreaseAngleDegrees = 30
             {
                 sw.Restart();
-                var tf = new MeshTetrahedralization(input) { RelativeAlpha = ra, RelativeOffset = ro, CreaseAngleDegrees = 30 };
+                var tf = new MeshTetrahedralization(input) { MaxVolumeError = 0, RelativeAlpha = ra, RelativeOffset = ro, CreaseAngleDegrees = 30 };
                 tf.Compute();
                 double tt = sw.Elapsed.TotalSeconds;
                 if (tf.Result == null) Console.WriteLine(kv.Key + ",S1-F tets," + tf.Status);
@@ -305,7 +305,7 @@ static class FeatureProbe
             }
             // the slide's effect: the same without the boundary slide (BoundarySlideFactor 0)
             {
-                var tn = new MeshTetrahedralization(input) { RelativeAlpha = ra, RelativeOffset = ro, CreaseAngleDegrees = 30, BoundarySlideFactor = 0 };
+                var tn = new MeshTetrahedralization(input) { MaxVolumeError = 0, RelativeAlpha = ra, RelativeOffset = ro, CreaseAngleDegrees = 30, BoundarySlideFactor = 0 };
                 tn.Compute();
                 if (tn.Result != null) Console.WriteLine(string.Join(",", kv.Key, "S1-F noslide", tn.Status, tn.Result.Tets.Count, "", Dev(tn.Result.ToSurfaceMesh(), samples, offset), Dihedrals(tn.Result).min.ToString("G4", Inv)));
             }
@@ -325,7 +325,7 @@ static class FeatureProbe
             double offset = 0;
             foreach (double crease in new[] { 0.0, 30.0 }) {
                 var sw = Stopwatch.StartNew();
-                var tm = new MeshTetrahedralization(input) { RelativeAlpha = ra, RelativeOffset = ro, CreaseAngleDegrees = crease };
+                var tm = new MeshTetrahedralization(input) { MaxVolumeError = 0, RelativeAlpha = ra, RelativeOffset = ro, CreaseAngleDegrees = crease };
                 tm.Compute();
                 double t = sw.Elapsed.TotalSeconds;
                 string mode = crease > 0 ? "S1-F" : "S1-R";

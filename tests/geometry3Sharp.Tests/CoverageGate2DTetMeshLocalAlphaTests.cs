@@ -23,7 +23,7 @@ namespace geometry3Sharp.Tests
         {
             // alpha = diag / 40 and offset = diag / 60: 3 offsets = diag / 20 > alpha, so the smallest local alpha (not below 3 offsets) is not below the uniform one
             DMesh3 input = Box();
-            var tm = new MeshTetrahedralization(input) { RelativeAlpha = 40, RelativeOffset = 60, MaxSurfaceDeviation = input.CachedBounds.DiagonalLength / 150 };
+            var tm = new MeshTetrahedralization(input) { MaxVolumeError = 0, RelativeAlpha = 40, RelativeOffset = 60, MaxSurfaceDeviation = input.CachedBounds.DiagonalLength / 150 };
             Assert.True(tm.Compute(), tm.Status.ToString());
             Assert.Equal(MeshTetrahedralization.TetStatus.Success, tm.Status);
             Assert.True(3 * tm.UsedOffset >= tm.UsedAlpha);
@@ -43,7 +43,7 @@ namespace geometry3Sharp.Tests
             // the comb at alpha diag / 20, deviation diag / 100, a 20 degree dihedral target one improve pass cannot reach: the first run's smallest dihedral
             // angle is 8.3 degrees, the run with half the gradation slope gives 9.7 (measured): the second run is kept
             DMesh3 input = TetMeshLocalAlphaTests.Comb();
-            var tm = new MeshTetrahedralization(input) { RelativeAlpha = 20, MaxSurfaceDeviation = input.CachedBounds.DiagonalLength / 100, SliverDihedralDegrees = 20, ImprovePasses = 1, RescuePasses = 0 };
+            var tm = new MeshTetrahedralization(input) { MaxVolumeError = 0, RelativeAlpha = 20, MaxSurfaceDeviation = input.CachedBounds.DiagonalLength / 100, SliverDihedralDegrees = 20, ImprovePasses = 1, RescuePasses = 0 };
             Assert.True(tm.Compute(), tm.Status.ToString());
             Assert.Equal(MeshTetrahedralization.TetStatus.Success, tm.Status);
             Assert.Equal(1, tm.Counts["local_alpha_retry"]);

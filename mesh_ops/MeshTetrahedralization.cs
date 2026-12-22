@@ -38,8 +38,8 @@ namespace gs
     /// filled; such an input is refused with TetStatus.CavityInput (Error names the components) unless FillEnclosedCavities is true. Meshing the
     /// cavity as a hole is a roadmap item (docs/roadmap/alpha-wrap-and-repair.md).
     ///
-    /// Success says that the tets are valid, not how close they are to the input: Fidelity gives the volume drift and the distances of a result, and
-    /// MaxVolumeError sets a limit (#2964).
+    /// Success says that the tets are valid and, by default, that their volume is within 5 % of the input's: Fidelity gives the volume drift and the distances of a result, and
+    /// MaxVolumeError, MaxRelativeDistance and RequireSameTopology set limits (#2964).
     ///
     /// Deterministic (bit-identical across MaxThreads); relative parameters only, so scaling the input by 2^k gives the scaled result bit for bit.
     /// </summary>
@@ -322,21 +322,31 @@ namespace gs
             /// outside its coordinate range). A cancel (CancelF) during the check gives Cancelled. Meshing the cavity as a hole is a roadmap item
             /// </summary>
             CavityInput = 4,
-            /// <summary> Result is a valid mesh but does not follow the input: it is above MaxVolumeError (Error and Fidelity give the numbers). Only with that limit </summary>
+            /// <summary> Result is a valid mesh but does not follow the input: it is above MaxVolumeError or MaxRelativeDistance, or misses RequireSameTopology (Error and Fidelity say which). Only with one of them </summary>
             InputNotFollowed = 5
         }
 
         /// <summary>
-        /// the largest volume error of a Success as a fraction of the input's volume (0.05 = 5 %); 0, a negative value, NaN or infinity = no limit (the default:
-        /// Success says nothing about the distance to the input, #2964). The tets fill the alpha wrap, which fills everything narrower than alpha and adds an offset on
+        /// the largest volume error of a Success as a fraction of the input's volume (default 0.05 = 5 %, owner 2026-12-22, #2964); 0, a negative value, NaN or infinity = no limit
+        /// (the first try as it is, and Success then says nothing about the input). The tets fill the alpha wrap, which fills everything narrower than alpha and adds an offset on
         /// every side: at the default alpha most CAD parts are above 5 %. Above the limit Compute() tries again with a finer wrap (FidelityRetries) and, if no
         /// try is below it, returns false with InputNotFollowed and the try with the smallest error in Result. The error is TetMeshFidelity.VolumeError.
         /// </summary>
-        public double MaxVolumeError = 0;
+        public double MaxVolumeError = 0.05;
         /// <summary>
-        /// the finer tries if the result is above MaxVolumeError, 0 to 2 (default 2): RelativeAlpha times 2.5 and RelativeOffset times 4, then times 5 and 25/3 (from the
+        /// the largest distance between the surfaces of a Success over the input's bounding box diagonal (0.02 = 2 %), at the vertices of both (TetMeshFidelity.SurfaceDistance); 0, a
+        /// negative value, NaN or infinity = no limit (the default). It sees a filled pocket or hole that is too small for MaxVolumeError. Finer tries and status as there
+        /// </summary>
+        public double MaxRelativeDistance = 0;
+        /// <summary>
+        /// a Success has the through holes and the separate parts of the input (TetMeshFidelity.Topology is not Different; default false: not checked). An input where that cannot be
+        /// compared passes. Finer tries and status as for MaxVolumeError
+        /// </summary>
+        public bool RequireSameTopology = false;
+        /// <summary>
+        /// the finer tries if the result misses MaxVolumeError, MaxRelativeDistance or RequireSameTopology, 0 to 2 (default 2): RelativeAlpha times 2.5 and RelativeOffset times 4, then times 5 and 25/3 (from the
         /// defaults 100 / 2400 and 200 / 5000), about 6 and 23 times the tets. Counts["fidelity_retries"] says how many ran; the options themselves are not changed.
-        /// Not used with TargetTetCount (which sets the size itself)
+        /// Not used with TargetTetCount (which sets the size itself) or for an input that encloses next to nothing (a sheet)
         /// </summary>
         public int FidelityRetries = 2;
 
@@ -552,20 +562,42 @@ namespace gs
             bool ok = ComputeCanonical();
             if (Result != null && Mesh != null)
                 Fidelity = TetMeshFidelity.Measure(Result, Mesh);
-            if (Fidelity == null || !(MaxVolumeError > 0) || double.IsInfinity(MaxVolumeError))
+            if (Fidelity == null || Mesh.TriangleCount == 0 || !(LimitOn(MaxVolumeError) || LimitOn(MaxRelativeDistance) || RequireSameTopology))
                 return ok;
-            Fidelity.MeasureVolumeError(Result, Mesh);
-            return ok && FollowInput();        // (PointLimitReached keeps its status; Fidelity.VolumeError is there)
+            Judge();
+            return ok && FollowInput();        // (PointLimitReached keeps its status; Fidelity has the numbers)
+        }
+        // (cavities that are to be filled are no error)
+        void Judge()
+        {
+            List<(int[] Cavity, int[] Encloser)> cavities = FillEnclosedCavities ? MeshPostRepairCleanup.FindEnclosedCavities(Mesh) : null;
+            if (cavities == null || cavities.Count == 0) { Fidelity.Judge(Result, Mesh); return; }
+            var filled = new HashSet<int>(); foreach (var c in cavities) filled.UnionWith(c.Cavity);
+            Fidelity.JudgeAgainst(Result, new DSubmesh3(Mesh, Mesh.TriangleIndices().Where(t => !filled.Contains(t)).ToArray()).SubMesh);
+        }
+        static bool LimitOn(double limit) { return limit > 0 && !double.IsInfinity(limit); }
+
+        // what the result misses of the limits, in words
+        List<string> Misses(TetMeshFidelity f)
+        {
+            string percent(double x) { return (100 * x).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + " %"; }
+            var misses = new List<string>(); double diagonal = Mesh.GetBounds().DiagonalLength;
+            if (LimitOn(MaxVolumeError) && !(f.VolumeError <= MaxVolumeError)) misses.Add("the volume is off by " + percent(f.VolumeError) + " (MaxVolumeError = " + percent(MaxVolumeError) + ")");
+            if (LimitOn(MaxRelativeDistance) && !(f.SurfaceDistance <= MaxRelativeDistance * diagonal))
+                misses.Add("the surfaces are up to " + percent(f.SurfaceDistance / diagonal) + " of the diagonal apart (MaxRelativeDistance = " + percent(MaxRelativeDistance) + ")");
+            if (RequireSameTopology && f.Topology == TetMeshFidelity.TopologyResult.Different) misses.Add("a hole of the input is filled or parts are joined (RequireSameTopology)");
+            return misses;
         }
 
-        // MaxVolumeError on a result with Success: measured, finer tries, the status
+        // the limits on a result with Success: finer tries, the status
         bool FollowInput()
         {
             double alpha = RelativeAlpha, offset = RelativeOffset;
-            int tries = TargetTetCount > 0 ? 0 : Math.Min(2, FidelityRetries), ran = 0;
-            var best = new Attempt(this);
+            // (an input that encloses nothing, eg a sheet, has no volume a finer wrap could match)
+            int tries = TargetTetCount > 0 || Fidelity.ExcessVolume > 50 ? 0 : Math.Min(2, FidelityRetries), ran = 0;
+            var best = new Attempt(this); List<string> misses = Misses(Fidelity);
             try {
-                while (!(best.Fidelity.VolumeError <= MaxVolumeError) && ran < tries) {
+                while (misses.Count > 0 && ran < tries) {
                     ++ran;
                     RelativeAlpha = alpha * (ran == 1 ? 2.5 : 5); RelativeOffset = offset * (ran == 1 ? 4 : 25.0 / 3);
                     Fidelity = null;
@@ -573,17 +605,18 @@ namespace gs
                     if (Status == TetStatus.Cancelled) { Result = null; Targets = null; return false; }
                     if (!ok || Result == null) continue;                // (the finer wrap or refinement did not finish: the results before count)
                     Fidelity = TetMeshFidelity.Measure(Result, Mesh);
-                    Fidelity.MeasureVolumeError(Result, Mesh);
-                    if (Fidelity.VolumeError < best.Fidelity.VolumeError || double.IsNaN(best.Fidelity.VolumeError)) best = new Attempt(this);
+                    Judge();
+                    List<string> now = Misses(Fidelity);
+                    // the best try misses the fewest limits, then has the smallest volume error; the first of equals (fewer tets)
+                    if (now.Count < misses.Count || (now.Count == misses.Count && Fidelity.VolumeError < best.Fidelity.VolumeError)) { best = new Attempt(this); misses = now; }
                 }
             }
             finally { RelativeAlpha = alpha; RelativeOffset = offset; }
             best.Restore(this);
             if (ran > 0) Counts["fidelity_retries"] = ran;
-            if (Fidelity.VolumeError <= MaxVolumeError) return true;
+            if (misses.Count == 0) return true;
             Status = TetStatus.InputNotFollowed;
-            Error = "the volume of the tets is off by " + (100 * Fidelity.VolumeError).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + " % of the input's, more than MaxVolumeError = "
-                + (100 * MaxVolumeError).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + " %: the wrap is too coarse for the input (RelativeAlpha, RelativeOffset)";
+            Error = "the tets do not follow the input: " + string.Join("; ", misses) + "; a finer wrap (RelativeAlpha, RelativeOffset) follows it more closely";
             return false;
         }
 

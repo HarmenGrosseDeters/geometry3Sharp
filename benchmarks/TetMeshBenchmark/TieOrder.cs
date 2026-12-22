@@ -71,7 +71,7 @@ static class TieOrder
 
     public static MeshTetrahedralization Stage1(DMesh3 input, double alpha, double offset, double floor)
     {
-        var tm = new MeshTetrahedralization(input) { RelativeAlpha = alpha, RelativeOffset = offset, SliverDihedralDegrees = floor, Improve = false };
+        var tm = new MeshTetrahedralization(input) { MaxVolumeError = 0, RelativeAlpha = alpha, RelativeOffset = offset, SliverDihedralDegrees = floor, Improve = false };
         tm.Compute();
         return tm;
     }
@@ -213,7 +213,7 @@ static class TieOrder
             var tm = Stage1(kv.Value, alpha, 600, floor);
             expect(tm.Result != null, kv.Key + ": stage 1 has a result");
             if (tm.Result == null) continue;
-            var lib = new MeshTetrahedralization(kv.Value) { RelativeAlpha = alpha, RelativeOffset = 600, SliverDihedralDegrees = floor };
+            var lib = new MeshTetrahedralization(kv.Value) { MaxVolumeError = 0, RelativeAlpha = alpha, RelativeOffset = 600, SliverDihedralDegrees = floor };
             lib.Compute();
             Outcome o0 = Improve(tm, kv.Value, floor, 0, true);
             expect(lib.Result != null && Digest(lib.Result) == Digest(o0.Result), kv.Key + ": order 0 is the library's result bit for bit");

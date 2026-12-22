@@ -34,7 +34,7 @@ static class MaxDihedralSample
     static IEnumerable<string> Rows(string name, DMesh3 input, double alpha, double floor, double G)
     {
         var sw0 = Stopwatch.StartNew();
-        var tm = new MeshTetrahedralization(input) { RelativeAlpha = alpha, RelativeOffset = 600, SliverDihedralDegrees = floor, Improve = false };
+        var tm = new MeshTetrahedralization(input) { MaxVolumeError = 0, RelativeAlpha = alpha, RelativeOffset = 600, SliverDihedralDegrees = floor, Improve = false };
         tm.Compute();
         double stage1 = sw0.Elapsed.TotalSeconds;
         foreach (string cfg in (Environment.GetEnvironmentVariable("G3_CFGS") ?? "master,p4,p4g,p4s").Split(',')) {

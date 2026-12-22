@@ -566,4 +566,4 @@ dotnet run -c Release --project benchmarks/TetMeshBenchmark -- honest <mesh|slab
 ```
 
 One row: id, status, input triangles, closed, thickness (2 V / A over the diagonal), tets, seconds, seconds of `TetMeshFidelity.Measure`, volume drift, estimate by area times distance
-(dropped: up to 2.3 times too small), excess volume by winding number samples, its seconds, the vertex distances over the diagonal, input components. Numbers: issue 2964.
+(dropped: up to 2.3 times too small), excess volume by winding number samples, its seconds, the vertex distances over the diagonal, input components, then `Judge`: volume error, surface distance over the diagonal, topology, seconds, finer tries (`default` as fourth argument: the library as shipped, else without its limit). Numbers: issue 2964.

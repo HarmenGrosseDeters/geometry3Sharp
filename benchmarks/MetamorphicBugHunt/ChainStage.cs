@@ -149,7 +149,7 @@ namespace MetamorphicBugHunt
         static void Tet(string n, DMesh3 input, double diag)
         {
             string tag = n + " tet";
-            var tet = new MeshTetrahedralization(new DMesh3(input, true));
+            var tet = new MeshTetrahedralization(new DMesh3(input, true)) { MaxVolumeError = 0 };
             bool ok;
             try { ok = Program.Timed(() => tet.Compute(), out long ms); if (ms >= Program.SlowMs) Program.Report(S, tag, "", ms); Program.Info(S, tag, $"{ms} ms"); }
             catch (Exception ex) { Program.Report(S, tag, "threw " + ex.GetType().Name + ": " + ex.Message); return; }

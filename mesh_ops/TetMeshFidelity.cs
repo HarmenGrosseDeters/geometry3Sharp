@@ -1,5 +1,6 @@
 // Distributed under the Boost Software License, Version 1.0. http://www.boost.org/LICENSE_1_0.txt
 using System;
+using System.Collections.Generic;
 using g3;
 
 namespace gs
@@ -23,7 +24,7 @@ namespace gs
         public double VolumeDrift { get; private set; }
         /// <summary>
         /// the volume error for a limit (MeshTetrahedralization.MaxVolumeError), 0.05 for 5 %: |VolumeDrift| where the signed volume is the input's volume (closed,
-        /// consistently oriented, one component), else ExcessVolume. NaN until MeasureVolumeError ran (only with a limit: it can cost a winding number tree)
+        /// consistently oriented, one component), else ExcessVolume. NaN until Judge ran (Compute() calls it with a limit only: it can cost a winding number tree)
         /// </summary>
         public double VolumeError { get; private set; } = double.NaN;
         /// <summary>
@@ -33,6 +34,21 @@ namespace gs
         /// </summary>
         public double ExcessVolume { get; private set; } = double.NaN;
         internal const int VolumeSamples = 4000;
+        /// <summary>
+        /// the distance for a limit (MeshTetrahedralization.MaxRelativeDistance), in the input's units: the larger of the two vertex distances, without input vertices inside the
+        /// solid (a part that lies in another one is not on its surface). NaN until Judge ran
+        /// </summary>
+        public double SurfaceDistance { get; private set; } = double.NaN;
+        public enum TopologyResult
+        {
+            /// <summary> Judge did not run, or the input's solid has no topology to compare: open, not consistently oriented, a vertex or edge used twice, faces that cross, more than 64 parts </summary>
+            NotComparable = 0,
+            Same = 1,
+            /// <summary> the boundary of the tets has another number of shells or another Euler number: a through hole filled, or parts joined (shells inside a part are not counted) </summary>
+            Different = 2
+        }
+        /// <summary> are the through holes and the separate parts of the input still there; set by Judge </summary>
+        public TopologyResult Topology { get; private set; }
 
         /// <summary> the largest distance of a boundary vertex of the tet mesh to the input surface </summary>
         public double MaxBoundaryVertexToInput { get; private set; }
@@ -75,12 +91,80 @@ namespace gs
             return fidelity;
         }
 
-        /// <summary> sets VolumeError, and ExcessVolume where the signed volume does not say it (see there); result and input as given to Measure </summary>
-        internal void MeasureVolumeError(TetMesh3 result, DMesh3 input)
+        /// <summary> sets VolumeError (and ExcessVolume where the signed volume does not say it), SurfaceDistance and Topology; result and input as given to Measure </summary>
+        public void Judge(TetMesh3 result, DMesh3 input)
         {
+            if (result == null) throw new ArgumentNullException(nameof(result));
+            if (input == null) throw new ArgumentNullException(nameof(input));
             var parts = new MeshConnectedComponents(input); parts.FindConnectedT();
-            if (!double.IsNaN(VolumeDrift) && parts.Count == 1) { VolumeError = Math.Abs(VolumeDrift); return; }
-            VolumeError = ExcessVolume = excess_volume(result, input);
+            if (!double.IsNaN(VolumeDrift) && parts.Count == 1) VolumeError = Math.Abs(VolumeDrift);
+            else VolumeError = ExcessVolume = excess_volume(result, input);
+            DMesh3 boundary = result.ToSurfaceMesh();
+            if (input.TriangleCount == 0 || boundary.TriangleCount == 0) return;
+            SurfaceDistance = Math.Max(MaxBoundaryVertexToInput, exposed_distance(input, boundary));
+            Topology = compare_topology(input, parts, boundary);
+        }
+
+        // Judge against another solid than the input (FillEnclosedCavities: the input without its cavities)
+        internal void JudgeAgainst(TetMesh3 result, DMesh3 solid)
+        {
+            TetMeshFidelity f = Measure(result, solid); f.Judge(result, solid);
+            VolumeError = f.VolumeError; ExcessVolume = f.ExcessVolume; SurfaceDistance = f.SurfaceDistance; Topology = f.Topology;
+        }
+
+        // MaxInputVertexToBoundary over the vertices with the outside of the input on one side at least
+        static double exposed_distance(DMesh3 input, DMesh3 boundary)
+        {
+            var to = new DMeshAABBTree3(boundary, autoBuild: true); DMeshAABBTree3 own = null;
+            var far = new List<(double distance, int v)>();
+            foreach (int v in input.VertexIndices()) {
+                if (input.GetVtxTriangleCount(v) == 0) continue;
+                if (to.FindNearestTriangleByClosestPoint(input.GetVertex(v), out double d) == DMesh3.InvalidID) return double.NaN;
+                far.Add((d, v));
+            }
+            far.Sort((x, y) => x.distance != y.distance ? y.distance.CompareTo(x.distance) : x.v.CompareTo(y.v));
+            double step = 1e-4 * input.GetBounds().DiagonalLength;
+            foreach (var (d, v) in far) {
+                Vector3d n = Vector3d.Zero, p = input.GetVertex(v);
+                foreach (int t in input.VtxTrianglesItr(v)) { Index3i i = input.GetTriangle(t); n += (input.GetVertex(i.b) - input.GetVertex(i.a)).Cross(input.GetVertex(i.c) - input.GetVertex(i.a)); }
+                double l = n.Length;
+                if (!(l > 0)) return d;
+                own = own ?? new DMeshAABBTree3(input, autoBuild: true);
+                n *= step / l;
+                if (Math.Abs(own.FastWindingNumber(p + n)) < 0.5 || Math.Abs(own.FastWindingNumber(p - n)) < 0.5) return d;
+            }
+            return 0;
+        }
+
+        const int MaxParts = 64;
+        static TopologyResult compare_topology(DMesh3 input, MeshConnectedComponents parts, DMesh3 boundary)
+        {
+            if (parts.Count > MaxParts || !input.IsClosed() || MeshRepairMetrics.InconsistentlyOrientedEdges(input) != 0) return TopologyResult.NotComparable;
+            foreach (int v in input.VertexIndices()) if (input.GetVtxTriangleCount(v) > 0 && input.IsBowtieVertex(v)) return TopologyResult.NotComparable;
+            var result = new MeshConnectedComponents(boundary); result.FindConnectedT();
+            int shells = 0, euler = 0, got = 0;
+            foreach (MeshConnectedComponents.Component c in result) got += euler_number(boundary, c.Indices);
+            var part = new int[parts.Count];
+            for (int i = 0; i < parts.Count; ++i) { part[i] = euler_number(input, parts[i].Indices); euler += part[i]; }
+            if (parts.Count == result.Count && euler == got) return TopologyResult.Same;
+            // different counts: right for a solid whose shells cross or lie in each other, so only then these are looked at
+            if (MeshRepairMetrics.HasSelfIntersections(input)) return TopologyResult.NotComparable;
+            euler = 0;
+            var trees = new DMeshAABBTree3[parts.Count];
+            for (int i = 0; i < parts.Count; ++i) trees[i] = new DMeshAABBTree3(new DSubmesh3(input, parts[i].Indices).SubMesh, autoBuild: true);
+            for (int i = 0; i < parts.Count; ++i) {
+                Vector3d p = input.GetVertex(input.GetTriangle(parts[i].Indices[0]).a); bool inside = false;
+                for (int j = 0; j < parts.Count && !inside; ++j) inside = j != i && Math.Abs(trees[j].FastWindingNumber(p)) > 0.5;
+                if (!inside) { ++shells; euler += part[i]; }
+            }
+            return shells == result.Count && euler == got ? TopologyResult.Same : TopologyResult.Different;
+        }
+        // vertices - edges + faces of a closed part
+        static int euler_number(DMesh3 m, int[] triangles)
+        {
+            var v = new HashSet<int>();
+            foreach (int t in triangles) { Index3i i = m.GetTriangle(t); v.Add(i.a); v.Add(i.b); v.Add(i.c); }
+            return v.Count - triangles.Length / 2;       // (3 edges for every 2 triangles)
         }
 
         static double volume6(TetMesh3 m, Index4i t)

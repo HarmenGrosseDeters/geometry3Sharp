@@ -34,7 +34,7 @@ namespace geometry3Sharp.Tests
             lock (stage1) {
                 if (stage1.TryGetValue((name, scale), out var hit)) return hit;
                 DMesh3 input = Scaled(TetMeshingStage2Tests.Input(name), scale);
-                var tm = new MeshTetrahedralization(input) { RelativeAlpha = 20, RelativeOffset = 600, SliverDihedralDegrees = 30, Improve = false };
+                var tm = new MeshTetrahedralization(input) { MaxVolumeError = 0, RelativeAlpha = 20, RelativeOffset = 600, SliverDihedralDegrees = 30, Improve = false };
                 tm.Compute();                     // the status is PointLimitReached at this floor (stage 1 stops at its point limit); the mesh is there
                 Assert.NotNull(tm.Result);
                 return stage1[(name, scale)] = (input, tm);
@@ -70,7 +70,7 @@ namespace geometry3Sharp.Tests
                     Add(name, 1, 0, true); Add(name, 1, 0, false); Add(name, 1, 2, false); Add(name, 1, 3, false);
                 }
                 Add("cylinder", 1.0 / 1024, 2, false); Add("cylinder", 1024.0, 2, false);
-                Pipeline = new MeshTetrahedralization(TetMeshingStage2Tests.Input("cylinder")) {
+                Pipeline = new MeshTetrahedralization(TetMeshingStage2Tests.Input("cylinder")) { MaxVolumeError = 0,
                     RelativeAlpha = 20, RelativeOffset = 600, SliverDihedralDegrees = 30, ImprovePasses = 20, RescuePasses = 10, StallStopPasses = 2 };
                 Pipeline.Compute();
                 PipelineFirst = Pipeline.Result;
@@ -195,7 +195,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void MeshTetrahedralization_StallStopPasses_IsOffByDefault_PassedOn_AndReusable()
         {
-            Assert.Equal(0, new MeshTetrahedralization(TetMeshingStage2Tests.Input("cylinder")).StallStopPasses);
+            Assert.Equal(0, new MeshTetrahedralization(TetMeshingStage2Tests.Input("cylinder")) { MaxVolumeError = 0 }.StallStopPasses);
             MeshTetrahedralization tm = runs.Pipeline;      // computed once in the fixture, with StallStopPasses = 2
             Assert.NotNull(runs.PipelineFirst);
             Assert.True(tm.Counts["improve_stall_stop"] >= 1);
