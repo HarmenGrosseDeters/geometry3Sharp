@@ -281,6 +281,31 @@ namespace g3
             }
         }
 
+        /// <summary> true if the closed box meets the whole-step box of some primitive (stops at the first; a NaN in a box meets everything) </summary>
+        public bool MeetsWhole(AxisAlignedBox3d box, double[] q, ref int[] stack)
+        {
+            if (nodeCount == 0)
+                return false;
+            q[0] = box.Min.x; q[1] = box.Min.y; q[2] = box.Min.z; q[3] = box.Max.x; q[4] = box.Max.y; q[5] = box.Max.z;
+            if (stack == null) stack = new int[256];
+            int top = 0;
+            stack[top++] = 0;
+            while (top > 0) {
+                int a = stack[--top];
+                if (overlaps(node, (long)a * Stride, q, 0) == false)
+                    continue;
+                if (nodeLeft[a] < 0) {
+                    for (int pos = nodeStart[a], e = nodeStart[a] + nodeSize[a]; pos < e; ++pos)
+                        if (overlaps(leaf, (long)pos * Stride, q, 0))
+                            return true;
+                } else {
+                    stack[top++] = nodeLeft[a];
+                    stack[top++] = nodeRight[a];
+                }
+            }
+            return false;
+        }
+
         /// <summary>
         /// The work items of SelfPairs: node pairs (a, a) for the pairs within node a, (a, b) for the pairs between nodes
         /// a and b; together they give every reported pair exactly once. Split breadth first until there are at least

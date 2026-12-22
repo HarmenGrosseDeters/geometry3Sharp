@@ -150,7 +150,10 @@ namespace g3 {
         /// </summary>
         public bool RejectInvertingPasses = true;
 
-        /// <summary> status: the number of passes rolled back by RejectInvertingPasses so far </summary>
+        /// <summary>
+        /// status: the number of passes rolled back by RejectInvertingPasses so far. With GuardedRemesh also those undone because a self-intersection was
+        /// left or a part had passed through another one
+        /// </summary>
         public int InvertingPassesRejected = 0;
 
         /// <summary>
@@ -236,7 +239,6 @@ namespace g3 {
         /// GuardedRemesh uses it as a budget.
         /// </summary>
         public long GuardWork { get; private set; }
-        bool countGuardWork;
 
         /// <summary>
         /// Opt-in band (default 0 = off, docs/design/CERTIFIED_REMESHING.md section 10): if positive, every triangle a
