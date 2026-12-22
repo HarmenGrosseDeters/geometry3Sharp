@@ -139,18 +139,20 @@ static class BandProbe
         }
         double cell = h * h * h;
         row[key + "changed"] = Math.Round(changed * cell, 3); row[key + "thin"] = Math.Round(thin * cell, 3); row[key + "unreached"] = Math.Round(unreached * cell, 3);
+        var cache = new Dictionary<int, (double v, HashSet<int> nodes)>(); var clock = System.Diagnostics.Stopwatch.StartNew();
         double open = 0; var list = new List<object>();
         foreach (var kv in groups.OrderByDescending(p => p.Value.n)) {
             // fringe of space that is open anyway: the coarse grid already proves it
             if (b[kv.Value.node] >= alpha + offset) { open += kv.Value.n * cell; continue; }
-            if (list.Count >= 120) { row[key + "rest"] = Math.Round((double)(row.TryGetValue(key + "rest", out object r0) ? r0 : 0.0) + kv.Value.n * cell, 3); continue; }
+            if ((list.Count >= 120 || clock.ElapsedMilliseconds > 200000)) { row[key + "rest"] = Math.Round((double)(row.TryGetValue(key + "rest", out object r0) ? r0 : 0.0) + kv.Value.n * cell, 3); continue; }
             var chain = new List<int>(); for (int c = kv.Value.node; c >= 0; c = parent[c]) chain.Add(c);
             double val = double.MaxValue; var done = new bool[chain.Count];
             for (int it = 0; it < 12; ++it) {
                 int m = -1; for (int i = 0; i < chain.Count; ++i) if (!done[i] && (m < 0 || d[chain[i]] < d[chain[m]])) m = i;
                 if (m < 0 || d[chain[m]] >= val) break;
+                if (cache.TryGetValue(chain[m], out var hit)) { val = Math.Min(val, hit.v); for (int i = 0; i < chain.Count; ++i) if (hit.nodes.Contains(chain[i])) done[i] = true; done[m] = true; continue; }
                 Vector3d P(int c) => o + h * new Vector3d(c % nx, c / nx % ny, c / nx / ny);
-                Vector3d ctr = P(chain[m]); double half = 0.5 * alpha, hf = alpha / 100; int nf = 2 * (int)(half / hf) + 1; Vector3d of = ctr - hf * (nf / 2) * Vector3d.One;
+                Vector3d ctr = P(chain[m]); double half = 0.5 * alpha, hf = alpha / 50; int nf = 2 * (int)(half / hf) + 1; Vector3d of = ctr - hf * (nf / 2) * Vector3d.One;
                 bool In(int c) { Vector3d v = P(c) - ctr; return Math.Max(Math.Abs(v.x), Math.Max(Math.Abs(v.y), Math.Abs(v.z))) <= half - hf; }
                 int s = m, t = m; while (s + 1 < chain.Count && In(chain[s + 1])) s++; while (t > 0 && In(chain[t - 1])) t--;
                 for (int i = t; i <= s; ++i) done[i] = true;
@@ -159,11 +161,12 @@ static class BandProbe
                 // from the best fine node within one step of each end (an end can lie beside the ridge)
                 int S = Best(df, nf, F(chain[s]), (int)Math.Ceiling(h / hf)), T = Best(df, nf, F(chain[t]), (int)Math.Ceiling(h / hf));
                 Widest(df, nf, nf, nf, 0f, new[] { S }, bf, pf, T);
-                val = Math.Min(val, Math.Max(bf[T], d[chain[m]]));
+                double got = Math.Max(bf[T], d[chain[m]]); val = Math.Min(val, got);
+                cache[chain[m]] = (got, new HashSet<int>(chain.GetRange(t, s - t + 1)));
             }
             list.Add(new[] { Math.Round(kv.Value.n * cell, 3), Math.Round(b[kv.Value.node] / alpha, 3), Math.Round(val / alpha, 3), Math.Round(kv.Value.core * cell, 3) });
         }
-        row[key + "open_core"] = Math.Round(openCore * cell, 3); row[key + "open"] = Math.Round(open, 3); row[key + "groups"] = list;   // (volume, coarse and refined width of the way in, in alphas)
+        row[key + "refined"] = cache.Count; row[key + "s"] = clock.ElapsedMilliseconds / 1000; row[key + "open_core"] = Math.Round(openCore * cell, 3); row[key + "open"] = Math.Round(open, 3); row[key + "groups"] = list;   // (volume, coarse and refined width of the way in, in alphas)
     }
 
     // a room with walls of 3 and a square hole of half width w (alpha 10): the known answer is w
