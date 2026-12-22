@@ -476,6 +476,7 @@ static partial class Program
                     var cf = new SmoothedHoleFill(c, new MeshBoundaryLoops(c).Loops[0]) { TargetEdgeLength = meanLoopEdge, ConstrainToHoleInterior = true, mendSlivers = mend };
                     bool cok = cf.Apply();
                     row[ck + "_ok"] = cok; row[ck + "_flat"] = cf.FlatTriangleCount; row[ck + "_attempts"] = cf.AttemptCount;
+                    if (cok) row[ck + "_left"] = WhyProbe.Left(c, cf.FillTriangles, punched);
                     if (cok) row[ck + "_reason"] = MeshRobustRepair.NotCleanReason(c, true);
                 }
             }

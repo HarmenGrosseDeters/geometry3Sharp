@@ -86,4 +86,37 @@ static class WhyProbe
         row[key + "_w_split4"] = Change(s, v0, edge, d3, out _);
         if (s.TriangleCount < 400000) row[key + "_w_split16"] = Change(Split4(s), v0, edge, d3, out _);
     }
+
+    static double Flat(Vector3d a, Vector3d b, Vector3d c)
+    {
+        double l = Math.Max(a.Distance(b), Math.Max(b.Distance(c), c.Distance(a)));
+        return l > 0 ? (b - a).Cross(c - a).Length / (l * l) : 0;
+    }
+
+    // every flat triangle that is left: which edge is the longest one, whose vertex lies on it, and what stands in the way (no coordinates)
+    public static List<string> Left(DMesh3 m, int[] fillTris, DMesh3 punched)
+    {
+        var res = new List<string>(); var fill = new HashSet<int>(fillTris);
+        foreach (int t in fillTris.OrderBy(x => x)) {
+            Index3i v = m.GetTriangle(t);
+            Vector3d[] p = { m.GetVertex(v.a), m.GetVertex(v.b), m.GetVertex(v.c) };
+            double f = Flat(p[0], p[1], p[2]); if (f >= 1e-5) continue;
+            int j = 0; for (int k = 1; k < 3; ++k) if (p[k].Distance(p[(k + 1) % 3]) > p[j].Distance(p[(j + 1) % 3])) j = k;
+            int va = v[j], vc = v[(j + 1) % 3], vb = v[(j + 2) % 3], e = m.GetTriEdge(t, j);
+            Index2i et = m.GetEdgeT(e); int o = et.a == t ? et.b : et.a;
+            bool inner(int x) => m.VtxTrianglesItr(x).All(fill.Contains);
+            double pos = m.GetVertex(va).Distance(m.GetVertex(vb)) / m.GetVertex(va).Distance(m.GetVertex(vc));
+            string s = $"f={f:G2} longest={(o >= 0 && fill.Contains(o) ? "fill" : "input")} b={(inner(vb) ? "inner" : "loop")} a={(inner(va) ? "inner" : "loop")} c={(inner(vc) ? "inner" : "loop")} pos={pos:F2} valb={m.GetVtxEdgeCount(vb)}";
+            if (o >= 0 && fill.Contains(o)) {
+                Index3i ov = m.GetTriangle(o); int vd = ov.a != va && ov.a != vc ? ov.a : ov.b != va && ov.b != vc ? ov.b : ov.c;
+                Vector3d a = m.GetVertex(va), b = m.GetVertex(vb), c = m.GetVertex(vc), d = m.GetVertex(vd);
+                s += $" fd={Flat(a, c, d):G2} f1={Flat(a, d, b):G2} f2={Flat(d, c, b):G2} d={(inner(vd) ? "inner" : "loop")} bd={(m.FindEdge(vb, vd) >= 0 ? (punched.IsVertex(vb) && punched.IsVertex(vd) && punched.FindEdge(vb, vd) >= 0 ? "input" : "fill") : "free")}";
+            } else if (inner(vb)) {
+                var nb = m.VtxVerticesItr(vb).Where(x => x != va && x != vc).ToList(); Vector3d q = Vector3d.Zero; foreach (int x in nb) q += m.GetVertex(x) / nb.Count;
+                s += $" meanoff={Flat(m.GetVertex(va), m.GetVertex(vc), q):G2} flatsAtB={m.VtxTrianglesItr(vb).Count(x => { Index3i y = m.GetTriangle(x); return Flat(m.GetVertex(y.a), m.GetVertex(y.b), m.GetVertex(y.c)) < 1e-6; })}";
+            }
+            res.Add(s);
+        }
+        return res;
+    }
 }
