@@ -271,6 +271,31 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // the moved rim plane is such a join too: here it is the only one, and it adds pieces
+        [Fact]
+        public void PieceLimit_AMovedRimPlaneCounts()
+        {
+            var m = new DMesh3();
+            foreach (Vector3d v in new[] {
+                new Vector3d(-1.995193776188303E-07, 3.1224533205403844E-07, 1.2093674453366916E-06), new Vector3d(0.03902174853036179, 0.03216568718544033, 1.0588742193393565E-07),
+                new Vector3d(0.025544751227991103, 0.008231296062815046, 3.379796671739807E-07), new Vector3d(0.17979384357582043, -0.014001343519969121, 3.1462101973572767E-07),
+                new Vector3d(0.24908319798121514, -0.2086751186139689, -4.0834662780103945E-07), new Vector3d(0.16968180816230946, -0.1428679255157653, -8.083478300040731E-07),
+                new Vector3d(0.05020004055528319, -0.01665513685386224, -2.111758835531549E-07), new Vector3d(0.15989281626465537, 0.02852674983278097, 2.1042287189187745E-07),
+                new Vector3d(0.17811458843198485, 0.11595309509501177, -1.214468332741915E-06) })
+                m.AppendVertex(v);
+            for (int i = 1; i < 8; ++i) m.AppendTriangle(0, i, i + 1);
+            m.AppendTriangle(0, 8, 1);
+            const double d = 0.09392477825672586;
+            var without = Run(m, d, 4, joins: false, mode: MeshMiteredOffset.OffsetModes.DoubleSided);
+            Assert.Equal(MeshMiteredOffset.OffsetStatus.Success, without.Status);
+            var op = new MeshMiteredOffset { Mesh = new DMesh3(m), Mode = MeshMiteredOffset.OffsetModes.DoubleSided, Distance = d, MiterLimit = 4, MaxPieces = without.BooleanPieces };
+            op.Compute();
+            Assert.True(op.Status == MeshMiteredOffset.OffsetStatus.Success, op.Error);
+            Assert.True(op.BladeJoinsUsed);
+            Assert.Equal(1, op.RunsWithoutBladeJoins);
+            Assert.Equal("", Invariance.Difference(without.Result, op.Result));
+        }
+
         // the joins add pieces: with a limit on their number that the offset without them keeps, that offset is the result
         [Fact]
         public void PieceLimit_ASuccessWithoutTheJoinsStaysOne()
@@ -290,10 +315,11 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(1, op.RunsWithoutBladeJoins);
                 Assert.Equal("", Invariance.Difference(without.Result, op.Result));
 
-                // refused by both: the status and the number of pieces of the first run
+                // refused by both: the status and the counts of the first run
                 op.MaxPieces = 1;
                 op.Compute();
                 Assert.Equal(MeshMiteredOffset.OffsetStatus.BudgetExceeded, op.Status);
+                Assert.Equal(with.PolyhedraCount, op.PolyhedraCount);
             }
             Assert.Equal(2, tried);
         }
@@ -373,6 +399,8 @@ namespace geometry3Sharp.Tests
             Assert.StartsWith("result vertex distance", both.Error);
             Assert.Equal(Run(m, d, limit).PolyhedraCount, both.PolyhedraCount);
             Assert.NotEqual(without.PolyhedraCount, both.PolyhedraCount);
+            Assert.Equal(Run(m, d, limit).BooleanPieces, both.BooleanPieces);
+            Assert.NotEqual(without.BooleanPieces, both.BooleanPieces);
 
             // cancelled during the second run: that is the status, not the refusal of the first
             int runs = 0;
@@ -391,6 +419,14 @@ namespace geometry3Sharp.Tests
 
             DMesh3 box = new TrivialBox3Generator { Box = new Box3d(Vector3d.Zero, Vector3d.One) }.Generate().MakeDMesh();
             Assert.Equal(0, Broken(box, 0.1, 4, c => true).RunsWithoutBladeJoins);
+            // and none after a mesh with one on the same instance
+            second.Mesh = new DMesh3(box);
+            second.Distance = 0.1;
+            second.VerifyHook = (res, input, dw) => res.SetVertex(res.VertexIndices().First(), input.GetVertex(0) + 0.25 * dw * Vector3d.AxisZ);
+            second.Compute();
+            Assert.Equal(MeshMiteredOffset.OffsetStatus.Failed, second.Status);
+            Assert.False(second.BladeJoinsUsed);
+            Assert.Equal(0, second.RunsWithoutBladeJoins);
         }
 
         // ---- the helpers ----

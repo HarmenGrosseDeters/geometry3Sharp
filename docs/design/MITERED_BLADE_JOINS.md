@@ -67,6 +67,7 @@ one exists the back stop is left out. The tolerance is safe: a linear function o
 `-axis . x <= r` spares all of `V ∩ B`.
 
 Without the back stop the corner can reach backwards, into or through the thin part. It is then cut at `MiterLimit` like every other tip, so it stays as near as the miter of the blade itself.
+In `DoubleSided` the cut of #2363 at the natural miter of the corner is applied as well; it is never nearer than `d`, so coverage holds, and the shell can be smaller there than `Outward` minus `Inward`.
 
 ## 4. The wedge
 
@@ -102,13 +103,15 @@ plane (`blade_bevel_slide`).
 ## 6. The second run
 
 Everything above is about coverage. The union still has to be rounded, and other pieces mean other roundings. So where the offset is refused (`Failed`, or `BudgetExceeded`,
-because the joins add pieces) and a join of this note was built, `Compute` runs once more without them.
+because the joins add pieces) and a join of this note was built (a rim plane moved out to `d` is one), `Compute` runs once more without them.
 A call that succeeded before therefore still succeeds. If both runs refuse, the first refusal stands. In 3,600 runs on random blades this rescued 2.
 
 ## 7. Not solved
 
 - With a `MiterLimit` of 50 and more some thin hulls are still refused with a gap of nearly 0 d. No piece is missing there; the gap starts at the end of the overlap between wedge and corner. The cause is not known.
 - A blade vertex next to an edge much shorter than `d` can keep a small notch: one of 1,628 such shapes succeeds at 0.958 d. That is within the distance the check allows (0.95 d).
+- An inner blade vertex with fewer than two convex edges on a side gets no corner at all, so section 2 says nothing about it. Two of about 2,300 random open sheets (both intersect themselves) succeed with a gap there, 0.51 d and 0.57 d;
+  before this change they were 0 d and 0.56 d.
 - Neighbouring wedges that lie apart by 1e-9 to 1e-7 d can still leave a crossing after rounding; the measured drift bound of the repair (#2641) solves the known cases.
 
 ## 8. Other methods

@@ -369,6 +369,7 @@ namespace gs
                 string refusal = Error;
                 OffsetStatus refused = Status;
                 int refusedPolyhedra = PolyhedraCount, refusedContacts = Contacts;
+                long refusedPieces = BooleanPieces;
                 bool refusedClean = RoundingClean;
                 bladeJoinsOff = true;
                 RunsWithoutBladeJoins = 1;
@@ -384,6 +385,7 @@ namespace gs
                     Error = refusal;
                     PolyhedraCount = refusedPolyhedra;
                     Contacts = refusedContacts;
+                    BooleanPieces = refusedPieces;
                     RoundingClean = refusedClean;
                 }
             }
@@ -4666,9 +4668,14 @@ namespace gs
                     bool atReflexRim = false;
                     for (int i = 0; i < umbrella.Count; ++i) {
                         // (#2062: at a blade no plane may be nearer than d to the vertex. The rim plane is that of the whole line of the rim edge, and beside the edge nothing else covers what it cuts)
-                        if (rim_plane_across(v, tris[umbrella[i]], umbrella, tris, edgeInc, workVerts, faceNormals[umbrella[i]], d, out Vector3d n, out double rhs, out bool reflex)
-                            && !clip_corner(n, blade ? Math.Max(rhs, 1.0) : rhs, clipEps, outerKind))
-                            return false;
+                        if (rim_plane_across(v, tris[umbrella[i]], umbrella, tris, edgeInc, workVerts, faceNormals[umbrella[i]], d, out Vector3d n, out double rhs, out bool reflex)) {
+                            if (blade && rhs < 1.0) {
+                                rhs = 1.0;
+                                blades.Used = true;
+                            }
+                            if (!clip_corner(n, rhs, clipEps, outerKind))
+                                return false;
+                        }
                         atReflexRim |= reflex;
                     }
                     if (!cut_blade_tips())
