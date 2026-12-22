@@ -243,6 +243,27 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", Invariance.Difference(plain, m));
         }
 
+        // an open input: its result is open too and is kept; a further defect of the result is not hidden by that one
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void RegionRerun_OpenInput_IsKept_UnlessTheResultHasAnotherDefect(bool secondDefect)
+        {
+            DMesh3 input = FoldedTube();
+            input.RemoveTriangle(input.TriangleIndices().First());
+            DMesh3 plain = Plain(input, 0.8, false);
+            Assert.True(MeshRepairMetrics.HasSelfIntersections(plain));
+            Action<Remesher> run = r => {
+                Passes(r);
+                if (secondDefect)
+                    r.Mesh.ReverseTriOrientation(r.Mesh.TriangleIndices().First());
+            };
+            var m = new DMesh3(plain);
+            Assert.Equal(!secondDefect, GuardedRemesh.RegionRerun(m, input, Make(input, 0.8), run, long.MaxValue, Edge));
+            Assert.False(m.IsClosed());
+            Assert.Equal(secondDefect, Invariance.Difference(plain, m) == "");
+        }
+
         [Fact]
         public void RegionRerun_RoundsShareTheBudget()
         {

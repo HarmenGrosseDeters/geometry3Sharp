@@ -107,19 +107,21 @@ namespace g3
             return GuardedRemeshStatus.GuardedRerun;
         }
 
-        // a region result replaces the unguarded one only if it is clean (or has the defect the input has) and lies at most one
+        // a region result replaces the unguarded one only if it is clean (or has no defect the input does not have) and lies at most one
         // edge length farther from the input, both ways
         static bool region_result_is_good(DMesh3 next, DMesh3 unguarded, DMesh3 original, double maxEdge)
         {
-            string reason = MeshRobustRepair.NotCleanReason(next, false);
-            if (reason != "" && reason != MeshRobustRepair.NotCleanReason(original, false))
+            // (every defect, not only the first: on an open input a second one would hide behind "not closed")
+            MeshRobustRepair.Defects defects = MeshRobustRepair.FindDefects(next, false);
+            if (defects != MeshRobustRepair.Defects.None && (defects & ~MeshRobustRepair.FindDefects(original, false)) != 0)
                 return false;
-            return distance(original, next, maxEdge) <= distance(original, unguarded, maxEdge) + maxEdge;
+            double d = distance(original, next, maxEdge);
+            return d <= maxEdge || d <= distance(original, unguarded, maxEdge) + maxEdge;
         }
 
         static double distance(DMesh3 a, DMesh3 b, double maxEdge)
         {
-            var hausdorff = new MeshHausdorffDistance(a, b) { Tolerance = 0.05 * maxEdge };
+            var hausdorff = new MeshHausdorffDistance(a, b) { Tolerance = 0.25 * maxEdge };
             hausdorff.Compute();
             return hausdorff.UpperBound;
         }
