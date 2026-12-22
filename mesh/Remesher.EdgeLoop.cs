@@ -96,6 +96,8 @@ namespace g3 {
             double edge_len_sqr = vA.DistanceSquared(vB);
             double minEdgeLen, maxEdgeLen;
             local_edge_lengths(ref vA, ref vB, out minEdgeLen, out maxEdgeLen);
+            if (PartEdgeLength != null)
+                cap_by_part(a, b, ref minEdgeLen, ref maxEdgeLen);
 
             begin_collapse();
 
@@ -174,6 +176,8 @@ namespace g3 {
                         guardRemovedVertices[iCollapse] = true;
                     if (checkedRemovedVertices != null && iCollapse < checkedRemovedVertices.Length)
                         checkedRemovedVertices[iCollapse] = true;
+                    if (PartOfVertex != null && iCollapse < PartOfVertex.Length)
+                        PartOfVertex[iCollapse] = -1;      // (the id can come back as any other vertex)
                     if (PreventSelfIntersections)
                         update_triangle_grid_after_collapse(iKeep);
                     if (constraints != null) {
@@ -286,6 +290,8 @@ namespace g3 {
                 COUNT_SPLITS++;
 				MeshResult result = mesh.SplitEdge(edgeID, out splitInfo);
 				if ( result == MeshResult.Ok ) {
+                    if (PartOfVertex != null)
+                        set_part_of_split(splitInfo.vNew, a, b, c);
                     Vector3d vMid = mesh.GetVertex(splitInfo.vNew);
                     update_after_split(edgeID, a, b, ref splitInfo);
                     if (PreventSelfIntersections)
