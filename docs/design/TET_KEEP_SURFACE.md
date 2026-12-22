@@ -56,6 +56,8 @@ Changes against the reference, each because the library must give the same bits 
 - Same cells as the reference on procedural shapes and on the 76 models.
 - Hand mutants of every exact decision, each with the input that kills it.
 - Real data: the 76 models through the public API. Open inputs are refused now, so 37825 and 100033, which passed the study, count as failures. **Accepted at 54 or more; expected 55.** Any other model that passed in run 51099472586 and does not now is a defect to explain.
+- **Result (run 51145975233, 2026-12-22): accepted, 56 of 76.** 72 meshes, all exactly valid, at most 0.0101 % of the diagonal from the input. Lost against the study: 37825 and 100033 (open) and 85770 (its ASCII file read as doubles instead of floats, a pass by 0.2 degrees). Gained: 129992 and 104431.
+- Simplified after that run, with the same tets on 8 models of it and on 268 small shapes: no rule for cells coplanar with a new point (they are in the cavity by the sphere test), no removal of faces with another diagonal (never seen on 2,018 shapes; Verify refuses it).
 
 ## 5. Limits
 

@@ -321,11 +321,11 @@ namespace gs
             /// </summary>
             CavityInput = 4,
             /// <summary> KeepInputSurface: the input is empty, open, not consistently oriented, has crossing, touching or degenerate faces, or is too large (Error says which); Result is null </summary>
-            InputNotSupported = 5,
+            InputNotSupported = 6,
             /// <summary> KeepInputSurface: the edges of the input need more split points than the work limit allows; Result is null. Counted, not timed </summary>
-            WorkLimitReached = 6,
+            WorkLimitReached = 7,
             /// <summary> KeepInputSurface: a face of the input could not be recovered, or the mesh is not valid in doubles (Error says which); Result is null </summary>
-            SurfaceNotKept = 7
+            SurfaceNotKept = 8
         }
 
         public TetStatus Status;

@@ -73,6 +73,30 @@ namespace geometry3Sharp.Tests
                 default: throw new ArgumentException(name);
             }
         }
+        // unit cubes joined at common faces, every square cut along a random diagonal: many cospherical points
+        static DMesh3 Cubes(ICollection<(int x, int y, int z)> cells, Random rnd)
+        {
+            var m = new DMesh3(); var ids = new Dictionary<Vector3d, int>();
+            int id(Vector3d p) { if (!ids.TryGetValue(p, out int i)) ids[p] = i = m.AppendVertex(p); return i; }
+            foreach (var (x, y, z) in cells) for (int k = 0; k < 3; ++k) for (int side = 0; side < 2; ++side) {
+                int s = side == 0 ? -1 : 1; if (cells.Contains((x + (k == 0 ? s : 0), y + (k == 1 ? s : 0), z + (k == 2 ? s : 0)))) continue;
+                Vector3d o = new Vector3d(x, y, z), u = Vector3d.Zero, v = Vector3d.Zero; o[k] += side; u[(k + 1) % 3] = 1; v[(k + 2) % 3] = 1; if (side == 0) (u, v) = (v, u);
+                int a = id(o), b = id(o + u), c = id(o + u + v), d = id(o + v);
+                if (rnd.Next(2) == 0) { m.AppendTriangle(a, b, c); m.AppendTriangle(a, c, d); } else { m.AppendTriangle(a, b, d); m.AppendTriangle(b, c, d); }
+            }
+            return m;
+        }
+        // a prism over blades that leave one corner at sharp angles, with different lengths
+        static DMesh3 Fan(double angle, double ratio, double height, int blades)
+        {
+            var p = new List<Vector2d> { Vector2d.Zero }; var caps = new List<int>();
+            for (int i = 0; i < blades; ++i) {
+                double a = 2 * i * angle, b = a + angle, l = Math.Pow(ratio, i); p.Add(new Vector2d(Math.Cos(a), Math.Sin(a)) * l); p.Add(new Vector2d(Math.Cos(b), Math.Sin(b)) * l * 0.9);
+                if (i + 1 < blades) p.Add(new Vector2d(Math.Cos(b + angle / 2), Math.Sin(b + angle / 2)) * 0.1 * Math.Pow(ratio, i));
+            }
+            for (int i = 1; i + 1 < p.Count; ++i) caps.AddRange(new[] { 0, i, i + 1 });
+            return Prism(p.ToArray(), caps.ToArray(), height);
+        }
         public static IEnumerable<object[]> Shapes() { return new[] { "box", "inward box", "slab", "ell", "slot", "wedge", "hollow", "two", "nested", "needles", "twisted prism" }.Select(n => new object[] { n }); }
 
         static double SignedVolume(DMesh3 m)
@@ -180,8 +204,15 @@ namespace geometry3Sharp.Tests
 
         public static IEnumerable<object[]> Refusals()
         {
-            return new[] { ("empty", "no triangles"), ("open", "open"), ("one triangle flipped", "consistently"), ("crossing boxes", "cross"), ("corner in a face", "cross"), ("box on a face", "cross"), ("box on a face at 0", "cross"), ("shared part of an edge", "cross"),
+            return new[] { ("empty", "no triangles"), ("open", "open"), ("one triangle flipped", "consistently"), ("crossing boxes", "cross"), ("a tip through a face", "faces cross"), ("a tip on a face", "faces cross"), ("a face on a tip", "faces cross"), ("one square, two diagonals", "edges cross"), ("one square, one diagonal", "same place"), ("corner in a face", "cross"), ("box on a face", "cross"), ("box on a face at 0", "cross"), ("shared part of an edge", "cross"),
                 ("star in a plane", "cross"), ("doubled sheet", "cross"), ("nan", "not finite"), ("too many", "KeepSurfaceMaxVertices"), ("range", "400 bits") }.Select(r => new object[] { r.Item1, r.Item2 });
+        }
+        // a tetrahedron whose vertex number i touches the face x = 1 of the unit box, away from its diagonal
+        static DMesh3 Tip(int i)
+        {
+            var v = new List<Vector3d> { new Vector3d(2, 0.7, 0.1), new Vector3d(2, 0.8, 0.1), new Vector3d(2, 0.75, 0.3) }; v.Insert(i, new Vector3d(1, 0.75, 0.25));
+            DMesh3 m = Mesh(v, new[] { 0, 2, 1, 0, 1, 3, 1, 2, 3, 2, 0, 3 }); if (i == 3) m.ReverseOrientation();
+            return m;
         }
         [Theory, MemberData(nameof(Refusals))]
         public void RefusesWithAReason(string name, string reason)
@@ -191,6 +222,16 @@ namespace geometry3Sharp.Tests
                 case "empty": m = new DMesh3(); break;
                 case "open": m = Open(); break;
                 case "one triangle flipped": m = new DMesh3(); { DMesh3 b = Box(0, 0, 0, 1, 1, 1); foreach (int v in b.VertexIndices()) m.AppendVertex(b.GetVertex(v)); foreach (int t in b.TriangleIndices()) { Index3i i = b.GetTriangle(t); Assert.True((t == 5 ? m.AppendTriangle(i.a, i.c, i.b) : m.AppendTriangle(i.a, i.b, i.c)) >= 0); } } break;
+                case "a tip through a face":     // (no edge of one meets an edge of the other)
+                    m = Both(m, Mesh(new[] { new Vector3d(0.9, 0.7, 0.2), new Vector3d(2, 0.7, 0.1), new Vector3d(2, 0.8, 0.1), new Vector3d(2, 0.75, 0.3) }, new[] { 0, 2, 1, 0, 1, 3, 1, 2, 3, 2, 0, 3 })); break;
+                case "a tip on a face": m = Both(m, Tip(0)); break;         // the touching vertex is the first one of all its edges ...
+                case "a face on a tip": m = Both(m, Tip(3)); break;       // ... and the last one
+                case "one square, two diagonals": m = Both(m, Box(1, 0, 0, 2, 1, 1)); break;
+                case "one square, one diagonal": m = Both(m, Box(1, 0, 0, 2, 1, 1)); {
+                    int[] t = m.TriangleIndices().Where(x => m.GetTriCentroid(x).x == 1).Skip(2).ToArray(); int d = -1;
+                    foreach (int e in m.GetTriEdges(t[0]).array) if (m.GetEdgeT(e).a == t[1] || m.GetEdgeT(e).b == t[1]) d = e;
+                    Assert.Equal(MeshResult.Ok, m.FlipEdge(d, out DMesh3.EdgeFlipInfo info)); break;
+                }
                 case "crossing boxes": m = Both(m, Box(0.5, 0.25, 0.25, 1.5, 0.75, 0.75)); break;
                 case "corner in a face": m = Both(m, Prism(new[] { new Vector2d(1, 0.4), new Vector2d(2, 0), new Vector2d(2, 0.9) }, new[] { 0, 1, 2 }, 0.5)); break;
                 case "box on a face": m = Both(m, Box(1, 0.25, 0.25, 1.5, 0.75, 0.75)); break;
@@ -207,6 +248,18 @@ namespace geometry3Sharp.Tests
             }
             MeshTetrahedralization tm = Run(m, t => t.KeepSurfaceMaxVertices = max);
             AssertRefused(tm, MeshTetrahedralization.TetStatus.InputNotSupported, reason);
+        }
+
+        [Fact]
+        public void ATriangleWithoutArea_IsFlippedAway_AndRefusedByTheExactStep()
+        {
+            // a corner in the middle of an edge, closed by a triangle without area
+            DMesh3 m = Mesh(new[] { new Vector3d(0, 0, 0), new Vector3d(1, 0, 0), new Vector3d(0, 1, 0), new Vector3d(0, 0, 1), new Vector3d(0.5, 0, 0) }, new[] { 0, 2, 1, 0, 1, 4, 0, 4, 3, 4, 1, 3, 1, 2, 3, 2, 0, 3 });
+            AssertKept(Run(m));
+            var pts = new[] { (0, 0, 0), (2, 0, 0), (0, 2, 0), (0, 0, 2), (1, 0, 0) }.Select(v => ExactPoint3.FromInteger(v.Item1, v.Item2, v.Item3)).ToList();
+            var cdt = new ExactMeshTetCdt(pts, m.TriangleIndices().Select(t => m.GetTriangle(t)).ToList(), 100, () => false);
+            var e = Assert.Throws<TetCdtException>((Action)(() => cdt.Compute()));
+            Assert.Equal(TetCdtFailure.Input, e.Kind); Assert.Contains("no area", e.Message);
         }
 
         [Fact]
@@ -270,6 +323,8 @@ namespace geometry3Sharp.Tests
                 Assert.True(Math.Abs(j - log) <= 0.5 + 1e-9, "n " + n + " k " + k + ": " + j + " for " + log);
                 if (Math.Abs(Math.Abs(j - log) - 0.5) < 1e-9) Assert.True((j & 1) == 0);
             }
+            // (a denominator that is no power of two: the difference of the bit lengths can be one more than the logarithm)
+            for (int d = 1; d <= 40; ++d) for (int n = 1; n <= 200; ++n) { double log = Math.Log((double)n / d) / Math.Log(2) / 2 - 1; int j = ExactMeshTetCdt.ShellExponent(n, d); Assert.True(Math.Abs(j - log) <= 0.5 + 1e-9, n + " / " + d + ": " + j + " for " + log); }
             for (int n = 0; n < 2000; ++n) { BigInteger r = ExactMeshTetCdt.ISqrt(n); Assert.True(r * r <= n && (r + 1) * (r + 1) > n); }
             BigInteger big = BigInteger.Pow(10, 90) + 7; Assert.Equal(big, ExactMeshTetCdt.ISqrt(big * big)); Assert.Equal(big - 1, ExactMeshTetCdt.ISqrt(big * big - 1));
         }
@@ -306,6 +361,33 @@ namespace geometry3Sharp.Tests
             int Id(int v) { Vector3d p = m.GetVertex(v); if (!id.TryGetValue(p, out int i)) id[p] = i = r.AppendVertex(p); return i; }
             foreach (int t in m.TriangleIndices()) { Index3i i = m.GetTriangle(t); r.AppendTriangle(Id(i.a), Id(i.b), Id(i.c)); }
             return r;
+        }
+
+        [Theory, InlineData(1), InlineData(2), InlineData(3), InlineData(4)]
+        public void CubesWithRandomDiagonalsAreFilled(int seed)
+        {
+            // eight and more points on one sphere everywhere: the diagonals of the squares decide between equal triangulations
+            var rnd = new Random(seed); var cells = new List<(int x, int y, int z)>();
+            // (a staircase of columns: no two cells meet in an edge or a corner alone)
+            int[] h = { 3, 2, 1, 2, 1, 1 }; for (int i = 0; i < 6; ++i) for (int k = 0; k < h[i]; ++k) cells.Add((i % 3, i / 3, k));
+            MeshTetrahedralization tm = Run(Cubes(cells, rnd), t => t.Improve = seed % 2 == 0); AssertKept(tm, 10);
+            // an edge has to be there for two insertion orders: with one order alone the diagonals need fewer points
+            Assert.Equal(new[] { 23, 21, 20, 20 }[seed - 1], tm.Counts["edge_splits"]);
+        }
+
+        [Theory, InlineData(0.12, 1.3, 77), InlineData(0.12, 2.6, 31), InlineData(0.03, 2.6, 43)]
+        public void SharpBladesOfDifferentLengthsAreFilled(double angle, double ratio, int splits)
+        {
+            // edges that leave a corner at 2 to 7 degrees: shells of the same radius keep the points apart (halving needs 54 and 72 points for the last two)
+            MeshTetrahedralization tm = Run(Fan(angle, ratio, 0.5, 3), t => t.Improve = false); AssertKept(tm); Assert.Equal(splits, tm.Counts["edge_splits"]);
+        }
+
+        [Fact]
+        public void ATetThatRoundingFlattens_IsRefused()
+        {
+            // at 2^53 the doubles are 2 apart: the middle of an edge of length 2 has none
+            DMesh3 m = Box(0, 0, 0, 2, 4, 2); double far = Math.Pow(2, 53); foreach (int v in m.VertexIndices()) m.SetVertex(v, m.GetVertex(v) + new Vector3d(far, far, far));
+            AssertRefused(Run(m), MeshTetrahedralization.TetStatus.SurfaceNotKept, "flat or inverted after rounding");
         }
 
         [Fact]

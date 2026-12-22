@@ -9,7 +9,7 @@ namespace gs
     /// <summary>
     /// Delaunay tetrahedralization of exact points by incremental insertion (Bowyer 1981, Watson 1981), for <see cref="ExactMeshTetCdt"/>. Four far
     /// points (0 to 3) make a tetrahedron around the input, so every input face has a cell on both sides. Cospherical points: the cavity is the
-    /// set of cells whose sphere strictly contains the new point, so the insertion order decides, and grows over faces coplanar with the point.
+    /// set of cells whose sphere strictly contains the new point, so the insertion order decides.
     /// </summary>
     internal sealed class TetCdtDelaunay
     {
@@ -65,7 +65,6 @@ namespace gs
             return o > 0 ? new[] { a, b, c, d } : new[] { a, c, b, d };
         }
         bool in_sphere(int[] t, int p) { return TetCdtPoint.InSphere(Points[t[0]], Points[t[1]], Points[t[2]], Points[t[3]], Points[p]) > 0; }
-        bool coplanar((int, int, int) f, int p) { return TetCdtPoint.Orient(Points[f.Item1], Points[f.Item2], Points[f.Item3], Points[p]) == 0; }
 
         void link(int[] t)
         {
@@ -111,11 +110,9 @@ namespace gs
                 int[] c = queue.Dequeue();
                 for (int i = 0; i < 4; ++i) {
                     var f = key_opposite(c, i); int[] n = across(f, c);
-                    if (n == null) { if (coplanar(f, p)) throw new TetCdtException(TetCdtFailure.Internal, "a point on the far tetrahedron"); continue; }
-                    // (a cell outside can be reached over another face too: the coplanar rule is per face, so it is asked for each)
-                    if (cavity.Contains(n)) continue;
-                    if ((!outside.Contains(n) && in_sphere(n, p)) || coplanar(f, p)) { cavity.Add(n); queue.Enqueue(n); }
-                    else outside.Add(n);
+                    // (no new cell is flat: a point in the plane of f and inside the sphere of c is inside the circle of f, so inside the sphere of n too)
+                    if (n == null || cavity.Contains(n) || outside.Contains(n)) continue;
+                    if (in_sphere(n, p)) { cavity.Add(n); queue.Enqueue(n); } else outside.Add(n);
                 }
             }
             // the cavity's border in the order of the cell list, so the new cells do not depend on the search order

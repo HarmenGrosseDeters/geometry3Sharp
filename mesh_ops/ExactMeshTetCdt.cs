@@ -68,9 +68,10 @@ namespace gs
         /// </summary>
         public List<(int u, int v)> CheckInput()
         {
-            var net = new Dictionary<(int, int), int>();
+            var net = new Dictionary<(int, int), int>(); var seen = new HashSet<(int, int, int)>();
             for (int t = 0; t < tris.Count; ++t) {
-                var (a, b, c) = tris[t];
+                var (a, b, c) = tris[t]; int lo = Math.Min(a, Math.Min(b, c)), hi = Math.Max(a, Math.Max(b, c));
+                if (!seen.Add((lo, a + b + c - lo - hi, hi))) throw new TetCdtException(TetCdtFailure.Input, "two triangles are in the same place");
                 if (TetCdtPoint.Collinear(pts[a], pts[b], pts[c])) throw new TetCdtException(TetCdtFailure.Input, "a triangle has no area");
                 offPlane[t] = TetCdtPoint.OffPlane(pts[a], pts[b], pts[c]);
                 foreach (var (u, v) in new[] { (a, b), (b, c), (c, a) }) { var k = TetCdtDelaunay.EdgeKey(u, v); net.TryGetValue(k, out int n); net[k] = n + (u < v ? 1 : -1); }
@@ -122,14 +123,12 @@ namespace gs
             TetCdtPoint a = pts[s.u], b = pts[s.v], c = pts[r.u], d = pts[r.v];
             if (TetCdtPoint.Orient(a, b, c, d) != 0) return false;
             bool abc = TetCdtPoint.Collinear(a, b, c), abd = TetCdtPoint.Collinear(a, b, d);
-            if (abc && abd)     // on one line: apart, or end to end in a shared vertex
-                return strictly_inside(a, b, c) || strictly_inside(a, b, d) || strictly_inside(c, d, a) || strictly_inside(c, d, b);
+            // on one line: apart, or end to end in a shared vertex (an end inside the other edge lies in a triangle of that edge: segment_meets_triangle found it)
+            if (abc && abd) return false;
             if (s.u == r.u || s.u == r.v || s.v == r.u || s.v == r.v) return false;       // two lines through the shared vertex
             TetCdtPoint e = abc ? TetCdtPoint.OffPlane(a, b, d) : TetCdtPoint.OffPlane(a, b, c);
             return TetCdtPoint.Orient(a, b, e, c) * TetCdtPoint.Orient(a, b, e, d) <= 0 && TetCdtPoint.Orient(c, d, e, a) * TetCdtPoint.Orient(c, d, e, b) <= 0;
         }
-        /// <summary> p on the line a, b: strictly between them (then the angle at p is 180 degrees) </summary>
-        static bool strictly_inside(in TetCdtPoint a, in TetCdtPoint b, in TetCdtPoint p) { return !p.P.Equals(a.P) && !p.P.Equals(b.P) && TetCdtPoint.InDiametralBall(a, b, p); }
 
         int side(int t, int v) { var (a, b, c) = tris[t]; return TetCdtPoint.Orient(pts[a], pts[b], pts[c], pts[v]); }
         int locate(int t, int v) { var (a, b, c) = tris[t]; return TetCdtPoint.LocateInPlane(pts[a], pts[b], pts[c], offPlane[t], pts[v]); }
@@ -252,19 +251,12 @@ namespace gs
         string recover_facet(int t)
         {
             classify(t, out int[] sides, out bool[] inT);
-            var present = new HashSet<(int, int, int)>(faces_in(inT));
-            if (covered(t, present)) return null;
+            if (covered(t, faces_in(inT))) return null;
             List<(int, int, int)> lid = triangulate(t, Enumerable.Range(Far, pts.Count - Far).Where(i => inT[i]));
             if (lid == null) return "its points have no triangulation";
-            // the cells it crosses, and those at a face in its plane that is not one of the lid's (another diagonal of cocircular points)
-            var lidKeys = new HashSet<(int, int, int)>(lid.Select(f => TetCdtDelaunay.FaceKey(f.Item1, f.Item2, f.Item3)));
-            present.ExceptWith(lidKeys);
+            // the cells it crosses (a face in its plane with another diagonal than the lid's would stay and make the area in Verify too large: refused; not seen on 2,000 shapes)
             var hole = new List<int[]>(); var keep = new List<int[]>();
-            foreach (int[] c in cells) {
-                bool conflict = false;
-                if (present.Count > 0) for (int i = 0; i < 4; ++i) { var (x, y, z) = TetCdtDelaunay.Face(c, i); conflict |= present.Contains(TetCdtDelaunay.FaceKey(x, y, z)); }
-                (conflict || crosses(t, c, sides) ? hole : keep).Add(c);
-            }
+            foreach (int[] c in cells) (crosses(t, c, sides) ? hole : keep).Add(c);
             if (hole.Count == 0) return "no cell crosses it";
             // the border of the hole, seen from inside, above and below the plane
             var count = new Dictionary<(int, int, int), int>();
