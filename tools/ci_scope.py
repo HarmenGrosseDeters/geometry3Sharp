@@ -480,13 +480,16 @@ def net48_filter(shard, classes=(), in_global=()):
 # test wall + fixed steps, not on test time alone. Estimated sums now a 2307 s, b 1878 s, c 3201 s (the per-test durations of
 # the unsharded run 7526, scaled per old shard to the sums above), about 16.2 / 16.3 / 16.3 min per leg.
 LINUX_SHARD_A = (
-    "Terrain", "Tet", "Quality", "Triangle"
+    "Terrain", "Tet", "Quality", "Triangle", "Lignite"
 )
 # Rebalance 2026-12-14 (the CI time analysis): the benchmark and tool steps (5.7 min) left leg b for the job `linux-tools`, so leg b had room; the
 # Quad families (about 550 s of summed test time, the second heaviest group of leg c) moved from c to b: legs a / b / c were 12.1 / 14.5 / 14.4 min
 # (median wall of the legs, 12-08 to 12-14), estimated about 12.1 / 11.7 / 12.3 min. Re-measure from the trx (trx_durations.py --by-class).
+# Rebalance 2026-12-22 (owner OK): leg c's test step was 21.7 min against 9.9 (a) and 12.5 (b), medians of 19 full-ci runs, so the other two
+# waited for it. Lignite moved from c to a; MeshMitered, MeshRobust, Remesher and Reducer to b. Estimated 11.6 / 16.4 / 16.5 min (per-test means of
+# five full runs; leg a has about 5 min more of fixed steps than b and c, so the three jobs end together).
 LINUX_SHARD_B = (
-    "Meshing2", "Alpha", "Rounding", "Volume", "Boolean", "Quad"
+    "Meshing2", "Alpha", "Rounding", "Volume", "Boolean", "Quad", "MeshMitered", "MeshRobust", "Remesher", "Reducer"
 )
 LINUX_FILTER_TAIL = "Category!=Nightly"
 
