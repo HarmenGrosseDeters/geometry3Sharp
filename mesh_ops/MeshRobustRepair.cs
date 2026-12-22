@@ -2664,6 +2664,22 @@ namespace gs
                     Rounding = from == null ? null : ExactResolveRounding, Separated = from == null ? null : SeparatedRounding });
         }
 
+        // the candidate with its closed components oriented by the input as given; null if none is reversed by it or the result is not clean
+        AsGivenCandidate oriented_as_given(AsGivenCandidate c, DMesh3 given)
+        {
+            if (c.From == null) {
+                DMesh3 byGiven = oriented_by_reference_cached(c.Result, given, out int reversed);
+                return reversed > 0 && not_clean_reason(byGiven, CheckSelfIntersections) == "" ? new AsGivenCandidate { Result = byGiven } : null;
+            }
+            // (resolve_exactly compares with the mesh it is given; what it sets is put back, the caller takes the outputs from the candidate)
+            var keep = (inputSolid, inputSolidOf, ExactResolveReason, ExactResolveRounding, SeparatedRounding, ThinComponentsRemoved, ThinComponentsArea, RepairVolumeIoU);
+            DMesh3 res = resolve_exactly(c.From, given, true);
+            AsGivenCandidate oriented = res == null ? null : new AsGivenCandidate { From = c.From, Result = res, Thin = ThinComponentsRemoved, ThinArea = ThinComponentsArea / frameAreaBack(),
+                Rounding = ExactResolveRounding, Separated = SeparatedRounding };
+            (inputSolid, inputSolidOf, ExactResolveReason, ExactResolveRounding, SeparatedRounding, ThinComponentsRemoved, ThinComponentsArea, RepairVolumeIoU) = keep;
+            return oriented;
+        }
+
         // the first of the refused results that agrees with the input as given becomes the result (true); input: the input copy of this apply_core()
         bool accept_as_given(DMesh3 input, DMesh3 reference)
         {
@@ -2675,9 +2691,11 @@ namespace gs
             MeshRepairMetrics.SolidReference reading = input_solid(reference);
             List<MeshRobustRepairLostParts.Part> parts = NoLostPartCheck ? null : MeshRobustRepairLostParts.Parts(input);
             bool accepted = false;
-            foreach (AsGivenCandidate c in asGivenCandidates) {
+            // (a copy of the list: oriented_as_given may add to it. The attempts were oriented by the reading: a cavity wall that only the input as given shows to be one was turned outward and the cavity filled)
+            foreach (AsGivenCandidate byReading in asGivenCandidates.ToArray()) {
                 if (CancelF())
                     break;
+                AsGivenCandidate c = oriented_as_given(byReading, flatOut) ?? byReading;
                 MeshRepairMetrics.SolidReference solid = unoriented_solid(c.Result);
                 double iou;
                 if (volume_check_against(asGiven, solid, out iou) != "" || MeshRepairMetrics.LosesInsideOutParts(reading, asGiven, solid, 1 - MinVolumeIoU)
