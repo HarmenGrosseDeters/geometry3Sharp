@@ -156,11 +156,12 @@ def summary(paths):
             factors.append(f"{statistics.median(v['brute_us'] / max(v['tree_us'], 1e-3) for v in sub):.3g}" if sub else "")
         print(f"| {k} | {sum(r['kinds'][k]['n'] for r in has)} | {sum(r['kinds'][k]['bad'] for r in has)} | {sum(1 for r in has if r['kinds'][k]['bad'])} | "
               + " | ".join(times + factors) + " |")
-    print("\n| tris | models | median tree build ms |\n|---|---|---|")
+    print("\n| tris | models | median tree build ms | winding cache ms | fast winding cache ms |\n|---|---|---|---|---|")
     for i, b in enumerate(bins):
         sub = [r for r in ok if size_bin(r["tris"]) == i]
         if sub:
-            print(f"| {b} | {len(sub)} | {statistics.median(r['build_ms'] for r in sub):.3g} |")
+            med = lambda key: f"{statistics.median(r[key] for r in sub):.3g}"
+            print(f"| {b} | {len(sub)} | {med('build_ms')} | {med('winding_build_ms')} | {med('fast_winding_build_ms')} |")
     wrong = [(r, k, v) for r in ok for k, v in r["kinds"].items() if v["bad"]]
     if wrong:
         print("\n### Disagreements (first 40)\n\n| set | id | tris | closed | kind | bad of n | first |\n|---|---|---|---|---|---|---|")

@@ -18,6 +18,7 @@ static class Program
 {
     static readonly Dictionary<string, Kind> kinds = new Dictionary<string, Kind>();
     static bool plant;
+    static double windingBuildMs, fastBuildMs;
 
     static void Compare(string name, Func<object> tree, Func<object> brute, Func<object, object, bool> same, Func<object, object> damage)
     {
@@ -57,7 +58,7 @@ static class Program
         var total = Stopwatch.StartNew();
         double buildMs = Run(mesh, queries, budget, total);
         var sb = new StringBuilder();
-        sb.Append(FormattableString.Invariant($"{{\"verdict\": \"ok\", \"tris\": {mesh.TriangleCount}, \"closed\": {(mesh.IsClosed() ? "true" : "false")}, \"build_ms\": {buildMs:F2}, \"truncated\": {(total.Elapsed.TotalSeconds > budget ? "true" : "false")}, \"kinds\": {{"));
+        sb.Append(FormattableString.Invariant($"{{\"verdict\": \"ok\", \"tris\": {mesh.TriangleCount}, \"closed\": {(mesh.IsClosed() ? "true" : "false")}, \"build_ms\": {buildMs:F2}, \"winding_build_ms\": {windingBuildMs:F2}, \"fast_winding_build_ms\": {fastBuildMs:F2}, \"truncated\": {(total.Elapsed.TotalSeconds > budget ? "true" : "false")}, \"kinds\": {{"));
         sb.Append(string.Join(", ", kinds.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => FormattableString.Invariant(
             $"\"{p.Key}\": {{\"n\": {p.Value.N}, \"bad\": {p.Value.Bad}, \"tree_us\": {1000 * p.Value.TreeMs / p.Value.N:F3}, \"brute_us\": {1000 * p.Value.BruteMs / p.Value.N:F3}, \"example\": \"{p.Value.Example}\"}}"))));
         sb.Append("}}");
@@ -91,6 +92,9 @@ static class Program
         var tree = new DMeshAABBTree3(mesh, true);
         double buildMs = sw.Elapsed.TotalMilliseconds;
         var cloud = new PointAABBTree3(mesh, true);
+        // the winding queries build a cache on their first call: timed apart from the queries
+        sw.Restart(); tree.WindingNumber(box.Center); windingBuildMs = sw.Elapsed.TotalMilliseconds;
+        sw.Restart(); tree.FastWindingNumber(box.Center); fastBuildMs = sw.Elapsed.TotalMilliseconds;
 
         for (int i = 0; i < queries && InTime(0.4); i++) {
             Vector3d p = Query(i);
