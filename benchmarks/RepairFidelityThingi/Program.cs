@@ -115,6 +115,16 @@ static class Program
                 if (rm != null) { row["resolves"] = resolves; ResolveClasses(row, mesh, rin, rm, r.Mesh, unit == 0 ? 1 : unit, diag); }
             }
             if (r.OpenPartCounts != null) { row["op_reversed"] = r.OpenPartCounts.Reversed; row["op_neither"] = r.OpenPartCounts.Neither; row["op_open"] = r.OpenPartCounts.Open; }
+            // the same repair with the other hole fill (LiepaHoleFill: no fill triangle may meet the mesh, so none lies on the sheet)
+            row["min_ms"] = r.PhaseMilliseconds.TryGetValue("repair", out var rms) ? rms : 0;
+            var l = new MeshRobustRepair(new DMesh3(mesh)) { SafeRounding = rounding, ReadInsideOutOpenParts = true, MinVolumeIoU = 0, MeasureLostArea = true, ConfigureRepair = ar => ar.HoleFillMode = MeshAutoRepair.HoleFillModes.Liepa };
+            row["liepa_ok"] = l.Apply(); row["liepa_path"] = l.ResultPath.ToString(); row["liepa_tris"] = l.Mesh.TriangleCount; row["liepa_ms"] = l.PhaseMilliseconds.TryGetValue("repair", out var lms) ? lms : 0;
+            row["liepa_lost"] = l.LostAreaShare; row["liepa_lost_outside"] = l.LostOutsideShare;
+            if (l.Mesh.TriangleCount > 0) {
+                row["liepa_far"] = far(l.Mesh, 1); row["liepa_not_clean"] = Head(MeshRobustRepair.NotCleanReason(l.Mesh, true));
+                // the reverse: how much of each result is further than 1 % of the diagonal from the input (caps)
+                row["min_added"] = FarShare(r.Mesh, diag, 6000)(mesh, 1); row["liepa_added"] = FarShare(l.Mesh, diag, 6000)(mesh, 1);
+            }
             Emit(row, "stages");
             return 0;
         } catch (Exception e) {
