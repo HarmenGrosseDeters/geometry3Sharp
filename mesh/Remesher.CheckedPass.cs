@@ -41,6 +41,7 @@ namespace g3
                 return false;
             var before = new DMesh3(mesh);
             MeshConstraints constraintsBefore = constraints?.Copy();
+            var partsBefore = (int[])PartOfVertex?.Clone();
             ComponentSigns signsBefore = signsCached;
             bool signsValid = signsTimestamp == mesh.Timestamp;
             int crossings = SelfIntersectionsRejected, inverting = InvertingPassesRejected, deviation = DeviationRejected;
@@ -50,6 +51,7 @@ namespace g3
                 mesh.Copy(before);
                 if (constraints != null)
                     constraints.CopyFrom(constraintsBefore);
+                PartOfVertex = (int[])partsBefore?.Clone();
                 signsCached = signsBefore;
                 signsTimestamp = signsValid ? mesh.Timestamp : -1;
                 SelfIntersectionsRejected = crossings; InvertingPassesRejected = inverting; DeviationRejected = deviation;
