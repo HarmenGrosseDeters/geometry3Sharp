@@ -63,7 +63,35 @@ namespace g3cli.Tests
             Assert.Equal(4.0, D(r["mesh"]["volume"]), 6);
             Assert.True(File.Exists(output));
 
+            Assert.False(B(r["exact_cut"]));
+
             Assert.Equal(2, Run("plane_cut", input, m.Path_("pc_bad.obj"), "--origin", "0,0,1", "--normal", "0,0,0").exit);
+        }
+
+        [Fact]
+        public void PlaneCut_NestedShells_AreCutExactly_AndARefusalIsAWarning()
+        {
+            // two shells that face the same way: the plain cut caps both, one cap inside the other
+            var min = new Vector3d(0, 0, 0);
+            string input = m.Path_("pc_nested.obj"), output = m.Path_("pc_nested_out.obj");
+            DMesh3 body = StandardMeshReader.ReadMesh(WriteBox("pc_outer.obj", min, new Vector3d(3, 3, 3)));
+            MeshEditor.Append(body, StandardMeshReader.ReadMesh(WriteBox("pc_inner.obj", new Vector3d(1, 1, 1), new Vector3d(2, 2, 2))));
+            StandardMeshWriter.WriteMesh(input, body, WriteOptions.Defaults);
+            var (exit, r) = Run("plane_cut", input, output, "--origin", "0,0,1.5", "--normal", "0,0,1", "--self-intersections");
+            Assert.Equal(0, exit);
+            Assert.True(B(r["exact_cut"]));
+            Assert.True(B(r["holes_filled"]));
+            Assert.Equal(13.5, D(r["mesh"]["volume"]), 6);
+            Assert.Empty(r["warnings"].AsArray());
+            Assert.Equal("", gs.MeshRobustRepair.NotCleanReason(StandardMeshReader.ReadMesh(output)));
+
+            // inside-out: the exact cut refuses, the plain result is written with a warning
+            body.ReverseOrientation();
+            StandardMeshWriter.WriteMesh(input, body, WriteOptions.Defaults);
+            (exit, r) = Run("plane_cut", input, output, "--origin", "0,0,1.5", "--normal", "0,0,1");
+            Assert.Equal(0, exit);
+            Assert.False(B(r["exact_cut"]));
+            Assert.Contains(r["warnings"].AsArray(), w => S(w).Contains("not a clean solid"));
         }
 
         [Fact]

@@ -366,7 +366,8 @@ g3cli plane_cut box.stl half.stl --origin 0,0,0 --normal 1,0,0 --fill-holes
 ```
 
 - **Flags:** `input`, `output`, `--origin 'x,y,z'` (required), `--normal 'x,y,z'` (required, non-zero), `--fill-holes` (default `true`), `--collapse-degenerate` (default `true`), `--self-intersections`, `--binary`.
-- **JSON fields:** `input`, `output`, `origin`, `normal`, `cut_loops`, `cut_loops_failed`, `holes_filled`, `mesh`, `warnings`. If `FillHoles` does not close all loops, `holes_filled` is `false` and a warning is emitted.
+- **JSON fields:** `input`, `output`, `origin`, `normal`, `cut_loops`, `cut_loops_failed`, `holes_filled`, `exact_cut`, `mesh`, `warnings`. If `FillHoles` does not close all loops, `holes_filled` is `false` and a warning is emitted.
+- **Closed input, `--fill-holes`:** if the capped half is not a clean solid, it is cut again with `gs.SolidPlaneCut` (`exact_cut` is `true`). If that refuses, the first result is written with a warning that names the defect.
 - **Errors:** returns `empty_mesh` if the cut removes all triangles, or `operation_failed` if `Cut()` fails.
 
 ---
