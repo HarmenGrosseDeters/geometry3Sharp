@@ -200,6 +200,12 @@ namespace gs
         /// <summary> (tests) leave out the parts of the cut lines strictly inside an offset polyhedron, where many of them overlap (#2363, docs/design/MITERED_COVERED_CUT_LINES.md). The
         /// result is the same without it; the pieces and the memory then grow with the third power of the number of polyhedra that overlap. The cell graph runs only without it. </summary>
         internal bool LeaveOutCoveredLines = true;
+        /// <summary> (tests) close the hole over a vertex with one convex edge among nearly coplanar faces (append_flat_vertex_cells) </summary>
+        internal bool FlatVertexCellsEnabled = true;
+        /// <summary> of the last Compute: the cells that append_flat_vertex_cells added </summary>
+        internal int FlatVertexCellCount;
+        /// <summary> of the last Compute: the largest distance of a point of these cells from their vertex, in units of the distance </summary>
+        internal double FlatVertexCellReach;
         /// <summary>
         /// LeaveOutCoveredLines only where many polyhedra overlap: h planes that meet pairwise in a region cut it into about h^3 pieces, so the measure is the mean of h^3 over the
         /// polyhedra. h is the largest number so that h other polyhedra meet a polyhedron (by their boxes) and meet at least h others themselves: one large face among many small ones, which
@@ -483,8 +489,6 @@ namespace gs
         internal int RunsWithoutBladeJoins;
         /// <summary> (#2062) whether a run of the last Compute built a join at a blade that differs from the one before #2062 </summary>
         internal bool BladeJoinsUsed => bladeJoinsUsed;
-        /// <summary> (#2062) the refusal of thin blades before the joins. No run returns it any more; the exception of the pipeline fuzzer (PipelineFuzzerSteps3.cs) still names it </summary>
-        internal const string ThinBladeRefusal = "the offset of a thin blade is not supported";
         /// <summary> (tests) no joins at blades: the construction before #2062 </summary>
         internal bool NoBladeJoinsForTests;
 
@@ -772,6 +776,8 @@ namespace gs
             BisectorNonPositiveCells = 0;
             ConvexC1CornerCount = 0;
             CutBackCornerCount = 0;
+            FlatVertexCellCount = 0;
+            FlatVertexCellReach = 0;
             ConvexC1FallbackCount = 0;
             OctreeDroppedPrisms = 0;
             OctreeDroppedWedges = 0;
@@ -1508,6 +1514,9 @@ namespace gs
             // 3. Per-(vertex, umbrella) mitered convex corner polyhedra: strictly convex interior Tier-1 vertices use
             //    C1 Voronoi-cone cells with exact W(e) end-cap matching (unsnapSlab == 0), failing closed to legacy;
             //    all other non-#2424 corners stay on emit_vertex_corner_clipped.
+            // the offset of an open sheet ends flat at the rim, so near a rim it does not contain the ball around a vertex that the cells of append_flat_vertex_cells fill
+            SegmentBvh rimBvh = boundaryEdgeSegs != null && boundaryEdgeSegs.Count > 0 ? new SegmentBvh(boundaryEdgeSegs) : null;
+            bool flatVertexCellsAllowed(int v) => FlatVertexCellsEnabled && (rimBvh == null || rimBvh.MinDistanceSquared(workVerts[v]) > FlatVertexRimClearance * FlatVertexRimClearance * dWork * dWork);
             for (int v = 0; v < nv; ++v) {
                 if (is_cancelled()) { fail(OffsetStatus.Cancelled, "cancelled"); return false; }
                 if (bisectorCaps != null && bisectorCaps.IsInteriorCoreVert[v])
@@ -1526,7 +1535,15 @@ namespace gs
                         continue;
 
                     var umbSet = new HashSet<int>(umb);
-                    if (doPos && collect_umbrella_convex_edges(vertPosConvexEdges[v], umbSet, out var posExtraPlanes) >= 2) {
+                    List<(Vector3d n, double rhs)> posExtraPlanes = null, negExtraPlanes = null;
+                    int convexPos = doPos ? collect_umbrella_convex_edges(vertPosConvexEdges[v], umbSet, out posExtraPlanes) : 0;
+                    if (convexPos == 1 && flatVertexCellsAllowed(v)) {
+                        int cells = append_flat_vertex_cells(combined, v, umb, workVerts, tris, faceNormal, patchId, +1.0, dWork, pplanes, vertPosConvexEdges[v], cornerTriCounts, ref FlatVertexCellReach);
+                        polyCount += cells;
+                        if (trackProv) fill_kinds_to(combinedKinds, combined.MaxTriangleID, (byte)OffsetPrimitiveKind.CornerOuter);
+                        FlatVertexCellCount += cells;
+                    }
+                    if (convexPos >= 2) {
                         int preTri = combined.MaxTriangleID;
                         bool droppedCorner = false;
                         bool c1Ok = c1VertEligible && !vertPosHasReflex[v]
@@ -1555,7 +1572,14 @@ namespace gs
                         } else if (thin_rim_corner_lost(vertPosConvexEdges[v], v, umbSet, workVerts, faceNormal, patchFaces))
                             thinRimCornerLost = true;
                     }
-                    if (doNeg && collect_umbrella_convex_edges(vertNegConvexEdges[v], umbSet, out var negExtraPlanes) >= 2) {
+                    int convexNeg = doNeg ? collect_umbrella_convex_edges(vertNegConvexEdges[v], umbSet, out negExtraPlanes) : 0;
+                    if (convexNeg == 1 && flatVertexCellsAllowed(v)) {
+                        int cells = append_flat_vertex_cells(combined, v, umb, workVerts, tris, faceNormal, patchId, -1.0, dWork, pplanes, vertNegConvexEdges[v], cornerTriCounts, ref FlatVertexCellReach);
+                        polyCount += cells;
+                        if (trackProv) fill_kinds_to(combinedKinds, combined.MaxTriangleID, (byte)OffsetPrimitiveKind.CornerOuter);
+                        FlatVertexCellCount += cells;
+                    }
+                    if (convexNeg >= 2) {
                         int preTri = combined.MaxTriangleID;
                         bool droppedCorner = false;
                         bool c1Ok = c1VertEligible && !vertNegHasReflex[v]
@@ -3894,6 +3918,108 @@ namespace gs
                     return false;
             }
             return true;
+        }
+
+        // the least |n . e| of a face normal n against a unit edge e of the face that counts as a face that does not lie in its offset plane (the rounding of a normal is about 1e-16)
+        const double FlatVertexMismatch = 1e-12;
+        // the points between the two corners of the convex edge are used up to this multiple of d from the vertex (two faces at 0.16 degrees; the hole needs nearly coplanar faces)
+        const double FlatVertexReach = 1 + 1e-6;
+        // no cells at a vertex of an open sheet with a rim nearer than this multiple of d (the largest distance of a corner: d and the shift of a plane, at most 1e-3 d)
+        const double FlatVertexRimClearance = 1.002;
+
+        /// <summary>
+        /// (#2363) The cells that close the hole over a vertex with exactly one convex edge where nearly coplanar faces share one plane. The faces of a patch take its mean normal, so their
+        /// edges are no longer perpendicular to it (by up to 1e-5 or so), and the two prisms at an edge are shifted along the edge against each other. The wedge of the convex edge ends at the
+        /// vertex, and between its end and the prisms of the other faces a hole as deep as d and about 1e-5 d wide stays open. (With two convex edges or more the corner polyhedron fills it.)
+        /// The hole lies in the cone from the vertex v over the polygon of the points v + d n of the faces around it (docs/design/MITERED_OFFSET_ALGORITHM.md, P2). The cells are the
+        /// tetrahedra of v and a fan of that polygon. The corners are at d from v (a shifted plane, <see cref="PatchPlanes"/>, as far as its prisms) and the points of the wedge at most
+        /// <see cref="FlatVertexReach"/> times d, so the cells stay inside the ball around v. The offset contains it, except near the rim of
+        /// an open sheet, where the caller asks for no cells. Returns the number of cells
+        /// </summary>
+        static int append_flat_vertex_cells(DMesh3 dst, int v, List<int> umb, Vector3d[] verts, List<Index3i> tris, Vector3d[] normal, int[] patchId, double side, double d,
+            PatchPlanes planes, List<ConvexEdgeInfo> convexEdges, List<int> triCounts, ref double reach)
+        {
+            // the faces in their order around v
+            var byFirst = new Dictionary<int, int>(umb.Count);
+            foreach (int t in umb) {
+                int k = tris[t].a == v ? 0 : tris[t].b == v ? 1 : 2;
+                byFirst[tris[t][(k + 1) % 3]] = t;
+            }
+            if (byFirst.Count != umb.Count)
+                return 0;
+            var around = new List<int>(umb.Count);
+            bool mismatch = false;
+            for (int t = umb[0]; around.Count < umb.Count;) {
+                around.Add(t);
+                int k = tris[t].a == v ? 0 : tris[t].b == v ? 1 : 2;
+                int w = tris[t][(k + 2) % 3];
+                if (byFirst.TryGetValue(w, out int next) == false)
+                    return 0;       // (an open umbrella)
+                Vector3d e = verts[w] - verts[v];
+                double tol = FlatVertexMismatch * e.Length;
+                if (is_same_offset_plane(patchId[t], normal[t], patchId[next], normal[next]) == false && (Math.Abs(normal[t].Dot(e)) > tol || Math.Abs(normal[next].Dot(e)) > tol))
+                    mismatch = true;
+                t = next;
+                if (t == umb[0] && around.Count < umb.Count)
+                    return 0;
+            }
+            if (mismatch == false)
+                return 0;
+            // the convex edge: the faces on its two sides follow each other around v
+            int second = -1;
+            ConvexEdgeInfo edge = default;
+            foreach (ConvexEdgeInfo c in convexEdges)
+                for (int i = 0; i < around.Count; ++i) {
+                    int t = around[i], next = around[(i + 1) % around.Count];
+                    if ((c.triA == t && c.triB == next) || (c.triA == next && c.triB == t)) { second = (i + 1) % around.Count; edge = c; }
+                }
+            if (second < 0)
+                return 0;
+            // the corner of each prism over v, bit for bit, one per plane; from the plane after the convex edge around to that edge, whose two corners come last
+            Vector3d corner(int t)
+            {
+                if (planes != null && planes.Has(patchId[t])) return planes.Shift(verts[v], normal[t], patchId[t], side, d);
+                Vector3d off = d * normal[t];
+                return side > 0 ? verts[v] + off : verts[v] - off;
+            }
+            var top = new List<Vector3d>(around.Count + 2);
+            for (int i = 1; i <= around.Count; ++i) {
+                int t = around[(second + i) % around.Count], prev = around[(second + i - 1) % around.Count];
+                if (is_same_offset_plane(patchId[t], normal[t], patchId[prev], normal[prev]))
+                    continue;
+                if (i == around.Count) {
+                    // between them the other points of the wedge's end at v: the cells share that polygon with the wedge, else a gap of an ulp stays between the two
+                    Vector3d p0 = corner(prev), p1 = corner(t);
+                    var between = new List<Vector3d>(2);
+                    // (a wedge that was clipped at its ends and has no shifted plane keeps no record of its points)
+                    Vector3d[] end = edge.ends != null || edge.profileWorkOffsets != null ? edge.WorkPointsAt(v, verts[v]) : Array.Empty<Vector3d>();
+                    foreach (Vector3d q in end)
+                        if (q != verts[v] && q != p0 && q != p1 && (q - verts[v]).Length <= FlatVertexReach * d) between.Add(q);
+                    between.Sort((x, y) => (x - p0).Dot(p1 - p0).CompareTo((y - p0).Dot(p1 - p0)));
+                    top.AddRange(between);
+                }
+                top.Add(corner(t));
+            }
+            if (top.Count < 3)
+                return 0;
+            int cells = 0;
+            for (int i = 1; i + 1 < top.Count; ++i) {
+                Vector3d a = top[0], b = top[i], c = top[i + 1];
+                int o = ExactPredicates.Orient3d(a, b, c, verts[v]);
+                if (o == 0)
+                    continue;
+                if (o > 0) { Vector3d x = b; b = c; c = x; }
+                int iv = dst.AppendVertex(verts[v]), ia = dst.AppendVertex(a), ib = dst.AppendVertex(b), ic = dst.AppendVertex(c);
+                dst.AppendTriangle(ia, ib, ic);
+                dst.AppendTriangle(ib, ia, iv);
+                dst.AppendTriangle(ic, ib, iv);
+                dst.AppendTriangle(ia, ic, iv);
+                // (the exact test above proves the orientation; is_strictly_positive_polyhedron can fail for so thin a cell, because its rounded centroid can lie outside)
+                if (triCounts != null) triCounts.Add(4);
+                reach = Math.Max(reach, Math.Max((a - verts[v]).Length, Math.Max((b - verts[v]).Length, (c - verts[v]).Length)) / d);
+                cells++;
+            }
+            return cells;
         }
 
         internal static bool append_prism(DMesh3 dst, Vector3d a0, Vector3d b0, Vector3d c0,

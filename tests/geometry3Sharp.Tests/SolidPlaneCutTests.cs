@@ -316,7 +316,10 @@ namespace geometry3Sharp.Tests
             DMesh3 outer = Box(0, 0, 0, 3, 3, 3);
             DMesh3 body = Join(outer, Box(1, 1, 1, 2, 2, 2));
             Vector3d origin = new Vector3d(0, 0, 1.5);
-            Assert.NotEqual("", PlainCutReason(body, origin, Vector3d.AxisZ));
+            var plain = new MeshPlaneCut(new DMesh3(body), origin, Vector3d.AxisZ);      // (one cap lies on the other)
+            Assert.True(plain.Cut());
+            Assert.False(plain.FillHoles());
+            Assert.True(plain.CapNotClean);
             SolidPlaneCut cut = Cut(body, origin, Vector3d.AxisZ);
             Assert.True(cut.IsExact);
             AssertVolumes(13.5, 13.5, cut);
