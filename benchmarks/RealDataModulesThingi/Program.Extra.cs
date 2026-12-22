@@ -29,6 +29,8 @@ static partial class Program
             vol[i] = MeshMeasurements.VolumeArea(mesh, comp.Components[i].Indices, mesh.GetVertex).x;
         }
         row["parts"] = n;
+        JudgeCanary();
+        string depthsIn = Depths(mesh, out double[] volIn); row["depths"] = depthsIn;
         var tree = new DMeshAABBTree3(mesh, true);
         // sample points in the middle of thin gaps (outside) and thin walls (inside): from a surface point along the normal to the next sheet within one target edge
         var rng = new Rng(seed);
@@ -54,6 +56,7 @@ static partial class Program
         foreach (bool useNew in (seed & 1) == 0 ? new[] { false, true } : new[] { true, false }) {
             string pre = useNew ? "new_" : "old_";
             var res = new DMesh3(mesh);
+            SetGroups(res);
             var deadline = Deadline(budgetS);
             Func<DMesh3, Remesher> make = m => {
                 var r = new Remesher(m) { SmoothSpeedT = 0.5, SeparateSweeps = useNew };
@@ -97,7 +100,80 @@ static partial class Program
             int ww = 0, gw = 0;
             for (int i = 0; i < points.Count; ++i) if ((Math.Abs(rt.FastWindingNumber(points[i])) > 0.5) != isWall[i]) { if (isWall[i]) ww++; else gw++; }
             row[pre + "walls_wrong"] = ww; row[pre + "gaps_wrong"] = gw;
+            // a part that passed completely through another one leaves no crossing: compare how deep each part lies in others, and which input part it is by origin and by place
+            string depths = Depths(res, out double[] volAt);
+            row[pre + "depths"] = depths; row[pre + "depth_changed"] = depths != depthsIn;
+            row[pre + "depth_vol_dev"] = volAt.Length == volIn.Length ? Enumerable.Range(0, volAt.Length).Max(i => Math.Abs(volAt[i] - volIn[i]) / Math.Max(1e-300, volIn.Sum())) : 1.0;
+            row[pre + "moved_parts"] = string.Join(" ", MovedParts(mesh, tree, triPart, res));
         }
+    }
+
+    // how many closed parts lie at which depth (inside how many others; by the solid angle sums of the other parts, not by the library's ShellNesting), as "count count ...", and the volume there
+    static string Depths(DMesh3 m, out double[] volAt)
+    {
+        var c = new MeshConnectedComponents(m); c.FindConnectedT();
+        int n = c.Components.Count;
+        var box = new AxisAlignedBox3d[n];
+        for (int i = 0; i < n; ++i) { box[i] = AxisAlignedBox3d.Empty; foreach (int t in c.Components[i].Indices) box[i].Contain(m.GetTriBounds(t)); }
+        var depth = new int[n];
+        System.Threading.Tasks.Parallel.For(0, n, a => {
+            // the middle of a triangle: parts can share a vertex
+            Vector3d p = m.GetTriCentroid(c.Components[a].Indices[0]);
+            for (int b = 0; b < n; ++b) {
+                if (a == b || !box[b].Contains(p)) continue;
+                double sum = 0;
+                foreach (int t in c.Components[b].Indices) sum += m.GetTriSolidAngle(t, ref p);
+                if (Math.Abs(sum) > 2 * Math.PI) depth[a]++;
+            }
+        });
+        int deepest = n == 0 ? 0 : depth.Max() + 1;
+        var count = new int[deepest]; volAt = new double[deepest];
+        for (int i = 0; i < n; ++i) { count[depth[i]]++; volAt[depth[i]] += Math.Abs(MeshMeasurements.VolumeArea(m, c.Components[i].Indices, m.GetVertex).x); }
+        return string.Join(" ", count);
+    }
+
+    // parts of the result that come from another input part (by the triangle group, which holds the part and which every split passes on) than the one they lie on now (nearest input triangles that face the same way): "from>to"
+    static void SetGroups(DMesh3 m) { m.EnableTriangleGroups(); var c = new MeshConnectedComponents(m); c.FindConnectedT(); for (int i = 0; i < c.Components.Count; ++i) foreach (int t in c.Components[i].Indices) m.SetTriangleGroup(t, i); }
+
+    static List<string> MovedParts(DMesh3 input, DMeshAABBTree3 tree, int[] triPart, DMesh3 res)
+    {
+        var moved = new List<string>();
+        var c = new MeshConnectedComponents(res); c.FindConnectedT();
+        foreach (var part in c.Components) {
+            var ids = new Dictionary<int, int>(); var place = new Dictionary<int, int>();
+            foreach (int t in part.Indices) ids[res.GetTriangleGroup(t)] = ids.TryGetValue(res.GetTriangleGroup(t), out int q) ? q + 1 : 1;
+            int step = Math.Max(1, part.Indices.Length / 200);
+            for (int x = 0; x < part.Indices.Length; x += step) {
+                int near = tree.FindNearestTriangle(res.GetTriCentroid(part.Indices[x]));
+                if (input.GetTriNormal(near).Dot(res.GetTriNormal(part.Indices[x])) > 0.3) place[triPart[near]] = place.TryGetValue(triPart[near], out int q) ? q + 1 : 1;
+            }
+            if (ids.Count == 0 || place.Count == 0) continue;
+            int from = ids.OrderByDescending(kv => kv.Value).ThenBy(kv => kv.Key).First().Key, to = place.OrderByDescending(kv => kv.Value).ThenBy(kv => kv.Key).First().Key;
+            if (from != to) moved.Add(from + ">" + to);
+        }
+        return moved;
+    }
+
+    // planted passages: a ball that left its hollow, one that moved inside it, two balls beside each other that swapped places. The process ends if the judge misses one
+    static void JudgeCanary()
+    {
+        DMesh3 ball(double x, double r, bool hollow) {
+            var g = new Sphere3Generator_NormalizedCube { Radius = r, EdgeVertices = 5 }; g.Generate(); DMesh3 b = g.MakeDMesh();
+            if (hollow) b.ReverseOrientation();
+            MeshTransforms.Translate(b, new Vector3d(x, 0, 0)); return b;
+        }
+        DMesh3 join(params DMesh3[] p) { var m = new DMesh3(); foreach (DMesh3 b in p) new MeshEditor(m).AppendMesh(b); return m; }
+        DMesh3 input = join(ball(0, 3, false), ball(0, 2, true), ball(0, 0.5, false), ball(10, 0.5, false));
+        var comp = new MeshConnectedComponents(input); comp.FindConnectedT();
+        var triPart = new int[input.MaxTriangleID];
+        for (int i = 0; i < comp.Components.Count; ++i) foreach (int t in comp.Components[i].Indices) triPart[t] = i;
+        var tree = new DMeshAABBTree3(input, true);
+        (string, int) judge(DMesh3 m) { SetGroups(m); return (Depths(m, out double[] _), MovedParts(input, tree, triPart, m).Count); }
+        var same = judge(input); var inside = judge(join(ball(0, 3, false), ball(0, 2, true), ball(0.1, 0.5, false), ball(10, 0.5, false)));
+        var left = judge(join(ball(0, 3, false), ball(0, 2, true), ball(5, 0.5, false), ball(10, 0.5, false)));
+        var swapped = judge(join(ball(0, 3, false), ball(0, 2, true), ball(10, 0.5, false), ball(0, 0.5, false)));
+        if (same != ("2 1 1", 0) || inside != same || left.Item1 != "3 1" || swapped != ("2 1 1", 2))
+            throw new Exception($"the judge misses a planted passage: {same} {inside} {left} {swapped}");
     }
 
     // ---------------------------------------------------------------- reduce_ext (#2229)
