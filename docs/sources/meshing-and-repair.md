@@ -6,6 +6,30 @@ Back to [Sources Index](../SOURCES.md) · [sources/README.md](README.md)
 
 The [certified medial-axis study](../research/CERTIFIED_MEDIAL_AXIS_STUDY.md) uses the ordinary local feature size definition from N. Amenta and M. Bern, [Surface Reconstruction by Voronoi Filtering](https://escholarship.org/uc/item/4rc7z0d1), DCG 22 (1999). The contact-radius filter is from F. Chazal and A. Lieutier, [The λ-medial axis](https://geometrica.saclay.inria.fr/team/Fred.Chazal/papers/cl-lma-05/mlambda.pdf), Graphical Models 67 (2005). The critical-point criterion is from F. Chazal, D. Cohen-Steiner and A. Lieutier, [A Sampling Theory for Compact Sets in Euclidean Space](https://geometrica.saclay.inria.fr/team/Fred.Chazal/papers/ccsl-stcse-09/ccsl-stcse-09.pdf), DCG 41 (2009). Paper text only.
 
+## 2D convex partition (`ConvexPartition2d`)
+
+S. Hertel and K. Mehlhorn, *Fast Triangulation of the Plane with Respect to Simple Polygons*, Information and Control 64, 1985 (first in FCT 1983): drop every triangulation edge that divides a convex angle; at most two edges are essential for each point with a concave angle; at most `2r + 1` pieces, under four times the optimum, for a simple polygon. Read: the convex-partition section of the journal version (2026-12-21). The paper does not treat holes; the bound `2r - h + 1` for `h` holes follows: every kept diagonal is essential at a reflex end point, so there are at most `2r` of them, and by Euler's formula `k` diagonals in a domain with `h` holes give `k - h + 1` pieces. Implemented from the paper, no third-party code read. Patent check: the method was published in 1983/1985, so any patent on it has expired by age; a web search found no patent (2026-12-21, not a formal database search).
+
+---
+
+## 2D Voronoi fracture (`PolygonFracture2d`)
+
+The Voronoi diagram as the dual of the Delaunay triangulation (textbook material, eg M. de Berg et al., *Computational Geometry: Algorithms and Applications*, chapters 7 and 9, cited from memory). Closing the outer cells with four far auxiliary points and computing each vertex once in exact integer arithmetic on the grid are our own formulation; no code read. The idea of fracturing by Voronoi cells is common game practice. Patent check: the construction is decades old; no database search was done for the fracture use.
+
+---
+
+## 2D visibility (`Visibility2d`)
+
+F. Bungiu, M. Hemmer, J. Hershberger, K. Huang and A. Kröller, *Efficient Computation of Visibility Polygons*, arXiv:1403.3905, 2014, read in full (2026-12-21): section 3.3, triangular expansion on a constrained Delaunay triangulation; worst case `O(n h)` for `h` holes. Implemented from the paper; the authors' CGAL package (GPL) was not read. Patent check: a web search for patents on the method found none (2026-12-21, not a formal database search); the method is from 2014, so this check is weaker than for the other 2D features.
+
+---
+
+## 2D navigation paths (`NavMeshPath2d`)
+
+The funnel (shortest path through a sequence of triangles, with an apex and two chains) is credited to D. T. Lee and F. P. Preparata, *Euclidean shortest paths in the presence of rectilinear barriers*, Networks 14(3), 1984; the credit and the structure were read in the lecture notes of J. Hershberger and J. Snoeyink (section 3.1, "Computing minimum length paths of a given homotopy class"), the original paper was not read. The apex-and-two-sides sweep over the portals follows the widely used "simple stupid funnel algorithm" idea (M. Mononen's blog, not read): implemented here from the geometric description with exact orientation tests, no code read; the shortest-in-corridor property is checked against a brute force search through the portals in order. Patent check: published in 1984, any patent has expired by age; a web search found none (2026-12-21, not a formal database search).
+
+---
+
 ## Willmore fairing
 
 K. Crane, U. Pinkall and P. Schröder, *Robust Fairing via Conformal Curvature Flow*, ACM TOG 32(4), 2013. The authors describe a curvature-space formulation with fixed connectivity. The ring-torus study uses its own restricted radius descent and the library's mixed-area curvature estimator. [Authors’ publication summary](https://www.cs.cmu.edu/~kmcrane/Projects/ConformalWillmoreFlow/)
@@ -76,6 +100,7 @@ Implemented from the papers, no code taken over. CGAL's implementation (`Alpha_w
 | Centred input of the wrap (`MeshAlphaWrap.CenterInput`, default on, `#2897`, `#2751`): the input is moved by the multiple of a power-of-two lattice (at least the diagonal) nearest to the bounding box centre, so the translation is exact in floating point, and `Result` is moved back | own design (an exact power-of-two translation; the PR names no source); recorded by the sources audit of 2026-12-19 |
 | Two-pass raw-size budget (`MeshAlphaWrap.TwoPassBudget`, opt-in, `#3015`, `#3020`, design `#3014`, `#2430`): a coarsened pilot wrap gives the real raw count `N1` at coarsening `k1`; the second pass uses `k2 = max(1, k1 sqrt(N1/B))`, a retry the geometric mean `sqrt(k1 k2)` | own design from the measured scaling of the raw count with the coarsening; no paper; recorded by the sources audit of 2026-12-19 |
 | Incremental Delaunay triangulation by cavities | A. Bowyer, *Computing Dirichlet tessellations*, The Computer Journal 1981; D. F. Watson, *Computing the n-dimensional Delaunay tessellation with application to Voronoi polytopes*, The Computer Journal 1981 |
+| Narrow-passage guard (`MeshAlphaWrap.GuardNarrowPassages`): a facet whose dual edge passes within alpha of the input and ends with alpha of clearance again waits until no other is left, then the offset-surface point at the first closer place is inserted | own design, no source; the separation and termination argument reuses Lemma 2 of Portaneri et al. 2022 ([design/ALPHA_WRAP_PAPER_NOTES.md](../design/ALPHA_WRAP_PAPER_NOTES.md) section 9) |
 | Round-based parallel carving (Alpha Wrap 3.0 lever (B)): gates taken in priority order, evaluated in parallel against the round's state, committed in priority order where their read set misses the writes kept before them (the others deferred), insertions planned read only, ids assigned serially, writes applied in parallel; the result independent of the thread count | G. E. Blelloch, J. T. Fineman, P. B. Gibbons, J. Shun, *Internally deterministic parallel algorithms can be fast*, PPoPP 2012 (deterministic reservations: reserve in priority order, commit the winners; Delaunay refinement among the examples); independent cavities in parallel Delaunay refinement: A. N. Chernikov, N. P. Chrisochoides, *Three-dimensional Delaunay refinement for multi-core processors*, ICS 2008; the guarantee and determinism argument: [design/ALPHA_WRAP_ROUNDS.md](../design/ALPHA_WRAP_ROUNDS.md) |
 | Point location by a stochastic walk | O. Devillers, S. Pion, M. Teillaud, *Walking in a triangulation*, IJFCS 2002 |
 | InSphere determinant and its floating-point error bound (filter; the uncertain cases are evaluated in integer arithmetic) | J. R. Shewchuk 1997 (see above) |

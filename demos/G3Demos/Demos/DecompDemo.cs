@@ -7,6 +7,8 @@ namespace G3Demos.Demos
     public sealed class DecompParams
     {
         public string Shape = "lbracket";   // lbracket | flange | torus | tblock | ublock | uploaded (gear and genus-2 exhaust MaxHulls and take about 5 s: not offered)
+        public bool Merge = true;            // MergeHulls: the slowest step on large concave meshes
+        public const int SlowUploadTriangles = 8000;   // above this an uploaded mesh runs only on the Run button
         public double Concavity = 0.1;     // ConcavityThreshold (relative to the model size)
         public int MaxHulls = 16;
         public bool ShowHulls = false;      // draw the strictly convex hulls instead of the cut parts
@@ -41,6 +43,7 @@ namespace G3Demos.Demos
         {
             DMesh3 input = Input(p, uploaded);
             var op = new MeshConvexDecomposition(input) {
+                MergeHulls = p.Merge,
                 ConcavityThreshold = Math.Max(0.01, Math.Min(0.3, p.Concavity)),
                 MaxHulls = Math.Max(2, Math.Min(16, p.MaxHulls)),
                 MctsIterations = 30,
@@ -54,7 +57,8 @@ namespace G3Demos.Demos
             g.Check("Status", ok, "Success", $"{op.Status}: {op.Error}");
             g.Add("concavity threshold / max pieces", p.Concavity.ToString("F2", System.Globalization.CultureInfo.InvariantCulture) + " / " + p.MaxHulls);
             g.Add("pieces", op.Pieces.Count.ToString());
-            g.Add("max concavity (relative to model size)", MeshCheck.F(op.ReferenceScale > 0 ? op.MaxConcavity / op.ReferenceScale : op.MaxConcavity));
+            double relativeConcavity = op.ReferenceScale > 0 ? op.MaxConcavity / op.ReferenceScale : op.MaxConcavity;
+            g.Add("max concavity (relative to model size)", MeshCheck.F(relativeConcavity));
             g.Check("every part clean and watertight", op.AllPartsClean, "yes", "NO");
             g.Check("every hull strictly convex and clean", op.AllHullsConvexAndClean, "yes", "NO");
             double vrel = Math.Abs(op.TotalPartVolume - op.InputVolume) / Math.Max(Math.Abs(op.InputVolume), 1e-300);
@@ -72,7 +76,7 @@ namespace G3Demos.Demos
             }
             result.ColorLegend = p.ShowHulls ? "One colour per piece: its strictly convex hull" : "One colour per piece: the watertight part cut from the input";
             bool good = ok && op.AllPartsClean && op.AllHullsConvexAndClean && vrel < 1e-6;
-            result.Headline = good ? $"{op.Pieces.Count} convex pieces, max concavity {MeshCheck.F(op.MaxConcavity)}" : $"Convex decomposition: {op.Status}";
+            result.Headline = good ? $"{op.Pieces.Count} convex pieces, max concavity {MeshCheck.F(relativeConcavity)}" : $"Convex decomposition: {op.Status}";
             result.HeadlineState = good ? RowState.Good : op.Pieces.Count > 0 ? RowState.Warn : RowState.Bad;
             return result;
         }

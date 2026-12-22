@@ -376,6 +376,351 @@ static partial class Program
         row["points"] = A.Sum(p => p.VertexCount) + B.Sum(p => p.VertexCount);
         ClipperChecks(A, B, diag);
         Cdt(A, B, diag);
+        ConvexPartitionChecks(A, B, diag);
+        NavChecks(A, B, diag);
+        VisibilityChecks(A, B, diag);
+        FractureChecks(A, B, diag);
+    }
+
+    // ConvexPartition2d (Hertel-Mehlhorn, issue 3210 feature 5) on the resolved polygons of both sections (Clipper2 union, even-odd: outers with holes, as a game
+    // cut would hand them over). Per polygon: Success, every piece strictly convex (exact orientation), the piece areas add up to the polygon area (1e-9 of the squared
+    // diagonal), with KeepCollinearVertices no directed edge is used twice and every edge that is not on the polygon boundary has its reverse in another piece, the piece
+    // count is at most 2r - h + 1 (r reflex vertices, h holes), a second run gives the same pieces. Canary (known result): a 40 x 40 square with a 20 x 20 hole has
+    // exact area 1200 and at least four pieces; a wrong canary is a defect and the row is invalid.
+    static void ConvexPartitionChecks(List<Polygon2d> A, List<Polygon2d> B, double diag)
+    {
+        var canary = new GeneralPolygon2d(new Polygon2d(new[] { new Vector2d(0, 0), new Vector2d(40, 0), new Vector2d(40, 40), new Vector2d(0, 40) }));
+        canary.AddHole(new Polygon2d(new[] { new Vector2d(10, 10), new Vector2d(10, 30), new Vector2d(30, 30), new Vector2d(30, 10) }), false, false);
+        var cr = ConvexPartition2d.HertelMehlhorn(canary);
+        if (!cr.Ok || cr.Pieces.Count < 4 || cr.Pieces.Sum(q => q.Area) != 1200.0) Defect("convexpart_canary", 1);
+        var opt = new Clipper2Options { FillRule = FillRule.EvenOdd };
+        var u = Clipper2Polygons.BooleanPaths(ClipType.Union, A.Concat(B).ToList(), new List<Polygon2d>(), opt);
+        if (!u.Ok) { row["convexpart_union_status"] = u.Status.ToString(); return; }
+        double tol = 1e-9 * diag * diag;
+        int polys = 0, pieces = 0; long ms = 0, maxMs = 0;
+        foreach (GeneralPolygon2d g in u.Polygons) {
+            if (g.Outer == null || g.Outer.VertexCount < 3) continue;
+            ++polys;
+            var sw = Stopwatch.StartNew();
+            var res = ConvexPartition2d.HertelMehlhorn(g);
+            long t = sw.ElapsedMilliseconds; ms += t; maxMs = Math.Max(maxMs, t);
+            if (res.Status == ConvexPartition2dStatus.Empty) { row["convexpart_empty"] = true; if (g.Area > tol) Defect("convexpart_empty_with_area", g.Area / (diag * diag)); continue; }
+            if (res.Status != ConvexPartition2dStatus.Success) { Defect("convexpart_status_" + res.Status, 1); row["convexpart_detail"] = Head(res.Detail); continue; }
+            pieces += res.Pieces.Count;
+            double area = 0; bool convex = true;
+            foreach (Polygon2d q in res.Pieces) {
+                area += q.Area;
+                for (int i = 0; i < q.VertexCount; ++i)
+                    if (ExactPredicates.Orient2d(q[i], q[(i + 1) % q.VertexCount], q[(i + 2) % q.VertexCount]) <= 0) convex = false;
+            }
+            if (!convex) Defect("convexpart_piece_not_strictly_convex", 1);
+            double want = g.Area;
+            if (Math.Abs(area - want) > tol) Defect("convexpart_area_mismatch", Math.Abs(area - want) / (diag * diag));
+            int r = 0;
+            foreach (Polygon2d ring in new[] { g.Outer }.Concat(g.Holes)) {
+                bool cw = ring.IsClockwise, hole = !ReferenceEquals(ring, g.Outer);
+                for (int i = 0; i < ring.VertexCount; ++i) {
+                    int o = ExactPredicates.Orient2d(ring[(i + ring.VertexCount - 1) % ring.VertexCount], ring[i], ring[(i + 1) % ring.VertexCount]);
+                    if (hole != cw) o = -o;   // normalize: domain on the left (outer counter-clockwise, hole clockwise)
+                    if (o < 0) ++r;
+                }
+            }
+            if (res.Pieces.Count > Math.Max(1, 2 * r - g.Holes.Count + 1)) Defect("convexpart_piece_count_above_bound", res.Pieces.Count - (2 * r - g.Holes.Count + 1));
+            var keep = ConvexPartition2d.HertelMehlhorn(g, new ConvexPartition2dOptions { KeepCollinearVertices = true });
+            var used = new HashSet<(int, int)>(); bool twice = false;
+            foreach (int[] ids in keep.PieceVertices)
+                for (int i = 0; i < ids.Length; ++i) if (!used.Add((ids[i], ids[(i + 1) % ids.Length]))) twice = true;
+            var boundary = new HashSet<(int, int)>();
+            foreach (var sseg in keep.Mesh.Subsegments) { boundary.Add((sseg.A, sseg.B)); boundary.Add((sseg.B, sseg.A)); }
+            bool orphan = used.Any(e => !used.Contains((e.Item2, e.Item1)) && !boundary.Contains(e));
+            if (twice) Defect("convexpart_edge_used_twice", 1);
+            if (orphan) Defect("convexpart_edge_without_partner", 1);
+            var again = ConvexPartition2d.HertelMehlhorn(g);
+            bool same = again.PieceVertices.Count == res.PieceVertices.Count;
+            for (int i = 0; same && i < res.PieceVertices.Count; ++i) same = res.PieceVertices[i].SequenceEqual(again.PieceVertices[i]);
+            if (!same) Defect("convexpart_not_deterministic", 1);
+        }
+        row["convexpart_polygons"] = polys; row["convexpart_pieces"] = pieces; row["convexpart_ms"] = ms; row["convexpart_max_ms"] = maxMs;
+        if (maxMs > 20000) Defect("convexpart_over_20s", maxMs / 1000.0);
+    }
+
+    // NavMeshPath2d (funnel, issue 3210 feature 3) on the resolved polygons: per polygon (the three largest) a constrained Delaunay mesh, 12 seeded pairs of triangle centroids.
+    // Per pair: Success; the path starts and ends at the query points, its corners are mesh vertices, no collinear interior vertex, it touches every portal of the corridor in
+    // order, is not longer than the polyline through the portal midpoints and not shorter than the straight line; for corridors of at most 120 triangles its length equals
+    // the shortest path inside the corridor (through the corridor's portals in order, exact orientation tests); a second query on the same instance gives the same path.
+    // Canary: an L shaped room, path from (7,2) to (2,7) bends at (4,4), length 2 sqrt(13).
+    static void NavChecks(List<Polygon2d> A, List<Polygon2d> B, double diag)
+    {
+        var lroom = new ConstrainedMesh2Input();
+        lroom.Points.AddRange(new[] { new Vector2d(0, 0), new Vector2d(8, 0), new Vector2d(8, 4), new Vector2d(4, 4), new Vector2d(4, 8), new Vector2d(0, 8) });
+        lroom.Rings.Add(new Mesh2Ring(new[] { 0, 1, 2, 3, 4, 5 }));
+        var cn = new NavMeshPath2d(new ConstrainedDelaunayMesh2().Compute(lroom).Mesh).Find(new Vector2d(7, 2), new Vector2d(2, 7));
+        if (!cn.Ok || cn.Path.Count != 3 || cn.Path[1] != new Vector2d(4, 4) || Math.Abs(cn.Length - 2 * Math.Sqrt(13)) > 1e-12) Defect("nav_canary", 1);
+        var opt = new Clipper2Options { FillRule = FillRule.EvenOdd };
+        var u = Clipper2Polygons.BooleanPaths(ClipType.Union, A.Concat(B).ToList(), new List<Polygon2d>(), opt);
+        if (!u.Ok) return;
+        var rng = new Rng(SeedOf("nav", "slice2d"));
+        int pairs = 0, bruteChecked = 0; long maxMs = 0; double worstDetour = 1;
+        foreach (GeneralPolygon2d g in u.Polygons.OrderByDescending(p => p.Area).Take(3)) {
+            var input = new ConstrainedMesh2Input();
+            void AddRing(Polygon2d ring, bool hole) {
+                if (ring.VertexCount < 3) return;
+                var ids = new int[ring.VertexCount];
+                for (int i = 0; i < ids.Length; ++i) { ids[i] = input.Points.Count; input.Points.Add(ring[i]); }
+                input.Rings.Add(new Mesh2Ring(ids, hole));
+            }
+            AddRing(g.Outer, false);
+            foreach (var h in g.Holes) AddRing(h, true);
+            if (input.Rings.Count == 0) continue;
+            var tri = new ConstrainedDelaunayMesh2().Compute(input);
+            if (tri.Status != Triangulation2Status.Success) continue;      // (CDT status is the slice2d cdt check's business)
+            var mesh = tri.Mesh;
+            var nav = new NavMeshPath2d(mesh);
+            for (int k = 0; k < 12; ++k) {
+                int t1 = rng.Below(mesh.Triangles.Count), t2 = rng.Below(mesh.Triangles.Count);
+                Vector2d c1 = TriCentroid(mesh, t1), c2 = TriCentroid(mesh, t2);
+                var sw = Stopwatch.StartNew();
+                var res = nav.Find(c1, c2);
+                maxMs = Math.Max(maxMs, sw.ElapsedMilliseconds);
+                ++pairs;
+                if (!res.Ok) { Defect("nav_status_" + res.Status, 1); continue; }
+                string bad = NavCheck(mesh, res, c1, c2, out bool brute);
+                if (bad != null) Defect("nav_" + bad, 1);
+                if (brute) ++bruteChecked;
+                double straight = (c2 - c1).Length;
+                if (straight > 0) worstDetour = Math.Max(worstDetour, res.Length / straight);
+                var again = nav.Find(c1, c2);
+                if (!again.Ok || !again.Path.SequenceEqual(res.Path)) Defect("nav_not_deterministic", 1);
+            }
+        }
+        row["nav_pairs"] = pairs; row["nav_brute_checked"] = bruteChecked; row["nav_max_ms"] = maxMs; row["nav_worst_detour"] = worstDetour;
+        if (maxMs > 20000) Defect("nav_over_20s", maxMs / 1000.0);
+    }
+
+    // PolygonFracture2d.Voronoi (issue 3210 feature 2) on the three largest resolved section polygons: 40 seeded sites in the bounds. Per polygon:
+    // Success; the shard areas add up to the polygon area (perimeter times grid spacing); the mean of a shard's vertices (where inside it) is
+    // nearest to the shard's site; a second run gives the same vertices. Canary: four sites in a square give four shards of area 16.
+    static void FractureChecks(List<Polygon2d> A, List<Polygon2d> B, double diag)
+    {
+        var square = new GeneralPolygon2d(new Polygon2d(new[] { new Vector2d(0, 0), new Vector2d(8, 0), new Vector2d(8, 8), new Vector2d(0, 8) }));
+        var canary = PolygonFracture2d.Voronoi(square, new[] { new Vector2d(2, 2), new Vector2d(6, 2), new Vector2d(6, 6), new Vector2d(2, 6) });
+        if (!canary.Ok || canary.Shards.Count != 4 || canary.Shards.Any(s => s.Polygon.Area != 16.0)) Defect("fracture_canary", 1);
+        var opt = new Clipper2Options { FillRule = FillRule.EvenOdd };
+        var u = Clipper2Polygons.BooleanPaths(ClipType.Union, A.Concat(B).ToList(), new List<Polygon2d>(), opt);
+        if (!u.Ok) return;
+        var rng = new Rng(SeedOf("fracture", "slice2d"));
+        int polys = 0, shards = 0, merged = 0; long maxMs = 0; double worstArea = 0;
+        foreach (GeneralPolygon2d g in u.Polygons.OrderByDescending(p => p.Area).Take(3)) {
+            if (g.Outer == null || g.Outer.VertexCount < 3 || g.Area <= 1e-9 * diag * diag) continue;
+            ++polys;
+            AxisAlignedBox2d box = g.Outer.Bounds;
+            var sites = new Vector2d[40];
+            for (int i = 0; i < sites.Length; ++i)
+                sites[i] = new Vector2d(box.Min.x + box.Width * (rng.Below(1000000) / 1e6), box.Min.y + box.Height * (rng.Below(1000000) / 1e6));
+            var sw = Stopwatch.StartNew();
+            var res = PolygonFracture2d.Voronoi(g, sites);
+            maxMs = Math.Max(maxMs, sw.ElapsedMilliseconds);
+            if (!res.Ok) { Defect("fracture_status_" + res.Status, 1); row["fracture_detail"] = Head(res.Error); continue; }
+            shards += res.Shards.Count; merged += res.MergedSites.Count;
+            double perimeter = res.Shards.Sum(s => s.Polygon.Outer.ArcLength + s.Polygon.Holes.Sum(h => h.ArcLength));
+            double err = Math.Abs(res.Shards.Sum(s => s.Polygon.Area) - g.Area);
+            worstArea = Math.Max(worstArea, err / (diag * diag));
+            if (err > perimeter * res.Frame.Resolution + 1e-12 * diag * diag) Defect("fracture_area_mismatch", err / (diag * diag));
+            foreach (var s in res.Shards) {
+                // a point inside the shard: the mean of its outer vertices, where that lies inside (skipped otherwise)
+                Polygon2d o = s.Polygon.Outer;
+                Vector2d mean = Vector2d.Zero;
+                foreach (Vector2d v in o.Vertices) mean += v;
+                mean /= o.VertexCount;
+                if (!o.Contains(mean) || s.Polygon.Holes.Any(h => h.Contains(mean))) continue;
+                double own = sites[s.Site].Distance(mean), best = sites.Min(q => q.Distance(mean));
+                if (own > best + 1e-6 * diag) Defect("fracture_wrong_site", (own - best) / diag);
+            }
+            var again = PolygonFracture2d.Voronoi(g, sites);
+            if (!again.Ok || !again.Shards.SelectMany(s => s.Polygon.Outer.Vertices).SequenceEqual(res.Shards.SelectMany(s => s.Polygon.Outer.Vertices)))
+                Defect("fracture_not_deterministic", 1);
+        }
+        row["fracture_polygons"] = polys; row["fracture_shards"] = shards; row["fracture_merged_sites"] = merged;
+        row["fracture_max_ms"] = maxMs; row["fracture_worst_area_err"] = worstArea;
+        if (maxMs > 20000) Defect("fracture_over_20s", maxMs / 1000.0);
+    }
+
+    static Vector2d TriCentroid(ConstrainedMesh2 m, int t) { Index3i tr = m.Triangles[t]; return (m.Vertices[tr.a] + m.Vertices[tr.b] + m.Vertices[tr.c]) / 3.0; }
+
+    static bool NavOnSeg(Vector2d a, Vector2d b, Vector2d p) =>
+        ExactPredicates.Orient2d(a, b, p) == 0 && Math.Min(a.x, b.x) <= p.x && p.x <= Math.Max(a.x, b.x) && Math.Min(a.y, b.y) <= p.y && p.y <= Math.Max(a.y, b.y);
+
+    static bool NavTouch(Vector2d a, Vector2d b, Vector2d c, Vector2d d)
+    {
+        int o1 = ExactPredicates.Orient2d(a, b, c), o2 = ExactPredicates.Orient2d(a, b, d), o3 = ExactPredicates.Orient2d(c, d, a), o4 = ExactPredicates.Orient2d(c, d, b);
+        return (o1 * o2 < 0 && o3 * o4 < 0) || NavOnSeg(a, b, c) || NavOnSeg(a, b, d) || NavOnSeg(c, d, a) || NavOnSeg(c, d, b);
+    }
+
+    static bool NavInside(ConstrainedMesh2 m, int t, Vector2d p)
+    {
+        Index3i tr = m.Triangles[t];
+        for (int k = 0; k < 3; ++k) if (ExactPredicates.Orient2d(m.Vertices[tr[k]], m.Vertices[tr[(k + 1) % 3]], p) < 0) return false;
+        return true;
+    }
+
+    /// <summary> null if all checks hold, else the defect name. </summary>
+    static string NavCheck(ConstrainedMesh2 mesh, NavPathResult res, Vector2d from, Vector2d to, out bool brute)
+    {
+        brute = false;
+        if (res.Path[0] != from || res.Path[res.Path.Count - 1] != to) return "endpoints";
+        var vset = new HashSet<Vector2d>(mesh.Vertices);
+        for (int i = 1; i + 1 < res.Path.Count; ++i) {
+            if (!vset.Contains(res.Path[i])) return "corner_not_a_vertex";
+            if (ExactPredicates.Orient2d(res.Path[i - 1], res.Path[i], res.Path[i + 1]) == 0) return "collinear_corner";
+        }
+        var portals = new List<(Vector2d l, Vector2d r)>();
+        for (int i = 0; i + 1 < res.Corridor.Count; ++i) {
+            int t = res.Corridor[i]; Index3i tr = mesh.Triangles[t];
+            for (int k = 0; k < 3; ++k) if (mesh.Neighbours[t][k] == res.Corridor[i + 1]) portals.Add((mesh.Vertices[tr[(k + 2) % 3]], mesh.Vertices[tr[(k + 1) % 3]]));
+        }
+        int seg = 0;
+        foreach (var (l, r) in portals) {
+            while (seg < res.Path.Count - 1 && !NavTouch(res.Path[seg], res.Path[seg + 1], l, r)) ++seg;
+            if (seg >= res.Path.Count - 1) return "portal_missed";
+        }
+        double mids = 0; Vector2d cur = from;
+        foreach (var (l, r) in portals) { Vector2d m = (l + r) * 0.5; mids += (m - cur).Length; cur = m; }
+        mids += (to - cur).Length;
+        double eps = 1e-9 * Math.Max(1.0, mids);
+        if (res.Length > mids + eps) return "longer_than_midpoint_polyline";
+        if (res.Length < (to - from).Length - eps) return "shorter_than_straight_line";
+        if (res.Corridor.Count > 120) return null;
+        brute = true;
+        double want = NavBrute(mesh, res.Corridor, from, to);
+        return Math.Abs(want - res.Length) > 1e-9 * Math.Max(1.0, want) ? "not_shortest_in_corridor" : null;
+    }
+
+    static double NavBrute(ConstrainedMesh2 mesh, IReadOnlyList<int> corridor, Vector2d from, Vector2d to)
+    {
+        var portals = new List<(Vector2d l, Vector2d r)> { (from, from) };
+        for (int i = 0; i + 1 < corridor.Count; ++i) {
+            Index3i tr = mesh.Triangles[corridor[i]];
+            for (int k = 0; k < 3; ++k)
+                if (mesh.Neighbours[corridor[i]][k] == corridor[i + 1]) portals.Add((mesh.Vertices[tr[(k + 2) % 3]], mesh.Vertices[tr[(k + 1) % 3]]));
+        }
+        portals.Add((to, to));
+        var nodes = new List<(int level, Vector2d p)> { (0, from) };
+        for (int i = 1; i + 1 < portals.Count; ++i) { nodes.Add((i, portals[i].l)); nodes.Add((i, portals[i].r)); }
+        nodes.Add((portals.Count - 1, to));
+        var dist = Enumerable.Repeat(double.PositiveInfinity, nodes.Count).ToArray();
+        dist[0] = 0;
+        for (int j = 1; j < nodes.Count; ++j)
+            for (int i = 0; i < j; ++i) {
+                if (nodes[i].level >= nodes[j].level || double.IsPositiveInfinity(dist[i])) continue;
+                Vector2d u = nodes[i].p, v = nodes[j].p;
+                double d = dist[i] + (u - v).Length;
+                if (d >= dist[j]) continue;
+                bool ok = true;
+                double t = 0;      // how far along u-v the portals crossed so far are
+                for (int k = nodes[i].level + 1; ok && k < nodes[j].level; ++k) {
+                    var (a, b) = portals[k];
+                    if (u == v) ok = NavOnSeg(a, b, u);
+                    else {
+                        ok = SleeveSpan(u, v, a, b, out double lo, out double hi) && hi >= t - 1e-12;
+                        t = Math.Max(t, lo);
+                    }
+                }
+                if (ok) dist[j] = d;
+            }
+        return dist[nodes.Count - 1];
+    }
+
+    /// <summary> Parameter range on u-v (u != v) where it meets the closed segment a-b. </summary>
+    static bool SleeveSpan(Vector2d u, Vector2d v, Vector2d a, Vector2d b, out double lo, out double hi)
+    {
+        lo = hi = 0;
+        int o1 = ExactPredicates.Orient2d(u, v, a), o2 = ExactPredicates.Orient2d(u, v, b);
+        Vector2d d = v - u, e = b - a, f = a - u;
+        if (o1 == 0 && o2 == 0) {
+            double ta = f.Dot(d) / d.LengthSquared, tb = (b - u).Dot(d) / d.LengthSquared;
+            lo = Math.Max(0, Math.Min(ta, tb));
+            hi = Math.Min(1, Math.Max(ta, tb));
+            return lo <= hi + 1e-12;
+        }
+        if (o1 * o2 > 0 || ExactPredicates.Orient2d(a, b, u) * ExactPredicates.Orient2d(a, b, v) > 0) return false;
+        lo = hi = (f.x * e.y - f.y * e.x) / (d.x * e.y - d.y * e.x);
+        return true;
+    }
+
+    // Visibility2d (triangular expansion, issue 3210 feature 4) on the resolved polygons: per polygon (the three largest) 8 seeded eyes (triangle centroids) and 200 seeded
+    // sample points per eye inside the domain. Per eye: Success (or EyeOnWall), the result is counter-clockwise, a sample is in the result iff the segment from the eye to it
+    // crosses no wall (exact orientation tests; samples within 1e-9 of the diagonal of the result boundary are left out), a second query gives the same polygon.
+    // Canary: a 10 x 10 room with a square pillar, eye (2,5): the visible area is 70.
+    static void VisibilityChecks(List<Polygon2d> A, List<Polygon2d> B, double diag)
+    {
+        var room = new ConstrainedMesh2Input();
+        room.Points.AddRange(new[] { new Vector2d(0, 0), new Vector2d(10, 0), new Vector2d(10, 10), new Vector2d(0, 10), new Vector2d(4, 4), new Vector2d(6, 4), new Vector2d(6, 6), new Vector2d(4, 6) });
+        room.Rings.Add(new Mesh2Ring(new[] { 0, 1, 2, 3 }));
+        room.Rings.Add(new Mesh2Ring(new[] { 4, 5, 6, 7 }, true));
+        var cr = new Visibility2d(new ConstrainedDelaunayMesh2().Compute(room).Mesh).Compute(new Vector2d(2, 5));
+        if (!cr.Ok || Math.Abs(cr.Polygon.Area - 70) > 1e-9) Defect("vis_canary", 1);
+        var opt = new Clipper2Options { FillRule = FillRule.EvenOdd };
+        var u = Clipper2Polygons.BooleanPaths(ClipType.Union, A.Concat(B).ToList(), new List<Polygon2d>(), opt);
+        if (!u.Ok) return;
+        var rng = new Rng(SeedOf("vis", "slice2d"));
+        int eyes = 0, samples = 0, wrong = 0; long maxMs = 0, onWall = 0;
+        foreach (GeneralPolygon2d g in u.Polygons.OrderByDescending(p => p.Area).Take(3)) {
+            var input = new ConstrainedMesh2Input();
+            void AddRing(Polygon2d ring, bool hole) {
+                if (ring.VertexCount < 3) return;
+                var ids = new int[ring.VertexCount];
+                for (int i = 0; i < ids.Length; ++i) { ids[i] = input.Points.Count; input.Points.Add(ring[i]); }
+                input.Rings.Add(new Mesh2Ring(ids, hole));
+            }
+            AddRing(g.Outer, false);
+            foreach (var h in g.Holes) AddRing(h, true);
+            if (input.Rings.Count == 0) continue;
+            var tri = new ConstrainedDelaunayMesh2().Compute(input);
+            if (tri.Status != Triangulation2Status.Success) continue;
+            var mesh = tri.Mesh;
+            var walls = mesh.Subsegments.Select(x => (mesh.Vertices[x.A], mesh.Vertices[x.B])).ToList();
+            var vis = new Visibility2d(mesh);
+            var box = g.Outer.GetBounds();
+            for (int k = 0; k < 8; ++k) {
+                Vector2d eye = TriCentroid(mesh, rng.Below(mesh.Triangles.Count));
+                var sw = Stopwatch.StartNew();
+                var res = vis.Compute(eye);
+                maxMs = Math.Max(maxMs, sw.ElapsedMilliseconds);
+                if (res.Status == Visibility2dStatus.EyeOnWall) { ++onWall; continue; }
+                if (!res.Ok) { Defect("vis_status_" + res.Status, 1); continue; }
+                ++eyes;
+                var p = res.Polygon;
+                if (p.VertexCount < 3 || p.IsClockwise) Defect("vis_orientation", 1);
+                int done = 0, bad = 0;
+                for (int tries = 0; tries < 4000 && done < 200; ++tries) {
+                    var q = new Vector2d(box.Min.x + rng.Uniform() * box.Width, box.Min.y + rng.Uniform() * box.Height);
+                    if (!mesh.TryLocate(q, out _)) continue;
+                    bool near = false;
+                    for (int i = 0; i < p.VertexCount && !near; ++i) near = VisDistance(q, p[i], p[(i + 1) % p.VertexCount]) < 1e-9 * diag;
+                    if (near) continue;
+                    ++done;
+                    bool blocked = false;
+                    foreach (var (a, b) in walls) {
+                        int o1 = ExactPredicates.Orient2d(eye, q, a), o2 = ExactPredicates.Orient2d(eye, q, b);
+                        if (o1 * o2 <= 0 && ExactPredicates.Orient2d(a, b, eye) * ExactPredicates.Orient2d(a, b, q) <= 0 && !(o1 == 0 && o2 == 0)) { blocked = true; break; }
+                    }
+                    if (blocked == p.Contains(q)) ++bad;
+                }
+                samples += done; wrong += bad;
+                if (bad > 0) Defect("vis_sample_mismatch", bad / (double)done);
+                var again = vis.Compute(eye);
+                if (!again.Ok || !again.Polygon.Vertices.SequenceEqual(p.Vertices)) Defect("vis_not_deterministic", 1);
+            }
+        }
+        row["vis_eyes"] = eyes; row["vis_samples"] = samples; row["vis_wrong"] = wrong; row["vis_eye_on_wall"] = onWall; row["vis_max_ms"] = maxMs;
+        if (maxMs > 20000) Defect("vis_over_20s", maxMs / 1000.0);
+    }
+
+    static double VisDistance(Vector2d p, Vector2d a, Vector2d b)
+    {
+        Vector2d d = b - a;
+        double t = d.LengthSquared == 0 ? 0 : Math.Max(0, Math.Min(1, (p - a).Dot(d) / d.LengthSquared));
+        return (a + t * d - p).Length;
     }
 
     static List<Polygon2d> Section(DMesh3 mesh, int axis, double h, out int paths)

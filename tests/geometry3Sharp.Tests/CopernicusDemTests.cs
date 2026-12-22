@@ -166,6 +166,24 @@ namespace geometry3Sharp.Tests
 
         static float[] Flatten(float[,] z) { var f = new float[z.Length]; Buffer.BlockCopy(z, 0, f, 0, f.Length * 4); return f; }
 
+        // heights linear in longitude and latitude, so the bilinear sample has a closed form; the positions are the PROJ pairs above
+        [Theory]
+        [InlineData(6.5, 50.9, 324210.55312168575, 5641681.697153746)]
+        [InlineData(6.1, 50.3, 293477.7971464041, 5576009.784811689)]
+        public void SampleUtm_ReadsTheHeightAtTheProjectedPosition(double lon, double lat, double e, double n)
+        {
+            const int size = 101; const double d = 0.01, west = 6.0, north = 51.0;
+            var z = new float[size * size];
+            for (int r = 0; r < size; ++r)
+                for (int c = 0; c < size; ++c)
+                    z[r * size + c] = (float)(100.0 * (c + 0.5) * d - 300.0 * (r + 0.5) * d);
+            var dem = new CopernicusDem(size, size, west, north, d, d, z);
+            double expected = 100.0 * (lon - west) - 300.0 * (north - lat);
+            Assert.InRange(dem.SampleUtm(e, n) - expected, -1e-4, 1e-4);
+            Assert.True(double.IsNaN(dem.SampleUtm(e + 200000.0, n)));
+            Assert.True(double.IsNaN(dem.SampleUtm(n, e)));
+        }
+
         [Fact]
         public void EpochDifference_FindsAKnownCutVolume_AndNothingWhereTheSurfacesAgree()
         {

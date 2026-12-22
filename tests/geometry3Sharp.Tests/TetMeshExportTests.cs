@@ -850,7 +850,7 @@ namespace geometry3Sharp.Tests
                 System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture != System.Runtime.InteropServices.Architecture.X64 ||
                 !System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription.StartsWith(".NET ", StringComparison.Ordinal) ||
                 System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription.StartsWith(".NET Framework", StringComparison.Ordinal)) return;
-            var box = new MeshTetrahedralization(TetMeshingStage2Tests.Input("box"));
+            var box = new MeshTetrahedralization(TetMeshingStage2Tests.Input("box")) { WrapGuardNarrowPassages = false };      // (pinned before the guard of the wrap)
             Assert.True(box.Compute());
             Assert.Equal(FingerprintBox, Fingerprint(box));
             Assert.Equal(CountBox, box.Result.Tets.Count);

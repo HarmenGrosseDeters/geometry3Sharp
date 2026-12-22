@@ -17,6 +17,10 @@ Checks:
    PlanInsert's walk reads only cells it adds to Plan.Reads. Reported as `assumptions`.
    Modeling boundary: AssignInsertIds runs serially before Phase 4 and assigns disjoint NewIds
    per insertion; this model verifies disjointness over pre-existing cell IDs.
+   A gate postponed by the narrow-passage guard is a REQUEUE gate of this model (kept, writes nothing); the guard's own queries
+   read the input only, and alpha_at the cells g.C and g.N, so the evaluation read set is unchanged.
+   Narrow-passage queue keys (postponed_key_obligations): the key -1 / Phi is below every ordinary key and keeps the order of Phi,
+   and a round popped in heap order never holds an ordinary and a postponed gate (mutant: without the put-back it can).
 3. Binary64 guard replays: the constants FastFacetMin/FastFacetMax/FastW2Min are read from the C# source; each replay
    shows a witness at which the unscaled expression overflows/underflows AND the code's fast-path guard (mirrored from
    the pinned FacetCircumcenter / SafeHypot spans) rejects it. They do not execute the scaled arithmetic (the C# tests do).
@@ -34,9 +38,9 @@ WRAP_ANCHORS = [
     ('static bool bit_is_set(ulong[] bits, int c)', '// body(k) for k in [0, count):',
      '750b634f361fe681950532a8887f5e9b2d353a3edac7ef30ee1b61cd43789ee6'),
     ('for (int k = 0; k < window && gates.Count > 0; ++k)', 'if (roundGates.Count == 0)',
-     'a724dbcbc3a4002bca1332d02d8889ae9c442ec4587352a869933a4c179cd8ab'),
+     '2e4eab9f0763f2403b19937072e1e204b1c52d0f57f2b8efc1abcd3d2356678e'),
     ('ulong[] markBits = roundMarkBits;', "// (the evaluation's wall time,",
-     '536fd2eca3f260441c2ad774f06fc6c1da8a456067e8bf67629cab05a6cdb6a0'),
+     'd59c4714d76a84cf8d71b321268309e6c7c14bb29a017bf8c8450afecd52d8b9'),
     ('void apply_gate(RoundGate g)', '// the gates the serial loop pushes',
      'dc031b18b52838b20f7608e2a96f6e4023d32534b2b07b49d5c509e7d9dda94e'),
     ('const double MinNormal', 'static int Pow2Exp(', 'd4a45623489d5f8023ebfefc22836d75b01eb9932da20c65f8ee5ff21b309aeb'),
@@ -285,6 +289,30 @@ def round_disjointness_obligations(timeout_ms):
     ]
 
 
+def postponed_key_obligations(timeout_ms):
+    """The keys of gates postponed by GuardNarrowPassages, over the reals: ordinary Phi > alpha > 0, postponed -1 / Phi."""
+    phi1, phi2, alpha, first, later = z3.Reals('phi1 phi2 alpha first later')
+    kept = z3.Bool('kept')
+    traversable = [alpha > 0, phi1 > alpha, phi2 > alpha]
+    # the pop: `first` is the key of roundGates[0], `later` of a gate popped after it (max-heap); it stays in the round unless
+    # `key < 0 && roundGates.Count > 0 && roundGates[0].Key > 0` puts it back and ends the pop
+    pop = [first != 0, later != 0, later <= first]
+    put_back = z3.And(later < 0, first > 0)
+    mixed = z3.And(kept, (first > 0) != (later > 0))
+    return [
+        check_expr('postponed_key_can_reach_an_ordinary_key', traversable, -1 / phi1 >= phi2, 'unsat', timeout_ms, 'QF_NRA'),
+        check_expr('postponed_keys_can_lose_the_order_of_phi', traversable + [phi1 > phi2], -1 / phi1 <= -1 / phi2,
+                   'unsat', timeout_ms, 'QF_NRA'),
+        check_expr('mutant_postponed_key_inverse_phi_loses_the_order', traversable + [phi1 > phi2], 1 / phi1 <= 1 / phi2,
+                   'sat', timeout_ms, 'QF_NRA'),
+        check_expr('round_can_mix_ordinary_and_postponed_gates', pop + [kept == z3.Not(put_back)], mixed,
+                   'unsat', timeout_ms, 'QF_LRA'),
+        check_expr('round_of_postponed_gates_reachable', pop + [kept == z3.Not(put_back)], z3.And(kept, first < 0, later < 0),
+                   'sat', timeout_ms, 'QF_LRA'),
+        check_expr('mutant_drop_put_back_allows_a_mixed_round', pop + [kept], mixed, 'sat', timeout_ms, 'QF_LRA'),
+    ]
+
+
 def _source_constants():
     text = read_source(WRAP_SOURCE)
     return {name: float(re.search(r'const double ' + name + r' = ([0-9.e+-]+);', text).group(1))
@@ -414,7 +442,7 @@ def run(timeout_ms=8000):
     rows = (empty_ball_obligations(timeout_ms) + rescaling_obligations(timeout_ms)
             + mutated_controls(empty_ball_obligations, EMPTY_BALL_CONTROLS, timeout_ms)
             + mutated_controls(rescaling_obligations, RESCALING_CONTROLS, timeout_ms)
-            + round_disjointness_obligations(timeout_ms))
+            + round_disjointness_obligations(timeout_ms) + postponed_key_obligations(timeout_ms))
     replays, witnesses = replay_fp()
     result = report(rows, replays=replays, witnesses=witnesses, assumptions=ASSUMPTIONS)
     result['passed'] &= all(replays.values())

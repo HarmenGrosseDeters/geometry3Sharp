@@ -250,7 +250,21 @@ namespace gs
                 applyBody = k => apply_gate(roundKept[k]);
                 pushBody = k => compute_pushes(roundKept[k]);
             }
-            return carve_rounds_loop();
+            WrapStatus status = carve_rounds_loop();
+            if (status == WrapStatus.Success) RoundKindsF?.Invoke(0, 0, open_gates());
+            return status;
+        }
+
+        // (tests) the facets between an inside and an outside cell that the ball still passes: after a carving only those of rejected points
+        int open_gates()
+        {
+            int open = 0;
+            for (int c = 0; c < dt.MaxCellID; ++c) {
+                if (!dt.IsCell(c) || label[c] != Inside) continue;
+                for (int i = 0; i < 4; ++i)
+                    if (label_of(dt.Neighbour(c, i)) == Outside && (TraverseByEmptyBall ? facet_empty_ball(c, i) : facet_radius(c, i)) > alpha_at(c, i)) open++;
+            }
+            return open;
         }
 
         WrapStatus carve_rounds_loop()
@@ -276,6 +290,7 @@ namespace gs
                 roundGates.Clear();
                 int window = Math.Max(1, Math.Min(RoundWindow, gates.Count / Math.Max(1, RoundQueueDivisor)));
                 ulong[] innerBits = roundInnerBits;
+                long queued = gates.Count, popped0 = popped;
                 for (int k = 0; k < window && gates.Count > 0; ++k) {
                     gates.Pop(out double key, out int c, out int i, out int stampC);
                     ++popped;
@@ -299,6 +314,7 @@ namespace gs
                     bit_set(innerBits, dirtyInnerWords, c);
                     roundGates.Add(g);
                 }
+                RoundKindsF?.Invoke(roundGates.Count(g => g.Key > 0), roundGates.Count(g => g.Key < 0), (int)(queued - gates.Count - (popped - popped0)));
                 if (dirtyInnerWords.Count > 0)
                     clear_bits(innerBits, dirtyInnerWords);
                 if (roundGates.Count == 0) {
@@ -576,6 +592,9 @@ namespace gs
         // (tests) called by the narrow-passage guard, from several threads if MaxThreads is not 1: the dual edge, whether it is
         // stopped (false: the gate is carved), the point to insert (nothing is inserted while the gate is postponed)
         internal Action<Vector3d, Vector3d, bool, Vector3d> PassageTestF;
+        // (tests) the numbers of ordinary and postponed gates of each round (never both), and of gates that got lost: left the
+        // queue without being popped, or (at the end, with 0, 0) are still open
+        internal Action<int, int, int> RoundKindsF;
 
         // RoundGate.Which / the `which` of insert_steiner: 1 and 2 are the paper's rules, 3 the pinch points, 4 the quality points
         const int RulePassage = 5;
@@ -598,8 +617,8 @@ namespace gs
         // open to the ball anyway. So it is postponed until no other gate is left (key -1 / Phi, below all others). What is still
         // a gate then is stopped: the point p of the offset surface at the first place m of the edge at most alpha from the input is
         // inserted. p is at most alpha - offset from m, and the ball around m through the facet is empty and larger
-        // than alpha: p lies at least offset inside it, so the facet is destroyed, and the separation min(offset, alpha - offset)
-        // and the termination (the paper's Lemma 2) hold. docs/design/ALPHA_WRAP_PAPER_NOTES.md section 9.
+        // than alpha: p lies at least min(offset, alpha - offset) inside it, so the ball is no longer empty, m leaves the dual edge, and the
+        // separation and with it the termination (the paper's Lemma 2) hold. docs/design/ALPHA_WRAP_PAPER_NOTES.md section 9.
         bool narrow_passage(int c, int i, Vector3d from, Vector3d to, out Vector3d p)
         {
             p = Vector3d.Zero;

@@ -1032,6 +1032,7 @@ namespace gs
             Vector3d d = b - a;
             if (!can_use_fast_entry(a, b, d, r, out double qMax, out double discBand, out double globalProjBand))
                 return FirstEntry(a, b, r) >= 0;
+            if (CountStatsForTests) System.Threading.Interlocked.Increment(ref FastEntryCalls);
             SegFast sg = new SegFast(a, d, r, r + BoxSlackFactor * qMax + discBand + globalProjBand, r - BoxInnerSlackFactor * qMax,
                 r + SlabSlackFactor * qMax + discBand + globalProjBand, qMax);
             sg.Rounded = sg.Any = true;
