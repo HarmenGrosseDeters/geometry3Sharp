@@ -44,8 +44,8 @@ They share no code with the features.
 - `geodesic`: a sheet with a real height profile unrolls to a plane, so every distance is known. On the blocks a known path over the
   surface bounds the distance from above, and the traced path of every vertex, checked triangle by triangle, from below. A drawn path (`MeshGeodesicPath`) must start and end at the right vertices, lie on the surface, have the
   reported length and be locally shortest: straight across every edge when laid flat, at least 180 degrees on both sides of a vertex.
-- `hole`: clean, the same shells, nothing changed outside the hole (the default `SmoothedHoleFill` may change a ring: there nothing from 5 m
-  outside the hole on), and the fill no farther from the removed surface than the heights in the hole differ.
+- `hole`: clean, the same shells, nothing changed outside the hole (the default `SmoothedHoleFill` remeshes around it: there nothing
+  beyond 6 rings of triangles), and the fill no farther from the removed surface than the heights in the hole differ.
 - `round`: 20,000 points, inside exactly where the signed distance to the ground is below the offset, within `BandDeviation`; and
   one vertex of every separate piece lies at the offset distance.
 - `deform`: finite, the same triangles, exact handles, and motions with a known answer. Biharmonic: an own dense solution of the same problem
@@ -62,7 +62,7 @@ They share no code with the features.
 | `cut` | the plane 1 cm further out and in; an empty result; the uncut ground; the cut without its cap |
 | `reduce`, `remesh` | the input itself; an empty result; a triangle missing; an extra box; a shell lost; a vertex moved |
 | `geodesic` | distances 1e-9 (sheets) or 1e-6 off, or 2 % too long (blocks); heat 30 % off |
-| `geodesic`, paths | the chord; a length 0.1 % off; a point 1 cm off the surface or not a number; the path to another vertex; one crossing moved 1 cm along its edge |
+| `geodesic`, paths | the chord; a length 0.1 % off; a point 1 cm off the surface or not a number; the path to another vertex; one crossing moved by 5 % of its edge |
 | `hole` | the open hole; a triangle missing; a peak; a vertex outside moved by 1e-6 m; a small closed box above the hole; a vertex that is not a number |
 | `round` | offsets of 0.75 and 1.25 of the distance; an empty result; the untouched ground; a small extra box |
 | `deform` | a handle 1e-6 m off; a free vertex 4 m (biharmonic also 1e-5 m) off; a vertex that is not a number, free or handle; the rest pose, with and without the handles placed; ARAP also a pose 10 % off |
