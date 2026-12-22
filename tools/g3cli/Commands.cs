@@ -866,6 +866,7 @@ namespace g3cli
                 Action<Remesher> passes = rr => { for (int k = 0; k < iterations; ++k) rr.BasicRemeshPass(); };
                 long guardBudget = Math.Max(0, args.Integer("guard_work_budget"));
                 string guardStatus;
+                Remesher kept = null;
                 if (safe) {
                     passes(make(mesh));                     // the preset: the guard on in every operation
                     guardStatus = "always";
@@ -874,14 +875,14 @@ namespace g3cli
                     guardStatus = "off";
                 } else {
                     // the guard only where the result has a crossing (GuardedRemesh, #2664): a rerun of the input with PreventSelfIntersections, within a work budget
-                    var st = GuardedRemesh.Run(mesh, make, passes, 0, guardBudget, out long _);
+                    var st = GuardedRemesh.Run(mesh, make, passes, 0, guardBudget, out long _, out kept);
                     guardStatus = st.ToString();
                     if (st == GuardedRemeshStatus.RerunBudgetExceeded)
                         warnings.Add("the result has self-intersections: the remesh with the self-intersection guard needed more than " + guardBudget + " exact tests and was stopped; the result is the one without the guard");
                     else if (st == GuardedRemeshStatus.InputIntersecting)
                         warnings.Add("the input has self-intersections and the result has some: the guard cannot remove those of the input");
                 }
-                Remesher r = guardStatus == "GuardedRerun" || guardStatus == "GuardedRegionRerun" ? made[made.Count - 1] : made[0];     // (the remesher of the mesh that was kept)
+                Remesher r = kept ?? made[0];     // (the remesher of the mesh that was kept)
                 if (mesh.TriangleCount == 0)
                     throw new CommandException(ResultCodes.OperationFailed, "remeshing removed all triangles");
                 if (r.InvertingPassesRejected > 0)

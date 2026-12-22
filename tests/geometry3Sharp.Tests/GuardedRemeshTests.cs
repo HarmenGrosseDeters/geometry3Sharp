@@ -202,13 +202,14 @@ namespace geometry3Sharp.Tests
                 Passes(r);
             };
             var m = new DMesh3(plain);
-            Assert.True(GuardedRemesh.RegionRerun(m, input, Make(input, 0.8), run, long.MaxValue));
+            Remesher last = null;
+            Assert.True(GuardedRemesh.RegionRerun(m, input, Make(input, 0.8), run, long.MaxValue, ref last));
             Assert.Equal(2, rounds);
             Assert.False(MeshRepairMetrics.HasSelfIntersections(m));
             // never clean: every round is used, and the mesh stays as it was
             rounds = 0; unguardedRounds = int.MaxValue;
             var kept = new DMesh3(plain);
-            Assert.False(GuardedRemesh.RegionRerun(kept, input, Make(input, 0.8), run, long.MaxValue));
+            Assert.False(GuardedRemesh.RegionRerun(kept, input, Make(input, 0.8), run, long.MaxValue, ref last));
             Assert.Equal(4, rounds);
             // each round adds the pairs the last one left to the region of the earlier ones
             int pairs = MeshRepairMetrics.SelfIntersections(plain);

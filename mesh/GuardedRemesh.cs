@@ -33,6 +33,9 @@ namespace g3
     /// A rerun that the budget stopped is followed by up to MaxRegionRounds region reruns: the guard only tests against the mesh near the crossing
     /// pairs seen so far (those of the unguarded result, then also those each region rerun left), which is a fraction of the work. A region rerun is
     /// kept only if it has no self-intersection, tested exactly; its result is not the one PreventSelfIntersections gives. Else the unguarded result is kept.
+    /// If the first run leaves a degenerate triangle (MeshRobustRepair.NotCleanReason) that the input did not have, it is repeated with
+    /// Remesher.MinTriangleAreaRelative = 1e-12, and the later reruns keep that setting; only a result without degenerate triangles replaces the first,
+    /// and not if it then ends with crossings the first did not have.
     /// </summary>
     public static class GuardedRemesh
     {
@@ -44,6 +47,9 @@ namespace g3
         /// Counting every candidate would remove the second effect but raises the count (+39 % on the folded-tube test) and so moves the calibration below.
         /// </summary>
         public const long DefaultMaxRerunWork = 19416710;
+
+        /// <summary> the degenerate area of MeshRobustRepair.NotCleanReason, relative to the squared diagonal </summary>
+        const double DegenerateAreaRelative = 1e-12;
 
         /// <summary> region reruns after a rerun that exceeded the budget (each one adds the crossings it left to the region) </summary>
         const int MaxRegionRounds = 4;
@@ -75,6 +81,12 @@ namespace g3
         /// </summary>
         public static GuardedRemeshStatus Run(DMesh3 mesh, Func<DMesh3, Remesher> make, Action<Remesher> run, int maxRerunTriangles, long maxRerunWork, out long rerunWork)
         {
+            return Run(mesh, make, run, maxRerunTriangles, maxRerunWork, out rerunWork, out Remesher _);
+        }
+
+        /// <summary> As above; <paramref name="kept"/> is the remesher whose result mesh holds (for its counters, eg SelfIntersectionsRejected) </summary>
+        public static GuardedRemeshStatus Run(DMesh3 mesh, Func<DMesh3, Remesher> make, Action<Remesher> run, int maxRerunTriangles, long maxRerunWork, out long rerunWork, out Remesher kept)
+        {
             rerunWork = 0;
             if (mesh == null) throw new ArgumentNullException(nameof(mesh));
             if (make == null) throw new ArgumentNullException(nameof(make));
@@ -83,6 +95,46 @@ namespace g3
             Remesher r = make(mesh);
             r.PreventSelfIntersections = false;
             run(r);
+            kept = r;
+
+            // degenerate triangles that the input did not have: the guard cannot remove them, the area floor can. Run again with it,
+            // and keep it for every later rerun
+            DMesh3 first = null;
+            Remesher firstRemesher = r;
+            if (MeshRobustRepair.HasDegenerateTriangles(mesh) && !MeshRobustRepair.HasDegenerateTriangles(original)) {
+                Func<DMesh3, Remesher> plain = make;
+                Func<DMesh3, Remesher> floored = m => {
+                    Remesher f = plain(m);
+                    f.MinTriangleAreaRelative = Math.Max(f.MinTriangleAreaRelative, DegenerateAreaRelative);
+                    return f;
+                };
+                DMesh3 next = new DMesh3(original);
+                Remesher fr = floored(next);
+                fr.PreventSelfIntersections = false;
+                run(fr);
+                if (!MeshRobustRepair.HasDegenerateTriangles(next)) {
+                    first = new DMesh3(mesh);
+                    mesh.Copy(next);
+                    make = floored;
+                    kept = r = fr;
+                }
+            }
+            GuardedRemeshStatus status = remove_crossings(mesh, original, make, run, maxRerunTriangles, maxRerunWork, out rerunWork, ref kept);
+
+            // the floored run must not end with crossings where the first one had none
+            if (first != null && MeshRepairMetrics.HasSelfIntersections(mesh) && !MeshRepairMetrics.HasSelfIntersections(first)) {
+                mesh.Copy(first);
+                kept = firstRemesher;
+                return GuardedRemeshStatus.Unguarded;
+            }
+            return status;
+        }
+
+        // mesh holds the result of an unguarded run; replaces it by a result without crossings if a rerun finds one
+        static GuardedRemeshStatus remove_crossings(DMesh3 mesh, DMesh3 original, Func<DMesh3, Remesher> make, Action<Remesher> run,
+            int maxRerunTriangles, long maxRerunWork, out long rerunWork, ref Remesher kept)
+        {
+            rerunWork = 0;
             if (!MeshRepairMetrics.HasSelfIntersections(mesh))
                 return GuardedRemeshStatus.Unguarded;
             if (MeshRepairMetrics.HasSelfIntersections(original))
@@ -97,11 +149,12 @@ namespace g3
             run(r2);
             rerunWork = r2.GuardWork;
             if (maxRerunWork > 0 && r2.GuardWork > maxRerunWork) {
-                if (RegionRerun(mesh, original, make, run, maxRerunWork))
+                if (RegionRerun(mesh, original, make, run, maxRerunWork, ref kept))
                     return GuardedRemeshStatus.GuardedRegionRerun;
                 return GuardedRemeshStatus.RerunBudgetExceeded;
             }
             mesh.Copy(again);
+            kept = r2;
             return GuardedRemeshStatus.GuardedRerun;
         }
 
@@ -117,7 +170,7 @@ namespace g3
         }
 
         // mesh: the unguarded result (with crossings), replaced only by a result without any
-        internal static bool RegionRerun(DMesh3 mesh, DMesh3 original, Func<DMesh3, Remesher> make, Action<Remesher> run, long maxWork)
+        internal static bool RegionRerun(DMesh3 mesh, DMesh3 original, Func<DMesh3, Remesher> make, Action<Remesher> run, long maxWork, ref Remesher kept)
         {
             var boxes = new List<AxisAlignedBox3d>();
             DMesh3 crossing = mesh;
@@ -138,6 +191,7 @@ namespace g3
                     break;
                 if (!MeshRepairMetrics.HasSelfIntersections(next)) {
                     mesh.Copy(next);
+                    kept = r;
                     return true;
                 }
                 crossing = next;
