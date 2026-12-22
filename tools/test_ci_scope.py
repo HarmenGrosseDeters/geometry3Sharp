@@ -138,8 +138,9 @@ class NetstandardShards(unittest.TestCase):
         # the names of the test classes of the project, evaluated as dotnet test evaluates the three filters
         def evaluate(expr, name):
             groups = re.findall(r"\(([^()]*)\)", expr)
-            return all(any(t.split("~")[1] in name for t in g.split("|")) if "!~" not in g
-                       else all(t.split("~")[1] not in name for t in g.split("&")) for g in groups)
+            low = name.lower()   # (dotnet test compares ignoring case)
+            return all(any(t.split("~")[1].lower() in low for t in g.split("|")) if "!~" not in g
+                       else all(t.split("~")[1].lower() not in low for t in g.split("&")) for g in groups)
 
         root = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tests", "geometry3Sharp.Tests")
         names = []

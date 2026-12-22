@@ -27,7 +27,7 @@ to [archive](../archive/README.md) when the item is done or dropped.
 | [platform-delete-merged-branches.md](platform-delete-merged-branches.md) | delete merged / superseded remote branches (owner action) | #1252 |
 | [platform-dotnet-11-migration.md](platform-dotnet-11-migration.md) | .NET 11 migration (CI leg + optional target evaluation) | #1271 |
 | [platform-narrowed-mutation-filters.md](platform-narrowed-mutation-filters.md) | narrowed mutation filters made in CI (retired 2026-12-07) | #1242 |
-| [platform-third-net48-shard.md](platform-third-net48-shard.md) | a third `net48` test shard in CI | #1272 |
+| [platform-third-net48-shard.md](platform-third-net48-shard.md) | a third `net48` test shard in CI (done 2026-12-22) | #1272 |
 | [quad-stage-3b-follow-ups.md](quad-stage-3b-follow-ups.md) | quad remeshing stage 3B follow-ups (exact flow network, size-field flow, features, boundaries) | #1261 |
 | [repair-mesh-robust-repair-f2.md](repair-mesh-robust-repair-f2.md) | `MeshRobustRepair` F2 — prevent silent loss of small separable parts | #1257 |
 | [repair-rounding-cost-levers.md](repair-rounding-cost-levers.md) | rounding cost levers (hard problem 3 b-d, #837 lever 2) | #1258 |

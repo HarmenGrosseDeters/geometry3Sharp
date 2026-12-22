@@ -87,6 +87,8 @@ class Decide(unittest.TestCase):
         self.assertTrue(mb.tested(jobs("success")))
         self.assertFalse(mb.tested(jobs("success", netstandard="cancelled")))
         self.assertFalse(mb.tested(jobs("success", netstandard_b="cancelled")))
+        self.assertFalse(mb.tested(jobs("success", netstandard_c="cancelled")))
+        self.assertFalse(mb.tested(jobs("success", netstandard_c="absent")))
         self.assertFalse(mb.tested(jobs("success", netstandard="absent")))
         # (owner 2026-12-07: the net10.0 tests are three linux legs; a run with a cancelled, timed out or missing leg is not tested)
         for leg in ("linux_b", "linux_c"):

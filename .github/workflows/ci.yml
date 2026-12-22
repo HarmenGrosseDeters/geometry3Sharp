@@ -11,8 +11,8 @@ on:
   # Tags and workflow_dispatch run the full matrix as before. CI audit 2026-12-08 (docs/qa/ci-and-gates.md 2.19): the jobs isolated and
   # time-rule (the 5 s / 10 s rule judged alone) run on master batches, workflow_dispatch and tags only, not on a PR; the steps that had no
   # failure in 30 days run on a PR only when their area changed (tools/ci_scope.py path_gates); new-tests-on-base runs on a PR with the label
-  # `bugfix`; the tier rule is a step of the leg `linux`. The jobs net11 (the suite on .NET 11, #2261) and the net48 shard b run on master,
-  # tags and workflow_dispatch only. The net48 job runs the whole net48 suite (shards a/b) on master, tags and
+  # `bugfix`; the tier rule is a step of the leg `linux`. The jobs net11 (the suite on .NET 11, #2261) and the net48 shards b and c run on master,
+  # tags and workflow_dispatch only. The net48 job runs the whole net48 suite (shards a/b/c) on master, tags and
   # workflow_dispatch only; on a PR it runs the build, the changed areas and a platform set (owner 2026-12-03, job netstandard).
   # docs-only changes skip CI (CLAUDE.md, "Before every push"), except the design docs that a test checks: the bound
   # table (GeneratedPredicatesTests) and the stage 0 ledger of the determinism proof (DeterminismScopeAnalyzerTests). Branches other
@@ -536,7 +536,7 @@ jobs:
   #   bit patterns, determinism), plus the Clipper2 and benchmark steps of shard a. One job, since the selection is a few minutes of
   #   tests: a second Windows job would cost its setup and build again for nothing. The check name `netstandard` (and the result
   #   that full-ci-status reads) stays.
-  # - master (schedule batch), workflow_dispatch and tags: the full net48 suite exactly as before, in two shards with complementary
+  # - master (schedule batch), workflow_dispatch and tags: the full net48 suite in three shards with complementary
   #   filters (tools/ci_scope.py NET48_SHARD_A / NET48_SHARD_B: shards a and b are those classes, shard c everything else;
   #   test_ci_scope.py checks that every test is in exactly one), check names `netstandard`, `netstandard-b` and `netstandard-c`
   #   (tools/master_batch.py REQUIRED).

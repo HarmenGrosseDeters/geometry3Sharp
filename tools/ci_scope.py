@@ -427,10 +427,10 @@ NET48_SHARD_A = (
     "ExactBooleanCoverageRound2Tests",
 )
 # Shard b (2026-12-22, owner OK: the former shard b, everything but a, reached the 60-minute job timeout in 3 of 6 master batches):
-# substrings of the FullyQualifiedName, matched after a. Summed net48 durations of run 50989249526 (10558 s for the former b):
-# b about 5377 s, c about 5181 s.
+# substrings of the FullyQualifiedName, matched after a; dotnet test compares them ignoring case ("Tet" also takes PointTriangle).
+# Summed net48 durations of run 50989249526 (10558 s for the former b): b about 5294 s, c about 5264 s.
 NET48_SHARD_B = (
-    "Quad", "Exact", "Tet", "Reducer", "Remesher", "Polyhedral", "Tpms", "Rounding",
+    "Quad", "Exact", "Tet", "Reducer", "Remesher", "Rounding",
 )
 # The fixed platform set of the PR run: class-name prefixes (`.P` matches every class whose name starts with P, and so also test
 # methods named P*, eg the `Determinism_*` methods of other classes). Chosen from what
