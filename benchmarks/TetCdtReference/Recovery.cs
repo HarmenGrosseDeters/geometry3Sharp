@@ -188,7 +188,7 @@ namespace TetCdtReference
         public static void SplitSub(State st, int s, int k)
         {
             if (st.Splits >= Cap) throw new NotTerminated("recovery cap reached after " + Cap + " splits");
-            var (sn, sd) = ChooseSplit(st.Pts, st.Chains, s, k, st.Apex);
+            var (sn, sd) = SiGaertner ? ChooseSplitSG(st, s, k) : ChooseSplit(st.Pts, st.Chains, s, k, st.Apex);
             Split(st.Pts, st.Chains, st.Segs, s, k, sn, sd);
             st.Splits++; LastSplits = st.Splits;
         }
@@ -197,6 +197,65 @@ namespace TetCdtReference
         {
             if (Mutation == Mutant.MoveInput) st.Pts[0] = Pt.Lerp(st.Pts[0], Pt.Int(100, 100, 100), 1, 1000);
             return new RecoveryResult { Points = st.Pts, Chains = st.Chains, InputCount = st.InputCount };
+        }
+
+        /// <summary>Split positions by Si and Gartner, "3D boundary recovery by constrained Delaunay tetrahedralization" (WIAS preprint 1530, 2010),
+        /// section 5.1, rules 1 to 3, without the local-feature-size condition; off: midpoint / shells.</summary>
+        public static bool SiGaertner = Environment.GetEnvironmentVariable("G3_SPLIT") == "sg";
+        static bool Acute(State st, int v)
+        {
+            if (v >= st.InputCount) return false;
+            var others = new List<int>();
+            foreach (var (a, b) in st.Segs) { if (a == v) others.Add(b); else if (b == v) others.Add(a); }
+            for (int i = 0; i < others.Count; i++)
+                for (int j = i + 1; j < others.Count; j++)
+                {
+                    var x = Vec(st.Pts[v], st.Pts[others[i]]); var y = Vec(st.Pts[v], st.Pts[others[j]]);
+                    var dot = x.x * y.x + x.y * y.y + x.z * y.z;
+                    var nx = x.x * x.x + x.y * x.y + x.z * x.z; var ny = y.x * y.x + y.y * y.y + y.z * y.z;
+                    if (dot.Sign > 0 && 4 * dot * dot > nx * ny) return true;   // below 60 degrees
+                }
+            return false;
+        }
+        static double Dist(Pt a, Pt b) { double x = a.Fx - b.Fx, y = a.Fy - b.Fy, z = a.Fz - b.Fz; return Math.Sqrt(x * x + y * y + z * z); }
+        static (BigInteger, BigInteger) ChooseSplitSG(State st, int s, int k)
+        {
+            int a = st.Chains[s][k], b = st.Chains[s][k + 1];
+            Pt pa = st.Pts[a], pb = st.Pts[b];
+            double len = Dist(pa, pb);
+            // the reference point: of the points inside the diametric ball, the one with the largest circle through a and b
+            int best = -1; double bestR = -1;
+            double mx = 0.5 * (pa.Fx + pb.Fx), my = 0.5 * (pa.Fy + pb.Fy), mz = 0.5 * (pa.Fz + pb.Fz);
+            for (int p = 0; p < st.Pts.Count; p++)
+            {
+                if (p == a || p == b) continue;
+                Pt q = st.Pts[p];
+                double dx = q.Fx - mx, dy = q.Fy - my, dz = q.Fz - mz;
+                if (dx * dx + dy * dy + dz * dz > 0.25 * len * len) continue;
+                double ux = pa.Fx - q.Fx, uy = pa.Fy - q.Fy, uz = pa.Fz - q.Fz, vx = pb.Fx - q.Fx, vy = pb.Fy - q.Fy, vz = pb.Fz - q.Fz;
+                double cx = uy * vz - uz * vy, cy = uz * vx - ux * vz, cz = ux * vy - uy * vx;
+                double cross = Math.Sqrt(cx * cx + cy * cy + cz * cz);
+                double R = cross > 0 ? Math.Sqrt(ux * ux + uy * uy + uz * uz) * Math.Sqrt(vx * vx + vy * vy + vz * vz) * len / (2 * cross) : double.MaxValue;
+                if (R > bestR) { bestR = R; best = p; }
+            }
+            if (best < 0) return (1, 2);
+            Pt r0 = st.Pts[best];
+            double da = Dist(pa, r0), db = Dist(pb, r0);
+            bool aa = Acute(st, a), ab = Acute(st, b);
+            double t;                                     // from a
+            if (aa == ab) t = da < 0.5 * len ? da / len : db < 0.5 * len ? 1 - db / len : 0.5;
+            else
+            {
+                Pt i = aa ? pa : pb, j = aa ? pb : pa;
+                double r = Dist(i, r0), u = r / len;      // rule 2: at distance r from the acute end
+                var v = (x: i.Fx + u * (j.Fx - i.Fx), y: i.Fy + u * (j.Fy - i.Fy), z: i.Fz + u * (j.Fz - i.Fz));
+                double vj = Math.Sqrt((v.x - j.Fx) * (v.x - j.Fx) + (v.y - j.Fy) * (v.y - j.Fy) + (v.z - j.Fz) * (v.z - j.Fz));
+                double vp = Math.Sqrt((v.x - r0.Fx) * (v.x - r0.Fx) + (v.y - r0.Fy) * (v.y - r0.Fy) + (v.z - r0.Fz) * (v.z - r0.Fz));
+                if (vj < vp) u = (vp < 0.5 * r ? r - vp : 0.5 * r) / len;   // rule 3 (|e_i v'| = r)
+                t = aa ? u : 1 - u;
+            }
+            long n = double.IsFinite(t) ? (long)Math.Round(t * (1 << 20)) : 0;
+            return n > 0 && n < (1 << 20) ? (n, 1 << 20) : (1, 2);
         }
 
         static readonly BigInteger Scale = BigInteger.Pow(2, 100);

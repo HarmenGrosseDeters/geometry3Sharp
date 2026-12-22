@@ -102,7 +102,8 @@ static class SurfaceRouteProbe
         foreach (var f in faces.Values) if (f.count == 1) m.BoundaryTriangles.Add(f.face);
         var sw = Stopwatch.StartNew();
         var before = TetMeshQuality.Measure(m);
-        var imp = new TetMeshImprover(m) { TargetDegrees = 10, Contraction = true, Insertion = true, MaxPasses = 50, RescuePasses = 150, RescueCompoundPasses = 4, RescueCompoundMaxBadTets = 4, InPlaneInsertion = Environment.GetEnvironmentVariable("G3_INSERT") == "1" };
+        var imp = new TetMeshImprover(m) { TargetDegrees = 10, Contraction = true, Insertion = true, MaxPasses = 50, RescuePasses = 150, RescueCompoundPasses = 4, RescueCompoundMaxBadTets = 4, InPlaneInsertion = Environment.GetEnvironmentVariable("G3_INSERT") == "1",
+            StopAtFirstPercentile = double.Parse(Environment.GetEnvironmentVariable("G3_STOP") ?? "0", inv) };
         imp.Run();
         TetMesh3 tets = imp.Result();
         double secs = sw.Elapsed.TotalSeconds;
