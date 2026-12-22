@@ -1064,15 +1064,15 @@ namespace g3
         /// <summary> (tests) ExactMeshArrangement.CoverFacets and CoverCellDepth: without the outer planes of the covers, without the open cells </summary>
         internal bool CoverFacets = true;
         internal int CoverCellDepth = ExactMeshArrangement.DefaultCoverCellDepth;
-        /// <summary> ExactMeshArrangement.CoverMinCrossings </summary>
-        internal double CoverMinCrossings;
+        /// <summary> ExactMeshArrangement.CoverMinCrossings, CoverMaxCrossings </summary>
+        internal double CoverMinCrossings, CoverMaxCrossings = double.MaxValue;
         /// <summary> ExactMeshArrangement.CoversMayBeNegative </summary>
         internal bool CoversMayBeNegative;
 
         ExactMeshArrangement new_arrangement(List<DMesh3> inputs)
         {
             return new ExactMeshArrangement(inputs) {
-                CoverMesh = CoverMesh, CoversMayBeNegative = CoversMayBeNegative, CoverFacets = CoverFacets, CoverCellDepth = CoverCellDepth, CoverMinCrossings = CoverMinCrossings,
+                CoverMesh = CoverMesh, CoversMayBeNegative = CoversMayBeNegative, CoverFacets = CoverFacets, CoverCellDepth = CoverCellDepth, CoverMinCrossings = CoverMinCrossings, CoverMaxCrossings = CoverMaxCrossings,
                 SkipSelfPairs = skip_self_pairs_of(inputs), SelfIntersections = true, DisableFilters = DisableFilters, CandidateBatchSize = CandidateBatchSize,
                 FixedWidthPoints = FixedWidthPoints, MaxPieces = MaxPieces, Cancellation = Cancellation, LocalFilters = LocalTriangulationFilters,
                 HashSalt = ArrangementHashSalt, SingleShard = ArrangementSingleShard, PreDecideCoplanar = ArrangementPreDecideCoplanar,

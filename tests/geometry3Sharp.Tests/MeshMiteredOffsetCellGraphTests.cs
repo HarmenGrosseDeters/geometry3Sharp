@@ -58,10 +58,9 @@ namespace geometry3Sharp.Tests
 
         static DMesh3 Box() => DegenerateFamilies.Box(new Vector3d(-1, -1, -1), new Vector3d(1, 1, 1));
 
-        // the cell graph needs every cut line: it runs in the path without LeaveOutCoveredLines, which these tests check
         static MeshMiteredOffset Run(DMesh3 m, MeshMiteredOffset.OffsetModes mode, double d, int minMeshes = 2, int minPatches = 64)
         {
-            var op = new MeshMiteredOffset { Mesh = m, Mode = mode, Distance = d, ConvexInsetEnabled = false, LeaveOutCoveredLines = false, CellGraphMinMeshes = minMeshes, CellGraphMinPatches = minPatches };
+            var op = new MeshMiteredOffset { Mesh = m, Mode = mode, Distance = d, ConvexInsetEnabled = false, CellGraphMinMeshes = minMeshes, CellGraphMinPatches = minPatches };
             Assert.True(op.Compute(), op.Error);
             Assert.Equal(MeshMiteredOffset.OffsetStatus.Success, op.Status);
             return op;
@@ -159,7 +158,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Reuse_ComputeTwice_FollowsTheSwitches()
         {
-            var op = new MeshMiteredOffset { Mesh = SmallSolid(), Mode = MeshMiteredOffset.OffsetModes.Inward, Distance = 0.1, ConvexInsetEnabled = false, LeaveOutCoveredLines = false };
+            var op = new MeshMiteredOffset { Mesh = SmallSolid(), Mode = MeshMiteredOffset.OffsetModes.Inward, Distance = 0.1, ConvexInsetEnabled = false };
             Assert.True(op.Compute(), op.Error);
             Assert.True(op.UsedCellGraph);
             DMesh3 first = new DMesh3(op.Result);

@@ -416,8 +416,11 @@ namespace g3
         /// lines cross
         /// </summary>
         internal double CoverMinCrossings;
-        /// <summary> of the last Compute with covers: the crossings per pair (covers_pay), and whether the covers were asked </summary>
-        internal double CoverCrossings;
+        /// <summary> or where the triangles in at least DeepLines pairs alone bring at least this many crossings: a few deep places in a large input </summary>
+        internal double CoverMaxCrossings = double.MaxValue;
+        const int DeepLines = 50;
+        /// <summary> of the last Compute with covers: the crossings per pair and those in the triangles with many lines (covers_pay), and whether the covers were asked </summary>
+        internal double CoverCrossings, CoverDeepCrossings;
         internal bool UsedCovers { get { return has_covers; } }
 
         // m lines in a triangle cross in at most m (m - 1) / 2 points. The sum of these over all triangles, per pair
@@ -428,11 +431,16 @@ namespace g3
                 ++count[(int)(pr >> 32)];
                 ++count[(int)(pr & 0xFFFFFFFF)];
             }
-            double sum = 0;
-            foreach (int m in count)
-                sum += 0.5 * m * (m - 1.0);
+            double sum = 0, deep = 0;
+            foreach (int m in count) {
+                double crossings = 0.5 * m * (m - 1.0);
+                sum += crossings;
+                if (m >= DeepLines)
+                    deep += crossings;
+            }
             CoverCrossings = sum / Math.Max(1, pairs.Count);
-            return CoverCrossings >= CoverMinCrossings;
+            CoverDeepCrossings = deep;
+            return CoverCrossings >= CoverMinCrossings || deep >= CoverMaxCrossings;
         }
 
         // the triangles with all three corners certainly strictly inside one cover (a kernel is convex, so the whole triangle is): no part of them is on the result's
