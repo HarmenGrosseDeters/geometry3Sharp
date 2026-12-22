@@ -65,7 +65,7 @@ static partial class Program
             var m = new DMesh3(g.Mesh); var sw = Stopwatch.StartNew(); var st = Remesh(m, edge, out long work); double ms = sw.Elapsed.TotalMilliseconds; bool right = Right(m, false, out string why, out var d); bool? bits = null;
             var passed = SimplifyPlants(m, g.Mesh, 1.5 * edge).Where(p => Right(p.mesh, true, out _, out _)).Select(p => p.name).ToArray();
             if (ms < 8000) { var big = Scaled(g.Mesh, 8); Remesh(big, 8 * edge, out _); bits = SameBits(m, big, 8); }
-            Row(new { kind = "remesh", verdict = Verdict("remesh", st is GuardedRemeshStatus.Unguarded or GuardedRemeshStatus.GuardedRerun, right, passed.Length == 0), why, plantsPassed = string.Join(", ", passed), g.Id, g.Class, ground = g.Kind, edge, status = st.ToString(), work, ms = Math.Round(ms), inTris = g.Mesh.TriangleCount, tris = m.TriangleCount, fit = Fit(m), shells = m.TriangleCount > 0 ? Shells(m).ToString() : "", inToOut = d.ab, outToIn = d.ba,
+            Row(new { kind = "remesh", verdict = Verdict("remesh", st is GuardedRemeshStatus.Unguarded or GuardedRemeshStatus.GuardedRerun or GuardedRemeshStatus.GuardedRegionRerun, right, passed.Length == 0), why, plantsPassed = string.Join(", ", passed), g.Id, g.Class, ground = g.Kind, edge, status = st.ToString(), work, ms = Math.Round(ms), inTris = g.Mesh.TriangleCount, tris = m.TriangleCount, fit = Fit(m), shells = m.TriangleCount > 0 ? Shells(m).ToString() : "", inToOut = d.ab, outToIn = d.ba,
                 at = d.at.ToString(), volRel = Vol(m) / Vol(g.Mesh) - 1, scaleBits = bits });
         }
     }

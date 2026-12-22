@@ -9,7 +9,7 @@ using LigniteDesktop;
 
 static partial class Program
 {
-    public sealed class Ground { public int Id; public string Class, Kind; public DMesh3 Mesh; public DMesh3 Plain; }
+    public sealed class Ground { public int Id; public string Class, Kind; public DMesh3 Mesh; public DMesh3 Plain; public Func<double, double, double> Height; }
 
     /// <summary> ids 8 to 11: two corners where four map tiles meet and two places with a wall of at least 60 degrees in the 1 m samples, drawn with a fixed seed </summary>
     static List<Block> PickHardPlaces(DgmTileStore s)
@@ -28,7 +28,7 @@ static partial class Program
     {
         double low = double.MaxValue, mean = 0; int n = 0; for (int j = -half; j <= half; j += cell) for (int i = -half; i <= half; i += cell) { double z = h(i, j); low = Math.Min(low, z); mean += z; ++n; } mean /= n;
         var plain = PitSolids.TerrainBlock(h, -half, -half, half, half, cell, low - 20);
-        var res = new List<Ground> { new Ground { Id = id, Class = cls, Kind = "plain", Mesh = plain, Plain = plain } };
+        var res = new List<Ground> { new Ground { Id = id, Class = cls, Kind = "plain", Mesh = plain, Plain = plain, Height = h } };
         DMesh3 Seam(int reach, Func<double, double, double> roof, Func<double, double, double> thick)
         {
             int k = 2 * reach / cell + 1; var top = new GeoGrid(-reach, -reach, cell, k, k); var bot = new GeoGrid(-reach, -reach, cell, k, k);
@@ -38,7 +38,7 @@ static partial class Program
         void Cut(string kind, DMesh3 seam)
         {
             var bo = new ExactMeshBoolean(plain, seam, ExactMeshBoolean.Operations.Difference) { SafeRounding = true }; bool ok = bo.Compute(); string clean = ok ? Clean(bo.Result) : bo.Status.ToString();
-            var sh = ok && clean == "" ? Shells(bo.Result) : (0, 0); if (ok && clean == "" && (kind == "hollow" ? sh.Item2 >= 1 : sh.Item2 == 0)) res.Add(new Ground { Id = id, Class = cls, Kind = kind, Mesh = bo.Result, Plain = plain }); else Row(new { kind = "ground-skipped", id, cls, ground = kind, clean, shells = sh.ToString() });
+            var sh = ok && clean == "" ? Shells(bo.Result) : (0, 0); if (ok && clean == "" && (kind == "hollow" ? sh.Item2 >= 1 : sh.Item2 == 0)) res.Add(new Ground { Id = id, Class = cls, Kind = kind, Mesh = bo.Result, Plain = plain, Height = h }); else Row(new { kind = "ground-skipped", id, cls, ground = kind, clean, shells = sh.ToString() });
         }
         // a sheet parallel to the surface, 3 m below it at one side and 0.3 m at the other, up to 5 m thick and pinching out at a third side: a hollow without an opening
         int r = half * 5 / 8 / cell * cell;

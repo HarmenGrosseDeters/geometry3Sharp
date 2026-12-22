@@ -22,18 +22,19 @@ static partial class Program
         var (sha, dirty) = Commit(); string lib = System.Reflection.CustomAttributeExtensions.GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>(typeof(DMesh3).Assembly)?.InformationalVersion ?? "unknown";
         Row(new { kind = "run", mode, args = string.Join(" ", args.Skip(1)), sha, dirty, library = lib, cores = Environment.ProcessorCount });
         if (sha == "unknown" && mode != "canary" && !mode.EndsWith("-dry")) { Row(new { kind = "invalid", reason = "no commit: run inside the repository or set G3_REF_SHA" }); return 1; }
-        Canaries(); CollisionCanaries(); CoverCanaries(); CutCanaries(); SimplifyCanaries();
+        Canaries(); CollisionCanaries(); CoverCanaries(); CutCanaries(); SimplifyCanaries(); GeodesicCanaries(); RoundOffsetCanaries();
         if (canaryFailed) { Row(new { kind = "invalid", reason = "a canary is wrong" }); return 1; }
         if (mode == "canary") return 0;
-        if (mode.EndsWith("-dry")) { foreach (var g in MakeGrounds(-1, "canary", WavyHeight, 12, 1)) RunGround(mode[..^4], g); return Totals(); }       // the second round on the procedural ground, without a download
+        if (mode.EndsWith("-dry")) { if (mode == "geodesic-dry") GeodesicSheetsDry(); foreach (var g in MakeGrounds(-1, "canary", WavyHeight, 12, 1)) RunGround(mode[..^4], g); return Totals(); }       // the second round on the procedural ground, without a download
         if (mode == "walls") { WallCost(); return 0; }
         var store = DgmTileStore.DownloadHambach1mAsync(10).GetAwaiter().GetResult();
         var blocks = PickBlocks(store);
-        if (mode is "grounds" or "cut" or "reduce" or "remesh") blocks.AddRange(PickHardPlaces(store));      // ids 8 to 11, only for the second round
+        if (mode is "grounds" or "cut" or "reduce" or "remesh" or "geodesic" or "hole" or "round" or "deform") blocks.AddRange(PickHardPlaces(store));      // ids 8 to 11, only for the second round
         var only = args.Skip(1).Select(int.Parse).ToArray();
         for (int i = 0; i < blocks.Count; ++i) {
             if (only.Length > 0 && !only.Contains(i)) continue;
-            if (mode is "grounds" or "cut" or "reduce" or "remesh") foreach (var g in Grounds(store, i, blocks[i])) RunGround(mode, g);
+            if (mode is "grounds" or "cut" or "reduce" or "remesh" or "geodesic" or "hole" or "round" or "deform") foreach (var g in Grounds(store, i, blocks[i])) RunGround(mode, g);
+            if (mode == "geodesic") GeodesicSheets(store, i, blocks[i]);
             if (mode == "sweep") SweepBlock(store, i, blocks[i]);
             if (mode == "mink") MinkowskiBlock(store, i, blocks[i]);
             if (mode == "chain") ChainBlock(store, i, blocks[i]);
@@ -69,7 +70,7 @@ static partial class Program
 
     static void RunGround(string mode, Ground g)
     {
-        if (mode == "cut") CutGround(g); if (mode == "reduce") ReduceGround(g); if (mode == "remesh") RemeshGround(g);
+        if (mode == "cut") CutGround(g); if (mode == "reduce") ReduceGround(g); if (mode == "remesh") RemeshGround(g); if (mode == "geodesic") GeodesicGround(g); if (mode == "hole") HoleGround(g); if (mode == "round") RoundOffsetGround(g); if (mode == "deform") DeformGround(g);
     }
 
     static readonly JsonSerializerOptions Json = new JsonSerializerOptions { NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.AllowNamedFloatingPointLiterals };
