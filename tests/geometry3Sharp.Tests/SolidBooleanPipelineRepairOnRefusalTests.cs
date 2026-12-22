@@ -120,6 +120,77 @@ namespace geometry3Sharp.Tests
             Assert.False(p.Report.RepairVolumeNotConfirmed);
         }
 
+        // the surface that the repair made up is invented: the check compares with the inputs as given, as it does after InputRepair
+        [Fact]
+        public void NoInventedSurface_ComparesWithTheInputsAsGiven()
+        {
+            DMesh3 open = Tool();
+            foreach (int t in open.TriangleIndices().Where(t => open.GetTriNormal(t).z > 0.5).ToList()) open.RemoveTriangle(t);
+            var plain = new SolidBooleanPipeline(Workpiece(), open, Ops.Union) { RepairOnRefusal = true };
+            Assert.True(plain.Compute(), plain.Error);
+            AssertSolid(plain, 72, 1e-12);
+            var p = new SolidBooleanPipeline(Workpiece(), open, Ops.Union) { RepairOnRefusal = true, Verification = SolidBooleanPipeline.VerificationModes.NoInventedSurface };
+            Assert.False(p.Compute());
+            Assert.Equal(PS.VerificationFailed, p.Status);
+            Assert.Null(p.Result);
+            Assert.Equal(1.0 / 28, p.Report.InventedSurfaceShare, 9);      // the cap, 4 of 112
+            Assert.Same(open, p.Inputs[1]);
+            // nothing made up: a reversed box
+            DMesh3 reversed = Tool();
+            reversed.ReverseOrientation();
+            p = new SolidBooleanPipeline(Workpiece(), reversed, Ops.Union) { RepairOnRefusal = true, Verification = SolidBooleanPipeline.VerificationModes.NoInventedSurface };
+            Assert.True(p.Compute(), p.Error);
+            Assert.Equal(0, p.Report.InventedSurfaceShare);
+        }
+
+        // a wide open input that is no tool: the copy agrees with the winding number solid of the open input, whatever is missing, so its openness marks the result
+        [Theory]
+        [InlineData(Ops.Union)]
+        [InlineData(Ops.Intersection)]
+        public void AWideOpenInput_MarksTheResult(Ops op)
+        {
+            var p = new SolidBooleanPipeline(Workpiece(), VeryOpenTool(), op) { RepairOnRefusal = true };
+            Assert.True(p.Compute(), p.Error);
+            SolidBooleanInputRepair r = Assert.Single(p.Report.RepairedInputs);
+            Assert.Equal(6.0 / 14.0, r.OpenShare, 12);
+            Assert.False(r.ClosedSurface);
+            Assert.True(p.Report.RepairVolumeNotConfirmed);
+            p.RepairOnRefusalMinVolumeIoU = 0;
+            Assert.True(p.Compute());
+            Assert.True(p.Report.RepairVolumeNotConfirmed);       // (by the openness alone)
+            p.RepairOnRefusalMarkOpenShare = 0.5;
+            Assert.True(p.Compute());
+            Assert.False(p.Report.RepairVolumeNotConfirmed);
+        }
+
+        // a flat sheet encloses nothing, so the volume that the copy keeps cannot be measured
+        [Fact]
+        public void AVolumeThatCannotBeMeasured_MarksTheResult()
+        {
+            var sheet = new DMesh3();
+            foreach (var q in new[] { new Vector3d(1, 1, 5), new Vector3d(3, 1, 5), new Vector3d(3, 3, 5), new Vector3d(1, 3, 5) }) sheet.AppendVertex(q);
+            sheet.AppendTriangle(0, 1, 2);
+            sheet.AppendTriangle(0, 2, 3);
+            var p = new SolidBooleanPipeline(Workpiece(), sheet, Ops.Union) { RepairOnRefusal = true, RepairOnRefusalMarkOpenShare = 10, RepairOnRefusalMinVolumeIoU = 0 };
+            Assert.True(p.Compute(), p.Error);
+            Assert.True(double.IsNaN(p.Report.RepairedInputs.Last().VolumeIoU));
+            Assert.True(p.Report.RepairVolumeNotConfirmed);
+        }
+
+        // an edge with three triangles is open by count (odd): the third is a flap, two loops of cap 0.5 at the box edge
+        [Fact]
+        public void OpenShare_CountsAnEdgeWithThreeTriangles()
+        {
+            DMesh3 m = Box(0, 0, 0, 1, 1, 1);
+            int e = m.EdgeIndices().First(x => m.GetEdgePoint(x, 0).Distance(m.GetEdgePoint(x, 1)) < 1.1);
+            Index2i ev = m.GetEdgeV(e);
+            Vector3d a = m.GetVertex(ev.a), b = m.GetVertex(ev.b), out1 = 0.5 * (a + b) + (0.5 * (a + b) - new Vector3d(0.5, 0.5, 0.5));
+            // (vertices of its own, welded by position)
+            m.AppendTriangle(m.AppendVertex(a), m.AppendVertex(b), m.AppendVertex(out1));
+            double flap = 0.5 * (b - a).Cross(out1 - a).Length;
+            Assert.Equal(flap / (6 + flap), SolidBooleanPipeline.OpenShare(m), 12);
+        }
+
         [Fact]
         public void TheCache_RepairsEachInputOnce_WithTheSameResults()
         {

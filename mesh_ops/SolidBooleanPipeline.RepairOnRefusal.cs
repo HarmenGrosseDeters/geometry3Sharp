@@ -33,14 +33,14 @@ namespace gs
         public double RepairOnRefusalMaxOpenShare = 0.45;
 
         /// <summary>
-        /// RepairOnRefusal: an open tool of a Difference whose OpenShare is above this (and not above RepairOnRefusalMaxOpenShare) is tried as a cutting surface first, and a
-        /// result with its closed copy is marked. The default lies above a box without one of its six faces (0.2)
+        /// RepairOnRefusal: a result with the repaired copy of an input whose OpenShare is above this is marked (Report.RepairVolumeNotConfirmed): nobody can know the missing part, and
+        /// VolumeIoU does not show it. An open tool of a Difference above this (and not above RepairOnRefusalMaxOpenShare) is tried as a cutting surface first. The default lies above a box without one of its six faces (0.2)
         /// </summary>
         public double RepairOnRefusalMarkOpenShare = 0.25;
 
         /// <summary>
         /// RepairOnRefusal: Report.RepairVolumeNotConfirmed is set where a repaired copy shares less than this of its volume with its input (SolidBooleanInputRepair.VolumeIoU).
-        /// The default is that of MeshRobustRepair.MinVolumeIoU. It marks a result and refuses none
+        /// The default is that of MeshRobustRepair.MinVolumeIoU. It marks a result and refuses none. The other mark is RepairOnRefusalMarkOpenShare
         /// </summary>
         public double RepairOnRefusalMinVolumeIoU = 0.99;
 
@@ -52,6 +52,8 @@ namespace gs
 
         // the inputs that the repair of RepairOnRefusal stands in for (while its run is under way), else null
         bool[] refusalRepaired;
+        // the inputs as passed while that run is under way (Inputs has the copies then), else null
+        List<DMesh3> refusalGiven;
 
         /// <summary>
         /// How open a mesh is: the area of simple caps over its boundary loops relative to the area of its triangles. The boundary is taken by position
@@ -241,7 +243,7 @@ namespace gs
                 Report.Route = route;
                 Report.RepairedInputs.InsertRange(0, repairs);
                 // (also where it is NaN)
-                Report.RepairVolumeNotConfirmed = done && !repairs.TrueForAll(r => !r.ClosedSurface && r.VolumeIoU >= RepairOnRefusalMinVolumeIoU);
+                Report.RepairVolumeNotConfirmed = done && !repairs.TrueForAll(r => !r.ClosedSurface && r.OpenShare <= RepairOnRefusalMarkOpenShare && r.VolumeIoU >= RepairOnRefusalMinVolumeIoU);
                 Report.InputTriangles = firstReport.InputTriangles;
                 Report.InputClosed = firstReport.InputClosed;
                 Report.RepairMilliseconds += repairMs;
@@ -279,6 +281,7 @@ namespace gs
             foreach (SolidBooleanInputRepair r in repairs)
                 refusalRepaired[r.Index] = true;
             Inputs = copies;
+            refusalGiven = given;
             conflictLeft = false;
             solidsRoute = false;
             try {
@@ -287,6 +290,7 @@ namespace gs
                     done = conflictRetry(total);
             } finally {
                 Inputs = given;
+                refusalGiven = null;
                 refusalRepaired = null;
             }
             destroyed = done && firstStatus == PipelineStatus.BooleanFailed && DestroyedByRetry(given[0], Result);
@@ -377,7 +381,7 @@ namespace gs
             }
             if (e.Path == MeshRobustRepair.ResultPaths.PassThrough)
                 return true;
-            var r = new SolidBooleanInputRepair { Index = i, Method = "MeshRobustRepair", RepairPath = e.Path, VolumeIoU = e.VolumeIoU, ClosedSurface = surface, Reused = reused, TrianglesBefore = given[i].TriangleCount, TrianglesAfter = e.Repaired.TriangleCount };
+            var r = new SolidBooleanInputRepair { Index = i, Method = "MeshRobustRepair", RepairPath = e.Path, VolumeIoU = e.VolumeIoU, ClosedSurface = surface, OpenShare = OpenShare(given[i]), Reused = reused, TrianglesBefore = given[i].TriangleCount, TrianglesAfter = e.Repaired.TriangleCount };
             MeasureInput(given[i], out r.VolumeBefore, out r.AreaBefore);
             MeasureInput(e.Repaired, out r.VolumeAfter, out r.AreaAfter);
             r.Milliseconds = clock.ElapsedMilliseconds;
