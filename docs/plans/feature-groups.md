@@ -1,22 +1,23 @@
 # Every feature group: improve now, later, or leave
 
-List of 2026-12-22 for the owner. It covers all 28 module groups of the library assessment and belongs to [section 13 of the week plan](week-2026-12-21.md#13-core-first-owner-2026-12-22), which holds the criteria E, R and P.
+Decided by the owner on 2026-12-22. The list covers all 28 module groups of the library assessment and belongs to [section 13 of the week plan](week-2026-12-21.md#13-core-first-owner-2026-12-22), which holds the criteria E, R and P.
 
-- **Now** follows from the owner's decisions of 2026-12-21 and 2026-12-22: core first, tet meshing is important, quads second, the agreed offset packages finish.
-- **Later** and **leave** are proposals. The owner decides whether a module is frozen; nothing here is frozen or removed.
-- "Leave" means bug fixes only: a wrong result is still fixed, new work needs a user or a decision.
+- **Now:** core first, tet meshing is important, quads second, the agreed offset packages finish.
+- **Later:** starts when groups in "now" are finished.
+- **Leave:** bug fixes only. A wrong result is still fixed; new work needs a user or a decision.
+- A real need can move a group up at any time. Nothing is removed.
 
-| Group | Proposal | Main defect or gap | Done when | Thread or issue |
+| Group | Decision | Main defect or gap | Done when | Thread or issue |
 |---|---|---|---|---|
-| Exact boolean | now | nearly coplanar terrain sheets: 6 of 209 cuts not clean; exact contact: 31 of 408 not clean (November); inside-out input gives a wrong solid with `Success` | #2978 is closed, the contact set is run again without unclean results, inside-out input is refused | "Fix boolean issues as one package", #2978, PR #3243 |
+| Exact boolean | now | nearly coplanar terrain sheets: 6 of 209 cuts not clean; exact contact: 31 of 408 not clean (November); inside-out input gives a wrong solid with `Success` | #2978 is closed, the contact set is run again without unclean results, inside-out input is refused (`SolidBooleanPipeline` does; for `ExactMeshBoolean` it would be a default change, owner) | "Fix boolean issues as one package", #2978, PR #3243 |
 | `SolidBooleanPipeline` | now | refuses defective files the repair could fix | E1 to E6 of the week plan | "Fix boolean issues as one package", #1786, PR #3268 |
-| `MeshRobustRepair` | now | thin walls of web models get lost and the result is reported as success (61 of 312 operations) | R1 to R4 of the week plan | "Fix slow and leftover mesh repair cases", #2429, #3248 |
+| `MeshRobustRepair` | now | web models: 61 of 312 operations are silently wrong after a repair, mostly because thin walls get lost | R1 to R4 of the week plan | "Fix slow and leftover mesh repair cases", #2429, #3248 |
 | `MeshAutoRepair` | now | no rate of its own; probable cause of 2 silent errors when the pipeline calls it first | the pipeline uses it only with a check of the result (part of E1) | "Fix boolean issues as one package" |
 | Tetrahedra | now | follows the input only with 59 to 105 times the tets | volume error at most 1 % and usable angles at a tenth of today's tets, or a named limit | "Research exact tet meshing with quality guarantees", #3297 |
 | Alpha wrap | now, one point | leaks through gaps narrower than the ball; size jumps after tiny changes of the input | the leak fix is merged (owner sees the numbers first) | #2965, #3027, PR #3274 |
 | Hole filling | now, one point | smoothed fills lost volume (fixed, PR #3209); triangles of area 0 on straight holes; rate not measured since | PR #3271 is merged, then one run on real holes | #2749 |
 | `MeshMiteredOffset` | now, then stop | about 10 % refused, corner gaps, memory; in 12 of the last 15 red nightly runs | the three agreed packages are merged; what still fails is refused and documented | #2363, #2979, #3278, #2740 |
-| `QuadRemesher` | now, second priority | clean at the asked density on 251 of 850 models; reports success on folded results | folded results are refused by default (PRs #3241, #3264); more only after the core | "Count only clean quad results", #2535 |
+| `QuadRemesher` | now, second priority | clean at the asked density on 251 of 850 models; reports success on folded results | folded results are refused by default: PRs #3241 and #3264 (open) add the check, the approved default change is still to be made; more only after the core | "Count only clean quad results", #2535 |
 | `MeshOffset` | now, one point | slow at small distances: 218 of 299 inward runs above 20 s | the slow cases have a fix or a time estimate; the two options that raise the certified rate from 82 to 98 % are the default or named in the refusal | "Speed up MeshOffset at small distances", #3201 |
 | Exact geodesics | now, one point | 15 to 26 s on nearly flat regions | #3249 is closed | "Fix slow geodesics and deformation solves", #3249 |
 | Terrain | now, with the boolean | the same 6 of 209 cuts; no success rate for slopes and basins | #2978 is closed; later one run for slopes and basins | #2978 |
@@ -29,7 +30,7 @@ List of 2026-12-22 for the owner. It covers all 28 module groups of the library 
 | Spatial queries, convex hull, collision | later | no rate of their own | one comparison with brute force on real models | no owner yet |
 | 2D triangulation and polygons | leave | none known: 0 defects in 20,796 calls | done | bug fixes only |
 | Winding numbers | leave | none known: agree with the exact number on 600 models | done | bug fixes only |
-| Deformation (ARAP, biharmonic) | leave | 56 % of ARAP motions cross themselves; the optional back-off makes 96 % of these clean | done after PR #3276; reopens with a real user | PR #3276 |
+| Deformation (ARAP, biharmonic) | leave | 56 % of ARAP motions cross themselves; the optional back-off makes 96 % of these clean | done once PR #3276 (approved, open) is merged; reopens with a real user | PR #3276 |
 | TPMS lattices | leave | 17.5 % refused, 0.3 % failed | done, refusals documented | bug fixes only |
 | Heat geodesics | leave | approximate: 78 % outside 2 % plus half an edge | done, stated in the guide; the exact ones exist | bug fixes only |
 | UV atlas | leave | 159 of 250 within the distortion limit, no overlaps | done, limit documented | bug fixes only |
