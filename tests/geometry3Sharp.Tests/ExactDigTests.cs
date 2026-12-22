@@ -629,6 +629,82 @@ namespace geometry3Sharp.Tests
             Assert.Equal(new Vector3d(0.5, 1, 0), m.GetVertex(s1));
         }
 
+        // a box whose wall at x = 0.5 has a fold in its top edge: the vertex there is split in two at one position, and the slit is closed by two triangles on the same three
+        // positions, one in each direction, with a third corner r on the wall that nothing else uses (the crossing at hour 68 of the 78 h record, #2904)
+        static DMesh3 BoxWithAFoldInTheSeamWall(double rz, out Vector3d r)
+        {
+            var m = new DMesh3();
+            int V(double x, double y, double z) => m.AppendVertex(new Vector3d(x, y, z));
+            int a = V(0.5, 0, 0), w = V(0.5, 7.9999, 0), v1 = V(0.5, 8, 0), v2 = V(0.5, 8, 0), y = V(0.5, 8.0001, 0), b = V(0.5, 16, 0), a0 = V(0.5, 0, -10), b0 = V(0.5, 16, -10);
+            int c = V(-15.5, 0, 0), d = V(-15.5, 16, 0), c0 = V(-15.5, 0, -10), d0 = V(-15.5, 16, -10), rv = V(0.5, 8.00004, rz);
+            r = m.GetVertex(rv);
+            foreach (int[] t in new[] {
+                new[]{a0,b0,b}, new[]{a0,b,y}, new[]{a0,y,v1}, new[]{a0,v1,w}, new[]{a0,w,a},     // the wall
+                new[]{c,a,w}, new[]{c,w,v2}, new[]{c,v2,y}, new[]{c,y,b}, new[]{c,b,d},           // the top
+                new[]{v1,v2,w}, new[]{v1,rv,v2}, new[]{v1,y,rv}, new[]{v2,rv,y},                  // the fold
+                new[]{c0,a0,a}, new[]{c0,a,c}, new[]{d0,d,b}, new[]{d0,b,b0}, new[]{c0,c,d}, new[]{c0,d,d0}, new[]{a0,c0,d0}, new[]{a0,d0,b0} })
+                Assert.True(m.AppendTriangle(t[0], t[1], t[2]) >= 0);
+            Assert.True(m.IsClosed());
+            return m;
+        }
+
+        // the repair removes the fold and with it the vertex r, which the neighbour chunk still has: it is put back on the wall's edge, so the chunk is clean and its wall has the same vertices
+        [Theory]
+        [InlineData(-5e-8)]
+        [InlineData(5e-8)]
+        public void AFoldInTheSeamWall_IsRepaired_AndTheWallKeepsItsVertices(double rz)
+        {
+            DMesh3 m = BoxWithAFoldInTheSeamWall(rz, out Vector3d r);
+            var (verts, area2) = ExactDigWorld.SeamFace(m, true, 0.5);
+            Assert.Contains((r.y, r.z), verts);
+            Assert.True(MeshRepairMetrics.SelfIntersectionPairs(m).Count > 0);
+            string why = ExactDigWorld.RepairAndCheck(m, q => q.x == 0.5, new[] { (true, 0.5) }, -10, out _, out _, out long crossings, out _);
+            Assert.Equal("", why);
+            Assert.True(crossings > 0);
+            var (after, area2After) = ExactDigWorld.SeamFace(m, true, 0.5);
+            Assert.Equal(verts, after);
+            Assert.Equal(area2, area2After, 9);
+            Assert.True(m.IsClosed());
+            Assert.True(m.CheckValidity(false, FailMode.ReturnOnly));
+            Assert.Single(m.VertexIndices(), v => m.GetVertex(v) == r);
+        }
+
+        // the vertex that is put back lifts the edge by 5e-7 m into the tip of a second solid 2e-7 m above it: the result is judged after that step, not before. A tip beside the seam is
+        // moved out of the way; one on the seam plane is fixed, so the crossing stays and the chunk is reported
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void AVertexPutBack_IsJudgedAgain(bool tipOnSeam)
+        {
+            DMesh3 m = BoxWithAFoldInTheSeamWall(5e-7, out Vector3d r);
+            int V(double x, double y, double z) => m.AppendVertex(new Vector3d(x, y, z));
+            int tip = tipOnSeam ? V(0.5, r.y + 2e-6, 2e-7) : V(0.5 - 5e-6, r.y, 2e-7), p = V(-2, 7, 3), q = V(-1, 9, 3), o = V(-3, 9, 3);
+            foreach (int[] t in new[] { new[]{p,q,o}, new[]{tip,q,p}, new[]{tip,o,q}, new[]{tip,p,o} }) Assert.True(m.AppendTriangle(t[0], t[1], t[2]) >= 0);
+            Assert.True(m.IsClosed());
+            Assert.True(m.CheckValidity(false, FailMode.ReturnOnly));
+            var before = ExactDigWorld.SeamFace(m, true, 0.5);
+            string why = ExactDigWorld.RepairAndCheck(m, x => x.x == 0.5, new[] { (true, 0.5) }, -10, out _, out _, out _, out _);
+            Assert.Equal(before.verts, ExactDigWorld.SeamFace(m, true, 0.5).verts);
+            if (tipOnSeam) { Assert.Contains("crossing pairs after the rounding", why); return; }
+            Assert.Equal("", why);
+            Assert.Empty(MeshRepairMetrics.SelfIntersectionPairs(m));
+        }
+
+        // a vertex farther from the wall's edge than the seam snap is not put back: the fold stays and the cut falls back as before
+        [Fact]
+        public void RestoreSeamVertices_LeavesAVertexFartherThanTheSnapOut()
+        {
+            DMesh3 m = BoxWithAFoldInTheSeamWall(-5e-8, out Vector3d r);
+            var planes = new[] { (true, 0.5) };
+            var have = ExactDigWorld.SeamFace(m, true, 0.5);
+            Assert.Equal(0, ExactDigWorld.RestoreSeamVertices(m, planes, new[] { have }));      // (nothing lost)
+            var far = new List<(double, double)>(have.verts) { (12.0, 2e-6) };
+            Assert.Equal(0, ExactDigWorld.RestoreSeamVertices(m, planes, new[] { (far, have.area2) }));
+            var near = new List<(double, double)>(have.verts) { (12.0, 5e-7) };
+            Assert.Equal(1, ExactDigWorld.RestoreSeamVertices(m, planes, new[] { (near, have.area2) }));
+            Assert.Contains((12.0, 5e-7), ExactDigWorld.SeamFace(m, true, 0.5).verts);
+        }
+
         [Fact]
         public void GridEditNextToACutSeam_ResyncsTheNeighbour_AndTheNextCutIsClean()
         {

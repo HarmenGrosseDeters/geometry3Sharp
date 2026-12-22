@@ -246,12 +246,14 @@ namespace g3
             // an origin that close to a vertex looks "on the line" of edges through it, and rule 4 drops the whole fan behind that vertex.
             // Every emission is a path on the surface, so this only adds cover
             double thin = DropHeight * cEps;
-            hasThin = false;
+            hasThin = false; hasNarrow = false;
             foreach (int t in Mesh.TriangleIndices()) {
                 Index3i tri = Mesh.GetTriangle(t);
                 Vector3d a = InFrame(Mesh.GetVertex(tri.a)), b = InFrame(Mesh.GetVertex(tri.b)), c = InFrame(Mesh.GetVertex(tri.c));
                 double longest = Math.Max(Len(tri.a, tri.b), Math.Max(Len(tri.b, tri.c), Len(tri.c, tri.a)));
-                if ((b - a).Cross(c - a).Length <= thin * longest) { hasThin = true; for (int k = 0; k < 3; ++k) { kind[tri[k]] = 1; flat[tri[k]] = false; } }
+                double area2 = (b - a).Cross(c - a).Length;
+                if (area2 <= NarrowHeight * extent * longest) hasNarrow = true;
+                if (area2 <= thin * longest) { hasThin = true; for (int k = 0; k < 3; ++k) { kind[tri[k]] = 1; flat[tri[k]] = false; } }
             }
             head = new int[2 * me]; for (int i = 0; i < head.Length; ++i) head[i] = -1;
             ungrouped = new byte[head.Length];
@@ -379,6 +381,7 @@ namespace g3
 
         int[] sources;
         bool hasThin;       // a triangle of this run has a height below the arithmetic's resolution (#3306)
+        bool hasNarrow;     // or one of at most NarrowHeight (#3357)
         // the chord rule tests every source: a run with more sources keeps by the keep test alone (the cost is one pass over the reached vertices per source)
         internal const int ChordSourceLimit = 64;
 
@@ -1073,9 +1076,17 @@ namespace g3
                 bool atP = pr <= 0.5 * len;
                 double xq = atP ? (left ? 0 : xc) : (left ? xc : L);
                 double Eq = EP(w, xq, L);
+                bool qIsA = atP == aIsP;
+                // the dropped fan passes q0 and goes on: only an emitting vertex carries it. Where the face beyond has its third vertex inside the
+                // fan's angle, a silent q0 emits from now on, else the straight way to that vertex is lost (#3357; every emission is a path). On a
+                // mesh with narrow triangles always: there the fan can hold a vertex of a face farther on
+                int q0 = qIsA ? edgeA[e2] : edgeB[e2];
+                if (kind[q0] == 0 && s2 >= 0 && (hasNarrow || FanHoldsVertex(sideCx[s2] - (qIsA ? 0 : len), sideCy[s2], Hyp(csx - (qIsA ? 0 : len), csy), tolS))) {
+                    kind[q0] = 1;
+                    if (dist[q0] <= maxDistU && dist[q0] < double.PositiveInfinity) Push(~q0, dist[q0]);
+                }
                 if (!(xq >= t0 - Eq && xq <= t1 + Eq)) return;
                 double qxp = atP ? Px : Qx, qyp = atP ? Py : Qy;
-                bool qIsA = atP == aIsP;
                 // (q may lie beyond the clip, within the end error EP: then the window's rays may not reach it, and the collapsed window's xi carries
                 // the excess of the real path through the nearer clip end, as a record in RecordEnds does; bound review of #1943)
                 double qex = CollapseExcess(sx, w.Sy, sy, xq, t0, t1, w.B0, w.B1, qxp, qyp);
@@ -1344,6 +1355,14 @@ namespace g3
 
         // a triangle whose smallest height is at most this many cEps is below the propagation's resolution (#3306)
         internal const double DropHeight = 1024;
+        // with a triangle whose smallest height is at most this fraction of the extent, every vertex that a collapse (rule 4) passes emits (#3357):
+        // measured, not derived (GEODESICS.md); above it FanHoldsVertex decides. A mesh with no such triangle keeps its windows
+        internal const double NarrowHeight = 1e-9;
+
+        // whether the fan that a collapse (rule 4) drops can hold the vertex c at (cx, cy) from the passed vertex q0 (the edge along x), #3357: the
+        // origin lies R behind q0 and off the edge's line by at most h + P_c <= 2 tolS, so the fan opens at q0 by at most about 2 tolS / R; a factor
+        // 2 on top for the placement of c and the angle's own rounding
+        internal static bool FanHoldsVertex(double cx, double cy, double R, double tolS) => Math.Abs(cy) * R <= 4 * tolS * Hyp(cx, cy);
 
         // the largest error bound, relative to the extent, a mesh with such triangles is answered with (measured: every wrong value had one above
         // 1e-2, real models 1e-5 or less)

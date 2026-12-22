@@ -44,8 +44,8 @@ namespace geometry3Sharp.Tests
         }
 
         // flat strips: every limited run keeps the vertices it reached, at the straight distance (the geodesic of a convex flat domain): at most
-        // the rule's cEps (16 Eps times the extent 2) above it, and below it only within the value's xi (R; measured 1.1e-15). Measured 2622 kept
-        // in the 62 limited runs of 180, every reached vertex, against 27 with the keep test alone
+        // the rule's cEps (16 Eps times the extent 2) above it, and below it only within the value's xi (R; measured 1.1e-15). Measured 2016 kept
+        // in the 43 limited runs of 180, every reached vertex (before #3357: 2622 in 65; the other 22 runs are Ok now)
         [Fact]
         public void ThinStrips_KeepTheReachedVertices_AtTheStraightDistance()
         {
@@ -66,8 +66,8 @@ namespace geometry3Sharp.Tests
                     }
                 }
             }
-            Assert.True(limited >= 40, $"{limited} limited runs (measured 62)");
-            Assert.True(kept >= 2400, $"{kept} kept (measured 2622)");
+            Assert.True(limited >= 40, $"{limited} limited runs (measured 43 flat, 45 bent)");
+            Assert.True(kept >= 1900, $"{kept} kept (measured 2016)");
         }
 
         // bent strips (z = 0.3 x^2): the geodesic is longer than the chord across a fold, so the rule keeps fewer, and each kept value lies
@@ -90,8 +90,8 @@ namespace geometry3Sharp.Tests
                     }
                 }
             }
-            Assert.True(limited >= 40, $"{limited} limited runs (measured 62)");
-            Assert.True(kept >= 1000, $"{kept} kept (measured 1148, against 111 with the keep test alone)");
+            Assert.True(limited >= 40, $"{limited} limited runs (measured 43 flat, 45 bent)");
+            Assert.True(kept >= 750, $"{kept} kept (measured 811; before #3357 1148, in 17 more limited runs that are Ok now)");
         }
 
         // the slack is cEps, not more: a strip bent by a tiny 5e-8 x^2 (or 7e-8) ends in WindowLimit with the far column's values a few cEps above
@@ -169,7 +169,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void ChordRule_Reuse_SameBits()
         {
-            DMesh3 m = Strip(1e-8, 9, 5, false);
+            DMesh3 m = Strip(1e-7, 9, 5, false);      // (1e-8 before #3357: that run is Ok now)
             var g = new PolyhedralGeodesicDistance(m);
             Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, g.Compute(new[] { 22 }));
             double[] d1 = (double[])g.Distance.Clone(); int[] s1 = (int[])g.NearestSource.Clone();

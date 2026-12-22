@@ -42,7 +42,7 @@ per-face cell of a smooth closed `DoubleSided` region whose walls cancel exactly
    |
  P4 rounding                 nearest doubles, repaired within a bound (SafeRounding)                      fail: Failed (RoundingNotClean)
    |
- P5 check and cleanup        distance window, flat-region simplification (verified, may roll back)         fail: Failed (distance, thin blade)
+ P5 check and cleanup        distance window, flat-region simplification (verified, may roll back)         fail: Failed (distance)
    |
  P6 unscale, world repair    result in input units; repair in world coordinates where an origin was used   fail: Failed
    v
@@ -173,7 +173,7 @@ Order in the code: the convex fast path runs before the wedge and corner plannin
 
 **Failure modes**
 
-- Patch averaging tilts the normals of near-antiparallel blades (#2062): a thin blade (tip faces antiparallel within `1e-4`, `NearRazorSumLength`, one of them in a patch of nearly coplanar faces) loses the polyhedron of its rim corner; P5 then replaces the distance failure with the documented `ThinBladeRefusal` (a tip thicker than about `1.8e-6` of its length is fine).
+- Patch averaging tilts the normals of near-antiparallel blades (#2062): the direction of `n1 + n2` is then that of the tilt. The wedges and corners of a blade take their bevel direction from the edge instead ([MITERED_BLADE_JOINS.md](MITERED_BLADE_JOINS.md)).
 - A patch with spread is offset by its highest vertex, so most of its faces are off their own `d` by up to the spread; the rule is therefore active only when the spread is at most `1e-3 d` (`PatchPlanes`). Nothing was measured about this on the terrain case (#2979); no claim is made about its effect there.
 - The per-plane rule fixed one family of 1-ulp membranes (#2363 cause 1, 2); it holds only for faces that read the plane. A primitive that computes its own `v + d n` brings the membrane back (see P2).
 
@@ -213,7 +213,7 @@ emit wedges:  WedgeClipBook closes the clip planes over shared caps; emit_edge_w
 non-manifold edges: one wedge per material sector under pi (Outward), per interior sector over pi (Inward); DoubleSided: exterior over pi on +n, interior over pi on -n (#1956)
 corners:     per (vertex, umbrella) with at least two convex edges: strictly convex Tier-1 vertices -> Voronoi-cone cell with exact end-cap matching (C1, falls back to legacy);
              other corners -> emit_vertex_corner_clipped (clipped by the planes of the incident faces, back stop plane, bevel cap)
-             a corner that was not built at a thin-blade rim is detected here (thin_rim_corner_lost) and refused in P5
+             a corner at a blade (an edge whose miter is longer than MiterLimit) is cut at the miter limit instead of dropped (#2062, MITERED_BLADE_JOINS.md)
 octree drop: buried prisms, wedges and corners were skipped where the octree proves them dead; the filler cuboids are emitted after the corners.
              Two fallbacks re-run the whole phase without the drop: OctreeFellBackThinRim (a rim corner was lost) and, Outward only,
              OctreeFellBackNoBenefit (fewer than OctreeMinDropsPerFiller = 10 drops per filler box)
@@ -240,7 +240,7 @@ The wedge is dropped unless every fan triangle of the section has the same stric
 
 **Clipped corners** (`emit_vertex_corner_clipped`, in units of `d`): needs 3 distinct face planes. Box `[-B, B]^3` with `B = 16` doubled until `>= 4 MiterLimit`; clip tolerance `max(1e-11, 1e-13 B)`; a vertex at `0.5 B` or beyond rejects the corner (after the cut back described at the end of this paragraph). Edge planes are `dir . p <= min(0.02, 0.25 |e| / d)` (#2213); a back stop `-nAvg . p <= min(0.01, 0.25 |e| / d)` exists where an axis with `nAvg . n_i > 1e-9` for all `i` is found (normal sum, else negated edge sum, else the dual-cone centroid). Bevel and partner planes, and the boundary-rim planes of open sheets, also clip the box. With a back stop: a protrusion along `nAvg` beyond `MiterLimit (1 + 1e-5)` is clipped by `nAvg . p <= MiterLimit`, else each oblique outer apex (positive against all normals, 3 planes within `1e-4`) with `|p|` above that gets such a clamp; then, for every remaining outer apex, each edge plane it violates relaxes to `min(|e|/d, dir . p + 0.02)`. If the corner reaches `0.5 B`, it is cut back with the unrelaxed edge planes; a tip still longer than `MiterLimit` is cut by the offset plane of the face across the ridge (`ridge_plane_across`: the face across the edge opposite to the vertex, if the vertex lies on its inner side; every point within `d` of the vertex satisfies that plane, so the cut cannot open a gap); it is rejected only if it then still reaches `0.5 B` (#2363, the exposed vertex below). If no bevel cap was applied, a last clamp cuts every vertex direction still beyond `MiterLimit (1 + 1e-5)`. The corner is emitted if six times its volume is above `1e-12`.
 
-In `Outward` and `Inward` a tip that still reaches the box after these cuts ends at the natural miter of the corner (`cut_tips`, below), if the face normals have a strict cone (`hasBackStop`). Without one the corner stays rejected: at a saddle it is unbounded, and at a knife edge (#2062) the cut would leave a gap of 0.90 to 0.95 `d`.
+In `Outward` and `Inward` a tip that still reaches the box after these cuts ends at the natural miter of the corner (`cut_tips`, below), if the face normals have a strict cone (`hasBackStop`). Without one the corner stays rejected: at a saddle it is unbounded, and at a knife edge (#2062) the cut would leave a gap of 0.90 to 0.95 `d`, so a corner with a blade edge is cut at the miter limit instead.
 
 In `DoubleSided` the cut-back corner is bounded further, because nothing removes a tip that leaves the sheet (`Outward` and `Inward` union it with, or subtract it from, the solid). A vertex on the rim of an open sheet gets no cut-back corner: the sheet ends flush there, and the corner reaches the box only because no rim plane holds it (eg a finely stepped round rim that is reflex by noise). For the other vertices three planes, each at least `d` from the vertex, so no gap can open:
 
@@ -264,7 +264,7 @@ Owner decisions of 2026-12-09 that bound this phase [doc, strategy note section 
 - The exposed vertex (#2640, #2363; fixed 2026-12-21): where the face normals at a vertex lie nearly on one great circle (a finely faceted cylinder, a crease that bends slightly) or a shifted patch plane meets a nearly parallel one, three planes meet many `d` out along an edge. The edge plane relaxed to that point let the corner grow to the box, the corner was rejected, and the gap between the end caps of the wedges reached the vertex (`0 d`). A vertex a little off a straight ridge lost its corner the same way: its two nearly opposite edges leave a flat tip `0.02 d / sin(gap)` long. The relaxation is not needed for coverage: beyond an edge plane the wedge and the prisms of that edge cover everything below the offset planes. The tip ends at the offset plane of the face across the ridge, where the offset ends. Smaller margins shorten the tip too, but below the rounding noise of the patch planes they left gaps in a sweep (0.6 to 0.98 `d`). Tests: `MeshMiteredOffsetExposedVertexTests`, `MeshMiteredOffsetTests_CutBackCorners`.
 
 - Piece blow-up: unpartitioned overlapping prisms, deliberate overlap slabs (`rhs = 0.02`) and high-face corners give `O(n^3)` pieces (#1806, #2040, #2299, #2464, #2114). `MaxPieces` refuses with `BudgetExceeded` before triangulation.
-- Thin blades and knife edges: a corner without a back stop gets a spurious cone (#2062 refused at `0 d`; the `0.5 d` knife edge is #2363 cause 3; #2214).
+- Thin blades and knife edges: a corner without a back stop got a spurious cone or was dropped (#2062; the `0.5 d` knife edge of #2363 cause 3; #2214). Solved by the joins of [MITERED_BLADE_JOINS.md](MITERED_BLADE_JOINS.md).
 - Path sprawl: clipped and unclipped wedge builders, two corner builders, bisector caps and the C1 cell are parallel paths; every new change must remove one.
 
 **Decisions and dropped ideas**
@@ -384,14 +384,13 @@ if refused with RoundingNotClean and d < SmallOffsetLimit (1e-4 of the diagonal)
 verify_result_distances(result, input): for every vertex, dist = distance to the input surface; slack = 64 ulp of the coordinate scale
     dist > MiterLimit sqrt(3) 1.05 d + slack          -> Failed (too far; 1.02 instead of 1.05 if a wedge has a tapered clip plane, P2)
     dist < 0.95 d - slack                              -> Failed (too near), unless DoubleSided and the vertex is within 1.10 d + slack of a boundary edge (segment BVH)
-    a failure after thin_rim_corner_lost is reported as ThinBladeRefusal
 try_simplify_coplanar_faces (if SimplifyFlatRegions): CoplanarSimplifier on a work budget; the candidate is checked (closed, clean when SafeRounding, volume, distance window);
     a localized self-intersection locks the pairs' vertices and retries up to 2 times, bailing out above FinalCheckPairCap pairs; else the unsimplified result stays
 both run inside compute_in_work_frame right after the boolean, also with SafeRounding = false (the simplifier then skips the cleanliness checks)
 compute_once, before P6: an empty result is Empty for Inward, Failed for Outward and DoubleSided
 ```
 
-**Names**: `verify_result_distances`, `try_simplify_coplanar_faces`, `CoplanarSimplifier`, `thin_rim_corner_lost`.
+**Names**: `verify_result_distances`, `try_simplify_coplanar_faces`, `CoplanarSimplifier`.
 
 **Invariants after the phase**
 
@@ -400,7 +399,7 @@ compute_once, before P6: an empty result is Empty for Inward, Failed for Outward
 
 **Failure modes**
 
-- A result vertex far below `0.95 d`: a membrane, notch or missing corner left by P2 (`0 d` at an input crease, #2579, or at an exposed vertex, #2363; `0.5 d` knife edges, #2363 cause 3; thin blades, #2062; `0.03 d` on the terrain block, #2979). With a lost thin-blade rim corner the message is replaced by `ThinBladeRefusal`.
+- A result vertex far below `0.95 d`: a membrane, notch or missing corner left by P2 (`0 d` at an input crease, #2579, or at an exposed vertex, #2363; `0.5 d` knife edges, #2363 cause 3; thin blades, #2062; `0.03 d` on the terrain block, #2979).
 - Before #2416 (merged 2026-12-08), sub-ulp origin shifts flipped whether a few localized triangles crossed a fold in the simplifier's candidate, and the triangle count changed up to 4.7 times on one case (#2345, [doc] strategy note).
 
 **Decisions and dropped ideas**
