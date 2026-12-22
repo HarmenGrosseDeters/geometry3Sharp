@@ -7,7 +7,7 @@ start from filtered clean models (`BooleanComparison`, `thingi-pairs`) or stop a
   is scaled to a longest side of 1 and placed in three poses: `random` (rotated), `flush` (lowest points in one plane, exactly coplanar where both have
   a flat bottom) and `near` (as `flush`, tilted by 1e-7 rad). Union, intersection and difference each.
 - **Other sources:** `--source objaverse` (web models, CC-BY and CC0 only) and `--source gso` (Google Scanned Objects), through
-  `RealDataModulesThingi/scanned_sets.py`. Every mesh of a file is read (`StandardMeshReader.ReadMesh` returns only the first, #3266).
+  `RealDataModulesThingi/scanned_sets.py`. Every mesh of a file is read, as `StandardMeshReader.ReadMergedMesh` does (#3266), so that older refs of the library can be measured too.
 - **Paths:** `exact` (`ExactMeshBoolean` on the file), `pipeline` (`SolidBooleanPipeline` defaults), `pipeline_repair` (the pipeline with
   `AutoRepairThenRobust` and `ByNesting`), `repair` (`MeshRobustRepair` of both, then `ExactMeshBoolean`: the way the guide recommends),
   `repair_raw` (the same with `RawInputReference`); as black boxes
@@ -18,6 +18,8 @@ start from filtered clean models (`BooleanComparison`, `thingi-pairs`) or stop a
 - **Validity** (closed, manifold, no self-intersection) is checked with `MeshRobustRepair.NotCleanReasons`, for all tools alike; tiny triangles alone do
   not count against anybody. A solid that only touches itself along an edge or at a vertex, without a crossing, counts as valid; the column "touching itself" counts these.
 - **Verdicts:** `right`, `refused`, `flagged` (a bad result that the path itself calls not clean), `silent` (a bad result reported as good).
+  A result that is right by both judges although the path calls it not clean (`RoundingClean` false) counts as `right`; the summary counts these on their
+  own, because a caller who checks the flag throws them away.
 
 ```
 dotnet build -c Release benchmarks/EndToEndBoolean
@@ -48,10 +50,13 @@ Runs 50926218153 (pairs 0 to 119, all paths), 50933438804 and 50934148126 (pairs
 
 Counted from the rows, not a path of the library: `pipeline`, and where it refuses `repair`. That order was found on pairs 0 to 119 (118 of 120) and
 registered before pairs 120 to 239, where it gives 119 of 120 (`repair` alone 116, `pipeline` alone 93).
+Of the 237 pairs, 3 (72, 225, 228) contain a result that `ExactMeshBoolean` flags as not clean although neither judge finds a defect; without them it is 234 = 98 %.
 Manifold documents that its input must not intersect itself, and MeshFix keeps one part of a model by design.
 
 **Web models** (100 Objaverse pairs, pose `random`; the judge can decide in 55): `pipeline` 6 right, `repair` 38, both in the order above 39 = 71 %, with 24 of
 165 operations silently wrong. Most of these files are many thin open parts; `Solidify` loses walls thinner than its grid.
+A second sample (pairs 100 to 199, 50 judgeable) gives the same picture: `pipeline` 8, `repair` 36, in the order above 37 = 74 %. Both samples: 76 of 105 = 72 %, or 73 = 70 %
+without the pairs flagged as not clean (9, 112, 145).
 
 **The repair's own measure** (`ResultVolumeIoU`, in the rows as `iou_A` / `iou_B`) is below 0.99 for 13 of the 14 web pairs with a silent error and for both real
 defects of the Thingi10K pairs (68655, 148764). It is also below 0.99 for 5 of 232 right Thingi10K pairs and 8 of 38 right web pairs. One wrong model (745208a7) has 1.0.

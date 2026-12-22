@@ -245,6 +245,10 @@ def verdict(r):
 
 def touching(r): return verdict(r) == "right" and r.get("crossing") == 0
 
+def doubted(r):
+    """right by both judges, but the path itself calls its result not clean: a caller who asks for the flag, as the README of the library does, throws it away"""
+    return verdict(r) == "right" and not r.get("clean", True)
+
 def run(d, cases, out, timeout, fix):
     done = {(r["pair"], r["pose"]) for r in load(out)} if os.path.exists(out) else set()
     names = {f.split(".")[0]: os.path.join(d, "meshes", f) for f in os.listdir(os.path.join(d, "meshes"))}
@@ -391,18 +395,19 @@ def summary(files):
             sel = [r for r in rows if (pose == "all" or r["pose"] == pose) and f(r) and "paths" in r]
             if not sel: continue
             print(f"\n## pose {pose}, {g}: {len(sel)} rows")
-            print("| path | operations | right % | of these, touching itself | (pairs with all right %) | refused | timeout/crash | flagged | silent wrong solid | silent invalid | median s | p95 s |\n|---|---|---|---|---|---|---|---|---|---|---|---|")
+            print("| path | operations | right % | of these, touching itself | of these, flagged not clean by the path | pairs with all right % | and none flagged % | refused | timeout/crash | flagged | silent wrong solid | silent invalid | median s | p95 s |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
             for p in OURS + ["repair_manifold", "manifold", "meshfix_manifold"]:
-                v = Counter(); ms = []; allright = 0; n = 0; touch = 0
+                v = Counter(); ms = []; allright = 0; n = 0; touch = 0; doubt = 0; sure = 0
                 for r in sel:
                     if p not in r["paths"]: continue
                     x = r["paths"][p]; vs = [verdict(x.get(o, {})) for o in OPS]; v.update(vs); n += 1; touch += sum(touching(x.get(o, {})) for o in OPS); allright += vs == ["right"] * 3
+                    dn = sum(doubted(x.get(o, {})) for o in OPS); doubt += dn; sure += vs == ["right"] * 3 and dn == 0
                     if all("ms" in x.get(o, {}) for o in OPS): ms.append((x.get("repair_ms", 0) + sum(x[o]["ms"] for o in OPS)) / 1000)
                 t = sum(v.values()); ms.sort()
                 if t == 0: continue
                 fl = sum(c for k, c in v.items() if k.startswith("flagged"))
                 lo, hi = wilson(allright, n)
-                print(f"| {p} | {t} | {100 * v['right'] / t:.1f} | {touch} | {100 * allright / n:.1f} ({lo:.0f} to {hi:.0f}) | {v['refused']} | {v['timeout'] + v['crash']} | {fl} | {v['silent: wrong solid']} | {v['silent: invalid']} | {ms[len(ms) // 2] if ms else 0:.2f} | {ms[int(0.95 * len(ms))] if ms else 0:.2f} |")
+                print(f"| {p} | {t} | {100 * v['right'] / t:.1f} | {touch} | {doubt} | {100 * allright / n:.1f} ({lo:.0f} to {hi:.0f}) | {100 * sure / n:.1f} | {v['refused']} | {v['timeout'] + v['crash']} | {fl} | {v['silent: wrong solid']} | {v['silent: invalid']} | {ms[len(ms) // 2] if ms else 0:.2f} | {ms[int(0.95 * len(ms))] if ms else 0:.2f} |")
     print("\n## every silent result of our paths")
     for r in rows:
         for p in OURS:
