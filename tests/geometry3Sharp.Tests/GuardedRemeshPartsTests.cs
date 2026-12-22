@@ -170,15 +170,20 @@ namespace geometry3Sharp.Tests
         public void Cancelled_KeepsTheResultOfTheFirstRun(int atPass)
         {
             DMesh3 input = BoxAndBall();
+            int made = 0;
             DMesh3 remesh(bool redo, out GuardedRemeshReport report) {
                 int passes = 0;
+                made = 0;
                 var progress = new ProgressCancel(() => passes >= atPass);
                 var m = new DMesh3(input);
-                GuardedRemesh.Run(m, x => { Remesher r = Make(input, Edge)(x); r.Progress = progress; return r; },
+                GuardedRemesh.Run(m, x => { made++; Remesher r = Make(input, Edge)(x); r.Progress = progress; return r; },
                     r => { for (int i = 0; i < 8; i++) { r.BasicRemeshPass(); passes++; } }, 0, GuardedRemesh.DefaultMaxRerunWork, redo, out long _, out report);
                 return m;
             }
-            DMesh3 off = remesh(false, out _), on = remesh(true, out GuardedRemeshReport report2);
+            DMesh3 off = remesh(false, out _);
+            int madeOff = made;
+            DMesh3 on = remesh(true, out GuardedRemeshReport report2);
+            if (atPass <= 8) Assert.Equal(madeOff, made);       // (cancelled during the first run: no further one is started)
             Assert.NotEqual("", Invariance.Difference(input, on));
             Assert.Equal("", Invariance.Difference(off, on));
             Assert.Equal(0, report2.PartRedoRounds);
@@ -218,9 +223,19 @@ namespace geometry3Sharp.Tests
             GuardedRemesh.Run(m, make, r => { Passes(r); if (r.PartEdgeLength != null) most = Math.Max(most, r.Mesh.TriangleCount); }, 0, GuardedRemesh.DefaultMaxRerunWork, true, out long _, out GuardedRemeshReport report);
             Assert.True(most > 0, "the plate must collapse first");
             Assert.InRange(most, 100, 3 * 4 * input.TriangleCount);
+            // the first round is at the limit already: no further one with the same edge length
+            int rounds = 0;
+            GuardedRemesh.Run(new DMesh3(input), make, r => {
+                if (r.PartEdgeLength != null && r.PreventSelfIntersections == false) rounds++;
+                r.PartEdgeLength = null;
+                Passes(r);
+            }, 0, GuardedRemesh.DefaultMaxRerunWork, true, out long _, out report);
+            Assert.Equal(1, report.CollapsedParts);
+            Assert.Equal(1, rounds);
         }
 
-        // two small balls collapse, a large one does not; the finer run keeps both but loses the large one
+        // two small balls collapse, a large one does not; the finer run keeps both but shrinks the large one below half its volume,
+        // by less than the distance that alone would make it a worse result
         [Fact]
         public void FinerRunThatLosesAnotherPart_IsNotTaken()
         {
@@ -230,7 +245,11 @@ namespace geometry3Sharp.Tests
             new MeshEditor(input).AppendMesh(second);
             new MeshEditor(input).AppendMesh(large);
             DMesh3 off = Remesh(input, Edge, false, out _);
-            DMesh3 on = RunWithHook(input, (r, k) => MeshEditor.RemoveTriangles(r.Mesh, r.Mesh.TriangleIndices().Where(t => r.Mesh.GetTriCentroid(t).z > 5).ToArray()), out GuardedRemeshReport report);
+            DMesh3 on = RunWithHook(input, (r, k) => {
+                var center = new Vector3d(0, 0, 9);
+                foreach (int v in r.Mesh.VertexIndices())
+                    if (r.Mesh.GetVertex(v).z > 5) r.Mesh.SetVertex(v, center + 0.75 * (r.Mesh.GetVertex(v) - center));
+            }, out GuardedRemeshReport report);
             Assert.Equal(2, report.CollapsedParts);
             Assert.Equal(0, report.PartRedoRounds);
             Assert.Equal("", Invariance.Difference(off, on));
@@ -313,6 +332,96 @@ namespace geometry3Sharp.Tests
             Assert.Equal(last.GuardWork, work);
             Assert.Equal(last.SelfIntersectionsRejected, report.SelfIntersectionsRejected);
             Assert.False(MeshRepairMetrics.HasSelfIntersections(m));
+        }
+
+        // the first run is clean, the finer one crosses at first and needs its guarded rerun
+        [Fact]
+        public void Status_IsThatOfTheKeptRun()
+        {
+            DMesh3 input = BoxAndBall();
+            var m = new DMesh3(input);
+            GuardedRemeshStatus status = GuardedRemesh.Run(m, Make(input, Edge), r => {
+                Passes(r);
+                if (r.PartEdgeLength != null && r.PreventSelfIntersections == false) {
+                    DMesh3 extra = Ball(BallRadius, 4);
+                    MeshTransforms.Translate(extra, new Vector3d(3.1, 0, 0));
+                    new MeshEditor(r.Mesh).AppendMesh(extra);
+                }
+            }, 0, GuardedRemesh.DefaultMaxRerunWork, true, out long _, out GuardedRemeshReport report);
+            Assert.Equal(1, report.PartRedoRounds);
+            Assert.Equal(GuardedRemeshStatus.GuardedRerun, status);
+        }
+
+        // the guarded reruns of all finer runs (each refused here) share one budget
+        [Fact]
+        public void FinerRuns_ShareOneBudget()
+        {
+            DMesh3 input = RemesherSafePresetTests.Tube(16, 4, 1, 0.05, 3), ball = Ball(BallRadius, 6);
+            MeshTransforms.Translate(ball, new Vector3d(4, 0, 0));
+            new MeshEditor(input).AppendMesh(ball);
+            long[] works(long budget) {
+                var made = new List<Remesher>();
+                GuardedRemesh.Run(new DMesh3(input), x => { Remesher r = Make(input, 0.8)(x); made.Add(r); return r; }, r => {
+                    for (int i = 0; i < 20; i++) r.BasicRemeshPass();
+                    if (r.PartEdgeLength != null) r.Mesh.ReverseTriOrientation(r.Mesh.TriangleIndices().First());
+                }, 0, budget, true, out long _, out GuardedRemeshReport _);
+                return made.Where(r => r.PartEdgeLength != null && r.PreventSelfIntersections && r.GuardBoxes == null).Select(r => r.GuardWork).ToArray();
+            }
+            long[] free = works(GuardedRemesh.DefaultMaxRerunWork);
+            Assert.Equal(3, free.Length);
+            long budget2 = free[0] + free[1] / 2;
+            long[] shared = works(budget2);
+            Assert.Equal(2, shared.Length);         // (the second one used up the rest: no third)
+            Assert.Equal(free[0], shared[0]);
+            Assert.InRange(shared.Sum(), budget2, budget2 + free[1] / 4);
+        }
+
+        // a pass that is undone (the ball turned inside out, or crossings in a checked pass) gives the vertices their parts back: its splits had
+        // put ids of the dense ball, freed by its collapses, on the coarse box
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void UndonePass_GivesThePartsBack(bool crossing)
+        {
+            DMesh3 m = Ball(1, 16), box = new GridBox3Generator { Box = new Box3d(new Vector3d(9, 0, 0), new Vector3d(3, 3, 3)), EdgeVertices = 3 }.Generate().MakeDMesh();
+            new MergeCoincidentEdges(box).Apply();
+            new MeshEditor(m).AppendMesh(box);
+            int[] parts() => m.VertexIndices().Select(v => m.GetVertex(v).x < 4 ? 0 : 1).ToArray();
+            var r = new Remesher(m) { MinTriangleQuality = 0, PreventNormalFlips = false, SmoothSpeedT = 1, PreventSelfIntersections = crossing, CheckedPasses = crossing };
+            r.SetTargetEdgeLength(0.4);
+            r.PartOfVertex = parts();
+            var start = new DMesh3(m);
+            int undone = 0;
+            r.CustomSmoothF = (mesh, v, t) => {
+                Vector3d p = mesh.GetVertex(v);
+                if (p.x > 4) return p;
+                undone++;
+                return crossing ? p + new Vector3d(6, 0, 0) : new Vector3d(p.x, p.y, -p.z);
+            };
+            r.BasicRemeshPass();
+            Assert.True(undone > 0);
+            if (crossing) Assert.True(r.PassesRepeated > 0);
+            else { Assert.Equal(1, r.InvertingPassesRejected); Assert.Equal("", Invariance.Difference(start, m)); }
+            foreach (int v in m.VertexIndices())
+                Assert.Equal(m.GetVertex(v).x < 4 ? 0 : 1, r.PartOfVertex[v]);
+        }
+
+        // vertices that run adds are of no part: a large ball that it puts beside the mesh does not stand in for a small one that collapsed
+        [Fact]
+        public void PartAddedByRun_CountsForNoPart()
+        {
+            DMesh3 input = Ball(BallRadius, 6), box = new GridBox3Generator { Box = new Box3d(new Vector3d(-3, 0, 0), new Vector3d(1, 1, 1)), EdgeVertices = 6 }.Generate().MakeDMesh();
+            new MergeCoincidentEdges(box).Apply();
+            new MeshEditor(input).AppendMesh(box);
+            var m = new DMesh3(input);
+            GuardedRemesh.Run(m, Make(input, Edge), r => {
+                r.PartEdgeLength = null;
+                Passes(r);
+                DMesh3 extra = Ball(1, 12);
+                MeshTransforms.Translate(extra, new Vector3d(0, 0, 9));
+                new MeshEditor(r.Mesh).AppendMesh(extra);
+            }, 0, GuardedRemesh.DefaultMaxRerunWork, true, out long _, out GuardedRemeshReport report);
+            Assert.Equal(1, report.CollapsedParts);
         }
 
         [Fact]

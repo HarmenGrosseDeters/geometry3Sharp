@@ -18,7 +18,7 @@ namespace g3
         /// <summary>
         /// As Run with a work budget and a report. With <paramref name="redoCollapsedParts"/> every closed connected part of the input is checked in the
         /// result: a part that is lost, inside out or keeps less than half its volume (typically one smaller than the target edge length) is given a finer
-        /// target edge length (half the previous one, and at most 3 volume / area of the part, halved again in each further round, but not so fine that the
+        /// target edge length (half the previous one, and at most 3 volume / area of the part, so halved again in each further round, but not so fine that the
         /// part would get more than about four times its triangles of the input, or 200 if that is more), and the whole procedure is run again, up to three
         /// times. A finer result replaces the one before only if all its collapsed parts are collapsed in that one too and at least one is not any more, it
         /// has no defect that neither the input nor the first result has and no self-intersection within a part or between two parts where that one has none, and does not lie more than one edge length
@@ -59,7 +59,7 @@ namespace g3
                     bool finer = false;
                     foreach (int i in collapsed) {
                         double before = Math.Min(limit[i], target);
-                        double next_limit = Math.Max(Math.Min(0.5 * before, parts.Radius(i) / (1 << round)), parts.FinestEdgeLength(i));
+                        double next_limit = Math.Max(Math.Min(0.5 * before, parts.Radius(i)), parts.FinestEdgeLength(i));
                         if (next_limit < before) {
                             limit[i] = next_limit;
                             finer = true;
@@ -102,18 +102,13 @@ namespace g3
         // the closed connected parts of the input with a volume
         sealed class ClosedParts
         {
-            readonly DMesh3 input;
-            readonly int[] partOfVertex, partOfTriangle;
+            readonly int[] partOfVertex;
             readonly List<double> volume = new List<double>(), radius = new List<double>(), finest = new List<double>();
 
             public ClosedParts(DMesh3 input)
             {
-                this.input = input;
-                partOfTriangle = new int[input.MaxTriangleID];
                 partOfVertex = new int[input.MaxVertexID];
                 const int None = -1, Several = -2;
-                for (int i = 0; i < partOfTriangle.Length; ++i)
-                    partOfTriangle[i] = None;
                 for (int i = 0; i < partOfVertex.Length; ++i)
                     partOfVertex[i] = None;
                 var components = new MeshConnectedComponents(input);
@@ -124,8 +119,6 @@ namespace g3
                     if (!(closed(input, c.Indices) && Math.Abs(va.x) > 0 && va.y > 0))
                         part = Several;
                     foreach (int t in c.Indices) {
-                        if (part >= 0)
-                            partOfTriangle[t] = part;
                         Index3i v = input.GetTriangle(t);
                         for (int k = 0; k < 3; ++k)
                             partOfVertex[v[k]] = partOfVertex[v[k]] == None || partOfVertex[v[k]] == part ? part : Several;
@@ -213,22 +206,8 @@ namespace g3
             public void Track(Remesher r, double[] limit)
             {
                 r.PartOfVertex = (int[])partOfVertex.Clone();
-                if (Array.TrueForAll(limit, double.IsPositiveInfinity))
-                    return;
-                var cap = (double[])limit.Clone();
-                r.PartEdgeLength = cap;
-                if (!(r is RemesherPro))
-                    return;
-                // RemesherPro also asks the field, by position, which edges it has to look at: the parts by the nearest input triangle are good enough for that
-                Func<Vector3d, double> own = r.TargetEdgeLengthF;
-                var tree = new DMeshAABBTree3(input, true);
-                r.TargetEdgeLengthF = p => {
-                    double t = own != null ? own(p) : double.PositiveInfinity;
-                    int part = partOfTriangle[tree.FindNearestTriangle(p)];
-                    if (part < 0 || double.IsPositiveInfinity(cap[part]))
-                        return t;
-                    return t > 0 && t < cap[part] ? t : cap[part];
-                };
+                if (Array.Exists(limit, d => double.IsPositiveInfinity(d) == false))
+                    r.PartEdgeLength = (double[])limit.Clone();
             }
         }
     }

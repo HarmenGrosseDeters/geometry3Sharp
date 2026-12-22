@@ -173,6 +173,8 @@ namespace g3 {
                         guardRemovedVertices[iCollapse] = true;
                     if (checkedRemovedVertices != null && iCollapse < checkedRemovedVertices.Length)
                         checkedRemovedVertices[iCollapse] = true;
+                    if (PartOfVertex != null && iCollapse < PartOfVertex.Length)
+                        PartOfVertex[iCollapse] = -1;      // (the id can come back as any other vertex)
                     if (PreventSelfIntersections)
                         update_triangle_grid_after_collapse(iKeep);
                     if (constraints != null) {
