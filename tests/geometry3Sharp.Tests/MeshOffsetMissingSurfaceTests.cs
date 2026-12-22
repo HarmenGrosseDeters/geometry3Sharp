@@ -63,7 +63,10 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 m = BlockWithPlate(w);
             MeshOffset check = Run(m, -Ad, true, false);
-            Assert.True(check.BandCertified);                          // the certificate does not see it
+            Assert.True(check.UncertifiedTriangles == 0 && check.BandDeviation <= 0.5 * H);      // where there is a result, it is right
+            Assert.False(check.BandCertified);                         // but the certificate needs the whole surface
+            Assert.False(check.SurfaceComplete);
+            Assert.True(check.MissingBound >= check.MissingDistance && check.MissingBound < check.MissingDistance + H);
             Assert.True(SheetDistance(check, w) > Ad);
             Assert.True(check.MissingPoints > 100);
             Assert.True(check.OffsetPointsChecked > check.MissingPoints);
@@ -73,7 +76,7 @@ namespace geometry3Sharp.Tests
             MeshOffset refined = Run(m, -Ad, false, true);
             Assert.Equal(0, refined.MissingPoints);
             Assert.Equal(0, refined.MissingDistance);
-            Assert.Equal(check.OffsetPointsChecked, refined.OffsetPointsChecked);
+            Assert.True(refined.SurfaceComplete && refined.MissingBound <= 0.5 * H);
             Assert.InRange(refined.MissingRefineFactor, 2, maxFactor);
             Assert.True(SheetDistance(refined, w) <= 0.5 * H * (1 + 1e-9));
             AssertClean(refined);
@@ -85,19 +88,43 @@ namespace geometry3Sharp.Tests
             DMesh3 m = BlockWithPlate(0.06);
             MeshOffset check = Run(m, -Ad, true, false), refined = Run(m, -Ad, false, true);
             Assert.True(check.MissingPoints > 100);
-            Assert.Equal(check.MissingPoints, refined.MissingPoints);
-            Assert.Equal(1, refined.MissingRefineFactor);
-            Assert.Equal("", Invariance.Difference(check.Result, refined.Result));
+            // (the finer cells show the wider rim where the sheet meets the block, not the sheet)
+            Assert.InRange(refined.MissingPoints, check.MissingPoints / 2, check.MissingPoints);
+            Assert.True(refined.MissingDistance > 4 * Ad && refined.MissingBound >= refined.MissingDistance);
+            Assert.False(refined.SurfaceComplete || refined.BandCertified);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(refined.Result, checkSelfIntersections: true) ?? "");
         }
 
         [Fact]
         public void NothingMissing_IsNotReported()
         {
-            foreach (DMesh3 m in new[] { Box(0, 0, 0, 2, 2, 2), BlockWithPlate(3), BlockWithPlate(0) }) {      // (0: exactly 2 |d| thick, a sheet without volume)
+            foreach (DMesh3 m in new[] { Box(0, 0, 0, 2, 2, 2), BlockWithPlate(3) }) {
                 MeshOffset o = Run(m, -Ad, true, true);
                 Assert.True(o.OffsetPointsChecked > 100);
                 Assert.Equal(0, o.MissingPoints);
                 Assert.Equal(1, o.MissingRefineFactor);
+                Assert.True(o.BandCertified);
+            }
+        }
+
+        // a plate of exactly 2 |d|: its sheet has no volume and does not count; only the tip of the wedge towards it, inside the block, is thinner than a cell
+        [Fact]
+        public void SheetWithoutVolume_IsNotReported()
+        {
+            MeshOffset o = Run(BlockWithPlate(0), -Ad, true, false);
+            Assert.True(o.MissingBound < 0.3 * Ad);
+        }
+
+        // the face shared by two touching parts has its offset inside the other part: not offset surface, not missing
+        [Fact]
+        public void TouchingParts_TheirContactIsNotReported()
+        {
+            DMesh3 m = Box(0, 0, 0, 1, 1, 1);
+            MeshEditor.Append(m, Box(1, 0, 0, 2, 1, 1));
+            foreach (double d in new[] { 0.1, -0.1 }) {
+                MeshOffset o = Run(m, d, true, false);
+                Assert.Equal(0, o.MissingPoints);
+                Assert.True(o.BandCertified);
             }
         }
 
@@ -126,7 +153,11 @@ namespace geometry3Sharp.Tests
             Assert.Equal(off.BandDeviation, check.BandDeviation);
             Assert.Equal(0, off.OffsetPointsChecked);
             Assert.Equal(0, off.MissingPoints);
-            Assert.False(off.CheckMissingSurface || off.RefineMissingSurface);
+            Assert.False(off.BandCertified);                           // unchecked is not certified
+            Assert.True(double.IsPositiveInfinity(off.MissingBound));
+            var defaults = new MeshOffset(m, -Ad);
+            Assert.True(defaults.CheckMissingSurface);
+            Assert.False(defaults.RefineMissingSurface);
             Assert.False(off.PhaseMilliseconds.ContainsKey("missing"));
         }
 
@@ -217,29 +248,87 @@ namespace geometry3Sharp.Tests
             AssertClean(o);
         }
 
-        // every tested point is on the offset surface: at |d| from the input, no nearer
-        [Fact]
-        public void TheTestedPoints_AreOnTheOffsetSurface()
+        static DMesh3 Cylinder(int slices) => new CappedCylinderGenerator { BaseRadius = 1, TopRadius = 1, Height = 1, Slices = slices, NoSharedVertices = false }.Generate().MakeDMesh();
+        static DMesh3 LBlock()
         {
-            foreach (double d in new[] { -Ad, Ad }) {
-                DMesh3 m = Rotated(BlockWithPlate(0.1), 20);
-                var tree = new DMeshAABBTree3(m, true);
-                List<Vector3d> points = MeshOffset.offset_points(m, tree, d, H, true, () => false);
-                Assert.True(points.Count > 1000);
-                foreach (Vector3d y in points) {
+            var u = new ExactMeshBoolean(Box(0, 0, 0, 2, 2, 1), Box(1, 1, -1, 3, 3, 2), ExactMeshBoolean.Operations.Difference);
+            Assert.True(u.Compute());
+            return u.Result;
+        }
+
+        // The bound holds for every point of the offset surface, whatever mesh is given as the result: random points over the faces, the edges and the vertices of
+        // the input that are on the offset surface are within it. The results here are the offset itself, moved, of another distance, and that of a part only
+        [Theory]
+        [InlineData(0, -1)] [InlineData(0, 1)] [InlineData(1, -1)] [InlineData(1, 1)] [InlineData(2, -1)] [InlineData(2, 1)]
+        public void TheBound_HoldsForRandomPointsOfTheOffsetSurface(int shape, int sign)
+        {
+            DMesh3 m = Rotated(shape == 0 ? BlockWithPlate(0.4) : shape == 1 ? Cylinder(9) : LBlock(), 20);
+            double d = sign * Ad;
+            var tree = new DMeshAABBTree3(m, true);
+            var random = new Random(7);
+            var points = new List<Vector3d>();
+            var tids = new List<int>(m.TriangleIndices());
+            var eids = new List<int>(m.EdgeIndices());
+            int faces = 0, edges = 0, vertices = 0;
+            for (int i = 0; i < 60000; ++i) {
+                int kind = i % 3;
+                Vector3d p, n;
+                if (kind == 0) {
+                    int t = tids[random.Next(tids.Count)];
+                    double u = random.NextDouble(), v = random.NextDouble();
+                    if (u + v > 1) { u = 1 - u; v = 1 - v; }
+                    p = m.GetTriBaryPoint(t, u, v, 1 - u - v); n = sign * m.GetTriNormal(t);
+                } else {
+                    Index2i ev = m.GetEdgeV(eids[random.Next(eids.Count)]);
+                    double t = kind == 1 ? random.NextDouble() : 0;
+                    p = (1 - t) * m.GetVertex(ev.a) + t * m.GetVertex(ev.b);
+                    n = new Vector3d(random.NextDouble() - 0.5, random.NextDouble() - 0.5, random.NextDouble() - 0.5);
+                    if (kind == 1) { Vector3d e = (m.GetVertex(ev.b) - m.GetVertex(ev.a)).Normalized; n -= n.Dot(e) * e; }
+                    n = n.Normalized;
+                }
+                Vector3d y = p + Ad * n;
+                tree.FindNearestTriangle(y, out double sq);
+                tree.FindNearestTriangle(p + (Ad + 0.02 * H) * n, out double deep);
+                if (Math.Sqrt(sq) < Ad * (1 - 1e-12) || Math.Sqrt(deep) < Ad + 0.0101 * H || tree.IsInside(y) != d < 0) continue;
+                points.Add(y);
+                if (kind == 0) ++faces; else if (kind == 1) ++edges; else ++vertices;
+            }
+            Assert.True(faces > 1000);
+            if (sign > 0) Assert.True(edges > 100 && vertices > 100);      // (inward only reflex edges have an arc: none on the cylinder)
+
+            DMesh3 own = Run(m, d, true, false).Result, moved = new DMesh3(own), other = Run(m, 0.9 * d, true, false).Result;
+            MeshTransforms.Translate(moved, new Vector3d(0.3 * H, 0.4 * H, -0.2 * H));
+            DMesh3 part = Box(-0.5, -0.5, -0.5, 0.5, 0.5, 0.5);
+            foreach (DMesh3 result in new[] { own, moved, other, part }) {
+                MeshOffset.Cover cover = MeshOffset.cover_offset(m, tree, result, d, H, 0.5 * H, true, () => false);
+                var rt = new DMeshAABBTree3(result, true);
+                double worst = 0;
+                foreach (Vector3d y in points) { rt.FindNearestTriangle(y, out double sq); worst = Math.Max(worst, Math.Sqrt(sq)); }
+                Assert.True(worst <= cover.Bound, $"{worst} > {cover.Bound}");
+                Assert.True(cover.Bound <= Math.Max(0.5 * H, worst) + H, $"{cover.Bound} against {worst}");       // and it is tight, within a cell
+                foreach (Vector3d y in cover.Missing) {
                     tree.FindNearestTriangle(y, out double sq);
                     Assert.InRange(Math.Sqrt(sq), Ad * (1 - 2e-9), Ad * (1 + 2e-9));
                     Assert.Equal(d < 0, tree.IsInside(y));
                 }
+                if (result == part) Assert.True(cover.Missing.Count > 1000);
             }
-            // an octagonal prism inset: near its edges the next side is nearer than |d|, and less so a step further in
-            DMesh3 prism = new CappedCylinderGenerator { BaseRadius = 2, TopRadius = 2, Height = 2, Slices = 8, NoSharedVertices = false }.Generate().MakeDMesh();
-            var pt = new DMeshAABBTree3(prism, true);
-            for (int k = 0; k < 20; ++k)
-                foreach (Vector3d y in MeshOffset.offset_points(prism, pt, -Ad, H * (0.5 + 0.03 * k), true, () => false)) {
-                    pt.FindNearestTriangle(y, out double sq);
-                    Assert.True(Math.Sqrt(sq) >= Ad * (1 - 2e-9));
-                }
+        }
+
+        // needles and slits of no width in the triangulation do not break the cover: the same solid with an extra, degenerate, strip of triangles
+        [Fact]
+        public void NeedleTriangles_AreCovered()
+        {
+            DMesh3 m = Box(0, 0, 0, 2, 2, 2);
+            int e = m.EdgeIndices().First(i => m.GetEdgeV(i) is var v && m.GetVertex(v.a).Distance(m.GetVertex(v.b)) > 2.5);
+            Assert.Equal(MeshResult.Ok, m.SplitEdge(e, out DMesh3.EdgeSplitInfo split, 0.5));
+            Assert.Equal(MeshResult.Ok, m.SplitEdge(m.FindEdge(split.vNew, m.GetEdgeV(split.eNewBN).a == split.vNew ? m.GetEdgeV(split.eNewBN).b : m.GetEdgeV(split.eNewBN).a), out DMesh3.EdgeSplitInfo s2, 1e-13));
+            foreach (double d in new[] { -Ad, Ad }) {
+                MeshOffset o = Run(m, d, true, false);
+                Assert.True(o.SurfaceComplete);
+                Assert.True(o.BandCertified);
+                Assert.Equal(0, o.MissingPoints);
+            }
         }
 
         // the pruned search finds the same cells as testing every fine cell
