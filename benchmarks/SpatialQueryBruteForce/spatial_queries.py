@@ -21,7 +21,7 @@ CANARY_TRIS = 1452
 KINDS = 31          # query kinds on the canary; a change of Program.cs that adds or drops one changes this number
 SIZE_BINS = (10000, 100000)
 # the brute force of these reuses answers computed for another kind (or has none, the hull): no factor
-NO_BRUTE_TIME = ("hull.points_outside", "tree.fast_winding", "tree.first_hit", "tree.is_inside", "treepair.all_intersections", "treepair.intersects")
+NO_BRUTE_TIME = ("hull.compute", "tree.fast_winding", "tree.first_hit", "tree.is_inside", "treepair.all_intersections", "treepair.intersects")
 
 def seeded(ids, seed):
     pool = sorted(ids, key=int)

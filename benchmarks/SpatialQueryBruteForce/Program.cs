@@ -17,14 +17,16 @@ class Kind { public int N, Bad; public double TreeMs, BruteMs; public string Exa
 static class Program
 {
     static readonly Dictionary<string, Kind> kinds = new Dictionary<string, Kind>();
-    static bool plant;
+    static bool plant, cut;   // cut: the time budget dropped queries
     static double windingBuildMs, fastBuildMs;
 
-    static void Compare(string name, Func<object> tree, Func<object> brute, Func<object, object, bool> same, Func<object, object> damage)
+    // done: work on an answer that is not part of the query (sorting, checking), applied to both outside the stopwatch
+    static void Compare(string name, Func<object> tree, Func<object> brute, Func<object, object, bool> same, Func<object, object> damage, Func<object, object> done = null)
     {
         if (!kinds.TryGetValue(name, out Kind k)) kinds[name] = k = new Kind();
         var sw = Stopwatch.StartNew(); object a = tree(); k.TreeMs += sw.Elapsed.TotalMilliseconds;
         sw.Restart(); object b = brute(); k.BruteMs += sw.Elapsed.TotalMilliseconds;
+        if (done != null) { a = done(a); b = done(b); }
         if (plant) b = damage(b);
         ++k.N;
         if (!same(a, b)) { ++k.Bad; k.Example = k.Example ?? $"tree {Show(a)} brute {Show(b)}"; }
@@ -35,8 +37,8 @@ static class Program
     static void Flag(string name, Func<bool> tree, Func<bool> brute) =>
         Compare(name, () => tree(), () => brute(), (a, b) => (bool)a == (bool)b, b => !(bool)b);
     static void Ids(string name, Func<IEnumerable<int>> tree, Func<IEnumerable<int>> brute) =>
-        Compare(name, () => tree().OrderBy(x => x).ToArray(), () => brute().OrderBy(x => x).ToArray(),
-            (a, b) => ((int[])a).SequenceEqual((int[])b), b => ((int[])b).Concat(new[] { -7 }).ToArray());
+        Compare(name, () => tree().ToArray(), () => brute().ToArray(),
+            (a, b) => ((int[])a).SequenceEqual((int[])b), b => ((int[])b).Concat(new[] { -7 }).ToArray(), a => { Array.Sort((int[])a); return a; });
 
     static int Main(string[] args)
     {
@@ -52,13 +54,17 @@ static class Program
             if (mesh == null || mesh.TriangleCount == 0) { Console.WriteLine("{\"verdict\": \"unread\"}"); return 0; }
             new MergeCoincidentEdges(mesh).Apply();
         }
+        // the queries are over triangles: vertices of no triangle are never found (FindNearestVertex), so they go
+        foreach (int v in mesh.VertexIndices().ToArray())
+            if (mesh.GetVtxEdgeCount(v) == 0) mesh.RemoveVertex(v);
         // one small run first, so that compiling the code is not timed with the first model queries
         Run(new Sphere3Generator_NormalizedCube { EdgeVertices = 6 }.Generate().MakeDMesh(), 20, 30, Stopwatch.StartNew());
         kinds.Clear();
+        cut = false;
         var total = Stopwatch.StartNew();
         double buildMs = Run(mesh, queries, budget, total);
         var sb = new StringBuilder();
-        sb.Append(FormattableString.Invariant($"{{\"verdict\": \"ok\", \"tris\": {mesh.TriangleCount}, \"closed\": {(mesh.IsClosed() ? "true" : "false")}, \"build_ms\": {buildMs:F2}, \"winding_build_ms\": {windingBuildMs:F2}, \"fast_winding_build_ms\": {fastBuildMs:F2}, \"truncated\": {(total.Elapsed.TotalSeconds > budget ? "true" : "false")}, \"kinds\": {{"));
+        sb.Append(FormattableString.Invariant($"{{\"verdict\": \"ok\", \"tris\": {mesh.TriangleCount}, \"closed\": {(mesh.IsClosed() ? "true" : "false")}, \"build_ms\": {buildMs:F2}, \"winding_build_ms\": {windingBuildMs:F2}, \"fast_winding_build_ms\": {fastBuildMs:F2}, \"truncated\": {(cut ? "true" : "false")}, \"kinds\": {{"));
         sb.Append(string.Join(", ", kinds.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => FormattableString.Invariant(
             $"\"{p.Key}\": {{\"n\": {p.Value.N}, \"bad\": {p.Value.Bad}, \"tree_us\": {1000 * p.Value.TreeMs / p.Value.N:F3}, \"brute_us\": {1000 * p.Value.BruteMs / p.Value.N:F3}, \"example\": \"{p.Value.Example}\"}}"))));
         sb.Append("}}");
@@ -86,7 +92,7 @@ static class Program
                 default: return (T.V0 + T.V1 + T.V2) * (1.0 / 3) + Offset(1e-9 * D);
             }
         }
-        bool InTime(double share) => total.Elapsed.TotalSeconds < share * budget;
+        bool InTime(double share) { if (total.Elapsed.TotalSeconds < share * budget) return true; cut = true; return false; }
 
         var sw = Stopwatch.StartNew();
         var tree = new DMeshAABBTree3(mesh, true);
@@ -136,21 +142,27 @@ static class Program
                 Flag("tree.is_inside", () => tree.IsInside(p), () => Math.Abs(Math.Round(w)) % 2 == 1);
         }
 
+        Pairs(tree, D, r, tris, tids, () => InTime(0.6));
         if (InTime(0.65)) {
             var hull = new ConvexHull3(mesh);
             int step = Math.Max(1, verts.Length / 3000);
-            Number("hull.points_outside", () => {
-                    if (!hull.Compute() || hull.Dimension != 3) return hull.Dimension >= 0 && hull.Dimension < 3 ? 0 : -1;
-                    DMesh3 R = hull.Result;
-                    var planes = R.TriangleIndices().Select(t => { var T = new Triangle3d(); R.GetTriVertices(t, ref T.V0, ref T.V1, ref T.V2); return (n: (T.V1 - T.V0).Cross(T.V2 - T.V0).Normalized, o: T.V0); }).ToArray();
-                    int outside = 0;
-                    for (int i = 0; i < verts.Length; i += step)
-                        if (planes.Any(pl => pl.n.Dot(verts[i] - pl.o) > 1e-9 * D)) ++outside;
-                    return outside + (R.IsClosed() ? 0 : 1);
-                }, () => 0, 0);
+            var input = new HashSet<Vector3d>(verts);
+            int Faults()   // input points outside, hull vertices that are no input point, an open hull
+            {
+                if (hull.Dimension >= 0 && hull.Dimension < 3) return 0;
+                DMesh3 R = hull.Result;
+                if (R == null) return -1;
+                var planes = R.TriangleIndices().Select(t => { var T = new Triangle3d(); R.GetTriVertices(t, ref T.V0, ref T.V1, ref T.V2); return (n: (T.V1 - T.V0).Cross(T.V2 - T.V0).Normalized, o: T.V0); }).ToArray();
+                int faults = R.VertexIndices().Count(v => !input.Contains(R.GetVertex(v))) + (R.IsClosed() ? 0 : 1);
+                for (int i = 0; i < verts.Length; i += step)
+                    if (planes.Any(pl => pl.n.Dot(verts[i] - pl.o) > 1e-9 * D)) ++faults;
+                return faults;
+            }
+            // the time is of Compute() alone; the check of its result runs outside the stopwatch
+            Compare("hull.compute", () => hull.Compute(), () => null, (a, b) => (int)a == (int)b, b => (int)b + 1,
+                a => a == null ? 0 : (bool)a || (hull.Dimension >= 0 && hull.Dimension < 3) ? Faults() : -1);
         }
 
-        Pairs(tree, D, r, tris, tids, () => InTime(0.6));
         Flat(mesh, queries, D, box, r, verts, tris, eids, () => InTime(0.85));
         Curves(mesh, queries, D, r, verts, eids, () => InTime(1.0), Query);
         return buildMs;
@@ -171,15 +183,20 @@ static class Program
             var pids = probe.TriangleIndices().ToArray();
             var ptris = pids.Select(t => { var T = new Triangle3d(); probe.GetTriVertices(t, ref T.V0, ref T.V1, ref T.V2); return T; }).ToArray();
             var pboxes = ptris.Select(Bounds).ToArray();
-            var meeting = new List<(int, int)>();
+            List<(int, int)> meeting = new List<(int, int)>(), withPoints = new List<(int, int)>();
             for (int a = 0; a < tris.Length; a++)
                 for (int b = 0; b < ptris.Length; b++)
-                    if (boxes[a].Intersects(pboxes[b]) && new IntrTriangle3Triangle3(tris[a], ptris[b]).Test()) meeting.Add((tids[a], pids[b]));
+                    if (boxes[a].Intersects(pboxes[b])) {
+                        var x = new IntrTriangle3Triangle3(tris[a], ptris[b]);
+                        if (!x.Test()) continue;
+                        meeting.Add((tids[a], pids[b]));
+                        if (x.Find() && x.Quantity > 0) withPoints.Add((tids[a], pids[b]));   // as FindAllIntersections reports them
+                    }
             Flag("treepair.intersects", () => tree.TestIntersection(other), () => meeting.Count > 0);
             Ids("treepair.all_intersections", () => {
                     var all = tree.FindAllIntersections(other);
                     return all.Points.Select(x => x.t0 * pids.Length + x.t1).Concat(all.Segments.Select(x => x.t0 * pids.Length + x.t1)).Distinct();
-                }, () => meeting.Select(m => m.Item1 * pids.Length + m.Item2));
+                }, () => withPoints.Select(m => m.Item1 * pids.Length + m.Item2));
             Number("treepair.nearest", () => { tree.FindNearestTriangles(other, null, out double d); return d; }, () => {
                     double best = double.MaxValue;
                     for (int a = 0; a < tris.Length; a++)
