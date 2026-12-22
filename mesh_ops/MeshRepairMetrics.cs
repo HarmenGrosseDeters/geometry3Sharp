@@ -896,11 +896,15 @@ namespace gs
             return missing_share(solid, sample_region(asGiven.Mesh, null), result.Inside, samples, seed, false, maxShare, z) > maxShare;
         }
 
+        // winding numbers of an open mesh up to which a point is outside and from which it is inside; between them, near a hole, the mesh does not say (the middle
+        // between the values of a closed mesh, 0 and 1, and the threshold 1/2 of the solid)
+        const double DecidedOutside = 0.25, DecidedInside = 0.75;
+
         /// <summary>
-        /// Does result lack most of a connected part of the reading, an open one included, or fill most of a cavity whose wall is such a part? The space that only this part makes solid (winding number of
-        /// the part alone above 0.5, of the reading above 0.5, of the others below 0.5) is sampled in the part's box until 64 of at most 2048 points lie in it; the
-        /// part is lost if fewer than half of them lie in the result. For the wall of a cavity (winding number of the part alone below -0.5) it is the space that
-        /// is empty in the reading, solid without the wall, and lost if more than half of it is solid in the result. Parts with fewer than 8 such points (sheets, walls thin against their box, parts inside others) and parts below MinComponentDiagonal of the largest are not
+        /// Does result lack most of a connected part of the reading, an open one included, or fill most of a cavity whose wall is such a part? The space that only this part makes solid (winding number
+        /// of the reading at least 3/4, without the part at most 1/4: between them the winding number of an open mesh does not decide) is sampled in the part's box until 64 of at most 2048 points lie in it; the
+        /// part is lost if fewer than half of them lie in the result. For the wall of a cavity it is the space that
+        /// is empty in the reading, solid without the wall, and lost if more than half of it is solid in the result. Parts with fewer than 8 such points (sheets, wide open parts, walls thin against their box, parts inside others) and parts below MinComponentDiagonal of the largest are not
         /// judged; at most maxParts, the largest boxes first. Deterministic (seed). Unlike LostComponents, which leaves open parts out.
         /// </summary>
         internal static bool LosesAPartOrCavity(SolidReference reading, SolidReference result, int maxParts = 1000, int seed = 1)
@@ -940,12 +944,10 @@ namespace gs
                 int inside = 0, covered = 0;
                 for (int tries = 0; tries < 2048 && inside < 64; ++tries) {
                     var p = box.Min + new Vector3d(rnd.NextDouble() * box.Width, rnd.NextDouble() * box.Height, rnd.NextDouble() * box.Depth);
-                    double w = own.FastWindingNumber(p);
-                    if (!(Math.Abs(w) > 0.5))
-                        continue;
                     double all = reading.Tree.FastWindingNumber(p);
-                    bool solid = all > 0.5;
-                    if (solid != w > 0.5 || solid == all - w > 0.5)
+                    double without = all - own.FastWindingNumber(p);
+                    bool solid = all >= DecidedInside && without <= DecidedOutside;
+                    if (solid == false && !(all <= DecidedOutside && without >= DecidedInside))
                         continue;
                     inside++;
                     if (result.Inside(p) == solid)
