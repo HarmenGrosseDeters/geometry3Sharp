@@ -182,6 +182,7 @@ For cross-cutting performance analyses and profiling write-ups, see [docs/perf/R
 | [GridIndexerBenchmark](GridIndexerBenchmark/README.md) | Throughput probe for `ShiftGridIndexer3.ToGrid` |
 | [LongHashAudit](LongHashAudit/README.md) | Hash collision and distribution audit for `long`-keyed tables outside booleans |
 | [TextFormatBenchmark](TextFormatBenchmark/README.md) | Coordinate formatting throughput of `MeshIOUtil.FormatDouble` / `FormatFloat` (`ShortestDecimal`) |
+| [FileWritersAnd3mfImport](FileWritersAnd3mfImport/README.md) | Real-data success rates (Group A, #3423): all 9 `StandardMeshWriter` formats on 100 unseen Thingi10K models + 20×4 far/small stress group, and `ThreeMFReader` on 100 unseen permissive `.3mf` files, judged independently via `trimesh` (MIT) and `lib3mf` (BSD-2-Clause) |
 
 ## Cross-Runtime, Verification & Shared Helpers
 
