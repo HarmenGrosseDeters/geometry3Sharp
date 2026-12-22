@@ -94,7 +94,7 @@ namespace geometry3Sharp.Tests
     /// <summary>
     /// QuadRemesher (its own CrossField) at a target edge of 0.06 to 0.14 of the extent, the quads triangulated (DPolyMesh.ToDMesh3). Success on a
     /// closed input is closed (NoFaces is the documented status where the faces do not close up), and covers the input: at least half of its
-    /// area (the quads cut the curved parts: 0.93 to 0.99 of it on the fuzzer's inputs). NotClean (a folded result of a closed input, #2535) is a no-op. NoFaces is a no-op, except on an open input whose
+    /// area (the quads cut the curved parts: 0.93 to 0.99 of it on the fuzzer's inputs). NotClean (a folded result of a closed input, #2535) is judged as Success, on Result. NoFaces is a no-op, except on an open input whose
     /// faces (kept in Result) cover 0.9 of it or more (#2063: NoFaces there means a low coverage), and so are the field's failures
     /// (FieldFailed, PositionFieldFailed) on an input that is not a clean closed solid (a degenerate or non-manifold mesh, an open sheet the
     /// earlier steps left); on a clean closed solid they are findings. Inputs above 6000 triangles are skipped (the step's time)
@@ -116,6 +116,7 @@ namespace geometry3Sharp.Tests
             var q = new QuadRemesher(new DMesh3(m)) { TargetEdgeLength = edge };
             QuadRemeshStatus s = q.Compute();
             switch (s) {
+                case QuadRemeshStatus.NotClean when IsClosedMesh(m):   // (a folded result of a closed input, a Success before the default check of #2535: judged as one)
                 case QuadRemeshStatus.Success:
                     DMesh3 t = q.Result.ToDMesh3(out int[] _);
                     double cover = AreaOf(t) / AreaOf(m);
@@ -134,10 +135,6 @@ namespace geometry3Sharp.Tests
                         double faces = AreaOf(q.Result.ToDMesh3(out int[] _)) / AreaOf(m);
                         if (faces >= 0.9) return FuzzStepResult.Fail("NoFaces on an open input whose faces cover " + faces.ToString("F3") + " of it: " + q.Error);
                     }
-                    return FuzzStepResult.Skip();
-                case QuadRemeshStatus.NotClean:
-                    // (the default check, #2535: folded in every run; only a closed input is refused)
-                    if (!IsClosedMesh(m)) return FuzzStepResult.Fail("NotClean on an open input: " + q.Error);
                     return FuzzStepResult.Skip();
                 default:
                     return FuzzStepResult.Fail("status " + s + " " + q.Error);

@@ -72,27 +72,22 @@ namespace geometry3Sharp.Tests
                 Assert.True(PolyMeshMetrics.Compute(q.Result).BoundaryVertices == 0);
         }
 
-        // #3342: in this frame the splits next to a needle give edges of the same length without end; the copy stops there and is used, long before the cap
+        // #3342: in this frame the splits next to a needle give edges of the same length without end; the copy is given up there, long before the cap
         [Fact]
-        public void RefinedCopy_ThatStandsStill_KeepsThoseEdges_AtEveryPowerOfTwoScale()
+        public void RefinedCopy_ThatStandsStill_IsGivenUpEarly_AtEveryPowerOfTwoScale()
         {
             DMesh3 input = ChainInput(out double edge);
             DMesh3 m = Invariance.Transformed(input, Similarity.RotatedUtmMillimetre);
             double maxEdge = 0.5 * Similarity.RotatedUtmMillimetre.ApplyLength(edge);
-            DMesh3 first = QuadRemesher.RefinedCopy(m, maxEdge, out int splits, out int work);
-            Assert.NotNull(first);
             double estimate = m.TriangleCount + 8 * m.TriangleIndices().Sum(t => m.GetTriArea(t)) / (maxEdge * maxEdge);
-            Assert.True(work == first.TriangleCount && work < estimate && splits == (work - m.TriangleCount) / 2, work + " triangles, " + splits + " splits, estimate " + estimate);
-            Assert.True(first.IsClosed() && first.CheckValidity(eFailMode: FailMode.ReturnOnly));
-            int kept = first.EdgeIndices().Count(e => first.GetEdgePoint(e, 0).Distance(first.GetEdgePoint(e, 1)) > maxEdge);
-            Assert.True(kept >= 1 && kept <= 40, kept + " edges stay long");
+            Assert.Null(QuadRemesher.RefinedCopy(m, maxEdge, out int splits, out int work));
+            Assert.True(splits == 0 && work > m.TriangleCount && work < estimate, work + " triangles, estimate " + estimate);   // (four times that before)
             foreach (int k in new[] { -20, 3 }) {
                 double f = Math.Pow(2, k);
                 var scaled = new DMesh3(m);
                 MeshTransforms.Scale(scaled, f);
-                DMesh3 r = QuadRemesher.RefinedCopy(scaled, f * maxEdge, out int _);
-                Assert.Equal(first.TriangleCount, r.TriangleCount);
-                foreach (int v in first.VertexIndices()) Assert.Equal(f * first.GetVertex(v), r.GetVertex(v));
+                Assert.Null(QuadRemesher.RefinedCopy(scaled, f * maxEdge, out int _, out int scaledWork));
+                Assert.Equal(work, scaledWork);
             }
         }
 
@@ -100,6 +95,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void RefinedCopy_ThatFinishes_LeavesNoLongEdge()
         {
+            Assert.True(QuadRemesher.MaxStalledRounds >= 16);   // (at least twice the 7 rounds measured on needle meshes that finish; these frustums need 1)
             for (int n = 3; n <= 8; ++n) for (int top = 1; top <= 20; ++top) for (int r = 1; r <= 8; ++r) {
                 DMesh3 m = new CappedCylinderGenerator { BaseRadius = 0.12f * r, TopRadius = 0.006f * r * top, Height = 1, Slices = n, NoSharedVertices = false }.Generate().MakeDMesh();
                 foreach (double maxEdge in new[] { 0.1, 0.17, 0.243, 0.4 }) {
@@ -110,16 +106,16 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        // the check of the result (#2535) refuses a folded result of a closed input: no finding of the fuzzer
+        // the check of the result (#2535) refuses a folded result of a closed input: the fuzzer judges it as before the check
         [Fact]
-        public void FuzzerStep_TakesNotCleanAsARefusal()
+        public void FuzzerStep_JudgesANotCleanResult()
         {
             DMesh3 m = new GridBox3Generator { Box = new Box3d(new AxisAlignedBox3d(Vector3d.Zero, new Vector3d(1, 1, 0.03))), EdgeVertices = 10, NoSharedVertices = false }.Generate().MakeDMesh();
             const int seed = 31;   // (4 of 240 plates of 0.02 to 0.08 stay folded)
             var q = new QuadRemesher(new DMesh3(m)) { TargetEdgeLength = m.GetBounds().MaxDim * (0.06 + 0.08 * new Random(seed).NextDouble()) };
             Assert.Equal(QuadRemeshStatus.NotClean, q.Compute());
             FuzzStepResult r = new QuadRemeshStep().Run(m, new Random(seed));
-            Assert.True(r.Skipped && r.Error == null, r.Error);
+            Assert.True(r.Error == null && !r.Skipped && r.Keeps && r.Mesh.IsClosed(), r.Error);
         }
 
         [Fact]
