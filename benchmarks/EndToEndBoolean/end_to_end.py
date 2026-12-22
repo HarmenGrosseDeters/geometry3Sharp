@@ -4,7 +4,8 @@
 #   python3 end_to_end.py run <data dir> <cases.jsonl> <rows.jsonl> [--timeout S] [--meshfix BIN]
 #   python3 end_to_end.py canary                       procedural cases with a known answer; exit 1 if the judge or a path is wrong
 #   python3 end_to_end.py trace <data dir> <id,id,...>  why a repair is wrong: the models alone, two judges, the repair in several settings
-#   python3 end_to_end.py summary <rows or logs>...
+#   python3 end_to_end.py import <data dir> <cases.jsonl>   is every triangle of the files read? against libigl's readers
+#   python3 end_to_end.py summary <rows or logs>...      (E2E_PATHS=truth run ...: rows with the truth only, to judge older rows again)
 # Nothing of the data is part of the repository; rows hold ids, counts, verdicts and times only.
 import argparse, csv, json, math, os, shutil, subprocess, sys, tempfile, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "BooleanComparison", "data"))
@@ -14,11 +15,15 @@ from collections import Counter, defaultdict
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOL = os.environ.get("E2E_TOOL", os.path.join(HERE, "bin/Release/net10.0/EndToEndBoolean.dll"))
 SEED = 20261222
-POSES = ["random", "flush", "near"]
+POSES = [x for x in os.environ.get("E2E_POSES", "").split(",") if x] or ["random", "flush", "near"]
 OPS = ["Union", "Intersection", "Difference"]
 OURS = ["exact", "pipeline", "pipeline_repair", "pipeline_refusal", "repair", "repair_raw"]      # (repair_raw: with MeshRobustRepair.RawInputReference)
+ORDER = OURS + ["repair_manifold", "manifold", "meshfix_manifold"]      # (pipeline_refusal: rows of PR #3268)
 ONLY = [x for x in os.environ.get("E2E_PATHS", "").split(",") if x]             # only these paths (empty: all)
-WRONG = 0.01          # share of the judged volume (of A u B) on the wrong side: a wrong solid
+WRONG = 0.01          # a wrong solid: the points on the wrong side are more than this share of the solid the operation should give ...
+LEAST = 5             # ... and at least this many points
+SURE, SIZE = 0.8, 200      # a pair is judged only if this share of all points, and this many points of A u B, can be judged (1000 would leave out just the thin-walled models, where most errors are)
+FAILED = ("refused", "timeout", "crash")
 POINTS = 20000
 META_SHARD = "000-077"      # of Objaverse; not the shard of the weekly repair sample (000-000)
 
@@ -116,32 +121,87 @@ def volume(V, F):
     c = V.mean(0); a, b, d = V[F[:, 0]] - c, V[F[:, 1]] - c, V[F[:, 2]] - c
     return float(np.einsum("ij,ij->i", a, np.cross(b, d)).sum() / 6)
 
+def parity(V, F, P, seed=3):
+    """inside by the parity of the crossings of a ray (the majority of three directions): needs no orientation, so it judges files with flipped triangles.
+    The triangles are sorted into a grid across the ray"""
+    import numpy as np
+    rng = np.random.default_rng(seed); votes = np.zeros(len(P), int); c = V[F].reshape(-1, 3).mean(0)
+    for _ in range(3):
+        R = np.linalg.qr(rng.normal(size=(3, 3)))[0]; T = (V[F] - c) @ R; Q = (P - c) @ R      # the ray runs along the third axis
+        lo, hi = T[:, :, :2].min(1), T[:, :, :2].max(1); a, size = lo.min(0), np.maximum(np.ptp(T[:, :, :2].reshape(-1, 2), axis=0), 1e-300); G = min(256, max(1, int(len(F) ** 0.5)))
+        while True:
+            u, v = np.clip(((lo - a) / size * G).astype(int), 0, G - 1), np.clip(((hi - a) / size * G).astype(int), 0, G - 1); n = (v - u + 1).prod(1)
+            if G == 1 or n.sum() <= 2e7: break
+            G //= 2
+        k = np.repeat(np.arange(len(F)), n); m = np.arange(len(k)) - np.repeat(np.cumsum(n) - n, n); w = (v - u + 1)[k, 1]
+        cell = (u[k, 0] + m // w) * G + u[k, 1] + m % w; s = np.argsort(cell, kind="stable"); cell, k = cell[s], k[s]
+        g = np.floor((Q[:, :2] - a) / size * G).astype(int); on = np.flatnonzero(((Q[:, :2] >= a) & (Q[:, :2] <= a + size)).all(1)); g = np.clip(g, 0, G - 1); at = g[on, 0] * G + g[on, 1]; s = np.argsort(at, kind="stable"); on, at = on[s], at[s]
+        for x in np.unique(at):
+            q = Q[on[np.searchsorted(at, x):np.searchsorted(at, x, "right")]]; ids = on[np.searchsorted(at, x):np.searchsorted(at, x, "right")]; f = T[k[np.searchsorted(cell, x):np.searchsorted(cell, x, "right")]]
+            if len(f) == 0: continue
+            d = f[None, :, :, :2] - q[:, None, None, :2]; e = np.stack([d[:, :, i, 0] * d[:, :, j, 1] - d[:, :, i, 1] * d[:, :, j, 0] for i, j in ((1, 2), (2, 0), (0, 1))], 2)
+            area = e.sum(2); hit = ((e > 0).all(2) | (e < 0).all(2)) & (area != 0); z = (e * f[None, :, :, 2]).sum(2) / np.where(area == 0, 1, area)
+            votes[ids] += (hit & (z > q[:, 2:])).sum(1) & 1
+    return votes >= 2
+
+def mixed_parts(V, F):
+    """the closed parts whose triangles are not oriented alike, as masks of triangles, and the mask of all of them. Corners at the same position are one vertex,
+    a triangle with two equal corners is in no part. Closed: every edge has an even number of triangles; mixed: they do not run through some edge equally often in both directions"""
+    import numpy as np
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    none = np.zeros(len(F), bool)
+    if len(F) == 0: return [], none
+    W = np.unique(V + 0.0, axis=0, return_inverse=True)[1].ravel()[F]; keep = np.flatnonzero((W[:, 0] != W[:, 1]) & (W[:, 1] != W[:, 2]) & (W[:, 2] != W[:, 0])); W = W[keep]
+    if len(W) == 0: return [], none
+    a, b = W.ravel(), W[:, [1, 2, 0]].ravel(); edge = np.unique(np.minimum(a, b) * (int(W.max()) + 1) + np.maximum(a, b), return_inverse=True)[1].ravel(); tri = np.repeat(np.arange(len(W)), 3); m = edge.max() + 1
+    odd = np.bincount(edge) % 2 == 1; skew = np.bincount(edge, np.where(a < b, 1, -1)) != 0
+    part = connected_components(coo_matrix((np.ones(len(tri)), (tri, len(W) + edge)), shape=(len(W) + m,) * 2), directed=False)[1]; n = part.max() + 1
+    pick = np.flatnonzero((np.bincount(part[len(W):], skew, n) > 0) & (np.bincount(part[len(W):], odd, n) == 0)); out = []
+    for x in pick:
+        s = none.copy(); s[keep[part[:len(W)] == x]] = True; out.append(s)
+    return out, np.any(out, axis=0) if out else none
+
+def solid_number(V, F, P):
+    """the winding number at the points, where a closed part with mixed orientation counts by ray parity: 0 or 1, with the sign of its volume; and how many such parts there are"""
+    import numpy as np
+    parts, rest = mixed_parts(V, F); w = winding(V, F[~rest], P) if parts else winding(V, F, P)
+    for s in parts:
+        U = V[F[s]].reshape(-1, 3); near = np.flatnonzero(((P >= U.min(0)) & (P <= U.max(0))).all(1))
+        w[near] += np.where(parity(V, F[s], P[near]), -1.0 if volume(V, F[s]) < 0 else 1.0, 0.0)
+    return w, len(parts)
+
 class Truth:
     """what the two files mean: a point is in the solid where the winding number of the triangles as given is 1 or more (nonzero rule), outside where it is
     0; a mesh whose volume is negative is reversed first. A point whose winding number is not within 0.15 of an integer, or is negative, is not judged:
-    the file does not say (a hole near it, flipped triangles)."""
+    the file does not say (a hole near it, flipped triangles in a part with holes). Closed parts with flipped triangles: see solid_number."""
     def __init__(self, A, B, seed=1, points=POINTS):
         import numpy as np
         rng = np.random.default_rng(seed)
-        P, self.info = [], {}
+        P, self.info, self.boxes = [], {}, []
         for V, F in (A, B):                       # uniform in both boxes, so that each solid gets its points
-            U = V[np.unique(F)]; lo, hi = U.min(0), U.max(0); e = 0.02 * (hi - lo).max()
+            U = V[np.unique(F)]; lo, hi = U.min(0), U.max(0); e = 0.02 * (hi - lo).max(); self.boxes.append((lo - e, hi + e))
             P.append(rng.uniform(lo - e, hi + e, (points // 2, 3)))
         self.P = np.vstack(P); inside, sure = [], []
         for n, (V, F) in zip("AB", (A, B)):
             if volume(V, F) < 0: F = F[:, ::-1]; self.info["reversed_" + n] = True
-            w = winding(V, F, self.P); r = np.round(w)
+            w, k = solid_number(V, F, self.P); r = np.round(w)
+            if k: self.info["mixed_" + n] = k
             sure.append((abs(w - r) <= 0.15) & (r >= 0)); inside.append(r >= 1)
             self.info["unsure_" + n] = round(float((~sure[-1]).mean()), 4); self.info["fill_" + n] = round(float(inside[-1].mean()), 4)
         self.sure = sure[0] & sure[1]; a, b = inside
         self.op = {"Union": a | b, "Intersection": a & b, "Difference": a & ~b}
         self.size = int((self.sure & (a | b)).sum())
-        self.info.update(judged=round(float(self.sure.mean()), 4), size=self.size)
+        self.info.update(judged=round(float(self.sure.mean()), 4), size=self.size, own={o: int((self.sure & x).sum()) for o, x in self.op.items()})
     def wrong(self, op, V, F):
+        """the number of judged points on the wrong side. A result has winding number 1 inside and 0 outside; 2 (a shell inside another) or -1 is wrong"""
         import numpy as np
-        w = winding(V, F, self.P); r = np.round(w) >= 1
-        bad = self.sure & (r != self.op[op])
-        return float(bad.sum()) / max(self.size, 1)
+        return int((self.sure & (np.round(winding(V, F, self.P)) != self.op[op])).sum())
+    def outside(self, V, F):
+        """vertices where no sample point can be: in neither of the two boxes"""
+        import numpy as np
+        U = V[np.unique(F)] if len(F) else V[:0]
+        return int((~np.any([np.all((U >= lo) & (U <= hi), axis=1) for lo, hi in self.boxes], axis=0)).sum())
 
 # ---- the paths
 
@@ -195,6 +255,22 @@ def meshfix(work, binary, timeout):
     r = manifold(work, "meshfix_manifold", "%s_fixed.off", timeout); r["repair_ms"] = ms
     return r
 
+def measure(work, truth, paths, timeout):
+    """both judges on every result file <path>_<operation>.off: the points on the wrong side, and the checks for a valid solid"""
+    files = [os.path.join(work, f"{x}_{o}.off") for x in paths for o in OPS if paths[x].get(o, {}).get("status") == "ok" and os.path.exists(os.path.join(work, f"{x}_{o}.off"))]      # (a killed process leaves half a file)
+    chk = {}
+    if files:
+        try:
+            q = subprocess.run(["dotnet", TOOL, "check"] + files, capture_output=True, text=True, timeout=2 * timeout)
+            chk = {j["file"]: j for j in map(json.loads, q.stdout.strip().splitlines())}
+        except subprocess.TimeoutExpired: pass
+    for f in files:
+        n = os.path.basename(f)[:-4]; x, o = n.rsplit("_", 1)
+        r = paths[x][o]; V, F = read_off(f); r["tris"] = len(F)
+        r["bad"] = truth.wrong(o, V, F); r["wrong"] = round(r["bad"] / max(truth.size, 1), 5); r["outside"] = truth.outside(V, F)
+        if n in chk: r["defects"] = chk[n]["defects"]
+        if "crossing" in chk.get(n, {}): r["crossing"] = chk[n]["crossing"]
+
 def case(A, B, pose, q, t, timeout, fix):
     """one pair in one pose: every path, every operation, judged"""
     work = tempfile.mkdtemp(prefix="e2e")
@@ -208,41 +284,56 @@ def case(A, B, pose, q, t, timeout, fix):
         paths = {x: ours(work, x, timeout) for x in OURS if not ONLY or x in ONLY}
         if not ONLY: paths["manifold"] = manifold(work, "manifold", "%s.off", timeout)
         if fix and not ONLY: paths["meshfix_manifold"] = meshfix(work, fix, timeout)
-        if ONLY: pass
+        if ONLY: pass      # (E2E_PATHS=truth: no path at all, only what the files mean)
         elif os.path.exists(os.path.join(work, "A_repaired.off")): paths["repair_manifold"] = manifold(work, "repair_manifold", "%s_repaired.off", timeout)
         else: paths["repair_manifold"] = {o: {"status": paths["repair"].get(o, {}).get("status", "refused"), "why": "repair"} for o in OPS}
-        files = [os.path.join(work, f"{x}_{o}.off") for x in paths for o in OPS if os.path.exists(os.path.join(work, f"{x}_{o}.off"))]
-        chk = {}
-        if files:
-            try:
-                q = subprocess.run(["dotnet", TOOL, "check"] + files, capture_output=True, text=True, timeout=2 * timeout)
-                chk = {j["file"]: j for j in map(json.loads, q.stdout.strip().splitlines())}
-            except subprocess.TimeoutExpired: pass
-        for f in files:
-            n = os.path.basename(f)[:-4]; x, o = n.rsplit("_", 1)
-            V, F = read_off(f); r = paths[x][o]
-            r["wrong"] = round(truth.wrong(o, V, F), 5); r["tris"] = len(F); r["defects"] = chk.get(n, {}).get("defects", "not checked")
-            if "crossing" in chk.get(n, {}): r["crossing"] = chk[n]["crossing"]
+        measure(work, truth, paths, timeout)
         row["paths"] = paths
         return row
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
-def verdict(r):
-    """right: an answer the caller can use; refused: the path says no; flagged: a result that its own flag calls not clean; silent: reported as good, and it
-    is the wrong solid or not a valid solid (open, non-manifold, crossing itself; tiny triangles alone are not counted, and neither is a solid that only touches
-    itself along an edge or at a vertex, see touching)"""
+def judged(t): return t is not None and t.get("judged", 0) >= SURE and t.get("size", 0) >= SIZE
+
+def wrong_solid(r, t, limit):
+    """None: not measured. Older rows hold the share of A u B instead of the number of points"""
+    bad = r.get("bad", round(r["wrong"] * t["size"]) if "wrong" in r else None)
+    if bad is None: return None
+    return r.get("outside", 0) > 0 or (bad >= LEAST and bad > limit * t["own"][r["op"]])
+
+def verdict(r, t, op, limit=WRONG):
+    """r: the result of a path, t: Truth.info of the pair.
+    not judged: the files do not say what the solids are; right: an answer the caller can use; refused: the path says no; flagged: a result that its own flag
+    calls not clean; silent: reported as good, and it is the wrong solid or not a valid solid (open, non-manifold, crossing itself; tiny triangles alone are
+    not counted, and neither is a solid that only touches itself along an edge or at a vertex, see touching); unmeasured: an answer without a measurement"""
+    if not judged(t): return "not judged"
     st = r.get("status")
-    if st != "ok": return "refused" if st == "refused" else st or "crash"
-    d = r.get("defects", "")
-    bad = "wrong solid" if r.get("wrong", 0) > WRONG else ""
+    if st != "ok": return st if st in FAILED else "crash"
+    d, w = r.get("defects"), wrong_solid({**r, "op": op}, t, limit)
+    if w is None or d is None or d == "not checked": return "unmeasured"
+    bad = "wrong solid" if w else ""
     if not bad and d not in ("", "empty"):
         rest = [x for x in d.replace(";", ",").split(",") if x.strip() and "degenerate" not in x and not (r.get("crossing") == 0 and "self-intersections" in x)]
         if rest: bad = "invalid"
     if not bad: return "right"
     return ("silent: " if r.get("clean", True) else "flagged: ") + bad
 
-def touching(r): return verdict(r) == "right" and r.get("crossing") == 0
+def verdicts(row, path, limit=WRONG):
+    """of the three operations. A row without paths (a file that cannot be read, a crash of the preparation, an error here) is a failure of every path.
+    path "pipeline, then repair": the pipeline, and where it refuses the repaired files"""
+    if "paths" not in row: return ["not judged" if "truth" in row and not judged(row["truth"]) else "no row"] * len(OPS)
+    if path == BOTH:
+        a, b = row["paths"].get("pipeline", {}), row["paths"].get("repair", {})
+        return [verdict((b if a.get(o, {}).get("status", "crash") in FAILED else a).get(o, {}), row["truth"], o, limit) for o in OPS]
+    return [verdict(row["paths"].get(path, {}).get(o, {}), row["truth"], o, limit) for o in OPS]
+
+BOTH = "pipeline, then repair"
+
+def touching(r): return r.get("crossing") == 0
+
+def doubted(r):
+    """right by both judges, but the path itself calls its result not clean: a caller who asks for the flag, as the README of the library does, throws it away"""
+    return not r.get("clean", True)
 
 def run(d, cases, out, timeout, fix):
     done = {(r["pair"], r["pose"]) for r in load(out)} if os.path.exists(out) else set()
@@ -256,17 +347,6 @@ def run(d, cases, out, timeout, fix):
                 except Exception as e: r = {"pose": pose, "error": repr(e)[:300]}
                 r.update({k: c[k] for k in ("pair", "a", "b", "faces", "classes", "source") if k in c}); r["case_s"] = round(time.time() - t0, 1)
                 s = json.dumps(r); w.write(s + "\n"); w.flush(); print("row| " + s, flush=True)
-
-def parity(V, F, P, seed=3):
-    """inside by the parity of the crossings of a ray (the majority of three directions): needs no orientation, so it judges files with flipped triangles"""
-    import numpy as np
-    T = V[F]; rng = np.random.default_rng(seed); votes = np.zeros(len(P), int)
-    for _ in range(3):
-        d = rng.normal(size=3); d /= np.linalg.norm(d); e1, e2 = T[:, 1] - T[:, 0], T[:, 2] - T[:, 0]; h = np.cross(d, e2); a = (e1 * h).sum(1); a = np.where(a == 0, np.inf, a)
-        for i, p in enumerate(P):
-            s = p - T[:, 0]; u = (s * h).sum(1) / a; q = np.cross(s, e1); v = (q @ d) / a; t = (e2 * q).sum(1) / a
-            votes[i] += int(((u >= 0) & (v >= 0) & (u + v <= 1) & (t > 0)).sum()) & 1
-    return votes >= 2
 
 def trace(d, ids, points=4000):
     """models alone: the winding numbers of the file, the solid by winding and by parity, and what the repair in some settings makes of them"""
@@ -287,6 +367,30 @@ def trace(d, ids, points=4000):
 
 # ---- canary: cases with a known answer
 
+def distinct(V, F):
+    """the triangles of a mesh as a set: the positions of the corners in single precision, in any order; without those of no area"""
+    import numpy as np
+    C = V.astype(np.float32).astype(float) + 0.0; T = C[F]; area = np.linalg.norm(np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0]), axis=1) / 2
+    return {tuple(sorted(map(tuple, t.tolist()))): x for t, x in zip(T, area) if x > 0}
+
+def import_check(d, cases):
+    """does the library read what is in the file? Against libigl's readers: distinct triangles that one of the two does not have, and their share of the area"""
+    import igl, numpy as np
+    names = {f.split(".")[0]: os.path.join(d, "meshes", f) for f in os.listdir(os.path.join(d, "meshes"))}
+    n = Counter()
+    for k in sorted({r[x] for r in load(cases) for x in "ab"}):
+        w = tempfile.mkdtemp(prefix="read"); o = os.path.join(w, "o.off"); r = {"id": k, "ext": names[k].rsplit(".", 1)[-1]}
+        try:
+            q = subprocess.run(["dotnet", TOOL, "read", names[k], o], capture_output=True, text=True, timeout=300); r.update(json.loads(q.stdout.strip().splitlines()[-1]))
+            x = igl.read_triangle_mesh(names[k]); V, F = np.asarray(x[0], float), np.asarray(x[1]); r["raw"] = len(F)
+            A, B = distinct(V, F), distinct(*read_off(o)); total = sum(A.values()) or 1.0
+            r.update(distinct_raw=len(A), distinct=len(B), missing=len(A.keys() - B.keys()), missing_area=round(sum(A[t] for t in A.keys() - B.keys()) / total, 6), extra=len(B.keys() - A.keys()), extra_area=round(sum(B[t] for t in B.keys() - A.keys()) / total, 6))
+            n["same" if r["missing"] == r["extra"] == 0 else "differs"] += 1
+        except Exception as e: r["error"] = repr(e)[:200]; n["error"] += 1
+        shutil.rmtree(w, ignore_errors=True)
+        if r.get("missing", 1) or r.get("extra", 1) or r["raw"] != r["tris"]: print("import| " + json.dumps(r), flush=True)
+    print("import check:", dict(n))
+
 def box(lo, hi):
     import itertools
     V = [[(lo, hi)[i][k] for k, i in enumerate(p)] for p in itertools.product((0, 1), repeat=3)]
@@ -296,6 +400,63 @@ def box(lo, hi):
 def write_off(p, V, F):
     with open(p, "w") as f:
         f.write(f"OFF\n{len(V)} {len(F)} 0\n" + "".join("%r %r %r\n" % tuple(map(float, v)) for v in V) + "".join("3 %d %d %d\n" % tuple(t) for t in F))
+
+def canary_judge(d, join, cube):
+    """planted results with a known verdict, through the same code as the real ones (measure, verdict)"""
+    import numpy as np
+    flip = lambda m: (m[0], [t[::-1] for t in m[1]])
+    empty = ([], []); small = box((0.25, 0.25, 0.25), (0.75, 0.75, 0.75)); far = box((3, 3, 3), (3.1, 3.1, 3.1)); edge = join(cube, box((1, 1, 0), (2, 2, 1)))
+    fan = (cube[0] + [[0.5, 0.5, 1], [0.5, 0.505, 1]], cube[1][:-1] + [[1, 7, 8], [7, 9, 8], [7, 3, 9], [3, 1, 9], [1, 8, 9]])     # the cube with a sliver in its top face
+    sliver = (fan[0], fan[1][:-1])      # the same with the sliver open
+    halves = join(box((0, 0, 0), (0.502, 1, 1)), box((0.498, 0, 0), (1, 1, 1)))        # winding number 2 in 0.4 %: the solid is right, its shells cross
+    corner = box((0.93, 0.93, 0), (1.93, 1.93, 1)); thin = box((0.93, 0.93, 0), (1, 1, 1))      # an intersection of 0.25 % of the union
+    half = (cube[0], cube[1][::2])
+    turn = lambda m, *k: (m[0], [t[::-1] if i in k else t for i, t in enumerate(m[1])])      # closed, some triangles flipped: the solid is that of m
+    side = box((2, 0, 0), (3, 1, 1)); mix = turn(cube, 0, 5, 9); hollow = join(mix, flip(small)); soup = ([mix[0][i] for f in mix[1] for i in f], [[3 * i, 3 * i + 1, 3 * i + 2] for i in range(12)]); holed = (cube[0], turn(cube, 0, 5, 9)[1][:-1])
+    plants = [      # A, B, operation, the result, its own flag, the verdict
+        (cube, small, "Union", cube, True, "right"), (cube, small, "Union", cube, False, "right"), (cube, small, "Intersection", small, True, "right"),
+        (cube, small, "Difference", join(cube, flip(small)), True, "right"), (cube, small, "Difference", cube, True, "silent: wrong solid"),
+        (cube, small, "Difference", cube, False, "flagged: wrong solid"), (cube, small, "Intersection", empty, True, "silent: wrong solid"),
+        (cube, small, "Union", flip(cube), True, "silent: wrong solid"), (cube, small, "Union", join(cube, small), True, "silent: wrong solid"),
+        (cube, small, "Union", join(cube, far), True, "silent: wrong solid"), (cube, small, "Union", None, True, "unmeasured"),
+        (cube, small, "Union", sliver, True, "silent: invalid"), (cube, small, "Union", sliver, False, "flagged: invalid"), (cube, small, "Union", halves, True, "silent: invalid"),
+        (edge, small, "Union", edge, True, "right"), (flip(cube), small, "Union", cube, True, "right"),
+        (cube, corner, "Intersection", thin, True, "right"), (cube, corner, "Intersection", empty, True, "silent: wrong solid"),
+        (cube, corner, "Intersection", box((0.93, 0, 0), (1, 0.07, 1)), True, "silent: wrong solid"), (cube, far, "Intersection", empty, True, "right"),
+        (cube, corner, "Union", cube, True, "silent: wrong solid"), (half, small, "Union", cube, True, "not judged"), (half, half, "Union", empty, True, "not judged"),
+        (mix, small, "Union", cube, True, "right"), (mix, small, "Union", small, True, "silent: wrong solid"), (mix, small, "Difference", join(cube, flip(small)), True, "right"),
+        (join(mix, side), small, "Union", join(cube, side), True, "right"), (join(mix, side), small, "Union", side, True, "silent: wrong solid"),
+        (hollow, side, "Union", join(cube, flip(small), side), True, "right"), (hollow, side, "Union", join(cube, side), True, "silent: wrong solid"),
+        (join(cube, turn(small, *range(3, 12))), side, "Union", join(cube, flip(small), side), True, "right"), (holed, small, "Union", cube, True, "not judged"),
+        (soup, small, "Union", cube, True, "right"), ((mix[0], mix[1] + [[0, 0, 1]]), small, "Union", cube, True, "right"), (turn(edge, 0, 5, 9, 14), small, "Union", edge, True, "right"),
+        (join(mix, turn(side, 1, 2, 7)), small, "Union", join(cube, side), True, "right"), (join(cube, box((0, 0, 0), (0.5, 0.6, 1))), small, "Union", cube, True, "right")]
+    bad = []
+    for i, (A, B, op, m, clean, want) in enumerate(plants):
+        T = Truth(*(tuple(map(np.array, x)) for x in (A, B))); p = {"plant": {op: {"status": "ok", "clean": clean}}}; f = os.path.join(d, f"plant_{op}.off")
+        if os.path.exists(f): os.remove(f)
+        if m is not None: write_off(f, *m)
+        measure(d, T, p, 120); r = p["plant"][op]; got = verdict(r, T.info, op)
+        if got != want or (got == "right" and doubted(r) == clean): bad.append(f"plant {i} {op}: {got}, not {want} {r} {T.info}")
+    print("canary plants", len(plants), "wrong", len(bad))
+    t = {"judged": 1.0, "size": 10000, "own": {o: 5000 for o in OPS}}; ok = {"status": "ok", "clean": True, "defects": ""}
+    if [verdict({**ok, "bad": n}, {**t, "own": {"Union": 100}}, "Union") for n in (LEAST - 1, LEAST)] != ["right", "silent: wrong solid"]: bad.append("least number of points")
+    for r, limit, want in (({**ok, "bad": 100}, WRONG, "silent: wrong solid"), ({**ok, "bad": 50}, WRONG, "right"), ({**ok, "bad": 50}, 0.005, "silent: wrong solid"), ({**ok, "wrong": 0.02}, WRONG, "silent: wrong solid"),
+                           ({**ok, "wrong": 0.0}, WRONG, "right"), (ok, WRONG, "unmeasured"), ({"status": "ok", "clean": True, "bad": 0}, WRONG, "unmeasured"), ({**ok, "bad": 0, "defects": "not checked"}, WRONG, "unmeasured"),
+                           ({}, WRONG, "crash"), ({"status": "timeout"}, WRONG, "timeout"), ({"status": "refused"}, WRONG, "refused")):
+        if verdict(r, t, "Union", limit) != want: bad.append(f"verdict {r}: {verdict(r, t, 'Union', limit)}, not {want}")
+    return bad
+
+def canary_summary(d):
+    """rows that failed stay in the denominator, pairs that cannot be judged do not count as right"""
+    t = {"judged": 0.9, "size": 5000, "own": {o: 2500 for o in OPS}}; good = {"status": "ok", "clean": True, "bad": 0, "defects": ""}; no = {"status": "refused"}
+    row = lambda n, truth, a, b, pose="random": {"pair": n, "pose": pose, "classes": [[], []], "prepare": {}, "truth": truth, "paths": {"pipeline": {o: a for o in OPS}, "repair": {o: b for o in OPS}}}
+    rows = [row(0, t, good, good), row(1, t, no, good), row(2, t, {**good, "bad": 900}, good), row(3, {**t, "judged": 0.5}, good, good), row(4, t, good, good), row(4, {**t, "size": 10}, good, good, "flush"),
+            row(5, t, good, {**good, "clean": False}), row(6, t, no, {**good, "clean": False})]
+    rows += [{"pair": 7, "pose": "random", "classes": [[], []], "error": "x"}, {"pair": 8, "pose": "random", "classes": [[], []], "prepare": {"read": "A"}}, {"pair": 9, "pose": "random", "classes": [[], []], "prepare": "crash"}]
+    got = {p: pair_counts(rows, p) for p in ("pipeline", "repair", BOTH)}
+    want = {"pipeline": (10, 8, 2, 2, 1, 2), "repair": (10, 8, 5, 3, 0, 2), BOTH: (10, 8, 4, 3, 1, 2)}
+    print("canary summary", got)
+    return [f"summary {p}: {got[p]}, not {want[p]}" for p in want if got[p] != want[p]]
 
 def canary(fix=None):
     import numpy as np
@@ -313,13 +474,13 @@ def canary(fix=None):
     for n in ("clean", "two", "hole", "inv"):
         for pose in POSES:
             r = case(os.path.join(d, n + ".off"), os.path.join(d, "clean.off"), pose, q, t, 120, fix)
-            v = {p: [verdict(r["paths"][p][o]) for o in OPS] for p in r["paths"]}
+            v = {p: verdicts(r, p) for p in r["paths"]}
+            if r["truth"]["judged"] < (0.85 if n == "hole" else 0.95): bad.append(f"{n} {pose}: only {r['truth']['judged']} judged")
             print("canary", n, pose, json.dumps(v), json.dumps(r["truth"]))
             for p in r["paths"]:
                 why = r["paths"][p][OPS[0]].get("why", "")
                 if "crash" in v[p]: print("canary crash", p, why)
             if v["repair"] != ["right"] * 3: bad.append(f"{n} {pose}: repair {v['repair']}")
-            if v.get("pipeline_refusal", ["right"] * 3) != ["right"] * 3: bad.append(f"{n} {pose}: pipeline_refusal {v['pipeline_refusal']}")
             if n == "clean" and any(x != ["right"] * 3 for x in v.values()): bad.append(f"clean {pose}: {v}")
     # a touch is no crossing: two cubes with a common edge are right on every path of ours and marked as touching; two overlapping shells handed on as they are cross
     edge = box((1, 1, 0), (2, 2, 1)); write_off(os.path.join(d, "edge.off"), *join(clean, edge))
@@ -327,12 +488,7 @@ def canary(fix=None):
         j = json.loads(subprocess.run(["dotnet", TOOL, "check", os.path.join(d, f + ".off")], capture_output=True, text=True).stdout)
         print("canary check", f, j)
         if ("self-intersections" not in j["defects"]) or (j["crossing"] == 0) != (f == "edge"): bad.append(f"touch or crossing: {j}")
-    # the judge must see a wrong solid: A alone given as the union, and A u B given as the difference; and a known volume
-    A, B = (tuple(map(np.array, box((0, 0, 0), (1, 1, 1)))), tuple(map(np.array, box((0.5, 0.5, 0.5), (1.5, 1.5, 1.5)))))
-    T = Truth(A, B)
-    w = [T.wrong("Union", *A), T.wrong("Difference", *A), T.wrong("Intersection", *A)]     # of the volume 1.875: 0.875, 0.125, 0.875
-    print("canary judge", w)
-    if not (0.4 < w[0] and 0.05 < w[1] and 0.4 < w[2]): bad.append(f"judge {w}")
+    bad += canary_judge(d, join, clean) + canary_summary(d)
     print("CANARY", "FAILED " + "; ".join(bad) if bad else "ok")
     shutil.rmtree(d, ignore_errors=True)
     return 1 if bad else 0
@@ -352,39 +508,69 @@ def rows_of(files):
             if l.lstrip().startswith("{"):
                 try: r = json.loads(l)
                 except ValueError: continue
-                if "pose" in r: out[(r["pair"], r["pose"])] = r
+                if "pose" not in r: continue
+                k = (r["pair"], r["pose"])
+                if k not in out or r.get("paths", True): out[k] = r
+                else:      # a row of E2E_PATHS=truth completes an older row, which has no sizes of the operations; it must be the same truth
+                    a, b = out[k].get("truth"), r["truth"]
+                    if a is None: out[k]["truth"] = b; continue
+                    if any(a[x] != b[x] for x in a if x != "own"): sys.exit(f"pair {k}: another truth, {a} and {b}")
+                    a["own"] = b["own"]
     return [out[k] for k in sorted(out)]
+
+def pair_counts(rows, p, limit=WRONG):
+    """pairs, judged pairs, right in every operation and pose, of these without a flag of the path, with a silent error, not judged (in any pose)"""
+    g = defaultdict(list)
+    for r in rows: g[r["pair"]].append(r)
+    n = Counter()
+    for R in g.values():
+        v = [x for r in R for x in verdicts(r, p, limit)]
+        if "not judged" in v: n["not judged"] += 1; continue
+        n["judged"] += 1; n["silent"] += any(x.startswith("silent") for x in v)
+        if v != ["right"] * len(v): continue
+        n["right"] += 1
+        q = lambda r, o: r["paths"]["repair"][o] if p == BOTH and r["paths"]["pipeline"].get(o, {}).get("status", "crash") in FAILED else r["paths"]["pipeline" if p == BOTH else p][o]
+        n["unflagged"] += not any(doubted(q(r, o)) for r in R for o in OPS)
+    return len(g), n["judged"], n["right"], n["unflagged"], n["silent"], n["not judged"]
 
 def summary(files):
     rows = rows_of(files)
     print(len(rows), "rows,", len({r["pair"] for r in rows}), "pairs; errors:", Counter(r["error"][:60] for r in rows if "error" in r), "; unreadable:", sum("read" in r.get("prepare", {}) for r in rows if isinstance(r.get("prepare"), dict)))
-    bad = lambda r: any(r["classes"]) if "source" not in r else any(r["prepare"].get(k) for k in ("defects_A", "defects_B"))
+    if any("own" not in r["truth"] for r in rows if "truth" in r): sys.exit("rows without the sizes of the operations: add the rows of a run with E2E_PATHS=truth")
+    used = [p for p in ORDER if any(p in r.get("paths", {}) for r in rows)]
+    print("\n## Pairs: every operation right in every pose\n| path | pairs | not judged | judged | right | right % (95 %) | right and not flagged by the path | with a silent error | right at 0.5 % | right at 0.2 % |\n|---|---|---|---|---|---|---|---|---|---|")
+    for p in used + ([BOTH] if {"pipeline", "repair"} <= set(used) else []):
+        n, j, k, u, s, x = pair_counts(rows, p); lo, hi = wilson(k, j)
+        print(f"| {p} | {n} | {x} | {j} | {k} | {100 * k / max(j, 1):.1f} ({lo:.0f} to {hi:.0f}) | {u} | {s} | {pair_counts(rows, p, 0.005)[2]} | {pair_counts(rows, p, 0.002)[2]} |")
+    bad = lambda r: any(r["classes"]) if "source" not in r else isinstance(r.get("prepare"), dict) and any(r["prepare"].get(k) for k in ("defects_A", "defects_B"))
     groups = {"all": lambda r: True, "both files clean": lambda r: not bad(r), "at least one defective": bad,
               "at least one open": lambda r: any("open" in c for c in r["classes"]),
               "self-intersecting, none open": lambda r: any("self-intersecting" in c for c in r["classes"]) and not any("open" in c for c in r["classes"])}
     for pose in ["all"] + POSES:
         for g, f in groups.items():
-            sel = [r for r in rows if (pose == "all" or r["pose"] == pose) and f(r) and "paths" in r]
+            sel = [r for r in rows if (pose == "all" or r["pose"] == pose) and f(r)]
             if not sel: continue
             print(f"\n## pose {pose}, {g}: {len(sel)} rows")
-            print("| path | operations | right % | of these, touching itself | (pairs with all right %) | refused | timeout/crash | flagged | silent wrong solid | silent invalid | median s | p95 s |\n|---|---|---|---|---|---|---|---|---|---|---|---|")
-            for p in OURS + ["repair_manifold", "manifold", "meshfix_manifold"]:
-                v = Counter(); ms = []; allright = 0; n = 0; touch = 0
+            print("| path | operations | right % | of these, touching itself | of these, flagged not clean by the path | rows (a pair in one pose) with all right % | and none flagged % | not judged | refused | timeout/crash/no row | unmeasured | flagged | silent wrong solid | silent invalid | median s | p95 s |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
+            for p in used:
+                v = Counter(); ms = []; allright = n = touch = doubt = sure = 0
                 for r in sel:
-                    if p not in r["paths"]: continue
-                    x = r["paths"][p]; vs = [verdict(x.get(o, {})) for o in OPS]; v.update(vs); n += 1; touch += sum(touching(x.get(o, {})) for o in OPS); allright += vs == ["right"] * 3
+                    if "paths" in r and p not in r["paths"]: continue
+                    vs = verdicts(r, p); v.update(vs)
+                    if vs[0] == "not judged": continue
+                    n += 1; x = r.get("paths", {}).get(p, {}); ok = [x[o] for o, y in zip(OPS, vs) if y == "right"]
+                    touch += sum(map(touching, ok)); dn = sum(map(doubted, ok)); doubt += dn; allright += len(ok) == len(OPS); sure += len(ok) == len(OPS) and dn == 0
                     if all("ms" in x.get(o, {}) for o in OPS): ms.append((x.get("repair_ms", 0) + sum(x[o]["ms"] for o in OPS)) / 1000)
-                t = sum(v.values()); ms.sort()
+                t = sum(v.values()) - v["not judged"]; ms.sort()
                 if t == 0: continue
-                fl = sum(c for k, c in v.items() if k.startswith("flagged"))
-                lo, hi = wilson(allright, n)
-                print(f"| {p} | {t} | {100 * v['right'] / t:.1f} | {touch} | {100 * allright / n:.1f} ({lo:.0f} to {hi:.0f}) | {v['refused']} | {v['timeout'] + v['crash']} | {fl} | {v['silent: wrong solid']} | {v['silent: invalid']} | {ms[len(ms) // 2] if ms else 0:.2f} | {ms[int(0.95 * len(ms))] if ms else 0:.2f} |")
+                fl = sum(c for k, c in v.items() if k.startswith("flagged")); lo, hi = wilson(allright, n)
+                print(f"| {p} | {t} | {100 * v['right'] / t:.1f} | {touch} | {doubt} | {100 * allright / n:.1f} ({lo:.0f} to {hi:.0f}) | {100 * sure / n:.1f} | {v['not judged']} | {v['refused']} | {v['timeout'] + v['crash'] + v['no row']} | {v['unmeasured']} | {fl} | {v['silent: wrong solid']} | {v['silent: invalid']} | {ms[len(ms) // 2] if ms else 0:.2f} | {ms[int(0.95 * len(ms))] if ms else 0:.2f} |")
     print("\n## every silent result of our paths")
     for r in rows:
         for p in OURS:
             for o in OPS:
                 x = r.get("paths", {}).get(p, {}).get(o, {})
-                if verdict(x).startswith("silent"): print(p, r["pose"], o, r["a"], r["b"], r["classes"], "wrong", x.get("wrong"), "|", x.get("defects"), "|", r["paths"][p].get("repair_A"), r["paths"][p].get("repair_B"), r["truth"])
+                if x and verdict(x, r["truth"], o).startswith("silent"): print(p, r["pose"], o, r["a"], r["b"], r["classes"], "wrong", x.get("wrong"), "|", x.get("defects"), "|", r["paths"][p].get("repair_A"), r["paths"][p].get("repair_B"), r["truth"])
 
 if __name__ == "__main__":
     q = argparse.ArgumentParser(); q.add_argument("cmd"); q.add_argument("args", nargs="*")
@@ -397,6 +583,7 @@ if __name__ == "__main__":
     elif a.cmd == "fetch": fetch(*a.args)
     elif a.cmd == "run": run(a.args[0], a.args[1], a.args[2], a.timeout, a.meshfix)
     elif a.cmd == "canary": sys.exit(canary(a.meshfix or None))
+    elif a.cmd == "import": import_check(*a.args)
     elif a.cmd == "trace": trace(a.args[0], a.args[1].split(","))
     elif a.cmd == "summary": summary(a.args)
     else: sys.exit("unknown command")
