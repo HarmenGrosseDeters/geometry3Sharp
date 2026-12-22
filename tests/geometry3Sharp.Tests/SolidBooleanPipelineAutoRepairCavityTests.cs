@@ -98,52 +98,68 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void TurnCavitiesBack_TurnsWhatRunsAgainstTheOutermostComponent()
         {
+            int left;
             DMesh3 outward = Join(Box(0, 10), Box(1, 9), Box(2, 8), Box(4, 6), Box(20, 21));
-            Assert.Equal(2, SolidBooleanPipeline.TurnCavitiesBack(Join(Box(0, 10), Hollow(1, 9), Box(2, 8), Hollow(4, 6), Hollow(20, 21)), outward));
+            Assert.Equal(2, SolidBooleanPipeline.TurnCavitiesBack(Join(Box(0, 10), Hollow(1, 9), Box(2, 8), Hollow(4, 6), Hollow(20, 21)), outward, out _));
             Assert.Equal(1000.0 - 512 + 216 - 8 + 1, Invariance.Volume(outward), 9);
             // nothing of the component is left as it was: no word about it
             outward = Join(Box(0, 10), Box(4, 6));
-            Assert.Equal(0, SolidBooleanPipeline.TurnCavitiesBack(Join(Box(0, 10), Hollow(4, 6.5)), outward));
+            Assert.Equal(0, SolidBooleanPipeline.TurnCavitiesBack(Join(Box(0, 10), Hollow(4, 6.5)), outward, out _));
             Assert.Equal(1008.0, Invariance.Volume(outward), 9);
             // the same beside a hollow space that is known, and around a known solid
             outward = Join(Box(0, 10), Box(4, 6), Box(1, 2));
-            Assert.Equal(1, SolidBooleanPipeline.TurnCavitiesBack(Join(Box(0, 10), Hollow(4, 6.5), Hollow(1, 2)), outward));
+            Assert.Equal(1, SolidBooleanPipeline.TurnCavitiesBack(Join(Box(0, 10), Hollow(4, 6.5), Hollow(1, 2)), outward, out _));
             Assert.Equal(1007.0, Invariance.Volume(outward), 9);
             outward = Join(Box(0, 10), Box(4, 6), Box(20, 30), Box(22, 23));
-            Assert.Equal(1, SolidBooleanPipeline.TurnCavitiesBack(Join(Box(0, 10.5), Box(4, 6), Box(20, 30), Hollow(22, 23)), outward));
+            Assert.Equal(1, SolidBooleanPipeline.TurnCavitiesBack(Join(Box(0, 10.5), Box(4, 6), Box(20, 30), Hollow(22, 23)), outward, out _));
             Assert.Equal(2007.0, Invariance.Volume(outward), 9);
             // which corner a triangle starts with does not matter
             for (int file = 0; file < 3; ++file)
                 for (int copy = 0; copy < 3; ++copy) {
                     outward = Join(Box(0, 10), LeastCornerAt(Box(4, 6), copy));
-                    Assert.Equal(1, SolidBooleanPipeline.TurnCavitiesBack(Join(Box(0, 10), LeastCornerAt(Hollow(4, 6), file)), outward));
+                    Assert.Equal(1, SolidBooleanPipeline.TurnCavitiesBack(Join(Box(0, 10), LeastCornerAt(Hollow(4, 6), file)), outward, out _));
                     Assert.Equal(992.0, Invariance.Volume(outward), 9);
                 }
-            // two that cross: neither is the hollow space of the other
-            var shifted = new Vector3d(5, 5, 5);
-            outward = Join(Box(0, 10), Box(shifted, new Vector3d(9, 9, 13)), Box(new Vector3d(-1, -1, -1), new Vector3d(14, 14, 14)));
-            DMesh3 inward = Join(Box(0, 10), Reversed(Box(shifted, new Vector3d(9, 9, 13))), Box(new Vector3d(-1, -1, -1), new Vector3d(14, 14, 14)));
-            Assert.Equal(1, SolidBooleanPipeline.TurnCavitiesBack(inward, outward));
-            outward = Join(Box(0, 10), Box(new Vector3d(1, 1, 5), new Vector3d(2, 2, 12)), Box(new Vector3d(20, 0, 0), new Vector3d(21, 1, 12)));
-            inward = Join(Box(0, 10), Reversed(Box(new Vector3d(1, 1, 5), new Vector3d(2, 2, 12))), Box(new Vector3d(20, 0, 0), new Vector3d(21, 1, 12)));
-            Assert.Equal(0, SolidBooleanPipeline.TurnCavitiesBack(inward, outward));
+            // two that cross: in it is a component of which most of the area is (a drilled hole, 5/7 of it here), else both are solids
+            foreach (double top in new[] { 12, 17 }) {
+                DMesh3 bar = Box(new Vector3d(1, 1, 5), new Vector3d(2, 2, top)), beside = Box(new Vector3d(20, 0, 0), new Vector3d(21, 1, top));
+                outward = Join(Box(0, 10), bar, beside);
+                Assert.Equal(top == 12 ? 1 : 0, SolidBooleanPipeline.TurnCavitiesBack(Join(Box(0, 10), Reversed(new DMesh3(bar)), beside), outward, out left));
+                Assert.Equal(0, left);
+            }
             // the same body twice, once turned inward (a surface stored two-sided): nothing would be left of it
             outward = Join(Box(0, 10), Box(0, 10));
-            Assert.Equal(0, SolidBooleanPipeline.TurnCavitiesBack(Join(Box(0, 10), Hollow(0, 10)), outward));
+            Assert.Equal(0, SolidBooleanPipeline.TurnCavitiesBack(Join(Box(0, 10), Hollow(0, 10)), outward, out _));
             // (the winding number on the surface is 0.5 up to rounding, so many shapes)
             for (int i = 0; i < 300; ++i) {
                 DMesh3 body = Box(-0.3, 1);
                 MeshTransforms.Rotate(body, Vector3d.Zero, new Quaterniond(new Vector3d(1, 0.3 * i, 2).Normalized, 7.7 * i));
                 outward = Join(body, body);
-                Assert.Equal(0, SolidBooleanPipeline.TurnCavitiesBack(Join(body, Reversed(new DMesh3(body))), outward));
+                Assert.Equal(0, SolidBooleanPipeline.TurnCavitiesBack(Join(body, Reversed(new DMesh3(body))), outward, out _));
             }
-            // loose triangles in the solid that the repair closed: a sliver, no hollow space (9 of 12 triangles of a cube are exactly 3/4 of it)
-            foreach (int kept in new[] { 2, 9 }) {
-                DMesh3 loose = Hollow(4, 6);
+            // a wall that lost triangles: a hollow space if more than half of it is left, else unclear
+            for (int kept = 1; kept < 12; ++kept) {
+                DMesh3 wall = Hollow(4, 6);
                 for (int t = kept; t < 12; ++t)
-                    loose.RemoveTriangle(t);
+                    wall.RemoveTriangle(t);
                 outward = Join(Box(0, 10), Box(4, 6));
-                Assert.Equal(0, SolidBooleanPipeline.TurnCavitiesBack(Join(Box(0, 10), new DMesh3(loose, true)), outward));
+                Assert.Equal(kept > 6 ? 1 : 0, SolidBooleanPipeline.TurnCavitiesBack(Join(Box(0, 10), new DMesh3(wall, true)), outward, out left));
+                Assert.Equal(kept > 6 ? 0 : 1, left);
+            }
+            // two loose triangles that the repair closed to a sliver: no hollow space; with all four it is one, however thin
+            foreach (int kept in new[] { 2, 4 }) {
+                var sliver = new DMesh3();
+                foreach (Vector3d v in new[] { new Vector3d(4, 4, 5), new Vector3d(6, 4, 5), new Vector3d(6, 6, 5.00001), new Vector3d(4, 6, 5) })
+                    sliver.AppendVertex(v);
+                foreach (Index3i t in new[] { new Index3i(0, 2, 1), new Index3i(0, 3, 2), new Index3i(1, 2, 3), new Index3i(0, 1, 3) })
+                    sliver.AppendTriangle(t);
+                if (Invariance.Volume(sliver) < 0)
+                    sliver.ReverseOrientation();
+                DMesh3 file = Reversed(new DMesh3(sliver));
+                for (int t = kept; t < 4; ++t)
+                    file.RemoveTriangle(t);
+                Assert.Equal(kept == 4 ? 1 : 0, SolidBooleanPipeline.TurnCavitiesBack(Join(Box(0, 10), new DMesh3(file, true)), Join(Box(0, 10), sliver), out left));
+                Assert.Equal(0, left);
             }
             // a flat piece stored two-sided: closed, no volume but rounding errors
             for (int i = 0; i < 40; ++i) {
@@ -155,24 +171,102 @@ namespace geometry3Sharp.Tests
                 flat.AppendTriangle(0, 2, 3);
                 flat.AppendTriangle(1, 0, 3);
                 flat.AppendTriangle(1, 3, 2);
-                Assert.Equal(0, SolidBooleanPipeline.TurnCavitiesBack(Join(Box(0, 10), Reversed(new DMesh3(flat))), Join(Box(0, 10), flat)));
+                Assert.Equal(0, SolidBooleanPipeline.TurnCavitiesBack(Join(Box(0, 10), Reversed(new DMesh3(flat))), Join(Box(0, 10), flat), out _));
             }
             // a thin hollow space is one
             outward = Join(Box(0, 10), Box(new Vector3d(4, 4, 4), new Vector3d(6, 6, 4.00001)));
-            Assert.Equal(1, SolidBooleanPipeline.TurnCavitiesBack(Join(Box(0, 10), Reversed(Box(new Vector3d(4, 4, 4), new Vector3d(6, 6, 4.00001)))), outward));
+            Assert.Equal(1, SolidBooleanPipeline.TurnCavitiesBack(Join(Box(0, 10), Reversed(Box(new Vector3d(4, 4, 4), new Vector3d(6, 6, 4.00001)))), outward, out _));
             // a hollow space in two solids makes one of them, and one in that hollow space none
             outward = Join(Box(0, 10), Box(1, 9), Box(2, 8), Box(3, 7));
-            Assert.Equal(2, SolidBooleanPipeline.TurnCavitiesBack(Join(Box(0, 10), Box(1, 9), Hollow(2, 8), Hollow(3, 7)), outward));
+            Assert.Equal(2, SolidBooleanPipeline.TurnCavitiesBack(Join(Box(0, 10), Box(1, 9), Hollow(2, 8), Hollow(3, 7)), outward, out _));
             Assert.True(Math.Abs(new DMeshAABBTree3(outward, true).WindingNumber(new Vector3d(5, 5, 5.1))) < 1e-9);
             // one that is no solid after the repair stays as the repair left it
-            Assert.Equal(0, SolidBooleanPipeline.TurnCavitiesBack(Join(Box(0, 10), Box(4, 6)), Join(Box(0, 10), Hollow(4, 6))));
-            // a component whose box lies in that of the corner, while it crosses the corner's face
-            outward = Join(Corner(), Box(new Vector3d(1, 1, 1), new Vector3d(3, 3, 3)));
-            Assert.Equal(0, SolidBooleanPipeline.TurnCavitiesBack(Join(Corner(), Reversed(Box(new Vector3d(1, 1, 1), new Vector3d(3, 3, 3)))), outward));
+            Assert.Equal(0, SolidBooleanPipeline.TurnCavitiesBack(Join(Box(0, 10), Box(4, 6)), Join(Box(0, 10), Hollow(4, 6)), out _));
+            // the same with a box in that of the corner: 3/4 of its area is in the solid, or 1/7
+            foreach (double min in new[] { 1, 1.7 }) {
+                DMesh3 across = Box(new Vector3d(min, min, 1), new Vector3d(3, 3, 3));
+                outward = Join(Corner(), across);
+                Assert.Equal(min == 1 ? 1 : 0, SolidBooleanPipeline.TurnCavitiesBack(Join(Corner(), Reversed(new DMesh3(across))), outward, out _));
+            }
             // the box is around it, the solid is not: two bars that form a corner
             DMesh3 corner = Corner();
             outward = Join(corner, Box(4, 6));
-            Assert.Equal(0, SolidBooleanPipeline.TurnCavitiesBack(Join(corner, Hollow(4, 6)), outward));
+            Assert.Equal(0, SolidBooleanPipeline.TurnCavitiesBack(Join(corner, Hollow(4, 6)), outward, out _));
+        }
+
+        static double Volume(DMesh3 given)
+        {
+            var p = new SolidBooleanPipeline(given, Tool(), Ops.Difference) { InputRepair = Modes.AutoRepair };
+            Assert.True(p.Compute(), p.Error);
+            return Invariance.Volume(p.Result);
+        }
+
+        // every triangle with its own corners, each moved by about 1e-9 of the size: the repair welds them, so no triangle keeps its exact position
+        [Fact]
+        public void AFileWithRoundingCracks_KeepsItsHollowSpace()
+        {
+            DMesh3 whole = Join(Box(0, 10), Hollow(4, 6)), cracked = new DMesh3();
+            var r = new Random(1);
+            foreach (int t in whole.TriangleIndices()) {
+                Index3i c = whole.GetTriangle(t);
+                var v = new int[3];
+                for (int k = 0; k < 3; ++k)
+                    v[k] = cracked.AppendVertex(whole.GetVertex(c[k]) + 1e-8 * new Vector3d(r.NextDouble() - 0.5, r.NextDouble() - 0.5, r.NextDouble() - 0.5));
+                cracked.AppendTriangle(v[0], v[1], v[2]);
+            }
+            Assert.Equal(Side(0, 10) - Side(4, 6), Volume(cracked), 4);
+        }
+
+        [Fact]
+        public void AHollowSpaceThatLostALargeFace_StaysOne()
+        {
+            Vector3d min = new Vector3d(2, 2, 4.7), max = new Vector3d(8, 8, 5.3);
+            DMesh3 flat = Reversed(Box(min, max));
+            foreach (int t in flat.TriangleIndices().Where(t => flat.GetTriNormal(t).z > 0.9).ToArray())
+                flat.RemoveTriangle(t);
+            Assert.Equal(10, flat.TriangleCount);
+            Assert.Equal(Side(0, 10) - 6 * 0.6 * (Cut - 2), Volume(Join(Box(0, 10), flat)), 6);
+        }
+
+        [Fact]
+        public void AHollowSpaceHalfFilledByAnInsert_StaysHalfEmpty()
+        {
+            DMesh3 insert = Box(new Vector3d(3, 3, 3), new Vector3d(5, 7, 7));
+            Assert.Equal(Side(0, 10) - 16 * (Cut - 5), Volume(Join(Box(0, 10), Open(Hollow(3, 7)), insert)), 6);
+        }
+
+        // the same file without the missing triangle gives these volumes
+        [Theory]
+        [InlineData("drilled through", 4, 4, -1, 6, 6, 11)]
+        [InlineData("open to one side", 4, 4, 5, 6, 6, 11)]
+        [InlineData("flush with the outside", 4, 4, 8, 6, 6, 10)]
+        [InlineData("in a corner", 0, 0, 0, 4, 4, 4)]
+        public void AHollowSpaceThatReachesTheOutside_IsAsInTheClosedFile(string what, double x, double y, double z, double X, double Y, double Z)
+        {
+            DMesh3 hole = Reversed(Box(new Vector3d(x, y, z), new Vector3d(X, Y, Z)));
+            double closed = Volume(Join(Box(0, 10), hole)), open = Volume(Join(Open(Box(0, 10)), hole));
+            Assert.True(Math.Abs(open - closed) < 1e-6, what + ": " + open + " instead of " + closed);
+        }
+
+        // half of the wall is gone: nobody can say what it was. AutoRepair refuses and says why, AutoRepairThenRobust goes on to the next repair
+        [Fact]
+        public void AWallOfWhichHalfIsGone_IsNotFilledSilently()
+        {
+            // two of the four faces of a tetrahedron
+            var wall = new DMesh3();
+            foreach (Vector3d v in new[] { new Vector3d(4, 4, 4), new Vector3d(6, 6, 4), new Vector3d(6, 4, 6), new Vector3d(4, 6, 6) })
+                wall.AppendVertex(v);
+            wall.AppendTriangle(0, 2, 1);
+            wall.AppendTriangle(0, 1, 3);
+            var p = new SolidBooleanPipeline(Join(Box(0, 10), wall), Tool(), Ops.Difference) { InputRepair = Modes.AutoRepair };
+            Assert.False(p.Compute());
+            Assert.Equal(SolidBooleanPipeline.PipelineStatus.OpenInput, p.Status);
+            Assert.Contains("may be hollow spaces", p.Error);
+            p.InputRepair = Modes.AutoRepairThenRobust;
+            if (p.Compute())
+                Assert.Equal("MeshRobustRepair", p.Report.RepairedInputs.Single().Method);
+            else
+                Assert.Contains("MeshRobustRepair", p.Error);
         }
     }
 }
