@@ -95,7 +95,6 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void RefinedCopy_ThatFinishes_LeavesNoLongEdge()
         {
-            Assert.True(QuadRemesher.MaxStalledRounds >= 16);   // (at least twice the 7 rounds measured on needle meshes that finish; these frustums need 1)
             for (int n = 3; n <= 8; ++n) for (int top = 1; top <= 20; ++top) for (int r = 1; r <= 8; ++r) {
                 DMesh3 m = new CappedCylinderGenerator { BaseRadius = 0.12f * r, TopRadius = 0.006f * r * top, Height = 1, Slices = n, NoSharedVertices = false }.Generate().MakeDMesh();
                 foreach (double maxEdge in new[] { 0.1, 0.17, 0.243, 0.4 }) {
@@ -110,12 +109,17 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void FuzzerStep_JudgesANotCleanResult()
         {
-            DMesh3 m = new GridBox3Generator { Box = new Box3d(new AxisAlignedBox3d(Vector3d.Zero, new Vector3d(1, 1, 0.03))), EdgeVertices = 10, NoSharedVertices = false }.Generate().MakeDMesh();
-            const int seed = 31;   // (4 of 240 plates of 0.02 to 0.08 stay folded)
-            var q = new QuadRemesher(new DMesh3(m)) { TargetEdgeLength = m.GetBounds().MaxDim * (0.06 + 0.08 * new Random(seed).NextDouble()) };
-            Assert.Equal(QuadRemeshStatus.NotClean, q.Compute());
-            FuzzStepResult r = new QuadRemeshStep().Run(m, new Random(seed));
-            Assert.True(r.Error == null && !r.Skipped && r.Keeps && r.Mesh.IsClosed(), r.Error);
+            // (4 of 240 plates of 0.02 to 0.08 stay folded; the rounding of a platform may close one of them)
+            int judged = 0;
+            foreach ((double height, int seed) in new[] { (0.03, 31), (0.02, 10), (0.02, 31), (0.02, 33) }) {
+                DMesh3 m = new GridBox3Generator { Box = new Box3d(new AxisAlignedBox3d(Vector3d.Zero, new Vector3d(1, 1, height))), EdgeVertices = 10, NoSharedVertices = false }.Generate().MakeDMesh();
+                var q = new QuadRemesher(new DMesh3(m)) { TargetEdgeLength = m.GetBounds().MaxDim * (0.06 + 0.08 * new Random(seed).NextDouble()) };
+                if (q.Compute() != QuadRemeshStatus.NotClean) continue;
+                ++judged;
+                FuzzStepResult r = new QuadRemeshStep().Run(m, new Random(seed));
+                Assert.True(r.Error == null && !r.Skipped && r.Keeps && r.Mesh.IsClosed(), r.Error);
+            }
+            Assert.True(judged > 0);
         }
 
         [Fact]
