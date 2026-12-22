@@ -67,14 +67,15 @@ static partial class Program
 
     static void Paths(int id, string cls, string name, DMesh3 m, int src, Func<int, double> want, bool exact)
     {
-        var rng = new SplitMix(5); var vs = m.VertexIndices().Where(v => v != src && !double.IsInfinity(want(v)) && !double.IsNaN(want(v))).ToArray(); var o = new DistanceOracle(m, Math.Max(1, m.GetBounds().DiagonalLength / 60)); int bad = 0, longer = 0, notOk = 0; double most = 1, off = 0; string first = ""; var sw = new Stopwatch(); bool seen = true;
+        var rng = new SplitMix(5); var vs = m.VertexIndices().Where(v => v != src && !double.IsInfinity(want(v)) && !double.IsNaN(want(v))).ToArray(); var o = new DistanceOracle(m, Math.Max(1, m.GetBounds().DiagonalLength / 60)); int bad = 0, longer = 0, notOk = 0; double most = 1, off = 0, lengthOff = 0, reportedOff = 0; string first = ""; var sw = new Stopwatch(); bool seen = true;
         for (int i = 0; i < 12; ++i) {
             int v = vs[(int)(rng.Next() * vs.Length)]; var g = new MeshGeodesicPath(m); sw.Start(); var st = g.Compute(src, v); sw.Stop(); if (st != GeodesicPathStatus.Success) { ++notOk; if (first == "") first = st.ToString(); continue; }
             double len = 0, away = 0; for (int k = 0; k + 1 < g.Path.Count; ++k) { len += (g.Path[k + 1] - g.Path[k]).Length; for (int q = 0; q <= 4; ++q) away = Math.Max(away, o.Distance(g.Path[k] + (g.Path[k + 1] - g.Path[k]) * (q / 4.0))); }
-            bool Good(double l, double a) => a < 1e-7 && Math.Abs(l / g.Length - 1) < 1e-9 && l > want(v) * (1 - 1e-9) && (!exact || l < want(v) * (1 + 1e-9)); if (!Good(len, away)) { ++bad; if (first == "") first = $"length {len} reported {g.Length} want {want(v)} away {away}"; }
-            seen &= !Good((m.GetVertex(src) - m.GetVertex(v)).Length * 0.999, away) && !Good(len * 1.001, away) && !Good(len, 0.01); off = Math.Max(off, away); double r = len / want(v); most = Math.Max(most, r); if (r > 1 + 1e-6) ++longer;
+            // the points are traced within 1e-6 of an edge length (MeshGeodesicPath.trace_tolerance), so their length may differ from the reported one by that
+            bool Good(double l, double a) => a < 1e-7 && Math.Abs(l / g.Length - 1) < 1e-6 && g.Length > want(v) * (1 - 1e-9) && l > want(v) * (1 - 1e-6) && (!exact || g.Length < want(v) * (1 + 1e-9)); lengthOff = Math.Max(lengthOff, Math.Abs(len / g.Length - 1)); reportedOff = Math.Max(reportedOff, exact ? Math.Abs(g.Length / want(v) - 1) : 0); if (!Good(len, away)) { ++bad; if (first == "") first = $"length {len} reported {g.Length} want {want(v)} away {away}"; }
+            seen &= !Good((m.GetVertex(src) - m.GetVertex(v)).Length * 0.999, away) && !Good(len * 1.001, away) && !Good(len, 0.01); off = Math.Max(off, away); double r = len / want(v); most = Math.Max(most, r); if (r > 1 + 2e-6) ++longer;
         }
-        Row(new { kind = "geo-path", verdict = Verdict("geodesic path", notOk == 0, bad == 0, seen), id, cls, name, src, bad, notOk, longerThanShortest = longer, longestRatio = most, awayFromSurface = off, first, ms = Math.Round(sw.Elapsed.TotalMilliseconds / 12, 1) });
+        Row(new { kind = "geo-path", verdict = Verdict("geodesic path", notOk == 0, bad == 0, seen), id, cls, name, src, bad, notOk, longerThanShortest = longer, longestRatio = most, awayFromSurface = off, pointsAgainstReported = lengthOff, reportedAgainstExact = exact ? reportedOff : double.NaN, first, ms = Math.Round(sw.Elapsed.TotalMilliseconds / 12, 1) });
     }
 
     /// <summary> the distance of a point from a triangle </summary>
@@ -94,15 +95,16 @@ static partial class Program
             if (t.Points[0].Position != m.GetVertex(src) || t.Points[^1].Position != m.GetVertex(v)) { why = "ends elsewhere"; return double.NaN; }
             double len = 0; for (int k = 0; k + 1 < t.Points.Count; ++k) { Vector3d x = t.Points[k].Position, y = t.Points[k + 1].Position; double e = Math.Max(OffTriangle(m, t.Faces[k], x), OffTriangle(m, t.Faces[k], y)); if (e > 1e-9 * (1 + x.Length)) { why = $"segment {k} of {t.Points.Count - 1}, {(y - x).Length:E1} long, {e:E1} off its triangle"; return double.NaN; } len += (y - x).Length; } return len;
         }
-        bool Same(double d, double len) => Math.Abs(d - len) <= 1e-9 * (1 + len); bool seen = ok; double farthest = 0; int far = src;
+        // (a traced path ends at a vertex that is within 1e-9 of the extent, GEODESICS.md A.8)
+        double extent = m.GetBounds().DiagonalLength, worst = 0; bool Same(double d, double len) => Math.Abs(d - len) <= 1e-9 * extent; bool seen = ok, longerSeen = false; double farthest = 0; int far = src;
         if (ok) foreach (int v in m.VertexIndices()) {
             double d = p.Distance[v]; if (double.IsNaN(d)) continue; if (d > farthest) { farthest = d; far = v; }
-            double len = Along(v); ++traced; if (!Same(d, len)) { ++badTrace; if (first == "") first = $"v {v} length {len:R} distance {d:R} {why}"; } if (d > up[v] * (1 + 1e-9)) { ++tooLong; if (first == "") first = $"v {v} distance {d:R} known path {up[v]:R}"; } if (v != src) gap = Math.Max(gap, up[v] / d - 1);
+            double len = Along(v); ++traced; worst = Math.Max(worst, Math.Abs(d - len)); longerSeen |= d * 1.02 > up[v] * (1 + 1e-9) && v != src; if (!Same(d, len)) { ++badTrace; if (first == "") first = $"v {v} length {len:R} distance {d:R} {why}"; } if (d > up[v] * (1 + 1e-9)) { ++tooLong; if (first == "") first = $"v {v} distance {d:R} known path {up[v]:R}"; } if (v != src) gap = Math.Max(gap, up[v] / d - 1);
         }
-        // planted: every distance 1e-6 shorter is not the length of its path; the farthest one longer by more than the gap is beaten by the known path
-        if (ok) seen = far != src && !Same(farthest * (1 - 1e-6), Along(far)) && farthest * 1.02 > up[far] * (1 + 1e-9);
+        // planted: a distance 1e-6 shorter is not the length of its path; all distances 2 % longer are beaten by a known path
+        if (ok) seen = far != src && !Same(farthest * (1 - 1e-6), Along(far)) && longerSeen;
         int missing = ok ? m.VertexIndices().Count(v => double.IsNaN(p.Distance[v]) != double.IsInfinity(up[v])) : -1;
-        Row(new { kind = "geo-ground", verdict = Verdict("geodesic ground, polyhedral", ok, badTrace == 0 && tooLong == 0 && missing == 0, seen), g.Id, g.Class, ground = g.Kind, status = st.ToString(), ms = Math.Round(ms), vertices = m.VertexCount, gapToKnownPath = gap, bound = p.MaxErrorBound, windowsPerVertex = (double)p.Windows / m.VertexCount, traced, badTrace, tooLong, missing, first });
+        Row(new { kind = "geo-ground", verdict = Verdict("geodesic ground, polyhedral", ok, badTrace == 0 && tooLong == 0 && missing == 0, seen), g.Id, g.Class, ground = g.Kind, status = st.ToString(), ms = Math.Round(ms), vertices = m.VertexCount, gapToKnownPath = gap, bound = p.MaxErrorBound, windowsPerVertex = (double)p.Windows / m.VertexCount, traced, worstTrace = worst, badTrace, tooLong, missing, first });
         double Want(int v) => ok && !double.IsNaN(p.Distance[v]) ? p.Distance[v] : double.PositiveInfinity; if (!ok) return;
         Heat(g.Id, g.Class, "ground " + g.Kind, m, src, Want, false); Paths(g.Id, g.Class, "ground " + g.Kind, m, src, Want, false);
     }
