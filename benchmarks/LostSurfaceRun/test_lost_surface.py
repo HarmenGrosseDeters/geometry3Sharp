@@ -4,7 +4,7 @@ import lost_surface as ls
 
 
 def arm(**k):
-    a = {"ms": 1, "apply": True, "path": "Solidify", "marked": False, "share": 0, "vis_lost": 0.0, "invented": 0.0, "agree": 1.0, "parts": 1, "parts_lost": 0}
+    a = {"ms": 1, "apply": True, "path": "Solidify", "marked": False, "share": 0, "vis_lost": 0.0, "vis_lost_out": 0.0, "invented": 0.0, "agree": 1.0, "parts": 1, "parts_lost": 0}
     a.update(k)
     return a
 
@@ -17,7 +17,8 @@ def row(case="a", which="web", closed=True, decided=1.0, **arms):
 
 def canaries():
     return [row("canary-wall", "canary", **{"def": arm(path="PassThrough"), "grid": arm(marked=True, parts_lost=1)}),
-            row("canary-soup", "canary", closed=False, **{"def": arm(vis_lost=0.06)})]
+            row("canary-soup", "canary", closed=False, **{"def": arm(vis_lost=0.06)}),
+            row("canary-tube", "canary", **{"def": arm(marked=True, share=0.507, vis_lost=0.4, vis_lost_out=0.4)})]
 
 
 class Tests(unittest.TestCase):
@@ -38,7 +39,8 @@ class Tests(unittest.TestCase):
     def test_canaries(self):
         self.assertTrue(ls.canaries_ok(canaries()))
         self.assertFalse(ls.canaries_ok(canaries()[:1]))
-        for i, a, k, v in ((0, "grid", "marked", False), (0, "def", "marked", True), (1, "def", "marked", True), (1, "def", "vis_lost", 0)):
+        for i, a, k, v in ((0, "grid", "marked", False), (0, "def", "marked", True), (1, "def", "marked", True), (1, "def", "vis_lost", 0),
+                           (1, "def", "vis_lost_out", 0.03), (2, "def", "marked", False), (2, "def", "share", 0.2), (2, "def", "vis_lost_out", 0)):
             c = canaries()
             c[i][a][k] = v
             self.assertFalse(ls.canaries_ok(c))
@@ -50,17 +52,31 @@ class Tests(unittest.TestCase):
             p = os.path.join(d, "c.jsonl")
             ls.plan(p, "web", 4, 1201, 0, 1, 2)
             cases = [json.loads(l) for l in open(p)]
-            self.assertEqual([c["set"] for c in cases], ["canary", "canary", "web", "web"])
+            self.assertEqual([c["set"] for c in cases], ["canary"] * 3 + ["web", "web"])
             ls.plan(p, "thingi", 3, 1, 200000, 0, 1)
-            self.assertEqual(len(open(p).readlines()), 5)
+            self.assertEqual(len(open(p).readlines()), 6)
             ls.plan(p, "both", 3, 1201, 200000, 0, 1)
             cases = [json.loads(l) for l in open(p)]
-            self.assertEqual([c["set"] for c in cases], ["canary", "canary"] + ["thingi", "web"] * 3)
-            self.assertEqual([c["id"] for c in cases[:2]], ls.CANARIES)
+            self.assertEqual([c["set"] for c in cases], ["canary"] * 3 + ["thingi", "web"] * 3)
+            self.assertEqual([c["id"] for c in cases[:3]], ls.CANARIES)
             with open(p, "w") as f:
                 for r in canaries() + [row(), row("b", **{"def": arm(vis_lost=0.2, marked=True)}), {"case": "c", "id": "c", "n": 2, "set": "web", "verdict": "timeout"}]:
                     f.write(json.dumps(r) + "\n")
             self.assertTrue(ls.summary([p]))
+
+    def test_losses_not_marked(self):
+        rows = [row("quiet", **{"def": arm(vis_lost=0.2, vis_lost_out=0.2)}), row("told", **{"def": arm(vis_lost_out=0.2, marked=True)}), row("covered", **{"def": arm(vis_lost=0.2)}),
+                row("part", **{"def": arm(parts_lost=1)}), row("near", **{"def": arm(vis_lost_out=0.015)}), row("refused", **{"def": arm(apply=False, vis_lost_out=0.2)})]
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "r.jsonl")
+            with open(p, "w") as f:
+                f.writelines(json.dumps(r) + "\n" for r in canaries() + rows)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                ls.summary([p])
+        self.assertIn("lost surface or a part: 3, not marked: 2", out.getvalue())
+        self.assertEqual([l.split()[3] for l in out.getvalue().splitlines() if l.startswith("- not marked")], ["quiet", "part", "near"])
+        self.assertIn("surface gone: 1, not marked: 1", out.getvalue())
 
     def test_first_60_in_the_order_of_the_list(self):
         rows = [row(f"m{n}", **{"def": arm(marked=n >= 60)}) for n in range(70)]

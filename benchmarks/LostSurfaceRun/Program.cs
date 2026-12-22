@@ -2,10 +2,12 @@
 //   LostSurfaceRun <mesh>       one JSON line: shares, counts and times only (no geometry)
 //   LostSurfaceRun canary-wall  a unit box with a thin plate above it, grid resolution 48 (expected values: README.md)
 //   LostSurfaceRun canary-soup  a sphere as loose triangles, a fifth of them missing, grid resolution 48
+//   LostSurfaceRun canary-tube  two boxes, the upper one inside out, joined by a square tube (#3413): half of the surface is lost
 // Arms: "def" the default repair, "grid" the solidify alone at its default resolution. Both with MarkLostSurface.
 // The judge does not use the mark or the rule: agree = agreement of result and file at 100000 random points where the file's winding number is within 0.15 of a
 // whole number (decided = share of those points; the file is reversed as a whole if its volume is negative); parts_lost = closed parts of the file of which the result keeps less
 // than half of the solid inside; vis_lost = share of the visible surface (20000 points, 200 directions) farther than 0.1 % of the diagonal from the result;
+// vis_lost_out = the part of vis_lost that lies outside the result's solid (surface that is gone, not covered by a result that bulges over it);
 // invented = share of the result's surface farther than 1 % of the diagonal from the file's
 using System;
 using System.Collections.Generic;
@@ -25,12 +27,12 @@ static class Program
     {
         CultureInfo.DefaultThreadCurrentCulture = CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
         if (args.Length != 1) {
-            Console.Error.WriteLine("usage: LostSurfaceRun <mesh>|canary-wall|canary-soup");
+            Console.Error.WriteLine("usage: LostSurfaceRun <mesh>|canary-wall|canary-soup|canary-tube");
             return 1;
         }
         var row = new Dictionary<string, object>();
         try {
-            DMesh3 mesh = args[0] == "canary-wall" ? Wall() : args[0] == "canary-soup" ? Soup() : Load(args[0]);
+            DMesh3 mesh = args[0] == "canary-wall" ? Wall() : args[0] == "canary-soup" ? Soup() : args[0] == "canary-tube" ? Tube() : Load(args[0]);
             coarse = args[0].StartsWith("canary-");
             if (mesh == null || mesh.TriangleCount == 0) {
                 row["verdict"] = "load-failed";
@@ -103,6 +105,49 @@ static class Program
             rnd.NextDouble();
             Index3i tri = sphere.GetTriangle(t);
             m.AppendTriangle(m.AppendVertex(sphere.GetVertex(tri.a)), m.AppendVertex(sphere.GetVertex(tri.b)), m.AppendVertex(sphere.GetVertex(tri.c)));
+        }
+        return m;
+    }
+
+    // the reproducer of #3413 (388 triangles, closed, one component): flat boxes 0.05 apart, the upper one inside out, joined by a square tube through both
+    static DMesh3 Tube()
+    {
+        const int n = 4;
+        const double height = 0.25, top = 0.3;
+        var m = new DMesh3();
+        bool inward = false;
+        var ids = new Dictionary<Vector3d, int>();
+        int V(Vector3d p) { return ids.TryGetValue(p, out int i) ? i : ids[p] = m.AppendVertex(p); }
+        void Quad(Vector3d a, Vector3d b, Vector3d c, Vector3d d) {
+            int i = V(a), j = V(b), k = V(c), l = V(d);
+            m.AppendTriangle(i, inward ? k : j, inward ? j : k);
+            m.AppendTriangle(i, inward ? l : k, inward ? k : l);
+        }
+        // a grid over o, o + u, o + v (normal u x v), hole: without the cell (1, 1)
+        void Face(Vector3d o, Vector3d u, Vector3d v, bool hole) {
+            Vector3d P(int i, int j) { return o + u * ((double)i / n) + v * ((double)j / n); }
+            for (int i = 0; i < n; ++i)
+                for (int j = 0; j < n; ++j)
+                    if ((hole && i == 1 && j == 1) == false)
+                        Quad(P(i, j), P(i + 1, j), P(i + 1, j + 1), P(i, j + 1));
+        }
+        void Box(double z) {
+            Vector3d x = Vector3d.AxisX, y = Vector3d.AxisY, h = height * Vector3d.AxisZ, o = z * Vector3d.AxisZ;
+            Face(o, y, x, false);
+            Face(o + h, x, y, true);
+            Face(o, x, h, false);
+            Face(o + y, h, x, false);
+            Face(o, h, y, false);
+            Face(o + x, y, h, false);
+        }
+        Box(0);
+        inward = true;
+        Box(top);
+        inward = false;
+        var c = new Vector3d[] { new Vector3d(0.25, 0.25, height), new Vector3d(0.5, 0.25, height), new Vector3d(0.5, 0.5, height), new Vector3d(0.25, 0.5, height) };
+        for (int k = 0; k < 4; ++k) {
+            Vector3d p = c[k], q = c[(k + 1) % 4];
+            Quad(p, q, q + top * Vector3d.AxisZ, p + top * Vector3d.AxisZ);
         }
         return m;
     }
@@ -270,6 +315,12 @@ sealed class Judge
         var tree = new DMeshAABBTree3(result, true);
         tree.FastWindingNumber(Vector3d.Zero);
         r["vis_lost"] = Program.Number(ShareFarther(surface, visible, tree, 1e-3 * diagonal));
+        var gone = new bool[SurfacePoints];
+        gParallel.ForEach(Interval1i.Range(SurfacePoints), i => {
+            tree.FindNearestTriangle(surface[i], out double d2);
+            gone[i] = visible[i] && Math.Sqrt(d2) > 1e-3 * diagonal && tree.WindingNumber(surface[i]) < 0.5;     // (exact: the fast one is off near the surface)
+        });
+        r["vis_lost_out"] = Program.Number(gone.Count(b => b) / (double)visible.Count(b => b));
         r["all_lost"] = Program.Number(ShareFarther(surface, null, tree, 1e-3 * diagonal));
         r["invented"] = Program.Number(ShareFarther(Samples(result, new Random(1), out _), null, inputTree, 1e-2 * diagonal));
         var inside = new bool[VolumePoints];

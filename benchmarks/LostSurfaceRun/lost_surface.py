@@ -5,7 +5,7 @@
 #           thingi: the self-intersecting models of Thingi10K up to T triangles, in the order of thingi_fidelity.py (seed 20261211)
 #           web: demos/PrintPrep/data/web_random_order.csv from row ROW on (1-based, default 1201: no earlier test of #3248 has read those rows)
 #           both: N of each, alternating (the list of the registered check of the mark)
-#           both canaries come first in every shard
+#           the canaries come first in every shard
 #   python3 -I lost_surface.py fetch <dir> <cases.jsonl>
 #   python3 -I lost_surface.py run <cases.jsonl> <dir> <out.jsonl> [--timeout S] [--tool LostSurfaceRun.dll]     one process per case, resumes
 #   python3 -I lost_surface.py summary <file>...     rows files or logs with "row| " lines; exit code 1 if a canary is missing or wrong
@@ -18,7 +18,7 @@ tp = tf.tp
 
 WEB = "https://huggingface.co/datasets/allenai/objaverse/resolve/main/"
 WEB_LIST = os.path.join(ROOT, "demos", "PrintPrep", "data", "web_random_order.csv")
-CANARIES = ["canary-wall", "canary-soup"]
+CANARIES = ["canary-wall", "canary-soup", "canary-tube"]
 ARMS = ["def", "grid"]
 
 
@@ -124,14 +124,28 @@ def upper(k, n):
 
 
 def canaries_ok(rows):
-    """both canaries are there, and every row of them is right (a list that ran in parts has them in each part)"""
-    walls, soups = ([r for r in rows if r["set"] == "canary" and r["case"] == c] for c in CANARIES)
-    return bool(walls and soups) and all(r["verdict"] == "done" for r in walls + soups) and all(canary_pair_ok(w, s) for w in walls for s in soups)
+    """every canary is there, and every row of them is right (a list that ran in parts has them in each part)"""
+    found = [r for r in rows if r["set"] == "canary"]
+    return {r["case"] for r in found} == set(CANARIES) and all(r["verdict"] == "done" and canary_ok(r) for r in found)
 
 
-def canary_pair_ok(w, s):
-    return (w["def"]["path"] == "PassThrough" and not w["def"]["marked"] and w["grid"]["path"] == "Solidify" and w["grid"]["marked"] and w["grid"]["parts_lost"] == 1
-            and s["def"]["path"] == "Solidify" and not s["def"]["marked"] and s["def"]["vis_lost"] > 0.01)
+def canary_ok(r):
+    d, g = r["def"], r["grid"]
+    if r["case"] == "canary-wall":
+        return d["path"] == "PassThrough" and not d["marked"] and g["path"] == "Solidify" and g["marked"] and g["parts_lost"] == 1 and lost(r, "grid")
+    if r["case"] == "canary-soup":
+        return d["path"] == "Solidify" and not d["marked"] and d["vis_lost"] > 0.01 and not lost(r, "def")
+    # (#3413; whether Apply() is true is not asked: a repair that refuses the loss instead is right too)
+    return d["marked"] and 0.45 < d["share"] < 0.55 and d["vis_lost_out"] > 0.3
+
+
+LOST = 0.02     # (twice LostSurfaceMarkShare: the mark is a share of all surface at fixed samples, the judge of the visible one at random points)
+
+
+def lost(row, arm):
+    """a real loss, by the judge alone: more than 2 % of the visible surface is gone, or a closed part"""
+    a = row[arm]
+    return (a.get("vis_lost_out") or 0) > LOST or a.get("parts_lost", 0) > 0
 
 
 def summary(paths):
@@ -141,6 +155,14 @@ def summary(paths):
     # (the registered bar: false marks of the default repair among the first 60 right results in the order of the list, both sets together)
     first = [r["def"]["marked"] for r in rows if r["set"] != "canary" and r["verdict"] == "done" and judged(r, "def")][:60]
     print(f"Default repair, first {len(first)} right results: {sum(first)} marked, at most {upper(sum(first), len(first)):.1%} (95 %)")
+    # (the other half of the question: what a caller of the default repair would not be told. All successful results, judged by volume or not)
+    gone = [r for r in rows if r["set"] != "canary" and r["verdict"] == "done" and r["def"]["apply"] and lost(r, "def")]
+    print(f"Default repair, successful results that lost surface or a part: {len(gone)}, not marked: {sum(not r['def']['marked'] for r in gone)}")
+    near = [r for r in rows if r["set"] != "canary" and r["verdict"] == "done" and r["def"]["apply"] and not lost(r, "def") and (r["def"].get("vis_lost_out") or 0) > LOST / 2]
+    print(f"Between 1 % and 2 % of the visible surface gone: {len(near)}, not marked: {sum(not r['def']['marked'] for r in near)}")
+    for r in gone + near:
+        if not r["def"]["marked"]:
+            print(f"- not marked: {r['case']} ({r['set']}), share {r['def']['share']}, visible and gone {r['def']['vis_lost_out']}, parts lost {r['def']['parts_lost']}, agreement {r['def']['agree']}")
     for which in ("thingi", "web"):
         rs = [r for r in rows if r["set"] == which]
         if not rs:
