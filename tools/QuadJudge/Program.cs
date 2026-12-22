@@ -18,16 +18,17 @@ namespace QuadJudging
         static int Main(string[] args)
         {
             string mode = args.Length > 0 ? args[0] : "";
-            if (mode == "canary") return Canary();
+            if (mode == "canary") return Canary() + CoarsenCanary();
+            if (mode == "coarsen-canary") return CoarsenCanary();
             bool external = mode == "external";
-            if ((!external && mode != "default" && mode != "retries") || args.Length != (external ? 4 : 3)
+            if ((!external && mode != "default" && mode != "retries" && mode != "coarsen") || args.Length != (external ? 4 : 3)
                 || !double.TryParse(args[2], NumberStyles.Float, CultureInfo.InvariantCulture, out double rel) || !(rel > 0 && rel < 1)) {
                 Console.Error.WriteLine(Usage);
                 return 2;
             }
             var row = new Dictionary<string, object> { ["id"] = Path.GetFileNameWithoutExtension(args[1]), ["tool"] = mode, ["clean"] = false };
             try {
-                Run(mode, args, rel, row);
+                if (mode == "coarsen") Coarsen(StandardMeshReader.ReadMesh(args[1]), rel, row); else Run(mode, args, rel, row);
             } catch (Exception ex) {
                 row["q_status"] = "Exception";
                 row["q_error"] = ex.GetType().Name + ": " + ex.Message;
@@ -49,6 +50,72 @@ namespace QuadJudging
             bool ok = j.Clean && injected >= 10 && found == injected;
             Console.WriteLine("judge canary: clean " + j.Clean + ", folds found " + found + " of " + injected + ", " + (ok ? "ok" : "FAILED"));
             return ok ? 0 : 1;
+        }
+
+        /// <summary> a clean but too fine quad mesh, coarsened to the requested density and judged </summary>
+        static void Coarsen(DMesh3 mesh, double rel, Dictionary<string, object> row)
+        {
+            double edge = rel * mesh.GetBounds().DiagonalLength;
+            row["q_status"] = "NoCleanFineMesh"; row["in_tris"] = mesh.TriangleCount;
+            var wt = new MeshWallThickness(mesh) { Method = MeshWallThickness.Methods.InscribedSphere, ComputeVertices = false };
+            double adapted = 0;
+            if (wt.Compute()) {
+                var th = new List<(double T, double A)>(); double total = 0;
+                foreach (int t in mesh.TriangleIndices()) { double w = wt.TriangleThickness[t], a = mesh.GetTriArea(t); if (w > 0 && !double.IsInfinity(w)) { th.Add((w, a)); total += a; } }
+                th.Sort(); double sum = 0;
+                foreach (var x in th) { sum += x.A; if (sum >= 0.05 * total) { adapted = Math.Min(edge, Math.Max(2 * x.T, 0.01 * edge / rel)); break; } }
+            }
+            DPolyMesh fine = null; var tries = new List<string>(); row["tries"] = tries;
+            var sw = Stopwatch.StartNew();
+            foreach (string name in new[] { "ladder", "adapted", "half" }) {
+                var qr = new QuadRemesher(mesh) { TargetEdgeLength = name == "adapted" ? adapted : name == "half" ? 0.5 * edge : edge };
+                if (name == "adapted" && !(adapted > 0 && adapted < 0.97 * edge)) continue;
+                if (name == "ladder") qr.RetryFinerScales = qr.RetryAdaptedEdge = qr.RetryAlignCreases = qr.FeaturePreservingRemeshedCopy = true;
+                bool ok = qr.Compute() == QuadRemeshStatus.Success;
+                var j = new QuadJudge(); if (ok) j.Compute(mesh, qr.Result, edge);
+                tries.Add(name + " " + (ok ? qr.Result.FaceCount + " folded " + j.FoldedFaces + " h " + j.Hausdorff.ToString("0.##", CultureInfo.InvariantCulture) + (j.Clean ? " clean" : "") : "refused"));
+                if (!ok || !j.Clean) continue;
+                fine = qr.Result; row["target_faces"] = Math.Round(j.TargetFaces, 1); row["fine_at_density"] = j.AtDensity; row["fine_faces"] = fine.FaceCount; row["fine_h"] = Number(j.Hausdorff);
+                if (!j.AtDensity || name == "half") break;
+            }
+            row["t_fine_ms"] = sw.ElapsedMilliseconds;
+            if (fine == null) return;
+            Console.WriteLine(JsonSerializer.Serialize(row));
+            sw.Restart();
+            QuadCoarsen c = QuadCoarsen.Checked(mesh, fine, edge, (int)Math.Ceiling(1.0 * Convert.ToDouble(row["target_faces"])), 8, out int attempts);
+            row["attempts"] = attempts;
+            row["t_total_ms"] = sw.ElapsedMilliseconds;
+            row["collapses"] = c.Collapses; row["no_topology"] = c.RefusedTopology; row["no_shape"] = c.RefusedShape; row["no_distance"] = c.RefusedDistance; row["rings"] = c.RingsGone; row["no_turn"] = c.RefusedTurn; row["rotations"] = c.Rotations;
+            row["q_status"] = "Success";
+            Judge(mesh, c.Result(), edge, row);
+            row["judge_status"] = "Success";
+        }
+
+        /// <summary> known gains: a sphere, a box and a thin plate meshed about four times too fine must come out clean at the requested density </summary>
+        static int CoarsenCanary()
+        {
+            bool all = true; QuadCoarsen.Verbose = true;
+            DMesh3 Box(double x, double y, double z, int n) { var g = new GridBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(x, y, z)), EdgeVertices = n, NoSharedVertices = false }; return g.Generate().MakeDMesh(); }
+            foreach (var (name, m, rel) in new[] { ("sphere", new Sphere3Generator_NormalizedCube { Radius = 1, EdgeVertices = 24 }.Generate().MakeDMesh(), 0.08), ("box", Box(1, 0.8, 0.6, 12), 0.08), ("plate", Box(1, 1, 0.03, 20), 0.08) }) {
+                var row = new Dictionary<string, object> { ["id"] = name };
+                double edge = rel * m.GetBounds().DiagonalLength;
+                foreach (double fine in new[] { 0.5, 0.45, 0.4, 0.35, 0.3, 0.25 }) {
+                    var qr = new QuadRemesher(m) { TargetEdgeLength = fine * edge };
+                    if (qr.Compute() != QuadRemeshStatus.Success) continue;
+                    var j = new QuadJudge(); j.Compute(m, qr.Result, edge);
+                    if (!j.Clean) continue;
+                    var sw = Stopwatch.StartNew(); QuadCoarsen c = QuadCoarsen.Checked(m, qr.Result, edge, (int)Math.Ceiling(j.TargetFaces), 8, out int split);
+                    var k = new QuadJudge(); k.Compute(m, c.Result(), edge);
+                    row["fine"] = fine; row["faces"] = qr.Result.FaceCount + " > (attempts " + split + ") " + c.FaceCount + " of " + Math.Round(j.TargetFaces); row["clean"] = k.Clean; row["at_density"] = k.AtDensity; row["folded"] = k.FoldedFaces + " c" + k.CrossedFaces + " a" + k.AgainstInput + " l" + k.LayeredTriangles + " deg" + k.DegenerateFaces; row["h"] = Number(k.Hausdorff); row["fine_h"] = Number(j.Hausdorff);
+                    row["refused"] = c.RefusedTopology + " " + c.RefusedShape + " " + c.RefusedDistance + " " + c.RefusedTurn + " rings " + c.RingsGone; row["ms"] = sw.ElapsedMilliseconds; row["irregular"] = k.Metrics?.IrregularVertices;
+                    break;
+                }
+                bool good = row.TryGetValue("clean", out object cl) && (bool)cl && (bool)row["at_density"];
+                all &= good;
+                Console.WriteLine(JsonSerializer.Serialize(row));
+            }
+            Console.WriteLine("coarsen canary " + (all ? "ok" : "FAILED"));
+            return all ? 0 : 1;
         }
 
         static void Run(string mode, string[] args, double rel, Dictionary<string, object> row)
