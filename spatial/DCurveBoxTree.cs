@@ -55,6 +55,25 @@ namespace g3
 
 
 
+        // Pruning must not be stricter than the segment test: a query that touches the curve (distance equals the limit,
+        // eg 0 at a vertex) can miss the flat or thin box by rounding, so the box tests get the rounding error of their terms.
+        static double rounding_slack(Vector3d query, ref Box3d box)
+        {
+            return 64 * MathUtil.Epsilon * (query.Abs.MaxAbs + box.Center.Abs.MaxAbs + box.Extent.MaxAbs);
+        }
+
+        static bool may_hit(ref Ray3d ray, ref Box3d box, double radius)
+        {
+            return IntrRay3Box3.Intersects(ref ray, ref box, radius + rounding_slack(ray.Origin, ref box));
+        }
+
+        static bool may_hold(ref Vector3d pt, ref Box3d box, double max_dist_sqr)
+        {
+            double reach = Math.Sqrt(max_dist_sqr) + rounding_slack(pt, ref box);
+            return box.DistanceSquared(pt) <= reach * reach;
+        }
+
+
         public double SquaredDistance(Vector3d pt, out int iNearSeg, out double fNearSegT, double max_dist = double.MaxValue)
         {
             int iRoot = boxes.Length - 1;
@@ -106,15 +125,13 @@ namespace g3
             int prev_count = layer_counts[prev_layer];
             int prev_start = iLayerStart - prev_count;
             int prev_a = prev_start + 2 * bi;
-            double dist = boxes[prev_a].DistanceSquared(pt);
-            if (dist <= min_dist) {
+            if (may_hold(ref pt, ref boxes[prev_a], min_dist)) {
                 find_min_distance(ref pt, ref min_dist, ref min_dist_seg, ref min_dist_segt, 2 * bi, prev_start, prev_layer);
             }
             if ((2 * bi + 1) >= prev_count)
                 return;
             int prev_b = prev_a + 1;
-            double dist2 = boxes[prev_b].DistanceSquared(pt);
-            if (dist2 <= min_dist) {
+            if (may_hold(ref pt, ref boxes[prev_b], min_dist)) {
                 find_min_distance(ref pt, ref min_dist, ref min_dist_seg, ref min_dist_segt, 2 * bi + 1, prev_start, prev_layer);
             }
         }
@@ -180,14 +197,14 @@ namespace g3
             int prev_count = layer_counts[prev_layer];
             int prev_start = iLayerStart - prev_count;
             int prev_a = prev_start + 2 * bi;
-            bool intersects = IntrRay3Box3.Intersects(ref ray, ref boxes[prev_a], min_dist);
+            bool intersects = may_hit(ref ray, ref boxes[prev_a], min_dist);
             if (intersects) {
                 find_min_distance(ref ray, ref min_dist, ref min_dist_seg, ref min_dist_segt, ref min_dist_rayt, 2 * bi, prev_start, prev_layer);
             }
             if ((2 * bi + 1) >= prev_count)
                 return;
             int prev_b = prev_a + 1;
-            bool intersects2 = IntrRay3Box3.Intersects(ref ray, ref boxes[prev_b], min_dist);
+            bool intersects2 = may_hit(ref ray, ref boxes[prev_b], min_dist);
             if (intersects2) {
                 find_min_distance(ref ray, ref min_dist, ref min_dist_seg, ref min_dist_segt, ref min_dist_rayt, 2 * bi + 1, prev_start, prev_layer);
             }
@@ -247,14 +264,14 @@ namespace g3
             int prev_count = layer_counts[prev_layer];
             int prev_start = iLayerStart - prev_count;
             int prev_a = prev_start + 2 * bi;
-            bool intersects = IntrRay3Box3.Intersects(ref ray, ref boxes[prev_a], radius);
+            bool intersects = may_hit(ref ray, ref boxes[prev_a], radius);
             if (intersects) {
                 find_closest_ray_intersction(ref ray, radius, ref nearestSegment, ref nearest_ray_t, 2 * bi, prev_start, prev_layer);
             }
             if ((2 * bi + 1) >= prev_count)
                 return;
             int prev_b = prev_a + 1;
-            bool intersects2 = IntrRay3Box3.Intersects(ref ray, ref boxes[prev_b], radius);
+            bool intersects2 = may_hit(ref ray, ref boxes[prev_b], radius);
             if (intersects2) {
                 find_closest_ray_intersction(ref ray, radius, ref nearestSegment, ref nearest_ray_t, 2 * bi + 1, prev_start, prev_layer);
             }
