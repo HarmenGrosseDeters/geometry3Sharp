@@ -1314,6 +1314,22 @@ which was the intent of rule 4, with the right quantity. Collapse also when h <=
 
 *Without rule 4' but with P alone*, the far-translated planes (UTM-like) needed 10 to 90 times the windows. Input rounding leaves origins about 1e-13 off grid lines, and only (e) below fixes their cost.
 
+*Vertices of thin triangles emit (#3306).* The collapse by position (h <= P_c + 4 cEps) assumes that the origin's distance from the edge's ends is
+large against h: then the dropped fan is narrow. Where the origin lies within a few cEps of a vertex q itself (a triangle with a height near cEps,
+eg two vertices 1e-14 apart in a unit mesh), the fan behind q spans up to 180 degrees and nothing covers it unless q emits. A flat or convex q did
+not, and the run ended `Ok` with distances such as 2.41 instead of 1 (measured on flat grids: every gap from 1e-15 to 1e-14 had wrong sources). So
+all three vertices of a triangle with height <= DropHeight cEps (1024, about 2e-12 of the extent) over its longest edge are pseudo-sources from the
+start. An emission is a set of paths on the surface, so R is unaffected; C gains the cover around q. Meshes without such a triangle run unchanged. The emissions remove the values that were too long; values that are too short, within their bound, remain (random flat grids with
+non-integer coordinates, review of #3309). So a mesh with such a triangle whose largest bound exceeds ThinBoundLimit = 1e-4 of the extent is
+refused (`DegenerateTriangles`): every wrong value measured had a bound above 1e-2, right answers on the real models with such triangles are below
+1e-5. The bound is published as `MaxErrorBound`.
+*Bound at `WindowLimit` (#3336, #3306).* The keep test says that no later window lowers a value, not that the value is accurate: past narrow triangles it
+can carry a large `xi` or `cov` and be far too short (0.06 of the extent on bent sheets; the straight-line floor hides it only on flat ones). On every mesh a
+value is therefore kept only if `max(xi, cov)` is at most 1e-4 of the extent, or if it equals the straight line's lower bound (within 64 and 16 `cEps`),
+where it is right whatever the bound. A value below the line by more than its own bound (plus 64 `cEps`) proves that
+bound false and is not kept either. Complete runs are not filtered (except on thin meshes, #3306). The extra emissions on thin meshes need windows, so some
+runs that were `Ok` end `WindowLimit` at the same budget.
+
 *(d) Vertex pins (rule 2, addition).* At a clip end pinned at a vertex p, rule 2 (c)'s angle term `4 cEps / R` is dropped when the wedge it covers is covered otherwise. The pinned ends are:
 - an end snapped to the split vertex;
 - the end at 0 or L of an emission window, whose origin is the third vertex of the face behind the edge, so its end rays are the face's edges.
@@ -1564,6 +1580,10 @@ overshoot.
   sliver families, and `WindowLimit` on one of them: near-tied rejected candidates with a large xi raise the bound though they do not cover. #2244
   holds the measurements and the idea of a tighter cover test.
 
+**Straight-line floor (#3320).** No path is shorter than the straight line from a point to the nearest source, so a reported value more than 64 cEps
+below that line (a window value next to slivers, within its xi) is raised to it: vertices in complete runs and at `WindowLimit`, and face points of
+`TracePath`. Where the line is beyond `MaxDistance` no value is reported. Up to 64 sources (the chord rule's limit). Smaller shortfalls stay.
+
 ### A.8 Exact paths: `TracePath` (2026-11-19, issue #1; for review)
 
 **Claim.** From the run of A.7 the shortest path from the nearest source to a vertex, or to a point in a triangle, is a polyline on the surface whose
@@ -1601,6 +1621,12 @@ The distance of a point is therefore `min` of enclosure-free values: it carries 
 jittered plane, pyramid, dome, ridge, saddle, terrain, cube, sphere, tube, L-shape, sliver, two sources; every vertex and about 1/3 of the triangles with random points), and
 at the 101, 201 and 317 vertices a side of the benchmark (terrain, plane, saddle; about 2000 vertices each) 1.1e-15 to 2.5e-15 on terrain and saddle, 3.9e-15, 5.9e-15 and 6.0e-15 on the plane (paths of 143 to 469
 points: the error grows with the number of crossings, about 1e-17 per crossing). The class docs state 1e-14 relative as a measurement, not a bound (windows merge within 1e-12 extent, A.7; the leg keeps the stored image); the tests at 15 to 31 vertices enforce the tolerance of the distances (5e-15 relative + 5e-16 extent), one test at 101 enforces 1e-14.
+**Narrow triangles (2026-12-22).** A triangle of width w turns the unfolded source image by about eps / w (5e-9 of the extent at w = 1e-7), far
+above the corner tolerance, so the leg walked past its source and continued elsewhere: `Ok` with a path up to 3.2 too long (random grids with
+narrow rows and columns: 23 of 12,110 paths). Now (a) the leg ends at its own origin vertex within 1e-7 of the extent when that vertex is the
+third corner, and (b) a finished path whose length differs from the distance by more than 1e-6 of the extent is `TraceFailed`. Same sweep: none
+wrong, `TraceFailed` 262 -> 72.
+
 **Limits, measured (review 2026-11-19).** All of it assumes that no edge of the mesh is much shorter than 1e-7 of the extent. A grid of 9 x 9 with two columns a gap g apart (plane and a terrain): g = 1e-6, 1e-7, 1e-8: every vertex traced, deviation <= 4.7e-16
 (one of 99 plane vertices TraceFailed at 1e-8); g = 1e-9 and 1e-10: deviations of 4e-10 to 1e-9 relative (the distance itself is that wide: merges at 1e-12 extent, the margins), no TraceFailed. A strip of aspect 1e8 leaves unreached vertices (the class remarks) and some reached ones
 give TraceFailed, never a wrong Ok in the test. The tolerance for 'at a vertex' in the leg is the smaller of 1e-9 extent and a millionth of the smallest edge of the triangle being crossed; the point where the ray crosses back over the edge of the vertex it starts at is not snapped by a distance

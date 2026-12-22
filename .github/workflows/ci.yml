@@ -8,7 +8,7 @@ on:
   # The merge gate is the commit status `full-ci` (job full-ci-status): green only from a full run on the PR's head.
   # Master (owner 2026-11-23): no run per merge. A run every 2 hours (schedule) tests master's head if anything the library tests
   # read changed since the last tested head (tools/master_batch.py); a red batch is narrowed down with tools/master_bisect.py.
-  # Tags and workflow_dispatch run the full matrix as before. CI audit 2026-12-08 (docs/qa/ci-and-gates.md 2.19): the jobs isolated and
+  # Tags and workflow_dispatch run the full matrix as before, except a dispatch with `batch`, which decides like the schedule. CI audit 2026-12-08 (docs/qa/ci-and-gates.md 2.19): the jobs isolated and
   # time-rule (the 5 s / 10 s rule judged alone) run on master batches, workflow_dispatch and tags only, not on a PR; the steps that had no
   # failure in 30 days run on a PR only when their area changed (tools/ci_scope.py path_gates); new-tests-on-base runs on a PR with the label
   # `bugfix`; the tier rule is a step of the leg `linux`. The jobs net11 (the suite on .NET 11, #2261) and the net48 shards b and c run on master,
@@ -24,13 +24,21 @@ on:
   # requires a failing test; `bugfix` without `full-ci` is like any other label: the later `full-ci` event runs the full stage with it);
   # any other label starts a run in a group of its own whose jobs are all skipped, so it cancels
   # nothing and posts no status (the gate is the status full-ci, not the job checks). No unlabeled: removing a label starts nothing.
+  # closed (owner 2026-12-22): all jobs are skipped; the run only cancels, through the group, what is still running for the PR.
   # The Markdown in the paths is what the tests or the tier rule read (tools/ci_scope.py CI_MARKDOWN, kept equal by its tests).
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, labeled]
+    types: [opened, synchronize, reopened, ready_for_review, labeled, closed]
     paths: ['**', '!**/*.md', 'docs/OPERATIONS.md', 'docs/ROBUSTNESS_SWEEP.md', 'docs/design/EXACT_FALLBACK_MONOMIALS.md', 'docs/design/FIXED_WIDTH_EXACT_POINTS.md', 'docs/design/DETERMINISM_PROOF.md', 'docs/design/INDIRECT_PREDICATES.md', 'docs/design/BISECTOR_PREDICATES.md', 'docs/design/MESHING2D_GOLDEN_FORMAT.md', 'docs/design/MESHING2D_CATALOGUE.md', 'docs/guides/**']
   schedule:
     - cron: '41 */2 * * *'     # every 2 hours: the batched master run (skipped when there is nothing new to test)
+  # `batch` (owner 2026-12-22, GitHub drops most scheduled runs): a dispatch that behaves like the scheduled run, ie it tests
+  # master only if there is something new (tools/master_batch.py). A scheduled task starts it every 3 hours.
   workflow_dispatch:
+    inputs:
+      batch:
+        description: 'Batched master run: skip when the head (or everything the tests read) was already tested'
+        type: boolean
+        default: false
 
 # A new push to the same PR (or branch) cancels the run under way. Master and manual runs are never cancelled: they queue (GitHub
 # keeps the run under way and the newest pending one). A run that the gate of the job scope skips (an event of a draft) has its
@@ -55,9 +63,9 @@ jobs:
   # Every other job needs scope, so a skipped scope skips all of them (they report "skipped" on the draft only).
   # `full` says whether the full stage runs: on a PR the label `full-ci` (from the event: the labeled event carries the new label),
   # on a scheduled run tools/master_batch.py (skip when master's head, or everything the tests read, was already tested), on tags
-  # and workflow_dispatch always. `quick` runs on a PR exactly when the full stage does not (the full stage covers it).
+  # and workflow_dispatch always (a `batch` dispatch decides like the scheduled run). `quick` runs on a PR exactly when the full stage does not (the full stage covers it).
   scope:
-    if: (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && (github.event.action != 'labeled' || github.event.label.name == 'full-ci' || (github.event.label.name == 'bugfix' && contains(github.event.pull_request.labels.*.name, 'full-ci')))
+    if: (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && (github.event.action != 'labeled' || github.event.label.name == 'full-ci' || (github.event.label.name == 'bugfix' && contains(github.event.pull_request.labels.*.name, 'full-ci'))) && github.event.action != 'closed'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -84,7 +92,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           # (a scheduled run diffs master's head against the last tested head, which can be many merges back)
-          fetch-depth: ${{ github.event_name == 'schedule' && '0' || '2' }}
+          fetch-depth: ${{ (github.event_name == 'schedule' || inputs.batch) && '0' || '2' }}
       - id: scope
         run: |
           if [ "${{ github.event_name }}" = pull_request ]; then
@@ -105,7 +113,10 @@ jobs:
           RUN_ID: ${{ github.run_id }}
           HEAD_SHA: ${{ github.sha }}
           BRANCH: ${{ github.ref_name }}
+          BATCH: ${{ inputs.batch }}
         run: |
+          # a batch dispatch decides like the scheduled run
+          if [ "$EVENT" = workflow_dispatch ] && [ "$BATCH" = true ]; then EVENT=schedule; fi
           case "$EVENT" in
             pull_request)
               # (owner 2026-12-21) a push does not restart the full matrix: it removes the label, and setting it again (a `labeled`
@@ -288,7 +299,7 @@ jobs:
         run: >
           dotnet run --project tests/PackageSmokeTest -c Release
           -p:G3PackageVersion=1.0.0-ci.${{ github.run_number }} -p:G3PackageSource=${{ github.workspace }}/artifacts
-          -- artifacts/geometry3Sharp.1.0.0-ci.${{ github.run_number }}.nupkg
+          -- artifacts/geometry3Sharp.Robust.1.0.0-ci.${{ github.run_number }}.nupkg
       - name: Clipper2 package smoke test
         if: matrix.shard == 'a' && (github.event_name != 'pull_request' || needs.scope.outputs.clipper2 == 'true')
         run: >
@@ -777,7 +788,7 @@ jobs:
   full-ci-status:
     needs: [scope, linux, linux-tools, isolated, time-rule, netstandard, windows-net10, new-tests-on-base, determinism]
     # (!cancelled(): a run that a newer one cancelled posts nothing; the newer one posts for its head)
-    if: ${{ !cancelled() && needs.scope.result == 'success' && ((github.event_name == 'pull_request' && github.event.pull_request.draft == false) || github.event_name == 'workflow_dispatch') }}
+    if: ${{ !cancelled() && needs.scope.result == 'success' && ((github.event_name == 'pull_request' && github.event.pull_request.draft == false) || (github.event_name == 'workflow_dispatch' && !inputs.batch)) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

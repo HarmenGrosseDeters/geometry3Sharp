@@ -45,7 +45,7 @@ class CiWorkflow(unittest.TestCase):
         # labeled starts the full stage (label full-ci, owner 2026-11-23); a labeled run of a ready PR is a complete run (scope runs,
         # so no job is skipped that ran before on the same head, except quick, which the full stage covers). No unlabeled: a run
         # without the label on a head that had a full run would replace its real checks by skipped ones
-        self.assertRegex(self.text, r"pull_request:\n    types: \[opened, synchronize, reopened, ready_for_review, labeled\]\n")
+        self.assertRegex(self.text, r"pull_request:\n    types: \[opened, synchronize, reopened, ready_for_review, labeled, closed\]\n")
         self.assertNotIn("unlabeled", re.search(r"pull_request:\n    types: (.*)\n", self.text).group(1))
         names = re.findall(r"\n  ([a-z0-9-]+):\n(?:    [^\n]*\n|\s*#[^\n]*\n)*?    (?:runs-on|name|needs|if):", self.text.split("\njobs:\n")[1])
         self.assertGreaterEqual(len(set(names)), 5)
@@ -84,6 +84,13 @@ class CiWorkflow(unittest.TestCase):
         self.assertFalse(self.gate("pull_request", action="labeled", label="bugfix"))
         for other in ("gate-change", "documentation"):
             self.assertFalse(self.gate("pull_request", action="labeled", label=other), other)
+
+    def test_closing_a_pr_cancels_its_run_and_runs_nothing(self):
+        # the closed event shares the PR's group, where a PR run cancels the one under way; scope (and so every job) is skipped
+        self.assertFalse(self.gate("pull_request", action="closed", labels=["full-ci"]))
+        group = re.search(r"\n  group: (.*)\n", self.text).group(1)
+        self.assertNotIn("closed", group)
+        self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", self.text)
 
     def test_other_label_runs_do_not_cancel(self):
         # their run gets a group of its own (with its run id), so it cannot cancel the full matrix under way
@@ -427,7 +434,7 @@ class TwoStageWorkflow(unittest.TestCase):
         self.assertIn('--filter "$(cat filter.txt)"', q)
         self.assertIn("timeout-minutes: 20", h)
 
-    def run_full_step(self, action, label="true", gh_exit=0):
+    def run_full_step(self, action, label="true", gh_exit=0, event="pull_request", batch=""):
         """runs the bash of the step `full` with a stub `gh`; returns (value of the output full, the gh calls)"""
         block = self.job("scope").split("- id: full")[1].split("        run: |\n")[1].split("\n      # (review of #1469")[0]
         script = "\n".join(line[10:] for line in block.split("\n"))
@@ -436,7 +443,10 @@ class TwoStageWorkflow(unittest.TestCase):
             with open(os.path.join(d, "gh"), "w", encoding="utf-8") as f:
                 f.write('#!/bin/sh\necho "$@" >> "%s"\nexit %d\n' % (calls, gh_exit))
             os.chmod(os.path.join(d, "gh"), 0o755)
-            env = dict(os.environ, PATH=d + os.pathsep + os.environ["PATH"], EVENT="pull_request", ACTION=action, FULL_LABEL=label,
+            with open(os.path.join(d, "python3"), "w", encoding="utf-8") as f:     # the batch decision: "nothing new"
+                f.write('#!/bin/sh\necho "full=false"\n')
+            os.chmod(os.path.join(d, "python3"), 0o755)
+            env = dict(os.environ, PATH=d + os.pathsep + os.environ["PATH"], EVENT=event, BATCH=batch, ACTION=action, FULL_LABEL=label,
                        PR="7", REPO="o/r", GITHUB_OUTPUT=out, GITHUB_STEP_SUMMARY=os.path.join(d, "summary"))
             subprocess.run(["bash", "-e", "-o", "pipefail", "-c", script], env=env, check=True, capture_output=True)
             with open(out, encoding="utf-8") as f:
@@ -454,6 +464,19 @@ class TwoStageWorkflow(unittest.TestCase):
             self.assertEqual(self.run_full_step(action), ("full=true", ""), action)
         self.assertEqual(self.run_full_step("synchronize", label="false"), ("full=false", ""))
         self.assertEqual(self.run_full_step("synchronize", gh_exit=1)[0], "full=false")     # (a fork PR: read-only token)
+
+    @unittest.skipIf(os.name == "nt", "runs the step's bash")
+    def test_a_batch_dispatch_decides_like_the_scheduled_run(self):
+        self.assertEqual(self.run_full_step("", event="schedule")[0], "full=false")
+        self.assertEqual(self.run_full_step("", event="workflow_dispatch", batch="true")[0], "full=false")
+        for batch in ("false", ""):                                  # a plain dispatch and a tag run everything
+            self.assertEqual(self.run_full_step("", event="workflow_dispatch", batch=batch)[0], "full=true", batch)
+        self.assertEqual(self.run_full_step("", event="push", batch="")[0], "full=true")
+        self.assertIn("BATCH: ${{ inputs.batch }}", self.job("scope"))
+        # like the scheduled run, a batch posts no status and checks out the history the decision diffs
+        self.assertIn("(github.event_name == 'workflow_dispatch' && !inputs.batch)", self.header("full-ci-status"))
+        self.assertIn("fetch-depth: ${{ (github.event_name == 'schedule' || inputs.batch) && '0' || '2' }}", self.job("scope"))
+        self.assertRegex(self.on, r"workflow_dispatch:\n    inputs:\n      batch:\n(        .*\n)*?        default: false")
 
     def test_the_scope_job_may_remove_the_label(self):
         self.assertIn("\n      pull-requests: write", self.header("scope"))
