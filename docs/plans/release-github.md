@@ -13,7 +13,7 @@ of the library (the tags are the five old `nuget-*` ones and a pre-release that 
 | G2b | Three ports with unclear or other terms | done with PR #3315: `MeshICP` and `MeshRepairMetrics.erfc` are written again from published mathematics, `gParallel.for_each` is removed | none |
 | G3 | Package identity | Decided by the owner (2026-12-22): package `geometry3Sharp.Robust` (assembly and namespaces unchanged), authors "Ryan Schmidt, geometry3Sharp.Robust contributors, Claude", copyright notices unchanged, no owner name. No NuGet publication before the core functions are robust; a GitHub release is not urgent either | prepared in PR #3327 |
 | G4 | Version and tag | Decided by the owner (2026-12-22): `2.0.0-beta.1`, without the beta label once the core is robust. No tag yet | version prepared in PR #3327; tag: owner |
-| G5 | Support table in the README | the README listed every class in the same tone. The owner agreed to the groups of section 2 (2026-12-22) | PR #3327; end-to-end rates pending |
+| G5 | Support table in the README | the README listed every class in the same tone. The owner agreed to the groups of section 2 (2026-12-22) | PR #3327 |
 | G6 | Release notes | `docs/UPSTREAM_CHANGES.md` covers changed behaviour; new operations and known limits need one page | this thread |
 | G7 | A green nightly run | the four runs of 2026-12-19 to 2026-12-21 all failed; the open nightly issues are both about MiteredOffset (#2363, #3194) | MiteredOffset threads; the causes of the last four are not checked here |
 | G8 | One recommended call | the README example is the exact boolean, which is right only for valid input; it should show the pipeline once E1 to E6 and S6 of the [week plan](week-2026-12-21.md) (13.2) are met | boolean thread |

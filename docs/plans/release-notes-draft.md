@@ -57,4 +57,3 @@ not on NuGet. The assembly is still `geometry3Sharp.dll` with the namespaces `g3
 ## Before publishing (not part of the notes)
 
 - Update the limits and rates against the released commit; several changes are in review.
-- The end-to-end boolean rates are being counted again; the support table marks them as pending.

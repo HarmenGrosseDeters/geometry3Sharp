@@ -31,12 +31,12 @@ On GitHub the workflow `winding-agreement-thingi.yml` (manual only, read-only to
 
 ## Results
 
-Run 48769600524 (December 2026), 300 clean and 300 self-intersecting Thingi10K models of at most 100,000 triangles, about 450,000 points per set and beta.
+Run 48769600524 (December 2026), 300 clean and 300 self-intersecting Thingi10K models of at most 100,000 triangles, 540,000 points per set and beta.
 
 | Set | Distance to the surface / diagonal | Mismatches (beta 1.5 and 2.0) | Clear mismatches |
 |---|---|---|---|
 | clean | all | 0 | 0 |
-| self-intersecting | 1e-5 and more | 0.000 to 0.024 % per class and decade, except 1 point of 349 (0.29 %) | 0 |
+| self-intersecting | 1e-5 and more | 0.000 to 0.029 % per class and decade, except 1 point of 349 (0.29 %) | 0 |
 | self-intersecting | `near` points below 1e-5 | 0.49 % and 0.47 % | 29 points in 8 models at each beta; worst: exact -0.11, fast 0.89 |
 
 On the clean set the exact number is also much faster on these queries (1.2 s against 60 s for both betas together).
