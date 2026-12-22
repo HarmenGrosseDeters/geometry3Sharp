@@ -196,6 +196,36 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // four points on a diagonal of the underside and four slivers between them, of which the middle one has only slivers
+        // as neighbours: it goes after them, so the removal spreads from the larger faces over more than one pass
+        [Theory]
+        [InlineData(0, false)]
+        [InlineData(2e-12, false)]
+        [InlineData(0, true)]
+        [InlineData(2e-12, true)]
+        public void SliverChainInTheUnderside_AllGoes(double off, bool middleLast)
+        {
+            DMesh3 mesh = OverhangPrism(Similarity.Identity);
+            Assert.Equal(MeshResult.Ok, mesh.RemoveTriangle(mesh.FindTriangle(2, 9, 3), false));
+            var side = new Vector3d(-1, 1, 0).Normalized;
+            int[] m = new int[4];
+            for (int i = 0; i < 4; ++i)
+                m[i] = mesh.AppendVertex(Vector3d.Lerp(mesh.GetVertex(2), mesh.GetVertex(9), 0.2 * (i + 1)) + off * (i == 1 || i == 2 ? 2 : 1) * side);
+            var slivers = new List<Index3i> { new Index3i(2, m[1], m[0]), new Index3i(m[1], m[3], m[2]), new Index3i(2, 9, m[3]) };
+            slivers.Insert(middleLast ? 3 : 0, new Index3i(2, m[3], m[1]));      // the order of the ids, which the passes follow
+            slivers.AddRange(new[] { new Index3i(2, m[0], 3), new Index3i(m[0], m[1], 3), new Index3i(m[1], m[2], 3),
+                new Index3i(m[2], m[3], 3), new Index3i(m[3], 9, 3) });
+            foreach (Index3i t in slivers)
+                Assert.True(mesh.AppendTriangle(t.a, t.b, t.c) >= 0);
+            Assert.True(mesh.IsClosed());
+            var cut = new MeshPlaneCut(mesh, new Vector3d(0, 0, 1), Vector3d.AxisZ);
+            Assert.True(cut.Cut());
+            Assert.Single(cut.CutLoops);
+            Assert.True(cut.FillHoles());
+            Assert.True(mesh.IsClosed());
+            Assert.InRange(Volume(mesh), 1 - 1e-6, 1 + 1e-6);
+        }
+
         [Fact]
         public void InsideOutMesh_IsClosedAfterFill()
         {
