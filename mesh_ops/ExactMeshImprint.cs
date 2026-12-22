@@ -116,7 +116,7 @@ namespace g3
         public bool HasCracks { get { return Counts.TryGetValue("unsplit_degenerate_points", out long n) && n > 0; } }
         /// <summary> the repair run by SafeRounding, or null </summary>
         public MeshRoundingRepair Rounding;
-        /// <summary> SafeRounding ran and its result has no new self-intersection or degenerate triangle (and no contact made by the rounding) </summary>
+        /// <summary> SafeRounding ran and its result has no new self-intersection or degenerate triangle, no contact made by the rounding and no sheets crossed in a contact edge </summary>
         public bool RoundingClean { get { return Rounding != null && Rounding.IsClean; } }
         /// <summary>
         /// with ComputeExactVertices: per vertex id of Result its exact coordinates, taken before the repair (a vertex that the repair removes keeps its entry).
@@ -514,8 +514,8 @@ namespace g3
             Counts["curve_edges"] = edges.Count;
             if (StrictRounding && Rounding.IsClean == false)
                 return fail(ImprintStatus.RoundingNotClean, string.Format(System.Globalization.CultureInfo.InvariantCulture,
-                    "rounding not clean within the bound {0:G3}: {1} intersecting pairs, {2} degenerate triangles, {3} contacts made by the rounding left",
-                    Rounding.MaxLength, Rounding.RemainingIntersections, Rounding.RemainingDegenerate, Rounding.RemainingFalseContacts));
+                    "rounding not clean within the bound {0:G3}: {1} intersecting pairs, {2} degenerate triangles, {3} contacts made by the rounding, {4} crossed contact edges left",
+                    Rounding.MaxLength, Rounding.RemainingIntersections, Rounding.RemainingDegenerate, Rounding.RemainingFalseContacts, Rounding.RemainingCrossedContacts));
             rederive_sources(before, beforeSource);
             return true;
         }

@@ -450,14 +450,16 @@ namespace g3
         /// the two parts of the text of a strict rounding that is not clean (ExactMeshBoolean, RoundingNotClean) that depend on what blocked it
         /// (#1805). head: where nothing but removed components that their coordinates resolve (RemovedResolvable) blocks the rounding, it names
         /// the first of them (reason, triangles, thickness, the centre of its box), else empty. at: ", eg at x y z" where RemainingDefectAt is
-        /// located (RemainingDefectLocated), else empty (no location is claimed)
+        /// located (RemainingDefectLocated), else empty (no location is claimed), after the number of crossed contact edges where some are left
         /// </summary>
         internal void DescribeBlocker(out string head, out string at)
         {
             var inv = System.Globalization.CultureInfo.InvariantCulture;
             head = "";
             at = RemainingDefectLocated ? string.Format(inv, ", eg at {0:R} {1:R} {2:R}", new object[] { RemainingDefectAt.x, RemainingDefectAt.y, RemainingDefectAt.z }) : "";
-            if (RemovedResolvable == 0 || RemainingIntersections != 0 || RemainingDegenerate != 0 || RemainingFalseContacts != 0
+            if (RemainingCrossedContacts > 0)
+                at = string.Format(inv, ", {0} edges where the solid touches itself with the sheets crossed{1}", RemainingCrossedContacts, at);
+            if (RemovedResolvable == 0 || RemainingIntersections != 0 || RemainingDegenerate != 0 || RemainingFalseContacts != 0 || RemainingCrossedContacts != 0
                 || ScaleDisparity != 0 || ScaleNotFinite || OutsideRange)
                 return;
             foreach (RemovedComponentInfo info in RemovedComponentInfos) {
@@ -485,7 +487,7 @@ namespace g3
         internal bool OnlyResiduesBlock(double maxThickness, int acceptedDegenerate, out double volume)
         {
             volume = 0;
-            if ((RemovedResolvable == 0 && acceptedDegenerate == 0) || RemainingIntersections != 0 || RemainingDegenerate != acceptedDegenerate || RemainingFalseContacts != 0
+            if ((RemovedResolvable == 0 && acceptedDegenerate == 0) || RemainingIntersections != 0 || RemainingDegenerate != acceptedDegenerate || RemainingFalseContacts != 0 || RemainingCrossedContacts != 0
                 || ScaleDisparity != 0 || ScaleNotFinite || OutsideRange)
                 return false;
             foreach (RemovedComponentInfo info in RemovedComponentInfos) {
@@ -762,11 +764,12 @@ namespace g3
         /// </summary>
         public bool OutsideRange;
         /// <summary>
-        /// no self-intersections, no degenerate triangles and no contacts made by the rounding remain, no component was
+        /// no self-intersections (also none in an edge where the solid touches itself, RemainingCrossedContacts), no degenerate triangles and no
+        /// contacts made by the rounding remain, no component was
         /// kept for ScaleDisparity, the scale is finite (ScaleNotFinite), the coordinates are in the supported range (OutsideRange)
         /// and no component was removed that its coordinates resolve (RemovedResolvable, #1216)
         /// </summary>
-        public bool IsClean { get { return RemainingIntersections == 0 && RemainingDegenerate == 0 && RemainingFalseContacts == 0 && ScaleDisparity == 0 && ScaleNotFinite == false && OutsideRange == false && RemovedResolvable == 0; } }
+        public bool IsClean { get { return RemainingIntersections == 0 && RemainingDegenerate == 0 && RemainingFalseContacts == 0 && RemainingCrossedContacts == 0 && ScaleDisparity == 0 && ScaleNotFinite == false && OutsideRange == false && RemovedResolvable == 0; } }
 
         public MeshRoundingRepair(DMesh3 mesh)
         {
@@ -1502,9 +1505,10 @@ namespace g3
             if (NoMeasuredDriftOnThisThread == false && MaxPasses > 0 && SearchWithoutPasses == false)
                 measured_stage(ref pairs, ref bad);
             keepSnapshot = false;
-            // edges where the solid touches itself with the sheets crossed in the edge: only in a result that is clean otherwise
-            if (PointIdF != null && atPosition != null && pairs.Count == 0 && bad.Count == 0 && false_contacts().Count == 0)
-                contact_order_stage();
+            // edges where the solid touches itself with the sheets crossed in the edge: repaired in a result that is clean otherwise, only counted
+            // where degenerate triangles are left (a caller can accept those, OnlyResiduesBlock)
+            if (PointIdF != null && atPosition != null && pairs.Count == 0 && false_contacts().Count == 0)
+                contact_order_stage(bad.Count == 0);
             // (a measurement never asked for: dropped with its copy; with CheckOnThisThread taken now and compared)
             if (check)
                 measure_now();
@@ -1521,6 +1525,9 @@ namespace g3
                 RemainingDefectLocated = true;
             } else if (RemainingFalseContacts > 0) {
                 RemainingDefectAt = Mesh.GetVertex(contactsLeft[0][0]);
+                RemainingDefectLocated = true;
+            } else if (RemainingCrossedContacts > 0) {
+                RemainingDefectAt = crossedContactAt;
                 RemainingDefectLocated = true;
             } else if (scaleDisparityLocated) {
                 RemainingDefectAt = scaleDisparityAt;

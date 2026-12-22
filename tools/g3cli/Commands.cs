@@ -476,11 +476,12 @@ namespace g3cli
                 ["evaluation_limit_reached"] = r.EvaluationLimitReached,
                 ["initial_false_contacts"] = r.InitialFalseContacts,
                 ["remaining_false_contacts"] = r.RemainingFalseContacts,
+                ["remaining_crossed_contacts"] = r.RemainingCrossedContacts,
                 ["vertex_removals"] = r.VertexRemovals,
                 // (infinity: no edit was rejected by the bound)
                 ["smallest_rejected_drift"] = double.IsPositiveInfinity(r.SmallestRejectedDrift) ? null : MeshReport.Num(r.SmallestRejectedDrift),
                 // (only where triangles or contacts are left; a component kept for scale disparity or removed has its place in RemainingDefectAt, but is not a defect of this report)
-                ["remaining_defect_at"] = r.RemainingIntersections + r.RemainingDegenerate + r.RemainingFalseContacts > 0 ? MeshReport.Vec(r.RemainingDefectAt) : null,
+                ["remaining_defect_at"] = r.RemainingIntersections + r.RemainingDegenerate + r.RemainingFalseContacts + r.RemainingCrossedContacts > 0 ? MeshReport.Vec(r.RemainingDefectAt) : null,
             };
         }
 
