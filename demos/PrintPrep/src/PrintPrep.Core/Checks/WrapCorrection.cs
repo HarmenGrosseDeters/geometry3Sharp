@@ -33,7 +33,14 @@ public static class WrapCorrection
     /// a wrap closer to the input then does as well and rounds less.
     /// </summary>
     public static Result Try(DMesh3 input, double thinWallMm = double.NaN, double budgetSeconds = BudgetSeconds, double mmPerUnit = 0) =>
-        Try(input, thinWallMm, budgetSeconds, mmPerUnit, skin => PrintableCheck.Judge(input, skin, mmPerUnit: mmPerUnit), (skin, tolerances) => VisibleSurface.Kept(input, skin, tolerances, strict: true));
+        Try(input, thinWallMm, budgetSeconds, mmPerUnit, skin => PrintableCheck.Judge(input, skin, mmPerUnit: Unit(input, mmPerUnit)), (skin, tolerances) => VisibleSurface.Kept(input, skin, tolerances, strict: true));
+
+    // the unit is the file's: near 5 and 300 mm the skin alone, which is larger, could be read as another size
+    internal static double Unit(DMesh3 input, double mmPerUnit)
+    {
+        double extent = input.GetBounds().MaxDim;
+        return mmPerUnit > 0 ? mmPerUnit : PrintableCheck.ReadSizeMm(extent) / extent;
+    }
 
     /// <summary>With the two measures given: judge(skin), and seen(skin, tolerances) for the strict reading.</summary>
     internal static Result Try(DMesh3 input, double thinWallMm, double budgetSeconds, double mmPerUnit, Func<DMesh3, PrintableCheck.Result> judge, Func<DMesh3, double[], double[]> seen)

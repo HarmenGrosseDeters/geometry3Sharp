@@ -6,6 +6,7 @@ using System.Linq;
 using System.Numerics;
 using System.Text.Json.Nodes;
 using g3;
+using gs;
 
 namespace g3cli
 {
@@ -122,6 +123,23 @@ namespace g3cli
                         warnings.Add(cut.CapNotClean ? "plane_cut: a cap is degenerate or crosses the mesh (the shells of the input cross, or lie inside each other facing the same way)"
                             : "plane_cut: FillHoles did not close all cut loops");
                 }
+                // a closed input whose half is not a clean solid is cut again with the checked cut (a clean half stays as it is)
+                bool exact = false;
+                if (args.Bool("fill_holes") && input.IsClosed() && mesh.TriangleCount > 0) {
+                    string reason = MeshRobustRepair.NotCleanReason(mesh);
+                    if (reason != "") {
+                        var solid = new SolidPlaneCut(input, cut.PlaneOrigin, normal) { ComputeRemoved = false };
+                        if (solid.Compute()) {
+                            mesh = solid.Kept;
+                            exact = solid.IsExact;
+                            filled = true;
+                            warnings.RemoveAll(w => w.StartsWith("plane_cut:"));
+                            if (solid.IsExact && (input.HasVertexNormals || input.HasVertexColors || input.HasVertexUVs))
+                                warnings.Add("plane_cut: the exact cut keeps no vertex normals, colors or UVs");
+                        } else
+                            warnings.Add($"plane_cut: the result is not a clean solid ({reason}); the exact cut refused: {solid.Status} {solid.Error}");
+                    }
+                }
                 if (mesh.TriangleCount == 0)
                     throw new CommandException(ResultCodes.EmptyMesh, "plane_cut removed all triangles");
 
@@ -134,6 +152,7 @@ namespace g3cli
                     ["cut_loops"] = cut.CutLoops?.Count ?? 0,
                     ["cut_loops_failed"] = cut.CutLoopsFailed,
                     ["holes_filled"] = filled,
+                    ["exact_cut"] = exact,
                     ["mesh"] = MeshReport.Metrics(mesh, args.Bool("self_intersections")),
                     ["warnings"] = WarningsArr(warnings),
                 };
