@@ -93,13 +93,14 @@ namespace geometry3Sharp.Tests
                 $"Section3: OriginTris={r.OriginTriangles}; OriginVol={r.OriginVolume:F4}; " +
                 $"UtmCenterOnTris={r.UtmCenterOnTriangles}; UtmCenterOnVol={r.UtmCenterOnVolume:F4}; " +
                 $"UtmCenterOffTris={r.UtmCenterOffTriangles}; MaxDrift={r.MaxUtmVsOriginVertexDrift:E3}; " +
-                $"OutsideOrigin={r.OriginOutsideCount}; OutsideUtm={r.UtmCenterOnOutsideCount}");
+                $"MaxDriftCenterOff={r.MaxUtmCenterOffVsOriginVertexDrift:E3}; OutsideOrigin={r.OriginOutsideCount}; OutsideUtm={r.UtmCenterOnOutsideCount}");
 
             AssertCleanClosedSolid(r.OriginWrapMesh);
             AssertCleanClosedSolid(r.UtmCenterOnWrapMesh);
             Assert.NotNull(r.UtmCenterOffWrapMesh);
             Assert.True(r.UtmCenterOffTriangles > 0);
-            Assert.NotEqual(r.OriginTriangles, r.UtmCenterOffTriangles);
+            // (without the move to the origin the wrap has no guarantee to agree; on this input it does)
+            Assert.InRange(r.MaxUtmCenterOffVsOriginVertexDrift, 0, r.Alpha);
             Assert.Equal(0, r.OriginOutsideCount);
             Assert.Equal(0, r.UtmCenterOnOutsideCount);
             Assert.Equal(r.OriginTriangles, r.UtmCenterOnTriangles);

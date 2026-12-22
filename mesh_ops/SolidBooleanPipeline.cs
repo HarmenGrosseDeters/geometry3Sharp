@@ -87,6 +87,18 @@ namespace gs
         public long Milliseconds;
         /// <summary> MeshRobustRepair.ResultReason of the repair that was used ("" for every clean repair, and always empty for "MeshAutoRepair" and "MeshMiteredOffset"; an unclean MeshRobustRepair returns Apply() false and is refused with Status OpenInput) </summary>
         public string ResultReason = "";
+        /// <summary> with RepairOnRefusal: the stage of MeshRobustRepair that gave the copy (Solidify and AlphaWrap remesh the whole surface); None for a repair by InputRepair </summary>
+        public MeshRobustRepair.ResultPaths RepairPath = MeshRobustRepair.ResultPaths.None;
+        /// <summary> with RepairOnRefusal: the volume enclosed by the triangles (signed; of an open input that of the cone over them) and their area, of the input and of its repaired copy; NaN for a repair by InputRepair </summary>
+        public double VolumeBefore = double.NaN, VolumeAfter = double.NaN, AreaBefore = double.NaN, AreaAfter = double.NaN;
+        /// <summary> with RepairOnRefusal: MeshRobustRepair.ResultVolumeIoU, the volume that the input's winding number solid and the repaired copy share relative to their union (an estimate); NaN for a repair by InputRepair and where the input encloses no volume </summary>
+        public double VolumeIoU = double.NaN;
+        /// <summary> with RepairOnRefusal: the input is an open tool of a Difference that may be a cutting surface (OpenShare above RepairOnRefusalMarkOpenShare) and was closed into a solid because the run with it as it is was refused </summary>
+        public bool ClosedSurface;
+        /// <summary> with RepairOnRefusal: SolidBooleanPipeline.OpenShare of the input (NaN for a repair by InputRepair). VolumeIoU compares the copy with what the winding number makes of the open input, so it does not show a large missing part; this does </summary>
+        public double OpenShare = double.NaN;
+        /// <summary> with RepairOnRefusal: the copy was taken from RepairOnRefusalCache, no repair ran </summary>
+        public bool Reused;
     }
 
     /// <summary>
@@ -98,6 +110,10 @@ namespace gs
     /// those of that run, or, where it failed too, those of the run that goes on without the grid). "SheetExtension" (with SheetExtension on: the sheet role
     /// refused a sheet with RimInsideWorkpiece and the rim of that sheet was continued up to the workpiece's surface by MeshSheetExtension, or the extension
     /// was tried and refused; Reason says which sheet and why it refused, Change what the extension did, or the helper's refusal and that the run goes on without it).
+    /// "ConflictSearch" (the run failed with RoundingNotClean after all these steps and the rounding left a crossing or a contact: it is done once more with
+    /// ExactMeshBoolean.RoundingConflictSearch, #2978; Change says whether it failed too).
+    /// "RepairOnRefusal" (with the option of that name: the run refused after all other steps and is done once more with repaired copies of the inputs, or no
+    /// repair was possible; the steps after it are those of that run).
     /// </summary>
     public sealed class SolidBooleanRouteStep
     {
@@ -339,6 +355,8 @@ namespace gs
         public List<int> InputsUsedUnsnapped = new List<int>();
         /// <summary> the inputs that were repaired, with the method (empty if none) </summary>
         public List<SolidBooleanInputRepair> RepairedInputs = new List<SolidBooleanInputRepair>();
+        /// <summary> with RepairOnRefusal: the result was made from a repaired copy whose VolumeIoU is below SolidBooleanPipeline.RepairOnRefusalMinVolumeIoU or could not be measured: the repair may have changed the solid (eg lost a thin wall), look at the result. Not a refusal </summary>
+        public bool RepairVolumeNotConfirmed;
         /// <summary>
         /// the route of the inputs that are not closed, as the steps taken in their order, each with its reason and what it changed (see
         /// SolidBooleanRouteStep), and the Grid step of AutomaticSteps; empty when no input was tried as a sheet, repaired or refused as open
@@ -1284,6 +1302,7 @@ namespace gs
             lastRoundingRemainingIntersections = r.RemainingIntersections;
             lastRoundingRemainingDegenerate = r.RemainingDegenerate;
             lastRoundingRemainingFalseContacts = r.RemainingFalseContacts;
+            conflictLeft |= r.RemainingIntersections > 0 || r.RemainingFalseContacts > 0;
             lastRoundingHasDefectAt = IsFiniteVec(r.RemainingDefectAt) && (r.RemainingIntersections > 0 || r.RemainingDegenerate > 0 || r.RemainingFalseContacts > 0);
             lastRoundingDefectAt = lastRoundingHasDefectAt ? r.RemainingDefectAt : Vector3d.Zero;
         }

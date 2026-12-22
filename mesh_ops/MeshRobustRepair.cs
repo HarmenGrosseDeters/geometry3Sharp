@@ -250,6 +250,8 @@ namespace gs
         public double WrapMaxAlphaCoarsening = 0;
         /// <summary> alpha wrap fallback: correct the budget with the real count of the first wrap (MeshAlphaWrap.TwoPassBudget; false = off, the default; needs WrapMaxEstimatedTriangles) </summary>
         public bool WrapTwoPassBudget = false;
+        /// <summary> alpha wrap fallback: do not enter a space through a gap of the input narrower than the alpha ball (MeshAlphaWrap.GuardNarrowPassages; default true, false: the wraps of before) </summary>
+        public bool WrapGuardNarrowPassages = true;
         /// <summary> threads of the alpha wrap's carving and sharp-feature pass (MeshAlphaWrap.MaxThreads: 0 = all cores, 1 = one thread); the result is the same for every value </summary>
         public int WrapMaxThreads = 0;
         /// <summary>
@@ -897,6 +899,7 @@ namespace gs
             lostFarRejected = false;
             reset_outputs();
             ComponentsFlippedByNesting = 0;
+            HollowSpacesFilled = UnclearShellsFilled = 0;
             ResultVolumeIoU = double.NaN;
             reset_lost_area();
             ResultPath = ResultPaths.None;
@@ -1051,6 +1054,8 @@ namespace gs
             givenStamp = Mesh.ShapeTimestamp;
             DMesh3 givenSolid = MeasureResultVolumeIoU ? (givenWelded != null ? oriented_copy(givenWelded) : givenInput) : null;
             end_phase("pre_reference");
+            // (HollowSpacesFilled: a copy, apply_checked() may change the input in place; null without a shell that may lie inside another, the common case)
+            DMesh3 hollowReading = MeshRobustRepairHollows.HasInnerShell(givenWelded ?? Mesh) ? givenWelded ?? new DMesh3(Mesh) : null;
             DMesh3 nestedReading, nestedUnion;
             int nested, nestedOutward;
             MeshPostRepairCleanup.NestingReadingsOutwardCached(givenWelded ?? Mesh, out nestedReading, out nestedUnion, out nested, out nestedOutward, applyCache?.Inverted);
@@ -1097,6 +1102,12 @@ namespace gs
                     ok = false;
                 }
                 end_phase("nesting");
+            }
+            if (ok && hollowReading != null && CancelF() == false) {
+                MeshRobustRepairHollows.Count(hollowReading, Mesh, out int hollows, out int unclear);
+                HollowSpacesFilled = hollows;
+                UnclearShellsFilled = unclear;
+                end_phase("hollows");
             }
             // (a cancel during the report is a cancel: false, as in every stage; the result stays in Mesh)
             if (MeasureLostArea && lostAreaInput != null && (ok || ResultPath != ResultPaths.None)) {
@@ -2172,7 +2183,8 @@ namespace gs
                     wrapFrom = filledCopy;
             }
             AlphaWrap = new MeshAlphaWrap(wrapFrom) { RelativeAlpha = relativeAlpha, RelativeOffset = relativeOffset, Alpha = smallAlpha, Offset = smallOffset, CancelF = CancelF,
-                MaxEstimatedTriangles = WrapMaxEstimatedTriangles, MaxAlphaCoarsening = WrapMaxAlphaCoarsening, TwoPassBudget = WrapTwoPassBudget, MaxThreads = WrapMaxThreads };
+                MaxEstimatedTriangles = WrapMaxEstimatedTriangles, MaxAlphaCoarsening = WrapMaxAlphaCoarsening, TwoPassBudget = WrapTwoPassBudget, GuardNarrowPassages = WrapGuardNarrowPassages,
+                MaxThreads = WrapMaxThreads };
             int pointCap = wrap_point_cap();
             AlphaWrap.MaxSteinerPoints = Math.Min(AlphaWrap.MaxSteinerPoints, MaxWrapSteinerPointsForTests);
             bool capped = pointCap < AlphaWrap.MaxSteinerPoints;
@@ -2565,6 +2577,17 @@ namespace gs
         /// reports the count. An inward shell inside an inward one (the same orientation) merges and is never refused
         /// </summary>
         public int ComponentsFlippedByNesting { get; private set; }
+        /// <summary>
+        /// the number of hollow spaces of the last Apply()'s input that the result fills (#3248): a shell inside the solid that runs against it, closed or with holes,
+        /// eg a void smaller than a cell of the solidify fallback. Only reported: Apply() stays true. Counted for a result only (0 for a false Apply())
+        /// </summary>
+        public int HollowSpacesFilled { get; private set; }
+        /// <summary>
+        /// the number of shells inside the solid of the last Apply()'s input that run the same way as it and that the result fills: the wall of a hollow space with the
+        /// wrong orientation, or a body inside another; the input does not say which, and the repair takes it for solid (#2609). Unlike ComponentsFlippedByNesting it
+        /// also sees shells and bodies with holes, and looks at the result. Only reported
+        /// </summary>
+        public int UnclearShellsFilled { get; private set; }
 
         /// <summary>
         /// ResultReason of an Apply() that is false because the input has an outward shell inside an outward one (#2609) whose volume is more than half
@@ -3599,6 +3622,7 @@ namespace gs
                     RoundingAbsoluteTolerance = RoundingAbsoluteTolerance, StrictRounding = StrictRounding,
                     RoundingMaxPairTests = RoundingMaxPairTests, RoundingPairTestsDefectScale = RoundingPairTestsDefectScale,
                     RoundingPairTestsMaxGrowth = RoundingPairTestsMaxGrowth,
+                    RoundingConflictSearch = false,     // (what the rounding leaves goes to the next round, and then to the wrap: as before)
                     // (every round's mesh is closed: the first by the IsWindingClosed check above, a later one because the round
                     // before continues only with a result whose NotCleanReason, without the self-intersection check, is empty. The
                     // opt-in is kept as a guard, as before the default of AllowOpenMeshes changed)

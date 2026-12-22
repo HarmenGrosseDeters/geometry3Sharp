@@ -1,6 +1,6 @@
 # Sources
 
-`geometry3Sharp` is under the **Boost Software License 1.0**. New code in this fork is written from published papers; no code is taken over from other libraries unless it is under a compatible permissive license (Boost, MIT, BSD, Apache-2.0) and named here. Code under the GPL or LGPL (e.g., CGAL) is never used as a source.
+`geometry3Sharp` is under the **Boost Software License 1.0**. New code in this fork is written from published papers; no code is taken over from other libraries unless it is under a compatible permissive license (Boost, MIT, BSD, Apache-2.0, zlib) and named here. Code under the GPL or LGPL (e.g., CGAL) is never used as a source.
 
 To avoid merge conflicts across parallel PRs, sources are organized by domain under [docs/sources/](sources/README.md). Add new citations to the matching domain file below.
 
