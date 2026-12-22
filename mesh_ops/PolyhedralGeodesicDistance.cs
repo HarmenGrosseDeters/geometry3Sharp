@@ -66,6 +66,9 @@ namespace g3
         /// <summary> optional, polled between steps; returning true ends Compute with Cancelled and NaN arrays </summary>
         public Func<bool> CancelRequested;
         public PolyhedralGeodesicStatus Status { get; private set; }
+        /// <summary> after Ok or PartiallyReached: the largest error bound of a reported distance (GEODESICS.md A.7), NaN otherwise. Small on meshes without
+        /// slivers; next to slivers a distance can lie that far below the true one </summary>
+        public double MaxErrorBound { get; private set; } = double.NaN;
         /// <summary> per vertex id: the distance to the nearest source; NaN for unused ids, unreached vertices, every vertex unless Status is Ok, PartiallyReached or WindowLimit, and at WindowLimit every vertex where the keep test of GEODESICS.md A.11 fails </summary>
         public double[] Distance { get; private set; }
         /// <summary> per vertex id: the source that realises Distance (the lowest id at an exact tie), -1 where Distance is NaN </summary>
@@ -176,7 +179,7 @@ namespace g3
             Status = PolyhedralGeodesicStatus.NotComputed;
             Distance = new double[n]; NearestSource = new int[n];
             for (int v = 0; v < n; ++v) { Distance[v] = double.NaN; NearestSource[v] = -1; }
-            Windows = 0; Merges = 0; UnreachedVertices = 0; FastClassifiedCount = 0; WindowVisits = 0;
+            Windows = 0; Merges = 0; UnreachedVertices = 0; FastClassifiedCount = 0; WindowVisits = 0; MaxErrorBound = double.NaN;
             StopKey = StopMaxXi = StopWindowsXi = StopXiSeen = StopChordSlack = double.NaN; ReachedAtStop = XiAtStop = CovAtStop = ChordAtStop = null;
             try {
                 Status = Run(sourceVertices);
@@ -243,11 +246,12 @@ namespace g3
             // an origin that close to a vertex looks "on the line" of edges through it, and rule 4 drops the whole fan behind that vertex.
             // Every emission is a path on the surface, so this only adds cover
             double thin = DropHeight * cEps;
+            bool hasThin = false;
             foreach (int t in Mesh.TriangleIndices()) {
                 Index3i tri = Mesh.GetTriangle(t);
                 Vector3d a = InFrame(Mesh.GetVertex(tri.a)), b = InFrame(Mesh.GetVertex(tri.b)), c = InFrame(Mesh.GetVertex(tri.c));
                 double longest = Math.Max(Len(tri.a, tri.b), Math.Max(Len(tri.b, tri.c), Len(tri.c, tri.a)));
-                if ((b - a).Cross(c - a).Length <= thin * longest) for (int k = 0; k < 3; ++k) { kind[tri[k]] = 1; flat[tri[k]] = false; }
+                if ((b - a).Cross(c - a).Length <= thin * longest) { hasThin = true; for (int k = 0; k < 2; ++k) { kind[tri[k]] = 1; flat[tri[k]] = false; } }
             }
             head = new int[2 * me]; for (int i = 0; i < head.Length; ++i) head[i] = -1;
             ungrouped = new byte[head.Length];
@@ -296,6 +300,13 @@ namespace g3
             // (only after a complete run: the early returns above, WindowLimit and Cancelled, leave dead windows linked, which
             // nothing reads: WindowLimit's kept distances are read before it returns, and TracePath needs Ok)
             CompactWindowLists();
+            double worst = 0;
+            for (int v = 0; v < n; ++v)
+                if (Mesh.IsVertex(v) && dist[v] <= maxDistU && dist[v] < double.PositiveInfinity) worst = Math.Max(worst, Math.Max(xiV[v], cov[v]));
+            // next to triangles below the resolution a distance can be far too short (within its own bound): such a mesh is answered only where the
+            // bound shows every distance within ThinBoundLimit of the extent (#3306)
+            if (hasThin && worst > ThinBoundLimit * extent) return PolyhedralGeodesicStatus.DegenerateTriangles;
+            MaxErrorBound = Up(worst);
             for (int v = 0; v < n; ++v)
                 if (Mesh.IsVertex(v) && dist[v] <= maxDistU && dist[v] < double.PositiveInfinity) { Distance[v] = Up(dist[v]); NearestSource[v] = root[v]; }
             if (double.IsPositiveInfinity(MaxDistance)) {
@@ -1310,6 +1321,10 @@ namespace g3
 
         // a triangle whose smallest height is at most this many cEps is below the propagation's resolution (#3306)
         internal const double DropHeight = 1024;
+
+        // the largest error bound, relative to the extent, a mesh with such triangles is answered with (measured: every wrong value had one above
+        // 1e-2, real models 1e-5 or less)
+        internal const double ThinBoundLimit = 1e-4;
 
         // the wedge behind the pin vertex p (-1: no pin) is covered by p's pseudo-source, see MakeChild (kind 1: a saddle, a boundary vertex or
         // a source, convex or not: Compute sets kind 1 for every source; only with MaxDistance infinite: with a finite one the pin vertex may lie beyond it and never emit)
