@@ -85,7 +85,7 @@ namespace geometry3Sharp.Tests
         }
 
         // no HermiteF: the crossings are interpolated between the node values, so their rounding to float is visible
-        static DualContouring Contour(bool stored, bool parallel)
+        static DualContouring Contour(bool stored, bool parallel, Func<Vector3i, bool> candidate = null)
         {
             const int N = 24;
             double h = 2.6 / N;
@@ -94,7 +94,8 @@ namespace geometry3Sharp.Tests
             for (int k = 0; k < N; ++k)
                 for (int j = 0; j < N; ++j)
                     for (int i = 0; i < N; ++i)
-                        cells.Add(new Vector3i(i, j, k));
+                        if (candidate == null || candidate(new Vector3i(i, j, k)))
+                            cells.Add(new Vector3i(i, j, k));
             var dc = new DualContouring() {
                 Implicit = new Ball(), IsoValue = 0, CellSize = h, Simplify = false, ParallelCompute = parallel, ExactHermite = false,
                 Bounds = new AxisAlignedBox3d(origin, -origin), CandidateCells = cells,
@@ -111,6 +112,19 @@ namespace geometry3Sharp.Tests
         public void StoredNodeValues_GiveTheMeshOfTheCachedOnes(bool parallel)
         {
             DMesh3 cached = Contour(false, parallel).Mesh, direct = Contour(true, parallel).Mesh;
+            Assert.True(direct.TriangleCount > 1000);
+            Assert.True(direct.IsClosed());
+            Assert.Equal("", Invariance.Difference(cached, direct));
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void StoredNodeValues_CandidatesThatAreNotClosed_StillGiveTheWholeSurface(bool parallel)
+        {
+            // a few cells of the surface only: the rest is found by following the crossings, as with the cached values
+            Func<Vector3i, bool> seed = (c) => c.x == 12 && c.z == 12;
+            DMesh3 cached = Contour(false, parallel, seed).Mesh, direct = Contour(true, parallel, seed).Mesh;
             Assert.True(direct.TriangleCount > 1000);
             Assert.True(direct.IsClosed());
             Assert.Equal("", Invariance.Difference(cached, direct));
