@@ -69,6 +69,27 @@ namespace geometry3Sharp.Tests
             Assert.False(new EdgeLoopRemesher(tube, new MeshBoundaryLoops(tube).Loops[0]).SeparateSweeps);
         }
 
+        // the quad mesher's own copy and the terrain band were not measured with the new order either
+        [Fact]
+        public void QuadCopyAndTerrainBand_KeepTheOldOrder()
+        {
+            Assert.False(TerrainSafetyLines.BandRemesher(Tube()).SeparateSweeps);
+            DMesh3 input = Tube(), old = QuadStyleCopy(input, false);
+            Assert.True(old.IsSameMesh(QuadRemesher.RemeshedCopy(input, 0.2), true, false, false, false, false, false, 0));
+            Assert.False(old.IsSameMesh(QuadStyleCopy(input, true), true, false, false, false, false, false, 0));
+        }
+
+        // QuadRemesher.RemeshedCopy at an edge length of 0.2, with the order given
+        static DMesh3 QuadStyleCopy(DMesh3 input, bool sweeps)
+        {
+            var work = new DMesh3(input);
+            var r = new Remesher(work) { SeparateSweeps = sweeps, SmoothSpeedT = 0.5, PreventNormalFlips = true, MinTriangleQuality = 0, EnableParallelSmooth = false, EnableParallelProjection = false };
+            r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
+            r.SetTargetEdgeLength(0.2);
+            for (int k = 0; k < 20; ++k) r.BasicRemeshPass();
+            return new DMesh3(work, true);
+        }
+
         // Guide claim: remeshing-and-deformation#remesher
         [Theory]
         [InlineData(0.05, 0.3)]
