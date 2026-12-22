@@ -24,7 +24,7 @@ on:
         description: 'Ref of the library, the benchmark and the scripts'
         default: 'master'
       modules:
-        description: 'Comma list of geodesic, arap, biharmonic, holefill, tpms, remesh, contour, slice2d, alphawrap_frame, sweep, sweep_planes, convex'
+        description: 'Comma list of geodesic, arap, biharmonic, holefill, tpms, remesh, contour, slice2d, alphawrap_frame, sweep, sweep_planes, minkowski, convex'
         default: 'geodesic,arap,biharmonic,holefill,tpms'
       count:
         description: 'Models of the clean list in the seeded order (0: all up to max_tris)'
@@ -104,8 +104,8 @@ jobs:
           num("COUNT", 0, 5000); num("SHARDS", 1, 64); num("MAX_TRIS", 12, 1000000); num("TIMEOUT_S", 30, 900); num("BUDGET_S", 5, 300)
           if not re.fullmatch(r"([0-9]{1,8}(,[0-9]{1,8}){0,199})?", e["IDS"]):
               sys.exit("ids must be a comma list of model ids (at most 200)")
-          if not re.fullmatch(r"(geodesic|arap|biharmonic|holefill|tpms|remesh|contour|slice2d|alphawrap_frame|sweep|sweep_planes|convex)(,(geodesic|arap|biharmonic|holefill|tpms|remesh|contour|slice2d|alphawrap_frame|sweep|sweep_planes|convex)){0,7}", e["MODULES"]):
-              sys.exit("modules must be a comma list of geodesic, arap, biharmonic, holefill, tpms, remesh, contour, slice2d, alphawrap_frame, sweep, sweep_planes, convex")
+          if not re.fullmatch(r"(geodesic|arap|biharmonic|holefill|tpms|remesh|contour|slice2d|alphawrap_frame|sweep|sweep_planes|minkowski|convex)(,(geodesic|arap|biharmonic|holefill|tpms|remesh|contour|slice2d|alphawrap_frame|sweep|sweep_planes|minkowski|convex)){0,7}", e["MODULES"]):
+              sys.exit("modules must be a comma list of geodesic, arap, biharmonic, holefill, tpms, remesh, contour, slice2d, alphawrap_frame, sweep, sweep_planes, minkowski, convex")
           with open(e["GITHUB_OUTPUT"], "a") as f:
               f.write("shards=" + json.dumps(list(range(int(e["SHARDS"])))) + "\n")
           PY
@@ -149,6 +149,12 @@ jobs:
           git rev-parse HEAD
           dotnet benchmarks/RealDataModulesThingi/bin/Release/net10.0/RealDataModulesThingi.dll canary-cube sweep 60 | tee canary.json
           grep -q '"vol_out":3,' canary.json && grep -q '"verdict":"ok"' canary.json
+      - name: Minkowski canary (a plate with a hole and a cube that covers it give volume 147; the judge finds two planted errors)
+        if: contains(inputs.modules, 'minkowski') && matrix.shard == 0
+        run: |
+          git rev-parse HEAD
+          dotnet benchmarks/RealDataModulesThingi/bin/Release/net10.0/RealDataModulesThingi.dll canary-plate-hole minkowski 60 | tee canary.json
+          grep -q '"verdict":"ok"' canary.json
       - name: Convex canary (an L-shaped prism gives two hulls)
         if: contains(inputs.modules, 'convex') && matrix.shard == 0
         run: |

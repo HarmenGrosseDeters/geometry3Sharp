@@ -30,12 +30,12 @@ static partial class Program
     {
         CultureInfo.DefaultThreadCurrentCulture = ci;
         CultureInfo.CurrentCulture = ci;
-        if (args.Length < 2 || args.Length > 3) { Console.Error.WriteLine("usage: RealDataModulesThingi <mesh> <geodesic|arap|biharmonic|holefill|tpms|remesh|contour|slice2d|repair|sweep|sweep_planes|convex> [budget_s]"); return 1; }
+        if (args.Length < 2 || args.Length > 3) { Console.Error.WriteLine("usage: RealDataModulesThingi <mesh> <geodesic|arap|biharmonic|holefill|tpms|remesh|contour|slice2d|repair|sweep|sweep_planes|minkowski|convex> [budget_s]"); return 1; }
         string id = Path.GetFileNameWithoutExtension(args[0]);
         string module = args[1];
         if (args.Length > 2) budgetS = double.Parse(args[2], ci);
         row = new Dictionary<string, object> { ["id"] = id, ["module"] = module };
-        DMesh3 mesh = LoadSweepProcedural(args[0], id, module) ?? (id == "canary-lbracket" ? MakeLBracket() : Load(args[0]));
+        DMesh3 mesh = LoadSweepProcedural(args[0], id, module) ?? (id == "canary-lbracket" ? MakeLBracket() : id == "canary-plate-hole" ? MakePlateWithHole() : Load(args[0]));
         if (mesh == null || mesh.TriangleCount == 0) { Emit("load-failed"); return 0; }
         mesh = Compact(mesh);
         double diag = MeshRepairMetrics.TriangleBounds(mesh).DiagonalLength;
@@ -59,6 +59,7 @@ static partial class Program
                 case "repair": RepairModule(mesh, diag, seed); break;
                 case "alphawrap_frame": AlphaFrame(mesh, diag, seed); break;
                 case "sweep": case "sweep_planes": Sweep(mesh, diag, seed, id); break;
+                case "minkowski": Minkowski(mesh, diag, seed, id); break;
                 case "convex": Convex(mesh); break;
                 default: Console.Error.WriteLine("unknown module"); return 1;
             }

@@ -6,14 +6,18 @@ using System.Threading;
 namespace g3
 {
     /// <summary>
-    /// Replaces the triangles of a closed 2-cycle that lie in one axis-parallel plane by a net triangulation of the same 2-chain, so that a boolean
-    /// does not have to cut stacks of coplanar triangles (the caps and the wall strips of a sweep) against each other.
+    /// Replaces the triangles of a closed 2-cycle that lie in one plane, normal to an axis or along one, by a net triangulation of the same 2-chain, so
+    /// that a boolean does not have to cut stacks of coplanar triangles (the caps and the wall strips of a sweep) against each other.
     ///
     /// Why nothing changes: let C be the chain of the plane's triangles and C' the new one. Both lie in the plane and have the same boundary, edge for
     /// edge, so C' - C is a closed chain in a plane and its winding number is 0 at every point off the plane. The winding number of the cycle is then
     /// the same at every point off the plane, whatever was rounded on the way: the crossings that the 2D triangulation rounds only move
     /// edges inside the plane, and each input edge is joined to its rounded chain by slivers of the plane. That the boundaries are equal is
     /// checked with integers (<see cref="net"/>); a plane that fails the check, or gains nothing, keeps its triangles.
+    ///
+    /// In a plane along an axis that is normal to none (the wall of a prism that moves along the prism) a rounded crossing leaves the plane. There the
+    /// net has only the vertices that are given, which is enough for walls between the same two lines along the axis: their edges along the axis meet
+    /// at vertices and parallel edges do not cross. If edges cross elsewhere, the plane keeps its triangles.
     /// </summary>
     internal sealed class ExactMeshPlaneNet
     {
@@ -27,7 +31,9 @@ namespace g3
 
         readonly List<Vector3d> pos = new List<Vector3d>();
         readonly Dictionary<Vector3d, int> index = new Dictionary<Vector3d, int>();
+        // the coordinates in the plane are ax and ay; axis is the third one, constant unless slanted (a plane along ay that is normal to no axis)
         int axis, ax, ay;
+        bool slanted;
 
         int point(Vector3d p)
         {
@@ -50,21 +56,30 @@ namespace g3
             int given = pos.Count;
             // the planes in the order of their first triangle
             var planeOf = new Dictionary<(int, double), int>();
+            var wallOf = new Dictionary<(int, Vector2d, Vector2d), int>();
             var planes = new List<List<int>>();
             var axes = new List<int>();
             for (int i = 0; i < tris.Count; ++i) {
                 Vector3d a = pos[tris[i].a], b = pos[tris[i].b], c = pos[tris[i].c];
-                for (int k = 0; k < 3; ++k) {
+                int p = -1;
+                for (int k = 0; k < 3 && p < 0; ++k) {
                     if (a[k] != b[k] || a[k] != c[k]) continue;
-                    int p;
                     if (planeOf.TryGetValue((k, a[k]), out p) == false) {
                         planeOf[(k, a[k])] = p = planes.Count;
                         planes.Add(new List<int>());
                         axes.Add(k);
                     }
-                    planes[p].Add(i);
-                    break;
                 }
+                for (int k = 0; k < 3 && p < 0; ++k) {
+                    Vector2d from, to;
+                    if (seen_along(k, a, b, c, out from, out to) == false) continue;
+                    if (wallOf.TryGetValue((k, from, to), out p) == false) {
+                        wallOf[(k, from, to)] = p = planes.Count;
+                        planes.Add(new List<int>());
+                        axes.Add(3 + k);
+                    }
+                }
+                if (p >= 0) planes[p].Add(i);
             }
             var gone = new bool[tris.Count];
             var added = new List<Index3i>();
@@ -72,9 +87,11 @@ namespace g3
                 if (planes[p].Count < MinTriangles) continue;
                 Cancellation.ThrowIfCancellationRequested();
                 Planes++;
-                axis = axes[p]; ax = (axis + 1) % 3; ay = (axis + 2) % 3;
                 var chain = new List<Index3i>(planes[p].Count);
                 foreach (int i in planes[p]) chain.Add(tris[i]);
+                slanted = axes[p] >= 3;
+                axis = slanted ? (axes[p] + 2) % 3 : axes[p];
+                ax = (axis + 1) % 3; ay = (axis + 2) % 3;
                 List<Index3i> r = net(chain);
                 if (r == null) continue;
                 PlanesReplaced++;
@@ -92,6 +109,20 @@ namespace g3
             foreach (Index3i t in added)
                 for (int k = 0; k < 3; ++k) AddedVertices[n++] = t[k] >= given;
             return result;
+        }
+
+        // the triangle is in a plane along axis k: seen along k it is the segment from - to
+        static bool seen_along(int k, Vector3d a, Vector3d b, Vector3d c, out Vector2d from, out Vector2d to)
+        {
+            int x = (k + 1) % 3, y = (k + 2) % 3;
+            Vector2d p = new Vector2d(a[x], a[y]), q = new Vector2d(b[x], b[y]), r = new Vector2d(c[x], c[y]);
+            from = p; to = p;
+            if (AdaptivePredicates.Orient2d(p.x, p.y, q.x, q.y, r.x, r.y) != 0) return false;
+            foreach (Vector2d v in new[] { q, r }) {
+                if (v.x < from.x || (v.x == from.x && v.y < from.y)) from = v;
+                if (v.x > to.x || (v.x == to.x && v.y > to.y)) to = v;
+            }
+            return true;
         }
 
         void append(DMesh3 m, Index3i t)
@@ -148,6 +179,7 @@ namespace g3
             for (int i = 0; i < at.Length; ++i) {
                 if (i < ids.Count) { at[i] = ids[i]; continue; }
                 Vector3d p = Vector3d.Zero;
+                if (slanted) return failed();       // (rounded, the point is not in the plane)
                 p[axis] = pos[chain[0].a][axis]; p[ax] = mesh.Vertices[i].x; p[ay] = mesh.Vertices[i].y;
                 at[i] = point(p);
             }
