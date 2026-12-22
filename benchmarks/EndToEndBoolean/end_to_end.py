@@ -240,7 +240,7 @@ class ByVolume:
         for op, lo, hi in (("Union", np.minimum(la, lb), np.maximum(ha, hb)), ("Intersection", np.maximum(la, lb), np.minimum(ha, hb)), ("Difference", la, ha)):
             if not (hi > lo).all(): continue
             P = rng.uniform(lo, hi, (points, 3)); k = [solid_number(V, F, P)[0] for V, F in M]; r = [np.round(x) for x in k]
-            sure = (abs(k[0] - r[0]) <= 0.15) & (r[0] >= 0) & (abs(k[1] - r[1]) <= 0.15) & (r[1] >= 0); a, b = r[0] >= 1, r[1] >= 1
+            sure = (abs(k[0] - r[0]) <= 0.15) & (abs(k[1] - r[1]) <= 0.15); a, b = r[0] != 0, r[1] != 0
             self.op[op] = P, sure, {"Union": a | b, "Intersection": a & b, "Difference": a & ~b}[op]
     def count(self, op, V, F):
         """judged points in the solid, judged points on the wrong side, points on the wrong side that are not judged, all points in the box"""
@@ -252,7 +252,7 @@ class ByVolume:
 class ByPart:
     """run branch only, beside the judge: every part of the files (triangles connected over edges, by position) by itself. A part decides at a point inside it if the operation gives another
     answer without the part; it is lost if most of the judged points where it decides are wrong in the result. A hollow space is a part that takes solid away. Counted: parts that decide, lost,
-    hollow spaces that decide, lost (filled)"""
+    hollow spaces that decide, lost (filled). Nonzero rule: a separate shell that faces inward (-1) is a solid, as in the library"""
     def __init__(self, A, B, points=200, most=400):
         import numpy as np
         M = [(V, F[:, ::-1] if file_volume(V, F) < 0 else F) for V, F in (A, B)]; rng = np.random.default_rng(11); self.parts = []; P, own, src = [], [], []
@@ -282,8 +282,8 @@ class ByPart:
         if not len(self.P): return [0, 0, 0, 0]
         R = np.round(winding(V, F, self.P)) != 0; f = {"Union": lambda a, b: a | b, "Intersection": lambda a, b: a & b, "Difference": lambda a, b: a & ~b}[op]; out = [0, 0, 0, 0]
         for k, (o, i) in enumerate(zip(self.own, self.src)):
-            s = slice(k * self.n, (k + 1) * self.n); w = [x[s] for x in self.w]; r = [np.round(x) for x in w]; sure = np.all([(abs(x - y) <= 0.15) & (y >= 0) for x, y in zip(w, r)], axis=0) & (abs(o - np.round(o)) <= 0.15) & (np.round(o) != 0)
-            a = [y >= 1 for y in r]; b = list(a); b[i] = np.round(w[i] - o) >= 1; want = f(*a); d = sure & (want != f(*b))
+            s = slice(k * self.n, (k + 1) * self.n); w = [x[s] for x in self.w]; r = [np.round(x) for x in w]; sure = np.all([abs(x - y) <= 0.15 for x, y in zip(w, r)], axis=0) & (abs(o - np.round(o)) <= 0.15) & (np.round(o) != 0)
+            a = [y != 0 for y in r]; b = list(a); b[i] = np.round(w[i] - o) != 0; want = f(*a); d = sure & (want != f(*b))
             if d.sum() < 5: continue
             lost = (R[s] != want)[d].mean() > 0.5; hollow = (a[i] < b[i])[d].mean() > 0.5
             out[0] += 1; out[1] += bool(lost); out[2] += bool(hollow); out[3] += bool(hollow and lost)
