@@ -133,6 +133,8 @@ class Program {
     static Dictionary<string,object> Row(DMesh3 m, double timeout) {
         var inner = J.Inner(m);
         var row = new Dictionary<string,object> {
+            // the library this process really loaded (its commit), so that a row cannot be credited to the wrong arm
+            ["lib"] = System.Reflection.CustomAttributeExtensions.GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>(typeof(DMesh3).Assembly)?.InformationalVersion ?? "",
             ["tris_in"] = m.TriangleCount,
             ["inner"] = inner.GroupBy(s=>s.Class).ToDictionary(g=>g.Key, g=>g.Count()),
             ["unjudged"] = inner.Where(s=>s.Points.Count<J.MinPoints).GroupBy(J.Unjudged).ToDictionary(g=>g.Key, g=>g.Count()),
