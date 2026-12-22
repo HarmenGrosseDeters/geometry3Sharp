@@ -12,7 +12,7 @@ namespace g3
         // [TODO] auto-mode for this option
         public Frame3f FlatClosePlane;
 
-        // not applied where the wall is longer than 512 of these and is closed straight
+        // not applied to a large wall or one longer than 512 of these, which is built straight (see LargeWallRows)
         public double TargetEdgeLen = 0;
 
         public int ExtrudeGroup = -1;
@@ -60,6 +60,7 @@ namespace g3
         // than LongWall target edge lengths. Above MaxWallTriangles it is left in one row
         const double LongWall = 512;
         const int LargeWallRows = 32, LargeWallTriangles = 20000, MaxWallTriangles = 500000;
+        const double MaxCapPoints = 100000, MaxCapTests = 2e7;     // inner cap points; and times outline points
 
         /// <summary>
         /// As Close, but keeps a result that Close refuses
@@ -381,7 +382,8 @@ namespace g3
                     return false;
             }
 
-            // checked with a wall of one row; more rows subdivide the same surface
+            // checked with a wall of one row first; more rows subdivide the same surface, but rounding can still collapse
+            // them, so they are checked again
             DMesh3 before = new DMesh3(Mesh);
             int extrude_group = (ExtrudeGroup == -1) ? Mesh.AllocateTriangleGroup() : ExtrudeGroup;
             if (!build_straight(1, 0, n, extrude_group, out int[] walls, out int[] cap) || !is_clean(walls, cap, n, eps)) {
@@ -391,9 +393,10 @@ namespace g3
             if (rows > 1) {
                 Mesh.Copy(before);
                 extrude_group = (ExtrudeGroup == -1) ? Mesh.AllocateTriangleGroup() : ExtrudeGroup;
-                if (!build_straight(rows, capSpacing, n, extrude_group, out walls, out cap)) {
-                    Mesh.Copy(before);
-                    return false;
+                if (!build_straight(rows, capSpacing, n, extrude_group, out walls, out cap) || !is_clean(walls, cap, n, eps)) {
+                    Mesh.Copy(before);      // back to one row, which passed
+                    extrude_group = (ExtrudeGroup == -1) ? Mesh.AllocateTriangleGroup() : ExtrudeGroup;
+                    build_straight(1, 0, n, extrude_group, out walls, out cap);
                 }
             }
             FaceGroupUtil.SetGroupToGroup(Mesh, extrude_group, 0);     // as the remeshed closure does
@@ -486,11 +489,16 @@ namespace g3
 
 
 
-        // a triangular grid inside the outline (the points given so far), away from it by half the spacing
+        // a triangular grid inside the outline (the points given so far), away from it by half the spacing. The spacing
+        // grows where the grid over the outline's box would get too large
         static void add_inner_points(IList<Vector2d> points, double spacing)
         {
             var outline = new Polygon2d(points);
             AxisAlignedBox2d box = outline.Bounds;
+            double cells = box.Width * box.Height / (spacing * spacing);
+            double limit_cells = Math.Min(MaxCapPoints, MaxCapTests / points.Count);
+            if (cells > limit_cells)
+                spacing *= Math.Sqrt(cells / limit_cells);
             double step = spacing * Math.Sqrt(3) / 2, limit = spacing * spacing / 4;
             for (int row = 1; box.Min.y + row * step < box.Max.y; ++row) {
                 for (double x = box.Min.x + (row % 2 == 0 ? spacing : spacing / 2); x < box.Max.x; x += spacing) {

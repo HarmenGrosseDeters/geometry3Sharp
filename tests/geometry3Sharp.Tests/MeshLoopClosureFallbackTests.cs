@@ -612,5 +612,52 @@ namespace geometry3Sharp.Tests
             Assert.True(close.Close());
             Assert.Equal("", Invariance.Difference(straight, m));
         }
+
+        // the cap of a large wall gets inner points, clear of the outline; their number is bounded however small the
+        // target edge length is against the loop
+        [Theory]
+        [InlineData(64, 2.0, 800, 27000, 40000)]
+        [InlineData(16, 0.02, 40, 100000, 300000)]
+        public void LargeWall_CapPoints(int around, double targetEdgeLen, double distance, int minTriangles, int maxTriangles)
+        {
+            DMesh3 m = Tube(Circle(around).Select(p => p * 100).ToArray(), 2, Similarity.Identity);
+            double planeY = -distance;
+            var close = Closure(m, false, planeY, Similarity.Identity);
+            close.TargetEdgeLen = targetEdgeLen;
+            Assert.True(close.Close());
+            Assert.Equal(1, new MeshBoundaryLoops(m).Count);
+            Assert.InRange(m.TriangleCount, minTriangles, maxTriangles);
+            var inner = m.VertexIndices().Select(v => m.GetVertex(v))
+                .Where(v => Math.Abs(v.y - planeY) < 1e-6 && Math.Sqrt(v.x * v.x + v.z * v.z) < 90).ToList();
+            Assert.True(inner.Count > 100, $"inner points {inner.Count}");
+            foreach (int eid in m.EdgeIndices()) {
+                Index2i e = m.GetEdgeV(eid);
+                Vector3d a = m.GetVertex(e.a), b = m.GetVertex(e.b);
+                if (Math.Abs(a.y - planeY) < 1e-6 && Math.Abs(b.y - planeY) < 1e-6)
+                    Assert.True(a.Distance(b) > 0.3 * targetEdgeLen, "a cap point next to another one or to the outline");
+            }
+        }
+
+        // rows of a wall column that is shorter than the rounding of its coordinates collapse: the one-row result is kept
+        [Fact]
+        public void LargeWall_CollapsedRows_OneRow()
+        {
+            const double Y = 16777216, r = 0.01, gap = 2e-6;
+            var m = new DMesh3();
+            for (int row = 0; row < 3; ++row)
+                foreach (Vector2d p in Circle(64))
+                    m.AppendVertex(new Vector3d(p.x * r, Y + gap + (p.x + 1) / 2 + row * 0.1, p.y * r));
+            for (int row = 0; row < 2; ++row)
+                for (int i = 0; i < 64; ++i) {
+                    int a = row * 64 + i, b = row * 64 + (i + 1) % 64;
+                    m.AppendTriangle(a, a + 64, b);
+                    m.AppendTriangle(b, a + 64, b + 64);
+                }
+            var loop = new MeshBoundaryLoops(m).Loops.Single(l => l.Vertices.Contains(0));
+            var close = new MeshLoopClosure(m, loop) { FlatClosePlane = new Frame3f(new Vector3f(0, (float)Y, 0), Vector3f.AxisY, 1) };
+            close.TargetEdgeLen = 1.0 / 1200;
+            Assert.True(close.Close());
+            Assert.True(m.TriangleCount < 1000, $"triangles {m.TriangleCount}");
+        }
     }
 }
