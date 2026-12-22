@@ -183,6 +183,9 @@ namespace g3 {
             if (has_non_finite_vertices())
                 return;
 
+            if (checked_pass())
+                return;
+
             begin_pass();
             if (MaxDeviation > 0)
                 ensure_deviation_reference();       // the default reference: the mesh before the pass changes it
@@ -214,6 +217,7 @@ namespace g3 {
             if (Cancelled())
                 return;
 
+            beforeSmoothing = null;
             begin_smooth();
             if (EnableSmoothing && SmoothSpeedT > 0) {
                 if (EnableSmoothInPlace && !(MaxDeviation > 0))     // (MaxDeviation: buffered, so the moves are checked)

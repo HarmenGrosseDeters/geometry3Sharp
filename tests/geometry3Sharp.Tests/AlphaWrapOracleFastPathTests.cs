@@ -49,6 +49,82 @@ namespace geometry3Sharp.Tests
             return tris;
         }
 
+        // FirstEntry with the node boxes tested by the Euclidean distance (rounded, the narrow-passage guard's query with r = alpha): the same
+        // value bit for bit as with the boxes grown by r and as without the hierarchy, for hits, misses and segments that touch a vertex ball
+        [Theory]
+        [InlineData(0, 1.0)]
+        [InlineData(1, 1024.0)]
+        [InlineData(2, 1.0 / 1024.0)]
+        public void FirstEntryRounded_IsBitIdentical(int seed, double scale)
+        {
+            List<Vector3d> tris = BuildTestInput(out List<Vector3d> points).Select(p => p * scale).ToList();
+            points = points.Select(p => p * scale).ToList();
+            var oracle = new AlphaWrapOracle(tris, points);
+            var rnd = new Random(seed);
+            Vector3d Rand(double s) { return scale * s * new Vector3d(2 * rnd.NextDouble() - 1, 2 * rnd.NextDouble() - 1, 2 * rnd.NextDouble() - 1); }
+            Vector3d center = scale * new Vector3d(0.6, 0.6, 0.2);
+            int hits = 0, misses = 0;
+            for (int q = 0; q < 6000; ++q) {
+                double r = scale * (q % 3 == 0 ? 0.02 : q % 3 == 1 ? 0.2 : 0.5);
+                Vector3d a = center + Rand(1.5), b = a + Rand(q % 2 == 0 ? 0.3 : 2);
+                if (q % 5 < 2) {
+                    // tangent: a segment whose middle is at r (or a few parts in 1e15 off) from an input vertex, across the direction to it
+                    Vector3d v = q % 5 == 0 ? points[rnd.Next(points.Count)] : tris[rnd.Next(tris.Count)];
+                    Vector3d n = Rand(1).Normalized, u = n.UnitCross(Rand(1));
+                    Vector3d m = v + r * (1 + (rnd.Next(9) - 4) * 1e-15) * n;
+                    a = m - scale * rnd.NextDouble() * u;
+                    b = m + scale * rnd.NextDouble() * u;
+                }
+                double plain = oracle.FirstEntry(a, b, r), rounded = oracle.FirstEntry(a, b, r, true);
+                Assert.True(BitConverter.DoubleToInt64Bits(plain) == BitConverter.DoubleToInt64Bits(rounded), $"query {q}: {plain:R} {rounded:R}");
+                Assert.True(plain >= 0 == oracle.ComesWithin(a, b, r), $"query {q}: {plain:R}");
+                if (plain >= 0) hits++; else misses++;
+            }
+            Assert.True(hits > 500 && misses > 500, hits + " " + misses);
+        }
+
+        // a hit at exactly r from the corner of a box: the rounded box must not lose it
+        [Theory]
+        [InlineData(3, 4, 0, 5)]
+        [InlineData(2, 3, 6, 7)]
+        [InlineData(8, 4, 1, 9)]
+        public void FirstEntryRounded_KeepsATouchOfTheCorner(double x, double y, double z, double r)
+        {
+            // (the origin is the upper corner of its box, the other points lie behind it)
+            var oracle = new AlphaWrapOracle(new List<Vector3d>(), Enumerable.Range(0, 200).Select(k => -k * new Vector3d(100, 90, 80)).ToList());
+            var a = new Vector3d(x, y, z);
+            foreach (double s in new[] { 1, 1024, 1.0 / 1024 }) {
+                Vector3d away = s * 3 * a;
+                double plain = oracle.FirstEntry(away, s * a, s * r);
+                Assert.True(plain >= 0);
+                Assert.Equal(plain, oracle.FirstEntry(away, s * a, s * r, true));
+                Assert.True(oracle.ComesWithin(away, s * a, s * r));
+            }
+        }
+
+        // IsCloserThan: the comparison of DistanceSquared, also at the distance itself and one unit in the last place above it
+        [Theory]
+        [InlineData(1.0)]
+        [InlineData(1024.0)]
+        public void IsCloserThan_IsTheComparisonOfTheDistance(double scale)
+        {
+            List<Vector3d> tris = BuildTestInput(out List<Vector3d> points).Select(p => p * scale).ToList();
+            var oracle = new AlphaWrapOracle(tris, points.Select(p => p * scale).ToList());
+            var rnd = new Random(3);
+            int closer = 0, not = 0;
+            for (int q = 0; q < 4000; ++q) {
+                Vector3d p = scale * new Vector3d(3 * rnd.NextDouble() - 1, 3 * rnd.NextDouble() - 1, 2 * rnd.NextDouble() - 1);
+                double d2 = oracle.DistanceSquared(p, out _), d = Math.Sqrt(d2);
+                foreach (double r in new[] { d, d * (1 + MathUtil.Epsilon), d * (1 - MathUtil.Epsilon), 0.5 * d, 2 * d, 0.3 * scale }) {
+                    bool got = oracle.IsCloserThan(p, r);
+                    Assert.Equal(d2 < r * r, got);
+                    if (got) closer++; else not++;
+                }
+            }
+            Assert.True(closer > 1000 && not > 1000);
+            Assert.False(new AlphaWrapOracle(new List<Vector3d>(), new List<Vector3d>()).IsCloserThan(Vector3d.Zero, 1));
+        }
+
         // Direct outer enclosure test: for every normal-range interval in [0, 1], clip_fast strictly encloses #1730's
         // ExactInterval.Down/Up clip (both dir > 0, dir < 0, and dir == 0). The adversarial M ~ 1, t ~ 1 corner
         // kills narrowing BoxSlackFactor (32 -> 8 or 32 -> 6 violates tb_fast >= tb_1730).

@@ -416,7 +416,7 @@ namespace g3
                     continue;
 
                 DMesh3.EdgeSplitInfo splitInfo;
-                if (Mesh.SplitEdge(eid, out splitInfo) == MeshResult.Ok)
+                if (Mesh.SplitEdge(eid, out splitInfo, CutParameters.OnEdge(a, b, pos)) == MeshResult.Ok)
                     Mesh.SetVertex(splitInfo.vNew, pos);
             }
 

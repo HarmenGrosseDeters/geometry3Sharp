@@ -36,6 +36,12 @@ namespace g3
         /// <summary> total size of the dense blocks (values of L) </summary>
         public int ValueCount { get { return SnVal[SnCount]; } }
 
+        /// <summary> the analysis stopped because L would hold more than maxValues entries: only PatternCount is set </summary>
+        public bool TooLarge;
+        /// <summary> entries of L counted when the analysis stopped (more than maxValues; a lower bound of the total) </summary>
+        public long PatternCount;
+
+        readonly long maxValues;
         readonly int N, B;
         readonly int[] aColPtr, aRow;
         readonly bool conj;
@@ -46,8 +52,9 @@ namespace g3
         /// present) given by aColPtr and aRow, ordered in blocks of blockSize unknowns.
         /// </summary>
         public CholeskyAnalysis(int n, int blockSize, int[] aColPtr, int[] aRow, bool conjugateFlag,
-            CholeskyOrdering ordering = CholeskyOrdering.MinimumDegree)
+            CholeskyOrdering ordering = CholeskyOrdering.MinimumDegree, long maxValues = long.MaxValue)
         {
+            this.maxValues = maxValues;
             N = n; B = blockSize; this.aColPtr = aColPtr; this.aRow = aRow; conj = conjugateFlag; this.ordering = ordering;
             order();
             permutedPattern();
@@ -63,7 +70,7 @@ namespace g3
             for (int i = 0; i < N; ++i) IPerm[Perm[i]] = i;
             permutedPattern();
             symbolic();
-            supernodes();
+            if (!TooLarge) supernodes();
         }
 
         // fill-reducing ordering of the block graph
@@ -222,6 +229,12 @@ namespace g3
                             rows[nr++] = r;
                         }
                     }
+                // the dense blocks hold at least every entry of L, so stop before the pattern itself takes the memory
+                if (count + 1L + nr > maxValues) {
+                    TooLarge = true;
+                    PatternCount = count + 1L + nr;
+                    return;
+                }
                 Array.Sort(rows, 0, nr);
                 Lp[j] = count;
                 if (count + 1 + nr > li.Length) Array.Resize(ref li, Math.Max(2 * li.Length, count + 1 + nr));

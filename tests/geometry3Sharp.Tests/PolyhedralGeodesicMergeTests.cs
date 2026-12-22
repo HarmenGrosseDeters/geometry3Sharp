@@ -37,6 +37,37 @@ namespace geometry3Sharp.Tests
             foreach (int v in m.VertexIndices()) Assert.True(Math.Abs(g.Distance[v] - reference.Distance[v]) <= 1e-8 * m.CachedBounds.MaxDim, $"vertex {v}");
         }
 
+        // collapsed windows that only repeat their end vertex's rays are not stored (#3249): 153,624 windows before, about 125,000 now
+        [Fact]
+        public void CollapsedWindowsCoveredByTheirEndVertex_AreNotStored()
+        {
+            var (m, src) = FuzzerMesh();
+            var g = new PolyhedralGeodesicDistance(m) { MaxWindows = 135_000 };
+            Assert.Equal(PolyhedralGeodesicStatus.Ok, g.Compute(new[] { src }));
+            // the reference drops nothing (finite MaxDistance)
+            var reference = new PolyhedralGeodesicDistance(m) { MaxDistance = 1e9, MaxWindows = 1_000_000 };
+            Assert.Equal(PolyhedralGeodesicStatus.Ok, reference.Compute(new[] { src }));
+            foreach (int v in m.VertexIndices()) Assert.True(Math.Abs(g.Distance[v] - reference.Distance[v]) <= 1e-8 * m.CachedBounds.MaxDim, $"vertex {v}");
+        }
+
+        // the collapsed window is dropped only where q's own windows cover its fan: the origin beyond q on the edge's line, q a pseudo-source
+        [Theory]
+        [InlineData(true, -0.5, 0, 0, 1, true)]         // beyond the end a
+        [InlineData(true, 0.0, 0, 0, 1, true)]          // at it
+        [InlineData(false, 1.5, 0, 0, 1, true)]         // beyond the end b
+        [InlineData(true, 0.25, 0, 0, 1, false)]        // above the edge: the fan has rays on both sides of the origin
+        [InlineData(false, 0.75, 0, 0, 1, false)]
+        [InlineData(true, 1.5, 0, 0, 1, false)]         // beyond the other end
+        [InlineData(true, -0.5, 0, 0, 0, false)]        // q is not a pseudo-source: it emits nothing
+        [InlineData(true, -0.5, 1024, 0, 1, true)]      // h + 2 Pc at the slack (in cEps)
+        [InlineData(true, -0.5, 1025, 0, 1, false)]
+        [InlineData(true, -0.5, 0, 513, 1, false)]
+        public void CollapsedFan_IsCoveredByItsEndVertex_OnlyWithinTheSlack(bool qIsA, double csx, double h, double pc, int kind, bool covered)
+        {
+            const double cEps = 4e-15;
+            Assert.Equal(covered, PolyhedralGeodesicDistance.CoveredByEnd(qIsA, csx, 1.0, h * cEps, pc * cEps, kind, cEps));
+        }
+
         // the merged rays come from an origin dp away: seen from the kept origin at any point of the edge [0, len] they turn by no more
         // than the bound adds, also with the origin nearly on the edge's line (h = 3e-12, dp = 4e-17 is the case of #3218)
         [Theory]

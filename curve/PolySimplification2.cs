@@ -95,7 +95,188 @@ namespace g3
 
             find_constrained_segments(linear, keep_seg);
 
-            Result = collapse_by_deviation_tol(linear, keep_seg, SimplifyDeviationThreshold);
+            Result = restore_far_vertices(collapse_by_deviation_tol(linear, keep_seg, SimplifyDeviationThreshold));
+        }
+
+
+
+        // The passes above measure to the line of a segment, so they cut off a spike along that line, and a loop they
+        // collapse keeps three vertices at fixed indices. Where an input vertex is left farther than twice the two
+        // deviation thresholds from the piece of the result that replaces it, vertices of that piece are added back
+        // (Douglas-Peucker) until all are within their sum. Other results are unchanged, and so is one where this would
+        // add a self-crossing, or where that cannot be checked.
+        List<Vector2d> restore_far_vertices(List<Vector2d> collapsed)
+        {
+            double tolerance = SimplifyDeviationThreshold + StraightLineDeviationThreshold;
+            List<Vector2d> pieces = collapsed;
+            // a line that returns to its start can be left as one point, which has no piece: give it its end
+            if (!IsLoop && collapsed.Count == 1 && farthest(new Segment2d(collapsed[0], collapsed[0]), 0, Vertices.Count, 2 * tolerance) >= 0)
+                pieces = new List<Vector2d>() { collapsed[0], Vertices[Vertices.Count - 1] };
+            int[] ends = find_in_input(pieces);
+            if (ends == null || !(tolerance > 0))
+                return collapsed;
+
+            int allowed = -1;
+            for (int round = 0; round < 8; ++round, tolerance *= 0.5) {
+                List<Vector2d> restored = split_far_pieces(pieces, ends, 2 * (SimplifyDeviationThreshold + StraightLineDeviationThreshold), tolerance);
+                if (restored == null || restored.Count == collapsed.Count)
+                    return collapsed;
+                int crossings = CountCrossings(restored, IsLoop);
+                if (crossings == 0)
+                    return restored;
+                if (round == 0)
+                    allowed = CountCrossings(collapsed, IsLoop);
+                if (allowed < 0)
+                    break;
+                if (crossings >= 0 && crossings <= allowed)
+                    return restored;
+            }
+            return collapsed;
+        }
+
+
+
+        // the input index of each point of the result, increasing (in a loop: once around), or null if not found
+        int[] find_in_input(List<Vector2d> points)
+        {
+            int N = Vertices.Count, M = points.Count;
+            if (M == 0 || N < 2)
+                return null;
+            int[] ends = new int[M];
+            int tries = 0;
+            for (int start = 0; start < (IsLoop ? N : 1) && tries < 8; ++start) {
+                if (Vertices[start] != points[0])
+                    continue;
+                ++tries;
+                ends[0] = start;
+                int i = start, found = 1;
+                while (found < M && ++i < start + N) {
+                    if (Vertices[i % N] == points[found])
+                        ends[found++] = i;
+                }
+                if (found == M) {
+                    if (!IsLoop)
+                        ends[M - 1] = N - 1;       // the last vertex, or one closer to it than MathUtil.Epsilon
+                    return ends;
+                }
+            }
+            return null;
+        }
+
+
+
+        // the result with vertices added to the pieces that are farther than 'far' from their input, or null when
+        // that takes too many comparisons
+        List<Vector2d> split_far_pieces(List<Vector2d> points, int[] ends, double far, double tolerance)
+        {
+            int N = Vertices.Count, M = points.Count;
+            long budget = 4000000 + 64L * N;
+            List<Vector2d> result = new List<Vector2d>();
+            List<int> added = new List<int>();
+            Stack<Index2i> spans = new Stack<Index2i>();
+            for (int j = 0; j < M; ++j) {
+                result.Add(points[j]);
+                if (j == M - 1 && !IsLoop)
+                    break;
+                int a = ends[j], b = (j < M - 1) ? ends[j + 1] : ends[0] + N;
+                Segment2d piece = new Segment2d(points[j], points[(j + 1) % M]);
+                budget -= b - a;
+                if (farthest(piece, a, b, far) < 0)
+                    continue;
+
+                added.Clear();
+                spans.Push(new Index2i(a, b));
+                while (spans.Count > 0) {
+                    Index2i span = spans.Pop();
+                    budget -= span.b - span.a;
+                    if (budget < 0)
+                        return null;
+                    Vector2d p0 = (span.a == a) ? points[j] : Vertices[span.a % N];
+                    Vector2d p1 = (span.b == b) ? points[(j + 1) % M] : Vertices[span.b % N];
+                    int split = farthest(new Segment2d(p0, p1), span.a, span.b, tolerance);
+                    if (split >= 0) {
+                        added.Add(split);
+                        spans.Push(new Index2i(span.a, split));
+                        spans.Push(new Index2i(split, span.b));
+                    }
+                }
+                added.Sort();
+                foreach (int i in added)
+                    result.Add(Vertices[i % N]);
+            }
+            return result;
+        }
+
+
+
+        // the input vertex strictly between a and b that is farthest from the segment and farther than tolerance, or -1
+        int farthest(Segment2d seg, int a, int b, double tolerance)
+        {
+            int far_i = -1;
+            double far_sqr = tolerance * tolerance;
+            for (int i = a + 1; i < b; ++i) {
+                double d = seg.DistanceSquared(Vertices[i % Vertices.Count]);
+                if (d > far_sqr) {
+                    far_sqr = d;
+                    far_i = i;
+                }
+            }
+            return far_i;
+        }
+
+
+
+        // the number of edge pairs that cross properly (touching and collinear overlap do not count), or -1 when
+        // counting would take too many comparisons (long edges that all overlap, in both directions). Edges are
+        // sorted by their smallest coordinate along the axis where their extents are shorter in total, so that only
+        // edges with overlapping ranges are compared.
+        internal static int CountCrossings(List<Vector2d> points, bool isLoop)
+        {
+            int N = points.Count;
+            int NE = isLoop ? N : N - 1;
+            if (NE < 3)
+                return 0;
+            double extent_x = 0, extent_y = 0, magnitude = 0;
+            for (int i = 0; i < NE; ++i) {
+                Vector2d d = points[(i + 1) % N] - points[i];
+                extent_x += Math.Abs(d.x);
+                extent_y += Math.Abs(d.y);
+            }
+            foreach (Vector2d p in points)
+                magnitude = Math.Max(magnitude, Math.Max(Math.Abs(p.x), Math.Abs(p.y)));
+            int axis = (extent_x <= extent_y) ? 0 : 1;
+            double[] min = new double[NE];
+            int[] order = new int[NE];
+            for (int i = 0; i < NE; ++i) {
+                min[i] = Math.Min(points[i][axis], points[(i + 1) % N][axis]);
+                order[i] = i;
+            }
+            Array.Sort(min, order);
+            long budget = 4000000 + 64L * NE;
+            int count = 0;
+            for (int i = 0; i < NE; ++i) {
+                Vector2d a = points[order[i]], b = points[(order[i] + 1) % N];
+                double max = Math.Max(a[axis], b[axis]);
+                for (int j = i + 1; j < NE && min[j] < max; ++j) {
+                    if (--budget < 0)
+                        return -1;
+                    Vector2d c = points[order[j]], d = points[(order[j] + 1) % N];
+                    if (opposite_sides(a, b, c, d, magnitude) && opposite_sides(c, d, a, b, magnitude))
+                        count++;
+                }
+            }
+            return count;
+        }
+
+        // c and d on different sides of the line through a and b. A point that is off the line by no more than the
+        // rounding of the coordinates (up to 'magnitude') counts as on it: a spike that goes out and back on the same
+        // line is not a crossing, also rotated or far from the origin
+        static bool opposite_sides(Vector2d a, Vector2d b, Vector2d c, Vector2d d, double magnitude)
+        {
+            Vector2d e = b - a;
+            double tol = 1e-14 * magnitude * e.Length;
+            double sc = e.DotPerp(c - a), sd = e.DotPerp(d - a);
+            return (sc > tol && sd < -tol) || (sc < -tol && sd > tol);
         }
 
 
@@ -221,7 +402,7 @@ namespace g3
         List<Vector2d> handle_tiny_case(List<Vector2d> result, List<Vector2d> input, bool[] keep_segments, double offset_threshold)
         {
             int N = input.Count;
-            if (N == 3)
+            if (N <= 3)        // the pass before can leave two points, which indexed past the end
                 return input;       // not much we can really do here...
 
             result.Clear();

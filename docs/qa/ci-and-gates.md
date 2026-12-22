@@ -131,13 +131,13 @@ is queued or running today (UTC date), or already succeeded. Rules:
 
 ## 2.13 Hang diagnosis of the Windows net48 shards (#824)
 
-`netstandard-b` (net48 shard b) hung twice on 2026-11-13 (#761, #820) until the 60-minute job timeout, without output and without a
-trx, so no test was named. The net48 test steps (both shards and the Clipper2 package run) now run `dotnet test --blame
+`netstandard-b` (then the whole rest of the suite) hung twice on 2026-11-13 (#761, #820) until the 60-minute job timeout, without output and without a
+trx, so no test was named. The net48 test steps (every shard and the Clipper2 package run) now run `dotnet test --blame
 --blame-hang --blame-hang-timeout 10m --blame-hang-dump-type mini`:
 
 - a test that runs 10 minutes (the suite's limit is 5 s, 10 s with the `Slow` tag) hangs the test host: vstest kills it and
   writes a mini dump (`*_hangdump*.dmp`) next to `Sequence_<guid>.xml` (the tests that started, `Completed="True"` once finished)
-  into `test-results/`, which the `if: always()` artifact step uploads (`netstandard-results`, `netstandard-b-results`);
+  into `test-results/`, which the `if: always()` artifact step uploads (`netstandard-results`, `netstandard-b-results`, `netstandard-c-results`);
 - no ProcDump is needed: a forced hang on `windows-latest` (a test that sleeps forever, net48, `--blame-hang-timeout 1m`, run 43482696511 of
   a probe branch, 2026-11-13) gave the same result with and without ProcDump (Chocolatey, `PROCDUMP_PATH`): the log says "The test running
   when the crash occurred: <test>", and `probe.trx`, `Sequence_<guid>.xml` (305 bytes) and `testhost.net48_<pid>_<time>_hangdump.dmp` (2 MB)
@@ -169,7 +169,7 @@ The quick stage is a signal; it can miss a test, the full stage cannot.
 
 **Full stage**: `linux` (all net10.0 tests in three shards `linux`, `linux-b`, `linux-c`, section 2.18; leg `linux` also the CLI and Clipper2 suites, pack, smoke tests, the fuzz harness and tool steps; the benchmark steps are the parallel job `linux-tools`, section 2.18),
 `netstandard` (net48 against netstandard2.0; on a PR one leg with the build, the changed areas and a platform set, on master the
-full suite as `netstandard` / `netstandard-b`, section 2.16), `windows-net10` (2.15), `isolated` and `time-rule` (master batches, manual runs and tags only since 2026-12-08, 2.19), the tier rule (a step of leg `linux` since 2026-12-08, 2.19; `tier-rule.yml` stays for a manual run), `new-tests-on-base` and `determinism` (reusable workflows that `ci.yml` calls
+full suite as `netstandard` / `netstandard-b` / `netstandard-c`, section 2.16), `windows-net10` (2.15), `isolated` and `time-rule` (master batches, manual runs and tags only since 2026-12-08, 2.19), the tier rule (a step of leg `linux` since 2026-12-08, 2.19; `tier-rule.yml` stays for a manual run), `new-tests-on-base` and `determinism` (reusable workflows that `ci.yml` calls
 in the PR's context: `new-tests-on-base.yml` with the label `bugfix`, `determinism.yml` when the PR changes what it runs, `tools/ci_scope.py`
 `DETERMINISM_PATHS`; neither has a `pull_request` trigger of its own any more). On a PR it runs only while the PR has the label
 `full-ci`. A push removes the label (owner 2026-12-21): the push runs `quick`, the new head has no green `full-ci`, and setting
@@ -217,9 +217,9 @@ full stage covers it), not `new-tests-on-base`, `determinism` (all in `full-ci` 
 date" stays off (it would re-run the full stage after every merge to master).
 
 **Batched master CI**: no run per merge. `ci.yml` runs on master every 2 hours (`schedule`, `41 */2 * * *` UTC) and on
-`workflow_dispatch`; tags run as before. The scheduled run asks `tools/master_batch.py` first. It finds the last master run that
+`workflow_dispatch` (see "Starting the batch"); tags run as before. The scheduled run asks `tools/master_batch.py` first. It finds the last master run that
 tested its head among the last 30 completed master runs (events schedule, workflow_dispatch, push: a fork PR from a branch named
-master does not count): every full-stage job ran to a result, success or failure (`linux`, `linux-b`, `linux-c`, `linux-tools`, `netstandard`, `netstandard-b`, and
+master does not count): every full-stage job ran to a result, success or failure (`linux`, `linux-b`, `linux-c`, `linux-tools`, `netstandard`, `netstandard-b`, `netstandard-c`, and
 `tier-rule` where an older run has it; `isolated` and `time-rule` may also be skipped; none cancelled or timed out). It skips when
 that run's head is master's head, or when only Markdown that no test reads changed since then (`docs_only`). A batch of tool or
 benchmark changes only runs the full stage with the library suites skipped (the suites from `tools/ci_scope.py` on the diff), so
@@ -228,6 +228,16 @@ matrix, and so does a run that finds no tested run or whose diff fails. A red ru
 needs "Re-run failed jobs" or a dispatch. When the last tested head was red, the next batch runs every suite, also for a batch of
 tool changes only, so a red library state cannot turn green without the library tests. The nightly, coverage and runtime-watch
 workflows are unchanged.
+
+**Starting the batch** (owner 2026-12-22). GitHub drops most scheduled runs of this repository (1 to 4 created a day instead of
+12), so a scheduled task starts `ci.yml` on master every 3 hours with `batch: true`
+(`gh workflow run ci.yml --ref master -f batch=true`). A batch dispatch decides like the scheduled run and posts no status; the
+cron line stays as fallback. Master runs queue, and the later one skips a head that was already tested. A dispatch without
+`batch` runs everything.
+
+**Cancelling** (owner 2026-12-22). A new push cancels the PR's run under way, and so does closing or merging the PR (the `closed`
+event: all jobs skipped). A new push never cancels a master run under way. GitHub keeps only the newest waiting run of
+a branch, though, so a batch dispatch can replace a manual full run that is still waiting on master.
 
 **A red batch** (several merges in one run): `tools/master_bisect.py --good <last green head> --bad <red head> --list` lists the
 merges; `--filter "<the failing tests from the run's log>"` bisects them locally over the first-parent history (`git bisect
@@ -284,10 +294,11 @@ only (the test csproj), so `linux` runs them. One job, not two: the selection is
 pay its setup and build again. `test_ci_scope.py` checks that every prefix names a class that net48 compiles. A filter longer than `MAX_WINDOWS_FILTER_CHARS` (30,000; the Windows command line holds 32,767) replaces the changed classes
 with the smoke set, in this job and in `windows-net10`; the full suites on master cover the rest.
 
-**On master** (the batched runs), `workflow_dispatch` and tags: the full net48 suite as before, in the shards `netstandard` (a)
-and `netstandard-b` (b), which `tools/master_batch.py` requires of a tested master run. The shard filters moved from the matrix of
-`ci.yml` to `tools/ci_scope.py` (`NET48_SHARD_A`, `--net48 a|b`), unchanged; b is generated as the complement of a, and
-`test_ci_scope.py` still checks it. A net48-only failure (another PR's tests, a hidden platform difference) now shows first in a
+**On master** (the batched runs), `workflow_dispatch` and tags: the full net48 suite, in the shards `netstandard` (a),
+`netstandard-b` (b) and `netstandard-c` (c), which `tools/master_batch.py` requires of a tested master run. The filters are
+`tools/ci_scope.py` `NET48_SHARD_A` and `NET48_SHARD_B` (`--net48 a|b|c`): b is its list without a, c everything else, and
+`test_ci_scope.py` checks that every test class is in exactly one. Three shards since 2026-12-22 (owner): the former b reached the
+60-minute job timeout in 3 of 6 batches. To undo: restore the two shards in these two files and in `master_batch.py`. A net48-only failure (another PR's tests, a hidden platform difference) now shows first in a
 master batch: narrow it down as in 2.14 ("A red batch").
 
 **Expected saving.** A full-stage PR run took a median of 29 min (`netstandard`) plus 37 min (`netstandard-b`) of Windows job
@@ -343,6 +354,11 @@ The job `linux` was the critical path of the full matrix: 35 min median and 46 m
 
 **Update 2026-12-14 (owner, CI time analysis).** The benchmark, predicate-compiler, error-bound-audit, 2D-mesher-gate and benchmark-analysis steps (5.7 min) are the job `linux-tools`, in parallel with the three test legs; `full-ci-status` needs it and `tools/master_batch.py` counts it (`NEWER`). Leg b is tests only, and the `Quad` test families moved from shard c to shard b (estimated legs 12.1 / 11.7 / 12.3 min instead of 12.1 / 14.5 / 14.4; re-measure with `tools/trx_durations.py --by-class`).
 
+**Update 2026-12-22 (owner).** Leg c's test step had grown to 21.7 min against 9.9 (a) and 12.5 (b) (medians of 19 full-ci runs).
+`Lignite` moved from c to a, and `MeshMitered`, `MeshRobust`, `Remesher` and `Reducer` from c to b: estimated test steps 11.6 / 16.4 /
+16.5 min, so the three jobs end together and a full-ci run is about 5 min shorter. Runs of the same code differ by up to 1.4x, so
+judge the balance from the medians of several runs. To undo: remove the five substrings in `tools/ci_scope.py`.
+
 ## 2.19 CI audit: cuts by value (owner 2026-12-08)
 
 A 30-day audit of what the CI jobs cost and caught (owner approval 2026-12-08 in the coordinator session; implemented in one PR, one
@@ -373,7 +389,7 @@ Unchanged: the golden-row reason check, the CI-script tests, the error bound aud
 are judged on the master batch; the first run that fails there is bisected with `tools/master_bisect.py` (2.14). A test above the
 rule can now reach master and is found there.
 
-**`workflow_dispatch` status (item 8).** The run posts `full-ci` on the branch head (a branch without a PR, a draft PR), so a manual
+**`workflow_dispatch` status (item 8).** The run (without `batch`) posts `full-ci` on the branch head (a branch without a PR, a draft PR), so a manual
 run is a gate like a PR run. It posts nothing when the head has an open ready PR (that PR's run is the gate: a dispatch has no base,
 so it cannot run `new-tests-on-base` or the determinism comparison, and it must not turn a red PR status green). A dispatch tests
 the branch head, not the merge with the base.
@@ -381,6 +397,11 @@ the branch head, not the merge with the base.
 **Coverage (item 9).** Diagnosis (run 47838829387, job `gate`): the step ran correctly. `tools/changed_line_coverage.py` found 786 of
 15,140 changed executable lines uncovered over the week and exited 1 (its policy: report uncovered lines of merged PRs, which nobody
 had cleared). Every scheduled run since 2026-11-12 ended red for that reason. It is a finding, not a broken step, so it is a report now.
+
+**Every test judged alone (owner 2026-12-22, #1928).** `time-rule` runs the tests of 5 s or more in the full run that `isolated`
+did not run (untagged, not on the backlog) alone before it judges them, so contention in the full run is no longer a violation.
+The limits (5 s, 10 s with `Slow`, 20 s as a potential defect in any run) and the report mode are unchanged. To undo: remove the
+steps "Which tests are still to run alone" and "Run them alone" from `time-rule`.
 
 ## 2.20 Merge train (owner 2026-12-14)
 
