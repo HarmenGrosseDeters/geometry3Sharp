@@ -77,7 +77,6 @@ public static class Stage2Runner
     {
         rec.InputTriangles = inputMesh.TriangleCount;
         rec.LeftOut = PrintableCheck.LeftOut(inputMesh);
-        rec.SolidShare = VisibleSurface.SolidShare(inputMesh);
         DMesh3? repaired = null;
         try
         {
@@ -85,45 +84,94 @@ public static class Stage2Runner
         }
         catch (Exception e)
         {
-            rec.ExceptionMessage = Short($"{e.Message} | {e.StackTrace?.Split('\n')[0].Trim().Split(" in ")[0]}");
+            rec.ExceptionMessage = Where(e);
             Finish(rec, CheckStatus.Exception, "chain", $"chain:exception:{e.GetType().Name}", totalSw);
         }
-        if (repaired == null)
+        try { rec.SolidShare = VisibleSurface.SolidShare(inputMesh); }   // (after the repair: not on its clock)
+        catch (Exception) { }
+        PrintableCheck.Result? r = null;
+        if (repaired == null) rec.NotPrintableReason = rec.FailureSignature ?? "repair";
+        else
         {
-            rec.NotPrintableReason = rec.FailureSignature ?? "repair";
-            return rec;
-        }
-        PrintableCheck.Result r;
-        SizeCorrection.Result? scaled;
-        ThinWallCorrection.Result? thickened, both = null;
-        try
-        {
-            r = PrintableCheck.Judge(inputMesh, repaired);
-            scaled = SizeCorrection.Try(inputMesh, repaired, r);
-            thickened = ThinWallCorrection.Try(inputMesh, repaired, r);
-            if (scaled is { Printable: false } && thickened is { Part: null } && r.SizeMm < SizeCorrection.MaxSizeMm)
+            try
             {
-                double scale = SizeCorrection.MaxSizeMm / repaired.GetBounds().MaxDim;
-                DMesh3 input200 = SizeCorrection.Scaled(inputMesh, scale), part200 = SizeCorrection.Scaled(repaired, scale);
-                both = ThinWallCorrection.Try(input200, part200, PrintableCheck.Judge(input200, part200));
+                r = PrintableCheck.Judge(inputMesh, repaired);
+                Fill(rec, r);
+            }
+            catch (Exception e)
+            {
+                rec.ExceptionMessage = Where(e);
+                rec.NotPrintableReason = $"measure:exception:{e.GetType().Name}";
             }
         }
-        catch (Exception e)
+        if (rec.Printable != true && rec.LeftOut == "") Correct(rec, inputMesh, repaired, r);
+        return rec;
+    }
+
+    /// <summary>
+    /// The automatic corrections of a part that is not printable as it is. The verdict is in the row already: whatever happens here (an
+    /// exception is a reason like every other) does not touch it.
+    /// </summary>
+    public static void Correct(Stage2Record rec, DMesh3 input, DMesh3? repaired, PrintableCheck.Result? r)
+    {
+        if (repaired != null && r is { Reason: "too_thin" })
         {
-            rec.ExceptionMessage = Short(e.Message);
-            rec.NotPrintableReason = $"measure:exception:{e.GetType().Name}";
-            return rec;
+            Guarded(() =>
+            {
+                SizeCorrection.Result? scaled = SizeCorrection.Try(input, repaired, r);
+                rec.PrintableScaled = scaled?.Printable;
+                rec.NotPrintableScaledReason = scaled?.Reason;
+                rec.NeededSizeMm = scaled is { NeededSizeMm: < double.PositiveInfinity } ? scaled.NeededSizeMm : null;
+            }, reason => (rec.PrintableScaled, rec.NotPrintableScaledReason) = (false, reason));
+            Guarded(() =>
+            {
+                ThinWallCorrection.Result? thickened = ThinWallCorrection.Try(input, repaired, r);
+                rec.PrintableThickened = thickened == null ? null : thickened.Part != null;
+                rec.ThickenedBy = thickened?.By;
+                rec.NotPrintableThickenedReason = thickened?.Reason;
+            }, reason => (rec.PrintableThickened, rec.NotPrintableThickenedReason) = (false, reason));
+            if (rec.PrintableScaled == false && rec.PrintableThickened == false && r.SizeMm < SizeCorrection.MaxSizeMm)
+                Guarded(() =>
+                {
+                    double scale = SizeCorrection.MaxSizeMm / repaired.GetBounds().MaxDim;
+                    DMesh3 input200 = SizeCorrection.Scaled(input, scale), part200 = SizeCorrection.Scaled(repaired, scale);
+                    ThinWallCorrection.Result? both = ThinWallCorrection.Try(input200, part200, PrintableCheck.Judge(input200, part200));
+                    rec.PrintableScaledThickened = both == null ? null : both.Part != null;
+                    rec.NotPrintableScaledThickenedReason = both?.Reason;
+                }, reason => (rec.PrintableScaledThickened, rec.NotPrintableScaledThickenedReason) = (false, reason));
         }
+        Guarded(() =>
+        {
+            var sw = Stopwatch.StartNew();
+            WrapCorrection.Result wrapped = WrapCorrection.Try(input, r?.ThinWallMm ?? double.NaN);
+            rec.PrintableWrapped = wrapped.Part != null;
+            rec.NotPrintableWrappedReason = wrapped.Reason;
+            rec.WrappedVisibleKept = wrapped.VisibleKept;
+            double extent = input.GetBounds().MaxDim;
+            if (wrapped.Part == null && PrintableCheck.ReadSizeMm(extent) < WrapCorrection.SmallMm)
+            {
+                WrapCorrection.Result larger = WrapCorrection.Try(SizeCorrection.Scaled(input, WrapCorrection.SmallMm / extent));
+                rec.PrintableScaledWrapped = larger.Part != null;
+                rec.NotPrintableScaledWrappedReason = larger.Reason;
+                rec.ScaledWrappedVisibleKept = larger.VisibleKept;
+            }
+            rec.WrapSeconds = sw.Elapsed.TotalSeconds;
+        }, reason => (rec.PrintableWrapped, rec.NotPrintableWrappedReason) = (false, reason));
+    }
+
+    private static void Guarded(Action correction, Action<string> failed)
+    {
+        try { correction(); }
+        catch (Exception e) { failed($"exception:{e.GetType().Name}"); }
+    }
+
+    // the type and the place only: a message can quote numbers of the file
+    private static string Where(Exception e) => Short($"{e.GetType().Name} | {e.StackTrace?.Split('\n')[0].Trim().Split(" in ")[0]}");
+
+    private static void Fill(Stage2Record rec, PrintableCheck.Result r)
+    {
         rec.Printable = r.Printable;
         rec.NotPrintableReason = r.Reason;
-        rec.PrintableScaled = scaled?.Printable;
-        rec.NotPrintableScaledReason = scaled?.Reason;
-        rec.PrintableThickened = thickened == null ? null : thickened.Part != null;
-        rec.ThickenedBy = thickened?.By;
-        rec.NotPrintableThickenedReason = thickened?.Reason;
-        rec.PrintableScaledThickened = both == null ? null : both.Part != null;
-        rec.NotPrintableScaledThickenedReason = both?.Reason;
-        rec.NeededSizeMm = scaled is { NeededSizeMm: < double.PositiveInfinity } ? scaled.NeededSizeMm : null;
         rec.InputOpen = r.OpenInput;
         static double? Known(double v) => double.IsNaN(v) ? null : v;
         rec.InputSurfaceKept = Known(r.InputKept);
@@ -146,7 +194,6 @@ public static class Stage2Runner
         rec.Rescaled = r.Rescaled;
         rec.VoidsInSolid = r.Voids;
         rec.MeasureSeconds = r.Seconds;
-        return rec;
     }
 
     private static Stage2Record RunMeshCore(

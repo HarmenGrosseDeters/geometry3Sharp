@@ -293,6 +293,79 @@ public sealed class UsabilityTests
         Assert.Equal(("", 1), (Judge(pair, thick).Reason, Judge(pair, thick).Parts));
     }
 
+    private static DMesh3 Sheet(double x0, double y0, double x1, double y1, double z)
+    {
+        var m = new DMesh3();
+        foreach ((double x, double y) in new[] { (x0, y0), (x1, y0), (x1, y1), (x0, y1) }) m.AppendVertex(new Vector3d(x, y, z));
+        m.AppendTriangle(0, 1, 2);
+        m.AppendTriangle(0, 2, 3);
+        return m;
+    }
+
+    private static DMesh3 Roof(double scale)
+    {
+        // a post and an open roof on it that is only a surface
+        DMesh3 m = Append(Box(9, 0.5, 0, 10, 1.5, 4), Sheet(0, 0, 20, 2, 3));
+        MeshTransforms.Scale(m, scale);
+        return m;
+    }
+
+    [Theory]
+    [InlineData(2.0)]
+    [InlineData(1.0 / 32)]    // below 5 units: read as 100 mm
+    public void WrapCorrection_ASheetBecomesAWall(double scale)
+    {
+        DMesh3 roof = Roof(scale);
+        WrapCorrection.Result r = WrapCorrection.Try(roof);
+        Assert.Equal(("", true), (r.Reason, r.VisibleKept));
+        PrintableCheck.Result judged = Judge(roof, r.Part!);
+        Assert.True(judged.Printable, judged.Reason);
+        double unit = scale == 2.0 ? 1 : 20 * scale / 100;
+        Assert.InRange(r.Part!.GetBounds().Width, (20 * scale) + 0.41 * unit, (20 * scale) + 0.44 * unit);
+        Assert.InRange(judged.ThinWallMm, 0.4, double.PositiveInfinity);
+    }
+
+    [Fact]
+    public void WrapCorrection_KeepsTheLimits()
+    {
+        // two blocks 0.3 mm apart along a deep and long groove: the skin closes the groove, which is a loss of shape
+        DMesh3 part = new();
+        for (int i = 0; i < 6; i++) part = Append(part, Box(0, i * 2.3, 0, 20, i * 2.3 + 2, 10));
+        WrapCorrection.Result r = WrapCorrection.Try(part);
+        Assert.Null(r.Part);
+        Assert.Contains(r.Reason, new[] { "shape_lost", "detail_lost" });
+        Assert.False(r.VisibleKept);
+        Assert.Equal("wrap:Cancelled", WrapCorrection.Try(part, budgetSeconds: 0).Reason);
+    }
+
+    [Fact]
+    public void Corrections_ASmallPartIsAlsoWrappedAt100mm()
+    {
+        // at 10 mm the skin is further out than 1 % of the part
+        var rec = new Stage2Record();
+        Stage2Runner.Correct(rec, Roof(0.5), null, null);
+        Assert.Equal((false, true), (rec.PrintableWrapped, rec.PrintableScaledWrapped));
+    }
+
+    [Fact]
+    public void Corrections_FillTheirOwnFieldsOnly()
+    {
+        DMesh3 roof = Roof(2.0);
+        Stage2Record rec = Stage2Runner.RunMesh("roof", "unit", roof, Config, solidOnly: true);
+        Assert.Equal((false, true, (bool?)null), (rec.Printable, rec.PrintableWrapped, rec.PrintableScaled));
+        Assert.NotEqual("", rec.NotPrintableReason);
+        Assert.InRange(rec.SolidShare!.Value, 0.0, 0.9);
+
+        // a correction that throws is not printable for that reason, and the verdict's own fields stay
+        rec = new Stage2Record { NotPrintableReason = "too_thin", ThinAreaSolid = 0.5, SizeMm = 40 };
+        DMesh3 plate = Box(0, 0, 0, 40, 40, 0.1);
+        Stage2Runner.Correct(rec, null!, plate, Judge(plate, plate));
+        Assert.Equal((false, false, false), (rec.PrintableScaled, rec.PrintableThickened, rec.PrintableWrapped));
+        Assert.StartsWith("exception:", rec.NotPrintableThickenedReason);
+        Assert.StartsWith("exception:", rec.NotPrintableWrappedReason);
+        Assert.Equal(("too_thin", 0.5, 40.0), (rec.NotPrintableReason, rec.ThinAreaSolid!.Value, rec.SizeMm!.Value));
+    }
+
     [Fact]
     public void SolidShare_TellsSolidsFromSheets()
     {

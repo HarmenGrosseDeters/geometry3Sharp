@@ -56,6 +56,7 @@ def printable_at(r, key):
 
 
 CORRECTED = ("printable", "printable_scaled", "printable_thickened", "printable_scaled_thickened")
+WRAPPED = ("printable_wrapped", "printable_scaled_wrapped")
 
 
 def solids_lines(records, missing, rate):
@@ -85,6 +86,11 @@ def printable_section(records, missing):
            *([f"- C2, printable after thickening the thin walls at the file's size, no scaling: {rate(sum(1 for r in counted if r.get('printable') or r.get('printable_thickened')), n)}",
               f"- **C, printable after scaling or thickening: {rate(sum(1 for r in counted if any(r.get(k) for k in CORRECTED)), n)}**"]
              if any(r.get("printable_thickened") is not None for r in counted) else []),
+           *([f"- C3, printable with a closed skin of 0.21 mm around the raw file (a part below 100 mm also at 100 mm): {rate(sum(1 for r in counted if any(r.get(k) for k in ('printable', *WRAPPED))), n)}",
+              f"- **C, printable after scaling, thickening or the skin: {rate(sum(1 for r in counted if any(r.get(k) for k in CORRECTED + WRAPPED)), n)}**",
+              f"- Not in C although the skin keeps all that is visible of the file within the limits (the verdict's measure can take inner surfaces for outer ones): {sum(1 for r in counted if not any(r.get(k) for k in CORRECTED + WRAPPED) and any(r.get(k + '_reason') == 'shape_lost' and r.get(v) for k, v in (('not_printable_wrapped', 'wrapped_visible_kept'), ('not_printable_scaled_wrapped', 'scaled_wrapped_visible_kept'))))}",
+              "- The corrections have time limits (60 s, the offset 120 s), so a slower runner can lose some of them. A has none of them."]
+             if any(r.get("printable_wrapped") is not None for r in counted) else []),
            *solids_lines(records, missing, rate),
            *([f"- A without any thin feature (wire, leg or wall patch below 0.4 mm that reaches more than 2 mm, or 3 sample distances on a large part, from thick material): {rate(sum(1 for r in a if not r['thin_feature']), n)}"]
              if any("thin_feature" in r for r in counted) else []),

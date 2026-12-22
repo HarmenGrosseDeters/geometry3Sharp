@@ -126,7 +126,7 @@ public static class RepairPipeline
                 0,
                 sw.Elapsed.TotalSeconds,
                 cancelled,
-                $"{ex.GetType().Name}: {ex.Message}");
+                $"{ex.GetType().Name}");
         }
     }
 }

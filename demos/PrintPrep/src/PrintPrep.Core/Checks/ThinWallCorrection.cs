@@ -13,7 +13,7 @@ namespace PrintPrep.Core.Checks;
 public static class ThinWallCorrection
 {
     private const int Rounds = 4;
-    public const double BudgetSeconds = 60.0;
+    public const double BudgetSeconds = 60.0, OffsetBudgetSeconds = 120.0;
     private const int MaxPairs = 100000;
     /// <summary>The walls are aimed a little above the limit: a face takes the mean of its samples.</summary>
     private const double Aim = 1.05;
@@ -34,20 +34,32 @@ public static class ThinWallCorrection
         foreach (string by in ways ?? ["faces", "offset"])
         {
             var sw = Stopwatch.StartNew();
-            bool Late() => sw.Elapsed.TotalSeconds > BudgetSeconds;
-            DMesh3? thick = by == "faces" ? Thicken(part, wall, Late) : Offset(part, 0.5 * (Aim * wall - asIs.ThinWallMm * unit), Late);
-            if (thick == null) continue;
+            bool Late() => sw.Elapsed.TotalSeconds > (by == "faces" ? BudgetSeconds : OffsetBudgetSeconds);
+            string why = "";
+            DMesh3? thick = by == "faces" ? Thicken(part, wall, Late) : Offset(part, 0.5 * (Aim * wall - asIs.ThinWallMm * unit), 0.5 * Aim * wall, Late, out why);
+            if (thick == null)
+            {
+                if (why != "") reason = why;
+                continue;
+            }
             reason = PrintableCheck.Judge(input, thick).Reason;
             if (reason == "") return new Result(thick, "", by);
         }
         return new Result(null, reason, "");
     }
 
-    private static DMesh3? Offset(DMesh3 part, double distance, Func<bool> cancel)
+    // the cell is half the distance, so a small distance on a large part can need too large a grid: then the most that any wall can miss is taken
+    private static DMesh3? Offset(DMesh3 part, double distance, double most, Func<bool> cancel, out string why)
     {
         var offset = new MeshOffset(part, distance) { RelativeCellSize = 0.5, CancelF = cancel };
         offset.Compute();
-        return offset.ResultStatus == MeshOffset.Status.Success && Oracles.MeshCleanlinessOracle.Check(offset.Result).Clean ? offset.Result : null;
+        if (offset.ResultStatus == MeshOffset.Status.GridTooLarge)
+        {
+            offset.Distance = most;
+            offset.Compute();
+        }
+        why = offset.ResultStatus != MeshOffset.Status.Success ? "offset:" + offset.ResultStatus : Oracles.MeshCleanlinessOracle.Check(offset.Result).Clean ? "" : "offset:not_clean";
+        return why == "" ? offset.Result : null;
     }
 
     /// <summary>A thickened copy of a clean solid, clean again, or null if nothing was thin or the grown walls could not be resolved.</summary>
