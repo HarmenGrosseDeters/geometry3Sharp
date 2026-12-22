@@ -269,9 +269,137 @@ namespace geometry3Sharp.Tests
             const double d = 0.021730437222287232;
             Assert.False(new MeshMiteredOffset { Mesh = new DMesh3(m), Mode = Inward, Distance = d }.Compute());
             MeshMiteredOffset op = Run(m, DoubleSided, d, 4);
-            Assert.Equal(1, op.TouchingSolidsRuns);
+            Assert.Equal(1, op.PlainUnionRuns);
             Assert.InRange(MaxDistance(op, m), 1.0, 4.1);
-            Assert.Equal(0, Run(Star(TipA, closed: true), DoubleSided, 0.051, 10).TouchingSolidsRuns);
+            Assert.Equal(0, Run(Star(TipA, closed: true), DoubleSided, 0.051, 10).PlainUnionRuns);
+        }
+
+        // a small open sheet at x = 900: with it the input is no closed solid, and d = 1 is about 1/1000 of its diagonal
+        static DMesh3 WithFarSheet(DMesh3 m, double scale = 1)
+        {
+            var both = new DMesh3(m);
+            var sheet = new DMesh3();
+            foreach (Vector3d v in new[] { new Vector3d(900, 0, 0), new Vector3d(904, 0, 0.3), new Vector3d(904, 5, 0), new Vector3d(900, 5, 0.2) }) sheet.AppendVertex(v * scale);
+            sheet.AppendTriangle(0, 1, 2); sheet.AppendTriangle(0, 2, 3);
+            MeshEditor.Append(both, sheet);
+            return both;
+        }
+
+        static DMesh3 Triangles(double[] xyz, int[] triangles)
+        {
+            var m = new DMesh3();
+            for (int i = 0; i < xyz.Length; i += 3) m.AppendVertex(new Vector3d(xyz[i], xyz[i + 1], xyz[i + 2]));
+            for (int i = 0; i < triangles.Length; i += 3) m.AppendTriangle(triangles[i], triangles[i + 1], triangles[i + 2]);
+            return m;
+        }
+
+        // the solid is closed whatever else the file holds: beside a far open sheet each part gives the shell it gives alone. (With one rule for the whole input the solid lost its exact shell: 2.04 d^3
+        // too much for tipA, or its tips were cut like those of a sheet)
+        [Theory]
+        [InlineData("tipA", false)]
+        [InlineData("tipA", true)]
+        [InlineData("tipB", false)]
+        [InlineData("saddle", false)]
+        [InlineData("saddle", true)]
+        [InlineData("ridge", false)]
+        public void ClosedSolidBesideAnOpenSheet_EachGivesItsOwnShell(string name, bool insideOut)
+        {
+            var (xyz, d, miterLimit) = Case(name);
+            DMesh3 solid = Star(xyz, closed: true), sheet = WithFarSheet(new DMesh3(), 0.01);
+            if (insideOut) solid.ReverseOrientation();
+            MeshMiteredOffset both = Run(WithFarSheet(solid, 0.01), DoubleSided, d, miterLimit), a = Run(solid, DoubleSided, d, miterLimit), b = Run(sheet, DoubleSided, d, miterLimit);
+            double d3 = d * d * d;
+            Assert.InRange((Invariance.Volume(both.Result) - Invariance.Volume(a.Result) - Invariance.Volume(b.Result)) / d3, -0.005, 0.005);
+            Assert.Equal(Math.Max(MaxDistance(a, solid), MaxDistance(b, sheet)), MaxDistance(both, WithFarSheet(solid, 0.01)), 1e-3);
+        }
+
+        // a sheet at z = height over the top (z = 1) of a box, through the box's shell, or inside the box: the shell is the union of both slabs, also in the inner half of the box's shell
+        [Theory]
+        [InlineData(1.05)]
+        [InlineData(0.95)]
+        [InlineData(0.85)]
+        [InlineData(0.3)]
+        [InlineData(1.6)]
+        public void SheetNearASolid_BothAreThickened(double height)
+        {
+            const double d = 0.1;
+            foreach (bool insideOut in new[] { false, true }) {
+                DMesh3 m = new TrivialBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(1, 1, 1)) }.Generate().MakeDMesh();
+                if (Invariance.Volume(m) < 0 != insideOut) m.ReverseOrientation();
+                var sheet = Triangles(new[] { -0.5, -0.5, height, 0.5, -0.5, height, 0.5, 0.5, height, -0.5, 0.5, height }, new[] { 0, 1, 2, 0, 2, 3 });
+                MeshEditor.Append(m, sheet);
+                MeshMiteredOffset op = Run(m, DoubleSided, d, 4);
+                var tree = new DMeshAABBTree3(op.Result, true);
+                for (double z = -1.2875; z < 1.9; z += 0.025) {
+                    bool wall = Math.Abs(Math.Abs(z) - 1) < d, slab = Math.Abs(z - height) < d;
+                    Assert.Equal(wall || slab ? 1.0 : 0.0, tree.WindingNumber(new Vector3d(0.03, 0.11, z)), 1e-6);
+                    Assert.Equal(wall ? 1.0 : 0.0, tree.WindingNumber(new Vector3d(0.73, 0.11, z)), 1e-6);
+                }
+                // 2.2^3 - 1.8^3 and the part of the sheet's slab outside the walls (the rim of a sheet is flush)
+                double outside = Math.Max(0, 2 * d - Math.Max(0, Math.Min(height + d, 1 + d) - Math.Max(height - d, 1 - d)));
+                Assert.Equal(2.2 * 2.2 * 2.2 - 1.8 * 1.8 * 1.8 + outside, Invariance.Volume(op.Result), 1e-6);
+            }
+        }
+
+        // d is about 1/1000 of the diagonal: the rounding of the exact shell, or of a sheet with cut tips, leaves a degenerate triangle. A cut 10 % farther out, or in the end the plain union of
+        // both sides (all of DoubleSided before #3278), still succeeds
+        [Theory]
+        [InlineData("solid", 0, 1)]
+        [InlineData("fan, cut farther out", 2, 0)]
+        [InlineData("fan", 2, 1)]
+        public void SmallDistance_ARefusedRoundingRunsAgain(string which, int tipRuns, int unionRuns)
+        {
+            int[] fan = { 0, 1, 3, 0, 3, 4, 0, 4, 2, 0, 5, 1, 0, 6, 5, 0, 2, 6 };
+            (DMesh3 m, double miterLimit) = which switch {
+                "solid" => (Triangles(new[] { 1.7932, 0, -0.0003, -2.6205, -0.011, 0.0004, 0, 0, 0, -3.6949, 9.7653, -0.0004 }, new[] { 0, 1, 2, 3, 1, 0, 1, 3, 2, 2, 3, 0 }), 4.0),
+                "fan" => (Triangles(new[] { 0, 0, 0, 18.0543, 0, 0, -3.0293, 0, -0.0001, 16.2422, 0.3668, -0.8575, -3.1443, 0.3668, -0.8575, 19.0272, -0.3668, -0.8575, -2.2724, -0.3668, -0.8575 }, fan), 10.0),
+                _ => (Triangles(new[] { 0, 0, 0, 13.2757, 0, 0, -16.3339, -0.001, -0.0099, 14.6677, 30.0168, -40.813, -17.4467, 30.0168, -40.813, 8.3354, -30.0168, -40.813, -17.1653, -30.0168, -40.813 }, fan), 4.0) };
+            // each part alone has a finer rounding and needs no further run
+            DMesh3 alone = m, sheet = WithFarSheet(new DMesh3());
+            MeshMiteredOffset a = Run(alone, DoubleSided, 1, miterLimit), b = Run(sheet, DoubleSided, 1, miterLimit);
+            Assert.Equal(0, a.SheetTipRuns + a.PlainUnionRuns);
+            m = WithFarSheet(m);
+            MeshMiteredOffset op = Run(m, DoubleSided, 1, miterLimit);
+            Assert.Equal(tipRuns, op.SheetTipRuns);
+            Assert.Equal(unionRuns, op.PlainUnionRuns);
+            Assert.Equal(Invariance.Volume(a.Result) + Invariance.Volume(b.Result), Invariance.Volume(op.Result), 1e-2);
+            Assert.Equal(Math.Max(MaxDistance(a, alone), MaxDistance(b, sheet)), MaxDistance(op, m), 1e-3);
+            DMesh3 first = op.Result;
+            Assert.True(op.Compute(), op.Error);
+            Assert.Equal("", Invariance.Difference(first, op.Result) ?? "");
+            op.SkipExtraRunsForTests = true;
+            Assert.False(op.Compute());
+            Assert.Equal(0, op.SheetTipRuns + op.PlainUnionRuns);
+        }
+
+        // a sheet that every run refuses reports the first refusal
+        [Fact]
+        public void SmallDistance_AllRunsRefuse_TheFirstRefusalStands()
+        {
+            DMesh3 m = WithFarSheet(Triangles(new[] { 0, 0, 0, 4.201, 0, 0, 0.0651, 2.7082, -0.0006, -2.7161, -0.0003, 0, -3.8227, -2.3279, -0.0008, 1.416, -9.7662, -0.0009 },
+                new[] { 0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 5, 0, 5, 1 }));
+            MeshMiteredOffset Refused(bool skip)
+            {
+                var op = new MeshMiteredOffset { Mesh = new DMesh3(m), Mode = DoubleSided, Distance = 1, SkipExtraRunsForTests = skip };
+                Assert.False(op.Compute());
+                Assert.Equal(MeshMiteredOffset.OffsetStatus.Failed, op.Status);
+                Assert.Null(op.Result);
+                return op;
+            }
+            MeshMiteredOffset first = Refused(true), all = Refused(false);
+            Assert.Equal((0, 0), (first.SheetTipRuns, first.PlainUnionRuns));
+            Assert.Equal((2, 1), (all.SheetTipRuns, all.PlainUnionRuns));
+            Assert.Equal((first.Error, first.PolyhedraCount, first.Contacts, first.RoundingClean), (all.Error, all.PolyhedraCount, all.Contacts, all.RoundingClean));
+        }
+
+        // a refusal that has nothing to do with the exact shell costs no further run
+        [Fact]
+        public void ARefusedSolid_HasNoLastRun()
+        {
+            DMesh3 blade = Triangles(new[] { 9.048, 0, 0, -9.865, -0.023, 0, 0, 0, 0, 1.48, 0.1, 0 }, new[] { 1, 0, 2, 1, 3, 0, 3, 1, 2, 3, 2, 0 });
+            var op = new MeshMiteredOffset { Mesh = WithFarSheet(blade), Mode = DoubleSided, Distance = 1 };
+            Assert.False(op.Compute());
+            Assert.Equal((MeshMiteredOffset.OffsetStatus.Failed, 0, 0), (op.Status, op.SheetTipRuns, op.PlainUnionRuns));
         }
 
         // a sheet folded over at a knife edge: the bevelled miter of the fold stands 4.11 d out along the whole edge and at the vertex on it. It is right and must not be cut
