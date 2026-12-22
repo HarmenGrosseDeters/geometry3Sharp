@@ -142,7 +142,98 @@ static class LabelRun
             r["prov_mesh1"] = p1;
             r["rounding_edits"] = grouped.Counts.TryGetValue("rounding_edits", out long e) ? e : 0;
         }
+        Arms(a, b, ops[op], r);
         Console.WriteLine(JsonSerializer.Serialize(r));
         return 0;
+    }
+
+    // probe of #2230: the same boolean with the aligned boxes off (the search before PR 3284), as shipped and forced on, in one process,
+    // in the order off, on, force, force, on, off; and the self-intersecting pairs of the two raw inputs in the three modes
+    static void Arms(DMesh3 a, DMesh3 b, ExactMeshBoolean.Operations op, Dictionary<string, object> r)
+    {
+        string[] names = { "off", "on", "force" };
+        var ms = new double[] { double.MaxValue, double.MaxValue, double.MaxValue };
+        var hash = new string[3]; var act = new long[3];
+        bool same = true;
+        foreach (int k in new[] { 0, 1, 2, 2, 1, 0 }) {
+            string h = Mode(k, () => {
+                long n = ExactMeshAlignedBoxes.Activations;
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                var B = Program.Configure(new ExactMeshBoolean(a, b, op) { AllowOpenMeshes = true });
+                bool ok = B.Compute();
+                ms[k] = Math.Min(ms[k], sw.Elapsed.TotalMilliseconds);
+                act[k] = ExactMeshAlignedBoxes.Activations - n;
+                return ok ? Exact(B.Result) : "fail " + B.Error;
+            });
+            same &= hash[k] == null || hash[k] == h;
+            hash[k] = h;
+        }
+        for (int k = 0; k < 3; ++k) { r["arm_" + names[k] + "_ms"] = Math.Round(ms[k], 1); r["arm_" + names[k] + "_boxes"] = act[k]; }
+        r["arm_repeat_same"] = same;
+        r["arm_on_same"] = hash[0] == hash[1];
+        r["arm_force_same"] = hash[0] == hash[2];
+        r["arm_failed"] = hash[0].StartsWith("fail");
+        // canary: a fan-capped cylinder tilted by 37 degrees must use the boxes as shipped, and be faster with them
+        DMesh3 cyl = TiltedCylinder(4000);
+        foreach (int k in new[] { 0, 1 })
+            Mode(k, () => {
+                long n = ExactMeshAlignedBoxes.Activations;
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                int c = MeshRepairMetrics.SelfIntersectionPairs(cyl).Count;
+                r["cyl_" + names[k] + "_ms"] = Math.Round(sw.Elapsed.TotalMilliseconds, 1);
+                r["cyl_" + names[k] + "_boxes"] = ExactMeshAlignedBoxes.Activations - n;
+                return "";
+            });
+        int m = 0;
+        foreach (DMesh3 mesh in new[] { a, b }) {
+            string t = m++ == 0 ? "raw_a_" : "raw_b_";
+            var pairs = new string[3];
+            foreach (int k in new[] { 0, 1, 2 })
+                pairs[k] = Mode(k, () => {
+                    long n = ExactMeshAlignedBoxes.Activations;
+                    var sw = System.Diagnostics.Stopwatch.StartNew();
+                    var list = MeshRepairMetrics.SelfIntersectionPairs(mesh);
+                    r[t + names[k] + "_ms"] = Math.Round(sw.Elapsed.TotalMilliseconds, 1);
+                    r[t + names[k] + "_boxes"] = ExactMeshAlignedBoxes.Activations - n;
+                    r[t + "pairs"] = list.Count;
+                    return string.Join(",", list);
+                });
+            r[t + "same"] = pairs[0] == pairs[1] && pairs[0] == pairs[2];
+        }
+    }
+
+    static DMesh3 TiltedCylinder(int n)
+    {
+        var m = new DMesh3();
+        var q = new Quaterniond(new Vector3d(1, 2, 3).Normalized, 37);
+        for (int k = 0; k < 2; ++k)
+            for (int i = 0; i < n; ++i) { double a = 2 * Math.PI * i / n; m.AppendVertex(q * new Vector3d(Math.Cos(a), Math.Sin(a), 50 * k)); }
+        int c0 = m.AppendVertex(Vector3d.Zero), c1 = m.AppendVertex(q * new Vector3d(0, 0, 50));
+        for (int i = 0; i < n; ++i) {
+            int j = (i + 1) % n;
+            m.AppendTriangle(i, j, n + j); m.AppendTriangle(i, n + j, n + i); m.AppendTriangle(c0, j, i); m.AppendTriangle(c1, n + i, n + j);
+        }
+        return m;
+    }
+
+    static string Mode(int k, Func<string> f)
+    {
+        ExactMeshAlignedBoxes.DisableOnThisThread = k == 0;
+        ExactMeshAlignedBoxes.ForceOnThisThread = k == 2;
+        try { return f(); }
+        finally { ExactMeshAlignedBoxes.DisableOnThisThread = ExactMeshAlignedBoxes.ForceOnThisThread = false; }
+    }
+
+    // vertices and triangles in their order, bit for bit
+    static string Exact(DMesh3 m)
+    {
+        ulong h = 14695981039346656037UL;
+        void Add(long x) { unchecked { h ^= (ulong)x; h *= 1099511628211UL; } }
+        foreach (int v in m.VertexIndices()) {
+            Vector3d p = m.GetVertex(v);
+            Add(v); Add(BitConverter.DoubleToInt64Bits(p.x)); Add(BitConverter.DoubleToInt64Bits(p.y)); Add(BitConverter.DoubleToInt64Bits(p.z));
+        }
+        foreach (int t in m.TriangleIndices()) { Index3i q = m.GetTriangle(t); Add(q.a); Add(q.b); Add(q.c); }
+        return m.TriangleCount + ":" + h.ToString("X");
     }
 }
