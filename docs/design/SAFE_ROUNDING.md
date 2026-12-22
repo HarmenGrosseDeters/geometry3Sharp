@@ -582,7 +582,7 @@ a vertex of valence 3 instead of the weld.
     exact tests for nothing (now below 1 %).
   - *Its effort.* Such a refusal counts the fewest tests with which the full count could refuse; other evaluations count
     nothing for the kept pairs (at most 16 tests each, and the evaluations are bounded). No evaluation counts more than
-    before, so a run on the pair-test budget stops no earlier, and every other run is the same bit for bit. Tests:
+    before, so a stage that ends on the pair-test budget ends no earlier, and a run in which none does is the same bit for bit. Tests:
     `MeshRoundingRepairBlockersTests`.
 - **The drift bound is a documented limit** (RC4b, owner 2026-11-17): where the smallest edit that would repair a defect
   needs more than `MaxLength`, or the edits have used the drift up to it, the defect stays, counted, and the result is
