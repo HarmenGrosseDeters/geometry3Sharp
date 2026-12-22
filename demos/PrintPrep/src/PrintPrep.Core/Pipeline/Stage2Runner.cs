@@ -142,7 +142,7 @@ public static class Stage2Runner
                 Guarded(() =>
                 {
                     double scale = SizeCorrection.MaxSizeMm / repaired.GetBounds().MaxDim;
-                    DMesh3 input200 = SizeCorrection.Scaled(input, scale), part200 = SizeCorrection.Scaled(repaired, scale);
+                    DMesh3 input200 = SizeCorrection.Scaled(input, scale), part200 = SizeCorrection.Clean(SizeCorrection.Scaled(repaired, scale));
                     ThinWallCorrection.Result? both = ThinWallCorrection.Try(input200, part200, PrintableCheck.Judge(input200, part200));
                     rec.PrintableScaledThickened = both == null ? null : both.Part != null;
                     rec.NotPrintableScaledThickenedReason = both?.Reason;
@@ -152,17 +152,13 @@ public static class Stage2Runner
         {
             var sw = Stopwatch.StartNew();
             WrapCorrection.Result wrapped = WrapCorrection.Try(input, r?.ThinWallMm ?? double.NaN);
-            rec.PrintableWrapped = wrapped.Part != null;
-            rec.NotPrintableWrappedReason = wrapped.Reason;
-            rec.WrappedVisibleKept = wrapped.VisibleKept;
+            FillSkin(rec, wrapped, scaled: false);
             rec.WrapSeconds = sw.Elapsed.TotalSeconds;
             double extent = input.GetBounds().MaxDim;
-            if (wrapped.Part == null && PrintableCheck.ReadSizeMm(extent) < WrapCorrection.SmallMm)
+            if (TriedLarger(wrapped, extent))
             {
                 WrapCorrection.Result larger = WrapCorrection.Try(SizeCorrection.Scaled(input, WrapCorrection.SmallMm / extent));
-                rec.PrintableScaledWrapped = larger.Part != null;
-                rec.NotPrintableScaledWrappedReason = larger.Reason;
-                rec.ScaledWrappedVisibleKept = larger.VisibleKept;
+                FillSkin(rec, larger, scaled: true);
             }
             rec.WrapSeconds = sw.Elapsed.TotalSeconds;
         }, reason =>
@@ -170,6 +166,20 @@ public static class Stage2Runner
             if (rec.PrintableWrapped == null) (rec.PrintableWrapped, rec.NotPrintableWrappedReason) = (false, reason);
             else (rec.PrintableScaledWrapped, rec.NotPrintableScaledWrappedReason) = (false, reason);
         });
+    }
+
+    // by the verdict too, not by Part: a skin that lacks only hidden surface is no pass in the rate by the rule before, which the larger size may give
+    internal static bool TriedLarger(WrapCorrection.Result skin, double extent) => skin.Reason != "" && PrintableCheck.ReadSizeMm(extent) < WrapCorrection.SmallMm;
+
+    // printable: by the verdict alone; a skin that lacks only hidden surface is told by the strict field, so that the report can give both rates
+    internal static void FillSkin(Stage2Record rec, WrapCorrection.Result skin, bool scaled)
+    {
+        if (scaled)
+            (rec.PrintableScaledWrapped, rec.NotPrintableScaledWrappedReason, rec.ScaledWrappedVisibleKept, rec.ScaledWrappedVisibleKeptStrict)
+                = (skin.Reason == "", skin.Reason, skin.VisibleKept, skin.VisibleKeptStrict);
+        else
+            (rec.PrintableWrapped, rec.NotPrintableWrappedReason, rec.WrappedVisibleKept, rec.WrappedVisibleKeptStrict)
+                = (skin.Reason == "", skin.Reason, skin.VisibleKept, skin.VisibleKeptStrict);
     }
 
     private static void Guarded(Action correction, Action<string> failed)

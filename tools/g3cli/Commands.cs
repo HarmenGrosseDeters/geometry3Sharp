@@ -889,7 +889,7 @@ namespace g3cli
                     else if (st == GuardedRemeshStatus.InputIntersecting)
                         warnings.Add("the input has self-intersections and the result has some: the guard cannot remove those of the input");
                 }
-                Remesher r = guardStatus == "GuardedRerun" ? made[made.Count - 1] : made[0];     // (the remesher of the mesh that was kept)
+                Remesher r = guardStatus == "GuardedRerun" || guardStatus == "GuardedRegionRerun" ? made[made.Count - 1] : made[0];     // (the remesher of the mesh that was kept)
                 if (mesh.TriangleCount == 0)
                     throw new CommandException(ResultCodes.OperationFailed, "remeshing removed all triangles");
                 if (r.InvertingPassesRejected > 0)

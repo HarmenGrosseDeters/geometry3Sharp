@@ -1,6 +1,8 @@
 using g3;
 using PrintPrep.Core.Checks;
+using PrintPrep.Core.Oracles;
 using PrintPrep.Core.Pipeline;
+using PrintPrep.Core.Reporting;
 using Xunit;
 
 namespace PrintPrep.Tests;
@@ -38,6 +40,79 @@ public class PreparationTests
         Assert.Equal(expected, r.SizeMm, 9);
     }
 
+    // a tilted plate with 12 blocks a few last digits above it: clean, but at other sizes and places the rounded blocks cut into the plate
+    private static DMesh3 NearlyTouching()
+    {
+        var m = Block(0, 0, 0, 40, 30, 10);
+        for (int i = 0; i < 12; ++i)
+            MeshEditor.Append(m, Block(1 + 9.7 * (i / 3), 1 + 9.7 * (i % 3), 10 + 3.6e-15, 8 + 9.7 * (i / 3), 8 + 9.7 * (i % 3), 16));
+        var tilt = new Quaterniond(11, 2, 3, 4);
+        tilt.Normalize();
+        MeshTransforms.Rotate(m, Vector3d.Zero, tilt);
+        return m;
+
+        static DMesh3 Block(double x0, double y0, double z0, double x1, double y1, double z1) => new TrivialBox3Generator
+        {
+            Box = new Box3d(new Vector3d((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2), new Vector3d((x1 - x0) / 2, (y1 - y0) / 2, (z1 - z0) / 2))
+        }.Generate().MakeDMesh();
+    }
+
+    [Fact]
+    public void APartThatRoundingMakesUncleanIsRepairedAgain()
+    {
+        DMesh3 model = NearlyTouching();
+        Assert.True(MeshCleanlinessOracle.Check(model).Clean);
+        double extent = model.GetBounds().MaxDim;
+        int scaled = 0, moved = 0;
+        foreach (int size in new[] { 83, 85 })   // (of 80 to 91 mm, 3 sizes cut by the scaling and 3 by the move onto the bed)
+        {
+            DMesh3 at = SizeCorrection.Scaled(model, size / extent);
+            if (!MeshCleanlinessOracle.Check(at).Clean) ++scaled;
+            else
+            {
+                AxisAlignedBox3d b = at.GetBounds();
+                MeshTransforms.Translate(at, new Vector3d(-b.Center.x, -b.Center.y, -b.Min.z));
+                if (!MeshCleanlinessOracle.Check(at).Clean) ++moved;
+            }
+            PartPreparation.Result r = PartPreparation.Prepare(model, size);
+            IsGoodPart(r);
+            Assert.Equal("Printable without a correction.", r.Message);
+            Assert.Equal(size, r.SizeMm, 6);
+            Assert.True(PrintableCheck.Judge(at, SizeCorrection.Clean(at), mmPerUnit: 1).Printable);
+        }
+        Assert.Equal((1, 1), (scaled, moved));   // or the test shows nothing
+    }
+
+    [Fact]
+    public void APartThatIsNotGoodAfterTheMoveIsNotReturned()
+    {
+        DMesh3 good = Box(40, 20, 10), crossing = Box(40, 20, 10), half = Box(20, 20, 10);
+        MeshEditor.Append(crossing, Box(10, 40, 5));
+        Assert.False(MeshCleanlinessOracle.Check(crossing).Clean);
+        IsGoodPart(PartPreparation.Done(good, ""));
+        PartPreparation.Result refused = PartPreparation.Done(crossing, "", m => m), lost = PartPreparation.Done(good, "", _ => half);
+        Assert.Equal((false, true, false, true), (refused.Printable, refused.Part == null, lost.Printable, lost.Part == null));
+        Assert.Contains("after it was moved", refused.Message);
+        IsGoodPart(PartPreparation.Done(good, "", m => new DMesh3(m)));
+    }
+
+    [Fact]
+    public void ScalingUpRepairsAgainToo()
+    {
+        // the verdict of the walls is given: only the size it asks for counts here
+        DMesh3 model = NearlyTouching();
+        double extent = model.GetBounds().MaxDim;
+        PrintableCheck.Result asIs = PrintableCheck.Judge(model, model);
+        foreach (int size in new[] { 83, 88 })
+        {
+            Assert.False(MeshCleanlinessOracle.Check(SizeCorrection.Scaled(model, size / extent)).Clean);
+            SizeCorrection.Result r = SizeCorrection.Try(model, model, asIs with { Reason = "too_thin", ThinWallMm = asIs.SizeMm * PrintableCheck.MinWallMm / (size - 0.5) })!;
+            Assert.Equal((true, "", (double)size), (r.Printable, r.Reason, r.NeededSizeMm));
+            Assert.Equal(size, r.Part!.GetBounds().MaxDim, 6);
+            Assert.True(MeshCleanlinessOracle.Check(r.Part).Clean);
+        }
+    }
+
     [Fact]
     public void AThinPlateIsThickenedAtItsSize()
     {
@@ -71,8 +146,51 @@ public class PreparationTests
         PartPreparation.Result r = PartPreparation.Prepare(sizeMm == 300 ? Cards(1, 0.6, 0.3) : Cards(1), sizeMm);
         IsGoodPart(r);
         Assert.Contains("closed skin", r.Message);
+        Assert.DoesNotContain("hidden inside", r.Message);
         Assert.InRange(Size(r.Part!).x, expected - 0.03, expected + 0.02);
         Assert.Equal(Size(r.Part!).x, r.SizeMm, 9);
+    }
+
+    // Slow: 6 s, the repair, a skin and the search for what is visible of one part; a smaller part misses the shape limits and is tried at 100 mm too
+    [Fact]
+    [Trait("Category", "Slow")]
+    public void SurfaceHiddenInsideMayGo_AndTheMessageSaysSo()
+    {
+        PartPreparation.Result r = PartPreparation.Prepare(Towers());
+        IsGoodPart(r);
+        Assert.Contains("hidden inside is gone", r.Message);
+    }
+
+    [Fact]
+    public void ARowKeepsTheVerdictAndTheHiddenSurfaceApart()
+    {
+        var rec = new Stage2Record();
+        var hidden = new WrapCorrection.Result(new DMesh3(), "shape_lost", true, true);
+        Stage2Runner.FillSkin(rec, hidden, scaled: false);
+        Assert.Equal((false, "shape_lost", true, true), (rec.PrintableWrapped, rec.NotPrintableWrappedReason, rec.WrappedVisibleKept, rec.WrappedVisibleKeptStrict));
+        Assert.Null(rec.PrintableScaledWrapped);
+        Assert.True(Stage2Runner.TriedLarger(hidden, 40));       // (it has a part, but no pass by the rule before)
+        Assert.False(Stage2Runner.TriedLarger(hidden, 100));
+        Assert.False(Stage2Runner.TriedLarger(hidden with { Reason = "" }, 40));
+        Stage2Runner.FillSkin(rec, hidden with { Reason = "", VisibleKept = false }, scaled: true);
+        Assert.Equal((true, "", false, true), (rec.PrintableScaledWrapped, rec.NotPrintableScaledWrappedReason, rec.ScaledWrappedVisibleKept, rec.ScaledWrappedVisibleKeptStrict));
+        Assert.False(rec.PrintableWrapped);
+    }
+
+    // two towers without a floor stand in a block, one of them inside out: the skin closes over what is inside the block
+    private static DMesh3 Towers()
+    {
+        DMesh3 Tower(double x, double top, bool insideOut)
+        {
+            DMesh3 m = PrintPrep.Core.Canaries.CanaryGenerators.CreateBox(x, -2.5, 9, x + 6, 2.5, top);
+            foreach (int t in m.TriangleIndices().Where(t => m.GetTriNormal(t).z < -0.5).ToArray()) m.RemoveTriangle(t);
+            if (insideOut) m.ReverseOrientation();
+            return m;
+        }
+        DMesh3 file = PrintPrep.Core.Canaries.CanaryGenerators.CreateBox(-16, -5, 0, 16, 5, 14);
+        MeshEditor.Append(file, Tower(-9, 19, true));
+        MeshEditor.Append(file, Tower(3, 17, false));
+        return file;
     }
 
     [Fact]
