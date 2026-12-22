@@ -133,6 +133,7 @@ read(input):
 
 - Nonzero rule as default after the nesting classification of the corpus (16 of 17 inward cases are true designed cavities, #2609 comment 7631373140).
 - A raw input reference (`RawInputReference`, off by default) judges the result against the input itself, not against the library's reading of it; it is not default because an unwelded soup cancels by its own winding number (#1548) and results that only the reading accepts would be refused (#2429). `AcceptInputAsGiven` (on by default) asks it only after every exact attempt failed against the reading, so no result accepted by the reading is lost.
+- An extra exact attempt for open inputs (`ResolveOpenInputs`, off by default, #3248), after `accept_as_given` and before R5: `resolve_open_input` resolves the repair result, then the mesh the fallbacks start from, with `w != 0` as the solid, and `open_volume_check` reads the input with `|w|`. It leaves out the points with `1/4 < |w| < 3/4`: there the generalized winding number of an open mesh is a guess about the cap of a hole, and the hole fill is another. On open inputs the plain check refused clean resolves whose IoU was 0.92 to 0.985 for the caps alone. `LostComponents` and `LosesAPartOrCavity` guard the rest with the same rule.
 
 ---
 

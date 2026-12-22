@@ -146,6 +146,21 @@ namespace gs
         /// <summary> the result agrees with the input as given only, not with the library's reading of it (AcceptInputAsGiven); for a union of clusters: that of one of them does </summary>
         public bool AcceptedAsGiven { get; private set; }
         /// <summary>
+        /// Opt-in (false, the default; #3248), for open inputs and parts that cross themselves: where every exact attempt was refused, the exact resolve is tried
+        /// once more before the solidify and the wrap, with two other rules.
+        /// The nonzero winding rule: a part that crosses itself, eg an open strip twisted like a figure eight and closed by its hole fill, encloses one
+        /// region the right way round (winding number 1) and another inside out (-1). The attempts before keep the first only; here both are solid (a cavity,
+        /// winding number 0, stays empty).
+        /// The volume check counts only where the input decides: a point is solid with a generalized winding number (either sign) of at least 3/4 and empty with
+        /// at most 1/4. In between, near the holes of an open input, the input does not say where its solid ends, and the hole fill does. MinVolumeIoU bounds
+        /// the rest, no connected part may be lost and no cavity filled.
+        /// A result of the attempts before is unchanged. RepairVolumeIoU is then the IoU of this check; ResultVolumeIoU counts all points and positive
+        /// winding numbers only, so it can be low. Without effect without ExactResolve or with MinVolumeIoU &lt;= 0.
+        /// </summary>
+        public bool ResolveOpenInputs = false;
+        /// <summary> the result is the exact resolve of ResolveOpenInputs; for a union of clusters: that of one of them is </summary>
+        public bool ResolvedOpenInput { get; private set; }
+        /// <summary>
         /// also a result that lost a connected component of the input (MeshRepairMetrics.LostComponents: a part too small
         /// for the volume IoU, eg a screw of an assembly) is treated like one whose volume differs ("parts of the input lost").
         /// Only with MinVolumeIoU &gt; 0 (0 turns off both). Off by default: on the 430 Thingi10K meshes of
@@ -1541,13 +1556,14 @@ namespace gs
             Mesh = union;
             ClusterCount = clusters.Count;
             clusterStageTerm = stageTerm;
-            UsedExactResolve = UsedSolidify = UsedAlphaWrap = UsedInput = AcceptedAsGiven = false;
+            UsedExactResolve = UsedSolidify = UsedAlphaWrap = UsedInput = AcceptedAsGiven = ResolvedOpenInput = false;
             foreach (MeshRobustRepair c in results) {
                 UsedExactResolve |= c.UsedExactResolve;
                 UsedSolidify |= c.UsedSolidify;
                 UsedAlphaWrap |= c.UsedAlphaWrap;
                 UsedInput |= c.UsedInput;
                 AcceptedAsGiven |= c.AcceptedAsGiven;
+                ResolvedOpenInput |= c.ResolvedOpenInput;
             }
             ResultReason = "";
             return true;
@@ -1771,6 +1787,7 @@ namespace gs
             ResultReason = "not repaired";
             UsedInput = false;
             AcceptedAsGiven = false;
+            ResolvedOpenInput = false;
             UsedAlphaWrap = false;
             WrapFilledLoops = WrapFillCandidateLoops = 0;
             AlphaWrapTriangles = 0;
@@ -2066,6 +2083,10 @@ namespace gs
                 GenusBefore = GenusAfter = double.NaN;
             }
             if (accept_as_given(input, reference))
+                return true;
+            if (CancelF())
+                return false;
+            if (ResolveOpenInputs && ExactResolve && MinVolumeIoU > 0 && resolve_open_input(result, solidifyFrom, reference))
                 return true;
             if (CancelF())
                 return false;
@@ -2635,6 +2656,16 @@ namespace gs
             }
             return volume_check_against(inputSolid, unoriented_solid(res), out iou);
         }
+        // the volume check of ResolveOpenInputs: the nonzero rule for the input's solid, judged only where its winding number decides, and no connected part of it
+        // lost or cavity filled
+        string open_volume_check(DMesh3 input, DMesh3 res, out double iou)
+        {
+            VolumeChecksRun++;
+            MeshRepairMetrics.SolidReference reference = input_solid(input).Nonzero(), solid = unoriented_solid(res);
+            if (MeshRepairMetrics.DecidedVolumeIoUAtLeast(reference, solid, MinVolumeIoU, out iou) == false)
+                return VolumeDiffers;
+            return (CheckLostComponents && MeshRepairMetrics.LostComponents(reference, solid.Inside) > 0) || MeshRepairMetrics.LosesAPartOrCavity(reference, solid) ? PartsLost : "";
+        }
         // the checks of volume_check against one reference
         string volume_check_against(MeshRepairMetrics.SolidReference reference, MeshRepairMetrics.SolidReference resultSolid, out double iou)
         {
@@ -2712,6 +2743,35 @@ namespace gs
             }
             end_phase("as_given");
             return accepted;
+        }
+        // ResolveOpenInputs: the exact resolve with the nonzero rule, of the repair stage's result and then of the mesh the fallbacks start from, is the result (true)
+        bool resolve_open_input(DMesh3 repaired, DMesh3 solidifyFrom, DMesh3 reference)
+        {
+            // (a failure leaves the outputs of the attempts before)
+            string reason = ExactResolveReason;
+            MeshRoundingRepair rounding = ExactResolveRounding, separated = SeparatedRounding;
+            foreach (DMesh3 from in repaired == solidifyFrom ? new[] { repaired } : new[] { repaired, solidifyFrom }) {
+                if (from.TriangleCount == 0)
+                    continue;
+                if (CancelF())
+                    break;
+                DMesh3 exact = resolve_exactly(from, reference, false, false, true);
+                if (exact == null)
+                    continue;
+                Mesh = exact;
+                UsedExactResolve = ResolvedOpenInput = true;
+                UsedInput = from == reference;
+                ResultReason = "";
+                end_phase("open");
+                return true;
+            }
+            ExactResolveReason = reason;
+            ExactResolveRounding = rounding;
+            SeparatedRounding = separated;
+            TopologyChanged = false;
+            GenusBefore = GenusAfter = double.NaN;
+            end_phase("open");
+            return false;
         }
         MeshRepairMetrics.SolidReference inputSolid;
         DMesh3 inputSolidOf;
@@ -3528,7 +3588,8 @@ namespace gs
         // the solid of the mesh with its self-intersections resolved exactly, or null (ExactResolveReason says why)
         // (largestScale: the cleanups relative to the diagonal of the largest component, and a resolve clean but for the
         // degenerate area of NotCleanReason kept as scaleOnly)
-        DMesh3 resolve_exactly(DMesh3 from, DMesh3 input, bool orientByInput, bool largestScale = false)
+        // (nonzero: the space of negative winding number is solid too (ResolveOpenInputs), in the resolve and in the checks)
+        DMesh3 resolve_exactly(DMesh3 from, DMesh3 input, bool orientByInput, bool largestScale = false, bool nonzero = false)
         {
             var timer = Stopwatch.StartNew();
             // components far apart (farParts): the cleanups are relative to the largest component from the first attempt on (they
@@ -3578,7 +3639,17 @@ namespace gs
                     // gatePairs.Count <= ExactResolveMaxPairs; later rounds resolve modified res whose triangle IDs and pairs differ.
                     PrecomputedSelfPairs = (round == 0 && gatePairs != null) ? new IReadOnlyList<Index2i>[] { gatePairs, null } : null
                 };
+                // (the first round only: its result is the boundary of that solid, outward, and a later round resolves what the rounding left)
+                bool insideOut = false;
+                if (nonzero && round == 0)
+                    resolve.WindingPredicate = (w) => {
+                        insideOut |= w[0] < 0;
+                        return w[0] != 0;
+                    };
                 DMesh3 res = resolve.Compute() ? resolve.Result : null;
+                // (the solid of the attempts before, and a closed input decides every point: refused again)
+                if (nonzero && round == 0 && insideOut == false && input_solid(input).WindingClosed)
+                    return null;
                 ExactResolveRounding = resolve.Rounding;
                 SeparatedRounding = null;
                 add_phase("exact.resolve", timer.ElapsedMilliseconds); timer.Restart();
@@ -3665,7 +3736,7 @@ namespace gs
                 }
                 reason = not_clean_reason(res, false);
                 // (clean but for the degenerate area of NotCleanReason: the rest of the checks as for a clean one)
-                bool onlyScale = relativeScale && reason == "degenerate triangles" && not_clean_reason_at_scale(res, applyCache?.Inverted) == "";
+                bool onlyScale = relativeScale && nonzero == false && reason == "degenerate triangles" && not_clean_reason_at_scale(res, applyCache?.Inverted) == "";
                 if (onlyScale)
                     reason = "";
                 if (reason == "" && CheckSelfIntersections) {
@@ -3688,11 +3759,11 @@ namespace gs
                 }
                 {
                     double iou;
-                    string differs = volume_check(input, res, out iou);
+                    string differs = nonzero ? open_volume_check(input, res, out iou) : volume_check(input, res, out iou);
                     add_phase("exact.volume", timer.ElapsedMilliseconds);
                     if (differs != "") {
                         ExactResolveReason = differs;
-                        if (onlyScale == false)
+                        if (onlyScale == false && nonzero == false)
                             refused_by_reading(from, res, thin, thinArea);
                         return null;
                     }

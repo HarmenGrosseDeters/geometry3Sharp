@@ -896,6 +896,30 @@ namespace gs
             return missing_share(solid, sample_region(asGiven.Mesh, null), result.Inside, samples, seed, false, maxShare, z) > maxShare;
         }
 
+        // the winding numbers up to which a point is outside, and from which it is inside, for DecidedVolumeIoUAtLeast: the middle between the values of a closed
+        // mesh (0, 1) and the threshold 1/2 of the solid
+        const double DecidedOutside = 0.25, DecidedInside = 0.75;
+
+        /// <summary>
+        /// VolumeIoUAtLeast, but the points where the winding number of the reference (nonzero rule: either sign) lies between 1/4 and 3/4 count as agreeing: an
+        /// open mesh does not say there on which side of a hole's cap they are
+        /// </summary>
+        internal static bool DecidedVolumeIoUAtLeast(SolidReference reference, SolidReference result, double minIoU, out double iou)
+        {
+            DMeshAABBTree3 tree = reference.Tree;
+            if (tree == null || result.Mesh.TriangleCount == 0)
+                return VolumeIoUAtLeast(reference, result, minIoU, out iou);
+            // (scaled here: the inside test below holds for this pair at this size)
+            double scale = normalizing_scale(reference.Mesh, result.Mesh);
+            if (scale != 1)
+                return DecidedVolumeIoUAtLeast(reference.Scaled(scale), result.Scaled(scale), minIoU, out iou);
+            var decided = reference.With((p) => {
+                double w = Math.Abs(tree.FastWindingNumber(p));
+                return w >= DecidedInside || (w > DecidedOutside && result.Inside(p));
+            });
+            return VolumeIoUAtLeast(decided, result, minIoU, out iou);
+        }
+
         /// <summary>
         /// Does result lack most of a connected part of the reading, an open one included, or fill most of a cavity whose wall is such a part? The space that only this part makes solid (winding number of
         /// the part alone above 0.5, of the reading above 0.5, of the others below 0.5) is sampled in the part's box until 64 of at most 2048 points lie in it; the
@@ -944,8 +968,9 @@ namespace gs
                     if (!(Math.Abs(w) > 0.5))
                         continue;
                     double all = reading.Tree.FastWindingNumber(p);
-                    bool solid = all > 0.5;
-                    if (solid != w > 0.5 || solid == all - w > 0.5)
+                    bool solid = reading.Rule(all);
+                    // (with the rule of positive winding numbers a part that decides it can only make its positive space solid and its negative space empty)
+                    if (solid == reading.Rule(all - w))
                         continue;
                     inside++;
                     if (result.Inside(p) == solid)
@@ -1054,12 +1079,12 @@ namespace gs
             /// <summary> the winding number tree behind Inside (null: none, eg for no triangles or a given inside test) </summary>
             internal readonly DMeshAABBTree3 Tree;
             int windingClosed = -1;
-            /// <summary> ExactMeshBoolean.IsWindingClosed(Mesh), computed once; false without a tree </summary>
+            /// <summary> ExactMeshBoolean.IsWindingClosed(Mesh), computed once; false without a tree, and with the nonzero rule (the cells take the space of positive winding number) </summary>
             internal bool WindingClosed
             {
                 get {
                     if (windingClosed < 0)
-                        windingClosed = Tree != null && Mesh.TriangleCount > 0 && ExactMeshBoolean.IsWindingClosed(Mesh) ? 1 : 0;
+                        windingClosed = nonzero == false && Tree != null && Mesh.TriangleCount > 0 && ExactMeshBoolean.IsWindingClosed(Mesh) ? 1 : 0;
                     return windingClosed == 1;
                 }
             }
@@ -1134,6 +1159,8 @@ namespace gs
             internal SolidReference Scaled(double scale)
             {
                 var r = Unoriented(scaled(Mesh, scale));
+                if (nonzero)
+                    r = r.Nonzero();
                 r.parent = this;
                 r.parentScale = scale;
                 r.closedOnly = closedOnly;
@@ -1155,6 +1182,34 @@ namespace gs
                     Inside = winding_inside(Mesh, out Tree);
                 else
                     Inside = (p) => false;
+            }
+
+            bool nonzero;
+            /// <summary>
+            /// the same mesh and tree with the nonzero rule: inside is a winding number above 0.5 or below -0.5, so that a region a part encloses the other
+            /// way round (one lobe of a figure eight) is solid too; the space between a wall and its cavity wall stays as it is (a cavity has winding number 0)
+            /// </summary>
+            internal SolidReference Nonzero()
+            {
+                DMeshAABBTree3 tree = Tree;
+                return tree == null ? this : With((p) => Math.Abs(tree.FastWindingNumber(p)) > 0.5);
+            }
+            /// <summary> the same mesh and tree with another inside test, of the nonzero rule </summary>
+            internal SolidReference With(Func<Vector3d, bool> inside)
+            {
+                return new SolidReference(this, inside);
+            }
+            /// <summary> is a point with this winding number of Mesh inside? </summary>
+            internal bool Rule(double winding)
+            {
+                return winding > 0.5 || (nonzero && winding < -0.5);
+            }
+            SolidReference(SolidReference of, Func<Vector3d, bool> inside)
+            {
+                Mesh = of.Mesh;
+                Tree = of.Tree;
+                Inside = inside;
+                nonzero = true;
             }
 
             /// <summary> the solid of mesh as it is (not its oriented copy), as SolidInside sees it: for results </summary>
