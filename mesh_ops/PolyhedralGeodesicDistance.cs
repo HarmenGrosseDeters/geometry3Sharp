@@ -291,7 +291,7 @@ namespace g3
             foreach (int s in src) { kind[s] = 1; root[s] = s; dist[s] = 0; vrec[s].Kind = 1; Push(~s, 0); }
             long pops = 0;
             while (hn > 0) {
-                if (Windows > maxWindows || (limitVisits && WindowVisits > VisitsPerWindowLimit * Math.Max(Windows, 2L * Mesh.VertexCount))) { KeepFinalAtStop(n); return PolyhedralGeodesicStatus.WindowLimit; }
+                if (Windows > maxWindows || (limitVisits && WindowVisits > Math.Max(MinVisitsToGiveUp, VisitsPerWindowLimit * Windows))) { KeepFinalAtStop(n); return PolyhedralGeodesicStatus.WindowLimit; }
                 if ((++pops & 1023) == 0 && CancelRequested != null && CancelRequested()) return PolyhedralGeodesicStatus.Cancelled;
                 int id = PopMin();
                 if (id < 0) { int v = ~id; if (dist[v] < emitted[v]) Emit(v); continue; }

@@ -10,11 +10,11 @@ namespace g3
         /// Opt-in (#3376): where a run would end DegenerateTriangles, WindowLimit or PartiallyReached, repeat it once on a copy of the mesh with short edges merged
         /// (<see cref="MergeShortEdges"/> at 1e-6 of the extent). If that run is Ok with an error bound of at most 1e-4 of the extent, its distances are
         /// returned and Status is Ok; <see cref="MergeShift"/> then is a number and tells the caller that they are approximate. Otherwise the
-        /// result is that of a run without this option. A run that ends Ok by itself is not repeated and gives the same bits as without it.
+        /// result is that of a run without this option. A run that ends Ok is not repeated and gives the same bits as without it.
         ///
         /// The repeated distances were off by at most 2e-6 of the extent in the tests (GEODESICS.md, #3376); that is measured, not a bound, so MaxErrorBound is NaN.
         /// TracePath is not available after a repeated run (NotComputed). With this option a run whose windows pile up on few edges is given up early,
-        /// often after a second instead of minutes. Every Compute merges anew: for many sources call MergeShortEdges once and compute on the copy.
+        /// often after a second instead of minutes (it might have ended Ok after all; no such case is known). Every Compute merges anew: for many sources call MergeShortEdges once and compute on the copy.
         /// </summary>
         public bool RetryWithShortEdgesMerged = false;
 
@@ -23,8 +23,12 @@ namespace g3
 
         internal const double RetryMergeLength = 1e-6;       // of the extent
         // a run is given up early (only with the option) when a new window is compared with more stored ones than this on average: finished runs
-        // needed 3 to 12 on marching cubes meshes, 70 at most; those that ran for minutes passed 100 within a second and reached 1300 (#3346)
-        internal long VisitsPerWindowLimit { get; set; } = 100;      // (set by the tests)
+        // needed 3 to 12 on marching cubes meshes, one passed 100 on its way; those that ran for minutes passed 200 within seconds and reached 1300 (#3346)
+        internal long VisitsPerWindowLimit { get; set; } = 200;      // (set by the tests)
+        // (about half a second of work: a smaller run is not worth giving up, and some of those with more visits per window still finish)
+        internal long MinVisitsToGiveUp { get; set; } = 10_000_000;
+        // (of the extent) a repeated run with a larger error bound of its own is not returned: with a merge length of 1e-8 one was off by 2.4e-3, its bound 0.57
+        internal double RetryBoundLimit { get; set; } = BoundLimit;
         bool limitVisits;
 
         PolyhedralGeodesicStatus RunWithRetry(IEnumerable<int> sourceVertices)
@@ -59,7 +63,7 @@ namespace g3
             foreach (int s in sources) if (!original.TryGetValue(map[s], out int o) || s < o) original[map[s]] = s;
             PolyhedralGeodesicStatus status = merged.Compute(original.Keys);
             cancelled = status == PolyhedralGeodesicStatus.Cancelled;
-            if (status != PolyhedralGeodesicStatus.Ok || !(merged.MaxErrorBound <= BoundLimit * size)) return false;
+            if (status != PolyhedralGeodesicStatus.Ok || !(merged.MaxErrorBound <= RetryBoundLimit * size)) return false;
             ClearResults();
             foreach (int v in Mesh.VertexIndices()) {
                 double d = merged.Distance[map[v]];
@@ -70,7 +74,7 @@ namespace g3
             }
             foreach (int s in sources) { Distance[s] = 0; NearestSource[s] = s; }
             Windows = merged.Windows; Merges = merged.Merges; WindowVisits = merged.WindowVisits; FastClassifiedCount = merged.FastClassifiedCount;
-            MaxErrorBound = double.NaN; MergeShift = shift; vrec = null;      // (no records of this mesh: TracePath says NotComputed)
+            MergeShift = shift; vrec = null;      // (no records of this mesh: TracePath says NotComputed)
             return true;
         }
 

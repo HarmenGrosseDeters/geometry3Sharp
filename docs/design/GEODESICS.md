@@ -1955,3 +1955,19 @@ complete run's windows, the rule keeps 75 to 96 % of the reached vertices, each 
 vertices it drops include values up to 6e-3 above the final ones, so keeping every reached value would be wrong. X is below 2e-8 there. On thin strips
 (aspect 1e5 and beyond) X grows to the strip's length, since the grazing windows' xi grows by their openings (A.7 (e)): 27 of 3278 vertices kept in
 1 of 60 limited runs (#2208); the chord rule above keeps every reached vertex of the flat ones.
+
+### A.12 Repeating a failed run with short edges merged (#3376, 2026-12-22)
+
+`RetryWithShortEdgesMerged` (off by default) repeats a run that ends `DegenerateTriangles`, `WindowLimit` or `PartiallyReached` once on the copy of
+`MergeShortEdges` at 1e-6 of the extent and maps distances and sources back (a merged vertex gets its representative's distance, raised to the straight
+line; the sources keep 0).
+- *No proven bound.* The copy's surface lies within `MergeShift` of the mesh, but a path can gain or lose length at every merged spot it passes, so
+  `MaxErrorBound` is NaN. Measured against the unrolled sheets: 631,107 runs, 91,475 of them refused or stopped, 91,281 answered, none off by more than
+  1.4e-6 of the extent. A merge length of 1e-8 answered 96 %, 1e-5 as many as 1e-6 with errors up to 1e-5.
+- *Acceptance.* The repeat counts only if it is `Ok` with an error bound of its own of at most 1e-4 of the extent. With a merge length of 1e-8 one
+  `Ok` repeat was off by 2.4e-3; its bound was 0.57.
+- *Giving up early.* Where windows pile up on few edges, every new one is compared with all stored there, so the work grows with their square
+  (#3346). With the option on, a run is given up once it has made 1e7 comparisons and more than 200 per window. Marching Cubes outputs that finish needed 3 to
+  12, one passed 100 on its way; those that ran for minutes passed 200 within seconds. If the repeat fails as well, the run is made again in full, so the result does
+  not depend on the option. None of the 539,632 `Ok` runs above was repeated.
+- *Cost.* A run that fails costs the failed attempt and the repeat: 3 to 8 % more than the failed run alone on the sheets.

@@ -85,6 +85,28 @@ namespace geometry3Sharp.Tests
             Assert.True(double.IsNaN(g.MergeShift) && g.Distance.All(double.IsNaN));
         }
 
+        // a repeated run whose own bound is above the limit is not returned: the result is the plain one
+        [Fact]
+        public void RepeatWithALargeBound_GivesThePlainResult()
+        {
+            var g = Retrying(Grid(Xs, Ys, false));
+            Assert.Equal(1e-4, g.RetryBoundLimit);
+            g.RetryBoundLimit = 0;
+            Assert.Equal(PolyhedralGeodesicStatus.DegenerateTriangles, g.Compute(new[] { 0 }));
+            Assert.True(double.IsNaN(g.MergeShift) && g.Distance.All(double.IsNaN) && g.NearestSource.All(s => s == -1));
+        }
+
+        // a mesh that finishes only after many visits per window is not given up while the work is small
+        [Fact]
+        public void SmallMeshes_AreNotGivenUpEarly()
+        {
+            double[] xs = { 0, 1, 1 + 1e-7, 2, 3 }, ys = { 0, 1, 2, 3 };
+            DMesh3 m = Grid(xs, ys, true);
+            var g = Retrying(m); g.VisitsPerWindowLimit = 0;
+            Assert.Equal(PolyhedralGeodesicStatus.Ok, g.Compute(new[] { 0 }));
+            Assert.True(double.IsNaN(g.MergeShift));
+        }
+
         // two sources in one cluster and one elsewhere: each keeps 0 and its own id, the others get the lowest source of the cluster
         [Fact]
         public void SourcesOfOneCluster_KeepTheirIds()
@@ -126,20 +148,22 @@ namespace geometry3Sharp.Tests
         }
 
         // given up early (forced by a limit of no visits): the merged mesh answers; with nothing to merge the full run is made after all
-        [Fact]
-        public void GivenUpEarly_IsRepeated_OrRunToTheEnd()
+        [Theory]
+        [InlineData(1.0)]
+        [InlineData(1024.0)]
+        public void GivenUpEarly_IsRepeated_OrRunToTheEnd(double scale)
         {
-            double[] xs = { 0, 1, 1 + 1e-7, 2, 3 }, ys = { 0, 1, 2, 3 };
+            double[] xs = { 0, scale, scale * (1 + 1e-7), 2 * scale, 3 * scale }, ys = { 0, scale, 2 * scale, 3 * scale };
             DMesh3 needles = Grid(xs, ys, true), wide = Grid(ys, ys, true);
             var plain = new PolyhedralGeodesicDistance(needles);
             Assert.Equal(PolyhedralGeodesicStatus.Ok, plain.Compute(new[] { 0 }));
-            var g = Retrying(needles); g.VisitsPerWindowLimit = 0;
+            var g = Retrying(needles); g.VisitsPerWindowLimit = 0; g.MinVisitsToGiveUp = 0;
             Assert.Equal(PolyhedralGeodesicStatus.Ok, g.Compute(new[] { 0 }));
-            Assert.InRange(g.MergeShift, 0.99e-7, 1.01e-7);
-            foreach (int v in needles.VertexIndices()) Assert.InRange(g.Distance[v] - plain.Distance[v], -1e-6, 1e-6);
+            Assert.InRange(g.MergeShift, 0.99e-7 * scale, 1.01e-7 * scale);
+            foreach (int v in needles.VertexIndices()) Assert.InRange(g.Distance[v] - plain.Distance[v], -1e-6 * scale, 1e-6 * scale);
 
             plain = new PolyhedralGeodesicDistance(wide); plain.Compute(new[] { 0 });
-            g = Retrying(wide); g.VisitsPerWindowLimit = 0;
+            g = Retrying(wide); g.VisitsPerWindowLimit = 0; g.MinVisitsToGiveUp = 0;
             Assert.Equal(PolyhedralGeodesicStatus.Ok, g.Compute(new[] { 0 }));
             Assert.True(double.IsNaN(g.MergeShift));
             Assert.Equal(plain.Distance, g.Distance); Assert.Equal(plain.Windows, g.Windows); Assert.Equal(plain.MaxErrorBound, g.MaxErrorBound);
@@ -148,12 +172,42 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Cancel_DuringTheRepeat_IsCancelled()
         {
-            // the plain run is refused before the loop's first poll is due, the repeat polls every 1024 steps
-            double[] xs = Enumerable.Range(0, 40).Select(i => (double)i).ToArray(), ys = (double[])xs.Clone(); ys[20] = ys[19] + 1e-14;
-            int polls = 0;
-            var g = Retrying(Grid(xs, ys, false)); g.CancelRequested = () => { ++polls; return true; };
+            double[] xs = Enumerable.Range(0, 40).Select(i => (double)i).ToArray(), ys = (double[])xs.Clone(); ys[20] = ys[19] + 1e-14; xs[20] = xs[19] + 1e-14;
+            DMesh3 m = Grid(xs, ys, false);
+            int polls = 0, plainPolls;
+            var plain = new PolyhedralGeodesicDistance(m) { CancelRequested = () => { ++polls; return false; } };
+            Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, plain.Compute(new[] { 0 }));
+            plainPolls = polls; polls = 0;
+            var g = Retrying(m); g.CancelRequested = () => ++polls > plainPolls;
             Assert.Equal(PolyhedralGeodesicStatus.Cancelled, g.Compute(new[] { 0 }));
-            Assert.True(polls >= 1 && g.Distance.All(double.IsNaN) && double.IsNaN(g.MergeShift));
+            Assert.Equal(plainPolls + 1, polls);
+            Assert.True(g.Distance.All(double.IsNaN) && double.IsNaN(g.MergeShift));
+        }
+
+        // the repeat has the same budget: where it stops as well, the result is the plain one
+        [Fact]
+        public void MaxWindows_HoldsForTheRepeat()
+        {
+            DMesh3 m = Grid(Xs, Ys, false);
+            var plain = new PolyhedralGeodesicDistance(m) { MaxWindows = 5 };
+            var g = Retrying(m); g.MaxWindows = 5;
+            Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, plain.Compute(new[] { 0 }));
+            Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, g.Compute(new[] { 0 }));
+            Assert.Equal(plain.Distance, g.Distance);
+            Assert.True(double.IsNaN(g.MergeShift));
+        }
+
+        // a merged vertex whose straight distance is beyond MaxDistance is not reported, though the vertex it was merged into is within
+        [Fact]
+        public void MaxDistance_HoldsForAMergedVertex()
+        {
+            double[] xs = { 0, 1, 1 + 1e-7, 2, 3 }, ys = { 0, 1, 2, 3 };
+            DMesh3 m = Grid(xs, ys, false);
+            var g = Retrying(m); g.VisitsPerWindowLimit = -1; g.MinVisitsToGiveUp = -1; g.MaxDistance = 1 + 5e-8;
+            g.Compute(new[] { 0 });
+            Assert.False(double.IsNaN(g.MergeShift));
+            Assert.InRange(g.Distance[1], 1 - 1e-15, 1 + 2e-7);
+            Assert.True(double.IsNaN(g.Distance[2]) && g.NearestSource[2] == -1, $"{g.Distance[2]}");
         }
 
         public static IEnumerable<object[]> Frames() => Similarity.Names();
