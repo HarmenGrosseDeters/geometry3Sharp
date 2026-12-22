@@ -62,8 +62,8 @@ namespace LigniteDesktop
                 return new McpToolResult { Text = "Terrain was reloaded while fetching comparison epoch; please re-run evaluate_earthworks_slice.", IsError = true };
 
             var opts = new EarthworksSliceOptions {
-                EpochE0Name = older != null ? "Copernicus_GLO30" : "LoadedTerrain_E0",
-                EpochE2Name = older != null ? "LoadedTerrain" : "none",
+                EpochE0Name = "LoadedTerrain_E0",
+                EpochE2Name = "none",
                 CellM = cellM,
                 BenchHeightM = benchH,
                 BenchCount = benchCount,
@@ -74,7 +74,6 @@ namespace LigniteDesktop
                 FloorZ = floorZOpt ?? double.NaN,
                 PeriodCutBudgetM3 = budgetM3,
                 NoiseBandM = noiseBandM,
-                FixedChangeThresholdM = older != null ? Math.Max(EpochDifference.DefaultThresholdM, noiseBandM) : null,
                 VegBuildingThresholdM = vegThrM,
                 OverlayMode = mode,
                 BuildOverlays = true
@@ -83,7 +82,7 @@ namespace LigniteDesktop
             EarthworksSliceReport rep;
             try {
                 rep = await Task.Run(() => older != null
-                    ? EarthworksSliceRunner.EvaluateSinceOlderSurvey(
+                    ? EarthworksSliceRunner.EvaluateSinceCopernicus(
                         (x, y) => copy.SampleHeight(x, y), older,
                         0.0, 0.0, copy.WidthMetres, copy.HeightMetres, opts)
                     : EarthworksSliceRunner.Evaluate(
@@ -124,7 +123,7 @@ namespace LigniteDesktop
                     nonCertified = rep.NonCertified,
                     syntheticGeology = rep.SyntheticGeology,
                     disclaimer = rep.Disclaimer,
-                    credit = older != null ? CopernicusDem.Credit : null,
+                    credit = rep.DataCredit,
                     summary = rep.Summary(),
                     rep.Nx,
                     rep.Ny,

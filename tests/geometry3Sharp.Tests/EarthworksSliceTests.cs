@@ -195,6 +195,34 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void EvaluateSinceCopernicus_TakesItAsTheOlderEpoch_IgnoresChangesBelowItsHeightError_AndCarriesTheCredit()
+        {
+            double Copernicus(double x, double y) => 100.0;
+            // 30 m dug in 600 x 400 m; everywhere else 5 m lower (canopy, radar noise): no digging
+            double Loaded(double x, double y) => x > 700.0 && x < 1300.0 && y > 800.0 && y < 1200.0 ? 70.0 : 95.0;
+            double LoadedNoNoise(double x, double y) => Loaded(x, y) == 95.0 ? 100.0 : 70.0;
+            EarthworksSliceOptions Opts(double noise) => new EarthworksSliceOptions { CellM = 100.0, BenchHeightM = 20.0, BenchCount = 2, FloorZ = 60.0, NoiseBandM = noise, StableBorderMarginM = 100.0, BuildOverlays = false };
+
+            var r = EarthworksSliceRunner.EvaluateSinceCopernicus(Loaded, Copernicus, 0.0, 0.0, 2000.0, 2000.0, Opts(0.7));
+            Assert.Equal(EpochDifference.DefaultThresholdM, r.RadarThresholdM);
+            Assert.Equal(600.0 * 400.0 * 30.0, r.ActualCutM3, 3);
+            Assert.Equal(0.0, r.ActualFillM3);
+            Assert.Equal("Copernicus_GLO30", r.EpochE0Name);
+            Assert.Equal("LoadedTerrain", r.EpochE2Name);
+            Assert.Equal(CopernicusDem.Credit, r.DataCredit);
+            Assert.Equal(70.0, r.DrapeGrid[10 * r.Nx + 10]);
+
+            // the overlap of plan and digging does not see the 5 m either
+            var clean = EarthworksSliceRunner.EvaluateSinceCopernicus(LoadedNoNoise, Copernicus, 0.0, 0.0, 2000.0, 2000.0, Opts(0.7));
+            Assert.InRange(clean.PlannedVsActualCutIoU, 0.01, 0.99);
+            Assert.Equal(clean.PlannedVsActualCutIoU, r.PlannedVsActualCutIoU);
+
+            // a larger noise band wins; without the comparison there is no credit
+            Assert.Equal(12.0, EarthworksSliceRunner.EvaluateSinceCopernicus(Loaded, Copernicus, 0.0, 0.0, 2000.0, 2000.0, Opts(12.0)).RadarThresholdM);
+            Assert.Null(EarthworksSliceRunner.Evaluate(Loaded, 0.0, 0.0, 2000.0, 2000.0, Opts(0.7)).DataCredit);
+        }
+
+        [Fact]
         public void Evaluate_IsInvariantUnder2DSimilarity()
         {
             const double w = 1600.0, h = 1600.0, cell = 100.0;

@@ -23,6 +23,8 @@ namespace LigniteDesktop
         public string EpochE0Name { get; set; } = "E0";
         public string EpochE2Name { get; set; } = "E2";
         public string MaskName { get; set; } = "none";
+        /// <summary> Credit the data of an epoch asks for; the report carries it on (null = none). </summary>
+        public string DataCredit { get; set; }
 
         public double CellM { get; set; } = 50.0;
         public int MaxGridCells { get; set; } = 100_000;
@@ -50,7 +52,7 @@ namespace LigniteDesktop
 
         // Radar options
         public double NoiseBandM { get; set; } = 0.7;
-        /// <summary> Height change (m) from which a cell counts as cut or fill. Null: derived from the ground taken as stable, which is far too high if much of that ground was dug or filled too. </summary>
+        /// <summary> Height change (m) from which a cell counts as cut or fill, also in the planned-vs-actual IoU. Null: derived from the ground taken as stable, which is far too high if much of that ground was dug or filled too. </summary>
         public double? FixedChangeThresholdM { get; set; }
         public double VegBuildingThresholdM { get; set; } = 2.0;
         public double MaxStableSlopeDeg { get; set; } = 5.0;
@@ -117,6 +119,7 @@ namespace LigniteDesktop
         public string EpochE0Name { get; init; } = "";
         public string EpochE2Name { get; init; } = "";
         public string MaskName { get; init; } = "";
+        public string DataCredit { get; init; }
         public double ActualCutM3 { get; init; }
         public double ActualFillM3 { get; init; }
         public double ActualNetM3 { get; init; }
@@ -184,6 +187,25 @@ namespace LigniteDesktop
             if (loadedTerrain == null) throw new ArgumentNullException(nameof(loadedTerrain));
             if (olderSurvey == null) throw new ArgumentNullException(nameof(olderSurvey));
             return Evaluate(olderSurvey, x0, y0, widthM, heightM, options, epochE2: loadedTerrain, overlayGround: loadedTerrain);
+        }
+
+        /// <summary>
+        /// <see cref="EvaluateSinceOlderSurvey"/> against Copernicus GLO-30 heights (same coordinates as <paramref name="loadedTerrain"/>).
+        /// Sets the epoch names, the data credit and the change threshold in <paramref name="options"/>: the one of
+        /// <see cref="EpochDifference"/>, or the noise band if that is larger.
+        /// </summary>
+        public static EarthworksSliceReport EvaluateSinceCopernicus(
+            Func<double, double, double> loadedTerrain,
+            Func<double, double, double> copernicus,
+            double x0, double y0, double widthM, double heightM,
+            EarthworksSliceOptions options = null)
+        {
+            options ??= new EarthworksSliceOptions();
+            options.EpochE0Name = "Copernicus_GLO30";
+            options.EpochE2Name = "LoadedTerrain";
+            options.DataCredit = CopernicusDem.Credit;
+            options.FixedChangeThresholdM = Math.Max(EpochDifference.DefaultThresholdM, options.NoiseBandM);
+            return EvaluateSinceOlderSurvey(loadedTerrain, copernicus, x0, y0, widthM, heightM, options);
         }
 
         /// <summary> Evaluates the slice from E0 (the older epoch) to the optional E2 (the newer one). <paramref name="overlayGround"/>: terrain the pushback and radar overlays are draped on (null = E0). </summary>
@@ -394,7 +416,7 @@ namespace LigniteDesktop
                     x0, y0, x0 + nx * options.CellM, y0 + ny * options.CellM,
                     options.CellM, options.OnTargetTolM);
 
-                cutIoU = CutFillGrid.CutVolumeIoU(plannedCutFill, actualCutFill, options.OnTargetTolM);
+                cutIoU = CutFillGrid.CutVolumeIoU(plannedCutFill, actualCutFill, Math.Max(options.OnTargetTolM, options.FixedChangeThresholdM ?? 0.0));
             }
 
             // 5. Build viewport SubsurfaceMesh overlays
@@ -440,6 +462,7 @@ namespace LigniteDesktop
                 EpochE0Name = options.EpochE0Name,
                 EpochE2Name = options.EpochE2Name,
                 MaskName = options.MaskName,
+                DataCredit = options.DataCredit,
                 ActualCutM3 = radar?.CutVolumeM3 ?? 0.0,
                 ActualFillM3 = radar?.FillVolumeM3 ?? 0.0,
                 ActualNetM3 = radar?.NetVolumeM3 ?? 0.0,

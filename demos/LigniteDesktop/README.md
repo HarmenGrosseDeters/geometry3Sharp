@@ -47,7 +47,7 @@ Both runs keep every mine invariant and leave no overhang. A refused cut is one 
 
 - **Real:** the terrain (DGM1 2022, 1 m), the older Copernicus surface, aerial photos, groundwater levels, and the exact geometry of every cut.
 - **Assumed:** the seam (70 m thick, its depth set so that the real pit floor lies in coal), layer depths, soil values, machine availability and shift rules. Coal volumes and stripping ratios follow from these assumptions.
-- `useCopernicusComparison` and `compare_terrain_epoch` compare the loaded terrain with the older Copernicus surface. Changes below 8 m are not counted.
+- `useCopernicusComparison` and `compare_terrain_epoch` compare the loaded terrain with the older Copernicus surface. Changes below 8 m are not counted, neither in the volumes nor in the planned-against-actual overlap.
 
 ## Data and licences
 
