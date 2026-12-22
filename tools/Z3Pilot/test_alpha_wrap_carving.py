@@ -47,7 +47,7 @@ class AlphaWrapCarvingTests(TestCase):
              'bit_set(markBits, dirtyMarkWords, g.C);\n                        if (g.N >= 0) bit_set(markBits, dirtyMarkWords, g.N);',
              'bit_set(markBits, dirtyMarkWords, g.C);'),
             (alpha_wrap_carving.WRAP_SOURCE, alpha_wrap_carving.WRAP_ANCHORS,
-             '// carve: writes label[c] only (n is read: it can be the outside cell of other gates of the round)\n                    bit_set(markBits, dirtyMarkWords, g.C);',
+             '// carve: writes label[c] and anchor[c] only (n is read: it can be the outside cell of other gates of the round)\n                    bit_set(markBits, dirtyMarkWords, g.C);',
              '// carve: dropped mark'),
             (alpha_wrap_carving.WRAP_SOURCE, alpha_wrap_carving.WRAP_ANCHORS,
              'label[g.C] = Outside;',
