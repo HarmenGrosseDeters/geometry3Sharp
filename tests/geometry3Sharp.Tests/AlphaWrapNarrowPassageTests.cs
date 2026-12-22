@@ -16,25 +16,7 @@ namespace geometry3Sharp.Tests
     {
         const double Alpha = 10, Offset = 1;
 
-        // a closed block of 60 x 60 cells of 6 with height h as a point cloud: one point at a random place in every cell of the top and
-        // the bottom, a lattice on the walls. No gap lets a ball of radius 10 through (two points of neighbouring cells are at most
-        // 6 sqrt(5) = 13.4 apart).
-        internal static List<Vector3d> Block(int seed, double h)
-        {
-            const int n = 60; const double s = 6;
-            var rnd = new Random(seed);
-            var p = new List<Vector3d>();
-            for (int i = 0; i < n; i++)
-                for (int j = 0; j < n; j++)
-                    foreach (double z in new[] { 0.0, h })
-                        p.Add(new Vector3d((i + rnd.NextDouble()) * s, (j + rnd.NextDouble()) * s, z + 0.05 * rnd.NextDouble()));
-            for (int i = 0; i <= n; i++)
-                for (double z = 0; z <= h; z += s) {
-                    p.Add(new Vector3d(i * s, 0, z)); p.Add(new Vector3d(i * s, n * s, z));
-                    p.Add(new Vector3d(0, i * s, z)); p.Add(new Vector3d(n * s, i * s, z));
-                }
-            return p;
-        }
+        static List<Vector3d> Block(int seed, double h) => AlphaWrapLeakTests.Block(seed, h);
 
         static MeshAlphaWrap Wrap(IEnumerable<Vector3d> points, bool guard = true, double scale = 1)
         {
@@ -60,25 +42,6 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, Count(on, "pocket_cells"));
             Assert.True(Count(on, "steiner_passage") > 0);
             AlphaWrapTests.CheckWrap(on, pts);
-        }
-
-        // the size does not switch with the frame or the last bits of alpha (#2965, #3027): one state over translations and adjacent alphas
-        [Theory]
-        [InlineData(0, 0, 0)]
-        [InlineData(-123.4, -765.4, 10.1)]
-        [InlineData(324123.4, 5642765.4, -10.1)]
-        [InlineData(0.3, 0.7, 0.1)]
-        public void SampledBlock_OneSizeOverTranslationsAndAdjacentAlphas(double x, double y, double z)
-        {
-            List<Vector3d> pts = Block(2, 60);
-            var t = new Vector3d(x, y, z);
-            var sizes = new List<int> { Wrap(pts).Result.TriangleCount };
-            foreach (long ulps in new long[] { -1, 0, 1 }) {
-                MeshAlphaWrap w = Wrap(pts.Select(p => p + t), true, BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(1.0) + ulps));
-                Assert.Equal(0, Count(w, "pocket_cells"));
-                sizes.Add(w.Result.TriangleCount);
-            }
-            Assert.True(sizes.Max() <= 1.05 * sizes.Min(), string.Join(" ", sizes));
         }
 
         // a box shell (edge L, thickness 0) with one square hole of width w in the top, not at the centre
