@@ -18,11 +18,14 @@ public static class VisibleSurface
     private const int Samples = 20000, Directions = 64, LostDirections = 2048;
 
     /// <summary>Per tolerance the share of the visible input within it of the result; NaN if nothing is visible.</summary>
-    public static double[] Kept(DMesh3 input, DMesh3 result, double[] tolerances, bool strict = false)
+    public static double[] Kept(DMesh3 input, DMesh3 result, double[] tolerances, bool strict = false) => Kept(input, result, tolerances, strict, threads: -1);
+
+    /// <summary>With at most so many threads (-1: no limit). The answer does not depend on it.</summary>
+    internal static double[] Kept(DMesh3 input, DMesh3 result, double[] tolerances, bool strict, int threads)
     {
         double most = tolerances.Max(), least = tolerances.Min();
         var resultTree = new DMeshAABBTree3(result, true);
-        double[] distance = OfVisible(input, (p, _) => resultTree.FindNearestTriangle(p, out double squared, most * 1.001) == DMesh3.InvalidID ? double.MaxValue : Math.Sqrt(squared), strict ? d => d > least : null);
+        double[] distance = OfVisible(input, (p, _) => resultTree.FindNearestTriangle(p, out double squared, most * 1.001) == DMesh3.InvalidID ? double.MaxValue : Math.Sqrt(squared), strict ? d => d > least : null, threads);
         return tolerances.Select(tol => distance.Length == 0 ? double.NaN : distance.Count(d => d <= tol) / (double)distance.Length).ToArray();
     }
 
@@ -64,7 +67,7 @@ public static class VisibleSurface
     }
 
     // value(point, normal) at the visible ones of the area-stratified samples; where lost(value), more directions decide what is visible
-    private static double[] OfVisible(DMesh3 input, Func<Vector3d, Vector3d, double> value, Func<double, bool>? lost = null)
+    private static double[] OfVisible(DMesh3 input, Func<Vector3d, Vector3d, double> value, Func<double, bool>? lost = null, int threads = -1)
     {
         int[] tids = input.TriangleIndices().ToArray();
         double total = tids.Sum(input.GetTriArea), diag = input.GetBounds().DiagonalLength;
@@ -87,7 +90,7 @@ public static class VisibleSurface
         var values = new double[Samples];   // NaN: not visible
         // a neighbouring sample is mostly blocked by the same triangle: per direction the last one is tried before the tree. Any hit blocks, so the answer
         // is the same whichever samples a thread gets
-        Parallel.For(0, Samples, () => (new int[dirs.Length], new int[more.Length]), (i, _, blocks) =>
+        Parallel.For(0, Samples, new ParallelOptions { MaxDegreeOfParallelism = threads }, () => (new int[dirs.Length], new int[more.Length]), (i, _, blocks) =>
         {
             Vector3d p = points[i];
             values[i] = double.NaN;

@@ -387,6 +387,10 @@ public sealed class UsabilityTests
         Assert.Equal((1, "shape_lost", false, true, false), Run([hidden], strictCoarse: 0.99));
         Assert.Equal((1, "shape_lost", false, true, false), Run([hidden], strictFine: double.NaN));
 
+        // a strict reading that fails is no pass
+        WrapCorrection.Result failed = WrapCorrection.Try(cube, double.NaN, 60, 0, _ => hidden, (_, _) => throw new InvalidOperationException());
+        Assert.Equal((true, true, false), (failed.Part == null, failed.VisibleKept, failed.VisibleKeptStrict));
+
         (int, string, bool, bool, bool) Run(PrintableCheck.Result[] verdicts, double strictCoarse = 1, double strictFine = 1)
         {
             var skins = new System.Collections.Generic.List<DMesh3>();
@@ -506,6 +510,20 @@ public sealed class UsabilityTests
         double[] both = VisibleSurface.Kept(well, body, [25, 0.1], strict: true);   // (what only the smaller tolerance misses is looked at too)
         Assert.Equal(1.0, both[0]);
         Assert.InRange(area - both[1] * area, 440, 500);
+    }
+
+    [Fact]
+    public void VisibleSurface_TheThreadsDoNotChangeTheAnswer()
+    {
+        // each thread remembers its last blockers: which samples it gets must not matter. A well (partly visible) and a hollow (not visible) are lost
+        DMesh3 body = Box(0, 0, 0, 40, 40, 40), well = Bool(body, Box(28, 28, 10, 32, 32, 50), ExactMeshBoolean.Operations.Difference);
+        DMesh3 hollow = Box(5, 5, 5, 11, 11, 11);
+        hollow.ReverseOrientation();
+        DMesh3 input = Append(well, hollow);
+        double[] first = VisibleSurface.Kept(input, body, [0.1, 0.4], strict: true);
+        Assert.InRange(first[0], 0.94, 0.97);   // (the well alone; the hollow is left out)
+        Assert.Equal(first, VisibleSurface.Kept(input, body, [0.1, 0.4], strict: true));
+        Assert.Equal(first, VisibleSurface.Kept(input, body, [0.1, 0.4], strict: true, threads: 1));
     }
 
     [Fact]

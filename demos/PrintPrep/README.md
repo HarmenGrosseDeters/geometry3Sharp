@@ -19,7 +19,7 @@ The numbers of a run, registered on #3248 before the first run (`Checks/Printabl
   `Checks/ThinWallCorrection.cs`). The result is judged against the input as it is. C2 is at the file's size; C counts scaling, thickening, or both.
 - **C3, printable with a closed skin** (`printable_wrapped`, `printable_scaled_wrapped`): `MeshAlphaWrap` around the file as it was read, 0.21 mm outside it, so an
   open surface becomes a wall of 0.42 mm (`Checks/WrapCorrection.cs`). A part below 100 mm that this does not help is tried at 100 mm too. `wrapped_visible_kept`
-  tells whether all that is visible of the file from 64 directions is still there and every other limit holds, `wrapped_visible_kept_strict` the same for 2,048 directions.
+  tells whether all that is visible of the file from 64 directions is still there and every other limit holds, `wrapped_visible_kept_strict` the same for 2,048 directions (true without looking where the verdict passes).
   **Surface hidden inside does not count as lost for a print** (decision on #3248, 2026-12-22): a model with a `_strict` field is in C, and `prepare` accepts its skin and says that what was inside is gone. The report also gives C by the rule before. This is a rule of PrintPrep alone; the library's repairs and booleans have to keep hidden surface.
   The finer skin also follows where only fine detail that is visible is missing. Rows of probes up to `d17d1881` judged only the last skin; do not mix them.
 - **B, the whole chain:** `overall` is `Pass`. `Pass:ReducedWall` (a thinner wall than asked for) is counted beside it.

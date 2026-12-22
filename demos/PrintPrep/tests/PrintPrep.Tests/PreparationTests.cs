@@ -95,6 +95,9 @@ public class PreparationTests
         Stage2Runner.FillSkin(rec, hidden, scaled: false);
         Assert.Equal((false, "shape_lost", true, true), (rec.PrintableWrapped, rec.NotPrintableWrappedReason, rec.WrappedVisibleKept, rec.WrappedVisibleKeptStrict));
         Assert.Null(rec.PrintableScaledWrapped);
+        Assert.True(Stage2Runner.TriedLarger(hidden, 40));       // (it has a part, but no pass by the rule before)
+        Assert.False(Stage2Runner.TriedLarger(hidden, 100));
+        Assert.False(Stage2Runner.TriedLarger(hidden with { Reason = "" }, 40));
         Stage2Runner.FillSkin(rec, hidden with { Reason = "", VisibleKept = false }, scaled: true);
         Assert.Equal((true, "", false, true), (rec.PrintableScaledWrapped, rec.NotPrintableScaledWrappedReason, rec.ScaledWrappedVisibleKept, rec.ScaledWrappedVisibleKeptStrict));
         Assert.False(rec.PrintableWrapped);
