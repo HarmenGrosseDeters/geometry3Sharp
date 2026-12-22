@@ -1319,7 +1319,10 @@ large against h: then the dropped fan is narrow. Where the origin lies within a 
 eg two vertices 1e-14 apart in a unit mesh), the fan behind q spans up to 180 degrees and nothing covers it unless q emits. A flat or convex q did
 not, and the run ended `Ok` with distances such as 2.41 instead of 1 (measured on flat grids: every gap from 1e-15 to 1e-14 had wrong sources). So
 all three vertices of a triangle with height <= DropHeight cEps (1024, about 2e-12 of the extent) over its longest edge are pseudo-sources from the
-start. An emission is a set of paths on the surface, so R is unaffected; C gains the cover around q. Meshes without such a triangle run unchanged.
+start. An emission is a set of paths on the surface, so R is unaffected; C gains the cover around q. Meshes without such a triangle run unchanged. The emissions remove the values that were too long; values that are too short, within their bound, remain (random flat grids with
+non-integer coordinates, review of #3309). So a mesh with such a triangle whose largest bound exceeds ThinBoundLimit = 1e-4 of the extent is
+refused (`DegenerateTriangles`): every wrong value measured had a bound above 1e-2, right answers on the real models with such triangles are below
+1e-5. The bound is published as `MaxErrorBound`.
 
 *(d) Vertex pins (rule 2, addition).* At a clip end pinned at a vertex p, rule 2 (c)'s angle term `4 cEps / R` is dropped when the wedge it covers is covered otherwise. The pinned ends are:
 - an end snapped to the split vertex;

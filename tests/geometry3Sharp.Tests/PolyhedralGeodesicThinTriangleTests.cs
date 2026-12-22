@@ -99,6 +99,22 @@ namespace geometry3Sharp.Tests
             Assert.True(double.IsNaN(g.MaxErrorBound));
         }
 
+        // one narrow column of f cEps (16 2^-53 x extent): below DropHeight = 1024 its vertices emit and two sources are refused for their bound
+        // (about 1e-3 of the extent); above it the mesh runs unchanged, with the windows of master
+        [Theory]
+        [InlineData(700.0, 27, 34, PolyhedralGeodesicStatus.DegenerateTriangles)]
+        [InlineData(1500.0, 23, 24, PolyhedralGeodesicStatus.Ok)]
+        public void Threshold_IsAt1024CEps(double f, long windows4, long windows8, PolyhedralGeodesicStatus status)
+        {
+            double gap = f * 16 * System.Math.Pow(2, -53) * 2;
+            DMesh3 m = Grid(new[] { 0.0, 1, 1 + gap, 2 }, new[] { 0.0, 1, 2 });
+            var g = new PolyhedralGeodesicDistance(m);
+            Assert.Equal(status, g.Compute(new[] { 4 }));
+            Assert.Equal(windows4, g.Windows);
+            Assert.Equal(status, g.Compute(new[] { 8 }));
+            Assert.Equal(windows8, g.Windows);
+        }
+
         public static System.Collections.Generic.IEnumerable<object[]> Frames() => Similarity.Names();
 
         [Theory]
