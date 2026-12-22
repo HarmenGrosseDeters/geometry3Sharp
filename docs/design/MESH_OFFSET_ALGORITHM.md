@@ -147,12 +147,29 @@ When no cell is a candidate: for `d >= 0` or when `NodesExcludeAPart` (`maxU < |
 
 ```
 decide():   # a grid found nothing and cannot be excluded as empty
+  the first time, for an inset: if no_point_deeper_than(|d|):  Empty              # the search on cubes, below (#3201)
   if refinements < MaxCellRefinements (default 2) and the halved grid fits:  h /= 2     # dense if it fits, else sparse within min(MaxStoredNodes, MaxRefinementNodes) (the grid that found nothing has at most half of that many stored nodes)
      # (when the dense halving does not fit but the dense retry at h/4 does (`masterRetry`), the sparse halving is skipped: pre-sparse master bit-identity, PR 2720;
      #  laterTooLarge restores h, UsedCellSize and the sparse fields when a halving fails and decides again)
+     # (where it is skipped, its pruned sparse grid is built for the emptiness proof alone: proven gives Empty at h/2, else as if not tried; #3147)
   elif RetryAtSuggestedCell (default true) and not yet retried and (the dense grid at h/4 fits, or the grid that found nothing has at most MaxStoredNodesForRetry / 4 stored nodes; MaxStoredNodesForRetry <= 0 uses MaxStoredNodes):   h /= 4     # one grid at the suggested cell
   else:                                                                        fail NotResolved, SuggestedCellSize = h / 4
 ```
+
+**The search on cubes** (`no_point_deeper_than`, `MeshOffsetEmptyProof.cs`, #3201). An inset by `a = |d|` is empty where no point inside the input is farther than `a` from its surface. The grids can show that only where the
+deepest point is at less than `a - 0.8661 h`, and they pay the cell `h` everywhere: an inset 2 % beyond the largest inscribed ball took up to 30 s. The search starts with one cube around the input and splits a cube in 8 unless one of these holds
+(`u` is the distance from the surface, `c` the centre of the cube, `R` its half-diagonal):
+
+1. `u(c) + R < a`. `u` is 1-Lipschitz, so no point of the cube is farther than `a`.
+2. `c` is outside and `u(c) >= R`. The surface does not meet the cube, so all of it is outside.
+3. `sum w_i d_i < a` at the 8 corners, where `d_i` is the distance from a triangle `i` and the weights `w_i >= 0` have the sum 1. Everywhere `u <= d_i`, so `u <= sum w_i d_i`. The distance from a triangle is a convex function, so the sum is convex and its largest value in the cube is at a corner.
+
+Rule 3 holds for any triangles and weights. The code takes the triangles nearest to the centre and to the corners, and weights that make the gradients of the `d_i` at the centre cancel as far as possible. That is what the deepest point of
+a part looks like: its ball touches the surface on opposite sides. Between two parallel faces the sum is half the thickness everywhere, so the cost does not depend on how close `a` is to it. With rules 1 and 2 alone a plate inset by 0.05 % too
+much needed more than 9 million cubes; with rule 3 it needs 19,000. (Weights that also prefer the nearer triangle are worse: the sum then has a slope.)
+
+A centre inside with `u(c) > a` is a part that is left, and ends the search without a proof. So do cubes smaller than `a / 1024`, and more cubes than `EmptyProofMaxEvaluations` or twice the nodes of the grid that found nothing. The bounds have a
+margin of 1e-12 of the coordinates for rounding. That is enough because the distances are taken to the closest point (`FindNearestTriangleByClosestPoint`); the root of the usual squared distance can be some 1e-8 of a triangle's size too small near the surface. The cubes of one level are independent, so the result and the number of cubes do not depend on the threads.
 
 Only the all-empty case is refined: a thin part lost next to a thick one found stays `Success` with the thin part missing (one-sided limit, section 0.2).
 
@@ -167,7 +184,7 @@ Only the all-empty case is refined: a thin part lost next to a thick one found s
 
 The origin of the grid is `box.Min - margin - h * shift`, `margin = max(d, 0) + 2h`. The rule behind the values is only that they are odd fractions of a cell (all below half a cell), so that faces at round coordinates (CAD data) do not land on grid nodes and each attempt gets another grid and contour. Shift 0 is the one `WindingContouring` uses; the code records no further derivation of the other three.
 
-**Names**: `GridFits`, `decide`, `laterTooLarge`, `NodesExcludeAPart`, `GridShifts`, `MaxGridNodes` (default 64M, also 2^28 hard), `MaxCellRefinements`, `MaxRefinementNodes`, `RetryAtSuggestedCell`, `SuggestedCellSize`, `RefinementLimited`.
+**Names**: `GridFits`, `decide`, `no_point_deeper_than`, `laterTooLarge`, `NodesExcludeAPart`, `GridShifts`, `MaxGridNodes` (default 64M, also 2^28 hard), `MaxCellRefinements`, `MaxRefinementNodes`, `RetryAtSuggestedCell`, `SuggestedCellSize`, `RefinementLimited`.
 
 **Known failure modes**
 

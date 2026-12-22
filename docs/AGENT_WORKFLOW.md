@@ -93,7 +93,7 @@ Every worker session gets a brief with these fields, and nothing open-ended:
      and the envelope reused the indirect predicates.
   2. **The literature:** papers, standards and documentation on the problem (e.g. the normal-cone culling for
      self-intersection checks, OGC SFA for polygon nesting, snap rounding). The license rules apply: implement from
-     papers, port only MIT / Apache / BSD, never GPL code, never Triangle / Triangle.NET. Cite the sources in
+     papers, port only MIT / Apache / BSD / zlib, never GPL code, never Triangle / Triangle.NET. Cite the sources in
      docs/SOURCES.md.
 - **No claim without output.** Every number in a PR names the command and its raw output (as
   `benchmarks/BooleanComparison/perf/` does). The reviewer re-runs a sample.

@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using g3;
+using g3.CoreMathPort;
 
 namespace gs
 {
@@ -50,14 +51,15 @@ namespace gs
 
         /// <summary>
         /// true if a triangle pair with a triangle for which isFill is true intersects (as HasSelfIntersections decides); stops at the first
-        /// such pair, and pairs of two other triangles are not tested exactly (hole fill check, #2657)
+        /// such pair, and pairs of two other triangles are not tested exactly (hole fill check, #2657). Of the pairs that intersect only those
+        /// count for which alsoIf (if given) is true; it is called from several threads
         /// </summary>
-        internal static bool HasIntersectionWith(DMesh3 mesh, Func<int, bool> isFill)
+        internal static bool HasIntersectionWith(DMesh3 mesh, Func<int, bool> isFill, Func<int, int, bool> alsoIf = null)
         {
             Func<int, int, bool> pairOf = (ta, tb) => {
                 if (!isFill(ta) && !isFill(tb)) return false;
                 Triangle3d A = triangle(mesh, ta), B = triangle(mesh, tb);
-                return Remesher.pair_intersects(mesh.GetTriangle(ta), ref A, mesh.GetTriangle(tb), ref B);
+                return Remesher.pair_intersects(mesh.GetTriangle(ta), ref A, mesh.GetTriangle(tb), ref B) && (alsoIf == null || alsoIf(ta, tb));
             };
             return self_intersection_pairs(mesh, 1, pairOf).Count > 0;
         }
@@ -1512,12 +1514,27 @@ namespace gs
             return volume_iou_at_least(referenceInside, new SampleRegion(box), null, SolidInside(result), minIoU, out iou, samples, seed, z, null, SortsSamplesByMorton(0, result.TriangleCount));   // (the reference is a function: the result's size decides)
         }
 
-        // erfc(x) for x >= 0, fractional error below 1.2e-7 (Chebyshev fit; W. H. Press et al., Numerical Recipes, 6.2)
-        static double erfc(double x)
+        /// <summary>
+        /// erfc(x) for x >= 0, relative error below 1e-13 up to x = 26 (compared with 30 digits). Below 1.5: 1 - erf(x) with the series erf(x) = 2 / sqrt(pi) exp(-x^2) sum 2^n x^(2n+1) / (2n+1)!!
+        /// (Abramowitz and Stegun, 7.1.6). From 1.5 on, where that difference starts to cancel: Laplace's continued fraction sqrt(pi) exp(x^2) erfc(x) = 1/(x + (1/2)/(x + 1/(x + (3/2)/(x + ...)))) (7.1.14),
+        /// evaluated from the inside. CoreMath.Exp: the same bits on every platform
+        /// </summary>
+        internal static double erfc(double x)
         {
-            double t = 1 / (1 + 0.5 * x);
-            return t * Math.Exp(-x * x - 1.26551223 + t * (1.00002368 + t * (0.37409196 + t * (0.09678418 + t * (-0.18628806
-                + t * (0.27886807 + t * (-1.13520398 + t * (1.48851587 + t * (-0.82215223 + t * 0.17087277)))))))));
+            const double InvSqrtPi = 0.56418958354775628695;
+            double e = CoreMath.Exp(-x * x) * InvSqrtPi;
+            if (x < 1.5) {
+                double term = x, sum = x;
+                for (int n = 1; term > 1e-17 * sum; ++n) {
+                    term *= 2 * x * x / (2 * n + 1);
+                    sum += term;
+                }
+                return 1 - 2 * e * sum;
+            }
+            double f = x;
+            for (int n = 120; n > 0; --n)
+                f = x + 0.5 * n / f;
+            return e / f;
         }
 
         // the z of each of two intervals that together miss at most as often as one interval at z (Bonferroni: each gets
@@ -2096,6 +2113,28 @@ namespace gs
         {
             int[] componentOf;
             return LargestDiagonal(ComponentBoxes(mesh, out componentOf));
+        }
+
+        // the diagonal of the largest part of a scene: a part is a group of components whose boxes, padded by 1e-3 of their own diagonals, meet (the
+        // grouping of MeshRobustRepairLostParts and of the per-cluster repair), so a cracked surface or loose triangles that share corners are one part.
+        // The scale of lengths by which a repair may move or remove surface: unlike the diagonal of all triangles it does not grow with the empty
+        // space between parts. One part: exactly the diagonal of TriangleBounds
+        internal static double LargestPartDiagonal(DMesh3 mesh)
+        {
+            int[] componentOf;
+            List<AxisAlignedBox3d> boxes = ComponentBoxes(mesh, out componentOf);
+            if (boxes.Count < 2)
+                return TriangleBounds(mesh).DiagonalLength;
+            int count;
+            int[] partOf = MeshRobustRepairSolidifyGuard.group(boxes, MeshRobustRepairLostParts.BoxPadding, out count);
+            if (count < 2)
+                return TriangleBounds(mesh).DiagonalLength;
+            var parts = new AxisAlignedBox3d[count];
+            for (int i = 0; i < count; ++i)
+                parts[i] = AxisAlignedBox3d.Empty;
+            for (int i = 0; i < boxes.Count; ++i)
+                parts[partOf[i]].Contain(boxes[i]);
+            return LargestDiagonal(new List<AxisAlignedBox3d>(parts));
         }
 
         // uniform random points in a union of boxes: a box picked by volume, a point in it, kept if no earlier box

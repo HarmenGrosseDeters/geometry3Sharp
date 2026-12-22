@@ -181,7 +181,9 @@ namespace g3
                     continue;       // no boundary edge near this vertex, it stays unmatched
 
                 DMesh3.EdgeSplitInfo splitInfo;
-                MeshResult result = toMesh.SplitEdge(near_eid, out splitInfo);
+                Index2i ev = toMesh.GetEdgeV(near_eid);
+                double t = CutParameters.OnEdge(toMesh.GetVertex(ev.a), toMesh.GetVertex(ev.b), v);
+                MeshResult result = toMesh.SplitEdge(near_eid, out splitInfo, t);
                 if ( result != MeshResult.Ok )
                     continue;       // vertex stays unmatched
 

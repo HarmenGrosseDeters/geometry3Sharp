@@ -204,6 +204,12 @@ class DriftReferenceTests(unittest.TestCase):
             ('MeshRoundingRepair.cs', 'if (u == w || pu == Mesh.GetVertex(u)', 'if (pu == Mesh.GetVertex(u)'),
             ('MeshRoundingRepair.cs', 'set_vertex(w, pw);\n            foreach (int t in removed)', 'set_vertex(w, pw + Vector3d.One);\n            foreach (int t in removed)'),
             ('MeshRoundingRepair.cs', 'removed.Add(tT); removed.Add(tU);', 'removed.Add(tT); removed.Add(tU); movedV2 = c; movedPos2 = pa;'),
+            # the conflict stage (search_conflicts, star_crossings): a partner moved by more than its room, a position written by the search, a
+            # count that keeps its proposal on a path, or lists an edit's triangles
+            ('MeshRoundingRepair.cs', 'double rw = room_at(w);\n                    if (!(rw > 0))', 'double rw = 2 * room_at(w);\n                    if (!(rw > 0))'),
+            ('MeshRoundingRepair.cs', 'ConflictMoves++;\n', 'ConflictMoves++; set_vertex(u, cu);\n'),
+            ('MeshRoundingRepair.cs', 'if (result.Count > most) {\n                        ok = false;', 'if (result.Count > most) {\n                        return false;'),
+            ('MeshRoundingRepair.cs', 'result.Add(LockedKey(x, star[i]));', 'result.Add(LockedKey(x, star[i])); removed.Add(x);'),
             # the bookkeeping around the rule
             ('MeshRoundingRepair.cs', 'if (within_bound(proposed_drift(step), bound) == false)', 'if (within_bound(proposed_drift(0), bound) == false)'),
             ('MeshRoundingRepair.cs', 'if (stopped)\n                return false;\n            begin_edit();\n            foreach (int t in Mesh.VtxTrianglesItr(v)) {',
@@ -241,6 +247,7 @@ class DriftReferenceTests(unittest.TestCase):
             ('MeshRoundingRepair.cs', 'double d = Math.Max(b.Distance(x), b.Distance(y));', 'double d = Math.Min(b.Distance(x), b.Distance(y));'),
             ('MeshRoundingRepair.cs', '            foreach (Index3i t in added)\n                if ((t.a == u', '            return true;\n            foreach (Index3i t in added)\n                if ((t.a == u'),
             ('MeshRoundingRepair.cs', '{ return p == pb && pa == p; }', '{ return p == pb; }'),
+            ('MeshRoundingRepair.cs', '|| Mesh.GetVertex(c) != Mesh.GetVertex(d))', ')'),      # a folded pair whose third corners are apart
             # a new edit, or another bound of a known one
             ('MeshRoundingRepair.cs', 'improves(0, 2 * w, true)', 'improves(0, w, true)'),
             ('MeshRoundingRepair.cs', 'double surface = Math.Min(crossing, general);', 'double surface = 0.5 * Math.Min(crossing, general);'),

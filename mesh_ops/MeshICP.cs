@@ -232,113 +232,16 @@ namespace g3
 
         /// <summary>
         /// Solve for Translate/Rotate update, based on current From and To
-        /// Note: From and To are invalidated, will need to be re-computed after calling this
+        /// (RigidAlignment). Without a usable point pair nothing changes
         /// </summary>
         void update_transformation()
         {
-            int N = From.Length;
-
-            // normalize weights
-            double wSum = 0;
-            for (int i = 0; i < N; ++i) {
-                wSum += Weights[i];
-            }
-
-            if (!(wSum > 0))
-                return;         // (no usable point pairs: no update)
-            double wSumInv = 1.0 / wSum;
-
-            // compute means
-            Vector3d MeanX = Vector3d.Zero;
-            Vector3d MeanY = Vector3d.Zero;
-            for ( int i = 0; i < N; ++i ) {
-                if (Weights[i] == 0) continue;
-                MeanX += (Weights[i] * wSumInv) * From[i];
-                MeanY += (Weights[i] * wSumInv) * To[i];
-            }
-
-
-            // subtract means
-            for ( int i = 0; i < N; ++i ) {
-                if (Weights[i] == 0) continue;
-                From[i] -= MeanX;
-                To[i] -= MeanY;
-            }
-
-            // construct matrix 3x3 Matrix  From*Transpose(To)
-            // (vectors are columns)
-            double[] M = new double[9];
-            for (int k = 0; k < 3; ++k) {
-                int r = 3 * k;
-                for (int i = 0; i < N; ++i) {
-                    if (Weights[i] == 0) continue;
-                    double lhs = (Weights[i] * wSumInv) * From[i][k];
-                    M[r + 0] += lhs * To[i].x;
-                    M[r + 1] += lhs * To[i].y;
-                    M[r + 2] += lhs * To[i].z;
-                }
-            }
-
-            // compute SVD of M
-            SingularValueDecomposition svd = new SingularValueDecomposition(3, 3, 100);
-            uint ok = svd.Solve(M, -1);     // sort in decreasing order, like Eigen
-            Debug.Assert(ok < 9999999);
-            double[] U = new double[9], V = new double[9], Tmp = new double[9]; ;
-            svd.GetU(U);
-            svd.GetV(V);
-
-            // this is our rotation update
-            double[] RotUpdate = new double[9];
-
-            // U*V gives us desired rotation
-            double detU = MatrixUtil.Determinant3x3(U);
-            double detV = MatrixUtil.Determinant3x3(V);
-            if ( detU*detV < 0 ) {
-                double[] S = MatrixUtil.MakeDiagonal3x3(1, 1, -1);
-                MatrixUtil.Multiply3x3(V, S, Tmp);
-                MatrixUtil.Transpose3x3(U);
-                MatrixUtil.Multiply3x3(Tmp, U, RotUpdate);
-            } else {
-                MatrixUtil.Transpose3x3(U);
-                MatrixUtil.Multiply3x3(V, U, RotUpdate);
-            }
-
-            // convert matrix to quaternion
-            Matrix3d RotUpdateM = new Matrix3d(RotUpdate);
-            Quaterniond RotUpdateQ = new Quaterniond(RotUpdateM);
-
-            // the update maps the current From = Rotation*v + Translation to RotUpdate*From + TransUpdate, so it composes
-            // as Rotation' = RotUpdate*Rotation, Translation' = RotUpdate*Translation + TransUpdate. Upstream added
-            // TransUpdate alone (its TODO asked whether that was right): the missing (RotUpdate - I)*Translation is small
-            // near the coordinate origin, but at UTM coordinates (Translation ~ 1e6 after the first rotation about the
-            // origin) the iteration diverged (docs/ROBUSTNESS_SWEEP.md R8)
-            Vector3d TransUpdate = MeanY - RotUpdateQ * MeanX;
-            Translation = RotUpdateQ * Translation + TransUpdate;
-            Rotation = RotUpdateQ * Rotation;
-
-
-            // above was ported from this code...still not supporting weights though.
-            // need to figure out exactly what this code does (like, what does
-            // transpose() do to a vector??)
-
-            //            /// Normalize weight vector
-            //Eigen::VectorXd w_normalized = w/w.sum();
-            ///// De-mean
-            //Eigen::Vector3d X_mean, Y_mean;
-            //for(int i=0; i<3; ++i) {
-            //    X_mean(i) = (X.row(i).array()*w_normalized.transpose().array()).sum();
-            //    Y_mean(i) = (Y.row(i).array()*w_normalized.transpose().array()).sum();
-
-            //Eigen::Matrix3d sigma = X * w_normalized.asDiagonal() * Y.transpose();
-
+            if (!RigidAlignment.Solve(From, To, Weights, From.Length, out Quaterniond update, out Vector3d shift))
+                return;
+            // the update maps the current From = Rotation*v + Translation to update*From + shift, so it is composed with both (upstream added the shift
+            // alone, which diverged at UTM coordinates, docs/ROBUSTNESS_SWEEP.md R8)
+            Translation = update * Translation + shift;
+            Rotation = update * Rotation;
         }
-
-
-
-
-
-
-
-
     }
 }

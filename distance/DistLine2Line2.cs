@@ -89,6 +89,11 @@ namespace g3
                 s0 = -b0;
                 s1 = (double)0;
                 sqrDist = b0*s0 + c;
+                // far from the first line's origin the two terms cancel: the cross product does not
+                if (c > NearParallelDistance.CancelFactor * sqrDist) {
+                    double cross = diff.Cross(line1.Direction);
+                    sqrDist = cross * cross;
+                }
 
                 // Account for numerical round-off errors.
                 if (sqrDist < (double)0)

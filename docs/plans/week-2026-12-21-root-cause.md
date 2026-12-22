@@ -2,6 +2,8 @@
 
 Revision of [week-2026-12-21.md](week-2026-12-21.md) after the owner called the module-based planning weak. Sections 4, 5 and 11 of that page are replaced by this page where they differ; sections 1, 3 (stream A), 7 to 10 stay. Inputs: the inventory and the stream B triage map of 2026-12-20 (project files, reports), `retro/OPEN.md` and `HANDOVER.md` on `runs/coordinator`, the 89 open issues and 26 open pull requests of 2026-12-20 (REST). Rules: [CLAUDE.md](../../CLAUDE.md), [AGENT_WORKFLOW.md](../AGENT_WORKFLOW.md) section 8, the project instructions (question everything, comprehensive fix first, real data, pre-registration).
 
+**Revision 2026-12-22:** the order of section 3 is replaced by [section 13 of the week plan](week-2026-12-21.md#13-core-first-owner-2026-12-22) (owner: core first). The classes and their causes stay.
+
 Evidence marks: **read** = the issue body or code was read for this revision; **inferred** = from titles and last comments only. Most of the grouping is inferred; step 0 of every class re-checks it on current master before any fix.
 
 ## 1. Method

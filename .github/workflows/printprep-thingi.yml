@@ -2,6 +2,7 @@ name: PrintPrep Thingi10K sweep
 
 # Manual-only workflow (workflow_dispatch) running the demos/PrintPrep 3D-print preparation harness
 # across Thingi10K subsets: a random order of all files (data/random_order.csv, for rates) or the stratified one (data/sample_500.csv).
+# or a random list of web models (data/web_random_order.csv, Objaverse 1.0, CC BY and CC0 only).
 # Models are fetched from Hugging Face at run time into $RUNNER_TEMP and never committed or uploaded.
 # Only JSONL result rows (numbers, statuses, failure signatures, IDs) and the summary markdown are uploaded.
 # GitHub-hosted runners only, read-only token, no secrets.
@@ -33,11 +34,12 @@ on:
         description: 'Number of models of the sample (1 to 10000)'
         default: '5'
       sample:
-        description: 'Model list: random (every file equally likely, for rates) or stratified (difficult inputs overweighted)'
+        description: 'Model list: random (every file equally likely, for rates), stratified (difficult inputs overweighted) or web (Objaverse, CC BY and CC0, random)'
         type: choice
         options:
           - random_order.csv
           - sample_500.csv
+          - web_random_order.csv
         default: 'random_order.csv'
       first:
         description: 'Skip that many models of the sample (0 to 9999)'
@@ -115,8 +117,8 @@ jobs:
           def check_int(name, lo, hi):
               if not re.fullmatch(r"[0-9]{1,5}", e[name]) or not lo <= int(e[name]) <= hi:
                   sys.exit(f"{name.lower()} must be {lo} to {hi}")
-          if not re.fullmatch(r"[0-9, ]{0,2000}", e["IDS"]):
-              sys.exit("ids must be numbers separated by commas")
+          if not re.fullmatch(r"[0-9a-f, ]{0,20000}", e["IDS"]):
+              sys.exit("ids must be file IDs separated by commas")
           check_int("COUNT", 1, 10000)
           check_int("FIRST", 0, 9999)
           check_int("SHARDS", 1, 16)

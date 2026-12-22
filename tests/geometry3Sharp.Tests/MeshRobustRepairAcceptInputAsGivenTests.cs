@@ -225,6 +225,205 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", MeshRobustRepair.NotCleanReason(on.Mesh));
         }
 
+        // where the open box lacks triangles: the winding number of the reading, which drops the doubled ones too, does not say there whether the box is solid
+        static DMesh3 SmallBoxAtTheHole()
+        {
+            DMesh3 m = Box(0, 0.1);
+            MeshTransforms.Translate(m, new Vector3d(-0.8, 0.8, -0.8));
+            return m;
+        }
+
+        // the open box of volume 8 with a small cavity (0.1 % of it) whose wall lacks a triangle; crossed: and a closed box across one of its faces
+        static DMesh3 OpenBoxWithASmallCavity(bool crossed)
+        {
+            DMesh3 m = OpenBoxWithDoubledTriangles();
+            DMesh3 wall = Without(Reversed(SmallBoxAtTheHole()), 3);
+            MeshEditor.Append(m, wall);
+            if (crossed)
+                MeshEditor.Append(m, Box(1, 0.3));
+            return m;
+        }
+
+        [Theory]
+        [InlineData(false, 8 - 0.008)]
+        [InlineData(true, 8 + 0.108 - 0.008)]
+        public void ASmallCavityWithAHoleInItsWall_IsKept(bool crossed, double volume)
+        {
+            // the repair stage closes the wall and turns it outward, and 0.1 % of the volume is below what the volume check sees
+            DMesh3 input = OpenBoxWithASmallCavity(crossed), first = null;
+            foreach (Similarity sim in Similarity.All()) {
+                var r = new MeshRobustRepair(Invariance.Transformed(input, sim));
+                for (int run = 0; run < (first == null ? 2 : 1); ++run) {
+                    r.Mesh = Invariance.Transformed(input, sim);
+                    Assert.True(r.Apply(), sim.Name);
+                    Assert.True(r.AcceptedAsGiven, sim.Name);
+                    Assert.Equal(crossed ? MeshRobustRepair.ResultPaths.ExactResolve : MeshRobustRepair.ResultPaths.Repair, r.ResultPath);
+                    Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh));
+                    DMesh3 back = Invariance.MappedBack(r.Mesh, sim);
+                    Assert.True(System.Math.Abs(Invariance.Volume(back) - volume) < 1e-5, sim.Name + ": " + Invariance.Volume(back));
+                    if (sim.IsExact) {
+                        first = first ?? back;
+                        Assert.Equal("", Invariance.Difference(first, back));
+                    }
+                }
+            }
+        }
+
+        [Fact]
+        public void ACavityThatTheRepairTurnedOutward_IsResolvedAgainAsTheInputHasIt()
+        {
+            // the parts of the repaired mesh cross, so the wall is merged into the body by the exact resolve: turning the result is too late, the repaired mesh
+            // is turned and resolved again
+            DMesh3 repaired = Box(0, 1);
+            MeshEditor.Append(repaired, SmallBoxAtTheHole());
+            MeshEditor.Append(repaired, Box(1, 0.3));
+            var r = new MeshRobustRepair(OpenBoxWithASmallCavity(true)) { RepairF = (m) => new DMesh3(repaired) };
+            Assert.True(r.Apply());
+            Assert.True(r.AcceptedAsGiven);
+            Assert.Equal(MeshRobustRepair.ResultPaths.ExactResolve, r.ResultPath);
+            AssertSolid(r, 8 + 0.108 - 0.008);
+        }
+
+        [Fact]
+        public void ACandidateOrientedByTheInputAsGivenAndRefused_LeavesTheOutputsOfTheAttemptsBefore()
+        {
+            // the repair stage gives a body that is too small, the closed wall of the cavity outward in it: resolved again with the wall inward, it is refused too
+            DMesh3 input = OpenBoxWithASmallCavity(true);
+            MeshRobustRepair Run(bool on)
+            {
+                var repaired = Box(-0.1, 0.89);
+                MeshEditor.Append(repaired, SmallBoxAtTheHole());
+                MeshEditor.Append(repaired, Box(0.8, 0.3));
+                var r = new MeshRobustRepair(new DMesh3(input)) { RepairF = (m) => repaired, AcceptInputAsGiven = on, SolidifyResolution = 32 };
+                Assert.True(r.Apply());
+                return r;
+            }
+            MeshRobustRepair with = Run(true), without = Run(false);
+            Assert.False(with.AcceptedAsGiven);
+            Assert.True(with.ExactResolveRoundsUsed > without.ExactResolveRoundsUsed, "resolved again");
+            Assert.Equal(without.ExactResolveReason, with.ExactResolveReason);
+            Assert.Equal(without.FallbackReason, with.FallbackReason);
+            Assert.Equal(without.RepairVolumeIoU, with.RepairVolumeIoU);
+            Assert.Equal(Invariance.Volume(without.ExactResolveRounding.Mesh), Invariance.Volume(with.ExactResolveRounding.Mesh));
+            Assert.Equal(without.ThinComponentsRemoved, with.ThinComponentsRemoved);
+            Assert.Equal(without.ResultPath, with.ResultPath);
+            Assert.Equal("", Invariance.Difference(without.Mesh, with.Mesh));
+        }
+
+        // a box as loose triangles, 6 of 108 missing and 9 modelled twice, around an intact round cavity: oriented by it the resolve is refused, as it was it agrees with the input
+        static DMesh3 LooseBoxAroundACavity(out double volume)
+        {
+            var grid = new GridBox3Generator() { Box = new Box3d(Vector3d.Zero, new Vector3d(1, 1, 1)), EdgeVertices = 4, NoSharedVertices = false };
+            DMesh3 box = grid.Generate().MakeDMesh(), wall = new Sphere3Generator_NormalizedCube() { Radius = 0.2, EdgeVertices = 3 }.Generate().MakeDMesh(), input = new DMesh3();
+            if (Invariance.Volume(box) < 0)
+                box.ReverseOrientation();
+            if (Invariance.Volume(wall) > 0)
+                wall.ReverseOrientation();
+            int[] missing = { 2, 4, 11, 59, 68, 96 }, doubled = { 0, 1, 54, 62, 71, 72, 76, 89, 103 };
+            foreach (int t in box.TriangleIndices().Except(missing)) {
+                AppendLoose(input, box, t);
+                if (doubled.Contains(t))
+                    AppendLoose(input, box, t);
+            }
+            MeshEditor.Append(input, wall);
+            volume = 8 + Invariance.Volume(wall);
+            return input;
+        }
+
+        [Fact]
+        public void ACandidateThatTheInputAsGivenTurnsTheWrongWay_IsTriedAsItWasToo()
+        {
+            DMesh3 input = LooseBoxAroundACavity(out double volume), first = null;
+            foreach (Similarity sim in Similarity.All().Where(s => s.IsExact)) {
+                var r = new MeshRobustRepair(Invariance.Transformed(input, sim)) { SolidifyResolution = 32 };
+                Assert.True(r.Apply(), sim.Name);
+                Assert.True(r.AcceptedAsGiven, sim.Name);
+                Assert.Equal("", MeshRobustRepair.NotCleanReason(r.Mesh));
+                Assert.True(r.Mesh.IsClosed());
+                DMesh3 back = Invariance.MappedBack(r.Mesh, sim);
+                Assert.Equal(volume, Invariance.Volume(back), 9);
+                first = first ?? back;
+                Assert.Equal("", Invariance.Difference(first, back));
+            }
+        }
+
+        [Fact]
+        public void ACandidateTurnedTheWrongWayAndRefused_LeavesTheRoundingOfTheAttemptBefore()
+        {
+            // no result has RepairVolumeIoU above MinVolumeIoU here
+            DMesh3 input = LooseBoxAroundACavity(out _);
+            MeshRobustRepair Run(bool on)
+            {
+                var r = new MeshRobustRepair(new DMesh3(input)) { AcceptInputAsGiven = on, MinVolumeIoU = 0.99999, SolidifyResolution = 32 };
+                r.Apply();
+                return r;
+            }
+            MeshRobustRepair with = Run(true), without = Run(false);
+            Assert.False(with.AcceptedAsGiven);
+            Assert.True(with.ExactResolveRoundsUsed > without.ExactResolveRoundsUsed, "resolved again");
+            Assert.Equal(Invariance.Volume(without.ExactResolveRounding.Mesh), Invariance.Volume(with.ExactResolveRounding.Mesh));
+        }
+
+        // the repair stage's result for OpenBoxWithASmallCavity(true), with the wall of the cavity outward and a sheet of two sides, which has no volume and is dropped by the resolve
+        static DMesh3 RepairedWithAFlatPart()
+        {
+            DMesh3 m = Box(0, 1);
+            MeshEditor.Append(m, SmallBoxAtTheHole());
+            MeshEditor.Append(m, Box(1, 0.3));
+            int a = m.AppendVertex(new Vector3d(-0.5, -0.5, 0.1)), b = m.AppendVertex(new Vector3d(0.1, -0.5, 0.1));
+            int c = m.AppendVertex(new Vector3d(0.1, 0.5, 0.1)), d = m.AppendVertex(new Vector3d(-0.5, 0.5, 0.1));
+            m.AppendTriangle(a, b, c);
+            m.AppendTriangle(a, c, d);
+            m.AppendTriangle(b, a, d);
+            m.AppendTriangle(b, d, c);
+            return m;
+        }
+
+        [Fact]
+        public void TheAreaOfThePartsDroppedByTheSecondResolve_IsInTheUnitsOfTheInput()
+        {
+            // (the repair works on the input scaled into its own frame)
+            foreach (double scale in new[] { 1.0, 1.0 / 1024, 1024 }) {
+                DMesh3 input = OpenBoxWithASmallCavity(true);
+                int a = input.AppendVertex(new Vector3d(-0.5, -0.5, 0.1)), b = input.AppendVertex(new Vector3d(0.5, -0.5, 0.1));
+                int c = input.AppendVertex(new Vector3d(0.5, 0.5, 0.1)), d = input.AppendVertex(new Vector3d(-0.5, 0.5, 0.1));
+                input.AppendTriangle(a, b, c);
+                input.AppendTriangle(a, c, d);
+                MeshTransforms.Scale(input, scale);
+                var r = new MeshRobustRepair(input);
+                Assert.True(r.Apply());
+                Assert.True(r.AcceptedAsGiven);
+                Assert.Equal(MeshRobustRepair.ResultPaths.ExactResolve, r.ResultPath);
+                Assert.Equal(8 + 0.108 - 0.008, Invariance.Volume(r.Mesh) / (scale * scale * scale), 6);
+                Assert.Equal(1, r.ThinComponentsRemoved);
+                Assert.Equal(2, r.ThinComponentsArea / (scale * scale), 9);
+            }
+        }
+
+        [Fact]
+        public void ACandidateThatOnlyTheLastCheckRefuses_LeavesTheOutputsOfTheAttemptsBefore()
+        {
+            // a sheet apart that the repair stage lost: resolved again with the wall of the cavity inward the volume agrees, so that resolve sets its outputs, and the lost sheet refuses it
+            DMesh3 input = OpenBoxWithASmallCavity(true);
+            DMesh3 sheet = new TriangulatedPolygonGenerator() { Polygon = new GeneralPolygon2d(Polygon2d.MakeCircle(1, 12)) }.Generate().MakeDMesh();
+            MeshTransforms.Translate(sheet, new Vector3d(6, 0, 0));
+            MeshEditor.Append(input, sheet);
+            MeshRobustRepair Run(bool on)
+            {
+                var r = new MeshRobustRepair(new DMesh3(input)) { RepairF = (m) => RepairedWithAFlatPart(), AcceptInputAsGiven = on, SolidifyResolution = 32 };
+                r.Apply();
+                return r;
+            }
+            MeshRobustRepair with = Run(true), without = Run(false);
+            Assert.False(with.AcceptedAsGiven);
+            Assert.True(with.ExactResolveRoundsUsed > without.ExactResolveRoundsUsed, "resolved again");
+            Assert.Equal(without.RepairVolumeIoU, with.RepairVolumeIoU);
+            Assert.Equal(without.ThinComponentsRemoved, with.ThinComponentsRemoved);
+            Assert.Equal(without.ThinComponentsArea, with.ThinComponentsArea);
+            Assert.Equal(Invariance.Volume(without.ExactResolveRounding.Mesh), Invariance.Volume(with.ExactResolveRounding.Mesh));
+            Assert.Equal("", Invariance.Difference(without.Mesh, with.Mesh));
+        }
+
         [Fact]
         public void LosesAPartOrCavity_JudgesEachPartByItsOwnSpace()
         {

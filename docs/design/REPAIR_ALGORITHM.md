@@ -490,6 +490,8 @@ Two different lost-part checks exist and they have different semantics (winding 
 
 **Lost area** (`MeasureLostArea`, if the call succeeded or a result path exists): tolerance = max of the stage term (solidify: 2 cells; wrap: `max(2, 1 + distance)` offsets) and the rounding, plus 64 ulp; 2^19 samples, at most 4 subdivisions (32 for triangles larger than the mean area); a set `LostAreaTolerance` overrides the tolerance; a cancel makes the result false.
 
+**Lost-surface mark** (`MarkLostSurface`, same condition, after the lost-area report): a second report with the tolerance `LostSurfaceMarkTolerance` (1e-3) times the diagonal of the input's largest part for every path (`MeshRepairMetrics.LargestPartDiagonal`: components grouped where their padded boxes meet; the scene's diagonal grows with the empty space and hid lost walls beside a far part); `ResultLosses.OuterSurface` if `LostOutsideArea / InputArea` is above `LostSurfaceMarkShare` (0.01). Shares, so independent of the working frame. Measured on web models in #3248.
+
 **Known failure modes**: a part of the input that the grid or ball does not resolve (a blob or a speck replaces it) is caught only by the per-part guards of R5 and R6 or by these checks (#1882, #1930); `MinComponentDiagonal` and the 0.25 coverage are thresholds with no real-data tuning record (unverified).
 
 ---
