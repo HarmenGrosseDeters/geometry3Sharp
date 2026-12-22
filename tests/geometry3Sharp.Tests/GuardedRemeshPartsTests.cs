@@ -234,6 +234,33 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1, rounds);
         }
 
+        // a ball that hangs on a corner of the box by one shared vertex: the vertex is of no part, so the finer target of the ball does not spread into the box
+        [Fact]
+        public void PartsThatShareAVertex_KeepTheirOwnTargets()
+        {
+            DMesh3 input = new GridBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(1, 1, 1)), EdgeVertices = 6 }.Generate().MakeDMesh();
+            new MergeCoincidentEdges(input).Apply();
+            DMesh3 ball = Ball(BallRadius, 6);
+            MeshTransforms.Translate(ball, Vector3d.One * (1 + BallRadius / Math.Sqrt(3)));
+            int shared = -1;
+            var map = new int[ball.MaxVertexID];
+            foreach (int v in ball.VertexIndices()) {
+                int near = input.VertexIndices().Where(w => input.GetVertex(w).Distance(ball.GetVertex(v)) < 1e-9).DefaultIfEmpty(-1).First();
+                if (near >= 0) shared = near;
+                map[v] = near >= 0 ? near : input.AppendVertex(ball.GetVertex(v));
+            }
+            foreach (int t in ball.TriangleIndices()) {
+                Index3i v = ball.GetTriangle(t);
+                Assert.True(input.AppendTriangle(map[v.a], map[v.b], map[v.c]) >= 0);
+            }
+            Assert.True(shared >= 0 && input.IsBowtieVertex(shared));
+            int boxTriangles(DMesh3 m) => m.TriangleIndices().Count(t => m.GetTriCentroid(t).x + m.GetTriCentroid(t).y + m.GetTriCentroid(t).z < 3);
+            DMesh3 off = Remesh(input, Edge, false, out _), on = Remesh(input, Edge, true, out GuardedRemeshReport report);
+            Assert.True(report.PartRedoRounds > 0);
+            Assert.Equal(0, report.CollapsedParts);
+            Assert.InRange(boxTriangles(on), boxTriangles(off) - 10, boxTriangles(off) + 10);
+        }
+
         // two small balls collapse, a large one does not; the finer run keeps both but shrinks the large one below half its volume,
         // by less than the distance that alone would make it a worse result
         [Fact]
