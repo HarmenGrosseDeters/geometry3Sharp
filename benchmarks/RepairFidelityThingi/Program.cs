@@ -91,7 +91,7 @@ static class Program
         }
         try {
             // PROBE (never merged): both opt-in reports on; no fidelity measures
-            var repair = new MeshRobustRepair(new DMesh3(mesh)) { SafeRounding = rounding, MeasureResultVolumeIoU = true, MeasureLostArea = true };
+            var repair = new MeshRobustRepair(new DMesh3(mesh)) { SafeRounding = rounding, MeasureResultVolumeIoU = true, MeasureLostArea = true, MinVolumeIoU = 0 };
             var sw = Stopwatch.StartNew();
             bool ok = repair.Apply();
             row["apply_ms"] = sw.ElapsedMilliseconds;
