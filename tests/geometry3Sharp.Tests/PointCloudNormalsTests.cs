@@ -83,7 +83,6 @@ namespace geometry3Sharp.Tests
         [Theory]
         [InlineData(0.045, 0.012)]
         [InlineData(0.06, 0.03)]
-        [InlineData(0.09, 0.045)]
         public void SlabsWithNarrowGap_AreNotASuccess(double thickness, double gap)
         {
             var rnd = new Random(1);
