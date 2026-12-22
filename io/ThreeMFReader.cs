@@ -87,13 +87,14 @@ namespace g3
                 return R * v + T;
             }
 
-            // negative determinant; the rows are divided by the largest entry, so that a tiny or huge scale does not under- or overflow
+            // negative determinant; each row is divided by its own largest entry (a positive factor, the sign is kept), so that a tiny,
+            // huge or strongly anisotropic scale does not under- or overflow
             public bool IsMirroring()
             {
-                double max = Math.Max(Math.Max(R.Row0.MaxAbs, R.Row1.MaxAbs), R.Row2.MaxAbs);
-                if (!(max > 0))
+                double a = R.Row0.MaxAbs, b = R.Row1.MaxAbs, c = R.Row2.MaxAbs;
+                if (!(a > 0 && b > 0 && c > 0))
                     return false;
-                return (R.Row0 / max).Dot((R.Row1 / max).Cross(R.Row2 / max)) < 0;
+                return (R.Row0 / a).Dot((R.Row1 / b).Cross(R.Row2 / c)) < 0;
             }
 
             // this applied first, then other

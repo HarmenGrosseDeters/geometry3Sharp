@@ -156,6 +156,60 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        public static IEnumerable<object[]> Frames() => Similarity.Names();
+
+        // a mirror written as an axis swap (x and y exchanged), then every similarity as the item transform: outward, at the mapped positions
+        [Theory]
+        [MemberData(nameof(Frames))]
+        public void Read_MirroredComponent_UnderSimilarities(string frame)
+        {
+            Similarity s = Similarity.ByName(frame);
+            Vector3d x = s.ApplyDirection(Vector3d.AxisX) * s.Scale, y = s.ApplyDirection(Vector3d.AxisY) * s.Scale, z = s.ApplyDirection(Vector3d.AxisZ) * s.Scale;
+            Vector3d o = s.Apply(Vector3d.Zero);
+            string item = string.Join(" ", new[] { x, y, z, o }.SelectMany(v => new[] { v.x, v.y, v.z })
+                .Select(v => v.ToString("R", System.Globalization.CultureInfo.InvariantCulture)));
+            string model = Model(
+                "<object id=\"1\" type=\"model\">" + TetMesh + "</object>" +
+                "<object id=\"2\" type=\"model\"><components><component objectid=\"1\" transform=\"0 1 0 1 0 0 0 0 1 0 0 0\"/></components></object>",
+                "<item objectid=\"2\" transform=\"" + item + "\"/>");
+            IOReadResult r;
+            DMesh3 m = Assert.Single(Read(MakePackage(model), out r));
+            Assert.True(r.code == IOCode.Ok, r.message);
+            // vertex 1 is (1,0,0): swapped to (0,1,0), then mapped
+            Assert.True(m.GetVertex(1).Distance(s.Apply(Vector3d.AxisY)) <= s.Resolution(1), m.GetVertex(1).ToString());
+            AssertOutwardTetrahedron(m);
+        }
+
+        // rows of very different size: the products of the small ones would underflow if all rows were divided by the same factor
+        [Theory]
+        [InlineData("-1 0 0 0 1e-170 0 0 0 1e-170 0 0 0", "1", "1e170", "1e170")]
+        [InlineData("1e200 0 0 0 1 0 0 0 -1 0 0 0", "1e-200", "1", "1")]
+        public void Read_AnisotropicMirror_KeepsVolumeSign(string transform, string ex, string ey, string ez)
+        {
+            string mesh = TetMesh.Replace("x=\"1\"", "x=\"" + ex + "\"").Replace("y=\"1\"", "y=\"" + ey + "\"").Replace("z=\"1\"", "z=\"" + ez + "\"");
+            string model = Model("<object id=\"1\" type=\"model\">" + mesh + "</object>", "<item objectid=\"1\" transform=\"" + transform + "\"/>");
+            IOReadResult r;
+            DMesh3 m = Assert.Single(Read(MakePackage(model), out r));
+            Assert.True(r.code == IOCode.Ok, r.message);
+            AssertOutwardTetrahedron(m);
+        }
+
+        // every face points away from the fourth corner
+        static void AssertOutwardTetrahedron(DMesh3 m)
+        {
+            Assert.True(m.IsClosed());
+            Assert.Equal(4, m.TriangleCount);
+            Vector3d center = Vector3d.Zero;
+            foreach (int v in m.VertexIndices())
+                center += m.GetVertex(v) / 4;
+            double size = m.GetBounds().MaxDim;
+            foreach (int tid in m.TriangleIndices()) {
+                Index3i t = m.GetTriangle(tid);
+                Vector3d a = (m.GetVertex(t.a) - center) / size, b = (m.GetVertex(t.b) - center) / size, c = (m.GetVertex(t.c) - center) / size;
+                Assert.True(a.Dot(b.Cross(c)) > 0);
+            }
+        }
+
         [Fact]
         public void Read_ItemTransform_And_Units()
         {
