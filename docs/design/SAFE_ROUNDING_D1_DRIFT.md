@@ -680,7 +680,8 @@ S0 is within c of the anchors' triangle of some triangle or ghost.
 **The measurement.** The distance from a convex set is a convex function, so over a triangle it is largest at a corner: the largest distance of the
 three corners of a part from *one* triangle of the other surface bounds the distance of every point of the part. The part with the largest value is
 split until it is at most a quarter of the bound, or close to the largest distance found at a corner of a part (where the surface did move, no
-split gets below that), or the parts run out (4096 per triangle, 65536 per round); what is left unsplit keeps its larger
+split gets below that; the flat triangles next to such a corner then get up to a quarter more than the corner's distance, never more than
+the bound), or the parts run out (4096 per triangle, 65536 per round); what is left unsplit keeps its larger
 value, so the result is an upper bound at any time. The split is on an edge of which one end is within the target of the near triangle, at the last
 point within it (a bisection), so that a part is cut along the sides of the triangles it overlaps; at every third depth, and where there is no such
 edge, in the middle of the longest edge. With halving alone the refused cube-sphere needs about 100,000 parts, with this rule 200 to 300.

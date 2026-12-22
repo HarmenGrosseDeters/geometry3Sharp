@@ -595,15 +595,15 @@ namespace geometry3Sharp.Tests
             Assert.InRange(r.MeasuredDriftScanned, 1, (long)r.MeasuredDriftRounds * size);
         }
 
-        // vertices of a flat face raised by 0.4 of the bound, then measured. No split gets below the 0.4, so a measurement that goes on to a
+        // vertices of a flat face raised by a part of the bound, then measured. No split gets below that, so a measurement that goes on to a
         // quarter of the bound takes all its parts at the first triangles and has none for the others
-        static MeshRoundingRepair Raised(int count, long parts, double target, out DMesh3 start)
+        static MeshRoundingRepair Raised(int count, double lift, long parts, double target, out DMesh3 start)
         {
             start = Grid(6);
             double bound = 0.06;
             DMesh3 g = start;
             List<int> top = g.VertexIndices().Where(v => g.GetVertex(v).z == 1 && Math.Abs(g.GetVertex(v).x) < 0.9 && Math.Abs(g.GetVertex(v).y) < 0.9).ToList();
-            var script = top.Take(count).Select(v => new Edit { Kind = Kind.Move, A = v, P = g.GetVertex(v) + 0.4 * bound * Vector3d.AxisZ }).ToList();
+            var script = top.Take(count).Select(v => new Edit { Kind = Kind.Move, A = v, P = g.GetVertex(v) + lift * bound * Vector3d.AxisZ }).ToList();
             script.AddRange(top.Take(count).Select(Measure));
             var r = new MeshRoundingRepair(new DMesh3(start)) {
                 MaxDisplacement = bound / start.CachedBounds.DiagonalLength, SharedPositionsTouch = true, RemoveTinyComponents = false, Script = script,
@@ -614,12 +614,15 @@ namespace geometry3Sharp.Tests
         }
 
         [Theory]
-        [InlineData(1)]
-        [InlineData(2)]
-        [InlineData(6)]
-        public void Script_RealDrift_DoesNotUseUpTheParts(int count)
+        [InlineData(1, 0.4)]
+        [InlineData(2, 0.4)]
+        [InlineData(6, 0.4)]
+        // (near the bound: what is close enough stays below the bound, or the measurement is refused)
+        [InlineData(1, 0.95)]
+        [InlineData(6, 0.95)]
+        public void Script_RealDrift_DoesNotUseUpTheParts(int count, double lift)
         {
-            MeshRoundingRepair r = Raised(count, 1 << 16, 0.25, out DMesh3 start);
+            MeshRoundingRepair r = Raised(count, lift, 1 << 16, 0.25, out DMesh3 start);
             Assert.True(r.ScriptAccepted.All(ok => ok), string.Join(",", r.ScriptAccepted));
             Assert.False(r.MeasuredDriftStopped);
             Assert.InRange(r.MeasuredDriftParts, 0, 500);
@@ -630,7 +633,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Script_PartsRunOut_IsReported_AndTheRecordsHold()
         {
-            MeshRoundingRepair r = Raised(6, 4, 1e-3, out DMesh3 start);
+            MeshRoundingRepair r = Raised(6, 0.4, 4, 1e-3, out DMesh3 start);
             Assert.True(r.MeasuredDriftStopped);
             (double anchors, double back) = Excess(r, start);
             Assert.True(anchors <= 1e-12 && back <= 1e-12, $"excess {anchors:R}, {back:R}");
@@ -672,6 +675,37 @@ namespace geometry3Sharp.Tests
             Assert.False(r.EvaluationLimitReached);
             Assert.Equal(measured ? 1 : 0, r.MeasuredDriftRounds);
             Assert.Equal(measured == false, r.MeasuredDriftStopped);
+        }
+
+        // the distance of a triangle from a grid over it whose corner is lifted to just below the limit: the value is an upper bound of the
+        // sampled distance, and what counts as close to the largest distance at a corner stays below the limit
+        [Theory]
+        [InlineData(0.5)]
+        [InlineData(0.8)]
+        [InlineData(0.95)]
+        [InlineData(0.99)]
+        public void NearSurface_ALiftedCorner_StaysBelowTheLimit(double lift)
+        {
+            const double limit = 0.06;
+            var all = new MeshRoundingRepair.BoxList();
+            all.Add(new AxisAlignedBox3d(new Vector3d(-1, -1, -1), new Vector3d(2, 2, 2)));
+            var grid = new List<(Vector3d a, Vector3d b, Vector3d c)>();
+            Vector3d at(int i, int j) => new Vector3d(i / 6.0, j / 6.0, i == 0 && j == 0 ? lift * limit : 0);
+            for (int i = 0; i < 6; ++i)
+                for (int j = 0; i + j < 6; ++j) {
+                    grid.Add((at(i, j), at(i + 1, j), at(i, j + 1)));
+                    if (i + j < 5)
+                        grid.Add((at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)));
+                }
+            var surface = new MeshRoundingRepair.NearSurface();
+            for (int t = 0; t < grid.Count; ++t)
+                surface.AddIfNear(all, t, grid[t].a, grid[t].b, grid[t].c);
+            surface.Build();
+            long parts = 1 << 16;
+            double far = surface.Distance(Vector3d.Zero, Vector3d.AxisX, Vector3d.AxisY, limit / 4, limit, null, null, ref parts);
+            double sampled = Samples(Vector3d.Zero, Vector3d.AxisX, Vector3d.AxisY, 60).Max(p => grid.Min(t => Distance(p, t.a, t.b, t.c)));
+            Assert.InRange(far, sampled - 1e-15, limit);
+            Assert.False(surface.Stopped);
         }
     }
 }

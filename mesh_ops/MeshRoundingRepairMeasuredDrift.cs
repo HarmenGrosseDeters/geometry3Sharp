@@ -33,7 +33,8 @@ namespace g3
         const int MaxMeasuredDefects = 64;
         // the records of the triangles at the vertices within this many bounds of a corner of a defect are measured again
         const double MeasuredReach = 4;
-        /// <summary> (internal, for tests) a part is not split any more once its distance is at most this fraction of the bound </summary>
+        /// <summary> (internal, for tests) a part is not split any more once its distance is at most this fraction of the bound (or close to the
+        /// largest distance found at a corner, NearSurface.Distance) </summary>
         internal double MeasuredTarget = 1.0 / 4;
         // the parts one triangle is split into at most, and the parts of one round: what is left unsplit keeps its larger bound
         const int MaxPartsPerTriangle = 4096, MaxPartsPerRound = 1 << 16;
@@ -221,16 +222,15 @@ namespace g3
             }
             // (2)
             var close = new Dictionary<int, double>();
-            for (int i = 0; i < start.Count; ++i) {
+            bool within = true;
+            for (int i = 0; i < start.Count && within; ++i) {
                 start.Corners(i, out Vector3d a, out Vector3d b, out Vector3d c);
-                if (lost.Meets(a, b, c) == false)
-                    continue;
-                double far = now.Distance(a, b, c, target, bound, lost, close, ref parts);
-                MeasuredDriftStopped |= start.Stopped || now.Stopped;
-                if (!(far <= bound))
-                    return false;
+                if (lost.Meets(a, b, c))
+                    within = now.Distance(a, b, c, target, bound, lost, close, ref parts) <= bound;
             }
             MeasuredDriftStopped |= start.Stopped || now.Stopped;
+            if (within == false)
+                return false;
             foreach (KeyValuePair<int, double> e in close) {
                 if (carry.TryGetValue(e.Key, out double own) == false) {
                     triangle_corners(e.Key, out Vector3d a, out Vector3d b, out Vector3d c);
@@ -303,7 +303,7 @@ namespace g3
         }
 
         // boxes, and whether a triangle's box meets one of them (closed)
-        sealed class BoxList
+        internal sealed class BoxList
         {
             readonly List<AxisAlignedBox3d> boxes = new List<AxisAlignedBox3d>();
             AxisAlignedBox3d all = AxisAlignedBox3d.Empty;
@@ -330,7 +330,7 @@ namespace g3
         }
 
         // the triangles of a surface near the defects, and an upper bound of the distance of every point of a triangle from them
-        sealed class NearSurface
+        internal sealed class NearSurface
         {
             readonly List<int> ids = new List<int>();
             readonly List<Vector3d> points = new List<Vector3d>();
