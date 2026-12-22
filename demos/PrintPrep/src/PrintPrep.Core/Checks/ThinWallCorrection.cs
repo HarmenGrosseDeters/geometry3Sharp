@@ -36,7 +36,7 @@ public static class ThinWallCorrection
             var sw = Stopwatch.StartNew();
             bool Late() => sw.Elapsed.TotalSeconds > (by == "faces" ? BudgetSeconds : OffsetBudgetSeconds);
             string why = "";
-            DMesh3? thick = by == "faces" ? Thicken(part, wall, Late) : Offset(part, 0.5 * (Aim * wall - asIs.ThinWallMm * unit), 0.5 * Aim * wall, Late, out why);
+            DMesh3? thick = by == "faces" ? Thicken(part, wall, Late, grown => ShapeIsGone(input, part, grown, mmPerUnit)) : Offset(part, 0.5 * (Aim * wall - asIs.ThinWallMm * unit), 0.5 * Aim * wall, Late, out why);
             if (thick == null)
             {
                 if (why != "") reason = why;
@@ -62,14 +62,36 @@ public static class ThinWallCorrection
         return why == "" ? offset.Result : null;
     }
 
-    /// <summary>A thickened copy of a clean solid, clean again, or null if nothing was thin or the grown walls could not be resolved.</summary>
-    public static DMesh3? Thicken(DMesh3 solid, double wall, Func<bool> cancel)
+    /// <summary>
+    /// Is less than 95 % of the input's surface kept, where 99.9 % is needed? The walls of a part of a few mm can miss more than the shape may change
+    /// by (1 % of the diagonal). More rounds do not bring the surface back, and the surfaces that grew through each other get more each time.
+    /// The check itself decides, but it takes seconds, so it is only asked where the centres of the part's faces say the same.
+    /// </summary>
+    internal static bool ShapeIsGone(DMesh3 input, DMesh3 part, DMesh3 grown, double mmPerUnit)
+    {
+        double far = PrintableCheck.ShapeTolerance * input.GetBounds().DiagonalLength, area = 0, kept = 0;
+        var tree = new DMeshAABBTree3(grown, true);
+        foreach (int t in part.TriangleIndices())
+        {
+            double a = part.GetTriArea(t);
+            area += a;
+            if (tree.FindNearestTriangle(part.GetTriCentroid(t), far) != DMesh3.InvalidID) kept += a;
+        }
+        return kept < 0.95 * area && PrintableCheck.Judge(input, grown, mmPerUnit: mmPerUnit).InputKept < 0.95;
+    }
+
+    /// <summary>
+    /// A thickened copy of a clean solid, clean again, or null if nothing was thin or the grown walls could not be resolved. gone: asked before every
+    /// further round; the thickening stops with null where it says that the shape is gone.
+    /// </summary>
+    public static DMesh3? Thicken(DMesh3 solid, double wall, Func<bool> cancel, Func<DMesh3, bool>? gone = null)
     {
         DMesh3 mesh = new(solid);
         bool moved = false;
         for (int round = 0; round < Rounds && !cancel(); round++)
         {
             if (PrintableCheck.Thickness(mesh, [wall]).Shares[0] <= PrintableCheck.MaxThinArea) break;
+            if (moved && gone != null && gone(mesh)) return null;
             DMesh3 grown = Grow(mesh, wall * Aim);
             if (!Oracles.MeshCleanlinessOracle.Check(grown).Clean)
             {
