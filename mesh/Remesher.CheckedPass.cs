@@ -17,7 +17,7 @@ namespace g3
         /// creates a crossing, so one test after a pass costs far less than one per operation. The test sees the end of a pass, not the way there (nor
         /// does the guard everywhere: it tests the end positions of the moves). Of what can pass through and leave no crossing, these are found: a
         /// closed part turned inside out (RejectInvertingPasses), and one on another side of a closed part (ShellNesting, compared before and after a
-        /// pass; a pass that changes it with the guard everywhere is rolled back). Not found: parts beside each other that swap places, open sheets, and
+        /// pass; a pass that changes it with the guard everywhere, or still has a crossing then, is rolled back). Not found: parts beside each other that swap places, open sheets, and
         /// a strand whose middle passes another strand while its ends stay (so linked rings can come apart).
         /// </summary>
         internal bool CheckedPasses;
@@ -75,11 +75,12 @@ namespace g3
                         PassesFullyGuarded++;
                     if (Cancelled())
                         return true;
-                    List<Index2i> pairs = everywhere ? null : MeshRepairMetrics.SelfIntersectionPairs(mesh);
+                    List<Index2i> pairs = MeshRepairMetrics.SelfIntersectionPairs(mesh);
                     if (everywhere || pairs.Count == 0) {
                         // free of crossings, but a whole part can have passed through another one: then it is on another side of it now
                         ShellNesting nestingAfter = ShellNesting.Of(mesh);
-                        if (nestingAfter.SameAs(nesting, checkedRemovedVertices)) {
+                        // (with the guard everywhere no crossing is left, except by moves it does not see: EnableSmoothInPlace)
+                        if (pairs.Count == 0 && nestingAfter.SameAs(nesting, checkedRemovedVertices)) {
                             nestingCached = nestingAfter;
                             nestingTimestamp = mesh.Timestamp;
                             return true;

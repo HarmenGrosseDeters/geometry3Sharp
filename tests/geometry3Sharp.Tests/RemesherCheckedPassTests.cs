@@ -123,6 +123,20 @@ namespace geometry3Sharp.Tests
             Assert.Equal(once.SelfIntersectionsRejected, r.SelfIntersectionsRejected);
         }
 
+        // EnableSmoothInPlace moves vertices past the guard: the pass is undone, even with the guard everywhere
+        [Fact]
+        public void CrossingThatTheGuardDoesNotSee_IsRolledBack()
+        {
+            // (the caps overlap a little, so neither ball counts as inside the other one: only the test for crossings can tell)
+            DMesh3 m = Join(Sphere(Vector3d.Zero, 1), Sphere(new Vector3d(5, 0, 0), 1)), start = new DMesh3(m);
+            Remesher r = Mover(m, v => v.x > 3 ? v - new Vector3d(3.1, 0, 0) : v);
+            r.EnableSmoothInPlace = true;
+            r.BasicRemeshPass();
+            Assert.Equal(1, r.PassesFullyGuarded);
+            Assert.Equal(1, r.InvertingPassesRejected);
+            Assert.Equal("", Invariance.Difference(start, m));
+        }
+
         [Fact]
         public void OneCrossingPair_IsEnoughToRepeatThePass()
         {
