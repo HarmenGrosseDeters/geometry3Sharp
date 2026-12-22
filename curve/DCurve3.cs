@@ -315,9 +315,9 @@ namespace g3
             double prev_t = 1.0 - corner_t;
             for (int k = 0; k < NV; ++k) {
                 double open_angle = Math.Abs(OpeningAngleDeg(k));
-                if (open_angle > flat_thresh && k > 0) {
+                if (open_angle > flat_thresh && k > 0 && (Closed || k < NV - 1)) {     // an open curve keeps its end
                     // ignore skip this vertex
-                } else if (open_angle > sharp_thresh) {
+                } else if (open_angle > sharp_thresh || (!Closed && (k == 0 || k == NV - 1))) {
                     resampled.AppendVertex(vertices[k]);
                 } else {
                     Vector3d n = vertices[(k + 1) % NV];
@@ -327,6 +327,9 @@ namespace g3
                     resampled.AppendVertex(Vector3d.Lerp(vertices[k], n, corner_t));
                 }
             }
+            // a finely sampled loop can be flat at every vertex
+            if (Closed && resampled.VertexCount < 3 && NV >= 3)
+                return new DCurve3(CurveResampler.SpanningTriangle(this), true);
             return resampled;
         }
 

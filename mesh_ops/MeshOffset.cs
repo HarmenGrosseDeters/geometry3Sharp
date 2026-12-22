@@ -504,7 +504,7 @@ namespace gs
             int refinements = 0, nonManifold = 0;
             bool retry, selfFree = false, retriedAtSuggested = false;
             // the next grid runs on the sparse grid (the dense one would not fit), with at most sparseLimit stored nodes; hPrev, lastIsRetry: for a refinement that does not fit
-            bool nextSparse = false, lastIsRetry = false, laterGrid = false;
+            bool nextSparse = false, lastIsRetry = false, laterGrid = false, denseRetryOnly = false;
             long retryCap = MaxStoredNodesForRetry > 0 ? MaxStoredNodesForRetry : MaxStoredNodes;      // the cap of the retry at the suggested cell (a negative value acts as 0)
             long sparseLimit = MaxStoredNodes;
             double hPrev = h;
@@ -610,6 +610,11 @@ namespace gs
                 // the dense grid where it fits; else the sparse grid (stored nodes within MaxGridNodes, MeshOffsetSparse.cs)
                 bool denseFits = nxd * nyd * nzd <= MaxGridNodes && nxd * nyd * nzd <= (1 << 28) && Math.Max(nxd, Math.Max(nyd, nzd)) <= int.MaxValue;
                 bool useSparse = !denseFits || ForceSparseForTests || nextSparse;
+                // the retry grid (64 times the nodes, a thin part to be found in it) runs on the sparse grid also where the dense one fits: the same
+                // mesh, and the distances and signs of the nodes away from the offset are not computed (#3113); dense where the band is too large, and
+                // again dense where nothing is found, so that the verdict (from the distances at all nodes) stays that of the dense grid
+                bool preferSparse = lastIsRetry && !denseRetryOnly && !useSparse && Math.Max(nxd, Math.Max(nyd, nzd)) <= SparseMaxAxis;
+                useSparse |= preferSparse;
                 double denseCount = nxd * nyd * nzd;
                 UsedSparseGrid = useSparse; SparseStoredNodes = 0;
                 if (useSparse && !(Math.Max(nxd, Math.Max(nyd, nzd)) <= SparseMaxAxis))
@@ -624,9 +629,16 @@ namespace gs
                 double maxU = 0;
                 List<Vector3i> cells;
                 Func<Vector3i, double> nodeValue;
+                SparseBand band = null;
                 if (useSparse) {
-                    SparseBand band = build_sparse_band(tree, d, h, origin, nx, ny, nz, cap, limitForThisGrid);
+                    band = build_sparse_band(tree, d, h, origin, nx, ny, nz, cap, limitForThisGrid);
                     if (band.Cancelled || CancelF()) return fail(Status.Cancelled);
+                    if (band.TooLarge && preferSparse) {
+                        band = null; useSparse = false; UsedSparseGrid = false;
+                        nodeCount = (long)nx * ny * nz;
+                    }
+                }
+                if (useSparse) {
                     if (band.TooLarge) { if (!laterGrid) return fail(Status.GridTooLarge); if (laterTooLarge()) { retry = true; continue; } return false; }
                     SparseStoredNodes = band.Stored;
                     cells = band.Cells; nodeValue = band.Value; maxU = band.NothingKept ? 0 : band.MaxInsideU;      // every cell pruned: nothing is left (0 satisfies the bound below); an Empty proof from the stored nodes holds for |d| > 0.8661 h only, at least as strong as the dense proof (MaxInsideU is a maximum over a subset of the dense nodes)
@@ -735,6 +747,7 @@ namespace gs
                 if (cells.Count == 0 || result == null || result.TriangleCount == 0) {
                     // nothing at this grid: provably nothing if the inset is deeper than the nodes can see, otherwise a part thinner than the grid
                     // may be left between the nodes (#1597): refine, or report that it is not resolved
+                    if (preferSparse && useSparse) { denseRetryOnly = true; retry = true; continue; }
                     if (!(d < 0 && !NodesExcludeAPart(maxU, ad, h)))
                         return fail(Status.Empty);
                     emptyDenseCount = denseCount; emptyUseSparse = useSparse; emptyStored = SparseStoredNodes;
