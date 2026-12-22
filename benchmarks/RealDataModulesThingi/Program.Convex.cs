@@ -40,6 +40,7 @@ static partial class Program
         row["convex_ms"] = ms;
         row["convex_status"] = op.Status.ToString();
         row["hulls"] = op.Hulls.Count;
+        row["counts"] = string.Join(" ", op.Counts.Select(kv => kv.Key + "=" + kv.Value));
         row["phases"] = string.Join(" ", op.PhaseMilliseconds.Select(kv => kv.Key + "=" + kv.Value));
         ulong h = 1469598103934665603UL;
         void Mix(long v) { h = (h ^ (ulong)v) * 1099511628211UL; }

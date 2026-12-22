@@ -519,6 +519,15 @@ namespace gs
 
         // CoACD §6.5 greedy pairwise merge preserving concavity <= tauWork, watertight parts,
         // and (when PreventHullOverlap) zero pairwise interior hull overlaps.
+        // census of the pre-resolver merge (#3129; experiment only): why candidate pairs are refused, apart for overlapping pairs
+        bool censusActive;
+        void Census(string what, WorkingPiece a, WorkingPiece b, double tol)
+        {
+            if (!censusActive) return;
+            string key = (HullsOverlapInterior(a.HullObj, b.HullObj, tol) ? "pre_overlapping_" : "pre_apart_") + what;
+            Counts[key] = Counts.TryGetValue(key, out long v) ? v + 1 : 1;
+        }
+
         internal int MergePass(List<WorkingPiece> leaves, double tauWork, double rootDiameterWork, out bool cancelled)
             => MergePass(leaves, tauWork, rootDiameterWork, out cancelled, out _, out _);
 
@@ -566,6 +575,7 @@ namespace gs
                         }
                         if (!bi.Intersects(leaves[j].Bounds))
                             continue;
+                        WorkingPiece pi_ = leaves[i], pj_ = leaves[j];
 
                         long key = MakeDirectedEdgeKey(i, j);
                         if (pairCache.TryGetValue(key, out MergePairCache cached) &&
@@ -614,8 +624,10 @@ namespace gs
                         double combVol = leaves[i].PartVolume + leaves[j].PartVolume;
                         double dVol = Math.Max(0.0, chFast.Volume - combVol);
                         double rv = DeterministicCbrt(3.0 * dVol / (4.0 * Math.PI));
-                        if (VolumeWeight * rv > tauWork)
+                        if (VolumeWeight * rv > tauWork) {
+                            Census("volume", pi_, pj_, contactTol);
                             continue;
+                        }
 
                         // Provable lower bound on H_b before calling ExactMeshBoolean.Union.
                         if (chFast.HullFacets.Length >= 4) {
@@ -656,8 +668,10 @@ namespace gs
                                 AxisAlignedBox3d bj = leaves[j].Bounds;
                                 bj.Expand(pad);
                                 if (ExceedsHullPlaneLowerBound(leaves[i].Part, bj, fNormals, fOffsets, lbTol) ||
-                                    ExceedsHullPlaneLowerBound(leaves[j].Part, bi, fNormals, fOffsets, lbTol))
+                                    ExceedsHullPlaneLowerBound(leaves[j].Part, bi, fNormals, fOffsets, lbTol)) {
+                                    Census("lower_bound", pi_, pj_, contactTol);
                                     continue;
+                                }
                             }
                         }
 
@@ -675,6 +689,7 @@ namespace gs
                                 // Monotonicity invariant: during MergePass, third hulls H_k only ever grow
                                 // (CH(H_k ∪ H_m) ⊇ H_k). If CH(H_i ∪ H_j) overlaps H_k's interior at (VerI, VerJ),
                                 // it stays overlapping unless k merges into i or j (which bumps VerI/VerJ and invalidates this entry).
+                                Census("third_hull", pi_, pj_, contactTol);
                                 continue;
                             }
                         }
@@ -696,6 +711,7 @@ namespace gs
                         if (!u.Compute() || !u.RoundingClean || u.Result == null ||
                             !string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(u.Result, checkSelfIntersections: true))) {
                             // Grazing seam union refused: skip this pair and keep scanning other pairs.
+                            Census("union_refused", pi_, pj_, contactTol);
                             continue;
                         }
                         DMesh3 mergedCand = u.Result;
@@ -708,16 +724,20 @@ namespace gs
                                 mergedCand, ch.Result, ch.Volume, mergedVol,
                                 VolumeWeight, tauWork, rootDiameterWork,
                                 out hbLow, out hbHigh, out rv, out conc, out bool within, IsCancelled);
-                            if (!ok || !within)
+                            if (!ok || !within) {
+                                Census("concavity", pi_, pj_, contactTol);
                                 continue;
+                            }
                             cert = true;
                         } else {
                             ProbePiece tp = ProbePiece.FromDMesh(mergedCand);
                             ProbeConcavityResult pr = ComputeProbeConcavity(
                                 tp, VolumeWeight, Math.Min(SamplePointCount, 1024),
                                 computeHb: true, computeDir2: true, hullOverride: ch, maxCutoff: tauWork);
-                            if (pr.Concavity > tauWork)
+                            if (pr.Concavity > tauWork) {
+                                Census("concavity", pi_, pj_, contactTol);
                                 continue;
+                            }
                             hbLow = pr.BoundaryHausdorff;
                             hbHigh = pr.BoundaryHausdorff;
                             rv = pr.VolumeConcavityRv;
@@ -725,6 +745,7 @@ namespace gs
                         }
 
                         entry.Valid = true;
+                        Census("acceptable", pi_, pj_, contactTol);
                         entry.Conc = conc;
                         entry.HbLow = hbLow;
                         entry.HbHigh = hbHigh;
