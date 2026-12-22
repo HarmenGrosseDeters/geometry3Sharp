@@ -294,6 +294,7 @@ namespace gs
                 }
                 // (of the inputs as given: a tiny component that only the repaired copy has is a splinter of the repair, web pair 191)
                 if (residueRun && LosesASolidOf(refusalGiven ?? used, op.Rounding)) {
+                    CutPartsForRun++;
                     BooleanStatus = ExactMeshBoolean.BooleanStatus.RoundingNotClean;
                     return fail(PipelineStatus.BooleanFailed, BooleanStatus + ": a removed piece is a whole component of an input", total);
                 }
