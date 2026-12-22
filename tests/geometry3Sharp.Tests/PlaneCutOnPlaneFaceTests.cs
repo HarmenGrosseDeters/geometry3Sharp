@@ -65,6 +65,20 @@ namespace geometry3Sharp.Tests
             AssertCut(s, 1, -1, 2);     // above: the slab [0,2] x [0,1] x [1,2], the underside face kept
         }
 
+        // sizes where DMesh3.GetTriNormal is zero (below its normalize threshold, above overflow)
+        [Theory]
+        [InlineData(1e-16)]
+        [InlineData(1e200)]
+        public void CutAtTheUnderside_ExtremeSizes(double scale)
+        {
+            DMesh3 mesh = OverhangPrism(new Similarity("size", scale, Matrix3d.Identity, Vector3d.Zero));
+            var cut = new MeshPlaneCut(mesh, new Vector3d(0, 0, scale), Vector3d.AxisZ);
+            Assert.True(cut.Cut());
+            Assert.True(cut.FillHoles());
+            Assert.Equal(16, mesh.TriangleCount);       // the stem: as at size 1
+            Assert.True(mesh.IsClosed());
+        }
+
         [Fact]
         public void CutAtTheTopFace_ChangesNothing()
         {

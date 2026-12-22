@@ -237,7 +237,7 @@ namespace g3
             if (closedInput) {
                 foreach (int tid in new List<int>(Mesh.TriangleIndices())) {
                     Index3i t = Mesh.GetTriangle(tid);
-                    if (OnPlane(t.a) && OnPlane(t.b) && OnPlane(t.c) && Mesh.GetTriNormal(tid).Dot(PlaneNormal) < 0)
+                    if (OnPlane(t.a) && OnPlane(t.b) && OnPlane(t.c) && faces_against(tid, PlaneNormal))
                         Mesh.RemoveTriangle(tid, true, false);
                 }
             }
@@ -275,6 +275,19 @@ namespace g3
 		} // Cut()
 
 
+
+        // the triangle's normal points against n. The edges are scaled to about 1 first: GetTriNormal is zero for edges below
+        // 2.2e-16 (its normalize threshold) or above 1e154 (overflow). A triangle without area faces nowhere (false).
+        bool faces_against(int tid, Vector3d n)
+        {
+            Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+            Mesh.GetTriVertices(tid, ref a, ref b, ref c);
+            Vector3d u = b - a, v = c - a;
+            double mu = u.MaxAbs, mv = v.MaxAbs;
+            if (mu == 0 || mv == 0)
+                return false;
+            return new Vector3d(u.x / mu, u.y / mu, u.z / mu).Cross(new Vector3d(v.x / mv, v.y / mv, v.z / mv)).Dot(n) < 0;
+        }
 
         // |a - b| > tol. In squares where neither overflows (as upstream); else from the half difference scaled by its largest component
         // (coordinates beyond about 1e154: tol2 or the squared length is infinite, and every edge was collapsed)
