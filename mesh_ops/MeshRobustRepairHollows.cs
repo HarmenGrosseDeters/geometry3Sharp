@@ -54,6 +54,7 @@ namespace gs
             public int[] Triangles;
             public AxisAlignedBox3d Box;
             public Kinds Kind;
+            public bool OnOthers;      // (the other side of a body stored with two sides)
         }
 
         static Shell[] judge(DMesh3 reading, DMesh3 given, DMesh3 result, bool parallel)
@@ -122,12 +123,14 @@ namespace gs
                 foreach (int t in comps[i].Indices)
                     component[t] = i;
             for (int k = 0; k < shells.Length; ++k)
-                if ((shells[k].Kind == Kinds.HollowFilled || shells[k].Kind == Kinds.HollowKept) && lies_on_others(tree, component, shells[k]))
+                if ((shells[k].Kind == Kinds.HollowFilled || shells[k].Kind == Kinds.HollowKept) && lies_on_others(tree, component, shells[k])) {
                     shells[k].Kind = Kinds.None;
+                    shells[k].OnOthers = true;
+                }
             return shells;
         }
 
-        // does the shell lie on the surface of the other components, at 9 of 10 of its triangles by area? It is then the other side of a body stored with two sides,
+        // does the shell lie on the surface of the other components, at 7 of 10 of its triangles by area (the other side can have holes)? It is then the other side of a body stored with two sides,
         // and nothing is between the two. (component: the component of each triangle of mesh)
         static bool lies_on_others(DMeshAABBTree3 tree, int[] component, Shell shell)
         {
@@ -142,7 +145,7 @@ namespace gs
                     on += area;
             }
             tree.TriangleFilterF = null;
-            return on > 0.9 * all;
+            return on > 0.7 * all;
         }
 
         // points halfway between a triangle of the shell and the surface of the shell opposite it, to either side, from up to 2 * Points triangles
@@ -191,89 +194,145 @@ namespace gs
                 walls.Add(wall);
                 wallOf[wall] = s.Triangles;
             }
-            // (a wall that a solid part of the input goes through, eg a pillar from floor to ceiling: the result without the wall's solid has lost the part)
-            Dictionary<DMesh3, List<int[]>> through = parts_through(reading, walls, wallOf);
-            // (all at once, else in halves: one that does not fit does not cost the others)
+            // (what is solid in the spaces: the result without the walls' solids would lose it)
+            List<Inside> insides = solids_in(reading, shells, walls, wallOf);
+            // (a wall with a pillar from floor to ceiling in it, or with a body that is there twice or crosses another: put_back takes only bodies that lie apart)
+            var through = new HashSet<DMesh3>();
+            foreach (Inside s in insides)
+                if (s.Apart == false)
+                    through.Add(s.Wall);
+            // (all at once, else in halves: one that does not fit does not cost the others. A try that loses a body in the spaces is none)
             DMesh3 all = null;
-            var left = new List<DMesh3>();
+            var done = new HashSet<DMesh3>();
             int tries = MaxTries;
+            Func<List<DMesh3>, Func<List<DMesh3>, DMesh3>, bool> take = (group, with) => {
+                DMesh3 next = group.Count > 0 && tries-- > 0 ? with(group) : null;
+                if (next == null || keeps(next, insides, group) == false)
+                    return false;
+                all = next;
+                done.UnionWith(group);
+                // (the result has these now: a wall around them that is cut out later keeps them)
+                for (int k = 0; k < shells.Length; ++k)
+                    if (group.Exists(wall => wallOf[wall][0] == shells[k].Triangles[0]))
+                        shells[k].Kind = Kinds.HollowKept;
+                return true;
+            };
             Action<List<DMesh3>, Func<List<DMesh3>, DMesh3>> put = null;
             put = (group, with) => {
-                DMesh3 next = group.Count > 0 && tries-- > 0 ? with(group) : null;
-                if (next != null) {
-                    all = next;
-                } else if (group.Count > 1) {
-                    put(group.GetRange(0, group.Count / 2), with);
-                    put(group.GetRange(group.Count / 2, group.Count - group.Count / 2), with);
-                } else {
-                    left.AddRange(group);
-                }
+                if (take(group, with) || group.Count < 2)
+                    return;
+                put(group.GetRange(0, group.Count / 2), with);
+                put(group.GetRange(group.Count / 2, group.Count - group.Count / 2), with);
             };
-            Func<List<DMesh3>, DMesh3> fitted = (group) => put_back(reading, shells, all ?? result, group, checkSelfIntersections, cancelF);
-            put(walls.FindAll(wall => through.ContainsKey(wall) == false), fitted);
-            // (a wall that meets the surface around it in the input too, eg the bottom of a dent in the plane of the face: cut out exactly)
-            if (left.Count > 0 && cancelF() == false) {
+            Func<List<DMesh3>, DMesh3> fitted = (group) => put_back(reading, shells, all ?? result, group, true, checkSelfIntersections, cancelF);
+            List<DMesh3> plain = walls.FindAll(wall => through.Contains(wall) == false);
+            if (plain.Count > 0 && take(plain, fitted) == false && cancelF() == false) {
+                // (a wall that meets the surface around it in the input too, eg the bottom of a dent in the plane of the face: cut out exactly)
                 var meets = new HashSet<int>();
                 foreach (Index2i pair in MeshRepairMetrics.SelfIntersectionPairs(reading)) {
                     meets.Add(pair.a);
                     meets.Add(pair.b);
                 }
-                put(left.FindAll(wall => Array.Exists(wallOf[wall], meets.Contains)),
-                    (group) => cut_out(reading, shells, all ?? result, group, new List<int[]>(), checkSelfIntersections, cancelF));
+                List<DMesh3> meeting = plain.FindAll(wall => Array.Exists(wallOf[wall], meets.Contains));
+                if (meeting.Count == 0 && plain.Count > 1) {
+                    put(plain.GetRange(0, plain.Count / 2), fitted);
+                    put(plain.GetRange(plain.Count / 2, plain.Count - plain.Count / 2), fitted);
+                } else if (meeting.Count > 0) {
+                    put(plain.FindAll(wall => meeting.Contains(wall) == false), fitted);
+                    put(meeting, (group) => cut_out(reading, shells, all ?? result, group, new List<int[]>(), checkSelfIntersections, cancelF));
+                    // (it may meet only what is not in the result)
+                    if (plain.Count > 1)
+                        put(meeting.FindAll(wall => done.Contains(wall) == false), fitted);
+                }
             }
-            // (those with parts through them, if the wall alone fits: each cut out with the parts put in as solids)
-            foreach (var wall in through)
-                if (tries-- > 0 && fitted(new List<DMesh3> { wall.Key }) != null)
-                    all = cut_out(reading, shells, all ?? result, new List<DMesh3> { wall.Key }, wall.Value, checkSelfIntersections, cancelF) ?? all;
+            // (those with solids of their own, if the walls alone fit: cut out with the solids put in)
+            put(walls.FindAll(wall => done.Contains(wall) == false && insides.Exists(s => s.Wall == wall)), (group) => {
+                var parts = new List<int[]>();
+                foreach (Inside s in insides)
+                    if (s.Apart == false && group.Contains(s.Wall) && parts.Contains(s.Triangles) == false)
+                        parts.Add(s.Triangles);
+                return put_back(reading, shells, all ?? result, group, false, checkSelfIntersections, cancelF) == null ? null
+                    : cut_out(reading, shells, all ?? result, group, parts, checkSelfIntersections, cancelF);
+            });
             return cancelF() ? null : all;
         }
         const int MaxTries = 128;
 
-        // per wall the components of m that are solid in its space (outward) and reach out of it, except a body around it. wallOf: the walls' own triangles
-        static Dictionary<DMesh3, List<int[]>> parts_through(DMesh3 m, List<DMesh3> walls, Dictionary<DMesh3, int[]> wallOf)
+        // a component of the input that is solid (outward) in the space of a wall, at Points. Apart: a body that touches nothing (Kinds.Apart); else it reaches out of the space, is there twice or
+        // crosses another
+        sealed class Inside
         {
-            var found = new Dictionary<DMesh3, List<int[]>>();
+            public DMesh3 Wall;
+            public int[] Triangles;
+            public bool Apart;
+            public List<Vector3d> Points;
+        }
+
+        // is result solid where the solids in the spaces of these walls are? By the majority of the points of each
+        static bool keeps(DMesh3 result, List<Inside> insides, List<DMesh3> walls)
+        {
+            Func<Vector3d, bool> solid = null;
+            foreach (Inside s in insides) {
+                if (walls.Contains(s.Wall) == false)
+                    continue;
+                solid ??= MeshRepairMetrics.SolidInside(result);
+                int n = 0;
+                foreach (Vector3d p in s.Points)
+                    if (solid(p)) ++n;
+                if (2 * n <= s.Points.Count)
+                    return false;
+            }
+            return true;
+        }
+
+        // the solids in the spaces of the walls, except a body around one. wallOf: the walls' own triangles
+        static List<Inside> solids_in(DMesh3 m, Shell[] shells, List<DMesh3> walls, Dictionary<DMesh3, int[]> wallOf)
+        {
+            var found = new List<Inside>();
             var comps = new MeshConnectedComponents(m);
             comps.FindConnectedT();
             var boxes = new AxisAlignedBox3d[comps.Count];
+            var trees = new DMeshAABBTree3[comps.Count];       // (a body with many spaces is asked for each)
             for (int i = 0; i < boxes.Length; ++i) {
                 boxes[i] = AxisAlignedBox3d.Empty;
                 foreach (int t in comps[i].Indices)
                     boxes[i].Contain(m.GetTriBounds(t));
             }
+            var shellOf = new Dictionary<int, Shell>();
+            foreach (Shell s in shells)
+                shellOf[s.Triangles[0]] = s;
             var whole = new DMeshAABBTree3(m, true);
             foreach (DMesh3 wall in walls) {
                 AxisAlignedBox3d box = wall.CachedBounds;
                 int[] wallTriangles = System.Linq.Enumerable.ToArray(wall.TriangleIndices());
                 DMeshAABBTree3 space = null;
                 for (int i = 0; i < boxes.Length; ++i) {
-                    if (boxes[i].Intersects(box) == false || comps[i].Indices[0] == wallOf[wall][0])
+                    int[] triangles = comps[i].Indices;
+                    if (boxes[i].Intersects(box) == false || triangles[0] == wallOf[wall][0])
+                        continue;
+                    shellOf.TryGetValue(triangles[0], out Shell shell);
+                    if (shell.Kind == Kinds.HollowFilled || shell.Kind == Kinds.HollowKept)
                         continue;
                     space ??= new DMeshAABBTree3(wall, true);
-                    if (lies_in(space, m, comps[i].Indices))
-                        continue;
-                    var part = new DMeshAABBTree3(new DSubmesh3(m, comps[i].Indices).SubMesh, true);
+                    DMeshAABBTree3 part = trees[i] ??= new DMeshAABBTree3(new DSubmesh3(m, triangles).SubMesh, true);
                     // (the body around the space, which would fill it: the space is empty of it only by the wall, and the wall of m can have holes)
                     if (lies_in(part, wall, wallTriangles))
                         continue;
                     AxisAlignedBox3d common = boxes[i].Intersect(box);
                     var rnd = new Random(1);
-                    List<Vector3d> points = halfway(part);
+                    List<Vector3d> points = halfway(part), filled = new List<Vector3d>();
                     for (int k = 0; k < 512; ++k)
                         points.Add(common.Min + new Vector3d(rnd.NextDouble() * common.Width, rnd.NextDouble() * common.Height, rnd.NextDouble() * common.Depth));
-                    // (by the majority: at a common face of the two a winding number is decided by the rounding)
-                    int filled = 0, empty = 0;
+                    // (by the majority: at a common face of the two a winding number is decided by the rounding. The two sides of a body stored with two cancel each other)
+                    int empty = 0;
                     foreach (Vector3d p in points)
                         if (common.Contains(p) && part.FastWindingNumber(p) >= 0.75 && space.FastWindingNumber(p) >= 0.75) {
                             double w = whole.FastWindingNumber(p);
-                            if (w >= 0.75) ++filled;
-                            if (w <= 0.25) ++empty;
+                            if (w >= 0.75 || shell.OnOthers) filled.Add(p);
+                            else if (w <= 0.25) ++empty;
                         }
-                    if (filled > empty) {
-                        if (found.TryGetValue(wall, out List<int[]> parts) == false)
-                            found[wall] = parts = new List<int[]>();
-                        parts.Add(comps[i].Indices);
-                    }
+                    if (filled.Count > empty)
+                        found.Add(new Inside { Wall = wall, Triangles = triangles, Points = filled, Apart = shell.Kind == Kinds.Apart && lies_in(space, m, triangles) });
                 }
             }
             return found;
@@ -351,7 +410,7 @@ namespace gs
             return c != 0 ? c : a.z.CompareTo(b.z);
         }
 
-        static DMesh3 put_back(DMesh3 reading, Shell[] shells, DMesh3 result, List<DMesh3> walls, bool checkSelfIntersections, Func<bool> cancelF)
+        static DMesh3 put_back(DMesh3 reading, Shell[] shells, DMesh3 result, List<DMesh3> walls, bool contentsToo, bool checkSelfIntersections, Func<bool> cancelF)
         {
             if (walls.Count == 0 || cancelF())
                 return null;
@@ -365,7 +424,9 @@ namespace gs
                 if (lies_in(tree, outer, comp.Indices))
                     foreach (int t in comp.Indices)
                         outer.RemoveTriangle(t);
-            List<DMesh3> bodies = contents(tree, reading, shells, Kinds.Apart, cancelF), hollows = contents(tree, reading, shells, Kinds.HollowKept, cancelF);
+            // (contentsToo false: does the wall by itself fit?)
+            Shell[] kept = contentsToo ? shells : new Shell[0];
+            List<DMesh3> bodies = contents(tree, reading, kept, Kinds.Apart, cancelF), hollows = contents(tree, reading, kept, Kinds.HollowKept, cancelF);
             if (bodies == null || hollows == null)
                 return null;
             // (a wall that is not in the solid of outer is an inside-out part, or crosses it: not clean)
@@ -399,7 +460,8 @@ namespace gs
                     return null;
                 bodies.Add(body);
             }
-            var cut = new ExactMeshBoolean(new[] { result, inner, joined(bodies), joined(hollows) }, w => ((w[0] > 0 && w[1] <= 0) || w[2] > 0) && w[3] <= 0) { SafeRounding = true };
+            // (w[1] > 1: a hollow space in a body in another one)
+            var cut = new ExactMeshBoolean(new[] { result, inner, joined(bodies), joined(hollows) }, w => (w[0] > 0 && w[1] <= 0) || w[2] > w[3] + Math.Max(0, w[1] - 1)) { SafeRounding = true };
             return cut.Compute() && cut.Result.TriangleCount > 0 && MeshRobustRepair.NotCleanReason(cut.Result, checkSelfIntersections) == "" ? cut.Result : null;
         }
 

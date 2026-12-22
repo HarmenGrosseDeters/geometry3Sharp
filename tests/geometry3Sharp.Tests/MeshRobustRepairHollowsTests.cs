@@ -401,6 +401,62 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // the other side has holes too: 7 of 10 triangles of it are enough
+        [Fact]
+        public void ABodyStoredWithTwoSides_TheOtherWithHoles_IsNoHollowSpace()
+        {
+            for (int seed = 0; seed < 10; ++seed) {
+                var rnd = new Random(seed);
+                DMesh3 other = Box(0, 5, 3);
+                foreach (int t in other.TriangleIndices().OrderBy(_ => rnd.Next()).Take(other.TriangleCount / 5).ToArray())
+                    other.RemoveTriangle(t);
+                DMesh3 input = Joined(new DMesh3(other, true), Reversed(Box(0, 5, 3)));
+                MeshRobustRepairHollows.Count(input, input, Box(0, 5, 2), out int filled, out _);
+                Assert.Equal(0, filled);
+            }
+        }
+
+        // a ball in a hollow space: twice, with two sides, and two that cross. put_back alone would drop them
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1)]
+        [InlineData(0.3)]
+        [InlineData(0.8)]
+        [InlineData(1.5)]
+        public void BodiesInAHollowSpaceThatAreThereTwiceOrCross_AreKept(double apart)
+        {
+            DMesh3 around = Joined(Box(0, 5, 6), Ball(0.5, 3, false));
+            DMesh3 second = apart == 1 ? Ball(0, 1, false) : Ball(apart, 1, true);
+            DMesh3 back = PutBack(Joined(around, Ball(0, 1, true), second), Box(0, 5, 2));
+            AssertClean(back);
+            double empty = Invariance.Volume(around), ball = Invariance.Volume(Ball(0, 1, true)), h = 1 - apart / 2;
+            // (what the two balls have in common: two caps of height h)
+            double common = apart == 0 || apart == 1 ? ball : 2 * Math.PI * h * h * (1 - h / 3) * ball / (4 * Math.PI / 3);
+            Assert.InRange(Invariance.Volume(back), empty + 2 * ball - common - 0.05 * ball, empty + 2 * ball - common + 0.05 * ball);
+        }
+
+        // an island with a hollow space of its own and a body in that, beside a pillar: the exact cut keeps each of them
+        [Fact]
+        public void ABodyInAHollowSpaceOfTheIsland_BesideAPillar_IsKept()
+        {
+            DMesh3 pillar = Bar(new Vector3d(2.5, 0, 0), new Vector3d(0.2, 0.2, 4.5)), island = Joined(Ball(0, 1.5, true), Ball(0, 1, false), Ball(0, 0.5, true));
+            DMesh3 around = Joined(Box(0, 5, 6), Reversed(Box(0, 4, 3)));
+            DMesh3 back = PutBack(Joined(around, pillar, island), Box(0, 5, 2));
+            AssertClean(back);
+            Assert.Equal(Invariance.Volume(around) + Invariance.Volume(island) + 0.4 * 0.4 * 8, Invariance.Volume(back), 6);
+        }
+
+        // a space with a pillar whose island has a space with a pillar of its own: both walls in one cut
+        [Fact]
+        public void APillarInTheSpace_AndOneInTheSpaceOfTheIsland_AreKept()
+        {
+            DMesh3 around = Joined(Box(0, 5, 6), Reversed(Box(0, 4, 3))), island = Joined(Box(0, 2, 3), Reversed(Box(0, 1, 3)));
+            DMesh3 pillar = Bar(new Vector3d(3, 0, 0), new Vector3d(0.2, 0.2, 4.5)), inner = Bar(new Vector3d(0.3, 0, 0), new Vector3d(0.2, 0.2, 1.5));
+            DMesh3 back = PutBack(Joined(around, island, pillar, inner), Box(0, 5, 2));
+            AssertClean(back);
+            Assert.Equal(Invariance.Volume(around) + Invariance.Volume(island) + 0.4 * 0.4 * (8 + 2), Invariance.Volume(back), 6);
+        }
+
         // a thin skin around a hollow space is no body with two sides
         [Fact]
         public void ABodyThatIsAThinSkin_KeepsItsHollowSpace()
