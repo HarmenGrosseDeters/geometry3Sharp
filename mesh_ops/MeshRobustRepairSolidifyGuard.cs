@@ -220,7 +220,7 @@ namespace gs
             return partOf;
         }
 
-        static bool meets(AxisAlignedBox3d a, AxisAlignedBox3d b)
+        internal static bool meets(AxisAlignedBox3d a, AxisAlignedBox3d b)
         {
             return a.Max.x >= b.Min.x && b.Max.x >= a.Min.x && a.Max.y >= b.Min.y && b.Max.y >= a.Min.y && a.Max.z >= b.Min.z && b.Max.z >= a.Min.z;
         }
