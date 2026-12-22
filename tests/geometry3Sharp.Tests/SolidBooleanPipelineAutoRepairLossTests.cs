@@ -144,6 +144,36 @@ namespace geometry3Sharp.Tests
             Assert.True(Math.Abs(Invariance.Volume(p.Result) - expected) < 0.01 * expected);
         }
 
+        // one ball whose cracks only a wider weld closes, and one that no weld closes: the copy that lost less is used
+        [Fact]
+        public void OfTheCopiesThatLostAPart_TheBestIsUsed()
+        {
+            DMesh3 near = Cracked(Ball(), 1e-6, 1), lost = Cracked(Ball(), 1e-3, 2);
+            MeshTransforms.Translate(lost, new Vector3d(-40, 0, 0));
+            MeshEditor.Append(near, lost);
+            MeshEditor.Append(near, Box(30, 3));
+            var p = new SolidBooleanPipeline(Box(0, 2), near, Ops.Intersection) { InputRepair = Modes.AutoRepair };
+            Assert.True(p.Compute(), p.Error);
+            Assert.True(p.Report.RepairVolumeNotConfirmed);
+            Assert.Equal(64, Invariance.Volume(p.Result), 4);
+        }
+
+        // a bowl is unclear near its opening: the samples go on until the clear ones decide. And where they show an error, no lost part is looked for
+        [Fact]
+        public void TheCheck_GoesOnUntilTheClearPointsDecide()
+        {
+            DMesh3 bowl = Ball(), nothing = Far();
+            foreach (int t in bowl.TriangleIndices().ToList())
+                if (bowl.GetTriCentroid(t).z > 4)
+                    bowl.RemoveTriangle(t);
+            Func<DMesh3, bool, SolidBooleanPipeline.ResultCheck> run = (copy, clear) => SolidBooleanPipeline.ResultCheck.Run(new List<DMesh3> { bowl }, Ops.Union, copy, 0.01, default, false, clear);
+            SolidBooleanPipeline.ResultCheck early = run(Ball(), false), late = run(Ball(), true);
+            Assert.True(late.ClearSolid > early.ClearSolid, late.ClearSolid + " " + early.ClearSolid);
+            Assert.True(run(nothing, false).LostParts > 0);
+            Assert.True(run(nothing, true).ClearlyExceeds(0.01));
+            Assert.Equal(0, run(nothing, true).LostParts);
+        }
+
         // what the check says: a part that is gone, one that was added, one that ran the other way in the file, and nothing where the file is not clear
         [Fact]
         public void TheCheck_CountsWhatIsClearlyWrong()

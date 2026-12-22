@@ -482,7 +482,7 @@ namespace gs
             return true;
         }
 
-        /// <summary> the most intersecting triangle pairs (raw ids, contacts included) for which the final check counts the passed triangles; above it SelfIntersectingTriangles is -1 </summary>
+        /// <summary> the most intersecting triangle pairs (raw ids, contacts included) for which the final check counts the crossing triangles; above it SelfIntersectingTriangles is -1 </summary>
         internal const int FinalCheckPairCap = 20000;
 
         /// <summary> for tests: FinalCheck also runs the self-intersection search where the rounding certificate skips it, and throws on a difference </summary>
@@ -507,7 +507,7 @@ namespace gs
         /// <summary>
         /// the final check of a result into the report: ContactsResult, NotCleanReason, and for "self-intersections" the exact
         /// SelfIntersectingTriangles (CrossingTriangles over all vertices) and OnlyContacts; the three others are reset.
-        /// countCrossings false: the two are left at 0 / false without the (more expensive) count of the passed pairs, which
+        /// countCrossings false: the two are left at 0 / false without the (more expensive) count of the crossing pairs, which
         /// is the full enumeration of the intersecting pairs (no cap, no cancellation check: its cost grows with their number).
         /// roundingCertified: the mesh is the boolean's rounded result, certified clean by its rounding (MeshRoundingRepair.IsClean: no two
         /// triangles intersect beyond what they share, vertices at one position counting as one; no degenerate triangle) and not edited
@@ -554,10 +554,10 @@ namespace gs
         /// </summary>
         internal static HashSet<int> CrossingTrianglesOfAll(DMesh3 mesh)
         {
-            var passed = new HashSet<int>();
+            var crossing = new HashSet<int>();
             List<Index2i> pairs = MeshRepairMetrics.SelfIntersectionPairs(mesh);
             if (pairs.Count == 0)
-                return passed;
+                return crossing;
             var canon = new Dictionary<Vector3d, int>();
             Func<int, int> id = (v) => {
                 Vector3d p = mesh.GetVertex(v);
@@ -568,7 +568,7 @@ namespace gs
                 return c;
             };
             foreach (Index2i pr in pairs) {
-                if (passed.Contains(pr.a) && passed.Contains(pr.b))
+                if (crossing.Contains(pr.a) && crossing.Contains(pr.b))
                     continue;
                 var A = new Triangle3d();
                 var B = new Triangle3d();
@@ -578,11 +578,11 @@ namespace gs
                 var ia = new Index3i(id(ta.a), id(ta.b), id(ta.c));
                 var ib = new Index3i(id(tb.a), id(tb.b), id(tb.c));
                 if (ExactTriangleIntersection.IntersectsBeyondShared(ia, ref A, ib, ref B)) {
-                    passed.Add(pr.a);
-                    passed.Add(pr.b);
+                    crossing.Add(pr.a);
+                    crossing.Add(pr.b);
                 }
             }
-            return passed;
+            return crossing;
         }
 
         // the number of positions with two or more vertices (the vertices of those, if a set is given)
