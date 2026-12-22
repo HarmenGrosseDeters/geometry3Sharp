@@ -200,6 +200,10 @@ a triangle of the edge a-b goes: nothing else need cover it. Its bound δ is the
   pair, it is in that pair's bound. Otherwise only b is sure to stay, and it charges |bx|. This happens where no other triangle of a has
   the edge a-x: a flap in a slit of an open mesh, a needle that hangs on a bowtie vertex.
 
+The same holds where no edge joins a and b (`try_remove_folded_pair`, #2904: the two triangles of a fold have their third corners at one
+position). No triangle has both vertices, so the last case does not occur, and the fold is one back-to-back pair, whose three cases do not use an edge a-b.
+With `FixedHard` a fixed a is merged only into a fixed b, because the constraint holds vertex ids and a free b could move later.
+
 `MeshRoundingRepairOptionDriftTests` measures the Hausdorff distance against `MaxDrift` for this and the other options.
 
 ### 3.5 In doubles

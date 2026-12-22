@@ -19,7 +19,7 @@ The numbers of a run, registered on #3248 before the first run (`Checks/Printabl
   `Checks/ThinWallCorrection.cs`). The result is judged against the input as it is. C2 is at the file's size; C counts scaling, thickening, or both.
 - **C3, printable with a closed skin** (`printable_wrapped`, `printable_scaled_wrapped`): `MeshAlphaWrap` around the file as it was read, 0.21 mm outside it, so an
   open surface becomes a wall of 0.42 mm (`Checks/WrapCorrection.cs`). A part below 100 mm that this does not help is tried at 100 mm too. `wrapped_visible_kept`
-  tells whether all that is visible of the file is still there: a cross-check, no part of the verdict.
+  tells whether all that is visible of the file is still there and every other limit holds (`_strict`: also what is visible from only a few of 2,048 directions): a cross-check, no part of the verdict. One rule does use it: the finer skin also follows where only fine detail that is visible is missing. Rows of probes up to `d17d1881` judged only the last skin; do not mix them.
 - **B, the whole chain:** `overall` is `Pass`. `Pass:ReducedWall` (a thinner wall than asked for) is counted beside it.
 
 The report also gives three stricter readings of A: without models that have a thin feature (a wire, leg or wall patch below 0.4 mm that reaches more than
