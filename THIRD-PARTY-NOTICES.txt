@@ -1,0 +1,31 @@
+Third-party notices for geometry3Sharp
+
+This package contains compiled code from the following sources (math/CoreMath in the repository; what was changed is listed in
+docs/sources/exact-arithmetic-and-booleans.md). The rest of the package is under the Boost Software License 1.0, see LICENSE.
+
+1. CORE-MATH, correctly rounded sin, cos, tan, atan2, acos, exp and log
+   Copyright (c) 2022-2026 Alexei Sibidanov, Paul Zimmermann, INRIA and CERN
+   Source: https://core-math.gitlabpages.inria.fr/
+
+2. CoreMathSharp, the C# port of CORE-MATH that the code was taken from
+   Copyright (c) 2026 Andante
+   Source: https://github.com/andanteyk/CoreMathSharp, commit 77505b1bdb34c73655740b7d08947654d8b7eb63
+
+3. musl libc, the algorithms of fma and scalbn
+   Copyright (c) 2005-2020 Rich Felker, et al.
+   Source: https://musl.libc.org/
+
+All three are under the MIT License:
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
+rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of
+the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
