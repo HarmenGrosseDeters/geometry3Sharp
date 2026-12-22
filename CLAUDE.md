@@ -31,7 +31,7 @@ setup (SDK install): [docs/QA.md#5-local-setup](docs/QA.md#5-local-setup).
   on demand; PR and master CI exclude it): only for a check whose run is the check and takes more than 10 s, with the
   reason in the test (eg the exact reference path of the 2D mesher oracle); it must still finish in the job's time budget.
 - A new reader or input format is added to `ReaderFuzzTests`.
-- Licenses: implement from papers; port only from MIT / Apache / BSD sources, never from GPL code (CGAL,
+- Licenses: implement from papers; port only from MIT / Apache / BSD / zlib sources, never from GPL code (CGAL,
   parts of TetWild). List the sources in `docs/SOURCES.md`.
 - Do not commit mesh files (Thingi10K and other test meshes have their own licenses); generate test meshes
   procedurally.
