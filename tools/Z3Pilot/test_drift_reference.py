@@ -247,6 +247,7 @@ class DriftReferenceTests(unittest.TestCase):
             ('MeshRoundingRepair.cs', 'double d = Math.Max(b.Distance(x), b.Distance(y));', 'double d = Math.Min(b.Distance(x), b.Distance(y));'),
             ('MeshRoundingRepair.cs', '            foreach (Index3i t in added)\n                if ((t.a == u', '            return true;\n            foreach (Index3i t in added)\n                if ((t.a == u'),
             ('MeshRoundingRepair.cs', '{ return p == pb && pa == p; }', '{ return p == pb; }'),
+            ('MeshRoundingRepair.cs', '|| Mesh.GetVertex(c) != Mesh.GetVertex(d))', ')'),      # a folded pair whose third corners are apart
             # a new edit, or another bound of a known one
             ('MeshRoundingRepair.cs', 'improves(0, 2 * w, true)', 'improves(0, w, true)'),
             ('MeshRoundingRepair.cs', 'double surface = Math.Min(crossing, general);', 'double surface = 0.5 * Math.Min(crossing, general);'),

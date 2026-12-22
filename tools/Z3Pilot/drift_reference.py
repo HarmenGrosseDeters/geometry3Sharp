@@ -993,6 +993,8 @@ RULE_METHODS = [
 MERGE_METHODS = [
     ('bool try_merge_zero_length(', """bool try_merge_zero_length(int a, int b)
         {
+            if (hard_fixed(a) && hard_fixed(b) == false)
+                return false;
             if (LockedEdges != null || RuleLockedEdges != null) {
                 foreach (int x in Mesh.VtxVerticesItr(a))
                     if ((LockedEdges != null && LockedEdges.Contains(LockedKey(a, x))) || (RuleLockedEdges != null && RuleLockedEdges.Contains(LockedKey(a, x))))
@@ -1378,8 +1380,12 @@ def source_contract():
         if norm(bound) not in norm(_method(text, edit)):
             raise ValueError(edit + ' charges another bound of its step; prove it and review drift_reference.py')
     # the merge is called only for two vertices at the same position (then every added triangle is where the one it renames was)
+    # (in try_collapse, and for the third corners of a folded pair in try_remove_folded_pair, #2904)
+    folded = norm(_method(text, 'bool try_remove_folded_pair('))
     if (norm('IsZeroLengthContraction(Mesh.GetVertex(a), Mesh.GetVertex(b), p) && try_merge_zero_length(a, b)') not in collapse
-            or text.count('try_merge_zero_length(') != 2
+            or text.count('try_merge_zero_length(') != 4
+            or norm('if (d < 0 || c == d || Mesh.GetVertex(c) != Mesh.GetVertex(d))') not in folded
+            or norm('return try_merge_zero_length(c, d) || try_merge_zero_length(d, c);') not in folded
             or 'return p == pb && pa == p;' not in _method(text, 'static bool IsZeroLengthContraction(')):
         raise ValueError('try_merge_zero_length is not limited to a zero-length edge; review drift_reference.py')
     # the partner lists (a cache of intersecting pairs, updated at a commit) hold none of the drift records and write no mesh
