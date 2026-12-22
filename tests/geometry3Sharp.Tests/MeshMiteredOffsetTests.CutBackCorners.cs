@@ -54,9 +54,15 @@ namespace geometry3Sharp.Tests
                 m.AppendTriangle(0, 1 + k, 1 + (k + 1) % 5);
                 m.AppendTriangle(6, 1 + (k + 1) % 5, 1 + k);
             }
-            var op = new MeshMiteredOffset { Mesh = m, Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = 0.181 };
+            var op = new MeshMiteredOffset { Mesh = m, Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = 0.181, NoBladeJoinsForTests = true };
             Assert.False(op.Compute());
             Assert.Equal(0, op.CutBackCornerCount);
+
+            // (#2062) two of its edges are blades: with the joins there the corner is cut at the miter limit, and the refusal is the same
+            op.NoBladeJoinsForTests = false;
+            Assert.False(op.Compute());
+            Assert.Equal(MeshMiteredOffset.OffsetStatus.InsideOut, op.Status);
+            Assert.Equal(0, op.RunsWithoutBladeJoins);
         }
 
         // DoubleSided: a corner that no plane bounds is rejected before its tips are cut at the natural miter, the cut must not make it acceptable. An open star whose vertex lies next to a narrow

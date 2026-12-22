@@ -878,6 +878,89 @@ namespace gs
         }
 
         /// <summary>
+        /// Does result lack more than maxShare of the solid of asGiven, if the space inside its inside-out parts (winding number below -0.5) counts as
+        /// solid where reading (the same input, re-oriented) is solid? The winding number of the input as given has such an open part as empty, so a
+        /// result without it agrees with asGiven alone. A cavity is not solid in reading and does not count.
+        /// </summary>
+        internal static bool LosesInsideOutParts(SolidReference reading, SolidReference asGiven, SolidReference result, double maxShare,
+            int samples = 100000, int seed = 1, double z = 4)
+        {
+            DMeshAABBTree3 tree = asGiven.Tree;
+            if (tree == null)
+                return false;
+            double scale = normalizing_scale(asGiven.Mesh, result.Mesh);
+            if (scale != 1)
+                return LosesInsideOutParts(reading.Scaled(scale), asGiven.Scaled(scale), result.Scaled(scale), maxShare, samples, seed, z);
+            Func<Vector3d, bool> solid = (p) => {
+                double w = tree.FastWindingNumber(p);
+                return w > 0.5 || (w < -0.5 && reading.Inside(p));
+            };
+            return missing_share(solid, sample_region(asGiven.Mesh, null), result.Inside, samples, seed, false, maxShare, z) > maxShare;
+        }
+
+        // winding numbers of an open mesh up to which a point is outside and from which it is inside; between them, near a hole, the mesh does not say (the middle
+        // between the values of a closed mesh, 0 and 1, and the threshold 1/2 of the solid)
+        const double DecidedOutside = 0.25, DecidedInside = 0.75;
+
+        /// <summary>
+        /// Does result lack most of a connected part of the reading, an open one included, or fill most of a cavity whose wall is such a part? The space that only this part makes solid (winding number
+        /// of the reading at least 3/4, without the part at most 1/4: between them the winding number of an open mesh does not decide) is sampled in the part's box until 64 of at most 2048 points lie in it; the
+        /// part is lost if fewer than half of them lie in the result. For the wall of a cavity it is the space that
+        /// is empty in the reading, solid without the wall, and lost if more than half of it is solid in the result. Parts with fewer than 8 such points (sheets, wide open parts, walls thin against their box, parts inside others) and parts below MinComponentDiagonal of the largest are not
+        /// judged; at most maxParts, the largest boxes first. Deterministic (seed). Unlike LostComponents, which leaves open parts out.
+        /// </summary>
+        internal static bool LosesAPartOrCavity(SolidReference reading, SolidReference result, int maxParts = 1000, int seed = 1)
+        {
+            DMesh3 mesh = reading.Mesh;
+            if (mesh.TriangleCount == 0 || reading.Tree == null)
+                return false;
+            var comps = new MeshConnectedComponents(mesh);
+            comps.FindConnectedT();
+            var parts = new List<KeyValuePair<double, int[]>>();
+            foreach (var comp in comps.Components) {
+                AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
+                foreach (int t in comp.Indices)
+                    box.Contain(mesh.GetTriBounds(t));
+                parts.Add(new KeyValuePair<double, int[]>(MeshRobustRepairLostParts.diagonal(box), comp.Indices));
+            }
+            double min = MinComponentDiagonal * parts.Max(p => p.Key);
+            parts = parts.Where(p => p.Key > 0 && p.Key >= min).OrderByDescending(p => p.Key).Take(maxParts).ToList();
+            var lost = new bool[parts.Count];
+            gParallel.ForEach(Interval1i.Range(parts.Count), (k) => {
+                var part = new DMesh3();
+                var map = new Dictionary<int, int>();
+                Func<int, int> vertex = (v) => {
+                    int m;
+                    if (map.TryGetValue(v, out m) == false)
+                        map[v] = m = part.AppendVertex(mesh.GetVertex(v));
+                    return m;
+                };
+                foreach (int t in parts[k].Value) {
+                    Index3i tri = mesh.GetTriangle(t);
+                    part.AppendTriangle(vertex(tri.a), vertex(tri.b), vertex(tri.c));
+                }
+                DMeshAABBTree3 own;
+                winding_inside(part, out own);
+                AxisAlignedBox3d box = TriangleBounds(part);
+                var rnd = new Random(seed + 7919 * k);
+                int inside = 0, covered = 0;
+                for (int tries = 0; tries < 2048 && inside < 64; ++tries) {
+                    var p = box.Min + new Vector3d(rnd.NextDouble() * box.Width, rnd.NextDouble() * box.Height, rnd.NextDouble() * box.Depth);
+                    double all = reading.Tree.FastWindingNumber(p);
+                    double without = all - own.FastWindingNumber(p);
+                    bool solid = all >= DecidedInside && without <= DecidedOutside;
+                    if (solid == false && !(all <= DecidedOutside && without >= DecidedInside))
+                        continue;
+                    inside++;
+                    if (result.Inside(p) == solid)
+                        covered++;
+                }
+                lost[k] = inside >= 8 && 2 * covered < inside;
+            });
+            return lost.Any(l => l);
+        }
+
+        /// <summary>
         /// Is VolumeIoU(input, result) at least minIoU? Samples are classified in rounds (samples / 32, then
         /// doubling), and after each round the share of the union that is in only one of the solids gets a
         /// confidence interval (Wilson score, z standard deviations); the answer is given as soon as the interval

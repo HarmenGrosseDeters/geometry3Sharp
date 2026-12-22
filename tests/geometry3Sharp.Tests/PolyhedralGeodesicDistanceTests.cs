@@ -519,16 +519,16 @@ namespace geometry3Sharp.Tests
         public void ThinStrip_MergeGuardMatchesFullScan()
         {
             // With the xiCap guard removed, the block skip misses a merge on this strip.
-            // The full scan and the optimized scan both finish under the small budget.
+            // (another strip than before #3357, where the guard no longer mattered: 552 windows and 17 merges without it.)
             double h = Math.Pow(2, -28);
-            DMesh3 mesh = Grid(-1, -h, 1, h, 9, 5, (x, y) => 0, alternating: false);
-            var indexed = new PolyhedralGeodesicDistance(mesh) { MaxWindows = 1500 };
-            var full = new PolyhedralGeodesicDistance(mesh) { MaxWindows = 1500 };
+            DMesh3 mesh = Grid(-1, -h, 1, h, 9, 3, (x, y) => 0, alternating: true);
+            var indexed = new PolyhedralGeodesicDistance(mesh) { MaxWindows = 2000 };
+            var full = new PolyhedralGeodesicDistance(mesh) { MaxWindows = 2000 };
             PropertyInfo useFull = typeof(PolyhedralGeodesicDistance).GetProperty("UseFullWindowScan", BindingFlags.Instance | BindingFlags.NonPublic);
             Assert.NotNull(useFull);
             useFull.SetValue(full, true);
-            Assert.Equal(PolyhedralGeodesicStatus.Ok, full.Compute(new[] { 18 }));
-            Assert.Equal(PolyhedralGeodesicStatus.Ok, indexed.Compute(new[] { 18 }));
+            Assert.Equal(PolyhedralGeodesicStatus.Ok, full.Compute(new[] { 0 }));
+            Assert.Equal(PolyhedralGeodesicStatus.Ok, indexed.Compute(new[] { 0 }));
             Assert.Equal(full.Windows, indexed.Windows);
             Assert.Equal(full.Merges, indexed.Merges);
             Assert.Equal(full.Distance.Select(BitConverter.DoubleToInt64Bits), indexed.Distance.Select(BitConverter.DoubleToInt64Bits));
