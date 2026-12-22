@@ -120,6 +120,42 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // 3MF core 3.3: a transform of negative determinant must not change the sign of the volume, so the reader turns the triangles.
+        // item and component transforms combine: two mirrors are no mirror. The scales of 2^-400 and 2^400 (the determinant under- and overflows)
+        // give the same triangles
+        [Theory]
+        [InlineData(-1, 1, 1, 1, 1.0)]
+        [InlineData(1, 1, -1, 1, 1.0)]
+        [InlineData(1, -1, 1, 1, 1.0)]
+        [InlineData(-1, 1, 1, -1, 1.0)]
+        [InlineData(1, 1, 1, -1, 1.0)]
+        [InlineData(-1, -1, 1, 1, 1.0)]
+        [InlineData(-1, -1, -1, 1, 1.0)]
+        [InlineData(-1, 1, 1, 1, 3.8725919148493183e-121)]
+        [InlineData(-1, 1, 1, 1, 2.5822498780869086e+120)]
+        public void Read_MirroringTransform_KeepsVolumeSign(int sx, int sy, int sz, int itemSx, double scale)
+        {
+            Func<double, double, double, string> diag = (x, y, z) => string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                "{0:R} 0 0 0 {1:R} 0 0 0 {2:R} 0 0 0", x, y, z);
+            string model = Model(
+                "<object id=\"1\" type=\"model\">" + TetMesh + "</object>" +
+                "<object id=\"2\" type=\"model\"><components><component objectid=\"1\" transform=\"" + diag(sx * scale, sy * scale, sz * scale) + "\"/></components></object>",
+                "<item objectid=\"2\" transform=\"" + diag(itemSx, 1, 1) + "\"/>");
+            IOReadResult r;
+            DMesh3 m = Assert.Single(Read(MakePackage(model), out r));
+            Assert.True(r.code == IOCode.Ok, r.message);
+            Assert.True(m.IsClosed());
+            Assert.Equal(4, m.TriangleCount);
+
+            // every face points away from the fourth corner of the tetrahedron, that is: outward
+            foreach (int tid in m.TriangleIndices()) {
+                Index3i t = m.GetTriangle(tid);
+                int other = m.VertexIndices().Single(v => v != t.a && v != t.b && v != t.c);
+                Vector3d a = m.GetVertex(t.a) / scale, b = m.GetVertex(t.b) / scale, c = m.GetVertex(t.c) / scale, d = m.GetVertex(other) / scale;
+                Assert.True((b - a).Cross(c - a).Dot(d - a) < 0);
+            }
+        }
+
         [Fact]
         public void Read_ItemTransform_And_Units()
         {
