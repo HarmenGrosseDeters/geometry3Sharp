@@ -39,7 +39,8 @@ namespace g3
     ///   * .3mf : 3D Manufacturing Format (core spec), converted to millimeters
     ///   * .gltf / .glb : glTF 2.0
     /// 
-    /// Easiest use is the static <see cref="ReadMesh(string)"/>, which returns the first mesh or null.
+    /// Easiest use is the static <see cref="ReadMergedMesh(string)"/>, which returns everything in the file as one mesh, or
+    /// <see cref="ReadMeshes(string)"/>, which returns one mesh per part. <see cref="ReadMesh(string)"/> returns the first part only.
     /// To get all meshes and error details, use <see cref="ReadFile(string, ReadOptions, IMeshBuilder)"/> with a
     /// <see cref="DMesh3Builder"/> and read builder.Meshes afterwards.
     /// Read errors are returned as an <see cref="IOReadResult"/> code, exceptions thrown by format readers are
@@ -283,7 +284,8 @@ namespace g3
         /// This is basically a utility function, returns first mesh in file, with default options.
         /// Returns null if the read failed (the error code is discarded; use <see cref="ReadFile(string, ReadOptions, IMeshBuilder)"/>
         /// to get it). Throws ArgumentOutOfRangeException if the file was read successfully but contains no mesh.
-        /// Other meshes in the file (eg further 3MF build items, glTF nodes, STL solids) are discarded.
+        /// Other meshes in the file (eg further 3MF build items, glTF nodes, STL solids) are discarded without any message:
+        /// use <see cref="ReadMergedMesh(string)"/> for the whole file or <see cref="ReadMeshes(string)"/> to see how many there are.
         /// </summary>
         static public DMesh3 ReadMesh(string sFilename)
         {
@@ -303,6 +305,76 @@ namespace g3
             DMesh3Builder builder = new DMesh3Builder();
             IOReadResult result = ReadFile(stream, sExtension, ReadOptions.Defaults, builder);
             return (result.code == IOCode.Ok) ? builder.Meshes[0] : null;
+        }
+
+
+        /// <summary>
+        /// All meshes of the file, in file order, with default options (eg one per 3MF build item, glTF node with a mesh or STL solid).
+        /// Returns null if the read failed (use <see cref="ReadFile(string, ReadOptions, IMeshBuilder)"/> to get the error code).
+        /// </summary>
+        static public List<DMesh3> ReadMeshes(string sFilename)
+        {
+            DMesh3Builder builder = new DMesh3Builder();
+            IOReadResult result = ReadFile(sFilename, ReadOptions.Defaults, builder);
+            return (result.code == IOCode.Ok) ? builder.Meshes : null;
+        }
+
+        /// <summary> As <see cref="ReadMeshes(string)"/>, from a stream in the format sExtension (without the dot). </summary>
+        static public List<DMesh3> ReadMeshes(Stream stream, string sExtension)
+        {
+            DMesh3Builder builder = new DMesh3Builder();
+            IOReadResult result = ReadFile(stream, sExtension, ReadOptions.Defaults, builder);
+            return (result.code == IOCode.Ok) ? builder.Meshes : null;
+        }
+
+        /// <summary>
+        /// Everything in the file as one mesh, with default options. A file with one mesh gives the same mesh as
+        /// <see cref="ReadMesh(string)"/>. Several meshes are appended in file order without welding; the triangle groups are
+        /// renumbered from 0 so that no two parts share one (a part without groups becomes one group, a triangle without a group
+        /// stays without). Vertex normals, colors and UVs are kept where any part has them (the vertices of the other parts get
+        /// the normal (0,1,0), white and UV (0,0)); materials and metadata of the parts are not kept.
+        /// Returns null if the read failed or the file holds no mesh.
+        /// </summary>
+        static public DMesh3 ReadMergedMesh(string sFilename)
+        {
+            return merge(ReadMeshes(sFilename));
+        }
+
+        /// <summary> As <see cref="ReadMergedMesh(string)"/>, from a stream in the format sExtension (without the dot). </summary>
+        static public DMesh3 ReadMergedMesh(Stream stream, string sExtension)
+        {
+            return merge(ReadMeshes(stream, sExtension));
+        }
+
+        static DMesh3 merge(List<DMesh3> parts)
+        {
+            if (parts == null || parts.Count == 0)
+                return null;
+            if (parts.Count == 1)
+                return parts[0];
+            bool normals = false, colors = false, uvs = false;
+            foreach (DMesh3 part in parts) {
+                normals |= part.HasVertexNormals;
+                colors |= part.HasVertexColors;
+                uvs |= part.HasVertexUVs;
+            }
+            DMesh3 merged = new DMesh3(normals, colors, uvs, true);
+            int nextGroup = 0;
+            foreach (DMesh3 part in parts) {
+                var groups = new Dictionary<int, int>();
+                int[] map = new int[part.MaxVertexID];
+                foreach (int vid in part.VertexIndices())
+                    map[vid] = merged.AppendVertex(part.GetVertexAll(vid));
+                foreach (int tid in part.TriangleIndices()) {
+                    Index3i t = part.GetTriangle(tid);
+                    int gid = part.HasTriangleGroups ? part.GetTriangleGroup(tid) : 0;
+                    int newId = DMesh3.InvalidID;
+                    if (gid >= 0 && !groups.TryGetValue(gid, out newId))
+                        groups.Add(gid, newId = nextGroup++);
+                    merged.AppendTriangle(new Index3i(map[t.a], map[t.b], map[t.c]), newId);
+                }
+            }
+            return merged;
         }
 
 
