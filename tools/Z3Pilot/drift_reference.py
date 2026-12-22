@@ -37,7 +37,10 @@ replayed with fractions outside Z3; UNKNOWN never counts):
 MUTANTS of the rule (C) are searched for a counterexample the same way; each one found is pinned in
 test_drift_reference.py and replayed there with fractions.
 """
+import functools
 import itertools
+import os
+import pathlib
 import re
 from fractions import Fraction
 
@@ -985,8 +988,173 @@ RULE_METHODS = [
         }"""),
 ]
 
+# the merge of a zero-length edge (#3250), whole: the lists of the edit (every triangle of a and of the pairs at b removed, the others added again), the
+# link test and the bound of what it leaves uncovered, with its helpers. The proof is in SAFE_ROUNDING_D1_DRIFT.md, section 3.4
+MERGE_METHODS = [
+    ('bool try_merge_zero_length(', """bool try_merge_zero_length(int a, int b)
+        {
+            if (LockedEdges != null || RuleLockedEdges != null) {
+                foreach (int x in Mesh.VtxVerticesItr(a))
+                    if ((LockedEdges != null && LockedEdges.Contains(LockedKey(a, x))) || (RuleLockedEdges != null && RuleLockedEdges.Contains(LockedKey(a, x))))
+                        return false;
+            }
+            begin_edit();
+            var ta = new List<int>(Mesh.VtxTrianglesItr(a));
+            var taSet = new HashSet<int>(ta);
+            foreach (int t in ta) removed.Add(t);
+            var candidates = new List<Index3i>();
+            foreach (int t in ta) {
+                Index3i tv = Mesh.GetTriangle(t);
+                var n = new Index3i(tv.a == a ? b : tv.a, tv.b == a ? b : tv.b, tv.c == a ? b : tv.c);
+                if (n.a == n.b || n.b == n.c || n.c == n.a) continue;
+                candidates.Add(n);
+            }
+            var dead = new bool[candidates.Count];
+            var existingDead = new HashSet<int>();
+            for (int i = 0; i < candidates.Count; ++i) {
+                Index3i n = candidates[i];
+                int k = n.a == b ? 0 : n.b == b ? 1 : 2;
+                int exy = Mesh.FindEdge(n[(k + 1) % 3], n[(k + 2) % 3]);
+                if (exy < 0) continue;
+                Index2i xt = Mesh.GetEdgeT(exy);
+                foreach (int t in new[] { xt.a, xt.b }) {
+                    if (t == DMesh3.InvalidID || taSet.Contains(t) || existingDead.Contains(t)) continue;
+                    Index3i tv = Mesh.GetTriangle(t);
+                    if (tv.a == b || tv.b == b || tv.c == b) { dead[i] = true; existingDead.Add(t); break; }
+                }
+            }
+            if (LockedEdges != null || RuleLockedEdges != null) {
+                foreach (int t in existingDead) {
+                    Index3i tv = Mesh.GetTriangle(t);
+                    for (int k = 0; k < 3; ++k) {
+                        long key = LockedKey(tv[k], tv[(k + 1) % 3]);
+                        if ((LockedEdges != null && LockedEdges.Contains(key)) || (RuleLockedEdges != null && RuleLockedEdges.Contains(key)))
+                            return false;
+                    }
+                }
+            }
+            foreach (int t in existingDead) removed.Add(t);
+            for (int i = 0; i < candidates.Count; ++i)
+                if (dead[i] == false) { added.Add(candidates[i]); addedFrom.Add(-1); }
+            if (added.Count == 0) return false;
+            {
+                var next = new Dictionary<int, int>();
+                int links = 0;
+                bool ok = true;
+                void Link(Index3i t) {
+                    int k = t.a == b ? 0 : t.b == b ? 1 : 2;
+                    int u = t[(k + 1) % 3], v = t[(k + 2) % 3];
+                    ++links;
+                    if (next.ContainsKey(u)) ok = false; else next[u] = v;
+                }
+                foreach (int t in Mesh.VtxTrianglesItr(b))
+                    if (taSet.Contains(t) == false && existingDead.Contains(t) == false) Link(Mesh.GetTriangle(t));
+                foreach (Index3i t in added) Link(t);
+                if (ok) {
+                    int start = -1;
+                    foreach (var kv in next) { start = kv.Key; break; }
+                    int cur = start, steps = 0;
+                    do {
+                        if (next.TryGetValue(cur, out int nx) == false) { ok = false; break; }
+                        cur = nx; ++steps;
+                    } while (cur != start && steps <= links);
+                    if (ok && steps != links) ok = false;
+                }
+                if (ok == false) return false;
+            }
+            double uncovered = 0;
+            foreach (int t in existingDead) {
+                Index3i tv = Mesh.GetTriangle(t);
+                int k = tv.a == b ? 0 : tv.b == b ? 1 : 2;
+                int x = tv[(k + 1) % 3], y = tv[(k + 2) % 3];
+                uncovered = Math.Max(uncovered, RemovedFoldDistance(Mesh.GetVertex(b), Mesh.GetVertex(x), Mesh.GetVertex(y), added_has_edge(b, x), added_has_edge(b, y)));
+            }
+            foreach (int t in ta) {
+                Index3i tv = Mesh.GetTriangle(t);
+                if (tv.a != b && tv.b != b && tv.c != b) continue;
+                int x = tv.a != a && tv.a != b ? tv.a : tv.b != a && tv.b != b ? tv.b : tv.c;
+                bool inPair = false;
+                foreach (int p in existingDead) {
+                    Index3i pv = Mesh.GetTriangle(p);
+                    if (pv.a == x || pv.b == x || pv.c == x) inPair = true;
+                }
+                if (inPair == false && added_has_edge(b, x) == false)
+                    uncovered = Math.Max(uncovered, Mesh.GetVertex(b).Distance(Mesh.GetVertex(x)));
+            }
+            if (improves(0, uncovered, true) == false)
+                return false;
+            Vector3d pa = Mesh.GetVertex(a);
+            var old = new List<Index3i>();
+            var references = save_references(removed);
+            foreach (int t in removed) { old.Add(Mesh.GetTriangle(t)); remove_triangle(t); }
+            var tids = new List<int>();
+            foreach (Index3i t in added) {
+                int tid = Mesh.AppendTriangle(t.a, t.b, t.c);
+                if (tid < 0) {
+                    foreach (int u in tids) remove_triangle(u);
+                    for (int j = 0; j < old.Count; ++j) {
+                        int back = Mesh.AppendTriangle(old[j].a, old[j].b, old[j].c);
+                        if (back >= 0) { mark_dirty(back); restore_reference(back, references[j]); }
+                    }
+                    return false;
+                }
+                tids.Add(tid);
+                mark_dirty(tid);
+            }
+            if (Mesh.GetVtxEdgeCount(a) == 0) {
+                if (atPosition != null) position_remove(a, pa);
+                Mesh.RemoveVertex(a);
+            }
+            foreach (Index3i t in old)
+                for (int k = 0; k < 3; ++k)
+                    if (t[k] != a && Mesh.IsVertex(t[k]) && Mesh.GetVtxEdgeCount(t[k]) == 0) {
+                        if (atPosition != null) position_remove(t[k], Mesh.GetVertex(t[k]));
+                        Mesh.RemoveVertex(t[k]);
+                    }
+            touched.Add(b);
+            addedIds.AddRange(tids);
+            commit_drift();
+            ZeroLengthEdgesMerged++;
+            return true;
+        }"""),
+    ('bool added_has_edge(', """bool added_has_edge(int u, int v)
+        {
+            foreach (Index3i t in added)
+                if ((t.a == u || t.b == u || t.c == u) && (t.a == v || t.b == v || t.c == v))
+                    return true;
+            return false;
+        }"""),
+    ('static double RemovedFoldDistance(', """static double RemovedFoldDistance(Vector3d b, Vector3d x, Vector3d y, bool keepX, bool keepY)
+        {
+            double d = Math.Max(b.Distance(x), b.Distance(y));
+            if (keepX)
+                d = Math.Min(d, segment_distance(y, b, x));
+            if (keepY)
+                d = Math.Min(d, segment_distance(x, b, y));
+            if (keepX && keepY)
+                d = Math.Min(d, Math.Min(0.5 * x.Distance(y), segment_distance(b, x, y)));
+            return d;
+        }"""),
+    ('static double segment_distance(', """static double segment_distance(Vector3d p, Vector3d a, Vector3d b)
+        {
+            Vector3d ab = b - a;
+            double l2 = ab.LengthSquared;
+            double t = (l2 > 0) ? MathUtil.Clamp((p - a).Dot(ab) / l2, 0, 1) : 0;
+            return p.Distance(a + t * ab);
+        }"""),
+]
 
-LIBRARY_DIRS = ('mesh_ops', 'mesh', 'math', 'core', 'spatial', 'demos', 'tools', 'benchmarks')
+
+
+
+@functools.lru_cache(maxsize=None)
+def _library_files():
+    """every C# file of the repository but the tests and the build output"""
+    found = []
+    for folder, sub, names in os.walk(ROOT):
+        sub[:] = [x for x in sub if x not in ('tests', 'bin', 'obj') and not x.startswith('.')]
+        found += [pathlib.Path(folder) / n for n in names if n.endswith('.cs')]
+    return sorted(found)
 
 
 def source_contract():
@@ -1026,7 +1194,7 @@ def source_contract():
         if -1 in at or at != sorted(at) or not body.endswith(norm('} finally {' + restore + '}}')) or any(
                 w in body for w in ('set_vertex(', 'improves(', 'commit_drift(', 'Mesh.Set', 'begin_edit(')):
             raise ValueError(name + ' does more than ask a query about a proposed vertex; review drift_reference.py')
-        calls = sum(f.read_text(encoding='utf-8-sig').count(name) for d in LIBRARY_DIRS for f in sorted((ROOT / d).rglob('*.cs')))
+        calls = sum(f.read_text(encoding='utf-8-sig').count(name) for f in _library_files())
         if calls != 1:
             raise ValueError(name + ' is called by the library; review drift_reference.py')
     # the queries that look at the mesh without the proposal clear both proposed vertices and put them back, on every path:
@@ -1132,7 +1300,7 @@ def source_contract():
 		}""") not in norm(vec):
         raise ValueError('Vector3d.Distance changed; review the rounding model of drift_reference.py')
     # the rule: the bounds, the proposal, the ghosts and the commit, as written
-    for signature, expected in RULE_METHODS:
+    for signature, expected in RULE_METHODS + MERGE_METHODS:
         if signature not in text:
             raise ValueError(signature + ' is gone; review drift_reference.py')
         if norm(_method(text, signature)) != norm(expected):
@@ -1189,15 +1357,7 @@ def source_contract():
                         ('bool try_zip(', """double surface = 2 * Math.Max(segment_distance(pos(c), pa, pos(b)), segment_distance(pos(d), pa, pos(b)));
             if (improves(0, surface, true) == false)"""),
                         ('bool try_remove_vertex(', """double surface = Math.Max(pos(u).Distance(dist.TriangleClosest), dist.Get());
-            if (improves(0, surface, true, true) == false)"""),
-                        ('bool try_merge_zero_length(', """double uncovered = 0;
-            foreach (int t in existingDead) {
-                Index3i tv = Mesh.GetTriangle(t);
-                int k = tv.a == b ? 0 : tv.b == b ? 1 : 2;
-                int x = tv[(k + 1) % 3], y = tv[(k + 2) % 3];
-                uncovered = Math.Max(uncovered, RemovedFoldDistance(Mesh.GetVertex(b), Mesh.GetVertex(x), Mesh.GetVertex(y), added_has_edge(b, x), added_has_edge(b, y)));
-            }
-            if (improves(0, uncovered, true) == false)""")):
+            if (improves(0, surface, true, true) == false)""")):
         if norm(bound) not in norm(_method(text, edit)):
             raise ValueError(edit + ' charges another bound of its step; prove it and review drift_reference.py')
     # the merge is called only for two vertices at the same position (then every added triangle is where the one it renames was)

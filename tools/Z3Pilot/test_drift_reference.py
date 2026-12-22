@@ -230,6 +230,16 @@ class DriftReferenceTests(unittest.TestCase):
             # the merge of a zero-length edge (#3250): no charge for the removed pair, a pair with one edge taken as kept, any short edge
             ('MeshRoundingRepair.cs', 'improves(0, uncovered, true)', 'improves(0, 0, true)'),
             ('MeshRoundingRepair.cs', 'added_has_edge(b, x), added_has_edge(b, y)));', 'true, true));'),
+            # (the proof needs the whole method: no charge for a segment of the edge's own triangles, the link test or the last triangle's test dropped, a pair
+            # that is not at b, a pair that is not listed as removed, a smaller bound, an edge that is always kept)
+            ('MeshRoundingRepair.cs', 'if (inPair == false && added_has_edge(b, x) == false)', 'if (false)'),
+            ('MeshRoundingRepair.cs', 'if (ok && steps != links) ok = false;', ''),
+            ('MeshRoundingRepair.cs', 'if (added.Count == 0) return false;', ''),
+            ('MeshRoundingRepair.cs', 'if (tv.a == b || tv.b == b || tv.c == b) { dead[i] = true; existingDead.Add(t); break; }', '{ dead[i] = true; existingDead.Add(t); break; }'),
+            ('MeshRoundingRepair.cs', 'foreach (int t in existingDead) removed.Add(t);', ''),
+            ('MeshRoundingRepair.cs', '0.5 * x.Distance(y)', '0.25 * x.Distance(y)'),
+            ('MeshRoundingRepair.cs', 'double d = Math.Max(b.Distance(x), b.Distance(y));', 'double d = Math.Min(b.Distance(x), b.Distance(y));'),
+            ('MeshRoundingRepair.cs', '            foreach (Index3i t in added)\n                if ((t.a == u', '            return true;\n            foreach (Index3i t in added)\n                if ((t.a == u'),
             ('MeshRoundingRepair.cs', '{ return p == pb && pa == p; }', '{ return p == pb; }'),
             # a new edit, or another bound of a known one
             ('MeshRoundingRepair.cs', 'improves(0, 2 * w, true)', 'improves(0, w, true)'),

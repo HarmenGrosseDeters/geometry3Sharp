@@ -187,8 +187,8 @@ Results still depend on the order of the edits, and more edits pass, so single o
 - Removed components (tiny, thin) are outside the theorem, as today.
 
 **The merge of a zero-length edge (`try_merge_zero_length`, #3250).** a and b are at one position, so every added triangle is a
-removed one (E1 and one half of E2 with distance 0). The other half fails with distance 0 where a back-to-back pair (b, x, y) goes:
-nothing else need cover it. Its bound δ is `RemovedFoldDistance`, the largest over the pairs:
+removed one (E1 and one half of E2 with distance 0). The other half fails with distance 0 where a back-to-back pair (b, x, y) or
+a triangle of the edge a-b goes: nothing else need cover it. Its bound δ is the largest over the pairs (`RemovedFoldDistance`) and the triangles of the edge a-b:
 
 - Always max(|bx|, |by|): b stays, and the distance to a point is largest at a corner.
 - With the edge b-x in an added triangle: d(y, bx), since the distance to a segment is convex, so largest at a corner, and 0 at b and x.
@@ -196,7 +196,9 @@ nothing else need cover it. Its bound δ is `RemovedFoldDistance`, the largest o
 - With both: |xy| / 2, because the parallel to x-y through a point meets b-x and b-y at most |xy| apart; and d(b, xy). Where b
   projects into x-y, the parallels to that altitude reach b-x or b-y within its length; where it does not, d(b, xy) is |bx| or |by|, at
   least the distance of that corner to the other segment.
-- The two triangles of the edge a-b are the segments b-x. Either b-x is an edge of an added triangle, or of a pair and in its bound.
+- A triangle (a, b, x) of the edge a-b is the segment b-x. If b-x is an edge of an added triangle, it is covered; if it is an edge of a
+  pair, it is in that pair's bound. Otherwise only b is sure to stay, and it charges |bx|. This happens where no other triangle of a has
+  the edge a-x: a flap in a slit of an open mesh, a needle that hangs on a bowtie vertex.
 
 `MeshRoundingRepairOptionDriftTests` measures the Hausdorff distance against `MaxDrift` for this and the other options.
 

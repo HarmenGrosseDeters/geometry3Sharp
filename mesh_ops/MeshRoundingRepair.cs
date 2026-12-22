@@ -5653,16 +5653,27 @@ namespace g3
                 }
                 if (ok == false) return false;
             }
-            // (no point moves, but a pair that goes leaves its area uncovered: that distance is the edit's surface bound, #3250. Both of a pair are the same
-            // triangle of points, so the one at b stands for both; every other triangle of a is the one it is renamed to, or, with the edge a-b, the segment
-            // b-x to its third corner x: x is in the link of b after the edit, or b-x is an edge of a removed pair; in the first case the triangle across a-x is
-            // among the added ones, renamed (it is not of a pair, and without it the link would not close), so b-x is covered, in the second it is in the pair's bound)
+            // (no point moves, but what goes can leave its place uncovered: that distance is the edit's surface bound, #3250. Every triangle of a is the one it is
+            // renamed to, at distance 0, but for two kinds. A pair: both are the same triangle of points, so the one at b stands for both. A triangle (a, b, x) of
+            // the edge a-b: the segment b-x, covered by an added triangle with that edge, or in the bound of a pair with it; otherwise nothing of it need stay but b)
             double uncovered = 0;
             foreach (int t in existingDead) {
                 Index3i tv = Mesh.GetTriangle(t);
                 int k = tv.a == b ? 0 : tv.b == b ? 1 : 2;
                 int x = tv[(k + 1) % 3], y = tv[(k + 2) % 3];
                 uncovered = Math.Max(uncovered, RemovedFoldDistance(Mesh.GetVertex(b), Mesh.GetVertex(x), Mesh.GetVertex(y), added_has_edge(b, x), added_has_edge(b, y)));
+            }
+            foreach (int t in ta) {
+                Index3i tv = Mesh.GetTriangle(t);
+                if (tv.a != b && tv.b != b && tv.c != b) continue;
+                int x = tv.a != a && tv.a != b ? tv.a : tv.b != a && tv.b != b ? tv.b : tv.c;
+                bool inPair = false;
+                foreach (int p in existingDead) {
+                    Index3i pv = Mesh.GetTriangle(p);
+                    if (pv.a == x || pv.b == x || pv.c == x) inPair = true;
+                }
+                if (inPair == false && added_has_edge(b, x) == false)
+                    uncovered = Math.Max(uncovered, Mesh.GetVertex(b).Distance(Mesh.GetVertex(x)));
             }
             if (improves(0, uncovered, true) == false)
                 return false;
