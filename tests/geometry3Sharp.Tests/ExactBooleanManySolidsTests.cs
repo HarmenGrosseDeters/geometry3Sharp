@@ -28,10 +28,14 @@ namespace geometry3Sharp.Tests
         static bool Has(int set, int solid) => (set >> solid & 1) != 0;
         static int Count(int set) { int n = 0; for (; set != 0; set &= set - 1) ++n; return n; }
 
-        static ExactMeshBoolean Run(IEnumerable<DMesh3> solids, Func<int, bool> rule, Ops? op, bool exact)
+        // (the library decides with its cell graph from this number of patches on: 1 for every second seed, so that both ways are judged)
+        int cellGraphFrom = 64;
+
+        ExactMeshBoolean Run(IEnumerable<DMesh3> solids, Func<int, bool> rule, Ops? op, bool exact)
         {
             List<DMesh3> copies = solids.Select(m => new DMesh3(m)).ToList();
             ExactMeshBoolean b = op != null ? new ExactMeshBoolean(copies, op.Value) : new ExactMeshBoolean(copies, w => rule(SetOf(w)));
+            b.CellGraphMinPatches = cellGraphFrom;
             if (exact) { b.SafeRounding = false; b.ComputeExactVertices = true; }
             Assert.True(b.Compute(), b.Status + " " + b.Error);
             return b;
@@ -44,6 +48,7 @@ namespace geometry3Sharp.Tests
             return s;
         }
 
+        // (two parts that touch and are both kept whole have the same fingerprint as their union: the check of the rounded result sees that)
         static string ExactFault(ExactMeshBoolean b, SurfaceFingerprint truth)
         {
             string closed = Closed(b.Result);
@@ -146,6 +151,7 @@ namespace geometry3Sharp.Tests
                 // (tiny solids turned and moved to large coordinates can collapse in their doubles: no input for this test)
                 if (!solids.All(ConvexCellOracle.IsSolid)) { ++rejected; continue; }
                 ++withSolids[solids.Length];
+                cellGraphFrom = seed % 2 == 0 ? 64 : 1;
                 var oracle = new ConvexCellOracle(solids);
                 var r = new Random(seed);
                 foreach (var (name, rule, op) in Rules(r, solids.Length)) {
@@ -155,6 +161,7 @@ namespace geometry3Sharp.Tests
             }
             output.WriteLine($"{family} {from}..{from + count - 1}: {judged} Booleans judged, {faults.Count} wrong; {notClean} reported not clean, {crossedContacts} with crossed contacts (#3379), {points} points, {rejected} cases rejected; cases with 2 to 5 solids: {string.Join(" ", withSolids.Skip(2))}");
             Assert.True(judged >= 4 * count, "too few cases judged: " + judged);
+            Assert.True(notClean <= judged / 20, "too many results not clean: " + notClean);
             Assert.True(crossedContacts <= judged / 200, "too many crossed contacts: " + crossedContacts);
             return string.Join("\n", faults.Take(5));
         }
@@ -197,6 +204,7 @@ namespace geometry3Sharp.Tests
             var tools = Enumerable.Range(0, steps + 1).Select(_ => BooleanManySolidsCases.Lattice(r, 4)).ToArray();
             if (r.Next(3) == 0) tools = BooleanManySolidsCases.Moved(r, tools);
             if (reach > 0) tools = tools.Select(m => r.Next(2) == 0 ? BooleanManySolidsCases.Nudged(r, m, reach) : m).ToArray();
+            cellGraphFrom = seed % 2 == 0 ? 64 : 1;
             var ops = new List<Ops>();
             double drift = 0;
             DMesh3 x = tools[0];
@@ -245,6 +253,7 @@ namespace geometry3Sharp.Tests
             string faults = string.Join("\n", Enumerable.Range(from, count).Select(seed => RunChain(seed, most)).Where(f => f != "").Take(5));
             output.WriteLine($"chains {from}..{from + count - 1}: {judged} steps judged, {notClean} reported not clean, {crossedContacts} with crossed contacts (#3379), {points} points");
             Assert.True(judged >= 2 * count, "too few steps judged: " + judged);
+            Assert.True(notClean <= judged / 20, "too many results not clean: " + notClean);
             Assert.True(crossedContacts <= judged / 200, "too many crossed contacts: " + crossedContacts);
             return faults;
         }
