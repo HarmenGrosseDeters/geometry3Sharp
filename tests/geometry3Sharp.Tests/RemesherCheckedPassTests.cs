@@ -526,7 +526,7 @@ namespace geometry3Sharp.Tests
             DMesh3 input = RemesherSafePresetTests.Tube(16, 4, 1, 0.03, 3), m = new DMesh3(input);
             Remesher used = null;
             GuardedRemeshStatus status = GuardedRemesh.Run(m, c => {
-                used = new Remesher(c) { SmoothSpeedT = 0.5 };
+                used = new Remesher(c) { SeparateSweeps = false, SmoothSpeedT = 0.5 };
                 used.SetProjectionTarget(MeshProjectionTarget.Auto(input));
                 used.SetTargetEdgeLength(0.8);
                 return used;
