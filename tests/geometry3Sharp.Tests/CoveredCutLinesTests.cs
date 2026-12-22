@@ -105,6 +105,24 @@ namespace geometry3Sharp.Tests
             Assert.Equal(27.0, Invariance.Volume(r), 12);
         }
 
+        // many small sets on a small integer grid: faces in one plane, equal faces, edges and corners that touch in every way
+        [Theory]
+        [InlineData(0)]
+        [InlineData(3)]
+        public void Union_ManySmallSetsOfBoxes_SameVolume_Clean(int kind)
+        {
+            var wrong = new List<string>();
+            for (int seed = 100; seed < 500; ++seed) {
+                DMesh3 m = Boxes(kind, seed, 3 + seed % 4, spread: 3);
+                DMesh3 complete = Union(m, false).Result, covered;
+                try { covered = Union(m, true).Result; } catch (InvalidOperationException e) { wrong.Add(seed + ": " + e.Message); continue; }
+                if (Math.Abs(Invariance.Volume(complete) - Invariance.Volume(covered)) > 1e-12 * Invariance.Volume(complete)
+                    || MeshRobustRepair.NotCleanReason(covered) != MeshRobustRepair.NotCleanReason(complete))
+                    wrong.Add(seed + ": " + MeshRobustRepair.NotCleanReason(covered));
+            }
+            Assert.True(wrong.Count == 0, $"{wrong.Count} sets, seeds {string.Join("; ", wrong.Take(5))}");
+        }
+
         // lines in the outer plane of a box are left out too: many boxes with one top and one bottom plane; and the open cells drop only pairs that give nothing
         [Theory]
         [InlineData(0)]
