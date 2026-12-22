@@ -31,6 +31,12 @@ on:
       paths:
         description: 'Only these paths with commas, eg repair,repair_raw (empty: all, with the black boxes)'
         default: ''
+      import_only:
+        description: 'true: only check that every triangle of the files is read (against libigl), no booleans'
+        default: 'false'
+      poses:
+        description: 'Only these poses with commas (empty: random,flush,near)'
+        default: ''
       only:
         description: 'Only these pair numbers (a,b,c) of the seeded order; pairs must reach them (empty: all)'
         default: ''
@@ -154,15 +160,19 @@ jobs:
           MAX=200000; [ "$SOURCE" = objaverse ] && MAX=50000
           python3 benchmarks/EndToEndBoolean/end_to_end.py plan "$RUNNER_TEMP/data" cases.jsonl --pairs "$PAIRS" --shard "$SHARD" --shards "$SHARDS" --source "$SOURCE" --max-tris "$MAX" --only "$ONLY"
           python3 benchmarks/EndToEndBoolean/end_to_end.py fetch "$RUNNER_TEMP/data" cases.jsonl
+      - name: Import check
+        if: inputs.import_only == 'true'
+        run: python3 benchmarks/EndToEndBoolean/end_to_end.py import "$RUNNER_TEMP/data" cases.jsonl
       - name: Run (every row is printed to the log)
-        if: inputs.trace_ids == ''
+        if: inputs.trace_ids == '' && inputs.import_only != 'true'
         env:
           E2E_PATHS: ${{ inputs.paths }}
+          E2E_POSES: ${{ inputs.poses }}
           TIMEOUT_S: ${{ inputs.timeout_s }}
           SHARD: ${{ matrix.shard }}
         run: python3 benchmarks/EndToEndBoolean/end_to_end.py run "$RUNNER_TEMP/data" cases.jsonl "rows-$SHARD.jsonl" --timeout "$TIMEOUT_S" --meshfix "$MESHFIX_BIN"
       - name: Summary of the shard
-        if: always() && inputs.trace_ids == ''
+        if: always() && inputs.trace_ids == '' && inputs.import_only != 'true'
         env:
           SHARD: ${{ matrix.shard }}
         run: python3 benchmarks/EndToEndBoolean/end_to_end.py summary "rows-$SHARD.jsonl" | tee -a "$GITHUB_STEP_SUMMARY"

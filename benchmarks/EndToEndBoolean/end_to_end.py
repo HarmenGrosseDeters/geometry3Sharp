@@ -4,6 +4,7 @@
 #   python3 end_to_end.py run <data dir> <cases.jsonl> <rows.jsonl> [--timeout S] [--meshfix BIN]
 #   python3 end_to_end.py canary                       procedural cases with a known answer; exit 1 if the judge or a path is wrong
 #   python3 end_to_end.py trace <data dir> <id,id,...>  why a repair is wrong: the models alone, two judges, the repair in several settings
+#   python3 end_to_end.py import <data dir> <cases.jsonl>   is every triangle of the files read? against libigl's readers
 #   python3 end_to_end.py summary <rows or logs>...
 # Nothing of the data is part of the repository; rows hold ids, counts, verdicts and times only.
 import argparse, csv, json, math, os, shutil, subprocess, sys, tempfile, time
@@ -14,7 +15,7 @@ from collections import Counter, defaultdict
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOL = os.environ.get("E2E_TOOL", os.path.join(HERE, "bin/Release/net10.0/EndToEndBoolean.dll"))
 SEED = 20261222
-POSES = ["random", "flush", "near"]
+POSES = [x for x in os.environ.get("E2E_POSES", "").split(",") if x] or ["random", "flush", "near"]
 OPS = ["Union", "Intersection", "Difference"]
 OURS = ["exact", "pipeline", "pipeline_repair", "repair", "repair_raw"]      # (repair_raw: with MeshRobustRepair.RawInputReference)
 ONLY = [x for x in os.environ.get("E2E_PATHS", "").split(",") if x]             # only these paths (empty: all)
@@ -211,7 +212,7 @@ def case(A, B, pose, q, t, timeout, fix):
         if ONLY: pass
         elif os.path.exists(os.path.join(work, "A_repaired.off")): paths["repair_manifold"] = manifold(work, "repair_manifold", "%s_repaired.off", timeout)
         else: paths["repair_manifold"] = {o: {"status": paths["repair"].get(o, {}).get("status", "refused"), "why": "repair"} for o in OPS}
-        files = [os.path.join(work, f"{x}_{o}.off") for x in paths for o in OPS if os.path.exists(os.path.join(work, f"{x}_{o}.off"))]
+        files = [os.path.join(work, f"{x}_{o}.off") for x in paths for o in OPS if paths[x].get(o, {}).get("status") == "ok" and os.path.exists(os.path.join(work, f"{x}_{o}.off"))]      # (a killed process leaves half a file)
         chk = {}
         if files:
             try:
@@ -286,6 +287,30 @@ def trace(d, ids, points=4000):
         shutil.rmtree(w, ignore_errors=True)
 
 # ---- canary: cases with a known answer
+
+def distinct(V, F):
+    """the triangles of a mesh as a set: the positions of the corners in single precision, in any order; without those of no area"""
+    import numpy as np
+    C = V.astype(np.float32).astype(float) + 0.0; T = C[F]; area = np.linalg.norm(np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0]), axis=1) / 2
+    return {tuple(sorted(map(tuple, t.tolist()))): x for t, x in zip(T, area) if x > 0}
+
+def import_check(d, cases):
+    """does the library read what is in the file? Against libigl's readers: distinct triangles that one of the two does not have, and their share of the area"""
+    import igl, numpy as np
+    names = {f.split(".")[0]: os.path.join(d, "meshes", f) for f in os.listdir(os.path.join(d, "meshes"))}
+    n = Counter()
+    for k in sorted({r[x] for r in load(cases) for x in "ab"}):
+        w = tempfile.mkdtemp(prefix="read"); o = os.path.join(w, "o.off"); r = {"id": k, "ext": names[k].rsplit(".", 1)[-1]}
+        try:
+            q = subprocess.run(["dotnet", TOOL, "read", names[k], o], capture_output=True, text=True, timeout=300); r.update(json.loads(q.stdout.strip().splitlines()[-1]))
+            x = igl.read_triangle_mesh(names[k]); V, F = np.asarray(x[0], float), np.asarray(x[1]); r["raw"] = len(F)
+            A, B = distinct(V, F), distinct(*read_off(o)); total = sum(A.values()) or 1.0
+            r.update(distinct_raw=len(A), distinct=len(B), missing=len(A.keys() - B.keys()), missing_area=round(sum(A[t] for t in A.keys() - B.keys()) / total, 6), extra=len(B.keys() - A.keys()), extra_area=round(sum(B[t] for t in B.keys() - A.keys()) / total, 6))
+            n["same" if r["missing"] == r["extra"] == 0 else "differs"] += 1
+        except Exception as e: r["error"] = repr(e)[:200]; n["error"] += 1
+        shutil.rmtree(w, ignore_errors=True)
+        if r.get("missing", 1) or r.get("extra", 1) or r["raw"] != r["tris"]: print("import| " + json.dumps(r), flush=True)
+    print("import check:", dict(n))
 
 def box(lo, hi):
     import itertools
@@ -396,6 +421,7 @@ if __name__ == "__main__":
     elif a.cmd == "fetch": fetch(*a.args)
     elif a.cmd == "run": run(a.args[0], a.args[1], a.args[2], a.timeout, a.meshfix)
     elif a.cmd == "canary": sys.exit(canary(a.meshfix or None))
+    elif a.cmd == "import": import_check(*a.args)
     elif a.cmd == "trace": trace(a.args[0], a.args[1].split(","))
     elif a.cmd == "summary": summary(a.args)
     else: sys.exit("unknown command")

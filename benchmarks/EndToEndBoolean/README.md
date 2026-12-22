@@ -6,10 +6,12 @@ start from filtered clean models (`BooleanComparison`, `thingi-pairs`) or stop a
 - **Models:** pairs drawn at random from all Thingi10K files up to 200k triangles (`end_to_end.py plan`, seed 20261222); no filter on quality. Each pair
   is scaled to a longest side of 1 and placed in three poses: `random` (rotated), `flush` (lowest points in one plane, exactly coplanar where both have
   a flat bottom) and `near` (as `flush`, tilted by 1e-7 rad). Union, intersection and difference each.
+- **Other sources:** `--source objaverse` (web models, CC-BY and CC0 only) and `--source gso` (Google Scanned Objects), through
+  `RealDataModulesThingi/scanned_sets.py`. Every mesh of a file is read (`StandardMeshReader.ReadMesh` returns only the first, #3266).
 - **Paths:** `exact` (`ExactMeshBoolean` on the file), `pipeline` (`SolidBooleanPipeline` defaults), `pipeline_repair` (the pipeline with
   `AutoRepairThenRobust` and `ByNesting`), `repair` (`MeshRobustRepair` of both, then `ExactMeshBoolean`: the way the guide recommends),
   `repair_raw` (the same with `RawInputReference`); as black boxes
-  `manifold` (with its `merge()`), `meshfix_manifold` (MeshFix, then Manifold) and `repair_manifold` (our repair, then Manifold). `E2E_PATHS=repair,pipeline` runs only these.
+  `manifold` (with its `merge()`), `meshfix_manifold` (MeshFix, then Manifold) and `repair_manifold` (our repair, then Manifold). `E2E_PATHS=repair,pipeline` runs only these, `E2E_POSES=random` only this pose.
 - **Judge:** no code of the library. libigl's fast winding number of the files as given says at 20,000 random points what the two solids are (nonzero
   rule; a mesh of negative volume is reversed first). Points where the winding number of a file is not near an integer, or is negative, are not judged.
   A result is the **wrong solid** if more than 1 % of the judged points of A ∪ B are on the wrong side.

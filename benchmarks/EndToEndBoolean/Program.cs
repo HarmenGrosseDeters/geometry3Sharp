@@ -1,5 +1,6 @@
 // End-to-end boolean on models as they are in the file (open, self-intersecting, inside-out, ...): import, repair, boolean. README.md.
 //   EndToEndBoolean prepare <A> <B> <outdir> <pose> qx qy qz qw tx ty tz    reads both files (all their meshes), writes A.off / B.off as every path gets them
+//   EndToEndBoolean read <A> <out.off>                                     the file as it is read, unscaled, for the import check
 //   EndToEndBoolean run <outdir> <path>                                    path: exact | pipeline | pipeline_repair | repair; writes <path>_<op>.off and prints a json row
 //   EndToEndBoolean check <mesh.off>...                                    one json line per mesh: every failed check of MeshRobustRepair
 using System;
@@ -20,6 +21,11 @@ static class Program
         switch (a[0]) {
             case "prepare": return Prepare(a);
             case "run": return Run(a[1], a[2]);
+            case "read":
+                DMesh3 all = ReadAll(a[1], out int meshes);
+                if (all != null) WriteOff(all, a[2]);
+                Console.WriteLine(all == null ? "{\"meshes\":0}" : "{\"meshes\":" + meshes + ",\"tris\":" + all.TriangleCount + "}");
+                return 0;
             case "trace": return Trace(a[1], a[2]);
             case "check": foreach (string f in a.Skip(1)) Check(f); return 0;
         }
@@ -130,11 +136,12 @@ static class Program
         if (path == "repair" || path == "repair_raw") {
             DMesh3[] r = new DMesh3[2];
             for (int i = 0; i < 2; ++i) {
-                var rep = new MeshRobustRepair(new DMesh3(i == 0 ? A : B)) { RawInputReference = path == "repair_raw" };
+                var rep = new MeshRobustRepair(new DMesh3(i == 0 ? A : B)) { RawInputReference = path == "repair_raw", MeasureResultVolumeIoU = true };
                 bool ok = false;
                 try { ok = rep.Apply(); } catch (Exception e) { row["exception"] = e.GetType().Name; }
                 row["repair_" + "AB"[i]] = ok ? rep.ResultPath.ToString() : "refused: " + rep.ResultReason;
                 if (ok) r[i] = rep.Mesh;
+                if (ok && !double.IsNaN(rep.ResultVolumeIoU)) row["iou_" + "AB"[i]] = Math.Round(rep.ResultVolumeIoU, 5);      // (what the repair itself could say about its result)
             }
             row["repair_ms"] = sw.ElapsedMilliseconds;
             if (r[0] == null || r[1] == null) {
