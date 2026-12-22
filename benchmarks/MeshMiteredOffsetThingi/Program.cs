@@ -103,6 +103,7 @@ static class Program
             bool ok = op.Compute();
             row["ms"] = sw.ElapsedMilliseconds;
             row["status"] = op.Status.ToString();
+            row["cut_back_corners"] = MiteredOffsetHooks.CutBackCornerCount(op);
             if (op.Status == MeshMiteredOffset.OffsetStatus.Empty) { Emit(row, "empty"); return 0; }
             if (!ok || op.Status != MeshMiteredOffset.OffsetStatus.Success || op.Result == null) {
                 row["error"] = Head(op.Error ?? "", 1400);
