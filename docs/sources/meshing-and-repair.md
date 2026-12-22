@@ -582,6 +582,18 @@ Design and measured metrics: [design/POLYHEDRAL_CUT_CELL_MESHING.md](../design/P
 | Output-sensitive box intersection, the lowest-corner rule of duplicate avoidance (held) | A. Zomorodian, H. Edelsbrunner, *Fast software for box intersections*, IJCGA 12(1-2):143-172, 2002 (abstract; no library code read) |
 | The exact sweep on the sphere around the hub (held; the predicate degrees in the GX brainstorm of #2230) | J.-D. Boissonnat, F. P. Preparata, *Robust plane sweep for intersecting segments*, SIAM J. Comput. 29(5):1401-1421, 2000; I. J. Balaban, *An optimal algorithm for finding segments intersections*, SoCG 1995, 211-219 (records and abstracts only) |
 
+## Tets on the input surface (`MeshTetrahedralization.KeepInputSurface`, `mesh_ops/ExactMeshTetCdt*.cs`, #3297)
+
+Own code, written after the reference below; papers only, no external code read or ported (TetGen, CGAL and the CDT of Diazzi et al. are GPL / AGPL / LGPL).
+
+| Part | Source |
+|---|---|
+| Incremental Delaunay tetrahedralization | Bowyer 1981 and Watson 1981 (as in the reference below) |
+| Split points of edges that share a vertex on common shells (distances that are powers of two) | J. R. Shewchuk, *Delaunay refinement algorithms for triangular mesh generation*, Comput. Geom. 22(1-3):21-74, 2002 (concentric shells after J. Ruppert, J. Algorithms 18(3), 1995) |
+| Edges by splitting, faces by filling the hole of the crossed cells on both sides | H. Si, K. Gaertner, IMR 14, 2005, through the design note [TET_CDT_DESIGN.md](../design/TET_CDT_DESIGN.md) |
+| Inside cells: winding number by walking over the cells and counting input triangles crossed | own; the definition as in A. Jacobson, L. Kavan, O. Sorkine-Hornung, *Robust inside-outside segmentation using generalized winding numbers*, ACM TOG 32(4), 2013 |
+| Point insertion on faces and edges in the improver | B. M. Klingner, J. R. Shewchuk, *Aggressive tetrahedral mesh improvement*, IMR 16, 2007 |
+
 ## Exact CDT reference for tetrahedral meshing (`benchmarks/TetCdtReference`, #2736)
 
 | Part | Source |

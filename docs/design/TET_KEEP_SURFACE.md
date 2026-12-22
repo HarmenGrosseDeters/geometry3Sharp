@@ -24,10 +24,14 @@ Today's mesher fills an alpha wrap, a surface near the input. With `KeepInputSur
 | `KeepInputSurface` | `false` | the route above instead of the alpha wrap; the wrap options (`RelativeAlpha`, `RelativeOffset`, size and crease options) are not used |
 | `KeepSurfaceMaxVertices` | `400` | larger inputs are refused; only this size is tested on real models, and the cost grows steeply |
 | `TetStatus.InputNotSupported` | | step 1 refuses; `Error` says why |
-| `TetStatus.WorkLimitReached` | | the split cap (20,000 segment splits) was reached; counted work, not time, so the result does not depend on the machine |
+| `TetStatus.WorkLimitReached` | | the split cap (20,000 edge splits) was reached; counted work, not time, so the result does not depend on the machine |
 | `TetStatus.SurfaceNotKept` | | a facet could not be recovered, or rounding or the final check failed; never a silent fallback to the wrap |
 
 `Targets` and `Fidelity` report angles and distances as today: a mesh that misses 5° is a `Success` with `Targets` telling so. `CancelF` works in every stage.
+
+**Work limits of the improvement** (not an error; the mesh so far is the result): at most `max(4000, 2 x tets)` added points and `max(100000, 50 x tets)`
+visits, `tets` the count at the start (`MaxImproveVisitsPerVertex` replaces the second one). Models that reach 5° need about 35 visits per tet. Without the
+limits model 375242 had no result after 900 s; with them it ends after 81 s, below the target.
 
 ## 3. Reuse and independence
 
