@@ -51,7 +51,7 @@ Thingi10K models have individual licenses, see `data/input_summary.csv`.
 
 ## QuadRemesher on Thingi10K (`BENCH_REPAIR=quad`, #2535, 2026-12-11)
 
-`BENCH_REPAIR=quad` runs `QuadRemesher` with its default options on one mesh and prints one row: status, closedness, quad share, irregular vertices, corner and aspect percentiles,
+`BENCH_REPAIR=quad` runs `QuadRemesher` with its default options, but without the check of the result (`BENCH_QUAD_CHECK=1` turns it on), on one mesh and prints one row: status, closedness, quad share, irregular vertices, corner and aspect percentiles,
 holes of an open result (loop lengths, capped Euler characteristic, components), times, and whether the run on the remeshed copy was used (`q_remeshed`). `BENCH_QUAD_EDGE` is the
 target edge over the bounding box diagonal (default 0.04), `BENCH_QUAD_RETRY=0` switches the retry on a remeshed copy off, `BENCH_QUAD_PURE=1` is `PureQuads`, `BENCH_QUAD_CREASE=1`
 is `PreserveCreases`, `BENCH_QUAD_PREREMESH=1` remeshes the input first (forced, not only after a refusal). The sample is `cases/quad_thingi_list850.txt`: 850 closed, clean, single component
@@ -64,7 +64,7 @@ models of `thingi-pairs/clean_models.csv`, stratified by size and seeded (ids on
 
 `.github/workflows/quad-reference.yml` (manual, GitHub-hosted runners) runs `QuadRemesher` and the black-box binaries of Instant Meshes and QuadriFlow on the same 850 models, with the target `area / edge²` quads and
 `BENCH_REPAIR=quadprep` (writes the input as OBJ) and `BENCH_REPAIR=quadeval` (judges a polygon OBJ: closed, manifold, the input's Euler characteristic) so that one judge decides for every tool. A closed result then goes to `tools/QuadJudge`: no folded face, certified two-sided distance to the input at most one target edge (`clean`), face count within a factor 2 of the target (`at_density`).
-Tools: `ours` (default options), `retries` (all opt-in retries of `QuadRemesher`; run only where the default is refused), `instant`, `quadriflow`, `quadriflow-sat` (with its flip removal).
+Tools: `ours` (default options with `ResultCheck = Off`), `retries` (all opt-in retries of `QuadRemesher`; run only where the default is refused), `instant`, `quadriflow`, `quadriflow-sat` (with its flip removal).
 Rows go to the data branch `runs/quad-reference`; `python3 quad_reference.py report <dir>` prints success, quad share, irregular vertices, corner and aspect percentiles and time by size class and genus.
 `.github/workflows/quad-quadwild.yml` (manual, GitHub-hosted runners) adds QuadWild (GPL-3, the Bi-MDF fork `cgg-bern/quadwild-bimdf`, pinned; built and run as a black box on the runner only, no source read or committed, no binary uploaded) as the MIQ-family reference: tool `quadwild` of `quad_reference.py`, same target and judge; QuadWild has only `scaleFact`, so the driver searches it in log space until the face count is within a factor 1.5 of the target (rows `qw_faces_pass1`, `qw_scale`, `qw_tries`), and a canary (`quad_reference.py canary`, procedural sphere and box) fails the job on a missing or open result. Rows go to `runs/quad-quadwild`.
 

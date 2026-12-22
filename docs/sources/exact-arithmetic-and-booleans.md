@@ -175,7 +175,7 @@ result is the unique stable order / the connected components / the mesh that the
 ## Correctly rounded sin, cos, tan, atan2, acos, exp, log (`math/CoreMath`, internal; C1 of `docs/design/DETERMINISM.md`)
 
 **Vendored third-party source (MIT)**, not implemented from a paper: the files `math/CoreMath/CoreMath{Sin,Cos,Tan,Atan2,Acos,Exp,Log,Fma}.cs`
-carry the MIT notices in their headers. Chain of sources:
+carry the MIT notices in their headers, and the package ships them as `THIRD-PARTY-NOTICES.txt`. Chain of sources:
 
 | Part | Source | Licence |
 |---|---|---|
