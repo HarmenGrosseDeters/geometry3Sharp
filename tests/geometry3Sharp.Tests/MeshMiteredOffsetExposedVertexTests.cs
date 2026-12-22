@@ -150,6 +150,162 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // ---- DoubleSided: the corner must not stick out past the rim of an open sheet, or through the wall of a closed one. The oracle allows about 7 d at the default miter limit and
+        // does not see such a spike, so these tests check the largest distance. ----
+
+        static double LargestDistance(DMesh3 input, DMesh3 result, double d)
+        {
+            var tree = new DMeshAABBTree3(input, true);
+            double max = 0;
+            foreach (int v in result.VertexIndices()) {
+                tree.FindNearestTriangleByClosestPoint(result.GetVertex(v), out double dist);
+                max = Math.Max(max, dist);
+            }
+            return max / d;
+        }
+
+        static DMesh3 Star(Vector3d[] ring, Vector3d? below)
+        {
+            var m = new DMesh3();
+            m.AppendVertex(Vector3d.Zero);
+            foreach (Vector3d v in ring) m.AppendVertex(v);
+            if (below.HasValue) m.AppendVertex(below.Value);
+            for (int k = 0; k < ring.Length; ++k) {
+                m.AppendTriangle(0, 1 + k, 1 + (k + 1) % ring.Length);
+                if (below.HasValue) m.AppendTriangle(ring.Length + 1, 1 + (k + 1) % ring.Length, 1 + k);
+            }
+            return m;
+        }
+
+        // an open sheet with one interior vertex (the origin) a little inside the rim edge from the last to the first ring vertex
+        static readonly Vector3d[][] SheetRings = {
+            new[] { new Vector3d(1.48336251, 0, 0.0003315), new Vector3d(0.5999002, 1.11481632, -0.34683345), new Vector3d(-0.35557841, 1.08708629, -0.07130661), new Vector3d(-1.0499355, -0.01552455, 0.00048329) },
+            new[] { new Vector3d(0.94878684, 0, -0.00000408), new Vector3d(2.10011654, 1.35169107, -0.18198278), new Vector3d(0.36211566, 0.66685704, -0.0897829), new Vector3d(-0.28591982, 1.55596647, -0.20948339), new Vector3d(-1.36919376, 1.43999179, -0.1938731), new Vector3d(-0.76233393, -0.0070263, -0.00000455) },
+            new[] { new Vector3d(0.56914325, 0, 0.00000064), new Vector3d(0.73803546, 0.56083255, -0.01093199), new Vector3d(0.41130057, 1.25771454, -0.02450804), new Vector3d(-0.32451764, 1.10544489, -0.02154367), new Vector3d(-1.93165366, 1.43830425, -0.02802337), new Vector3d(-1.39413966, -0.01043477, 0.00000381) },
+        };
+
+        [Theory]
+        [InlineData(0, 0.04351, 4.0)]
+        [InlineData(1, 0.06601, 4.0)]
+        [InlineData(2, 0.02228, 1.2)]
+        public void DoubleSided_CornerNextToARimEndsAtTheRim(int sheet, double d, double miterLimit)
+        {
+            Vector3d[] ring = SheetRings[sheet];
+            DMesh3 m = Star(ring, null);
+            MeshMiteredOffset op = Run(m, MeshMiteredOffset.OffsetModes.DoubleSided, d, miterLimit);
+            Assert.True(op.Status == MeshMiteredOffset.OffsetStatus.Success, op.Error);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(op.Result, checkSelfIntersections: true));
+            Assert.True(MiteredOffsetOracle.CheckSampledContainment(m, op.Result, op.Mode, d, miterLimit).Passed);
+            double max = LargestDistance(m, op.Result, d);
+            Assert.True(max <= 1.02, "largest distance " + max + " d");
+            // the rim edge next to the vertex: nothing near the vertex lies beyond it (at the ends of the edge the walls of the next faces lean over it by about 0.1 d, as without the corner)
+            Vector3d a = ring[ring.Length - 1], b = ring[0], n = MathUtil.Normal(Vector3d.Zero, a, b);
+            Vector3d outward = (b - a).Cross(n).Normalized;
+            if (outward.Dot(a) < 0) outward = -outward;
+            foreach (int v in op.Result.VertexIndices()) {
+                if (op.Result.GetVertex(v).Length > 5 * d) continue;
+                double beyond = outward.Dot(op.Result.GetVertex(v) - a) / d;
+                Assert.True(beyond <= 0.2, "vertex " + beyond + " d beyond the rim");
+            }
+        }
+
+        // the sheet is reflex at a rim vertex next to the origin: no rim plane can bound the corner there without cutting the sheet's own offset, and its tip stood up to 2 d past the sheet
+        [Theory]
+        [InlineData(0, 0.03504806188993243, 4.0)]
+        [InlineData(1, 0.012976028285821421, 1.2)]
+        [InlineData(2, 0.03848078311891648, 4.0)]
+        public void DoubleSided_CornerNextToAReflexRimEndsWithTheWedges(int sheet, double d, double miterLimit)
+        {
+            Vector3d[] ring = sheet == 0
+                ? new[] { new Vector3d(1.958399611270368, 0.019577030605510668, -0.001020621399838702), new Vector3d(-0.3778147451797089, 0.0013880046913855016, -6.961020076570451E-05), new Vector3d(-0.8662359744953693, -2.5277039573982277E-05, -6.963407628290952E-11), new Vector3d(-0.16456387756665994, -0.2900020637781528, -0.009174959649909553) }
+                : sheet == 1
+                ? new[] { new Vector3d(1.5882154381706939, 0.04229840009508683, -0.002336289716619713), new Vector3d(-0.3170353183935512, 0.0001406387110650903, -7.034382745925245E-06), new Vector3d(-2.4523515305712884, -3.6491594930641526E-06, -1.6475709685437323E-12), new Vector3d(-0.12990341298484318, -0.7769217026061255, -0.07538459287532584) }
+                : new[] { new Vector3d(1.2361206778635252, -0.047385075787050666, -0.0002750588911233365), new Vector3d(0.424183411146851, 0.7829000257720032, -0.11493138470738568), new Vector3d(-1.3651585707242804, -0.00016324682852050261, -3.264505998856748E-09), new Vector3d(-0.0627690758879564, -0.00016887474928770324, -3.4934730663849223E-09) };
+            DMesh3 m = Star(ring, null);
+            MeshMiteredOffset op = Run(m, MeshMiteredOffset.OffsetModes.DoubleSided, d, miterLimit);
+            Assert.True(op.Status == MeshMiteredOffset.OffsetStatus.Success, op.Error);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(op.Result, checkSelfIntersections: true));
+            Assert.True(MiteredOffsetOracle.CheckSampledContainment(m, op.Result, op.Mode, d, miterLimit).Passed);
+            double max = LargestDistance(m, op.Result, d);
+            Assert.True(max <= 1.02, "largest distance " + max + " d");
+        }
+
+        static DMesh3 WallSolid(int solid)
+        {
+            return solid == 0
+                ? Star(new[] { new Vector3d(2.6206141156706093, 0, -5.8158663705628896E-05), new Vector3d(1.5525849648122423, 0.6242721398051997, -0.09618751295916693), new Vector3d(0.9038576487782684, 1.032644371023315, -0.15896839417973735), new Vector3d(0.1331413712708114, 1.083548809016757, -0.16715047479906825), new Vector3d(-0.3527339791393781, 1.1247413183461392, -0.17339219790774377), new Vector3d(-1.5298631947675627, 1.7038483288801765, -0.26245488801431477), new Vector3d(-1.5945433133295481, 0.9670730195613793, -0.14889512429986523), new Vector3d(-2.4453486838788057, -0.00743244944516157, -0.000116291442974649) },
+                    new Vector3d(0.0332608980980054, -0.5272926414346895, -2.674347543937316))
+                : Star(new[] { new Vector3d(2.122537979447533, 0, -0.002442972176704892), new Vector3d(1.0289617016029076, 1.0330222196753585, -0.2837516513846202), new Vector3d(0.3607884502324785, 1.3176670963579877, -0.3554923158250835), new Vector3d(-0.5072574055247177, 1.2832971078483753, -0.3510045115270618), new Vector3d(-1.7107925616836612, 1.556714402124738, -0.4259344899051445), new Vector3d(-2.6843902149441714, -0.0177839681323451, 0.001263881766412912) },
+                    new Vector3d(-0.11511266350984231, -1.214258679588347, -2.6724808759393546));
+        }
+
+        // a closed solid whose corner on the inner side sees only valleys across: its tip came out through the wall. The shell reaches no farther than the outward offset does.
+        [Theory]
+        [InlineData(0, 0.08191841150859604, 10.0)]
+        [InlineData(1, 0.12396467096677856, 4.0)]
+        public void DoubleSided_CornerStaysInsideTheWall(int solid, double d, double miterLimit)
+        {
+            DMesh3 m = WallSolid(solid);
+            Assert.True(m.IsClosed());
+            MeshMiteredOffset shell = Run(m, MeshMiteredOffset.OffsetModes.DoubleSided, d, miterLimit), outward = Run(m, Outward, d, miterLimit);
+            Assert.True(shell.Status == MeshMiteredOffset.OffsetStatus.Success, shell.Error);
+            Assert.True(outward.Status == MeshMiteredOffset.OffsetStatus.Success, outward.Error);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(shell.Result, checkSelfIntersections: true));
+            Assert.True(MiteredOffsetOracle.CheckSampledContainment(m, shell.Result, shell.Mode, d, miterLimit).Passed);
+            double max = LargestDistance(m, shell.Result, d), reference = LargestDistance(m, outward.Result, d);
+            Assert.True(max <= reference + 0.01, "largest distance " + max + " d, outward " + reference + " d");
+        }
+
+        static double ShellVolume(DMesh3 m, double d, double miterLimit)
+        {
+            MeshMiteredOffset outward = Run(m, Outward, d, miterLimit), inward = Run(m, Inward, d, miterLimit);
+            Assert.True(outward.Status == MeshMiteredOffset.OffsetStatus.Success, outward.Error);
+            Assert.True(inward.Status == MeshMiteredOffset.OffsetStatus.Success, inward.Error);
+            return Invariance.Volume(outward.Result) - Invariance.Volume(inward.Result);
+        }
+
+        [Fact]
+        public void DoubleSided_ShellOfASolidIsOutwardWithoutInward()
+        {
+            DMesh3 m = WallSolid(1);
+            foreach (double d in new[] { 0.0819, 0.12396 })
+                foreach (double miterLimit in new[] { 1.5, 4.0 }) {
+                    MeshMiteredOffset shell = Run(m, MeshMiteredOffset.OffsetModes.DoubleSided, d, miterLimit);
+                    Assert.True(shell.Status == MeshMiteredOffset.OffsetStatus.Success, shell.Error);
+                    Assert.Equal(0.0, (Invariance.Volume(shell.Result) - ShellVolume(m, d, miterLimit)) / (d * d * d), 1e-3);
+                }
+        }
+
+        // the exposed vertices of the shapes above, as shells
+        [Theory]
+        [MemberData(nameof(Cases))]
+        public void DoubleSided_VertexGetsItsCorner(int shape, double d)
+        {
+            DMesh3 m = Shape(shape);
+            MeshMiteredOffset op = Run(m, MeshMiteredOffset.OffsetModes.DoubleSided, d);
+            AssertGoodOffset(op, m, $"shell {shape} d {d}");
+            // the shell of a solid is its outward offset without its inward one: the corner adds nothing and lacks nothing
+            Assert.Equal(0.0, (Invariance.Volume(op.Result) - ShellVolume(m, d, 4.0)) / (d * d * d), 1e-3);
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void DoubleSided_SameInEveryFrame(string name)
+        {
+            Similarity s = Similarity.ByName(name);
+            for (int i = 0; i < 2; ++i) {
+                double d = i == 0 ? 0.04351 : 0.06601;
+                DMesh3 m = Star(SheetRings[i], null), t = Invariance.Transformed(m, s);
+                MeshMiteredOffset a = Run(m, MeshMiteredOffset.OffsetModes.DoubleSided, d), b = Run(t, MeshMiteredOffset.OffsetModes.DoubleSided, d * s.Scale);
+                Assert.True(a.Status == MeshMiteredOffset.OffsetStatus.Success && b.Status == a.Status, name + " " + a.Error + " " + b.Error);
+                DMesh3 back = Invariance.MappedBack(b.Result, s);
+                if (s.IsExact)
+                    Assert.Equal("", Invariance.Difference(a.Result, back) ?? "");
+                Assert.True(LargestDistance(m, back, d) <= 1.02);
+                Assert.Equal(Invariance.Volume(a.Result), Invariance.Volume(back), 1e-5 * Invariance.Volume(a.Result));
+            }
+        }
+
         // the corner grows to the clipping box along each axis in turn (cyclic permutations of the coordinates keep the orientation)
         [Theory]
         [InlineData(1)]

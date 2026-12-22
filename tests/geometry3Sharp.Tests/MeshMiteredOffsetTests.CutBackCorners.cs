@@ -90,12 +90,47 @@ namespace geometry3Sharp.Tests
             }
 
             Assert.False(MeshMiteredOffset.ridge_plane_across(0, tris[0], 0, inc, verts, normals, -side, d, out _, out _));   // a valley from the other side
+            // from the other side it is a valley: there the wall plane, the same offset plane (that side sees it as the far one), and none from this side
+            Assert.True(MeshMiteredOffset.wall_plane_across(0, tris[0], 0, inc, verts, normals, -side, d, out Vector3d far, out double farRhs));
+            foreach (int w in new[] { 1, 2, 3 })
+                Assert.Equal(farRhs, far.Dot((verts[w] + side * d * normals[1] - verts[0]) / d), 1e-12);
+            Assert.False(MeshMiteredOffset.wall_plane_across(0, tris[0], 0, inc, verts, normals, side, d, out _, out _));
             Assert.False(MeshMiteredOffset.ridge_plane_across(3, tris[1], 1, inc, verts, new[] { Vector3d.Zero, normals[1] }, side, d, out _, out _));
             MeshMiteredOffset.add_edge_inc(inc, 1, 2, 3, 1);   // a third face at the edge
             Assert.False(MeshMiteredOffset.ridge_plane_across(0, tris[0], 0, inc, verts, normals, side, d, out _, out _));
             inc.Clear();
             MeshMiteredOffset.add_edge_inc(inc, 1, 2, 0, 0);   // a boundary edge
             Assert.False(MeshMiteredOffset.ridge_plane_across(0, tris[0], 0, inc, verts, normals, side, d, out _, out _));
+        }
+
+        // The rim plane across: upright on the face, through the boundary edge opposite to the vertex, away from the vertex. None for an inner edge, and none where the sheet goes on beyond it
+        // (a reflex rim): the plane would cut into the offset of that part.
+        [Theory]
+        [InlineData(+1.0)]
+        [InlineData(-1.0)]
+        public void RimPlaneAcross_IsFlushWithTheRim(double side)
+        {
+            const double d = 0.25;
+            var verts = new[] { new Vector3d(1, 2, 3), new Vector3d(1.5, 1, 3), new Vector3d(1.75, 3.5, 3), new Vector3d(1.2, 3.9, 3), new Vector3d(1.9, 3.9, 3) };
+            var normal = new Vector3d(0, 0, side);
+            var tris = new List<Index3i> { new Index3i(0, 1, 2), new Index3i(0, 2, 3), new Index3i(0, 2, 4) };
+            var inc = new Dictionary<long, List<MeshMiteredOffset.HalfEdgeInc>>();
+            MeshMiteredOffset.add_edge_inc(inc, 1, 2, 0, 0);
+            foreach (Index3i f in new[] { new Index3i(0, 1, 2), new Index3i(2, 0, 1), new Index3i(1, 2, 0) }) {
+                Assert.True(MeshMiteredOffset.rim_plane_across(0, f, new List<int> { 0, 1 }, tris, inc, verts, normal, d, out Vector3d n, out double rhs, out bool inside));
+                Assert.False(inside);
+                Assert.Equal(1.0, n.Length, 1e-12);
+                Assert.Equal(0.0, n.Dot(normal), 1e-12);
+                Assert.Equal(rhs, n.Dot((verts[1] - verts[0]) / d), 1e-12);
+                Assert.Equal(rhs, n.Dot((verts[2] - verts[0]) / d), 1e-12);
+                Assert.True(rhs > 1);
+            }
+            Assert.False(MeshMiteredOffset.rim_plane_across(0, tris[0], new List<int> { 0, 2 }, tris, inc, verts, normal, d, out _, out _, out bool reflex));   // vertex 4 lies beyond the rim edge
+            Assert.True(reflex);
+            Assert.False(MeshMiteredOffset.rim_plane_across(0, tris[0], new List<int> { 0, 1 }, tris, inc, verts, Vector3d.Zero, d, out _, out _, out _));
+            MeshMiteredOffset.add_edge_inc(inc, 2, 1, 4, 1);   // an inner edge
+            Assert.False(MeshMiteredOffset.rim_plane_across(0, tris[0], new List<int> { 0, 1 }, tris, inc, verts, normal, d, out _, out _, out reflex));
+            Assert.False(reflex);
         }
     }
 }
