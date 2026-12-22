@@ -196,7 +196,8 @@ namespace geometry3Sharp.Tests
                 (7, 6, new Vector3d(-0.9720845141492945, 0.3167726620956879, -0.5374607091642466)), (1, 7, new Vector3d(-0.6045190590938482, 0.07048582501912551, -0.0013142553054408324)) })
                 a.AppendTriangle(from, to, a.AppendVertex(v));
             MeshMiteredOffset op = Run(a, DoubleSided, 0.07921207926446672, 4);
-            Assert.InRange(MaxDistance(op, a), 1.0, 1.5);
+            // (the creases to the steep triangle have a miter of 1.99 d, the corner where one ends at the rim 2.09 d)
+            Assert.InRange(MaxDistance(op, a), 1.99, 2.1);
             Assert.InRange(op.SheetTipRuns, 1, 2);
             DMesh3 first = op.Result;
             Assert.True(op.Compute(), op.Error);
