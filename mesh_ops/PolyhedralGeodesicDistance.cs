@@ -235,6 +235,16 @@ namespace g3
                     kind[v] = (byte)oracle.VertexKind(v); flat[v] = false;
                 }
             }
+            // the vertices of a triangle with a height below the arithmetic's resolution pass distances on themselves (pseudo-sources, #3306):
+            // an origin that close to a vertex looks "on the line" of edges through it, and rule 4 drops the whole fan behind that vertex.
+            // Every emission is a path on the surface, so this only adds cover
+            double thin = DropHeight * cEps;
+            foreach (int t in Mesh.TriangleIndices()) {
+                Index3i tri = Mesh.GetTriangle(t);
+                Vector3d a = InFrame(Mesh.GetVertex(tri.a)), b = InFrame(Mesh.GetVertex(tri.b)), c = InFrame(Mesh.GetVertex(tri.c));
+                double longest = Math.Max(Len(tri.a, tri.b), Math.Max(Len(tri.b, tri.c), Len(tri.c, tri.a)));
+                if ((b - a).Cross(c - a).Length <= thin * longest) for (int k = 0; k < 3; ++k) { kind[tri[k]] = 1; flat[tri[k]] = false; }
+            }
             head = new int[2 * me]; for (int i = 0; i < head.Length; ++i) head[i] = -1;
             ungrouped = new byte[head.Length];
             blockRoots = new int[head.Length];
@@ -1286,6 +1296,9 @@ namespace g3
 
         // the largest position error (in cEps) at which a pin may drop its angle term: the slack every pseudo-source window carries
         internal const double PinSlack = 64;
+
+        // a triangle whose smallest height is at most this many cEps is below the propagation's resolution (#3306)
+        internal const double DropHeight = 1024;
 
         // the wedge behind the pin vertex p (-1: no pin) is covered by p's pseudo-source, see MakeChild (kind 1: a saddle, a boundary vertex or
         // a source, convex or not: Compute sets kind 1 for every source; only with MaxDistance infinite: with a finite one the pin vertex may lie beyond it and never emit)
