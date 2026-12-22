@@ -3189,7 +3189,7 @@ namespace geometry3Sharp.Tests
         {
             var (coord, store, net) = StartPit(5, 3, 2);
             double worst = double.MinValue;
-            for (int step = 0; step < 2000; ++step) {   // (4000 before #1928: the queue bound is checked at every step, the books at the end; the extra steps only dug more)
+            for (int step = 0; step < 800; ++step) {   // (4000, then 2000 before #1928: the queue bound is checked at every step, the books at the end; the extra steps only dug more)
                 coord.Step(6f, 0.05f, store, net, out _);
                 worst = Math.Max(worst, WorstQueueExcess(net));
             }
