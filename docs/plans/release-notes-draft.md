@@ -7,9 +7,12 @@ Draft for the owner; nothing is released. Version number, package name and autho
 
 ## geometry3Sharp (fork), first release
 
-A maintained fork of [gradientspace/geometry3Sharp](https://github.com/gradientspace/geometry3Sharp). Code written against
-upstream `1.0.324` keeps compiling: the public API is checked against that package when this one is built. Some behaviour
-changed, mostly bug fixes: read [Changes for users of 1.0.324](../UPSTREAM_CHANGES.md) before you upgrade.
+A maintained fork of [gradientspace/geometry3Sharp](https://github.com/gradientspace/geometry3Sharp). Most code written
+against upstream `1.0.324` keeps compiling: the public API is checked against that package when this one is built. The
+exceptions: `Util.ParseInt` returns `int` instead of `float`, the fields `DMeshAABBTree3.box_centers`, `box_extents` and
+`Remesher.vModifiedV` (all `protected`) have other types, and there is no .NET Framework 4.5 build (`netstandard2.0` needs
+4.6.1 or later). Some behaviour changed, mostly bug fixes: read [Changes for users of 1.0.324](../UPSTREAM_CHANGES.md)
+before you upgrade.
 
 ### New since 1.0.324
 
@@ -51,4 +54,4 @@ Boost Software License 1.0, with vendored code under MIT and Zlib terms (`THIRD-
 ## Before publishing (not part of the notes)
 
 - Update the limits and rates against the released commit; several changes are in review.
-- Licence of three older ports: [#3315](https://github.com/HarmenGrosseDeters/geometry3Sharp/pull/3315) has to be merged.
+- The end-to-end boolean rates are being counted again; the support table marks them as pending.
