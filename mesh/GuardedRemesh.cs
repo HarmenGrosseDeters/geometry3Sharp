@@ -32,7 +32,8 @@ namespace g3
     /// than 20 s with the guard always on, 2 with the budget); a size limit (maxRerunTriangles) is optional.
     /// A rerun that the budget stopped is followed by up to MaxRegionRounds region reruns: the guard only tests against the mesh near the crossing
     /// pairs seen so far (those of the unguarded result, then also those each region rerun left), which is a fraction of the work. A region rerun is
-    /// kept only if it has no self-intersection, tested exactly; its result is not the one PreventSelfIntersections gives. Else the unguarded result is kept.
+    /// kept only if it has no self-intersection (tested exactly), is clean (MeshRobustRepair.NotCleanReason) and lies at most MaxEdgeLength farther
+    /// from the input than the unguarded result; its result is not the one PreventSelfIntersections gives. Else the unguarded result is kept.
     /// </summary>
     public static class GuardedRemesh
     {
@@ -97,12 +98,30 @@ namespace g3
             run(r2);
             rerunWork = r2.GuardWork;
             if (maxRerunWork > 0 && r2.GuardWork > maxRerunWork) {
-                if (RegionRerun(mesh, original, make, run, maxRerunWork))
+                // (the edge length of the first remesher after its run: run may be what sets it)
+                if (RegionRerun(mesh, original, make, run, maxRerunWork, r.MaxEdgeLength))
                     return GuardedRemeshStatus.GuardedRegionRerun;
                 return GuardedRemeshStatus.RerunBudgetExceeded;
             }
             mesh.Copy(again);
             return GuardedRemeshStatus.GuardedRerun;
+        }
+
+        // a region result replaces the unguarded one only if it is clean (or has the defect the input has) and lies at most one
+        // edge length farther from the input, both ways
+        static bool region_result_is_good(DMesh3 next, DMesh3 unguarded, DMesh3 original, double maxEdge)
+        {
+            string reason = MeshRobustRepair.NotCleanReason(next, false);
+            if (reason != "" && reason != MeshRobustRepair.NotCleanReason(original, false))
+                return false;
+            return distance(original, next, maxEdge) <= distance(original, unguarded, maxEdge) + maxEdge;
+        }
+
+        static double distance(DMesh3 a, DMesh3 b, double maxEdge)
+        {
+            var hausdorff = new MeshHausdorffDistance(a, b) { Tolerance = 0.05 * maxEdge };
+            hausdorff.Compute();
+            return hausdorff.UpperBound;
         }
 
         // one box per crossing pair: the bounds of both triangles, expanded
@@ -117,7 +136,7 @@ namespace g3
         }
 
         // mesh: the unguarded result (with crossings), replaced only by a result without any
-        internal static bool RegionRerun(DMesh3 mesh, DMesh3 original, Func<DMesh3, Remesher> make, Action<Remesher> run, long maxWork)
+        internal static bool RegionRerun(DMesh3 mesh, DMesh3 original, Func<DMesh3, Remesher> make, Action<Remesher> run, long maxWork, double maxEdge)
         {
             var boxes = new List<AxisAlignedBox3d>();
             DMesh3 crossing = mesh;
@@ -129,7 +148,7 @@ namespace g3
                 DMesh3 next = new DMesh3(original);
                 Remesher r = make(next);
                 r.PreventSelfIntersections = true;
-                AddCrossingBoxes(boxes, crossing, pairs, r.MaxEdgeLength);
+                AddCrossingBoxes(boxes, crossing, pairs, maxEdge);
                 r.GuardBoxes = boxes;
                 r.Progress = new ProgressCancel(() => used + r.GuardWork > maxWork);
                 run(r);
@@ -137,6 +156,9 @@ namespace g3
                 if (used > maxWork)
                     break;
                 if (!MeshRepairMetrics.HasSelfIntersections(next)) {
+                    // free of crossings is not enough: a part can have shrunk away
+                    if (!region_result_is_good(next, mesh, original, maxEdge))
+                        break;
                     mesh.Copy(next);
                     return true;
                 }
