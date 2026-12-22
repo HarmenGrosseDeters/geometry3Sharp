@@ -77,6 +77,9 @@ namespace geometry3Sharp.Tests
             var segment = new Segment2d(new Vector2d(0, 3), new Vector2d(2, 3));
             Assert.Equal(3, new DistLine2Segment2(line, segment).Get());
             Assert.Equal(3, new DistLine2Line2(line, new Line2d(new Vector2d(0, 3), Vector2d.AxisX)).Get());
+            var nearer = new Line2d(new Vector2d(1e8, 0), Vector2d.AxisX);
+            Assert.Equal(3, new DistLine2Segment2(nearer, segment).Get());
+            Assert.Equal(3, new DistLine2Line2(nearer, new Line2d(new Vector2d(0, 3), Vector2d.AxisX)).Get());
         }
 
         [Theory]
@@ -123,6 +126,7 @@ namespace geometry3Sharp.Tests
             st.Compute();
             Assert.Equal(fresh.DistanceSquared, st.DistanceSquared);
             Assert.Equal(fresh.SegmentClosest, st.SegmentClosest);
+            Assert.Equal(fresh.SegmentParam, st.SegmentParam);
             Assert.Equal(fresh.TriangleBaryCoords, st.TriangleBaryCoords);
 
             var line = new Line2d(Vector2d.Zero, Vector2d.AxisX);
