@@ -312,14 +312,18 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Clip_WithALiftCutsTheTiltedPlaneAlsoWhenThePlaneIsAxisParallel()
         {
-            // (#2363) x <= 0 lifted by 0 at y = -1 and by 0.5 at y = 1: the new points at y = 1 lie at x = 0.5, those at y = -1 exactly on x = 0
-            var poly = MeshMiteredOffset.ConvexPolyhedron.CreateBox(1.0);
-            double[] lift = poly.Verts.Select(p => p.y > 0 ? 0.5 : 0.0).ToArray();
-            Assert.True(poly.Clip(Vector3d.AxisX, Vector3d.Zero, 0.0, 1e-12, lift: lift));
-            var cut = poly.CollectUsedVertexIndices().Where(i => i >= 8).Select(i => poly.Verts[i]).ToList();
-            Assert.Equal(4, cut.Count);
-            foreach (Vector3d p in cut)
-                Assert.Equal(p.y > 0 ? 0.5 : 0.0, p.x);
+            // (#2363) x <= c lifted by 0 at y = -1 and by 0.25 at y = 1: the new points at y = 1 lie at c + 0.25, those at y = -1 (the shared cap) exactly on x = c, as with the unlifted plane
+            foreach (double c in new[] { 0.1, 1.0 / 3.0, -0.7 }) {
+                var poly = MeshMiteredOffset.ConvexPolyhedron.CreateBox(1.0);
+                double[] lift = poly.Verts.Select(p => p.y > 0 ? 0.25 : 0.0).ToArray();
+                Assert.True(poly.Clip(Vector3d.AxisX, Vector3d.Zero, c, 1e-12, lift: lift));
+                var cut = poly.CollectUsedVertexIndices().Where(i => i >= 8).Select(i => poly.Verts[i]).ToList();
+                Assert.Equal(4, cut.Count);
+                foreach (Vector3d p in cut) {
+                    if (p.y > 0) Assert.Equal(c + 0.25, p.x, 1e-12);
+                    else Assert.Equal(c, p.x);
+                }
+            }
         }
 
         [Fact]

@@ -127,5 +127,36 @@ namespace geometry3Sharp.Tests
             Assert.True(op.Compute(), op.Error);
             Assert.Equal("", Invariance.Difference(first, op.Result) ?? "");
         }
+
+        // Two miters of a boss can meet a little outside the distance envelope at a very low miter limit. The library's check allows 5 % more than sqrt(3) MiterLimit d; a result that only the
+        // taper makes possible has to keep 2 % (as the oracle), else the input stays refused as before. A result without a taper keeps the 5 %.
+        [Theory]
+        [InlineData(0.05)]
+        [InlineData(0.2)]
+        public void DoubleSided_ATaperedResultBeyondTheNarrowerBoundStaysRefused(double d)
+        {
+            MeshMiteredOffset op = Run(BoxWithBoss(0.25, 1.0, 0), MeshMiteredOffset.OffsetModes.DoubleSided, d, 1.1);
+            Assert.Equal(MeshMiteredOffset.OffsetStatus.Failed, op.Status);
+            Assert.Contains("(1.983*d) exceeds mitered offset bound (1.943*d)", op.Error);   // (1.1 sqrt(3) = 1.905; with 5 % the bound would be 2.001 d)
+            AssertGoodOffset(Run(BoxWithBoss(0.25, 1.0, 0), MeshMiteredOffset.OffsetModes.DoubleSided, d), BoxWithBoss(0.25, 1.0, 0), "default miter limit");
+        }
+
+        [Fact]
+        public void DoubleSided_AResultWithoutATaperKeepsTheWiderBound()
+        {
+            // a box with a boss whose clip planes do not rise along an edge: a success on master with a vertex at 2.144 d (1.2 sqrt(3) = 2.078, 2 % more 2.120, 5 % more 2.182)
+            var m = new DMesh3();
+            foreach (Vector3d v in new[] { new Vector3d(0, 0, 0), new Vector3d(-1.2594, -2.9466, 0.5089), new Vector3d(1.0695, 2.5023, -0.4321), new Vector3d(-2.5457, 4.1358, 0.0795),
+                new Vector3d(-4.8747, -1.3131, 1.0205), new Vector3d(-1.8, -3.2229, -2.4291), new Vector3d(0.5289, 2.226, -3.3701), new Vector3d(-3.0863, 3.8595, -2.8584), new Vector3d(-5.4153, -1.5894, -1.9175),
+                new Vector3d(-0.6475, 0.8414, 0.04), new Vector3d(-1.2708, -0.8447, 0.3133), new Vector3d(-1.8076, 0.8168, 0.2558), new Vector3d(-0.7755, 0.4379, 0.5475) })
+                m.AppendVertex(v);
+            DMesh3 same = BoxWithBoss(1.0, 1.0, 0);
+            foreach (Index3i t in same.Triangles()) m.AppendTriangle(t);
+            MeshMiteredOffset op = Run(m, MeshMiteredOffset.OffsetModes.DoubleSided, 0.1111, 1.2);
+            Assert.True(op.Status == MeshMiteredOffset.OffsetStatus.Success, op.Error);
+            var tree = new DMeshAABBTree3(m, true);
+            double max = op.Result.VertexIndices().Max(v => { tree.FindNearestTriangleByClosestPoint(op.Result.GetVertex(v), out double dist); return dist; });
+            Assert.InRange(max / 0.1111, 2.13, 2.16);
+        }
     }
 }

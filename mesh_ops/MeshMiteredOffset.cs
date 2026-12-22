@@ -1210,6 +1210,7 @@ namespace gs
                 }
                 if (wedgePass == 0)
                     wedgeBook.Propagate();
+                    taperedWedges = wedgeBook.HasTapers;
             }
             if (trackProv) {
                 wedgePolyCount = polyCount - prismPolyCount;
@@ -2068,11 +2069,15 @@ namespace gs
         // (#2062) set while the corner polyhedra are built: a rim vertex of a thin blade lost its corner (thin_rim_corner_lost). It does not refuse by itself (the neighbouring wedges
         // can cover the dropped corner, a slightly bent tip gives a clean result); it names the cause when the verification of the result fails
         bool thinRimCornerLost;
+        // (#2363) a wedge of the last compute_in_work_frame has a tapered clip plane (WedgeClipPlan.Tapers): inputs that were refused before the taper; their result has to keep the narrower bound
+        bool taperedWedges;
+        const double MaxDistanceSlack = 1.05, MaxDistanceSlackTapered = 1.02;
 
         bool verify_result_distances(DMesh3 resWork, DMesh3 inputWork, List<(Vector3d a, Vector3d b)> boundaryEdges, double dWork)
         {
             VerifyHook?.Invoke(resWork, inputWork, dWork);
-            if (verify_result_distances_core(resWork, inputWork, boundaryEdges, dWork, Mode, MiterLimit, Cancellation, out OffsetStatus errStatus, out string errMsg))
+            if (verify_result_distances_core(resWork, inputWork, boundaryEdges, dWork, Mode, MiterLimit, Cancellation, out OffsetStatus errStatus, out string errMsg,
+                taperedWedges ? MaxDistanceSlackTapered : MaxDistanceSlack))
                 return true;
             // a result vertex too near to or too far from the input, after a rim corner was lost: the notch of a thin blade, refused with the documented reason instead of the opaque one
             if (thinRimCornerLost && errStatus == OffsetStatus.Failed && errMsg.StartsWith("result vertex distance", StringComparison.Ordinal))
@@ -2082,7 +2087,8 @@ namespace gs
         }
 
         internal static bool verify_result_distances_core(DMesh3 resWork, DMesh3 inputWork, List<(Vector3d a, Vector3d b)> boundaryEdges,
-            double dWork, OffsetModes mode, double miterLimit, CancellationToken cancellation, out OffsetStatus errStatus, out string errMsg)
+            double dWork, OffsetModes mode, double miterLimit, CancellationToken cancellation, out OffsetStatus errStatus, out string errMsg,
+            double maxSlack = MaxDistanceSlack)
         {
             errStatus = OffsetStatus.Success;
             errMsg = "";
@@ -2090,7 +2096,7 @@ namespace gs
             SegmentBvh bndBvh = (mode == OffsetModes.DoubleSided && boundaryEdges != null && boundaryEdges.Count > 0)
                 ? new SegmentBvh(boundaryEdges)
                 : null;
-            double maxFactor = miterLimit * Math.Sqrt(3.0) * 1.05;
+            double maxFactor = miterLimit * Math.Sqrt(3.0) * maxSlack;
             double minFactor = 0.90;
             double rimFactor = 1.10;
 
@@ -3814,6 +3820,8 @@ namespace gs
             public bool Collecting;
             /// <summary> (#2979) the result of the wall nudge by the bits of the clipped point, so that wedges that share an end cap move a shared split point alike. </summary>
             public readonly Dictionary<(long, long, long), Vector3d> NudgeMap = new Dictionary<(long, long, long), Vector3d>();
+            /// <summary> (#2363) after Propagate: some wedge took over a clip plane that rises along it </summary>
+            public bool HasTapers { get { for (int i = 0; i < plans.Count; ++i) if (plans[i].Tapers != null) return true; return false; } }
             public int Count => plans.Count;
             readonly Dictionary<(bool, int, int), WedgeClipPlan> byKey = new Dictionary<(bool, int, int), WedgeClipPlan>();
             readonly List<WedgeClipPlan> plans = new List<WedgeClipPlan>();
