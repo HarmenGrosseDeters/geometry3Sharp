@@ -16,11 +16,12 @@ closed file and 80 % for an open one). A right volume can hide surface that is g
 
 Each closed part is judged by 200 points of its own inside it, however small it is in the file and whatever lies beside it. Not judged, and counted by the summary:
 
-- flat: it fills less than 0.05 % of its own box, or is thinner than the distance within which the repair welds vertices (1e-8 of the diagonal), eg a double-sided sheet;
-- hollow: its inside is empty in the file. A hollow in a shell of which about half is missing cannot be told from a part and is judged as one;
+- flat: it fills less than 0.05 % of its own box, or is thinner than the distance within which the repair welds vertices (1e-8 of the diagonal), eg a double-sided sheet or a thin tilted rod;
+- thin: a shell whose wall fills less than 5 % of its inside;
+- hollow: the solid is around it and its inside is empty in the file, so it is no part. A hollow in a shell of which about half is missing cannot be told from a part and is judged as one;
 - unclear: open surface around it takes its solid back: a hollow in a shell with a hole, or a part between two or more open sheets.
 
-A part that touches an open part at a vertex or an edge counts as open. A part that the result covers, a filled cavity and a removed inner wall are not counted as gone.
+A part that touches an open part at a vertex or an edge counts as open. Closed parts that touch are judged as one (`parts_joined` counts them, inner walls included). A part that the result covers, a filled cavity and a removed inner wall are not counted as gone.
 
 **Shares of the whole file remain** where the mark has them too: 1 % and 2 % of the visible surface. A small closed part that is lost is a loss all the same; the summary
 says how many losses, and how many marked results, are such parts only. Lost open parts (at least 10 of the 20,000 samples visible) are counted beside it.

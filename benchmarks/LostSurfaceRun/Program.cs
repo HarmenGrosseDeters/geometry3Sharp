@@ -121,6 +121,15 @@ static class Program
         wall.AppendTriangle(wall.AppendVertex(new Vector3d(-.504, -.5, -.5)), wall.AppendVertex(new Vector3d(-.504, .5, -.5)), wall.AppendVertex(new Vector3d(-.504, 0, .5)));
         // the hollow in a box with a triangle missing, kept: neither a part nor lost
         r["hollow_open"] = Lost(Planted(open, inner, true));
+        // left out, by reason: a cube with a wall of 0.002, and two cubes that share an edge
+        DMesh3 thin = cube(0, .5), wall2 = cube(0, .498), pair = cube(0, .5), other = cube(0, .5);
+        wall2.ReverseOrientation();
+        MeshEditor.Append(thin, wall2);
+        MeshTransforms.Translate(other, new Vector3d(1, 1, 0));
+        MeshEditor.Append(pair, other);
+        MeshTransforms.Translate(pair, new Vector3d(5, 0, 0));
+        var left = (Dictionary<string, object>)Planted(thin, pair, true)["def"];
+        r["left_out"] = $"{left["parts"]} judged, {left["parts_thin"]} thin, {left["parts_hollow"]} hollow, {left["parts_joined"]} joined";
         // four and six tenths of the cube are left
         DMesh3 slab(double part) { return new TrivialBox3Generator() { Box = new Box3d(new Vector3d((part - 1) / 2, 0, 0), new Vector3d(part / 2, .5, .5)), NoSharedVertices = false }.Generate().MakeDMesh(); }
         r["left_40"] = Lost(Planted(sheet, cube(0, .5), false, slab(.4)));
@@ -239,10 +248,12 @@ sealed class Judge
     readonly double diagonal, distance;     // distance: farther from the result than this is gone
     readonly Vector3d[] surface, points;
     readonly bool[] visible, sure, solid;
-    // closed parts that are not judged. flat: no solid (fills less than 0.05 % of its own box, or thinner than the weld distance); hollow: a hollow of another
-    // part (or one that its overlap with parts of the other direction cancels); unclear: open surface around it takes its solid back (a hollow in a
+    // closed parts that are not judged. flat: no solid (fills less than 0.05 % of its own box, or thinner than the weld distance); hollow: the solid is around
+    // it, a hollow of another part; unclear: open surface around it takes its solid back (a hollow in a
     // shell with a hole, or a part between several open sheets)
-    int flatParts, hollowParts, unclearParts;
+    // thin: a part whose own wall fills less than 5 % of its inside (or overlap with parts of the other direction cancels it).
+    // joined: bodies that touch another at a vertex or an edge, or are divided by an inner wall: judged together as one part, so one of them can be missed
+    int flatParts, hollowParts, unclearParts, thinParts, joinedParts;
     readonly List<Vector3d[]> parts = new List<Vector3d[]>();       // points in the solid inside each closed part
     readonly int[] openPart;        // the open part of each surface sample, -1 in a closed one
     readonly DMeshAABBTree3 inputTree;
@@ -344,6 +355,48 @@ sealed class Judge
         return found;
     }
 
+    // the solid lies outside the part (a hollow), not inside it: just outside most of its triangles. Does not depend on how the file is oriented
+    static bool SolidAround(DMesh3 part, DMeshAABBTree3 own, DMeshAABBTree3 closedTree)
+    {
+        double step = 1e-6 * part.CachedBounds.DiagonalLength;
+        int outside = 0, solid = 0;
+        foreach (int t in part.TriangleIndices().Where(t => t % Math.Max(1, part.MaxTriangleID / 50) == 0)) {
+            Vector3d c = part.GetTriCentroid(t), n = part.GetTriNormal(t);
+            Vector3d p = Math.Abs(own.WindingNumber(c + step * n)) < 0.5 ? c + step * n : c - step * n;
+            outside++;
+            if (Math.Abs(closedTree.WindingNumber(p)) > 0.5)
+                solid++;
+        }
+        return 2 * solid > outside;
+    }
+
+    // the pieces of a part that only vertices, or edges of more than two triangles, hold together
+    static int Pieces(DMesh3 part)
+    {
+        var edges = new Dictionary<(Vector3d, Vector3d), List<int>>();
+        foreach (int t in part.TriangleIndices())
+            for (int j = 0; j < 3; ++j) {
+                Vector3d a = part.GetTriVertex(t, j), b = part.GetTriVertex(t, (j + 1) % 3);
+                var e = a.x < b.x || (a.x == b.x && (a.y < b.y || (a.y == b.y && a.z < b.z))) ? (a, b) : (b, a);
+                if (edges.TryGetValue(e, out List<int> l) == false)
+                    edges[e] = l = new List<int>();
+                l.Add(t);
+            }
+        int[] group = Enumerable.Range(0, part.MaxTriangleID).ToArray();
+        int Root(int i) {
+            while (group[i] != i)
+                i = group[i] = group[group[i]];
+            return i;
+        }
+        int n = part.TriangleCount;
+        foreach (List<int> l in edges.Values)
+            if (l.Count == 2 && Root(l[0]) != Root(l[1])) {
+                group[Root(l[0])] = Root(l[1]);
+                n--;
+            }
+        return n;
+    }
+
     static DMeshAABBTree3 TreeOfClosed(List<(DMesh3 mesh, bool open)> all)
     {
         var closed = new DMesh3();
@@ -389,6 +442,7 @@ sealed class Judge
         foreach (var c in all) {
             if (c.open)
                 continue;
+            joinedParts += Pieces(c.mesh) - 1;
             var tree = new DMeshAABBTree3(c.mesh, true);
             tree.FastWindingNumber(Vector3d.Zero);
             AxisAlignedBox3d box = c.mesh.CachedBounds;
@@ -417,8 +471,10 @@ sealed class Judge
                 parts.Add(kept);
             else if (20 * solidHere.Length >= inside.Count)
                 unclearParts++;
-            else
+            else if (SolidAround(c.mesh, tree, closedTree))
                 hollowParts++;
+            else
+                thinParts++;
         }
     }
 
@@ -467,6 +523,8 @@ sealed class Judge
         r["parts_flat"] = flatParts;
         r["parts_hollow"] = hollowParts;
         r["parts_unclear"] = unclearParts;
+        r["parts_thin"] = thinParts;
+        r["parts_joined"] = joinedParts;
     }
 
     public void MeasureNothing(Dictionary<string, object> r)

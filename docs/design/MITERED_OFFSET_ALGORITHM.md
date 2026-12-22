@@ -214,10 +214,20 @@ non-manifold edges: one wedge per material sector under pi (Outward), per interi
 corners:     per (vertex, umbrella) with at least two convex edges: strictly convex Tier-1 vertices -> Voronoi-cone cell with exact end-cap matching (C1, falls back to legacy);
              other corners -> emit_vertex_corner_clipped (clipped by the planes of the incident faces, back stop plane, bevel cap)
              a corner at a blade (an edge whose miter is longer than MiterLimit) is cut at the miter limit instead of dropped (#2062, MITERED_BLADE_JOINS.md)
+             exactly one convex edge and a face that is off its offset plane -> append_flat_vertex_cells (#2363, below)
 octree drop: buried prisms, wedges and corners were skipped where the octree proves them dead; the filler cuboids are emitted after the corners.
              Two fallbacks re-run the whole phase without the drop: OctreeFellBackThinRim (a rim corner was lost) and, Outward only,
              OctreeFellBackNoBenefit (fewer than OctreeMinDropsPerFiller = 10 drops per filler box)
 ```
+
+**The cells over a vertex with one convex edge** (`append_flat_vertex_cells`, #2363). The faces of a patch take its mean normal, so an edge `e` of such a face is not exactly perpendicular to it (`|n . e|` up to about `1e-5` for a unit `e`). The offset planes of two such neighbours then meet in a line that does not run through the two prism corners `v + d n` at the edge, and the prisms stand apart at the vertex by about `1e-5 d`.
+
+- With two or more convex edges the corner polyhedron covers this. With exactly one there was no polyhedron, and a hole about `1e-5 d` wide could reach down to `v`: a clean result with a vertex at `0 d`, refused by the check of P5.
+- The cells are the tetrahedra of `v` and a fan of the polygon of the prism corners `v + d n` around `v`, bit for bit the prisms' points. Between the two corners of the convex edge they also take the points of the wedge's end, so the two share that polygon; without them a gap of an ulp stayed.
+- They are added only at a closed umbrella where some `|n . e| > 1e-12`. All their points are at most `(1 + 1e-6) d` from `v` (a shifted plane: as far as its prisms), so they stay in the ball around `v` that the offset contains anyway.
+- An open sheet (`DoubleSided`) ends flat at its rim, so near the rim the offset does not contain that ball. A vertex with a rim nearer than `1.002 d` gets no cells; a hole there is still refused.
+- The exact orientation of each cell is tested, not `is_strictly_positive_polyhedron`: the rounded centroid of so thin a cell can lie outside it.
+- Tests: `MeshMiteredOffsetNarrowFanTests`, `MeshMiteredOffsetFlatVertexCellTests`.
 
 **The wedge cross-section** (`emit_edge_wedge`; `n1`, `n2` the two face normals on the side being offset):
 

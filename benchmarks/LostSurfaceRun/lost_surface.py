@@ -28,7 +28,7 @@ TOOL = os.path.join(HERE, "bin", "Release", "net10.0", "LostSurfaceRun.dll")
 USED = {"68381", "265204", "73134", "44061", "42323", "56103", "81109", "42892", "08b49a46", "fab4d4d4", "8c660600", "cdbbb772", "b6bdb5ef", "35c7df10",
         "62259723", "96d007a2"}
 # canary-part, further planted results: lost of judged closed parts, and hollows
-PLANTED = {"beside_sheet": "1 of 1, 0", "beside_sheet_kept": "0 of 1, 0", "tiny": "1 of 1, 0", "hollow_kept": "0 of 1, 1", "hollow_open": "0 of 0, 0", "left_40": "1 of 1, 0", "left_60": "0 of 1, 0", "far_apart": "1 open"}
+PLANTED = {"beside_sheet": "1 of 1, 0", "beside_sheet_kept": "0 of 1, 0", "tiny": "1 of 1, 0", "hollow_kept": "0 of 1, 1", "hollow_open": "0 of 0, 0", "left_40": "1 of 1, 0", "left_60": "0 of 1, 0", "far_apart": "1 open", "left_out": "1 judged, 1 thin, 1 hollow, 1 joined"}
 GONE = 0.01     # nothing is gone: at most this share of the visible surface, and no closed part
 LOST = 0.02     # a clear loss: twice the share of the mark, which is of all surface at fixed samples (the judge: of the visible one at random points)
 
@@ -258,7 +258,10 @@ def summary(paths):
     done = [r for r in rows if r["set"] != "canary" and r["verdict"] == "done"]
     print("Files without a measurement (timeout, not fetched, failed):", len(here) - len(done), "of", len(here))
     count = lambda k: sum(r["def"].get(k, 0) for r in done)
-    print(f"Closed parts judged: {count('parts')}; not judged: {count('parts_flat')} without a solid, {count('parts_hollow')} hollows, {count('parts_unclear')} unclear beside open surface")
+    print(f"Closed parts judged: {count('parts')}; not judged: {count('parts_thin')} thin-walled shells, {count('parts_flat')} flat or thin and tilted, "
+          f"{count('parts_unclear')} unclear beside open surface; {count('parts_hollow')} hollows (no parts). Judged together with another part that they touch: {count('parts_joined')}")
+    out = [r for r in done if any(r["def"].get(k, 0) for k in ("parts_thin", "parts_flat", "parts_unclear", "parts_joined"))]
+    print(f"Files with a part left out or judged together: {len(out)} of {len(done)}, of these with nothing gone by the judge: {sum(nothing_gone(r) for r in out)}")
     # (the registered bar: false marks of the default repair among the first 60 results with nothing gone in the order of the list, both sets together)
     kept = [r["def"]["marked"] for r in rows if r["set"] != "canary" and r["verdict"] == "done" and nothing_gone(r)][:60]
     print(f"Default repair, first {len(kept)} results with nothing gone: {sum(kept)} marked, at most {upper(sum(kept), len(kept)):.1%} (95 %)")
