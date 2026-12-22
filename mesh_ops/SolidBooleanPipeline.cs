@@ -1282,7 +1282,7 @@ namespace gs
             failedIntentEmptyAfterRounding = false;
             lastSheetHasWitnessPoint = false;
             lastSheetWitnessPoint = Vector3d.Zero;
-            lastOpenRepairFailedInput = -1;
+            lastOpenRepairFailedInput = lastLossyInput = -1;
             lastAutoSheetDiagInputs = null;
         }
 

@@ -81,8 +81,8 @@ namespace gs
             /// <summary> the parts of the inputs as given that the result lost: a solid that is missing, or a hollow space that is filled, however small it is (see LostPartsOf) </summary>
             public int LostParts;
 
-            /// <summary> null if it was cancelled </summary>
-            public static ResultCheck Run(List<DMesh3> given, ExactMeshBoolean.Operations op, DMesh3 result, double maxShare, CancellationToken cancel, bool serial = false)
+            /// <summary> null if it was cancelled. untilClear: goes on until the clear points decide too, and does not look for lost parts where they show an error (ClearlyExceeds) </summary>
+            public static ResultCheck Run(List<DMesh3> given, ExactMeshBoolean.Operations op, DMesh3 result, double maxShare, CancellationToken cancel, bool serial = false, bool untilClear = false)
             {
                 var check = new ResultCheck();
                 var inputs = new List<Func<Vector3d, bool>>();
@@ -161,10 +161,14 @@ namespace gs
                             check.FileWrong += byFile != inResult ? 1 : 0;
                         }
                     }
+                    if (untilClear && !check.ClearlyExceeds(maxShare) && Bound(check.ClearSolid, check.ClearWrong, 1) > maxShare)
+                        continue;
                     // (no point in the solid yet says nothing, unless the result has points there: then all of it is wrong)
                     if (check.Solid + check.Wrong > 0 && (check.Lower() > maxShare || check.Upper() <= maxShare && (!contradicts || 3 * check.FileClear < check.FileAny || check.FileExceeds(maxShare) || Bound(check.FileSolid, check.FileWrong, 1) <= maxShare)))
                         break;
                 }
+                if (untilClear && check.ClearlyExceeds(maxShare))
+                    return check;
                 check.LostParts = LostPartsOf(read, windings, inputs, op, resultInside, cancel, serial);
                 return check.LostParts < 0 ? null : check;
             }
