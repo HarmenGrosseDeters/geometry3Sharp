@@ -128,6 +128,12 @@ namespace g3
                     if (cand < best) { best = cand; bestCorner = -1; bestE = e; bestSide = side; bestOrigin = w.Origin; bestSx = w.Sx; bestSy = w.Sy; bestPx = px; bestPy = py; }
                 }
             }
+            // (the same floor as for vertices, #3320)
+            if (sources.Length <= ChordSourceLimit && best < double.PositiveInfinity) {
+                double L = double.PositiveInfinity;
+                foreach (int s in sources) L = Math.Min(L, ChordLower(pUnit.x, pUnit.y, pUnit.z, vx[s], vy[s], vz[s]));
+                if (L - best > 64 * cEps) best = L;
+            }
             if (!(best <= maxDistU && best < double.PositiveInfinity)) { res.Status = PolyhedralGeodesicPathStatus.Unreached; return res; }
             res.Distance = Up(best);
             var target = new SurfacePathPoint { Position = p + frameOrigin, Vertex = -1, Edge = -1, T = 0, Face = triangle };

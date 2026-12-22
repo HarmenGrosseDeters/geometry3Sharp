@@ -1564,6 +1564,10 @@ overshoot.
   sliver families, and `WindowLimit` on one of them: near-tied rejected candidates with a large xi raise the bound though they do not cover. #2244
   holds the measurements and the idea of a tighter cover test.
 
+**Straight-line floor (#3320).** No path is shorter than the straight line from a point to the nearest source, so a reported value more than 64 cEps
+below that line (a window value next to slivers, within its xi) is raised to it: vertices in complete runs and at `WindowLimit`, and face points of
+`TracePath`. Where the line is beyond `MaxDistance` no value is reported. Up to 64 sources (the chord rule's limit). Smaller shortfalls stay.
+
 ### A.8 Exact paths: `TracePath` (2026-11-19, issue #1; for review)
 
 **Claim.** From the run of A.7 the shortest path from the nearest source to a vertex, or to a point in a triangle, is a polyline on the surface whose
