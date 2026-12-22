@@ -18,60 +18,78 @@ static partial class Program
     // most 1 % of the diagonal. The safe configuration runs twice (same bits). Time over the budget: refused (not a defect).
     static void Remesh(DMesh3 mesh, double diag, ulong seed)
     {
+        // MEASUREMENT BRANCH ONLY (#3329 follow-up): can small round parts of real models collapse or turn inside out, and does a cap of the
+        // target edge at the part radius (3V/A), for round parts only (36 pi V^2 / A^3 > 0.5), prevent it
         if (MeshRobustRepair.NotCleanReason(mesh, true) != "") { refused = "input not clean"; skipped = true; return; }
+        if ((string)row["id"] == "40614") {      // canary: a small ball next to the model must collapse without the cap and survive with it
+            var ball = new Sphere3Generator_NormalizedCube { Radius = 0.004 * diag, EdgeVertices = 8 }.Generate().MakeDMesh();
+            new MergeCoincidentEdges(ball).Apply();
+            if (MeshMeasurements.VolumeArea(ball, ball.TriangleIndices(), ball.GetVertex).x < 0) ball.ReverseOrientation();
+            MeshTransforms.Translate(ball, mesh.CachedBounds.Max + 0.05 * diag * Vector3d.One);
+            MeshEditor.Append(mesh, ball);
+            row["canary"] = true;
+        }
+        var comp = new MeshConnectedComponents(mesh); comp.FindConnectedT();
+        int n = comp.Components.Count;
+        var triPart = new int[mesh.MaxTriangleID];
+        var vol = new double[n]; var radius = new double[n]; var spher = new double[n];
+        for (int i = 0; i < n; ++i) {
+            foreach (int t in comp.Components[i].Indices) triPart[t] = i;
+            var va = MeshMeasurements.VolumeArea(mesh, comp.Components[i].Indices, mesh.GetVertex);
+            vol[i] = va.x; radius[i] = 3 * Math.Abs(va.x) / va.y; spher[i] = 36 * Math.PI * va.x * va.x / (va.y * va.y * va.y);
+        }
         double target1 = Math.Max(MeanEdge(mesh), diag / 120);
-        row["target_over_diag"] = target1 / diag;
-        var topoIn = MeshTopologySummary.Compute(mesh);
-        // two target edge lengths (the second twice the first), and a refinement target t3_ (diag / 150, only for coarse inputs); three modes: "noguard" (the library default,
-        // MinTriangleQuality 0.2, PreventSelfIntersections false), "guard" (PreventSelfIntersections true: option B of #2664) and "guarded" (GuardedRemesh.Run: option C,
-        // the guard only for a result with a crossing, always rerun in this driver; its _status says which). At t3_ without "guard" (too slow). On a quarter of the
-        // models (by seed) "guarded" runs a second time: the same bits, and the time of the repeat (_ms2) gives a spread of the timings. A small remesh before the first
-        // timed one takes the JIT out of the timing.
-        // untimed warm-up on the model itself at the second target (cheap): the first remesh of a process pays for static tables, the thread pool and the JIT of the paths
-        // this model takes (a box did not warm them: the first mode was 60 times slower than the same mode afterwards)
-        for (int w = 0; w < 3; ++w) RemeshOnce(mesh, 2 * target1, w, out bool _t, out GuardedRemeshStatus _s, out long _g);
-        bool repeat = seed % 4 == 0;
-        row["repeat"] = repeat;
-        var targets = new List<(string, double)> { ("", target1), ("t2_", 2 * target1) };
-        double meanE = MeanEdge(mesh);
-        if (diag / 150 < 0.5 * meanE) targets.Add(("t3_", diag / 150));       // a true refinement (the input's edges are more than twice the target), for the coarse CAD-like inputs
-        row["t3_refinement"] = targets.Count == 3;
-        int targetIx = 0;
-        foreach (var (pre, target) in targets) {
-            var modes = pre == "t3_" ? new[] { ("noguard", 0), ("guarded", 2) } : pre == "" ? new[] { ("noguard", 0), ("guard", 1), ("guarded", 2), ("budgeted", 3) } : new[] { ("noguard", 0), ("guard", 1), ("guarded", 2) };
-            int rot = (int)((seed + (ulong)targetIx++) % (ulong)modes.Length);      // (the mode that runs first in a process is timed cold: every mode comes first in a third of the models)
-            modes = modes.Skip(rot).Concat(modes.Take(rot)).ToArray();
-            row[pre + "mode_order"] = string.Join(",", modes.Select(m => m.Item1));
-            foreach (var (name0, mode) in modes) {
-                string name = pre + name0;
-                var sw = Stopwatch.StartNew();
-                DMesh3 res = RemeshOnce(mesh, target, mode, out bool timedOut, out GuardedRemeshStatus gstatus, out long gwork);
-                if (mode != 0) row[name + "_work"] = gwork;
-                if (mode >= 2) row[name + "_status"] = gstatus.ToString();
-                row[name + "_ms"] = sw.ElapsedMilliseconds;
-                if (timedOut) { row[name + "_timeout"] = true; refused = "remesh over the budget"; continue; }
-                row[name + "_tris"] = res.TriangleCount;
-                bool finite = true;
-                foreach (int v in res.VertexIndices()) { Vector3d p = res.GetVertex(v); if (double.IsNaN(p.x + p.y + p.z) || double.IsInfinity(p.x + p.y + p.z)) { finite = false; break; } }
-                if (!finite) { Defect(name + "_nonfinite", 1); continue; }
-                var swc = Stopwatch.StartNew();
-                string nc = MeshRobustRepair.NotCleanReason(res, true);
-                row[name + "_check_ms"] = swc.ElapsedMilliseconds;       // (option C: the final check, then a rerun with the guard if it fails)
-                if (nc != "") { Defect(name + "_not_clean", 1); row[name + "_not_clean"] = Head(nc); }
-                var topo = MeshTopologySummary.Compute(res);
-                var ch = MeshTopologySummary.Compare(topoIn, topo);
-                if (ch != MeshTopologySummary.Changes.None) { Defect(name + "_topology_changed", 1); row[name + "_topology"] = ch.ToString(); }
-                var hd = new MeshHausdorffDistance(mesh, res) { Tolerance = 0.001 * diag, CancelF = Deadline(budgetS) };
-                var swh = Stopwatch.StartNew();
-                hd.Compute();
-                if (!hd.Converged && swh.Elapsed.TotalSeconds > budgetS) { row[name + "_hausdorff_timeout"] = true; refused = "Hausdorff distance over the budget"; continue; }
-                row[name + "_hausdorff_over_diag"] = hd.UpperBound / diag; row[name + "_hausdorff_over_target"] = hd.UpperBound / target;
-                if (hd.UpperBound > 0.5 * target) Defect(name + "_far_from_input", hd.UpperBound / target);
-                if ((repeat || pre == "" && mode == 3) && mode >= 2) {
-                    sw.Restart();
-                    DMesh3 res2 = RemeshOnce(mesh, target, mode, out bool to2, out GuardedRemeshStatus _, out long _w);
-                    row[name + "_ms2"] = sw.ElapsedMilliseconds;
-                    if (!to2 && !SamePositions(res, res2)) Defect(name0 + "_not_deterministic", 1);
+        var round = Enumerable.Range(0, n).Where(i => spher[i] > 0.5).ToList();
+        row["parts"] = n; row["round_parts"] = round.Count;
+        row["max_sphericity"] = spher.Max();
+        if (round.Count == 0) return;
+        row["min_round_radius_over_target"] = round.Min(i => radius[i]) / target1;
+        var tree = new DMeshAABBTree3(mesh, true);
+        foreach (var (pre, target) in new[] { ("", target1), ("t2_", 2 * target1) }) {
+            if (mesh.TriangleCount > 100000 && pre == "") continue;
+            foreach (bool guard in new[] { false, true }) {
+                int[] aTris = null; double[] aVol = null; bool[] aBad = null;
+                foreach (bool capped in new[] { false, true }) {
+                    string name = pre + (guard ? "guard_" : "noguard_") + (capped ? "cap" : "plain");
+                    if (capped && round.All(i => radius[i] >= target)) continue;
+                    var res = new DMesh3(mesh);
+                    var r = new Remesher(res) { SmoothSpeedT = 0.5, PreventSelfIntersections = guard };
+                    r.SetProjectionTarget(MeshProjectionTarget.Auto(mesh));
+                    MeshConstraintUtil.PreserveBoundaryAndFeatures(r, 30);
+                    r.SetTargetEdgeLength(target);
+                    if (capped) {
+                        double tg = target;
+                        r.TargetEdgeLengthF = v => { int p = triPart[tree.FindNearestTriangle(v)]; return spher[p] > 0.5 ? Math.Min(tg, radius[p]) : tg; };
+                    }
+                    var sw = Stopwatch.StartNew();
+                    r.Progress = new ProgressCancel(Deadline(budgetS));
+                    for (int k = 0; k < 10; ++k) r.BasicRemeshPass();
+                    row[name + "_ms"] = sw.ElapsedMilliseconds;
+                    if (sw.Elapsed.TotalSeconds > budgetS) { row[name + "_timeout"] = true; refused = "remesh over the budget"; continue; }
+                    var outVol = new double[n]; var outTris = new int[n]; var seen = new bool[n];
+                    var oc = new MeshConnectedComponents(res); oc.FindConnectedT();
+                    foreach (var c in oc.Components) {
+                        var votes = new Dictionary<int, int>();
+                        int step = Math.Max(1, c.Indices.Length / 30);
+                        for (int x = 0; x < c.Indices.Length; x += step) { int p = triPart[tree.FindNearestTriangle(res.GetTriCentroid(c.Indices[x]))]; votes[p] = votes.TryGetValue(p, out int q) ? q + 1 : 1; }
+                        int part = votes.OrderByDescending(kv => kv.Value).First().Key;
+                        seen[part] = true; outTris[part] += c.Indices.Length;
+                        outVol[part] += MeshMeasurements.VolumeArea(res, c.Indices, res.GetVertex).x;
+                    }
+                    var bad = new bool[n]; int lost = 0, coll = 0, inv = 0;
+                    for (int i = 0; i < n; ++i) {
+                        if (!seen[i]) { lost++; bad[i] = true; }
+                        else if (Math.Abs(outVol[i]) < 0.2 * Math.Abs(vol[i])) { coll++; bad[i] = true; }
+                        else if (outVol[i] * vol[i] < 0) { inv++; bad[i] = true; }
+                    }
+                    row[name + "_lost"] = lost; row[name + "_collapsed"] = coll; row[name + "_inside_out"] = inv;
+                    row[name + "_bad_round"] = round.Count(i => bad[i]);
+                    row[name + "_tris"] = res.TriangleCount;
+                    row[name + "_not_clean"] = Head(MeshRobustRepair.NotCleanReason(res, true));
+                    if (lost + coll + inv > 0) Defect(name + "_part", lost + coll + inv);
+                    if (!capped) { aTris = outTris; aVol = outVol; aBad = bad; }
+                    else if (aTris != null)
+                        row[name + "_fine_changed"] = Enumerable.Range(0, n).Count(i => !aBad[i] && (Math.Abs(outTris[i] - aTris[i]) > 0.05 * aTris[i] || Math.Abs(outVol[i] - aVol[i]) > 0.01 * Math.Abs(aVol[i])));
                 }
             }
         }
