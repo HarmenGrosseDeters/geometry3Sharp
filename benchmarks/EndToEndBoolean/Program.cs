@@ -168,6 +168,7 @@ static class Program
                         p.InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepairThenRobust;
                         p.Orientation = ExactMeshBoolean.OrientationModes.ByNesting;
                     }
+                    if (path == "pipeline_auto") p.InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepair;      // (run branch: orientation as given)
                     p.RepairOnRefusal = path == "pipeline_refusal";
                     p.RepairOnRefusalCache = repaired;     // (the three operations repair each input once)
                     ok = p.Compute(); result = p.Result; status = p.Status + " " + p.Report.ResultKind;
