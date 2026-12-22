@@ -1005,11 +1005,13 @@ MERGE_METHODS = [
             var taSet = new HashSet<int>(ta);
             foreach (int t in ta) removed.Add(t);
             var candidates = new List<Index3i>();
-            foreach (int t in ta) {
-                Index3i tv = Mesh.GetTriangle(t);
+            var candidateFrom = new List<int>();
+            for (int j = 0; j < ta.Count; ++j) {
+                Index3i tv = Mesh.GetTriangle(ta[j]);
                 var n = new Index3i(tv.a == a ? b : tv.a, tv.b == a ? b : tv.b, tv.c == a ? b : tv.c);
                 if (n.a == n.b || n.b == n.c || n.c == n.a) continue;
                 candidates.Add(n);
+                candidateFrom.Add(j);
             }
             var dead = new bool[candidates.Count];
             var existingDead = new HashSet<int>();
@@ -1037,7 +1039,7 @@ MERGE_METHODS = [
             }
             foreach (int t in existingDead) removed.Add(t);
             for (int i = 0; i < candidates.Count; ++i)
-                if (dead[i] == false) { added.Add(candidates[i]); addedFrom.Add(-1); }
+                if (dead[i] == false) { added.Add(candidates[i]); addedFrom.Add(candidateFrom[i]); }
             if (added.Count == 0) return false;
             {
                 var next = new Dictionary<int, int>();
@@ -1051,6 +1053,7 @@ MERGE_METHODS = [
                 }
                 foreach (int t in Mesh.VtxTrianglesItr(b))
                     if (taSet.Contains(t) == false && existingDead.Contains(t) == false) Link(Mesh.GetTriangle(t));
+                if (links == 0 && existingDead.Count > 0) return false;
                 foreach (Index3i t in added) Link(t);
                 if (ok) {
                     int start = -1;
