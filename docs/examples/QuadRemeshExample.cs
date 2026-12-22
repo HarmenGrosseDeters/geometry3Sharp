@@ -38,7 +38,7 @@ namespace g3.Examples
         }
 
         /// <summary>
-        /// Remeshes with the check of the result on: a mesh with folded faces, or farther from the input than MaxResultDistance target edges, has the status NotClean instead of Success.
+        /// Remeshes with the strict check of the result: not only a mesh with folded faces (the default), also one farther from the input than MaxResultDistance target edges has the status NotClean instead of Success.
         /// </summary>
         public static QuadRemesher Checked(DMesh3 mesh, double edgeLength)
         {
@@ -64,7 +64,8 @@ namespace g3.Examples
                 return null;
 
             var qr = new QuadRemesher(boolean.Result) { TargetEdgeLength = 0.1, PreserveCreases = true };
-            // if qr.Status is not Success, qr.Error says why: no face at all, or the faces of the closed input do not close up (Result is then the open mesh)
+            // if qr.Status is not Success, qr.Error says why: no face at all, or the faces of the closed input do not close up (Result is then the open mesh),
+            // or they are folded also in the finer runs (NotClean, Result is then that closed mesh)
             qr.Compute();
             return qr;
         }

@@ -150,6 +150,26 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", Invariance.Difference(Run(0), m));
         }
 
+        // the floored run has no degenerate triangle but is worse in another way: a turned triangle, or a mesh far from the input
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void GuardedRemesh_KeepsTheFirstResult_IfTheFlooredOneIsWorse(bool far)
+        {
+            DMesh3 m = Bipyramid();
+            Action<Remesher> run = r => {
+                Passes(r);
+                if (!(r.MinTriangleAreaRelative > 0)) return;
+                if (far)
+                    MeshTransforms.Translate(r.Mesh, new Vector3d(100, 0, 0));
+                else
+                    r.Mesh.ReverseTriOrientation(0);
+            };
+            GuardedRemesh.run_kept(m, Make(), run, 0, 0, out long _, out Remesher kept);
+            Assert.Equal(0, kept.MinTriangleAreaRelative);
+            Assert.Equal("", Invariance.Difference(Run(0), m));
+        }
+
         [Fact]
         public void GuardedRemesh_KeepsTheFirstResult_IfTheFlooredOneEndsWithCrossings()
         {

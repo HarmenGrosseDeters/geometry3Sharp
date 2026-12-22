@@ -165,7 +165,8 @@ namespace g3 {
         /// MinTriangleQuality until no triangle at a reverted vertex flips; the first round in parallel when the pass
         /// is, each round as a set, so the result does not depend on the thread timing). The inline projection of a
         /// collapse or smoothing move is part of the checked position. Triangles kept in a hash grid that is rebuilt
-        /// when the mesh was changed outside the remesher. A mesh without self-intersections stays without them;
+        /// when the mesh was changed outside the remesher. A vertex whose projection (AfterRefinement) is refused goes back to its position
+        /// before the smoothing, so thin double sheets do not drift inwards. A mesh without self-intersections stays without them;
         /// intersections the mesh already has are not removed, and the operations and moves near them are blocked.
         /// Not guarded: EnableSmoothInPlace, and in RegionRemesher the rest of the base mesh (only the region is
         /// checked). The first round of the move check finds candidates with DMeshAABBTree3, whose boxes are padded
