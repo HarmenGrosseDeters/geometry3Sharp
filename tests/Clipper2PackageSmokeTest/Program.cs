@@ -27,7 +27,7 @@ static class Program
                 ZipArchiveEntry nuspec = zip.Entries.First(e => e.FullName.EndsWith(".nuspec"));
                 string spec = new StreamReader(nuspec.Open()).ReadToEnd();
                 check(!spec.Contains("id=\"Clipper2\""), "no dependency on the Clipper2 package (vendored since 2.0)");
-                check(spec.Contains("id=\"geometry3Sharp\""), "depends on geometry3Sharp");
+                check(spec.Contains("id=\"geometry3Sharp.Robust\""), "depends on geometry3Sharp.Robust");
             }
         }
 
