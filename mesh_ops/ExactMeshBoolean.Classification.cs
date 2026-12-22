@@ -119,7 +119,7 @@ namespace g3
             leftOutEdges = CoverMesh != null ? new List<Index2i>[n] : null;
             double[] coplanarBoxes = coplanar_boxes();
             // (#1630: the sources that are walked; their pieces are not scanned one by one)
-            List<int> walks = CoplanarWalk ? walked_sources(output) : null;
+            List<int> walks = CoplanarWalk && CoverMesh == null ? walked_sources(output) : null;     // (the walk needs every boundary of a coplanar triangle as a constraint; covers leave some out)
             bool[] walked = null;
             if (walks != null && walks.Count > 0) {
                 walked = new bool[n];

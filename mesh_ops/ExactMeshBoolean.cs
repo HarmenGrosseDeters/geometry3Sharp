@@ -1076,7 +1076,7 @@ namespace g3
                 HashSalt = ArrangementHashSalt, SingleShard = ArrangementSingleShard, PreDecideCoplanar = ArrangementPreDecideCoplanar,
                 LinearCoplanarPairs = ArrangementLinearCoplanarPairs && CoverMesh == null, LinearProxyCostRatio = ArrangementLinearProxyCostRatio,
                 ParallelProxySelfJoin = ArrangementParallelProxySelfJoin,
-                RecordEdgeLines = CoplanarWalk, EdgeLinesMinCoplanar = CoplanarWalkMinCoplanar, RegionClipping = RegionClipping,
+                RecordEdgeLines = CoplanarWalk && CoverMesh == null, EdgeLinesMinCoplanar = CoplanarWalkMinCoplanar, RegionClipping = RegionClipping,
                 PreserveTriangleGroups = PreserveTriangleGroups };
         }
 

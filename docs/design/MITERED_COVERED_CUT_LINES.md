@@ -104,7 +104,7 @@ A tolerance is not allowed at these places. Faces that are coplanar only up to r
 - **The ray's direction** is built and not drawn at random: towards the first corner, a little towards the second and a little up. Random rays miss a narrow sector between two left-out edges (4 % hit where nine edges meet).
   A ray in a neighbouring sector would give another winding number but the same decision: a line is only left out where the winding number is at least 1 behind it on both sides.
 - **Same pieces in every run.** Which of two covers that end at the same place is taken depends on the approximation of the point, so the approximation is always made from the same exact form of the point. The form that another thread may have stored is reduced and gives other last bits; with it, the number of pieces (not the mesh) changed from run to run.
-- **Off with covers:** the cell graph and the linear coplanar path.
+- **Off with covers:** the cell graph, the linear coplanar path and the walk of the coplanar stacks (#3085). All three need every cut line.
 
 ## 7. Cost
 
