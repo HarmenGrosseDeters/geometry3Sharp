@@ -212,7 +212,7 @@ namespace gs
         internal bool UsedCoveredLines;
 
         const int MaxOverlapPairs = 20000000;
-        static double box_overlaps_cubed(DMesh3 polyhedra)
+        internal static double box_overlaps_cubed(DMesh3 polyhedra)
         {
             var root = new int[polyhedra.MaxVertexID];
             for (int i = 0; i < root.Length; ++i) root[i] = i;
