@@ -67,8 +67,10 @@ def main(d, idfile):
     if invalid:
         out.append("**INVALID RUN**: " + "; ".join(invalid))
     n = len(ids)
-    closed = [i for i in ids if (i, LADDER[0]) in fid and len(fid[(i, LADDER[0])]) > 8 and not math.isnan(num(fid[(i, LADDER[0])][8]))]
-    out.append("ids %d, closed and oriented (drift defined) %d" % (n, len(closed)))
+    # open input = a run that succeeded and has no drift; a timeout or refusal stays in the denominator as a miss
+    open_ids = {r[0] for r in fid.values() if len(r) > 8 and r[3] == "Success" and math.isnan(num(r[8]))}
+    closed = [i for i in ids if i not in open_ids]
+    out.append("ids %d, not known to be open %d" % (n, len(closed)))
     out += ["", "| alpha:offset | Success | meets the bar (closed) | median drift (closed) | median time s |", "|---|---|---|---|---|"]
 
     def median(v):
