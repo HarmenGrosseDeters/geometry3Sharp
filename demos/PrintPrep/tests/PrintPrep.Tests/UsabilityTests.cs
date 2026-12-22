@@ -300,6 +300,22 @@ public sealed class UsabilityTests
         Assert.True(ThinWallCorrection.ShapeIsGone(small, small, smallGrown, 1));
         Assert.False(ThinWallCorrection.ShapeIsGone(large, large, largeGrown, 1));
 
+        // less than 95 % of the input's surface, as the check itself measures it: a cube of 40 mm and a second part that is gone
+        static DMesh3 WithCube(double size) => Append(Box(0, 0, 0, 40, 40, 40), Box(60, 0, 0, 60 + size, size, size));
+        DMesh3 cube = Box(0, 0, 0, 40, 40, 40);
+        Assert.False(ThinWallCorrection.ShapeIsGone(WithCube(6), WithCube(6), cube, 1));     // 2 % of the surface
+        Assert.True(ThinWallCorrection.ShapeIsGone(WithCube(14), WithCube(14), cube, 1));    // 11 %
+        Assert.False(ThinWallCorrection.ShapeIsGone(WithCube(6), WithCube(14), cube, 1));   // only the first, cheap question says so
+
+        // the correction asks it: 9 mm, half of it 0.02 mm thick, which later rounds would only resolve into another shape
+        DMesh3 step = Box(0, 0, 0, 9, 9, 1);
+        foreach (int v in step.VertexIndices())
+        {
+            Vector3d p = step.GetVertex(v);
+            if (p.z > 0.5) step.SetVertex(v, new Vector3d(p.x, p.y, p.x < 4.5 ? 0.02 : 0.45));
+        }
+        Assert.Equal("not_resolved", ThinWallCorrection.Try(step, step, Judge(step, step), ["faces"])!.Reason);
+
         // asked before each further round, and the answer ends it
         DMesh3 plate = Box(0, 0, 0, 40, 40, 0.1);
         int asked = 0;
