@@ -51,6 +51,11 @@ namespace geometry3Sharp.Tests
             op.Mode = MeshMiteredOffset.OffsetModes.DoubleSided;
             Assert.False(op.Compute());
             Assert.DoesNotContain("MeshOffset", op.Error);
+            // nor for invalid input: MeshOffset would not help
+            op = new MeshMiteredOffset { Mesh = new DMesh3(), Distance = 0.1 };
+            Assert.False(op.Compute());
+            Assert.Equal(MeshMiteredOffset.OffsetStatus.InvalidInput, op.Status);
+            Assert.DoesNotContain("MeshOffset", op.Error);
         }
     }
 }

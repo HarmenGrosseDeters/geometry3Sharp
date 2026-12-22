@@ -1796,12 +1796,12 @@ namespace gs
         // input from a generator is not exactly convex: the cone of #1806 (float radii) has quads that are planar only up to 1e-14, a rotated or UTM-shifted box up to the
         // ulp of its coordinates, and an exact test would send every such input to the general path. A solid convex within tau has reflex edges of depth at most tau; the
         // general path would add wedges of that size to an otherwise identical shell, so the inset differs by O(tau), far below the 5 % of d that the rounding repair may move
-        // vertices and the 10 % of d of the distance check that every fast result passes. The test costs faces times vertices exact predicates, bounded by
+        // vertices and the 5 % of d of the distance check that every fast result passes. The test costs faces times vertices exact predicates, bounded by
         // ConvexInsetCheckBudget (about 4 million, 0.2 s); a larger solid takes the general path. Coplanar neighbouring faces are allowed.
         //
         // Soundness of the tolerance, in one place: the general path's shell for such an input is the fast path's plus wedges at the reflex edges (depth <= tau = 1e-3 d), so
         // the exact insets differ by O(tau); the welds move a vertex by at most 1e-3 d; both are far below the 5 % of d that the rounding repair of the general path may
-        // move vertices and the 10 % of d of the distance window that the fast result must pass as well. A nearly convex input can therefore get another triangulation
+        // move vertices and the 5 % of d of the distance window that the fast result must pass as well. A nearly convex input can therefore get another triangulation
         // than the general path would give (one fan per plane against the arrangement's), the same solid within those bounds.
         //
         // The result is the polytope clipped from a box by the shifted planes (one per patch of coplanar faces), emitted as fans. It goes through the checks of the
@@ -2097,8 +2097,9 @@ namespace gs
                 ? new SegmentBvh(boundaryEdges)
                 : null;
             double maxFactor = miterLimit * Math.Sqrt(3.0) * 1.05;
-            // #2740: a notch at 0.93 d passed 0.90 d. Rounding may move a vertex by 0.05 d (MaxDisplacement above), and real results
-            // at d = 1e-4 of the diagonal lie at 0.97 d, so nothing above 0.95 d is refused
+            // #2740: a notch at 0.93 d passed 0.90 d. One rounding repair may move a vertex by 0.05 d (MaxDisplacement), and real
+            // results at d = 1e-4 of the diagonal lie at 0.97 d, so 0.99 d refused them. A vertex that two repairs in a row moved
+            // below 0.95 d is refused
             double minFactor = 0.95;
             double rimFactor = 1.10;
 
