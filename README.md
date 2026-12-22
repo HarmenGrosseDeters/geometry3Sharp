@@ -35,6 +35,34 @@ See [docs/OPERATIONS.md](docs/OPERATIONS.md) for compiled, test-verified example
 
 ---
 
+## What is supported
+
+Three groups. **Supported:** a wrong result is fixed first, and the API stays compatible. **Usable:** works, with the named limit. **Experimental:** may change or go in any version (classes of upstream `1.0.324` keep their API). "Supported" is a promise about defects, not a claim that nothing fails.
+
+"Clean" means closed, manifold, no self-intersection, no degenerate triangle. Rates are measured on [Thingi10K](https://ten-thousand-models.appspot.com/) print files, Objaverse web models or scanned objects, in December 2026.
+
+### Supported
+
+| Module | Measured | Limit |
+|---|---|---|
+| Reading and writing files (OBJ, STL, OFF, PLY, 3MF, glTF/GLB) | 467 print files read without lost area; 4 web `glb` and 6 `3mf` files match a second reader triangle for triangle | Reading drops a repeated triangle; STL also loses zero-area ones. glTF is not axis- or unit-converted |
+| `ExactMeshBoolean` | 3,300 of 3,300 operations on clean Thingi10K pairs clean or consistently empty | Input must be closed and outward: an inside-out input gives a wrong solid with `Success`. Exact contact and nearly coplanar sheets can end not clean (reported as such) |
+| `SolidBooleanPipeline`, then `MeshRobustRepair` where it refuses | All operations right on 238 of 240 print-file pairs; 60 of 60 scanned pairs | Web models: 72 of 105 pairs, mostly because repair loses thin walls. The pipeline's defaults alone refuse most defective files |
+| `MeshRobustRepair` | 4,449 of 4,476 self-intersecting print files clean, 24 refused | Can lose thin walls on web models without saying so. Some files take more than 20 s |
+| `MeshAlphaWrap` | 800 of 800 wraps enclose the input and are clean | Can leak through gaps narrower than the ball. Size and time depend on tiny changes of the input |
+| 2D triangulation and polygons | 0 defects in 20,796 calls on 350 models | |
+| Winding numbers | No sign mismatch between fast and exact on 300 clean models | On self-intersecting models 0.01 to 0.02 % of points differ, mostly on the surface itself |
+
+### Usable with stated limits
+
+Hole filling, `MeshOffset` (slow at small distances), `Remesher` and `Reducer` (use the guarded modes), deformation (a motion can cross the mesh over itself), tetrahedral meshing (volume can drift on thin parts), TPMS lattices (some domains refused), geodesics (heat method is approximate), UV atlas, plane cut, terrain, convex decomposition (slow on some models), sweep along a line, Minkowski sum.
+
+### Experimental
+
+`MeshMiteredOffset`, `QuadRemesher` (can report success on a folded result), hex meshing, point cloud to surface, rotational sweep, and every other new class without a rate on real data.
+
+---
+
 ## Capabilities Overview
 
 ### Exact Geometry, Booleans & Mesh Repair
