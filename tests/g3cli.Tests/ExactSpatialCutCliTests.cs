@@ -85,6 +85,16 @@ namespace g3cli.Tests
             Assert.Empty(r["warnings"].AsArray());
             Assert.Equal("", gs.MeshRobustRepair.NotCleanReason(StandardMeshReader.ReadMesh(output)));
 
+            // vertex colors are lost there: a warning says so
+            var colored = new DMesh3(body);
+            colored.EnableVertexColors(new Vector3f(1, 0, 0));
+            string plyInput = m.Path_("pc_nested.ply");
+            StandardMeshWriter.WriteMesh(plyInput, colored, new WriteOptions() { bPerVertexColors = true });
+            Assert.True(StandardMeshReader.ReadMesh(plyInput).HasVertexColors);
+            (exit, r) = Run("plane_cut", plyInput, output, "--origin", "0,0,1.5", "--normal", "0,0,1");
+            Assert.True(B(r["exact_cut"]));
+            Assert.Contains(r["warnings"].AsArray(), w => S(w).Contains("colors"));
+
             // inside-out: the exact cut refuses, the plain result is written with a warning
             body.ReverseOrientation();
             StandardMeshWriter.WriteMesh(input, body, WriteOptions.Defaults);

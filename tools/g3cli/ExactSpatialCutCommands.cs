@@ -132,6 +132,8 @@ namespace g3cli
                             mesh = solid.Kept;
                             exact = filled = true;
                             warnings.RemoveAll(w => w.StartsWith("plane_cut:"));
+                            if (solid.IsExact && (input.HasVertexNormals || input.HasVertexColors || input.HasVertexUVs))
+                                warnings.Add("plane_cut: the exact cut keeps no vertex normals, colors or UVs");
                         } else
                             warnings.Add($"plane_cut: the result is not a clean solid ({reason}); the exact cut refused: {solid.Status} {solid.Error}");
                     }

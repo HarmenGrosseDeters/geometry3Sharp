@@ -82,6 +82,7 @@ static class PlaneCutThingi
         readonly DMesh3 mesh, resolved;      // resolved: the solid of an input with crossing or nested shells
         readonly double diagonal, cube;
         readonly Vector3d[] points;
+        const int PartPoints = 8, MaxParts = 200;      // per component, the smallest ones
         readonly bool[] inside;
         public readonly Defects Input;
         // closed and consistently oriented, so that there is a right answer
@@ -98,7 +99,16 @@ static class PlaneCutThingi
             var random = new Random(7);
             AxisAlignedBox3d b = input.CachedBounds;
             int[] tris = input.TriangleIndices().ToArray();
-            points = new Vector3d[Points];
+            var parts = new MeshConnectedComponents(input);
+            parts.FindConnectedT();
+            int[][] small = parts.Count < 2 ? new int[0][] : parts.Components.Select(c => c.Indices).OrderBy(Extent).Take(MaxParts).ToArray();
+            points = new Vector3d[Points + PartPoints * small.Length];
+            for (int i = Points; i < points.Length; ++i) {
+                // a lost small part changes the volume by less than the tolerance: points beside its own surface, at a distance of its own size
+                int[] part = small[(i - Points) / PartPoints];
+                int t = part[random.Next(part.Length)];
+                points[i] = input.GetTriCentroid(t) + (i % 4 == 0 ? 0.05 : -0.05) * Extent(part) * input.GetTriNormal(t);
+            }
             for (int i = 0; i < Points; ++i) {
                 if (i % 2 == 0) {
                     points[i] = b.Min + new Vector3d(random.NextDouble() * b.Width, random.NextDouble() * b.Height, random.NextDouble() * b.Depth);
@@ -109,6 +119,12 @@ static class PlaneCutThingi
                 if (u + v > 1) { u = 1 - u; v = 1 - v; }
                 Vector3d a = input.GetTriVertex(t, 0);
                 points[i] = a + u * (input.GetTriVertex(t, 1) - a) + v * (input.GetTriVertex(t, 2) - a) + (i % 4 == 1 ? 1e-4 : -1e-4) * diagonal * input.GetTriNormal(t);
+            }
+            double Extent(int[] part)
+            {
+                AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
+                foreach (int t in part) box.Contain(input.GetTriBounds(t));
+                return box.DiagonalLength;
             }
             inside = points.Select(p => Winding(input, p) > 0.5).ToArray();
         }
@@ -127,9 +143,9 @@ static class PlaneCutThingi
             if (resolved != null) error = Math.Min(error, Math.Abs(volume - ClippedVolume(resolved, o, n)));
             if (!(error <= VolumeTolerance * cube)) return "volume " + (error / cube).ToString("e1");
             int wrong = 0;
-            for (int i = 0; i < Points; ++i) {
+            for (int i = 0; i < points.Length; ++i) {
                 double h = (points[i] - o).Dot(n);
-                if (Math.Abs(h) > 1e-5 * diagonal && (Winding(half, points[i]) > 0.5) != (h < 0 && inside[i])) ++wrong;
+                if (Math.Abs(h) > (i < Points ? 1e-5 : 2e-6) * diagonal && (Winding(half, points[i]) > 0.5) != (h < 0 && inside[i])) ++wrong;
             }
             return wrong > 0 ? "points " + wrong : "";
         }
@@ -260,6 +276,10 @@ static class PlaneCutThingi
         Check("a filled hollow is found", judge.Half(Plain(Box(0, 3), o, z), o, z) != "");
         Check("the wrong side is found", judge.Half(right, o, -z) != "");
         Check("a missing half is found", judge.Half(new DMesh3(), o, z) != "");
+        DMesh3 large = Box(0, 10), two = Box(0, 10);
+        MeshEditor.Append(two, Box(20, 20.001));
+        Vector3d below = new Vector3d(5, 5, 2);
+        Check("a lost part of 1e-4 of the size is found", new Judge(two).Half(Plain(large, below, -z), below, -z) != "" && new Judge(two).Half(Plain(two, below, -z), below, -z) == "");
         DMesh3 nested = Box(0, 3);
         MeshEditor.Append(nested, Box(1, 2));
         Vector3d middle = new Vector3d(1.5, 1.4, 1.5);

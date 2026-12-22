@@ -110,7 +110,7 @@ namespace geometry3Sharp.Tests
                 Assert.Equal("", reason);
             double size = input.CachedBounds.DiagonalLength;
             foreach (int vid in half.VertexIndices())
-                Assert.True((half.GetVertex(vid) - origin).Dot(normal.Normalized) <= 2e-6 * size, "a vertex on the other side");
+                Assert.True((half.GetVertex(vid) - origin).Dot(normal.Normalized) <= 2e-6 * size + 1e-15 * Math.Abs(origin.Dot(normal.Normalized)), "a vertex on the other side");
         }
 
         static void AssertVolumes(double kept, double removed, SolidPlaneCut cut)
@@ -175,7 +175,71 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        // no input is known where MeshPlaneCut gives a clean half with a wrong volume, so the check is tested on its own
+        [Theory]
+        [InlineData(1e6)]
+        [InlineData(1e14)]
+        [InlineData(1e16)]
+        [InlineData(1e300)]
+        public void OriginFarAway_GivesTheSamePlane(double far)
+        {
+            // (MeshPlaneCut takes vertices as on the plane up to a distance that grows with the origin: it returned the whole box for both halves)
+            DMesh3 box = Box(0, 0, 0, 1, 1, 1);
+            foreach (bool exact in new[] { false, true }) {
+                AssertVolumes(0.25, 0.75, Cut(box, new Vector3d(far, -far, 0.25), Vector3d.AxisZ, exact));
+                Assert.Equal(HalfKind.Empty, Cut(box, new Vector3d(0, 0, -far), Vector3d.AxisZ, exact).KeptKind);
+            }
+            // a tilted plane: the distance of the box from it is lost in the rounding of a very large far
+            Vector3d origin = new Vector3d(0.5 + 3 * far, 0.5, 0.5 - far), tilted = new Vector3d(1, 2, 3);
+            if (far < 1e7)
+                AssertVolumes(0.5, 0.5, Cut(box, origin, tilted));
+            else
+                AssertRefused(CutStatus.InvalidInput, box, origin, tilted);
+        }
+
+        [Fact]
+        public void SolidFarFromTheOrigin_IsRight_UntilItsCoordinatesAreTooCoarse()
+        {
+            foreach (double at in new[] { 1e6, 1e9, 1e12 })
+                AssertVolumes(0.5, 0.5, Cut(Box(at, at, at, at + 1, at + 1, at + 1), new Vector3d(at, at, at + 0.5), Vector3d.AxisZ));
+            foreach (double at in new[] { 1e13, 1e15 })
+                AssertRefused(CutStatus.Failed, Box(at, at, at, at + 1, at + 1, at + 1), new Vector3d(at, at, at + 0.5), Vector3d.AxisZ);
+        }
+
+        [Fact]
+        public void ThinPlate_IsRightOrRefused()
+        {
+            // (the edge collapse of MeshPlaneCut is longer than some of these are thick: a clean half with 5/6 of the volume)
+            Vector3d[] normals = { Vector3d.AxisX, Vector3d.AxisZ, new Vector3d(1, 2, 3) };
+            foreach (double t in new[] { 1e-3, 1.2e-6, 1e-7 }) {
+                foreach (Vector3d normal in normals) {
+                    SolidPlaneCut cut = Cut(Box(0, 0, 0, 1, 1, t), new Vector3d(0.5, 0.5, t / 2), normal);
+                    Assert.InRange(Volume(cut.Kept), 0.499 * t, 0.501 * t);
+                    Assert.InRange(Volume(cut.Removed), 0.499 * t, 0.501 * t);
+                }
+            }
+            // (the exact way gave halves several times as thick as the plate at 1e-12)
+            foreach (double t in new[] { 1e-9, 1e-12 })
+                AssertRefused(CutStatus.Failed, Box(0, 0, 0, 1, 1, t), new Vector3d(0.5, 0.5, t / 2), Vector3d.AxisZ);
+        }
+
+        [Fact]
+        public void InsideOutComponent_IsRefused_AlsoWhereTheOtherHalfIsNotComputed()
+        {
+            void Refused(DMesh3 mesh, double z)
+            {
+                var cut = new SolidPlaneCut(mesh, new Vector3d(0, 0, z), Vector3d.AxisZ) { ComputeRemoved = false };
+                Assert.False(cut.Compute());
+                Assert.Equal(CutStatus.InconsistentOrientation, cut.Status);
+            }
+            Refused(Inward(Box(0, 0, 0, 1, 1, 1)), -1);
+            Refused(Join(Box(0, 0, 0, 1, 1, 1), Inward(Box(3, 0, 3, 4, 1, 4))), 2);
+            // in the bounds of the other one, but not in its solid part
+            Refused(Join(Boolean(Box(0, 0, 0, 5, 5, 5), Box(1, 1, 1, 4, 4, 9), ExactMeshBoolean.Operations.Difference), Inward(Box(2, 2, 3, 3, 3, 4))), 0.5);
+            // a hollow that breaks through the surface is one with it
+            AssertVolumes(13, 12, Cut(Join(Box(0, 0, 0, 3, 3, 3), Inward(Box(1, 1, 1, 2, 2, 4))), new Vector3d(0, 0, 1.5), Vector3d.AxisZ));
+        }
+
+        // a clean half with a wrong volume is rare (ThinPlate_IsRightOrRefused has one), so the check is also tested on its own
         [Theory]
         [InlineData(1.0)]
         [InlineData(1048576.0)]
@@ -381,6 +445,21 @@ namespace geometry3Sharp.Tests
                 }
             }
             Assert.Equal(-1, Cut(Box(0, 0, 0, 1, 1, 1), new Vector3d(0, 0, 0.5), Vector3d.AxisZ).CutGroupID);
+        }
+
+        [Fact]
+        public void LargestGroupNumber_LeavesTheCutFacesAnUnusedGroup()
+        {
+            DMesh3 box = Box(0, 0, 0, 1, 1, 1);
+            box.EnableTriangleGroups(int.MaxValue);
+            box.SetTriangleGroup(0, 0);
+            foreach (bool exact in new[] { false, true }) {
+                SolidPlaneCut cut = Cut(box, new Vector3d(0, 0, 0.5), Vector3d.AxisZ, exact);
+                Assert.Equal(1, cut.CutGroupID);
+                Assert.Contains(int.MaxValue, cut.Kept.TriangleIndices().Select(cut.Kept.GetTriangleGroup));
+                foreach (int tid in cut.Kept.TriangleIndices())
+                    Assert.Equal(Math.Abs(cut.Kept.GetTriCentroid(tid).z - 0.5) < 1e-9, cut.Kept.GetTriangleGroup(tid) == 1);
+            }
         }
 
         static void AssertRefused(CutStatus status, DMesh3 mesh, Vector3d origin, Vector3d normal)

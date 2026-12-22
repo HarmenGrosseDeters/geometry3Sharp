@@ -9,6 +9,7 @@ Nothing of the data is committed; the models are fetched at run time into a dire
 
 - It has none of the defects of `MeshRobustRepair.FindDefects`; pairs of triangles that only touch are allowed.
 - Its volume is that of the input clipped at the plane, within 1e-6 of the cubed diagonal. The volume is taken from a point in the plane, so the cut face adds nothing.
+- 8 points per component (up to the 200 smallest), at 0.05 of its size from its surface, find a lost part that is too small for the volume.
 - 64 points, half of them 1e-4 diagonals from the surface, are inside or outside as they should be, by a direct sum of solid angles.
 - For `SolidPlaneCut`, both halves together have the volume of the whole.
 
