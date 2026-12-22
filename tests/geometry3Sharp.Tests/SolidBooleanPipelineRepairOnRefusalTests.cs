@@ -224,12 +224,14 @@ namespace geometry3Sharp.Tests
                 soup.AppendTriangle(soup.AppendVertex(a), soup.AppendVertex(b), soup.AppendVertex(c));
             }
             Assert.Equal(0, S(soup));
-            // two missing triangles that share only a vertex: two caps of their own area. Removing the triangles of a face at a corner with those of the opposite corner
-            DMesh3 tetra = new DMesh3();
-            int o = tetra.AppendVertex(Vector3d.Zero), x = tetra.AppendVertex(new Vector3d(1, 0, 0)), y = tetra.AppendVertex(new Vector3d(0, 1, 0)), u = tetra.AppendVertex(new Vector3d(-1, 0, 0)), v = tetra.AppendVertex(new Vector3d(0, -1, 0));
-            tetra.AppendTriangle(o, x, y);
-            tetra.AppendTriangle(o, u, v);
-            Assert.Equal(1, S(tetra), 12);
+            // two boundary loops that share a vertex: a cap each (the walk along the first one enters the second one at that vertex)
+            var bow = new DMesh3();
+            int x = bow.AppendVertex(new Vector3d(1, 0, 0)), y = bow.AppendVertex(new Vector3d(1, 1, 0)), z = bow.AppendVertex(new Vector3d(0, 1, 0)), o = bow.AppendVertex(Vector3d.Zero);
+            int u = bow.AppendVertex(new Vector3d(-1, 0, 0)), v = bow.AppendVertex(new Vector3d(0, -1, 0));
+            bow.AppendTriangle(x, y, z);
+            bow.AppendTriangle(o, u, v);
+            bow.AppendTriangle(x, z, o);
+            Assert.Equal(1, S(bow), 12);
         }
 
         [Fact]
