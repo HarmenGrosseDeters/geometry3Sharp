@@ -164,6 +164,7 @@ def summary(paths):
             for label, kinds in (("ordinary", lambda k: k in ORDINARY), ("difficult", lambda k: k not in ORDINARY)):
                 n = [cell(part, arm, kinds, w) for w in ("right", "wrong", "refused")]
                 print(f"| {title} | {label}, {sum(n)} | {n[0]} | {n[1]} | {n[2]} | {sum(1 for r in part if cell([r], arm, kinds, 'wrong'))} |")
+    print(f"\nTest points that lay on the surface: {sum(r.get('points_redrawn', 0) for r in ok)} drawn again, {sum(r.get('points_unused', 0) for r in ok)} left out, in {sum(1 for r in ok if r.get('points_redrawn'))} models.")
     solids = [r for r in ok if r["solid"]]
     if solids:
         med = sorted(r["solid_ms"] for r in solids if "solid_ms" in r)
