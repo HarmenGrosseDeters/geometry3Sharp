@@ -113,9 +113,10 @@ namespace gs
         }
 
         /// <summary>
-        /// MeshAutoRepair orients every component outward, so the wall of a hollow space becomes a second solid inside the first and the space is filled (nonzero rule). This turns those
-        /// components back that run against the outermost component around them in the input as given. Which way a component runs there is taken from its triangles that the repair kept, by position
-        /// and area; one without such triangles stays as it is. Returns the number of components turned
+        /// MeshAutoRepair orients every component outward, so the wall of a hollow space becomes a second solid inside the first and the space is filled (nonzero rule). This turns components back
+        /// so that the winding number is the absolute value of the one of the input as given: the same solid by the nonzero rule, and never negative. Which way a component runs in the input is
+        /// taken from its triangles that the repair kept, by position and area; one without such triangles stays outward and does not count for those inside it. Only components that enclose
+        /// another one count for it, not those that cross it. Returns the number of components turned
         /// </summary>
         internal static int TurnCavitiesBack(DMesh3 given, DMesh3 repaired)
         {
@@ -151,22 +152,35 @@ namespace gs
             var trees = new DMeshAABBTree3[count];
             var turn = new List<int>();
             for (int k = 0; k < count; ++k) {
-                int outer = -1;
+                int around = 0;     // the winding number of the input in front of component k
                 for (int j = 0; j < count && way[k] != 0; ++j) {
-                    if (j == k || way[j] == 0 || !box[j].Contains(box[k]) || outer >= 0 && box[j].Volume <= box[outer].Volume)
+                    if (j == k || way[j] == 0 || !box[j].Contains(box[k]))
                         continue;
                     if (trees[j] == null)
                         trees[j] = new DMeshAABBTree3(new DSubmesh3(repaired, parts[j].Indices).SubMesh, true);
-                    if (Math.Abs(trees[j].WindingNumber(repaired.GetTriCentroid(parts[k].Indices[0]))) >= 0.5)
-                        outer = j;
+                    around += Math.Sign(way[j]) * timesAround(trees[j], repaired, parts[k].Indices);
                 }
-                if (outer >= 0 && way[k] > 0 != way[outer] > 0)
+                if (Math.Abs(around + Math.Sign(way[k])) < Math.Abs(around))
                     turn.Add(k);
             }
             foreach (int k in turn)
                 foreach (int t in parts[k].Indices)
                     repaired.ReverseTriOrientation(t);
             return turn.Count;
+        }
+
+        // how often a closed component goes around some triangles, read at up to 5 of them; 0 if they differ (the two cross) or lie on it
+        static int timesAround(DMeshAABBTree3 closed, DMesh3 mesh, int[] triangles)
+        {
+            int times = 0;
+            for (int i = 0; i < 5; ++i) {
+                double w = closed.WindingNumber(mesh.GetTriCentroid(triangles[(int)((long)i * (triangles.Length - 1) / 4)]));
+                int here = (int)Math.Round(w);
+                if (Math.Abs(w - here) > 0.25 || i > 0 && here != times)
+                    return 0;
+                times = here;
+            }
+            return times;
         }
 
         // the corners of a triangle in their cyclic order, the least first

@@ -49,6 +49,14 @@ namespace geometry3Sharp.Tests
             return r;
         }
 
+        // the cube 0..10 without the block 2..10 at its far corner
+        static DMesh3 Corner()
+        {
+            var e = new ExactMeshBoolean(Box(0, 10), Box(new Vector3d(2, 2, -1), new Vector3d(11, 11, 11)), Ops.Difference);
+            Assert.True(e.Compute());
+            return e.Result;
+        }
+
         static double Side(double a, double b) => (b - a) * (b - a) * Math.Max(0, Math.Min(b, Cut) - a);
 
         public static IEnumerable<object[]> Cases()
@@ -60,6 +68,8 @@ namespace geometry3Sharp.Tests
                 yield return new object[] { mode, "hollow space first in the file", Join(Hollow(4, 6), Open(Box(0, 10))), Side(0, 10) - Side(4, 6) };
                 yield return new object[] { mode, "a body in the hollow space", Join(Open(Box(0, 10)), Hollow(2, 8), Box(4, 6)), Side(0, 10) - Side(2, 8) + Side(4, 6) };
                 yield return new object[] { mode, "a hollow body in the hollow space", Join(Open(Box(0, 10)), Hollow(1, 9), Box(2, 8), Hollow(4, 6)), Side(0, 10) - Side(1, 9) + Side(2, 8) - Side(4, 6) };
+                yield return new object[] { mode, "a body in the hollow space that faces inward", Join(Open(Box(0, 10)), Hollow(2, 8), Hollow(4, 6)), Side(0, 10) - Side(2, 8) + Side(4, 6) };
+                yield return new object[] { mode, "an inward shell in two solids", Join(Open(Box(0, 10)), Box(2, 8), Hollow(4, 6)), Side(0, 10) };
                 yield return new object[] { mode, "all turned inside out", Reversed(Join(Open(Box(0, 10)), Hollow(4, 6))), Side(0, 10) - Side(4, 6) };
                 yield return new object[] { mode, "a second solid inside (nonzero rule)", Join(Open(Box(0, 10)), Box(4, 6)), Side(0, 10) };
                 yield return new object[] { mode, "a solid beside that faces inward", Join(Open(Box(0, 10)), Hollow(-3, -1)), Side(0, 10) + Side(-3, -1) };
@@ -109,8 +119,28 @@ namespace geometry3Sharp.Tests
                     Assert.Equal(1, SolidBooleanPipeline.TurnCavitiesBack(Join(Box(0, 10), LeastCornerAt(Hollow(4, 6), file)), outward));
                     Assert.Equal(992.0, Invariance.Volume(outward), 9);
                 }
+            // two that cross: neither is the hollow space of the other
+            var shifted = new Vector3d(5, 5, 5);
+            outward = Join(Box(0, 10), Box(shifted, new Vector3d(9, 9, 13)), Box(new Vector3d(-1, -1, -1), new Vector3d(14, 14, 14)));
+            DMesh3 inward = Join(Box(0, 10), Reversed(Box(shifted, new Vector3d(9, 9, 13))), Box(new Vector3d(-1, -1, -1), new Vector3d(14, 14, 14)));
+            Assert.Equal(1, SolidBooleanPipeline.TurnCavitiesBack(inward, outward));
+            outward = Join(Box(0, 10), Box(new Vector3d(1, 1, 5), new Vector3d(2, 2, 12)), Box(new Vector3d(20, 0, 0), new Vector3d(21, 1, 12)));
+            inward = Join(Box(0, 10), Reversed(Box(new Vector3d(1, 1, 5), new Vector3d(2, 2, 12))), Box(new Vector3d(20, 0, 0), new Vector3d(21, 1, 12)));
+            Assert.Equal(0, SolidBooleanPipeline.TurnCavitiesBack(inward, outward));
+            // the same body twice, once turned inward (a surface stored two-sided): nothing would be left of it
+            outward = Join(Box(0, 10), Box(0, 10));
+            Assert.Equal(0, SolidBooleanPipeline.TurnCavitiesBack(Join(Box(0, 10), Hollow(0, 10)), outward));
+            // (the winding number on the surface is 0.5 up to rounding, so many sizes)
+            for (int i = 0; i < 300; ++i) {
+                double size = 1 + 0.0371 * i;
+                outward = Join(Box(-0.3, size), Box(-0.3, size));
+                Assert.Equal(0, SolidBooleanPipeline.TurnCavitiesBack(Join(Box(-0.3, size), Hollow(-0.3, size)), outward));
+            }
+            // a component whose box lies in that of the corner, while it crosses the corner's face
+            outward = Join(Corner(), Box(new Vector3d(1, 1, 1), new Vector3d(3, 3, 3)));
+            Assert.Equal(0, SolidBooleanPipeline.TurnCavitiesBack(Join(Corner(), Reversed(Box(new Vector3d(1, 1, 1), new Vector3d(3, 3, 3)))), outward));
             // the box is around it, the solid is not: two bars that form a corner
-            DMesh3 corner = new ExactMeshBoolean(Box(0, 10), Box(new Vector3d(2, 2, -1), new Vector3d(11, 11, 11)), Ops.Difference) is var e && e.Compute() ? e.Result : null;
+            DMesh3 corner = Corner();
             outward = Join(corner, Box(4, 6));
             Assert.Equal(0, SolidBooleanPipeline.TurnCavitiesBack(Join(corner, Hollow(4, 6)), outward));
         }

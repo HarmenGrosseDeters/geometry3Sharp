@@ -631,8 +631,8 @@ namespace gs
             /// is used as before; the check runs only for repaired inputs). That also refuses a flat sheet, whose fill lies on it
             /// (coincident faces count). A sheet whose fill neither crosses nor touches it (eg a U-shaped sheet, whose fill closes
             /// its opening) still gives a closed copy that encloses the wrong solid, with Status Success. Use it only for
-            /// inputs known to be solids with small holes. MeshAutoRepair orients every component outward; the pipeline turns those back that ran
-            /// against the component around them in the input, so a hollow space stays one
+            /// inputs known to be solids with small holes. MeshAutoRepair orients every component outward; the pipeline turns the walls of
+            /// hollow spaces back, so that the solid is the one of the input as given (nonzero rule)
             /// </summary>
             AutoRepair = 1,
             /// <summary>
