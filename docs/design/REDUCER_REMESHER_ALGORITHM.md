@@ -247,6 +247,7 @@ for each edge e in prime-modulo order (ProcessEdge):
         split unless PreventCoincidentSplits or has_flat_neighbour or split_creates_intersection_counted;
         then update_after_split, check_split_vertex, check_split_vertex_band
 ```
+`SeparateSweeps` (opt-in, #2229) runs this loop three times per pass, with splits only, collapses only and flips only, and refuses a collapse that leaves an edge above the local maximum (`collapse_creates_long_edge`). In the single walk such a collapse cuts across thin walls and is split again later, which is where most crossings and the triangle surplus of long thin inputs (#3204) come from: on 10 hard models 3411 crossing pairs after the first run, 59 with both rules, 4650 with the order alone, 3881 with the collapse rule alone `[issue #2229, comment 7960884810]`.
 
 **Names**: `Remesher.BasicRemeshPass`, `ProcessEdge`, `start_edges`, `next_edge`, `local_edge_lengths`, `collapse_creates_flat`, `collapse_creates_flip_or_invalid`, `collapse_turns_from_ring`, `collapse_creates_feature_fold`, `collapse_leaves_band`, `flip_inverts_normals`, `flip_turns_from_ring`, `flip_creates_degenerate`, `flip_removes_degenerate`, `flip_improves_poor`, `flip_creates_feature_fold`, `flip_creates_intersection`, `flip_leaves_band`, `has_flat_neighbour`, `split_creates_intersection_counted`, `update_after_split`, `check_split_vertex`, `check_split_vertex_band`, `ApplySafePreset`, `DegenerateFlipQuality`, `MinTriangleQuality`, `PreventCoincidentSplits`.
 
@@ -316,10 +317,12 @@ S = copy of mesh and constraints;  region = empty
 for attempt = 0, 1, ...:
     run the pass: attempt 0 without the guard, 1 to 5 with the guard for triangles that meet region, 6 with the guard everywhere
     P = crossing pairs of the whole mesh (exact)
-    if P is empty: if no closed part is on another side of another one: keep the pass, else attempt 6; after attempt 6: keep S
-    region += boxes of the pairs in P, expanded by (attempt + 1) / 2 edge lengths;  restore S
+    if P is empty: if no closed part is on another side of another one: keep the pass, else attempt 6;  after attempt 6 with P not empty or a part on another side: keep S
+    region += boxes of the pairs in P, expanded by attempt / 2 + 3 / 4 edge lengths;  restore S
 ```
-Why the test at the end of a pass is enough: a connected surface that passes through another one in part leaves a crossing at the rim of that part. Only whole parts can pass without one: a closed part that turned inside out (M4), or one that is now inside or outside of another one (`ShellNesting`). Two parts beside each other that swap places, and an open sheet that passes completely through something, are not found. The region starts empty in each pass: kept over the passes it was slower, because the crossings appear at new places.
+What the test at the end of a pass does not see: it finds every crossing that is left, but not a passage that leaves none. The guard everywhere has the same limit, because it tests the end positions of the moves. Of these passages two are found: a closed part that turned inside out (M4), and one that is now on another side of a closed part (`ShellNesting`). Not found are two parts beside each other that swap places, an open sheet that passes completely through something, and a strand whose middle passes another strand while its ends stay, so linked rings can come apart. In 64 tries with hooked bars the last one did not happen (review of #3391).
+
+`ShellNesting` takes one point of each closed part and counts the signed crossings of one ray per part, with exact signs, in a box tree of the whole mesh. The point must not be on another part: parts can touch at a shared vertex, so a vertex of its own is used, or else the middle of a triangle. `GuardRegion` is a tree over the boxes, so a box as large as the mesh costs no more than a small one. The region starts empty in each pass: kept over the passes it was slower, because the crossings appear at new places.
 
 `GuardWork` counts every `pair_intersects` call (float filter and exact test) in edge operations, not in M2 and M3. On `RerunBudgetExceeded` the intersecting `r` stays in the mesh `[code]`.
 

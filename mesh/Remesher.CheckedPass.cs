@@ -14,9 +14,11 @@ namespace g3
         /// the operations are only guarded where a pass made some. A pass runs, then the exact test of the whole mesh; if a triangle pair crosses, the
         /// mesh and the constraints are restored and the pass is repeated with the guard on around the crossing pairs of all attempts so far (a wider
         /// region each time), and after MaxRegionAttempts of those with the guard on everywhere. Less than one operation in a thousand
-        /// creates a crossing, so one test after a pass costs far less than one per operation. A connected surface cannot pass through itself or another
-        /// one in part without a crossing left at its rim; whole parts can: turned inside out (RejectInvertingPasses) or to the other side of a closed
-        /// part (ShellNesting, compared before and after a pass; a pass that changes it with the guard everywhere is rolled back).
+        /// creates a crossing, so one test after a pass costs far less than one per operation. The test sees the end of a pass, not the way there (nor
+        /// does the guard everywhere: it tests the end positions of the moves). Of what can pass through and leave no crossing, these are found: a
+        /// closed part turned inside out (RejectInvertingPasses), and one on another side of a closed part (ShellNesting, compared before and after a
+        /// pass; a pass that changes it with the guard everywhere, or still has a crossing then, is rolled back). Not found: parts beside each other that swap places, open sheets, and
+        /// a strand whose middle passes another strand while its ends stay (so linked rings can come apart).
         /// </summary>
         internal bool CheckedPasses;
 
@@ -42,7 +44,7 @@ namespace g3
             ComponentSigns signsBefore = signsCached;
             bool signsValid = signsTimestamp == mesh.Timestamp;
             int crossings = SelfIntersectionsRejected, inverting = InvertingPassesRejected, deviation = DeviationRejected;
-            var region = new GuardRegion(mesh.CachedBounds, 0.5 * MaxEdgeLength);
+            var region = new GuardRegion();
             ShellNesting nesting = nestingCached != null && nestingTimestamp == mesh.Timestamp ? nestingCached : ShellNesting.Of(mesh);
             void restore() {
                 mesh.Copy(before);
@@ -71,11 +73,12 @@ namespace g3
                         PassesFullyGuarded++;
                     if (Cancelled())
                         return true;
-                    List<Index2i> pairs = everywhere ? null : MeshRepairMetrics.SelfIntersectionPairs(mesh);
+                    List<Index2i> pairs = MeshRepairMetrics.SelfIntersectionPairs(mesh);
                     if (everywhere || pairs.Count == 0) {
                         // free of crossings, but a whole part can have passed through another one: then it is on another side of it now
                         ShellNesting nestingAfter = ShellNesting.Of(mesh);
-                        if (nestingAfter.SameAs(nesting, checkedRemovedVertices)) {
+                        // (with the guard everywhere no crossing is left, except by moves it does not see: EnableSmoothInPlace)
+                        if (pairs.Count == 0 && nestingAfter.SameAs(nesting, checkedRemovedVertices)) {
                             nestingCached = nestingAfter;
                             nestingTimestamp = mesh.Timestamp;
                             return true;
@@ -95,7 +98,7 @@ namespace g3
                     foreach (Index2i pair in pairs) {
                         AxisAlignedBox3d box = triangle_box(pair.a);
                         box.Contain(triangle_box(pair.b));
-                        box.Expand(0.5 * (attempt + 1) * MaxEdgeLength);
+                        box.Expand((0.5 * attempt + 0.75) * MaxEdgeLength);
                         region.Add(box);
                     }
                 }
@@ -108,66 +111,39 @@ namespace g3
             }
         }
 
-        /// <summary> a union of boxes as cells of a grid (a superset of them), for a fast test whether a box meets it </summary>
+        /// <summary>
+        /// a union of boxes, for a fast test whether a box meets it. A tree over the boxes, not cells of a grid: the boxes of long triangles
+        /// that are not parallel to an axis are as large as the mesh, and the cost must not depend on that
+        /// </summary>
         internal sealed class GuardRegion
         {
-            readonly Vector3d origin;
-            readonly double cell;
-            readonly HashSet<long> cells = new HashSet<long>(EdgeKeyComparer.Instance);
-            AxisAlignedBox3d bounds = AxisAlignedBox3d.Empty;
-            const long Bias = 1 << 20;
+            readonly List<double> boxes = new List<double>();       // min x y z, max x y z of each
+            SubStepBoxTree tree;                                    // of boxes; null: to build
+            bool everything;                                        // a box that is not finite
+            readonly double[] query = new double[6];
+            int[] stack;
 
-            // cells of the edge length, but not above 512 of them along the bounds (a box of a long triangle covers many)
-            public GuardRegion(AxisAlignedBox3d meshBounds, double edgeLength)
-            {
-                origin = meshBounds.Min;
-                double size = Math.Max(edgeLength, meshBounds.MaxDim / 512);
-                cell = size > 0 && size < double.PositiveInfinity ? size : 1;
-            }
-
-            public bool IsEmpty => cells.Count == 0 && everything == false;
-            bool everything;    // a box beyond the range of the cells (or not finite)
+            public bool IsEmpty => boxes.Count == 0 && everything == false;
 
             public void Add(AxisAlignedBox3d box)
             {
-                if (range(ref box, out Vector3i lo, out Vector3i hi) == false) { everything = true; return; }
-                bounds.Contain(box);
-                for (int k = lo.z; k <= hi.z; ++k)
-                    for (int j = lo.y; j <= hi.y; ++j)
-                        for (int i = lo.x; i <= hi.x; ++i)
-                            cells.Add(key(i, j, k));
+                if (!(box.Min.IsFinite && box.Max.IsFinite)) { everything = true; return; }
+                for (int k = 0; k < 3; ++k) boxes.Add(box.Min[k]);
+                for (int k = 0; k < 3; ++k) boxes.Add(box.Max[k]);
+                tree = null;
             }
 
-            /// <summary> true if a cell of the region meets the closed box </summary>
+            /// <summary> true if the closed box meets a box of the region </summary>
             public bool Meets(AxisAlignedBox3d box)
             {
                 if (everything)
                     return true;
-                if (cells.Count == 0 || box.Min.x > bounds.Max.x || box.Max.x < bounds.Min.x || box.Min.y > bounds.Max.y || box.Max.y < bounds.Min.y
-                        || box.Min.z > bounds.Max.z || box.Max.z < bounds.Min.z)
-                    return false;
-                if (range(ref box, out Vector3i lo, out Vector3i hi) == false)
-                    return true;
-                for (int k = lo.z; k <= hi.z; ++k)
-                    for (int j = lo.y; j <= hi.y; ++j)
-                        for (int i = lo.x; i <= hi.x; ++i)
-                            if (cells.Contains(key(i, j, k)))
-                                return true;
-                return false;
-            }
-
-            static long key(int i, int j, int k) => (i + Bias) | ((j + Bias) << 21) | ((k + Bias) << 42);
-
-            bool range(ref AxisAlignedBox3d box, out Vector3i lo, out Vector3i hi)
-            {
-                Vector3d a = (box.Min - origin) / cell, b = (box.Max - origin) / cell;
-                lo = hi = Vector3i.Zero;
-                const double Limit = Bias - 2;
-                if (!(a.x > -Limit && a.y > -Limit && a.z > -Limit && b.x < Limit && b.y < Limit && b.z < Limit))
-                    return false;
-                lo = new Vector3i((int)Math.Floor(a.x), (int)Math.Floor(a.y), (int)Math.Floor(a.z));
-                hi = new Vector3i((int)Math.Floor(b.x), (int)Math.Floor(b.y), (int)Math.Floor(b.z));
-                return true;
+                if (tree == null) {
+                    // (one sub-step, the whole step: only the whole-step boxes are used)
+                    double[] whole = boxes.ToArray();
+                    tree = new SubStepBoxTree(whole, whole.Length / 6, 1, (i, dst, o) => Array.Copy(whole, 6 * i, dst, o, 6), false);
+                }
+                return tree.MeetsWhole(box, query, ref stack);
             }
         }
     }
