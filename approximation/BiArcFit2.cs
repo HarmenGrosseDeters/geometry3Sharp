@@ -194,6 +194,11 @@ namespace g3
             return vLen >= 1e-3 && vLen <= 1e3;
         }
 
+        static double l1(Vector2d a, Vector2d b)
+        {
+            return Math.Abs(a.x - b.x) + Math.Abs(a.y - b.y);
+        }
+
         Arc2d get_arc(int i)
         {
             Arc a = (i == 0) ? arc1 : arc2;
@@ -206,13 +211,14 @@ namespace g3
             }
             Arc2d arc = new Arc2d(a.Center, a.Radius, start_deg, end_deg);
 
+            // (the second test: an arc shorter than the absolute tolerance has both ends "at" the point)
             // [RMS] code above does not preserve CW/CCW of arcs. 
             //  It would be better to fix that. But for now, just check if
             //  we preserved start and end points, and if not reverse curves.
             if (is_moderate_scale()) {
-                if (i == 0 && arc.SampleT(0.0).DistanceSquared(Point1) > MathUtil.ZeroTolerance)
+                if (i == 0 && (arc.SampleT(0.0).DistanceSquared(Point1) > MathUtil.ZeroTolerance || l1(arc.SampleT(0.0), Point1) > l1(arc.SampleT(1.0), Point1)))
                     arc.Reverse();
-                if (i == 1 && arc.SampleT(1.0).DistanceSquared(Point2) > MathUtil.ZeroTolerance)
+                if (i == 1 && (arc.SampleT(1.0).DistanceSquared(Point2) > MathUtil.ZeroTolerance || l1(arc.SampleT(1.0), Point2) > l1(arc.SampleT(0.0), Point2)))
                     arc.Reverse();
             } else {
                 if (i == 0) {

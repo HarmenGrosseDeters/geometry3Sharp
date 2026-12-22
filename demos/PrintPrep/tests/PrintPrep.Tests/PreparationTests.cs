@@ -1,6 +1,7 @@
 using g3;
 using PrintPrep.Core.Checks;
 using PrintPrep.Core.Pipeline;
+using PrintPrep.Core.Reporting;
 using Xunit;
 
 namespace PrintPrep.Tests;
@@ -71,8 +72,51 @@ public class PreparationTests
         PartPreparation.Result r = PartPreparation.Prepare(sizeMm == 300 ? Cards(1, 0.6, 0.3) : Cards(1), sizeMm);
         IsGoodPart(r);
         Assert.Contains("closed skin", r.Message);
+        Assert.DoesNotContain("hidden inside", r.Message);
         Assert.InRange(Size(r.Part!).x, expected - 0.03, expected + 0.02);
         Assert.Equal(Size(r.Part!).x, r.SizeMm, 9);
+    }
+
+    // Slow: 6 s, the repair, a skin and the search for what is visible of one part; a smaller part misses the shape limits and is tried at 100 mm too
+    [Fact]
+    [Trait("Category", "Slow")]
+    public void SurfaceHiddenInsideMayGo_AndTheMessageSaysSo()
+    {
+        PartPreparation.Result r = PartPreparation.Prepare(Towers());
+        IsGoodPart(r);
+        Assert.Contains("hidden inside is gone", r.Message);
+    }
+
+    [Fact]
+    public void ARowKeepsTheVerdictAndTheHiddenSurfaceApart()
+    {
+        var rec = new Stage2Record();
+        var hidden = new WrapCorrection.Result(new DMesh3(), "shape_lost", true, true);
+        Stage2Runner.FillSkin(rec, hidden, scaled: false);
+        Assert.Equal((false, "shape_lost", true, true), (rec.PrintableWrapped, rec.NotPrintableWrappedReason, rec.WrappedVisibleKept, rec.WrappedVisibleKeptStrict));
+        Assert.Null(rec.PrintableScaledWrapped);
+        Assert.True(Stage2Runner.TriedLarger(hidden, 40));       // (it has a part, but no pass by the rule before)
+        Assert.False(Stage2Runner.TriedLarger(hidden, 100));
+        Assert.False(Stage2Runner.TriedLarger(hidden with { Reason = "" }, 40));
+        Stage2Runner.FillSkin(rec, hidden with { Reason = "", VisibleKept = false }, scaled: true);
+        Assert.Equal((true, "", false, true), (rec.PrintableScaledWrapped, rec.NotPrintableScaledWrappedReason, rec.ScaledWrappedVisibleKept, rec.ScaledWrappedVisibleKeptStrict));
+        Assert.False(rec.PrintableWrapped);
+    }
+
+    // two towers without a floor stand in a block, one of them inside out: the skin closes over what is inside the block
+    private static DMesh3 Towers()
+    {
+        DMesh3 Tower(double x, double top, bool insideOut)
+        {
+            DMesh3 m = PrintPrep.Core.Canaries.CanaryGenerators.CreateBox(x, -2.5, 9, x + 6, 2.5, top);
+            foreach (int t in m.TriangleIndices().Where(t => m.GetTriNormal(t).z < -0.5).ToArray()) m.RemoveTriangle(t);
+            if (insideOut) m.ReverseOrientation();
+            return m;
+        }
+        DMesh3 file = PrintPrep.Core.Canaries.CanaryGenerators.CreateBox(-16, -5, 0, 16, 5, 14);
+        MeshEditor.Append(file, Tower(-9, 19, true));
+        MeshEditor.Append(file, Tower(3, 17, false));
+        return file;
     }
 
     [Fact]

@@ -347,9 +347,8 @@ public sealed class UsabilityTests
         DMesh3 body = Box(0, 0, 0, 20, 20, 20);
         for (int i = 0; i < count; ++i)
             body = Bool(body, Box(5 + 6 * i, 10, 5, 5 + 6 * i + width, 10 + width, 30), ExactMeshBoolean.Operations.Difference);
-        WrapCorrection.Result r = WrapCorrection.Try(body), without = WrapCorrection.Try(body, strict: false);
-        Assert.Equal((true, false), (without.VisibleKept, without.VisibleKeptStrict));
-        Assert.Equal((true, "shape_lost", true, strict), (r.Part == null, r.Reason, r.VisibleKept, r.VisibleKeptStrict));
+        WrapCorrection.Result r = WrapCorrection.Try(body);
+        Assert.Equal((strict, "shape_lost", true, strict), (r.Part != null, r.Reason, r.VisibleKept, r.VisibleKeptStrict));
     }
 
     [Fact]
@@ -381,12 +380,16 @@ public sealed class UsabilityTests
         Assert.Equal((1, "", true, true, true), Run([good]));
         Assert.Equal((2, "", true, true, true), Run([fine, good]));             // only visible fine detail is missing: a finer skin
         Assert.Equal((2, "", true, true, true), Run([detail, good]));
-        Assert.Equal((1, "shape_lost", false, true, true), Run([hidden, good]));   // what is hidden, or lost at large, stays so
+        Assert.Equal((1, "shape_lost", true, true, true), Run([hidden, good]));   // what is hidden, or lost at large, stays so
         Assert.Equal((1, "shape_lost", false, false, false), Run([coarse, good]));
-        Assert.Equal((2, "shape_lost", false, true, true), Run([detail, coarse]));  // the first skin kept all that is visible: it counts, and is the one looked at
-        Assert.Equal((1, "", true, true, false), Run([good], strictFine: 0.98));    // both limits of the strict reading
-        Assert.Equal((1, "", true, true, false), Run([good], strictCoarse: 0.99));
-        Assert.Equal((1, "", true, true, false), Run([good], strictFine: double.NaN));
+        Assert.Equal((2, "shape_lost", true, true, true), Run([detail, coarse]));  // the first skin kept all that is visible: it counts, and is the one looked at
+        Assert.Equal((1, "shape_lost", false, true, false), Run([hidden], strictFine: 0.98));    // both limits of the strict reading
+        Assert.Equal((1, "shape_lost", false, true, false), Run([hidden], strictCoarse: 0.99));
+        Assert.Equal((1, "shape_lost", false, true, false), Run([hidden], strictFine: double.NaN));
+
+        // a strict reading that fails is no pass
+        WrapCorrection.Result failed = WrapCorrection.Try(cube, double.NaN, 60, 0, _ => hidden, (_, _) => throw new InvalidOperationException());
+        Assert.Equal((true, true, false), (failed.Part == null, failed.VisibleKept, failed.VisibleKeptStrict));
 
         (int, string, bool, bool, bool) Run(PrintableCheck.Result[] verdicts, double strictCoarse = 1, double strictFine = 1)
         {
@@ -401,7 +404,9 @@ public sealed class UsabilityTests
                 looked = skin;
                 return [strictCoarse, strictFine];
             });
-            if (r.VisibleKept) Assert.Same(skins[System.Array.FindLastIndex(verdicts, skins.Count - 1, v => WrapCorrection.KeepsTheVisible(v))], looked);
+            if (r.Reason == "") Assert.Same(skins[^1], r.Part);
+            else if (r.VisibleKeptStrict) Assert.Same(looked, r.Part);
+            if (r.VisibleKept && r.Reason != "") Assert.Same(skins[System.Array.FindLastIndex(verdicts, skins.Count - 1, v => WrapCorrection.KeepsTheVisible(v))], looked);
             else Assert.Null(looked);
             return (skins.Count, r.Reason, r.Part != null, r.VisibleKept, r.VisibleKeptStrict);
         }
@@ -505,6 +510,20 @@ public sealed class UsabilityTests
         double[] both = VisibleSurface.Kept(well, body, [25, 0.1], strict: true);   // (what only the smaller tolerance misses is looked at too)
         Assert.Equal(1.0, both[0]);
         Assert.InRange(area - both[1] * area, 440, 500);
+    }
+
+    [Fact]
+    public void VisibleSurface_TheThreadsDoNotChangeTheAnswer()
+    {
+        // each thread remembers its last blockers: which samples it gets must not matter. A well (partly visible) and a hollow (not visible) are lost
+        DMesh3 body = Box(0, 0, 0, 40, 40, 40), well = Bool(body, Box(28, 28, 10, 32, 32, 50), ExactMeshBoolean.Operations.Difference);
+        DMesh3 hollow = Box(5, 5, 5, 11, 11, 11);
+        hollow.ReverseOrientation();
+        DMesh3 input = Append(well, hollow);
+        double[] first = VisibleSurface.Kept(input, body, [0.1, 0.4], strict: true);
+        Assert.InRange(first[0], 0.94, 0.97);   // (the well alone; the hollow is left out)
+        Assert.Equal(first, VisibleSurface.Kept(input, body, [0.1, 0.4], strict: true));
+        Assert.Equal(first, VisibleSurface.Kept(input, body, [0.1, 0.4], strict: true, threads: 1));
     }
 
     [Fact]
