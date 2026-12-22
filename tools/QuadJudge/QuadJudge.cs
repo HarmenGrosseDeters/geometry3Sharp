@@ -20,8 +20,8 @@ namespace QuadJudging
     /// 3. <see cref="LayeredTriangles"/>: on the line through each triangle of a face along the normal of the face, within half a target edge or within one, the result has more sheets facing
     ///    one way than the input can have there. A sheet of the result lies within one edge of the input (<see cref="MaxDistance"/>), so the input is searched one edge further along the line
     ///    and one edge around it (25 lines). A pleat is three sheets where the input has one; on a thin wall both have one sheet each way, whichever side is nearer.
-    ///    Sheets of the result steeper than 60 degrees to the face are not counted: a wall that leans a little over its foot is one.
-    ///    <see cref="LayeredTight"/> counts those too and searches the input only half an edge further and around: it finds more pleats where sheets of the input are close, but can flag a
+    ///    Walls of the result steeper than 60 degrees to the face are not counted (one that leans a little over its foot is met by the line), and two levels joined by one count once.
+    ///    <see cref="LayeredTight"/> counts all of them and searches the input only half an edge further and around: it finds more pleats where sheets of the input are close, but can flag a
     ///    result that is only displaced, so it is reported and is not part of Clean.
     ///
     /// Not part of Clean: a result whose walls pass through each other without a fold (its sheets are as many as the input's, only in the wrong order) shows in
@@ -193,9 +193,10 @@ namespace QuadJudging
                 bool layered = false, tight = false;
                 foreach (double window in Windows) {
                     List<int> up = Sheets(tris, outTree, p, n, window * edge, 1, hits), down = Sheets(tris, outTree, p, n, window * edge, -1, hits);
-                    int allSame = up.Count, allOpposite = down.Count, same = up.Count(x => !Steep(tris, x, n)), opposite = down.Count(x => !Steep(tris, x, n));
+                    int allSame = up.Count, allOpposite = down.Count;
                     if (allSame <= 1 && allOpposite <= 1) continue;   // the input always counts as at least one sheet each way
                     int inSame = InputSheets(input, inTree, p, n, edge, window + MaxDistance, MaxDistance, 1, hits), inOpposite = InputSheets(input, inTree, p, n, edge, window + MaxDistance, MaxDistance, -1, hits);
+                    CountLevels(tris, up.Concat(down), p, n, out int same, out int opposite);
                     if (same > inSame || opposite > inOpposite) {
                         if (!layered && LayeredNotes.Count < 5)
                             LayeredNotes.Add(Note(tris, outTree, p, n, window, edge, same + "+" + opposite + "/" + inSame + "+" + inOpposite, hits));
@@ -208,8 +209,23 @@ namespace QuadJudging
             }
         }
 
-        /// <summary> a wall that leans by up to 30 degrees over its foot is met by the line as one more sheet, though it is only displaced: test 3 does not count it (the tight variant does) </summary>
-        static bool Steep(DMesh3 m, int t, Vector3d n) => Math.Abs(m.GetTriNormal(t).Dot(n)) <= 0.5;
+        /// <summary>
+        /// the sheets of test 3 among the triangles that the line meets. A wall steeper than 60 degrees to the face is none: one that leans a little over its foot is met by the line,
+        /// though it is only displaced. Without it two levels that such a wall joins follow each other facing the same way, and they count once
+        /// </summary>
+        static void CountLevels(DMesh3 m, IEnumerable<int> met, Vector3d p, Vector3d n, out int same, out int opposite)
+        {
+            same = opposite = 0;
+            int last = 0;
+            bool wall = false;   // since the last sheet; without a wall between them all sheets count, also those of a flat pleat, which lie in one place in any order
+            foreach (double cos in met.Select(t => { Vector3d tn = m.GetTriNormal(t); return (At: tn.Dot(m.GetTriVertex(t, 0) - p) / tn.Dot(n), Cos: tn.Dot(n)); })
+                         .OrderBy(x => x.At).ThenBy(x => x.Cos).Select(x => x.Cos)) {
+                if (Math.Abs(cos) <= 0.5) { wall = true; continue; }
+                int side = Math.Sign(cos);
+                if (!(wall && side == last)) { if (side > 0) same++; else opposite++; }
+                last = side; wall = false;
+            }
+        }
 
         /// <summary> half lengths of the line of test 3 in the result, in target edges </summary>
         static readonly double[] Windows = { 0.5, 1.0 };

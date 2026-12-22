@@ -269,6 +269,24 @@ namespace geometry3Sharp.Tests
         }
 
         [Theory]
+        [InlineData(10)]
+        [InlineData(15)]
+        public void StairsThatTilt_AreClean(double degrees)
+        {
+            // two risers and a narrow tread between them, turned about the middle of the tread: the input's risers join its levels to one sheet for a line along the tilted normal
+            Vector2d[] Refine(params Vector2d[] p) => p.SelectMany((a, i) => {
+                Vector2d b = p[(i + 1) % p.Length];
+                int n = Math.Max(1, (int)Math.Round((b - a).Length));
+                return Enumerable.Range(0, n).Select(k => a + (b - a) * k / n);
+            }).ToArray();
+            double tilt = Math.Tan(degrees * MathUtil.Deg2Rad) / 4;
+            var input = Refine(new Vector2d(0, 0), new Vector2d(9, 0), new Vector2d(9, 0.2), new Vector2d(6, 0.2), new Vector2d(6, 0.9), new Vector2d(5.5, 0.9), new Vector2d(5.5, 1.6), new Vector2d(0, 1.6));
+            var result = Refine(new Vector2d(0, 0), new Vector2d(9, 0), new Vector2d(9, 0.2), new Vector2d(5.537, 0.2), new Vector2d(5.863, 0.9 - tilt), new Vector2d(5.037, 0.9 + tilt), new Vector2d(5.363, 1.6), new Vector2d(0, 1.6));
+            QuadJudge j = Judge(Prism(input, 10).ToDMesh3(out _), Prism(result, 10));
+            Assert.True(j.TriClosed && j.SelfIntersections == 0 && j.Clean, "folded " + j.FoldedFaces + " h " + j.Hausdorff + " " + string.Join("; ", j.LayeredNotes));
+        }
+
+        [Theory]
         [InlineData(0.4)]
         [InlineData(0.7)]
         public void Step_WithAnOverhangInTheResult_IsClean(double over)
