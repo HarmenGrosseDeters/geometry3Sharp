@@ -74,9 +74,9 @@ WRAP_ANCHORS = [
     ('int words = (dt.MaxCellID + 63) >> 6;', 'int window = Math.Max(1, Math.Min(RoundWindow,',
      '498b95ddd6a109ae2adc84e795708757a6f3daf684dc40b4dff55523491687a1'),
     ('int window = Math.Max(1, Math.Min(RoundWindow,', 'if (roundGates.Count == 0) {',
-     '2b90f5c6eb7b23e886603e2a1a612cb1a74efe6c9df8621407c7f62d709f3ff5'),
+     'aed230ab297befec50037187a0818d1d7b3990aaa5332e9dda1cc667024141a0'),
     ('ulong[] markBits = roundMarkBits;', 'if (cpuEval > 0) {',
-     'd59c4714d76a84cf8d71b321268309e6c7c14bb29a017bf8c8450afecd52d8b9'),
+     'c708d47be14471be9451c7fdc25143d4d1755cab7e82b77df6afe2845d202bc4'),
     ('void apply_gate(RoundGate g)', 'void add_push(RoundGate g, int c, int i)',
      '9b7df9d91d11c19f1209a135dc7be494db3e3073ab5ab466d9fa143d9909d707'),
 ]

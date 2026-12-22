@@ -88,6 +88,78 @@ namespace geometry3Sharp.Tests
             Assert.True(entered ? volume < 0.45 * 216000 : volume > 216000, $"volume {volume}");
         }
 
+        // closed rooms (n x n, edge L) under a slab of thickness 10 with one square tunnel of width w into each room, none centred
+        static DMesh3 RoomsWithTunnels(double w, int n = 3, double L = 44, double T = 10)
+        {
+            var m = new DMesh3();
+            void Quad(Vector3d o, Vector3d u, Vector3d v, int k) {
+                var id = new int[k + 1, k + 1];
+                for (int i = 0; i <= k; i++)
+                    for (int j = 0; j <= k; j++) id[i, j] = m.AppendVertex(o + u * (i / (double)k) + v * (j / (double)k));
+                for (int i = 0; i < k; i++)
+                    for (int j = 0; j < k; j++) {
+                        m.AppendTriangle(id[i, j], id[i + 1, j], id[i + 1, j + 1]);
+                        m.AppendTriangle(id[i, j], id[i + 1, j + 1], id[i, j + 1]);
+                    }
+            }
+            Vector3d X = new Vector3d(n * L, 0, 0), Y = new Vector3d(0, n * L, 0), Z = new Vector3d(0, 0, L + T);
+            Quad(Vector3d.Zero, Y, X, 8 * n);
+            for (int i = 0; i <= n; i++) { Quad(new Vector3d(i * L, 0, 0), Y, Z, 8 * n); Quad(new Vector3d(0, i * L, 0), X, Z, 8 * n); }
+            for (int i = 0; i < n; i++)
+                for (int j = 0; j < n; j++) {
+                    double x0 = (i + 0.5) * L + 0.7 * i - 0.4 * j - w / 2, y0 = (j + 0.5) * L - 0.3 * i + 0.6 * j - w / 2, x1 = x0 + w, y1 = y0 + w;
+                    foreach (double z in new[] { L, L + T }) {
+                        void Rect(double ax, double ay, double bx, double by) { Quad(new Vector3d(ax, ay, z), new Vector3d(bx - ax, 0, 0), new Vector3d(0, by - ay, 0), 5); }
+                        Rect(i * L, j * L, (i + 1) * L, y0); Rect(i * L, y1, (i + 1) * L, (j + 1) * L);
+                        Rect(i * L, y0, x0, y1); Rect(x1, y0, (i + 1) * L, y1);
+                    }
+                    Vector3d h = new Vector3d(0, 0, T), u = new Vector3d(w, 0, 0), v = new Vector3d(0, w, 0);
+                    Quad(new Vector3d(x0, y0, L), u, h, 4); Quad(new Vector3d(x0, y1, L), u, h, 4);
+                    Quad(new Vector3d(x0, y0, L), v, h, 4); Quad(new Vector3d(x1, y0, L), v, h, 4);
+                }
+            return m;
+        }
+
+        // where the ball fits, the guard changes nothing, although the dual edges in the tunnels come closer than alpha to the walls (the guard
+        // that looked at the dual edge alone stopped here, and one of 150 real models got a different shape at every setting for it)
+        [Theory]
+        [InlineData(20.4)]
+        [InlineData(21.2)]
+        [InlineData(21.6)]
+        [InlineData(22.4)]
+        public void Tunnels_WideEnoughForTheBall_AreLeftAlone(double width)
+        {
+            DMesh3 rooms = RoomsWithTunnels(width);
+            MeshAlphaWrap Run(DMesh3 m, bool guard, double s = 1, int threads = 0, int window = 256) {
+                var w = new MeshAlphaWrap(m) { Alpha = Alpha * s, Offset = Offset * s, GuardNarrowPassages = guard, MaxThreads = threads, RoundWindow = window };
+                Assert.True(w.Compute(), w.Error);
+                return w;
+            }
+            MeshAlphaWrap on = Run(rooms, true), off = Run(rooms, false);
+            Assert.Equal(0, Count(on, "steiner_passage"));
+            string hash = AlphaWrapManifoldStepTests.Hash(on.Result);
+            Assert.Equal(AlphaWrapManifoldStepTests.Hash(off.Result), hash);
+            Assert.Equal(hash, AlphaWrapManifoldStepTests.Hash(Run(rooms, true, 1, 1).Result));
+            Assert.Equal(AlphaWrapManifoldStepTests.Hash(Run(rooms, false, 1, 1, 0).Result), AlphaWrapManifoldStepTests.Hash(Run(rooms, true, 1, 1, 0).Result));
+            Similarity big = Similarity.ByName(Similarity.Names().Select(o => (string)o[0]).First(n => Similarity.ByName(n).IsExact && Similarity.ByName(n).Scale != 1));
+            var moved = new DMesh3(rooms);
+            foreach (int v in moved.VertexIndices()) moved.SetVertex(v, big.Apply(moved.GetVertex(v)));
+            Assert.Equal("", Invariance.Difference(on.Result, Invariance.MappedBack(Run(moved, true, big.Scale).Result, big)));
+        }
+
+        // and tunnels narrower than the ball stay closed
+        [Fact]
+        public void Tunnels_NarrowerThanTheBall_StayClosed()
+        {
+            foreach (double width in new[] { 18.8, 19.8 })
+                foreach (double e in new[] { 0, 4.5e-16, 1e-9, 1e-6 }) {
+                    var w = new MeshAlphaWrap(RoomsWithTunnels(width)) { Alpha = Alpha * (1 + e), Offset = Offset };
+                    Assert.True(w.Compute(), w.Error);
+                    double volume = MeshMeasurements.VolumeArea(w.Result, w.Result.TriangleIndices(), w.Result.GetVertex).x;
+                    Assert.True(volume > 0.98 * 132 * 132 * 54, width + " " + volume);
+                }
+        }
+
         // the guard measures with the local alpha of AlphaField: with a field of 6 the hole of 15 is entered (7.5 > 6 + 1), that of 11.4 is not
         [Theory]
         [InlineData(15.0, true)]
@@ -185,14 +257,14 @@ namespace geometry3Sharp.Tests
         public void ConcaveEdges_GetNoPoints()
         {
             DMesh3 slot = TetMeshCreaseTests.BuildSlotUnion();
-            long postponed = 0;
+            long ways = 0;
             for (int k = 0; k < 4; ++k) {
                 var w = new MeshAlphaWrap(slot) { RelativeAlpha = 40 * (1 + 0.004 * k), RelativeOffset = 600 };
+                w.PassageWayF = way => System.Threading.Interlocked.Increment(ref ways);
                 Assert.True(w.Compute(), w.Error);
                 Assert.Equal(0, Count(w, "steiner_passage"));
-                postponed += Count(w, "gates_postponed");
             }
-            Assert.True(postponed > 0);     // (the power of the test: without the wait these gates would get points)
+            Assert.True(ways > 0);     // (the power of the test: without the search and the wait these gates would get points)
         }
 
         // the rule itself, at every decision of the guard. A gate whose cell's circumcenter keeps alpha from the input is carved only if its
@@ -201,6 +273,8 @@ namespace geometry3Sharp.Tests
         [Theory]
         [InlineData("soup 5", 20.0)]
         [InlineData("soup 17", 20.0)]
+        [InlineData("tunnels 19.8", 0)]
+        [InlineData("tunnels 21.2", 0)]
         [InlineData("block", 0.0)]
         public void EveryDecision_KeepsTheRuleAndTheSeparation(string input, double relAlpha)
         {
@@ -217,15 +291,39 @@ namespace geometry3Sharp.Tests
                     return near.Key < 0 ? 1.5 * Alpha : near.Value;
                 };
             } else {
-                DMesh3 soup = AlphaWrapTests.RandomSoup(int.Parse(input.Substring(5)));
-                w = new MeshAlphaWrap(soup) { RelativeAlpha = relAlpha, RelativeOffset = 10 * relAlpha, MaxThreads = 1, CenterInput = false };
+                bool tunnels = input.StartsWith("tunnels");
+                DMesh3 soup = tunnels ? RoomsWithTunnels(double.Parse(input.Substring(8), System.Globalization.CultureInfo.InvariantCulture))
+                    : AlphaWrapTests.RandomSoup(int.Parse(input.Substring(5)));
+                w = tunnels ? new MeshAlphaWrap(soup) { Alpha = Alpha, Offset = Offset, MaxThreads = 1, CenterInput = false }
+                    : new MeshAlphaWrap(soup) { RelativeAlpha = relAlpha, RelativeOffset = 10 * relAlpha, MaxThreads = 1, CenterInput = false };
                 var tree = new DMeshAABBTree3(soup, true);
                 distance = x => { tree.FindNearestTriangle(x, out double d2); return Math.Sqrt(d2); };
             }
             var decisions = new List<(Vector3d from, Vector3d to, bool stop, Vector3d p)>();
-            w.PassageTestF = (from, to, stop, p) => decisions.Add((from, to, stop, p));
+            // a way found by the guard: it starts where the ball has been (a center that kept alpha, or outside), it keeps alpha, and it
+            // ends in the center of the next decision
+            var reached = new HashSet<Vector3d>();
+            List<Vector3d> way = null;
+            var ways = new List<(List<Vector3d> points, Vector3d to, bool stop)>();
+            w.PassageWayF = v => way = v;
+            w.PassageTestF = (from, to, stop, p) => {
+                if (way != null) {
+                    Assert.True(reached.Contains(way[0]) || distance(way[0]) >= w.UsedAlpha && way[0] == from, "the start of a way was not reached");
+                    ways.Add((way, to, stop));
+                }
+                if (way == null) decisions.Add((from, to, stop, p));
+                if (!stop) reached.Add(to);
+                way = null;
+            };
             Assert.True(w.Compute(), w.Error);
             double a = w.UsedAlpha, d = w.UsedOffset, eps = 1e-6 * a;
+            foreach (var x in ways) {
+                Assert.False(x.stop);
+                Assert.Equal(x.to, x.points[x.points.Count - 1]);
+                for (int i = 0; i + 1 < x.points.Count; ++i)
+                    for (int k = 0; k <= 32; ++k)
+                        Assert.True(distance(x.points[i] + k / 32.0 * (x.points[i + 1] - x.points[i])) >= a - eps, "a way comes too close");
+            }
             int stopped = 0, free = 0, deadEnds = 0;
             foreach (var x in decisions) {
                 const int n = 64;
@@ -262,7 +360,8 @@ namespace geometry3Sharp.Tests
                 Assert.InRange((x.from + tm * (x.to - x.from)).Distance(x.p), 0, a - d + eps);
             }
             Assert.True(free > 100 && deadEnds > 10, free + " " + deadEnds);
-            if (input != "soup 17") Assert.True(stopped > 0);
+            if (input == "block") Assert.True(stopped > 0);
+            if (input == "soup 5" || input == "tunnels 21.2") Assert.True(ways.Count > 0, ways.Count + " ways");
         }
 
         // a postponed gate is decided only when no other gate is left: no round of the parallel loop mixes both, also if a round takes every
