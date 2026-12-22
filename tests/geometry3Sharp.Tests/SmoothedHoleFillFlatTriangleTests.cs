@@ -49,6 +49,20 @@ namespace geometry3Sharp.Tests
             foreach (int t in m.TriangleIndices()) Assert.Equal(m.GetTriangle(t), m2.GetTriangle(t));
         }
 
+        [Theory]
+        [InlineData(true)] [InlineData(false)]      // (without a loop, Apply() returns before the first attempt)
+        public void FlatTriangleCount_IsZeroAfterAFailedApply(bool withLoop)
+        {
+            DMesh3 m = SmoothedHoleFillVolumeGuardTests.PunchedBox(1786843028, out EdgeLoop l);
+            var f = Constrained(m, l, false);
+            Assert.True(f.Apply());
+            Assert.True(f.FlatTriangleCount > 0);
+            if (!withLoop) f.FillLoop = null;
+            Assert.False(f.Apply());        // the hole is closed now
+            Assert.Equal(0, f.FlatTriangleCount);
+        }
+
+        // where the same attempt is accepted. (An attempt that was declined for its flat triangle at the seam can be accepted now, so that a later one is not reached)
         [Fact]
         public void FillWithoutFlatTriangles_IsUnchanged()
         {

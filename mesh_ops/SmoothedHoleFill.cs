@@ -109,7 +109,7 @@ namespace gs
 
         /// <summary>
         /// Triangles of the fill that are flat: the altitude is less than a millionth of the longest edge. The constrained fill removes the ones that lie on a straight
-        /// stretch of the loop, so this is 0 except where the input leaves no other choice (a loop with coincident or collinear vertices, say). 0 after a failed Apply().
+        /// stretch of the loop, so this is 0 except in rare cases: the triangle has only vertices of the input, or the fill is folded next to it. 0 after a failed Apply().
         /// </summary>
         public int FlatTriangleCount { get; private set; }
 
@@ -128,6 +128,7 @@ namespace gs
         /// <returns>false if the mesh has no boundary loop, the initial fill (or offset extrusion) failed, or no attempt gave a fill without a fold or intersection (the mesh is then unchanged, in either mode, #1830: the unconstrained fill keeps the input triangles and vertices it works on and restores them; a <see cref="ConfigureRemesherF"/> that changes the mesh beyond the region it is given is not covered); true otherwise</returns>
         public bool Apply()
         {
+            FlatTriangleCount = 0;
             EdgeLoop useLoop = null;
 
             if (FillLoop == null) {
@@ -153,7 +154,6 @@ namespace gs
             VolumeGuardRetried = false;
             ConstrainedFallbackUsed = false;
             VolumeChange = 0;
-            FlatTriangleCount = 0;
             Dictionary<int, Vector3f> savedNormals = (guarded && Mesh.HasVertexNormals) ? save_normals_near(useLoop) : null;
             // the unconstrained fill remeshes triangles of the input around the hole, which undo_fill cannot bring back (#1830):
             // keep the triangles and vertices around the hole for a failed Apply: only the region the remeshing reaches, not the mesh
