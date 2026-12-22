@@ -96,8 +96,10 @@ namespace g3
         /// <summary>
         /// Success and MaxIterations carry a finite output mesh with exact handle positions;
         /// MaxIterations is not convergence.
-        /// Success means that the motion tolerance was met, not that a (local) minimum of the energy was reached:
-        /// a large twist can stop on a plateau where the iteration would still lower the energy (docs/design/ARAP_DEFORMATION.md).
+        /// Success means that a stopping rule was met, not that a (local) minimum of the energy was reached: either the motion
+        /// tolerance (<see cref="Settings.RelativeTolerance"/>) or, when <see cref="StoppedOnEnergy"/> is true, the weaker energy rule
+        /// (<see cref="Settings.EnergyTolerance"/>). A large twist can stop on a plateau where the iteration would still lower the
+        /// energy and move the surface by several edge lengths (docs/design/ARAP_DEFORMATION.md).
         /// All other failure statuses carry no output mesh. <see cref="Status.StoppedAtContact"/> carries the last verified clean mesh (or null when the input already self-intersects).
         /// </summary>
         public class ResultInfo
@@ -110,6 +112,8 @@ namespace g3
             /// <summary>Energy of the returned mesh divided by twice the weighted sum of squared rest edge lengths (dimensionless, equal for all similarities); 0 for a rigid motion. Both are evaluated in the coordinates of each connected component normalized by its own extent, so a mesh of components of different size weights them equally, not by area. NaN when no iteration ran (all vertices are handles).</summary>
             public double Energy = double.NaN;
             public bool Converged { get { return Status == Status.Success; } }
+            /// <summary>True when <see cref="Status"/> is <c>Success</c> because the energy stopped falling (<see cref="Settings.EnergyTolerance"/>) while the motion tolerance was not yet met: a solve with <c>EnergyTolerance = 0</c> would have continued. False for every other status.</summary>
+            public bool StoppedOnEnergy;
             /// <summary>Verdict of the self-intersection check of <see cref="Mesh"/>; <c>NotChecked</c> unless <see cref="Settings.CheckSelfIntersections"/>, <see cref="Settings.BacktrackToClean"/>, or <see cref="Settings.VerifyContinuousPath"/> is set.</summary>
             public SelfIntersectionStatus SelfIntersections = SelfIntersectionStatus.NotChecked;
             /// <summary>Fraction of the requested handle displacement that <see cref="Mesh"/> realizes: 1 unless <see cref="Settings.BacktrackToClean"/> or <see cref="ComputePath"/>/<see cref="SolvePath"/> stopped earlier (0: the returned mesh is a copy of the input). <see cref="Status"/> belongs to the solve of that fraction: <c>Success</c> with a fraction below 1 means converged at the scaled handles, not at the requested ones, so check this field as well as <see cref="Converged"/>.</summary>
@@ -957,6 +961,7 @@ namespace g3
                     if (stalled) {
                         result.Mesh = MakeMesh(ids, positions, origins, scales, handles);
                         result.Status = result.Mesh == null ? Status.NonFiniteResult : Status.Success;
+                        result.StoppedOnEnergy = result.Mesh != null;
                         return result;
                     }
                 }
