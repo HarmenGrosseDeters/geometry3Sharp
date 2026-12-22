@@ -16,7 +16,7 @@ on:
         description: 'pilot (5 ids) or inscope (76 ids)'
         default: 'pilot'
       arm:
-        description: 'offset (first pilot) or alpha (second pilot, no CDT)'
+        description: 'offset (first pilot), alpha (second pilot, no CDT) or rate (400 and 300 at offset 10000, no CDT)'
         default: 'offset'
       full_reason:
         description: 'For inscope: why the pilot cannot settle the question'
@@ -28,8 +28,8 @@ permissions:
 env:
   DOTNET_NOLOGO: true
   DOTNET_CLI_TELEMETRY_OPTOUT: true
-  SETTINGS: ${{ inputs.arm == 'alpha' && '100:10000 200:10000 400:10000 40d500:10000 40d2000:10000' || '40:600 40:2400 40:10000 40:40000' }}
-  SKIP_CDT: ${{ inputs.arm == 'alpha' && '1' || '0' }}
+  SETTINGS: ${{ inputs.arm == 'rate' && '400:10000 300:10000' || inputs.arm == 'alpha' && '100:10000 200:10000 400:10000 40d500:10000 40d2000:10000' || '40:600 40:2400 40:10000 40:40000' }}
+  SKIP_CDT: ${{ inputs.arm != 'offset' && '1' || '0' }}
 
 concurrency:
   group: tet-sample
