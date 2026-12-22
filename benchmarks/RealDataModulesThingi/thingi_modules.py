@@ -158,7 +158,7 @@ METRICS = {
     "reduce_ext": [r"r\d+_(mo|red|redsafe)_hausdorff_over_diag", r"r\d+_mo_tool_ms", r"r\d+_(red|redsafe)_ms", r"r\d+_(mo|red|redsafe)_tris"],
     "contour": [r"(plain|adaptive)_iou", r"(plain|adaptive)_ms", r"(plain|adaptive)_tris"],
     "repair": [r"apply_s", r"tris_out", r"boundary_edges_in"],
-    "slice2d": [r"clipper_inclusion_exclusion_err", r"clipper_ms", r"cdt\w*_ms", r"points"],
+    "slice2d": [r"clipper_inclusion_exclusion_err", r"clipper_ms", r"cdt\w*_ms", r"convexpart_\w*ms", r"points"],
     "alphawrap_frame": [r"hd_over_alpha", r"hd_control_over_alpha", r"hd_loss_ratio", r"tris_ratio", r"wrap_p_ms", r"wrap_c_ms"],
     "convex": [r"convex_ms", r"hulls"],
     "sweep": [r"sweep_ms", r"tris_out", r"vol_ratio", r"cancelled_pairs", r"contacts"],

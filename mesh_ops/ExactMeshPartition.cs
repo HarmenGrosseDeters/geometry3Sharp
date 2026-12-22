@@ -166,6 +166,13 @@ namespace g3
         /// </summary>
         public int MaxRoundingCandidatesPerVertex { get; set; } = 0;
 
+        /// <summary>
+        /// (#3219, ToleranceBandBoolean) not null: the extracted meshes must also meet the area floor of
+        /// MeshRobustRepair.NotCleanReason, which is relative to the whole mesh, and these materials are extracted as one mesh too.
+        /// Null (the default): the floor is each component's own, so a distant part never changes the others (#2079).
+        /// </summary>
+        internal int[] AreaUnionMaterials;
+
         /// <summary>When true, populates <see cref="ResultProvenance"/> aligned with <see cref="Complex"/> triangle IDs.</summary>
         public bool TrackFaceProvenance { get; set; } = false;
 
@@ -178,7 +185,7 @@ namespace g3
         /// <summary>Human-readable error message when <see cref="Status"/> is not <see cref="PartitionStatus.Success"/> (or when rounding failed in non-strict mode).</summary>
         public string Error { get; private set; }
 
-        /// <summary>True when global exact audit found zero degeneracies, zero crossings, zero inverted/zero-volume shells, zero cavities that <see cref="MeshRobustRepair.NotCleanReason"/> cannot nest (#2203), in-range Stage 1 repair, and zero unabsorbed <c>shared = 3</c> double faces. (A material may still touch itself at a vertex or an edge: a pinch between cells, or a cavity that touches its encloser, which the extraction gives as a contact. Both are valid exact output, #2205.)</summary>
+        /// <summary>True when global exact audit found zero degeneracies, zero crossings, zero inverted/zero-volume shells, zero cavities that <see cref="MeshRobustRepair.NotCleanReason"/> cannot nest (#2203), in-range Stage 1 repair, and zero unabsorbed <c>shared = 3</c> double faces. For ToleranceBandBoolean also false, with a successful status, where an extracted mesh keeps a triangle below the area floor of <see cref="MeshRobustRepair.NotCleanReason"/> that the repair cannot remove (#3219). (A material may still touch itself at a vertex or an edge: a pinch between cells, or a cavity that touches its encloser, which the extraction gives as a contact. Both are valid exact output, #2205.)</summary>
         public bool RoundingClean { get; private set; }
 
         /// <summary>Sorted distinct non-zero material IDs present in the partition.</summary>
@@ -221,6 +228,7 @@ namespace g3
         internal bool ArrangementSingleShard { get; set; } = false;
         /// <summary>Test hook (#2203): the rounding pass after an absorption of a touching cavity is taken as not clean, to test the fallback.</summary>
         internal bool ForceNotCleanAfterTouchingAbsorptionForTest { get; set; } = false;
+        internal bool ForceViolationAfterTouchingAbsorptionForTest { get; set; } = false;
 
         // #2203: the clean result before an absorption of a touching cavity, returned if the pass after it is not clean (decision (b):
         // a touching cavity never costs a clean result)
@@ -237,16 +245,22 @@ namespace g3
             public int[] Back, Front;
             public bool[] Flip;
             public long TouchingCavities;
+            public bool FloorViolated;
         }
 
         // Per-iteration rounding audit diagnostics (cleared in reset_state and at the start of run_rounding_pipeline).
         string lastStage1FailureReason;
+        // #3219: the last pass's result has a triangle below the area floor of an extracted mesh (only RoundingClean says so)
+        bool floorViolated;
         List<int> lastInvertedMaterials;
         // #2205: one defect box per pinch vertex that the last rounding audit found made by the rounding (thin-cell absorption takes them with
         // lastInvertedShellBoxes; they are counted on their own)
         List<AxisAlignedBox3d> lastPinchBoxes;
         // #2205: the merge classes of the Policy R2 pass under way (survivor id -> ids merged into it); the caller takes them right after it
         List<int>[] r2MergedVerts;
+        // #3219: the area floor of Policy R2's degeneracy test per component, set for its retry only (null: the component's diagonal);
+        // the displacement bounds always use the component's own
+        double[] r2FloorDiag;
         List<AxisAlignedBox3d> lastInvertedShellBoxes;
         // #2203: cavities that touch their encloser at a vertex of the complex (valid output, #2205), offered to thin-cell absorption only
         List<int> lastTouchingCandidateMaterials;
@@ -778,7 +792,9 @@ namespace g3
 
                 MaxRoundingBound = maxBound;
 
-                if (touchSnap != null && (!clean || ForceNotCleanAfterTouchingAbsorptionForTest)) {
+                if (touchSnap != null && ForceViolationAfterTouchingAbsorptionForTest)
+                    floorViolated = true;
+                if (touchSnap != null && (!clean || (floorViolated && !touchSnap.FloorViolated) || ForceNotCleanAfterTouchingAbsorptionForTest)) {
                     // the absorption of a touching cavity did not give a clean result: return the clean one from before it
                     sheetKeys = touchSnap.SheetKeys;
                     finalPos = touchSnap.Pos;
@@ -786,6 +802,7 @@ namespace g3
                     finalSheets = touchSnap.Sheets;
                     finalProv = touchSnap.Prov;
                     MaxRoundingBound = touchSnap.MaxBound;
+                    floorViolated = touchSnap.FloorViolated;
                     while (absorbedList.Count > touchSnap.AbsorbedCount)
                         absorbedList.RemoveAt(absorbedList.Count - 1);
                     ExactMaterialVolumes = touchSnap.Volumes;
@@ -805,7 +822,7 @@ namespace g3
                         return false;
                     AbsorbedCells = absorbedList.ToArray();
                     SharedThreeWitnesses = new SharedThreeWitness[0];
-                    RoundingClean = true;
+                    RoundingClean = !floorViolated;
                     Counts["partition_sheets"] = sheetKeys.Count;
                     Counts["partition_triangles"] = Complex.TriangleCount;
                     Counts["partition_vertices"] = Complex.VertexCount;
@@ -863,7 +880,8 @@ namespace g3
                                 SheetKeys = sheetKeys, Pos = finalPos, Tris = finalTris, Sheets = finalSheets, Prov = finalProv, MaxBound = maxBound,
                                 AbsorbedCount = absorbedBefore, Volumes = ExactMaterialVolumes,
                                 Back = new int[nPieces], Front = new int[nPieces], Flip = new bool[nPieces],
-                                TouchingCavities = Counts.TryGetValue("partition_touching_cavities", out long tc) ? tc : 0
+                                TouchingCavities = Counts.TryGetValue("partition_touching_cavities", out long tc) ? tc : 0,
+                                FloorViolated = floorViolated
                             };
                             for (int i = 0; i < nPieces; ++i) {
                                 touchSnap.Back[i] = unroundedBack[i];
@@ -912,7 +930,7 @@ namespace g3
                     bool okEsc = run_coupled_rounding_pipeline(
                         arr, escSnap.SheetKeys, escSnap.SheetExactTris, escSnap.SheetGlobalTris,
                         escSnap.SheetSources, escSnap.SheetFlipped, escSnap.OrigPos,
-                        escSnap.VertComp, escSnap.CompMaxAbs, escSnap.CompDiag,
+                        escSnap.VertComp, escSnap.CompMaxAbs, escSnap.CompDiag, escSnap.CompDiag,
                         out Vector3d[] escPos, out Index3i[] escTris, out int[] escSheets, out TriangleProvenance[] escProv,
                         out bool escClean, out List<SharedThreeHit> escS3);
                     escClock.Lap("coupled_escalation");
@@ -920,12 +938,31 @@ namespace g3
                     if (!okEsc)
                         return false; // Cancelled
 
+                    // #3219, as in the baseline: clean by the component floors but not by the extracted meshes' floor
+                    bool escViolated = escClean && escSnap.SheetFloor != null && below_area_floor(escPos, escTris, escSheets, escSnap.VertComp, escSnap.CompDiag, escSnap.SheetFloor);
+                    if (escViolated) {
+                        okEsc = run_coupled_rounding_pipeline(
+                            arr, escSnap.SheetKeys, escSnap.SheetExactTris, escSnap.SheetGlobalTris,
+                            escSnap.SheetSources, escSnap.SheetFlipped, escSnap.OrigPos,
+                            escSnap.VertComp, escSnap.CompMaxAbs, escSnap.CompDiag, escSnap.AreaDiag,
+                            out Vector3d[] rePos, out Index3i[] reTris, out int[] reSheets, out TriangleProvenance[] reProv,
+                            out bool reClean, out List<SharedThreeHit> reS3);
+                        escClock.Lap("coupled_escalation_floor");
+                        add_phase_ms("coupled_escalation", lapMs["coupled_escalation_floor"]);
+                        if (!okEsc)
+                            return false; // Cancelled
+                        if (reClean) {
+                            escPos = rePos; escTris = reTris; escSheets = reSheets; escProv = reProv;
+                            escViolated = false;
+                        }
+                    }
+
                     if (escClean) {
                         if (build_complex_output(escSnap.SheetKeys, escPos, escTris, escSheets, escProv,
                                 setFailureState: false, forceFailForTest: ForceEscalationBuildFailureForTest)) {
                             AbsorbedCells = absorbedList.ToArray();
                             SharedThreeWitnesses = new SharedThreeWitness[0];
-                            RoundingClean = true;
+                            RoundingClean = !escViolated;
                             Counts["partition_sheets"] = escSnap.SheetKeys.Count;
                             Counts["partition_triangles"] = Complex.TriangleCount;
                             Counts["partition_vertices"] = Complex.VertexCount;
@@ -1436,6 +1473,8 @@ namespace g3
             sharedThreeHits = new List<SharedThreeHit>();
             maxBound = 0;
             lastStage1FailureReason = null;
+            floorViolated = false;
+            r2FloorDiag = null;
             lastInvertedMaterials = new List<int>();
             lastInvertedShellBoxes = new List<AxisAlignedBox3d>();
             lastPinchBoxes = new List<AxisAlignedBox3d>();
@@ -1610,6 +1649,9 @@ namespace g3
                 compD2[c] = d2;
                 if (d2 > maxBound) maxBound = d2;
             }
+            double[] sheetFloor = null;
+            double[] areaDiag = AreaUnionMaterials == null ? compDiag
+                : area_floor_diags(origPos, sheetGlobalTris, sheetKeys, vertComp, compDiag, AreaUnionMaterials, out sheetFloor);
             lastExactPtBound = new Dictionary<int, double>(nGlobal);
             for (int g = 0; g < nGlobal; ++g)
                 lastExactPtBound[usedPts[g]] = compD2[vertComp[g]];
@@ -1818,12 +1860,18 @@ namespace g3
             TriangleProvenance[] provArr = TrackFaceProvenance ? allProv.ToArray() : null;
 
             // Global Exact Audit (§3.3 req 3).
+            // (#3219: kept for the retry below, only where a floor differs from the component's)
+            bool floorRaised = false;
+            for (int c = 0; c < numComps; ++c) floorRaised |= areaDiag[c] > compDiag[c];
+            Vector3d[] stage1Pos = floorRaised && SafeRounding ? (Vector3d[])workPos.Clone() : null;
+            Index3i[] stage1Tris = stage1Pos != null ? (Index3i[])trisArr.Clone() : null;
+            int[] stage1Sheets = stage1Pos != null ? (int[])sheetsArr.Clone() : null;
+            TriangleProvenance[] stage1Prov = stage1Pos != null && provArr != null ? (TriangleProvenance[])provArr.Clone() : null;
             List<int> degenTris;
             List<Index2i> crossingPairs;
             audit_global(workPos, trisArr, sheetsArr, sheetKeys, vComp, compDiag, out degenTris, out crossingPairs, out sharedThreeHits);
             stageClock.Lap("audit");
             add_phase_ms("audit", phaseLapMs["audit"]);
-
             // If Stage 1 could not run (OutsideRange / ScaleNotFinite), never report clean or run Policy R2 on out-of-range coordinates.
             if (!(lastStage1FailureReason is null)) {
                 outPos = workPos;
@@ -1847,6 +1895,53 @@ namespace g3
                 add_phase_ms("policy_r2", phaseLapMs["policy_r2"]);
                 if (Cancellation.IsCancellationRequested)
                     return cancelled();
+            }
+
+            // #3219: no defect by the component floors but a triangle below the floor of an extracted mesh (several components): run
+            // Stage 2 once more with that floor. Only such results change (one that the orientation audit below rejects too, which was
+            // not clean anyway). The retry replaces the first result only if it passes every audit, the orientation audit included, and
+            // meets the per-sheet floor; else the first result stays and RoundingClean says that it is not clean.
+            if (sheetFloor != null && degenTris.Count == 0 && crossingPairs.Count == 0 && sharedThreeHits.Count == 0
+                && below_area_floor(workPos, trisArr, sheetsArr, vComp, compDiag, sheetFloor)) {
+                floorViolated = true;
+                if (stage1Pos != null) {
+                    audit_global(stage1Pos, stage1Tris, stage1Sheets, sheetKeys, vComp, areaDiag,
+                        out List<int> retryDegen, out List<Index2i> retryCrossing, out List<SharedThreeHit> retryShared);
+                    Index3i[] retryTris = stage1Tris;
+                    int[] retrySheets = stage1Sheets;
+                    TriangleProvenance[] retryProv = stage1Prov;
+                    r2FloorDiag = areaDiag;
+                    run_policy_r2(stage1Pos, baseOrigPos, vComp, compMaxAbs, compDiag,
+                        ref retryTris, ref retrySheets, ref retryProv, sheetKeys,
+                        ref retryDegen, ref retryCrossing, ref retryShared);
+                    r2FloorDiag = null;
+                    List<int>[] retryMerged = r2MergedVerts;
+                    r2MergedVerts = null;
+                    stageClock.Lap("policy_r2");
+                    add_phase_ms("policy_r2", phaseLapMs["policy_r2"]);
+                    if (Cancellation.IsCancellationRequested)
+                        return cancelled();
+                    // (judged by the component floors and the per-sheet floor, not by the component floors that Policy R2 worked with:
+                    // those are stricter for a sheet that is in no large mesh)
+                    audit_global(stage1Pos, retryTris, retrySheets, sheetKeys, vComp, compDiag,
+                        out retryDegen, out retryCrossing, out retryShared);
+                    if (retryDegen.Count == 0 && retryCrossing.Count == 0 && retryShared.Count == 0
+                        && !below_area_floor(stage1Pos, retryTris, retrySheets, vComp, compDiag, sheetFloor)) {
+                        ExactComplexFans retryFans = ExactComplexFans.OfSheets(arr, usedPts, sheetGlobalTris, sheetKeys);
+                        retryFans.Merged = retryMerged;
+                        audit_rounded_orientations(stage1Pos, retryTris, retrySheets, sheetKeys, retryFans,
+                            out List<int> retryInverted, out _, out _, out _, out _);
+                        if (retryInverted.Count == 0) {
+                            workPos = stage1Pos;
+                            trisArr = retryTris;
+                            sheetsArr = retrySheets;
+                            provArr = retryProv;
+                            sharedThreeHits = retryShared;
+                            r2Merged = retryMerged;
+                            floorViolated = false;
+                        }
+                    }
+                }
             }
 
             // Exact post-rounding orientation audit (B1) on the final rounded coordinates.
@@ -1892,7 +1987,9 @@ namespace g3
                     OrigPos = origPos,
                     VertComp = vertComp,
                     CompMaxAbs = compMaxAbs,
-                    CompDiag = compDiag
+                    CompDiag = compDiag,
+                    AreaDiag = areaDiag,
+                    SheetFloor = sheetFloor
                 };
             }
             return true;
@@ -2239,6 +2336,88 @@ namespace g3
             if (b > c) { int t = b; b = c; c = t; }
             if (a > b) { int t = a; a = b; b = t; }
             s0 = a; s1 = b; s2 = c;
+        }
+
+        // The area floor of the extracted meshes (#3219). Their contract is MeshRobustRepair.NotCleanReason: an area floor relative to
+        // the diagonal of all of the mesh's triangles, which can span several components. sheetFloor: per sheet, the largest diagonal of
+        // an extracted mesh that the sheet is part of, never below its components' own. Those meshes are its two materials and, where
+        // exactly one side is in unionMaterials, their union. As in MeshRoundingRepair, a mesh whose parts lie far apart (its diagonal
+        // above 100 times its largest component's) does not raise the floor beyond that one. Returns the same per component (the
+        // largest over its sheets), which Policy R2 works with; the displacement bounds stay with compDiag.
+        static double[] area_floor_diags(
+            Vector3d[] pos, List<Index3i>[] sheetTris, List<Index2i> sheetKeys, int[] vertComp, double[] compDiag, int[] unionMaterials,
+            out double[] sheetFloor)
+        {
+            // (key 0: the union; a material otherwise)
+            var box = new Dictionary<int, AxisAlignedBox3d>();
+            var largest = new Dictionary<int, double>();
+            var meshes = new List<int>[sheetTris.Length];
+            sheetFloor = new double[sheetTris.Length];
+            for (int s = 0; s < sheetTris.Length; ++s) {
+                Index2i key = sheetKeys[s];
+                meshes[s] = new List<int>(3);
+                if (key.a > 0) meshes[s].Add(key.a);
+                if (key.b > 0) meshes[s].Add(key.b);
+                if (in_union(key.a, unionMaterials) != in_union(key.b, unionMaterials)) meshes[s].Add(0);
+                for (int i = 0; i < sheetTris[s].Count; ++i) {
+                    double own = compDiag[vertComp[sheetTris[s][i].a]];
+                    if (own > sheetFloor[s]) sheetFloor[s] = own;
+                }
+                for (int m = 0; m < meshes[s].Count; ++m) {
+                    int mesh = meshes[s][m];
+                    if (!box.TryGetValue(mesh, out AxisAlignedBox3d b)) {
+                        b = AxisAlignedBox3d.Empty;
+                        largest[mesh] = 0;
+                    }
+                    for (int i = 0; i < sheetTris[s].Count; ++i) {
+                        Index3i t = sheetTris[s][i];
+                        b.Contain(pos[t.a]);
+                        b.Contain(pos[t.b]);
+                        b.Contain(pos[t.c]);
+                    }
+                    box[mesh] = b;
+                    if (sheetFloor[s] > largest[mesh]) largest[mesh] = sheetFloor[s];
+                }
+            }
+
+            // (from here sheetFloor grows from the components' own to the meshes' diagonals)
+            var floor = (double[])compDiag.Clone();
+            for (int s = 0; s < sheetTris.Length; ++s) {
+                for (int m = 0; m < meshes[s].Count; ++m) {
+                    int mesh = meshes[s][m];
+                    double d = box_diag(box[mesh]);
+                    if (!is_finite(d) || d > 100 * largest[mesh])
+                        d = largest[mesh];
+                    if (d > sheetFloor[s]) sheetFloor[s] = d;
+                }
+                for (int i = 0; i < sheetTris[s].Count; ++i) {
+                    int c = vertComp[sheetTris[s][i].a];
+                    if (sheetFloor[s] > floor[c]) floor[c] = sheetFloor[s];
+                }
+            }
+            return floor;
+        }
+
+        static bool in_union(int material, int[] unionMaterials)
+        {
+            if (unionMaterials != null) {
+                for (int i = 0; i < unionMaterials.Length; ++i) {
+                    if (unionMaterials[i] == material)
+                        return true;
+                }
+            }
+            return false;
+        }
+
+        static bool below_area_floor(
+            Vector3d[] pos, Index3i[] tris, int[] sheets, int[] vComp, double[] compDiag, double[] sheetFloor)
+        {
+            for (int i = 0; i < tris.Length; ++i) {
+                Index3i t = tris[i];
+                if (is_area_degenerate_tri(pos[t.a], pos[t.b], pos[t.c], MathUtil.MaxExact(compDiag[vComp[t.a]], sheetFloor[sheets[i]])))
+                    return true;
+            }
+            return false;
         }
 
         static bool is_degenerate_tri(Vector3d a, Vector3d b, Vector3d c, double compDiag)
@@ -3132,6 +3311,7 @@ namespace g3
                         continue;
 
                     double cDiag = compDiag[vComp[v]];
+                    double floorDiag = (r2FloorDiag ?? compDiag)[vComp[v]];
                     double d2 = vert_d2_bound(v, vComp, compMaxAbs, compDiag);
                     Vector3d oPos = origPos[v];
                     Vector3d curPos = workPos[v];
@@ -3175,7 +3355,7 @@ namespace g3
                     int defectFloor = compute_incident_defect_floor(incident, tris);
 
                     int curDef = count_local_defects(incident, workPos, tris, nearbyIdxBuf, nearbyTriBuf, nearbyBoxBuf,
-                        incTriBuf, incBoxBuf, incExactDegBuf, cDiag, int.MaxValue);
+                        incTriBuf, incBoxBuf, incExactDegBuf, floorDiag, int.MaxValue);
                     if (curDef <= defectFloor)
                         continue;
 
@@ -3213,7 +3393,7 @@ namespace g3
                             inc_count("partition_r2_candidates");
                             workPos[v] = cand;
                             int cDef = count_local_defects(incident, workPos, tris, nearbyIdxBuf, nearbyTriBuf, nearbyBoxBuf,
-                                incTriBuf, incBoxBuf, incExactDegBuf, cDiag, bestDef);
+                                incTriBuf, incBoxBuf, incExactDegBuf, floorDiag, bestDef);
                             if (cDef < bestDef) {
                                 bestDef = cDef;
                                 bestPos = cand;
@@ -3243,7 +3423,7 @@ namespace g3
                         anyMoved = true;
                 }
 
-                audit_global(workPos, tris, sheets, sheetKeys, vComp, compDiag, out degenTris, out crossingPairs, out sharedThreeHits);
+                audit_global(workPos, tris, sheets, sheetKeys, vComp, r2FloorDiag ?? compDiag, out degenTris, out crossingPairs, out sharedThreeHits);
                 if (degenTris.Count == 0 && crossingPairs.Count == 0)
                     return;
                 if (!anyMoved)
@@ -3484,7 +3664,7 @@ namespace g3
                 Index3i dt = tris[dtIdx];
                 if (dt.a < 0)
                     continue;
-                double cDiag = compDiag[vComp[dt.a]];
+                double cDiag = (r2FloorDiag ?? compDiag)[vComp[dt.a]];
                 if (!(cDiag > 0) || !is_finite(cDiag))
                     continue;
                 if (!is_degenerate_tri(workPos[dt.a], workPos[dt.b], workPos[dt.c], cDiag))

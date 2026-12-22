@@ -10,18 +10,27 @@ name: MeshOffset against external offset tools on Thingi10K (black boxes)
 on:
   workflow_dispatch:
     inputs:
+      question:
+        description: 'Required: the question, the decision it changes and the stop rule (or the issue number with the preregistration). docs/qa/benchmark-rules.md'
+        default: ''
+      full_reason:
+        description: 'Required above 8 models or for the whole list: why a pilot of 5 models cannot settle the question. docs/qa/benchmark-rules.md'
+        default: ''
+      queue_override:
+        description: 'Reason to dispatch while other measurement runs are queued or running (limit: 1 other run of this workflow; above a pilot also 5 of all measurement runs)'
+        default: ''
       ref:
         description: 'Ref of the library, the benchmarks and the scripts (a full 40-character commit SHA; not a branch name)'
         required: true
       count:
         description: 'Models (1 to 2000) of the clean list in the seeded order'
-        default: '20'
+        default: '5'
       skip:
         description: 'Models to skip at the start of the seeded order (300 with count 100: the held-out sample of the plan)'
         default: '0'
       shards:
         description: 'Number of shards (1 to 16)'
-        default: '4'
+        default: '2'
       max_tris:
         description: 'Only models with at most this many triangles (12 to 100000)'
         default: '100000'
@@ -62,7 +71,30 @@ jobs:
     timeout-minutes: 5
     outputs:
       shards: ${{ steps.m.outputs.shards }}
+    permissions:
+      contents: read
+      actions: read          # the queue check of the dispatch guard
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: tools/dispatch_guard.py
+          path: guard
+          persist-credentials: false
+      - name: Dispatch guard (question, pilot first, shards, queue; docs/qa/benchmark-rules.md)
+        env:
+          G_WORKFLOW: offset-blackbox-compare
+          G_MODELS: ${{ inputs.count }}
+          G_SHARDS: ${{ inputs.shards }}
+          G_QUESTION: ${{ inputs.question }}
+          G_FULL_REASON: ${{ inputs.full_reason }}
+          G_QUEUE_OVERRIDE: ${{ inputs.queue_override }}
+          GH_TOKEN: ${{ github.token }}
+          G_MODES: ${{ inputs.modes }}
+          G_FRACTIONS: ${{ inputs.fractions }}
+          G_TOOLS: ${{ inputs.tools }}
+          G_IDS: ${{ inputs.ids }}
+        run: python3 -I guard/tools/dispatch_guard.py
       - id: m
         env:
           REF: ${{ inputs.ref }}

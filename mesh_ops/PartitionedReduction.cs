@@ -199,6 +199,10 @@ namespace gs
             return p.PreventSelfIntersections;
         }
 
+        // Reducer.MinComponentVolumeRelative of the parts: the flat closed components belong to no region (a region sees only an open
+        // part of one that spans regions, and would reduce it). A field, not read from Configure: probing Configure would call it more often
+        public double MinComponentVolumeRelative = 1e-9;
+
         // run one region k of a round into results[k] (pure wrt other slabs, thread-safe)
         static void run_region(int k, DMesh3 m, QuadricError[] q, Vector3d[] rn, double[] rl, Vector3d origin, double scale, double maxError,
             AxisAlignedBox3d box, int[] owner, AxisAlignedBox3d[] triBox, Action<Reducer> regionConfigure,
@@ -407,13 +411,14 @@ namespace gs
             int[] owner = new int[NT];
             var triBox = new AxisAlignedBox3d[NT];
             int[] ownedTriCount = new int[K];
+            HashSet<int> flat = Reducer.FlatComponentTriangles(m, MinComponentVolumeRelative);
             foreach (int t in m.TriangleIndices()) {
                 Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
                 m.GetTriVertices(t, ref a, ref b, ref c);
                 AxisAlignedBox3d tb = new AxisAlignedBox3d(a); tb.Contain(b); tb.Contain(c);
                 triBox[t] = tb;
                 owner[t] = -1;
-                if (extraFrozenTris == null || !extraFrozenTris.Contains(t)) {
+                if ((extraFrozenTris == null || !extraFrozenTris.Contains(t)) && (flat == null || !flat.Contains(t))) {
                     for (int k = 0; k < K; ++k)
                         if (inside(ref boxes[k], ref a) && inside(ref boxes[k], ref b) && inside(ref boxes[k], ref c)) { owner[t] = k; break; }
                 }
@@ -814,6 +819,7 @@ namespace gs
                     int NT1 = res.MaxTriangleID;
                     int[] owner1 = new int[NT1];
                     var triBox1 = new AxisAlignedBox3d[NT1];
+                    HashSet<int> flat1 = Reducer.FlatComponentTriangles(res, MinComponentVolumeRelative);
                     int[] ownedCount1 = new int[K1];
                     foreach (int t in res.TriangleIndices()) {
                         Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
@@ -821,6 +827,7 @@ namespace gs
                         AxisAlignedBox3d tb = new AxisAlignedBox3d(a); tb.Contain(b); tb.Contain(c);
                         triBox1[t] = tb;
                         owner1[t] = -1;
+                        if (flat1 != null && flat1.Contains(t)) continue;
                         for (int j = 0; j < K1; ++j)
                             if (inside(ref snap1.Boxes[j], ref a) && inside(ref snap1.Boxes[j], ref b) && inside(ref snap1.Boxes[j], ref c)) {
                                 owner1[t] = j; break;
@@ -945,12 +952,14 @@ namespace gs
                     int NTL = res.MaxTriangleID;
                     int[] ownerL = new int[NTL];
                     var triBoxL = new AxisAlignedBox3d[NTL];
+                    HashSet<int> flatL = Reducer.FlatComponentTriangles(res, MinComponentVolumeRelative);
                     foreach (int t in res.TriangleIndices()) {
                         Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
                         res.GetTriVertices(t, ref a, ref b, ref c);
                         AxisAlignedBox3d tb = new AxisAlignedBox3d(a); tb.Contain(b); tb.Contain(c);
                         triBoxL[t] = tb;
                         ownerL[t] = -1;
+                        if (flatL != null && flatL.Contains(t)) continue;
                         for (int i = 0; i < M; ++i)
                             if (inside(ref lastBoxes[i], ref a) && inside(ref lastBoxes[i], ref b) && inside(ref lastBoxes[i], ref c)) {
                                 ownerL[t] = i; break;

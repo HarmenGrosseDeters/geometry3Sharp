@@ -1131,5 +1131,27 @@ namespace geometry3Sharp.Tests
             Assert.True(checkDiag(1.0, 0.3, 1e7));
             Assert.False(checkDiag(1.0, 0.8, 1e7));
         }
+
+        /// <summary>The vertex move's tangent plane normal is normalised without an absolute cutoff: a mesh of size 4e-8 gives
+        /// the same result, bit for bit, as the same mesh 1024 times larger (seed 1037255 of the pipeline fuzzer).</summary>
+        [Fact]
+        public void TinyMesh_Moves_PowerOfTwoScales_SameBits()
+        {
+            const double h = 4e-9;
+            DMesh3 input = RemeshQualityPassTests.TinyBumpyGrid(h);
+            DMesh3 first = null;
+            foreach (double scale in new[] { 1.0, Math.Pow(2, 10), Math.Pow(2, -10) }) {
+                DMesh3 start = new DMesh3(input);
+                foreach (int v in start.VertexIndices()) start.SetVertex(v, start.GetVertex(v) * scale);
+                DMesh3 m = new DMesh3(start);
+                var pass = new AlphaWrapQualityPass(m, start, 0.05 * h * scale) { EnableFlips = false };
+                Assert.True(pass.Compute());
+                Assert.True(pass.Moves > 0);
+                Assert.True(m.CheckValidity(true, FailMode.ReturnOnly));
+                foreach (int v in m.VertexIndices()) m.SetVertex(v, m.GetVertex(v) / scale);
+                if (first == null) first = m;
+                else Assert.Equal("", Invariance.Difference(first, m));
+            }
+        }
     }
 }
