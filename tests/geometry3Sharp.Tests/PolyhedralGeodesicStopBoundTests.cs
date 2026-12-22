@@ -1,0 +1,138 @@
+using System;
+using System.Linq;
+using g3;
+using Xunit;
+
+namespace geometry3Sharp.Tests
+{
+    /// <summary> a run stopped at WindowLimit keeps no value that is off next to narrow triangles (#3336): the sheets are bent, so the
+    /// straight line is shorter than the distance and its floor does not repair a too short value </summary>
+    public class PolyhedralGeodesicStopBoundTests
+    {
+        // the grid xs x ys, bent along its columns (each column direction 0.4 rad on from the one before): isometric to the flat grid
+        static DMesh3 Grid(double[] xs, double[] ys, bool bent, bool otherDiagonal = false)
+        {
+            var m = new DMesh3();
+            foreach (double y in ys) {
+                double px = 0, pz = 0, prev = xs[0];
+                for (int k = 0; k < xs.Length; ++k) {
+                    double th = bent ? 0.4 * k : 0;
+                    px += (xs[k] - prev) * Math.Cos(th); pz += (xs[k] - prev) * Math.Sin(th); prev = xs[k];
+                    m.AppendVertex(new Vector3d(px, y, pz));
+                }
+            }
+            for (int j = 0; j < ys.Length - 1; ++j)
+                for (int i = 0; i < xs.Length - 1; ++i) {
+                    int a = j * xs.Length + i, b = a + 1, c = a + xs.Length, d = c + 1;
+                    if (otherDiagonal) { m.AppendTriangle(a, b, c); m.AppendTriangle(b, d, c); }
+                    else { m.AppendTriangle(a, b, d); m.AppendTriangle(a, d, c); }
+                }
+            return m;
+        }
+
+        static readonly double[] Xs = { 0, 0.607271012248132, 1.6192950680010463, 2.502703505476333, 2.502703509476333, 3.5061568648070525 };
+        static readonly double[] Ys = { 0, 1.191620849674391, 2.219184928303205, 2.2191852283032047, 2.556081344886299, 3.718339807988812, 4.075037761041956, 4.075037861041956 };
+
+        // (at 640 windows vertex 31 was kept as 2.5606 instead of 2.9207; since #3357 this run is Ok from about 300 on and no wrong value is left to
+        // drop here: ValueWithAFalseBound_IsNotKept and KeptSet_... hold the rule)
+        [Fact]
+        public void BentSheet_EveryKeptValueIsRight()
+        {
+            DMesh3 m = Grid(Xs, Ys, true), flat = Grid(Xs, Ys, false);
+            var g = new PolyhedralGeodesicDistance(m) { MaxWindows = 200 };
+            Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, g.Compute(new[] { 47 }));
+            int kept = 0;
+            foreach (int v in m.VertexIndices()) {
+                if (double.IsNaN(g.Distance[v])) continue;
+                ++kept;
+                double d = (flat.GetVertex(v) - flat.GetVertex(47)).Length;
+                Assert.True(Math.Abs(g.Distance[v] - d) <= 1e-6, $"vertex {v}: {g.Distance[v]} instead of {d}");
+            }
+            Assert.True(kept >= 10, $"kept {kept}");
+        }
+
+        // vertex 23 was kept as 1.7672 (the straight line it was raised to) although the run reached it below that line by 0.22
+        [Fact]
+        public void ValueWithAFalseBound_IsNotKept()
+        {
+            DMesh3 m = Grid(new[] { 0, 2.0803911469785455E-10, 8.502855313785568E-08, 8.521392450126797E-08, 0.6228004972070035, 1.0946645295667339, 2.15093767617198 },
+                new[] { 0, 1.5595032026212846E-10, 1.080151499488881, 1.7672476094691774, 2.450244658200604, 2.4502446583615924 }, true, true);
+            var g = new PolyhedralGeodesicDistance(m) { MaxWindows = 10 * m.VertexCount };
+            Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, g.Compute(new[] { 0 }));
+            Assert.True(double.IsNaN(g.Distance[23]), $"{g.Distance[23]}");
+        }
+
+        // on a flat thin strip the straight-line values are right and stay (the chord rule of A.11)
+        [Fact]
+        public void ThinStrip_StraightValuesStay()
+        {
+            var xs = Enumerable.Range(0, 201).Select(i => i / 200.0).ToArray();
+            DMesh3 m = Grid(xs, new[] { 0, 1e-8, 2e-8 }, false);
+            var g = new PolyhedralGeodesicDistance(m) { MaxWindows = 4 * m.VertexCount };
+            Assert.Equal(PolyhedralGeodesicStatus.WindowLimit, g.Compute(new[] { 0 }));
+            int kept = 0;
+            foreach (int v in m.VertexIndices()) {
+                if (double.IsNaN(g.Distance[v])) continue;
+                ++kept;
+                Assert.True(Math.Abs(g.Distance[v] - (m.GetVertex(v) - m.GetVertex(0)).Length) <= 1e-9);
+            }
+            Assert.True(kept >= 40, $"kept {kept}");
+        }
+
+        // the rule, value by value, on bent and flat sheets with random narrow columns and rows; each part of it decides some value
+        [Fact]
+        public void KeptSet_IsTheKeepTestWithinTheBoundOrOnTheLine()
+        {
+            int onLine = 0, tooShort = 0, above = 0, covAlone = 0, justWithin = 0, justBeyond = 0, underLine = 0;
+            for (int seed = 0; seed < 400; ++seed) {
+                var r = new Random(seed);
+                double[] Steps(int n) { var x = new double[n]; int gap = r.Next(1, n), gap2 = r.Next(1, n); double w = Math.Pow(10, -3 - 11 * r.NextDouble()); for (int i = 1; i < n; ++i) x[i] = x[i - 1] + (i == gap || i == gap2 ? w * (1 + 3 * r.NextDouble()) : 0.3 + r.NextDouble()); return x; }
+                DMesh3 m = Grid(Steps(r.Next(4, 9)), Steps(r.Next(4, 9)), seed % 3 > 0);
+                int src = r.Next(m.VertexCount);
+                foreach (int per in new[] { 6, 16 }) {
+                    var g = new PolyhedralGeodesicDistance(m) { MaxWindows = per * m.VertexCount, RecordStopState = true };
+                    if (g.Compute(new[] { src }) != PolyhedralGeodesicStatus.WindowLimit) continue;
+                    double limit = 1e-4 * m.CachedBounds.MaxDim, slack = g.StopChordSlack;
+                    foreach (int v in m.VertexIndices()) {
+                        double d = g.ReachedAtStop[v], xi = g.XiAtStop[v], cov = g.CovAtStop[v], L = g.ChordAtStop[v];
+                        if (double.IsNaN(d)) { Assert.True(double.IsNaN(g.Distance[v])); continue; }
+                        bool final = PolyhedralGeodesicDistance.IsFinalAtStop(d, xi, g.StopMaxXi, g.StopKey), notAbove = PolyhedralGeodesicDistance.IsChordFinal(d, L, slack), notBelow = L - d <= 64 * slack;
+                        bool within = Math.Max(xi, cov) <= limit;
+                        bool falseBound = L - d > Math.Max(xi, cov) + 64 * slack;      // (below the line by more than the bound: the bound is false)
+                        Assert.Equal((final || notAbove) && (within || (notAbove && notBelow)) && !falseBound, !double.IsNaN(g.Distance[v]));
+                        if (falseBound || (!final && !notAbove)) continue;
+                        if (within && (final || notAbove) && !falseBound && !notBelow) ++underLine;
+                        if (within) { if (Math.Max(xi, cov) > 1e-2 * limit) ++justWithin; continue; }
+                        if (notAbove && notBelow) { ++onLine; continue; }
+                        if (notAbove) ++tooShort; else ++above;
+                        if (xi <= limit) ++covAlone;
+                        if (Math.Max(xi, cov) < 1e2 * limit) ++justBeyond;
+                    }
+                    var plain = new PolyhedralGeodesicDistance(m) { MaxWindows = g.MaxWindows };      // (without the recorded state the line is computed where it is asked for)
+                    plain.Compute(new[] { src });
+                    Assert.Equal(g.Distance, plain.Distance);
+                }
+            }
+            Assert.True(onLine >= 50 && tooShort >= 5 && above >= 5 && covAlone >= 1 && justWithin >= 10 && justBeyond >= 5 && underLine >= 1, $"on the line {onLine}, too short {tooShort}, above {above}, cov alone {covAlone}, just within {justWithin}, just beyond {justBeyond}, under the line within the bound {underLine}");
+        }
+
+        public static System.Collections.Generic.IEnumerable<object[]> Frames() => Similarity.Names();
+
+        [Theory]
+        [MemberData(nameof(Frames))]
+        public void BentSheet_IsInvariant_AndReuseGivesTheSameBits(string name)
+        {
+            Similarity s = Similarity.ByName(name);
+            DMesh3 m = Grid(Xs, Ys, true);
+            var a = new PolyhedralGeodesicDistance(m) { MaxWindows = 200 };
+            a.Compute(new[] { 47 });
+            double[] first = (double[])a.Distance.Clone();
+            a.Compute(new[] { 47 });
+            Assert.Equal(first, a.Distance);
+            if (!s.IsExact) return;
+            var b = new PolyhedralGeodesicDistance(Invariance.Transformed(m, s)) { MaxWindows = 200 };
+            b.Compute(new[] { 47 });
+            foreach (int v in m.VertexIndices()) Assert.Equal(first[v] * s.Scale, b.Distance[v]);
+        }
+    }
+}

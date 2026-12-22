@@ -306,8 +306,8 @@ namespace g3
             for (int v = 0; v < n; ++v)
                 if (Mesh.IsVertex(v) && dist[v] <= maxDistU && dist[v] < double.PositiveInfinity) worst = Math.Max(worst, Math.Max(xiV[v], cov[v]));
             // next to triangles below the resolution a distance can be far too short (within its own bound): such a mesh is answered only where the
-            // bound shows every distance within ThinBoundLimit of the extent (#3306)
-            if (hasThin && worst > ThinBoundLimit * extent) return PolyhedralGeodesicStatus.DegenerateTriangles;
+            // bound shows every distance within BoundLimit of the extent (#3306)
+            if (hasThin && worst > BoundLimit * extent) return PolyhedralGeodesicStatus.DegenerateTriangles;
             MaxErrorBound = Up(worst);
             for (int v = 0; v < n; ++v)
                 if (Mesh.IsVertex(v) && dist[v] <= maxDistU && dist[v] < double.PositiveInfinity) Report(v);
@@ -370,8 +370,12 @@ namespace g3
                 double L = reached && chord && (RecordStopState || (candidate && !keep)) ? ChordLower(v) : double.NaN;
                 if (RecordStopState) { ReachedAtStop[v] = reached ? Up(dist[v]) : double.NaN; XiAtStop[v] = reached ? Up(xiV[v]) : double.NaN; CovAtStop[v] = reached ? Up(cov[v]) : double.NaN; ChordAtStop[v] = Up(L); }
                 if (candidate && !keep && chord) keep = IsChordFinal(dist[v], L, cEps);
-                // (next to thin triangles a value is kept only within the bound that a complete run answers with, #3306)
-                if (keep && (!hasThin || Math.Max(xiV[v], cov[v]) <= ThinBoundLimit * extent)) Report(v);
+                // the keep test says no later window lowers d, not that d is accurate: a value past narrow triangles carries a large bound of its
+                // own and can be far too short (#3336). It is kept only within BoundLimit, or where it is the straight line's lower bound
+                if (keep && Math.Max(xiV[v], cov[v]) > BoundLimit * extent) keep = chord && IsOnChord(dist[v], double.IsNaN(L) ? ChordLower(v) : L, cEps);
+                // a value below the straight line by more than its own bound proves that bound false (the chord rules accept any value not above the line)
+                if (keep && chord && (double.IsNaN(L) ? L = ChordLower(v) : L) - dist[v] > Math.Max(xiV[v], cov[v]) + 64 * cEps) keep = false;
+                if (keep) Report(v);
             }
         }
 
@@ -396,6 +400,9 @@ namespace g3
         }
         // the chord test: d <= L + cEps, with the sum rounded down, so the exact d is at most cEps above the exact chord's lower bound L
         internal static bool IsChordFinal(double d, double L, double cEps) => d <= (ExactInterval.Of(L) + ExactInterval.Of(cEps)).Lo;
+
+        // d is the straight line's lower bound L, within the rounding that Report leaves and IsChordFinal accepts
+        static bool IsOnChord(double d, double L, double cEps) => L - d <= 64 * cEps && IsChordFinal(d, L, cEps);
 
         /// <summary> for the tests, with RecordStopState after WindowLimit (else NaN or null): the stop's K and X and every reached vertex's distance, xi and chord bound (NaN beyond ChordSourceLimit sources), final or not (all scaled back like Distance) </summary>
         internal bool RecordStopState { get; set; }
@@ -1359,7 +1366,7 @@ namespace g3
 
         // the largest error bound, relative to the extent, a mesh with such triangles is answered with (measured: every wrong value had one above
         // 1e-2, real models 1e-5 or less)
-        internal const double ThinBoundLimit = 1e-4;
+        internal const double BoundLimit = 1e-4;
 
         // the wedge behind the pin vertex p (-1: no pin) is covered by p's pseudo-source, see MakeChild (kind 1: a saddle, a boundary vertex or
         // a source, convex or not: Compute sets kind 1 for every source; only with MaxDistance infinite: with a finite one the pin vertex may lie beyond it and never emit)
