@@ -20,6 +20,8 @@ CANARIES = ("canary", "canary-plant")
 CANARY_TRIS = 1452
 KINDS = 31          # query kinds on the canary; a change of Program.cs that adds or drops one changes this number
 SIZE_BINS = (10000, 100000)
+# the brute force of these reuses answers computed for another kind (or has none, the hull): no factor
+NO_BRUTE_TIME = ("hull.points_outside", "tree.fast_winding", "tree.first_hit", "tree.is_inside", "treepair.all_intersections", "treepair.intersects")
 
 def seeded(ids, seed):
     pool = sorted(ids, key=int)
@@ -141,7 +143,7 @@ def summary(paths):
     print(f"{len(ok)} with a result, {sum(1 for r in ok if r.get('truncated'))} of them stopped early on the time budget, {len(models) - len(ok)} without.\n")
     names = sorted({k for r in ok for k in r["kinds"]})
     bins = ["<10k", "10k-100k", ">=100k"]
-    print("Time is the median over the models of the mean per query; `factor` is brute force over the structure (above 1 the structure is faster).\n")
+    print("Time is the median over the models of the mean per query; `factor` is brute force over the structure (above 1 the structure is faster; empty where the brute force has no time of its own).\n")
     print("| query kind | queries | disagreements | models with one | " + " | ".join(f"us {b}" for b in bins) + " | " + " | ".join(f"factor {b}" for b in bins) + " |")
     print("|---|" + "---|" * (3 + 2 * len(bins)))
     for k in names:
@@ -150,6 +152,7 @@ def summary(paths):
         for i in range(len(bins)):
             sub = [r["kinds"][k] for r in has if size_bin(r["tris"]) == i]
             times.append(f"{statistics.median(v['tree_us'] for v in sub):.3g}" if sub else "")
+            sub = [] if k in NO_BRUTE_TIME else sub
             factors.append(f"{statistics.median(v['brute_us'] / max(v['tree_us'], 1e-3) for v in sub):.3g}" if sub else "")
         print(f"| {k} | {sum(r['kinds'][k]['n'] for r in has)} | {sum(r['kinds'][k]['bad'] for r in has)} | {sum(1 for r in has if r['kinds'][k]['bad'])} | "
               + " | ".join(times + factors) + " |")
