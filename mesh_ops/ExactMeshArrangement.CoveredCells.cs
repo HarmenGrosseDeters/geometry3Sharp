@@ -10,7 +10,8 @@ namespace g3
     internal partial class ExactMeshArrangement
     {
         /// <summary> how often a triangle is halved at most; 0: no cells (tests) </summary>
-        internal int CoverCellDepth = 8;
+        internal int CoverCellDepth = DefaultCoverCellDepth;
+        internal const int DefaultCoverCellDepth = 8;
         /// <summary> of the last Compute: the open cells kept, and the pairs they dropped </summary>
         internal long CoverCells, CoverCellPairsDropped;
 
@@ -69,8 +70,8 @@ namespace g3
                 });
             }
             gParallel.ForRange(coverFirst, (ti) => {
-                if (triDegenerate[ti] == false && Culled[ti] == false)
-                    find_open_cells(ti);
+                if (triDegenerate[ti] == false && Culled[ti] == false && Cancellation.IsCancellationRequested == false)
+                    open_cells_of(ti);
             });
             foreach (OpenCells t in openCells)
                 if (t != null)
@@ -79,7 +80,7 @@ namespace g3
 
         // the open cells of triangle ti. What a facet of a lower component covers is not open: no line of a triangle in another plane is needed there (on_facet); the lines of
         // triangles in the same plane do not ask the cells
-        void find_open_cells(int ti)
+        void open_cells_of(int ti)
         {
             CellScratch s = cellScratch ?? (cellScratch = new CellScratch());
             Index3i t = triCorners[ti];
@@ -114,7 +115,7 @@ namespace g3
             var cells = new OpenCells() { Corners = s.Open.ToArray(), Err = s.Err, Box = AxisAlignedBox3d.Empty };
             for (int i = 0; i < cells.Corners.Length; i += 3)
                 cells.Box.Contain(new Vector3d(cells.Corners[i], cells.Corners[i + 1], cells.Corners[i + 2]));
-            cells.Box.Expand(2 * s.Err);
+            widen(ref cells.Box, 2 * s.Err);
             openCells[ti] = cells;
         }
 
@@ -138,7 +139,7 @@ namespace g3
             int end = covers.Count, cells = s.Open.Count;
             bool any = false;
             if (end > top && depth < CoverCellDepth) {
-                double ab = a.DistanceSquared(b), bc = b.DistanceSquared(c), ca = c.DistanceSquared(a);
+                double ab = (a - b).LengthSquared, bc = (b - c).LengthSquared, ca = (c - a).LengthSquared;
                 if (bc >= ab && bc >= ca) { Vector3d w = a; a = b; b = c; c = w; }
                 else if (ca >= ab) { Vector3d w = c; c = b; b = a; a = w; }
                 Vector3d m = 0.5 * (a + b);
@@ -152,6 +153,18 @@ namespace g3
                 add_corner(s.Open, a); add_corner(s.Open, b); add_corner(s.Open, c);
             }
             return any;
+        }
+
+        static void widen(ref AxisAlignedBox3d box, double by)
+        {
+            var m = new Vector3d(by, by, by);
+            box.Contain(box.Min - m);
+            box.Contain(box.Max + m);
+        }
+
+        static bool meet(in AxisAlignedBox3d a, in AxisAlignedBox3d b)
+        {
+            return a.Min.x <= b.Max.x && b.Min.x <= a.Max.x && a.Min.y <= b.Max.y && b.Min.y <= a.Max.y && a.Min.z <= b.Max.z && b.Min.z <= a.Max.z;
         }
 
         static void add_corner(List<double> to, Vector3d x) { to.Add(x.x); to.Add(x.y); to.Add(x.z); }
@@ -229,7 +242,7 @@ namespace g3
             int nu = open_cells_at(u, ui, t, ti, ref s.BoxU);
             for (int i = 0; i < nt; ++i)
                 for (int j = 0; j < nu; ++j)
-                    if (s.BoxT[i].Intersects(s.BoxU[j]))
+                    if (meet(s.BoxT[i], s.BoxU[j]))
                         return false;
             return true;
         }
@@ -243,9 +256,9 @@ namespace g3
                 Index3i c = triCorners[ti];
                 contain_point(ref whole, c.a); contain_point(ref whole, c.b); contain_point(ref whole, c.c);
                 boxes[0] = whole;
-                return u == null || whole.Intersects(u.Box) ? 1 : 0;
+                return u == null || meet(whole, u.Box) ? 1 : 0;
             }
-            if (t.Corners.Length == 0 || (u != null && t.Box.Intersects(u.Box) == false))
+            if (t.Corners.Length == 0 || (u != null && meet(t.Box, u.Box) == false))
                 return 0;
             double[] pa = Triangles[ui].PlaneApprox, q = t.Corners;
             int n = 0;
@@ -256,8 +269,8 @@ namespace g3
                     continue;
                 AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
                 box.Contain(a); box.Contain(b); box.Contain(c);
-                box.Expand(2 * t.Err);
-                if (u != null && box.Intersects(u.Box) == false)
+                widen(ref box, 2 * t.Err);
+                if (u != null && meet(box, u.Box) == false)
                     continue;
                 if (n == boxes.Length)
                     Array.Resize(ref boxes, 2 * n);

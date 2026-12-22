@@ -435,11 +435,9 @@ namespace g3
         void uncovered_parts(int lo, int hi, int k1, int k2, int x, int y, int line, List<Segment> parts)
         {
             CoverScratch s = coverScratch ?? (coverScratch = new CoverScratch());
-            AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
-            contain_point(ref box, lo); contain_point(ref box, hi);
             s.Hits.Clear(); s.Found.Clear(); s.Used.Clear();
             s.Lo = s.Hi = null;
-            coverTree.Query(box, s.Hits);
+            covers_near(lo, hi, s.Hits);
             System.Threading.Interlocked.Increment(ref CoverLines);
             int planeX = CanonicalPlane(4 * (x < 0 ? ~x : x)), planeY = CanonicalPlane(4 * y);
             foreach (int c in s.Hits) {
@@ -504,6 +502,20 @@ namespace g3
             if (end.B >= 0)
                 add_part(cover_end(end.B, lo, hi, k1, k2, end.TB), hi, false, true, k1, k2, x, y, line, parts);
             System.Threading.Interlocked.Increment(ref (parts.Count == before ? ref CoverLinesDropped : ref CoverLinesCut));
+        }
+
+        // the components whose box the segment lo-hi can meet; a long line across many small components has far more of them in its box
+        void covers_near(int lo, int hi, List<int> hits)
+        {
+            Vector3d a = approx[lo], b = approx[hi];
+            double size = Math.Abs(a.x) + Math.Abs(a.y) + Math.Abs(a.z) + Math.Abs(b.x) + Math.Abs(b.y) + Math.Abs(b.z);
+            var into = new HitList() { Hits = hits };
+            coverTree.QuerySegment(a, b, 4 * (approxErr[lo] + approxErr[hi]) + 16 * U * size, ref into);
+        }
+        struct HitList : TriangleBoxTree.IIndexVisitor
+        {
+            public List<int> Hits;
+            public void Visit(int i) { Hits.Add(i); }
         }
 
         // the part p-q of a line in the planes k1 and k2, whose ends endP, endQ are those of the line there; a single point only if nothing covers it. An end that lies on a
@@ -847,30 +859,33 @@ namespace g3
         }
 
         // the component of every input triangle, found by its corners (the cover triangles are copies of input triangles). The order of the components must be that of
-        // the triangles, as a piece is given by the first of the triangles that contain it
+        // the triangles, as a piece is given by the first of the triangles that contain it: where several components have the triangle, it is the first that keeps the order
         void find_facets(int[] component)
         {
-            var ids = new Dictionary<Index3i, int>();
-            for (int k = 0; k < component.Length; ++k)
+            var first = new Dictionary<Index3i, int>();
+            var next = new int[component.Length];       // the cover triangles with the same corners, by index
+            for (int k = component.Length - 1; k >= 0; --k)
                 if (component[k] >= 0) {
                     Index3i key = corner_key(coverFirst + k);
-                    int c;
-                    if (ids.TryGetValue(key, out c) == false || component[k] < c)
-                        ids[key] = component[k];
+                    int n;
+                    next[k] = first.TryGetValue(key, out n) ? n : -1;
+                    first[key] = k;
                 }
             triComponent = new int[coverFirst];
             int last = -1;
             for (int ti = 0; ti < coverFirst; ++ti) {
-                int c;
-                if (triDegenerate[ti] || ids.TryGetValue(corner_key(ti), out c) == false)
-                    c = -1;
+                int c = -1, k;
+                if (triDegenerate[ti] == false && first.TryGetValue(corner_key(ti), out k)) {
+                    while (k >= 0 && component[k] < last)
+                        k = next[k];
+                    if (k < 0)
+                        UsedCoverFacets = false;
+                    else
+                        c = last = component[k];
+                }
                 triComponent[ti] = c;
-                if (c >= 0 && c < last)
-                    UsedCoverFacets = false;
-                last = Math.Max(last, c);
             }
         }
-
 
         // the corners of triangle ti, turned so that the smallest id is the first
         Index3i corner_key(int ti)

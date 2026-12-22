@@ -387,10 +387,9 @@ namespace geometry3Sharp.Tests
                 seen = new System.Collections.Generic.List<ExactMeshBoolean>();
                 o = new MeshMiteredOffset { RepairRetryOrders = 2, Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = 0.1, MiterLimit = 1.5, MaxPieces = 3, Mesh = Cube(1.0), BooleanCreatedHook = seen.Add };
                 o.Compute();
-                Assert.True(o.OutwardPreCheckFellBack);
-                Assert.Contains(seen, b => b.SafeRounding && b.RoundingRetryOrders == 2);
-                Assert.DoesNotContain(seen, b => b.SafeRounding && b.RoundingRetryOrders != 2);
-                total += 2;
+                // (#2363: an input that is above MaxPieces alone is refused by its own check, which has no rounding; the offset's boolean is not built)
+                Assert.Equal(MeshMiteredOffset.OffsetStatus.BudgetExceeded, o.Status);
+                Assert.Empty(seen);
             }
             Assert.True(total >= 8, "too few booleans ran to check the pass-through: " + total);
         }

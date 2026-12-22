@@ -1060,13 +1060,16 @@ namespace g3
         /// guarantees it (each is part of the operands, and no operand has a negative winding number there). Null (default): the arrangement is complete.
         /// </summary>
         internal DMesh3 CoverMesh;
+        /// <summary> (tests) ExactMeshArrangement.CoverFacets and CoverCellDepth: without the outer planes of the covers, without the open cells </summary>
+        internal bool CoverFacets = true;
+        internal int CoverCellDepth = ExactMeshArrangement.DefaultCoverCellDepth;
         /// <summary> ExactMeshArrangement.CoversMayBeNegative </summary>
         internal bool CoversMayBeNegative;
 
         ExactMeshArrangement new_arrangement(List<DMesh3> inputs)
         {
             return new ExactMeshArrangement(inputs) {
-                CoverMesh = CoverMesh, CoversMayBeNegative = CoversMayBeNegative,
+                CoverMesh = CoverMesh, CoversMayBeNegative = CoversMayBeNegative, CoverFacets = CoverFacets, CoverCellDepth = CoverCellDepth,
                 SkipSelfPairs = skip_self_pairs_of(inputs), SelfIntersections = true, DisableFilters = DisableFilters, CandidateBatchSize = CandidateBatchSize,
                 FixedWidthPoints = FixedWidthPoints, MaxPieces = MaxPieces, Cancellation = Cancellation, LocalFilters = LocalTriangulationFilters,
                 HashSalt = ArrangementHashSalt, SingleShard = ArrangementSingleShard, PreDecideCoplanar = ArrangementPreDecideCoplanar,
