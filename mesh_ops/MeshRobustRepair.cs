@@ -2670,7 +2670,24 @@ namespace gs
             LostPartCallsRun++;
             input_solid(input);
             var resultSolid = unoriented_solid(res);
-            return MeshRepairMetrics.LostComponents(inputSolid, resultSolid.Inside, relativeToLargest: true) > 0;
+            if (MeshRepairMetrics.LostComponents(inputSolid, resultSolid.Inside, relativeToLargest: true) == 0)
+                return false;
+            // where triangles of the input disagree in orientation, its winding number cancels inside the solid: the cavity of a body half inside out reads as a solid
+            // of its own, which no right result has. A part is lost only if the reading with one orientation per component (#3132) says so too. That reading
+            // has no say if it turned a shell because of the nesting alone: a hollow that the result fills would then be no loss
+            DMesh3 withoutFlat = WithoutFlatSheets(input);
+            if (MeshRepairMetrics.InconsistentlyOrientedEdges(withoutFlat) == 0)
+                return true;
+            DMesh3 consistent = WeldedOriented(withoutFlat);
+            if (consistent == null)
+                return true;
+            WindingContouring.OrientedCopy(consistent, out int turnedByNesting);
+            if (turnedByNesting > 0)
+                return true;
+            // (and only a result whose solid is that of the reading: a fallback on an open input can keep a piece of every part and lose a third of the solid)
+            var reading = new MeshRepairMetrics.SolidReference(withoutFlat);
+            return MeshRepairMetrics.LostComponents(reading, resultSolid.Inside, relativeToLargest: true) > 0
+                || MeshRepairMetrics.VolumeIoUAtLeast(reading, resultSolid, MinVolumeIoU, out double _, useCells: SampleCellsInVolumeCheck, childBudget: SampleCellsChildBudget) == false;
         }
 
         // "" if the solid of res agrees with the input's (IoU at least MinVolumeIoU, no component lost), otherwise why not
