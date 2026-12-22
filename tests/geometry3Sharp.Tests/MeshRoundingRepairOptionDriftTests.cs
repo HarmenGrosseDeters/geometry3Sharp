@@ -138,6 +138,37 @@ namespace geometry3Sharp.Tests
             Assert.True(Hausdorff(before, m, 12) <= r.MaxDrift + 1e-12);
         }
 
+        // two different hanging triangles, (0,1,2) and (1,0,6), go in one merge: the longer segment counts, whichever triangle comes first
+        [Theory]
+        [InlineData(1.5, 2.5)] [InlineData(2.5, 1.5)]
+        public void Merge_TwoHangingTriangles_TheLongerSegmentCounts(double first, double second)
+        {
+            var before = new DMesh3();
+            foreach (Vector3d v in new[] { Vector3d.Zero, Vector3d.Zero, new Vector3d(0, 0, -first), new Vector3d(1, 0, 1), new Vector3d(0, 1, 1), new Vector3d(-1, -1, 1), new Vector3d(0, 0, -second) }) before.AppendVertex(v);
+            foreach (Index3i i in new[] { new Index3i(0, 4, 3), new Index3i(0, 5, 4), new Index3i(0, 3, 5), new Index3i(3, 4, 5), new Index3i(0, 1, 2), new Index3i(1, 0, 6) }) Assert.True(before.AppendTriangle(i) >= 0);
+            var m = new DMesh3(before);
+            var r = Repair(m, 1);
+            Assert.Equal(1, r.ZeroLengthEdgesMerged);
+            Assert.Equal(2.5, Hausdorff(before, m, 12), 9);
+            Assert.Equal(2.5, r.MaxDrift);
+        }
+
+        // a fold on each side of the edge, each with the segment of one hanging triangle: either pair excuses its own segment, so only the folds are charged
+        [Fact]
+        public void Merge_TwoFoldsWithTheSegments_ChargeOnlyTheFolds()
+        {
+            var before = new DMesh3();
+            foreach (Vector3d v in new[] { Vector3d.Zero, Vector3d.Zero, new Vector3d(1, 0.2, 2), new Vector3d(1, 0, 0.1), new Vector3d(0, 1, 0), new Vector3d(-1, 0, 0), new Vector3d(-1, 0.2, 1.5), new Vector3d(0, -1, 0) }) before.AppendVertex(v);
+            foreach (Index3i i in new[] { new Index3i(0, 2, 3), new Index3i(0, 3, 4), new Index3i(0, 4, 5), new Index3i(0, 5, 6), new Index3i(1, 6, 5), new Index3i(1, 5, 7), new Index3i(1, 7, 3), new Index3i(1, 3, 2), new Index3i(0, 1, 2), new Index3i(1, 0, 6) }) Assert.True(before.AppendTriangle(i) >= 0);
+            var m = new DMesh3(before);
+            var r = Repair(m, 1);
+            Assert.Equal(1, r.ZeroLengthEdgesMerged);
+            double folds = Math.Max(MeshRoundingRepair.RemovedFoldDistance(Vector3d.Zero, before.GetVertex(2), before.GetVertex(3), false, true), MeshRoundingRepair.RemovedFoldDistance(Vector3d.Zero, before.GetVertex(6), before.GetVertex(5), false, true));
+            Assert.Equal(folds, r.MaxDrift);
+            Assert.True(folds < before.GetVertex(2).Length);
+            Assert.True(Hausdorff(before, m, 12) <= r.MaxDrift + 1e-12);
+        }
+
         // a zero-length edge in a closed disc, whose two triangles hide under the others: nothing is uncovered, so nothing is charged
         [Fact]
         public void Merge_PlainZeroLengthEdge_ChargesNothing()
