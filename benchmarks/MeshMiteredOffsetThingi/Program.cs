@@ -1,3 +1,4 @@
+using System.Linq;
 // MeshMiteredOffset on real solids (Thingi10K), judged by MiteredOffsetOracle. One process = one case
 // (mesh, mode, distance as a fraction of the bounding box diagonal); the case prints exactly one JSON row. The row holds ids,
 // sizes, verdicts and counts, never a coordinate or a mesh. The driver is thingi_offset.py (README.md).
@@ -100,6 +101,8 @@ static class Program
             // the hook only keeps references (no cost on passing runs); the lines are built after a refusal and are not part of "ms"
             (DMesh3 r, DMesh3 inp, double dw)? lastVerify = null;
             MiteredOffsetHooks.SetVerifyHook(op, (r, inp, dw) => { lastVerify = (r, inp, dw); });
+            DMesh3 pieces = null; var rejected = MiteredOffsetHooks.LogRejectedPieces();
+            MiteredOffsetHooks.SetPiecesHook(op, (wm, comb) => { pieces = comb; });
             bool ok = op.Compute();
             row["ms"] = sw.ElapsedMilliseconds;
             row["status"] = op.Status.ToString();
@@ -111,6 +114,7 @@ static class Program
                     // 0.9 copies the verifier's bound (verify_result_distances_core minFactor)
                     var below = NotchDiagnostics(lastVerify.Value.inp, lastVerify.Value.r, lastVerify.Value.dw, 0.9);
                     if (below.Count > 0) row["below"] = below;
+                    if (pieces != null) row["coverage"] = CoverageDiagnostics(lastVerify.Value.inp, pieces, lastVerify.Value.r, lastVerify.Value.dw, 0.9, rejected);
                 }
                 Emit(row, "refused");
                 return 0;
@@ -130,6 +134,8 @@ static class Program
             row["distance_violations"] = rep.SurfaceDistanceViolations;
             row["min_surface_dist_over_d"] = rep.MinObservedSurfaceDist / d;
             row["max_surface_dist_over_d"] = rep.MaxObservedSurfaceDist / d;
+            if (Array.IndexOf(args, "--diag") >= 0 && lastVerify != null && pieces != null)
+                row["coverage_test"] = CoverageDiagnostics(lastVerify.Value.inp, pieces, lastVerify.Value.r, lastVerify.Value.dw, 2.0, rejected);
             if (Array.IndexOf(args, "--diag") >= 0) row["diag_test"] = NotchDiagnostics(mesh, res, d, 2.0);      // (exercises the diagnostics on a passing case)
             if (!rep.Passed) {
                 row["oracle"] = Head(rep.FailureSummary);
@@ -198,6 +204,113 @@ static class Program
             lines.Add($"deficit={1 - dist / d:F4} {kind} near_tris={near} directions={normals.Count} res_valence={result.GetVtxEdgeCount(vid)}");
         }
         return lines;
+    }
+
+    // #2363: is a too-close spot left open by the offset pieces, or did the boolean and its repair lose a covered spot? One coordinate-free line
+    // per vertex (worst first, one per result component and nearest input triangle, at most 14). "out" is the point 1e-3 d outside the result
+    // at the vertex; "up h" the point h*d above the nearest input triangle. Each gives the winding numbers input/pieces/result:
+    // pieces 0 = no piece covers the point, pieces >= 1 with result 0 = covered, but missing in the result.
+    static List<string> CoverageDiagnostics(DMesh3 input, DMesh3 pieces, DMesh3 result, double d, double below, List<(Vector3d at, string why)> rejected)
+    {
+        var tree = new DMeshAABBTree3(input, autoBuild: true);
+        int[] comp = Components(result);
+        var pieceComp = Components(pieces);
+        var found = new List<(double dist, int vid, int tid, Vector3d near)>();
+        foreach (int vid in result.VertexIndices()) {
+            Vector3d p = result.GetVertex(vid);
+            int tid = tree.FindNearestTriangle(p, out double dsq);
+            if (Math.Sqrt(dsq) >= below * d) continue;
+            Triangle3d tri = new Triangle3d(); input.GetTriVertices(tid, ref tri.V0, ref tri.V1, ref tri.V2);
+            var dp = new DistPoint3Triangle3(p, tri).Compute();
+            found.Add((Math.Sqrt(dsq), vid, tid, dp.TriangleClosest));
+        }
+        found.Sort((a, b) => a.dist != b.dist ? a.dist.CompareTo(b.dist) : a.vid.CompareTo(b.vid));
+        var lines = new List<string> { $"vertices={found.Count} result_components={comp.Where(c => c >= 0).Distinct().Count()} input_wn_components={Components(input).Where(c => c >= 0).Distinct().Count()} rejected: {string.Join(" ", rejected.GroupBy(r => r.why).OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => g.Key + "x" + g.Count()))}" };
+        var seen = new HashSet<(int, int)>();
+        foreach (var (dist, vid, tid, near) in found) {
+            if (lines.Count >= 15) break;
+            int rc = -1; Vector3d vn = Vector3d.Zero;
+            foreach (int t in result.VtxTrianglesItr(vid)) { rc = comp[t]; vn += result.GetTriNormal(t); }
+            if (!seen.Add((rc, tid))) continue;
+            double vol = 0; int rtris = 0;
+            foreach (int t in result.TriangleIndices()) {
+                if (comp[t] != rc) continue;
+                Index3i f = result.GetTriangle(t); rtris++;
+                vol += (result.GetVertex(f.a) - near).Dot((result.GetVertex(f.b) - near).Cross(result.GetVertex(f.c) - near)) / 6;
+            }
+            Vector3d a = input.GetVertex(input.GetTriangle(tid).a), b = input.GetVertex(input.GetTriangle(tid).b), c = input.GetVertex(input.GetTriangle(tid).c);
+            Vector3d n = (b - a).Cross(c - a).Normalized;
+            double longest = Math.Max(a.Distance(b), Math.Max(b.Distance(c), c.Distance(a)));
+            double alt = (b - a).Cross(c - a).Length / longest;
+            string Wn(Vector3d q) => $"{Winding(input, q):F2}/{Winding(pieces, q):F2}/{Winding(result, q):F2}";
+            int hit = tree.FindNearestHitTriangle(new Ray3d(near + 1e-6 * d * n, n));
+            string wall = "none";
+            if (hit != DMesh3.InvalidID) { var rh = MeshQueries.TriangleIntersection(input, hit, new Ray3d(near + 1e-6 * d * n, n)); wall = (rh.RayParameter / d).ToString("F3"); }
+            var sb = new System.Text.StringBuilder();
+            sb.Append($"dist={dist / d:F4} comp_tris={rtris} comp_vol={vol / (d * d * d):G4} tri_long={longest / d:G4} tri_alt={alt / d:G4} next_wall={wall}");
+            if (vn.Normalize() > 0) sb.Append(" out " + Wn(result.GetVertex(vid) + 1e-3 * d * vn));
+            foreach (double h in new[] { 0.02, 0.25, 0.5, 0.75, 0.95 }) sb.Append($" up{h} " + Wn(near + h * d * n));
+            // open points around the vertex: outside the input and the result although closer than 0.9 d to the input; is any piece there?
+            int open = 0, uncovered = 0, unclear = 0;
+            Vector3d rv = result.GetVertex(vid);
+            foreach (int t in result.VtxTrianglesItr(vid))      // just outside the result faces at the vertex: a gap can be far thinner than any fixed ring of points
+                foreach (double w in new[] { 0.03, 0.1, 0.3 })
+                foreach (double eps in new[] { 1e-3, 1e-4, 1e-5 }) {
+                    Vector3d q = rv + w * (result.GetTriCentroid(t) - rv) + eps * d * result.GetTriNormal(t);
+                    if (Math.Abs(Winding(input, q)) > 0.01 || Math.Abs(Winding(result, q)) > 0.01) continue;
+                    tree.FindNearestTriangle(q, out double qsq);
+                    if (Math.Sqrt(qsq) >= 0.9 * d) continue;
+                    open++;
+                    double wp = Winding(pieces, q);
+                    if (Math.Abs(wp) < 0.01) uncovered++; else if (Math.Abs(wp - Math.Round(wp)) > 0.01) unclear++;
+                }
+            sb.Append($" open={open} uncovered={uncovered} unclear={unclear}");
+            Vector3d mid = (a + b + c) / 3;
+            sb.Append(" centroid_up0.5 " + Wn(mid + 0.5 * d * n));
+            sb.Append(" covering_pieces_up0.5=" + CoveringPieces(pieces, pieceComp, near + 0.5 * d * n));
+            foreach (var (at, why) in rejected.OrderBy(r => r.at.Distance(near)).Take(3)) sb.Append($" rejected {why} at {at.Distance(near) / d:F3}d");
+            lines.Add(sb.ToString());
+        }
+        return lines;
+    }
+
+    // connected component of every triangle (-1: no such triangle)
+    static int[] Components(DMesh3 m)
+    {
+        var comp = new int[m.MaxTriangleID]; Array.Fill(comp, -1);
+        int n = 0; var stack = new Stack<int>();
+        foreach (int s in m.TriangleIndices()) {
+            if (comp[s] >= 0) continue;
+            comp[s] = n; stack.Push(s);
+            while (stack.Count > 0) {
+                Index3i nb = m.GetTriNeighbourTris(stack.Pop());
+                for (int j = 0; j < 3; ++j) if (nb[j] >= 0 && comp[nb[j]] < 0) { comp[nb[j]] = n; stack.Push(nb[j]); }
+            }
+            n++;
+        }
+        return comp;
+    }
+
+    static double SolidAngle(DMesh3 m, int t, Vector3d q)
+    {
+        Index3i f = m.GetTriangle(t);
+        Vector3d a = m.GetVertex(f.a) - q, b = m.GetVertex(f.b) - q, c = m.GetVertex(f.c) - q;
+        double la = a.Length, lb = b.Length, lc = c.Length;
+        return 2 * Math.Atan2(a.Dot(b.Cross(c)), la * lb * lc + a.Dot(b) * lc + b.Dot(c) * la + c.Dot(a) * lb) / (4 * Math.PI);
+    }
+
+    static double Winding(DMesh3 m, Vector3d q)
+    {
+        double w = 0;
+        foreach (int t in m.TriangleIndices()) w += SolidAngle(m, t, q);
+        return w;
+    }
+
+    static int CoveringPieces(DMesh3 m, int[] comp, Vector3d q)
+    {
+        var w = new Dictionary<int, double>();
+        foreach (int t in m.TriangleIndices()) { w.TryGetValue(comp[t], out double x); w[comp[t]] = x + SolidAngle(m, t, q); }
+        return w.Values.Count(x => x > 0.5);
     }
 
     static string EdgeAngle(DMesh3 m, int tid, int localEdge)

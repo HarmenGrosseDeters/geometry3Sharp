@@ -10,6 +10,12 @@ namespace geometry3Sharp.Tests
         /// <summary> sets <c>VerifyHook</c>: called with the boolean's result, the input and the distance (work frame) just before the result distances are verified </summary>
         public static void SetVerifyHook(MeshMiteredOffset op, Action<DMesh3, DMesh3, double> hook) { op.VerifyHook = hook; }
 
+        /// <summary> sets <c>PiecesStageHook</c>: called with the work mesh and the combined offset pieces just before the exact boolean runs </summary>
+        public static void SetPiecesHook(MeshMiteredOffset op, Action<DMesh3, DMesh3> hook) { op.PiecesStageHook = hook; }
+
+        /// <summary> starts a new list of rejected offset pieces (process-wide) and returns it </summary>
+        public static System.Collections.Generic.List<(Vector3d at, string why)> LogRejectedPieces() { return MeshMiteredOffset.DiagRejected = new System.Collections.Generic.List<(Vector3d at, string why)>(); }
+
         /// <summary> sets <c>CanonicalInputOrderEnabled</c> (#2764): the work mesh is renumbered by coordinates before anything is built </summary>
         public static void SetCanonicalInputOrder(MeshMiteredOffset op, bool enabled) { op.CanonicalInputOrderEnabled = enabled; }
 

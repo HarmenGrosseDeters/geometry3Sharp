@@ -265,6 +265,8 @@ namespace gs
         internal Action<PatchStageInfo> PatchStageHook;
         /// <summary> Diagnostic hook (#2764, default null): the work mesh and the combined offset pieces just before the exact boolean runs. </summary>
         internal Action<DMesh3, DMesh3> PiecesStageHook;
+        // #2363 diagnostic branch only: the wedges (edge midpoint) and corners (vertex) that were not emitted, with the source line of the rejection
+        internal static List<(Vector3d at, string why)> DiagRejected;
         internal sealed class PatchStageInfo
         {
             internal Vector3d[] Verts; internal List<Index3i> Tris; internal bool[] Valid; internal int[] PatchId; internal Vector3d[] Normal;
@@ -3584,12 +3586,12 @@ namespace gs
             } else {
                 // Exact or near-180-degree razor fold (n1 ~ -n2): emit orthogonal bevel cap at MiterLimit * d.
                 if (!safe_normalize(pb - pa, out Vector3d edgeUnit, out _))
-                    return false;
+                    { DiagRejected?.Add((0.5 * (pa + pb), "wedge@3587")); return false; }
                 // (the same normal whichever of the two the caller lists first, #2051: two collinear wedges share their cap at the vertex between them)
                 Vector3d outDir = (n2.x < n1.x || (n2.x == n1.x && (n2.y < n1.y || (n2.y == n1.y && n2.z < n1.z))) ? n2 : n1).Cross(edgeUnit);
                 double oLen = outDir.Length;
                 if (!(oLen > 1e-12))
-                    return false;
+                    { DiagRejected?.Add((0.5 * (pa + pb), "wedge@3592")); return false; }
                 Vector3d u = outDir / oLen;
                 if (u.Dot(pc0 - pa) > 0)
                     u = -u;
@@ -3607,11 +3609,11 @@ namespace gs
             Vector3d a0 = pa + profile[0], b0 = pb + profile[0];
             int firstSign = ExactPredicates.Orient3d(a0, pa + profile[1], pa + profile[2], b0);
             if (firstSign == 0 || ExactPredicates.Orient3d(b0, pb + profile[2], pb + profile[1], a0) != firstSign)
-                return false;
+                { DiagRejected?.Add((0.5 * (pa + pb), "wedge@3610")); return false; }
             for (int i = 2; i < k - 1; ++i) {
                 if (ExactPredicates.Orient3d(a0, pa + profile[i], pa + profile[i + 1], b0) != firstSign
                     || ExactPredicates.Orient3d(b0, pb + profile[i + 1], pb + profile[i], a0) != firstSign)
-                    return false;
+                    { DiagRejected?.Add((0.5 * (pa + pb), "wedge@3614")); return false; }
             }
             if (firstSign < 0) {
                 Vector3d tmpP = pa; pa = pb; pb = tmpP;
@@ -3666,7 +3668,7 @@ namespace gs
                 if (book.Collecting) {
                     // (first pass: the wedge is only planned, its cap polygons and clip planes are booked and it counts as not emitted)
                     book.Add(bookKey, new WedgeClipPlan { IdA = idA, IdB = idB, PtsA = ptsA, PtsB = ptsB, Eps = clipEps, Own = clipPlanes });
-                    return false;
+                    { DiagRejected?.Add((0.5 * (pa + pb), "wedge@3669")); return false; }
                 }
                 clipPlanes = book.Merge(bookKey, clipPlanes);
             }
@@ -3692,7 +3694,7 @@ namespace gs
                         outTriKinds: null, dropOctree: dropOctree, droppedByOctree: out droppedByOctree);
                 }
                 if (ReferenceEquals(clipPlanes, ownPlanes))
-                    return false;
+                    { DiagRejected?.Add((0.5 * (pa + pb), "wedge@3695")); return false; }
                 // (planes inherited from a wedge that shares a cap must not remove this wedge: it goes on with its own planes, or none, as before #2579)
                 clipPlanes = ownPlanes;
             }
@@ -4023,7 +4025,7 @@ namespace gs
                 }
             }
             if (normals.Count < 3)
-                return false;
+                { DiagRejected?.Add((workVerts[v], "corner@4026")); return false; }
 
             // Collect incident edge directions first so they can also supply a strict supporting axis for acute corners.
             // Stryker disable once Arithmetic: initial capacity only
@@ -4142,7 +4144,7 @@ namespace gs
             for (int i = 0; i < planes.Count; ++i) {
                 absFace = i;
                 if (!clip_corner(planes[i].n, planes[i].rhs, clipEps, outerKind))
-                    return false;
+                    { DiagRejected?.Add((workVerts[v], "corner@4145")); return false; }
             }
             absFace = -1;
             if (hasBackStop) {
@@ -4150,12 +4152,12 @@ namespace gs
                 for (int i = 0; i < edgePlanes.Count; ++i)
                     backStopRhs = Math.Min(backStopRhs, 0.25 * edgePlanes[i].maxLenNorm);
                 if (!clip_corner(-nAvg, backStopRhs, clipEps, slabKind))
-                    return false;
+                    { DiagRejected?.Add((workVerts[v], "corner@4153")); return false; }
             }
             if (rimPlanes != null) {
                 for (int i = 0; i < rimPlanes.Count; ++i) {
                     if (!clip_corner(rimPlanes[i], 0.0, clipEps, outerKind))
-                        return false;
+                        { DiagRejected?.Add((workVerts[v], "corner@4158")); return false; }
                 }
             }
 
@@ -4181,7 +4183,7 @@ namespace gs
                 }
                 if (exceedsAlongAxis) {
                     if (!clip_corner(nAvg, miterLimit, clipEps, outerKind))
-                        return false;
+                        { DiagRejected?.Add((workVerts[v], "corner@4184")); return false; }
                     add_unique_plane_norm(planes, nAvg, miterLimit);
                     appliedBevelCap = true;
                     preUsed = poly.CollectUsedVertexIndices();
@@ -4202,7 +4204,7 @@ namespace gs
                     if (clipDirs.Count > 0) {
                         for (int i = 0; i < clipDirs.Count; ++i) {
                             if (!clip_corner(clipDirs[i], miterLimit, clipEps, outerKind))
-                                return false;
+                                { DiagRejected?.Add((workVerts[v], "corner@4205")); return false; }
                             add_unique_plane_norm(planes, clipDirs[i], miterLimit);
                         }
                         appliedBevelCap = true;
@@ -4233,13 +4235,13 @@ namespace gs
             // 4. Clip by incident edge half-spaces.
             for (int i = 0; i < edgePlanes.Count; ++i) {
                 if (!clip_corner(edgePlanes[i].dir, edgePlanes[i].rhs, clipEps, slabKind))
-                    return false;
+                    { DiagRejected?.Add((workVerts[v], "corner@4236")); return false; }
             }
 
             // 5. Reject unbounded saddle corners (any surviving vertex reaching the artificial box boundary).
             var used = poly.CollectUsedVertexIndices();
             if (used.Count < 4)
-                return false;
+                { DiagRejected?.Add((workVerts[v], "corner@4242")); return false; }
             if (reaches_box(poly, used, boundLimit)) {
                 // (#2363) Two kinds of vertex let the polyhedron grow to the box:
                 //   - the face normals of the umbrella lie nearly on one great circle (a vertex of a finely faceted cylinder, or of a crease that bends slightly), or a shifted
@@ -4250,19 +4252,19 @@ namespace gs
                 // where the offset ends. Smaller overlap margins also shorten the tip, but a margin below the rounding noise of the patch planes leaves gaps (0.6 to 0.98 d in a sweep).
                 for (int i = 0; i < rawEdgePlanes.Count; ++i) {
                     if (!clip_corner(rawEdgePlanes[i].dir, rawEdgePlanes[i].rhs, clipEps, slabKind))
-                        return false;
+                        { DiagRejected?.Add((workVerts[v], "corner@4253")); return false; }
                 }
                 used = poly.CollectUsedVertexIndices();
                 if (max_reach(poly, used) > miterLimit * (1.0 + 1e-5)) {
                     for (int i = 0; i < umbrella.Count; ++i) {
                         if (ridge_plane_across(v, tris[umbrella[i]], umbrella[i], edgeInc, workVerts, faceNormals, side, d, out Vector3d n, out double rhs)
                             && !clip_corner(n, rhs, clipEps, outerKind))
-                            return false;
+                            { DiagRejected?.Add((workVerts[v], "corner@4260")); return false; }
                     }
                     used = poly.CollectUsedVertexIndices();
                 }
                 if (used.Count < 4 || reaches_box(poly, used, boundLimit))
-                    return false;
+                    { DiagRejected?.Add((workVerts[v], "corner@4265")); return false; }
                 cutBackCorners++;
             }
 
@@ -4279,7 +4281,7 @@ namespace gs
                 }
                 for (int i = 0; i < clipDirs.Count; ++i) {
                     if (!clip_corner(clipDirs[i], miterLimit, clipEps, outerKind))
-                        return false;
+                        { DiagRejected?.Add((workVerts[v], "corner@4282")); return false; }
                 }
             }
 
