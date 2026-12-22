@@ -1688,16 +1688,24 @@ namespace LigniteDesktop
                     if (a == 0) { ++zero; Index3i f = before.GetTriangle(t); if (onSeam(before.GetVertex(f.a)) && onSeam(before.GetVertex(f.b)) && onSeam(before.GetVertex(f.c))) ++zeroSeam; }
                     else if (a < minArea) minArea = a;
                 }
-                // which triangles still intersect (exact test on the repaired mesh, so touches it counts are in the number too): how many pairs have a triangle of
-                // zero area in doubles, or one with all three corners on the seam
+                // which triangles still intersect (exact test on the repaired mesh, so touches it counts are in the number too; a degenerate triangle is in no pair):
+                // how many pairs have one with all three corners on the seam, and how many degenerate triangles share a vertex with a triangle of a pair
                 var left = MeshRepairMetrics.SelfIntersectionPairs(res);
-                int pairsZero = 0, pairsSeam = 0;
+                int pairsSeam = 0, degenerate3 = 0, degenerateAtPair = 0;
+                var pairVertices = new HashSet<int>();
                 bool AllSeam(int t) { Index3i f = res.GetTriangle(t); return onSeam(res.GetVertex(f.a)) && onSeam(res.GetVertex(f.b)) && onSeam(res.GetVertex(f.c)); }
                 foreach (Index2i pair in left) {
-                    if (res.GetTriArea(pair.a) == 0 || res.GetTriArea(pair.b) == 0) ++pairsZero;
+                    foreach (int t in new[] { pair.a, pair.b }) { Index3i f = res.GetTriangle(t); pairVertices.Add(f.a); pairVertices.Add(f.b); pairVertices.Add(f.c); }
                     if (AllSeam(pair.a) || AllSeam(pair.b)) ++pairsSeam;
                 }
-                Console.WriteLine($"crossing left pairs: {left.Count} intersecting, {pairsZero} with a zero-area triangle, {pairsSeam} with an all-seam triangle");
+                foreach (int t in res.TriangleIndices()) {
+                    Index3i f = res.GetTriangle(t);
+                    var T = new Triangle3d(res.GetVertex(f.a), res.GetVertex(f.b), res.GetVertex(f.c));
+                    if (ExactTriangleIntersection.IsDegenerate(ref T) == false) continue;
+                    ++degenerate3;
+                    if (pairVertices.Contains(f.a) || pairVertices.Contains(f.b) || pairVertices.Contains(f.c)) ++degenerateAtPair;
+                }
+                Console.WriteLine($"crossing left pairs: {left.Count} intersecting, {pairsSeam} with an all-seam triangle; {degenerate3} degenerate triangles left, {degenerateAtPair} of them at a vertex of such a pair");
                 Console.WriteLine($"crossing left at {at.x:R} {at.y:R} {at.z:R} drift {repair.MaxDrift:G3}; input {before.TriangleCount} triangles, {zero} with exactly zero area ({zeroSeam} of them with all 3 corners on the seam), {seamVerts} seam vertices, smallest nonzero area {minArea:G3}; initial {repair.InitialIntersections}, remaining {repair.RemainingIntersections}, stage-1 kept {keep}, degenerate options {degenerate}");
             }
             // (stage 2 has no fold test of its own, stage 1 accepts at most foldBefore + the tolerance: the same limit for the result of either stage; #2904, 21 of 137
