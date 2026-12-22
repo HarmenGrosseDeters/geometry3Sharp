@@ -23,6 +23,7 @@ namespace gs
         {
             public int[] Triangles;
             public int Sign;                // 0: not known, the part is too thin or too open for a decided point
+            public bool Uncertain;          // Sign -1, but the others are solid at less than 90 % of its points if the negative ones count: it may as well be a body in a cavity
             public bool RunsBothWays;       // its winding number has the other sign than Sign somewhere
             public DMeshAABBTree3 Tree;
             public AxisAlignedBox3d Box;
@@ -78,7 +79,7 @@ namespace gs
             gParallel.ForEach(Interval1i.Range(parts.Count), (k) => {
                 Part part = parts[k];
                 var rnd = new Random(1 + 7919 * k);
-                int within = 0, apart = 0, positive = 0, negative = 0;
+                int within = 0, apart = 0, certain = 0, positive = 0, negative = 0;
                 for (int i = 0; i < Tries && positive + negative < Points; ++i) {
                     var p = part.Box.Min + new Vector3d(rnd.NextDouble() * part.Box.Width, rnd.NextDouble() * part.Box.Height, rnd.NextDouble() * part.Box.Depth);
                     double w = part.Tree.FastWindingNumber(p);
@@ -87,6 +88,7 @@ namespace gs
                     if (w > 0) ++positive; else ++negative;
                     // the others without those that are negative here: another cavity does not take away the solid that this one lies in
                     double others = tree.FastWindingNumber(p) - w;
+                    if (others >= Inside) ++certain;
                     foreach (Part o in parts)
                         if (o != part && o.Box.Contains(p)) {
                             double v = o.Tree.FastWindingNumber(p);
@@ -99,6 +101,7 @@ namespace gs
                 if (positive + negative < MinPoints)
                     return;
                 part.Sign = within > apart && negative > 0 ? -1 : 1;
+                part.Uncertain = part.Sign < 0 && positive > 0 && certain < 0.9 * (positive + negative);
                 part.RunsBothWays = part.Sign > 0 ? negative > 0 : positive > 0;
             });
             return parts;

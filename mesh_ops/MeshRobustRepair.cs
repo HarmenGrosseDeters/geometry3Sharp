@@ -3640,11 +3640,14 @@ namespace gs
             return false;
         }
 
-        // the parts of m that do not cross themselves as one mesh, then each of the others, with its sign (MeshRobustRepairPartSigns)
+        // the parts of m that do not cross themselves as one mesh, then each of the others, with its sign (MeshRobustRepairPartSigns); null if a sign is not certain
         static List<DMesh3> split_crossing_parts(DMesh3 m, List<Index2i> pairs, out List<int> sign)
         {
             var tree = new DMeshAABBTree3(m, true);
             List<MeshRobustRepairPartSigns.Part> parts = MeshRobustRepairPartSigns.Judge(m, tree);
+            sign = new List<int>();
+            if (parts.Any(p => p.Uncertain))
+                return null;
             var partOf = new Dictionary<int, int>();
             for (int k = 0; k < parts.Count; ++k)
                 foreach (int t in parts[k].Triangles)
@@ -3655,7 +3658,6 @@ namespace gs
                     crossing.Add(a);
             var rest = new DMesh3(m);
             var meshes = new List<DMesh3> { rest };
-            sign = new List<int>();
             foreach (int k in crossing) {
                 meshes.Add(new DSubmesh3(m, parts[k].Triangles).SubMesh);
                 sign.Add(parts[k].Sign);
@@ -3730,6 +3732,10 @@ namespace gs
                 if (nonzero && round == 0) {
                     // (each part that crosses itself is a mesh of its own, so that the rule sees its winding number)
                     List<DMesh3> meshes = split_crossing_parts(m, gatePairs, out List<int> sign);
+                    if (meshes == null) {
+                        ExactResolveReason = "a part that crosses itself may be a cavity or a body";
+                        return null;
+                    }
                     resolve.Meshes = meshes;
                     resolve.PrecomputedSelfPairs = null;
                     resolve.WindingPredicate = (w) => {

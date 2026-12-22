@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using g3;
 using gs;
 using Xunit;
@@ -718,7 +719,38 @@ namespace geometry3Sharp.Tests
                 AssertClean(r);
                 double empty = 2 - 0.2 * 1 * 0.9 + 2 * LobeVolume();
                 Assert.InRange((Invariance.Volume(r.Mesh) - 24.0 * 24 * 24 + empty) / LobeVolume() / 2.44, 0.9, 1.05);
+                // (where the two cavities overlap)
+                Assert.InRange(Math.Abs(new DMeshAABBTree3(r.Mesh, true).WindingNumber(new Vector3d(14.4, -5, 0.05))), 0, 0.1);
             }
+        }
+
+        [Fact]
+        public void APartThatCrossesItselfInACavity_IsNotLost()
+        {
+            // by its place it lies in the solid once the cavity around it is left out: a sign -1 took it for a cavity, and both lobes were lost with a volume IoU of 1
+            DMesh3 eight = Sheet(Sections, 2, (s) => { Vector2d p = Eight(s); return new Vector2d(p.x > 0 ? 1.5 * p.x : p.x, p.y); }, 3);
+            DMesh3 input = Joined(Bar(0, 1.5, 0, 6, 6, 6, false), Bar(0, 1.5, 0, 4, 4, 4, true), eight);
+            var r = new MeshRobustRepair(input) { ResolveOpenInputs = true, PassThroughCleanParts = false, SolidifyResolution = 48 };
+            Assert.True(r.Apply(), r.ResultReason);
+            AssertClean(r);
+            var tree = new DMeshAABBTree3(r.Mesh, true);
+            Assert.True(Math.Abs(tree.WindingNumber(new Vector3d(-1.3, 1.5, 0.05))) > 0.5 || Math.Abs(tree.WindingNumber(new Vector3d(2, 1.5, 0.05))) > 0.5, "both lobes are lost");
+        }
+
+        [Fact]
+        public void APartThatCrossesItselfAndSticksOutOfABody_IsRefused()
+        {
+            // most of it lies in the body: with the sign -1 the body was hollow there
+            DMesh3 eight = Sheet(Sections, 2, (s) => { Vector2d p = Eight(s); return new Vector2d(p.x > 0 ? 1.5 * p.x : p.x, p.y); }, 3);
+            DMesh3 input = Joined(Bar(-3, 1.5, 0, 5, 5, 5, false), eight);
+            var r = new MeshRobustRepair(new DMesh3(input)) { ResolveOpenInputs = true, PassThroughCleanParts = false, SolidifyResolution = 48 };
+            var off = new MeshRobustRepair(new DMesh3(input)) { PassThroughCleanParts = false, SolidifyResolution = 48 };
+            Assert.True(r.Apply(), r.ResultReason);
+            Assert.True(off.Apply(), off.ResultReason);
+            // (refused: the result without the option)
+            Assert.False(r.ResolvedOpenInput);
+            Assert.Equal("", Invariance.Difference(off.Mesh, r.Mesh));
+            Assert.True(new DMeshAABBTree3(r.Mesh, true).WindingNumber(new Vector3d(-1.3, 1.5, 0.05)) > 0.5);
         }
 
         [Fact]
