@@ -37,10 +37,14 @@ namespace gs
         internal const int VolumeSamples = 4000;
         /// <summary>
         /// the share of the input's volume (winding number at least 1/2) that no tet covers: a wrap that goes through an opening leaves a thin shell of the part behind it.
-        /// Sampled in the boxes of the open parts; 0 for a closed input whose tets have no less than its signed volume (a wrap cannot enter it). NaN if not measured
+        /// Sampled in the boxes of the open parts; 0 for a closed input whose tets have no less than its signed volume (a wrap cannot enter it). NaN if not measured, or if parts that fill very little of their boxes could hide more than 1 % of the solid
         /// </summary>
         public double MissingVolume { get; private set; } = double.NaN;
-        internal const int MissingSamples = 100000, MissingInside = 4000;
+        internal const int MissingSamples = 100000, MissingInside = 4000, MissingLeast = 100, MissingBoxes = 1000;
+        internal const double MissingUnseen = 0.01;
+        // do faces of the input cross or touch (looked for at most once; a finer try takes the answer over)
+        internal bool? InputCrosses;
+        bool crosses(DMesh3 input) { return (InputCrosses = InputCrosses ?? MeshRepairMetrics.HasSelfIntersections(input)).Value; }
         // the input's volume by the samples; NaN for an input that is closed
         internal double SampledInputVolume = double.NaN;
         /// <summary>
@@ -111,12 +115,12 @@ namespace gs
             double within = VolumeInside(result, ExcessVolume), drift = Math.Abs(VolumeDrift);
             bool closed = input.IsClosed();
             // (a wrap covers a closed input, so there the samples are needed only for other tets, or where a part crosses itself: the signed volume is above the solid)
-            double gone = closed && !(VolumeDrift < -0.015) ? 0 : missing_volume(boundary, input, parts);
+            double gone = closed && !(VolumeDrift < -0.015) ? 0 : missing_volume(boundary, input, parts, within);
             MissingVolume = gone > 0 ? gone / (within + gone) : gone;
             VolumeError = ExcessVolume * (1 - MissingVolume) + MissingVolume;
             SampledInputVolume = closed ? double.NaN : within + gone;
-            // the signed volume is exact where it is the volume of the solid; a part that crosses itself counts some of it twice or as negative, and then the samples do not agree
-            if (parts.Count == 1 && Math.Abs(drift - VolumeError) <= 0.015 + 0.1 * VolumeError) VolumeError = drift;
+            // the signed volume is exact where it is the volume of the solid; a part that crosses itself counts some of it twice or as negative
+            if (parts.Count == 1 && !double.IsNaN(drift) && !crosses(input)) VolumeError = drift;
             if (input.TriangleCount == 0 || boundary.TriangleCount == 0) return;
             SurfaceDistance = Math.Max(MaxBoundaryVertexToInput, exposed_distance(input, boundary));
             Topology = compare_topology(input, parts, boundary);
@@ -154,7 +158,7 @@ namespace gs
         }
 
         const int MaxParts = 64;
-        static TopologyResult compare_topology(DMesh3 input, MeshConnectedComponents parts, DMesh3 boundary)
+        TopologyResult compare_topology(DMesh3 input, MeshConnectedComponents parts, DMesh3 boundary)
         {
             if (parts.Count > MaxParts || !input.IsClosed() || MeshRepairMetrics.InconsistentlyOrientedEdges(input) != 0) return TopologyResult.NotComparable;
             foreach (int v in input.VertexIndices()) if (input.GetVtxTriangleCount(v) > 0 && input.IsBowtieVertex(v)) return TopologyResult.NotComparable;
@@ -165,7 +169,7 @@ namespace gs
             for (int i = 0; i < parts.Count; ++i) { part[i] = euler_number(input, parts[i].Indices); euler += part[i]; }
             if (parts.Count == result.Count && euler == got) return TopologyResult.Same;
             // different counts: right for a solid whose shells cross or lie in each other, so only then these are looked at
-            if (MeshRepairMetrics.HasSelfIntersections(input)) return TopologyResult.NotComparable;
+            if (crosses(input)) return TopologyResult.NotComparable;
             euler = 0;
             var trees = new DMeshAABBTree3[parts.Count];
             for (int i = 0; i < parts.Count; ++i) trees[i] = new DMeshAABBTree3(new DSubmesh3(input, parts[i].Indices).SubMesh, autoBuild: true);
@@ -226,31 +230,39 @@ namespace gs
         }
         static double fraction(double x) { return x - Math.Floor(x); }
 
-        // low-discrepancy points in the box of every open part (one box for more than 16 parts), each until enough of them are in the solid; boxes that overlap count once
-        static double missing_volume(DMesh3 boundary, DMesh3 input, MeshConnectedComponents parts)
+        // low-discrepancy points in the boxes of the open parts, as many as their share of the volume; boxes that overlap count once. NaN = the points cannot tell: with no missing
+        // point found in a box the missing volume there is, with 95 % certainty, below that of three points, and that is more than MissingUnseen of the solid (parts that fill
+        // very little of their boxes)
+        static double missing_volume(DMesh3 boundary, DMesh3 input, MeshConnectedComponents parts, double within)
         {
             if (boundary.TriangleCount == 0 || input.TriangleCount == 0) return double.NaN;
             var boxes = new List<AxisAlignedBox3d>(); bool all = input.IsClosed();
             foreach (MeshConnectedComponents.Component part in parts) {
                 bool open = all; AxisAlignedBox3d b = AxisAlignedBox3d.Empty;
                 foreach (int t in part.Indices) { Index3i n = input.GetTriNeighbourTris(t); open |= n.a < 0 || n.b < 0 || n.c < 0; b.Contain(input.GetTriBounds(t)); }
-                if (open) boxes.Add(b);
+                if (open && b.Volume > 0) boxes.Add(b);
             }
-            if (boxes.Count > 16) boxes = new List<AxisAlignedBox3d> { input.GetBounds() };
+            // the largest boxes first; those beyond the limit are not sampled and count as unseen with their whole volume
+            var order = new List<int>(); for (int k = 0; k < boxes.Count; ++k) order.Add(k);
+            order.Sort((x, y) => boxes[x].Volume != boxes[y].Volume ? boxes[y].Volume.CompareTo(boxes[x].Volume) : x.CompareTo(y));
             var tree = new DMeshAABBTree3(input, autoBuild: true); var tets = new DMeshAABBTree3(boundary, autoBuild: true);
-            double missing = 0;
-            for (int k = 0; k < boxes.Count; ++k) {
-                AxisAlignedBox3d b = boxes[k]; int inside = 0, gone = 0, n = 0;
-                if (!(b.Volume > 0)) continue;
-                for (; n < MissingSamples / boxes.Count && inside < MissingInside; ++n) {
+            double missing = 0, unseen = 0, step = 0, sum = 0; int count = Math.Min(boxes.Count, MissingBoxes);
+            for (int k = 0; k < order.Count; ++k) if (k < count) sum += boxes[order[k]].Volume; else unseen += boxes[order[k]].Volume;
+            var over = new List<AxisAlignedBox3d>();
+            for (int k = 0; k < count; ++k) {
+                AxisAlignedBox3d b = boxes[order[k]]; int inside = 0, gone = 0, n = 0, seen = 0, most = Math.Max(MissingLeast, (int)(MissingSamples * (b.Volume / sum)));
+                over.Clear(); for (int j = 0; j < k; ++j) if (boxes[order[j]].Intersects(b)) over.Add(boxes[order[j]]);
+                for (; n < most && inside < MissingInside; ++n) {
                     var p = new Vector3d(b.Min.x + b.Width * fraction(0.5 + 0.8191725133961645 * n), b.Min.y + b.Height * fraction(0.5 + 0.6710436067037893 * n), b.Min.z + b.Depth * fraction(0.5 + 0.5497004779019703 * n));
-                    bool before = false; for (int j = 0; j < k && !before; ++j) before = boxes[j].Contains(p);
-                    if (before || Math.Abs(tree.FastWindingNumber(p)) < 0.5) continue;
+                    bool before = false; for (int j = 0; j < over.Count && !before; ++j) before = over[j].Contains(p);
+                    if (before) continue;
+                    ++seen; if (Math.Abs(tree.FastWindingNumber(p)) < 0.5) continue;
                     ++inside; if (Math.Abs(tets.FastWindingNumber(p)) < 0.5) ++gone;
                 }
                 missing += b.Volume * gone / n;
+                if (gone == 0 && seen > 0) step = Math.Max(step, b.Volume / n);
             }
-            return missing;
+            return unseen + 3 * step > MissingUnseen * (within + missing) ? double.NaN : missing;
         }
 
         // the largest distance of a vertex of a triangle of from to the surface of to
