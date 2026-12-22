@@ -93,11 +93,17 @@ namespace geometry3Sharp.Tests
                 for (int i = 0; i < perCall.Length; ++i)
                     if (perCall[i] != 0 && ++allocatingCalls <= 20)
                         allocating.Append("run ").Append(attempts).Append(" call ").Append(i).Append(": ").Append(perCall[i]).Append(", ");
+                long outside = allocated;      // what a run allocated outside its calls counts as one more allocating call
+                foreach (long b in perCall) outside -= b;
+                if (outside != 0 && ++allocatingCalls <= 20)
+                    allocating.Append("run ").Append(attempts).Append(" outside the calls: ").Append(outside).Append(", ");
             }
-#if !NET
-            allocatingCalls = 0;        // .NET Framework: the counter moves in allocation quanta, which a call can hit in any run
+#if NET
+            bool more = allocatingCalls > 1;
+#else
+            bool more = false;        // .NET Framework: the counter moves in allocation quanta, which a call can hit in any run
 #endif
-            if (least != 0 || allocatingCalls > 1) {
+            if (least != 0 || more) {
                 var sb = new System.Text.StringBuilder();
                 sb.Append($"calls that allocated: {allocatingCalls}; bytes per run (thread {Environment.CurrentManagedThreadId}): ")
                   .Append(string.Join(", ", bytesPerRun.Take(attempts))).Append(" bytes; GC counts gen0/gen2 +")
