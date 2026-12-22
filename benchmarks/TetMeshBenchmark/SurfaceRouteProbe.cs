@@ -191,7 +191,7 @@ static class SurfaceRouteProbe
     }
 
     // vertices equal bit for bit become one (the raw STL soup)
-    static DMesh3 Weld(DMesh3 m)
+    internal static DMesh3 Weld(DMesh3 m)
     {
         var result = new DMesh3();
         var ids = new Dictionary<(double, double, double), int>();
