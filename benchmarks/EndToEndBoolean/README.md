@@ -40,30 +40,47 @@ validity check is the library's own.
 
 ## Results 2026-12-22 (#1786)
 
-Runs 50926218153 (pairs 0 to 119, all paths), 50933438804 and 50934148126 (pairs 0 to 239, own paths). A pair is right when all 9 operations are.
+Counted with the judge above. The first counts of the day used an older judge that could call small wrong solids and unjudged pairs right; the rows were judged again (truth run 50990945833, comments 7939901409 and 7940226556 on #1786).
+A pair is right when all its operations are. "Not flagged" leaves out the pairs with a result that the path itself calls not clean although neither judge finds a defect.
 
-| Path | Pairs 0 to 119 | Both files clean (45) | A defective file (75) | Pairs with a silent error |
+**3D-print files** (Thingi10K, three poses, 9 operations; runs 50933438804 and 50934148126, 9 multi-part pairs from 50941272613; pairs 240 to 359 from run 50967854445):
+
+| Path | Pairs 0 to 239 (238 judged) | Not flagged | At 0.5 % / 0.2 % | A defective file (162) | Pairs with a silent error | Pairs 240 to 359 (117 judged) |
+|---|---|---|---|---|---|---|
+| `pipeline`, then `repair` | **235 (98.7 %)** | 232 | 232 / 231 | 159 | 3 | 113 |
+| repair on refusal (PR #3268, one call) | not run | | | | | **113 (97 %)** |
+| `repair` | 228 (96 %) | 224 | 225 / 224 | 152 | 5 | 111 |
+| `pipeline` | 193 (81 %) | 193 | 193 / 193 | 117 | 0 | 87 |
+
+The order "pipeline, then repair" was found on pairs 0 to 119 (117 of 118) and registered before pairs 120 to 239, where it gives 118 of 120. All paths, on 116 of the pairs 0 to 119 (the 4 multi-part pairs were not repeated with the black boxes; 114 judged):
+
+| Path | Right | Both files clean (45) | A defective file (69) | Pairs with a silent error |
 |---|---|---|---|---|
-| `repair` | 114 (95 %) | 45 | 69 | 4 |
-| `pipeline_repair` | 101 (84 %) | 45 | 56 | 3 |
-| `pipeline` | 100 (83 %) | 45 | 55 | 0 |
-| `exact` | 98 (82 %) | 44 | 54 | 2 |
-| `repair_manifold` | 99 (82 %) | 43 | 56 | 20 |
-| `manifold` | 51 (42 %) | 43 | 8 | 44 |
-| `meshfix_manifold` | 50 (42 %) | 30 | 20 | 67 |
+| `repair` | 110 | 45 | 65 | 3 |
+| `pipeline_repair` | 98 | 45 | 53 | 3 |
+| `pipeline` | 98 | 45 | 53 | 0 |
+| `repair_manifold` | 96 | 43 | 53 | 18 |
+| `exact` | 95 | 44 | 51 | 2 |
+| `manifold` | 51 | 43 | 8 | 41 |
+| `meshfix_manifold` | 47 | 30 | 17 | 64 |
 
-Counted from the rows, not a path of the library: `pipeline`, and where it refuses `repair`. That order was found on pairs 0 to 119 (118 of 120) and
-registered before pairs 120 to 239, where it gives 119 of 120 (`repair` alone 116, `pipeline` alone 93).
-Of the 237 pairs, 3 (72, 225, 228) contain a result that `ExactMeshBoolean` flags as not clean although neither judge finds a defect; without them it is 234 = 98 %.
 Manifold documents that its input must not intersect itself, and MeshFix keeps one part of a model by design.
 
-**Web models** (100 Objaverse pairs, pose `random`; the judge can decide in 55): `pipeline` 6 right, `repair` 38, both in the order above 39 = 71 %, with 24 of
-165 operations silently wrong. Most of these files are many thin open parts; `Solidify` loses walls thinner than its grid.
-A second sample (pairs 100 to 199, 50 judgeable) gives the same picture: `pipeline` 8, `repair` 36, in the order above 37 = 74 %. Both samples: 76 of 105 = 72 %, or 73 = 70 %
-without the pairs flagged as not clean (9, 112, 145).
+**Web models** (Objaverse, pose `random`, 3 operations):
 
-**The repair's own measure** (`ResultVolumeIoU`, in the rows as `iou_A` / `iou_B`) is below 0.99 for 13 of the 14 web pairs with a silent error and for both real
-defects of the Thingi10K pairs (68655, 148764). It is also below 0.99 for 5 of 232 right Thingi10K pairs and 8 of 38 right web pairs. One wrong model (745208a7) has 1.0.
+| Path | Pairs 0 to 99 (55 judged) | Pairs 100 to 199 (49 judged) |
+|---|---|---|
+| `pipeline`, then `repair` | 38 | 34 |
+| repair on refusal (PR #3268) | 34 | 32 |
+| `repair` | 37 | 33 |
+| `pipeline` | 6 | 7 |
 
-**Scanned objects** (60 pairs of Google Scanned Objects, pose `random`, run 50958467673): `pipeline` and `repair` 60 of 60 right, no silent error. These scans are closed
+Both samples, "pipeline, then repair": 72 of 104 = 69 % (69 not flagged, 66 at 0.5 %, 63 at 0.2 %). After `repair`, 61 of 312 operations are silently wrong. Most of these files are many thin open parts; `Solidify` loses walls thinner than its grid.
+
+**The repair's own measure** (`ResultVolumeIoU`, in the rows as `iou_A` / `iou_B`) is below 0.99 for 26 of the 30 web pairs with a silent error and for 13 of 70 right ones; on the 3D-print pairs (pose `random`) for 2 of 3 and for 5 of 232. It misses web pairs 48, 94, 161 and 172 and
+3D-print pair 171; 94 and 171 are judge errors by ray parity. One wrong model (745208a7) has 1.0.
+
+**Scanned objects** (60 pairs of Google Scanned Objects, pose `random`, run 50958467673): `pipeline` and `repair` 60 of 60 right at every limit, all judged, no silent error (recounted with run 50990949331). These scans are closed
 apart from texture seams, so they are easier than raw scans with holes.
+
+**Weakest point:** some errors rest on few points (5 to 17 on the wrong side), so a pair near 1 % can fall either way; the counts at 0.5 % and 0.2 % show how much that matters.
