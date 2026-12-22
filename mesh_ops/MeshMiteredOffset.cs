@@ -1560,7 +1560,7 @@ namespace gs
                             }
                         } else if (emit_vertex_corner_clipped(combined, v, umb, umbSet, workVerts, tris, faceNormal, patchId, +1.0,
                             posExtraPlanes, bndAtV, dWork, MiterLimit, ref nonPositivePolyhedron, combinedKinds, pplanes,
-                            certifiedOctree, out droppedCorner, edgeInc, ref cutBackCorners, shell: Mode == OffsetModes.DoubleSided, blades: blades, bladeEdges: vertPosConvexEdges[v])) {
+                            certifiedOctree, out droppedCorner, edgeInc, ref cutBackCorners, shell: Mode == OffsetModes.DoubleSided, blades: blades, bladeEdges: vertPosConvexEdges[v], rims: rimBvh)) {
                             if (droppedCorner) {
                                 OctreeDroppedCorners++;
                             } else {
@@ -1596,7 +1596,7 @@ namespace gs
                             }
                         } else if (emit_vertex_corner_clipped(combined, v, umb, umbSet, workVerts, tris, faceNormal, patchId, -1.0,
                             negExtraPlanes, bndAtV, dWork, MiterLimit, ref nonPositivePolyhedron, combinedKinds, pplanes,
-                            certifiedOctree, out droppedCorner, edgeInc, ref cutBackCorners, shell: Mode == OffsetModes.DoubleSided, blades: blades, bladeEdges: vertNegConvexEdges[v])) {
+                            certifiedOctree, out droppedCorner, edgeInc, ref cutBackCorners, shell: Mode == OffsetModes.DoubleSided, blades: blades, bladeEdges: vertNegConvexEdges[v], rims: rimBvh)) {
                             if (droppedCorner) {
                                 OctreeDroppedCorners++;
                             } else {
@@ -4623,7 +4623,7 @@ namespace gs
             Vector3d[] workVerts, List<Index3i> tris, Vector3d[] faceNormals, int[] patchId, double side,
             List<(Vector3d n, double rhs)> extraPlanes, List<(int tri, int otherVert, int oppVert)> bndAtV,
             double d, double miterLimit, ref bool nonPositivePolyhedron, List<byte> outTriKinds, PatchPlanes pp,
-            CertifiedOctree dropOctree, out bool droppedByOctree, Dictionary<long, List<HalfEdgeInc>> edgeInc, ref int cutBackCorners, bool shell = false, BladeJoins blades = null, List<ConvexEdgeInfo> bladeEdges = null)
+            CertifiedOctree dropOctree, out bool droppedByOctree, Dictionary<long, List<HalfEdgeInc>> edgeInc, ref int cutBackCorners, bool shell = false, BladeJoins blades = null, List<ConvexEdgeInfo> bladeEdges = null, SegmentBvh rims = null)
         {
             droppedByOctree = false;
             // 1. Collect deduplicated face normals and extra bevel/partner planes for this umbrella.
@@ -4915,7 +4915,14 @@ namespace gs
                 if (shell) {
                     // (DoubleSided: the corner ends flush with the rim across, a tip would stand out past the edge of an open sheet. The planes see only the faces next to the umbrella: a tip along
                     // a nearly flat strip runs on past them. What is longer than the natural miter of the corner is such a tip and is cut there. A corner that is
-                    // unbounded without that cut stays rejected, except at a reflex rim, where no plane holds it)
+                    // unbounded without that cut stays rejected, except at a reflex rim, where no plane holds it, and where the face normals have a strict cone and no rim lies within the reach of the corner: a ridge that
+                    // splits into a narrow fan, whose tip runs along the ridge up to the box. It ends at the natural miter as in the other two modes below. A corner at a blade is already cut above)
+                    // (next to a nearer rim that corner would stand out past the end of the sheet)
+                    bool noRimWithinReach()
+                    {
+                        double r = FlatVertexRimClearance * Math.Min(natural_miter(normals), miterLimit) * d;
+                        return rims == null || rims.MinDistanceSquared(workVerts[v]) > r * r;
+                    }
                     bool atReflexRim = false;
                     for (int i = 0; i < umbrella.Count; ++i) {
                         // (#2062: at a blade no plane may be nearer than d to the vertex. The rim plane is that of the whole line of the rim edge, and beside the edge nothing else covers what it cuts)
@@ -4931,7 +4938,7 @@ namespace gs
                     }
                     if (!cut_blade_tips())
                         return false;
-                    if (!atReflexRim && reaches_box(poly, poly.CollectUsedVertexIndices(), boundLimit))
+                    if (!atReflexRim && !(hasBackStop && noRimWithinReach()) && reaches_box(poly, poly.CollectUsedVertexIndices(), boundLimit))
                         return false;
                     if (!cut_tips(poly, Math.Min(natural_miter(normals), miterLimit), clip_corner, clipEps, outerKind))
                         return false;
