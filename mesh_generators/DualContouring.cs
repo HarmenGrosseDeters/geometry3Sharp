@@ -1609,17 +1609,21 @@ namespace g3
             return crossings;
         }
 
+        /// <summary> (tests) the last search took its crossings from the candidate cells </summary>
+        internal bool CrossingsFromCandidates;
+
         // The unrefined sparse grid whose candidate cells are closed: every cell around a crossing edge of a candidate is a
         // candidate (MeshOffset passes all sign-changing cells). The search below then finds nothing beyond them, so its
         // crossings are the edges from the origin corner of each candidate, here without hashing every edge (#3201). Same
         // order: by node, then axis. false (nothing added): not closed, the search runs.
         bool candidate_crossings(List<GridEdge> crossings)
         {
+            CrossingsFromCandidates = false;
             var keys = new List<long>();
             var set = new HashSet<long>(EdgeKeyComparer.Instance);
             foreach (Vector3i c in CandidateCells) {
                 // node_of reads a key back only inside the range of the keys (MeshOffset's sparse grid can be larger):
-                // there the search runs, which keeps each cell as it is
+                // there the search runs, as before this shortcut. (Past the range its keys are not distinct on x and y)
                 if (Math.Min(c.x, Math.Min(c.y, c.z)) <= -KeyBias || Math.Max(c.x, Math.Max(c.y, c.z)) >= KeyBias - 1)
                     return false;
                 if (set.Add(node_key(c)))
@@ -1659,6 +1663,7 @@ namespace g3
                 for (int idx = 0; idx < n; ++idx) one(idx);
             if (open != 0)
                 return false;
+            CrossingsFromCandidates = true;
             for (int idx = 0; idx < n; ++idx) {
                 if (own[idx] == 0)
                     continue;

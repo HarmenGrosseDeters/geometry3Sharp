@@ -85,7 +85,7 @@ namespace geometry3Sharp.Tests
         }
 
         // no HermiteF: the crossings are interpolated between the node values, so their rounding to float is visible
-        static DualContouring Contour(bool stored, bool parallel, Func<Vector3i, bool> candidate = null, bool shuffled = false)
+        static DualContouring Contour(bool stored, bool parallel, Func<Vector3i, bool> candidate = null, bool shuffled = false, Vector3i shift = default)
         {
             const int N = 24;
             double h = 2.6 / N;
@@ -95,7 +95,7 @@ namespace geometry3Sharp.Tests
                 for (int j = 0; j < N; ++j)
                     for (int i = 0; i < N; ++i)
                         if (candidate == null || candidate(new Vector3i(i, j, k)))
-                            cells.Add(new Vector3i(i, j, k));
+                            cells.Add(new Vector3i(i, j, k) + shift);
             if (shuffled) {
                 var rnd = new Random(7);
                 cells.AddRange(cells.GetRange(0, cells.Count / 3));
@@ -104,9 +104,10 @@ namespace geometry3Sharp.Tests
                     Vector3i t = cells[i]; cells[i] = cells[j]; cells[j] = t;
                 }
             }
+            origin -= h * new Vector3d(shift.x, shift.y, shift.z);
             var dc = new DualContouring() {
                 Implicit = new Ball(), IsoValue = 0, CellSize = h, Simplify = false, ParallelCompute = parallel, ExactHermite = false,
-                Bounds = new AxisAlignedBox3d(origin, -origin), CandidateCells = cells,
+                Bounds = new AxisAlignedBox3d(origin, origin + 2.6 * Vector3d.One), CandidateCells = cells,
                 NodeValueF = (n) => 1.0 - (origin + h * new Vector3d(n.x, n.y, n.z)).Length,
                 NodeValuesAreStored = stored
             };
@@ -147,20 +148,30 @@ namespace geometry3Sharp.Tests
             Assert.Equal("", Invariance.Difference(cached, direct));
         }
 
-        // cells past 2^20 along z: the keys of the cells do not read back there, and the far cube was dropped from a Success
-        [Fact]
-        public void SparseGrid_PastTheKeyRange_KeepsBothParts()
+        // the keys of the cells read back only inside [-2^20, 2^20): the shortcut is taken up to the last cell whose
+        // neighbours are in that range, else the search runs (MeshOffset's sparse grid lost the far part of a Success there)
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1)]
+        [InlineData(2)]
+        public void StoredNodeValues_CandidatesAtTheKeyRange_UseTheShortcutOnlyInside(int axis)
         {
-            DMesh3 m = DegenerateFamilies.Box(Vector3d.Zero, Vector3d.One), far = new DMesh3(m);
-            MeshTransforms.Translate(far, new Vector3d(0, 0, 26500));
-            MeshEditor.Append(m, far);
-            var offset = new MeshOffset(m, 0.1);
-            Assert.True(offset.Compute());
-            var one = new MeshOffset(DegenerateFamilies.Box(Vector3d.Zero, Vector3d.One), 0.1);
-            Assert.True(one.Compute());
-            DMesh3 result = offset.Result;
-            Assert.True(result.CachedBounds.Max.z > 26500);
-            Assert.InRange(result.TriangleCount, 2 * one.Result.TriangleCount - 100, 2 * one.Result.TriangleCount + 100);
+            const int Bias = 1 << 20, Top = 23;      // (cells 0 .. Top from the shift)
+            foreach (var (shift, inside) in new[] { (Bias - 2 - Top, true), (Bias - 1 - Top, false), (-Bias + 1, true), (-Bias, false) }) {
+                var at = Vector3i.Zero;
+                at[axis] = shift;
+                DualContouring direct = Contour(true, true, null, false, at);
+                Assert.Equal(inside, direct.CrossingsFromCandidates);
+                Assert.True(direct.Mesh.TriangleCount > 1000 || axis < 2);
+                // along z the keys stay distinct, so the cached values give the same mesh
+                if (axis == 2) Assert.Equal("", Invariance.Difference(Contour(false, true, null, false, at).Mesh, direct.Mesh));
+            }
+            // and past the range along z the whole surface is still there
+            if (axis == 2) {
+                DualContouring past = Contour(true, false, null, false, new Vector3i(0, 0, Bias - 12));
+                Assert.False(past.CrossingsFromCandidates);
+                Assert.True(past.Mesh.IsClosed() && past.Mesh.TriangleCount > 1000);
+            }
         }
 
         [Fact]
