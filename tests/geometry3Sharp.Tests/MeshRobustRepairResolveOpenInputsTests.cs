@@ -235,6 +235,8 @@ namespace geometry3Sharp.Tests
             Assert.Equal("parts of the input lost", Check(Joined(big, Box(4, 0.1)), big, out _));
             Assert.Equal("parts of the input lost", Check(hollow, big, out _));
             Assert.Equal("", Check(hollow, hollow, out _));
+            // a sheet has no solid, so nothing agrees with it
+            Assert.Equal("volume differs from the input", Check(Sheet(4, 4, (x) => new Vector2d(x, 0.3 * Math.Sin(Math.PI * x)), 1), Box(0, 0.1), out _));
         }
     }
 }

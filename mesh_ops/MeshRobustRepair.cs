@@ -153,7 +153,7 @@ namespace gs
         /// winding number 0, stays empty).
         /// The volume check counts only where the input decides: a point is solid with a generalized winding number (either sign) of at least 3/4 and empty with
         /// at most 1/4. In between, near the holes of an open input, the input does not say where its solid ends, and the hole fill does. MinVolumeIoU bounds
-        /// the rest, no connected part may be lost and no cavity filled.
+        /// the rest, no connected part may be lost and no cavity filled, and over all points the IoU is at least 1/2 (a wide open sheet decides nothing).
         /// A result of the attempts before is unchanged. RepairVolumeIoU is then the IoU of this check; ResultVolumeIoU counts all points and positive
         /// winding numbers only, so it can be low. Without effect without ExactResolve or with MinVolumeIoU &lt;= 0.
         /// </summary>
@@ -2663,6 +2663,10 @@ namespace gs
             VolumeChecksRun++;
             MeshRepairMetrics.SolidReference reference = input_solid(input).Nonzero(), solid = unoriented_solid(res);
             if (MeshRepairMetrics.DecidedVolumeIoUAtLeast(reference, solid, MinVolumeIoU, out iou) == false)
+                return VolumeDiffers;
+            // (a wide open input, eg an arched sheet, decides nothing, and anything would agree with it: the solid at the threshold 1/2 must at least exist and
+            // agree by half)
+            if (MeshRepairMetrics.VolumeIoUAtLeast(reference, solid, 0.5, out double plain) == false || double.IsNaN(plain))
                 return VolumeDiffers;
             return (CheckLostComponents && MeshRepairMetrics.LostComponents(reference, solid.Inside) > 0) || MeshRepairMetrics.LosesAPartOrCavity(reference, solid) ? PartsLost : "";
         }
