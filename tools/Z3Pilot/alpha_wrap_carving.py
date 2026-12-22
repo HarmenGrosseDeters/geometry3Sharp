@@ -19,6 +19,7 @@ Checks:
    per insertion; this model verifies disjointness over pre-existing cell IDs.
    A gate postponed by the narrow-passage guard is a REQUEUE gate of this model (kept, writes nothing); the guard's own queries
    read the input only, and alpha_at the cells g.C and g.N, so the evaluation read set is unchanged.
+   The guard's anchor array is per cell like label: a carving writes anchor[g.C] with label[g.C], an evaluation reads anchor[g.N].
    Narrow-passage queue keys (postponed_key_obligations): the key -1 / Phi is below every ordinary key and keeps the order of Phi,
    and a round popped in heap order never holds an ordinary and a postponed gate (mutant: without the put-back it can).
 3. Binary64 guard replays: the constants FastFacetMin/FastFacetMax/FastW2Min are read from the C# source; each replay
@@ -41,13 +42,13 @@ WRAP_ANCHORS = [
      '324fed6884294c8fd98c1284a18282c95697b9f203b4c8cf70c1c3d3ef0833c0'),
     # (the postponed key: computed and recognized in the serial loop and in evaluate)
     ('// (traversable: only such gates are queued.', '// (rejected: too close to a vertex',
-     '6181856522b49b61fe71938db54c8c60596b67191b5b233fd3fe0e42fe8c2d5f'),
+     '6e668297f6b8b5612103d41939d9e364a302b8ce5f856a64e0686b7cfe343f2c'),
     ('void evaluate(RoundGate g, uint walkSeed)', '// (tests) called by the narrow-passage guard',
-     'fb392ed95ce4e98cfbbc19e295608b69522b7c001dab03da708c9c27cfcc50aa'),
+     'cdd16e21a91aa08289ce4f262fa70b12e0a6f6bf4c110660a46ee581cae27e08'),
     ('ulong[] markBits = roundMarkBits;', "// (the evaluation's wall time,",
      'c708d47be14471be9451c7fdc25143d4d1755cab7e82b77df6afe2845d202bc4'),
     ('void apply_gate(RoundGate g)', '// the gates the serial loop pushes',
-     'dc031b18b52838b20f7608e2a96f6e4023d32534b2b07b49d5c509e7d9dda94e'),
+     '51caed368b9d8e1df092b713d03f7fee188a3a1bf69a5d2c4224ac0efd441cef'),
     ('const double MinNormal', 'static int Pow2Exp(', 'd4a45623489d5f8023ebfefc22836d75b01eb9932da20c65f8ee5ff21b309aeb'),
     ('static double SafeHypot(', '// Circumcenter offset x = fc - a', 'c74373d4420dafc23c340073c452382a2292a50789bc4a13912af0c28445f2de'),
     ('static bool FacetCircumcenter(', 'static double SafePlaneSignedOffset(', 'cf3682d23d9731c72360bb05b9566e7b504f56a4345c45d4ea0c8661d6e1d9da'),

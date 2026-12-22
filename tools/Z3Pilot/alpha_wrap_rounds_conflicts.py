@@ -78,7 +78,7 @@ WRAP_ANCHORS = [
     ('ulong[] markBits = roundMarkBits;', 'if (cpuEval > 0) {',
      'c708d47be14471be9451c7fdc25143d4d1755cab7e82b77df6afe2845d202bc4'),
     ('void apply_gate(RoundGate g)', 'void add_push(RoundGate g, int c, int i)',
-     '9b7df9d91d11c19f1209a135dc7be494db3e3073ab5ab466d9fa143d9909d707'),
+     'fce3769c04abcb2b4def6dca66a2f547542bab48f4ccbfe2162f029d843df091'),
 ]
 
 DT_ANCHORS = [
