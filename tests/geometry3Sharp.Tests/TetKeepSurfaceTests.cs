@@ -404,6 +404,14 @@ namespace geometry3Sharp.Tests
             Assert.Equal(new[] { 23, 21, 20, 20 }[seed - 1], tm.Counts["edge_splits"]);
         }
 
+        [Theory, InlineData(0.1), InlineData(0.7), InlineData(1 / 3.0)]
+        public void SplitPointsOnFlatFacesAreFoundWithLongMantissas(double scale)
+        {
+            // the caps are flat boxes (one z) and the approximation of a split point (integers over an integer, both rounded) may be a bit beside that z
+            DMesh3 m = Fan(0.12, 1.3, 0.5, 3); MeshTransforms.Scale(m, scale); MeshTransforms.Translate(m, new Vector3d(0.3, 0.1, 0.9)); MeshTetrahedralization tm = Run(m, t => t.Improve = false);
+            AssertKept(tm); Assert.True(tm.Counts["edge_splits"] > 20);
+        }
+
         [Theory, InlineData(0.12, 1.3, 77), InlineData(0.12, 2.6, 31), InlineData(0.03, 2.6, 43)]
         public void SharpBladesOfDifferentLengthsAreFilled(double angle, double ratio, int splits)
         {
