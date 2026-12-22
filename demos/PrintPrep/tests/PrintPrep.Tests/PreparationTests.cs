@@ -61,6 +61,25 @@ public class PreparationTests
         Assert.Contains("printable at 12 mm", kept.Message);
     }
 
+    [Theory]
+    [InlineData(0, 40)]
+    [InlineData(60, 60)]
+    public void AnOpenSurfaceGetsASkin(double sizeMm, double expected)
+    {
+        // two crossing cards, as plants in web models are made
+        var cards = new DMesh3();
+        foreach (Vector3d d in new[] { new Vector3d(20, 0, 0), new Vector3d(0, 3, 0) })
+        {
+            int a = cards.AppendVertex(-d), b = cards.AppendVertex(d), c = cards.AppendVertex(d + new Vector3d(0, 0, 6)), e = cards.AppendVertex(-d + new Vector3d(0, 0, 6));
+            cards.AppendTriangle(a, b, c);
+            cards.AppendTriangle(a, c, e);
+        }
+        PartPreparation.Result r = PartPreparation.Prepare(cards, sizeMm);
+        IsGoodPart(r);
+        Assert.Contains("closed skin", r.Message);
+        Assert.InRange(Size(r.Part!).x, expected + 0.40, expected + 0.45);
+    }
+
     [Fact]
     public void WhatIsNoSolidIsRefusedWithAReason()
     {
