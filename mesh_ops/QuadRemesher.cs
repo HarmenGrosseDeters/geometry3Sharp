@@ -43,7 +43,7 @@ namespace gs
     {
         /// <summary> no check (default) </summary>
         Off = 0,
-        /// <summary> FoldedFaces, ResultDistance and NotCleanReason are set; Status and Result are as without the check </summary>
+        /// <summary> FoldedFaces, ResultDistance and NotCleanReason are set; Status and Result are as without the check (a MaxResultDistance that is not positive is InvalidInput) </summary>
         Report = 1,
         /// <summary> as Report, and a result that is not clean gives the status NotClean </summary>
         Refuse = 2

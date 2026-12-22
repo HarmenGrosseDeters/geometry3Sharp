@@ -72,7 +72,7 @@ namespace gs
             if (k != 0) {
                 edge = ExactPoint3.ScaleB(edge, -k);
                 input = new DMesh3(Input);
-                foreach (int v in input.VertexIndices()) input.SetVertex(v, Scaled(input.GetVertex(v), -k));
+                foreach (int v in input.VertexIndices()) if (input.GetVertex(v).IsFinite) input.SetVertex(v, Scaled(input.GetVertex(v), -k));
                 result = new DPolyMesh();
                 for (int v = 0; v < Result.VertexCount; ++v) result.AppendVertex(Scaled(Result.GetVertex(v), -k));
                 for (int f = 0; f < Result.FaceCount; ++f) result.AppendFace(Result.GetFace(f), 0);
