@@ -14,12 +14,28 @@ namespace g3
         /// made by the rounding: the edges where the solid touches itself around which inside and outside do not alternate, before and after the
         /// stage that repairs them. Two sheets cross in such an edge, so there is a thin zone near it where the winding number is neither 0 nor 1:
         /// a self-intersection that no test of two triangles sees, so IsClean is false while one is left. Where degenerate triangles are left the
-        /// edges are only counted. In a result with crossings or contacts of the rounding left both are 0: nothing was looked at
+        /// edges are only counted. Nor does one count against IsClean in an open mesh, or where the target of an imprint crosses itself that way:
+        /// there the sheets can cross in the exact result as well. In a result with crossings or contacts of the rounding left both are 0: nothing was looked at
         /// </summary>
         public int InitialCrossedContacts, RemainingCrossedContacts;
 
         /// <summary> of the Moves: those that put the order around a contact edge right (a position with two vertices, moved together, counts once) </summary>
         public int ContactOrderMoves;
+
+        // sheets of the exact result may cross in a contact edge: no inside in an open mesh, or the input does (ExactMeshImprint). Set by Apply
+        // for an open mesh
+        internal bool SheetsMayCross;
+        // the crossed edges left that are a defect
+        internal int crossed_left() { return SheetsMayCross ? 0 : RemainingCrossedContacts; }
+
+        // does a mesh as it is have crossed contact edges (not those at a triangle without any area)?
+        internal static bool HasCrossedContacts(DMesh3 mesh)
+        {
+            var r = new MeshRoundingRepair(mesh);
+            r.index_positions();
+            var none = new Vector3d(double.NaN, double.NaN, double.NaN);
+            return r.contact_edges().Exists(e => r.has_flat_triangle(e) == false && r.is_crossed(e, none, none));
+        }
 
         // the middle of the first crossed edge left
         Vector3d crossedContactAt;
@@ -205,6 +221,7 @@ namespace g3
             InitialCrossedContacts = RemainingCrossedContacts = crossed.Count;
             if (crossed.Count == 0)
                 return;
+            SheetsMayCross = Mesh.IsClosed() == false;
             crossedContactAt = 0.5 * (crossed.Min.A + crossed.Min.B);
             if (move == false || MaxPasses <= 0 || NoContactOrderOnThisThread)
                 return;

@@ -214,6 +214,28 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        /// <summary> sheets that cross in the exact result too are no defect: in an open mesh, and where the target of an imprint crosses itself as it was given </summary>
+        [Fact]
+        public void WhatCrossesExactly_IsNoDefect()
+        {
+            DMesh3 deep = TwoSheets(0.05, new Vector3d(0, 0.25, 0.25)), open = new DMesh3(deep);
+            Assert.True(MeshRoundingRepair.HasCrossedContacts(deep));
+            Assert.False(MeshRoundingRepair.HasCrossedContacts(TwoSheets(-0.05, new Vector3d(0, 0.25, 0.25))));
+
+            // (a triangle on its own, far away: the mesh is open)
+            open.AppendTriangle(open.AppendVertex(new Vector3d(3, 0, 0)), open.AppendVertex(new Vector3d(4, 0, 0)), open.AppendVertex(new Vector3d(3, 1, 0)));
+            MeshRoundingRepair r = RepairOf(open);
+            Assert.True(r.Apply());
+            Assert.Equal(3, r.RemainingCrossedContacts);
+            Assert.False(r.RemainingDefectLocated);
+
+            DMesh3 tool = BooleanFuzzShapes.Box(new Vector3d(0.5, -1, -1), new Vector3d(2, 2, 2));
+            var imprint = new ExactMeshImprint() { Target = new DMesh3(deep), Cutter = tool, StrictRounding = true };
+            Assert.True(imprint.Compute(), imprint.Error);
+            Assert.True(imprint.CurveEdges.Count > 0 && imprint.RoundingClean);
+            Assert.Equal(3, imprint.Rounding.RemainingCrossedContacts);
+        }
+
         // pairs of sheets side by side, the first ones too deep to be solved
         static DMesh3 ManySheets(int solvable, int deep)
         {

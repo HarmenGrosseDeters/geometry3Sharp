@@ -36,15 +36,30 @@ namespace g3
         }
 
 
+        // the mesh as it was, when the last Close_Flat ended with a result that does not pass the check
+        DMesh3 refused_input;
+
+        /// <summary>
+        /// Extrudes the loop to FlatClosePlane and closes it. Returns false, with the mesh unchanged, when the only
+        /// result found changes other boundaries, misses the plane, or has degenerate or crossing triangles.
+        /// </summary>
         public virtual bool Close()
         {
             Close_Flat();
-            return true;
+            if (refused_input == null)
+                return true;
+            Mesh.Copy(refused_input);
+            refused_input = null;
+            return false;
         }
 
 
+        /// <summary>
+        /// As Close, but keeps a result that Close refuses
+        /// </summary>
         public void Close_Flat()
         {
+            refused_input = null;
             double minlen, maxlen, avglen;
             MeshQueries.EdgeLengthStats(Mesh, out minlen, out maxlen, out avglen, 1000);
             double target_edge_len = (TargetEdgeLen <= 0) ? avglen : TargetEdgeLen;
@@ -164,12 +179,14 @@ namespace g3
 
             // on a coarse mesh the remeshing and smoothing above can shrink or move other boundaries, pull the new
             // part away from the plane or fold it, and still finish. Then take the straight closure if it is clean,
-            // else keep this result
+            // else keep this result, which Close refuses
             if (!IsAcceptable(before)) {
                 DMesh3 remeshed = new DMesh3(Mesh);
                 Mesh.Copy(before);
-                if (!CloseStraight())
+                if (!CloseStraight()) {
                     Mesh.Copy(remeshed);
+                    refused_input = before;
+                }
             }
         }
 
@@ -203,7 +220,7 @@ namespace g3
             Vector3d n = FlatClosePlane.GetAxis(1);
             n.Normalize();
             Vector3d origin = (Vector3d)FlatClosePlane.Origin;
-            double eps = 1e-6 * before.GetBounds().DiagonalLength;
+            double eps = tolerance(before);
             double depth = 0;
             foreach (int vid in InitialBorderLoop.Vertices)
                 depth += Math.Abs((before.GetVertex(vid) - origin).Dot(n)) / InitialBorderLoop.Vertices.Length;
@@ -223,6 +240,16 @@ namespace g3
                 }
             }
             return nearest <= 0.25 * depth + eps && !any_crossing(changed, eps);
+        }
+
+        // from the size of the loop: far-away parts of the mesh, unused vertices or a distant plane must not make the
+        // new triangles count as degenerate
+        double tolerance(DMesh3 mesh)
+        {
+            AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
+            foreach (int vid in InitialBorderLoop.Vertices)
+                box.Contain(mesh.GetVertex(vid));
+            return 1e-6 * box.DiagonalLength;
         }
 
         static (Vector3d, Vector3d) edge_key(DMesh3 mesh, int eid)
@@ -313,9 +340,9 @@ namespace g3
             Vector3d origin = (Vector3d)FlatClosePlane.Origin;
 
             double side = (Mesh.GetVertex(loop[0]) - origin).Dot(n) > 0 ? 1 : -1;     // NaN is refused below
-            double eps = 1e-6 * Mesh.GetBounds().DiagonalLength;
+            double eps = tolerance(Mesh);
             foreach (int vid in Mesh.VertexIndices()) {
-                if (!(side * (Mesh.GetVertex(vid) - origin).Dot(n) > eps))
+                if (Mesh.GetVtxEdgeCount(vid) > 0 && !(side * (Mesh.GetVertex(vid) - origin).Dot(n) > eps))
                     return false;
             }
 
@@ -414,8 +441,7 @@ namespace g3
             foreach (int tid in cap) {
                 Triangle3d t = new Triangle3d();
                 Mesh.GetTriVertices(tid, ref t.V0, ref t.V1, ref t.V2);
-                double a = (t.V1 - t.V0).Cross(t.V2 - t.V0).Dot(n);
-                if (!(Math.Abs(a) > eps * eps))
+                if (!(Math.Abs((t.V1 - t.V0).Cross(t.V2 - t.V0).Dot(n)) > eps * eps))
                     return false;
             }
 

@@ -491,6 +491,9 @@ namespace g3
                 PairTestsDefectScale = RoundingPairTestsDefectScale, PairTestsMaxGrowth = RoundingPairTestsMaxGrowth
             };
             Rounding.Apply();
+            // (sheets of the target that cross in an edge as it was given are no defect of the rounding)
+            if (Rounding.crossed_left() > 0)
+                Rounding.SheetsMayCross = MeshRoundingRepair.HasCrossedContacts(Target);
             if (Cancellation.IsCancellationRequested)
                 return fail(ImprintStatus.Cancelled, "cancelled");
             Counts["rounding_intersections"] = Rounding.InitialIntersections;
