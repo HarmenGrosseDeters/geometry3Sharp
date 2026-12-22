@@ -308,6 +308,70 @@ namespace geometry3Sharp.Tests
             Assert.Equal(Volume(fresh), Volume(again));
         }
 
+        // a gridded box with a hole over its edges: the constrained fill of these two leaves a triangle of area 0 on a straight stretch of the loop
+        static DMesh3 PunchedBox(int seed, out EdgeLoop loop)
+        {
+            var q = new Random(seed); q.Next(3);
+            var g = new GridBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(1, 0.7, 0.4)), EdgeVertices = 4 + q.Next(6) }; g.Generate();
+            DMesh3 m = g.MakeDMesh();
+            Assert.True(new MergeCoincidentEdges(m).Apply() && m.IsClosed());
+            int[] all = m.TriangleIndices().ToArray();
+            int first = all[q.Next(all.Length)], want = 4 + q.Next(30);
+            var set = new HashSet<int> { first }; var queue = new Queue<int>(); queue.Enqueue(first);
+            while (queue.Count > 0 && set.Count < want) {
+                Index3i nb = m.GetTriNeighbourTris(queue.Dequeue());
+                for (int j = 0; j < 3; ++j) if (nb[j] >= 0 && set.Count < want && set.Add(nb[j])) queue.Enqueue(nb[j]);
+            }
+            foreach (int t in set) m.RemoveTriangle(t, true, false);
+            loop = new MeshBoundaryLoops(m).Loops.Single();
+            return m;
+        }
+
+        // the guard and the fallback do not replace a clean result by one with a sliver (a real hole of the held-out run, #2749): such an attempt is retried or declined
+        [Theory]
+        [InlineData(1786843028)]
+        [InlineData(2145370764)]
+        public void ConstrainedReplacement_HasNoSliver_OrIsDeclined(int seed)
+        {
+            DMesh3 plain = PunchedBox(seed, out EdgeLoop l0);
+            var c0 = new SmoothedHoleFill(plain, l0) { TargetEdgeLength = MeanEdge(l0), ConstrainToHoleInterior = true };
+            Assert.True(c0.Apply());
+            Assert.True(SmoothedHoleFill.HasSliver(plain, c0.FillTriangles), "the fixture must show the sliver");
+
+            DMesh3 m = PunchedBox(seed, out EdgeLoop l);
+            var before = new DMesh3(m);
+            var c = new SmoothedHoleFill(m, l) { TargetEdgeLength = MeanEdge(l), ConstrainToHoleInterior = true, declineSlivers = true };
+            if (c.Apply()) {
+                AssertClosedManifold(m);
+                Assert.False(SmoothedHoleFill.HasSliver(m, c.FillTriangles));
+            } else {
+                Assert.Equal(before.TriangleCount, m.TriangleCount);
+                Assert.Equal(before.VertexCount, m.VertexCount);
+            }
+            Assert.True(c.AttemptCount > 1);
+            Assert.True(new SmoothedHoleFill(m, l).constrained_copy(l).declineSlivers, "the guard and the fallback use this mode");
+
+            // and through the public options
+            DMesh3 p = PunchedBox(seed, out EdgeLoop lp);
+            var f = new SmoothedHoleFill(p, lp) { TargetEdgeLength = MeanEdge(lp) };
+            if (f.Apply() && (f.VolumeGuardRetried || f.ConstrainedFallbackUsed)) Assert.False(SmoothedHoleFill.HasSliver(p, f.FillTriangles));
+        }
+
+        [Theory]
+        [InlineData(1.0)]
+        [InlineData(9.3326361850321888E-302)]       // 2^-1000
+        [InlineData(1.0715086071862673E+301)]       // 2^1000
+        public void HasSliver_IsTheRatioOfAltitudeAndLongestEdge(double s)
+        {
+            bool Sliver(double h)
+            {
+                var m = new DMesh3();
+                m.AppendTriangle(m.AppendVertex(Vector3d.Zero), m.AppendVertex(new Vector3d(4 * s, 0, 0)), m.AppendVertex(new Vector3d(s, h * s, 0)));
+                return SmoothedHoleFill.HasSliver(m, new[] { 0 });
+            }
+            Assert.False(Sliver(4.1e-6)); Assert.True(Sliver(3.9e-6)); Assert.True(Sliver(0)); Assert.False(Sliver(100));
+        }
+
         public static IEnumerable<object[]> Frames() => Similarity.All().Select(s => new object[] { s.Name });
 
         [Theory]

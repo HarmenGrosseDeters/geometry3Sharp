@@ -185,7 +185,7 @@ namespace gs
                     }
                     return true;
                 }
-                if (FillIsSound(Mesh, FillTriangles)) {
+                if (FillIsSound(Mesh, FillTriangles) && (declineSlivers == false || HasSliver(Mesh, FillTriangles) == false)) {
                     if (snapshot != null) {
                         double change = guard_change();
                         if (!double.IsNaN(change)) VolumeChange = change;
@@ -238,6 +238,28 @@ namespace gs
             }
             // (a declined constrained fill leaves the mesh and its normals as it found them)
             if (!filled.Restore(useLoop, null)) { RestoreIncomplete = true; }
+            return false;
+        }
+
+        // set for the constrained fill of the guard and of the fallback: an attempt with a sliver is retried with shorter edges, or declined, like a fold. (The guard
+        // replaces a fill that has none: on one of 28 real holes the replacement had a triangle of area 0, #2749)
+        internal bool declineSlivers;
+
+        /// <summary> is there a triangle whose altitude is less than a millionth of its longest edge (three points of a straight stretch of the loop, say)? </summary>
+        internal static bool HasSliver(DMesh3 mesh, int[] tris)
+        {
+            Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+            foreach (int tid in tris) {
+                if (mesh.IsTriangle(tid) == false) continue;
+                mesh.GetTriVertices(tid, ref a, ref b, ref c);
+                Vector3d u = b - a, v = c - a, w = c - b;
+                // (by the largest coordinate: the same ratio at every scale, without underflow)
+                double m = Math.Max(u.MaxAbs, Math.Max(v.MaxAbs, w.MaxAbs));
+                if (!(m > 0)) return true;
+                u /= m; v /= m; w /= m;
+                double longest = Math.Max(u.LengthSquared, Math.Max(v.LengthSquared, w.LengthSquared));
+                if (!(u.Cross(v).Length >= 1e-6 * longest)) return true;
+            }
             return false;
         }
 
@@ -567,13 +589,13 @@ namespace gs
         }
 
         // the guard's fill with the constrained mode: same settings, the loop given
-        SmoothedHoleFill constrained_copy(EdgeLoop loop)
+        internal SmoothedHoleFill constrained_copy(EdgeLoop loop)
         {
             return new SmoothedHoleFill(Mesh, loop) {
                 OffsetDirection = OffsetDirection, OffsetDistance = OffsetDistance, TargetEdgeLength = TargetEdgeLength, SmoothAlpha = SmoothAlpha,
                 InitialRemeshPasses = InitialRemeshPasses, RemeshBeforeSmooth = RemeshBeforeSmooth, RemeshAfterSmooth = RemeshAfterSmooth,
                 ConfigureRemesherF = ConfigureRemesherF, EnableLaplacianSmooth = EnableLaplacianSmooth, SmoothSolveIterations = SmoothSolveIterations,
-                ConstrainToHoleInterior = true, VolumeGuard = 0, FallBackToConstrained = false
+                ConstrainToHoleInterior = true, VolumeGuard = 0, FallBackToConstrained = false, declineSlivers = true
             };
         }
 
