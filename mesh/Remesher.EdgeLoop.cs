@@ -102,7 +102,7 @@ namespace g3 {
             // check if we should collapse, and also find which vertex we should collapse to,
             // in cases where we have constraints/etc
             int collapse_to = -1;
-            bool bCanCollapse = EnableCollapses
+            bool bCanCollapse = EnableCollapses && (sweepOperations & Operations.Collapse) != 0
                                 && constraint.CanCollapse
                                 && edge_len_sqr < minEdgeLen*minEdgeLen
                                 && can_collapse_constraints(edgeID, a, b, c, d, t0, t1, out collapse_to);
@@ -126,6 +126,9 @@ namespace g3 {
                     vNewPos = vA;
                 } else
                     vNewPos = get_projected_collapse_position(iKeep, vNewPos);
+
+                if (SeparateSweeps && collapse_creates_long_edge(a, b, ref vNewPos, maxEdgeLen))
+                    goto abort_collapse;
 
                 // a collapse must not create a flat triangle (eg two vertices of a straight feature curve joined
                 // over a third one on it)
@@ -194,7 +197,7 @@ namespace g3 {
 
 			// if this is not a boundary edge, maybe we want to flip
 			bool bTriedFlip = false;
-			if ( EnableFlips && constraint.CanFlip && bIsBoundaryEdge == false ) {
+			if ( EnableFlips && (sweepOperations & Operations.Flip) != 0 && constraint.CanFlip && bIsBoundaryEdge == false ) {
 
                 // can we do this more efficiently somehow?
                 bool a_is_boundary_vtx = (MeshIsClosed) ? false : (bIsBoundaryEdge || mesh.IsBoundaryVertex(a));
@@ -271,7 +274,7 @@ namespace g3 {
 
 			// if edge length is too long, we want to split it
 			bool bTriedSplit = false;
-			if ( EnableSplits && constraint.CanSplit && edge_len_sqr > maxEdgeLen*maxEdgeLen
+			if ( EnableSplits && (sweepOperations & Operations.Split) != 0 && constraint.CanSplit && edge_len_sqr > maxEdgeLen*maxEdgeLen
                     && (PreventCoincidentSplits == false || split_midpoint_is_new(ref vA, ref vB, c, d))
                     && (!(MinTriangleQuality > 0) || has_flat_neighbour(ref vA, ref vB, c, d) == false)
                     && (PreventSelfIntersections == false || split_creates_intersection_counted(a, b, c, d, t0, t1) == false) ) {
@@ -305,6 +308,19 @@ namespace g3 {
 		}
 
 
+
+        // (SeparateSweeps) an edge of the vertex that a collapse of ab leaves at vNewPos would be longer than maxEdgeLen
+        bool collapse_creates_long_edge(int a, int b, ref Vector3d vNewPos, double maxEdgeLen)
+        {
+            double max2 = maxEdgeLen * maxEdgeLen;
+            foreach (int v in mesh.VtxVerticesItr(a))
+                if (v != b && mesh.GetVertex(v).DistanceSquared(vNewPos) > max2)
+                    return true;
+            foreach (int v in mesh.VtxVerticesItr(b))
+                if (v != a && mesh.GetVertex(v).DistanceSquared(vNewPos) > max2)
+                    return true;
+            return false;
+        }
 
         // After we split an edge, we have created a new edge and a new vertex.
         // The edge needs to inherit the constraint on the other pre-existing edge that we kept.
