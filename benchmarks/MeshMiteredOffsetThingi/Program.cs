@@ -103,6 +103,7 @@ static class Program
             bool ok = op.Compute();
             row["ms"] = sw.ElapsedMilliseconds;
             row["status"] = op.Status.ToString();
+            if (Array.IndexOf(args, "--arms") >= 0) row["left"] = Arms(mesh, mode, d, miter, canonical);
             row["cut_back_corners"] = MiteredOffsetHooks.CutBackCornerCount(op);
             if (op.Status == MeshMiteredOffset.OffsetStatus.Empty) { Emit(row, "empty"); return 0; }
             if (!ok || op.Status != MeshMiteredOffset.OffsetStatus.Success || op.Result == null) {
@@ -152,6 +153,26 @@ static class Program
     // 1 - dist/d, the kind of input feature the vertex is nearest to (F face interior, E edge, V vertex) with its dihedral angles (convex
     // or concave, degrees), the number of input triangles within 1.5 d and of distinct normal directions among them (5 degrees). Used to find
     // the corner type of a notch and to build a procedural repro; no coordinate, id of the model only in the row.
+    // PILOT BRANCH ONLY (never merged): the case once more without the new repair steps and with each of them alone (the row itself has all)
+    static List<string> Arms(DMesh3 mesh, MeshMiteredOffset.OffsetModes mode, double d, double miter, bool canonical)
+    {
+        var all = new List<string>();
+        foreach (string arm in new[] { "none", "drift", "chains", "corner" }) {
+            MeshRoundingRepair.NoMeasuredDriftOnThisThread = arm != "drift";
+            MeshRoundingRepair.NoCornerRemovalOnThisThread = arm != "corner";
+            MeshRoundingRepair.NoFlipChainsOnThisThread = arm != "chains";
+            var op = new MeshMiteredOffset { Mesh = new DMesh3(mesh), Mode = mode, Distance = d, MiterLimit = miter, SafeRounding = true, SimplifyFlatRegions = true };
+            MiteredOffsetHooks.SetCanonicalInputOrder(op, canonical);
+            var sw = Stopwatch.StartNew();
+            op.Compute();
+            all.Add("arm [" + arm + "] " + op.Status + " ms=" + sw.ElapsedMilliseconds + " " + Head(op.Error ?? "", 200));
+            if (arm == "none" && op.Status == MeshMiteredOffset.OffsetStatus.Success)
+                break;
+        }
+        MeshRoundingRepair.NoMeasuredDriftOnThisThread = MeshRoundingRepair.NoCornerRemovalOnThisThread = MeshRoundingRepair.NoFlipChainsOnThisThread = false;
+        return all;
+    }
+
     static List<string> NotchDiagnostics(DMesh3 input, DMesh3 result, double d, double below = 0.98)
     {
         var tree = new DMeshAABBTree3(input, autoBuild: true);
