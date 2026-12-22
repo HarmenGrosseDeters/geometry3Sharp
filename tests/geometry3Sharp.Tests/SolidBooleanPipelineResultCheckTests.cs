@@ -183,10 +183,10 @@ namespace geometry3Sharp.Tests
         {
             Similarity s = Similarity.ByName(frame);
             foreach (Ops op in new[] { Ops.Union, Ops.Intersection, Ops.Difference }) {
-                DMesh3 a = WithAFlip(Workpiece()), b = Tool(), result = Exact(Workpiece(), Box(1, 1, 2.1, 3, 3, 5.5), op);
+                DMesh3 a = WithAFlip(Workpiece()), b = Tool(), result = Exact(Workpiece(), Box(1, 1, 2.05, 3, 3, 5.5), op);       // (no share near 1 %, where the points of a rotated frame may decide otherwise)
                 Check c0 = Run(a, b, op, result), c = Run(Invariance.Transformed(a, s), Invariance.Transformed(b, s), op, Invariance.Transformed(result, s));
-                double share = op == Ops.Union ? 2.0 / 72 : op == Ops.Intersection ? 0.05 : 0.4 / 56;
-                Assert.InRange(c.Share, share * 0.75, share * 1.25);
+                double share = op == Ops.Union ? 2.0 / 72 : op == Ops.Intersection ? 0.025 : 0.2 / 56;
+                Assert.InRange(Math.Abs(c.Wrong - share * c.Solid), 0, 4 * Math.Sqrt(share * c.Solid));        // (4 standard deviations of the count)
                 Assert.Equal(c0.Exceeds(0.01), c.Exceeds(0.01));
                 if (s == Similarity.Pow2Small || s == Similarity.Pow2Large)
                     Assert.Equal((c0.Solid, c0.Wrong), (c.Solid, c.Wrong));

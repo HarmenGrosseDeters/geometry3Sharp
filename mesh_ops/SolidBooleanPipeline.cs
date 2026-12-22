@@ -1317,7 +1317,8 @@ namespace gs
             lastRoundingRemainingIntersections = r.RemainingIntersections;
             lastRoundingRemainingDegenerate = r.RemainingDegenerate;
             lastRoundingRemainingFalseContacts = r.RemainingFalseContacts;
-            conflictLeft |= r.RemainingIntersections > 0 || r.RemainingFalseContacts > 0;
+            // (a repair that stopped at its effort limit never comes to the search: the run with it would be this one again, bit for bit)
+            conflictLeft |= (r.RemainingIntersections > 0 || r.RemainingFalseContacts > 0) && !r.EvaluationLimitReached;
             lastRoundingHasDefectAt = IsFiniteVec(r.RemainingDefectAt) && (r.RemainingIntersections > 0 || r.RemainingDegenerate > 0 || r.RemainingFalseContacts > 0);
             lastRoundingDefectAt = lastRoundingHasDefectAt ? r.RemainingDefectAt : Vector3d.Zero;
         }

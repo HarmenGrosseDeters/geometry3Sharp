@@ -19,7 +19,7 @@ namespace gs
             public double Share { get { return Wrong == 0 ? 0 : Solid == 0 ? 1 : (double)Wrong / Solid; } }
 
             // the samples of the first round (each further round doubles their number) and the most in all; the limit of the interval of the share (Wilson, 3 sigma)
-            internal const int FirstSamples = 4096, MaxSamples = 1 << 18;
+            internal const int FirstSamples = 4096, MaxSamples = 1 << 16;
             const double Z = 3;
 
             /// <summary> whether an error above maxShare was found or cannot be excluded although points differ </summary>
@@ -106,8 +106,9 @@ namespace gs
                 if (m.TriangleCount == 0)
                     return p => false;
                 var tree = new DMeshAABBTree3(m, true);
-                tree.FastWindingNumber(Vector3d.Zero);      // (builds its cache, before the parallel queries)
-                return p => Math.Abs(tree.FastWindingNumber(p)) >= 0.5;
+                // (the sum over the open boundaries of the boxes, not the approximation of FastWindingNumber: it is exact and took a fifth of the time on real files)
+                tree.WindingNumber(Vector3d.Zero);          // (builds its cache, before the parallel queries)
+                return p => Math.Abs(tree.WindingNumber(p)) >= 0.5;
             }
 
             static void AddBoxes(DMesh3 m, List<AxisAlignedBox3d> boxes)

@@ -190,6 +190,25 @@ namespace geometry3Sharp.Tests
             Assert.Equal(Pow2(-18), p.Report.Route[2].Grid);
         }
 
+        // the repair of the rounding stops at its effort limit, before the conflict search: a run with the search (and the step Residue) would be the first one again
+        [Theory]
+        [InlineData(false)] [InlineData(true)]
+        public void ARoundingRefusalAtTheEffortLimit_IsNotRunAgain(bool repair)
+        {
+            foreach (bool limit in new[] { true, false }) {
+                int booleans = 0;
+                ExactMeshBoolean last = null;
+                var p = new SolidBooleanPipeline(SolidBooleanPipelineInputGridTests.Fragment(), D) { AutomaticSteps = Auto.None, RepairOnRefusal = repair };
+                p.ConfigureBoolean = op => { ++booleans; last = op; if (limit) op.RoundingMaxPairTests = 1; };
+                Assert.False(p.Compute());
+                Assert.Equal(ExactMeshBoolean.BooleanStatus.RoundingNotClean, p.BooleanStatus);
+                Assert.Equal(limit, last.Rounding.EvaluationLimitReached);
+                Assert.True(last.Rounding.RemainingIntersections > 0);
+                Assert.Equal(limit ? 1 : repair ? 3 : 2, booleans);
+                Assert.Equal(!limit, p.Report.Route.Any(s => s.Name == "ConflictSearch"));
+            }
+        }
+
         // ---- the retry fails too: the first failure is the result ----
 
         [Fact]
