@@ -297,7 +297,7 @@ In-place smoothing is order dependent with parallel smoothing and is off by defa
 ## 11. M5 SI guard in the Remesher and `GuardedRemesh`
 
 **Contract**
-`PreventSelfIntersections`: `collapse_creates_intersection`, `flip_creates_intersection`, `split_creates_intersection_counted`, `check_split_vertex` for edge operations, and `apply_moves_without_intersections` for M2 and M3. It shares the grid and the exact predicate with the Reducer guard but not the test: it queries the grid per new triangle, with a `beyond_plane` shortcut, no union query, no valence limit `[per review, unverified in detail]`. `GuardedRemesh.Run` first remeshes without the guard, then decides.
+`PreventSelfIntersections`: `collapse_creates_intersection`, `flip_creates_intersection`, `split_creates_intersection_counted`, `check_split_vertex` for edge operations, and `apply_moves_without_intersections` for M2 and M3. It shares the grid and the exact predicate with the Reducer guard but not the test: one grid query with the union box of the new triangles, as in the Reducer, but no valence limit `[code]`. `GuardedRemesh.Run` first remeshes without the guard, then decides.
 
 **Invariants after the phase**
 With the guard on and an input without SI the result has none, up to the exact test: guarded 0 of 86 not clean against 63 of 86 for the pmp 3.0.0 reference, which has no SI guard `[runs 49478740198, 49553172223]`. Statuses: `Unguarded` (the output has no crossing), `InputIntersecting`, `TooLargeForRerun`, `GuardedRerun`, `RerunBudgetExceeded`.
@@ -307,12 +307,26 @@ With the guard on and an input without SI the result has none, up to the exact t
 r = Remesh(unguarded);  if r has no crossing: return r                          (Unguarded)
 if the input intersects: return r                                                (InputIntersecting)
 if the output is too large for a rerun: return r                                 (TooLargeForRerun)
-r2 = Remesh(PreventSelfIntersections) within a work budget of 19,416,710 pair tests (DefaultMaxRerunWork, the 95th percentile)
+r2 = Remesh(CheckedPasses) within a work budget of 19,416,710 pair tests (DefaultMaxRerunWork, the 95th percentile)
 return r2, or r if the budget ran out                                            (GuardedRerun, RerunBudgetExceeded)
 ```
+One pass of `CheckedPasses` (`Remesher.CheckedPass.cs`; a subclass has the guard everywhere instead):
+```
+S = copy of mesh and constraints;  region = empty
+for attempt = 0, 1, ...:
+    run the pass: attempt 0 without the guard, 1 to 5 with the guard for triangles that meet region, 6 with the guard everywhere
+    if the pass turned a part inside out (M4 undid it): attempt 6 next
+    P = crossing pairs of the whole mesh (exact)
+    if P is empty: if no closed part is on another side of another one: keep the pass, else attempt 6;  after attempt 6 with P not empty or a part on another side: keep S
+    region += boxes of the pairs in P, expanded by attempt / 2 + 3 / 4 edge lengths;  restore S
+```
+What the test at the end of a pass does not see: it finds every crossing that is left, but not a passage that leaves none. The guard everywhere has the same limit, because it tests the end positions of the moves. Of these passages two are found: a closed part that turned inside out (M4), and one that is now on another side of a closed part (`ShellNesting`). Not found are two parts beside each other that swap places, an open sheet that passes completely through something, and a strand whose middle passes another strand while its ends stay, so linked rings can come apart. In 64 tries with hooked bars the last one did not happen (review of #3391).
+
+`ShellNesting` finds the pairs of closed parts whose boxes lie in each other (a sweep along the axis with the fewest overlaps), then takes one point of the inner part and counts the signed crossings of a ray with the outer one, with exact signs, in a box tree of that part. So parts in a row or a plate cost no rays, and one shell around them costs one short query per part. The point must not be on another part: parts can touch at a shared vertex, so a vertex of its own is used, or else the middle of a triangle. `GuardRegion` is a tree over the boxes, so a box as large as the mesh costs no more than a small one. The region starts empty in each pass: kept over the passes it was slower, because the crossings appear at new places.
+
 `GuardWork` counts every `pair_intersects` call (float filter and exact test) in edge operations, not in M2 and M3. On `RerunBudgetExceeded` the intersecting `r` stays in the mesh `[code]`.
 
-**Names**: `GuardedRemesh`, `GuardWork`, `DefaultMaxRerunWork`, `RerunBudgetExceeded`, `PreventSelfIntersections`, `SelfIntersectionsRejected`.
+**Names**: `GuardedRemesh`, `GuardWork`, `DefaultMaxRerunWork`, `RerunBudgetExceeded`, `PreventSelfIntersections`, `SelfIntersectionsRejected`, `CheckedPasses`, `GuardRegion`, `ShellNesting`.
 
 **Known failure modes**
 Three of the 20 large models (125067, 69697, 548871) end with SI and `RerunBudgetExceeded`; 125067 was the only one with degenerate triangles before #2994 `[run 49899001298]`. The budget count depends on the order of the work; an order-free count would be 39 % higher (not done). The guarded run takes about 6 times the unguarded one, 219M pair tests on the profiled model, of which about 1.7 % reach the exact predicate (reports of other models give 1 to 9 %); the grid filter dominates `[run 49430237397]`.
