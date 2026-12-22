@@ -84,6 +84,22 @@ namespace g3
             return !(qNew > collapseExceptionBound);
         }
 
+        // the absolute area bound rel * (bounds diagonal)^2 of the triangles' vertices now (0 if rel is not positive, the mesh is empty or the bound is not finite)
+        protected double min_area_from_bounds(double rel)
+        {
+            if (!(rel > 0))
+                return 0;
+            AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
+            foreach (int tid in mesh.TriangleIndices()) {
+                Index3i t = mesh.GetTriangle(tid);
+                box.Contain(mesh.GetVertex(t.a)); box.Contain(mesh.GetVertex(t.b)); box.Contain(mesh.GetVertex(t.c));
+            }
+            if (!(box.Max.x >= box.Min.x))
+                return 0;
+            double d2 = (box.Max - box.Min).LengthSquared;
+            return (d2 > 0 && !double.IsInfinity(d2)) ? rel * d2 : 0;
+        }
+
         // MinCollapseTriangleArea: does the new triangle (na, nb, nc) of the old triangle (va, vb, vc) refuse the collapse?
         // (areas compared as twice the area; a NaN or infinite area, beyond about 1e154, does not refuse)
         protected bool collapse_area_rejects(ref Vector3d na, ref Vector3d nb, ref Vector3d nc, ref Vector3d va, ref Vector3d vb, ref Vector3d vc)
