@@ -93,8 +93,8 @@ If the caller passes a multi-body tool whose shells overlap ($w_M(x) \ge 2$ some
 ### 3.6 One Net per Wall Plane (`MergePlanes`, internal, off by default)
 
 A sweep along an axis stacks its caps and wall strips in few planes. The arrangement cuts all of them against each other: about $n^2$ pieces for $n$ strips.
-`ExactMeshPlaneNet` replaces the triangles of a plane that is normal to an axis or along one, with at least 16 of them, by a triangulation of their sum, each region as
-often as the triangles cover it, counted with their orientation.
+`ExactMeshPlaneNet` replaces the triangles of a plane that is normal to an axis or along one, with at least 16 of them, by a triangulation of their sum. Each region is in it
+once, with the number of times that the triangles cover it, counted with their orientation. `ExactMeshBoolean.TriangleWeights` (internal) takes these numbers.
 
 **Why the solid does not change.** The old and the new chain lie in the plane and have the same boundary, edge for edge. Their difference is a closed chain in a plane,
 and its winding number is 0 at every point off the plane. So $w$ is the same everywhere off the plane, whatever was rounded inside it: the crossings that the 2D
@@ -103,6 +103,15 @@ checked with integers; a plane that fails, or gains nothing, keeps its triangles
 
 New corners are marked, so that the clean-up of flat regions removes them like points of the arrangement. With `TrackSegmentGroups` nothing is merged, because the
 groups need the walls apart.
+
+**Weights in the boolean.** A triangle with the weight $n$ stands for $n$ copies of itself. The weight enters wherever the winding number changes by a crossing: the
+rays, the walls of the cell graph, the two sides of a kept piece, and the test that the input is closed. Everything else reads geometry only. Two pieces of the
+input at an edge without a third one have the same weight, because the edge is balanced, so they may share a patch as before. A flat region
+(`COPLANAR_REGION_CLIPPING.md`) joins triangles of the same weight only. The weights belong to the triangles as given, so such an input is refused if it is not closed with them, never reoriented.
+
+**The limit for oblique edges.** The walls keep their straight edges, and a rounded crossing is off them by a rounding error. So they cut the triangles and slivers around it
+into tiny pieces. A plane therefore keeps its triangles if more than one in ten triangles of its net is a sliver with an area (`MinTrianglesPerSliver`). On random
+combs and gears the net was faster up to 9 % slivers and slower from 14 % on. Slivers without an area cost nothing; edges along the axes make only those.
 
 **Slanted walls along an axis.** In a plane that is normal to an axis every rounded point stays in the plane. In a plane along $z$ that is normal to no axis (the wall of
 a prism that moves along $z$) a rounded crossing would leave it, so there the net uses only given vertices. Triangles are grouped by the segment that they are seen as

@@ -1044,6 +1044,10 @@ namespace g3
         internal bool RegionClipping = true;
         // per vertex of the first mesh: made by the caller inside a flat face (ExactMeshPlaneNet), so SimplifyFlatRegions may remove it like a point of its own. null: none
         internal bool[] AddedVertices;
+        // per triangle id of the first mesh, how often it counts in the winding numbers (at least 1): the same solid as that many copies of the triangle, but cut
+        // only once. null: every triangle once. The first mesh must be closed with these numbers. Only for the plain operations on solids: not with sheets,
+        // open first meshes, orientation by nesting or RetainClassification
+        internal int[] TriangleWeights;
 
         // the arrangement of Compute() with this instance's settings (also the one-mesh arrangement of nest_input)
         /// <summary>
@@ -1116,7 +1120,7 @@ namespace g3
                 LinearCoplanarPairs = ArrangementLinearCoplanarPairs && CoverMesh == null, LinearProxyCostRatio = ArrangementLinearProxyCostRatio,
                 ParallelProxySelfJoin = ArrangementParallelProxySelfJoin,
                 RecordEdgeLines = CoplanarWalk && CoverMesh == null, EdgeLinesMinCoplanar = CoplanarWalkMinCoplanar, RegionClipping = RegionClipping,
-                PreserveTriangleGroups = PreserveTriangleGroups };
+                PreserveTriangleGroups = PreserveTriangleGroups, TriangleWeights = TriangleWeights };
         }
 
         // #2641: a repair of the exact result before rounding with the settings of an earlier one and another edit order
@@ -1268,6 +1272,15 @@ namespace g3
                 if (sheet[0])
                     return refuse_sheet(SheetRefusal.AsFirstOperand, "a sheet cannot be the first operand of a Difference");
             }
+            if (TriangleWeights != null) {
+                if (sheet != null || Orientation == OrientationModes.ByNesting || RetainClassification || ForceGeneralizedWinding)
+                    return fail(BooleanStatus.InvalidInput, "TriangleWeights is for closed solids: not with sheets, orientation by nesting, RetainClassification or ForceGeneralizedWinding");
+                if (TriangleWeights.Length < inputs[0].MaxTriangleID)
+                    return fail(BooleanStatus.InvalidInput, "TriangleWeights has fewer entries than the first mesh has triangle ids");
+                for (int t = 0; t < inputs[0].MaxTriangleID; ++t)
+                    if (inputs[0].IsTriangle(t) && TriangleWeights[t] < 1)
+                        return fail(BooleanStatus.InvalidInput, "a triangle weight is below 1");
+            }
             // inconsistently oriented inputs (flipped triangles, as from broken files) are oriented consistently per
             // component first, on copies: their winding numbers are not meaningful otherwise (the generalized
             // winding number jumps the wrong way across a flipped triangle, so next to it the inside reads as outside)
@@ -1309,6 +1322,8 @@ namespace g3
                 if (Orientation == OrientationModes.Refuse && prepared[m].ReorientedInClosed > 0)
                     return fail(BooleanStatus.InconsistentOrientation, "input mesh " + m + " is inconsistently oriented: " + prepared[m].ReorientedInClosed + " of its " +
                         prepared[m].Source.TriangleCount + " triangles disagree with the orientation of the larger part of a closed component (Orientation = AreaMajority reorients by area)");
+            if (TriangleWeights != null && ExactWinding[0] == false)
+                return fail(BooleanStatus.OpenInput, "the first mesh is not closed when its triangles count as often as TriangleWeights says");
             ExactWindingA = ExactWinding[0];
             ExactWindingB = inputs.Count > 1 && ExactWinding[1];
             if (sheet != null && ExactWinding[0] == false)

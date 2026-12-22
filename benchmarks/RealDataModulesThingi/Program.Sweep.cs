@@ -345,14 +345,14 @@ static partial class Program
     }
     static bool sweepPlanes = false;
 
-    // module sweep_planes: "planes looked at / replaced / failed: triangles before>after, slivers"
+    // module sweep_planes: "planes looked at / replaced / failed / too oblique: triangles before>after, slivers"
     static void NetCounts(ExactMeshSweptVolume op, Dictionary<string, object> r)
     {
         const System.Reflection.BindingFlags all = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public;
         object net = sweepPlanes ? typeof(ExactMeshSweptVolume).GetField("LastPlaneNet", all)?.GetValue(op) : null;
         if (net == null) return;
         object N(string f) => net.GetType().GetField(f, all)?.GetValue(net);
-        r["nets"] = $"{N("Planes")}/{N("PlanesReplaced")}/{N("PlanesFailed")}: {N("TrianglesBefore")}>{N("TrianglesAfter")}, {N("Slivers")}";
+        r["nets"] = $"{N("Planes")}/{N("PlanesReplaced")}/{N("PlanesFailed")}/{N("PlanesTooOblique")}: {N("TrianglesBefore")}>{N("TrianglesAfter")}, {N("Slivers")}";
     }
 
     // The hook is internal; reflection keeps the benchmark out of InternalsVisibleTo.
