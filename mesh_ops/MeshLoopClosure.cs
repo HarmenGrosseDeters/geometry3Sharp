@@ -191,7 +191,7 @@ namespace g3
             }
             foreach (int eid in Mesh.BoundaryEdgeIndices()) {
                 var key = edge_key(Mesh, eid);
-                if (!boundary.TryGetValue(key, out int left) || left == 0)
+                if (!boundary.TryGetValue(key, out int left))
                     return false;
                 boundary[key] = left - 1;
             }

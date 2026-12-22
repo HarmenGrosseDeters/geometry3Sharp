@@ -54,6 +54,19 @@ namespace g3.Examples
         }
 
         /// <summary>
+        /// Repair with a check of the outside (MarkLostSurface, opt-in): wallLost says that the result has lost surface there, eg a wall that is
+        /// thinner than a cell of the solidify's grid. The result is a clean solid either way; whether it is still useful is the caller's to say.
+        /// </summary>
+        public static DMesh3 RepairAndCheckWalls(DMesh3 input, out bool wallLost, out double lostShare)
+        {
+            var repair = new MeshRobustRepair(new DMesh3(input)) { MarkLostSurface = true };
+            bool ok = repair.Apply();
+            wallLost = (repair.ResultLosses & MeshRobustRepair.Losses.OuterSurface) != 0;
+            lostShare = repair.LostSurfaceShare;                // of the input's area; NaN if there is no result to measure
+            return ok ? repair.Mesh : null;                     // null: see repair.ResultReason
+        }
+
+        /// <summary>
         /// Repair of a broken triangle soup that keeps its sharp edges if the repair ends in the alpha wrap: the sharp-feature
         /// pass on the wrap, with the creases taken from the soup's varifold (no welded edges needed). wrapped says whether the
         /// wrap was used (otherwise the switches change nothing). wrapRelativeAlpha: the wrap's alpha is the diagonal over it
