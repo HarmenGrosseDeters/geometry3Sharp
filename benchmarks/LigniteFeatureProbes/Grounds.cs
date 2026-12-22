@@ -38,7 +38,7 @@ static partial class Program
         void Cut(string kind, DMesh3 seam)
         {
             var bo = new ExactMeshBoolean(plain, seam, ExactMeshBoolean.Operations.Difference) { SafeRounding = true }; bool ok = bo.Compute(); string clean = ok ? Clean(bo.Result) : bo.Status.ToString();
-            if (ok && clean == "") res.Add(new Ground { Id = id, Class = cls, Kind = kind, Mesh = bo.Result, Plain = plain }); else Row(new { kind = "ground-skipped", id, cls, ground = kind, clean });
+            var sh = ok && clean == "" ? Shells(bo.Result) : (0, 0); if (ok && clean == "" && (kind == "hollow" ? sh.Item2 >= 1 : sh.Item2 == 0)) res.Add(new Ground { Id = id, Class = cls, Kind = kind, Mesh = bo.Result, Plain = plain }); else Row(new { kind = "ground-skipped", id, cls, ground = kind, clean, shells = sh.ToString() });
         }
         // a sheet parallel to the surface, 3 m below it at one side and 0.3 m at the other, up to 5 m thick and pinching out at a third side: a hollow without an opening
         int r = half * 5 / 8 / cell * cell;

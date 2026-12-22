@@ -9,6 +9,8 @@ sealed class DistanceOracle
     readonly double[] _p; readonly Dictionary<(int, int, int), List<int>> _bins = new(); readonly double _cell; readonly Vector3d _o; readonly int _reach;
     public DistanceOracle(DMesh3 m, double cell)
     {
+        bool finite = true; foreach (int v in m.VertexIndices()) { var q = m.GetVertex(v); if (!double.IsFinite(q.x + q.y + q.z)) finite = false; }
+        if (!finite || m.TriangleCount == 0) { _p = new double[0]; return; }
         _cell = cell; var b = m.GetBounds(); _o = b.Min; _reach = (int)(b.DiagonalLength / cell) + 2; var p = new List<double>(); int t = 0;
         foreach (int id in m.TriangleIndices()) {
             var v = m.GetTriangle(id); Vector3d lo = new Vector3d(double.MaxValue, double.MaxValue, double.MaxValue), hi = -lo;
@@ -24,6 +26,7 @@ sealed class DistanceOracle
     /// <summary> distance to the nearest triangle: cells in growing cubes until nothing nearer can follow </summary>
     public double Distance(Vector3d q)
     {
+        if (!double.IsFinite(q.x + q.y + q.z) || _p.Length == 0) return double.PositiveInfinity;      // nothing to measure against counts as infinitely far, never as near
         var (a, b, c) = Key(q); double best = double.MaxValue;
         for (int r = 0; r <= 4 * _reach; ++r) {
             if (best <= (double)(r - 1) * _cell * (r - 1) * _cell && r > 0) break;
@@ -45,6 +48,7 @@ sealed class DistanceOracle
     public (double max, Vector3d at) Largest(DMesh3 from, double spacing)
     {
         var pts = new List<Vector3d>(); foreach (int v in from.VertexIndices()) if (from.GetVtxEdgeCount(v) > 0) pts.Add(from.GetVertex(v));
+        if (pts.Count == 0) return (double.PositiveInfinity, Vector3d.Zero); foreach (var q in pts) if (!double.IsFinite(q.x + q.y + q.z)) return (double.PositiveInfinity, q);
         foreach (int t in from.TriangleIndices()) {
             var v = from.GetTriangle(t); Vector3d a = from.GetVertex(v.a), b = from.GetVertex(v.b), c = from.GetVertex(v.c);
             int n = (int)Math.Ceiling(Math.Max((b - a).Length, Math.Max((c - b).Length, (a - c).Length)) / spacing); if (n < 2) { pts.Add((a + b + c) / 3); continue; }

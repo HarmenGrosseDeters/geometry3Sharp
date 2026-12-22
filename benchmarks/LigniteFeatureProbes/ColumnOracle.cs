@@ -159,8 +159,8 @@ static class ColumnOracle
         return o;
     }
 
-    /// <summary> compares a plane cut with the base solid on the kept side of the plane, (p - origin).n &lt; 0: each line is clipped at its own crossing with the plane. A line nearly in the plane counts only by its side </summary>
-    public static Outcome CheckCut(DMesh3 result, DMesh3 baseSolid, Vector3d origin, Vector3d n, int perAxis, ulong seed, double tol)
+    /// <summary> compares a plane cut with the base solid on the kept side of the plane, (p - origin).n &lt; 0: each line is clipped at its own crossing with the plane. A line nearly in the plane counts only by its side; <paramref name="onlyAlong"/>: only those (for the canaries) </summary>
+    public static Outcome CheckCut(DMesh3 result, DMesh3 baseSolid, Vector3d origin, Vector3d n, int perAxis, ulong seed, double tol, bool onlyAlong = false)
     {
         var o = new Outcome(); AxisAlignedBox3d box = baseSolid.GetBounds(); Vector3d c = box.Center; var rng = new SplitMix(seed); double at0 = n.Dot(origin - c);
         for (int axis = 0; axis < 3; ++axis) {
@@ -168,7 +168,7 @@ static class ColumnOracle
             for (int i = 0; i < perAxis; ++i) {
                 double u = (2 * rng.Next() - 1) * hu, v = (2 * rng.Next() - 1) * hv, left = at0 - nu * u - nv * v; var want = bt.Cross(u, v, out _); double scale = 1;
                 if (Math.Abs(nw) < 1e-3) { if (Math.Abs(left) < 0.1) continue; if (left < 0) want.Clear(); }
-                else { double w = left / nw; want = Minus(want, new List<(double lo, double hi)> { nw > 0 ? (w, double.MaxValue) : (-double.MaxValue, w) }); scale = Math.Abs(nw); }
+                else if (onlyAlong) continue; else { double w = left / nw; want = Minus(want, new List<(double lo, double hi)> { nw > 0 ? (w, double.MaxValue) : (-double.MaxValue, w) }); scale = Math.Abs(nw); }
                 var got = rt.Cross(u, v, out bool bal); double d = Difference(want, got);
                 ++o.Columns; o.ColumnVolume += want.Sum(x => x.hi - x.lo); if (!bal) ++o.Unbalanced; if (d * scale > tol) ++o.Bad;
                 if (d > o.WorstM) { o.WorstM = d; o.WorstAt = $"axis {"xyz"[axis]} u {u:R} v {v:R} about the box centre"; }

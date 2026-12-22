@@ -33,7 +33,7 @@ static partial class Program
     {
         foreach (var (name, o, n0) in CutPlanes(g.Plain, 77 + (ulong)g.Id)) {
             double total = Vol(g.Mesh), sum = 0; bool both = true;
-            foreach (int side in new[] { 1, -1 }) { var r = CutCase(g, name, o, side * n0); if (double.IsNaN(r)) both = false; else sum += r; }
+            foreach (int side in new[] { 1, -1 }) { var r = CutCase(g, name, side, o, side * n0); if (double.IsNaN(r)) both = false; else sum += r; }
             Row(new { kind = "cut-sum", g.Id, g.Class, ground = g.Kind, plane = name, both, missing = Math.Abs(sum - total), total });
         }
     }
@@ -45,14 +45,21 @@ static partial class Program
         return m;
     }
 
-    static double CutCase(Ground g, string plane, Vector3d o, Vector3d n)
+    /// <summary> right: clean, and every line as expected; an empty half must be empty </summary>
+    static bool CutRight(DMesh3 m, DMesh3 ground, Vector3d o, Vector3d n, out ColumnOracle.Outcome c) { c = ColumnOracle.CheckCut(m, ground, o, n, 300, 9, 1e-3); return c.Bad == 0 && c.Unbalanced == 0 && (m.TriangleCount == 0 || Clean(m) == ""); }
+
+    static double CutCase(Ground g, string plane, int side, Vector3d o, Vector3d n)
     {
         var sw = Stopwatch.StartNew(); var m = PlainCut(g.Mesh, o, n, out string note); double ms = sw.Elapsed.TotalMilliseconds;
-        string clean = m.TriangleCount == 0 ? "" : Clean(m); var c = ColumnOracle.CheckCut(m, g.Mesh, o, n, 300, 9, 1e-3); double v = m.TriangleCount == 0 ? 0 : Vol(m);
-        var big = PlainCut(Scaled(g.Mesh, 8), o * 8, n, out _); var half = HalfSpace(g.Mesh.GetBounds(), o, n);
-        var bo = new ExactMeshBoolean(g.Mesh, half, ExactMeshBoolean.Operations.Intersection) { SafeRounding = true }; sw.Restart(); bool exact = bo.Compute(); double exactMs = sw.Elapsed.TotalMilliseconds;
-        Row(new { kind = "cut", g.Id, g.Class, ground = g.Kind, plane, up = n.z > 0 || n.x > 0, note, clean, bad = c.Bad, worst = c.WorstM, unbalanced = c.Unbalanced, c.Columns, at = c.Bad > 0 ? c.WorstAt : "", ms = Math.Round(ms), inTris = g.Mesh.TriangleCount, tris = m.TriangleCount,
-            vol = v, exactVol = exact && bo.Result != null ? Vol(bo.Result) : double.NaN, exactStatus = bo.Status + (exact && bo.Result.TriangleCount > 0 ? " " + Clean(bo.Result) : ""), exactMs = Math.Round(exactMs), scaleBits = SameBits(m, big, 8) });
+        bool right = CutRight(m, g.Mesh, o, n, out var c); string clean = m.TriangleCount == 0 ? "" : Clean(m); double v = Vol(m);
+        // planted: the result against the plane 1 cm further out and further in, an empty result, the uncut ground and the cut without its cap. Where the plane only touches the ground, one half is empty and the other is the
+        // ground itself; there the wrong answers are the ground and the empty result
+        double lo = double.MaxValue, hi = double.MinValue; foreach (int q in g.Mesh.VertexIndices()) { double d = (g.Mesh.GetVertex(q) - o).Dot(n); lo = Math.Min(lo, d); hi = Math.Max(hi, d); } bool whole = hi < 1e-9, none = lo > -1e-9;
+        bool Rejected(DMesh3 r, double shift = 0) => !CutRight(r, g.Mesh, o + shift * n, n, out _); var open = new DMesh3(g.Mesh); new MeshPlaneCut(open, o, n).Cut(); bool uncapped = open.IsClosed() || Rejected(open);
+        bool seen = (whole || Rejected(g.Mesh)) && (none || Rejected(new DMesh3())) && (whole || none || (Rejected(m, 0.01) && Rejected(m, -0.01) && uncapped));
+        var big = PlainCut(Scaled(g.Mesh, 8), o * 8, n, out _); var bo = new ExactMeshBoolean(g.Mesh, HalfSpace(g.Mesh.GetBounds(), o, n), ExactMeshBoolean.Operations.Intersection) { SafeRounding = true }; sw.Restart(); bool exact = bo.Compute() && bo.Result != null; double exactMs = sw.Elapsed.TotalMilliseconds;
+        Row(new { kind = "cut", verdict = Verdict("cut " + g.Kind, true, right, seen), g.Id, g.Class, ground = g.Kind, plane, side, note, clean, bad = c.Bad, worst = c.WorstM, unbalanced = c.Unbalanced, c.Columns, meanLen = c.ColumnVolume, at = c.Bad > 0 ? c.WorstAt : "", ms = Math.Round(ms), inTris = g.Mesh.TriangleCount, tris = m.TriangleCount,
+            vol = v, exactVol = exact ? Vol(bo.Result) : double.NaN, exactStatus = bo.Status.ToString(), exactClean = exact && bo.Result.TriangleCount > 0 ? Clean(bo.Result) : "", exactMs = Math.Round(exactMs), scaleBits = SameBits(m, big, 8) });
         return v;
     }
 
@@ -70,6 +77,10 @@ static partial class Program
             Vector3d o = new Vector3d(0.31, 0.17, 95.3), n = new Vector3d(0.3, 0.2, 0.9).Normalized; var bo = new ExactMeshBoolean(g.Mesh, HalfSpace(g.Mesh.GetBounds(), o, n), ExactMeshBoolean.Operations.Intersection); bo.Compute();
             var c = ColumnOracle.CheckCut(bo.Result, g.Mesh, o, n, 400, 9, 1e-6); Expect("cut-oracle-" + g.Kind, c.Bad == 0 && c.Unbalanced == 0 && c.ColumnVolume > 0, new { c.Bad, c.WorstM });
             var bad = ColumnOracle.CheckCut(bo.Result, g.Mesh, o + 0.01 * n, n, 400, 9, 1e-3); Expect("cut-1cm-is-seen-" + g.Kind, bad.Bad > 50, new { bad.Bad, bad.WorstM });
+            // without its cap the cut is open (lines that do not close), and a vertical plane is judged by the side of the lines along it
+            var open = new DMesh3(g.Mesh); new MeshPlaneCut(open, o, n).Cut(); var oc = ColumnOracle.CheckCut(open, g.Mesh, o, n, 400, 9, 1e-3); Expect("cut-open-is-seen-" + g.Kind, oc.Unbalanced > 50 && Clean(open) != "", new { oc.Unbalanced });
+            Vector3d ov = new Vector3d(0.31, 0, 0), nv = Vector3d.AxisX; var ve = PlainCut(g.Mesh, ov, nv, out _); var vr = ColumnOracle.CheckCut(ve, g.Mesh, ov, nv, 400, 9, 1e-3); int sideways = ColumnOracle.CheckCut(ve, g.Mesh, ov, nv, 400, 9, 1e-3, onlyAlong: true).Columns, wrongSide = ColumnOracle.CheckCut(ve, g.Mesh, ov, -nv, 400, 9, 1e-3, onlyAlong: true).Bad;
+            Expect("cut-lines-along-the-plane-" + g.Kind, vr.Bad == 0 && vr.Unbalanced == 0 && sideways > 700 && wrongSide > 500, new { vr.Bad, sideways, wrongSide });
             if (g.Kind == "hollow") { var lost = ColumnOracle.CheckCut(bo.Result, g.Plain, o, n, 400, 9, 1e-3); Expect("cut-lost-hollow-is-seen", lost.Bad > 50, new { lost.Bad, lost.WorstM }); }
         }
         // two cubes' faces in the plane: a cut through a box at half its height has a known volume

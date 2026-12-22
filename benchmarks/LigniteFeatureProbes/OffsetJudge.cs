@@ -8,7 +8,7 @@ using g3;
 
 static class OffsetJudge
 {
-    public sealed class Outcome { public int MustIn, MissingIn, MustOut, ExtraOut, Undecided, Open; public bool Right => MissingIn == 0 && ExtraOut == 0 && Open == 0; public bool Decides => MustIn > 0 && MustOut > 0; public override string ToString() => $"in {MissingIn}/{MustIn} out {ExtraOut}/{MustOut} undecided {Undecided} open {Open}"; }
+    public sealed class Outcome { public int MustIn, MissingIn, MustOut, ExtraOut, Undecided, Open; public bool Right => MissingIn == 0 && ExtraOut == 0 && Open == 0; public double UndecidedShare => (double)Undecided / Math.Max(1, MustIn + MustOut + Undecided); public bool Decides => MustIn > 0 && MustOut > 0; public override string ToString() => $"in {MissingIn}/{MustIn} out {ExtraOut}/{MustOut} undecided {Undecided} open {Open}"; }
 
     // Why each answer is forced. d: offset, D(t): distance of the point to triangle t, k(t) >= 1: how far a mitred corner of t may reach.
     //   nearer than 0.95 d to the surface (0.95: the library's documented lower limit): in an outward offset it is inside, in an inset outside.
@@ -33,7 +33,7 @@ static class OffsetJudge
         for (int i = 0; i < samples; ++i) {
             if (i % 5 == 4 && rt.Length > 0) {
                 var q = result.GetTriangle(rt[(int)(rng.Next() * rt.Length)]); Vector3d x = result.GetVertex(q.a), y = result.GetVertex(q.b), z = result.GetVertex(q.c), m = (y - x).Cross(z - x); double r1 = rng.Next(), r2 = rng.Next(); if (r1 + r2 > 1) { r1 = 1 - r1; r2 = 1 - r2; }
-                if (m.Length > 0) pts.Add(x + r1 * (y - x) + r2 * (z - x) + m / m.Length * (rng.Next() < 0.5 ? 0.03 * d : -0.03 * d)); continue;
+                if (m.Length > 0) pts.Add(x + r1 * (y - x) + r2 * (z - x) + m / m.Length * (rng.Next() < 0.5 ? 0.03 * d : -0.06 * d)); continue;
             }
             if (i % 5 >= 3) { pts.Add(new Vector3d(box.Min.x + rng.Next() * box.Width, box.Min.y + rng.Next() * box.Height, box.Min.z + rng.Next() * box.Depth)); continue; }
             int t = i % 5 == 0 ? (int)(rng.Next() * n) : Pick(area, rng.Next() * sum); double u = rng.Next(), v = rng.Next(); if (u + v > 1) { u = 1 - u; v = 1 - v; }

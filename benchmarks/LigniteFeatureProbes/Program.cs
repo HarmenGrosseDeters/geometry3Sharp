@@ -25,7 +25,7 @@ static partial class Program
         Canaries(); CollisionCanaries(); CoverCanaries(); CutCanaries(); SimplifyCanaries();
         if (canaryFailed) { Row(new { kind = "invalid", reason = "a canary is wrong" }); return 1; }
         if (mode == "canary") return 0;
-        if (mode.EndsWith("-dry")) { foreach (var g in MakeGrounds(-1, "canary", WavyHeight, 12, 1)) RunGround(mode[..^4], g); return 0; }       // the second round on the procedural ground, without a download
+        if (mode.EndsWith("-dry")) { foreach (var g in MakeGrounds(-1, "canary", WavyHeight, 12, 1)) RunGround(mode[..^4], g); return Totals(); }       // the second round on the procedural ground, without a download
         if (mode == "walls") { WallCost(); return 0; }
         var store = DgmTileStore.DownloadHambach1mAsync(10).GetAwaiter().GetResult();
         var blocks = PickBlocks(store);
@@ -41,8 +41,13 @@ static partial class Program
             if (mode == "offset") OffsetBlock(store, i, blocks[i]);
             if (mode == "collision") { CollisionBlock(store, i, blocks[i]); CollisionBlock(store, i, blocks[i], Utm0E, Utm0N); }
         }
+        return Totals();
+    }
+
+    static int Totals()
+    {
         int wrong = 0;
-        foreach (var kv in Verdicts) { wrong += kv.Value.wrong + kv.Value.notJudged; Row(new { kind = "total", of = kv.Key, kv.Value.right, kv.Value.wrong, kv.Value.refused, kv.Value.notJudged, all = kv.Value.right + kv.Value.wrong + kv.Value.refused + kv.Value.notJudged }); }
+        foreach (var kv in Verdicts) { wrong += kv.Value.wrong + kv.Value.notJudged; Row(new { kind = "total", of = kv.Key, kv.Value.right, kv.Value.wrong, kv.Value.refused, kv.Value.notJudged, undecidedPointsUpTo = kv.Key == "offset" && largestUndecided >= 0 ? largestUndecided : (double?)null, all = kv.Value.right + kv.Value.wrong + kv.Value.refused + kv.Value.notJudged }); }
         return wrong > 0 ? 2 : 0;
     }
 
@@ -90,8 +95,8 @@ static partial class Program
     }
     static double H(DgmTileStore s, double x, double y) => s.SampleHeight(x + 0.5, y + 0.5);      // integer coordinates are sample points: the height is the measured one
 
-    static double Vol(DMesh3 m) => PitSafetyZones.Volume(m);
-    static string Clean(DMesh3 m) => MeshRobustRepair.NotCleanReason(m) ?? "";
+    static double Vol(DMesh3 m) => m.TriangleCount == 0 ? 0 : PitSafetyZones.Volume(m);
+    static string Clean(DMesh3 m) { try { return MeshRobustRepair.NotCleanReason(m) ?? ""; } catch (ArgumentException e) { return "check refused: " + e.Message; } }       // (it throws on a coordinate that is not finite)
 
     // ---------------------------------------------------------------- tools
 

@@ -9,13 +9,13 @@ dotnet run --project benchmarks/LigniteFeatureProbes -c Release -- canary       
 dotnet run --project benchmarks/LigniteFeatureProbes -c Release -- sweep 0 1           # places 0 and 1; no number: all 8
 ```
 
-Modes: `canary`, `walls` (procedural timing case), `sweep`, `chain`, `mink`, `collision`, `proxy`, `offset`. Second round, built
-but not run on terrain yet: `cut` (plane cut), `reduce`, `remesh`; with `-dry` (eg `cut-dry`) they run on a procedural ground.
+Modes: `canary`, `walls` (procedural timing case), `sweep`, `chain`, `mink`, `collision`, `proxy`, `offset`. Second round:
+`cut` (plane cut), `reduce`, `remesh`; with `-dry` (eg `cut-dry`) they run on a procedural ground.
 One JSON row per case on stdout, without geometry or local paths. The first row has the commit, whether tracked files differ
 from it, and the library build. The real modes download the NRW DGM1 tiles (dl-de/zero-2-0) into the user's cache folder; they
 are never committed. Every run starts with the canaries and ends with exit code 1 if one is wrong.
 
-Each row has a `verdict`: `right`, `wrong`, `refused` (the library gave no result) or `not judged`. A row is right only if the
+Each case has a `verdict`: `right`, `wrong`, `refused` (the library gave no result) or `not judged`. A row is right only if the
 same judge, on the same input, rejects planted wrong results in both directions. The last rows are the totals; the exit code is
 2 if a case is wrong or not judged.
 
@@ -34,8 +34,8 @@ They share no code with the features.
 - `ClearanceOracle`: the clearance of two meshes along an axis in exact fractions (`BigInteger`), over all pairs of triangles.
   Doubles only sort the candidates. Checked against a version that uses fractions only (1,500 random soups).
 - `OffsetJudge`: 20,000 points on both sides of the expected offset surface. A point nearer than 0.95 d to the input, or beyond
-  the reach of every face (d), edge and corner (their miter length), has a forced answer; 10 to 20 % lie in between and stay
-  undecided.
+  the reach of every face (d), edge and corner (their miter length), has a forced answer; the points in between stay undecided. The share is
+  in each row and in the totals; most of them are samples on the surface of the result itself.
 
 | Mode | Planted on every input |
 |---|---|
@@ -44,6 +44,8 @@ They share no code with the features.
 | `collision` | asked 1 mm too high and too low; a move 0.1 % longer and shorter |
 | `proxy` | without the largest hull; hulls 1 % larger |
 | `offset` | results made for 1.2 d and 0.9 d; an empty result; the untouched input |
+| `cut` | the plane 1 cm further out and in; an empty result; the uncut ground; the cut without its cap |
+| `reduce`, `remesh` | the input itself; an empty result; a triangle missing; an extra box; a shell lost; a vertex moved |
 
 ## Results (2026-12-22, library of master `f6748a48`, 4 cores, 3 runs at a time, .NET 10)
 
@@ -68,6 +70,8 @@ explain only part of it (345 ms); the rest is not explained.
 
 ## Limits
 
-Random lines can miss a defect smaller than their spacing; `NotCleanReason` covers topology and self-intersections there. Place 1
+`offset`: right means that the distance lies between 0.95 d (the documented lower limit) and the miter reach; whether the corners are
+mitred or round is not checked, and a defect smaller than about one cell can pass. `reduce`, `remesh`: distances are taken at points at
+most 0.4 m apart, so a bound that holds there is not proven. Random lines can miss a defect smaller than their spacing; `NotCleanReason` covers topology and self-intersections there. Place 1
 is too close to the edge of the block for the 1.2 km offset case and is left out of it. Rotating sweeps are not in the library yet
 (#3128).

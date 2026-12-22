@@ -45,18 +45,19 @@ static partial class Program
         }
     }
 
+    static double largestUndecided = double.NegativeInfinity;       // of the offset rows, for the totals
     static void OffsetCase(int id, string cls, DMesh3 ground, double cell, MeshMiteredOffset.OffsetModes mode, double d)
     {
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         var op = new MeshMiteredOffset { Mesh = ground, Mode = mode, Distance = d, Cancellation = cts.Token };
         var sw = Stopwatch.StartNew(); bool ok = op.Compute(); double ms = sw.Elapsed.TotalMilliseconds;
         bool outward = mode == MeshMiteredOffset.OffsetModes.Outward; OffsetJudge.Outcome J(DMesh3 m, double at) => OffsetJudge.Judge(ground, m, outward, at, 20000, 12);
-        var o = ok ? J(op.Result, d) : null;
+        var o = ok ? J(op.Result, d) : null; if (o != null) largestUndecided = Math.Max(largestUndecided, o.UndecidedShare);
         // planted, by the same function on the same input: a result made for 1.2 d and one for 0.9 d (the next distance if the library refuses that one), nothing at all, and the untouched ground
         var plants = new[] { ("1.2 d", J2(1.2) ?? J2(1.15) ?? J2(1.3)), ("0.9 d", J2(0.9) ?? J2(0.85) ?? J2(0.8)), ("empty", J(new DMesh3(), d)), ("ground", J(ground, d)) };
         OffsetJudge.Outcome J2(double f) { var q = new MeshMiteredOffset { Mesh = ground, Mode = mode, Distance = f * d, Cancellation = cts.Token }; return q.Compute() ? J(q.Result, d) : null; }
         bool seen = o != null && o.Decides && plants.All(p => p.Item2 != null && !p.Item2.Right);
-        Row(new { kind = "offset", verdict = Verdict("offset", ok, ok && o.Right && Clean(op.Result) == "", seen), judge = o?.ToString() ?? "", planted = string.Join("; ", plants.Select(p => p.Item1 + ": " + (p.Item2?.ToString() ?? "refused"))), id, cls, cell, d, mode = mode.ToString(), inTris = ground.TriangleCount, status = op.Status.ToString(), error = op.Error, ms = Math.Round(ms), tris = op.Result?.TriangleCount ?? 0, clean = ok ? Clean(op.Result) : "", op.RoundingClean });
+        Row(new { kind = "offset", verdict = Verdict("offset", ok, ok && o.Right && Clean(op.Result) == "", seen), judge = o?.ToString() ?? "", undecidedShare = o?.UndecidedShare,  planted = string.Join("; ", plants.Select(p => p.Item1 + ": " + (p.Item2?.ToString() ?? "refused"))), id, cls, cell, d, mode = mode.ToString(), inTris = ground.TriangleCount, status = op.Status.ToString(), error = op.Error, ms = Math.Round(ms), tris = op.Result?.TriangleCount ?? 0, clean = ok ? Clean(op.Result) : "", op.RoundingClean });
     }
 
     static void CoverCanaries()
