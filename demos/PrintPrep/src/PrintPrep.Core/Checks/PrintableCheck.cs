@@ -34,7 +34,7 @@ public static class PrintableCheck
     public sealed record Result(
         bool Printable, string Reason, double InputKept, double InputKeptFine, double InputMaxDistance, double ResultNearInput, bool OpenInput,
         double ThinArea, double ThinArea100, double ThinArea200, double SizeMm, bool Rescaled, int Parts, int PartsOffBed, int Voids, double Seconds, double ThinReachMm, bool ThinFeature,
-        double InputDiagonal, double ResultDiagonal, bool ShapeKeptAtResultSize);
+        double InputDiagonal, double ResultDiagonal, bool ShapeKeptAtResultSize, double VisibleKept, double VisibleKeptFine);
 
     /// <summary>Why a file does not count ("empty", "flat"), or "" if it does.</summary>
     public static string LeftOut(DMesh3 input)
@@ -56,12 +56,13 @@ public static class PrintableCheck
         // the bed is the lowest point of the file; a part that starts higher than a layer needs supports
         int offBed = shells.Count(c => c.volume > 0 && c.tris.Min(t => repaired.GetTriBounds(t).Min.z) > b.Min.z + 0.2 * extent / sizeMm);
         double kept = double.NaN, keptFine = double.NaN, maxDistance = double.NaN, near = double.NaN, thin = double.NaN, thin100 = double.NaN, thin200 = double.NaN, reachMm = double.NaN;
+        double visibleKept = double.NaN, visibleKeptFine = double.NaN;
         bool thinFeature = false, atResultSize = false;
         double inputDiagonal = input.GetBounds().DiagonalLength;
         Result Done(string reason) =>
             new(reason == "", reason, kept, keptFine, maxDistance, near, open, thin, thin100, thin200, sizeMm, rescaled,
                 shells.Count(c => c.volume > 0), offBed, shells.Count(c => c.volume < 0), sw.Elapsed.TotalSeconds, reachMm, thinFeature,
-                inputDiagonal, b.DiagonalLength, atResultSize);
+                inputDiagonal, b.DiagonalLength, atResultSize, visibleKept, visibleKeptFine);
 
         CleanlinessCheckResult clean = MeshCleanlinessOracle.Check(repaired);
         if (!clean.Clean) return Done("not_clean");
@@ -89,6 +90,9 @@ public static class PrintableCheck
         (kept, keptFine, near) = (f.OuterRecall[0], f.OuterRecall[1], f.Precision[0]);
         atResultSize = f.OuterRecall[2] >= MinInputKept && f.OuterRecall[3] >= MinInputKeptFine && f.Precision[2] >= MinResultNearInput;
         maxDistance = f.OuterMaxDistanceReferenceToMesh * size / diag;
+
+        double[] seen = VisibleSurface.Kept(input, repaired, [ShapeTolerance * diag, Math.Min(ShapeTolerance * diag, nozzle)]);
+        (visibleKept, visibleKeptFine) = (seen[0], seen[1]);   // a cross-check in the row, no part of the verdict
 
         // an input without any outer surface (every sheet doubled) has nothing that could be compared: not proven, so not printable
         return Done(!(kept >= MinInputKept) ? "shape_lost"

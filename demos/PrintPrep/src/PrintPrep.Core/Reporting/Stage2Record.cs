@@ -219,6 +219,13 @@ public sealed class Stage2Record
     [JsonPropertyName("result_diagonal")]
     public double? ResultDiagonal { get; set; }
 
+    // the shape limits' shares, measured on what is visible from outside instead of by winding numbers: a cross-check, no part of the verdict
+    [JsonPropertyName("visible_surface_kept")]
+    public double? VisibleSurfaceKept { get; set; }
+
+    [JsonPropertyName("visible_surface_kept_fine")]
+    public double? VisibleSurfaceKeptFine { get; set; }
+
     // the shape limits hold also with 1 % of the smaller of the two diagonals
     [JsonPropertyName("shape_kept_at_result_size")]
     public bool ShapeKeptAtResultSize { get; set; }

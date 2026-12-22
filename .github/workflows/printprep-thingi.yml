@@ -115,7 +115,7 @@ jobs:
           def check_int(name, lo, hi):
               if not re.fullmatch(r"[0-9]{1,5}", e[name]) or not lo <= int(e[name]) <= hi:
                   sys.exit(f"{name.lower()} must be {lo} to {hi}")
-          if not re.fullmatch(r"[0-9, ]{0,2000}", e["IDS"]):
+          if not re.fullmatch(r"[0-9, ]{0,20000}", e["IDS"]):
               sys.exit("ids must be numbers separated by commas")
           check_int("COUNT", 1, 10000)
           check_int("FIRST", 0, 9999)

@@ -174,6 +174,44 @@ public sealed class UsabilityTests
         Assert.Equal((2, 1), (Judge(both, both).Parts, Judge(both, both).PartsOffBed));
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void Printable_ALostHalfCountsWhateverTheDirectionOfTheParts(bool reverseA, bool reverseB)
+    {
+        // two overlapping spheres, each with a small hole, as models 51450 and 60745: the volume ratings read an inside-out open part as empty
+        DMesh3 a = CanaryGenerators.CreateIcosphere(20, 3, Vector3d.Zero), b = CanaryGenerators.CreateIcosphere(20, 3, new Vector3d(25, 0, 0));
+        DMesh3 union = Bool(a, b, ExactMeshBoolean.Operations.Union);
+        DMesh3 OpenPart(DMesh3 m, double side, bool reverse)
+        {
+            var open = new DMesh3(m);
+            open.RemoveTriangle(open.TriangleIndices().MaxBy(t => side * open.GetTriCentroid(t).x));
+            if (reverse) open.ReverseOrientation();
+            return open;
+        }
+        DMesh3 input = Append(OpenPart(a, -1, reverseA), OpenPart(b, 1, reverseB));
+        PrintableCheck.Result lost = Judge(input, a), right = Judge(input, union);
+        Assert.Equal("shape_lost", lost.Reason);
+        Assert.InRange(lost.VisibleKept, 0.4, 0.7);
+        Assert.InRange(right.VisibleKept, 0.98, 1.0);   // a little of the hidden part is seen through the holes
+        // known limit: with opposite directions the winding numbers cancel where the parts overlap, the hidden surface counts as outer, and
+        // the right result is refused. The check errs towards "not printable" there
+        Assert.Equal(reverseA == reverseB ? "" : "shape_lost", right.Reason);
+    }
+
+    [Fact]
+    public void VisibleSurface_LeavesOutWhatIsInside()
+    {
+        DMesh3 body = Box(0, 0, 0, 40, 40, 40), both = Append(body, Box(10, 10, 10, 30, 30, 30));
+        Assert.Equal(1.0, VisibleSurface.Kept(both, body, [0.1])[0]);
+        // a wall moved by 1: seen, and lost for the smaller tolerance only
+        double[] kept = VisibleSurface.Kept(body, Box(0, 0, 0, 40, 40, 39), [0.5, 1.5]);
+        Assert.InRange(kept[0], 0.8, 0.84);
+        Assert.Equal(1.0, kept[1]);
+    }
+
     [Fact]
     public void Printable_ASmallLostPinCounts()
     {
