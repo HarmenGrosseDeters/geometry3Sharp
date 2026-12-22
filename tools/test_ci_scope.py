@@ -108,46 +108,61 @@ class CiWorkflow(unittest.TestCase):
         header = self.job("netstandard").split("steps:")[0]
         self.assertIn("runs-on: windows-latest", header)
         self.assertRegex(header, r"\n    if: needs\.scope\.outputs\.full == 'true' && \(" + re.escape(condition) + r"\)\n")
-        # its legs (netstandard, and on master netstandard-b) are the matrix of that one job
+        # its legs (netstandard, and on master netstandard-b and netstandard-c) are the matrix of that one job
         self.assertIn('"name":"netstandard-b"', header)
+        self.assertIn('"name":"netstandard-c"', header)
 
 
 class NetstandardShards(unittest.TestCase):
-    """The two net48 shards of the full suite (master, schedule, dispatch, tags): b is the exact complement of a (every test runs
-    once). Since 2026-12-03 the filters are tools/ci_scope.py NET48_SHARD_A (ci.yml takes them from ci_scope.py --net48)."""
+    """The three net48 shards of the full suite (master, schedule, dispatch, tags): every test runs in exactly one. The filters are
+    tools/ci_scope.py NET48_SHARD_A / NET48_SHARD_B (ci.yml takes them from ci_scope.py --net48)."""
 
     @classmethod
     def setUpClass(cls):
         tail = "&" + c.NET48_FILTER_TAIL
-        cls.a, cls.b = c.net48_filter("a"), c.net48_filter("b")
-        assert cls.a.endswith(tail) and cls.b.endswith(tail)
-        cls.a, cls.b = cls.a[:-len(tail)], cls.b[:-len(tail)]
+        filters = [c.net48_filter(x) for x in "abc"]
+        assert all(f.endswith(tail) for f in filters)
+        cls.a, cls.b, cls.c = (f[:-len(tail)] for f in filters)
 
-    def test_b_is_the_complement_of_a(self):
-        self.assertRegex(self.a, r"^\(FullyQualifiedName~\w+(\|FullyQualifiedName~\w+)*\)$")
-        self.assertRegex(self.b, r"^\(FullyQualifiedName!~\w+(&FullyQualifiedName!~\w+)*\)$")
-        in_a = re.findall(r"FullyQualifiedName~(\w+)", self.a)
-        in_b = re.findall(r"FullyQualifiedName!~(\w+)", self.b)
-        self.assertEqual(in_a, in_b)
-        self.assertEqual(len(in_a), len(set(in_a)), "a substring is listed twice")
-        self.assertGreaterEqual(len(in_a), 20)       # (the 2026-11-29 balance: 29 entries; not emptied by accident)
+    def test_the_filters_are_built_from_the_two_lists(self):
+        both = c.NET48_SHARD_A + c.NET48_SHARD_B
+        self.assertEqual("(" + "|".join("FullyQualifiedName~" + x for x in c.NET48_SHARD_A) + ")", self.a)
+        self.assertEqual("(" + "|".join("FullyQualifiedName~" + x for x in c.NET48_SHARD_B) + ")&("
+                         + "&".join("FullyQualifiedName!~" + x for x in c.NET48_SHARD_A) + ")", self.b)
+        self.assertEqual("(" + "&".join("FullyQualifiedName!~" + x for x in both) + ")", self.c)
+        self.assertEqual(len(both), len(set(both)), "a substring is listed twice")
+        self.assertGreaterEqual(len(c.NET48_SHARD_A), 20)   # (the 2026-11-29 balance: 29 entries; not emptied by accident)
+        self.assertGreaterEqual(len(c.NET48_SHARD_B), 5)
 
     def test_every_test_name_is_in_exactly_one_shard(self):
-        subs_a = re.findall(r"FullyQualifiedName~(\w+)", self.a)
-        subs_b = re.findall(r"FullyQualifiedName!~(\w+)", self.b)
-        for name in ("g3.Tests.QualityMesh2Tests.A", "g3.Tests.ScenarioS2BooleanChainTests.A", "g3.Tests.OtherTests.A",
-                     "g3.Tests.LocaleIndependenceTests.A", "g3.Tests.DeterminismTests.A"):
-            in_a = any(s in name for s in subs_a)
-            in_b = all(s not in name for s in subs_b)
-            self.assertNotEqual(in_a, in_b, name)
+        # the names of the test classes of the project, evaluated as dotnet test evaluates the three filters
+        def evaluate(expr, name):
+            groups = re.findall(r"\(([^()]*)\)", expr)
+            return all(any(t.split("~")[1] in name for t in g.split("|")) if "!~" not in g
+                       else all(t.split("~")[1] not in name for t in g.split("&")) for g in groups)
+
+        root = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tests", "geometry3Sharp.Tests")
+        names = []
+        for folder, _, files in os.walk(root):
+            for f in files:
+                if f.endswith(".cs"):
+                    with open(os.path.join(folder, f), encoding="utf-8-sig") as h:
+                        names += ["g3.Tests.%s.A" % n for n in re.findall(r"\bclass (\w+Tests\w*)", h.read())]
+        self.assertGreater(len(names), 500)
+        counts = [0, 0, 0]
+        for name in names + ["g3.Tests.OtherTests.A", "g3.Tests.ScenarioS2BooleanChainTests.Quad_B"]:
+            hits = [evaluate(x, name) for x in (self.a, self.b, self.c)]
+            self.assertEqual(1, hits.count(True), name)
+            counts[hits.index(True)] += 1
+        self.assertTrue(all(counts), counts)
 
     def test_the_shards_exclude_only_nightly(self):
         # (the full suite on master: Slow included; ci.yml adds Category!=Slow outside the full tier only)
-        for shard in ("a", "b"):
+        for shard in "abc":
             self.assertTrue(c.net48_filter(shard).endswith(")&Category!=Nightly"), shard)
             self.assertNotIn("Slow", c.net48_filter(shard))
         with self.assertRaises(ValueError):
-            c.net48_filter("c")
+            c.net48_filter("d")
 
 
 class LinuxShards(unittest.TestCase):
@@ -283,12 +298,12 @@ class Net48Legs(unittest.TestCase):
     def test_a_pull_request_runs_one_leg_named_netstandard(self):
         self.assertEqual([{"name": "netstandard", "shard": "pr"}], self.legs("pull_request"))
 
-    def test_master_and_the_other_events_run_the_full_suite_in_two_shards(self):
+    def test_master_and_the_other_events_run_the_full_suite_in_three_shards(self):
         # (the check names that tools/master_batch.py requires of a tested master run)
         import master_batch
         for ev in ("schedule", "workflow_dispatch", "push"):
             legs = self.legs(ev)
-            self.assertEqual([("netstandard", "a"), ("netstandard-b", "b")], [(x["name"], x["shard"]) for x in legs], ev)
+            self.assertEqual([("netstandard", "a"), ("netstandard-b", "b"), ("netstandard-c", "c")], [(x["name"], x["shard"]) for x in legs], ev)
             self.assertTrue(set(master_batch.REQUIRED) - {"linux", "linux-b", "linux-c"} <= {x["name"] for x in legs})
         self.assertIn("name: ${{ matrix.name }}", self.header)
 
@@ -313,7 +328,7 @@ class Net48Legs(unittest.TestCase):
         for name in ("Test the Clipper2 package (net48 / netstandard2.0)", "Benchmark reporting regression (MeshRepairBenchmark)",
                      "net48 benchmark build and smoke run (Windows PowerShell)", "net48 benchmark smoke run (PowerShell 7)"):
             step = self.body.split("- name: " + name)[1].split("\n      - ")[0]
-            self.assertIn("matrix.shard != 'b'", step, name)
+            self.assertIn("matrix.shard != 'b' && matrix.shard != 'c'", step, name)
 
     def test_the_pr_filter_is_the_platform_set_and_the_quick_selection(self):
         fixed = "|".join("FullyQualifiedName~." + p for p in c.NET48_PLATFORM_PREFIXES)

@@ -23,7 +23,7 @@ def run(i, sha, branch="master"):
 def jobs(linux, **others):
     """the jobs of a run: the full stage with the given conclusion of linux (and of its shards linux-b and linux-c and of the
     netstandard shards), others as given"""
-    out = {"scope": "success", "linux": linux, "linux-b": linux, "linux-c": linux, "netstandard": linux, "netstandard-b": linux, "isolated": linux,
+    out = {"scope": "success", "linux": linux, "linux-b": linux, "linux-c": linux, "netstandard": linux, "netstandard-b": linux, "netstandard-c": linux, "isolated": linux,
            "time-rule": linux}   # (no tier-rule job: it is a step of linux since 2026-12-08; a run before that passes tier_rule=...)
     out.update({k.replace("_", "-"): v for k, v in others.items()})
     return [{"name": k, "conclusion": v} for k, v in out.items() if v != "absent"]

@@ -284,10 +284,11 @@ only (the test csproj), so `linux` runs them. One job, not two: the selection is
 pay its setup and build again. `test_ci_scope.py` checks that every prefix names a class that net48 compiles. A filter longer than `MAX_WINDOWS_FILTER_CHARS` (30,000; the Windows command line holds 32,767) replaces the changed classes
 with the smoke set, in this job and in `windows-net10`; the full suites on master cover the rest.
 
-**On master** (the batched runs), `workflow_dispatch` and tags: the full net48 suite as before, in the shards `netstandard` (a)
-and `netstandard-b` (b), which `tools/master_batch.py` requires of a tested master run. The shard filters moved from the matrix of
-`ci.yml` to `tools/ci_scope.py` (`NET48_SHARD_A`, `--net48 a|b`), unchanged; b is generated as the complement of a, and
-`test_ci_scope.py` still checks it. A net48-only failure (another PR's tests, a hidden platform difference) now shows first in a
+**On master** (the batched runs), `workflow_dispatch` and tags: the full net48 suite, in the shards `netstandard` (a),
+`netstandard-b` (b) and `netstandard-c` (c), which `tools/master_batch.py` requires of a tested master run. The filters are
+`tools/ci_scope.py` `NET48_SHARD_A` and `NET48_SHARD_B` (`--net48 a|b|c`): b is its list without a, c everything else, and
+`test_ci_scope.py` checks that every test class is in exactly one. Three shards since 2026-12-22 (owner): the former b reached the
+60-minute job timeout in 3 of 6 batches. To undo: restore the two shards in these two files and in `master_batch.py`. A net48-only failure (another PR's tests, a hidden platform difference) now shows first in a
 master batch: narrow it down as in 2.14 ("A red batch").
 
 **Expected saving.** A full-stage PR run took a median of 29 min (`netstandard`) plus 37 min (`netstandard-b`) of Windows job
