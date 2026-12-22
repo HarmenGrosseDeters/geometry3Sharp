@@ -69,36 +69,33 @@ jobs:
         run: |
           echo "commit=$(git rev-parse HEAD)" | tee -a "$GITHUB_STEP_SUMMARY"
           dotnet build benchmarks/TetMeshBenchmark -c Release
-          dotnet build benchmarks/TetCdtReference -c Release
           mkdir -p out
-          timeout 300 dotnet benchmarks/TetMeshBenchmark/bin/Release/net10.0/TetMeshBenchmark.dll surface cube canary_cube 10 | tee out/canary-${{ matrix.shard }}.csv
-          python3 -I - <<'PY'
-          r = open('out/canary-${{ matrix.shard }}.csv').read().strip().split(',')
-          assert r[3] == 'Success' and abs(float(r[10])) < 1e-9 and float(r[14]) >= 5, r
-          PY
-      - name: Canary with point insertion (slotted block through the exact route)
-        run: |
+          TB=benchmarks/TetMeshBenchmark/bin/Release/net10.0/TetMeshBenchmark.dll
           python3 -I benchmarks/TetMeshBenchmark/compare/slot_stl.py "$RUNNER_TEMP/slot.stl"
-          G3_FLIP=1e-6 G3_EXPORT="$RUNNER_TEMP/slot.tets" dotnet benchmarks/TetCdtReference/bin/Release/net10.0/TetCdtReference.dll mesh "$RUNNER_TEMP/slot.stl" 1 400 20000 > /dev/null
-          G3_INSERT=1 G3_STOP=5 dotnet benchmarks/TetMeshBenchmark/bin/Release/net10.0/TetMeshBenchmark.dll tetfile "$RUNNER_TEMP/slot.tets" "$RUNNER_TEMP/slot.stl" 1 2>"$RUNNER_TEMP/slot.err" | tee out/slot-${{ matrix.shard }}.csv
-          cat "$RUNNER_TEMP/slot.err"
-          grep -q '^census,1,.*,conforming,True' "$RUNNER_TEMP/slot.err"
+          # the slotted block: known volume, angles above the target; the same without one triangle has to be refused as open
+          dotnet $TB keep "$RUNNER_TEMP/slot.stl" 1 | tee out/slot-${{ matrix.shard }}.csv
+          python3 -I -c "
+          import sys
+          p = open(sys.argv[1]).read().split('facet normal'); open(sys.argv[2], 'w').write('facet normal'.join(p[:2] + p[3:]))" "$RUNNER_TEMP/slot.stl" "$RUNNER_TEMP/open.stl"
+          dotnet $TB keep "$RUNNER_TEMP/open.stl" 2 | tee out/open-${{ matrix.shard }}.csv
           python3 -I - <<'PY'
           r = open('out/slot-${{ matrix.shard }}.csv').read().strip().split(',')
-          assert r[3] == 'Done' and abs(float(r[10])) < 1e-6 and float(r[14]) >= 5, r
+          assert r[3] == 'Done' and abs(float(r[10])) < 1e-6 and float(r[14]) >= 5 and 'valid yes' in r[15], r
+          r = open('out/open-${{ matrix.shard }}.csv').read().strip().split(',')
+          assert r[3] == 'InputNotSupported' and 'open' in r[15], r
           PY
       - name: Run
         run: |
           TB=benchmarks/TetMeshBenchmark/bin/Release/net10.0/TetMeshBenchmark.dll
-          REF=benchmarks/TetCdtReference/bin/Release/net10.0/TetCdtReference.dll
           mkdir -p "$RUNNER_TEMP/meshes"
           idx=0
           for id in $(cat benchmarks/TetMeshBenchmark/compare/surface-ids-inscope.txt); do
             k=$idx; idx=$((idx + 1)); [ $((k % 4)) -eq ${{ matrix.shard }} ] || continue
             f="$RUNNER_TEMP/meshes/$id.stl"
-            curl -fsS -L --retry 4 --retry-all-errors -m 600 -o "$f" "https://huggingface.co/datasets/Thingi10K/Thingi10K/resolve/main/raw_meshes/$id.stl" || { echo "$id,CDT,0,MISSING_MESH" >> out/final.csv; continue; }
-            bash benchmarks/TetMeshBenchmark/compare/flat_route.sh "$f" "$id" out "$RUNNER_TEMP" "$REF" "$TB"
-            rm -f "$f" "$RUNNER_TEMP/$id.tets"
+            curl -fsS -L --retry 4 --retry-all-errors -m 600 -o "$f" "https://huggingface.co/datasets/Thingi10K/Thingi10K/resolve/main/raw_meshes/$id.stl" || { echo "$id,KEEP,0,MISSING_MESH" >> out/final.csv; continue; }
+            row=$(G3_LIMIT_S=1200 timeout -k 5 1500 dotnet $TB keep "$f" "$id" 2>/dev/null | grep "^$id," | tail -n 1)
+            echo "${row:-$id,KEEP,0,NO_ROW}" | tee -a out/final.csv
+            rm -f "$f"
           done
       - uses: actions/upload-artifact@v4
         if: always()
