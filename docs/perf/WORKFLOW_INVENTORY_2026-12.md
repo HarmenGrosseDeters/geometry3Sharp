@@ -88,6 +88,7 @@ Default shards are the new defaults. Job minutes are summed over the jobs of a s
 | tet-tetgen-blackbox | TetGen black-box on Thingi10K (P4(c) reference) | workflow_dispatch | 4 | 0 | 0/0/0 | - | - |  |
 | thingi-contact | Thingi10K contact pairs | workflow_dispatch | - | 0 | 0/0/0 | - | - |  |
 | thingi-pairs | Thingi10K pairs (full runs) | workflow_dispatch | - | 7 | 7/0/0 | 9 | 2026-12-21 | 14 to 18 (4 jobs) |
+| end-to-end-boolean | Thingi10K pairs as they are: repair and boolean, judged from outside (#1786) | workflow_dispatch | - | - | - | - | 2026-12-22 | new |
 | tier-rule | tier-rule | workflow_dispatch | - | 0 | 0/0/0 | - | - |  |
 | untangle-contours | Untangle solidify contours (Thingi10K wrap cases) | workflow_dispatch | - | 0 | 0/0/0 | - | - |  |
 | uvatlas-compare | UV atlas comparison (UVAtlasGenerator vs xatlas) | workflow_dispatch | - | 0 | 0/0/0 | - | - |  |

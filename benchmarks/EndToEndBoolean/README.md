@@ -7,13 +7,14 @@ start from filtered clean models (`BooleanComparison`, `thingi-pairs`) or stop a
   is scaled to a longest side of 1 and placed in three poses: `random` (rotated), `flush` (lowest points in one plane, exactly coplanar where both have
   a flat bottom) and `near` (as `flush`, tilted by 1e-7 rad). Union, intersection and difference each.
 - **Paths:** `exact` (`ExactMeshBoolean` on the file), `pipeline` (`SolidBooleanPipeline` defaults), `pipeline_repair` (the pipeline with
-  `AutoRepairThenRobust` and `ByNesting`), `repair` (`MeshRobustRepair` of both, then `ExactMeshBoolean`: the way the guide recommends); as black boxes
-  `manifold` (with its `merge()`), `meshfix_manifold` (MeshFix, then Manifold) and `repair_manifold` (our repair, then Manifold).
+  `AutoRepairThenRobust` and `ByNesting`), `repair` (`MeshRobustRepair` of both, then `ExactMeshBoolean`: the way the guide recommends),
+  `repair_raw` (the same with `RawInputReference`); as black boxes
+  `manifold` (with its `merge()`), `meshfix_manifold` (MeshFix, then Manifold) and `repair_manifold` (our repair, then Manifold). `E2E_PATHS=repair,pipeline` runs only these.
 - **Judge:** no code of the library. libigl's fast winding number of the files as given says at 20,000 random points what the two solids are (nonzero
   rule; a mesh of negative volume is reversed first). Points where the winding number of a file is not near an integer, or is negative, are not judged.
   A result is the **wrong solid** if more than 1 % of the judged points of A ∪ B are on the wrong side.
 - **Validity** (closed, manifold, no self-intersection) is checked with `MeshRobustRepair.NotCleanReasons`, for all tools alike; tiny triangles alone do
-  not count against anybody.
+  not count against anybody. A solid that only touches itself along an edge or at a vertex, without a crossing, counts as valid; the column "touching itself" counts these.
 - **Verdicts:** `right`, `refused`, `flagged` (a bad result that the path itself calls not clean), `silent` (a bad result reported as good).
 
 ```
@@ -21,7 +22,28 @@ dotnet build -c Release benchmarks/EndToEndBoolean
 python3 benchmarks/EndToEndBoolean/end_to_end.py canary      # needs: pip install numpy manifold3d libigl
 ```
 
+`end_to_end.py trace <id>...` shows for single models what the repair did in five settings and compares its solid with the file by winding number and by ray
+parity. Use it on every `silent` row before calling it a defect: for files with inconsistently oriented triangles the winding number itself is meaningless.
+
 Real models are fetched and run only on GitHub-hosted runners (`.github/workflows/end-to-end-boolean.yml`).
 
 Limits: a solid thinner than about 1e-3 of the model is rarely hit by the points; what a defective file means is a convention (the nonzero rule); the
 validity check is the library's own.
+
+## Results 2026-12-22 (#1786)
+
+Runs 50926218153 (pairs 0 to 119, all paths), 50933438804 and 50934148126 (pairs 0 to 239, own paths). A pair is right when all 9 operations are.
+
+| Path | Pairs 0 to 119 | Both files clean (45) | A defective file (75) | Pairs with a silent error |
+|---|---|---|---|---|
+| `repair` | 114 (95 %) | 45 | 69 | 4 |
+| `pipeline_repair` | 101 (84 %) | 45 | 56 | 3 |
+| `pipeline` | 100 (83 %) | 45 | 55 | 0 |
+| `exact` | 98 (82 %) | 44 | 54 | 2 |
+| `repair_manifold` | 99 (82 %) | 43 | 56 | 20 |
+| `manifold` | 51 (42 %) | 43 | 8 | 44 |
+| `meshfix_manifold` | 50 (42 %) | 30 | 20 | 67 |
+
+Counted from the rows, not a path of the library: `pipeline`, and where it refuses `repair`. That order was found on pairs 0 to 119 (118 of 120) and
+registered before pairs 120 to 239, where it gives 119 of 120 (`repair` alone 116, `pipeline` alone 93).
+Manifold documents that its input must not intersect itself, and MeshFix keeps one part of a model by design.
