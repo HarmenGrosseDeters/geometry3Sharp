@@ -1600,7 +1600,7 @@ namespace g3
                 return;
             find_intersections(clock);
             total.Lap("intersections");
-            if (cancelled())
+            if (cancelled() || CoversDoNotPay)
                 return;
             merge_points();
             clock.Lap("merge.points");
@@ -1905,7 +1905,10 @@ namespace g3
             int eMin = int.MaxValue;
             Vector3d min = Vector3d.Zero, max = Vector3d.Zero;
             bool first = true;
-            foreach (DMesh3 mesh in Meshes) {
+            for (int mi = 0; mi <= Meshes.Count; ++mi) {
+                DMesh3 mesh = mi < Meshes.Count ? Meshes[mi] : CoverMesh;       // (the covers' vertices are on the grid too)
+                if (mesh == null)
+                    continue;
                 foreach (int vid in mesh.VertexIndices()) {
                     Vector3d v = mesh.GetVertex(vid);
                     for (int k = 0; k < 3; ++k) {
@@ -1935,9 +1938,12 @@ namespace g3
                 vertexCount += mesh.VertexCount;
             var index = new Dictionary<Vector3d, int>(vertexCount);
             VertexPoints = new int[Meshes.Count][];
-            for (int mi = 0; mi < Meshes.Count; ++mi) {
-                DMesh3 mesh = Meshes[mi];
-                VertexPoints[mi] = new int[mesh.MaxVertexID];
+            coverVertexPoints = CoverMesh != null ? new int[CoverMesh.MaxVertexID] : null;
+            for (int mi = 0; mi <= Meshes.Count; ++mi) {
+                DMesh3 mesh = mi < Meshes.Count ? Meshes[mi] : CoverMesh;
+                if (mesh == null)
+                    continue;
+                int[] vertexPoints = mi < Meshes.Count ? (VertexPoints[mi] = new int[mesh.MaxVertexID]) : coverVertexPoints;
                 foreach (int vid in mesh.VertexIndices()) {
                     Vector3d v = mesh.GetVertex(vid);
                     for (int k = 0; k < 3; ++k)
@@ -1967,7 +1973,7 @@ namespace g3
                         if (hasExact)
                             publish_exact(id, x);
                     }
-                    VertexPoints[mi][vid] = id;
+                    vertexPoints[vid] = id;
                 }
             }
         }
@@ -1998,6 +2004,8 @@ namespace g3
             int have = triangleCount, total = have;
             foreach (DMesh3 mesh in Meshes)
                 total += mesh.TriangleCount;
+            if (CoverMesh != null)
+                total += CoverMesh.TriangleCount;
             triMesh = grown(triMesh, have, total);
             triTid = grown(triTid, have, total);
             triCorners = grown(triCorners, have, total);
@@ -2019,6 +2027,17 @@ namespace g3
                     MeshTriangles[mi].Add(first + k);
                 triangleCount = first + tids.Count;
             }
+            coverFirst = -1;
+            coverTris = null;
+            UsedCoverFacets = false;
+            if (CoverMesh != null) {
+                // (the covers: planes and corners only, of mesh -1)
+                var tids = new List<int>(CoverMesh.TriangleIndices());
+                coverFirst = triangleCount;
+                gParallel.ForRange(tids.Count, (k) => input_triangle(-1, CoverMesh, tids[k], coverFirst + k));
+                triangleCount = coverFirst + tids.Count;
+                build_covers(tids);
+            }
         }
 
         static T[] grown<T>(T[] earlier, int used, int size)
@@ -2035,7 +2054,8 @@ namespace g3
             Index3i t = mesh.GetTriangle(tid);
             triMesh[index] = mi;
             triTid[index] = tid;
-            triCorners[index] = new Index3i(VertexPoints[mi][t.a], VertexPoints[mi][t.b], VertexPoints[mi][t.c]);
+            int[] vertexPoints = mi < 0 ? coverVertexPoints : VertexPoints[mi];
+            triCorners[index] = new Index3i(vertexPoints[t.a], vertexPoints[t.b], vertexPoints[t.c]);
             Vector3d a = mesh.GetVertex(t.a), b = mesh.GetVertex(t.b), c = mesh.GetVertex(t.c);
             // degenerate iff the corners are collinear, ie collinear in all three coordinate projections (exact); the
             // projection along the largest component of the normal (in doubles) first: it is not degenerate for a
@@ -2749,6 +2769,10 @@ namespace g3
             });
             clock.Lap("intersections.trees");
             cull(boxes, trees);
+            for (int ti = coverFirst; ti >= 0 && ti < Triangles.Count; ++ti)
+                Culled[ti] = true;      // (not in CulledCount: no input triangle)
+            if (has_covers)
+                cull_covered();
             clock.Lap("intersections.cull");
             ulong[] crossMask = (TrackCrossMeshTouch && Meshes.Count <= 64) ? new ulong[Triangles.Count] : null;
             crossMeshMask = crossMask;
@@ -2861,6 +2885,12 @@ namespace g3
             if (extraPoints != null)
                 foreach (Index2i ep in extraPoints)
                     needed[ep.a] = true;
+            CoversDoNotPay = has_covers && covers_pay(pairs) == false;
+            if (CoversDoNotPay)
+                return;
+            // (the cover triangles are in no pair, their planes are compared with those of the others; a degenerate one has none)
+            for (int ti = coverFirst; ti >= 0 && ti < Triangles.Count; ++ti)
+                needed[ti] = triDegenerate[ti] == false;
             // and the same plane for triangles in one plane: candidates by a key from the plane's double
             // approximation (normalized by its largest normal component, rounded), then compared exactly with at most
             // MaxPlaneCandidates planes of the bucket. Equal planes whose keys round apart, or that are not among those
@@ -2891,6 +2921,10 @@ namespace g3
             if (linearState != null)
                 apply_active_plane_reps(linearState, rep);
             planeRep = rep;
+            if (has_covers) {
+                prepare_covers();
+                find_open_cells(pairs);
+            }
             if (RegionClipping) {
                 build_regions(needed);
                 if (linearState != null)
@@ -2903,6 +2937,8 @@ namespace g3
                 if (Cancellation.IsCancellationRequested == false)
                     intersect((int)(pairs[k] >> 32), (int)(pairs[k] & 0xFFFFFFFF));
             });
+            if (has_covers)
+                cut_coplanar_lines();
             if (Cancellation.IsCancellationRequested == false) {
                 if (extraPoints != null)
                     foreach (Index2i ep in extraPoints)
@@ -4049,6 +4085,27 @@ namespace g3
                 System.Threading.Interlocked.Increment(ref PrefilterRejected);
             }
 
+            if (has_covers && meet_in_covered_cells(ti, ui)) {
+                System.Threading.Interlocked.Increment(ref CoverCellPairsDropped);
+                return;
+            }
+            if (has_covers && covered_line_filter(T, sT0, sT1, sT2, U, sU0, sU1, sU2)) {
+                System.Threading.Interlocked.Increment(ref IntersectingPairs);
+                System.Threading.Interlocked.Increment(ref CoverFilterDropped);
+                return;
+            }
+
+            // an edge of one in the plane of the other: the parts of the edge that stay are the same for every triangle of that plane
+            int edgeU = -1, edgeT = -1;
+            if (UsedCoverFacets) {
+                edgeU = edge_in_plane(sU0, sU1, sU2); edgeT = edge_in_plane(sT0, sT1, sT2);
+                if ((edgeU >= 0 && parts_of_edge(ui, edgeU, ti).Length == 0) || (edgeT >= 0 && parts_of_edge(ti, edgeT, ui).Length == 0)) {
+                    System.Threading.Interlocked.Increment(ref IntersectingPairs);
+                    System.Threading.Interlocked.Increment(ref CoverFilterDropped);
+                    return;
+                }
+            }
+
             // All points where T and U meet the intersection line L = Plane(T) ∩ Plane(U) are collinear on L.
             // ComparePoints is a strict linear-lexicographic order (Alpha.p, x, y, z), hence strictly monotonic
             // along every line in Q^3 — ordering the two intervals along L needs no cross-product Direction.
@@ -4067,6 +4124,8 @@ namespace g3
                 return;
             System.Threading.Interlocked.Increment(ref IntersectingPairs);
             if (c == 0) {
+                if (UsedCoverFacets && covered_point(lo, ti, ui, out _))
+                    return;
                 lock (T.Lock) {
                     T.AddPoint(lo);
                     if (crossMeshMask != null && T.Mesh != U.Mesh)
@@ -4076,6 +4135,22 @@ namespace g3
                     U.AddPoint(lo);
                     if (crossMeshMask != null && T.Mesh != U.Mesh)
                         crossMeshMask[ui] |= 1UL << T.Mesh;
+                }
+            } else if (has_covers) {
+                var parts = new List<Segment>();
+                if (edgeU >= 0 && edgeT < 0 && sU0 + sU1 + sU2 < 0) clip_parts(parts_of_edge(ui, edgeU, ti), lo, hi, 4 * ti, 4 * ui, ti, ui, 0, parts);
+                else if (edgeT >= 0 && edgeU < 0 && sT0 + sT1 + sT2 < 0) clip_parts(parts_of_edge(ti, edgeT, ui), lo, hi, 4 * ti, 4 * ui, ti, ui, 0, parts);
+                else uncovered_parts(lo, hi, 4 * ti, 4 * ui, ti, ui, 0, parts);
+                for (int side = 0; side < 2 && parts.Count > 0; ++side) {
+                    InputTriangle X = side == 0 ? T : U;
+                    int other = side == 0 ? ui : ti;
+                    lock (X.Lock) {
+                        foreach (Segment p in parts) {
+                            if (p.P == p.Q) X.AddPoint(p.P);
+                            else X.AddSegment(new Segment(p.P, p.Q, 4 * other));
+                        }
+                        X.AddPartner(other);
+                    }
                 }
             } else {
                 lock (T.Lock) {
@@ -4338,6 +4413,9 @@ namespace g3
             if (n == 0)
                 return false;
             bool isPt = lo == hi || ComparePoints(lo, hi) == 0;
+            // (the lines are cut in cut_coplanar_lines, once the flat edges are known)
+            if (isPt && UsedCoverFacets && covered_point(lo, t.Index, line >> 2, out _))
+                return true;
             lock (t.Lock) {
                 if (isPt)
                     t.AddPoint(lo);

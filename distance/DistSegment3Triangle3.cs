@@ -53,6 +53,16 @@ namespace g3
         {
             if (DistanceSquared >= 0)
                 return DistanceSquared;
+            // a segment of length 0 has no direction, and the line queries below need one: it is its point
+            if (segment.Direction == Vector3d.Zero) {
+                SegmentClosest = segment.Center;
+                SegmentParam = 0;
+                DistPoint3Triangle3 queryCenter = new DistPoint3Triangle3(SegmentClosest, triangle);
+                DistanceSquared = queryCenter.GetSquared();
+                TriangleClosest = queryCenter.TriangleClosest;
+                TriangleBaryCoords = queryCenter.TriangleBaryCoords;
+                return DistanceSquared;
+            }
             Line3d line = new Line3d(segment.Center, segment.Direction);
             DistLine3Triangle3 queryLT = new DistLine3Triangle3(line, triangle);
             double sqrDist = queryLT.GetSquared();
