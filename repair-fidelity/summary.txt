@@ -1,0 +1,253 @@
+## Repair fidelity on Thingi10K self-intersecting models (200 cases)
+
+verdicts: clean 198, failed 2
+
+198 cases were measured (Apply() true with a result). Paths: ExactResolve 123, Repair 57, PassThrough 10, Solidify 8
+
+measures that ran out of their budget (left out of the rates): sampled 0, Hausdorff 0
+
+Thresholds are reporting bins, not pass criteria. Volumes are shares of the reference solid; distances are shares of the input's bounding box diagonal.
+
+| measure | n | median | p95 | p99 | max | > t1 | > t2 | > t3 | thresholds |
+|---|---|---|---|---|---|---|---|---|---|
+| volume change vs the reference solid (|extra - missing|) | 198 | 0.00e+00 | 4.23e-03 | 2.76e-01 | 4.98e-01 | 11 (5.6 %) | 7 (3.5 %) | 6 (3.0 %) | 0.001, 0.01, 0.05 |
+| volume missing (share of the reference solid the result lacks) | 198 | 0.00e+00 | 2.79e-04 | 2.86e-01 | 5.04e-01 | 8 (4.0 %) | 5 (2.5 %) | 5 (2.5 %) | 0.001, 0.01, 0.05 |
+| volume extra (share of the result outside the reference solid) | 198 | 0.00e+00 | 9.94e-04 | 1.80e-02 | 1.26e-01 | 9 (4.5 %) | 4 (2.0 %) | 1 (0.5 %) | 0.001, 0.01, 0.05 |
+| 1 - volume IoU | 198 | 0.00e+00 | 5.77e-03 | 2.93e-01 | 5.08e-01 | 11 (5.6 %) | 8 (4.0 %) | 6 (3.0 %) | 0.001, 0.01, 0.05 |
+| outer: |extra - missing| against the outer faces' solid | 196 | 0.00e+00 | 4.65e-03 | 2.77e-01 | 5.00e-01 | 16 (8.2 %) | 9 (4.6 %) | 6 (3.1 %) | 0.001, 0.01, 0.05 |
+| Hausdorff result -> input, certified upper bound (tolerance 1e-6) / diagonal | 198 | 1.89e-05 | 1.16e-02 | 1.23e-01 | 1.78e-01 | 38 (19.2 %) | 16 (8.1 %) | 10 (5.1 %) | 0.0001, 0.001, 0.01 |
+| sampled input -> result, outer surface only, max / diagonal | 198 | 5.08e-06 | 1.43e-02 | 8.02e-02 | 1.12e-01 | 29 (14.6 %) | 22 (11.1 %) | 10 (5.1 %) | 0.0001, 0.001, 0.01 |
+| sampled input -> result, all faces, max / diagonal (interior walls count) | 198 | 2.81e-05 | 4.12e-02 | 1.32e-01 | 1.94e-01 | 60 (30.3 %) | 38 (19.2 %) | 3 (1.5 %) | 0.001, 0.01, 0.1 |
+| chamfer (mean both directions) / diagonal | 198 | 1.86e-08 | 1.22e-03 | 5.09e-03 | 9.82e-03 | 25 (12.6 %) | 12 (6.1 %) | 0 (0.0 %) | 0.0001, 0.001, 0.01 |
+| winding number occupied space lost (|w| >= 0.5 of the input, sign-agnostic, 20000 points) | 190 | 0.00e+00 | 0.00e+00 | 3.09e-01 | 5.09e-01 | 6 (3.2 %) | 6 (3.2 %) | 2 (1.1 %) | 0.01, 0.05, 0.2 |
+| winding number occupied space added (result's occupied space the input lacks) | 190 | 0.00e+00 | 0.00e+00 | 1.67e-02 | 1.87e-02 | 4 (2.1 %) | 0 (0.0 %) | 0 (0.0 %) | 0.01, 0.05, 0.2 |
+| winding number 1 - IoU of the occupied spaces | 190 | 0.00e+00 | 1.07e-03 | 3.18e-01 | 5.12e-01 | 7 (3.7 %) | 6 (3.2 %) | 2 (1.1 %) | 0.01, 0.05, 0.2 |
+
+136 of 198 measured inputs are closed (no open edge). A result is closed, so on an open input its hole caps lie far from the input: the Hausdorff distance result -> input is meaningful on the closed inputs only:
+
+| closed inputs | n | median | p95 | p99 | max | > t1 | > t2 | > t3 |
+|---|---|---|---|---|---|---|---|---|
+| volume change vs the reference solid (|extra - missing|) | 136 | 0.00e+00 | 2.87e-05 | 4.14e-04 | 9.02e-03 | 1 (0.7 %) | 0 (0.0 %) | 0 (0.0 %) |
+| 1 - volume IoU | 136 | 0.00e+00 | 2.87e-05 | 4.14e-04 | 1.97e-02 | 1 (0.7 %) | 1 (0.7 %) | 0 (0.0 %) |
+| Hausdorff result -> input, certified upper bound (tolerance 1e-6) / diagonal | 136 | 9.71e-06 | 1.26e-04 | 1.92e-04 | 4.78e-03 | 9 (6.6 %) | 1 (0.7 %) | 0 (0.0 %) |
+| winding number 1 - IoU of the occupied spaces | 134 | 0.00e+00 | 0.00e+00 | 0.00e+00 | 3.31e-04 | 0 (0.0 %) | 0 (0.0 %) | 0 (0.0 %) |
+
+### Nested shells (#2609): how many models fall into each case
+
+| case | models | ids (first 25) |
+|---|---|---|
+| outward nested shells, refused ("nesting ambiguous") | 0 |  |
+| inward shells nested in inward shells, silently read as a cavity (#2609) | 0 |  |
+| closed parts of both signs, a negative part kept in the result (a cavity, or an inward part inside) | 5 | 47251, 48941, 58982, 82256, 814658 |
+| outward nested shells flipped by the nesting reading but not refused (the result is not the cavity reading) | 3 | 96454, 96753, 208726 |
+
+### Cases without a measured clean result (id, triangles, verdict, path, reason)
+
+| id | tris | verdict | path | reason |
+|---|---|---|---|---|
+| 64445 | 514932 | failed | Solidify | scale disparity: an open part of the input is lost (parts apart compared to their size) |
+| 148454 | 18212 | failed | ExactResolve | scale disparity: an open part of the input is lost (parts apart compared to their size) |
+
+### Worst cases: volume change vs the reference solid (|extra - missing|)
+
+| id | tris in | tris out | path | value | apply ms |
+|---|---|---|---|---|---|
+| 49885 | 516 | 6114 | Solidify | 4.982e-01 | 3108 |
+| 75846 | 78629 | 11976 | Solidify | 2.764e-01 | 9313 |
+| 47878 | 1311 | 13962 | Solidify | 1.597e-01 | 3001 |
+| 39157 | 18900 | 18168 | ExactResolve | 1.257e-01 | 2191 |
+| 67885 | 348 | 3120 | Solidify | 7.916e-02 | 2585 |
+| 229960 | 14492 | 17522 | Solidify | 7.461e-02 | 8409 |
+| 1211693 | 361 | 2488 | Solidify | 1.351e-02 | 2534 |
+| 252786 | 732584 | 156698 | Solidify | 9.016e-03 | 16327 |
+| 38318 | 13150 | 62456 | Solidify | 7.978e-03 | 5474 |
+| 720341 | 97320 | 98790 | ExactResolve | 4.231e-03 | 4626 |
+| 366725 | 1616 | 2218 | ExactResolve | 2.020e-03 | 979 |
+| 96454 | 45962 | 44992 | ExactResolve | 9.936e-04 | 3435 |
+
+### Worst cases: volume missing (share of the reference solid the result lacks)
+
+| id | tris in | tris out | path | value | apply ms |
+|---|---|---|---|---|---|
+| 49885 | 516 | 6114 | Solidify | 5.045e-01 | 3108 |
+| 75846 | 78629 | 11976 | Solidify | 2.859e-01 | 9313 |
+| 47878 | 1311 | 13962 | Solidify | 1.626e-01 | 3001 |
+| 229960 | 14492 | 17522 | Solidify | 9.156e-02 | 8409 |
+| 67885 | 348 | 3120 | Solidify | 7.930e-02 | 2585 |
+| 252786 | 732584 | 156698 | Solidify | 5.488e-03 | 16327 |
+| 720341 | 97320 | 98790 | ExactResolve | 5.003e-03 | 4626 |
+| 1211693 | 361 | 2488 | Solidify | 4.468e-03 | 2534 |
+| 38318 | 13150 | 62456 | Solidify | 7.198e-04 | 5474 |
+| 47979 | 7241 | 8706 | ExactResolve | 2.791e-04 | 1172 |
+| 56534 | 14524 | 13634 | ExactResolve | 2.326e-04 | 1449 |
+| 45137 | 2648 | 2644 | ExactResolve | 1.361e-04 | 718 |
+
+### Worst cases: volume extra (share of the result outside the reference solid)
+
+| id | tris in | tris out | path | value | apply ms |
+|---|---|---|---|---|---|
+| 39157 | 18900 | 18168 | ExactResolve | 1.257e-01 | 2191 |
+| 1211693 | 361 | 2488 | Solidify | 1.797e-02 | 2534 |
+| 229960 | 14492 | 17522 | Solidify | 1.694e-02 | 8409 |
+| 252786 | 732584 | 156698 | Solidify | 1.450e-02 | 16327 |
+| 75846 | 78629 | 11976 | Solidify | 9.511e-03 | 9313 |
+| 38318 | 13150 | 62456 | Solidify | 8.698e-03 | 5474 |
+| 49885 | 516 | 6114 | Solidify | 6.226e-03 | 3108 |
+| 47878 | 1311 | 13962 | Solidify | 2.901e-03 | 3001 |
+| 366725 | 1616 | 2218 | ExactResolve | 2.020e-03 | 979 |
+| 96454 | 45962 | 44992 | ExactResolve | 9.936e-04 | 3435 |
+| 720341 | 97320 | 98790 | ExactResolve | 7.724e-04 | 4626 |
+| 60435 | 74802 | 74892 | ExactResolve | 4.461e-04 | 3377 |
+
+### Worst cases: 1 - volume IoU
+
+| id | tris in | tris out | path | value | apply ms |
+|---|---|---|---|---|---|
+| 49885 | 516 | 6114 | Solidify | 5.075e-01 | 3108 |
+| 75846 | 78629 | 11976 | Solidify | 2.926e-01 | 9313 |
+| 47878 | 1311 | 13962 | Solidify | 1.651e-01 | 3001 |
+| 39157 | 18900 | 18168 | ExactResolve | 1.116e-01 | 2191 |
+| 229960 | 14492 | 17522 | Solidify | 1.067e-01 | 8409 |
+| 67885 | 348 | 3120 | Solidify | 7.943e-02 | 2585 |
+| 1211693 | 361 | 2488 | Solidify | 2.205e-02 | 2534 |
+| 252786 | 732584 | 156698 | Solidify | 1.971e-02 | 16327 |
+| 38318 | 13150 | 62456 | Solidify | 9.336e-03 | 5474 |
+| 720341 | 97320 | 98790 | ExactResolve | 5.771e-03 | 4626 |
+| 366725 | 1616 | 2218 | ExactResolve | 2.016e-03 | 979 |
+| 96454 | 45962 | 44992 | ExactResolve | 9.926e-04 | 3435 |
+
+### Worst cases: outer: |extra - missing| against the outer faces' solid
+
+| id | tris in | tris out | path | value | apply ms |
+|---|---|---|---|---|---|
+| 49885 | 516 | 6114 | Solidify | 4.998e-01 | 3108 |
+| 75846 | 78629 | 11976 | Solidify | 2.767e-01 | 9313 |
+| 47878 | 1311 | 13962 | Solidify | 1.600e-01 | 3001 |
+| 38318 | 13150 | 62456 | Solidify | 1.295e-01 | 5474 |
+| 39157 | 18900 | 18168 | ExactResolve | 1.256e-01 | 2191 |
+| 67885 | 348 | 3120 | Solidify | 7.907e-02 | 2585 |
+| 1211693 | 361 | 2488 | Solidify | 3.356e-02 | 2534 |
+| 229960 | 14492 | 17522 | Solidify | 1.310e-02 | 8409 |
+| 858857 | 11606 | 11532 | ExactResolve | 1.148e-02 | 1189 |
+| 73448 | 1160 | 1168 | ExactResolve | 4.645e-03 | 742 |
+| 720341 | 97320 | 98790 | ExactResolve | 4.109e-03 | 4626 |
+| 91284 | 9968 | 10028 | ExactResolve | 3.449e-03 | 1197 |
+
+### Worst cases: Hausdorff result -> input, certified upper bound (tolerance 1e-6) / diagonal
+
+| id | tris in | tris out | path | value | apply ms |
+|---|---|---|---|---|---|
+| 720341 | 97320 | 98790 | ExactResolve | 1.776e-01 | 4626 |
+| 38318 | 13150 | 62456 | Solidify | 1.229e-01 | 5474 |
+| 49885 | 516 | 6114 | Solidify | 8.527e-02 | 3108 |
+| 75846 | 78629 | 11976 | Solidify | 5.738e-02 | 9313 |
+| 47878 | 1311 | 13962 | Solidify | 2.333e-02 | 3001 |
+| 1211693 | 361 | 2488 | Solidify | 2.253e-02 | 2534 |
+| 67885 | 348 | 3120 | Solidify | 1.827e-02 | 2585 |
+| 229960 | 14492 | 17522 | Solidify | 1.750e-02 | 8409 |
+| 366725 | 1616 | 2218 | ExactResolve | 1.514e-02 | 979 |
+| 60435 | 74802 | 74892 | ExactResolve | 1.156e-02 | 3377 |
+| 46790 | 2628 | 2700 | ExactResolve | 9.231e-03 | 857 |
+| 47979 | 7241 | 8706 | ExactResolve | 5.803e-03 | 1172 |
+
+### Worst cases: sampled input -> result, outer surface only, max / diagonal
+
+| id | tris in | tris out | path | value | apply ms |
+|---|---|---|---|---|---|
+| 49885 | 516 | 6114 | Solidify | 1.116e-01 | 3108 |
+| 229960 | 14492 | 17522 | Solidify | 8.021e-02 | 8409 |
+| 75846 | 78629 | 11976 | Solidify | 6.393e-02 | 9313 |
+| 366725 | 1616 | 2218 | ExactResolve | 3.668e-02 | 979 |
+| 67885 | 348 | 3120 | Solidify | 3.075e-02 | 2585 |
+| 38318 | 13150 | 62456 | Solidify | 3.034e-02 | 5474 |
+| 91284 | 9968 | 10028 | ExactResolve | 2.588e-02 | 1197 |
+| 1211693 | 361 | 2488 | Solidify | 2.550e-02 | 2534 |
+| 70061 | 16992 | 17008 | ExactResolve | 1.892e-02 | 1517 |
+| 47878 | 1311 | 13962 | Solidify | 1.425e-02 | 3001 |
+| 252786 | 732584 | 156698 | Solidify | 9.539e-03 | 16327 |
+| 47979 | 7241 | 8706 | ExactResolve | 7.834e-03 | 1172 |
+
+### Worst cases: sampled input -> result, all faces, max / diagonal (interior walls count)
+
+| id | tris in | tris out | path | value | apply ms |
+|---|---|---|---|---|---|
+| 38318 | 13150 | 62456 | Solidify | 1.937e-01 | 5474 |
+| 37749 | 1686 | 1628 | ExactResolve | 1.321e-01 | 556 |
+| 49885 | 516 | 6114 | Solidify | 1.116e-01 | 3108 |
+| 229960 | 14492 | 17522 | Solidify | 8.021e-02 | 8409 |
+| 75122 | 20356 | 20102 | ExactResolve | 8.001e-02 | 1472 |
+| 75846 | 78629 | 11976 | Solidify | 6.393e-02 | 9313 |
+| 116062 | 1732 | 1976 | ExactResolve | 5.824e-02 | 1147 |
+| 58306 | 13824 | 13728 | ExactResolve | 5.145e-02 | 1051 |
+| 97492 | 620 | 630 | ExactResolve | 4.834e-02 | 470 |
+| 60435 | 74802 | 74892 | ExactResolve | 4.120e-02 | 3377 |
+| 67885 | 348 | 3120 | Solidify | 3.841e-02 | 2585 |
+| 366725 | 1616 | 2218 | ExactResolve | 3.668e-02 | 979 |
+
+### Worst cases: chamfer (mean both directions) / diagonal
+
+| id | tris in | tris out | path | value | apply ms |
+|---|---|---|---|---|---|
+| 38318 | 13150 | 62456 | Solidify | 9.819e-03 | 5474 |
+| 75846 | 78629 | 11976 | Solidify | 5.092e-03 | 9313 |
+| 49885 | 516 | 6114 | Solidify | 3.668e-03 | 3108 |
+| 97492 | 620 | 630 | ExactResolve | 3.434e-03 | 470 |
+| 720341 | 97320 | 98790 | ExactResolve | 2.828e-03 | 4626 |
+| 47878 | 1311 | 13962 | Solidify | 2.490e-03 | 3001 |
+| 75122 | 20356 | 20102 | ExactResolve | 2.033e-03 | 1472 |
+| 37749 | 1686 | 1628 | ExactResolve | 1.631e-03 | 556 |
+| 229960 | 14492 | 17522 | Solidify | 1.557e-03 | 8409 |
+| 67885 | 348 | 3120 | Solidify | 1.219e-03 | 2585 |
+| 116062 | 1732 | 1976 | ExactResolve | 1.183e-03 | 1147 |
+| 1211693 | 361 | 2488 | Solidify | 1.073e-03 | 2534 |
+
+### Worst cases: winding number occupied space lost (|w| >= 0.5 of the input, sign-agnostic, 20000 points)
+
+| id | tris in | tris out | path | value | apply ms |
+|---|---|---|---|---|---|
+| 49885 | 516 | 6114 | Solidify | 5.089e-01 | 3108 |
+| 75846 | 78629 | 11976 | Solidify | 3.092e-01 | 9313 |
+| 47878 | 1311 | 13962 | Solidify | 1.608e-01 | 3001 |
+| 229960 | 14492 | 17522 | Solidify | 1.549e-01 | 8409 |
+| 67885 | 348 | 3120 | Solidify | 7.858e-02 | 2585 |
+| 1211693 | 361 | 2488 | Solidify | 5.191e-02 | 2534 |
+| 47979 | 7241 | 8706 | ExactResolve | 2.494e-03 | 1172 |
+| 70061 | 16992 | 17008 | ExactResolve | 1.069e-03 | 1517 |
+| 38318 | 13150 | 62456 | Solidify | 9.383e-04 | 5474 |
+| 859655 | 114611 | 114598 | ExactResolve | 0.000e+00 | 4016 |
+| 110802 | 2497 | 2488 | Repair | 0.000e+00 | 373 |
+| 37765 | 2610 | 2692 | ExactResolve | 0.000e+00 | 698 |
+
+### Worst cases: winding number occupied space added (result's occupied space the input lacks)
+
+| id | tris in | tris out | path | value | apply ms |
+|---|---|---|---|---|---|
+| 75846 | 78629 | 11976 | Solidify | 1.869e-02 | 9313 |
+| 229960 | 14492 | 17522 | Solidify | 1.670e-02 | 8409 |
+| 49885 | 516 | 6114 | Solidify | 1.303e-02 | 3108 |
+| 38318 | 13150 | 62456 | Solidify | 1.009e-02 | 5474 |
+| 47878 | 1311 | 13962 | Solidify | 3.626e-03 | 3001 |
+| 1211693 | 361 | 2488 | Solidify | 2.822e-03 | 2534 |
+| 366725 | 1616 | 2218 | ExactResolve | 2.311e-03 | 979 |
+| 720341 | 97320 | 98790 | ExactResolve | 5.489e-04 | 4626 |
+| 91284 | 9968 | 10028 | ExactResolve | 3.308e-04 | 1197 |
+| 859655 | 114611 | 114598 | ExactResolve | 0.000e+00 | 4016 |
+| 110802 | 2497 | 2488 | Repair | 0.000e+00 | 373 |
+| 37765 | 2610 | 2692 | ExactResolve | 0.000e+00 | 698 |
+
+### Worst cases: winding number 1 - IoU of the occupied spaces
+
+| id | tris in | tris out | path | value | apply ms |
+|---|---|---|---|---|---|
+| 49885 | 516 | 6114 | Solidify | 5.121e-01 | 3108 |
+| 75846 | 78629 | 11976 | Solidify | 3.182e-01 | 9313 |
+| 229960 | 14492 | 17522 | Solidify | 1.669e-01 | 8409 |
+| 47878 | 1311 | 13962 | Solidify | 1.633e-01 | 3001 |
+| 67885 | 348 | 3120 | Solidify | 7.858e-02 | 2585 |
+| 1211693 | 361 | 2488 | Solidify | 5.444e-02 | 2534 |
+| 38318 | 13150 | 62456 | Solidify | 1.101e-02 | 5474 |
+| 47979 | 7241 | 8706 | ExactResolve | 2.494e-03 | 1172 |
+| 366725 | 1616 | 2218 | ExactResolve | 2.311e-03 | 979 |
+| 70061 | 16992 | 17008 | ExactResolve | 1.069e-03 | 1517 |
+| 720341 | 97320 | 98790 | ExactResolve | 5.489e-04 | 4626 |
+| 91284 | 9968 | 10028 | ExactResolve | 3.308e-04 | 1197 |
