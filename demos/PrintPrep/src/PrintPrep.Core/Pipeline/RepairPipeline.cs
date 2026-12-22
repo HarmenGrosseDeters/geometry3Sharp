@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text.RegularExpressions;
 using g3;
 using gs;
 
@@ -40,7 +41,7 @@ public static class RepairPipeline
             var builder = new DMesh3Builder();
             IOReadResult read = StandardMeshReader.ReadFile(path, ReadOptions.Defaults, builder);
             if (read.code != IOCode.Ok && read.code != IOCode.GarbageDataError)
-                return new LoadResult(false, null, $"{read.code}: {read.message}", 0, 0, sw.Elapsed.TotalSeconds);
+                return new LoadResult(false, null, $"{read.code}: {Reason(read.message)}", 0, 0, sw.Elapsed.TotalSeconds);
             DMesh3 mesh = builder.Meshes.Count > 0 ? builder.Meshes[0] : new DMesh3();
             // an ASCII STL gives one mesh per solid: the model is all of them
             int meshes = builder.Meshes.Count(m => m.TriangleCount > 0), first = mesh.TriangleCount;
@@ -53,9 +54,16 @@ public static class RepairPipeline
         catch (Exception ex)
         {
             sw.Stop();
-            return new LoadResult(false, null, $"{ex.GetType().Name}: {ex.Message}", 0, 0, sw.Elapsed.TotalSeconds);
+            return new LoadResult(false, null, ex.GetType().Name, 0, 0, sw.Elapsed.TotalSeconds);
         }
     }
+
+    /// <summary>
+    /// The reader's message up to the first quoted piece of the file or of its path. The readers append the bad line after a
+    /// colon or in brackets; result rows are uploaded and must not hold geometry.
+    /// </summary>
+    internal static string Reason(string message) =>
+        Regex.Match(message, """^(?:[\w ]*line \d+: )?[^:('"/\\]*""").Value.TrimEnd();
 
     public static RepairResult Repair(DMesh3 input, Func<bool>? cancelF = null)
     {

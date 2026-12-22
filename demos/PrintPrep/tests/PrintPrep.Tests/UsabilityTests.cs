@@ -246,6 +246,33 @@ public sealed class UsabilityTests
         Assert.Equal(c.Area * 2 / 3, c.FileArea, 9);
     }
 
+    [Theory]
+    [InlineData("a.obj", "v 12.75 7.5\n", "FileParsingError: OBJ line 1: a vertex needs 3 coordinates")]
+    [InlineData("b.obj", "v 0 0 0\nv 12.75 7.5 1.2.3\n", "FileParsingError: OBJ line 2: cannot read the line")]
+    [InlineData("c.off", "OFF\n3 1 0\n12.75 7.5\n", "FileParsingError: found invalid OFF vertex line")]
+    [InlineData("d.stl", "solid s\nfacet normal 0 0 1\nouter loop\nvertex 12.75 7.5\n", "FileParsingError: ASCII STL line 4: a vertex needs three numbers")]
+    [InlineData("e.obj", "v 0 0 0\nv 12.75 1e999 0\nv 0 1 0\nf 1 2 3\n", "FileParsingError: non-finite vertex coordinate")]
+    public void Load_TheReasonHoldsNothingOfTheFile(string name, string text, string reason)
+    {
+        Assert.Equal(reason, InTempFile(name, text, f => Stage2Runner.RunFile("m", "s", f, Config)).ExceptionMessage);
+        Assert.Equal(reason, InTempFile(name, text, f => ReadCheck.Run("m", f)).Error);
+    }
+
+    [Fact]
+    public void ReadCheck_AFileItCannotCountIsNotAFileWithoutFaces()
+    {
+        ReadCheckRow r = InTempFile("tail.stl", null, f =>
+        {
+            Assert.Equal(IOCode.Ok, StandardMeshWriter.WriteFile(f, [new WriteMesh(Box(0, 0, 0, 1, 2, 3))], new WriteOptions { bWriteBinary = true }).code);
+            using (FileStream s = File.OpenWrite(f)) { s.Seek(0, SeekOrigin.End); s.Write(new byte[7]); }
+            return ReadCheck.Run("m", f);
+        });
+        Assert.Equal(-1, r.FileFaces);
+        ReadCheckRow missing = InTempFile("missing.stl", null, f => ReadCheck.Run("m", f));
+        Assert.Equal((-1, 0), (missing.FileFaces, missing.Triangles));
+        Assert.DoesNotContain(Path.GetTempPath(), missing.Error);
+    }
+
     [Fact]
     public void ReadCheck_CountsBinaryStlAndObj()
     {

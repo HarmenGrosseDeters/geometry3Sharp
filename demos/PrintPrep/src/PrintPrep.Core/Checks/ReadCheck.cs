@@ -8,7 +8,7 @@ namespace PrintPrep.Core.Checks;
 /// <summary>What the reader made of a file, beside a count of the file's own faces that does not use the reader.</summary>
 /// <param name="Meshes">Meshes with triangles that the reader returned (an ASCII STL gives one per solid).</param>
 /// <param name="FirstMeshTriangles">Triangles of the first of them: all that <c>StandardMeshReader.ReadMesh</c> returns.</param>
-/// <param name="FileFaces">Triangles written in the file; -1 for a format that is not counted (OFF, PLY).</param>
+/// <param name="FileFaces">Triangles written in the file; -1 if they were not counted (OFF, PLY, a file without a face that this count can read).</param>
 /// <param name="FileFacesDistinct">The same without repeated faces (same corners, same orientation) and faces with two equal corners.</param>
 /// <param name="FileArea">Area of the distinct faces.</param>
 public sealed record ReadCheckRow(
@@ -22,12 +22,19 @@ public static class ReadCheck
     {
         LoadResult load = RepairPipeline.LoadMesh(path);
         double area = load.Mesh == null ? 0 : load.Mesh.TriangleIndices().Sum(load.Mesh.GetTriArea);
-        (int solids, List<Vector3d>? corners) = !File.Exists(path) ? (0, null) : Path.GetExtension(path).ToLowerInvariant() switch
+        int solids = 0;
+        List<Vector3d>? corners = null;
+        try
         {
-            ".stl" => StlCorners(path),
-            ".obj" => (1, ObjCorners(path)),
-            _ => (0, null)
-        };
+            (solids, corners) = Path.GetExtension(path).ToLowerInvariant() switch
+            {
+                ".stl" => StlCorners(path),
+                ".obj" => (1, ObjCorners(path)),
+                _ => (0, null)
+            };
+        }
+        catch (IOException) { }
+        if (corners is { Count: 0 }) corners = null;   // eg a binary STL with bytes after its faces: not counted, not "no faces"
         int distinct = -1;
         double fileArea = 0;
         if (corners != null)
@@ -41,7 +48,7 @@ public static class ReadCheck
             }
             distinct = seen.Count;
         }
-        return new ReadCheckRow(modelId, load.Error.Replace(path, Path.GetFileName(path)), load.Meshes, load.FirstMeshTriangles, load.InputTriangles, area,
+        return new ReadCheckRow(modelId, load.Error, load.Meshes, load.FirstMeshTriangles, load.InputTriangles, area,
             solids, corners == null ? -1 : corners.Count / 3, distinct, fileArea);
     }
 

@@ -247,14 +247,9 @@ static int RunReadCheck(string[] args)
         return 2;
     }
     string[][] rows = File.ReadLines(sampleCsv).Skip(1).Select(l => l.Split(',')).Where(p => p.Length >= 3).ToArray();
-    using var w = new StreamWriter(outPath);
-    Parallel.ForEach(rows, p =>
-    {
-        ReadCheckRow row = ReadCheck.Run(p[0].Trim(), Path.Combine(meshesDir, Path.GetFileName(p[1].Trim())));
-        string json = System.Text.Json.JsonSerializer.Serialize(row, new System.Text.Json.JsonSerializerOptions
-            { NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.AllowNamedFloatingPointLiterals });
-        lock (w) w.WriteLine(json);
-    });
+    var json = new System.Text.Json.JsonSerializerOptions { NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.AllowNamedFloatingPointLiterals };
+    File.WriteAllLines(outPath, rows.AsParallel().AsOrdered()
+        .Select(p => System.Text.Json.JsonSerializer.Serialize(ReadCheck.Run(p[0].Trim(), Path.Combine(meshesDir, Path.GetFileName(p[1].Trim()))), json)));
     Console.WriteLine($"Checked {rows.Length} files.");
     return 0;
 }
