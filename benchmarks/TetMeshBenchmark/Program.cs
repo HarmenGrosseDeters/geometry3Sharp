@@ -27,6 +27,8 @@ static class Program
         string mode = args.Length > 0 ? args[0] : "wrap";
         if (mode == "feature") { FeatureProbe.Run(args.Length > 1 ? double.Parse(args[1], Inv) : 40, args.Length > 2 ? double.Parse(args[2], Inv) : 600); return 0; }
         if (mode == "featurefiles") { FeatureProbe.RunFiles(System.IO.Directory.GetFiles(args[1], "*.stl").OrderBy(x => x), 40, 600); return 0; }
+        if (mode == "surface") return SurfaceRouteProbe.Run(args);   // surface <mesh|cube|slot> <id> <h> [wrapAlpha] (#3297, SurfaceRouteProbe.cs)
+        if (mode == "surfaceheader") { Console.WriteLine(SurfaceRouteProbe.Header); return 0; }
         if (mode == "surfprobe") return SurfaceProbe.Run(args);   // surfprobe [relativeAlpha] [surfaceMinAngle] [improve 0|1] [slide] [inputs] [relH] [follow 0|1]: the bad tets at the surface (SurfaceProbe.cs)
         if (mode == "sizefield") return SizeFieldProbe.Run();     // sizefield: median-of-5 AlphaSizeField.At, W1 wrap, and MaxSurfaceDeviation tet mesh (SizeFieldProbe.cs)
         if (mode == "curvature") return CurvatureProbe.Run(args); // curvature [relativeAlpha] [factor]: CurvatureSizingFactor before/after + curvature/BVH phase cost (CurvatureProbe.cs)
