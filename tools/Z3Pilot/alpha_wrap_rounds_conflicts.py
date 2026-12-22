@@ -18,7 +18,7 @@ holds their mutated reruns (dropping the g.C / g.N / carve mark / Plan.Reads che
 The PlanInsert anchors skip the TooClose separation check (a plain early return, not part of the read set).
 
 1. Current reservation soundness & serialization (carve_rounds_loop lines 989-1031):
-   - Models all four selection-relevant gate classes: NOOP (Drop / Requeue / Rejected,
+   - Models all four selection-relevant gate classes: NOOP (Drop / Requeue, also of a gate postponed by the narrow-passage guard / Rejected,
      R = {C, N}, W = empty), INSERT_REJECTED (R = {C, N} U Cav U Outer(Cav), W = empty),
      INSERT (non-empty Cav, R = W = {C, N} U Cav U Outer(Cav)), and CARVE (R = {C, N},
      W = {C}).
@@ -74,11 +74,11 @@ WRAP_ANCHORS = [
     ('int words = (dt.MaxCellID + 63) >> 6;', 'int window = Math.Max(1, Math.Min(RoundWindow,',
      '498b95ddd6a109ae2adc84e795708757a6f3daf684dc40b4dff55523491687a1'),
     ('int window = Math.Max(1, Math.Min(RoundWindow,', 'if (roundGates.Count == 0) {',
-     '2b22b25c28292848696dee9a46ed99861b14908c325f01d00e0b51383bf92425'),
+     'aed230ab297befec50037187a0818d1d7b3990aaa5332e9dda1cc667024141a0'),
     ('ulong[] markBits = roundMarkBits;', 'if (cpuEval > 0) {',
-     '536fd2eca3f260441c2ad774f06fc6c1da8a456067e8bf67629cab05a6cdb6a0'),
+     'c708d47be14471be9451c7fdc25143d4d1755cab7e82b77df6afe2845d202bc4'),
     ('void apply_gate(RoundGate g)', 'void add_push(RoundGate g, int c, int i)',
-     '9b7df9d91d11c19f1209a135dc7be494db3e3073ab5ab466d9fa143d9909d707'),
+     'fce3769c04abcb2b4def6dca66a2f547542bab48f4ccbfe2162f029d843df091'),
 ]
 
 DT_ANCHORS = [

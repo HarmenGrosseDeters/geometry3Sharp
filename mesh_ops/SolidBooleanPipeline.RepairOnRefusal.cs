@@ -231,7 +231,7 @@ namespace gs
         // the box of a piece, or the pieces in the box of a part have together more than MaxLostShare of its volume (a thin part that the tool cut into several pieces). Boxes up to the
         // rounding's displacement bound. A small part of a large scene is no residue
         internal const double MaxLostShare = 0.01;
-        // dust: such a part, but smaller than the distance that the rounding may move a vertex. No refusal of the whole result for that (real files have such parts, #1786 web pair 112),
+        // dust: such a part, but so small that the rounding may move all its vertices to one point (each up to MaxLength). No refusal of the whole result for that (real files have such parts, #1786 web pair 112),
         // but the result is marked
         internal static bool LosesASolidOf(List<DMesh3> meshes, MeshRoundingRepair r, out bool dust)
         {
@@ -242,7 +242,7 @@ namespace gs
                 foreach (var part in ResultCheck.PartsOf(m)) {
                     if (!isLost(part.box, part.volume, part.triangles, r))
                         continue;
-                    if (part.box.DiagonalLength > r.MaxLength)
+                    if (part.box.DiagonalLength > 2 * r.MaxLength)
                         return true;
                     dust = true;
                 }

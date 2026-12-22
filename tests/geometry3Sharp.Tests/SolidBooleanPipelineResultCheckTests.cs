@@ -215,6 +215,26 @@ namespace geometry3Sharp.Tests
             Assert.True(p1.Report.RepairVolumeNotConfirmed);
         }
 
+        // a cube whose six faces (two triangles each) are pulled out and do not touch, and a plate that has only its top and bottom: solids by their winding number
+        [Theory]
+        [InlineData(0.4, 0.02, true)] [InlineData(0.4, 0.05, true)] [InlineData(0.1, 0, false)]
+        public void ALostPart_IsSeen_WhoseFacesDoNotTouch(double height, double gap, bool rim)
+        {
+            DMesh3 big = Sphere(12, 0), part = Box(1, -.2, -height / 2, 1.4, .2, height / 2), faces = new DMesh3();
+            MeshTransforms.Scale(big, 5.0 / 3);
+            foreach (int t in part.TriangleIndices()) {
+                Vector3d n = part.GetTriNormal(t);
+                if (!rim && Math.Abs(n.z) < 0.5)
+                    continue;
+                Index3i v = part.GetTriangle(t);
+                faces.AppendTriangle(faces.AppendVertex(part.GetVertex(v.a) + gap * n), faces.AppendVertex(part.GetVertex(v.b) + gap * n), faces.AppendVertex(part.GetVertex(v.c) + gap * n));
+            }
+            Check c = Run(Join(big, faces), Box(100, 0, 0, 101, 1, 1), Ops.Difference, big);
+            double share = 0.16 * height / (0.16 * height + Invariance.Volume(big));
+            Assert.InRange(c.Share, 0.5 * share, 2 * share);
+            Assert.True(c.Exceeds(0.01));
+        }
+
         [Fact]
         public void Decides_NeedsAnErrorOrEnoughPoints()
         {
@@ -241,11 +261,29 @@ namespace geometry3Sharp.Tests
             Assert.InRange(Assert.Single(boxes).Max.x, 1, 1.1);
         }
 
+        // six loose faces find each other and get the tight box of all; two open boxes with the same gap stay apart
+        [Fact]
+        public void AddBoxes_LooseFacesReachFarther_AndAreSampledInTheirOwnBox()
+        {
+            DMesh3 box = Box(0, 0, 0, 1, 1, 1), faces = new DMesh3();
+            foreach (int t in box.TriangleIndices()) {
+                Vector3d n = 0.1 * box.GetTriNormal(t);
+                Index3i v = box.GetTriangle(t);
+                faces.AppendTriangle(faces.AppendVertex(box.GetVertex(v.a) + n), faces.AppendVertex(box.GetVertex(v.b) + n), faces.AppendVertex(box.GetVertex(v.c) + n));
+            }
+            var boxes = new List<AxisAlignedBox3d>();
+            Check.AddBoxes(faces, boxes);
+            Assert.InRange(Assert.Single(boxes).Max.x, 1.1, 1.12);
+            boxes.Clear();
+            Check.AddBoxes(Join(WithoutTriangle(Box(0, 0, 0, 1, 1, 1)), WithoutTriangle(Box(1.2, 0, 0, 2.2, 1, 1))), boxes);
+            Assert.Equal(2, boxes.Count);
+        }
+
         // boxes that meet, also through a group that has grown, in any order; what is left at the limit is one group
         [Fact]
         public void Merged_JoinsTheBoxesThatMeet()
         {
-            Func<double, double, double, double, Check.Group> box = (x0, x1, y0, y1) => new Check.Group { Box = new AxisAlignedBox3d(x0, y0, 0, x1, y1, 1), Triangles = 1 };
+            Func<double, double, double, double, Check.Group> box = (x0, x1, y0, y1) => new Check.Group { Box = new AxisAlignedBox3d(x0, y0, 0, x1, y1, 1), Reach = new AxisAlignedBox3d(x0, y0, 0, x1, y1, 1), Triangles = 1 };
             // the last one joins the first two, and the box of the three meets the fourth
             var boxes = new List<Check.Group> { box(0, 10, 0, 1), box(1, 10, 4, 5), box(2, 3, .5, 4.5), box(0, .5, 2, 3), box(20, 21, 0, 1), box(20.5, 22, 0, 1), box(40, 41, 0, 1) };
             foreach (bool reverse in new[] { false, true }) {
@@ -256,6 +294,13 @@ namespace geometry3Sharp.Tests
                 Assert.Equal((7, 0.0, 41.0), (all.Triangles, all.Box.Min.x, all.Box.Max.x));
             }
             Assert.All(boxes, g => Assert.Equal(1, g.Triangles));
+            // Reach decides who meets, Box what is sampled
+            Check.Group p = box(0, 1, 0, 1), q = box(3, 4, 0, 1);
+            Assert.Equal(2, Check.Merged(new List<Check.Group> { p, q }, 1000).Count);
+            p.Reach.Expand(1.2);
+            q.Reach.Expand(1.2);
+            Check.Group both = Assert.Single(Check.Merged(new List<Check.Group> { q, p }, 1000));
+            Assert.Equal((0.0, 4.0, -1.2, 5.2), (both.Box.Min.x, both.Box.Max.x, both.Reach.Min.x, both.Reach.Max.x));
         }
 
         // a first round without a point in the solid is not the end: the later rounds find some

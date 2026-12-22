@@ -130,7 +130,8 @@ namespace gs
 
             // the boxes that the samples come from: one for each part, so that a small part far from the others gets its points too. The parts are taken by position. Parts
             // that are open by themselves (the pieces of a surface whose corners do not match) enclose something only together: those whose boxes meet share one box. Fewer
-            // than four triangles enclose nothing and get no box, so loose triangles take no points from the solids
+            // than four triangles enclose nothing and get no box, so loose triangles take no points from the solids. They look for each other a little farther (LooseReach of their size), because
+            // the faces of one solid may not touch
             internal static void AddBoxes(DMesh3 m, List<AxisAlignedBox3d> boxes)
             {
                 int[] vid = Weld(m);
@@ -146,7 +147,11 @@ namespace gs
                                 odd.Add(k);
                         }
                     }
-                    g.Box.Expand(0.01 * g.Box.DiagonalLength);
+                    double size = g.Box.DiagonalLength;
+                    g.Box.Expand(0.01 * size);
+                    g.Reach = g.Box;
+                    if (g.Triangles < 4)
+                        g.Reach.Expand(LooseReach * size);
                     if (odd.Count > 0)
                         open.Add(g);
                     else if (g.Triangles >= 4)
@@ -159,11 +164,12 @@ namespace gs
 
             internal sealed class Group
             {
-                public AxisAlignedBox3d Box;
+                public AxisAlignedBox3d Box, Reach;      // (Reach: meets others; Box: gets the samples)
                 public int Triangles;
             }
 
             // the boxes that meet joined into one. After maxTests tests the rest is taken as one group
+            internal const double LooseReach = 0.25;
             internal const long MaxBoxTests = 20000000;
             internal static List<Group> Merged(List<Group> groups, long maxTests)
             {
@@ -179,18 +185,19 @@ namespace gs
             static List<Group> MergedOnce(List<Group> groups, ref long maxTests)
             {
                 var order = new List<Group>(groups);
-                order.Sort((a, b) => a.Box.Min.CompareTo(b.Box.Min));
+                order.Sort((a, b) => a.Reach.Min.CompareTo(b.Reach.Min));
                 var done = new List<Group>();
                 var active = new List<Group>();
                 foreach (Group next in order) {
-                    var g = new Group { Box = next.Box, Triangles = next.Triangles };
+                    var g = new Group { Box = next.Box, Reach = next.Reach, Triangles = next.Triangles };
                     int kept = 0;
                     for (int i = 0; i < active.Count; ++i) {
                         Group h = active[i];
-                        if (maxTests-- <= 0 || h.Box.Intersects(g.Box)) {
+                        if (maxTests-- <= 0 || h.Reach.Intersects(g.Reach)) {
                             g.Box.Contain(h.Box);
+                            g.Reach.Contain(h.Reach);
                             g.Triangles += h.Triangles;
-                        } else if (h.Box.Max.x < next.Box.Min.x)
+                        } else if (h.Reach.Max.x < next.Reach.Min.x)
                             done.Add(h);
                         else
                             active[kept++] = h;

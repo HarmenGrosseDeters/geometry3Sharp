@@ -175,6 +175,8 @@ namespace gs
                 Array.Resize(ref centerCache, n); Array.Resize(ref centerStamp, n);
                 Array.Resize(ref touchStamp, n);
             }
+            // (its own length: the guard can be turned on after a Compute without it)
+            if (GuardNarrowPassages && anchor.Length < label.Length) Array.Resize(ref anchor, label.Length);
         }
 
         Vector3d circumcenter(int c)

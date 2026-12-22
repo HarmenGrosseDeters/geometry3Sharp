@@ -190,9 +190,9 @@ namespace geometry3Sharp.Tests
             Assert.True(loses(0));
             Assert.True(loses(0.9 * op.Rounding.MaxLength));
             Assert.False(loses(1.1 * op.Rounding.MaxLength));
-            // dust, a part smaller than the bound itself: said, and no loss
+            // dust, a part whose vertices the rounding may move to one point: said, and no loss
             foreach (double size in new[] { 0.99, 1.01 }) {
-                double s = size * op.Rounding.MaxLength / Math.Sqrt(3);
+                double s = size * 2 * op.Rounding.MaxLength / Math.Sqrt(3);
                 Assert.Equal(size > 1, SolidBooleanPipeline.LosesASolidOf(new List<DMesh3> { Box(5.5, 5.5, 5.5, 5.5 + s, 5.5 + s, 5.5 + s) }, op.Rounding, out bool dust));
                 Assert.Equal(size < 1, dust);
             }
