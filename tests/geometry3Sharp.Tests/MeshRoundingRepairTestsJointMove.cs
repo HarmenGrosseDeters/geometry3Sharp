@@ -17,8 +17,12 @@ namespace geometry3Sharp.Tests
     /// fixed (an input vertex). No single corner can lift it (the area needed is 2e-12, a corner moved by the whole bound, 1.4e-5, gains
     /// 5e-16), two corners moved together can.
     /// </summary>
-    public class MeshRoundingRepairTestsJointMove
+    public class MeshRoundingRepairTestsJointMove : IDisposable
     {
+        // (the joint stage alone: the counts and budgets are those of its one run, without the measured drift after it, #2641)
+        public MeshRoundingRepairTestsJointMove() { MeshRoundingRepair.NoMeasuredDriftOnThisThread = true; }
+        public void Dispose() { MeshRoundingRepair.NoMeasuredDriftOnThisThread = false; }
+
         const ExactMeshBoolean.Operations Difference = ExactMeshBoolean.Operations.Difference;
 
         // (correctly rounded sin and cos, the CORE-MATH port: the platform's Math.Sin / Cos differ by an ulp on some arguments on some C
