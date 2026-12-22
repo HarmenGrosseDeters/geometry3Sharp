@@ -38,7 +38,7 @@ namespace gs
     /// filled; such an input is refused with TetStatus.CavityInput (Error names the components) unless FillEnclosedCavities is true. Meshing the
     /// cavity as a hole is a roadmap item (docs/roadmap/alpha-wrap-and-repair.md).
     ///
-    /// Success says that the tets are valid and, by default, that their volume is within 5 % of the input's: Fidelity gives the volume drift and the distances of a result, and
+    /// Success says that the tets are valid and, by default, that their volume is within 5 % of the input's and its through holes and parts are there: Fidelity gives the volume drift and the distances of a result, and
     /// MaxVolumeError, MaxRelativeDistance and RequireSameTopology set limits (#2964).
     ///
     /// Deterministic (bit-identical across MaxThreads); relative parameters only, so scaling the input by 2^k gives the scaled result bit for bit.
@@ -328,7 +328,7 @@ namespace gs
 
         /// <summary>
         /// the largest volume error of a Success as a fraction of the input's volume (default 0.05 = 5 %, owner 2026-12-22, #2964); 0, a negative value, NaN or infinity = no limit
-        /// (the first try as it is, and Success then says nothing about the input). The tets fill the alpha wrap, which fills everything narrower than alpha and adds an offset on
+        /// (with RequireSameTopology = false too: the first try as it is, and Success then says nothing about the input). The tets fill the alpha wrap, which fills everything narrower than alpha and adds an offset on
         /// every side: at the default alpha most CAD parts are above 5 %. Above the limit Compute() tries again with a finer wrap (FidelityRetries) and, if no
         /// try is below it, returns false with InputNotFollowed and the try with the smallest error in Result. The error is TetMeshFidelity.VolumeError.
         /// </summary>
@@ -339,10 +339,10 @@ namespace gs
         /// </summary>
         public double MaxRelativeDistance = 0;
         /// <summary>
-        /// a Success has the through holes and the separate parts of the input (TetMeshFidelity.Topology is not Different; default false: not checked). An input where that cannot be
+        /// a Success has the through holes and the separate parts of the input (TetMeshFidelity.Topology is not Different; default true, owner 2026-12-22, #2964; with false it is not checked). An input where that cannot be
         /// compared passes. Finer tries and status as for MaxVolumeError
         /// </summary>
-        public bool RequireSameTopology = false;
+        public bool RequireSameTopology = true;
         /// <summary>
         /// the finer tries if the result misses MaxVolumeError, MaxRelativeDistance or RequireSameTopology, 0 to 2 (default 2): RelativeAlpha times 2.5 and RelativeOffset times 4, then times 5 and 25/3 (from the
         /// defaults 100 / 2400 and 200 / 5000), about 6 and 23 times the tets. Counts["fidelity_retries"] says how many ran; the options themselves are not changed.

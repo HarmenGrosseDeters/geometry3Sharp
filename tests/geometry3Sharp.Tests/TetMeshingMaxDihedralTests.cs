@@ -49,7 +49,7 @@ namespace geometry3Sharp.Tests
 
         static MeshTetrahedralization Run(DMesh3 input, double maxDihedral, bool guard = true, bool staged = true, double alpha = 40, double offset = 600, bool improve = true, int? compoundPasses = null)
         {
-            var tm = new MeshTetrahedralization(input) { MaxVolumeError = 0, RelativeAlpha = alpha, RelativeOffset = offset, MaxDihedralDegrees = maxDihedral, MaxDihedralGuard = guard, MaxDihedralStaged = staged, Improve = improve };
+            var tm = new MeshTetrahedralization(input) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = alpha, RelativeOffset = offset, MaxDihedralDegrees = maxDihedral, MaxDihedralGuard = guard, MaxDihedralStaged = staged, Improve = improve };
             if (compoundPasses.HasValue) tm.RescueCompoundPasses = compoundPasses.Value;
             Assert.True(tm.Compute(), tm.Status.ToString());
             return tm;
@@ -163,7 +163,7 @@ namespace geometry3Sharp.Tests
         public void Off_IsBitForBitTheDefault_ForEveryOffValue(string name)
         {
             DMesh3 input = TetMeshingStage2Tests.Input(name);
-            var plain = new MeshTetrahedralization(input) { MaxVolumeError = 0, RelativeAlpha = 40, RelativeOffset = 600 }; Assert.True(plain.Compute());
+            var plain = new MeshTetrahedralization(input) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = 40, RelativeOffset = 600 }; Assert.True(plain.Compute());
             // every off value runs on one of the four inputs (two each, the full pipeline ran 9 times on every input before, #1773):
             // the values only differ in ObjectiveActive, which ObjectiveActive_IsTheRangeWhereATetCanMissAndMeetTheMaximum covers for all of them
             double[] offValues = { 60, 0, 180, double.NaN, 1e9, -1, double.PositiveInfinity, double.NegativeInfinity };
@@ -272,8 +272,8 @@ namespace geometry3Sharp.Tests
         {
             // no parallel path in stage 2; the carving of the wrap before it is parallel and must stay without effect
             DMesh3 input = TetMeshingStage2Tests.Input("cylinder");
-            var one = new MeshTetrahedralization(input) { MaxVolumeError = 0, RelativeAlpha = 40, MaxDihedralDegrees = G, MaxThreads = 1 }; Assert.True(one.Compute());
-            var all = new MeshTetrahedralization(input) { MaxVolumeError = 0, RelativeAlpha = 40, MaxDihedralDegrees = G, MaxThreads = 0 }; Assert.True(all.Compute());
+            var one = new MeshTetrahedralization(input) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = 40, MaxDihedralDegrees = G, MaxThreads = 1 }; Assert.True(one.Compute());
+            var all = new MeshTetrahedralization(input) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = 40, MaxDihedralDegrees = G, MaxThreads = 0 }; Assert.True(all.Compute());
             AssertSame(one.Result, all.Result);
         }
 
@@ -284,7 +284,7 @@ namespace geometry3Sharp.Tests
             Similarity s = Similarity.ByName(simName);
             DMesh3 input = TetMeshingStage2Tests.Torus(48, 12, 1, 0.15);
             var (a, plain) = SimilarityBase.Value;
-            var b = new MeshTetrahedralization(Invariance.Transformed(input, s)) { MaxVolumeError = 0, RelativeAlpha = 12, RelativeOffset = 200, MaxDihedralDegrees = G }; Assert.True(b.Compute());
+            var b = new MeshTetrahedralization(Invariance.Transformed(input, s)) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = 12, RelativeOffset = 200, MaxDihedralDegrees = G }; Assert.True(b.Compute());
             TetMeshingStage2Tests.Invariants(b);
             Assert.True(CountAbove(plain.Result, G) > CountAbove(a.Result, G), CountAbove(plain.Result, G) + " -> " + CountAbove(a.Result, G));   // the option does work here
             if (s.IsExact) {
@@ -294,15 +294,15 @@ namespace geometry3Sharp.Tests
             } else {
                 Assert.InRange(TetMeshQuality.Measure(b.Result).MinDihedral.Worst, 0.5 * TetMeshQuality.Measure(a.Result).MinDihedral.Worst, 90);
                 // and the max side improves under the transform too (the stage-1 mesh is transformed with the input; tets above G afterwards)
-                var plainB = new MeshTetrahedralization(Invariance.Transformed(input, s)) { MaxVolumeError = 0, RelativeAlpha = 12, RelativeOffset = 200 }; Assert.True(plainB.Compute());
+                var plainB = new MeshTetrahedralization(Invariance.Transformed(input, s)) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = 12, RelativeOffset = 200 }; Assert.True(plainB.Compute());
                 Assert.True(CountAbove(b.Result, G) * 2 < CountAbove(plainB.Result, G), CountAbove(plainB.Result, G) + " -> " + CountAbove(b.Result, G));
             }
         }
         // the untransformed runs, once for every similarity
         static readonly Lazy<(MeshTetrahedralization on, MeshTetrahedralization plain)> SimilarityBase = new Lazy<(MeshTetrahedralization, MeshTetrahedralization)>(() => {
             DMesh3 input = TetMeshingStage2Tests.Torus(48, 12, 1, 0.15);
-            var a = new MeshTetrahedralization(input) { MaxVolumeError = 0, RelativeAlpha = 12, RelativeOffset = 200, MaxDihedralDegrees = G }; Assert.True(a.Compute());
-            var plain = new MeshTetrahedralization(input) { MaxVolumeError = 0, RelativeAlpha = 12, RelativeOffset = 200 }; Assert.True(plain.Compute());
+            var a = new MeshTetrahedralization(input) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = 12, RelativeOffset = 200, MaxDihedralDegrees = G }; Assert.True(a.Compute());
+            var plain = new MeshTetrahedralization(input) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = 12, RelativeOffset = 200 }; Assert.True(plain.Compute());
             return (a, plain);
         });
         public static IEnumerable<object[]> SimilarityNames() => Similarity.Names();

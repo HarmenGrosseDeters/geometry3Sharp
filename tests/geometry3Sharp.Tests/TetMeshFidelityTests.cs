@@ -88,7 +88,7 @@ namespace geometry3Sharp.Tests
         public void ThinSlab_ReportsItsDrift(double relativeOffset, double drift, double distance)
         {
             DMesh3 slab = Box(new Vector3d(3000, 3000, 35));
-            var op = new MeshTetrahedralization(slab) { MaxVolumeError = 0, RelativeOffset = relativeOffset };
+            var op = new MeshTetrahedralization(slab) { MaxVolumeError = 0, RequireSameTopology = false, RelativeOffset = relativeOffset };
             Assert.True(op.Compute(), op.Error);
             TetMeshFidelity f = TetMeshFidelity.Measure(op.Result, slab);
             Assert.InRange(f.VolumeDrift, drift - 0.02, drift + 0.02);
@@ -146,7 +146,7 @@ namespace geometry3Sharp.Tests
         static DMesh3 Slab() => Box(new Vector3d(3000, 3000, 35));
         static MeshTetrahedralization Run(DMesh3 m, double limit, Action<MeshTetrahedralization> set = null)
         {
-            var tm = new MeshTetrahedralization(m) { MaxVolumeError = limit }; set?.Invoke(tm);
+            var tm = new MeshTetrahedralization(m) { MaxVolumeError = limit, RequireSameTopology = false }; set?.Invoke(tm);
             bool ok = tm.Compute(); Assert.Equal(tm.Status == MeshTetrahedralization.TetStatus.Success, ok);
             return tm;
         }
@@ -156,7 +156,7 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
-        public void TheLimitIsOnByDefault() { Assert.Equal(0.05, new MeshTetrahedralization(Slab()).MaxVolumeError); }
+        public void TheLimitIsOnByDefault() { var t = new MeshTetrahedralization(Slab()); Assert.Equal(0.05, t.MaxVolumeError); Assert.True(t.RequireSameTopology); Assert.Equal(0, t.MaxRelativeDistance); }
 
         [Fact]
         public void ThinSlab_AboveTheLimit_IsNoSuccess()

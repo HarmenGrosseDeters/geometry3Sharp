@@ -77,7 +77,7 @@ namespace geometry3Sharp.Tests
 
         static readonly Lazy<DMesh3> SlotShared = new Lazy<DMesh3>(() => CanonicalOrder(BuildSlotUnion()));
 
-        static MeshTetrahedralization Make(DMesh3 m, double crease = 30, double alpha = 40) => new MeshTetrahedralization(m) { MaxVolumeError = 0, RelativeAlpha = alpha, CreaseAngleDegrees = crease };
+        static MeshTetrahedralization Make(DMesh3 m, double crease = 30, double alpha = 40) => new MeshTetrahedralization(m) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = alpha, CreaseAngleDegrees = crease };
         static void Run(MeshTetrahedralization tm) { Assert.True(tm.Compute(), tm.Status.ToString()); Assert.Equal(MeshTetrahedralization.TetStatus.Success, tm.Status); }
 
         // the reference runs are deterministic and read only: computed once
@@ -104,7 +104,7 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void Default_IsOff_AndSwitchedOffValuesGiveTheDefaultResult()
         {
-            Assert.Equal(0.0, new MeshTetrahedralization(new DMesh3()) { MaxVolumeError = 0 }.CreaseAngleDegrees);
+            Assert.Equal(0.0, new MeshTetrahedralization(new DMesh3()) { MaxVolumeError = 0, RequireSameTopology = false }.CreaseAngleDegrees);
             var def = RoundedRef.Value;
             Assert.DoesNotContain(def.Counts.Keys, k => k.StartsWith("crease"));
             foreach (double off in new[] { -1.0, double.NaN, double.PositiveInfinity, double.NegativeInfinity }) {
@@ -130,8 +130,8 @@ namespace geometry3Sharp.Tests
         public void InputWithoutCreases_GivesTheDefaultResult()
         {
             DMesh3 sphere = new Sphere3Generator_NormalizedCube() { EdgeVertices = 8 }.Generate().MakeDMesh();
-            var a = new MeshTetrahedralization(MeshCanonicalOrder.Copy(sphere)) { MaxVolumeError = 0, RelativeAlpha = 20 }; Run(a);   // the crease run uses the canonical copy (#2442)
-            var b = new MeshTetrahedralization(sphere) { MaxVolumeError = 0, RelativeAlpha = 20, CreaseAngleDegrees = 30 }; Run(b);
+            var a = new MeshTetrahedralization(MeshCanonicalOrder.Copy(sphere)) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = 20 }; Run(a);   // the crease run uses the canonical copy (#2442)
+            var b = new MeshTetrahedralization(sphere) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = 20, CreaseAngleDegrees = 30 }; Run(b);
             Assert.Equal(a.Result.Tets, b.Result.Tets);
             Assert.Equal(a.Result.Vertices, b.Result.Vertices);
             Assert.False(b.Counts.ContainsKey("crease_recovery_failed"));
@@ -225,7 +225,7 @@ namespace geometry3Sharp.Tests
             Run(tm);
             Assert.Equal(1, tm.Counts["crease_recovery_failed"]);
             Assert.False(tm.Counts.ContainsKey("crease_recovered"));
-            var def = new MeshTetrahedralization(MeshCanonicalOrder.Copy(SlotShared.Value)) { MaxVolumeError = 0, RelativeAlpha = 40 }; Run(def);
+            var def = new MeshTetrahedralization(MeshCanonicalOrder.Copy(SlotShared.Value)) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = 40 }; Run(def);
             Assert.Equal(def.Result.Tets, tm.Result.Tets);
             Assert.Equal(def.Result.Vertices, tm.Result.Vertices);
             TetMeshingStage2Tests.Invariants(tm);
@@ -312,7 +312,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1, tm.Counts["crease_recovered"]);
             TetMeshingStage2Tests.Invariants(tm);
             // the slot's bottom edges (y = 0.3 and 0.5, z = 0.2) are closer to the boundary than with the rounded wrap
-            var rounded = new MeshTetrahedralization(slot) { MaxVolumeError = 0, RelativeAlpha = 40 }; Run(rounded);
+            var rounded = new MeshTetrahedralization(slot) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = 40 }; Run(rounded);
             Func<MeshTetrahedralization, double> dist = m => {
                 var tree = new DMeshAABBTree3(m.Result.ToSurfaceMesh(), true);
                 double sum = 0; int n = 0;
@@ -326,7 +326,7 @@ namespace geometry3Sharp.Tests
         public void WithALocalAlpha_StaysValid()
         {
             DMesh3 input = LShape();
-            var tm = new MeshTetrahedralization(input) { MaxVolumeError = 0, RelativeAlpha = 20, CreaseAngleDegrees = 30, MaxSurfaceDeviation = input.CachedBounds.DiagonalLength / 150 };
+            var tm = new MeshTetrahedralization(input) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = 20, CreaseAngleDegrees = 30, MaxSurfaceDeviation = input.CachedBounds.DiagonalLength / 150 };
             Run(tm);
             TetMeshingStage2Tests.Invariants(tm);
             Assert.True(tm.Counts.ContainsKey("local_alpha_passes"));

@@ -90,7 +90,7 @@ namespace g3cli
                     double v = args.Number("max_volume_error");
                     if (!(v >= 0 && v <= 10))
                         throw new CommandException(ResultCodes.InvalidArguments, "'max_volume_error' must be in [0, 10] (0.05 = 5 %, 0 = no limit)");
-                    tm.MaxVolumeError = v;
+                    tm.MaxVolumeError = v; if (v == 0) tm.RequireSameTopology = false;       // (the first try as it is)
                 }
                 if (args.Has("improve")) tm.Improve = args.Bool("improve");
                 tm.FillEnclosedCavities = args.Bool("fill_enclosed_cavities");

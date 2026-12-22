@@ -130,7 +130,7 @@ static class SizeFieldProbe
 
         // JIT warmup
         {
-            var tm = new MeshTetrahedralization(cases[0].mesh) { MaxVolumeError = 0, RelativeAlpha = 40, RelativeOffset = 600, MaxSurfaceDeviation = cases[0].mesh.CachedBounds.DiagonalLength / 150 };
+            var tm = new MeshTetrahedralization(cases[0].mesh) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = 40, RelativeOffset = 600, MaxSurfaceDeviation = cases[0].mesh.CachedBounds.DiagonalLength / 150 };
             if (!tm.Compute()) throw new InvalidOperationException("warmup MeshTetrahedralization failed: " + tm.Status);
         }
 
@@ -183,12 +183,12 @@ static class SizeFieldProbe
 
                 int tets1 = 0, tets2 = 0;
                 double tet1Ms = Median5(() => {
-                    var tm = new MeshTetrahedralization(mesh) { MaxVolumeError = 0, RelativeAlpha = 40, RelativeOffset = 600, MaxSurfaceDeviation = maxDev, LocalAlphaPasses = 1 };
+                    var tm = new MeshTetrahedralization(mesh) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = 40, RelativeOffset = 600, MaxSurfaceDeviation = maxDev, LocalAlphaPasses = 1 };
                     if (!tm.Compute() || tm.Result == null) throw new InvalidOperationException($"{name} d/{devDiv} tet1 failed: {tm.Status}");
                     tets1 = tm.Result.Tets.Count;
                 });
                 double tet2Ms = Median5(() => {
-                    var tm = new MeshTetrahedralization(mesh) { MaxVolumeError = 0, RelativeAlpha = 40, RelativeOffset = 600, MaxSurfaceDeviation = maxDev, LocalAlphaPasses = 2 };
+                    var tm = new MeshTetrahedralization(mesh) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = 40, RelativeOffset = 600, MaxSurfaceDeviation = maxDev, LocalAlphaPasses = 2 };
                     if (!tm.Compute() || tm.Result == null) throw new InvalidOperationException($"{name} d/{devDiv} tet2 failed: {tm.Status}");
                     tets2 = tm.Result.Tets.Count;
                 });

@@ -24,7 +24,7 @@ static class HonestProbe
         double diag = input.CachedBounds.DiagonalLength;
         var sw = Stopwatch.StartNew();
         bool asShipped = args.Length > 3 && args[3] == "default";        // the library as it is, with its volume limit and finer tries
-        var tm = new MeshTetrahedralization(input); if (!asShipped) tm.MaxVolumeError = 0;
+        var tm = new MeshTetrahedralization(input); if (!asShipped) { tm.MaxVolumeError = 0; tm.RequireSameTopology = false; }
         if (args.Length > 4) { tm.RelativeAlpha = double.Parse(args[3], inv); tm.RelativeOffset = double.Parse(args[4], inv); }
         tm.Compute();
         double secs = sw.Elapsed.TotalSeconds;

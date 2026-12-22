@@ -869,7 +869,7 @@ namespace geometry3Sharp.Tests
             DMesh3 input = Tube(10, 1.0, 0.5, 0.4);
             MeshTetrahedralization Make(DMesh3 m, double s, int threads = 0)
             {
-                var t = new MeshTetrahedralization(new DMesh3(m)) { MaxVolumeError = 0, RelativeAlpha = 20, RelativeOffset = 300, MaxThreads = threads };
+                var t = new MeshTetrahedralization(new DMesh3(m)) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = 20, RelativeOffset = 300, MaxThreads = threads };
                 switch (option) {
                     case "target edge": t.TargetEdgeLength = 0.25 * s; break;
                     case "size function": t.SizeFunction = p => s * (0.15 + 0.2 * Math.Abs(p.x / s)); break;
@@ -904,9 +904,9 @@ namespace geometry3Sharp.Tests
                 Holds(SameTets(first, ts.Result, s), "scale " + s);
             }
             if (option != "size function") return;
-            MeshTetrahedralization plain = new MeshTetrahedralization(new DMesh3(input)) { MaxVolumeError = 0, RelativeAlpha = 20, RelativeOffset = 300 };
+            MeshTetrahedralization plain = new MeshTetrahedralization(new DMesh3(input)) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = 20, RelativeOffset = 300 };
             plain.Compute();
-            MeshTetrahedralization invalid = new MeshTetrahedralization(new DMesh3(input)) { MaxVolumeError = 0, RelativeAlpha = 20, RelativeOffset = 300, SizeFunction = p => p.x > 0 ? double.NaN : -1 };
+            MeshTetrahedralization invalid = new MeshTetrahedralization(new DMesh3(input)) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = 20, RelativeOffset = 300, SizeFunction = p => p.x > 0 ? double.NaN : -1 };
             invalid.Compute();
             Assert.True(invalid.InvalidSizeSamples > 0);
             Holds(SameTets(plain.Result, invalid.Result), "a size function without a valid size");
@@ -1068,7 +1068,7 @@ namespace geometry3Sharp.Tests
             var wrapA = new MeshAlphaWrap(new DMesh3(tube)); var wrapB = new MeshAlphaWrap(gaps);
             Assert.True(wrapA.Compute() && wrapB.Compute());
             Holds(IndependentChecks.SameBits(wrapA.Result, wrapB.Result), "MeshAlphaWrap");
-            var tetA = new MeshTetrahedralization(new DMesh3(tube)) { MaxVolumeError = 0, RelativeAlpha = 20 }; var tetB = new MeshTetrahedralization(gaps) { MaxVolumeError = 0, RelativeAlpha = 20 };
+            var tetA = new MeshTetrahedralization(new DMesh3(tube)) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = 20 }; var tetB = new MeshTetrahedralization(gaps) { MaxVolumeError = 0, RequireSameTopology = false, RelativeAlpha = 20 };
             Assert.True(tetA.Compute() && tetB.Compute());
             Holds(SameTets(tetA.Result, tetB.Result), "MeshTetrahedralization");
             var pin = new PassagePin(new[] { new Vector3d(0, 0, -0.8), new Vector3d(0, 0, 0.8) }, 0.2);
