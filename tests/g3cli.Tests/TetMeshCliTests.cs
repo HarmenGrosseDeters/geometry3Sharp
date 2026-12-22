@@ -38,6 +38,7 @@ namespace g3cli.Tests
             Assert.Equal(0, exit);
             Assert.Equal("ok", S(r["status"]));
             Assert.Equal("success", S(r["tet_status"]));
+            Assert.NotNull(r["fidelity"]["volume_drift"]);
             Assert.Equal("success", S(r["wrap_status"]));
             Assert.Equal("medit", S(r["format"]));
             Assert.True(B(r["valid"]));

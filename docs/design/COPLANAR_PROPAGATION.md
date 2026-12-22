@@ -228,6 +228,9 @@ Papers only; no code read (docs/sources/exact-arithmetic-and-booleans.md):
 Built: the stacks only; the winding stays per patch. `ExactMeshBoolean.CoplanarWalk` (internal, default true) switches the walk on for the
 sources with at least `CoplanarWalkMinCoplanar` = 16 coplanar triangles and `CoplanarWalkMinPieces` = 8 pieces; false runs the scan of
 every piece as before (the reference of the tests); 0 and 0 walk every source with a coplanar triangle.
+Under `RegionClipping` (#3085) a source walks only if none of its clips is a ghost segment (`ExactMeshArrangement.HasGhostClips`): a source
+on an active plane of the linear pair path, or with a coplanar partner in a clipped region, takes the scan, because a ghost flat edge
+records no edge plane.
 
 **Edge labels (section 4, the labels variant).** With `RecordEdgeLines` the arrangement keeps, for each input triangle with at least
 `EdgeLinesMinCoplanar` coplanar triangles, a dictionary `EdgeLinesOf(ti)`: for the key of an output edge (`EdgeKey` of its point ids), the

@@ -258,7 +258,8 @@ The mesh a backtrack returns is certified clean, not always the converged ARAP p
 
 - **Namespace & class:** `g3.MeshPlaneCut`
 - **Input / mutability:** Modifies `DMesh3` in place, removing the positive half-space (`planeNormal` side) and returning `CutLoops` and `CutSpans`.
-- **Guarantees & limits:** Uses a scale-relative collapse tolerance (`RelativeDegenerateEdgeTol = 1e-6 * diagonal` when `DegenerateEdgeTol` is at its default) and avoids overflow up to `2^1020`, keeping cuts scale-invariant. `FillHoles()` optionally caps the closed `CutLoops` with `SimpleHoleFiller` (one triangle for a 3-vertex loop, else a fan around a new centroid vertex); open `CutSpans` are not filled.
+- **Guarantees & limits:** Uses a scale-relative collapse tolerance (`RelativeDegenerateEdgeTol = 1e-6 * diagonal` when `DegenerateEdgeTol` is at its default) and avoids overflow up to `2^1020`, keeping cuts scale-invariant. `FillHoles()` optionally caps the closed `CutLoops` (see Caps); open `CutSpans` are not filled.
+- **Caps (`FillHoles`):** A loop gets a `SimpleHoleFiller` cap (one triangle for 3 vertices, else a fan around a new centroid vertex) where the fan cannot cross itself. Nested loops (torus, tube) and loops that are not star-shaped are triangulated in the plane, without new vertices; a section that crosses itself still gets fans.
 - **Example:** [PlaneCutExample.cs](../examples/PlaneCutExample.cs)
 
 ---

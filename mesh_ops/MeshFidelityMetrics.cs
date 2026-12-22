@@ -247,6 +247,7 @@ namespace gs
         public bool Compute()
         {
             reset();
+            samplingCancelled = false;
             if (Reference == null || Mesh == null || Reference.TriangleCount == 0 || Mesh.TriangleCount == 0
                 || finite(Reference) == false || finite(Mesh) == false || SurfaceSamples <= 0 || EdgeSamples <= 0)
                 return false;
@@ -350,7 +351,7 @@ namespace gs
             // outputs do not depend on VolumeSamples)
             if (VolumeSamples > 0) {
                 volume_ious(MeshRepairMetrics.OrientedForVolume(reference) ?? reference, mesh, meshSurface, size, degenerateArea);
-                if (CancelF())
+                if (samplingCancelled || CancelF())
                     return fail();
             }
 
@@ -371,6 +372,14 @@ namespace gs
                 return fail();
             Size = size;
             return true;
+        }
+
+        // a cancel seen inside the volume sampling leaves a NaN that must not be read as "no sample in the solid": Compute() fails, also if CancelF was true only once
+        bool samplingCancelled;
+        bool sampling_cancel()
+        {
+            samplingCancelled = samplingCancelled || CancelF();
+            return samplingCancelled;
         }
 
         bool fail()
@@ -444,6 +453,8 @@ namespace gs
             // answers are taken from the first)
             var meshInside = new MeshRepairMetrics.InsideCache();
             VolumeIoU = iou(oriented, inRef, mesh, inMesh, serial, meshInside, out VolumeMissing, out VolumeExtra);
+            if (samplingCancelled)
+                return;     // (Compute() discards all outputs)
             if (double.IsNaN(VolumeIoU)) {
                 // no solid in the oriented reference, but closed parts that no open body encloses (turned inside out by the reversal of the
                 // whole, #1932): VolumeMissing is what the mesh lacks of their solid (the reference itself, not its reversed copy, MeshRepairMetrics.ClosedReference).
@@ -480,10 +491,10 @@ namespace gs
         double iou(DMesh3 reference, Func<Vector3d, bool> inRef, DMesh3 mesh, Func<Vector3d, bool> inMesh, bool serial, MeshRepairMetrics.InsideCache meshInside, out double missing, out double extra)
         {
             double v = MeshRepairMetrics.volume_iou(inRef, MeshRepairMetrics.sample_region(reference, mesh), inMesh,
-                out missing, out extra, VolumeSamples, Seed, serial, meshInside);
+                out missing, out extra, VolumeSamples, Seed, serial, meshInside, sampling_cancel);
             if (double.IsNaN(v)) {
                 missing = extra = double.NaN;
-                if (MeshRepairMetrics.has_solid(inRef, reference, Seed))
+                if (samplingCancelled == false && MeshRepairMetrics.has_solid(inRef, reference, Seed))
                     v = 0;
             }
             return v;
@@ -524,6 +535,21 @@ namespace gs
         public int[] OuterFaceRemovedIds;
         /// <summary> distance, in winding number units, of a stored winding number to a decision boundary below which a face is judged again (OuterFaceIncremental). 0.2: see benchmarks/MeshRepairBenchmark/README.md for the measurements behind it </summary>
         public double OuterFaceIncrementalMargin = 0.2;
+
+        // faces per chunk of the three outer-face loops (first round, incremental update, judging again); internal so that tests can poll between chunks on small meshes
+        internal int JudgeChunk = 4096, UpdateChunk = 16384, RedoChunk = 4096;
+
+        // body over 0 .. n-1 in parallel blocks, in chunks of chunk items with CancelF asked on the calling thread before each but the first (one chunk
+        // of heavy winding numbers bounds how late a cancel is seen, #2818). False if cancelled; the items of the later chunks are then not done
+        bool for_cancellable(int n, int chunk, bool serial, Action<int, int> body, int block = 256)
+        {
+            for (int from = 0; from < n; from += chunk) {
+                if (from > 0 && CancelF())
+                    return false;
+                gParallel.BlockStartEnd(from, Math.Min(n, from + chunk) - 1, body, block, serial);
+            }
+            return true;
+        }
 
         // a copy of the reference without the faces that are not outer (see OuterVolumeIoU), and the area kept. Each round
         // judges the faces left against the winding number of the faces left, and removes the clearest interior ones
@@ -585,10 +611,10 @@ namespace gs
                     outer[i] = o; twin[i] = flat; mean[i] = m;
                 };
                 if (OuterFaceIncremental == false || OuterFaceRounds == 1 || lastRemoved == null) {
-                    gParallel.BlockStartEnd(0, cand.Length - 1, (start, end) => {
+                    cancelledInRound = !for_cancellable(cand.Length, JudgeChunk, serial, (start, end) => {
                         for (int i = start; i <= end; ++i)
                             judge(i);
-                    }, 256, serial);
+                    });
                 } else {
                     // the faces the last round removed, as a mesh of their own
                     DMesh3 gone = new DMesh3();
@@ -600,7 +626,7 @@ namespace gs
                     var goneTree = new DMeshAABBTree3(gone, true);
                     goneTree.FastWindingNumber(Vector3d.Zero);
                     bool[] redo = new bool[cand.Length];
-                    gParallel.BlockStartEnd(0, cand.Length - 1, (start, end) => {
+                    cancelledInRound = !for_cancellable(cand.Length, UpdateChunk, serial, (start, end) => {
                         Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
                         for (int i = start; i <= end; ++i) {
                             int tid = cand[i];
@@ -627,11 +653,11 @@ namespace gs
                             outer[i] = o; twin[i] = flat; mean[i] = m;
                             redo[i] = near;
                         }
-                    }, 256, serial);
+                    });
                     // the mean threshold of the round, from the stored values; faces near it, and those that could be the
                     // largest mean (it sets the threshold), are judged again
                     // (passes until no face is newly marked: a face judged again can move the largest mean and so the threshold)
-                    for (int pass = 0; pass < 8; ++pass) {
+                    for (int pass = 0; pass < 8 && cancelledInRound == false; ++pass) {
                         double mx = double.NegativeInfinity;
                         for (int i = 0; i < cand.Length; ++i)
                             if (outer[i] == false && twin[i] == false) mx = Math.Max(mx, mean[i]);
@@ -643,17 +669,20 @@ namespace gs
                         for (int i = 0; i < cand.Length; ++i) if (redo[i] && done_redo[cand[i]] != OuterFaceRounds) list.Add(i);
                         if (list.Count == 0)
                             break;
-                        // (a cancel is asked here and after the judging of the round, never inside the parallel blocks: the delegate is the caller's; #2818)
+                        // (a cancel is asked between the chunks of the judging, never inside the parallel blocks: the delegate is the caller's; #2818)
                         if (CancelF()) {
                             cancelledInRound = true;
                             break;
                         }
                         OuterFaceRedoFaces += list.Count;
                         int[] items = list.ToArray();
-                        gParallel.BlockStartEnd(0, items.Length - 1, (start, end) => {
+                        if (!for_cancellable(items.Length, RedoChunk, serial, (start, end) => {
                             for (int q = start; q <= end; ++q)
                                 judge(items[q]);
-                        }, 64, serial);
+                        }, 64)) {
+                            cancelledInRound = true;
+                            break;
+                        }
                         foreach (int i in items) done_redo[cand[i]] = OuterFaceRounds;
                     }
                 }

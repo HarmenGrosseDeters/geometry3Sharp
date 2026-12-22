@@ -19,3 +19,4 @@ Measured performance investigations, profiling studies, and scaling analyses for
 | [REMESHER_DEFAULT_QUALITY.md](REMESHER_DEFAULT_QUALITY.md) | Real-data (Thingi10K) numbers behind the `MinTriangleQuality` 0.2 default (#2664): degenerate triangles 75 % to 0, self-intersecting results 97 % to 41 %, 1.6x time |
 | [WORKFLOW_INVENTORY_2026-12.md](WORKFLOW_INVENTORY_2026-12.md) | Runner cost of all 60 workflows, measured on the last 1000 runs: where the time goes, dispatch guard, proposals for CI |
 | [REAL_DATA_2D_THINGI10K.md](REAL_DATA_2D_THINGI10K.md) | Thingi10K real-data census and A/B benchmark for standalone `DelaunayMesh2`, `ConstrainedDelaunayMesh2`, `Clipper2`, and `SnapRounding2` (#2743) |
+| [RUNTIME_FACTOR_AUDIT_2026-12.md](RUNTIME_FACTOR_AUDIT_2026-12.md) | Runtime cases closed or accepted under the 20 s rule, with expected time and factor, sorted by importance |
