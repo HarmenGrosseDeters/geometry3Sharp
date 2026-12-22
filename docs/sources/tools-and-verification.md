@@ -107,6 +107,10 @@ description of the iterated cube grid.
 Used by the benchmark only, never read for the library or shipped with it: libigl 2.6.3 from the package index as the judge (fast winding number, core module, MPL-2.0 by its package data; the wheel also carries GPL parts, which are not loaded), manifold3d 4.0.0
 (Apache-2.0 by its package data) and MeshFix (GPL, pinned commit, built and run as a black box).
 
+## Print preparation against other tools (`demos/PrintPrep/tools/compare_tools.py`, `.github/workflows/printprep-thingi.yml` mode `compare`, `#3248`)
+
+Black boxes only, installed as packages on a GitHub runner, never read, linked or redistributed: MeshFix (pymeshfix 0.18.1, GPL), MeshLab (pymeshlab 2025.7, GPL) with CGAL's alpha wrap (GPL), PrusaSlicer 2.7.2 (AGPL-3.0), fTetWild (pytetwild 0.4.2; fTetWild is MPL-2.0) and trimesh 5.2.6 (MIT). ManifoldPlus is left out: its licence allows non-commercial use only.
+
 ## Black-box offset comparison (`.github/workflows/offset-blackbox-probe.yml`, `#3026`, `#3032`; comparison workflow `offset-blackbox-compare.yml`, `#3059`; `#2623`)
 
 Manual workflow only: it checks which external offset tools (OpenVDB, libigl, scikit-image, trimesh, manifold3d) install on a GitHub-hosted runner from the package index or the distribution, prints their versions and runs a canary on a procedural unit cube. The tools are used as black boxes: no source is read or ported, nothing is built or redistributed, and no mesh file is committed. Their licences have not been checked in this file yet (recorded by the sources audit of 2026-12-18; to be checked before any comparison result is published).

@@ -54,6 +54,7 @@ See [PREREGISTRATION.md](PREREGISTRATION.md) for the locked checks, tolerances, 
 - `data/sample_50.csv` and `data/sample_500.csv` — reproducible stratified Thingi10K ID/path/stratum lists (no mesh files).
 - `tools/fetch_thingi10k.py` — local or sharded Thingi10K fetcher (writes meshes outside git).
 - `tools/summarize_run.py`, `tools/summarize_stage2.py`, `tools/census_stage3.py` — checks tables, the two rates with their 95 % interval, and the failures by cause.
+- `tools/compare_tools.py` — the same files through other tools, judged by the same judge (below).
 - `src/PrintPrep.Core` — pipeline wrappers, independent exact oracles, canaries, and reporting types.
 - `src/PrintPrep.Cli` — headless CLI (`prepare`, `canary`, `smoke`, `run-stage1`, `run-stage2`).
 - `tests/PrintPrep.Tests` — xUnit canary, oracle mutation, Stage 1, and Stage 2 tests.
@@ -85,6 +86,27 @@ gh workflow run printprep-thingi.yml -f ref=<full SHA> -f mode=solid -f sample=r
 ```
 
 `mode=read` repairs nothing: it compares what the reader returns with the faces written in each file (`ReadCheck`).
+
+### Compared with other tools
+
+`mode=compare` runs the files named in `sets` through PrintPrep and through MeshFix, MeshLab, CGAL's alpha wrap, fTetWild, trimesh and PrusaSlicer, one at a time, and judges every result
+with `PrintPrep.Cli compare judge`. `tools/compare_tools.py report` prints the table. The results of 2026-12-22 (10 random and 10 difficult files, a picture and not a rate; how it was judged is on #3248):
+
+| tool | random: printable | median s | slowest s | difficult: printable | median s | slowest s |
+|---|---:|---:|---:|---:|---:|---:|
+| PrintPrep `prepare` | 10 | 0.80 | 56.5 | 10 | 2.99 | 46.2 |
+| CGAL alpha wrap (via MeshLab) | 8 | 7.01 | 97.6 | 6 | 58.03 | over 300 |
+| fTetWild | 6 | 8.42 | over 300 | 5 | 35.74 | over 300 |
+| MeshFix, best of three ways | 5 | 0.04 | over 300 | 2 | 0.47 | 10.1 |
+| MeshLab filters | 3 | 0.00 | 5.4 | 1 | 0.01 | 0.2 |
+| trimesh | 3 | 0.01 | 89.3 | 1 | 0.05 | 8.8 |
+
+The slicer repairs nothing and says nothing about thin walls, so it is judged by its resin layers: 19 of 20 files right, and it fills a hollow inside a part.
+`prepare` is judged inside, because it may move or scale a part. By the common judge alone, its repair or its closed skin solves 10 and 8 files.
+
+```bash
+gh workflow run printprep-thingi.yml -f ref=<full SHA> -f mode=compare -f ids=95002 -f sets="random=95002" -f sample=random_order.csv -f shards=1 -f question="#3248 ..."
+```
 
 ## Rules
 
