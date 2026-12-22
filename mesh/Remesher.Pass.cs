@@ -183,6 +183,9 @@ namespace g3 {
             if (has_non_finite_vertices())
                 return;
 
+            if (checked_pass())
+                return;
+
             begin_pass();
             if (MaxDeviation > 0)
                 ensure_deviation_reference();       // the default reference: the mesh before the pass changes it

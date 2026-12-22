@@ -1043,6 +1043,20 @@ namespace LigniteDesktop
             return p;
         }
 
+        /// <summary> the pivot of a cut beside a seam plane by less than the seam snap is put on it (<see cref="SeamCoordinate"/>, #3003); only a test switches it off, to compare </summary>
+        internal bool PivotOnSeamForTests = true;
+
+        /// <summary>
+        /// The coordinate (x or y) of a cut's pivot, or that of the chunk seam plane if it lies within <see cref="SeamTwinDistance"/> of one. A flat side of the cutter that is parallel to a
+        /// seam and beside it by less than that leaves a pocket or a sheet of ground thinner than the snap of the seam vertices, and the snap presses it onto the seam as a second layer of
+        /// wall: crossings, or walls that disagree (#3003). On the plane the cut is moved by at most the snap distance, and both chunks see the same face.
+        /// </summary>
+        internal static double SeamCoordinate(double p)
+        {
+            double plane = Math.Round((p - 0.5) / ChunkCells) * ChunkCells + 0.5;
+            return Math.Abs(p - plane) <= SeamTwinDistance ? plane : p;
+        }
+
         PreparedExactCut PrepareCutCore(
             ParallelCutContext ctx,
             double px, double py, double axis, double lo, double hi, double rIn, double rOut, double floorZ, double window, double tanBatter,
@@ -1055,6 +1069,7 @@ namespace LigniteDesktop
             double lap = 0;
             void Lap(string k) { double t = sw.Elapsed.TotalMilliseconds; AddPhase(ph, k, t - lap); lap = t; }
 
+            if (PivotOnSeamForTests) { rec.Px = px = SeamCoordinate(px); rec.Py = py = SeamCoordinate(py); }
             DMesh3 cutter = BuildCutter(px, py, axis, lo, hi, rIn, rOut, floorZ, window, tanBatter, _store.ZMin);
             if (cutter == null) { rec.Reason = "empty cutter"; prep.NeedsGridFallback = true; return prep; }
             if (SignedVolume(cutter) < 0) cutter.ReverseOrientation();
@@ -1490,8 +1505,8 @@ namespace LigniteDesktop
         /// (the other side has no material there: its chunk was cut open), and either (2a) neither side's seam face changed in this cut (areas equal to those before the cut: the one-sided wall
         /// is inherited from an earlier cut that was judged then), or (2b) the larger side's seam face has the area it had before the cut (it may carry more vertices: the cutter's edges are imprinted;
         /// the cut removed nothing from that chunk at the plane, so the difference is the wall the cut took out of the other chunk) and (3) the cutter has a radial face in this plane
-        /// (in the plane to 1e-9 m and 1e-9 in the direction cosine, area &gt; 0 over this stretch, heights sampled every 2 mm). "Same area" means relative 1e-9. A cutter face near the plane (1e-6 m off)
-        /// has no face in it, and its sliver changes the larger side's face, so it is not accepted. <paramref name="preA"/>/<paramref name="preB"/> are the chunks' meshes before the cut. <paramref name="height"/> is the ground read of condition (3); a preparation in a speculative context MUST pass its logged, overlay-honouring read (null reads the store directly, for serial callers and tests only).
+        /// (in the plane to 1e-9 m and 1e-9 in the direction cosine, area &gt; 0 over this stretch, heights sampled every 2 mm), or (2c) the pair had an open wall before the cut and the cut opened no new piece of it (<see cref="OpenWallOnlyCut"/>: a later cut takes a part of the same
+        /// seam away from both chunks, or a part of the open wall itself). "Same area" means relative 1e-9 in (2a) and (2b), the rounding of the vertices in (2c). <paramref name="preA"/>/<paramref name="preB"/> are the chunks' meshes before the cut. <paramref name="height"/> is the ground read of condition (3); a preparation in a speculative context MUST pass its logged, overlay-honouring read (null reads the store directly, for serial callers and tests only).
         /// </summary>
         public bool SeamsAgreeWorld(DMesh3 a, DMesh3 b, DMesh3 preA, DMesh3 preB, bool xAxis, double v, int seg, int t0, int t1, DigCutRecord rec, List<(bool, double, int)> accepted, out string detail, Func<double, double, float> height = null)
         {
@@ -1508,6 +1523,7 @@ namespace LigniteDesktop
             var (_, apB) = SeamFace(preB, xAxis, v);
             bool SameArea(double x, double y) => Math.Abs(x - y) <= 1e-9 * Math.Max(1.0, Math.Max(x, y));
             if (SameArea(aa, apA) && SameArea(ab, apB)) { detail = "one-sided wall inherited: " + detail; return true; }
+            if (OpenWallOnlyCut(aLarger ? a : b, aLarger ? b : a, aLarger ? preA : preB, aLarger ? preB : preA, xAxis, v)) { detail = "one-sided wall cut further: " + detail; return true; }
             if (rec == null) return false;
             var (al, ap) = aLarger ? (aa, apA) : (ab, apB);
             if (!SameArea(al, ap)) return false;
@@ -1515,6 +1531,93 @@ namespace LigniteDesktop
             System.Threading.Interlocked.Increment(ref rec.OneSidedWalls);
             accepted?.Add((xAxis, v, seg));
             detail = "one-sided wall accepted: " + detail; return true;
+        }
+
+        /// <summary> (2c) of <see cref="SeamsAgreeWorld"/>: the pair had an open wall before the cut, and the cut opened no new piece of it (a test switches it off, to compare) </summary>
+        internal bool AcceptCutOpenWallForTests = true;
+
+        /// <summary>
+        /// The walls of a pair compared as regions of their plane, before and after the cut: no wall grew, the smaller wall lies in the larger one, and it is all that the larger one has of the
+        /// smaller wall before the cut. What the larger side has beyond the smaller one was open before the cut. No wall may be folded (its areas would count twice). Compared by area, because the two
+        /// sides are triangulated differently and a slanted border of the open piece is hit at another place than the border of the smaller wall.
+        /// </summary>
+        bool OpenWallOnlyCut(DMesh3 large, DMesh3 small, DMesh3 preLarge, DMesh3 preSmall, bool xAxis, double v)
+        {
+            if (!AcceptCutOpenWallForTests) return false;
+            var walls = new List<Vector2d[]>[4];
+            var areas = new double[4];
+            double largest = 0, border = 0;   // (largest coordinate, longest wall border: for the tolerance)
+            DMesh3[] meshes = { large, small, preLarge, preSmall };
+            var signed = new double[4];
+            for (int i = 0; i < 4; ++i) {
+                walls[i] = new List<Vector2d[]>();
+                var open = new HashSet<(Vector2d, Vector2d)>();
+                foreach (int t in meshes[i].TriangleIndices()) {
+                    Index3i f = meshes[i].GetTriangle(t);
+                    Vector3d a = meshes[i].GetVertex(f.a), b = meshes[i].GetVertex(f.b), c = meshes[i].GetVertex(f.c);
+                    if ((xAxis ? a.x : a.y) != v || (xAxis ? b.x : b.y) != v || (xAxis ? c.x : c.y) != v) continue;
+                    Vector2d Q(Vector3d q) => new Vector2d(xAxis ? q.y : q.x, q.z);
+                    var p = new[] { Q(a), Q(b), Q(c) };
+                    foreach (Vector2d q in p) largest = Math.Max(largest, Math.Max(Math.Abs(q.x), Math.Abs(q.y)));
+                    for (int k = 0; k < 3; ++k)
+                        if (!open.Remove((p[(k + 1) % 3], p[k]))) open.Add((p[k], p[(k + 1) % 3]));
+                    double area = PolygonArea(p, 3);
+                    signed[i] += area;
+                    areas[i] += Math.Abs(area);
+                    if (area < 0) (p[1], p[2]) = (p[2], p[1]);
+                    if (area != 0) walls[i].Add(p);
+                }
+                double length = 0;
+                foreach (var (p, q) in open) length += (q - p).Length;
+                border = Math.Max(border, length);
+            }
+            // (a new vertex is the exact cut point rounded once per coordinate; a border of this length whose vertices are off by that much changes the area by at most this. Not relative
+            // to the wall's area: a wall of thousands of m2 can be open over a strip micrometres wide, #2904)
+            double tol = MathUtil.Epsilon * 2 * largest * border;
+            for (int i = 0; i < 4; ++i)
+                if (Math.Abs(Math.Abs(signed[i]) - areas[i]) > tol) return false;   // folded
+            if (areas[2] <= areas[3] + tol) return false;     // no open wall before the cut on this side: a difference, even within the tolerance, is the cut's own
+            return Math.Abs(OverlapArea(walls[1], walls[0]) - areas[1]) <= tol
+                && Math.Abs(OverlapArea(walls[3], walls[0]) - areas[1]) <= tol
+                && Math.Abs(OverlapArea(walls[1], walls[3]) - areas[1]) <= tol
+                && Math.Abs(OverlapArea(walls[0], walls[2]) - areas[0]) <= tol;
+        }
+
+        static double PolygonArea(Vector2d[] p, int n)
+        {
+            double s = 0;
+            for (int i = 1; i + 1 < n; ++i) s += (p[i].x - p[0].x) * (p[i + 1].y - p[0].y) - (p[i].y - p[0].y) * (p[i + 1].x - p[0].x);
+            return 0.5 * s;
+        }
+
+        /// <summary> area that two sets of counter-clockwise triangles have in common (the triangles of one set do not overlap) </summary>
+        static double OverlapArea(List<Vector2d[]> first, List<Vector2d[]> second)
+        {
+            double sum = 0;
+            Vector2d[] p = new Vector2d[8], q = new Vector2d[8];
+            foreach (Vector2d[] s in first) {
+                double x0 = Math.Min(s[0].x, Math.Min(s[1].x, s[2].x)), x1 = Math.Max(s[0].x, Math.Max(s[1].x, s[2].x));
+                foreach (Vector2d[] t in second) {
+                    if (Math.Min(t[0].x, Math.Min(t[1].x, t[2].x)) >= x1 || Math.Max(t[0].x, Math.Max(t[1].x, t[2].x)) <= x0) continue;
+                    int n = 3;
+                    for (int i = 0; i < 3; ++i) p[i] = s[i];
+                    for (int k = 0; k < 3 && n > 0; ++k) {
+                        Vector2d a = t[k], d = t[(k + 1) % 3] - a;
+                        double Side(Vector2d z) => d.x * (z.y - a.y) - d.y * (z.x - a.x);
+                        int m = 0;
+                        for (int i = 0; i < n; ++i) {
+                            Vector2d u = p[i], w = p[(i + 1) % n];
+                            double su = Side(u), sw = Side(w);
+                            if (su >= 0) q[m++] = u;
+                            if ((su > 0 && sw < 0) || (su < 0 && sw > 0)) q[m++] = u + (w - u) * (su / (su - sw));
+                        }
+                        (p, q) = (q, p);
+                        n = m;
+                    }
+                    if (n > 2) sum += PolygonArea(p, n);
+                }
+            }
+            return sum;
         }
 
         /// <summary>
@@ -1614,7 +1717,7 @@ namespace LigniteDesktop
         /// shared positions, which the exact result has where the cutter grazes the ground, is no crossing). Slivers the fixed seam vertices keep (area below
         /// 1e-12 of the squared diagonal) are exact pieces of the solid: counted in <paramref name="tiny"/>, not defects.
         /// </summary>
-        static string RepairAndCheck(DMesh3 res, Func<Vector3d, bool> onSeam, (bool xAxis, double v)[] planes, double zBottom, out double repairMs, out long edits, out long crossings, out bool tiny)
+        internal static string RepairAndCheck(DMesh3 res, Func<Vector3d, bool> onSeam, (bool xAxis, double v)[] planes, double zBottom, out double repairMs, out long edits, out long crossings, out bool tiny)
         {
             // (G3_DIG_SHADOW: the same input once more with the opposite setting of the degenerate seam repair, to count paired differences; the result of the shadow is dropped)
             if (Environment.GetEnvironmentVariable("G3_DIG_SHADOW") != null) {
@@ -1656,6 +1759,12 @@ namespace LigniteDesktop
                 keep = f.area2 == faces[i].area2 || Math.Abs(f.area2 - faces[i].area2) <= 1e-12 * Math.Max(1.0, faces[i].area2);
                 if (keep) keep = f.verts.Count == faces[i].verts.Count && f.verts.SequenceEqual(faces[i].verts);
             }
+            MeshRoundingRepair StrictStage2() => new MeshRoundingRepair(res) {
+                SharedPositionsTouch = true, FixedHard = true, RemoveTinyComponents = false,
+                FixedVertexF = OnSeam,
+                LockedEdgeF = (a, b) => OnSeam(a) || OnSeam(b),
+                RejectFoldingEdits = FoldReject
+            };
             if (!keep) {
                 res.Copy(before, false, false, false);
                 repair = new MeshRoundingRepair(res) {
@@ -1667,19 +1776,24 @@ namespace LigniteDesktop
                 repair.Apply();
                 // (the options can drop a seam vertex that only the fold used, which the neighbour chunk keeps: then the plain stage 2, no seam change possible)
                 if (degenerate) {
-                    bool same = true;
-                    for (int i = 0; same && i < planes.Length; i++) {
-                        var f = SeamFace(res, planes[i].xAxis, planes[i].v);
-                        same = (f.area2 == faces[i].area2 || Math.Abs(f.area2 - faces[i].area2) <= 1e-12 * Math.Max(1.0, faces[i].area2)) && f.verts.SequenceEqual(faces[i].verts);
+                    bool SameFaces() {
+                        for (int i = 0; i < planes.Length; i++) {
+                            var f = SeamFace(res, planes[i].xAxis, planes[i].v);
+                            if (f.area2 != faces[i].area2 && !(Math.Abs(f.area2 - faces[i].area2) <= 1e-12 * Math.Max(1.0, faces[i].area2))) return false;
+                            if (!f.verts.SequenceEqual(faces[i].verts)) return false;
+                        }
+                        return true;
+                    }
+                    bool same = SameFaces();
+                    // the dropped vertices are put back on the seam edge they lie on, as UnifySeams does, and the result is judged again (#2904, the crossing at hour 68 of the 78 h record)
+                    if (!same && repair.RemainingIntersections == 0 && RestoreSeamVertices(res, planes, faces) > 0 && SameFaces()) {
+                        var again = StrictStage2();
+                        again.Apply();
+                        same = again.RemainingIntersections == 0 && SameFaces();
                     }
                     if (!same) {
                         res.Copy(before, false, false, false);
-                        repair = new MeshRoundingRepair(res) {
-                            SharedPositionsTouch = true, FixedHard = true, RemoveTinyComponents = false,
-                            FixedVertexF = OnSeam,
-                            LockedEdgeF = (a, b) => OnSeam(a) || OnSeam(b),
-                            RejectFoldingEdits = FoldReject
-                        };
+                        repair = StrictStage2();
                         repair.Apply();
                     }
                 }
@@ -1732,6 +1846,18 @@ namespace LigniteDesktop
                 : foldAdded ? "the repair folded the surface above the overhang tolerance"
                 : repair.RemainingIntersections > 0 ? $"{repair.RemainingIntersections} crossing pairs after the rounding"
                 : repair.ScaleNotFinite || repair.OutsideRange ? "coordinates out of range" : "";
+        }
+
+        /// <summary> puts the vertices back that the walls of <paramref name="faces"/> have and the walls of <paramref name="m"/> lack: a split of the wall edge that holds them (<see cref="SplitSeamEdgesAt"/>, within <see cref="SeamTwinDistance"/>). Returns the splits. </summary>
+        internal static int RestoreSeamVertices(DMesh3 m, (bool xAxis, double v)[] planes, (List<(double, double)> verts, double area2)[] faces)
+        {
+            int n = 0;
+            for (int i = 0; i < planes.Length; i++) {
+                var have = new HashSet<(double, double)>(SeamFace(m, planes[i].xAxis, planes[i].v).verts);
+                var lost = faces[i].verts.FindAll(q => !have.Contains(q));
+                if (lost.Count > 0) n += SplitSeamEdgesAt(m, planes[i].xAxis, planes[i].v, lost);
+            }
+            return n;
         }
 
         /// <summary> a vertex off the seam closer than this (m) to a seam vertex is put on it before the repair (well inside the repair's own drift, millimetres) </summary>

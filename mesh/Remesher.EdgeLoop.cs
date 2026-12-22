@@ -169,6 +169,8 @@ namespace g3 {
 					mesh.SetVertex(iKeep, vNewPos);
                     if (guardRemovedVertices != null && iCollapse < guardRemovedVertices.Length)
                         guardRemovedVertices[iCollapse] = true;
+                    if (checkedRemovedVertices != null && iCollapse < checkedRemovedVertices.Length)
+                        checkedRemovedVertices[iCollapse] = true;
                     if (PreventSelfIntersections)
                         update_triangle_grid_after_collapse(iKeep);
                     if (constraints != null) {
@@ -234,6 +236,9 @@ namespace g3 {
                     bTryFlip = true;
 
                 if (bTryFlip && MinTriangleQuality > 0 && flip_creates_feature_fold(a, b, c, d, t0, t1, maxEdgeLen))
+                    bTryFlip = false;
+
+                if (bTryFlip && MinCollapseTriangleArea > 0 && flip_area_rejects(ref vA, ref vB, c, d))
                     bTryFlip = false;
 
                 if (bTryFlip && PreventSelfIntersections && flip_creates_intersection(a, b, c, d, t0, t1)) {

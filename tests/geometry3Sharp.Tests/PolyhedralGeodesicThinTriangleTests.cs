@@ -140,10 +140,10 @@ namespace geometry3Sharp.Tests
         }
 
         // one narrow column of f cEps (16 2^-53 x extent): below DropHeight = 1024 its vertices emit and two sources are refused for their bound
-        // (about 1e-3 of the extent); above it the mesh runs unchanged, with the windows of master
+        // (about 1e-3 of the extent); above it the mesh is answered (its windows since #3357: there every vertex passed by a collapse emits, 23 and 24 before)
         [Theory]
         [InlineData(700.0, 27, 34, PolyhedralGeodesicStatus.DegenerateTriangles)]
-        [InlineData(1500.0, 23, 24, PolyhedralGeodesicStatus.Ok)]
+        [InlineData(1500.0, 27, 24, PolyhedralGeodesicStatus.Ok)]
         public void Threshold_IsAt1024CEps(double f, long windows4, long windows8, PolyhedralGeodesicStatus status)
         {
             double gap = f * 16 * System.Math.Pow(2, -53) * 2;
@@ -153,6 +153,30 @@ namespace geometry3Sharp.Tests
             Assert.Equal(windows4, g.Windows);
             Assert.Equal(status, g.Compute(new[] { 8 }));
             Assert.Equal(windows8, g.Windows);
+        }
+
+        // a narrow column of 0.9 and 1.1 times NarrowHeight (1e-9 of the extent 2): below it every vertex a collapse passes emits (#3357)
+        [Theory]
+        [InlineData(0.9, 23)]
+        [InlineData(1.1, 21)]
+        public void NarrowHeight_IsOneBillionthOfTheExtent(double f, long windows)
+        {
+            var g = new PolyhedralGeodesicDistance(Grid(new[] { 0.0, 1, 1 + f * 2e-9, 2 }, new[] { 0.0, 1, 2 }));
+            Assert.Equal(PolyhedralGeodesicStatus.Ok, g.Compute(new[] { 4 }));
+            Assert.Equal(windows, g.Windows);
+        }
+
+        // the rule belongs to the run: once the narrow column is moved apart, the same instance gives the windows of a new one
+        [Fact]
+        public void NarrowMesh_ThenWidened_ReuseEqualsANewInstance()
+        {
+            DMesh3 m = Grid(new[] { 0.0, 1, 1 + 0.9 * 2e-9, 2 }, new[] { 0.0, 1, 2 }), wide = Grid(new[] { 0.0, 1, 1 + 1.1 * 2e-9, 2 }, new[] { 0.0, 1, 2 });
+            var g = new PolyhedralGeodesicDistance(m);
+            Assert.Equal(PolyhedralGeodesicStatus.Ok, g.Compute(new[] { 4 }));
+            Assert.Equal(23, g.Windows);
+            foreach (int v in m.VertexIndices()) m.SetVertex(v, wide.GetVertex(v));
+            Assert.Equal(PolyhedralGeodesicStatus.Ok, g.Compute(new[] { 4 }));
+            Assert.Equal(21, g.Windows);
         }
 
         public static System.Collections.Generic.IEnumerable<object[]> Frames() => Similarity.Names();
