@@ -8,22 +8,23 @@ using g3;
 
 static class OffsetJudge
 {
-    public sealed class Outcome { public int MustIn, MissingIn, MustOut, ExtraOut, Undecided, Open; public bool Right => MissingIn == 0 && ExtraOut == 0 && Open == 0 && MustIn > 0 && MustOut > 0; public override string ToString() => $"in {MissingIn}/{MustIn} out {ExtraOut}/{MustOut} undecided {Undecided} open {Open}"; }
+    public sealed class Outcome { public int MustIn, MissingIn, MustOut, ExtraOut, Undecided, Open; public bool Right => MissingIn == 0 && ExtraOut == 0 && Open == 0; public bool Decides => MustIn > 0 && MustOut > 0; public override string ToString() => $"in {MissingIn}/{MustIn} out {ExtraOut}/{MustOut} undecided {Undecided} open {Open}"; }
 
     // Why each answer is forced. d: offset, D(t): distance of the point to triangle t, k(t) >= 1: how far a mitred corner of t may reach.
     //   nearer than 0.95 d to the surface (0.95: the library's documented lower limit): in an outward offset it is inside, in an inset outside.
     //   beyond the reach of every face, edge and corner: outside the solid nothing is added there and inside nothing is taken away. The reach of a face is d; of an edge whose faces meet at the angle a of their normals
     //   d / cos(a / 2); of a corner d / cos r, where r is the half angle of a cone around the normals at the corner: if a is the largest angle between two of them, sin r <= 2 / sqrt(3) * sin(a / 2) (Jung), and planes at
-    //   distance d with normals in that cone meet within d / cos r (exact for a box: 1.73 d). Without such a cone (r of 90 degrees or more) the points around the corner stay undecided.
+    //   distance d with normals in that cone meet within d / cos r (exact for a box: 1.73 d). No reach is longer than 7.27 d, the documented
+    //   limit of the library at miter limit 4 (it counts where there is no such cone, r of 90 degrees or more).
     public static Outcome Judge(DMesh3 solid, DMesh3 result, bool outward, double d, int samples, ulong seed)
     {
-        const double Tol = 1e-3; var o = new Outcome(); int[] tris = solid.TriangleIndices().ToArray(); int n = tris.Length;
+        const double Tol = 1e-3, Limit = 4 * 1.05 * 1.7320508075688772; var o = new Outcome(); int[] tris = solid.TriangleIndices().ToArray(); int n = tris.Length;
         var a = new Vector3d[n]; var b = new Vector3d[n]; var c = new Vector3d[n]; var nrm = new Vector3d[n]; var at = new Dictionary<int, List<int>>(); var area = new double[n];
         for (int i = 0; i < n; ++i) { var t = solid.GetTriangle(tris[i]); a[i] = solid.GetVertex(t.a); b[i] = solid.GetVertex(t.b); c[i] = solid.GetVertex(t.c); var x = (b[i] - a[i]).Cross(c[i] - a[i]); area[i] = x.Length; nrm[i] = x / x.Length; for (int k = 0; k < 3; ++k) { if (!at.TryGetValue(t[k], out var l)) at[t[k]] = l = new List<int>(); l.Add(i); } }
         double Least(IEnumerable<int> f) { double min = 1; foreach (int i in f) foreach (int j in f) min = Math.Min(min, nrm[i].Dot(nrm[j])); return min; }
-        var corner = at.Select(p => { double s2 = 4.0 / 3 * (1 - Least(p.Value)) / 2; return (solid.GetVertex(p.Key), s2 >= 1 ? 0 : Math.Sqrt(1 - s2)); }).ToArray();       // place and 1 / reach
+        var corner = at.Select(p => { double s2 = 4.0 / 3 * (1 - Least(p.Value)) / 2; return (solid.GetVertex(p.Key), Math.Max(s2 >= 1 ? 0 : Math.Sqrt(1 - s2), 1 / Limit)); }).ToArray();       // place and 1 / reach
         var index = new Dictionary<int, int>(); for (int i = 0; i < n; ++i) index[tris[i]] = i;
-        var edge = solid.EdgeIndices().Select(e => { var v = solid.GetEdgeV(e); var t = solid.GetEdgeT(e); double cos = nrm[index[t.a]].Dot(nrm[index[t.b]]); return (solid.GetVertex(v.a), solid.GetVertex(v.b), Math.Sqrt(Math.Max(0, (1 + cos) / 2))); }).ToArray();
+        var edge = solid.EdgeIndices().Select(e => { var v = solid.GetEdgeV(e); var t = solid.GetEdgeT(e); double cos = nrm[index[t.a]].Dot(nrm[index[t.b]]); return (solid.GetVertex(v.a), solid.GetVertex(v.b), Math.Max(Math.Sqrt(Math.Max(0, (1 + cos) / 2)), 1 / Limit)); }).ToArray();
 
         // of 5 points, 3 sit at chosen distances over and under random points of the input surface (one of them on a triangle drawn without regard to its size), 1 close to the surface of the result, just inside or just outside it
         // (so that a small extra piece is met too), 1 anywhere in the box around everything
