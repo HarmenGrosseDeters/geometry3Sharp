@@ -10,7 +10,8 @@ dotnet run --project benchmarks/LigniteFeatureProbes -c Release -- sweep 0 1    
 ```
 
 Modes: `canary`, `walls` (procedural timing case), `sweep`, `chain`, `mink`, `collision`, `proxy`, `offset`. Second round:
-`cut` (plane cut), `reduce`, `remesh`; with `-dry` (eg `cut-dry`) they run on a procedural ground.
+`cut` (plane cut), `reduce`, `remesh`, `geodesic`, `hole`, `round` (`MeshOffset`), `deform`; with `-dry` (eg `cut-dry`) they
+run on a procedural ground.
 One JSON row per case on stdout, without geometry or local paths. The first row has the commit, whether tracked files differ
 from it, and the library build. The real modes download the NRW DGM1 tiles (dl-de/zero-2-0) into the user's cache folder; they
 are never committed. Every run starts with the canaries and ends with exit code 1 if one is wrong.
@@ -22,7 +23,9 @@ same judge, on the same input, rejects planted wrong results in both directions.
 ## Input
 
 8 places in the 10 km block, two per class of relief within 100 m (flat, gentle, bench, steep), drawn with a fixed seed before
-the first run. 8 places show causes; they give no failure rate.
+the first run. 8 places show causes; they give no failure rate. The second round adds two corners of four map tiles and two walls
+of at least 60 degrees, and uses three grounds per place (62 x 62 m): the plain block, a block with a hollow close under the surface,
+and a block with an open seam.
 
 ## Judges
 
@@ -37,6 +40,14 @@ They share no code with the features.
   the reach of every face (d), edge and corner (their miter length), has a forced answer; the points in between stay undecided. The share is
   in each row and in the totals; most of them are samples on the surface of the result itself.
 
+- `DistanceOracle`: the distance of a point to every triangle near it, in a grid of cells; both directions, at points at most 0.4 m apart.
+- `geodesic`: a sheet with a real height profile unrolls to a plane, so every distance is known. On the blocks a known path over the
+  surface bounds the distance from above, and the traced path of every vertex, checked triangle by triangle, from below.
+- `hole`: clean, nothing changed outside the hole, and the fill no farther from the removed surface than the heights in the hole differ.
+- `round`: 20,000 points, inside exactly where the signed distance to the ground is below the offset, within `BandDeviation`.
+- `deform`: exact handles, motions with a known answer, linearity (biharmonic), and for ARAP an own minimisation of the same energy that
+  must not gain more than 0.1 %. Crossings are counted, not judged.
+
 | Mode | Planted on every input |
 |---|---|
 | `sweep`, `chain` | path or tools 1 cm higher and lower; an empty or unchanged result |
@@ -46,6 +57,10 @@ They share no code with the features.
 | `offset` | results made for 1.2 d and 0.9 d; an empty result; the untouched input |
 | `cut` | the plane 1 cm further out and in; an empty result; the uncut ground; the cut without its cap |
 | `reduce`, `remesh` | the input itself; an empty result; a triangle missing; an extra box; a shell lost; a vertex moved |
+| `geodesic` | distances 1e-9 (sheets) or 1e-6 off, or 2 % too long (blocks); heat 30 % off; paths 0.1 % too long or 1 cm off the surface |
+| `hole` | the open hole; a triangle missing; a peak; a vertex outside moved by 1e-6 m |
+| `round` | offsets of 0.75 and 1.25 of the distance; an empty result; the untouched ground |
+| `deform` | a handle 1e-6 m off; a free vertex 4 m off; the start pose; a pose 10 % off |
 
 ## Results (2026-12-22, library of master `f6748a48`, 4 cores, 3 runs at a time, .NET 10)
 

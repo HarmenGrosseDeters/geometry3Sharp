@@ -14,14 +14,14 @@ static partial class Program
         var x = new DistanceOracle(b, 2).Largest(a, 0.4); var y = da.Largest(b, 0.4); return (x.max, y.max, x.max > y.max ? x.at : y.at);
     }
 
-    /// <summary> the wrong results that every input is also judged with: the input itself, one triangle missing, an extra box over the ground, one shell missing, one surface vertex moved far enough </summary>
+    /// <summary> the wrong results that every input is also judged with: the input itself, one triangle missing, an extra box over the ground, one shell missing, one surface vertex moved far enough along its normal (straight up is too little on a wall) </summary>
     static IEnumerable<(string name, DMesh3 mesh)> SimplifyPlants(DMesh3 right, DMesh3 input, double move)
     {
         yield return ("input", new DMesh3(input)); yield return ("empty", new DMesh3());
         var hole = new DMesh3(right); hole.RemoveTriangle(hole.TriangleIndices().First()); yield return ("hole", hole);
         var b = input.GetBounds(); var extra = new DMesh3(right); MeshEditor.Append(extra, Moved(BoxMesh(BoxPts(0, 0, 0, 1, 1, 1)), new Vector3d(b.Center.x, b.Center.y, b.Max.z + 5))); yield return ("extra", extra);
         var cc = new MeshConnectedComponents(right); cc.FindConnectedT(); if (cc.Count > 1) { var less = new DMesh3(right); foreach (int t in cc.OrderBy(c => c.Indices.Length).First().Indices) less.RemoveTriangle(t); yield return ("shell lost", new DMesh3(less, true)); }
-        if (move > 0) foreach (int s in new[] { 1, -1 }) { var m = new DMesh3(right); int v = m.VertexIndices().OrderBy(i => (m.GetVertex(i).xy - b.Center.xy).LengthSquared).ThenByDescending(i => m.GetVertex(i).z).First(); m.SetVertex(v, m.GetVertex(v) + new Vector3d(0, 0, s * move)); yield return (s > 0 ? "raised" : "lowered", m); }
+        if (move > 0) foreach (int s in new[] { 1, -1 }) { var m = new DMesh3(right); int v = m.VertexIndices().OrderBy(i => (m.GetVertex(i).xy - b.Center.xy).LengthSquared).ThenByDescending(i => m.GetVertex(i).z).First(); m.SetVertex(v, m.GetVertex(v) + s * move * MeshNormals.QuickCompute(m, v)); yield return (s > 0 ? "raised" : "lowered", m); }
     }
 
     static void ReduceGround(Ground g)
