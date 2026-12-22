@@ -35,7 +35,7 @@ namespace geometry3Sharp.Tests
             return m;
         }
 
-        static DMesh3 ExactUnion(params DMesh3[] meshes)
+        internal static DMesh3 ExactUnion(params DMesh3[] meshes)
         {
             var b = new ExactMeshBoolean(meshes, ExactMeshBoolean.Operations.Union) {
                 SafeRounding = true,
@@ -501,11 +501,7 @@ namespace geometry3Sharp.Tests
                     MctsIterations = 30
                 };
                 Assert.True(d.Compute(), $"{sim.Name}: {d.Error}");
-                // (centimetres at UTM coordinates bend the faces by about 1e-7 of the size: a cut along such a face can need a second one,
-                // MeshConvexDecompositionReliabilityTests.LBracket_RotatedMillimetreUtm_ValidOrRefusedAsOverlap)
-                int extra = sim == Similarity.RotatedUtmMillimetre ? 1 : 0;
-                Assert.True(d.Pieces.Count >= baseD.Pieces.Count && d.Pieces.Count <= baseD.Pieces.Count + extra,
-                    $"{sim.Name}: {d.Pieces.Count} hulls, part volumes {string.Join(", ", d.Pieces.Select(q => q.PartVolume))}, cuts {d.Counts["cuts_committed"]}");
+                Assert.Equal(baseD.Pieces.Count, d.Pieces.Count);
                 // Exact 2^k frames repeat the attempt sequence; rotated frames may take extra nudges (grazing rounding)
                 // but never exceed the per-split cap of 64 per committed cut.
                 long att = d.Counts["exact_cut_attempts"];

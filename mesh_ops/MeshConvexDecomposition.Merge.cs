@@ -492,6 +492,7 @@ namespace gs
             public double Rv;
             public bool Certified;
             public int Depth;
+            public int Body;    // index of the input solid it was cut from
             public AxisAlignedBox3d Bounds;
             public int Version;
             public bool Alive = true;
@@ -586,13 +587,17 @@ namespace gs
                     if (!leaves[i].Alive) continue;
                     AxisAlignedBox3d bi = leaves[i].Bounds;
                     bi.Expand(pad);
+                    AxisAlignedBox3d near = leaves[i].Bounds;
+                    // Parts of one solid also merge across a gap, eg the tips of letters cut off by one plane. Across more than 2 tau the
+                    // middle of the hull is farther than tau from both.
+                    near.Expand(Math.Max(pad, 2.0 * tauWork));
                     for (int j = i + 1; j < leaves.Count && !unionCapHit; ++j) {
                         if (!leaves[j].Alive) continue;
                         if (IsCancelled()) {
                             cancelled = true;
                             return merges;
                         }
-                        if (!bi.Intersects(leaves[j].Bounds))
+                        if (!(leaves[i].Body == leaves[j].Body ? near : bi).Intersects(leaves[j].Bounds))
                             continue;
 
                         long key = MakeDirectedEdgeKey(i, j);

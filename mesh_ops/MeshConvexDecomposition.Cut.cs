@@ -418,13 +418,15 @@ namespace gs
             if (distance != null) {
                 var kept = new DMesh3(half);
                 RepairHalf(kept, isOrig, maxDisp, degenArea, (v, p) => distance(p) <= limit);
-                if (string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(kept, checkSelfIntersections: true))) {
+                if (KeepsVertices(kept, isOrig) && string.IsNullOrEmpty(MeshRobustRepair.NotCleanReason(kept, checkSelfIntersections: true))) {
                     half = kept;
                     return true;
                 }
             }
             RepairHalf(half, isOrig, maxDisp, degenArea, null);
             error = MeshRobustRepair.NotCleanReason(half, checkSelfIntersections: true);
+            if (string.IsNullOrEmpty(error) && !KeepsVertices(half, isOrig))
+                error = "the repair removed a vertex of the piece";
             if (!string.IsNullOrEmpty(error))
                 return false;
             error = null;
@@ -443,24 +445,9 @@ namespace gs
             var hull = new ConvexHull3(mesh) { BuildMesh = false, MergeCoplanarFaces = true };
             if (!hull.Compute() || hull.HullFacets == null)
                 return null;
-            Vector3d[] hv = hull.HullVertices;
-            double diag = PointsBounds(hv).DiagonalLength;
-            var normals = new List<Vector3d>();
-            var offsets = new List<double>();
-            foreach (int[] f in hull.HullFacets) {
-                Vector3d n = Vector3d.Zero;
-                for (int i = 1; i + 1 < f.Length; ++i)
-                    n += (hv[f[i]] - hv[f[0]]).Cross(hv[f[i + 1]] - hv[f[0]]);
-                double len = n.Length;
-                // (The normal of a sliver facet is too inaccurate far from it. The facets around it bound the hull there, except at the end of
-                // a rod thinner than about 3e-5 of its length: a vertex pushed out there is not reported, and the overlap test of the hulls
-                // has to find it.)
-                if (!(len > 1e-9 * diag * diag))
-                    continue;
-                n /= len;
-                normals.Add(n);
-                offsets.Add(n.Dot(hv[f[0]]));
-            }
+            // (At the end of a rod thinner than about 2e-5 of its length HullPlanes has no plane: a vertex pushed out there is not reported,
+            // and the overlap test of the hulls has to find it.)
+            HullPlanes(hull, out List<Vector3d> normals, out List<double> offsets);
             return p => {
                 double max = double.NegativeInfinity;
                 for (int i = 0; i < normals.Count; ++i)
@@ -469,10 +456,20 @@ namespace gs
             };
         }
 
+        // The vertices of the piece stay in place, and a separate small part of the half is not a defect: a result without them has lost volume.
+        static bool KeepsVertices(DMesh3 half, bool[] isOrig)
+        {
+            for (int v = 0; v < isOrig.Length; ++v)
+                if (isOrig[v] && !half.IsVertex(v))
+                    return false;
+            return true;
+        }
+
         static void RepairHalf(DMesh3 half, bool[] isOrig, double maxDisp, double degenArea, Func<int, Vector3d, bool> allowed)
         {
             new MeshRoundingRepair(half) {
                 SharedPositionsTouch = true,
+                RemoveTinyComponents = false,
                 FixedVertexF = v => v < isOrig.Length && isOrig[v],
                 ExactVertexF = v => v < isOrig.Length && isOrig[v],
                 AllowedPositionF = allowed,

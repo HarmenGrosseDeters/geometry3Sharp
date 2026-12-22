@@ -753,24 +753,14 @@ namespace gs
             double hb = 0.0;
 
             if (computeHb && sampleCount > 0 && hull.HullFacets.Length >= 4) {
-                int nF = hull.HullFacets.Length;
-                var fNormals = new Vector3d[nF];
-                var fOffsets = new double[nF];
-                for (int i = 0; i < nF; ++i) {
-                    int[] f = hull.HullFacets[i];
-                    Vector3d a = hull.HullVertices[f[0]];
-                    Vector3d b = hull.HullVertices[f[1]];
-                    Vector3d c = hull.HullVertices[f[2]];
-                    Vector3d n = NormalizeSafe((b - a).Cross(c - a), Vector3d.AxisZ);
-                    fNormals[i] = n;
-                    fOffsets[i] = n.Dot(a);
-                }
+                HullPlanes(hull, out List<Vector3d> fNormals, out List<double> fOffsets);
+                int nF = fNormals.Count;
 
                 // Direction 1 (exact): ∂C -> ∂CH(C) via min_f (d_f - n_f · x) with coherence hint & early exits.
                 int cSamples = Math.Max(64, sampleCount / 2);
                 var cPts = SampleTrianglesDeterministic(piece.Vertices, piece.Tris, cSamples, piece.TriAreas, piece.SurfaceArea);
                 int lastFacet = 0;
-                for (int i = 0; i < cPts.Count; ++i) {
+                for (int i = 0; i < cPts.Count && nF > 0; ++i) {
                     Vector3d x = cPts[i];
                     double minDist = fOffsets[lastFacet] - fNormals[lastFacet].Dot(x);
                     if (minDist < 0.0) minDist = 0.0;
@@ -821,6 +811,27 @@ namespace gs
 
             double conc = Math.Max(hb, weightedRv);
             return new ProbeConcavityResult(conc, hb, rv, hVol, pVol);
+        }
+
+        // The planes of the facets of a hull, outward. The normal is that of the whole facet: its first three corners can be nearly in line.
+        // Facets that are too thin for a normal are left out; the facets around them bound the hull there.
+        internal static void HullPlanes(ConvexHull3 hull, out List<Vector3d> normals, out List<double> offsets)
+        {
+            Vector3d[] hv = hull.HullVertices;
+            double diag = PointsBounds(hv).DiagonalLength;
+            normals = new List<Vector3d>(hull.HullFacets.Length);
+            offsets = new List<double>(hull.HullFacets.Length);
+            foreach (int[] f in hull.HullFacets) {
+                Vector3d n = Vector3d.Zero;
+                for (int i = 1; i + 1 < f.Length; ++i)
+                    n += (hv[f[i]] - hv[f[0]]).Cross(hv[f[i + 1]] - hv[f[0]]);
+                double len = n.Length;
+                if (!(len > 1e-9 * diag * diag))
+                    continue;
+                n /= len;
+                normals.Add(n);
+                offsets.Add(n.Dot(hv[f[0]]));
+            }
         }
 
         // Deterministic area-stratified sampling with R2 low-discrepancy sequence (no shared RNG).

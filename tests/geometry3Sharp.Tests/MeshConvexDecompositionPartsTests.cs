@@ -165,6 +165,21 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, used);
         }
 
+        // A unit cube turned about z, with points on its edges: the first three corners of its top face are often in line up to rounding and give
+        // no normal. The cube is convex, and its measured concavity must say so.
+        [Fact]
+        public void ConcavityOfATurnedCube_FaceStartsWithNearlyCollinearCorners()
+        {
+            var square = new[] { (0.0, 0.0), (1, 0), (1, 1), (0, 1), (0.5, 0), (1, 0.5), (0.5, 1), (0, 0.5), (0.3, 0), (1, 0.3), (0.3, 1), (0, 0.3) };
+            for (int k = 1; k < 90; ++k) {
+                double c = Math.Cos(k * Math.PI / 180), s = Math.Sin(k * Math.PI / 180);
+                var hull = new ConvexHull3(square.SelectMany(p => new[] { 0.0, 1.0 }.Select(z => new Vector3d(c * p.Item1 - s * p.Item2, s * p.Item1 + c * p.Item2, z))).ToList());
+                Assert.True(hull.Compute(), hull.Error);
+                var r = MeshConvexDecomposition.ComputeProbeConcavity(MeshConvexDecomposition.ProbePiece.FromDMesh(hull.Result), 0.3, 2000);
+                Assert.True(r.Concavity < 1e-4, $"turned by {k} degrees: {r.Concavity}");
+            }
+        }
+
         // The union of a cube with a copy turned by 1e-8, rounded without repair, has needles and small crossings: the repair moves
         // vertices. With no allowed position every vertex left is where it was.
         [Fact]

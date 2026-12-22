@@ -61,16 +61,18 @@ static partial class Program
         sw.Restart();
         foreach (var (name, value) in judge.Check(hulls, parts))
             defects["convex_" + name] = value;
-        // The same check on results made wrong: without the largest hull, with it twice, with a dent in it, and with a part of another hull.
+        // The same check on results made wrong: without the largest hull, with it twice, with a small one twice, with a dent in it, and with it enlarged.
         if (hulls.Count > 1) {
-            int big = Enumerable.Range(0, hulls.Count).OrderByDescending(i => MeshMeasurements.VolumeArea(hulls[i], hulls[i].TriangleIndices(), hulls[i].GetVertex).x).First();
+            Vector2d Size(int i) => MeshMeasurements.VolumeArea(hulls[i], hulls[i].TriangleIndices(), hulls[i].GetVertex);
+            int big = Enumerable.Range(0, hulls.Count).OrderByDescending(i => Size(i).x).First();
             void Planted(string what, string expected, List<DMesh3> h, List<DMesh3> q)
             {
                 if (!judge.Check(h, q).Any(d => d.name == expected)) defects["convex_judge_misses_" + what] = 1;
             }
             Planted("missing_hull", "uncovered", hulls.Where((_, i) => i != big).ToList(), parts.Where((_, i) => i != big).ToList());
             Planted("double_hull", "overlap", hulls.Append(hulls[big]).ToList(), parts.Append(parts[big]).ToList());
-            int small = Enumerable.Range(0, hulls.Count).OrderBy(i => MeshMeasurements.VolumeArea(hulls[i], hulls[i].TriangleIndices(), hulls[i].GetVertex).x).First();
+            // (the smallest one that is not thinner than the overlap allowed between touching hulls)
+            int small = Enumerable.Range(0, hulls.Count).Where(i => i == big || judge.SeesOverlap(0.5 * Size(i).x, Size(i))).OrderBy(i => Size(i).x).First();
             Planted("double_small_hull", "overlap", hulls.Append(hulls[small]).ToList(), parts.Append(parts[small]).ToList());
             var dented = new DMesh3(hulls[big]);
             int v0 = dented.VertexIndices().First();
@@ -112,6 +114,9 @@ static partial class Program
             }
             inside.AddRange(solid.Vertices());     // (also finds a missing piece that is too small for the random points)
         }
+
+        // size: volume and area of the smaller hull
+        public bool SeesOverlap(double common, Vector2d size) => common > 1e-6 * size.x + 2e-8 * diag * size.y;
 
         static double Volume(DMesh3 m)
         {
@@ -155,9 +160,10 @@ static partial class Program
             for (int i = 0; i < hulls.Count; ++i)
                 for (int j = i + 1; j < hulls.Count; ++j)
                     if (hulls[i].CachedBounds.Intersects(hulls[j].CachedBounds)) {
-                        double common = ClippedVolume(hulls[i], planes[j]), least = Math.Min(sizes[i].x, sizes[j].x);
-                        if (common > 1e-6 * least + 2e-8 * diag * Math.Min(sizes[i].y, sizes[j].y))
-                            overlap = Math.Max(overlap, common / least);
+                        double common = ClippedVolume(hulls[i], planes[j]);
+                        Vector2d least = sizes[i].x < sizes[j].x ? sizes[i] : sizes[j];
+                        if (SeesOverlap(common, least))
+                            overlap = Math.Max(overlap, common / least.x);
                     }
             if (open > 0) found.Add(("hull_open", open));
             if (bent > 0) found.Add(("hull_not_convex", bent));
@@ -230,11 +236,9 @@ static partial class Program
                 }
                 faces = next;
             }
-            double sum = 0;
-            foreach (List<Vector3d> f in faces)
-                for (int i = 1; i + 1 < f.Count; ++i)
-                    sum += f[0].Dot(f[i].Cross(f[i + 1]));
-            return Math.Abs(sum) / 6;
+            // (the hull of what is left: with the 0 band above the faces do not close exactly, so their signed sum is no volume)
+            var hull = new ConvexHull3(faces.SelectMany(f => f).Distinct().ToList()) { BuildMesh = false };
+            return hull.Compute() ? hull.Volume : 0;
         }
     }
 }

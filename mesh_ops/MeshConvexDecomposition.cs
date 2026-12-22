@@ -41,7 +41,7 @@ namespace gs
     {
         /// <summary>Multi-step Monte Carlo tree search with look-ahead rollouts (CoACD Algorithm 2; default).</summary>
         Mcts = 0,
-        /// <summary>One-step greedy search minimizing <c>max(concavity(L), concavity(R))</c>.</summary>
+        /// <summary>One-step greedy search with the same score as <see cref="Mcts"/>: concavity and excess hull volume of the two halves, area and balance of the cut.</summary>
         Greedy = 1
     }
 
@@ -155,7 +155,7 @@ namespace gs
         /// <summary>When <c>true</c> (default), verify every accepted leaf and merge with certified <see cref="MeshHausdorffDistance"/> (<c>CertifiedUpper = true</c>).</summary>
         public bool CertifyConcavity { get; set; } = true;
 
-        /// <summary>When <c>true</c> (default), greedily merge adjacent piece pairs whose combined hull stays within the concavity threshold.</summary>
+        /// <summary>When <c>true</c> (default), greedily merge pairs of pieces whose combined hull stays within the concavity threshold: pieces that touch, and pieces of the same connected solid across a small gap (the merged part then has several shells).</summary>
         public bool MergeHulls { get; set; } = true;
 
         /// <summary>
@@ -361,9 +361,9 @@ namespace gs
 
             // Compute per-piece deterministic PCA frame (matches global PCA at root and adapts to local orientation on children).
             var leaves = new List<WorkingPiece>();
-            var queue = new List<(DMesh3 Mesh, int Depth, double EstConc, string CanonKey)>();
+            var queue = new List<(DMesh3 Mesh, int Depth, double EstConc, string CanonKey, int Body)>();
             for (int i = 0; i < initialSolids.Count; ++i)
-                queue.Add((initialSolids[i], 0, double.PositiveInfinity, CanonicalMeshKey(initialSolids[i])));
+                queue.Add((initialSolids[i], 0, double.PositiveInfinity, CanonicalMeshKey(initialSolids[i]), i));
 
             // MaxHulls limits the output. Merging takes back many splits, so the split may first make up to twice as many pieces;
             // if that fails or the merged result still has too many, the run continues from where it reached MaxHulls, without splitting further.
@@ -610,7 +610,7 @@ namespace gs
         sealed class SplitRun
         {
             public List<WorkingPiece> Leaves;
-            public List<(DMesh3 Mesh, int Depth, double EstConc, string CanonKey)> Queue;
+            public List<(DMesh3 Mesh, int Depth, double EstConc, string CanonKey, int Body)> Queue;
             // most pieces while splitting; MayExtend: may go to twice MaxHulls, which stores the state at MaxHulls in AtLimit
             public int PieceLimit;
             public bool MayExtend;
@@ -623,7 +623,7 @@ namespace gs
 
         // The piece limit of the run when `current` is about to be split into `parts` pieces; the first time MaxHulls is not enough, the
         // state is stored and the limit doubled.
-        int LimitFor(SplitRun run, (DMesh3 Mesh, int Depth, double EstConc, string CanonKey) current, int parts)
+        int LimitFor(SplitRun run, (DMesh3 Mesh, int Depth, double EstConc, string CanonKey, int Body) current, int parts)
         {
             if (run.MayExtend && run.Leaves.Count + run.Queue.Count + parts > MaxHulls) {
                 run.MayExtend = false;
@@ -631,7 +631,7 @@ namespace gs
                 var atLimit = run.Clone();
                 atLimit.PieceLimit = MaxHulls;
                 atLimit.Leaves = run.Leaves.ConvertAll(wp => wp.Clone());
-                atLimit.Queue = new List<(DMesh3 Mesh, int Depth, double EstConc, string CanonKey)>(run.Queue) { current };
+                atLimit.Queue = new List<(DMesh3 Mesh, int Depth, double EstConc, string CanonKey, int Body)>(run.Queue) { current };
                 run.AtLimit = atLimit;
             }
             return run.PieceLimit;
@@ -684,6 +684,7 @@ namespace gs
                                 Rv = 0.0,
                                 Certified = true,
                                 Depth = depth,
+                                Body = cur.Body,
                                 Bounds = PointsBounds(ch.HullVertices)
                             });
                             continue;
@@ -739,6 +740,7 @@ namespace gs
                             Rv = rv,
                             Certified = certified,
                             Depth = depth,
+                            Body = cur.Body,
                             Bounds = PointsBounds(pieceHull.HullVertices)
                         });
                         continue;
@@ -768,6 +770,7 @@ namespace gs
                             Rv = rv,
                             Certified = certified && IsFinite(hbHigh) && hbHigh < double.MaxValue * 0.5,
                             Depth = depth,
+                            Body = cur.Body,
                             Bounds = PointsBounds(pieceHull.HullVertices)
                         });
                         continue;
@@ -828,6 +831,7 @@ namespace gs
                             Rv = rv,
                             Certified = certified && IsFinite(hbHigh) && hbHigh < double.MaxValue * 0.5,
                             Depth = depth,
+                            Body = cur.Body,
                             Bounds = PointsBounds(pieceHull.HullVertices)
                         });
                         continue;
@@ -838,9 +842,9 @@ namespace gs
                         run.CutFallbacks++;
 
                     for (int i = 0; i < negComps.Count; ++i)
-                        queue.Add((negComps[i], depth + 1, conc, CanonicalMeshKey(negComps[i])));
+                        queue.Add((negComps[i], depth + 1, conc, CanonicalMeshKey(negComps[i]), cur.Body));
                     for (int i = 0; i < posComps.Count; ++i)
-                        queue.Add((posComps[i], depth + 1, conc, CanonicalMeshKey(posComps[i])));
+                        queue.Add((posComps[i], depth + 1, conc, CanonicalMeshKey(posComps[i]), cur.Body));
                 }
             } finally {
                 PhaseMilliseconds["search"] = run.SearchMs;
@@ -1213,6 +1217,7 @@ namespace gs
                             PartVolume = pVol,
                             HullVolume = ch.Volume,
                             Depth = target.Depth + 1,
+                            Body = target.Body,
                             Bounds = PointsBounds(ch.HullVertices)
                         });
                     }

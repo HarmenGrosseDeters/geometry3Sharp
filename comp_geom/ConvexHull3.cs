@@ -1128,20 +1128,6 @@ namespace g3
             return new Index3i(f.c, f.a, f.b);
         }
 
-        static long directedEdgeKey(int u, int v)
-        {
-            return ((long)u << 32) | (uint)v;
-        }
-
-        static void addOrCancelDirectedEdge(HashSet<long> edges, int u, int v)
-        {
-            long rev = directedEdgeKey(v, u);
-            if (edges.Contains(rev))
-                edges.Remove(rev);
-            else
-                edges.Add(directedEdgeKey(u, v));
-        }
-
         readonly struct IndexedPoint
         {
             public readonly Vector3d P;

@@ -98,26 +98,41 @@ code. Each rule below removes one cause; `MeshConvexDecompositionReliabilityTest
    merged result is still too large, the run continues from there without further splits. An input
    that needs more than `MaxHulls` therefore pays for both runs and ends in `BudgetExceeded` with the partial result.
 
+6. **No part of a half is debris.** A cut through the top of a bump leaves that top as a small separate part of one half. The repair
+   of the half runs with `RemoveTinyComponents = false`, and a half that lost a vertex of its piece is refused; before, such a part
+   could vanish from a `Success`.
+7. **Normals of hull faces.** The sampled concavity uses the area vector of the whole face. Its first three corners can be nearly in
+   line, and their normal is then arbitrary: a convex box measured a concavity of 7 % of its size and was cut again.
+8. **Merging across a gap.** One cut above a plate with raised letters leaves the tip of every letter as a piece. Pieces of the same
+   input solid are tried for merging up to a gap of `2 tau` (across a wider one the middle of the hull is farther than `tau` from
+   both); concavity and overlap are checked as for touching pieces, so only low parts join (the sides of the gap must be near the
+   hull surface as well), and the merged part has several shells. CoACD also merges pieces
+   that do not touch. Separate solids of the input still merge only where they touch.
+
 Cost: the parts and concavities of a probe piece are kept while its search runs, since the tree and the rollouts evaluate the same
 planes many times; the exact hull uses a plane filter ([CONVEX_HULL_3D.md](CONVEX_HULL_3D.md) section 4) and its exact volume is
 computed only when read. The edge-pair part of the overlap test looks at the extreme vertices of the previous axis first, and the
 search for a common interior point leaves out facets that are needles (sine below `1e-6`); the exact certificate still checks them.
 None of these four changes a result.
 
-**Measured** (own machine, one thread per model, four models at a time; an independent judge in Python checks convexity in rational
-arithmetic, closedness, overlaps, coverage and distance):
+**Measured** (own machine, one thread per model, three models at a time, default options; every result passes the judge of
+`benchmarks/RealDataModulesThingi`). 50 Thingi10K models, 10 of them picked because they failed or were slow, all used while this section was
+written, so they show the effect and no success rate:
 
-| Sample (Thingi10K) | Before: success, hulls, time | After |
+| | Before | After |
 |---|---|---|
-| 30 models used to choose the weights | 19 of 30, 787, 581 s | 30 of 30, 508, 204 s |
-| 10 unseen random models, version and bars fixed before the draw | 10 of 10, 224, 59 s | 10 of 10, 124, 30 s |
+| Success | 38 of 50 | 50 of 50 |
+| Time, all 50; over 20 s | 1,021 s; 17 | 336 s; 2 |
+| Hulls on the 38 that succeed in both: sum, median | 638, 14 | 359, 7.5 |
+| Models with fewer, equal, more hulls | | 24, 10, 4 (at most 3 more) |
+| Largest concavity of a model, mean (limit 0.05) | 0.036 | 0.038 |
+| Hull volume beyond the part volume, median | 8.8 % | 10.8 % |
 
-The weights were chosen on the 30 models, so only the second row is a test. Ten models give no success rate. Balance weights from
-0.02 to 0.1 solve all 30, 0.01 and smaller ones lose one.
+Fewer hulls fit a little less closely, within the same limit. An earlier state (rules 1 to 5) was tested on 10 unseen random models with version and bars
+fixed before the draw: 10 of 10 before and after, 224 to 124 hulls (#3130).
 
-**Known limits.** A part of 2 mm at UTM coordinates (metres) is refused as overlapping at about one rotation in ten, before and after these
-changes: the coordinates there resolve only 1e-9 m, more than the contact tolerance. One hull count can go up (6 to 16 on one of the ten
-unseen models), since the weights prefer balanced cuts.
+**Known limits.** A part of 2 mm at UTM coordinates (metres) is refused as overlapping at about one rotation in twenty: the coordinates there resolve
+only 1e-9 m, more than the contact tolerance.
 
 ---
 

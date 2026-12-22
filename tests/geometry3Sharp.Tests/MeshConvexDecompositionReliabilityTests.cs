@@ -166,6 +166,89 @@ namespace geometry3Sharp.Tests
             Assert.Equal(d.InputVolume, d.Pieces.Sum(p => p.PartVolume), 9);
         }
 
+        // The state at MaxHulls is a copy: the longer run goes on with its own pieces.
+        [Theory]
+        [InlineData(6, 0.03)]
+        [InlineData(8, 0.02)]
+        public void BackAtMaxHulls_NoPieceIsLost(int maxHulls, double threshold)
+        {
+            DMesh3 torus = MeshConvexDecompositionTests.BuildTorus(8, 4, 1.0, 0.35);
+            var d = new MeshConvexDecomposition(torus) { MaxHulls = maxHulls, ConcavityThreshold = threshold };
+            d.Compute();
+            Assert.InRange(d.Pieces.Sum(p => p.PartVolume) / d.InputVolume, 1 - 1e-5, 1 + 1e-5);
+        }
+
+        // A cut can leave a small separate part in one half, here the top of a bump. The repair of that half must not take it for debris.
+        [Fact]
+        public void SmallSeparatePartOfAHalf_IsNotLost()
+        {
+            var q = new Quaterniond(-0.3911564979604842, -0.4017804817082616, -0.824059419397238, 0.08059225722272698);
+            // (the triangles matter: the hull of the turned corners, not MakeBox)
+            DMesh3 Box(double x0, double y0, double z0, double x1, double y1, double z1) => ConvexHull3.Compute(
+                (from x in new[] { x0, x1 } from y in new[] { y0, y1 } from z in new[] { z0, z1 } select q * new Vector3d(x, y, z)).ToList());
+            DMesh3 solid = Box(0, 0, 0, 4, 3, 0.5);
+            foreach (var (hole, x, y, s) in new[] {
+                (false, 2.151297152578503, 1.2383707227364047, 0.004422904645120675), (true, 1.9745750771717052, 0.503530942138066, 0.3393651111413369),
+                (false, 0.7522613526099646, 1.127519782226309, 0.5446554976056711), (true, 1.1165515757708584, 0.21348056207107408, 0.005422247386163374) }) {
+                var op = new ExactMeshBoolean(solid, hole ? Box(x, y, -1, x + s, y + s, 1) : Box(x, y, 0.25, x + s, y + s, 0.5 + 3 * s),
+                    hole ? ExactMeshBoolean.Operations.Difference : ExactMeshBoolean.Operations.Union);
+                Assert.True(op.Compute(), op.Error);
+                solid = op.Result;
+            }
+            var d = new MeshConvexDecomposition(solid);
+            Assert.True(d.Compute(), d.Error);
+            Assert.InRange(d.Pieces.Sum(p => p.PartVolume) / d.InputVolume, 1 - 1e-9, 1 + 1e-9);
+            var sides = d.Hulls.Select(h => {
+                var hull = new ConvexHull3(h) { BuildMesh = false };
+                Assert.True(hull.Compute(), hull.Error);
+                MeshConvexDecomposition.HullPlanes(hull, out List<Vector3d> normals, out List<double> offsets);
+                return (normals, offsets);
+            }).ToList();
+            foreach (Vector3d v in solid.Vertices())
+                Assert.Contains(sides, h => h.normals.Zip(h.offsets, (n, o) => n.Dot(v) - o).Max() <= 1e-7 * d.ReferenceScale);
+        }
+
+        // A plate with a row of low bumps, as raised letters: one cut along the plate leaves the bumps apart. They merge across their gaps.
+        [Fact]
+        public void RowOfBumpsOnAPlate_OneHullForTheRow()
+        {
+            DMesh3 plate = MeshConvexDecompositionTests.MakeBox(0, 0, 0, 10, 6, 1);
+            var bumps = Enumerable.Range(0, 6).Select(i => MeshConvexDecompositionTests.MakeBox(1 + 1.4 * i, 2.5, 0.5, 2 + 1.4 * i, 3.5, 2.2)).ToArray();
+            DMesh3 m = MeshConvexDecompositionTests.ExactUnion(new[] { plate }.Concat(bumps).ToArray());
+            foreach (Similarity sim in new[] { Similarity.All().First(s => s.IsExact), Similarity.All().First(s => !s.IsExact) }) {
+                DMesh3 moved = Invariance.Transformed(m, sim);
+                var d = new MeshConvexDecomposition(moved);
+                Assert.True(d.Compute(), d.Error);
+                Assert.InRange(d.Hulls.Count, 2, 3);
+                MeshConvexDecompositionOracleTests.AssertValidDecomposition(moved, d, d.ConcavityThreshold * d.ReferenceScale);
+            }
+        }
+
+        // The greedy search weighs the concavity as the tree does. With its full weight it slices the plate thinner until MaxHulls ends it.
+        [Fact]
+        public void GreedySearch_PlateWithThreeHoles_StaysWithinEightHulls()
+        {
+            DMesh3 plate = MeshConvexDecompositionTests.MakeBox(0, 0, 0, 7, 3, 0.3);
+            for (int i = 0; i < 3; ++i) {
+                var cut = new ExactMeshBoolean(plate, MeshConvexDecompositionTests.MakeBox(2 * i + 1, 1, -1, 2 * i + 2, 2, 2), ExactMeshBoolean.Operations.Difference);
+                Assert.True(cut.Compute(), cut.Error);
+                plate = cut.Result;
+            }
+            var d = new MeshConvexDecomposition(plate) { SearchStrategy = ConvexSearchStrategy.Greedy, MaxHulls = 8 };
+            Assert.True(d.Compute(), d.Error);
+        }
+
+        // Two bodies with a gap that a hull over both would close within the threshold stay two hulls.
+        [Fact]
+        public void SeparateBodies_AreNotMergedAcrossTheirGap()
+        {
+            DMesh3 m = MeshConvexDecompositionTests.MakeBox(0, 0, 0, 1, 1, 0.1);     // (low: the sides of the gap are near the hull)
+            MeshEditor.Append(m, MeshConvexDecompositionTests.MakeBox(1.02, 0, 0, 2.02, 1, 0.1));
+            var d = new MeshConvexDecomposition(m);
+            Assert.True(d.Compute(), d.Error);
+            Assert.Equal(2, d.Hulls.Count);
+        }
+
         // Cuts through three vertices of a tilted torus leave needles on the cut. Their repair must not push a vertex over the cut plane:
         // the hulls of the halves would overlap there.
         [Theory]
@@ -186,15 +269,14 @@ namespace geometry3Sharp.Tests
             Assert.True(over <= 1e-10, $"a vertex lies {over:E1} on the wrong side");
         }
 
-        // An L of 2 mm at UTM coordinates: the coordinate resolution bends its faces by about 1e-7 of its size. A cut along a bent face
-        // can need a second one, and rounding the parts back can make two hulls overlap by more than the contact tolerance, which is
-        // refused, never returned as a success.
+        // An L of 2 mm at UTM coordinates: the coordinate resolution bends its faces by about 1e-7 of its size. One cut is enough, and rounding
+        // the parts back can make the two hulls overlap by more than the contact tolerance, which is refused, never returned as a success.
         [Fact]
         public void LBracket_RotatedMillimetreUtm_ValidOrRefusedAsOverlap()
         {
             DMesh3 l = MeshConvexDecompositionTests.BuildLBracket();
             const int angles = 12;
-            int two = 0, refused = 0;
+            int refused = 0;
             for (int i = 0; i < angles; ++i) {
                 var sim = new Similarity("angle " + i, 1e-3, Matrix3d.AxisAngleD(new Vector3d(i % 3, 1, i % 2), 7 + 11 * i), new Vector3d(632117.25, 5712043.5, 113.75));
                 DMesh3 m = Invariance.Transformed(l, sim);
@@ -205,11 +287,9 @@ namespace geometry3Sharp.Tests
                     continue;
                 }
                 MeshConvexDecompositionOracleTests.AssertValidDecomposition(m, d, 0.01 * d.ReferenceScale);
-                Assert.InRange(d.Hulls.Count, 2, 3);
-                if (d.Hulls.Count == 2)
-                    two++;
+                Assert.Equal(2, d.Hulls.Count);
             }
-            Assert.True(refused <= 1 && two >= angles - 2, $"{refused} refused, two hulls at {two} of {angles} angles");
+            Assert.True(refused <= 1, $"{refused} of {angles} angles refused");
         }
     }
 }
