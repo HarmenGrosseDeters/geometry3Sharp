@@ -131,13 +131,13 @@ is queued or running today (UTC date), or already succeeded. Rules:
 
 ## 2.13 Hang diagnosis of the Windows net48 shards (#824)
 
-`netstandard-b` (net48 shard b) hung twice on 2026-11-13 (#761, #820) until the 60-minute job timeout, without output and without a
-trx, so no test was named. The net48 test steps (both shards and the Clipper2 package run) now run `dotnet test --blame
+`netstandard-b` (then the whole rest of the suite) hung twice on 2026-11-13 (#761, #820) until the 60-minute job timeout, without output and without a
+trx, so no test was named. The net48 test steps (every shard and the Clipper2 package run) now run `dotnet test --blame
 --blame-hang --blame-hang-timeout 10m --blame-hang-dump-type mini`:
 
 - a test that runs 10 minutes (the suite's limit is 5 s, 10 s with the `Slow` tag) hangs the test host: vstest kills it and
   writes a mini dump (`*_hangdump*.dmp`) next to `Sequence_<guid>.xml` (the tests that started, `Completed="True"` once finished)
-  into `test-results/`, which the `if: always()` artifact step uploads (`netstandard-results`, `netstandard-b-results`);
+  into `test-results/`, which the `if: always()` artifact step uploads (`netstandard-results`, `netstandard-b-results`, `netstandard-c-results`);
 - no ProcDump is needed: a forced hang on `windows-latest` (a test that sleeps forever, net48, `--blame-hang-timeout 1m`, run 43482696511 of
   a probe branch, 2026-11-13) gave the same result with and without ProcDump (Chocolatey, `PROCDUMP_PATH`): the log says "The test running
   when the crash occurred: <test>", and `probe.trx`, `Sequence_<guid>.xml` (305 bytes) and `testhost.net48_<pid>_<time>_hangdump.dmp` (2 MB)
@@ -169,7 +169,7 @@ The quick stage is a signal; it can miss a test, the full stage cannot.
 
 **Full stage**: `linux` (all net10.0 tests in three shards `linux`, `linux-b`, `linux-c`, section 2.18; leg `linux` also the CLI and Clipper2 suites, pack, smoke tests, the fuzz harness and tool steps; the benchmark steps are the parallel job `linux-tools`, section 2.18),
 `netstandard` (net48 against netstandard2.0; on a PR one leg with the build, the changed areas and a platform set, on master the
-full suite as `netstandard` / `netstandard-b`, section 2.16), `windows-net10` (2.15), `isolated` and `time-rule` (master batches, manual runs and tags only since 2026-12-08, 2.19), the tier rule (a step of leg `linux` since 2026-12-08, 2.19; `tier-rule.yml` stays for a manual run), `new-tests-on-base` and `determinism` (reusable workflows that `ci.yml` calls
+full suite as `netstandard` / `netstandard-b` / `netstandard-c`, section 2.16), `windows-net10` (2.15), `isolated` and `time-rule` (master batches, manual runs and tags only since 2026-12-08, 2.19), the tier rule (a step of leg `linux` since 2026-12-08, 2.19; `tier-rule.yml` stays for a manual run), `new-tests-on-base` and `determinism` (reusable workflows that `ci.yml` calls
 in the PR's context: `new-tests-on-base.yml` with the label `bugfix`, `determinism.yml` when the PR changes what it runs, `tools/ci_scope.py`
 `DETERMINISM_PATHS`; neither has a `pull_request` trigger of its own any more). On a PR it runs only while the PR has the label
 `full-ci`. A push removes the label (owner 2026-12-21): the push runs `quick`, the new head has no green `full-ci`, and setting
@@ -219,7 +219,7 @@ date" stays off (it would re-run the full stage after every merge to master).
 **Batched master CI**: no run per merge. `ci.yml` runs on master every 2 hours (`schedule`, `41 */2 * * *` UTC) and on
 `workflow_dispatch`; tags run as before. The scheduled run asks `tools/master_batch.py` first. It finds the last master run that
 tested its head among the last 30 completed master runs (events schedule, workflow_dispatch, push: a fork PR from a branch named
-master does not count): every full-stage job ran to a result, success or failure (`linux`, `linux-b`, `linux-c`, `linux-tools`, `netstandard`, `netstandard-b`, and
+master does not count): every full-stage job ran to a result, success or failure (`linux`, `linux-b`, `linux-c`, `linux-tools`, `netstandard`, `netstandard-b`, `netstandard-c`, and
 `tier-rule` where an older run has it; `isolated` and `time-rule` may also be skipped; none cancelled or timed out). It skips when
 that run's head is master's head, or when only Markdown that no test reads changed since then (`docs_only`). A batch of tool or
 benchmark changes only runs the full stage with the library suites skipped (the suites from `tools/ci_scope.py` on the diff), so
@@ -284,10 +284,11 @@ only (the test csproj), so `linux` runs them. One job, not two: the selection is
 pay its setup and build again. `test_ci_scope.py` checks that every prefix names a class that net48 compiles. A filter longer than `MAX_WINDOWS_FILTER_CHARS` (30,000; the Windows command line holds 32,767) replaces the changed classes
 with the smoke set, in this job and in `windows-net10`; the full suites on master cover the rest.
 
-**On master** (the batched runs), `workflow_dispatch` and tags: the full net48 suite as before, in the shards `netstandard` (a)
-and `netstandard-b` (b), which `tools/master_batch.py` requires of a tested master run. The shard filters moved from the matrix of
-`ci.yml` to `tools/ci_scope.py` (`NET48_SHARD_A`, `--net48 a|b`), unchanged; b is generated as the complement of a, and
-`test_ci_scope.py` still checks it. A net48-only failure (another PR's tests, a hidden platform difference) now shows first in a
+**On master** (the batched runs), `workflow_dispatch` and tags: the full net48 suite, in the shards `netstandard` (a),
+`netstandard-b` (b) and `netstandard-c` (c), which `tools/master_batch.py` requires of a tested master run. The filters are
+`tools/ci_scope.py` `NET48_SHARD_A` and `NET48_SHARD_B` (`--net48 a|b|c`): b is its list without a, c everything else, and
+`test_ci_scope.py` checks that every test class is in exactly one. Three shards since 2026-12-22 (owner): the former b reached the
+60-minute job timeout in 3 of 6 batches. To undo: restore the two shards in these two files and in `master_batch.py`. A net48-only failure (another PR's tests, a hidden platform difference) now shows first in a
 master batch: narrow it down as in 2.14 ("A red batch").
 
 **Expected saving.** A full-stage PR run took a median of 29 min (`netstandard`) plus 37 min (`netstandard-b`) of Windows job

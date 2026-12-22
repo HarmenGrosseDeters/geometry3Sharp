@@ -35,8 +35,8 @@ library and the test projects of the job `netstandard` are not selected.
 With --platform (the job `windows-net10` of the full stage, owner 2026-11-27) it prints filter=<dotnet test filter>: the --quick
 selection of the changed paths on stdin (none for a run that is not a PR) plus the fixed set PLATFORM_PREFIXES.
 
-With --net48 a|b|pr (the job `netstandard` of the full stage, owner 2026-12-03) it prints filter=<dotnet test filter>: shards a
-and b of the full net48 suite (master, schedule, dispatch, tags; exact complements), or for a pull request (`pr`) the --quick
+With --net48 a|b|c|pr (the job `netstandard` of the full stage, owner 2026-12-03) it prints filter=<dotnet test filter>: shards a,
+b and c of the full net48 suite (master, schedule, dispatch, tags; exact complements), or for a pull request (`pr`) the --quick
 selection of the changed paths on stdin plus the fixed set NET48_PLATFORM_PREFIXES.
 
 Usage:
@@ -411,8 +411,8 @@ def platform_filter(classes=(), in_global=()):
 
 
 # --- the net48 job `netstandard` of ci.yml (owner 2026-12-03, 30-day cost audit; docs/qa/ci-and-gates.md 2.16). On master (batch),
-# schedule, workflow_dispatch and tags it runs the whole net48 suite in two shards with complementary filters (every test exactly
-# once): shard a is the classes below, shard b everything else. On a pull request it runs one job: the net48 build of the test
+# schedule, workflow_dispatch and tags it runs the whole net48 suite in three shards with complementary filters (every test exactly
+# once): shard a is the classes of NET48_SHARD_A, shard b those of NET48_SHARD_B (minus what also matches a), shard c everything else. On a pull request it runs one job: the net48 build of the test
 # project (the missing APIs of .NET Framework), the classes of the --quick selection (the PR's own and affected tests, where the
 # audit's real catches were) and the fixed set NET48_PLATFORM_PREFIXES.
 # Shard a: substrings of the FullyQualifiedName (2026-11-29 balance: summed net48 durations a about 7799 s, b about 7833 s; history
@@ -425,6 +425,12 @@ NET48_SHARD_A = (
     "DefectFreeReduceTests", "DMesh3PropertyTests", "AlphaWrapTargetTests", "ExactMeshBooleanTestsLocalFilter", "RobustnessSweepTests",
     "BooleanCertificateTests", "QuadRemesherSurfaceRepairRegressionTests", "TetRefinementWorkBoundTests", "ScenarioS1PrintPrepTests",
     "ExactBooleanCoverageRound2Tests",
+)
+# Shard b (2026-12-22, owner OK: the former shard b, everything but a, reached the 60-minute job timeout in 3 of 6 master batches):
+# substrings of the FullyQualifiedName, matched after a; dotnet test compares them ignoring case ("Tet" also takes PointTriangle).
+# Summed net48 durations of run 50989249526 (10558 s for the former b): b about 5294 s, c about 5264 s.
+NET48_SHARD_B = (
+    "Quad", "Exact", "Tet", "Reducer", "Remesher", "Rounding",
 )
 # The fixed platform set of the PR run: class-name prefixes (`.P` matches every class whose name starts with P, and so also test
 # methods named P*, eg the `Determinism_*` methods of other classes). Chosen from what
@@ -450,17 +456,20 @@ NET48_FILTER_TAIL = "Category!=Nightly"
 
 
 def net48_filter(shard, classes=(), in_global=()):
-    """the dotnet test filter of a leg of the net48 job: shard `a` and `b` (complementary, the full suite) or `pr` (the platform set
+    """the dotnet test filter of a leg of the net48 job: shard `a`, `b` and `c` (complementary, the full suite) or `pr` (the platform set
     plus the classes of the quick selection); without Nightly (ci.yml adds Category!=Slow outside the full tier)"""
     if shard == "a":
         terms = "(" + "|".join(f"FullyQualifiedName~{s}" for s in NET48_SHARD_A) + ")"
     elif shard == "b":
-        terms = "(" + "&".join(f"FullyQualifiedName!~{s}" for s in NET48_SHARD_A) + ")"
+        terms = ("(" + "|".join(f"FullyQualifiedName~{s}" for s in NET48_SHARD_B) + ")&("
+                 + "&".join(f"FullyQualifiedName!~{s}" for s in NET48_SHARD_A) + ")")
+    elif shard == "c":
+        terms = "(" + "&".join(f"FullyQualifiedName!~{s}" for s in NET48_SHARD_A + NET48_SHARD_B) + ")"
     elif shard == "pr":
         terms = "(" + "|".join(_windows_terms([f"FullyQualifiedName~.{p}" for p in NET48_PLATFORM_PREFIXES], classes, in_global,
                                               NET48_FILTER_TAIL)) + ")"
     else:
-        raise ValueError(f"unknown net48 shard {shard!r} (a, b or pr)")
+        raise ValueError(f"unknown net48 shard {shard!r} (a, b, c or pr)")
     return terms + "&" + NET48_FILTER_TAIL
 
 
