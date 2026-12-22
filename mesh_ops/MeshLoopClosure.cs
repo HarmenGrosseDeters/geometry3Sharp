@@ -220,7 +220,7 @@ namespace g3
             Vector3d n = FlatClosePlane.GetAxis(1);
             n.Normalize();
             Vector3d origin = (Vector3d)FlatClosePlane.Origin;
-            double eps = tolerance(before, n, origin);
+            double eps = tolerance(before);
             double depth = 0;
             foreach (int vid in InitialBorderLoop.Vertices)
                 depth += Math.Abs((before.GetVertex(vid) - origin).Dot(n)) / InitialBorderLoop.Vertices.Length;
@@ -242,16 +242,13 @@ namespace g3
             return nearest <= 0.25 * depth + eps && !any_crossing(changed, eps);
         }
 
-        // from the size of what is closed (the loop and its projection to the plane): far-away parts of the mesh, or
-        // unused vertices, must not make its triangles count as degenerate
-        double tolerance(DMesh3 mesh, Vector3d n, Vector3d origin)
+        // from the size of the loop: far-away parts of the mesh, unused vertices or a distant plane must not make the
+        // new triangles count as degenerate
+        double tolerance(DMesh3 mesh)
         {
             AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
-            foreach (int vid in InitialBorderLoop.Vertices) {
-                Vector3d v = mesh.GetVertex(vid);
-                box.Contain(v);
-                box.Contain(v - (v - origin).Dot(n) * n);
-            }
+            foreach (int vid in InitialBorderLoop.Vertices)
+                box.Contain(mesh.GetVertex(vid));
             return 1e-6 * box.DiagonalLength;
         }
 
@@ -343,9 +340,9 @@ namespace g3
             Vector3d origin = (Vector3d)FlatClosePlane.Origin;
 
             double side = (Mesh.GetVertex(loop[0]) - origin).Dot(n) > 0 ? 1 : -1;     // NaN is refused below
-            double eps = tolerance(Mesh, n, origin);
+            double eps = tolerance(Mesh);
             foreach (int vid in Mesh.VertexIndices()) {
-                if (!(side * (Mesh.GetVertex(vid) - origin).Dot(n) > eps))
+                if (Mesh.GetVtxEdgeCount(vid) > 0 && !(side * (Mesh.GetVertex(vid) - origin).Dot(n) > eps))
                     return false;
             }
 

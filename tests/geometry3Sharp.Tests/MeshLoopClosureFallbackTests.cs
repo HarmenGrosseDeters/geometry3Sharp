@@ -502,5 +502,19 @@ namespace geometry3Sharp.Tests
             if (unused)
                 Assert.Equal(without.TriangleCount, m.TriangleCount);     // a far triangle changes the average edge length
         }
+
+        // the straight closure with far-away parts, unused vertices on both sides of the plane, or a distant plane
+        [Theory]
+        [InlineData(-1.0)]
+        [InlineData(-1e5)]
+        public void CloseStraight_FarGeometryAndDistantPlane(double planeY)
+        {
+            DMesh3 m = Tube(Circle(48), 6, Similarity.Identity);
+            var close = Closure(m, false, planeY, Similarity.Identity);
+            var far = new Vector3d(1e7, 1e7, 0);
+            m.AppendTriangle(m.AppendVertex(far), m.AppendVertex(far + new Vector3d(1, 0, 0)), m.AppendVertex(far + new Vector3d(0, 1, 0)));
+            m.AppendVertex(new Vector3d(0, -1e9, 0));
+            Assert.True(close.CloseStraight());
+        }
     }
 }
