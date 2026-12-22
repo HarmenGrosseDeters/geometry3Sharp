@@ -287,6 +287,27 @@ namespace geometry3Sharp.Tests
             Assert.True(max <= 1.03, "largest distance " + max + " d");
         }
 
+        // At a reflex rim no plane holds the corner before its tips are cut at the natural miter: the box check must wait for that cut there, else the vertex is left exposed (0 d) and the sheet is refused.
+        [Fact]
+        public void DoubleSided_CornerAtAReflexRimIsCutBeforeTheBoxCheck()
+        {
+            const double d = 0.1698;
+            var m = new DMesh3();
+            foreach (var v in new[] {
+                Vector3d.Zero, new Vector3d(1.098, 0, 0), new Vector3d(0.938, 0.871, -0.069), new Vector3d(0.554, 1.814, -0.143), new Vector3d(-0.121, 0.815, -0.064), new Vector3d(-0.720, 0.566, -0.044),
+                new Vector3d(-1.416, -0.001, 0), new Vector3d(0.855, 1.138, -0.091), new Vector3d(0.152, 1.496, -0.118), new Vector3d(-1.069, 0.441, -0.038), new Vector3d(0.520, -0.430, 0.024) })
+                m.AppendVertex(v);
+            foreach (var t in new[] {
+                new Index3i(0, 1, 2), new Index3i(0, 2, 3), new Index3i(0, 3, 4), new Index3i(0, 4, 5), new Index3i(0, 5, 6), new Index3i(0, 6, 1),
+                new Index3i(3, 2, 7), new Index3i(4, 3, 8), new Index3i(6, 5, 9), new Index3i(1, 6, 10) })
+                m.AppendTriangle(t);
+            MeshMiteredOffset op = Run(m, MeshMiteredOffset.OffsetModes.DoubleSided, d, 1.2);
+            Assert.True(op.Status == MeshMiteredOffset.OffsetStatus.Success, op.Error);
+            Assert.Equal(2, op.CutBackCornerCount);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(op.Result, checkSelfIntersections: true));
+            Assert.True(MiteredOffsetOracle.CheckSampledContainment(m, op.Result, op.Mode, d, 1.2).Passed);
+        }
+
         // Only the rim of the corner's own fan counts: a loose flap that touches the solid in the exposed vertex does not take its corner away.
         [Fact]
         public void DoubleSided_FlapAtTheVertexKeepsItsCorner()
