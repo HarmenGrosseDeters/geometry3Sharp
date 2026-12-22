@@ -17,7 +17,8 @@ TOOL = os.environ.get("E2E_TOOL", os.path.join(HERE, "bin/Release/net10.0/EndToE
 SEED = 20261222
 POSES = [x for x in os.environ.get("E2E_POSES", "").split(",") if x] or ["random", "flush", "near"]
 OPS = ["Union", "Intersection", "Difference"]
-OURS = ["exact", "pipeline", "pipeline_repair", "pipeline_refusal", "repair", "repair_raw"]      # (repair_raw: with MeshRobustRepair.RawInputReference)
+OLD = ["pipeline_refusal_old", "repair_old"] if os.environ.get("E2E_TOOL_OLD") else []      # (run branch: the same paths with a second build of the library)
+OURS = OLD + ["exact", "pipeline", "pipeline_repair", "pipeline_refusal", "repair", "repair_raw"]      # (repair_raw: with MeshRobustRepair.RawInputReference)
 ORDER = OURS + ["repair_manifold", "manifold", "meshfix_manifold"]
 ONLY = [x for x in os.environ.get("E2E_PATHS", "").split(",") if x]             # only these paths (empty: all)
 WRONG = 0.01          # a wrong solid: the points on the wrong side are more than this share of the solid the operation should give ...
@@ -231,9 +232,18 @@ class Truth:
 
 # ---- the paths
 
-def ours(work, path, timeout):
+def ours(work, path, timeout, tool=None):
+    if path in OLD:
+        row = ours(work, path[:-4], timeout, os.environ["E2E_TOOL_OLD"])
+        for o in OPS:
+            f = os.path.join(work, f"{path[:-4]}_{o}.off")
+            if os.path.exists(f): os.rename(f, os.path.join(work, f"{path}_{o}.off"))
+        for n in "AB":
+            f = os.path.join(work, f"{n}_repaired.off")
+            if os.path.exists(f): os.remove(f)
+        return row
     try:
-        q = subprocess.run(["dotnet", TOOL, "run", work, path], capture_output=True, text=True, timeout=timeout)
+        q = subprocess.run(["dotnet", tool or TOOL, "run", work, path], capture_output=True, text=True, timeout=timeout)
         return json.loads(q.stdout.strip().splitlines()[-1]) if q.returncode == 0 and q.stdout.strip() else {o: {"status": "crash", "why": q.stderr[-200:]} for o in OPS}
     except subprocess.TimeoutExpired:
         return {o: {"status": "timeout"} for o in OPS}
