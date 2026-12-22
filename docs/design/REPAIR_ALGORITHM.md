@@ -126,7 +126,7 @@ read(input):
 - Nested shells whose two readings differ by more than half of the union (a thin gap, an insert that fills its housing): refused as
   `NestingAmbiguous`, by design (#2609, closed). Two synthetic scenes are documented limits (an identical outward and inward box with a small box inside, seed 122; a box touching the wall inside a same-orientation box, seed 1516). Same-orientation inward-in-inward shells merge by the nonzero rule, by decision.
 - `WeldedOriented` welds boundary vertices and orients the components (it returns null when there is nothing to weld and no orientation conflict); the whole-mesh reversal by signed volume is `WindingContouring.OrientedCopy`, taken lazily. Also read here and not shown: `CheckInsideOut` (mutates and restores `Mesh`), `ScaleNotFinite` / `OutsideRange` refusals.
-- A mirror asymmetry: an outward cavity that touches the wall of an inside-out body is reversed with the body. `CheckInsideOut` (opt-in) reverses a whole inside-out input first (PR 2714).
+- A mirror asymmetry: an outward cavity that dents the wall of an inside-out body is reversed with the body and lost (one that only touches it is cut out again, section 7.1). `CheckInsideOut` (opt-in) reverses a whole inside-out input first (PR 2714).
 - Sampling in the orientation vote is frame dependent when decided by a coin flip: use the area share on up to 256 triangle points (lesson of #2628).
 
 **Decisions and dropped ideas**
@@ -472,16 +472,28 @@ else:
 
 ## 7. R7 The final checks
 
-**Contract**: after `apply_core`, `apply_checked_whole_once` runs `lost_part(lostPartInput, Mesh)`; `apply_reported_inner` then runs `FirstLost(parts, Mesh)` (only on success), the nesting check and, if asked, the lost-area report. `lost_part` is skipped a second time when `apply_core` already verified it on the same input and result (`ApplyCacheSkippedSecondLostPart`). A failing check turns `Apply()` into false and keeps the result in `Mesh`.
+**Contract**: after `apply_core`, `apply_checked_whole_once` runs `lost_part(lostPartInput, Mesh)`; `apply_reported_inner` then puts the walls of filled hollow spaces back (only on success), runs `FirstLost(parts, Mesh)` (only on success), the check for filled hollow spaces, the nesting check and, if asked, the lost-area report. `lost_part` is skipped a second time when `apply_core` already verified it on the same input and result (`ApplyCacheSkippedSecondLostPart`). A failing check turns `Apply()` into false and keeps the result in `Mesh`.
 
 | Check | Where | Rule | `ResultReason` |
 |---|---|---|---|
 | `lost_part` (winding solids) | `apply_checked_whole_once` (only with `MinVolumeIoU > 0` and a scale disparity), also inside R3 and R4 candidates | a part of the input of at least `MinComponentDiagonal` of the largest component has no covering in the result's solid, judged relative to it | `LostFarPart` (components far apart) |
 | `FirstLost(parts)` (separable parts) | `apply_reported_inner` | no result triangle within 0.25 of the part's diagonal of any sampled vertex of the part | `LostFarOpenPart`, `LostFarPart`, `LostSeparatePart` |
+| Filled hollow spaces | `apply_reported_inner`, `MeshRobustRepairHollows` | a shell of the input inside its solid that runs against it (winding number at most 1/4 at sampled points it encloses, in the welded, oriented copy or in the input as given) and whose inside the result fills (section 7.1) | `HollowFilled` (`RefuseFilledHollows`, default on) |
 | Nesting | `apply_reported_inner` | only if `MinVolumeIoU > 0` and an outward shell lies inside another (`nestedOutward > 0`): the readings differ by more than half | `NestingAmbiguous` |
 | Lost area (opt-in) | `MeasureLostArea` | reports, never changes the result | none |
 
 Two different lost-part checks exist and they have different semantics (winding solid versus sampled parts); a diagnostic on one says nothing about the other.
+
+### 7.1 Filled hollow spaces
+
+The repair stage turns every closed part outward and the winding fallbacks read a wall with holes by its sign, so a hollow space can be filled in every stage. The check and the repair of it therefore run once, on the final result.
+
+1. *Judge.* Only shells (connected components of the welded, oriented copy) whose box lies in the box of another are looked at, at most 1000. Up to 32 points (at least 8, or no verdict) are taken that the shell encloses and that are solid without it. Points where a winding number is between 1/4 and 3/4 off a whole number of shells do not count. A shell of which more than a fifth lies outside the others is an overlapping part. The points come from a fixed seed per shell, so the verdict is deterministic.
+2. *Put back.* The wall is taken from the input if it is closed and clean; else it is repaired on its own (`MinVolumeIoU` 0.9, no `AlphaWrap`), together with the loose pieces of the input that share an edge with it. The parts of the result inside the wall are removed and the bodies of the input inside it are added. A part belongs to the inside only if all its sampled triangle centroids do, so a part that reaches out of the wall is never dropped.
+3. *Accept.* The mesh with all walls is kept if `NotCleanReason` is empty; otherwise the walls are added one by one (at most 32), each kept only if the mesh stays clean. The walls left over that meet or cross other surface of the input itself (a dent whose top lies in the plane of the face) are cut out together by one `ExactMeshBoolean` with `SafeRounding`: solid is the result without the walls, plus the bodies in them. A wall that only the result crosses, eg the surface of a coarse fallback, is not cut: it would open the space to the outside.
+4. *Refuse.* The judge runs again on the final mesh. A space that is still filled sets `HollowFilled`.
+
+Guarantee: a kept wall leaves the mesh closed, clean and free of self-intersections, by the same check as every other result. No guarantee: that every hollow space is found. The verdict is sampled, and a wall in many loose pieces has no shell.
 
 **Definitions.** `lost_part` is `LostComponents` with the largest component as scale: components with a box diagonal of at least `MinComponentDiagonal` (1e-3) of it and positive box volume, the largest 1000 by volume, 32 samples inside each (up to 1024 tries, giving up after 256 without one); lost if at least 8 samples were found and fewer than half are inside the result. `FirstLost` gives `LostFarOpenPart` for an open part, else `LostFarPart` if the parts are far apart, else `LostSeparatePart`, in front of any reason already there. The nesting check uses `min(MinVolumeIoU, 0.5)` as bound, and `MinVolumeIoU` itself if above 1.
 

@@ -309,6 +309,7 @@ namespace geometry3Sharp.Tests
                 { "LazyExactMesh.cs", 5 },                  // direct calls
                 { "ExactMeshPartition.cs", 1 },             // no mesh output
                 { "ExactMeshSweptVolume.Builder.cs", 2 },   // an unclean union is the failure of the call
+                { "MeshRobustRepairHollows.cs", 1 },        // an unclean cut is dropped, and the repair goes on with the result before it
                 { "SolidBooleanPipeline.Batch.cs", 2 },     // set after ConfigureBoolean
             };
             var found = new SortedDictionary<string, int>(StringComparer.Ordinal);
