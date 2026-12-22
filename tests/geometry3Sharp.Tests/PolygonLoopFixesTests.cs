@@ -145,6 +145,26 @@ namespace geometry3Sharp.Tests
             Assert.True(MaxDistance(input, Simplify(input, true, Similarity.Identity), true) <= 0.42);
         }
 
+        // with both thresholds 0 nothing is added back: rounding alone would count as too far
+        [Fact]
+        public void PolySimplification2_ZeroThresholds_AsUpstream()
+        {
+            var simp = new PolySimplification2(new PolyLine2d(Points(0, 0, 100, 0, 10, 0).ToArray())) {
+                SimplifyDeviationThreshold = 0, StraightLineDeviationThreshold = 0
+            };
+            simp.Simplify();
+            Assert.DoesNotContain(new Vector2d(100, 0), simp.Result);
+        }
+
+        // trimming the whole length would leave a single place
+        [Fact]
+        public void PolyLine2d_Trim_WholeLength_Refused()
+        {
+            var line = new PolyLine2d(Points(0, 0, 0.5, 0, 1, 0).ToArray());
+            Assert.False(line.Trim(0.5));
+            Assert.Equal(Points(0, 0, 0.5, 0, 1, 0), line.Vertices);
+        }
+
         // exact results: the loop closes with a crossing of the restored piece (kept as the passes leave it); a loop
         // that already crosses itself may keep its crossings; restored vertices come in input order; the last vertex of
         // a restored loop or line; a start vertex that occurs twice; a line that comes back to its start
