@@ -1066,6 +1066,9 @@ namespace g3
         internal int CoverCellDepth = ExactMeshArrangement.DefaultCoverCellDepth;
         /// <summary> ExactMeshArrangement.CoverMinCrossings, CoverMaxCrossings </summary>
         internal double CoverMinCrossings, CoverMaxCrossings = double.MaxValue;
+        /// <summary> of the last Compute with a CoverMesh: ExactMeshArrangement.CoverCrossings, CoverDeepCrossings, and whether the covers were used or all lines cut </summary>
+        internal double CoverCrossings, CoverDeepCrossings;
+        internal bool UsedCovers;
         /// <summary> ExactMeshArrangement.CoversMayBeNegative </summary>
         internal bool CoversMayBeNegative;
 
@@ -1312,6 +1315,22 @@ namespace g3
                 }
             }
             arr.Compute();
+            if (CoverMesh != null) {
+                CoverCrossings = arr.CoverCrossings;
+                CoverDeepCrossings = arr.CoverDeepCrossings;
+            }
+            if (arr.CoversDoNotPay) {
+                // (nothing is cut yet: the same boolean as with CoverMesh null from here on, bit for bit)
+                DMesh3 covers = CoverMesh;
+                CoverMesh = null;
+                try {
+                    return Compute();
+                } finally {
+                    CoverMesh = covers;
+                    UsedCovers = false;
+                }
+            }
+            UsedCovers = CoverMesh != null;
             ArrangementPreDecidedPairs = arr.PreDecidedPairs;
             ArrangementUsedPrecomputedSelfPairs = arr.UsedPrecomputedSelfPairs;
             IntersectingPairs = arr.IntersectingPairs - arr.SelfIntersectingPairs;

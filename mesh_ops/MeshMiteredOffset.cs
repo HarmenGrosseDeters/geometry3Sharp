@@ -1725,9 +1725,9 @@ namespace gs
                     CornerTriCounts = cornerTriCounts
                 });
             }
-            Crossings = booleanOp.Arrangement?.CoverCrossings ?? 0;
-            DeepCrossings = booleanOp.Arrangement?.CoverDeepCrossings ?? 0;
-            UsedCoveredLines = booleanOp.Arrangement?.UsedCovers ?? false;
+            Crossings = booleanOp.CoverCrossings;
+            DeepCrossings = booleanOp.CoverDeepCrossings;
+            UsedCoveredLines = booleanOp.UsedCovers;
             UsedCellGraph = booleanOp.UsedCellGraph;
             BooleanPatches = booleanOp.Patches;
             BooleanPieces = booleanOp.Counts.TryGetValue("pieces", out long bp) ? bp : 0;

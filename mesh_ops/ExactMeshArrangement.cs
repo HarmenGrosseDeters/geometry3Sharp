@@ -1600,7 +1600,7 @@ namespace g3
                 return;
             find_intersections(clock);
             total.Lap("intersections");
-            if (cancelled())
+            if (cancelled() || CoversDoNotPay)
                 return;
             merge_points();
             clock.Lap("merge.points");
@@ -2883,12 +2883,11 @@ namespace g3
             if (extraPoints != null)
                 foreach (Index2i ep in extraPoints)
                     needed[ep.a] = true;
-            if (has_covers && covers_pay(pairs) == false) {
-                coverTris = null;       // (from here on as without covers)
-                UsedCoverFacets = false;
-            }
+            CoversDoNotPay = has_covers && covers_pay(pairs) == false;
+            if (CoversDoNotPay)
+                return;
             // (the cover triangles are in no pair, their planes are compared with those of the others)
-            for (int ti = coverFirst; has_covers && ti < Triangles.Count; ++ti)
+            for (int ti = coverFirst; ti >= 0 && ti < Triangles.Count; ++ti)
                 needed[ti] = true;
             // and the same plane for triangles in one plane: candidates by a key from the plane's double
             // approximation (normalized by its largest normal component, rounded), then compared exactly with at most
