@@ -928,7 +928,7 @@ namespace g3
 
         // A pose v + p is rounded, so the poses of a triangle almost parallel to the way can be twisted by an ulp: then no choice of front triangles gives
         // a boundary without folds. In that case the tool and the way are rounded to a grid, per axis, on which every v + p is a double: all poses are then
-        // exact translations of each other. The grid is the last bit of the largest pose, so this moves nothing more than the rounding of the poses does.
+        // exact translations of each other. The grid is the last bit of the largest pose; a pose moves by up to one step of it.
         void untwist_poses(ref Vector3d[] verts, List<Index3i> tris, ref Vector3d[] path)
         {
             bool twisted = false;
