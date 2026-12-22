@@ -66,7 +66,7 @@ class Tests(unittest.TestCase):
 
     def test_losses_not_marked(self):
         rows = [row("quiet", **{"def": arm(vis_lost=0.2, vis_lost_out=0.2)}), row("told", **{"def": arm(vis_lost_out=0.2, marked=True)}), row("covered", **{"def": arm(vis_lost=0.2)}),
-                row("part", **{"def": arm(parts_lost=1)}), row("near", **{"def": arm(vis_lost_out=0.015)}), row("refused", **{"def": arm(apply=False, vis_lost_out=0.2)})]
+                row("part", **{"def": arm(parts_lost=1)}), row("false", **{"def": arm(marked=True, vis_lost_out=0.005)}), row("near", **{"def": arm(vis_lost_out=0.015)}), row("refused", **{"def": arm(apply=False, vis_lost_out=0.2)})]
         with tempfile.TemporaryDirectory() as d:
             p = os.path.join(d, "r.jsonl")
             with open(p, "w") as f:
@@ -74,6 +74,7 @@ class Tests(unittest.TestCase):
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
                 ls.summary([p])
+        self.assertIn("all marked successful results: 2, with nothing gone (at most 1 % of the visible surface, no part): 1", out.getvalue())
         self.assertIn("lost surface or a part: 3, not marked: 2", out.getvalue())
         self.assertEqual([l.split()[3] for l in out.getvalue().splitlines() if l.startswith("- not marked")], ["quiet", "part", "near"])
         self.assertIn("surface gone: 1, not marked: 1", out.getvalue())

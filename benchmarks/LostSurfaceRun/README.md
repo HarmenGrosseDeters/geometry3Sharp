@@ -38,7 +38,8 @@ is a new, empty folder outside the repository. On Windows `python` may be called
    runs one model at a time, each in its own process with at most 600 s, and writes one row each. The canaries come first: if step 6 says they are wrong, stop and
    report it. Stopped or restarted, the same command goes on after the last row. Keep the machine on mains power.
 6. `python -I benchmarks/LostSurfaceRun/lost_surface.py summary <work>/rows.jsonl`
-   must begin with `Canaries: as expected`. Its second line is the registered count of right results marked by mistake, its third the results that lost surface or a part and are not marked. The exit code is 1 if a canary is missing or wrong.
+   must begin with `Canaries: as expected`. Its second line is the registered count of right results marked by mistake, the next ones say on how many marked results nothing is gone, what the mark costs, and how many
+   results lost surface or a part and are not marked. The exit code is 1 if a canary is missing or wrong.
 7. Upload `rows.jsonl` and the output of step 6, nothing else. A row holds the model id, counts, shares and times, no path, user or machine name and no mesh. Then
    remove `<work>` (`git worktree remove <work>/src`, then the folder): the models have their own licences and are never committed or passed on.
 

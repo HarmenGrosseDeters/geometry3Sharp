@@ -9,7 +9,7 @@
 #   python3 -I lost_surface.py fetch <dir> <cases.jsonl>
 #   python3 -I lost_surface.py run <cases.jsonl> <dir> <out.jsonl> [--timeout S] [--tool LostSurfaceRun.dll]     one process per case, resumes
 #   python3 -I lost_surface.py summary <file>...     rows files or logs with "row| " lines; exit code 1 if a canary is missing or wrong
-import argparse, csv, json, math, os, subprocess, sys, time, urllib.error, urllib.request
+import argparse, csv, json, math, os, statistics, subprocess, sys, time, urllib.error, urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, os.path.join(ROOT, "benchmarks", "RepairFidelityThingi"))
@@ -148,6 +148,11 @@ def lost(row, arm):
     return (a.get("vis_lost_out") or 0) > LOST or a.get("parts_lost", 0) > 0
 
 
+def nothing_gone(row):
+    a = row["def"]
+    return (a.get("vis_lost_out") or 0) <= LOST / 2 and a.get("parts_lost", 0) == 0
+
+
 def summary(paths):
     rows = sorted(tf.load_rows(paths), key=lambda r: r["n"])
     ok = canaries_ok(rows)
@@ -155,6 +160,12 @@ def summary(paths):
     # (the registered bar: false marks of the default repair among the first 60 right results in the order of the list, both sets together)
     first = [r["def"]["marked"] for r in rows if r["set"] != "canary" and r["verdict"] == "done" and judged(r, "def")][:60]
     print(f"Default repair, first {len(first)} right results: {sum(first)} marked, at most {upper(sum(first), len(first)):.1%} (95 %)")
+    # (a right volume can come with surface that is really gone, eg an open sheet: such a mark says something true)
+    told = [r for r in rows if r["set"] != "canary" and r["verdict"] == "done" and r["def"]["apply"] and r["def"]["marked"]]
+    print(f"Default repair, all marked successful results: {len(told)}, with nothing gone (at most 1 % of the visible surface, no part): {sum(nothing_gone(r) for r in told)}")
+    share = [r["def"]["ms_lost_surface"] / max(1, r["def"]["ms"]) for r in rows if r["set"] != "canary" and r["verdict"] == "done" and "ms_lost_surface" in r["def"]]
+    if share:
+        print(f"Time of the mark in the repair with it: median {statistics.median(share):.0%}, largest {max(share):.0%}")
     # (the other half of the question: what a caller of the default repair would not be told. All successful results, judged by volume or not)
     gone = [r for r in rows if r["set"] != "canary" and r["verdict"] == "done" and r["def"]["apply"] and lost(r, "def")]
     print(f"Default repair, successful results that lost surface or a part: {len(gone)}, not marked: {sum(not r['def']['marked'] for r in gone)}")
