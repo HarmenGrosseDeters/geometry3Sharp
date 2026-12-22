@@ -396,16 +396,12 @@ namespace g3
                 nLines += 1 + nContinued;
                 nContinued = 0;
                 curLine = nLines;
-                // a comment at the end of a vertex or face line ("f 1 2 3 # note") is not part of the line
+                // a comment at the end of a vertex or face line ("f 1 2 3 # note") is not part of the line, a \ there continues it
                 int iFirst = 0;
                 while (iFirst < line.Length && char.IsWhiteSpace(line[iFirst]))
                     iFirst++;
-                if (iFirst < line.Length && (line[iFirst] == 'v' || line[iFirst] == 'f')) {
-                    int iComment = line.IndexOf('#');
-                    if (iComment >= 0)
-                        line = line.Substring(0, iComment);
-                    line = MeshIOUtil.JoinOBJContinuations(reader, line, ref nContinued);
-                }
+                if (iFirst < line.Length && (line[iFirst] == 'v' || line[iFirst] == 'f'))
+                    line = MeshIOUtil.WholeOBJLine(reader, line, ref nContinued);
                 string[] tokens = line.Split( (char[])null , StringSplitOptions.RemoveEmptyEntries);
                 if (tokens.Length == 0)
                     continue;

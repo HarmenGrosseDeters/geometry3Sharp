@@ -203,15 +203,18 @@ namespace g3
         }
 
         /// <summary>
-        /// The whole v / vn / vt / f line of an OBJ file: a \ at its end continues it on the next line, whose comment is cut off.
-        /// Only for these lines: a comment or a material name may end in a \ of its own (a Windows folder).
+        /// The whole v / vn / vt / f line of an OBJ file, without its comment: a \ at its end continues it on the next line.
+        /// Only for these lines: another comment or a material name may end in a \ of its own (a Windows folder).
         /// </summary>
-        internal static string JoinOBJContinuations(TextReader reader, string line, ref int nLines)
+        internal static string WholeOBJLine(TextReader reader, string line, ref int nLines)
         {
+            int hash = line.IndexOf('#');
+            if (hash >= 0)
+                line = line.Substring(0, hash);
             int last = line.Length - 1;
             while (last >= 0 && char.IsWhiteSpace(line[last]))
                 last--;
-            if (last < 0 || line[last] != '\\' || line.IndexOf('#') >= 0)
+            if (last < 0 || line[last] != '\\')
                 return line;
             string end = line.TrimEnd();
             var joined = new StringBuilder();
@@ -500,7 +503,7 @@ namespace g3
 				if (tokens.Length == 0) continue;
 				string key = tokens[0];
 				if (key[0] == 'v' || key == "f") {
-					string whole = MeshIOUtil.JoinOBJContinuations(reader, line, ref lineNo);
+					string whole = MeshIOUtil.WholeOBJLine(reader, line, ref lineNo);
 					if (whole != (object)line)
 						tokens = whole.Split(ws, StringSplitOptions.RemoveEmptyEntries);
 				}

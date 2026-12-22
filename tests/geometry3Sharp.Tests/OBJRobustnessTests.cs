@@ -79,7 +79,7 @@ namespace geometry3Sharp.Tests
                 case "usemtl without mtllib": return Encoding.ASCII.GetBytes(Verts + "usemtl nothing\n" + Faces);
                 case "smoothing groups": return Encoding.ASCII.GetBytes(Verts + "s 1\n" + Faces + "s off\n");
                 // a \ at the end of a line continues it, also twice, with spaces or a comment after it, on v, vn and f lines
-                case "continued lines": return Encoding.ASCII.GetBytes("# from C:\\models\\\n" + Verts.Replace("v 1.5 0 0", "v 1.5 \\\n0 \\  \n 0 # x") + "vn 0 0 \\\n1\n"
+                case "continued lines": return Encoding.ASCII.GetBytes("# from C:\\models\\\n" + Verts.Replace("v 1.5 0 0", "v 1.5 \\ # y\n0 \\  \n 0 # x") + "vn 0 0 \\\n1\n"
                     + "f 1//1 3//1\\\r\n2//1 # C:\\\nusemtl C:\\\nf 1//1 2//1 4//1 # C:\\\nf 2//1 3//1 4//1\nf 1//1 4//1 3//1\n");
                 case "upper-case exponent": return Encoding.ASCII.GetBytes(Verts.Replace("1.5", "1.5E+0").Replace("2.25", "225e-2").Replace("3.125", "3.125E0"));
             }
@@ -176,11 +176,11 @@ namespace geometry3Sharp.Tests
         public void ContinuedLines_PolyMeshReader()
         {
             var warnings = new List<string>();
-            IOReadResult r = PolyMeshIO.ReadOBJ(new StringReader("v 0 0 0\nv 1 0 \\\n0\nv 1 1 0\nv 0 1 0\n# C:\\\nf 1 2 \\\n3 4\nv 1 \\\n2\ng a\\\nf 1 2 3\nf 1 2 3 # C:\\\nf 1 3 4\n"), ReadOptions.Defaults, out DPolyMesh m, (s, e) => warnings.Add(s));
+            IOReadResult r = PolyMeshIO.ReadOBJ(new StringReader("v 0 0 0\nv 1 0 \\\n0\nv 1 1 0\nv 0 1 0\n# C:\\\nf 1 2 \\\n3 4\nv 1 \\\n2\ng a\\\nf 1 2 3\nf 1 2 4 # C:\\\nf 1 3 4\n"), ReadOptions.Defaults, out DPolyMesh m, (s, e) => warnings.Add(s));
             Assert.Equal(IOCode.Ok, r.code);
-            Assert.Equal((4, 3), (m.VertexCount, m.FaceCount));
+            Assert.Equal((4, 4), (m.VertexCount, m.FaceCount));
             Assert.Equal(new Vector3d(1, 0, 0), m.GetVertex(1));
-            Assert.Contains("[PolyMeshIO] OBJ line 9: vertex skipped", warnings);
+            Assert.Equal("[PolyMeshIO] OBJ line 9: vertex skipped", Assert.Single(warnings));
         }
 
         [Fact]
