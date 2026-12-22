@@ -180,7 +180,7 @@ namespace gs
             return true;
         }
 
-        internal static Cover cover_offset(DMesh3 input, DMeshAABBTree3 tree, DMesh3 result, double d, double h, double tol, bool parallel, Func<bool> cancelF)
+        internal static Cover cover_offset(DMesh3 input, DMeshAABBTree3 tree, DMesh3 result, double d, double h, double tol, bool parallel, Func<bool> cancelF, double block = 512)
         {
             double ad = Math.Abs(d), sign = d < 0 ? -1 : 1;
             var resultTree = new DMeshAABBTree3(result, true);
@@ -189,18 +189,17 @@ namespace gs
             var vids = new List<int>(input.VertexIndices());
             int nt = tids.Count, ne = eids.Count, nv = vids.Count;
             // blocks of about equal work, whatever the number of threads: elements, and of a large one some of its rows of patches
-            const double Block = 512;
             var items = new List<PatchRows>();
             var starts = new List<int>();
-            double load = Block;
+            double load = block;
             for (int i = 0; i < nt + ne + nv; ++i) {
                 double rows, cols;
                 if (i < nt) face_rows(input, tids[i], h, out rows, out cols);
                 else if (i < nt + ne) edge_rows(input, eids[i - nt], h, out rows, out cols);
                 else { rows = 1; cols = 8; }
                 for (double r = 0; r < rows; ) {
-                    if (load >= Block) { starts.Add(items.Count); load = 0; }
-                    double n = Math.Min(rows - r, Math.Max(1, Math.Ceiling((Block - load) / cols)));
+                    if (load >= block) { starts.Add(items.Count); load = 0; }
+                    double n = Math.Min(rows - r, Math.Max(1, Math.Ceiling((block - load) / cols)));
                     items.Add(new PatchRows { Element = i, From = r, To = r + n });
                     load += n * cols; r += n;
                 }

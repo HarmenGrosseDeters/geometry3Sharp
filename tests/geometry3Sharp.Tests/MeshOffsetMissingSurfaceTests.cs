@@ -348,6 +348,18 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // the blocks of the parallel loop share out the patches and lose none: the same number for blocks of every size
+        [Fact]
+        public void Blocks_HoldEveryPatchOnce()
+        {
+            DMesh3 m = Rotated(LBlock(), 20), own = Run(m, Ad, true, false).Result;
+            var tree = new DMeshAABBTree3(m, true);
+            Func<double, MeshOffset.Cover> run = (block) => MeshOffset.cover_offset(m, tree, own, Ad, H, 0.5 * H, true, () => false, block);
+            long whole = run(1e9).Patches;
+            Assert.True(whole > 10000);
+            foreach (double block in new[] { 1.0, 50, 512, 5000 }) Assert.Equal(whole, run(block).Patches);
+        }
+
         // a hole in the result, and a tolerance that only its middle exceeds: a patch is covered only if all of its ball is within the tolerance, not its centre
         [Fact]
         public void HoleJustAboveTheTolerance_IsSeen()
