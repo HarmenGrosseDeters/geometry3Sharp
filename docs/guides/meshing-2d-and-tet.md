@@ -112,7 +112,7 @@ if (!free.Ok)
 ## Loop Nesting & 2D Convex Hull (Core Library)
 
 - **Solid regions from arbitrary loops (`g3.PlanarComplex.FindSolidRegions`):** Groups outer rings and nested holes purely by containment regardless of input winding. Note that default simplification tolerance is `0.1` (absolute); set it smaller or `0` for closely spaced loops.
-- **2D convex hull (`g3.ConvexHull2`):** Supports `QueryNumberType.QT_DOUBLE` (floating-point predicates) and `QT_INT64` (2^20 rounded grid), passed to the constructor (there is no default). `QT_RATIONAL`, `QT_INTEGER` and `QT_FILTERED` are not implemented: the constructor throws `NotImplementedException` for them (on a two-dimensional point set). Coordinates are scaled by an exact power of two internally so small extents behave consistently.
+- **2D convex hull (`g3.ConvexHull2`):** Supports `QueryNumberType.QT_DOUBLE` (exact side tests) and `QT_INT64` (2^20 rounded grid), passed to the constructor (there is no default). `QT_RATIONAL`, `QT_INTEGER` and `QT_FILTERED` are not implemented: the constructor throws `NotImplementedException` for them (on a two-dimensional point set). Coordinates are scaled by an exact power of two internally so small extents behave consistently.
 
 ---
 
