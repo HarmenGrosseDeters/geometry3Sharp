@@ -380,11 +380,12 @@ namespace geometry3Sharp.Tests
         {
             // the copy measures nothing for the union (this instance does), keeps its own per-cluster repair (as the cluster alone) and has the
             // pass-through on, also where this instance repairs as a whole after its pass-through fell back
-            var rr = new MeshRobustRepair(new DMesh3()) { MeasureResultVolumeIoU = true, MeasureLostArea = true };
+            var rr = new MeshRobustRepair(new DMesh3()) { MeasureResultVolumeIoU = true, MeasureLostArea = true, MarkLostSurface = true };
             rr.PassThroughOffForTests = true;
             MeshRobustRepair c = rr.cluster_instance(MeshRobustRepairCoarseWrapGuardTests.Box(Vector3d.Zero, 0.5));
             Assert.False(c.MeasureResultVolumeIoU);
             Assert.False(c.MeasureLostArea);
+            Assert.False(c.MarkLostSurface);
             Assert.False(c.NoClusterRepair);
             Assert.False(c.PassThroughOffForTests);
             Assert.NotSame(rr.PhaseMilliseconds, c.PhaseMilliseconds);

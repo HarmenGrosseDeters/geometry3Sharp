@@ -354,7 +354,7 @@ namespace geometry3Sharp.Tests
             Func<DMesh3> filled = () => Joined(Box(0, 5, 2), Ball(1e7, 1, true));
             var r = new MeshRobustRepair(Joined(Box(0, 5, 6), Ball(-2.5, 0.5, false), Ball(1e7, 1, true))) { RepairF = (m) => filled(), ForceLostPartForTests = (alpha) => true };
             Assert.False(r.Apply());
-            Assert.Contains(MeshRobustRepair.LostFarPart, r.ResultReason);
+            Assert.StartsWith(MeshRobustRepair.HollowFilled + "; scale disparity", r.ResultReason);
             Assert.False(r.HollowSpacesPutBack);
             Assert.True(Solid(r.Mesh, -2.5));
         }
