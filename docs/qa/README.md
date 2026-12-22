@@ -117,8 +117,9 @@ done since and what is open.
   | Thingi10K 55928 with its rotated, shifted copy | `ExactMeshBoolean` union and difference | 312 s (`50d04c0e`, 20.7 us per piece) | 15.1M | an open, self-intersecting model; about 67 s of the time is a floor that output-identical levers cannot remove ([EXACT_BOOLEAN_TAIL_55928.md](../design/EXACT_BOOLEAN_TAIL_55928.md), [#2409](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2409)) | `tools/runtime-watch/cases.json` (`boolean-thingi-55928-union`, `-difference`), `benchmarks/ExtremeBooleans`, `benchmarks/SolidBooleanAudit/ENDPOINT_BUDGET.md` |
 | Thingi10K 90151 | `MeshRobustRepair.Apply` (default, `SafeRounding`) | 42.6 s on a hosted 2-core runner (`815c142e`; repair stage 4.9 s, exact volume check 19-20 s) | 424k input triangles | an open (0.067 % open edges), self-intersecting thin-walled model: the volume check of the open input needs about 97k winding-number samples (the IoU 0.993 is near the 0.99 threshold) and every sample is expensive; the certified-cell lever measured no gain ([#2431](https://github.com/HarmenGrosseDeters/geometry3Sharp/issues/2431), owner 2026-12-15) | `benchmarks/RepairFidelityThingi` via `repair-fidelity-thingi.yml` (manual) |
 
-  A new entry is an owner decision with the measurement (time, pieces, floor) and the levers tried. The floor is the expected time of
-  [benchmark-rules.md](benchmark-rules.md#how-fast-should-it-be-time-against-expected-time); 20 s only starts the check, the factor decides.
+  A new entry is an owner decision with the measurement (time, pieces, floor) and the levers tried. It also states the
+  expected time of [benchmark-rules.md](benchmark-rules.md#how-fast-should-it-be-time-against-expected-time), which can be lower than a floor that
+  only output-identical changes leave (as for 55928).
 - A PR that changes only `tools/`, `benchmarks/` or `docs/` files that the library build and the test projects do not read
   (`tools/ci_scope.py`, which lists the ones they read; `test_ci_scope.py` checks that against the `.csproj` includes)
   skips the library suites (net10.0, net48, Clipper2). The library build, the API validation (pack), the smoke tests,

@@ -29,7 +29,7 @@ Dispatch order: pilot (5 models, canary) with `question`; read the result; only 
 
 - Count the unavoidable work from the **input and output size**, times the measured cost of our own primitives (table below). Do not count our own intermediate pieces, windows or cells: they may be the waste. An icosphere offset went from 924,008 pieces and 21 s to 8,860 pieces and 0.27 s (#2299); its cost per piece had looked normal.
 - Use the primitive's cost on this kind of input. Costs from clean shapes can be far too low: the winding number in a stack of thin walls sums thousands of triangles per query.
-- Check the growth over three sizes against the theory. Steeper growth is a defect at any time.
+- Check the growth over three sizes against the theory. Steeper growth is a defect at any time. Use the hard position: tilt the input against the axes (the axis-angle constructor of `Quaterniond` takes degrees). #2230 was closed at 3.4 s with a solid tilted by 0.65 degrees; at 37 degrees it took 20 s.
 - If theory gives no usable range, and only then, run a reference tool on the same input and the same machine (table below).
 
 **2. Read a reference correctly.**
@@ -48,7 +48,7 @@ Dispatch order: pilot (5 models, canary) with `question`; read the result; only 
 
 **4. Order the work by factor times use.** A factor of 5 in a default path on normal inputs comes before a factor of 50 in a rare one. Below about 1 s, estimate only what runs often or interactively, and measure warm: the first call in a process adds about 0.1 s of compilation.
 
-**5. Report one line** in the PR or the closing comment: time before and after, expected time and its source, factor, machine (cores, runner or local), input and output size, and what the rest is spent on. Example: "35.6 s; expected 2.3 s (OpenVDB, same cell); factor 15; 4-core runner; median of 207 models at 0.5 % distance; the rest is not explained yet."
+**5. Report one line** in the PR or the closing comment: time before and after, expected time and its source, factor, machine (cores, runner or local), input and output size, and what the rest is spent on. Example: "35.6 s; expected 12.4 s (OpenVDB at half our cell, where it comes near our accuracy), factor 3; at our cell it takes 2.3 s but passes only 66 % of the cases, ours 97 %; 4-core runner; median of 207 models at 0.5 % distance; the rest is not explained yet."
 
 ### Cost of our own primitives
 
