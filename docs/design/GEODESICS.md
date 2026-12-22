@@ -1291,6 +1291,19 @@ which was the intent of rule 4, with the right quantity. Collapse also when h <=
 
 *Realisability.* Unchanged: rule 4' collapses in a subset of the cases rule 4 did.
 
+*Rule 4'' (#3249): no window where q covers the fan.* Where the collapse applies and also (a) q is a pseudo-source, (b) the origin lies beyond q
+(csx <= 0 for q = the edge's end a, csx >= len for b), (c) h + 2 P_c <= DropSlack cEps, (d) MaxDistance is infinite, the child is not stored at all.
+- The coverage proof above applies to the whole fan, the ray along the edge included (g(u) is that path): q's windows reach every point of it
+  within h + 2 P_c of its distance, and q's distance is already recorded from w (w reaches q, checked as for the collapse).
+- The collapsed window adds nothing q's own emission does not: its rays run from q along the edge, and q's emission records the far vertex at
+  d(q) + len.
+- So every emission window now carries DropSlack cEps = 1024 cEps in its xi (64 before, PinSlack, which the pins of (d) below still require
+  and which this includes). That is about 2e-12 of the extent.
+- With 64 cEps the drop rarely applied: the position error P_c of the dropped children was mostly between 64 and 1024 cEps.
+- Why it matters: the collapsed window is at most 1e-9 of the extent wide, its descendants are as narrow, carry distinct origins on one line
+  and neither merge nor prune each other. On the #3218 mesh split 4x, 433,000 of 1,318,000 windows were such descendants and one new window
+  scanned 422 stored ones on average (28 after).
+
 *Without rule 4' but with P alone*, the far-translated planes (UTM-like) needed 10 to 90 times the windows. Input rounding leaves origins about 1e-13 off grid lines, and only (e) below fixes their cost.
 
 *(d) Vertex pins (rule 2, addition).* At a clip end pinned at a vertex p, rule 2 (c)'s angle term `4 cEps / R` is dropped when the wedge it covers is covered otherwise. The pinned ends are:
