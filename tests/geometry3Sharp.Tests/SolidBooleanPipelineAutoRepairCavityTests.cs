@@ -130,11 +130,12 @@ namespace geometry3Sharp.Tests
             // the same body twice, once turned inward (a surface stored two-sided): nothing would be left of it
             outward = Join(Box(0, 10), Box(0, 10));
             Assert.Equal(0, SolidBooleanPipeline.TurnCavitiesBack(Join(Box(0, 10), Hollow(0, 10)), outward));
-            // (the winding number on the surface is 0.5 up to rounding, so many sizes)
+            // (the winding number on the surface is 0.5 up to rounding, so many shapes)
             for (int i = 0; i < 300; ++i) {
-                double size = 1 + 0.0371 * i;
-                outward = Join(Box(-0.3, size), Box(-0.3, size));
-                Assert.Equal(0, SolidBooleanPipeline.TurnCavitiesBack(Join(Box(-0.3, size), Hollow(-0.3, size)), outward));
+                DMesh3 body = Box(-0.3, 1);
+                MeshTransforms.Rotate(body, Vector3d.Zero, new Quaterniond(new Vector3d(1, 0.3 * i, 2).Normalized, 7.7 * i));
+                outward = Join(body, body);
+                Assert.Equal(0, SolidBooleanPipeline.TurnCavitiesBack(Join(body, Reversed(new DMesh3(body))), outward));
             }
             // a component whose box lies in that of the corner, while it crosses the corner's face
             outward = Join(Corner(), Box(new Vector3d(1, 1, 1), new Vector3d(3, 3, 3)));
