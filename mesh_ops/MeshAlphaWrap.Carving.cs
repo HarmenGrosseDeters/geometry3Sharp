@@ -250,7 +250,21 @@ namespace gs
                 applyBody = k => apply_gate(roundKept[k]);
                 pushBody = k => compute_pushes(roundKept[k]);
             }
-            return carve_rounds_loop();
+            WrapStatus status = carve_rounds_loop();
+            if (status == WrapStatus.Success) RoundKindsF?.Invoke(0, 0, open_gates());
+            return status;
+        }
+
+        // (tests) the facets between an inside and an outside cell that the ball still passes: after a carving only those of rejected points
+        int open_gates()
+        {
+            int open = 0;
+            for (int c = 0; c < dt.MaxCellID; ++c) {
+                if (!dt.IsCell(c) || label[c] != Inside) continue;
+                for (int i = 0; i < 4; ++i)
+                    if (label_of(dt.Neighbour(c, i)) == Outside && (TraverseByEmptyBall ? facet_empty_ball(c, i) : facet_radius(c, i)) > alpha_at(c, i)) open++;
+            }
+            return open;
         }
 
         WrapStatus carve_rounds_loop()
@@ -578,7 +592,8 @@ namespace gs
         // (tests) called by the narrow-passage guard, from several threads if MaxThreads is not 1: the dual edge, whether it is
         // stopped (false: the gate is carved), the point to insert (nothing is inserted while the gate is postponed)
         internal Action<Vector3d, Vector3d, bool, Vector3d> PassageTestF;
-        // (tests) the numbers of ordinary and postponed gates of each round (never both), and of gates that left the queue without being popped (0)
+        // (tests) the numbers of ordinary and postponed gates of each round (never both), and of gates that got lost: left the
+        // queue without being popped, or (at the end, with 0, 0) are still open
         internal Action<int, int, int> RoundKindsF;
 
         // RoundGate.Which / the `which` of insert_steiner: 1 and 2 are the paper's rules, 3 the pinch points, 4 the quality points

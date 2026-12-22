@@ -81,7 +81,7 @@ namespace geometry3Sharp.Tests
             Assert.True(sizes.Max() <= 1.05 * sizes.Min(), string.Join(" ", sizes));
         }
 
-        // a box shell (edge 100, thickness 0) with one square hole of width w in the top, not at the centre
+        // a box shell (edge L, thickness 0) with one square hole of width w in the top, not at the centre
         internal static DMesh3 BoxWithHole(double w, double L = 60)
         {
             var m = new DMesh3();
@@ -304,10 +304,12 @@ namespace geometry3Sharp.Tests
 
         // a postponed gate is decided only when no other gate is left: no round of the parallel loop mixes both, also if a round takes every
         // gate, and a gate that has to wait stays in the queue
-        [Fact]
-        public void PostponedGates_WaitForTheOthersInTheRounds()
+        [Theory]
+        [InlineData(1, 24.0)]
+        [InlineData(9, 60.0)]       // (gates of one round clash here)
+        public void PostponedGates_WaitForTheOthersInTheRounds(int seed, double h)
         {
-            var w = new MeshAlphaWrap(Block(1, 24)) { Alpha = Alpha, Offset = Offset, RoundQueueDivisor = 1 };
+            var w = new MeshAlphaWrap(Block(seed, h)) { Alpha = Alpha, Offset = Offset, RoundQueueDivisor = 1 };
             int ordinary = 0, postponed = 0;
             w.RoundKindsF = (o, p, lost) => {
                 Assert.True(o == 0 || p == 0, o + " and " + p);
@@ -316,6 +318,7 @@ namespace geometry3Sharp.Tests
                 if (p > 0) postponed++;
             };
             Assert.True(w.Compute(), w.Error);
+            Assert.Equal(0, Count(w, "rejected_points"));
             Assert.True(ordinary > 10 && postponed > 0, ordinary + " " + postponed);
         }
 
