@@ -63,22 +63,26 @@ namespace geometry3Sharp.Tests
         }
 
         // the size does not switch with the frame or the last bits of alpha (#2965, #3027): one state over translations and adjacent alphas
-        [Fact]
-        public void SampledBlock_OneSizeOverTranslationsAndAdjacentAlphas()
+        [Theory]
+        [InlineData(0, 0, 0)]
+        [InlineData(-123.4, -765.4, 10.1)]
+        [InlineData(324123.4, 5642765.4, -10.1)]
+        [InlineData(0.3, 0.7, 0.1)]
+        public void SampledBlock_OneSizeOverTranslationsAndAdjacentAlphas(double x, double y, double z)
         {
             List<Vector3d> pts = Block(2, 60);
-            var sizes = new List<int>();
-            foreach (Vector3d t in new[] { Vector3d.Zero, new Vector3d(-123.4, -765.4, 10.1), new Vector3d(324123.4, 5642765.4, -10.1), new Vector3d(0.3, 0.7, 0.1) })
-                foreach (long ulps in new long[] { -1, 0, 1 }) {
-                    MeshAlphaWrap w = Wrap(pts.Select(p => p + t), true, BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(1.0) + ulps));
-                    Assert.Equal(0, Count(w, "pocket_cells"));
-                    sizes.Add(w.Result.TriangleCount);
-                }
+            var t = new Vector3d(x, y, z);
+            var sizes = new List<int> { Wrap(pts).Result.TriangleCount };
+            foreach (long ulps in new long[] { -1, 0, 1 }) {
+                MeshAlphaWrap w = Wrap(pts.Select(p => p + t), true, BitConverter.Int64BitsToDouble(BitConverter.DoubleToInt64Bits(1.0) + ulps));
+                Assert.Equal(0, Count(w, "pocket_cells"));
+                sizes.Add(w.Result.TriangleCount);
+            }
             Assert.True(sizes.Max() <= 1.05 * sizes.Min(), string.Join(" ", sizes));
         }
 
         // a box shell (edge 100, thickness 0) with one square hole of width w in the top, not at the centre
-        internal static DMesh3 BoxWithHole(double w, double L = 70)
+        internal static DMesh3 BoxWithHole(double w, double L = 60)
         {
             var m = new DMesh3();
             void Quad(Vector3d o, Vector3d u, Vector3d v, int n) {
@@ -102,6 +106,7 @@ namespace geometry3Sharp.Tests
 
         // the guard closes nothing that the ball fits through: an opening whose center keeps more than alpha + offset (11) from the input is
         // entered, one narrower than the ball (10) is not
+        // (these holes are not entered without the guard either: the power against the leak is in SampledBlock_IsNotEntered)
         [Theory]
         [InlineData(14.0, false)]
         [InlineData(18.0, false)]
@@ -116,8 +121,8 @@ namespace geometry3Sharp.Tests
             Assert.True(w.Compute(), w.Error);
             AlphaWrapTests.CheckWrap(w, AlphaWrapTests.Vertices(box));
             double volume = MeshMeasurements.VolumeArea(w.Result, w.Result.TriangleIndices(), w.Result.GetVertex).x;
-            // (the wrap of the closed box has about 72^3, a wrap of its shell about 2 offsets times 6 faces, more in the corners)
-            Assert.True(entered ? volume < 0.45 * 343000 : volume > 343000, $"volume {volume}");
+            // (the wrap of the closed box has about 62^3, a wrap of its shell about 2 offsets times 6 faces, more in the corners)
+            Assert.True(entered ? volume < 0.45 * 216000 : volume > 216000, $"volume {volume}");
         }
 
         // the guard measures with the local alpha of AlphaField: with a field of 6 the hole of 15 is entered (7.5 > 6 + 1), that of 11.4 is not
@@ -126,12 +131,12 @@ namespace geometry3Sharp.Tests
         [InlineData(11.4, false)]
         public void Hole_LocalAlphaOfTheField(double width, bool entered)
         {
-            DMesh3 box = BoxWithHole(width, 50);
+            DMesh3 box = BoxWithHole(width, 44);
             var w = new MeshAlphaWrap(box) { Alpha = Alpha, Offset = Offset, AlphaField = p => 6 };
             Assert.True(w.Compute(), w.Error);
             AlphaWrapTests.CheckWrap(w, AlphaWrapTests.Vertices(box));
             double volume = MeshMeasurements.VolumeArea(w.Result, w.Result.TriangleIndices(), w.Result.GetVertex).x;
-            Assert.True(entered ? volume < 0.45 * 125000 : volume > 125000, $"volume {volume}");
+            Assert.True(entered ? volume < 0.45 * 85000 : volume > 85000, $"volume {volume}");
         }
 
         public static IEnumerable<object[]> SimilarityNames() => Similarity.Names();
@@ -297,19 +302,34 @@ namespace geometry3Sharp.Tests
             if (input != "soup 17") Assert.True(stopped > 0);
         }
 
-        // a postponed gate is decided only when no other gate is left: no round of the parallel loop mixes both, also if a round takes every gate
+        // a postponed gate is decided only when no other gate is left: no round of the parallel loop mixes both, also if a round takes every
+        // gate, and a gate that has to wait stays in the queue
         [Fact]
         public void PostponedGates_WaitForTheOthersInTheRounds()
         {
             var w = new MeshAlphaWrap(Block(1, 24)) { Alpha = Alpha, Offset = Offset, RoundQueueDivisor = 1 };
             int ordinary = 0, postponed = 0;
-            w.RoundKindsF = (o, p) => {
+            w.RoundKindsF = (o, p, lost) => {
                 Assert.True(o == 0 || p == 0, o + " and " + p);
+                Assert.Equal(0, lost);
                 if (o > 0) ordinary++;
                 if (p > 0) postponed++;
             };
             Assert.True(w.Compute(), w.Error);
             Assert.True(ordinary > 10 && postponed > 0, ordinary + " " + postponed);
+        }
+
+        // the guard also works where the offset is a large part of alpha, down to alpha = 2 * offset
+        [Theory]
+        [InlineData(2.5)]
+        [InlineData(4)]
+        public void LargeOffsets_BelowHalfOfAlpha_AreGuarded(double offset)
+        {
+            var w = new MeshAlphaWrap(Block(2, 60)) { Alpha = Alpha, Offset = offset };
+            Assert.True(w.Compute(), w.Error);
+            Assert.True(Count(w, "steiner_passage") > 0);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(w.Result, true));
+            AlphaWrapTests.AssertSeparationBound(w, "offset " + offset);
         }
 
         // no effect where the offset is not small against alpha (the separation argument needs it)

@@ -276,6 +276,7 @@ namespace gs
                 roundGates.Clear();
                 int window = Math.Max(1, Math.Min(RoundWindow, gates.Count / Math.Max(1, RoundQueueDivisor)));
                 ulong[] innerBits = roundInnerBits;
+                long queued = gates.Count, popped0 = popped;
                 for (int k = 0; k < window && gates.Count > 0; ++k) {
                     gates.Pop(out double key, out int c, out int i, out int stampC);
                     ++popped;
@@ -299,7 +300,7 @@ namespace gs
                     bit_set(innerBits, dirtyInnerWords, c);
                     roundGates.Add(g);
                 }
-                RoundKindsF?.Invoke(roundGates.Count(g => g.Key > 0), roundGates.Count(g => g.Key < 0));
+                RoundKindsF?.Invoke(roundGates.Count(g => g.Key > 0), roundGates.Count(g => g.Key < 0), (int)(queued - gates.Count - (popped - popped0)));
                 if (dirtyInnerWords.Count > 0)
                     clear_bits(innerBits, dirtyInnerWords);
                 if (roundGates.Count == 0) {
@@ -577,8 +578,8 @@ namespace gs
         // (tests) called by the narrow-passage guard, from several threads if MaxThreads is not 1: the dual edge, whether it is
         // stopped (false: the gate is carved), the point to insert (nothing is inserted while the gate is postponed)
         internal Action<Vector3d, Vector3d, bool, Vector3d> PassageTestF;
-        // (tests) the numbers of ordinary and postponed gates of each round: never both
-        internal Action<int, int> RoundKindsF;
+        // (tests) the numbers of ordinary and postponed gates of each round (never both), and of gates that left the queue without being popped (0)
+        internal Action<int, int, int> RoundKindsF;
 
         // RoundGate.Which / the `which` of insert_steiner: 1 and 2 are the paper's rules, 3 the pinch points, 4 the quality points
         const int RulePassage = 5;
@@ -601,8 +602,8 @@ namespace gs
         // open to the ball anyway. So it is postponed until no other gate is left (key -1 / Phi, below all others). What is still
         // a gate then is stopped: the point p of the offset surface at the first place m of the edge at most alpha from the input is
         // inserted. p is at most alpha - offset from m, and the ball around m through the facet is empty and larger
-        // than alpha: p lies at least offset inside it, so the facet is destroyed, and the separation min(offset, alpha - offset)
-        // and the termination (the paper's Lemma 2) hold. docs/design/ALPHA_WRAP_PAPER_NOTES.md section 9.
+        // than alpha: p lies at least min(offset, alpha - offset) inside it, so the ball is no longer empty, m leaves the dual edge, and the
+        // separation and with it the termination (the paper's Lemma 2) hold. docs/design/ALPHA_WRAP_PAPER_NOTES.md section 9.
         bool narrow_passage(int c, int i, Vector3d from, Vector3d to, out Vector3d p)
         {
             p = Vector3d.Zero;

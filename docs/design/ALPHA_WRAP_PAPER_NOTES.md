@@ -326,12 +326,15 @@ comes within α of the input and its inner end k_cn keeps α, the ball would com
 2. If it is still a gate when only postponed gates are left, the cell is not carved. With m the first point of the edge at a distance of at
    most α, the projection p of m onto I_δ is inserted.
 
+In the parallel rounds a postponed gate never shares a round with an ordinary one ([ALPHA_WRAP_ROUNDS.md](ALPHA_WRAP_ROUNDS.md) section 1).
+
 A gate whose inner end is within α is a dead end (the last step into every concave corner) and is carved as in the paper.
 
 - *Separation and termination.* The ball around m through the facet's vertices is empty and larger than α. With
   d = dist(m, I) <= α, p is |d − δ| from m. For d >= δ that is at most α − δ, so p lies more than δ inside the ball; for d < δ it
-  lies more than α − δ inside. The insertion radius is at least min(δ, α − δ), the facet is destroyed, and Lemma 2's packing
-  argument holds unchanged. A gate is postponed at most once per key. The rule is off where α <= 2δ.
+  lies more than α − δ inside. The insertion radius is at least min(δ, α − δ), and the ball around m is no longer
+  empty, so m leaves the dual edge (the inside cell is replaced, or the facet stays with a shorter edge). Lemma 2's packing argument holds
+  unchanged. A gate is postponed at most once per key. The rule is off where α <= 2δ.
 - *Enclosure.* Unchanged: R3 only inserts points, and a cell that touches the input is still never carved (R2).
 - *No leak.* A carved cell whose circumcenter keeps α was reached over a dual edge that keeps α, so from a cell whose
   circumcenter does too. By induction the wrap enters no space where the center keeps α except on a way that keeps α.
