@@ -267,6 +267,56 @@ namespace g3
             return true;
         }
 
+        // (CoverMesh) the centroid p of piece i, of triangle t, is in the closed coplanar triangle ui: whether a point next to p is in ui. The next point lies from p towards
+        // the piece's corner A and, much closer, towards B. The rays of the piece start on the same side of every plane through p (front_crossings), so the winding numbers
+        // in front of the piece and behind it are those of one place, although lines through p can be left out
+        [MethodImpl(JitHints.Optimize)]
+        bool on_left_out_edge(ExactMeshArrangement.OutputTriangle ot, ExactMeshArrangement.InputTriangle t, int ui, ref ExactMeshArrangement.CentroidQuery p)
+        {
+            Index3i c = arr.Triangles[ui].Corners;
+            int s = 0;
+            bool inside = true;
+            for (int k = 0; k < 3; ++k) {
+                int a = c[k], b = c[(k + 1) % 3];
+                if (arr.OrientCentroid(t, a, b, ref p) != 0)
+                    continue;
+                if (s == 0) s = arr.Orient(t, c[0], c[1], c[2]);
+                int side = arr.Orient(t, a, b, ot.A);
+                if (side == 0) side = arr.Orient(t, a, b, ot.B);
+                inside &= side * s > 0;
+            }
+            return inside;
+        }
+
+        // v (or v negated, for flip) scaled by a power of two so that its largest component has the given number of bits, rounded down; zero stays zero
+        static BigInteger[] with_bits(BigInteger x, BigInteger y, BigInteger z, bool flip, int bits)
+        {
+            long size = Math.Max(ExactPoint3.BitLength(x), Math.Max(ExactPoint3.BitLength(y), ExactPoint3.BitLength(z)));
+            int up = Math.Max(0, bits - (int)size), down = Math.Max(0, (int)size - bits);
+            var v = new BigInteger[] { (x << up) >> down, (y << up) >> down, (z << up) >> down };
+            for (int k = 0; k < 3 && flip; ++k)
+                v[k] = -v[k];
+            return v;
+        }
+
+        // (CoverMesh) a far point for the ray of piece i that starts in the same sector of the planes through the centroid p as the piece itself; random far points miss it
+        // where many of them meet at p (nine edges there: 4 % of them hit it) or where two are close to the piece (an acute angle). The direction is the one to the corner
+        // A, plus 2^-s of the one to B, plus 4^-s of the normal and of a random vector: the order in which A, B and the normal decide the side. s grows with the number k of
+        // these rays, so the direction gets into every sector wider than about 2^-200; the caller tests it exactly. Such a ray runs along the surface and meets many more
+        // triangles than a random one, so it is only for pieces that need it
+        ExactPoint3 far_point_beside_edges(int i, ExactMeshArrangement.InputTriangle src, ExactPoint3 p, BigInteger ext, FarRng rng, int k)
+        {
+            int s = 2 + k, bits = 2 * s + 64;
+            ExactMeshArrangement.OutputTriangle ot = arr.Output[i];
+            ExactPoint3 a = arr.Exact(ot.A), b = arr.Exact(ot.B);
+            BigInteger[] toA = with_bits(a.X * p.W - p.X * a.W, a.Y * p.W - p.Y * a.W, a.Z * p.W - p.Z * a.W, a.W.Sign * p.W.Sign < 0, bits);
+            BigInteger[] toB = with_bits(b.X * p.W - p.X * b.W, b.Y * p.W - p.Y * b.W, b.Z * p.W - p.Z * b.W, b.W.Sign * p.W.Sign < 0, bits);
+            BigInteger[] normal = with_bits(src.NX, src.NY, src.NZ, false, bits);
+            var r = new BigInteger[3];
+            for (int j = 0; j < 3; ++j)
+                r[j] = p[j] / p.W + (toA[j] + ((toB[j] + ((normal[j] + (new BigInteger((long)rng.Next(-1000, 1001)) << (bits - 12))) >> s)) >> s)) * ext;
+            return ExactPoint3.FromInteger(r[0], r[1], r[2]);
+        }
 
         /// <summary>
         /// Winding number of the mesh just in front of output piece i (on the side its source triangle's normal
@@ -297,6 +347,7 @@ namespace g3
             int source = i >= 0 ? arr.Output[i].Source : sourceTriangle;
             bool hasSrc = source >= 0;
             ExactMeshArrangement.InputTriangle src = hasSrc ? arr.Triangles[source] : default(ExactMeshArrangement.InputTriangle);
+            bool leftOut = i >= 0 && CoverMesh != null;       // (lines through the centroid can be missing: on_left_out_edge)
             List<int> tris = arr.MeshTriangles[mesh];
 
             BigInteger[] min, max;
@@ -316,6 +367,7 @@ namespace g3
             // grid coordinates of the point as doubles, for the filtered plane sides
             Vector3d g = center.Grid();
             double gx = g.x, gy = g.y, gz = g.z;
+            int besideRays = -1;        // (-1: no random ray has left on the wrong side of a plane through the centroid yet)
             for (int attempt = firstAttempt; attempt < firstAttempt + 200; ++attempt) {
                 ExactPoint3 Rp;
                 double rx, ry, rz;
@@ -332,7 +384,7 @@ namespace g3
                     rx = far.Grid[j].x; ry = far.Grid[j].y; rz = far.Grid[j].z;
                     rv = far.Input[j];
                 } else {
-                    Rp = far_point(min, max, ext, rng);
+                    Rp = besideRays >= 0 ? far_point_beside_edges(i, src, P, ext, rng, besideRays++) : far_point(min, max, ext, rng);
                     rx = ExactPoint3.ToDoubleNearest(Rp.X); ry = ExactPoint3.ToDoubleNearest(Rp.Y); rz = ExactPoint3.ToDoubleNearest(Rp.Z);
                     rv = Vector3d.Zero;
                 }
@@ -374,6 +426,21 @@ namespace g3
                         exactSides++;
                     }
                     // sp == 0: the point is in the plane but not in the triangle (it would be in the stack)
+                    if (sp == 0 && leftOut && arr.CanonicalPlane(4 * ti) != arr.CanonicalPlane(4 * source)) {
+                        // (or it is on U, in a line that was left out: the ray must leave to the side of the point next to p that stands for the piece, on_left_out_edge)
+                        ExactMeshArrangement.OutputTriangle ot = arr.Output[i];
+                        ExactPoint3 x = arr.Exact(ot.A);
+                        int side = ExactLimbSigns.PlaneSide(U.P.A, U.P.B, U.P.C, U.P.D, x.X, x.Y, x.Z, x.W);
+                        if (side == 0) {
+                            x = arr.Exact(ot.B);
+                            side = ExactLimbSigns.PlaneSide(U.P.A, U.P.B, U.P.C, U.P.D, x.X, x.Y, x.Z, x.W);
+                        }
+                        if (side != 0 && side != sr) {
+                            degenerate = true;
+                            besideRays = Math.Max(besideRays, 0);
+                        }
+                        exactSides++;
+                    }
                     if (sp == 0 || sp == sr) return;
                     // (the corners' exact points only when a filter fails: most are integer points with double
                     // coordinates, whose doubles the arrangement keeps)

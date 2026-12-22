@@ -142,7 +142,7 @@ public static class Stage2Runner
                 Guarded(() =>
                 {
                     double scale = SizeCorrection.MaxSizeMm / repaired.GetBounds().MaxDim;
-                    DMesh3 input200 = SizeCorrection.Scaled(input, scale), part200 = SizeCorrection.Scaled(repaired, scale);
+                    DMesh3 input200 = SizeCorrection.Scaled(input, scale), part200 = SizeCorrection.Clean(SizeCorrection.Scaled(repaired, scale));
                     ThinWallCorrection.Result? both = ThinWallCorrection.Try(input200, part200, PrintableCheck.Judge(input200, part200));
                     rec.PrintableScaledThickened = both == null ? null : both.Part != null;
                     rec.NotPrintableScaledThickenedReason = both?.Reason;
