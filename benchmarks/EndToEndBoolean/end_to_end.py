@@ -17,7 +17,7 @@ TOOL = os.environ.get("E2E_TOOL", os.path.join(HERE, "bin/Release/net10.0/EndToE
 SEED = 20261222
 POSES = [x for x in os.environ.get("E2E_POSES", "").split(",") if x] or ["random", "flush", "near"]
 OPS = ["Union", "Intersection", "Difference"]
-OURS = ["exact", "pipeline", "pipeline_repair", "repair", "repair_raw"]      # (repair_raw: with MeshRobustRepair.RawInputReference)
+OURS = ["exact", "pipeline", "pipeline_repair", "repair", "repair_raw", "repair_asread"]      # (repair_raw: with MeshRobustRepair.RawInputReference; repair_asread: with ResolveInputAsRead, only if E2E_PATHS names it)
 ORDER = OURS + ["pipeline_refusal", "repair_manifold", "manifold", "meshfix_manifold"]      # (pipeline_refusal: rows of PR #3268)
 ONLY = [x for x in os.environ.get("E2E_PATHS", "").split(",") if x]             # only these paths (empty: all)
 WRONG = 0.01          # a wrong solid: the points on the wrong side are more than this share of the solid the operation should give ...
@@ -230,7 +230,7 @@ def case(A, B, pose, q, t, timeout, fix):
         row["prepare"] = json.loads(p.stdout.strip().splitlines()[-1])
         if "read" in row["prepare"]: return row
         truth = Truth(read_off(os.path.join(work, "A.off")), read_off(os.path.join(work, "B.off"))); row["truth"] = truth.info
-        paths = {x: ours(work, x, timeout) for x in OURS if not ONLY or x in ONLY}
+        paths = {x: ours(work, x, timeout) for x in OURS if (x in ONLY if ONLY else x != "repair_asread")}
         if not ONLY: paths["manifold"] = manifold(work, "manifold", "%s.off", timeout)
         if fix and not ONLY: paths["meshfix_manifold"] = meshfix(work, fix, timeout)
         if ONLY: pass      # (E2E_PATHS=truth: no path at all, only what the files mean)

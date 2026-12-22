@@ -10,7 +10,7 @@ start from filtered clean models (`BooleanComparison`, `thingi-pairs`) or stop a
   `RealDataModulesThingi/scanned_sets.py`. Every mesh of a file is read, as `StandardMeshReader.ReadMergedMesh` does (#3266), so that older refs of the library can be measured too.
 - **Paths:** `exact` (`ExactMeshBoolean` on the file), `pipeline` (`SolidBooleanPipeline` defaults), `pipeline_repair` (the pipeline with
   `AutoRepairThenRobust` and `ByNesting`), `repair` (`MeshRobustRepair` of both, then `ExactMeshBoolean`: the way the guide recommends),
-  `repair_raw` (the same with `RawInputReference`); as black boxes
+  `repair_raw` (the same with `RawInputReference`), `repair_asread` (with `ResolveInputAsRead`; only if `E2E_PATHS` names it); as black boxes
   `manifold` (with its `merge()`), `meshfix_manifold` (MeshFix, then Manifold) and `repair_manifold` (our repair, then Manifold). `E2E_PATHS=repair,pipeline` runs only these, `E2E_POSES=random` only this pose.
 - **Judge:** libigl's fast winding number of `A.off` and `B.off` says at 20,000 random points what the two solids are (nonzero rule; a mesh of negative volume is reversed first). The library reads, scales and
   poses the files that the judge gets, so a part that the reader drops would be missing for the judge too; `end_to_end.py import` compares the reader with libigl's.
