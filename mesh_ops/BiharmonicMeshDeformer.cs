@@ -22,6 +22,10 @@ namespace g3
         const long DefaultAssemblyCeiling = 15_000_000;
         // Peak bytes per contribution measured on large grids (260 to 290), rounded up.
         const long EstimatedBytesPerContribution = 300;
+        // The factor's size depends on the topology, not only on the contributions: a strut lattice fills in several times more
+        // than a grid. A grid at the assembly ceiling has 108 million values; lattices that ran out of memory had 590 million.
+        const long DefaultScaledFactorCeiling = 150_000_000;
+        internal long ScaledFactorCeiling = DefaultScaledFactorCeiling;
         // For the tests: the value that counts as "default" and is the least and the greatest scaled assembly bound.
         internal long DefaultAssemblyFloor = DefaultMaxMatrixContributions;
         internal long ScaledAssemblyCeiling = DefaultAssemblyCeiling;
@@ -29,15 +33,15 @@ namespace g3
         public class Settings {
             /// <summary>Largest accepted stationarity residual of the free rows (see <see cref="ResultInfo.Residual"/>) and tolerance for the fast-path forward-error estimates (floored at 1e-14, or 1e-15 for residual escalation) and escalated solver checks.</summary>
             public double RelativeTolerance = 1e-8;
-            /// <summary>Upper bound on assembled triangular outer-product contributions, before duplicate entries are compressed; also derives the fill and Givens work limits of the escalated sparse-QR fallback. While the value is 10,000,000 (the default, also when set explicitly), the assembly bound is 64 per vertex of <see cref="Mesh"/> when that is more, up to 15,000,000; any other value bounds assembly exactly. The sparse-QR limits always derive from this value alone. Peak memory is roughly 300 bytes per contribution on regular meshes (see <see cref="ResultInfo.EstimatedMemoryBytes"/>).</summary>
+            /// <summary>Upper bound on assembled triangular outer-product contributions, before duplicate entries are compressed; also derives the fill and Givens work limits of the escalated sparse-QR fallback. While the value is 10,000,000 (the default, also when set explicitly), the assembly bound is 64 per vertex of <see cref="Mesh"/> when that is more, up to 15,000,000; any other value bounds assembly exactly. The sparse-QR limits always derive from this value alone. An input admitted only by this growth is also refused when its Cholesky factor would exceed 150,000,000 values. Peak memory is roughly 300 bytes per contribution on grid-like surfaces and up to 900 on surfaces with many handles.</summary>
             public long MaxMatrixContributions = DefaultMaxMatrixContributions;
         }
 
         public class ResultInfo {
             public Status Status;
-            /// <summary>When the assembly bound refused the input (<see cref="Status.ResourceLimit"/>): the value of <see cref="Settings.MaxMatrixContributions"/> that admits it; 0 otherwise.</summary>
+            /// <summary>When a size bound refused the input before solving (<see cref="Status.ResourceLimit"/>): the value of <see cref="Settings.MaxMatrixContributions"/> that lifts it (the solve can still fail later); 0 otherwise.</summary>
             public long RequiredMatrixContributions;
-            /// <summary>When the assembly bound refused the input: a rough estimate of the peak memory in bytes that solving it would need; 0 otherwise. Irregular meshes can need more.</summary>
+            /// <summary>When a size bound refused the input before solving: a rough estimate of the peak memory in bytes that solving it would need; 0 otherwise. For a refusal during assembly the estimate assumes a grid-like surface and can be 3 times too low for surfaces with many handles.</summary>
             public long EstimatedMemoryBytes;
             /// <summary>The deformed copy of the input mesh; null unless <see cref="Status"/> is Success.</summary>
             public DMesh3 Mesh;
@@ -2236,7 +2240,15 @@ namespace g3
                 for (int c = 0; c < activeComponents.Count; ++c)
                     if (motionScale[activeComponents[c].Root] > 0) { anyMoving = true; break; }
 
+                // an input admitted only by the scaled assembly bound also has its factor bounded
+                if (contributions > Options.MaxMatrixContributions) chol.MaxFactorValues = ScaledFactorCeiling;
                 bool cholFactorized = !qOverflow && chol.Factorize();
+                if (chol.FactorTooLarge) {
+                    result.Status = Status.ResourceLimit;
+                    result.RequiredMatrixContributions = contributions;
+                    result.EstimatedMemoryBytes = Math.Max(contributions * EstimatedBytesPerContribution, chol.FactorValueCount * 32);
+                    return result;
+                }
                 bool fastSolutionFinite = true;
                 double[] solOnes = null;
                 bool needEscalate = !cholFactorized;

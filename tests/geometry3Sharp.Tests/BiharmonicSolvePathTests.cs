@@ -1302,6 +1302,30 @@ namespace geometry3Sharp.Tests
             var result = d.Compute(handles);
             Assert.Equal(BiharmonicMeshDeformer.Status.ResourceLimit, result.Status);
             Assert.Equal(0, result.RequiredMatrixContributions);      // (assembly passed: the QR limit refused)
+            // the fill limit (2 * cap) refuses here, before the work limit is reached
+            Assert.True(d.LastQrWork <= BiharmonicMeshDeformer.QrWorkPerContribution * cap);
+        }
+
+        [Fact]
+        public void SparseQR_WorkLimit_DoesNotGrowWithTheAssemblyBound()
+        {
+            DMesh3 mesh = BuildInteriorSliverMesh(60, 24, 1e-8);
+            var handles = new Dictionary<int, Vector3d>();
+            for (int i = 0; i <= 60; ++i) {
+                int v0 = Vid(24, i, 0), vN = Vid(24, i, 24);
+                handles[v0] = mesh.GetVertex(v0);
+                handles[vN] = mesh.GetVertex(vN) + new Vector3d(1.0, 2.0, 3.0);
+            }
+            var reference = new BiharmonicMeshDeformer(mesh);
+            Assert.Equal(BiharmonicMeshDeformer.Status.Success, reference.Compute(handles).Status);
+            Assert.Equal(BiharmonicMeshDeformer.SolvePath.EscalatedSparseQR, reference.LastSolvePath);
+            // half the work the solve needs: the work limit refuses while the fill is still far below 2 * cap
+            long cap = reference.LastQrWork / (2 * BiharmonicMeshDeformer.QrWorkPerContribution);
+            var d = new BiharmonicMeshDeformer(mesh) { DefaultAssemblyFloor = cap };
+            d.Options.MaxMatrixContributions = cap;
+            Assert.Equal(BiharmonicMeshDeformer.Status.ResourceLimit, d.Compute(handles).Status);
+            long limit = BiharmonicMeshDeformer.QrWorkPerContribution * cap;
+            Assert.InRange(d.LastQrWork, limit + 1, limit + limit / 8);
         }
 
         [Fact]
