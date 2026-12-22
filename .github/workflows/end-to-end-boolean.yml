@@ -115,9 +115,21 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
+      - uses: actions/checkout@v4      # (run branch: the same library without PR 3303, for the paths *_old)
+        with:
+          ref: c24751d3135433e6e0f515ba99171ca2be0648c7
+          path: old
+          persist-credentials: false
+      - name: The other build outside of this checkout
+        run: mv old "$RUNNER_TEMP/old"
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
+      - name: Build of the other library
+        run: |
+          dotnet build "$RUNNER_TEMP/old/benchmarks/EndToEndBoolean/EndToEndBoolean.csproj" -c Release
+          git -C "$RUNNER_TEMP/old" rev-parse HEAD
+          echo "E2E_TOOL_OLD=$RUNNER_TEMP/old/benchmarks/EndToEndBoolean/bin/Release/net10.0/EndToEndBoolean.dll" >> "$GITHUB_ENV"
       - name: Build
         run: |
           dotnet build benchmarks/EndToEndBoolean/EndToEndBoolean.csproj -c Release
