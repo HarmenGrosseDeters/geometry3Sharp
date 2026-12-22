@@ -12,7 +12,8 @@ namespace g3
     /// https://github.com/3MFConsortium/spec_core
     /// 
     /// Each build item becomes one mesh (with the object name as "name" metadata, if the builder supports it).
-    /// Components and item/component transforms are applied to the vertices, and objects in other model
+    /// Components and item/component transforms are applied to the vertices (where the combined transform mirrors, the triangles
+    /// are turned, so that the volume keeps its sign), and objects in other model
     /// parts (production extension "path" attribute) are followed. Vertices are converted to millimeters unless
     /// ConvertToMillimeters is false. Invalid triangles are skipped with a warning.
     /// Materials, colors and extensions (beam lattices, slices, ...) are ignored. ReadOptions are ignored.
@@ -84,6 +85,16 @@ namespace g3
             public Vector3d Apply(Vector3d v)
             {
                 return R * v + T;
+            }
+
+            // negative determinant; each row is divided by its own largest entry (a positive factor, the sign is kept), so that a tiny,
+            // huge or strongly anisotropic scale does not under- or overflow
+            public bool IsMirroring()
+            {
+                double a = R.Row0.MaxAbs, b = R.Row1.MaxAbs, c = R.Row2.MaxAbs;
+                if (!(a > 0 && b > 0 && c > 0))
+                    return false;
+                return (R.Row0 / a).Dot((R.Row1 / b).Cross(R.Row2 / c)) < 0;
             }
 
             // this applied first, then other
@@ -334,13 +345,15 @@ namespace g3
                         return ReadOptions.NonFinitePosition(p.x, p.y, p.z);
                     map[i] = builder.AppendVertex(new NewVertexInfo(p));
                 }
+                // a mirroring transform must not change the sign of the volume (3MF core specification, 3.3), so it turns the triangles
+                bool bFlip = transform.IsMirroring();
                 int nInvalid = 0;
                 foreach (Index3i t in mesh.Triangles) {
                     if (t.a < 0 || t.b < 0 || t.c < 0 || t.a >= map.Length || t.b >= map.Length || t.c >= map.Length || t.a == t.b || t.b == t.c || t.a == t.c) {
                         nInvalid++;
                         continue;
                     }
-                    builder.AppendTriangle(map[t.a], map[t.b], map[t.c]);
+                    builder.AppendTriangle(map[t.a], map[bFlip ? t.c : t.b], map[bFlip ? t.b : t.c]);
                 }
                 if (nInvalid > 0)
                     emit_warning(string.Format("skipped {0} invalid 3MF triangles", nInvalid));
