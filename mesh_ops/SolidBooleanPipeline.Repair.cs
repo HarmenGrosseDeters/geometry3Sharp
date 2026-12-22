@@ -90,6 +90,7 @@ namespace gs
                 auto.Apply();
             if (SkipAutoRepairForTests == false && ExactMeshBoolean.IsWindingClosed(auto.Mesh) && auto.Mesh.TriangleCount > 0) {
                 repaired = auto.Mesh;
+                TurnCavitiesBack(input, repaired);
                 return new SolidBooleanInputRepair { Index = i, Method = "MeshAutoRepair", TrianglesBefore = input.TriangleCount, TrianglesAfter = repaired.TriangleCount, Milliseconds = clock.ElapsedMilliseconds };
             }
             if (InputRepair != InputRepairModes.AutoRepairThenRobust)
@@ -109,6 +110,70 @@ namespace gs
                 return new SolidBooleanInputRepair { Index = i, Method = "MeshRobustRepair", TrianglesBefore = input.TriangleCount, TrianglesAfter = repaired.TriangleCount, Milliseconds = clock.ElapsedMilliseconds, ResultReason = robust.ResultReason };
             }
             return null;
+        }
+
+        /// <summary>
+        /// MeshAutoRepair orients every component outward, so the wall of a hollow space becomes a second solid inside the first and the space is filled (nonzero rule). This turns those
+        /// components back that run against the outermost component around them in the input as given. Which way a component runs there is taken from its triangles that the repair kept, by position
+        /// and area; one without such triangles stays as it is. Returns the number of components turned
+        /// </summary>
+        internal static int TurnCavitiesBack(DMesh3 given, DMesh3 repaired)
+        {
+            var parts = new MeshConnectedComponents(repaired);
+            parts.FindConnectedT();
+            if (parts.Count < 2)
+                return 0;
+            var kept = new Dictionary<(Vector3d, Vector3d, Vector3d), int>();
+            foreach (int t in given.TriangleIndices()) {
+                Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+                given.GetTriVertices(t, ref a, ref b, ref c);
+                kept.TryGetValue(FromTheLeast(a, b, c), out int n);
+                kept[FromTheLeast(a, b, c)] = n + 1;
+            }
+            int count = parts.Count;
+            var way = new double[count];
+            var box = new AxisAlignedBox3d[count];
+            for (int k = 0; k < count; ++k) {
+                box[k] = AxisAlignedBox3d.Empty;
+                foreach (int t in parts[k].Indices) {
+                    Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+                    repaired.GetTriVertices(t, ref a, ref b, ref c);
+                    box[k].Contain(a);
+                    box[k].Contain(b);
+                    box[k].Contain(c);
+                    kept.TryGetValue(FromTheLeast(a, b, c), out int same);
+                    kept.TryGetValue(FromTheLeast(a, c, b), out int turned);
+                    way[k] += Math.Sign(same - turned) * repaired.GetTriArea(t);
+                }
+            }
+            if (Array.TrueForAll(way, w => w >= 0) || Array.TrueForAll(way, w => w <= 0))
+                return 0;
+            var trees = new DMeshAABBTree3[count];
+            var turn = new List<int>();
+            for (int k = 0; k < count; ++k) {
+                int outer = -1;
+                for (int j = 0; j < count && way[k] != 0; ++j) {
+                    if (j == k || way[j] == 0 || !box[j].Contains(box[k]) || outer >= 0 && box[j].Volume <= box[outer].Volume)
+                        continue;
+                    if (trees[j] == null)
+                        trees[j] = new DMeshAABBTree3(new DSubmesh3(repaired, parts[j].Indices).SubMesh, true);
+                    if (Math.Abs(trees[j].WindingNumber(repaired.GetTriCentroid(parts[k].Indices[0]))) >= 0.5)
+                        outer = j;
+                }
+                if (outer >= 0 && way[k] > 0 != way[outer] > 0)
+                    turn.Add(k);
+            }
+            foreach (int k in turn)
+                foreach (int t in parts[k].Indices)
+                    repaired.ReverseTriOrientation(t);
+            return turn.Count;
+        }
+
+        // the corners of a triangle in their cyclic order, the least first
+        static (Vector3d, Vector3d, Vector3d) FromTheLeast(Vector3d a, Vector3d b, Vector3d c)
+        {
+            Func<Vector3d, Vector3d, bool> less = (p, q) => p.x != q.x ? p.x < q.x : p.y != q.y ? p.y < q.y : p.z < q.z;
+            return less(b, a) && !less(c, b) ? (b, c, a) : less(c, a) && less(c, b) ? (c, a, b) : (a, b, c);
         }
 
         // why MeshRobustRepair or MeshMiteredOffset was refused by the last repair(), else null
