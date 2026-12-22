@@ -150,7 +150,7 @@ def pct(a, q):
 METRICS = {
     "geodesic": [r"heat_vs_poly_rel_p50", r"heat_vs_poly_rel_p99", r"heat_vs_poly_rel_max", r"heat_vs_poly_outside_band", r"poly_symmetry_rel", r"poly_ms", r"heat_ms"],
     "arap": [r"arap_rigid_err_over_diag", r"arap_rigid_energy", r"translation_err_over_diag", r"bend_flipped_share", r"bend_energy", r"bend_iterations", r"ms_arap_full"],
-    "biharmonic": 1000000[r"translation_err_over_diag", r"bend_flipped_share", r"bend_max_move_over_handle", r"ms_biharmonic"],
+    "biharmonic": [r"translation_err_over_diag", r"bend_flipped_share", r"bend_max_move_over_handle", r"ms_biharmonic"],
     "holefill": [r"h\d+_[a-z]+_patch_to_orig", r"h\d+_[a-z]+_orig_to_patch", r"h\d+_[a-z]+_area_ratio", r"h\d+_[a-z]+_ms"],
     "tpms": [r"\w+_realized_over_target", r"\w+_outside_worst_cubes", r"\w+_ms"],
     "remesh": [r"(t[23]_)?(guard|noguard|guarded)_hausdorff_over_target", r"(t[23]_)?(guard|noguard|guarded)_ms2?", r"(t[23]_)?(guard|noguard|guarded)_tris"],
