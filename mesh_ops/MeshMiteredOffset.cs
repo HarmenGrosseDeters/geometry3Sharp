@@ -23,7 +23,7 @@ namespace gs
     ///     (exact difference of the input minus inward face prisms, reflex edge miter wedges, and reflex corner polyhedra).
     ///   - <see cref="OffsetModes.DoubleSided"/>: symmetric thickening of an open CAD sheet, shell, or arbitrary triangle
     ///     soup by +/-Distance (total wall thickness 2 * Distance) into a closed, 2-manifold solid with crisp planar faces
-    ///     and sharp mitered convex and concave creases.
+    ///     and sharp mitered convex and concave creases. For a closed solid without overlapping parts it is the outward offset minus the inward one (#3278).
     ///
     /// Input vertices are welded by exact position so unwelded soups (e.g. STL) are handled identically to welded meshes.
     /// Closed inputs with overlapping or nested same-orientation shells (winding &gt;= 2) are resolved once via exact
@@ -969,6 +969,15 @@ namespace gs
             for (int i = 0; i < nt; ++i)
                 append_triangle_preserve_all(workMesh, workVerts, tris[i]);
 
+            // (#3278) The thickening does not depend on which side is called outward: an inside-out solid is turned over, so that it counts as a solid below
+            if (Mode == OffsetModes.DoubleSided && anchored_signed_volume(workVerts, tris) < 0 && ExactMeshBoolean.IsWindingClosed(workMesh)) {
+                for (int i = 0; i < nt; ++i) {
+                    tris[i] = new Index3i(tris[i].a, tris[i].c, tris[i].b);
+                    faceNormal[i] = -faceNormal[i];
+                }
+                workMesh.ReverseOrientation(false);
+            }
+
             if (Mode == OffsetModes.Outward || Mode == OffsetModes.Inward) {
                 if (!ExactMeshBoolean.IsWindingClosed(workMesh)) {
                     fail(OffsetStatus.NotClosed, "Outward and Inward modes require a mesh closed in the winding sense");
@@ -1182,6 +1191,13 @@ namespace gs
 
             // 1. Per-triangle offset prisms (or shared-wall bisector-cap cells for core faces)
             //    with canonical per-edge diagonals so shared walls cancel bit-for-bit.
+            // (#3278) DoubleSided of a clean closed solid: each side keeps its own polyhedra, so that a corner tip that runs through the surface does not stand out on the other side (see the
+            // boolean below). Everything else (open sheets, soup, overlapping shells) has no two sides and goes into one mesh
+            bool twoSided = Mode == OffsetModes.DoubleSided && !hasOpenOrOddEdge && is_clean_solid(workMesh);
+            if (is_cancelled()) { fail(OffsetStatus.Cancelled, "cancelled"); return false; }
+            DMesh3 combinedNeg = twoSided ? new DMesh3() : combined;
+            List<byte> combinedNegKinds = twoSided && trackProv ? new List<byte>() : combinedKinds;
+
             for (int t = 0; t < nt; ++t) {
                 if (is_cancelled()) { fail(OffsetStatus.Cancelled, "cancelled"); return false; }
                 if (!faceValid[t]) continue;
@@ -1196,7 +1212,7 @@ namespace gs
                         polyCount++;
                     }
                     if (doNeg) {
-                        if (!emit_core_bisector_face_cell(combined, t, f, workVerts, faceNormal[t],
+                        if (!emit_core_bisector_face_cell(combinedNeg, t, f, workVerts, faceNormal[t],
                             bisectorCaps.NegCaps, dWork, isPos: false, ref nonPositivePolyhedron)) {
                             fail(OffsetStatus.Failed, "failed to emit inward bisector offset cell for a valid face");
                             return false;
@@ -1229,7 +1245,7 @@ namespace gs
                     if (certifiedOctree != null && try_drop_positive_prism_by_octree(certifiedOctree, aB, bB, cB, a, b, c, f.a, f.b, f.c, faceNormal[t])) {
                         OctreeDroppedPrisms++;
                     } else {
-                        if (!append_prism(combined, aB, bB, cB, a, b, c, f.a, f.b, f.c, ref nonPositivePolyhedron)) {
+                        if (!append_prism(combinedNeg, aB, bB, cB, a, b, c, f.a, f.b, f.c, ref nonPositivePolyhedron)) {
                             fail(OffsetStatus.Failed, "failed to emit inward offset prism for a valid face");
                             return false;
                         }
@@ -1240,6 +1256,7 @@ namespace gs
             if (trackProv) {
                 prismPolyCount = polyCount;
                 fill_kinds_to(combinedKinds, combined.MaxTriangleID, (byte)OffsetPrimitiveKind.Prism);
+                fill_kinds_to(combinedNegKinds, combinedNeg.MaxTriangleID, (byte)OffsetPrimitiveKind.Prism);
             }
 
             var vertPosConvexEdges = doPos ? new List<ConvexEdgeInfo>[nv] : null;
@@ -1285,7 +1302,8 @@ namespace gs
                     if (orient == 0) {
                         // Exact 180-degree razor fold (opposing coplanar faces sharing a crease edge).
                         if (faceNormal[e0.tri].Dot(faceNormal[e1.tri]) < -0.5) {
-                            if (doPos && doNeg) {
+                            // (one wedge fills the fold for both sides, unless each side keeps its own polyhedra (#3278))
+                            if (doPos && doNeg && !twoSided) {
                                 vertNegHasReflex[e0.u] = true;
                                 vertNegHasReflex[e0.v] = true;
                             }
@@ -1294,7 +1312,8 @@ namespace gs
                                 out var bevelPos, out var profPos, out bool clippedPos, ref nonPositivePolyhedron, patchId, pplanes, endsA = new WedgeEnds(), book: wedgeBook)) {
                                 polyCount++;
                                 record_vertex_convex_edge(vertPosConvexEdges, e0.u, e0.v, e0.tri, e1.tri, bevelPos, partnerNormal: null, profPos, clippedPos, endsA);
-                            } else if (!doPos && doNeg && emit_edge_wedge(combined, pb, pa, e0.v, e0.u, pc0, -faceNormal[e0.tri], -faceNormal[e1.tri],
+                            }
+                            if (doNeg && (!doPos || twoSided) && emit_edge_wedge(combinedNeg, pb, pa, e0.v, e0.u, pc0, -faceNormal[e0.tri], -faceNormal[e1.tri],
                                 dWork, MiterLimit, isNegSide: true, e0.tri, e1.tri, vertUmbrellas, vertTriToUmb, faceNormal,
                                 out var bevelNeg, out var profNeg, out bool clippedNeg, ref nonPositivePolyhedron, patchId, pplanes, endsB = new WedgeEnds(), book: wedgeBook)) {
                                 polyCount++;
@@ -1321,7 +1340,7 @@ namespace gs
                     } else {
                         if (doPos) { vertPosHasReflex[e0.u] = true; vertPosHasReflex[e0.v] = true; }
                         bool droppedWedge = false;
-                        if (doNeg && emit_edge_wedge(combined, pb, pa, e0.v, e0.u, pc0, -faceNormal[e0.tri], -faceNormal[e1.tri],
+                        if (doNeg && emit_edge_wedge(combinedNeg, pb, pa, e0.v, e0.u, pc0, -faceNormal[e0.tri], -faceNormal[e1.tri],
                             dWork, MiterLimit, isNegSide: true, e0.tri, e1.tri, vertUmbrellas, vertTriToUmb, faceNormal,
                             out var bevelPlane, out var profileWorkOffsets, out bool wasEndpointClipped, ref nonPositivePolyhedron, patchId, pplanes, endsC = new WedgeEnds(), book: wedgeBook,
                             dropOctree: certifiedOctree, droppedByOctree: out droppedWedge)) {
@@ -1362,7 +1381,7 @@ namespace gs
                                 partnerNormal: (faceNormal[s.triA], faceNormal[s.triB]));
                         }
                     } else if (!s.isExterior && doNeg) {
-                        if (emit_edge_wedge(combined, workVerts[s.vRef], workVerts[s.uRef], s.vRef, s.uRef, workVerts[s.oppA],
+                        if (emit_edge_wedge(combinedNeg, workVerts[s.vRef], workVerts[s.uRef], s.vRef, s.uRef, workVerts[s.oppA],
                             -faceNormal[s.triA], -faceNormal[s.triB], dWork, MiterLimit, isNegSide: true, s.triA, s.triB,
                             vertUmbrellas, vertTriToUmb, faceNormal, out var bevelPlane, ref nonPositivePolyhedron, patchId, pplanes, book: wedgeBook)) {
                             polyCount++;
@@ -1379,6 +1398,7 @@ namespace gs
             if (trackProv) {
                 wedgePolyCount = polyCount - prismPolyCount;
                 fill_kinds_to(combinedKinds, combined.MaxTriangleID, (byte)OffsetPrimitiveKind.Wedge);
+                fill_kinds_to(combinedNegKinds, combinedNeg.MaxTriangleID, (byte)OffsetPrimitiveKind.Wedge);
             }
 
             bool[] vertOnNonPlanarPatch = (ConvexC1CornersEnabled && bisectorCaps == null)
@@ -1425,7 +1445,7 @@ namespace gs
                             }
                         } else if (emit_vertex_corner_clipped(combined, v, umb, umbSet, workVerts, tris, faceNormal, patchId, +1.0,
                             posExtraPlanes, bndAtV, dWork, MiterLimit, ref nonPositivePolyhedron, combinedKinds, pplanes,
-                            certifiedOctree, out droppedCorner, edgeInc, ref cutBackCorners, shell: Mode == OffsetModes.DoubleSided)) {
+                            certifiedOctree, out droppedCorner, edgeInc, ref cutBackCorners, shell: Mode == OffsetModes.DoubleSided && !twoSided, openSheet: hasOpenOrOddEdge)) {
                             if (droppedCorner) {
                                 OctreeDroppedCorners++;
                             } else {
@@ -1438,11 +1458,11 @@ namespace gs
                             thinRimCornerLost = true;
                     }
                     if (doNeg && collect_umbrella_convex_edges(vertNegConvexEdges[v], umbSet, out var negExtraPlanes) >= 2) {
-                        int preTri = combined.MaxTriangleID;
+                        int preTri = combinedNeg.MaxTriangleID;
                         bool droppedCorner = false;
                         bool c1Ok = c1VertEligible && !vertNegHasReflex[v]
-                            && try_emit_c1_convex_corner(combined, v, umb, umbSet, workVerts, tris, faceNormal, patchId,
-                                edgeInc, -1.0, vertNegConvexEdges[v], negExtraPlanes, dWork, MiterLimit, combinedKinds, pplanes,
+                            && try_emit_c1_convex_corner(combinedNeg, v, umb, umbSet, workVerts, tris, faceNormal, patchId,
+                                edgeInc, -1.0, vertNegConvexEdges[v], negExtraPlanes, dWork, MiterLimit, combinedNegKinds, pplanes,
                                 certifiedOctree, out droppedCorner);
                         if (c1Ok) {
                             if (droppedCorner) {
@@ -1450,18 +1470,18 @@ namespace gs
                             } else {
                                 ConvexC1CornerCount++;
                                 polyCount++;
-                                if (trackProv) cornerTriCounts.Add(combined.MaxTriangleID - preTri);
+                                if (trackProv) cornerTriCounts.Add(combinedNeg.MaxTriangleID - preTri);
                             }
-                        } else if (emit_vertex_corner_clipped(combined, v, umb, umbSet, workVerts, tris, faceNormal, patchId, -1.0,
-                            negExtraPlanes, bndAtV, dWork, MiterLimit, ref nonPositivePolyhedron, combinedKinds, pplanes,
-                            certifiedOctree, out droppedCorner, edgeInc, ref cutBackCorners, shell: Mode == OffsetModes.DoubleSided)) {
+                        } else if (emit_vertex_corner_clipped(combinedNeg, v, umb, umbSet, workVerts, tris, faceNormal, patchId, -1.0,
+                            negExtraPlanes, bndAtV, dWork, MiterLimit, ref nonPositivePolyhedron, combinedNegKinds, pplanes,
+                            certifiedOctree, out droppedCorner, edgeInc, ref cutBackCorners, shell: Mode == OffsetModes.DoubleSided && !twoSided, openSheet: hasOpenOrOddEdge)) {
                             if (droppedCorner) {
                                 OctreeDroppedCorners++;
                             } else {
                                 if (c1VertEligible && !vertNegHasReflex[v])
                                     ConvexC1FallbackCount++;
                                 polyCount++;
-                                if (trackProv) cornerTriCounts.Add(combined.MaxTriangleID - preTri);
+                                if (trackProv) cornerTriCounts.Add(combinedNeg.MaxTriangleID - preTri);
                             }
                         } else if (thin_rim_corner_lost(vertNegConvexEdges[v], v, umbSet, workVerts, faceNormal, patchFaces))
                             thinRimCornerLost = true;
@@ -1472,6 +1492,7 @@ namespace gs
             if (trackProv) {
                 cornerPolyCount = polyCount - prismPolyCount - wedgePolyCount;
                 fill_kinds_to(combinedKinds, combined.MaxTriangleID, (byte)OffsetPrimitiveKind.CornerOuter);
+                fill_kinds_to(combinedNegKinds, combinedNeg.MaxTriangleID, (byte)OffsetPrimitiveKind.CornerOuter);
             }
             if (certifiedOctree != null && (OctreeDroppedPrisms > 0 || OctreeDroppedWedges > 0 || OctreeDroppedCorners > 0)) {
                 if (thinRimCornerLost) {
@@ -1508,6 +1529,8 @@ namespace gs
             AxisAlignedBox3d boolBounds = combined.CachedBounds;
             if (Mode != OffsetModes.DoubleSided)
                 boolBounds.Contain(workMesh.CachedBounds);
+            if (twoSided)
+                boolBounds.Contain(combinedNeg.CachedBounds);
             double diagWork = safe_diag(boolBounds);
             double roundingMaxDisp = Math.Min(1e-5, 0.05 * dWork / Math.Max(1.0, diagWork));
             // relative to the input's diagonal (not the boolean's, which includes the offset polyhedra), so that "d >= 1e-4 of the diagonal keeps
@@ -1647,6 +1670,27 @@ namespace gs
                     RoundingDegenerateArea = roundingDegArea,
                     AllowOpenMeshes = false,
                     CountInsideOutCells = true,
+                    MaxPieces = MaxPieces,
+                    CellGraphMinMeshes = CellGraphMinMeshes,
+                    CellGraphMinPatches = CellGraphMinPatches,
+                    Cancellation = Cancellation
+                });
+            } else if (twoSided) {
+                // (#3278) the shell is Outward minus Inward: X = M + (polyhedra outside) has winding >= 1 in the outward offset, Y = M - (polyhedra inside) has winding >= 1 in
+                // the inward one (M is 0 or 1, the polyhedra are >= 0). In a plain union the part of a corner that lies on the other side of M would stay
+                List<byte> xKinds = trackProv ? new List<byte>() : null, yKinds = trackProv ? new List<byte>() : null;
+                combinedNeg.ReverseOrientation(false);
+                DMesh3 outer = CancelExactOppositeTriangles(workMesh, combined, out cancelledPairs, workMeshKinds, combinedKindsArr, xKinds);
+                DMesh3 inner = CancelExactOppositeTriangles(workMesh, combinedNeg, out int cancelledInner, workMeshKinds, trackProv ? combinedNegKinds.ToArray() : null, yKinds);
+                cancelledPairs += cancelledInner;
+                if (trackProv) { provMesh0Kinds = xKinds.ToArray(); provMesh1Kinds = yKinds.ToArray(); }
+                booleanOp = track_boolean(new ExactMeshBoolean(outer, inner, ExactMeshBoolean.Operations.Difference) {
+                    SafeRounding = SafeRounding,
+                    StrictRounding = SafeRounding,
+                    AcceptThinRemovedThickness = accept_thin_bound(dWork),
+                    RoundingMaxDisplacement = roundingMaxDisp, RoundingRetryOrders = RepairRetryOrders, RoundingConflictSearch = conflictRun,
+                    RoundingDegenerateArea = roundingDegArea,
+                    AllowOpenMeshes = false,
                     MaxPieces = MaxPieces,
                     CellGraphMinMeshes = CellGraphMinMeshes,
                     CellGraphMinPatches = CellGraphMinPatches,
@@ -4223,7 +4267,7 @@ namespace gs
             Vector3d[] workVerts, List<Index3i> tris, Vector3d[] faceNormals, int[] patchId, double side,
             List<(Vector3d n, double rhs)> extraPlanes, List<(int tri, int otherVert, int oppVert)> bndAtV,
             double d, double miterLimit, ref bool nonPositivePolyhedron, List<byte> outTriKinds, PatchPlanes pp,
-            CertifiedOctree dropOctree, out bool droppedByOctree, Dictionary<long, List<HalfEdgeInc>> edgeInc, ref int cutBackCorners, bool shell = false)
+            CertifiedOctree dropOctree, out bool droppedByOctree, Dictionary<long, List<HalfEdgeInc>> edgeInc, ref int cutBackCorners, bool shell = false, bool openSheet = false)
         {
             droppedByOctree = false;
             // 1. Collect deduplicated face normals and extra bevel/partner planes for this umbrella.
@@ -4524,6 +4568,14 @@ namespace gs
                     used = poly.CollectUsedVertexIndices();
                 }
                 cutBackCorners++;
+            } else if (shell && openSheet && hasBackStop && natural_miter(normals) < miterLimit) {
+                // (#3278) DoubleSided of an open sheet: the same long flat tip that ends before it reaches the box. No solid absorbs it, so it ends at the natural miter here too. Not above
+                // MiterLimit: the corners of a bevel cap rightly lie a little beyond the limit
+                if (!cut_tips(poly, natural_miter(normals), clip_corner, clipEps, outerKind))
+                    return false;
+                used = poly.CollectUsedVertexIndices();
+                if (used.Count < 4)
+                    return false;
             }
 
             // 6. Final symmetric bevel clamp for corners that did not already receive a bevel cap in Step 3:
@@ -4682,6 +4734,25 @@ namespace gs
                     return false;
             }
             return true;
+        }
+
+        /// <summary> (#3278) true if the closed mesh is a solid with winding number 0 or 1 everywhere: no overlapping, nested or inside-out shell </summary>
+        bool is_clean_solid(DMesh3 mesh)
+        {
+            var check = new ExactMeshBoolean(mesh, new DMesh3(), ExactMeshBoolean.Operations.Union) {
+                SafeRounding = false,
+                AllowOpenMeshes = false,
+                CountInsideOutCells = true,
+                RetainClassification = true,
+                SkipMeshOutput = true,
+                MaxPieces = MaxPieces,
+                CellGraphMinMeshes = CellGraphMinMeshes,
+                CellGraphMinPatches = CellGraphMinPatches,
+                Cancellation = Cancellation
+            };
+            return check.Compute()
+                && !(check.InsideOutCellsOfInput != null && check.InsideOutCellsOfInput[0] > 0) && check.InsideOutUndecided == 0
+                && !(check.WindingOutsideZeroOneOfInput != null && check.WindingOutsideZeroOneOfInput[0]);
         }
 
         static double max_reach(ConvexPolyhedron poly, List<int> used)
