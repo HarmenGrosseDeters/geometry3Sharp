@@ -103,7 +103,8 @@ namespace geometry3Sharp.Tests
                 b.AppendTriangle(0, 2, 3);
             }
             var covers = new DMesh3();
-            foreach (Vector3d c in kind.EndsWith("far") ? new[] { new Vector3d(20, 20, 20) } : new[] { new Vector3d(4, 2.7, 1.6), new Vector3d(2.7, 4, 1.4), new Vector3d(4, 4, 3.1) })
+            foreach (Vector3d c in kind.EndsWith("far") ? new[] { new Vector3d(20, 20, 20) } : kind == "sheet" ? new[] { new Vector3d(5, 3.2, 2.2), new Vector3d(1.5, 3, 2.2) }
+                : new[] { new Vector3d(4, 2.7, 1.6), new Vector3d(4, 1.5, 2.8), new Vector3d(1.5, 4, 2.8) })
                 MeshEditor.Append(covers, ClosedBox(c, new Vector3d(0.6, 0.7, 0.8)));
             foreach (Ops op in kind == "sheet" ? new[] { Ops.Difference } : new[] { Ops.Union, Ops.Difference, Ops.Intersection }) {
                 ExactMeshBoolean all = NewOp(a, b, op), covered = NewOp(a, b, op);
