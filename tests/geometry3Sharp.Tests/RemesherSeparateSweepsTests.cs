@@ -199,7 +199,7 @@ namespace geometry3Sharp.Tests
             int calls = 0;
             r.Progress = new ProgressCancel(() => ++calls > 50);
             r.BasicRemeshPass();
-            Assert.Equal(51, calls);            // (no further sweep after the cancel)
+            Assert.Equal(51, calls);
             Assert.True(m.CheckValidity(eFailMode: FailMode.ReturnOnly));
             r.Progress = null;
             r.SeparateSweeps = false;
@@ -210,6 +210,24 @@ namespace geometry3Sharp.Tests
                 r.BasicRemeshPass();
                 Assert.True(r.ModifiedEdgesLastPass > 0);
             }
+        }
+
+        class CountingRemesher : Remesher
+        {
+            public int Edges;
+            public CountingRemesher(DMesh3 m) : base(m) { }
+            protected override ProcessResult ProcessEdge(int edgeID) { Edges++; return base.ProcessEdge(edgeID); }
+        }
+
+        [Fact]
+        public void CancelledSweep_IsTheLastOfItsPass()
+        {
+            DMesh3 m = SplitTube();
+            var r = new CountingRemesher(m) { SeparateSweeps = true };
+            r.SetTargetEdgeLength(0.15);
+            r.Progress = new ProgressCancel(() => r.Edges >= 50);
+            r.BasicRemeshPass();
+            Assert.Equal(50, r.Edges);
         }
 
         [Fact]
