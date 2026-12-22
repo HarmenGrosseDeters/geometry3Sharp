@@ -62,22 +62,17 @@ public class PreparationTests
     }
 
     [Theory]
-    [InlineData(0, 40)]
+    [InlineData(0, 40.42)]     // the file's size, and the skin outside it
     [InlineData(60, 60)]
+    [InlineData(300, 300)]
     public void AnOpenSurfaceGetsASkin(double sizeMm, double expected)
     {
         // two crossing cards, as plants in web models are made
-        var cards = new DMesh3();
-        foreach (Vector3d d in new[] { new Vector3d(20, 0, 0), new Vector3d(0, 3, 0) })
-        {
-            int a = cards.AppendVertex(-d), b = cards.AppendVertex(d), c = cards.AppendVertex(d + new Vector3d(0, 0, 6)), e = cards.AppendVertex(-d + new Vector3d(0, 0, 6));
-            cards.AppendTriangle(a, b, c);
-            cards.AppendTriangle(a, c, e);
-        }
-        PartPreparation.Result r = PartPreparation.Prepare(cards, sizeMm);
+        PartPreparation.Result r = PartPreparation.Prepare(sizeMm == 300 ? Cards(1, 1, 0.5) : Cards(1), sizeMm);
         IsGoodPart(r);
         Assert.Contains("closed skin", r.Message);
-        Assert.InRange(Size(r.Part!).x, expected + 0.40, expected + 0.45);
+        Assert.InRange(Size(r.Part!).x, expected - 0.03, expected + 0.02);
+        Assert.Equal(Size(r.Part!).x, r.SizeMm, 9);
     }
 
     [Fact]
@@ -89,6 +84,118 @@ public class PreparationTests
         Assert.False(r.Printable);
         Assert.Contains("flat", r.Message);
         Assert.Throws<ArgumentOutOfRangeException>(() => PartPreparation.Prepare(Box(1, 1, 1), 400));
+        Assert.Throws<ArgumentOutOfRangeException>(() => PartPreparation.Prepare(Box(1, 1, 1), 4.9));
         Assert.Throws<ArgumentOutOfRangeException>(() => PartPreparation.Prepare(Box(1, 1, 1), double.NaN));
+    }
+
+    private static DMesh3 Cards(double scale, double height = 6, double depth = 3)
+    {
+        var cards = new DMesh3();
+        Vector3d up = new(0, 0, height * scale);
+        foreach (Vector3d d in new[] { new Vector3d(20 * scale, 0, 0), new Vector3d(0, depth * scale, 0) })
+        {
+            int a = cards.AppendVertex(-d), b = cards.AppendVertex(d), c = cards.AppendVertex(d + up), e = cards.AppendVertex(-d + up);
+            cards.AppendTriangle(a, b, c);
+            cards.AppendTriangle(a, c, e);
+        }
+        return cards;
+    }
+
+    [Fact]
+    public void WhatIsTooSmallForACorrectionIsScaledUpForIt()
+    {
+        // 10 mm: the skin is further out than 1 % of the part
+        PartPreparation.Result cards = PartPreparation.Prepare(Cards(0.25));
+        IsGoodPart(cards);
+        Assert.InRange(cards.SizeMm, 100.39, 100.44);
+        Assert.Contains("Scaled up from 10 mm", cards.Message);
+        // 0.17 mm thick at 200 mm: scaling alone is not enough
+        PartPreparation.Result plate = PartPreparation.Prepare(Box(6, 0.6, 0.005));
+        IsGoodPart(plate);
+        Assert.InRange(plate.SizeMm, 199.99, 200.5);
+        Assert.Contains("thicken", plate.Message);
+    }
+
+    [Theory]
+    [InlineData(5)]
+    [InlineData(300)]
+    public void ASizeThatRoundsAcrossTheLimitIsStillThatSize(double sizeMm)
+    {
+        // the extents are such that scaling them to the size gives a little less than 5 or more than 300
+        double from = 0, to = 0;
+        double Scaled() => to * (sizeMm / (to - from)) - from * (sizeMm / (to - from));
+        for (int i = 1; sizeMm == 5 ? !(Scaled() < 5) : !(Scaled() > 300); i++) (from, to) = (0.1 * i, 39 + 0.13 * i);
+        double x = to - from;
+        var plate = new DMesh3();
+        foreach (Vector3d v in Box(1, 1, 1).Vertices())
+            plate.AppendVertex(new Vector3d(v.x > 7.5 ? to : from, v.y > 0.5 ? x / 2 : 0, v.z > -2.5 ? 0.1 * x / sizeMm : 0));
+        DMesh3 box = Box(1, 1, 1);
+        foreach (Index3i t in box.Triangles()) plate.AppendTriangle(t);
+        PartPreparation.Result r = PartPreparation.Prepare(plate, sizeMm);
+        if (sizeMm == 5) Assert.False(r.Printable, r.Message);   // 0.1 mm thick, and too small to be thickened
+        else
+        {
+            IsGoodPart(r);
+            Assert.InRange(Size(r.Part!).z, 0.41, 0.43);
+        }
+    }
+
+    private static (int Code, string Out, string Error) Run(params string[] args)
+    {
+        var (output, error) = (new StringWriter(), new StringWriter());
+        return (PrepareCommand.Run(args, output, error), output.ToString(), error.ToString());
+    }
+
+    [Fact]
+    public void Command_WritesAPartThatReadsBackAtItsSize()
+    {
+        string dir = Directory.CreateTempSubdirectory().FullName, model = Path.Combine(dir, "a.stl"), part = Path.Combine(dir, "b.3mf");
+        try
+        {
+            Assert.Equal("", PrepareCommand.Write(Box(40, 20, 10), model));
+            foreach (string path in new[] { part, Path.Combine(dir, "c.stl") })
+            {
+                (int code, string output, string error) = Run(model, "--size", "80", "--out", path);
+                Assert.Equal((0, ""), (code, error));
+                Assert.Contains("80 x 40 x 20 mm", output);
+                Assert.True(Size(RepairPipeline.LoadMesh(path).Mesh!).EpsilonEqual(new Vector3d(80, 40, 20), 1e-4));
+            }
+            byte[] before = File.ReadAllBytes(model), old = File.ReadAllBytes(part);
+
+            foreach (string[] wrong in new[]
+            {
+                [], [model], ["--out", part], [model, "--out", part, "--size"], [model, "--out", part, "--size=80"], [model, "--out", part, "--sizes", "80"],
+                [model, "--out", part, "--size", "4"], [model, "--out", part, "--size", "80,5"], [model, "--out", part, "--size", "80", "--size", "90"],
+                [model, "--out", part, "--out", part], [model, model, "--out", part], [model, "--out", "b.obj"], [model, "--out", model], new[] { model, "--out", Path.Combine(dir, ".", "a.stl") }
+            }) Assert.Equal((2, ""), (Run(wrong).Code, Run(wrong).Out));
+            Assert.Equal(1, Run(Path.Combine(dir, "none.stl"), "--out", part).Code);
+            Assert.Equal(1, Run(model, "--out", Path.Combine(dir, "none", "b.stl")).Code);
+            Assert.Equal(before, File.ReadAllBytes(model));
+            Assert.Equal(old, File.ReadAllBytes(part));
+            Assert.Equal(3, Directory.GetFiles(dir).Length);   // nothing temporary is left
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [Fact]
+    public void Command_APartThatStlCannotHoldIsNotWritten()
+    {
+        // two blocks that differ by 1e-6 mm: the union has slivers that are flat in the floats of an STL file
+        var a = new Vector3d(20, 1e-6, 1e-6);
+        DMesh3 two = Box(40, 40, 40), other = Box(40, 40, 40);
+        MeshTransforms.Translate(other, a);
+        MeshEditor.Append(two, other);
+        PartPreparation.Result r = PartPreparation.Prepare(two);
+        IsGoodPart(r);
+        string dir = Directory.CreateTempSubdirectory().FullName, stl = Path.Combine(dir, "a.stl");
+        try
+        {
+            File.WriteAllText(stl, "old");
+            Assert.Contains(".3mf", PrepareCommand.Write(r.Part!, stl));
+            Assert.Equal("old", File.ReadAllText(stl));
+            Assert.Equal("", PrepareCommand.Write(r.Part!, Path.Combine(dir, "a.3mf")));
+            Assert.Equal(2, Directory.GetFiles(dir).Length);
+        }
+        finally { Directory.Delete(dir, true); }
     }
 }

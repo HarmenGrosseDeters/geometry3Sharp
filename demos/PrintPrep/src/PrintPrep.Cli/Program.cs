@@ -9,7 +9,7 @@ using PrintPrep.Core.Reporting;
 using PrintPrep.Core.Slicing;
 
 string command = args.Length > 0 ? args[0].ToLowerInvariant() : "canary";
-if (command == "prepare") return Prepare(args);   // the tool itself: needs no registered run
+if (command == "prepare") return PrepareCommand.Run(args[1..], Console.Out, Console.Error);   // the tool itself: needs no registered run
 string? manifestPath = GetArg(args, "--manifest") ?? PreregistrationConfig.FindDefaultPath();
 if (manifestPath == null)
 {
@@ -34,43 +34,6 @@ static int UnknownCommand(string command)
 {
     Console.Error.WriteLine($"Unknown command '{command}'. Supported: prepare, canary, smoke, run-stage1, run-stage2, read-check, inscribed-canary");
     return 2;
-}
-
-static int Prepare(string[] args)
-{
-    const string usage = "Usage: prepare <model file> --out <part.3mf or part.stl> [--size <largest extent in mm, 5 to 300>]";
-    string? outPath = GetArg(args, "--out"), sizeText = GetArg(args, "--size");
-    double size = 0;
-    if (args.Length < 2 || args[1].StartsWith("--") || outPath == null || !(Path.GetExtension(outPath).ToLowerInvariant() is ".3mf" or ".stl")
-        || (sizeText != null && !(double.TryParse(sizeText, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out size)
-            && size >= PrintableCheck.MinSizeMm && size <= PrintableCheck.MaxSizeMm)))
-    {
-        Console.Error.WriteLine(usage);
-        return 2;
-    }
-    LoadResult load = RepairPipeline.LoadMesh(args[1]);
-    if (!load.Ok || load.Mesh == null)
-    {
-        Console.Error.WriteLine($"The file could not be read: {load.Error}");
-        return 1;
-    }
-    PartPreparation.Result r = PartPreparation.Prepare(load.Mesh, size);
-    if (!r.Printable)
-    {
-        Console.Error.WriteLine($"Not printable, nothing written. {r.Message}");
-        return 1;
-    }
-    WriteOptions options = WriteOptions.Defaults;
-    options.bWriteBinary = true;
-    IOWriteResult written = StandardMeshWriter.WriteFile(outPath, [new WriteMesh(r.Part!)], options);
-    if (written.code != IOCode.Ok)
-    {
-        Console.Error.WriteLine($"The part could not be written: {written.message}");
-        return 1;
-    }
-    AxisAlignedBox3d b = r.Part!.GetBounds();
-    Console.WriteLine(FormattableString.Invariant($"Printable: {b.Width:0.##} x {b.Height:0.##} x {b.Depth:0.##} mm, {r.Part.TriangleCount} triangles, written to {outPath}. {r.Message}"));
-    return 0;
 }
 
 static string? GetArg(string[] args, string name)

@@ -10,10 +10,10 @@ namespace PrintPrep.Core.Pipeline;
 /// </summary>
 public static class PartPreparation
 {
-    /// <summary>Part: null unless Printable. Message: one sentence for the user, what was done or what is wrong.</summary>
+    /// <summary>Part: null unless Printable. SizeMm: its largest extent, or the size it was tried at. Message: one sentence for the user, what was done or what is wrong.</summary>
     public sealed record Result(bool Printable, DMesh3? Part, double SizeMm, string Message);
 
-    /// <summary>sizeMm: the largest extent of the part, 5 to 300; 0 takes the size of the file (read as mm, or 100 mm if that is an unlikely size).</summary>
+    /// <summary>sizeMm: the largest extent of the written part, 5 to 300; 0 takes the size of the file (read as mm, or 100 mm if that is an unlikely size).</summary>
     public static Result Prepare(DMesh3 input, double sizeMm = 0)
     {
         if (sizeMm != 0 && !(sizeMm >= PrintableCheck.MinSizeMm && sizeMm <= PrintableCheck.MaxSizeMm))
@@ -21,20 +21,29 @@ public static class PartPreparation
         if (PrintableCheck.LeftOut(input) is { Length: > 0 } none)
             return new Result(false, null, 0, $"The file is {none}, so there is no solid to print.");
         RepairResult repair = RepairPipeline.Repair(input);
-        DMesh3? repaired = repair.Applied && repair.NotCleanReason == "" ? repair.Mesh : null;
+        DMesh3? repaired = repair.Applied ? repair.Mesh : null;   // (Judge checks that it is clean)
 
+        // from here on every mesh is in mm, and every check is told so: near 5 and 300 mm the size could otherwise be read as another one
         double extent = (repaired ?? input).GetBounds().MaxDim, size = sizeMm != 0 ? sizeMm : PrintableCheck.ReadSizeMm(extent);
         DMesh3 file = SizeCorrection.Scaled(input, size / extent);
-        string problem = "The model could not be repaired: " + (repair.ResultReason != "" ? repair.ResultReason : repair.NotCleanReason);
+        string problem = "The model could not be repaired: " + repair.ResultReason;
         DMesh3? part = null;
         PrintableCheck.Result? asIs = null;
         if (repaired != null)
         {
             part = SizeCorrection.Scaled(repaired, size / extent);
-            asIs = PrintableCheck.Judge(file, part);
-            if (asIs.Printable) return Done(part, size, "Printable without a correction.");
+            asIs = Judge(file, part);
+            if (asIs.Printable) return Done(part, "Printable without a correction.");
             problem = Explain(asIs.Reason);
-            if (ThinWallCorrection.Try(file, part, asIs) is { Part: { } thick } t) return Done(thick, size, Thickened(t.By));
+            if (Thicken(file, part, asIs) is { Part: { } thick } t)
+            {
+                if (sizeMm == 0 || Extent(thick) <= sizeMm + SizeSlackMm) return Done(thick, Thickened(t.By));
+                // the part grew beyond the size: once more from a part that is smaller by as much
+                double less = (2 * sizeMm - Extent(thick)) / sizeMm;
+                DMesh3 smallerFile = SizeCorrection.Scaled(file, less), smaller = SizeCorrection.Scaled(part, less);
+                if (Thicken(smallerFile, smaller, Judge(smallerFile, smaller)) is { Part: { } fits } f && Extent(fits) <= sizeMm + SizeSlackMm)
+                    return Done(fits, Thickened(f.By));
+            }
         }
         if (asIs is not { Reason: "too_thin" })
         {
@@ -44,7 +53,9 @@ public static class PartPreparation
             size = sizeMm != 0 ? sizeMm : PrintableCheck.ReadSizeMm(extent);
             file = SizeCorrection.Scaled(input, size / extent);
         }
-        if (WrapCorrection.Try(file, asIs?.ThinWallMm ?? double.NaN).Part is { } skin) return Done(skin, size, Wrapped);
+        // the skin counts as part of a size that was asked for
+        DMesh3 inside = sizeMm == 0 ? file : SizeCorrection.Scaled(file, (sizeMm - 2 * WrapCorrection.DistanceMm) / Extent(file));
+        if (Wrap(inside, asIs?.ThinWallMm ?? double.NaN) is { } skin && (sizeMm == 0 || Extent(skin) <= sizeMm + SizeSlackMm)) return Done(skin, Wrapped);
 
         // at a larger size
         SizeCorrection.Result? larger = part == null ? null : SizeCorrection.Try(file, part, asIs!);
@@ -52,28 +63,36 @@ public static class PartPreparation
             return new Result(false, null, size, problem + (larger is { Printable: true } ? $" It is printable at {Text(larger.NeededSizeMm)} mm." : ""));
         string scaledUp = $"Scaled up from {Text(size)} mm";
         if (larger is { Printable: true })
-            return Done(SizeCorrection.Scaled(part!, larger.NeededSizeMm / size), larger.NeededSizeMm, $"{scaledUp}, because the walls are too thin at that size.");
+            return Done(SizeCorrection.Scaled(part!, larger.NeededSizeMm / size), $"{scaledUp}, because the walls are too thin at that size.");
         if (part != null && size < SizeCorrection.MaxSizeMm)
         {
             double scale = SizeCorrection.MaxSizeMm / size;
             DMesh3 file200 = SizeCorrection.Scaled(file, scale), part200 = SizeCorrection.Scaled(part, scale);
-            if (ThinWallCorrection.Try(file200, part200, PrintableCheck.Judge(file200, part200)) is { Part: { } both } b)
-                return Done(both, SizeCorrection.MaxSizeMm, $"{scaledUp}. {Thickened(b.By)}");
+            if (Thicken(file200, part200, Judge(file200, part200)) is { Part: { } both } b)
+                return Done(both, $"{scaledUp}. {Thickened(b.By)}");
         }
-        if (size < WrapCorrection.SmallMm && WrapCorrection.Try(SizeCorrection.Scaled(file, WrapCorrection.SmallMm / size)).Part is { } large)
-            return Done(large, WrapCorrection.SmallMm, $"{scaledUp}. {Wrapped}");
+        if (size < WrapCorrection.SmallMm && Wrap(SizeCorrection.Scaled(file, WrapCorrection.SmallMm / size)) is { } large)
+            return Done(large, $"{scaledUp}. {Wrapped}");
         return new Result(false, null, size, problem);
     }
+
+    /// <summary>A corrected part may be larger than the size that was asked for by this much.</summary>
+    public const double SizeSlackMm = 0.02;
+
+    private static double Extent(DMesh3 mesh) => mesh.GetBounds().MaxDim;
+    private static PrintableCheck.Result Judge(DMesh3 file, DMesh3 part) => PrintableCheck.Judge(file, part, mmPerUnit: 1);
+    private static ThinWallCorrection.Result? Thicken(DMesh3 file, DMesh3 part, PrintableCheck.Result asIs) => ThinWallCorrection.Try(file, part, asIs, mmPerUnit: 1);
+    private static DMesh3? Wrap(DMesh3 file, double thinWallMm = double.NaN) => WrapCorrection.Try(file, thinWallMm, mmPerUnit: 1).Part;
 
     private static string Wrapped => $"The model got a closed skin {Text(WrapCorrection.DistanceMm)} mm outside its surface, because it has open surfaces, thin walls or parts that the repair cannot keep.";
 
     // centred over the origin, lowest point at z = 0
-    private static Result Done(DMesh3 part, double size, string message)
+    private static Result Done(DMesh3 part, string message)
     {
         AxisAlignedBox3d b = part.GetBounds();
         var placed = new DMesh3(part);
         MeshTransforms.Translate(placed, new Vector3d(-b.Center.x, -b.Center.y, -b.Min.z));
-        return new Result(true, placed, size, message);
+        return new Result(true, placed, b.MaxDim, message);
     }
 
     private static string Thickened(string by) => by == "faces"

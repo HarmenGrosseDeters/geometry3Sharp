@@ -68,7 +68,7 @@ dotnet run --project demos/PrintPrep/src/PrintPrep.Cli -c Release -- canary
 dotnet run --project demos/PrintPrep/src/PrintPrep.Cli -c Release -- prepare model.stl --out part.3mf --size 80
 ```
 
-Reads STL, OBJ, 3MF, PLY, OFF and glTF, repairs the model and writes one part in mm that stands on the bed. `--size` is the largest extent in mm (5 to 300). Without it the
+Reads STL, OBJ, 3MF, PLY, OFF and glTF, repairs the model and writes one part in mm that stands on the bed. `--size` is the largest extent of the written part in mm (5 to 300). Without it the
 file's size counts, read as mm. Walls below 0.4 mm are thickened at that size, and open surfaces
 get a closed skin 0.21 mm outside them. Without `--size` a part is also scaled up, at most to 200 mm, if that is what it takes.
 A model that does not pass the check is not written, and the message says why.
