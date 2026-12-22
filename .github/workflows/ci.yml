@@ -8,7 +8,7 @@ on:
   # The merge gate is the commit status `full-ci` (job full-ci-status): green only from a full run on the PR's head.
   # Master (owner 2026-11-23): no run per merge. A run every 2 hours (schedule) tests master's head if anything the library tests
   # read changed since the last tested head (tools/master_batch.py); a red batch is narrowed down with tools/master_bisect.py.
-  # Tags and workflow_dispatch run the full matrix as before. CI audit 2026-12-08 (docs/qa/ci-and-gates.md 2.19): the jobs isolated and
+  # Tags and workflow_dispatch run the full matrix as before, except a dispatch with `batch`, which decides like the schedule. CI audit 2026-12-08 (docs/qa/ci-and-gates.md 2.19): the jobs isolated and
   # time-rule (the 5 s / 10 s rule judged alone) run on master batches, workflow_dispatch and tags only, not on a PR; the steps that had no
   # failure in 30 days run on a PR only when their area changed (tools/ci_scope.py path_gates); new-tests-on-base runs on a PR with the label
   # `bugfix`; the tier rule is a step of the leg `linux`. The jobs net11 (the suite on .NET 11, #2261) and the net48 shards b and c run on master,
@@ -63,7 +63,7 @@ jobs:
   # Every other job needs scope, so a skipped scope skips all of them (they report "skipped" on the draft only).
   # `full` says whether the full stage runs: on a PR the label `full-ci` (from the event: the labeled event carries the new label),
   # on a scheduled run tools/master_batch.py (skip when master's head, or everything the tests read, was already tested), on tags
-  # and workflow_dispatch always. `quick` runs on a PR exactly when the full stage does not (the full stage covers it).
+  # and workflow_dispatch always (a `batch` dispatch decides like the scheduled run). `quick` runs on a PR exactly when the full stage does not (the full stage covers it).
   scope:
     if: (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && (github.event.action != 'labeled' || github.event.label.name == 'full-ci' || (github.event.label.name == 'bugfix' && contains(github.event.pull_request.labels.*.name, 'full-ci'))) && github.event.action != 'closed'
     runs-on: ubuntu-latest

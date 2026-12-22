@@ -472,6 +472,7 @@ class TwoStageWorkflow(unittest.TestCase):
         for batch in ("false", ""):                                  # a plain dispatch and a tag run everything
             self.assertEqual(self.run_full_step("", event="workflow_dispatch", batch=batch)[0], "full=true", batch)
         self.assertEqual(self.run_full_step("", event="push", batch="")[0], "full=true")
+        self.assertIn("BATCH: ${{ inputs.batch }}", self.job("scope"))
         # like the scheduled run, a batch posts no status and checks out the history the decision diffs
         self.assertIn("(github.event_name == 'workflow_dispatch' && !inputs.batch)", self.header("full-ci-status"))
         self.assertIn("fetch-depth: ${{ (github.event_name == 'schedule' || inputs.batch) && '0' || '2' }}", self.job("scope"))
