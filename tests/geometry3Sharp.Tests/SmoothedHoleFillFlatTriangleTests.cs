@@ -255,19 +255,81 @@ namespace geometry3Sharp.Tests
             Assert.Equal(new Vector3d(2, 0, 0), m.GetVertex(4));
         }
 
+        // two added vertices on one input edge: their slivers are stacked, so the second one can move only after the first
         [Theory]
-        [InlineData(false)] [InlineData(true)]
-        public void Move_IsUndoneWhereTheFillWouldCutTheInput(bool obstacle)
+        [InlineData(1.0, 3.0)] [InlineData(0.5, 1.0)] [InlineData(3.0, 3.5)]
+        public void Move_UnstacksTheSliversOfOneEdge(double x4, double x6)
         {
-            // the fill is a valley with its lowest line 4-6; the move lifts the middle of it, through the input triangle that stands in the valley
+            foreach (double s in Scales) {
+                DMesh3 m = Mesh(s, new double[,] { { 0, 0, 0 }, { 4, 0, 0 }, { 4, -3, 0 }, { 0, -3, 0 }, { x4, 0, 0 }, { 2, 3, 0 }, { x6, 0, 0 } },
+                                0, 1, 5, 1, 0, 4, 1, 4, 6, 2, 1, 6, 3, 2, 6, 3, 6, 4, 0, 3, 4);
+                int[] fill = { 1, 2, 3, 4, 5, 6 };
+                Assert.Equal(2, SmoothedHoleFill.RemoveFlatCaps(m, fill));
+                var moved = SmoothedHoleFill.MoveVerticesOffSeam(m, fill);
+                Assert.Equal(new[] { 6, 4 }, moved.Select(x => x.Key));
+                Assert.Equal(0, SmoothedHoleFill.CountSlivers(m, fill));
+                foreach (int t in fill) Assert.True(Up(m, t) > 0.99, "triangle " + t);
+            }
+        }
+
+        // a box that is reduced or split at random, with a hole of 20 triangles: larger flat triangles in the input than PunchedBox has
+        static DMesh3 UnevenBox(int seed, out EdgeLoop loop)
+        {
+            var q = new Random(seed);
+            double sx = Math.Pow(10, q.NextDouble() * 2 - 1), sy = Math.Pow(10, q.NextDouble() * 2 - 1);
+            var g = new GridBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(sx, sy, 0.4)), EdgeVertices = 3 + q.Next(8) }; g.Generate();
+            DMesh3 m = g.MakeDMesh();
+            new MergeCoincidentEdges(m).Apply();
+            if (seed % 3 == 1) new Reducer(m).ReduceToTriangleCount(Math.Max(30, m.TriangleCount / (2 + q.Next(6))));
+            if (seed % 3 == 2) {
+                List<int> edges = m.EdgeIndices().ToList();
+                for (int i = 0, n = edges.Count / 2; i < n; ++i) {
+                    int e = edges[q.Next(edges.Count)];
+                    if (m.IsEdge(e)) m.SplitEdge(e, out _, 0.1 + 0.8 * q.NextDouble());
+                }
+            }
+            Assert.True(m.IsClosed());
+            int[] all = m.TriangleIndices().ToArray();
+            var hole = new List<int> { all[q.Next(all.Length)] };
+            for (int i = 0; i < hole.Count && hole.Count < 20; ++i)
+                foreach (int nb in m.TriTrianglesItr(hole[i])) if (hole.Count < 20 && !hole.Contains(nb)) hole.Add(nb);
+            foreach (int t in hole) m.RemoveTriangle(t, true, false);
+            loop = new MeshBoundaryLoops(m).Loops.Single();
+            return m;
+        }
+
+        // 2600 to 4132: stacked slivers; 3729: the fill is sound only with a short step
+        [Theory]
+        [InlineData(2600)] [InlineData(3460)] [InlineData(3499)] [InlineData(4132)] [InlineData(3729)]
+        public void ConstrainedFill_OfAnUnevenHole_HasNoFlatTriangle(int seed)
+        {
+            DMesh3 old = UnevenBox(seed, out EdgeLoop l0);
+            var f0 = Constrained(old, l0, false);
+            bool filled = f0.Apply();
+            Assert.Equal(seed != 3729, filled);     // (its flat triangle lies in the input: declined without the change)
+            Assert.True(!filled || f0.FlatTriangleCount > 0, "the fixture must show the triangle");
+            DMesh3 m = UnevenBox(seed, out EdgeLoop l);
+            var input = new DMesh3(m);
+            var f = Constrained(m, l, true);
+            Assert.True(f.Apply());
+            Assert.Equal(0, f.FlatTriangleCount);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(m, true));
+            foreach (int v in input.VertexIndices()) Assert.Equal(input.GetVertex(v), m.GetVertex(v));
+            foreach (int t in input.TriangleIndices()) Assert.Equal(input.GetTriangle(t), m.GetTriangle(t));
+        }
+
+        // the fill is a valley with its lowest line 4-6; the move lifts the middle of it, through the input triangle that stands in the valley: a shorter step, or none
+        [Theory]
+        [InlineData(1.0, 0.5)] [InlineData(-1.2, 1.0 / 16)] [InlineData(-1.4999, 0.0)]
+        public void Move_IsShortenedOrUndoneWhereTheFillWouldCutTheInput(double tip, double step)
+        {
             DMesh3 m = Mesh(1, new double[,] { { 0, 0, 0 }, { 4, 0, 0 }, { 4, -3, 0 }, { 0, -3, 0 }, { 2, -1e-9, 0 }, { 2, 3, 0 }, { 2, -3, -3 } },
                             0, 1, 5, 1, 0, 4, 2, 1, 4, 6, 2, 4, 3, 6, 4, 0, 3, 4);      // (the vertex 4 is a little below the edge: exactly on it, the input triangle would touch the others along the edge)
             int[] fill = { 1, 2, 3, 4, 5 };
-            if (obstacle)
-                m.AppendTriangle(m.AppendVertex(new Vector3d(1.99, -1.5, 1)), m.AppendVertex(new Vector3d(2.01, -1.5, 1)), m.AppendVertex(new Vector3d(2, -1.5, -1.2)));
+            m.AppendTriangle(m.AppendVertex(new Vector3d(1.99, -1.5, 2)), m.AppendVertex(new Vector3d(2.01, -1.5, 2)), m.AppendVertex(new Vector3d(2, -1.5, tip)));
             Assert.True(SmoothedHoleFill.FillIsSound(m, fill), "before");
             Assert.True(new SmoothedHoleFill(m).mend_and_check(fill));
-            if (obstacle) Assert.Equal(new Vector3d(2, -1e-9, 0), m.GetVertex(4)); else Assert.Equal(-0.5, m.GetVertex(4).z, 6);
+            if (step == 0) Assert.Equal(new Vector3d(2, -1e-9, 0), m.GetVertex(4)); else Assert.Equal(-step, m.GetVertex(4).z, 6);
         }
 
         [Fact]

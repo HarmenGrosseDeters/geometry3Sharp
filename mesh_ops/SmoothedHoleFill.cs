@@ -327,50 +327,67 @@ namespace gs
 
         /// <summary>
         /// The slivers that RemoveFlatCaps() leaves because their longest edge (a,c) belongs to the input: a vertex b that the fill added lies on that edge. Move b into
-        /// the fill, half of the way to the mean of its other neighbours, or a quarter, ... of it: the first step that leaves no sliver at b and turns no triangle by a right angle.
+        /// the fill, by firstStep of the way to the mean of its other neighbours, or half of that, ...: the first step after which b has fewer slivers, no other triangle
+        /// became one and none faces away from the others at b. Where several added vertices lie on one edge their slivers are stacked, and only the last one
+        /// can move at first: passes until nothing changes. Every move takes away a sliver and makes none, so they end.
         /// </summary>
-        /// <returns> the moved vertices with their old positions, null if there are none </returns>
-        internal static List<KeyValuePair<int, Vector3d>> MoveVerticesOffSeam(DMesh3 mesh, int[] tris)
+        /// <returns> the moves (vertex, old position) in their order, null if there are none </returns>
+        internal static List<KeyValuePair<int, Vector3d>> MoveVerticesOffSeam(DMesh3 mesh, int[] tris, double firstStep = 0.5)
         {
-            List<KeyValuePair<int, Vector3d>> moved = null;
-            HashSet<int> fill = null;
-            Vector3d a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
-            foreach (int tid in tris.OrderBy(t => t)) {
-                if (mesh.IsTriangle(tid) == false) continue;
-                mesh.GetTriVertices(tid, ref a, ref b, ref c);
-                if (flatness(a, b, c, out int j) >= FlatLimit) continue;
-                fill = fill ?? new HashSet<int>(tris);
-                Index3i t = mesh.GetTriangle(tid);
-                int va = t[j], vc = t[(j + 1) % 3], vb = t[(j + 2) % 3];
-                bool ours = mesh.IsBoundaryVertex(vb) == false;
-                List<int> around = new List<int>();
-                foreach (int nt in mesh.VtxTrianglesItr(vb)) { around.Add(nt); if (fill.Contains(nt) == false) ours = false; }
-                if (ours == false) continue;
-                around.Sort();
-                List<int> nbrs = new List<int>();
-                foreach (int v in mesh.VtxVerticesItr(vb)) if (v != va && v != vc) nbrs.Add(v);
-                if (nbrs.Count == 0) continue;
-                nbrs.Sort();
-                Vector3d p = mesh.GetVertex(vb), d = Vector3d.Zero;
-                foreach (int v in nbrs) d += (mesh.GetVertex(v) - p) / nbrs.Count;
-                Vector3d[] normals = new Vector3d[around.Count];        // (zero: a sliver, which has no direction to keep)
-                for (int i = 0; i < around.Count; ++i) {
-                    mesh.GetTriVertices(around[i], ref a, ref b, ref c);
-                    normals[i] = flatness(a, b, c, out _) >= FlatLimit ? facing(a, b, c) : Vector3d.Zero;
+            List<KeyValuePair<int, Vector3d>> moves = null;
+            HashSet<int> fill = new HashSet<int>(tris);
+            List<int> work = new List<int>();
+            foreach (int tid in tris) if (mesh.IsTriangle(tid) && CountSlivers(mesh, new[] { tid }) > 0) work.Add(tid);
+            work.Sort();
+            for (bool changed = true; changed; ) {
+                changed = false;
+                foreach (int tid in work) {
+                    Index3i t = mesh.GetTriangle(tid);
+                    if (flatness(mesh.GetVertex(t.a), mesh.GetVertex(t.b), mesh.GetVertex(t.c), out int j) >= FlatLimit) continue;     // (gone with another one)
+                    int vb = t[(j + 2) % 3];
+                    Vector3d old = mesh.GetVertex(vb);
+                    if (try_move_off_edge(mesh, vb, t[j], t[(j + 1) % 3], fill, firstStep) == false) continue;
+                    (moves = moves ?? new List<KeyValuePair<int, Vector3d>>()).Add(new KeyValuePair<int, Vector3d>(vb, old));
+                    changed = true;
                 }
-                bool ok = false;
-                for (double s = 0.5; s > 0.01 && ok == false; s *= 0.5) {
-                    mesh.SetVertex(vb, p + s * d);
-                    ok = true;
-                    for (int i = 0; i < around.Count && ok; ++i) {
-                        mesh.GetTriVertices(around[i], ref a, ref b, ref c);
-                        ok = flatness(a, b, c, out _) >= FlatLimit && (normals[i] == Vector3d.Zero || facing(a, b, c).Dot(normals[i]) > 0);
-                    }
-                }
-                if (ok) (moved = moved ?? new List<KeyValuePair<int, Vector3d>>()).Add(new KeyValuePair<int, Vector3d>(vb, p));
-                else mesh.SetVertex(vb, p);
             }
-            return moved;
+            return moves;
+        }
+
+        static bool try_move_off_edge(DMesh3 mesh, int vb, int va, int vc, HashSet<int> fill, double firstStep)
+        {
+            if (mesh.IsBoundaryVertex(vb)) return false;
+            List<int> around = new List<int>(), nbrs = new List<int>();
+            foreach (int nt in mesh.VtxTrianglesItr(vb)) { if (fill.Contains(nt) == false) return false; around.Add(nt); }
+            foreach (int v in mesh.VtxVerticesItr(vb)) if (v != va && v != vc) nbrs.Add(v);
+            if (nbrs.Count == 0) return false;
+            around.Sort(); nbrs.Sort();
+            Vector3d p = mesh.GetVertex(vb), d = Vector3d.Zero, a = Vector3d.Zero, b = Vector3d.Zero, c = Vector3d.Zero;
+            foreach (int v in nbrs) d += (mesh.GetVertex(v) - p) / nbrs.Count;
+            // where each triangle has to face: as before, or for a sliver, which faces nowhere, as the others together
+            Vector3d[] normals = new Vector3d[around.Count];
+            Vector3d sum = Vector3d.Zero;
+            int slivers = 0;
+            for (int i = 0; i < around.Count; ++i) {
+                mesh.GetTriVertices(around[i], ref a, ref b, ref c);
+                if (flatness(a, b, c, out _) >= FlatLimit) { normals[i] = facing(a, b, c); normals[i] /= normals[i].Length; sum += normals[i]; }
+                else { normals[i] = Vector3d.Zero; ++slivers; }
+            }
+            for (double s = firstStep; s > firstStep / 64; s *= 0.5) {
+                mesh.SetVertex(vb, p + s * d);
+                bool ok = true;
+                int left = 0;
+                for (int i = 0; i < around.Count && ok; ++i) {
+                    mesh.GetTriVertices(around[i], ref a, ref b, ref c);
+                    bool sliver = !(flatness(a, b, c, out _) >= FlatLimit);
+                    if (normals[i] != Vector3d.Zero) ok = !sliver && facing(a, b, c).Dot(normals[i]) > 0;
+                    else if (sliver) ++left;
+                    else ok = facing(a, b, c).Dot(sum) > 0;
+                }
+                if (ok && left < slivers) return true;
+            }
+            mesh.SetVertex(vb, p);
+            return false;
         }
 
         // off only in tests, which need the slivers
@@ -380,10 +397,12 @@ namespace gs
         internal bool mend_and_check(int[] tris)
         {
             if (RemoveFlatCaps(Mesh, tris) > 0) {
-                List<KeyValuePair<int, Vector3d>> moved = MoveVerticesOffSeam(Mesh, tris);
-                if (moved != null) {
+                // (a long step makes the better triangles; a short one stays closer to the surface, which may be needed next to other parts of the mesh)
+                foreach (double step in new[] { 0.5, 1.0 / 16, 1.0 / 128 }) {
+                    List<KeyValuePair<int, Vector3d>> moves = MoveVerticesOffSeam(Mesh, tris, step);
+                    if (moves == null) break;
                     if (FillIsSound(Mesh, tris)) return true;
-                    for (int i = moved.Count - 1; i >= 0; --i) Mesh.SetVertex(moved[i].Key, moved[i].Value);
+                    for (int i = moves.Count - 1; i >= 0; --i) Mesh.SetVertex(moves[i].Key, moves[i].Value);
                 }
             }
             return FillIsSound(Mesh, tris);
