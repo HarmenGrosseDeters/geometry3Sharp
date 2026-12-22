@@ -226,11 +226,55 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // a sixth of the triangles the wrong way round, in 40 draws: the border of the surface tells which
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void TouchingSolidsWithTrianglesTheWrongWayRound_AreOriented(bool alongAnEdge)
+        {
+            DMesh3 good = Joined(Box(Vector3d.Zero, 2, 3), Box(new Vector3d(4, alongAnEdge ? 4 : 0, 0), 2, 3));
+            for (int seed = 1; seed <= 40; ++seed) {
+                var both = new DMesh3(good);
+                var rnd = new Random(seed);
+                foreach (int t in both.TriangleIndices().ToArray())
+                    if (rnd.Next(6) == 0) both.ReverseTriOrientation(t);
+                DMesh3 r = MeshRobustRepair.OrientedReference(Soup(both, t => false, false, seed));
+                Assert.Equal(216, r.TriangleCount);
+                Assert.Equal(128, Invariance.Volume(r), 9);
+            }
+        }
+
+        // two rectangles of width 1 that disagree along their common edge: the smaller one turns, unless it is large for that edge
+        [Theory]
+        [InlineData(0.5, 9, 0)]
+        [InlineData(9, 0.5, 1)]
+        [InlineData(0.9, 0.8, 1)]
+        [InlineData(5, 9, -1)]
+        public void AShortSeam_TurnsOnlyASmallPiece(double lengthA, double lengthB, int turns)
+        {
+            var m = new DMesh3();
+            int a = m.AppendVertex(new Vector3d(0, 0, 0)), b = m.AppendVertex(new Vector3d(0, 1, 0));
+            int a0 = m.AppendVertex(new Vector3d(-lengthA, 0, 0)), a1 = m.AppendVertex(new Vector3d(-lengthA, 1, 0));
+            int b0 = m.AppendVertex(new Vector3d(lengthB, 0, 0)), b1 = m.AppendVertex(new Vector3d(lengthB, 1, 0));
+            var given = new List<Index3i> { new Index3i(a0, a, b), new Index3i(a0, b, a1), new Index3i(b0, a, b), new Index3i(b0, b, b1) };
+            var edges = new Dictionary<Index2i, int>();
+            foreach (Index3i t in given)
+                for (int j = 0; j < 3; ++j) {
+                    edges.TryGetValue(MeshRobustRepairPatches.Edge(t, j), out int n);
+                    edges[MeshRobustRepairPatches.Edge(t, j)] = n + 1;
+                }
+            var tris = new List<Index3i>(given);
+            MeshRobustRepairPatches.Orient(m, tris, edges);
+            for (int i = 0; i < 4; ++i)
+                Assert.Equal(i / 2 == turns ? new Index3i(given[i].a, given[i].c, given[i].b) : given[i], tris[i]);
+        }
+
         // every frame: the same path, count and volume; the 2^k scales bit for bit; and a second Apply() of one instance
         [Fact]
         public void InEveryFrame_AndReused_TheSameResult()
         {
             DMesh3 input = Soup(Joined(Box(Vector3d.Zero, 2, 2), Box(new Vector3d(4, 0, 0), 2, 2)), t => t == 5 || t == 60, false, 3);
+            foreach (int t in new[] { 11, 12, 40, 77 }) input.ReverseTriOrientation(t);
             DMesh3 first = null;
             var reused = new MeshRobustRepair(new DMesh3());
             foreach (Similarity sim in Similarity.All()) {
