@@ -45,7 +45,7 @@ Three groups. **Supported:** a wrong result is fixed first, and the API stays co
 
 | Module | Measured | Limit |
 |---|---|---|
-| Reading and writing files (OBJ, STL, OFF, PLY, 3MF, glTF/GLB) | 467 print files read without lost area; 4 web `glb` and 6 `3mf` files match a second reader triangle for triangle | Reading drops a repeated triangle; STL also loses zero-area ones. glTF is not axis- or unit-converted |
+| Reading and writing files (OBJ, STL, OFF, PLY, 3MF, glTF/GLB) | 467 print files read without lost area; 366 web `glb` and 6 `3mf` files match a second reader triangle for triangle | Reading drops a repeated triangle; STL also loses zero-area ones. glTF is not axis- or unit-converted |
 | `ExactMeshBoolean` | 3,300 of 3,300 operations on clean Thingi10K pairs clean or consistently empty | Input must be closed and outward: an inside-out input gives a wrong solid with `Success`. Exact contact and nearly coplanar sheets can end not clean (reported as such) |
 | `SolidBooleanPipeline`, then `MeshRobustRepair` where it refuses | All operations right on 238 of 240 print-file pairs; 60 of 60 scanned pairs | Web models: 72 of 105 pairs, mostly because repair loses thin walls. The pipeline's defaults alone refuse most defective files |
 | `MeshRobustRepair` | 4,449 of 4,476 self-intersecting print files clean, 24 refused | Can lose thin walls on web models without saying so. Some files take more than 20 s |
