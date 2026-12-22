@@ -101,11 +101,12 @@ namespace geometry3Sharp.Tests
             const int N = Remesher.MaxRegionAttempts + 2;
             DMesh3 m = Join(Enumerable.Range(0, N).SelectMany(k => new[] { Sphere(new Vector3d(20 * k, 0, 0), 3), Sphere(new Vector3d(20 * k, 0, 0), 0.5, 4) }).ToArray());
             int attempt = -1;
+            var last = new DMesh3(m);
             Remesher r = Mover(m, v => v);
             r.CustomSmoothF = (mesh, vid, t) => {
                 if (vid == 0) attempt++;        // (serial: vertex 0 is the first of each attempt)
                 Vector3d v = mesh.GetVertex(vid);
-                return (v - new Vector3d(20 * attempt, 0, 0)).Length < 1 ? v + new Vector3d(3, 0, 0) : v;
+                return v.Length < 1 || (v - new Vector3d(20 * attempt, 0, 0)).Length < 1 ? v + new Vector3d(3, 0, 0) : v;
             };
             r.BasicRemeshPass();
             Assert.Equal(N - 1, attempt);
@@ -114,6 +115,12 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, r.InvertingPassesRejected);     // (the guard held the last part back, not the rollback of the pass)
             Assert.False(MeshRepairMetrics.HasSelfIntersections(m));
             Assert.Equal(N, Inside(m));
+            // the moves that the undone attempts refused do not count: as many as one pass with the guard everywhere refuses
+            Remesher once = Mover(last, v => v.Length < 1 || (v - new Vector3d(20 * (N - 1), 0, 0)).Length < 1 ? v + new Vector3d(3, 0, 0) : v);
+            once.CheckedPasses = false;
+            once.BasicRemeshPass();
+            Assert.True(once.SelfIntersectionsRejected > 0);
+            Assert.Equal(once.SelfIntersectionsRejected, r.SelfIntersectionsRejected);
         }
 
         [Fact]
@@ -160,22 +167,27 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, r.PassesRepeated + r.InvertingPassesRejected);
         }
 
-        // a pass with a fixed region: no crossing is left between triangles that both meet it, but some are outside
+        // passes with a fixed region of small boxes: no crossing is left between triangles that both meet it, but some are elsewhere
         [Fact]
-        public void PassWithARegion_LeavesNoCrossingInIt()
+        public void PassesWithARegion_LeaveNoCrossingInIt()
         {
-            DMesh3 m = Input("tube and box", out double edge);
-            Remesher r = Checked(m, new DMesh3(m), edge, true);
-            r.CheckedPasses = false;
-            var region = new Remesher.GuardRegion(m.CachedBounds, 0.25 * edge);
-            region.Add(new AxisAlignedBox3d(new Vector3d(-2, -2, 0), new Vector3d(0.2, 2, 3)));
-            r.guardRegion = region;
+            DMesh3 input = Input("double sheet", out double edge);
+            var random = new Random(3);
             int outside = 0;
-            for (int pass = 0; pass < 10; ++pass) {
-                r.BasicRemeshPass();
-                foreach (Index2i pair in MeshRepairMetrics.SelfIntersectionPairs(m)) {
-                    Assert.False(region.Meets(m.GetTriBounds(pair.a)) && region.Meets(m.GetTriBounds(pair.b)));
-                    outside++;
+            for (int trial = 0; trial < 40; ++trial) {
+                var m = new DMesh3(input);
+                Remesher r = Checked(m, input, edge, true);
+                r.CheckedPasses = false;
+                var region = new Remesher.GuardRegion(m.CachedBounds, 0.1 * edge);
+                for (int k = 0; k < 4; ++k)
+                    region.Add(new AxisAlignedBox3d(new Vector3d(2 * random.NextDouble() - 1, 2 * random.NextDouble() - 1, 3 * random.NextDouble()), 0.1 + 0.2 * random.NextDouble()));
+                r.guardRegion = region;
+                for (int pass = 0; pass < 6; ++pass) {
+                    r.BasicRemeshPass();
+                    foreach (Index2i pair in MeshRepairMetrics.SelfIntersectionPairs(m)) {
+                        Assert.False(region.Meets(m.GetTriBounds(pair.a)) && region.Meets(m.GetTriBounds(pair.b)), $"trial {trial}, pass {pass}");
+                        outside++;
+                    }
                 }
             }
             Assert.True(outside > 0);
