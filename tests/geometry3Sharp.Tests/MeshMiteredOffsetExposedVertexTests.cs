@@ -260,6 +260,33 @@ namespace geometry3Sharp.Tests
             Assert.True(max <= 1.01, "largest distance " + max + " d");
         }
 
+        // The first of these sheets with a flat strip beyond the rim edge next to the vertex: the edge across is no rim any more, so no rim plane holds the tip, and the strip is narrower than the tip is
+        // long: it stood out 2.3 d (as on the real model 238416: bends of a few degrees, tip 4.6 d).
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void DoubleSided_TipEndsAtTheNaturalMiter(string name)
+        {
+            const double d = 0.04351;
+            Similarity s = Similarity.ByName(name);
+            Vector3d[] ring = SheetRings[0];
+            DMesh3 m = Star(ring, null);
+            Vector3d a = ring[ring.Length - 1], b = ring[0], n = MathUtil.Normal(Vector3d.Zero, a, b);
+            Vector3d outward = (b - a).Cross(n).Normalized;
+            if (outward.Dot(a) < 0) outward = -outward;
+            m.AppendTriangle(1, ring.Length, m.AppendVertex(0.5 * (a + b) + 0.5 * d * outward));
+            DMesh3 t = Invariance.Transformed(m, s);
+            MeshMiteredOffset one = Run(m, MeshMiteredOffset.OffsetModes.DoubleSided, d), op = Run(t, MeshMiteredOffset.OffsetModes.DoubleSided, d * s.Scale);
+            Assert.True(one.Status == MeshMiteredOffset.OffsetStatus.Success && op.Status == one.Status, name + " " + one.Error + " " + op.Error);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(op.Result, checkSelfIntersections: true));
+            Assert.True(MiteredOffsetOracle.CheckSampledContainment(t, op.Result, op.Mode, d * s.Scale, 4.0).Passed);
+            Assert.True(op.CutBackCornerCount >= 1);
+            DMesh3 back = Invariance.MappedBack(op.Result, s);
+            if (s.IsExact)
+                Assert.Equal("", Invariance.Difference(one.Result, back) ?? "");
+            double max = LargestDistance(m, back, d);
+            Assert.True(max <= 1.03, "largest distance " + max + " d");
+        }
+
         // Only the rim of the corner's own fan counts: a loose flap that touches the solid in the exposed vertex does not take its corner away.
         [Fact]
         public void DoubleSided_FlapAtTheVertexKeepsItsCorner()

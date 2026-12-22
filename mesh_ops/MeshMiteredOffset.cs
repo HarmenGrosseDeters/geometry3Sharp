@@ -1367,7 +1367,7 @@ namespace gs
                             }
                         } else if (emit_vertex_corner_clipped(combined, v, umb, umbSet, workVerts, tris, faceNormal, patchId, +1.0,
                             posExtraPlanes, bndAtV, dWork, MiterLimit, ref nonPositivePolyhedron, combinedKinds, pplanes,
-                            certifiedOctree, out droppedCorner, edgeInc, ref cutBackCorners, shellReach: Mode == OffsetModes.DoubleSided ? wedge_reach(vertPosConvexEdges[v], umbSet, dWork) : 0.0)) {
+                            certifiedOctree, out droppedCorner, edgeInc, ref cutBackCorners, shell: Mode == OffsetModes.DoubleSided)) {
                             if (droppedCorner) {
                                 OctreeDroppedCorners++;
                             } else {
@@ -1396,7 +1396,7 @@ namespace gs
                             }
                         } else if (emit_vertex_corner_clipped(combined, v, umb, umbSet, workVerts, tris, faceNormal, patchId, -1.0,
                             negExtraPlanes, bndAtV, dWork, MiterLimit, ref nonPositivePolyhedron, combinedKinds, pplanes,
-                            certifiedOctree, out droppedCorner, edgeInc, ref cutBackCorners, shellReach: Mode == OffsetModes.DoubleSided ? wedge_reach(vertNegConvexEdges[v], umbSet, dWork) : 0.0)) {
+                            certifiedOctree, out droppedCorner, edgeInc, ref cutBackCorners, shell: Mode == OffsetModes.DoubleSided)) {
                             if (droppedCorner) {
                                 OctreeDroppedCorners++;
                             } else {
@@ -4161,7 +4161,7 @@ namespace gs
             Vector3d[] workVerts, List<Index3i> tris, Vector3d[] faceNormals, int[] patchId, double side,
             List<(Vector3d n, double rhs)> extraPlanes, List<(int tri, int otherVert, int oppVert)> bndAtV,
             double d, double miterLimit, ref bool nonPositivePolyhedron, List<byte> outTriKinds, PatchPlanes pp,
-            CertifiedOctree dropOctree, out bool droppedByOctree, Dictionary<long, List<HalfEdgeInc>> edgeInc, ref int cutBackCorners, double shellReach = 0.0)
+            CertifiedOctree dropOctree, out bool droppedByOctree, Dictionary<long, List<HalfEdgeInc>> edgeInc, ref int cutBackCorners, bool shell = false)
         {
             droppedByOctree = false;
             // 1. Collect deduplicated face normals and extra bevel/partner planes for this umbrella.
@@ -4410,7 +4410,7 @@ namespace gs
             if (reaches_box(poly, used, boundLimit)) {
                 // (DoubleSided: a vertex on the rim of an open sheet needs no corner, the sheet ends flush there. It gets here where no rim plane holds the corner, eg at a rim that is reflex by
                 // noise, and would stand out past the sheet. Outward and Inward take closed solids only)
-                if (shellReach > 0.0 && bndAtV != null && bndAtV.Exists(be => umbSet.Contains(be.tri)))
+                if (shell && bndAtV != null && bndAtV.Exists(be => umbSet.Contains(be.tri)))
                     return false;
                 // (#2363) Two kinds of vertex let the polyhedron grow to the box:
                 //   - the face normals of the umbrella lie nearly on one great circle (a vertex of a finely faceted cylinder, or of a crease that bends slightly), or a shifted
@@ -4432,9 +4432,10 @@ namespace gs
                     }
                     used = poly.CollectUsedVertexIndices();
                 }
-                if (shellReach > 0.0) {
-                    // (DoubleSided: the corner ends flush with the rim across, a tip would stand out past the edge of an open sheet. No plane holds a tip at a reflex rim: there it is cut at the
-                    // reach of the wedges)
+                if (shell) {
+                    // (DoubleSided: the corner ends flush with the rim across, a tip would stand out past the edge of an open sheet. The planes see only the faces next to the umbrella: a tip along
+                    // a nearly flat strip runs on past them. What is longer than the natural miter of the corner is such a tip and is cut there. A corner that is
+                    // unbounded without that cut stays rejected, except at a reflex rim, where no plane holds it)
                     bool atReflexRim = false;
                     for (int i = 0; i < umbrella.Count; ++i) {
                         if (rim_plane_across(v, tris[umbrella[i]], umbrella, tris, edgeInc, workVerts, faceNormals[umbrella[i]], d, out Vector3d n, out double rhs, out bool reflex)
@@ -4442,13 +4443,15 @@ namespace gs
                             return false;
                         atReflexRim |= reflex;
                     }
-                    if (atReflexRim && !cut_tips(poly, shellReach, clip_corner, clipEps, outerKind))
+                    if (!atReflexRim && reaches_box(poly, poly.CollectUsedVertexIndices(), boundLimit))
+                        return false;
+                    if (!cut_tips(poly, Math.Min(natural_miter(normals), miterLimit), clip_corner, clipEps, outerKind))
                         return false;
                     used = poly.CollectUsedVertexIndices();
                 }
                 if (used.Count < 4 || reaches_box(poly, used, boundLimit))
                     return false;
-                if (shellReach > 0.0) {
+                if (shell) {
                     // (DoubleSided: a tip that runs through the wall of a face across (a valley from this side) would come out on its other side; it ends at the offset plane there. After the
                     // box check: these planes must not bound a corner that is unbounded without them)
                     for (int i = 0; i < umbrella.Count; ++i) {
@@ -4567,18 +4570,36 @@ namespace gs
             return depth > 0 && n.LengthSquared > 0.5;
         }
 
-        /// <summary> how far the wedges of the umbrella reach from the vertex, in units of d (at least 1) </summary>
-        static double wedge_reach(List<ConvexEdgeInfo> edgesAtV, HashSet<int> umbSet, double d)
+        /// <summary>
+        /// (#2363) The natural miter length of a corner in units of d: 1 / cos of the smallest cone around the (unit) face normals, eg sqrt(2) at a right-angled edge and sqrt(3) at a cube corner.
+        /// The common point of three planes with nearly coplanar normals lies much farther out, but no face needs it. 1 if no open half space holds all normals (a saddle has no miter).
+        /// The smallest cone is found like a smallest enclosing circle: it is held by two or three of the normals.
+        /// </summary>
+        internal static double natural_miter(List<Vector3d> normals)
         {
-            double max = 1.0;
-            for (int i = 0; i < edgesAtV.Count; ++i) {
-                var e = edgesAtV[i];
-                if (e.profileWorkOffsets == null || (!umbSet.Contains(e.triA) && !umbSet.Contains(e.triB)))
-                    continue;
-                for (int k = 0; k < e.profileWorkOffsets.Length; ++k)
-                    max = Math.Max(max, e.profileWorkOffsets[k].Length / d);
+            const double inside = 1e-12;
+            Vector3d axis = normals[0];
+            double cos = 1.0;
+            void hold(Vector3d a) { if (safe_normalize(a, out Vector3d u, out _)) axis = u; }
+            for (int i = 1; i < normals.Count; ++i) {
+                if (axis.Dot(normals[i]) >= cos - inside) continue;
+                axis = normals[i];
+                cos = 1.0;
+                for (int j = 0; j < i; ++j) {
+                    if (axis.Dot(normals[j]) >= cos - inside) continue;
+                    hold(normals[i] + normals[j]);
+                    cos = axis.Dot(normals[i]);
+                    for (int k = 0; k < j; ++k) {
+                        if (axis.Dot(normals[k]) >= cos - inside) continue;
+                        Vector3d a = (normals[j] - normals[i]).Cross(normals[k] - normals[i]);
+                        hold(a.Dot(normals[i]) < 0 ? -a : a);
+                        cos = axis.Dot(normals[i]);
+                    }
+                }
             }
-            return max;
+            for (int i = 0; i < normals.Count; ++i)
+                cos = Math.Min(cos, axis.Dot(normals[i]));
+            return cos > 0 ? 1.0 / cos : 1.0;
         }
 
         delegate bool ClipCorner(Vector3d n, double rhs, double eps, byte kind);
@@ -4586,14 +4607,14 @@ namespace gs
         /// <summary> cuts the corner's vertices that lie farther than <paramref name="reach"/> (&gt;= 1) from v, the farthest first, each with the plane at that distance across its direction: the ball of radius 1 around v is kept </summary>
         static bool cut_tips(ConvexPolyhedron poly, double reach, ClipCorner clip, double eps, byte kind)
         {
-            const int MaxTipCuts = 8;
+            const int MaxTipCuts = 40;
             for (int k = 0; k < MaxTipCuts; ++k) {
                 var used = poly.CollectUsedVertexIndices();
                 Vector3d tip = Vector3d.Zero;
                 for (int i = 0; i < used.Count; ++i)
                     if (poly.Verts[used[i]].LengthSquared > tip.LengthSquared) tip = poly.Verts[used[i]];
                 double len = tip.Length;
-                if (!(len > reach * 1.02))
+                if (!(len > reach * 1.005))
                     return true;
                 if (!clip(tip / len, reach, eps, kind))
                     return false;

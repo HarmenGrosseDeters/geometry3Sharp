@@ -59,6 +59,21 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0, op.CutBackCornerCount);
         }
 
+        // DoubleSided: a corner that no plane bounds is rejected before its tips are cut at the natural miter, the cut must not make it acceptable. An open star whose vertex lies next to a narrow
+        // flat strip, so that no rim plane holds the corner.
+        [Fact]
+        public void DoubleSided_UnboundedCornerIsRejectedBeforeItsTipsAreCut()
+        {
+            var m = new DMesh3();
+            foreach (var v in new[] { Vector3d.Zero, new Vector3d(0.502476, 0, 0), new Vector3d(0.755228, 0.904594, -0.154712), new Vector3d(-0.761632, 1.086087, -0.185753), new Vector3d(-1.921363, -0.000277, 0), new Vector3d(-0.314366, -0.005684, 0) })
+                m.AppendVertex(v);
+            foreach (var t in new[] { new Index3i(0, 1, 2), new Index3i(0, 2, 3), new Index3i(0, 3, 4), new Index3i(0, 4, 1), new Index3i(1, 4, 5) })
+                m.AppendTriangle(t);
+            var op = new MeshMiteredOffset { Mesh = m, Mode = MeshMiteredOffset.OffsetModes.DoubleSided, Distance = 0.02708, MiterLimit = 1.2 };
+            Assert.True(op.Compute(), op.Error);
+            Assert.Equal(0, op.CutBackCornerCount);
+        }
+
         // The cutting plane of a tip is the offset plane of the face across the edge opposite to the vertex: it holds the points of that face moved out by d. No plane where the vertex lies
         // outside that face (a valley), on a boundary edge, or for a face without a normal. An end-to-end test cannot see a plane that lies too close, the ridge wedges cover the same region.
         [Theory]
@@ -131,6 +146,56 @@ namespace geometry3Sharp.Tests
             MeshMiteredOffset.add_edge_inc(inc, 2, 1, 4, 1);   // an inner edge
             Assert.False(MeshMiteredOffset.rim_plane_across(0, tris[0], new List<int> { 0, 1 }, tris, inc, verts, normal, d, out _, out _, out reflex));
             Assert.False(reflex);
+        }
+
+        // The natural miter: 1 / cos of the smallest cone around the normals, whatever their order.
+        [Fact]
+        public void NaturalMiter_KnownCorners()
+        {
+            Vector3d x = Vector3d.AxisX, y = Vector3d.AxisY, z = Vector3d.AxisZ;
+            Assert.Equal(1.0, MeshMiteredOffset.natural_miter(new List<Vector3d> { z, z, z }), 1e-12);
+            Assert.Equal(System.Math.Sqrt(3), MeshMiteredOffset.natural_miter(new List<Vector3d> { x, y, z }), 1e-12);
+            // a right-angled edge with a third normal nearly on the same great circle: the three planes meet far out, the miter stays that of the edge
+            var third = new Vector3d(1, 1, 1e-3).Normalized;
+            foreach (var n in new[] { new[] { x, y, third }, new[] { third, x, y }, new[] { x, third, y } })
+                Assert.Equal(System.Math.Sqrt(2), MeshMiteredOffset.natural_miter(new List<Vector3d>(n)), 1e-9);
+            // no open half space holds the normals
+            Assert.Equal(1.0, MeshMiteredOffset.natural_miter(new List<Vector3d> { x, y, z, -(x + y + z).Normalized }), 0.0);
+        }
+
+        // Against the direct search over all pairs and triples: the smallest cone is held by a pair or a triple; every order gives the same value.
+        [Fact]
+        public void NaturalMiter_MatchesTheDirectSearch()
+        {
+            var r = new System.Random(2363);
+            for (int trial = 0; trial < 300; ++trial) {
+                int count = 3 + r.Next(6);
+                double spread = trial % 3 == 0 ? 0.05 : 0.9;
+                var n = new List<Vector3d>();
+                for (int i = 0; i < count; ++i)
+                    n.Add(new Vector3d(spread * (2 * r.NextDouble() - 1), spread * (2 * r.NextDouble() - 1), 1).Normalized);
+                double best = double.MaxValue;
+                void tryAxis(Vector3d a)
+                {
+                    if (a.Length < 1e-14) return;
+                    a.Normalize();
+                    foreach (int sign in new[] { 1, -1 }) {
+                        double cos = 1;
+                        foreach (Vector3d w in n) cos = System.Math.Min(cos, sign * a.Dot(w));
+                        if (cos > 0) best = System.Math.Min(best, 1 / cos);
+                    }
+                }
+                for (int i = 0; i < count; ++i)
+                    for (int j = i + 1; j < count; ++j) {
+                        tryAxis(n[i] + n[j]);
+                        for (int k = j + 1; k < count; ++k)
+                            tryAxis((n[j] - n[i]).Cross(n[k] - n[i]));
+                    }
+                for (int order = 0; order < 4; ++order) {
+                    Assert.Equal(best, MeshMiteredOffset.natural_miter(n), 1e-9 * best);
+                    n.Reverse(0, 1 + r.Next(count));
+                }
+            }
         }
     }
 }
