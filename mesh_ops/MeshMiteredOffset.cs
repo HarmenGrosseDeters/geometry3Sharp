@@ -1075,10 +1075,9 @@ namespace gs
                     solids = collect_solids(workVerts, tris, faceValid, openPart, part, out solidTris, out solidBounds);
                 }
                 // The thickening does not depend on which side is called outward: inside-out solids are turned over, so that they count as solids below
-                // (workMesh is only a surface for the distances if there is an open part)
+                // (an open part is turned over with them, which changes nothing for it; workMesh is only a surface for the distances then)
                 if (!plainUnionRun && solids != null && anchored_signed_volume(workVerts, solidTris) < 0 && ExactMeshBoolean.IsWindingClosed(solids)) {
                     for (int i = 0; i < nt; ++i) {
-                        if (openPart != null && openPart[i]) continue;
                         tris[i] = new Index3i(tris[i].a, tris[i].c, tris[i].b);
                         faceNormal[i] = -faceNormal[i];
                     }

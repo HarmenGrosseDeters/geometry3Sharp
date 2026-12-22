@@ -324,7 +324,9 @@ namespace geometry3Sharp.Tests
         {
             const double d = 0.1;
             foreach (bool insideOut in new[] { false, true }) {
-                DMesh3 m = new TrivialBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(1, 1, 1)) }.Generate().MakeDMesh();
+                // (a small box of 0.4 far from the sheet comes first)
+                DMesh3 m = new TrivialBox3Generator { Box = new Box3d(new Vector3d(-5, 0, 0), new Vector3d(0.2, 0.2, 0.2)) }.Generate().MakeDMesh();
+                MeshEditor.Append(m, new TrivialBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(1, 1, 1)) }.Generate().MakeDMesh());
                 if (Invariance.Volume(m) < 0 != insideOut) m.ReverseOrientation();
                 var sheet = Triangles(new[] { -0.5, -0.5, height, 0.5, -0.5, height, 0.5, 0.5, height, -0.5, 0.5, height }, new[] { 0, 1, 2, 0, 2, 3 });
                 MeshEditor.Append(m, sheet);
@@ -335,9 +337,9 @@ namespace geometry3Sharp.Tests
                     Assert.Equal(wall || slab ? 1.0 : 0.0, tree.WindingNumber(new Vector3d(0.03, 0.11, z)), 1e-6);
                     Assert.Equal(wall ? 1.0 : 0.0, tree.WindingNumber(new Vector3d(0.73, 0.11, z)), 1e-6);
                 }
-                // 2.2^3 - 1.8^3 and the part of the sheet's slab outside the walls (the rim of a sheet is flush)
+                // 2.2^3 - 1.8^3, 0.6^3 - 0.2^3 and the part of the sheet's slab outside the walls (the rim of a sheet is flush)
                 double outside = Math.Max(0, 2 * d - Math.Max(0, Math.Min(height + d, 1 + d) - Math.Max(height - d, 1 - d)));
-                Assert.Equal(2.2 * 2.2 * 2.2 - 1.8 * 1.8 * 1.8 + outside, Invariance.Volume(op.Result), 1e-6);
+                Assert.Equal(2.2 * 2.2 * 2.2 - 1.8 * 1.8 * 1.8 + 0.6 * 0.6 * 0.6 - 0.2 * 0.2 * 0.2 + outside, Invariance.Volume(op.Result), 1e-6);
             }
         }
 
