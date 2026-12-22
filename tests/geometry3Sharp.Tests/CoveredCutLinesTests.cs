@@ -545,7 +545,7 @@ namespace geometry3Sharp.Tests
             var op = new MeshMiteredOffset { Mesh = cone, Mode = MeshMiteredOffset.OffsetModes.Outward, Distance = 0.1, MinBoxOverlaps = 0 };
             for (int run = 0; run < 2; ++run) {
                 Assert.True(op.Compute(), op.Error);
-                Assert.InRange(op.Crossings, 1, 9);
+                Assert.InRange(op.Crossings, 3.4, 3.8);
                 Assert.False(op.UsedCoveredLines);
                 Assert.True(op.BooleanPieces > covered.BooleanPieces);
                 AssertSame(complete.Result, op.Result, "cone");
