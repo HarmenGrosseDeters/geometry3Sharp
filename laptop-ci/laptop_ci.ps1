@@ -119,7 +119,8 @@ $branch = 'runs/laptop-ci-' + (Get-Date -Format 'yyyy-MM-dd')
 if (git ls-remote --heads origin $branch) { $branch += '-' + (Get-Date -Format 'HHmm') }
 git switch -c $branch
 git add -f laptop-ci
-git commit -q -m "Laptop CI, Windows part, at $commit"
+# a neutral identity: the branch is public, the personal git identity of the machine must not be in it
+git -c user.name=laptop-ci -c user.email=laptop-ci@invalid -c commit.gpgsign=false commit -q -m "Laptop CI, Windows part, at $commit"
 git push -u origin $branch
 Get-Content "$out\summary.md"
 Write-Host "pushed: $branch    local logs (do not share): $res"
