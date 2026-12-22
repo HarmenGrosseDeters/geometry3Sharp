@@ -1,0 +1,167 @@
+// An independent judge of hollow spaces: does a result keep the empty space that the input file stores inside inner shells? (#3248)
+// It shares no code with MeshRobustRepair's own report. Usage: HollowThingi <model> | HollowThingi plant
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using g3;
+using gs;
+
+class Shell {
+    public List<int> Tris = new(); public bool Closed, Consistent; public double Volume; public AxisAlignedBox3d Box;
+    public Shell Parent; public int Depth; public int Rejected; public List<Vector3d> Points = new(); public string Class = "";
+}
+static class J {
+    static readonly Vector3d[] Dirs = { new(0.5377,0.6311,0.5591), new(-0.7012,0.2203,0.6781), new(0.1203,-0.8911,0.4377) };
+    public static DMesh3 Weld(DMesh3 m) {
+        var o = new DMesh3(); var id = new Dictionary<Vector3d,int>();
+        int V(Vector3d p) => id.TryGetValue(p, out int v) ? v : id[p] = o.AppendVertex(p);
+        var soup = new List<Index3i>();
+        foreach (int t in m.TriangleIndices()) {
+            int a = V(m.GetTriVertex(t,0)), b = V(m.GetTriVertex(t,1)), c = V(m.GetTriVertex(t,2));
+            if (a!=b && b!=c && a!=c) soup.Add(new Index3i(a,b,c));
+        }
+        // keeps non-manifold and doubled triangles: own vertex copies where DMesh3 refuses
+        foreach (var t in soup) if (o.AppendTriangle(t.a,t.b,t.c) < 0)
+            o.AppendTriangle(o.AppendVertex(o.GetVertex(t.a)), o.AppendVertex(o.GetVertex(t.b)), o.AppendVertex(o.GetVertex(t.c)));
+        return o;
+    }
+    public static List<Vector3d[]> Soup(DMesh3 m) => m.TriangleIndices().Select(t => new[]{m.GetTriVertex(t,0),m.GetTriVertex(t,1),m.GetTriVertex(t,2)}).ToList();
+    static bool Hit(Vector3d o, Vector3d d, Vector3d[] t) => Distance(o,d,t) > 0;
+    // the ray parameter of the hit, -1 if none
+    static double Distance(Vector3d o, Vector3d d, Vector3d[] t) {
+        Vector3d e1=t[1]-t[0], e2=t[2]-t[0], p=d.Cross(e2); double det=e1.Dot(p); if (det==0) return -1;
+        Vector3d s=o-t[0]; double u=s.Dot(p)/det; if (u<0||u>1) return -1;
+        Vector3d q=s.Cross(e1); double v=d.Dot(q)/det; if (v<0||u+v>1) return -1;
+        return e2.Dot(q)/det;
+    }
+    public static bool Inside(Vector3d p, List<Vector3d[]> tris) {
+        int votes=0; foreach (var d in Dirs) { int n=0; foreach (var t in tris) if (Hit(p,d,t)) n++; if (n%2==1) votes++; }
+        return votes>=2;
+    }
+    public static double Winding(Vector3d p, List<Vector3d[]> tris) {
+        double sum=0; foreach (var t in tris) {
+            Vector3d a=t[0]-p,b=t[1]-p,c=t[2]-p; double la=a.Length,lb=b.Length,lc=c.Length;
+            sum += Math.Atan2(a.Dot(b.Cross(c)), la*lb*lc + a.Dot(b)*lc + b.Dot(c)*la + c.Dot(a)*lb);
+        } return sum/(2*Math.PI);
+    }
+    // inner shells of the file, each with sample points of the space it bounds
+    public const int MaxShellsLooked = 400;
+    public static List<Shell> Inner(DMesh3 file, int perShell=60, int maxShells=40) {
+        var w = Weld(file); var soup = Soup(w);
+        // components over shared positions of edges
+        var tids = w.TriangleIndices().ToList(); var uf = Enumerable.Range(0,tids.Count).ToArray();
+        int F(int x){ while(uf[x]!=x) x=uf[x]=uf[uf[x]]; return x; }
+        var pos = new Dictionary<Vector3d,int>(); int P(Vector3d p) => pos.TryGetValue(p,out int v)?v:pos[p]=pos.Count;
+        var edges = new Dictionary<(int,int),List<(int tri,int dir)>>();
+        for (int i=0;i<tids.Count;i++) { var t = soup[i]; int[] q={P(t[0]),P(t[1]),P(t[2])};
+            for (int j=0;j<3;j++){ int a=q[j], b=q[(j+1)%3]; var k=a<b?(a,b):(b,a); if(!edges.TryGetValue(k,out var l)) edges[k]=l=new(); l.Add((i,a<b?1:-1)); } }
+        foreach (var l in edges.Values) for (int i=1;i<l.Count;i++) uf[F(l[i].tri)] = F(l[0].tri);
+        var by = new Dictionary<int,Shell>();
+        for (int i=0;i<tids.Count;i++) { int r=F(i); if(!by.TryGetValue(r,out var s)) by[r]=s=new Shell{Closed=true,Consistent=true,Box=AxisAlignedBox3d.Empty}; s.Tris.Add(i); foreach(var p in soup[i]) s.Box.Contain(p); }
+        foreach (var l in edges.Values) { var s=by[F(l[0].tri)]; if (l.Count%2==1) s.Closed=false; if (l.Count==2 && l[0].dir+l[1].dir!=0) s.Consistent=false; }
+        foreach (var s in by.Values) { var c=s.Box.Center; s.Volume = s.Tris.Sum(i => (soup[i][0]-c).Dot((soup[i][1]-c).Cross(soup[i][2]-c))/6); }
+        var shells = by.Values.Where(s=>s.Tris.Count>=4).OrderByDescending(s=>s.Box.Volume).Take(MaxShellsLooked).ToList();
+        var inner = new List<Shell>(); var rnd = new Random(1);
+        foreach (var s in shells) {
+            // containment: the centroid of one triangle (and two more) inside a shell with a bigger box
+            var probes = new[]{0, s.Tris.Count/3, 2*s.Tris.Count/3}.Select(k=>{var t=soup[s.Tris[k]]; return (t[0]+t[1]+t[2])/3.0;}).ToArray();
+            foreach (var o in shells) {
+                if (o==s || !o.Box.Contains(s.Box) || o.Box.Volume<=s.Box.Volume) continue;
+                var ot = o.Tris.Select(i=>soup[i]).ToList();
+                int n = probes.Count(p => o.Consistent ? Math.Abs(Winding(p,ot))>0.5 : Inside(p,ot));
+                if (n>=2) { s.Depth++; if (s.Parent==null || o.Box.Volume<s.Parent.Box.Volume) s.Parent=o; }
+            }
+            if (s.Depth>0) inner.Add(s);
+            if (inner.Count>=maxShells) break;
+        }
+        foreach (var s in inner) {
+            var st = s.Tris.Select(i=>soup[i]).ToList();
+            bool sameSign = Math.Sign(s.Volume)==Math.Sign(s.Parent.Volume);
+            s.Class = !s.Consistent || !s.Parent.Consistent ? "unclear-mixed"
+                : (s.Closed ? "" : "open-") + (sameSign ? "same" : "hollow");
+            var children = inner.Where(c=>c.Parent==s).Select(c=>c.Tris.Select(i=>soup[i]).ToList()).ToList();
+            for (int a=0; a<60*perShell && s.Points.Count<perShell; a++) {
+                var p = new Vector3d(s.Box.Min.x+rnd.NextDouble()*s.Box.Width, s.Box.Min.y+rnd.NextDouble()*s.Box.Height, s.Box.Min.z+rnd.NextDouble()*s.Box.Depth);
+                bool inS = s.Consistent ? Math.Abs(Winding(p,st))>0.5 : Inside(p,st);
+                if (!inS || children.Any(c=>Inside(p,c))) continue;
+                if (s.Class.EndsWith("hollow")) { if (Math.Abs(Winding(p,soup))>=0.5) { s.Rejected++; continue; } }
+                else if (s.Class.EndsWith("same")) { if (Math.Abs(Winding(p,soup))<0.5) { s.Rejected++; continue; } }
+                s.Points.Add(p);
+            }
+            // a thin slit fills little of its box: from triangle centroids, halfway to the next wall along the normal
+            for (int a=0; a<4*perShell && s.Points.Count<perShell; a++) {
+                var t = st[rnd.Next(st.Count)];
+                var n = (t[1]-t[0]).Cross(t[2]-t[0]); if (n.Length==0) continue; n /= n.Length;
+                var c = t[0] + (t[1]-t[0])*(0.2+0.3*rnd.NextDouble()) + (t[2]-t[0])*(0.2+0.3*rnd.NextDouble());
+                foreach (var d in new[]{n, -n}) {
+                    double near = double.MaxValue;
+                    foreach (var o in st) { double h = Distance(c, d, o); if (h > 1e-12*s.Box.DiagonalLength && h < near) near = h; }
+                    if (near == double.MaxValue) continue;
+                    var p = c + d*(0.5*near);
+                    bool inS = s.Consistent ? Math.Abs(Winding(p,st))>0.5 : Inside(p,st);
+                    if (!inS || children.Any(x=>Inside(p,x))) continue;
+                    if (s.Class.EndsWith("hollow")) { if (Math.Abs(Winding(p,soup))>=0.5) { s.Rejected++; continue; } }
+                    else if (s.Class.EndsWith("same")) { if (Math.Abs(Winding(p,soup))<0.5) { s.Rejected++; continue; } }
+                    s.Points.Add(p); break;
+                }
+            }
+        }
+        return inner;
+    }
+    public const int MinPoints = 3;
+    // why a shell is not judged: it has no volume (doubled triangles), its inside is not what its class says in the file
+    // (eg another part fills it), or no sample point was found
+    public static string Unjudged(Shell s) => Math.Abs(s.Volume) <= 1e-12*Math.Pow(s.Box.DiagonalLength, 3) ? "flat" : s.Rejected > 0 ? "filled-by-another-part" : "no-point";
+    // per judged shell (MinPoints or more): is more than half of its points solid in the result? A result means its nonzero winding number
+    public static List<object> Judge(List<Shell> inner, DMesh3 res, double diagonal) {
+        var soup = Soup(res);
+        var rows = new List<object>();
+        foreach (var s in inner) {
+            if (s.Points.Count < MinPoints) continue;
+            int solid = s.Points.Count(p=>Math.Abs(Winding(p,soup))>0.5);
+            rows.Add(new { cls = s.Class, points = s.Points.Count, solid, filled = solid > s.Points.Count/2,
+                boxRel = s.Box.DiagonalLength/diagonal, volRel = Math.Abs(s.Volume/s.Parent.Volume), tris = s.Tris.Count });
+        }
+        return rows;
+    }
+}
+
+class Program {
+    static Dictionary<string,object> Row(DMesh3 m, double timeout) {
+        var inner = J.Inner(m);
+        var row = new Dictionary<string,object> {
+            ["tris_in"] = m.TriangleCount,
+            ["inner"] = inner.GroupBy(s=>s.Class).ToDictionary(g=>g.Key, g=>g.Count()),
+            ["unjudged"] = inner.Where(s=>s.Points.Count<J.MinPoints).GroupBy(J.Unjudged).ToDictionary(g=>g.Key, g=>g.Count()),
+        };
+        if (inner.All(s=>s.Points.Count<J.MinPoints)) return row;
+        var clock = Stopwatch.StartNew();
+        var r = new MeshRobustRepair(new DMesh3(m)) { CancelF = ()=>clock.Elapsed.TotalSeconds>timeout };
+        // an arm with the opt-in of PR 3339
+        if (Environment.GetEnvironmentVariable("HOLLOW_RESOLVE_OPEN") == "1") Set(r, "ResolveOpenInputs", true);
+        row["ok"] = r.Apply();
+        row["repair_s"] = Math.Round(clock.Elapsed.TotalSeconds, 1);
+        row["path"] = r.ResultPath.ToString();
+        row["reason"] = r.ResultReason;
+        row["flipped"] = r.ComponentsFlippedByNesting;
+        foreach (var n in new[]{"HollowSpacesFilled","UnclearShellsFilled"}) { var v = Get(r, n); if (v != null) row[n] = v; }
+        if (r.ResultPath != MeshRobustRepair.ResultPaths.None && r.Mesh != null && r.Mesh.TriangleCount > 0)
+            row["shells"] = J.Judge(inner, r.Mesh, m.GetBounds().DiagonalLength);
+        return row;
+    }
+    static object Get(object o, string name) => o.GetType().GetProperty(name)?.GetValue(o) ?? o.GetType().GetField(name)?.GetValue(o);
+    static void Set(object o, string name, object value) {
+        var f = o.GetType().GetField(name);
+        if (f != null) f.SetValue(o, value);
+        else (o.GetType().GetProperty(name) ?? throw new InvalidOperationException("this library has no " + name)).SetValue(o, value);
+    }
+    static int Main(string[] a) {
+        if (a[0]=="plant") return Plant.Run();
+        double timeout = a.Length > 1 ? double.Parse(a[1], System.Globalization.CultureInfo.InvariantCulture) : 120;
+        Console.WriteLine(JsonSerializer.Serialize(Row(StandardMeshReader.ReadMesh(a[0]), timeout)));
+        return 0;
+    }
+}

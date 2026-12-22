@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+"""Does MeshRobustRepair keep the hollow spaces of real files? (#3248)
+
+  run <cases.jsonl> <data> <out.jsonl> --arm name=<HollowThingi.dll> [--arm ...] [--resolve-open name] [--timeout S]
+  summary <rows file>...      per arm: hollow shells filled, successes that filled a stored hollow (the would-be refusals), canaries
+
+The cases and the models come from benchmarks/RepairFidelityThingi/thingi_fidelity.py (plan, fetch). No row holds a mesh.
+"""
+import argparse, collections, json, os, re, subprocess, sys, time
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "RepairFidelityThingi"))
+
+# canaries, measured on master a9d7a424: 196125 keeps its 3 hollows, 96453 has 2 slits that the repair fills
+CANARIES = {"196125": (0, 3), "96453": (2, 2)}
+STORED_HOLLOW = ("hollow", "open-hollow")
+
+def load(paths):
+    rows = []
+    for p in paths:
+        with open(p, errors="replace") as f:
+            for l in f:
+                i = l.find("row| ")
+                l = (l[i + 5:] if i >= 0 else l).strip()
+                if l.startswith("{") and l.endswith("}"):
+                    try:
+                        rows.append(json.loads(l))
+                    except ValueError:
+                        pass
+    return rows
+
+def run(a):
+    import thingi_fidelity as tf
+    arms = [x.split("=", 1) for x in a.arm]
+    done = {(r["id"], r["arm"]) for r in load([a.out])} if os.path.exists(a.out) else set()
+    for c in tf.load_cases(a.cases):
+        for name, dll in arms:
+            if (c["id"], name) in done:
+                continue
+            env = dict(os.environ, HOLLOW_RESOLVE_OPEN="1" if name in a.resolve_open else "0")
+            t0 = time.time()
+            try:
+                p = subprocess.run(["dotnet", dll, tf.mesh_path(a.data, c["id"]), str(a.timeout)], capture_output=True, text=True, timeout=2 * a.timeout + 60, env=env)
+                got = [json.loads(l) for l in p.stdout.splitlines() if l.startswith("{")]
+                r = got[0] if p.returncode == 0 and got else {"error": "process failed: " + re.sub(r"/\S+", "<path>", p.stderr or "")[-200:]}
+            except subprocess.TimeoutExpired:
+                r = {"error": "timeout"}
+            r.update({"id": c["id"], "arm": name, "wall_s": round(time.time() - t0, 1)})
+            with open(a.out, "a") as f:
+                f.write(json.dumps(r) + "\n")
+            print("row| " + json.dumps(r), flush=True)
+
+def filled(row):
+    """the stored hollows of a success that its result fills"""
+    if not row.get("ok"):
+        return []
+    return [s for s in row.get("shells", []) if s["cls"] in STORED_HOLLOW and s["filled"]]
+
+def summary(rows):
+    out = []
+    arms = list(dict.fromkeys(r["arm"] for r in rows))
+    by = {(r["id"], r["arm"]): r for r in rows}
+    if "master" in arms:
+        for k, (bad, total) in CANARIES.items():
+            r = by.get((k, "master"), {})
+            shells = [s for s in r.get("shells", []) if s["cls"] in STORED_HOLLOW]
+            got = (sum(s["filled"] for s in shells), len(shells))
+            out.append(f"canary {k} on master: filled {got[0]} of {got[1]}, expected {bad} of {total}: {'ok' if got == (bad, total) else 'INVALID RUN'}")
+    else:
+        out.append("canary: no arm named master: INVALID RUN")
+    for arm in arms:
+        rs = [r for r in rows if r["arm"] == arm and r["id"] not in CANARIES]
+        errors = [r for r in rs if "error" in r]
+        with_inner = [r for r in rs if r.get("inner")]
+        judged = [r for r in rs if "ok" in r]
+        out.append(f"\n## {arm}: {len(rs)} models, {len(with_inner)} with inner shells, {len(judged)} repaired and judged, {len(errors)} without answer")
+        out.append(f"success {sum(r['ok'] for r in judged)}, refused {sum(not r['ok'] for r in judged)}, shells not judged {dict(sum((collections.Counter(r.get('unjudged', {})) for r in rs), collections.Counter()))}")
+        shells = collections.defaultdict(lambda: [0, 0, 0, 0])
+        for r in judged:
+            for s in r.get("shells", []):
+                t = shells[s["cls"]]
+                t[0] += 1
+                t[1] += s["filled"]
+                t[2] += s["filled"] and r["ok"]
+        out.append("| class in the file | shells | filled | filled in a success |\n|---|---|---|---|")
+        out += [f"| {k} | {v[0]} | {v[1]} | {v[2]} |" for k, v in sorted(shells.items())]
+        would = [r for r in judged if filled(r)]
+        out.append(f"successes that fill a stored hollow (would become refusals): {len(would)}")
+        for r in would:
+            f = filled(r)
+            out.append(f"  {r['id']}: {len(f)} shell(s), largest diagonal {max(s['boxRel'] for s in f):.3g} of the model, volume {max(s['volRel'] for s in f):.3g} of the shell around it")
+        if arm != "master":
+            lost = [k for (k, n), r in by.items() if n == arm and by.get((k, "master"), {}).get("ok") and not r.get("ok") and k not in CANARIES]
+            more = [k for (k, n), r in by.items() if n == arm and r.get("ok") and len(filled(r)) > len(filled(by.get((k, "master"), {}))) and by.get((k, "master"), {}).get("ok")]
+            out.append(f"success on master, not here: {len(lost)} {sorted(lost, key=int)[:30]}")
+            out.append(f"fills more than master: {len(more)} {sorted(more, key=int)[:30]}")
+    return "\n".join(out)
+
+def main():
+    ap = argparse.ArgumentParser()
+    sp = ap.add_subparsers(dest="cmd", required=True)
+    p = sp.add_parser("run"); p.add_argument("cases"); p.add_argument("data"); p.add_argument("out")
+    p.add_argument("--arm", action="append", required=True); p.add_argument("--resolve-open", action="append", default=[]); p.add_argument("--timeout", type=int, default=120)
+    p = sp.add_parser("summary"); p.add_argument("paths", nargs="+")
+    a = ap.parse_args()
+    if a.cmd == "run":
+        run(a)
+    else:
+        print(summary(load(a.paths)))
+
+if __name__ == "__main__":
+    main()
