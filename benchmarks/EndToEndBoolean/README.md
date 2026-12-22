@@ -49,3 +49,9 @@ Runs 50926218153 (pairs 0 to 119, all paths), 50933438804 and 50934148126 (pairs
 Counted from the rows, not a path of the library: `pipeline`, and where it refuses `repair`. That order was found on pairs 0 to 119 (118 of 120) and
 registered before pairs 120 to 239, where it gives 119 of 120 (`repair` alone 116, `pipeline` alone 93).
 Manifold documents that its input must not intersect itself, and MeshFix keeps one part of a model by design.
+
+**Web models** (100 Objaverse pairs, pose `random`; the judge can decide in 55): `pipeline` 6 right, `repair` 38, both in the order above 39 = 71 %, with 24 of
+165 operations silently wrong. Most of these files are many thin open parts; `Solidify` loses walls thinner than its grid.
+
+**The repair's own measure** (`ResultVolumeIoU`, in the rows as `iou_A` / `iou_B`) is below 0.99 for 13 of the 14 web pairs with a silent error and for both real
+defects of the Thingi10K pairs (68655, 148764). It is also below 0.99 for 5 of 232 right Thingi10K pairs and 8 of 38 right web pairs. One wrong model (745208a7) has 1.0.
