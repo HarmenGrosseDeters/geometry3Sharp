@@ -145,17 +145,19 @@ static class Program
         Pairs(tree, D, r, tris, tids, () => InTime(0.6));
         if (InTime(0.65)) {
             var hull = new ConvexHull3(mesh);
-            int step = Math.Max(1, verts.Length / 3000);
             var input = new HashSet<Vector3d>(verts);
             int Faults()   // input points outside, hull vertices that are no input point, an open hull
             {
                 if (hull.Dimension >= 0 && hull.Dimension < 3) return 0;
                 DMesh3 R = hull.Result;
                 if (R == null) return -1;
-                var planes = R.TriangleIndices().Select(t => { var T = new Triangle3d(); R.GetTriVertices(t, ref T.V0, ref T.V1, ref T.V2); return (n: (T.V1 - T.V0).Cross(T.V2 - T.V0).Normalized, o: T.V0); }).ToArray();
+                var faces = R.TriangleIndices().Select(t => { var T = new Triangle3d(); R.GetTriVertices(t, ref T.V0, ref T.V1, ref T.V2); return T; }).ToArray();
                 int faults = R.VertexIndices().Count(v => !input.Contains(R.GetVertex(v))) + (R.IsClosed() ? 0 : 1);
+                // exact side test: a rounded normal is meaningless on a nearly degenerate face (positive: beyond an outward face)
+                // all points, or a sample that keeps the check to about 5e7 side tests
+                int step = Math.Max(1, (int)(verts.Length / Math.Max(1.0, Math.Min(3000, 5e7 / Math.Max(1, faces.Length)))));
                 for (int i = 0; i < verts.Length; i += step)
-                    if (planes.Any(pl => pl.n.Dot(verts[i] - pl.o) > 1e-9 * D)) ++faults;
+                    if (faces.Any(T => ExactPredicates.Orient3d(T.V0, T.V1, T.V2, verts[i]) > 0)) ++faults;
                 return faults;
             }
             // the time is of Compute() alone; the check of its result runs outside the stopwatch

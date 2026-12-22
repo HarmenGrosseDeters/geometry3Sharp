@@ -14,7 +14,7 @@ python3 -I $S run cases.jsonl <dir> rows.jsonl --timeout 240
 python3 -I $S summary rows.jsonl                      # exit code 1 if a canary is wrong
 ```
 
-The hull is checked for containment of the input points, hull vertices that are input points and closedness, not against a second hull;
+The hull is checked for containment of the input points, hull vertices that are input points and closedness, not against a second hull (a flat or line result is taken as reported);
 its time is that of `Compute()`.
 
 Canaries, on a procedural sphere: one must agree on every query kind, one with deliberately damaged brute-force answers must disagree on
