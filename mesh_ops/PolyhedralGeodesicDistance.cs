@@ -181,8 +181,9 @@ namespace g3
             for (int v = 0; v < n; ++v) { Distance[v] = double.NaN; NearestSource[v] = -1; }
             Windows = 0; Merges = 0; UnreachedVertices = 0; FastClassifiedCount = 0; WindowVisits = 0; MaxErrorBound = double.NaN;
             StopKey = StopMaxXi = StopWindowsXi = StopXiSeen = StopChordSlack = double.NaN; ReachedAtStop = XiAtStop = CovAtStop = ChordAtStop = null;
+            MergeShift = double.NaN;
             try {
-                Status = Run(sourceVertices);
+                Status = RetryWithShortEdgesMerged ? RunWithRetry(sourceVertices) : Run(sourceVertices);
             } finally {
                 edgeA = edgeB = sideOpp = sideLeftE = sideRightE = sideLeftS = sideRightS = null;
                 sideCx = sideCy = null;
@@ -288,7 +289,7 @@ namespace g3
             foreach (int s in src) { kind[s] = 1; root[s] = s; dist[s] = 0; vrec[s].Kind = 1; Push(~s, 0); }
             long pops = 0;
             while (hn > 0) {
-                if (Windows > maxWindows) { KeepFinalAtStop(n); return PolyhedralGeodesicStatus.WindowLimit; }
+                if (Windows > maxWindows || (limitVisits && WindowVisits > VisitsPerWindowLimit * Math.Max(Windows, 2L * Mesh.VertexCount))) { KeepFinalAtStop(n); return PolyhedralGeodesicStatus.WindowLimit; }
                 if ((++pops & 1023) == 0 && CancelRequested != null && CancelRequested()) return PolyhedralGeodesicStatus.Cancelled;
                 int id = PopMin();
                 if (id < 0) { int v = ~id; if (dist[v] < emitted[v]) Emit(v); continue; }
