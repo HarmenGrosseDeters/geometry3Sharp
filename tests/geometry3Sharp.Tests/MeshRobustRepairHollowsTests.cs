@@ -347,6 +347,29 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1, r.HollowSpacesFilled);
         }
 
+        // a gap across the body, tilted: it fills almost nothing of its box, so points drawn in the box miss it
+        [Theory]
+        [InlineData(1e-3, false)]
+        [InlineData(1e-6, false)]
+        [InlineData(1e-6, true)]
+        public void AThinTiltedGap_IsSeen_AndPutBack(double thickness, bool sameWay)
+        {
+            DMesh3 gap = Outward(new GridBox3Generator() { Box = new Box3d(Vector3d.Zero, new Vector3d(2, 2, thickness / 2)), EdgeVertices = 3, NoSharedVertices = false }.Generate().MakeDMesh());
+            MeshTransforms.Rotate(gap, Vector3d.Zero, new Quaterniond(new Vector3d(1, 2, 0.5).Normalized, 40));
+            if (sameWay == false) gap.ReverseOrientation();
+            DMesh3 body = Box(0, 5, 4), input = Joined(body, gap);
+            MeshRobustRepairHollows.Count(input, input, body, out int filled, out int unclear);
+            Assert.Equal(sameWay ? "0 1" : "1 0", filled + " " + unclear);
+            MeshRobustRepairHollows.Count(input, input, input, out filled, out unclear);
+            Assert.Equal(sameWay ? "0 1" : "0 0", filled + " " + unclear);
+            if (sameWay)
+                return;
+            DMesh3 back = MeshRobustRepairHollows.WithWalls(input, input, body, true, () => false);
+            AssertClean(back);
+            Assert.Equal(1000 - 16 * thickness, Invariance.Volume(back), 9);
+            Assert.Equal(input.TriangleCount, back.TriangleCount);
+        }
+
         [Fact]
         public void InEveryFrame_TheSameResult_WithTheWallsPutBack()
         {

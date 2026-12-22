@@ -9,8 +9,8 @@ namespace gs
     /// A shell (a connected component, closed or with holes) is judged at sampled points of its box that it encloses and that lie in the solid without it. Where the
     /// shell runs against the solid the winding number of all is 0: a hollow space. Where it runs the same way it is 2: a wall with the wrong orientation, or a body
     /// modelled inside another, which the input does not say. Points where a winding number does not decide (between 1/4 and 3/4 off a whole number of shells, near a
-    /// hole of the input) do not count, and a shell of which more than a fifth lies outside the others is a part that overlaps them, not one inside. WithWalls puts the walls of
-    /// the filled ones back. Deterministic (fixed seed per shell, no sum across threads).
+    /// hole of the input) do not count. A gap too thin for random points of its box is judged at points halfway between its two sides. A shell of which more than a
+    /// fifth lies outside the others is a part that overlaps them, not one inside. WithWalls puts the walls of the filled ones back. Deterministic (fixed seed per shell, no sum across threads).
     /// </summary>
     internal static class MeshRobustRepairHollows
     {
@@ -79,16 +79,15 @@ namespace gs
                 AxisAlignedBox3d box = shells[k].Box;
                 var rnd = new Random(1 + 7919 * k);
                 int hollow = 0, hollowFilled = 0, same = 0, sameFilled = 0, outside = 0;
-                for (int i = 0; i < Tries && hollow < Points && same < Points && (i < 512 || hollow + same > 0); ++i) {
-                    var p = box.Min + new Vector3d(rnd.NextDouble() * box.Width, rnd.NextDouble() * box.Height, rnd.NextDouble() * box.Depth);
+                Action<Vector3d> look = (p) => {
                     double w = own.FastWindingNumber(p);
                     if (Math.Abs(w) < 0.75)
-                        continue;
+                        return;
                     double all = tree.FastWindingNumber(p), rest = all - w;
                     bool emptyAsGiven = Math.Abs(givenTree.FastWindingNumber(p)) <= 0.25;
                     if (Math.Abs(rest) < (emptyAsGiven ? 0.5 : 0.75)) {
                         ++outside;
-                        continue;
+                        return;
                     }
                     if (Math.Abs(all) <= 0.25 || emptyAsGiven) {
                         ++hollow;
@@ -97,6 +96,14 @@ namespace gs
                         ++same;
                         if (solid(p)) ++sameFilled;
                     }
+                };
+                for (int i = 0; i < Tries && hollow < Points && same < Points && (i < 512 || hollow + same > 0); ++i)
+                    look(box.Min + new Vector3d(rnd.NextDouble() * box.Width, rnd.NextDouble() * box.Height, rnd.NextDouble() * box.Depth));
+                // (a gap much thinner than its box: random points miss it)
+                if (hollow < MinPoints && same < MinPoints && outside < MinPoints) {
+                    hollow = hollowFilled = same = sameFilled = outside = 0;
+                    foreach (Vector3d p in halfway(own))
+                        look(p);
                 }
                 if (hollow >= MinPoints && 4 * outside <= hollow && 2 * hollowFilled > hollow)
                     shells[k].Kind = Kinds.HollowFilled;
@@ -110,6 +117,29 @@ namespace gs
             else
                 gParallel.ForEach_Sequential(Interval1i.Range(inner.Count), judge);
             return shells;
+        }
+
+        // points halfway between a triangle of the shell and the surface of the shell opposite it, to either side, from up to 2 * Points triangles
+        static List<Vector3d> halfway(DMeshAABBTree3 shell)
+        {
+            var points = new List<Vector3d>();
+            DMesh3 m = shell.Mesh;
+            int n = Math.Min(2 * Points, m.TriangleCount);
+            for (int i = 0; i < n; ++i) {
+                int tid = (int)((long)i * m.TriangleCount / n);      // (a submesh: its ids have no gaps)
+                Vector3d c = m.GetTriCentroid(tid), normal = m.GetTriNormal(tid);
+                if (normal.LengthSquared < 0.5)
+                    continue;
+                shell.TriangleFilterF = (t) => t != tid;
+                for (int side = -1; side <= 1; side += 2) {
+                    var ray = new Ray3d(c, side * normal);
+                    int hit = shell.FindNearestHitTriangle(ray);
+                    if (hit != DMesh3.InvalidID)
+                        points.Add(c + 0.5 * MeshQueries.TriangleIntersection(m, hit, ray).RayParameter * ray.Direction);
+                }
+            }
+            shell.TriangleFilterF = null;
+            return points;
         }
 
         /// <summary>
