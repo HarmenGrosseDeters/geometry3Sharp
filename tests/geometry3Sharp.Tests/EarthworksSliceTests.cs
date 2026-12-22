@@ -217,6 +217,13 @@ namespace geometry3Sharp.Tests
             Assert.InRange(clean.PlannedVsActualCutIoU, 0.01, 0.99);
             Assert.Equal(clean.PlannedVsActualCutIoU, r.PlannedVsActualCutIoU);
 
+            // a plan of 5 m cuts lies below the threshold: no overlap to report where nothing was dug, 0 where something was
+            var small = Opts(0.7); small.BenchCount = 1; small.BenchHeightM = 5.0; small.FloorZ = 95.0;
+            var undug = EarthworksSliceRunner.EvaluateSinceCopernicus(Copernicus, Copernicus, 0.0, 0.0, 2000.0, 2000.0, small);
+            Assert.True(undug.PlannedCutM3 > 0.0);
+            Assert.True(double.IsNaN(undug.PlannedVsActualCutIoU), $"IoU {undug.PlannedVsActualCutIoU}");
+            Assert.Equal(0.0, EarthworksSliceRunner.EvaluateSinceCopernicus(Loaded, Copernicus, 0.0, 0.0, 2000.0, 2000.0, small).PlannedVsActualCutIoU);
+
             // a larger noise band wins; without the comparison there is no credit
             Assert.Equal(12.0, EarthworksSliceRunner.EvaluateSinceCopernicus(Loaded, Copernicus, 0.0, 0.0, 2000.0, 2000.0, Opts(12.0)).RadarThresholdM);
             Assert.Null(EarthworksSliceRunner.Evaluate(Loaded, 0.0, 0.0, 2000.0, 2000.0, Opts(0.7)).DataCredit);

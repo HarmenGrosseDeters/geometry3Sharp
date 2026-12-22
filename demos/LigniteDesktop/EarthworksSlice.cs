@@ -416,7 +416,10 @@ namespace LigniteDesktop
                     x0, y0, x0 + nx * options.CellM, y0 + ny * options.CellM,
                     options.CellM, options.OnTargetTolM);
 
-                cutIoU = CutFillGrid.CutVolumeIoU(plannedCutFill, actualCutFill, Math.Max(options.OnTargetTolM, options.FixedChangeThresholdM ?? 0.0));
+                double iouThresholdM = Math.Max(options.OnTargetTolM, options.FixedChangeThresholdM ?? 0.0);
+                // (CutVolumeIoU gives 1 when neither side has a cut above the threshold: with a plan that lies below it there is nothing to compare, not a match)
+                bool planBelowThreshold = plannedCutFill.CutM3 > 0.0 && plannedCutFill.MaxCutM <= iouThresholdM && !(actualCutFill.MaxCutM > iouThresholdM);
+                cutIoU = planBelowThreshold ? double.NaN : CutFillGrid.CutVolumeIoU(plannedCutFill, actualCutFill, iouThresholdM);
             }
 
             // 5. Build viewport SubsurfaceMesh overlays
