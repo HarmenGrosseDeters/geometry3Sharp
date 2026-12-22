@@ -1,4 +1,4 @@
-// Real-data checks of the modules that were tested on procedural shapes only: geodesic distances, ARAP, biharmonic deformation, hole filling, TPMS lattices; second set (Program.Extra.cs): remesher, winding-number contouring, Clipper2 and the constrained Delaunay triangulation on planar sections.
+﻿// Real-data checks of the modules that were tested on procedural shapes only: geodesic distances, ARAP, biharmonic deformation, hole filling, TPMS lattices; second set (Program.Extra.cs): remesher, winding-number contouring, Clipper2 and the constrained Delaunay triangulation on planar sections.
 // One process = one case (clean closed Thingi10K model x module); one JSON row on stdout (ids, sizes, verdict, ratios, defect classes; never a
 // coordinate or a mesh). The driver is thingi_modules.py (README.md).
 //
@@ -471,6 +471,7 @@ static partial class Program
             double removedArea = removed.Sum(t => mesh.GetTriArea(t));
             double meanLoopEdge = MeanLoopEdge(punched, loop);
             {   // (probe #2749, never merged: the volume question, and the triangles of area 0 of the constrained fill without and with their removal)
+                if (Environment.GetEnvironmentVariable("FAIR_OLD") != "1") { FairProbe.Run(mesh, punched, removed, key, row); continue; }
                 WhyProbe.Run(mesh, punched, removed, holeDiam, meanLoopEdge, key, row);
                 RefusalProbe.Run(mesh, punched, holeDiam * holeDiam * holeDiam, meanLoopEdge, key, row);
                 foreach (bool constrained in new[] { true, false }) { DMesh3 first = null; bool firstOk = false;

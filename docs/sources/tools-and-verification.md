@@ -102,6 +102,11 @@ No code of the runners repository was taken over. Its benchmark cases (Nefertiti
 grid) are not published; `cube_grid_*` of the `sequence` class is a case of our own modelled after the
 description of the iterated cube grid.
 
+## End-to-end boolean benchmark (`benchmarks/EndToEndBoolean`, `.github/workflows/end-to-end-boolean.yml`, `#1786`)
+
+Used by the benchmark only, never read for the library or shipped with it: libigl 2.6.3 from the package index as the judge (fast winding number, core module, MPL-2.0 by its package data; the wheel also carries GPL parts, which are not loaded), manifold3d 4.0.0
+(Apache-2.0 by its package data) and MeshFix (GPL, pinned commit, built and run as a black box).
+
 ## Black-box offset comparison (`.github/workflows/offset-blackbox-probe.yml`, `#3026`, `#3032`; comparison workflow `offset-blackbox-compare.yml`, `#3059`; `#2623`)
 
 Manual workflow only: it checks which external offset tools (OpenVDB, libigl, scikit-image, trimesh, manifold3d) install on a GitHub-hosted runner from the package index or the distribution, prints their versions and runs a canary on a procedural unit cube. The tools are used as black boxes: no source is read or ported, nothing is built or redistributed, and no mesh file is committed. Their licences have not been checked in this file yet (recorded by the sources audit of 2026-12-18; to be checked before any comparison result is published).

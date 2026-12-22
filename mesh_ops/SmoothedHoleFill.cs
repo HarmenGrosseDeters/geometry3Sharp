@@ -22,11 +22,13 @@ namespace gs
     /// its neighbour across the seam (normals more than 170 degrees apart) or intersects another triangle of the mesh
     /// (exactly; intersections the input has are not counted). If it does not hold, the hole is reopened and filled again
     /// with TargetEdgeLength 0.75, 1 and 0.5 times the mean boundary edge length (an edge length well above the boundary's
-    /// folds the coarse fan fill over the seam, #1507); if no attempt is sound, Apply() returns false and the hole is open
+    /// folds the coarse fan fill over the seam, #1507). If none of these is sound (a hole across an edge or a corner of a part, say, where the
+    /// fan itself folds), the same edge lengths are tried from the triangulation of LiepaHoleFill, and at last that triangulation is taken as it is: a sound fill without
+    /// new vertices, so not a smooth one (FillVertices is empty). If no attempt is sound, Apply() returns false and the hole is open
     /// again: the vertices and triangles of the input keep their ids, coordinates and (if the mesh has them) vertex normals; MaxVertexID and
     /// MaxTriangleID may be larger; FillTriangles and FillVertices are empty. A seam counts as a fold above 170 degrees, or above the
     /// sharpest dihedral of the input at the seam plus 3 degrees (a thin wedge with the hole along its edge). The check scans the
-    /// whole mesh once per attempt (about 60 ms on 265k triangles, 9 ms even for a tiny fill: noticeable only when many holes are filled).
+    /// whole mesh once per attempt, of which there are up to nine (about 60 ms each on 265k triangles, 9 ms even for a tiny fill: noticeable only when many holes are filled).
     /// </summary>
     public class SmoothedHoleFill
     {
@@ -214,7 +216,7 @@ namespace gs
                         if (!double.IsNaN(change)) VolumeChange = change;
                         if (!double.IsNaN(change) && change < -VolumeGuard && snapshot.Covers(FillTriangles))
                             VolumeGuardRetried = guard_refill(useLoop, snapshot);
-                        else if (startFromLiepa && FallBackToConstrained && OffsetDistance <= 0 && snapshot.Covers(FillTriangles) && !whole_fill_is_sound(snapshot))
+                        else if (startFromLiepa && FallBackToConstrained && snapshot.Covers(FillTriangles) && !whole_fill_is_sound(snapshot))
                             ConstrainedFallbackUsed = guard_refill(useLoop, snapshot);
                     }
                     FlatTriangleCount = CountSlivers(Mesh, FillTriangles);
@@ -683,7 +685,6 @@ namespace gs
                 for (int i = 0; i < FillTriangles.Length; ++i)
                     FillTriangles[i] = Mesh.AppendTriangle(liepaTriangles[i], gid);     // (the hole is as it was when the first call added them)
             }
-            FillVertices = new int[0];
             return true;
         }
 
