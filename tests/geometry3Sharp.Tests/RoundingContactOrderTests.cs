@@ -71,6 +71,8 @@ namespace geometry3Sharp.Tests
             Assert.InRange(moved.Length, 1, 2 * after.Rounding.ContactOrderMoves);
             Assert.All(moved, v => Assert.True(before.Result.GetVertex(v).Distance(after.Result.GetVertex(v)) <= after.Rounding.MaxLength));
             Assert.True(after.Rounding.MaxDrift <= after.Rounding.MaxLength);
+            // (a proposal of the stage that is refused is no defect that needs a larger bound)
+            Assert.Equal(before.Rounding.SmallestRejectedDrift, after.Rounding.SmallestRejectedDrift);
 
             // again, and at scales 2^k: the same bit for bit
             Assert.Equal("", BooleanFuzzCheck.SameBits(after.Result, Run(solids, rule).Result, 1));
@@ -184,6 +186,124 @@ namespace geometry3Sharp.Tests
                 Assert.Equal(3, r.InitialCrossedContacts);
                 Assert.Equal(past ? 0 : 3, r.RemainingCrossedContacts);
                 if (past == false) Assert.Equal("", BooleanFuzzCheck.SameBits(copy, m, 1));
+            }
+        }
+
+        // pairs of sheets side by side, the first ones too deep to be solved
+        static DMesh3 ManySheets(int solvable, int deep)
+        {
+            var m = new DMesh3();
+            for (int i = 0; i < deep + solvable; ++i)
+                MeshEditor.Append(m, BooleanFuzzShapes.Map(TwoSheets(i < deep ? 0.05 : 1.0 / (1L << 20), new Vector3d(0, 0.25, 0.25)), p => p + 4 * i * Vector3d.AxisX));
+            return m;
+        }
+
+        // two cones on both sides of one grid of n x n squares, turned as a whole. They touch in the whole grid, but some inner vertices of the second
+        // one (never two next to each other) are inside the first by a random depth from 2^-shallow down to 2^-(shallow + span)
+        static DMesh3 TouchingGrids(int seed, double shallow, double span)
+        {
+            var r = new Random(seed);
+            int n = r.Next(3, 6), corners = (n + 1) * (n + 1);
+            var turn = new Quaterniond(new Vector3d(r.NextDouble() - 0.5, r.NextDouble() - 0.5, r.NextDouble() + 0.5).Normalized, 360 * r.NextDouble());
+            int Id(int i, int j) => i * (n + 1) + j;
+            var depth = new double[corners];
+            for (int i = 1; i < n; ++i)
+                for (int j = 1; j < n; ++j)
+                    if (r.NextDouble() < 0.5 && depth[Id(i - 1, j)] == 0 && depth[Id(i, j - 1)] == 0 && depth[Id(i - 1, j - 1)] == 0)
+                        depth[Id(i, j)] = Math.Pow(2, -shallow - span * r.NextDouble());
+            Vector3d[] grid = Enumerable.Range(0, corners).Select(v => new Vector3d(0, (v / (n + 1) + 0.3 * (r.NextDouble() - 0.5)) / n, (v % (n + 1) + 0.3 * (r.NextDouble() - 0.5)) / n)).ToArray();
+            var m = new DMesh3();
+            foreach (int side in new[] { 1, -1 }) {
+                int o = m.VertexCount;
+                for (int v = 0; v < corners; ++v)
+                    m.AppendVertex(turn * (grid[v] + (side < 0 ? depth[v] : 0) * Vector3d.AxisX));
+                int apex = m.AppendVertex(turn * new Vector3d(side, 0.5, 0.5));
+                void Add(int a, int b, int c) => m.AppendTriangle(a, side < 0 ? b : c, side < 0 ? c : b);
+                for (int i = 0; i < n; ++i) {
+                    for (int j = 0; j < n; ++j) {
+                        Add(o + Id(i, j), o + Id(i + 1, j), o + Id(i + 1, j + 1));
+                        Add(o + Id(i, j), o + Id(i + 1, j + 1), o + Id(i, j + 1));
+                    }
+                    Add(o + Id(i + 1, 0), o + Id(i, 0), apex);
+                    Add(o + Id(i, n), o + Id(i + 1, n), apex);
+                    Add(o + Id(0, i), o + Id(0, i + 1), apex);
+                    Add(o + Id(n, i + 1), o + Id(n, i), apex);
+                }
+            }
+            return m;
+        }
+
+        /// <summary>
+        /// many crossed edges next to each other: the count left is that of the other implementation, and the result is the one with every position
+        /// searched again after every move. In the first seeds some edges at a moved position stay crossed; in the last ones a move makes another one
+        /// possible at a position searched before
+        /// </summary>
+        [Theory]
+        [InlineData(18, 3, new[] { 0, 69, 111, 121, 134, 1560, 13558 })] [InlineData(17.5, 1.5, new[] { 30108, 30156, 33266, 33272 })]
+        public void NeighbouringCrossedEdges_WhatIsNotSearchedAgainChangesNothing(double shallow, double span, int[] seeds)
+        {
+            foreach (int seed in seeds) {
+                DMesh3 m = TouchingGrids(seed, shallow, span), all = new DMesh3(m);
+                MeshRoundingRepair r = RepairOf(m), s = RepairOf(all);
+                Assert.True(r.Apply());
+                MeshRoundingRepair.ContactOrderSearchAllOnThisThread = true;
+                try { Assert.True(s.Apply()); } finally { MeshRoundingRepair.ContactOrderSearchAllOnThisThread = false; }
+                Assert.Equal("", BooleanFuzzCheck.SameBits(all, m, 1));
+                Assert.Equal((s.InitialCrossedContacts, s.RemainingCrossedContacts, s.ContactOrderMoves), (r.InitialCrossedContacts, r.RemainingCrossedContacts, r.ContactOrderMoves));
+                Assert.True(r.ContactOrderTests <= s.ContactOrderTests);
+                Assert.Equal(ContactEdgeOrder.WrongEdges(m), r.RemainingCrossedContacts);
+                Assert.True(r.ContactOrderMoves > 0, seed + " no move");
+            }
+        }
+
+        /// <summary>
+        /// the work grows with the number of crossed edges, not with its square: a move looks again only at the edges at its position, and an
+        /// edge that cannot be solved is searched once, not once per move elsewhere (it was 17.8 s for the 10 deep pairs and 100 others)
+        /// </summary>
+        [Fact]
+        public void ManyCrossedEdges_TheWorkIsLinear()
+        {
+            long Work(int solvable, int deep)
+            {
+                DMesh3 m = ManySheets(solvable, deep);
+                MeshRoundingRepair r = RepairOf(m);
+                Assert.True(r.Apply());
+                Assert.Equal(3 * (solvable + deep), r.InitialCrossedContacts);
+                Assert.Equal(3 * deep, r.RemainingCrossedContacts);
+                Assert.Equal(solvable, r.ContactOrderMoves);
+                Assert.Equal(3 * deep, ContactEdgeOrder.WrongEdges(m));
+                Assert.Equal("", BooleanOracle.CleanReason(m));
+                // (every test counts as a pair test of the budget)
+                Assert.True(r.ScanUnits >= (r.ContactOrderTests - 4 * r.ContactOrderMoves) * MeshRoundingRepair.ScanWeight);
+                return r.ContactOrderTests;
+            }
+            long one = Work(1, 0), deepOne = Work(0, 1);
+            // (the three crossed edges of a pair share their positions; each position is searched once, not once per edge)
+            Assert.InRange(deepOne, 1, 12000);
+            Assert.InRange(Work(400, 0), one, 440 * one);
+            Assert.InRange(Work(100, 10), one, 110 * one + 11 * deepOne);
+        }
+
+        /// <summary> the limits: with one evaluation per crossed edge, or a budget of pair tests that is used up, the edges are left and counted </summary>
+        [Fact]
+        public void AtItsLimits_TheStageStops()
+        {
+            DMesh3 m = ManySheets(0, 4);
+            MeshRoundingRepair full = RepairOf(new DMesh3(m)), limited = RepairOf(new DMesh3(m));
+            Assert.True(full.Apply());
+            limited.MaxPairTests = 2000;
+            Assert.True(limited.Apply());
+            Assert.False(limited.EvaluationLimitReached);
+            Assert.InRange(limited.ContactOrderTests, 1, 2000);
+            Assert.True(full.ContactOrderTests > 4 * limited.ContactOrderTests);
+            Assert.Equal(12, limited.RemainingCrossedContacts);
+            // (two crossed edges, solved with the seventh evaluation: see ACrossingInAContactEdge_IsRepaired)
+            MeshRoundingRepair.ContactOrderEvaluationsOnThisThread = 1;
+            try {
+                ExactMeshBoolean one = Run(BooleanManySolidsCases.Make("near", 1485, out _), "odd");
+                Assert.True(one.RoundingClean && one.Rounding.RemainingCrossedContacts > 0);
+            } finally {
+                MeshRoundingRepair.ContactOrderEvaluationsOnThisThread = 0;
             }
         }
 

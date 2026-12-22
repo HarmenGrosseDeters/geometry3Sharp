@@ -1545,9 +1545,12 @@ directions do not cancel).
   together as one edit, so the contact stays; positions with three or more are left alone.
 - *What is accepted:* a move that lowers the number of crossed edges and that `improves` accepts like every edit (drift, no crossing, no degenerate
   triangle, no new contact). So the count falls with every move, and nothing else gets worse.
-- *Cost:* at most 1024 evaluations per crossed edge, within the budget of the repair. Without a crossed edge it is one pass over the edges at
-  shared positions.
-- *What is left* is counted (`RemainingCrossedContacts`); `IsClean` does not look at it.
+- *Cost:* at most 1024 evaluations per crossed edge, and every test of an edge for a proposal counts as a pair test, up to 15/16 of the budget of
+  the repair. A move changes one position: only the edges with a corner there are tested again. A position that no move from it helps is searched
+  again only after a move that reaches the triangles its search looked at; elsewhere the answer is the same. So the work grows with the number of
+  crossed edges, not with its square. Without a crossed edge it is one pass over the edges at shared positions.
+- *What is left* is counted (`RemainingCrossedContacts`); `IsClean` does not look at it. In a result that is not clean the stage does not run and
+  both counts are 0: nothing was looked at.
 
 **Measured** (generated solids of `ExactBooleanManySolidsTests`, 56,148 results): 19 had crossed edges, 17 are solved, with one move each in most cases. The
 other two stay as they were: every move makes another crossing. The other results are the same bit for bit. **Not known:** the rate on real models.
