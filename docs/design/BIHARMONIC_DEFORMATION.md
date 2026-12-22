@@ -71,7 +71,9 @@ was read.
 - Assembly limit (#2787): while `MaxMatrixContributions` is its default, assembly is bounded by
   `max(10^7, min(64 n, 1.5 * 10^7))` for `n` vertices; a regular vertex adds 28 contributions, so meshes up to about
   535,000 vertices are solved. Above that the refusal reports the value that admits the input and a memory estimate.
-  Any other value is used as given. The `SparseQR` limits do not scale.
+  An input admitted only by this growth is also refused when its Cholesky factor would exceed `1.5 * 10^8` values,
+  checked before the factor is allocated (surfaces with many handles fill in far more than grids). Any other value is
+  used as given. The `SparseQR` limits do not scale.
 - Limits: `MaxMatrixContributions` (default `10^7` uncompressed outer-product entries) bounds assembly, `SparseQR`
   structural fill (`2 * MaxMatrixContributions`), and Class B Givens merge work (`|r_j| + |w|` structural entries, cap
   `4e8` returning `Status.ResourceLimit` in ~5.3–5.6 s standalone / ~6.2 s test on 101k severe slivers, #2787).

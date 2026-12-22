@@ -533,6 +533,22 @@ namespace geometry3Sharp.Tests
             Assert.Equal(BiharmonicMeshDeformer.Status.ResourceLimit, capped.Compute(handles).Status);
             capped.ScaledAssemblyCeiling = required;
             Assert.Equal(BiharmonicMeshDeformer.Status.Success, capped.Compute(handles).Status);
+            // the ceiling never lowers the bound below the option's default
+            var floored = new BiharmonicMeshDeformer(mesh) { DefaultAssemblyFloor = required, ScaledAssemblyCeiling = required - 1 };
+            floored.Options.MaxMatrixContributions = required;
+            Assert.Equal(BiharmonicMeshDeformer.Status.Success, floored.Compute(handles).Status);
+            Assert.Equal(15_000_000, new BiharmonicMeshDeformer(mesh).ScaledAssemblyCeiling);
+            // an input admitted only by the scaled bound also has its factor bounded; a limit the caller set does not
+            Assert.Equal(150_000_000, new BiharmonicMeshDeformer(mesh).ScaledFactorCeiling);
+            var factor = new BiharmonicMeshDeformer(mesh) { DefaultAssemblyFloor = 100, ScaledFactorCeiling = 10 };
+            factor.Options.MaxMatrixContributions = 100;
+            var tooLarge = factor.Compute(handles);
+            Assert.Equal(BiharmonicMeshDeformer.Status.ResourceLimit, tooLarge.Status);
+            Assert.Null(tooLarge.Mesh);
+            Assert.Equal(required, tooLarge.RequiredMatrixContributions);
+            Assert.True(tooLarge.EstimatedMemoryBytes >= 300 * required);
+            factor.Options.MaxMatrixContributions = required;
+            Assert.Equal(BiharmonicMeshDeformer.Status.Success, factor.Compute(handles).Status);
         }
         [Fact]
         public void ScaledAssemblyLimit_StillBoundsADenseStar()

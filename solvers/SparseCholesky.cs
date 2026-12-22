@@ -91,6 +91,11 @@ namespace g3
             Factorize();
         }
 
+        // Factorize() returns false, before allocating the factor, when it would hold more values than this
+        internal long MaxFactorValues = long.MaxValue;
+        internal bool FactorTooLarge { get; private set; }
+        internal long FactorValueCount { get; private set; }
+
         /// <summary> the matrix (each entry stored once), factorized at once: check IsValid, then Solve() </summary>
         public SparseCholesky(SymmetricSparseMatrix m) : this(m.Rows, m.NonZeros())
         {
@@ -147,6 +152,7 @@ namespace g3
                 aColPtr = colPtr; aRow = row;
                 analyze();
             }
+            if (FactorTooLarge) { Error = "the factor exceeds MaxFactorValues"; return false; }
             aVal = val;
             logAbsL = null;
             factored = numeric();
@@ -475,7 +481,10 @@ namespace g3
             perm = an.Perm; iperm = an.IPerm; Lp = an.Lp; Li = an.Li;
             snCount = an.SnCount; snFirst = an.SnFirst; snVal = an.SnVal; colSnode = an.ColSnode; snRowPtr = an.SnRowPtr; snRows = an.SnRows;
             apColPtr = an.ApColPtr; apRow = an.ApRow; apSrc = an.ApSrc;
-            Lx = new double[an.ValueCount];
+            // a caller's bound on the factor, checked before its allocation (the pattern is then kept only to report it)
+            FactorTooLarge = an.ValueCount > MaxFactorValues;
+            FactorValueCount = an.ValueCount;
+            Lx = FactorTooLarge ? null : new double[an.ValueCount];
             scheduleBuilt = false; planBuilt = false;
         }
 
