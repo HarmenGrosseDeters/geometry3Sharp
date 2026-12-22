@@ -12,6 +12,7 @@ import argparse, concurrent.futures, getpass, hashlib, json, os, platform, re, s
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FIDELITY = "benchmarks/RepairFidelityThingi/thingi_fidelity.py"
 HOLLOW = "benchmarks/HollowThingi/hollow_thingi.py"
+SPATIAL = "benchmarks/SpatialQueryBruteForce/spatial_queries.py"
 CORES_PER_JOB = 4        # a GitHub runner has 4 cores: each model sees the same number
 RESERVED_CPUS = 4        # left free so that the machine stays usable
 GB = 1024 ** 3
@@ -59,6 +60,10 @@ class Fidelity:
     """repair-fidelity-thingi.yml: MeshRobustRepair on self-intersecting Thingi10K models"""
     name, defaults = "repair-fidelity", {"count": 5, "max_tris": 1000000, "timeout": 300}
     canaries = {"196125": "clean"}      # id -> expected verdict
+    jobs = None                         # None: as many at a time as the machine allows
+
+    def fetch(self, src, data, cases):
+        sh(py(src, FIDELITY, "fetch", data, cases))
 
     def build(self, a, src, work):
         sh(["dotnet", "build", "benchmarks/RepairFidelityThingi/RepairFidelityThingi.csproj", "-c", "Release"], src, f"{work}/build.log")
@@ -132,7 +137,42 @@ class Hollow(Fidelity):
         return "ok" if not bad else "INVALID RUN: " + "; ".join(bad)
 
 
-RUNS = {r.name: r for r in (Fidelity(), Hollow())}
+class Spatial(Fidelity):
+    """spatial queries against brute force, with times (#3369); one model at a time because the times are used"""
+    name, defaults = "spatial", {"count": 5, "max_tris": 300000, "timeout": 240}
+    canaries, jobs = {"canary": None, "canary-plant": None}, 1
+
+    def build(self, a, src, work):
+        sh(["dotnet", "build", "benchmarks/SpatialQueryBruteForce", "-c", "Release"], src, f"{work}/build.log")
+
+    def plan(self, a, src, work, out):
+        self.src, self.work = src, work
+        sh(py(src, SPATIAL, "plan", out, "--count", str(a.count), "--max-tris", str(a.max_tris)))
+
+    def fetch(self, src, data, cases):
+        sh(py(src, SPATIAL, "fetch", data, cases))
+
+    def command(self, a, src, work, case, data, rows):
+        return py(src, SPATIAL, "run", case, data, rows, "--timeout", str(a.timeout))
+
+    def judged(self, rows):
+        """the script's summary and its exit code (1: a canary is wrong)"""
+        path = f"{self.work}/judged.jsonl"
+        with open(path, "w") as f:
+            f.writelines(json.dumps(r) + "\n" for r in rows)
+        return subprocess.run(py(self.src, SPATIAL, "summary", path), capture_output=True, text=True)
+
+    def summary(self, a, src, rows):
+        return self.judged(json_lines(rows)).stdout
+
+    def canary(self, a, rows, summary):
+        p = self.judged(rows)
+        if p.returncode == 0:
+            return "ok"
+        return "INVALID RUN: " + next((l for l in p.stdout.splitlines() if "canary wrong" in l), "the summary failed: " + p.stderr[-300:])
+
+
+RUNS = {r.name: r for r in (Fidelity(), Hollow(), Spatial())}
 
 
 # ---- the machine ----
@@ -392,6 +432,8 @@ def main(argv=None):
             setattr(a, k, v)
     if not re.fullmatch(r"[0-9a-f]{40}", a.ref):
         ap.error("--ref must be a full 40-character commit")
+    if a.run == "spatial" and a.ids:
+        ap.error("the spatial run has no --ids")
     if a.run == "hollow":
         a.arms = a.arms or f"master={a.ref}"
         if not all(re.fullmatch(r"[A-Za-z0-9_-]+=[0-9a-f]{40}(\+resolve)?", x) for x in a.arms.split(",")) or not re.search(r"(^|,)master=", a.arms):
@@ -402,7 +444,7 @@ def main(argv=None):
     missing = check_machine(a.work)
     if missing:
         sys.exit("missing:\n  " + "\n  ".join(missing))
-    jobs = a.jobs or max(1, min(((os.cpu_count() or 4) - RESERVED_CPUS) // CORES_PER_JOB, int(meminfo("MemAvailable") / (3 * GB))))
+    jobs = a.jobs or run.jobs or max(1, min(((os.cpu_count() or 4) - RESERVED_CPUS) // CORES_PER_JOB, int(meminfo("MemAvailable") / (3 * GB))))
     mem = a.mem_gb or min(12.0, 0.75 * meminfo("MemTotal") / GB)
     print(f"{jobs} models at a time, {CORES_PER_JOB} threads each, at most {mem:.0f} GB per model (most need under 1 GB)")
     if a.check:
@@ -432,7 +474,7 @@ def main(argv=None):
     run.plan(a, src, work, f"{work}/cases.jsonl")
     cases = {c["case"]: c for c in (json.loads(l) for l in open(f"{work}/cases.jsonl") if l.strip())}
     print(f"{len(cases)} models; fetching ...", flush=True)
-    sh(py(src, FIDELITY, "fetch", data, f"{work}/cases.jsonl"))
+    run.fetch(src, data, f"{work}/cases.jsonl")
 
     env = dict(os.environ, DOTNET_PROCESSOR_COUNT=str(CORES_PER_JOB))
     pool = Pool(jobs, mem * GB, run.limit(a), env)

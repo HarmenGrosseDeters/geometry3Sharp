@@ -24,7 +24,8 @@ Each pull request that wants a run has a block to copy. It has this form:
 cd ~/geometry3Sharp && git pull -q && python3 tools/local_bench.py <run> --ref <commit> ...
 ```
 
-- Runs: `repair-fidelity` (`repair-fidelity-thingi.yml`), `hollow` (several library versions, `--arms name=commit,...`).
+- Runs: `repair-fidelity` (`repair-fidelity-thingi.yml`), `hollow` (several library versions, `--arms name=commit,...`), `spatial` (spatial queries
+  against brute force, #3369; one model at a time, keep other heavy work off the machine, because its times are used).
 - The canary models run first; if one is wrong, the run stops there.
 - A later library version: the same command with one more `--arms` entry (same `--ref`, `--count`). Finished rows are kept.
 - `--check` only checks the machine and says what is missing and how many models run at a time.
