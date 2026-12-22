@@ -46,6 +46,9 @@ public static class RepairPipeline
             // an ASCII STL gives one mesh per solid: the model is all of them
             int meshes = builder.Meshes.Count(m => m.TriangleCount > 0), first = mesh.TriangleCount;
             foreach (DMesh3 more in builder.Meshes.Skip(1)) MeshEditor.Append(mesh, more);
+            // glTF has y up, a printer z
+            if (Path.GetExtension(path).ToLowerInvariant() is ".glb" or ".gltf")
+                foreach (int v in mesh.VertexIndices()) { Vector3d p = mesh.GetVertex(v); mesh.SetVertex(v, new Vector3d(p.x, -p.z, p.y)); }
             sw.Stop();
             if (mesh.TriangleCount == 0)
                 return new LoadResult(false, null, EmptyMesh, 0, 0, sw.Elapsed.TotalSeconds);

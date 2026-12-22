@@ -202,6 +202,52 @@ public sealed class UsabilityTests
     }
 
     [Fact]
+    public void SolidShare_TellsSolidsFromSheets()
+    {
+        DMesh3 body = Box(0, 0, 0, 40, 40, 40), sheet = Box(0, 0, 0, 40, 40, 40);
+        Assert.Equal(1.0, VisibleSurface.SolidShare(body), 2);
+        foreach (int t in sheet.TriangleIndices().Where(t => sheet.GetTriNormal(t).z < 0.9).ToArray()) sheet.RemoveTriangle(t);
+        Assert.Equal(0.0, VisibleSurface.SolidShare(sheet));
+        // every triangle with its own vertices, and some reversed: still the same solid once welded
+        var soup = new DMesh3();
+        foreach (int t in body.TriangleIndices())
+        {
+            int a = soup.AppendVertex(body.GetTriVertex(t, 0)), b = soup.AppendVertex(body.GetTriVertex(t, 1)), c = soup.AppendVertex(body.GetTriVertex(t, 2));
+            if (t % 3 == 0) soup.AppendTriangle(a, c, b); else soup.AppendTriangle(a, b, c);
+        }
+        Assert.Equal(1.0, VisibleSurface.SolidShare(soup), 2);
+        soup.ReverseOrientation();
+        Assert.Equal(1.0, VisibleSurface.SolidShare(soup), 2);
+        // a sheet given twice is no solid either, whatever the directions (winding numbers 1 and 1, or 0 and 0)
+        DMesh3 back = new(sheet);
+        back.ReverseOrientation();
+        Assert.Equal(0.0, VisibleSurface.SolidShare(Append(sheet, sheet)));
+        Assert.Equal(0.0, VisibleSurface.SolidShare(Append(sheet, back)));
+        // a body beside a sheet: about 9600 of 9600 + 2 * 1600 seen from either side
+        Assert.InRange(VisibleSurface.SolidShare(Append(body, MeshTransformsMoved(sheet, 100))), 0.8, 0.9);
+    }
+
+    private static DMesh3 MeshTransformsMoved(DMesh3 m, double x)
+    {
+        var moved = new DMesh3(m);
+        MeshTransforms.Translate(moved, new Vector3d(x, 0, 0));
+        return moved;
+    }
+
+    [Fact]
+    public void Load_AGltfFileStandsUpright()
+    {
+        LoadResult r = InTempFile("a.glb", null, f =>
+        {
+            Assert.Equal(IOCode.Ok, StandardMeshWriter.WriteFile(f, [new WriteMesh(Box(0, 0, 0, 1, 2, 3))], WriteOptions.Defaults).code);
+            return RepairPipeline.LoadMesh(f);
+        });
+        AxisAlignedBox3d b = r.Mesh!.GetBounds();
+        Assert.Equal((1.0, 3.0, 2.0, 0.0), (b.Width, b.Height, b.Depth, b.Min.z));
+        Assert.True(MeshMeasurements.VolumeArea(r.Mesh, r.Mesh.TriangleIndices(), r.Mesh.GetVertex).x > 0);   // turned, not mirrored
+    }
+
+    [Fact]
     public void VisibleSurface_LeavesOutWhatIsInside()
     {
         DMesh3 body = Box(0, 0, 0, 40, 40, 40), both = Append(body, Box(10, 10, 10, 30, 30, 30));

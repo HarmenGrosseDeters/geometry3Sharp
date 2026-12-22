@@ -219,6 +219,10 @@ public sealed class Stage2Record
     [JsonPropertyName("result_diagonal")]
     public double? ResultDiagonal { get; set; }
 
+    // share of the input's visible surface that bounds a solid; below 0.5 the file is no solid (web models count those apart)
+    [JsonPropertyName("solid_share")]
+    public double? SolidShare { get; set; }
+
     // the shape limits' shares, measured on what is visible from outside instead of by winding numbers: a cross-check, no part of the verdict
     [JsonPropertyName("visible_surface_kept")]
     public double? VisibleSurfaceKept { get; set; }

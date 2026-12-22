@@ -77,6 +77,7 @@ public static class Stage2Runner
     {
         rec.InputTriangles = inputMesh.TriangleCount;
         rec.LeftOut = PrintableCheck.LeftOut(inputMesh);
+        rec.SolidShare = VisibleSurface.SolidShare(inputMesh);
         DMesh3? repaired = null;
         try
         {

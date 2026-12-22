@@ -35,6 +35,8 @@ See [PREREGISTRATION.md](PREREGISTRATION.md) for the locked checks, tolerances, 
 - `PREREGISTRATION.md` and `preregistration.json` — locked tolerances and sampling plan.
 - `SOURCES.md` — dependencies and clean-room references.
 - `data/random_order.csv` — one random order of all 10,000 files; its first N are a random sample (for rates).
+- `data/web_random_order.csv` — 2,000 web models in random order (IDs only): Objaverse 1.0 (Allen Institute for AI, ODC-By; Sketchfab files), CC BY and CC0 objects
+  without animation and age restriction, at most 1,000,000 faces, all 160 parts of the collection. Each ID is the model's page: `https://sketchfab.com/3d-models/<ID>`.
 - `data/sample_50.csv` and `data/sample_500.csv` — reproducible stratified Thingi10K ID/path/stratum lists (no mesh files).
 - `tools/fetch_thingi10k.py` — local or sharded Thingi10K fetcher (writes meshes outside git).
 - `tools/summarize_run.py`, `tools/summarize_stage2.py`, `tools/census_stage3.py` — checks tables, the two rates with their 95 % interval, and the failures by cause.

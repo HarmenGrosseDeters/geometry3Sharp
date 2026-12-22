@@ -43,6 +43,7 @@ def wilson(k, n, z=1.96):
 # the reasons of PrintableCheck that come after the thickness was measured and before it decides
 SHAPE_REASONS = ("shape_not_measured", "shape_lost", "detail_lost", "large_cap", "shape_added")
 MAX_THIN_AREA = 0.05   # PrintableCheck.MaxThinArea
+MIN_SOLID = 0.5        # VisibleSurface.MinSolid
 
 
 def printable_at(r, key):
@@ -52,6 +53,17 @@ def printable_at(r, key):
     else:
         ok = r.get("not_printable_reason") == "too_thin"
     return ok and r.get(key) is not None and r[key] <= MAX_THIN_AREA
+
+
+def solids_lines(records, missing, rate):
+    """Web models only: files whose visible surface bounds no solid (open sheets, cards) are counted apart. An unreadable or missing one stays in."""
+    if not any(str(r.get("stratum", "")).startswith("web-") for r in records):
+        return []
+    sheet = lambda r: r.get("solid_share") is not None and r["solid_share"] < MIN_SOLID
+    counted = [r for r in records if not r.get("left_out")]
+    solids, sheets = [r for r in counted if not sheet(r)], [r for r in counted if sheet(r)]
+    return [f"- **A over the files that are solids (at least half of the visible surface bounds a solid): {rate(sum(1 for r in solids if r.get('printable')), len(solids) + len(missing))}**",
+            f"- A over the files that are none (open sheets): {rate(sum(1 for r in sheets if r.get('printable')), len(sheets))}"]
 
 
 def printable_section(records, missing):
@@ -65,6 +77,7 @@ def printable_section(records, missing):
     solid_only = bool(counted) and all(r.get("overall") in ("Skip", "Fail", "Timeout", "Exception") and r.get("cavities") is None for r in counted)
     out = ["## Printable", "",
            f"- **A, printable as a solid part: {rate(len(a), n)}**",
+           *solids_lines(records, missing, rate),
            *([f"- A without any thin feature (wire, leg or wall patch below 0.4 mm that reaches more than 2 mm, or 3 sample distances on a large part, from thick material): {rate(sum(1 for r in a if not r['thin_feature']), n)}"]
              if any("thin_feature" in r for r in counted) else []),
            *([f"- A with the shape tolerance from the smaller of the input's and the result's diagonal (debris far away widens the input's): {rate(sum(1 for r in a if r['shape_kept_at_result_size']), n)}"]
