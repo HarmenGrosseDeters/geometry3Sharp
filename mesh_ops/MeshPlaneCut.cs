@@ -535,7 +535,16 @@ namespace g3
 					cap.UnionWith(tids);
 			if (cap.Count == 0)
 				return false;
-			AxisAlignedBox3d bounds = gs.MeshRepairMetrics.TriangleBounds(Mesh);
+			AxisAlignedBox3d bounds = AxisAlignedBox3d.Empty;
+			foreach (int tid in Mesh.TriangleIndices()) {
+				Index3i t = Mesh.GetTriangle(tid);
+				Vector3d a = Mesh.GetVertex(t.a), b = Mesh.GetVertex(t.b), c = Mesh.GetVertex(t.c);
+				if (!a.IsFinite || !b.IsFinite || !c.IsFinite)       // (a bad corner elsewhere does not switch the check off)
+					continue;
+				bounds.Contain(a);
+				bounds.Contain(b);
+				bounds.Contain(c);
+			}
 			double diag = relative_to_diagonal(bounds, 1);
 			if (!(diag > 0 && diag <= double.MaxValue))
 				return false;
@@ -603,12 +612,11 @@ namespace g3
 				t.V2 = o + f * u + (1 - 2 * f) * v;
 				return true;
 			}
-			foreach (Index2i pair in gs.MeshRepairMetrics.SelfIntersectionPairs(mesh)) {
+			// (stops at the first such pair: a part that is stored twice has very many)
+			return gs.MeshRepairMetrics.HasIntersectionWith(mesh, counts, (ta, tb) => {
 				Triangle3d a, b;
-				if ((counts(pair.a) || counts(pair.b)) && Shrink(pair.a, out a) && Shrink(pair.b, out b) && ExactTriangleIntersection.Intersects(ref a, ref b))
-					return true;
-			}
-			return false;
+				return Shrink(ta, out a) && Shrink(tb, out b) && ExactTriangleIntersection.Intersects(ref a, ref b);
+			});
 		}
 
 		// the diagonal of the mesh bounds, set by FillHoles() before the planar fills

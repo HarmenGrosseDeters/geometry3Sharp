@@ -144,6 +144,52 @@ namespace geometry3Sharp.Tests
             }
         }
 
+        // a closed prism over a regular polygon, z 0 to 2
+        static DMesh3 Prism(int n)
+        {
+            var m = new DMesh3();
+            for (int k = 0; k < 2; ++k)
+                for (int i = 0; i < n; ++i)
+                    m.AppendVertex(new Vector3d(Math.Cos(2 * Math.PI * i / n), Math.Sin(2 * Math.PI * i / n), 2 * k));
+            int bottom = m.AppendVertex(Vector3d.Zero), top = m.AppendVertex(new Vector3d(0, 0, 2));
+            for (int i = 0; i < n; ++i) {
+                int j = (i + 1) % n;
+                m.AppendTriangle(i, j, n + j);
+                m.AppendTriangle(i, n + j, n + i);
+                m.AppendTriangle(bottom, j, i);
+                m.AppendTriangle(top, n + i, n + j);
+            }
+            return m;
+        }
+
+        [Fact]
+        public void PartStoredTwice_IsFoundWithoutListingAllPairs()
+        {
+            // the two fans of 1,500 triangles cross in about n^2 pairs; the check stops at the first one
+            const int n = 1500;
+            DMesh3 mesh = Join(Prism(n), Prism(n));
+            var cut = new MeshPlaneCut(mesh, new Vector3d(0, 0, 1), Vector3d.AxisZ);
+            Assert.True(cut.Cut());
+            Assert.False(cut.FillHoles());
+            Assert.True(cut.CapNotClean);
+            Assert.True(gs.MeshRepairMetrics.LastJoinWork < n * n / 10, $"{gs.MeshRepairMetrics.LastJoinWork} pairs");
+        }
+
+        [Theory]
+        [InlineData(double.NaN)]
+        [InlineData(double.PositiveInfinity)]
+        public void OverlappingCaps_AreReported_WithABadCornerElsewhere(double bad)
+        {
+            foreach (double x0 in new[] { 1.0, 3.0 }) {
+                DMesh3 far = Box(20, 0, -2, 21, 1, -1);
+                far.SetVertex(0, new Vector3d(bad, 0, -2));
+                DMesh3 mesh = Join(Box(0, 0, 0, 3, 3, 2), Box(x0, 1, -1, 5, 2, 2), far);
+                bool ok = Fill(mesh, new Vector3d(0, 0, 1), Vector3d.AxisZ, out MeshPlaneCut cut);
+                Assert.Equal(x0 == 1, cut.CapNotClean);
+                Assert.Equal(x0 == 3, ok);
+            }
+        }
+
         [Fact]
         public void SmallOverlap_IsReported()
         {
