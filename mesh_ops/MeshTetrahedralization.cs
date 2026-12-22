@@ -43,7 +43,7 @@ namespace gs
     ///
     /// Deterministic (bit-identical across MaxThreads); relative parameters only, so scaling the input by 2^k gives the scaled result bit for bit.
     /// </summary>
-    public class MeshTetrahedralization
+    public partial class MeshTetrahedralization
     {
         public DMesh3 Mesh;
         /// <summary> the wrap's parameters (MeshAlphaWrap.RelativeAlpha / RelativeOffset: the bounding box diagonal over alpha / offset).
@@ -319,7 +319,13 @@ namespace gs
             /// input (non-finite coordinates stay the wrap's InvalidInput), so it takes precedence over the wrap's other refusals (eg an input
             /// outside its coordinate range). A cancel (CancelF) during the check gives Cancelled. Meshing the cavity as a hole is a roadmap item
             /// </summary>
-            CavityInput = 4
+            CavityInput = 4,
+            /// <summary> KeepInputSurface: the input is empty, open, not consistently oriented, has crossing, touching or degenerate faces, or is too large (Error says which); Result is null </summary>
+            InputNotSupported = 5,
+            /// <summary> KeepInputSurface: the edges of the input need more split points than the work limit allows; Result is null. Counted, not timed </summary>
+            WorkLimitReached = 6,
+            /// <summary> KeepInputSurface: a face of the input could not be recovered, or the mesh is not valid in doubles (Error says which); Result is null </summary>
+            SurfaceNotKept = 7
         }
 
         public TetStatus Status;
@@ -539,6 +545,7 @@ namespace gs
 
         bool ComputeCanonical()
         {
+            if (KeepInputSurface) return ComputeKeepSurface();
             // with CreaseAngleDegrees the wrap, the feature pass and the recovery run on a copy of the input in a canonical numbering: they are
             // chaotic in the vertex and triangle id order (the recovery fails for some orders of the same geometry, #2442), so the result then
             // depends only on the geometry. Without the option the input is used as it is (the output as before bit for bit).

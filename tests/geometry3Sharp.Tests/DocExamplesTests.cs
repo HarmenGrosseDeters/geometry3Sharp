@@ -1082,6 +1082,15 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void TetKeepSurfaceExample_FillsThePlateItself()
+        {
+            TetMesh3 tets = TetKeepSurfaceExample.Run(out double drift);
+            Assert.NotNull(tets);
+            Assert.Null(TetMeshQuality.NotValidReason(tets));
+            Assert.InRange(System.Math.Abs(drift), 0, 1e-12);
+        }
+
+        [Fact]
         public void VolumetricUntanglerExample_UntanglesTangledTetGrid()
         {
             VolumetricUntangleResult res = VolumetricUntanglerExample.Run();
