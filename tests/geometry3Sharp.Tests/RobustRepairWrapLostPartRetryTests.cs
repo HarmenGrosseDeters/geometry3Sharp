@@ -323,7 +323,7 @@ namespace geometry3Sharp.Tests
             }
         }
 
-        // a closed scene that the exact resolve accepts: sphere, box at 3 units and a tiny closed tetrahedron (a triangle below the degenerate area arms the check)
+        // a closed scene that the exact resolve accepts: sphere, box at 6 units and a tiny closed tetrahedron (a triangle below the degenerate area arms the check)
         static DMesh3 ClosedScene()
         {
             DMesh3 m = new Sphere3Generator_NormalizedCube() { Radius = 1, EdgeVertices = 6 }.Generate().MakeDMesh();
