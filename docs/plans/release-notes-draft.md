@@ -1,11 +1,11 @@
 # Release notes, first GitHub release (draft)
 
-Draft for the owner; nothing is released. Version number, package name and author line are open
-([release-github.md](release-github.md), G3 and G4). The text below the line is what would go into the GitHub release.
+Draft for the owner; nothing is released. Name, version and authors are decided
+([release-github.md](release-github.md), G3 and G4); the release waits until the core functions are robust. The text below the line is what would go into the GitHub release.
 
 ---
 
-## geometry3Sharp (fork), first release
+## geometry3Sharp.Robust 2.0.0-beta.1
 
 A maintained fork of [gradientspace/geometry3Sharp](https://github.com/gradientspace/geometry3Sharp). Most code written
 against upstream `1.0.324` keeps compiling: the public API is checked against that package when this one is built. The
@@ -47,7 +47,8 @@ Boost Software License 1.0, with vendored code under MIT and Zlib terms (`THIRD-
 
 ### Files
 
-`geometry3Sharp.<version>.nupkg` and the symbol package. The package is not on NuGet.
+`geometry3Sharp.Robust.<version>.nupkg`, its symbol package and, separately, `geometry3Sharp.Clipper2.<version>.nupkg`. The packages are
+not on NuGet. The assembly is still `geometry3Sharp.dll` with the namespaces `g3` and `gs`.
 
 ---
 

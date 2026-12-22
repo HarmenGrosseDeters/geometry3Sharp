@@ -11,15 +11,15 @@ of the library (the tags are the five old `nuget-*` ones and a pre-release that 
 | G1 | End criteria E1 and E5 of the week plan and R1; the leak of alpha wrap (#2965, PR #3274), or alpha wrap moves down in section 2 | a first release should not contain known silent errors on 3D-print files | boolean and repair threads |
 | G2 | Licence notice of the vendored code in the package | `math/CoreMath` is MIT (CORE-MATH, CoreMathSharp, musl), and so are a few older ports; MIT asks for the notice in every copy | PR #3296 adds the notices and names MIT in the licence field (approved by the owner 2026-12-22) |
 | G2b | Three ports with unclear or other terms | done with PR #3315: `MeshICP` and `MeshRepairMetrics.erfc` are written again from published mathematics, `gParallel.for_each` is removed | none |
-| G3 | Package identity | `PackageId`, `Authors`, `Company` and `Copyright` are those of upstream, so a user cannot tell the fork's package from upstream's. Owner (2026-12-22): no NuGet package before the core functions are robust, and no owner name in the package; `geometry3Sharp.Robust` or `geometry3Robust` are candidates | owner: name and author line |
-| G4 | Version and tag | `1.1.0` stands in the project file, and no tag or release notes exist for it | owner: number |
-| G5 | Support table in the README | the README lists every class in the same tone; a user cannot see what is robust (section 2) | this thread, after the owner agrees to section 2 |
+| G3 | Package identity | Decided by the owner (2026-12-22): package `geometry3Sharp.Robust` (assembly and namespaces unchanged), authors "Ryan Schmidt, geometry3Sharp.Robust contributors, Claude", copyright notices unchanged, no owner name. No NuGet publication before the core functions are robust; a GitHub release is not urgent either | prepared in PR #3327 |
+| G4 | Version and tag | Decided by the owner (2026-12-22): `2.0.0-beta.1`, without the beta label once the core is robust. No tag yet | version prepared in PR #3327; tag: owner |
+| G5 | Support table in the README | the README listed every class in the same tone. The owner agreed to the groups of section 2 (2026-12-22) | PR #3327; end-to-end rates pending |
 | G6 | Release notes | `docs/UPSTREAM_CHANGES.md` covers changed behaviour; new operations and known limits need one page | this thread |
 | G7 | A green nightly run | the four runs of 2026-12-19 to 2026-12-21 all failed; the open nightly issues are both about MiteredOffset (#2363, #3194) | MiteredOffset threads; the causes of the last four are not checked here |
 | G8 | One recommended call | the README example is the exact boolean, which is right only for valid input; it should show the pipeline once E1 to E6 and S6 of the [week plan](week-2026-12-21.md) (13.2) are met | boolean thread |
-| G9 | The Clipper2 addon | decide whether `geometry3Sharp.Clipper2` is part of the first release; it packs and carries its notices already | owner |
+| G9 | The Clipper2 addon | Decided by the owner (2026-12-22): a separate second file; it carries `2.0.0-beta.1`, because a stable package must not depend on a prerelease (NU5104) | prepared in PR #3327 |
 
-## 2. Supported, usable, experimental (proposal)
+## 2. Supported, usable, experimental (agreed by the owner, 2026-12-22)
 
 | Group | Modules | Promise |
 |---|---|---|

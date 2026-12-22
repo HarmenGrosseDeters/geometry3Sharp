@@ -288,7 +288,7 @@ jobs:
         run: >
           dotnet run --project tests/PackageSmokeTest -c Release
           -p:G3PackageVersion=1.0.0-ci.${{ github.run_number }} -p:G3PackageSource=${{ github.workspace }}/artifacts
-          -- artifacts/geometry3Sharp.1.0.0-ci.${{ github.run_number }}.nupkg
+          -- artifacts/geometry3Sharp.Robust.1.0.0-ci.${{ github.run_number }}.nupkg
       - name: Clipper2 package smoke test
         if: matrix.shard == 'a' && (github.event_name != 'pull_request' || needs.scope.outputs.clipper2 == 'true')
         run: >
