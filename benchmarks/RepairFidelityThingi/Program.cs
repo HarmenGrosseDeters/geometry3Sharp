@@ -28,6 +28,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Text.Json;
+using System.Linq;
 using g3;
 using gs;
 
@@ -89,6 +90,88 @@ static class Program
             Emit(row, "probe");
             return 0;
         }
+        try {
+            // PROBE (never merged): MeshRobustRepair with RawInputReference off and on, same process; measures only where the outputs differ
+            var arms = new Dictionary<string, DMesh3>();
+            var hashes = new Dictionary<string, string>();
+            foreach (string arm in new[] { "off", "on" }) {
+                var r = new MeshRobustRepair(new DMesh3(mesh)) { SafeRounding = rounding, AcceptInputAsGiven = arm == "on" };
+                var t = Stopwatch.StartNew();
+                bool rok = r.Apply();
+                row[arm + "_ms"] = t.ElapsedMilliseconds;
+                row[arm + "_ok"] = rok;
+                row[arm + "_path"] = r.ResultPath.ToString();
+                row[arm + "_reason"] = Head(r.ResultReason);
+                row[arm + "_exact_reason"] = Head(r.ExactResolveReason);
+                var res = r.Mesh;
+                row[arm + "_tris"] = res?.TriangleCount ?? 0;
+                row[arm + "_not_clean"] = res == null || res.TriangleCount == 0 ? "empty" : Head(MeshRobustRepair.NotCleanReason(res, true));
+                hashes[arm] = rok + " " + r.ResultPath + " " + Hash(res);
+                arms[arm] = res;
+                if (res != null && res.TriangleCount > 0) Stray(row, arm, res);
+                Console.Error.WriteLine("apply_done " + arm + " ms=" + t.ElapsedMilliseconds);
+            }
+            bool same = hashes["off"] == hashes["on"];
+            row["same"] = same;
+            if (!same)
+                foreach (string arm in new[] { "off", "on" }) {
+                    var res = arms[arm];
+                    if (res == null || res.TriangleCount == 0) continue;
+                    var m = new Dictionary<string, object>();
+                    Measure(m, mesh, res, diag, budget);
+                    row[arm + "_measures"] = m;
+                }
+            Emit(row, "ab");
+            return 0;
+        } catch (Exception e) {
+            row["error"] = Head(e.GetType().Name + ": " + e.Message);
+            Emit(row, "exception");
+            return 0;
+        }
+    }
+
+    static string Hash(DMesh3 m)
+    {
+        if (m == null) return "null";
+        ulong h = 1469598103934665603UL;
+        void Add(long v) { h = (h ^ (ulong)v) * 1099511628211UL; }
+        foreach (int tid in m.TriangleIndices()) {
+            var t = m.GetTriangle(tid);
+            for (int j = 0; j < 3; ++j) {
+                var v = m.GetVertex(t[j]);
+                Add(BitConverter.DoubleToInt64Bits(v.x)); Add(BitConverter.DoubleToInt64Bits(v.y)); Add(BitConverter.DoubleToInt64Bits(v.z));
+            }
+        }
+        return m.TriangleCount + ":" + h.ToString("x16");
+    }
+
+    // closed components of negative volume: "stray" (inside-out in empty space: the whole mesh's winding number just inside them is below -0.5) against
+    // cavities of a solid (about 0). The point is the centroid of a triangle moved along its normal (into the region an inside-out shell encloses), majority of 5
+    static void Stray(Dictionary<string, object> row, string arm, DMesh3 m)
+    {
+        var cc = new MeshConnectedComponents(m); cc.FindConnectedT();
+        double diag = MeshRepairMetrics.TriangleBounds(m).DiagonalLength, pos = 0, neg = 0, stray = 0;
+        int nneg = 0, nstray = 0;
+        DMeshAABBTree3 tree = null;
+        foreach (var comp in cc.Components) {
+            double v = MeshMeasurements.VolumeArea(m, comp.Indices, m.GetVertex).x;
+            if (v >= 0) { pos += v; continue; }
+            ++nneg; neg -= v;
+            if (tree == null) tree = new DMeshAABBTree3(m, true);
+            int votes = 0;
+            for (int k = 0; k < 5; ++k) {
+                int tid = comp.Indices[(int)((long)comp.Indices.Length * k / 5)];
+                var p = m.GetTriCentroid(tid) + 1e-7 * diag * m.GetTriNormal(tid);
+                if (tree.FastWindingNumber(p) < -0.5) ++votes;
+            }
+            if (votes >= 3) { ++nstray; stray -= v; }
+        }
+        row[arm + "_neg"] = nneg; row[arm + "_stray"] = nstray;
+        row[arm + "_neg_share"] = pos > 0 ? neg / pos : 0.0; row[arm + "_stray_share"] = pos > 0 ? stray / pos : 0.0;
+    }
+
+    static int Unused(string[] args, DMesh3 mesh, Dictionary<string, object> row, bool rounding, double diag, double budget, string id)
+    {
         try {
             var repair = new MeshRobustRepair(new DMesh3(mesh)) { SafeRounding = rounding };
             var sw = Stopwatch.StartNew();
