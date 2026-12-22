@@ -35,6 +35,10 @@ on:
       timeout_s:
         description: 'Timeout per model in seconds (30 to 900); the model stops at half of it and reports what it has'
         default: '240'
+      windows_check:
+        description: 'Only try the command for the own machine (plane_cut.py local) on a Windows runner, at most 8 models'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -93,8 +97,45 @@ jobs:
               f.write("shards=" + json.dumps(list(range(int(e["SHARDS"])))) + "\n")
           PY
 
+  windows:      # the command people run on their own Windows machine: stopped once, then continued
+    needs: plan
+    if: ${{ inputs.windows_check }}
+    runs-on: windows-latest   # GitHub-hosted only, never self-hosted
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - name: Local run, twice
+        shell: pwsh
+        env:
+          COUNT: ${{ inputs.count }}
+          TIMEOUT_S: ${{ inputs.timeout_s }}
+        run: |
+          if ([int]$env:COUNT -gt 8) { Write-Error "at most 8 models"; exit 1 }
+          $dir = "$env:RUNNER_TEMP\plane cut data"
+          foreach ($count in 2, $env:COUNT) {
+            python benchmarks/PlaneCutThingi/plane_cut.py local $dir --count $count --jobs 2 --timeout $env:TIMEOUT_S
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          python benchmarks/PlaneCutThingi/plane_cut.py local $dir --count $env:COUNT --jobs 2 --timeout $env:TIMEOUT_S
+          Copy-Item "$dir\*-result.jsonl" .
+          Get-Content *-result.jsonl
+          python benchmarks/PlaneCutThingi/test_plane_cut.py
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-result
+          path: '*-result.jsonl'
+
   measure:
     needs: plan
+    if: ${{ !inputs.windows_check }}
     runs-on: ubuntu-latest   # GitHub-hosted only, never self-hosted
     timeout-minutes: 345
     strategy:
@@ -142,7 +183,7 @@ jobs:
 
   report:
     needs: [plan, measure]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && github.repository == 'harmengrossedeters/geometry3Sharp' }}
+    if: ${{ !cancelled() && !inputs.windows_check && needs.plan.result == 'success' && github.repository == 'harmengrossedeters/geometry3Sharp' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

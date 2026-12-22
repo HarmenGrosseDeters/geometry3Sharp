@@ -23,5 +23,29 @@ class Summary(unittest.TestCase):
         self.assertIn("| `SolidPlaneCut` (both halves) | ordinary, 3 | 0 | 0 | 3 | 0 |", text)
         self.assertIn("- 1: edge 2: volume 1e-2", text); self.assertIn("- 3: timeout", text)
 
+class Local(unittest.TestCase):
+    def test_a_failed_case_is_tried_again_and_its_last_row_counts(self):
+        tries = {}
+        def measure(c, d, timeout, tool):
+            tries[c["case"]] = n = tries.get(c["case"], 0) + 1
+            verdict = {"slow": "timeout" if n == 1 else "ok", "bad": "process failed" if n == 1 else "ok"}.get(c["case"], "ok")
+            return {"case": c["case"], "id": c["id"], "verdict": verdict, "wall_s": 0}
+        old, pc.measure = pc.measure, measure
+        try:
+            with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()):
+                out, cases = os.path.join(d, "rows.jsonl"), [{"case": k, "id": k} for k in ("a", "slow", "bad", "b")]
+                got = pc.run_parallel(cases, d, out, 1, "", 3)
+                self.assertEqual({"a": "ok", "slow": "ok", "bad": "process failed", "b": "ok"}, {k: r["verdict"] for k, r in got.items()})
+                with open(out, "a") as f:
+                    f.write('{"case": "a", "verd')      # (a line cut off)
+                self.assertEqual({"ok"}, {r["verdict"] for r in pc.run_parallel(cases, d, out, 1, "", 3).values()})
+                self.assertEqual({"a": 1, "slow": 2, "bad": 2, "b": 1}, tries)
+        finally:
+            pc.measure = old
+
+    def test_an_error_holds_no_local_path(self):
+        class P: stderr, returncode = "Unhandled exception. System.IO.FileNotFoundException: Could not find file 'C:\\Users\\someone\\x.stl'.", 3
+        self.assertEqual("System.IO.FileNotFoundException, exit code 3", pc.what_failed(P))
+
 if __name__ == "__main__":
     unittest.main()
