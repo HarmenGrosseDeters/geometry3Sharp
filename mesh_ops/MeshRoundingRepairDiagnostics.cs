@@ -309,7 +309,7 @@ namespace g3
         /// <summary> the repair's EvaluationLimitReached and StoppedByPairTests </summary>
         public bool EvaluationLimitReached, StoppedByPairTests;
         /// <summary> the rounds of the stage that measures the drift around the defects left, and whether it ended for its own limits (its
-        /// evaluations, its pair tests or the parts of a measurement); these do not set EvaluationLimitReached </summary>
+        /// evaluations, its pair tests, the parts of a measurement, the defects of a component); these do not set EvaluationLimitReached </summary>
         public int MeasuredDriftRounds;
         public bool MeasuredDriftStopped;
         /// <summary> the times the joint stage left degenerate triangles of a round unsearched because its own budget was spent (a summary: the

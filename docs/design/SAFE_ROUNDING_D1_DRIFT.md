@@ -639,7 +639,7 @@ the bound refuses.
 
 **The stage** (`measured_stage` in `MeshRoundingRepairMeasuredDrift.cs`). It runs last in `Apply`, only where a degenerate triangle or an
 intersecting pair is left, at most four times, and ends when a round leaves as many defects as it found. Each round, per
-component with at most 64 defects (a component that a shell was removed from is left out, below):
+component with at most 64 triangles that have a defect (a component that a shell was removed from is left out, below):
 
 1. The region: the triangles R at the vertices within 4 bounds of a defect's corner whose bound is not 0, and the ghosts G at these vertices.
 2. S0 is the surface at the start (the snapshot of the first edit), S the surface now, both of this component. For every t in R:
@@ -663,7 +663,8 @@ S0 is within c of the anchors' triangle of some triangle or ghost.
 
 **The measurement.** The distance from a convex set is a convex function, so over a triangle it is largest at a corner: the largest distance of the
 three corners of a part from *one* triangle of the other surface bounds the distance of every point of the part. The part with the largest value is
-split until it is at most a quarter of the bound or the parts run out (4096 per triangle, 65536 per round); what is left unsplit keeps its larger
+split until it is at most a quarter of the bound, or close to the largest distance found at a corner of a part (where the surface did move, no
+split gets below that), or the parts run out (4096 per triangle, 65536 per round); what is left unsplit keeps its larger
 value, so the result is an upper bound at any time. The split is on an edge of which one end is within the target of the near triangle, at the last
 point within it (a bisection), so that a part is cut along the sides of the triangles it overlaps; at every third depth, and where there is no such
 edge, in the middle of the longest edge. With halving alone the refused cube-sphere needs about 100,000 parts, with this rule 200 to 300.
@@ -687,7 +688,8 @@ convexity over a triangle and subdivision is the usual one for one-sided distanc
 results with defects left: refusals, and results that a caller accepts with them.
 
 **Limits and cost.** The stage has a budget of its own (evaluations, pair tests, parts), so it does not set `EvaluationLimitReached`; where one of
-its limits ends it, `RepairDiagnostics.MeasuredDriftStopped` says so. A round passes over the mesh once for all components (2000 boxes that
-each keep a defect, 220,000 triangles: 4.5 s, 4.3 s without the stage). The identity "a result without a defect before this stage is the same with
+its limits ends it or leaves a component out, `RepairDiagnostics.MeasuredDriftStopped` says so. It is skipped where the repair has reached
+`EvaluationLimitReached`. A round passes over the mesh once for all components (boxes of 110
+triangles that each keep a defect, 400 evaluations per defect: 1000 boxes 6.3 s, 5.0 s without the stage; 2000 boxes 11.6 s and 8.3 s). The identity "a result without a defect before this stage is the same with
 it" holds for one `Apply`: with retry orders set (`RoundingRetryOrders`), a result that only a retry made clean can now be clean at once, and
 is then another one.

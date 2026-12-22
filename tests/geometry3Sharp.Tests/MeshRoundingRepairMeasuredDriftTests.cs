@@ -533,36 +533,47 @@ namespace geometry3Sharp.Tests
             Assert.Equal(1, with.MeasuredDriftRounds);
             Assert.False(with.MeasuredDriftStopped);
             Assert.False(with.EvaluationLimitReached);
+            Assert.Equal(without.PairBudget, with.PairBudget);
             Assert.True(with.PairTests > 90000, $"{with.PairTests}");
         }
 
         // Boxes 4 apart. A triangle at a box edge is split by a vertex at the middle of that edge: a cap that needs that vertex moved or the
         // box edge flipped; its corners are fixed and the box edge is locked, so it stays. At a corner of it an edge of 1e-13 is contracted, so there is a
         // record to measure
-        internal static MeshRoundingRepair BoxesWithAFixedCap(int copies)
+        internal static MeshRoundingRepair BoxesWithAFixedCap(int copies, int caps = 1)
         {
             var m = new DMesh3();
             var fixedV = new HashSet<int>();
             var locked = new HashSet<(int, int)>();
             for (int i = 0; i < copies; ++i) {
                 int first = m.MaxVertexID;
-                DMesh3 one = Grid(4);
+                DMesh3 one = Grid(caps == 1 ? 4 : 13);
                 MeshTransforms.Translate(one, 4 * i, 0, 0);
                 new MeshEditor(m).AppendMesh(one);
-                int e = m.EdgeIndices().Reverse().First(k => {
+                bool rim(int v) => v >= first && (m.GetVertex(v).y == 1 ? 1 : 0) + (Math.Abs(m.GetVertex(v).x - 4 * i) == 1 ? 1 : 0) + (Math.Abs(m.GetVertex(v).z) == 1 ? 1 : 0) >= 2
+                    && m.GetVertex(v).y == 1;
+                List<int> edges = m.EdgeIndices().Where(k => {
                     Index2i v = m.GetEdgeV(k);
                     Vector3d p = m.GetVertex(v.a), q = m.GetVertex(v.b);
-                    return v.a >= first && v.b >= first && p.y == 1 && p.z == 1 && q.y == 1 && q.z == 1;
-                });
-                Index2i ab = m.GetEdgeV(e);
-                Assert.Equal(MeshResult.Ok, m.PokeTriangle(m.GetEdgeT(e).a, out DMesh3.PokeTriangleInfo poke));
-                m.SetVertex(poke.new_vid, 0.5 * (m.GetVertex(ab.a) + m.GetVertex(ab.b)));
-                locked.Add((Math.Min(ab.a, ab.b), Math.Max(ab.a, ab.b)));
-                foreach (int v in new[] { ab.a, ab.b, poke.new_vid })
-                    fixedV.Add(v);
-                int w = m.VtxVerticesItr(ab.a).First(v => fixedV.Contains(v) == false && m.GetVertex(v).x == m.GetVertex(ab.a).x);
-                Assert.Equal(MeshResult.Ok, m.SplitEdge(ab.a, w, out DMesh3.EdgeSplitInfo split));
-                m.SetVertex(split.vNew, m.GetVertex(ab.a) + 1e-13 * (m.GetVertex(w) - m.GetVertex(ab.a)));
+                    return rim(v.a) && rim(v.b) && ((p.z == q.z && Math.Abs(p.z) == 1) || (p.x == q.x && Math.Abs(p.x - 4 * i) == 1));
+                }).Reverse().Take(caps).ToList();
+                Assert.Equal(caps, edges.Count);
+                bool needle = true;
+                foreach (int e in edges) {
+                    Index2i ab = m.GetEdgeV(e);
+                    Vector3d pa = m.GetVertex(ab.a), pb = m.GetVertex(ab.b);
+                    Assert.Equal(MeshResult.Ok, m.PokeTriangle(m.GetEdgeT(e).a, out DMesh3.PokeTriangleInfo poke));
+                    m.SetVertex(poke.new_vid, 0.5 * (pa + pb));
+                    locked.Add((Math.Min(ab.a, ab.b), Math.Max(ab.a, ab.b)));
+                    foreach (int v in new[] { ab.a, ab.b, poke.new_vid })
+                        fixedV.Add(v);
+                    if (needle == false)
+                        continue;
+                    needle = false;
+                    int w = m.VtxVerticesItr(ab.a).First(v => v != ab.b && v != poke.new_vid && rim(v) == false);
+                    Assert.Equal(MeshResult.Ok, m.SplitEdge(ab.a, w, out DMesh3.EdgeSplitInfo split));
+                    m.SetVertex(split.vNew, pa + 1e-13 * (m.GetVertex(w) - pa));
+                }
             }
             return new MeshRoundingRepair(m) {
                 SharedPositionsTouch = true, MaxDisplacement = 1e-3, FixedVertexF = fixedV.Contains, FixedHard = true,
@@ -582,6 +593,85 @@ namespace geometry3Sharp.Tests
             Assert.Equal(copies, r.RemainingDegenerate);
             Assert.InRange(r.MeasuredDriftRounds, 1, 4);
             Assert.InRange(r.MeasuredDriftScanned, 1, (long)r.MeasuredDriftRounds * size);
+        }
+
+        // vertices of a flat face raised by 0.4 of the bound, then measured. No split gets below the 0.4, so a measurement that goes on to a
+        // quarter of the bound takes all its parts at the first triangles and has none for the others
+        static MeshRoundingRepair Raised(int count, long parts, double target, out DMesh3 start)
+        {
+            start = Grid(6);
+            double bound = 0.06;
+            DMesh3 g = start;
+            List<int> top = g.VertexIndices().Where(v => g.GetVertex(v).z == 1 && Math.Abs(g.GetVertex(v).x) < 0.9 && Math.Abs(g.GetVertex(v).y) < 0.9).ToList();
+            var script = top.Take(count).Select(v => new Edit { Kind = Kind.Move, A = v, P = g.GetVertex(v) + 0.4 * bound * Vector3d.AxisZ }).ToList();
+            script.AddRange(top.Take(count).Select(Measure));
+            var r = new MeshRoundingRepair(new DMesh3(start)) {
+                MaxDisplacement = bound / start.CachedBounds.DiagonalLength, SharedPositionsTouch = true, RemoveTinyComponents = false, Script = script,
+                MeasuredPartsPerRound = parts, MeasuredTarget = target
+            };
+            r.Apply();
+            return r;
+        }
+
+        [Theory]
+        [InlineData(1)]
+        [InlineData(2)]
+        [InlineData(6)]
+        public void Script_RealDrift_DoesNotUseUpTheParts(int count)
+        {
+            MeshRoundingRepair r = Raised(count, 1 << 16, 0.25, out DMesh3 start);
+            Assert.True(r.ScriptAccepted.All(ok => ok), string.Join(",", r.ScriptAccepted));
+            Assert.False(r.MeasuredDriftStopped);
+            Assert.InRange(r.MeasuredDriftParts, 0, 500);
+            (double anchors, double back) = Excess(r, start);
+            Assert.True(anchors <= 1e-12 && back <= 1e-12, $"excess {anchors:R}, {back:R}");
+        }
+
+        [Fact]
+        public void Script_PartsRunOut_IsReported_AndTheRecordsHold()
+        {
+            MeshRoundingRepair r = Raised(6, 4, 1e-3, out DMesh3 start);
+            Assert.True(r.MeasuredDriftStopped);
+            (double anchors, double back) = Excess(r, start);
+            Assert.True(anchors <= 1e-12 && back <= 1e-12, $"excess {anchors:R}, {back:R}");
+        }
+
+        // a wide spike is removed: the corners of the triangle that is left are on the surface at the start, its inside is up to 0.13 away.
+        // With hardly any parts the record has to keep the large bound, not the distance found at corners
+        [Theory]
+        [InlineData(2)]
+        [InlineData(6)]
+        public void Script_PartsRunOut_OverAWideSpike_TheRecordsHold(int parts)
+        {
+            DMesh3 start = Grid(4);
+            int t = start.TriangleIndices().First(i => start.GetTriVertex(i, 0).z == 1 && start.GetTriVertex(i, 1).z == 1 && start.GetTriVertex(i, 2).z == 1);
+            int a = start.GetTriangle(t).a;
+            Assert.Equal(MeshResult.Ok, start.PokeTriangle(t, out DMesh3.PokeTriangleInfo poke));
+            start.SetVertex(poke.new_vid, start.GetVertex(poke.new_vid) + 0.2 * Vector3d.AxisZ);
+            var r = new MeshRoundingRepair(new DMesh3(start)) {
+                MaxDisplacement = 1, SharedPositionsTouch = true, RemoveTinyComponents = false, MeasuredTarget = 1e-3, MeasuredPartsPerRound = parts,
+                Script = new List<Edit> { new Edit { Kind = Kind.RemoveVertex, A = poke.new_vid }, Measure(a) }
+            };
+            r.Apply();
+            Assert.True(r.ScriptAccepted.All(ok => ok));
+            Assert.True(r.MeasuredDriftStopped);
+            (double anchors, double back) = Excess(r, start);
+            Assert.True(anchors <= 1e-12 && back <= 1e-12, $"excess {anchors:R}, {back:R}");
+        }
+
+        // one box with a cap at each of n edges of its rim: up to 64 triangles with a defect are measured, more are left out and reported
+        [Theory]
+        [InlineData(14, true)]
+        [InlineData(40, false)]
+        public void ManyDefectsInOneComponent_AreLeftOut_AndReported(int caps, bool measured)
+        {
+            MeshRoundingRepair r = BoxesWithAFixedCap(1, caps);
+            r.MaxEvaluationsPerDefect = 400;
+            r.Apply();
+            Assert.Equal(caps, r.RemainingDegenerate);
+            Assert.False(r.EvaluationLimitReached);
+            Assert.Equal(measured ? 1 : 0, r.MeasuredDriftRounds);
+            Assert.Equal(measured == false, r.MeasuredDriftStopped);
         }
     }
 }

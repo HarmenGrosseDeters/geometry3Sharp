@@ -16,17 +16,19 @@ namespace g3
         internal long MeasuredDriftParts;
         /// <summary> (for tests) vertices and triangles the stage has passed over in the last Apply, per round once for all components </summary>
         internal long MeasuredDriftScanned;
-        /// <summary> (for tests) the stage has ended for its own limits: its evaluations or pair tests, or the parts of a measurement </summary>
+        /// <summary> (for tests) the stage has ended for its own limits: its evaluations or pair tests, or the parts of a measurement, or it has left out a component with too many defects </summary>
         internal bool MeasuredDriftStopped;
         /// <summary> (for tests) the stage's own evaluations and pair tests are divided by this </summary>
         internal long MeasuredEffortDivisor = 1;
+        /// <summary> (for tests) the parts of all measurements of a round </summary>
+        internal long MeasuredPartsPerRound = MaxPartsPerRound;
         // the components (componentOf) that remove_tiny_components has taken a part of: their surface at the start is not the one to
         // measure against any more, so they are left out
         readonly HashSet<int> removedFrom = new HashSet<int>();
 
         // the rounds of the stage; it ends earlier when a round leaves as many defects as it found
         const int MaxMeasuredRounds = 4;
-        // more defects than this in one component are not the case of a few needles whose neighbourhood has used up its bound: the
+        // more triangles with a defect than this in one component are not the case of a few needles whose neighbourhood has used up its bound: the
         // component is not measured (the cost grows with the number of places)
         const int MaxMeasuredDefects = 64;
         // the records of the triangles at the vertices within this many bounds of a corner of a defect are measured again
@@ -79,10 +81,11 @@ namespace g3
             if (snapshotTaken == false)
                 return false;       // (nothing was edited: every record is already exact)
             var corners = new SortedDictionary<int, List<int>>();
+            var defects = new HashSet<int>();
             var count = new Dictionary<int, int>();
             void add(int t)
             {
-                if (Mesh.IsTriangle(t) == false)
+                if (Mesh.IsTriangle(t) == false || defects.Add(t) == false)
                     return;
                 Index3i tv = Mesh.GetTriangle(t);
                 int comp = componentOf[tv.a];
@@ -101,26 +104,33 @@ namespace g3
             // (one pass over the mesh for all components: a pass each would cost the number of components times the mesh)
             var surfaces = new Dictionary<int, Surface>();
             foreach (KeyValuePair<int, int> c in count)
-                if (c.Value <= MaxMeasuredDefects && removedFrom.Contains(c.Key) == false)
+                if (c.Value > MaxMeasuredDefects)
+                    MeasuredDriftStopped = true;
+                else if (removedFrom.Contains(c.Key) == false)
                     surfaces[c.Key] = new Surface();
             if (surfaces.Count == 0)
                 return false;
-            foreach (int v in Mesh.VertexIndices())
+            foreach (int v in Mesh.VertexIndices()) {
+                MeasuredDriftScanned++;
                 if (surfaces.TryGetValue(componentOf[v], out Surface s))
                     s.Vertices.Add(v);
-            foreach (int t in Mesh.TriangleIndices())
+            }
+            foreach (int t in Mesh.TriangleIndices()) {
+                MeasuredDriftScanned++;
                 if (surfaces.TryGetValue(componentOf[Mesh.GetTriangle(t).a], out Surface s))
                     s.Now.Add(t);
-            for (int t = 0; 3 * t < snapTriangles.Length; ++t)
+            }
+            for (int t = 0; 3 * t < snapTriangles.Length; ++t) {
+                MeasuredDriftScanned++;
                 if (snapTriangles[3 * t] >= 0 && surfaces.TryGetValue(componentOf[snapTriangles[3 * t]], out Surface s))
                     s.Start.Add(t);
-            MeasuredDriftScanned += Mesh.VertexCount + Mesh.TriangleCount + snapTriangles.Length / 3;
+            }
             bool any = false;
-            long parts = MaxPartsPerRound;
+            long parts = MeasuredPartsPerRound;
             foreach (KeyValuePair<int, List<int>> c in corners)
                 if (surfaces.TryGetValue(c.Key, out Surface s))
                     any |= measure_component(c.Key, s, c.Value, ref parts);
-            MeasuredDriftParts += MaxPartsPerRound - parts;
+            MeasuredDriftParts += MeasuredPartsPerRound - parts;
             return any;
         }
 
@@ -207,16 +217,18 @@ namespace g3
             // (1): the measured distance, or the old bound where that is smaller (it is one too)
             for (int i = 0; i < measure.Count; ++i) {
                 triangle_corners(measure[i], out Vector3d a, out Vector3d b, out Vector3d c);
-                carry[measure[i]] = bounds[i] <= target ? bounds[i] : Math.Min(bounds[i], start.Distance(a, b, c, target, null, null, ref parts));
+                carry[measure[i]] = bounds[i] <= target ? bounds[i] : Math.Min(bounds[i], start.Distance(a, b, c, target, bound, null, null, ref parts));
             }
             // (2)
             var close = new Dictionary<int, double>();
             for (int i = 0; i < start.Count; ++i) {
                 start.Corners(i, out Vector3d a, out Vector3d b, out Vector3d c);
-                if (lost.Meets(a, b, c) && !(now.Distance(a, b, c, target, lost, close, ref parts) <= bound)) {
-                    MeasuredDriftStopped = true;
+                if (lost.Meets(a, b, c) == false)
+                    continue;
+                double far = now.Distance(a, b, c, target, bound, lost, close, ref parts);
+                MeasuredDriftStopped |= start.Stopped || now.Stopped;
+                if (!(far <= bound))
                     return false;
-                }
             }
             MeasuredDriftStopped |= start.Stopped || now.Stopped;
             foreach (KeyValuePair<int, double> e in close) {
@@ -244,7 +256,7 @@ namespace g3
         // for tests (Script): the records of the whole neighbourhood of v replaced by measured ones
         bool measure_at(int v)
         {
-            return measure_drift(new List<int>(Mesh.VtxTrianglesItr(v)).GetRange(0, 1), new List<Index2i>());
+            return Mesh.IsVertex(v) && measure_drift(new List<int>(Mesh.VtxTrianglesItr(v)).GetRange(0, 1), new List<Index2i>());
         }
 
         // for tests: the largest bound of a triangle or ghost now, from the records of the last Apply (MaxDrift is the largest one it ever had)
@@ -334,7 +346,7 @@ namespace g3
             }
 
             public int Count { get { return ids.Count; } }
-            // the parts of the round ran out with a part left that is not within the target
+            // the parts (of a triangle or of the round) ran out before the bound was close enough
             public bool Stopped;
 
             public void AddIfNear(BoxList around, int id, Vector3d a, Vector3d b, Vector3d c)
@@ -361,27 +373,37 @@ namespace g3
 
             // The distance from a convex set is a convex function, so over a triangle it is largest at a corner: the largest distance of
             // the corners of a part from one triangle of the surface bounds the distance of all its points. The part with the largest
-            // bound is split at the middle of its longest edge until it is at most target or the parts run out, so the largest bound left
-            // is an upper bound at any time. only: parts whose box meets none of these boxes are left out (distance 0). close: per
+            // bound is split until it is at most target, or close to the largest distance found at a corner (no split gets below that: it is
+            // the distance itself; close: a quarter of the way to its double or to limit), or the parts run out. So the largest bound left is
+            // an upper bound at any time. only: parts whose box meets none of these boxes are left out (distance 0). close: per
             // triangle of the surface (by id) the largest distance of a part that it is the near triangle of
-            public double Distance(Vector3d a, Vector3d b, Vector3d c, double target, BoxList only, Dictionary<int, double> close, ref long parts)
+            public double Distance(Vector3d a, Vector3d b, Vector3d c, double target, double limit, BoxList only, Dictionary<int, double> close, ref long parts)
             {
                 heap.Clear();
                 int made = 0;
-                push(a, b, c, only, 0, ref made);
-                while (made < MaxPartsPerTriangle && parts > 0 && heap[0].Far > target) {
+                double least = 0;
+                push(a, b, c, only, 0, ref made, ref least);
+                double enough = target;
+                for (; ; ) {
+                    if (least < limit)
+                        enough = Math.Max(target, least + 0.25 * Math.Min(least, limit - least));
+                    if (heap[0].Far <= enough || least >= limit)
+                        break;
+                    if (made >= MaxPartsPerTriangle || parts <= 0) {
+                        Stopped = true;
+                        break;
+                    }
                     Part p = pop();
-                    split_edge(ref p, target, out int k, out Vector3d m);
+                    split_edge(ref p, enough, out int k, out Vector3d m);
                     if (k == 0) {
-                        push(p.A, m, p.C, only, p.Depth + 1, ref made); push(m, p.B, p.C, only, p.Depth + 1, ref made);
+                        push(p.A, m, p.C, only, p.Depth + 1, ref made, ref least); push(m, p.B, p.C, only, p.Depth + 1, ref made, ref least);
                     } else if (k == 1) {
-                        push(p.A, p.B, m, only, p.Depth + 1, ref made); push(p.A, m, p.C, only, p.Depth + 1, ref made);
+                        push(p.A, p.B, m, only, p.Depth + 1, ref made, ref least); push(p.A, m, p.C, only, p.Depth + 1, ref made, ref least);
                     } else {
-                        push(p.A, p.B, m, only, p.Depth + 1, ref made); push(m, p.B, p.C, only, p.Depth + 1, ref made);
+                        push(p.A, p.B, m, only, p.Depth + 1, ref made, ref least); push(m, p.B, p.C, only, p.Depth + 1, ref made, ref least);
                     }
                     parts -= 2;
                 }
-                Stopped |= parts <= 0 && heap[0].Far > target;
                 if (close != null)
                     foreach (Part p in heap)
                         if (p.Near >= 0) {
@@ -426,7 +448,7 @@ namespace g3
                 }
             }
 
-            void push(Vector3d a, Vector3d b, Vector3d c, BoxList only, int depth, ref int made)
+            void push(Vector3d a, Vector3d b, Vector3d c, BoxList only, int depth, ref int made, ref double least)
             {
                 var part = new Part { A = a, B = b, C = c, Far = 0, Near = -1, Made = made++, Depth = depth };
                 if (only == null || only.Meets(a, b, c)) {
@@ -434,9 +456,17 @@ namespace g3
                     for (int k = 0; k < 4; ++k) {
                         // (a choice only: any triangle of the surface gives a bound)
                         int t = tree.FindNearestTriangle(k == 0 ? (a + b + c) / 3 : k == 1 ? a : k == 2 ? b : c);
-                        if (t < 0 || t == part.Near)
+                        if (t < 0)
                             continue;
-                        double far = Math.Max(distance(t, a), Math.Max(distance(t, b), distance(t, c)));
+                        if (k > 0) {
+                            // (a corner in none of the boxes says nothing: the surface near it may not be in the tree)
+                            Vector3d p = k == 1 ? a : k == 2 ? b : c;
+                            if (only == null || only.Meets(p, p, p))
+                                least = Math.Max(least, distance(t, p));
+                        }
+                        if (t == part.Near)
+                            continue;
+                        double da = distance(t, a), db = distance(t, b), dc = distance(t, c), far = Math.Max(da, Math.Max(db, dc));
                         if (far < part.Far) {
                             part.Far = far;
                             part.Near = t;
