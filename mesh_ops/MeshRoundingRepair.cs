@@ -199,6 +199,16 @@ namespace g3
         /// <summary> flips of locked edges of zero-area triangles done under AllowZeroAreaLockedFlips </summary>
         public int ZeroAreaLockedFlips;
         /// <summary>
+        /// the flip of an edge locked by LockedEdgeF is allowed where all four corners of its two triangles are fixed (FixedVertexF), under the unchanged
+        /// rules of a flip: a defect fewer, the surface within the bound. For a seam whose vertices are fixed: such an edge lies inside the seam's face, and a
+        /// sliver there that is folded over its neighbour, of an area that is not exactly zero, has no other edit (#3003). An edge of the seam's line to a
+        /// triangle with a corner off the seam stays locked, and so does one held in LockedEdges or RuleLockedEdges. No vertex moves. Default false: output as
+        /// before, bit for bit.
+        /// </summary>
+        public bool AllowFixedLockedFlips = false;
+        /// <summary> flips of locked edges done under AllowFixedLockedFlips (those of AllowZeroAreaLockedFlips are not counted here) </summary>
+        public int FixedLockedFlips;
+        /// <summary>
         /// a zero-length edge (both ends at exactly the same position; fixed ends and a locked edge are allowed, an edge held in LockedEdges or
         /// RuleLockedEdges is not, nor is a vertex with an edge there) is removed by merging its end a into b: the triangles at a move to b, those
         /// that then have a repeated vertex are dropped, and triangle pairs on the same three vertices with opposite orientation (a zero-thickness
@@ -1106,7 +1116,7 @@ namespace g3
         [MethodImpl(JitHints.Optimize)]
         bool apply()
         {
-            ZeroAreaLockedFlips = 0; ZeroLengthEdgesMerged = 0; FoldEditsRejected = 0;
+            ZeroAreaLockedFlips = 0; FixedLockedFlips = 0; ZeroLengthEdgesMerged = 0; FoldEditsRejected = 0;
             Collapses = Flips = Moves = Zips = StripZips = VertexRemovals = RemovedComponents = RemovedTriangles = KeptWhenEmptied = 0;
             EarlyRemovedAllDoomed = false;
             LastFullSearchHubs = LastFullSearchStarsAllPairs = 0;
@@ -5844,11 +5854,14 @@ namespace g3
             int d = IndexUtil.find_tri_other_vtx(a, b, t1v);
             if (c < 0 || d < 0 || Mesh.FindEdge(c, d) >= 0)
                 return false;
-            bool degenerateFlip = false;
+            bool degenerateFlip = false, fixedFlip = false;
             if (has_locks && locked(a, b)) {
-                if (AllowZeroAreaLockedFlips == false || (LockedEdges != null && LockedEdges.Contains(LockedKey(a, b))) || (RuleLockedEdges != null && RuleLockedEdges.Contains(LockedKey(a, b))) || zero_area_long_edge_flip(a, b, c, d) == false)
+                if ((LockedEdges != null && LockedEdges.Contains(LockedKey(a, b))) || (RuleLockedEdges != null && RuleLockedEdges.Contains(LockedKey(a, b))))
                     return false;
-                degenerateFlip = true;
+                degenerateFlip = AllowZeroAreaLockedFlips && zero_area_long_edge_flip(a, b, c, d);
+                fixedFlip = degenerateFlip == false && AllowFixedLockedFlips && is_fixed(a) && is_fixed(b) && (is_fixed(c) || is_fixed(d));
+                if (degenerateFlip == false && fixedFlip == false)
+                    return false;
             }
             begin_edit();
             removed.Add(et.a); removed.Add(et.b);
@@ -5880,6 +5893,7 @@ namespace g3
             commit_drift();
             Flips++;
             if (degenerateFlip) ZeroAreaLockedFlips++;
+            if (fixedFlip) FixedLockedFlips++;
             return true;
         }
 

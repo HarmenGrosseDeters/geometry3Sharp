@@ -1637,7 +1637,7 @@ namespace LigniteDesktop
                 SharedPositionsTouch = true, FixedHard = true, RemoveTinyComponents = false,
                 FixedVertexF = OnSeam,
                 LockedEdgeF = (a, b) => OnSeam(a) && OnSeam(b),
-                AllowZeroAreaLockedFlips = degenerate, AllowZeroVolumePocketRemoval = degenerate, RejectFoldingEdits = FoldReject
+                AllowZeroAreaLockedFlips = degenerate, AllowFixedLockedFlips = degenerate, AllowZeroVolumePocketRemoval = degenerate, RejectFoldingEdits = FoldReject
             };
             repair.Apply();
             // (and no fold above the overhang tolerance: a downward sliver of 2.4e-4 m2 the freer stage made was an overhang column in the world; Hambach,
@@ -1655,7 +1655,7 @@ namespace LigniteDesktop
                     SharedPositionsTouch = true, FixedHard = true, RemoveTinyComponents = false,
                     FixedVertexF = OnSeam,
                     LockedEdgeF = (a, b) => OnSeam(a) || OnSeam(b),
-                    AllowZeroAreaLockedFlips = degenerate, AllowZeroVolumePocketRemoval = degenerate, RejectFoldingEdits = FoldReject
+                    AllowZeroAreaLockedFlips = degenerate, AllowFixedLockedFlips = degenerate, AllowZeroVolumePocketRemoval = degenerate, RejectFoldingEdits = FoldReject
                 };
                 repair.Apply();
                 // (the options can drop a seam vertex that only the fold used, which the neighbour chunk keeps: then the plain stage 2, no seam change possible)
