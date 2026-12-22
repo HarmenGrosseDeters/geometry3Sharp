@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using g3;
 
@@ -20,6 +21,9 @@ namespace gs
             /// has none. Counted only where the winding numbers of all inputs are close to whole numbers; 0 if Reading changed no open patch
             /// </summary>
             public int FileSolid, FileWrong;
+            /// <summary> the points in the solid by any of the three (reading, file, result), and those of them that are clear by the file: its word counts only where at least a third are (44 % on the real
+            /// pair that showed the fault). With fewer, what is left is noise of turned triangles </summary>
+            public int FileAny, FileClear;
             /// <summary> the operation gives nothing because the boxes of the inputs have no common volume: no point is needed to know that </summary>
             public bool NothingByBoxes;
             /// <summary>
@@ -38,7 +42,7 @@ namespace gs
                 return Wrong > 0 && (Share > maxShare || Upper() > maxShare) || FileExceeds(maxShare);
             }
 
-            bool FileExceeds(double maxShare) { return Bound(FileSolid, FileWrong, -1) > maxShare; }
+            bool FileExceeds(double maxShare) { return 3 * FileClear >= FileAny && Bound(FileSolid, FileWrong, -1) > maxShare; }
 
             /// <summary> the larger of Share and the share by the file's own word, that one only where it exceeds maxShare </summary>
             public double Error(double maxShare)
@@ -122,16 +126,22 @@ namespace gs
                     gParallel.BlockStartEnd(0, count - 1, (start, end) => {
                         for (int k = start; k <= end; ++k)
                             cls[k] = (byte)((expected(pts[k]) ? 1 : 0) | (resultInside(pts[k]) ? 2 : 0)
-                                | (contradicts && fileWindings.TrueForAll(w => Clear(w(pts[k]))) ? Expected(fileInputs, op, pts[k]) ? 12 : 4 : 0));
+                                | (!contradicts ? 0 : (fileWindings.TrueForAll(w => Clear(w(pts[k]))) ? 4 : 0) | (Expected(fileInputs, op, pts[k]) ? 8 : 0)));
                     }, 256, serial);
                     foreach (byte c in cls) {
                         check.Solid += c & 1;
                         check.Wrong += (c & 3) == 1 || (c & 3) == 2 ? 1 : 0;
-                        check.FileSolid += c >> 3;
-                        check.FileWrong += (c & 4) != 0 && (c >> 3) != (c >> 1 & 1) ? 1 : 0;
+                        if (!contradicts)
+                            continue;
+                        check.FileAny += (c & 11) != 0 ? 1 : 0;
+                        if ((c & 4) != 0) {
+                            check.FileClear += (c & 11) != 0 ? 1 : 0;
+                            check.FileSolid += c >> 3;
+                            check.FileWrong += (c >> 3) != (c >> 1 & 1) ? 1 : 0;
+                        }
                     }
                     // (no point in the solid yet says nothing, unless the result has points there: then all of it is wrong)
-                    if (check.Solid + check.Wrong > 0 && (check.Lower() > maxShare || check.Upper() <= maxShare && (!contradicts || check.FileExceeds(maxShare) || Bound(check.FileSolid, check.FileWrong, 1) <= maxShare)))
+                    if (check.Solid + check.Wrong > 0 && (check.Lower() > maxShare || check.Upper() <= maxShare && (!contradicts || 3 * check.FileClear < check.FileAny || check.FileExceeds(maxShare) || Bound(check.FileSolid, check.FileWrong, 1) <= maxShare)))
                         break;
                 }
                 check.LostParts = LostPartsOf(read, windings, inputs, op, resultInside, cancel, serial);
@@ -141,17 +151,17 @@ namespace gs
             // near an open boundary, and at an open sheet, nobody can say whether a point is inside
             static bool Clear(double w) { return Math.Abs(w - Math.Round(w)) <= 0.15; }
 
-            // known: an input whose answer is given instead of asked
-            static bool Expected(List<Func<Vector3d, bool>> inputs, ExactMeshBoolean.Operations op, Vector3d p, int known = -1, bool value = false)
+            static bool Expected(List<Func<Vector3d, bool>> inputs, ExactMeshBoolean.Operations op, Vector3d p) { return Expected(inputs.Count, op, i => inputs[i](p)); }
+            static bool Expected(int inputs, ExactMeshBoolean.Operations op, Func<int, bool> solid)
             {
-                bool first = known == 0 ? value : inputs[0](p);
+                bool first = solid(0);
                 if (op == ExactMeshBoolean.Operations.Union) {
-                    for (int i = 1; i < inputs.Count && !first; ++i)
-                        first = i == known ? value : inputs[i](p);
+                    for (int i = 1; i < inputs && !first; ++i)
+                        first = solid(i);
                     return first;
                 }
-                for (int i = 1; i < inputs.Count && first; ++i)
-                    first = (i == known ? value : inputs[i](p)) == (op == ExactMeshBoolean.Operations.Intersection);
+                for (int i = 1; i < inputs && first; ++i)
+                    first = solid(i) == (op == ExactMeshBoolean.Operations.Intersection);
                 return first;
             }
 
@@ -171,10 +181,11 @@ namespace gs
                 if (parts.Count == 0)
                     return 0;
                 int samples = Math.Max(8, Math.Min(PartSamples, PartSampleBudget / parts.Count));
+                List<int>[] twins = Twins(parts.ConvertAll(p => p.group.Box), MaxBoxTests);
                 var lost = new bool[parts.Count];
                 gParallel.BlockStartEnd(0, parts.Count - 1, (start, end) => {
                     for (int k = start; k <= end && !cancel.IsCancellationRequested; ++k)
-                        lost[k] = IsLost(read[parts[k].input], parts[k].input, parts[k].group, k, samples, windings, inputs, op, resultInside);
+                        lost[k] = IsLost(read, parts, k, twins[k], samples, windings, op, resultInside);
                 }, 1, serial);
                 if (cancel.IsCancellationRequested)
                     return -1;
@@ -193,19 +204,73 @@ namespace gs
             // (a part's diagonal that is dust, as a share of the inputs' extent: the default bound of the rounding)
             const double PartDust = 1e-5;
 
-            static bool IsLost(DMesh3 m, int input, Group g, int seed, int samples, List<Func<Vector3d, double>> windings, List<Func<Vector3d, bool>> inputs, ExactMeshBoolean.Operations op,
-                Func<Vector3d, bool> resultInside)
+            /// <summary>
+            /// for each box the others that are the same within 1 % of its diagonal (null: none): a solid that is there twice, in one input or in two. One copy alone changes nothing. At most MaxTwins
+            /// for each, and after maxTests tests no more are looked for
+            /// </summary>
+            internal const int MaxTwins = 16;
+            internal static List<int>[] Twins(List<AxisAlignedBox3d> boxes, long maxTests)
+            {
+                var twins = new List<int>[boxes.Count];
+                var order = new List<int>();
+                for (int k = 0; k < boxes.Count; ++k)
+                    order.Add(k);
+                order.Sort((a, b) => boxes[a].Min.x != boxes[b].Min.x ? boxes[a].Min.x.CompareTo(boxes[b].Min.x) : a.CompareTo(b));
+                for (int i = 0; i < order.Count; ++i) {
+                    AxisAlignedBox3d a = boxes[order[i]];
+                    double near = 0.01 * a.DiagonalLength;
+                    for (int j = i + 1; j < order.Count && maxTests > 0; ++j, --maxTests) {
+                        AxisAlignedBox3d b = boxes[order[j]];
+                        if (b.Min.x - a.Min.x > near)
+                            break;
+                        if ((a.Min - b.Min).MaxAbs > near || (a.Max - b.Max).MaxAbs > near)
+                            continue;
+                        List<int> ta = twins[order[i]] = twins[order[i]] ?? new List<int>(), tb = twins[order[j]] = twins[order[j]] ?? new List<int>();
+                        if (ta.Count < MaxTwins)
+                            ta.Add(order[j]);
+                        if (tb.Count < MaxTwins)
+                            tb.Add(order[i]);
+                    }
+                }
+                return twins;
+            }
+
+            static List<int> TrianglesOf(Group g)
             {
                 var tris = new List<int>();
                 foreach (List<int> p in g.Parts)
                     tris.AddRange(p);
-                var rnd = new Random(seed);
-                Func<Vector3d, double> own = tris.Count == m.TriangleCount ? windings[input] : Winding(new DSubmesh3(m, tris).SubMesh);
-                double least = g.Parts.Count == 1 ? 1.0 / 16 : 1.0 / 4;
+                return tris;
+            }
+
+            static bool IsLost(List<DMesh3> read, List<(int input, Group group)> parts, int k, List<int> twins, int samples, List<Func<Vector3d, double>> windings, ExactMeshBoolean.Operations op,
+                Func<Vector3d, bool> resultInside)
+            {
+                int input = parts[k].input;
+                DMesh3 m = read[input];
+                Group g = parts[k].group;
+                List<int> tris = TrianglesOf(g);
+                var rnd = new Random(k);
+                // (the winding numbers of the part and of its twins)
+                Func<int, List<int>, Func<Vector3d, double>> windingOf = (i, t) => t.Count == read[i].TriangleCount ? windings[i] : Winding(new DSubmesh3(read[i], t).SubMesh);
+                Func<Vector3d, double> own = windingOf(input, tris);
+                var others = new List<(int input, Func<Vector3d, double> winding)>();
+                if (twins != null) {
+                    // (the groups first, and nothing twice: a group and its own part are both in the list)
+                    var taken = new HashSet<List<int>>(g.Parts);
+                    foreach (int t in twins.OrderByDescending(t => parts[t].group.Parts.Count))
+                        if (!parts[t].group.Parts.Exists(p => taken.Contains(p))) {
+                            taken.UnionWith(parts[t].group.Parts);
+                            others.Add((parts[t].input, windingOf(parts[t].input, TrianglesOf(parts[t].group))));
+                        }
+                }
+                double[] all = new double[windings.Count], rest = new double[windings.Count];
+                // (a part that is closed encloses what it encloses, however thin its wall is)
+                double least = g.Closed ? 0 : g.Parts.Count == 1 ? 1.0 / 16 : 1.0 / 4;
                 int seen = 0, body = 0, decides = 0, wrong = 0;
                 // (more points where one is wrong: a part of which little shows. Stopped as soon as the answer is clear, because the winding number of a file with many open edges takes long)
                 for (; seen < (wrong > 0 ? MoreSamples : 1) * samples; ++seen) {
-                    if (wrong > 0 && seen % 16 == 0 && Bound(seen, body, -1) > least && Bound(body, decides, -1) > LeastShown && Bound(decides, wrong, -1) > LostShare)
+                    if (wrong > 0 && seen % 16 == 0 && (least == 0 || Bound(seen, body, -1) > least) && Bound(body, decides, -1) > LeastShown && Bound(decides, wrong, -1) > LostShare)
                         return true;
                     Vector3d p;
                     // (half of them between two points of its surface: a thin part across its box gets points inside too)
@@ -221,15 +286,28 @@ namespace gs
                     if (Math.Abs(part) < 0.5 || !Clear(part))
                         continue;
                     body++;
-                    double all = windings[input](p);
-                    bool with = Math.Abs(all) >= 0.5;
-                    if (with == Math.Abs(all - part) >= 0.5 || Expected(inputs, op, p, input, with) == Expected(inputs, op, p, input, !with))
+                    for (int i = 0; i < all.Length; ++i)
+                        all[i] = double.NaN;
+                    Func<int, double> whole = i => double.IsNaN(all[i]) ? all[i] = windings[i](p) : all[i];
+                    Array.Clear(rest, 0, rest.Length);
+                    rest[input] = part;
+                    // (a twin that faces the other way is the other side of a thin wall)
+                    foreach (var t in others) {
+                        double w = t.winding(p);
+                        if (w > 0 == part > 0)
+                            rest[t.input] += w;
+                    }
+                    Func<int, bool> with = i => Math.Abs(whole(i)) >= 0.5, without = i => rest[i] == 0 ? with(i) : Math.Abs(whole(i) - rest[i]) >= 0.5;
+                    if (with(input) == without(input))
+                        continue;
+                    bool expected = Expected(all.Length, op, with);
+                    if (expected == Expected(all.Length, op, without))
                         continue;
                     decides++;
-                    wrong += Expected(inputs, op, p, input, with) != resultInside(p) ? 1 : 0;
+                    wrong += expected != resultInside(p) ? 1 : 0;
                 }
                 // (a part of which almost nothing shows is as good as hidden: a repair may move a surface by as much)
-                // (and where open sheets meet or bend, a wedge between them looks like a body; the solid of a group whose parts are open by themselves fills more of it)
+                // (and where open sheets meet or bend, a wedge between them looks like a body (not for a closed part); the solid of a group whose parts are open by themselves fills more of it)
                 return wrong > LostShare * decides && decides >= LeastShown * body && body >= least * seen;
             }
 
@@ -297,7 +375,8 @@ namespace gs
                     g.Reach = g.Box;
                     if (g.Triangles < 4)
                         g.Reach.Expand(LooseReach * size);
-                    if (odd.Count > 0)
+                    g.Closed = odd.Count == 0;
+                    if (!g.Closed)
                         open.Add(g);
                     else if (g.Triangles >= 4)
                         groups.Add(g);
@@ -316,6 +395,7 @@ namespace gs
             {
                 public AxisAlignedBox3d Box, Reach;      // (Reach: meets others; Box: gets the samples)
                 public int Triangles;
+                public bool Closed;                      // (by position)
                 public List<List<int>> Parts = new List<List<int>>();
             }
 

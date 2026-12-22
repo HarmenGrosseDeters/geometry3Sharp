@@ -31,7 +31,7 @@ RN = z.RNE()
 EDGE_PATH = 'mesh/DMesh3_edge_operators.cs'
 EDGE_ANCHORS = [
     ('public MeshResult FlipEdge(int eab', 'void debug_fail(',
-     'd596df0daf8e10416e85a63d7f6d291818b9468baeca729b0beec3526d75f8c5'),
+     'daf54f480c8302452324ba1f515ab2a98895e21e51d47662fb7bc759d802486a'),
     ('void set_triangle(int tid', 'int add_edge(',
      '1f1be50a8ee2f4c0b578064c4e75bd0ce990c95a4d55115d919938b952d596d9'),
     ('int replace_edge_triangle(', 'int replace_triangle_edge(',

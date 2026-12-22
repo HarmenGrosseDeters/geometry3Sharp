@@ -467,6 +467,13 @@ namespace geometry3Sharp.Tests
             c = new Check { FileWrong = 2, FileSolid = 200, Solid = 10000, Wrong = 10 };       // 1 % by the file is within the chance of so few points
             Assert.False(c.Exceeds(0.01));
             Assert.Equal(0.001, c.Error(0.01));
+            Assert.False(new Check { FileWrong = 544, FileSolid = 52447 }.Exceeds(0.01));       // 1.04 %
+            // most of the solid is not clear by the file: what is left of it says nothing
+            c = new Check { FileWrong = 1266, FileSolid = 5, FileAny = 3900, FileClear = 1271, Solid = 2229 };
+            Assert.False(c.Exceeds(0.01));
+            Assert.Equal(0.0, c.Error(0.01));
+            c.FileClear = 1300;
+            Assert.True(c.Exceeds(0.01));
         }
 
         // the pipeline marks it
