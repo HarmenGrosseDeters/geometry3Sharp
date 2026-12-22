@@ -10,6 +10,9 @@ git -C $repo fetch origin claude/project-thread-gz1rqf
 git -C $repo worktree add --detach $src $commit
 Set-Location $src
 if ((git rev-parse HEAD) -ne $commit) { Write-Host 'wrong commit, stop'; exit 1 }
+$sdk = "$(dotnet --version 2>$null)"
+if ($LASTEXITCODE -ne 0 -or $sdk -notlike '10.*') { Write-Host 'Stop: global.json needs the .NET SDK 10. Install it (winget install Microsoft.DotNet.SDK.10), open a new terminal and start again.'; exit 1 }
+if (-not ("$(python --version 2>&1)" -like 'Python 3*')) { Write-Host 'Stop: Python 3 is not available as python.'; exit 1 }
 
 $steps = [System.Collections.ArrayList]@()
 function Step($name, [scriptblock]$body) {
