@@ -56,7 +56,7 @@ namespace geometry3Sharp.Tests
         public static IEnumerable<object[]> Variants()
         {
             foreach (string n in new[] { "plain", "CRLF", "lone CR", "BOM", "tabs and trailing spaces", "comments and blank lines", "relative indices",
-                "v//vn", "v/vt", "v/vt/vn", "vertex colors", "groups and objects", "usemtl without mtllib", "smoothing groups", "upper-case exponent" })
+                "v//vn", "v/vt", "v/vt/vn", "vertex colors", "groups and objects", "usemtl without mtllib", "smoothing groups", "upper-case exponent", "continued lines" })
                 yield return new object[] { n };
         }
 
@@ -78,6 +78,9 @@ namespace geometry3Sharp.Tests
                 case "groups and objects": return Encoding.ASCII.GetBytes("o thing\n" + Verts + "g a\n" + Faces.Substring(0, 16) + "g b\n" + Faces.Substring(16));
                 case "usemtl without mtllib": return Encoding.ASCII.GetBytes(Verts + "usemtl nothing\n" + Faces);
                 case "smoothing groups": return Encoding.ASCII.GetBytes(Verts + "s 1\n" + Faces + "s off\n");
+                // a \ at the end of a line continues it, also twice, with spaces or a comment after it, on v, vn and f lines
+                case "continued lines": return Encoding.ASCII.GetBytes("# from C:\\models\\\n" + Verts.Replace("v 1.5 0 0", "v 1.5 \\\n0 \\  \n 0 # x") + "vn 0 0 \\\n1\n"
+                    + "f 1//1 3//1\\\r\n2//1 # C:\\\nusemtl C:\\\nf 1//1 2//1 4//1 # C:\\\nf 2//1 3//1 4//1\nf 1//1 4//1 3//1\n");
                 case "upper-case exponent": return Encoding.ASCII.GetBytes(Verts.Replace("1.5", "1.5E+0").Replace("2.25", "225e-2").Replace("3.125", "3.125E0"));
             }
             throw new ArgumentException(variant);
@@ -155,6 +158,29 @@ namespace geometry3Sharp.Tests
             // first face: the three vertices before it; second: the three after; third: absolute 1 2 4
             var pts = new[] { new Vector3d(0, 0, 0), new Vector3d(1, 0, 0), new Vector3d(0, 1, 0), new Vector3d(5, 5, 5), new Vector3d(6, 5, 5), new Vector3d(5, 6, 5) };
             Assert.Equal("", Invariance.GeometricDifference(Reference(pts, new[] { new[] { 0, 1, 2 }, new[] { 3, 4, 5 }, new[] { 0, 1, 3 } }), m));
+        }
+
+        [Fact]
+        public void ContinuedLines_NameTheFirstLineInAnError()
+        {
+            IOReadResult r = new OBJReader().Read(new StringReader("v 0 0 \\\n0\nv 1 0 \\\n0\nv 0 1 0\nf 1 \\\n2 \\\n9\nf 1 2 3\n"), ReadOptions.Defaults, new DMesh3Builder());
+            Assert.Equal(IOCode.FileParsingError, r.code);
+            Assert.StartsWith("OBJ line 6:", r.message);
+            // the file ends in a continued line: the face is short
+            r = new OBJReader().Read(new StringReader(Verts + "f 1 2 \\"), ReadOptions.Defaults, new DMesh3Builder());
+            Assert.Equal(IOCode.FileParsingError, r.code);
+            Assert.StartsWith("OBJ line 5:", r.message);
+        }
+
+        [Fact]
+        public void ContinuedLines_PolyMeshReader()
+        {
+            var warnings = new List<string>();
+            IOReadResult r = PolyMeshIO.ReadOBJ(new StringReader("v 0 0 0\nv 1 0 \\\n0\nv 1 1 0\nv 0 1 0\n# C:\\\nf 1 2 \\\n3 4\nv 1 \\\n2\ng a\\\nf 1 2 3\nf 1 2 3 # C:\\\nf 1 3 4\n"), ReadOptions.Defaults, out DPolyMesh m, (s, e) => warnings.Add(s));
+            Assert.Equal(IOCode.Ok, r.code);
+            Assert.Equal((4, 3), (m.VertexCount, m.FaceCount));
+            Assert.Equal(new Vector3d(1, 0, 0), m.GetVertex(1));
+            Assert.Contains("[PolyMeshIO] OBJ line 9: vertex skipped", warnings);
         }
 
         [Fact]
