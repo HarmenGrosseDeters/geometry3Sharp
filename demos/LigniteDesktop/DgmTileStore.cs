@@ -1285,6 +1285,7 @@ namespace LigniteDesktop
                     return new List<int>();
                 }   // impossible result: nothing applied, no grid fall-back
                 rec.FellBack = rec.Reason != "empty cutter" && rec.Reason != "outside terrain";
+                px = rec.Px; py = rec.Py;   // the pivot that the exact cut used (put on a seam plane that it lay beside, #3003): the grid cut is the one that the record states
             }
             var sw = System.Diagnostics.Stopwatch.StartNew();
             touched = CarveSector(px, py, axis, lo, hi, rIn, rOut, floorZ, maxWindow, tanBatter, out removedM3, maxVolumeM3);
