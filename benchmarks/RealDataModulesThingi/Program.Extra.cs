@@ -139,8 +139,8 @@ static partial class Program
                 foreach (int i in plainBad) {
                     DMesh3 sub = Part(i), done = null;
                     double t = target;
-                    for (int round = 0; round < 3 && done == null; ++round) {
-                        t = Math.Min(0.5 * t, radius[i] / (1 << round));
+                    for (int attempt = 0; attempt < 3 && done == null; ++attempt) {
+                        t = Math.Min(0.5 * t, radius[i] / (1 << attempt));
                         var m = new DMesh3(sub);
                         var r = new Remesher(m) { SmoothSpeedT = 0.5, PreventSelfIntersections = guard };
                         r.SetProjectionTarget(MeshProjectionTarget.Auto(sub));
