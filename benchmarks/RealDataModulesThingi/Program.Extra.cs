@@ -39,26 +39,29 @@ static partial class Program
         string dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "rmref_" + Guid.NewGuid().ToString("N"));
         System.IO.Directory.CreateDirectory(dir);
         try {
-        string python = null;
+        string python = RemeshTools();
+        ToolCanary(python, dir);
         WarmUp();
         string inFile = System.IO.Path.Combine(dir, "in.off");
         WriteOff(mesh, inFile);
         // all arms one after another in this process's time, order by the seed; ours at the final settings (checked passes, separate sweeps, 7 passes)
-        var arms = new[] { "base_", "t20_", "k20_" };        // the default; smoothing in the tangent plane and collapses that turn no triangle by more than 20 degrees; the same, collapses to one of the two vertices
+        // ours: base (the default), k20 (smoothing in the tangent plane, collapses to one of the two vertices that turn no triangle by more than 20 degrees);
+        // k20f the same at 0.75 of the edge length (more triangles than mmg); cgal7 and mmg at the same edge length; cgalf with 0.9 of it (more triangles than k20), mmgf free to go down to 0.2 of it where the surface needs it
+        var arms = new[] { "base_", "k20_", "cgal7_", "cgalf_", "mmg_", "mmgf_", "k20f_" };
         for (int arm = 0; arm < arms.Length; ++arm) {
-            string pre = arms[(arm + (int)(seed % 3)) % 3];
+            string pre = arms[(arm + (int)(seed % 7)) % 7];
             DMesh3 res;
-            if (python == null) {
+            if (pre == "base_" || pre.StartsWith("k20")) {
                 Remesher used = null;
-                Remesher.GapTurn = pre == "base_" ? -1 : Math.Cos(Math.PI / 9); Remesher.GapCollapse = pre == "k20_" ? 2 : 0;
-                Func<DMesh3, Remesher> make = c => { used = Recipe(mesh, target)(c); if (pre != "base_") used.CustomSmoothF = TangentialSmooth; return used; };
+                Remesher.GapTurn = pre == "base_" ? -1 : Math.Cos(Math.PI / 9); Remesher.GapCollapse = pre != "base_" ? 2 : 0;
+                Func<DMesh3, Remesher> make = c => { used = Recipe(mesh, pre == "k20f_" ? 0.75 * target : target)(c); if (pre != "base_") used.CustomSmoothF = TangentialSmooth; return used; };
                 res = new DMesh3(mesh);
                 var sw = Stopwatch.StartNew();
                 var st = GuardedRemesh.Run(res, make, r => { for (int k = 0; k < 7; ++k) r.BasicRemeshPass(); }, 0, GuardedRemesh.DefaultMaxRerunWork, out long work);
                 row[pre + "ms"] = sw.ElapsedMilliseconds; row[pre + "status"] = st.ToString(); row[pre + "work"] = work; row[pre + "undone"] = used.InvertingPassesRejected;
             } else {
                 string outFile = System.IO.Path.Combine(dir, pre + "out.off");
-                long ms = RunTool(python, pre == "mmg_" ? "mmg" : "cgal", inFile, outFile, target, pre == "cgal7_" ? 7 : 10, 250, out string error);
+                long ms = RunTool(python, pre.TrimEnd('_', '7', 'f') + (pre == "mmgf_" ? "f" : ""), inFile, outFile, pre == "cgalf_" ? 0.9 * target : target, 7, 250, out string error);
                 row[pre + "ms"] = ms; row[pre + "status"] = error;
                 if (error != "ok") { row[pre + "not_clean"] = "no result: " + error; continue; }
                 res = ReadOff(outFile, out int rejected);

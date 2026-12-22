@@ -48,7 +48,7 @@ static partial class Program
             Remesher.GapCollapse = arm.Contains("cproj") ? 1 : arm.Contains("ckeep") ? 2 : 0;
             Remesher.GapTurn = arm.Contains("turn20") ? Math.Cos(Math.PI / 9) : arm.Contains("turn30") ? Math.Cos(Math.PI / 6) : arm.Contains("turn45") ? Math.Sqrt(0.5) : arm.Contains("turn60") ? 0.5 : -1;
             Func<DMesh3, Remesher> make = c => {
-                Remesher r = Recipe(mesh, target)(c);
+                Remesher r = Recipe(mesh, target * (arm.Contains("fine8") ? 0.8 : arm.Contains("fine9") ? 0.9 : 1))(c);       // (fine: is a gain only that of more triangles?)
                 if (arm.Contains("tangent")) r.CustomSmoothF = TangentialSmooth;
                 if (arm.Contains("nosmooth")) r.EnableSmoothing = false;
                 if (arm.Contains("nocollapse")) r.EnableCollapses = false;

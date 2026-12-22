@@ -47,7 +47,10 @@ else:
     from mmgpy import MmgMeshS
     m = MmgMeshS(V, F.astype(np.int32))
     s = time.perf_counter()
-    m.remesh(hsiz=t, hausd=0.25 * t, ar=30.0, verbose=-1)
+    if tool == 'mmgf':
+        m.remesh(hmax=1.2 * t, hmin=0.2 * t, hausd=0.05 * t, hgrad=1.3, ar=30.0, verbose=-1)
+    else:
+        m.remesh(hsiz=t, hausd=0.25 * t, ar=30.0, verbose=-1)
     d = time.perf_counter() - s
     U = [[repr(float(c)) for c in x] for x in m.get_vertices()]
     G = [[str(int(c)) for c in x] for x in m.get_triangles()]
