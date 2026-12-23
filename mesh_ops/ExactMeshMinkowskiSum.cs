@@ -95,7 +95,7 @@ namespace g3
         /// <summary>Union strategy for <see cref="ExecutionPaths.BoundaryPatchSweep"/>.</summary>
         public UnionModes UnionMode = UnionModes.Auto;
         /// <summary>Batch size (clamped to at least 2) for <see cref="UnionModes.HierarchicalTree"/>.</summary>
-        public int TreeGroupSize = 8;
+        public int TreeGroupSize = 4;
         /// <summary>Maximum patch count for <see cref="UnionModes.SingleArrangement"/> when <see cref="UnionMode"/> is <see cref="UnionModes.Auto"/>.</summary>
         public int SingleArrangementPatchLimit = 32;
         /// <summary>Maximum exact vertex-sum pairs evaluated on a single convex hull (returns <see cref="MinkowskiStatus.BudgetExceeded"/> if exceeded).</summary>
@@ -291,6 +291,8 @@ namespace g3
 
             Counts["exact_orient3d_calls"] = ExactOrient3dCalls;
             Counts["bigint_orient3d_calls"] = BigIntOrient3dCalls;
+            if (ExecutionPath == ExecutionPaths.BoundaryPatchSweep && RoundingClean == false && (ok || Status == MinkowskiStatus.RoundingNotClean))
+                ok = retry_with_single_patches(ok);
             PhaseMilliseconds["total"] = swTotal.ElapsedMilliseconds;
             return ok;
         }
