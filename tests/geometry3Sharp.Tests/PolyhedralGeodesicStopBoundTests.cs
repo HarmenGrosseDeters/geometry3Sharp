@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using g3;
+using g3.CoreMathPort;
 using Xunit;
 
 namespace geometry3Sharp.Tests
@@ -83,14 +84,16 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void KeptSet_IsTheKeepTestWithinTheBoundOrOnTheLine()
         {
-            int onLine = 0, tooShort = 0, above = 0, covAlone = 0, justWithin = 0, justBeyond = 0, underLine = 0;
+            int onLine = 0, tooShort = 0, above = 0, covAlone = 0, justWithin = 0, justBeyond = 0, underLine = 0, false1 = 0;
             for (int seed = 0; seed < 400; ++seed) {
                 var r = new Random(seed);
                 double[] Steps(int n) { var x = new double[n]; int gap = r.Next(1, n), gap2 = r.Next(1, n); double w = Math.Pow(10, -3 - 11 * r.NextDouble()); for (int i = 1; i < n; ++i) x[i] = x[i - 1] + (i == gap || i == gap2 ? w * (1 + 3 * r.NextDouble()) : 0.3 + r.NextDouble()); return x; }
                 DMesh3 m = Grid(Steps(r.Next(4, 9)), Steps(r.Next(4, 9)), seed % 3 > 0);
                 int src = r.Next(m.VertexCount);
                 foreach (int per in new[] { 6, 16 }) {
-                    var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false, MaxWindows = per * m.VertexCount, RecordStopState = true };
+                    // (values lowered by hand in half of the runs: since #3492 no run is left whose value lies below the straight line by more than the rounding)
+                    void Lower(double[] dist) { var q = new Random(seed); for (int v = 0; seed % 2 == 0 && v < dist.Length; ++v) if (q.Next(3) == 0) dist[v] *= 1 - CoreMath.Exp(-28 + 24 * q.NextDouble()); }
+                    var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false, MaxWindows = per * m.VertexCount, RecordStopState = true, BeforeStop = Lower };
                     if (g.Compute(new[] { src }) != PolyhedralGeodesicStatus.WindowLimit) continue;
                     double limit = 1e-4 * m.CachedBounds.MaxDim, slack = g.StopChordSlack;
                     foreach (int v in m.VertexIndices()) {
@@ -100,6 +103,7 @@ namespace geometry3Sharp.Tests
                         bool within = Math.Max(xi, cov) <= limit;
                         bool falseBound = L - d > Math.Max(xi, cov) + 64 * slack;      // (below the line by more than the bound: the bound is false)
                         Assert.Equal((final || notAbove) && (within || (notAbove && notBelow)) && !falseBound, !double.IsNaN(g.Distance[v]));
+                        if (falseBound && within) ++false1;
                         if (falseBound || (!final && !notAbove)) continue;
                         if (within && (final || notAbove) && !falseBound && !notBelow) ++underLine;
                         if (within) { if (Math.Max(xi, cov) > 1e-2 * limit) ++justWithin; continue; }
@@ -108,12 +112,12 @@ namespace geometry3Sharp.Tests
                         if (xi <= limit) ++covAlone;
                         if (Math.Max(xi, cov) < 1e2 * limit) ++justBeyond;
                     }
-                    var plain = new PolyhedralGeodesicDistance(m) { SecondAttempt = false, MaxWindows = g.MaxWindows };      // (without the recorded state the line is computed where it is asked for)
+                    var plain = new PolyhedralGeodesicDistance(m) { SecondAttempt = false, MaxWindows = g.MaxWindows, BeforeStop = Lower };      // (without the recorded state the line is computed where it is asked for)
                     plain.Compute(new[] { src });
                     Assert.Equal(g.Distance, plain.Distance);
                 }
             }
-            Assert.True(onLine >= 50 && tooShort >= 5 && above >= 5 && covAlone >= 1 && justWithin >= 10 && justBeyond >= 5 && underLine >= 1, $"on the line {onLine}, too short {tooShort}, above {above}, cov alone {covAlone}, just within {justWithin}, just beyond {justBeyond}, under the line within the bound {underLine}");
+            Assert.True(onLine >= 50 && tooShort >= 5 && above >= 5 && covAlone >= 1 && justWithin >= 10 && justBeyond >= 5 && underLine >= 5 && false1 >= 5, $"false bound {false1}, on the line {onLine}, too short {tooShort}, above {above}, cov alone {covAlone}, just within {justWithin}, just beyond {justBeyond}, under the line within the bound {underLine}");
         }
 
         public static System.Collections.Generic.IEnumerable<object[]> Frames() => Similarity.Names();

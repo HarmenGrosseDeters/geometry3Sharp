@@ -15,6 +15,76 @@ namespace g3
         /// <summary> of the last Compute: the open cells kept, and the pairs they dropped </summary>
         internal long CoverCells, CoverCellPairsDropped;
 
+        /// <summary>
+        /// Gives, for the number of pairs found, a question about a box (min, max in input coordinates): does it lie in a part of space that the caller expects to be covered (no point of the
+        /// result's boundary is in it)? 1: all of it, -1: no part of it that is known, 0: neither. The answer depends on the box alone, on any thread. What of a triangle lies there is not open
+        /// either. It is not known to be covered: if a part of the boundary is there, the result is not closed, and the caller has to start again without. Null, or gives null: none. Used with
+        /// covers only, and only where covers_pay
+        /// </summary>
+        internal Func<int, Func<Vector3d, Vector3d, int>> CoverCore;
+        Func<Vector3d, Vector3d, int> coreQuestion;
+        /// <summary> of the last Compute: whether there was a core, and the input triangles that lie in it </summary>
+        internal bool UsedCore;
+        internal int CoreCulled;
+
+        // the core for a triangle a-b-c in grid approximations with this error: 1 in it, -1 no part of it can be shown to be, 0 neither
+        int in_core(Vector3d a, Vector3d b, Vector3d c, double err)
+        {
+            Vector3d min, max;
+            min.x = ExactPoint3.ScaleB(MathUtil.MinExact(a.x, MathUtil.MinExact(b.x, c.x)) - err + centerD[0], ScaleExp);
+            min.y = ExactPoint3.ScaleB(MathUtil.MinExact(a.y, MathUtil.MinExact(b.y, c.y)) - err + centerD[1], ScaleExp);
+            min.z = ExactPoint3.ScaleB(MathUtil.MinExact(a.z, MathUtil.MinExact(b.z, c.z)) - err + centerD[2], ScaleExp);
+            max.x = ExactPoint3.ScaleB(MathUtil.MaxExact(a.x, MathUtil.MaxExact(b.x, c.x)) + err + centerD[0], ScaleExp);
+            max.y = ExactPoint3.ScaleB(MathUtil.MaxExact(a.y, MathUtil.MaxExact(b.y, c.y)) + err + centerD[1], ScaleExp);
+            max.z = ExactPoint3.ScaleB(MathUtil.MaxExact(a.z, MathUtil.MaxExact(b.z, c.z)) + err + centerD[2], ScaleExp);
+            return coreQuestion(min, max);
+        }
+
+        // all of a-b-c is in the core
+        bool all_in_core(Vector3d a, Vector3d b, Vector3d c, double err, int depth)
+        {
+            int state = in_core(a, b, c, err);
+            if (state != 0 || depth >= CoverCellDepth)
+                return state > 0;
+            halve(ref a, ref b, ref c);
+            Vector3d m = 0.5 * (a + b);
+            return all_in_core(a, m, c, err, depth + 1) && all_in_core(m, b, c, err, depth + 1);
+        }
+
+        // takes the input triangles that lie in the core, and their pairs. After covers_pay, which decides from all pairs whether anything is left out
+        void cull_core(List<long> pairs)
+        {
+            coreQuestion = CoverCore is null ? null : CoverCore(pairs.Count);
+            UsedCore = coreQuestion is not null;
+            if (UsedCore == false)
+                return;
+            var inCore = new bool[coverFirst];
+            gParallel.ForRange(coverFirst, (ti) => {
+                if (triDegenerate[ti] || Culled[ti] || Cancellation.IsCancellationRequested)
+                    return;
+                Index3i t = triCorners[ti];
+                inCore[ti] = all_in_core(approx[t.a], approx[t.b], approx[t.c], MathUtil.MaxExact(approxErr[t.a], MathUtil.MaxExact(approxErr[t.b], approxErr[t.c])), 0);
+            });
+            for (int ti = 0; ti < coverFirst; ++ti)
+                if (inCore[ti]) {
+                    Culled[ti] = true;
+                    CoreCulled++;
+                }
+            int kept = 0;
+            for (int i = 0; i < pairs.Count; ++i)
+                if (inCore[(int)(pairs[i] >> 32)] == false && inCore[(int)(pairs[i] & 0xFFFFFFFF)] == false)
+                    pairs[kept++] = pairs[i];
+            pairs.RemoveRange(kept, pairs.Count - kept);
+        }
+
+        // turns a-b-c so that a-b is the longest edge
+        static void halve(ref Vector3d a, ref Vector3d b, ref Vector3d c)
+        {
+            double ab = (a - b).LengthSquared, bc = (b - c).LengthSquared, ca = (c - a).LengthSquared;
+            if (bc >= ab && bc >= ca) { Vector3d w = a; a = b; b = c; c = w; }
+            else if (ca >= ab) { Vector3d w = c; c = b; b = a; a = w; }
+        }
+
         // the open cells of a triangle: three corners each (9 doubles), their common error and box; the exact cells are within Err of them
         sealed class OpenCells
         {
@@ -137,7 +207,7 @@ namespace g3
                         s.Ends.Add(0); s.Ask.Add(0);
                     }
                 }
-            if (s.Covers.Count == 0 || split_cell(s, a, b, c, 0, s.Covers.Count, 0) == false)
+            if ((s.Covers.Count == 0 && coreQuestion is null) || split_cell(s, a, b, c, 0, s.Covers.Count, 0, coreQuestion is not null) == false)
                 return;
             var cells = new OpenCells() { Corners = s.Open.ToArray(), Err = s.Err, Box = AxisAlignedBox3d.Empty };
             for (int i = 0; i < cells.Corners.Length; i += 3)
@@ -146,10 +216,16 @@ namespace g3
             openCells[ti] = cells;
         }
 
-        // adds the open cells of a-b-c to s.Open; false: nothing of it is covered (then it is one cell). The covers to ask are s.Covers[from..to)
+        // adds the open cells of a-b-c to s.Open; false: nothing of it is covered (then it is one cell). The covers to ask are s.Covers[from..to), and with core the core
         [MethodImpl(JitHints.Optimize)]
-        bool split_cell(CellScratch s, Vector3d a, Vector3d b, Vector3d c, int from, int to, int depth)
+        bool split_cell(CellScratch s, Vector3d a, Vector3d b, Vector3d c, int from, int to, int depth, bool core)
         {
+            if (core) {
+                int state = in_core(a, b, c, s.Err);
+                if (state > 0)
+                    return true;
+                core = state == 0;
+            }
             List<int> covers = s.Covers;
             int top = covers.Count;
             for (int i = from; i < to; ++i) {
@@ -166,12 +242,10 @@ namespace g3
             }
             int end = covers.Count, cells = s.Open.Count;
             bool any = false;
-            if (end > top && depth < s.Depth) {
-                double ab = (a - b).LengthSquared, bc = (b - c).LengthSquared, ca = (c - a).LengthSquared;
-                if (bc >= ab && bc >= ca) { Vector3d w = a; a = b; b = c; c = w; }
-                else if (ca >= ab) { Vector3d w = c; c = b; b = a; a = w; }
+            if ((end > top || core) && depth < s.Depth) {
+                halve(ref a, ref b, ref c);
                 Vector3d m = 0.5 * (a + b);
-                bool one = split_cell(s, a, m, c, top, end, depth + 1), two = split_cell(s, m, b, c, top, end, depth + 1);
+                bool one = split_cell(s, a, m, c, top, end, depth + 1, core), two = split_cell(s, m, b, c, top, end, depth + 1, core);
                 any = one || two;
             }
             covers.RemoveRange(top, covers.Count - top); s.Ends.RemoveRange(top, s.Ends.Count - top); s.Ask.RemoveRange(top, s.Ask.Count - top);

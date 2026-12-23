@@ -192,6 +192,12 @@ namespace g3
         /// <summary> vertices whose position is kept where possible (tried last as the moved vertex; a strip zip removes the inner vertices of its strip, fixed or not); null = none </summary>
         public Func<int, bool> FixedVertexF = null;
         /// <summary>
+        /// the positions a vertex may be moved to, as a hard constraint (vertex, new position): a move or a contraction that puts the vertex
+        /// (of a contraction: the kept one) elsewhere is refused, eg one that would push a cut face over its cut plane. More defects can remain
+        /// than without it. null = every position
+        /// </summary>
+        internal Func<int, Vector3d, bool> AllowedPositionF = null;
+        /// <summary>
         /// FixedVertexF as a hard constraint (the exact imprint, docs/design/EXACT_IMPRINT.md 4.2): a fixed vertex is never moved
         /// and never removed (in no edit: a contraction keeps it at its position, a strip zip, a vertex removal and the separation
         /// of false contacts leave it alone), also where the coordinates are coarse. Tiny components are not removed: set
@@ -1198,7 +1204,7 @@ namespace g3
         bool apply()
         {
             ZeroAreaLockedFlips = 0; ZeroLengthEdgesMerged = 0; FoldEditsRejected = 0;
-            Collapses = Flips = Moves = Zips = StripZips = VertexRemovals = RemovedComponents = RemovedTriangles = KeptWhenEmptied = 0;
+            Collapses = Flips = Moves = Zips = StripZips = VertexRemovals = RemovedComponents = RemovedTriangles = KeptWhenEmptied = PartJumpsRefused = 0;
             EarlyRemovedAllDoomed = false;
             LastFullSearchHubs = LastFullSearchStarsAllPairs = 0;
             FastFlaggedInvertedCalls = 0;
@@ -1680,6 +1686,7 @@ namespace g3
             nestingMesh = null;
             nestingTree = null;
             int n = Math.Max(boxes.Count, 1);
+            measure_parts(boxes);
             areaEpsC = new double[n]; sizeAreaC = new double[n]; maxLengthC = new double[n]; coarseC = new bool[n];
             maxLength = 0;
             // the size: the largest component's diagonal (not the box of all: components far apart would inflate it).
@@ -5139,6 +5146,11 @@ namespace g3
                 return false;
             }
             bool accepted = improves_core(displacement, surface, hasSurface, removesContact);
+            if (accepted && AllowPartJumpsOnThisThread == false && (jumps_over_part() || part_moves_in())) {
+                PartJumpsRefused++;
+                rejectedBy = RejectNewDefect;
+                accepted = false;
+            }
             // (diagnostics, #1047: read only, after the decision)
             if (diagRec != null)
                 diag_note(accepted);
@@ -6021,6 +6033,8 @@ namespace g3
             if (stopped || eid < 0 || collapse_keeps_boundary(a, b, eid, p) == false)
                 return false;
             if (FixedHard && (hard_fixed(a) || (hard_fixed(b) && p != Mesh.GetVertex(b))))
+                return false;
+            if (AllowedPositionF != null && p != Mesh.GetVertex(b) && AllowedPositionF(b, p) == false)
                 return false;
             bool lockedEdge = has_locks && locked(a, b);
             if (lockedEdge && AllowLockedContraction == false)
@@ -6941,6 +6955,8 @@ namespace g3
         {
             if (p == Mesh.GetVertex(v) || double.IsNaN(p.x + p.y + p.z) || hard_fixed(v))
                 return false;
+            if (AllowedPositionF != null && AllowedPositionF(v, p) == false)
+                return false;
             if (stopped)
                 return false;
             begin_edit();
@@ -6976,6 +6992,8 @@ namespace g3
                 return false;
             if (u == w || pu == Mesh.GetVertex(u) || pw == Mesh.GetVertex(w) || double.IsNaN(pu.x + pu.y + pu.z) || double.IsNaN(pw.x + pw.y + pw.z)
                 || hard_fixed(u) || hard_fixed(w))
+                return false;
+            if (AllowedPositionF != null && (AllowedPositionF(u, pu) == false || AllowedPositionF(w, pw) == false))
                 return false;
             if (stopped)
                 return false;

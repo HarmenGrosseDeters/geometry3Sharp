@@ -147,6 +147,36 @@ namespace geometry3Sharp.Tests
             Assert.Equal(before.TriangleIndices().Select(t => before.GetTriangle(t)), m.TriangleIndices().Select(t => m.GetTriangle(t)));
         }
 
+        // a bent wall: the flat triangles of the copy cut into its outer side and stand out from its inner side, so extra and missing volume cancel in the total
+        static DMesh3 BentWall(double thickness)
+        {
+            DMesh3 m = Box(Vector3d.Zero, Vector3d.One, 8);
+            foreach (int v in m.VertexIndices()) {
+                Vector3d p = m.GetVertex(v); double r = 1 + (p.z - 0.5) * thickness;
+                m.SetVertex(v, new Vector3d(r * g3.CoreMathPort.CoreMath.Cos(1.5 * p.x), r * g3.CoreMathPort.CoreMath.Sin(1.5 * p.x), 0.4 * p.y));
+            }
+            return m;
+        }
+
+        [Fact]
+        public void VolumeLostOnOneSideAndAddedOnTheOther_DoesNotCancel()
+        {
+            DMesh3 m = BentWall(0.08); Assert.True(TetMeshFidelity.SignedVolume(m) > 0);
+            MeshTetrahedralization any = Run(m, t => t.MaxVolumeError = 0);
+            AssertWithin(any); Assert.InRange(Math.Abs(any.Fidelity.VolumeDrift), 0, 0.045);      // the total looks right
+            Assert.InRange(any.Fidelity.MissingVolume, 0.01, 0.04); Assert.InRange(any.Fidelity.VolumeError, 0.055, 0.1);
+            // the same by samples in the box, without booleans
+            DMesh3 tets = any.Result.ToSurfaceMesh(); AxisAlignedBox3d b = m.GetBounds(); b.Contain(tets.GetBounds()); var a = new DMeshAABBTree3(m, true); var c = new DMeshAABBTree3(tets, true); int one = 0, inside = 0;
+            double fraction(double x) { return x - Math.Floor(x); }
+            for (int i = 0; i < 50000; ++i) {
+                var p = new Vector3d(b.Min.x + b.Width * fraction(0.5 + 0.8191725133961645 * i), b.Min.y + b.Height * fraction(0.5 + 0.6710436067037893 * i), b.Min.z + b.Depth * fraction(0.5 + 0.5497004779019703 * i));
+                bool inA = Math.Abs(a.FastWindingNumber(p)) > 0.5, inC = Math.Abs(c.FastWindingNumber(p)) > 0.5; if (inA) ++inside; if (inA != inC) ++one;
+            }
+            Assert.InRange(any.Fidelity.VolumeError - (double)one / inside, -0.004, 0.004);
+        }
+        [Fact]
+        public void AWallThatIsTooThinForTheTolerance_GoesToTheWrap() { AssertFellBack(Run(BentWall(0.08)), "the volume is off by"); }
+
         [Theory, InlineData("ball"), InlineData("crossing small")]
         public void SameUnderSimilarities(string name)
         {

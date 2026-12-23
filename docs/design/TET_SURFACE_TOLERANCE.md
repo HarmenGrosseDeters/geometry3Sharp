@@ -16,6 +16,8 @@ All in the frame where the bounding box diagonal is in [1, 2) (scaled by a power
 6. **Exact tets** of that surface with `KeepInputSurface` ([TET_KEEP_SURFACE.md](TET_KEEP_SURFACE.md)). A tet that rounding makes flat goes to the improvement, and the exact final check decides.
 7. **Improve**; points on the boundary may move by at most `d` from their first place, and every moved boundary triangle is certified to lie within `d` of the reference surface (`TriangleDeviationBounds.IsWithin`).
 8. **Judge** against the input as for the wrap: valid, at most 1 % of the tets below 5°, `MaxVolumeError`, `RequireSameTopology`, `MaxRelativeDistance`. Always, also with these off: no vertex on the outside of the input may be more than 2 `d` from the tets. The steps before compare with the surface of step 3; this one compares with the input as given, a second net under the check of step 3.
+   - **Volumes by exact booleans.** The wrap covers a closed input, so its volume error is the difference of the volumes. The boundary here lies on both sides of the input, and lost and added volume cancel in that difference. So the error is `(|tets \ input| + |input \ tets|) / |input|`, both from the volume of the exact intersection (`TetMeshFidelity.MeasureVolumesExactly`). A boolean that does not finish gives `NaN`, which starts the wrap.
+   - Found on real models: 650186 has 6.9 % extra and 2.3 % missing volume, and the difference said 4.6 %; 79202 is 7.0 % off. About 1 s per model.
 
 Any refusal starts the wrap as if the option were off. Cancelling does not.
 
@@ -37,7 +39,7 @@ Two changes made the improvement about 5 times faster on the models measured (ow
 ## 4. Limits
 
 - The certificate of step 7 goes from the tets to the input. The other way it is measured at the vertices of the input and limited to 2 `d`. Shapes built for it reached 1.8 `d` (a fin about as thick as the tolerance); 0.105 % was the largest on the real models checked here at a tolerance of 0.1 %.
-- A thin wall can lose volume: both sides may move by `d`. The volume check then starts the wrap.
+- A thin or bent wall can lose volume on one side and gain it on the other: both may move by `d`. The volume check adds the two, and above the limit the wrap starts.
 - No parallel path in the exact part.
 
 ## 5. Prior art

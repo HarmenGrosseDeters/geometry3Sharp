@@ -416,7 +416,7 @@ class PairOracleTests(unittest.TestCase):
                 f.write(json.dumps({"class": "thingi-pairs", "name": f"c{i}", "thingi_pair": [cube_path, cube_path, "0", "0", "0", "1", t, t, t]}) + "\n")
         def run(*extra):
             return subprocess.run([sys.executable, os.path.join(HERE, "compare.py"), cases, out, "--methods", "ours", "--resume", *extra],
-                                  check=True, capture_output=True, text=True).stdout
+                                  check=True, capture_output=True, text=True, timeout=600).stdout
         run("--only", "c0")
         with open(out) as f:
             self.assertEqual([json.loads(l)["file"] for l in f], ["c0"])
@@ -436,7 +436,7 @@ class PairOracleTests(unittest.TestCase):
         # a method added later runs alone: the finished method's rows are not appended again
         def run_methods(methods):
             return subprocess.run([sys.executable, os.path.join(HERE, "compare.py"), cases, out, "--methods", methods, "--resume"],
-                                  check=True, capture_output=True, text=True).stdout
+                                  check=True, capture_output=True, text=True, timeout=600).stdout
         with open(out) as f:
             before = sum(1 for l in f if '"method": "ours"' in l)
         self.assertIn("resume: 2 cases finished, 0 to run", run_methods("ours"))
@@ -447,15 +447,15 @@ class PairOracleTests(unittest.TestCase):
         # A and B as the tool prepares them, results by the tool, then the union damaged in three ways
         d = os.path.join(self.tmp, "damage")
         tool = ["dotnet", DLL]
-        subprocess.run(tool + ["thingi-pair", os.path.join(self.tmp, "cube.off"), os.path.join(self.tmp, "cube.off"), d, "0", "0", "0", "1", "0.5", "0.5", "0.5"], check=True, capture_output=True)
+        subprocess.run(tool + ["thingi-pair", os.path.join(self.tmp, "cube.off"), os.path.join(self.tmp, "cube.off"), d, "0", "0", "0", "1", "0.5", "0.5", "0.5"], check=True, capture_output=True, timeout=600)
         def results(union_edit):
             for op in analyze.OPS:
-                subprocess.run(tool + ["run", os.path.join(d, "A.off"), os.path.join(d, "B.off"), op, os.path.join(d, f"ours_{op}.off")], check=True, capture_output=True)
+                subprocess.run(tool + ["run", os.path.join(d, "A.off"), os.path.join(d, "B.off"), op, os.path.join(d, f"ours_{op}.off")], check=True, capture_output=True, timeout=600)
             with open(os.path.join(d, "ours_union.off")) as f:
                 lines = f.read().splitlines()
             with open(os.path.join(d, "ours_union.off"), "w") as f:
                 f.write("\n".join(union_edit(lines)) + "\n")
-            ev = subprocess.run(tool + ["eval", d], check=True, capture_output=True, text=True).stdout
+            ev = subprocess.run(tool + ["eval", d], check=True, capture_output=True, text=True, timeout=600).stdout
             r = json.loads(next(l for l in ev.splitlines() if l.startswith("{")))
             r.update({"class": "thingi-pairs", "ops": analyze.OPS, **{f"{op}_status": "ok" for op in analyze.OPS}})
             return r

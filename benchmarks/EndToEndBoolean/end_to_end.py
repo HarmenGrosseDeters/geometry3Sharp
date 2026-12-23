@@ -1,5 +1,5 @@
 # End-to-end booleans on random Thingi10K models as they are in the file, judged without any code of the library. README.md.
-#   python3 end_to_end.py plan <data dir> <cases.jsonl> --pairs N [--shard I --shards K] [--max-tris T] [--source thingi10k|objaverse|gso] [--only a,b,c]
+#   python3 end_to_end.py plan <data dir> <cases.jsonl> --pairs N [--shard I --shards K] [--max-tris T] [--source thingi10k|objaverse|objaverse-all|gso] [--only a,b,c]
 #   python3 end_to_end.py fetch <data dir> <cases.jsonl>
 #   python3 end_to_end.py run <data dir> <cases.jsonl> <rows.jsonl> [--timeout S] [--meshfix BIN]
 #   python3 end_to_end.py canary                       procedural cases with a known answer; exit 1 if the judge or a path is wrong
@@ -25,7 +25,7 @@ LEAST = 5             # ... and at least this many points
 SURE, SIZE = 0.8, 200      # a pair is judged only if this share of all points, and this many points of A u B, can be judged (1000 would leave out just the thin-walled models, where most errors are)
 FAILED = ("refused", "timeout", "crash")
 POINTS = 20000
-META_SHARD = "000-077"      # of Objaverse; not the shard of the weekly repair sample (000-000)
+META_SHARD = "000-077"      # of Objaverse, source "objaverse": the one shard of the published and registered web pairs. New samples: "objaverse-all" (the list over all shards)
 
 def metadata(d):
     fs = {}
@@ -74,7 +74,7 @@ def web_models(source, max_tris):
     column "defects_A/B" of the prepare step does. Only CC-BY and CC0 objects of Objaverse; Google Scanned Objects are CC-BY"""
     ss = scanned_sets()
     if source == "gso": return {ss.safe_id(n): n for n in ss.gso_names()}
-    meta, paths = ss.read_json(f"{ss.HF}/metadata/{META_SHARD}.json.gz"), ss.read_json(f"{ss.HF}/object-paths.json.gz")
+    meta, paths = ss.objaverse_source("all" if source == "objaverse-all" else META_SHARD)
     return {k: v[0] for k, v in ss.select_objaverse(meta, paths, 100, max_tris).items()}
 
 def scanned_sets():
@@ -85,7 +85,7 @@ def scanned_sets():
 def fetch_web(d, rows):
     ss = scanned_sets(); todo = {r[k]: (r["source"], r["get"][i]) for r in rows for i, k in enumerate("ab")}
     for k, (source, x) in sorted(todo.items()):
-        if source == "objaverse": ss.download(f"{ss.HF}/{x}", os.path.join(d, "meshes", k + ".glb")); continue
+        if source.startswith("objaverse"): ss.download(f"{ss.HF}/{x}", os.path.join(d, "meshes", k + ".glb")); continue
         z = os.path.join(d, "zips", k + ".zip"); ss.download(f"{ss.FUEL}/{ss.urllib.parse.quote(x, safe='')}.zip", z)
         with ss.zipfile.ZipFile(z) as f: ss.extract_model(f, os.path.join(d, "meshes", k + ".obj"))
         os.remove(z)
@@ -645,7 +645,7 @@ if __name__ == "__main__":
     q.add_argument("--pairs", type=int, default=5); q.add_argument("--shard", type=int, default=0); q.add_argument("--shards", type=int, default=1)
     q.add_argument("--max-tris", type=int, default=200000); q.add_argument("--timeout", type=int, default=120); q.add_argument("--meshfix", default="")
     q.add_argument("--only", default="", help="only these pair numbers (a,b,c) of the seeded order; --pairs must reach them")
-    q.add_argument("--source", choices=["thingi10k", "objaverse", "gso"], default="thingi10k")
+    q.add_argument("--source", choices=["thingi10k", "objaverse", "objaverse-all", "gso"], default="thingi10k")
     a = q.parse_args()
     if a.cmd == "plan": plan(a.args[0], a.args[1], a.pairs, a.shard, a.shards, a.max_tris, a.source, [int(x) for x in a.only.split(",") if x])
     elif a.cmd == "fetch": fetch(*a.args)
