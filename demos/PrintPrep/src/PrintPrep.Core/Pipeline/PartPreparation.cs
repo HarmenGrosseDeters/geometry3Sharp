@@ -31,8 +31,8 @@ public static class PartPreparation
         if (PrintableCheck.LeftOut(input) is { Length: > 0 } none)
             return new Result(false, null, 0, $"The file is {none}, so there is no solid to print.");
         // a file that is mostly sheets: the repair hardly ever gives a printable part (it did for 0 of 88 such web models, #3248) and takes the most time, so the skin comes first.
-        // Not at a larger size: the repair may keep the size
-        bool sheets = !input.IsClosed() && !ClosedPiecesSpan(input) && SolidShare(input) < VisibleSurface.MinSolid;
+        // Not where its solid pieces hold the file: loose surface near them hides that from the share, and the repair keeps them exactly. Not at a larger size: the repair may keep the size
+        bool sheets = !input.IsClosed() && SolidShare(input) < VisibleSurface.MinSolid && !HoldTheFile(input);
         string? hollow = null;   // why a skin does not count that passed every other check
         if (sheets)
         {
@@ -125,26 +125,17 @@ public static class PartPreparation
         return hollow == null ? At(input, larger, skin, $"{ScaledUp(size, WrapCorrection.SmallMm)}. {Wrapped(w)}") : null;
     }
 
-    // Closed pieces that reach over the whole file are a solid, and loose surface around it (labels, panes) can hide it from SolidShare. The repair can keep it exactly.
-    private static bool ClosedPiecesSpan(DMesh3 input)
-    {
-        var pieces = new MeshConnectedComponents(input);
-        pieces.FindConnectedT();
-        AxisAlignedBox3d closed = AxisAlignedBox3d.Empty, all = input.GetBounds();
-        foreach (MeshConnectedComponents.Component piece in pieces)
-        {
-            if (piece.Indices.Any(t => input.GetTriNeighbourTris(t) is var n && (n.a < 0 || n.b < 0 || n.c < 0))) continue;
-            foreach (int t in piece.Indices) closed.Contain(input.GetTriBounds(t));
-        }
-        return closed.Width >= SpanShare * all.Width && closed.Height >= SpanShare * all.Height && closed.Depth >= SpanShare * all.Depth;
-    }
-    private const double SpanShare = 0.9;
-
     // it only decides what is tried first, so a file it cannot be computed for goes the usual way
     private static double SolidShare(DMesh3 input)
     {
         try { return VisibleSurface.SolidShare(input, samples: 1000); }
         catch (Exception) { return 1; }
+    }
+
+    private static bool HoldTheFile(DMesh3 input)
+    {
+        try { return SolidPieces.HoldTheFile(input); }
+        catch (Exception) { return true; }
     }
 
     private static string ScaledUp(double size, double to) => $"Scaled up {Text(to / size)} times, from {Text(size)} to {Text(to)} mm";
@@ -162,7 +153,7 @@ public static class PartPreparation
             : null;
     }
 
-    private static string Wrapped(WrapCorrection.Result w) => $"The model got a closed skin {Text(WrapCorrection.DistanceMm)} mm outside its surface, because it has open surfaces, thin walls or parts that the repair cannot keep. An open surface becomes a wall {Text(2 * WrapCorrection.DistanceMm)} mm thick."
+    private static string Wrapped(WrapCorrection.Result w) => $"The model got a closed skin {Text(WrapCorrection.DistanceMm)} mm outside its surface, because it has open surfaces, thin walls or parts that a repair would lose. An open surface becomes a wall {Text(2 * WrapCorrection.DistanceMm)} mm thick."
         + (w.Reason == "" ? "" : " What was hidden inside is gone: hollow spaces and inner surfaces are filled.");
 
     // centred over the origin, lowest point at z = 0. repair: SizeCorrection.Clean, or a stand-in for the tests

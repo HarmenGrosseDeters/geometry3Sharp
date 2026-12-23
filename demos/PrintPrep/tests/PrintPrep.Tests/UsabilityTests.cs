@@ -428,7 +428,7 @@ public sealed class UsabilityTests
     [Fact]
     public void AfterTheUsualSkinsOnlyTheCloserOneIsLeft()
     {
-        DMesh3 cube = Box(0, 0, 0, 20, 20, 20);
+        DMesh3 cube = Box(0, 0, 0, 5, 5, 5);
         PrintableCheck.Result lost = PrintableCheck.Judge(cube, cube) with { Reason = "detail_lost" };
         List<double> Extents(double thinWallMm, bool onlyCloser)
         {

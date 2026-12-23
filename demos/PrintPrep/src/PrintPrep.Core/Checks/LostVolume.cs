@@ -32,7 +32,7 @@ public static class LostVolume
         public string Verdict => TooMuch ? "hollow" : Unclear ? "unclear" : "kept";
     }
 
-    /// <summary>verdictOnly: it stops as soon as more points could not change the verdict (six standard deviations), which was 3 to 13 times faster on 7 of 8 web models. The shares are rougher then, and ByRays is not measured.</summary>
+    /// <summary>verdictOnly: it stops as soon as more points could not change the verdict (six standard deviations), which was 3 to 13 times faster on 7 of 9 web models. The shares are rougher then, and ByRays is not measured.</summary>
     public static Result Measure(DMesh3 input, DMesh3 skin, bool verdictOnly = false)
     {
         DMesh3 welded = VisibleSurface.Weld(input);

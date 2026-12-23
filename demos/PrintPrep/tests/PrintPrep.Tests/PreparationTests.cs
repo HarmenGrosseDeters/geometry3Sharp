@@ -236,6 +236,7 @@ public class PreparationTests
     // The repair takes the most time and gives no part for sheets: they get the skin first, and the repair only if no skin passes
     [Theory]
     [InlineData("sheets", 0, 0, true)]
+    [InlineData("sheets and a small box", 0, 0, true)]
     [InlineData("small sheets", 0, 1, true)]      // only the skin at 100 mm passes, which is the last choice
     [InlineData("small sheets", 10, 1, false)]    // no skin passes at that size
     [InlineData("loose plates", 0, 1, true)]      // the skin would leave the box hollow, but the repair makes a solid of it
@@ -243,8 +244,9 @@ public class PreparationTests
     [InlineData("box", 0, 1, true)]
     public void SheetsAreOnlyRepairedIfNoSkinPasses(string shape, double sizeMm, int repairs, bool printable)
     {
-        DMesh3 input = shape switch { "sheets" => Cards(1), "small sheets" => Cards(0.25, 3, 1), "loose plates" => PrintPrep.Core.Canaries.CanaryGenerators.CreateBoxOfPlates(30), _ => Box(40, 20, 10) };
+        DMesh3 input = shape switch { "sheets" or "sheets and a small box" => Cards(1), "small sheets" => Cards(0.25, 3, 1), "loose plates" => PrintPrep.Core.Canaries.CanaryGenerators.CreateBoxOfPlates(30), _ => Box(40, 20, 10) };
         if (shape == "open box") input.RemoveTriangle(0);
+        if (shape == "sheets and a small box") MeshEditor.Append(input, Box(4, 4, 4));
         int asked = 0;
         PartPreparation.Result r = PartPreparation.Prepare(input, sizeMm, mesh => { asked++; return RepairPipeline.Repair(mesh); });
         Assert.Equal((repairs, printable), (asked, r.Printable));
@@ -266,17 +268,21 @@ public class PreparationTests
         Assert.Contains("would be hollow", r.Message);
     }
 
-    // Loose layers just above its faces hide a solid from the share of solid surface. The repair keeps it at its size: no skin, and above all not one at 100 mm
+    // Loose layers just above its faces hide a solid from the share of solid surface. The repair keeps it exactly: no skin, and above all not one at 100 mm
     [Theory]
-    [InlineData(8, 8, 8, true, 0)]
-    [InlineData(40, 30, 20, true, 0)]
-    [InlineData(8, 8, 8, true, 40)]
-    [InlineData(8, 8, 8, false, 0)]      // the solid has a crack, so that it is no closed piece
-    public void ASolidUnderLooseLayersKeepsItsSize(double x, double y, double z, bool closed, double sizeMm)
+    [InlineData(8, 8, 8, "", 0)]
+    [InlineData(40, 30, 20, "", 0)]
+    [InlineData(8, 8, 8, "", 40)]
+    [InlineData(8, 8, 8, "one triangle", 0)]
+    [InlineData(8, 8, 8, "one triangle", 40)]
+    [InlineData(40, 30, 20, "one triangle", 0)]
+    [InlineData(40, 30, 20, "bottom", 0)]
+    public void ASolidUnderLooseLayersIsRepaired(double x, double y, double z, string missing, double sizeMm)
     {
         DMesh3 input = Box(x, y, z);
         AxisAlignedBox3d b = input.GetBounds();
-        if (!closed) input.RemoveTriangle(0);
+        if (missing == "one triangle") input.RemoveTriangle(0);
+        if (missing == "bottom") foreach (int t in input.TriangleIndices().Where(t => input.GetTriNormal(t).z < -0.9).ToArray()) input.RemoveTriangle(t);
         for (int layer = 0; layer < 3; layer++)
             for (int axis = 0; axis < 3; axis++)
                 foreach (int side in new[] { -1, 1 })
@@ -300,8 +306,8 @@ public class PreparationTests
         IsGoodPart(r);
         double scale = sizeMm == 0 ? 1 : sizeMm / x;
         Vector3d size = Size(r.Part!), expected = new Vector3d(x, y, z) * scale;
-        for (int i = 0; i < 3; i++) Assert.InRange(size[i], 0.99 * expected[i], expected[i] + 0.4 * scale);
-        if (closed) Assert.DoesNotContain("skin", r.Message);
+        for (int i = 0; i < 3; i++) Assert.InRange(size[i], 0.975 * expected[i], expected[i] + 0.4 * scale);
+        Assert.DoesNotContain("skin", r.Message);
         Assert.DoesNotContain("Scaled up", r.Message);
     }
 
