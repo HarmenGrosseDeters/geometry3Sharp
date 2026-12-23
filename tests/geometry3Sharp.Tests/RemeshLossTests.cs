@@ -50,6 +50,151 @@ namespace geometry3Sharp.Tests
             Assert.True(report.Loss.InputDistanceFound < 0.1 * Edge && Math.Abs(report.Loss.VolumeRatio - 1) < 1e-6);
         }
 
+        /// <summary> a remesher that only collapses has no largest edge length: the run still ends with its status and mesh, the loss is not judged </summary>
+        [Theory]
+        [InlineData(double.PositiveInfinity)]
+        [InlineData(0)]
+        public void NoLargestEdgeLength_StillReturnsTheResult(double maxEdgeLength)
+        {
+            DMesh3 input = Plate(1);
+            Remesher make(DMesh3 m) {
+                var r = new Remesher(m) { EnableSplits = false, MaxEdgeLength = maxEdgeLength, MinEdgeLength = 0.066, SeparateSweeps = false };
+                r.SetProjectionTarget(MeshProjectionTarget.Auto(input));
+                return r;
+            }
+            void run(Remesher r) { for (int k = 0; k < 3; ++k) r.BasicRemeshPass(); }
+            DMesh3 plain = new DMesh3(input);
+            GuardedRemeshStatus status = GuardedRemesh.Run(plain, make, run);
+            foreach (bool redo in new[] { false, true }) {
+                DMesh3 mesh = new DMesh3(input);
+                Assert.Equal(status, GuardedRemesh.Run(mesh, make, run, 0, GuardedRemesh.DefaultMaxRerunWork, redo, out long _, out GuardedRemeshReport report));
+                Assert.Equal("", Invariance.Difference(plain, mesh));
+                Assert.True(report.Loss.SurfaceLost && double.IsNaN(report.Loss.InputDistanceFound));
+            }
+        }
+
+        static DMesh3 Ball(double radius, Vector3d center, int vertices = 12)
+        {
+            var g = new Sphere3Generator_NormalizedCube { Radius = radius, EdgeVertices = vertices, NoSharedVertices = false };
+            g.Generate();
+            DMesh3 mesh = g.MakeDMesh();
+            MeshTransforms.Translate(mesh, center);
+            return mesh;
+        }
+
+        static DMesh3 Joined(params DMesh3[] meshes)
+        {
+            var all = new DMesh3();
+            foreach (DMesh3 mesh in meshes) new MeshEditor(all).AppendMesh(mesh, 0);
+            return all;
+        }
+
+        /// <summary> a small closed part beside a large one: the volume of the mesh and the distance say nothing, that of the part does (also far from the origin) </summary>
+        [Theory]
+        [InlineData(0, false)]
+        [InlineData(0, true)]
+        [InlineData(4e6, false)]
+        public void SmallPartBesideALargeOne_IsJudgedByItsOwnVolume(double offset, bool redo)
+        {
+            DMesh3 input = Joined(Plate(0.5), Ball(0.9 * Edge, new Vector3d(0, 0, 0.5)));
+            MeshTransforms.Translate(input, new Vector3d(offset, offset / 2, 0));
+            Remesh(input, true, false, Edge, out DMesh3 result, out GuardedRemeshReport report);
+            RemeshLoss loss = report.Loss;
+            Assert.True(loss.InputDistanceFound < Edge && Math.Abs(loss.VolumeRatio - 1) < 0.01, $"{loss.InputDistanceFound} {loss.VolumeRatio}");
+            Assert.True(loss.PartsLost == 1 && loss.PartsNotMeasured == 0 && loss.SurfaceLost, $"{loss.PartsLost} {loss.WorstPartVolumeRatio}");
+            DMesh3 ball = MeshConnectedComponents.Separate(result).OrderBy(c => c.TriangleCount).First();
+            MeshTransforms.Translate(ball, new Vector3d(-offset, -offset / 2, 0));
+            Assert.Equal(Invariance.Volume(ball) / Invariance.Volume(Ball(0.9 * Edge, new Vector3d(0, 0, 0.5))), loss.WorstPartVolumeRatio, 6);
+            Assert.False(RemeshLoss.Compute(input, result, Edge).SurfaceLost);      // (it cannot tell the parts apart)
+
+            if (redo) {
+                Remesh(input, true, true, 2 * Edge, out result, out report);        // (the ball collapses, and is done again with shorter edges)
+                Assert.True(report.PartRedoRounds > 0 && report.CollapsedParts == 0);
+                Assert.True(report.Loss.WorstPartVolumeRatio >= 0.5 && report.Loss.PartsLost <= 1);
+            }
+            input = Joined(Plate(0.5), Ball(4 * Edge, new Vector3d(0, 0, 0.6), 24));
+            Remesh(input, true, redo, Edge, out result, out report);
+            Assert.True(!report.Loss.SurfaceLost && report.Loss.PartsLost == 0 && Math.Abs(report.Loss.WorstPartVolumeRatio - 1) < 0.05, $"{report.Loss.WorstPartVolumeRatio}");
+        }
+
+        /// <summary> parts without a usable volume are counted, not marked: a sheet with two sides, and a part that crosses itself and changes </summary>
+        [Fact]
+        public void PartsThatCannotBeMeasured_AreCounted()
+        {
+            DMesh3 sheet = Plate(0, 0.4, 8), block = Plate(0.5);
+            MeshTransforms.Translate(sheet, new Vector3d(0, 0, 0.5));
+            Remesh(Joined(block, sheet), true, false, Edge, out DMesh3 _, out GuardedRemeshReport report);
+            Assert.True(report.Loss.PartsNotMeasured == 1 && report.Loss.PartsLost == 0 && !report.Loss.SurfaceLost, $"{report.Loss.PartsNotMeasured} {report.Loss.PartsLost}");
+
+            // a ball with a dent pushed out through its other side
+            DMesh3 crossing = Ball(0.9 * Edge, new Vector3d(0, 0, 0.5));
+            int top = crossing.VertexIndices().OrderByDescending(v => crossing.GetVertex(v).z).First();
+            crossing.SetVertex(top, new Vector3d(0, 0, 0.5 - 1.5 * Edge));
+            Assert.True(MeshRepairMetrics.HasSelfIntersections(crossing));
+            Remesh(Joined(block, crossing), true, false, Edge, out DMesh3 _, out report);
+            Assert.True(report.Loss.PartsNotMeasured == 1 && report.Loss.PartsLost == 0, $"{report.Loss.PartsNotMeasured} {report.Loss.PartsLost} {report.Loss.WorstPartVolumeRatio}");
+        }
+
+        /// <summary> an open part has no volume to compare and is no closed part; a closed one whose vertices all belong to other parts too cannot be found again </summary>
+        [Fact]
+        public void OpenPartsAndPartsWithoutOwnVertices()
+        {
+            DMesh3 open = Ball(0.9 * Edge, new Vector3d(0, 0, 0.5));        // (it shrinks as much as the closed one of the test above)
+            open.RemoveTriangle(open.TriangleIndices().First());
+            Remesh(Joined(Plate(0.5), open), true, false, Edge, out DMesh3 _, out GuardedRemeshReport report);
+            Assert.True(report.Loss.PartsNotMeasured == 0 && report.Loss.PartsLost == 0);
+
+            var mesh = new DMesh3();
+            void tetra(int a, int b, int c, int d) {
+                foreach (Index3i t in new[] { new Index3i(a, c, b), new Index3i(a, b, d), new Index3i(b, c, d), new Index3i(c, a, d) }) Assert.True(mesh.AppendTriangle(t) >= 0);
+            }
+            var corners = new[] { new Vector3d(1, 1, 1), new Vector3d(-1, 1, -1), new Vector3d(1, -1, -1), new Vector3d(-1, -1, 1) };
+            foreach (Vector3d c in corners) mesh.AppendVertex(c);
+            tetra(0, 1, 2, 3);
+            for (int i = 0; i < 4; ++i) {       // (one more at each corner, outside)
+                Frame3f f = new Frame3f(corners[i], corners[i].Normalized);
+                int[] v = Enumerable.Range(0, 3).Select(k => mesh.AppendVertex(corners[i] * 1.8 + (Vector3d)(f.X * (float)Math.Cos(k * 2.1)) + (Vector3d)(f.Y * (float)Math.Sin(k * 2.1)))).ToArray();
+                tetra(i, v[0], v[1], v[2]);
+            }
+            GuardedRemesh.Run(mesh, m => { var r = new Remesher(m); r.SetTargetEdgeLength(0.5); return r; }, r => { }, 0, GuardedRemesh.DefaultMaxRerunWork, out long _, out report);
+            Assert.True(report.Loss.PartsNotMeasured == 1 && report.Loss.PartsLost == 0 && Math.Abs(report.Loss.WorstPartVolumeRatio - 1) < 1e-12, $"{report.Loss.PartsNotMeasured} {report.Loss.PartsLost} {report.Loss.WorstPartVolumeRatio}");
+        }
+
+        /// <summary> nothing left of a part: lost, also if it crossed itself </summary>
+        [Fact]
+        public void PartThatIsGone_IsLost()
+        {
+            DMesh3 crossing = Ball(0.9 * Edge, new Vector3d(0, 0, 0.5));
+            crossing.SetVertex(crossing.VertexIndices().OrderByDescending(v => crossing.GetVertex(v).z).First(), new Vector3d(0, 0, 0.5 - 1.5 * Edge));
+            foreach (DMesh3 part in new[] { Ball(0.9 * Edge, new Vector3d(0, 0, 0.5)), crossing }) {
+                DMesh3 mesh = Joined(Plate(0.5), part);
+                GuardedRemesh.Run(mesh, m => { var r = new Remesher(m); r.SetTargetEdgeLength(Edge); return r; }, r => {
+                    foreach (int t in r.Mesh.TriangleIndices().ToArray())
+                        if (r.Mesh.GetTriCentroid(t).z > 0.3) r.Mesh.RemoveTriangle(t);
+                }, 0, GuardedRemesh.DefaultMaxRerunWork, out long _, out GuardedRemeshReport report);
+                Assert.True(report.Loss.PartsLost == 1 && report.Loss.WorstPartVolumeRatio == 0 && report.Loss.SurfaceLost);
+            }
+        }
+
+        /// <summary> the numbers per part under each similarity, and again on a repeated run </summary>
+        [Fact]
+        public void PartNumbers_SameUnderSimilarity()
+        {
+            DMesh3 input = Joined(Plate(0.5, 1, 8), Ball(0.9 * Edge, new Vector3d(0, 0, 0.5), 6));
+            RemeshLoss loss(Similarity s) {
+                Remesh(Invariance.Transformed(input, s), true, false, s.ApplyLength(Edge), out DMesh3 _, out GuardedRemeshReport report);
+                return report.Loss;
+            }
+            RemeshLoss one = loss(Similarity.Identity);
+            Assert.True(one.PartsLost == 1 && one.Equals(loss(Similarity.Identity)));
+            foreach (Similarity s in Similarity.All()) {
+                RemeshLoss other = loss(s);
+                Assert.True(other.PartsLost == 1 && other.PartsNotMeasured == 0 && other.SurfaceLost, s.Name);
+                if (s == Similarity.Pow2Small || s == Similarity.Pow2Large) Assert.Equal(one.WorstPartVolumeRatio, other.WorstPartVolumeRatio);
+                else Assert.InRange(other.WorstPartVolumeRatio, one.WorstPartVolumeRatio - 0.1, one.WorstPartVolumeRatio + 0.1);
+            }
+        }
+
         /// <summary> the volume is a second number: a plate of half the thickness is nowhere far from the input </summary>
         [Theory]
         [InlineData(0.5, true)]

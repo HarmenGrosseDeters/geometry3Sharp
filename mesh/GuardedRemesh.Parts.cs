@@ -89,13 +89,15 @@ namespace g3
                     rounds++;
                 }
             }
+            RemeshLoss loss = loss_of(original, mesh, kept.MaxEdgeLength / 1.33);
+            parts.AddTo(ref loss, original, mesh, kept.PartOfVertex);
             report = new GuardedRemeshReport {
                 SelfIntersectionsRejected = kept.SelfIntersectionsRejected,
                 InvertingPassesRejected = kept.InvertingPassesRejected,
                 AreaFloorUsed = floor,
                 CollapsedParts = collapsed.Count,
                 PartRedoRounds = rounds,
-                Loss = RemeshLoss.Compute(original, mesh, kept.MaxEdgeLength / 1.33)
+                Loss = loss
             };
             return status;
         }
@@ -105,6 +107,9 @@ namespace g3
         {
             readonly int[] partOfVertex;
             readonly List<double> volume = new List<double>(), radius = new List<double>(), finest = new List<double>();
+
+            readonly List<int[]> triangles = new List<int[]>();
+            int unmeasured;     // closed parts without a volume
 
             // false: all its vertices belong to other parts too, so nothing of a result can be told to be this part (not checked)
             readonly bool[] hasVertices;
@@ -123,8 +128,12 @@ namespace g3
                     // with two sides, has only rounding noise left, whose sign and size depend on the rotation: the threshold of ComponentSigns)
                     Vector3d origin = input.GetVertex(input.GetTriangle(c.Indices[0]).a);
                     Vector2d va = MeshMeasurements.VolumeArea(input, c.Indices, v => input.GetVertex(v) - origin);
-                    if (!(closed(input, c.Indices) && Math.Abs(va.x) > 1e-9 * va.y * Math.Sqrt(va.y)))
+                    if (closed(input, c.Indices) == false) {
                         part = Several;
+                    } else if (!(Math.Abs(va.x) > 1e-9 * va.y * Math.Sqrt(va.y))) {
+                        part = Several;
+                        unmeasured++;
+                    }
                     foreach (int t in c.Indices) {
                         Index3i v = input.GetTriangle(t);
                         for (int k = 0; k < 3; ++k)
@@ -133,6 +142,7 @@ namespace g3
                     if (part < 0)
                         continue;
                     volume.Add(va.x);
+                    triangles.Add(c.Indices);
                     radius.Add(3 * Math.Abs(va.x) / va.y);
                     // (an equilateral triangle of edge length e has the area sqrt(3) / 4 e^2)
                     finest.Add(Math.Sqrt(4 / Math.Sqrt(3) * va.y / Math.Max(MinPartTriangles, (double)MaxPartGrowth * c.Indices.Length)));
@@ -158,14 +168,24 @@ namespace g3
                 return true;
             }
 
-            // the parts whose share of the volume in result is below MinPartVolumeShare (a component of the result belongs to the part that most of its
-            // vertices come from; by origin and not by place, since the walls of a thin shell are nearer to each other than to the input; lost: 0,
-            // inside out: negative)
+            // the parts whose share of the volume in result is below MinPartVolumeShare
             public List<int> Collapsed(DMesh3 result, int[] partOfVertexNow)
             {
                 var bad = new List<int>();
+                double[] share = Shares(result, partOfVertexNow);
+                for (int i = 0; i < Count; ++i)
+                    if (hasVertices[i] && !(share[i] >= MinPartVolumeShare))
+                        bad.Add(i);
+                return bad;
+            }
+
+            // the share of its volume that each part has in result (a component of the result belongs to the part that most of its
+            // vertices come from; by origin and not by place, since the walls of a thin shell are nearer to each other than to the input; lost: 0,
+            // inside out: negative)
+            double[] Shares(DMesh3 result, int[] partOfVertexNow)
+            {
                 if (Count == 0)
-                    return bad;
+                    return new double[0];
                 var kept = new double[Count];
                 var components = new MeshConnectedComponents(result);
                 components.FindConnectedT();
@@ -188,9 +208,31 @@ namespace g3
                         kept[part] += MeshMeasurements.VolumeArea(result, c.Indices, result.GetVertex).x;
                 }
                 for (int i = 0; i < Count; ++i)
-                    if (hasVertices[i] && !(kept[i] / volume[i] >= MinPartVolumeShare))
-                        bad.Add(i);
-                return bad;
+                    kept[i] /= volume[i];
+                return kept;
+            }
+
+            // the numbers per part of loss. A part of the input that crosses itself counts some of its volume twice or not at all, and pulling the
+            // crossing apart changes that: it is not measured, unless nothing of it is left. (Tested only for a part that would be marked)
+            public void AddTo(ref RemeshLoss loss, DMesh3 input, DMesh3 result, int[] partOfVertexNow)
+            {
+                loss.PartsNotMeasured = unmeasured;
+                double[] share = Shares(result, partOfVertexNow);
+                double worst = double.NaN;
+                for (int i = 0; i < Count; ++i) {
+                    bool lost = !(Math.Abs(share[i] - 1) <= RemeshLoss.MaxVolumeChange);
+                    if (hasVertices[i] == false || (lost && share[i] != 0 && MeshRepairMetrics.HasSelfIntersections(new DSubmesh3(input, triangles[i]).SubMesh))) {
+                        loss.PartsNotMeasured++;
+                        continue;
+                    }
+                    if (lost)
+                        loss.PartsLost++;
+                    if (double.IsNaN(worst) || !(Math.Abs(share[i] - 1) <= Math.Abs(worst - 1)))
+                        worst = share[i];
+                }
+                loss.WorstPartVolumeRatio = worst;
+                if (loss.PartsLost > 0)
+                    loss.SurfaceLost = true;
             }
 
             // the pairs of parts (-1: a part that is not closed) whose triangles cross, i i for a part that crosses itself. (Not the number of triangle pairs:

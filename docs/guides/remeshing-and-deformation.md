@@ -67,8 +67,8 @@ if (report.Loss.SurfaceLost)
     Console.WriteLine($"lost: distance {report.Loss.InputDistanceFound}, volume {report.Loss.VolumeRatio:P0}");
 ```
 
-- **`RemeshLoss.Compute(input, result, edgeLength)`** gives the same answer for any other remesher. `InputDistanceFound` is the largest distance found from the input to the result; `VolumeRatio` is for closed meshes (else NaN).
-- **`SurfaceLost`** is set unless every point of the input, not only samples, is shown to lie within one target edge length of the result, or if the volume of a closed mesh changed by more than 25 %. It changes neither the result nor the status. A part much smaller than the edge length can still vanish unmarked: use `redoCollapsedParts` for those.
+- **`RemeshLoss.Compute(input, result, edgeLength)`** gives the same answer for any other remesher. `InputDistanceFound` is the largest distance found from the input to the result; `VolumeRatio` is for closed meshes (else NaN) and measures the whole mesh. Only `GuardedRemesh` also compares each closed part (`PartsLost`, `WorstPartVolumeRatio`), so that a small part that shrinks beside large ones is marked; `PartsNotMeasured` counts the parts where that is not possible, eg one that crosses itself.
+- **`SurfaceLost`** is set unless every point of the input, not only samples, is shown to lie within one target edge length of the result, or if the volume of a closed mesh or part changed by more than 25 %. It changes neither the result nor the status. It is also set, with NaN numbers, for a remesher without a largest edge length. A part much smaller than the edge length can still vanish unmarked: use `redoCollapsedParts` for those.
 
 ### Safeguards & Sizing Options
 

@@ -896,6 +896,7 @@ namespace g3cli
                 if (loss.SurfaceLost)
                     warnings.Add($"the result has lost part of the input's shape: a point of the input is {loss.InputDistanceFound / len:F2} edge lengths away from it" +
                         (double.IsNaN(loss.VolumeRatio) ? "" : $", and it has {100 * loss.VolumeRatio:F0} % of the volume") +
+                        (loss.PartsLost == 0 ? "" : $"; the volume of {loss.PartsLost} closed parts changed by more than {100 * RemeshLoss.MaxVolumeChange:F0} %, the worst has {100 * loss.WorstPartVolumeRatio:F0} % of it") +
                         "; use a smaller edge length, --keep-gaps, or --crease-angle if it is off");
                 MeshFiles.Write(args.String("output"), mesh, args.Bool("binary"), warnings: warnings);
 
@@ -912,6 +913,9 @@ namespace g3cli
                 o["rejected_passes"] = invertingRejected;
                 o["input_distance_found"] = MathUtil.IsFinite(loss.InputDistanceFound) ? loss.InputDistanceFound : null;
                 o["volume_ratio"] = double.IsNaN(loss.VolumeRatio) ? null : loss.VolumeRatio;
+                o["parts_lost"] = report != null ? loss.PartsLost : null;
+                o["parts_not_measured"] = report != null ? loss.PartsNotMeasured : null;
+                o["worst_part_volume_ratio"] = MathUtil.IsFinite(loss.WorstPartVolumeRatio) ? loss.WorstPartVolumeRatio : null;
                 o["surface_lost"] = loss.SurfaceLost;
                 o["input_mesh"] = MeshReport.Metrics(input, false);
                 o["mesh"] = MeshReport.Metrics(mesh, args.Bool("self_intersections"));

@@ -513,6 +513,8 @@ namespace g3cli.Tests
                 AssertOk(exit, r);
                 Assert.True(B(r["surface_lost"]), r.ToJsonString());
                 Assert.True(D(r["input_distance_found"]) > 0.05 && D(r["volume_ratio"]) < 0.9);
+                if (fallback == "true") Assert.True(Math.Abs(D(r["worst_part_volume_ratio"]) - D(r["volume_ratio"])) < 1e-9 && r["parts_not_measured"].GetValue<int>() == 0 && r["parts_lost"].GetValue<int>() == (D(r["volume_ratio"]) < 0.75 ? 1 : 0));
+                else Assert.True(r["parts_lost"] == null && r["worst_part_volume_ratio"] == null);
                 Assert.Contains("lost part of the input's shape", r["warnings"].ToJsonString().Replace("\\u0027", "'"));
                 var (exitKept, kept) = Run("remesh", plate, m.Path_("thin_plate_kept.obj"), "--edge-length", "0.05", "--guard-fallback", fallback);
                 AssertOk(exitKept, kept);

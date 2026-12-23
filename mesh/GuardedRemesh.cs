@@ -36,7 +36,10 @@ namespace g3
         public int PartRedoRounds;
         /// <summary>
         /// what the kept result has lost of the input (RemeshLoss, with the target edge length MaxEdgeLength / 1.33). Loss.SurfaceLost marks results that are
-        /// clean but no longer the input's shape, eg a thin wall eaten away from its edges because the remesher of make keeps no features
+        /// clean but no longer the input's shape, eg a thin wall eaten away from its edges because the remesher of make keeps no features.
+        /// A remesher without a largest edge length (MaxEdgeLength infinite or 0, eg collapses only) gives no length to judge by: SurfaceLost is set
+        /// and both numbers are NaN; call RemeshLoss.Compute with a length of your own.
+        /// The numbers per part follow the vertex ids, so the run must not renumber the vertices (eg compact the mesh)
         /// </summary>
         public RemeshLoss Loss;
     }
@@ -107,17 +110,34 @@ namespace g3
             return run_kept(mesh, make, run, maxRerunTriangles, maxRerunWork, out rerunWork, out Remesher _);
         }
 
+        // a remesher without a largest edge length (collapses only: infinite, or 0) gives no length to judge by: not shown to be kept
+        static RemeshLoss loss_of(DMesh3 original, DMesh3 mesh, double length)
+        {
+            if (length > 0 && !double.IsInfinity(length))
+                return RemeshLoss.Compute(original, mesh, length);
+            return new RemeshLoss { InputDistanceFound = double.NaN, VolumeRatio = double.NaN, WorstPartVolumeRatio = double.NaN, SurfaceLost = true };
+        }
+
         /// <summary> As above; <paramref name="report"/> holds the counters of the run whose result mesh holds </summary>
         public static GuardedRemeshStatus Run(DMesh3 mesh, Func<DMesh3, Remesher> make, Action<Remesher> run, int maxRerunTriangles, long maxRerunWork, out long rerunWork, out GuardedRemeshReport report)
         {
             if (mesh == null) throw new ArgumentNullException(nameof(mesh));
             DMesh3 original = new DMesh3(mesh);
-            GuardedRemeshStatus status = run_kept(mesh, make, run, maxRerunTriangles, maxRerunWork, out rerunWork, out Remesher kept, out bool floorRepeatKept);
+            if (make == null) throw new ArgumentNullException(nameof(make));
+            var parts = new ClosedParts(original);
+            Remesher tracked(DMesh3 m) {
+                Remesher r = make(m);
+                parts.Track(r, new double[0]);
+                return r;
+            }
+            GuardedRemeshStatus status = run_kept(mesh, tracked, run, maxRerunTriangles, maxRerunWork, out rerunWork, out Remesher kept, out bool floorRepeatKept);
+            RemeshLoss loss = loss_of(original, mesh, kept.MaxEdgeLength / 1.33);
+            parts.AddTo(ref loss, original, mesh, kept.PartOfVertex);
             report = new GuardedRemeshReport {
                 SelfIntersectionsRejected = kept.SelfIntersectionsRejected,
                 InvertingPassesRejected = kept.InvertingPassesRejected,
                 AreaFloorUsed = floorRepeatKept,
-                Loss = RemeshLoss.Compute(original, mesh, kept.MaxEdgeLength / 1.33)
+                Loss = loss
             };
             return status;
         }
