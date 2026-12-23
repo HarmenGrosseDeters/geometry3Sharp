@@ -37,6 +37,7 @@ Need to preserve original triangles?
 - **Needle collapse & degenerate-flip rules:** Collapses interior needles (`MaxAspectRatio > 1000`) onto a corner/crease vertex (`CreaseAngleDeg`) or the endpoint that preserves volume best, skipping moves exceeding `MaxCollapseDisplacement * diagonal` (default `1e-4`). An edge with one boundary vertex keeps that vertex; a boundary edge collapses to its midpoint. Degenerate-triangle flips (`#2889`) also require the new diagonal's midpoint to stay within `MaxCollapseDisplacement * diagonal` of the old triangle pair (coplanar flips have distance 0 and stay allowed).
 - **Volume guard:** Interior needle collapses and degenerate-triangle flips share a per-component volume budget of `0.5 * area * sqrt(DegenerateAreaFactor) * diagonal` across an `Apply()` (Lindstrom–Turk tetrahedral fan / flip tetrahedron sum), protecting thin plates from flattening and curved needle strips from chaining far chords. Refused needle collapses stay in the output (`RefusedVolumeCollapses`).
 - **Limits:** Degenerate components thinner than the degenerate length can still lose their volume; a thin fin or small curved feature welded into a larger component is budgeted against the whole component's area. Non-finite reference diagonals disable the volume guard.
+- **Hollow spaces:** `Apply()` orients every component outward, so the inner wall of a hollow body becomes a second solid and the space counts as filled in a boolean. `SolidBooleanPipeline.InputRepair` turns such walls back; a direct caller has to.
 - **Example:** [MeshRepairExample.cs](../examples/MeshRepairExample.cs)
 
 ```csharp
@@ -115,6 +116,12 @@ When repair ends in the alpha wrap, `AlphaWrapSharpFeatures = true` (off by defa
   - It stays refused if it lacks a connected part, fills a cavity of the reading, or lacks a part that is inside out in the input.
   - `AcceptedAsGiven` marks such a result. `RepairVolumeIoU` is then the IoU with the input as given; `ResultVolumeIoU` stays the one with the reading, so it can be low.
   - An outward shell inside another one is solid in both readings: a cavity whose wall has the wrong orientation is filled. `false`: only the reading counts.
+- **Open inputs and parts that cross themselves (`ResolveOpenInputs`, off by default):** where every exact attempt is refused, the exact resolve runs once more before `Solidify` and the wrap, with two other rules.
+  - Nonzero winding rule: a strip twisted like a figure eight encloses one region the right way round and another inside out. Both are solid; without the option only one is kept. Cavities stay empty. Where it is not certain whether a part that crosses itself is the wall of a cavity or a body (it lies in a cavity, or sticks out of a body), the attempt is refused and the result without the option stands.
+  - The volume check judges a point only where the input decides: solid from a winding number of 3/4 on, empty up to 1/4. Near a hole the input does not say what is inside, and the hole fill does.
+  - The result is refused if it differs by more than `1 - MinVolumeIoU` elsewhere, cuts more than 3 % from the solid of winding number 1/2 (a hole fill that caves in), lacks a connected part or fills a cavity.
+  - It also runs where an earlier exact result was accepted but lacks more than 0.1 % of the input's surface on the outside, and replaces it only if it lacks at most half as much. Every other earlier result is unchanged.
+  - `ResolvedOpenInput` marks such a result. `ResultVolumeIoU` still counts all points and positive winding numbers only, so it can be low.
 - **Raw input reference (`RawInputReference`, off by default):** the volume checks judge the result against the input itself (its oriented copy, flat open sheets left out), not against the library's reading of it (welded within a hundredth of the shortest edge, nested shells merged by the nonzero rule). Where the reading drops duplicate or collapsing triangles that the exact result keeps, the default check can refuse an exact result as lost volume: on 154 Thingi10K fallbacks to `Solidify`, 64 then end as a clean `ExactResolve` (#2919).
   - Each attempt is judged against its own input copy: the repaired rest of a pass-through of clean parts against the rest, not the whole input.
   - An unwelded soup is judged by its own winding number, which cancels at flipped faces (#1548): the option suits welded inputs. `ResultVolumeIoU` is still measured against the welded solid.
@@ -154,10 +161,14 @@ Because `MeshRobustRepair` outputs a clean solid, it intentionally drops interio
 
 `ResultLosses` is a set of flags that says what the result in `Mesh` is known to have lost of the input. It is set after a successful `Apply()` and after a false one that leaves a result; the reason of a false `Apply()` stays in `ResultReason`.
 
-- **`OuterSurface`** (only with `MarkLostSurface = true`, off by default): more than 1 % of the input's area (`LostSurfaceMarkShare`) lies outside the result's solid and farther from it than 0.1 % of the diagonal of the input's largest part (`LostSurfaceMarkTolerance`). `LostSurfaceShare` is the measured share, `NaN` if not measured. The typical case is a thin wall that the grid of the solidify fallback does not resolve.
+Both flags need `MarkLostSurface = true` (off by default) and are set where more than 1 % of the input's area (`LostSurfaceMarkShare`) is gone: outside the result's solid and farther from it than 0.1 % of the diagonal of the input's largest part (`LostSurfaceMarkTolerance`). `LostSurfaceShare` is the share of both together, `NaN` if not measured.
+
+- **`OuterSurface`:** the surface bounded a solid, and that solid is gone too. The typical case is a thin wall that the grid of the solidify fallback does not resolve. Surface that the grid only moved is not counted.
+- **`OpenSurface`:** the surface bounded no solid, eg an open sheet or a fin (`LostOpenSurfaceShare`). No closed result can keep it as it is; give it a thickness first if it is needed.
 - **Difference to `MeasureLostArea`:** the derived tolerance there is two grid cells after a solidify, so a thin wall next to kept surface reads as present. The mark uses one tolerance for every path. The two switches do not affect each other.
-- **What it does not say:** which result would be right. A fin or an open sheet that no solid can keep is marked as well. Dropped interior walls, filled hollows and added volume are not seen.
-- **Cost:** a copy of the input and one lost-area report. `Mesh`, `ResultReason` and the other outputs are bit for bit the same with and without it. A cancel during the report makes `Apply()` false.
+- **No mark does not mean that nothing is lost.** Not seen are: losses below 1 % of the area, even if they are whole small parts; relief on a thick body that is lower than two cells of the grid (or the offset of the wrap) after such a stage; walls closer than the distance above to other kept surface; dropped interior walls; filled hollows and added volume; and a solid that was hollowed out while its surface is still there (an alpha wrap can enter an open part through its gaps). Compare volumes (`MeasureResultVolumeIoU`) where that matters.
+- **It does not say which result would be right.** In a file whose triangles disagree in orientation, a wall can count as an open sheet; so can a wall thinner than about 2e-9 of the scene's diagonal, beside a very far part.
+- **Cost:** a copy of the input and one lost-area report for the triangles that are not in the result unchanged. `Mesh`, `ResultReason` and the other outputs are bit for bit the same with and without it. A cancel during the report makes `Apply()` false.
 - **Example:** [MeshRepairExample.cs](../examples/MeshRepairExample.cs) (`RepairAndCheckWalls`).
 
 ---

@@ -15,7 +15,14 @@ namespace TetCdtReference
             BigInteger g = BigInteger.GreatestCommonDivisor(BigInteger.GreatestCommonDivisor(x, y), BigInteger.GreatestCommonDivisor(z, w));
             if (g > 1) { x /= g; y /= g; z /= g; w /= g; }
             X = x; Y = y; Z = z; W = w;
+            double dw = (double)w;
+            Fx = (double)x / dw; Fy = (double)y / dw; Fz = (double)z / dw;
         }
+        // the point in doubles (a few ulps off), for filters only: a predicate answers from these when the value is far above its error
+        // bound and computes exactly otherwise (too large to convert: NaN, which never passes a filter)
+        public readonly double Fx, Fy, Fz;
+        static double Max(double m, double x, double y, double z) => Math.Max(m, Math.Max(Math.Abs(x), Math.Max(Math.Abs(y), Math.Abs(z))));
+        double Mag => Max(0, Fx, Fy, Fz);
         public static Pt Int(long x, long y, long z) { return new Pt(x, y, z, 1); }
         public bool Equals(Pt o) { return X == o.X && Y == o.Y && Z == o.Z && W == o.W; }   // canonical form: reduced
         public override bool Equals(object o) { return o is Pt p && Equals(p); }
@@ -40,6 +47,10 @@ namespace TetCdtReference
         /// <summary>+1 if d lies on the positive side of the plane a, b, c, where the positive side is that of (b-a) x (c-a); 0 if coplanar.</summary>
         public static int Orient(Pt a, Pt b, Pt c, Pt d)
         {
+            double ux = b.Fx - a.Fx, uy = b.Fy - a.Fy, uz = b.Fz - a.Fz, vx = c.Fx - a.Fx, vy = c.Fy - a.Fy, vz = c.Fz - a.Fz, wx = d.Fx - a.Fx, wy = d.Fy - a.Fy, wz = d.Fz - a.Fz;
+            double det = ux * (vy * wz - vz * wy) - uy * (vx * wz - vz * wx) + uz * (vx * wy - vy * wx);
+            double dm = Max(Max(Max(0, ux, uy, uz), vx, vy, vz), wx, wy, wz), mm = Math.Max(Math.Max(a.Mag, b.Mag), Math.Max(c.Mag, d.Mag));
+            if (Math.Abs(det) > 1e-10 * (mm + dm) * dm * dm) return det > 0 ? 1 : -1;
             if (sOrient == 0)
             {
                 // calibrate against the affine definition on the unit tetrahedron: d = (0,0,1) is on the positive side of (0,0,0), (1,0,0), (0,1,0)
@@ -62,8 +73,25 @@ namespace TetCdtReference
                 int raw = Sph(o, Pt.Int(1, 0, 0), Pt.Int(0, 1, 0), Pt.Int(0, 0, 1), new Pt(1, 1, 1, 2));
                 sInSphere = raw == 0 ? throw new InvalidOperationException("degenerate calibration") : raw;
             }
+            double f = SphFloat(a, b, c, d, e, out double bound);
+            if (Math.Abs(f) > bound) return Math.Sign(f) * sSphFloat;
             return Sph(a, b, c, d, e) * sInSphere;
         }
+        // the lifted determinant of a, b, c, d relative to e in doubles; its sign against InSphere's is fixed on the unit tetrahedron
+        static double SphFloat(Pt a, Pt b, Pt c, Pt d, Pt e, out double bound)
+        {
+            double ax = a.Fx - e.Fx, ay = a.Fy - e.Fy, az = a.Fz - e.Fz, bx = b.Fx - e.Fx, by = b.Fy - e.Fy, bz = b.Fz - e.Fz;
+            double cx = c.Fx - e.Fx, cy = c.Fy - e.Fy, cz = c.Fz - e.Fz, dx = d.Fx - e.Fx, dy = d.Fy - e.Fy, dz = d.Fz - e.Fz;
+            double al = ax * ax + ay * ay + az * az, bl = bx * bx + by * by + bz * bz, cl = cx * cx + cy * cy + cz * cz, dl = dx * dx + dy * dy + dz * dz;
+            double ab = ax * by - bx * ay, bc = bx * cy - cx * by, cd = cx * dy - dx * cy, da = dx * ay - ax * dy, ac = ax * cy - cx * ay, bd = bx * dy - dx * by;
+            double abc = az * bc - bz * ac + cz * ab, bcd = bz * cd - cz * bd + dz * bc, cda = cz * da + dz * ac + az * cd, dab = dz * ab + az * bd + bz * da;
+            double dm = Max(Max(Max(Max(0, ax, ay, az), bx, by, bz), cx, cy, cz), dx, dy, dz);
+            double mm = Math.Max(Math.Max(a.Mag, b.Mag), Math.Max(Math.Max(c.Mag, d.Mag), e.Mag));
+            bound = 1e-9 * (mm + dm) * dm * dm * dm * dm;
+            return (dl * abc - cl * dab) + (bl * cda - al * bcd);
+        }
+        static readonly int sSphFloat = Math.Sign(SphFloat(Int(0, 0, 0), Int(1, 0, 0), Int(0, 1, 0), Int(0, 0, 1), new Pt(1, 1, 1, 2), out _));
+
         static BigInteger[] Row(Pt p)
         {
             return new[] { p.X * p.W, p.Y * p.W, p.Z * p.W, p.X * p.X + p.Y * p.Y + p.Z * p.Z, p.W * p.W };
@@ -104,6 +132,11 @@ namespace TetCdtReference
         public static bool StrictlyInsideSegment(Pt a, Pt b, Pt p)
         {
             if (p.Equals(a) || p.Equals(b)) return false;
+            {
+                double ex = p.Fx - a.Fx, ey = p.Fy - a.Fy, ez = p.Fz - a.Fz, fx = b.Fx - a.Fx, fy = b.Fy - a.Fy, fz = b.Fz - a.Fz;
+                double dm = Max(Max(0, ex, ey, ez), fx, fy, fz), mm = Math.Max(a.Mag, Math.Max(b.Mag, p.Mag));
+                if (Max(0, ey * fz - ez * fy, ez * fx - ex * fz, ex * fy - ey * fx) > 1e-10 * (mm + dm) * dm) return false;   // not collinear
+            }
             // cross product of (p-a) and (b-a) zero, in common denominators
             BigInteger ax = a.X * b.W * p.W, bx = b.X * a.W * p.W, px = p.X * a.W * b.W;
             BigInteger ay = a.Y * b.W * p.W, by = b.Y * a.W * p.W, py = p.Y * a.W * b.W;

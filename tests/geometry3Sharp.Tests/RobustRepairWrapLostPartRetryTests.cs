@@ -520,7 +520,8 @@ namespace geometry3Sharp.Tests
         [Fact]
         public void CarriedRetry_DoesNotRunTheStagesBeforeTheWrapAgain()
         {
-            // (RepairF is the repair stage: once for the first attempt, and once more for each retry that reruns the stages)
+            // (RepairF is the repair stage: for the first attempt, and again for each retry that reruns the stages. The first attempt runs it twice: the scene has two
+            // parts and no exact result, so the stages run with the limits of the part and then with those of the scene, #3248. The retries stay with the latter)
             double a0 = DefaultAlpha();
             int carriedCalls = 0, rerunCalls = 0;
             var carried = Rr(Scene(), true, a => a < 3 * a0);
@@ -531,8 +532,8 @@ namespace geometry3Sharp.Tests
             Assert.True(carried.Apply());
             Assert.True(rerun.Apply());
             Assert.Equal(4, carried.WrapAlphaEscalation);
-            Assert.Equal(1, carriedCalls);
-            Assert.Equal(3, rerunCalls);
+            Assert.Equal(2, carriedCalls);
+            Assert.Equal(4, rerunCalls);
             Assert.True(carried.PhaseMilliseconds.ContainsKey("retry4_wrap"));
             Assert.False(carried.PhaseMilliseconds.Keys.Any(k => k.StartsWith("retry4_solidify") || k == "retry4_repair"));
             Assert.True(rerun.PhaseMilliseconds.Keys.Any(k => k.StartsWith("retry4_solidify")));

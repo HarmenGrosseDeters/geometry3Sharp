@@ -356,7 +356,7 @@ namespace geometry3Sharp.Tests
                     double t = QuadBooleanScenarioShapes.TargetOf(name);
                     DMesh3 s = QuadBooleanScenarioShapes.Shape(name);
                     if (seed > 0) s = QuadBooleanScenarioShapes.RandomTieFlips(s, seed);
-                    DMesh3 r = QuadRemeshBooleanScenarioTests.SafeRemesh(s, (name == "twin-box" ? 2.0 / 3 : 0.5) * t);
+                    DMesh3 r = QuadRemeshBooleanScenarioTests.SafeRemesh(s, (name == "twin-box" ? 2.0 / 3 : 0.5) * t, separateSweeps: false);     // (the counts are pinned on the old order)
                     return new QuadRemesher(r) { ResultCheck = QuadResultCheckMode.Off, TargetEdgeLength = t, PreserveCreases = true };
                 }
                 case "profile 16 2":

@@ -534,7 +534,8 @@ namespace geometry3Sharp.Tests
 
         // inputs without hubs, whose evaluations reject edits by their intersections (the new side's early exit, in the order of
         // near): the same run as the reference, test for test (the structures of near rebuilt where the code before rebuilt them,
-        // sync_near, so every query finds its neighbours in the same order)
+        // sync_near, so every query finds its neighbours in the same order). Without the blockers (#3384), which refuse most of these
+        // edits before a query: the subject here is the order of the queries
         [Theory]
         [InlineData(Ops.Union)]
         [InlineData(Ops.Difference)]
@@ -554,6 +555,7 @@ namespace geometry3Sharp.Tests
         {
             MeshRoundingRepair.LegacyEffortOnThisThread = legacy;
             MeshRoundingRepair.NoEarlyDoomedExitOnThisThread = true; // (#2500: the difference's doomed components would end the repair before its tests)
+            MeshRoundingRepair.NoBlockersOnThisThread = true;
             var tests = new List<long>();
             var efforts = new List<long>();
             var dirtyTrees = new List<long>();
@@ -566,6 +568,7 @@ namespace geometry3Sharp.Tests
                 return new Run { Hash = MeshRoundingRepairPartnerListsTests.Hash(op.Result), Tests = tests, Efforts = efforts, Evaluations = op.Rounding.Evaluations,
                     DirtyTreeBuilds = op.Rounding.DirtyTreeBuilds, DirtyTrees = dirtyTrees };
             } finally {
+                MeshRoundingRepair.NoBlockersOnThisThread = false;
                 MeshRoundingRepair.NoEarlyDoomedExitOnThisThread = false;
                 MeshRoundingRepair.LegacyEffortOnThisThread = false;
                 MeshRoundingRepair.TestLogOnThisThread = null;

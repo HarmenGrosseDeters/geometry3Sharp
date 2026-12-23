@@ -208,7 +208,9 @@ The origin of the grid is `box.Min - margin - h * shift`, `margin = max(d, 0) + 
 
 - In: the tree, `d`, `h`, the grid, `cap`, the stored node limit (`MaxStoredNodes`, default 10M; `min(MaxStoredNodes, MaxRefinementNodes)` for a halving; `MaxStoredNodesForRetry` for the retry at the suggested cell).
 - Out: the same candidate cells and node value function as M1, only for nodes of cells that can hold the surface; `Stored` nodes; `MaxInsideU` (the largest `u` among nodes not known to be outside, for `NodesExcludeAPart`); `TooLarge`, `NothingKept` (every cell pruned: `Empty` where `NodesExcludeAPart(MaxInsideU)` proves it), `Cancelled`.
-- Used where the dense grid would exceed `MaxGridNodes` (or 2^28 nodes), and for halvings that do not fit densely. The sparse path refuses an axis above `SparseMaxAxis = 2^21` nodes; the dense path allows an axis up to `int.MaxValue`, so the sparse path has the tighter axis cap.
+- Used where the dense grid would exceed `MaxGridNodes` (or 2^28 nodes), and for halvings that do not fit densely.
+- Also used where the dense grid fits but has more than 4 million nodes (`PreferSparseNodes`, #3201) or is the retry (#3113): the same mesh, without the distances at the nodes away from the offset. The dense grid still runs where the band exceeds `MaxStoredNodes`, and where nothing is found and the sparse grid proves `Empty`: it can prove more than the dense nodes, and the verdict stays the dense one.
+- The sparse path refuses an axis above `SparseMaxAxis = 2^21` nodes; the dense path allows an axis up to `int.MaxValue`, so the sparse path has the tighter axis cap.
 
 **Invariants after the phase**
 

@@ -1372,6 +1372,8 @@ An uncertain end next to a snapped end (ds = 0) runs to the side the clip parame
 - The path origin -> Xp -> x is real: Xp is in the parent's interval, so d(Xp) <= f_parent(Xp) + xi_parent by realisability, and Xp and x lie on one face.
 - So d(x) - f_child(x) <= xi_parent + E(x) + |S_parent - S_child|, with E(x) = |S Xp| + |Xp x| - |S x|.
 
+*Snapped ends (#3424).* The pivot of an end snapped to c is xc. Where xc lies outside the parent's interval, no real path turns there: 2 |B - xc| more, B the interval's nearer end; and the cut at 2 errU does not hold as it stands (`BeyondLastRay`, A.14).
+
 *Monotonicity.* The derivative of E along the edge is cos(angle at x towards Xp) - cos(angle towards S). It vanishes only where x, S and Xp are collinear, the same argument as `Dominated`: at the crossing c_k of that end ray, where E = 0. So E_k is decreasing below c_k and increasing above it.
 
 *The rule.* The points that need a charge lie outside both true crossings: [u0, min(c0, c1)] and [max(c0, c1), u1]. Between the crossings are the window's true rays.
@@ -1955,3 +1957,87 @@ complete run's windows, the rule keeps 75 to 96 % of the reached vertices, each 
 vertices it drops include values up to 6e-3 above the final ones, so keeping every reached value would be wrong. X is below 2e-8 there. On thin strips
 (aspect 1e5 and beyond) X grows to the strip's length, since the grazing windows' xi grows by their openings (A.7 (e)): 27 of 3278 vertices kept in
 1 of 60 limited runs (#2208); the chord rule above keeps every reached vertex of the flat ones.
+
+### A.13 A second attempt with proven bounds (#3387)
+
+`PolyhedralGeodesicDistance` refuses meshes with needle triangles or stops at its window budget. There `SecondAttempt` computes a candidate in about 106 bits
+(`PolyhedralGeodesicMmp`, a port of D. Kirsanov's MIT-licensed MMP code) and accepts it only if two bounds prove it (`PolyhedralGeodesicCheck`). The bounds do not use how the
+candidate was computed, so an error in the port, in its tolerances or in its arithmetic can cost an answer, but not make a wrong one.
+
+**The candidate.** A function f on the edges: on each edge, intervals that cover it, each with f(x) = D + |(x, 0) - (S, -H)|, H >= 0, x the arc length. Intervals narrower than 1e-9
+of the edge are left out first and their neighbours take their place (they are remains of the propagation with values far too high).
+
+**Lower bound.** For a triangle T let w_T >= 0 be such that f(x) - f(y) <= |x - y| + w_T for all points x, y on two different edges of T. Where two intervals of an edge meet, f has both
+values, and w_T holds for both. Let V be the sum over the vertices of the largest minus the smallest value f has there on the edges at the vertex, and Z the largest value at a source. Then
+d(v) >= f(v) - (sum of w_T + V + Z), f(v) the smallest value at v.
+
+*Proof.* Take a shortest path from a source to v. If it meets a triangle T more than once, replace the part between the first and the last point in T by the straight segment, which lies in T
+and is not longer. The number of triangles the path meets more than once falls, since the new segment lies in T and meets another triangle only in a common vertex or a common edge, on which the
+path then stays. (Two triangles on the same three vertices share all their edges; there the path between two points of the edges is a segment in one of them.) So some shortest path meets every triangle in at most one segment and passes every vertex and every point of an edge at most once. Cut it at the edges and vertices. A piece inside T
+between points x and y of two different edges: f(y) <= f(x) + |x - y| + w_T for each value f has at x and y. A piece along an edge runs from one end to the other; the first end is also a point of
+the triangle's other edge there, so the same holds with that edge's value. Each T is used once. An interior point of an edge needs nothing more: the bound for the piece that arrives holds for both values of f there.
+At a vertex the path may change the edge on which f is read: at most the spread there. It starts with at most Z. Adding up, f(v) <= length + the three sums. Several sources: the same for the source the path starts at.
+
+**The largest violation in a triangle.** For an interval i of one edge and j of another, with the common corner at 0 and the angle t between the edges, x = (u, 0), y = v (cos t, sin t):
+the minimum over v on the whole line of f_j(v) + |x - y| is D_j + |x - P|, where P = (S cos t - H sin t, S sin t + H cos t) is the image of j's origin behind its edge, taken at
+v0 = u (S sin t + H cos t) / (H + u sin t). The expression is convex in v, so over the piece [a, b] the minimum is at a where v0 <= a, at b where v0 >= b, else at v0. v0 < a is
+u ((S - a) sin t + H cos t) - a H < 0, linear in u: at most two cuts divide i into three parts. (If the factor of u is negative, v0 <= a holds on all of i. With H = 0 and u = 0 every v between 0 and S is a
+minimum over the line; the end a, or b, is right there too when S < a, or S > b.) On each part the violation is c + |x - (S_i, H_i)| - |x - Q| with a fixed point Q = (q, r): P or an end of j. Its derivative vanishes only where x, (S_i, H_i) and Q,
+all taken on one side of the axis, are on one line; that is a maximum only for H_i > r, and the value there is c + |(S_i, H_i) - Q|, which by the triangle inequality it exceeds nowhere. So the
+largest violation is at an end of the part, or that value where the line meets the part. No position of a maximum has to be computed, only the sign of two expressions at the ends.
+
+**Rounding.** All numbers that enter a bound are `ExactInterval`s with outward rounding, from the vertex positions on (their translation and scaling to the unit frame are exact). An uncertain sign takes the larger
+bound: the value over the whole line of j is below that over the piece, so it is always allowed; a cut is moved into the part where the sign is certain. For the inner maximum two more upper bounds are
+used where rounding hides whether it is on the part: the value at an end plus H_i + r (both points moved onto the axis, where the difference is monotone), and the lower of the two end values plus twice the length of the part. Most pairs are settled
+by squares before any root is taken; each comparison has one rounding on one side and four on the other, which the factor 1 -+ 2^-50 covers. w_T starts at 4e-15 of the extent.
+
+**Upper bound.** The length of a path from v to a source, or to a vertex that has one already, by points that lie exactly on edges (a + t (b - a), t = x / L in interval arithmetic); the sum of the upper ends of the segment lengths. The
+path is found in plain double arithmetic and may be any path. `Distance` is this number, so it is never below the true distance. Back in units of the mesh it is rounded up where the result is subnormal (`MaxErrorBound` one step more), and refused where it is infinite.
+
+**Result.** `Ok` with `Proven` if upper minus lower is at most 1e-6 of the extent at every vertex of the sources' components; `MaxErrorBound` is the largest difference.
+
+**Limits.** The work is counted (comparisons of intervals, pairs of intervals): at most 8000 per vertex and 2e8, and 32 for each window of an explicit `MaxWindows`. Above 10^6 vertices (less than 200 steps per vertex; the least a real mesh needed was 212) nothing is tried; the attempt needs about 8 kB per vertex. NaN, infinite or uncovered candidates are refused before any bound.
+
+**Measured** (2026-12-22). Generated sheets with gaps of 1e-12 to 1e-3, bent and flat, 100,000 runs with known distances: of 14,396 refused runs 14,377 are answered, of 1,774 stopped ones 1,770; no distance outside its bounds; the
+83,830 `Ok` runs are unchanged. 7 Thingi10K models, raw and as marching cubes output (514 to 27,082 vertices): the second attempt, forced on all 14 meshes, proves all of them within 2e-8 of the extent, in at most 13 s. Attempts that pass the limit took 19 s on 90,000 vertices and 19 to 44 s on 490,000 (one core).
+Against wrong candidates: `PolyhedralGeodesicSecondAttemptTests` (nine kinds of faults, the two bounds themselves under small ones, a smooth wrong wave that a check by sampling accepts, NaN, holes).
+
+### A.14 Finished runs checked with the proven bounds (#3424)
+
+On meshes with needle triangles the first run can finish with distances far too long and a small error bound: 20 of 144,459 finished runs on generated meshes (doubled polygons, cones, saddles, fans; points down to 1e-13 apart),
+up to 0.7 of the extent, all with a smallest triangle height below 2e-11 of the extent. So where that height is at most `NarrowHeight` = 1e-9 of the extent, a finished run is followed by the second attempt of A.13:
+
+- proven, and each reported distance d lies in [lower - own, upper + own], own = the run's `MaxErrorBound` plus 1e-12 of the extent, and no vertex is left out whose upper bound is below `MaxDistance` by more than own: the first result stays, bit for bit, with its paths;
+- proven and contradicted: the proven result replaces it (`Proven`, no paths);
+- not proven at every vertex, but a bound contradicts it (each single bound of A.13 holds by itself): `DegenerateTriangles`;
+- otherwise the first result stays, unproven.
+
+**Measured** (2026-12-22, new seeds): of 106,791 finished runs 43 wrong ones were replaced and 1 refused, none is left; the others kept every bit. 842 of them could not be proven: the 558 of these compared with the exact distance were right, except the one refused.
+
+**The cause on meshes with normal triangles, corrected.** A flat vertex c lies about 1e-7 of the extent behind a corner that the path turns at (a saddle or boundary vertex). The clips at a flat c are closed: an end is snapped to c although the ray to c crosses the parent's edge outside the window's interval [B0, B1], within the end error.
+The record at c carried the cost of that (`BeyondExcess`, #1936), the child window did not. Such a child had xi 2e-12 with a true error of 2e-8 or more, cut the right windows on its edge, and everything behind c came out up to one extent too long.
+
+*The charge.* The real path to a child's point x turns at the interval's nearer end B: its excess is E_B(x) = |S B| + |B x| - |S x|. By the triangle inequality E_B(x) <= E_xc(x) + 2 |B - xc| at every x, and the ray S -> xc meets the child's line at c with a certain D, so E_xc is monotone along the child and 0 at c. So the pivot xc with the surcharge 2 |B - xc| is a valid pivot of `OpeningCharge` on both sides of c:
+
+- the last ray ends before c (left child, xc > B1; right child, xc < B0): only this case was counted before #3424, and only for one of the two ends;
+- no ray reaches the child (left child, xc < B0; right child, xc > B1): here xc without its surcharge won against the pivot B.
+
+Not proven: where xc also lies outside the parent's edge, S and B can lie on opposite sides of the child's line, and E_B can peak inside the child instead of at an end. In constructed children the charge was then short by at most 6e-9 of the extent for a parent error E up to 1e-3 (none up to 1e-7); in 183 million children of real runs of the review it never was.
+
+*The bound by the nearest ray.* The charge is cut at 2 errU, which needs a ray of the window within errU of every point of the child. Outside the interval that is missing (`BeyondLastRay`):
+
+- First case: the last ray meets the child's edge between P and Q, and only the points from there to c have no ray. E_B grows towards c there, so E_B(c) bounds them: the cut is at 2 errU + E_B(c). On ordinary meshes the gap is rounding and E_B(c) is of second order in it.
+- Second case: the ray over B can be turned past the parallel to the child's line, then no ray is near, however small errU is: no cut. Example (a slit, smallest height 4e-9): a child 3e-4 long needs 0.22 and had 2 errU = 0.008.
+
+**The edges tell (every mesh).** A run also ends `DegenerateTriangles` (then A.13 answers) when two distances differ by more than the length of the edge between them plus twice the run's error bound: the edge is a path, so one of them is certainly wrong. Cost: one pass over the edges. It proves an error, it does not find every one.
+
+**Measured** with a smallest height above 1e-9 of the extent, against closed forms or proven distances:
+
+| shapes | finished runs | wrong before | wrong now |
+|---|---|---|---|
+| cones, saddles, fans | 515,642 | 2 of the same draws | 0 |
+| plates of unit squares with holes, points 2^-20 to 2^-28 from the corners | 645,251 | about 1 in 400,000 | 0 |
+| plates around the two examples of the review, shifted and renumbered | 1,003,500 | about 1 in 450 | 0 |
+
+No edge refuses a run there any more. On 10 real models (100 runs) and 18 ordinary meshes (54 runs) every status, distance and number of windows stays the same. On meshes built from near coincidences about 1 in 1,400 finished runs now ends without an answer (114 of 161,075; mostly at the window limit, since a larger xi rules out less) and the second attempt takes over (without paths). With heights below 1e-9, 7 of 68,942 first runs are still wrong (all below 1e-14 of the extent, another cause, not traced); the comparison above is for these. `NarrowHeight` is measured, not proven.
+36 more wrong runs with heights below 1e-14, all that a second search found, are fixed as a test: each ends right or refused.

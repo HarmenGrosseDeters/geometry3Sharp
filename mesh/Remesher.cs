@@ -20,7 +20,10 @@ namespace g3 {
 	/// shape-preserving remeshing call SetProjectionTarget(MeshProjectionTarget.Auto(originalMesh)). Boundary
 	/// edges and vertices are split, collapsed and smoothed like interior ones unless constrained, use
 	/// <see cref="MeshConstraintUtil"/> (FixAllBoundaryEdges, PreserveBoundaryLoops, PreserveBoundaryAndFeatures)
-	/// or SetExternalConstraints(). PreventNormalFlips is off by default. The default (buffered) parallel smoothing
+	/// or SetExternalConstraints(). **Without kept features and boundaries thin parts are eaten away from their edges**: ten Thingi10K models with
+	/// walls thinner than the target edge length lost 28 to 98 % of their volume in 7 passes, also with a projection target, three of them without
+	/// any defect in the result (#3454). Use PreserveBoundaryAndFeatures(remesher, 30), which kept 93 % or more, and check with
+	/// <see cref="gs.RemeshLoss"/>. PreventNormalFlips is off by default. The default (buffered) parallel smoothing
 	/// gives the same result as the serial one; only EnableSmoothInPlace with parallel smoothing depends on the
 	/// thread timing.
 	///
@@ -41,6 +44,24 @@ namespace g3 {
 		public bool EnableCollapses = true;
 		/// <summary> allow splits of edges longer than MaxEdgeLength </summary>
 		public bool EnableSplits = true;
+		/// <summary>
+		/// Each pass does all splits, then all collapses, then all flips, each over all edges, as Botsch and Kobbelt's remeshing does, and a
+		/// collapse that would leave an edge longer than MaxEdgeLength is refused. The default since #2229 (before: false). False: one walk over the
+		/// edges that does the first of collapse, flip and split that applies to each, without that limit. A collapse to a long edge cuts across
+		/// thin walls and bends, and is split again later: with separate sweeps the result has fewer self-intersections, lies closer to the input
+		/// and has fewer edges that are too short after the same number of passes, and needs fewer passes.
+		/// With MinTriangleQuality an edge beside a longer edge that may not be split (a coarse fixed border) is not split if that only flattens the
+		/// triangle there. RegionRemesher, EdgeLoopRemesher and
+		/// RemesherPro (whose own passes keep their queue) start with false: they were not measured with it.
+		/// </summary>
+		public bool SeparateSweeps = true;
+		/// <summary>
+		/// Stay closer to the surface, so that narrow gaps stay open and thin walls keep their thickness (#2229). Default false. Smoothing (with
+		/// SmoothType, not with a CustomSmoothF) moves a vertex only within its tangent plane; a collapse goes to one of the two vertices instead of
+		/// the middle of the edge, and is refused if it would turn a triangle by more than 20 degrees. Needs about an eighth more triangles, as
+		/// some short edges at bends stay. No guarantee: count the crossings, or measure the distance, to be sure.
+		/// </summary>
+		public bool KeepNarrowGaps = false;
 		/// <summary> run a smoothing pass after the edge operations of each pass </summary>
 		public bool EnableSmoothing = true;
 
@@ -212,7 +233,8 @@ namespace g3 {
         /// make edges shorter than the global target (eg below the local wall thickness: RemeshSizing.FromWallThickness).
         /// A non-finite or non-positive value means the global target. RemesherPro queues edges by these local lengths
         /// too; its tracked passes call the field in parallel, so it must be thread-safe (RemeshSizing's fields are).
-        /// Called once per processed edge (and per queued edge in RemesherPro): its cost adds to every pass.
+        /// Called about once per edge and pass, where its value can decide something (and per queued edge in RemesherPro): its cost adds to every pass.
+        /// It must give the same value for the same point during a pass.
         /// </summary>
         public Func<Vector3d, double> TargetEdgeLengthF = null;
 
@@ -222,11 +244,7 @@ namespace g3 {
             minLen = MinEdgeLength; maxLen = MaxEdgeLength;
             if (TargetEdgeLengthF == null)
                 return;
-            double t = TargetEdgeLengthF(0.5 * (vA + vB));
-            if (!(t > 0) || double.IsInfinity(t))
-                return;
-            minLen = Math.Min(minLen, 0.66 * t);
-            maxLen = Math.Min(maxLen, 1.33 * t);
+            cap_by_field(TargetEdgeLengthF(0.5 * (vA + vB)), ref minLen, ref maxLen);
         }
 
         /// <summary> status: edge operations and vertex moves rejected by PreventSelfIntersections so far </summary>

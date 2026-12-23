@@ -371,8 +371,8 @@ namespace geometry3Sharp.Tests
             if (!(RuntimeInformation.IsOSPlatform(OSPlatform.Linux) && RuntimeInformation.ProcessArchitecture == Architecture.X64))
                 return;     // (the pins are of Linux x64's Math; see the summary)
             DMesh3 input = Cylinder();
-            Assert.Equal("BB7EAD3227870DAE", Fingerprint(Remesh(input, 0.1, 0, 6)));
-            Assert.Equal("43677C0567C712C6", Fingerprint(Remesh(input, 0.1, 0, 6, true, true, r => r.ApplySafePreset())));
+            Assert.Equal("BB7EAD3227870DAE", Fingerprint(Remesh(input, 0.1, 0, 6, set: r => r.SeparateSweeps = false)));
+            Assert.Equal("43677C0567C712C6", Fingerprint(Remesh(input, 0.1, 0, 6, true, true, r => { r.ApplySafePreset(); r.SeparateSweeps = false; })));
             DMesh3 m = new DMesh3(input);
             var pro = new RemesherPro(m) { MinTriangleQuality = 0, SmoothSpeedT = 0.5 };
             pro.SetProjectionTarget(MeshProjectionTarget.Auto(input));
@@ -447,7 +447,8 @@ namespace geometry3Sharp.Tests
                 DMesh3 m = Remesh(inS, s.ApplyLength(0.1), s.ApplyLength(delta), 4);
                 if (s.IsExact) Assert.Equal("", Invariance.Difference(m0, Invariance.MappedBack(m, s)));
                 Assert.True(m.IsClosed() && Invariance.AllFinite(m), s.Name);
-                Assert.True(OneSided(m, inS, s.ApplyLength(0.01 * delta)) <= s.ApplyLength(delta) * (1 + 1e-6), s.Name);
+                // (the bound is up to its tolerance above the distance, which is 0.9967 delta here)
+                Assert.True(OneSided(m, inS, s.ApplyLength(1e-4 * delta)) <= s.ApplyLength(delta) * (1 + 1e-6), s.Name);
             }
         }
 
