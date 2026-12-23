@@ -1372,7 +1372,7 @@ An uncertain end next to a snapped end (ds = 0) runs to the side the clip parame
 - The path origin -> Xp -> x is real: Xp is in the parent's interval, so d(Xp) <= f_parent(Xp) + xi_parent by realisability, and Xp and x lie on one face.
 - So d(x) - f_child(x) <= xi_parent + E(x) + |S_parent - S_child|, with E(x) = |S Xp| + |Xp x| - |S x|.
 
-*Snapped ends (#3424).* The pivot of an end snapped to c is xc. Where xc lies outside the parent's interval, no real path turns there: 2 |B - xc| more, B the interval's nearer end; where the last ray ends before c the child also carries the excess of c (A.14).
+*Snapped ends (#3424).* The pivot of an end snapped to c is xc. Where xc lies outside the parent's interval, no real path turns there: 2 |B - xc| more, B the interval's nearer end; and the cut at 2 errU does not hold as it stands (`BeyondLastRay`, A.14).
 
 *Monotonicity.* The derivative of E along the edge is cos(angle at x towards Xp) - cos(angle towards S). It vanishes only where x, S and Xp are collinear, the same argument as `Dominated`: at the crossing c_k of that end ray, where E = 0. So E_k is decreasing below c_k and increasing above it.
 
@@ -2015,10 +2015,17 @@ up to 0.7 of the extent, all with a smallest triangle height below 2e-11 of the 
 **Measured** (2026-12-22, new seeds): of 106,791 finished runs 43 wrong ones were replaced and 1 refused, none is left; the others kept every bit. 842 of them could not be proven: the 558 of these compared with the exact distance were right, except the one refused.
 
 **The cause on meshes with normal triangles, corrected.** A flat vertex c lies about 1e-7 of the extent behind a corner that the path turns at (a saddle or boundary vertex). The clips at a flat c are closed: an end is snapped to c although the ray to c crosses the parent's edge outside the window's interval [B0, B1], within the end error.
-The record at c carried the cost of that (`BeyondExcess`, #1936), the child window did not. Such a child had xi 2e-12 with a true error of 2e-8 or more, cut the right windows on its edge, and everything behind c came out up to one extent too long. The real path turns at the interval's end B; its excess at a child's point x is E(x) = |S B| + |B x| - |S x|, 0 where the ray S -> B meets the child's line and growing away from there (A.7 (e)). Two cases:
+The record at c carried the cost of that (`BeyondExcess`, #1936), the child window did not. Such a child had xi 2e-12 with a true error of 2e-8 or more, cut the right windows on its edge, and everything behind c came out up to one extent too long.
 
-- *The last ray ends before c* (left child, xc > B1; right child, xc < B0). The ray over B meets the edge before c. Between them E grows towards c, so the excess of c bounds it: `SnapExcess`, added to the child's xi. The opening does not hold it, since errU belongs to the other end.
-- *No ray reaches the child* (left child, xc < B0; right child, xc > B1). The ray over B meets the line beyond c, the whole child is an opening, and E grows away from c. `OpeningCharge` holds it with the pivot B; but it takes the smaller of two pivots, and the other one, xc, is on no real path. Its surcharge 2 |B - xc| (a real path to xc turns at B) counted only the first case; now it counts both.
+*The charge.* The real path to a child's point x turns at the interval's nearer end B: its excess is E_B(x) = |S B| + |B x| - |S x|. By the triangle inequality E_B(x) <= E_xc(x) + 2 |B - xc| at every x, and the ray S -> xc meets the child's line at c with a certain D, so E_xc is monotone along the child and 0 at c. So the pivot xc with the surcharge 2 |B - xc| is a valid pivot of `OpeningCharge` on both sides of c:
+
+- the last ray ends before c (left child, xc > B1; right child, xc < B0): only this case was counted before #3424, and only for one of the two ends;
+- no ray reaches the child (left child, xc < B0; right child, xc > B1): here xc without its surcharge won against the pivot B.
+
+*The bound by the nearest ray.* The charge is cut at 2 errU, which needs a ray of the window within errU of every point of the child. Outside the interval that is missing (`BeyondLastRay`):
+
+- First case: the last ray meets the child's edge between P and Q, and only the points from there to c have no ray. E_B grows towards c there, so E_B(c) bounds them: the cut is at 2 errU + E_B(c). On ordinary meshes the gap is rounding and E_B(c) is of second order in it.
+- Second case: the ray over B can be turned past the parallel to the child's line, then no ray is near, however small errU is: no cut. Example (a slit, smallest height 4e-9): a child 3e-4 long needs 0.22 and had 2 errU = 0.008.
 
 **The edges tell (every mesh).** A run also ends `DegenerateTriangles` (then A.13 answers) when two distances differ by more than the length of the edge between them plus twice the run's error bound: the edge is a path, so one of them is certainly wrong. Cost: one pass over the edges. It proves an error, it does not find every one.
 
