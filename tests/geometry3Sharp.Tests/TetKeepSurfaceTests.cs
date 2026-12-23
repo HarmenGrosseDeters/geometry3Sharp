@@ -529,6 +529,7 @@ namespace geometry3Sharp.Tests
             DMesh3 m = Mesh(v, new[] { 0, 2, 1, 4, 5, 6, 0, 3, 2, 4, 6, 7, 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7 });
             MeshTetrahedralization tm = Run(m, t => { t.Improve = false; t.KeepSurfaceMaxVolumeChange = 1; });
             Assert.Equal(MeshTetrahedralization.TetStatus.InputNotFollowed, tm.Status); Assert.NotNull(tm.Result); Assert.False(tm.Counts.ContainsKey("fidelity_retries"));
+            Assert.DoesNotContain("RelativeAlpha", tm.Error);          // no advice that has no effect here
         }
 
         [Fact]
