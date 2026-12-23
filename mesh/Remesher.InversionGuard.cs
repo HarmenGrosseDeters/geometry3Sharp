@@ -10,6 +10,7 @@ namespace g3 {
         sealed class ComponentSigns
         {
             public Index2i Counts;          // components with a positive (a) and a negative (b) volume
+            public double Volume, AbsVolume;    // the sum of the signed volumes of the closed components, and of their absolute values
             public sbyte[] VertexSign;      // per vertex id: the sign of its closed component (0: open, no volume, no vertex)
         }
 
@@ -25,6 +26,36 @@ namespace g3 {
         // the signs after the last guarded pass, valid while mesh.Timestamp is unchanged (saves one count per pass)
         ComponentSigns signsCached;
         int signsTimestamp = -1;
+
+        double volumeRatio = 1;
+        // volumeRatio stands for something: 0 no pass measured yet, 1 yes, -1 a pass started with closed components whose volumes cancel each other
+        int volumeMeasured;
+
+        void count_volume(ComponentSigns before, ComponentSigns after)
+        {
+            // eg two equal parts with opposite orientation: the sum is rounding, so a ratio of it says nothing
+            if (Math.Abs(before.Volume) < 1e-3 * before.AbsVolume) {
+                volumeMeasured = -1;
+                return;
+            }
+            volumeRatio *= after.Volume / before.Volume;
+            if (volumeMeasured == 0)
+                volumeMeasured = 1;
+        }
+
+        /// <summary>
+        /// status: the volume of the closed components after the passes so far, divided by that before the first one (cavities count negative; #3454). A by-product of
+        /// RejectInvertingPasses, so it takes no extra time. Passes that were undone and changes of the mesh by the caller between two passes do not count, a
+        /// cancelled pass is not measured. NaN before the first pass, without a closed component that has a volume, if the volumes of the components cancel (opposite orientations), and with RejectInvertingPasses off.
+        /// It is one number for the whole mesh: a small part that is lost beside a large one hardly changes it (RemeshLoss and GuardedRemesh compare each part).
+        /// </summary>
+        public double ClosedVolumeRatio { get { return volumeMeasured > 0 ? volumeRatio : double.NaN; } }
+
+        /// <summary>
+        /// status: ClosedVolumeRatio differs from 1 by more than RemeshLoss.MaxVolumeChange (25 %), eg because thin walls were eaten from their rims: keep features and
+        /// borders (MeshConstraintUtil.PreserveBoundaryAndFeatures), or use GuardedRemesh.Remesh. False does not say that nothing is lost.
+        /// </summary>
+        public bool LostVolume { get { return Math.Abs(ClosedVolumeRatio - 1) > gs.RemeshLoss.MaxVolumeChange; } }
 
         // during a guarded pass: the vertex ids that a collapse removed (by id, up to the MaxVertexID before the pass). The
         // mesh reuses a removed id for a vertex that a later split makes, possibly on another component, so such an id no
@@ -60,10 +91,12 @@ namespace g3 {
                 return false;
             ComponentSigns signs = compute_component_signs(mesh, snapshot.Signs.VertexSign, removed, out bool componentChanged);
             if (componentChanged == false && signs.Counts.a == snapshot.Signs.Counts.a && signs.Counts.b == snapshot.Signs.Counts.b) {
+                count_volume(snapshot.Signs, signs);
                 signsCached = signs;
                 signsTimestamp = mesh.Timestamp;
                 return false;
             }
+            count_volume(snapshot.Signs, snapshot.Signs);       // (undone: nothing is lost)
             mesh.Copy(snapshot.Mesh);
             signsCached = snapshot.Signs;
             signsTimestamp = mesh.Timestamp;
@@ -159,18 +192,21 @@ namespace g3 {
                 }
             }
             int nPositive = 0, nNegative = 0;
+            double total = 0, totalAbs = 0;
             sbyte[] sign = new sbyte[NT];
             componentChanged = false;
             for (int r = 0; r < NT; ++r) {
                 if (origin[r] < 0)
                     continue;
                 double V = volume[r] / 6, A = area[r] / 2, tol = 1e-9 * A * Math.Sqrt(A);
+                total += V;
+                totalAbs += Math.Abs(V);
                 if (V > tol) { nPositive++; sign[r] = 1; }
                 else if (V < -tol) { nNegative++; sign[r] = -1; }
                 if (votes != null && votes[r] != 0 && Math.Sign(votes[r]) != sign[r])
                     componentChanged = true;
             }
-            var result = new ComponentSigns() { Counts = new Index2i(nPositive, nNegative), VertexSign = new sbyte[mesh.MaxVertexID] };
+            var result = new ComponentSigns() { Counts = new Index2i(nPositive, nNegative), Volume = total, AbsVolume = totalAbs, VertexSign = new sbyte[mesh.MaxVertexID] };
             for (int t = 0; t < NT; ++t) {
                 if (trisRef.isValidUnsafe(t) == false)
                     continue;
