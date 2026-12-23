@@ -197,15 +197,15 @@ namespace geometry3Sharp.Tests
                 AssertSameAtlas(Run(mesh, 16), atlas);
         }
 
-        // an odd limit: the second pass starts with the larger half of the charts (9 of 17); with 8 two charts stay over
+        // an odd limit: the second pass starts with the larger half of the charts (13 of 25); with 12 two charts stay over
         // the limits
         [Fact]
         public void BindingLimit_Odd_SecondPassTakesTheLargerHalf()
         {
-            DMesh3 mesh = Bellows(12, 16, 6, 0.6);
-            UVAtlasGenerator atlas = Run(mesh, 17);
+            DMesh3 mesh = Bellows(4, 14, 6, 0.8, 0.012, 33);
+            UVAtlasGenerator atlas = Run(mesh, 25);
             AssertSuccess(mesh, atlas);
-            Assert.Equal(16, atlas.ChartCount);
+            Assert.Equal(25, atlas.ChartCount);
         }
     }
 }
