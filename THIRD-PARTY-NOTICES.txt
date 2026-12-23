@@ -29,7 +29,11 @@ A. MIT License
    Copyright (c) 2013 Daniel "BlueRaja" Pflughoeft
    Source: https://github.com/BlueRaja/High-Speed-Priority-Queue-for-C-Sharp
 
-All five are under the MIT License:
+6. Exact geodesic for triangular meshes, the interval propagation of PolyhedralGeodesicMmp (ported to C# and changed)
+   Copyright (C) 2008 Danil Kirsanov
+   as distributed with pygeodesic 0.1.11, https://github.com/mhogg/pygeodesic
+
+All six are under the MIT License:
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
 documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
@@ -47,7 +51,7 @@ OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 
 B. Other permissive licenses
 
-6. softSurfer (geomalgorithms.com), the side of a line, the winding number of a polygon and the Douglas-Peucker simplification in
+7. softSurfer (geomalgorithms.com), the side of a line, the winding number of a polygon and the Douglas-Peucker simplification in
    MathUtil, Polygon2d and PolyLine2d
 
    Copyright 2000 softSurfer, 2012 Dan Sunday
@@ -58,7 +62,7 @@ B. Other permissive licenses
    liable for any real or imagined damage resulting from its use.
    Users of this code must verify correctness for their application.
 
-7. Biarc interpolation, BiArcFit2 (an altered version: ported to C# and changed)
+8. Biarc interpolation, BiArcFit2 (an altered version: ported to C# and changed)
    Source: https://www.ryanjuckett.com/biarc-interpolation/
 
    Copyright (c) 2014 Ryan Juckett

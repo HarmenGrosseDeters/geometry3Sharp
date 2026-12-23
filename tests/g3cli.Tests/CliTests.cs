@@ -481,11 +481,46 @@ namespace g3cli.Tests
         }
 
         [Fact]
-        public void Remesh_DefaultIterationsAreFifteen()
+        public void Remesh_DefaultIterationsAreSeven()
         {
             var (exit, r) = Run("remesh", m.Sphere, m.Path_("default_passes.obj"), "--edge-length", "0.2");
             AssertOk(exit, r);
-            Assert.Equal(15, I(r["iterations"]));
+            Assert.Equal(7, I(r["iterations"]));
+        }
+
+        [Fact]
+        public void Remesh_KeepGaps()
+        {
+            var (exit, r) = Run("remesh", m.Sphere, m.Path_("gaps_off.obj"), "--edge-length", "0.3");
+            AssertOk(exit, r);
+            Assert.False(B(r["keep_gaps"]));
+            var (exitOn, on) = Run("remesh", m.Sphere, m.Path_("gaps_on.obj"), "--edge-length", "0.3", "--keep-gaps");
+            AssertOk(exitOn, on);
+            Assert.True(B(on["keep_gaps"]) && B(on["mesh"]["closed"]));
+            Assert.NotEqual(D(r["mesh"]["area"]), D(on["mesh"]["area"]));      // (the option reaches the remesher)
+        }
+
+        /// <summary> a thin plate that a remesh without creases eats away from its rim: marked with a warning, exit code 0 (#3454) </summary>
+        [Fact]
+        public void Remesh_MarksLostSurface()
+        {
+            var g = new GridBox3Generator { Box = new Box3d(Vector3d.Zero, new Vector3d(0.5, 0.5, 0.01)), EdgeVertices = 25, NoSharedVertices = false };
+            g.Generate();
+            string plate = m.Path_("thin_plate.obj");
+            StandardMeshWriter.WriteMesh(plate, g.MakeDMesh(), WriteOptions.Defaults);
+            foreach (string fallback in new[] { "true", "false" }) {
+                var (exit, r) = Run("remesh", plate, m.Path_("thin_plate_eaten.obj"), "--edge-length", "0.05", "--crease-angle", "0", "--sharp-vertex-angle", "0", "--guard-fallback", fallback);
+                AssertOk(exit, r);
+                Assert.True(B(r["surface_lost"]), r.ToJsonString());
+                Assert.True(D(r["input_distance_found"]) > 0.05 && D(r["volume_ratio"]) < 0.9);
+                if (fallback == "true") Assert.True(Math.Abs(D(r["worst_part_volume_ratio"]) - D(r["volume_ratio"])) < 1e-9 && r["parts_not_measured"].GetValue<int>() == 0 && r["parts_lost"].GetValue<int>() == (D(r["volume_ratio"]) < 0.75 ? 1 : 0));
+                else Assert.True(r["parts_lost"] == null && r["worst_part_volume_ratio"] == null);
+                Assert.Contains("lost part of the input's shape", r["warnings"].ToJsonString().Replace("\\u0027", "'"));
+                var (exitKept, kept) = Run("remesh", plate, m.Path_("thin_plate_kept.obj"), "--edge-length", "0.05", "--guard-fallback", fallback);
+                AssertOk(exitKept, kept);
+                Assert.False(B(kept["surface_lost"]));
+                Assert.DoesNotContain("lost part", kept["warnings"].ToJsonString());
+            }
         }
 
         [Fact]
@@ -722,12 +757,17 @@ namespace g3cli.Tests
 
             (exit, r) = Run("remesh", input, m.Path_("thin_tube_remeshed.stl"), "--edge-length", "11.6");
             AssertOk(exit, r);
+            Assert.Equal(0, I(r["mesh"]["inverted_components"]));
+            Assert.True(D(r["mesh"]["volume"]) > 0);
+            Assert.Contains(r["warnings"].AsArray().Select(w => S(w)), w => w.Contains("wall thickness"));
+
+            // still coarser and without the quality guard, passes turn the tube inside out: they are rolled back, with a warning
+            (exit, r) = Run("remesh", input, m.Path_("thin_tube_coarse.stl"), "--edge-length", "20", "--min-quality", "0");
+            AssertOk(exit, r);
             Assert.True(I(r["rejected_passes"]) > 0, r.ToJsonString());
             Assert.Equal(0, I(r["mesh"]["inverted_components"]));
             Assert.True(D(r["mesh"]["volume"]) > 0);
-            var warnings = r["warnings"].AsArray().Select(w => S(w)).ToList();
-            Assert.Contains(warnings, w => w.Contains("wall thickness"));
-            Assert.Contains(warnings, w => w.Contains("rolled back"));
+            Assert.Contains(r["warnings"].AsArray().Select(w => S(w)), w => w.Contains("rolled back"));
 
             // an edge length below the wall thickness: no warning
             (exit, r) = Run("remesh", input, m.Path_("thin_tube_fine.stl"), "--edge-length", "0.5", "--iterations", "2");
