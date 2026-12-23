@@ -1170,5 +1170,420 @@ namespace geometry3Sharp.Tests
                 (-20, 0), (0, 0), (5, -12), (6, -12), (15, 0), (40, 0), (40, 40), (-20, 40));
             AssertFullAndBevelClean(poly, bevelFraction: 0.5);
         }
+        // =========================================================================
+        // #3441 Dual-Plane BVH, Sub-Quadratic Scaling, Bit-Identity & Bounds Tests
+        // =========================================================================
+
+        static GeneralPolygon2d MakeCombPolygon(int teeth, double cosR, double sinR)
+        {
+            var pts = new List<Vector2d>(4 * teeth + 4);
+            double w = 4 * teeth + 2;
+            Vector2d Rot(double x, double y) => new Vector2d(cosR * x - sinR * y, sinR * x + cosR * y);
+            pts.Add(Rot(0, 0));
+            pts.Add(Rot(w, 0));
+            pts.Add(Rot(w, 10));
+            for (int t = teeth; t >= 1; --t) {
+                double xR = 4 * t, xL = 4 * t - 2;
+                pts.Add(Rot(xR, 10));
+                pts.Add(Rot(xR, 3.0 + (t % 3) * 0.5));
+                pts.Add(Rot(xL, 2.5 + (t % 2) * 0.5));
+                pts.Add(Rot(xL, 10));
+            }
+            pts.Add(Rot(0, 10));
+            return new GeneralPolygon2d(new Polygon2d(pts.ToArray()));
+        }
+
+        static string ComputeSkeletonBitHash(StraightSkeleton2dResult r)
+        {
+            using (var ms = new System.IO.MemoryStream())
+            using (var bw = new System.IO.BinaryWriter(ms)) {
+                bw.Write(r.Nodes.Count);
+                for (int i = 0; i < r.Nodes.Count; ++i) {
+                    var n = r.Nodes[i];
+                    bw.Write(n.Id);
+                    bw.Write(BitConverter.DoubleToInt64Bits(n.Position.x));
+                    bw.Write(BitConverter.DoubleToInt64Bits(n.Position.y));
+                    bw.Write(BitConverter.DoubleToInt64Bits(n.Time));
+                    bw.Write(n.IsInputVertex);
+                    bw.Write(n.SourceRingIndex);
+                    bw.Write(n.SourceVertexIndex);
+                }
+                bw.Write(r.Arcs.Count);
+                for (int i = 0; i < r.Arcs.Count; ++i) {
+                    var a = r.Arcs[i];
+                    bw.Write(a.Id); bw.Write(a.StartNode); bw.Write(a.EndNode);
+                    bw.Write(a.LeftFace); bw.Write(a.RightFace);
+                    bw.Write(a.IsRidge); bw.Write(a.IsTruncationEdge);
+                }
+                bw.Write(r.Faces.Count);
+                for (int i = 0; i < r.Faces.Count; ++i) {
+                    var f = r.Faces[i];
+                    bw.Write(f.InputEdgeId); bw.Write(f.RingIndex); bw.Write(f.EdgeIndex);
+                    bw.Write(f.BoundaryNodes.Length);
+                    for (int j = 0; j < f.BoundaryNodes.Length; ++j) bw.Write(f.BoundaryNodes[j]);
+                }
+                bw.Write(r.TruncationLoops.Count);
+                for (int i = 0; i < r.TruncationLoops.Count; ++i) {
+                    int[] l = r.TruncationLoops[i];
+                    bw.Write(l.Length);
+                    for (int j = 0; j < l.Length; ++j) bw.Write(l[j]);
+                }
+                bw.Flush();
+                using (var sha = System.Security.Cryptography.SHA256.Create()) {
+                    byte[] digest = sha.ComputeHash(ms.ToArray());
+                    return BitConverter.ToString(digest, 0, 8).Replace("-", "");
+                }
+            }
+        }
+
+        static string ComputeMeshBitHash(DMesh3 m)
+        {
+            using (var ms = new System.IO.MemoryStream())
+            using (var bw = new System.IO.BinaryWriter(ms)) {
+                bw.Write(m.VertexCount);
+                foreach (int vid in m.VertexIndices()) {
+                    bw.Write(vid);
+                    Vector3d v = m.GetVertex(vid);
+                    bw.Write(BitConverter.DoubleToInt64Bits(v.x));
+                    bw.Write(BitConverter.DoubleToInt64Bits(v.y));
+                    bw.Write(BitConverter.DoubleToInt64Bits(v.z));
+                }
+                bw.Write(m.TriangleCount);
+                foreach (int tid in m.TriangleIndices()) {
+                    bw.Write(tid);
+                    Index3i t = m.GetTriangle(tid);
+                    bw.Write(t.a); bw.Write(t.b); bw.Write(t.c);
+                    bw.Write(m.GetTriangleGroup(tid));
+                }
+                bw.Flush();
+                using (var sha = System.Security.Cryptography.SHA256.Create()) {
+                    byte[] digest = sha.ComputeHash(ms.ToArray());
+                    return BitConverter.ToString(digest, 0, 8).Replace("-", "");
+                }
+            }
+        }
+
+        [Fact]
+        public void SplitPlaneBvh_BitIdenticalToPinnedPreIndexReference()
+        {
+            // All three polygons exceed SplitBvhLeafSize (8 edges) so the dual-plane BVH is active.
+            // Reference SHA-256 bit hashes were recorded from the pre-#3441 exhaustive linear scan (commit 5f2a9cc).
+            GeneralPolygon2d tiltedComb = MakeCombPolygon(12, 0.6, 0.8);
+            var plate = new GeneralPolygon2d(new Polygon2d(new[] {
+                new Vector2d(0, 0), new Vector2d(30, 0), new Vector2d(30, 8), new Vector2d(26, 9),
+                new Vector2d(30, 12), new Vector2d(30, 22), new Vector2d(18, 22), new Vector2d(15, 19),
+                new Vector2d(12, 22), new Vector2d(0, 22), new Vector2d(0, 13), new Vector2d(3, 11),
+                new Vector2d(0, 9)
+            }));
+            plate.AddHole(new Polygon2d(new[] { new Vector2d(4, 4), new Vector2d(4, 8), new Vector2d(9, 7), new Vector2d(10, 4) }), false, false);
+            plate.AddHole(new Polygon2d(new[] { new Vector2d(13, 5), new Vector2d(14, 14), new Vector2d(18, 13), new Vector2d(17, 6) }), false, false);
+            plate.AddHole(new Polygon2d(new[] { new Vector2d(21, 13), new Vector2d(22, 18), new Vector2d(26, 17), new Vector2d(25, 12) }), false, false);
+
+            // 24-vertex asymmetric star with an off-center slanted hole (28 edges > SplitBvhLeafSize, non-parallel)
+            var starPts = new Vector2d[24];
+            for (int i = 0; i < 24; ++i) {
+                double ang = (2.0 * Math.PI * i) / 24.0 + 0.05 * Math.Sin(i * 1.9);
+                double r = (i % 2 == 0) ? (14.0 + 0.8 * Math.Cos(i * 2.1)) : (8.5 + 0.7 * Math.Sin(i * 2.7));
+                starPts[i] = new Vector2d(Math.Round(r * Math.Cos(ang) * 64.0) / 64.0, Math.Round(r * Math.Sin(ang) * 64.0) / 64.0);
+            }
+            var starWithHole = new GeneralPolygon2d(new Polygon2d(starPts));
+            starWithHole.AddHole(new Polygon2d(new[] {
+                new Vector2d(-2.5, -1.5), new Vector2d(-3.0, 2.5), new Vector2d(2.0, 3.0), new Vector2d(3.0, -2.0)
+            }), false, false);
+
+            (string name, GeneralPolygon2d poly, double bevelW, string skelSha, string roofSha, string bevelSha)[] cases = {
+                ("TiltedComb12", tiltedComb, 0.75, "57A24415A3406AD1", "39BF2E6CF71F3EFC", "7488EDCF4387F090"),
+                ("MultiHolePlate", plate, 0.75, "848500ECDC30EDE7", "C9B7D286FE0796C3", "A4CEBA71A0FADB93"),
+                ("AsymmetricStarWithHole", starWithHole, 1.25, "FB681E633A1BA132", "3BF39080BB1A3861", "FF9B7B04B10E790F")
+            };
+
+            foreach (var c in cases) {
+                PolygonRoofResult full = PolygonRoofGenerator.GenerateFullRoof(c.poly);
+                Assert.True(full.Ok, $"{c.name} full failed: {full.FailureReason}");
+                PolygonRoofResult bevel = PolygonRoofGenerator.GenerateBevel(c.poly, c.bevelW);
+                Assert.True(bevel.Ok, $"{c.name} bevel failed: {bevel.FailureReason}");
+
+                Assert.Equal(c.skelSha, ComputeSkeletonBitHash(full.Skeleton));
+                Assert.Equal(c.roofSha, ComputeMeshBitHash(full.Mesh));
+                Assert.Equal(c.bevelSha, ComputeMeshBitHash(bevel.Mesh));
+
+                StraightSkeletonJudge.Verdict vf = StraightSkeletonJudge.JudgeRoof(c.poly, full, PolygonRoofMode.FullRoof);
+                Assert.True(vf.Passed, $"{c.name} full judge: {vf.Summary()}");
+                StraightSkeletonJudge.Verdict vb = StraightSkeletonJudge.JudgeRoof(c.poly, bevel, PolygonRoofMode.Bevel, c.bevelW);
+                Assert.True(vb.Passed, $"{c.name} bevel judge: {vb.Summary()}");
+            }
+        }
+
+        [Fact]
+        public void SplitPlaneBvh_SubQuadraticWorkGrowth_TiltedClusteredOutlierAndThinStrip()
+        {
+            // 1. 3-size sub-quadratic WorkSteps growth on both axis-aligned and 36.87-degree tilted combs (k = 32, 64, 128).
+            //    Quadratic O(n^2) scan grows by ~4.0x per doubling (144k steps at k=128); BVH grows by ~2.3x (< 2.8x).
+            long[] axisSteps = new long[3];
+            long[] tiltSteps = new long[3];
+            int[] sizes = { 32, 64, 128 };
+            for (int i = 0; i < sizes.Length; ++i) {
+                StraightSkeleton2dResult rA = StraightSkeleton2d.Compute(MakeCombPolygon(sizes[i], 1.0, 0.0));
+                Assert.True(rA.Ok, $"Axis comb k={sizes[i]} failed: {rA.FailureReason}");
+                axisSteps[i] = rA.WorkSteps;
+
+                GeneralPolygon2d tilted = MakeCombPolygon(sizes[i], 0.6, 0.8);
+                StraightSkeleton2dResult rT = StraightSkeleton2d.Compute(tilted);
+                Assert.True(rT.Ok, $"Tilted comb k={sizes[i]} failed: {rT.FailureReason}");
+                tiltSteps[i] = rT.WorkSteps;
+            }
+            double axisRatio = (double)axisSteps[2] / axisSteps[1];
+            double tiltRatio = (double)tiltSteps[2] / tiltSteps[1];
+            Assert.True(axisRatio < 2.8, $"Expected sub-quadratic axis comb WorkSteps ratio (<2.8), got {axisRatio:F2} ({axisSteps[0]} -> {axisSteps[1]} -> {axisSteps[2]})");
+            Assert.True(tiltRatio < 2.8, $"Expected sub-quadratic tilted comb WorkSteps ratio (<2.8), got {tiltRatio:F2} ({tiltSteps[0]} -> {tiltSteps[1]} -> {tiltSteps[2]})");
+
+            // 2. Multi-node BVH 2^k scaling bit-identity (full roof + bevel) on tilted comb
+            GeneralPolygon2d comb12 = MakeCombPolygon(12, 0.6, 0.8);
+            StraightSkeletonJudge.Verdict vpF = StraightSkeletonJudge.JudgeScalePow2BitIdentical(comb12, PolygonRoofMode.FullRoof);
+            Assert.True(vpF.Passed, vpF.Summary());
+            StraightSkeletonJudge.Verdict vpB = StraightSkeletonJudge.JudgeScalePow2BitIdentical(comb12, PolygonRoofMode.Bevel, 0.75);
+            Assert.True(vpB.Passed, vpB.Summary());
+
+            // 3. Clustered features in [0, 1] x [0, 1] plus a far outlier arm at x = 500
+            var clusterPts = new List<Vector2d> {
+                new Vector2d(0, 0), new Vector2d(500, 0), new Vector2d(500, 1.0), new Vector2d(1.0, 1.0)
+            };
+            for (int t = 12; t >= 1; --t) {
+                double xR = t / 14.0, xL = (t - 0.5) / 14.0;
+                clusterPts.Add(new Vector2d(xR, 1.0));
+                clusterPts.Add(new Vector2d(xR, 0.35 + (t % 3) * 0.05));
+                clusterPts.Add(new Vector2d(xL, 0.30 + (t % 2) * 0.05));
+                clusterPts.Add(new Vector2d(xL, 1.0));
+            }
+            clusterPts.Add(new Vector2d(0, 1.0));
+            AssertFullAndBevelClean(new GeneralPolygon2d(new Polygon2d(clusterPts.ToArray())), bevelFraction: 0.35);
+
+            // 4. High-aspect-ratio thin strip (length 100, height 0.02) with 12 reflex notches along the top wall
+            var stripPts = new List<Vector2d> {
+                new Vector2d(0, 0), new Vector2d(100, 0), new Vector2d(100, 0.02)
+            };
+            for (int t = 12; t >= 1; --t) {
+                double xR = 7.5 * t + 1.0, xM = 7.5 * t, xL = 7.5 * t - 1.0;
+                stripPts.Add(new Vector2d(xR, 0.02));
+                stripPts.Add(new Vector2d(xM, 0.012 + (t % 2) * 0.002));
+                stripPts.Add(new Vector2d(xL, 0.02));
+            }
+            stripPts.Add(new Vector2d(0, 0.02));
+            AssertFullAndBevelClean(new GeneralPolygon2d(new Polygon2d(stripPts.ToArray())), bevelFraction: 0.35);
+        }
+
+        [Fact]
+        public void GlobalWorkBudget_MultiNodeBvh_PinnedChargeAndRenumberingInvariance()
+        {
+            // Generic non-parallel 20-gon (exceeds SplitBvhLeafSize = 8, so BVH node pops + leaf probes are charged).
+            var pts = new Vector2d[20];
+            for (int i = 0; i < 20; ++i) {
+                double ang = (2.0 * Math.PI * i) / 20.0 + 0.07 * Math.Sin(i * 1.7);
+                double r = (i % 2 == 0) ? (12.0 + 0.9 * Math.Cos(i * 2.3)) : (7.2 + 0.6 * Math.Sin(i * 3.1));
+                pts[i] = new Vector2d(Math.Round(r * Math.Cos(ang) * 64.0) / 64.0, Math.Round(r * Math.Sin(ang) * 64.0) / 64.0);
+            }
+            var poly = new GeneralPolygon2d(new Polygon2d(pts));
+
+            StraightSkeleton2dResult r1 = StraightSkeleton2d.Compute(poly);
+            StraightSkeleton2dResult r2 = StraightSkeleton2d.Compute(poly);
+            Assert.True(r1.Ok, r1.FailureReason);
+            Assert.Equal(r1.WorkSteps, r2.WorkSteps);
+            Assert.Equal(ComputeSkeletonBitHash(r1), ComputeSkeletonBitHash(r2));
+            Assert.True(r1.WorkSteps > 20, $"Expected multi-node BVH work charge > 20, got {r1.WorkSteps}");
+
+            // Exact cap succeeds bit-identically; cap - 1 refuses with BudgetExceeded
+            StraightSkeleton2dResult atCap = StraightSkeleton2d.Compute(poly, new StraightSkeleton2dOptions { MaxWorkSteps = (int)r1.WorkSteps });
+            Assert.True(atCap.Ok, atCap.FailureReason);
+            Assert.Equal(r1.WorkSteps, atCap.WorkSteps);
+            Assert.Equal(ComputeSkeletonBitHash(r1), ComputeSkeletonBitHash(atCap));
+
+            StraightSkeleton2dResult belowCap = StraightSkeleton2d.Compute(poly, new StraightSkeleton2dOptions { MaxWorkSteps = (int)r1.WorkSteps - 1 });
+            Assert.Equal(StraightSkeleton2dStatus.BudgetExceeded, belowCap.Status);
+            Assert.Equal(r1.WorkSteps, belowCap.WorkSteps);
+
+            // Cyclic vertex renumbering invariance
+            foreach (int shift in new[] { 5, 13 }) {
+                var rot = new Vector2d[pts.Length];
+                for (int i = 0; i < pts.Length; ++i) rot[i] = pts[(i + shift) % pts.Length];
+                var pShift = new GeneralPolygon2d(new Polygon2d(rot));
+                PolygonRoofResult rf = PolygonRoofGenerator.GenerateFullRoof(pShift);
+                Assert.True(rf.Ok, $"shift={shift} failed: {rf.FailureReason}");
+                Assert.Equal(r1.Nodes.Count, rf.Skeleton.Nodes.Count);
+                Assert.Equal(r1.Arcs.Count, rf.Skeleton.Arcs.Count);
+                Assert.Equal(r1.Faces.Count, rf.Skeleton.Faces.Count);
+                Assert.True(Math.Abs(r1.MaxSkeletonTime - rf.Skeleton.MaxSkeletonTime) <= 4.0 * PolygonRoofGenerator.DoubleUlp(r1.MaxSkeletonTime));
+                StraightSkeletonJudge.Verdict v = StraightSkeletonJudge.JudgeRoof(pShift, rf, PolygonRoofMode.FullRoof);
+                Assert.True(v.Passed, $"shift={shift} judge: {v.Summary()}");
+            }
+
+            // Exact reflection invariance: (-x, y) and (y, x) (reversed to maintain CCW)
+            var flipX = new Vector2d[pts.Length];
+            var swapXY = new Vector2d[pts.Length];
+            for (int i = 0; i < pts.Length; ++i) {
+                Vector2d p = pts[pts.Length - 1 - i];
+                flipX[i] = new Vector2d(-p.x, p.y);
+                swapXY[i] = new Vector2d(p.y, p.x);
+            }
+            foreach (var pIso in new[] { new GeneralPolygon2d(new Polygon2d(flipX)), new GeneralPolygon2d(new Polygon2d(swapXY)) }) {
+                PolygonRoofResult rf = PolygonRoofGenerator.GenerateFullRoof(pIso);
+                Assert.True(rf.Ok, rf.FailureReason);
+                Assert.Equal(r1.Nodes.Count, rf.Skeleton.Nodes.Count);
+                Assert.Equal(r1.Arcs.Count, rf.Skeleton.Arcs.Count);
+                Assert.True(Math.Abs(r1.MaxSkeletonTime - rf.Skeleton.MaxSkeletonTime) <= 4.0 * PolygonRoofGenerator.DoubleUlp(r1.MaxSkeletonTime));
+                StraightSkeletonJudge.Verdict v = StraightSkeletonJudge.JudgeRoof(pIso, rf, PolygonRoofMode.FullRoof);
+                Assert.True(v.Passed, v.Summary());
+            }
+        }
+
+        [Fact]
+        public void SplitPlaneBvh_RepeatedSplitOfSameInputEdge_AliveCountResurrectsCleanly_KillsM10()
+        {
+            // > 8 edges so BVH is active (SplitBvhLeafSize = 8).
+            // 1. Place 7 tiny convex chamfer edges right at the origin (0,0) after e0 = (-60,0)->(0,0):
+            //    all 8 edges share normal ~(0,+1) and c ~ 0 so they pack into the same BVH leaf, and all 7
+            //    chamfer edges die by t < 0.2 (dropping leaf AliveCount 8 -> 1).
+            // 2. Tooth 1 splits e0 at t = 0.8 (KillSegment drops ActiveSegments 1->0, CreateSegment restores 0->1).
+            // 3. 20 shallow notches on the top-right ceiling create > 32 phantom supporting lines that intersect
+            //    Tooth 2's downward ray at t in (0.5, 3.5), filling SplitCacheCapacity (32) BEFORE e0 (t ~ 4.0).
+            //    Tooth 2 must therefore refill its SplitCache AFTER t = 0.8; if CreateSegment skipped +1 on BVH
+            //    AliveCount (mutant M10), e0's leaf stays at AliveCount == 0 and Tooth 2 misses e0!
+            var pts = new List<Vector2d> {
+                new Vector2d(-60, 0), new Vector2d(0, 0)
+            };
+            double cx = 0.0, cy = 0.0;
+            for (int i = 1; i <= 7; ++i) {
+                double ang = (2 * i) * (Math.PI / 180.0);
+                cx += 0.004 * Math.Cos(ang);
+                cy += 0.004 * Math.Sin(ang);
+                pts.Add(new Vector2d(Math.Round(cx * 16384.0) / 16384.0, Math.Round(cy * 16384.0) / 16384.0));
+            }
+            pts.Add(new Vector2d(2.0, 100));
+            // Tooth 2 at x = -35, tip y = 86.0 (splits e0 after cache refill past 36 closer left-wall ledges)
+            pts.Add(new Vector2d(-33, 100));
+            pts.Add(new Vector2d(-35, 86.0));
+            pts.Add(new Vector2d(-37, 100));
+            // Tooth 1 at x = -48, tip y = 1.0 (splits e0 early at t ~ 0.35, after the 7 chamfer edges die at t < 0.15)
+            pts.Add(new Vector2d(-46, 100));
+            pts.Add(new Vector2d(-48, 1.0));
+            pts.Add(new Vector2d(-50, 100));
+            pts.Add(new Vector2d(-60, 100));
+            // 36 outward ledges along the left wall at y in [2.0, 81.2] with height 1.5 (survive until t = 0.75 > 0.35),
+            // staggered slightly in x so no vertical segments are collinear: each ledge's horizontal bottom edge has
+            // normal (0,+1) strictly between Tooth 2 (y=86) and e0 (y=0), so Tooth 2's first 32 cached phantom splits
+            // are popped at t >= 0.4 > 0.35 and its refill runs AFTER e0 was split!
+            for (int k = 35; k >= 0; --k) {
+                double yBot = 2.0 + k * 2.25;
+                double yTop = yBot + 1.5;
+                double xWall = -60.0 - 0.0625 * (35 - k);
+                pts.Add(new Vector2d(xWall, yTop));
+                pts.Add(new Vector2d(xWall - 1.5, yTop));
+                pts.Add(new Vector2d(xWall - 1.5, yBot));
+                pts.Add(new Vector2d(xWall - 0.0625, yBot));
+            }
+
+            AssertFullAndBevelClean(new GeneralPolygon2d(new Polygon2d(pts.ToArray())), bevelFraction: 0.4);
+        }
+
+        [Fact]
+        public void SplitPlaneBvh_WideNormalConeWithCacheTightening_SoundTNodeLoBound_KillsM7()
+        {
+            // 52-vertex dome with a single deep inward spike from the top pointing straight down toward the far
+            // curved bottom arc (no opposing spike in between). Every bottom-arc edge lies strictly ahead of the
+            // spike tip (iDMin.Lo > 0), while the BVH internal node covering the bottom hemisphere spans a wide
+            // normal cone with grazing side edges (iR.Lo <= 0, iR.Hi > 1). Dividing iDMin.Lo by iR.Lo instead of
+            // iR.Hi (mutant M7) computes tNodeLo > TRayExitHi, falsely pruning the entire bottom arc!
+            var pts = new List<Vector2d>(60);
+            int nArc = 50;
+            for (int i = 0; i < nArc; ++i) {
+                double ang = (2.0 * Math.PI * i) / nArc;
+                double r = 20.0;
+                if (i == 12) {
+                    // Single deep inward spike from top pointing straight down at the bottom semicircle
+                    pts.Add(new Vector2d(2.0, 19.5));
+                    pts.Add(new Vector2d(0.1, 6.0));
+                    pts.Add(new Vector2d(-2.0, 19.5));
+                    continue;
+                }
+                pts.Add(new Vector2d(Math.Round(r * Math.Cos(ang) * 256.0) / 256.0,
+                                     Math.Round(r * Math.Sin(ang) * 256.0) / 256.0));
+            }
+            var poly = new GeneralPolygon2d(new Polygon2d(pts.ToArray()));
+            AssertFullAndBevelClean(poly, bevelFraction: 0.35);
+        }
+
+        [Fact]
+        public void Kernel_TightenedTimeOfAPastEvent_KeepsItsSign()
+        {
+            // The three roof planes meet at a negative time, once with M < 0 (reflex) and once with M > 0 (convex).
+            foreach (double dy in new[] { -3.0, 3.0 }) {
+                var pi = new RoofPlane(0, new Vector2d(0, 0), new Vector2d(10, 0), isVertical: false);
+                var pj = new RoofPlane(1, new Vector2d(10, 0), new Vector2d(18, dy), isVertical: false);
+                var pk = new RoofPlane(2, new Vector2d(25, -14), new Vector2d(5, -16), isVertical: false);
+                ExactSignResult m = TryCreateEventTriple(pi, pj, pk, 512, out EventTriple ev);
+                Assert.Equal(dy < 0 ? ExactSignResult.Negative : ExactSignResult.Positive, m);
+                Assert.Equal(ExactSignResult.Negative, CompareEventTimeToDouble(ev, 0.0, 512));
+                ExactInterval tight = TryTightenEventTimeIntervalP128(
+                    pi, pj, pk, ev.SignM, new ExactInterval(double.NegativeInfinity, double.PositiveInfinity),
+                    hasP128M: false, BigInteger.Zero, BigInteger.Zero, 0);
+                Assert.True(tight.Hi < 0.0, $"[{tight.Lo:R}, {tight.Hi:R}]");
+                Assert.NotEqual(ExactSignResult.Negative, CompareEventTimeToDouble(ev, tight.Lo, 512));
+                Assert.NotEqual(ExactSignResult.Positive, CompareEventTimeToDouble(ev, tight.Hi, 512));
+            }
+        }
+
+        [Fact]
+        public void Kernel_TryTightenEventTimeIntervalP128_TRayExitHi_And_PrimitiveRadicand_KillsM9()
+        {
+            // 1. Near-180-degree reflex corner (turning slightly right: (0,0)->(10,0)->(20,-1e-6)) where
+            //    M < 0 and Stage-1 double interval iT loses precision, plus a convex (M > 0) triple:
+            //    TryTightenEventTimeIntervalP128 must strictly enclose the exact event time within <= 4 ULPs.
+            var pi = new RoofPlane(0, new Vector2d(0, 0), new Vector2d(10, 0), isVertical: false);
+            var pj = new RoofPlane(1, new Vector2d(10, 0), new Vector2d(20, -1e-6), isVertical: false);
+            var pk = new RoofPlane(2, new Vector2d(25, 10), new Vector2d(15, 12), isVertical: false);
+
+            ExactSignResult mSign = TryCreateEventTriple(pi, pj, pk, 512, out EventTriple ev);
+            Assert.Equal(ExactSignResult.Negative, mSign);
+
+            ExactInterval tight = TryTightenEventTimeIntervalP128(
+                pi, pj, pk, ev.SignM, new ExactInterval(double.NegativeInfinity, double.PositiveInfinity),
+                hasP128M: false, BigInteger.Zero, BigInteger.Zero, 0);
+            Assert.True(MathUtil.IsFinite(tight.Lo) && MathUtil.IsFinite(tight.Hi) && tight.Lo <= tight.Hi);
+            Assert.NotEqual(ExactSignResult.Negative, CompareEventTimeToDouble(ev, tight.Lo, 512));
+            Assert.NotEqual(ExactSignResult.Positive, CompareEventTimeToDouble(ev, tight.Hi, 512));
+            Assert.True(tight.Hi - tight.Lo <= 4.0 * PolygonRoofGenerator.DoubleUlp(Math.Max(Math.Abs(tight.Lo), Math.Abs(tight.Hi))),
+                $"Tightened interval too wide: [{tight.Lo:R}, {tight.Hi:R}]");
+
+            // Also check signM > 0 branch (convex edge event)
+            var pjPos = new RoofPlane(3, new Vector2d(10, 0), new Vector2d(20, 1e-6), isVertical: false);
+            ExactSignResult mSignPos = TryCreateEventTriple(pi, pjPos, pk, 512, out EventTriple evPos);
+            Assert.Equal(ExactSignResult.Positive, mSignPos);
+            ExactInterval tightPos = TryTightenEventTimeIntervalP128(
+                pi, pjPos, pk, evPos.SignM, new ExactInterval(double.NegativeInfinity, double.PositiveInfinity),
+                hasP128M: false, BigInteger.Zero, BigInteger.Zero, 0);
+            Assert.True(MathUtil.IsFinite(tightPos.Lo) && MathUtil.IsFinite(tightPos.Hi) && tightPos.Lo <= tightPos.Hi);
+            Assert.NotEqual(ExactSignResult.Negative, CompareEventTimeToDouble(evPos, tightPos.Lo, 512));
+            Assert.NotEqual(ExactSignResult.Positive, CompareEventTimeToDouble(evPos, tightPos.Hi, 512));
+
+            // 2. SplitVertexPrecomp.TRayExitHi strictly bounds ray exit from bbox [-5, 30] x [-5, 20]
+            var pre = new SplitVertexPrecomp(pi, pj, -5.0, 30.0, -5.0, 20.0, 512);
+            Assert.True(pre.HasFiniteRay);
+            Assert.True(MathUtil.IsFinite(pre.TRayExitHi) && pre.TRayExitHi > 0.0);
+            // Reflex corner (0,0)->(10,0)->(20,-1e-6) moves in +y; verify ray at TRayExitHi reaches/exits y=20
+            ExactInterval yAtExit = pre.Y0 + ExactInterval.Of(pre.TRayExitHi) * pre.Vy;
+            Assert.True(yAtExit.Hi >= 20.0, $"Expected TRayExitHi to reach y=20, got yAtExit=[{yAtExit.Lo}, {yAtExit.Hi}]");
+
+            // 3. Primitive-GCD radicand normalization on RoofPlane:
+            //    parallel edges of lengths sqrt(5) and 7*sqrt(5) share ExactRadicand == 5;
+            //    Pythagorean (3,4,5) and (6,8,10) edges both fold into ExactRadicand == 1.
+            var pSqrt5A = new RoofPlane(10, new Vector2d(0, 0), new Vector2d(1, 2), isVertical: false);
+            var pSqrt5B = new RoofPlane(11, new Vector2d(3, 1), new Vector2d(10, 15), isVertical: false);
+            Assert.Equal(new BigInteger(5), pSqrt5A.ExactRadicand);
+            Assert.Equal(new BigInteger(5), pSqrt5B.ExactRadicand);
+
+            var pPyth34 = new RoofPlane(12, new Vector2d(0, 0), new Vector2d(3, 4), isVertical: false);
+            var pPyth68 = new RoofPlane(13, new Vector2d(1, 1), new Vector2d(7, 9), isVertical: false);
+            Assert.Equal(BigInteger.One, pPyth34.ExactRadicand);
+            Assert.Equal(BigInteger.One, pPyth68.ExactRadicand);
+        }
     }
 }
