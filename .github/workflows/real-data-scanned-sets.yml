@@ -35,8 +35,8 @@ on:
         description: 'Objects in the seeded order (0: all that pass the filters)'
         default: '5'
       meta_shard:
-        description: 'Objaverse metadata shard: all (the committed random list over every shard, for new samples) or one of 000-000 to 000-159 (the default, the weekly sample)'
-        default: '000-000'
+        description: 'Objaverse: all (the committed random list of 6000 objects over every metadata shard) or one shard 000-000 to 000-159 (the weekly run uses 000-000)'
+        default: 'all'
       max_faces:
         description: 'Objaverse: only objects with at most this many faces (1000 to 1000000)'
         default: '50000'

@@ -39,7 +39,7 @@ See [docs/OPERATIONS.md](docs/OPERATIONS.md) for compiled, test-verified example
 
 Three groups. **Supported:** a wrong result is fixed first, and the API stays compatible. **Usable:** works, with the named limit. **Experimental:** may change or go in any version (classes of upstream `1.0.324` keep their API). "Supported" is a promise about defects, not a claim that nothing fails.
 
-"Clean" means closed, manifold, no self-intersection, no degenerate triangle. Rates are measured on [Thingi10K](https://ten-thousand-models.appspot.com/) print files, Objaverse web models or scanned objects, in November and December 2026, on different commits. Web-model rates of the boolean and repair runs come from one of Objaverse's 160 metadata shards each (about 2,500 usable objects), not from the whole collection.
+"Clean" means closed, manifold, no self-intersection, no degenerate triangle. Rates are measured on [Thingi10K](https://ten-thousand-models.appspot.com/) print files, Objaverse web models or scanned objects, in November and December 2026, on different commits. Web-model rates come from few of Objaverse's 160 metadata shards (the boolean pairs from one, about 2,500 usable objects), not from the whole collection.
 
 ### Supported
 

@@ -55,8 +55,9 @@ for sh in shards:
         if (re.fullmatch(r"[A-Za-z0-9]+", uid) and m.get("license") in LICENSES and not m.get("isAgeRestricted")
                 and MIN_FACES <= (m.get("faceCount") or 0) <= MAX_FACES):
             # (only what the manifest needs: with all 160 shards the whole entries would not fit in memory)
-            candidates.append((sh, uid, {k: m.get(k) for k in ("license", "faceCount", "name", "viewerUrl")}
-                               | {"user": {k: (m.get("user") or {}).get(k) for k in ("displayName", "username", "profileUrl")}}))
+            slim = {k: m[k] for k in ("license", "faceCount", "name", "viewerUrl") if k in m}      # (a missing key stays missing, not "None")
+            slim["user"] = {k: v for k, v in (m.get("user") or {}).items() if k in ("displayName", "username", "profileUrl")}
+            candidates.append((sh, uid, slim))
 chosen = rnd.sample(candidates, min(a.count, len(candidates)))
 print(f"{len(candidates)} CC0 / CC-BY objects with {MIN_FACES}..{MAX_FACES} faces (Sketchfab's faceCount) in shards {', '.join(shards)}; {len(chosen)} chosen")
 
