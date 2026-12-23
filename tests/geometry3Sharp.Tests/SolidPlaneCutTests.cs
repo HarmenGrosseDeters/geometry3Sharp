@@ -627,6 +627,127 @@ namespace geometry3Sharp.Tests
             Assert.Equal(HalfKind.None, cut.KeptKind);
         }
 
+        static void AssertSameCut(SolidPlaneCut a, SolidPlaneCut b)
+        {
+            Assert.Equal(a.Status, b.Status);
+            Assert.Equal(a.Error, b.Error);
+            Assert.Equal(a.IsExact, b.IsExact);
+            Assert.Equal((a.KeptKind, a.RemovedKind, a.CutGroupID), (b.KeptKind, b.RemovedKind, b.CutGroupID));
+            foreach (var (x, y) in new[] { (a.Kept, b.Kept), (a.Removed, b.Removed) }) {
+                Assert.Equal(x == null, y == null);
+                if (x == null)
+                    continue;
+                Assert.Equal(x.Vertices(), y.Vertices());
+                Assert.Equal(x.Triangles(), y.Triangles());
+            }
+        }
+
+        // more planes than cores (in parallel) and one (serial): each cut is the one of its own object, also where it is refused
+        [Theory]
+        [InlineData(false, true)]
+        [InlineData(false, false)]
+        [InlineData(true, true)]
+        public void CutEach_IsTheSameAsOneByOne(bool one, bool both)
+        {
+            DMesh3 plate = Plate(), before = new DMesh3(plate);
+            var planes = DifficultPlanes(plate, one ? 1 : Math.Max(20, 2 * Environment.ProcessorCount), 8);
+            if (!one)
+                planes[3] = new KeyValuePair<Vector3d, Vector3d>(planes[3].Key, Vector3d.Zero);
+            Vector3d[] origins = planes.Select(p => p.Key).ToArray(), normals = planes.Select(p => p.Value).ToArray();
+            for (int run = 0; run < 2; ++run) {
+                SolidPlaneCut[] cuts = SolidPlaneCut.CutEach(plate, origins, normals, both);
+                Assert.Equal(planes.Count, cuts.Length);
+                for (int i = 0; i < cuts.Length; ++i) {
+                    var single = new SolidPlaneCut(plate, origins[i], normals[i]) { ComputeRemoved = both };
+                    Assert.Equal(!one && i == 3, !single.Compute());
+                    AssertSameCut(single, cuts[i]);
+                }
+                Assert.Equal(both, cuts[0].Removed != null);
+                if (!one)
+                    Assert.True(cuts.Any(c => c.IsExact) && cuts.Any(c => !c.IsExact));
+            }
+            Assert.True(plate.IsSameMesh(before, true));
+        }
+
+        // a list that throws at some indices, as a cut might
+        class Planes : IReadOnlyList<Vector3d>
+        {
+            public int[] Bad = { };
+            public int Count { get; set; }
+            // which planes were asked for, and whether the parallel loops were off then
+            public readonly System.Collections.Concurrent.ConcurrentDictionary<int, bool> Serial = new System.Collections.Concurrent.ConcurrentDictionary<int, bool>();
+            public Vector3d this[int i]
+            {
+                get {
+                    Serial[i] = gParallel.SerialOnThisThread;
+                    return Array.IndexOf(Bad, i) >= 0 ? throw new InvalidOperationException("plane " + i) : new Vector3d(0, 0, 1);
+                }
+            }
+            public IEnumerator<Vector3d> GetEnumerator() => throw new NotSupportedException();
+            System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => throw new NotSupportedException();
+        }
+
+        [Fact]
+        public void CutEach_BadArguments()
+        {
+            DMesh3 box = Box(0, 0, 0, 1, 1, 2);
+            Assert.Throws<ArgumentNullException>(() => SolidPlaneCut.CutEach(box, null, new Vector3d[1]));
+            Assert.Throws<ArgumentNullException>(() => SolidPlaneCut.CutEach(box, new Vector3d[1], null));
+            Assert.Throws<ArgumentException>(() => SolidPlaneCut.CutEach(box, new Vector3d[1], new Vector3d[2]));
+            Assert.Empty(SolidPlaneCut.CutEach(box, new Vector3d[0], new Vector3d[0]));
+            Assert.Equal(CutStatus.InvalidInput, SolidPlaneCut.CutEach(null, new Vector3d[1], new[] { Vector3d.AxisZ })[0].Status);
+            foreach (int count in new[] { 2, 2 * Environment.ProcessorCount + 2 }) {
+                var origins = new Planes { Count = count, Bad = new[] { count - 1, 1 } };
+                var error = Assert.Throws<InvalidOperationException>(() => SolidPlaneCut.CutEach(box, origins, new Planes { Count = count }));
+                Assert.Equal("plane 1", error.Message);
+                Assert.Equal(count, origins.Serial.Count);      // the other planes were cut all the same
+            }
+            Assert.False(gParallel.SerialOnThisThread);
+        }
+
+        // many planes: every cut runs without parallel loops of its own; the caller's setting comes back, whichever it was
+        [Fact]
+        public void CutEach_ManyPlanes_NoParallelLoopInsideTheParallelLoop()
+        {
+            DMesh3 box = Box(0, 0, 0, 1, 1, 2);
+            var origins = new Planes { Count = 2 * Environment.ProcessorCount + 2 };
+            SolidPlaneCut.CutEach(box, origins, new Planes { Count = origins.Count });
+            Assert.Equal(origins.Count, origins.Serial.Count);
+            Assert.True(origins.Serial.Values.All(serial => serial));
+            Assert.False(gParallel.SerialOnThisThread);
+            gParallel.SerialOnThisThread = true;
+            try {
+                SolidPlaneCut.CutEach(box, origins, new Planes { Count = origins.Count });
+                Assert.True(gParallel.SerialOnThisThread);
+            } finally {
+                gParallel.SerialOnThisThread = false;
+            }
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void CutEach_SameInEveryFrame(string frame)
+        {
+            Similarity s = Similarity.ByName(frame);
+            DMesh3 plate = Plate(), moved = Invariance.Transformed(plate, s);
+            var planes = Enumerable.Range(0, 2 * Environment.ProcessorCount).Select(i =>
+                (Origin: new Vector3d(3 + 0.01 * i, 1 + 0.02 * i, 1), Normal: new Vector3d(1, -1 + 0.1 * i, -0.5).Normalized)).ToArray();
+            SolidPlaneCut[] a = SolidPlaneCut.CutEach(plate, planes.Select(p => p.Origin).ToArray(), planes.Select(p => p.Normal).ToArray());
+            SolidPlaneCut[] b = SolidPlaneCut.CutEach(moved, planes.Select(p => s.Apply(p.Origin)).ToArray(), planes.Select(p => s.ApplyDirection(p.Normal)).ToArray());
+            double scale = s.Scale * s.Scale * s.Scale;
+            for (int i = 0; i < a.Length; ++i) {
+                AssertVolumes(Volume(a[i].Kept) * scale, Volume(a[i].Removed) * scale, b[i]);
+                if (!s.IsExact)
+                    continue;
+                Assert.Equal((a[i].IsExact, a[i].KeptKind, a[i].RemovedKind), (b[i].IsExact, b[i].KeptKind, b[i].RemovedKind));
+                foreach (var pair in new[] { (a[i].Kept, b[i].Kept), (a[i].Removed, b[i].Removed) }) {
+                    Assert.Equal(pair.Item1.Triangles(), pair.Item2.Triangles());
+                    foreach (int vid in pair.Item1.VertexIndices())
+                        Assert.Equal(s.Scale * pair.Item1.GetVertex(vid), pair.Item2.GetVertex(vid));
+                }
+            }
+        }
+
         [Fact]
         public void NormalOfAnyLength_GivesTheSameCut()
         {
