@@ -420,6 +420,127 @@ namespace geometry3Sharp.Tests
             Assert.True(m.IsClosed() && m.CheckValidity(eFailMode: FailMode.ReturnOnly));
         }
 
+        // a slab about 2 |d| thick with a wavy top: the inset is a wavy sheet around zero thickness
+        static DMesh3 WavySlab(double h, int nx = 9, int ny = 5)
+        {
+            var m = new DMesh3();
+            Func<int, int, int, int> id = (i, j, k) => k * (nx + 1) * (ny + 1) + j * (nx + 1) + i;
+            for (int k = 0; k < 2; ++k) for (int j = 0; j <= ny; ++j) for (int i = 0; i <= nx; ++i) {
+                double x = 3.0 * i / nx, y = 1.8 * j / ny;
+                m.AppendVertex(new Vector3d(x, y, k == 0 ? 0 : 0.5 + 0.3 * h * Math.Sin(4 * x) * Math.Cos(5 * y)));
+            }
+            Action<int, int, int, int> quad = (a, b, c, e) => { m.AppendTriangle(a, b, c); m.AppendTriangle(a, c, e); };
+            for (int j = 0; j < ny; ++j) for (int i = 0; i < nx; ++i) {
+                quad(id(i, j, 0), id(i, j + 1, 0), id(i + 1, j + 1, 0), id(i + 1, j, 0));
+                quad(id(i, j, 1), id(i + 1, j, 1), id(i + 1, j + 1, 1), id(i, j + 1, 1));
+            }
+            for (int i = 0; i < nx; ++i) { quad(id(i, 0, 0), id(i + 1, 0, 0), id(i + 1, 0, 1), id(i, 0, 1)); quad(id(i + 1, ny, 0), id(i, ny, 0), id(i, ny, 1), id(i + 1, ny, 1)); }
+            for (int j = 0; j < ny; ++j) { quad(id(0, j + 1, 0), id(0, j, 0), id(0, j, 1), id(0, j + 1, 1)); quad(id(nx, j, 0), id(nx, j + 1, 0), id(nx, j + 1, 1), id(nx, j, 1)); }
+            return m;
+        }
+
+        // Where the two sides of a sheet are nearly parallel, the patches at its rim are settled by the corners of the patch. By their radius alone they are split down to
+        // the smallest ones: millions, and 20 minutes on a finer grid. What the cover finds is right: points of the sheet are within the bound
+        [Fact]
+        public void AWavySheetOfNoThickness_NeedsFewPatches()
+        {
+            const double h = 0.0625;
+            DMesh3 m = WavySlab(h);
+            var tree = new DMeshAABBTree3(m, true);
+            // the points of the sheet over the flat lower side with a part of depth behind
+            var r = new Random(3);
+            var sheet = new List<Vector3d>();
+            for (int i = 0; i < 100000; ++i) {
+                var y = new Vector3d(3 * r.NextDouble(), 1.8 * r.NextDouble(), 0.25);
+                if (Math.Sqrt(tree_distance2(tree, y)) >= 0.25 * (1 - 1e-9) && Math.Sqrt(tree_distance2(tree, y + 0.02 * h * Vector3d.AxisZ)) >= 0.25 + 0.01 * h) sheet.Add(y);
+            }
+            Assert.True(sheet.Count > 5000, $"{sheet.Count} points");
+            // (results that hold next to nothing, in several places: the farthest point of the sheet is at another part of its rim for each)
+            for (int k = 0; k < 6; ++k) {
+                double x0 = 0.4 + 0.42 * k, y0 = 0.3 + 0.37 * (k % 4);
+                DMesh3 far = Box(x0, y0, 0.24, x0 + 0.1, y0 + 0.1, 0.26);
+                MeshOffset.Cover c = MeshOffset.cover_offset(m, tree, far, -0.25, h, 0.12 * h, true, () => false);
+                Assert.True(c.Missing.Count > 100, $"{c.Missing.Count} missing");
+                Assert.True(c.Patches < 300000, $"{c.Patches} patches");
+                var farTree = new DMeshAABBTree3(far, true);
+                double away = sheet.Max(y => Math.Sqrt(tree_distance2(farTree, y)));
+                Assert.True(away <= c.Bound, $"{k}: {away / h} cells, bound {c.Bound / h}");
+            }
+        }
+
+        // a patch (flat, an arc swept along an edge, a cap at a vertex) is near a triangle only if all of its points are
+        [Theory]
+        [InlineData(0)] [InlineData(1)] [InlineData(2)]
+        public void APatch_IsNear_OnlyWithAllOfItsPoints(int kind)
+        {
+            var r = new Random(11 + kind);
+            Func<Vector3d> any = () => new Vector3d(r.NextDouble() - 0.5, r.NextDouble() - 0.5, r.NextDouble() - 0.5);
+            const double ad = 0.4;
+            int near = 0, far = 0;
+            for (int n = 0; n < 12000; ++n) {
+                var m = new DMesh3();
+                m.AppendTriangle(m.AppendVertex(any()), m.AppendVertex(any()), m.AppendVertex(any()));
+                Vector3d c = any(), e = any().Normalized, f = e.Cross(any()).Normalized, g = e.Cross(f);
+                double angle = 0.2 + r.NextDouble(), len = 0.3 * r.NextDouble(), bulge = 0;
+                var under = new Vector3d[4]; var dir = new Vector3d[4];
+                Func<double, double, Vector3d> at;      // (two parameters in 0 .. 1)
+                if (kind == 0) {
+                    for (int i = 0; i < 4; ++i) { under[i] = c + ((i & 1) * len) * e + ((i >> 1) * 0.3) * f; dir[i] = g; }
+                    at = (s, t) => c + (s * len) * e + (t * 0.3) * f + ad * g;
+                } else if (kind == 1) {
+                    for (int i = 0; i < 4; ++i) { under[i] = c + ((i & 1) * len) * e; dir[i] = i < 2 ? f : Math.Cos(angle) * f + Math.Sin(angle) * g; }
+                    at = (s, t) => c + (s * len) * e + ad * (Math.Cos(t * angle) * f + Math.Sin(t * angle) * g);
+                    bulge = MeshOffset.arc_bulge(ad, angle);
+                } else {
+                    dir[0] = (e + 0.4 * any()).Normalized; dir[1] = (e + 0.4 * any()).Normalized; dir[2] = dir[3] = (e + 0.4 * any()).Normalized;
+                    for (int i = 0; i < 4; ++i) under[i] = c;
+                    Vector3d mid = (dir[0] + dir[1] + dir[2]).Normalized;
+                    bulge = MeshOffset.cap_bulge(ad, dir.Max(q => q.Distance(mid)));
+                    at = (s, t) => { if (s + t > 1) { s = 1 - s; t = 1 - t; } return c + ad * (s * dir[0] + t * dir[1] + (1 - s - t) * dir[2]).Normalized; };
+                }
+                if ((n & 1) == 1) {
+                    // (a large face behind, across the middle direction: all of the bulge counts)
+                    Vector3d up = kind == 2 ? (dir[0] + dir[1] + dir[2]).Normalized : (dir[0] + dir[3]).Normalized, u, v;
+                    Vector3d.MakePerpVectors(ref up, out u, out v);
+                    m.SetVertex(0, c - 0.1 * up + 5 * u); m.SetVertex(1, c - 0.1 * up - 3 * u + 4 * v); m.SetVertex(2, c - 0.1 * up - 3 * u - 4 * v);
+                }
+                double largest = 0;
+                for (int i = 0; i <= 6; ++i) for (int k = 0; k <= 6; ++k)
+                    largest = Math.Max(largest, Math.Sqrt(MeshQueries.TriDistanceSqr(m, 0, at(i / 6.0, k / 6.0))));
+                double dist = largest * (0.98 + 0.04 * r.NextDouble());
+                bool said = MeshOffset.hull_near(m, 0, under, dir, ad, bulge, dist);
+                Assert.True(!said || largest < dist, $"case {n}: {largest} over {dist}");
+                Assert.True(said || largest > (dist - 2 * bulge) * (1 - 1e-12), $"case {n}: near, but not found");
+                if (said) ++near; else ++far;
+            }
+            Assert.True(near > 300 && far > 300, $"{near} near, {far} not");
+        }
+        static double tree_distance2(DMeshAABBTree3 tree, Vector3d y) { double sq; tree.FindNearestTriangle(y, out sq); return sq; }
+
+        // The tip of a needle just above a plate: the offset has a small cap there, over the vertex only. The corners of the first patch over the tip are all nearer to the
+        // plate than |d|, the middle is not: a patch bulges out of the hull of its corners
+        [Fact]
+        public void TheCapOverANeedle_IsMissing_WhereTheCornersOfItsPatchAreNot()
+        {
+            const double d = 0.25, h = 0.125, up = 0.1 * h;
+            var cone = new DMesh3();
+            int tip = cone.AppendVertex(new Vector3d(0.03, 0.02, up));
+            int a = cone.AppendVertex(new Vector3d(0.028, 0.019, -0.1)), b = cone.AppendVertex(new Vector3d(0.032, 0.019, -0.1)), e = cone.AppendVertex(new Vector3d(0.03, 0.023, -0.1));
+            cone.AppendTriangle(tip, a, b); cone.AppendTriangle(tip, b, e); cone.AppendTriangle(tip, e, a); cone.AppendTriangle(a, e, b);
+            DMesh3 plate = Box(-1, -1, -0.5, 1, 1, 0);
+            var u = new ExactMeshBoolean(plate, cone, ExactMeshBoolean.Operations.Union);
+            Assert.True(u.Compute());
+            var of = new MeshOffset(plate, d) { CellSize = h };
+            Assert.True(of.Compute());
+            for (double turn = 0; turn < 180; turn += 4) {
+                DMesh3 m = Rotated(new DMesh3(u.Result), turn), without = Rotated(new DMesh3(of.Result), turn);
+                Vector3d top = Rotated(new DMesh3(cone), turn).GetVertex(tip);
+                MeshOffset.Cover c = MeshOffset.cover_offset(m, new DMeshAABBTree3(m, true), without, d, h, 0.05 * h, false, () => false,
+                    y => y.Distance(top) < d + h);
+                Assert.True(c.Missing.Count > 0 && c.Bound >= up * 0.999, $"{turn}: {c.Missing.Count} missing, bound {c.Bound / h} cells");
+            }
+        }
+
         static DMesh3 Cylinder(int slices) => new CappedCylinderGenerator { BaseRadius = 1, TopRadius = 1, Height = 1, Slices = slices, NoSharedVertices = false }.Generate().MakeDMesh();
         static DMesh3 LBlock()
         {
