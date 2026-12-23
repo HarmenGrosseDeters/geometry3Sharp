@@ -58,12 +58,13 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 m = TiltedCube();
             // 0.07 d: a half cell leaves 3 triangles (bound 0.074 d), the quarter cell around them is tried (kept: a lower bound), 0.08 d: the quarter cell round certifies
-            MeshOffset one = Run(m, D, true, true, 0.09), two = Run(m, D, true, true, 0.08);
+            MeshOffset one = Run(m, D, true, true, 0.09), two = Run(m, D, true, true, 0.08);     // (0.08 d: a corner of the offset is 0.089 d from the result, which is RefineMissingSurface's part)
             Assert.Equal(1, one.RefineRounds);
             Assert.True(one.BandCertified);
             Assert.Equal(MeshOffset.Status.Success, two.ResultStatus);
             Assert.True(two.RefineRounds >= 1);
-            Assert.True(two.BandCertified);
+            Assert.True(two.UncertifiedTriangles == 0 && two.BandDeviation <= 0.08 * Math.Abs(D));
+            Assert.True(two.MissingPoints > 0 && !two.BandCertified);
             MeshOffset tight = Run(m, D, true, true, 0.07);
             Assert.Equal(3, tight.RefineRounds);                    // every round kept: a lower bound each time
             MeshOffset plain = Run(m, D, false, true, 0.07);

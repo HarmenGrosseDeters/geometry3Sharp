@@ -104,6 +104,17 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void ACancelDuringTheAttempts_LeavesTheFirstResult()
+        {
+            DMesh3 m = BlockWithSheet();
+            var off = Run(m, false);
+            var on = Run(m, true, r => r.CancelF = () => r.PhaseMilliseconds.ContainsKey("lost_surface"));
+            Assert.Equal(MeshRobustRepair.LostSurfaceAttempts.None, on.LostSurfaceAttempt);
+            Assert.Equal(off.ResultLosses, on.ResultLosses);
+            Assert.Equal(Bits(off.Mesh), Bits(on.Mesh));
+        }
+
+        [Fact]
         public void AStoredHollow_IsNotFilled()
         {
             DMesh3 m = BlockWithSheetAndHollowCube();

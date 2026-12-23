@@ -78,7 +78,8 @@ namespace gs
                     return false;
                 if (c == null || not_clean_reason(c.Mesh, CheckSelfIntersections) != "")
                     continue;
-                if (c.mark_lost_surface(given, c.Mesh) == false)
+                c.mark_lost_surface(given, c.Mesh);
+                if (CancelF())
                     return false;
                 ShapeLoss loss;
                 // (the surface first: the other measures only where it can be taken)

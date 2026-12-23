@@ -90,7 +90,7 @@ namespace geometry3Sharp.Tests
             Stray(m, loop, mean);
             loop = new MeshBoundaryLoops(m).Loops.OrderByDescending(l => l.VertexCount).First();
             var before = new DMesh3(m);
-            var fill = new SmoothedHoleFill(m, loop) { TargetEdgeLength = f * mean };
+            var fill = new SmoothedHoleFill(m, loop) { KeepSurroundings = false, TargetEdgeLength = f * mean };
             Assert.False(fill.Apply());
             Assert.False(fill.RestoreIncomplete);
             Assert.Empty(fill.FillTriangles);
@@ -132,11 +132,11 @@ namespace geometry3Sharp.Tests
             var loops = new MeshBoundaryLoops(m, true);
             Assert.Equal(2, loops.Count);
 
-            var f0 = new SmoothedHoleFill(m, loops[0]) { ConstrainToHoleInterior = false, TargetEdgeLength = 0.5, VolumeGuard = 0 };
+            var f0 = new SmoothedHoleFill(m, loops[0]) { KeepSurroundings = false, ConstrainToHoleInterior = false, TargetEdgeLength = 0.5, VolumeGuard = 0 };
             Assert.True(f0.Apply());
             var snapshotBeforeSecond = new DMesh3(m);
 
-            var f1 = new SmoothedHoleFill(m, loops[1]) { ConstrainToHoleInterior = false, TargetEdgeLength = 0.5 };
+            var f1 = new SmoothedHoleFill(m, loops[1]) { KeepSurroundings = false, ConstrainToHoleInterior = false, TargetEdgeLength = 0.5 };
             Assert.False(f1.Apply());
             Assert.False(f1.RestoreIncomplete);
             Assert.Empty(f1.FillTriangles);
@@ -170,7 +170,7 @@ namespace geometry3Sharp.Tests
             int failedCount = 0;
             foreach (EdgeLoop loop in loops) {
                 var before = new DMesh3(m);
-                var fill = new SmoothedHoleFill(m, loop) { ConstrainToHoleInterior = false, TargetEdgeLength = 0.25, VolumeGuard = 0 };   // the failing path of the unconstrained fill (the guard changes which fills fail)
+                var fill = new SmoothedHoleFill(m, loop) { KeepSurroundings = false, ConstrainToHoleInterior = false, TargetEdgeLength = 0.25, VolumeGuard = 0 };   // the failing path of the unconstrained fill (the guard changes which fills fail)
                 bool ok = fill.Apply();
                 Assert.NotNull(fill.FillTriangles);
                 Assert.NotNull(fill.FillVertices);
@@ -198,7 +198,7 @@ namespace geometry3Sharp.Tests
             loop = new MeshBoundaryLoops(m, true).Loops.OrderByDescending(l => l.VertexCount).First();
             var before = new DMesh3(m);
 
-            var fill = new SmoothedHoleFill(m, loop) {
+            var fill = new SmoothedHoleFill(m, loop) { KeepSurroundings = false,
                 ConstrainToHoleInterior = false,
                 TargetEdgeLength = 0.2,
                 OffsetDistance = 0.2,
@@ -234,7 +234,7 @@ namespace geometry3Sharp.Tests
             Assert.True(new SimpleHoleFiller(m, loop).Fill());
             var before = new DMesh3(m);
 
-            var fill = new SmoothedHoleFill(m, loop) { ConstrainToHoleInterior = false, TargetEdgeLength = 0.2 };
+            var fill = new SmoothedHoleFill(m, loop) { KeepSurroundings = false, ConstrainToHoleInterior = false, TargetEdgeLength = 0.2 };
             Assert.False(fill.Apply());
             Assert.False(fill.RestoreIncomplete);
             Assert.Empty(fill.FillTriangles);
@@ -243,7 +243,7 @@ namespace geometry3Sharp.Tests
 
             // Loop with fewer than 3 vertices (< 3 causes SimpleHoleFiller.Fill() to return false).
             var shortLoop = new EdgeLoop(m, new[] { loop.Vertices[0], loop.Vertices[1] }, new[] { loop.Edges[0] }, false);
-            var fillShort = new SmoothedHoleFill(m, shortLoop) { ConstrainToHoleInterior = false, TargetEdgeLength = 0.2 };
+            var fillShort = new SmoothedHoleFill(m, shortLoop) { KeepSurroundings = false, ConstrainToHoleInterior = false, TargetEdgeLength = 0.2 };
             Assert.False(fillShort.Apply());
             Assert.Empty(fillShort.FillTriangles);
             Assert.Empty(fillShort.FillVertices);
@@ -262,7 +262,7 @@ namespace geometry3Sharp.Tests
             var loops = new MeshBoundaryLoops(m, true);
             Assert.Equal(2, loops.Count);
 
-            var fill = new SmoothedHoleFill(m, loops[0]) { ConstrainToHoleInterior = false, TargetEdgeLength = 0.2 };
+            var fill = new SmoothedHoleFill(m, loops[0]) { KeepSurroundings = false, ConstrainToHoleInterior = false, TargetEdgeLength = 0.2 };
             Assert.True(fill.Apply());
             int[] firstFillTris = fill.FillTriangles.ToArray();
             Assert.NotEmpty(firstFillTris);
@@ -322,7 +322,7 @@ namespace geometry3Sharp.Tests
             Assert.Equal(tsCompact, compacted.ShapeTimestamp);
             Assert.Equal("", Invariance.Difference(beforeCompact, compacted));
 
-            var fillUnconstrainedCompact = new SmoothedHoleFill(compacted, staleOnCompacted) { ConstrainToHoleInterior = false, TargetEdgeLength = 0.2 };
+            var fillUnconstrainedCompact = new SmoothedHoleFill(compacted, staleOnCompacted) { KeepSurroundings = false, ConstrainToHoleInterior = false, TargetEdgeLength = 0.2 };
             Assert.False(fillUnconstrainedCompact.Apply());
             Assert.False(fillUnconstrainedCompact.RestoreIncomplete);
             Assert.Empty(fillUnconstrainedCompact.FillTriangles);
@@ -403,7 +403,7 @@ namespace geometry3Sharp.Tests
             double baseLen = 0.2;
 
             DMesh3 refMesh = new DMesh3(baseMesh);
-            var refFill = new SmoothedHoleFill(refMesh, new MeshBoundaryLoops(refMesh, true)[0]) {
+            var refFill = new SmoothedHoleFill(refMesh, new MeshBoundaryLoops(refMesh, true)[0]) { KeepSurroundings = false,
                 ConstrainToHoleInterior = false,
                 TargetEdgeLength = baseLen
             };
@@ -412,7 +412,7 @@ namespace geometry3Sharp.Tests
 
             DMesh3 m = Invariance.Transformed(baseMesh, s);
             EdgeLoop loop = new MeshBoundaryLoops(m, true)[0];
-            var fill = new SmoothedHoleFill(m, loop) {
+            var fill = new SmoothedHoleFill(m, loop) { KeepSurroundings = false,
                 ConstrainToHoleInterior = false,
                 TargetEdgeLength = s.ApplyLength(baseLen)
             };
