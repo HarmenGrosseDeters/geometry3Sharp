@@ -158,6 +158,20 @@ namespace geometry3Sharp.Tests
             Assert.Null(fit.Alternative);
         }
 
+        // the second run ends on another shape, but one that fits much worse than the result: no second answer
+        [Theory]
+        [InlineData(4259)]
+        [InlineData(5326)]
+        public void MuchWorseSecondShape_IsNotMarked(int seed)
+        {
+            Scene s = Make(seed);
+            var fit = Fit(s, seed);
+            Assert.True(fit.Compute());
+            Assert.True(OnShape(s, fit) > 0.9 * s.Surface);
+            Assert.False(fit.Ambiguous);
+            Assert.Null(fit.Alternative);
+        }
+
         // two cylinders in one cloud: both are real shapes, one is the result and the other the alternative
         [Fact]
         public void TwoShapesInOneCloud_AreBothReturned()
