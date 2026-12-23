@@ -152,6 +152,7 @@ namespace geometry3Sharp.Tests
             var f = Run(box, RotatedGrid(nx, ny, nz, 0.9 / Math.Max(nz, 3), a, b), 0);
             CheckPieces(box, f);
             CheckNearestSeed(f);
+            Assert.False(f.EdgesStopped);
         }
 
         [Theory]
@@ -433,8 +434,12 @@ namespace geometry3Sharp.Tests
             DMesh3 box = Box(Vector3d.Zero, 0.5);
             var f = Run(box, seeds);
             CheckPieces(box, f, 1e-5, 1e-5);
+            // without this the speed-up could be lost unseen: the split of the seeds as given also succeeds, only slowly
+            Assert.True(f.EdgesStopped);
             Assert.True(f.SeedsMoved);
             Assert.Equal(12, f.Pieces.Count);
+            // ordinary seeds are split as given, also on the same instance
+            Assert.False(Run(box, SolidFracture.RandomSeeds(box, 200, 1)).EdgesStopped);
         }
 
         // Nightly: the check is the run, about 80 s of rounding on the slivers (#3586). On this circle both moved attempts

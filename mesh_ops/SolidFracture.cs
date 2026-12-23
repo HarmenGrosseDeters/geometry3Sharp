@@ -206,7 +206,7 @@ namespace g3
         public bool Compute()
         {
             SeedsMoved = false;
-            edgesStopped = false;
+            EdgesStopped = false;
             for (int attempt = 0; ; ++attempt) {
                 if (compute(attempt, attempt == 0))
                     return true;
@@ -216,14 +216,15 @@ namespace g3
                     break;
                 SeedsMoved = true;
             }
-            if (!edgesStopped)
+            if (!EdgesStopped)
                 return false;
             // no moved seeds worked: split the given seeds after all, however long rounding takes
             SeedsMoved = false;
             return compute(0, false);
         }
 
-        bool edgesStopped;   // the first attempt was given up before the split
+        /// <summary>The first attempt of the last Compute() was given up before the split (cell edges on each other).</summary>
+        internal bool EdgesStopped { get; private set; }
 
         bool compute(int attempt, bool checkEdges)
         {
@@ -522,7 +523,7 @@ namespace g3
             }
 
             if (checkEdges && a_vertex_on_an_edge(points, segments, solidBox)) {
-                edgesStopped = true;
+                EdgesStopped = true;
                 return fail(SolidFractureStatus.PartitionFailed, "cell edges lie on each other");
             }
 
