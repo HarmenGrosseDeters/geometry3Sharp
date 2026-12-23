@@ -90,7 +90,7 @@ namespace geometry3Sharp.Tests
                     }
                 }
             }
-            Assert.True(ok >= 1000 && refused >= 1, $"ok {ok}, refused {refused}");      // (1047 and 3; 827 and 223 before #3492)
+            Assert.True(ok == 1050 && refused == 0, $"ok {ok}, refused {refused}");      // (1047 and 3 before #3346, 827 and 223 before #3492)
         }
 
         // a run stopped by MaxWindows keeps only values it would answer with

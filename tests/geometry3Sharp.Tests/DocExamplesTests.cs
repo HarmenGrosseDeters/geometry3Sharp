@@ -377,6 +377,25 @@ namespace geometry3Sharp.Tests
             Assert.Equal(0.0, MeshRepairExample.LostAreaShare(Sphere(1, Vector3d.Zero), out lost, out maxDistance));
         }
 
+        static DMesh3 Repaired(DMesh3 input)
+        {
+            var repair = new MeshRobustRepair(new DMesh3(input));
+            Assert.True(repair.Apply());
+            return repair.Mesh;
+        }
+
+        [Fact]
+        public void MeshRepairExample_RepairKeepingWalls_LeavesARightResultAlone()
+        {
+            bool triedAgain, stillLost;
+            DMesh3 input = Sphere(1, Vector3d.Zero);
+            DMesh3 result = MeshRepairExample.RepairKeepingWalls(input, out triedAgain, out stillLost);
+            Assert.NotNull(result);
+            Assert.False(triedAgain);
+            Assert.False(stillLost);
+            Assert.Equal("", Invariance.Difference(Repaired(input), result));
+        }
+
         [Fact]
         public void MeshRepairExample_RepairAndCheckWalls_MarksAnOpenSheetThatIsLost()
         {
@@ -1121,6 +1140,15 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void TetSurfaceToleranceExample_FillsTheBallWithinTheTolerance()
+        {
+            TetMesh3 tets = TetSurfaceToleranceExample.Run(out bool usedFallback);
+            Assert.NotNull(tets); Assert.False(usedFallback);
+            Assert.Null(TetMeshQuality.NotValidReason(tets));
+            Assert.InRange(tets.Tets.Count, 1, 5000);
+        }
+
+        [Fact]
         public void VolumetricUntanglerExample_UntanglesTangledTetGrid()
         {
             VolumetricUntangleResult res = VolumetricUntanglerExample.Run();
@@ -1595,6 +1623,20 @@ namespace geometry3Sharp.Tests
             Assert.Single(pipe.Report.RepairedInputs);
             Assert.Equal("MeshMiteredOffset", pipe.Report.RepairedInputs[0].Method);
             Assert.Equal(4.3225, Volume(pipe.Result), 4);
+        }
+
+        [Fact]
+        public void SolidFractureExample_BreaksABoxIntoCleanPieces()
+        {
+            SolidFracture f = SolidFractureExample.BreakABox();
+            Assert.True(f.Status == SolidFractureStatus.Success, f.Error);
+            Assert.True(f.Pieces.Count > 10);
+            double sum = 0;
+            foreach (SolidFracture.Piece p in f.Pieces) {
+                Assert.True(p.Mesh.IsClosed());
+                sum += p.Volume;
+            }
+            Assert.InRange(sum, 16 - 1e-9, 16 + 1e-9);
         }
 
         [Fact]

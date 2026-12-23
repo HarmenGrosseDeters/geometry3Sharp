@@ -158,11 +158,11 @@ namespace g3 {
         /// vertices had before, by vertex id (a volume within 1e-9 area^1.5 of zero counts as neither, so a component flattened to
         /// zero volume is rolled back too). This happens when the target edge length
         /// is far above the wall thickness (the walls are folded through each other), with or without
-        /// MinTriangleQuality. The mesh and the constraints are restored to their state before the pass and
-        /// InvertingPassesRejected is incremented; the next pass starts from there again (and is usually rolled back
+        /// MinTriangleQuality. The mesh and the constraints are restored to their state before the pass. If the mesh has other parts, the pass is
+        /// then repeated with the components that turned kept as they are, also in the next passes (InvertingPartsHeld), so one small part does
+        /// not stop the remeshing of the others. Else InvertingPassesRejected is incremented; the next pass starts from there again (and is usually rolled back
         /// too, so the result stays at the last pass that kept the orientation). Costs a copy of the mesh and the
-        /// constraints per pass if the mesh has a closed component. The rollback is for the whole mesh: one small part
-        /// that keeps inverting (eg a coarse cone among finer parts) stops the remeshing of all other parts too. In
+        /// constraints per pass if the mesh has a closed component. In
         /// RemesherPro.FastestRemesh a rolled-back last iteration leaves the state after an iteration without
         /// projection. Not guarded: the other passes (FullSmoothPass, FullProjectionPass,
         /// RemesherPro.FastSplitIteration, TrackedFaceProjectionPass) and a cancelled pass. The ids of the vertices that a
@@ -173,7 +173,7 @@ namespace g3 {
         public bool RejectInvertingPasses = true;
 
         /// <summary>
-        /// status: the number of passes rolled back by RejectInvertingPasses so far. With GuardedRemesh also those undone because a self-intersection was
+        /// status: the number of passes rolled back by RejectInvertingPasses so far and not repeated without the parts that turned (InvertingPartsHeld). With GuardedRemesh also those undone because a self-intersection was
         /// left or a part had passed through another one
         /// </summary>
         public int InvertingPassesRejected = 0;
