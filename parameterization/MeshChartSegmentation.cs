@@ -70,10 +70,13 @@ namespace g3
 
         /// <summary>
         /// segments the triangles tris (any subset of the mesh) into at most maxCharts connected charts, with at
-        /// least minCharts (if there are that many triangles per connected part); returns the chart count
+        /// least minCharts (if there are that many triangles per connected part); returns the chart count.
+        /// Each added chart costs one pass over the region, so K charts take time in K times its size. From
+        /// batchFrom charts on, a pass adds up to K / 64 charts, each at the worst triangle of one of the worst
+        /// charts; below it (and by default) one.
         /// </summary>
         internal static int Segment(DMesh3 mesh, IList<int> tris, double maxNormalAngleDeg, int maxCharts, double compactness,
-            int lloydIterations, int minCharts, out int[] labels, out double maxAngleDeg)
+            int lloydIterations, int minCharts, out int[] labels, out double maxAngleDeg, int batchFrom = int.MaxValue)
         {
             int n = tris.Count;
             var local = new Dictionary<int, int>();
@@ -191,10 +194,45 @@ namespace g3
                             if (dist > far && !seeds.Contains(t)) { far = dist; worst = t; }
                         }
                 }
+                int batch = worstAngle >= 1e-3 && seeds.Count >= batchFrom ? Math.Min(seeds.Count / 64, maxCharts - seeds.Count) : 1;
+                List<int> more = batch > 1 ? worstPerChart(seeds, pN, nrm, cen, area, sliverArea, labels, maxNormalAngleDeg, labels[worst], batch - 1) : null;
                 seeds.Add(worst);
                 pN.Add(nrm[worst]); pC.Add(cen[worst]);
+                if (more != null)
+                    foreach (int t in more) {
+                        seeds.Add(t);
+                        pN.Add(nrm[t]); pC.Add(cen[t]);
+                    }
             }
             return seeds.Count;
+        }
+
+        // the worst triangle (largest deviation over maxAngleDeg, ties: farthest from the seed) of each chart but skip,
+        // slivers and seeds left out; of these the worst `count`
+        static List<int> worstPerChart(List<int> seeds, List<Vector3d> pN, Vector3d[] nrm, Vector3d[] cen, double[] area,
+            double sliverArea, int[] labels, double maxAngleDeg, int skip, int count)
+        {
+            var angle = new double[seeds.Count];
+            var dist = new double[seeds.Count];
+            var tri = new int[seeds.Count];
+            for (int k = 0; k < tri.Length; ++k) tri[k] = -1;
+            for (int t = 0; t < labels.Length; ++t) {
+                int k = labels[t];
+                if (k == skip || area[t] < sliverArea || nrm[t].LengthSquared == 0) continue;
+                double ang = Vector3d.AngleD(nrm[t], pN[k]);
+                if (!(ang > maxAngleDeg) || t == seeds[k]) continue;
+                double d = (cen[t] - cen[seeds[k]]).LengthSquared;
+                if (tri[k] < 0 || ang > angle[k] + 1e-9 || (Math.Abs(ang - angle[k]) <= 1e-9 && d > dist[k])) {
+                    tri[k] = t; angle[k] = ang; dist[k] = d;
+                }
+            }
+            var order = new List<int>();
+            for (int k = 0; k < tri.Length; ++k)
+                if (tri[k] >= 0) order.Add(k);
+            order.Sort((a, b) => angle[a] != angle[b] ? angle[b].CompareTo(angle[a]) : a.CompareTo(b));
+            var result = new List<int>();
+            for (int i = 0; i < order.Count && i < count; ++i) result.Add(tri[order[i]]);
+            return result;
         }
 
         // flood from the seeds in order of cost; each triangle joins the chart that reaches it first

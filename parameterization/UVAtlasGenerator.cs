@@ -34,12 +34,13 @@ namespace g3
     /// - Auto: Cones if that is overlap-free and within the distortion limits, otherwise Charts.
     /// A chart that overlaps itself, has inverted triangles or exceeds MaxAreaDistortion or
     /// MaxConformalDistortion is split in two (MeshChartSegmentation.SplitInTwo) and both parts are flattened
-    /// again, while there are fewer than MaxCharts charts. The segmentation takes at most half of the
-    /// component's chart budget, so that the rest is left for these splits, and the splits go to the worst
-    /// charts first (surface area times the excess over the limits). If that cuts the segmentation short and
-    /// charts still exceed the limits, the component is also done with a segmentation of the whole budget, and
-    /// the result with less surface over the limits is kept. A chart that still overlaps then gets the
-    /// flip-free SLIM map (from the Tutte embedding), or the Tutte embedding itself, so the atlas is overlap-free.
+    /// again, while there are fewer than MaxCharts charts. If the limit stops these splits with charts still over
+    /// the distortion limits, the component is done a second time: the segmentation takes only half of the budget,
+    /// and the rest goes to splitting the worst charts first (surface area times the excess over the limits); this
+    /// result is kept unless it has more surface over the limits. A component of at least 10000 triangles with more
+    /// than a fifth of its edges sharper than MaxNormalAngle (noise) would need a chart for every few triangles: it
+    /// gets at most 128 charts and one pass. A chart that still overlaps then gets the flip-free SLIM map (from the
+    /// Tutte embedding), or the Tutte embedding itself, so the atlas is overlap-free.
     ///
     /// The result is a new mesh, AtlasMesh, with the input's triangles on vertices split along the seams
     /// (AtlasToInputVertex / AtlasToInputTriangle map back) and vertex UVs in [0,1]^2. The final checks
@@ -64,7 +65,7 @@ namespace g3
         /// <summary>
         /// chart budget; every component gets at least one chart, so meshes with more components get more. It is a
         /// limit, not a target: charts are only added where the normals or the distortion limits ask for them. More
-        /// charts mean longer seams and less coverage
+        /// charts mean longer seams and less coverage. A large noisy component gets at most 128 (see the class remarks)
         /// </summary>
         public int MaxCharts = 1024;
         /// <summary> seams prefer sharp edges (MeshDiscCut.FeatureWeight) </summary>
@@ -289,19 +290,26 @@ namespace g3
             public string Path;
         }
 
-        // the charts of a component: with half of the budget for the segmentation and the rest for splits, worst chart
-        // first. A mesh whose normals ask for more would otherwise leave no chart for splitting the ones that exceed the
-        // distortion limits. Where the half cut the segmentation short and charts are still over the limits, the
-        // segmentation of the whole budget (splits breadth first) can be better: then it is kept
+        // up to this many charts the segmentation adds one per pass, above it several (the former default MaxCharts, so
+        // that a segmentation which fitted it is unchanged); also the limit of a rough component
+        const int SingleSeedCharts = 128;
+        const int RoughTriangles = 10000;
+        const double RoughEdgeShare = 0.2;
+
+        // the charts of a component: segmentation, each chart flattened and split while it is over the limits. Where the
+        // chart limit stops the splits, a second pass leaves half of the budget to them; the first pass stays unless
+        // the second has no more surface over the limits, so a result without charts over the limits never changes
         bool flattenCharts(List<int> comp, int budget)
         {
-            int first = budget - budget / 2;
-            List<Leaf> leaves = splitCharts(comp, budget, first, true, out bool cutShort);
+            bool rough = isRough(comp);
+            if (rough)
+                budget = Math.Min(budget, SingleSeedCharts);
+            List<Leaf> leaves = splitCharts(comp, budget, budget, false);
             double over = areaOverLimits(leaves);
-            if (over > 0 && cutShort) {
-                List<Leaf> whole = splitCharts(comp, budget, budget, false, out _);
-                if (areaOverLimits(whole) < over)
-                    leaves = whole;
+            if (!rough && over > 0 && leaves.Count >= budget && budget > 1) {
+                List<Leaf> half = splitCharts(comp, budget, budget - budget / 2, true);
+                if (areaOverLimits(half) <= over)
+                    leaves = half;
             }
 
             // by number of splits, then by place in the tree: the order does not depend on which chart was split first
@@ -315,6 +323,26 @@ namespace g3
                 charts.Add(c);
             }
             return true;
+        }
+
+        // large, and many of its interior edges turn the normal by more than a chart may span
+        bool isRough(List<int> comp)
+        {
+            if (comp.Count < RoughTriangles)
+                return false;
+            double minDot = Math.Cos(MaxNormalAngle * MathUtil.Deg2Rad);
+            var inComp = new HashSet<int>(comp);
+            int edges = 0, sharp = 0;
+            foreach (int t in comp) {
+                Index3i nb = work.GetTriNeighbourTris(t);
+                Vector3d n = work.GetTriNormal(t);
+                for (int j = 0; j < 3; ++j)
+                    if (nb[j] > t && inComp.Contains(nb[j])) {
+                        edges++;
+                        if (n.Dot(work.GetTriNormal(nb[j])) < minDot) sharp++;
+                    }
+            }
+            return sharp > RoughEdgeShare * edges;
         }
 
         static int compareInTree(string x, string y)
@@ -332,13 +360,12 @@ namespace g3
         }
 
         // segmentation into at most firstCharts charts, each flattened; then charts over the limits split while there are
-        // fewer than budget. cutShort: the segmentation stopped at firstCharts, below budget
-        List<Leaf> splitCharts(List<int> comp, int budget, int firstCharts, bool worstFirst, out bool cutShort)
+        // fewer than budget, the worst first or breadth first
+        List<Leaf> splitCharts(List<int> comp, int budget, int firstCharts, bool worstFirst)
         {
             int[] labels;
             double maxAngle;
-            int n = MeshChartSegmentation.Segment(work, comp, MaxNormalAngle, firstCharts, 0.1, 4, 1, out labels, out maxAngle);
-            cutShort = firstCharts < budget && n >= firstCharts;
+            int n = MeshChartSegmentation.Segment(work, comp, MaxNormalAngle, firstCharts, 0.1, 4, 1, out labels, out maxAngle, SingleSeedCharts);
             var regions = new List<int>[n];
             for (int k = 0; k < n; ++k) regions[k] = new List<int>();
             for (int i = 0; i < comp.Count; ++i) regions[labels[i]].Add(comp[i]);
