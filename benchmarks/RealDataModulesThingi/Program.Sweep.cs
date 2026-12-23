@@ -335,13 +335,13 @@ static partial class Program
         }
     }
 
-    // module sweep_planes: the opt-in nets of the axis-parallel planes (internal, set by reflection), on the same models and paths as module sweep
+    // module sweep_planes: the nets of the axis-parallel planes (the default of the library), module sweep: the same models and paths without them, whatever
+    // the default is (internal, set by reflection)
     static void SweepArm(ExactMeshSweptVolume op)
     {
-        if (sweepPlanes == false) return;
         var field = typeof(ExactMeshSweptVolume).GetField("MergePlanes", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
-        if (field == null) throw new InvalidOperationException("this library has no MergePlanes");
-        field.SetValue(op, true);
+        if (field == null && sweepPlanes) throw new InvalidOperationException("this library has no MergePlanes");
+        field?.SetValue(op, sweepPlanes);
     }
     static bool sweepPlanes = false;
 
