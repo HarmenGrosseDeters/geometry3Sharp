@@ -529,8 +529,14 @@ namespace gs
                 parts.Add("input " + r.Index + " by " + r.RepairPath + ", " + r.TrianglesBefore + " -> " + r.TrianglesAfter + " triangles, volume "
                     + r.VolumeBefore.ToString("G6", CultureInfo.InvariantCulture) + " -> " + r.VolumeAfter.ToString("G6", CultureInfo.InvariantCulture) + ", volume IoU " + r.VolumeIoU.ToString("G4", CultureInfo.InvariantCulture)
                     + (r.ClosedSurface ? ", an open tool that may be a cutting surface, closed into a solid" : "")
-                    + (r.HollowSpacesPutBack ? ", hollow spaces put back" : "") + (r.UnclearShellsFilled > 0 ? ", " + r.UnclearShellsFilled + " inner shells of the same orientation taken for solid" : ""));
+                    + innerShellsText(r));
             return string.Join("; ", parts);
+        }
+
+        // what the repair did with shells inside the solid, "" if nothing
+        static string innerShellsText(SolidBooleanInputRepair r)
+        {
+            return (r.HollowSpacesPutBack ? ", hollow spaces put back" : "") + (r.UnclearShellsFilled > 0 ? ", inner shells of the same orientation taken for solid: " + r.UnclearShellsFilled : "");
         }
     }
 }
