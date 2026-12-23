@@ -36,6 +36,9 @@ namespace g3
         const ushort TagModelTransformation = 34264;
         const ushort TagGeoKeyDirectory = 34735;
         const ushort TagGdalNoData = 42113;
+        const ushort TagGdalMetadata = 42112;
+        const ushort TagNewSubfileType = 254;
+        const int MaxImagesLooked = 1024;
 
         const ushort GeoKeyRasterType = 1025;
 
@@ -259,13 +262,58 @@ namespace g3
             if (!hasStrips && !hasTiles)
                 return HeightGridReadResult.Fail(HeightGridStatus.BadHeader, "missing strip or tile raster layout tags");
 
+            HeightGridReadResult result;
             if (hasStrips) {
-                return DecodeStrips(
+                result = DecodeStrips(
                     tags, bytes, le, nx, ny, bytesPerSample, compression, noData, x0, y0, cellSize);
+            } else {
+                result = DecodeTiles(
+                    tags, bytes, le, nx, ny, bytesPerSample, compression, maxNodes, noData, x0, y0, cellSize);
             }
+            if (result.Ok) {
+                string notes = UnusedContent(tags, bytes, le, ifdOffset, ifdEnd);
+                if (notes.Length > 0)
+                    result.Message = result.Message.Length == 0 ? notes : notes + "; " + result.Message;
+            }
+            return result;
+        }
 
-            return DecodeTiles(
-                tags, bytes, le, nx, ny, bytesPerSample, compression, maxNodes, noData, x0, y0, cellSize);
+        // what the file holds beyond the grid that was read: the values are right only if the caller does not need it
+        static string UnusedContent(Dictionary<ushort, TagEntry> tags, byte[] bytes, bool le, uint ifdOffset, long ifdEnd)
+        {
+            var notes = new List<string>();
+            if (tags.TryGetValue(TagGdalMetadata, out TagEntry meta) && meta.Type == TypeAscii) {
+                string xml = Encoding.ASCII.GetString(bytes, meta.PayloadOffset, (int)meta.Count);
+                if (xml.Contains("role=\"scale\"") || xml.Contains("role=\"offset\""))
+                    notes.Add("the GDAL scale / offset of the file is not applied: the heights are the stored values");
+            }
+            // further images of full resolution (pages); reduced resolution overviews and masks repeat the first image
+            var seen = new HashSet<uint> { ifdOffset };
+            int pages = 0;
+            long end = ifdEnd;
+            while (end + 4 <= bytes.Length) {
+                uint next = ReadUInt32(bytes, (int)end, le);
+                if (next < 8 || (long)next + 2 > bytes.Length || !seen.Add(next) || seen.Count > MaxImagesLooked)
+                    break;
+                int count = ReadUInt16(bytes, (int)next, le);
+                end = (long)next + 2 + 12L * count;
+                if (end > bytes.Length)
+                    break;
+                uint subfileType = 0;
+                for (int i = 0; i < count; ++i) {
+                    int pos = (int)next + 2 + 12 * i;
+                    if (ReadUInt16(bytes, pos, le) != TagNewSubfileType)
+                        continue;
+                    ushort type = ReadUInt16(bytes, pos + 2, le);
+                    subfileType = type == TypeShort ? ReadUInt16(bytes, pos + 8, le) : ReadUInt32(bytes, pos + 8, le);
+                    break;
+                }
+                if ((subfileType & 5) == 0)
+                    ++pages;
+            }
+            if (pages > 0)
+                notes.Add("the file holds " + pages + " further image(s), only the first is read");
+            return string.Join("; ", notes);
         }
 
         static HeightGridReadResult DecodeStrips(
@@ -345,11 +393,7 @@ namespace g3
                 }
             }
 
-            return new HeightGridReadResult {
-                Status = HeightGridStatus.Ok,
-                Message = "",
-                Grid = new HeightGrid(z, nx, ny, x0, y0, cellSize)
-            };
+            return HeightGridReadResult.Success(new HeightGrid(z, nx, ny, x0, y0, cellSize), z);
         }
 
         static HeightGridReadResult DecodeTiles(
@@ -442,11 +486,7 @@ namespace g3
                 }
             }
 
-            return new HeightGridReadResult {
-                Status = HeightGridStatus.Ok,
-                Message = "",
-                Grid = new HeightGrid(z, nx, ny, x0, y0, cellSize)
-            };
+            return HeightGridReadResult.Success(new HeightGrid(z, nx, ny, x0, y0, cellSize), z);
         }
 
         static bool ValidateChunkRange(
@@ -898,6 +938,7 @@ namespace g3
                 case TagModelTransformation:
                 case TagGeoKeyDirectory:
                 case TagGdalNoData:
+                case TagGdalMetadata:
                     return true;
                 default:
                     return false;
