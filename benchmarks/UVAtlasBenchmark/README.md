@@ -185,6 +185,12 @@ limits. Time per mesh after / before: median 1.04 (p10 0.90, p90 1.35), sum 2083
 one more `UVOverlap` of the packed atlas (two with an unrotated repack), and the run overlapped with test runs
 on the same machine, so part of the 6% is load.
 
+## Chart budget (#3402)
+
+The tables above are from before this change (`MaxCharts` 128, the segmentation allowed to take all of it). In the run
+of all 250 models on 2026-12-12, 77 of the 79 distortion misses sat at the limit of 128 charts. Now the default is 1024
+and a second pass keeps half of the budget for splits where the limit stops them. Measurements on a sample of missed models: issue #3402.
+
 ## Spectral conformal map against LSCM, per chart (`chart-ab`)
 
 `chart-ab` computes the atlas (Auto, defaults), then flattens each of its charts (discs, as the atlas cut them) with

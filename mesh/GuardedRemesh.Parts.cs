@@ -105,14 +105,19 @@ namespace g3
             return status;
         }
 
-        // the closed connected parts of the input with a volume
+        // the closed connected parts of the input with a volume; for the numbers of RemeshLoss also the open ones with an area
         sealed class ClosedParts
         {
             readonly int[] partOfVertex;
             readonly List<double> volume = new List<double>(), radius = new List<double>(), finest = new List<double>();
 
             readonly List<int[]> triangles = new List<int[]>();
-            int unmeasured;     // closed parts without a volume
+            int unmeasured;     // closed parts without a volume, open ones without an area
+
+            // open part k has the number FirstOpen - k in partOfVertex: below 0, so that only OpenShares takes it for a part
+            const int FirstOpen = -3;
+            readonly List<double> openArea = new List<double>();
+            readonly bool[] openHasVertices;
 
             // false: all its vertices belong to other parts too, so nothing of a result can be told to be this part (not checked)
             readonly bool[] hasVertices;
@@ -133,6 +138,11 @@ namespace g3
                     Vector2d va = MeshMeasurements.VolumeArea(input, c.Indices, v => input.GetVertex(v) - origin);
                     if (closed(input, c.Indices) == false) {
                         part = Several;
+                        if (va.y > 0) {
+                            part = FirstOpen - openArea.Count;
+                            openArea.Add(va.y);
+                        } else
+                            unmeasured++;
                     } else if (!(Math.Abs(va.x) > 1e-9 * va.y * Math.Sqrt(va.y))) {
                         part = Several;
                         unmeasured++;
@@ -151,9 +161,11 @@ namespace g3
                     finest.Add(Math.Sqrt(4 / Math.Sqrt(3) * va.y / Math.Max(MinPartTriangles, (double)MaxPartGrowth * c.Indices.Length)));
                 }
                 hasVertices = new bool[volume.Count];
+                openHasVertices = new bool[openArea.Count];
                 for (int i = 0; i < partOfVertex.Length; ++i) {
-                    partOfVertex[i] = Math.Max(partOfVertex[i], None);
+                    if (partOfVertex[i] == Several) partOfVertex[i] = None;
                     if (partOfVertex[i] >= 0) hasVertices[partOfVertex[i]] = true;
+                    if (partOfVertex[i] <= FirstOpen) openHasVertices[FirstOpen - partOfVertex[i]] = true;
                 }
             }
 
@@ -182,14 +194,24 @@ namespace g3
                 return bad;
             }
 
-            // the share of its volume that each part has in result (a component of the result belongs to the part that most of its
-            // vertices come from; by origin and not by place, since the walls of a thin shell are nearer to each other than to the input; lost: 0,
-            // inside out: negative)
             double[] Shares(DMesh3 result, int[] partOfVertexNow)
             {
-                if (Count == 0)
+                return shares(result, partOfVertexNow, volume, p => p, triangles => MeshMeasurements.VolumeArea(result, triangles, result.GetVertex).x);
+            }
+
+            double[] OpenShares(DMesh3 result, int[] partOfVertexNow)
+            {
+                return shares(result, partOfVertexNow, openArea, p => FirstOpen - p, triangles => MeshMeasurements.VolumeArea(result, triangles, result.GetVertex).y);
+            }
+
+            // the share of its volume (or area: measure, whole) that each part has in result (a component of the result belongs to the part that most of its
+            // vertices come from; by origin and not by place, since the walls of a thin shell are nearer to each other than to the input; lost: 0,
+            // inside out: negative). index: from the number in partOfVertexNow, below 0 for the other kind of part
+            static double[] shares(DMesh3 result, int[] partOfVertexNow, List<double> whole, Func<int, int> index, Func<int[], double> measure)
+            {
+                if (whole.Count == 0)
                     return new double[0];
-                var kept = new double[Count];
+                var kept = new double[whole.Count];
                 var components = new MeshConnectedComponents(result);
                 components.FindConnectedT();
                 var votes = new Dictionary<int, int>();
@@ -198,7 +220,7 @@ namespace g3
                     foreach (int t in c.Indices) {
                         Index3i v = result.GetTriangle(t);
                         for (int k = 0; k < 3; ++k) {
-                            int p = v[k] < partOfVertexNow.Length ? partOfVertexNow[v[k]] : -1;
+                            int p = index(v[k] < partOfVertexNow.Length ? partOfVertexNow[v[k]] : -1);
                             if (p < 0) continue;
                             votes.TryGetValue(p, out int n);
                             votes[p] = n + 1;
@@ -208,10 +230,10 @@ namespace g3
                     foreach (KeyValuePair<int, int> v in votes)
                         if (v.Value > most || v.Value == most && v.Key < part) { part = v.Key; most = v.Value; }
                     if (part >= 0)
-                        kept[part] += MeshMeasurements.VolumeArea(result, c.Indices, result.GetVertex).x;
+                        kept[part] += measure(c.Indices);
                 }
-                for (int i = 0; i < Count; ++i)
-                    kept[i] /= volume[i];
+                for (int i = 0; i < kept.Length; ++i)
+                    kept[i] /= whole[i];
                 return kept;
             }
 
@@ -234,6 +256,19 @@ namespace g3
                         worst = share[i];
                 }
                 loss.WorstPartVolumeRatio = worst;
+                worst = double.NaN;
+                share = OpenShares(result, partOfVertexNow);
+                for (int i = 0; i < share.Length; ++i) {
+                    if (openHasVertices[i] == false) {
+                        loss.PartsNotMeasured++;
+                        continue;
+                    }
+                    if (!(Math.Abs(share[i] - 1) <= RemeshLoss.MaxVolumeChange))
+                        loss.PartsLost++;
+                    if (double.IsNaN(worst) || !(Math.Abs(share[i] - 1) <= Math.Abs(worst - 1)))
+                        worst = share[i];
+                }
+                loss.WorstPartAreaRatio = worst;
                 if (loss.PartsLost > 0)
                     loss.SurfaceLost = true;
             }

@@ -10,7 +10,7 @@ namespace g3
         /// Where a run would end with DegenerateTriangles (narrow triangles, not those without area), WindowLimit or PartiallyReached, compute the distances a second time in about 106 bits and
         /// prove them (#3387): two bounds of every distance, with outward rounding, that do not depend on how it was computed. If they are within
         /// <see cref="ProvenTolerance"/> of the extent at every vertex the result is Ok and <see cref="Proven"/> is true; otherwise it is that of the first run. On by default, not tried above a million vertices; it needs about 8 kB of memory per vertex. A run
-        /// that is Ok without it is not repeated and keeps its bits. The second attempt has a work limit (about 20 seconds, 44 measured on 490 000 vertices; less in proportion where <see cref="MaxWindows"/> is set).
+        /// that is Ok without it keeps its bits; on meshes with a triangle height of at most 1e-9 of the extent it is compared with the proven distances first, and replaced or refused where they contradict it (#3424); a run that could state no error within 1e-4 of the extent counts as DegenerateTriangles, on every mesh (#3492). The second attempt has a work limit (about 20 seconds, 44 measured on 490 000 vertices; less in proportion where <see cref="MaxWindows"/> is set).
         /// </summary>
         public bool SecondAttempt = true;
 
@@ -33,6 +33,34 @@ namespace g3
         internal PolyhedralGeodesicCheck LastCheck { get; private set; }        // (for the tests)
         internal Action<PolyhedralGeodesicCheck> BeforeCheck { get; set; }      // (for the tests: changes the candidate)
         internal long SecondWork { get; private set; }
+
+        internal bool FirstRunReplaced { get; private set; }                    // (for the tests: a finished run contradicted the proven bounds)
+        internal double[] FirstValues => dist;                                  // (for the tests: per vertex, in the unit scale)
+        bool checking;
+
+        // A finished run on a mesh with a triangle height of at most NarrowHeight of the extent can be far too long with a small bound (#3424): it is compared with the proven
+        // distances. Where every one of its values agrees with them within the bounds of both it stays as it is; also where nothing contradicts it but not every distance could be
+        // proven. Where a bound contradicts it and there is no proven answer in its place, the mesh is refused
+        internal bool SecondOnlyChecks;                                         // (for callers that need the paths: a refused run stays refused, a finished one is still checked)
+
+        PolyhedralGeodesicStatus CheckFirst()
+        {
+            checking = true;
+            try { return TrySecond(PolyhedralGeodesicStatus.Ok); } finally { checking = false; }
+        }
+
+        bool FirstRunAgrees(PolyhedralGeodesicCheck check, PolyhedralGeodesicFrame frame)
+        {
+            double own = ExactInterval.Up(Down(MaxErrorBound) + 1e-12 * extent);
+            foreach (int v in Mesh.VertexIndices()) {
+                if (!frame.InPart[v]) continue;
+                bool reported = !double.IsNaN(Distance[v]);
+                if (!reported && check.Upper[v] + own < maxDistU) return false;
+                // (Upper is infinite where no path was found)
+                if (reported && !(dist[v] <= check.Upper[v] + own && dist[v] >= check.Lower[v] - own)) return false;
+            }
+            return true;
+        }
 
         PolyhedralGeodesicStatus TrySecond(PolyhedralGeodesicStatus status)
         {
@@ -57,6 +85,7 @@ namespace g3
                 bool bounded = check.Run(sources, limit - mmp.Work, cancel);
                 SecondWork += check.Work;
                 if (bounded && Accept(check, frame)) return PolyhedralGeodesicStatus.Ok;
+                if (bounded && checking && !FirstRunAgrees(check, frame)) { ClearResults(); FirstRunReplaced = true; return PolyhedralGeodesicStatus.DegenerateTriangles; }
             }
             if (cancel != null && cancel()) { ClearResults(); return PolyhedralGeodesicStatus.Cancelled; }
             return status;
@@ -82,6 +111,10 @@ namespace g3
                 worst = Math.Max(worst, gap);
                 result[v] = UpOutward(check.Upper[v], ref rounded);
                 if (double.IsInfinity(result[v])) return false;                 // (a path longer than the largest double)
+            }
+            if (checking) {
+                if (FirstRunAgrees(check, frame)) return true;
+                FirstRunReplaced = true;
             }
             double bound = UpOutward(worst, ref rounded);
             if (rounded) bound = ExactInterval.Up(bound);                       // (a distance rounded up is farther from the lower bound by at most one subnormal step)

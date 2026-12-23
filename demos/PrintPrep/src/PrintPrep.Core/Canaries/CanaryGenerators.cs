@@ -153,4 +153,23 @@ public static class CanaryGenerators
 
         return hollow;
     }
+
+    /// <summary>A box of six loose square plates (after #3494), each a little smaller than its side, so that a closed skin goes in along the edges, with a small closed box beside it.</summary>
+    public static DMesh3 CreateBoxOfPlates(double side, double share = 0.96)
+    {
+        var mesh = new DMesh3();
+        MeshEditor.Append(mesh, new TrivialBox3Generator { Box = new Box3d(new Vector3d(side, 0, 0), side / 8 * Vector3d.One) }.Generate().MakeDMesh());
+        for (int axis = 0; axis < 3; axis++)
+            foreach (int sign in new[] { -1, 1 })
+            {
+                Vector3d n = Vector3d.Zero, u = Vector3d.Zero;
+                n[axis] = 0.5 * side * sign;
+                u[(axis + 1) % 3] = 0.5 * share * side;
+                Vector3d v = share * new Vector3d(axis == 1 ? 0.5 * side : 0, axis == 2 ? 0.5 * side : 0, axis == 0 ? 0.5 * side : 0) * sign;
+                int a = mesh.AppendVertex(n - u - v), b = mesh.AppendVertex(n + u - v), c = mesh.AppendVertex(n + u + v), d = mesh.AppendVertex(n - u + v);
+                mesh.AppendTriangle(a, b, c);
+                mesh.AppendTriangle(a, c, d);
+            }
+        return mesh;
+    }
 }

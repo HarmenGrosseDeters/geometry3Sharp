@@ -192,6 +192,12 @@ namespace g3
         /// <summary> vertices whose position is kept where possible (tried last as the moved vertex; a strip zip removes the inner vertices of its strip, fixed or not); null = none </summary>
         public Func<int, bool> FixedVertexF = null;
         /// <summary>
+        /// the positions a vertex may be moved to, as a hard constraint (vertex, new position): a move or a contraction that puts the vertex
+        /// (of a contraction: the kept one) elsewhere is refused, eg one that would push a cut face over its cut plane. More defects can remain
+        /// than without it. null = every position
+        /// </summary>
+        internal Func<int, Vector3d, bool> AllowedPositionF = null;
+        /// <summary>
         /// FixedVertexF as a hard constraint (the exact imprint, docs/design/EXACT_IMPRINT.md 4.2): a fixed vertex is never moved
         /// and never removed (in no edit: a contraction keeps it at its position, a strip zip, a vertex removal and the separation
         /// of false contacts leave it alone), also where the coordinates are coarse. Tiny components are not removed: set
@@ -466,14 +472,16 @@ namespace g3
         /// the two parts of the text of a strict rounding that is not clean (ExactMeshBoolean, RoundingNotClean) that depend on what blocked it
         /// (#1805). head: where nothing but removed components that their coordinates resolve (RemovedResolvable) blocks the rounding, it names
         /// the first of them (reason, triangles, thickness, the centre of its box), else empty. at: ", eg at x y z" where RemainingDefectAt is
-        /// located (RemainingDefectLocated), else empty (no location is claimed)
+        /// located (RemainingDefectLocated), else empty (no location is claimed), after the number of crossed contact edges where some are left
         /// </summary>
         internal void DescribeBlocker(out string head, out string at)
         {
             var inv = System.Globalization.CultureInfo.InvariantCulture;
             head = "";
             at = RemainingDefectLocated ? string.Format(inv, ", eg at {0:R} {1:R} {2:R}", new object[] { RemainingDefectAt.x, RemainingDefectAt.y, RemainingDefectAt.z }) : "";
-            if (RemovedResolvable == 0 || RemainingIntersections != 0 || RemainingDegenerate != 0 || RemainingFalseContacts != 0
+            if (crossed_left() > 0)
+                at = string.Format(inv, ", {0} edges where the solid touches itself with the sheets crossed{1}", crossed_left(), at);
+            if (RemovedResolvable == 0 || RemainingIntersections != 0 || RemainingDegenerate != 0 || RemainingFalseContacts != 0 || crossed_left() != 0
                 || ScaleDisparity != 0 || ScaleNotFinite || OutsideRange)
                 return;
             foreach (RemovedComponentInfo info in RemovedComponentInfos) {
@@ -501,7 +509,7 @@ namespace g3
         internal bool OnlyResiduesBlock(double maxThickness, int acceptedDegenerate, out double volume)
         {
             volume = 0;
-            if ((RemovedResolvable == 0 && acceptedDegenerate == 0) || RemainingIntersections != 0 || RemainingDegenerate != acceptedDegenerate || RemainingFalseContacts != 0
+            if ((RemovedResolvable == 0 && acceptedDegenerate == 0) || RemainingIntersections != 0 || RemainingDegenerate != acceptedDegenerate || RemainingFalseContacts != 0 || crossed_left() != 0
                 || ScaleDisparity != 0 || ScaleNotFinite || OutsideRange)
                 return false;
             foreach (RemovedComponentInfo info in RemovedComponentInfos) {
@@ -778,11 +786,12 @@ namespace g3
         /// </summary>
         public bool OutsideRange;
         /// <summary>
-        /// no self-intersections, no degenerate triangles and no contacts made by the rounding remain, no component was
+        /// no self-intersections (also none in an edge where the solid touches itself, RemainingCrossedContacts), no degenerate triangles and no
+        /// contacts made by the rounding remain, no component was
         /// kept for ScaleDisparity, the scale is finite (ScaleNotFinite), the coordinates are in the supported range (OutsideRange)
         /// and no component was removed that its coordinates resolve (RemovedResolvable, #1216)
         /// </summary>
-        public bool IsClean { get { return RemainingIntersections == 0 && RemainingDegenerate == 0 && RemainingFalseContacts == 0 && ScaleDisparity == 0 && ScaleNotFinite == false && OutsideRange == false && RemovedResolvable == 0; } }
+        public bool IsClean { get { return RemainingIntersections == 0 && RemainingDegenerate == 0 && RemainingFalseContacts == 0 && crossed_left() == 0 && ScaleDisparity == 0 && ScaleNotFinite == false && OutsideRange == false && RemovedResolvable == 0; } }
 
         public MeshRoundingRepair(DMesh3 mesh)
         {
@@ -1195,7 +1204,7 @@ namespace g3
         bool apply()
         {
             ZeroAreaLockedFlips = 0; ZeroLengthEdgesMerged = 0; FoldEditsRejected = 0;
-            Collapses = Flips = Moves = Zips = StripZips = VertexRemovals = RemovedComponents = RemovedTriangles = KeptWhenEmptied = 0;
+            Collapses = Flips = Moves = Zips = StripZips = VertexRemovals = RemovedComponents = RemovedTriangles = KeptWhenEmptied = PartJumpsRefused = 0;
             EarlyRemovedAllDoomed = false;
             LastFullSearchHubs = LastFullSearchStarsAllPairs = 0;
             FastFlaggedInvertedCalls = 0;
@@ -1221,7 +1230,8 @@ namespace g3
             JointSearchProposals = 0;
             ConflictMoves = 0;
             ConflictSearchProposals = 0;
-            InitialCrossedContacts = RemainingCrossedContacts = ContactOrderMoves = 0;
+            InitialCrossedContacts = RemainingCrossedContacts = CrossedAtOpenParts = ContactOrderMoves = 0;
+            SheetsMayCross = false;
             JointProbes = 0;
             PositionSearchProposals = 0;
             MaxDrift = 0;
@@ -1342,13 +1352,8 @@ namespace g3
                 OutsideRange = true;
                 return false;
             }
-            if (SharedPositionsTouch) {
-                // (sized for the vertices: no rehash while it fills; the capacity does not change the order of its entries)
-                atPosition = new Dictionary<Vector3d, List<int>>(Mesh.VertexCount);
-                canonId = new int[Mesh.MaxVertexID];
-                foreach (int vid in Mesh.VertexIndices())
-                    position_add(vid, Mesh.GetVertex(vid));
-            }
+            if (SharedPositionsTouch)
+                index_positions();
             SkippedExactQueries = 0;
             ClearlyKeptSkipped = ClearlyKeptTested = 0;
             List<int> localNonExactTids = null;
@@ -1526,9 +1531,10 @@ namespace g3
             // the bound if all its edges are longer, but the surface hardly moves
             if (NoCornerRemovalOnThisThread == false && MaxPasses > 0 && SearchWithoutPasses == false && bad.Count > 0)
                 corner_stage(ref pairs, ref bad);
-            // edges where the solid touches itself with the sheets crossed in the edge: only in a result that is clean otherwise
-            if (PointIdF != null && atPosition != null && pairs.Count == 0 && bad.Count == 0 && false_contacts().Count == 0)
-                contact_order_stage();
+            // edges where the solid touches itself with the sheets crossed in the edge: repaired in a result that is clean otherwise, only counted
+            // where degenerate triangles are left (a caller can accept those, OnlyResiduesBlock)
+            if (PointIdF != null && atPosition != null && pairs.Count == 0 && false_contacts().Count == 0)
+                contact_order_stage(bad.Count == 0);
             // (a measurement never asked for: dropped with its copy; with CheckOnThisThread taken now and compared)
             if (check)
                 measure_now();
@@ -1545,6 +1551,9 @@ namespace g3
                 RemainingDefectLocated = true;
             } else if (RemainingFalseContacts > 0) {
                 RemainingDefectAt = Mesh.GetVertex(contactsLeft[0][0]);
+                RemainingDefectLocated = true;
+            } else if (crossed_left() > 0) {
+                RemainingDefectAt = crossedContactAt;
                 RemainingDefectLocated = true;
             } else if (scaleDisparityLocated) {
                 RemainingDefectAt = scaleDisparityAt;
@@ -1677,6 +1686,7 @@ namespace g3
             nestingMesh = null;
             nestingTree = null;
             int n = Math.Max(boxes.Count, 1);
+            measure_parts(boxes);
             areaEpsC = new double[n]; sizeAreaC = new double[n]; maxLengthC = new double[n]; coarseC = new bool[n];
             maxLength = 0;
             // the size: the largest component's diagonal (not the box of all: components far apart would inflate it).
@@ -5136,6 +5146,11 @@ namespace g3
                 return false;
             }
             bool accepted = improves_core(displacement, surface, hasSurface, removesContact);
+            if (accepted && AllowPartJumpsOnThisThread == false && (jumps_over_part() || part_moves_in())) {
+                PartJumpsRefused++;
+                rejectedBy = RejectNewDefect;
+                accepted = false;
+            }
             // (diagnostics, #1047: read only, after the decision)
             if (diagRec != null)
                 diag_note(accepted);
@@ -6018,6 +6033,8 @@ namespace g3
             if (stopped || eid < 0 || collapse_keeps_boundary(a, b, eid, p) == false)
                 return false;
             if (FixedHard && (hard_fixed(a) || (hard_fixed(b) && p != Mesh.GetVertex(b))))
+                return false;
+            if (AllowedPositionF != null && p != Mesh.GetVertex(b) && AllowedPositionF(b, p) == false)
                 return false;
             bool lockedEdge = has_locks && locked(a, b);
             if (lockedEdge && AllowLockedContraction == false)
@@ -6938,6 +6955,8 @@ namespace g3
         {
             if (p == Mesh.GetVertex(v) || double.IsNaN(p.x + p.y + p.z) || hard_fixed(v))
                 return false;
+            if (AllowedPositionF != null && AllowedPositionF(v, p) == false)
+                return false;
             if (stopped)
                 return false;
             begin_edit();
@@ -6974,6 +6993,8 @@ namespace g3
             if (u == w || pu == Mesh.GetVertex(u) || pw == Mesh.GetVertex(w) || double.IsNaN(pu.x + pu.y + pu.z) || double.IsNaN(pw.x + pw.y + pw.z)
                 || hard_fixed(u) || hard_fixed(w))
                 return false;
+            if (AllowedPositionF != null && (AllowedPositionF(u, pu) == false || AllowedPositionF(w, pw) == false))
+                return false;
             if (stopped)
                 return false;
             begin_edit();
@@ -7008,6 +7029,16 @@ namespace g3
             if (is_fixed(u) || is_fixed(w))
                 JointMovesWithFixedCorner++;
             return true;
+        }
+
+        // the vertices by position
+        void index_positions()
+        {
+            // (sized for the vertices: no rehash while it fills; the capacity does not change the order of its entries)
+            atPosition = new Dictionary<Vector3d, List<int>>(Mesh.VertexCount);
+            canonId = new int[Mesh.MaxVertexID];
+            foreach (int vid in Mesh.VertexIndices())
+                position_add(vid, Mesh.GetVertex(vid));
         }
 
         void set_vertex(int v, Vector3d p)

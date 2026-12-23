@@ -752,7 +752,8 @@ namespace gs
                             var m = new Dictionary<string, double> {
                                 { "remaining_intersections", lastRoundingRemainingIntersections },
                                 { "remaining_degenerate", lastRoundingRemainingDegenerate },
-                                { "remaining_false_contacts", lastRoundingRemainingFalseContacts }
+                                { "remaining_false_contacts", lastRoundingRemainingFalseContacts },
+                                { "remaining_crossed_contacts", lastRoundingRemainingCrossedContacts }
                             };
                             if (lastRoundingOutsideRange || lastRoundingScaleNotFinite) {
                                 ensureInputDiagnostics();

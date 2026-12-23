@@ -7,7 +7,7 @@ name: Real-data checks on Objaverse and Google Scanned Objects
 # time on a GitHub-hosted runner into a directory outside the repository; no model is committed, uploaded or pushed, a row holds no geometry. Read-only token, no secrets
 # (the scheduled report reads the previous scheduled run's artifact with the job token, `actions: read`).
 # Every run has a canary case (two overlapping boxes, union volume 1.5); the report job fails when it is wrong or missing, and lib_sha.txt names the checked-out commit. The scheduled
-# sample is the same seeded 400 objects every week, so a change between two weeks comes from the library; the report ends with the failure-like rows against the previous week.
+# sample is the same seeded 400 objects every week (since 2026-12-27 from the list over all metadata shards, before from shard 000-000), so a change between two weeks comes from the library; the report ends with the failure-like rows against the previous week.
 on:
   schedule:
     - cron: '0 3 * * 0'
@@ -35,7 +35,7 @@ on:
         description: 'Objects in the seeded order (0: all that pass the filters)'
         default: '5'
       meta_shard:
-        description: 'Objaverse metadata shard (000-000 to 159-xxx; 5000 objects each)'
+        description: 'Objaverse: all (the committed random list over every shard, as the weekly run) or one metadata shard 000-000 to 000-159 (000-000: the weekly sample before 2026-12-27)'
         default: '000-000'
       max_faces:
         description: 'Objaverse: only objects with at most this many faces (1000 to 1000000)'
@@ -99,7 +99,7 @@ jobs:
           DATASET: ${{ inputs.dataset || 'objaverse' }}   # (a scheduled run has no inputs: the defaults of the weekly Objaverse repair sample)
           MODULES: ${{ inputs.modules || 'repair' }}
           COUNT: ${{ inputs.count || '400' }}
-          META_SHARD: ${{ inputs.meta_shard || '000-000' }}
+          META_SHARD: ${{ inputs.meta_shard || 'all' }}
           MAX_FACES: ${{ inputs.max_faces || '50000' }}
           SHARDS: ${{ inputs.shards || '32' }}
           TIMEOUT_S: ${{ inputs.timeout_s || '300' }}
@@ -114,8 +114,8 @@ jobs:
           num("COUNT", 0, 5000); num("SHARDS", 1, 64); num("MAX_FACES", 1000, 1000000); num("TIMEOUT_S", 30, 900); num("BUDGET_S", 5, 300)
           if e["DATASET"] not in ("objaverse", "gso"):
               sys.exit("dataset must be objaverse or gso")
-          if not re.fullmatch(r"[0-9]{3}-[0-9]{3}", e["META_SHARD"]):
-              sys.exit("meta_shard must look like 000-000")
+          if not re.fullmatch(r"all|[0-9]{3}-[0-9]{3}", e["META_SHARD"]):
+              sys.exit("meta_shard must be all or look like 000-000")
           if not re.fullmatch(r"(repair|remesh|holefill|arap|geodesic|biharmonic|tpms|contour|slice2d)(,(repair|remesh|holefill|arap|geodesic|biharmonic|tpms|contour|slice2d)){0,8}", e["MODULES"]):
               sys.exit("modules must be a comma list of the module names")
           with open(e["GITHUB_OUTPUT"], "a") as f:
@@ -152,7 +152,7 @@ jobs:
           DATASET: ${{ inputs.dataset || 'objaverse' }}
           MODULES: ${{ inputs.modules || 'repair' }}
           COUNT: ${{ inputs.count || '400' }}
-          META_SHARD: ${{ inputs.meta_shard || '000-000' }}
+          META_SHARD: ${{ inputs.meta_shard || 'all' }}
           MAX_FACES: ${{ inputs.max_faces || '50000' }}
         run: |
           S=benchmarks/RealDataModulesThingi/scanned_sets.py

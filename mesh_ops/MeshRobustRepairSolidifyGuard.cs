@@ -184,7 +184,8 @@ namespace gs
 
         // the components grouped into parts: union-find over the components whose boxes, padded by a fraction of their own diagonals, meet (the
         // grouping of MeshRobustRepairLostParts); the parts numbered in the order of their first component
-        internal static int[] group(List<AxisAlignedBox3d> boxes, double padding, out int count)
+        // maxPairs: null (count 0) if the sweep would look at more pairs; it is quadratic where many boxes lie on top of each other
+        internal static int[] group(List<AxisAlignedBox3d> boxes, double padding, out int count, long maxPairs = long.MaxValue)
         {
             int n = boxes.Count;
             var padded = new AxisAlignedBox3d[n];
@@ -198,9 +199,13 @@ namespace gs
             var order = new int[n];
             for (int i = 0; i < n; ++i) order[i] = i;
             Array.Sort(order, (a, b) => { int c = padded[a].Min.x.CompareTo(padded[b].Min.x); return c != 0 ? c : a.CompareTo(b); });
+            count = 0;
+            long pairs = 0;
             for (int ii = 0; ii < n; ++ii) {
                 int i = order[ii];
                 for (int jj = ii + 1; jj < n && padded[order[jj]].Min.x <= padded[i].Max.x; ++jj) {
+                    if (++pairs > maxPairs)
+                        return null;
                     int j = order[jj];
                     if (meets(padded[i], padded[j])) {
                         int a = find(i), b = find(j);
@@ -220,7 +225,7 @@ namespace gs
             return partOf;
         }
 
-        static bool meets(AxisAlignedBox3d a, AxisAlignedBox3d b)
+        internal static bool meets(AxisAlignedBox3d a, AxisAlignedBox3d b)
         {
             return a.Max.x >= b.Min.x && b.Max.x >= a.Min.x && a.Max.y >= b.Min.y && b.Max.y >= a.Min.y && a.Max.z >= b.Min.z && b.Max.z >= a.Min.z;
         }

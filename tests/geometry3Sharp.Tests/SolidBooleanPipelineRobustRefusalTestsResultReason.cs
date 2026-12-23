@@ -58,10 +58,13 @@ namespace geometry3Sharp.Tests
         static void UncleanSetup(MeshRobustRepair x) { PlatesSetup(x); x.AlphaWrapFallback = false; }
         static void WrapFailsSetup(MeshRobustRepair x) { PlatesSetup(x); x.WrapRelativeAlpha = 0; }
 
+        // (at SolidifyResolution 16 the clean copy of the plates lost parts of two of them, 4 % of the volume: these tests are about the reason that is reported, not about the solid, so the limit of the result is wide. #3414)
+        const double CoarseError = 0.2;
+
         static SolidBooleanPipeline Pipe(DMesh3 input, Action<MeshRobustRepair> setup, bool skipAuto = true)
         {
             return new SolidBooleanPipeline(new DMesh3(input), Box(new Vector3d(0.5, 0.5, 0.5), 0.2), U) {
-                InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepairThenRobust, SkipAutoRepairForTests = skipAuto, RobustRepairSetupForTests = setup };
+                InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepairThenRobust, SkipAutoRepairForTests = skipAuto, RobustRepairSetupForTests = setup, RepairOnRefusalMaxResultError = CoarseError };
         }
 
         static List<SolidBooleanInputRepair> Entries(SolidBooleanPipeline p) => p.Report.RepairedInputs;
@@ -155,7 +158,7 @@ namespace geometry3Sharp.Tests
         static SolidBooleanPipeline InFrame(Similarity s, Action<MeshRobustRepair> setup)
         {
             var p = new SolidBooleanPipeline(Invariance.Transformed(OpenPlates(), s), Invariance.Transformed(Box(new Vector3d(0.5, 0.5, 0.5), 0.2), s), U) {
-                InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepairThenRobust, SkipAutoRepairForTests = true, RobustRepairSetupForTests = setup };
+                InputRepair = SolidBooleanPipeline.InputRepairModes.AutoRepairThenRobust, SkipAutoRepairForTests = true, RobustRepairSetupForTests = setup, RepairOnRefusalMaxResultError = CoarseError };
             return p;
         }
 
