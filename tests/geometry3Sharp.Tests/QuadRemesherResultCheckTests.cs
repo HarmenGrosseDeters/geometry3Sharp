@@ -291,7 +291,11 @@ namespace geometry3Sharp.Tests
             double edge = 0.135 * thin.CachedBounds.DiagonalLength;
             Assert.True(Run(thin, edge, QuadResultCheckMode.Report).FoldedFaces > 0 && Run(thin, 0.85 * edge, QuadResultCheckMode.Report).FoldedFaces > 0);
             Assert.Equal(QuadRemeshStatus.NoFaces, Run(thin, 0.75 * edge, QuadResultCheckMode.Report).Status);
-            QuadRemesher q = Default(thin, edge);
+            // (with the copy that keeps walls the run at 0.75 closes too, without a fold: that is taken)
+            QuadRemesher walls = Default(thin, edge);
+            Assert.True(walls.Success && walls.FinerScale == 0.75 && walls.FoldedFaces == 0 && walls.NotCleanReason == null, walls.Status + " " + walls.NotCleanReason);
+            Assert.True(walls.Result.ToDMesh3(out _).IsClosed());
+            QuadRemesher q = Default(thin, edge, x => x.RemeshedCopyKeepsWalls = false);
             Assert.True(q.Status == QuadRemeshStatus.NotClean && q.FinerScale == 1 && q.FoldedFaces > 0, q.Status + " " + q.FinerScale);
             AssertSameFaces(Run(thin, edge, QuadResultCheckMode.Off).Result, q.Result);
 
