@@ -258,16 +258,32 @@ namespace geometry3Sharp.Tests
             Assert.True(close.IsAcceptable(before));
         }
 
-        // the check fails, and the straight closure is refused: the remeshed result stays
-        [Fact]
-        public void DamagingRemesh_NoStraightClosure_KeepsTheRemeshedResult()
+        // the remesh damaged the result and the straight closure is refused (something lies beyond the plane)
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void DamagingRemesh_NoStraightClosure_Refused(string frame)
         {
-            DMesh3 m = Tube(Circle(16), 6, Similarity.Identity);
-            var close = Closure(m, false, -1, Similarity.Identity);
-            m.AppendTriangle(m.AppendVertex(new Vector3d(10, -5, 0)), m.AppendVertex(new Vector3d(11, -5, 0)), m.AppendVertex(new Vector3d(10, -5, 1)));
-            int triangles = m.TriangleCount;
+            if (frame.Contains("utm"))
+                return;     // the float plane origin is rounded by more than the tube is long
+            Similarity s = Similarity.ByName(frame);
+            DMesh3 m = Tube(Circle(16), 6, s);
+            var close = Closure(m, false, -1, s);
+            int a = m.AppendVertex(s.Apply(new Vector3d(10, -5, 0))), b = m.AppendVertex(s.Apply(new Vector3d(11, -5, 0))),
+                c = m.AppendVertex(s.Apply(new Vector3d(10, -5, 1)));
+            m.AppendTriangle(a, b, c);
+            DMesh3 before = new DMesh3(m);
+            Assert.False(close.Close());
+            Assert.Equal("", Invariance.Difference(before, m));
+            // the same answer again on the same instance, and Close_Flat keeps the result
+            Assert.False(close.Close());
+            Assert.Equal("", Invariance.Difference(before, m));
+            close.Close_Flat();
+            Assert.NotEqual(before.TriangleCount, m.TriangleCount);
+
+            // nothing left beyond the plane: the same instance closes
+            m.Copy(before);
+            m.RemoveTriangle(before.MaxTriangleID - 1);
             Assert.True(close.Close());
-            Assert.NotEqual(triangles, m.TriangleCount);
         }
 
         // a square tube along y, and a triangle flat in the plane of its wall z = 0 that the new wall would cover
@@ -466,6 +482,39 @@ namespace geometry3Sharp.Tests
             close.InitialBorderLoop = new EdgeLoop(m) { Vertices = (int[])loop.Vertices.Clone(), Edges = (int[])loop.Edges.Clone() };
             Assert.True(close.CloseStraight());
             Assert.True(close.IsAcceptable(before));
+        }
+
+        // a far-away part or an unused vertex does not change what is clean at the loop
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void FarGeometry_DoesNotChangeTheResult(bool unused)
+        {
+            DMesh3 m = Tube(Circle(48), 16, Similarity.Identity, 0.1875);
+            var close = Closure(m, false, -1, Similarity.Identity);
+            var far = new Vector3d(1e7, 1e7, 0);
+            int a = m.AppendVertex(far);
+            if (!unused)
+                m.AppendTriangle(a, m.AppendVertex(far + new Vector3d(1, 0, 0)), m.AppendVertex(far + new Vector3d(0, 1, 0)));
+            DMesh3 without = Tube(Circle(48), 16, Similarity.Identity, 0.1875);
+            Assert.True(Closure(without, false, -1, Similarity.Identity).Close());
+            Assert.True(close.Close());
+            if (unused)
+                Assert.Equal(without.TriangleCount, m.TriangleCount);     // a far triangle changes the average edge length
+        }
+
+        // the straight closure with far-away parts, unused vertices on both sides of the plane, or a distant plane
+        [Theory]
+        [InlineData(-1.0)]
+        [InlineData(-1e5)]
+        public void CloseStraight_FarGeometryAndDistantPlane(double planeY)
+        {
+            DMesh3 m = Tube(Circle(48), 6, Similarity.Identity);
+            var close = Closure(m, false, planeY, Similarity.Identity);
+            var far = new Vector3d(1e7, 1e7, 0);
+            m.AppendTriangle(m.AppendVertex(far), m.AppendVertex(far + new Vector3d(1, 0, 0)), m.AppendVertex(far + new Vector3d(0, 1, 0)));
+            m.AppendVertex(new Vector3d(0, -1e9, 0));
+            Assert.True(close.CloseStraight());
         }
     }
 }
