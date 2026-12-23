@@ -127,6 +127,7 @@ g3cli remesh part.stl part_remeshed.obj --sharp-vertex-angle 0   # disable sharp
 - `--sharp-vertex-angle` defaults to `75` degrees (`sharp_vertices_pinned` in output).
 - Without `--safe` the remesh runs without the self-intersection guard and tests the result; only if it has a crossing the input did not have, the input is remeshed again with a test after each pass and the guard near the crossings a pass made, within a work budget of 19.4M exact tests (`GuardedRemesh`; `self_intersection_guard` in the output: `Unguarded`, `GuardedRerun`, `GuardedRegionRerun`, `RerunBudgetExceeded`, `InputIntersecting`; a warning for the last two).
 - A rerun stopped by the budget is followed by reruns with the guard only near the crossings, kept only if clean and not much farther from the input. `--guard-work-budget N` changes the budget (0 = none); `--guard-fallback false` switches the check and rerun off.
+- `--keep-gaps` enables `Remesher.KeepNarrowGaps`: narrow gaps stay open and thin walls keep their thickness more often, with about 12 % more triangles (`keep_gaps` in the output).
 - `--safe` enables `Remesher.ApplySafePreset()` (`MinTriangleQuality = 0.2` + `PreventSelfIntersections`; reports `self_intersections_rejected`).
 - Passes that would turn a closed component inside out are rolled back (`rejected_passes`); warns if target edge length exceeds `4×` estimated wall thickness.
 
@@ -367,7 +368,8 @@ g3cli plane_cut box.stl half.stl --origin 0,0,0 --normal 1,0,0 --fill-holes
 ```
 
 - **Flags:** `input`, `output`, `--origin 'x,y,z'` (required), `--normal 'x,y,z'` (required, non-zero), `--fill-holes` (default `true`), `--collapse-degenerate` (default `true`), `--self-intersections`, `--binary`.
-- **JSON fields:** `input`, `output`, `origin`, `normal`, `cut_loops`, `cut_loops_failed`, `holes_filled`, `mesh`, `warnings`. If `FillHoles` does not close all loops, `holes_filled` is `false` and a warning is emitted.
+- **JSON fields:** `input`, `output`, `origin`, `normal`, `cut_loops`, `cut_loops_failed`, `holes_filled`, `exact_cut`, `mesh`, `warnings`. If `FillHoles` does not close all loops, or a cap is degenerate or crosses the mesh, `holes_filled` is `false` and a warning is emitted.
+- **Closed input, `--fill-holes`:** if a cap or the capped half is not clean, it is cut again with `gs.SolidPlaneCut`. `exact_cut` is `true` if that needed the exact boolean; the result then has no vertex normals, colors or UVs (a warning says so), `--collapse-degenerate` does not apply to the second cut, and an empty half gives `empty_mesh`. `cut_loops` and `cut_loops_failed` describe the first cut. If the exact cut refuses, the first result is written with a warning that names the defect.
 - **Errors:** returns `empty_mesh` if the cut removes all triangles, or `operation_failed` if `Cut()` fails.
 
 ---

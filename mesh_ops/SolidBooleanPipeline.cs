@@ -357,18 +357,23 @@ namespace gs
         /// <summary> the inputs that were repaired, with the method (empty if none) </summary>
         public List<SolidBooleanInputRepair> RepairedInputs = new List<SolidBooleanInputRepair>();
         /// <summary>
-        /// with RepairOnRefusal: the result was made from repaired copies and differs from the operation on the inputs as given (RepairResultError, SolidBooleanPipeline.RepairOnRefusalMaxResultError),
+        /// with RepairOnRefusal: the result was made from repaired copies and differs from the operation on the inputs as given (RepairResultError, SolidBooleanPipeline.RepairOnRefusalMaxResultError) or lost a part of them (RepairLostParts),
         /// or an input was open so wide that nobody can know the missing part (RepairOnRefusalMarkOpenShare), or the step
         /// Residue lost a part of an input so small that the rounding may move all its vertices to one point (RoundingRemoved, also without a repair): look at the result. Not a refusal
         /// </summary>
         public bool RepairVolumeNotConfirmed;
         /// <summary>
         /// with RepairOnRefusal, for a result made from repaired copies: the share of the solid that the operation on the inputs as given should have and that is on the wrong side
-        /// in the result (missing and added), estimated by sample points; the inputs are read by their winding number. NaN where it was not measured (no repair, a cutting surface among the inputs, or no
+        /// in the result (missing and added), estimated by sample points; the inputs are read by their winding number (an open surface with contradicting triangles both ways). NaN where it was not measured (no repair, a cutting surface among the inputs, or no
         /// sample point in that solid or in the result: it is empty or too thin). Where no error is seen and too few points
         /// are in that solid to exclude one, the volumes of the repaired copies decide the mark
         /// </summary>
         public double RepairResultError = double.NaN;
+        /// <summary>
+        /// with RepairOnRefusal, for a result made from repaired copies: how many parts of the inputs as given (connected surfaces) the result lost although the operation should show them: more
+        /// than a quarter of what shows of a solid is missing, or of a hollow space is filled, however small the part is. Found by sample points in each part (for a loss near a quarter the count can depend on the order of the triangles). Above 0 the result is marked (RepairVolumeNotConfirmed)
+        /// </summary>
+        public int RepairLostParts;
         /// <summary>
         /// the route of the inputs that are not closed, as the steps taken in their order, each with its reason and what it changed (see
         /// SolidBooleanRouteStep), and the Grid step of AutomaticSteps; empty when no input was tried as a sheet, repaired or refused as open

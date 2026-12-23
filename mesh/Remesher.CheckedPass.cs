@@ -21,18 +21,6 @@ namespace g3
         /// a strand whose middle passes another strand while its ends stay (so linked rings can come apart).
         /// </summary>
         internal bool CheckedPasses;
-        public static int GapCollapse; public static double GapTurn = -1;        // MEASUREMENT BRANCH ONLY
-        bool gap_turns(int v, int other, Vector3d p) {
-            foreach (int t in mesh.VtxTrianglesItr(v)) {
-                Index3i q = mesh.GetTriangle(t);
-                if (q.a == other || q.b == other || q.c == other) continue;
-                Vector3d a = mesh.GetVertex(q.a), b = mesh.GetVertex(q.b), c = mesh.GetVertex(q.c), n0 = (b - a).Cross(c - a);
-                if (q.a == v) a = p; else if (q.b == v) b = p; else c = p;
-                Vector3d n1 = (b - a).Cross(c - a);
-                if (n0.Dot(n1) < GapTurn * n0.Length * n1.Length) return true;
-            }
-            return false;
-        }
 
         /// <summary> CheckedPasses: repeated attempts, and passes that needed the guard everywhere, so far </summary>
         internal int PassesRepeated, PassesFullyGuarded;
@@ -53,6 +41,7 @@ namespace g3
                 return false;
             var before = new DMesh3(mesh);
             MeshConstraints constraintsBefore = constraints?.Copy();
+            var partsBefore = (int[])PartOfVertex?.Clone();
             ComponentSigns signsBefore = signsCached;
             bool signsValid = signsTimestamp == mesh.Timestamp;
             int crossings = SelfIntersectionsRejected, inverting = InvertingPassesRejected, deviation = DeviationRejected;
@@ -62,6 +51,7 @@ namespace g3
                 mesh.Copy(before);
                 if (constraints != null)
                     constraints.CopyFrom(constraintsBefore);
+                PartOfVertex = (int[])partsBefore?.Clone();
                 signsCached = signsBefore;
                 signsTimestamp = signsValid ? mesh.Timestamp : -1;
                 SelfIntersectionsRejected = crossings; InvertingPassesRejected = inverting; DeviationRejected = deviation;

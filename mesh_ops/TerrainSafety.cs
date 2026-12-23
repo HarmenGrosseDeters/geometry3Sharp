@@ -1780,6 +1780,9 @@ namespace gs
             }
         }
 
+        // (the old order of the operations: SeparateSweeps is not measured on terrain bands, #2229)
+        internal static Remesher BandRemesher(DMesh3 band) => new Remesher(band) { MinTriangleQuality = 0, SeparateSweeps = false };
+
         bool compute_along_surface()
         {
             Lines.Clear();
@@ -1848,7 +1851,7 @@ namespace gs
             RemeshedTerrain = new DSubmesh3(refined, keep).SubMesh;
             // (MeasureAlongSurface: the same band before the remeshing, connected to the sources and bowtie-free)
             DMesh3 measureBand = MeasureAlongSurface ? new DSubmesh3(refined, keep).SubMesh : null;
-            var remesher = new Remesher(RemeshedTerrain) { MinTriangleQuality = 0, SeparateSweeps = false };
+            Remesher remesher = BandRemesher(RemeshedTerrain);
             MeshConstraintUtil.PreserveBoundaryAndFeatures(remesher, FeatureAngle);
             remesher.SetTargetEdgeLength(h);
             remesher.SmoothSpeedT = 0.5;

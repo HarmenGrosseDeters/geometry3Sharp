@@ -45,19 +45,26 @@ static partial class Program
         string inFile = System.IO.Path.Combine(dir, "in.off");
         WriteOff(mesh, inFile);
         // all arms one after another in this process's time, order by the seed; ours at the final settings (checked passes, separate sweeps, 7 passes)
-        // ours: base (the default), k20 (smoothing in the tangent plane, collapses to one of the two vertices that turn no triangle by more than 20 degrees);
-        // k20f the same at 0.75 of the edge length (more triangles than mmg); cgal7 and mmg at the same edge length; cgalf with 0.9 of it (more triangles than k20), mmgf free to go down to 0.2 of it where the surface needs it
-        var arms = new[] { "base_", "k20_", "cgal7_", "cgalf_", "mmg_", "mmgf_", "k20f_" };
+        // ours: base (the default), k20 (KeepNarrowGaps), kd (k20 with RemeshSizing.FromCurvature: chord error 0.05 of the edge length, not below 0.2 of it),
+        // ku (k20 with one shorter edge length that gives about as many triangles as kd); mmgf: MMG's own refinement with the same two numbers;
+        // km (kd with the chord error that gives about as many triangles as mmgf)
+        var arms = seed % 2 == 0 ? new[] { "base_", "k20_", "kd_", "mmgf_", "ku_", "km_" } : new[] { "mmgf_", "kd_", "k20_", "base_", "ku_", "km_" };
         for (int arm = 0; arm < arms.Length; ++arm) {
-            string pre = arms[(arm + (int)(seed % 7)) % 7];
+            string pre = arms[arm];
             DMesh3 res;
-            if (pre == "base_" || pre.StartsWith("k20")) {
-                Remesher used = null;
-                Remesher.GapTurn = pre == "base_" ? -1 : Math.Cos(Math.PI / 9); Remesher.GapCollapse = pre != "base_" ? 2 : 0;
-                Func<DMesh3, Remesher> make = c => { used = Recipe(mesh, pre == "k20f_" ? 0.75 * target : target)(c); if (pre != "base_") used.CustomSmoothF = TangentialSmooth; return used; };
-                res = new DMesh3(mesh);
+            if (pre != "mmgf_") {
+                Remesher used = null; long work = 0; var st = default(GuardedRemeshStatus); res = null;
+                if (pre == "km_" && !row.ContainsKey("mmgf_tris")) continue;
+                double tu = target, dev = 0.05 * target; int want = pre == "ku_" ? (int)row["kd_tris"] : pre == "km_" ? (int)row["mmgf_tris"] : 0;
                 var sw = Stopwatch.StartNew();
-                var st = GuardedRemesh.Run(res, make, r => { for (int k = 0; k < 7; ++k) r.BasicRemeshPass(); }, 0, GuardedRemesh.DefaultMaxRerunWork, out long work);
+                for (int round = 0; round < (want > 0 ? 6 : 1); ++round) {
+                    if (round > 0) { double q = Math.Sqrt(res.TriangleCount / (double)want); if (Math.Abs(q - 1) < 0.01) break; if (pre == "ku_") tu *= q; else dev *= q * q; }
+                    sw.Restart();
+                    var field = pre == "kd_" || pre == "km_" ? RemeshSizing.FromCurvature(mesh, dev, 0.2 * target) : null;
+                    Func<DMesh3, Remesher> make = c => { used = Recipe(mesh, tu)(c); used.KeepNarrowGaps = pre != "base_"; used.TargetEdgeLengthF = field; return used; };
+                    res = new DMesh3(mesh);
+                    st = GuardedRemesh.Run(res, make, r => { for (int k = 0; k < 7; ++k) r.BasicRemeshPass(); }, 0, GuardedRemesh.DefaultMaxRerunWork, out work);
+                }
                 row[pre + "ms"] = sw.ElapsedMilliseconds; row[pre + "status"] = st.ToString(); row[pre + "work"] = work; row[pre + "undone"] = used.InvertingPassesRejected;
             } else {
                 string outFile = System.IO.Path.Combine(dir, pre + "out.off");

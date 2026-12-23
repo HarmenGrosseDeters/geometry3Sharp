@@ -128,6 +128,10 @@ namespace geometry3Sharp.Tests
         {
             var (world, rec) = Setup(1e-3);   // this cut has no face in the plane, and changed neither side's seam face
             Assert.True(Agree(world, rec, Large(), SmallInside(), Large(), SmallInside()));
+            Assert.True(Agree(world, rec, Large(), SmallInside(), LargeWithBiggerPre(), SmallInside()), "the cut took a piece of the open wall only: rule (2c)");
+            Assert.False(Agree(world, rec, LargeWithBiggerPre(), SmallInside(), Large(), SmallInside()), "a wall that grew");
+            world.AcceptCutOpenWallForTests = false;
+            Assert.True(Agree(world, rec, Large(), SmallInside(), Large(), SmallInside()));
             Assert.False(Agree(world, rec, Large(), SmallInside(), LargeWithBiggerPre(), SmallInside()), "a side whose seam face changed is not inherited");
         }
 
