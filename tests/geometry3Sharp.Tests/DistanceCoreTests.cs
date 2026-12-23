@@ -180,6 +180,40 @@ namespace geometry3Sharp.Tests
             Assert.Equal(without.Status, with.Status);
         }
 
+        static DMesh3 TurnedBoxes(params (Vector3d center, Vector3d half, bool reverse)[] parts)
+        {
+            var m = new DMesh3();
+            foreach (var (center, half, reverse) in parts) {
+                DMesh3 box = Slab(center - half, center + half);
+                if (reverse)
+                    box.ReverseOrientation();
+                MeshEditor.Append(m, box);
+            }
+            MeshTransforms.Rotate(m, Vector3d.Zero, new Quaterniond(new Vector3d(1, 2, 3).Normalized, 20));
+            return m;
+        }
+
+        // a box in a cavity 5 to 12 d wide, and no polyhedra of the cavity. The whole cavity was filled, with Success: the offset of the small box was in it, and a place with a face in it
+        // was not asked (found by the exact review)
+        [Theory]
+        [InlineData(0.25)]
+        [InlineData(0.6)]
+        public void Offset_ACavityWithoutPolyhedra_ABoxInIt_NotFilled(double half)
+        {
+            const double d = 0.1;
+            Vector3d far = Vector3d.One, small = 0.01 * Vector3d.One, one = Vector3d.One;
+            DMesh3 all = TurnedBoxes((far, small, false), (-far, small, false), (Vector3d.Zero, 0.05 * one, false), (Vector3d.Zero, half * one, true), (Vector3d.Zero, (half + 0.3) * one, false));
+            DMesh3 rest = TurnedBoxes((far, small, false), (-far, small, false), (Vector3d.Zero, 0.05 * one, false), (Vector3d.Zero, (half + 0.3) * one, false));
+            DMesh3 polyhedra = null;
+            Offset(rest, Modes.Outward, d, 0, o => { o.BisectorCapsEnabled = false; o.PolyhedraHook = c => polyhedra = polyhedra ?? new DMesh3(c); });
+            Action<MeshMiteredOffset> setup = o => { o.BisectorCapsEnabled = false; o.PolyhedraHook = c => c.Copy(polyhedra); };
+            MeshMiteredOffset without = Offset(all, Modes.Outward, d, 0, setup), with = Offset(all, Modes.Outward, d, Default, setup);
+            Assert.Equal(Status.Failed, without.Status);
+            Assert.True(with.Status == Status.Failed && with.CoreFellBack && with.CoreCulled == 0, $"{with.Status} {with.Error} {with.CoreCulled}");
+            MeshMiteredOffset whole = Offset(all, Modes.Outward, d, Default, o => o.BisectorCapsEnabled = false);
+            Assert.True(whole.Status == Status.Success && whole.CoreFellBack == false, whole.Error);
+        }
+
         // a hollow bar, wall 0.15 d, and only the polyhedra of its outer shell. The cavity is 2.4 d wide, so they leave a void along its middle: what bounds the void is in the core, but the
         // void reaches beyond it, into a thin tube around the axis. The cavity was filled, with Success (found by the exact review; no point near a face, edge or vertex shows it)
         [Theory]
@@ -188,22 +222,10 @@ namespace geometry3Sharp.Tests
         public void Offset_ABarWithoutThePolyhedraOfItsCavity_NotFilled(double x, double gap)
         {
             const double d = 0.1;
-            DMesh3 boxes(params (Vector3d center, Vector3d half, bool reverse)[] parts)
-            {
-                var m = new DMesh3();
-                foreach (var (center, half, reverse) in parts) {
-                    DMesh3 box = Slab(center - half, center + half);
-                    if (reverse)
-                        box.ReverseOrientation();
-                    MeshEditor.Append(m, box);
-                }
-                MeshTransforms.Rotate(m, Vector3d.Zero, new Quaterniond(new Vector3d(1, 2, 3).Normalized, 20));
-                return m;
-            }
             // (two small boxes far out keep the bounds, and so the frame)
             Vector3d hi = (1 + x) * d * new Vector3d(1, 1, 6), ho = (1 + x + gap) * d * new Vector3d(1, 1, 6), far = Vector3d.One, small = 0.01 * Vector3d.One;
-            DMesh3 both = boxes((far, small, false), (-far, small, false), (Vector3d.Zero, ho, false), (Vector3d.Zero, hi, true));
-            DMesh3 outer = boxes((far, small, false), (-far, small, false), (Vector3d.Zero, ho, false));
+            DMesh3 both = TurnedBoxes((far, small, false), (-far, small, false), (Vector3d.Zero, ho, false), (Vector3d.Zero, hi, true));
+            DMesh3 outer = TurnedBoxes((far, small, false), (-far, small, false), (Vector3d.Zero, ho, false));
             DMesh3 polyhedra = null;
             Offset(outer, Modes.DoubleSided, d, 0, o => { o.BisectorCapsEnabled = false; o.PolyhedraHook = c => polyhedra = polyhedra ?? new DMesh3(c); });
             Action<MeshMiteredOffset> setup = o => { o.BisectorCapsEnabled = false; o.PolyhedraHook = c => c.Copy(polyhedra); };
@@ -233,8 +255,9 @@ namespace geometry3Sharp.Tests
             }
             DMesh3 input = cube(1), far = Slab(new Vector3d(8, 8, 8), new Vector3d(9, 9, 9));
             bool agrees(DMesh3 result, bool inside, Func<Vector3d, bool> solid) => DistanceCore.Create(input, 0.25, 0.25 / 8, 0.25 / 3, double.MaxValue).Agrees(result, inside, p => null, solid);
-            Func<Vector3d, bool> none = p => false, within = p => p.Length < 1.4;
-            Assert.True(agrees(layer(0.7, 1.3), true, none));
+            Quaterniond back = new Quaterniond(new Vector3d(1, 2, 3).Normalized, -37);
+            Func<Vector3d, bool> none = p => false, within = p => (back * p).MaxAbs < 1.3, shell = p => within(p) && (back * p).MaxAbs > 0.7;
+            Assert.True(agrees(layer(0.7, 1.3), true, shell));
             Assert.True(agrees(cube(1.3), true, within));
             Assert.True(agrees(far, false, none));
             // the pocket is empty, or a corner of it is, but the result fills it; or the other way round
@@ -243,14 +266,32 @@ namespace geometry3Sharp.Tests
             Vector3d beside = 0.7 * (new Quaterniond(new Vector3d(1, 2, 3).Normalized, 37) * Vector3d.AxisX);
             Assert.False(agrees(cube(1.3), true, p => within(p) && (p - beside).Length > 0.1));
             Assert.False(agrees(far, false, p => (p - beside).Length < 0.1));
+            // a face in the pocket says nothing about the rest of it: a second solid in the filled pocket, and a hollow that takes only a half of it
+            DMesh3 doubled = cube(1.3), half = cube(1.3), hollow = turned(Slab(new Vector3d(0, -0.7, -0.7), 0.7 * Vector3d.One));
+            MeshEditor.Append(doubled, cube(0.6));
+            Assert.False(agrees(doubled, true, p => shell(p) || (back * p).MaxAbs < 0.6));
+            Assert.False(agrees(doubled, true, within));
+            hollow.ReverseOrientation();
+            MeshEditor.Append(half, hollow);
+            Assert.True(agrees(half, true, p => { Vector3d q = back * p; return within(p) && (q.x < 0 || q.MaxAbs > 0.7); }));
+            Assert.False(agrees(half, true, shell));
+            Assert.False(agrees(half, true, within));
+            // every place in the pocket is asked, however its cells are joined
+            for (int i = 0; i < 26; ++i) {
+                var to = new Vector3d((i + 1) % 3 - 1, (i + 1) / 3 % 3 - 1, (i + 1) / 9 - 1);
+                if (to != Vector3d.Zero) {
+                    Vector3d at = 0.62 * (new Quaterniond(new Vector3d(1, 2, 3).Normalized, 37) * to);
+                    Assert.False(agrees(cube(1.3), true, p => within(p) && (p - at).Length > 0.12));
+                }
+            }
             // what the mesh decides alone counts for the pocket as a whole
             bool byMesh(DMesh3 result, bool inPocket) => DistanceCore.Create(input, 0.25, 0.25 / 8, 0.25 / 3, double.MaxValue)
-                .Agrees(result, true, p => p.Length < 1.4 ? inPocket : (bool?)null, p => throw new InvalidOperationException());
+                .Agrees(result, true, p => (back * p).MaxAbs < 0.7 ? inPocket : (bool?)null, shell);
             Assert.True(byMesh(cube(1.3), true) && byMesh(layer(0.7, 1.3), false));
             Assert.False(byMesh(cube(1.3), false));
             // a face in the core
             Assert.False(agrees(cube(1.2), true, within));
-            Assert.False(agrees(layer(0.8, 1.3), true, none));
+            Assert.False(agrees(layer(0.8, 1.3), true, p => within(p) && (back * p).MaxAbs > 0.8));
             // the core on the wrong side
             Assert.False(agrees(far, true, none));
             Assert.False(agrees(cube(1.3), false, within));
@@ -259,7 +300,79 @@ namespace geometry3Sharp.Tests
             MeshEditor.Append(two, Slab(new Vector3d(4, 4, 4), new Vector3d(5, 5, 5)));
             DistanceCore cores = DistanceCore.Create(two, 0.25, 0.25 / 8, 0.25 / 3, double.MaxValue);
             Assert.False(cores.Agrees(cube(1.3), true, p => null, within));
-            Assert.False(cores.Agrees(Slab(new Vector3d(3.7, 3.7, 3.7), new Vector3d(5.3, 5.3, 5.3)), true, p => null, none));
+            Assert.False(cores.Agrees(Slab(new Vector3d(3.7, 3.7, 3.7), new Vector3d(5.3, 5.3, 5.3)), true, p => null, p => (p - 4.5 * Vector3d.One).MaxAbs < 0.8));
+        }
+
+        // the faces of the hollow lie in the borders between cells, up to the rounding
+        [Fact]
+        public void Agrees_FacesBetweenCells()
+        {
+            int count = 0;
+            for (int k = 0; k < 60; ++k) {
+                double unit = Math.Pow(10, -3 + 0.1 * k);
+                Vector3d center = (k % 3) * 0.37 * unit * new Vector3d(1, 3, -2), one = unit * Vector3d.One;
+                DMesh3 input = Slab(center - one, center + one);
+                DistanceCore core = DistanceCore.Create(input, 0.25 * unit, 0.03 * unit, 0.03 * unit, double.MaxValue);
+                for (int n = 8; n <= 20; n += 4) {
+                    Vector3d half = n * 0.03 * one;
+                    DMesh3 result = Slab(center - 1.3 * one, center + 1.3 * one), hollow = Slab(center - half, center + half);
+                    hollow.ReverseOrientation();
+                    MeshEditor.Append(result, hollow);
+                    Assert.True(core.Agrees(result, true, p => null, p => { Vector3d q = p - center; return q.MaxAbs > half.x && q.MaxAbs < 1.3 * unit; }), $"{unit} {n}");
+                    ++count;
+                }
+            }
+            Assert.Equal(240, count);
+        }
+
+        // boxes, a turned one, a dent, one inside out, one of two open halves, and points everywhere, in the common faces too
+        [Fact]
+        public void PolyhedraWinding_AsTheFullSum()
+        {
+            DMesh3 dent = CoveredCutLinesTests.Revolved(5, (0, 0), (1, 0), (1, 1), (0, 0.3)), inverted = Slab(new Vector3d(0.2, 0.2, 0.2), new Vector3d(0.7, 0.8, 0.9));
+            inverted.ReverseOrientation();
+            DMesh3 halves = Slab(new Vector3d(-1.5, -1.5, -1.5), new Vector3d(-0.5, -0.5, -0.5)), first = new DMesh3(halves), second = new DMesh3(halves);
+            MeshEditor.RemoveTriangles(first, Enumerable.Range(0, 5).ToArray());
+            MeshEditor.RemoveTriangles(second, Enumerable.Range(5, 7).ToArray());
+            var boxes = new[] { Slab(-Vector3d.One, new Vector3d(0, 1, 1)), Slab(new Vector3d(0, -1, -1), Vector3d.One), TurnedBoxes((Vector3d.Zero, 0.9 * Vector3d.One, false)) };
+            var kinds = new[] { boxes, new[] { dent, boxes[0] }, new[] { boxes[1], inverted }, new[] { boxes[1], inverted, new DMesh3(boxes[2]) }, new[] { boxes[0], first, second } };
+            var inside = new int[2];
+            foreach (DMesh3[] kind in kinds) {
+                var all = new DMesh3();
+                foreach (DMesh3 part in kind)
+                    MeshEditor.Append(all, part);
+                var winding = new PolyhedraWinding(all);
+                var tree = new DMeshAABBTree3(all, true);
+                var rnd = new Random(3);
+                for (int i = 0; i < 3000; ++i) {
+                    var p = 1.7 * new Vector3d(2 * rnd.NextDouble() - 1, 2 * rnd.NextDouble() - 1, 2 * rnd.NextDouble() - 1);
+                    if (i % 4 == 0)
+                        p.x = i % 8 == 0 ? 1e-12 : -1e-12;
+                    bool expected = tree.WindingNumber(p) > 0.5;
+                    Assert.True(expected == winding.Contains(p), $"{Array.IndexOf(kinds, kind)} {p}");
+                    ++inside[expected ? 1 : 0];
+                }
+            }
+            Assert.True(inside.Min() > 1000);
+        }
+
+        // the fast sum alone is off by more than a half somewhere
+        [Fact]
+        public void Winding_ManyPolyhedraInOnePlace_Exact()
+        {
+            // (many polyhedra in one place, as in an offset: the errors of the fast sums add up)
+            var all = new DMesh3();
+            for (int k = 0; k < 150; ++k)
+                MeshEditor.Append(all, new Sphere3Generator_NormalizedCube { Radius = 1 + 1e-3 * k, EdgeVertices = 4 }.Generate().MakeDMesh());
+            DMeshAABBTree3 tree = DistanceCore.WindingTree(all);
+            double worst = 0;
+            for (int i = 0; i < 400; ++i) {
+                Vector3d p = (0.8 + 0.0009 * i) * new Vector3d(Math.Cos(i), Math.Sin(i), Math.Sin(0.7 * i)).Normalized;
+                double full = tree.WindingNumber(p);
+                Assert.Equal((int)Math.Round(full), DistanceCore.Winding(tree, p));
+                worst = Math.Max(worst, Math.Abs(tree.FastWindingNumber(p) - full));
+            }
+            Assert.True(worst > 0.5, worst.ToString());
         }
 
         [Fact]

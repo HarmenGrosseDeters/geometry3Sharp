@@ -28,7 +28,7 @@ namespace g3
             public double Half;
             public int State;           // 0: not asked yet
             public Node[] Children;
-            public int Part;            // (Agrees)
+            public int Leaf;            // (Agrees)
         }
         const int Inside = 1, Outside = 2, Mixed = 3;
 
@@ -150,13 +150,10 @@ namespace g3
         }
 
         /// <summary>
-        /// Whether a closed mesh is right everywhere that this core was used to leave surface out, so that a gap between the polyhedra cannot go unnoticed. inside: the core belongs to the solid
-        /// (false: to its complement); solid: whether a point outside the core belongs to it, by the operands;
-        /// byMesh: the same where the mesh of this core decides it alone (or null): the mesh lies in the core, so this holds for a whole part of the rest. Three questions (the reasons are in section 7a of the note):
-        /// - no triangle meets the core. So each connected part of the core is in the solid as a whole, or not at all;
-        /// - one point of each part of the core is on the right side;
-        /// - outside the core only what was cut and classified there bounds the solid. So a connected part of the rest that has a triangle is right, and in one without, a pocket,
-        ///   the solid is the same everywhere: every cell of it is asked.
+        /// Whether a closed mesh is right everywhere that this core was used to leave surface out, so that a gap between the polyhedra cannot go unnoticed (section 7a of the note). inside: the
+        /// core belongs to the solid (false: to its complement); solid: whether a point outside the core belongs to it, by the operands; byMesh: the same where the mesh of this core decides it
+        /// alone (or null). No triangle meets the core, and at the center of every cell that no triangle meets the winding number is 1 in the solid and 0 outside. It is the same in all of a
+        /// group of such cells joined by faces, so the result is asked once per group; and so is byMesh, because its mesh lies in the core. solid is asked at every cell.
         /// Builds the whole octree. True when cancelled.
         /// </summary>
         internal bool Agrees(DMesh3 result, bool inside, Func<Vector3d, bool?> byMesh, Func<Vector3d, bool> solid, CancellationToken cancel = default)
@@ -181,16 +178,10 @@ namespace g3
                     if (n.State == Mixed) {
                         level.AddRange(n.Children);
                     } else {
-                        n.Part = leaves.Count;
+                        n.Leaf = leaves.Count;
                         leaves.Add(n);
                     }
             }
-            // (cells that share a part of a face; parts that touch in an edge only stay two, and are both asked)
-            var part = new int[leaves.Count];
-            for (int i = 0; i < part.Length; ++i) part[i] = i;
-            join_parts(root, part);
-            for (int i = 0; i < part.Length; ++i) part[i] = ExactMeshArrangement.find_root(part, i);
-
             var met = new int[leaves.Count];
             int bad = 0;
             int[] triangles = result.TriangleIndices().ToArray();
@@ -199,94 +190,105 @@ namespace g3
                     return;
                 Vector3d a = default, b = default, c = default;
                 result.GetTriVertices(triangles[i], ref a, ref b, ref c);
-                if (meets_core(root, a, b, c, result.GetTriBounds(triangles[i]), part, met))
+                if (meets_core(root, a, b, c, result.GetTriBounds(triangles[i]), met))
                     Volatile.Write(ref bad, 1);
             });
             if (cancel.IsCancellationRequested)
                 return true;
             if (bad != 0)
                 return false;
+            var group = new int[leaves.Count];
+            for (int i = 0; i < group.Length; ++i) group[i] = i;
+            join_groups(root, met, group);
             var asked = new List<int>();
-            for (int i = 0; i < part.Length; ++i)
-                if (met[part[i]] == 0 && (part[i] == i || leaves[i].State == Outside))
+            for (int i = 0; i < group.Length; ++i) {
+                group[i] = group[group[i]];         // (the smallest id is the root, and is done before)
+                if (group[i] == i && met[i] == 0)
                     asked.Add(i);
-            if (asked.Count == 0)
-                return true;
-            // (the fast sum is off by up to 1 at a point almost on a face: the full sum confirms)
-            var tree = new DMeshAABBTree3(result, true);
-            tree.FastWindingNumber(Vector3d.Zero);
-            var held = new int[leaves.Count];      // (per part: 1 not in the solid, 2 in it; 0: it has a triangle, or is right)
+            }
+            DMeshAABBTree3 tree = WindingTree(result);
             gParallel.ForRange(asked.Count, (k) => {
-                int i = asked[k];
-                if (part[i] != i || cancel.IsCancellationRequested)
+                if (cancel.IsCancellationRequested)
                     return;
-                Node n = leaves[i];
-                double w = tree.FastWindingNumber(n.Center);
-                if (Math.Abs(w - Math.Round(w)) > 0.1)
-                    w = tree.WindingNumber(n.Center);
-                held[i] = w >= 0.5 ? 2 : 1;
-                bool? right = n.State == Inside ? inside : byMesh(n.Center);
-                if (right != null && right.Value != (held[i] == 2))
-                    Volatile.Write(ref bad, 1);
-                if (right != null)
-                    held[i] = 0;
-            });
-            gParallel.ForRange(asked.Count, (k) => {
                 Node n = leaves[asked[k]];
-                if (held[part[asked[k]]] != 0 && Volatile.Read(ref bad) == 0 && cancel.IsCancellationRequested == false && solid(n.Center) != (held[part[asked[k]]] == 2))
+                int w = Winding(tree, n.Center);
+                bool? right = n.State == Inside ? inside : byMesh(n.Center);
+                if ((w != 0 && w != 1) || (right != null && right.Value != (w == 1)))
+                    Volatile.Write(ref bad, 1);
+                met[asked[k]] = right != null ? 1 : w == 1 ? 2 : 3;     // (1: nothing more to ask)
+            });
+            gParallel.ForRange(leaves.Count, (i) => {
+                if (met[group[i]] > 1 && Volatile.Read(ref bad) == 0 && cancel.IsCancellationRequested == false && solid(leaves[i].Center) != (met[group[i]] == 2))
                     Volatile.Write(ref bad, 1);
             });
             return bad == 0 || cancel.IsCancellationRequested;
         }
 
-        // whether the triangle meets a cell of the core; marks the parts of the rest that it meets
-        static bool meets_core(Node n, in Vector3d a, in Vector3d b, in Vector3d c, in AxisAlignedBox3d box, int[] part, int[] met)
+        /// <summary> a tree for Winding from several threads </summary>
+        internal static DMeshAABBTree3 WindingTree(DMesh3 mesh)
         {
-            if (box.Min.x > n.Center.x + n.Half || box.Min.y > n.Center.y + n.Half || box.Min.z > n.Center.z + n.Half
-                || box.Max.x < n.Center.x - n.Half || box.Max.y < n.Center.y - n.Half || box.Max.z < n.Center.z - n.Half)
+            var tree = new DMeshAABBTree3(mesh, true);
+            tree.EnsureFastWindingBoundCache();
+            return tree;
+        }
+
+        /// <summary> the winding number of a closed mesh: the integer that the bound of the fast sum leaves, else the full sum. (Next to many polyhedra the fast sum can be off by more than 1) </summary>
+        internal static int Winding(DMeshAABBTree3 tree, Vector3d p)
+        {
+            tree.FastWindingNumberWithBound(p, 0.5, out double w, out double bound);
+            return (int)Math.Round(bound < 1 - Math.Abs(w - Math.Round(w)) ? w : tree.WindingNumber(p));
+        }
+
+        // whether the triangle meets a cell of the core; marks the other cells that it meets
+        static bool meets_core(Node n, in Vector3d a, in Vector3d b, in Vector3d c, in AxisAlignedBox3d box, int[] met)
+        {
+            // (a little larger: a triangle in the common face of two cells must meet at least one of them, whatever the rounding, or they are joined across it)
+            double h = (1 + 1e-6) * n.Half;
+            if (box.Min.x > n.Center.x + h || box.Min.y > n.Center.y + h || box.Min.z > n.Center.z + h
+                || box.Max.x < n.Center.x - h || box.Max.y < n.Center.y - h || box.Max.z < n.Center.z - h)
                 return false;
-            if (n.State == Outside && Volatile.Read(ref met[part[n.Part]]) != 0)
+            if (n.State == Outside && Volatile.Read(ref met[n.Leaf]) != 0)
                 return false;
-            if (gs.WindingNumberOctree.TriangleBoxOverlap(a - n.Center, b - n.Center, c - n.Center, n.Half) == false)
+            if (gs.WindingNumberOctree.TriangleBoxOverlap(a - n.Center, b - n.Center, c - n.Center, h) == false)
                 return false;
             if (n.State == Inside)
                 return true;
             if (n.State == Outside) {
-                Volatile.Write(ref met[part[n.Part]], 1);
+                Volatile.Write(ref met[n.Leaf], 1);
                 return false;
             }
             foreach (Node child in n.Children)
-                if (meets_core(child, a, b, c, box, part, met))
+                if (meets_core(child, a, b, c, box, met))
                     return true;
             return false;
         }
 
-        // joins the leaves of one kind that share a part of a face (axis: the bit of the children)
-        static void join_parts(Node n, int[] part)
+        // joins the leaves of one kind that share a part of a face, without those that a triangle meets (axis: the bit of the children)
+        static void join_groups(Node n, int[] met, int[] group)
         {
             if (n.State != Mixed)
                 return;
             for (int i = 0; i < 8; ++i) {
-                join_parts(n.Children[i], part);
+                join_groups(n.Children[i], met, group);
                 for (int axis = 1; axis < 8; axis *= 2)
                     if ((i & axis) == 0)
-                        join_across(n.Children[i], n.Children[i | axis], axis, part);
+                        join_across(n.Children[i], n.Children[i | axis], axis, met, group);
             }
         }
 
-        static void join_across(Node low, Node high, int axis, int[] part)
+        static void join_across(Node low, Node high, int axis, int[] met, int[] group)
         {
             if (low.State != Mixed && high.State != Mixed) {
-                if (low.State == high.State) {
-                    int a = ExactMeshArrangement.find_root(part, low.Part), b = ExactMeshArrangement.find_root(part, high.Part);
+                if (low.State == high.State && met[low.Leaf] == 0 && met[high.Leaf] == 0) {
+                    int a = ExactMeshArrangement.find_root(group, low.Leaf), b = ExactMeshArrangement.find_root(group, high.Leaf);
                     if (a != b)
-                        part[Math.Max(a, b)] = Math.Min(a, b);
+                        group[Math.Max(a, b)] = Math.Min(a, b);
                 }
                 return;
             }
             for (int i = 0; i < 8; ++i)
                 if ((i & axis) == 0)
-                    join_across(low.State == Mixed ? low.Children[i | axis] : low, high.State == Mixed ? high.Children[i] : high, axis, part);
+                    join_across(low.State == Mixed ? low.Children[i | axis] : low, high.State == Mixed ? high.Children[i] : high, axis, met, group);
         }
 
         int state_of(Node n)

@@ -249,25 +249,12 @@ namespace gs
                 return core == null ? null : core.Ask;
             };
             booleanOp.CoreAgrees = (result) => {
-                var inInput = new Lazy<DMeshAABBTree3>(() => winding_tree(workMesh));
-                var inPolyhedra = new Lazy<DMeshAABBTree3>(() => winding_tree(polyhedra));
-                bool contains(DMeshAABBTree3 tree, Vector3d p)
-                {
-                    double w = tree.FastWindingNumber(p);
-                    return (Math.Abs(w - Math.Round(w)) > 0.1 ? tree.WindingNumber(p) : w) >= 0.5;
-                }
+                var inInput = new Lazy<DMeshAABBTree3>(() => DistanceCore.WindingTree(workMesh));
+                var inPolyhedra = new Lazy<PolyhedraWinding>(() => new PolyhedraWinding(polyhedra));
                 return core.Agrees(result, Mode != OffsetModes.Inward,
-                    (p) => Mode != OffsetModes.DoubleSided && contains(inInput.Value, p) == (Mode == OffsetModes.Outward) ? Mode == OffsetModes.Outward : (bool?)null,
-                    (p) => contains(inPolyhedra.Value, p) == (Mode != OffsetModes.Inward), Cancellation);
+                    (p) => Mode != OffsetModes.DoubleSided && DistanceCore.Winding(inInput.Value, p) > 0 == (Mode == OffsetModes.Outward) ? Mode == OffsetModes.Outward : (bool?)null,
+                    (p) => inPolyhedra.Value.Contains(p) == (Mode != OffsetModes.Inward), Cancellation);
             };
-        }
-
-        // (with the caches of the fast winding numbers built, for questions from several threads)
-        static DMeshAABBTree3 winding_tree(DMesh3 mesh)
-        {
-            var tree = new DMeshAABBTree3(mesh, true);
-            tree.FastWindingNumber(Vector3d.Zero);
-            return tree;
         }
 
         const int MaxOverlapPairs = 20000000;

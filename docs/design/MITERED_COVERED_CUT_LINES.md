@@ -179,23 +179,28 @@ But almost every point nearer to the input than `d` lies in the offset. `Distanc
 
 1. The mesh is closed and not empty.
 2. No triangle of it meets a cell of the core.
-3. In each connected part of the core one point is on the right side (in the result; outside it for `Inward`).
-4. In each connected part of the other cells that no triangle meets (a pocket) the result is what the input and the polyhedra give, asked at the center of every cell.
+3. Every cell of the core is on the right side: winding number 1 (`Inward`: 0).
+4. Every other cell that no triangle meets has at its center the winding number that the input and the polyhedra give: 1 in the solid, 0 outside.
 
-`DistanceCore.Agrees` asks 2 to 4 and builds the whole octree for it. The input lies in the core, so what the input decides alone holds for a pocket as a whole and is asked once.
+`DistanceCore.Agrees` asks 2 to 4 and builds the whole octree for it. The winding number of the result is the same in all cells that are joined by faces without a triangle in them, so it is asked once for such a group. The input lies in the core, so what the input decides alone is asked once per group too.
+What the polyhedra give is asked at every cell: `PolyhedraWinding` looks only at the polyhedra whose box holds the point, a convex one by its planes. The fast sum over all of them is no use here: its error bound adds up to more than 1 where hundreds overlap, and once it lay within 0.1 of a wrong integer.
 
-**Why that is enough.** Let `R` be the result with the core and `U` the one without, so what the input and the polyhedra give.
+**Why that is enough.** By 2 and 3 all of the core is in the result (`Inward`: outside it). All of it is nearer than `d`, so that is right for the offset, also where the polyhedra have a gap. Outside the core the result is compared with the input and the polyhedra in every cell that no triangle meets. An error can only hide in cells that a triangle meets, so within about one cell of a face of the result: `d / 8` to `d / 4` next to the core, where such an error would begin.
+The faces there are cut and classified as without the core, and the checks of the offset on the vertices follow.
 
-- By 2, `R` has no boundary in the core, so each part of the core is in `R` as a whole or not at all, and 3 says which. All of the core is nearer than `d`, so that is right for the offset, also where `U` has a gap.
-- A piece of a triangle that stays away from the core has all its cut lines, so it is a face of `R` exactly if it is one of `U`. A piece that reaches into the core can lack a cut line there. If it were taken as a face, 2 would find it. If it were left out although a part of it is a face of `U`, the mesh is open (1), or the whole bubble that it closes is missing.
-- So outside the core `R` and `U` have the same boundary, up to such a bubble. In a part that a triangle meets they are then the same everywhere, and a pocket is asked by 4, at every cell, so that a bubble that begins at the core, where the cells are small, shows too.
+**What can still differ from the path without the core.** Only with a gap in the polyhedra. A gap in the core is filled where that path refuses the offset, because the vertices of the gap are too near to the input. The result is right there. A part of the gap that lies outside the core's cells stays, between about 0.78 `d` (cells of `d / 8`) and `d`, as without the core. The distance check of the offset judges it, with its limit of 0.95 `d`.
+Known case: with one of 26 polyhedra taken away by hand, `Inward`, a lump of 0.08 by 0.13 by 0.09 `d` stays, its nearest vertex at 0.963 `d`. Its faces are faces that the polyhedra give.
 
-The result is therefore `U` with the gaps in the core filled. What is left to the points of 4 is a bubble smaller than a cell, or one in a part that has other triangles; neither was seen in any probe. The checks of the offset on the vertices of the result follow, as without the core.
+**What the exact review found.** Four rounds took polyhedra away by hand, and each found a wrong `Success` that the check of that time let through:
 
-**What can still differ from the path without the core.** Only with a gap in the polyhedra, and then a gap in the core is filled where that path refuses the offset: the vertices of the gap are too near to the input. The result is right there. A part of the gap that lies outside the core's cells stays, between about 0.78 `d` (cells of `d / 8`) and `d`, as without the core. The distance check of the offset judges it, with its limit of 0.95 `d`.
-Known case: with one of 26 polyhedra taken away by hand, `Inward`, a lump of 0.08 by 0.13 by 0.09 `d` stays, its nearest vertex at 0.963 `d`. Its faces are faces of `U`.
+| check | wrong result |
+|---|---|
+| none | a shell without polyhedra is gone |
+| points at `d / 2` over every face, edge and vertex are covered | a cavity 0.45 `d` inside its outer shell is filled |
+| these points at 0.992 `d` too | a hollow bar is filled: what bounds its void lies in the core, the void reaches beyond it (16 of 450 shapes) |
+| the finished result, one point per connected region without a face | a cavity 12 `d` wide with a small box in it is filled: the region has a face, the box's |
 
-**How it was found.** Three rounds of the exact review took polyhedra away by hand. Without any check of the core a shell without polyhedra vanished. With test points next to every face, edge and vertex the core was refused in most cases, but a cavity 0.45 `d` inside its outer shell was filled, and with more points a hollow bar: what bounds its void lies in the core, and the void reaches beyond it into a thin tube along the axis. The shapes of that probe: 16 wrong of 450 with the points, none with the check above.
+With the check above none of these is left, nor one in about 900 further runs with polyhedra taken away. With every polyhedron present the core was never given up, except for empty results, and never changed a result.
 
 **Where it is off.**
 
@@ -209,18 +214,18 @@ A cancelled offset stops while the octree is built and in the check of the resul
 
 **Doubles suffice** for the core, with that margin. The state of a cell depends on the cell alone and the cell size on the mesh and the limits, so the answers do not depend on the threads.
 
-**Measured** (cloud machine, 4 cores, after a warm-up, one run each unless stated, registered on #2363; preliminary until the runner set of 15 models):
+**Measured** (cloud machine, 4 cores, after a warm-up, one run each, registered on #2363; preliminary until the runner set of 15 models):
 
 | model | mode, distance | without (s) | with (s) | factor | pieces without | pieces with |
 |---|---|---:|---:|---:|---:|---:|
-| 129920 | `Outward` 0.05 | 6.9 | 5.0 | 1.4 | 120,738 | 79,704 |
-| 560534 | `Outward` 0.05 | 39.4 | 24.1 | 1.6 | 489,733 | 288,429 |
-| 560534 | `Inward` 0.02 | 16.8 | 7.7 | 2.2 | 363,993 | 127,200 |
-| 472093 | `Outward` 0.05 | 111.1 | 55.1 | 2.0 | 1,452,914 | 555,292 |
-| 314587 | `Outward` 0.02 (mean of 2) | 34.4 | 34.1 | 1.0 | 488,780 | 456,665 |
-| 1559370 | `Outward` 0.02 | 134.2 | 55.7 | 2.4 | 511,796 | 447,460 |
+| 129920 | `Outward` 0.05 | 3.4 | 2.8 | 1.2 | 121,593 | 79,704 |
+| 560534 | `Outward` 0.05 | 20.7 | 16.1 | 1.3 | 490,956 | 288,904 |
+| 560534 | `Inward` 0.02 | 10.4 | 5.9 | 1.8 | 365,773 | 127,275 |
+| 472093 | `Outward` 0.05 | 72.1 | 42.2 | 1.7 | 1,454,033 | 555,292 |
+| 314587 | `Outward` 0.02 | 27.9 | 27.6 | 1.0 | 488,780 | 456,665 |
+| 1559370 | `Outward` 0.02 | 91.2 | 37.7 | 2.4 | 511,796 | 447,460 |
 
-Every mesh is the same bit for bit with and without the core, and the core was never given up. 314587 gains nothing: only 4 % of its triangles lie in the core (23 to 32 % in the first four rows, 17 % for 1559370). These times are from before the check of the result. With it: 129920 1.5, 560534 `Inward` 1.6, 314587 0.9 to 1.05, the same meshes; the check takes 0.1 to 0.4 s.
+Every mesh is the same bit for bit with and without the core, and the core was never given up. The check of the result takes 0.1 to 0.6 s of it. 314587 gains nothing: only 4 % of its triangles lie in the core (23 to 32 % in the first four rows, 17 % for 1559370).
 
 ## 8. Prior art and patents
 
