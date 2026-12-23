@@ -115,6 +115,7 @@ namespace gs
                 try {
                     cuts[i] = new SolidPlaneCut(mesh, origins[i], normals[i]) { ComputeRemoved = computeRemoved };
                     cuts[i].Compute();
+                    cuts[i].merged = null;      // (kept by a failed cut: not once per plane)
                 } catch (Exception e) {
                     errors[i] = e;
                 }

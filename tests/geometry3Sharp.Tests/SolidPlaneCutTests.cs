@@ -674,7 +674,15 @@ namespace geometry3Sharp.Tests
         {
             public int[] Bad = { };
             public int Count { get; set; }
-            public Vector3d this[int i] => Array.IndexOf(Bad, i) >= 0 ? throw new InvalidOperationException("plane " + i) : new Vector3d(0, 0, 1);
+            // which planes were asked for, and whether the parallel loops were off then
+            public readonly System.Collections.Concurrent.ConcurrentDictionary<int, bool> Serial = new System.Collections.Concurrent.ConcurrentDictionary<int, bool>();
+            public Vector3d this[int i]
+            {
+                get {
+                    Serial[i] = gParallel.SerialOnThisThread;
+                    return Array.IndexOf(Bad, i) >= 0 ? throw new InvalidOperationException("plane " + i) : new Vector3d(0, 0, 1);
+                }
+            }
             public IEnumerator<Vector3d> GetEnumerator() => throw new NotSupportedException();
             System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => throw new NotSupportedException();
         }
@@ -689,11 +697,52 @@ namespace geometry3Sharp.Tests
             Assert.Empty(SolidPlaneCut.CutEach(box, new Vector3d[0], new Vector3d[0]));
             Assert.Equal(CutStatus.InvalidInput, SolidPlaneCut.CutEach(null, new Vector3d[1], new[] { Vector3d.AxisZ })[0].Status);
             foreach (int count in new[] { 2, 2 * Environment.ProcessorCount + 2 }) {
-                var error = Assert.Throws<InvalidOperationException>(() => SolidPlaneCut.CutEach(box,
-                    new Planes { Count = count, Bad = new[] { count - 1, 1 } }, new Planes { Count = count }));
+                var origins = new Planes { Count = count, Bad = new[] { count - 1, 1 } };
+                var error = Assert.Throws<InvalidOperationException>(() => SolidPlaneCut.CutEach(box, origins, new Planes { Count = count }));
                 Assert.Equal("plane 1", error.Message);
+                Assert.Equal(count, origins.Serial.Count);      // the other planes were cut all the same
             }
             Assert.False(gParallel.SerialOnThisThread);
+        }
+
+        // many planes: every cut runs without parallel loops of its own; the caller's setting comes back, whichever it was
+        [Fact]
+        public void CutEach_ManyPlanes_NoParallelLoopInsideTheParallelLoop()
+        {
+            DMesh3 box = Box(0, 0, 0, 1, 1, 2);
+            var origins = new Planes { Count = 2 * Environment.ProcessorCount + 2 };
+            SolidPlaneCut.CutEach(box, origins, new Planes { Count = origins.Count });
+            Assert.Equal(origins.Count, origins.Serial.Count);
+            Assert.True(origins.Serial.Values.All(serial => serial));
+            Assert.False(gParallel.SerialOnThisThread);
+            gParallel.SerialOnThisThread = true;
+            try {
+                SolidPlaneCut.CutEach(box, origins, new Planes { Count = origins.Count });
+                Assert.True(gParallel.SerialOnThisThread);
+            } finally {
+                gParallel.SerialOnThisThread = false;
+            }
+        }
+
+        [Theory]
+        [MemberData(nameof(Similarity.Names), MemberType = typeof(Similarity))]
+        public void CutEach_SameInEveryFrame(string frame)
+        {
+            Similarity s = Similarity.ByName(frame);
+            DMesh3 plate = Plate(), moved = Invariance.Transformed(plate, s);
+            var planes = Enumerable.Range(0, 2 * Environment.ProcessorCount).Select(i =>
+                (Origin: new Vector3d(3 + 0.01 * i, 1 + 0.02 * i, 1), Normal: new Vector3d(1, -1 + 0.1 * i, -0.5).Normalized)).ToArray();
+            SolidPlaneCut[] a = SolidPlaneCut.CutEach(plate, planes.Select(p => p.Origin).ToArray(), planes.Select(p => p.Normal).ToArray());
+            SolidPlaneCut[] b = SolidPlaneCut.CutEach(moved, planes.Select(p => s.Apply(p.Origin)).ToArray(), planes.Select(p => s.ApplyDirection(p.Normal)).ToArray());
+            double scale = s.Scale * s.Scale * s.Scale;
+            for (int i = 0; i < a.Length; ++i) {
+                AssertVolumes(Volume(a[i].Kept) * scale, Volume(a[i].Removed) * scale, b[i]);
+                if (!s.IsExact)
+                    continue;
+                Assert.Equal(a[i].Kept.Triangles(), b[i].Kept.Triangles());
+                foreach (int vid in a[i].Kept.VertexIndices())
+                    Assert.Equal(s.Scale * a[i].Kept.GetVertex(vid), b[i].Kept.GetVertex(vid));
+            }
         }
 
         [Fact]

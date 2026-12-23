@@ -19,7 +19,7 @@ namespace g3
 	///
 	/// The result is not checked: true from Cut() and FillHoles() does not mean a clean mesh. A plane a tiny distance beside a vertex or a
 	/// face leaves wall triangles that are nearly degenerate, and a few cuts cross themselves or touch at one vertex. To cut a closed solid
-	/// into halves that are clean, or get a failure, use <see cref="gs.SolidPlaneCut"/>.
+	/// into halves that are checked, or get a failure, use <see cref="gs.SolidPlaneCut"/>.
 	/// 
 	/// Algorithm is:
 	///    1) find all edge crossings

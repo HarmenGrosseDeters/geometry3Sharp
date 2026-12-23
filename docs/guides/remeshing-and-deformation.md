@@ -281,7 +281,7 @@ The mesh a backtrack returns is certified clean, not always the converged ARAP p
 - **Caps (`FillHoles`):** A loop gets a `SimpleHoleFiller` cap (one triangle for 3 vertices, else a fan around a new centroid vertex) where the fan cannot cross itself. Nested loops (torus, tube) and loops that are not star-shaped are triangulated in the plane, without new vertices; a section that crosses itself still gets fans.
 - **Bad caps:** `FillHoles()` returns `false` and sets `CapNotClean` when a cap is degenerate or crosses the mesh or another cap (e.g. nested shells that face the same way). The caps stay in the mesh. Caps that only touch other parts do not count.
 - **Not checked:** the rest of the result, so a mesh can be not clean although `Cut()` and `FillHoles()` return `true`. On clean real solids, with mostly difficult planes, that was 1 cut in 9. Most of these have only nearly degenerate wall triangles, from a plane a tiny distance beside a vertex or a face, in a closed mesh of the right volume. The rest cross themselves or touch at a vertex.
-- **Which one to use:** `SolidPlaneCut` for closed solids that go on to a boolean, offset or tet mesher; `MeshPlaneCut` for open meshes, for edits in place, or where tiny triangles do no harm. To check its result, call `MeshRobustRepair.NotCleanReason`.
+- **Which one to use:** `SolidPlaneCut` for closed solids that go on to a boolean, offset or tet mesher; `MeshPlaneCut` for open meshes, for edits in place, or where tiny triangles do no harm. To check a capped result, call `MeshRobustRepair.NotCleanReason` (an open mesh is always "not closed" there).
 - **Example:** [PlaneCutExample.cs](../examples/PlaneCutExample.cs)
 
 ### Cutting a solid (`SolidPlaneCut`)
