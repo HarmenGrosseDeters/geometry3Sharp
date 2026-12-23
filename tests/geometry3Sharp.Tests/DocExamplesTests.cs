@@ -378,6 +378,23 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void MeshRepairExample_RepairAndCheckWalls_MarksAnOpenSheetThatIsLost()
+        {
+            // a unit box with an open sheet through its top face, half of it outside: the box is the result
+            DMesh3 input = MeshRobustRepairLostOutsideTests.BoxWithSheetThroughTop();
+            bool wallLost;
+            double lostShare;
+            DMesh3 result = MeshRepairExample.RepairAndCheckWalls(input, out wallLost, out lostShare);
+            Assert.Equal("", MeshRobustRepair.NotCleanReason(result));
+            Assert.InRange(Volume(result), 1 - 1e-9, 1 + 1e-9);
+            Assert.True(wallLost);
+            Assert.InRange(lostShare, 0.05, 0.056);
+            MeshRepairExample.RepairAndCheckWalls(Sphere(1, Vector3d.Zero), out wallLost, out lostShare);
+            Assert.False(wallLost);
+            Assert.Equal(0.0, lostShare);
+        }
+
+        [Fact]
         public void HoleFillExample_FillsAllHoles()
         {
             DMesh3 mesh = Sphere(1, Vector3d.Zero);

@@ -97,7 +97,7 @@ namespace geometry3Sharp.Tests
         {
             DMesh3 m = Moved(Fan(n, rho, 0), new Vector3d(ax, ay, az), angle, scale, new Vector3d(tx, ty, tz));
             // a flat ring keeps the angle term at its pins (the documented limit (3)): seed 268 needs more than the default 64 windows per vertex
-            var g = new PolyhedralGeodesicDistance(m) { MaxWindows = 400L * m.VertexCount };
+            var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false, MaxWindows = 400L * m.VertexCount };
             Assert.Equal(PolyhedralGeodesicStatus.Ok, g.Compute(new[] { src }));
             double err = StraightError(m, g, src, out double below);
             Assert.True(err <= 1e-11, $"seed {seed}: |Distance - straight| up to {err} of the extent");
@@ -131,7 +131,7 @@ namespace geometry3Sharp.Tests
         {
             // (the rotation from its stored entries, FarPlaneRotation: the counts are exact only for one mesh; ax .. angle record where it came from)
             DMesh3 m = MovedStored(Fan(n, rho, 0), FarPlaneRotation[seed], scale, new Vector3d(tx, ty, tz));
-            var g = new PolyhedralGeodesicDistance(m);
+            var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false };
             Assert.Equal(PolyhedralGeodesicStatus.Ok, g.Compute(new[] { src }));
             double perVertex = (double)g.Windows / m.VertexCount;
             Assert.True(perVertex <= 24, $"seed {seed}: {perVertex} windows per vertex (measured 15.6 / 18.0, master 21.7 / 27.2)");
@@ -139,7 +139,7 @@ namespace geometry3Sharp.Tests
             Assert.True(StraightError(m, g, src, out _) <= 1e-11, $"seed {seed}");
             Assert.Equal((windows, merges), (g.Windows, g.Merges));
             // a finite MaxDistance above every distance: rule 4' is off, the distances are the same
-            var f = new PolyhedralGeodesicDistance(m) { MaxDistance = 1e9 };
+            var f = new PolyhedralGeodesicDistance(m) { SecondAttempt = false, MaxDistance = 1e9 };
             Assert.Equal(PolyhedralGeodesicStatus.Ok, f.Compute(new[] { src }));
             Assert.Equal((windowsFinite, mergesFinite), (f.Windows, f.Merges));
             foreach (int v in m.VertexIndices()) Assert.True(Math.Abs(f.Distance[v] - g.Distance[v]) <= 1e-11 * m.CachedBounds.MaxDim, $"seed {seed}: vertex {v}");
@@ -161,7 +161,7 @@ namespace geometry3Sharp.Tests
                     double[] R = (double[])FarPlaneRotation[seed].Clone();
                     for (int k = 0; k < 9; ++k) R[k] = Ulps(R[k], rnd.Next(3) - 1);
                     DMesh3 m = MovedStored(Fan(n, rho, 0), R, scale, t);
-                    var g = new PolyhedralGeodesicDistance(m);
+                    var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false };
                     Assert.Equal(PolyhedralGeodesicStatus.Ok, g.Compute(new[] { src }));
                     Assert.True(StraightError(m, g, src, out _) <= 1e-11, $"seed {seed}, trial {trial}");
                 }
@@ -175,7 +175,7 @@ namespace geometry3Sharp.Tests
         public void PyramidFan_SourceAtASliverApex_IsOkWithinTheDefaultBudget()
         {
             int n = 24; DMesh3 m = PyramidFan(n); int src = (n / 2) * (n + 1) + n / 2;
-            var g = new PolyhedralGeodesicDistance(m);
+            var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false };
             Assert.Equal(PolyhedralGeodesicStatus.Ok, g.Compute(new[] { src }));
             Assert.True(g.Windows <= 30L * m.VertexCount, $"{(double)g.Windows / m.VertexCount} windows per vertex");
             // never below the straight distance; above it at most by the detour over the pyramid (its height, twice)
@@ -196,7 +196,7 @@ namespace geometry3Sharp.Tests
             var mc = new MarchingCubes { Implicit = torus, Bounds = torus.Bounds(), CubeSize = 0.1 };
             mc.Generate();
             DMesh3 m = mc.Mesh;
-            var g = new PolyhedralGeodesicDistance(m);
+            var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false };
             Assert.Equal(PolyhedralGeodesicStatus.Ok, g.Compute(new[] { 0 }));
             Assert.True(g.Windows <= 36L * m.VertexCount, $"{(double)g.Windows / m.VertexCount} windows per vertex");
             Vector3d ps = m.GetVertex(0); double ext = m.CachedBounds.MaxDim;
@@ -234,7 +234,7 @@ namespace geometry3Sharp.Tests
             var sub = new DSubmesh3(m, tris); DMesh3 sm = sub.SubMesh; int s0 = sub.MapVertexToSubmesh(0);
             var orc = new ExactMeshGeodesicDistance(sm);
             Assert.Equal(ExactMeshGeodesicDistance.Result.Ok, orc.Compute(new[] { s0 }));
-            var gs = new PolyhedralGeodesicDistance(sm); var gm = new PolyhedralGeodesicDistance(m);
+            var gs = new PolyhedralGeodesicDistance(sm) { SecondAttempt = false }; var gm = new PolyhedralGeodesicDistance(m) { SecondAttempt = false };
             Assert.Equal(PolyhedralGeodesicStatus.Ok, gs.Compute(new[] { s0 }));
             Assert.Equal(PolyhedralGeodesicStatus.Ok, gm.Compute(new[] { 0 }));
             double ext = sm.CachedBounds.MaxDim, tol = 1e-12 * ext;
@@ -267,7 +267,7 @@ namespace geometry3Sharp.Tests
                                     if (!alt || ((i + j) & 1) == 0) { m.AppendTriangle(a, b, d); m.AppendTriangle(a, d, c); } else { m.AppendTriangle(a, b, c); m.AppendTriangle(b, d, c); }
                                 }
                             foreach (int src in new[] { 0, (ny / 2) * nx + nx / 2 }) {
-                                var g = new PolyhedralGeodesicDistance(m);
+                                var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false };
                                 var st = g.Compute(new[] { src });
                                 string what = $"h={h} {nx}x{ny} alt={alt} src={src}: {st}";
                                 Assert.True(st == PolyhedralGeodesicStatus.Ok || st == PolyhedralGeodesicStatus.WindowLimit, what);
@@ -298,7 +298,7 @@ namespace geometry3Sharp.Tests
         {
             Similarity s = Similarity.ByName(name);
             int n = 16; DMesh3 a = PyramidFan(n), b = Invariance.Transformed(a, s); int src = (n / 2) * (n + 1) + n / 2;
-            var ga = new PolyhedralGeodesicDistance(a); var gb = new PolyhedralGeodesicDistance(b);
+            var ga = new PolyhedralGeodesicDistance(a) { SecondAttempt = false }; var gb = new PolyhedralGeodesicDistance(b) { SecondAttempt = false };
             Assert.Equal(PolyhedralGeodesicStatus.Ok, ga.Compute(new[] { src }));
             var sb = gb.Compute(new[] { src });
             if (sb == PolyhedralGeodesicStatus.DegenerateTriangles) {
@@ -322,14 +322,14 @@ namespace geometry3Sharp.Tests
         public void PyramidFan_RepeatedAndConcurrentRuns_SameBits()
         {
             int n = 16; DMesh3 m = PyramidFan(n); int src = (n / 2) * (n + 1) + n / 2;
-            var g = new PolyhedralGeodesicDistance(m);
+            var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false };
             Assert.Equal(PolyhedralGeodesicStatus.Ok, g.Compute(new[] { src }));
             double[] first = (double[])g.Distance.Clone(); long windows = g.Windows;
             Assert.Equal(PolyhedralGeodesicStatus.Ok, g.Compute(new[] { src }));
             Assert.Equal(first, g.Distance);
             Assert.Equal(windows, g.Windows);
             var results = new double[4][];
-            Parallel.For(0, 4, k => { var gk = new PolyhedralGeodesicDistance(m); gk.Compute(new[] { src }); results[k] = gk.Distance; });
+            Parallel.For(0, 4, k => { var gk = new PolyhedralGeodesicDistance(m) { SecondAttempt = false }; gk.Compute(new[] { src }); results[k] = gk.Distance; });
             foreach (var r in results) Assert.Equal(first, r);
         }
     }

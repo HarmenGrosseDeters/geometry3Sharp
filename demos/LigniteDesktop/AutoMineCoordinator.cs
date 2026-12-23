@@ -930,6 +930,7 @@ namespace LigniteDesktop
             double localQueueM3 = plan.InitialFaceQueueM3;
             int maxStrips = MaxStripsPerStep;
             var tmpClasses = new double[store.RemovedByClass.Length];
+            var cutClasses = new double[store.RemovedByClass.Length];
             double px = Pos.X, py = Pos.Y, floorZ = ActiveTerraceFloorZ;
             double density = _stripDensityBankPerRad; long densityKey = _stripDensityKey;
 
@@ -972,16 +973,17 @@ namespace LigniteDesktop
                     cutFront = nextFront;
                     if (!double.IsInfinity(digBudget)) digBudget -= removed;
                     if (digBudget > 0.0 && _interlocks && plan.FaceSegment != null && prep.RemovedCol != null) {
-                        Array.Clear(tmpClasses, 0, tmpClasses.Length);
+                        Array.Clear(cutClasses, 0, cutClasses.Length);
                         for (int ci = 0; ci < prep.Work.Count; ++ci) {
                             if (!prep.Changed[ci] || prep.RemovedCol[ci] == null) continue;
                             foreach (var (rx, ry, zt, zb) in prep.RemovedCol[ci]) {
-                                if (zt - zb < 1e-9) continue;
+                                Array.Clear(tmpClasses, 0, tmpClasses.Length);
                                 store.AccumulateClasses(rx, ry, zt, zb, tmpClasses);
+                                for (int c = 0; c < tmpClasses.Length; ++c) cutClasses[c] += tmpClasses[c] * prep.ColumnAreaM2[ci];
                             }
                         }
-                        for (int c = 0; c < tmpClasses.Length; ++c)
-                            if (tmpClasses[c] > 0.01) localQueueM3 += tmpClasses[c];
+                        for (int c = 0; c < cutClasses.Length; ++c)
+                            if (cutClasses[c] > 0.01) localQueueM3 += cutClasses[c];
                     }
                 } else {
                     float stepRad = MathF.Abs(nextFront - prevFront);

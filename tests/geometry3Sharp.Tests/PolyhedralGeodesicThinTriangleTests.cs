@@ -22,7 +22,7 @@ namespace geometry3Sharp.Tests
 
         static void AssertStraightLines(DMesh3 m, int source)
         {
-            var g = new PolyhedralGeodesicDistance(m);
+            var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false };
             Assert.Equal(PolyhedralGeodesicStatus.Ok, g.Compute(new[] { source }));
             foreach (int v in m.VertexIndices()) {
                 double d = (m.GetVertex(v) - m.GetVertex(source)).Length;
@@ -45,7 +45,7 @@ namespace geometry3Sharp.Tests
         public void TwoNarrowStrips_EveryAnswerIsRight()
         {
             DMesh3 m = Grid(new[] { 0.0, 1, 2, 3, 3 + 1e-14, 4 }, new[] { 0.0, 1, 1 + 4e-14, 2, 3, 4 });
-            var g = new PolyhedralGeodesicDistance(m);
+            var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false };
             int ok = 0;
             foreach (int s in m.VertexIndices()) {
                 PolyhedralGeodesicStatus st = g.Compute(new[] { s });
@@ -78,7 +78,7 @@ namespace geometry3Sharp.Tests
             int ok = 0, refused = 0;
             for (int it = 0; it < 150; ++it) {
                 DMesh3 m = NarrowSheet(rnd);
-                var g = new PolyhedralGeodesicDistance(m);
+                var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false };
                 for (int s = 0; s < m.VertexCount; s += 3) {
                     PolyhedralGeodesicStatus st = g.Compute(new[] { s });
                     if (st != PolyhedralGeodesicStatus.Ok) { ++refused; continue; }
@@ -99,7 +99,7 @@ namespace geometry3Sharp.Tests
         {
             var rnd = new System.Random(11);
             for (int it = 0; it < 9; ++it) NarrowSheet(rnd);
-            var g = new PolyhedralGeodesicDistance(NarrowSheet(rnd));
+            var g = new PolyhedralGeodesicDistance(NarrowSheet(rnd)) { SecondAttempt = false };
             Assert.Equal(PolyhedralGeodesicStatus.DegenerateTriangles, g.Compute(new[] { 0 }));
         }
 
@@ -112,7 +112,7 @@ namespace geometry3Sharp.Tests
             for (int it = 0; it < 150; ++it) {
                 DMesh3 m = NarrowSheet(rnd);
                 foreach (long budget in new long[] { 10, 20, 40, 80 }) {
-                    var g = new PolyhedralGeodesicDistance(m) { MaxWindows = budget };
+                    var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false, MaxWindows = budget };
                     for (int s = 0; s < m.VertexCount; s += 3) {
                         if (g.Compute(new[] { s }) != PolyhedralGeodesicStatus.WindowLimit) continue;
                         ++stopped;
@@ -134,7 +134,7 @@ namespace geometry3Sharp.Tests
         [InlineData(new[] { 0.0, 0.71, 0.71 + 1e-13, 1.02, 1.37 }, new[] { 0.0, 1, 1 + 2e-14, 1.75, 2.52 }, 0)]
         public void TooShortCases_AreRefused(double[] xs, double[] ys, int source)
         {
-            var g = new PolyhedralGeodesicDistance(Grid(xs, ys));
+            var g = new PolyhedralGeodesicDistance(Grid(xs, ys)) { SecondAttempt = false };
             Assert.Equal(PolyhedralGeodesicStatus.DegenerateTriangles, g.Compute(new[] { source }));
             Assert.True(double.IsNaN(g.MaxErrorBound));
         }
@@ -148,7 +148,7 @@ namespace geometry3Sharp.Tests
         {
             double gap = f * 16 * System.Math.Pow(2, -53) * 2;
             DMesh3 m = Grid(new[] { 0.0, 1, 1 + gap, 2 }, new[] { 0.0, 1, 2 });
-            var g = new PolyhedralGeodesicDistance(m);
+            var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false };
             Assert.Equal(status, g.Compute(new[] { 4 }));
             Assert.Equal(windows4, g.Windows);
             Assert.Equal(status, g.Compute(new[] { 8 }));
@@ -161,7 +161,7 @@ namespace geometry3Sharp.Tests
         [InlineData(1.1, 21)]
         public void NarrowHeight_IsOneBillionthOfTheExtent(double f, long windows)
         {
-            var g = new PolyhedralGeodesicDistance(Grid(new[] { 0.0, 1, 1 + f * 2e-9, 2 }, new[] { 0.0, 1, 2 }));
+            var g = new PolyhedralGeodesicDistance(Grid(new[] { 0.0, 1, 1 + f * 2e-9, 2 }, new[] { 0.0, 1, 2 })) { SecondAttempt = false };
             Assert.Equal(PolyhedralGeodesicStatus.Ok, g.Compute(new[] { 4 }));
             Assert.Equal(windows, g.Windows);
         }
@@ -171,7 +171,7 @@ namespace geometry3Sharp.Tests
         public void NarrowMesh_ThenWidened_ReuseEqualsANewInstance()
         {
             DMesh3 m = Grid(new[] { 0.0, 1, 1 + 0.9 * 2e-9, 2 }, new[] { 0.0, 1, 2 }), wide = Grid(new[] { 0.0, 1, 1 + 1.1 * 2e-9, 2 }, new[] { 0.0, 1, 2 });
-            var g = new PolyhedralGeodesicDistance(m);
+            var g = new PolyhedralGeodesicDistance(m) { SecondAttempt = false };
             Assert.Equal(PolyhedralGeodesicStatus.Ok, g.Compute(new[] { 4 }));
             Assert.Equal(23, g.Windows);
             foreach (int v in m.VertexIndices()) m.SetVertex(v, wide.GetVertex(v));
@@ -187,14 +187,14 @@ namespace geometry3Sharp.Tests
         {
             Similarity s = Similarity.ByName(name);
             DMesh3 m = Grid(new[] { 0.0, 1, 1 + 1e-14 }, new[] { 0.0, 1, 2 });
-            var a = new PolyhedralGeodesicDistance(m);
+            var a = new PolyhedralGeodesicDistance(m) { SecondAttempt = false };
             Assert.Equal(PolyhedralGeodesicStatus.Ok, a.Compute(new[] { 5 }));
             double[] first = (double[])a.Distance.Clone();
             Assert.Equal(PolyhedralGeodesicStatus.Ok, a.Compute(new[] { 5 }));
             Assert.Equal(first, a.Distance);
             if (!s.IsExact) return;     // (a translation rounds the two columns together: DegenerateTriangles)
             DMesh3 mb = Invariance.Transformed(m, s);
-            var b = new PolyhedralGeodesicDistance(mb);
+            var b = new PolyhedralGeodesicDistance(mb) { SecondAttempt = false };
             Assert.Equal(PolyhedralGeodesicStatus.Ok, b.Compute(new[] { 5 }));
             foreach (int v in m.VertexIndices()) Assert.Equal(first[v] * s.Scale, b.Distance[v]);
         }
