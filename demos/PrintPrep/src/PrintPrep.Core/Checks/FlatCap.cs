@@ -3,8 +3,9 @@ using g3;
 namespace PrintPrep.Core.Checks;
 
 /// <summary>
-/// The fourth automatic correction (decision on #3248, rule in comment 7983678680): a file that lacks one flat side, such as the bottom of a statue. The repair closes it, which the
-/// verdict refuses as a large cap, because that surface is not in the file. As a correction it counts if nothing else is wrong and all of the new surface is one outer plane.
+/// The fourth automatic correction (decision on #3248, rule in comment 7983678680): a file that lacks its flat bottom, such as a statue made of its visible surface. The repair closes it, which the
+/// verdict refuses as a large cap, because that surface is not in the file. As a correction it counts if nothing else is wrong and all of the new surface is one outer plane
+/// that faces down (z is up). An opening anywhere else may be meant: 7 of the first 10 models looked at were vases, open at the top.
 /// </summary>
 public static class FlatCap
 {
@@ -38,6 +39,7 @@ public static class FlatCap
         for (int k = 0; k < 5; k++)
         {
             (Vector3d at, Vector3d n) = added[(int)((k + 0.5) / 5 * added.Count)];
+            if (n.z > -MinCos) continue;
             if (added.Count(a => a.Normal.Dot(n) >= MinCos && Math.Abs((a.Point - at).Dot(n)) <= tolerance) >= MinInPlane * added.Count)
                 return result.Vertices().All(v => (v - at).Dot(n) <= tolerance);
         }

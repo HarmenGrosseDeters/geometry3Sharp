@@ -42,7 +42,7 @@ public static class PartPreparation
             part = SizeCorrection.Clean(SizeCorrection.Scaled(repaired, size / extent));
             asIs = Judge(file, part);
             if (asIs.Printable) return At(file, part, "Printable without a correction.");
-            if (FlatCap.IsAllThatIsWrong(file, part, asIs)) return At(file, part, "One flat side was missing in the file. It was closed, so the part is solid.");
+            if (FlatCap.IsAllThatIsWrong(file, part, asIs)) return At(file, part, "One flat side, the bottom, was missing in the file. It was closed, so the part is solid.");
             problem = Explain(asIs.Reason);
             if (Thicken(file, part, asIs) is { Part: { } thick } t)
             {

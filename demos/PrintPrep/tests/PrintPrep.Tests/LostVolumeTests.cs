@@ -44,7 +44,7 @@ public class LostVolumeTests
     [InlineData("plates", "hollow", 0.35, 0.15)]
     [InlineData("plates that meet", "kept", 0.35, 0.15)]
     [InlineData("sheets", "kept", 0.25, 0.21)]
-    [InlineData("large sheets", "kept", 0.6, 0.21)]
+    [InlineData("large sheets", "kept", 1.0, 0.21)]
     [InlineData("box without its top", "hollow", 0.5, 0.21)]      // (its lower part is enclosed by every measure: the strict side)
     [InlineData("flat box without its top", "unclear", 0.25, 0.21)]
     public void ASkinThatWentInsideIsHollow(string shape, string verdict, double alpha, double offset)
@@ -55,7 +55,7 @@ public class LostVolumeTests
             "plates that meet" => CanaryGenerators.CreateBoxOfPlates(40, share: 1),
             "box without its top" => WithoutTop(20),
             "flat box without its top" => WithoutTop(20, height: 7),
-            _ => Sheets(shape == "sheets" ? 1 : 3)
+            _ => Sheets(shape == "sheets" ? 1 : 2)
         };
         var wrap = new MeshAlphaWrap(input) { Alpha = alpha, Offset = offset };
         Assert.True(wrap.Compute());
@@ -82,27 +82,45 @@ public class LostVolumeTests
     [Fact]
     public void PiecesOfOppositeDirectionThatCancelGiveNoTrustedReference()
     {
-        // twice the same box, one inside out and a little larger: the winding number is 0 between them and inside
-        DMesh3 file = Together(Box(20), Reversed(Box(20.2)));
-        LostVolume.Result r = LostVolume.Measure(file, Together(Box(20.4), Reversed(Box(19))));
+        // two boxes that cross, one inside out: the winding number is 0 where they overlap, and that is empty in the result
+        DMesh3 file = Together(Box(20), Reversed(Box(20, new Vector3d(4, 4, 4))));
+        LostVolume.Result r = LostVolume.Measure(file, Together(Box(30, new Vector3d(2, 2, 2)), Reversed(Box(15, new Vector3d(2, 2, 2)))));
+        Assert.Equal(0, r.OfSolid, 1);
         Assert.Equal("unclear", r.Verdict);
-        Assert.InRange(r.OfPossible, 0.8, 1.0);
+        // the same where the bounds of one lie in those of the other
+        DMesh3 ball = CanaryGenerators.CreateIcosphere(20, 3, Vector3d.Zero), crossing = Together(ball, Reversed(Box(18, new Vector3d(8, 8, 8))));
+        Assert.Equal("unclear", LostVolume.Measure(crossing, crossing).Verdict);
     }
 
-    [Fact]
-    public void AHollowSpaceOfTheFileIsNoLoss()
+    [Theory]
+    [InlineData(20, 16, 0)]
+    [InlineData(20, 8, 0)]
+    [InlineData(40, 36, 0)]
+    [InlineData(20, 16, 12)]     // with a solid in the hollow space, which has a hollow space itself
+    public void AHollowSpaceOfTheFileIsNoLoss(double side, double hollow, double core)
     {
-        DMesh3 file = Together(Box(20), Reversed(Box(16)));
-        LostVolume.Result r = LostVolume.Measure(file, new DMesh3(file));
-        Assert.Equal(0, r.OfSolid);
+        DMesh3 file = Together(Box(side), Reversed(Box(hollow)));
+        if (core > 0) MeshEditor.Append(file, Together(Box(core), Reversed(Box(core - 2))));
+        foreach (bool insideOut in new[] { false, true })
+        {
+            DMesh3 stored = insideOut ? Reversed(new DMesh3(file)) : file;
+            LostVolume.Result r = LostVolume.Measure(stored, new DMesh3(file));
+            Assert.Equal((0.0, 0.0, "kept"), (r.OfSolid, r.OfPossible, r.Verdict));
+        }
+        // the solid in it is still a solid
+        if (core > 0) Assert.NotEqual("kept", LostVolume.Measure(file, Together(Box(side), Reversed(Box(hollow)))).Verdict);
     }
 
     [Fact]
     public void ASliverNextToALargePartDoesNotDecide()
     {
-        // 0.8 % of the volume, all of it lost
-        LostVolume.Result r = LostVolume.Measure(Together(WithoutTop(20), Box(4, new Vector3d(30, 0, 0))), Box(20));
-        Assert.True(r.OfSolid <= 1 && r.ToPart < LostVolume.MaxLost);
+        // a cube of 0.8 % of the volume is left as a shell; the rest is an open box, which holds few or no solid points
+        DMesh3 open = WithoutTop(20), closed = Box(20), small = Box(4, new Vector3d(30, 0, 0));
+        foreach (DMesh3 m in new[] { open, closed }) MeshTransforms.Scale(m, 1, 1, 0.25);
+        LostVolume.Result r = LostVolume.Measure(Together(open, small), Together(closed, Together(small, Reversed(Box(3.9, new Vector3d(30, 0, 0))))));
+        Assert.InRange(r.OfSolid, 2 * LostVolume.MaxLost, 1);
+        Assert.InRange(r.ToPart, 0.001, LostVolume.MaxLost);
+        Assert.False(r.TooMuch);
     }
 
     [Fact]

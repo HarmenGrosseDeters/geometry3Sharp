@@ -8,7 +8,7 @@ namespace PrintPrep.Core.Checks;
 /// lines the inside: the whole surface is there, and the solid is a hollow shell. A skin encloses its input, so a solid point outside it is lost volume.
 /// A point is solid if its winding number, without its sign, is at least 0.75 once the triangles of each piece agree, and at least 58 of 64 rays from it hit the input.
 /// It is possibly solid if only one of the two holds: 58 rays hit, and the winding number is above 0.25 or is at least 0.75 once the pieces face outward (pieces of opposite
-/// direction cancel each other); or the winding number is at least 0.75 and 48 rays hit (a box without its top). Between two sheets that cross fewer rays hit.
+/// direction cancel each other; a closed shell stored as a hollow space inside another one stays one); or the winding number is at least 0.75 and 48 rays hit (a box without its top). Between two sheets that cross fewer rays hit.
 /// </summary>
 public static class LostVolume
 {
@@ -36,10 +36,7 @@ public static class LostVolume
     {
         DMesh3 welded = VisibleSurface.Weld(input);
         new MeshRepairOrientation(welded).OrientComponents();
-        var outward = new DMesh3(welded);
-        var turn = new MeshRepairOrientation(outward);
-        turn.OrientComponents();
-        turn.SolveGlobalOrientation();
+        DMesh3 outward = Outward(welded);
         DMeshAABBTree3 file = Tree(welded), turned = Tree(outward), part = Tree(skin), hits = new(input, true);
         Vector3d[] dirs = VisibleSurface.Sphere(Rays);
         AxisAlignedBox3d box = skin.GetBounds();
@@ -91,6 +88,51 @@ public static class LostVolume
         });
         double each = box.Volume / points;
         return new Result(Share(lost, solid), lost * each / own, Share(lost + possible, solid + possible), (lost + possible) * each / own, solid * each / own, Share(rayLost, rayInside), (int)solid, open * each / own);
+    }
+
+    // Every piece outward, but a closed piece inside a closed one of the opposite direction is a hollow space of the file and stays inward.
+    // If the two cross, one of them is just inside out.
+    private static DMesh3 Outward(DMesh3 agreeing)
+    {
+        var outward = new DMesh3(agreeing);
+        var turn = new MeshRepairOrientation(outward);
+        turn.OrientComponents();
+        turn.SolveGlobalOrientation();
+        var pieces = new MeshConnectedComponents(agreeing);
+        pieces.FindConnectedT();
+        var closed = new List<(int[] Tris, double Volume, AxisAlignedBox3d Box)>();
+        foreach (MeshConnectedComponents.Component c in pieces)
+        {
+            if (c.Indices.Any(t => agreeing.GetTriNeighbourTris(t) is var n && (n.a < 0 || n.b < 0 || n.c < 0))) continue;
+            AxisAlignedBox3d box = AxisAlignedBox3d.Empty;
+            foreach (int t in c.Indices) box.Contain(agreeing.GetTriBounds(t));
+            closed.Add((c.Indices, MeshMeasurements.VolumeArea(agreeing, c.Indices, agreeing.GetVertex).x, box));
+        }
+        closed.Sort((a, b) => Math.Abs(b.Volume).CompareTo(Math.Abs(a.Volume)));
+        var hollow = new bool[closed.Count];
+        var trees = new DMeshAABBTree3?[closed.Count];
+        for (int i = 0; i < closed.Count; i++)
+        {
+            // the smallest closed piece around it
+            int around = -1;
+            for (int k = i - 1; k >= 0 && around < 0; k--)
+                if (closed[k].Box.Contains(closed[i].Box) && Inside(i, k)) around = k;
+            hollow[i] = around >= 0 && !hollow[around] && Math.Sign(closed[i].Volume) != Math.Sign(closed[around].Volume);
+            if (hollow[i] && MeshMeasurements.VolumeArea(outward, closed[i].Tris, outward.GetVertex).x > 0) Turn(closed[i].Tris);
+            else if (!hollow[i] && MeshMeasurements.VolumeArea(outward, closed[i].Tris, outward.GetVertex).x < 0) Turn(closed[i].Tris);
+        }
+        return outward;
+
+        void Turn(int[] tris) { foreach (int t in tris) outward.ReverseTriOrientation(t); }
+
+        bool Inside(int i, int k)
+        {
+            trees[k] ??= Tree(new DSubmesh3(agreeing, closed[k].Tris).SubMesh);
+            int[] tris = closed[i].Tris;
+            for (int s = 0; s < tris.Length; s += Math.Max(1, tris.Length / 200))
+                if (Math.Abs(trees[k]!.FastWindingNumber(agreeing.GetTriCentroid(tris[s]))) < 0.5) return false;
+            return true;
+        }
     }
 
     private static double Share(long part, long all) => all == 0 ? 0 : part / (double)all;

@@ -101,7 +101,7 @@ def printable_section(records, missing):
              if any(r.get("printable_thickened") is not None for r in counted) else []),
            *([f"- C3, printable with a closed skin of 0.21 mm around the raw file (a part below 100 mm also at 100 mm): {rate(sum(1 for r in counted if r.get('printable') or by_skin(r, WRAPPED)), n)}",
               f"- **C, printable after scaling, thickening or the skin; surface hidden inside does not count as lost (looked at from 2,048 directions): {rate(sum(in_c(r, False) for r in counted), n)}**",
-              f"- **C, and one flat missing side may be closed (a change of the rule on 2026-12-23, no progress of the code): {rate(sum(in_c(r, True) for r in counted), n)}**",
+              f"- **C, and a flat missing bottom may be closed (a change of the rule on 2026-12-23, no progress of the code): {rate(sum(in_c(r, True) for r in counted), n)}**",
               f"- C by the rule before 2026-12-22 (hidden surface counts as lost), for comparison with older numbers: {rate(sum(in_c(r, False, WRAPPED) for r in counted), n)}",
               f"- Not in C because the skin leaves the solid empty, or no reference for it can be trusted: {sum(1 for r in counted if not in_c(r, False) and any(r.get(k) for k in WRAPPED + HIDDEN))}",
               f"- Not in C, but in it if 64 directions decided what is hidden: {sum(1 for r in counted if not any(r.get(k) for k in CORRECTED + WRAPPED + HIDDEN) and any(r.get(k) for k in ('wrapped_visible_kept', 'scaled_wrapped_visible_kept')))}",
