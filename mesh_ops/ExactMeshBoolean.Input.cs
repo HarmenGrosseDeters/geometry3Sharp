@@ -470,6 +470,13 @@ namespace g3
                     prepared[m] = new PreparedInput() { Source = inputs[m], Input = inputs[m], Finite = all_finite(inputs[m]) };
                     return;
                 }
+                // (never reoriented: the weights belong to the triangles as given)
+                if (m == 0 && TriangleWeights != null) {
+                    prepared[m] = new PreparedInput() { Source = inputs[m], Input = inputs[m], Finite = all_finite(inputs[m]) };
+                    if (prepared[m].Finite)
+                        prepared[m].Closed = IsWindingClosed(inputs[m], TriangleWeights);
+                    return;
+                }
                 bool shared = m == 0 && first != null && first.Source == inputs[0] && (CountInsideOutCells == false || first.Closed == false || first.ComponentStart != null);
                 prepared[m] = shared ? first : prepare_input(inputs[m], null, CountInsideOutCells);
             });
@@ -583,6 +590,12 @@ namespace g3
         {
             int[] pos = null;
             return windingClosed(mesh, ref pos);
+        }
+
+        /// <summary> IsWindingClosed where triangle t counts weights[t] times (null: once) </summary>
+        internal static bool IsWindingClosed(DMesh3 mesh, int[] weights)
+        {
+            return weights == null ? IsWindingClosed(mesh) : EdgeTable.Build(mesh, weld_vertices(mesh), weights).Balanced;
         }
 
         // IsWindingClosed; pos: the vertices welded by position (weld_vertices), computed here if null (for a mesh with
