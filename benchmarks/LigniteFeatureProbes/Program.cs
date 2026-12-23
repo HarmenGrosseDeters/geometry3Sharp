@@ -42,10 +42,11 @@ static partial class Program
         var (sha, dirty) = Commit(); string lib = System.Reflection.CustomAttributeExtensions.GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>(typeof(DMesh3).Assembly)?.InformationalVersion ?? "unknown";
         Row(new { kind = "run", mode, args = string.Join(" ", args.Skip(1)), sha, dirty, library = lib, cores = Environment.ProcessorCount });
         if (sha == "unknown" && mode != "canary" && !mode.EndsWith("-dry")) { Row(new { kind = "invalid", reason = "no commit: run inside the repository or set G3_REF_SHA" }); return 1; }
-        Canaries(); CollisionCanaries(); CoverCanaries(); CutCanaries(); SimplifyCanaries(); GeodesicCanaries(); RoundOffsetCanaries(); TetCanaries(); MissingCanaries();
+        Canaries(); CollisionCanaries(); CoverCanaries(); CutCanaries(); SimplifyCanaries(); GeodesicCanaries(); RoundOffsetCanaries(); TetCanaries(); TetLocationCanary(); MissingCanaries();
         if (canaryFailed) { Row(new { kind = "invalid", reason = "a canary is wrong" }); return 1; }
         if (mode == "canary") return 0;
         if (mode == "tet-dry") { foreach (var g in MakeGrounds(-1, "canary", WavyHeight, 8, 1)) { TetCase(g, true); TetCase(g, false); } return Totals(); }
+        if (mode == "tet-limits") { foreach (var g in MakeGrounds(-1, "canary", WavyHeight, 32, 1)) TetLimits(g); return 0; }
         if (mode.EndsWith("-dry")) { if (mode == "geodesic-dry") GeodesicSheetsDry(); foreach (var g in MakeGrounds(-1, "canary", WavyHeight, 12, 1)) RunGround(mode[..^4], g); return Totals(); }       // the second round on the procedural ground, without a download
         if (mode == "walls") { WallCost(); return 0; }
         var store = LoadTerrain();

@@ -16,9 +16,16 @@ Third round: `tet` (`MeshTetrahedralization` on the block, default and `KeepInpu
 With `G3_TERRAIN_RAW` (float32, 10,000 x 10,000, north row first) and `G3_TERRAIN_SOURCE`, the real modes run on 1 m heights from another
 source (tried with a USGS 3DEP tile, public domain); results on issue #3204.
 
-`tet` in the default mode also wants the boundary where the ground is: half of its vertices within diagonal / 300 of the ground, and the
-two surfaces nowhere farther apart than diagonal / 40 + diagonal / 600. `missing` does not judge points where the offset part is thinner
-than 0.02 cells; `beyond` counts those that lie beyond the stated bound.
+`tet` in the default mode also wants the boundary where the library says it is (limits written down on issue #3204 before the check ran):
+the wrap's vertices at the offset o from the ground, the ground inside, every tet boundary vertex within 0.5 o of the wrap and every
+wrap vertex within 0.5 o of the boundary, and boundary and ground nowhere farther apart than o + alpha + 0.5 o. On a 64 m block o is
+0.16 m. Mode `tet-limits` plants defects on procedural 64 m blocks and reports the smallest one caught: drops, lifts and sideways shifts
+from 0.05 m, dents and bumps from 0.1 m (0.05 m if the wrap has them too). Not seen: a fault that only fills or keeps space within
+alpha of the ground with all vertices still at the offset.
+
+`missing` does not judge points where the offset part is thinner
+than 0.02 cells; `beyond` counts those that lie beyond the stated bound. A row of a result that is not certified is "right" only in the
+sense that no more is missing than the library states.
 One JSON row per case on stdout, without geometry or local paths. The first row has the commit, whether tracked files differ
 from it, and the library build. The real modes download the NRW DGM1 tiles (dl-de/zero-2-0) into the user's cache folder; they
 are never committed. Every run starts with the canaries and ends with exit code 1 if one is wrong.

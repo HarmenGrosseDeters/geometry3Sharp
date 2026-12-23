@@ -103,10 +103,9 @@ static partial class Program
         try { ok = op.Compute(); } catch (Exception e) { ok = false; thrown = e.GetType().Name + ": " + e.Message; }
         double ms = sw.Elapsed.TotalMilliseconds;
         var pts = keep && ok ? TetPoints(input) : null;
-        // where the default result has to be: the wrap lies within its offset (diagonal / 600) of the ground, and bridges gaps below alpha (diagonal / 40)
-        double diagonal = input.GetBounds().DiagonalLength, far = diagonal / 40 + diagonal / 600, near = 2 * diagonal / 600;
-        var toInput = !keep && ok ? new DistanceOracle(input, 2) : null; double toGround = double.NaN, toTets = double.NaN, median = double.NaN;
-        string Why(Tets m)
+        // where the default result has to be: TetLocation.cs
+        var place = !keep && ok ? new TetPlace(input, op.UsedOffset, op.UsedAlpha) : null; var measure = new TetMeasure();
+        string Why(Tets m, TetMeasure into = null)
         {
             string bad = TetInvalid(m); if (bad != "") return bad;
             var b = BoundaryMesh(m); double rel = TetVolume(m) / inVol - 1;
@@ -117,12 +116,9 @@ static partial class Program
             }
             if (Math.Abs(rel) > 0.05) return "volume";
             if (TetTopology(b) != topo) return "topology";
-            var gaps = b.VertexIndices().Select(v => b.GetVertex(v)).ToArray(); var w = new double[gaps.Length]; Parallel.For(0, w.Length, i => w[i] = toInput.Distance(gaps[i])); Array.Sort(w);
-            median = w[w.Length / 2]; if (median > near) return "moved: the boundary is off the ground";
-            toGround = toInput.Largest(b, 0.5).max; toTets = new DistanceOracle(b, 2).Largest(input, 0.5).max;
-            return Math.Max(toGround, toTets) <= far ? "" : "too far";
+            return TetLocationOff(place, op.Wrap.Result, b, into ?? new TetMeasure(), into == null);
         }
-        Tets result = ok ? new Tets(op.Result) : null; var plants = new List<string>(); string why = ok ? Why(result) : ""; var measured = (toGround, toTets, median);
+        Tets result = ok ? new Tets(op.Result) : null; var plants = new List<string>(); string why = ok ? Why(result, measure) : "";
         if (ok && why == "") {
             var centre = input.GetBounds().Center;
             var onBoundary = result.B.SelectMany(f => new[] { f.a, f.b, f.c }).ToHashSet();
@@ -132,8 +128,10 @@ static partial class Program
                 ("shifted far", m => { for (int i = 0; i < m.V.Length; ++i) m.V[i] += new Vector3d(100, 50, 20); }),
                 ("shifted 1 m", m => { for (int i = 0; i < m.V.Length; ++i) m.V[i] += new Vector3d(1, 1, 1); }),
                 ("sheared", m => { for (int i = 0; i < m.V.Length; ++i) m.V[i] += new Vector3d(0, 0, 0.5 * (m.V[i].x - centre.x)); }),
+                ("dropped 1 m", m => { for (int i = 0; i < m.V.Length; ++i) m.V[i] -= Vector3d.AxisZ; }), ("shifted 2 m sideways", m => { for (int i = 0; i < m.V.Length; ++i) m.V[i] += 2 * Vector3d.AxisX; }),
+                ("dented 3 m", m => { var dent = Dent(TopVertex(g, m.B.Select(f => m.V[f.a]).ToArray()), 3, -3); for (int i = 0; i < m.V.Length; ++i) m.V[i] = dent(m.V[i]); }),
                 ("larger", m => { for (int i = 0; i < m.V.Length; ++i) m.V[i] = centre + (m.V[i] - centre) * 1.03; }), ("empty", m => { m.T.Clear(); m.B.Clear(); }) };
-            foreach (var c in cases) { var m = result.Copy(); c.change(m); if (Why(m) == "") plants.Add(c.name); }
+            foreach (var c in keep ? cases.Where(c => c.name is not ("dropped 1 m" or "shifted 2 m sideways" or "dented 3 m")) : cases) { var m = result.Copy(); c.change(m); if (Why(m) == "") plants.Add(c.name); }
         }
         // a hollow ground: the default refuses it by design
         bool expectCavity = !keep && topo.hollows > 0;
@@ -141,7 +139,7 @@ static partial class Program
         // (a crash is a wrong row, not a refusal; the box in a message is geometry and stays out of the row)
         string verdict = Verdict(keep ? "tet-keep" : "tet", ok || thrown != "" || (expectCavity && right), right && thrown == "", plants.Count == 0);
         string error = System.Text.RegularExpressions.Regex.Replace(op.Error ?? thrown, @"box \[[^\]]*\] to \[[^\]]*\]", "box left out");
-        Row(new { kind = "tet", verdict, keep, g.Id, g.Class, ground = g.Kind, inTris = input.TriangleCount, inVerts = input.VertexCount, status = op.Status.ToString(), error, measured.toGround, measured.toTets, measured.median, far, near, ms = Math.Round(ms),
+        Row(new { kind = "tet", verdict, keep, g.Id, g.Class, ground = g.Kind, inTris = input.TriangleCount, inVerts = input.VertexCount, status = op.Status.ToString(), error, measure.WrapOff, measure.ToWrap, measure.FromWrap, measure.Far, measure.Outside, measure.Within, o = op.UsedOffset, alpha = op.UsedAlpha, ms = Math.Round(ms),
             tets = op.Result?.Tets.Count ?? 0, tris = op.Result?.BoundaryTriangles.Count ?? 0, why, plantsPassed = string.Join(", ", plants), volRel = ok ? TetVolume(result) / inVol - 1 : double.NaN,
             dihedralWorst1 = op.Targets == null ? double.NaN : TetMeshQuality.Measure(op.Result).MinDihedral.Worst1Percent, retries = op.Counts.TryGetValue("fidelity_retries", out long r) ? r : 0 });
     }
