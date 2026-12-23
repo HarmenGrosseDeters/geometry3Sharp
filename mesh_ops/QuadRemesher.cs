@@ -1229,7 +1229,7 @@ namespace gs
             foreach (int t in mesh.TriangleIndices()) area += mesh.GetTriArea(t);
             if (!(mesh.TriangleCount + 8 * (area / (maxEdge * maxEdge)) <= 4.0 * mesh.TriangleCount + 250000)) return null;
             var work = new DMesh3(mesh);
-            var rem = new Remesher(work) { SeparateSweeps = keepWalls, KeepNarrowGaps = keepWalls, SmoothSpeedT = 0.5, PreventNormalFlips = true, MinTriangleQuality = 0, EnableParallelSmooth = false, EnableParallelProjection = false };
+            var rem = new Remesher(work) { SeparateSweeps = keepWalls, KeepNarrowGaps = keepWalls, GapRulesAtBends = false /* (as measured, #2229) */, SmoothSpeedT = 0.5, PreventNormalFlips = true, MinTriangleQuality = 0, EnableParallelSmooth = false, EnableParallelProjection = false };
             rem.SetProjectionTarget(MeshProjectionTarget.Auto(mesh));
             if (featureAngle > 0) MeshConstraintUtil.PreserveBoundaryAndFeatures(rem, featureAngle);
             rem.SetTargetEdgeLength(maxEdge);

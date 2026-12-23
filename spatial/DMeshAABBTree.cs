@@ -1748,6 +1748,30 @@ namespace g3
         {
             fast_winding_exact(root_index, ref p, into);
         }
+        /// <summary>
+        /// The two parts of FastWindingNumber(p): the sum of the expansions, and the triangles that it sums exactly, added to near. The cache must have been built by a FastWindingNumber call.
+        /// </summary>
+        internal double FastWindingFar(Vector3d p, List<int> near)
+        {
+            return fast_winding_far(root_index, ref p, near);
+        }
+        double fast_winding_far(int iBox, ref Vector3d p, List<int> near)
+        {
+            int idx = box_to_index[iBox];
+            if (idx < triangles_end) {
+                for (int i = 1, n = index_list[idx]; i <= n; ++i)
+                    near.Add(index_list[idx + i]);
+                return 0;
+            }
+            int first = index_list[idx];
+            if (first < 0)
+                return fast_winding_far_child((-first) - 1, ref p, near);
+            return fast_winding_far_child(first - 1, ref p, near) + fast_winding_far_child(index_list[idx + 1] - 1, ref p, near);
+        }
+        double fast_winding_far_child(int iBox, ref Vector3d p, List<int> near)
+        {
+            return use_fast_winding_expansion(iBox, ref p) ? evaluate_box_fast_winding_cache(iBox, ref p) : fast_winding_far(iBox, ref p, near);
+        }
         int fast_winding_exact(int iBox, ref Vector3d p, List<int> into)
         {
             int idx = box_to_index[iBox];

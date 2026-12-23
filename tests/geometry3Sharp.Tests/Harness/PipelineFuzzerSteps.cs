@@ -14,7 +14,7 @@ namespace geometry3Sharp.Tests
     {
         public override string Name => "Remesh";
         /// <summary>
-        /// Remesher.SeparateSweeps. False, not the default: a recorded chain (its text, or a seed) has to give the mesh it was recorded with, or a
+        /// Remesher.SeparateSweeps and Remesher.KeepNarrowGaps. False, not the default: a recorded chain (its text, or a seed) has to give the mesh it was recorded with, or a
         /// regression test silently tests something else. PipelineFuzzer.DefaultRemesherSteps has the default
         /// </summary>
         public bool SeparateSweeps = false;
@@ -23,7 +23,7 @@ namespace geometry3Sharp.Tests
             double edge = Extent(m) * (0.05 + 0.1 * rng.NextDouble());
             bool closed = IsClosedMesh(m);
             var work = new DMesh3(m);
-            var r = new Remesher(work) { MinTriangleQuality = 0, SeparateSweeps = SeparateSweeps };
+            var r = new Remesher(work) { MinTriangleQuality = 0, SeparateSweeps = SeparateSweeps, KeepNarrowGaps = SeparateSweeps };
             r.ApplySafePreset();
             r.SetTargetEdgeLength(edge);
             r.SetProjectionTarget(MeshProjectionTarget.Auto(m));

@@ -577,13 +577,13 @@ namespace gs
 
         bool compute_runs()
         {
-            // The runs of compute_runs0 are the runs of before #2978, without the rounding's conflict search; where they all refuse and a crossing or a
-            // contact made by the rounding was left, once more with it (#3194). So every result they give is unchanged
+            // The runs of compute_runs0 are the runs of before #2978, without the rounding's conflict search; where they all refuse and a crossing, a
+            // contact made by the rounding (#3194) or a degenerate triangle (#2641: the joint sample of that stage repairs it) was left, once more with it. So every result they give is unchanged
             conflictRun = false;
             ConflictRuns = 0;
             if (compute_runs0())
                 return true;
-            if (!refusedByConflict || Status == OffsetStatus.Cancelled || !SafeRounding || SkipConflictRun)
+            if (!conflictRunCanHelp || Status == OffsetStatus.Cancelled || !SafeRounding || SkipConflictRun)
                 return false;
             string refusal = Error;
             OffsetStatus refused = Status;
@@ -614,8 +614,13 @@ namespace gs
 
         // true in the last run of Compute (#2978, #3194): the offset's booleans use ExactMeshBoolean.RoundingConflictSearch
         bool conflictRun;
-        // a boolean of the runs before was refused with a crossing or a contact made by the rounding left: what that run can change
-        bool refusedByConflict;
+        // a boolean of the runs before was refused with a crossing, a contact made by the rounding or a degenerate triangle left: what that run can change
+        bool conflictRunCanHelp;
+        // such a boolean had a crossing or a contact left, not only degenerate triangles
+        bool conflictLeft;
+        // the retry orders of the offset's booleans. The runs before the last one have tried them; ExactMeshBoolean makes no joint sample for degenerate triangles
+        // alone where orders are asked for, so the last run leaves them out there
+        int repair_orders() { return conflictRun && !conflictLeft ? 0 : RepairRetryOrders; }
         /// <summary> 1 when Compute ran its last run with the conflict search (#2978), else 0 </summary>
         internal int ConflictRuns;
         /// <summary> no such run: a caller that answers a refusal with another method keeps its results as they were </summary>
@@ -625,7 +630,8 @@ namespace gs
 
         bool compute_runs0()
         {
-            refusedByConflict = false;
+            conflictRunCanHelp = false;
+            conflictLeft = false;
             // #2145: the default run first; only if one of the offset's three booleans refuses with RoundingNotClean (the rounding of its
             // d-sized pieces) at d < 1e-4 of the input's diagonal, once more with the small-offset degenerate area (rounding_degenerate_area).
             // Every result the default run gives is unchanged; only those refusals change. (A refusal of the default run at the final check
@@ -657,7 +663,7 @@ namespace gs
             // so every result of the runs before is unchanged; if this run refuses too, the refusal before it stands.
             string firstError = Error;
             int firstPolyhedra = PolyhedraCount, firstContacts = Contacts;
-            bool firstClean = RoundingClean, firstConflict = refusedByConflict, firstSmall = smallOffsetFallback;
+            bool firstClean = RoundingClean, firstConflict = conflictRunCanHelp, firstLeft = conflictLeft, firstSmall = smallOffsetFallback;
             needleRun = true;
             NeedleRuns = 1;
             bool collapsedOk = compute_with_fallbacks(compute_once);
@@ -672,7 +678,8 @@ namespace gs
                 Contacts = firstContacts;
                 RoundingClean = firstClean;
                 // (the run with the conflict search is on the input itself: what its own runs left decides, #2978)
-                refusedByConflict = firstConflict;
+                conflictRunCanHelp = firstConflict;
+                conflictLeft = firstLeft;
                 smallOffsetFallback = firstSmall;
             }
             return false;
@@ -728,7 +735,7 @@ namespace gs
         {
             string refusal = Error;
             int polyhedra = PolyhedraCount, contacts = Contacts;
-            bool clean = RoundingClean, slivers = refusedBySlivers, conflict = refusedByConflict;
+            bool clean = RoundingClean, slivers = refusedBySlivers, conflict = conflictRunCanHelp, left = conflictLeft;
             try {
                 foreach (double factor in SheetTipFactors) {
                     sheetTipFactor = factor;
@@ -749,7 +756,8 @@ namespace gs
             RoundingClean = clean;
             refusedForDegenerate = true;
             refusedBySlivers = slivers;
-            refusedByConflict = conflict;
+            conflictRunCanHelp = conflict;
+            conflictLeft = left;
             return false;
         }
 
