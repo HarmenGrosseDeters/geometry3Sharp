@@ -30,23 +30,18 @@ namespace g3
     /// iteratively reweighted (Cauchy weights of the plane distances) so that outliers among the neighbors
     /// do not tilt them; where the weighted neighborhood is not flat the normal is unknown, and such points
     /// are judged by their distance only.
-    /// With estimated normals a RANSAC fit of a cylinder or cone can settle on a wrong shape that looks
-    /// good (a small residual, many inliers). Such a fit is therefore repeated with a second random sequence;
-    /// if the two inlier sets share less than 90 % of their union, Compute returns false with Result
-    /// Ambiguous (issue #3555). This about doubles the time of these fits; with given normals, for planes and
-    /// spheres and without RANSAC nothing is repeated.
+    /// With estimated normals a RANSAC fit of a cylinder or cone can settle on one of several shapes, or on a
+    /// wrong one that looks good (a small residual, many inliers). Such a fit is therefore repeated with a
+    /// second random sequence; if the two inlier sets share less than 90 % of their union, the fit is still a
+    /// Success and Ambiguous is set, with the other shape in Alternative. This about doubles the time of these
+    /// fits; with given normals, for planes and spheres and without RANSAC nothing is repeated.
     /// Deterministic for a given Seed.
     /// </summary>
     public class PrimitiveFit3
     {
         public enum Primitives { Plane, Sphere, Cylinder, Cone }
-        /// <summary>
-        /// RejectedByLimits: no model, and candidates were rejected by MaxRadius / MaxConeAngle (raise them for very flat shapes).
-        /// Ambiguous: cylinder or cone with estimated normals, and a second RANSAC run found another set of
-        /// inliers. The outputs hold the better of the two shapes, which may be wrong, and Alternative the other
-        /// one; give Normals, or cut other shapes out of the points first.
-        /// </summary>
-        public enum Results { NotComputed, Success, TooFewPoints, NoNormals, Failed, RejectedByLimits, Ambiguous }
+        /// <summary> RejectedByLimits: no model, and candidates were rejected by MaxRadius / MaxConeAngle (raise them for very flat shapes) </summary>
+        public enum Results { NotComputed, Success, TooFewPoints, NoNormals, Failed, RejectedByLimits }
 
         public Vector3d[] Points;
         /// <summary> optional unit normals per point (orientation does not matter; zero = unknown) </summary>
@@ -106,8 +101,15 @@ namespace g3
         /// <summary> RANSAC candidates rejected by MaxRadius / MaxConeAngle </summary>
         public int RejectedByLimits;
         /// <summary>
-        /// Result Ambiguous: the other shape found, with its outputs (Cylinder or Cone, IsInlier, InlierCount,
-        /// RMSError, MaxError), so that the caller can choose. Null otherwise, and if the second run found none.
+        /// Cylinder or cone with estimated normals: a second RANSAC run found another set of inliers (or nothing).
+        /// The outputs are those of the first run; check them, or look at Alternative. Often both are real shapes
+        /// of the cloud, eg two cylinders in it; cut them apart or give Normals. False does not prove the fit
+        /// right: a wrong shape that scores best is found by both runs.
+        /// </summary>
+        public bool Ambiguous;
+        /// <summary>
+        /// if Ambiguous: the shape of the second run, with its outputs (Cylinder or Cone, IsInlier, InlierCount,
+        /// RMSError, MaxError). Null otherwise, and if the second run found none.
         /// </summary>
         public PrimitiveFit3 Alternative;
 
@@ -138,7 +140,7 @@ namespace g3
         {
             Result = Results.NotComputed;
             IsInlier = null; InlierCount = 0; RMSError = MaxError = double.NaN; Iterations = 0; RejectedByLimits = 0;
-            Alternative = null;
+            Ambiguous = false; Alternative = null;
             int n = (Points == null) ? 0 : Points.Length;
             int minSample = minimal_sample_size(Primitive);
             if (n < Math.Max(minSample, least_squares_size(Primitive))) {
@@ -189,11 +191,12 @@ namespace g3
 
             refine(ref model, ref inl);
 
-            bool ambiguous = estimated && UseRansac && second_run_disagrees(ref model, ref inl);
+            if (estimated && UseRansac)
+                run_again(inl);
 
             set_outputs(model, inl);
-            Result = ambiguous ? Results.Ambiguous : Results.Success;
-            return !ambiguous;
+            Result = Results.Success;
+            return true;
         }
 
 
@@ -219,16 +222,18 @@ namespace g3
         }
 
 
-        // A second RANSAC run with another random sequence. True if its inliers differ from those of the first;
-        // model and inl then become the shape of lower cost. Iterations and RejectedByLimits keep the first run.
-        bool second_run_disagrees(ref Model model, ref bool[] inl)
+        // A second RANSAC run with another random sequence, compared with the inliers of the first: sets Ambiguous
+        // and Alternative. Iterations and RejectedByLimits keep the first run.
+        void run_again(bool[] inl)
         {
             int iterations = Iterations, rejected = RejectedByLimits;
             Model other;
             bool found = ransac(unchecked(Seed + 7919), out other);
             Iterations = iterations; RejectedByLimits = rejected;
-            if (found == false)
-                return true;
+            if (found == false) {
+                Ambiguous = true;
+                return;
+            }
             bool[] otherInl = inliers(other);
             refine(ref other, ref otherInl);
             int both = 0, either = 0;
@@ -237,16 +242,10 @@ namespace g3
                 if (inl[i] || otherInl[i]) either++;
             }
             if (10L * both >= 9L * either)
-                return false;
-            int count1, count2;
-            if (msac_cost(other, out count2) < msac_cost(model, out count1)) {
-                Model first = model; bool[] firstInl = inl;
-                model = other; inl = otherInl;
-                other = first; otherInl = firstInl;
-            }
-            Alternative = new PrimitiveFit3(Points) { Primitive = Primitive, Result = Results.Ambiguous };
+                return;
+            Ambiguous = true;
+            Alternative = new PrimitiveFit3(Points) { Primitive = Primitive, Result = Results.Success };
             Alternative.set_outputs(other, otherInl);
-            return true;
         }
 
 
