@@ -172,6 +172,19 @@ namespace geometry3Sharp.Tests
             Assert.Null(fit.Alternative);
         }
 
+        // a second shape with fewer inliers, so a somewhat worse fit, still counts (here both shapes are wrong)
+        [Theory]
+        [InlineData(5886)]
+        [InlineData(6366)]
+        public void SomewhatWorseSecondShape_IsStillMarked(int seed)
+        {
+            Scene s = Make(seed);
+            var fit = Fit(s, seed);
+            Assert.True(fit.Compute());
+            Assert.True(fit.Ambiguous);
+            Assert.True(fit.Alternative.InlierCount < fit.InlierCount);
+        }
+
         // two cylinders in one cloud: both are real shapes, one is the result and the other the alternative
         [Fact]
         public void TwoShapesInOneCloud_AreBothReturned()
