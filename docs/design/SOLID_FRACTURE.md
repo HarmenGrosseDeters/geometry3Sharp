@@ -1,0 +1,30 @@
+# Breaking a solid into pieces that fit (`SolidFracture`)
+
+Owner request 2026-12-23. Checks registered before the first measurement on issue #3565.
+
+## Construction
+
+1. `Delaunay3` of the seeds in a box 32 times the size of the input. The box corners are sites too; they are far enough that their cells do not reach the solid.
+2. One vertex per tetrahedron (its circumcentre). Vertices nearer than `1e-10` of the solid's diagonal are one vertex (cospherical seeds, eg a grid).
+3. One face per Delaunay edge: the circumcentres of the tetrahedra around it, in rotation order. The order comes from the tetrahedra's orientation, not from coordinates. The face is triangulated once and used by both cells with opposite orientation.
+4. `ExactMeshPartition` of the solid and the cells. The material of a point inside the solid is the first cell with a positive winding number there.
+5. Each material's connected parts are the pieces; a cavity shell goes with the part around it. Small pieces are joined with a neighbour by dropping their common triangles.
+
+## Why there are no gaps and no overlaps
+
+Every inner face is in two cell surfaces with opposite orientation, so the sum of the cell surfaces is the surface between the seeds' cells and the far corner cells. So inside the solid the winding numbers of the cells add up to 1 at every point, whatever rounding did to the circumcentres, also where a tiny face is inverted: at least one of them is positive. The partition then assigns every point to exactly one material. A point with no cell would get a material of its own, and `Compute()` fails on it.
+
+## Results (linux, net10.0, 30 seeds, one cloud machine)
+
+| Input | Triangles | Pieces | Time |
+|---|---|---|---|
+| procedural pillar | 2,000 | 30 | 0.13 to 0.3 s |
+| 10 Thingi10K models (closed, PWN, random sample), uniform and impact seeds | 384 to 10,276 | 14 to 47 | 0.07 to 1.3 s |
+
+9 of the 10 models pass all registered checks in both seed modes: rounding clean, every piece closed and `NotCleanReason` empty, volumes adding up within `1e-9` relative, every inner triangle reversed in another piece, no overlap between neighbours. One model misses the volume bound (`6e-9` relative) and has outer triangles up to `2.5e-6` of the diagonal off the input surface: coupled rounding moved vertices, within the partition's bound of `1e-5`. All its other checks pass.
+
+## Limits and open points
+
+- The inner faces are flat. Rough fracture surfaces (noise on the inner faces) are not done.
+- Seeds are sites of an ordinary Voronoi diagram; the size of a piece is set only by the seed density. A weighted (power) diagram would set sizes directly.
+- The cells are built for all seeds at once; the cost of the partition grows with the number of cell triangles.

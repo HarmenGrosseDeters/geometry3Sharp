@@ -893,6 +893,16 @@ Both `ExactMeshBoolean` and `SolidBooleanPipeline` keep triangle groups and face
 
 ---
 
+## Breaking a solid into pieces (`SolidFracture`)
+
+- **What it does:** breaks a closed solid into one piece per seed: the part of the solid nearer to that seed than to any other (its Voronoi cell). A cell that cuts the solid in several parts gives several pieces.
+- **Fit:** pieces do not overlap and leave no gap. Two neighbouring pieces have the same triangles, reversed, on their common surface, bit for bit. Coordinates are rounded to `double` by `ExactMeshPartition`, which moves a vertex by at most its `RoundingMaxDisplacement` (`1e-5` of the diagonal).
+- **Seeds:** any points you give. `SolidFracture.RandomSeeds` spreads them evenly, `SolidFracture.ImpactSeeds` puts many near a point, so the pieces are small where the solid was hit. Both give the same seeds on every platform.
+- **Small pieces:** a piece below `MinPieceFraction` (default `0.01`) of the mean piece volume is joined with its largest neighbour. `0` keeps every piece.
+- **Materials:** the new surfaces get the triangle group `InteriorGroupID`; the solid's surface keeps its groups. `Contacts` lists the pieces that share a surface, with its area.
+- **Refusals:** an open solid gives `OpenInput`; a repeated or non-finite seed gives `InvalidInput`; if the rounded pieces would not be clean the status is `PartitionFailed` and there are no pieces.
+- **Example:** [SolidFractureExample.cs](../examples/SolidFractureExample.cs); design: [SOLID_FRACTURE.md](../design/SOLID_FRACTURE.md).
+
 ## Tolerance-Band / Interval-Solid Booleans (`ToleranceBandBoolean`)
 
 - **Namespace & classes:** `g3.ToleranceBandBoolean`, `g3.ToleranceSolid`, `g3.ToleranceBooleanExpr`, `g3.ToleranceEvaluationMode`, `g3.ToleranceBandStatus`

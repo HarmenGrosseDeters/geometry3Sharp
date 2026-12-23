@@ -1598,6 +1598,20 @@ namespace geometry3Sharp.Tests
         }
 
         [Fact]
+        public void SolidFractureExample_BreaksABoxIntoCleanPieces()
+        {
+            SolidFracture f = SolidFractureExample.BreakABox();
+            Assert.True(f.Status == SolidFractureStatus.Success, f.Error);
+            Assert.True(f.Pieces.Count > 10);
+            double sum = 0;
+            foreach (SolidFracture.Piece p in f.Pieces) {
+                Assert.True(p.Mesh.IsClosed());
+                sum += p.Volume;
+            }
+            Assert.InRange(sum, 16 - 1e-9, 16 + 1e-9);
+        }
+
+        [Fact]
         public void ExactMeshPartitionExample_PartitionsAndExtractsCleanConformalMaterials()
         {
             ExactMeshPartition part = ExactMeshPartitionExample.PartitionThreeBoxes(out Dictionary<int, DMesh3> mats);
